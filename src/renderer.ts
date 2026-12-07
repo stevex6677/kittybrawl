@@ -343,9 +343,38 @@ export class ArenaRenderer {
       ctx.globalAlpha = 1;
     }
 
-    // 3. Directional facing pointer chevron (rotates with stick/arrows even at 0 speed!)
+    // 3. Directional facing pointer chevron (rotates with stick/arrows/lean even at 0 speed!)
     ctx.save();
     ctx.rotate(p.facingAngle);
+
+    // Subtle CCW / CW turn-rate arc indicator when rotating via body lean
+    if (Math.abs(p.currentTurnRate) > 0.18) {
+      const turnRatio = Math.min(1, Math.abs(p.currentTurnRate) / 7.5);
+      const dir = Math.sign(p.currentTurnRate); // -1 = CCW (top/left of nose), +1 = CW (bottom/right of nose)
+      const arcSpan = (0.22 + 0.58 * turnRatio) * dir;
+      ctx.strokeStyle = p.accentColor;
+      ctx.globalAlpha = 0.45 + 0.45 * turnRatio;
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(
+        0,
+        0,
+        p.radius + 13,
+        dir > 0 ? 0.16 : -0.16,
+        (dir > 0 ? 0.16 : -0.16) + arcSpan,
+        dir < 0
+      );
+      ctx.stroke();
+      const tipAng = (dir > 0 ? 0.16 : -0.16) + arcSpan;
+      const tipR = p.radius + 13;
+      ctx.fillStyle = p.accentColor;
+      ctx.beginPath();
+      ctx.arc(Math.cos(tipAng) * tipR, Math.sin(tipAng) * tipR, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
     ctx.fillStyle = p.accentColor;
     ctx.strokeStyle = '#1b1d2a';
     ctx.lineWidth = 2;
@@ -432,17 +461,24 @@ export class ArenaRenderer {
     }
 
     // Small cooldown dots for Dash & Dart under HP bar
-    const dashReady = p.dashCooldownTimer <= 0;
     const dartReady = p.dartCooldownTimer <= 0;
-    ctx.fillStyle = dashReady ? '#80ed99' : 'rgba(150,150,160,0.45)';
-    ctx.beginPath();
-    ctx.arc(-6, barY - 5, 2.6, 0, Math.PI * 2);
-    ctx.fill();
+    if (engine.config.dashEnabled) {
+      const dashReady = p.dashCooldownTimer <= 0;
+      ctx.fillStyle = dashReady ? '#80ed99' : 'rgba(150,150,160,0.45)';
+      ctx.beginPath();
+      ctx.arc(-6, barY - 5, 2.6, 0, Math.PI * 2);
+      ctx.fill();
 
-    ctx.fillStyle = dartReady ? p.accentColor : 'rgba(150,150,160,0.45)';
-    ctx.beginPath();
-    ctx.arc(6, barY - 5, 2.6, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.fillStyle = dartReady ? p.accentColor : 'rgba(150,150,160,0.45)';
+      ctx.beginPath();
+      ctx.arc(6, barY - 5, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = dartReady ? p.accentColor : 'rgba(150,150,160,0.45)';
+      ctx.beginPath();
+      ctx.arc(0, barY - 5, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.restore();
   }

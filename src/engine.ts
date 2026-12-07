@@ -83,6 +83,9 @@ export class GameEngine {
       brakeTapTimestamps: [],
       currentMoveFreq: 0,
       currentBrakeFreq: 0,
+      currentTurnRate: 0,
+      gestureBrakeAudioCooldown: 0,
+      gestureStepDustTimer: 0,
       dashTimer: 0,
       dashCooldownTimer: 0,
       dashDir: { x: 1, y: 0 },
@@ -228,10 +231,21 @@ export class GameEngine {
     p.dartCooldownTimer = Math.max(0, p.dartCooldownTimer - dt);
     p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
     p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+    p.gestureBrakeAudioCooldown = Math.max(0, p.gestureBrakeAudioCooldown - dt);
+    p.gestureStepDustTimer = Math.max(0, p.gestureStepDustTimer - dt);
 
-    // Facing direction ONLY changes from stick/arrow input (never moves player on its own!)
+    // Facing direction changes from stick/arrow input OR continuous gesture angular velocity
     if (frame.aimVector) {
       p.facingAngle = Math.atan2(frame.aimVector.y, frame.aimVector.x);
+      p.currentTurnRate = 0;
+    } else if (
+      frame.angularVelocity !== undefined &&
+      Math.abs(frame.angularVelocity) > 1e-4
+    ) {
+      p.facingAngle = normalizeAngle(p.facingAngle + frame.angularVelocity * dt);
+      p.currentTurnRate = frame.angularVelocity;
+    } else {
+      p.currentTurnRate = 0;
     }
 
     // Record discrete Move & Brake button taps
@@ -249,11 +263,25 @@ export class GameEngine {
     );
 
     if (frame.gestureSpeedRatio !== undefined) {
-      p.currentMoveFreq = frame.gestureSpeedRatio * this.config.maxTapFreq;
+      p.currentMoveFreq = Math.max(
+        p.currentMoveFreq,
+        frame.gestureSpeedRatio * this.config.maxTapFreq
+      );
+    }
+    if (frame.gestureBrakeRatio !== undefined && frame.gestureBrakeRatio > 0) {
+      p.currentBrakeFreq = Math.max(
+        p.currentBrakeFreq,
+        frame.gestureBrakeRatio * this.config.maxTapFreq
+      );
     }
 
-    // Trigger Dash
-    if (frame.dashPressed && p.dashCooldownTimer <= 0 && p.dashTimer <= 0) {
+    // Trigger Dash (when dashEnabled is true)
+    if (
+      this.config.dashEnabled &&
+      frame.dashPressed &&
+      p.dashCooldownTimer <= 0 &&
+      p.dashTimer <= 0
+    ) {
       p.dashTimer = this.config.dashDuration;
       p.dashCooldownTimer = this.config.dashCooldown;
       p.dashDir = {
@@ -291,10 +319,15 @@ export class GameEngine {
       let speed = Math.hypot(p.vel.x, p.vel.y);
 
       // Smooth Drift Steering: gradually blend existing velocity heading toward facingAngle
-      if (speed > 1 && this.config.steeringGrip > 0) {
+      // Boost steering grip during continuous gesture turning so velocity follows facingAngle without double-lag
+      const effectiveGrip =
+        frame.angularVelocity !== undefined
+          ? this.config.steeringGrip * 1.85
+          : this.config.steeringGrip;
+      if (speed > 1 && effectiveGrip > 0) {
         const velAngle = Math.atan2(p.vel.y, p.vel.x);
         const diff = normalizeAngle(p.facingAngle - velAngle);
-        const blend = 1 - Math.exp(-this.config.steeringGrip * dt);
+        const blend = 1 - Math.exp(-effectiveGrip * dt);
         const nextAngle = velAngle + diff * blend;
         p.vel.x = Math.cos(nextAngle) * speed;
         p.vel.y = Math.sin(nextAngle) * speed;
@@ -359,13 +392,48 @@ export class GameEngine {
           timer: 0,
           duration: 0.22,
         });
-      } else if (frame.gestureSpeedRatio !== undefined && targetSpeed > speed) {
-        // Smooth acceleration hook for future continuous gesture provider
+      } else if (
+        frame.gestureSpeedRatio !== undefined &&
+        frame.gestureSpeedRatio > 0.02
+      ) {
+        // Continuous walk/jog acceleration along facingAngle while preserving drift steering
         const fx = Math.cos(p.facingAngle);
         const fy = Math.sin(p.facingAngle);
-        const nextSpeed = Math.min(targetSpeed, speed + 700 * dt);
-        p.vel.x = fx * nextSpeed;
-        p.vel.y = fy * nextSpeed;
+        const preSpeed = Math.hypot(p.vel.x, p.vel.y);
+        const capSpeed = Math.max(preSpeed, targetSpeed);
+        const accel = (680 + 840 * frame.gestureSpeedRatio) * dt;
+
+        p.vel.x += fx * accel;
+        p.vel.y += fy * accel;
+
+        const postSpeed = Math.hypot(p.vel.x, p.vel.y);
+        if (postSpeed > capSpeed && postSpeed > 1e-5) {
+          const scale = capSpeed / postSpeed;
+          p.vel.x *= scale;
+          p.vel.y *= scale;
+        }
+
+        if (p.gestureStepDustTimer <= 0) {
+          p.gestureStepDustTimer = Math.max(
+            0.12,
+            0.34 - 0.2 * frame.gestureSpeedRatio
+          );
+          this.particles.push({
+            pos: {
+              x: p.pos.x - fx * p.radius * 0.85,
+              y: p.pos.y - fy * p.radius * 0.85,
+            },
+            vel: {
+              x: -fx * 45 + (Math.random() - 0.5) * 26,
+              y: -fy * 45 + (Math.random() - 0.5) * 26,
+            },
+            radius: 3.5,
+            color: p.accentColor,
+            alpha: 0.55,
+            timer: 0,
+            duration: 0.2,
+          });
+        }
       }
 
       // Natural Momentum Decay (when coasting above targetSpeed or stopped pressing Move)
@@ -398,8 +466,23 @@ export class GameEngine {
         this.spawnBurstParticles(p.pos, '#ffe66d', 5, 95);
       }
 
-      // Extra continuous brake drag while actively mashing Brake
-      if (p.currentBrakeFreq > 0.5 && speed > 0) {
+      // Extra continuous brake drag while actively mashing Brake or Squatting
+      if (frame.gestureBrakeRatio !== undefined && frame.gestureBrakeRatio > 0.04 && speed > 0) {
+        // Faster squat -> larger gestureBrakeRatio -> sharper braking deceleration
+        const squatDecel =
+          this.config.brakePower * (2.2 + 5.8 * frame.gestureBrakeRatio) * frame.gestureBrakeRatio * dt;
+        const nextSpeed = Math.max(0, speed - squatDecel);
+        const scale = nextSpeed / speed;
+        p.vel.x *= scale;
+        p.vel.y *= scale;
+        speed = nextSpeed;
+
+        if (frame.gestureBrakeRatio > 0.35 && p.gestureBrakeAudioCooldown <= 0) {
+          p.gestureBrakeAudioCooldown = 0.28;
+          this.sounds.onBrake?.();
+          this.spawnBurstParticles(p.pos, '#ffe66d', 4, 85);
+        }
+      } else if (p.currentBrakeFreq > 0.5 && speed > 0) {
         const extraDecel = this.config.brakePower * p.currentBrakeFreq * 0.75 * dt;
         const nextSpeed = Math.max(0, speed - extraDecel);
         const scale = nextSpeed / speed;

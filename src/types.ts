@@ -36,6 +36,7 @@ export interface GameConfig {
   brakePower: number; // speed reduction per Brake tap (scales with brake tap freq)
 
   // Dash
+  dashEnabled: boolean;
   dashSpeed: number;
   dashDuration: number;
   dashCooldown: number;
@@ -69,12 +70,16 @@ export interface GameConfig {
 export interface PlayerControlFrame {
   /** Normalized or raw aim vector. Null when stick/keys are neutral (keeps previous facing). */
   aimVector: Vec2 | null;
+  /** Optional continuous angular turn velocity in rad/s (- = Counterclockwise, + = Clockwise). */
+  angularVelocity?: number;
   /** Number of discrete Move button presses since last frame */
   moveTaps: number;
-  /** Optional continuous speed ratio [0..1] hook for future camera gesture recognizers */
+  /** Optional continuous speed ratio [0..1] from camera walk/jog cadence */
   gestureSpeedRatio?: number;
   /** Number of discrete Brake button presses since last frame */
   brakeTaps: number;
+  /** Optional continuous brake intensity [0..1.5] from squat depth & drop speed */
+  gestureBrakeRatio?: number;
   /** Rising-edge Dash press */
   dashPressed: boolean;
   /** Rising-edge Melee attack press */
@@ -142,11 +147,14 @@ export interface PlayerState {
   hp: number;
   wins: number;
 
-  // Tap-frequency tracking
+  // Tap-frequency & turn-rate tracking
   moveTapTimestamps: number[];
   brakeTapTimestamps: number[];
   currentMoveFreq: number; // live Hz for UI/physics
   currentBrakeFreq: number;
+  currentTurnRate: number; // rad/s (- = CCW, + = CW)
+  gestureBrakeAudioCooldown: number;
+  gestureStepDustTimer: number;
 
   // Dash
   dashTimer: number;

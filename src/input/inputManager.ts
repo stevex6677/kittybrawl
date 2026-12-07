@@ -76,12 +76,14 @@ export class InputManager {
     | null = null;
 
   /**
-   * Optional hook for future camera/gesture input provider.
-   * When set and returning a non-null frame, overrides or merges with controller/keyboard.
+   * Optional hook for camera/gesture input provider.
+   * When set and returning a non-null frame, merges seamlessly with controller/keyboard.
    */
   private externalGestureProvider:
     | ((playerId: PlayerId) => PlayerControlFrame | null)
     | null = null;
+
+  private externalConfirmProvider: (() => boolean) | null = null;
 
   public inputBlocked = false;
 
@@ -107,9 +109,11 @@ export class InputManager {
   }
 
   public setGestureProvider(
-    provider: ((playerId: PlayerId) => PlayerControlFrame | null) | null
+    provider: ((playerId: PlayerId) => PlayerControlFrame | null) | null,
+    confirmProvider: (() => boolean) | null = null
   ): void {
     this.externalGestureProvider = provider;
+    this.externalConfirmProvider = confirmProvider;
   }
 
   public startCapture(cb: (capture: RebindCapture) => void): void {
@@ -307,6 +311,9 @@ export class InputManager {
         }
       }
     }
+    if (this.externalConfirmProvider && this.externalConfirmProvider()) {
+      return true;
+    }
     return (this.keyTapCounts.get('Space') ?? 0) > 0 || (this.keyTapCounts.get('Enter') ?? 0) > 0;
   }
 
@@ -326,10 +333,9 @@ export class InputManager {
     playerId: PlayerId,
     pads: readonly (Gamepad | null)[]
   ): PlayerControlFrame {
-    if (this.externalGestureProvider) {
-      const ext = this.externalGestureProvider(playerId);
-      if (ext) return ext;
-    }
+    const gestureFrame = this.externalGestureProvider
+      ? this.externalGestureProvider(playerId)
+      : null;
 
     const bind = this.bindings[playerId];
     const kb = bind.keyboard;
@@ -391,16 +397,30 @@ export class InputManager {
     }
 
     const aimMag = Math.hypot(aimX, aimY);
-    const aimVector: Vec2 | null =
+    const kbGpAim: Vec2 | null =
       aimMag > 0.01 ? { x: aimX / aimMag, y: aimY / aimMag } : null;
 
+    if (!gestureFrame) {
+      return {
+        aimVector: kbGpAim,
+        moveTaps,
+        brakeTaps,
+        dashPressed,
+        meleePressed,
+        dartPressed,
+      };
+    }
+
     return {
-      aimVector,
-      moveTaps,
-      brakeTaps,
-      dashPressed,
-      meleePressed,
-      dartPressed,
+      aimVector: kbGpAim ?? gestureFrame.aimVector,
+      angularVelocity: kbGpAim ? undefined : gestureFrame.angularVelocity,
+      moveTaps: moveTaps + gestureFrame.moveTaps,
+      gestureSpeedRatio: gestureFrame.gestureSpeedRatio,
+      brakeTaps: brakeTaps + gestureFrame.brakeTaps,
+      gestureBrakeRatio: gestureFrame.gestureBrakeRatio,
+      dashPressed: dashPressed || gestureFrame.dashPressed,
+      meleePressed: meleePressed || gestureFrame.meleePressed,
+      dartPressed: dartPressed || gestureFrame.dartPressed,
     };
   }
 

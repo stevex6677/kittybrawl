@@ -15,6 +15,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   brakePower: 110,
 
   // Dash
+  dashEnabled: true,
   dashSpeed: 800,
   dashDuration: 0.14,
   dashCooldown: 1.1,

@@ -1,0 +1,261 @@
+import { PlayerControlFrame, PlayerId } from '../../types';
+import { CameraOverlayRenderer } from './cameraOverlayRenderer';
+import {
+  ActiveZoneSplit,
+  DEFAULT_GESTURE_CONFIG,
+  GestureCameraStatus,
+  GestureControlConfig,
+  GestureDebugEvent,
+  PlayerGestureSnapshot,
+} from './gestureTypes';
+import { PlayerGestureRecognizer } from './playerGestureRecognizer';
+import { PlayerZoneAssigner } from './playerZoneAssigner';
+import { PoseDetector, VideoDeviceOption } from './poseDetector';
+
+export { DEFAULT_GESTURE_CONFIG };
+
+const GESTURE_CONFIG_STORAGE_KEY = 'dart_fu_gesture_config_v4';
+
+function loadGestureConfig(): GestureControlConfig {
+  try {
+    const raw = localStorage.getItem(GESTURE_CONFIG_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_GESTURE_CONFIG };
+    return { ...DEFAULT_GESTURE_CONFIG, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_GESTURE_CONFIG };
+  }
+}
+
+function saveGestureConfig(cfg: GestureControlConfig): void {
+  try {
+    localStorage.setItem(GESTURE_CONFIG_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Coordinates webcam capture, 1P/2P camera zone splitting, per-player full-body gesture recognition,
+ * and live preview rendering without splitting or altering the shared game arena.
+ */
+export class GestureController {
+  private detector = new PoseDetector();
+  private zoneAssigner = new PlayerZoneAssigner();
+  private recognizers: [PlayerGestureRecognizer, PlayerGestureRecognizer] = [
+    new PlayerGestureRecognizer(0),
+    new PlayerGestureRecognizer(1),
+  ];
+  private overlayRenderer: CameraOverlayRenderer | null = null;
+
+  private config: GestureControlConfig = loadGestureConfig();
+  private status: GestureCameraStatus = { state: 'off' };
+  private activeZoneSplit: ActiveZoneSplit = 'single';
+  private zoneBounds: [[number, number], [number, number]] = [
+    [0, 1],
+    [0.5, 1],
+  ];
+  private activeDeviceId: string | undefined = undefined;
+  private debugMode = false;
+  private debugEventHistory: GestureDebugEvent[] = [];
+
+  private statusListeners = new Set<(status: GestureCameraStatus) => void>();
+
+  public setDebugMode(enabled: boolean): void {
+    this.debugMode = enabled;
+  }
+
+  public isDebugMode(): boolean {
+    return this.debugMode;
+  }
+
+  public getDebugEvents(): readonly GestureDebugEvent[] {
+    return this.debugEventHistory;
+  }
+
+  public clearDebugEvents(): void {
+    this.debugEventHistory = [];
+  }
+
+  public attachPreviewCanvas(canvas: HTMLCanvasElement): void {
+    this.overlayRenderer = new CameraOverlayRenderer(canvas);
+  }
+
+  public onStatusChange(cb: (status: GestureCameraStatus) => void): () => void {
+    this.statusListeners.add(cb);
+    cb(this.status);
+    return () => this.statusListeners.delete(cb);
+  }
+
+  private setStatus(next: GestureCameraStatus): void {
+    this.status = next;
+    for (const cb of this.statusListeners) {
+      cb(next);
+    }
+  }
+
+  public getStatus(): GestureCameraStatus {
+    return this.status;
+  }
+
+  public isActive(): boolean {
+    return this.status.state === 'active';
+  }
+
+  public getConfig(): GestureControlConfig {
+    return this.config;
+  }
+
+  public updateConfig(patch: Partial<GestureControlConfig>): GestureControlConfig {
+    this.config = { ...this.config, ...patch };
+    saveGestureConfig(this.config);
+    return this.config;
+  }
+
+  public resetConfigToDefaults(): GestureControlConfig {
+    this.config = { ...DEFAULT_GESTURE_CONFIG };
+    saveGestureConfig(this.config);
+    return this.config;
+  }
+
+  public async listCameras(): Promise<VideoDeviceOption[]> {
+    return this.detector.listCameras();
+  }
+
+  public getActiveDeviceId(): string | undefined {
+    return this.activeDeviceId;
+  }
+
+  public async enableCamera(deviceId?: string): Promise<void> {
+    this.activeDeviceId = deviceId;
+    this.setStatus({
+      state: 'loading',
+      message: 'Loading MediaPipe Pose & opening camera...',
+    });
+
+    try {
+      await this.detector.startCamera(deviceId);
+      this.zoneAssigner.reset();
+      this.recognizers[0].resetAll();
+      this.recognizers[1].resetAll();
+      this.setStatus({
+        state: 'active',
+        fps: 0,
+        zoneSplit: this.config.zoneMode === '2p' ? 'split' : 'single',
+        detectedCount: 0,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to access webcam.';
+      this.setStatus({ state: 'error', message: msg });
+      throw err;
+    }
+  }
+
+  public disableCamera(): void {
+    this.detector.stopCamera();
+    this.zoneAssigner.reset();
+    this.recognizers[0].resetAll();
+    this.recognizers[1].resetAll();
+    this.setStatus({ state: 'off' });
+  }
+
+  public calibrateNeutralPose(): void {
+    this.recognizers[0].triggerNeutralCalibration();
+    this.recognizers[1].triggerNeutralCalibration();
+  }
+
+  /**
+   * Called once per animation frame before polling InputManager.
+   * Pose inference only executes when the webcam provides a fresh video frame (~30Hz).
+   */
+  public tick(nowMs: number): void {
+    if (this.status.state === 'active') {
+      const { updated, poses } = this.detector.detectIfNewFrame(nowMs);
+      if (updated) {
+        const assigned = this.zoneAssigner.assign(
+          poses,
+          this.config.zoneMode,
+          nowMs
+        );
+        this.activeZoneSplit = assigned.zoneSplit;
+        this.zoneBounds = assigned.zoneBoundsByPlayer;
+
+        this.recognizers[0].processPose(
+          assigned.posesByPlayer[0],
+          this.config,
+          nowMs
+        );
+        this.recognizers[1].processPose(
+          assigned.posesByPlayer[1],
+          this.config,
+          nowMs
+        );
+
+        const e0 = this.recognizers[0].drainDebugEvents();
+        const e1 = this.recognizers[1].drainDebugEvents();
+        if (e0.length > 0 || e1.length > 0) {
+          this.debugEventHistory.push(...e0, ...e1);
+          if (this.debugEventHistory.length > 80) {
+            this.debugEventHistory.splice(0, this.debugEventHistory.length - 80);
+          }
+        }
+
+        const detectedCount =
+          (assigned.posesByPlayer[0] ? 1 : 0) +
+          (assigned.posesByPlayer[1] ? 1 : 0);
+
+        this.status = {
+          state: 'active',
+          fps: this.detector.getInferenceFps(),
+          zoneSplit: this.activeZoneSplit,
+          detectedCount,
+        };
+      }
+    }
+
+    if (this.overlayRenderer && this.status.state !== 'off') {
+      this.overlayRenderer.render(
+        this.detector.getVideoElement(),
+        this.status,
+        this.activeZoneSplit,
+        this.getSnapshots(nowMs),
+        nowMs,
+        this.debugMode
+      );
+    }
+  }
+
+  public pollPlayerFrame = (playerId: PlayerId): PlayerControlFrame | null => {
+    if (this.status.state !== 'active') return null;
+    if (playerId === 1 && this.activeZoneSplit === 'single') {
+      // In 1P camera mode, leave Player 2 unbound from camera so Keyboard/Gamepad controls P2
+      return null;
+    }
+    return this.recognizers[playerId].pollControlFrame(performance.now());
+  };
+
+  /**
+   * Allows starting the next round hands-free via a slash or forward lean after KO grace delay.
+   */
+  public pollConfirmGesture(allowConfirm: boolean): boolean {
+    if (this.status.state !== 'active') return false;
+    if (!allowConfirm) {
+      this.recognizers[0].clearConfirmGesture();
+      this.recognizers[1].clearConfirmGesture();
+      return false;
+    }
+    const c0 = this.recognizers[0].consumeConfirmGesture();
+    const c1 = this.recognizers[1].consumeConfirmGesture();
+    return c0 || c1;
+  }
+
+  public getSnapshots(nowMs = performance.now()): [
+    PlayerGestureSnapshot,
+    PlayerGestureSnapshot,
+  ] {
+    return [
+      this.recognizers[0].getSnapshot(this.zoneBounds[0], nowMs),
+      this.recognizers[1].getSnapshot(this.zoneBounds[1], nowMs),
+    ];
+  }
+}
