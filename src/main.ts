@@ -34,6 +34,11 @@ function loop(now: number): void {
   // Process new webcam pose frames (non-blocking ~30Hz) & update preview overlay
   gesture.tick(now);
 
+  // Controller Start/+ opens the pause menu (it confirms "next round" on the KO screen instead)
+  if (input.pollMenuPressed() && engine.winnerId === null) {
+    ui.toggleMenu();
+  }
+
   // Allow starting next round via controller button / Space / Enter / Slash gesture when KO overlay is visible
   if (engine.winnerId !== null && !engine.paused) {
     roundOverElapsedSec += dt;

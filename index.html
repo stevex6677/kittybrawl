@@ -3,73 +3,134 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Dart Fu — 2P Arena MVP</title>
+    <title>Dart Fu — 2P Arena</title>
   </head>
   <body>
     <div id="app">
-      <!-- Top HUD -->
-      <header class="hud-bar">
-        <div class="player-hud p1-hud">
-          <div class="player-hud-top">
-            <span class="player-badge p1-badge">P1</span>
-            <span class="player-wins" id="p1-wins">Wins: 0</span>
-            <span class="controller-pill" id="p1-pad-status">Keyboard</span>
-          </div>
-          <div class="hp-track">
-            <div class="hp-fill p1-fill" id="p1-hp-fill"></div>
-            <span class="hp-label" id="p1-hp-text">100 / 100 HP</span>
-          </div>
-          <div class="telemetry-row" id="p1-telemetry">
-            Tap: 0.0 Hz · Speed: 0
-          </div>
-        </div>
-
-        <div class="center-toolbar">
-          <div class="game-title">DART FU</div>
-          <div class="toolbar-actions">
-            <select id="map-select" title="Select Arena Map"></select>
-            <button id="btn-restart" class="btn">Restart</button>
-            <button id="btn-gesture" class="btn btn-gesture">Gesture Cam: OFF</button>
-            <button id="btn-debug-lab" class="btn btn-debug" title="Open Under-the-Hood Gesture Recognition Debug Lab &amp; Solo Practice Sandbox">Debug Lab</button>
-            <button id="btn-controls" class="btn btn-accent">Controllers &amp; Keys</button>
-            <button id="btn-settings" class="btn">Settings</button>
-            <button id="btn-mute" class="btn">Sound: ON</button>
-          </div>
-        </div>
-
-        <div class="player-hud p2-hud">
-          <div class="player-hud-top">
-            <span class="controller-pill" id="p2-pad-status">Keyboard</span>
-            <span class="player-wins" id="p2-wins">Wins: 0</span>
-            <span class="player-badge p2-badge">P2</span>
-          </div>
-          <div class="hp-track">
-            <div class="hp-fill p2-fill" id="p2-hp-fill"></div>
-            <span class="hp-label" id="p2-hp-text">100 / 100 HP</span>
-          </div>
-          <div class="telemetry-row" id="p2-telemetry">
-            Tap: 0.0 Hz · Speed: 0
-          </div>
-        </div>
-      </header>
-
-      <!-- Main Arena + Optional Gesture Camera Tracking Dock (arena itself is never split) -->
+      <!-- Main Full-Screen 2.5D Stage + Optional Gesture Camera Tracking Dock (arena itself is never split) -->
       <div class="stage-layout">
         <main class="stage-wrap">
           <canvas id="game-canvas"></canvas>
 
-          <!-- Round Over Overlay -->
-          <div id="round-overlay" class="overlay hidden">
-            <div class="round-card">
-              <h2 id="winner-title">Player 1 Wins!</h2>
-              <p id="winner-subtitle">Score: 1 – 0</p>
-              <div class="round-actions">
-                <button id="btn-next-round" class="btn btn-primary btn-lg">
-                  Next Round (Space / Start / Btn A / Slash)
+          <!-- Floating in-game HUD (sits over the backdrop strip above the arena) -->
+          <div class="hud" id="hud">
+            <div class="hud-player p1">
+              <div class="hud-player-top">
+                <span class="hud-badge">P1</span>
+                <span class="hud-pad" id="p1-pad-status">⌨ Keyboard</span>
+              </div>
+              <div class="hud-hp">
+                <div class="hud-hp-ghost" id="p1-hp-ghost"></div>
+                <div class="hud-hp-fill" id="p1-hp-fill"></div>
+                <span class="hud-hp-text" id="p1-hp-text">100</span>
+              </div>
+              <div class="hud-telemetry hidden" id="p1-telemetry"></div>
+            </div>
+
+            <div class="hud-center">
+              <div class="hud-score">
+                <span class="hud-score-p1" id="p1-wins">0</span>
+                <span class="hud-score-sep">:</span>
+                <span class="hud-score-p2" id="p2-wins">0</span>
+              </div>
+              <div class="hud-center-btns">
+                <button class="hud-menu-btn" id="btn-menu" title="Menu (Esc)">
+                  <span class="hud-menu-icon">&#9776;</span> Menu <kbd>Esc</kbd>
                 </button>
-                <button id="btn-reset-match" class="btn">Reset Match Score</button>
+                <button
+                  class="hud-menu-btn hud-gesture-btn"
+                  id="btn-gesture"
+                  title="Toggle Webcam Full-Body Gesture Control"
+                >
+                  Gesture Cam: OFF
+                </button>
+                <button
+                  class="hud-menu-btn hud-debug-btn"
+                  id="btn-debug-lab"
+                  title="Open Under-the-Hood Gesture Recognition Debug Lab &amp; Solo Practice Sandbox"
+                >
+                  Debug Lab
+                </button>
               </div>
             </div>
+
+            <div class="hud-player p2">
+              <div class="hud-player-top">
+                <span class="hud-pad" id="p2-pad-status">⌨ Keyboard</span>
+                <span class="hud-badge">P2</span>
+              </div>
+              <div class="hud-hp">
+                <div class="hud-hp-ghost" id="p2-hp-ghost"></div>
+                <div class="hud-hp-fill" id="p2-hp-fill"></div>
+                <span class="hud-hp-text" id="p2-hp-text">100</span>
+              </div>
+              <div class="hud-telemetry hidden" id="p2-telemetry"></div>
+            </div>
+          </div>
+
+          <!-- Round Over banner -->
+          <div id="round-overlay" class="round-overlay hidden">
+            <div class="round-card">
+              <div class="round-kicker">K.O.</div>
+              <h2 id="winner-title">Player 1 Wins!</h2>
+              <p id="winner-subtitle">P1 1 – 0 P2</p>
+              <div class="round-actions">
+                <button id="btn-next-round" class="btn btn-primary btn-lg">
+                  Next Round <kbd>Space</kbd>
+                </button>
+                <button id="btn-reset-match" class="btn">Reset Score</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pause menu -->
+          <div id="pause-menu" class="pause-menu hidden">
+            <div class="menu-card">
+              <header class="menu-header">
+                <div>
+                  <div class="menu-title">DART FU</div>
+                  <div class="menu-subtitle">Paused</div>
+                </div>
+                <div class="menu-score" id="menu-score">P1 0 – 0 P2</div>
+              </header>
+
+              <div class="menu-actions">
+                <button id="btn-resume" class="btn btn-primary btn-lg">
+                  Resume <kbd>Esc</kbd>
+                </button>
+                <button id="btn-restart" class="btn btn-lg">Restart Round</button>
+                <button id="btn-reset-match-menu" class="btn btn-lg">Reset Score</button>
+              </div>
+
+              <section class="menu-section">
+                <h3>Arena</h3>
+                <div class="map-grid" id="map-grid"></div>
+              </section>
+
+              <section class="menu-section menu-options">
+                <button id="btn-menu-gesture" class="btn btn-gesture">
+                  Gesture Cam: OFF
+                </button>
+                <button id="btn-menu-debug-lab" class="btn btn-debug">
+                  Debug Lab
+                </button>
+                <button id="btn-controls" class="btn btn-accent">
+                  Controllers &amp; Keys
+                </button>
+                <button id="btn-settings" class="btn">Game Settings</button>
+                <button id="btn-mute" class="btn">Sound: ON</button>
+                <button id="btn-telemetry" class="btn">Telemetry: OFF</button>
+              </section>
+
+              <section class="menu-section">
+                <h3>How to Play</h3>
+                <div class="cheatsheet" id="controls-hint-bar"></div>
+              </section>
+            </div>
+          </div>
+
+          <div class="menu-tip" id="menu-tip">
+            Press <kbd>Esc</kbd> or <kbd>Start</kbd> for menu
           </div>
         </main>
 
@@ -81,7 +142,11 @@
               <span id="gesture-status-pill" class="gesture-status-pill">Off</span>
             </div>
             <div class="gesture-dock-actions">
-              <button id="btn-gesture-debug-toggle" class="btn btn-sm btn-debug" title="Toggle under-the-hood debug vectors, oscilloscope &amp; gate breakdown">
+              <button
+                id="btn-gesture-debug-toggle"
+                class="btn btn-sm btn-debug"
+                title="Toggle under-the-hood debug vectors, oscilloscope &amp; gate breakdown"
+              >
                 Debug: OFF
               </button>
               <button id="btn-gesture-toggle-power" class="btn btn-sm btn-primary">
@@ -98,11 +163,17 @@
           </div>
 
           <div class="gesture-controls-row">
-            <select id="gesture-rotate-mode" title="Choose Rotation Gesture Mode (Option 1 vs Option 2)">
+            <select
+              id="gesture-rotate-mode"
+              title="Choose Rotation Gesture Mode (Option 1 vs Option 2)"
+            >
               <option value="body-lean">Rotate: 1. Body Lean + Twist</option>
               <option value="steering-wheel">Rotate: 2. Steering Wheel Hands</option>
             </select>
-            <select id="gesture-zone-mode" title="1P Full Camera or 2P Half-Split Tracking Zones">
+            <select
+              id="gesture-zone-mode"
+              title="1P Full Camera or 2P Half-Split Tracking Zones"
+            >
               <option value="auto">Zones: Auto (1–2P)</option>
               <option value="1p">1P Full Camera Zone</option>
               <option value="2p">2P Split Half Zones</option>
@@ -115,7 +186,10 @@
             >
               Calibrate Upright
             </button>
-            <label class="debug-check gesture-dash-toggle" title="Enable or disable Dash mechanic &amp; forward-lean Dash gesture">
+            <label
+              class="debug-check gesture-dash-toggle"
+              title="Enable or disable Dash mechanic &amp; forward-lean Dash gesture"
+            >
               <input type="checkbox" id="gesture-dash-enabled" checked />
               <span>Dash</span>
             </label>
@@ -130,11 +204,15 @@
               </div>
               <div class="meter-row">
                 <span>Walk</span>
-                <div class="meter-bar"><div id="g-p1-walk" class="meter-fill p1-fill"></div></div>
+                <div class="meter-bar">
+                  <div id="g-p1-walk" class="meter-fill p1-fill"></div>
+                </div>
               </div>
               <div class="meter-row">
                 <span>Squat</span>
-                <div class="meter-bar"><div id="g-p1-squat" class="meter-fill brake-fill"></div></div>
+                <div class="meter-bar">
+                  <div id="g-p1-squat" class="meter-fill brake-fill"></div>
+                </div>
               </div>
               <div class="meter-row">
                 <span>Lean</span>
@@ -142,7 +220,9 @@
               </div>
               <div class="meter-row">
                 <span>Dash</span>
-                <div class="meter-bar"><div id="g-p1-dash" class="meter-fill dash-fill"></div></div>
+                <div class="meter-bar">
+                  <div id="g-p1-dash" class="meter-fill dash-fill"></div>
+                </div>
               </div>
             </div>
 
@@ -153,11 +233,15 @@
               </div>
               <div class="meter-row">
                 <span>Walk</span>
-                <div class="meter-bar"><div id="g-p2-walk" class="meter-fill p2-fill"></div></div>
+                <div class="meter-bar">
+                  <div id="g-p2-walk" class="meter-fill p2-fill"></div>
+                </div>
               </div>
               <div class="meter-row">
                 <span>Squat</span>
-                <div class="meter-bar"><div id="g-p2-squat" class="meter-fill brake-fill"></div></div>
+                <div class="meter-bar">
+                  <div id="g-p2-squat" class="meter-fill brake-fill"></div>
+                </div>
               </div>
               <div class="meter-row">
                 <span>Lean</span>
@@ -165,7 +249,9 @@
               </div>
               <div class="meter-row">
                 <span>Dash</span>
-                <div class="meter-bar"><div id="g-p2-dash" class="meter-fill dash-fill"></div></div>
+                <div class="meter-bar">
+                  <div id="g-p2-dash" class="meter-fill dash-fill"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -175,19 +261,34 @@
             <div class="debug-section-toolbar">
               <div class="debug-toolbar-left">
                 <span class="debug-badge">DEBUG LAB</span>
-                <select id="debug-inspect-player" title="Choose player to inspect in oscilloscope &amp; gate matrix">
+                <select
+                  id="debug-inspect-player"
+                  title="Choose player to inspect in oscilloscope &amp; gate matrix"
+                >
                   <option value="0">Inspect: P1</option>
                   <option value="1">Inspect: P2</option>
                 </select>
               </div>
               <div class="debug-toolbar-right">
-                <button id="btn-debug-freeze" class="btn btn-sm" title="Freeze waveform &amp; metrics so you can walk up and inspect (Shortcut: B)">
+                <button
+                  id="btn-debug-freeze"
+                  class="btn btn-sm"
+                  title="Freeze waveform &amp; metrics so you can walk up and inspect (Shortcut: B)"
+                >
                   Freeze [B]
                 </button>
-                <button id="btn-debug-copy" class="btn btn-sm" title="Copy JSON snapshot of thresholds, metrics &amp; event log">
+                <button
+                  id="btn-debug-copy"
+                  class="btn btn-sm"
+                  title="Copy JSON snapshot of thresholds, metrics &amp; event log"
+                >
                   Copy JSON
                 </button>
-                <button id="btn-debug-clear" class="btn btn-sm" title="Clear graph &amp; event history">
+                <button
+                  id="btn-debug-clear"
+                  class="btn btn-sm"
+                  title="Clear graph &amp; event history"
+                >
                   Clear
                 </button>
               </div>
@@ -195,16 +296,25 @@
 
             <!-- Solo Playtest Sandbox Controls -->
             <div class="debug-sandbox-bar">
-              <select id="debug-p2-bot" title="Optional P2 practice bot for solo gesture playtesting">
+              <select
+                id="debug-p2-bot"
+                title="Optional P2 practice bot for solo gesture playtesting"
+              >
                 <option value="off">P2: Normal (Cam / Keys)</option>
                 <option value="dummy">P2: Moving Target Dummy</option>
                 <option value="sparring">P2: Sparring Practice Bot</option>
               </select>
-              <label class="debug-check" title="Keep HP regenerating &amp; prevent round KO while testing">
+              <label
+                class="debug-check"
+                title="Keep HP regenerating &amp; prevent round KO while testing"
+              >
                 <input type="checkbox" id="debug-infinite-hp" />
                 <span>Infinite HP</span>
               </label>
-              <label class="debug-check" title="Reduce Dash/Melee/Dart game cooldowns to ~0.15s for rapid testing">
+              <label
+                class="debug-check"
+                title="Reduce Dash/Melee/Dart game cooldowns to ~0.15s for rapid testing"
+              >
                 <input type="checkbox" id="debug-fast-cd" />
                 <span>Fast CDs</span>
               </label>
@@ -224,18 +334,26 @@
               <span class="debug-log-hint">Explains why gestures fired or were blocked</span>
             </div>
             <div id="gesture-debug-log" class="gesture-debug-log">
-              <div class="debug-log-empty">Perform gestures to see live triggers &amp; near-miss diagnostics...</div>
+              <div class="debug-log-empty">
+                Perform gestures to see live triggers &amp; near-miss diagnostics...
+              </div>
             </div>
           </section>
 
           <!-- Concise Full-Body Gesture Guide -->
           <div class="gesture-legend">
-            <div id="gesture-legend-move"><strong>Move:</strong> Walk / run (raise feet ≥15cm · 1.0Hz = 10% .. 3.0Hz = 100%)</div>
+            <div id="gesture-legend-move">
+              <strong>Move:</strong> Walk / run (raise feet ≥15cm · 1.0Hz = 10% .. 3.0Hz = 100%)
+            </div>
             <div><strong>Brake:</strong> Squat down (faster drop = harder brake)</div>
-            <div id="gesture-legend-rotate"><strong>Rotate:</strong> Lean / twist upper body Left (CCW) or Right (CW)</div>
+            <div id="gesture-legend-rotate">
+              <strong>Rotate:</strong> Lean / twist upper body Left (CCW) or Right (CW)
+            </div>
             <div><strong>Melee:</strong> 2-hand diagonal slash (↗↙ or ↖↘ together)</div>
             <div><strong>Darts:</strong> Inward X-slash (L: ↖↘ + R: ↗↙ crossing)</div>
-            <div id="gesture-legend-dash"><strong>Dash:</strong> Bow / lean chest forward (~28°)</div>
+            <div id="gesture-legend-dash">
+              <strong>Dash:</strong> Bow / lean chest forward (~28°)
+            </div>
           </div>
 
           <!-- Grouped Configuration Cards (Auto-Saved) -->
@@ -248,9 +366,6 @@
           </section>
         </aside>
       </div>
-
-      <!-- Bottom Quick Controls Bar -->
-      <footer class="controls-hint-bar" id="controls-hint-bar"></footer>
 
       <!-- Settings Modal -->
       <div id="settings-modal" class="modal-backdrop hidden">

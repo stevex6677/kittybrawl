@@ -1,7 +1,7 @@
 import { ArenaMap, RectObstacle, Vec2 } from './types';
 
 export const ARENA_WIDTH = 1200;
-export const ARENA_HEIGHT = 750;
+export const ARENA_HEIGHT = 900;
 const WALL_THICKNESS = 28;
 
 function outerWalls(): RectObstacle[] {
@@ -32,27 +32,27 @@ export const ARENA_MAPS: ArenaMap[] = [
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
-      { x: 150, y: 375 },
-      { x: 1050, y: 375 },
+      { x: 150, y: 450 },
+      { x: 1050, y: 450 },
     ],
     facing: [0, Math.PI],
     obstacles: [
       ...outerWalls(),
       // Center twin pillars
-      { x: 568, y: 215, w: 64, h: 90, kind: 'pillar' },
-      { x: 568, y: 445, w: 64, h: 90, kind: 'pillar' },
+      { x: 568, y: 267, w: 64, h: 90, kind: 'pillar' },
+      { x: 568, y: 543, w: 64, h: 90, kind: 'pillar' },
       // Left cover L-blocks & crates
-      { x: 280, y: 150, w: 110, h: 36, kind: 'wall' },
-      { x: 280, y: 186, w: 36, h: 80, kind: 'wall' },
-      { x: 280, y: 484, w: 36, h: 80, kind: 'wall' },
-      { x: 280, y: 564, w: 110, h: 36, kind: 'wall' },
-      { x: 380, y: 345, w: 60, h: 60, kind: 'crate' },
+      { x: 280, y: 184, w: 110, h: 36, kind: 'wall' },
+      { x: 280, y: 223, w: 36, h: 96, kind: 'wall' },
+      { x: 280, y: 581, w: 36, h: 96, kind: 'wall' },
+      { x: 280, y: 680, w: 110, h: 36, kind: 'wall' },
+      { x: 380, y: 420, w: 60, h: 60, kind: 'crate' },
       // Right cover L-blocks & crates (mirrored)
-      { x: 810, y: 150, w: 110, h: 36, kind: 'wall' },
-      { x: 884, y: 186, w: 36, h: 80, kind: 'wall' },
-      { x: 884, y: 484, w: 36, h: 80, kind: 'wall' },
-      { x: 810, y: 564, w: 110, h: 36, kind: 'wall' },
-      { x: 760, y: 345, w: 60, h: 60, kind: 'crate' },
+      { x: 810, y: 184, w: 110, h: 36, kind: 'wall' },
+      { x: 884, y: 223, w: 36, h: 96, kind: 'wall' },
+      { x: 884, y: 581, w: 36, h: 96, kind: 'wall' },
+      { x: 810, y: 680, w: 110, h: 36, kind: 'wall' },
+      { x: 760, y: 420, w: 60, h: 60, kind: 'crate' },
     ],
   },
   {
@@ -61,22 +61,22 @@ export const ARENA_MAPS: ArenaMap[] = [
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
-      { x: 150, y: 150 },
-      { x: 1050, y: 600 },
+      { x: 150, y: 180 },
+      { x: 1050, y: 720 },
     ],
     facing: [0, Math.PI],
     obstacles: [
       ...outerWalls(),
       // Central hub block
-      { x: 550, y: 325, w: 100, h: 100, kind: 'pillar' },
+      { x: 550, y: 400, w: 100, h: 100, kind: 'pillar' },
       // Vertical dividers with drift gaps
-      { x: 582, y: 95, w: 36, h: 130, kind: 'wall' },
-      { x: 582, y: 525, w: 36, h: 130, kind: 'wall' },
+      { x: 582, y: 114, w: 36, h: 156, kind: 'wall' },
+      { x: 582, y: 630, w: 36, h: 156, kind: 'wall' },
       // Side cover crates
-      { x: 300, y: 240, w: 72, h: 72, kind: 'crate' },
-      { x: 828, y: 438, w: 72, h: 72, kind: 'crate' },
-      { x: 300, y: 470, w: 120, h: 40, kind: 'wall' },
-      { x: 780, y: 240, w: 120, h: 40, kind: 'wall' },
+      { x: 300, y: 295, w: 72, h: 72, kind: 'crate' },
+      { x: 828, y: 533, w: 72, h: 72, kind: 'crate' },
+      { x: 300, y: 568, w: 120, h: 40, kind: 'wall' },
+      { x: 780, y: 292, w: 120, h: 40, kind: 'wall' },
     ],
   },
   {
@@ -85,19 +85,119 @@ export const ARENA_MAPS: ArenaMap[] = [
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
-      { x: 160, y: 375 },
-      { x: 1040, y: 375 },
+      { x: 160, y: 450 },
+      { x: 1040, y: 450 },
     ],
     facing: [0, Math.PI],
     obstacles: [
       ...outerWalls(),
-      { x: 340, y: 185, w: 68, h: 68, kind: 'pillar' },
-      { x: 340, y: 497, w: 68, h: 68, kind: 'pillar' },
-      { x: 566, y: 341, w: 68, h: 68, kind: 'crate' },
-      { x: 566, y: 135, w: 68, h: 56, kind: 'pillar' },
-      { x: 566, y: 559, w: 68, h: 56, kind: 'pillar' },
-      { x: 792, y: 185, w: 68, h: 68, kind: 'pillar' },
-      { x: 792, y: 497, w: 68, h: 68, kind: 'pillar' },
+      { x: 340, y: 229, w: 68, h: 68, kind: 'pillar' },
+      { x: 340, y: 603, w: 68, h: 68, kind: 'pillar' },
+      { x: 566, y: 416, w: 68, h: 68, kind: 'crate' },
+      { x: 566, y: 168, w: 68, h: 56, kind: 'pillar' },
+      { x: 566, y: 676, w: 68, h: 56, kind: 'pillar' },
+      { x: 792, y: 229, w: 68, h: 68, kind: 'pillar' },
+      { x: 792, y: 603, w: 68, h: 68, kind: 'pillar' },
+    ],
+  },
+  {
+    // Point-symmetric zig-zag cover: players start in opposite corners and
+    // must weave through staggered fences around a frozen central barrier.
+    id: 'frost',
+    name: 'Frostbite Pass',
+    width: ARENA_WIDTH,
+    height: ARENA_HEIGHT,
+    spawns: [
+      { x: 150, y: 720 },
+      { x: 1050, y: 180 },
+    ],
+    facing: [0, Math.PI],
+    obstacles: [
+      ...outerWalls(),
+      // Central frozen barrier
+      { x: 530, y: 432, w: 140, h: 36, kind: 'wall' },
+      // Ice pillars flanking the middle
+      { x: 420, y: 246, w: 60, h: 60, kind: 'pillar' },
+      { x: 720, y: 594, w: 60, h: 60, kind: 'pillar' },
+      // Staggered log fences
+      { x: 250, y: 132, w: 36, h: 180, kind: 'wall' },
+      { x: 914, y: 588, w: 36, h: 180, kind: 'wall' },
+      { x: 110, y: 364, w: 140, h: 36, kind: 'wall' },
+      { x: 950, y: 500, w: 140, h: 36, kind: 'wall' },
+      // Supply crates
+      { x: 330, y: 630, w: 56, h: 56, kind: 'crate' },
+      { x: 814, y: 214, w: 56, h: 56, kind: 'crate' },
+      { x: 640, y: 162, w: 56, h: 56, kind: 'crate' },
+      { x: 504, y: 682, w: 56, h: 56, kind: 'crate' },
+    ],
+  },
+  {
+    // Mirror-symmetric forge: a central furnace ringed by four braziers,
+    // with bracket walls guarding each corner.
+    id: 'forge',
+    name: 'Ember Forge',
+    width: ARENA_WIDTH,
+    height: ARENA_HEIGHT,
+    spawns: [
+      { x: 140, y: 450 },
+      { x: 1060, y: 450 },
+    ],
+    facing: [0, Math.PI],
+    obstacles: [
+      ...outerWalls(),
+      // Central furnace
+      { x: 560, y: 410, w: 80, h: 80, kind: 'pillar' },
+      // Brazier diamond
+      { x: 575, y: 209, w: 50, h: 50, kind: 'pillar' },
+      { x: 575, y: 641, w: 50, h: 50, kind: 'pillar' },
+      { x: 400, y: 425, w: 50, h: 50, kind: 'pillar' },
+      { x: 750, y: 425, w: 50, h: 50, kind: 'pillar' },
+      // Corner brackets
+      { x: 180, y: 159, w: 150, h: 32, kind: 'wall' },
+      { x: 180, y: 194, w: 32, h: 108, kind: 'wall' },
+      { x: 870, y: 159, w: 150, h: 32, kind: 'wall' },
+      { x: 988, y: 194, w: 32, h: 108, kind: 'wall' },
+      { x: 180, y: 709, w: 150, h: 32, kind: 'wall' },
+      { x: 180, y: 598, w: 32, h: 108, kind: 'wall' },
+      { x: 870, y: 709, w: 150, h: 32, kind: 'wall' },
+      { x: 988, y: 598, w: 32, h: 108, kind: 'wall' },
+      // Ore crates
+      { x: 430, y: 137, w: 52, h: 52, kind: 'crate' },
+      { x: 718, y: 137, w: 52, h: 52, kind: 'crate' },
+      { x: 430, y: 711, w: 52, h: 52, kind: 'crate' },
+      { x: 718, y: 711, w: 52, h: 52, kind: 'crate' },
+    ],
+  },
+  {
+    // Long piers split the arena into three lanes with a crossing in the
+    // middle — great for dart duels down the lanes.
+    id: 'docks',
+    name: 'Sunset Docks',
+    width: ARENA_WIDTH,
+    height: ARENA_HEIGHT,
+    spawns: [
+      { x: 130, y: 450 },
+      { x: 1070, y: 450 },
+    ],
+    facing: [0, Math.PI],
+    obstacles: [
+      ...outerWalls(),
+      // Pier railings
+      { x: 260, y: 243, w: 280, h: 30, kind: 'wall' },
+      { x: 660, y: 243, w: 280, h: 30, kind: 'wall' },
+      { x: 260, y: 627, w: 280, h: 30, kind: 'wall' },
+      { x: 660, y: 627, w: 280, h: 30, kind: 'wall' },
+      // Mooring posts
+      { x: 400, y: 425, w: 44, h: 50, kind: 'pillar' },
+      { x: 756, y: 425, w: 44, h: 50, kind: 'pillar' },
+      // Cargo
+      { x: 570, y: 420, w: 60, h: 60, kind: 'crate' },
+      { x: 575, y: 113, w: 50, h: 50, kind: 'crate' },
+      { x: 575, y: 737, w: 50, h: 50, kind: 'crate' },
+      { x: 150, y: 138, w: 56, h: 56, kind: 'crate' },
+      { x: 994, y: 138, w: 56, h: 56, kind: 'crate' },
+      { x: 150, y: 706, w: 56, h: 56, kind: 'crate' },
+      { x: 994, y: 706, w: 56, h: 56, kind: 'crate' },
     ],
   },
 ];

@@ -20,7 +20,10 @@ import {
   formatKeyCode,
   InputManager,
 } from './input/inputManager';
-import { GameConfig, KeyboardBindings, PlayerId } from './types';
+import { themeForArena } from './render/themes';
+import { ArenaMap, GameConfig, KeyboardBindings, PlayerId } from './types';
+
+const TELEMETRY_STORAGE_KEY = 'dart_fu_show_telemetry';
 
 interface SliderSpec {
   key: Exclude<keyof GameConfig, 'dashEnabled'>;
@@ -717,8 +720,13 @@ export class GameUI {
   private p2Telemetry = document.getElementById('p2-telemetry') as HTMLElement;
   private p1PadStatus = document.getElementById('p1-pad-status') as HTMLElement;
   private p2PadStatus = document.getElementById('p2-pad-status') as HTMLElement;
+  private hpGhost = [
+    document.getElementById('p1-hp-ghost') as HTMLElement,
+    document.getElementById('p2-hp-ghost') as HTMLElement,
+  ];
+  private ghostRatio = [1, 1];
 
-  // Overlay & Modals
+  // Pause Menu, Overlay & Modals
   private roundOverlay = document.getElementById('round-overlay') as HTMLElement;
   private winnerTitle = document.getElementById('winner-title') as HTMLElement;
   private winnerSubtitle = document.getElementById(
@@ -739,14 +747,25 @@ export class GameUI {
   ) as HTMLElement;
   private bindingsGrid = document.getElementById('bindings-grid') as HTMLElement;
   private hintBar = document.getElementById('controls-hint-bar') as HTMLElement;
+  private pauseMenu = document.getElementById('pause-menu') as HTMLElement;
+  private menuScore = document.getElementById('menu-score') as HTMLElement;
+  private mapGrid = document.getElementById('map-grid') as HTMLElement;
+  private menuTip = document.getElementById('menu-tip') as HTMLElement;
+  private stage = document.querySelector('.stage-wrap') as HTMLElement;
 
   // Gesture Dock & Debug Lab elements
   private btnGestureToolbar = document.getElementById(
     'btn-gesture'
   ) as HTMLButtonElement;
+  private btnMenuGesture = document.getElementById(
+    'btn-menu-gesture'
+  ) as HTMLButtonElement | null;
   private btnDebugLabToolbar = document.getElementById(
     'btn-debug-lab'
   ) as HTMLButtonElement;
+  private btnMenuDebugLab = document.getElementById(
+    'btn-menu-debug-lab'
+  ) as HTMLButtonElement | null;
   private btnGestureDebugToggle = document.getElementById(
     'btn-gesture-debug-toggle'
   ) as HTMLButtonElement;
@@ -830,6 +849,9 @@ export class GameUI {
   private gP2Lean = document.getElementById('g-p2-lean') as HTMLElement;
   private gP2Dash = document.getElementById('g-p2-dash') as HTMLElement;
 
+  private menuOpen = false;
+  private modalOpen = false;
+  private showTelemetry = false;
   private controlsModalOpen = false;
   private lastWinnerShown: PlayerId | 'draw' | null = null;
   private dockWheelChart: WheelCurveChart | null = null;
@@ -860,6 +882,8 @@ export class GameUI {
     );
 
     this.initToolbar();
+    this.initMenu();
+    this.initCursorAutoHide();
     this.initGestureDock();
     this.initDebugLab();
     this.renderSettingsSliders();
@@ -919,23 +943,19 @@ export class GameUI {
   }
 
   private initToolbar(): void {
-    const mapSelect = document.getElementById('map-select') as HTMLSelectElement;
-    for (const m of ARENA_MAPS) {
-      const opt = document.createElement('option');
-      opt.value = m.id;
-      opt.textContent = m.name;
-      mapSelect.appendChild(opt);
-    }
-    mapSelect.value = this.engine.arena.id;
-    mapSelect.addEventListener('change', () => {
-      this.engine.setArena(mapSelect.value);
-      mapSelect.blur();
+    this.renderMapGrid();
+
+    document.getElementById('btn-restart')?.addEventListener('click', () => {
+      this.engine.resetRound(false);
+      this.closeMenu();
     });
 
-    document.getElementById('btn-restart')?.addEventListener('click', (e) => {
-      (e.currentTarget as HTMLButtonElement).blur();
-      this.engine.resetRound(false);
-    });
+    document
+      .getElementById('btn-reset-match-menu')
+      ?.addEventListener('click', () => {
+        this.engine.resetRound(true);
+        this.closeMenu();
+      });
 
     document.getElementById('btn-next-round')?.addEventListener('click', () => {
       this.engine.resetRound(false);
@@ -1004,6 +1024,163 @@ export class GameUI {
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Pause menu & Arena thumbnails
+  // ---------------------------------------------------------------------------
+
+  private initMenu(): void {
+    document.getElementById('btn-menu')?.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLButtonElement).blur();
+      this.openMenu();
+    });
+    document.getElementById('btn-resume')?.addEventListener('click', () => {
+      this.closeMenu();
+    });
+    this.pauseMenu.addEventListener('click', (e) => {
+      if (e.target === this.pauseMenu) this.closeMenu();
+    });
+
+    try {
+      this.showTelemetry = localStorage.getItem(TELEMETRY_STORAGE_KEY) === '1';
+    } catch {
+      this.showTelemetry = false;
+    }
+    const btnTelemetry = document.getElementById(
+      'btn-telemetry'
+    ) as HTMLButtonElement;
+    const applyTelemetry = () => {
+      btnTelemetry.textContent = `Telemetry: ${this.showTelemetry ? 'ON' : 'OFF'}`;
+      this.p1Telemetry.classList.toggle('hidden', !this.showTelemetry);
+      this.p2Telemetry.classList.toggle('hidden', !this.showTelemetry);
+    };
+    applyTelemetry();
+    btnTelemetry.addEventListener('click', () => {
+      this.showTelemetry = !this.showTelemetry;
+      try {
+        localStorage.setItem(
+          TELEMETRY_STORAGE_KEY,
+          this.showTelemetry ? '1' : '0'
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      applyTelemetry();
+    });
+
+    // Esc toggles the menu (or backs out of a sub-dialog). Registered in the
+    // capture phase so it runs before key-binding capture swallows Escape.
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.code !== 'Escape' || this.input.isCapturing()) return;
+        e.preventDefault();
+        if (this.modalOpen) this.closeModals();
+        else this.toggleMenu();
+      },
+      true
+    );
+
+    window.setTimeout(() => this.menuTip.classList.add('faded'), 4500);
+  }
+
+  public toggleMenu(): void {
+    if (this.modalOpen) return;
+    if (this.menuOpen) this.closeMenu();
+    else this.openMenu();
+  }
+
+  private openMenu(): void {
+    this.menuOpen = true;
+    this.engine.paused = true;
+    this.input.inputBlocked = true;
+    this.renderMapGrid();
+    this.renderHintBar();
+    const [p1, p2] = this.engine.players;
+    this.menuScore.textContent = `P1 ${p1.wins} – ${p2.wins} P2`;
+    this.pauseMenu.classList.remove('hidden');
+    this.menuTip.classList.add('faded');
+  }
+
+  private closeMenu(): void {
+    if (this.modalOpen) this.closeModals();
+    this.menuOpen = false;
+    this.pauseMenu.classList.add('hidden');
+    this.engine.paused = false;
+    this.input.inputBlocked = false;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  }
+
+  private renderMapGrid(): void {
+    this.mapGrid.innerHTML = '';
+    for (const m of ARENA_MAPS) {
+      const card = document.createElement('button');
+      card.className =
+        'map-card' + (m.id === this.engine.arena.id ? ' active' : '');
+      card.appendChild(drawMapPreview(m));
+      const name = document.createElement('div');
+      name.className = 'map-card-name';
+      name.textContent = m.name;
+      card.appendChild(name);
+      card.addEventListener('click', () => {
+        this.engine.setArena(m.id);
+        this.closeMenu();
+      });
+      this.mapGrid.appendChild(card);
+    }
+  }
+
+  /** Hide the mouse cursor over the arena after a moment of inactivity. */
+  private initCursorAutoHide(): void {
+    let timer = 0;
+    this.stage.addEventListener('mousemove', () => {
+      this.stage.classList.remove('cursor-idle');
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!this.menuOpen && !this.modalOpen) {
+          this.stage.classList.add('cursor-idle');
+        }
+      }, 1800);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Gesture Dock & Debug Lab
+  // ---------------------------------------------------------------------------
+
+  private toggleGestureToolbarAction(): void {
+    const dockHidden = this.gestureDock.classList.contains('hidden');
+    if (!this.gesture.isActive()) {
+      this.gestureDock.classList.remove('hidden');
+      this.persistDebugLab({ dockOpen: true, cameraWasEnabled: true });
+      void this.startGestureCamera(
+        this.debugLabState.preferredDeviceId || this.gesture.getActiveDeviceId()
+      );
+    } else if (dockHidden) {
+      this.gestureDock.classList.remove('hidden');
+      this.persistDebugLab({ dockOpen: true });
+    } else {
+      this.gesture.disableCamera();
+      this.gestureDock.classList.add('hidden');
+      this.persistDebugLab({ dockOpen: false, cameraWasEnabled: false });
+    }
+  }
+
+  private toggleDebugLabAction(): void {
+    const next = !this.gesture.isDebugMode();
+    if (next) {
+      this.gestureDock.classList.remove('hidden');
+      this.applyDebugModeUI(true);
+      if (!this.gesture.isActive()) {
+        this.persistDebugLab({ cameraWasEnabled: true });
+        void this.startGestureCamera(
+          this.debugLabState.preferredDeviceId || this.gesture.getActiveDeviceId()
+        );
+      }
+    } else {
+      this.applyDebugModeUI(false);
+    }
+  }
+
   private initGestureDock(): void {
     const previewCanvas = document.getElementById(
       'gesture-preview-canvas'
@@ -1042,21 +1219,13 @@ export class GameUI {
 
     this.btnGestureToolbar.addEventListener('click', () => {
       this.btnGestureToolbar.blur();
-      const dockHidden = this.gestureDock.classList.contains('hidden');
-      if (!this.gesture.isActive()) {
-        this.gestureDock.classList.remove('hidden');
-        this.persistDebugLab({ dockOpen: true, cameraWasEnabled: true });
-        void this.startGestureCamera(
-          this.debugLabState.preferredDeviceId || this.gesture.getActiveDeviceId()
-        );
-      } else if (dockHidden) {
-        this.gestureDock.classList.remove('hidden');
-        this.persistDebugLab({ dockOpen: true });
-      } else {
-        this.gesture.disableCamera();
-        this.gestureDock.classList.add('hidden');
-        this.persistDebugLab({ dockOpen: false, cameraWasEnabled: false });
-      }
+      this.toggleGestureToolbarAction();
+    });
+
+    this.btnMenuGesture?.addEventListener('click', () => {
+      this.btnMenuGesture?.blur();
+      this.toggleGestureToolbarAction();
+      if (this.menuOpen) this.closeMenu();
     });
 
     this.btnGesturePower.addEventListener('click', () => {
@@ -1069,16 +1238,21 @@ export class GameUI {
           this.gestureCameraSelect.value ||
           this.debugLabState.preferredDeviceId ||
           this.gesture.getActiveDeviceId();
-        this.persistDebugLab({ cameraWasEnabled: true, preferredDeviceId: devId });
+        this.persistDebugLab({
+          cameraWasEnabled: true,
+          preferredDeviceId: devId,
+        });
         void this.startGestureCamera(devId);
       }
     });
 
-    document.getElementById('btn-gesture-hide')?.addEventListener('click', (e) => {
-      (e.currentTarget as HTMLButtonElement).blur();
-      this.gestureDock.classList.add('hidden');
-      this.persistDebugLab({ dockOpen: false });
-    });
+    document
+      .getElementById('btn-gesture-hide')
+      ?.addEventListener('click', (e) => {
+        (e.currentTarget as HTMLButtonElement).blur();
+        this.gestureDock.classList.add('hidden');
+        this.persistDebugLab({ dockOpen: false });
+      });
 
     this.btnGestureCalibrate.addEventListener('click', () => {
       this.btnGestureCalibrate.blur();
@@ -1102,10 +1276,15 @@ export class GameUI {
     this.gesture.setDebugMode(enabled);
     this.gestureDock.classList.toggle('debug-expanded', enabled);
     this.gestureDebugSection.classList.toggle('hidden', !enabled);
+
+    const label = enabled ? 'Debug Lab: ON' : 'Debug Lab';
     this.btnDebugLabToolbar.classList.toggle('active', enabled);
-    this.btnDebugLabToolbar.textContent = enabled
-      ? 'Debug Lab: ON'
-      : 'Debug Lab';
+    this.btnDebugLabToolbar.textContent = label;
+    if (this.btnMenuDebugLab) {
+      this.btnMenuDebugLab.classList.toggle('active', enabled);
+      this.btnMenuDebugLab.textContent = label;
+    }
+
     this.btnGestureDebugToggle.classList.toggle('active', enabled);
     this.btnGestureDebugToggle.textContent = enabled
       ? 'Debug: ON'
@@ -1125,19 +1304,13 @@ export class GameUI {
   private initDebugLab(): void {
     this.btnDebugLabToolbar.addEventListener('click', () => {
       this.btnDebugLabToolbar.blur();
-      const next = !this.gesture.isDebugMode();
-      if (next) {
-        this.gestureDock.classList.remove('hidden');
-        this.applyDebugModeUI(true);
-        if (!this.gesture.isActive()) {
-          this.persistDebugLab({ cameraWasEnabled: true });
-          void this.startGestureCamera(
-            this.debugLabState.preferredDeviceId || this.gesture.getActiveDeviceId()
-          );
-        }
-      } else {
-        this.applyDebugModeUI(false);
-      }
+      this.toggleDebugLabAction();
+    });
+
+    this.btnMenuDebugLab?.addEventListener('click', () => {
+      this.btnMenuDebugLab?.blur();
+      this.toggleDebugLabAction();
+      if (this.menuOpen) this.closeMenu();
     });
 
     this.btnGestureDebugToggle.addEventListener('click', () => {
@@ -1166,7 +1339,14 @@ export class GameUI {
 
     // Shortcut [B] freezes/resumes telemetry when Debug Mode is active
     window.addEventListener('keydown', (e) => {
-      if (!this.gesture.isDebugMode() || this.input.isCapturing()) return;
+      if (
+        !this.gesture.isDebugMode() ||
+        this.menuOpen ||
+        this.modalOpen ||
+        this.input.isCapturing()
+      ) {
+        return;
+      }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       if (e.code === 'KeyB' && !e.repeat) {
@@ -1242,10 +1422,18 @@ export class GameUI {
 
   private syncGestureStatusControls(): void {
     const st = this.gesture.getStatus();
+    const setGestureButtons = (text: string, active: boolean) => {
+      this.btnGestureToolbar.classList.toggle('active', active);
+      this.btnGestureToolbar.textContent = text;
+      if (this.btnMenuGesture) {
+        this.btnMenuGesture.classList.toggle('active', active);
+        this.btnMenuGesture.textContent = text;
+      }
+    };
+
     if (st.state === 'active') {
-      this.btnGestureToolbar.classList.add('active');
       const modeTag = st.zoneSplit === 'split' ? '2P Split' : '1P';
-      this.btnGestureToolbar.textContent = `Gesture Cam: ON (${modeTag})`;
+      setGestureButtons(`Gesture Cam: ON (${modeTag})`, true);
       this.btnGesturePower.textContent = 'Disable Camera';
       this.btnGesturePower.classList.remove('btn-primary');
       this.gestureStatusPill.className = 'gesture-status-pill active';
@@ -1253,21 +1441,18 @@ export class GameUI {
         st.zoneSplit === 'split' ? '2P Half Split' : '1P Full Zone'
       }`;
     } else if (st.state === 'loading') {
-      this.btnGestureToolbar.classList.remove('active');
-      this.btnGestureToolbar.textContent = 'Gesture Cam: Loading...';
+      setGestureButtons('Gesture Cam: Loading...', false);
       this.btnGesturePower.textContent = 'Starting...';
       this.gestureStatusPill.className = 'gesture-status-pill';
       this.gestureStatusPill.textContent = 'Loading...';
     } else if (st.state === 'error') {
-      this.btnGestureToolbar.classList.remove('active');
-      this.btnGestureToolbar.textContent = 'Gesture Cam: Error';
+      setGestureButtons('Gesture Cam: Error', false);
       this.btnGesturePower.textContent = 'Retry Camera';
       this.btnGesturePower.classList.add('btn-primary');
       this.gestureStatusPill.className = 'gesture-status-pill error';
       this.gestureStatusPill.textContent = 'Error';
     } else {
-      this.btnGestureToolbar.classList.remove('active');
-      this.btnGestureToolbar.textContent = 'Gesture Cam: OFF';
+      setGestureButtons('Gesture Cam: OFF', false);
       this.btnGesturePower.textContent = 'Enable Camera';
       this.btnGesturePower.classList.add('btn-primary');
       this.gestureStatusPill.className = 'gesture-status-pill';
@@ -1571,7 +1756,12 @@ export class GameUI {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Modals (Settings & Key Bindings)
+  // ---------------------------------------------------------------------------
+
   private openModal(which: 'settings' | 'controls'): void {
+    this.modalOpen = true;
     this.engine.paused = true;
     this.input.inputBlocked = true;
     if (which === 'settings') {
@@ -1593,8 +1783,12 @@ export class GameUI {
     this.settingsModal.classList.add('hidden');
     this.controlsModal.classList.add('hidden');
     this.controlsModalOpen = false;
-    this.engine.paused = false;
-    this.input.inputBlocked = false;
+    this.modalOpen = false;
+    // Modals opened from the pause menu return to the pause menu rather than unpausing
+    if (!this.menuOpen) {
+      this.engine.paused = false;
+      this.input.inputBlocked = false;
+    }
   }
 
   private renderSettingsSliders(): void {
@@ -1921,7 +2115,16 @@ export class GameUI {
 
       const actionRows: {
         label: string;
-        gpKey: 'move' | 'brake' | 'dash' | 'melee' | 'dart' | 'dpadUp' | 'dpadDown' | 'dpadLeft' | 'dpadRight';
+        gpKey:
+          | 'move'
+          | 'brake'
+          | 'dash'
+          | 'melee'
+          | 'dart'
+          | 'dpadUp'
+          | 'dpadDown'
+          | 'dpadLeft'
+          | 'dpadRight';
         kbKey: keyof KeyboardBindings;
       }[] = [
         { label: 'Move (Tap = Speed)', gpKey: 'move', kbKey: 'move' },
@@ -1995,32 +2198,42 @@ export class GameUI {
 
   public renderHintBar(): void {
     const dashEnabled = this.engine.config.dashEnabled;
-    if (this.gesture.isActive()) {
-      const rotText =
-        this.gesture.getConfig().rotateMode === 'steering-wheel'
-          ? 'Steering Wheel Hands = Rotate CCW/CW'
-          : 'Body Lean/Twist L/R = Rotate CCW/CW';
-      const dashHint = dashEnabled ? ' · Forward Chest Bow = Dash' : ' · Dash: OFF';
-      this.hintBar.innerHTML = `
-        <span class="hint-group"><strong>Gesture Mode:</strong> Walk = Move · Squat = Brake · ${rotText}</span>
-        <span class="hint-rule">2-Hand Diagonal Slash = Melee · Inward X-Slash = Darts${dashHint}</span>
-        <span class="hint-group"><strong>1–2P Zones:</strong> 1P uses full camera · 2P splits camera Left (P1) / Right (P2)</span>
-      `;
-      return;
-    }
-
+    const gCfg = this.gesture.getConfig();
     const [b0, b1] = this.input.getBindings();
-    const kbSummary = (kb: KeyboardBindings) =>
-      `Face: ${formatKeyCode(kb.up)}${formatKeyCode(kb.left)}${formatKeyCode(kb.down)}${formatKeyCode(kb.right)} · ` +
-      `Move(Tap): [${formatKeyCode(kb.move)}] · Brake(Tap): [${formatKeyCode(kb.brake)}] · ` +
-      (dashEnabled ? `Dash: [${formatKeyCode(kb.dash)}] · ` : '') +
-      `Melee: [${formatKeyCode(kb.melee)}] · Dart: [${formatKeyCode(kb.dart)}]`;
+    const k = (code: string) => `<kbd>${formatKeyCode(code)}</kbd>`;
 
-    this.hintBar.innerHTML = `
-      <span class="hint-group"><strong>P1:</strong> ${kbSummary(b0.keyboard)}</span>
-      <span class="hint-rule">Stick/Arrows only aim · Tap MOVE faster to go faster · Tap BRAKE to stop</span>
-      <span class="hint-group"><strong>P2:</strong> ${kbSummary(b1.keyboard)}</span>
-    `;
+    const gestureCard = this.gesture.isActive()
+      ? `
+      <div class="cheat-player cheat-gesture">
+        <h4>Full-Body Gesture Camera Active (1P Full Zone · 2P Left/Right Split)</h4>
+        <div class="cheat-row"><span>Move</span><span>Walk / run in place (feet ≥${Math.round(gCfg.minFootLiftCm)}cm)</span></div>
+        <div class="cheat-row"><span>Brake</span><span>Squat down (faster drop = harder brake)</span></div>
+        <div class="cheat-row"><span>Rotate</span><span>${
+          gCfg.rotateMode === 'steering-wheel'
+            ? 'Steering Wheel Hands (FPV rate curve)'
+            : 'Body Lean / Twist Left (CCW) or Right (CW)'
+        }</span></div>
+        <div class="cheat-row"><span>Melee / Throw Dart</span><span>2-Hand Diagonal Slash / Inward X-Slash</span></div>
+        <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? 'Forward Chest Bow (~28°)' : 'Disabled'}</span></div>
+      </div>`
+      : '';
+
+    const card = (label: string, cls: string, kb: KeyboardBindings) => `
+      <div class="cheat-player ${cls}">
+        <h4>${label}</h4>
+        <div class="cheat-row"><span>Aim</span><span>${k(kb.up)}${k(kb.left)}${k(kb.down)}${k(kb.right)}</span></div>
+        <div class="cheat-row"><span>Move (tap faster = faster)</span><span>${k(kb.move)}</span></div>
+        <div class="cheat-row"><span>Brake (tap)</span><span>${k(kb.brake)}</span></div>
+        <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? k(kb.dash) : 'OFF'}</span></div>
+        <div class="cheat-row"><span>Melee</span><span>${k(kb.melee)}</span></div>
+        <div class="cheat-row"><span>Throw dart</span><span>${k(kb.dart)}</span></div>
+      </div>`;
+
+    this.hintBar.innerHTML =
+      gestureCard +
+      card('Player 1', 'p1', b0.keyboard) +
+      card('Player 2', 'p2', b1.keyboard) +
+      '<div class="cheat-rule">Aiming never moves you — tap MOVE (or walk on camera) to run, tap BRAKE (or squat) to stop. Bombs explode on contact or when hit by a dart.</div>';
   }
 
   public updateHud(): void {
@@ -2032,18 +2245,28 @@ export class GameUI {
 
     this.p1HpFill.style.width = `${r1}%`;
     this.p2HpFill.style.width = `${r2}%`;
-    this.p1HpText.textContent = `${Math.ceil(p1.hp)} / ${maxHp} HP`;
-    this.p2HpText.textContent = `${Math.ceil(p2.hp)} / ${maxHp} HP`;
+    this.p1HpFill.classList.toggle('low', r1 <= 35);
+    this.p2HpFill.classList.toggle('low', r2 <= 35);
+    this.p1HpText.textContent = `${Math.ceil(p1.hp)}`;
+    this.p2HpText.textContent = `${Math.ceil(p2.hp)}`;
 
-    this.p1Wins.textContent = `Wins: ${p1.wins}`;
-    this.p2Wins.textContent = `Wins: ${p2.wins}`;
+    // Lagging "damage taken" ghost bar
+    [r1, r2].forEach((r, i) => {
+      const target = r / 100;
+      const g = this.ghostRatio[i];
+      this.ghostRatio[i] = target >= g ? target : Math.max(target, g - 0.012);
+      this.hpGhost[i].style.width = `${this.ghostRatio[i] * 100}%`;
+    });
+
+    this.p1Wins.textContent = `${p1.wins}`;
+    this.p2Wins.textContent = `${p2.wins}`;
 
     const s1 = Math.round(Math.hypot(p1.vel.x, p1.vel.y));
     const s2 = Math.round(Math.hypot(p2.vel.x, p2.vel.y));
     this.p1Telemetry.textContent = `Tap: ${p1.currentMoveFreq.toFixed(1)} Hz · Speed: ${s1}`;
     this.p2Telemetry.textContent = `Tap: ${p2.currentMoveFreq.toFixed(1)} Hz · Speed: ${s2}`;
 
-    // Connected controller / Gesture Camera status badges
+    // Connected controller / Gesture Camera / Practice Bot status badges
     const pads = this.input.getConnectedGamepads();
     const bindings = this.input.getBindings();
     const gestureStatus = this.gesture.getStatus();
@@ -2082,8 +2305,8 @@ export class GameUI {
       ) {
         el.textContent =
           this.sandbox.state.botMode === 'dummy'
-            ? 'Bot (Target Dummy)'
-            : 'Bot (Sparring)';
+            ? '🤖 Bot (Dummy)'
+            : '🤖 Bot (Sparring)';
         el.classList.add('connected');
         continue;
       }
@@ -2097,10 +2320,10 @@ export class GameUI {
       if (cameraOwnsPlayer) {
         const zoneLabel =
           gestureStatus.zoneSplit === 'single'
-            ? 'Cam (Full)'
+            ? '📷 Cam (Full)'
             : idx === 0
-              ? 'Cam (Left)'
-              : 'Cam (Right)';
+              ? '📷 Cam (Left)'
+              : '📷 Cam (Right)';
         el.textContent = zoneLabel;
         el.classList.add('connected');
         continue;
@@ -2110,10 +2333,10 @@ export class GameUI {
       const connectedPad =
         gpIdx !== null ? pads.find((p) => p.index === gpIdx) : undefined;
       if (connectedPad) {
-        el.textContent = `Pad #${connectedPad.index} Connected`;
+        el.textContent = `🎮 Pad ${connectedPad.index}`;
         el.classList.add('connected');
       } else {
-        el.textContent = 'Keyboard';
+        el.textContent = '⌨ Keyboard';
         el.classList.remove('connected');
       }
     }
@@ -2153,7 +2376,7 @@ export class GameUI {
           this.winnerTitle.textContent = 'Player 2 Wins!';
           this.winnerTitle.style.color = 'var(--p2-color)';
         }
-        this.winnerSubtitle.textContent = `Match Score: P1 ${p1.wins} – ${p2.wins} P2`;
+        this.winnerSubtitle.textContent = `P1 ${p1.wins} – ${p2.wins} P2`;
         this.roundOverlay.classList.remove('hidden');
       }
     }
@@ -2171,7 +2394,10 @@ export class GameUI {
     this.gestureP1State.classList.toggle('tracked', s1.tracked);
     this.gP1Walk.style.width = `${Math.round(s1.walkSpeedRatio * 100)}%`;
     this.gP1Squat.style.width = `${Math.min(100, Math.round((s1.squatBrakeRatio / 1.2) * 100))}%`;
-    this.gP1Lean.textContent = this.formatLeanReadout(s1.leanAngleDeg, s1.angularVelocity);
+    this.gP1Lean.textContent = this.formatLeanReadout(
+      s1.leanAngleDeg,
+      s1.angularVelocity
+    );
     this.gP1Dash.style.width = `${Math.min(100, Math.round(s1.forwardLeanScore * 100))}%`;
 
     const p2ActiveZone = zoneSplit === 'split';
@@ -2192,7 +2418,10 @@ export class GameUI {
     this.gestureP2State.classList.toggle('tracked', s2.tracked);
     this.gP2Walk.style.width = `${Math.round(s2.walkSpeedRatio * 100)}%`;
     this.gP2Squat.style.width = `${Math.min(100, Math.round((s2.squatBrakeRatio / 1.2) * 100))}%`;
-    this.gP2Lean.textContent = this.formatLeanReadout(s2.leanAngleDeg, s2.angularVelocity);
+    this.gP2Lean.textContent = this.formatLeanReadout(
+      s2.leanAngleDeg,
+      s2.angularVelocity
+    );
     this.gP2Dash.style.width = `${Math.min(100, Math.round(s2.forwardLeanScore * 100))}%`;
   }
 
@@ -2201,4 +2430,48 @@ export class GameUI {
     if (Math.abs(angVel) < 0.08) return `${rounded}°`;
     return rounded < 0 ? `${rounded}° ↺` : `+${rounded}° ↻`;
   }
+}
+
+/** Tiny top-down thumbnail of an arena layout, tinted with its theme colors. */
+function drawMapPreview(map: ArenaMap): HTMLCanvasElement {
+  const theme = themeForArena(map.id);
+  const c = document.createElement('canvas');
+  const scale = 2;
+  c.width = 160 * scale;
+  c.height = 120 * scale;
+  const g = c.getContext('2d');
+  if (!g) return c;
+  const k = (160 * scale) / map.width;
+  g.scale(k, k * (map.width / map.height) * (120 / 160));
+
+  const bg = g.createLinearGradient(0, 0, map.width, map.height);
+  bg.addColorStop(0, theme.floorBase);
+  bg.addColorStop(1, theme.floorAlt);
+  g.fillStyle = bg;
+  g.fillRect(0, 0, map.width, map.height);
+
+  for (const o of map.obstacles) {
+    const color =
+      o.kind === 'pillar'
+        ? theme.pillarFront
+        : o.kind === 'crate'
+          ? theme.crateFront
+          : theme.wallTop;
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    g.fillRect(o.x + 8, o.y + 10, o.w, o.h);
+    g.fillStyle = color;
+    g.fillRect(o.x, o.y, o.w, o.h);
+  }
+
+  const colors = ['#ff5964', '#35a7ff'];
+  map.spawns.forEach((s, i) => {
+    g.fillStyle = colors[i];
+    g.strokeStyle = '#ffffff';
+    g.lineWidth = 8;
+    g.beginPath();
+    g.arc(s.x, s.y, 26, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+  });
+  return c;
 }
