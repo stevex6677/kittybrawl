@@ -1,0 +1,824 @@
+import {
+  ARENA_MAPS,
+  circleIntersectsRect,
+  resolveCircleRectCollision,
+  segmentIntersectsRect,
+} from './arena';
+import {
+  ArenaMap,
+  BombEntity,
+  DartProjectile,
+  ExplosionEffect,
+  GameConfig,
+  Particle,
+  PlayerControlFrame,
+  PlayerId,
+  PlayerState,
+  SlashEffect,
+  Vec2,
+} from './types';
+
+export interface SoundHooks {
+  onMoveTap?: (freqRatio: number) => void;
+  onBrake?: () => void;
+  onDash?: () => void;
+  onMelee?: () => void;
+  onDartThrow?: () => void;
+  onHitPlayer?: () => void;
+  onBombExplode?: () => void;
+  onRoundOver?: () => void;
+}
+
+const PLAYER_RADIUS = 22;
+const BOMB_RADIUS = 20;
+const DART_RADIUS = 6;
+const TAP_WINDOW_SEC = 1.1;
+
+function normalizeAngle(angle: number): number {
+  while (angle > Math.PI) angle -= Math.PI * 2;
+  while (angle < -Math.PI) angle += Math.PI * 2;
+  return angle;
+}
+
+export class GameEngine {
+  public config: GameConfig;
+  public arena: ArenaMap;
+  public players: [PlayerState, PlayerState];
+  public darts: DartProjectile[] = [];
+  public bombs: BombEntity[] = [];
+  public slashes: SlashEffect[] = [];
+  public explosions: ExplosionEffect[] = [];
+  public particles: Particle[] = [];
+
+  public simTime = 0;
+  public paused = false;
+  public winnerId: PlayerId | 'draw' | null = null;
+
+  private bombSpawnTimer = 0;
+  private nextEntityId = 1;
+  private sounds: SoundHooks;
+
+  constructor(config: GameConfig, sounds: SoundHooks = {}) {
+    this.config = config;
+    this.sounds = sounds;
+    this.arena = ARENA_MAPS[0];
+    this.players = [this.createPlayer(0, 0), this.createPlayer(1, 0)];
+    this.resetRound(false);
+  }
+
+  private createPlayer(id: PlayerId, wins: number): PlayerState {
+    const isP1 = id === 0;
+    return {
+      id,
+      name: isP1 ? 'Player 1' : 'Player 2',
+      color: isP1 ? '#ff5964' : '#35a7ff',
+      accentColor: isP1 ? '#ffe066' : '#80ffdb',
+      pos: { ...this.arena.spawns[id] },
+      vel: { x: 0, y: 0 },
+      radius: PLAYER_RADIUS,
+      facingAngle: this.arena.facing[id],
+      hp: this.config.maxHp,
+      wins,
+      moveTapTimestamps: [],
+      brakeTapTimestamps: [],
+      currentMoveFreq: 0,
+      currentBrakeFreq: 0,
+      dashTimer: 0,
+      dashCooldownTimer: 0,
+      dashDir: { x: 1, y: 0 },
+      meleeCooldownTimer: 0,
+      dartCooldownTimer: 0,
+      hurtFlashTimer: 0,
+      invulnTimer: 0,
+    };
+  }
+
+  public setArena(mapId: string): void {
+    const found = ARENA_MAPS.find((m) => m.id === mapId);
+    if (found) {
+      this.arena = found;
+      this.resetRound(false);
+    }
+  }
+
+  public updateConfig(next: GameConfig): void {
+    const oldMaxHp = this.config.maxHp;
+    this.config = next;
+    // Scale live HP proportionally if maxHp changed mid-round
+    if (oldMaxHp > 0 && next.maxHp !== oldMaxHp) {
+      for (const p of this.players) {
+        p.hp = Math.min(next.maxHp, (p.hp / oldMaxHp) * next.maxHp);
+      }
+    }
+  }
+
+  public resetRound(resetScores = false): void {
+    const w0 = resetScores ? 0 : this.players[0].wins;
+    const w1 = resetScores ? 0 : this.players[1].wins;
+    this.players = [this.createPlayer(0, w0), this.createPlayer(1, w1)];
+    this.darts = [];
+    this.bombs = [];
+    this.slashes = [];
+    this.explosions = [];
+    this.particles = [];
+    this.winnerId = null;
+    this.simTime = 0;
+    this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
+
+    // Spawn 2 initial bombs on the map so hazards exist right away
+    const initialCount = Math.min(2, this.config.maxBombs);
+    for (let i = 0; i < initialCount; i++) {
+      this.trySpawnBomb();
+    }
+  }
+
+  public step(dt: number, frames: [PlayerControlFrame, PlayerControlFrame]): void {
+    if (this.paused) return;
+
+    this.simTime += dt;
+
+    // Keep visual effects animating even after KO
+    this.updateVisualEffects(dt);
+
+    if (this.winnerId !== null) return;
+
+    // 1. Update players (input, physics, dash, attacks)
+    this.updatePlayer(this.players[0], frames[0], dt);
+    this.updatePlayer(this.players[1], frames[1], dt);
+
+    // 2. Player vs Player body collision
+    this.resolvePlayerPlayerCollision();
+
+    // 3. Player vs Arena Obstacle collisions
+    for (const p of this.players) {
+      for (const obs of this.arena.obstacles) {
+        resolveCircleRectCollision(p.pos, p.vel, p.radius, obs);
+      }
+    }
+
+    // 4. Update darts & check hits
+    this.updateDarts(dt);
+
+    // 5. Update bombs & check contact explosions
+    this.updateBombs(dt);
+
+    // 6. Check win condition (0 HP loses)
+    const p0Dead = this.players[0].hp <= 0;
+    const p1Dead = this.players[1].hp <= 0;
+    if (p0Dead || p1Dead) {
+      this.players[0].hp = Math.max(0, this.players[0].hp);
+      this.players[1].hp = Math.max(0, this.players[1].hp);
+      if (p0Dead && p1Dead) {
+        this.winnerId = 'draw';
+      } else if (p0Dead) {
+        this.winnerId = 1;
+        this.players[1].wins += 1;
+      } else {
+        this.winnerId = 0;
+        this.players[0].wins += 1;
+      }
+      this.sounds.onRoundOver?.();
+    }
+  }
+
+  /**
+   * Computes live tap frequency (Hz) from recent button press timestamps.
+   * Responds on the very second tap to fast rhythms and decays smoothly when tapping stops.
+   */
+  private computeTapFrequency(timestamps: number[], now: number): number {
+    while (timestamps.length > 0 && now - timestamps[0] > TAP_WINDOW_SEC) {
+      timestamps.shift();
+    }
+    if (timestamps.length === 0) return 0;
+
+    const lastTap = timestamps[timestamps.length - 1];
+    const sinceLast = now - lastTap;
+
+    if (timestamps.length === 1) {
+      // Single starter tap: brief ~2.2 Hz pulse that fades after 0.25s
+      if (sinceLast > 0.3) return 0;
+      return 2.2 * (1 - sinceLast / 0.3);
+    }
+
+    // Measure over up to the last 4 taps for crisp response
+    const recent = timestamps.slice(-4);
+    const intervalsCount = recent.length - 1;
+    const rawSpan = recent[recent.length - 1] - recent[0];
+    const avgInterval = Math.max(0.065, rawSpan / intervalsCount);
+
+    // Once user misses a beat of their current rhythm, decay frequency to 0 so momentum coasting takes over
+    const grace = Math.min(0.48, Math.max(0.18, avgInterval * 1.2));
+    if (sinceLast > grace) {
+      const fade = Math.max(0, 1 - (sinceLast - grace) / 0.15);
+      return (1 / avgInterval) * fade;
+    }
+
+    const effectiveSpan = Math.max(now - recent[0], intervalsCount * 0.065);
+    return intervalsCount / effectiveSpan;
+  }
+
+  private updatePlayer(
+    p: PlayerState,
+    frame: PlayerControlFrame,
+    dt: number
+  ): void {
+    // Cooldowns & timers
+    p.dashCooldownTimer = Math.max(0, p.dashCooldownTimer - dt);
+    p.meleeCooldownTimer = Math.max(0, p.meleeCooldownTimer - dt);
+    p.dartCooldownTimer = Math.max(0, p.dartCooldownTimer - dt);
+    p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
+    p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+
+    // Facing direction ONLY changes from stick/arrow input (never moves player on its own!)
+    if (frame.aimVector) {
+      p.facingAngle = Math.atan2(frame.aimVector.y, frame.aimVector.x);
+    }
+
+    // Record discrete Move & Brake button taps
+    for (let i = 0; i < frame.moveTaps; i++) {
+      p.moveTapTimestamps.push(this.simTime);
+    }
+    for (let i = 0; i < frame.brakeTaps; i++) {
+      p.brakeTapTimestamps.push(this.simTime);
+    }
+
+    p.currentMoveFreq = this.computeTapFrequency(p.moveTapTimestamps, this.simTime);
+    p.currentBrakeFreq = this.computeTapFrequency(
+      p.brakeTapTimestamps,
+      this.simTime
+    );
+
+    if (frame.gestureSpeedRatio !== undefined) {
+      p.currentMoveFreq = frame.gestureSpeedRatio * this.config.maxTapFreq;
+    }
+
+    // Trigger Dash
+    if (frame.dashPressed && p.dashCooldownTimer <= 0 && p.dashTimer <= 0) {
+      p.dashTimer = this.config.dashDuration;
+      p.dashCooldownTimer = this.config.dashCooldown;
+      p.dashDir = {
+        x: Math.cos(p.facingAngle),
+        y: Math.sin(p.facingAngle),
+      };
+      this.sounds.onDash?.();
+      this.spawnBurstParticles(p.pos, p.accentColor, 10, 180);
+    }
+
+    // Movement & Momentum Physics
+    if (p.dashTimer > 0) {
+      p.dashTimer -= dt;
+      p.vel.x = p.dashDir.x * this.config.dashSpeed;
+      p.vel.y = p.dashDir.y * this.config.dashSpeed;
+
+      // Dash trail particle
+      this.particles.push({
+        pos: { x: p.pos.x, y: p.pos.y },
+        vel: { x: 0, y: 0 },
+        radius: p.radius * 0.78,
+        color: p.color,
+        alpha: 0.4,
+        timer: 0,
+        duration: 0.16,
+      });
+
+      if (p.dashTimer <= 0) {
+        // Exit dash retaining smooth carry-over speed
+        const exitSpeed = Math.min(this.config.maxSpeed * 0.75, this.config.dashSpeed * 0.45);
+        p.vel.x = p.dashDir.x * exitSpeed;
+        p.vel.y = p.dashDir.y * exitSpeed;
+      }
+    } else {
+      let speed = Math.hypot(p.vel.x, p.vel.y);
+
+      // Smooth Drift Steering: gradually blend existing velocity heading toward facingAngle
+      if (speed > 1 && this.config.steeringGrip > 0) {
+        const velAngle = Math.atan2(p.vel.y, p.vel.x);
+        const diff = normalizeAngle(p.facingAngle - velAngle);
+        const blend = 1 - Math.exp(-this.config.steeringGrip * dt);
+        const nextAngle = velAngle + diff * blend;
+        p.vel.x = Math.cos(nextAngle) * speed;
+        p.vel.y = Math.sin(nextAngle) * speed;
+
+        // Spawn tiny drift dust when carving a sharp turn at high speed
+        if (Math.abs(diff) > 0.45 && speed > this.config.maxSpeed * 0.45 && Math.random() < 0.45) {
+          this.particles.push({
+            pos: {
+              x: p.pos.x - Math.cos(p.facingAngle) * p.radius * 0.7,
+              y: p.pos.y - Math.sin(p.facingAngle) * p.radius * 0.7,
+            },
+            vel: {
+              x: (Math.random() - 0.5) * 35,
+              y: (Math.random() - 0.5) * 35,
+            },
+            radius: 3.5 + Math.random() * 2.5,
+            color: '#d8e2dc',
+            alpha: 0.5,
+            timer: 0,
+            duration: 0.28,
+          });
+        }
+      }
+
+      // Target speed governed by Move button press frequency
+      const freqRatio = Math.min(
+        1,
+        p.currentMoveFreq / Math.max(0.5, this.config.maxTapFreq)
+      );
+      const targetSpeed = freqRatio * this.config.maxSpeed;
+
+      // Apply discrete Move button impulses
+      if (frame.moveTaps > 0) {
+        const fx = Math.cos(p.facingAngle);
+        const fy = Math.sin(p.facingAngle);
+        const preSpeed = Math.hypot(p.vel.x, p.vel.y);
+        const capSpeed = Math.max(preSpeed, targetSpeed);
+
+        p.vel.x += fx * this.config.tapImpulse * frame.moveTaps;
+        p.vel.y += fy * this.config.tapImpulse * frame.moveTaps;
+
+        const postSpeed = Math.hypot(p.vel.x, p.vel.y);
+        if (postSpeed > capSpeed && postSpeed > 1e-5) {
+          const scale = capSpeed / postSpeed;
+          p.vel.x *= scale;
+          p.vel.y *= scale;
+        }
+
+        this.sounds.onMoveTap?.(freqRatio);
+        this.particles.push({
+          pos: {
+            x: p.pos.x - fx * p.radius * 0.85,
+            y: p.pos.y - fy * p.radius * 0.85,
+          },
+          vel: {
+            x: -fx * 55 + (Math.random() - 0.5) * 30,
+            y: -fy * 55 + (Math.random() - 0.5) * 30,
+          },
+          radius: 4,
+          color: p.accentColor,
+          alpha: 0.65,
+          timer: 0,
+          duration: 0.22,
+        });
+      } else if (frame.gestureSpeedRatio !== undefined && targetSpeed > speed) {
+        // Smooth acceleration hook for future continuous gesture provider
+        const fx = Math.cos(p.facingAngle);
+        const fy = Math.sin(p.facingAngle);
+        const nextSpeed = Math.min(targetSpeed, speed + 700 * dt);
+        p.vel.x = fx * nextSpeed;
+        p.vel.y = fy * nextSpeed;
+      }
+
+      // Natural Momentum Decay (when coasting above targetSpeed or stopped pressing Move)
+      speed = Math.hypot(p.vel.x, p.vel.y);
+      const isCoasting = speed > targetSpeed + 1;
+
+      if (speed > 0 && isCoasting) {
+        const clampedMom = Math.max(0.02, Math.min(0.99, this.config.momentum));
+        const invMom = 1 - clampedMom;
+        const decel = 32 + 980 * invMom * invMom + speed * (3.6 * invMom);
+        const nextSpeed = Math.max(0, speed - decel * dt);
+        const scale = nextSpeed / speed;
+        p.vel.x *= scale;
+        p.vel.y *= scale;
+        speed = nextSpeed;
+      }
+
+      // Dedicated Brake button (tap-frequency scaled braking!)
+      if (frame.brakeTaps > 0 && speed > 0) {
+        const brakeFreqFactor =
+          0.45 + 0.9 * (p.currentBrakeFreq / Math.max(1, this.config.maxTapFreq));
+        const reduction = this.config.brakePower * brakeFreqFactor * frame.brakeTaps;
+        const nextSpeed = Math.max(0, speed - reduction);
+        const scale = nextSpeed / speed;
+        p.vel.x *= scale;
+        p.vel.y *= scale;
+        speed = nextSpeed;
+
+        this.sounds.onBrake?.();
+        this.spawnBurstParticles(p.pos, '#ffe66d', 5, 95);
+      }
+
+      // Extra continuous brake drag while actively mashing Brake
+      if (p.currentBrakeFreq > 0.5 && speed > 0) {
+        const extraDecel = this.config.brakePower * p.currentBrakeFreq * 0.75 * dt;
+        const nextSpeed = Math.max(0, speed - extraDecel);
+        const scale = nextSpeed / speed;
+        p.vel.x *= scale;
+        p.vel.y *= scale;
+      }
+    }
+
+    // Integrate position
+    p.pos.x += p.vel.x * dt;
+    p.pos.y += p.vel.y * dt;
+
+    // Trigger Melee Attack
+    if (frame.meleePressed && p.meleeCooldownTimer <= 0) {
+      this.performMeleeAttack(p);
+    }
+
+    // Trigger Dart Projectile Attack
+    if (frame.dartPressed && p.dartCooldownTimer <= 0) {
+      this.performDartAttack(p);
+    }
+  }
+
+  private performMeleeAttack(attacker: PlayerState): void {
+    attacker.meleeCooldownTimer = this.config.meleeCooldown;
+    const arcRad = (this.config.meleeAngle * Math.PI) / 180;
+    const range = this.config.meleeRange;
+
+    this.slashes.push({
+      ownerId: attacker.id,
+      pos: { x: attacker.pos.x, y: attacker.pos.y },
+      angle: attacker.facingAngle,
+      arcRad,
+      range,
+      color: attacker.accentColor,
+      timer: 0,
+      duration: 0.18,
+    });
+    this.sounds.onMelee?.();
+
+    // Deflect/destroy enemy flying darts inside melee cone
+    for (const dart of this.darts) {
+      if (!dart.alive || dart.stuckTimer > 0 || dart.ownerId === attacker.id) continue;
+      const dx = dart.pos.x - attacker.pos.x;
+      const dy = dart.pos.y - attacker.pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= range + dart.radius) {
+        const ang = Math.atan2(dy, dx);
+        if (Math.abs(normalizeAngle(ang - attacker.facingAngle)) <= arcRad * 0.5 + 0.15) {
+          dart.alive = false;
+          this.spawnBurstParticles(dart.pos, '#ffffff', 8, 160);
+        }
+      }
+    }
+
+    // Check melee hit against opponent
+    const target = this.players[attacker.id === 0 ? 1 : 0];
+    const dx = target.pos.x - attacker.pos.x;
+    const dy = target.pos.y - attacker.pos.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist - target.radius <= range) {
+      const angToTarget = Math.atan2(dy, dx);
+      // Angular width subtended by target's body radius so close-range slashes never whiff
+      const bodyAngularSlack = dist > 1 ? Math.asin(Math.min(1, target.radius / dist)) : Math.PI;
+      const angleDiff = Math.abs(normalizeAngle(angToTarget - attacker.facingAngle));
+
+      if (angleDiff <= arcRad * 0.5 + bodyAngularSlack) {
+        // Ensure no wall sits directly between attacker and target
+        const blocked = this.arena.obstacles.some((obs) =>
+          segmentIntersectsRect(attacker.pos, target.pos, obs)
+        );
+        if (!blocked) {
+          const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
+          const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
+          this.damagePlayer(
+            target,
+            this.config.meleeDamage,
+            kbDirX * this.config.meleeKnockback,
+            kbDirY * this.config.meleeKnockback
+          );
+        }
+      }
+    }
+  }
+
+  private performDartAttack(attacker: PlayerState): void {
+    attacker.dartCooldownTimer = this.config.dartCooldown;
+    const count = Math.max(1, Math.round(this.config.dartCount));
+    const spreadRad = (this.config.dartSpreadAngle * Math.PI) / 180;
+
+    for (let i = 0; i < count; i++) {
+      let angleOffset = 0;
+      if (count === 1) {
+        if (spreadRad > 0) {
+          angleOffset = (Math.random() - 0.5) * spreadRad;
+        }
+      } else {
+        angleOffset = -spreadRad / 2 + (spreadRad * i) / (count - 1);
+      }
+
+      const angle = attacker.facingAngle + angleOffset;
+      const dirX = Math.cos(angle);
+      const dirY = Math.sin(angle);
+
+      this.darts.push({
+        id: this.nextEntityId++,
+        ownerId: attacker.id,
+        color: attacker.color,
+        pos: {
+          x: attacker.pos.x + dirX * (attacker.radius + 8),
+          y: attacker.pos.y + dirY * (attacker.radius + 8),
+        },
+        vel: {
+          x: dirX * this.config.dartSpeed,
+          y: dirY * this.config.dartSpeed,
+        },
+        angle,
+        distanceTraveled: 0,
+        maxRange: this.config.dartRange,
+        damage: this.config.dartDamage,
+        radius: DART_RADIUS,
+        stuckTimer: 0,
+        alive: true,
+      });
+    }
+
+    this.sounds.onDartThrow?.();
+  }
+
+  private damagePlayer(
+    target: PlayerState,
+    damage: number,
+    knockbackX: number,
+    knockbackY: number
+  ): void {
+    target.hp = Math.max(0, target.hp - damage);
+    target.hurtFlashTimer = 0.16;
+    target.dashTimer = 0;
+    target.vel.x += knockbackX;
+    target.vel.y += knockbackY;
+    this.sounds.onHitPlayer?.();
+    this.spawnBurstParticles(target.pos, target.color, 14, 230);
+  }
+
+  private resolvePlayerPlayerCollision(): void {
+    const p0 = this.players[0];
+    const p1 = this.players[1];
+    const dx = p1.pos.x - p0.pos.x;
+    const dy = p1.pos.y - p0.pos.y;
+    const minDist = p0.radius + p1.radius;
+    const distSq = dx * dx + dy * dy;
+
+    if (distSq > 0 && distSq < minDist * minDist) {
+      const dist = Math.sqrt(distSq);
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const overlap = (minDist - dist) * 0.5;
+
+      p0.pos.x -= nx * overlap;
+      p0.pos.y -= ny * overlap;
+      p1.pos.x += nx * overlap;
+      p1.pos.y += ny * overlap;
+
+      // Elastic bump exchange along collision normal
+      const relVx = p1.vel.x - p0.vel.x;
+      const relVy = p1.vel.y - p0.vel.y;
+      const sepVel = relVx * nx + relVy * ny;
+      if (sepVel < 0) {
+        const impulse = sepVel * 0.85;
+        p0.vel.x += nx * impulse;
+        p0.vel.y += ny * impulse;
+        p1.vel.x -= nx * impulse;
+        p1.vel.y -= ny * impulse;
+      }
+    }
+  }
+
+  private updateDarts(dt: number): void {
+    for (const dart of this.darts) {
+      if (!dart.alive) continue;
+
+      if (dart.stuckTimer > 0) {
+        dart.stuckTimer -= dt;
+        if (dart.stuckTimer <= 0) dart.alive = false;
+        continue;
+      }
+
+      // Sub-step fast darts so they never tunnel through thin walls or players
+      const subSteps = 2;
+      const subDt = dt / subSteps;
+
+      for (let s = 0; s < subSteps; s++) {
+        const stepX = dart.vel.x * subDt;
+        const stepY = dart.vel.y * subDt;
+        dart.pos.x += stepX;
+        dart.pos.y += stepY;
+        dart.distanceTraveled += Math.hypot(stepX, stepY);
+
+        if (dart.distanceTraveled >= dart.maxRange) {
+          dart.alive = false;
+          this.spawnBurstParticles(dart.pos, dart.color, 5, 70);
+          break;
+        }
+
+        // Hit obstacle? Stick briefly into wall
+        const hitWall = this.arena.obstacles.some((obs) =>
+          circleIntersectsRect(dart.pos, dart.radius * 0.7, obs)
+        );
+        if (hitWall) {
+          dart.stuckTimer = 0.45;
+          this.spawnBurstParticles(dart.pos, '#f8f9fa', 6, 110);
+          break;
+        }
+
+        // Hit opponent?
+        const target = this.players[dart.ownerId === 0 ? 1 : 0];
+        const dx = target.pos.x - dart.pos.x;
+        const dy = target.pos.y - dart.pos.y;
+        if (Math.hypot(dx, dy) <= target.radius + dart.radius) {
+          dart.alive = false;
+          const speed = Math.hypot(dart.vel.x, dart.vel.y) || 1;
+          this.damagePlayer(
+            target,
+            dart.damage,
+            (dart.vel.x / speed) * 210,
+            (dart.vel.y / speed) * 210
+          );
+          break;
+        }
+
+        // Hit a map bomb? Detonate it!
+        const hitBomb = this.bombs.find(
+          (b) =>
+            Math.hypot(b.pos.x - dart.pos.x, b.pos.y - dart.pos.y) <=
+            b.radius + dart.radius
+        );
+        if (hitBomb) {
+          dart.alive = false;
+          this.detonateBombById(hitBomb.id);
+          break;
+        }
+      }
+    }
+
+    this.darts = this.darts.filter((d) => d.alive);
+  }
+
+  private updateBombs(dt: number): void {
+    // Periodic bomb spawner
+    if (this.config.maxBombs > 0) {
+      this.bombSpawnTimer -= dt;
+      if (this.bombSpawnTimer <= 0) {
+        this.bombSpawnTimer = this.config.bombSpawnInterval;
+        if (this.bombs.length < this.config.maxBombs) {
+          this.trySpawnBomb();
+        }
+      }
+    }
+
+    for (const b of this.bombs) {
+      b.spawnAnimTimer = Math.max(0, b.spawnAnimTimer - dt);
+      b.pulsePhase += dt * 4.5;
+    }
+
+    // Check player contact with bombs
+    const triggeredIds: number[] = [];
+    for (const bomb of this.bombs) {
+      for (const p of this.players) {
+        const dist = Math.hypot(p.pos.x - bomb.pos.x, p.pos.y - bomb.pos.y);
+        if (dist <= p.radius + bomb.radius) {
+          triggeredIds.push(bomb.id);
+          break;
+        }
+      }
+    }
+
+    for (const id of triggeredIds) {
+      this.detonateBombById(id);
+    }
+  }
+
+  private detonateBombById(bombId: number): void {
+    const index = this.bombs.findIndex((b) => b.id === bombId);
+    if (index === -1) return;
+    const [bomb] = this.bombs.splice(index, 1);
+    if (!bomb) return;
+
+    const blastRadius = this.config.bombBlastRadius;
+    this.explosions.push({
+      pos: { x: bomb.pos.x, y: bomb.pos.y },
+      radius: blastRadius,
+      timer: 0,
+      duration: 0.34,
+    });
+
+    this.sounds.onBombExplode?.();
+    this.spawnBurstParticles(bomb.pos, '#ff9f1c', 22, 300);
+    this.spawnBurstParticles(bomb.pos, '#ff595e', 14, 200);
+
+    // Damage & knockback players inside blast radius
+    for (const p of this.players) {
+      const dx = p.pos.x - bomb.pos.x;
+      const dy = p.pos.y - bomb.pos.y;
+      const dist = Math.hypot(dx, dy);
+      const maxHitDist = blastRadius + p.radius;
+
+      if (dist <= maxHitDist) {
+        const innerCore = bomb.radius + p.radius + 14;
+        const falloff =
+          dist <= innerCore
+            ? 1
+            : Math.max(
+                0.55,
+                1 -
+                  ((dist - innerCore) / Math.max(1, maxHitDist - innerCore)) *
+                    0.45
+              );
+        const dmg = this.config.bombDamage * falloff;
+        const nx = dist > 1 ? dx / dist : Math.cos(p.facingAngle + Math.PI);
+        const ny = dist > 1 ? dy / dist : Math.sin(p.facingAngle + Math.PI);
+        this.damagePlayer(p, dmg, nx * 420 * falloff, ny * 420 * falloff);
+      }
+    }
+
+    // Sympathetic chain-detonation for bombs right next to this blast
+    const chainIds = this.bombs
+      .filter(
+        (other) =>
+          Math.hypot(other.pos.x - bomb.pos.x, other.pos.y - bomb.pos.y) <=
+          blastRadius * 0.85
+      )
+      .map((other) => other.id);
+
+    for (const cid of chainIds) {
+      this.detonateBombById(cid);
+    }
+  }
+
+  private trySpawnBomb(): void {
+    const pad = 65;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const candidate: Vec2 = {
+        x: pad + Math.random() * (this.arena.width - pad * 2),
+        y: pad + Math.random() * (this.arena.height - pad * 2),
+      };
+
+      // Avoid obstacles
+      const hitsObstacle = this.arena.obstacles.some((obs) =>
+        circleIntersectsRect(candidate, BOMB_RADIUS + 14, obs)
+      );
+      if (hitsObstacle) continue;
+
+      // Avoid spawning directly on top of players
+      const nearPlayer = this.players.some(
+        (p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 115
+      );
+      if (nearPlayer) continue;
+
+      // Avoid overlapping other bombs
+      const nearBomb = this.bombs.some(
+        (b) => Math.hypot(b.pos.x - candidate.x, b.pos.y - candidate.y) < BOMB_RADIUS * 3.2
+      );
+      if (nearBomb) continue;
+
+      this.bombs.push({
+        id: this.nextEntityId++,
+        pos: candidate,
+        radius: BOMB_RADIUS,
+        spawnAnimTimer: 0.25,
+        pulsePhase: Math.random() * Math.PI * 2,
+      });
+      return;
+    }
+  }
+
+  private spawnBurstParticles(
+    origin: Vec2,
+    color: string,
+    count: number,
+    maxSpeed: number
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (0.25 + Math.random() * 0.75) * maxSpeed;
+      this.particles.push({
+        pos: { x: origin.x, y: origin.y },
+        vel: { x: Math.cos(ang) * spd, y: Math.sin(ang) * spd },
+        radius: 3 + Math.random() * 4,
+        color,
+        alpha: 0.9,
+        timer: 0,
+        duration: 0.22 + Math.random() * 0.22,
+      });
+    }
+  }
+
+  private updateVisualEffects(dt: number): void {
+    for (const s of this.slashes) {
+      s.timer += dt;
+      // Follow attacker slightly during active swing
+      const owner = this.players[s.ownerId];
+      s.pos.x = owner.pos.x;
+      s.pos.y = owner.pos.y;
+    }
+    this.slashes = this.slashes.filter((s) => s.timer < s.duration);
+
+    for (const ex of this.explosions) {
+      ex.timer += dt;
+    }
+    this.explosions = this.explosions.filter((ex) => ex.timer < ex.duration);
+
+    for (const pt of this.particles) {
+      pt.timer += dt;
+      pt.pos.x += pt.vel.x * dt;
+      pt.pos.y += pt.vel.y * dt;
+      pt.vel.x *= 0.92;
+      pt.vel.y *= 0.92;
+    }
+    this.particles = this.particles.filter((pt) => pt.timer < pt.duration);
+  }
+}

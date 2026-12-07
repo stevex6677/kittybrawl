@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dart Fu — 2P Arena MVP</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- Top HUD -->
+      <header class="hud-bar">
+        <div class="player-hud p1-hud">
+          <div class="player-hud-top">
+            <span class="player-badge p1-badge">P1</span>
+            <span class="player-wins" id="p1-wins">Wins: 0</span>
+            <span class="controller-pill" id="p1-pad-status">Keyboard</span>
+          </div>
+          <div class="hp-track">
+            <div class="hp-fill p1-fill" id="p1-hp-fill"></div>
+            <span class="hp-label" id="p1-hp-text">100 / 100 HP</span>
+          </div>
+          <div class="telemetry-row" id="p1-telemetry">
+            Tap: 0.0 Hz · Speed: 0
+          </div>
+        </div>
+
+        <div class="center-toolbar">
+          <div class="game-title">DART FU</div>
+          <div class="toolbar-actions">
+            <select id="map-select" title="Select Arena Map"></select>
+            <button id="btn-restart" class="btn">Restart</button>
+            <button id="btn-controls" class="btn btn-accent">Controllers &amp; Keys</button>
+            <button id="btn-settings" class="btn">Settings</button>
+            <button id="btn-mute" class="btn">Sound: ON</button>
+          </div>
+        </div>
+
+        <div class="player-hud p2-hud">
+          <div class="player-hud-top">
+            <span class="controller-pill" id="p2-pad-status">Keyboard</span>
+            <span class="player-wins" id="p2-wins">Wins: 0</span>
+            <span class="player-badge p2-badge">P2</span>
+          </div>
+          <div class="hp-track">
+            <div class="hp-fill p2-fill" id="p2-hp-fill"></div>
+            <span class="hp-label" id="p2-hp-text">100 / 100 HP</span>
+          </div>
+          <div class="telemetry-row" id="p2-telemetry">
+            Tap: 0.0 Hz · Speed: 0
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Arena Stage -->
+      <main class="stage-wrap">
+        <canvas id="game-canvas"></canvas>
+
+        <!-- Round Over Overlay -->
+        <div id="round-overlay" class="overlay hidden">
+          <div class="round-card">
+            <h2 id="winner-title">Player 1 Wins!</h2>
+            <p id="winner-subtitle">Score: 1 – 0</p>
+            <div class="round-actions">
+              <button id="btn-next-round" class="btn btn-primary btn-lg">
+                Next Round (Space / Start / Btn A)
+              </button>
+              <button id="btn-reset-match" class="btn">Reset Match Score</button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Bottom Quick Controls Bar -->
+      <footer class="controls-hint-bar" id="controls-hint-bar"></footer>
+
+      <!-- Settings Modal -->
+      <div id="settings-modal" class="modal-backdrop hidden">
+        <div class="modal-panel">
+          <div class="modal-header">
+            <h3>Game Settings (Live Tunable)</h3>
+            <div class="modal-header-actions">
+              <button id="btn-reset-settings" class="btn btn-sm">Reset Defaults</button>
+              <button id="btn-close-settings" class="btn btn-primary btn-sm">Done</button>
+            </div>
+          </div>
+          <div class="modal-body" id="settings-body"></div>
+        </div>
+      </div>
+
+      <!-- Controller & Keyboard Binding Modal -->
+      <div id="controls-modal" class="modal-backdrop hidden">
+        <div class="modal-panel modal-wide">
+          <div class="modal-header">
+            <h3>Controllers &amp; Key Bindings</h3>
+            <div class="modal-header-actions">
+              <button id="btn-reset-bindings" class="btn btn-sm">Reset Defaults</button>
+              <button id="btn-close-controls" class="btn btn-primary btn-sm">Done</button>
+            </div>
+          </div>
+          <div class="modal-body">
+            <div class="gamepad-banner" id="gamepad-live-list">
+              Connect Switch Joy-Cons or Pro Controllers via Bluetooth/USB, then press any button on them to wake up browser detection.
+            </div>
+            <div id="capture-prompt" class="capture-banner hidden"></div>
+            <div class="bindings-grid" id="bindings-grid"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

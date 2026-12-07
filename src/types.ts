@@ -1,0 +1,212 @@
+export type PlayerId = 0 | 1;
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export interface RectObstacle {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  kind: 'wall' | 'crate' | 'pillar';
+}
+
+export interface ArenaMap {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  spawns: [Vec2, Vec2];
+  facing: [number, number];
+  obstacles: RectObstacle[];
+}
+
+export interface GameConfig {
+  // Health
+  maxHp: number;
+
+  // Movement & Momentum
+  maxSpeed: number;
+  maxTapFreq: number; // taps/sec for 100% target speed
+  tapImpulse: number; // instant velocity kick per Move press
+  momentum: number; // 0.05 (high friction) .. 0.98 (ice coasting)
+  steeringGrip: number; // rad/s blend toward facing direction (smooth drift)
+  brakePower: number; // speed reduction per Brake tap (scales with brake tap freq)
+
+  // Dash
+  dashSpeed: number;
+  dashDuration: number;
+  dashCooldown: number;
+
+  // Melee Attack
+  meleeDamage: number;
+  meleeCooldown: number;
+  meleeRange: number;
+  meleeAngle: number; // degrees
+  meleeKnockback: number;
+
+  // Dart Projectile Attack
+  dartDamage: number;
+  dartCooldown: number;
+  dartSpeed: number;
+  dartRange: number;
+  dartSpreadAngle: number; // degrees
+  dartCount: number;
+
+  // Map Bombs
+  bombDamage: number;
+  bombBlastRadius: number;
+  bombSpawnInterval: number;
+  maxBombs: number;
+}
+
+/**
+ * Hardware-agnostic control frame for a single simulation step.
+ * Future camera/gesture input providers only need to produce this interface.
+ */
+export interface PlayerControlFrame {
+  /** Normalized or raw aim vector. Null when stick/keys are neutral (keeps previous facing). */
+  aimVector: Vec2 | null;
+  /** Number of discrete Move button presses since last frame */
+  moveTaps: number;
+  /** Optional continuous speed ratio [0..1] hook for future camera gesture recognizers */
+  gestureSpeedRatio?: number;
+  /** Number of discrete Brake button presses since last frame */
+  brakeTaps: number;
+  /** Rising-edge Dash press */
+  dashPressed: boolean;
+  /** Rising-edge Melee attack press */
+  meleePressed: boolean;
+  /** Rising-edge Dart throw press */
+  dartPressed: boolean;
+}
+
+export type BindableAction =
+  | 'move'
+  | 'brake'
+  | 'dash'
+  | 'melee'
+  | 'dart'
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right';
+
+export interface KeyboardBindings {
+  up: string;
+  down: string;
+  left: string;
+  right: string;
+  move: string;
+  brake: string;
+  dash: string;
+  melee: string;
+  dart: string;
+}
+
+export interface GamepadBindings {
+  /** Index into navigator.getGamepads(), or null for auto/none */
+  gamepadIndex: number | null;
+  /** Rotation offset in radians for sideways single Joy-Con calibration */
+  stickRotationRad: number;
+  /** Optional button indices for directional facing (D-pad / sideways face buttons) */
+  dpadUp: number | null;
+  dpadDown: number | null;
+  dpadLeft: number | null;
+  dpadRight: number | null;
+  /** Action button indices */
+  move: number;
+  brake: number;
+  dash: number;
+  melee: number;
+  dart: number;
+}
+
+export interface PlayerBindings {
+  keyboard: KeyboardBindings;
+  gamepad: GamepadBindings;
+}
+
+export interface PlayerState {
+  id: PlayerId;
+  name: string;
+  color: string;
+  accentColor: string;
+  pos: Vec2;
+  vel: Vec2;
+  radius: number;
+  facingAngle: number; // radians
+
+  hp: number;
+  wins: number;
+
+  // Tap-frequency tracking
+  moveTapTimestamps: number[];
+  brakeTapTimestamps: number[];
+  currentMoveFreq: number; // live Hz for UI/physics
+  currentBrakeFreq: number;
+
+  // Dash
+  dashTimer: number;
+  dashCooldownTimer: number;
+  dashDir: Vec2;
+
+  // Combat cooldowns & visual states
+  meleeCooldownTimer: number;
+  dartCooldownTimer: number;
+  hurtFlashTimer: number;
+  invulnTimer: number;
+}
+
+export interface DartProjectile {
+  id: number;
+  ownerId: PlayerId;
+  color: string;
+  pos: Vec2;
+  vel: Vec2;
+  angle: number;
+  distanceTraveled: number;
+  maxRange: number;
+  damage: number;
+  radius: number;
+  stuckTimer: number; // > 0 when embedded in wall before fading
+  alive: boolean;
+}
+
+export interface BombEntity {
+  id: number;
+  pos: Vec2;
+  radius: number;
+  spawnAnimTimer: number;
+  pulsePhase: number;
+}
+
+export interface SlashEffect {
+  ownerId: PlayerId;
+  pos: Vec2;
+  angle: number;
+  arcRad: number;
+  range: number;
+  color: string;
+  timer: number;
+  duration: number;
+}
+
+export interface ExplosionEffect {
+  pos: Vec2;
+  radius: number;
+  timer: number;
+  duration: number;
+}
+
+export interface Particle {
+  pos: Vec2;
+  vel: Vec2;
+  radius: number;
+  color: string;
+  alpha: number;
+  timer: number;
+  duration: number;
+}
