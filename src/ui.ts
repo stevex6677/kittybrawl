@@ -23,7 +23,8 @@ import {
 import { themeForArena } from './render/themes';
 import { ArenaMap, GameConfig, KeyboardBindings, PlayerId } from './types';
 
-const TELEMETRY_STORAGE_KEY = 'dart_fu_show_telemetry';
+const TELEMETRY_STORAGE_KEY = 'body_brawl_show_telemetry';
+const LEGACY_TELEMETRY_STORAGE_KEY = 'dart_fu_show_telemetry';
 
 interface SliderSpec {
   key: Exclude<keyof GameConfig, 'dashEnabled'>;
@@ -1041,7 +1042,10 @@ export class GameUI {
     });
 
     try {
-      this.showTelemetry = localStorage.getItem(TELEMETRY_STORAGE_KEY) === '1';
+      const savedTelemetry =
+        localStorage.getItem(TELEMETRY_STORAGE_KEY) ??
+        localStorage.getItem(LEGACY_TELEMETRY_STORAGE_KEY);
+      this.showTelemetry = savedTelemetry === '1';
     } catch {
       this.showTelemetry = false;
     }

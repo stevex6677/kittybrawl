@@ -1,7 +1,9 @@
 import { GameConfig, PlayerBindings } from './types';
 
-const CONFIG_STORAGE_KEY = 'dart_fu_config_v1';
-const BINDINGS_STORAGE_KEY = 'dart_fu_bindings_v1';
+const CONFIG_STORAGE_KEY = 'body_brawl_config_v1';
+const LEGACY_CONFIG_STORAGE_KEY = 'dart_fu_config_v1';
+const BINDINGS_STORAGE_KEY = 'body_brawl_bindings_v1';
+const LEGACY_BINDINGS_STORAGE_KEY = 'dart_fu_bindings_v1';
 
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
@@ -99,7 +101,9 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
 
 export function loadConfig(): GameConfig {
   try {
-    const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(CONFIG_STORAGE_KEY) ??
+      localStorage.getItem(LEGACY_CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(raw);
     return { ...DEFAULT_CONFIG, ...parsed };
@@ -124,7 +128,9 @@ export function resetConfig(): GameConfig {
 
 export function loadBindings(): [PlayerBindings, PlayerBindings] {
   try {
-    const raw = localStorage.getItem(BINDINGS_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(BINDINGS_STORAGE_KEY) ??
+      localStorage.getItem(LEGACY_BINDINGS_STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_BINDINGS);
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length === 2) {

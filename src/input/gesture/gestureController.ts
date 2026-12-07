@@ -14,11 +14,14 @@ import { PoseDetector, VideoDeviceOption } from './poseDetector';
 
 export { DEFAULT_GESTURE_CONFIG };
 
-const GESTURE_CONFIG_STORAGE_KEY = 'dart_fu_gesture_config_v4';
+const GESTURE_CONFIG_STORAGE_KEY = 'body_brawl_gesture_config_v4';
+const LEGACY_GESTURE_CONFIG_STORAGE_KEY = 'dart_fu_gesture_config_v4';
 
 function loadGestureConfig(): GestureControlConfig {
   try {
-    const raw = localStorage.getItem(GESTURE_CONFIG_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(GESTURE_CONFIG_STORAGE_KEY) ??
+      localStorage.getItem(LEGACY_GESTURE_CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_GESTURE_CONFIG };
     return { ...DEFAULT_GESTURE_CONFIG, ...JSON.parse(raw) };
   } catch {
