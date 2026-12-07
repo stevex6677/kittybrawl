@@ -23,6 +23,11 @@ function loop(now: number): void {
   // Clamp delta time so tab-switching never causes huge physics jumps
   const dt = Math.min(0.05, Math.max(0.001, rawDt));
 
+  // Controller Start/+ opens the pause menu (it confirms "next round" on the KO screen instead)
+  if (input.pollMenuPressed() && engine.winnerId === null) {
+    ui.toggleMenu();
+  }
+
   // Allow starting next round via controller button / Space / Enter when KO overlay is visible
   if (engine.winnerId !== null && !engine.paused) {
     if (input.pollAnyConfirmPressed()) {

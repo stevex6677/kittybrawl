@@ -3,75 +3,106 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Dart Fu — 2P Arena MVP</title>
+    <title>Dart Fu — 2P Arena</title>
   </head>
   <body>
     <div id="app">
-      <!-- Top HUD -->
-      <header class="hud-bar">
-        <div class="player-hud p1-hud">
-          <div class="player-hud-top">
-            <span class="player-badge p1-badge">P1</span>
-            <span class="player-wins" id="p1-wins">Wins: 0</span>
-            <span class="controller-pill" id="p1-pad-status">Keyboard</span>
-          </div>
-          <div class="hp-track">
-            <div class="hp-fill p1-fill" id="p1-hp-fill"></div>
-            <span class="hp-label" id="p1-hp-text">100 / 100 HP</span>
-          </div>
-          <div class="telemetry-row" id="p1-telemetry">
-            Tap: 0.0 Hz · Speed: 0
-          </div>
-        </div>
-
-        <div class="center-toolbar">
-          <div class="game-title">DART FU</div>
-          <div class="toolbar-actions">
-            <select id="map-select" title="Select Arena Map"></select>
-            <button id="btn-restart" class="btn">Restart</button>
-            <button id="btn-controls" class="btn btn-accent">Controllers &amp; Keys</button>
-            <button id="btn-settings" class="btn">Settings</button>
-            <button id="btn-mute" class="btn">Sound: ON</button>
-          </div>
-        </div>
-
-        <div class="player-hud p2-hud">
-          <div class="player-hud-top">
-            <span class="controller-pill" id="p2-pad-status">Keyboard</span>
-            <span class="player-wins" id="p2-wins">Wins: 0</span>
-            <span class="player-badge p2-badge">P2</span>
-          </div>
-          <div class="hp-track">
-            <div class="hp-fill p2-fill" id="p2-hp-fill"></div>
-            <span class="hp-label" id="p2-hp-text">100 / 100 HP</span>
-          </div>
-          <div class="telemetry-row" id="p2-telemetry">
-            Tap: 0.0 Hz · Speed: 0
-          </div>
-        </div>
-      </header>
-
-      <!-- Main Arena Stage -->
       <main class="stage-wrap">
         <canvas id="game-canvas"></canvas>
 
-        <!-- Round Over Overlay -->
-        <div id="round-overlay" class="overlay hidden">
+        <!-- Floating in-game HUD (sits over the backdrop strip above the arena) -->
+        <div class="hud" id="hud">
+          <div class="hud-player p1">
+            <div class="hud-player-top">
+              <span class="hud-badge">P1</span>
+              <span class="hud-pad" id="p1-pad-status">Keyboard</span>
+            </div>
+            <div class="hud-hp">
+              <div class="hud-hp-ghost" id="p1-hp-ghost"></div>
+              <div class="hud-hp-fill" id="p1-hp-fill"></div>
+              <span class="hud-hp-text" id="p1-hp-text">100</span>
+            </div>
+            <div class="hud-telemetry hidden" id="p1-telemetry"></div>
+          </div>
+
+          <div class="hud-center">
+            <div class="hud-score">
+              <span class="hud-score-p1" id="p1-wins">0</span>
+              <span class="hud-score-sep">:</span>
+              <span class="hud-score-p2" id="p2-wins">0</span>
+            </div>
+            <button class="hud-menu-btn" id="btn-menu" title="Menu (Esc)">
+              <span class="hud-menu-icon">&#9776;</span> Menu <kbd>Esc</kbd>
+            </button>
+          </div>
+
+          <div class="hud-player p2">
+            <div class="hud-player-top">
+              <span class="hud-pad" id="p2-pad-status">Keyboard</span>
+              <span class="hud-badge">P2</span>
+            </div>
+            <div class="hud-hp">
+              <div class="hud-hp-ghost" id="p2-hp-ghost"></div>
+              <div class="hud-hp-fill" id="p2-hp-fill"></div>
+              <span class="hud-hp-text" id="p2-hp-text">100</span>
+            </div>
+            <div class="hud-telemetry hidden" id="p2-telemetry"></div>
+          </div>
+        </div>
+
+        <!-- Round Over banner -->
+        <div id="round-overlay" class="round-overlay hidden">
           <div class="round-card">
+            <div class="round-kicker">K.O.</div>
             <h2 id="winner-title">Player 1 Wins!</h2>
-            <p id="winner-subtitle">Score: 1 – 0</p>
+            <p id="winner-subtitle">P1 1 – 0 P2</p>
             <div class="round-actions">
               <button id="btn-next-round" class="btn btn-primary btn-lg">
-                Next Round (Space / Start / Btn A)
+                Next Round <kbd>Space</kbd>
               </button>
-              <button id="btn-reset-match" class="btn">Reset Match Score</button>
+              <button id="btn-reset-match" class="btn">Reset Score</button>
             </div>
           </div>
         </div>
-      </main>
 
-      <!-- Bottom Quick Controls Bar -->
-      <footer class="controls-hint-bar" id="controls-hint-bar"></footer>
+        <!-- Pause menu -->
+        <div id="pause-menu" class="pause-menu hidden">
+          <div class="menu-card">
+            <header class="menu-header">
+              <div>
+                <div class="menu-title">DART FU</div>
+                <div class="menu-subtitle">Paused</div>
+              </div>
+              <div class="menu-score" id="menu-score">P1 0 – 0 P2</div>
+            </header>
+
+            <div class="menu-actions">
+              <button id="btn-resume" class="btn btn-primary btn-lg">Resume <kbd>Esc</kbd></button>
+              <button id="btn-restart" class="btn btn-lg">Restart Round</button>
+              <button id="btn-reset-match-menu" class="btn btn-lg">Reset Score</button>
+            </div>
+
+            <section class="menu-section">
+              <h3>Arena</h3>
+              <div class="map-grid" id="map-grid"></div>
+            </section>
+
+            <section class="menu-section menu-options">
+              <button id="btn-controls" class="btn btn-accent">Controllers &amp; Keys</button>
+              <button id="btn-settings" class="btn">Game Settings</button>
+              <button id="btn-mute" class="btn">Sound: ON</button>
+              <button id="btn-telemetry" class="btn">Telemetry: OFF</button>
+            </section>
+
+            <section class="menu-section">
+              <h3>How to Play</h3>
+              <div class="cheatsheet" id="controls-hint-bar"></div>
+            </section>
+          </div>
+        </div>
+
+        <div class="menu-tip" id="menu-tip">Press <kbd>Esc</kbd> or <kbd>Start</kbd> for menu</div>
+      </main>
 
       <!-- Settings Modal -->
       <div id="settings-modal" class="modal-backdrop hidden">

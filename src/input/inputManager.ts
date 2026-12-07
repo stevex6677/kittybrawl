@@ -92,6 +92,22 @@ export class InputManager {
     window.addEventListener('blur', this.onWindowBlur);
   }
 
+  private prevMenuButton = new Map<number, boolean>();
+
+  /** Rising edge of any controller's Start/+ button (toggles the pause menu). */
+  public pollMenuPressed(): boolean {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let pressed = false;
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (!gp || !gp.connected) continue;
+      const down = this.isButtonPressed(gp.buttons[9]);
+      if (down && !this.prevMenuButton.get(gp.index)) pressed = true;
+      this.prevMenuButton.set(gp.index, down);
+    }
+    return pressed;
+  }
+
   public getBindings(): [PlayerBindings, PlayerBindings] {
     return this.bindings;
   }
