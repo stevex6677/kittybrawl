@@ -9,15 +9,9 @@ import {
   SlashEffect,
 } from '../types';
 import { ActiveCatScratchInfo, ActiveCatThrowInfo } from './cat3d';
+import { getArenaSurfaceY } from './sceneBase3d';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
-
-function livingRoomSurfaceY(x: number, y: number): number {
-  const dx = (x - 600) / 362;
-  const dy = (y - 450) / 263;
-  const d = Math.sqrt(dx * dx + dy * dy);
-  return 1.48 * clamp01((1.015 - d) / 0.035);
-}
 
 class ToyHelixCurve extends THREE.Curve<THREE.Vector3> {
   private readonly length: number;
@@ -294,6 +288,11 @@ export class PropsAndVfx3D {
   private readonly seenSlashes = new WeakSet<SlashEffect>();
   private readonly seenThrownDarts = new WeakSet<DartProjectile>();
   private prevPlayerHp: [number, number] = [100, 100];
+  private currentArenaId = 'courtyard';
+
+  private surfaceY(x: number, y: number): number {
+    return getArenaSurfaceY(this.currentArenaId, x, y);
+  }
 
   private readonly splashDomes: {
     group: THREE.Group;
@@ -502,6 +501,7 @@ export class PropsAndVfx3D {
     throwInfos: [ActiveCatThrowInfo, ActiveCatThrowInfo],
     onBalloonSplashCat?: (playerId: PlayerId) => void
   ): void {
+    this.currentArenaId = engine.arena.id;
     this.updateSprings(engine.darts, simDt, time, throwInfos);
     this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
     this.detectAndSpawnSplashes(engine, onBalloonSplashCat);
@@ -592,7 +592,7 @@ export class PropsAndVfx3D {
       slot.group.visible = true;
 
       const spent = d.stuckTimer > 0;
-      const surfY = livingRoomSurfaceY(d.pos.x, d.pos.y);
+      const surfY = this.surfaceY(d.pos.x, d.pos.y);
       const baseHeight = spent ? surfY + 3.4 : 18.0;
 
       // Spawn a crisp 3D wrist-flick release ring when a fresh toy spring is pitched!
@@ -666,7 +666,7 @@ export class PropsAndVfx3D {
         slot.trailMat.color.set(d.color);
       }
 
-      const renderSurfY = livingRoomSurfaceY(renderX, renderZ);
+      const renderSurfY = this.surfaceY(renderX, renderZ);
       slot.shadow.visible = !spent;
       slot.shadow.position.set(2.5, -renderY + renderSurfY + 0.12, 3.0);
     }
@@ -830,7 +830,7 @@ export class PropsAndVfx3D {
       const b = bombs[i];
       const slot = this.ensureBalloonSlot(i);
       slot.group.visible = true;
-      const surfY = livingRoomSurfaceY(b.pos.x, b.pos.y);
+      const surfY = this.surfaceY(b.pos.x, b.pos.y);
       slot.group.position.set(b.pos.x, surfY, b.pos.y);
 
       const drop =
@@ -913,7 +913,7 @@ export class PropsAndVfx3D {
       puddleMesh.rotation.z = Math.random() * Math.PI;
       const pr = ex.radius * 0.68;
       puddleMesh.scale.set(pr, pr * 0.84, 1);
-      const pSurfY = livingRoomSurfaceY(ex.pos.x, ex.pos.y);
+      const pSurfY = this.surfaceY(ex.pos.x, ex.pos.y);
       puddleMesh.position.set(ex.pos.x, pSurfY + 0.09, ex.pos.y);
       this.root.add(puddleMesh);
       this.puddles.push({ mesh: puddleMesh, mat: pMat, life: 0, max: 10 });
@@ -1006,7 +1006,7 @@ export class PropsAndVfx3D {
       slot.group.visible = true;
       slot.group.position.set(
         ex.pos.x,
-        livingRoomSurfaceY(ex.pos.x, ex.pos.y),
+        this.surfaceY(ex.pos.x, ex.pos.y),
         ex.pos.y
       );
 
@@ -1191,7 +1191,7 @@ export class PropsAndVfx3D {
 
     const hitX = victim.pos.x - nx * victim.radius * 0.35;
     const hitZ = victim.pos.y - ny * victim.radius * 0.35;
-    const hitY = livingRoomSurfaceY(hitX, hitZ) + 22;
+    const hitY = this.surfaceY(hitX, hitZ) + 22;
 
     // 1. Crisp 3D 4-claw impact gash flash across the victim cat!
     const gashGroup = new THREE.Group();
@@ -1263,7 +1263,7 @@ export class PropsAndVfx3D {
         rig.active = true;
         rig.x = sl.pos.x;
         rig.y = sl.pos.y;
-        rig.surfaceY = livingRoomSurfaceY(sl.pos.x, sl.pos.y);
+        rig.surfaceY = this.surfaceY(sl.pos.x, sl.pos.y);
         rig.facingAngle = sl.angle;
         rig.arcRad = sl.arcRad;
         rig.range = sl.range;
@@ -1320,7 +1320,7 @@ export class PropsAndVfx3D {
       const owner = engine.players[rig.ownerId];
       rig.x = THREE.MathUtils.lerp(rig.x, owner.pos.x, Math.min(1, simDt * 18));
       rig.y = THREE.MathUtils.lerp(rig.y, owner.pos.y, Math.min(1, simDt * 18));
-      rig.surfaceY = livingRoomSurfaceY(rig.x, rig.y);
+      rig.surfaceY = this.surfaceY(rig.x, rig.y);
 
       const progress = clamp01(rig.timer / rig.duration);
       // Wait for the cat's ~13% wind-up coil before emitting the 4 claw-slash ribbons,
@@ -1387,7 +1387,7 @@ export class PropsAndVfx3D {
     for (let i = this.furTufts.length - 1; i >= 0; i--) {
       const f = this.furTufts[i];
       f.life += simDt;
-      const floorY = livingRoomSurfaceY(f.x, f.z) + 1.0;
+      const floorY = this.surfaceY(f.x, f.z) + 1.0;
       if (f.life >= f.max) {
         this.furTufts.splice(i, 1);
         continue;
@@ -1437,7 +1437,7 @@ export class PropsAndVfx3D {
       const progress = clamp01(pt.timer / Math.max(0.01, pt.duration));
       const life = 1 - progress;
       const burst = pt.alpha >= 0.85;
-      const surfY = livingRoomSurfaceY(pt.pos.x, pt.pos.y);
+      const surfY = this.surfaceY(pt.pos.x, pt.pos.y);
       const yHeight = surfY + (burst ? 4 + 20 * life * life : 3 + progress * 6);
       const rad = pt.radius * (0.45 + 0.65 * life);
 

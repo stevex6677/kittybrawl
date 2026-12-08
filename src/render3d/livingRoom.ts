@@ -3,6 +3,11 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { hashString, mulberry32, obstacleHeight, obstacleRole } from '../render/view';
 import { ArenaMap, RectObstacle } from '../types';
 import {
+  AmbientKind3D,
+  freezeStaticHierarchy,
+  IArenaScene3D,
+} from './sceneBase3d';
+import {
   createCardboardTextures,
   createHardwoodTextures,
   createOvalRugTextures,
@@ -208,7 +213,12 @@ function makeWallpaperTexture(): THREE.CanvasTexture {
 /**
  * Cozy Living Room (`courtyard`) 3D scene builder & golden-hour lighting rig.
  */
-export class LivingRoomScene3D {
+export class LivingRoomScene3D implements IArenaScene3D {
+  public readonly arenaId = 'courtyard';
+  public readonly backgroundHex = '#6b452b';
+  public readonly envIntensity = 0.45;
+  public readonly ambientKind: AmbientKind3D = 'dust';
+  public readonly ambientColorHex = '#fff2cf';
   public readonly root = new THREE.Group();
   public readonly hemiLight: THREE.HemisphereLight;
   public readonly keyLight: THREE.DirectionalLight;
@@ -260,6 +270,11 @@ export class LivingRoomScene3D {
     this.buildFloorAndRug(arena);
     this.buildBackdropWall(arena);
     this.buildObstacles(arena);
+
+    freezeStaticHierarchy(
+      this.root,
+      this.pomPoms.map((p) => p.pivot)
+    );
   }
 
   public setShadows(enabled: boolean, mapSize: number): void {

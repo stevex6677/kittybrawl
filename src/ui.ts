@@ -25,7 +25,7 @@ import {
 import { BREED_ORDER, BREEDS, drawCatPortrait } from './render/cat';
 import { themeForArena } from './render/themes';
 import { Render3DController } from './render3d/controller';
-import { is3DSupportedArena, QualityPreset } from './render3d/prefs';
+import { QualityPreset } from './render3d/prefs';
 import { onExternalSettingsFileChange } from './settingsStore';
 import { ArenaMap, CatBreed, GameConfig, KeyboardBindings, PlayerId } from './types';
 
@@ -518,9 +518,6 @@ export class GameUI {
   private btnMenuGesture = document.getElementById(
     'btn-menu-gesture'
   ) as HTMLButtonElement | null;
-  private btnRender3d = document.getElementById(
-    'btn-render-3d'
-  ) as HTMLButtonElement | null;
   private selectRender3dQuality = document.getElementById(
     'select-render-3d-quality'
   ) as HTMLSelectElement | null;
@@ -917,29 +914,12 @@ export class GameUI {
     });
 
     const syncRender3dControls = () => {
-      const enabled = this.render3d.isEnabled();
-      const supported = is3DSupportedArena(this.engine.arena.id);
-      if (this.btnRender3d) {
-        this.btnRender3d.classList.toggle('active', enabled);
-        this.btnRender3d.textContent = !enabled
-          ? '3D (beta): OFF'
-          : supported
-            ? '3D (beta): ON'
-            : '3D (beta): ON (2D fallback)';
-      }
       if (this.selectRender3dQuality) {
-        this.selectRender3dQuality.classList.toggle('hidden', !enabled);
         this.selectRender3dQuality.value = this.render3d.getQuality();
       }
     };
     syncRender3dControls();
     this.render3d.onChange(syncRender3dControls);
-
-    this.btnRender3d?.addEventListener('click', () => {
-      this.btnRender3d?.blur();
-      this.render3d.toggleEnabled(this.engine);
-      syncRender3dControls();
-    });
 
     this.selectRender3dQuality?.addEventListener('change', () => {
       if (!this.selectRender3dQuality) return;
@@ -976,15 +956,8 @@ export class GameUI {
     this.renderBreedPicker();
     this.renderMapGrid();
     this.renderHintBar();
-    if (this.btnRender3d) {
-      const enabled = this.render3d.isEnabled();
-      const supported = is3DSupportedArena(this.engine.arena.id);
-      this.btnRender3d.classList.toggle('active', enabled);
-      this.btnRender3d.textContent = !enabled
-        ? '3D (beta): OFF'
-        : supported
-          ? '3D (beta): ON'
-          : '3D (beta): ON (2D fallback)';
+    if (this.selectRender3dQuality) {
+      this.selectRender3dQuality.value = this.render3d.getQuality();
     }
     const [p1, p2] = this.engine.players;
     this.menuScore.textContent = `P1 ${p1.wins} – ${p2.wins} P2`;

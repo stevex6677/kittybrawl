@@ -7,11 +7,9 @@
   </head>
   <body>
     <div id="app">
-      <!-- Main Full-Screen 2.5D Stage + Optional Gesture Camera Tracking Dock (arena itself is never split) -->
+      <!-- Main Full-Screen 3D Stage + Optional Gesture Camera Tracking Dock (arena itself is never split) -->
       <div class="stage-layout">
         <main class="stage-wrap">
-          <canvas id="game-canvas"></canvas>
-
           <!-- Floating in-game HUD (sits over the backdrop strip above the arena) -->
           <div class="hud" id="hud">
             <div class="hud-player p1">
@@ -108,12 +106,8 @@
               </section>
 
               <section class="menu-section menu-options">
-                <button id="btn-render-3d" class="btn btn-r3d">
-                  3D (beta): OFF
-                </button>
                 <select
                   id="select-render-3d-quality"
-                  class="hidden"
                   title="3D Plush Fur Shells, Shadows &amp; Post-FX Preset"
                 >
                   <option value="low">3D Quality: Low (8 shells)</option>

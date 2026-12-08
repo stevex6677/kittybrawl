@@ -8,20 +8,13 @@ import {
   FurPartKind,
   PlushFurMaterialHandle,
 } from './furMaterial';
+import { getArenaSurfaceY } from './sceneBase3d';
 
 const MAX_SHELLS = 24;
 const CAT_SCALE = 1.31;
 const SCRATCH_DURATION = 0.36;
 const THROW_DURATION = 0.34;
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
-
-/** Smoothly elevates ground surface height when stepping onto the raised center oval rug. */
-function livingRoomSurfaceY(x: number, y: number): number {
-  const dx = (x - 600) / 362;
-  const dy = (y - 450) / 263;
-  const d = Math.sqrt(dx * dx + dy * dy);
-  return 1.48 * clamp01((1.015 - d) / 0.035);
-}
 
 class Spring1D {
   public pos = 0;
@@ -1275,7 +1268,7 @@ export class PlushCat3D {
     const look = this.syncBreedIfChanged(p.breed);
     const cfg = engine.config;
 
-    const surfaceY = livingRoomSurfaceY(p.pos.x, p.pos.y);
+    const surfaceY = getArenaSurfaceY(engine.arena.id, p.pos.x, p.pos.y);
     this.root.position.set(p.pos.x, surfaceY, p.pos.y);
 
     this.collarMat.color.set(p.color);

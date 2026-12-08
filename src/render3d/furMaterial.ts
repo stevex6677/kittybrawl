@@ -448,7 +448,7 @@ export function createPlushFurMaterial(
   const depthMaterial = new THREE.MeshDepthMaterial({
     depthPacking: THREE.RGBADepthPacking,
   });
-  depthMaterial.customProgramCacheKey = () => 'plush-cat-fur-depth-v2';
+  depthMaterial.customProgramCacheKey = () => 'plush-cat-fur-depth-core-v3';
   depthMaterial.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -462,15 +462,15 @@ export function createPlushFurMaterial(
       .replace(
         '#include <begin_vertex>',
         /* glsl */ `
-        vec3 baseSkinPos = position;
-        vec3 baseSkinNorm = vec3(0.0, 1.0, 0.0);
-        float dummyTailT = 0.0;
-        if (uPartKind > 4.5) {
-          evalTailBezier(position, baseSkinPos, baseSkinNorm, dummyTailT);
-        }
-        vec3 transformed = baseSkinPos;
-        if (gl_InstanceID == 1) {
-          transformed += normalize(uPartKind > 4.5 ? baseSkinNorm : normal) * (uFurLength * 0.38);
+        vec3 transformed = position;
+        if (gl_InstanceID == 0) {
+          vec3 baseSkinPos = position;
+          vec3 baseSkinNorm = normal;
+          float dummyTailT = 0.0;
+          if (uPartKind > 4.5) {
+            evalTailBezier(position, baseSkinPos, baseSkinNorm, dummyTailT);
+          }
+          transformed = baseSkinPos + normalize(baseSkinNorm + vec3(1e-5)) * (uFurLength * 0.26);
         }
         `
       )
@@ -478,7 +478,7 @@ export function createPlushFurMaterial(
         '#include <project_vertex>',
         /* glsl */ `
         #include <project_vertex>
-        if (gl_InstanceID > 1) {
+        if (gl_InstanceID > 0) {
           gl_Position = vec4(2.0, 2.0, 2.0, 0.0);
         }
         `
