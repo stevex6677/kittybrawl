@@ -196,6 +196,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   public syncFromEngine(engine: GameEngine): void {
     this.lastSimTime = engine.simTime;
     this.lastNow = performance.now();
+    this.propsVfx.syncFromEngine(engine);
     this.overlay.syncFromEngine(engine);
   }
 
@@ -340,16 +341,23 @@ export class PlushArenaRenderer3D implements IRenderer3D {
         ? this.cameraRig.update(cw, ch, engine.arena, shakeX, shakeY)
         : baseView;
 
-    // Update Living Room animations, Plush Cats, and 3D Springs / Water Balloons / VFX
+    // Update Living Room animations, Plush Cats first (so claw world positions are current), then 3D Props & Scratch VFX!
     this.livingRoom.update(this.time);
     this.updateDustMotes();
 
-    this.propsVfx.update(engine, simDt, this.time, (soakedPlayerId) => {
-      this.cats[soakedPlayerId].markSoaked(2.2);
-    });
-
     this.cats[0].update(engine.players[0], engine, simDt, dt, this.time);
     this.cats[1].update(engine.players[1], engine, simDt, dt, this.time);
+
+    this.propsVfx.update(
+      engine,
+      simDt,
+      this.time,
+      [this.cats[0].getScratchInfo(), this.cats[1].getScratchInfo()],
+      [this.cats[0].getThrowInfo(), this.cats[1].getThrowInfo()],
+      (soakedPlayerId) => {
+        this.cats[soakedPlayerId].markSoaked(2.2);
+      }
+    );
 
     // Render 3D pass
     this.renderer.info.reset();
@@ -361,7 +369,10 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.lastDrawCalls = this.renderer.info.render.calls;
 
     // Render transparent 2D HUD overlay projected from 3D world positions
-    this.overlay.draw(engine, this.cameraRig, view);
+    this.overlay.draw(engine, this.cameraRig, view, [
+      this.cats[0].getSitAmount(),
+      this.cats[1].getSitAmount(),
+    ]);
 
     window.__bodyBrawl3dStats = this.getStats();
   }

@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { GameEngine } from '../engine';
-import { BombEntity, DartProjectile, ExplosionEffect, PlayerId } from '../types';
+import { BREEDS } from '../render/cat';
+import {
+  BombEntity,
+  DartProjectile,
+  ExplosionEffect,
+  PlayerId,
+  SlashEffect,
+} from '../types';
+import { ActiveCatScratchInfo, ActiveCatThrowInfo } from './cat3d';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
@@ -23,10 +31,17 @@ class ToyHelixCurve extends THREE.Curve<THREE.Vector3> {
     this.coils = coils;
   }
 
-  public override getPoint(t: number, optionalTarget = new THREE.Vector3()): THREE.Vector3 {
+  public override getPoint(
+    t: number,
+    optionalTarget = new THREE.Vector3()
+  ): THREE.Vector3 {
     const x = (t - 0.5) * this.length;
     const ang = t * Math.PI * 2 * this.coils;
-    return optionalTarget.set(x, Math.sin(ang) * this.radius, Math.cos(ang) * this.radius);
+    return optionalTarget.set(
+      x,
+      Math.sin(ang) * this.radius,
+      Math.cos(ang) * this.radius
+    );
   }
 }
 
@@ -61,13 +76,12 @@ function makeSwooshTrailTexture(): THREE.CanvasTexture {
   const img = g.createImageData(128, 32);
   for (let y = 0; y < 32; y++) {
     const v = (y / 31) * 2 - 1;
-    // Three soft streak bands (-0.65, 0, +0.65) tapering toward the tail (x=0)
     const band =
       Math.exp(-Math.pow((v + 0.6) * 4.5, 2)) +
       Math.exp(-Math.pow(v * 4.0, 2)) +
       Math.exp(-Math.pow((v - 0.6) * 4.5, 2));
     for (let x = 0; x < 128; x++) {
-      const u = x / 127; // 0 = far tail, 1 = right behind spring
+      const u = x / 127;
       const taper = Math.pow(u, 2.2) * (1 - Math.pow(u, 10) * 0.4);
       const a = Math.min(255, Math.round(255 * Math.min(1, band) * taper));
       const idx = (y * 128 + x) * 4;
@@ -90,13 +104,120 @@ function buildBalloonTeardropGeometry(): THREE.BufferGeometry {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    // Gentle pear/water-balloon taper toward top knot (y > 0), plump bottom (y < 0)
-    const pinch = y > 0 ? 1.0 - 0.16 * y * y : 1.0 + 0.06 * (-y);
+    const pinch = y > 0 ? 1.0 - 0.16 * y * y : 1.0 + 0.06 * -y;
     const stretchY = y > 0 ? y * 1.1 : y * 0.96;
     pos.setXYZ(i, x * pinch, stretchY, z * pinch);
   }
   geo.computeVertexNormals();
   return geo;
+}
+
+/** Fluffy pinched fur-tuft geometry for melee scratch hit bursts. */
+function buildFurTuftGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.ConeGeometry(1.1, 3.6, 6);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Curve slightly like a plucked lock of plush fur
+    const bend = (y + 1.8) * (y + 1.8) * 0.12;
+    pos.setXYZ(i, x + bend, y, z * 0.6);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const CLAW_COUNT = 4;
+const CLAW_SEGS = 20; // 21 vertices * 2 sides = 42 vertices per claw
+
+/**
+ * Pre-allocated dynamic BufferGeometry holding 4 razor-tapered 3D claw ribbons
+ * in a single mesh (zero per-frame allocations).
+ */
+function createMultiClawRibbonGeometry(): {
+  geo: THREE.BufferGeometry;
+  positions: Float32Array;
+  posAttr: THREE.BufferAttribute;
+} {
+  const vertsPerClaw = (CLAW_SEGS + 1) * 2;
+  const totalVerts = CLAW_COUNT * vertsPerClaw;
+  const positions = new Float32Array(totalVerts * 3);
+  const indices: number[] = [];
+
+  for (let c = 0; c < CLAW_COUNT; c++) {
+    const base = c * vertsPerClaw;
+    for (let s = 0; s < CLAW_SEGS; s++) {
+      const i0 = base + s * 2;
+      const i1 = i0 + 1;
+      const i2 = i0 + 2;
+      const i3 = i0 + 3;
+      indices.push(i0, i2, i1, i1, i2, i3);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', posAttr);
+  geo.setIndex(indices);
+  return { geo, positions, posAttr };
+}
+
+interface ClawScratchRig {
+  active: boolean;
+  ownerId: PlayerId;
+  x: number;
+  y: number;
+  surfaceY: number;
+  facingAngle: number;
+  arcRad: number;
+  range: number;
+  side: -1 | 1;
+  color: string;
+  timer: number;
+  duration: number;
+
+  group: THREE.Group;
+  outerMesh: THREE.Mesh;
+  outerMat: THREE.MeshBasicMaterial;
+  outerBuf: {
+    geo: THREE.BufferGeometry;
+    positions: Float32Array;
+    posAttr: THREE.BufferAttribute;
+  };
+  coreMesh: THREE.Mesh;
+  coreMat: THREE.MeshBasicMaterial;
+  coreBuf: {
+    geo: THREE.BufferGeometry;
+    positions: Float32Array;
+    posAttr: THREE.BufferAttribute;
+  };
+}
+
+interface FurTuftParticle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  vrx: number;
+  vry: number;
+  scale: number;
+  color: THREE.Color;
+  life: number;
+  max: number;
+}
+
+interface ScratchImpactGash {
+  group: THREE.Group;
+  mat: THREE.MeshBasicMaterial;
+  life: number;
+  max: number;
 }
 
 interface SpringSlot {
@@ -138,15 +259,10 @@ interface Puddle3D {
   max: number;
 }
 
-interface SlashSlot {
-  group: THREE.Group;
-  ribbons: THREE.Mesh[];
-  mats: THREE.MeshBasicMaterial[];
-}
-
 /**
  * Pooled 3D renderer for toy springs, glossy water balloons, splash domes &
- * droplets, wet puddles, claw-swipe slash arcs, and engine particles.
+ * droplets, wet puddles, realistic 4-claw 3D scratch slashes, flying breed-colored
+ * fur-tuft hit bursts, and engine particles.
  */
 export class PropsAndVfx3D {
   public readonly root = new THREE.Group();
@@ -155,17 +271,30 @@ export class PropsAndVfx3D {
   private readonly p2HelixGeo: THREE.BufferGeometry;
   private readonly balloonGeo: THREE.BufferGeometry;
   private readonly puddleGeo: THREE.BufferGeometry;
+  private readonly gashBladeGeo: THREE.BufferGeometry;
+  private readonly throwRingGeo: THREE.BufferGeometry;
   private readonly trailTex: THREE.CanvasTexture;
   private readonly shadowTex: THREE.Texture;
 
   private readonly springSlots: SpringSlot[] = [];
   private readonly balloonSlots: BalloonSlot[] = [];
-  private readonly slashSlots: SlashSlot[] = [];
+  private readonly scratchRigs: [ClawScratchRig, ClawScratchRig];
+  private readonly impactGashes: ScratchImpactGash[] = [];
+  private readonly throwRings: {
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    life: number;
+    max: number;
+  }[] = [];
+  private readonly furTufts: FurTuftParticle[] = [];
   private readonly puddles: Puddle3D[] = [];
   private readonly droplets: SplashDroplet[] = [];
-  private readonly seenExplosions = new WeakSet<ExplosionEffect>();
 
-  // Splash domes pool
+  private readonly seenExplosions = new WeakSet<ExplosionEffect>();
+  private readonly seenSlashes = new WeakSet<SlashEffect>();
+  private readonly seenThrownDarts = new WeakSet<DartProjectile>();
+  private prevPlayerHp: [number, number] = [100, 100];
+
   private readonly splashDomes: {
     group: THREE.Group;
     dome: THREE.Mesh;
@@ -174,10 +303,11 @@ export class PropsAndVfx3D {
     rippleMat: THREE.MeshBasicMaterial;
   }[] = [];
 
-  // Batched InstancedMesh for flying splash droplets & engine particles
   private readonly dropletMesh: THREE.InstancedMesh;
+  private readonly furTuftMesh: THREE.InstancedMesh;
   private readonly particleMesh: THREE.InstancedMesh;
   private readonly maxDroplets = 128;
+  private readonly maxFurTufts = 96;
   private readonly maxParticles = 180;
 
   private readonly dummy = new THREE.Object3D();
@@ -192,6 +322,16 @@ export class PropsAndVfx3D {
     this.puddleGeo = this.track(new THREE.CircleGeometry(1, 24));
     this.trailTex = this.track(makeSwooshTrailTexture());
 
+    // Razor diamond blade for on-hit 4-claw cross-gash impact flash
+    const gashShape = new THREE.Shape();
+    gashShape.moveTo(-16, 0);
+    gashShape.quadraticCurveTo(0, 2.2, 16, 0);
+    gashShape.quadraticCurveTo(0, -2.2, -16, 0);
+    this.gashBladeGeo = this.track(new THREE.ShapeGeometry(gashShape));
+    this.throwRingGeo = this.track(new THREE.RingGeometry(0.68, 1.0, 28));
+
+    this.scratchRigs = [this.createScratchRig(0), this.createScratchRig(1)];
+
     // Pooled water splash droplets (1 draw call)
     const dropGeo = this.track(new THREE.SphereGeometry(1, 10, 8));
     const dropMat = this.track(
@@ -205,10 +345,37 @@ export class PropsAndVfx3D {
         opacity: 0.86,
       })
     );
-    this.dropletMesh = new THREE.InstancedMesh(dropGeo, dropMat, this.maxDroplets);
+    this.dropletMesh = new THREE.InstancedMesh(
+      dropGeo,
+      dropMat,
+      this.maxDroplets
+    );
     this.dropletMesh.count = 0;
     this.dropletMesh.frustumCulled = false;
     this.root.add(this.dropletMesh);
+
+    // Pooled flying plush fur tufts knocked loose by melee scratches (1 draw call)
+    const tuftGeo = this.track(buildFurTuftGeometry());
+    const tuftMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        roughness: 0.88,
+        sheen: 0.95,
+        sheenRoughness: 0.5,
+        sheenColor: new THREE.Color('#fff5e6'),
+      })
+    );
+    this.furTuftMesh = new THREE.InstancedMesh(
+      tuftGeo,
+      tuftMat,
+      this.maxFurTufts
+    );
+    this.furTuftMesh.count = 0;
+    this.furTuftMesh.frustumCulled = false;
+    for (let i = 0; i < this.maxFurTufts; i++) {
+      this.furTuftMesh.setColorAt(i, this.colorScratch.setHex(0xffffff));
+    }
+    this.root.add(this.furTuftMesh);
 
     // Pooled engine particles (sparks, drift dust, hit bursts - 1 draw call)
     const partGeo = this.track(new THREE.SphereGeometry(1, 8, 6));
@@ -219,14 +386,77 @@ export class PropsAndVfx3D {
         opacity: 0.85,
       })
     );
-    this.particleMesh = new THREE.InstancedMesh(partGeo, partMat, this.maxParticles);
+    this.particleMesh = new THREE.InstancedMesh(
+      partGeo,
+      partMat,
+      this.maxParticles
+    );
     this.particleMesh.count = 0;
     this.particleMesh.frustumCulled = false;
-    // Initialize instanceColor buffer
     for (let i = 0; i < this.maxParticles; i++) {
       this.particleMesh.setColorAt(i, this.colorScratch.setHex(0xffffff));
     }
     this.root.add(this.particleMesh);
+  }
+
+  private createScratchRig(ownerId: PlayerId): ClawScratchRig {
+    const group = new THREE.Group();
+    group.visible = false;
+
+    const outerBuf = createMultiClawRibbonGeometry();
+    this.track(outerBuf.geo);
+    const outerMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: ownerId === 0 ? '#e62e4d' : '#168fe8',
+        transparent: true,
+        opacity: 0.86,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    const outerMesh = new THREE.Mesh(outerBuf.geo, outerMat);
+    outerMesh.frustumCulled = false;
+    outerMesh.renderOrder = 4;
+
+    const coreBuf = createMultiClawRibbonGeometry();
+    this.track(coreBuf.geo);
+    const coreMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#fffdf2',
+        transparent: true,
+        opacity: 0.98,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    const coreMesh = new THREE.Mesh(coreBuf.geo, coreMat);
+    coreMesh.frustumCulled = false;
+    coreMesh.renderOrder = 5;
+
+    group.add(outerMesh, coreMesh);
+    this.root.add(group);
+
+    return {
+      active: false,
+      ownerId,
+      x: 0,
+      y: 0,
+      surfaceY: 0,
+      facingAngle: 0,
+      arcRad: 1.8,
+      range: 80,
+      side: 1,
+      color: '#ffe066',
+      timer: 0,
+      duration: 0.3,
+      group,
+      outerMesh,
+      outerMat,
+      outerBuf,
+      coreMesh,
+      coreMat,
+      coreBuf,
+    };
   }
 
   private track<T extends { dispose: () => void }>(item: T): T {
@@ -234,9 +464,29 @@ export class PropsAndVfx3D {
     return item;
   }
 
+  public syncFromEngine(engine: GameEngine): void {
+    this.prevPlayerHp = [engine.players[0].hp, engine.players[1].hp];
+  }
+
   public clearTransient(): void {
     this.droplets.length = 0;
     this.dropletMesh.count = 0;
+    this.furTufts.length = 0;
+    this.furTuftMesh.count = 0;
+    for (const r of this.scratchRigs) {
+      r.active = false;
+      r.group.visible = false;
+    }
+    for (const g of this.impactGashes) {
+      this.root.remove(g.group);
+      g.mat.dispose();
+    }
+    this.impactGashes.length = 0;
+    for (const r of this.throwRings) {
+      this.root.remove(r.mesh);
+      r.mat.dispose();
+    }
+    this.throwRings.length = 0;
     for (const p of this.puddles) {
       this.root.remove(p.mesh);
       p.mat.dispose();
@@ -248,13 +498,15 @@ export class PropsAndVfx3D {
     engine: GameEngine,
     simDt: number,
     time: number,
+    scratchInfos: [ActiveCatScratchInfo, ActiveCatScratchInfo],
+    throwInfos: [ActiveCatThrowInfo, ActiveCatThrowInfo],
     onBalloonSplashCat?: (playerId: PlayerId) => void
   ): void {
-    this.updateSprings(engine.darts, time);
+    this.updateSprings(engine.darts, simDt, time, throwInfos);
     this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
     this.detectAndSpawnSplashes(engine, onBalloonSplashCat);
     this.updateSplashesAndPuddles(engine, simDt);
-    this.updateSlashes(engine);
+    this.updateClawScratchesAndFurHits(engine, simDt, scratchInfos);
     this.updateParticles(engine);
   }
 
@@ -283,7 +535,6 @@ export class PropsAndVfx3D {
       coilP2.castShadow = true;
       group.add(coilP1, coilP2);
 
-      // Motion streak behind flying springs
       const trailGeo = this.track(new THREE.PlaneGeometry(44, 13));
       trailGeo.rotateX(-Math.PI / 2);
       trailGeo.translate(-27, 0, 0);
@@ -316,12 +567,25 @@ export class PropsAndVfx3D {
       group.add(shadow);
 
       this.root.add(group);
-      this.springSlots.push({ group, coilP1, coilP2, trail, shadow, mat, trailMat });
+      this.springSlots.push({
+        group,
+        coilP1,
+        coilP2,
+        trail,
+        shadow,
+        mat,
+        trailMat,
+      });
     }
     return this.springSlots[index];
   }
 
-  private updateSprings(darts: DartProjectile[], time: number): void {
+  private updateSprings(
+    darts: DartProjectile[],
+    simDt: number,
+    time: number,
+    throwInfos: [ActiveCatThrowInfo, ActiveCatThrowInfo]
+  ): void {
     for (let i = 0; i < darts.length; i++) {
       const d = darts[i];
       const slot = this.ensureSpringSlot(i);
@@ -329,21 +593,66 @@ export class PropsAndVfx3D {
 
       const spent = d.stuckTimer > 0;
       const surfY = livingRoomSurfaceY(d.pos.x, d.pos.y);
-      const zHeight = spent ? surfY + 3.4 : 18.0;
+      const baseHeight = spent ? surfY + 3.4 : 18.0;
 
-      slot.group.position.set(d.pos.x, zHeight, d.pos.y);
+      // Spawn a crisp 3D wrist-flick release ring when a fresh toy spring is pitched!
+      const tInfo = throwInfos[d.ownerId];
+      if (!this.seenThrownDarts.has(d)) {
+        this.seenThrownDarts.add(d);
+        if (!spent && !d.hasBounced && d.distanceTraveled < 64) {
+          const ringMat = new THREE.MeshBasicMaterial({
+            color: d.ownerId === 0 ? '#ffe066' : '#80ffdb',
+            transparent: true,
+            opacity: 0.9,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+          const ringMesh = new THREE.Mesh(this.throwRingGeo, ringMat);
+          const rx = d.pos.x + Math.cos(d.angle) * 6;
+          const rz = d.pos.y + Math.sin(d.angle) * 6;
+          const ry = tInfo.active ? Math.max(17, tInfo.pawWorld.y) : 20.5;
+          ringMesh.position.set(rx, ry, rz);
+          ringMesh.rotation.y = -d.angle + Math.PI / 2;
+          ringMesh.scale.setScalar(5.5);
+          this.root.add(ringMesh);
+          this.throwRings.push({ mesh: ringMesh, mat: ringMat, life: 0, max: 0.2 });
+        }
+      }
+
+      // Seamlessly transition newborn spring from the cat's throwing paw onto the flight line!
+      let renderX = d.pos.x;
+      let renderY = baseHeight;
+      let renderZ = d.pos.y;
+      let launchStretch = 0;
+      let trailScale = 1;
+
+      if (!spent && !d.hasBounced && d.distanceTraveled < 54 && tInfo.active) {
+        const u = clamp01(d.distanceTraveled / 54);
+        const smooth = u * u * (3 - 2 * u);
+        renderX = THREE.MathUtils.lerp(tInfo.pawWorld.x, d.pos.x, smooth);
+        renderY = THREE.MathUtils.lerp(
+          Math.max(surfY + 12, tInfo.pawWorld.y),
+          baseHeight,
+          smooth
+        );
+        renderZ = THREE.MathUtils.lerp(tInfo.pawWorld.z, d.pos.y, smooth);
+        launchStretch = Math.sin(u * Math.PI) * 0.42;
+        trailScale = smooth;
+      }
+
+      slot.group.position.set(renderX, renderY, renderZ);
       slot.group.rotation.set(0, -d.angle, 0);
 
       slot.coilP1.visible = d.ownerId === 0;
       slot.coilP2.visible = d.ownerId === 1;
       const activeCoil = d.ownerId === 0 ? slot.coilP1 : slot.coilP2;
 
-      // Boing squash-and-stretch on wall bounces + spin in flight
-      const boing = Math.sin(d.sinceBounce * 40) * Math.exp(-d.sinceBounce * 7) * 0.54;
+      const boing =
+        Math.sin(d.sinceBounce * 40) * Math.exp(-d.sinceBounce * 7) * 0.54;
       const flight = spent
         ? Math.sin(time * 30) * 0.2 * clamp01(d.stuckTimer / 0.55)
         : Math.sin(time * 22 + d.id) * 0.1;
-      const axial = Math.max(0.42, 1 + boing + flight);
+      const axial = Math.max(0.42, 1 + boing + flight + launchStretch);
       const radial = 1 / Math.sqrt(axial);
 
       activeCoil.scale.set(axial, radial, radial);
@@ -351,17 +660,35 @@ export class PropsAndVfx3D {
 
       const alpha = spent ? clamp01(d.stuckTimer / 0.3) : 1;
       slot.mat.opacity = alpha;
-      slot.trail.visible = !spent;
+      slot.trail.visible = !spent && trailScale > 0.12;
       if (!spent) {
+        slot.trail.scale.set(trailScale, 1, 1);
         slot.trailMat.color.set(d.color);
       }
 
+      const renderSurfY = livingRoomSurfaceY(renderX, renderZ);
       slot.shadow.visible = !spent;
-      slot.shadow.position.set(2.5, -zHeight + surfY + 0.12, 3.0);
+      slot.shadow.position.set(2.5, -renderY + renderSurfY + 0.12, 3.0);
     }
 
     for (let i = darts.length; i < this.springSlots.length; i++) {
       this.springSlots[i].group.visible = false;
+    }
+
+    // Advance & fade 3D throw-release pop rings
+    for (let i = this.throwRings.length - 1; i >= 0; i--) {
+      const r = this.throwRings[i];
+      r.life += simDt;
+      if (r.life >= r.max) {
+        this.root.remove(r.mesh);
+        r.mat.dispose();
+        this.throwRings.splice(i, 1);
+        continue;
+      }
+      const k = r.life / r.max;
+      const expand = 5.5 + 14.5 * (1 - Math.pow(1 - k, 3));
+      r.mesh.scale.setScalar(expand);
+      r.mat.opacity = 0.88 * (1 - k);
     }
   }
 
@@ -374,7 +701,6 @@ export class PropsAndVfx3D {
       const group = new THREE.Group();
       const blobGroup = new THREE.Group();
 
-      // Inner sloshing water core
       const innerMat = this.track(
         new THREE.MeshPhysicalMaterial({
           color: '#0e70e0',
@@ -390,7 +716,6 @@ export class PropsAndVfx3D {
       innerWater.position.y = -0.08;
       blobGroup.add(innerWater);
 
-      // Glossy translucent outer balloon membrane catching sunlit room HDRI reflections
       const outerMat = this.track(
         new THREE.MeshPhysicalMaterial({
           color: '#52ccff',
@@ -414,7 +739,6 @@ export class PropsAndVfx3D {
       outerShell.castShadow = true;
       blobGroup.add(outerShell);
 
-      // Tied rubber knot & little curly neck on top
       const knotMat = this.track(
         new THREE.MeshStandardMaterial({
           color: '#257fd9',
@@ -437,7 +761,6 @@ export class PropsAndVfx3D {
 
       group.add(blobGroup);
 
-      // Floor contact shadow, watery caustic glow, and blast-radius warning ring
       const shadow = new THREE.Mesh(
         this.track(new THREE.PlaneGeometry(42, 42)),
         this.track(
@@ -498,7 +821,11 @@ export class PropsAndVfx3D {
     return this.balloonSlots[index];
   }
 
-  private updateBalloons(bombs: BombEntity[], blastRadius: number, time: number): void {
+  private updateBalloons(
+    bombs: BombEntity[],
+    blastRadius: number,
+    time: number
+  ): void {
     for (let i = 0; i < bombs.length; i++) {
       const b = bombs[i];
       const slot = this.ensureBalloonSlot(i);
@@ -560,14 +887,15 @@ export class PropsAndVfx3D {
       if (this.seenExplosions.has(ex)) continue;
       this.seenExplosions.add(ex);
 
-      // Soak any cat caught inside the water splash
       for (const p of engine.players) {
-        if (Math.hypot(p.pos.x - ex.pos.x, p.pos.y - ex.pos.y) <= ex.radius + p.radius) {
+        if (
+          Math.hypot(p.pos.x - ex.pos.x, p.pos.y - ex.pos.y) <=
+          ex.radius + p.radius
+        ) {
           onBalloonSplashCat?.(p.id);
         }
       }
 
-      // Mirror-glossy wet puddle on the floor reflecting room HDRI
       const pMat = new THREE.MeshPhysicalMaterial({
         color: '#6ecaff',
         roughness: 0.02,
@@ -597,7 +925,6 @@ export class PropsAndVfx3D {
         }
       }
 
-      // Burst of 3D water droplets arcing out
       for (let i = 0; i < 22; i++) {
         if (this.droplets.length >= this.maxDroplets) this.droplets.shift();
         const ang = (i / 22) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
@@ -635,7 +962,15 @@ export class PropsAndVfx3D {
       );
       const dome = new THREE.Mesh(
         this.track(
-          new THREE.SphereGeometry(1, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.52)
+          new THREE.SphereGeometry(
+            1,
+            22,
+            14,
+            0,
+            Math.PI * 2,
+            0,
+            Math.PI * 0.52
+          )
         ),
         domeMat
       );
@@ -655,7 +990,7 @@ export class PropsAndVfx3D {
         rippleMat
       );
       ripple.rotation.x = -Math.PI / 2;
-      ripple.position.y = 1.5;
+      ripple.position.y = 0.2;
       group.add(ripple);
 
       this.root.add(group);
@@ -665,12 +1000,15 @@ export class PropsAndVfx3D {
   }
 
   private updateSplashesAndPuddles(engine: GameEngine, simDt: number): void {
-    // Active explosion splash domes
     for (let i = 0; i < engine.explosions.length; i++) {
       const ex = engine.explosions[i];
       const slot = this.ensureSplashDome(i);
       slot.group.visible = true;
-      slot.group.position.set(ex.pos.x, 0, ex.pos.y);
+      slot.group.position.set(
+        ex.pos.x,
+        livingRoomSurfaceY(ex.pos.x, ex.pos.y),
+        ex.pos.y
+      );
 
       const t = clamp01(ex.timer / Math.max(0.01, ex.duration));
       const fade = 1 - t;
@@ -688,7 +1026,6 @@ export class PropsAndVfx3D {
       this.splashDomes[i].group.visible = false;
     }
 
-    // Ballistic 3D water droplets
     let activeDrops = 0;
     for (let i = this.droplets.length - 1; i >= 0; i--) {
       const d = this.droplets[i];
@@ -712,7 +1049,6 @@ export class PropsAndVfx3D {
     this.dropletMesh.count = activeDrops;
     if (activeDrops > 0) this.dropletMesh.instanceMatrix.needsUpdate = true;
 
-    // Drying floor puddles
     for (let i = this.puddles.length - 1; i >= 0; i--) {
       const p = this.puddles[i];
       p.life += simDt;
@@ -728,79 +1064,370 @@ export class PropsAndVfx3D {
   }
 
   // ---------------------------------------------------------------------------
-  // 4. 3D Claw-Swipe Slash Ribbons & Pooled Engine Particles
+  // 4. Realistic 3D 4-Claw Diagonal Scratch Blades + Flying Fur-Tuft Hit Bursts
   // ---------------------------------------------------------------------------
 
-  private ensureSlashSlot(index: number): SlashSlot {
-    while (this.slashSlots.length <= index) {
-      const group = new THREE.Group();
-      const ribbons: THREE.Mesh[] = [];
-      const mats: THREE.MeshBasicMaterial[] = [];
+  private readonly ribbonPtsX = new Float32Array(CLAW_SEGS + 1);
+  private readonly ribbonPtsY = new Float32Array(CLAW_SEGS + 1);
+  private readonly ribbonPtsZ = new Float32Array(CLAW_SEGS + 1);
 
-      for (let k = 0; k < 3; k++) {
-        const mat = this.track(
-          new THREE.MeshBasicMaterial({
-            color: 0xffffff,
-            transparent: true,
-            opacity: 0.9,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          })
-        );
-        const mesh = new THREE.Mesh(new THREE.RingGeometry(40, 46, 20, 1, 0, 1), mat);
-        mesh.rotation.x = -Math.PI / 2;
-        group.add(mesh);
-        ribbons.push(mesh);
-        mats.push(mat);
+  private write4ClawRibbonGeometry(
+    buf: ClawScratchRig['outerBuf'],
+    facingAngle: number,
+    arcRad: number,
+    range: number,
+    side: -1 | 1,
+    rakeProgress: number,
+    sweepHead: number,
+    maxHalfWidth: number
+  ): void {
+    const arr = buf.positions;
+    const vertsPerClaw = (CLAW_SEGS + 1) * 2;
+
+    const headFrac = clamp01(sweepHead);
+    const tailFrac = Math.pow(clamp01((rakeProgress - 0.22) / 0.78), 1.4);
+    const spanFrac = Math.max(0.05, headFrac - tailFrac);
+
+    const halfArc = arcRad * 0.52;
+
+    // Transform world camera direction (0, 0.725, 0.688) into rig local space (rotated by +facingAngle)
+    // so the 4 claw-gouge blades always face broadside toward the camera from ANY facing angle!
+    const cosF = Math.cos(facingAngle);
+    const sinF = Math.sin(facingAngle);
+    const camLocalX = 0.688 * sinF;
+    const camLocalY = 0.725;
+    const camLocalZ = 0.688 * cosF;
+    const startAng = side * halfArc;
+    const endAng = -side * halfArc;
+
+    // 4 spread feline claws: middle two claws reach slightly further, staggered in 3D height & radius
+    const clawDr = [-9.0, -3.0, 3.0, 9.0];
+    const clawDh = [6.6, 2.2, -2.2, -6.6];
+    const clawLag = [0.035, 0.0, 0.012, 0.048];
+
+    const ptsX = this.ribbonPtsX;
+    const ptsY = this.ribbonPtsY;
+    const ptsZ = this.ribbonPtsZ;
+
+    for (let c = 0; c < CLAW_COUNT; c++) {
+      const base = c * vertsPerClaw;
+      const lag = clawLag[c];
+      const f0 = clamp01(tailFrac + lag * 0.45);
+      const f1 = Math.max(f0 + 0.035, clamp01(headFrac - lag));
+
+      const rBase = Math.max(24, range - 11 + clawDr[c] * 0.88);
+      const dh = clawDh[c];
+
+      for (let s = 0; s <= CLAW_SEGS; s++) {
+        const u = s / CLAW_SEGS;
+        const f = f0 + (f1 - f0) * u;
+        const ang = startAng + (endAng - startAng) * f;
+        const r = rBase * (0.86 + 0.17 * Math.sin(f * Math.PI));
+        const centerY =
+          THREE.MathUtils.lerp(30, 11, f) + dh + Math.sin(f * Math.PI) * 4.5;
+        ptsX[s] = Math.cos(ang) * r;
+        ptsY[s] = centerY;
+        ptsZ[s] = Math.sin(ang) * r;
       }
 
-      this.root.add(group);
-      this.slashSlots.push({ group, ribbons, mats });
-    }
-    return this.slashSlots[index];
-  }
+      for (let s = 0; s <= CLAW_SEGS; s++) {
+        const u = s / CLAW_SEGS;
+        const cx = ptsX[s];
+        const centerY = ptsY[s];
+        const cz = ptsZ[s];
 
-  private updateSlashes(engine: GameEngine): void {
-    for (let i = 0; i < engine.slashes.length; i++) {
-      const s = engine.slashes[i];
-      const slot = this.ensureSlashSlot(i);
-      slot.group.visible = true;
-      slot.group.position.set(s.pos.x, 16, s.pos.y);
+        const sPrev = Math.max(0, s - 1);
+        const sNext = Math.min(CLAW_SEGS, s + 1);
+        const tx = ptsX[sNext] - ptsX[sPrev];
+        const ty = ptsY[sNext] - ptsY[sPrev];
+        const tz = ptsZ[sNext] - ptsZ[sPrev];
 
-      const progress = clamp01(s.timer / Math.max(0.01, s.duration));
-      const fade = 1 - progress;
-      const sweep = 1 - Math.pow(1 - clamp01(progress * 1.6), 3);
-      const start = s.angle - s.arcRad * 0.5;
-      const head = start + s.arcRad * sweep;
-      const tail = Math.max(start, head - s.arcRad * 0.78);
-      const span = Math.max(0.05, head - tail);
+        // Cross(tangent, camLocal) -> view-aligned razor ribbon normal!
+        let nx = ty * camLocalZ - tz * camLocalY;
+        let ny = tz * camLocalX - tx * camLocalZ;
+        let nz = tx * camLocalY - ty * camLocalX;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        nx /= nLen;
+        ny /= nLen;
+        nz /= nLen;
 
-      const offsets = [-11, 0, 11];
-      for (let k = 0; k < 3; k++) {
-        const rMid = Math.max(12, s.range - 10 + offsets[k] * 0.9);
-        const thick = (k === 1 ? 5.2 : 3.6) * fade + 1.2;
-        const ribbon = slot.ribbons[k];
-        ribbon.geometry.dispose();
-        // Note: RingGeometry lies in XY, rotated -PI/2 around X -> angle theta maps to (cos theta, 0, -sin theta),
-        // so negate angles to match +Z = +y clockwise screen heading!
-        ribbon.geometry = new THREE.RingGeometry(
-          rMid - thick * 0.5,
-          rMid + thick * 0.5,
-          20,
-          1,
-          -head,
-          span
-        );
-        slot.mats[k].color.set(k === 1 ? '#ffffff' : s.color);
-        slot.mats[k].opacity = (k === 1 ? 0.95 : 0.72) * fade;
+        const taper =
+          Math.sin(Math.pow(u, 0.62) * Math.PI) *
+          (0.35 + 0.65 * Math.min(1, spanFrac * 2.2));
+        const hw = maxHalfWidth * taper;
+
+        const vIdx = (base + s * 2) * 3;
+        arr[vIdx] = cx + nx * hw;
+        arr[vIdx + 1] = centerY + ny * hw;
+        arr[vIdx + 2] = cz + nz * hw;
+
+        arr[vIdx + 3] = cx - nx * hw;
+        arr[vIdx + 4] = centerY - ny * hw;
+        arr[vIdx + 5] = cz - nz * hw;
       }
     }
 
-    for (let i = engine.slashes.length; i < this.slashSlots.length; i++) {
-      this.slashSlots[i].group.visible = false;
+    buf.posAttr.needsUpdate = true;
+  }
+
+  private spawnMeleeFurHitBurst(
+    engine: GameEngine,
+    attackerId: PlayerId,
+    victimId: PlayerId,
+    scratchSide: -1 | 1
+  ): void {
+    const attacker = engine.players[attackerId];
+    const victim = engine.players[victimId];
+    const victimLook = BREEDS[victim.breed];
+
+    const dx = victim.pos.x - attacker.pos.x;
+    const dy = victim.pos.y - attacker.pos.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const nx = dx / dist;
+    const ny = dy / dist;
+    // Lateral rake vector matching the direction the paw scratched across the victim!
+    const rakeDirX = -ny * -scratchSide;
+    const rakeDirZ = nx * -scratchSide;
+
+    const hitX = victim.pos.x - nx * victim.radius * 0.35;
+    const hitZ = victim.pos.y - ny * victim.radius * 0.35;
+    const hitY = livingRoomSurfaceY(hitX, hitZ) + 22;
+
+    // 1. Crisp 3D 4-claw impact gash flash across the victim cat!
+    const gashGroup = new THREE.Group();
+    gashGroup.position.set(hitX, hitY, hitZ);
+    // Face upward/camera and tilt diagonally along the paw scratch
+    gashGroup.rotation.y = -attacker.facingAngle + Math.PI / 2;
+    gashGroup.rotation.x = -0.65;
+    gashGroup.rotation.z = scratchSide * 0.48;
+
+    const gashMat = new THREE.MeshBasicMaterial({
+      color: '#fffef5',
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    for (let k = 0; k < 4; k++) {
+      const blade = new THREE.Mesh(this.gashBladeGeo, gashMat);
+      blade.position.y = (k - 1.5) * 4.2;
+      blade.scale.set(k === 1 || k === 2 ? 1.18 : 0.92, 1.0, 1.0);
+      gashGroup.add(blade);
+    }
+    this.root.add(gashGroup);
+    this.impactGashes.push({ group: gashGroup, mat: gashMat, life: 0, max: 0.2 });
+
+    // 2. Puff of 22 fluffy 3D plush fur tufts in the victim cat's actual coat colors!
+    const palette = [
+      victimLook.furLight,
+      victimLook.furMid,
+      victimLook.belly,
+      victimLook.point ?? victimLook.stripe ?? victimLook.furDark,
+    ];
+    for (let i = 0; i < 22; i++) {
+      if (this.furTufts.length >= this.maxFurTufts) this.furTufts.shift();
+      const spreadA = (Math.random() - 0.5) * 160;
+      const outSpd = 85 + Math.random() * 165;
+      const rakeSpd = 105 + Math.random() * 175;
+      this.furTufts.push({
+        x: hitX + (Math.random() - 0.5) * 16,
+        y: hitY + (Math.random() - 0.5) * 14,
+        z: hitZ + (Math.random() - 0.5) * 16,
+        vx: nx * outSpd + rakeDirX * rakeSpd + spreadA,
+        vy: 110 + Math.random() * 185,
+        vz: ny * outSpd + rakeDirZ * rakeSpd + (Math.random() - 0.5) * 160,
+        rx: Math.random() * Math.PI * 2,
+        ry: Math.random() * Math.PI * 2,
+        rz: Math.random() * Math.PI * 2,
+        vrx: (Math.random() - 0.5) * 18,
+        vry: (Math.random() - 0.5) * 18,
+        scale: 1.55 + Math.random() * 1.25,
+        color: new THREE.Color(palette[i % palette.length]),
+        life: 0,
+        max: 0.62 + Math.random() * 0.36,
+      });
     }
   }
+
+  private updateClawScratchesAndFurHits(
+    engine: GameEngine,
+    simDt: number,
+    scratchInfos: [ActiveCatScratchInfo, ActiveCatScratchInfo]
+  ): void {
+    // 1. Trigger a fresh 4-claw 3D scratch rig whenever a player performs a melee slash
+    for (const sl of engine.slashes) {
+      if (!this.seenSlashes.has(sl)) {
+        this.seenSlashes.add(sl);
+        const rig = this.scratchRigs[sl.ownerId];
+        const info = scratchInfos[sl.ownerId];
+        rig.active = true;
+        rig.x = sl.pos.x;
+        rig.y = sl.pos.y;
+        rig.surfaceY = livingRoomSurfaceY(sl.pos.x, sl.pos.y);
+        rig.facingAngle = sl.angle;
+        rig.arcRad = sl.arcRad;
+        rig.range = sl.range;
+        rig.side = info.active ? info.side : 1;
+        rig.color = sl.ownerId === 0 ? '#e62e4d' : '#168fe8';
+        rig.duration = 0.36;
+        // Sync initial progress if slash was already partially elapsed (e.g. frozen snapshot)
+        rig.timer =
+          clamp01(sl.timer / Math.max(0.01, sl.duration)) * (rig.duration * 0.54);
+      }
+    }
+
+    // 2. Detect melee hit on opponent -> burst of breed-colored flying fur tufts + 4-claw gash!
+    for (const p of engine.players) {
+      const lost = this.prevPlayerHp[p.id] - p.hp;
+      if (lost > 0.5) {
+        const otherId: PlayerId = p.id === 0 ? 1 : 0;
+        const otherScratching =
+          scratchInfos[otherId].active ||
+          this.scratchRigs[otherId].active ||
+          engine.slashes.some((s) => s.ownerId === otherId);
+        // Only spawn fur-scratch burst if a cat actually scratched them (not just a distant water balloon)
+        const dist = Math.hypot(
+          p.pos.x - engine.players[otherId].pos.x,
+          p.pos.y - engine.players[otherId].pos.y
+        );
+        if (otherScratching && dist <= engine.config.meleeRange + p.radius + 36) {
+          this.spawnMeleeFurHitBurst(
+            engine,
+            otherId,
+            p.id,
+            scratchInfos[otherId].side
+          );
+        }
+      }
+      this.prevPlayerHp[p.id] = p.hp;
+    }
+
+    // 3. Advance & deform both players' 3D 4-claw scratch blades
+    for (const rig of this.scratchRigs) {
+      if (!rig.active) {
+        rig.group.visible = false;
+        continue;
+      }
+
+      rig.timer += simDt;
+      if (rig.timer >= rig.duration) {
+        rig.active = false;
+        rig.group.visible = false;
+        continue;
+      }
+
+      // Follow attacker slightly during lunge so the 4 claw trails stay locked to the paw!
+      const owner = engine.players[rig.ownerId];
+      rig.x = THREE.MathUtils.lerp(rig.x, owner.pos.x, Math.min(1, simDt * 18));
+      rig.y = THREE.MathUtils.lerp(rig.y, owner.pos.y, Math.min(1, simDt * 18));
+      rig.surfaceY = livingRoomSurfaceY(rig.x, rig.y);
+
+      const progress = clamp01(rig.timer / rig.duration);
+      // Wait for the cat's ~13% wind-up coil before emitting the 4 claw-slash ribbons,
+      // then lock the leading tip directly to the cat's physical paw sweep curve!
+      if (progress < 0.13) {
+        rig.group.visible = false;
+        continue;
+      }
+      const rakeProgress = clamp01((progress - 0.13) / 0.87);
+      const rSweep = clamp01((progress - 0.13) / 0.55);
+      const sweepHead =
+        rSweep < 0.5
+          ? 2 * rSweep * rSweep
+          : 1 - Math.pow(-2 * rSweep + 2, 2) / 2;
+      const fade = Math.pow(1 - rakeProgress, 0.72);
+
+      rig.group.visible = true;
+      rig.group.position.set(rig.x, rig.surfaceY, rig.y);
+      rig.group.rotation.set(0, -rig.facingAngle, 0);
+
+      this.write4ClawRibbonGeometry(
+        rig.outerBuf,
+        rig.facingAngle,
+        rig.arcRad,
+        rig.range,
+        rig.side,
+        rakeProgress,
+        sweepHead,
+        2.65 * fade + 0.35
+      );
+      this.write4ClawRibbonGeometry(
+        rig.coreBuf,
+        rig.facingAngle,
+        rig.arcRad,
+        rig.range,
+        rig.side,
+        rakeProgress,
+        sweepHead,
+        1.08 * fade + 0.16
+      );
+
+      rig.outerMat.color.set(rig.color);
+      rig.outerMat.opacity = 0.88 * fade;
+      rig.coreMat.opacity = 0.98 * fade;
+    }
+
+    // 4. Update on-hit 4-claw gash flashes
+    for (let i = this.impactGashes.length - 1; i >= 0; i--) {
+      const g = this.impactGashes[i];
+      g.life += simDt;
+      if (g.life >= g.max) {
+        this.root.remove(g.group);
+        g.mat.dispose();
+        this.impactGashes.splice(i, 1);
+        continue;
+      }
+      const k = g.life / g.max;
+      g.group.scale.setScalar(0.8 + 0.55 * (1 - Math.pow(1 - k, 3)));
+      g.mat.opacity = 0.95 * (1 - k);
+    }
+
+    // 5. Update flying plush fur tufts (air drag + gentle gravity float!)
+    let activeTufts = 0;
+    for (let i = this.furTufts.length - 1; i >= 0; i--) {
+      const f = this.furTufts[i];
+      f.life += simDt;
+      const floorY = livingRoomSurfaceY(f.x, f.z) + 1.0;
+      if (f.life >= f.max) {
+        this.furTufts.splice(i, 1);
+        continue;
+      }
+
+      // Lightweight plush fluff has high air resistance and floats softly!
+      const drag = Math.exp(-simDt * 5.2);
+      f.vx *= drag;
+      f.vz *= drag;
+      f.vy = f.vy * drag - 150 * simDt;
+
+      f.x += f.vx * simDt;
+      f.y = Math.max(floorY, f.y + f.vy * simDt);
+      f.z += f.vz * simDt;
+      if (f.y > floorY + 0.2) {
+        f.rx += f.vrx * simDt;
+        f.ry += f.vry * simDt;
+      }
+
+      const fadeScale = f.scale * (1 - 0.65 * Math.pow(f.life / f.max, 2));
+      this.dummy.position.set(f.x, f.y, f.z);
+      this.dummy.rotation.set(f.rx, f.ry, f.rz);
+      this.dummy.scale.setScalar(Math.max(0.1, fadeScale));
+      this.dummy.updateMatrix();
+      this.furTuftMesh.setMatrixAt(activeTufts, this.dummy.matrix);
+      this.furTuftMesh.setColorAt(activeTufts, f.color);
+      activeTufts++;
+    }
+    this.furTuftMesh.count = activeTufts;
+    if (activeTufts > 0) {
+      this.furTuftMesh.instanceMatrix.needsUpdate = true;
+      if (this.furTuftMesh.instanceColor) {
+        this.furTuftMesh.instanceColor.needsUpdate = true;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. Pooled Engine Particles
+  // ---------------------------------------------------------------------------
 
   private updateParticles(engine: GameEngine): void {
     const count = Math.min(this.maxParticles, engine.particles.length);
@@ -810,7 +1437,8 @@ export class PropsAndVfx3D {
       const progress = clamp01(pt.timer / Math.max(0.01, pt.duration));
       const life = 1 - progress;
       const burst = pt.alpha >= 0.85;
-      const yHeight = burst ? 4 + 20 * life * life : 3 + progress * 6;
+      const surfY = livingRoomSurfaceY(pt.pos.x, pt.pos.y);
+      const yHeight = surfY + (burst ? 4 + 20 * life * life : 3 + progress * 6);
       const rad = pt.radius * (0.45 + 0.65 * life);
 
       this.dummy.position.set(pt.pos.x, yHeight, pt.pos.y);
@@ -832,9 +1460,6 @@ export class PropsAndVfx3D {
 
   public dispose(): void {
     this.clearTransient();
-    for (const sl of this.slashSlots) {
-      for (const r of sl.ribbons) r.geometry.dispose();
-    }
     for (const b of this.balloonSlots) {
       b.warnRing.geometry.dispose();
     }

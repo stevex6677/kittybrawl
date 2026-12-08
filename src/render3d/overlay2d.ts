@@ -159,7 +159,8 @@ export class Overlay2DHud {
   public draw(
     engine: GameEngine,
     cameraRig: ObliqueOrthoCameraRig,
-    view: View
+    view: View,
+    sitAmounts?: [number, number]
   ): void {
     const ctx = this.ctx;
     const cw = this.canvas.width;
@@ -171,9 +172,10 @@ export class Overlay2DHud {
     ctx.clearRect(0, 0, cw, ch);
 
     // 1. Overhead HP bars, P1/P2 badges, and toy spring cooldown dials
-    // projected from each cat's 3D head-top position!
+    // projected from each cat's 3D head-top position (gliding up cleanly when sitting upright)!
     for (const p of engine.players) {
-      const overheadHeight = p.hp <= 0 ? 42 : 62;
+      const sit = sitAmounts ? sitAmounts[p.id] : 0;
+      const overheadHeight = p.hp <= 0 ? 42 : 64 + 10 * sit;
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
         overheadHeight,
