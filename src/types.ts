@@ -1,5 +1,8 @@
 export type PlayerId = 0 | 1;
 
+/** Cat breeds players can pick. Purely cosmetic: gameplay is identical. */
+export type CatBreed = 'american-shorthair' | 'maine-coon' | 'ragdoll';
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -35,12 +38,6 @@ export interface GameConfig {
   steeringGrip: number; // rad/s blend toward facing direction (smooth drift)
   brakePower: number; // speed reduction per Brake tap (scales with brake tap freq)
 
-  // Dash
-  dashEnabled: boolean;
-  dashSpeed: number;
-  dashDuration: number;
-  dashCooldown: number;
-
   // Melee Attack
   meleeDamage: number;
   meleeCooldown: number;
@@ -48,13 +45,15 @@ export interface GameConfig {
   meleeAngle: number; // degrees
   meleeKnockback: number;
 
-  // Dart Projectile Attack
+  // Toy Spring Projectile Attack (config keys keep the legacy "dart" prefix so saved settings still load)
   dartDamage: number;
   dartCooldown: number;
   dartSpeed: number;
   dartRange: number;
   dartSpreadAngle: number; // degrees
   dartCount: number;
+  /** How many times a toy spring ricochets off walls before it flops to the floor */
+  dartBounces: number;
 
   // Map Bombs
   bombDamage: number;
@@ -84,18 +83,15 @@ export interface PlayerControlFrame {
   brakeTaps: number;
   /** Optional continuous brake intensity [0..1.5] from squat depth & drop speed */
   gestureBrakeRatio?: number;
-  /** Rising-edge Dash press */
-  dashPressed: boolean;
   /** Rising-edge Melee attack press */
   meleePressed: boolean;
-  /** Rising-edge Dart throw press */
+  /** Rising-edge toy spring throw press */
   dartPressed: boolean;
 }
 
 export type BindableAction =
   | 'move'
   | 'brake'
-  | 'dash'
   | 'melee'
   | 'dart'
   | 'up'
@@ -110,7 +106,6 @@ export interface KeyboardBindings {
   right: string;
   move: string;
   brake: string;
-  dash: string;
   melee: string;
   dart: string;
 }
@@ -128,7 +123,6 @@ export interface GamepadBindings {
   /** Action button indices */
   move: number;
   brake: number;
-  dash: number;
   melee: number;
   dart: number;
 }
@@ -141,6 +135,7 @@ export interface PlayerBindings {
 export interface PlayerState {
   id: PlayerId;
   name: string;
+  breed: CatBreed;
   color: string;
   accentColor: string;
   pos: Vec2;
@@ -160,11 +155,6 @@ export interface PlayerState {
   gestureBrakeAudioCooldown: number;
   gestureStepDustTimer: number;
 
-  // Dash
-  dashTimer: number;
-  dashCooldownTimer: number;
-  dashDir: Vec2;
-
   // Combat cooldowns & visual states
   meleeCooldownTimer: number;
   dartCooldownTimer: number;
@@ -183,7 +173,13 @@ export interface DartProjectile {
   maxRange: number;
   damage: number;
   radius: number;
-  stuckTimer: number; // > 0 when embedded in wall before fading
+  /** Wall ricochets left before the spring flops to the floor */
+  bouncesLeft: number;
+  /** True once the spring has ricocheted at least once (it can then hit its thrower) */
+  hasBounced: boolean;
+  /** Seconds since the last ricochet (drives the boing squash animation) */
+  sinceBounce: number;
+  stuckTimer: number; // > 0 while the spent spring wobbles on the floor before fading
   alive: boolean;
 }
 

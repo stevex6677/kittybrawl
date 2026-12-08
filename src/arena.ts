@@ -28,7 +28,7 @@ function outerWalls(): RectObstacle[] {
 export const ARENA_MAPS: ArenaMap[] = [
   {
     id: 'courtyard',
-    name: 'Bamboo Courtyard',
+    name: 'Cozy Living Room',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -38,16 +38,16 @@ export const ARENA_MAPS: ArenaMap[] = [
     facing: [0, Math.PI],
     obstacles: [
       ...outerWalls(),
-      // Center twin pillars
+      // Center twin cat trees
       { x: 568, y: 267, w: 64, h: 90, kind: 'pillar' },
       { x: 568, y: 543, w: 64, h: 90, kind: 'pillar' },
-      // Left cover L-blocks & crates
+      // Left sofas & cardboard box
       { x: 280, y: 184, w: 110, h: 36, kind: 'wall' },
       { x: 280, y: 223, w: 36, h: 96, kind: 'wall' },
       { x: 280, y: 581, w: 36, h: 96, kind: 'wall' },
       { x: 280, y: 680, w: 110, h: 36, kind: 'wall' },
       { x: 380, y: 420, w: 60, h: 60, kind: 'crate' },
-      // Right cover L-blocks & crates (mirrored)
+      // Right sofas & cardboard box (mirrored)
       { x: 810, y: 184, w: 110, h: 36, kind: 'wall' },
       { x: 884, y: 223, w: 36, h: 96, kind: 'wall' },
       { x: 884, y: 581, w: 36, h: 96, kind: 'wall' },
@@ -57,7 +57,7 @@ export const ARENA_MAPS: ArenaMap[] = [
   },
   {
     id: 'crossroads',
-    name: 'Crossroads Dojo',
+    name: 'Kitchen Crossroads',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -67,12 +67,12 @@ export const ARENA_MAPS: ArenaMap[] = [
     facing: [0, Math.PI],
     obstacles: [
       ...outerWalls(),
-      // Central hub block
+      // Central fridge
       { x: 550, y: 400, w: 100, h: 100, kind: 'pillar' },
-      // Vertical dividers with drift gaps
+      // Counter dividers with drift gaps
       { x: 582, y: 114, w: 36, h: 156, kind: 'wall' },
       { x: 582, y: 630, w: 36, h: 156, kind: 'wall' },
-      // Side cover crates
+      // Side cover boxes
       { x: 300, y: 295, w: 72, h: 72, kind: 'crate' },
       { x: 828, y: 533, w: 72, h: 72, kind: 'crate' },
       { x: 300, y: 568, w: 120, h: 40, kind: 'wall' },
@@ -81,7 +81,7 @@ export const ARENA_MAPS: ArenaMap[] = [
   },
   {
     id: 'pillars',
-    name: 'Drift Pillars',
+    name: 'Moonlit Bedroom',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -102,9 +102,9 @@ export const ARENA_MAPS: ArenaMap[] = [
   },
   {
     // Point-symmetric zig-zag cover: players start in opposite corners and
-    // must weave through staggered fences around a frozen central barrier.
+    // must weave through staggered picket fences around a central fence.
     id: 'frost',
-    name: 'Frostbite Pass',
+    name: 'Snowy Backyard',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -114,17 +114,17 @@ export const ARENA_MAPS: ArenaMap[] = [
     facing: [0, Math.PI],
     obstacles: [
       ...outerWalls(),
-      // Central frozen barrier
+      // Central fence
       { x: 530, y: 432, w: 140, h: 36, kind: 'wall' },
-      // Ice pillars flanking the middle
+      // Snowmen flanking the middle
       { x: 420, y: 246, w: 60, h: 60, kind: 'pillar' },
       { x: 720, y: 594, w: 60, h: 60, kind: 'pillar' },
-      // Staggered log fences
+      // Staggered picket fences
       { x: 250, y: 132, w: 36, h: 180, kind: 'wall' },
       { x: 914, y: 588, w: 36, h: 180, kind: 'wall' },
       { x: 110, y: 364, w: 140, h: 36, kind: 'wall' },
       { x: 950, y: 500, w: 140, h: 36, kind: 'wall' },
-      // Supply crates
+      // Wrapped gifts
       { x: 330, y: 630, w: 56, h: 56, kind: 'crate' },
       { x: 814, y: 214, w: 56, h: 56, kind: 'crate' },
       { x: 640, y: 162, w: 56, h: 56, kind: 'crate' },
@@ -132,10 +132,10 @@ export const ARENA_MAPS: ArenaMap[] = [
     ],
   },
   {
-    // Mirror-symmetric forge: a central furnace ringed by four braziers,
-    // with bracket walls guarding each corner.
+    // Mirror-symmetric laundry room: a big central washer ringed by four
+    // smaller ones, with cabinet brackets guarding each corner.
     id: 'forge',
-    name: 'Ember Forge',
+    name: 'Bubbly Laundry Room',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -145,14 +145,14 @@ export const ARENA_MAPS: ArenaMap[] = [
     facing: [0, Math.PI],
     obstacles: [
       ...outerWalls(),
-      // Central furnace
+      // Central washer
       { x: 560, y: 410, w: 80, h: 80, kind: 'pillar' },
-      // Brazier diamond
+      // Washer diamond
       { x: 575, y: 209, w: 50, h: 50, kind: 'pillar' },
       { x: 575, y: 641, w: 50, h: 50, kind: 'pillar' },
       { x: 400, y: 425, w: 50, h: 50, kind: 'pillar' },
       { x: 750, y: 425, w: 50, h: 50, kind: 'pillar' },
-      // Corner brackets
+      // Corner cabinet brackets
       { x: 180, y: 159, w: 150, h: 32, kind: 'wall' },
       { x: 180, y: 194, w: 32, h: 108, kind: 'wall' },
       { x: 870, y: 159, w: 150, h: 32, kind: 'wall' },
@@ -161,7 +161,7 @@ export const ARENA_MAPS: ArenaMap[] = [
       { x: 180, y: 598, w: 32, h: 108, kind: 'wall' },
       { x: 870, y: 709, w: 150, h: 32, kind: 'wall' },
       { x: 988, y: 598, w: 32, h: 108, kind: 'wall' },
-      // Ore crates
+      // Laundry baskets
       { x: 430, y: 137, w: 52, h: 52, kind: 'crate' },
       { x: 718, y: 137, w: 52, h: 52, kind: 'crate' },
       { x: 430, y: 711, w: 52, h: 52, kind: 'crate' },
@@ -170,9 +170,9 @@ export const ARENA_MAPS: ArenaMap[] = [
   },
   {
     // Long piers split the arena into three lanes with a crossing in the
-    // middle — great for dart duels down the lanes.
+    // middle — great for toy spring duels down the lanes.
     id: 'docks',
-    name: 'Sunset Docks',
+    name: 'Sunset Fish Pier',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -190,7 +190,7 @@ export const ARENA_MAPS: ArenaMap[] = [
       // Mooring posts
       { x: 400, y: 425, w: 44, h: 50, kind: 'pillar' },
       { x: 756, y: 425, w: 44, h: 50, kind: 'pillar' },
-      // Cargo
+      // Fish crates
       { x: 570, y: 420, w: 60, h: 60, kind: 'crate' },
       { x: 575, y: 113, w: 50, h: 50, kind: 'crate' },
       { x: 575, y: 737, w: 50, h: 50, kind: 'crate' },

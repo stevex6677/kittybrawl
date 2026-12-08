@@ -67,8 +67,6 @@ export interface GestureControlConfig {
   rotateMode: RotateGestureMode;
   /** Minimum torso/core pose confidence [0.45..0.85] required to accept a human skeleton (default 0.65) */
   minPoseConfidence: number;
-  /** Whether Dash (and forward-lean dash gesture) is enabled */
-  dashEnabled: boolean;
   /** Minimum vertical foot raise in cm required to qualify as a step (feet_raise_threshold, default 15 cm) */
   feetRaiseThresholdCm: number;
   /** Linear gain ((px/s) / Hz) mapping step_frequency -> move_speed: move_speed = min(move_gain * step_frequency, move_speed_max) */
@@ -93,14 +91,12 @@ export interface GestureControlConfig {
 
   squatSensitivity: number; // 0.5 .. 2.0 multiplier
   slashSensitivity: number; // 0.5 .. 2.0 multiplier
-  lungeSensitivity: number; // 0.5 .. 2.0 multiplier
 }
 
 export const DEFAULT_GESTURE_CONFIG: GestureControlConfig = {
   zoneMode: 'auto',
   rotateMode: 'body-lean',
   minPoseConfidence: 0.65,
-  dashEnabled: true,
   feetRaiseThresholdCm: 15,
   moveGain: 125,
   moveSpeedMax: 370,
@@ -114,10 +110,9 @@ export const DEFAULT_GESTURE_CONFIG: GestureControlConfig = {
   wheelCurvePower: 3.2,
   squatSensitivity: 1.0,
   slashSensitivity: 1.0,
-  lungeSensitivity: 1.0,
 };
 
-export type TriggeredGestureBadge = 'MELEE' | 'DART' | 'DASH' | 'BRAKE';
+export type TriggeredGestureBadge = 'MELEE' | 'DART' | 'BRAKE';
 
 export interface PlayerGestureDebugDetail {
   // Presence lock-in & baseline body framing
@@ -175,7 +170,7 @@ export interface PlayerGestureDebugDetail {
   maxLeanDeg: number;
   aimLockActive: boolean;
 
-  // 4. Two-Hand Slashes (Melee vs Darts) internals
+  // 4. Two-Hand Slashes (Paw Swipe vs Toy Spring) internals
   dtWinMs: number;
   vL: Vec2;
   vR: Vec2;
@@ -188,18 +183,6 @@ export interface PlayerGestureDebugDetail {
   xConvergence: number;
   parallelCosSim: number;
   wristGapRatio: number;
-
-  // 5. Forward Torso Lean -> Dash internals
-  dashEnabled: boolean;
-  aspectDrop: number;
-  swSurge: number;
-  score2D: number;
-  pitchDeltaDeg: number;
-  score3D: number;
-  leanVel: number;
-  dashArmed: boolean;
-  squatGuardActive: boolean;
-  slashGuardActive: boolean;
 }
 
 export interface GestureDebugEvent {
@@ -207,7 +190,7 @@ export interface GestureDebugEvent {
   timestampMs: number;
   playerId: PlayerId;
   kind: 'TRIGGER' | 'NEAR_MISS' | 'CALIBRATE';
-  gesture: 'MELEE' | 'DART' | 'DASH' | 'BRAKE' | 'CALIBRATE';
+  gesture: 'MELEE' | 'DART' | 'BRAKE' | 'CALIBRATE';
   summary: string;
 }
 
@@ -223,7 +206,6 @@ export interface PlayerGestureSnapshot {
   squatBrakeRatio: number; // [0..1.5]
   leanAngleDeg: number; // < 0 Left (CCW), > 0 Right (CW)
   angularVelocity: number; // rad/s
-  forwardLeanScore: number; // [0..1.4], >= 1.0 triggers Dash
   lastAction: TriggeredGestureBadge | null;
   lastActionTimestamp: number;
   pose: MirroredPoseSample | null;

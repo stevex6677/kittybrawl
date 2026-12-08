@@ -21,14 +21,42 @@ import {
   formatKeyCode,
   InputManager,
 } from './input/inputManager';
+import { BREED_ORDER, BREEDS, drawCatPortrait } from './render/cat';
 import { themeForArena } from './render/themes';
-import { ArenaMap, GameConfig, KeyboardBindings, PlayerId } from './types';
+import { ArenaMap, CatBreed, GameConfig, KeyboardBindings, PlayerId } from './types';
 
 const TELEMETRY_STORAGE_KEY = 'body_brawl_show_telemetry';
 const LEGACY_TELEMETRY_STORAGE_KEY = 'dart_fu_show_telemetry';
+const BREEDS_STORAGE_KEY = 'body_brawl_breeds_v1';
+
+function loadBreeds(): [CatBreed, CatBreed] | null {
+  try {
+    const raw = localStorage.getItem(BREEDS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      parsed.every((b) => BREED_ORDER.includes(b))
+    ) {
+      return [parsed[0], parsed[1]];
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function saveBreeds(breeds: [CatBreed, CatBreed]): void {
+  try {
+    localStorage.setItem(BREEDS_STORAGE_KEY, JSON.stringify(breeds));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 interface SliderSpec {
-  key: Exclude<keyof GameConfig, 'dashEnabled'>;
+  key: keyof GameConfig;
   label: string;
   min: number;
   max: number;
@@ -87,40 +115,11 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
     ],
   },
   {
-    title: 'Dash',
-    items: [
-      {
-        key: 'dashSpeed',
-        label: 'Dash Speed',
-        min: 450,
-        max: 1200,
-        step: 25,
-        unit: ' px/s',
-      },
-      {
-        key: 'dashDuration',
-        label: 'Dash Duration',
-        min: 0.08,
-        max: 0.35,
-        step: 0.01,
-        unit: ' s',
-      },
-      {
-        key: 'dashCooldown',
-        label: 'Dash Cooldown',
-        min: 0.2,
-        max: 4.0,
-        step: 0.1,
-        unit: ' s',
-      },
-    ],
-  },
-  {
-    title: 'Melee Attack (Range & Angle)',
+    title: 'Paw Swipe (Range & Angle)',
     items: [
       {
         key: 'meleeDamage',
-        label: 'Melee Damage',
+        label: 'Swipe Damage',
         min: 5,
         max: 80,
         step: 1,
@@ -128,7 +127,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'meleeCooldown',
-        label: 'Melee Cooldown',
+        label: 'Swipe Cooldown',
         min: 0.1,
         max: 2.5,
         step: 0.05,
@@ -136,7 +135,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'meleeRange',
-        label: 'Melee Reach Range',
+        label: 'Swipe Reach Range',
         min: 40,
         max: 180,
         step: 4,
@@ -144,7 +143,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'meleeAngle',
-        label: 'Melee Slash Angle',
+        label: 'Swipe Arc Angle',
         min: 30,
         max: 360,
         step: 5,
@@ -152,7 +151,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'meleeKnockback',
-        label: 'Melee Knockback',
+        label: 'Swipe Knockback',
         min: 0,
         max: 700,
         step: 20,
@@ -160,11 +159,11 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
     ],
   },
   {
-    title: 'Dart Projectiles (Cooldown, Range & Spread Angle)',
+    title: 'Toy Springs (Cooldown, Range, Spread & Bounces)',
     items: [
       {
         key: 'dartDamage',
-        label: 'Dart Damage',
+        label: 'Spring Damage',
         min: 4,
         max: 60,
         step: 1,
@@ -172,7 +171,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'dartCooldown',
-        label: 'Dart Cooldown',
+        label: 'Spring Cooldown',
         min: 0.1,
         max: 3.0,
         step: 0.05,
@@ -180,7 +179,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'dartRange',
-        label: 'Dart Max Range',
+        label: 'Spring Max Range',
         min: 150,
         max: 1100,
         step: 20,
@@ -188,7 +187,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'dartSpreadAngle',
-        label: 'Dart Spread Angle',
+        label: 'Spring Spread Angle',
         min: 0,
         max: 120,
         step: 2,
@@ -196,27 +195,34 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'dartCount',
-        label: 'Darts per Throw',
+        label: 'Springs per Throw',
         min: 1,
         max: 5,
         step: 1,
       },
       {
         key: 'dartSpeed',
-        label: 'Dart Flight Speed',
+        label: 'Spring Flight Speed',
         min: 300,
         max: 1100,
         step: 20,
         unit: ' px/s',
       },
+      {
+        key: 'dartBounces',
+        label: 'Wall Bounces (can bonk the thrower after a bounce)',
+        min: 0,
+        max: 4,
+        step: 1,
+      },
     ],
   },
   {
-    title: 'Health & Map Bombs',
+    title: 'Health & Water Balloons',
     items: [
       {
         key: 'maxHp',
-        label: 'Player Max HP',
+        label: 'Cat Max HP',
         min: 30,
         max: 300,
         step: 10,
@@ -224,7 +230,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'bombDamage',
-        label: 'Bomb Burst Damage',
+        label: 'Balloon Splash Damage',
         min: 5,
         max: 100,
         step: 1,
@@ -232,7 +238,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'bombBlastRadius',
-        label: 'Bomb Blast Radius',
+        label: 'Balloon Splash Radius',
         min: 40,
         max: 180,
         step: 4,
@@ -240,7 +246,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'bombSpawnInterval',
-        label: 'Bomb Spawn Interval',
+        label: 'Balloon Spawn Interval',
         min: 1.0,
         max: 12.0,
         step: 0.5,
@@ -248,7 +254,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'maxBombs',
-        label: 'Max Bombs on Map',
+        label: 'Max Balloons on Map',
         min: 0,
         max: 15,
         step: 1,
@@ -262,12 +268,11 @@ type TuningGroupId =
   | 'walking'
   | 'steering'
   | 'braking'
-  | 'attacking'
-  | 'dash';
+  | 'attacking';
 
 type GestureNumericKey = Exclude<
   keyof GestureControlConfig,
-  'zoneMode' | 'rotateMode' | 'dashEnabled' | 'moveSpeedMax'
+  'zoneMode' | 'rotateMode' | 'moveSpeedMax'
 >;
 
 interface GestureSliderSpec {
@@ -406,14 +411,6 @@ const GESTURE_SLIDERS: GestureSliderSpec[] = [
   {
     key: 'slashSensitivity',
     label: '2-Hand Slash Sensitivity',
-    min: 0.5,
-    max: 2.0,
-    step: 0.05,
-    unit: 'x',
-  },
-  {
-    key: 'lungeSensitivity',
-    label: 'Forward Lean -> Dash Sens',
     min: 0.5,
     max: 2.0,
     step: 0.05,
@@ -596,7 +593,7 @@ const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
   },
   {
     id: 'attacking',
-    title: 'Attacking (Melee & Darts)',
+    title: 'Attacking (Paw Swipe & Toy Springs)',
     items: [
       {
         source: 'gesture',
@@ -610,7 +607,7 @@ const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
       {
         source: 'game',
         key: 'meleeCooldown',
-        label: 'Melee Cooldown',
+        label: 'Swipe Cooldown',
         min: 0.1,
         max: 2.5,
         step: 0.05,
@@ -619,7 +616,7 @@ const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
       {
         source: 'game',
         key: 'meleeRange',
-        label: 'Melee Reach Range',
+        label: 'Swipe Reach Range',
         min: 40,
         max: 180,
         step: 4,
@@ -628,7 +625,7 @@ const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
       {
         source: 'game',
         key: 'meleeAngle',
-        label: 'Melee Slash Angle',
+        label: 'Swipe Arc Angle',
         min: 30,
         max: 360,
         step: 5,
@@ -637,7 +634,7 @@ const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
       {
         source: 'game',
         key: 'dartCooldown',
-        label: 'Dart Cooldown',
+        label: 'Spring Cooldown',
         min: 0.1,
         max: 3.0,
         step: 0.05,
@@ -646,7 +643,7 @@ const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
       {
         source: 'game',
         key: 'dartSpeed',
-        label: 'Dart Flight Speed',
+        label: 'Spring Flight Speed',
         min: 300,
         max: 1100,
         step: 20,
@@ -655,43 +652,10 @@ const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
       {
         source: 'game',
         key: 'dartCount',
-        label: 'Darts per Throw',
+        label: 'Springs per Throw',
         min: 1,
         max: 5,
         step: 1,
-      },
-    ],
-  },
-  {
-    id: 'dash',
-    title: 'Dash',
-    items: [
-      {
-        source: 'gesture',
-        key: 'lungeSensitivity',
-        label: 'Forward Lean -> Dash Sens',
-        min: 0.5,
-        max: 2.0,
-        step: 0.05,
-        unit: 'x',
-      },
-      {
-        source: 'game',
-        key: 'dashSpeed',
-        label: 'Dash Speed',
-        min: 450,
-        max: 1200,
-        step: 25,
-        unit: ' px/s',
-      },
-      {
-        source: 'game',
-        key: 'dashCooldown',
-        label: 'Dash Cooldown',
-        min: 0.2,
-        max: 4.0,
-        step: 0.1,
-        unit: ' s',
       },
     ],
   },
@@ -746,6 +710,11 @@ export class GameUI {
   private pauseMenu = document.getElementById('pause-menu') as HTMLElement;
   private menuScore = document.getElementById('menu-score') as HTMLElement;
   private mapGrid = document.getElementById('map-grid') as HTMLElement;
+  private breedPicker = document.getElementById('breed-picker') as HTMLElement;
+  private breedLabels = [
+    document.getElementById('p1-breed') as HTMLElement,
+    document.getElementById('p2-breed') as HTMLElement,
+  ];
   private menuTip = document.getElementById('menu-tip') as HTMLElement;
   private stage = document.querySelector('.stage-wrap') as HTMLElement;
 
@@ -805,12 +774,6 @@ export class GameUI {
   private gestureLegendRotate = document.getElementById(
     'gesture-legend-rotate'
   ) as HTMLElement;
-  private gestureLegendDash = document.getElementById(
-    'gesture-legend-dash'
-  ) as HTMLElement;
-  private gestureDashCheck = document.getElementById(
-    'gesture-dash-enabled'
-  ) as HTMLInputElement;
   private debugAutosavePill = document.getElementById(
     'debug-autosave-pill'
   ) as HTMLElement;
@@ -839,11 +802,9 @@ export class GameUI {
   private gP1Walk = document.getElementById('g-p1-walk') as HTMLElement;
   private gP1Squat = document.getElementById('g-p1-squat') as HTMLElement;
   private gP1Lean = document.getElementById('g-p1-lean') as HTMLElement;
-  private gP1Dash = document.getElementById('g-p1-dash') as HTMLElement;
   private gP2Walk = document.getElementById('g-p2-walk') as HTMLElement;
   private gP2Squat = document.getElementById('g-p2-squat') as HTMLElement;
   private gP2Lean = document.getElementById('g-p2-lean') as HTMLElement;
-  private gP2Dash = document.getElementById('g-p2-dash') as HTMLElement;
 
   private menuOpen = false;
   private modalOpen = false;
@@ -869,9 +830,8 @@ export class GameUI {
     this.audio = audio;
     this.gesture = gesture;
     this.sandbox = sandbox;
-    // Keep gesture dashEnabled & moveSpeedMax synced with GameConfig on boot
+    // Keep gesture moveSpeedMax synced with GameConfig on boot
     this.gesture.updateConfig({
-      dashEnabled: this.engine.config.dashEnabled,
       moveSpeedMax: this.engine.config.maxSpeed,
     });
     this.debugPanel = new GestureDebugPanel(
@@ -883,6 +843,11 @@ export class GameUI {
     );
 
     this.initToolbar();
+    const savedBreeds = loadBreeds();
+    if (savedBreeds) savedBreeds.forEach((breed, id) => this.engine.setBreed(id as PlayerId, breed));
+    this.engine.breeds.forEach((breed, id) => {
+      this.breedLabels[id].textContent = BREEDS[breed].name;
+    });
     this.initMenu();
     this.initCursorAutoHide();
     this.initGestureDock();
@@ -989,12 +954,10 @@ export class GameUI {
         this.engine.updateConfig(fresh);
         const freshGesture = this.gesture.resetConfigToDefaults();
         this.gesture.updateConfig({
-          dashEnabled: fresh.dashEnabled,
           moveSpeedMax: fresh.maxSpeed,
         });
         this.gestureZoneSelect.value = freshGesture.zoneMode;
         this.gestureRotateSelect.value = freshGesture.rotateMode;
-        this.gestureDashCheck.checked = fresh.dashEnabled;
         this.syncRotateModeLegend();
         this.renderHintBar();
         this.renderGestureSliders();
@@ -1101,6 +1064,7 @@ export class GameUI {
     this.menuOpen = true;
     this.engine.paused = true;
     this.input.inputBlocked = true;
+    this.renderBreedPicker();
     this.renderMapGrid();
     this.renderHintBar();
     const [p1, p2] = this.engine.players;
@@ -1116,6 +1080,49 @@ export class GameUI {
     this.engine.paused = false;
     this.input.inputBlocked = false;
     (document.activeElement as HTMLElement | null)?.blur?.();
+  }
+
+  private setBreed(id: PlayerId, breed: CatBreed): void {
+    this.engine.setBreed(id, breed);
+    saveBreeds(this.engine.breeds);
+    this.breedLabels[id].textContent = BREEDS[breed].name;
+  }
+
+  private renderBreedPicker(): void {
+    this.breedPicker.innerHTML = '';
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (const id of [0, 1] as PlayerId[]) {
+      const player = this.engine.players[id];
+      const row = document.createElement('div');
+      row.className = `breed-row ${id === 0 ? 'p1' : 'p2'}`;
+      const label = document.createElement('div');
+      label.className = 'breed-row-label';
+      label.textContent = id === 0 ? 'P1' : 'P2';
+      row.appendChild(label);
+      for (const breed of BREED_ORDER) {
+        const look = BREEDS[breed];
+        const card = document.createElement('button');
+        card.className = 'breed-card' + (this.engine.breeds[id] === breed ? ' active' : '');
+        card.title = look.blurb;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(140 * dpr);
+        canvas.height = Math.round(120 * dpr);
+        drawCatPortrait(canvas, breed, player.color, player.accentColor, id * 1.3);
+        const name = document.createElement('div');
+        name.className = 'breed-card-name';
+        name.textContent = look.name;
+        const blurb = document.createElement('div');
+        blurb.className = 'breed-card-blurb';
+        blurb.textContent = look.blurb;
+        card.append(canvas, name, blurb);
+        card.addEventListener('click', () => {
+          this.setBreed(id, breed);
+          this.renderBreedPicker();
+        });
+        row.appendChild(card);
+      }
+      this.breedPicker.appendChild(row);
+    }
   }
 
   private renderMapGrid(): void {
@@ -1196,12 +1203,7 @@ export class GameUI {
     this.gesture.attachPreviewCanvas(previewCanvas);
 
     this.gestureRotateSelect.value = this.gesture.getConfig().rotateMode;
-    this.gestureDashCheck.checked = this.engine.config.dashEnabled;
     this.syncRotateModeLegend();
-
-    this.gestureDashCheck.addEventListener('change', () => {
-      this.setDashEnabled(this.gestureDashCheck.checked);
-    });
     this.gestureRotateSelect.addEventListener('change', () => {
       this.setRotateMode(this.gestureRotateSelect.value as RotateGestureMode);
       this.gestureRotateSelect.blur();
@@ -1486,21 +1488,6 @@ export class GameUI {
     }
   }
 
-  private setDashEnabled(enabled: boolean): void {
-    const nextCfg = { ...this.engine.config, dashEnabled: enabled };
-    this.engine.updateConfig(nextCfg);
-    saveConfig(nextCfg);
-    this.gesture.updateConfig({ dashEnabled: enabled });
-    this.gestureDashCheck.checked = enabled;
-    this.flashAutoSaved();
-    this.syncRotateModeLegend();
-    this.renderHintBar();
-    this.renderGestureSliders();
-    if (!this.settingsModal.classList.contains('hidden')) {
-      this.renderSettingsSliders();
-    }
-  }
-
   private formatGestureSpecVal(v: number, spec: GestureSliderSpec): string {
     const base = this.formatStepValue(v, spec.step, spec.unit);
     if (spec.showDegPerSec) {
@@ -1524,9 +1511,7 @@ export class GameUI {
       case 'braking':
         return `${g.squatSensitivity.toFixed(2)}x · pwr ${Math.round(c.brakePower)}`;
       case 'attacking':
-        return `${g.slashSensitivity.toFixed(2)}x · M ${c.meleeCooldown.toFixed(2)}s / D ${c.dartCooldown.toFixed(2)}s`;
-      case 'dash':
-        return c.dashEnabled ? `ON · ${g.lungeSensitivity.toFixed(2)}x` : 'OFF';
+        return `${g.slashSensitivity.toFixed(2)}x · Swipe ${c.meleeCooldown.toFixed(2)}s / Spring ${c.dartCooldown.toFixed(2)}s`;
     }
   }
 
@@ -1654,21 +1639,6 @@ export class GameUI {
         }
       }
 
-      if (group.id === 'dash') {
-        const toggleRow = document.createElement('label');
-        toggleRow.className = 'setting-toggle-row debug-check';
-        const span = document.createElement('span');
-        span.textContent = 'Enable Dash';
-        const check = document.createElement('input');
-        check.type = 'checkbox';
-        check.checked = this.engine.config.dashEnabled;
-        check.addEventListener('change', () => {
-          this.setDashEnabled(check.checked);
-        });
-        toggleRow.append(span, check);
-        content.appendChild(toggleRow);
-      }
-
       // Render group sliders
       for (const spec of group.items) {
         if (
@@ -1681,9 +1651,6 @@ export class GameUI {
 
         const item = document.createElement('div');
         item.className = 'setting-item';
-        if (group.id === 'dash' && !this.engine.config.dashEnabled) {
-          item.style.opacity = '0.45';
-        }
 
         const labelRow = document.createElement('div');
         labelRow.className = 'setting-label-row';
@@ -1763,7 +1730,6 @@ export class GameUI {
     resetGestureBtn.addEventListener('click', () => {
       const fresh = this.gesture.resetConfigToDefaults();
       this.gesture.updateConfig({
-        dashEnabled: this.engine.config.dashEnabled,
         moveSpeedMax: this.engine.config.maxSpeed,
       });
       this.gestureZoneSelect.value = fresh.zoneMode;
@@ -1781,10 +1747,8 @@ export class GameUI {
       const fresh = resetConfig();
       this.engine.updateConfig(fresh);
       this.gesture.updateConfig({
-        dashEnabled: fresh.dashEnabled,
         moveSpeedMax: fresh.maxSpeed,
       });
-      this.gestureDashCheck.checked = fresh.dashEnabled;
       this.flashAutoSaved();
       this.syncRotateModeLegend();
       this.renderHintBar();
@@ -1811,11 +1775,6 @@ export class GameUI {
     } else {
       this.gestureLegendRotate.innerHTML =
         '<strong>Rotate (Body):</strong> Lean / shift / twist upper body Left (CCW) or Right (CW)';
-    }
-    if (this.gestureLegendDash) {
-      this.gestureLegendDash.innerHTML = this.engine.config.dashEnabled
-        ? '<strong>Dash:</strong> Bow / lean chest forward (~28°)'
-        : '<strong>Dash:</strong> Disabled';
     }
   }
 
@@ -1870,30 +1829,9 @@ export class GameUI {
       const grid = document.createElement('div');
       grid.className = 'settings-grid';
 
-      if (sec.title === 'Dash') {
-        const dashToggleItem = document.createElement('div');
-        dashToggleItem.className = 'setting-item';
-        const toggleLabel = document.createElement('label');
-        toggleLabel.className = 'setting-toggle-row debug-check';
-        const nameSpan = document.createElement('span');
-        nameSpan.textContent = 'Enable Dash';
-        const check = document.createElement('input');
-        check.type = 'checkbox';
-        check.checked = cfg.dashEnabled;
-        check.addEventListener('change', () => {
-          this.setDashEnabled(check.checked);
-        });
-        toggleLabel.append(nameSpan, check);
-        dashToggleItem.appendChild(toggleLabel);
-        grid.appendChild(dashToggleItem);
-      }
-
       for (const spec of sec.items) {
         const item = document.createElement('div');
         item.className = 'setting-item';
-        if (sec.title === 'Dash' && !cfg.dashEnabled) {
-          item.style.opacity = '0.45';
-        }
 
         const labelRow = document.createElement('div');
         labelRow.className = 'setting-label-row';
@@ -2072,9 +2010,6 @@ export class GameUI {
         this.renderGestureSliders();
       });
 
-      if (spec.key === 'lungeSensitivity' && !this.engine.config.dashEnabled) {
-        item.style.opacity = '0.45';
-      }
       item.append(labelRow, slider);
       gGrid.appendChild(item);
     }
@@ -2224,7 +2159,6 @@ export class GameUI {
         gpKey:
           | 'move'
           | 'brake'
-          | 'dash'
           | 'melee'
           | 'dart'
           | 'dpadUp'
@@ -2235,9 +2169,8 @@ export class GameUI {
       }[] = [
         { label: 'Move (Tap = Speed)', gpKey: 'move', kbKey: 'move' },
         { label: 'Brake (Tap = Slow)', gpKey: 'brake', kbKey: 'brake' },
-        { label: 'Dash', gpKey: 'dash', kbKey: 'dash' },
-        { label: 'Melee Slash', gpKey: 'melee', kbKey: 'melee' },
-        { label: 'Dart Throw', gpKey: 'dart', kbKey: 'dart' },
+        { label: 'Paw Swipe', gpKey: 'melee', kbKey: 'melee' },
+        { label: 'Throw Toy Spring', gpKey: 'dart', kbKey: 'dart' },
         { label: 'Face Up', gpKey: 'dpadUp', kbKey: 'up' },
         { label: 'Face Down', gpKey: 'dpadDown', kbKey: 'down' },
         { label: 'Face Left', gpKey: 'dpadLeft', kbKey: 'left' },
@@ -2303,7 +2236,6 @@ export class GameUI {
   }
 
   public renderHintBar(): void {
-    const dashEnabled = this.engine.config.dashEnabled;
     const gCfg = this.gesture.getConfig();
     const [b0, b1] = this.input.getBindings();
     const k = (code: string) => `<kbd>${formatKeyCode(code)}</kbd>`;
@@ -2313,14 +2245,13 @@ export class GameUI {
       <div class="cheat-player cheat-gesture">
         <h4>Full-Body Gesture Camera Active (1P Full Zone · 2P Left/Right Split)</h4>
         <div class="cheat-row"><span>Move</span><span>Walk / run in place (feet ≥${Math.round(gCfg.feetRaiseThresholdCm)}cm · gain ${Math.round(gCfg.moveGain)})</span></div>
-        <div class="cheat-row"><span>Brake</span><span>Squat down (faster drop = harder brake)</span></div>
+        <div class="cheat-row"><span>Brake (Loaf)</span><span>Squat down (faster drop = harder brake)</span></div>
         <div class="cheat-row"><span>Rotate</span><span>${
           gCfg.rotateMode === 'steering-wheel'
             ? 'Steering Wheel Hands (FPV rate curve)'
             : 'Body Lean / Twist Left (CCW) or Right (CW)'
         }</span></div>
-        <div class="cheat-row"><span>Melee / Throw Dart</span><span>2-Hand Diagonal Slash / Inward X-Slash</span></div>
-        <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? 'Forward Chest Bow (~28°)' : 'Disabled'}</span></div>
+        <div class="cheat-row"><span>Paw Swipe / Toy Spring</span><span>2-Hand Diagonal Slash / Inward X-Slash</span></div>
       </div>`
       : '';
 
@@ -2330,16 +2261,15 @@ export class GameUI {
         <div class="cheat-row"><span>Aim</span><span>${k(kb.up)}${k(kb.left)}${k(kb.down)}${k(kb.right)}</span></div>
         <div class="cheat-row"><span>Move (tap faster = faster)</span><span>${k(kb.move)}</span></div>
         <div class="cheat-row"><span>Brake (tap)</span><span>${k(kb.brake)}</span></div>
-        <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? k(kb.dash) : 'OFF'}</span></div>
-        <div class="cheat-row"><span>Melee</span><span>${k(kb.melee)}</span></div>
-        <div class="cheat-row"><span>Throw dart</span><span>${k(kb.dart)}</span></div>
+        <div class="cheat-row"><span>Paw swipe</span><span>${k(kb.melee)}</span></div>
+        <div class="cheat-row"><span>Throw toy spring</span><span>${k(kb.dart)}</span></div>
       </div>`;
 
     this.hintBar.innerHTML =
       gestureCard +
       card('Player 1', 'p1', b0.keyboard) +
       card('Player 2', 'p2', b1.keyboard) +
-      '<div class="cheat-rule">Aiming never moves you — tap MOVE (or walk on camera) to run, tap BRAKE (or squat) to stop. Bombs explode on contact or when hit by a dart.</div>';
+      '<div class="cheat-rule">Aiming never moves you — tap MOVE (or walk on camera) to run, tap BRAKE (or squat) to stop. Water balloons splash on contact or when hit by a spring. Springs bounce off walls — watch out, a ricochet can bonk you too!</div>';
   }
 
   public updateHud(): void {
@@ -2502,10 +2432,10 @@ export class GameUI {
           this.winnerTitle.textContent = 'Double KO — Draw!';
           this.winnerTitle.style.color = 'var(--accent)';
         } else if (this.engine.winnerId === 0) {
-          this.winnerTitle.textContent = 'Player 1 Wins!';
+          this.winnerTitle.textContent = `P1 ${BREEDS[p1.breed].name} Wins!`;
           this.winnerTitle.style.color = 'var(--p1-color)';
         } else {
-          this.winnerTitle.textContent = 'Player 2 Wins!';
+          this.winnerTitle.textContent = `P2 ${BREEDS[p2.breed].name} Wins!`;
           this.winnerTitle.style.color = 'var(--p2-color)';
         }
         this.winnerSubtitle.textContent = `P1 ${p1.wins} – ${p2.wins} P2`;
@@ -2530,7 +2460,6 @@ export class GameUI {
       s1.leanAngleDeg,
       s1.angularVelocity
     );
-    this.gP1Dash.style.width = `${Math.min(100, Math.round(s1.forwardLeanScore * 100))}%`;
 
     const p2ActiveZone = zoneSplit === 'split';
     this.gestureP2Card.classList.toggle('inactive', !p2ActiveZone);
@@ -2540,7 +2469,6 @@ export class GameUI {
       this.gP2Walk.style.width = '0%';
       this.gP2Squat.style.width = '0%';
       this.gP2Lean.textContent = '0°';
-      this.gP2Dash.style.width = '0%';
       return;
     }
 
@@ -2554,7 +2482,6 @@ export class GameUI {
       s2.leanAngleDeg,
       s2.angularVelocity
     );
-    this.gP2Dash.style.width = `${Math.min(100, Math.round(s2.forwardLeanScore * 100))}%`;
   }
 
   private formatLeanReadout(deg: number, angVel: number): string {

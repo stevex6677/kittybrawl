@@ -1,5 +1,5 @@
 import { GameEngine } from './engine';
-import { drawKunai, drawNinja, drawNinjaGhost, NinjaPose } from './render/ninja';
+import { CatPose, drawCat, drawCatGhost, drawToySpring } from './render/cat';
 import {
   buildBackground,
   buildObstacleSprite,
@@ -7,7 +7,7 @@ import {
   obstacleOutline,
 } from './render/staticArt';
 import { ArenaTheme, themeForArena } from './render/themes';
-import { computeView, hexToRgb, SKEW, TILT, View } from './render/view';
+import { computeView, hexToRgb, shade, SKEW, TILT, View } from './render/view';
 import {
   BombEntity,
   DartProjectile,
@@ -18,23 +18,16 @@ import {
 
 type Ctx = CanvasRenderingContext2D;
 
-interface Ghost {
-  x: number;
-  y: number;
-  life: number;
-  max: number;
-}
-
 interface PlayerAnim {
   walkPhase: number;
-  lean: number;
   prevHp: number;
-  ghosts: Ghost[];
-  ghostTimer: number;
   blinkTimer: number;
+  /** Seconds of "just got splashed" dripping left */
+  wet: number;
 }
 
-interface Scorch {
+/** Water puddle left behind by a popped water balloon */
+interface Puddle {
   x: number;
   y: number;
   r: number;
@@ -64,7 +57,12 @@ interface FloatText {
   color: string;
   life: number;
   max: number;
+  /** Comic speech-bubble style ("HISS!") instead of a damage number */
+  comic?: boolean;
 }
+
+const HIT_WORDS = ['HISS!', 'MRRP?!', 'BONK!', 'MEOW!', 'MROW!', 'PFFT!', 'NYA!'];
+const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
 
 interface Impact {
   x: number;
@@ -74,7 +72,7 @@ interface Impact {
   max: number;
 }
 
-type MoteKind = 'leaf' | 'dust' | 'petal' | 'firefly' | 'snow' | 'ember';
+type MoteKind = 'dust' | 'snow' | 'bubble' | 'sparkle';
 
 interface Mote {
   kind: MoteKind;
@@ -125,7 +123,7 @@ export class ArenaRenderer {
   private sprites: ObstacleSprite[] = [];
 
   private anims: [PlayerAnim, PlayerAnim] = [newAnim(), newAnim()];
-  private scorches: Scorch[] = [];
+  private puddles: Puddle[] = [];
   private smokes: Smoke[] = [];
   private texts: FloatText[] = [];
   private impacts: Impact[] = [];
@@ -249,7 +247,7 @@ export class ArenaRenderer {
   }
 
   private clearTransient(engine: GameEngine): void {
-    this.scorches = [];
+    this.puddles = [];
     this.smokes = [];
     this.texts = [];
     this.impacts = [];
@@ -257,9 +255,8 @@ export class ArenaRenderer {
     this.flash = 0;
     for (const p of engine.players) {
       const a = this.anims[p.id];
-      a.ghosts = [];
       a.prevHp = p.hp;
-      a.lean = 0;
+      a.wet = 0;
     }
   }
 
@@ -267,17 +264,34 @@ export class ArenaRenderer {
     for (const ex of engine.explosions) {
       if (this.seenExplosions.has(ex)) continue;
       this.seenExplosions.add(ex);
-      this.shake = Math.max(this.shake, 9);
-      this.flash = Math.max(this.flash, 0.5);
-      this.scorches.push({
+      this.shake = Math.max(this.shake, 7);
+      this.flash = Math.max(this.flash, 0.35);
+      this.puddles.push({
         x: ex.pos.x,
         y: ex.pos.y,
-        r: ex.radius * 0.62,
+        r: ex.radius * 0.7,
         rot: Math.random() * Math.PI,
         life: 0,
-        max: 12,
+        max: 10,
       });
-      if (this.scorches.length > 24) this.scorches.shift();
+      if (this.puddles.length > 24) this.puddles.shift();
+      // Anyone caught in the splash gets soaked (and complains about it)
+      for (const p of engine.players) {
+        if (Math.hypot(p.pos.x - ex.pos.x, p.pos.y - ex.pos.y) <= ex.radius + p.radius) {
+          this.anims[p.id].wet = 2.2;
+          this.texts.push({
+            x: p.pos.x,
+            y: p.pos.y,
+            z: 78,
+            vx: 0,
+            text: SPLASH_WORDS[Math.floor(Math.random() * SPLASH_WORDS.length)],
+            color: '#7fd4ff',
+            life: 0,
+            max: 1.2,
+            comic: true,
+          });
+        }
+      }
       for (let i = 0; i < 12; i++) {
         const a = Math.random() * Math.PI * 2;
         const sp = 20 + Math.random() * 70;
@@ -310,6 +324,19 @@ export class ArenaRenderer {
           max: 0.95,
         });
         this.impacts.push({ x: p.pos.x, y: p.pos.y, color: p.color, life: 0, max: 0.22 });
+        if (Math.random() < 0.45 && p.hp > 0) {
+          this.texts.push({
+            x: p.pos.x + (Math.random() - 0.5) * 20,
+            y: p.pos.y,
+            z: 70,
+            vx: (Math.random() - 0.5) * 30,
+            text: HIT_WORDS[Math.floor(Math.random() * HIT_WORDS.length)],
+            color: '#ffffff',
+            life: 0,
+            max: 0.9,
+            comic: true,
+          });
+        }
         this.shake = Math.max(this.shake, 4 + Math.min(6, lost * 0.18));
       }
       anim.prevHp = p.hp;
@@ -325,25 +352,14 @@ export class ArenaRenderer {
       const a = this.anims[p.id];
       const speed = Math.hypot(p.vel.x, p.vel.y);
       a.walkPhase += simDt * (4 + speed * 0.04);
-      const leanTarget = Math.max(-1, Math.min(1, p.vel.x / Math.max(1, engine.config.maxSpeed)));
-      a.lean += (leanTarget * (p.dashTimer > 0 ? 1.4 : 0.8) - a.lean) * (1 - Math.exp(-simDt * 10));
-
-      if (p.dashTimer > 0) {
-        a.ghostTimer -= simDt;
-        if (a.ghostTimer <= 0) {
-          a.ghostTimer = 0.022;
-          a.ghosts.push({ x: p.pos.x, y: p.pos.y, life: 0, max: 0.26 });
-        }
-      }
-      for (const gh of a.ghosts) gh.life += simDt;
-      a.ghosts = a.ghosts.filter((gh) => gh.life < gh.max);
+      a.wet = Math.max(0, a.wet - simDt);
 
       a.blinkTimer -= dt;
       if (a.blinkTimer < -0.12) a.blinkTimer = 2 + Math.random() * 3.5;
     }
 
-    for (const s of this.scorches) s.life += simDt;
-    this.scorches = this.scorches.filter((s) => s.life < s.max);
+    for (const s of this.puddles) s.life += simDt;
+    this.puddles = this.puddles.filter((s) => s.life < s.max);
 
     for (const s of this.smokes) {
       s.life += simDt;
@@ -378,19 +394,34 @@ export class ArenaRenderer {
     const ctx = this.ctx;
     this.plane(0);
 
-    // Scorch marks from past explosions
-    for (const s of this.scorches) {
-      const fade = clamp01(Math.min(s.life / 0.15, (s.max - s.life) / 2.5));
+    // Water puddles from popped balloons, slowly drying
+    for (const s of this.puddles) {
+      const fade = clamp01(Math.min(s.life / 0.12, (s.max - s.life) / 3));
       ctx.save();
       ctx.translate(s.x, s.y);
       ctx.rotate(s.rot);
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, s.r);
-      g.addColorStop(0, `rgba(25, 18, 12, ${0.55 * fade})`);
-      g.addColorStop(0.6, `rgba(40, 28, 18, ${0.3 * fade})`);
-      g.addColorStop(1, 'rgba(40, 28, 18, 0)');
-      ctx.fillStyle = g;
+      ctx.globalAlpha = fade;
       ctx.beginPath();
-      ctx.ellipse(0, 0, s.r, s.r * 0.85, 0, 0, Math.PI * 2);
+      for (let k = 0; k <= 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        const rr = s.r * (0.82 + 0.18 * Math.sin(a * 3 + s.rot * 5));
+        const px = Math.cos(a) * rr;
+        const py = Math.sin(a) * rr * 0.8;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      const g = ctx.createRadialGradient(-s.r * 0.3, -s.r * 0.3, 0, 0, 0, s.r);
+      g.addColorStop(0, 'rgba(200, 240, 255, 0.55)');
+      g.addColorStop(1, 'rgba(90, 170, 230, 0.32)');
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.beginPath();
+      ctx.ellipse(-s.r * 0.35, -s.r * 0.25, s.r * 0.22, s.r * 0.08, -0.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -398,34 +429,36 @@ export class ArenaRenderer {
     for (const b of engine.bombs) this.drawBombFloor(b, engine.config.bombBlastRadius);
     for (const p of engine.players) this.drawPlayerFloor(p, engine);
 
-    // Dart shadows
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    // Spring shadows (in flight only — spent springs lie on the floor)
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
     for (const d of engine.darts) {
       if (d.stuckTimer > 0) continue;
       ctx.beginPath();
-      ctx.ellipse(d.pos.x + 4, d.pos.y + 4, 9, 4, d.angle, 0, Math.PI * 2);
+      ctx.ellipse(d.pos.x + 4, d.pos.y + 4, 12, 5, d.angle, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Explosion shockwaves and floor glow
+    // Splash ripples spreading across the floor
     for (const ex of engine.explosions) {
       const t = ex.timer / ex.duration;
       ctx.save();
       ctx.translate(ex.pos.x, ex.pos.y);
-      ctx.globalCompositeOperation = 'lighter';
-      const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, ex.radius * 1.2);
-      glow.addColorStop(0, `rgba(255, 170, 60, ${0.55 * (1 - t)})`);
-      glow.addColorStop(1, 'rgba(255, 120, 40, 0)');
+      const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, ex.radius * 1.15);
+      glow.addColorStop(0, `rgba(150, 220, 255, ${0.5 * (1 - t)})`);
+      glow.addColorStop(1, 'rgba(150, 220, 255, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(0, 0, ex.radius * 1.2, 0, Math.PI * 2);
+      ctx.arc(0, 0, ex.radius * 1.15, 0, Math.PI * 2);
       ctx.fill();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.strokeStyle = `rgba(255, 236, 180, ${0.85 * (1 - t)})`;
-      ctx.lineWidth = 9 * (1 - t) + 1;
-      ctx.beginPath();
-      ctx.arc(0, 0, ex.radius * (0.3 + 0.95 * easeOut(t)), 0, Math.PI * 2);
-      ctx.stroke();
+      for (const lag of [0, 0.25]) {
+        const k = clamp01(t - lag);
+        if (k <= 0) continue;
+        ctx.strokeStyle = `rgba(235, 250, 255, ${0.9 * (1 - k)})`;
+        ctx.lineWidth = 7 * (1 - k) + 1;
+        ctx.beginPath();
+        ctx.arc(0, 0, ex.radius * (0.25 + 0.95 * easeOut(k)), 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }
@@ -438,16 +471,17 @@ export class ArenaRenderer {
     ctx.save();
     ctx.translate(b.pos.x, b.pos.y);
 
-    const glowR = b.radius * 2.8;
+    const glowR = b.radius * 2.6;
     const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, glowR);
-    glow.addColorStop(0, `rgba(255, 60, 90, ${(0.3 + pulse * 0.1) * landed})`);
-    glow.addColorStop(1, 'rgba(255, 60, 90, 0)');
+    glow.addColorStop(0, `rgba(80, 190, 255, ${(0.26 + pulse * 0.08) * landed})`);
+    glow.addColorStop(1, 'rgba(80, 190, 255, 0)');
     ctx.fillStyle = glow;
     ctx.beginPath();
     ctx.arc(0, 0, glowR, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = `rgba(255, 90, 110, ${0.3 * landed})`;
+    // Splash radius warning
+    ctx.strokeStyle = `rgba(60, 160, 240, ${0.4 * landed})`;
     ctx.lineWidth = 2;
     ctx.setLineDash([10, 8]);
     ctx.lineDashOffset = -this.time * 16;
@@ -560,7 +594,7 @@ export class ArenaRenderer {
   }
 
   // ---------------------------------------------------------------------------
-  // Depth-sorted solid layer: obstacles, ninjas, bombs, darts
+  // Depth-sorted solid layer: furniture, cats, water balloons, springs
   // ---------------------------------------------------------------------------
 
   private drawSortedLayer(engine: GameEngine): void {
@@ -601,19 +635,13 @@ export class ArenaRenderer {
       });
     }
     const figureBox = (x: number, y: number): [number, number, number, number] => [
-      x - 32,
-      x + 32,
+      x - 44,
+      x + 44,
       y * TILT - 62,
-      y * TILT + 6,
+      y * TILT + 14,
     ];
     for (const p of engine.players) {
-      const anim = this.anims[p.id];
       const r = p.radius * 0.7;
-      for (const gh of anim.ghosts) {
-        add(gh.x, gh.y, r, r, figureBox(gh.x, gh.y), () =>
-          drawNinjaGhost(this.ctx, gh.x, gh.y * TILT, p.color, 0.45 * (1 - gh.life / gh.max), false)
-        );
-      }
       add(p.pos.x, p.pos.y, r, r, figureBox(p.pos.x, p.pos.y), () => this.drawPlayer(p, engine));
     }
     for (const b of engine.bombs) {
@@ -634,7 +662,7 @@ export class ArenaRenderer {
         0.5,
         0.5,
         [d.pos.x - 70, d.pos.x + 70, d.pos.y * TILT - 45, d.pos.y * TILT + 5],
-        () => this.drawDart(d)
+        () => this.drawDart(d, engine)
       );
     }
 
@@ -645,7 +673,7 @@ export class ArenaRenderer {
     const ctx = this.ctx;
     const s = this.view.s;
     ctx.drawImage(sp.canvas, sp.px, sp.py, sp.canvas.width / s, sp.canvas.height / s);
-    if (sp.obs.kind === 'pillar') this.drawPillarFlame(sp);
+    if (sp.obs.kind === 'pillar') this.drawPillarTopper(sp);
   }
 
   private pillarTop(sp: ObstacleSprite): { x: number; y: number } {
@@ -658,105 +686,292 @@ export class ArenaRenderer {
     return 1 + Math.sin(t * 13 + seed) * 0.07 + Math.sin(t * 29 + seed * 2.3) * 0.05;
   }
 
-  private drawPillarFlame(sp: ObstacleSprite): void {
-    const ctx = this.ctx;
-    const th = this.theme;
+  /** Little props sitting on top of each pillar (cat tree perch, lamp, snowman...). */
+  private drawPillarTopper(sp: ObstacleSprite): void {
     const { x, y } = this.pillarTop(sp);
     const seed = sp.obs.x * 0.13 + sp.obs.y * 0.07;
-    const f = this.flicker(seed);
-
-    if (th.pillarStyle === 'rune' || th.pillarStyle === 'ice') {
-      const oy = y - 14 + Math.sin(this.time * 2 + seed) * 3;
-      ctx.fillStyle = 'rgba(0,0,0,0.25)';
-      ctx.beginPath();
-      ctx.ellipse(x, y, 7, 3, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createRadialGradient(x, oy, 0, x, oy, 12 * f);
-      g.addColorStop(0, 'rgba(255,255,255,0.95)');
-      g.addColorStop(0.3, `rgba(${th.flameGlowRgb},0.7)`);
-      g.addColorStop(1, `rgba(${th.flameGlowRgb},0)`);
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(x, oy, 12 * f, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      return;
+    const size = Math.min(sp.obs.w, sp.obs.h);
+    switch (this.theme.pillarStyle) {
+      case 'cattree':
+        this.drawCatTreePerch(x, y, size, seed);
+        break;
+      case 'fridge':
+        this.drawFruitBowl(x, y);
+        break;
+      case 'nightstand':
+        this.drawBedsideLamp(x, y, this.flicker(seed) * 0.5 + 0.5);
+        break;
+      case 'snowman':
+        this.drawSnowman(x, y, size, seed);
+        break;
+      case 'washer':
+        this.drawDetergentAndTowels(x, y);
+        break;
+      default:
+        this.drawPostLantern(x, y, this.flicker(seed));
     }
-
-    if (th.pillarStyle === 'stone') {
-      this.drawStoneLantern(x, y, f);
-      return;
-    }
-
-    if (th.pillarStyle === 'brazier') {
-      // Roaring fire: several overlapping tongues
-      for (let k = -1; k <= 1; k++) {
-        const fk = this.flicker(seed + k * 2.1);
-        this.drawFlame(x + k * 6, y - 2, fk * (k === 0 ? 1.9 : 1.3));
-      }
-      return;
-    }
-
-    if (th.pillarStyle === 'post') {
-      this.drawPostLantern(x, y, f);
-      return;
-    }
-
-    // Candle
-    ctx.fillStyle = '#f3ead8';
-    ctx.strokeStyle = '#7a6a55';
-    ctx.lineWidth = 1;
-    ctx.fillRect(x - 3, y - 11, 6, 11);
-    ctx.strokeRect(x - 3, y - 11, 6, 11);
-    this.drawFlame(x, y - 11, f);
   }
 
-  /** Small toro-style stone lantern sitting on top of a pillar. */
-  private drawStoneLantern(x: number, y: number, f: number): void {
+  /** Round plush cat bed on a cat tree, with a pom-pom toy swinging from it. */
+  private drawCatTreePerch(x: number, y: number, size: number, seed: number): void {
     const ctx = this.ctx;
-    const stone = (y0: number, h: number, w: number, light: string, dark: string) => {
-      const g = ctx.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
-      g.addColorStop(0, light);
-      g.addColorStop(1, dark);
-      ctx.fillStyle = g;
-      ctx.fillRect(x - w / 2, y0, w, h);
-      ctx.strokeRect(x - w / 2, y0, w, h);
-    };
-    ctx.strokeStyle = '#3a403d';
-    ctx.lineWidth = 1.1;
-    // Shadow on the pillar top
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    const r = Math.min(26, size * 0.42);
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
     ctx.beginPath();
-    ctx.ellipse(x + 3, y + 1, 15, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + 3, y + 2, r, r * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
-    stone(y - 5, 5, 24, '#a3aaa5', '#6c7470');
-    stone(y - 13, 8, 9, '#98a09a', '#646b67');
-    stone(y - 16, 3, 20, '#a3aaa5', '#6c7470');
-    // Fire box with a glowing window
-    stone(y - 30, 14, 17, '#959c97', '#5f6662');
-    ctx.fillStyle = '#2a2420';
-    ctx.fillRect(x - 5, y - 27, 10, 8);
-    this.drawFlame(x, y - 19.5, f * 0.62);
-    // Curved roof cap with upturned eaves
-    ctx.fillStyle = '#6f7772';
+    // Short post up to the perch
+    ctx.fillStyle = '#d9b98d';
+    ctx.fillRect(x - 4, y - 14, 8, 14);
+    ctx.fillStyle = 'rgba(110, 75, 40, 0.3)';
+    for (let k = y - 13; k < y; k += 2.2) ctx.fillRect(x - 4, k, 8, 0.7);
+    // Plush donut bed: puffy pink rim around a cream cushion
+    const by = y - 16;
+    ctx.strokeStyle = 'rgba(58, 42, 51, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.fillStyle = '#d9779f';
     ctx.beginPath();
-    ctx.moveTo(x - 17, y - 29);
-    ctx.quadraticCurveTo(x - 11, y - 31, x - 7, y - 37);
-    ctx.lineTo(x + 7, y - 37);
-    ctx.quadraticCurveTo(x + 11, y - 31, x + 17, y - 29);
-    ctx.quadraticCurveTo(x, y - 31, x - 17, y - 29);
+    ctx.ellipse(x, by + 3, r, r * 0.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    const rim = ctx.createLinearGradient(0, by - r * 0.45, 0, by + r * 0.45);
+    rim.addColorStop(0, '#ffd1e3');
+    rim.addColorStop(1, '#ff8fbd');
+    ctx.fillStyle = rim;
+    ctx.beginPath();
+    ctx.ellipse(x, by, r, r * 0.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    const cushion = ctx.createRadialGradient(x - r * 0.2, by - r * 0.1, 0, x, by, r * 0.7);
+    cushion.addColorStop(0, '#fffaf3');
+    cushion.addColorStop(1, '#f1dcc8');
+    ctx.fillStyle = cushion;
+    ctx.beginPath();
+    ctx.ellipse(x, by + 0.5, r * 0.68, r * 0.27, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(x - r * 0.45, by - r * 0.3, r * 0.3, r * 0.07, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+    // Dangling pom-pom on an elastic string
+    const swing = Math.sin(this.time * 2.1 + seed) * 0.45;
+    const ax = x + r * 0.8;
+    const ay = by + 1;
+    const len = 16 + Math.sin(this.time * 3.3 + seed) * 1.5;
+    const px = ax + Math.sin(swing) * len;
+    const py = ay + Math.cos(swing) * len;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(px, py);
+    ctx.stroke();
+    const pom = ctx.createRadialGradient(px - 1.2, py - 1.2, 0, px, py, 4);
+    pom.addColorStop(0, '#fff3a6');
+    pom.addColorStop(1, '#ff6fa3');
+    ctx.fillStyle = pom;
+    ctx.beginPath();
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2;
+      const rr = k % 2 ? 3.4 : 4.3;
+      if (k === 0) ctx.moveTo(px + Math.cos(a) * rr, py + Math.sin(a) * rr);
+      else ctx.lineTo(px + Math.cos(a) * rr, py + Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private drawFruitBowl(x: number, y: number): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.beginPath();
+    ctx.ellipse(x + 2, y + 1, 15, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const fruits: [number, number, number, string][] = [
+      [-6, -7, 4.5, '#ff5a5f'],
+      [4, -8, 4.2, '#ffb347'],
+      [-1, -11, 4, '#8be06a'],
+      [7, -4, 3.6, '#c084fc'],
+    ];
+    for (const [dx, dy, r, col] of fruits) {
+      const g = this.ctx.createRadialGradient(x + dx - 1.2, y + dy - 1.2, 0, x + dx, y + dy, r);
+      g.addColorStop(0, shade(col, 0.4));
+      g.addColorStop(1, col);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Banana
+    ctx.strokeStyle = '#ffe066';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(x, y - 14, 8, 0.35, Math.PI - 0.35);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    // Bowl
+    const bowl = ctx.createLinearGradient(0, y - 6, 0, y + 2);
+    bowl.addColorStop(0, '#9fe0ff');
+    bowl.addColorStop(1, '#3fa6d9');
+    ctx.fillStyle = bowl;
+    ctx.beginPath();
+    ctx.moveTo(x - 14, y - 6);
+    ctx.quadraticCurveTo(x, y + 6, x + 14, y - 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.fillRect(x - 12, y - 6.5, 24, 1.2);
+  }
+
+  private drawBedsideLamp(x: number, y: number, f: number): void {
+    const ctx = this.ctx;
+    const th = this.theme;
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(x + 2, y + 1, 9, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Ceramic base
+    const base = ctx.createLinearGradient(x - 6, 0, x + 6, 0);
+    base.addColorStop(0, '#fff6fb');
+    base.addColorStop(1, '#d9a8c7');
+    ctx.fillStyle = base;
+    ctx.beginPath();
+    ctx.ellipse(x, y - 6, 6, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#c9a36a';
+    ctx.fillRect(x - 0.8, y - 18, 1.6, 7);
+    // Glowing shade
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const halo = ctx.createRadialGradient(x, y - 22, 0, x, y - 22, 26 * f);
+    halo.addColorStop(0, `rgba(${th.glowRgb},0.5)`);
+    halo.addColorStop(1, `rgba(${th.glowRgb},0)`);
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(x, y - 22, 26 * f, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    const shadeGrad = ctx.createLinearGradient(0, y - 30, 0, y - 17);
+    shadeGrad.addColorStop(0, '#fff3cf');
+    shadeGrad.addColorStop(1, th.glowColor);
+    ctx.fillStyle = shadeGrad;
+    ctx.strokeStyle = 'rgba(120, 80, 40, 0.6)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(x - 6, y - 30);
+    ctx.lineTo(x + 6, y - 30);
+    ctx.lineTo(x + 10, y - 17);
+    ctx.lineTo(x - 10, y - 17);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    ctx.fillRect(x - 7, y - 37, 6, 1.2);
-    ctx.fillStyle = '#7c847f';
+  }
+
+  private drawSnowman(x: number, y: number, size: number, seed: number): void {
+    const ctx = this.ctx;
+    const k = Math.min(1.2, size / 60);
+    const ball = (cx: number, cy: number, r: number) => {
+      const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.4, 0, cx, cy, r);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(1, '#c3d6e8');
+      ctx.fillStyle = g;
+      ctx.strokeStyle = 'rgba(80, 110, 150, 0.5)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    };
+    ctx.fillStyle = 'rgba(60, 90, 130, 0.2)';
     ctx.beginPath();
-    ctx.arc(x, y - 39, 3, 0, Math.PI * 2);
+    ctx.ellipse(x + 3, y + 1, 14 * k, 5 * k, 0, 0, Math.PI * 2);
     ctx.fill();
+    ball(x, y - 9 * k, 11 * k);
+    ball(x, y - 24 * k, 8 * k);
+    // Stick arms, one waving
+    const wave = Math.sin(this.time * 3 + seed) * 0.25;
+    ctx.strokeStyle = '#6b4a2b';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x - 7 * k, y - 24 * k);
+    ctx.lineTo(x - 17 * k, y - 30 * k);
+    ctx.moveTo(x + 7 * k, y - 24 * k);
+    ctx.lineTo(x + 16 * k, y - (31 + wave * 10) * k);
     ctx.stroke();
+    ball(x, y - 36 * k, 6.5 * k);
+    // Face: coal eyes, carrot nose, smile
+    ctx.fillStyle = '#20232a';
+    for (const ex of [-2.3, 2.3]) {
+      ctx.beginPath();
+      ctx.arc(x + ex * k, y - 37.5 * k, 0.9 * k, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ff8a2a';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 36 * k);
+    ctx.lineTo(x + 6 * k, y - 35 * k);
+    ctx.lineTo(x, y - 34.5 * k);
+    ctx.closePath();
+    ctx.fill();
+    // Scarf and a cat-ear hat (of course)
+    ctx.fillStyle = '#e74c5b';
+    ctx.fillRect(x - 6 * k, y - 31.5 * k, 12 * k, 2.6 * k);
+    ctx.fillRect(x + 2 * k, y - 31 * k, 2.6 * k, 8 * k);
+    ctx.fillStyle = '#4a7bd0';
+    ctx.beginPath();
+    ctx.ellipse(x, y - 41.5 * k, 6.5 * k, 2.8 * k, 0, Math.PI, 0);
+    ctx.fill();
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(x + side * 2 * k, y - 43.5 * k);
+      ctx.lineTo(x + side * 5 * k, y - 48 * k);
+      ctx.lineTo(x + side * 6.4 * k, y - 42 * k);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = '#20232a';
+    for (const by of [-14, -9, -4]) {
+      ctx.beginPath();
+      ctx.arc(x, y + by * k, 0.9 * k, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawDetergentAndTowels(x: number, y: number): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = 'rgba(0,0,0,0.15)';
+    ctx.beginPath();
+    ctx.ellipse(x + 2, y + 1, 16, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Folded towel stack
+    const towels = ['#ffb3c7', '#9ee3ff', '#ffe08a'];
+    towels.forEach((col, i) => {
+      const ty = y - 3 - i * 4;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.roundRect(x - 14, ty - 3.5, 15, 4, 1.6);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.4)';
+      ctx.fillRect(x - 13, ty - 3, 13, 0.8);
+    });
+    // Detergent jug
+    const jug = ctx.createLinearGradient(x + 3, 0, x + 13, 0);
+    jug.addColorStop(0, '#9ef0c0');
+    jug.addColorStop(1, '#2fae74');
+    ctx.fillStyle = jug;
+    ctx.beginPath();
+    ctx.roundRect(x + 3, y - 17, 10, 16, 3);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x + 5, y - 20, 4, 3);
+    ctx.beginPath();
+    ctx.roundRect(x + 4.5, y - 12, 7, 5, 1);
+    ctx.fill();
+    ctx.fillStyle = '#2fae74';
+    ctx.beginPath();
+    ctx.arc(x + 8, y - 9.5, 1.4, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   /** Small iron ship's lantern sitting on a mooring post. */
@@ -800,8 +1015,8 @@ export class ArenaRenderer {
     ctx.globalCompositeOperation = 'lighter';
     const g = ctx.createRadialGradient(x, baseY - h * 0.35, 0, x, baseY - h * 0.35, h);
     g.addColorStop(0, 'rgba(255,255,235,1)');
-    g.addColorStop(0.4, rgbaFromHex(th.flameColor, 0.9));
-    g.addColorStop(1, `rgba(${th.flameGlowRgb},0)`);
+    g.addColorStop(0.4, rgbaFromHex(th.glowColor, 0.9));
+    g.addColorStop(1, `rgba(${th.glowRgb},0)`);
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.moveTo(x, baseY - h);
@@ -817,138 +1032,120 @@ export class ArenaRenderer {
     return t * t * 140;
   }
 
+  /** A wobbly, glossy water balloon tied off with a little knot. */
   private drawBomb(b: BombEntity): void {
     const ctx = this.ctx;
     const drop = this.bombDrop(b);
-    const pulse = 1 + Math.sin(b.pulsePhase) * 0.05;
-    const r = b.radius * 0.88 * pulse;
+    const wob = Math.sin(b.pulsePhase * 1.4);
+    const r = b.radius * 0.9;
     const cx = b.pos.x - (r + drop) * SKEW;
-    const cy = b.pos.y * TILT - r - drop;
+    const cy = b.pos.y * TILT - r - drop + 2;
+    // Squash on landing, gentle jelly wobble at rest
+    const landSquash = drop > 0 ? 0.92 : 1;
+    const sx = (1 + wob * 0.05) / landSquash;
+    const sy = (1 - wob * 0.05) * landSquash;
 
-    // Sphere body
-    const body = ctx.createRadialGradient(cx - r * 0.4, cy - r * 0.45, r * 0.1, cx, cy, r * 1.05);
-    body.addColorStop(0, '#6a7290');
-    body.addColorStop(0.45, '#2c3048');
-    body.addColorStop(1, '#0c0d17');
-    ctx.fillStyle = body;
-    ctx.strokeStyle = '#07080f';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Glowing warning band
-    const hot = 0.55 + Math.sin(b.pulsePhase * 1.6) * 0.45;
     ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(sx, sy);
     ctx.beginPath();
-    ctx.arc(cx, cy, r - 1, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.strokeStyle = `rgba(255, ${70 + hot * 60}, ${90 + hot * 30}, ${0.65 + hot * 0.35})`;
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 2, r, r * 0.32, 0, 0, Math.PI);
+    ctx.moveTo(0, -r * 1.08);
+    ctx.bezierCurveTo(r * 0.95, -r * 1.05, r * 1.08, r * 0.35, 0, r * 0.98);
+    ctx.bezierCurveTo(-r * 1.08, r * 0.35, -r * 0.95, -r * 1.05, 0, -r * 1.08);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(25, 70, 140, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(25, 70, 140, 0.85)';
     ctx.stroke();
+    const body = ctx.createRadialGradient(-r * 0.35, -r * 0.45, r * 0.05, 0, 0, r * 1.15);
+    body.addColorStop(0, '#d9f4ff');
+    body.addColorStop(0.35, '#5cc3ff');
+    body.addColorStop(1, '#1d6fd1');
+    ctx.fillStyle = body;
+    ctx.fill();
+    // Water sloshing inside
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = 'rgba(20, 90, 190, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(-r * 1.2, r * 0.15 + wob * 2);
+    ctx.quadraticCurveTo(0, r * 0.05 - wob * 3, r * 1.2, r * 0.15 + wob * 2);
+    ctx.lineTo(r * 1.2, r * 1.2);
+    ctx.lineTo(-r * 1.2, r * 1.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    // Glossy highlights
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.38, -r * 0.48, r * 0.24, r * 0.14, -0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath();
+    ctx.arc(r * 0.35, r * 0.3, r * 0.08, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
 
-    // Rim light & specular
-    ctx.strokeStyle = 'rgba(160, 180, 255, 0.35)';
-    ctx.lineWidth = 1.4;
+    // Knot and a curly tail
+    const ky = cy - r * 1.08 * sy;
+    ctx.fillStyle = '#2a7fd6';
     ctx.beginPath();
-    ctx.arc(cx, cy, r - 2, Math.PI * 0.1, Math.PI * 0.6);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.beginPath();
-    ctx.ellipse(cx - r * 0.38, cy - r * 0.42, r * 0.22, r * 0.14, -0.6, 0, Math.PI * 2);
+    ctx.moveTo(cx - 3, ky - 3.5);
+    ctx.lineTo(cx + 3, ky - 3.5);
+    ctx.lineTo(cx, ky + 0.5);
+    ctx.closePath();
     ctx.fill();
-
-    // Metal cap
-    ctx.fillStyle = '#9aa3b8';
-    ctx.strokeStyle = '#2a2d3c';
+    ctx.strokeStyle = '#2a7fd6';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.roundRect(cx - 4.5, cy - r - 3, 9, 5, 1.5);
-    ctx.fill();
+    ctx.moveTo(cx, ky - 3.5);
+    ctx.bezierCurveTo(cx + 4, ky - 6, cx - 3, ky - 8, cx + 2, ky - 10);
     ctx.stroke();
-
-    // Fuse
-    const tipX = cx + 9;
-    const tipY = cy - r - 11;
-    ctx.strokeStyle = '#c9a473';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - r - 3);
-    ctx.quadraticCurveTo(cx + 1, cy - r - 12, tipX, tipY);
-    ctx.stroke();
-
-    // Sizzling spark
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    const sr = 7 + Math.sin(b.pulsePhase * 3.3) * 2;
-    const sg = ctx.createRadialGradient(tipX, tipY, 0, tipX, tipY, sr * 1.6);
-    sg.addColorStop(0, 'rgba(255,255,220,1)');
-    sg.addColorStop(0.35, 'rgba(255,200,60,0.9)');
-    sg.addColorStop(1, 'rgba(255,100,20,0)');
-    ctx.fillStyle = sg;
-    ctx.beginPath();
-    ctx.arc(tipX, tipY, sr * 1.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 230, 140, 0.9)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let i = 0; i < 4; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const l = 4 + Math.random() * 6;
-      ctx.moveTo(tipX, tipY);
-      ctx.lineTo(tipX + Math.cos(a) * l, tipY + Math.sin(a) * l);
-    }
-    ctx.stroke();
-    ctx.restore();
   }
 
-  private drawDart(d: DartProjectile): void {
+  /** Flying (or spent, flopped-on-the-floor) plastic toy spring. */
+  private drawDart(d: DartProjectile, engine: GameEngine): void {
     const ctx = this.ctx;
-    const z = 20;
+    const spent = d.stuckTimer > 0;
+    const z = spent ? 3 : 18;
     const ca = Math.cos(d.angle);
     const sa = Math.sin(d.angle);
     const screenAng = Math.atan2(sa * TILT, ca);
-    const fore = Math.max(0.5, Math.hypot(ca, sa * TILT));
-    const stuck = d.stuckTimer > 0;
-    const alpha = stuck ? clamp01(d.stuckTimer / 0.25) : 1;
+    const fore = Math.max(0.55, Math.hypot(ca, sa * TILT));
+    const alpha = spent ? clamp01(d.stuckTimer / 0.3) : 1;
+    // Boing: squash & stretch right after a ricochet, gentle wobble in flight
+    const boing = Math.sin(d.sinceBounce * 40) * Math.exp(-d.sinceBounce * 7) * 0.5;
+    const flight = spent
+      ? Math.sin(this.time * 30) * 0.2 * clamp01(d.stuckTimer / 0.55)
+      : Math.sin(this.time * 22 + d.id) * 0.1;
+    const length = 22 * (1 + boing + flight);
 
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(d.pos.x - z * SKEW, d.pos.y * TILT - z);
     ctx.rotate(screenAng);
-    if (stuck) ctx.rotate(Math.sin(this.time * 60) * 0.1 * clamp01((d.stuckTimer - 0.25) * 5));
     ctx.scale(fore, 1);
 
-    if (!stuck) {
+    if (!spent) {
+      // Swooshy motion streaks behind it
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const trail = ctx.createLinearGradient(-60, 0, -4, 0);
+      const trail = ctx.createLinearGradient(-54, 0, -10, 0);
       trail.addColorStop(0, rgba(d.color, 0));
-      trail.addColorStop(1, rgba(d.color, 0.85));
-      ctx.fillStyle = trail;
-      ctx.beginPath();
-      ctx.moveTo(-60, 0);
-      ctx.lineTo(-4, -3.5);
-      ctx.lineTo(-4, 3.5);
-      ctx.closePath();
-      ctx.fill();
-      const glow = ctx.createRadialGradient(4, 0, 0, 4, 0, 16);
-      glow.addColorStop(0, rgba(d.color, 0.55));
-      glow.addColorStop(1, rgba(d.color, 0));
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(4, 0, 16, 0, Math.PI * 2);
-      ctx.fill();
+      trail.addColorStop(1, rgba(d.color, 0.55));
+      ctx.strokeStyle = trail;
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      for (const oy of [-5, 0, 5]) {
+        ctx.beginPath();
+        ctx.moveTo(-54 + Math.abs(oy) * 3, oy);
+        ctx.lineTo(-12, oy * 0.7);
+        ctx.stroke();
+      }
       ctx.restore();
     }
-
-    ctx.translate(-4, 0);
-    ctx.scale(1.35, 1.35);
-    drawKunai(ctx, d.color);
+    const accent = engine.players[d.ownerId].accentColor;
+    drawToySpring(ctx, d.color, accent, length, 6.5, this.time * 3);
     ctx.restore();
   }
 
@@ -956,27 +1153,31 @@ export class ArenaRenderer {
     const anim = this.anims[p.id];
     const speed = Math.hypot(p.vel.x, p.vel.y);
     const slash = engine.slashes.find((s) => s.ownerId === p.id);
-    const pose: NinjaPose = {
+    const cfg = engine.config;
+    // A spring toss is "fresh" during the first 0.22s of its cooldown
+    const sinceThrow = cfg.dartCooldown - p.dartCooldownTimer;
+    const toss = p.dartCooldownTimer > 0 && sinceThrow < 0.22 ? sinceThrow / 0.22 : null;
+    const loaf = speed < cfg.maxSpeed * 0.35 ? clamp01((p.currentBrakeFreq - 1) / 4) : 0;
+    const pose: CatPose = {
       x: p.pos.x,
       y: p.pos.y * TILT,
-      z: p.dashTimer > 0 ? 4 : 0,
+      z: 0,
       facing: p.facingAngle,
+      breed: p.breed,
       color: p.color,
       accent: p.accentColor,
       walkPhase: anim.walkPhase,
-      speedRatio: clamp01(speed / Math.max(1, engine.config.maxSpeed)),
-      velAngle: Math.atan2(p.vel.y, p.vel.x),
-      lean: anim.lean,
+      speedRatio: clamp01(speed / Math.max(1, cfg.maxSpeed)),
       hurt: p.hurtFlashTimer > 0 ? clamp01(p.hurtFlashTimer / 0.16) : 0,
       ko: p.hp <= 0,
-      slash: slash ? slash.timer / slash.duration : null,
-      slashArc: slash ? slash.arcRad : 0,
-      dashing: p.dashTimer > 0,
-      holdingDart: p.dartCooldownTimer <= 0,
+      swipe: slash ? slash.timer / slash.duration : null,
+      toss,
+      loaf,
+      wet: clamp01(anim.wet / 1.2),
       time: this.time + p.id * 1.7,
       blink: anim.blinkTimer < 0,
     };
-    drawNinja(this.ctx, pose);
+    drawCat(this.ctx, pose);
   }
 
   // ---------------------------------------------------------------------------
@@ -989,30 +1190,48 @@ export class ArenaRenderer {
     for (const s of engine.slashes) this.drawSlash(s);
 
     this.proj();
+    // Water balloon splash: a translucent dome plus a crown of droplets
     for (const ex of engine.explosions) {
       const t = ex.timer / ex.duration;
-      const lift = 18 + t * 22;
-      const cx = ex.pos.x - lift * SKEW;
-      const cy = ex.pos.y * TILT - lift;
-      const r = ex.radius * (0.35 + 0.6 * Math.sqrt(t));
+      const fade = 1 - t;
+      const baseX = ex.pos.x;
+      const baseY = ex.pos.y * TILT;
+      const r = ex.radius * (0.3 + 0.55 * Math.sqrt(t));
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-      g.addColorStop(0, `rgba(255, 255, 235, ${1 - t})`);
-      g.addColorStop(0.3, `rgba(255, 214, 102, ${0.9 * (1 - t)})`);
-      g.addColorStop(0.65, `rgba(255, 110, 30, ${0.6 * (1 - t)})`);
-      g.addColorStop(1, 'rgba(180, 30, 20, 0)');
-      ctx.fillStyle = g;
+      const dome = ctx.createRadialGradient(baseX - r * 0.2, baseY - r * 0.5, 0, baseX, baseY - r * 0.2, r);
+      dome.addColorStop(0, `rgba(255, 255, 255, ${0.75 * fade})`);
+      dome.addColorStop(0.5, `rgba(140, 215, 255, ${0.55 * fade})`);
+      dome.addColorStop(1, 'rgba(60, 150, 235, 0)');
+      ctx.fillStyle = dome;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, r, r * 0.85, 0, 0, Math.PI * 2);
+      ctx.ellipse(baseX, baseY - r * 0.25, r, r * 0.7, 0, 0, Math.PI * 2);
       ctx.fill();
+      // Crown spikes shooting up and out
+      const spikes = 11;
+      for (let i = 0; i < spikes; i++) {
+        const a = (i / spikes) * Math.PI * 2 + ex.pos.x * 0.01;
+        const reach = r * (0.75 + 0.35 * Math.sin(i * 7.3));
+        const tipX = baseX + Math.cos(a) * reach;
+        const tipY = baseY + Math.sin(a) * reach * TILT - (18 + 26 * Math.sin(t * Math.PI)) * (0.6 + 0.4 * Math.cos(i * 3.1));
+        const footX = baseX + Math.cos(a) * reach * 0.55;
+        const footY = baseY + Math.sin(a) * reach * 0.55 * TILT;
+        ctx.strokeStyle = `rgba(190, 235, 255, ${0.85 * fade})`;
+        ctx.lineWidth = 3.2 * fade + 0.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(footX, footY);
+        ctx.quadraticCurveTo((footX + tipX) / 2, tipY, tipX, tipY + 6);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(230, 248, 255, ${fade})`;
+        ctx.beginPath();
+        ctx.arc(tipX, tipY + 6, 2.4 * fade + 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
     // Engine particles (sparks, dust, footstep puffs)
     for (const pt of engine.particles) {
-      // Dash trail circles are replaced by ninja afterimages
-      if (pt.radius > 14 && pt.vel.x === 0 && pt.vel.y === 0) continue;
       const progress = pt.timer / pt.duration;
       const life = 1 - progress;
       const burst = pt.alpha >= 0.85;
@@ -1044,8 +1263,8 @@ export class ArenaRenderer {
     }
     ctx.globalAlpha = 1;
 
-    // Smoke puffs
-    const smoke = this.theme.smokeRgb;
+    // Mist puffs from splashes
+    const smoke = this.theme.mistRgb;
     for (const s of this.smokes) {
       const t = s.life / s.max;
       const a = 0.45 * (1 - t) * Math.min(1, s.life * 8);
@@ -1086,43 +1305,48 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
+  /** Three glowing claw scratches raking across the swipe arc. */
   private drawSlash(s: SlashEffect): void {
     const ctx = this.ctx;
-    this.plane(18);
+    this.plane(16);
     const progress = s.timer / s.duration;
     const fade = 1 - progress;
     const sweep = easeOut(progress * 1.6);
     const start = s.angle - s.arcRad * 0.5;
     const head = start + s.arcRad * sweep;
-    const tail = Math.max(start, head - s.arcRad * 0.9);
+    const tail = Math.max(start, head - s.arcRad * 0.75);
     const R = s.range;
-    const inner = R * 0.55;
 
     ctx.save();
     ctx.translate(s.pos.x, s.pos.y);
-    ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(0, 0, inner, 0, 0, R);
-    g.addColorStop(0, rgba(s.color, 0));
-    g.addColorStop(0.7, rgba(s.color, 0.5 * fade));
-    g.addColorStop(1, `rgba(255,255,255,${0.85 * fade})`);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, R, tail, head);
-    ctx.arc(0, 0, inner, head, tail, true);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = `rgba(255,255,255,${0.95 * fade})`;
-    ctx.lineWidth = 4.5 * fade + 1;
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(0, 0, R - 2, Math.max(tail, head - s.arcRad * 0.5), head);
-    ctx.stroke();
+    for (const [k, off] of [
+      [0, -12],
+      [1, 0],
+      [2, 12],
+    ] as const) {
+      const r = R - 10 + off * 0.9;
+      const a0 = tail + k * 0.04;
+      const a1 = head - (k === 1 ? 0 : 0.06);
+      if (a1 <= a0) continue;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = rgba(s.color, 0.55 * fade);
+      ctx.lineWidth = 9 * fade + 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, a0, a1);
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = `rgba(255,255,255,${0.95 * fade})`;
+      ctx.lineWidth = 3.2 * fade + 0.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, a0, a1);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
   // ---------------------------------------------------------------------------
-  // X-ray silhouettes for ninjas hidden behind tall obstacles
+  // X-ray silhouettes for cats hidden behind tall furniture
   // ---------------------------------------------------------------------------
 
   private drawXray(engine: GameEngine): void {
@@ -1171,7 +1395,7 @@ export class ArenaRenderer {
         ctx.closePath();
       }
       ctx.clip();
-      drawNinjaGhost(ctx, px, py, p.color, 0.42, true);
+      drawCatGhost(ctx, px, py, p.breed, p.color, 0.42);
       ctx.restore();
     }
   }
@@ -1188,36 +1412,35 @@ export class ArenaRenderer {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
-    // Light pools around pillar flames
+    // Light pools around lamps & lanterns
     for (const sp of this.sprites) {
-      if (sp.obs.kind !== 'pillar') continue;
+      if (sp.obs.kind !== 'pillar' || !th.pillarGlow) continue;
       const f = this.flicker(sp.obs.x * 0.13 + sp.obs.y * 0.07);
       const o = sp.obs;
       this.plane(0);
       const fx = o.x + o.w / 2;
       const fy = o.y + o.h / 2;
-      const big = th.pillarStyle === 'brazier' ? 1.5 : 1;
-      const pool = ctx.createRadialGradient(fx, fy, 0, fx, fy, 150 * f * big);
-      pool.addColorStop(0, `rgba(${th.flameGlowRgb},${(th.night ? 0.11 : 0.05) * f * big})`);
-      pool.addColorStop(1, `rgba(${th.flameGlowRgb},0)`);
+      const pool = ctx.createRadialGradient(fx, fy, 0, fx, fy, 150 * f);
+      pool.addColorStop(0, `rgba(${th.glowRgb},${(th.night ? 0.12 : 0.05) * f})`);
+      pool.addColorStop(1, `rgba(${th.glowRgb},0)`);
       ctx.fillStyle = pool;
       ctx.beginPath();
-      ctx.arc(fx, fy, 150 * f * big, 0, Math.PI * 2);
+      ctx.arc(fx, fy, 150 * f, 0, Math.PI * 2);
       ctx.fill();
 
       this.proj();
       const { x, y: topY } = this.pillarTop(sp);
-      const y = topY - (th.pillarStyle === 'stone' ? 13 : 0);
+      const y = topY - (th.pillarStyle === 'nightstand' ? 14 : 0);
       const halo = ctx.createRadialGradient(x, y - 10, 0, x, y - 10, 60 * f);
-      halo.addColorStop(0, `rgba(${th.flameGlowRgb},${(th.night ? 0.13 : 0.14) * f})`);
-      halo.addColorStop(1, `rgba(${th.flameGlowRgb},0)`);
+      halo.addColorStop(0, `rgba(${th.glowRgb},${(th.night ? 0.14 : 0.12) * f})`);
+      halo.addColorStop(1, `rgba(${th.glowRgb},0)`);
       ctx.fillStyle = halo;
       ctx.beginPath();
       ctx.arc(x, y - 10, 60 * f, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Ninjas carry a faint aura so they read well on any floor (stronger at night)
+    // Cats carry a faint team-colored aura so they read well on any floor (stronger at night)
     this.proj();
     for (const p of engine.players) {
       if (p.hp <= 0) continue;
@@ -1232,20 +1455,6 @@ export class ArenaRenderer {
       ctx.fill();
     }
 
-    // Bomb fuse glow
-    for (const b of engine.bombs) {
-      const lift = b.radius * 2 + 10 + this.bombDrop(b);
-      const x = b.pos.x + 9 - lift * SKEW;
-      const y = b.pos.y * TILT - lift;
-      const glow = ctx.createRadialGradient(x, y, 0, x, y, 36);
-      glow.addColorStop(0, 'rgba(255,170,60,0.28)');
-      glow.addColorStop(1, 'rgba(255,170,60,0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(x, y, 36, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
     // Key light washing in from the upper-left (screen space)
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const diag = Math.hypot(v.cw, v.ch);
@@ -1255,7 +1464,7 @@ export class ArenaRenderer {
     ctx.fillStyle = sun;
     ctx.fillRect(0, 0, v.cw, v.ch);
 
-    // Dojo: dusty light shafts through high windows
+    // Living room: warm sunbeams slanting in through the windows
     if (th.lightShafts) {
       this.proj();
       for (let i = 0; i < 4; i++) {
@@ -1285,20 +1494,16 @@ export class ArenaRenderer {
       kind,
       x: rand(v.px0, v.px1),
       y: rand(v.py0, v.py1),
-      vx: kind === 'dust' ? rand(-4, 4) : kind === 'firefly' ? rand(-12, 12) : rand(14, 34),
-      vy: kind === 'dust' ? rand(-6, -2) : kind === 'firefly' ? rand(-8, 8) : rand(14, 28),
+      vx: rand(-4, 4),
+      vy: rand(-6, -2),
       rot: rand(0, Math.PI * 2),
       vrot: rand(-3, 3),
-      size: kind === 'dust' ? rand(0.8, 2) : kind === 'firefly' ? rand(1.4, 2.4) : rand(3.2, 5.5),
+      size: rand(0.8, 2),
       color: colors[Math.floor(Math.random() * colors.length)],
       phase: rand(0, 100),
     });
     this.motes = [];
-    if (th.ambient === 'leaves') {
-      for (let i = 0; i < 26; i++) this.motes.push(make('leaf', th.ambientColors));
-    } else if (th.ambient === 'dust') {
-      for (let i = 0; i < 46; i++) this.motes.push(make('dust', th.ambientColors));
-    } else if (th.ambient === 'snow') {
+    if (th.ambient === 'snow') {
       for (let i = 0; i < 90; i++) {
         const m = make('snow', th.ambientColors);
         m.vx = rand(-10, 4);
@@ -1306,17 +1511,24 @@ export class ArenaRenderer {
         m.size = rand(1, 2.8);
         this.motes.push(m);
       }
-    } else if (th.ambient === 'embers') {
-      for (let i = 0; i < 50; i++) {
-        const m = make('ember', th.ambientColors);
+    } else if (th.ambient === 'bubbles') {
+      for (let i = 0; i < 26; i++) {
+        const m = make('bubble', th.ambientColors);
+        m.vx = rand(-6, 6);
+        m.vy = rand(-22, -8);
+        m.size = rand(3, 8);
+        this.motes.push(m);
+      }
+    } else if (th.ambient === 'sparkles') {
+      for (let i = 0; i < 36; i++) {
+        const m = make('sparkle', th.ambientColors);
         m.vx = rand(-8, 8);
-        m.vy = rand(-40, -14);
-        m.size = rand(0.9, 2);
+        m.vy = rand(-8, 8);
+        m.size = rand(1.2, 2.4);
         this.motes.push(m);
       }
     } else {
-      for (let i = 0; i < 32; i++) this.motes.push(make('petal', th.ambientColors));
-      for (let i = 0; i < 18; i++) this.motes.push(make('firefly', ['#e4ff9a', '#b8ffd8']));
+      for (let i = 0; i < 46; i++) this.motes.push(make('dust', th.ambientColors));
     }
   }
 
@@ -1324,8 +1536,8 @@ export class ArenaRenderer {
     const v = this.view;
     const pad = 20;
     for (const m of this.motes) {
-      const sway = Math.sin(this.time * 1.3 + m.phase) * (m.kind === 'dust' ? 3 : 10);
-      if (m.kind === 'firefly') {
+      const sway = Math.sin(this.time * 1.3 + m.phase) * (m.kind === 'dust' ? 3 : 8);
+      if (m.kind === 'sparkle') {
         m.vx += (Math.random() - 0.5) * 60 * dt;
         m.vy += (Math.random() - 0.5) * 60 * dt;
         m.vx = Math.max(-16, Math.min(16, m.vx));
@@ -1345,32 +1557,7 @@ export class ArenaRenderer {
     const ctx = this.ctx;
     this.proj();
     for (const m of this.motes) {
-      if (m.kind === 'leaf' || m.kind === 'petal') {
-        const flip = Math.cos(this.time * 3 + m.phase);
-        ctx.save();
-        ctx.translate(m.x, m.y);
-        ctx.rotate(m.rot);
-        ctx.scale(1, 0.35 + 0.65 * Math.abs(flip));
-        ctx.globalAlpha = 0.85;
-        ctx.fillStyle = m.color;
-        ctx.beginPath();
-        if (m.kind === 'leaf') {
-          ctx.ellipse(0, 0, m.size * 1.4, m.size * 0.6, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-          ctx.lineWidth = 0.6;
-          ctx.beginPath();
-          ctx.moveTo(-m.size * 1.3, 0);
-          ctx.lineTo(m.size * 1.3, 0);
-          ctx.stroke();
-        } else {
-          ctx.moveTo(0, -m.size);
-          ctx.quadraticCurveTo(m.size * 1.1, -m.size * 0.2, 0, m.size);
-          ctx.quadraticCurveTo(-m.size * 1.1, -m.size * 0.2, 0, -m.size);
-          ctx.fill();
-        }
-        ctx.restore();
-      } else if (m.kind === 'snow') {
+      if (m.kind === 'snow') {
         ctx.globalAlpha = 0.9;
         ctx.fillStyle = m.color;
         ctx.beginPath();
@@ -1381,13 +1568,29 @@ export class ArenaRenderer {
         ctx.arc(m.x, m.y, m.size * 2, 0, Math.PI * 2);
         ctx.fill();
         ctx.globalAlpha = 1;
+      } else if (m.kind === 'bubble') {
+        // Iridescent soap bubble with a rainbow sheen
+        const r = m.size * (1 + Math.sin(this.time * 2 + m.phase) * 0.05);
+        const g = ctx.createRadialGradient(m.x - r * 0.3, m.y - r * 0.3, r * 0.1, m.x, m.y, r);
+        g.addColorStop(0, 'rgba(255,255,255,0.05)');
+        g.addColorStop(0.75, rgbaFromHex(m.color, 0.18));
+        g.addColorStop(1, rgbaFromHex(m.color, 0.6));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+        ctx.lineWidth = 0.6;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.beginPath();
+        ctx.ellipse(m.x - r * 0.4, m.y - r * 0.4, r * 0.25, r * 0.14, -0.7, 0, Math.PI * 2);
+        ctx.fill();
       } else {
-        const tw = m.kind === 'firefly'
+        const tw = m.kind === 'sparkle'
           ? 0.35 + 0.65 * Math.max(0, Math.sin(this.time * 2.4 + m.phase))
-          : m.kind === 'ember'
-            ? 0.55 + 0.45 * Math.sin(this.time * 9 + m.phase)
-            : 0.4 + 0.4 * Math.sin(this.time * 1.7 + m.phase);
-        const r = m.size * (m.kind === 'firefly' ? 5 : m.kind === 'ember' ? 4 : 3);
+          : 0.4 + 0.4 * Math.sin(this.time * 1.7 + m.phase);
+        const r = m.size * (m.kind === 'sparkle' ? 5 : 3);
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         const g = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, r);
@@ -1398,6 +1601,17 @@ export class ArenaRenderer {
         ctx.beginPath();
         ctx.arc(m.x, m.y, r, 0, Math.PI * 2);
         ctx.fill();
+        if (m.kind === 'sparkle' && tw > 0.7) {
+          // Four-point twinkle
+          ctx.strokeStyle = rgbaFromHex(m.color, tw);
+          ctx.lineWidth = 0.6;
+          ctx.beginPath();
+          ctx.moveTo(m.x - r * 0.8, m.y);
+          ctx.lineTo(m.x + r * 0.8, m.y);
+          ctx.moveTo(m.x, m.y - r * 0.8);
+          ctx.lineTo(m.x, m.y + r * 0.8);
+          ctx.stroke();
+        }
         ctx.restore();
       }
     }
@@ -1447,29 +1661,14 @@ export class ArenaRenderer {
       ctx.fillStyle = p.color;
       ctx.fillText(p.id === 0 ? 'P1' : 'P2', x - barW / 2 - 4, y + barH / 2);
 
-      // Cooldown dials: dash (green, when enabled) & dart (accent)
+      // Toy spring cooldown dial
       if (p.hp > 0) {
-        if (cfg.dashEnabled) {
-          this.drawCooldownDial(
-            x + barW / 2 + 7,
-            y + barH / 2 - 1,
-            p.dashCooldownTimer / Math.max(0.01, cfg.dashCooldown),
-            '#80ed99'
-          );
-          this.drawCooldownDial(
-            x + barW / 2 + 17,
-            y + barH / 2 - 1,
-            p.dartCooldownTimer / Math.max(0.01, cfg.dartCooldown),
-            p.accentColor
-          );
-        } else {
-          this.drawCooldownDial(
-            x + barW / 2 + 7,
-            y + barH / 2 - 1,
-            p.dartCooldownTimer / Math.max(0.01, cfg.dartCooldown),
-            p.accentColor
-          );
-        }
+        this.drawCooldownDial(
+          x + barW / 2 + 7,
+          y + barH / 2 - 1,
+          p.dartCooldownTimer / Math.max(0.01, cfg.dartCooldown),
+          p.accentColor
+        );
       }
     }
 
@@ -1483,6 +1682,26 @@ export class ArenaRenderer {
       ctx.globalAlpha = 1 - Math.max(0, (k - 0.6) / 0.4);
       ctx.translate(t.x, t.y * TILT - t.z);
       ctx.scale(pop, pop);
+      if (t.comic) {
+        // Comic speech bubble with a little tail
+        ctx.rotate(Math.sin(t.x) * 0.12);
+        ctx.font = '900 11px "Comic Sans MS", "Chalkboard SE", -apple-system, sans-serif';
+        const w = ctx.measureText(t.text).width + 12;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = 'rgba(30, 20, 40, 0.9)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -9, w, 18, 9);
+        ctx.moveTo(-4, 8.5);
+        ctx.lineTo(-8, 15);
+        ctx.lineTo(2, 8.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = t.color === '#ffffff' ? '#ff4d6d' : '#1f8fe0';
+        ctx.fillText(t.text, 0, 0.5);
+        ctx.restore();
+        continue;
+      }
       ctx.font = '900 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
       ctx.lineWidth = 4;
       ctx.strokeStyle = 'rgba(20,10,20,0.9)';
@@ -1573,11 +1792,9 @@ export class ArenaRenderer {
 function newAnim(): PlayerAnim {
   return {
     walkPhase: 0,
-    lean: 0,
     prevHp: 0,
-    ghosts: [],
-    ghostTimer: 0,
     blinkTimer: 2 + Math.random() * 2,
+    wet: 0,
   };
 }
 
@@ -1599,7 +1816,7 @@ function isBehind(a: Drawable, b: Drawable): boolean {
   if (a.fx1 <= b.fx0) return true;
   if (b.fx1 <= a.fx0) return false;
 
-  // Footprints overlap (e.g. a dart stuck in a wall, or two ninjas bumping).
+  // Footprints overlap (e.g. a spring flopped against a wall, or two cats bumping).
   const areaA = (a.fx1 - a.fx0) * (a.fy1 - a.fy0);
   const areaB = (b.fx1 - b.fx0) * (b.fy1 - b.fy0);
   if (Math.abs(areaA - areaB) < 1e-6) {

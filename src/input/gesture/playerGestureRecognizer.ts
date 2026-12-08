@@ -61,14 +61,6 @@ interface SlashAttemptPeak {
   invSens: number;
 }
 
-interface DashAttemptPeak {
-  peakScore: number;
-  score2D: number;
-  pitchDeg: number;
-  squatGuarded: boolean;
-  slashGuarded: boolean;
-}
-
 const FILTERED_INDICES = [
   POSE_LANDMARK.NOSE,
   POSE_LANDMARK.LEFT_SHOULDER,
@@ -148,16 +140,6 @@ function createEmptyDebugDetail(): PlayerGestureDebugDetail {
     xConvergence: 0,
     parallelCosSim: 0,
     wristGapRatio: 1,
-    dashEnabled: true,
-    aspectDrop: 0,
-    swSurge: 0,
-    score2D: 0,
-    pitchDeltaDeg: 0,
-    score3D: 0,
-    leanVel: 0,
-    dashArmed: true,
-    squatGuardActive: false,
-    slashGuardActive: false,
   };
 }
 
@@ -167,8 +149,7 @@ function createEmptyDebugDetail(): PlayerGestureDebugDetail {
  * - Squat                 -> Brake (faster squat = faster brake)
  * - Lateral Torso Lean    -> Rotate CCW / CW (bigger lean angle = faster rotation)
  * - Parallel 2-Hand Slash -> Melee (both hands top-right -> bottom-left or top-left -> bottom-right)
- * - Inward X-Cross Slash  -> Throw Darts (L hand top-left -> bottom-right + R hand top-right -> bottom-left)
- * - Forward Torso Lean-In -> Dash
+ * - Inward X-Cross Slash  -> Throw Toy Spring (L hand top-left -> bottom-right + R hand top-right -> bottom-left)
  */
 export class PlayerGestureRecognizer {
   public readonly playerId: PlayerId;
@@ -230,14 +211,7 @@ export class PlayerGestureRecognizer {
   private slashCooldownTimer = 0;
   private slashAttemptPeak: SlashAttemptPeak | null = null;
 
-  // Forward lean (Dash) state
-  private forwardLeanScore = 0;
-  private forwardLeanHoldFrames = 0;
-  private dashArmed = true;
-  private dashAttemptPeak: DashAttemptPeak | null = null;
-
   // Queued discrete triggers (consumed on next game engine step)
-  private pendingDash = false;
   private pendingMelee = false;
   private pendingDart = false;
   private pendingConfirm = false;
@@ -335,11 +309,6 @@ export class PlayerGestureRecognizer {
     this.wristTrailR = [];
     this.slashCooldownTimer = 0;
     this.slashAttemptPeak = null;
-    this.forwardLeanScore = 0;
-    this.forwardLeanHoldFrames = 0;
-    this.dashArmed = true;
-    this.dashAttemptPeak = null;
-    this.pendingDash = false;
     this.pendingMelee = false;
     this.pendingDart = false;
     this.pendingConfirm = false;
@@ -397,8 +366,6 @@ export class PlayerGestureRecognizer {
         this.squatBrakeRatio = 0;
         this.angularVelocity = 0;
         this.leanAngleDeg = 0;
-        this.forwardLeanScore = 0;
-        this.forwardLeanHoldFrames = 0;
         this.wristHistory = [];
         this.latestPose = null;
         this.fullBodyVisible = false;
@@ -444,8 +411,6 @@ export class PlayerGestureRecognizer {
         this.squatHoldFrames = 0;
         this.squatBrakeRatio = 0;
         this.angularVelocity = 0;
-        this.forwardLeanScore = 0;
-        this.forwardLeanHoldFrames = 0;
         this.latestPose = null;
         this.debugDetail.presenceLocked = false;
         this.debugDetail.presenceFrames = 1;
@@ -490,7 +455,6 @@ export class PlayerGestureRecognizer {
       this.prevSquatDepth = 0;
       this.smoothedSquatVel = 0;
       this.squatHoldFrames = 0;
-      this.forwardLeanHoldFrames = 0;
     }
 
     this.lockedFrameCount += 1;
@@ -658,7 +622,7 @@ export class PlayerGestureRecognizer {
     );
 
     // 4. SQUAT -> BRAKE
-    const rawSquatDepth = this.updateSquatBrake(
+    this.updateSquatBrake(
       dt,
       nowMs,
       currHipToPlantedAnkleY,
@@ -672,8 +636,8 @@ export class PlayerGestureRecognizer {
       config
     );
 
-    // 5. TWO-HAND SLASHES -> MELEE vs THROW DARTS
-    const activeDownwardTwoHandSwing = this.updateTwoHandWeapons(
+    // 5. TWO-HAND SLASHES -> PAW SWIPE vs THROW TOY SPRING
+    this.updateTwoHandWeapons(
       tSec,
       nowMs,
       lw,
@@ -690,18 +654,6 @@ export class PlayerGestureRecognizer {
       rw,
       shoulderMid.y,
       hipMid.y,
-      config
-    );
-
-    // 7. FORWARD TORSO LEAN-IN -> DASH
-    this.updateForwardLeanDash(
-      nowMs,
-      currShoulderWidth,
-      currTorsoAspect,
-      rawForwardPitchRad,
-      rawSpineLeanRad,
-      rawSquatDepth,
-      activeDownwardTwoHandSwing,
       config
     );
   }
@@ -740,7 +692,6 @@ export class PlayerGestureRecognizer {
         neutralForwardPitchRad: clamp(rawForwardPitchRad, -0.25, 0.35),
       };
       this.requestNeutralCalibrate = false;
-      this.dashArmed = true;
       if (wasExplicit) {
         this.pushDebugEvent(
           nowMs,
@@ -1308,145 +1259,6 @@ export class PlayerGestureRecognizer {
     );
   }
 
-  private updateForwardLeanDash(
-    nowMs: number,
-    currShoulderWidth: number,
-    currTorsoAspect: number,
-    rawForwardPitchRad: number,
-    rawSpineLeanRad: number,
-    rawSquatDepth: number,
-    activeDownwardTwoHandSwing: boolean,
-    config: GestureControlConfig
-  ): void {
-    this.debugDetail.dashEnabled = config.dashEnabled;
-    if (!config.dashEnabled || this.lockedFrameCount < 12) {
-      this.forwardLeanScore = 0;
-      this.forwardLeanHoldFrames = 0;
-      this.dashAttemptPeak = null;
-      this.dashArmed = config.dashEnabled;
-      this.debugDetail.aspectDrop = 0;
-      this.debugDetail.swSurge = 0;
-      this.debugDetail.score2D = 0;
-      this.debugDetail.pitchDeltaDeg = 0;
-      this.debugDetail.score3D = 0;
-      this.debugDetail.dashArmed = config.dashEnabled && this.lockedFrameCount >= 12;
-      this.debugDetail.squatGuardActive = false;
-      this.debugDetail.slashGuardActive = false;
-      return;
-    }
-
-    // 1. 2D perspective foreshortening + shoulder-width zoom with deadzones so normal posture jitter = 0
-    const aspectDrop = clamp(
-      1 - currTorsoAspect / Math.max(0.5, this.baseline.torsoAspect),
-      0,
-      0.6
-    );
-    const swSurge = clamp(
-      currShoulderWidth / Math.max(0.05, this.baseline.shoulderWidth) - 1,
-      0,
-      0.5
-    );
-    const effAspectDrop = Math.max(0, aspectDrop - 0.065);
-    const effSwSurge = Math.max(0, swSurge - 0.025);
-    const score2D = effAspectDrop * 5.6 + effSwSurge * 5.8;
-
-    // 2. 3D world forward torso pitch with 10° (0.175 rad) upright walking deadzone;
-    // requires a deliberate ~26°–29° forward bow/lunge held >=2 frames to reach 1.0
-    const pitchDelta = Math.max(
-      0,
-      rawForwardPitchRad - this.baseline.neutralForwardPitchRad
-    );
-    const pitchDeltaDeg = radToDeg(pitchDelta);
-    const effPitchRad = Math.max(0, pitchDelta - 0.175);
-    const score3D = effPitchRad / 0.23;
-
-    const sens = clamp(config.lungeSensitivity, 0.5, 2.0);
-    // Require 2D perspective change to corroborate 3D monocular Z so arm-swing Z noise alone cannot trigger Dash
-    const corroboration = score2D < 0.12 ? 0.45 : 1.0;
-    const blendedRaw = (0.5 * score2D + 0.5 * score3D) * corroboration * sens;
-
-    // Inhibit Dash during squats, fast arm swings/windups, or steep lateral steering leans
-    const maxWristSpeed = Math.max(
-      Math.hypot(this.debugDetail.vL.x, this.debugDetail.vL.y),
-      Math.hypot(this.debugDetail.vR.x, this.debugDetail.vR.y)
-    );
-    const squatGuarded = rawSquatDepth > 0.3;
-    const slashGuarded = activeDownwardTwoHandSwing || maxWristSpeed > 1.75;
-    const actualSpineDeg = Math.abs(
-      radToDeg(rawSpineLeanRad - this.baseline.neutralLeanRad)
-    );
-    const lateralTurnGuard = actualSpineDeg > 14 ? 0.65 : 1.0;
-    const squatGuard = squatGuarded ? 0.3 : 1.0;
-    const slashGuard = slashGuarded ? 0.45 : 1.0;
-
-    this.forwardLeanScore = clamp(
-      blendedRaw * squatGuard * slashGuard * lateralTurnGuard,
-      0,
-      1.4
-    );
-
-    this.debugDetail.aspectDrop = aspectDrop;
-    this.debugDetail.swSurge = swSurge;
-    this.debugDetail.score2D = score2D;
-    this.debugDetail.pitchDeltaDeg = pitchDeltaDeg;
-    this.debugDetail.score3D = score3D;
-    this.debugDetail.leanVel = 0;
-    this.debugDetail.squatGuardActive = squatGuarded;
-    this.debugDetail.slashGuardActive = slashGuarded;
-
-    // Require 2 consecutive camera frames (~66ms) >= 1.0 to eliminate single-frame landmark glitches
-    if (this.forwardLeanScore >= 1.0) {
-      this.forwardLeanHoldFrames += 1;
-    } else {
-      this.forwardLeanHoldFrames = 0;
-    }
-
-    if (this.dashArmed && this.forwardLeanHoldFrames >= 2) {
-      this.pendingDash = true;
-      this.pendingConfirm = true;
-      this.dashArmed = false;
-      this.forwardLeanHoldFrames = 0;
-      this.dashAttemptPeak = null;
-      this.recordAction('DASH', nowMs);
-      this.pushDebugEvent(
-        nowMs,
-        'TRIGGER',
-        'DASH',
-        `DASH · score=${this.forwardLeanScore.toFixed(2)} · 2D=${score2D.toFixed(2)} (sw+${(swSurge * 100).toFixed(0)}%) · 3D=${pitchDeltaDeg.toFixed(1)}°`
-      );
-    } else if (this.dashArmed && this.forwardLeanScore >= 0.56) {
-      if (
-        !this.dashAttemptPeak ||
-        this.forwardLeanScore > this.dashAttemptPeak.peakScore
-      ) {
-        this.dashAttemptPeak = {
-          peakScore: this.forwardLeanScore,
-          score2D,
-          pitchDeg: pitchDeltaDeg,
-          squatGuarded,
-          slashGuarded,
-        };
-      }
-    } else if (this.dashAttemptPeak && this.forwardLeanScore < 0.4) {
-      const pk = this.dashAttemptPeak;
-      this.dashAttemptPeak = null;
-      const guards: string[] = [];
-      if (pk.squatGuarded) guards.push('squat guard');
-      if (pk.slashGuarded) guards.push('arm-swing guard');
-      const guardSuffix = guards.length > 0 ? ` [${guards.join(', ')}]` : '';
-      this.pushDebugEvent(
-        nowMs,
-        'NEAR_MISS',
-        'DASH',
-        `NEAR-MISS DASH · peak ${pk.peakScore.toFixed(2)} < 1.00 (2D=${pk.score2D.toFixed(2)}, 3D=${pk.pitchDeg.toFixed(1)}°)${guardSuffix}`
-      );
-    } else if (!this.dashArmed && this.forwardLeanScore < 0.45) {
-      this.dashArmed = true;
-    }
-
-    this.debugDetail.dashArmed = this.dashArmed;
-  }
-
   private updateRotation(
     rawSpineLeanRad: number,
     rawWeightShiftRad: number,
@@ -1565,7 +1377,6 @@ export class PlayerGestureRecognizer {
       nowMs - this.lastTrackedMs < 360;
 
     if (!recentlyTracked) {
-      this.pendingDash = false;
       this.pendingMelee = false;
       this.pendingDart = false;
       return null;
@@ -1580,12 +1391,10 @@ export class PlayerGestureRecognizer {
       gestureSpeedRatio: this.walkSpeedRatio,
       brakeTaps: 0,
       gestureBrakeRatio: this.squatBrakeRatio,
-      dashPressed: this.pendingDash,
       meleePressed: this.pendingMelee,
       dartPressed: this.pendingDart,
     };
 
-    this.pendingDash = false;
     this.pendingMelee = false;
     this.pendingDart = false;
     return frame;
@@ -1622,7 +1431,6 @@ export class PlayerGestureRecognizer {
       squatBrakeRatio: tracked ? this.squatBrakeRatio : 0,
       leanAngleDeg: tracked ? this.leanAngleDeg : 0,
       angularVelocity: tracked ? this.angularVelocity : 0,
-      forwardLeanScore: tracked ? this.forwardLeanScore : 0,
       lastAction:
         this.lastAction && nowMs - this.lastActionTimestamp < 750
           ? this.lastAction

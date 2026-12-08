@@ -216,6 +216,13 @@ kbd {
   background: var(--p2-color);
 }
 
+.hud-breed {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-main);
+  letter-spacing: 0.2px;
+}
+
 .hud-pad {
   font-size: 10.5px;
   font-weight: 600;
@@ -626,6 +633,89 @@ kbd {
   color: var(--accent);
 }
 
+.breed-picker {
+  display: grid;
+  gap: 8px;
+}
+
+.breed-row {
+  display: grid;
+  grid-template-columns: 34px repeat(3, 1fr);
+  gap: 8px;
+  align-items: stretch;
+}
+
+.breed-row-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #0d1119;
+}
+
+.breed-row.p1 .breed-row-label {
+  background: var(--p1-color);
+}
+
+.breed-row.p2 .breed-row-label {
+  background: var(--p2-color);
+}
+
+.breed-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 6px 7px;
+  border-radius: 12px;
+  border: 2px solid transparent;
+  background: radial-gradient(circle at 50% 35%, #fff6e6, #f3d9b6 70%, #e0bd8f);
+  cursor: pointer;
+  color: #3a2a33;
+  transition: transform 0.12s, border-color 0.12s;
+}
+
+.breed-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.breed-row.p1 .breed-card.active {
+  border-color: var(--p1-color);
+  box-shadow: 0 0 0 3px rgba(255, 89, 100, 0.25);
+}
+
+.breed-row.p2 .breed-card.active {
+  border-color: var(--p2-color);
+  box-shadow: 0 0 0 3px rgba(53, 167, 255, 0.25);
+}
+
+.breed-card canvas {
+  display: block;
+  width: 100%;
+  max-width: 130px;
+  aspect-ratio: 7 / 6;
+}
+
+.breed-card-name {
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.breed-card-blurb {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.7;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.breed-card.active .breed-card-name::after {
+  content: ' ✓';
+}
+
 .cheatsheet {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -812,22 +902,6 @@ kbd {
   padding: 4px 7px;
 }
 
-.gesture-dash-toggle {
-  background: #242d42;
-  border: 1px solid #3a4664;
-  border-radius: 6px;
-  padding: 4px 8px;
-}
-
-.setting-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 0;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
 /* FPV Rate Curve Editor Card */
 .wheel-curve-card {
   background: #0b0f18;
@@ -931,10 +1005,6 @@ kbd {
 
 .brake-fill {
   background: linear-gradient(90deg, #ffd166, #ff9f1c);
-}
-
-.dash-fill {
-  background: linear-gradient(90deg, #80ed99, #38b000);
 }
 
 .meter-val {

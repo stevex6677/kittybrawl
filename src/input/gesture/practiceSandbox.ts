@@ -36,7 +36,6 @@ export const DEFAULT_DEBUG_LAB_STATE: PersistedDebugLabState = {
     steering: true,
     braking: false,
     attacking: false,
-    dash: false,
   },
 };
 
@@ -50,10 +49,12 @@ export function loadDebugLabState(): PersistedDebugLabState {
     return {
       ...DEFAULT_DEBUG_LAB_STATE,
       ...parsed,
-      openGroups: {
-        ...DEFAULT_DEBUG_LAB_STATE.openGroups,
-        ...(parsed?.openGroups ?? {}),
-      },
+      openGroups: Object.fromEntries(
+        Object.keys(DEFAULT_DEBUG_LAB_STATE.openGroups).map((id) => [
+          id,
+          parsed?.openGroups?.[id] ?? DEFAULT_DEBUG_LAB_STATE.openGroups[id],
+        ])
+      ),
     };
   } catch {
     return structuredClone(DEFAULT_DEBUG_LAB_STATE);
@@ -72,7 +73,7 @@ export function saveDebugLabState(state: PersistedDebugLabState): void {
  * Optional solo-playtesting sandbox helpers for Debug Mode:
  * - P2 Moving Target Dummy or Sparring Bot (produces standard PlayerControlFrame for P2)
  * - Infinite HP (prevents round KO interruptions while testing gestures)
- * - Fast Cooldowns (allows rapid-fire testing of Dash, Melee, and Dart gestures)
+ * - Fast Cooldowns (allows rapid-fire testing of Paw Swipe and Toy Spring gestures)
  */
 export class PracticeSandbox {
   public state: PracticeSandboxState = {
@@ -83,7 +84,6 @@ export class PracticeSandbox {
 
   private botPhase = 0;
   private sparringDartTimer = 1.8;
-  private sparringDashTimer = 3.2;
 
   public buildP2BotFrame(engine: GameEngine, dt: number): PlayerControlFrame | null {
     if (this.state.botMode === 'off') return null;
@@ -107,15 +107,13 @@ export class PracticeSandbox {
         moveTaps: 0,
         gestureSpeedRatio: 0.52,
         brakeTaps: 0,
-        dashPressed: false,
         meleePressed: false,
         dartPressed: false,
       };
     }
 
-    // 'sparring' mode: strafes around P1, throws practice darts & dashes occasionally
+    // 'sparring' mode: strafes around P1, swipes up close and throws practice springs
     this.sparringDartTimer -= dt;
-    this.sparringDashTimer -= dt;
 
     const toP1X = p1.pos.x - p2.pos.x;
     const toP1Y = p1.pos.y - p2.pos.y;
@@ -135,9 +133,8 @@ export class PracticeSandbox {
     let aimY = ny * radialWeight + ty * 0.75 + centerPullY;
     let dartPressed = false;
     let meleePressed = false;
-    let dashPressed = false;
 
-    // Briefly face P1 directly when throwing a practice dart or meleeing
+    // Briefly face P1 directly when throwing a practice spring or swiping
     if (distToP1 < engine.config.meleeRange * 0.95 && p2.meleeCooldownTimer <= 0) {
       aimX = nx;
       aimY = ny;
@@ -149,18 +146,12 @@ export class PracticeSandbox {
       dartPressed = true;
     }
 
-    if (engine.config.dashEnabled && this.sparringDashTimer <= 0 && distToP1 < 170) {
-      this.sparringDashTimer = 3.5;
-      dashPressed = true;
-    }
-
     const mag = Math.hypot(aimX, aimY) || 1;
     return {
       aimVector: { x: aimX / mag, y: aimY / mag },
       moveTaps: 0,
       gestureSpeedRatio: 0.58,
       brakeTaps: 0,
-      dashPressed,
       meleePressed,
       dartPressed,
     };
@@ -184,7 +175,6 @@ export class PracticeSandbox {
 
     if (this.state.fastCooldowns) {
       for (const p of engine.players) {
-        p.dashCooldownTimer = Math.min(p.dashCooldownTimer, 0.16);
         p.meleeCooldownTimer = Math.min(p.meleeCooldownTimer, 0.14);
         p.dartCooldownTimer = Math.min(p.dartCooldownTimer, 0.14);
       }

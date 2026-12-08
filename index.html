@@ -17,6 +17,7 @@
             <div class="hud-player p1">
               <div class="hud-player-top">
                 <span class="hud-badge">P1</span>
+                <span class="hud-breed" id="p1-breed">American Shorthair</span>
                 <span class="hud-pad" id="p1-pad-status">⌨ Keyboard</span>
               </div>
               <div class="hud-hp">
@@ -57,6 +58,7 @@
             <div class="hud-player p2">
               <div class="hud-player-top">
                 <span class="hud-pad" id="p2-pad-status">⌨ Keyboard</span>
+                <span class="hud-breed" id="p2-breed">Ragdoll</span>
                 <span class="hud-badge">P2</span>
               </div>
               <div class="hud-hp">
@@ -101,6 +103,11 @@
                 <button id="btn-restart" class="btn btn-lg">Restart Round</button>
                 <button id="btn-reset-match-menu" class="btn btn-lg">Reset Score</button>
               </div>
+
+              <section class="menu-section">
+                <h3>Choose Your Cats</h3>
+                <div class="breed-picker" id="breed-picker"></div>
+              </section>
 
               <section class="menu-section">
                 <h3>Arena</h3>
@@ -186,13 +193,6 @@
             >
               Calibrate Upright
             </button>
-            <label
-              class="debug-check gesture-dash-toggle"
-              title="Enable or disable Dash mechanic &amp; forward-lean Dash gesture"
-            >
-              <input type="checkbox" id="gesture-dash-enabled" checked />
-              <span>Dash</span>
-            </label>
           </div>
 
           <!-- Live Per-Player Gesture Meters -->
@@ -218,12 +218,6 @@
                 <span>Lean</span>
                 <span id="g-p1-lean" class="meter-val">0°</span>
               </div>
-              <div class="meter-row">
-                <span>Dash</span>
-                <div class="meter-bar">
-                  <div id="g-p1-dash" class="meter-fill dash-fill"></div>
-                </div>
-              </div>
             </div>
 
             <div class="gesture-player-card p2-card" id="gesture-p2-card">
@@ -246,12 +240,6 @@
               <div class="meter-row">
                 <span>Lean</span>
                 <span id="g-p2-lean" class="meter-val">0°</span>
-              </div>
-              <div class="meter-row">
-                <span>Dash</span>
-                <div class="meter-bar">
-                  <div id="g-p2-dash" class="meter-fill dash-fill"></div>
-                </div>
               </div>
             </div>
           </div>
@@ -313,7 +301,7 @@
               </label>
               <label
                 class="debug-check"
-                title="Reduce Dash/Melee/Dart game cooldowns to ~0.15s for rapid testing"
+                title="Reduce Paw Swipe &amp; Toy Spring cooldowns to ~0.15s for rapid testing"
               >
                 <input type="checkbox" id="debug-fast-cd" />
                 <span>Fast CDs</span>
@@ -345,15 +333,12 @@
             <div id="gesture-legend-move">
               <strong>Move:</strong> Step ≥15cm · min(125 × freq, 370 px/s) (max @ 3.0Hz)
             </div>
-            <div><strong>Brake:</strong> Squat down (faster drop = harder brake)</div>
+            <div><strong>Brake (Loaf):</strong> Squat down (faster drop = harder brake)</div>
             <div id="gesture-legend-rotate">
               <strong>Rotate:</strong> Lean / twist upper body Left (CCW) or Right (CW)
             </div>
-            <div><strong>Melee:</strong> 2-hand diagonal slash (↗↙ or ↖↘ together)</div>
-            <div><strong>Darts:</strong> Inward X-slash (L: ↖↘ + R: ↗↙ crossing)</div>
-            <div id="gesture-legend-dash">
-              <strong>Dash:</strong> Bow / lean chest forward (~28°)
-            </div>
+            <div><strong>Paw Swipe:</strong> 2-hand diagonal slash (↗↙ or ↖↘ together)</div>
+            <div><strong>Toy Spring:</strong> Inward X-slash (L: ↖↘ + R: ↗↙ crossing)</div>
           </div>
 
           <!-- Grouped Configuration Cards (Auto-Saved) -->

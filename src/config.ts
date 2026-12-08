@@ -16,12 +16,6 @@ export const DEFAULT_CONFIG: GameConfig = {
   steeringGrip: 6.5,
   brakePower: 110,
 
-  // Dash
-  dashEnabled: true,
-  dashSpeed: 800,
-  dashDuration: 0.14,
-  dashCooldown: 1.1,
-
   // Melee Attack
   meleeDamage: 22,
   meleeCooldown: 0.5,
@@ -29,13 +23,14 @@ export const DEFAULT_CONFIG: GameConfig = {
   meleeAngle: 105,
   meleeKnockback: 360,
 
-  // Dart Attack
+  // Toy Spring Attack
   dartDamage: 15,
   dartCooldown: 0.6,
   dartSpeed: 640,
   dartRange: 480,
   dartSpreadAngle: 0,
   dartCount: 1,
+  dartBounces: 1,
 
   // Bombs
   bombDamage: 28,
@@ -53,7 +48,6 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       right: 'KeyD',
       move: 'KeyF',
       brake: 'KeyG',
-      dash: 'ShiftLeft',
       melee: 'KeyE',
       dart: 'KeyR',
     },
@@ -68,7 +62,6 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       brake: 1, // East button (A on Switch)
       melee: 2, // West button (Y on Switch)
       dart: 3, // North button (X on Switch)
-      dash: 5, // R / SR shoulder button (also checks ZR=7 as fallback if unbound)
     },
   },
   {
@@ -79,7 +72,6 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       right: 'ArrowRight',
       move: 'KeyM',
       brake: 'Comma',
-      dash: 'Period',
       melee: 'KeyK',
       dart: 'KeyL',
     },
@@ -94,10 +86,19 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       brake: 1,
       melee: 2,
       dart: 3,
-      dash: 5,
     },
   },
 ];
+
+/** Keeps only keys that still exist in `defaults` (drops retired settings such as the old Dash keys). */
+function pickKnown<T extends object>(defaults: T, saved: unknown): Partial<T> {
+  if (!saved || typeof saved !== 'object') return {};
+  const out: Partial<T> = {};
+  for (const key of Object.keys(defaults) as (keyof T)[]) {
+    if (key in (saved as object)) out[key] = (saved as T)[key];
+  }
+  return out;
+}
 
 export function loadConfig(): GameConfig {
   try {
@@ -106,7 +107,7 @@ export function loadConfig(): GameConfig {
       localStorage.getItem(LEGACY_CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(raw);
-    return { ...DEFAULT_CONFIG, ...parsed };
+    return { ...DEFAULT_CONFIG, ...pickKnown(DEFAULT_CONFIG, parsed) };
   } catch {
     return { ...DEFAULT_CONFIG };
   }
@@ -136,12 +137,12 @@ export function loadBindings(): [PlayerBindings, PlayerBindings] {
     if (Array.isArray(parsed) && parsed.length === 2) {
       return [
         {
-          keyboard: { ...DEFAULT_BINDINGS[0].keyboard, ...parsed[0]?.keyboard },
-          gamepad: { ...DEFAULT_BINDINGS[0].gamepad, ...parsed[0]?.gamepad },
+          keyboard: { ...DEFAULT_BINDINGS[0].keyboard, ...pickKnown(DEFAULT_BINDINGS[0].keyboard, parsed[0]?.keyboard) },
+          gamepad: { ...DEFAULT_BINDINGS[0].gamepad, ...pickKnown(DEFAULT_BINDINGS[0].gamepad, parsed[0]?.gamepad) },
         },
         {
-          keyboard: { ...DEFAULT_BINDINGS[1].keyboard, ...parsed[1]?.keyboard },
-          gamepad: { ...DEFAULT_BINDINGS[1].gamepad, ...parsed[1]?.gamepad },
+          keyboard: { ...DEFAULT_BINDINGS[1].keyboard, ...pickKnown(DEFAULT_BINDINGS[1].keyboard, parsed[1]?.keyboard) },
+          gamepad: { ...DEFAULT_BINDINGS[1].gamepad, ...pickKnown(DEFAULT_BINDINGS[1].gamepad, parsed[1]?.gamepad) },
         },
       ];
     }

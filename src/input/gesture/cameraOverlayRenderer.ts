@@ -5,7 +5,15 @@ import {
   PlayerGestureSnapshot,
   POSE_LANDMARK,
   SKELETON_CONNECTIONS,
+  TriggeredGestureBadge,
 } from './gestureTypes';
+
+/** Cat-flavored callouts shown over the player's head when a gesture fires */
+const ACTION_CALLOUTS: Record<TriggeredGestureBadge, string> = {
+  MELEE: 'SWIPE!',
+  DART: 'BOING!',
+  BRAKE: 'LOAF!',
+};
 
 const P1_PRIMARY = '#ff5964';
 const P1_ACCENT = '#ffe066';
@@ -452,7 +460,7 @@ export class CameraOverlayRenderer {
       ctx.fillText(msg, zoneCenterX, oy + dh - 15);
     }
 
-    // 6. Triggered Action Callout ("MELEE!", "DART!", "DASH!", "BRAKE!")
+    // 6. Triggered Action Callout ("SWIPE!", "BOING!", "LOAF!")
     if (snap.lastAction) {
       const age = (nowMs - snap.lastActionTimestamp) / 750;
       if (age >= 0 && age <= 1) {
@@ -463,7 +471,7 @@ export class CameraOverlayRenderer {
           ctx.save();
           ctx.globalAlpha = 1 - age * 0.75;
           ctx.font = `900 ${Math.max(12, Math.round(dw * 0.042))}px -apple-system, sans-serif`;
-          const label = `${snap.lastAction}!`;
+          const label = ACTION_CALLOUTS[snap.lastAction];
           const tw = ctx.measureText(label).width + 14;
           ctx.fillStyle = 'rgba(12, 16, 24, 0.88)';
           ctx.beginPath();
@@ -625,7 +633,7 @@ export class CameraOverlayRenderer {
   }
 
   /**
-   * Draws live wrist velocity arrows, wrist separation readout, knee angle pills, and forward-lean dash ring.
+   * Draws live wrist velocity arrows, wrist separation readout, and knee angle pills.
    */
   private drawDebugVectorsAndAngles(
     snap: PlayerGestureSnapshot,
@@ -663,40 +671,7 @@ export class CameraOverlayRenderer {
       );
     }
 
-    // 2. Forward Lean Dash radial ring around Shoulder Midpoint (when Dash is enabled)
-    const ls = lms[POSE_LANDMARK.LEFT_SHOULDER];
-    const rs = lms[POSE_LANDMARK.RIGHT_SHOULDER];
-    if (dbg.dashEnabled && ls && rs) {
-      const shPx = toPx({ x: (ls.x + rs.x) * 0.5, y: (ls.y + rs.y) * 0.5 });
-      const ringR = Math.max(12, dw * 0.032);
-
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(shPx.x, shPx.y, ringR, 0, Math.PI * 2);
-      ctx.stroke();
-
-      if (snap.forwardLeanScore > 0.04) {
-        const ratio = Math.min(1, snap.forwardLeanScore);
-        ctx.strokeStyle = !dbg.dashArmed
-          ? '#94a3b8'
-          : snap.forwardLeanScore >= 1
-            ? '#80ed99'
-            : '#4cc9f0';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(
-          shPx.x,
-          shPx.y,
-          ringR,
-          -Math.PI * 0.5,
-          -Math.PI * 0.5 + Math.PI * 2 * ratio
-        );
-        ctx.stroke();
-      }
-    }
-
-    // 3. Wrist velocity vector arrows + inter-wrist gap/convergence connector
+    // 2. Wrist velocity vector arrows + inter-wrist gap/convergence connector
     const lw = lms[POSE_LANDMARK.LEFT_WRIST];
     const rw = lms[POSE_LANDMARK.RIGHT_WRIST];
     const vecScale = dw * 0.022;

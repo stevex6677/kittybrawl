@@ -15,7 +15,6 @@ interface ScopeSample {
   stepTriggered: boolean;
   squatRatio: number;
   leanDeg: number;
-  dashScore: number;
   downVel: number;
   xConv: number;
   parallelVel: number;
@@ -26,7 +25,7 @@ const MAX_SCOPE_SAMPLES = 150; // ~5 seconds at 30 FPS
 
 /**
  * Renders the Under-the-Hood Gesture Debug Lab:
- * 1. 3-Track Real-Time Oscilloscope (Legs, Torso Lean/Dash, 2-Hand Wrist Slashes) with threshold lines
+ * 1. 3-Track Real-Time Oscilloscope (Legs, Torso Steer, 2-Hand Wrist Slashes) with threshold lines
  * 2. Live Numeric Gate & Threshold Breakdown Matrix (showing exact values vs gates)
  * 3. Trigger & Near-Miss Diagnostic Event Log
  * 4. Freeze / Inspect mode ([Key: B] or button) + Copy JSON Debug Report
@@ -149,7 +148,6 @@ export class GestureDebugPanel {
           stepTriggered,
           squatRatio: s.squatBrakeRatio,
           leanDeg: dbg.centeredLeanDeg,
-          dashScore: s.forwardLeanScore,
           downVel,
           xConv: Math.max(0, dbg.xConvergence),
           parallelVel: sameHoriz,
@@ -255,14 +253,14 @@ export class GestureDebugPanel {
       ctx.restore();
     }
 
-    // --- TRACK 2: TORSO / STEER (Steer Angle -32..+32° & Forward Dash Score 0..1.4) ---
+    // --- TRACK 2: TORSO / STEER (Steer Angle -32..+32°) ---
     const y2 = y1 + trackH + gap;
     const steerTag = cfg.rotateMode === 'steering-wheel' ? 'Wheel°' : 'BodySteer°';
     const effDz =
       cfg.rotateMode === 'steering-wheel'
         ? cfg.wheelDeadzoneDeg
         : cfg.leanDeadzoneDeg;
-    this.drawTrackBox(y2, trackH, w, `2. STEER/DASH: ${steerTag}(blu) · FwdDash(mint, gate=1.0)`);
+    this.drawTrackBox(y2, trackH, w, `2. STEER: ${steerTag}(blu)`);
     // Shaded deadzone around center
     const dzFrac = Math.min(0.45, effDz / 64);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
@@ -272,9 +270,6 @@ export class GestureDebugPanel {
       w - pad * 2,
       trackH * dzFrac * 2
     );
-    // Dash 1.0 trigger threshold line
-    const dashGateY = y2 + trackH * (1 - 1.0 / 1.4);
-    this.drawThresholdLine(dashGateY, w, 'rgba(128, 237, 153, 0.5)');
     this.plotCurve(
       samples,
       y2,
@@ -283,15 +278,6 @@ export class GestureDebugPanel {
       (s) => Math.max(0, Math.min(1, 0.5 + s.leanDeg / 64)),
       '#4cc9f0',
       1.7 * dpr
-    );
-    this.plotCurve(
-      samples,
-      y2,
-      trackH,
-      w,
-      (s) => Math.min(1, s.dashScore / 1.4),
-      '#80ffdb',
-      1.9 * dpr
     );
 
     // --- TRACK 3: WRISTS (DownVel, X-Convergence, Parallel Diagonal Vel) ---
@@ -341,9 +327,7 @@ export class GestureDebugPanel {
             ? '#ff5964'
             : act === 'DART'
               ? '#4cc9f0'
-              : act === 'DASH'
-                ? '#80ed99'
-                : '#ffd166';
+              : '#ffd166';
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.4 * dpr;
         ctx.beginPath();
@@ -524,17 +508,7 @@ export class GestureDebugPanel {
       <div class="dbg-row">
         <span class="dbg-label">X vs Diag</span>
         <span class="dbg-vals">
-          Dart X-conv <b>${d.xConvergence.toFixed(2)}</b> (&gt;${reqXConv}) · Melee cos <b>${d.parallelCosSim.toFixed(2)}</b> (&gt;0.68) gap <b>${d.wristGapRatio.toFixed(2)}x</b> (&lt;1.7x)
-        </span>
-      </div>
-      <div class="dbg-row">
-        <span class="dbg-label">Fwd→Dash</span>
-        <span class="dbg-vals">
-          ${
-            !cfg.dashEnabled
-              ? `<span class="dbg-pill dim">DISABLED</span>`
-              : `score <b>${snap.forwardLeanScore.toFixed(2)}</b>/1.00 · 2D <b>${d.score2D.toFixed(2)}</b> · 3D <b>${d.pitchDeltaDeg.toFixed(1)}°</b> ${pill(d.dashArmed, 'Armed✓', 'Reset<0.45')} ${warnPill(d.squatGuardActive, 'SquatGuard')} ${warnPill(d.slashGuardActive, 'SlashGuard')}`
-          }
+          Spring X-conv <b>${d.xConvergence.toFixed(2)}</b> (&gt;${reqXConv}) · Swipe cos <b>${d.parallelCosSim.toFixed(2)}</b> (&gt;0.68) gap <b>${d.wristGapRatio.toFixed(2)}x</b> (&lt;1.7x)
         </span>
       </div>
     `;

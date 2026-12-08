@@ -7,6 +7,7 @@ import {
 import {
   ArenaMap,
   BombEntity,
+  CatBreed,
   DartProjectile,
   ExplosionEffect,
   GameConfig,
@@ -21,9 +22,9 @@ import {
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number) => void;
   onBrake?: () => void;
-  onDash?: () => void;
   onMelee?: () => void;
   onDartThrow?: () => void;
+  onSpringBounce?: () => void;
   onHitPlayer?: () => void;
   onBombExplode?: () => void;
   onRoundOver?: () => void;
@@ -31,7 +32,9 @@ export interface SoundHooks {
 
 const PLAYER_RADIUS = 22;
 const BOMB_RADIUS = 20;
-const DART_RADIUS = 6;
+const DART_RADIUS = 7;
+/** Spent springs lie on the floor wobbling for this long before vanishing */
+const SPRING_FLOP_TIME = 0.55;
 const TAP_WINDOW_SEC = 1.1;
 
 function normalizeAngle(angle: number): number {
@@ -53,6 +56,8 @@ export class GameEngine {
   public simTime = 0;
   public paused = false;
   public winnerId: PlayerId | 'draw' | null = null;
+  /** Cosmetic cat breed per player; survives round resets */
+  public breeds: [CatBreed, CatBreed] = ['american-shorthair', 'ragdoll'];
 
   private bombSpawnTimer = 0;
   private nextEntityId = 1;
@@ -71,6 +76,7 @@ export class GameEngine {
     return {
       id,
       name: isP1 ? 'Player 1' : 'Player 2',
+      breed: this.breeds[id],
       color: isP1 ? '#ff5964' : '#35a7ff',
       accentColor: isP1 ? '#ffe066' : '#80ffdb',
       pos: { ...this.arena.spawns[id] },
@@ -86,9 +92,6 @@ export class GameEngine {
       currentTurnRate: 0,
       gestureBrakeAudioCooldown: 0,
       gestureStepDustTimer: 0,
-      dashTimer: 0,
-      dashCooldownTimer: 0,
-      dashDir: { x: 1, y: 0 },
       meleeCooldownTimer: 0,
       dartCooldownTimer: 0,
       hurtFlashTimer: 0,
@@ -102,6 +105,11 @@ export class GameEngine {
       this.arena = found;
       this.resetRound(false);
     }
+  }
+
+  public setBreed(id: PlayerId, breed: CatBreed): void {
+    this.breeds[id] = breed;
+    this.players[id].breed = breed;
   }
 
   public updateConfig(next: GameConfig): void {
@@ -128,7 +136,7 @@ export class GameEngine {
     this.simTime = 0;
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
 
-    // Spawn 2 initial bombs on the map so hazards exist right away
+    // Spawn 2 initial water balloons on the map so hazards exist right away
     const initialCount = Math.min(2, this.config.maxBombs);
     for (let i = 0; i < initialCount; i++) {
       this.trySpawnBomb();
@@ -145,7 +153,7 @@ export class GameEngine {
 
     if (this.winnerId !== null) return;
 
-    // 1. Update players (input, physics, dash, attacks)
+    // 1. Update players (input, physics, attacks)
     this.updatePlayer(this.players[0], frames[0], dt);
     this.updatePlayer(this.players[1], frames[1], dt);
 
@@ -159,7 +167,7 @@ export class GameEngine {
       }
     }
 
-    // 4. Update darts & check hits
+    // 4. Update toy springs & check hits
     this.updateDarts(dt);
 
     // 5. Update bombs & check contact explosions
@@ -226,7 +234,6 @@ export class GameEngine {
     dt: number
   ): void {
     // Cooldowns & timers
-    p.dashCooldownTimer = Math.max(0, p.dashCooldownTimer - dt);
     p.meleeCooldownTimer = Math.max(0, p.meleeCooldownTimer - dt);
     p.dartCooldownTimer = Math.max(0, p.dartCooldownTimer - dt);
     p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
@@ -292,219 +299,178 @@ export class GameEngine {
       );
     }
 
-    // Trigger Dash (when dashEnabled is true)
-    if (
-      this.config.dashEnabled &&
-      frame.dashPressed &&
-      p.dashCooldownTimer <= 0 &&
-      p.dashTimer <= 0
-    ) {
-      p.dashTimer = this.config.dashDuration;
-      p.dashCooldownTimer = this.config.dashCooldown;
-      p.dashDir = {
-        x: Math.cos(p.facingAngle),
-        y: Math.sin(p.facingAngle),
-      };
-      this.sounds.onDash?.();
-      this.spawnBurstParticles(p.pos, p.accentColor, 10, 180);
+    // Movement & Momentum Physics
+    let speed = Math.hypot(p.vel.x, p.vel.y);
+
+    // Smooth Drift Steering: gradually blend existing velocity heading toward facingAngle
+    // Boost steering grip during continuous gesture turning so velocity follows facingAngle without double-lag
+    const effectiveGrip =
+      frame.angularVelocity !== undefined
+        ? this.config.steeringGrip * 1.85
+        : this.config.steeringGrip;
+    if (speed > 1 && effectiveGrip > 0) {
+      const velAngle = Math.atan2(p.vel.y, p.vel.x);
+      const diff = normalizeAngle(p.facingAngle - velAngle);
+      const blend = 1 - Math.exp(-effectiveGrip * dt);
+      const nextAngle = velAngle + diff * blend;
+      p.vel.x = Math.cos(nextAngle) * speed;
+      p.vel.y = Math.sin(nextAngle) * speed;
+
+      // Spawn tiny drift dust when carving a sharp turn at high speed
+      if (Math.abs(diff) > 0.45 && speed > this.config.maxSpeed * 0.45 && Math.random() < 0.45) {
+        this.particles.push({
+          pos: {
+            x: p.pos.x - Math.cos(p.facingAngle) * p.radius * 0.7,
+            y: p.pos.y - Math.sin(p.facingAngle) * p.radius * 0.7,
+          },
+          vel: {
+            x: (Math.random() - 0.5) * 35,
+            y: (Math.random() - 0.5) * 35,
+          },
+          radius: 3.5 + Math.random() * 2.5,
+          color: '#d8e2dc',
+          alpha: 0.5,
+          timer: 0,
+          duration: 0.28,
+        });
+      }
     }
 
-    // Movement & Momentum Physics
-    if (p.dashTimer > 0) {
-      p.dashTimer -= dt;
-      p.vel.x = p.dashDir.x * this.config.dashSpeed;
-      p.vel.y = p.dashDir.y * this.config.dashSpeed;
+    // Target speed governed by Move button press frequency OR camera walk model:
+    // move_speed = min(move_gain * step_frequency, move_speed_max)
+    const tapFreqRatio = Math.min(
+      1,
+      tapMoveFreq / Math.max(0.5, this.config.maxTapFreq)
+    );
+    const tapTargetSpeed = tapFreqRatio * this.config.maxSpeed;
+    const targetSpeed = Math.max(tapTargetSpeed, gestureTargetSpeed);
 
-      // Dash trail particle
+    // Apply discrete Move button impulses
+    if (frame.moveTaps > 0) {
+      const fx = Math.cos(p.facingAngle);
+      const fy = Math.sin(p.facingAngle);
+      const preSpeed = Math.hypot(p.vel.x, p.vel.y);
+      const capSpeed = Math.max(preSpeed, targetSpeed);
+
+      p.vel.x += fx * this.config.tapImpulse * frame.moveTaps;
+      p.vel.y += fy * this.config.tapImpulse * frame.moveTaps;
+
+      const postSpeed = Math.hypot(p.vel.x, p.vel.y);
+      if (postSpeed > capSpeed && postSpeed > 1e-5) {
+        const scale = capSpeed / postSpeed;
+        p.vel.x *= scale;
+        p.vel.y *= scale;
+      }
+
+      this.sounds.onMoveTap?.(tapFreqRatio);
       this.particles.push({
-        pos: { x: p.pos.x, y: p.pos.y },
-        vel: { x: 0, y: 0 },
-        radius: p.radius * 0.78,
-        color: p.color,
-        alpha: 0.4,
+        pos: {
+          x: p.pos.x - fx * p.radius * 0.85,
+          y: p.pos.y - fy * p.radius * 0.85,
+        },
+        vel: {
+          x: -fx * 55 + (Math.random() - 0.5) * 30,
+          y: -fy * 55 + (Math.random() - 0.5) * 30,
+        },
+        radius: 4,
+        color: p.accentColor,
+        alpha: 0.65,
         timer: 0,
-        duration: 0.16,
+        duration: 0.22,
       });
+    } else if (gestureTargetSpeed > 0.5) {
+      // Continuous walk/jog acceleration along facingAngle while preserving drift steering
+      const fx = Math.cos(p.facingAngle);
+      const fy = Math.sin(p.facingAngle);
+      const preSpeed = Math.hypot(p.vel.x, p.vel.y);
+      const capSpeed = Math.max(preSpeed, targetSpeed);
+      const accel = (680 + 840 * gestureSpeedRatio) * dt;
 
-      if (p.dashTimer <= 0) {
-        // Exit dash retaining smooth carry-over speed
-        const exitSpeed = Math.min(this.config.maxSpeed * 0.75, this.config.dashSpeed * 0.45);
-        p.vel.x = p.dashDir.x * exitSpeed;
-        p.vel.y = p.dashDir.y * exitSpeed;
-      }
-    } else {
-      let speed = Math.hypot(p.vel.x, p.vel.y);
+      p.vel.x += fx * accel;
+      p.vel.y += fy * accel;
 
-      // Smooth Drift Steering: gradually blend existing velocity heading toward facingAngle
-      // Boost steering grip during continuous gesture turning so velocity follows facingAngle without double-lag
-      const effectiveGrip =
-        frame.angularVelocity !== undefined
-          ? this.config.steeringGrip * 1.85
-          : this.config.steeringGrip;
-      if (speed > 1 && effectiveGrip > 0) {
-        const velAngle = Math.atan2(p.vel.y, p.vel.x);
-        const diff = normalizeAngle(p.facingAngle - velAngle);
-        const blend = 1 - Math.exp(-effectiveGrip * dt);
-        const nextAngle = velAngle + diff * blend;
-        p.vel.x = Math.cos(nextAngle) * speed;
-        p.vel.y = Math.sin(nextAngle) * speed;
-
-        // Spawn tiny drift dust when carving a sharp turn at high speed
-        if (Math.abs(diff) > 0.45 && speed > this.config.maxSpeed * 0.45 && Math.random() < 0.45) {
-          this.particles.push({
-            pos: {
-              x: p.pos.x - Math.cos(p.facingAngle) * p.radius * 0.7,
-              y: p.pos.y - Math.sin(p.facingAngle) * p.radius * 0.7,
-            },
-            vel: {
-              x: (Math.random() - 0.5) * 35,
-              y: (Math.random() - 0.5) * 35,
-            },
-            radius: 3.5 + Math.random() * 2.5,
-            color: '#d8e2dc',
-            alpha: 0.5,
-            timer: 0,
-            duration: 0.28,
-          });
-        }
+      const postSpeed = Math.hypot(p.vel.x, p.vel.y);
+      if (postSpeed > capSpeed && postSpeed > 1e-5) {
+        const scale = capSpeed / postSpeed;
+        p.vel.x *= scale;
+        p.vel.y *= scale;
       }
 
-      // Target speed governed by Move button press frequency OR camera walk model:
-      // move_speed = min(move_gain * step_frequency, move_speed_max)
-      const tapFreqRatio = Math.min(
-        1,
-        tapMoveFreq / Math.max(0.5, this.config.maxTapFreq)
-      );
-      const tapTargetSpeed = tapFreqRatio * this.config.maxSpeed;
-      const targetSpeed = Math.max(tapTargetSpeed, gestureTargetSpeed);
-
-      // Apply discrete Move button impulses
-      if (frame.moveTaps > 0) {
-        const fx = Math.cos(p.facingAngle);
-        const fy = Math.sin(p.facingAngle);
-        const preSpeed = Math.hypot(p.vel.x, p.vel.y);
-        const capSpeed = Math.max(preSpeed, targetSpeed);
-
-        p.vel.x += fx * this.config.tapImpulse * frame.moveTaps;
-        p.vel.y += fy * this.config.tapImpulse * frame.moveTaps;
-
-        const postSpeed = Math.hypot(p.vel.x, p.vel.y);
-        if (postSpeed > capSpeed && postSpeed > 1e-5) {
-          const scale = capSpeed / postSpeed;
-          p.vel.x *= scale;
-          p.vel.y *= scale;
-        }
-
-        this.sounds.onMoveTap?.(tapFreqRatio);
+      if (p.gestureStepDustTimer <= 0) {
+        p.gestureStepDustTimer = Math.max(
+          0.12,
+          0.34 - 0.2 * gestureSpeedRatio
+        );
         this.particles.push({
           pos: {
             x: p.pos.x - fx * p.radius * 0.85,
             y: p.pos.y - fy * p.radius * 0.85,
           },
           vel: {
-            x: -fx * 55 + (Math.random() - 0.5) * 30,
-            y: -fy * 55 + (Math.random() - 0.5) * 30,
+            x: -fx * 45 + (Math.random() - 0.5) * 26,
+            y: -fy * 45 + (Math.random() - 0.5) * 26,
           },
-          radius: 4,
+          radius: 3.5,
           color: p.accentColor,
-          alpha: 0.65,
+          alpha: 0.55,
           timer: 0,
-          duration: 0.22,
+          duration: 0.2,
         });
-      } else if (gestureTargetSpeed > 0.5) {
-        // Continuous walk/jog acceleration along facingAngle while preserving drift steering
-        const fx = Math.cos(p.facingAngle);
-        const fy = Math.sin(p.facingAngle);
-        const preSpeed = Math.hypot(p.vel.x, p.vel.y);
-        const capSpeed = Math.max(preSpeed, targetSpeed);
-        const accel = (680 + 840 * gestureSpeedRatio) * dt;
-
-        p.vel.x += fx * accel;
-        p.vel.y += fy * accel;
-
-        const postSpeed = Math.hypot(p.vel.x, p.vel.y);
-        if (postSpeed > capSpeed && postSpeed > 1e-5) {
-          const scale = capSpeed / postSpeed;
-          p.vel.x *= scale;
-          p.vel.y *= scale;
-        }
-
-        if (p.gestureStepDustTimer <= 0) {
-          p.gestureStepDustTimer = Math.max(
-            0.12,
-            0.34 - 0.2 * gestureSpeedRatio
-          );
-          this.particles.push({
-            pos: {
-              x: p.pos.x - fx * p.radius * 0.85,
-              y: p.pos.y - fy * p.radius * 0.85,
-            },
-            vel: {
-              x: -fx * 45 + (Math.random() - 0.5) * 26,
-              y: -fy * 45 + (Math.random() - 0.5) * 26,
-            },
-            radius: 3.5,
-            color: p.accentColor,
-            alpha: 0.55,
-            timer: 0,
-            duration: 0.2,
-          });
-        }
       }
+    }
 
-      // Natural Momentum Decay (when coasting above targetSpeed or stopped pressing Move)
-      speed = Math.hypot(p.vel.x, p.vel.y);
-      const isCoasting = speed > targetSpeed + 1;
+    // Natural Momentum Decay (when coasting above targetSpeed or stopped pressing Move)
+    speed = Math.hypot(p.vel.x, p.vel.y);
+    const isCoasting = speed > targetSpeed + 1;
 
-      if (speed > 0 && isCoasting) {
-        const clampedMom = Math.max(0.02, Math.min(0.99, this.config.momentum));
-        const invMom = 1 - clampedMom;
-        const decel = 32 + 980 * invMom * invMom + speed * (3.6 * invMom);
-        const nextSpeed = Math.max(0, speed - decel * dt);
-        const scale = nextSpeed / speed;
-        p.vel.x *= scale;
-        p.vel.y *= scale;
-        speed = nextSpeed;
-      }
+    if (speed > 0 && isCoasting) {
+      const clampedMom = Math.max(0.02, Math.min(0.99, this.config.momentum));
+      const invMom = 1 - clampedMom;
+      const decel = 32 + 980 * invMom * invMom + speed * (3.6 * invMom);
+      const nextSpeed = Math.max(0, speed - decel * dt);
+      const scale = nextSpeed / speed;
+      p.vel.x *= scale;
+      p.vel.y *= scale;
+      speed = nextSpeed;
+    }
 
-      // Dedicated Brake button (tap-frequency scaled braking!)
-      if (frame.brakeTaps > 0 && speed > 0) {
-        const brakeFreqFactor =
-          0.45 + 0.9 * (p.currentBrakeFreq / Math.max(1, this.config.maxTapFreq));
-        const reduction = this.config.brakePower * brakeFreqFactor * frame.brakeTaps;
-        const nextSpeed = Math.max(0, speed - reduction);
-        const scale = nextSpeed / speed;
-        p.vel.x *= scale;
-        p.vel.y *= scale;
-        speed = nextSpeed;
+    // Dedicated Brake button (tap-frequency scaled braking!)
+    if (frame.brakeTaps > 0 && speed > 0) {
+      const brakeFreqFactor =
+        0.45 + 0.9 * (p.currentBrakeFreq / Math.max(1, this.config.maxTapFreq));
+      const reduction = this.config.brakePower * brakeFreqFactor * frame.brakeTaps;
+      const nextSpeed = Math.max(0, speed - reduction);
+      const scale = nextSpeed / speed;
+      p.vel.x *= scale;
+      p.vel.y *= scale;
+      speed = nextSpeed;
 
+      this.sounds.onBrake?.();
+      this.spawnBurstParticles(p.pos, '#ffe66d', 5, 95);
+    }
+
+    // Extra continuous brake drag while actively mashing Brake or Squatting
+    if (frame.gestureBrakeRatio !== undefined && frame.gestureBrakeRatio > 0.04 && speed > 0) {
+      // Faster squat -> larger gestureBrakeRatio -> sharper braking deceleration
+      const squatDecel =
+        this.config.brakePower * (2.2 + 5.8 * frame.gestureBrakeRatio) * frame.gestureBrakeRatio * dt;
+      const nextSpeed = Math.max(0, speed - squatDecel);
+      const scale = nextSpeed / speed;
+      p.vel.x *= scale;
+      p.vel.y *= scale;
+      speed = nextSpeed;
+
+      if (frame.gestureBrakeRatio > 0.35 && p.gestureBrakeAudioCooldown <= 0) {
+        p.gestureBrakeAudioCooldown = 0.28;
         this.sounds.onBrake?.();
-        this.spawnBurstParticles(p.pos, '#ffe66d', 5, 95);
+        this.spawnBurstParticles(p.pos, '#ffe66d', 4, 85);
       }
-
-      // Extra continuous brake drag while actively mashing Brake or Squatting
-      if (frame.gestureBrakeRatio !== undefined && frame.gestureBrakeRatio > 0.04 && speed > 0) {
-        // Faster squat -> larger gestureBrakeRatio -> sharper braking deceleration
-        const squatDecel =
-          this.config.brakePower * (2.2 + 5.8 * frame.gestureBrakeRatio) * frame.gestureBrakeRatio * dt;
-        const nextSpeed = Math.max(0, speed - squatDecel);
-        const scale = nextSpeed / speed;
-        p.vel.x *= scale;
-        p.vel.y *= scale;
-        speed = nextSpeed;
-
-        if (frame.gestureBrakeRatio > 0.35 && p.gestureBrakeAudioCooldown <= 0) {
-          p.gestureBrakeAudioCooldown = 0.28;
-          this.sounds.onBrake?.();
-          this.spawnBurstParticles(p.pos, '#ffe66d', 4, 85);
-        }
-      } else if (p.currentBrakeFreq > 0.5 && speed > 0) {
-        const extraDecel = this.config.brakePower * p.currentBrakeFreq * 0.75 * dt;
-        const nextSpeed = Math.max(0, speed - extraDecel);
-        const scale = nextSpeed / speed;
-        p.vel.x *= scale;
-        p.vel.y *= scale;
-      }
+    } else if (p.currentBrakeFreq > 0.5 && speed > 0) {
+      const extraDecel = this.config.brakePower * p.currentBrakeFreq * 0.75 * dt;
+      const nextSpeed = Math.max(0, speed - extraDecel);
+      const scale = nextSpeed / speed;
+      p.vel.x *= scale;
+      p.vel.y *= scale;
     }
 
     // Integrate position
@@ -516,7 +482,7 @@ export class GameEngine {
       this.performMeleeAttack(p);
     }
 
-    // Trigger Dart Projectile Attack
+    // Trigger Toy Spring throw
     if (frame.dartPressed && p.dartCooldownTimer <= 0) {
       this.performDartAttack(p);
     }
@@ -621,6 +587,9 @@ export class GameEngine {
         maxRange: this.config.dartRange,
         damage: this.config.dartDamage,
         radius: DART_RADIUS,
+        bouncesLeft: Math.max(0, Math.round(this.config.dartBounces)),
+        hasBounced: false,
+        sinceBounce: 99,
         stuckTimer: 0,
         alive: true,
       });
@@ -637,7 +606,6 @@ export class GameEngine {
   ): void {
     target.hp = Math.max(0, target.hp - damage);
     target.hurtFlashTimer = 0.16;
-    target.dashTimer = 0;
     target.vel.x += knockbackX;
     target.vel.y += knockbackY;
     this.sounds.onHitPlayer?.();
@@ -677,9 +645,21 @@ export class GameEngine {
     }
   }
 
+  private collidesWithObstacle(pos: Vec2, radius: number): boolean {
+    return this.arena.obstacles.some((obs) => circleIntersectsRect(pos, radius, obs));
+  }
+
+  /** A spent spring drops to the floor and wobbles for a moment before vanishing. */
+  private flopSpring(dart: DartProjectile): void {
+    dart.stuckTimer = SPRING_FLOP_TIME;
+    dart.vel.x = 0;
+    dart.vel.y = 0;
+  }
+
   private updateDarts(dt: number): void {
     for (const dart of this.darts) {
       if (!dart.alive) continue;
+      dart.sinceBounce += dt;
 
       if (dart.stuckTimer > 0) {
         dart.stuckTimer -= dt;
@@ -687,11 +667,13 @@ export class GameEngine {
         continue;
       }
 
-      // Sub-step fast darts so they never tunnel through thin walls or players
-      const subSteps = 2;
+      // Sub-step fast springs so they never tunnel through thin walls or players
+      const subSteps = 3;
       const subDt = dt / subSteps;
 
       for (let s = 0; s < subSteps; s++) {
+        const prevX = dart.pos.x;
+        const prevY = dart.pos.y;
         const stepX = dart.vel.x * subDt;
         const stepY = dart.vel.y * subDt;
         dart.pos.x += stepX;
@@ -699,30 +681,48 @@ export class GameEngine {
         dart.distanceTraveled += Math.hypot(stepX, stepY);
 
         if (dart.distanceTraveled >= dart.maxRange) {
-          dart.alive = false;
-          this.spawnBurstParticles(dart.pos, dart.color, 5, 70);
+          this.flopSpring(dart);
+          this.spawnBurstParticles(dart.pos, dart.color, 4, 60);
           break;
         }
 
-        // Hit obstacle? Stick briefly into wall
-        const hitWall = this.arena.obstacles.some((obs) =>
-          circleIntersectsRect(dart.pos, dart.radius * 0.7, obs)
+        // Hit an obstacle? Ricochet while bounces remain, otherwise flop to the floor
+        const hitR = dart.radius * 0.7;
+        if (this.collidesWithObstacle(dart.pos, hitR)) {
+          if (dart.bouncesLeft > 0) {
+            // Find which axis caused the hit by retrying each half of the step on its own
+            const hitX = this.collidesWithObstacle({ x: prevX + stepX, y: prevY }, hitR);
+            const hitY = this.collidesWithObstacle({ x: prevX, y: prevY + stepY }, hitR);
+            if (hitX || !hitY) dart.vel.x = -dart.vel.x;
+            if (hitY || !hitX) dart.vel.y = -dart.vel.y;
+            dart.pos.x = prevX;
+            dart.pos.y = prevY;
+            dart.angle = Math.atan2(dart.vel.y, dart.vel.x);
+            dart.bouncesLeft -= 1;
+            dart.hasBounced = true;
+            dart.sinceBounce = 0;
+            this.sounds.onSpringBounce?.();
+            this.spawnBurstParticles(dart.pos, '#fff4c2', 5, 90);
+          } else {
+            dart.pos.x = prevX;
+            dart.pos.y = prevY;
+            this.flopSpring(dart);
+            this.spawnBurstParticles(dart.pos, '#f8f9fa', 5, 90);
+          }
+          break;
+        }
+
+        // Hit a cat? The opponent always counts; after a ricochet the thrower can bonk themself too
+        const opponent = this.players[dart.ownerId === 0 ? 1 : 0];
+        const candidates = dart.hasBounced ? [opponent, this.players[dart.ownerId]] : [opponent];
+        const victim = candidates.find(
+          (p) => Math.hypot(p.pos.x - dart.pos.x, p.pos.y - dart.pos.y) <= p.radius + dart.radius
         );
-        if (hitWall) {
-          dart.stuckTimer = 0.45;
-          this.spawnBurstParticles(dart.pos, '#f8f9fa', 6, 110);
-          break;
-        }
-
-        // Hit opponent?
-        const target = this.players[dart.ownerId === 0 ? 1 : 0];
-        const dx = target.pos.x - dart.pos.x;
-        const dy = target.pos.y - dart.pos.y;
-        if (Math.hypot(dx, dy) <= target.radius + dart.radius) {
+        if (victim) {
           dart.alive = false;
           const speed = Math.hypot(dart.vel.x, dart.vel.y) || 1;
           this.damagePlayer(
-            target,
+            victim,
             dart.damage,
             (dart.vel.x / speed) * 210,
             (dart.vel.y / speed) * 210
@@ -730,7 +730,7 @@ export class GameEngine {
           break;
         }
 
-        // Hit a map bomb? Detonate it!
+        // Hit a water balloon? Pop it!
         const hitBomb = this.bombs.find(
           (b) =>
             Math.hypot(b.pos.x - dart.pos.x, b.pos.y - dart.pos.y) <=
@@ -796,8 +796,9 @@ export class GameEngine {
     });
 
     this.sounds.onBombExplode?.();
-    this.spawnBurstParticles(bomb.pos, '#ff9f1c', 22, 300);
-    this.spawnBurstParticles(bomb.pos, '#ff595e', 14, 200);
+    // Water droplets flying everywhere
+    this.spawnBurstParticles(bomb.pos, '#8fd8ff', 22, 300);
+    this.spawnBurstParticles(bomb.pos, '#ffffff', 14, 200);
 
     // Damage & knockback players inside blast radius
     for (const p of this.players) {

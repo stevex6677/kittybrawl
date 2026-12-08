@@ -61,24 +61,37 @@ export class SoundEffects implements SoundHooks {
     osc.stop(now + 0.075);
   };
 
-  public onDash = (): void => {
+  /** Cartoon "boing" when a toy spring ricochets off a wall */
+  public onSpringBounce = (): void => {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
+    const wobble = ctx.createOscillator();
+    const wobbleDepth = ctx.createGain();
     const gain = ctx.createGain();
 
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(280, now);
-    osc.frequency.exponentialRampToValueAtTime(680, now + 0.12);
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.05);
+    osc.frequency.exponentialRampToValueAtTime(300, now + 0.28);
 
-    gain.gain.setValueAtTime(0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    // Fast vibrato gives the springy "boi-oi-oing" warble
+    wobble.frequency.setValueAtTime(28, now);
+    wobbleDepth.gain.setValueAtTime(70, now);
+    wobbleDepth.gain.exponentialRampToValueAtTime(4, now + 0.28);
+    wobble.connect(wobbleDepth);
+    wobbleDepth.connect(osc.frequency);
+
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.15);
+    wobble.start(now);
+    osc.stop(now + 0.31);
+    wobble.stop(now + 0.31);
   };
 
   public onMelee = (): void => {

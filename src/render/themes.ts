@@ -1,12 +1,20 @@
 /**
  * Visual themes for each arena map. Purely cosmetic: gameplay never reads these.
+ *
+ * Every arena is a cozy cat-scale "home" setting. Obstacle kinds map to themed
+ * props: walls become furniture / fences, pillars become cat trees, appliances
+ * or posts, and crates become cardboard boxes, baskets, gifts or fish crates.
  */
 
-export type BackdropStyle = 'bamboo' | 'shoji' | 'night' | 'snowpeaks' | 'volcano' | 'sea';
-export type FloorStyle = 'flagstone' | 'dojo' | 'temple' | 'snow' | 'basalt' | 'dock';
-export type WallStyle = 'plaster' | 'timber' | 'stone' | 'palisade' | 'iron';
-export type PillarStyle = 'stone' | 'lacquer' | 'rune' | 'ice' | 'brazier' | 'post';
-export type AmbientStyle = 'leaves' | 'dust' | 'petals' | 'snow' | 'embers';
+export type BackdropStyle = 'livingroom' | 'kitchen' | 'bedroom' | 'backyard' | 'laundry' | 'sea';
+export type FloorStyle = 'hardwood' | 'checker' | 'carpet' | 'snow' | 'tile' | 'dock';
+/** Look of the arena's outer boundary walls */
+export type PerimeterStyle = 'wainscot' | 'cabinet' | 'fence' | 'palisade';
+/** Look of free-standing inner walls (cover pieces) */
+export type FurnitureStyle = 'sofa' | 'cabinet' | 'fence' | 'palisade';
+export type PillarStyle = 'cattree' | 'fridge' | 'nightstand' | 'snowman' | 'washer' | 'post';
+export type CrateStyle = 'box' | 'basket' | 'gift' | 'fishcrate';
+export type AmbientStyle = 'dust' | 'snow' | 'bubbles' | 'sparkles';
 
 export interface ArenaTheme {
   backdrop: BackdropStyle;
@@ -20,22 +28,30 @@ export interface ArenaTheme {
   floorAccent: string;
   floorDetail: string;
 
-  wallStyle: WallStyle;
+  perimeterStyle: PerimeterStyle;
+  furnitureStyle: FurnitureStyle;
   wallTop: string;
   wallTopDark: string;
   wallFront: string;
   wallFrontDark: string;
   wallTrim: string;
+  /** Upholstery / cabinet color for inner furniture walls */
+  furnitureMain: string;
+  furnitureDark: string;
+  furnitureAccent: string;
 
   pillarStyle: PillarStyle;
   pillarTop: string;
   pillarFront: string;
   pillarFrontDark: string;
   pillarBand: string;
-  flameColor: string;
+  /** Pillar toppers that emit light (lamps, lanterns) cast a glow pool on the floor */
+  pillarGlow: boolean;
+  glowColor: string;
   /** "r,g,b" triple used to build rgba() glow gradients */
-  flameGlowRgb: string;
+  glowRgb: string;
 
+  crateStyle: CrateStyle;
   crateTop: string;
   crateFront: string;
   crateDark: string;
@@ -48,256 +64,293 @@ export interface ArenaTheme {
   sunRgb: string;
   sunStrength: number;
   vignette: number;
-  smokeRgb: string;
+  /** "r,g,b" of the mist puffs thrown up by water balloon splashes */
+  mistRgb: string;
   night: boolean;
   /** Pile snow on top of every solid object */
   snowCap?: boolean;
-  /** Dusty diagonal light shafts across the arena */
+  /** Warm sunbeams slanting in through a window */
   lightShafts?: boolean;
 }
 
-const COURTYARD: ArenaTheme = {
-  backdrop: 'bamboo',
-  skyTop: '#14261b',
-  skyBottom: '#203c29',
+const LIVING_ROOM: ArenaTheme = {
+  backdrop: 'livingroom',
+  skyTop: '#f6d9b8',
+  skyBottom: '#e8bf95',
 
-  floorStyle: 'flagstone',
-  floorBase: '#d9cdb1',
-  floorAlt: '#c8b994',
-  floorGrout: '#9d8f70',
-  floorAccent: '#7d9b58',
-  floorDetail: '#857658',
+  floorStyle: 'hardwood',
+  floorBase: '#c98f58',
+  floorAlt: '#b57a45',
+  floorGrout: '#7e4f2a',
+  floorAccent: '#e86f6f',
+  floorDetail: '#f7c873',
 
-  wallStyle: 'plaster',
-  wallTop: '#434a5c',
-  wallTopDark: '#2a2f3c',
-  wallFront: '#f1ead8',
-  wallFrontDark: '#cdc2a6',
-  wallTrim: '#6e4b31',
+  perimeterStyle: 'wainscot',
+  furnitureStyle: 'sofa',
+  wallTop: '#fff6e8',
+  wallTopDark: '#e9d6bc',
+  wallFront: '#f9e7cf',
+  wallFrontDark: '#e5c9a5',
+  wallTrim: '#ffffff',
+  furnitureMain: '#4fb3a9',
+  furnitureDark: '#2f7f78',
+  furnitureAccent: '#ffd36e',
 
-  pillarStyle: 'stone',
-  pillarTop: '#a7ada7',
-  pillarFront: '#8c938e',
-  pillarFrontDark: '#5a625d',
-  pillarBand: '#7a827d',
-  flameColor: '#ffd27a',
-  flameGlowRgb: '255,190,100',
+  pillarStyle: 'cattree',
+  pillarTop: '#c8a0f0',
+  pillarFront: '#d9b98d',
+  pillarFrontDark: '#a9845a',
+  pillarBand: '#b78ae6',
+  pillarGlow: false,
+  glowColor: '#fff2c4',
+  glowRgb: '255,232,170',
 
-  crateTop: '#dba467',
-  crateFront: '#bb7d41',
-  crateDark: '#7c4c22',
-  crateMetal: '#5d6270',
+  crateStyle: 'box',
+  crateTop: '#d9a66b',
+  crateFront: '#c48d52',
+  crateDark: '#8c5d2e',
+  crateMetal: '#e9d2a8',
 
-  castShadow: 'rgba(48, 40, 18, 0.34)',
-  ambient: 'leaves',
-  ambientColors: ['#8fbf5a', '#b8cf62', '#e2b13f', '#d98b34'],
-  sunRgb: '255,222,160',
-  sunStrength: 0.22,
-  vignette: 0.42,
-  smokeRgb: '70,66,60',
-  night: false,
-};
-
-const DOJO: ArenaTheme = {
-  backdrop: 'shoji',
-  skyTop: '#1c120d',
-  skyBottom: '#2e1d14',
-
-  floorStyle: 'dojo',
-  floorBase: '#c99a63',
-  floorAlt: '#b98953',
-  floorGrout: '#80562f',
-  floorAccent: '#d3c892',
-  floorDetail: '#a06c3a',
-
-  wallStyle: 'timber',
-  wallTop: '#3e2c23',
-  wallTopDark: '#271a14',
-  wallFront: '#7c5437',
-  wallFrontDark: '#573824',
-  wallTrim: '#2c1d15',
-
-  pillarStyle: 'lacquer',
-  pillarTop: '#c94a3f',
-  pillarFront: '#ab332c',
-  pillarFrontDark: '#6c1c19',
-  pillarBand: '#e3b54d',
-  flameColor: '#ffcf6b',
-  flameGlowRgb: '255,180,90',
-
-  crateTop: '#d8a76c',
-  crateFront: '#b57c45',
-  crateDark: '#774923',
-  crateMetal: '#4b4b55',
-
-  castShadow: 'rgba(45, 22, 6, 0.38)',
+  castShadow: 'rgba(92, 52, 20, 0.30)',
   ambient: 'dust',
-  ambientColors: ['#ffe6b0', '#ffd583', '#fff3d6'],
-  sunRgb: '255,200,130',
-  sunStrength: 0.2,
-  vignette: 0.52,
-  smokeRgb: '62,52,44',
+  ambientColors: ['#fff4d1', '#ffe7a8', '#ffffff'],
+  sunRgb: '255,226,170',
+  sunStrength: 0.24,
+  vignette: 0.32,
+  mistRgb: '214,238,255',
   night: false,
   lightShafts: true,
 };
 
-const TEMPLE: ArenaTheme = {
-  backdrop: 'night',
-  skyTop: '#070b1c',
-  skyBottom: '#18203d',
+const KITCHEN: ArenaTheme = {
+  backdrop: 'kitchen',
+  skyTop: '#d7f1ec',
+  skyBottom: '#b9e2da',
 
-  floorStyle: 'temple',
-  floorBase: '#46526b',
-  floorAlt: '#3e4960',
-  floorGrout: '#283043',
-  floorAccent: '#7fd8ff',
-  floorDetail: '#5a6782',
+  floorStyle: 'checker',
+  floorBase: '#fdf8ef',
+  floorAlt: '#ef8f8f',
+  floorGrout: '#d9cfc0',
+  floorAccent: '#ffffff',
+  floorDetail: '#c96d6d',
 
-  wallStyle: 'stone',
-  wallTop: '#55607d',
-  wallTopDark: '#3a425b',
-  wallFront: '#3f4862',
-  wallFrontDark: '#2a3045',
-  wallTrim: '#68749c',
+  perimeterStyle: 'cabinet',
+  furnitureStyle: 'cabinet',
+  wallTop: '#f4efe8',
+  wallTopDark: '#d6cfc5',
+  wallFront: '#8fd3c7',
+  wallFrontDark: '#5faea1',
+  wallTrim: '#f2c14e',
+  furnitureMain: '#8fd3c7',
+  furnitureDark: '#5faea1',
+  furnitureAccent: '#f2c14e',
 
-  pillarStyle: 'rune',
-  pillarTop: '#5f6a88',
-  pillarFront: '#48516c',
-  pillarFrontDark: '#2a3048',
-  pillarBand: '#7fd8ff',
-  flameColor: '#a8ecff',
-  flameGlowRgb: '120,210,255',
+  pillarStyle: 'fridge',
+  pillarTop: '#f7fbfb',
+  pillarFront: '#ffd9e2',
+  pillarFrontDark: '#f0a9bb',
+  pillarBand: '#c7c9d1',
+  pillarGlow: false,
+  glowColor: '#ffffff',
+  glowRgb: '255,255,255',
 
-  crateTop: '#a3825f',
-  crateFront: '#836347',
-  crateDark: '#4f3a28',
-  crateMetal: '#3b4152',
+  crateStyle: 'box',
+  crateTop: '#d9a66b',
+  crateFront: '#c48d52',
+  crateDark: '#8c5d2e',
+  crateMetal: '#e9d2a8',
 
-  castShadow: 'rgba(6, 10, 26, 0.48)',
-  ambient: 'petals',
-  ambientColors: ['#ffb7d5', '#ffc8dd', '#ffd9e8', '#f4a6c7'],
-  sunRgb: '150,185,255',
-  sunStrength: 0.08,
-  vignette: 0.62,
-  smokeRgb: '40,44,60',
+  castShadow: 'rgba(40, 70, 70, 0.26)',
+  ambient: 'dust',
+  ambientColors: ['#ffffff', '#fff6d8'],
+  sunRgb: '255,246,220',
+  sunStrength: 0.18,
+  vignette: 0.3,
+  mistRgb: '220,244,255',
+  night: false,
+};
+
+const BEDROOM: ArenaTheme = {
+  backdrop: 'bedroom',
+  skyTop: '#1d1a45',
+  skyBottom: '#2e2766',
+
+  floorStyle: 'carpet',
+  floorBase: '#7d6bc2',
+  floorAlt: '#7262b6',
+  floorGrout: '#5d4f9c',
+  floorAccent: '#ffd9f2',
+  floorDetail: '#9b8ad8',
+
+  perimeterStyle: 'wainscot',
+  furnitureStyle: 'sofa',
+  wallTop: '#4b4392',
+  wallTopDark: '#37307a',
+  wallFront: '#5a51a8',
+  wallFrontDark: '#3f3889',
+  wallTrim: '#c8bff5',
+  furnitureMain: '#f29cc2',
+  furnitureDark: '#c46c95',
+  furnitureAccent: '#ffe08a',
+
+  pillarStyle: 'nightstand',
+  pillarTop: '#e3b98a',
+  pillarFront: '#d7a774',
+  pillarFrontDark: '#9e6f43',
+  pillarBand: '#f6d2a5',
+  pillarGlow: true,
+  glowColor: '#ffd98a',
+  glowRgb: '255,196,110',
+
+  crateStyle: 'basket',
+  crateTop: '#e2b672',
+  crateFront: '#c99a55',
+  crateDark: '#8e6530',
+  crateMetal: '#ff8fb8',
+
+  castShadow: 'rgba(16, 10, 48, 0.42)',
+  ambient: 'sparkles',
+  ambientColors: ['#fff3b0', '#ffd6f5', '#c9f2ff'],
+  sunRgb: '170,160,255',
+  sunStrength: 0.1,
+  vignette: 0.55,
+  mistRgb: '200,220,255',
   night: true,
 };
 
-const FROST: ArenaTheme = {
-  backdrop: 'snowpeaks',
-  skyTop: '#86a9c8',
-  skyBottom: '#d7e4ef',
+const BACKYARD: ArenaTheme = {
+  backdrop: 'backyard',
+  skyTop: '#86b6e0',
+  skyBottom: '#d6e8f5',
 
   floorStyle: 'snow',
-  floorBase: '#eaf0f6',
-  floorAlt: '#dde7f0',
-  floorGrout: '#c4d3e1',
-  floorAccent: '#bfe2f6',
-  floorDetail: '#8fa4b9',
+  floorBase: '#f1f6fb',
+  floorAlt: '#e3edf6',
+  floorGrout: '#c9d8e7',
+  floorAccent: '#cfe8f8',
+  floorDetail: '#94aac0',
 
-  wallStyle: 'palisade',
-  wallTop: '#7d5c3f',
-  wallTopDark: '#4f3926',
-  wallFront: '#8b6745',
-  wallFrontDark: '#5b422c',
-  wallTrim: '#cdb48d',
+  perimeterStyle: 'fence',
+  furnitureStyle: 'fence',
+  wallTop: '#ffffff',
+  wallTopDark: '#dfe6ee',
+  wallFront: '#ffffff',
+  wallFrontDark: '#d5dee9',
+  wallTrim: '#c3ccd8',
+  furnitureMain: '#ffffff',
+  furnitureDark: '#d5dee9',
+  furnitureAccent: '#e74c5b',
 
-  pillarStyle: 'ice',
-  pillarTop: '#e4f7ff',
-  pillarFront: '#a8dbf4',
-  pillarFrontDark: '#5b9fd0',
+  pillarStyle: 'snowman',
+  pillarTop: '#ffffff',
+  pillarFront: '#eef5fb',
+  pillarFrontDark: '#b9cde0',
   pillarBand: '#ffffff',
-  flameColor: '#eafcff',
-  flameGlowRgb: '170,225,255',
+  pillarGlow: false,
+  glowColor: '#ffffff',
+  glowRgb: '255,255,255',
 
-  crateTop: '#caa274',
-  crateFront: '#a88053',
-  crateDark: '#6b4e30',
-  crateMetal: '#5b6472',
+  crateStyle: 'gift',
+  crateTop: '#ef5466',
+  crateFront: '#e23d52',
+  crateDark: '#a8243a',
+  crateMetal: '#ffd25e',
 
-  castShadow: 'rgba(60, 95, 140, 0.32)',
+  castShadow: 'rgba(70, 110, 160, 0.28)',
   ambient: 'snow',
   ambientColors: ['#ffffff', '#f0f7ff'],
-  sunRgb: '255,246,232',
-  sunStrength: 0.12,
-  vignette: 0.34,
-  smokeRgb: '95,100,118',
+  sunRgb: '255,248,236',
+  sunStrength: 0.14,
+  vignette: 0.28,
+  mistRgb: '230,244,255',
   night: false,
   snowCap: true,
 };
 
-const FORGE: ArenaTheme = {
-  backdrop: 'volcano',
-  skyTop: '#120707',
-  skyBottom: '#2a0f0a',
+const LAUNDRY: ArenaTheme = {
+  backdrop: 'laundry',
+  skyTop: '#cfeefa',
+  skyBottom: '#a8dcef',
 
-  floorStyle: 'basalt',
-  floorBase: '#3d3432',
-  floorAlt: '#332b2a',
-  floorGrout: '#191313',
-  floorAccent: '#ff7a1a',
-  floorDetail: '#4d423f',
+  floorStyle: 'tile',
+  floorBase: '#e9f6fb',
+  floorAlt: '#d3eef7',
+  floorGrout: '#a9cfdc',
+  floorAccent: '#7fd0ec',
+  floorDetail: '#5fb7d6',
 
-  wallStyle: 'iron',
-  wallTop: '#4d515a',
-  wallTopDark: '#2c2f36',
-  wallFront: '#3b3e46',
-  wallFrontDark: '#23252b',
-  wallTrim: '#ff8a2a',
+  perimeterStyle: 'wainscot',
+  furnitureStyle: 'cabinet',
+  wallTop: '#ffffff',
+  wallTopDark: '#d8e9ef',
+  wallFront: '#bfe6f3',
+  wallFrontDark: '#8ccbe0',
+  wallTrim: '#ffffff',
+  furnitureMain: '#ffe8a3',
+  furnitureDark: '#e8c36a',
+  furnitureAccent: '#ff9bb5',
 
-  pillarStyle: 'brazier',
-  pillarTop: '#3e4047',
-  pillarFront: '#4b4e56',
-  pillarFrontDark: '#26282e',
-  pillarBand: '#9a7640',
-  flameColor: '#ffb347',
-  flameGlowRgb: '255,120,40',
+  pillarStyle: 'washer',
+  pillarTop: '#ffffff',
+  pillarFront: '#f8fbfc',
+  pillarFrontDark: '#c9d8de',
+  pillarBand: '#7fc8e6',
+  pillarGlow: false,
+  glowColor: '#ffffff',
+  glowRgb: '255,255,255',
 
-  crateTop: '#8c6c4c',
-  crateFront: '#6f5338',
-  crateDark: '#3f2c1c',
-  crateMetal: '#30333a',
+  crateStyle: 'basket',
+  crateTop: '#f5f5f5',
+  crateFront: '#9ad5ea',
+  crateDark: '#5aa9c6',
+  crateMetal: '#ffb3c7',
 
-  castShadow: 'rgba(0, 0, 0, 0.5)',
-  ambient: 'embers',
-  ambientColors: ['#ffb347', '#ff7a1a', '#ffd27a'],
-  sunRgb: '255,110,40',
-  sunStrength: 0.14,
-  vignette: 0.6,
-  smokeRgb: '34,30,30',
-  night: true,
+  castShadow: 'rgba(30, 90, 120, 0.24)',
+  ambient: 'bubbles',
+  ambientColors: ['#bfefff', '#ffd6f2', '#e6ffd6', '#fff4c2'],
+  sunRgb: '240,252,255',
+  sunStrength: 0.16,
+  vignette: 0.28,
+  mistRgb: '235,248,255',
+  night: false,
 };
 
-const DOCKS: ArenaTheme = {
+const FISH_PIER: ArenaTheme = {
   backdrop: 'sea',
-  skyTop: '#2b2350',
-  skyBottom: '#123a4a',
+  skyTop: '#3b2d6e',
+  skyBottom: '#164a5e',
 
   floorStyle: 'dock',
-  floorBase: '#b39270',
-  floorAlt: '#9f7f5d',
-  floorGrout: '#0f3440',
-  floorAccent: '#dcc69d',
-  floorDetail: '#6e563d',
+  floorBase: '#c49a6c',
+  floorAlt: '#b08658',
+  floorGrout: '#0f3a48',
+  floorAccent: '#ead2a8',
+  floorDetail: '#7a5b3e',
 
-  wallStyle: 'palisade',
-  wallTop: '#8c6c4a',
-  wallTopDark: '#5a4330',
-  wallFront: '#806143',
-  wallFrontDark: '#4f3b28',
-  wallTrim: '#dcc69d',
+  perimeterStyle: 'palisade',
+  furnitureStyle: 'palisade',
+  wallTop: '#9a7350',
+  wallTopDark: '#634830',
+  wallFront: '#8c6845',
+  wallFrontDark: '#56402a',
+  wallTrim: '#ead2a8',
+  furnitureMain: '#8c6845',
+  furnitureDark: '#56402a',
+  furnitureAccent: '#ead2a8',
 
   pillarStyle: 'post',
-  pillarTop: '#7c5e42',
-  pillarFront: '#6c5037',
-  pillarFrontDark: '#3f2e20',
-  pillarBand: '#dcc69d',
-  flameColor: '#ffd27a',
-  flameGlowRgb: '255,190,110',
+  pillarTop: '#86664a',
+  pillarFront: '#765639',
+  pillarFrontDark: '#442f1f',
+  pillarBand: '#e0c79a',
+  pillarGlow: true,
+  glowColor: '#ffd27a',
+  glowRgb: '255,190,110',
 
-  crateTop: '#d39c5e',
-  crateFront: '#b17b41',
-  crateDark: '#6e4824',
+  crateStyle: 'fishcrate',
+  crateTop: '#d9a265',
+  crateFront: '#bb8146',
+  crateDark: '#734b25',
   crateMetal: '#4a5660',
 
   castShadow: 'rgba(50, 22, 45, 0.34)',
@@ -306,19 +359,19 @@ const DOCKS: ArenaTheme = {
   sunRgb: '255,165,105',
   sunStrength: 0.28,
   vignette: 0.45,
-  smokeRgb: '72,62,72',
+  mistRgb: '210,236,245',
   night: false,
 };
 
 const THEMES: Record<string, ArenaTheme> = {
-  courtyard: COURTYARD,
-  crossroads: DOJO,
-  pillars: TEMPLE,
-  frost: FROST,
-  forge: FORGE,
-  docks: DOCKS,
+  courtyard: LIVING_ROOM,
+  crossroads: KITCHEN,
+  pillars: BEDROOM,
+  frost: BACKYARD,
+  forge: LAUNDRY,
+  docks: FISH_PIER,
 };
 
 export function themeForArena(arenaId: string): ArenaTheme {
-  return THEMES[arenaId] ?? COURTYARD;
+  return THEMES[arenaId] ?? LIVING_ROOM;
 }
