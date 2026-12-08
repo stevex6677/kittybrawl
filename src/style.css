@@ -399,22 +399,6 @@ kbd {
   border-color: #bbf7d0;
 }
 
-.hud-debug-btn {
-  border-color: rgba(76, 201, 240, 0.35);
-  color: #8ee0fa;
-}
-
-.hud-debug-btn:hover {
-  background: rgba(16, 40, 58, 0.85);
-  border-color: rgba(76, 201, 240, 0.6);
-}
-
-.hud-debug-btn.active {
-  background: rgba(76, 201, 240, 0.92);
-  color: #09111c;
-  border-color: #bae6fd;
-}
-
 .hud-menu-icon {
   font-size: 12px;
 }
@@ -931,10 +915,6 @@ kbd {
   touch-action: none;
 }
 
-.settings-wheel-curve-wrap {
-  grid-column: 1 / -1;
-}
-
 .walk-curve-card {
   border-color: rgba(128, 237, 153, 0.36);
 }
@@ -1028,15 +1008,44 @@ kbd {
   color: var(--accent);
 }
 
-/* Grouped Auto-Saved Configuration Cards */
-.gesture-tuning-panel {
-  background: #101521;
-  border: 1px solid #232d44;
-  border-radius: 8px;
-  padding: 8px 9px;
+/* Tabbed Gesture Tuning & Diagnostics Lab */
+.lab-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  padding: 3px;
+  background: #0b0f18;
+  border: 1px solid #212c42;
+  border-radius: 7px;
+}
+
+.lab-tab {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.lab-tab:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.lab-tab.active {
+  background: rgba(76, 201, 240, 0.16);
+  color: #8ee0fa;
+  border-color: rgba(76, 201, 240, 0.45);
+}
+
+.lab-tab-panel {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 .tuning-panel-header {
@@ -1045,6 +1054,13 @@ kbd {
   justify-content: space-between;
   gap: 8px;
   padding: 0 2px;
+}
+
+.tuning-header-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
 }
 
 .tuning-panel-title {
@@ -1069,6 +1085,25 @@ kbd {
 .autosave-pill.flash {
   background: rgba(128, 237, 153, 0.32);
   border-color: #80ed99;
+}
+
+.setting-name-with-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.synced-setting-pill {
+  display: inline-block;
+  font-size: 9.8px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(76, 201, 240, 0.14);
+  color: #4cc9f0;
+  border: 1px solid rgba(76, 201, 240, 0.35);
+  letter-spacing: 0.2px;
 }
 
 .gesture-tuning-body {
@@ -1139,17 +1174,6 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.tuning-reset-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 2px;
-}
-
-.tuning-reset-row .btn {
-  flex: 1;
 }
 
 /* Under-the-Hood Debug Lab */
@@ -1481,6 +1505,37 @@ kbd {
   width: 100%;
   accent-color: #35a7ff;
   cursor: pointer;
+}
+
+.settings-gesture-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  background: rgba(16, 23, 38, 0.92);
+  border: 1px solid rgba(76, 201, 240, 0.35);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.settings-gesture-callout-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.settings-gesture-callout-text strong {
+  font-size: 13px;
+  color: #8ee0fa;
+}
+
+.settings-gesture-callout-text span {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
 }
 
 /* Controller & Key Bindings Modal */

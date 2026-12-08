@@ -45,13 +45,6 @@
                 >
                   Gesture Cam: OFF
                 </button>
-                <button
-                  class="hud-menu-btn hud-debug-btn"
-                  id="btn-debug-lab"
-                  title="Open Under-the-Hood Gesture Recognition Debug Lab &amp; Solo Practice Sandbox"
-                >
-                  Debug Lab
-                </button>
               </div>
             </div>
 
@@ -119,7 +112,7 @@
                   Gesture Cam: OFF
                 </button>
                 <button id="btn-menu-debug-lab" class="btn btn-debug">
-                  Debug Lab
+                  Gesture Tuning &amp; Lab
                 </button>
                 <button id="btn-controls" class="btn btn-accent">
                   Controllers &amp; Keys
@@ -152,9 +145,9 @@
               <button
                 id="btn-gesture-debug-toggle"
                 class="btn btn-sm btn-debug"
-                title="Toggle under-the-hood debug vectors, oscilloscope &amp; gate breakdown"
+                title="Toggle gesture tuning sliders, curves, practice bot &amp; live diagnostics"
               >
-                Debug: OFF
+                Tune &amp; Lab
               </button>
               <button id="btn-gesture-toggle-power" class="btn btn-sm btn-primary">
                 Enable Camera
@@ -244,45 +237,9 @@
             </div>
           </div>
 
-          <!-- Under-the-Hood Recognition Debug Lab (Visible when Debug Mode is ON) -->
+          <!-- Expanded Gesture Tuning & Debug Lab (Visible when Tune & Lab is ON) -->
           <section id="gesture-debug-section" class="gesture-debug-section hidden">
-            <div class="debug-section-toolbar">
-              <div class="debug-toolbar-left">
-                <span class="debug-badge">DEBUG LAB</span>
-                <select
-                  id="debug-inspect-player"
-                  title="Choose player to inspect in oscilloscope &amp; gate matrix"
-                >
-                  <option value="0">Inspect: P1</option>
-                  <option value="1">Inspect: P2</option>
-                </select>
-              </div>
-              <div class="debug-toolbar-right">
-                <button
-                  id="btn-debug-freeze"
-                  class="btn btn-sm"
-                  title="Freeze waveform &amp; metrics so you can walk up and inspect (Shortcut: B)"
-                >
-                  Freeze [B]
-                </button>
-                <button
-                  id="btn-debug-copy"
-                  class="btn btn-sm"
-                  title="Copy JSON snapshot of thresholds, metrics &amp; event log"
-                >
-                  Copy JSON
-                </button>
-                <button
-                  id="btn-debug-clear"
-                  class="btn btn-sm"
-                  title="Clear graph &amp; event history"
-                >
-                  Clear
-                </button>
-              </div>
-            </div>
-
-            <!-- Solo Playtest Sandbox Controls -->
+            <!-- Solo Playtest Sandbox Controls (Shared across Tune & Diagnostics) -->
             <div class="debug-sandbox-bar">
               <select
                 id="debug-p2-bot"
@@ -308,22 +265,102 @@
               </label>
             </div>
 
-            <!-- 3-Track Real-Time Oscilloscope -->
-            <div class="debug-scope-wrap">
-              <canvas id="gesture-oscilloscope-canvas"></canvas>
+            <!-- Lab Mode Sub-Tabs: Tune Gestures vs Live Diagnostics -->
+            <div class="lab-tabs" role="tablist" aria-label="Gesture Lab Sections">
+              <button
+                id="btn-lab-tab-tune"
+                class="lab-tab active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+              >
+                Tune Gestures
+              </button>
+              <button
+                id="btn-lab-tab-diagnostics"
+                class="lab-tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+              >
+                Diagnostics
+              </button>
             </div>
 
-            <!-- Live Numeric Gate & Threshold Breakdown -->
-            <div id="gesture-debug-matrix" class="gesture-debug-matrix"></div>
-
-            <!-- Trigger & Near-Miss Diagnostic Feed -->
-            <div class="debug-log-header">
-              <span>Triggers &amp; Near-Miss Diagnostics</span>
-              <span class="debug-log-hint">Explains why gestures fired or were blocked</span>
+            <!-- Tab 1: Canonical Gesture Thresholds & Curves (Auto-Saved) -->
+            <div id="lab-panel-tune" class="lab-tab-panel">
+              <div class="tuning-panel-header">
+                <div class="tuning-header-left">
+                  <span class="tuning-panel-title">Gesture Thresholds &amp; Curves</span>
+                  <span id="debug-autosave-pill" class="autosave-pill">Auto-saved ✓</span>
+                </div>
+                <button
+                  id="btn-reset-gesture-tuning"
+                  class="btn btn-sm"
+                  type="button"
+                  title="Reset gesture detection thresholds, curves &amp; sensitivities to defaults"
+                >
+                  Reset Defaults
+                </button>
+              </div>
+              <div id="gesture-tuning-body" class="gesture-tuning-body"></div>
             </div>
-            <div id="gesture-debug-log" class="gesture-debug-log">
-              <div class="debug-log-empty">
-                Perform gestures to see live triggers &amp; near-miss diagnostics...
+
+            <!-- Tab 2: Under-the-Hood Oscilloscope, Gate Matrix & Near-Miss Feed -->
+            <div id="lab-panel-diagnostics" class="lab-tab-panel hidden">
+              <div class="debug-section-toolbar">
+                <div class="debug-toolbar-left">
+                  <span class="debug-badge">LIVE SCOPE</span>
+                  <select
+                    id="debug-inspect-player"
+                    title="Choose player to inspect in oscilloscope &amp; gate matrix"
+                  >
+                    <option value="0">Inspect: P1</option>
+                    <option value="1">Inspect: P2</option>
+                  </select>
+                </div>
+                <div class="debug-toolbar-right">
+                  <button
+                    id="btn-debug-freeze"
+                    class="btn btn-sm"
+                    title="Freeze waveform &amp; metrics so you can walk up and inspect (Shortcut: B)"
+                  >
+                    Freeze [B]
+                  </button>
+                  <button
+                    id="btn-debug-copy"
+                    class="btn btn-sm"
+                    title="Copy JSON snapshot of thresholds, metrics &amp; event log"
+                  >
+                    Copy JSON
+                  </button>
+                  <button
+                    id="btn-debug-clear"
+                    class="btn btn-sm"
+                    title="Clear graph &amp; event history"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+
+              <!-- 3-Track Real-Time Oscilloscope -->
+              <div class="debug-scope-wrap">
+                <canvas id="gesture-oscilloscope-canvas"></canvas>
+              </div>
+
+              <!-- Live Numeric Gate & Threshold Breakdown -->
+              <div id="gesture-debug-matrix" class="gesture-debug-matrix"></div>
+
+              <!-- Trigger & Near-Miss Diagnostic Feed -->
+              <div class="debug-log-header">
+                <span>Triggers &amp; Near-Miss Diagnostics</span>
+                <span class="debug-log-hint">Explains why gestures fired or were blocked</span>
+              </div>
+              <div id="gesture-debug-log" class="gesture-debug-log">
+                <div class="debug-log-empty">
+                  Perform gestures to see live triggers &amp; near-miss diagnostics...
+                </div>
               </div>
             </div>
           </section>
@@ -340,15 +377,6 @@
             <div><strong>Paw Swipe:</strong> 2-hand diagonal slash (↗↙ or ↖↘ together)</div>
             <div><strong>Toy Spring:</strong> Inward X-slash (L: ↖↘ + R: ↗↙ crossing)</div>
           </div>
-
-          <!-- Grouped Configuration Cards (Auto-Saved) -->
-          <section id="gesture-tuning-details" class="gesture-tuning-panel">
-            <div class="tuning-panel-header">
-              <span class="tuning-panel-title">Grouped Configuration</span>
-              <span id="debug-autosave-pill" class="autosave-pill">Auto-saved ✓</span>
-            </div>
-            <div id="gesture-tuning-body" class="gesture-tuning-body"></div>
-          </section>
         </aside>
       </div>
 

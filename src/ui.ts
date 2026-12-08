@@ -4,6 +4,7 @@ import { resetConfig, saveConfig } from './config';
 import { GameEngine } from './engine';
 import {
   CameraZoneMode,
+  DebugLabTab,
   GestureControlConfig,
   GestureController,
   GestureDebugPanel,
@@ -263,12 +264,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
   },
 ];
 
-type TuningGroupId =
-  | 'tracking'
-  | 'walking'
-  | 'steering'
-  | 'braking'
-  | 'attacking';
+type TuningGroupId = 'walking' | 'steering' | 'actions' | 'tracking';
 
 type GestureNumericKey = Exclude<
   keyof GestureControlConfig,
@@ -288,154 +284,18 @@ interface GestureSliderSpec {
 
 type GroupedControlSpec =
   | ({ source: 'gesture' } & GestureSliderSpec)
-  | ({ source: 'game' } & SliderSpec);
+  | ({ source: 'game'; syncedWithSettings?: boolean } & SliderSpec);
 
-interface DebugTuningGroupSpec {
+interface GestureTuningGroupSpec {
   id: TuningGroupId;
   title: string;
   items: GroupedControlSpec[];
 }
 
-const GESTURE_SLIDERS: GestureSliderSpec[] = [
-  // Human pose confidence & ghost rejection gate
-  {
-    key: 'minPoseConfidence',
-    label: 'Min Pose Confidence Gate',
-    min: 0.45,
-    max: 0.85,
-    step: 0.02,
-  },
-  // Walk -> Move: move_speed = min(move_gain * step_frequency, move_speed_max)
-  {
-    key: 'feetRaiseThresholdCm',
-    label: 'Feet Raise Threshold (feet_raise_threshold)',
-    min: 4,
-    max: 35,
-    step: 1,
-    unit: ' cm',
-  },
-  {
-    key: 'moveGain',
-    label: 'Move Gain (move_gain)',
-    min: 20,
-    max: 400,
-    step: 5,
-    unit: ' px/s/Hz',
-  },
-
-  // Rotate 1 (Body Lean + Twist) parameters
-  {
-    key: 'maxTurnSpeedRad',
-    label: 'Body Rotate Max Speed',
-    min: 2.0,
-    max: 12.0,
-    step: 0.2,
-    unit: ' rad/s',
-    onlyRotateMode: 'body-lean',
-    showDegPerSec: true,
-  },
-  {
-    key: 'leanDeadzoneDeg',
-    label: 'Body Lean Deadzone',
-    min: 1.0,
-    max: 12,
-    step: 0.5,
-    unit: '°',
-    onlyRotateMode: 'body-lean',
-  },
-  {
-    key: 'leanMaxDeg',
-    label: 'Body Angle for Max Turn',
-    min: 8,
-    max: 30,
-    step: 1,
-    unit: '°',
-    onlyRotateMode: 'body-lean',
-  },
-
-  // Rotate 2 (Steering Wheel Hands) FPV Exponential Rate Curve parameters
-  {
-    key: 'wheelMaxSpeedRad',
-    label: 'Wheel Max Rotate Speed',
-    min: 2.0,
-    max: 16.0,
-    step: 0.2,
-    unit: ' rad/s',
-    onlyRotateMode: 'steering-wheel',
-    showDegPerSec: true,
-  },
-  {
-    key: 'wheelExpo',
-    label: 'Wheel FPV Expo (Curvature)',
-    min: 0.0,
-    max: 1.0,
-    step: 0.02,
-    onlyRotateMode: 'steering-wheel',
-  },
-  {
-    key: 'wheelCurvePower',
-    label: 'High-Angle Ramp Power',
-    min: 1.5,
-    max: 5.0,
-    step: 0.1,
-    onlyRotateMode: 'steering-wheel',
-  },
-  {
-    key: 'wheelDeadzoneDeg',
-    label: 'Wheel Center Deadzone',
-    min: 0.0,
-    max: 10.0,
-    step: 0.5,
-    unit: '°',
-    onlyRotateMode: 'steering-wheel',
-  },
-  {
-    key: 'wheelMaxAngleDeg',
-    label: 'Full-Speed Wheel Angle',
-    min: 15,
-    max: 70,
-    step: 1,
-    unit: '°',
-    onlyRotateMode: 'steering-wheel',
-  },
-
-  // Other gesture sensitivities
-  {
-    key: 'squatSensitivity',
-    label: 'Squat -> Brake Sensitivity',
-    min: 0.5,
-    max: 2.0,
-    step: 0.05,
-    unit: 'x',
-  },
-  {
-    key: 'slashSensitivity',
-    label: '2-Hand Slash Sensitivity',
-    min: 0.5,
-    max: 2.0,
-    step: 0.05,
-    unit: 'x',
-  },
-];
-
-const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
-  {
-    id: 'tracking',
-    title: 'Pose Detection & Ghost Filter',
-    items: [
-      {
-        source: 'gesture',
-        key: 'minPoseConfidence',
-        label: 'Min Pose Confidence Gate',
-        min: 0.45,
-        max: 0.85,
-        step: 0.02,
-      },
-    ],
-  },
+const GESTURE_TUNING_GROUPS: GestureTuningGroupSpec[] = [
   {
     id: 'walking',
-    title: 'Walking & Movement',
+    title: 'Walking & Speed Gain',
     items: [
       {
         source: 'gesture',
@@ -463,14 +323,7 @@ const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
         max: 900,
         step: 10,
         unit: ' px/s',
-      },
-      {
-        source: 'game',
-        key: 'momentum',
-        label: 'Momentum (Coasting Glide)',
-        min: 0.05,
-        max: 0.98,
-        step: 0.01,
+        syncedWithSettings: true,
       },
     ],
   },
@@ -558,104 +411,43 @@ const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
         unit: '°',
         onlyRotateMode: 'steering-wheel',
       },
-      {
-        source: 'game',
-        key: 'steeringGrip',
-        label: 'Steering Drift Grip',
-        min: 0,
-        max: 20,
-        step: 0.5,
-      },
     ],
   },
   {
-    id: 'braking',
-    title: 'Braking (Squat)',
+    id: 'actions',
+    title: 'Action Sensitivities',
     items: [
       {
         source: 'gesture',
         key: 'squatSensitivity',
-        label: 'Squat -> Brake Sensitivity',
+        label: 'Squat → Brake (Loaf) Sensitivity',
         min: 0.5,
         max: 2.0,
         step: 0.05,
         unit: 'x',
       },
       {
-        source: 'game',
-        key: 'brakePower',
-        label: 'Brake Deceleration Power',
-        min: 30,
-        max: 260,
-        step: 5,
+        source: 'gesture',
+        key: 'slashSensitivity',
+        label: '2-Hand Slash Sensitivity (Swipe & Springs)',
+        min: 0.5,
+        max: 2.0,
+        step: 0.05,
+        unit: 'x',
       },
     ],
   },
   {
-    id: 'attacking',
-    title: 'Attacking (Paw Swipe & Toy Springs)',
+    id: 'tracking',
+    title: 'Pose Detection & Ghost Filter',
     items: [
       {
         source: 'gesture',
-        key: 'slashSensitivity',
-        label: '2-Hand Slash Sensitivity',
-        min: 0.5,
-        max: 2.0,
-        step: 0.05,
-        unit: 'x',
-      },
-      {
-        source: 'game',
-        key: 'meleeCooldown',
-        label: 'Swipe Cooldown',
-        min: 0.1,
-        max: 2.5,
-        step: 0.05,
-        unit: ' s',
-      },
-      {
-        source: 'game',
-        key: 'meleeRange',
-        label: 'Swipe Reach Range',
-        min: 40,
-        max: 180,
-        step: 4,
-        unit: ' px',
-      },
-      {
-        source: 'game',
-        key: 'meleeAngle',
-        label: 'Swipe Arc Angle',
-        min: 30,
-        max: 360,
-        step: 5,
-        unit: '°',
-      },
-      {
-        source: 'game',
-        key: 'dartCooldown',
-        label: 'Spring Cooldown',
-        min: 0.1,
-        max: 3.0,
-        step: 0.05,
-        unit: ' s',
-      },
-      {
-        source: 'game',
-        key: 'dartSpeed',
-        label: 'Spring Flight Speed',
-        min: 300,
-        max: 1100,
-        step: 20,
-        unit: ' px/s',
-      },
-      {
-        source: 'game',
-        key: 'dartCount',
-        label: 'Springs per Throw',
-        min: 1,
-        max: 5,
-        step: 1,
+        key: 'minPoseConfidence',
+        label: 'Min Pose Confidence Gate',
+        min: 0.45,
+        max: 0.85,
+        step: 0.02,
       },
     ],
   },
@@ -718,16 +510,13 @@ export class GameUI {
   private menuTip = document.getElementById('menu-tip') as HTMLElement;
   private stage = document.querySelector('.stage-wrap') as HTMLElement;
 
-  // Gesture Dock & Debug Lab elements
+  // Gesture Dock & Lab elements
   private btnGestureToolbar = document.getElementById(
     'btn-gesture'
   ) as HTMLButtonElement;
   private btnMenuGesture = document.getElementById(
     'btn-menu-gesture'
   ) as HTMLButtonElement | null;
-  private btnDebugLabToolbar = document.getElementById(
-    'btn-debug-lab'
-  ) as HTMLButtonElement;
   private btnMenuDebugLab = document.getElementById(
     'btn-menu-debug-lab'
   ) as HTMLButtonElement | null;
@@ -738,6 +527,21 @@ export class GameUI {
   private gestureDebugSection = document.getElementById(
     'gesture-debug-section'
   ) as HTMLElement;
+  private btnLabTabTune = document.getElementById(
+    'btn-lab-tab-tune'
+  ) as HTMLButtonElement;
+  private btnLabTabDiagnostics = document.getElementById(
+    'btn-lab-tab-diagnostics'
+  ) as HTMLButtonElement;
+  private labPanelTune = document.getElementById(
+    'lab-panel-tune'
+  ) as HTMLElement;
+  private labPanelDiagnostics = document.getElementById(
+    'lab-panel-diagnostics'
+  ) as HTMLElement;
+  private btnResetGestureTuning = document.getElementById(
+    'btn-reset-gesture-tuning'
+  ) as HTMLButtonElement;
   private debugInspectSelect = document.getElementById(
     'debug-inspect-player'
   ) as HTMLSelectElement;
@@ -812,11 +616,33 @@ export class GameUI {
   private controlsModalOpen = false;
   private lastWinnerShown: PlayerId | 'draw' | null = null;
   private dockWalkChart: WalkCurveChart | null = null;
-  private settingsWalkChart: WalkCurveChart | null = null;
   private dockWheelChart: WheelCurveChart | null = null;
-  private settingsWheelChart: WheelCurveChart | null = null;
   private debugLabState: PersistedDebugLabState = loadDebugLabState();
   private autosaveTimer: number | null = null;
+
+  // Live two-way control bindings for mirrored settings across Game Settings & Gesture Lab
+  private settingsDomBindings = {
+    sliders: new Map<
+      keyof GameConfig,
+      {
+        slider: HTMLInputElement;
+        valSpan: HTMLElement;
+        format: (v: number) => string;
+      }
+    >(),
+  };
+
+  private dockDomBindings = {
+    gameSliders: new Map<
+      keyof GameConfig,
+      {
+        slider: HTMLInputElement;
+        valSpan: HTMLElement;
+        format: (v: number) => string;
+      }
+    >(),
+    groupBadges: new Map<TuningGroupId, HTMLElement>(),
+  };
 
   constructor(
     engine: GameEngine,
@@ -896,6 +722,7 @@ export class GameUI {
 
     this.debugPanel.setInspectedPlayer(this.debugLabState.inspectedPlayer);
     this.debugInspectSelect.value = String(this.debugLabState.inspectedPlayer);
+    this.setLabTab(this.debugLabState.activeTab, false);
 
     if (this.debugLabState.dockOpen || this.debugLabState.debugEnabled) {
       this.gestureDock.classList.remove('hidden');
@@ -952,16 +779,12 @@ export class GameUI {
       ?.addEventListener('click', () => {
         const fresh = resetConfig();
         this.engine.updateConfig(fresh);
-        const freshGesture = this.gesture.resetConfigToDefaults();
         this.gesture.updateConfig({
           moveSpeedMax: fresh.maxSpeed,
         });
-        this.gestureZoneSelect.value = freshGesture.zoneMode;
-        this.gestureRotateSelect.value = freshGesture.rotateMode;
-        this.syncRotateModeLegend();
-        this.renderHintBar();
-        this.renderGestureSliders();
+        this.syncMirroredControlsInPlace();
         this.renderSettingsSliders();
+        this.flashAutoSaved();
       });
 
     // Controls modal open/close
@@ -1173,26 +996,64 @@ export class GameUI {
     } else if (dockHidden) {
       this.gestureDock.classList.remove('hidden');
       this.persistDebugLab({ dockOpen: true });
+      this.syncGestureStatusControls();
     } else {
       this.gesture.disableCamera();
       this.gestureDock.classList.add('hidden');
       this.persistDebugLab({ dockOpen: false, cameraWasEnabled: false });
+      this.syncGestureStatusControls();
     }
   }
 
-  private toggleDebugLabAction(): void {
-    const next = !this.gesture.isDebugMode();
-    if (next) {
-      this.gestureDock.classList.remove('hidden');
-      this.applyDebugModeUI(true);
-      if (!this.gesture.isActive()) {
-        this.persistDebugLab({ cameraWasEnabled: true });
-        void this.startGestureCamera(
-          this.debugLabState.preferredDeviceId || this.gesture.getActiveDeviceId()
-        );
-      }
+  private openGestureLab(tab?: DebugLabTab, startCamIfOff = false): void {
+    this.gestureDock.classList.remove('hidden');
+    this.applyDebugModeUI(true);
+    if (tab) {
+      this.setLabTab(tab);
     } else {
+      this.setLabTab(this.debugLabState.activeTab, false);
+    }
+    if (startCamIfOff && !this.gesture.isActive()) {
+      this.persistDebugLab({ cameraWasEnabled: true });
+      void this.startGestureCamera(
+        this.debugLabState.preferredDeviceId || this.gesture.getActiveDeviceId()
+      );
+    }
+  }
+
+  private toggleMenuDebugLabAction(): void {
+    const dockVisible = !this.gestureDock.classList.contains('hidden');
+    if (dockVisible && this.gesture.isDebugMode()) {
       this.applyDebugModeUI(false);
+    } else {
+      this.openGestureLab('tune', false);
+    }
+  }
+
+  private setLabTab(tab: DebugLabTab, persist = true): void {
+    const isTune = tab === 'tune';
+    this.btnLabTabTune.classList.toggle('active', isTune);
+    this.btnLabTabTune.setAttribute('aria-selected', String(isTune));
+    this.btnLabTabDiagnostics.classList.toggle('active', !isTune);
+    this.btnLabTabDiagnostics.setAttribute('aria-selected', String(!isTune));
+
+    this.labPanelTune.classList.toggle('hidden', !isTune);
+    this.labPanelDiagnostics.classList.toggle('hidden', isTune);
+
+    if (persist) {
+      this.debugLabState = { ...this.debugLabState, activeTab: tab };
+      saveDebugLabState(this.debugLabState);
+    }
+
+    if (isTune) {
+      requestAnimationFrame(() => {
+        this.dockWalkChart?.render();
+        this.dockWheelChart?.render();
+      });
+    } else {
+      requestAnimationFrame(() => {
+        this.debugPanel.update(performance.now(), true);
+      });
     }
   }
 
@@ -1204,6 +1065,7 @@ export class GameUI {
 
     this.gestureRotateSelect.value = this.gesture.getConfig().rotateMode;
     this.syncRotateModeLegend();
+
     this.gestureRotateSelect.addEventListener('change', () => {
       this.setRotateMode(this.gestureRotateSelect.value as RotateGestureMode);
       this.gestureRotateSelect.blur();
@@ -1262,6 +1124,7 @@ export class GameUI {
         (e.currentTarget as HTMLButtonElement).blur();
         this.gestureDock.classList.add('hidden');
         this.persistDebugLab({ dockOpen: false });
+        this.syncGestureStatusControls();
       });
 
     this.btnGestureCalibrate.addEventListener('click', () => {
@@ -1287,21 +1150,21 @@ export class GameUI {
     this.gestureDock.classList.toggle('debug-expanded', enabled);
     this.gestureDebugSection.classList.toggle('hidden', !enabled);
 
-    const label = enabled ? 'Debug Lab: ON' : 'Debug Lab';
-    this.btnDebugLabToolbar.classList.toggle('active', enabled);
-    this.btnDebugLabToolbar.textContent = label;
     if (this.btnMenuDebugLab) {
       this.btnMenuDebugLab.classList.toggle('active', enabled);
-      this.btnMenuDebugLab.textContent = label;
+      this.btnMenuDebugLab.textContent = enabled
+        ? 'Gesture Tuning & Lab: ON'
+        : 'Gesture Tuning & Lab';
     }
 
     this.btnGestureDebugToggle.classList.toggle('active', enabled);
     this.btnGestureDebugToggle.textContent = enabled
-      ? 'Debug: ON'
-      : 'Debug: OFF';
+      ? 'Lab: ON'
+      : 'Tune & Lab';
 
     if (enabled) {
       this.renderGestureSliders();
+      this.setLabTab(this.debugLabState.activeTab, false);
     }
     if (persist) {
       this.persistDebugLab({
@@ -1312,20 +1175,30 @@ export class GameUI {
   }
 
   private initDebugLab(): void {
-    this.btnDebugLabToolbar.addEventListener('click', () => {
-      this.btnDebugLabToolbar.blur();
-      this.toggleDebugLabAction();
-    });
-
     this.btnMenuDebugLab?.addEventListener('click', () => {
       this.btnMenuDebugLab?.blur();
-      this.toggleDebugLabAction();
+      this.toggleMenuDebugLabAction();
       if (this.menuOpen) this.closeMenu();
     });
 
     this.btnGestureDebugToggle.addEventListener('click', () => {
       this.btnGestureDebugToggle.blur();
       this.applyDebugModeUI(!this.gesture.isDebugMode());
+    });
+
+    this.btnLabTabTune.addEventListener('click', () => {
+      this.btnLabTabTune.blur();
+      this.setLabTab('tune');
+    });
+
+    this.btnLabTabDiagnostics.addEventListener('click', () => {
+      this.btnLabTabDiagnostics.blur();
+      this.setLabTab('diagnostics');
+    });
+
+    this.btnResetGestureTuning.addEventListener('click', () => {
+      this.btnResetGestureTuning.blur();
+      this.resetGestureTuningToDefaults();
     });
 
     this.debugInspectSelect.addEventListener('change', () => {
@@ -1347,10 +1220,12 @@ export class GameUI {
       syncFreezeBtn();
     });
 
-    // Shortcut [B] freezes/resumes telemetry when Debug Mode is active
+    // Shortcut [B] freezes/resumes telemetry when Diagnostics tab is active
     window.addEventListener('keydown', (e) => {
       if (
         !this.gesture.isDebugMode() ||
+        this.gestureDock.classList.contains('hidden') ||
+        this.debugLabState.activeTab !== 'diagnostics' ||
         this.menuOpen ||
         this.modalOpen ||
         this.input.isCapturing()
@@ -1442,8 +1317,10 @@ export class GameUI {
     };
 
     if (st.state === 'active') {
+      const dockHidden = this.gestureDock.classList.contains('hidden');
       const modeTag = st.zoneSplit === 'split' ? '2P Split' : '1P';
-      setGestureButtons(`Gesture Cam: ON (${modeTag})`, true);
+      const labelTag = dockHidden ? `${modeTag} · Show` : modeTag;
+      setGestureButtons(`Gesture Cam: ON (${labelTag})`, true);
       this.btnGesturePower.textContent = 'Disable Camera';
       this.btnGesturePower.classList.remove('btn-primary');
       this.gestureStatusPill.className = 'gesture-status-pill active';
@@ -1483,9 +1360,60 @@ export class GameUI {
     this.syncRotateModeLegend();
     this.renderHintBar();
     this.renderGestureSliders();
-    if (!this.settingsModal.classList.contains('hidden')) {
-      this.renderSettingsSliders();
+  }
+
+  private applyGameNumericSetting(
+    key: keyof GameConfig,
+    num: number
+  ): void {
+    const next = { ...this.engine.config, [key]: num };
+    this.engine.updateConfig(next);
+    saveConfig(next);
+
+    if (key === 'maxSpeed') {
+      this.gesture.updateConfig({ moveSpeedMax: num });
     }
+    this.syncMirroredControlsInPlace();
+    this.flashAutoSaved();
+  }
+
+  private syncMirroredControlsInPlace(): void {
+    const cfg = this.engine.config;
+
+    for (const [key, b] of this.settingsDomBindings.sliders) {
+      const v = cfg[key];
+      b.slider.value = String(v);
+      b.valSpan.textContent = b.format(v);
+    }
+    for (const [key, b] of this.dockDomBindings.gameSliders) {
+      const v = cfg[key];
+      b.slider.value = String(v);
+      b.valSpan.textContent = b.format(v);
+    }
+
+    this.syncTuningGroupBadges();
+    this.syncRotateModeLegend();
+    this.renderHintBar();
+    this.dockWalkChart?.render();
+  }
+
+  private syncTuningGroupBadges(): void {
+    for (const [groupId, badgeEl] of this.dockDomBindings.groupBadges) {
+      badgeEl.textContent = this.getGroupSummaryText(groupId);
+    }
+  }
+
+  private resetGestureTuningToDefaults(): void {
+    const fresh = this.gesture.resetConfigToDefaults();
+    this.gesture.updateConfig({
+      moveSpeedMax: this.engine.config.maxSpeed,
+    });
+    this.gestureZoneSelect.value = fresh.zoneMode;
+    this.gestureRotateSelect.value = fresh.rotateMode;
+    this.flashAutoSaved();
+    this.syncRotateModeLegend();
+    this.renderHintBar();
+    this.renderGestureSliders();
   }
 
   private formatGestureSpecVal(v: number, spec: GestureSliderSpec): string {
@@ -1500,28 +1428,37 @@ export class GameUI {
     const g = this.gesture.getConfig();
     const c = this.engine.config;
     switch (groupId) {
-      case 'tracking':
-        return `conf ≥${Math.round(g.minPoseConfidence * 100)}% · 8f lock`;
       case 'walking':
         return `≥${Math.round(g.feetRaiseThresholdCm)}cm · gain ${Math.round(g.moveGain)} · max ${Math.round(c.maxSpeed)}px/s`;
       case 'steering':
         return g.rotateMode === 'steering-wheel'
           ? `Wheel FPV (${Math.round(g.wheelExpo * 100)}% expo)`
           : `Body Lean (${g.maxTurnSpeedRad.toFixed(1)} rad/s)`;
-      case 'braking':
-        return `${g.squatSensitivity.toFixed(2)}x · pwr ${Math.round(c.brakePower)}`;
-      case 'attacking':
-        return `${g.slashSensitivity.toFixed(2)}x · Swipe ${c.meleeCooldown.toFixed(2)}s / Spring ${c.dartCooldown.toFixed(2)}s`;
+      case 'actions':
+        return `Loaf ${g.squatSensitivity.toFixed(2)}x · Swipe/Spring ${g.slashSensitivity.toFixed(2)}x`;
+      case 'tracking':
+        return `conf ≥${Math.round(g.minPoseConfidence * 100)}% · 8f lock`;
     }
+  }
+
+  private createSyncedBadge(): HTMLElement {
+    const pill = document.createElement('span');
+    pill.className = 'synced-setting-pill';
+    pill.title = 'Mirrored setting — changing this updates both Gesture Lab and Game Settings';
+    pill.textContent = '⇄ Synced';
+    return pill;
   }
 
   private renderGestureSliders(): void {
     this.gestureTuningBody.innerHTML = '';
     this.dockWalkChart = null;
     this.dockWheelChart = null;
+    this.dockDomBindings.gameSliders.clear();
+    this.dockDomBindings.groupBadges.clear();
+
     const cfg = this.gesture.getConfig();
 
-    for (const group of DEBUG_TUNING_GROUPS) {
+    for (const group of GESTURE_TUNING_GROUPS) {
       const details = document.createElement('details');
       details.className = 'tuning-group-card';
       details.open = this.debugLabState.openGroups[group.id] ?? true;
@@ -1536,6 +1473,7 @@ export class GameUI {
       const badgeSpan = document.createElement('span');
       badgeSpan.className = 'tuning-group-badge';
       badgeSpan.textContent = this.getGroupSummaryText(group.id);
+      this.dockDomBindings.groupBadges.set(group.id, badgeSpan);
 
       summary.append(titleWrap, badgeSpan);
       details.appendChild(summary);
@@ -1555,7 +1493,6 @@ export class GameUI {
       const content = document.createElement('div');
       content.className = 'tuning-group-content';
 
-      // Group-specific top controls
       let gainSliderInput: HTMLInputElement | null = null;
       let gainValSpan: HTMLElement | null = null;
       let expoSliderInput: HTMLInputElement | null = null;
@@ -1654,8 +1591,15 @@ export class GameUI {
 
         const labelRow = document.createElement('div');
         labelRow.className = 'setting-label-row';
+        const nameWrap = document.createElement('span');
+        nameWrap.className = 'setting-name-with-badge';
         const nameSpan = document.createElement('span');
         nameSpan.textContent = spec.label;
+        nameWrap.appendChild(nameSpan);
+        if (spec.source === 'game' && spec.syncedWithSettings) {
+          nameWrap.appendChild(this.createSyncedBadge());
+        }
+
         const valSpan = document.createElement('span');
         valSpan.className = 'setting-val';
 
@@ -1696,23 +1640,18 @@ export class GameUI {
           valSpan.textContent = fmtGame(curVal);
           slider.value = String(curVal);
 
+          this.dockDomBindings.gameSliders.set(spec.key, {
+            slider,
+            valSpan,
+            format: fmtGame,
+          });
+
           slider.addEventListener('input', () => {
-            const num = parseFloat(slider.value);
-            valSpan.textContent = fmtGame(num);
-            const next = { ...this.engine.config, [spec.key]: num };
-            this.engine.updateConfig(next);
-            saveConfig(next);
-            if (spec.key === 'maxSpeed') {
-              this.gesture.updateConfig({ moveSpeedMax: num });
-              this.syncRotateModeLegend();
-              this.dockWalkChart?.render();
-            }
-            this.flashAutoSaved();
-            badgeSpan.textContent = this.getGroupSummaryText(group.id);
+            this.applyGameNumericSetting(spec.key, parseFloat(slider.value));
           });
         }
 
-        labelRow.append(nameSpan, valSpan);
+        labelRow.append(nameWrap, valSpan);
         item.append(labelRow, slider);
         content.appendChild(item);
       }
@@ -1720,43 +1659,6 @@ export class GameUI {
       details.appendChild(content);
       this.gestureTuningBody.appendChild(details);
     }
-
-    const resetRow = document.createElement('div');
-    resetRow.className = 'tuning-reset-row';
-
-    const resetGestureBtn = document.createElement('button');
-    resetGestureBtn.className = 'btn btn-sm';
-    resetGestureBtn.textContent = 'Reset Gesture Thresholds';
-    resetGestureBtn.addEventListener('click', () => {
-      const fresh = this.gesture.resetConfigToDefaults();
-      this.gesture.updateConfig({
-        moveSpeedMax: this.engine.config.maxSpeed,
-      });
-      this.gestureZoneSelect.value = fresh.zoneMode;
-      this.gestureRotateSelect.value = fresh.rotateMode;
-      this.flashAutoSaved();
-      this.syncRotateModeLegend();
-      this.renderHintBar();
-      this.renderGestureSliders();
-    });
-
-    const resetPhysicsBtn = document.createElement('button');
-    resetPhysicsBtn.className = 'btn btn-sm';
-    resetPhysicsBtn.textContent = 'Reset Game Physics';
-    resetPhysicsBtn.addEventListener('click', () => {
-      const fresh = resetConfig();
-      this.engine.updateConfig(fresh);
-      this.gesture.updateConfig({
-        moveSpeedMax: fresh.maxSpeed,
-      });
-      this.flashAutoSaved();
-      this.syncRotateModeLegend();
-      this.renderHintBar();
-      this.renderGestureSliders();
-    });
-
-    resetRow.append(resetGestureBtn, resetPhysicsBtn);
-    this.gestureTuningBody.appendChild(resetRow);
   }
 
   private syncRotateModeLegend(): void {
@@ -1815,8 +1717,7 @@ export class GameUI {
 
   private renderSettingsSliders(): void {
     this.settingsBody.innerHTML = '';
-    this.settingsWalkChart = null;
-    this.settingsWheelChart = null;
+    this.settingsDomBindings.sliders.clear();
     const cfg = this.engine.config;
 
     for (const sec of SETTING_SECTIONS) {
@@ -1835,15 +1736,22 @@ export class GameUI {
 
         const labelRow = document.createElement('div');
         labelRow.className = 'setting-label-row';
+        const nameWrap = document.createElement('span');
+        nameWrap.className = 'setting-name-with-badge';
         const nameSpan = document.createElement('span');
         nameSpan.textContent = spec.label;
+        nameWrap.appendChild(nameSpan);
+        if (spec.key === 'maxSpeed') {
+          nameWrap.appendChild(this.createSyncedBadge());
+        }
+
         const valSpan = document.createElement('span');
         valSpan.className = 'setting-val';
         const formatVal = (v: number) =>
-          `${Number.isInteger(spec.step) ? v : v.toFixed(2)}${spec.unit ?? ''}`;
+          this.formatStepValue(v, spec.step, spec.unit);
         valSpan.textContent = formatVal(cfg[spec.key]);
 
-        labelRow.append(nameSpan, valSpan);
+        labelRow.append(nameWrap, valSpan);
 
         const slider = document.createElement('input');
         slider.type = 'range';
@@ -1852,19 +1760,14 @@ export class GameUI {
         slider.step = String(spec.step);
         slider.value = String(cfg[spec.key]);
 
+        this.settingsDomBindings.sliders.set(spec.key, {
+          slider,
+          valSpan,
+          format: formatVal,
+        });
+
         slider.addEventListener('input', () => {
-          const num = parseFloat(slider.value);
-          valSpan.textContent = formatVal(num);
-          const next = { ...this.engine.config, [spec.key]: num };
-          this.engine.updateConfig(next);
-          saveConfig(next);
-          if (spec.key === 'maxSpeed') {
-            this.gesture.updateConfig({ moveSpeedMax: num });
-            this.syncRotateModeLegend();
-            this.settingsWalkChart?.render();
-          }
-          this.flashAutoSaved();
-          this.renderGestureSliders();
+          this.applyGameNumericSetting(spec.key, parseFloat(slider.value));
         });
 
         item.append(labelRow, slider);
@@ -1875,147 +1778,25 @@ export class GameUI {
       this.settingsBody.appendChild(card);
     }
 
-    // Dedicated Camera Gesture & Walk Gain Section inside Game Settings
-    const gCard = document.createElement('div');
-    gCard.className = 'settings-section';
-    const gTitle = document.createElement('h4');
-    gTitle.textContent = 'Camera Gesture & Walk Speed Gain';
-    gCard.appendChild(gTitle);
-
-    const gGrid = document.createElement('div');
-    gGrid.className = 'settings-grid';
-    const gCfg = this.gesture.getConfig();
-
-    // Rotate Mode selector inside Game Settings
-    {
-      const modeItem = document.createElement('div');
-      modeItem.className = 'setting-item';
-      const modeLabel = document.createElement('div');
-      modeLabel.className = 'setting-label-row';
-      modeLabel.innerHTML = '<span>Rotate Gesture Mode</span>';
-      const modeSelect = document.createElement('select');
-      modeSelect.innerHTML = `
-        <option value="body-lean">1. Body Lean + Twist</option>
-        <option value="steering-wheel">2. Steering Wheel Hands</option>
-      `;
-      modeSelect.value = gCfg.rotateMode;
-      modeSelect.addEventListener('change', () => {
-        this.setRotateMode(modeSelect.value as RotateGestureMode);
-      });
-      modeItem.append(modeLabel, modeSelect);
-      gGrid.appendChild(modeItem);
-    }
-
-    let settingsGainSlider: HTMLInputElement | null = null;
-    let settingsGainVal: HTMLElement | null = null;
-    let settingsExpoSlider: HTMLInputElement | null = null;
-    let settingsExpoVal: HTMLElement | null = null;
-
-    // Interactive Walk Gain + Cap Curve Editor inside Game Settings
-    {
-      const walkWrap = document.createElement('div');
-      walkWrap.className = 'wheel-curve-card walk-curve-card settings-wheel-curve-wrap';
-      const head = document.createElement('div');
-      head.className = 'wheel-curve-title walk-curve-title';
-      head.innerHTML =
-        '<span>Walk Speed Model: move_speed = min(move_gain × step_frequency, move_speed_max)</span><span>Drag slope or adjust sliders</span>';
-      const cnv = document.createElement('canvas');
-      cnv.className = 'wheel-curve-canvas';
-      walkWrap.append(head, cnv);
-      gGrid.appendChild(walkWrap);
-
-      this.settingsWalkChart = new WalkCurveChart(
-        cnv,
-        () => this.gesture.getConfig(),
-        (nextGain) => {
-          this.gesture.updateConfig({ moveGain: nextGain });
-          this.syncRotateModeLegend();
-          if (settingsGainSlider && settingsGainVal) {
-            settingsGainSlider.value = String(nextGain);
-            settingsGainVal.textContent = `${Math.round(nextGain)} px/s/Hz`;
-          }
-          this.settingsWalkChart?.render();
-          this.renderGestureSliders();
-        }
-      );
-      requestAnimationFrame(() => this.settingsWalkChart?.render());
-    }
-
-    // Interactive FPV Rate Curve Editor for Rotate 2 inside Game Settings
-    {
-      const curveWrap = document.createElement('div');
-      curveWrap.className = 'wheel-curve-card settings-wheel-curve-wrap';
-      const head = document.createElement('div');
-      head.className = 'wheel-curve-title';
-      head.innerHTML =
-        '<span>Rotate 2 (Steering Wheel Hands): FPV Exponential Rate Curve</span><span>Drag curve or adjust sliders below</span>';
-      const cnv = document.createElement('canvas');
-      cnv.className = 'wheel-curve-canvas';
-      curveWrap.append(head, cnv);
-      gGrid.appendChild(curveWrap);
-
-      this.settingsWheelChart = new WheelCurveChart(
-        cnv,
-        () => this.gesture.getConfig(),
-        (nextExpo) => {
-          this.gesture.updateConfig({ wheelExpo: nextExpo });
-          if (settingsExpoSlider && settingsExpoVal) {
-            settingsExpoSlider.value = String(nextExpo);
-            settingsExpoVal.textContent = nextExpo.toFixed(2);
-          }
-          this.settingsWheelChart?.render();
-          this.renderGestureSliders();
-        }
-      );
-      requestAnimationFrame(() => this.settingsWheelChart?.render());
-    }
-
-    for (const spec of GESTURE_SLIDERS) {
-      const item = document.createElement('div');
-      item.className = 'setting-item';
-
-      const labelRow = document.createElement('div');
-      labelRow.className = 'setting-label-row';
-      const nameSpan = document.createElement('span');
-      nameSpan.textContent = spec.label;
-      const valSpan = document.createElement('span');
-      valSpan.className = 'setting-val';
-      valSpan.textContent = this.formatGestureSpecVal(gCfg[spec.key], spec);
-      labelRow.append(nameSpan, valSpan);
-
-      const slider = document.createElement('input');
-      slider.type = 'range';
-      slider.min = String(spec.min);
-      slider.max = String(spec.max);
-      slider.step = String(spec.step);
-      slider.value = String(gCfg[spec.key]);
-
-      if (spec.key === 'moveGain') {
-        settingsGainSlider = slider;
-        settingsGainVal = valSpan;
-      }
-      if (spec.key === 'wheelExpo') {
-        settingsExpoSlider = slider;
-        settingsExpoVal = valSpan;
-      }
-
-      slider.addEventListener('input', () => {
-        const num = parseFloat(slider.value);
-        valSpan.textContent = this.formatGestureSpecVal(num, spec);
-        this.gesture.updateConfig({ [spec.key]: num });
-        this.flashAutoSaved();
-        this.syncRotateModeLegend();
-        this.settingsWalkChart?.render();
-        this.settingsWheelChart?.render();
-        this.renderGestureSliders();
-      });
-
-      item.append(labelRow, slider);
-      gGrid.appendChild(item);
-    }
-
-    gCard.appendChild(gGrid);
-    this.settingsBody.appendChild(gCard);
+    // Compact cross-link directing webcam gesture tuning to the live Gesture Lab dock
+    const callout = document.createElement('div');
+    callout.className = 'settings-gesture-callout';
+    const textWrap = document.createElement('div');
+    textWrap.className = 'settings-gesture-callout-text';
+    textWrap.innerHTML = `
+      <strong>Webcam Gesture Controls</strong>
+      <span>Tune pose thresholds, walk &amp; steering curves, sensitivities, and practice bot live alongside the camera preview.</span>
+    `;
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn btn-debug';
+    openBtn.textContent = 'Open Gesture Tuning →';
+    openBtn.addEventListener('click', () => {
+      this.closeMenu();
+      this.openGestureLab('tune', false);
+    });
+    callout.append(textWrap, openBtn);
+    this.settingsBody.appendChild(callout);
   }
 
   private showCaptureBanner(msg: string): void {
@@ -2324,24 +2105,26 @@ export class GameUI {
       this.syncGestureStatusControls();
       this.updateGestureTelemetryCards(gestureStatus.zoneSplit, gestureSnaps);
     }
-    this.debugPanel.update(performance.now());
+    const dockVisible = !this.gestureDock.classList.contains('hidden');
+    const labOpen = dockVisible && this.gesture.isDebugMode();
+    const diagVisible = labOpen && this.debugLabState.activeTab === 'diagnostics';
+    const tuneVisible = labOpen && this.debugLabState.activeTab === 'tune';
+
+    this.debugPanel.update(performance.now(), diagVisible);
 
     // Live operating-point dot on the Walk Speed Curve chart
-    if (this.dockWalkChart || this.settingsWalkChart) {
+    if (tuneVisible && this.dockWalkChart) {
       const inspected = gestureSnaps[this.debugPanel.getInspectedPlayer()];
       const liveWalk = {
         stepFrequencyHz: inspected.stepFrequency,
         moveSpeed: inspected.moveSpeed,
         tracked: inspected.tracked,
       };
-      this.dockWalkChart?.render(liveWalk);
-      if (!this.settingsModal.classList.contains('hidden')) {
-        this.settingsWalkChart?.render(liveWalk);
-      }
+      this.dockWalkChart.render(liveWalk);
     }
 
     // Live operating-point dot on the FPV Rate Curve chart
-    if (this.dockWheelChart || this.settingsWheelChart) {
+    if (tuneVisible && this.dockWheelChart) {
       const inspected = gestureSnaps[this.debugPanel.getInspectedPlayer()];
       const liveSample = inspected.tracked
         ? {
@@ -2350,10 +2133,7 @@ export class GameUI {
             engaged: inspected.debug.wheelEngaged,
           }
         : null;
-      this.dockWheelChart?.render(liveSample);
-      if (!this.settingsModal.classList.contains('hidden')) {
-        this.settingsWheelChart?.render(liveSample);
-      }
+      this.dockWheelChart.render(liveSample);
     }
 
     for (const [idx, el] of [

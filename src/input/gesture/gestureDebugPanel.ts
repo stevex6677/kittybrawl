@@ -109,7 +109,7 @@ export class GestureDebugPanel {
     return JSON.stringify(report, null, 2);
   }
 
-  public update(nowMs: number): void {
+  public update(nowMs: number, renderVisibleDom = true): void {
     const snaps = this.gesture.getSnapshots(nowMs);
 
     // Record ~30Hz samples into rolling oscilloscope buffer when not frozen
@@ -159,7 +159,7 @@ export class GestureDebugPanel {
       }
     }
 
-    if (!this.gesture.isDebugMode()) return;
+    if (!this.gesture.isDebugMode() || !renderVisibleDom) return;
 
     const activeSnap = this.frozen && this.frozenSnapshot
       ? this.frozenSnapshot

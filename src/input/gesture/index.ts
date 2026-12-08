@@ -18,6 +18,7 @@ export {
   WheelCurveChart,
 } from './wheelCurve';
 export type {
+  DebugLabTab,
   PersistedDebugLabState,
   PracticeBotMode,
   PracticeSandboxState,
