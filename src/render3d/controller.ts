@@ -74,13 +74,13 @@ export class Render3DController {
 
     (
       window as unknown as {
-        __bodyBrawlDebug?: {
+        __kittyBrawlDebug?: {
           controller: Render3DController;
           getEngine: () => GameEngine | null;
           getRenderer3d: () => IRenderer3D | null;
         };
       }
-    ).__bodyBrawlDebug = {
+    ).__kittyBrawlDebug = {
       controller: this,
       getEngine: () => this.lastEngine,
       getRenderer3d: () => this.renderer3d,

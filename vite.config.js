@@ -25,7 +25,7 @@ function settingsFileSyncPlugin() {
   let lastApiWrite = { content: '', clientId: '' };
 
   return {
-    name: 'body-brawl-settings-sync',
+    name: 'kitty-brawl-settings-sync',
     configureServer(server) {
       server.middlewares.use('/__api/settings', (req, res) => {
         if (req.method === 'GET') {
@@ -130,7 +130,7 @@ function settingsFileSyncPlugin() {
 
         ctx.server.ws.send({
           type: 'custom',
-          event: 'body-brawl:settings-updated',
+          event: 'kitty-brawl:settings-updated',
           data: {
             settings: parsed,
             sourceClientId,

@@ -1,8 +1,7 @@
 import { getBundledSettings, persistSettingsToFile } from './settingsStore';
 import { GameConfig, PlayerBindings } from './types';
 
-const BINDINGS_STORAGE_KEY = 'body_brawl_bindings_v1';
-const LEGACY_BINDINGS_STORAGE_KEY = 'dart_fu_bindings_v1';
+const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v1';
 
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
@@ -120,9 +119,7 @@ export function resetConfig(): GameConfig {
 
 export function loadBindings(): [PlayerBindings, PlayerBindings] {
   try {
-    const raw =
-      localStorage.getItem(BINDINGS_STORAGE_KEY) ??
-      localStorage.getItem(LEGACY_BINDINGS_STORAGE_KEY);
+    const raw = localStorage.getItem(BINDINGS_STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_BINDINGS);
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length === 2) {

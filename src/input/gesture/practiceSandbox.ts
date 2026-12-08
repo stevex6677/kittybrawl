@@ -20,8 +20,7 @@ export interface PersistedDebugLabState extends PracticeSandboxState {
   openGroups: Record<string, boolean>;
 }
 
-const DEBUG_LAB_STORAGE_KEY = 'body_brawl_debug_lab_state_v1';
-const LEGACY_DEBUG_LAB_STORAGE_KEY = 'dart_fu_debug_lab_state_v1';
+const DEBUG_LAB_STORAGE_KEY = 'kitty_brawl_debug_lab_state_v1';
 
 export const DEFAULT_DEBUG_LAB_STATE: PersistedDebugLabState = {
   dockOpen: false,
@@ -43,9 +42,7 @@ export const DEFAULT_DEBUG_LAB_STATE: PersistedDebugLabState = {
 
 export function loadDebugLabState(): PersistedDebugLabState {
   try {
-    const raw =
-      localStorage.getItem(DEBUG_LAB_STORAGE_KEY) ??
-      localStorage.getItem(LEGACY_DEBUG_LAB_STORAGE_KEY);
+    const raw = localStorage.getItem(DEBUG_LAB_STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_DEBUG_LAB_STATE);
     const parsed = JSON.parse(raw);
     return {

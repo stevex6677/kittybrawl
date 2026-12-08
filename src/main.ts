@@ -1,4 +1,5 @@
 import './style.css';
+import './storageMigration'; // must stay first: renames legacy localStorage keys before anything reads them
 import { SoundEffects } from './audio';
 import { loadConfig } from './config';
 import { GameEngine } from './engine';

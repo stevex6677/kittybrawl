@@ -48,7 +48,7 @@ export const QUALITY_SPECS: Record<QualityPreset, QualitySpec> = {
   },
 };
 
-const R3D_QUALITY_KEY = 'body_brawl_r3d_quality_v1';
+const R3D_QUALITY_KEY = 'kitty_brawl_r3d_quality_v1';
 
 export function loadRender3DQuality(): QualityPreset {
   try {

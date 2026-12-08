@@ -22,7 +22,7 @@ import { createFurNoiseTexture, createSoftShadowTexture } from './textures';
 
 declare global {
   interface Window {
-    __bodyBrawl3dStats?: Render3DStats;
+    __kittyBrawl3dStats?: Render3DStats;
   }
 }
 
@@ -355,7 +355,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       this.cats[1].getSitAmount(),
     ]);
 
-    window.__bodyBrawl3dStats = this.getStats();
+    window.__kittyBrawl3dStats = this.getStats();
   }
 
   public getStats(): Render3DStats {

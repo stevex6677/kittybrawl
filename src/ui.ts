@@ -29,9 +29,8 @@ import { QualityPreset } from './render3d/prefs';
 import { onExternalSettingsFileChange } from './settingsStore';
 import { ArenaMap, CatBreed, GameConfig, KeyboardBindings, PlayerId } from './types';
 
-const TELEMETRY_STORAGE_KEY = 'body_brawl_show_telemetry';
-const LEGACY_TELEMETRY_STORAGE_KEY = 'dart_fu_show_telemetry';
-const BREEDS_STORAGE_KEY = 'body_brawl_breeds_v1';
+const TELEMETRY_STORAGE_KEY = 'kitty_brawl_show_telemetry';
+const BREEDS_STORAGE_KEY = 'kitty_brawl_breeds_v1';
 
 function loadBreeds(): [CatBreed, CatBreed] | null {
   try {
@@ -884,9 +883,7 @@ export class GameUI {
     });
 
     try {
-      const savedTelemetry =
-        localStorage.getItem(TELEMETRY_STORAGE_KEY) ??
-        localStorage.getItem(LEGACY_TELEMETRY_STORAGE_KEY);
+      const savedTelemetry = localStorage.getItem(TELEMETRY_STORAGE_KEY);
       this.showTelemetry = savedTelemetry === '1';
     } catch {
       this.showTelemetry = false;

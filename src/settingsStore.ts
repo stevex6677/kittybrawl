@@ -134,8 +134,8 @@ export function onExternalSettingsFileChange(
     listener(data.settings);
   };
 
-  import.meta.hot.on('body-brawl:settings-updated', handler);
+  import.meta.hot.on('kitty-brawl:settings-updated', handler);
   return () => {
-    import.meta.hot?.off('body-brawl:settings-updated', handler);
+    import.meta.hot?.off('kitty-brawl:settings-updated', handler);
   };
 }

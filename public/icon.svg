@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Kitty Brawl</title>
+  <defs>
+    <clipPath id="tile">
+      <rect width="512" height="512" rx="112" />
+    </clipPath>
+    <linearGradient id="p1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff8a92" />
+      <stop offset="1" stop-color="#d63c4a" />
+    </linearGradient>
+    <linearGradient id="p2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#57b6ff" />
+      <stop offset="1" stop-color="#1f6fc0" />
+    </linearGradient>
+    <radialGradient id="fur" cx="0.5" cy="0.38" r="0.65">
+      <stop offset="0" stop-color="#fff6e6" />
+      <stop offset="0.7" stop-color="#f3d9b6" />
+      <stop offset="1" stop-color="#e0bd8f" />
+    </radialGradient>
+    <radialGradient id="eye" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#fff3a8" />
+      <stop offset="1" stop-color="#ffbe0b" />
+    </radialGradient>
+    <linearGradient id="slash" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff1c2" />
+      <stop offset="1" stop-color="#ffbe0b" />
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <!-- P1 vs P2 split: red top-left, blue bottom-right, jagged clash line -->
+    <rect width="512" height="512" fill="url(#p2)" />
+    <path d="M0 0 H512 L430 70 L452 150 L360 196 L378 290 L270 330 L262 420 L150 452 L120 512 H0 Z" fill="url(#p1)" />
+
+    <!-- Claw scratches raking across the top-right -->
+    <g stroke="#3a2a33" stroke-width="34" stroke-linecap="round" fill="none" opacity="0.35">
+      <path d="M318 40 Q392 70 470 168" />
+      <path d="M362 20 Q430 50 496 132" />
+      <path d="M278 66 Q352 100 430 200" />
+    </g>
+    <g stroke="url(#slash)" stroke-width="22" stroke-linecap="round" fill="none">
+      <path d="M318 34 Q392 64 470 162" />
+      <path d="M362 14 Q430 44 496 126" />
+      <path d="M278 60 Q352 94 430 194" />
+    </g>
+  </g>
+
+  <!-- Cat head -->
+  <g stroke="#3a2a33" stroke-width="12" stroke-linejoin="round" stroke-linecap="round">
+    <!-- ears -->
+    <path d="M118 250 L104 96 Q108 84 120 90 L232 178 Z" fill="url(#fur)" />
+    <path d="M394 250 L408 96 Q404 84 392 90 L280 178 Z" fill="url(#fur)" />
+    <path d="M136 214 L130 128 L196 184 Z" fill="#ff9fb0" stroke="none" />
+    <path d="M376 214 L382 128 L316 184 Z" fill="#ff9fb0" stroke="none" />
+    <!-- face -->
+    <path d="M256 168 C370 168 426 228 426 312 C426 404 350 452 256 452 C162 452 86 404 86 312 C86 228 142 168 256 168 Z" fill="url(#fur)" />
+  </g>
+
+  <!-- tabby forehead stripes -->
+  <g fill="#c98f5a">
+    <path d="M256 176 L244 222 L256 230 L268 222 Z" />
+    <path d="M216 182 L214 214 L226 218 L232 180 Z" />
+    <path d="M296 182 L298 214 L286 218 L280 180 Z" />
+  </g>
+
+  <!-- fierce eyes -->
+  <g stroke="#3a2a33" stroke-width="10" stroke-linejoin="round">
+    <path d="M150 292 Q150 252 196 262 L236 280 Q238 324 196 330 Q152 330 150 292 Z" fill="url(#eye)" />
+    <path d="M362 292 Q362 252 316 262 L276 280 Q274 324 316 330 Q360 330 362 292 Z" fill="url(#eye)" />
+  </g>
+  <ellipse cx="200" cy="298" rx="10" ry="26" fill="#3a2a33" />
+  <ellipse cx="312" cy="298" rx="10" ry="26" fill="#3a2a33" />
+  <circle cx="178" cy="284" r="7" fill="#fff" />
+  <circle cx="334" cy="284" r="7" fill="#fff" />
+  <!-- angry brows -->
+  <g stroke="#3a2a33" stroke-width="16" stroke-linecap="round">
+    <path d="M146 250 L236 270" />
+    <path d="M366 250 L276 270" />
+  </g>
+
+  <!-- nose + snarl -->
+  <path d="M238 346 H274 Q274 358 256 368 Q238 358 238 346 Z" fill="#ff7a90" stroke="#3a2a33" stroke-width="8" stroke-linejoin="round" />
+  <path d="M206 384 Q230 404 256 380 Q282 404 306 384 Q300 420 256 418 Q212 420 206 384 Z" fill="#7a2638" stroke="#3a2a33" stroke-width="9" stroke-linejoin="round" />
+  <path d="M220 390 L228 410 L236 394 Z" fill="#fff" />
+  <path d="M292 390 L284 410 L276 394 Z" fill="#fff" />
+
+  <!-- whiskers -->
+  <g stroke="#3a2a33" stroke-width="7" stroke-linecap="round" fill="none">
+    <path d="M176 362 Q130 352 82 360" />
+    <path d="M176 380 Q132 384 90 400" />
+    <path d="M336 362 Q382 352 430 360" />
+    <path d="M336 380 Q380 384 422 400" />
+  </g>
+</svg>
