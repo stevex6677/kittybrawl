@@ -1,9 +1,7 @@
+import { getBundledSettings, persistSettingsToFile } from './settingsStore';
 import { GameConfig, PlayerBindings } from './types';
 
-const CONFIG_STORAGE_KEY = 'body_brawl_config_v1';
-const LEGACY_CONFIG_STORAGE_KEY = 'dart_fu_config_v1';
-const BINDINGS_STORAGE_KEY = 'body_brawl_bindings_v1';
-const LEGACY_BINDINGS_STORAGE_KEY = 'dart_fu_bindings_v1';
+const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v1';
 
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
@@ -98,55 +96,30 @@ function pickKnown<T extends object>(defaults: T, saved: unknown): Partial<T> {
   return out;
 }
 
-export function loadConfig(): GameConfig {
-  try {
-    const raw =
-      localStorage.getItem(CONFIG_STORAGE_KEY) ??
-      localStorage.getItem(LEGACY_CONFIG_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_CONFIG };
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const next: GameConfig = {
-      ...DEFAULT_CONFIG,
-      ...pickKnown(DEFAULT_CONFIG, parsed),
-    };
-    // Migrate pre-friction saved configs: refresh untouched legacy tapImpulse (115 -> 110)
-    // and translate customized legacy `momentum` (0.05..0.98, default 0.76) into `friction`.
-    if (parsed && typeof parsed === 'object' && !('friction' in parsed)) {
-      if (parsed.tapImpulse === 115) {
-        next.tapImpulse = DEFAULT_CONFIG.tapImpulse;
-      }
-      if (typeof parsed.momentum === 'number' && Math.abs(parsed.momentum - 0.76) > 0.015) {
-        const clampedMom = Math.max(0.05, Math.min(0.98, parsed.momentum));
-        // Old 0.76 -> ~2.2/s; higher momentum -> lower friction (ice), lower momentum -> higher friction
-        next.friction = Math.round(((1 - clampedMom) / 0.24) * 2.2 * 10) / 10;
-        next.friction = Math.max(0.3, Math.min(6.0, next.friction));
-      }
-    }
-    return next;
-  } catch {
-    return { ...DEFAULT_CONFIG };
-  }
+export function sanitizeGameConfig(raw: unknown): GameConfig {
+  return {
+    ...DEFAULT_CONFIG,
+    ...pickKnown(DEFAULT_CONFIG, raw),
+  };
 }
 
-export function saveConfig(config: GameConfig): void {
-  try {
-    localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(config));
-  } catch {
-    // Ignore storage errors
-  }
+export function loadConfig(): GameConfig {
+  return sanitizeGameConfig(getBundledSettings().game);
+}
+
+export function saveConfig(config: GameConfig, immediate = false): void {
+  persistSettingsToFile({ game: config }, immediate);
 }
 
 export function resetConfig(): GameConfig {
   const fresh = { ...DEFAULT_CONFIG };
-  saveConfig(fresh);
+  saveConfig(fresh, true);
   return fresh;
 }
 
 export function loadBindings(): [PlayerBindings, PlayerBindings] {
   try {
-    const raw =
-      localStorage.getItem(BINDINGS_STORAGE_KEY) ??
-      localStorage.getItem(LEGACY_BINDINGS_STORAGE_KEY);
+    const raw = localStorage.getItem(BINDINGS_STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_BINDINGS);
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length === 2) {

@@ -1,15 +1,14 @@
 import './style.css';
+import './storageMigration'; // must stay first: renames legacy localStorage keys before anything reads them
 import { SoundEffects } from './audio';
 import { loadConfig } from './config';
 import { GameEngine } from './engine';
 import { GestureController, PracticeSandbox } from './input/gesture';
 import { InputManager } from './input/inputManager';
 import { Render3DController } from './render3d/controller';
-import { ArenaRenderer } from './renderer';
 import { GameUI } from './ui';
 
 const stage = document.querySelector('.stage-wrap') as HTMLElement;
-const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 
 const audio = new SoundEffects();
 const config = loadConfig();
@@ -17,8 +16,7 @@ const input = new InputManager();
 const gesture = new GestureController();
 const sandbox = new PracticeSandbox();
 const engine = new GameEngine(config, audio);
-const renderer = new ArenaRenderer(canvas);
-const render3d = new Render3DController(stage, canvas, renderer);
+const render3d = new Render3DController(stage, engine);
 const ui = new GameUI(engine, input, audio, gesture, sandbox, render3d);
 
 let lastTimestamp = performance.now();

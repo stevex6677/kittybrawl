@@ -1138,7 +1138,7 @@ function drawFishBone(ctx: Ctx, x: number, y: number, s: number): void {
   ctx.fill();
 }
 
-export function drawStar(ctx: Ctx, x: number, y: number, r: number, color: string): void {
+function drawStar(ctx: Ctx, x: number, y: number, r: number, color: string): void {
   ctx.fillStyle = color;
   ctx.strokeStyle = OUTLINE;
   ctx.lineWidth = 1;
@@ -1154,108 +1154,6 @@ export function drawStar(ctx: Ctx, x: number, y: number, r: number, color: strin
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
-}
-
-/** Translucent cat silhouette used for x-ray when hidden behind furniture. */
-export function drawCatGhost(
-  ctx: Ctx,
-  x: number,
-  y: number,
-  breed: CatBreed,
-  color: string,
-  alpha: number
-): void {
-  const S = BREEDS[breed].scale * CAT_SCALE;
-  const shape = () => {
-    ctx.beginPath();
-    ctx.ellipse(x, y - 12 * S, 15 * S, 9.5 * S, 0, 0, Math.PI * 2);
-    ctx.moveTo(x + 10.5 * S, y - 26 * S);
-    ctx.ellipse(x, y - 26 * S, 10.5 * S, 9.5 * S, 0, 0, Math.PI * 2);
-    for (const side of [-1, 1]) {
-      ctx.moveTo(x + side * 3 * S, y - 33 * S);
-      ctx.lineTo(x + side * 8 * S, y - 42 * S);
-      ctx.lineTo(x + side * 10 * S, y - 29 * S);
-    }
-  };
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = color;
-  shape();
-  ctx.fill();
-  ctx.globalAlpha = Math.min(1, alpha * 1.8);
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 2;
-  shape();
-  ctx.stroke();
-  ctx.restore();
-}
-
-// ---------------------------------------------------------------------------
-// Toy spring projectile
-// ---------------------------------------------------------------------------
-
-/**
- * A chunky plastic coil spring drawn along +x and centered on the origin.
- * `length` stretches or squashes it for the boing animation.
- */
-export function drawToySpring(
-  ctx: Ctx,
-  color: string,
-  accent: string,
-  length: number,
-  radius: number,
-  spin: number
-): void {
-  const coils = 6;
-  const pitch = length / coils;
-  const x0 = -length / 2;
-  const phase = (spin % 1) * pitch;
-  const colorAt = (k: number) => mixColor(color, accent, k / coils);
-
-  const strand = (from: Pt, ctrl: Pt, to: Pt, col: string, width: number, highlight: boolean) => {
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = width + 1.6;
-    ctx.beginPath();
-    ctx.moveTo(from.x, from.y);
-    ctx.quadraticCurveTo(ctrl.x, ctrl.y, to.x, to.y);
-    ctx.stroke();
-    ctx.strokeStyle = col;
-    ctx.lineWidth = width;
-    ctx.stroke();
-    if (highlight) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-      ctx.lineWidth = width * 0.3;
-      ctx.beginPath();
-      ctx.moveTo(from.x + 0.3, from.y + 0.4);
-      ctx.quadraticCurveTo(ctrl.x, ctrl.y - width * 0.3, to.x, to.y + 0.4);
-      ctx.stroke();
-    }
-  };
-
-  ctx.lineCap = 'round';
-  // Back halves of each loop first (darker), then the front halves
-  for (let k = 0; k < coils; k++) {
-    const x = x0 + k * pitch + phase * 0.25;
-    strand(
-      { x: x + pitch * 0.5, y: radius },
-      { x: x + pitch * 0.85, y: 0 },
-      { x: x + pitch, y: -radius },
-      shade(rgbToHex(colorAt(k)), -0.35),
-      2.4,
-      false
-    );
-  }
-  for (let k = 0; k < coils; k++) {
-    const x = x0 + k * pitch + phase * 0.25;
-    strand(
-      { x, y: -radius },
-      { x: x + pitch * 0.12, y: radius * 0.2 },
-      { x: x + pitch * 0.5, y: radius },
-      colorAt(k),
-      2.6,
-      true
-    );
-  }
 }
 
 // ---------------------------------------------------------------------------

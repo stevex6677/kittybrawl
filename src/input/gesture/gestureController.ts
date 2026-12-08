@@ -1,3 +1,7 @@
+import {
+  getBundledSettings,
+  persistSettingsToFile,
+} from '../../settingsStore';
 import { PlayerControlFrame, PlayerId } from '../../types';
 import { CameraOverlayRenderer } from './cameraOverlayRenderer';
 import {
@@ -14,31 +18,17 @@ import { PoseDetector, VideoDeviceOption } from './poseDetector';
 
 export { DEFAULT_GESTURE_CONFIG };
 
-const GESTURE_CONFIG_STORAGE_KEY = 'body_brawl_gesture_config_v8';
-const PREV_GESTURE_CONFIG_STORAGE_KEY_V7 = 'body_brawl_gesture_config_v7';
-const PREV_GESTURE_CONFIG_STORAGE_KEY_V6 = 'body_brawl_gesture_config_v6';
-const PREV_GESTURE_CONFIG_STORAGE_KEY_V5 = 'body_brawl_gesture_config_v5';
-const PREV_GESTURE_CONFIG_STORAGE_KEY = 'body_brawl_gesture_config_v4';
-const LEGACY_GESTURE_CONFIG_STORAGE_KEY = 'dart_fu_gesture_config_v4';
-
-function sanitizeGestureConfig(
-  rawObj: Record<string, unknown>,
-  fromLegacyStorage = false
-): GestureControlConfig {
-  let migratedLift =
+export function sanitizeGestureConfig(rawInput: unknown): GestureControlConfig {
+  const rawObj =
+    rawInput && typeof rawInput === 'object'
+      ? (rawInput as Record<string, unknown>)
+      : {};
+  const migratedLift =
     typeof rawObj.feetRaiseThresholdCm === 'number'
       ? rawObj.feetRaiseThresholdCm
       : typeof rawObj.minFootLiftCm === 'number'
         ? rawObj.minFootLiftCm
         : DEFAULT_GESTURE_CONFIG.feetRaiseThresholdCm;
-
-  // Upgrade untouched legacy threshold defaults (15cm / 11cm / 4cm) to the 2cm casual-walk deadzone
-  if (
-    fromLegacyStorage &&
-    (migratedLift === 15 || migratedLift === 11 || migratedLift === 4)
-  ) {
-    migratedLift = DEFAULT_GESTURE_CONFIG.feetRaiseThresholdCm;
-  }
 
   const next: GestureControlConfig = { ...DEFAULT_GESTURE_CONFIG };
   for (const key of Object.keys(DEFAULT_GESTURE_CONFIG) as (keyof GestureControlConfig)[]) {
@@ -46,42 +36,21 @@ function sanitizeGestureConfig(
       (next as unknown as Record<string, unknown>)[key] = rawObj[key];
     }
   }
-  if (fromLegacyStorage && rawObj.moveGain === 125) {
-    next.moveGain = DEFAULT_GESTURE_CONFIG.moveGain;
-  }
-  if (fromLegacyStorage && rawObj.walkExpo === 0.38) {
-    next.walkExpo = DEFAULT_GESTURE_CONFIG.walkExpo;
-  }
   next.feetRaiseThresholdCm = migratedLift;
   return next;
 }
 
 function loadGestureConfig(): GestureControlConfig {
-  try {
-    const v8Raw = localStorage.getItem(GESTURE_CONFIG_STORAGE_KEY);
-    if (v8Raw) {
-      return sanitizeGestureConfig(JSON.parse(v8Raw) as Record<string, unknown>, false);
-    }
-    const legacyRaw =
-      localStorage.getItem(PREV_GESTURE_CONFIG_STORAGE_KEY_V7) ??
-      localStorage.getItem(PREV_GESTURE_CONFIG_STORAGE_KEY_V6) ??
-      localStorage.getItem(PREV_GESTURE_CONFIG_STORAGE_KEY_V5) ??
-      localStorage.getItem(PREV_GESTURE_CONFIG_STORAGE_KEY) ??
-      localStorage.getItem(LEGACY_GESTURE_CONFIG_STORAGE_KEY);
-    if (!legacyRaw) return { ...DEFAULT_GESTURE_CONFIG };
-    const parsed = JSON.parse(legacyRaw) as Record<string, unknown>;
-    return sanitizeGestureConfig(parsed, true);
-  } catch {
-    return { ...DEFAULT_GESTURE_CONFIG };
+  const bundled = getBundledSettings();
+  const next = sanitizeGestureConfig(bundled.gesture);
+  if (typeof bundled.game?.maxSpeed === 'number') {
+    next.moveSpeedMax = bundled.game.maxSpeed;
   }
+  return next;
 }
 
-function saveGestureConfig(cfg: GestureControlConfig): void {
-  try {
-    localStorage.setItem(GESTURE_CONFIG_STORAGE_KEY, JSON.stringify(cfg));
-  } catch {
-    // Ignore storage errors
-  }
+function saveGestureConfig(cfg: GestureControlConfig, immediate = false): void {
+  persistSettingsToFile({ gesture: cfg }, immediate);
 }
 
 /**
@@ -155,15 +124,44 @@ export class GestureController {
     return this.config;
   }
 
-  public updateConfig(patch: Partial<GestureControlConfig>): GestureControlConfig {
+  public updateConfig(
+    patch: Partial<GestureControlConfig>,
+    options?: { persist?: boolean; immediate?: boolean }
+  ): GestureControlConfig {
+    let changed = false;
+    for (const key of Object.keys(patch) as (keyof GestureControlConfig)[]) {
+      if (patch[key] !== undefined && this.config[key] !== patch[key]) {
+        changed = true;
+        break;
+      }
+    }
     this.config = { ...this.config, ...patch };
-    saveGestureConfig(this.config);
+    if (changed && (options?.persist ?? true)) {
+      saveGestureConfig(this.config, options?.immediate ?? false);
+    }
     return this.config;
   }
 
-  public resetConfigToDefaults(): GestureControlConfig {
-    this.config = { ...DEFAULT_GESTURE_CONFIG };
-    saveGestureConfig(this.config);
+  public applyExternalConfig(
+    rawGesture: unknown,
+    maxSpeed?: number
+  ): GestureControlConfig {
+    const next = sanitizeGestureConfig(rawGesture);
+    if (typeof maxSpeed === 'number') {
+      next.moveSpeedMax = maxSpeed;
+    }
+    this.config = next;
+    return this.config;
+  }
+
+  public resetConfigToDefaults(
+    maxSpeed = DEFAULT_GESTURE_CONFIG.moveSpeedMax
+  ): GestureControlConfig {
+    this.config = {
+      ...DEFAULT_GESTURE_CONFIG,
+      moveSpeedMax: maxSpeed,
+    };
+    saveGestureConfig(this.config, true);
     return this.config;
   }
 

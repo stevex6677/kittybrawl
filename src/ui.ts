@@ -1,6 +1,6 @@
 import { ARENA_MAPS } from './arena';
 import { SoundEffects } from './audio';
-import { resetConfig, saveConfig } from './config';
+import { resetConfig, sanitizeGameConfig, saveConfig } from './config';
 import { GameEngine } from './engine';
 import {
   CameraZoneMode,
@@ -25,12 +25,12 @@ import {
 import { BREED_ORDER, BREEDS, drawCatPortrait } from './render/cat';
 import { themeForArena } from './render/themes';
 import { Render3DController } from './render3d/controller';
-import { is3DSupportedArena, QualityPreset } from './render3d/prefs';
+import { QualityPreset } from './render3d/prefs';
+import { onExternalSettingsFileChange } from './settingsStore';
 import { ArenaMap, CatBreed, GameConfig, KeyboardBindings, PlayerId } from './types';
 
-const TELEMETRY_STORAGE_KEY = 'body_brawl_show_telemetry';
-const LEGACY_TELEMETRY_STORAGE_KEY = 'dart_fu_show_telemetry';
-const BREEDS_STORAGE_KEY = 'body_brawl_breeds_v1';
+const TELEMETRY_STORAGE_KEY = 'kitty_brawl_show_telemetry';
+const BREEDS_STORAGE_KEY = 'kitty_brawl_breeds_v1';
 
 function loadBreeds(): [CatBreed, CatBreed] | null {
   try {
@@ -525,9 +525,6 @@ export class GameUI {
   private btnMenuGesture = document.getElementById(
     'btn-menu-gesture'
   ) as HTMLButtonElement | null;
-  private btnRender3d = document.getElementById(
-    'btn-render-3d'
-  ) as HTMLButtonElement | null;
   private selectRender3dQuality = document.getElementById(
     'select-render-3d-quality'
   ) as HTMLSelectElement | null;
@@ -672,10 +669,13 @@ export class GameUI {
     this.gesture = gesture;
     this.sandbox = sandbox;
     this.render3d = render3d;
-    // Keep gesture moveSpeedMax synced with GameConfig on boot
-    this.gesture.updateConfig({
-      moveSpeedMax: this.engine.config.maxSpeed,
-    });
+    // Keep gesture moveSpeedMax synced with GameConfig on boot without rewriting disk
+    this.gesture.updateConfig(
+      {
+        moveSpeedMax: this.engine.config.maxSpeed,
+      },
+      { persist: false }
+    );
     this.debugPanel = new GestureDebugPanel(
       gesture,
       document.getElementById('gesture-oscilloscope-canvas') as HTMLCanvasElement,
@@ -698,6 +698,43 @@ export class GameUI {
     this.renderBindingsModal();
     this.renderHintBar();
     this.restorePersistedDebugLabSession();
+    if (this.debugAutosavePill) {
+      this.debugAutosavePill.textContent = import.meta.env.DEV
+        ? 'config/settings.json ✓'
+        : 'In-memory';
+    }
+    onExternalSettingsFileChange((external) => {
+      this.applyExternalSettings(external);
+    });
+  }
+
+  private applyExternalSettings(external: {
+    game?: Record<string, unknown>;
+    gesture?: Record<string, unknown>;
+  }): void {
+    const prevRotateMode = this.gesture.getConfig().rotateMode;
+    if (external.game) {
+      const nextGame = sanitizeGameConfig(external.game);
+      this.engine.updateConfig(nextGame);
+    }
+    if (external.gesture || external.game) {
+      const nextGesture = this.gesture.applyExternalConfig(
+        external.gesture ?? this.gesture.getConfig(),
+        this.engine.config.maxSpeed
+      );
+      this.gestureZoneSelect.value = nextGesture.zoneMode;
+      this.gestureRotateSelect.value = nextGesture.rotateMode;
+    }
+    this.syncMirroredControlsInPlace();
+    if (!this.settingsModal.classList.contains('hidden')) {
+      this.renderSettingsSliders();
+    }
+    if (
+      external.gesture ||
+      this.gesture.getConfig().rotateMode !== prevRotateMode
+    ) {
+      this.renderGestureSliders();
+    }
   }
 
   private persistDebugLab(patch: Partial<PersistedDebugLabState> = {}): void {
@@ -710,19 +747,22 @@ export class GameUI {
       },
     };
     saveDebugLabState(this.debugLabState);
-    this.flashAutoSaved();
   }
 
   private flashAutoSaved(): void {
     if (!this.debugAutosavePill) return;
-    this.debugAutosavePill.textContent = 'Saved ✓';
+    this.debugAutosavePill.textContent = import.meta.env.DEV
+      ? 'Saved to config ✓'
+      : 'Updated ✓';
     this.debugAutosavePill.classList.add('flash');
     if (this.autosaveTimer !== null) {
       window.clearTimeout(this.autosaveTimer);
     }
     this.autosaveTimer = window.setTimeout(() => {
       this.debugAutosavePill.classList.remove('flash');
-      this.debugAutosavePill.textContent = 'Auto-saved ✓';
+      this.debugAutosavePill.textContent = import.meta.env.DEV
+        ? 'config/settings.json ✓'
+        : 'In-memory';
       this.autosaveTimer = null;
     }, 650);
   }
@@ -795,9 +835,12 @@ export class GameUI {
       ?.addEventListener('click', () => {
         const fresh = resetConfig();
         this.engine.updateConfig(fresh);
-        this.gesture.updateConfig({
-          moveSpeedMax: fresh.maxSpeed,
-        });
+        this.gesture.updateConfig(
+          {
+            moveSpeedMax: fresh.maxSpeed,
+          },
+          { immediate: true }
+        );
         this.syncMirroredControlsInPlace();
         this.renderSettingsSliders();
         this.flashAutoSaved();
@@ -848,9 +891,7 @@ export class GameUI {
     });
 
     try {
-      const savedTelemetry =
-        localStorage.getItem(TELEMETRY_STORAGE_KEY) ??
-        localStorage.getItem(LEGACY_TELEMETRY_STORAGE_KEY);
+      const savedTelemetry = localStorage.getItem(TELEMETRY_STORAGE_KEY);
       this.showTelemetry = savedTelemetry === '1';
     } catch {
       this.showTelemetry = false;
@@ -878,29 +919,12 @@ export class GameUI {
     });
 
     const syncRender3dControls = () => {
-      const enabled = this.render3d.isEnabled();
-      const supported = is3DSupportedArena(this.engine.arena.id);
-      if (this.btnRender3d) {
-        this.btnRender3d.classList.toggle('active', enabled);
-        this.btnRender3d.textContent = !enabled
-          ? '3D (beta): OFF'
-          : supported
-            ? '3D (beta): ON'
-            : '3D (beta): ON (2D fallback)';
-      }
       if (this.selectRender3dQuality) {
-        this.selectRender3dQuality.classList.toggle('hidden', !enabled);
         this.selectRender3dQuality.value = this.render3d.getQuality();
       }
     };
     syncRender3dControls();
     this.render3d.onChange(syncRender3dControls);
-
-    this.btnRender3d?.addEventListener('click', () => {
-      this.btnRender3d?.blur();
-      this.render3d.toggleEnabled(this.engine);
-      syncRender3dControls();
-    });
 
     this.selectRender3dQuality?.addEventListener('change', () => {
       if (!this.selectRender3dQuality) return;
@@ -937,15 +961,8 @@ export class GameUI {
     this.renderBreedPicker();
     this.renderMapGrid();
     this.renderHintBar();
-    if (this.btnRender3d) {
-      const enabled = this.render3d.isEnabled();
-      const supported = is3DSupportedArena(this.engine.arena.id);
-      this.btnRender3d.classList.toggle('active', enabled);
-      this.btnRender3d.textContent = !enabled
-        ? '3D (beta): OFF'
-        : supported
-          ? '3D (beta): ON'
-          : '3D (beta): ON (2D fallback)';
+    if (this.selectRender3dQuality) {
+      this.selectRender3dQuality.value = this.render3d.getQuality();
     }
     const [p1, p2] = this.engine.players;
     this.menuScore.textContent = `P1 ${p1.wins} – ${p2.wins} P2`;
@@ -1130,9 +1147,12 @@ export class GameUI {
 
     this.gestureZoneSelect.value = this.gesture.getConfig().zoneMode;
     this.gestureZoneSelect.addEventListener('change', () => {
-      this.gesture.updateConfig({
-        zoneMode: this.gestureZoneSelect.value as CameraZoneMode,
-      });
+      this.gesture.updateConfig(
+        {
+          zoneMode: this.gestureZoneSelect.value as CameraZoneMode,
+        },
+        { immediate: true }
+      );
       this.flashAutoSaved();
       this.gestureZoneSelect.blur();
     });
@@ -1411,7 +1431,7 @@ export class GameUI {
   }
 
   private setRotateMode(mode: RotateGestureMode): void {
-    this.gesture.updateConfig({ rotateMode: mode });
+    this.gesture.updateConfig({ rotateMode: mode }, { immediate: true });
     this.gestureRotateSelect.value = mode;
     this.flashAutoSaved();
     this.syncRotateModeLegend();
@@ -1461,10 +1481,9 @@ export class GameUI {
   }
 
   private resetGestureTuningToDefaults(): void {
-    const fresh = this.gesture.resetConfigToDefaults();
-    this.gesture.updateConfig({
-      moveSpeedMax: this.engine.config.maxSpeed,
-    });
+    const fresh = this.gesture.resetConfigToDefaults(
+      this.engine.config.maxSpeed
+    );
     this.gestureZoneSelect.value = fresh.zoneMode;
     this.gestureRotateSelect.value = fresh.rotateMode;
     this.flashAutoSaved();
