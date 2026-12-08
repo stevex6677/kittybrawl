@@ -2,18 +2,25 @@ import { clamp } from './filters';
 import { GestureControlConfig } from './gestureTypes';
 
 /**
- * Evaluates the linear-gain + cap walking speed model:
- *   move_speed = min(move_gain * step_frequency, move_speed_max)
+ * Evaluates the Gait-Speed + Precision-Expo walking model:
+ *   pace = effective gait pace in eff-Hz (= leg_speed_cm_s / 30 ≈ step_freq × raise_height / 15cm)
+ *   u    = clamp(pace / (move_speed_max / move_gain), 0, 1)
+ *   move_speed = move_speed_max * ((1 - walk_expo) * u + walk_expo * u^1.75)
  */
 export function evaluateWalkMoveSpeed(
-  stepFrequencyHz: number,
+  effectivePaceHz: number,
   moveGain: number,
-  moveSpeedMax: number
+  moveSpeedMax: number,
+  walkExpo = 0
 ): number {
-  const freq = Math.max(0, stepFrequencyHz);
-  const gain = Math.max(0, moveGain);
+  const pace = Math.max(0, effectivePaceHz);
+  const gain = Math.max(1e-3, moveGain);
   const maxSpd = Math.max(1, moveSpeedMax);
-  return Math.min(gain * freq, maxSpd);
+  const expo = clamp(walkExpo, 0, 0.9);
+  const capHz = maxSpd / gain;
+  const u = clamp(pace / capHz, 0, 1);
+  const curved = (1 - expo) * u + expo * Math.pow(u, 1.75);
+  return maxSpd * curved;
 }
 
 export interface LiveWalkSample {
@@ -179,28 +186,28 @@ export class WalkCurveChart {
       ctx.setLineDash([]);
     }
 
-    // Active piecewise-capped linear curve: min(move_gain * freq, move_speed_max)
+    // Active precision-curved ramp + cap: pace (freq × height/15cm) -> move_speed
+    const expo = clamp(cfg.walkExpo ?? 0, 0, 0.9);
     ctx.strokeStyle = '#80ed99';
     ctx.lineWidth = 2.4 * dpr;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
-    ctx.moveTo(padL, padT + plotH);
-    if (capHz <= maxHz) {
-      const capX = padL + (capHz / maxHz) * plotW;
-      ctx.lineTo(capX, padT);
-      ctx.lineTo(padL + plotW, padT);
-    } else {
-      const endSpd = evaluateWalkMoveSpeed(maxHz, gain, maxSpd);
-      const endY = padT + plotH * (1 - endSpd / maxSpd);
-      ctx.lineTo(padL + plotW, endY);
+    const samples = 48;
+    for (let i = 0; i <= samples; i++) {
+      const hz = (i / samples) * maxHz;
+      const spd = evaluateWalkMoveSpeed(hz, gain, maxSpd, expo);
+      const px = padL + (hz / maxHz) * plotW;
+      const py = padT + plotH * (1 - spd / maxSpd);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
     }
     ctx.stroke();
 
     // Draggable slope handle at midpoint of the rising ramp
     if (this.onChangeGain) {
       const handleHz = Math.min(capHz, maxHz) * 0.55;
-      const handleSpd = evaluateWalkMoveSpeed(handleHz, gain, maxSpd);
+      const handleSpd = evaluateWalkMoveSpeed(handleHz, gain, maxSpd, expo);
       const hx = padL + (handleHz / maxHz) * plotW;
       const hy = padT + plotH * (1 - handleSpd / maxSpd);
       ctx.fillStyle = '#0b0f18';
@@ -220,7 +227,7 @@ export class WalkCurveChart {
     // Live operating point dot when camera is tracking player
     if (liveSample && liveSample.tracked) {
       const clampedHz = clamp(liveSample.stepFrequencyHz, 0, maxHz);
-      const spd = evaluateWalkMoveSpeed(liveSample.stepFrequencyHz, gain, maxSpd);
+      const spd = evaluateWalkMoveSpeed(liveSample.stepFrequencyHz, gain, maxSpd, expo);
       const lx = padL + (clampedHz / maxHz) * plotW;
       const ly = padT + plotH * (1 - spd / maxSpd);
       const isCapped = gain * liveSample.stepFrequencyHz >= maxSpd && maxSpd > 0;
@@ -252,7 +259,7 @@ export class WalkCurveChart {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillText(
-      `min(${Math.round(gain)} × freq, ${Math.round(maxSpd)}) · cap @ ${capHz.toFixed(2)} Hz`,
+      `pace = freq × cap(lift) · gain ${Math.round(gain)} · expo ${Math.round(expo * 100)}% · cap ${capHz.toFixed(1)}`,
       6 * dpr,
       4 * dpr
     );
@@ -265,21 +272,21 @@ export class WalkCurveChart {
     ctx.textBaseline = 'bottom';
     ctx.fillText('0', padL - 4 * dpr, padT + plotH);
 
-    // X-axis frequency labels
+    // X-axis pace labels
     ctx.fillStyle = '#94a3b8';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
-    ctx.fillText('0 Hz', padL, h - 3 * dpr);
+    ctx.fillText('0', padL, h - 3 * dpr);
 
     ctx.textAlign = 'center';
     if (liveSample && liveSample.tracked && liveSample.stepFrequencyHz > 0.01) {
       const spd = Math.round(
-        evaluateWalkMoveSpeed(liveSample.stepFrequencyHz, gain, maxSpd)
+        evaluateWalkMoveSpeed(liveSample.stepFrequencyHz, gain, maxSpd, expo)
       );
       const capped = gain * liveSample.stepFrequencyHz >= maxSpd;
       ctx.fillStyle = capped ? '#ffd166' : '#80ed99';
       ctx.fillText(
-        `Live: ${liveSample.stepFrequencyHz.toFixed(2)} Hz → ${spd} px/s${capped ? ' (MAX)' : ''}`,
+        `Live: ${liveSample.stepFrequencyHz.toFixed(2)} pace → ${spd} px/s${capped ? ' (MAX)' : ''}`,
         padL + plotW * 0.5,
         h - 3 * dpr
       );

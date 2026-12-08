@@ -307,7 +307,7 @@ export class GameEngine {
       p.currentMoveFreq = tapMoveFreq;
     }
 
-    if (frame.gestureBrakeRatio !== undefined && frame.gestureBrakeRatio > 0) {
+    if (frame.gestureBrakeRatio !== undefined && frame.gestureBrakeRatio > 0.18) {
       p.currentBrakeFreq = Math.max(
         p.currentBrakeFreq,
         frame.gestureBrakeRatio * REF_BRAKE_TAP_FREQ
@@ -464,7 +464,7 @@ export class GameEngine {
     }
 
     // Extra continuous brake drag while actively mashing Brake or Squatting
-    if (frame.gestureBrakeRatio !== undefined && frame.gestureBrakeRatio > 0.04 && speed > 0) {
+    if (frame.gestureBrakeRatio !== undefined && frame.gestureBrakeRatio > 0.18 && speed > 0) {
       // Faster squat -> larger gestureBrakeRatio -> sharper braking deceleration
       const squatDecel =
         this.config.brakePower * (2.2 + 5.8 * frame.gestureBrakeRatio) * frame.gestureBrakeRatio * dt;

@@ -442,9 +442,9 @@ export class GestureDebugPanel {
       return;
     }
 
-    const reqDownVy = (1.5 * invSens).toFixed(2);
-    const reqSlashVx = (1.2 * invSens).toFixed(2);
-    const reqXConv = (0.42 * invSens).toFixed(2);
+    const reqSwingSpd = (1.4 * invSens).toFixed(2);
+    const reqSlashVx = (0.55 * invSens).toFixed(2);
+    const reqXConv = (0.32 * invSens).toFixed(2);
     const turnDir =
       Math.abs(snap.angularVelocity) < 0.05
         ? 'DEADZONE'
@@ -465,9 +465,9 @@ export class GestureDebugPanel {
       <div class="dbg-row">
         <span class="dbg-label">Walk→Move</span>
         <span class="dbg-vals">
-          lift <b>${d.footLiftCm.toFixed(1)}cm</b> (≥${d.feetRaiseThresholdCm.toFixed(0)}cm) ${pill(d.footLiftCm >= d.feetRaiseThresholdCm, 'Step✓', 'Low')} · freq <b>${d.stepFrequency.toFixed(2)}Hz</b> × gain <b>${Math.round(cfg.moveGain)}</b> → <b>${Math.round(Math.min(cfg.moveGain * d.stepFrequency, this.getMoveSpeedMax()))}/${Math.round(this.getMoveSpeedMax())} px/s</b>
+          freq <b>${d.rawCadenceHz.toFixed(2)}Hz</b> · pkLift <b>${d.stepHeightCm.toFixed(1)}cm</b> (dz ${d.feetRaiseThresholdCm.toFixed(1)}cm) ${pill(d.stepFrequency > 0.03, 'Gait✓', 'Idle')} · pace <b>${d.stepFrequency.toFixed(2)}</b> → <b>${Math.round(d.moveSpeed)}/${Math.round(this.getMoveSpeedMax())} px/s</b>
           ${
-            cfg.moveGain * d.stepFrequency >= this.getMoveSpeedMax() &&
+            d.moveSpeed >= this.getMoveSpeedMax() - 1 &&
             this.getMoveSpeedMax() > 0
               ? warnPill(true, 'MAX CAP')
               : `(${Math.round(snap.walkSpeedRatio * 100)}%)`
@@ -500,15 +500,15 @@ export class GestureDebugPanel {
       <div class="dbg-row">
         <span class="dbg-label">2H Slash</span>
         <span class="dbg-vals">
-          vL(<b>${d.vL.x.toFixed(1)},${d.vL.y.toFixed(1)}</b>) vR(<b>${d.vR.x.toFixed(1)},${d.vR.y.toFixed(1)}</b>) [vY&gt;${reqDownVy}, |vX|&gt;${reqSlashVx}]
-          ${pill(d.bothMovingDown, 'Down✓', 'Down✗')}
+          vL(<b>${d.vL.x.toFixed(1)},${d.vL.y.toFixed(1)}</b>) vR(<b>${d.vR.x.toFixed(1)},${d.vR.y.toFixed(1)}</b>) [|v|&gt;${reqSwingSpd}, |vX|&gt;${reqSlashVx}]
+          ${pill(d.bothMovingDown, 'Swing✓', 'Idle')}
           ${warnPill(d.slashCooldownMs > 0, `CD ${d.slashCooldownMs}ms`)}
         </span>
       </div>
       <div class="dbg-row">
-        <span class="dbg-label">X vs Diag</span>
+        <span class="dbg-label">X vs Swipe</span>
         <span class="dbg-vals">
-          Spring X-conv <b>${d.xConvergence.toFixed(2)}</b> (&gt;${reqXConv}) · Swipe cos <b>${d.parallelCosSim.toFixed(2)}</b> (&gt;0.68) gap <b>${d.wristGapRatio.toFixed(2)}x</b> (&lt;1.7x)
+          Spring X-conv <b>${d.xConvergence.toFixed(2)}</b> (&gt;${reqXConv}) · Swipe cos <b>${d.parallelCosSim.toFixed(2)}</b> (&gt;0.42) gap <b>${d.wristGapRatio.toFixed(2)}x</b> (&lt;2.55x)
         </span>
       </div>
     `;

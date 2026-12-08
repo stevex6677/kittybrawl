@@ -7,6 +7,7 @@ import {
   Point3DFilter,
   radToDeg,
 } from './filters';
+import { evaluateWalkMoveSpeed } from './walkCurve';
 import { evaluateWheelAngularVelocity } from './wheelCurve';
 import {
   DEFAULT_GESTURE_CONFIG,
@@ -27,6 +28,7 @@ interface StandingBaseline {
   torsoAspect: number;
   hipToAnkleY: number;
   legLength: number;
+  neutralLiftCm: number;
   neutralLeanRad: number;
   neutralWeightRad: number;
   neutralYawRad: number;
@@ -39,12 +41,13 @@ interface WristSample {
   ly: number;
   rx: number;
   ry: number;
-  vis: number;
+  minVis: number;
+  avgVis: number;
 }
 
 interface SlashAttemptPeak {
   fired: boolean;
-  peakDownVel: number;
+  peakSpeed: number;
   dLx: number;
   dLy: number;
   dRx: number;
@@ -102,9 +105,12 @@ function createEmptyDebugDetail(): PlayerGestureDebugDetail {
     neutralForwardPitchDeg: 0,
     legDiff: 0,
     footLiftCm: 0,
+    stepHeightCm: 0,
     feetRaiseThresholdCm: DEFAULT_GESTURE_CONFIG.feetRaiseThresholdCm,
+    legSpeedCmS: 0,
     smoothedLegSpeed: 0,
     stepFrequency: 0,
+    rawCadenceHz: 0,
     moveGain: DEFAULT_GESTURE_CONFIG.moveGain,
     rawMoveSpeed: 0,
     moveSpeed: 0,
@@ -164,6 +170,7 @@ export class PlayerGestureRecognizer {
     torsoAspect: 1.46,
     hipToAnkleY: 0.34,
     legLength: 0.36,
+    neutralLiftCm: 0,
     neutralLeanRad: 0,
     neutralWeightRad: 0,
     neutralYawRad: 0,
@@ -181,14 +188,30 @@ export class PlayerGestureRecognizer {
   private presenceLocked = false;
   private prevTorsoCenter: Vec2 | null = null;
 
-  // Walk state: move_speed = min(move_gain * step_frequency, move_speed_max)
-  private prevSignedLiftCm: number | null = null;
-  private walkLatchSide: 'L' | 'R' | null = null;
+  // Walk state: Sub-Frame Cadence × Capped-Height Throttle + 2-Pole Cruise Smoother
+  private filteredLiftCm = 0;
+  private prevFilteredLiftCm: number | null = null;
+  private prevLiftTimeSec: number | null = null;
+  private fastLiftVelCmS = 0;
+  private lobeSide: -1 | 0 | 1 = 0;
+  private lobePeakCm = 0;
+  private stepCrossings: { tCross: number; peakCm: number }[] = [];
+  private recentStepPeaksCm: number[] = [];
+  private smoothedCadenceHz = 0;
+  private smoothedHeightCm = 0;
+  private paceStage1 = 0;
+  private gaitSpeedCmS = 0;
+  private plantedTimerSec = 0;
+  private sameSideHoldDir: -1 | 0 | 1 = 0;
+  private sameSideStaticTimerSec = 0;
+  private sameSideTotalTimerSec = 0;
+  private walkActive = false;
+  private walkStartSec = 0;
   private lastQualifiedStepSec = -Infinity;
-  private stepTimestampsSec: number[] = [];
   private totalStepCount = 0;
+  private rawCadenceHz = 0;
   private smoothedLegSpeed = 0;
-  private stepFrequency = 0;
+  private stepFrequency = 0; // Effective gait pace (freqDrive × cappedHeightFactor)
   private moveSpeed = 0;
   private walkSpeedRatio = 0;
 
@@ -238,11 +261,17 @@ export class PlayerGestureRecognizer {
 
       this.filters2D.set(
         idx,
-        new Point3DFilter(isWrist ? 2.5 : isLeg ? 2.0 : 1.6, isWrist ? 0.55 : 0.32)
+        new Point3DFilter(
+          isWrist ? 3.2 : isLeg ? 2.8 : 1.6,
+          isWrist ? 0.85 : isLeg ? 0.65 : 0.35
+        )
       );
       this.filters3D.set(
         idx,
-        new Point3DFilter(isWrist ? 2.2 : 1.5, isWrist ? 0.45 : 0.25)
+        new Point3DFilter(
+          isWrist ? 2.8 : isLeg ? 2.4 : 1.6,
+          isWrist ? 0.65 : isLeg ? 0.5 : 0.28
+        )
       );
     }
   }
@@ -287,11 +316,26 @@ export class PlayerGestureRecognizer {
     this.lockedFrameCount = 0;
     this.presenceLocked = false;
     this.prevTorsoCenter = null;
-    this.prevSignedLiftCm = null;
-    this.walkLatchSide = null;
+    this.filteredLiftCm = 0;
+    this.prevFilteredLiftCm = null;
+    this.prevLiftTimeSec = null;
+    this.fastLiftVelCmS = 0;
+    this.lobeSide = 0;
+    this.lobePeakCm = 0;
+    this.stepCrossings = [];
+    this.recentStepPeaksCm = [];
+    this.smoothedCadenceHz = 0;
+    this.smoothedHeightCm = 0;
+    this.paceStage1 = 0;
+    this.gaitSpeedCmS = 0;
+    this.plantedTimerSec = 0;
+    this.sameSideHoldDir = 0;
+    this.sameSideStaticTimerSec = 0;
+    this.sameSideTotalTimerSec = 0;
+    this.walkActive = false;
     this.lastQualifiedStepSec = -Infinity;
-    this.stepTimestampsSec = [];
     this.totalStepCount = 0;
+    this.rawCadenceHz = 0;
     this.smoothedLegSpeed = 0;
     this.stepFrequency = 0;
     this.moveSpeed = 0;
@@ -334,9 +378,25 @@ export class PlayerGestureRecognizer {
       if (!this.presenceLocked) {
         this.presenceFrames = Math.max(0, this.presenceFrames - 2);
         this.debugDetail.presenceFrames = this.presenceFrames;
+      } else {
+        // Hold gait pace smoothly across brief 1–5 frame pose flickers during fast motion
+        this.stepFrequency *= 0.94;
+        if (this.stepFrequency < 0.025) this.stepFrequency = 0;
+        this.paceStage1 = this.stepFrequency;
+        this.gaitSpeedCmS = this.stepFrequency * 30;
+        this.moveSpeed = evaluateWalkMoveSpeed(
+          this.stepFrequency,
+          config.moveGain,
+          config.moveSpeedMax,
+          config.walkExpo
+        );
+        this.walkSpeedRatio =
+          config.moveSpeedMax > 0
+            ? clamp(this.moveSpeed / config.moveSpeedMax, 0, 1)
+            : 0;
       }
 
-      if (nowMs - this.lastTrackedMs > 280) {
+      if (nowMs - this.lastTrackedMs > 650) {
         this.presenceLocked = false;
         this.presenceFrames = 0;
         this.lockedFrameCount = 0;
@@ -345,21 +405,27 @@ export class PlayerGestureRecognizer {
         this.debugDetail.presenceFrames = 0;
         this.debugDetail.legsVisible = false;
 
-        this.stepFrequency *= 0.72;
-        if (this.stepFrequency < 0.02) this.stepFrequency = 0;
-        this.moveSpeed = Math.min(
-          Math.max(0, config.moveGain) * this.stepFrequency,
-          Math.max(1, config.moveSpeedMax)
-        );
-        this.walkSpeedRatio =
-          config.moveSpeedMax > 0
-            ? clamp(this.moveSpeed / config.moveSpeedMax, 0, 1)
-            : 0;
-        if (this.walkSpeedRatio < 0.01) {
-          this.stepFrequency = 0;
-          this.moveSpeed = 0;
-          this.walkSpeedRatio = 0;
-        }
+        this.filteredLiftCm = 0;
+        this.prevFilteredLiftCm = null;
+        this.prevLiftTimeSec = null;
+        this.fastLiftVelCmS = 0;
+        this.lobeSide = 0;
+        this.lobePeakCm = 0;
+        this.stepCrossings = [];
+        this.recentStepPeaksCm = [];
+        this.smoothedCadenceHz = 0;
+        this.smoothedHeightCm = 0;
+        this.paceStage1 = 0;
+        this.gaitSpeedCmS = 0;
+        this.plantedTimerSec = 0;
+        this.sameSideHoldDir = 0;
+        this.sameSideStaticTimerSec = 0;
+        this.sameSideTotalTimerSec = 0;
+        this.walkActive = false;
+        this.rawCadenceHz = 0;
+        this.stepFrequency = 0;
+        this.moveSpeed = 0;
+        this.walkSpeedRatio = 0;
         this.prevSquatDepth = 0;
         this.smoothedSquatVel = 0;
         this.squatHoldFrames = 0;
@@ -405,8 +471,18 @@ export class PlayerGestureRecognizer {
         this.lockedFrameCount = 0;
         this.prevTorsoCenter = rawTorsoCenter;
         this.wristHistory = [];
-        this.stepTimestampsSec = [];
-        this.prevSignedLiftCm = null;
+        this.stepCrossings = [];
+        this.recentStepPeaksCm = [];
+        this.prevFilteredLiftCm = null;
+        this.prevLiftTimeSec = null;
+        this.lobeSide = 0;
+        this.lobePeakCm = 0;
+        this.fastLiftVelCmS = 0;
+        this.smoothedCadenceHz = 0;
+        this.smoothedHeightCm = 0;
+        this.paceStage1 = 0;
+        this.gaitSpeedCmS = 0;
+        this.walkActive = false;
         this.prevSquatDepth = 0;
         this.squatHoldFrames = 0;
         this.squatBrakeRatio = 0;
@@ -433,13 +509,15 @@ export class PlayerGestureRecognizer {
       lm3d.set(idx, this.filters3D.get(idx)!.filter(p3, tSec));
     }
 
-    // Temporal presence lock-in gate (~260ms) prevents transient ghost detections from arming controls
+    // Temporal presence lock-in gate (~260ms initial, fast 2-frame re-acquire after brief dropout)
     if (!this.presenceLocked) {
+      const requiredFrames =
+        nowMs - this.lastLockedSeenMs < 2000 ? 2 : PRESENCE_LOCK_FRAMES;
       this.presenceFrames += 1;
       this.debugDetail.presenceFrames = this.presenceFrames;
       this.debugDetail.confidence = pose.confidence;
 
-      if (this.presenceFrames < PRESENCE_LOCK_FRAMES) {
+      if (this.presenceFrames < requiredFrames) {
         this.debugDetail.presenceLocked = false;
         return;
       }
@@ -451,7 +529,15 @@ export class PlayerGestureRecognizer {
         this.baseline.initialized = false;
       }
       this.wristHistory = [];
-      this.prevSignedLiftCm = null;
+      this.stepCrossings = [];
+      this.recentStepPeaksCm = [];
+      this.prevFilteredLiftCm = null;
+      this.prevLiftTimeSec = null;
+      this.lobeSide = 0;
+      this.lobePeakCm = 0;
+      this.fastLiftVelCmS = 0;
+      this.paceStage1 = 0;
+      this.walkActive = false;
       this.prevSquatDepth = 0;
       this.smoothedSquatVel = 0;
       this.squatHoldFrames = 0;
@@ -605,7 +691,7 @@ export class PlayerGestureRecognizer {
       this.baseline.neutralForwardPitchRad
     );
 
-    // 3. WALK -> MOVE (feet must raise >= feet_raise_threshold cm; move_speed = min(move_gain * step_frequency, move_speed_max))
+    // 3. WALK -> MOVE (capped-height throttle × unattenuated step cadence)
     this.updateWalkMove(
       dt,
       tSec,
@@ -613,8 +699,14 @@ export class PlayerGestureRecognizer {
       rk,
       la,
       ra,
+      wlh,
+      wrh,
+      wlk,
+      wrk,
       wla,
       wra,
+      effKneeL,
+      effKneeR,
       hipVis,
       kneeVis,
       ankleVis,
@@ -624,6 +716,7 @@ export class PlayerGestureRecognizer {
     // 4. SQUAT -> BRAKE
     this.updateSquatBrake(
       dt,
+      tSec,
       nowMs,
       currHipToPlantedAnkleY,
       la,
@@ -684,6 +777,7 @@ export class PlayerGestureRecognizer {
         torsoAspect: clamp(currTorsoAspect, 0.85, 2.3),
         hipToAnkleY: clamp(currHipToPlantedAnkleY, 0.16, 0.56),
         legLength: currLegLength,
+        neutralLiftCm: 0,
         neutralLeanRad: wasExplicit ? clamp(rawSpineLeanRad, -0.22, 0.22) : 0,
         neutralWeightRad: wasExplicit
           ? clamp(rawWeightShiftRad, -0.22, 0.22)
@@ -745,137 +839,375 @@ export class PlayerGestureRecognizer {
     rk: PosePoint,
     la: PosePoint,
     ra: PosePoint,
+    wlh: PosePoint,
+    wrh: PosePoint,
+    wlk: PosePoint,
+    wrk: PosePoint,
     wla: PosePoint,
     wra: PosePoint,
+    effKneeL: number,
+    effKneeR: number,
     hipVis: number,
     kneeVis: number,
     ankleVis: number,
     config: GestureControlConfig
   ): void {
-    // Require visible hips & knees before estimating any leg lift (prevents cropped/hallucinated leg noise)
+    // Fuse ankle vertical lift, knee vertical lift, 3D knee-bend asymmetry, and yaw-invariant
+    // 3D forward knee projection so casual low-raise / heel-pedal walking (where toes stay near
+    // the floor while knees alternate forward) registers cleanly without requiring high marching.
     const hipToAnkleBase = Math.max(0.16, this.baseline.hipToAnkleY);
-    const anklesReliable = ankleVis >= 0.45 && Math.max(la.y, ra.y) < 0.99;
-    const kneesReliable = hipVis >= 0.52 && kneeVis >= 0.58;
+    const anklesReliable =
+      hipVis >= 0.45 && ankleVis >= 0.36 && Math.max(la.y, ra.y) < 0.992;
+    const kneesReliable = hipVis >= 0.45 && kneeVis >= 0.42;
 
-    let signedLiftCm = 0;
-    if (hipVis >= 0.52 && anklesReliable) {
-      // Positive when Left foot is raised higher than Right foot (ra.y > la.y since +y is down)
-      const signed2DCm = ((ra.y - la.y) / hipToAnkleBase) * 85;
-      const signed3DCm = (wra.y - wla.y) * 100;
-      signedLiftCm = 0.76 * signed2DCm + 0.24 * signed3DCm;
-    } else if (kneesReliable) {
-      signedLiftCm = ((rk.y - lk.y) / hipToAnkleBase) * 85 * 1.25;
+    let rawSignedLiftCm = 0;
+    if (anklesReliable || kneesReliable) {
+      let ankleLiftCm = 0;
+      if (anklesReliable) {
+        // Positive when Left foot is raised higher than Right foot (ra.y > la.y since +y is down)
+        const signed2DCm = ((ra.y - la.y) / hipToAnkleBase) * 85;
+        const signed3DCm = (wra.y - wla.y) * 100;
+        ankleLiftCm = 0.78 * signed2DCm + 0.22 * signed3DCm;
+      }
+
+      let kneeLiftCm = 0;
+      if (kneesReliable) {
+        const kneeYDiffCm = ((rk.y - lk.y) / hipToAnkleBase) * 85 * 1.35;
+        const kneeFlexCm = clamp((effKneeR - effKneeL) * 0.42, -16, 16);
+        // Relative-to-hip 3D knee depth cancels whole-body yaw while capturing forward knee bend (-z = toward camera)
+        const kneeForwardCm = clamp(
+          ((wrk.z - wrh.z) - (wlk.z - wlh.z)) * 72,
+          -15,
+          15
+        );
+        kneeLiftCm = 0.62 * kneeYDiffCm + 0.38 * kneeFlexCm + 0.36 * kneeForwardCm;
+      }
+
+      if (anklesReliable && kneesReliable) {
+        rawSignedLiftCm = 0.44 * ankleLiftCm + 0.56 * kneeLiftCm;
+      } else if (anklesReliable) {
+        rawSignedLiftCm = ankleLiftCm;
+      } else {
+        rawSignedLiftCm = kneeLiftCm;
+      }
     } else {
-      this.walkLatchSide = null;
-      this.prevSignedLiftCm = null;
+      this.lobeSide = 0;
+      this.lobePeakCm = 0;
+      this.prevFilteredLiftCm = null;
+      this.prevLiftTimeSec = null;
+      this.fastLiftVelCmS = 0;
     }
-    const absLiftCm = Math.abs(signedLiftCm);
 
-    const instLiftVelCm =
-      this.prevSignedLiftCm !== null
-        ? clamp(Math.abs(signedLiftCm - this.prevSignedLiftCm) / dt, 0, 450)
+    // Gently remove standing camera-perspective L/R ankle height bias ONLY while genuinely idle
+    // (never adapt during active walking so slow/casual low-raise steps are never high-pass subtracted!)
+    if (
+      (anklesReliable || kneesReliable) &&
+      (this.lockedFrameCount <= 12 ||
+        (!this.walkActive &&
+          this.fastLiftVelCmS < 4.5 &&
+          Math.abs(rawSignedLiftCm) < 8.5))
+    ) {
+      const biasRate = this.lockedFrameCount <= 12 ? 6.0 : 0.6;
+      const biasAlpha = 1 - Math.exp(-biasRate * dt);
+      this.baseline.neutralLiftCm +=
+        (clamp(rawSignedLiftCm, -8, 8) - this.baseline.neutralLiftCm) * biasAlpha;
+    }
+
+    const signedLiftCm = rawSignedLiftCm - this.baseline.neutralLiftCm;
+
+    // 1. Light 22ms anti-spike filter (preserves >95% amplitude even during 4.5 Hz fast sprinting)
+    const smoothAlpha = 1 - Math.exp(-dt / 0.022);
+    const prevS = this.prevFilteredLiftCm;
+    const prevT = this.prevLiftTimeSec ?? tSec - dt;
+    this.filteredLiftCm =
+      prevS === null
+        ? signedLiftCm
+        : prevS + (signedLiftCm - prevS) * smoothAlpha;
+
+    const instVelCmS =
+      prevS !== null
+        ? clamp(Math.abs(this.filteredLiftCm - prevS) / dt, 0, 520)
         : 0;
-    this.prevSignedLiftCm = signedLiftCm;
+    this.fastLiftVelCmS +=
+      (instVelCmS - this.fastLiftVelCmS) * (1 - Math.exp(-dt / 0.05));
+    this.smoothedLegSpeed = this.fastLiftVelCmS / 85;
 
-    // Normalized leg velocity (in leg-lengths/sec, ~85cm = 1.0) for telemetry
-    const instNormVel = instLiftVelCm / 85;
-    const velAlpha = 1 - Math.exp(-dt / 0.12);
-    this.smoothedLegSpeed += (instNormVel - this.smoothedLegSpeed) * velAlpha;
+    const s = this.filteredLiftCm;
+    const absS = Math.abs(s);
+    const thresholdCm = clamp(config.feetRaiseThresholdCm, 0, 45);
+    const hystCm = Math.max(0.75, thresholdCm * 0.36);
+    const plantGateCm = Math.max(0.9, thresholdCm * 0.5);
+    const minPeakRecordCm =
+      thresholdCm <= 0 ? 0.35 : Math.max(1.0, thresholdCm * 0.58);
 
-    // 1. feet_raise_threshold: minimum foot raise in cm to qualify a step (reduces sway/noise)
-    const feetRaiseThreshold = clamp(config.feetRaiseThresholdCm, 2, 45);
-    const resetLiftCm = feetRaiseThreshold * 0.45;
-    const minStepIntervalSec = 0.12; // ~8.3 Hz physical upper bound prevents single-frame double-count
-    const maxStepGapSec = 1.6; // >1.6s idle gap starts a fresh walk streak
+    // 2. Planted-feet & static "Flamingo" one-leg hold detectors
+    if (absS < plantGateCm && this.fastLiftVelCmS < 5.2) {
+      this.plantedTimerSec += dt;
+    } else {
+      this.plantedTimerSec = 0;
+    }
 
-    const recordQualifiedStep = (side: 'L' | 'R'): void => {
-      if (tSec - this.lastQualifiedStepSec < minStepIntervalSec) return;
-      if (tSec - this.lastQualifiedStepSec > maxStepGapSec) {
-        this.stepTimestampsSec = [];
+    const curDir: -1 | 0 | 1 =
+      s > plantGateCm ? 1 : s < -plantGateCm ? -1 : 0;
+    if (curDir !== 0 && curDir === this.sameSideHoldDir) {
+      this.sameSideTotalTimerSec += dt;
+      // Only count static Flamingo hold time when the raised leg is held stationary,
+      // so a slow 1.1 Hz high-knee march (whose leg is actively rising/falling) never drops out!
+      if (this.fastLiftVelCmS < 17) {
+        this.sameSideStaticTimerSec += dt;
+      } else {
+        this.sameSideStaticTimerSec = Math.max(
+          0,
+          this.sameSideStaticTimerSec - dt * 0.5
+        );
       }
-      this.walkLatchSide = side;
-      this.stepTimestampsSec.push(tSec);
-      if (this.stepTimestampsSec.length > 4) {
-        this.stepTimestampsSec.shift();
+    } else {
+      this.sameSideHoldDir = curDir;
+      this.sameSideStaticTimerSec = 0;
+      this.sameSideTotalTimerSec = 0;
+    }
+
+    // 3. Sub-frame linear-interpolated zero-crossing step cadence & per-lobe peak height tracker
+    //    Recovering exact crossing timestamps between frames eliminates 20-30fps frame-quantization
+    //    jitter and suffers zero amplitude loss during fast 3.5-4.8 Hz running.
+    const recordStepCrossing = (tCross: number, peakCm: number): void => {
+      const lastCross =
+        this.stepCrossings.length > 0
+          ? this.stepCrossings[this.stepCrossings.length - 1].tCross
+          : -Infinity;
+      if (tCross - lastCross < 0.105) return; // ~9.5 Hz physical upper bound
+      if (tCross - lastCross > 1.75) {
+        this.stepCrossings = [];
+        this.recentStepPeaksCm = [];
       }
-      this.totalStepCount += 1;
-      this.lastQualifiedStepSec = tSec;
+      if (peakCm >= minPeakRecordCm) {
+        this.stepCrossings.push({ tCross, peakCm });
+        if (this.stepCrossings.length > 5) {
+          this.stepCrossings.shift();
+        }
+        this.recentStepPeaksCm.push(peakCm);
+        if (this.recentStepPeaksCm.length > 4) {
+          this.recentStepPeaksCm.shift();
+        }
+        this.totalStepCount += 1;
+        this.lastQualifiedStepSec = tCross;
+      }
     };
 
-    if (signedLiftCm >= feetRaiseThreshold) {
-      if (this.walkLatchSide !== 'L') {
-        recordQualifiedStep('L');
+    if (this.lobeSide === 0) {
+      if (s >= hystCm) {
+        this.lobeSide = 1;
+        this.lobePeakCm = absS;
+      } else if (s <= -hystCm) {
+        this.lobeSide = -1;
+        this.lobePeakCm = absS;
       }
-    } else if (signedLiftCm <= -feetRaiseThreshold) {
-      if (this.walkLatchSide !== 'R') {
-        recordQualifiedStep('R');
+    } else if (this.lobeSide === 1) {
+      if (s > this.lobePeakCm) this.lobePeakCm = s;
+      if (s <= -hystCm && prevS !== null) {
+        const denom = Math.max(1e-4, prevS - s);
+        const frac = clamp(prevS / denom, 0, 1);
+        const tCross = prevT + frac * (tSec - prevT);
+        recordStepCrossing(tCross, this.lobePeakCm);
+        this.lobeSide = -1;
+        this.lobePeakCm = absS;
       }
-    } else if (absLiftCm < resetLiftCm) {
-      this.walkLatchSide = null;
+    } else {
+      if (-s > this.lobePeakCm) this.lobePeakCm = -s;
+      if (s >= hystCm && prevS !== null) {
+        const denom = Math.max(1e-4, s - prevS);
+        const frac = clamp(-prevS / denom, 0, 1);
+        const tCross = prevT + frac * (tSec - prevT);
+        recordStepCrossing(tCross, this.lobePeakCm);
+        this.lobeSide = 1;
+        this.lobePeakCm = absS;
+      }
     }
 
-    // 2. step_frequency (Hz = steps/sec): live stepping cadence with smooth decay when stopping
-    const sinceStep = tSec - this.lastQualifiedStepSec;
-    let rawStepFreqHz = 0;
+    this.prevFilteredLiftCm = s;
+    this.prevLiftTimeSec = tSec;
 
-    if (this.stepTimestampsSec.length > 0 && sinceStep <= maxStepGapSec) {
-      if (this.stepTimestampsSec.length === 1) {
-        // First step starter before 2nd step establishes interval (~1.0 Hz starter pulse)
-        const starterGraceSec = 0.55;
-        const starterFadeSec = 0.2;
-        if (sinceStep <= starterGraceSec) {
-          rawStepFreqHz = 1.0;
-        } else if (sinceStep < starterGraceSec + starterFadeSec) {
-          rawStepFreqHz =
-            1.0 * (1 - (sinceStep - starterGraceSec) / starterFadeSec);
-        }
-      } else {
-        // Measure over the most recent 1–2 intervals (up to 3 steps) for L/R symmetry & fast response
-        const recent = this.stepTimestampsSec.slice(-3);
-        const intervals = recent.length - 1;
-        const rawSpan = Math.max(
-          minStepIntervalSec * intervals,
-          recent[recent.length - 1] - recent[0]
+    // 4. Active gait state gate (low velocity threshold so casual low-raise walking starts effortlessly)
+    const aboveStartGate =
+      thresholdCm <= 0 ? absS > 0.35 : absS >= thresholdCm;
+    const minStartVelCmS =
+      thresholdCm <= 0 ? 1.2 : Math.min(9.5, 1.8 + thresholdCm * 1.5);
+    const recentCrossAge =
+      this.stepCrossings.length > 0
+        ? tSec - this.stepCrossings[this.stepCrossings.length - 1].tCross
+        : Infinity;
+    if (!this.walkActive) {
+      if (
+        (anklesReliable || kneesReliable) &&
+        aboveStartGate &&
+        this.fastLiftVelCmS > minStartVelCmS &&
+        this.sameSideStaticTimerSec < 0.35
+      ) {
+        this.walkActive = true;
+        this.walkStartSec = tSec;
+      }
+    } else if (
+      !(anklesReliable || kneesReliable) ||
+      (this.plantedTimerSec > 0.26 && recentCrossAge > 0.42) ||
+      this.plantedTimerSec > 0.4 ||
+      this.sameSideStaticTimerSec > 0.52 ||
+      this.sameSideTotalTimerSec > 1.45
+    ) {
+      this.walkActive = false;
+      this.stepCrossings = [];
+      this.recentStepPeaksCm = [];
+    }
+
+    // 5. Measure Step Cadence f (Hz) using even-interval stride windows (2 or 4 steps)
+    //    so L/R leg asymmetry never causes odd/even step frequency ripple.
+    let targetCadenceHz = 0;
+    const lastCrossSec =
+      this.stepCrossings.length > 0
+        ? this.stepCrossings[this.stepCrossings.length - 1].tCross
+        : -Infinity;
+    const sinceCrossSec = tSec - lastCrossSec;
+
+    if (this.walkActive) {
+      if (this.stepCrossings.length >= 2 && sinceCrossSec < 1.4) {
+        // 2 intervals (1 Left + 1 Right = 1 full symmetric stride) gives zero L/R ripple
+        // while responding immediately when accelerating from walk to sprint or slowing to creep.
+        const windowCrossings =
+          this.stepCrossings.length >= 3
+            ? this.stepCrossings.slice(-3)
+            : this.stepCrossings.slice(-2);
+        const nIntervals = windowCrossings.length - 1;
+        const spanSec = Math.max(
+          0.105 * nIntervals,
+          windowCrossings[windowCrossings.length - 1].tCross -
+            windowCrossings[0].tCross
         );
-        const avgInterval = rawSpan / intervals;
-
-        // If next beat is overdue, stretch effective span continuously so frequency glides down smoothly
-        const overdue = Math.max(0, sinceStep - avgInterval * 1.08);
-        const effectiveSpan = rawSpan + overdue * intervals;
-        const instFreq = intervals / effectiveSpan;
-
-        const graceWindowSec = clamp(avgInterval * 1.35, 0.42, 1.35);
-        const fadeSec = 0.18;
-        if (sinceStep <= graceWindowSec) {
-          rawStepFreqHz = instFreq;
-        } else if (sinceStep < graceWindowSec + fadeSec) {
-          rawStepFreqHz =
-            instFreq * (1 - (sinceStep - graceWindowSec) / fadeSec);
-        }
+        const avgIntervalSec = spanSec / nIntervals;
+        const overdueSec = Math.max(0, sinceCrossSec - avgIntervalSec * 1.38);
+        targetCadenceHz =
+          nIntervals / (spanSec + overdueSec * nIntervals);
+      } else {
+        // Immediate 1st-step starter before 2 crossings exist: bounded by elapsed single-step duration
+        // so a slow, exaggerated high-knee lift never masquerades as fast cadence.
+        const stepAgeSec = Math.max(0.15, tSec - this.walkStartSec);
+        const maxPossibleHz = 1 / Math.max(0.55, stepAgeSec * 1.35);
+        targetCadenceHz = Math.min(
+          maxPossibleHz,
+          clamp(0.95 + this.fastLiftVelCmS / 110, 0.95, 1.45)
+        );
       }
     }
 
-    const smoothTau = rawStepFreqHz > this.stepFrequency ? 0.045 : 0.11;
-    const freqAlpha = 1 - Math.exp(-dt / smoothTau);
-    this.stepFrequency += (rawStepFreqHz - this.stepFrequency) * freqAlpha;
-    if (this.stepFrequency < 0.02) {
+    const cadTau = !this.walkActive
+      ? 0.1
+      : targetCadenceHz >= this.smoothedCadenceHz
+        ? 0.11
+        : 0.3;
+    this.smoothedCadenceHz +=
+      (targetCadenceHz - this.smoothedCadenceHz) * (1 - Math.exp(-dt / cadTau));
+    if (!this.walkActive && this.smoothedCadenceHz < 0.05) {
+      this.smoothedCadenceHz = 0;
+    }
+    this.rawCadenceHz = this.smoothedCadenceHz;
+
+    // 6. Measure Step Peak Height H (cm) — averages last up-to-4 step peaks (2 L + 2 R)
+    const meanPeakCm =
+      this.recentStepPeaksCm.length > 0
+        ? this.recentStepPeaksCm.reduce((a, b) => a + b, 0) /
+          this.recentStepPeaksCm.length
+        : absS;
+    const targetHeightCm = this.walkActive
+      ? Math.max(meanPeakCm, this.lobePeakCm * 0.9)
+      : 0;
+    const heightTau = !this.walkActive
+      ? 0.1
+      : targetHeightCm >= this.smoothedHeightCm
+        ? 0.1
+        : 0.35;
+    this.smoothedHeightCm +=
+      (targetHeightCm - this.smoothedHeightCm) *
+      (1 - Math.exp(-dt / heightTau));
+    if (!this.walkActive && this.smoothedHeightCm < 0.2) {
+      this.smoothedHeightCm = 0;
+    }
+
+    // 7. Biomechanical Mapping: Capped-Height Low-Speed Throttle × Frequency-Dominant Drive
+    //    - Gentle 0.78-power lift response just above deadzone makes casual low-raise / heel-pedal
+    //      walking feel immediately responsive (~90-145 px/s) without double-squashing low speeds,
+    //      while still allowing tiny shuffles (~45-65 px/s) and strictly CAPPING heightFactor at 1.0
+    //      above ~15cm so exaggerated 35cm slow knee raises stay slow (~80-100 px/s).
+    let targetPace = 0;
+    const effDeadzoneCm = thresholdCm * 0.65;
+    if (
+      this.walkActive &&
+      (thresholdCm <= 0
+        ? this.smoothedHeightCm > 0.3
+        : this.smoothedHeightCm > effDeadzoneCm)
+    ) {
+      const fullHeightCm = clamp(
+        10.5 - 4.2 * Math.max(0, this.smoothedCadenceHz - 2.0),
+        Math.max(effDeadzoneCm + 1.8, 5.0),
+        11.0
+      );
+      const heightDenom = Math.max(1.6, fullHeightCm - effDeadzoneCm);
+      const rawHeightNorm = clamp(
+        (this.smoothedHeightCm - effDeadzoneCm) / heightDenom,
+        0,
+        1.0
+      );
+      const heightFactor = Math.pow(rawHeightNorm, 0.72);
+      const freqDrive =
+        this.smoothedCadenceHz *
+        Math.pow(Math.max(0.5, this.smoothedCadenceHz) / 2.0, 0.3);
+      targetPace = freqDrive * (0.2 + 0.8 * heightFactor);
+    }
+
+    // 8. 2-Pole Critically-Damped Cruise Smoother on Effective Pace (X-axis)
+    let tau1: number;
+    let tau2: number;
+    if (!this.walkActive) {
+      tau1 = 0.1;
+      tau2 = 0.1;
+    } else if (this.stepFrequency < 0.25) {
+      tau1 = 0.085;
+      tau2 = 0.085;
+    } else {
+      const relDiff =
+        Math.abs(targetPace - this.stepFrequency) /
+        Math.max(0.4, this.stepFrequency);
+      tau1 = relDiff < 0.22 ? 0.45 : 0.2;
+      tau2 = relDiff < 0.22 ? 0.32 : 0.16;
+    }
+
+    this.paceStage1 +=
+      (targetPace - this.paceStage1) * (1 - Math.exp(-dt / tau1));
+    this.stepFrequency +=
+      (this.paceStage1 - this.stepFrequency) * (1 - Math.exp(-dt / tau2));
+    if (!this.walkActive && this.stepFrequency < 0.02) {
+      this.paceStage1 = 0;
       this.stepFrequency = 0;
     }
 
-    // 3. Linear gain + cap: move_speed = min(move_gain * step_frequency, move_speed_max)
-    const moveGain = Math.max(0, config.moveGain);
+    this.gaitSpeedCmS = this.stepFrequency * 30;
+    const moveGain = Math.max(1, config.moveGain);
     const moveSpeedMax = Math.max(1, config.moveSpeedMax);
-    const rawMoveSpeed = moveGain * this.stepFrequency;
-    this.moveSpeed = Math.min(rawMoveSpeed, moveSpeedMax);
+    this.moveSpeed = evaluateWalkMoveSpeed(
+      this.stepFrequency,
+      moveGain,
+      moveSpeedMax,
+      config.walkExpo
+    );
     this.walkSpeedRatio = clamp(this.moveSpeed / moveSpeedMax, 0, 1);
 
-    this.debugDetail.legDiff = clamp(signedLiftCm / 85, -0.5, 0.5);
-    this.debugDetail.footLiftCm = absLiftCm;
-    this.debugDetail.feetRaiseThresholdCm = feetRaiseThreshold;
+    this.debugDetail.legDiff = clamp(s / 85, -0.5, 0.5);
+    this.debugDetail.footLiftCm = absS;
+    this.debugDetail.stepHeightCm = this.smoothedHeightCm;
+    this.debugDetail.feetRaiseThresholdCm = thresholdCm;
+    this.debugDetail.legSpeedCmS = this.gaitSpeedCmS;
     this.debugDetail.smoothedLegSpeed = this.smoothedLegSpeed;
     this.debugDetail.stepFrequency = this.stepFrequency;
+    this.debugDetail.rawCadenceHz = this.rawCadenceHz;
     this.debugDetail.moveGain = moveGain;
-    this.debugDetail.rawMoveSpeed = rawMoveSpeed;
+    this.debugDetail.rawMoveSpeed = moveGain * this.stepFrequency;
     this.debugDetail.moveSpeed = this.moveSpeed;
     this.debugDetail.moveSpeedMax = moveSpeedMax;
     this.debugDetail.stepCount = this.totalStepCount;
@@ -883,6 +1215,7 @@ export class PlayerGestureRecognizer {
 
   private updateSquatBrake(
     dt: number,
+    tSec: number,
     nowMs: number,
     currHipToPlantedAnkleY: number,
     la: PosePoint,
@@ -898,7 +1231,6 @@ export class PlayerGestureRecognizer {
     const legScale = Math.max(0.14, this.baseline.legLength);
 
     // Require hips, knees, and unclipped ankles to all be clearly visible before Squat -> Brake can engage.
-    // Fixes false-positive Brake when legs are out of frame or MediaPipe folds invisible knee keypoints.
     const legsVisible =
       hipVis >= 0.55 &&
       kneeVis >= 0.5 &&
@@ -907,8 +1239,15 @@ export class PlayerGestureRecognizer {
     this.debugDetail.legsVisible = legsVisible;
 
     const ankleHeightDiff = Math.abs(la.y - ra.y) / legScale;
-    const feetPlanted = legsVisible && ankleHeightDiff < 0.11;
-    const kneesSymmetric = legsVisible && Math.abs(effKneeL - effKneeR) < 32;
+    const activelyWalking =
+      this.gaitSpeedCmS > 7.5 ||
+      this.fastLiftVelCmS > 18 ||
+      tSec - this.lastQualifiedStepSec < 0.45;
+
+    const feetPlanted =
+      legsVisible && ankleHeightDiff < (activelyWalking ? 0.07 : 0.11);
+    const kneesSymmetric =
+      legsVisible && Math.abs(effKneeL - effKneeR) < (activelyWalking ? 20 : 32);
 
     const legCompression = legsVisible
       ? clamp(1 - currHipToPlantedAnkleY / this.baseline.hipToAnkleY, 0, 0.6)
@@ -916,20 +1255,25 @@ export class PlayerGestureRecognizer {
 
     let rawSquatDepth = 0;
     if (feetPlanted && kneesSymmetric) {
-      const compressionDepth = inverseLerp(
-        0.095 / sens,
-        0.29 / sens,
-        legCompression
-      );
       const avgKnee = (effKneeL + effKneeR) * 0.5;
-      const kneeBendDepth = inverseLerp(150, 105, avgKnee) * sens;
-      // Require actual vertical hip drop (legCompression) to corroborate monocular knee bend
-      const kneeCorroboration = clamp((legCompression - 0.03) / 0.045, 0, 1);
-      rawSquatDepth = clamp(
-        Math.max(compressionDepth, kneeBendDepth * 0.9 * kneeCorroboration),
-        0,
-        1
-      );
+      // Suppress walking hip-bob during active walking unless player drops into a clear intentional squat
+      const walkGuardPassed =
+        !activelyWalking || (legCompression >= 0.16 && avgKnee <= 134);
+
+      if (walkGuardPassed) {
+        const compressionDepth = inverseLerp(
+          0.11 / sens,
+          0.3 / sens,
+          legCompression
+        );
+        const kneeBendDepth = inverseLerp(146, 104, avgKnee) * sens;
+        const kneeCorroboration = clamp((legCompression - 0.045) / 0.05, 0, 1);
+        rawSquatDepth = clamp(
+          Math.max(compressionDepth, kneeBendDepth * 0.9 * kneeCorroboration),
+          0,
+          1
+        );
+      }
     }
 
     const instDropVel = legsVisible
@@ -942,19 +1286,32 @@ export class PlayerGestureRecognizer {
       ? this.smoothedSquatVel + (instDropVel - this.smoothedSquatVel) * velAlpha
       : 0;
 
-    if (rawSquatDepth > 0.06) {
+    if (rawSquatDepth > 0.12) {
       this.squatHoldFrames += 1;
     } else {
       this.squatHoldFrames = 0;
     }
 
-    // Require >= 2 consecutive squat frames (~66ms) to eliminate single-frame landmark glitches
-    if (this.squatHoldFrames >= 2) {
+    // Require >= 3 consecutive squat frames (~100ms) to eliminate transient walking crossover frames
+    if (this.squatHoldFrames >= 3) {
       this.squatBrakeRatio = clamp(
-        0.34 * rawSquatDepth + 0.95 * (this.smoothedSquatVel / 2.3),
+        0.36 * rawSquatDepth + 0.9 * (this.smoothedSquatVel / 2.3),
         0,
         1.5
       );
+      // Intentional deep squat cuts residual walking gait envelope immediately
+      if (rawSquatDepth > 0.35 && this.squatBrakeRatio > 0.4) {
+        this.walkActive = false;
+        this.stepCrossings = [];
+        this.recentStepPeaksCm = [];
+        this.smoothedCadenceHz = 0;
+        this.smoothedHeightCm = 0;
+        this.paceStage1 = 0;
+        this.gaitSpeedCmS = 0;
+        this.stepFrequency = 0;
+        this.moveSpeed = 0;
+        this.walkSpeedRatio = 0;
+      }
       if (this.squatBrakeRatio > 0.45) {
         this.recordAction('BRAKE', nowMs);
         if (this.brakeEventArmed) {
@@ -970,7 +1327,7 @@ export class PlayerGestureRecognizer {
       }
     } else {
       this.squatBrakeRatio = 0;
-      if (rawSquatDepth <= 0.03) {
+      if (rawSquatDepth <= 0.04) {
         this.brakeEventArmed = true;
       }
     }
@@ -994,14 +1351,18 @@ export class PlayerGestureRecognizer {
     config: GestureControlConfig
   ): boolean {
     const minWristVisNow = Math.min(lw.visibility, rw.visibility);
-    const reqWristVis = Math.max(0.48, config.minPoseConfidence - 0.12);
+    const avgWristVisNow = (lw.visibility + rw.visibility) * 0.5;
+    // Allow temporary cross-body / motion-blur visibility dips on the trailing wrist
+    const wristsTrackableNow = minWristVisNow >= 0.18 && avgWristVisNow >= 0.30;
+
     this.wristHistory.push({
       tSec,
       lx: lw.x,
       ly: lw.y,
       rx: rw.x,
       ry: rw.y,
-      vis: minWristVisNow,
+      minVis: minWristVisNow,
+      avgVis: avgWristVisNow,
     });
     while (
       this.wristHistory.length > 0 &&
@@ -1010,7 +1371,7 @@ export class PlayerGestureRecognizer {
       this.wristHistory.shift();
     }
 
-    if (minWristVisNow >= reqWristVis) {
+    if (wristsTrackableNow) {
       this.wristTrailL.push({ x: lw.x, y: lw.y });
       this.wristTrailR.push({ x: rw.x, y: rw.y });
       if (this.wristTrailL.length > 9) this.wristTrailL.shift();
@@ -1022,93 +1383,108 @@ export class PlayerGestureRecognizer {
 
     this.debugDetail.slashCooldownMs = Math.round(this.slashCooldownTimer * 1000);
 
-    if (minWristVisNow < reqWristVis) {
+    if (!wristsTrackableNow) {
       this.debugDetail.bothMovingDown = false;
       this.debugDetail.vL = { x: 0, y: 0 };
       this.debugDetail.vR = { x: 0, y: 0 };
       return false;
     }
-
-    const targetPast = tSec - 0.15;
-    let ref: WristSample | null = null;
-    for (const s of this.wristHistory) {
-      if (s.tSec <= targetPast) {
-        ref = s;
-      } else {
-        break;
-      }
-    }
-    if (!ref && this.wristHistory.length > 0) {
-      ref = this.wristHistory[0];
-    }
-    if (!ref || ref.vis < reqWristVis) {
-      this.debugDetail.bothMovingDown = false;
-      this.debugDetail.vL = { x: 0, y: 0 };
-      this.debugDetail.vR = { x: 0, y: 0 };
-      return false;
-    }
-
-    const dtWin = tSec - ref.tSec;
-    if (dtWin < 0.07 || dtWin > 0.28) return false;
 
     const scale = Math.max(0.09, this.baseline.torsoHeight);
-    const dLx = (lw.x - ref.lx) / scale;
-    const dLy = (lw.y - ref.ly) / scale;
-    const dRx = (rw.x - ref.rx) / scale;
-    const dRy = (rw.y - ref.ry) / scale;
 
-    // Reject impossible single-window wrist teleports from re-acquired occlusion
-    if (Math.hypot(dLx, dLy) > 3.2 || Math.hypot(dRx, dRy) > 3.2) {
+    // Scan lookback windows [65ms .. 240ms] and pick the strongest valid two-hand swing window
+    // so both fast crisp swipes and broader diagonal arcs are captured at peak velocity.
+    let bestRef: WristSample | null = null;
+    let bestScore = -1;
+    for (const s of this.wristHistory) {
+      const dtCand = tSec - s.tSec;
+      if (dtCand < 0.065 || dtCand > 0.24) continue;
+      if (s.minVis < 0.18 || s.avgVis < 0.30) continue;
+
+      const candDLx = (lw.x - s.lx) / scale;
+      const candDLy = (lw.y - s.ly) / scale;
+      const candDRx = (rw.x - s.rx) / scale;
+      const candDRy = (rw.y - s.ry) / scale;
+      const dispL = Math.hypot(candDLx, candDLy);
+      const dispR = Math.hypot(candDRx, candDRy);
+      if (dispL > 3.4 || dispR > 3.4) continue;
+
+      const avgSpd = (dispL + dispR) / (2 * dtCand);
+      if (avgSpd > bestScore) {
+        bestScore = avgSpd;
+        bestRef = s;
+      }
+    }
+
+    if (!bestRef) {
       this.debugDetail.bothMovingDown = false;
       this.debugDetail.vL = { x: 0, y: 0 };
       this.debugDetail.vR = { x: 0, y: 0 };
       return false;
     }
+
+    const dtWin = tSec - bestRef.tSec;
+    const dLx = (lw.x - bestRef.lx) / scale;
+    const dLy = (lw.y - bestRef.ly) / scale;
+    const dRx = (rw.x - bestRef.rx) / scale;
+    const dRy = (rw.y - bestRef.ry) / scale;
 
     const vLx = dLx / dtWin;
     const vLy = dLy / dtWin;
     const vRx = dRx / dtWin;
     const vRy = dRy / dtWin;
 
-    const prevSep = (ref.rx - ref.lx) / scale;
-    const nowSep = (rw.x - lw.x) / scale;
-    const convergence = prevSep - nowSep;
+    const dispL = Math.hypot(dLx, dLy);
+    const dispR = Math.hypot(dRx, dRy);
     const magL = Math.hypot(vLx, vLy);
     const magR = Math.hypot(vRx, vRy);
+    const avgSpeed = (magL + magR) * 0.5;
+    const minSpeed = Math.min(magL, magR);
+    const avgDisp = (dispL + dispR) * 0.5;
+    const minDisp = Math.min(dispL, dispR);
+    const avgVx = (vLx + vRx) * 0.5;
+    const avgVy = (vLy + vRy) * 0.5;
+    const avgDx = (dLx + dRx) * 0.5;
+    const avgDy = (dLy + dRy) * 0.5;
+
+    const prevSep = (bestRef.rx - bestRef.lx) / scale;
+    const nowSep = (rw.x - lw.x) / scale;
+    const convergence = prevSep - nowSep;
     const cosSim = (vLx * vRx + vLy * vRy) / Math.max(1e-4, magL * magR);
+    const dispCosSim = (dLx * dRx + dLy * dRy) / Math.max(1e-4, dispL * dispR);
     const wristGap = Math.hypot(lw.x - rw.x, lw.y - rw.y);
     const wristGapRatio =
       wristGap / Math.max(0.05, this.baseline.shoulderWidth);
 
     const invSens = 1 / clamp(config.slashSensitivity, 0.5, 2.0);
-    const bothMovingDown =
-      dLy > 0.25 * invSens &&
-      dRy > 0.25 * invSens &&
-      vLy > 1.5 * invSens &&
-      vRy > 1.5 * invSens;
+    const activeTwoHandSwing =
+      avgSpeed >= 1.4 * invSens &&
+      minSpeed >= 0.75 * invSens &&
+      avgDisp >= 0.2 * invSens &&
+      minDisp >= 0.11 * invSens &&
+      avgVy >= -0.28 * invSens;
 
     this.debugDetail.dtWinMs = Math.round(dtWin * 1000);
     this.debugDetail.dL = { x: dLx, y: dLy };
     this.debugDetail.dR = { x: dRx, y: dRy };
     this.debugDetail.vL = { x: vLx, y: vLy };
     this.debugDetail.vR = { x: vRx, y: vRy };
-    this.debugDetail.bothMovingDown = bothMovingDown;
+    this.debugDetail.bothMovingDown = activeTwoHandSwing;
     this.debugDetail.wristSepPrev = prevSep;
     this.debugDetail.wristSepNow = nowSep;
     this.debugDetail.xConvergence = convergence;
     this.debugDetail.parallelCosSim = cosSim;
     this.debugDetail.wristGapRatio = wristGapRatio;
 
-    // Track downward 2-hand swing attempts for near-miss diagnostics
-    const minDownVel = Math.min(vLy, vRy);
-    if (minDownVel > 1.15 * invSens) {
+    // Track 2-hand swing attempts for near-miss diagnostics
+    if (avgSpeed > 1.15 * invSens && avgVy > -0.2) {
       if (
         !this.slashAttemptPeak ||
-        minDownVel > this.slashAttemptPeak.peakDownVel
+        avgSpeed > this.slashAttemptPeak.peakSpeed
       ) {
         this.slashAttemptPeak = {
           fired: this.slashAttemptPeak?.fired ?? false,
-          peakDownVel: minDownVel,
+          peakSpeed: avgSpeed,
           dLx,
           dLy,
           dRx,
@@ -1125,25 +1501,27 @@ export class PlayerGestureRecognizer {
           invSens,
         };
       }
-    } else if (this.slashAttemptPeak && minDownVel < 0.85) {
+    } else if (this.slashAttemptPeak && avgSpeed < 0.8) {
       if (!this.slashAttemptPeak.fired) {
         this.emitSlashNearMiss(nowMs, this.slashAttemptPeak);
       }
       this.slashAttemptPeak = null;
     }
 
-    if (!bothMovingDown || this.slashCooldownTimer > 0) {
-      return bothMovingDown;
+    if (this.slashCooldownTimer > 0) {
+      return activeTwoHandSwing;
     }
 
-    // 1. Check THROW DARTS: Inward X-Cross Slash
+    // 1. Check THROW TOY SPRING: Inward X-Cross Slash (L moves right+down, R moves left+down)
     const isInwardXSlash =
-      dLx > 0.21 * invSens &&
-      vLx > 1.2 * invSens &&
-      dRx < -0.21 * invSens &&
-      vRx < -1.2 * invSens &&
-      prevSep > 0.32 &&
-      convergence > 0.42 * invSens;
+      dLx > 0.15 * invSens &&
+      vLx > 0.9 * invSens &&
+      dRx < -0.15 * invSens &&
+      vRx < -0.9 * invSens &&
+      avgVy > 0.7 * invSens &&
+      Math.min(vLy, vRy) > 0.18 * invSens &&
+      prevSep > 0.24 &&
+      convergence > 0.32 * invSens;
 
     if (isInwardXSlash) {
       this.pendingDart = true;
@@ -1161,45 +1539,63 @@ export class PlayerGestureRecognizer {
       return true;
     }
 
-    // 2. Check MELEE: Parallel Diagonal Two-Hand Slash
-    const slashRightToLeft =
-      dLx < -0.21 * invSens &&
-      dRx < -0.21 * invSens &&
-      vLx < -1.2 * invSens &&
-      vRx < -1.2 * invSens;
-    const slashLeftToRight =
-      dLx > 0.21 * invSens &&
-      dRx > 0.21 * invSens &&
-      vLx > 1.2 * invSens &&
-      vRx > 1.2 * invSens;
-
-    if (slashRightToLeft || slashLeftToRight) {
-      const handsGrouped = wristGapRatio < 1.7;
-      if (cosSim > 0.68 && handsGrouped) {
-        this.pendingMelee = true;
-        this.pendingConfirm = true;
-        this.slashCooldownTimer = 0.32;
-        this.slashAimLockTimer = 0.18;
-        if (this.slashAttemptPeak) this.slashAttemptPeak.fired = true;
-        this.recordAction('MELEE', nowMs);
-        const dirTag = slashRightToLeft ? 'TR→BL' : 'TL→BR';
-        this.pushDebugEvent(
-          nowMs,
-          'TRIGGER',
-          'MELEE',
-          `MELEE (${dirTag}) · v=(${((vLx + vRx) * 0.5).toFixed(1)},+${((vLy + vRy) * 0.5).toFixed(1)}) · cos=${cosSim.toFixed(2)} · gap=${wristGapRatio.toFixed(2)}x`
-        );
-        return true;
-      }
+    // 2. Check MELEE (Paw Swipe): Parallel Diagonal OR Cross-Body Horizontal OR Grouped Downward Slash
+    if (!activeTwoHandSwing) {
+      return false;
     }
 
-    return bothMovingDown;
+    const parallelAligned = cosSim >= 0.42 && dispCosSim >= 0.42;
+    const handsGrouped = wristGapRatio < 2.55;
+    const bothSweepLeft =
+      avgVx <= -0.55 * invSens &&
+      avgDx <= -0.13 * invSens &&
+      vLx < -0.25 * invSens &&
+      vRx < -0.25 * invSens;
+    const bothSweepRight =
+      avgVx >= 0.55 * invSens &&
+      avgDx >= 0.13 * invSens &&
+      vLx > 0.25 * invSens &&
+      vRx > 0.25 * invSens;
+    const validHorizontalOrDiag =
+      (bothSweepLeft || bothSweepRight) &&
+      (avgVy >= 0.28 * invSens || Math.abs(avgVx) >= 1.35 * invSens);
+
+    const validGroupedChop =
+      wristGapRatio < 1.4 &&
+      cosSim >= 0.62 &&
+      Math.abs(convergence) < 0.28 &&
+      avgVy >= 1.6 * invSens &&
+      avgDy >= 0.25 * invSens &&
+      Math.min(vLy, vRy) >= 1.0 * invSens;
+
+    if (parallelAligned && handsGrouped && (validHorizontalOrDiag || validGroupedChop)) {
+      this.pendingMelee = true;
+      this.pendingConfirm = true;
+      this.slashCooldownTimer = 0.32;
+      this.slashAimLockTimer = 0.18;
+      if (this.slashAttemptPeak) this.slashAttemptPeak.fired = true;
+      this.recordAction('MELEE', nowMs);
+      const dirTag = bothSweepLeft
+        ? 'R→L'
+        : bothSweepRight
+          ? 'L→R'
+          : 'CHOP';
+      this.pushDebugEvent(
+        nowMs,
+        'TRIGGER',
+        'MELEE',
+        `MELEE (${dirTag}) · v=(${avgVx.toFixed(1)},${avgVy >= 0 ? '+' : ''}${avgVy.toFixed(1)}) · cos=${cosSim.toFixed(2)} · gap=${wristGapRatio.toFixed(2)}x`
+      );
+      return true;
+    }
+
+    return activeTwoHandSwing;
   }
 
   private emitSlashNearMiss(nowMs: number, p: SlashAttemptPeak): void {
-    const reqVy = (1.5 * p.invSens).toFixed(2);
-    const reqVx = (1.2 * p.invSens).toFixed(2);
-    const reqConv = (0.42 * p.invSens).toFixed(2);
+    const reqSpd = (1.4 * p.invSens).toFixed(2);
+    const reqVx = (0.55 * p.invSens).toFixed(2);
+    const reqConv = (0.32 * p.invSens).toFixed(2);
 
     if (p.cooldownBlocked) {
       this.pushDebugEvent(
@@ -1212,14 +1608,14 @@ export class PlayerGestureRecognizer {
     }
 
     // Inward X attempt (L moving right, R moving left)
-    if (p.vLx > 0.45 && p.vRx < -0.45) {
-      let reason = `vY=${p.peakDownVel.toFixed(2)} (need >=${reqVy})`;
-      if (p.prevSep <= 0.32) {
-        reason = `hands started too close (${p.prevSep.toFixed(2)} <= 0.32)`;
-      } else if (p.xConvergence <= 0.42 * p.invSens) {
+    if (p.vLx > 0.4 && p.vRx < -0.4) {
+      let reason = `speed=${p.peakSpeed.toFixed(2)} (need >=${reqSpd})`;
+      if (p.prevSep <= 0.24) {
+        reason = `hands started too close (${p.prevSep.toFixed(2)} <= 0.24)`;
+      } else if (p.xConvergence <= 0.32 * p.invSens) {
         reason = `X-convergence ${p.xConvergence.toFixed(2)} < ${reqConv} (cross hands wider)`;
-      } else if (Math.min(p.vLx, -p.vRx) <= 1.2 * p.invSens) {
-        reason = `inward X speed (${p.vLx.toFixed(1)}, ${p.vRx.toFixed(1)}) < ${reqVx}`;
+      } else if (Math.min(p.vLx, -p.vRx) <= 0.9 * p.invSens) {
+        reason = `inward X speed (${p.vLx.toFixed(1)}, ${p.vRx.toFixed(1)}) too slow`;
       }
       this.pushDebugEvent(
         nowMs,
@@ -1230,32 +1626,21 @@ export class PlayerGestureRecognizer {
       return;
     }
 
-    // Parallel diagonal attempt (both moving same horizontal way)
-    if (p.vLx * p.vRx > 0 && Math.max(Math.abs(p.vLx), Math.abs(p.vRx)) > 0.5) {
-      const minVx = Math.min(Math.abs(p.vLx), Math.abs(p.vRx));
-      let reason = `downward speed ${p.peakDownVel.toFixed(2)} < ${reqVy}`;
-      if (minVx <= 1.2 * p.invSens) {
-        reason = `too vertical: diagonal |vX|=${minVx.toFixed(2)} < ${reqVx}`;
-      } else if (p.wristGapRatio >= 1.7) {
-        reason = `hands too far apart (${p.wristGapRatio.toFixed(2)}x >= 1.70x shoulder)`;
-      } else if (p.cosSim <= 0.68) {
-        reason = `hands not parallel (cos=${p.cosSim.toFixed(2)} <= 0.68)`;
-      }
-      this.pushDebugEvent(
-        nowMs,
-        'NEAR_MISS',
-        'MELEE',
-        `NEAR-MISS MELEE · ${reason}`
-      );
-      return;
+    // Parallel swipe/slash attempt
+    const avgVx = (p.vLx + p.vRx) * 0.5;
+    let reason = `2D slash speed ${p.peakSpeed.toFixed(2)} < ${reqSpd}`;
+    if (p.cosSim < 0.42) {
+      reason = `hands not parallel (cos=${p.cosSim.toFixed(2)} < 0.42)`;
+    } else if (p.wristGapRatio >= 2.55) {
+      reason = `hands too far apart (${p.wristGapRatio.toFixed(2)}x >= 2.55x shoulder)`;
+    } else if (Math.abs(avgVx) < 0.55 * p.invSens) {
+      reason = `sweep more diagonally across body (|vX|=${Math.abs(avgVx).toFixed(2)} < ${reqVx}) or hold hands closer for vertical chop`;
     }
-
-    // Straight vertical chop
     this.pushDebugEvent(
       nowMs,
       'NEAR_MISS',
       'MELEE',
-      `NEAR-MISS SLASH · vertical chop (vX≈0) — slash diagonally for Melee or X-cross for Darts`
+      `NEAR-MISS MELEE · ${reason}`
     );
   }
 
@@ -1374,7 +1759,7 @@ export class PlayerGestureRecognizer {
     const recentlyTracked =
       this.presenceLocked &&
       this.latestPose !== null &&
-      nowMs - this.lastTrackedMs < 360;
+      nowMs - this.lastTrackedMs < 650;
 
     if (!recentlyTracked) {
       this.pendingMelee = false;
@@ -1419,7 +1804,7 @@ export class PlayerGestureRecognizer {
     const tracked =
       this.presenceLocked &&
       this.latestPose !== null &&
-      nowMs - this.lastTrackedMs < 360;
+      nowMs - this.lastTrackedMs < 650;
     return {
       playerId: this.playerId,
       tracked,
