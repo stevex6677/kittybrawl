@@ -36,6 +36,20 @@ const DART_RADIUS = 7;
 /** Spent springs lie on the floor wobbling for this long before vanishing */
 const SPRING_FLOP_TIME = 0.55;
 const TAP_WINDOW_SEC = 1.1;
+/** Reference cadence (Hz) used solely to normalize Brake tap-frequency feel & loaf animation */
+const REF_BRAKE_TAP_FREQ = 7.5;
+/**
+ * Smooth stride-push delivery for discrete Move taps:
+ * 22% applies on frame 1 for crisp zero-latency onset; 78% releases exponentially over ~110ms
+ * so rhythmic tapping glides smoothly instead of stuttering with harsh 1-frame velocity jumps.
+ */
+const IMMEDIATE_IMPULSE_FRAC = 0.22;
+const IMPULSE_SMOOTH_TAU = 0.11;
+/**
+ * Gentle dry-friction speed offset (px/s) paired with linear drag: dv/dt = -friction * (v + DRY_FRICTION_SPEED).
+ * Ensures cruising speed scales linearly with tap/step frequency while bringing slides to a clean full stop.
+ */
+const DRY_FRICTION_SPEED = 9;
 
 function normalizeAngle(angle: number): number {
   while (angle > Math.PI) angle -= Math.PI * 2;
@@ -81,6 +95,7 @@ export class GameEngine {
       accentColor: isP1 ? '#ffe066' : '#80ffdb',
       pos: { ...this.arena.spawns[id] },
       vel: { x: 0, y: 0 },
+      impulsePool: { x: 0, y: 0 },
       radius: PLAYER_RADIUS,
       facingAngle: this.arena.facing[id],
       hp: this.config.maxHp,
@@ -287,7 +302,7 @@ export class GameEngine {
     ) {
       p.currentMoveFreq = frame.gestureStepFrequency;
     } else if (gestureSpeedRatio > 0 && tapMoveFreq === 0) {
-      p.currentMoveFreq = gestureSpeedRatio * this.config.maxTapFreq;
+      p.currentMoveFreq = gestureSpeedRatio * REF_BRAKE_TAP_FREQ;
     } else {
       p.currentMoveFreq = tapMoveFreq;
     }
@@ -295,74 +310,56 @@ export class GameEngine {
     if (frame.gestureBrakeRatio !== undefined && frame.gestureBrakeRatio > 0) {
       p.currentBrakeFreq = Math.max(
         p.currentBrakeFreq,
-        frame.gestureBrakeRatio * this.config.maxTapFreq
+        frame.gestureBrakeRatio * REF_BRAKE_TAP_FREQ
       );
     }
 
-    // Movement & Momentum Physics
+    // -------------------------------------------------------------------------
+    // Impulse + Ground Friction Movement Physics
+    // Changing facingAngle NEVER rotates existing velocity; momentum only changes
+    // via ground friction, forward Move impulses, braking, collisions, or knockback.
+    // -------------------------------------------------------------------------
+    const fx = Math.cos(p.facingAngle);
+    const fy = Math.sin(p.facingAngle);
+    const friction = Math.max(0.05, this.config.friction);
+
+    // 1. Continuous Ground Friction (always opposes current velocity vector)
+    // Exact analytical step of dv/dt = -friction * (v + DRY_FRICTION_SPEED)
     let speed = Math.hypot(p.vel.x, p.vel.y);
-
-    // Smooth Drift Steering: gradually blend existing velocity heading toward facingAngle
-    // Boost steering grip during continuous gesture turning so velocity follows facingAngle without double-lag
-    const effectiveGrip =
-      frame.angularVelocity !== undefined
-        ? this.config.steeringGrip * 1.85
-        : this.config.steeringGrip;
-    if (speed > 1 && effectiveGrip > 0) {
-      const velAngle = Math.atan2(p.vel.y, p.vel.x);
-      const diff = normalizeAngle(p.facingAngle - velAngle);
-      const blend = 1 - Math.exp(-effectiveGrip * dt);
-      const nextAngle = velAngle + diff * blend;
-      p.vel.x = Math.cos(nextAngle) * speed;
-      p.vel.y = Math.sin(nextAngle) * speed;
-
-      // Spawn tiny drift dust when carving a sharp turn at high speed
-      if (Math.abs(diff) > 0.45 && speed > this.config.maxSpeed * 0.45 && Math.random() < 0.45) {
-        this.particles.push({
-          pos: {
-            x: p.pos.x - Math.cos(p.facingAngle) * p.radius * 0.7,
-            y: p.pos.y - Math.sin(p.facingAngle) * p.radius * 0.7,
-          },
-          vel: {
-            x: (Math.random() - 0.5) * 35,
-            y: (Math.random() - 0.5) * 35,
-          },
-          radius: 3.5 + Math.random() * 2.5,
-          color: '#d8e2dc',
-          alpha: 0.5,
-          timer: 0,
-          duration: 0.28,
-        });
-      }
+    if (speed > 0) {
+      const nextSpeed = Math.max(
+        0,
+        (speed + DRY_FRICTION_SPEED) * Math.exp(-friction * dt) - DRY_FRICTION_SPEED
+      );
+      const scale = nextSpeed / speed;
+      p.vel.x *= scale;
+      p.vel.y *= scale;
+      speed = nextSpeed;
     }
 
-    // Target speed governed by Move button press frequency OR camera walk model:
-    // move_speed = min(move_gain * step_frequency, move_speed_max)
-    const tapFreqRatio = Math.min(
-      1,
-      tapMoveFreq / Math.max(0.5, this.config.maxTapFreq)
-    );
-    const tapTargetSpeed = tapFreqRatio * this.config.maxSpeed;
-    const targetSpeed = Math.max(tapTargetSpeed, gestureTargetSpeed);
+    let activelyPushing = false;
 
-    // Apply discrete Move button impulses
+    // 2. Discrete Move presses: cushioned stride impulse along facingAngle
     if (frame.moveTaps > 0) {
-      const fx = Math.cos(p.facingAngle);
-      const fy = Math.sin(p.facingAngle);
-      const preSpeed = Math.hypot(p.vel.x, p.vel.y);
-      const capSpeed = Math.max(preSpeed, targetSpeed);
+      activelyPushing = true;
+      const totalImpulse = this.config.tapImpulse * frame.moveTaps;
+      const immediate = totalImpulse * IMMEDIATE_IMPULSE_FRAC;
+      const buffered = totalImpulse * (1 - IMMEDIATE_IMPULSE_FRAC);
 
-      p.vel.x += fx * this.config.tapImpulse * frame.moveTaps;
-      p.vel.y += fy * this.config.tapImpulse * frame.moveTaps;
+      this.applyMoveDeltaVel(p, fx * immediate, fy * immediate);
+      p.impulsePool.x += fx * buffered;
+      p.impulsePool.y += fy * buffered;
 
-      const postSpeed = Math.hypot(p.vel.x, p.vel.y);
-      if (postSpeed > capSpeed && postSpeed > 1e-5) {
-        const scale = capSpeed / postSpeed;
-        p.vel.x *= scale;
-        p.vel.y *= scale;
-      }
+      const projectedSpeed = Math.hypot(
+        p.vel.x + p.impulsePool.x * 0.65,
+        p.vel.y + p.impulsePool.y * 0.65
+      );
+      const pitchRatio = Math.min(
+        1,
+        projectedSpeed / Math.max(1, this.config.maxSpeed)
+      );
+      this.sounds.onMoveTap?.(pitchRatio);
 
-      this.sounds.onMoveTap?.(tapFreqRatio);
       this.particles.push({
         pos: {
           x: p.pos.x - fx * p.radius * 0.85,
@@ -379,22 +376,14 @@ export class GameEngine {
         duration: 0.22,
       });
     } else if (gestureTargetSpeed > 0.5) {
-      // Continuous walk/jog acceleration along facingAngle while preserving drift steering
-      const fx = Math.cos(p.facingAngle);
-      const fy = Math.sin(p.facingAngle);
-      const preSpeed = Math.hypot(p.vel.x, p.vel.y);
-      const capSpeed = Math.max(preSpeed, targetSpeed);
-      const accel = (680 + 840 * gestureSpeedRatio) * dt;
-
-      p.vel.x += fx * accel;
-      p.vel.y += fy * accel;
-
-      const postSpeed = Math.hypot(p.vel.x, p.vel.y);
-      if (postSpeed > capSpeed && postSpeed > 1e-5) {
-        const scale = capSpeed / postSpeed;
-        p.vel.x *= scale;
-        p.vel.y *= scale;
-      }
+      // 3. Camera walking / practice bot cadence: smooth continuous impulse stream along facingAngle.
+      // Matches ground friction so steady walking at step_frequency smoothly converges to
+      // min(move_gain * step_frequency, maxSpeed) without 2-Hz step lurch/stutter,
+      // while turning or stopping still obeys pure directional momentum & ground friction.
+      activelyPushing = true;
+      const walkDeltaV =
+        (gestureTargetSpeed + DRY_FRICTION_SPEED) * (1 - Math.exp(-friction * dt));
+      this.applyMoveDeltaVel(p, fx * walkDeltaV, fy * walkDeltaV);
 
       if (p.gestureStepDustTimer <= 0) {
         p.gestureStepDustTimer = Math.max(
@@ -419,30 +408,55 @@ export class GameEngine {
       }
     }
 
-    // Natural Momentum Decay (when coasting above targetSpeed or stopped pressing Move)
-    speed = Math.hypot(p.vel.x, p.vel.y);
-    const isCoasting = speed > targetSpeed + 1;
-
-    if (speed > 0 && isCoasting) {
-      const clampedMom = Math.max(0.02, Math.min(0.99, this.config.momentum));
-      const invMom = 1 - clampedMom;
-      const decel = 32 + 980 * invMom * invMom + speed * (3.6 * invMom);
-      const nextSpeed = Math.max(0, speed - decel * dt);
-      const scale = nextSpeed / speed;
-      p.vel.x *= scale;
-      p.vel.y *= scale;
-      speed = nextSpeed;
+    // Release buffered stride impulse smoothly into velocity
+    const poolMag = Math.hypot(p.impulsePool.x, p.impulsePool.y);
+    if (poolMag > 0.05) {
+      const release = 1 - Math.exp(-dt / IMPULSE_SMOOTH_TAU);
+      const addX = p.impulsePool.x * release;
+      const addY = p.impulsePool.y * release;
+      p.impulsePool.x -= addX;
+      p.impulsePool.y -= addY;
+      this.applyMoveDeltaVel(p, addX, addY);
+    } else {
+      p.impulsePool.x = 0;
+      p.impulsePool.y = 0;
     }
 
-    // Dedicated Brake button (tap-frequency scaled braking!)
+    // Subtle paw-skid dust when actively pushing across existing high-speed momentum
+    speed = Math.hypot(p.vel.x, p.vel.y);
+    if (activelyPushing && speed > this.config.maxSpeed * 0.42) {
+      const velAngle = Math.atan2(p.vel.y, p.vel.x);
+      const diff = Math.abs(normalizeAngle(p.facingAngle - velAngle));
+      if (diff > 0.55 && Math.random() < 0.42) {
+        this.particles.push({
+          pos: {
+            x: p.pos.x - fx * p.radius * 0.7,
+            y: p.pos.y - fy * p.radius * 0.7,
+          },
+          vel: {
+            x: (Math.random() - 0.5) * 35,
+            y: (Math.random() - 0.5) * 35,
+          },
+          radius: 3.5 + Math.random() * 2.5,
+          color: '#d8e2dc',
+          alpha: 0.5,
+          timer: 0,
+          duration: 0.28,
+        });
+      }
+    }
+
+    // 4. Dedicated Brake button (tap-frequency scaled braking)
     if (frame.brakeTaps > 0 && speed > 0) {
       const brakeFreqFactor =
-        0.45 + 0.9 * (p.currentBrakeFreq / Math.max(1, this.config.maxTapFreq));
+        0.45 + 0.9 * (p.currentBrakeFreq / REF_BRAKE_TAP_FREQ);
       const reduction = this.config.brakePower * brakeFreqFactor * frame.brakeTaps;
       const nextSpeed = Math.max(0, speed - reduction);
       const scale = nextSpeed / speed;
       p.vel.x *= scale;
       p.vel.y *= scale;
+      p.impulsePool.x *= scale;
+      p.impulsePool.y *= scale;
       speed = nextSpeed;
 
       this.sounds.onBrake?.();
@@ -458,6 +472,8 @@ export class GameEngine {
       const scale = nextSpeed / speed;
       p.vel.x *= scale;
       p.vel.y *= scale;
+      p.impulsePool.x *= scale;
+      p.impulsePool.y *= scale;
       speed = nextSpeed;
 
       if (frame.gestureBrakeRatio > 0.35 && p.gestureBrakeAudioCooldown <= 0) {
@@ -471,6 +487,8 @@ export class GameEngine {
       const scale = nextSpeed / speed;
       p.vel.x *= scale;
       p.vel.y *= scale;
+      p.impulsePool.x *= scale;
+      p.impulsePool.y *= scale;
     }
 
     // Integrate position
@@ -485,6 +503,23 @@ export class GameEngine {
     // Trigger Toy Spring throw
     if (frame.dartPressed && p.dartCooldownTimer <= 0) {
       this.performDartAttack(p);
+    }
+  }
+
+  /**
+   * Adds self-propelled movement velocity along facing direction without allowing
+   * normal movement to exceed `maxSpeed` (while preserving higher knockback speeds).
+   */
+  private applyMoveDeltaVel(p: PlayerState, dvx: number, dvy: number): void {
+    const preSpeed = Math.hypot(p.vel.x, p.vel.y);
+    const capSpeed = Math.max(preSpeed, this.config.maxSpeed);
+    p.vel.x += dvx;
+    p.vel.y += dvy;
+    const postSpeed = Math.hypot(p.vel.x, p.vel.y);
+    if (postSpeed > capSpeed && postSpeed > 1e-5) {
+      const scale = capSpeed / postSpeed;
+      p.vel.x *= scale;
+      p.vel.y *= scale;
     }
   }
 

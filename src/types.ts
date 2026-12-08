@@ -30,12 +30,10 @@ export interface GameConfig {
   // Health
   maxHp: number;
 
-  // Movement & Momentum
+  // Movement, Impulse & Ground Friction
   maxSpeed: number;
-  maxTapFreq: number; // taps/sec for 100% target speed
-  tapImpulse: number; // instant velocity kick per Move press
-  momentum: number; // 0.05 (high friction) .. 0.98 (ice coasting)
-  steeringGrip: number; // rad/s blend toward facing direction (smooth drift)
+  tapImpulse: number; // momentum/velocity boost applied along facing per Move press (px/s)
+  friction: number; // ground friction damping rate (1/s): higher stops faster, lower glides longer
   brakePower: number; // speed reduction per Brake tap (scales with brake tap freq)
 
   // Melee Attack
@@ -140,6 +138,8 @@ export interface PlayerState {
   accentColor: string;
   pos: Vec2;
   vel: Vec2;
+  /** Smoothed stride impulse reservoir so discrete Move taps accelerate smoothly without 1-frame stutter */
+  impulsePool: Vec2;
   radius: number;
   facingAngle: number; // radians
 

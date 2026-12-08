@@ -525,13 +525,14 @@ export class ArenaRenderer {
       ctx.fill();
       ctx.stroke();
 
-      // Speed / momentum arc
+      // Speed / momentum arc (oriented along actual velocity vector)
       if (ratio > 0.02) {
+        const velAngle = Math.atan2(p.vel.y, p.vel.x);
         ctx.strokeStyle = p.accentColor;
         ctx.lineWidth = 4.5;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(0, 0, ringR, p.facingAngle - Math.PI * ratio, p.facingAngle + Math.PI * ratio);
+        ctx.arc(0, 0, ringR, velAngle - Math.PI * ratio, velAngle + Math.PI * ratio);
         ctx.stroke();
         ctx.lineCap = 'butt';
       }

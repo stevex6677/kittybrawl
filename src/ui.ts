@@ -69,21 +69,23 @@ interface SliderSpec {
 
 const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
   {
-    title: 'Movement, Momentum & Braking',
+    title: 'Movement, Impulse & Ground Friction',
     items: [
       {
-        key: 'momentum',
-        label: 'Momentum (Coasting Glide)',
-        min: 0.05,
-        max: 0.98,
-        step: 0.01,
+        key: 'tapImpulse',
+        label: 'Move Impulse per Tap',
+        min: 40,
+        max: 240,
+        step: 5,
+        unit: ' px/s',
       },
       {
-        key: 'steeringGrip',
-        label: 'Steering Drift Grip (0 = Ice, 20 = Tight)',
-        min: 0,
-        max: 20,
-        step: 0.5,
+        key: 'friction',
+        label: 'Ground Friction (0.3 = Ice, 6 = High Grip)',
+        min: 0.3,
+        max: 6.0,
+        step: 0.1,
+        unit: ' /s',
       },
       {
         key: 'maxSpeed',
@@ -92,21 +94,6 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
         max: 900,
         step: 10,
         unit: ' px/s',
-      },
-      {
-        key: 'maxTapFreq',
-        label: 'Tap Rate for Max Speed',
-        min: 3,
-        max: 14,
-        step: 0.5,
-        unit: ' Hz',
-      },
-      {
-        key: 'tapImpulse',
-        label: 'Speed Boost per Move Tap',
-        min: 40,
-        max: 240,
-        step: 5,
       },
       {
         key: 'brakePower',
@@ -325,6 +312,16 @@ const GESTURE_TUNING_GROUPS: GestureTuningGroupSpec[] = [
         max: 900,
         step: 10,
         unit: ' px/s',
+        syncedWithSettings: true,
+      },
+      {
+        source: 'game',
+        key: 'friction',
+        label: 'Ground Friction (0.3 = Ice, 6 = High Grip)',
+        min: 0.3,
+        max: 6.0,
+        step: 0.1,
+        unit: ' /s',
         syncedWithSettings: true,
       },
     ],
@@ -1481,7 +1478,7 @@ export class GameUI {
     const c = this.engine.config;
     switch (groupId) {
       case 'walking':
-        return `≥${Math.round(g.feetRaiseThresholdCm)}cm · gain ${Math.round(g.moveGain)} · max ${Math.round(c.maxSpeed)}px/s`;
+        return `≥${Math.round(g.feetRaiseThresholdCm)}cm · gain ${Math.round(g.moveGain)} · fric ${c.friction.toFixed(1)}/s`;
       case 'steering':
         return g.rotateMode === 'steering-wheel'
           ? `Wheel FPV (${Math.round(g.wheelExpo * 100)}% expo)`
@@ -2102,7 +2099,7 @@ export class GameUI {
       gestureCard +
       card('Player 1', 'p1', b0.keyboard) +
       card('Player 2', 'p2', b1.keyboard) +
-      '<div class="cheat-rule">Aiming never moves you — tap MOVE (or walk on camera) to run, tap BRAKE (or squat) to stop. Water balloons splash on contact or when hit by a spring. Springs bounce off walls — watch out, a ricochet can bonk you too!</div>';
+      '<div class="cheat-rule">Turning only aims — each MOVE tap (or camera step) adds momentum toward where you face, ground friction glides you to a stop, and BRAKE (or squat) stops fast. Water balloons splash on contact or when hit by a spring. Springs bounce off walls — watch out, a ricochet can bonk you too!</div>';
   }
 
   public updateHud(): void {

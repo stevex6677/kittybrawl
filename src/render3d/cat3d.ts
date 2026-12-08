@@ -1080,7 +1080,7 @@ export class PlushCat3D {
             Math.PI * 2 * quant
           );
         }
-        this.speedArcMesh.rotation.z = -p.facingAngle;
+        this.speedArcMesh.rotation.z = -Math.atan2(p.vel.y, p.vel.x);
       } else {
         this.speedArcMesh.visible = false;
       }

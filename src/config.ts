@@ -8,12 +8,10 @@ const LEGACY_BINDINGS_STORAGE_KEY = 'dart_fu_bindings_v1';
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
 
-  // Movement & Momentum
+  // Movement, Impulse & Ground Friction
   maxSpeed: 370,
-  maxTapFreq: 7.5,
-  tapImpulse: 115,
-  momentum: 0.76,
-  steeringGrip: 6.5,
+  tapImpulse: 110,
+  friction: 2.2,
   brakePower: 110,
 
   // Melee Attack
@@ -106,8 +104,25 @@ export function loadConfig(): GameConfig {
       localStorage.getItem(CONFIG_STORAGE_KEY) ??
       localStorage.getItem(LEGACY_CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_CONFIG };
-    const parsed = JSON.parse(raw);
-    return { ...DEFAULT_CONFIG, ...pickKnown(DEFAULT_CONFIG, parsed) };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const next: GameConfig = {
+      ...DEFAULT_CONFIG,
+      ...pickKnown(DEFAULT_CONFIG, parsed),
+    };
+    // Migrate pre-friction saved configs: refresh untouched legacy tapImpulse (115 -> 110)
+    // and translate customized legacy `momentum` (0.05..0.98, default 0.76) into `friction`.
+    if (parsed && typeof parsed === 'object' && !('friction' in parsed)) {
+      if (parsed.tapImpulse === 115) {
+        next.tapImpulse = DEFAULT_CONFIG.tapImpulse;
+      }
+      if (typeof parsed.momentum === 'number' && Math.abs(parsed.momentum - 0.76) > 0.015) {
+        const clampedMom = Math.max(0.05, Math.min(0.98, parsed.momentum));
+        // Old 0.76 -> ~2.2/s; higher momentum -> lower friction (ice), lower momentum -> higher friction
+        next.friction = Math.round(((1 - clampedMom) / 0.24) * 2.2 * 10) / 10;
+        next.friction = Math.max(0.3, Math.min(6.0, next.friction));
+      }
+    }
+    return next;
   } catch {
     return { ...DEFAULT_CONFIG };
   }
