@@ -24,6 +24,8 @@ import {
 } from './input/inputManager';
 import { BREED_ORDER, BREEDS, drawCatPortrait } from './render/cat';
 import { themeForArena } from './render/themes';
+import { Render3DController } from './render3d/controller';
+import { is3DSupportedArena, QualityPreset } from './render3d/prefs';
 import { ArenaMap, CatBreed, GameConfig, KeyboardBindings, PlayerId } from './types';
 
 const TELEMETRY_STORAGE_KEY = 'body_brawl_show_telemetry';
@@ -459,6 +461,7 @@ export class GameUI {
   private audio: SoundEffects;
   private gesture: GestureController;
   private sandbox: PracticeSandbox;
+  private render3d: Render3DController;
   private debugPanel: GestureDebugPanel;
 
   // HUD elements
@@ -517,6 +520,12 @@ export class GameUI {
   private btnMenuGesture = document.getElementById(
     'btn-menu-gesture'
   ) as HTMLButtonElement | null;
+  private btnRender3d = document.getElementById(
+    'btn-render-3d'
+  ) as HTMLButtonElement | null;
+  private selectRender3dQuality = document.getElementById(
+    'select-render-3d-quality'
+  ) as HTMLSelectElement | null;
   private btnMenuDebugLab = document.getElementById(
     'btn-menu-debug-lab'
   ) as HTMLButtonElement | null;
@@ -649,13 +658,15 @@ export class GameUI {
     input: InputManager,
     audio: SoundEffects,
     gesture: GestureController,
-    sandbox: PracticeSandbox
+    sandbox: PracticeSandbox,
+    render3d: Render3DController
   ) {
     this.engine = engine;
     this.input = input;
     this.audio = audio;
     this.gesture = gesture;
     this.sandbox = sandbox;
+    this.render3d = render3d;
     // Keep gesture moveSpeedMax synced with GameConfig on boot
     this.gesture.updateConfig({
       moveSpeedMax: this.engine.config.maxSpeed,
@@ -861,6 +872,37 @@ export class GameUI {
       applyTelemetry();
     });
 
+    const syncRender3dControls = () => {
+      const enabled = this.render3d.isEnabled();
+      const supported = is3DSupportedArena(this.engine.arena.id);
+      if (this.btnRender3d) {
+        this.btnRender3d.classList.toggle('active', enabled);
+        this.btnRender3d.textContent = !enabled
+          ? '3D (beta): OFF'
+          : supported
+            ? '3D (beta): ON'
+            : '3D (beta): ON (2D fallback)';
+      }
+      if (this.selectRender3dQuality) {
+        this.selectRender3dQuality.classList.toggle('hidden', !enabled);
+        this.selectRender3dQuality.value = this.render3d.getQuality();
+      }
+    };
+    syncRender3dControls();
+    this.render3d.onChange(syncRender3dControls);
+
+    this.btnRender3d?.addEventListener('click', () => {
+      this.btnRender3d?.blur();
+      this.render3d.toggleEnabled(this.engine);
+      syncRender3dControls();
+    });
+
+    this.selectRender3dQuality?.addEventListener('change', () => {
+      if (!this.selectRender3dQuality) return;
+      this.render3d.setQuality(this.selectRender3dQuality.value as QualityPreset);
+      this.selectRender3dQuality.blur();
+    });
+
     // Esc toggles the menu (or backs out of a sub-dialog). Registered in the
     // capture phase so it runs before key-binding capture swallows Escape.
     window.addEventListener(
@@ -890,6 +932,16 @@ export class GameUI {
     this.renderBreedPicker();
     this.renderMapGrid();
     this.renderHintBar();
+    if (this.btnRender3d) {
+      const enabled = this.render3d.isEnabled();
+      const supported = is3DSupportedArena(this.engine.arena.id);
+      this.btnRender3d.classList.toggle('active', enabled);
+      this.btnRender3d.textContent = !enabled
+        ? '3D (beta): OFF'
+        : supported
+          ? '3D (beta): ON'
+          : '3D (beta): ON (2D fallback)';
+    }
     const [p1, p2] = this.engine.players;
     this.menuScore.textContent = `P1 ${p1.wins} – ${p2.wins} P2`;
     this.pauseMenu.classList.remove('hidden');

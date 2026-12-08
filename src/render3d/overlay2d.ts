@@ -1,0 +1,372 @@
+import { GameEngine } from '../engine';
+import { hexToRgb, View } from '../render/view';
+import { ExplosionEffect } from '../types';
+import { ObliqueOrthoCameraRig } from './camera';
+
+interface FloatText3D {
+  worldX: number;
+  worldY: number; // height
+  worldZ: number; // floor y
+  vx: number;
+  text: string;
+  color: string;
+  life: number;
+  max: number;
+  comic?: boolean;
+}
+
+const HIT_WORDS = ['HISS!', 'MRRP?!', 'BONK!', 'MEOW!', 'MROW!', 'PFFT!', 'NYA!'];
+const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
+
+const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+const rgba = (hex: string, a: number): string => `rgba(${hexToRgb(hex)},${a})`;
+
+function rgbaFromColor(color: string, a: number): string {
+  if (color.startsWith('#')) return rgba(color, a);
+  const m = color.match(/\d+(\.\d+)?/g);
+  if (!m || m.length < 3) return color;
+  return `rgba(${m[0]},${m[1]},${m[2]},${a})`;
+}
+
+/**
+ * Transparent 2D canvas layered over the 3D WebGL view.
+ * Draws overhead HP bars, P1/P2 tags, toy-spring cooldown dials, floating
+ * damage numbers, comic speech bubbles ("HISS!", "SPLOOSH!"), and the
+ * round-start "FIGHT!" banner, projected directly from 3D world positions.
+ */
+export class Overlay2DHud {
+  public readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+
+  private prevHp: [number, number] = [100, 100];
+  private texts: FloatText3D[] = [];
+  private seenExplosions = new WeakSet<ExplosionEffect>();
+  private lastSimTime = 0;
+
+  public shake = 0;
+  private flash = 0;
+
+  constructor(container: HTMLElement) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'r3d-overlay-canvas';
+    this.canvas.style.position = 'absolute';
+    this.canvas.style.inset = '0';
+    this.canvas.style.width = '100%';
+    this.canvas.style.height = '100%';
+    this.canvas.style.pointerEvents = 'none';
+    this.canvas.style.zIndex = '3';
+    container.appendChild(this.canvas);
+
+    const ctx = this.canvas.getContext('2d');
+    if (!ctx) throw new Error('2D context unavailable for 3D HUD overlay');
+    this.ctx = ctx;
+  }
+
+  public syncFromEngine(engine: GameEngine): void {
+    this.prevHp = [engine.players[0].hp, engine.players[1].hp];
+    this.lastSimTime = engine.simTime;
+    for (const ex of engine.explosions) {
+      this.seenExplosions.add(ex);
+    }
+  }
+
+  public clearTransient(engine: GameEngine): void {
+    this.texts = [];
+    this.shake = 0;
+    this.flash = 0;
+    this.prevHp = [engine.players[0].hp, engine.players[1].hp];
+  }
+
+  public resize(widthPx: number, heightPx: number): void {
+    if (this.canvas.width !== widthPx || this.canvas.height !== heightPx) {
+      this.canvas.width = widthPx;
+      this.canvas.height = heightPx;
+    }
+  }
+
+  public updateEventsAndTimers(engine: GameEngine, simDt: number, dt: number): void {
+    if (engine.simTime + 1e-6 < this.lastSimTime) {
+      this.clearTransient(engine);
+    }
+    this.lastSimTime = engine.simTime;
+
+    for (const ex of engine.explosions) {
+      if (this.seenExplosions.has(ex)) continue;
+      this.seenExplosions.add(ex);
+      this.shake = Math.max(this.shake, 6);
+      this.flash = Math.max(this.flash, 0.08);
+
+      for (const p of engine.players) {
+        if (Math.hypot(p.pos.x - ex.pos.x, p.pos.y - ex.pos.y) <= ex.radius + p.radius) {
+          this.texts.push({
+            worldX: p.pos.x,
+            worldY: 76,
+            worldZ: p.pos.y,
+            vx: 0,
+            text: SPLASH_WORDS[Math.floor(Math.random() * SPLASH_WORDS.length)],
+            color: '#7fd4ff',
+            life: 0,
+            max: 1.2,
+            comic: true,
+          });
+        }
+      }
+    }
+
+    for (const p of engine.players) {
+      const lost = this.prevHp[p.id] - p.hp;
+      if (lost > 0.01) {
+        this.texts.push({
+          worldX: p.pos.x,
+          worldY: 58,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 40,
+          text: `-${Math.round(lost)}`,
+          color: lost >= 20 ? '#ffd166' : '#ffffff',
+          life: 0,
+          max: 0.95,
+        });
+        if (Math.random() < 0.5 && p.hp > 0) {
+          this.texts.push({
+            worldX: p.pos.x + (Math.random() - 0.5) * 20,
+            worldY: 70,
+            worldZ: p.pos.y,
+            vx: (Math.random() - 0.5) * 30,
+            text: HIT_WORDS[Math.floor(Math.random() * HIT_WORDS.length)],
+            color: '#ffffff',
+            life: 0,
+            max: 0.9,
+            comic: true,
+          });
+        }
+        this.shake = Math.max(this.shake, 4 + Math.min(6, lost * 0.18));
+      }
+      this.prevHp[p.id] = p.hp;
+    }
+
+    this.shake *= Math.exp(-dt * 13);
+    if (this.shake < 0.05) this.shake = 0;
+    this.flash = Math.max(0, this.flash - dt * 3);
+
+    for (const t of this.texts) {
+      t.life += simDt;
+      t.worldY += simDt * 46;
+      t.worldX += t.vx * simDt;
+    }
+    this.texts = this.texts.filter((t) => t.life < t.max);
+  }
+
+  public draw(
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    view: View
+  ): void {
+    const ctx = this.ctx;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const s = view.s;
+    const cfg = engine.config;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+
+    // 1. Overhead HP bars, P1/P2 badges, and toy spring cooldown dials
+    // projected from each cat's 3D head-top position!
+    for (const p of engine.players) {
+      const overheadHeight = p.hp <= 0 ? 42 : 62;
+      const screen = cameraRig.projectWorldToScreen(
+        p.pos.x,
+        overheadHeight,
+        p.pos.y,
+        cw,
+        ch
+      );
+
+      ctx.save();
+      ctx.translate(screen.x, screen.y);
+      ctx.scale(s, s);
+
+      const barW = 46;
+      const barH = 6;
+      const ratio = clamp01(p.hp / Math.max(1, cfg.maxHp));
+
+      ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
+      ctx.beginPath();
+      ctx.roundRect(-barW / 2 - 1.5, -1.5, barW + 3, barH + 3, 4);
+      ctx.fill();
+
+      if (ratio > 0) {
+        const g = ctx.createLinearGradient(0, 0, 0, barH);
+        const base = ratio > 0.35 ? p.color : '#ffbe0b';
+        g.addColorStop(0, rgbaFromColor(base, 1));
+        g.addColorStop(1, rgbaFromColor(base, 0.7));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2, 0, barW * ratio, barH, 3);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.fillRect(-barW / 2 + 1, 0.8, Math.max(0, barW * ratio - 2), 1.4);
+      }
+
+      // Player tag ("P1" / "P2")
+      ctx.font = '800 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(14,16,26,0.9)';
+      const tag = p.id === 0 ? 'P1' : 'P2';
+      ctx.strokeText(tag, -barW / 2 - 4, barH / 2);
+      ctx.fillStyle = p.color;
+      ctx.fillText(tag, -barW / 2 - 4, barH / 2);
+
+      // Toy spring cooldown dial
+      if (p.hp > 0) {
+        this.drawCooldownDial(
+          ctx,
+          barW / 2 + 7,
+          barH / 2 - 1,
+          p.dartCooldownTimer / Math.max(0.01, cfg.dartCooldown),
+          p.accentColor
+        );
+      }
+
+      ctx.restore();
+    }
+
+    // 2. Floating damage numbers & comic hit speech bubbles projected from 3D
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const t of this.texts) {
+      const screen = cameraRig.projectWorldToScreen(
+        t.worldX,
+        t.worldY,
+        t.worldZ,
+        cw,
+        ch
+      );
+      const k = t.life / t.max;
+      const pop =
+        k < 0.15
+          ? 0.6 + (k / 0.15) * 0.6
+          : 1.2 - Math.min(0.2, (k - 0.15) * 0.4);
+
+      ctx.save();
+      ctx.globalAlpha = 1 - Math.max(0, (k - 0.6) / 0.4);
+      ctx.translate(screen.x, screen.y);
+      ctx.scale(s * pop, s * pop);
+
+      if (t.comic) {
+        ctx.rotate(Math.sin(t.worldX) * 0.12);
+        ctx.font =
+          '900 11px "Comic Sans MS", "Chalkboard SE", -apple-system, sans-serif';
+        const w = ctx.measureText(t.text).width + 12;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = 'rgba(30, 20, 40, 0.9)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -9, w, 18, 9);
+        ctx.moveTo(-4, 8.5);
+        ctx.lineTo(-8, 15);
+        ctx.lineTo(2, 8.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = t.color === '#ffffff' ? '#ff4d6d' : '#1f8fe0';
+        ctx.fillText(t.text, 0, 0.5);
+        ctx.restore();
+        continue;
+      }
+
+      ctx.font = '900 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(20,10,20,0.9)';
+      ctx.strokeText(t.text, 0, 0);
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, 0, 0);
+      ctx.restore();
+    }
+
+    // 3. Soft vignette, splash flash, and round-start "FIGHT!" banner
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const maxDim = Math.max(cw, ch);
+    const vig = ctx.createRadialGradient(
+      cw / 2,
+      ch / 2,
+      maxDim * 0.38,
+      cw / 2,
+      ch / 2,
+      maxDim * 0.78
+    );
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.26)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, cw, ch);
+
+    if (this.flash > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255, 235, 200, ${this.flash * 0.25})`;
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+
+    const t = engine.simTime;
+    if (engine.winnerId === null && t < 1.4) {
+      const scale = t < 0.22 ? 2.2 - (t / 0.22) * 1.2 : 1;
+      const alpha =
+        t > 0.95 ? 1 - (t - 0.95) / 0.45 : Math.min(1, t / 0.1 + 0.2);
+      const size = Math.round(s * 64);
+      ctx.save();
+      ctx.globalAlpha = clamp01(alpha);
+      ctx.translate(cw / 2, ch * 0.44);
+      ctx.scale(scale, scale);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = size * 0.16;
+      ctx.strokeStyle = 'rgba(20, 12, 24, 0.85)';
+      ctx.strokeText('FIGHT!', 0, 0);
+      const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
+      g.addColorStop(0, '#fff6d1');
+      g.addColorStop(0.5, '#ffd166');
+      g.addColorStop(1, '#ff7b39');
+      ctx.fillStyle = g;
+      ctx.fillText('FIGHT!', 0, 0);
+      ctx.font = `800 ${Math.round(size * 0.26)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.lineWidth = size * 0.07;
+      ctx.strokeText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
+      ctx.restore();
+    }
+  }
+
+  private drawCooldownDial(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    remaining: number,
+    color: string
+  ): void {
+    const r = 4;
+    const ready = remaining <= 0;
+    ctx.fillStyle = 'rgba(14,16,26,0.85)';
+    ctx.beginPath();
+    ctx.arc(x, y, r + 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = ready ? color : rgbaFromColor(color, 0.85);
+    ctx.beginPath();
+    if (ready) {
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+    } else {
+      const frac = 1 - clamp01(remaining);
+      ctx.moveTo(x, y);
+      ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+      ctx.closePath();
+    }
+    ctx.fill();
+  }
+
+  public dispose(): void {
+    this.canvas.remove();
+  }
+}

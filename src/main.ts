@@ -4,9 +4,11 @@ import { loadConfig } from './config';
 import { GameEngine } from './engine';
 import { GestureController, PracticeSandbox } from './input/gesture';
 import { InputManager } from './input/inputManager';
+import { Render3DController } from './render3d/controller';
 import { ArenaRenderer } from './renderer';
 import { GameUI } from './ui';
 
+const stage = document.querySelector('.stage-wrap') as HTMLElement;
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 
 const audio = new SoundEffects();
@@ -16,7 +18,8 @@ const gesture = new GestureController();
 const sandbox = new PracticeSandbox();
 const engine = new GameEngine(config, audio);
 const renderer = new ArenaRenderer(canvas);
-const ui = new GameUI(engine, input, audio, gesture, sandbox);
+const render3d = new Render3DController(stage, canvas, renderer);
+const ui = new GameUI(engine, input, audio, gesture, sandbox, render3d);
 
 let lastTimestamp = performance.now();
 let roundOverElapsedSec = 0;
@@ -64,7 +67,7 @@ function loop(now: number): void {
   if (gesture.isDebugMode()) {
     sandbox.applyPostStepOverrides(engine, dt);
   }
-  renderer.render(engine);
+  render3d.render(engine);
   ui.updateHud();
 
   requestAnimationFrame(loop);
