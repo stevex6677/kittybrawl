@@ -10,7 +10,9 @@ import {
 interface ScopeSample {
   tMs: number;
   walkRatio: number;
-  legDiff: number;
+  footLiftCm: number;
+  stepFrequency: number;
+  stepTriggered: boolean;
   squatRatio: number;
   leanDeg: number;
   dashScore: number;
@@ -42,6 +44,7 @@ export class GestureDebugPanel {
   private history: [ScopeSample[], ScopeSample[]] = [[], []];
   private lastSamplePushMs = 0;
   private lastActionLogged: [string, string] = ['', ''];
+  private lastStepCountLogged: [number, number] = [0, 0];
   private lastRenderedEventId = -1;
   private frozenSnapshot: PlayerGestureSnapshot | null = null;
 
@@ -87,6 +90,7 @@ export class GestureDebugPanel {
 
   public clearHistory(): void {
     this.history = [[], []];
+    this.lastStepCountLogged = [0, 0];
     this.gesture.clearDebugEvents();
     this.lastRenderedEventId = -1;
     this.logEl.innerHTML =
@@ -128,11 +132,21 @@ export class GestureDebugPanel {
           risingAction = s.lastAction;
         }
 
+        let stepTriggered = false;
+        if (dbg.stepCount > this.lastStepCountLogged[pid]) {
+          stepTriggered = this.lastStepCountLogged[pid] > 0 || dbg.stepCount === 1;
+          this.lastStepCountLogged[pid] = dbg.stepCount;
+        } else if (dbg.stepCount < this.lastStepCountLogged[pid]) {
+          this.lastStepCountLogged[pid] = dbg.stepCount;
+        }
+
         const buf = this.history[pid];
         buf.push({
           tMs: nowMs,
           walkRatio: s.walkSpeedRatio,
-          legDiff: dbg.legDiff,
+          footLiftCm: dbg.footLiftCm,
+          stepFrequency: s.stepFrequency,
+          stepTriggered,
           squatRatio: s.squatBrakeRatio,
           leanDeg: dbg.centeredLeanDeg,
           dashScore: s.forwardLeanScore,
@@ -188,14 +202,58 @@ export class GestureDebugPanel {
     const fontPx = Math.max(9, Math.round(9.5 * dpr));
     ctx.font = `700 ${fontPx}px monospace`;
 
-    // --- TRACK 1: LEGS (Walk Speed 0..1, Leg Oscillation, Squat Brake 0..1.5) ---
+    // --- TRACK 1: WALK & SQUAT (Foot Raise vs feet_raise_threshold, Move Speed 0..max, Squat Brake) ---
     const y1 = pad;
-    this.drawTrackBox(y1, trackH, w, '1. LEGS: Walk(grn) · SquatBrake(amb)');
-    // Brake spark threshold line (0.45 / 1.5)
-    this.drawThresholdLine(y1 + trackH * (1 - 0.45 / 1.5), w, 'rgba(255, 209, 102, 0.35)');
-    this.plotCurve(samples, y1, trackH, w, (s) => Math.min(1, 0.5 + s.legDiff * 2.2), 'rgba(76, 201, 240, 0.38)', 1.2 * dpr);
-    this.plotCurve(samples, y1, trackH, w, (s) => s.walkRatio, '#80ed99', 1.8 * dpr);
-    this.plotCurve(samples, y1, trackH, w, (s) => Math.min(1, s.squatRatio / 1.5), '#ffd166', 1.8 * dpr);
+    const liftScaleCm = Math.max(30, cfg.feetRaiseThresholdCm * 1.65);
+    const liftGateRatio = Math.min(0.95, cfg.feetRaiseThresholdCm / liftScaleCm);
+    this.drawTrackBox(
+      y1,
+      trackH,
+      w,
+      `1. WALK/SQUAT: Lift(cyn, ≥${Math.round(cfg.feetRaiseThresholdCm)}cm) · MoveSpd(grn) · Squat(amb)`
+    );
+    // feet_raise_threshold gate line (cyan)
+    this.drawThresholdLine(
+      y1 + trackH * (1 - liftGateRatio),
+      w,
+      'rgba(76, 201, 240, 0.45)'
+    );
+    this.plotCurve(
+      samples,
+      y1,
+      trackH,
+      w,
+      (s) => Math.min(1, s.footLiftCm / liftScaleCm),
+      'rgba(76, 201, 240, 0.72)',
+      1.35 * dpr
+    );
+    this.plotCurve(samples, y1, trackH, w, (s) => s.walkRatio, '#80ed99', 1.9 * dpr);
+    this.plotCurve(
+      samples,
+      y1,
+      trackH,
+      w,
+      (s) => Math.min(1, s.squatRatio / 1.5),
+      '#ffd166',
+      1.6 * dpr
+    );
+
+    // Draw qualified step tick marks along top of Track 1
+    if (samples.length > 1) {
+      const plotW = w - pad * 2;
+      ctx.save();
+      ctx.strokeStyle = '#80ed99';
+      ctx.lineWidth = 1.6 * dpr;
+      for (let i = 0; i < samples.length; i++) {
+        if (!samples[i].stepTriggered) continue;
+        const sx = pad + (i / (MAX_SCOPE_SAMPLES - 1)) * plotW;
+        ctx.beginPath();
+        ctx.moveTo(sx, y1 + 2 * dpr);
+        ctx.lineTo(sx, y1 + 9 * dpr);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // --- TRACK 2: TORSO / STEER (Steer Angle -32..+32° & Forward Dash Score 0..1.4) ---
     const y2 = y1 + trackH + gap;
@@ -384,11 +442,19 @@ export class GestureDebugPanel {
       warn ? `<span class="dbg-pill warn">${text}</span>` : '';
 
     if (!snap.tracked) {
+      const statusHint =
+        d.presenceFrames > 0 && !d.presenceLocked
+          ? ` · Confirming human presence <b>${d.presenceFrames}/${d.presenceRequiredFrames} frames</b>`
+          : d.lastRejectReason
+            ? ` · Filtered background noise: <b>${d.lastRejectReason}</b>`
+            : '';
       this.matrixEl.innerHTML = `<div class="debug-untracked-msg">Player ${
         snap.playerId + 1
-      } not tracked in zone [${snap.zoneBounds[0]}..${
+      } not locked in zone [${snap.zoneBounds[0]}..${
         snap.zoneBounds[1]
-      }]. Step into view so full body (head to ankles) is visible.</div>`;
+      }] (min conf ≥${Math.round(
+        cfg.minPoseConfidence * 100
+      )}%)${statusHint}. Step into view so full body (head to ankles) is visible.</div>`;
       return;
     }
 
@@ -406,23 +472,30 @@ export class GestureDebugPanel {
       <div class="dbg-row">
         <span class="dbg-label">Baseline</span>
         <span class="dbg-vals">
-          conf <b>${(d.confidence * 100).toFixed(0)}%</b> · torso <b>${d.torsoHeight.toFixed(2)}</b>/${d.baseTorsoHeight.toFixed(2)} · sw <b>${d.shoulderWidth.toFixed(2)}</b>/${d.baseShoulderWidth.toFixed(2)}
-          ${pill(snap.fullBodyVisible, 'FullBody✓', 'AnklesLow!')}
-          ${pill(d.adaptingBaseline, 'AutoCal', 'Locked')}
+          conf <b>${(d.confidence * 100).toFixed(0)}%</b> (≥${Math.round(cfg.minPoseConfidence * 100)}%) · torso <b>${d.torsoHeight.toFixed(2)}</b>/${d.baseTorsoHeight.toFixed(2)} · sw <b>${d.shoulderWidth.toFixed(2)}</b>/${d.baseShoulderWidth.toFixed(2)}
+          ${pill(d.presenceLocked, 'HumanLock✓')}
+          ${pill(snap.fullBodyVisible, 'FullBody✓', 'LegsLowVis!')}
+          ${pill(d.adaptingBaseline, 'AutoCal', 'BaseFixed')}
         </span>
       </div>
       <div class="dbg-row">
         <span class="dbg-label">Walk→Move</span>
         <span class="dbg-vals">
-          lift <b>${d.footLiftCm.toFixed(1)}cm</b> (≥${d.minFootLiftCm.toFixed(0)}cm) · freq <b>${d.cadenceHz.toFixed(2)}Hz</b> [${cfg.walkMinFreqHz.toFixed(1)}→${Math.round(cfg.walkMinSpeedRatio * 100)}%..${cfg.walkMaxFreqHz.toFixed(1)}→100%]
-          ${pill(d.footLiftCm >= d.minFootLiftCm, 'Lift✓', 'Low')} → <b>${Math.round(snap.walkSpeedRatio * this.getMoveSpeedMax())}/${Math.round(this.getMoveSpeedMax())} px/s (${Math.round(snap.walkSpeedRatio * 100)}%)</b>
+          lift <b>${d.footLiftCm.toFixed(1)}cm</b> (≥${d.feetRaiseThresholdCm.toFixed(0)}cm) ${pill(d.footLiftCm >= d.feetRaiseThresholdCm, 'Step✓', 'Low')} · freq <b>${d.stepFrequency.toFixed(2)}Hz</b> × gain <b>${Math.round(cfg.moveGain)}</b> → <b>${Math.round(Math.min(cfg.moveGain * d.stepFrequency, this.getMoveSpeedMax()))}/${Math.round(this.getMoveSpeedMax())} px/s</b>
+          ${
+            cfg.moveGain * d.stepFrequency >= this.getMoveSpeedMax() &&
+            this.getMoveSpeedMax() > 0
+              ? warnPill(true, 'MAX CAP')
+              : `(${Math.round(snap.walkSpeedRatio * 100)}%)`
+          }
         </span>
       </div>
       <div class="dbg-row">
         <span class="dbg-label">Squat→Brk</span>
         <span class="dbg-vals">
           knees <b>${Math.round(d.effKneeL)}°/${Math.round(d.effKneeR)}°</b> · comp <b>${(d.legCompression * 100).toFixed(0)}%</b> · dropV <b>${d.squatDropVel.toFixed(1)}/s</b>
-          ${pill(d.feetPlanted, 'Planted✓', '1-Foot')}
+          ${pill(d.legsVisible, 'LegsVis✓', 'LegsHidden!')}
+          ${pill(d.feetPlanted, 'Planted✓', 'Unplanted')}
           ${pill(d.kneesSymmetric, 'Sym✓', 'Asym')} → <b>${snap.squatBrakeRatio.toFixed(2)}</b>
         </span>
       </div>

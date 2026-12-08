@@ -256,18 +256,35 @@ export class GameEngine {
       p.brakeTapTimestamps.push(this.simTime);
     }
 
-    p.currentMoveFreq = this.computeTapFrequency(p.moveTapTimestamps, this.simTime);
+    const tapMoveFreq = this.computeTapFrequency(p.moveTapTimestamps, this.simTime);
     p.currentBrakeFreq = this.computeTapFrequency(
       p.brakeTapTimestamps,
       this.simTime
     );
 
-    if (frame.gestureSpeedRatio !== undefined) {
-      p.currentMoveFreq = Math.max(
-        p.currentMoveFreq,
-        frame.gestureSpeedRatio * this.config.maxTapFreq
-      );
+    const gestureTargetSpeed =
+      frame.gestureMoveSpeed !== undefined
+        ? Math.min(Math.max(0, frame.gestureMoveSpeed), this.config.maxSpeed)
+        : frame.gestureSpeedRatio !== undefined
+          ? Math.min(1, Math.max(0, frame.gestureSpeedRatio)) * this.config.maxSpeed
+          : 0;
+    const gestureSpeedRatio =
+      this.config.maxSpeed > 0
+        ? Math.min(1, gestureTargetSpeed / this.config.maxSpeed)
+        : 0;
+
+    if (
+      frame.gestureStepFrequency !== undefined &&
+      frame.gestureStepFrequency > 0 &&
+      tapMoveFreq === 0
+    ) {
+      p.currentMoveFreq = frame.gestureStepFrequency;
+    } else if (gestureSpeedRatio > 0 && tapMoveFreq === 0) {
+      p.currentMoveFreq = gestureSpeedRatio * this.config.maxTapFreq;
+    } else {
+      p.currentMoveFreq = tapMoveFreq;
     }
+
     if (frame.gestureBrakeRatio !== undefined && frame.gestureBrakeRatio > 0) {
       p.currentBrakeFreq = Math.max(
         p.currentBrakeFreq,
@@ -352,12 +369,14 @@ export class GameEngine {
         }
       }
 
-      // Target speed governed by Move button press frequency
-      const freqRatio = Math.min(
+      // Target speed governed by Move button press frequency OR camera walk model:
+      // move_speed = min(move_gain * step_frequency, move_speed_max)
+      const tapFreqRatio = Math.min(
         1,
-        p.currentMoveFreq / Math.max(0.5, this.config.maxTapFreq)
+        tapMoveFreq / Math.max(0.5, this.config.maxTapFreq)
       );
-      const targetSpeed = freqRatio * this.config.maxSpeed;
+      const tapTargetSpeed = tapFreqRatio * this.config.maxSpeed;
+      const targetSpeed = Math.max(tapTargetSpeed, gestureTargetSpeed);
 
       // Apply discrete Move button impulses
       if (frame.moveTaps > 0) {
@@ -376,7 +395,7 @@ export class GameEngine {
           p.vel.y *= scale;
         }
 
-        this.sounds.onMoveTap?.(freqRatio);
+        this.sounds.onMoveTap?.(tapFreqRatio);
         this.particles.push({
           pos: {
             x: p.pos.x - fx * p.radius * 0.85,
@@ -392,16 +411,13 @@ export class GameEngine {
           timer: 0,
           duration: 0.22,
         });
-      } else if (
-        frame.gestureSpeedRatio !== undefined &&
-        frame.gestureSpeedRatio > 0.02
-      ) {
+      } else if (gestureTargetSpeed > 0.5) {
         // Continuous walk/jog acceleration along facingAngle while preserving drift steering
         const fx = Math.cos(p.facingAngle);
         const fy = Math.sin(p.facingAngle);
         const preSpeed = Math.hypot(p.vel.x, p.vel.y);
         const capSpeed = Math.max(preSpeed, targetSpeed);
-        const accel = (680 + 840 * frame.gestureSpeedRatio) * dt;
+        const accel = (680 + 840 * gestureSpeedRatio) * dt;
 
         p.vel.x += fx * accel;
         p.vel.y += fy * accel;
@@ -416,7 +432,7 @@ export class GameEngine {
         if (p.gestureStepDustTimer <= 0) {
           p.gestureStepDustTimer = Math.max(
             0.12,
-            0.34 - 0.2 * frame.gestureSpeedRatio
+            0.34 - 0.2 * gestureSpeedRatio
           );
           this.particles.push({
             pos: {

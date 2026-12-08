@@ -13,6 +13,7 @@ import {
   PracticeSandbox,
   RotateGestureMode,
   saveDebugLabState,
+  WalkCurveChart,
   WheelCurveChart,
 } from './input/gesture';
 import {
@@ -256,11 +257,17 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
   },
 ];
 
-type TuningGroupId = 'walking' | 'steering' | 'braking' | 'attacking' | 'dash';
+type TuningGroupId =
+  | 'tracking'
+  | 'walking'
+  | 'steering'
+  | 'braking'
+  | 'attacking'
+  | 'dash';
 
 type GestureNumericKey = Exclude<
   keyof GestureControlConfig,
-  'zoneMode' | 'rotateMode' | 'dashEnabled'
+  'zoneMode' | 'rotateMode' | 'dashEnabled' | 'moveSpeedMax'
 >;
 
 interface GestureSliderSpec {
@@ -285,38 +292,30 @@ interface DebugTuningGroupSpec {
 }
 
 const GESTURE_SLIDERS: GestureSliderSpec[] = [
-  // Walk -> Move thresholds & linear frequency curve
+  // Human pose confidence & ghost rejection gate
   {
-    key: 'minFootLiftCm',
-    label: 'Min Foot-Raise Threshold',
+    key: 'minPoseConfidence',
+    label: 'Min Pose Confidence Gate',
+    min: 0.45,
+    max: 0.85,
+    step: 0.02,
+  },
+  // Walk -> Move: move_speed = min(move_gain * step_frequency, move_speed_max)
+  {
+    key: 'feetRaiseThresholdCm',
+    label: 'Feet Raise Threshold (feet_raise_threshold)',
     min: 4,
     max: 35,
     step: 1,
     unit: ' cm',
   },
   {
-    key: 'walkMinFreqHz',
-    label: 'Normal Walk Frequency (min)',
-    min: 0.4,
-    max: 2.2,
-    step: 0.1,
-    unit: ' Hz',
-  },
-  {
-    key: 'walkMinSpeedRatio',
-    label: 'Normal Walk Speed (× max)',
-    min: 0.02,
-    max: 0.6,
-    step: 0.02,
-    unit: 'x',
-  },
-  {
-    key: 'walkMaxFreqHz',
-    label: 'Running Max Frequency (100%)',
-    min: 1.5,
-    max: 5.0,
-    step: 0.1,
-    unit: ' Hz',
+    key: 'moveGain',
+    label: 'Move Gain (move_gain)',
+    min: 20,
+    max: 400,
+    step: 5,
+    unit: ' px/s/Hz',
   },
 
   // Rotate 1 (Body Lean + Twist) parameters
@@ -424,9 +423,41 @@ const GESTURE_SLIDERS: GestureSliderSpec[] = [
 
 const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
   {
+    id: 'tracking',
+    title: 'Pose Detection & Ghost Filter',
+    items: [
+      {
+        source: 'gesture',
+        key: 'minPoseConfidence',
+        label: 'Min Pose Confidence Gate',
+        min: 0.45,
+        max: 0.85,
+        step: 0.02,
+      },
+    ],
+  },
+  {
     id: 'walking',
     title: 'Walking & Movement',
     items: [
+      {
+        source: 'gesture',
+        key: 'feetRaiseThresholdCm',
+        label: 'Feet Raise Threshold (feet_raise_threshold)',
+        min: 4,
+        max: 35,
+        step: 1,
+        unit: ' cm',
+      },
+      {
+        source: 'gesture',
+        key: 'moveGain',
+        label: 'Move Gain (move_gain)',
+        min: 20,
+        max: 400,
+        step: 5,
+        unit: ' px/s/Hz',
+      },
       {
         source: 'game',
         key: 'maxSpeed',
@@ -435,42 +466,6 @@ const DEBUG_TUNING_GROUPS: DebugTuningGroupSpec[] = [
         max: 900,
         step: 10,
         unit: ' px/s',
-      },
-      {
-        source: 'gesture',
-        key: 'minFootLiftCm',
-        label: 'Min Foot-Raise Threshold',
-        min: 4,
-        max: 35,
-        step: 1,
-        unit: ' cm',
-      },
-      {
-        source: 'gesture',
-        key: 'walkMinFreqHz',
-        label: 'Normal Walk Frequency (min)',
-        min: 0.4,
-        max: 2.2,
-        step: 0.1,
-        unit: ' Hz',
-      },
-      {
-        source: 'gesture',
-        key: 'walkMinSpeedRatio',
-        label: 'Normal Walk Speed (× max)',
-        min: 0.02,
-        max: 0.6,
-        step: 0.02,
-        unit: 'x',
-      },
-      {
-        source: 'gesture',
-        key: 'walkMaxFreqHz',
-        label: 'Running Max Frequency (100%)',
-        min: 1.5,
-        max: 5.0,
-        step: 0.1,
-        unit: ' Hz',
       },
       {
         source: 'game',
@@ -855,6 +850,8 @@ export class GameUI {
   private showTelemetry = false;
   private controlsModalOpen = false;
   private lastWinnerShown: PlayerId | 'draw' | null = null;
+  private dockWalkChart: WalkCurveChart | null = null;
+  private settingsWalkChart: WalkCurveChart | null = null;
   private dockWheelChart: WheelCurveChart | null = null;
   private settingsWheelChart: WheelCurveChart | null = null;
   private debugLabState: PersistedDebugLabState = loadDebugLabState();
@@ -872,8 +869,11 @@ export class GameUI {
     this.audio = audio;
     this.gesture = gesture;
     this.sandbox = sandbox;
-    // Keep gesture dashEnabled synced with GameConfig.dashEnabled on boot
-    this.gesture.updateConfig({ dashEnabled: this.engine.config.dashEnabled });
+    // Keep gesture dashEnabled & moveSpeedMax synced with GameConfig on boot
+    this.gesture.updateConfig({
+      dashEnabled: this.engine.config.dashEnabled,
+      moveSpeedMax: this.engine.config.maxSpeed,
+    });
     this.debugPanel = new GestureDebugPanel(
       gesture,
       document.getElementById('gesture-oscilloscope-canvas') as HTMLCanvasElement,
@@ -988,6 +988,10 @@ export class GameUI {
         const fresh = resetConfig();
         this.engine.updateConfig(fresh);
         const freshGesture = this.gesture.resetConfigToDefaults();
+        this.gesture.updateConfig({
+          dashEnabled: fresh.dashEnabled,
+          moveSpeedMax: fresh.maxSpeed,
+        });
         this.gestureZoneSelect.value = freshGesture.zoneMode;
         this.gestureRotateSelect.value = freshGesture.rotateMode;
         this.gestureDashCheck.checked = fresh.dashEnabled;
@@ -1509,8 +1513,10 @@ export class GameUI {
     const g = this.gesture.getConfig();
     const c = this.engine.config;
     switch (groupId) {
+      case 'tracking':
+        return `conf ≥${Math.round(g.minPoseConfidence * 100)}% · 8f lock`;
       case 'walking':
-        return `≥${Math.round(g.minFootLiftCm)}cm · ${g.walkMinFreqHz.toFixed(1)}–${g.walkMaxFreqHz.toFixed(1)}Hz · ${Math.round(c.maxSpeed)}px/s`;
+        return `≥${Math.round(g.feetRaiseThresholdCm)}cm · gain ${Math.round(g.moveGain)} · max ${Math.round(c.maxSpeed)}px/s`;
       case 'steering':
         return g.rotateMode === 'steering-wheel'
           ? `Wheel FPV (${Math.round(g.wheelExpo * 100)}% expo)`
@@ -1526,6 +1532,7 @@ export class GameUI {
 
   private renderGestureSliders(): void {
     this.gestureTuningBody.innerHTML = '';
+    this.dockWalkChart = null;
     this.dockWheelChart = null;
     const cfg = this.gesture.getConfig();
 
@@ -1552,6 +1559,9 @@ export class GameUI {
         this.persistDebugLab({
           openGroups: { [group.id]: details.open },
         });
+        if (details.open && group.id === 'walking') {
+          requestAnimationFrame(() => this.dockWalkChart?.render());
+        }
         if (details.open && group.id === 'steering') {
           requestAnimationFrame(() => this.dockWheelChart?.render());
         }
@@ -1561,8 +1571,40 @@ export class GameUI {
       content.className = 'tuning-group-content';
 
       // Group-specific top controls
+      let gainSliderInput: HTMLInputElement | null = null;
+      let gainValSpan: HTMLElement | null = null;
       let expoSliderInput: HTMLInputElement | null = null;
       let expoValSpan: HTMLElement | null = null;
+
+      if (group.id === 'walking') {
+        const card = document.createElement('div');
+        card.className = 'wheel-curve-card walk-curve-card';
+        const head = document.createElement('div');
+        head.className = 'wheel-curve-title walk-curve-title';
+        head.innerHTML =
+          '<span>Walk Speed Curve</span><span>step_frequency → move_speed</span>';
+        const cnv = document.createElement('canvas');
+        cnv.className = 'wheel-curve-canvas';
+        card.append(head, cnv);
+        content.appendChild(card);
+
+        this.dockWalkChart = new WalkCurveChart(
+          cnv,
+          () => this.gesture.getConfig(),
+          (nextGain) => {
+            this.gesture.updateConfig({ moveGain: nextGain });
+            this.flashAutoSaved();
+            this.syncRotateModeLegend();
+            badgeSpan.textContent = this.getGroupSummaryText('walking');
+            if (gainSliderInput && gainValSpan) {
+              gainSliderInput.value = String(nextGain);
+              gainValSpan.textContent = `${Math.round(nextGain)} px/s/Hz`;
+            }
+            this.dockWalkChart?.render();
+          }
+        );
+        requestAnimationFrame(() => this.dockWalkChart?.render());
+      }
 
       if (group.id === 'steering') {
         const modeRow = document.createElement('div');
@@ -1661,6 +1703,10 @@ export class GameUI {
           valSpan.textContent = this.formatGestureSpecVal(curVal, spec);
           slider.value = String(curVal);
 
+          if (spec.key === 'moveGain') {
+            gainSliderInput = slider;
+            gainValSpan = valSpan;
+          }
           if (spec.key === 'wheelExpo') {
             expoSliderInput = slider;
             expoValSpan = valSpan;
@@ -1673,6 +1719,7 @@ export class GameUI {
             this.flashAutoSaved();
             this.syncRotateModeLegend();
             badgeSpan.textContent = this.getGroupSummaryText(group.id);
+            this.dockWalkChart?.render();
             this.dockWheelChart?.render();
           });
         } else {
@@ -1688,6 +1735,11 @@ export class GameUI {
             const next = { ...this.engine.config, [spec.key]: num };
             this.engine.updateConfig(next);
             saveConfig(next);
+            if (spec.key === 'maxSpeed') {
+              this.gesture.updateConfig({ moveSpeedMax: num });
+              this.syncRotateModeLegend();
+              this.dockWalkChart?.render();
+            }
             this.flashAutoSaved();
             badgeSpan.textContent = this.getGroupSummaryText(group.id);
           });
@@ -1710,7 +1762,10 @@ export class GameUI {
     resetGestureBtn.textContent = 'Reset Gesture Thresholds';
     resetGestureBtn.addEventListener('click', () => {
       const fresh = this.gesture.resetConfigToDefaults();
-      this.gesture.updateConfig({ dashEnabled: this.engine.config.dashEnabled });
+      this.gesture.updateConfig({
+        dashEnabled: this.engine.config.dashEnabled,
+        moveSpeedMax: this.engine.config.maxSpeed,
+      });
       this.gestureZoneSelect.value = fresh.zoneMode;
       this.gestureRotateSelect.value = fresh.rotateMode;
       this.flashAutoSaved();
@@ -1725,7 +1780,10 @@ export class GameUI {
     resetPhysicsBtn.addEventListener('click', () => {
       const fresh = resetConfig();
       this.engine.updateConfig(fresh);
-      this.gesture.updateConfig({ dashEnabled: fresh.dashEnabled });
+      this.gesture.updateConfig({
+        dashEnabled: fresh.dashEnabled,
+        moveSpeedMax: fresh.maxSpeed,
+      });
       this.gestureDashCheck.checked = fresh.dashEnabled;
       this.flashAutoSaved();
       this.syncRotateModeLegend();
@@ -1739,12 +1797,13 @@ export class GameUI {
 
   private syncRotateModeLegend(): void {
     const gcfg = this.gesture.getConfig();
+    const maxSpd = Math.round(this.engine.config.maxSpeed);
+    const gain = Math.round(gcfg.moveGain);
+    const capHz = (maxSpd / Math.max(1, gcfg.moveGain)).toFixed(1);
     if (this.gestureLegendMove) {
-      this.gestureLegendMove.innerHTML = `<strong>Move:</strong> Walk / run (feet ≥${Math.round(
-        gcfg.minFootLiftCm
-      )}cm · ${gcfg.walkMinFreqHz.toFixed(1)}Hz=${Math.round(
-        gcfg.walkMinSpeedRatio * 100
-      )}% .. ${gcfg.walkMaxFreqHz.toFixed(1)}Hz=100%)`;
+      this.gestureLegendMove.innerHTML = `<strong>Move:</strong> Step ≥${Math.round(
+        gcfg.feetRaiseThresholdCm
+      )}cm · min(${gain} × freq, ${maxSpd} px/s) (max @ ${capHz}Hz)`;
     }
     if (gcfg.rotateMode === 'steering-wheel') {
       this.gestureLegendRotate.innerHTML =
@@ -1797,6 +1856,7 @@ export class GameUI {
 
   private renderSettingsSliders(): void {
     this.settingsBody.innerHTML = '';
+    this.settingsWalkChart = null;
     this.settingsWheelChart = null;
     const cfg = this.engine.config;
 
@@ -1860,6 +1920,11 @@ export class GameUI {
           const next = { ...this.engine.config, [spec.key]: num };
           this.engine.updateConfig(next);
           saveConfig(next);
+          if (spec.key === 'maxSpeed') {
+            this.gesture.updateConfig({ moveSpeedMax: num });
+            this.syncRotateModeLegend();
+            this.settingsWalkChart?.render();
+          }
           this.flashAutoSaved();
           this.renderGestureSliders();
         });
@@ -1872,11 +1937,11 @@ export class GameUI {
       this.settingsBody.appendChild(card);
     }
 
-    // Dedicated Camera Gesture & Walk Thresholds Section inside Game Settings
+    // Dedicated Camera Gesture & Walk Gain Section inside Game Settings
     const gCard = document.createElement('div');
     gCard.className = 'settings-section';
     const gTitle = document.createElement('h4');
-    gTitle.textContent = 'Camera Gesture & Walk Frequency Thresholds';
+    gTitle.textContent = 'Camera Gesture & Walk Speed Gain';
     gCard.appendChild(gTitle);
 
     const gGrid = document.createElement('div');
@@ -1903,8 +1968,40 @@ export class GameUI {
       gGrid.appendChild(modeItem);
     }
 
+    let settingsGainSlider: HTMLInputElement | null = null;
+    let settingsGainVal: HTMLElement | null = null;
     let settingsExpoSlider: HTMLInputElement | null = null;
     let settingsExpoVal: HTMLElement | null = null;
+
+    // Interactive Walk Gain + Cap Curve Editor inside Game Settings
+    {
+      const walkWrap = document.createElement('div');
+      walkWrap.className = 'wheel-curve-card walk-curve-card settings-wheel-curve-wrap';
+      const head = document.createElement('div');
+      head.className = 'wheel-curve-title walk-curve-title';
+      head.innerHTML =
+        '<span>Walk Speed Model: move_speed = min(move_gain × step_frequency, move_speed_max)</span><span>Drag slope or adjust sliders</span>';
+      const cnv = document.createElement('canvas');
+      cnv.className = 'wheel-curve-canvas';
+      walkWrap.append(head, cnv);
+      gGrid.appendChild(walkWrap);
+
+      this.settingsWalkChart = new WalkCurveChart(
+        cnv,
+        () => this.gesture.getConfig(),
+        (nextGain) => {
+          this.gesture.updateConfig({ moveGain: nextGain });
+          this.syncRotateModeLegend();
+          if (settingsGainSlider && settingsGainVal) {
+            settingsGainSlider.value = String(nextGain);
+            settingsGainVal.textContent = `${Math.round(nextGain)} px/s/Hz`;
+          }
+          this.settingsWalkChart?.render();
+          this.renderGestureSliders();
+        }
+      );
+      requestAnimationFrame(() => this.settingsWalkChart?.render());
+    }
 
     // Interactive FPV Rate Curve Editor for Rotate 2 inside Game Settings
     {
@@ -1955,6 +2052,10 @@ export class GameUI {
       slider.step = String(spec.step);
       slider.value = String(gCfg[spec.key]);
 
+      if (spec.key === 'moveGain') {
+        settingsGainSlider = slider;
+        settingsGainVal = valSpan;
+      }
       if (spec.key === 'wheelExpo') {
         settingsExpoSlider = slider;
         settingsExpoVal = valSpan;
@@ -1966,6 +2067,7 @@ export class GameUI {
         this.gesture.updateConfig({ [spec.key]: num });
         this.flashAutoSaved();
         this.syncRotateModeLegend();
+        this.settingsWalkChart?.render();
         this.settingsWheelChart?.render();
         this.renderGestureSliders();
       });
@@ -2210,7 +2312,7 @@ export class GameUI {
       ? `
       <div class="cheat-player cheat-gesture">
         <h4>Full-Body Gesture Camera Active (1P Full Zone · 2P Left/Right Split)</h4>
-        <div class="cheat-row"><span>Move</span><span>Walk / run in place (feet ≥${Math.round(gCfg.minFootLiftCm)}cm)</span></div>
+        <div class="cheat-row"><span>Move</span><span>Walk / run in place (feet ≥${Math.round(gCfg.feetRaiseThresholdCm)}cm · gain ${Math.round(gCfg.moveGain)})</span></div>
         <div class="cheat-row"><span>Brake</span><span>Squat down (faster drop = harder brake)</span></div>
         <div class="cheat-row"><span>Rotate</span><span>${
           gCfg.rotateMode === 'steering-wheel'
@@ -2267,8 +2369,6 @@ export class GameUI {
 
     const s1 = Math.round(Math.hypot(p1.vel.x, p1.vel.y));
     const s2 = Math.round(Math.hypot(p2.vel.x, p2.vel.y));
-    this.p1Telemetry.textContent = `Tap: ${p1.currentMoveFreq.toFixed(1)} Hz · Speed: ${s1}`;
-    this.p2Telemetry.textContent = `Tap: ${p2.currentMoveFreq.toFixed(1)} Hz · Speed: ${s2}`;
 
     // Connected controller / Gesture Camera / Practice Bot status badges
     const pads = this.input.getConnectedGamepads();
@@ -2276,11 +2376,39 @@ export class GameUI {
     const gestureStatus = this.gesture.getStatus();
     const gestureSnaps = this.gesture.getSnapshots();
 
+    const p1CamTracked =
+      gestureStatus.state === 'active' && gestureSnaps[0].tracked;
+    const p2CamTracked =
+      gestureStatus.state === 'active' &&
+      gestureStatus.zoneSplit === 'split' &&
+      gestureSnaps[1].tracked;
+
+    this.p1Telemetry.textContent = p1CamTracked
+      ? `Step: ${gestureSnaps[0].stepFrequency.toFixed(2)} Hz · Speed: ${s1}`
+      : `Tap: ${p1.currentMoveFreq.toFixed(1)} Hz · Speed: ${s1}`;
+    this.p2Telemetry.textContent = p2CamTracked
+      ? `Step: ${gestureSnaps[1].stepFrequency.toFixed(2)} Hz · Speed: ${s2}`
+      : `Tap: ${p2.currentMoveFreq.toFixed(1)} Hz · Speed: ${s2}`;
+
     if (gestureStatus.state === 'active') {
       this.syncGestureStatusControls();
       this.updateGestureTelemetryCards(gestureStatus.zoneSplit, gestureSnaps);
     }
     this.debugPanel.update(performance.now());
+
+    // Live operating-point dot on the Walk Speed Curve chart
+    if (this.dockWalkChart || this.settingsWalkChart) {
+      const inspected = gestureSnaps[this.debugPanel.getInspectedPlayer()];
+      const liveWalk = {
+        stepFrequencyHz: inspected.stepFrequency,
+        moveSpeed: inspected.moveSpeed,
+        tracked: inspected.tracked,
+      };
+      this.dockWalkChart?.render(liveWalk);
+      if (!this.settingsModal.classList.contains('hidden')) {
+        this.settingsWalkChart?.render(liveWalk);
+      }
+    }
 
     // Live operating-point dot on the FPV Rate Curve chart
     if (this.dockWheelChart || this.settingsWheelChart) {

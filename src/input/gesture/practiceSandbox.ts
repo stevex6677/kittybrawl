@@ -31,6 +31,7 @@ export const DEFAULT_DEBUG_LAB_STATE: PersistedDebugLabState = {
   infiniteHp: false,
   fastCooldowns: false,
   openGroups: {
+    tracking: true,
     walking: true,
     steering: true,
     braking: false,

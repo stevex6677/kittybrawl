@@ -75,7 +75,15 @@ export class CameraOverlayRenderer {
     ctx.restore();
 
     // 2. Draw 1P Full Zone vs. 2P Half-Split Camera Tracking Zones
-    this.drawZoneGuides(zoneSplit, snapshots, ox, oy, drawW, drawH);
+    this.drawZoneGuides(
+      zoneSplit,
+      snapshots,
+      ox,
+      oy,
+      drawW,
+      drawH,
+      debugOverlay
+    );
 
     // 3. Draw each tracked player's skeleton, wrist slash trails, and triggered badge
     this.drawPlayerOverlay(
@@ -128,13 +136,28 @@ export class CameraOverlayRenderer {
     }
   }
 
+  private formatUntrackedZoneLabel(
+    baseLabel: string,
+    snap: PlayerGestureSnapshot,
+    debugOverlay: boolean
+  ): string {
+    if (snap.debug.presenceFrames > 0 && !snap.debug.presenceLocked) {
+      return `${baseLabel} · LOCKING ${snap.debug.presenceFrames}/${snap.debug.presenceRequiredFrames}`;
+    }
+    if (debugOverlay && snap.debug.lastRejectReason) {
+      return `${baseLabel} · FILTERED (${snap.debug.lastRejectReason})`;
+    }
+    return baseLabel;
+  }
+
   private drawZoneGuides(
     zoneSplit: ActiveZoneSplit,
     snapshots: [PlayerGestureSnapshot, PlayerGestureSnapshot],
     ox: number,
     oy: number,
     dw: number,
-    dh: number
+    dh: number,
+    debugOverlay = false
   ): void {
     const ctx = this.ctx;
     const fontSize = Math.max(10, Math.round(dw * 0.032));
@@ -152,7 +175,13 @@ export class CameraOverlayRenderer {
       this.drawZonePill(
         ox + 8,
         oy + 8,
-        snapshots[0].tracked ? 'P1 FULL ZONE · TRACKED' : 'P1 FULL ZONE · STEP INTO VIEW',
+        snapshots[0].tracked
+          ? 'P1 FULL ZONE · TRACKED'
+          : this.formatUntrackedZoneLabel(
+              'P1 FULL ZONE · STEP INTO VIEW',
+              snapshots[0],
+              debugOverlay
+            ),
         P1_PRIMARY
       );
       return;
@@ -193,13 +222,25 @@ export class CameraOverlayRenderer {
     this.drawZonePill(
       ox + 6,
       oy + 6,
-      snapshots[0].tracked ? 'P1 LEFT ZONE' : 'P1 LEFT (EMPTY)',
+      snapshots[0].tracked
+        ? 'P1 LEFT ZONE'
+        : this.formatUntrackedZoneLabel(
+            'P1 LEFT (EMPTY)',
+            snapshots[0],
+            debugOverlay
+          ),
       P1_PRIMARY
     );
     this.drawZonePill(
       midX + 6,
       oy + 6,
-      snapshots[1].tracked ? 'P2 RIGHT ZONE' : 'P2 RIGHT (EMPTY)',
+      snapshots[1].tracked
+        ? 'P2 RIGHT ZONE'
+        : this.formatUntrackedZoneLabel(
+            'P2 RIGHT (EMPTY)',
+            snapshots[1],
+            debugOverlay
+          ),
       P2_PRIMARY
     );
   }
@@ -508,10 +549,12 @@ export class CameraOverlayRenderer {
     ctx.lineTo(zRight, squatThreshY);
     ctx.stroke();
 
-    // Planted Ankle floor line + 15cm Foot-Lift Walk Gate horizon
+    // Planted Ankle floor line + feet_raise_threshold Walk Gate horizon
     const walkLiftY =
       oy +
-      (dbg.plantedAnkleY - (dbg.minFootLiftCm / 85) * dbg.baseHipToAnkleY) * dh;
+      (dbg.plantedAnkleY -
+        (dbg.feetRaiseThresholdCm / 85) * dbg.baseHipToAnkleY) *
+        dh;
 
     ctx.strokeStyle = 'rgba(128, 237, 153, 0.58)';
     ctx.beginPath();
@@ -534,7 +577,11 @@ export class CameraOverlayRenderer {
     ctx.fillStyle = 'rgba(255, 209, 102, 0.9)';
     ctx.fillText('SQUAT GATE', zRight - 2, squatThreshY - 2);
     ctx.fillStyle = 'rgba(128, 237, 153, 0.92)';
-    ctx.fillText(`WALK ≥${Math.round(dbg.minFootLiftCm)}cm`, zRight - 2, walkLiftY - 2);
+    ctx.fillText(
+      `STEP ≥${Math.round(dbg.feetRaiseThresholdCm)}cm`,
+      zRight - 2,
+      walkLiftY - 2
+    );
 
     // 2. Lateral Lean Deadzone Fan & Max-Turn Guide from Hip Midpoint (in body-lean mode)
     const lh = lms[POSE_LANDMARK.LEFT_HIP];

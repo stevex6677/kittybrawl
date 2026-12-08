@@ -861,6 +861,14 @@ kbd {
   grid-column: 1 / -1;
 }
 
+.walk-curve-card {
+  border-color: rgba(128, 237, 153, 0.36);
+}
+
+.walk-curve-title {
+  color: #80ed99;
+}
+
 .gesture-meters-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -46,6 +46,8 @@ export class PoseDetector {
 
   private cachedPoses: MirroredPoseSample[] = [];
   private fpsFrameTimes: number[] = [];
+  private lastRejectionReason: string | null = null;
+  private lastRejectionTimeMs = -Infinity;
 
   constructor() {
     this.video = document.createElement('video');
@@ -68,6 +70,13 @@ export class PoseDetector {
 
   public getInferenceFps(): number {
     return this.fpsFrameTimes.length;
+  }
+
+  public getRecentRejectionReason(nowMs: number): string | null {
+    if (nowMs - this.lastRejectionTimeMs <= 1200) {
+      return this.lastRejectionReason;
+    }
+    return null;
   }
 
   public async listCameras(): Promise<VideoDeviceOption[]> {
@@ -111,9 +120,9 @@ export class PoseDetector {
         },
         runningMode: 'VIDEO',
         numPoses: 2,
-        minPoseDetectionConfidence: 0.5,
-        minPosePresenceConfidence: 0.5,
-        minTrackingConfidence: 0.5,
+        minPoseDetectionConfidence: 0.6,
+        minPosePresenceConfidence: 0.6,
+        minTrackingConfidence: 0.58,
       });
       return;
     } catch {
@@ -126,9 +135,9 @@ export class PoseDetector {
         },
         runningMode: 'VIDEO',
         numPoses: 2,
-        minPoseDetectionConfidence: 0.48,
-        minPosePresenceConfidence: 0.48,
-        minTrackingConfidence: 0.48,
+        minPoseDetectionConfidence: 0.58,
+        minPosePresenceConfidence: 0.58,
+        minTrackingConfidence: 0.56,
       });
     }
   }
@@ -158,6 +167,8 @@ export class PoseDetector {
     this.lastVideoTime = -1;
     this.cachedPoses = [];
     this.fpsFrameTimes = [];
+    this.lastRejectionReason = null;
+    this.lastRejectionTimeMs = -Infinity;
   }
 
   public stopCamera(): void {
@@ -171,13 +182,19 @@ export class PoseDetector {
     this.lastVideoTime = -1;
     this.cachedPoses = [];
     this.fpsFrameTimes = [];
+    this.lastRejectionReason = null;
+    this.lastRejectionTimeMs = -Infinity;
   }
 
   /**
    * Detects up to 2 full-body poses if a fresh webcam frame is ready.
-   * Returns `{ updated: true, poses }` on new video frames, or `{ updated: false, poses }` otherwise.
+   * Applies per-joint torso visibility and anatomical human-proportion checks
+   * to reject empty-room background hallucinations.
    */
-  public detectIfNewFrame(nowMs: number): {
+  public detectIfNewFrame(
+    nowMs: number,
+    minPoseConfidence = 0.65
+  ): {
     updated: boolean;
     poses: MirroredPoseSample[];
   } {
@@ -197,6 +214,7 @@ export class PoseDetector {
 
     const result = this.landmarker.detectForVideo(this.video, ts);
     const samples: MirroredPoseSample[] = [];
+    let frameRejectReason: string | null = null;
 
     for (let i = 0; i < result.landmarks.length; i++) {
       const raw2d = result.landmarks[i];
@@ -204,9 +222,19 @@ export class PoseDetector {
       if (!raw2d || raw2d.length < 29) continue;
 
       const sample = this.toMirroredSample(raw2d, raw3d);
-      if (sample.confidence >= 0.36) {
+      const rejectReason = this.validateHumanPoseSample(sample, minPoseConfidence);
+      if (rejectReason === null) {
         samples.push(sample);
+      } else {
+        frameRejectReason = rejectReason;
       }
+    }
+
+    if (samples.length === 0 && frameRejectReason !== null) {
+      this.lastRejectionReason = frameRejectReason;
+      this.lastRejectionTimeMs = nowMs;
+    } else if (samples.length > 0) {
+      this.lastRejectionReason = null;
     }
 
     this.cachedPoses = samples;
@@ -218,6 +246,117 @@ export class PoseDetector {
     }
 
     return { updated: true, poses: samples };
+  }
+
+  /**
+   * Validates that a MediaPipe candidate actually matches an upright human body
+   * rather than furniture, doorways, monitors, or wall edges.
+   * Returns `null` when valid, or a short diagnostic reason string when rejected.
+   */
+  private validateHumanPoseSample(
+    sample: MirroredPoseSample,
+    minPoseConfidence: number
+  ): string | null {
+    const lms = sample.landmarks;
+    const nose = lms[POSE_LANDMARK.NOSE];
+    const ls = lms[POSE_LANDMARK.LEFT_SHOULDER];
+    const rs = lms[POSE_LANDMARK.RIGHT_SHOULDER];
+    const lh = lms[POSE_LANDMARK.LEFT_HIP];
+    const rh = lms[POSE_LANDMARK.RIGHT_HIP];
+    const lk = lms[POSE_LANDMARK.LEFT_KNEE];
+    const rk = lms[POSE_LANDMARK.RIGHT_KNEE];
+    const la = lms[POSE_LANDMARK.LEFT_ANKLE];
+    const ra = lms[POSE_LANDMARK.RIGHT_ANKLE];
+
+    if (!nose || !ls || !rs || !lh || !rh) {
+      return 'MissingTorsoKeypoints';
+    }
+
+    const reqConf = Math.max(0.45, Math.min(0.88, minPoseConfidence));
+    const minShoulderVis = Math.min(ls.visibility, rs.visibility);
+    const minHipVis = Math.min(lh.visibility, rh.visibility);
+    const torsoAvgVis =
+      (nose.visibility +
+        ls.visibility +
+        rs.visibility +
+        lh.visibility +
+        rh.visibility) /
+      5;
+
+    // 1. Per-joint torso & head visibility gate
+    if (torsoAvgVis < reqConf) {
+      return `LowTorsoConf (${Math.round(torsoAvgVis * 100)}% < ${Math.round(reqConf * 100)}%)`;
+    }
+    if (minShoulderVis < Math.max(0.45, reqConf - 0.1)) {
+      return `LowShoulderVis (${Math.round(minShoulderVis * 100)}%)`;
+    }
+    if (minHipVis < Math.max(0.4, reqConf - 0.15)) {
+      return `LowHipVis (${Math.round(minHipVis * 100)}%)`;
+    }
+    if (nose.visibility < Math.max(0.4, reqConf - 0.16)) {
+      return `LowHeadVis (${Math.round(nose.visibility * 100)}%)`;
+    }
+    if (sample.confidence < Math.max(0.44, reqConf - 0.12)) {
+      return `LowBodyConf (${Math.round(sample.confidence * 100)}%)`;
+    }
+
+    // 2. Anatomical geometry & framing sanity checks
+    const shoulderMidX = (ls.x + rs.x) * 0.5;
+    const shoulderMidY = (ls.y + rs.y) * 0.5;
+    const hipMidX = (lh.x + rh.x) * 0.5;
+    const hipMidY = (lh.y + rh.y) * 0.5;
+
+    if (
+      sample.torsoCenterX < 0.03 ||
+      sample.torsoCenterX > 0.97 ||
+      shoulderMidY < 0.02 ||
+      shoulderMidY > 0.88 ||
+      hipMidY < 0.12 ||
+      hipMidY > 0.97
+    ) {
+      return 'OutOfFrameEdge';
+    }
+
+    // Head must sit above shoulders, and hips must sit below shoulders
+    if (nose.y >= shoulderMidY - 0.012) {
+      return 'Anatomy (HeadBelowShoulders)';
+    }
+    if (hipMidY <= shoulderMidY + 0.065) {
+      return 'Anatomy (CollapsedSpine)';
+    }
+
+    const shoulderWidth = Math.hypot(ls.x - rs.x, ls.y - rs.y);
+    const torsoHeight = Math.hypot(
+      hipMidX - shoulderMidX,
+      hipMidY - shoulderMidY
+    );
+    if (torsoHeight < 0.09 || torsoHeight > 0.64) {
+      return `Anatomy (TorsoSize ${torsoHeight.toFixed(2)})`;
+    }
+    if (shoulderWidth < 0.055 || shoulderWidth > 0.54) {
+      return `Anatomy (ShoulderW ${shoulderWidth.toFixed(2)})`;
+    }
+
+    const torsoAspect = torsoHeight / shoulderWidth;
+    if (torsoAspect < 0.58 || torsoAspect > 3.0) {
+      return `Anatomy (Aspect ${torsoAspect.toFixed(2)})`;
+    }
+
+    // When lower body joints claim visibility, enforce downward hip -> knee -> ankle ordering
+    if (lk && rk && lk.visibility > 0.45 && rk.visibility > 0.45) {
+      const kneeMidY = (lk.y + rk.y) * 0.5;
+      if (kneeMidY <= hipMidY + 0.035) {
+        return 'Anatomy (KneesAboveHips)';
+      }
+      if (la && ra && la.visibility > 0.45 && ra.visibility > 0.45) {
+        const ankleMidY = (la.y + ra.y) * 0.5;
+        if (ankleMidY <= kneeMidY + 0.025) {
+          return 'Anatomy (AnklesAboveKnees)';
+        }
+      }
+    }
+
+    return null;
   }
 
   private toMirroredSample(

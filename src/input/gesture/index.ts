@@ -7,6 +7,11 @@ export {
   saveDebugLabState,
 } from './practiceSandbox';
 export {
+  evaluateWalkMoveSpeed,
+  WalkCurveChart,
+} from './walkCurve';
+export type { LiveWalkSample } from './walkCurve';
+export {
   computeWheelCurveGains,
   evaluateWheelAngularVelocity,
   evaluateWheelNormalizedCurve,

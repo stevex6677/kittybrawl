@@ -65,16 +65,16 @@ export type RotateGestureMode = 'body-lean' | 'steering-wheel';
 export interface GestureControlConfig {
   zoneMode: CameraZoneMode;
   rotateMode: RotateGestureMode;
+  /** Minimum torso/core pose confidence [0.45..0.85] required to accept a human skeleton (default 0.65) */
+  minPoseConfidence: number;
   /** Whether Dash (and forward-lean dash gesture) is enabled */
   dashEnabled: boolean;
-  /** Minimum vertical foot raise in cm required to register a walk step (default 15 cm) */
-  minFootLiftCm: number;
-  /** Normal walking step frequency in Hz (default 1.0 Hz) */
-  walkMinFreqHz: number;
-  /** Fraction of move_speed_max at walkMinFreqHz (default 0.10 = 10% of move_speed_max) */
-  walkMinSpeedRatio: number;
-  /** Running step frequency in Hz that reaches 1.0 * move_speed_max (default 3.0 Hz = 180 spm) */
-  walkMaxFreqHz: number;
+  /** Minimum vertical foot raise in cm required to qualify as a step (feet_raise_threshold, default 15 cm) */
+  feetRaiseThresholdCm: number;
+  /** Linear gain ((px/s) / Hz) mapping step_frequency -> move_speed: move_speed = min(move_gain * step_frequency, move_speed_max) */
+  moveGain: number;
+  /** Maximum move speed cap in px/s (move_speed_max, synced with GameConfig.maxSpeed) */
+  moveSpeedMax: number;
   maxTurnSpeedRad: number; // Rotate 1 (Body Lean): rad/s at max lean
   leanDeadzoneDeg: number; // Rotate 1 (Body Lean): neutral deadzone deg
   leanMaxDeg: number; // Rotate 1 (Body Lean): angle for 100% turn rate
@@ -99,11 +99,11 @@ export interface GestureControlConfig {
 export const DEFAULT_GESTURE_CONFIG: GestureControlConfig = {
   zoneMode: 'auto',
   rotateMode: 'body-lean',
+  minPoseConfidence: 0.65,
   dashEnabled: true,
-  minFootLiftCm: 15,
-  walkMinFreqHz: 1.0,
-  walkMinSpeedRatio: 0.1,
-  walkMaxFreqHz: 3.0,
+  feetRaiseThresholdCm: 15,
+  moveGain: 125,
+  moveSpeedMax: 370,
   maxTurnSpeedRad: 6.4,
   leanDeadzoneDeg: 3.5,
   leanMaxDeg: 14,
@@ -120,7 +120,12 @@ export const DEFAULT_GESTURE_CONFIG: GestureControlConfig = {
 export type TriggeredGestureBadge = 'MELEE' | 'DART' | 'DASH' | 'BRAKE';
 
 export interface PlayerGestureDebugDetail {
-  // Baseline & body framing
+  // Presence lock-in & baseline body framing
+  presenceLocked: boolean;
+  presenceFrames: number;
+  presenceRequiredFrames: number;
+  legsVisible: boolean;
+  lastRejectReason: string | null;
   baselineInitialized: boolean;
   adaptingBaseline: boolean;
   confidence: number;
@@ -136,12 +141,16 @@ export interface PlayerGestureDebugDetail {
   neutralLeanDeg: number;
   neutralForwardPitchDeg: number;
 
-  // 1. Walk -> Move internals
+  // 1. Walk -> Move internals (move_speed = min(move_gain * step_frequency, move_speed_max))
   legDiff: number;
   footLiftCm: number;
-  minFootLiftCm: number;
+  feetRaiseThresholdCm: number;
   smoothedLegSpeed: number;
-  cadenceHz: number;
+  stepFrequency: number;
+  moveGain: number;
+  rawMoveSpeed: number;
+  moveSpeed: number;
+  moveSpeedMax: number;
   stepCount: number;
 
   // 2. Squat -> Brake internals
@@ -208,7 +217,9 @@ export interface PlayerGestureSnapshot {
   fullBodyVisible: boolean;
   /** Normalized mirrored X bounds [minX, maxX] owned by this player */
   zoneBounds: [number, number];
-  walkSpeedRatio: number; // [0..1]
+  stepFrequency: number; // Hz (steps/sec)
+  moveSpeed: number; // px/s = min(move_gain * step_frequency, move_speed_max)
+  walkSpeedRatio: number; // [0..1] = moveSpeed / moveSpeedMax
   squatBrakeRatio: number; // [0..1.5]
   leanAngleDeg: number; // < 0 Left (CCW), > 0 Right (CW)
   angularVelocity: number; // rad/s

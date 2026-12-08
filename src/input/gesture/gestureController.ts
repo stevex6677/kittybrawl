@@ -14,16 +14,37 @@ import { PoseDetector, VideoDeviceOption } from './poseDetector';
 
 export { DEFAULT_GESTURE_CONFIG };
 
-const GESTURE_CONFIG_STORAGE_KEY = 'body_brawl_gesture_config_v4';
+const GESTURE_CONFIG_STORAGE_KEY = 'body_brawl_gesture_config_v5';
+const PREV_GESTURE_CONFIG_STORAGE_KEY = 'body_brawl_gesture_config_v4';
 const LEGACY_GESTURE_CONFIG_STORAGE_KEY = 'dart_fu_gesture_config_v4';
+
+function sanitizeGestureConfig(rawObj: Record<string, unknown>): GestureControlConfig {
+  const migratedLift =
+    typeof rawObj.feetRaiseThresholdCm === 'number'
+      ? rawObj.feetRaiseThresholdCm
+      : typeof rawObj.minFootLiftCm === 'number'
+        ? rawObj.minFootLiftCm
+        : DEFAULT_GESTURE_CONFIG.feetRaiseThresholdCm;
+
+  const next: GestureControlConfig = { ...DEFAULT_GESTURE_CONFIG };
+  for (const key of Object.keys(DEFAULT_GESTURE_CONFIG) as (keyof GestureControlConfig)[]) {
+    if (key in rawObj && rawObj[key] !== undefined) {
+      (next as unknown as Record<string, unknown>)[key] = rawObj[key];
+    }
+  }
+  next.feetRaiseThresholdCm = migratedLift;
+  return next;
+}
 
 function loadGestureConfig(): GestureControlConfig {
   try {
     const raw =
       localStorage.getItem(GESTURE_CONFIG_STORAGE_KEY) ??
+      localStorage.getItem(PREV_GESTURE_CONFIG_STORAGE_KEY) ??
       localStorage.getItem(LEGACY_GESTURE_CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_GESTURE_CONFIG };
-    return { ...DEFAULT_GESTURE_CONFIG, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return sanitizeGestureConfig(parsed);
   } catch {
     return { ...DEFAULT_GESTURE_CONFIG };
   }
@@ -173,7 +194,10 @@ export class GestureController {
    */
   public tick(nowMs: number): void {
     if (this.status.state === 'active') {
-      const { updated, poses } = this.detector.detectIfNewFrame(nowMs);
+      const { updated, poses } = this.detector.detectIfNewFrame(
+        nowMs,
+        this.config.minPoseConfidence
+      );
       if (updated) {
         const assigned = this.zoneAssigner.assign(
           poses,
@@ -182,16 +206,19 @@ export class GestureController {
         );
         this.activeZoneSplit = assigned.zoneSplit;
         this.zoneBounds = assigned.zoneBoundsByPlayer;
+        const rejectReason = this.detector.getRecentRejectionReason(nowMs);
 
         this.recognizers[0].processPose(
           assigned.posesByPlayer[0],
           this.config,
-          nowMs
+          nowMs,
+          rejectReason
         );
         this.recognizers[1].processPose(
           assigned.posesByPlayer[1],
           this.config,
-          nowMs
+          nowMs,
+          rejectReason
         );
 
         const e0 = this.recognizers[0].drainDebugEvents();

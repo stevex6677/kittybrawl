@@ -39,6 +39,7 @@ interface WristSample {
   ly: number;
   rx: number;
   ry: number;
+  vis: number;
 }
 
 interface SlashAttemptPeak {
@@ -84,8 +85,15 @@ const FILTERED_INDICES = [
   POSE_LANDMARK.RIGHT_ANKLE,
 ] as const;
 
+const PRESENCE_LOCK_FRAMES = 8; // ~260ms of continuous anatomically valid human pose before arming controls
+
 function createEmptyDebugDetail(): PlayerGestureDebugDetail {
   return {
+    presenceLocked: false,
+    presenceFrames: 0,
+    presenceRequiredFrames: PRESENCE_LOCK_FRAMES,
+    legsVisible: false,
+    lastRejectReason: null,
     baselineInitialized: false,
     adaptingBaseline: false,
     confidence: 0,
@@ -102,9 +110,13 @@ function createEmptyDebugDetail(): PlayerGestureDebugDetail {
     neutralForwardPitchDeg: 0,
     legDiff: 0,
     footLiftCm: 0,
-    minFootLiftCm: 15,
+    feetRaiseThresholdCm: DEFAULT_GESTURE_CONFIG.feetRaiseThresholdCm,
     smoothedLegSpeed: 0,
-    cadenceHz: 0,
+    stepFrequency: 0,
+    moveGain: DEFAULT_GESTURE_CONFIG.moveGain,
+    rawMoveSpeed: 0,
+    moveSpeed: 0,
+    moveSpeedMax: DEFAULT_GESTURE_CONFIG.moveSpeedMax,
     stepCount: 0,
     effKneeL: 175,
     effKneeR: 175,
@@ -180,19 +192,29 @@ export class PlayerGestureRecognizer {
   private requestNeutralCalibrate = false;
   private lastSampleTimeSec: number | null = null;
   private lastTrackedMs = -Infinity;
+  private lastLockedSeenMs = -Infinity;
 
-  // Walk state (configurable cm foot-raise gate + linear frequency mapping)
+  // Temporal human-presence confirmation & teleport rejection
+  private presenceFrames = 0;
+  private lockedFrameCount = 0;
+  private presenceLocked = false;
+  private prevTorsoCenter: Vec2 | null = null;
+
+  // Walk state: move_speed = min(move_gain * step_frequency, move_speed_max)
   private prevSignedLiftCm: number | null = null;
   private walkLatchSide: 'L' | 'R' | null = null;
   private lastQualifiedStepSec = -Infinity;
   private stepTimestampsSec: number[] = [];
   private totalStepCount = 0;
   private smoothedLegSpeed = 0;
+  private stepFrequency = 0;
+  private moveSpeed = 0;
   private walkSpeedRatio = 0;
 
   // Squat state
   private prevSquatDepth = 0;
   private smoothedSquatVel = 0;
+  private squatHoldFrames = 0;
   private squatBrakeRatio = 0;
   private brakeEventArmed = true;
 
@@ -285,15 +307,24 @@ export class PlayerGestureRecognizer {
     for (const f of this.filters2D.values()) f.reset();
     for (const f of this.filters3D.values()) f.reset();
     this.lastSampleTimeSec = null;
+    this.lastTrackedMs = -Infinity;
+    this.lastLockedSeenMs = -Infinity;
+    this.presenceFrames = 0;
+    this.lockedFrameCount = 0;
+    this.presenceLocked = false;
+    this.prevTorsoCenter = null;
     this.prevSignedLiftCm = null;
     this.walkLatchSide = null;
     this.lastQualifiedStepSec = -Infinity;
     this.stepTimestampsSec = [];
     this.totalStepCount = 0;
     this.smoothedLegSpeed = 0;
+    this.stepFrequency = 0;
+    this.moveSpeed = 0;
     this.walkSpeedRatio = 0;
     this.prevSquatDepth = 0;
     this.smoothedSquatVel = 0;
+    this.squatHoldFrames = 0;
     this.squatBrakeRatio = 0;
     this.brakeEventArmed = true;
     this.leanAngleDeg = 0;
@@ -323,18 +354,52 @@ export class PlayerGestureRecognizer {
   public processPose(
     pose: MirroredPoseSample | null,
     config: GestureControlConfig,
-    nowMs: number
+    nowMs: number,
+    lastRejectReason: string | null = null
   ): void {
     const tSec = nowMs / 1000;
+    this.debugDetail.lastRejectReason = lastRejectReason;
 
     if (!pose) {
-      if (nowMs - this.lastTrackedMs > 320) {
-        this.walkSpeedRatio *= 0.75;
-        if (this.walkSpeedRatio < 0.02) this.walkSpeedRatio = 0;
+      // Decay warm-up streak immediately so flickering empty-room noise can never accumulate to lock-in
+      if (!this.presenceLocked) {
+        this.presenceFrames = Math.max(0, this.presenceFrames - 2);
+        this.debugDetail.presenceFrames = this.presenceFrames;
+      }
+
+      if (nowMs - this.lastTrackedMs > 280) {
+        this.presenceLocked = false;
+        this.presenceFrames = 0;
+        this.lockedFrameCount = 0;
+        this.prevTorsoCenter = null;
+        this.debugDetail.presenceLocked = false;
+        this.debugDetail.presenceFrames = 0;
+        this.debugDetail.legsVisible = false;
+
+        this.stepFrequency *= 0.72;
+        if (this.stepFrequency < 0.02) this.stepFrequency = 0;
+        this.moveSpeed = Math.min(
+          Math.max(0, config.moveGain) * this.stepFrequency,
+          Math.max(1, config.moveSpeedMax)
+        );
+        this.walkSpeedRatio =
+          config.moveSpeedMax > 0
+            ? clamp(this.moveSpeed / config.moveSpeedMax, 0, 1)
+            : 0;
+        if (this.walkSpeedRatio < 0.01) {
+          this.stepFrequency = 0;
+          this.moveSpeed = 0;
+          this.walkSpeedRatio = 0;
+        }
+        this.prevSquatDepth = 0;
+        this.smoothedSquatVel = 0;
+        this.squatHoldFrames = 0;
         this.squatBrakeRatio = 0;
         this.angularVelocity = 0;
         this.leanAngleDeg = 0;
         this.forwardLeanScore = 0;
+        this.forwardLeanHoldFrames = 0;
+        this.wristHistory = [];
         this.latestPose = null;
         this.fullBodyVisible = false;
         this.wristTrailL = [];
@@ -348,12 +413,52 @@ export class PlayerGestureRecognizer {
     const dt = clamp(rawDt, 1 / 120, 0.2);
     this.lastSampleTimeSec = tSec;
     this.lastTrackedMs = nowMs;
-    this.latestPose = pose;
+
+    // Spatial continuity / teleport check on raw torso center
+    const rawLs = pose.landmarks[POSE_LANDMARK.LEFT_SHOULDER];
+    const rawRs = pose.landmarks[POSE_LANDMARK.RIGHT_SHOULDER];
+    const rawLh = pose.landmarks[POSE_LANDMARK.LEFT_HIP];
+    const rawRh = pose.landmarks[POSE_LANDMARK.RIGHT_HIP];
+    const rawTorsoCenter: Vec2 = {
+      x: (rawLs.x + rawRs.x + rawLh.x + rawRh.x) * 0.25,
+      y: (rawLs.y + rawRs.y + rawLh.y + rawRh.y) * 0.25,
+    };
+
+    if (this.prevTorsoCenter !== null) {
+      const torsoJump = Math.hypot(
+        rawTorsoCenter.x - this.prevTorsoCenter.x,
+        rawTorsoCenter.y - this.prevTorsoCenter.y
+      );
+      // Reject implausible single-frame skeleton teleports across the room
+      if (torsoJump > Math.max(0.18, 3.8 * dt)) {
+        for (const f of this.filters2D.values()) f.reset();
+        for (const f of this.filters3D.values()) f.reset();
+        this.presenceLocked = false;
+        this.presenceFrames = 1;
+        this.lockedFrameCount = 0;
+        this.prevTorsoCenter = rawTorsoCenter;
+        this.wristHistory = [];
+        this.stepTimestampsSec = [];
+        this.prevSignedLiftCm = null;
+        this.prevSquatDepth = 0;
+        this.squatHoldFrames = 0;
+        this.squatBrakeRatio = 0;
+        this.angularVelocity = 0;
+        this.forwardLeanScore = 0;
+        this.forwardLeanHoldFrames = 0;
+        this.latestPose = null;
+        this.debugDetail.presenceLocked = false;
+        this.debugDetail.presenceFrames = 1;
+        this.debugDetail.lastRejectReason = `TeleportJump (${(torsoJump * 100).toFixed(0)}%)`;
+        return;
+      }
+    }
+    this.prevTorsoCenter = rawTorsoCenter;
 
     this.slashCooldownTimer = Math.max(0, this.slashCooldownTimer - dt);
     this.slashAimLockTimer = Math.max(0, this.slashAimLockTimer - dt);
 
-    // 1. Filter 2D & 3D keypoints
+    // 1. Filter 2D & 3D keypoints (runs during warm-up too so landmarks are settled on lock-in)
     const lm2d = new Map<number, PosePoint>();
     const lm3d = new Map<number, PosePoint>();
     for (const idx of FILTERED_INDICES) {
@@ -362,6 +467,37 @@ export class PlayerGestureRecognizer {
       lm2d.set(idx, this.filters2D.get(idx)!.filter(p2, tSec));
       lm3d.set(idx, this.filters3D.get(idx)!.filter(p3, tSec));
     }
+
+    // Temporal presence lock-in gate (~260ms) prevents transient ghost detections from arming controls
+    if (!this.presenceLocked) {
+      this.presenceFrames += 1;
+      this.debugDetail.presenceFrames = this.presenceFrames;
+      this.debugDetail.confidence = pose.confidence;
+
+      if (this.presenceFrames < PRESENCE_LOCK_FRAMES) {
+        this.debugDetail.presenceLocked = false;
+        return;
+      }
+
+      // Just achieved stable human lock-in! Re-initialize baseline if first lock or after >2.5s absence
+      this.presenceLocked = true;
+      this.lockedFrameCount = 0;
+      if (nowMs - this.lastLockedSeenMs > 2500) {
+        this.baseline.initialized = false;
+      }
+      this.wristHistory = [];
+      this.prevSignedLiftCm = null;
+      this.prevSquatDepth = 0;
+      this.smoothedSquatVel = 0;
+      this.squatHoldFrames = 0;
+      this.forwardLeanHoldFrames = 0;
+    }
+
+    this.lockedFrameCount += 1;
+    this.lastLockedSeenMs = nowMs;
+    this.latestPose = pose;
+    this.debugDetail.presenceLocked = true;
+    this.debugDetail.presenceFrames = PRESENCE_LOCK_FRAMES;
 
     const ls = lm2d.get(POSE_LANDMARK.LEFT_SHOULDER)!;
     const rs = lm2d.get(POSE_LANDMARK.RIGHT_SHOULDER)!;
@@ -397,10 +533,14 @@ export class PlayerGestureRecognizer {
       z: (wlh.z + wrh.z) * 0.5,
     };
 
-    const ankleVis = Math.min(la.visibility, ra.visibility);
+    const hipVis = Math.min(lh.visibility, rh.visibility);
     const kneeVis = Math.min(lk.visibility, rk.visibility);
+    const ankleVis = Math.min(la.visibility, ra.visibility);
     this.fullBodyVisible =
-      kneeVis > 0.38 && ankleVis > 0.32 && Math.max(la.y, ra.y) < 0.992;
+      hipVis >= 0.55 &&
+      kneeVis >= 0.5 &&
+      ankleVis >= 0.45 &&
+      Math.max(la.y, ra.y) < 0.985;
 
     const currShoulderWidth = Math.max(
       0.05,
@@ -501,7 +641,7 @@ export class PlayerGestureRecognizer {
       this.baseline.neutralForwardPitchRad
     );
 
-    // 3. WALK -> MOVE (feet must raise >= ~15cm off the floor; faster cadence/lift = faster move)
+    // 3. WALK -> MOVE (feet must raise >= feet_raise_threshold cm; move_speed = min(move_gain * step_frequency, move_speed_max))
     this.updateWalkMove(
       dt,
       tSec,
@@ -511,6 +651,8 @@ export class PlayerGestureRecognizer {
       ra,
       wla,
       wra,
+      hipVis,
+      kneeVis,
       ankleVis,
       config
     );
@@ -522,6 +664,8 @@ export class PlayerGestureRecognizer {
       currHipToPlantedAnkleY,
       la,
       ra,
+      hipVis,
+      kneeVis,
       ankleVis,
       effKneeL,
       effKneeR,
@@ -652,18 +796,28 @@ export class PlayerGestureRecognizer {
     ra: PosePoint,
     wla: PosePoint,
     wra: PosePoint,
+    hipVis: number,
+    kneeVis: number,
     ankleVis: number,
     config: GestureControlConfig
   ): void {
-    // Estimate vertical foot raise in centimeters using calibrated standing hip-to-ankle height (~85cm) + 3D world meters
+    // Require visible hips & knees before estimating any leg lift (prevents cropped/hallucinated leg noise)
     const hipToAnkleBase = Math.max(0.16, this.baseline.hipToAnkleY);
-    // Positive when Left foot is raised higher than Right foot (ra.y > la.y since +y is down)
-    const signed2DCm = ((ra.y - la.y) / hipToAnkleBase) * 85;
-    const signed3DCm = (wra.y - wla.y) * 100;
-    const signedLiftCm =
-      ankleVis > 0.32
-        ? 0.76 * signed2DCm + 0.24 * signed3DCm
-        : ((rk.y - lk.y) / hipToAnkleBase) * 85 * 1.3;
+    const anklesReliable = ankleVis >= 0.45 && Math.max(la.y, ra.y) < 0.99;
+    const kneesReliable = hipVis >= 0.52 && kneeVis >= 0.58;
+
+    let signedLiftCm = 0;
+    if (hipVis >= 0.52 && anklesReliable) {
+      // Positive when Left foot is raised higher than Right foot (ra.y > la.y since +y is down)
+      const signed2DCm = ((ra.y - la.y) / hipToAnkleBase) * 85;
+      const signed3DCm = (wra.y - wla.y) * 100;
+      signedLiftCm = 0.76 * signed2DCm + 0.24 * signed3DCm;
+    } else if (kneesReliable) {
+      signedLiftCm = ((rk.y - lk.y) / hipToAnkleBase) * 85 * 1.25;
+    } else {
+      this.walkLatchSide = null;
+      this.prevSignedLiftCm = null;
+    }
     const absLiftCm = Math.abs(signedLiftCm);
 
     const instLiftVelCm =
@@ -677,100 +831,102 @@ export class PlayerGestureRecognizer {
     const velAlpha = 1 - Math.exp(-dt / 0.12);
     this.smoothedLegSpeed += (instNormVel - this.smoothedLegSpeed) * velAlpha;
 
-    // Configurable minimum foot raise gate (default 15.0 cm)
-    const minLiftCm = clamp(config.minFootLiftCm, 2, 45);
-    const resetLiftCm = minLiftCm * 0.45;
-    const fMin = clamp(config.walkMinFreqHz, 0.2, 4.5);
-    const fMax = Math.max(fMin + 0.2, clamp(config.walkMaxFreqHz, 0.5, 6.0));
-    const rMin = clamp(config.walkMinSpeedRatio, 0, 0.95);
-    const maxStepInterval = Math.max(1.45, (1 / fMin) * 1.4);
+    // 1. feet_raise_threshold: minimum foot raise in cm to qualify a step (reduces sway/noise)
+    const feetRaiseThreshold = clamp(config.feetRaiseThresholdCm, 2, 45);
+    const resetLiftCm = feetRaiseThreshold * 0.45;
+    const minStepIntervalSec = 0.12; // ~8.3 Hz physical upper bound prevents single-frame double-count
+    const maxStepGapSec = 1.6; // >1.6s idle gap starts a fresh walk streak
 
-    if (signedLiftCm >= minLiftCm) {
-      if (this.walkLatchSide !== 'L') {
-        this.walkLatchSide = 'L';
-        this.stepTimestampsSec.push(tSec);
-        this.totalStepCount += 1;
-        this.lastQualifiedStepSec = tSec;
+    const recordQualifiedStep = (side: 'L' | 'R'): void => {
+      if (tSec - this.lastQualifiedStepSec < minStepIntervalSec) return;
+      if (tSec - this.lastQualifiedStepSec > maxStepGapSec) {
+        this.stepTimestampsSec = [];
       }
-    } else if (signedLiftCm <= -minLiftCm) {
+      this.walkLatchSide = side;
+      this.stepTimestampsSec.push(tSec);
+      if (this.stepTimestampsSec.length > 4) {
+        this.stepTimestampsSec.shift();
+      }
+      this.totalStepCount += 1;
+      this.lastQualifiedStepSec = tSec;
+    };
+
+    if (signedLiftCm >= feetRaiseThreshold) {
+      if (this.walkLatchSide !== 'L') {
+        recordQualifiedStep('L');
+      }
+    } else if (signedLiftCm <= -feetRaiseThreshold) {
       if (this.walkLatchSide !== 'R') {
-        this.walkLatchSide = 'R';
-        this.stepTimestampsSec.push(tSec);
-        this.totalStepCount += 1;
-        this.lastQualifiedStepSec = tSec;
+        recordQualifiedStep('R');
       }
     } else if (absLiftCm < resetLiftCm) {
       this.walkLatchSide = null;
     }
 
-    const historyWindow = Math.max(2.4, maxStepInterval * 2.5);
-    while (
-      this.stepTimestampsSec.length > 0 &&
-      tSec - this.stepTimestampsSec[0] > historyWindow
-    ) {
-      this.stepTimestampsSec.shift();
-    }
-
-    // Measure live step frequency (Hz = steps/sec) over the most recent stride (up to 3 steps = 2 intervals)
+    // 2. step_frequency (Hz = steps/sec): live stepping cadence with smooth decay when stopping
     const sinceStep = tSec - this.lastQualifiedStepSec;
-    let cadenceHz = 0;
-    let graceWindowSec = clamp((1 / fMin) * 1.15, 0.55, maxStepInterval);
+    let rawStepFreqHz = 0;
 
-    if (this.stepTimestampsSec.length >= 2) {
-      const recent = this.stepTimestampsSec.slice(-3);
-      const intervals = recent.length - 1;
-      const rawSpan = Math.max(0.12, recent[recent.length - 1] - recent[0]);
-      const avgInterval = rawSpan / intervals;
-      if (avgInterval <= maxStepInterval) {
-        // Smoothly glide frequency down in real time if the player slows their rhythm
-        const overdue = Math.max(0, sinceStep - avgInterval * 1.06);
-        const effectiveSpan = rawSpan + overdue * intervals;
-        cadenceHz = intervals / effectiveSpan;
-        graceWindowSec = clamp(avgInterval * 1.35, 0.45, maxStepInterval);
-      }
-    }
-
-    // Piecewise-linear mapping from step frequency -> [0 .. 1.0] * move_speed_max:
-    // - 0 Hz (stopped / < minFootLiftCm) -> 0
-    // - fMin (default 1.0 Hz)            -> rMin * move_speed_max (default 0.10)
-    // - (fMin .. fMax)                   -> linear interpolation from rMin to 1.0
-    // - >= fMax (default 3.0 Hz)         -> 1.0 * move_speed_max
-    let targetRatio = 0;
-    if (sinceStep <= graceWindowSec + 0.18) {
-      const envelope =
-        sinceStep <= graceWindowSec
-          ? 1.0
-          : clamp(1 - (sinceStep - graceWindowSec) / 0.18, 0, 1);
-
-      if (cadenceHz > 0) {
-        let freqRatio: number;
-        if (cadenceHz >= fMax) {
-          freqRatio = 1.0;
-        } else if (cadenceHz >= fMin) {
-          const t = (cadenceHz - fMin) / (fMax - fMin);
-          freqRatio = rMin + t * (1.0 - rMin);
-        } else {
-          freqRatio = (cadenceHz / fMin) * rMin;
+    if (this.stepTimestampsSec.length > 0 && sinceStep <= maxStepGapSec) {
+      if (this.stepTimestampsSec.length === 1) {
+        // First step starter before 2nd step establishes interval (~1.0 Hz starter pulse)
+        const starterGraceSec = 0.55;
+        const starterFadeSec = 0.2;
+        if (sinceStep <= starterGraceSec) {
+          rawStepFreqHz = 1.0;
+        } else if (sinceStep < starterGraceSec + starterFadeSec) {
+          rawStepFreqHz =
+            1.0 * (1 - (sinceStep - starterGraceSec) / starterFadeSec);
         }
-        targetRatio = clamp(freqRatio * envelope, 0, 1);
       } else {
-        // First step starter before 2nd step establishes frequency: start at normal-walk ratio (rMin)
-        targetRatio = clamp(rMin * envelope, 0, 1);
+        // Measure over the most recent 1–2 intervals (up to 3 steps) for L/R symmetry & fast response
+        const recent = this.stepTimestampsSec.slice(-3);
+        const intervals = recent.length - 1;
+        const rawSpan = Math.max(
+          minStepIntervalSec * intervals,
+          recent[recent.length - 1] - recent[0]
+        );
+        const avgInterval = rawSpan / intervals;
+
+        // If next beat is overdue, stretch effective span continuously so frequency glides down smoothly
+        const overdue = Math.max(0, sinceStep - avgInterval * 1.08);
+        const effectiveSpan = rawSpan + overdue * intervals;
+        const instFreq = intervals / effectiveSpan;
+
+        const graceWindowSec = clamp(avgInterval * 1.35, 0.42, 1.35);
+        const fadeSec = 0.18;
+        if (sinceStep <= graceWindowSec) {
+          rawStepFreqHz = instFreq;
+        } else if (sinceStep < graceWindowSec + fadeSec) {
+          rawStepFreqHz =
+            instFreq * (1 - (sinceStep - graceWindowSec) / fadeSec);
+        }
       }
     }
 
-    const smoothTau = targetRatio > this.walkSpeedRatio ? 0.05 : 0.12;
-    const ratioAlpha = 1 - Math.exp(-dt / smoothTau);
-    this.walkSpeedRatio += (targetRatio - this.walkSpeedRatio) * ratioAlpha;
-    if (this.walkSpeedRatio < 0.005) {
-      this.walkSpeedRatio = 0;
+    const smoothTau = rawStepFreqHz > this.stepFrequency ? 0.045 : 0.11;
+    const freqAlpha = 1 - Math.exp(-dt / smoothTau);
+    this.stepFrequency += (rawStepFreqHz - this.stepFrequency) * freqAlpha;
+    if (this.stepFrequency < 0.02) {
+      this.stepFrequency = 0;
     }
+
+    // 3. Linear gain + cap: move_speed = min(move_gain * step_frequency, move_speed_max)
+    const moveGain = Math.max(0, config.moveGain);
+    const moveSpeedMax = Math.max(1, config.moveSpeedMax);
+    const rawMoveSpeed = moveGain * this.stepFrequency;
+    this.moveSpeed = Math.min(rawMoveSpeed, moveSpeedMax);
+    this.walkSpeedRatio = clamp(this.moveSpeed / moveSpeedMax, 0, 1);
 
     this.debugDetail.legDiff = clamp(signedLiftCm / 85, -0.5, 0.5);
     this.debugDetail.footLiftCm = absLiftCm;
-    this.debugDetail.minFootLiftCm = minLiftCm;
+    this.debugDetail.feetRaiseThresholdCm = feetRaiseThreshold;
     this.debugDetail.smoothedLegSpeed = this.smoothedLegSpeed;
-    this.debugDetail.cadenceHz = sinceStep <= graceWindowSec + 0.18 ? cadenceHz : 0;
+    this.debugDetail.stepFrequency = this.stepFrequency;
+    this.debugDetail.moveGain = moveGain;
+    this.debugDetail.rawMoveSpeed = rawMoveSpeed;
+    this.debugDetail.moveSpeed = this.moveSpeed;
+    this.debugDetail.moveSpeedMax = moveSpeedMax;
     this.debugDetail.stepCount = this.totalStepCount;
   }
 
@@ -780,6 +936,8 @@ export class PlayerGestureRecognizer {
     currHipToPlantedAnkleY: number,
     la: PosePoint,
     ra: PosePoint,
+    hipVis: number,
+    kneeVis: number,
     ankleVis: number,
     effKneeL: number,
     effKneeR: number,
@@ -788,14 +946,22 @@ export class PlayerGestureRecognizer {
     const sens = clamp(config.squatSensitivity, 0.5, 2.0);
     const legScale = Math.max(0.14, this.baseline.legLength);
 
-    const ankleHeightDiff = Math.abs(la.y - ra.y) / legScale;
-    const feetPlanted = ankleVis <= 0.32 || ankleHeightDiff < 0.11;
-    const kneesSymmetric = Math.abs(effKneeL - effKneeR) < 34;
+    // Require hips, knees, and unclipped ankles to all be clearly visible before Squat -> Brake can engage.
+    // Fixes false-positive Brake when legs are out of frame or MediaPipe folds invisible knee keypoints.
+    const legsVisible =
+      hipVis >= 0.55 &&
+      kneeVis >= 0.5 &&
+      ankleVis >= 0.45 &&
+      Math.max(la.y, ra.y) < 0.985;
+    this.debugDetail.legsVisible = legsVisible;
 
-    const legCompression =
-      ankleVis > 0.32
-        ? clamp(1 - currHipToPlantedAnkleY / this.baseline.hipToAnkleY, 0, 0.6)
-        : 0;
+    const ankleHeightDiff = Math.abs(la.y - ra.y) / legScale;
+    const feetPlanted = legsVisible && ankleHeightDiff < 0.11;
+    const kneesSymmetric = legsVisible && Math.abs(effKneeL - effKneeR) < 32;
+
+    const legCompression = legsVisible
+      ? clamp(1 - currHipToPlantedAnkleY / this.baseline.hipToAnkleY, 0, 0.6)
+      : 0;
 
     let rawSquatDepth = 0;
     if (feetPlanted && kneesSymmetric) {
@@ -805,21 +971,34 @@ export class PlayerGestureRecognizer {
         legCompression
       );
       const avgKnee = (effKneeL + effKneeR) * 0.5;
-      const kneeBendDepth = inverseLerp(152, 105, avgKnee) * sens;
+      const kneeBendDepth = inverseLerp(150, 105, avgKnee) * sens;
+      // Require actual vertical hip drop (legCompression) to corroborate monocular knee bend
+      const kneeCorroboration = clamp((legCompression - 0.03) / 0.045, 0, 1);
       rawSquatDepth = clamp(
-        Math.max(compressionDepth, kneeBendDepth * 0.9),
+        Math.max(compressionDepth, kneeBendDepth * 0.9 * kneeCorroboration),
         0,
         1
       );
     }
 
-    const instDropVel = Math.max(0, (rawSquatDepth - this.prevSquatDepth) / dt);
+    const instDropVel = legsVisible
+      ? Math.max(0, (rawSquatDepth - this.prevSquatDepth) / dt)
+      : 0;
     this.prevSquatDepth = rawSquatDepth;
 
     const velAlpha = 1 - Math.exp(-dt / 0.07);
-    this.smoothedSquatVel += (instDropVel - this.smoothedSquatVel) * velAlpha;
+    this.smoothedSquatVel = legsVisible
+      ? this.smoothedSquatVel + (instDropVel - this.smoothedSquatVel) * velAlpha
+      : 0;
 
-    if (rawSquatDepth > 0.05) {
+    if (rawSquatDepth > 0.06) {
+      this.squatHoldFrames += 1;
+    } else {
+      this.squatHoldFrames = 0;
+    }
+
+    // Require >= 2 consecutive squat frames (~66ms) to eliminate single-frame landmark glitches
+    if (this.squatHoldFrames >= 2) {
       this.squatBrakeRatio = clamp(
         0.34 * rawSquatDepth + 0.95 * (this.smoothedSquatVel / 2.3),
         0,
@@ -840,7 +1019,9 @@ export class PlayerGestureRecognizer {
       }
     } else {
       this.squatBrakeRatio = 0;
-      this.brakeEventArmed = true;
+      if (rawSquatDepth <= 0.03) {
+        this.brakeEventArmed = true;
+      }
     }
 
     this.debugDetail.effKneeL = effKneeL;
@@ -861,12 +1042,15 @@ export class PlayerGestureRecognizer {
     rw: PosePoint,
     config: GestureControlConfig
   ): boolean {
+    const minWristVisNow = Math.min(lw.visibility, rw.visibility);
+    const reqWristVis = Math.max(0.48, config.minPoseConfidence - 0.12);
     this.wristHistory.push({
       tSec,
       lx: lw.x,
       ly: lw.y,
       rx: rw.x,
       ry: rw.y,
+      vis: minWristVisNow,
     });
     while (
       this.wristHistory.length > 0 &&
@@ -875,14 +1059,19 @@ export class PlayerGestureRecognizer {
       this.wristHistory.shift();
     }
 
-    this.wristTrailL.push({ x: lw.x, y: lw.y });
-    this.wristTrailR.push({ x: rw.x, y: rw.y });
-    if (this.wristTrailL.length > 9) this.wristTrailL.shift();
-    if (this.wristTrailR.length > 9) this.wristTrailR.shift();
+    if (minWristVisNow >= reqWristVis) {
+      this.wristTrailL.push({ x: lw.x, y: lw.y });
+      this.wristTrailR.push({ x: rw.x, y: rw.y });
+      if (this.wristTrailL.length > 9) this.wristTrailL.shift();
+      if (this.wristTrailR.length > 9) this.wristTrailR.shift();
+    } else {
+      this.wristTrailL = [];
+      this.wristTrailR = [];
+    }
 
     this.debugDetail.slashCooldownMs = Math.round(this.slashCooldownTimer * 1000);
 
-    if (lw.visibility < 0.36 || rw.visibility < 0.36) {
+    if (minWristVisNow < reqWristVis) {
       this.debugDetail.bothMovingDown = false;
       this.debugDetail.vL = { x: 0, y: 0 };
       this.debugDetail.vR = { x: 0, y: 0 };
@@ -901,7 +1090,12 @@ export class PlayerGestureRecognizer {
     if (!ref && this.wristHistory.length > 0) {
       ref = this.wristHistory[0];
     }
-    if (!ref) return false;
+    if (!ref || ref.vis < reqWristVis) {
+      this.debugDetail.bothMovingDown = false;
+      this.debugDetail.vL = { x: 0, y: 0 };
+      this.debugDetail.vR = { x: 0, y: 0 };
+      return false;
+    }
 
     const dtWin = tSec - ref.tSec;
     if (dtWin < 0.07 || dtWin > 0.28) return false;
@@ -911,6 +1105,14 @@ export class PlayerGestureRecognizer {
     const dLy = (lw.y - ref.ly) / scale;
     const dRx = (rw.x - ref.rx) / scale;
     const dRy = (rw.y - ref.ry) / scale;
+
+    // Reject impossible single-window wrist teleports from re-acquired occlusion
+    if (Math.hypot(dLx, dLy) > 3.2 || Math.hypot(dRx, dRy) > 3.2) {
+      this.debugDetail.bothMovingDown = false;
+      this.debugDetail.vL = { x: 0, y: 0 };
+      this.debugDetail.vR = { x: 0, y: 0 };
+      return false;
+    }
 
     const vLx = dLx / dtWin;
     const vLy = dLy / dtWin;
@@ -1117,17 +1319,17 @@ export class PlayerGestureRecognizer {
     config: GestureControlConfig
   ): void {
     this.debugDetail.dashEnabled = config.dashEnabled;
-    if (!config.dashEnabled) {
+    if (!config.dashEnabled || this.lockedFrameCount < 12) {
       this.forwardLeanScore = 0;
       this.forwardLeanHoldFrames = 0;
       this.dashAttemptPeak = null;
-      this.dashArmed = true;
+      this.dashArmed = config.dashEnabled;
       this.debugDetail.aspectDrop = 0;
       this.debugDetail.swSurge = 0;
       this.debugDetail.score2D = 0;
       this.debugDetail.pitchDeltaDeg = 0;
       this.debugDetail.score3D = 0;
-      this.debugDetail.dashArmed = false;
+      this.debugDetail.dashArmed = config.dashEnabled && this.lockedFrameCount >= 12;
       this.debugDetail.squatGuardActive = false;
       this.debugDetail.slashGuardActive = false;
       return;
@@ -1358,7 +1560,9 @@ export class PlayerGestureRecognizer {
 
   public pollControlFrame(nowMs: number): PlayerControlFrame | null {
     const recentlyTracked =
-      this.latestPose !== null && nowMs - this.lastTrackedMs < 450;
+      this.presenceLocked &&
+      this.latestPose !== null &&
+      nowMs - this.lastTrackedMs < 360;
 
     if (!recentlyTracked) {
       this.pendingDash = false;
@@ -1371,6 +1575,8 @@ export class PlayerGestureRecognizer {
       aimVector: null,
       angularVelocity: this.angularVelocity,
       moveTaps: 0,
+      gestureMoveSpeed: this.moveSpeed,
+      gestureStepFrequency: this.stepFrequency,
       gestureSpeedRatio: this.walkSpeedRatio,
       brakeTaps: 0,
       gestureBrakeRatio: this.squatBrakeRatio,
@@ -1401,12 +1607,17 @@ export class PlayerGestureRecognizer {
     zoneBounds: [number, number],
     nowMs: number
   ): PlayerGestureSnapshot {
-    const tracked = this.latestPose !== null && nowMs - this.lastTrackedMs < 450;
+    const tracked =
+      this.presenceLocked &&
+      this.latestPose !== null &&
+      nowMs - this.lastTrackedMs < 360;
     return {
       playerId: this.playerId,
       tracked,
       fullBodyVisible: tracked && this.fullBodyVisible,
       zoneBounds,
+      stepFrequency: tracked ? this.stepFrequency : 0,
+      moveSpeed: tracked ? this.moveSpeed : 0,
       walkSpeedRatio: tracked ? this.walkSpeedRatio : 0,
       squatBrakeRatio: tracked ? this.squatBrakeRatio : 0,
       leanAngleDeg: tracked ? this.leanAngleDeg : 0,

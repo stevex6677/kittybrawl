@@ -74,7 +74,11 @@ export interface PlayerControlFrame {
   angularVelocity?: number;
   /** Number of discrete Move button presses since last frame */
   moveTaps: number;
-  /** Optional continuous speed ratio [0..1] from camera walk/jog cadence */
+  /** Optional target move speed in px/s from camera walk model: min(move_gain * step_frequency, move_speed_max) */
+  gestureMoveSpeed?: number;
+  /** Optional live step_frequency in Hz from camera walk detection */
+  gestureStepFrequency?: number;
+  /** Optional continuous speed ratio [0..1] from camera walk/jog cadence or practice bots */
   gestureSpeedRatio?: number;
   /** Number of discrete Brake button presses since last frame */
   brakeTaps: number;

@@ -431,6 +431,8 @@ export class InputManager {
       aimVector: kbGpAim ?? gestureFrame.aimVector,
       angularVelocity: kbGpAim ? undefined : gestureFrame.angularVelocity,
       moveTaps: moveTaps + gestureFrame.moveTaps,
+      gestureMoveSpeed: gestureFrame.gestureMoveSpeed,
+      gestureStepFrequency: gestureFrame.gestureStepFrequency,
       gestureSpeedRatio: gestureFrame.gestureSpeedRatio,
       brakeTaps: brakeTaps + gestureFrame.brakeTaps,
       gestureBrakeRatio: gestureFrame.gestureBrakeRatio,
