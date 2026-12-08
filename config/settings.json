@@ -1,0 +1,43 @@
+{
+  "game": {
+    "maxHp": 100,
+    "maxSpeed": 370,
+    "tapImpulse": 110,
+    "friction": 2.2,
+    "brakePower": 110,
+    "meleeDamage": 22,
+    "meleeCooldown": 0.5,
+    "meleeRange": 80,
+    "meleeAngle": 105,
+    "meleeKnockback": 360,
+    "dartDamage": 15,
+    "dartCooldown": 0.6,
+    "dartSpeed": 640,
+    "dartRange": 480,
+    "dartSpreadAngle": 0,
+    "dartCount": 1,
+    "dartBounces": 1,
+    "bombDamage": 28,
+    "bombBlastRadius": 82,
+    "bombSpawnInterval": 3.5,
+    "maxBombs": 6
+  },
+  "gesture": {
+    "zoneMode": "auto",
+    "rotateMode": "body-lean",
+    "minPoseConfidence": 0.65,
+    "feetRaiseThresholdCm": 15,
+    "moveGain": 125,
+    "moveSpeedMax": 370,
+    "maxTurnSpeedRad": 6.4,
+    "leanDeadzoneDeg": 3.5,
+    "leanMaxDeg": 14,
+    "wheelDeadzoneDeg": 2,
+    "wheelMaxAngleDeg": 38,
+    "wheelMaxSpeedRad": 8,
+    "wheelExpo": 0.75,
+    "wheelCurvePower": 3.2,
+    "squatSensitivity": 1,
+    "slashSensitivity": 1
+  }
+}
