@@ -2,6 +2,7 @@ import { GameEngine } from '../../engine';
 import { PlayerControlFrame, PlayerId } from '../../types';
 
 export type PracticeBotMode = 'off' | 'dummy' | 'sparring';
+export type DebugLabTab = 'tune' | 'diagnostics';
 
 export interface PracticeSandboxState {
   botMode: PracticeBotMode;
@@ -12,6 +13,7 @@ export interface PracticeSandboxState {
 export interface PersistedDebugLabState extends PracticeSandboxState {
   dockOpen: boolean;
   debugEnabled: boolean;
+  activeTab: DebugLabTab;
   cameraWasEnabled: boolean;
   preferredDeviceId?: string;
   inspectedPlayer: PlayerId;
@@ -24,6 +26,7 @@ const LEGACY_DEBUG_LAB_STORAGE_KEY = 'dart_fu_debug_lab_state_v1';
 export const DEFAULT_DEBUG_LAB_STATE: PersistedDebugLabState = {
   dockOpen: false,
   debugEnabled: false,
+  activeTab: 'tune',
   cameraWasEnabled: false,
   preferredDeviceId: undefined,
   inspectedPlayer: 0,
@@ -31,12 +34,10 @@ export const DEFAULT_DEBUG_LAB_STATE: PersistedDebugLabState = {
   infiniteHp: false,
   fastCooldowns: false,
   openGroups: {
-    tracking: true,
     walking: true,
     steering: true,
-    braking: false,
-    attacking: false,
-    dash: false,
+    actions: true,
+    tracking: true,
   },
 };
 
@@ -50,6 +51,7 @@ export function loadDebugLabState(): PersistedDebugLabState {
     return {
       ...DEFAULT_DEBUG_LAB_STATE,
       ...parsed,
+      activeTab: parsed?.activeTab === 'diagnostics' ? 'diagnostics' : 'tune',
       openGroups: {
         ...DEFAULT_DEBUG_LAB_STATE.openGroups,
         ...(parsed?.openGroups ?? {}),
