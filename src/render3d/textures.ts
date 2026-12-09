@@ -13,38 +13,6 @@ function make2dCanvas(
   return [c, ctx];
 }
 
-function drawPawMedallion(
-  g: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  s: number,
-  color: string
-): void {
-  g.fillStyle = color;
-  g.beginPath();
-  g.ellipse(x, y + s * 0.28, s * 0.42, s * 0.34, 0, 0, Math.PI * 2);
-  g.fill();
-  const toes: [number, number][] = [
-    [-0.48, -0.12],
-    [-0.18, -0.42],
-    [0.18, -0.42],
-    [0.48, -0.12],
-  ];
-  for (const [tx, ty] of toes) {
-    g.beginPath();
-    g.ellipse(
-      x + tx * s,
-      y + ty * s,
-      s * 0.15,
-      s * 0.19,
-      tx * 0.6,
-      0,
-      Math.PI * 2
-    );
-    g.fill();
-  }
-}
-
 /**
  * High-density 320x320 seamless RGBA DataTexture for plush shell-rendered fur.
  *   R = tapered fiber strand height [0..255] (fine plush pile + soft clumps)
@@ -206,55 +174,65 @@ export function createHardwoodTextures(): {
   bumpMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
 } {
-  const W = 1024;
-  const H = 768;
+  const W = 1536;
+  const H = 1152;
   const [c, g] = make2dCanvas(W, H);
   const [bc, bg] = make2dCanvas(W, H);
   const [rc, rg] = make2dCanvas(W, H);
-  const rng = mulberry32(hashString('courtyard-3d-vivid-hardwood'));
+  const rng = mulberry32(hashString('courtyard-3d-natural-white-oak-v3'));
 
-  const tones = ['#d59557', '#c48144', '#b87338', '#dc9f62'];
-  const grout = '#6b3e1c';
+  const tones = ['#c8915a', '#bc834d', '#d19c66', '#b37943', '#cca06e', '#c18952'];
+  const grout = '#5c3417';
 
-  bg.fillStyle = '#d4d4d4';
+  bg.fillStyle = '#dcdcdc';
   bg.fillRect(0, 0, W, H);
-  rg.fillStyle = '#626262'; // ~0.38 satin varnish roughness
+  rg.fillStyle = '#686868';
   rg.fillRect(0, 0, W, H);
 
-  const rows = 26;
+  // 52 rows across 900 world units -> realistic ~17cm wide European white-oak floorboards
+  const rows = 52;
   const rowH = H / rows;
   for (let r = 0; r < rows; r++) {
     const y = r * rowH;
-    let x = -rng() * 180;
+    let x = -rng() * 240;
     while (x < W) {
-      const len = 115 + rng() * 155;
+      const len = 170 + rng() * 260;
       const tA = tones[Math.floor(rng() * tones.length)];
       const tB = tones[Math.floor(rng() * tones.length)];
       const tone = mixColor(tA, tB, rng());
 
       const plank = g.createLinearGradient(0, y, 0, y + rowH);
-      plank.addColorStop(0, shade(tone, 0.1));
-      plank.addColorStop(0.5, tone);
-      plank.addColorStop(1, shade(tone, -0.08));
+      plank.addColorStop(0, shade(tone, 0.08));
+      plank.addColorStop(0.45, tone);
+      plank.addColorStop(1, shade(tone, -0.07));
       g.fillStyle = plank;
       g.fillRect(x, y, len, rowH);
 
-      // Per-plank satin varnish roughness variation (0.28 .. 0.48)
-      const roughVal = Math.round(72 + rng() * 52);
+      // Per-plank satin polyurethane finish variation
+      const roughVal = Math.round(74 + rng() * 54);
       rg.fillStyle = `rgb(${roughVal},${roughVal},${roughVal})`;
       rg.fillRect(x, y, len, rowH);
 
-      // Organic cathedral wood-grain curves
-      g.strokeStyle = `rgba(92, 46, 16, ${0.14 + rng() * 0.11})`;
-      bg.strokeStyle = 'rgba(155, 155, 155, 0.6)';
-      rg.strokeStyle = 'rgba(130, 130, 130, 0.35)';
-      g.lineWidth = 1.15;
-      bg.lineWidth = 1.1;
-      rg.lineWidth = 1.1;
+      // Fine longitudinal oak pores & medullary rays
+      g.fillStyle = `rgba(88, 45, 16, ${0.05 + rng() * 0.05})`;
+      for (let p = 0; p < 7; p++) {
+        const py = y + 2 + rng() * (rowH - 4);
+        const px = x + rng() * len * 0.4;
+        const pw = len * (0.3 + rng() * 0.55);
+        g.fillRect(px, py, Math.min(pw, x + len - px), 0.9);
+      }
+
+      // Organic cathedral heartwood grain curves
+      g.strokeStyle = `rgba(84, 42, 14, ${0.13 + rng() * 0.1})`;
+      bg.strokeStyle = 'rgba(165, 165, 165, 0.55)';
+      rg.strokeStyle = 'rgba(136, 136, 136, 0.32)';
+      g.lineWidth = 1.05;
+      bg.lineWidth = 1.0;
+      rg.lineWidth = 1.0;
       for (let k = 0; k < 4; k++) {
-        const gy = y + 3.5 + rng() * (rowH - 7);
-        const w1 = (rng() - 0.5) * 7.5;
-        const w2 = (rng() - 0.5) * 7.5;
+        const gy = y + 2.5 + rng() * (rowH - 5);
+        const w1 = (rng() - 0.5) * 5.5;
+        const w2 = (rng() - 0.5) * 5.5;
         for (const ctx of [g, bg, rg]) {
           ctx.beginPath();
           ctx.moveTo(x, gy);
@@ -270,41 +248,43 @@ export function createHardwoodTextures(): {
         }
       }
 
-      if (rng() < 0.25) {
-        const kx = x + 14 + rng() * Math.max(10, len - 28);
-        const ky = y + rowH * (0.3 + rng() * 0.4);
-        g.fillStyle = 'rgba(84, 40, 14, 0.25)';
+      // Occasional natural wood knot with concentric grain halo
+      if (rng() < 0.22 && len > 190) {
+        const kx = x + 26 + rng() * (len - 52);
+        const ky = y + rowH * (0.28 + rng() * 0.44);
+        g.fillStyle = 'rgba(72, 34, 11, 0.34)';
         g.beginPath();
-        g.ellipse(kx, ky, 4.4, 2.2, 0, 0, Math.PI * 2);
+        g.ellipse(kx, ky, 3.6, 1.9, (rng() - 0.5) * 0.25, 0, Math.PI * 2);
         g.fill();
+        g.strokeStyle = 'rgba(72, 34, 11, 0.16)';
+        g.beginPath();
+        g.ellipse(kx, ky, 7.2, 3.2, 0, 0, Math.PI * 2);
+        g.stroke();
       }
 
-      // Plank bevel seams (recessed in bump, matte in roughness)
+      // Micro-beveled end butt joint
       g.fillStyle = grout;
-      g.fillRect(x, y, 1.8, rowH);
-      bg.fillStyle = '#3c3c3c';
-      bg.fillRect(x, y, 2.2, rowH);
-      rg.fillStyle = '#dcdcdc';
-      rg.fillRect(x, y, 2.2, rowH);
+      g.fillRect(x, y, 1.5, rowH);
+      g.fillStyle = 'rgba(255, 238, 210, 0.16)';
+      g.fillRect(x + 1.5, y, 1.1, rowH);
+      bg.fillStyle = '#383838';
+      bg.fillRect(x, y, 2.0, rowH);
+      rg.fillStyle = '#e0e0e0';
+      rg.fillRect(x, y, 2.0, rowH);
 
       x += len;
     }
 
-    g.fillStyle = shade(grout, -0.14);
-    g.fillRect(0, y + rowH - 1.7, W, 1.7);
-    g.fillStyle = 'rgba(255, 240, 210, 0.22)';
-    g.fillRect(0, y, W, 1.4);
+    // Tongue-and-groove longitudinal seam (subtle natural micro-bevel without harsh striping)
+    g.fillStyle = 'rgba(74, 38, 14, 0.55)';
+    g.fillRect(0, y + rowH - 1.2, W, 1.2);
+    g.fillStyle = 'rgba(255, 240, 214, 0.08)';
+    g.fillRect(0, y, W, 0.9);
 
-    bg.fillStyle = '#363636';
-    bg.fillRect(0, y + rowH - 2, W, 2);
-    rg.fillStyle = '#dcdcdc';
-    rg.fillRect(0, y + rowH - 2, W, 2);
-  }
-
-  for (let i = 0; i < 10; i++) {
-    const px = 72 + i * 94;
-    const py = i % 2 === 0 ? 78 : 104;
-    drawPawMedallion(g, px, py, 13, 'rgba(95, 48, 18, 0.14)');
+    bg.fillStyle = '#484848';
+    bg.fillRect(0, y + rowH - 1.5, W, 1.5);
+    rg.fillStyle = '#d4d4d4';
+    rg.fillRect(0, y + rowH - 1.5, W, 1.5);
   }
 
   const map = new THREE.CanvasTexture(c);
@@ -320,78 +300,147 @@ export function createHardwoodTextures(): {
   return { map, bumpMap, roughnessMap };
 }
 
-export function createOvalRugTextures(): {
+/**
+ * Woven wool geometric kilim / Scandinavian living-room area rug (rectangular 610 x 470).
+ */
+export function createLivingRoomRugTextures(): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
 } {
-  const W = 896;
-  const H = 672;
+  const W = 1024;
+  const H = 788;
   const [c, g] = make2dCanvas(W, H);
   const [bc, bg] = make2dCanvas(W, H);
-  const rng = mulberry32(hashString('courtyard-3d-vivid-rug'));
+  const rng = mulberry32(hashString('courtyard-woven-kilim-rug-v3'));
 
-  const cx = W / 2;
-  const cy = H / 2;
-  const rx = W * 0.486;
-  const ry = H * 0.486;
+  const ivory = '#efe4d2';
+  const warmOat = '#e5d5be';
+  const terracotta = '#bf5b43';
+  const deepTeal = '#2f6b64';
+  const ochre = '#d49b45';
+  const charcoal = '#4a3d35';
 
-  const coral = '#e55b5b';
-  const gold = '#f8c353';
-
-  g.fillStyle = coral;
+  // Base heathered wool field
+  const baseGrad = g.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, W * 0.62);
+  baseGrad.addColorStop(0, '#f5ecdd');
+  baseGrad.addColorStop(0.7, ivory);
+  baseGrad.addColorStop(1, warmOat);
+  g.fillStyle = baseGrad;
   g.fillRect(0, 0, W, H);
 
-  const rings: [number, string][] = [
-    [1.0, coral],
-    [0.935, '#fff4e2'],
-    [0.865, '#d44c4c'],
-    [0.805, '#ffebd0'],
-  ];
-  for (const [k, col] of rings) {
+  // Outer terracotta woven binding & layered geometric kilim borders
+  g.strokeStyle = terracotta;
+  g.lineWidth = 18;
+  g.strokeRect(9, 9, W - 18, H - 18);
+
+  g.strokeStyle = deepTeal;
+  g.lineWidth = 5;
+  g.strokeRect(28, 28, W - 56, H - 56);
+
+  // Geometric stepped-diamond border band
+  const bandInset = 44;
+  g.strokeStyle = terracotta;
+  g.lineWidth = 16;
+  g.strokeRect(bandInset, bandInset, W - bandInset * 2, H - bandInset * 2);
+
+  g.fillStyle = '#f6eee0';
+  const drawDiamond = (dx: number, dy: number, rx: number, ry: number, col: string) => {
     g.fillStyle = col;
     g.beginPath();
-    g.ellipse(cx, cy, rx * k, ry * k, 0, 0, Math.PI * 2);
+    g.moveTo(dx, dy - ry);
+    g.lineTo(dx + rx, dy);
+    g.lineTo(dx, dy + ry);
+    g.lineTo(dx - rx, dy);
+    g.closePath();
     g.fill();
+  };
+
+  for (let x = bandInset + 22; x <= W - bandInset - 22; x += 32) {
+    drawDiamond(x, bandInset, 8, 5.5, '#f6eee0');
+    drawDiamond(x, H - bandInset, 8, 5.5, '#f6eee0');
+    drawDiamond(x + 16, bandInset, 4.5, 3.5, ochre);
+    drawDiamond(x + 16, H - bandInset, 4.5, 3.5, ochre);
+  }
+  for (let y = bandInset + 22; y <= H - bandInset - 22; y += 32) {
+    drawDiamond(bandInset, y, 5.5, 8, '#f6eee0');
+    drawDiamond(W - bandInset, y, 5.5, 8, '#f6eee0');
+    drawDiamond(bandInset, y + 16, 3.5, 4.5, ochre);
+    drawDiamond(W - bandInset, y + 16, 3.5, 4.5, ochre);
   }
 
-  // Subtle inner woven cream radial warmth
-  const innerGlow = g.createRadialGradient(cx, cy, 10, cx, cy, rx * 0.8);
-  innerGlow.addColorStop(0, 'rgba(255, 252, 245, 0.55)');
-  innerGlow.addColorStop(1, 'rgba(240, 200, 155, 0.15)');
-  g.fillStyle = innerGlow;
+  // Inner fine double-frame line
+  g.strokeStyle = charcoal;
+  g.lineWidth = 2.5;
+  g.strokeRect(66, 66, W - 132, H - 132);
+  g.strokeStyle = ochre;
+  g.lineWidth = 3;
+  g.strokeRect(75, 75, W - 150, H - 150);
+
+  // Subtle Moroccan/Scandinavian geometric diamond trellis across inner ivory field
+  g.save();
   g.beginPath();
-  g.ellipse(cx, cy, rx * 0.8, ry * 0.8, 0, 0, Math.PI * 2);
-  g.fill();
+  g.rect(82, 82, W - 164, H - 164);
+  g.clip();
 
-  // Golden scalloped dots band
-  g.fillStyle = gold;
-  for (let i = 0; i < 36; i++) {
-    const a = (i / 36) * Math.PI * 2;
-    g.beginPath();
-    g.arc(
-      cx + Math.cos(a) * rx * 0.9,
-      cy + Math.sin(a) * ry * 0.9,
-      9.5,
-      0,
-      Math.PI * 2
-    );
-    g.fill();
+  g.strokeStyle = 'rgba(138, 108, 82, 0.22)';
+  g.lineWidth = 3.2;
+  const stepX = 112;
+  const stepY = 92;
+  for (let gx = 82 - stepX; gx < W + stepX; gx += stepX) {
+    for (let gy = 82 - stepY; gy < H + stepY; gy += stepY) {
+      g.beginPath();
+      g.moveTo(gx + stepX * 0.5, gy);
+      g.lineTo(gx + stepX, gy + stepY * 0.5);
+      g.lineTo(gx + stepX * 0.5, gy + stepY);
+      g.lineTo(gx, gy + stepY * 0.5);
+      g.closePath();
+      g.stroke();
+
+      drawDiamond(gx + stepX * 0.5, gy + stepY * 0.5, 7, 5.5, 'rgba(191, 91, 67, 0.34)');
+      drawDiamond(gx + stepX * 0.5, gy + stepY * 0.5, 3.2, 2.5, 'rgba(47, 107, 100, 0.38)');
+    }
   }
 
-  // Central paw-print medallion
-  drawPawMedallion(g, cx, cy, 102, 'rgba(229, 91, 91, 0.82)');
+  // Subtle central woven geometric medallion (partially visible around coffee table)
+  drawDiamond(W / 2, H / 2, 136, 98, 'rgba(47, 107, 100, 0.16)');
+  drawDiamond(W / 2, H / 2, 118, 84, '#f3e8d6');
+  drawDiamond(W / 2, H / 2, 98, 68, 'rgba(191, 91, 67, 0.25)');
+  g.restore();
 
-  // Dense woven bouclé rug pile texture + bump map
+  // Corner woven medallions
+  for (const [cx, cy] of [
+    [108, 108],
+    [W - 108, 108],
+    [108, H - 108],
+    [W - 108, H - 108],
+  ]) {
+    drawDiamond(cx, cy, 20, 20, deepTeal);
+    drawDiamond(cx, cy, 11, 11, ochre);
+    drawDiamond(cx, cy, 4.5, 4.5, '#f6eee0');
+  }
+
+  // Authentic warp-and-weft flatweave wool slub texture + high-detail textile bump map
   bg.fillStyle = '#808080';
   bg.fillRect(0, 0, W, H);
-  for (let i = 0; i < 6500; i++) {
+
+  for (let y = 0; y < H; y += 4) {
+    bg.fillStyle = y % 8 === 0 ? 'rgba(210,210,210,0.28)' : 'rgba(60,60,60,0.24)';
+    bg.fillRect(0, y, W, 2);
+  }
+  for (let x = 0; x < W; x += 6) {
+    bg.fillStyle = x % 12 === 0 ? 'rgba(225,225,225,0.2)' : 'rgba(50,50,50,0.18)';
+    bg.fillRect(x, 0, 2.5, H);
+  }
+
+  for (let i = 0; i < 11000; i++) {
     const x = rng() * W;
     const y = rng() * H;
-    const light = rng() < 0.5;
-    g.fillStyle = light ? 'rgba(255,255,255,0.14)' : 'rgba(115, 38, 28, 0.09)';
-    g.fillRect(x, y, 2.4, 2.4);
-    bg.fillStyle = light ? '#c4c4c4' : '#4a4a4a';
-    bg.fillRect(x, y, 2.4, 2.4);
+    const light = rng() < 0.52;
+    const w = 2.0 + rng() * 3.5;
+    g.fillStyle = light ? 'rgba(255,252,245,0.13)' : 'rgba(92,62,42,0.08)';
+    g.fillRect(x, y, w, 1.8);
+    bg.fillStyle = light ? '#c8c8c8' : '#464646';
+    bg.fillRect(x, y, w, 1.8);
   }
 
   const map = new THREE.CanvasTexture(c);
@@ -400,6 +449,129 @@ export function createOvalRugTextures(): {
 
   const bumpMap = new THREE.CanvasTexture(bc);
   bumpMap.anisotropy = 8;
+
+  return { map, bumpMap };
+}
+
+/**
+ * Seamless procedural furniture wood-grain map & bumpMap (for walnut & white-oak furniture).
+ */
+export function createFurnitureWoodTextures(
+  baseHex: string,
+  grainHex: string,
+  seedTag: string
+): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const S = 256;
+  const [c, g] = make2dCanvas(S, S);
+  const [bc, bg] = make2dCanvas(S, S);
+  const rng = mulberry32(hashString(seedTag));
+
+  const grad = g.createLinearGradient(0, 0, 0, S);
+  grad.addColorStop(0, shade(baseHex, 0.06));
+  grad.addColorStop(0.5, baseHex);
+  grad.addColorStop(1, shade(baseHex, -0.06));
+  g.fillStyle = grad;
+  g.fillRect(0, 0, S, S);
+
+  bg.fillStyle = '#888888';
+  bg.fillRect(0, 0, S, S);
+
+  // Fine wood fibers & subtle cathedral grain
+  for (let i = 0; i < 120; i++) {
+    const y = rng() * S;
+    const alpha = 0.08 + rng() * 0.14;
+    g.strokeStyle = grainHex;
+    g.globalAlpha = alpha;
+    g.lineWidth = 0.8 + rng() * 1.4;
+    const amp = (rng() - 0.5) * 8;
+    g.beginPath();
+    g.moveTo(0, y);
+    g.bezierCurveTo(S * 0.33, y + amp, S * 0.66, y - amp, S, y);
+    g.stroke();
+
+    bg.strokeStyle = rng() < 0.5 ? '#646464' : '#a8a8a8';
+    bg.globalAlpha = 0.35;
+    bg.lineWidth = 1.0;
+    bg.beginPath();
+    bg.moveTo(0, y);
+    bg.bezierCurveTo(S * 0.33, y + amp, S * 0.66, y - amp, S, y);
+    bg.stroke();
+  }
+  g.globalAlpha = 1;
+  bg.globalAlpha = 1;
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 4;
+
+  const bumpMap = new THREE.CanvasTexture(bc);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = 4;
+
+  return { map, bumpMap };
+}
+
+/**
+ * Woven natural rattan / cane webbing texture for mid-century sideboard cabinet doors.
+ */
+export function createCaneWebbingTextures(): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const S = 128;
+  const [c, g] = make2dCanvas(S, S);
+  const [bc, bg] = make2dCanvas(S, S);
+
+  // Dark recessed cabinet interior behind open cane holes
+  g.fillStyle = '#3b2618';
+  g.fillRect(0, 0, S, S);
+  bg.fillStyle = '#181818';
+  bg.fillRect(0, 0, S, S);
+
+  const step = 16;
+  const drawStrip = (x1: number, y1: number, x2: number, y2: number, col: string, bCol: string, w: number) => {
+    g.strokeStyle = col;
+    g.lineWidth = w;
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x2, y2);
+    g.stroke();
+
+    bg.strokeStyle = bCol;
+    bg.lineWidth = w;
+    bg.beginPath();
+    bg.moveTo(x1, y1);
+    bg.lineTo(x2, y2);
+    bg.stroke();
+  };
+
+  // Diagonal cane strands first
+  for (let k = -S; k < S * 2; k += step) {
+    drawStrip(k, 0, k + S, S, '#be935b', '#9a9a9a', 3.0);
+    drawStrip(k + S, 0, k, S, '#c79c63', '#ababab', 3.0);
+  }
+  // Horizontal & vertical woven rattan strands on top
+  for (let i = step / 2; i < S; i += step) {
+    drawStrip(0, i, S, i, '#d8b077', '#dcdcdc', 3.6);
+    drawStrip(i, 0, i, S, '#e2bc84', '#f0f0f0', 3.4);
+  }
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(3.5, 2.2);
+
+  const bumpMap = new THREE.CanvasTexture(bc);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(3.5, 2.2);
 
   return { map, bumpMap };
 }
@@ -463,64 +635,78 @@ export function createCardboardTextures(): {
   sideMap: THREE.CanvasTexture;
   topMap: THREE.CanvasTexture;
 } {
-  const [sc, sg] = make2dCanvas(256, 128);
-  const sideGrad = sg.createLinearGradient(0, 0, 0, 128);
-  sideGrad.addColorStop(0, '#d2985a');
-  sideGrad.addColorStop(1, '#ac7238');
+  const [sc, sg] = make2dCanvas(384, 256);
+  const rng = mulberry32(hashString('kraft-corrugated-carton-v3'));
+  const sideGrad = sg.createLinearGradient(0, 0, 0, 256);
+  sideGrad.addColorStop(0, '#cca06a');
+  sideGrad.addColorStop(0.55, '#be8e56');
+  sideGrad.addColorStop(1, '#a3723d');
   sg.fillStyle = sideGrad;
-  sg.fillRect(0, 0, 256, 128);
+  sg.fillRect(0, 0, 384, 256);
 
-  sg.fillStyle = 'rgba(255, 238, 208, 0.09)';
-  for (let x = 0; x < 256; x += 5) sg.fillRect(x, 0, 2.2, 128);
+  // Subtle vertical corrugated fluting ribs & recycled kraft fibers
+  for (let x = 0; x < 384; x += 6) {
+    sg.fillStyle = 'rgba(255, 240, 214, 0.08)';
+    sg.fillRect(x, 0, 2.5, 256);
+    sg.fillStyle = 'rgba(72, 42, 16, 0.06)';
+    sg.fillRect(x + 3, 0, 2.0, 256);
+  }
+  for (let i = 0; i < 650; i++) {
+    sg.fillStyle = rng() < 0.5 ? 'rgba(84, 48, 18, 0.18)' : 'rgba(255, 238, 206, 0.15)';
+    sg.fillRect(rng() * 384, rng() * 256, 1.5 + rng() * 2.5, 1.2);
+  }
 
-  // Glossy packing tape overhang
-  sg.fillStyle = 'rgba(244, 222, 178, 0.92)';
-  sg.fillRect(108, 0, 40, 44);
-  sg.fillStyle = 'rgba(255, 255, 255, 0.35)';
-  sg.fillRect(108, 0, 40, 5);
+  // White thermal shipping label with barcode & priority stripe
+  sg.save();
+  sg.translate(42, 48);
+  sg.rotate(-0.03);
+  sg.fillStyle = '#f8f5ee';
+  sg.fillRect(0, 0, 118, 86);
+  sg.strokeStyle = 'rgba(40,30,20,0.22)';
+  sg.lineWidth = 1.5;
+  sg.strokeRect(0, 0, 118, 86);
+  sg.fillStyle = '#d6453a';
+  sg.fillRect(0, 0, 118, 13);
+  sg.fillStyle = '#24201d';
+  sg.fillRect(8, 21, 56, 4);
+  sg.fillRect(8, 29, 78, 3);
+  sg.fillRect(8, 36, 64, 3);
+  // Crisp barcode bars
+  let bx = 10;
+  while (bx < 106) {
+    const bw = rng() < 0.45 ? 1.6 : 3.2;
+    sg.fillRect(bx, 50, bw, 24);
+    bx += bw + (rng() < 0.5 ? 1.6 : 2.8);
+  }
+  sg.restore();
 
-  // crisp shipping stamp & arrows
-  sg.strokeStyle = 'rgba(68, 38, 14, 0.68)';
-  sg.lineWidth = 4.5;
+  // "THIS SIDE UP" arrows & umbrella handling stencil in dark ink
+  sg.strokeStyle = 'rgba(58, 34, 14, 0.72)';
+  sg.fillStyle = 'rgba(58, 34, 14, 0.72)';
+  sg.lineWidth = 4.2;
   sg.lineCap = 'round';
-  for (const ax of [34, 54]) {
+  sg.strokeRect(250, 132, 88, 88);
+  for (const ax of [278, 310]) {
     sg.beginPath();
-    sg.moveTo(ax, 98);
-    sg.lineTo(ax, 54);
-    sg.moveTo(ax - 7, 64);
-    sg.lineTo(ax, 54);
-    sg.lineTo(ax + 7, 64);
+    sg.moveTo(ax, 196);
+    sg.lineTo(ax, 148);
+    sg.moveTo(ax - 9, 160);
+    sg.lineTo(ax, 148);
+    sg.lineTo(ax + 9, 160);
     sg.stroke();
   }
-  sg.fillStyle = 'rgba(68, 38, 14, 0.68)';
-  sg.fillRect(26, 104, 36, 4);
-
-  const cx = 188;
-  const cy = 78;
-  sg.beginPath();
-  sg.arc(cx, cy, 18, 0, Math.PI * 2);
-  sg.moveTo(cx - 15, cy - 10);
-  sg.lineTo(cx - 13, cy - 28);
-  sg.lineTo(cx - 3, cy - 17);
-  sg.moveTo(cx + 15, cy - 10);
-  sg.lineTo(cx + 13, cy - 28);
-  sg.lineTo(cx + 3, cy - 17);
-  sg.stroke();
-  sg.beginPath();
-  sg.arc(cx - 6, cy - 2, 2.6, 0, Math.PI * 2);
-  sg.arc(cx + 6, cy - 2, 2.6, 0, Math.PI * 2);
-  sg.fill();
+  sg.fillRect(264, 203, 60, 5);
 
   const [tc, tg] = make2dCanvas(256, 256);
-  tg.fillStyle = '#dfa96c';
+  tg.fillStyle = '#cfa26b';
   tg.fillRect(0, 0, 256, 256);
-  tg.fillStyle = 'rgba(255, 238, 208, 0.09)';
+  tg.fillStyle = 'rgba(255, 238, 208, 0.08)';
   for (let x = 0; x < 256; x += 5) tg.fillRect(x, 0, 2.2, 256);
-  tg.fillStyle = 'rgba(78, 44, 15, 0.48)';
+  tg.fillStyle = 'rgba(78, 44, 15, 0.5)';
   tg.fillRect(0, 126, 256, 4);
-  tg.fillStyle = 'rgba(244, 222, 178, 0.94)';
+  tg.fillStyle = 'rgba(244, 222, 178, 0.9)';
   tg.fillRect(108, 0, 40, 256);
-  tg.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  tg.fillStyle = 'rgba(255, 255, 255, 0.32)';
   tg.fillRect(108, 0, 5, 256);
 
   const sideMap = new THREE.CanvasTexture(sc);

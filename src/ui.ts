@@ -2395,13 +2395,39 @@ function drawMapPreview(map: ArenaMap): HTMLCanvasElement {
   g.fillStyle = bg;
   g.fillRect(0, 0, map.width, map.height);
 
+  if (map.id === 'courtyard') {
+    g.fillStyle = '#efe3d0';
+    g.strokeStyle = '#c45a43';
+    g.lineWidth = 10;
+    g.beginPath();
+    g.roundRect(275, 231, 650, 490, 16);
+    g.fill();
+    g.stroke();
+  }
+
   for (const o of map.obstacles) {
-    const color =
+    let color =
       o.kind === 'pillar'
         ? theme.pillarFront
         : o.kind === 'crate'
           ? theme.crateFront
           : theme.wallTop;
+    if (o.prop === 'sofa-left') color = '#33847d';
+    else if (o.prop === 'sofa-right') color = '#d6c4ac';
+    else if (
+      o.prop === 'media-cabinet' ||
+      o.prop === 'sideboard-left' ||
+      o.prop === 'sideboard-right' ||
+      o.prop === 'bookcase-cabinet' ||
+      o.prop === 'side-table-left' ||
+      o.prop === 'side-table-right'
+    ) {
+      color = '#7a4d2b';
+    } else if (o.prop === 'coffee-table') {
+      color = '#b3824c';
+    } else if (o.prop === 'cat-tree') {
+      color = '#dfd2c0';
+    }
     g.fillStyle = 'rgba(0,0,0,0.35)';
     g.fillRect(o.x + 8, o.y + 10, o.w, o.h);
     g.fillStyle = color;

@@ -32,27 +32,30 @@ export const ARENA_MAPS: ArenaMap[] = [
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
-      { x: 150, y: 450 },
-      { x: 1050, y: 450 },
+      { x: 134, y: 476 },
+      { x: 1066, y: 476 },
     ],
     facing: [0, Math.PI],
     obstacles: [
       ...outerWalls(),
-      // Center twin cat trees
-      { x: 568, y: 267, w: 64, h: 90, kind: 'pillar' },
-      { x: 568, y: 543, w: 64, h: 90, kind: 'pillar' },
-      // Left sofas & cardboard box
-      { x: 280, y: 184, w: 110, h: 36, kind: 'wall' },
-      { x: 280, y: 223, w: 36, h: 96, kind: 'wall' },
-      { x: 280, y: 581, w: 36, h: 96, kind: 'wall' },
-      { x: 280, y: 680, w: 110, h: 36, kind: 'wall' },
-      { x: 380, y: 420, w: 60, h: 60, kind: 'crate' },
-      // Right sofas & cardboard box (mirrored)
-      { x: 810, y: 184, w: 110, h: 36, kind: 'wall' },
-      { x: 884, y: 223, w: 36, h: 96, kind: 'wall' },
-      { x: 884, y: 581, w: 36, h: 96, kind: 'wall' },
-      { x: 810, y: 680, w: 110, h: 36, kind: 'wall' },
-      { x: 760, y: 420, w: 60, h: 60, kind: 'crate' },
+      // North wall focal media console & widescreen TV (centered, flush with north wall)
+      { x: 452, y: 28, w: 296, h: 64, kind: 'wall', prop: 'media-cabinet' },
+      // North corners: deluxe multi-story cat condo tower (NW) & tall bookcase + monstera (NE)
+      { x: 32, y: 32, w: 98, h: 88, kind: 'pillar', prop: 'cat-tree' },
+      { x: 1070, y: 32, w: 98, h: 88, kind: 'pillar', prop: 'bookcase-cabinet' },
+      // Full-size 3-seater sofas + walnut accent end tables flanking the upper rug
+      { x: 222, y: 184, w: 234, h: 108, kind: 'wall', prop: 'sofa-left' },
+      { x: 148, y: 212, w: 64, h: 64, kind: 'pillar', prop: 'side-table-left' },
+      { x: 744, y: 184, w: 234, h: 108, kind: 'wall', prop: 'sofa-right' },
+      { x: 988, y: 212, w: 64, h: 64, kind: 'pillar', prop: 'side-table-right' },
+      // Central solid-oak & tempered-glass coffee table on the woven area rug
+      { x: 488, y: 422, w: 224, h: 108, kind: 'crate', prop: 'coffee-table' },
+      // Lower conversation zone: cane-webbing record sideboard & fluted tea credenza
+      { x: 226, y: 660, w: 208, h: 66, kind: 'wall', prop: 'sideboard-left' },
+      { x: 766, y: 660, w: 208, h: 66, kind: 'wall', prop: 'sideboard-right' },
+      // South corners: open corrugated cat shipping box (SW) & knit pouf + toy basket (SE)
+      { x: 42, y: 756, w: 78, h: 66, kind: 'crate', prop: 'cardboard-box' },
+      { x: 1080, y: 756, w: 78, h: 66, kind: 'crate', prop: 'pouf-basket' },
     ],
   },
   {

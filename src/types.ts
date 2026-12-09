@@ -14,6 +14,8 @@ export interface RectObstacle {
   w: number;
   h: number;
   kind: 'wall' | 'crate' | 'pillar';
+  /** Optional cosmetic 3D prop identifier (ignored by collision/physics). */
+  prop?: string;
 }
 
 export interface ArenaMap {
