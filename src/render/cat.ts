@@ -123,23 +123,23 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
     tailRadius: 3.7,
     ruff: false,
   },
-  'maine-coon': {
-    name: 'Maine Coon',
-    blurb: 'Gentle giant. Lynx ear tufts, enormous floof.',
-    scale: 1.14,
-    fluff: 0.8,
-    furLight: '#eab983',
-    furMid: '#b97c44',
-    furDark: '#7a4a22',
-    belly: '#f8ead2',
-    stripe: '#3e2613',
+  mocha: {
+    name: 'Mocha',
+    blurb: 'Real-life Maine Coon gentle giant. Golden-caramel mane, lynx ear tufts.',
+    scale: 1.22,
+    fluff: 0.85,
+    furLight: '#f0cf9f',
+    furMid: '#b57b42',
+    furDark: '#5b361a',
+    belly: '#f7e4c4',
+    stripe: '#2f1c0e',
     point: null,
     mitts: false,
-    eye: '#f2c12e',
-    eyeDark: '#a26d12',
-    nose: '#c97767',
+    eye: '#b9ca5c',
+    eyeDark: '#5b6c20',
+    nose: '#c46c5e',
     earTufts: true,
-    tailRadius: 6.2,
+    tailRadius: 6.4,
     ruff: true,
   },
   ragdoll: {
@@ -166,8 +166,8 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
 export const BREED_ORDER: CatBreed[] = [
   'milky',
   'maki',
+  'mocha',
   'american-shorthair',
-  'maine-coon',
   'ragdoll',
 ];
 
@@ -1221,6 +1221,7 @@ function rgbToHex(color: string): string {
 const PHOTO_PORTRAIT_FILES: Partial<Record<CatBreed, string>> = {
   milky: 'models/milky-portrait.png',
   maki: 'models/maki-portrait.png',
+  mocha: 'models/mocha-portrait.png',
 };
 
 const portraitImages = new Map<CatBreed, HTMLImageElement>();

@@ -44,8 +44,8 @@ const VOICE_FALLBACK_BREED: CatBreed = 'american-shorthair';
 const BREED_PITCH: Record<string, number> = {
   milky: 1.05,
   maki: 0.96,
+  mocha: 0.84,
   'american-shorthair': 1,
-  'maine-coon': 0.84,
   ragdoll: 1.16,
 };
 

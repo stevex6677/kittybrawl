@@ -124,6 +124,33 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
+## 4b. Mocha (Third Stylized Real-Life Cat — Maine Coon)
+
+**Mocha** replaces the procedural `maine-coon` slot using the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/mochaGlb.ts`). Saved player selections referencing `'maine-coon'` transparently migrate to `'mocha'` in `src/ui/pauseMenu.ts`.
+
+### Provenance (Tripo Studio MCP)
+- **Reference photo:** `references/cats/mocha/mocha_ref.jpg`
+- **Stylized concept & cutout:** `references/cats/mocha/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/mocha/preprocessed/mocha_v1_padded.png`, `1030×1030`).
+- **Portrait:** `public/models/mocha-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `milky-portrait.png` and `maki-portrait.png`).
+
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset ID |
+|---|---|---|---|---|
+| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a25a24-3557-79a1-976a-7d9cfe0e0a13` | **Base Model ID:** `01a25a25-0489-7a45-adb3-bbb55a7a8b48` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25a25-fae9-7a38-9ed7-22fd0eeedcfe` | **Rigged Model ID:** `01a25a26-9f6c-7200-be6f-3786c407682b` (native Meshopt `.glb`, downloaded directly to `public/models/mocha.glb`) |
+
+### Asset & Rig Specifications (`public/models/mocha.glb`, `src/render3d/mochaGlb.ts`)
+- **File & Geometry:** `2.2 MB` (`2,349,836` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25a24-3557-79a1-976a-7d9cfe0e0a13`), `16,311` vertices, `27,312` triangles, `55` bones, no baked clips.
+- **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.835]` (lynx ear tips `0.754`, tail tip `0.835`), `Z ∈ [-0.244, +0.244]` (mane/cheek ruff `0.244`, torso `0.150`); already faces **`+X`** (`rotY = 0`).
+- **Scale & Shading Tuning:** `MOCHA_LOCAL_SCALE = 58` (with `BREEDS.mocha.scale = 1.22` for a slightly grander Maine Coon gentle-giant stature alongside Maki's `57 × 1.2` and Milky's `60 × 1.0`), `MOCHA_KO_LIFT = 0.175 * 58`, `sitDrop = 0.24`, `bodyPivotY = 0.41`, `koPivotDrop = 0.35`, dielectric roughness `0.82`, linear albedo lift `RGB(1.22, 1.22, 1.22)`, `disableMipmaps: true`, and tuned `faceRound` (`muzzleY: 0.474`, `muzzleOffset: -0.064`, `headScaleZ: 0.96` preserving the wide cheek ruff).
+- **Verified Bone Quirks:**
+  - The real spine chain is mislabeled `tripo1_Left_Limb_0..4` → `tripoHead_0` (chest bridge carrying both front legs and neck).
+  - Front Left (`-Z`) is `tripoSpine_0`, `bone_43..46`; Front Right (`+Z`) is `bone_37..41`.
+  - Hind Left (`-Z`) is `tripo1_Right_Limb_0..3` (with child `tripo1_Right_Limb_4` toe tip); Hind Right (`+Z`) is `tripo0_Right_Limb_0..3`.
+  - Neck maps to `tripoHead_1` (lower neck/mane base) and head to `tripoHead_3` so sitting upright and treat-licking pivot cleanly without pinching the golden chest ruff; nose/muzzle maps to `tripoHead_4`.
+  - Tail (`tripoTail_0..6`) is purely the tail chain (`tripoTail_0` starts at rump base `x = -0.197` and does not parent the spine or hind legs).
+
+---
+
 ## 5. Historical Provenance: Milky v1 (Original Tripo Account IDs)
 
 The original photo-direct realistic Milky v1 assets remain in the connected **Tripo Studio personal account**:

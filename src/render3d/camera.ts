@@ -289,7 +289,8 @@ export class ObliqueOrthoCameraRig {
         // Ground-referenced height keeps normal jumps from bobbing the zoom, while
         // full height is checked in the post-clamp safety pass so high jumps near the
         // north wall never clip the overhead HP bar.
-        const baseOverhead = alive ? (p.breed === 'milky' ? 98 : 88) : 52;
+        const isGlbCat = p.breed === 'milky' || p.breed === 'maki' || p.breed === 'mocha';
+        const baseOverhead = alive ? (isGlbCat ? 98 : 88) : 52;
         const baseTopH = p.groundZ + baseOverhead;
         const fullTopH = p.z + baseOverhead;
         if (baseTopH > maxBaseTopHeight) maxBaseTopHeight = baseTopH;

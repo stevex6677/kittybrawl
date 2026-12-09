@@ -38,12 +38,10 @@ const AUDIO_SLIDERS: [keyof AudioVolumes, string][] = [
 /** Saved cat choice per player, or null if missing/invalid. */
 function loadBreeds(): CatBreed[] | null {
   const parsed = readStorageJson(BREEDS_STORAGE_KEY);
-  if (
-    Array.isArray(parsed) &&
-    parsed.length === PLAYER_IDS.length &&
-    parsed.every((b) => BREED_ORDER.includes(b))
-  ) {
-    return parsed;
+  if (!Array.isArray(parsed) || parsed.length !== PLAYER_IDS.length) return null;
+  const migrated = parsed.map((b) => (b === 'maine-coon' ? 'mocha' : b));
+  if (migrated.every((b): b is CatBreed => BREED_ORDER.includes(b as CatBreed))) {
+    return migrated;
   }
   return null;
 }
