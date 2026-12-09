@@ -1,5 +1,7 @@
 /**
  * Cat skills: one signature move per cat, unleashed by holding Special with a full skill meter.
+ * Two styles: "planted" skills (Hairball Storm) root the caster for a few seconds; aura skills
+ * (Scaredy Pee) run in the background for a while and the cat keeps fighting as usual.
  * Shared timeline data lives here so the engine (gameplay), the 3D rig (body animation) and the
  * VFX (hairball rain) all agree on when things happen.
  */
@@ -10,11 +12,18 @@ export const SKILL_METER_MAX = 100;
 /** Which cats have a skill. Cats missing here don't fill a meter yet. */
 export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   milky: 'hairball-storm',
+  maki: 'scare-pee',
 };
 
 export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'hairball-storm': 'Hairball Storm',
+  'scare-pee': 'Scaredy Pee',
 };
+
+/** Planted skills lock the caster in place (no moving, no knockback, Special cancels them). */
+export function isPlantedSkill(kind: CatSkillKind | null): boolean {
+  return kind === 'hairball-storm';
+}
 
 export function skillForBreed(breed: CatBreed): CatSkillKind | null {
   return BREED_SKILLS[breed] ?? null;
@@ -78,4 +87,48 @@ export function hairballRainEnvelope(t: number): number {
   if (t < 3.8) return 1;
   if (t < 4.4) return 1 - ((t - 3.8) / 0.6) * 0.7;
   return 0;
+}
+
+/**
+ * Maki's Scaredy Pee: a long nervous aura. Every time Maki gets hit while it's up, he jumps out
+ * of his fur and pees on the spot; the puddle hurts opponents standing in it until it dries.
+ *
+ * Pee beat (seconds since the scare, `peeTimer`):
+ * 0.00–0.16  startle: hop straight up, fur puffs, tail shoots up like a bottle brush
+ * 0.16–0.95  the squat: hind legs fold, tail up and quivering, stream arcs to the puddle
+ * 0.95–1.25  sheepish recovery: shake a hind paw, look away
+ */
+export const SCARE_PEE = {
+  startleEnd: 0.16,
+  streamStart: 0.14,
+  streamEnd: 0.95,
+  poseDuration: 1.25,
+  /** Puddle grows from nothing to full size over the stream */
+  puddleGrowTime: 0.6,
+  /** Puddle shrinks away over its last seconds */
+  dryTime: 2.2,
+  /** Bladder refill: minimum gap between two pees (multi-hit attacks make one puddle) */
+  refillTime: 0.7,
+  /** Oldest puddle dries early beyond this many per cat */
+  maxPuddles: 6,
+  /** Puddle center lands this far behind Maki (px) */
+  rearOffset: 20,
+  /** Opponent counts as "in" a puddle if its center is within radius + this fraction of its body */
+  bodyOverlap: 0.5,
+  /** Height band (px) above the puddle surface where paws still touch it */
+  heightTolerance: 14,
+  /** Movement speed multiplier while standing in pee (slippery, soggy paws) */
+  soakSlow: 0.85,
+  /** Visible "ow, gross" pulse (flash + droplets) every this many seconds in a puddle */
+  stingInterval: 0.5,
+  /** Activation startle on cast (seconds of the big jump) */
+  castStartle: 0.55,
+} as const;
+
+/** 0..1 how full a puddle is at age `t` (grows during the stream, shrinks while drying). */
+export function peePuddleSize(t: number, duration: number): number {
+  const grow = Math.min(1, Math.max(0, (t - SCARE_PEE.streamStart) / SCARE_PEE.puddleGrowTime));
+  const growEase = 1 - (1 - grow) * (1 - grow);
+  const dry = Math.min(1, Math.max(0, (duration - t) / SCARE_PEE.dryTime));
+  return growEase * (0.35 + 0.65 * dry);
 }

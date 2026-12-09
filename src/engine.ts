@@ -23,6 +23,7 @@ import {
   GameConfig,
   HairballEntity,
   HairballSplat,
+  PeePuddle,
   MagicTomeEntity,
   Particle,
   PlayerControlFrame,
@@ -41,6 +42,9 @@ import {
   HAIRBALL_HEAVE_TIMES,
   HAIRBALL_STORM,
   hairballRainEnvelope,
+  isPlantedSkill,
+  peePuddleSize,
+  SCARE_PEE,
   SKILL_METER_MAX,
   skillForBreed,
 } from './skills';
@@ -93,6 +97,10 @@ export interface SoundHooks {
   onHairballHeave?: (ev: SoundEvent, mega: boolean) => void;
   /** A falling hairball landed; `hit` = it struck a cat */
   onHairballLand?: (ev: SoundEvent, mega: boolean, hit: boolean) => void;
+  /** Maki got hit during Scaredy Pee: startled yelp + the stream */
+  onScarePee?: (ev: SoundEvent) => void;
+  /** A cat stung by a pee puddle (fires every sting pulse while it stands in one) */
+  onPeeSquelch?: (ev: SoundEvent) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -222,6 +230,8 @@ export class GameEngine {
   /** Milky's Hairball Storm: falling hairballs and the splats they leave */
   public hairballs: HairballEntity[] = [];
   public hairballSplats: HairballSplat[] = [];
+  /** Maki's Scaredy Pee puddles */
+  public peePuddles: PeePuddle[] = [];
 
   public simTime = 0;
   public paused = false;
@@ -240,6 +250,8 @@ export class GameEngine {
   private sounds: SoundHooks;
   private wallBumpCooldown: [number, number] = [0, 0];
   private stormState: (HairballStormState | null)[] = [null, null];
+  /** Per cat: time until the next visible "sting" pulse while standing in pee */
+  private peeStingTimer: [number, number] = [0, 0];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
   private hitstopInputBuffer: [
     { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
@@ -347,6 +359,11 @@ export class GameEngine {
       hairballImmuneTimer: 0,
       hairballSlowTimer: 0,
       hairballHatTimer: 0,
+      peeTimer: 99,
+      peeCount: 0,
+      peeCooldown: 0,
+      peeSoakTimer: 0,
+      peeDamageTotal: 0,
     };
   }
 
@@ -546,6 +563,8 @@ export class GameEngine {
     this.particles = [];
     this.hairballs = [];
     this.hairballSplats = [];
+    this.peePuddles = [];
+    this.peeStingTimer = [0, 0];
     this.stormState = [null, null];
     this.winnerId = null;
     this.hitstopTimer = 0;
@@ -677,6 +696,7 @@ export class GameEngine {
     this.updateVisualEffects(dt);
     // Hairballs already in the air still land after a KO (they just can't hurt anyone)
     this.updateHairballs(dt);
+    this.updatePeePuddleTimers(dt);
 
     if (this.winnerId !== null) return;
 
@@ -840,6 +860,9 @@ export class GameEngine {
     this.updatePushableProps(dt);
     this.updateTomes(dt);
 
+    // 5d. Maki's pee puddles sting opponents standing in them
+    this.applyPeePuddleDamage(dt);
+
     // 6. Check win condition (0 HP loses)
     const p0Dead = this.players[0].hp <= 0;
     const p1Dead = this.players[1].hp <= 0;
@@ -954,6 +977,8 @@ export class GameEngine {
     p.hairballImmuneTimer = Math.max(0, p.hairballImmuneTimer - dt);
     p.hairballSlowTimer = Math.max(0, p.hairballSlowTimer - dt);
     p.hairballHatTimer = Math.max(0, p.hairballHatTimer - dt);
+    p.peeTimer = Math.min(99, p.peeTimer + dt);
+    p.peeCooldown = Math.max(0, p.peeCooldown - dt);
     p.pawHoldTimer = frame.meleeHeld ? p.pawHoldTimer + dt : 0;
 
     if (p.jumpPhase === 'land') {
@@ -991,7 +1016,9 @@ export class GameEngine {
 
     // Combined Energy + Zoomies Fury speed & attack multiplier
     const statScale = this.getEffectiveStatScale(p);
-    const slowScale = p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1;
+    const slowScale =
+      (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
+      (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1);
     const effectiveMaxSpeed = this.config.maxSpeed * statScale * slowScale;
     const effectiveDashSpeed = this.config.dashSpeed * statScale * slowScale;
     const effectiveTapImpulse = this.config.tapImpulse * statScale;
@@ -2846,18 +2873,20 @@ export class GameEngine {
         this.endSkill(p);
         return idle;
       }
-      if (frame.dartPressed) {
+      const planted = isPlantedSkill(p.skillActive);
+      // Special cancels a planted skill; during an aura it's just the toy spring again
+      if (planted && frame.dartPressed) {
         this.endSkill(p);
         return { ...idle, consumedSpecial: true };
       }
       p.skillTimer += dt;
       p.skillHeaveAge += dt;
-      this.updateHairballStorm(p, dt);
+      if (p.skillActive === 'hairball-storm') this.updateHairballStorm(p, dt);
       if (p.skillTimer >= p.skillDuration) {
         this.endSkill(p);
         return idle;
       }
-      return { ...idle, casting: true };
+      return { ...idle, casting: planted };
     }
 
     if (!this.config.skillsEnabled || !skillForBreed(p.breed) || p.hp <= 0) {
@@ -2898,7 +2927,7 @@ export class GameEngine {
       return { ...idle, consumedSpecial };
     }
     this.startSkill(p);
-    return { ...idle, casting: true, consumedSpecial: true };
+    return { ...idle, casting: isPlantedSkill(p.skillActive), consumedSpecial: true };
   }
 
   private startSkill(p: PlayerState): void {
@@ -2906,7 +2935,10 @@ export class GameEngine {
     if (!kind) return;
     p.skillActive = kind;
     p.skillTimer = 0;
-    p.skillDuration = HAIRBALL_STORM.duration;
+    p.skillDuration =
+      kind === 'scare-pee'
+        ? Math.max(1, this.config.scarePeeAuraDuration)
+        : HAIRBALL_STORM.duration;
     p.skillHeaveCount = 0;
     p.skillHeaveAge = 99;
     p.skillDamageDealt = this.players.map(() => 0);
@@ -2922,13 +2954,17 @@ export class GameEngine {
       p.meleePhase = 'idle';
       p.meleePhaseTimer = 0;
     }
-    this.stormState[p.id] = {
-      heaveIdx: 0,
-      megaDone: false,
-      ambientAcc: 0,
-      nextAimedAt: this.players.map(() => HAIRBALL_STORM.aimedStart),
-      recent: [],
-    };
+    if (kind === 'hairball-storm') {
+      this.stormState[p.id] = {
+        heaveIdx: 0,
+        megaDone: false,
+        ambientAcc: 0,
+        nextAimedAt: this.players.map(() => HAIRBALL_STORM.aimedStart),
+        recent: [],
+      };
+    } else {
+      p.peeCooldown = 0;
+    }
     this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
   }
 
@@ -3145,6 +3181,95 @@ export class GameEngine {
     this.sounds.onHairballLand?.(this.soundAt(hb.pos), hb.mega, hit);
   }
 
+  // ---------------------------------------------------------------------------
+  // Maki's Scaredy Pee
+  // ---------------------------------------------------------------------------
+
+  /** Maki got hit mid-aura: he jumps out of his fur and pees right where he stands. */
+  private scarePee(p: PlayerState): void {
+    if (p.peeCooldown > 0) return;
+    p.peeCooldown = SCARE_PEE.refillTime;
+    p.peeTimer = 0;
+    p.peeCount += 1;
+
+    // Puddle lands just behind him, on whatever surface is under him
+    const fx = Math.cos(p.facingAngle);
+    const fy = Math.sin(p.facingAngle);
+    let pos = { x: p.pos.x - fx * SCARE_PEE.rearOffset, y: p.pos.y - fy * SCARE_PEE.rearOffset };
+    if (!this.isOpenFloor(pos)) pos = { x: p.pos.x, y: p.pos.y };
+    const z = getJumpableSurfaceAt(this.arena, pos, 0);
+
+    // Too many puddles: the oldest one starts drying right away
+    const own = this.peePuddles.filter((pd) => pd.ownerId === p.id && pd.duration - pd.timer > SCARE_PEE.dryTime);
+    if (own.length >= SCARE_PEE.maxPuddles) {
+      const oldest = own.reduce((a, b) => (a.timer > b.timer ? a : b));
+      oldest.duration = oldest.timer + SCARE_PEE.dryTime;
+    }
+    this.peePuddles.push({
+      id: this.nextEntityId++,
+      ownerId: p.id,
+      pos,
+      z,
+      radius: Math.max(8, this.config.scarePeeRadius),
+      timer: 0,
+      duration: Math.max(SCARE_PEE.streamEnd + 0.5, this.config.scarePeePuddleDuration),
+      seed: Math.random(),
+    });
+
+    // Sweat drops flying off a startled cat
+    this.spawnBurstParticles(p.pos, '#bfe9ff', 6, 140, p.z + 34);
+    this.sounds.onScarePee?.(this.soundAt(p.pos, p));
+  }
+
+  private updatePeePuddleTimers(dt: number): void {
+    if (this.peePuddles.length === 0) return;
+    for (const pd of this.peePuddles) pd.timer += dt;
+    this.peePuddles = this.peePuddles.filter((pd) => pd.timer < pd.duration);
+  }
+
+  /** Opponents standing in a puddle take continuous damage (the worst puddle only, no stacking). */
+  private applyPeePuddleDamage(dt: number): void {
+    for (const p of this.players) {
+      p.peeSoakTimer = Math.max(0, p.peeSoakTimer - dt);
+      if (this.peePuddles.length === 0 || p.hp <= 0) continue;
+      let inPuddle: PeePuddle | null = null;
+      for (const pd of this.peePuddles) {
+        if (pd.ownerId === p.id) continue;
+        const size = peePuddleSize(pd.timer, pd.duration);
+        if (size < 0.3) continue;
+        // Paws have to touch it: cats up on furniture or mid-leap above it stay dry
+        if (p.z > pd.z + SCARE_PEE.heightTolerance || p.z < pd.z - SCARE_PEE.heightTolerance) continue;
+        const reach = pd.radius * size + p.radius * SCARE_PEE.bodyOverlap;
+        if (Math.hypot(p.pos.x - pd.pos.x, p.pos.y - pd.pos.y) > reach) continue;
+        inPuddle = pd;
+        break;
+      }
+      if (!inPuddle) {
+        this.peeStingTimer[p.id] = 0;
+        continue;
+      }
+      p.peeSoakTimer = 0.25;
+      if (this.hasDamageImmunity(p)) continue;
+
+      const hpBefore = p.hp;
+      p.hp = Math.max(0, p.hp - Math.max(0, this.config.scarePeeDps) * dt);
+      const dealt = hpBefore - p.hp;
+      p.peeDamageTotal += dealt;
+      this.addSkillMeter(p, dealt * this.config.skillMeterPerDamageTaken);
+
+      // A visible "ew, gross" pulse: flash, soggy splashes, squelch, and grooming stops
+      this.peeStingTimer[p.id] -= dt;
+      if (this.peeStingTimer[p.id] <= 0) {
+        this.peeStingTimer[p.id] = SCARE_PEE.stingInterval;
+        p.hurtFlashTimer = Math.max(p.hurtFlashTimer, 0.07);
+        p.isHealing = false;
+        this.spawnBurstParticles(p.pos, '#f3d34a', 5, 110, p.z + 3);
+        this.spawnBurstParticles(p.pos, '#fff2a6', 3, 80, p.z + 3);
+        this.sounds.onPeeSquelch?.(this.soundAt(p.pos, p));
+      }
+    }
+  }
+
   private damagePlayer(
     target: PlayerState,
     damage: number,
@@ -3154,9 +3279,13 @@ export class GameEngine {
     attacker?: PlayerState
   ): void {
     // A cat mid-skill is planted: it still takes damage but can't be knocked around
-    if (target.skillActive) {
+    if (isPlantedSkill(target.skillActive)) {
       knockbackX = 0;
       knockbackY = 0;
+    }
+    // Scaredy Pee: any hit (even one the shield blocks) scares Maki into peeing on the spot
+    if (target.skillActive === 'scare-pee' && target.hp > 0) {
+      this.scarePee(target);
     }
     // Nine Lives Shield completely ignores all damage!
     if (this.hasDamageImmunity(target)) {
@@ -3219,8 +3348,8 @@ export class GameEngine {
       const ny = dy / dist;
       const overlap = minDist - dist;
       // A cat mid-skill is planted, so the other cat takes the whole push
-      const p0Planted = p0.skillActive !== null;
-      const p1Planted = p1.skillActive !== null;
+      const p0Planted = isPlantedSkill(p0.skillActive);
+      const p1Planted = isPlantedSkill(p1.skillActive);
       const w0 = p0Planted === p1Planted ? 0.5 : p0Planted ? 0 : 1;
       const w1 = 1 - w0;
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { computeView, View } from '../render/view';
 import { ArenaMap, GameConfig, PlayerState } from '../types';
+import { isPlantedSkill } from '../skills';
 
 /**
  * Converts gameplay floor coordinates (x, y) and height z into Three.js Y-up
@@ -250,7 +251,7 @@ export class ObliqueOrthoCameraRig {
       config.cameraDynamicEnabled !== false &&
       players.length > 0 &&
       // Full-room view while a cat skill (e.g. the Hairball Storm) blankets the map
-      !players.some((p) => p.skillActive !== null) &&
+      !players.some((p) => isPlantedSkill(p.skillActive)) &&
       minFrac < 0.995;
 
     if (dynamicActive) {

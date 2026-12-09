@@ -253,7 +253,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
     ],
   },
   {
-    title: 'Cat Skills (Milky: Hairball Storm)',
+    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee)',
     toggle: { key: 'skillsEnabled', label: 'Enable Cat Skills (hold Special)', dims: 'all' },
     items: [
       { key: 'skillMeterPassiveRate', label: 'Meter Gain per Second', min: 0, max: 10, step: 0.5, unit: '/s' },
@@ -266,6 +266,10 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'hairballPeakRate', label: 'Random Rain at Peak', min: 0, max: 30, step: 1, unit: '/s' },
       { key: 'hairballAimedInterval', label: 'Aimed Drop Every', min: 0.2, max: 2, step: 0.05, unit: ' s' },
       { key: 'hairballWarnTime', label: 'Shadow Warning Before Impact', min: 0.3, max: 1.6, step: 0.05, unit: ' s' },
+      { key: 'scarePeeAuraDuration', label: 'Scaredy Pee Aura Duration', min: 5, max: 60, step: 1, unit: ' s' },
+      { key: 'scarePeeRadius', label: 'Pee Puddle Radius', min: 20, max: 120, step: 2, unit: ' px' },
+      { key: 'scarePeeDps', label: 'Pee Puddle Damage', min: 0, max: 30, step: 0.5, unit: '/s' },
+      { key: 'scarePeePuddleDuration', label: 'Pee Puddle Dries After', min: 2, max: 30, step: 0.5, unit: ' s' },
     ],
   },
   {

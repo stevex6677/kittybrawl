@@ -480,6 +480,20 @@ export class SoundEffects implements SoundHooks {
     if (mega) this.duck(5, 0.5);
   };
 
+  /** Maki jumps out of his fur (cartoon boing) and the stream hisses on the floor */
+  public onScarePee = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/scare-startle', { x: ev.x, volume: 0.7, jitter: 0.08 }, synth.scareStartle);
+    this.playOr('sfx/skills/pee-stream', { x: ev.x, volume: 0.6, delay: 0.14, jitter: 0.06 }, (c, o) =>
+      synth.peeStream(c, o, 0.14)
+    );
+  };
+
+  public onPeeSquelch = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/pee-squelch', { x: ev.x, volume: 0.45, jitter: 0.2 }, synth.peeSquelch);
+  };
+
   public onHairballLand = (ev: SoundEvent, mega: boolean, hit: boolean): void => {
     if (!this.ensureContext()) return;
     this.playOr(

@@ -135,6 +135,14 @@ export interface GameConfig {
   hairballAimedInterval: number;
   /** Seconds of falling-shadow warning before a regular hairball lands */
   hairballWarnTime: number;
+  /** Maki's Scaredy Pee: how long the scared aura lasts (s) */
+  scarePeeAuraDuration: number;
+  /** Radius of each pee puddle (px) */
+  scarePeeRadius: number;
+  /** Damage per second to an opponent standing in Maki's pee (puddles don't stack) */
+  scarePeeDps: number;
+  /** Seconds before a puddle dries up */
+  scarePeePuddleDuration: number;
 
   // Map Bombs
   bombDamage: number;
@@ -411,9 +419,39 @@ export interface PlayerState {
   hairballSlowTimer: number;
   /** Visual: a hairball stuck on the cat's head like a hat (seconds left) */
   hairballHatTimer: number;
+
+  // Maki's Scaredy Pee
+  /** Seconds since this cat last got scared into peeing (99 = not recently; drives the pee pose) */
+  peeTimer: number;
+  /** Increments on every scared pee (renderer/overlay detect fresh ones) */
+  peeCount: number;
+  /** Bladder refill: no new puddle until this reaches 0 */
+  peeCooldown: number;
+  /** > 0 while standing in an opponent's pee (slow + soggy-paw visuals) */
+  peeSoakTimer: number;
+  /** Cumulative pee damage taken this round (overlay shows it apart from normal hits) */
+  peeDamageTotal: number;
 }
 
-export type CatSkillKind = 'hairball-storm';
+export type CatSkillKind = 'hairball-storm' | 'scare-pee';
+
+/** A puddle from Maki's Scaredy Pee: hurts opponents standing in it until it dries */
+export interface PeePuddle {
+  id: number;
+  ownerId: PlayerId;
+  /** Center of the puddle */
+  pos: Vec2;
+  /** Surface height under the puddle (0 = floor) */
+  z: number;
+  /** Full-size damage radius */
+  radius: number;
+  /** Seconds since the stream started */
+  timer: number;
+  /** Seconds until it has fully dried */
+  duration: number;
+  /** Small random seed for shape variety */
+  seed: number;
+}
 
 /** One hairball from Milky's Hairball Storm: falls from the sky, telegraphed by a growing shadow */
 export interface HairballEntity {

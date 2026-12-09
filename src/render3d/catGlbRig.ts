@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { HAIRBALL_HEAVE_TIMES, HAIRBALL_STORM } from '../skills';
+import { HAIRBALL_HEAVE_TIMES, HAIRBALL_STORM, SCARE_PEE } from '../skills';
 
 export type LegKey = 'FL' | 'FR' | 'HL' | 'HR';
 
@@ -389,6 +389,31 @@ export function vomitBeats(t: number): VomitBeats {
   return out;
 }
 
+/**
+ * Maki's scared-pee beats over the seconds since the scare (see SCARE_PEE in skills.ts):
+ * a Halloween-cat startle (arched back, stiff legs, bottle-brush tail), then a deep squat with
+ * the tail straight up and quivering, then the classic backward "bury it" hind-paw kicks.
+ */
+export interface PeeBeats {
+  /** 0..1 startle jolt: back arched, legs stiff, tail shooting up */
+  startle: number;
+  /** 0..1 hind-leg squat while the stream runs */
+  squat: number;
+  /** 0..1 hind-paw scratch-back kicks after peeing */
+  kick: number;
+}
+
+export function peeBeats(t: number): PeeBeats {
+  const P = SCARE_PEE;
+  if (t >= P.poseDuration) return { startle: 0, squat: 0, kick: 0 };
+  const startle =
+    t < P.startleEnd ? smoothstep(0, 0.05, t) : 1 - smoothstep(P.startleEnd, P.startleEnd + 0.2, t);
+  const squat = smoothstep(P.startleEnd - 0.04, P.startleEnd + 0.14, t) * (1 - smoothstep(P.streamEnd, P.streamEnd + 0.22, t));
+  const k = THREE.MathUtils.clamp((t - P.streamEnd) / (P.poseDuration - P.streamEnd), 0, 1);
+  const kick = k > 0 && k < 1 ? Math.pow(Math.sin(k * Math.PI * 3), 2) * Math.sin(k * Math.PI) : 0;
+  return { startle, squat, kick };
+}
+
 function keyed(u: number, keys: readonly number[], vals: readonly number[]): number {
   if (u <= keys[0]) return vals[0];
   for (let i = 1; i < keys.length; i++) {
@@ -487,6 +512,12 @@ export interface QuadrupedPoseInputs {
   vomit?: number;
   /** Seconds since the Hairball Storm started (drives heave beats) */
   vomitT?: number;
+  /** Seconds since Maki's last scared pee (>= SCARE_PEE.poseDuration = no pee pose) */
+  peeT?: number;
+  /** 0..1 extra startle jolt (Scaredy Pee activation) */
+  scareJolt?: number;
+  /** 0..1 smoothed Scaredy Pee aura: nervous trembling, tail tucked low */
+  scared?: number;
   hurt: number;
   wet: number;
   turnLean: number;
@@ -1129,6 +1160,14 @@ export class QuadrupedGlbRig {
     const vGulp = vb.gulp * vomit;
     // Fast effort shudder through the thrust
     const vShudder = Math.sin(inp.time * 62) * vThrust * (vb.mega ? 1.6 : 1);
+    // Scaredy Pee: startle arch, squat, bury-kicks, and a nervous tremble for the whole aura
+    const pb = peeBeats(inp.peeT ?? 99);
+    const pStartle = Math.max(pb.startle, THREE.MathUtils.clamp(inp.scareJolt ?? 0, 0, 1));
+    const pSquat = pb.squat;
+    const pKick = pb.kick;
+    const scared = THREE.MathUtils.clamp(inp.scared ?? 0, 0, 1) * (1 - pSquat);
+    const pQuiver = Math.sin(inp.time * 55 + inp.playerId) * (0.6 * pSquat + 0.35 * pStartle);
+    const tremble = Math.sin(inp.time * 41 + inp.playerId * 1.3) * scared;
     const crouch = inp.jumpCrouch;
     // Hold the last flight progress while the landing blends back onto the ground
     if (inp.jumpAirU > 0) this.airULatched = THREE.MathUtils.clamp(inp.jumpAirU, 0, 1);
@@ -1161,7 +1200,8 @@ export class QuadrupedGlbRig {
     const sweep = (duty * v) / freq;
 
     const gaitGate =
-      (1 - sit) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - crouch * 0.85);
+      (1 - sit) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - crouch * 0.85) *
+      (1 - pSquat) * (1 - 0.7 * pStartle);
     const ampTarget = smoothstep(0.015, 0.16, v) * gaitGate;
     this.gaitAmp += (ampTarget - this.gaitAmp) * (1 - Math.exp(-dt * 14));
     const amp = this.gaitAmp;
@@ -1208,9 +1248,12 @@ export class QuadrupedGlbRig {
     const actionPitch = (isScratching || isThrowing ? 0.05 : 0) * (1 - sit);
     // Hairball heave: chest dips toward the floor, lurching forward with every thrust
     const vomitPitch = -0.07 * vomit - 0.07 * vThrust + 0.03 * vArch;
+    // Scared pee: rear drops into a squat (nose up); the startle rears up a touch
+    const peePitch = 0.3 * pSquat * (1 - sit) - 0.05 * pStartle;
     const bodyPitch =
-      sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch;
-    const bodyRoll = inp.turnLean * 0.1 * (1 - sit) + walkSway + 0.012 * vShudder;
+      sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch;
+    const bodyRoll =
+      inp.turnLean * 0.1 * (1 - sit) + walkSway + 0.012 * vShudder + 0.02 * pQuiver + 0.012 * tremble;
     const bodyYaw = 0;
 
     const hipW = Math.min(1, sit + eat);
@@ -1227,6 +1270,9 @@ export class QuadrupedGlbRig {
         0.055 * vomit -
         0.015 * vThrust +
         0.004 * vShudder -
+        0.085 * pSquat * (1 - sit) +
+        0.03 * pStartle -
+        0.018 * scared -
         0.12 * Math.max(crouch, launchCoil) -
         0.075 * land,
       0
@@ -1241,9 +1287,10 @@ export class QuadrupedGlbRig {
     // Same S-curve in flight: long extension off the push, back rounding as the hinds gather
     const airFlex = keyed(airU, AIR_KEYS, [0.35, -1, -0.35, 0.55, 0.25]) * air + 0.35 * crouch;
     // Hairball hunch: the back humps up between heaves and flattens on each thrust
-    const spineFlex0 = 0.11 * gallopFlex + 0.09 * airFlex + 0.06 * sit + 0.62 * vArch;
+    // Startle: the classic Halloween-cat arch
+    const spineFlex0 = 0.11 * gallopFlex + 0.09 * airFlex + 0.06 * sit + 0.62 * vArch + 0.36 * pStartle;
     const spineFlex1 =
-      -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit - 0.88 * vArch;
+      -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit - 0.88 * vArch - 0.52 * pStartle;
     this.rot(B.spine0, spineFlex0, -inp.turnLean * 0.18, 0);
     this.rot(B.spine1, spineFlex1, -inp.turnLean * 0.14, 0);
 
@@ -1342,13 +1389,23 @@ export class QuadrupedGlbRig {
       lickHeadPitch * 0.8 * eat +
       healHeadPitch * 0.75 * heal +
       // Nose kept pointing forward so the open mouth faces the floor ahead
-      (0.26 * vomit + 0.12 * vThrust + 0.1 * vGulp + 0.05 * vShudder);
+      (0.26 * vomit + 0.12 * vThrust + 0.1 * vGulp + 0.05 * vShudder) +
+      0.18 * pStartle +
+      0.04 * pQuiver;
+    // Peeing: a guilty glance back over the shoulder, then away
+    const peeLook =
+      pSquat * 0.55 * Math.sin(Math.min(1, (inp.peeT ?? 99) / SCARE_PEE.streamEnd) * Math.PI * 1.5) +
+      0.25 * pKick;
+    // Aura: nervous little glances around
+    const nervousLook = scared * 0.22 * Math.sin(inp.time * 2.7 + inp.playerId) * Math.sin(inp.time * 1.3);
     const headYaw =
       inp.actionTwistY * 0.55 +
       idleLookYaw -
       inp.turnLean * 0.35 +
       healHeadYaw * heal +
-      0.42 * vb.shake * vomit;
+      0.42 * vb.shake * vomit +
+      peeLook +
+      nervousLook;
     this.rot(B.neck, neckPitch, headYaw * 0.45, 0);
     this.rot(B.head, headPitch, headYaw * 0.55, idleTilt + 0.2 * vb.shake * vomit);
 
@@ -1373,6 +1430,9 @@ export class QuadrupedGlbRig {
     const tailCounter = -bodyPitch * 0.5 * (1 - sit);
     // Hairball: tail held low and stiff, only the tip twitching
     const vTailTwitch = Math.sin(inp.time * 9.5 + inp.playerId) * 0.3 * vomit;
+    // Scared pee: tail shoots straight up (bottle brush) and quivers; the aura keeps it tucked low
+    const tailUp = Math.max(pStartle, pSquat);
+    const tailStraight = 1 - tailUp;
     this.rot(
       B.tail[0],
       tailCounter +
@@ -1382,32 +1442,34 @@ export class QuadrupedGlbRig {
         0.1 * inp.hurt +
         0.12 * gallopFlex +
         0.95 * vomit +
-        0.12 * vArch,
-      (wag * 0.45 + sitCurlSide * 0.72 * sit) * (1 - vomit),
-      wag * 0.3 * (1 - vomit)
+        0.12 * vArch -
+        1.05 * tailUp +
+        0.55 * scared,
+      (wag * 0.45 + sitCurlSide * 0.72 * sit) * (1 - vomit) * tailStraight + 0.12 * pQuiver,
+      wag * 0.3 * (1 - vomit) * tailStraight
     );
     this.rot(
       B.tail[1],
-      0.25 * stream + 0.24 * sit,
-      wag * 0.5 + sitCurlSide * 0.68 * sit,
-      -sitCurlSide * 0.14 * sit
+      (0.25 * stream + 0.24 * sit) * tailStraight - 0.1 * tailUp + 0.2 * scared,
+      (wag * 0.5 + sitCurlSide * 0.68 * sit) * tailStraight + 0.15 * pQuiver,
+      -sitCurlSide * 0.14 * sit * tailStraight
     );
     this.rot(
       B.tail[2],
-      -0.1 * stream + 0.06 * sit,
-      wag * 0.6 + sitCurlSide * 0.68 * sit + idleFlick,
-      wag * 0.3 - sitCurlSide * 0.16 * sit
+      (-0.1 * stream + 0.06 * sit) * tailStraight,
+      (wag * 0.6 + sitCurlSide * 0.68 * sit + idleFlick) * tailStraight + 0.18 * pQuiver,
+      (wag * 0.3 - sitCurlSide * 0.16 * sit) * tailStraight
     );
     this.rot(
       B.tail[3],
-      -0.15 * stream + 0.12 * sit,
-      wag * 0.7 + sitCurlSide * 0.6 * sit + idleFlick * 1.3,
+      (-0.15 * stream + 0.12 * sit) * tailStraight,
+      (wag * 0.7 + sitCurlSide * 0.6 * sit + idleFlick * 1.3) * tailStraight + 0.2 * pQuiver,
       0
     );
     this.rot(
       B.tail[4],
-      -0.1 * stream + 0.18 * sit - 0.2 * vomit,
-      (wag * 0.8 + idleFlick * 1.5) * (1 - vomit) + vTailTwitch,
+      (-0.1 * stream + 0.18 * sit - 0.2 * vomit) * tailStraight + 0.15 * scared,
+      ((wag * 0.8 + idleFlick * 1.5) * (1 - vomit) + vTailTwitch) * tailStraight + 0.25 * pQuiver,
       0
     );
 
@@ -1445,11 +1507,23 @@ export class QuadrupedGlbRig {
 
       // Posture placement (all relative to rest toe, model space)
       if (def.front) {
-        // Hairball: front paws braced
-        dx += -0.105 * sit - 0.015 * eat + 0.02 * loaf + 0.015 * crouch + 0.008 * vomit;
+        // Hairball: front paws braced; startle: front paws splayed forward, stiff
+        dx += -0.105 * sit - 0.015 * eat + 0.02 * loaf + 0.015 * crouch + 0.008 * vomit + 0.02 * pStartle;
+        flex -= 0.2 * pStartle;
       } else {
         dx += 0.095 * sit + 0.01 * loaf - 0.02 * crouch - 0.015 * vomit;
         flex += 0.55 * vomit + 0.15 * vArch;
+        // Pee squat: hocks fold down, paws step forward under the belly; startle locks them stiff
+        dx += 0.075 * pSquat * (1 - sit);
+        flex += 1.3 * pSquat * (1 - sit) - 0.2 * pStartle + 0.15 * scared;
+        // Bury-it kicks: one hind paw at a time flicks backward
+        if (pKick > 0.001) {
+          const kickSide = def.side > 0 ? 1 : 0;
+          const k = pKick * (kickSide ? 1 : 0.35);
+          dx -= 0.11 * k;
+          dy += 0.05 * k;
+          flex -= 0.5 * k;
+        }
         dx -= 0.015 * wGallop * amp;
         // Sitting: hock settles onto the floor behind the paw
         // Coil: hocks sink toward the floor to load the haunches

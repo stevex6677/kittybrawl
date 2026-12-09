@@ -319,6 +319,30 @@ export const synth = {
     if (mega) tone(ctx, out, 'square', 95, 55, 0.2, 0.04, 0.12);
   },
 
+  /** Cartoon startle: a springy "boi-oing" jump with a squeaky yelp on top */
+  scareStartle(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 180, 720, 0.16, 0.12);
+    tone(ctx, out, 'sine', 720, 260, 0.22, 0.07, 0.15);
+    tone(ctx, out, 'triangle', 900, 1700, 0.09, 0.07, 0.02);
+    tone(ctx, out, 'triangle', 1650, 1100, 0.12, 0.05, 0.1);
+  },
+
+  /** "Pssshhhhh" stream hitting the floor, plus a few trickly droplets */
+  peeStream(ctx: AudioContext, out: Out, delay = 0): void {
+    noiseBurst(ctx, out, 0.85, 'bandpass', 4200, 2600, 0.11, 0.35, delay);
+    noiseBurst(ctx, out, 0.8, 'lowpass', 1300, 700, 0.05, 0.5, delay + 0.02);
+    for (let i = 0; i < 5; i++) {
+      const f = 1100 + Math.random() * 900;
+      tone(ctx, out, 'sine', f, f * 0.6, 0.035, 0.035, delay + 0.1 + i * 0.13 + Math.random() * 0.05);
+    }
+  },
+
+  /** Soggy paw squelch in a puddle */
+  peeSquelch(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.12, 'lowpass', 1100, 260, 0.09, 0.8);
+    tone(ctx, out, 'sine', 260, 120, 0.08, 0.06);
+  },
+
   /** Soft wet "plop" of a landing hairball */
   hairballPlop(ctx: AudioContext, out: Out, mega: boolean): void {
     tone(ctx, out, 'sine', mega ? 160 : 300, mega ? 45 : 90, mega ? 0.22 : 0.09, mega ? 0.22 : 0.1);

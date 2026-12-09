@@ -10,7 +10,7 @@ import {
   ShieldBlockEvent,
   TreatStickEntity,
 } from '../types';
-import { SKILL_METER_MAX, SKILL_NAMES, skillForBreed } from '../skills';
+import { peePuddleSize, SCARE_PEE, SKILL_METER_MAX, SKILL_NAMES, skillForBreed } from '../skills';
 import { HairballEntity } from '../types';
 import { ObliqueOrthoCameraRig } from './camera';
 
@@ -34,6 +34,11 @@ const CRUNCH_WORDS = ['CRONCH!', 'NOM NOM!', 'MUNCH!', 'YUM!'];
 const FEEDER_DROP_WORDS = ['DINNER TIME!', 'KIBBLE DROP!', 'DING! FOOD!'];
 const CLASH_WORDS = ['CLASH!', 'PARRY!', 'CLANG!'];
 const SHIELD_WORDS = ['IMMUNE!', 'BLOCKED!', 'NOPE!', 'NINE LIVES!'];
+const SCARED_WORDS = ['EEK!', 'YIKES!', 'MEEP!', 'AAAH!', 'NOT AGAIN!', 'OOPS...'];
+const PEE_WORDS = ['PSSSHH~', 'TINKLE~', 'SPRITZ!', 'DRIP DRIP'];
+const EW_WORDS = ['EW!', 'GROSS!', 'ICK!', 'MY PAWS!', 'IT\u2019S WARM?!', 'STINKY!'];
+const PEE_TEXT_COLOR = '#c99700';
+const PEE_NUMBER_COLOR = '#f7d038';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 const rgba = (hex: string, a: number): string => `rgba(${hexToRgb(hex)},${a})`;
@@ -76,6 +81,12 @@ export class Overlay2DHud {
   private healAccum: [number, number] = [0, 0];
   private buffBarLift: [number, number] = [0, 0];
   private lastSimTime = 0;
+  /** Pee damage is shown separately: small yellow numbers in batches, no shake */
+  private prevPeeDamage: [number, number] = [0, 0];
+  private peeDamageAccum: [number, number] = [0, 0];
+  private ewCooldown: [number, number] = [0, 0];
+  private lastPeeCount: [number, number] = [0, 0];
+  private wasScared: [boolean, boolean] = [false, false];
 
   public shake = 0;
   private flash = 0;
@@ -101,6 +112,7 @@ export class Overlay2DHud {
 
   public syncFromEngine(engine: GameEngine): void {
     this.prevHp = [engine.players[0].hp, engine.players[1].hp];
+    this.syncPeeState(engine);
     this.lastSimTime = engine.simTime;
     for (const ex of engine.explosions) {
       this.seenExplosions.add(ex);
@@ -136,8 +148,116 @@ export class Overlay2DHud {
     this.healAccum = [0, 0];
     this.buffBarLift = [0, 0];
     this.prevHp = [engine.players[0].hp, engine.players[1].hp];
+    this.syncPeeState(engine);
+    this.peeDamageAccum = [0, 0];
+    this.ewCooldown = [0, 0];
     this.lastFeederDispenseCount = engine.feeder.dispenseCount;
     this.feederHintTimer = 0;
+  }
+
+  private syncPeeState(engine: GameEngine): void {
+    this.prevPeeDamage = [engine.players[0].peeDamageTotal, engine.players[1].peeDamageTotal];
+    this.lastPeeCount = [engine.players[0].peeCount, engine.players[1].peeCount];
+    this.wasScared = [
+      engine.players[0].skillActive === 'scare-pee',
+      engine.players[1].skillActive === 'scare-pee',
+    ];
+  }
+
+  private pick(words: readonly string[]): string {
+    return words[Math.floor(Math.random() * words.length)];
+  }
+
+  /** Scaredy Pee callouts: "EEK!" on every scare, "EW!" + small yellow numbers for pee damage. */
+  private updatePeeEvents(engine: GameEngine, simDt: number): void {
+    for (const p of engine.players) {
+      const scared = p.skillActive === 'scare-pee';
+      if (scared && !this.wasScared[p.id]) {
+        this.texts.push({
+          worldX: p.pos.x,
+          worldY: p.z + 78,
+          worldZ: p.pos.y,
+          vx: 0,
+          text: '!!',
+          color: PEE_TEXT_COLOR,
+          life: 0,
+          max: 0.9,
+          comic: true,
+        });
+      }
+      this.wasScared[p.id] = scared;
+
+      if (p.peeCount > this.lastPeeCount[p.id]) {
+        this.texts.push({
+          worldX: p.pos.x + (Math.random() - 0.5) * 12,
+          worldY: p.z + 76,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 20,
+          text: this.pick(SCARED_WORDS),
+          color: '#ffffff',
+          life: 0,
+          max: 1.0,
+          comic: true,
+        });
+        const pd = engine.peePuddles.reduce<(typeof engine.peePuddles)[number] | null>(
+          (best, cur) => (cur.ownerId === p.id && (!best || cur.timer < best.timer) ? cur : best),
+          null
+        );
+        if (pd) {
+          // Off to the far side of the puddle so it doesn't cover Maki
+          const dx = pd.pos.x - p.pos.x;
+          const dy = pd.pos.y - p.pos.y;
+          const len = Math.max(1, Math.hypot(dx, dy));
+          this.texts.push({
+            worldX: pd.pos.x + (dx / len) * 26,
+            worldY: pd.z + 8,
+            worldZ: pd.pos.y + (dy / len) * 26,
+            vx: (Math.random() - 0.5) * 16,
+            text: this.pick(PEE_WORDS),
+            color: PEE_TEXT_COLOR,
+            life: 0,
+            max: 1.1,
+            comic: true,
+          });
+        }
+      }
+      this.lastPeeCount[p.id] = p.peeCount;
+
+      // Pee damage, batched into readable chunks
+      const peeLost = Math.max(0, p.peeDamageTotal - this.prevPeeDamage[p.id]);
+      this.prevPeeDamage[p.id] = p.peeDamageTotal;
+      this.peeDamageAccum[p.id] += peeLost;
+      const soaking = p.peeSoakTimer > 0;
+      if (this.peeDamageAccum[p.id] >= 3 || (!soaking && this.peeDamageAccum[p.id] >= 0.5)) {
+        const shown = Math.max(1, Math.round(this.peeDamageAccum[p.id]));
+        this.peeDamageAccum[p.id] = 0;
+        this.texts.push({
+          worldX: p.pos.x + (Math.random() - 0.5) * 14,
+          worldY: p.z + 52,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 24,
+          text: `-${shown}`,
+          color: PEE_NUMBER_COLOR,
+          life: 0,
+          max: 0.8,
+        });
+      }
+      this.ewCooldown[p.id] = Math.max(0, this.ewCooldown[p.id] - simDt);
+      if (soaking && p.hp > 0 && this.ewCooldown[p.id] <= 0) {
+        this.ewCooldown[p.id] = 1.6 + Math.random() * 0.8;
+        this.texts.push({
+          worldX: p.pos.x + (Math.random() - 0.5) * 16,
+          worldY: p.z + 70,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 18,
+          text: this.pick(EW_WORDS),
+          color: '#5d8a1c',
+          life: 0,
+          max: 0.95,
+          comic: true,
+        });
+      }
+    }
   }
 
   public resize(widthPx: number, heightPx: number): void {
@@ -190,7 +310,9 @@ export class Overlay2DHud {
       this.buffBarLift[p.id] +=
         (targetLift - this.buffBarLift[p.id]) * Math.min(1, dt * 14);
 
-      const lost = this.prevHp[p.id] - p.hp;
+      // Pee damage is reported by updatePeeEvents, so leave it out of the hit numbers
+      const peeLostNow = Math.max(0, p.peeDamageTotal - this.prevPeeDamage[p.id]);
+      const lost = this.prevHp[p.id] - p.hp - peeLostNow;
       if (lost > 0.01) {
         this.texts.push({
           worldX: p.pos.x,
@@ -292,6 +414,8 @@ export class Overlay2DHud {
         });
       }
     }
+
+    this.updatePeeEvents(engine, simDt);
 
     // Pop a joyful dinner-bell callout whenever the Automatic Feeder starts dispensing food
     this.feederHintTimer = Math.max(0, this.feederHintTimer - simDt);
@@ -731,6 +855,9 @@ export class Overlay2DHud {
       }
     }
 
+    // 1b. Stink lines and buzzing flies over Maki's pee puddles
+    if (engine.peePuddles.length > 0) this.drawPeeStink(ctx, engine, cameraRig, cw, ch, s);
+
     // 2. Floating damage numbers & comic hit speech bubbles projected from 3D
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1025,6 +1152,69 @@ export class Overlay2DHud {
     }
   }
 
+  /** Wavy cartoon stink lines rising off each puddle, and a couple of flies on the older ones. */
+  private drawPeeStink(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number,
+    s: number
+  ): void {
+    const now = performance.now() / 1000;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const pd of engine.peePuddles) {
+      const size = peePuddleSize(pd.timer, pd.duration);
+      if (size < 0.25) continue;
+      const fade = Math.min(1, (pd.duration - pd.timer) / SCARE_PEE.dryTime);
+      const r = pd.radius * size;
+      // Three wiggly lines, each rising and fading on its own cycle
+      for (let i = 0; i < 3; i++) {
+        const phase = (now * 0.55 + pd.seed * 3 + i / 3) % 1;
+        const ox = pd.pos.x + (i - 1) * r * 0.42 + Math.sin(pd.seed * 9 + i) * 6;
+        const oy = pd.pos.y + Math.cos(pd.seed * 7 + i * 2) * r * 0.25;
+        const base = pd.z + 6 + phase * 26;
+        const alpha = Math.sin(phase * Math.PI) * 0.75 * fade;
+        if (alpha < 0.02) continue;
+        ctx.strokeStyle = `rgba(122, 168, 40, ${alpha})`;
+        ctx.lineWidth = 2.4 * s;
+        ctx.beginPath();
+        for (let k = 0; k <= 8; k++) {
+          const h = base + k * 3.2;
+          const wx = ox + Math.sin(k * 0.9 + now * 6 + i * 2 + pd.seed * 5) * 4.5;
+          const pt = cameraRig.projectWorldToScreen(wx, h, oy, cw, ch);
+          if (k === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+      }
+      // Flies show up once it's had time to get smelly
+      if (pd.timer < 1.5) continue;
+      const flies = pd.seed > 0.45 ? 2 : 1;
+      for (let f = 0; f < flies; f++) {
+        const t = now * (1.6 + f * 0.4) + pd.seed * 20 + f * 3;
+        const fx = pd.pos.x + Math.sin(t * 1.3) * r * 0.55 + Math.sin(t * 4.1) * 5;
+        const fz = pd.pos.y + Math.cos(t * 0.9) * r * 0.4 + Math.cos(t * 3.7) * 4;
+        const fh = pd.z + 16 + Math.sin(t * 2.3) * 6 + Math.sin(t * 9) * 2;
+        const pt = cameraRig.projectWorldToScreen(fx, fh, fz, cw, ch);
+        const flap = Math.abs(Math.sin(now * 60 + f));
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = 'rgba(235, 245, 255, 0.75)';
+        ctx.beginPath();
+        ctx.ellipse(pt.x - 1.6 * s, pt.y - 1.4 * s, 1.9 * s, (0.6 + flap) * s, -0.5, 0, Math.PI * 2);
+        ctx.ellipse(pt.x + 1.6 * s, pt.y - 1.4 * s, 1.9 * s, (0.6 + flap) * s, 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1b1b22';
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 1.6 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.restore();
+  }
+
   /** Grey fur cloud rolling in across the top of the screen, and a slight dim, during a storm. */
   private drawStormSky(ctx: CanvasRenderingContext2D, cw: number, ch: number, s: number): void {
     const k = this.stormBlend;
@@ -1084,10 +1274,11 @@ export class Overlay2DHud {
     ctx.lineWidth = size * 0.16;
     ctx.strokeStyle = 'rgba(20, 12, 24, 0.88)';
     ctx.strokeText(title, 0, 0);
+    const pee = caster.skillActive === 'scare-pee';
     const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.45, '#d9d0c4');
-    g.addColorStop(1, '#8b857e');
+    g.addColorStop(0, pee ? '#fffbe0' : '#ffffff');
+    g.addColorStop(0.45, pee ? '#ffe066' : '#d9d0c4');
+    g.addColorStop(1, pee ? '#e0a800' : '#8b857e');
     ctx.fillStyle = g;
     ctx.fillText(title, 0, 0);
     const sub = `P${caster.id + 1} ${BREEDS[caster.breed].name.toUpperCase()}`;
@@ -1099,9 +1290,10 @@ export class Overlay2DHud {
     {
       ctx.font = `800 ${Math.round(size * 0.24)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       ctx.lineWidth = size * 0.07;
-      ctx.strokeText('WATCH THE SHADOWS!', 0, size * 0.68);
-      ctx.fillStyle = '#ffe7b3';
-      ctx.fillText('WATCH THE SHADOWS!', 0, size * 0.68);
+      const hint = pee ? 'HIT HIM\u2026 IF YOU DARE!' : 'WATCH THE SHADOWS!';
+      ctx.strokeText(hint, 0, size * 0.68);
+      ctx.fillStyle = pee ? '#fff3b0' : '#ffe7b3';
+      ctx.fillText(hint, 0, size * 0.68);
     }
     ctx.restore();
   }

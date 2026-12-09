@@ -71,6 +71,10 @@ export const DEFAULT_CONFIG: GameConfig = {
   hairballPeakRate: 10,
   hairballAimedInterval: 0.6,
   hairballWarnTime: 0.8,
+  scarePeeAuraDuration: 30,
+  scarePeeRadius: 50,
+  scarePeeDps: 6,
+  scarePeePuddleDuration: 10,
 
   // Bombs
   bombDamage: 28,
