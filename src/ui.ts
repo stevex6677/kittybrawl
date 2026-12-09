@@ -465,6 +465,59 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
     ],
   },
+  {
+    title: 'Dynamic Camera',
+    items: [
+      {
+        key: 'cameraMinViewPct',
+        label: 'Min View Area (area_min)',
+        min: 35,
+        max: 100,
+        step: 1,
+        unit: '%',
+      },
+      {
+        key: 'cameraCharPadding',
+        label: 'Character Frame Padding',
+        min: 60,
+        max: 320,
+        step: 5,
+        unit: ' px',
+      },
+      {
+        key: 'cameraPanSmooth',
+        label: 'Pan Smoothness',
+        min: 1,
+        max: 15,
+        step: 0.5,
+        unit: ' /s',
+      },
+      {
+        key: 'cameraZoomInSmooth',
+        label: 'Zoom-In Smoothness',
+        min: 0.5,
+        max: 12,
+        step: 0.2,
+        unit: ' /s',
+      },
+      {
+        key: 'cameraZoomOutSmooth',
+        label: 'Zoom-Out Smoothness',
+        min: 1,
+        max: 18,
+        step: 0.5,
+        unit: ' /s',
+      },
+      {
+        key: 'cameraLookAhead',
+        label: 'Velocity Look-Ahead',
+        min: 0,
+        max: 0.35,
+        step: 0.02,
+        unit: ' s',
+      },
+    ],
+  },
 ];
 
 type TuningGroupId = 'walking' | 'steering' | 'actions' | 'tracking';
@@ -1726,7 +1779,7 @@ export class GameUI {
   }
 
   private applyGameBooleanSetting(
-    key: 'brakeEnabled' | 'dashEnabled',
+    key: 'brakeEnabled' | 'dashEnabled' | 'cameraDynamicEnabled',
     val: boolean
   ): void {
     const next = { ...this.engine.config, [key]: val };
@@ -2125,11 +2178,30 @@ export class GameUI {
         grid.appendChild(dashToggleItem);
       }
 
+      if (sec.title === 'Dynamic Camera') {
+        const camToggleItem = document.createElement('div');
+        camToggleItem.className = 'setting-item';
+        const toggleLabel = document.createElement('label');
+        toggleLabel.className = 'setting-label-row';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = 'Enable Dynamic Camera';
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = cfg.cameraDynamicEnabled;
+        check.addEventListener('change', () => {
+          this.applyGameBooleanSetting('cameraDynamicEnabled', check.checked);
+        });
+        toggleLabel.append(nameSpan, check);
+        camToggleItem.appendChild(toggleLabel);
+        grid.appendChild(camToggleItem);
+      }
+
       for (const spec of sec.items) {
         const item = document.createElement('div');
         item.className = 'setting-item';
         if (
           (sec.title === 'Dash' && !cfg.dashEnabled) ||
+          (sec.title === 'Dynamic Camera' && !cfg.cameraDynamicEnabled) ||
           (spec.key === 'brakePower' && !cfg.brakeEnabled)
         ) {
           item.style.opacity = '0.45';

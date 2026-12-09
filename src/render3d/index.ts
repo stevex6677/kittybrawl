@@ -161,6 +161,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.cats[1].resetTransient();
     this.propsVfx.clearTransient();
     this.overlay.clearTransient(engine);
+    this.cameraRig.reset();
   }
 
   public setVisible(visible: boolean): void {
@@ -179,6 +180,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.lastNow = performance.now();
     this.propsVfx.syncFromEngine(engine);
     this.overlay.syncFromEngine(engine);
+    this.cameraRig.reset();
   }
 
   public getQuality(): QualityPreset {
@@ -306,6 +308,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       this.cats[1].resetTransient();
       this.propsVfx.clearTransient();
       this.overlay.clearTransient(engine);
+      this.cameraRig.reset();
     }
     this.lastSimTime = engine.simTime;
 
@@ -313,14 +316,21 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     this.overlay.updateEventsAndTimers(engine, simDt, dt);
 
-    const baseView = this.cameraRig.update(cw, ch, engine.arena, 0, 0);
-    const shakePx = this.overlay.shake * baseView.s;
-    const shakeX = shakePx > 0.05 ? (Math.random() * 2 - 1) * shakePx : 0;
-    const shakeY = shakePx > 0.05 ? (Math.random() * 2 - 1) * shakePx : 0;
-    const view =
-      shakeX !== 0 || shakeY !== 0
-        ? this.cameraRig.update(cw, ch, engine.arena, shakeX, shakeY)
-        : baseView;
+    // Freeze camera smoothing during impact hitstop, but allow live preview when tuning sliders in Settings
+    const camDt = engine.hitstopTimer > 0 ? 0 : dt;
+    const shakeMag = this.overlay.shake;
+    const shakeWorldX = shakeMag > 0.05 ? (Math.random() * 2 - 1) * shakeMag : 0;
+    const shakeWorldY = shakeMag > 0.05 ? (Math.random() * 2 - 1) * shakeMag : 0;
+    const view = this.cameraRig.update(
+      cw,
+      ch,
+      engine.arena,
+      engine.players,
+      engine.config,
+      camDt,
+      shakeWorldX,
+      shakeWorldY
+    );
 
     // Update active 3D arena props, zero-CPU GPU ambient motes, Plush Cats, and 3D Props/VFX!
     this.activeArenaScene.update(this.time);

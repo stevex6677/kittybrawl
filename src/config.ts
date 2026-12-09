@@ -72,6 +72,15 @@ export const DEFAULT_CONFIG: GameConfig = {
   boxSpawnInterval: 16,
   maxPushableProps: 2,
   propSpawnInterval: 16,
+
+  // Dynamic Camera
+  cameraDynamicEnabled: true,
+  cameraMinViewPct: 58,
+  cameraCharPadding: 165,
+  cameraPanSmooth: 5.5,
+  cameraZoomInSmooth: 2.8,
+  cameraZoomOutSmooth: 7.5,
+  cameraLookAhead: 0.1,
 };
 
 export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [

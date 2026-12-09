@@ -127,6 +127,22 @@ export interface GameConfig {
   maxPushableProps: number;
   /** Respawn interval (seconds) for pushable furniture props */
   propSpawnInterval: number;
+
+  // Dynamic Camera
+  /** Enables dynamic character-tracking & zooming camera (false = fixed full-arena view) */
+  cameraDynamicEnabled: boolean;
+  /** Minimum camera view span (`area_min`) as percentage of full arena (35..100) */
+  cameraMinViewPct: number;
+  /** Extra world-unit breathing room padded around each character when framing */
+  cameraCharPadding: number;
+  /** Pan tracking smoothness rate (1/s; higher = snappier) */
+  cameraPanSmooth: number;
+  /** Zoom-in smoothness rate (1/s; lower = gentler zoom-in) */
+  cameraZoomInSmooth: number;
+  /** Zoom-out smoothness rate (1/s; higher = faster widen when cats separate) */
+  cameraZoomOutSmooth: number;
+  /** Subtle velocity look-ahead lead time (seconds; 0 disables) */
+  cameraLookAhead: number;
 }
 
 /**
