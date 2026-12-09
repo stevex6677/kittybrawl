@@ -124,9 +124,34 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 5. Hana (Third Stylized Cat — Tricolor Calico)
+## 5. Maodie (Third Stylized Real-Life Cat)
 
-**Hana** (花 / 三花) was built with the exact same stylized plush/vinyl-toy pipeline as Milky v2 and Maki, using `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) and her per-cat profile (`src/render3d/hanaGlb.ts`).
+**Maodie** was built with the same stylized plush/vinyl-toy pipeline (`src/render3d/catGlbRig.ts` + `src/render3d/maodieGlb.ts`), preserving the owner photo's iconic folded airplane ears, round dome skull, wide cream cheeks, deep amber-brown eyes, and stoic expression while generating a matching apricot-cream mackerel tabby plush body and upright ringed tail.
+
+### Provenance (Tripo Studio MCP)
+- **Reference photo:** `references/cats/maodie/reference.jpg`.
+- **Stylized concept & cutout:** `references/cats/maodie/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/maodie/preprocessed/maodie_v1_padded.png`, `1124×1124`).
+- **Portrait:** `public/models/maodie-portrait.png` (`350×300` transparent studio render of Maodie sitting upright).
+
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset ID |
+|---|---|---|---|---|
+| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a25a1d-9392-770e-bc5c-68fc33dff7a7` | **Base Model ID:** `01a25a1f-3b6e-7111-9538-091ee487d850` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25a20-8979-7178-964d-e9ac5159a2a2` | **Rigged Model ID:** `01a25a21-6152-7699-8742-4c47a81bbe38` (native Meshopt `.glb`, downloaded directly to `public/models/maodie.glb`) |
+
+### Asset & Rig Specifications (`public/models/maodie.glb`, `src/render3d/maodieGlb.ts`)
+- **File & Geometry:** `2.8 MB` (`2,928,512` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25a1d-9392-770e-bc5c-68fc33dff7a7`), `22,378` vertices, `25,956` triangles, `37` bones, no baked clips.
+- **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.869]` (folded-ear crown `0.688`, tail tip `0.869`), `Z ∈ [-0.187, +0.187]`; already faces **`+X`** (`rotY = 0`).
+- **Scale & Shading Tuning:** `MAODIE_LOCAL_SCALE = 58`, `MAODIE_KO_LIFT = 0.178 * 58`, `sitFrontReach = 0.20`, `sitDrop = 0.235`, `bodyPivotY = 0.39`, `koPivotDrop = 0.34`, dielectric roughness `0.82`, linear albedo lift `RGB(1.16, 1.16, 1.16)`, `disableMipmaps: true`. The generated 3D head is already plump and spherical in side profile, so no `faceRound` vertex override is required.
+- **Verified Bone Quirks:**
+  - `tripoHead_0` is the upper-chest bridge carrying both front legs and `tripoHead_1`, while `tripoHead_1` is the combined neck/skull pivot carrying all facial bones (`bone_4..16`, `tripoHead_2..3`). Mapping `spine1 = tripoHead_0`, `neck = head = tripoHead_1`, and `nose = bone_7` keeps gaze stabilization decoupled from the front legs and anchors the licking tongue cleanly at the mouth.
+  - Both front legs (`tripo0_Left_Limb_0..3`, `tripo0_Right_Limb_0..3`) are 4-bone `[scapula, shoulder, elbow, wrist]` chains omitting a terminal toe bone (paw vertices are skinned to the wrist `*_3`), so `QuadrupedGlbRig` enables `hasScap = true` when a 4-bone front chain provides `virtualTipOffset: [0.05, -0.0497, ±0.003]`.
+  - Both hind legs (`tripo1_Left_Limb_0..3`, `tripo1_Right_Limb_0..3`) and tail (`tripoTail_0..3`) are complete symmetric chains.
+
+---
+
+## 6. Hana (Fourth Stylized Cat — Tricolor Calico)
+
+**Hana** (花 / 三花) was built with the exact same stylized plush/vinyl-toy pipeline as Milky v2, Maki, and Maodie, using `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) and her per-cat profile (`src/render3d/hanaGlb.ts`).
 
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/hana/reference_calico.jpg`.
@@ -151,7 +176,7 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 6. Historical Provenance: Milky v1 (Original Tripo Account IDs)
+## 7. Historical Provenance: Milky v1 (Original Tripo Account IDs)
 
 The original photo-direct realistic Milky v1 assets remain in the connected **Tripo Studio personal account**:
 
@@ -164,7 +189,7 @@ The original photo-direct realistic Milky v1 assets remain in the connected **Tr
 
 ---
 
-## 7. Playbook: Modeling & Adding Another Real-Life Cat
+## 8. Playbook: Modeling & Adding Another Real-Life Cat
 
 ### Step 1 — Gather Reference Photos
 - Collect 2–4 well-lit photos covering the coat markings from the side, face/eyes close-up, chest, and back/spine stripe.

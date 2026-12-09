@@ -1,7 +1,14 @@
 export type PlayerId = 0 | 1;
 
 /** Cat breeds players can pick. Purely cosmetic: gameplay is identical. */
-export type CatBreed = 'milky' | 'maki' | 'hana' | 'american-shorthair' | 'maine-coon' | 'ragdoll';
+export type CatBreed =
+  | 'milky'
+  | 'maki'
+  | 'maodie'
+  | 'hana'
+  | 'american-shorthair'
+  | 'maine-coon'
+  | 'ragdoll';
 
 export interface Vec2 {
   x: number;
