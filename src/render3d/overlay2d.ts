@@ -250,7 +250,7 @@ export class Overlay2DHud {
     for (const p of engine.players) {
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
       const overheadHeight =
-        p.z + (p.hp <= 0 ? 42 : p.breed === 'milky' ? 89 : 64 + 10 * sit);
+        p.z + (p.hp <= 0 ? 42 : p.breed === 'milky' ? 80 : 64 + 10 * sit);
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
         overheadHeight,
