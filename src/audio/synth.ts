@@ -47,9 +47,10 @@ function noiseBurst(
   fromHz: number,
   toHz: number,
   level: number,
-  curve = 1
+  curve = 1,
+  delay = 0
 ): void {
-  const now = ctx.currentTime;
+  const now = ctx.currentTime + delay;
   const src = ctx.createBufferSource();
   src.buffer = noiseBuffer(ctx, seconds, curve);
   const filter = ctx.createBiquadFilter();
@@ -177,5 +178,124 @@ export const synth = {
     [659.25, 880, 1174.66].forEach((f, i) =>
       tone(ctx, out, 'triangle', f, f * 1.03, 0.16, 0.08, i * 0.055)
     );
+  },
+
+  /** Cheerful smart-feeder chime + mechanical auger whirr + cascading kibble clatter into steel bowl */
+  feederDispense(ctx: AudioContext, out: Out): void {
+    // 1. Friendly two-tone smart-feeder "ding-dong!" dinner bell
+    tone(ctx, out, 'sine', 880, 880, 0.22, 0.11, 0);
+    tone(ctx, out, 'sine', 1174.66, 1174.66, 0.3, 0.12, 0.09);
+    // 2. Soft servo/auger mechanical hum while dispensing
+    tone(ctx, out, 'triangle', 120, 148, 0.95, 0.045, 0.14);
+    // 3. Staggered dry-kibble pellets rattling into the stainless-steel bowl
+    for (let i = 0; i < 14; i++) {
+      const d = 0.22 + i * 0.068 + Math.random() * 0.025;
+      const pitch = 1550 + Math.random() * 1450;
+      noiseBurst(ctx, out, 0.032, 'bandpass', pitch, pitch * 0.65, 0.075, 2.2, d);
+      if (i % 3 === 0) {
+        tone(ctx, out, 'triangle', 980 + Math.random() * 620, 740, 0.035, 0.032, d);
+      }
+    }
+  },
+
+  /** Crisp dry cat kibble crunch while munching from the automatic feeder bowl */
+  feederCrunch(ctx: AudioContext, out: Out): void {
+    const jitter = 0.9 + Math.random() * 0.22;
+    noiseBurst(ctx, out, 0.06, 'bandpass', 2200 * jitter, 980 * jitter, 0.13, 1.5);
+    tone(ctx, out, 'triangle', 380 * jitter, 175 * jitter, 0.05, 0.055);
+    noiseBurst(ctx, out, 0.04, 'highpass', 3100 * jitter, 1900 * jitter, 0.07, 1.2, 0.028);
+  },
+
+  /** Hollow stainless-steel bowl clink when a cat tries to eat from an empty bowl */
+  feederEmpty(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 1120, 960, 0.14, 0.09);
+    tone(ctx, out, 'triangle', 640, 480, 0.12, 0.06, 0.045);
+  },
+
+  /** Crisp corrugated cardboard smash + pop */
+  boxBreak(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.16, 'bandpass', 1100, 320, 0.24, 1.1);
+    tone(ctx, out, 'triangle', 220, 74, 0.12, 0.16);
+    tone(ctx, out, 'sine', 420, 190, 0.09, 0.08, 0.02);
+  },
+
+  /** Tactile paw-swat clack/slide on tabletop or sofa */
+  propPush(ctx: AudioContext, out: Out, isCup: boolean): void {
+    tone(ctx, out, 'triangle', isCup ? 920 : 480, isCup ? 640 : 280, 0.075, 0.1);
+    noiseBurst(ctx, out, 0.09, 'bandpass', 1800, 900, 0.1, 1.3);
+  },
+
+  /** Shatter sound when a cup/mug/remote hits the floor */
+  propBreak(ctx: AudioContext, out: Out, isGlassOrCeramic: boolean): void {
+    if (isGlassOrCeramic) {
+      noiseBurst(ctx, out, 0.22, 'highpass', 2600, 1400, 0.22, 1.2);
+      [1980, 2640, 3120, 1540].forEach((f, i) =>
+        tone(ctx, out, 'sine', f, f * 0.86, 0.11, 0.065, i * 0.018)
+      );
+      tone(ctx, out, 'triangle', 175, 68, 0.14, 0.12);
+    } else {
+      // TV remote plastic clatter & crack
+      noiseBurst(ctx, out, 0.16, 'bandpass', 1600, 520, 0.22, 1.1);
+      tone(ctx, out, 'square', 380, 130, 0.085, 0.08);
+      tone(ctx, out, 'triangle', 620, 240, 0.07, 0.09, 0.045);
+    }
+  },
+
+  /** Shimmering magical arpeggio when a Meowgic Tome pops out */
+  tomeSpawn(ctx: AudioContext, out: Out): void {
+    [587.33, 739.99, 880, 1174.66].forEach((f, i) =>
+      tone(ctx, out, 'sine', f, f * 1.04, 0.2, 0.075, i * 0.045)
+    );
+  },
+
+  /** Power-up fanfare when a cat absorbs a Meowgic Tome */
+  tomePickup(
+    ctx: AudioContext,
+    out: Out,
+    buff: 'zoomies' | 'nine-lives' | 'healing-pack'
+  ): void {
+    if (buff === 'zoomies') {
+      // Energetic fiery rising power chord
+      [440, 554.37, 659.25, 880, 1108.73].forEach((f, i) =>
+        tone(ctx, out, 'sawtooth', f, f * 1.08, 0.18, 0.06, i * 0.04)
+      );
+      noiseBurst(ctx, out, 0.18, 'bandpass', 900, 3200, 0.1);
+    } else if (buff === 'nine-lives') {
+      // Crystalline protective Nine Lives Shield chime
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
+        tone(ctx, out, 'sine', f, f * 1.02, 0.28, 0.085, i * 0.045)
+      );
+    } else {
+      // Warm emerald restorative harp arpeggio for Healing Pack
+      [392.0, 493.88, 587.33, 739.99, 987.77].forEach((f, i) =>
+        tone(ctx, out, 'triangle', f, f * 1.015, 0.3, 0.085, i * 0.05)
+      );
+      tone(ctx, out, 'sine', 1174.66, 1244.5, 0.26, 0.05, 0.2);
+    }
+  },
+
+  /** Cozy cat self-grooming paw lick + soft restorative purr shimmer */
+  healLick(ctx: AudioContext, out: Out): void {
+    const jitter = 0.94 + Math.random() * 0.14;
+    // Soft wet tongue brush
+    tone(ctx, out, 'sine', 240 * jitter, 460 * jitter, 0.085, 0.045);
+    noiseBurst(ctx, out, 0.065, 'bandpass', 1400 * jitter, 2400 * jitter, 0.042, 1.5);
+    // Warm low purr hum + delicate emerald sparkle
+    tone(ctx, out, 'triangle', 105 * jitter, 118 * jitter, 0.16, 0.032, 0.01);
+    tone(ctx, out, 'sine', 784 * jitter, 988 * jitter, 0.12, 0.03, 0.04);
+  },
+
+  /** Gentle uplifting chime when self-healing reaches full HP or completes the pack */
+  healFinish(ctx: AudioContext, out: Out): void {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+      tone(ctx, out, 'sine', f, f * 1.02, 0.2, 0.075, i * 0.05)
+    );
+  },
+
+  /** Radiant crystalline ping when Nine Lives Shield blocks damage */
+  shieldBlock(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 1380, 1960, 0.14, 0.12);
+    tone(ctx, out, 'triangle', 920, 1240, 0.16, 0.09, 0.015);
+    noiseBurst(ctx, out, 0.06, 'highpass', 3200, 2200, 0.08);
   },
 };

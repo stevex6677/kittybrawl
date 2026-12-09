@@ -27,6 +27,12 @@ export interface RectObstacle {
   vaultHeight?: number;
 }
 
+export interface FeederPlacement {
+  pos: Vec2;
+  /** Direction the dispenser chute & bowl face (radians; Math.PI / 2 = South toward camera) */
+  facingAngle: number;
+}
+
 export interface ArenaMap {
   id: string;
   name: string;
@@ -34,6 +40,7 @@ export interface ArenaMap {
   height: number;
   spawns: [Vec2, Vec2];
   facing: [number, number];
+  feeder: FeederPlacement;
   obstacles: RectObstacle[];
 }
 
@@ -45,13 +52,19 @@ export interface GameConfig {
   /** Speed & attack percentage (10..100) when Energy reaches 0 */
   energyMinPct: number;
 
-  // Cat Treat Sticks
-  treatSpawnInterval: number;
+  // Cat Treat Sticks (one-time per round, non-respawnable) & Automatic Feeder
+  /** Number of treat sticks spawned at the start of each round (never respawn) */
   maxTreats: number;
   /** Total Energy restored by eating a full treat stick */
   treatEnergyAmount: number;
-  /** Energy restored per second while licking an opened treat stick */
+  /** Energy restored per second while eating a treat stick or feeder kibble */
   treatEatRate: number;
+  /** Seconds between automatic feeder food releases */
+  feederInterval: number;
+  /** Food (1:1 Energy) added to the bowl per automatic feeder release */
+  feederPortionAmount: number;
+  /** Maximum accumulated food capacity of the feeder bowl (1:1 Energy) */
+  feederMaxFood: number;
 
   // Movement, Impulse & Ground Friction
   maxSpeed: number;
@@ -98,6 +111,42 @@ export interface GameConfig {
   bombBlastRadius: number;
   bombSpawnInterval: number;
   maxBombs: number;
+
+  // Meowgic Tomes, Breakable Floor Boxes & Pushable Furniture Props
+  /** Duration (seconds) of Zoomies Fury / Nine Lives Shield buffs */
+  tomeBuffDuration: number;
+  /** Speed & attack percentage bonus for Zoomies Fury (default 30) */
+  tomeZoomiesBonusPct: number;
+  /** Maximum total HP stored in a Healing Pack Meowgic Tome (default 50) */
+  tomeHealPackAmount: number;
+  /** HP restored per second while the cat licks itself using a Healing Pack (default 5) */
+  tomeHealRate: number;
+  /** Percentage chance (0..100) that a broken box or knocked-off prop drops a Meowgic Tome */
+  tomeDropChancePct: number;
+  /** Max simultaneous breakable mystery boxes on the floor */
+  maxBreakableBoxes: number;
+  /** Respawn interval (seconds) for breakable floor boxes */
+  boxSpawnInterval: number;
+  /** Max simultaneous pushable props (water cup, TV remote, mug) on furniture */
+  maxPushableProps: number;
+  /** Respawn interval (seconds) for pushable furniture props */
+  propSpawnInterval: number;
+
+  // Dynamic Camera
+  /** Enables dynamic character-tracking & zooming camera (false = fixed full-arena view) */
+  cameraDynamicEnabled: boolean;
+  /** Minimum camera view span (`area_min`) as percentage of full arena (35..100) */
+  cameraMinViewPct: number;
+  /** Extra world-unit breathing room padded around each character when framing */
+  cameraCharPadding: number;
+  /** Pan tracking smoothness rate (1/s; higher = snappier) */
+  cameraPanSmooth: number;
+  /** Zoom-in smoothness rate (1/s; lower = gentler zoom-in) */
+  cameraZoomInSmooth: number;
+  /** Zoom-out smoothness rate (1/s; higher = faster widen when cats separate) */
+  cameraZoomOutSmooth: number;
+  /** Subtle velocity look-ahead lead time (seconds; 0 disables) */
+  cameraLookAhead: number;
 }
 
 /**
@@ -137,6 +186,8 @@ export interface PlayerControlFrame {
   meleeHeld?: boolean;
   /** Rising-edge toy spring throw press */
   dartPressed: boolean;
+  /** Rising-edge Healing Pack self-lick toggle press */
+  healPressed?: boolean;
 }
 
 export type BindableAction =
@@ -146,6 +197,7 @@ export type BindableAction =
   | 'jump'
   | 'melee'
   | 'dart'
+  | 'heal'
   | 'up'
   | 'down'
   | 'left'
@@ -162,6 +214,7 @@ export interface KeyboardBindings {
   jump: string;
   melee: string;
   dart: string;
+  heal: string;
 }
 
 export interface GamepadBindings {
@@ -181,6 +234,7 @@ export interface GamepadBindings {
   jump: number;
   melee: number;
   dart: number;
+  heal: number;
 }
 
 export interface PlayerBindings {
@@ -242,16 +296,19 @@ export interface PlayerState {
   energy: number;
   wins: number;
 
-  // Treat eating / licking state
+  // Treat / feeder bowl eating state
   isEating: boolean;
   eatingTreatId: number | null;
-  /** Advances at ~4 cycles/sec while licking a treat stick to drive tongue & head animation */
+  /** True when actively munching kibble from the automatic feeder bowl */
+  eatingFeeder: boolean;
+  /** Advances at ~4 cycles/sec while eating to drive tongue & head animation */
   eatPhase: number;
   /** Grace timer so both holding and rapid-tapping melee feel smooth while eating */
   eatHoldGraceTimer: number;
   eatLickSoundTimer: number;
   eatLickParticleTimer: number;
   fullNoticeCooldown: number;
+  emptyNoticeCooldown: number;
 
   // Tap-frequency & turn-rate tracking
   moveTapTimestamps: number[];
@@ -279,6 +336,26 @@ export interface PlayerState {
   dartCooldownTimer: number;
   hurtFlashTimer: number;
   invulnTimer: number;
+
+  // Active Meowgic Tome buff status
+  activeBuff: CatBuffKind | null;
+  buffTimer: number;
+  buffMaxDuration: number;
+  /** Brief flash timer when Nine Lives Shield negates an incoming hit */
+  shieldBlockTimer: number;
+
+  // Persistent Meowgic Tome: Healing Pack reserve (never expires until fully used)
+  healPackRemaining: number;
+  healPackMax: number;
+  /** True while the cat is sitting and licking itself to gradually heal HP */
+  isHealing: boolean;
+  /** Advances continuously (~3.2 cycles/sec) while self-licking to drive grooming & face-wash animation */
+  healPhase: number;
+  /** Which front paw (-1 = left, +1 = right) is currently raised for self-grooming */
+  healGroomSide: -1 | 1;
+  healSoundTimer: number;
+  healParticleTimer: number;
+  healNoticeCooldown: number;
 }
 
 export interface DartProjectile {
@@ -342,6 +419,54 @@ export interface TreatStickEntity {
   activeEaters: number;
 }
 
+export interface AutomaticFeederEntity {
+  /** World-space center of the automatic feeder tower */
+  pos: Vec2;
+  /** Direction the dispenser chute & bowl face (radians) */
+  facingAngle: number;
+  /** World-space center of the food bowl in front of the feeder */
+  bowlPos: Vec2;
+  /** Solid collider radius of the feeder body */
+  bodyRadius: number;
+  /** Outer radius of the food bowl */
+  bowlRadius: number;
+  /** Time remaining (seconds) until the next food release */
+  timer: number;
+  /** Configured seconds between releases */
+  interval: number;
+  /** Accumulated food currently in the bowl (1:1 Energy units, 0..maxAmount) */
+  amount: number;
+  /** Maximum food the bowl can accumulate (1:1 Energy units) */
+  maxAmount: number;
+  /** Active food-release animation remaining time (seconds; > 0 while pouring) */
+  dispenseTimer: number;
+  /** Total duration of a single dispense animation (seconds) */
+  dispenseDuration: number;
+  /** Food units still pouring into the bowl during the active release animation */
+  dispensePendingFood: number;
+  /** Monotonic counter incremented each time a release begins */
+  dispenseCount: number;
+  /** True when the bowl is at max capacity and the timer pauses until food is eaten */
+  isFull: boolean;
+  /** Number of cats currently eating from the bowl on this step */
+  activeEaters: number;
+  /** Brief flash/rattle timer when a cat tries to eat from an empty bowl */
+  emptyClinkTimer: number;
+  /** Continuous animation phase for subtle glow rings */
+  pulsePhase: number;
+}
+
+export interface FoodNoticeEvent {
+  id: number;
+  playerId: PlayerId;
+  pos: Vec2;
+  z?: number;
+  text: string;
+  kind: 'empty' | 'finished';
+  timer: number;
+  duration: number;
+}
+
 export interface SlashEffect {
   ownerId: PlayerId;
   pos: Vec2;
@@ -364,6 +489,89 @@ export interface ClashEffect {
 export interface ExplosionEffect {
   pos: Vec2;
   radius: number;
+  timer: number;
+  duration: number;
+}
+
+export type CatBuffKind = 'zoomies' | 'nine-lives' | 'healing-pack';
+
+export interface BreakableBoxEntity {
+  id: number;
+  pos: Vec2;
+  radius: number;
+  angle: number;
+  spawnAnimTimer: number;
+  pulsePhase: number;
+}
+
+export type PushablePropKind = 'water-cup' | 'remote' | 'coffee-mug';
+
+export interface PushablePropEntity {
+  id: number;
+  kind: PushablePropKind;
+  /** Which furniture obstacle index in arena.obstacles this prop sits on */
+  surfaceIndex: number;
+  pos: Vec2;
+  vel: Vec2;
+  /** Elevation above floor (starts at furniture surfaceHeight, drops to 0 when pushed off) */
+  z: number;
+  vz: number;
+  /** Horizontal orientation in radians */
+  angle: number;
+  /** Tumble tilt / spin while sliding or falling off furniture */
+  tiltX: number;
+  tiltZ: number;
+  spinRate: number;
+  radius: number;
+  state: 'on-surface' | 'falling';
+  /** Number of melee swats received on the surface (guarantees edge-clear on repeated swats) */
+  swatCount: number;
+  hitFlashTimer: number;
+  spawnAnimTimer: number;
+  pulsePhase: number;
+  /** Cached direction unit vector toward the nearest open drop edge for visual cues */
+  nearestEdgeDir: Vec2;
+}
+
+export interface MagicTomeEntity {
+  id: number;
+  pos: Vec2;
+  vel: Vec2;
+  z: number;
+  vz: number;
+  groundZ: number;
+  radius: number;
+  /** Brief pop-out reveal delay before cats can absorb it */
+  pickupDelay: number;
+  bobPhase: number;
+  spawnAnimTimer: number;
+}
+
+export interface BuffPickupEvent {
+  id: number;
+  playerId: PlayerId;
+  buff: CatBuffKind;
+  pos: Vec2;
+  z: number;
+  timer: number;
+  duration: number;
+}
+
+export interface PropBreakEvent {
+  id: number;
+  kind: 'box' | PushablePropKind;
+  pos: Vec2;
+  z: number;
+  droppedTome: boolean;
+  timer: number;
+  duration: number;
+}
+
+export interface ShieldBlockEvent {
+  id: number;
+  playerId: PlayerId;
+  pos: Vec2;
+  z: number;
   timer: number;
   duration: number;
 }

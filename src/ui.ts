@@ -32,9 +32,17 @@ import { themeForArena } from './render/themes';
 import { Render3DController } from './render3d/controller';
 import { QualityPreset } from './render3d/prefs';
 import { onExternalSettingsFileChange } from './settingsStore';
-import { ArenaMap, CatBreed, GameConfig, KeyboardBindings, PlayerId } from './types';
+import {
+  ArenaMap,
+  CatBreed,
+  CatBuffKind,
+  GameConfig,
+  KeyboardBindings,
+  PlayerId,
+} from './types';
 
 const TELEMETRY_STORAGE_KEY = 'kitty_brawl_show_telemetry';
+const TEST_MODE_STORAGE_KEY = 'kitty_brawl_test_mode';
 const BREEDS_STORAGE_KEY = 'kitty_brawl_breeds_v1';
 
 function loadBreeds(): [CatBreed, CatBreed] | null {
@@ -298,7 +306,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
     ],
   },
   {
-    title: 'Energy & Cat Treat Sticks',
+    title: 'Energy, Treat Sticks & Auto Feeder',
     items: [
       {
         key: 'energyDrainMinutes',
@@ -317,16 +325,8 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
         unit: '%',
       },
       {
-        key: 'treatSpawnInterval',
-        label: 'Treat Stick Spawn Interval',
-        min: 2,
-        max: 30,
-        step: 1,
-        unit: ' s',
-      },
-      {
         key: 'maxTreats',
-        label: 'Max Treat Sticks on Floor',
+        label: 'Initial Treat Sticks per Round (No Respawn)',
         min: 0,
         max: 8,
         step: 1,
@@ -340,11 +340,33 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'treatEatRate',
-        label: 'Treat Eating Speed (Food / Energy per s)',
+        label: 'Eating Speed (Food / Energy per s)',
         min: 5,
         max: 100,
         step: 5,
         unit: ' /s',
+      },
+      {
+        key: 'feederInterval',
+        label: 'Auto Feeder Release Interval',
+        min: 5,
+        max: 60,
+        step: 1,
+        unit: ' s',
+      },
+      {
+        key: 'feederPortionAmount',
+        label: 'Auto Feeder Food per Release',
+        min: 10,
+        max: 120,
+        step: 5,
+      },
+      {
+        key: 'feederMaxFood',
+        label: 'Auto Feeder Bowl Max Capacity',
+        min: 60,
+        max: 400,
+        step: 20,
       },
     ],
   },
@@ -389,6 +411,134 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
         min: 0,
         max: 15,
         step: 1,
+      },
+    ],
+  },
+  {
+    title: 'Meowgic Tome, Mystery Boxes & Pushable Props',
+    items: [
+      {
+        key: 'tomeBuffDuration',
+        label: 'Meowgic Tome Buff Duration',
+        min: 5,
+        max: 45,
+        step: 1,
+        unit: ' s',
+      },
+      {
+        key: 'tomeZoomiesBonusPct',
+        label: 'Zoomies Fury Speed & Attack Bonus',
+        min: 10,
+        max: 100,
+        step: 5,
+        unit: '%',
+      },
+      {
+        key: 'tomeHealPackAmount',
+        label: 'Healing Pack Max HP Pool',
+        min: 20,
+        max: 200,
+        step: 10,
+        unit: ' HP',
+      },
+      {
+        key: 'tomeHealRate',
+        label: 'Self-Lick Healing Rate',
+        min: 2,
+        max: 30,
+        step: 1,
+        unit: ' HP/s',
+      },
+      {
+        key: 'tomeDropChancePct',
+        label: 'Meowgic Tome Drop Chance',
+        min: 0,
+        max: 100,
+        step: 5,
+        unit: '%',
+      },
+      {
+        key: 'maxBreakableBoxes',
+        label: 'Max Breakable Floor Boxes',
+        min: 0,
+        max: 8,
+        step: 1,
+      },
+      {
+        key: 'boxSpawnInterval',
+        label: 'Floor Box Respawn Interval',
+        min: 3,
+        max: 30,
+        step: 1,
+        unit: ' s',
+      },
+      {
+        key: 'maxPushableProps',
+        label: 'Max Pushable Table/Sofa Props',
+        min: 0,
+        max: 6,
+        step: 1,
+      },
+      {
+        key: 'propSpawnInterval',
+        label: 'Table/Sofa Prop Respawn Interval',
+        min: 3,
+        max: 30,
+        step: 1,
+        unit: ' s',
+      },
+    ],
+  },
+  {
+    title: 'Dynamic Camera',
+    items: [
+      {
+        key: 'cameraMinViewPct',
+        label: 'Min View Area (area_min)',
+        min: 35,
+        max: 100,
+        step: 1,
+        unit: '%',
+      },
+      {
+        key: 'cameraCharPadding',
+        label: 'Character Frame Padding',
+        min: 60,
+        max: 320,
+        step: 5,
+        unit: ' px',
+      },
+      {
+        key: 'cameraPanSmooth',
+        label: 'Pan Smoothness',
+        min: 1,
+        max: 15,
+        step: 0.5,
+        unit: ' /s',
+      },
+      {
+        key: 'cameraZoomInSmooth',
+        label: 'Zoom-In Smoothness',
+        min: 0.5,
+        max: 12,
+        step: 0.2,
+        unit: ' /s',
+      },
+      {
+        key: 'cameraZoomOutSmooth',
+        label: 'Zoom-Out Smoothness',
+        min: 1,
+        max: 18,
+        step: 0.5,
+        unit: ' /s',
+      },
+      {
+        key: 'cameraLookAhead',
+        label: 'Velocity Look-Ahead',
+        min: 0,
+        max: 0.35,
+        step: 0.02,
+        unit: ' s',
       },
     ],
   },
@@ -619,10 +769,38 @@ export class GameUI {
   private p2EnergyFill = document.getElementById('p2-energy-fill') as HTMLElement;
   private p1EnergyText = document.getElementById('p1-energy-text') as HTMLElement;
   private p2EnergyText = document.getElementById('p2-energy-text') as HTMLElement;
+  private p1BuffEl = document.getElementById('p1-buff') as HTMLElement;
+  private p2BuffEl = document.getElementById('p2-buff') as HTMLElement;
+  private p1BuffFill = document.getElementById('p1-buff-fill') as HTMLElement;
+  private p2BuffFill = document.getElementById('p2-buff-fill') as HTMLElement;
+  private p1BuffText = document.getElementById('p1-buff-text') as HTMLElement;
+  private p2BuffText = document.getElementById('p2-buff-text') as HTMLElement;
+  private p1HealPackEl = document.getElementById('p1-healpack') as HTMLElement;
+  private p2HealPackEl = document.getElementById('p2-healpack') as HTMLElement;
+  private p1HealPackFill = document.getElementById('p1-healpack-fill') as HTMLElement;
+  private p2HealPackFill = document.getElementById('p2-healpack-fill') as HTMLElement;
+  private p1HealPackText = document.getElementById('p1-healpack-text') as HTMLElement;
+  private p2HealPackText = document.getElementById('p2-healpack-text') as HTMLElement;
   private p1Wins = document.getElementById('p1-wins') as HTMLElement;
   private p2Wins = document.getElementById('p2-wins') as HTMLElement;
   private p1Telemetry = document.getElementById('p1-telemetry') as HTMLElement;
   private p2Telemetry = document.getElementById('p2-telemetry') as HTMLElement;
+
+  // Test Mode floating sandbox panel elements
+  private testModePanel = document.getElementById('test-mode-panel') as HTMLElement;
+  private testTabP1 = document.getElementById('test-tab-p1') as HTMLButtonElement;
+  private testTabP2 = document.getElementById('test-tab-p2') as HTMLButtonElement;
+  private btnTestCollapse = document.getElementById('btn-test-collapse') as HTMLButtonElement;
+  private btnTestClose = document.getElementById('btn-test-close') as HTMLButtonElement;
+  private testHpSlider = document.getElementById('test-hp-slider') as HTMLInputElement;
+  private testHpVal = document.getElementById('test-hp-val') as HTMLElement;
+  private testEnergySlider = document.getElementById('test-energy-slider') as HTMLInputElement;
+  private testEnergyVal = document.getElementById('test-energy-val') as HTMLElement;
+  private testModeEnabled = false;
+  private testModeCollapsed = false;
+  private testSelectedPid: PlayerId = 0;
+  private testDraggingHp = false;
+  private testDraggingEnergy = false;
   private p1PadStatus = document.getElementById('p1-pad-status') as HTMLElement;
   private p2PadStatus = document.getElementById('p2-pad-status') as HTMLElement;
   private hpGhost = [
@@ -1066,6 +1244,50 @@ export class GameUI {
       }
       applyTelemetry();
     });
+
+    // Test Mode toggle (persisted in localStorage, also auto-enabled via ?test=1 URL param)
+    try {
+      const urlTest = new URLSearchParams(window.location.search).get('test');
+      const savedTestMode = localStorage.getItem(TEST_MODE_STORAGE_KEY);
+      this.testModeEnabled = urlTest === '1' || savedTestMode === '1';
+    } catch {
+      this.testModeEnabled = false;
+    }
+    const btnTestMode = document.getElementById(
+      'btn-test-mode'
+    ) as HTMLButtonElement;
+    const applyTestMode = () => {
+      btnTestMode.textContent = `Test Mode: ${this.testModeEnabled ? 'ON' : 'OFF'}`;
+      btnTestMode.classList.toggle('btn-accent', this.testModeEnabled);
+      this.testModePanel.classList.toggle('hidden', !this.testModeEnabled);
+      this.testModePanel.classList.toggle('collapsed', this.testModeCollapsed);
+      this.btnTestCollapse.textContent = this.testModeCollapsed ? '▴' : '▾';
+      this.syncTestModePanel(true);
+    };
+    const setTestMode = (enabled: boolean) => {
+      this.testModeEnabled = enabled;
+      try {
+        localStorage.setItem(TEST_MODE_STORAGE_KEY, enabled ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      applyTestMode();
+    };
+    applyTestMode();
+    btnTestMode.addEventListener('click', () => {
+      setTestMode(!this.testModeEnabled);
+      btnTestMode.blur();
+    });
+    this.btnTestClose.addEventListener('click', () => {
+      setTestMode(false);
+      this.btnTestClose.blur();
+    });
+    this.btnTestCollapse.addEventListener('click', () => {
+      this.testModeCollapsed = !this.testModeCollapsed;
+      applyTestMode();
+      this.btnTestCollapse.blur();
+    });
+    this.setupTestModeControls();
 
     const syncRender3dControls = () => {
       if (this.selectRender3dQuality) {
@@ -1643,7 +1865,7 @@ export class GameUI {
   }
 
   private applyGameBooleanSetting(
-    key: 'brakeEnabled' | 'dashEnabled',
+    key: 'brakeEnabled' | 'dashEnabled' | 'cameraDynamicEnabled',
     val: boolean
   ): void {
     const next = { ...this.engine.config, [key]: val };
@@ -2042,11 +2264,30 @@ export class GameUI {
         grid.appendChild(dashToggleItem);
       }
 
+      if (sec.title === 'Dynamic Camera') {
+        const camToggleItem = document.createElement('div');
+        camToggleItem.className = 'setting-item';
+        const toggleLabel = document.createElement('label');
+        toggleLabel.className = 'setting-label-row';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = 'Enable Dynamic Camera';
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = cfg.cameraDynamicEnabled;
+        check.addEventListener('change', () => {
+          this.applyGameBooleanSetting('cameraDynamicEnabled', check.checked);
+        });
+        toggleLabel.append(nameSpan, check);
+        camToggleItem.appendChild(toggleLabel);
+        grid.appendChild(camToggleItem);
+      }
+
       for (const spec of sec.items) {
         const item = document.createElement('div');
         item.className = 'setting-item';
         if (
           (sec.title === 'Dash' && !cfg.dashEnabled) ||
+          (sec.title === 'Dynamic Camera' && !cfg.cameraDynamicEnabled) ||
           (spec.key === 'brakePower' && !cfg.brakeEnabled)
         ) {
           item.style.opacity = '0.45';
@@ -2265,6 +2506,7 @@ export class GameUI {
           | 'jump'
           | 'melee'
           | 'dart'
+          | 'heal'
           | 'dpadUp'
           | 'dpadDown'
           | 'dpadLeft'
@@ -2280,6 +2522,7 @@ export class GameUI {
         { label: 'Paw Swipe (Melee)', gpKey: 'melee', kbKey: 'melee' },
         { label: 'Dash', gpKey: 'dash', kbKey: 'dash' },
         { label: 'Throw Toy Spring (Ranged)', gpKey: 'dart', kbKey: 'dart' },
+        { label: 'Heal / Lick Self (Healing Pack)', gpKey: 'heal', kbKey: 'heal' },
         {
           label: brakeDisabled ? 'Brake (Disabled)' : 'Brake (Tap = Slow)',
           gpKey: 'brake',
@@ -2379,6 +2622,7 @@ export class GameUI {
         <div class="cheat-row"><span>Paw swipe (Melee)</span><span>${k(kb.melee)}</span></div>
         <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? k(kb.dash) : 'OFF'}</span></div>
         <div class="cheat-row"><span>Throw toy spring</span><span>${k(kb.dart)}</span></div>
+        <div class="cheat-row"><span>Self-lick heal (Healing Pack)</span><span>${k(kb.heal)}</span></div>
         ${brakeEnabled ? `<div class="cheat-row"><span>Brake (tap)</span><span>${k(kb.brake)}</span></div>` : ''}
       </div>`;
 
@@ -2386,7 +2630,7 @@ export class GameUI {
       gestureCard +
       card('Player 1', 'p1', b0.keyboard) +
       card('Player 2', 'p2', b1.keyboard) +
-      '<div class="cheat-rule">Jump onto big furniture like sofas, coffee tables, and beds — tall TV consoles, bookcases, and lamp cabinets cannot be jumped onto, and cats at different heights can still hit each other! Energy drains over time, lowering speed &amp; attack — claw-swipe a cat treat stick on the floor to rip it open, then hold Melee to lick and recharge!</div>';
+      '<div class="cheat-rule">Jump onto big furniture like sofas, coffee tables, and beds — tall TV consoles, bookcases, and lamp cabinets cannot be jumped onto, and cats at different heights can still hit each other! Energy drains over time, lowering speed &amp; attack — cat treat sticks are limited per round (swipe to rip open, hold Melee to lick), and the Automatic Feeder drops accumulating kibble into its bowl whenever its top timer hits 0 (hold Melee by the bowl to eat)! Break mystery boxes or knock props off furniture for Meowgic Tomes: Zoomies Fury, Nine Lives Shield, or a persistent Healing Pack (press Heal to sit and lick yourself for +5 HP/s, up to 50 HP total — never expires until all used)!</div>';
   }
 
   public updateHud(): void {
@@ -2398,8 +2642,10 @@ export class GameUI {
 
     this.p1HpFill.style.width = `${r1}%`;
     this.p2HpFill.style.width = `${r2}%`;
-    this.p1HpFill.classList.toggle('low', r1 <= 35);
-    this.p2HpFill.classList.toggle('low', r2 <= 35);
+    this.p1HpFill.classList.toggle('healing', p1.isHealing);
+    this.p2HpFill.classList.toggle('healing', p2.isHealing);
+    this.p1HpFill.classList.toggle('low', !p1.isHealing && r1 <= 35);
+    this.p2HpFill.classList.toggle('low', !p2.isHealing && r2 <= 35);
     this.p1HpText.textContent = `${Math.ceil(p1.hp)}`;
     this.p2HpText.textContent = `${Math.ceil(p2.hp)}`;
 
@@ -2422,10 +2668,57 @@ export class GameUI {
       fill.classList.toggle('eating', player.isEating);
       fill.classList.toggle('low', !player.isEating && pct <= 25);
       fill.classList.toggle('mid', !player.isEating && pct > 25 && pct <= 55);
-      const powerPct = Math.round(this.engine.getEnergyStatScale(player) * 100);
+      const powerPct = Math.round(this.engine.getEffectiveStatScale(player) * 100);
       text.textContent = player.isEating
         ? `👅 ${Math.round(player.energy)} · ${powerPct}%`
         : `⚡ ${Math.round(player.energy)} · ${powerPct}%`;
+    }
+
+    // Active Meowgic Tome buff status bar (Zoomies Fury / Nine Lives Shield)
+    const buffEntries: [typeof p1, HTMLElement, HTMLElement, HTMLElement][] = [
+      [p1, this.p1BuffEl, this.p1BuffFill, this.p1BuffText],
+      [p2, this.p2BuffEl, this.p2BuffFill, this.p2BuffText],
+    ];
+    for (const [player, wrap, fill, text] of buffEntries) {
+      const hasBuff = player.activeBuff !== null && player.buffTimer > 0 && player.hp > 0;
+      wrap.classList.toggle('hidden', !hasBuff);
+      if (!hasBuff || !player.activeBuff) continue;
+
+      const isZoomies = player.activeBuff === 'zoomies';
+      wrap.classList.toggle('zoomies', isZoomies);
+      wrap.classList.toggle('nine-lives', !isZoomies);
+      wrap.classList.toggle('expiring', player.buffTimer <= 3.5);
+
+      const pct = Math.max(
+        0,
+        Math.min(100, (player.buffTimer / Math.max(0.01, player.buffMaxDuration || 20)) * 100)
+      );
+      fill.style.width = `${pct}%`;
+      // Purely visual icon + draining color bar (no status text!)
+      text.textContent = isZoomies ? '🔥' : '🛡️';
+    }
+
+    // Persistent Healing Pack reserve bar (never expires until fully used!)
+    const healBindings = this.input.getBindings();
+    const healRateLabel = Math.round(this.engine.config.tomeHealRate);
+    const healPackEntries: [typeof p1, HTMLElement, HTMLElement, HTMLElement][] = [
+      [p1, this.p1HealPackEl, this.p1HealPackFill, this.p1HealPackText],
+      [p2, this.p2HealPackEl, this.p2HealPackFill, this.p2HealPackText],
+    ];
+    for (const [player, wrap, fill, text] of healPackEntries) {
+      const hasPack = player.healPackRemaining > 0.01 && player.hp > 0;
+      wrap.classList.toggle('hidden', !hasPack);
+      if (!hasPack) continue;
+
+      wrap.classList.toggle('healing', player.isHealing);
+      const packMax = Math.max(1, player.healPackMax || this.engine.config.tomeHealPackAmount);
+      const pct = Math.max(0, Math.min(100, (player.healPackRemaining / packMax) * 100));
+      fill.style.width = `${pct}%`;
+      const rem = Math.ceil(player.healPackRemaining);
+      const keyLabel = formatKeyCode(healBindings[player.id].keyboard.heal);
+      text.textContent = player.isHealing
+        ? `👅 +${healRateLabel}/s · ${rem}`
+        : `✚ ${rem} · [${keyLabel}]`;
     }
 
     this.p1Wins.textContent = `${p1.wins}`;
@@ -2460,6 +2753,10 @@ export class GameUI {
     this.p2Telemetry.textContent = p2CamTracked
       ? `Cadence: ${gestureSnaps[1].debug.rawCadenceHz.toFixed(1)}Hz · Lift: ${Math.round(gestureSnaps[1].debug.stepHeightCm)}cm · Speed: ${s2}`
       : `Speed: ${s2}${fmtDash(p2.dashCooldownTimer)}`;
+
+    if (this.testModeEnabled) {
+      this.syncTestModePanel(false);
+    }
 
     if (gestureStatus.state === 'active') {
       this.syncGestureStatusControls();
@@ -2628,6 +2925,147 @@ export class GameUI {
     const rounded = Math.round(deg);
     if (Math.abs(angVel) < 0.08) return `${rounded}°`;
     return rounded < 0 ? `${rounded}° ↺` : `+${rounded}° ↻`;
+  }
+
+  private setupTestModeControls(): void {
+    const selectPlayer = (pid: PlayerId) => {
+      this.testSelectedPid = pid;
+      this.testTabP1.classList.toggle('active', pid === 0);
+      this.testTabP2.classList.toggle('active', pid === 1);
+      this.syncTestModePanel(true);
+    };
+
+    this.testTabP1.addEventListener('click', () => {
+      selectPlayer(0);
+      this.testTabP1.blur();
+    });
+    this.testTabP2.addEventListener('click', () => {
+      selectPlayer(1);
+      this.testTabP2.blur();
+    });
+
+    // HP slider
+    this.testHpSlider.addEventListener('pointerdown', () => {
+      this.testDraggingHp = true;
+    });
+    this.testHpSlider.addEventListener('input', () => {
+      const val = Number(this.testHpSlider.value);
+      this.engine.setPlayerHp(this.testSelectedPid, val);
+      this.testHpVal.textContent = `${Math.round(val)}`;
+    });
+    const endHpDrag = () => {
+      if (!this.testDraggingHp) return;
+      this.testDraggingHp = false;
+      this.testHpSlider.blur();
+    };
+    this.testHpSlider.addEventListener('change', endHpDrag);
+    window.addEventListener('pointerup', endHpDrag);
+    window.addEventListener('pointercancel', endHpDrag);
+
+    // Energy slider
+    this.testEnergySlider.addEventListener('pointerdown', () => {
+      this.testDraggingEnergy = true;
+    });
+    this.testEnergySlider.addEventListener('input', () => {
+      const val = Number(this.testEnergySlider.value);
+      this.engine.setPlayerEnergy(this.testSelectedPid, val);
+      this.testEnergyVal.textContent = `${Math.round(val)}`;
+    });
+    const endEnergyDrag = () => {
+      if (!this.testDraggingEnergy) return;
+      this.testDraggingEnergy = false;
+      this.testEnergySlider.blur();
+    };
+    this.testEnergySlider.addEventListener('change', endEnergyDrag);
+    window.addEventListener('pointerup', endEnergyDrag);
+    window.addEventListener('pointercancel', endEnergyDrag);
+
+    // HP quick preset chips
+    this.testModePanel
+      .querySelectorAll<HTMLButtonElement>('[data-test-hp]')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const raw = btn.dataset.testHp;
+          const nextHp =
+            raw === 'max' ? this.engine.config.maxHp : Number(raw ?? 100);
+          this.engine.setPlayerHp(this.testSelectedPid, nextHp);
+          this.syncTestModePanel(true);
+          btn.blur();
+        });
+      });
+
+    this.testModePanel
+      .querySelectorAll<HTMLButtonElement>('[data-test-hp-delta]')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const delta = Number(btn.dataset.testHpDelta ?? 0);
+          const cur = this.engine.players[this.testSelectedPid].hp;
+          this.engine.setPlayerHp(this.testSelectedPid, Math.max(1, cur + delta));
+          this.syncTestModePanel(true);
+          btn.blur();
+        });
+      });
+
+    // Energy quick preset chips
+    this.testModePanel
+      .querySelectorAll<HTMLButtonElement>('[data-test-energy]')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextEn = Number(btn.dataset.testEnergy ?? MAX_ENERGY);
+          this.engine.setPlayerEnergy(this.testSelectedPid, nextEn);
+          this.syncTestModePanel(true);
+          btn.blur();
+        });
+      });
+
+    // Direct Meowgic Tome grant buttons
+    this.testModePanel
+      .querySelectorAll<HTMLButtonElement>('[data-test-tome]')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const buff = btn.dataset.testTome as CatBuffKind | undefined;
+          if (buff) {
+            this.engine.grantTomeBuff(this.testSelectedPid, buff);
+          }
+          btn.blur();
+        });
+      });
+
+    // Drop a physical Meowgic Tome in front of the selected player
+    const btnSpawnTome = document.getElementById(
+      'btn-test-spawn-tome'
+    ) as HTMLButtonElement | null;
+    btnSpawnTome?.addEventListener('click', () => {
+      this.engine.spawnTomeNearPlayer(this.testSelectedPid);
+      btnSpawnTome.blur();
+    });
+
+    // Clear active buffs & Healing Pack
+    const btnClearBuffs = document.getElementById(
+      'btn-test-clear-buffs'
+    ) as HTMLButtonElement | null;
+    btnClearBuffs?.addEventListener('click', () => {
+      this.engine.clearPlayerBuffs(this.testSelectedPid);
+      btnClearBuffs.blur();
+    });
+  }
+
+  private syncTestModePanel(force: boolean): void {
+    const p = this.engine.players[this.testSelectedPid];
+    const maxHp = Math.max(1, Math.round(this.engine.config.maxHp));
+    if (this.testHpSlider.max !== String(maxHp)) {
+      this.testHpSlider.max = String(maxHp);
+    }
+    if (force || !this.testDraggingHp) {
+      const hpVal = Math.round(p.hp);
+      this.testHpSlider.value = String(hpVal);
+      this.testHpVal.textContent = `${hpVal}`;
+    }
+    if (force || !this.testDraggingEnergy) {
+      const enVal = Math.round(p.energy);
+      this.testEnergySlider.value = String(enVal);
+      this.testEnergyVal.textContent = `${enVal}`;
+    }
   }
 }
 

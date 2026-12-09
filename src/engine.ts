@@ -1,22 +1,35 @@
 import {
   ARENA_MAPS,
   circleIntersectsRect,
+  FurnitureSurfaceInfo,
+  getFurnitureSurfaces,
   getJumpableSurfaceAt,
+  getNearestOpenEdgeDir,
   resolveCircleRectCollision,
   segmentIntersectsRect,
 } from './arena';
 import {
   ArenaMap,
+  AutomaticFeederEntity,
   BombEntity,
+  BreakableBoxEntity,
+  BuffPickupEvent,
   CatBreed,
+  CatBuffKind,
   ClashEffect,
   DartProjectile,
   ExplosionEffect,
+  FoodNoticeEvent,
   GameConfig,
+  MagicTomeEntity,
   Particle,
   PlayerControlFrame,
   PlayerId,
   PlayerState,
+  PropBreakEvent,
+  PushablePropEntity,
+  PushablePropKind,
+  ShieldBlockEvent,
   SlashEffect,
   TreatFlavor,
   TreatStickEntity,
@@ -52,6 +65,17 @@ export interface SoundHooks {
   onTreatOpen?: (ev: SoundEvent) => void;
   onTreatLick?: (ev: SoundEvent) => void;
   onTreatFinish?: (ev: SoundEvent) => void;
+  onFeederDispense?: (ev: SoundEvent) => void;
+  onFeederCrunch?: (ev: SoundEvent) => void;
+  onFeederEmpty?: (ev: SoundEvent) => void;
+  onBoxBreak?: (ev: SoundEvent) => void;
+  onPropPush?: (ev: SoundEvent, kind: PushablePropKind) => void;
+  onPropBreak?: (ev: SoundEvent, kind: PushablePropKind) => void;
+  onTomeSpawn?: (ev: SoundEvent) => void;
+  onTomePickup?: (ev: SoundEvent, buff: CatBuffKind) => void;
+  onHealLick?: (ev: SoundEvent) => void;
+  onHealFinish?: (ev: SoundEvent) => void;
+  onShieldBlock?: (ev: SoundEvent) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -74,9 +98,22 @@ const JUMP_OVER_CAT_CLEARANCE = 34;
 const PLAYER_RADIUS = 22;
 const BOMB_RADIUS = 20;
 const TREAT_RADIUS = 17;
+const BOX_RADIUS = 19;
+const PUSHABLE_PROP_RADIUS = 13;
+const TOME_RADIUS = 16;
+const MAX_TOMES_ON_MAP = 3;
+const PUSHABLE_PROP_KINDS: PushablePropKind[] = ['water-cup', 'remote', 'coffee-mug'];
 const TREAT_TIP_OFFSET = 14;
 const TREAT_EAT_EXTRA_REACH = 40;
 const TREAT_FLAVORS: TreatFlavor[] = ['salmon', 'tuna', 'chicken'];
+const FEEDER_BODY_RADIUS = 20;
+const FEEDER_BOWL_RADIUS = 21;
+const FEEDER_BOWL_OFFSET = 36;
+const FEEDER_BOWL_SOFT_RADIUS = 11;
+const FEEDER_EAT_EXTRA_REACH = 38;
+const FEEDER_DISPENSE_DURATION = 1.6;
+const FEEDER_POUR_START = 0.22;
+const FEEDER_POUR_END = 1.25;
 export const MAX_ENERGY = 100;
 const DART_RADIUS = 7;
 /** Generous extra horizontal hit radius against cats ("favor the shooter") while wall collision stays tight */
@@ -140,6 +177,14 @@ export class GameEngine {
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
+  public feeder!: AutomaticFeederEntity;
+  public boxes: BreakableBoxEntity[] = [];
+  public pushableProps: PushablePropEntity[] = [];
+  public tomes: MagicTomeEntity[] = [];
+  public buffPickupEvents: BuffPickupEvent[] = [];
+  public propBreakEvents: PropBreakEvent[] = [];
+  public shieldBlockEvents: ShieldBlockEvent[] = [];
+  public foodNoticeEvents: FoodNoticeEvent[] = [];
   public slashes: SlashEffect[] = [];
   public clashes: ClashEffect[] = [];
   public explosions: ExplosionEffect[] = [];
@@ -154,17 +199,20 @@ export class GameEngine {
   public breeds: [CatBreed, CatBreed] = ['milky', 'ragdoll'];
 
   private bombSpawnTimer = 0;
-  private treatSpawnTimer = 0;
+  private boxSpawnTimer = 0;
+  private propSpawnTimer = 0;
+  private feederPourParticleTimer = 0;
+  private furnitureSurfaces: FurnitureSurfaceInfo[] = [];
   private nextEntityId = 1;
   private sounds: SoundHooks;
   private wallBumpCooldown: [number, number] = [0, 0];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
   private hitstopInputBuffer: [
-    { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
-    { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
+    { dash: boolean; jump: boolean; melee: boolean; dart: boolean; heal: boolean },
+    { dash: boolean; jump: boolean; melee: boolean; dart: boolean; heal: boolean },
   ] = [
-    { dash: false, jump: false, melee: false, dart: false },
-    { dash: false, jump: false, melee: false, dart: false },
+    { dash: false, jump: false, melee: false, dart: false, heal: false },
+    { dash: false, jump: false, melee: false, dart: false, heal: false },
   ];
 
   constructor(config: GameConfig, sounds: SoundHooks = {}) {
@@ -211,11 +259,13 @@ export class GameEngine {
       wins,
       isEating: false,
       eatingTreatId: null,
+      eatingFeeder: false,
       eatPhase: 0,
       eatHoldGraceTimer: 0,
       eatLickSoundTimer: 0,
       eatLickParticleTimer: 0,
       fullNoticeCooldown: 0,
+      emptyNoticeCooldown: 0,
       moveTapTimestamps: [],
       brakeTapTimestamps: [],
       currentMoveFreq: 0,
@@ -238,6 +288,18 @@ export class GameEngine {
       dartCooldownTimer: 0,
       hurtFlashTimer: 0,
       invulnTimer: 0,
+      activeBuff: null,
+      buffTimer: 0,
+      buffMaxDuration: 0,
+      shieldBlockTimer: 0,
+      healPackRemaining: 0,
+      healPackMax: this.config.tomeHealPackAmount,
+      isHealing: false,
+      healPhase: 0,
+      healGroomSide: isP1 ? 1 : -1,
+      healSoundTimer: 0,
+      healParticleTimer: 0,
+      healNoticeCooldown: 0,
     };
   }
 
@@ -254,6 +316,87 @@ export class GameEngine {
     this.players[id].breed = breed;
   }
 
+  /** Test Mode helper: sets a player's HP within [0, maxHp]. */
+  public setPlayerHp(id: PlayerId, hp: number): void {
+    const p = this.players[id];
+    const clamped = Math.max(0, Math.min(this.config.maxHp, hp));
+    p.hp = clamped;
+    if (clamped <= 0 || clamped >= this.config.maxHp) {
+      p.isHealing = false;
+    }
+  }
+
+  /** Test Mode helper: sets a player's Energy within [0, MAX_ENERGY]. */
+  public setPlayerEnergy(id: PlayerId, energy: number): void {
+    const p = this.players[id];
+    p.energy = Math.max(0, Math.min(MAX_ENERGY, energy));
+  }
+
+  /** Grants a specific Meowgic Tome buff to a player (used by both arena pickups and Test Mode). */
+  public grantTomeBuff(id: PlayerId, buff: CatBuffKind): void {
+    const p = this.players[id];
+    if (p.hp <= 0) return;
+
+    if (buff === 'healing-pack') {
+      // Persistent reserve up to tomeHealPackAmount (50); never expires until fully used,
+      // and never overwrites an active timed buff (Zoomies / Nine Lives Shield).
+      const packCap = Math.max(1, this.config.tomeHealPackAmount);
+      p.healPackMax = packCap;
+      p.healPackRemaining = packCap;
+    } else {
+      const duration = Math.max(1, this.config.tomeBuffDuration);
+      p.activeBuff = buff;
+      p.buffTimer = duration;
+      p.buffMaxDuration = duration;
+      p.shieldBlockTimer = 0;
+    }
+
+    this.sounds.onTomePickup?.(this.soundAt(p.pos, p), buff);
+
+    if (buff === 'zoomies') {
+      this.spawnBurstParticles(p.pos, '#ff9f1c', 18, 250, p.z + 18);
+      this.spawnBurstParticles(p.pos, '#ffe066', 14, 210, p.z + 20);
+    } else if (buff === 'nine-lives') {
+      this.spawnBurstParticles(p.pos, '#64dfdf', 18, 240, p.z + 18);
+      this.spawnBurstParticles(p.pos, '#ffffff', 12, 200, p.z + 20);
+    } else {
+      this.spawnBurstParticles(p.pos, '#34d399', 18, 235, p.z + 18);
+      this.spawnBurstParticles(p.pos, '#d1fae5', 14, 195, p.z + 20);
+    }
+
+    this.buffPickupEvents.push({
+      id: this.nextEntityId++,
+      playerId: p.id,
+      buff,
+      pos: { x: p.pos.x, y: p.pos.y },
+      z: p.z,
+      timer: 0,
+      duration: 0.85,
+    });
+  }
+
+  /** Test Mode helper: clears active timed buffs and Healing Pack reserve for a player. */
+  public clearPlayerBuffs(id: PlayerId): void {
+    const p = this.players[id];
+    p.activeBuff = null;
+    p.buffTimer = 0;
+    p.buffMaxDuration = 0;
+    p.shieldBlockTimer = 0;
+    p.healPackRemaining = 0;
+    p.isHealing = false;
+  }
+
+  /** Test Mode helper: spawns a physical Meowgic Tome in front of the selected player. */
+  public spawnTomeNearPlayer(id: PlayerId): void {
+    const p = this.players[id];
+    const dist = 72;
+    const target: Vec2 = {
+      x: p.pos.x + Math.cos(p.facingAngle) * dist,
+      y: p.pos.y + Math.sin(p.facingAngle) * dist,
+    };
+    this.spawnTomeAt(target, p.groundZ);
+  }
+
   public updateConfig(next: GameConfig): void {
     const oldMaxHp = this.config.maxHp;
     this.config = next;
@@ -263,6 +406,14 @@ export class GameEngine {
         p.hp = Math.min(next.maxHp, (p.hp / oldMaxHp) * next.maxHp);
       }
     }
+    // Keep Healing Pack capacity in sync if changed mid-round
+    const nextPackCap = Math.max(1, next.tomeHealPackAmount);
+    for (const p of this.players) {
+      p.healPackMax = nextPackCap;
+      if (p.healPackRemaining > nextPackCap) {
+        p.healPackRemaining = nextPackCap;
+      }
+    }
     // Update untouched treat sticks to the newly configured 1:1 food amount
     for (const treat of this.treats) {
       if (!treat.opened && Math.abs(treat.amount - treat.maxAmount) < 1e-3) {
@@ -270,6 +421,53 @@ export class GameEngine {
         treat.maxAmount = next.treatEnergyAmount;
       }
     }
+    // Sync automatic feeder capacity & countdown interval cleanly mid-round
+    if (this.feeder) {
+      const nextInterval = Math.max(2, next.feederInterval);
+      const nextMax = Math.max(10, next.feederMaxFood);
+      this.feeder.interval = nextInterval;
+      this.feeder.maxAmount = nextMax;
+      this.feeder.amount = Math.min(this.feeder.amount, nextMax);
+      if (this.feeder.amount >= nextMax - 0.01) {
+        this.feeder.isFull = true;
+        this.feeder.timer = 0;
+      } else {
+        if (this.feeder.isFull) {
+          this.feeder.isFull = false;
+          this.feeder.timer = nextInterval;
+        } else {
+          this.feeder.timer = Math.min(this.feeder.timer, nextInterval);
+        }
+      }
+    }
+  }
+
+  private createFeeder(): AutomaticFeederEntity {
+    const { pos, facingAngle } = this.arena.feeder;
+    const interval = Math.max(2, this.config.feederInterval);
+    const maxAmount = Math.max(10, this.config.feederMaxFood);
+    return {
+      pos: { x: pos.x, y: pos.y },
+      facingAngle,
+      bowlPos: {
+        x: pos.x + Math.cos(facingAngle) * FEEDER_BOWL_OFFSET,
+        y: pos.y + Math.sin(facingAngle) * FEEDER_BOWL_OFFSET,
+      },
+      bodyRadius: FEEDER_BODY_RADIUS,
+      bowlRadius: FEEDER_BOWL_RADIUS,
+      timer: interval,
+      interval,
+      amount: 0,
+      maxAmount,
+      dispenseTimer: 0,
+      dispenseDuration: FEEDER_DISPENSE_DURATION,
+      dispensePendingFood: 0,
+      dispenseCount: 0,
+      isFull: false,
+      activeEaters: 0,
+      emptyClinkTimer: 0,
+      pulsePhase: 0,
+    };
   }
 
   public resetRound(resetScores = false): void {
@@ -279,6 +477,15 @@ export class GameEngine {
     this.darts = [];
     this.bombs = [];
     this.treats = [];
+    this.feeder = this.createFeeder();
+    this.feederPourParticleTimer = 0;
+    this.boxes = [];
+    this.pushableProps = [];
+    this.tomes = [];
+    this.buffPickupEvents = [];
+    this.propBreakEvents = [];
+    this.shieldBlockEvents = [];
+    this.foodNoticeEvents = [];
     this.slashes = [];
     this.clashes = [];
     this.explosions = [];
@@ -286,12 +493,14 @@ export class GameEngine {
     this.winnerId = null;
     this.hitstopTimer = 0;
     this.hitstopInputBuffer = [
-      { dash: false, jump: false, melee: false, dart: false },
-      { dash: false, jump: false, melee: false, dart: false },
+      { dash: false, jump: false, melee: false, dart: false, heal: false },
+      { dash: false, jump: false, melee: false, dart: false, heal: false },
     ];
     this.simTime = 0;
+    this.furnitureSurfaces = getFurnitureSurfaces(this.arena);
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
-    this.treatSpawnTimer = this.config.treatSpawnInterval * 0.65;
+    this.boxSpawnTimer = this.config.boxSpawnInterval * 0.7;
+    this.propSpawnTimer = this.config.propSpawnInterval * 0.75;
     this.wallBumpCooldown = [0, 0];
 
     // Spawn 2 initial water balloons on the map so hazards exist right away
@@ -299,9 +508,24 @@ export class GameEngine {
     for (let i = 0; i < initialCount; i++) {
       this.trySpawnBomb();
     }
-    // Spawn 1 initial cat treat stick on the floor so players see treats right away
-    if (this.config.maxTreats >= 1) {
+    // Spawn one-time cat treat sticks for this round (they do not respawn once eaten)
+    const initialTreats = Math.max(0, Math.round(this.config.maxTreats));
+    for (let i = 0; i < initialTreats; i++) {
       this.trySpawnTreat();
+    }
+    // Spawn initial breakable floor boxes & pushable furniture props
+    const initialBoxCount = Math.min(
+      this.furnitureSurfaces.length > 0 ? 1 : 2,
+      this.config.maxBreakableBoxes
+    );
+    for (let i = 0; i < initialBoxCount; i++) {
+      this.trySpawnBreakableBox();
+    }
+    if (this.furnitureSurfaces.length > 0) {
+      const initialPropCount = Math.min(2, this.config.maxPushableProps);
+      for (let i = 0; i < initialPropCount; i++) {
+        this.trySpawnPushableProp();
+      }
     }
     this.sounds.onRoundStart?.();
   }
@@ -314,6 +538,24 @@ export class GameEngine {
     const minScale = Math.max(0.1, Math.min(1, this.config.energyMinPct / 100));
     const energyFrac = Math.max(0, Math.min(1, p.energy / MAX_ENERGY));
     return minScale + (1 - minScale) * energyFrac;
+  }
+
+  /** Speed & attack multiplier bonus from Zoomies Fury (+30% by default). */
+  public getZoomiesMultiplier(p: PlayerState): number {
+    if (p.activeBuff === 'zoomies' && p.buffTimer > 0) {
+      return 1 + Math.max(0, this.config.tomeZoomiesBonusPct) / 100;
+    }
+    return 1;
+  }
+
+  /** Combined speed & attack multiplier (Energy * Zoomies Fury). */
+  public getEffectiveStatScale(p: PlayerState): number {
+    return this.getEnergyStatScale(p) * this.getZoomiesMultiplier(p);
+  }
+
+  /** True when the cat currently ignores all damage via Nine Lives Shield. */
+  public hasDamageImmunity(p: PlayerState): boolean {
+    return p.activeBuff === 'nine-lives' && p.buffTimer > 0;
   }
 
   /** World-space position of a treat stick's tear-open puree tip. */
@@ -345,6 +587,7 @@ export class GameEngine {
         if (f.jumpPressed) buf.jump = true;
         if (f.meleePressed) buf.melee = true;
         if (f.dartPressed) buf.dart = true;
+        if (f.healPressed) buf.heal = true;
       }
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
       return;
@@ -357,18 +600,20 @@ export class GameEngine {
     ];
     for (const pid of [0, 1] as const) {
       const buf = this.hitstopInputBuffer[pid];
-      if (buf.dash || buf.jump || buf.melee || buf.dart) {
+      if (buf.dash || buf.jump || buf.melee || buf.dart || buf.heal) {
         effectiveFrames[pid] = {
           ...frames[pid],
           dashPressed: frames[pid].dashPressed || buf.dash,
           jumpPressed: frames[pid].jumpPressed || buf.jump,
           meleePressed: frames[pid].meleePressed || buf.melee,
           dartPressed: frames[pid].dartPressed || buf.dart,
+          healPressed: frames[pid].healPressed || buf.heal,
         };
         buf.dash = false;
         buf.jump = false;
         buf.melee = false;
         buf.dart = false;
+        buf.heal = false;
       }
     }
 
@@ -379,10 +624,11 @@ export class GameEngine {
 
     if (this.winnerId !== null) return;
 
-    // Reset per-frame eater counters on treat sticks before updating players
+    // Reset per-frame eater counters on treat sticks & automatic feeder before updating players
     for (const treat of this.treats) {
       treat.activeEaters = 0;
     }
+    this.feeder.activeEaters = 0;
 
     // 1. Update players (input, physics, eating, attack windups & spring throws)
     this.updatePlayer(this.players[0], effectiveFrames[0], dt);
@@ -454,6 +700,70 @@ export class GameEngine {
 
       // Resolve vertical landing / drop-off after horizontal movement & wall clamping
       this.resolvePlayerVerticalSupport(p, dt);
+
+      // Solid collision with Automatic Feeder tower body (cats walk around it; high jumps clear it)
+      if (p.z < 60) {
+        const fdx = p.pos.x - this.feeder.pos.x;
+        const fdy = p.pos.y - this.feeder.pos.y;
+        const minFDist = p.radius + this.feeder.bodyRadius;
+        const fDistSq = fdx * fdx + fdy * fdy;
+        if (fDistSq > 1e-6 && fDistSq < minFDist * minFDist) {
+          const dist = Math.sqrt(fDistSq);
+          const nx = fdx / dist;
+          const ny = fdy / dist;
+          const overlap = minFDist - dist;
+          p.pos.x += nx * overlap;
+          p.pos.y += ny * overlap;
+          const vn = p.vel.x * nx + p.vel.y * ny;
+          if (vn < 0) {
+            p.vel.x -= vn * nx;
+            p.vel.y -= vn * ny;
+          }
+        }
+      }
+      // Soft low rim collision with the feeder's food bowl so grounded cats stand around the bowl instead of inside the kibble
+      if (p.z < 12) {
+        const bdx = p.pos.x - this.feeder.bowlPos.x;
+        const bdy = p.pos.y - this.feeder.bowlPos.y;
+        const minBDist = p.radius + FEEDER_BOWL_SOFT_RADIUS;
+        const bDistSq = bdx * bdx + bdy * bdy;
+        if (bDistSq > 1e-6 && bDistSq < minBDist * minBDist) {
+          const dist = Math.sqrt(bDistSq);
+          const nx = bdx / dist;
+          const ny = bdy / dist;
+          const overlap = minBDist - dist;
+          p.pos.x += nx * overlap;
+          p.pos.y += ny * overlap;
+          const vn = p.vel.x * nx + p.vel.y * ny;
+          if (vn < 0) {
+            p.vel.x -= vn * nx;
+            p.vel.y -= vn * ny;
+          }
+        }
+      }
+
+      // Soft collision with intact floor mystery boxes (cats can walk around or jump over them)
+      if (p.z < 24) {
+        for (const box of this.boxes) {
+          const bdx = p.pos.x - box.pos.x;
+          const bdy = p.pos.y - box.pos.y;
+          const minDist = p.radius + box.radius;
+          const distSq = bdx * bdx + bdy * bdy;
+          if (distSq > 1e-6 && distSq < minDist * minDist) {
+            const dist = Math.sqrt(distSq);
+            const nx = bdx / dist;
+            const ny = bdy / dist;
+            const overlap = minDist - dist;
+            p.pos.x += nx * overlap;
+            p.pos.y += ny * overlap;
+            const vn = p.vel.x * nx + p.vel.y * ny;
+            if (vn < 0) {
+              p.vel.x -= vn * nx;
+              p.vel.y -= vn * ny;
+            }
+          }
+        }
+      }
     }
 
     // 3b. Symmetric melee combat resolution (evaluated after BOTH players moved & resolved collisions)
@@ -465,8 +775,14 @@ export class GameEngine {
     // 5. Update bombs & check contact explosions
     this.updateBombs(dt);
 
-    // 5b. Update cat treat sticks (spawning, timers, cleanup)
+    // 5b. Update cat treat sticks (non-respawnable animations & cleanup) & automatic feeder
     this.updateTreats(dt);
+    this.updateFeeder(dt);
+
+    // 5c. Update breakable floor boxes, pushable furniture props & Meowgic Tomes
+    this.updateBreakableBoxes(dt);
+    this.updatePushableProps(dt);
+    this.updateTomes(dt);
 
     // 6. Check win condition (0 HP loses)
     const p0Dead = this.players[0].hp <= 0;
@@ -557,6 +873,14 @@ export class GameEngine {
     }
     p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
     p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+    p.shieldBlockTimer = Math.max(0, p.shieldBlockTimer - dt);
+    if (p.buffTimer > 0) {
+      p.buffTimer = Math.max(0, p.buffTimer - dt);
+      if (p.buffTimer <= 0) {
+        p.activeBuff = null;
+        p.buffMaxDuration = 0;
+      }
+    }
     p.gestureBrakeAudioCooldown = Math.max(0, p.gestureBrakeAudioCooldown - dt);
     p.gestureStepDustTimer = Math.max(0, p.gestureStepDustTimer - dt);
     p.directStepAudioTimer = Math.max(0, p.directStepAudioTimer - dt);
@@ -564,6 +888,10 @@ export class GameEngine {
     p.eatLickSoundTimer = Math.max(0, p.eatLickSoundTimer - dt);
     p.eatLickParticleTimer = Math.max(0, p.eatLickParticleTimer - dt);
     p.fullNoticeCooldown = Math.max(0, p.fullNoticeCooldown - dt);
+    p.emptyNoticeCooldown = Math.max(0, p.emptyNoticeCooldown - dt);
+    p.healSoundTimer = Math.max(0, p.healSoundTimer - dt);
+    p.healParticleTimer = Math.max(0, p.healParticleTimer - dt);
+    p.healNoticeCooldown = Math.max(0, p.healNoticeCooldown - dt);
 
     if (p.jumpPhase === 'land') {
       p.jumpLandTimer = Math.max(0, p.jumpLandTimer - dt);
@@ -572,28 +900,31 @@ export class GameEngine {
       }
     }
 
-    // Check if the cat should be eating (licking) an opened cat treat stick nearby
-    const eatingTreat = this.resolvePlayerEating(p, frame, dt);
+    // Check if the cat should be self-licking (Healing Pack) or eating (treat stick / feeder bowl)
+    const isHealing = this.resolvePlayerHealing(p, frame, dt);
+    const eatingTarget = isHealing ? null : this.resolvePlayerEating(p, frame, dt);
 
     // Linear Energy drain over time when alive and not actively eating
-    if (!eatingTreat && this.config.energyDrainMinutes > 0) {
+    if (!eatingTarget && this.config.energyDrainMinutes > 0) {
       const drainPerSec = MAX_ENERGY / (this.config.energyDrainMinutes * 60);
       p.energy = Math.max(0, p.energy - drainPerSec * dt);
     }
 
-    // Energy-driven linear speed & attack multiplier (100% at 100 Energy -> energyMinPct% at 0 Energy)
-    const statScale = this.getEnergyStatScale(p);
+    // Combined Energy + Zoomies Fury speed & attack multiplier
+    const statScale = this.getEffectiveStatScale(p);
     const effectiveMaxSpeed = this.config.maxSpeed * statScale;
     const effectiveDashSpeed = this.config.dashSpeed * statScale;
     const effectiveTapImpulse = this.config.tapImpulse * statScale;
 
     // Facing direction changes from eating focus, stick/arrow input, OR gesture angular velocity
     // (locked onto the jump target during pre-jump crouch & ballistic flight so the cat aims realistically!)
-    if (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne') {
+    if (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne' || isHealing) {
       p.currentTurnRate = 0;
-    } else if (eatingTreat) {
-      const tip = this.getTreatTipPos(eatingTreat);
-      const targetAngle = Math.atan2(tip.y - p.pos.y, tip.x - p.pos.x);
+    } else if (eatingTarget) {
+      const targetAngle = Math.atan2(
+        eatingTarget.targetPos.y - p.pos.y,
+        eatingTarget.targetPos.x - p.pos.x
+      );
       const diff = normalizeAngle(targetAngle - p.facingAngle);
       p.facingAngle = normalizeAngle(
         p.facingAngle + diff * Math.min(1, dt * 16)
@@ -614,7 +945,8 @@ export class GameEngine {
 
     // Trigger Dash (keyboard/controller; when dashEnabled is true)
     if (
-      !eatingTreat &&
+      !isHealing &&
+      !eatingTarget &&
       this.config.dashEnabled &&
       frame.dashPressed &&
       p.dashCooldownTimer <= 0 &&
@@ -789,8 +1121,28 @@ export class GameEngine {
     const fy = Math.sin(p.facingAngle);
     const friction = Math.max(0.05, this.config.friction);
 
-    if (eatingTreat) {
-      // Gently settle in front of the treat's open puree tip while licking!
+    if (isHealing) {
+      // Sit calmly in place while licking paws & grooming to restore HP (knockback still decays cleanly)
+      p.impulsePool.x = 0;
+      p.impulsePool.y = 0;
+      p.selfVel.x = 0;
+      p.selfVel.y = 0;
+
+      const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
+      if (kbSpeed > 0) {
+        const kbDrag = Math.max(4.5, friction * 2.4);
+        const nextKb = Math.max(
+          0,
+          (kbSpeed + DRY_FRICTION_SPEED) * Math.exp(-kbDrag * dt) - DRY_FRICTION_SPEED
+        );
+        const kbScale = nextKb / kbSpeed;
+        p.knockbackVel.x *= kbScale;
+        p.knockbackVel.y *= kbScale;
+      }
+      p.vel.x = p.knockbackVel.x;
+      p.vel.y = p.knockbackVel.y;
+    } else if (eatingTarget) {
+      // Gently settle in front of the treat tip or feeder bowl rim while eating!
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
 
@@ -806,11 +1158,10 @@ export class GameEngine {
         p.knockbackVel.y *= kbScale;
       }
 
-      const tip = this.getTreatTipPos(eatingTreat);
-      const dx = tip.x - p.pos.x;
-      const dy = tip.y - p.pos.y;
+      const dx = eatingTarget.targetPos.x - p.pos.x;
+      const dy = eatingTarget.targetPos.y - p.pos.y;
       const dist = Math.hypot(dx, dy);
-      const idealDist = p.radius + 11;
+      const idealDist = eatingTarget.idealDist;
       if (dist > 1) {
         const err = dist - idealDist;
         const pullSpeed = Math.max(-110, Math.min(130, err * 5.2));
@@ -1184,9 +1535,35 @@ export class GameEngine {
     p.pos.x += p.vel.x * dt;
     p.pos.y += p.vel.y * dt;
 
-    // Trigger Melee Attack windup (skipped while eating a treat stick or staggered by hitstun)
+    // Fiery amber speed trail embers while moving with Zoomies Fury
     if (
-      !eatingTreat &&
+      p.activeBuff === 'zoomies' &&
+      p.buffTimer > 0 &&
+      Math.hypot(p.vel.x, p.vel.y) > 85 &&
+      Math.random() < Math.min(0.65, dt * 26)
+    ) {
+      this.particles.push({
+        pos: {
+          x: p.pos.x - fx * p.radius * 0.7 + (Math.random() - 0.5) * 14,
+          y: p.pos.y - fy * p.radius * 0.7 + (Math.random() - 0.5) * 14,
+        },
+        z: p.z + 8 + Math.random() * 14,
+        vel: {
+          x: -p.vel.x * 0.18 + (Math.random() - 0.5) * 35,
+          y: -p.vel.y * 0.18 + (Math.random() - 0.5) * 35,
+        },
+        radius: 2.8 + Math.random() * 2.4,
+        color: Math.random() < 0.55 ? '#ff9f1c' : '#ffe066',
+        alpha: 0.78,
+        timer: 0,
+        duration: 0.24,
+      });
+    }
+
+    // Trigger Melee Attack windup (skipped while eating, self-healing, or staggered by hitstun)
+    if (
+      !isHealing &&
+      !eatingTarget &&
       frame.meleePressed &&
       p.meleeCooldownTimer <= 0 &&
       p.meleePhase === 'idle' &&
@@ -1196,7 +1573,7 @@ export class GameEngine {
     }
 
     // Trigger Toy Spring throw
-    if (!eatingTreat && frame.dartPressed && p.dartCooldownTimer <= 0) {
+    if (!isHealing && !eatingTarget && frame.dartPressed && p.dartCooldownTimer <= 0) {
       this.performDartAttack(p);
     }
   }
@@ -1440,17 +1817,186 @@ export class GameEngine {
   }
 
   /**
-   * Resolves continuous-melee eating of an opened cat treat stick.
-   * Returns the TreatStickEntity being licked this step, or null if not eating.
+   * Resolves Healing Pack self-licking toggle & gradual HP recovery (5 HP/s by default).
+   * - Pressing the Heal button while grounded with pack charge starts grooming.
+   * - Pressing Heal again, moving, jumping, dashing, attacking, taking damage, reaching max HP,
+   *   or exhausting the pack stops grooming cleanly without wasting remaining charge.
+   */
+  private resolvePlayerHealing(
+    p: PlayerState,
+    frame: PlayerControlFrame,
+    dt: number
+  ): boolean {
+    const grounded =
+      p.jumpPhase !== 'crouch' &&
+      p.jumpPhase !== 'airborne' &&
+      Math.abs(p.z - p.groundZ) <= 6;
+
+    const wantsMoveOrAction =
+      Boolean(frame.directMoveVector) ||
+      frame.moveTaps > 0 ||
+      (frame.gestureMoveSpeed !== undefined && frame.gestureMoveSpeed > 20) ||
+      (frame.gestureSpeedRatio !== undefined && frame.gestureSpeedRatio > 0.12) ||
+      Boolean(frame.jumpPressed) ||
+      Boolean(frame.dashPressed) ||
+      p.dashTimer > 0 ||
+      frame.meleePressed ||
+      frame.dartPressed;
+
+    if (p.isHealing) {
+      // Pressing Heal again, taking damage, leaving the ground, or performing any movement/action cancels grooming
+      if (
+        frame.healPressed ||
+        p.hp <= 0 ||
+        !grounded ||
+        p.hurtFlashTimer > 0.04 ||
+        wantsMoveOrAction ||
+        p.healPackRemaining <= 0.01
+      ) {
+        p.isHealing = false;
+        return false;
+      }
+    } else {
+      if (!frame.healPressed) return false;
+      if (p.hp <= 0 || !grounded || p.dashTimer > 0 || p.hurtFlashTimer > 0.04) {
+        return false;
+      }
+      if (p.healPackRemaining <= 0.01) {
+        if (p.healNoticeCooldown <= 0) {
+          p.healNoticeCooldown = 1.25;
+          this.foodNoticeEvents.push({
+            id: this.nextEntityId++,
+            playerId: p.id,
+            pos: { x: p.pos.x, y: p.pos.y },
+            z: p.z,
+            text: 'NO HEAL PACK!',
+            kind: 'empty',
+            timer: 0,
+            duration: 0.95,
+          });
+        }
+        return false;
+      }
+      if (p.hp >= this.config.maxHp - 0.01) {
+        p.hp = this.config.maxHp;
+        if (p.healNoticeCooldown <= 0) {
+          p.healNoticeCooldown = 1.25;
+          this.foodNoticeEvents.push({
+            id: this.nextEntityId++,
+            playerId: p.id,
+            pos: { x: p.pos.x, y: p.pos.y },
+            z: p.z,
+            text: 'FULL HP!',
+            kind: 'finished',
+            timer: 0,
+            duration: 0.9,
+          });
+        }
+        return false;
+      }
+
+      // Begin self-licking healing! Cancel any treat eating cleanly.
+      p.isHealing = true;
+      p.isEating = false;
+      p.eatingTreatId = null;
+      p.eatingFeeder = false;
+      p.eatHoldGraceTimer = 0;
+      p.healPhase = 0;
+      p.healGroomSide = p.healGroomSide === 1 ? -1 : 1;
+      p.healSoundTimer = 0.06;
+      p.healParticleTimer = 0.04;
+    }
+
+    // Active self-licking HP restoration (default 5 HP/s, 1:1 from healPackRemaining)
+    const healRate = Math.max(1, this.config.tomeHealRate);
+    const roomLeft = Math.max(0, this.config.maxHp - p.hp);
+    const healed = Math.min(healRate * dt, roomLeft, p.healPackRemaining);
+    p.hp = Math.min(this.config.maxHp, p.hp + healed);
+    p.healPackRemaining = Math.max(0, p.healPackRemaining - healed);
+
+    // Smooth grooming cadence (~2.8 beats/sec: 3 rhythmic paw licks + 1 face/cheek wash)
+    p.healPhase += dt * 2.8;
+
+    // Gentle rhythmic grooming lick + soothing purr chime
+    if (p.healSoundTimer <= 0) {
+      p.healSoundTimer = 0.36;
+      this.sounds.onHealLick?.(this.soundAt(p.pos, p));
+    }
+
+    // Soft rising emerald-mint & warm blush healing sparkles around the cat
+    if (p.healParticleTimer <= 0) {
+      p.healParticleTimer = 0.15;
+      const healColors = ['#34d399', '#6ee7b7', '#a7f3d0', '#fbcfe8'];
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 8 + Math.random() * 14;
+      this.particles.push({
+        pos: {
+          x: p.pos.x + Math.cos(ang) * rad,
+          y: p.pos.y + Math.sin(ang) * rad,
+        },
+        z: p.z + 10 + Math.random() * 18,
+        vel: {
+          x: Math.cos(ang) * 18 + (Math.random() - 0.5) * 16,
+          y: Math.sin(ang) * 18 + (Math.random() - 0.5) * 16,
+        },
+        radius: 2.6 + Math.random() * 2.1,
+        color: healColors[Math.floor(Math.random() * healColors.length)],
+        alpha: 0.9,
+        timer: 0,
+        duration: 0.42 + Math.random() * 0.2,
+      });
+    }
+
+    // Auto-stop without wasting remaining charge when HP hits max or pack runs out
+    if (p.healPackRemaining <= 0.01) {
+      p.healPackRemaining = 0;
+      p.isHealing = false;
+      this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
+      this.spawnBurstParticles(p.pos, '#34d399', 12, 165, p.z + 18);
+      this.spawnBurstParticles(p.pos, '#d1fae5', 8, 125, p.z + 20);
+      this.foodNoticeEvents.push({
+        id: this.nextEntityId++,
+        playerId: p.id,
+        pos: { x: p.pos.x, y: p.pos.y },
+        z: p.z,
+        text: 'PACK USED!',
+        kind: 'finished',
+        timer: 0,
+        duration: 1.0,
+      });
+    } else if (p.hp >= this.config.maxHp - 0.01) {
+      p.hp = this.config.maxHp;
+      p.isHealing = false;
+      this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
+      this.spawnBurstParticles(p.pos, '#6ee7b7', 10, 155, p.z + 18);
+      this.foodNoticeEvents.push({
+        id: this.nextEntityId++,
+        playerId: p.id,
+        pos: { x: p.pos.x, y: p.pos.y },
+        z: p.z,
+        text: 'FULL HP!',
+        kind: 'finished',
+        timer: 0,
+        duration: 0.95,
+      });
+    }
+
+    return p.isHealing;
+  }
+
+  /**
+   * Resolves continuous-melee eating of an opened cat treat stick or kibble from the automatic feeder bowl.
+   * Returns target eating geometry for player alignment/facing, or null if not eating.
    */
   private resolvePlayerEating(
     p: PlayerState,
     frame: PlayerControlFrame,
     dt: number
-  ): TreatStickEntity | null {
+  ): { targetPos: Vec2; idealDist: number; kind: 'treat' | 'feeder' } | null {
     const stopEating = (): null => {
       p.isEating = false;
       p.eatingTreatId = null;
+      p.eatingFeeder = false;
       return null;
     };
 
@@ -1474,8 +2020,8 @@ export class GameEngine {
       return stopEating();
     }
 
-    // Find the closest opened, non-empty treat stick within eating reach (and not mid-rip)
-    const maxEatDist = p.radius + TREAT_RADIUS + TREAT_EAT_EXTRA_REACH;
+    // 1. Evaluate opened, non-empty treat sticks within eating reach
+    const maxTreatDist = p.radius + TREAT_RADIUS + TREAT_EAT_EXTRA_REACH;
     let bestTreat: TreatStickEntity | null = null;
     let bestScore = Infinity;
 
@@ -1487,14 +2033,13 @@ export class GameEngine {
       const distCenter = Math.hypot(treat.pos.x - p.pos.x, treat.pos.y - p.pos.y);
       const distTip = Math.hypot(tip.x - p.pos.x, tip.y - p.pos.y);
       const dist = Math.min(distCenter, distTip);
-      if (dist > maxEatDist) continue;
+      if (dist > maxTreatDist) continue;
 
       const blocked = this.arena.obstacles.some((obs) =>
         segmentIntersectsRect(p.pos, tip, obs)
       );
       if (blocked) continue;
 
-      // Prefer the treat we are already eating so we don't flip-flop between adjacent sticks
       const stickyBonus = p.eatingTreatId === treat.id ? -24 : 0;
       const score = dist + stickyBonus;
       if (score < bestScore) {
@@ -1503,19 +2048,82 @@ export class GameEngine {
       }
     }
 
-    if (!bestTreat) {
+    // 2. Evaluate the Automatic Feeder bowl when it has accumulated kibble
+    let pickFeeder = false;
+    if (this.feeder.amount > 0.01) {
+      const bowl = this.feeder.bowlPos;
+      const maxBowlDist = p.radius + this.feeder.bowlRadius + FEEDER_EAT_EXTRA_REACH;
+      const distBowl = Math.hypot(bowl.x - p.pos.x, bowl.y - p.pos.y);
+      if (distBowl <= maxBowlDist) {
+        const blocked = this.arena.obstacles.some((obs) =>
+          segmentIntersectsRect(p.pos, bowl, obs)
+        );
+        if (!blocked) {
+          const stickyBonus = p.eatingFeeder ? -24 : 0;
+          const bowlScore = distBowl + stickyBonus;
+          if (bowlScore < bestScore) {
+            bestScore = bowlScore;
+            bestTreat = null;
+            pickFeeder = true;
+          }
+        }
+      }
+    }
+
+    if (!bestTreat && !pickFeeder) {
+      // If the cat pressed/held Melee right next to the empty feeder bowl, clearly indicate there is no food!
+      if (meleeInputActive && this.feeder.amount <= 0.01 && p.emptyNoticeCooldown <= 0) {
+        const bowl = this.feeder.bowlPos;
+        const maxBowlDist = p.radius + this.feeder.bowlRadius + FEEDER_EAT_EXTRA_REACH;
+        const distBowl = Math.hypot(bowl.x - p.pos.x, bowl.y - p.pos.y);
+        if (distBowl <= maxBowlDist) {
+          const blocked = this.arena.obstacles.some((obs) =>
+            segmentIntersectsRect(p.pos, bowl, obs)
+          );
+          const opp = this.players[p.id === 0 ? 1 : 0];
+          const oppInMelee =
+            Math.hypot(opp.pos.x - p.pos.x, opp.pos.y - p.pos.y) - opp.radius <=
+            this.config.meleeRange + 12;
+          const sealedTreatNear = this.treats.some(
+            (t) =>
+              !t.opened &&
+              Math.hypot(t.pos.x - p.pos.x, t.pos.y - p.pos.y) <= this.config.meleeRange + t.radius
+          );
+          const boxNear = this.boxes.some(
+            (bx) =>
+              Math.hypot(bx.pos.x - p.pos.x, bx.pos.y - p.pos.y) <= this.config.meleeRange + bx.radius
+          );
+          if (!blocked && !oppInMelee && !sealedTreatNear && !boxNear) {
+            p.emptyNoticeCooldown = 1.25;
+            this.feeder.emptyClinkTimer = 0.45;
+            this.sounds.onFeederEmpty?.(this.soundAt(bowl, p));
+            this.foodNoticeEvents.push({
+              id: this.nextEntityId++,
+              playerId: p.id,
+              pos: { x: bowl.x, y: bowl.y },
+              text: 'NO FOOD!',
+              kind: 'empty',
+              timer: 0,
+              duration: 1.0,
+            });
+          }
+        }
+      }
       return stopEating();
     }
 
-    // If the player is actively steering away from the treat, let them move freely instead of locking into eating
-    const tip = this.getTreatTipPos(bestTreat);
-    const toTreatX = tip.x - p.pos.x;
-    const toTreatY = tip.y - p.pos.y;
-    const toTreatDist = Math.hypot(toTreatX, toTreatY) || 1;
+    const targetPos = pickFeeder
+      ? this.feeder.bowlPos
+      : this.getTreatTipPos(bestTreat!);
+    const toFoodX = targetPos.x - p.pos.x;
+    const toFoodY = targetPos.y - p.pos.y;
+    const toFoodDist = Math.hypot(toFoodX, toFoodY) || 1;
+
+    // If the player is actively steering away from the food, let them move freely instead of locking into eating
     if (frame.directMoveVector) {
       const dot =
-        (frame.directMoveVector.x * toTreatX + frame.directMoveVector.y * toTreatY) /
-        toTreatDist;
+        (frame.directMoveVector.x * toFoodX + frame.directMoveVector.y * toFoodY) /
+        toFoodDist;
       if (dot < 0.25) {
         p.eatHoldGraceTimer = 0;
         return stopEating();
@@ -1523,7 +2131,7 @@ export class GameEngine {
     }
 
     // If an enemy cat is right inside our melee strike cone on a fresh press,
-    // prioritize combat swipe unless we are already locked into eating or clearly aiming at the treat.
+    // prioritize combat swipe unless we are already locked into eating or clearly aiming at the food.
     if (frame.meleePressed && !p.isEating) {
       const opponent = this.players[p.id === 0 ? 1 : 0];
       const odx = opponent.pos.x - p.pos.x;
@@ -1532,12 +2140,12 @@ export class GameEngine {
       const arcRad = (this.config.meleeAngle * Math.PI) / 180;
       if (odist - opponent.radius <= this.config.meleeRange) {
         const angOpp = Math.atan2(ody, odx);
-        const angTreat = Math.atan2(toTreatY, toTreatX);
+        const angFood = Math.atan2(toFoodY, toFoodX);
         const oppDiff = Math.abs(normalizeAngle(angOpp - p.facingAngle));
-        const treatDiff = Math.abs(normalizeAngle(angTreat - p.facingAngle));
+        const foodDiff = Math.abs(normalizeAngle(angFood - p.facingAngle));
         const slack =
           odist > 1 ? Math.asin(Math.min(1, opponent.radius / odist)) : Math.PI;
-        if (oppDiff <= arcRad * 0.5 + slack && oppDiff <= treatDiff + 0.15) {
+        if (oppDiff <= arcRad * 0.5 + slack && oppDiff <= foodDiff + 0.15) {
           const blockedOpp = this.arena.obstacles.some((obs) =>
             segmentIntersectsRect(p.pos, opponent.pos, obs)
           );
@@ -1548,52 +2156,115 @@ export class GameEngine {
       }
     }
 
-    // If Energy is already full, don't waste the treat stick!
+    // If Energy is already full, don't waste the treat stick or bowl kibble!
     if (p.energy >= MAX_ENERGY - 0.01) {
       p.energy = MAX_ENERGY;
       p.eatHoldGraceTimer = 0;
       return stopEating();
     }
 
-    // Active eating / licking!
+    // Active eating!
     if (meleeInputActive) {
       p.eatHoldGraceTimer = 0.2;
     }
     p.isEating = true;
-    p.eatingTreatId = bestTreat.id;
-    bestTreat.activeEaters += 1;
-
-    // Exact 1:1 mapping: every 1 unit of food eaten from the stick restores 1 unit of Energy
     const eatRate = Math.max(1, this.config.treatEatRate);
     const desiredGain = eatRate * dt;
     const roomLeft = MAX_ENERGY - p.energy;
-    const consumed = Math.min(desiredGain, roomLeft, bestTreat.amount);
 
-    p.energy = Math.min(MAX_ENERGY, p.energy + consumed);
-    bestTreat.amount = Math.max(0, bestTreat.amount - consumed);
-
-    // Advance licking cycle (~4 laps per second)
+    // Advance licking/munching cycle (~4 laps per second)
     p.eatPhase += dt * 4.0;
+
+    if (pickFeeder) {
+      p.eatingTreatId = null;
+      p.eatingFeeder = true;
+      this.feeder.activeEaters += 1;
+
+      const consumed = Math.min(desiredGain, roomLeft, this.feeder.amount);
+      p.energy = Math.min(MAX_ENERGY, p.energy + consumed);
+      this.feeder.amount = Math.max(0, this.feeder.amount - consumed);
+
+      // Rhythmic dry kibble crunch sound effect
+      if (p.eatLickSoundTimer <= 0) {
+        p.eatLickSoundTimer = 0.24;
+        this.sounds.onFeederCrunch?.(this.soundAt(targetPos, p));
+      }
+
+      // Crunchy golden-brown kibble crumbs & happy sparkles while munching
+      if (p.eatLickParticleTimer <= 0) {
+        p.eatLickParticleTimer = 0.2;
+        const crumbColors = ['#c9883a', '#9c5d26', '#e6b15c', '#fff3b0'];
+        this.particles.push({
+          pos: {
+            x: targetPos.x + (Math.random() - 0.5) * 14,
+            y: targetPos.y + (Math.random() - 0.5) * 14,
+          },
+          z: 8,
+          vel: {
+            x: (Math.random() - 0.5) * 56,
+            y: (Math.random() - 0.5) * 56,
+          },
+          radius: 2.3 + Math.random() * 1.6,
+          color: crumbColors[Math.floor(Math.random() * crumbColors.length)],
+          alpha: 0.85,
+          timer: 0,
+          duration: 0.26 + Math.random() * 0.14,
+        });
+      }
+
+      if (this.feeder.amount <= 0.01) {
+        this.feeder.amount = 0;
+        this.sounds.onTreatFinish?.(this.soundAt(targetPos, p));
+        this.spawnBurstParticles(targetPos, '#ffe66d', 10, 145, 8);
+        p.emptyNoticeCooldown = 1.1;
+        this.feeder.emptyClinkTimer = 0.35;
+        this.foodNoticeEvents.push({
+          id: this.nextEntityId++,
+          playerId: p.id,
+          pos: { x: targetPos.x, y: targetPos.y },
+          text: 'NO FOOD LEFT!',
+          kind: 'finished',
+          timer: 0,
+          duration: 1.05,
+        });
+        p.eatHoldGraceTimer = 0;
+        p.isEating = false;
+        p.eatingFeeder = false;
+      }
+
+      return { targetPos, idealDist: p.radius + 17, kind: 'feeder' };
+    }
+
+    // Treat stick eating
+    const treat = bestTreat!;
+    p.eatingTreatId = treat.id;
+    p.eatingFeeder = false;
+    treat.activeEaters += 1;
+
+    // Exact 1:1 mapping: every 1 unit of food eaten from the stick restores 1 unit of Energy
+    const consumed = Math.min(desiredGain, roomLeft, treat.amount);
+    p.energy = Math.min(MAX_ENERGY, p.energy + consumed);
+    treat.amount = Math.max(0, treat.amount - consumed);
 
     // Rhythmic wet licking sound effect
     if (p.eatLickSoundTimer <= 0) {
       p.eatLickSoundTimer = 0.25;
-      this.sounds.onTreatLick?.(this.soundAt(tip, p));
+      this.sounds.onTreatLick?.(this.soundAt(targetPos, p));
     }
 
     // Tiny creamy puree droplets & happy golden sparkles while licking
     if (p.eatLickParticleTimer <= 0) {
       p.eatLickParticleTimer = 0.22;
       const pureeColor =
-        bestTreat.flavor === 'salmon'
+        treat.flavor === 'salmon'
           ? '#ffab91'
-          : bestTreat.flavor === 'tuna'
+          : treat.flavor === 'tuna'
             ? '#f8a5a0'
             : '#ffe082';
       this.particles.push({
         pos: {
-          x: tip.x + (Math.random() - 0.5) * 10,
-          y: tip.y + (Math.random() - 0.5) * 10,
+          x: targetPos.x + (Math.random() - 0.5) * 10,
+          y: targetPos.y + (Math.random() - 0.5) * 10,
         },
         vel: {
           x: (Math.random() - 0.5) * 48,
@@ -1608,17 +2279,26 @@ export class GameEngine {
     }
 
     // Check if the treat stick was just licked completely clean
-    if (bestTreat.amount <= 0.01) {
-      bestTreat.amount = 0;
-      this.sounds.onTreatFinish?.(this.soundAt(tip, p));
-      this.spawnBurstParticles(tip, '#ffe66d', 12, 160);
-      this.spawnBurstParticles(tip, '#ffb3c6', 8, 120);
+    if (treat.amount <= 0.01) {
+      treat.amount = 0;
+      this.sounds.onTreatFinish?.(this.soundAt(targetPos, p));
+      this.spawnBurstParticles(targetPos, '#ffe66d', 12, 160);
+      this.spawnBurstParticles(targetPos, '#ffb3c6', 8, 120);
+      this.foodNoticeEvents.push({
+        id: this.nextEntityId++,
+        playerId: p.id,
+        pos: { x: targetPos.x, y: targetPos.y },
+        text: 'ALL GONE!',
+        kind: 'finished',
+        timer: 0,
+        duration: 1.0,
+      });
       p.eatHoldGraceTimer = 0;
       p.isEating = false;
       p.eatingTreatId = null;
     }
 
-    return bestTreat;
+    return { targetPos, idealDist: p.radius + 11, kind: 'treat' };
   }
 
   /**
@@ -1693,19 +2373,22 @@ export class GameEngine {
   private applyMeleeHit(attacker: PlayerState, target: PlayerState): void {
     attacker.meleeHitDealt = true;
 
-    // Clean hit interrupts an opponent's un-active melee windup with brief stagger
-    if (target.meleePhase === 'windup') {
-      target.meleePhase = 'idle';
-      target.meleePhaseTimer = 0;
+    const immune = this.hasDamageImmunity(target);
+    if (!immune) {
+      // Clean hit interrupts an opponent's un-active melee windup with brief stagger
+      if (target.meleePhase === 'windup') {
+        target.meleePhase = 'idle';
+        target.meleePhaseTimer = 0;
+      }
+      target.hitstunTimer = Math.max(target.hitstunTimer, MELEE_HITSTUN_DURATION);
     }
-    target.hitstunTimer = Math.max(target.hitstunTimer, MELEE_HITSTUN_DURATION);
 
     const dx = target.pos.x - attacker.pos.x;
     const dy = target.pos.y - attacker.pos.y;
     const dist = Math.hypot(dx, dy);
     const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
     const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
-    const meleeDmg = this.config.meleeDamage * this.getEnergyStatScale(attacker);
+    const meleeDmg = this.config.meleeDamage * this.getEffectiveStatScale(attacker);
     this.damagePlayer(
       target,
       meleeDmg,
@@ -1713,7 +2396,10 @@ export class GameEngine {
       kbDirY * this.config.meleeKnockback,
       'melee'
     );
-    this.hitstopTimer = Math.max(this.hitstopTimer, MELEE_HITSTOP_HIT);
+    this.hitstopTimer = Math.max(
+      this.hitstopTimer,
+      immune ? MELEE_HITSTOP_HIT * 0.5 : MELEE_HITSTOP_HIT
+    );
   }
 
   private applyMeleeClash(p0: PlayerState, p1: PlayerState): void {
@@ -1810,6 +2496,62 @@ export class GameEngine {
           }
         }
       }
+
+      // Break floor mystery boxes on melee swipe
+      const brokenBoxes: BreakableBoxEntity[] = [];
+      for (const box of this.boxes) {
+        if (attacker.z > 48) continue;
+        const bdx = box.pos.x - attacker.pos.x;
+        const bdy = box.pos.y - attacker.pos.y;
+        const bdist = Math.hypot(bdx, bdy);
+        if (bdist - box.radius <= range + 10) {
+          const angToBox = Math.atan2(bdy, bdx);
+          const boxSlack =
+            bdist > 1 ? Math.asin(Math.min(1, (box.radius + 6) / bdist)) : Math.PI;
+          if (
+            Math.abs(normalizeAngle(angToBox - attacker.facingAngle)) <=
+            arcRad * 0.5 + boxSlack
+          ) {
+            const blocked = this.arena.obstacles.some(
+              (obs) => !obs.jumpable && segmentIntersectsRect(attacker.pos, box.pos, obs)
+            );
+            if (!blocked) {
+              brokenBoxes.push(box);
+            }
+          }
+        }
+      }
+      for (const box of brokenBoxes) {
+        this.breakBox(box, attacker);
+      }
+
+      // Swat pushable furniture props (water cup, TV remote, coffee mug) toward the edge!
+      for (const prop of this.pushableProps) {
+        if (prop.state !== 'on-surface' || prop.hitFlashTimer > 0) continue;
+        if (Math.abs(prop.z - attacker.z) > MELEE_MAX_VERTICAL_DIFF + 10) continue;
+        const pdx = prop.pos.x - attacker.pos.x;
+        const pdy = prop.pos.y - attacker.pos.y;
+        const pdist = Math.hypot(pdx, pdy);
+        if (pdist - prop.radius <= range + 14) {
+          const angToProp = Math.atan2(pdy, pdx);
+          const propSlack =
+            pdist > 1 ? Math.asin(Math.min(1, (prop.radius + 10) / pdist)) : Math.PI;
+          if (
+            Math.abs(normalizeAngle(angToProp - attacker.facingAngle)) <=
+            arcRad * 0.5 + propSlack
+          ) {
+            const blocked = this.arena.obstacles.some(
+              (obs) =>
+                !obs.jumpable &&
+                obs.vaultHeight === undefined &&
+                segmentIntersectsRect(attacker.pos, prop.pos, obs)
+            );
+            if (!blocked) {
+              this.swatPushableProp(prop, attacker);
+            }
+          }
+        }
+      }
     }
 
     // 2. Symmetric cat-vs-cat melee hit / Claw Clash evaluation (zero P1 port-priority bias!)
@@ -1897,30 +2639,34 @@ export class GameEngine {
       }
     }
 
-    // 2. Subtle secondary magnetism toward a floor water balloon if not aiming near the opponent
-    if (!hasLockedTarget && assistConeRad > 0 && this.bombs.length > 0) {
-      const balloonCone = Math.min(assistConeRad, (14 * Math.PI) / 180);
-      let bestBomb: BombEntity | null = null;
-      let bestAng = balloonCone;
+    // 2. Subtle secondary magnetism toward a floor water balloon or breakable box if not aiming near the opponent
+    if (
+      !hasLockedTarget &&
+      assistConeRad > 0 &&
+      (this.bombs.length > 0 || this.boxes.length > 0)
+    ) {
+      const secondaryCone = Math.min(assistConeRad, (14 * Math.PI) / 180);
+      let bestTargetPos: Vec2 | null = null;
+      let bestAng = secondaryCone;
       let bestDist = Infinity;
-      for (const bomb of this.bombs) {
-        const bdx = bomb.pos.x - attacker.pos.x;
-        const bdy = bomb.pos.y - attacker.pos.y;
+      for (const item of [...this.bombs, ...this.boxes]) {
+        const bdx = item.pos.x - attacker.pos.x;
+        const bdy = item.pos.y - attacker.pos.y;
         const bDist = Math.hypot(bdx, bdy);
         if (bDist <= 8 || bDist > this.config.dartRange) continue;
-        if (!this.hasClearSpringLOS(attacker.pos, bomb.pos)) continue;
+        if (!this.hasClearSpringLOS(attacker.pos, item.pos)) continue;
         const bAng = Math.atan2(bdy, bdx);
         const diff = Math.abs(normalizeAngle(bAng - attacker.facingAngle));
         if (diff <= bestAng && (diff < bestAng - 0.02 || bDist < bestDist)) {
           bestAng = diff;
           bestDist = bDist;
-          bestBomb = bomb;
+          bestTargetPos = item.pos;
         }
       }
-      if (bestBomb) {
+      if (bestTargetPos) {
         aimBaseAngle = Math.atan2(
-          bestBomb.pos.y - attacker.pos.y,
-          bestBomb.pos.x - attacker.pos.x
+          bestTargetPos.y - attacker.pos.y,
+          bestTargetPos.x - attacker.pos.x
         );
         lockedTargetZ = SPRING_CRUISE_HEIGHT;
         elevationDist = Math.max(24, bestDist - spawnOffset);
@@ -1970,7 +2716,7 @@ export class GameEngine {
         homingTurnedRad: 0,
         distanceTraveled: 0,
         maxRange: this.config.dartRange,
-        damage: this.config.dartDamage * this.getEnergyStatScale(attacker),
+        damage: this.config.dartDamage * this.getEffectiveStatScale(attacker),
         radius: DART_RADIUS,
         bouncesLeft: Math.max(0, Math.round(this.config.dartBounces)),
         hasBounced: false,
@@ -1990,7 +2736,30 @@ export class GameEngine {
     knockbackY: number,
     cause: HitCause
   ): void {
+    // Nine Lives Shield completely ignores all damage!
+    if (this.hasDamageImmunity(target)) {
+      target.shieldBlockTimer = 0.28;
+      // Mild damped knockback preserves physical feel without hurting or staggering
+      target.vel.x += knockbackX * 0.28;
+      target.vel.y += knockbackY * 0.28;
+      target.knockbackVel.x += knockbackX * 0.28;
+      target.knockbackVel.y += knockbackY * 0.28;
+      this.shieldBlockEvents.push({
+        id: this.nextEntityId++,
+        playerId: target.id,
+        pos: { x: target.pos.x, y: target.pos.y },
+        z: target.z,
+        timer: 0,
+        duration: 0.45,
+      });
+      this.sounds.onShieldBlock?.(this.soundAt(target.pos, target));
+      this.spawnBurstParticles(target.pos, '#7ce8ff', 10, 210, target.z + 18);
+      this.spawnBurstParticles(target.pos, '#fff3b0', 6, 170, target.z + 18);
+      return;
+    }
+
     target.hp = Math.max(0, target.hp - damage);
+    target.isHealing = false;
     target.hurtFlashTimer = 0.16;
     target.vel.x += knockbackX;
     target.vel.y += knockbackY;
@@ -2042,9 +2811,20 @@ export class GameEngine {
 
   /** Checks collision only against tall/solid unjumpable obstacles (springs fly over tables/sofas/beds). */
   private collidesWithSolidObstacle(pos: Vec2, radius: number): boolean {
-    return this.arena.obstacles.some(
-      (obs) => !obs.jumpable && circleIntersectsRect(pos, radius, obs)
-    );
+    if (
+      this.arena.obstacles.some(
+        (obs) => !obs.jumpable && circleIntersectsRect(pos, radius, obs)
+      )
+    ) {
+      return true;
+    }
+    if (this.feeder) {
+      const fdx = pos.x - this.feeder.pos.x;
+      const fdy = pos.y - this.feeder.pos.y;
+      const r = radius + this.feeder.bodyRadius;
+      if (fdx * fdx + fdy * fdy < r * r) return true;
+    }
+    return false;
   }
 
   /** A spent spring drops to the floor (or tabletop) and wobbles for a moment before vanishing. */
@@ -2225,6 +3005,18 @@ export class GameEngine {
             this.detonateBombById(hitBomb.id);
             break;
           }
+
+          // Hit a breakable floor mystery box? Smash it open!
+          const hitBox = this.boxes.find(
+            (box) =>
+              Math.hypot(box.pos.x - dart.pos.x, box.pos.y - dart.pos.y) <=
+              box.radius + dart.radius + 4
+          );
+          if (hitBox) {
+            dart.alive = false;
+            this.breakBox(hitBox, this.players[dart.ownerId]);
+            break;
+          }
         }
       }
     }
@@ -2356,6 +3148,11 @@ export class GameEngine {
         (t) => Math.hypot(t.pos.x - candidate.x, t.pos.y - candidate.y) < BOMB_RADIUS + TREAT_RADIUS + 26
       );
       if (nearTreat) continue;
+      const nearBox = this.boxes.some(
+        (bx) => Math.hypot(bx.pos.x - candidate.x, bx.pos.y - candidate.y) < BOMB_RADIUS + BOX_RADIUS + 26
+      );
+      if (nearBox) continue;
+      if (this.isNearFeeder(candidate, BOMB_RADIUS + 34)) continue;
 
       const bomb: BombEntity = {
         id: this.nextEntityId++,
@@ -2370,19 +3167,16 @@ export class GameEngine {
     return null;
   }
 
-  private updateTreats(dt: number): void {
-    // Periodic cat treat stick spawner
-    if (this.config.maxTreats > 0) {
-      this.treatSpawnTimer -= dt;
-      if (this.treatSpawnTimer <= 0) {
-        this.treatSpawnTimer = this.config.treatSpawnInterval;
-        if (this.treats.length < this.config.maxTreats) {
-          const spawned = this.trySpawnTreat();
-          if (spawned) this.sounds.onTreatSpawn?.(this.soundAt(spawned.pos));
-        }
-      }
-    }
+  private isNearFeeder(pt: Vec2, extraPad: number): boolean {
+    if (!this.feeder) return false;
+    const distBody = Math.hypot(pt.x - this.feeder.pos.x, pt.y - this.feeder.pos.y);
+    if (distBody < this.feeder.bodyRadius + extraPad) return true;
+    const distBowl = Math.hypot(pt.x - this.feeder.bowlPos.x, pt.y - this.feeder.bowlPos.y);
+    return distBowl < this.feeder.bowlRadius + extraPad;
+  }
 
+  private updateTreats(dt: number): void {
+    // Cat treat sticks are one-time per round (non-respawnable)
     for (const treat of this.treats) {
       treat.spawnAnimTimer = Math.max(0, treat.spawnAnimTimer - dt);
       treat.openAnimTimer = Math.max(0, treat.openAnimTimer - dt);
@@ -2391,6 +3185,102 @@ export class GameEngine {
 
     // Remove completely eaten treat sticks
     this.treats = this.treats.filter((t) => t.amount > 0.01);
+  }
+
+  private updateFeeder(dt: number): void {
+    const f = this.feeder;
+    if (!f) return;
+
+    f.emptyClinkTimer = Math.max(0, f.emptyClinkTimer - dt);
+    f.pulsePhase += dt * (f.dispenseTimer > 0 ? 7.5 : f.amount > 0.01 ? 3.2 : 1.8);
+
+    // 1. Active dispensing sequence: smoothly pour kibble into the bowl while animation plays
+    if (f.dispenseTimer > 0) {
+      const prevElapsed = f.dispenseDuration - f.dispenseTimer;
+      f.dispenseTimer = Math.max(0, f.dispenseTimer - dt);
+      const nextElapsed = f.dispenseDuration - f.dispenseTimer;
+
+      // Pour food continuously during the active cascade window [FEEDER_POUR_START .. FEEDER_POUR_END]
+      const overlapStart = Math.max(prevElapsed, FEEDER_POUR_START);
+      const overlapEnd = Math.min(nextElapsed, FEEDER_POUR_END);
+      if (overlapEnd > overlapStart && f.dispensePendingFood > 0) {
+        const pourSpan = Math.max(0.1, FEEDER_POUR_END - FEEDER_POUR_START);
+        const portion = Math.max(1, this.config.feederPortionAmount);
+        const addNow = Math.min(
+          f.dispensePendingFood,
+          portion * ((overlapEnd - overlapStart) / pourSpan)
+        );
+        f.dispensePendingFood = Math.max(0, f.dispensePendingFood - addNow);
+        f.amount = Math.min(f.maxAmount, f.amount + addNow);
+
+        // Appetizing golden kibble sparkles while pouring into the bowl
+        this.feederPourParticleTimer -= dt;
+        if (this.feederPourParticleTimer <= 0) {
+          this.feederPourParticleTimer = 0.09;
+          this.particles.push({
+            pos: {
+              x: f.bowlPos.x + (Math.random() - 0.5) * 18,
+              y: f.bowlPos.y + (Math.random() - 0.5) * 18,
+            },
+            z: 10 + Math.random() * 8,
+            vel: {
+              x: (Math.random() - 0.5) * 62,
+              y: (Math.random() - 0.5) * 62,
+            },
+            radius: 2.2 + Math.random() * 1.4,
+            color: Math.random() < 0.55 ? '#ffe082' : '#d69745',
+            alpha: 0.9,
+            timer: 0,
+            duration: 0.28 + Math.random() * 0.14,
+          });
+        }
+      }
+
+      // Flush any rounding remainder when the dispense sequence completes
+      if (f.dispenseTimer <= 0) {
+        if (f.dispensePendingFood > 0) {
+          f.amount = Math.min(f.maxAmount, f.amount + f.dispensePendingFood);
+          f.dispensePendingFood = 0;
+        }
+        if (f.amount >= f.maxAmount - 0.01) {
+          f.amount = f.maxAmount;
+          f.isFull = true;
+          f.timer = 0;
+        }
+      }
+      return;
+    }
+
+    // 2. Countdown to next food release (pauses cleanly when bowl is at max capacity)
+    const interval = Math.max(2, this.config.feederInterval);
+    f.interval = interval;
+    const portion = Math.max(0, this.config.feederPortionAmount);
+    if (portion <= 0) return;
+
+    if (f.amount >= f.maxAmount - 0.01) {
+      f.amount = f.maxAmount;
+      f.isFull = true;
+      f.timer = 0;
+      return;
+    }
+
+    if (f.isFull) {
+      // Cat just ate from a full bowl: resume countdown for the next refill
+      f.isFull = false;
+      f.timer = interval;
+    }
+
+    f.timer -= dt;
+    if (f.timer <= 0) {
+      f.timer = interval;
+      f.dispenseDuration = FEEDER_DISPENSE_DURATION;
+      f.dispenseTimer = FEEDER_DISPENSE_DURATION;
+      f.dispensePendingFood = portion;
+      f.dispenseCount += 1;
+      this.feederPourParticleTimer = 0;
+      this.sounds.onFeederDispense?.(this.soundAt(f.bowlPos));
+      this.spawnBurstParticles(f.bowlPos, '#ffe66d', 8, 120, 14);
+    }
   }
 
   private trySpawnTreat(): TreatStickEntity | null {
@@ -2424,6 +3314,11 @@ export class GameEngine {
         (t) => Math.hypot(t.pos.x - candidate.x, t.pos.y - candidate.y) < 110
       );
       if (nearTreat) continue;
+      const nearBox = this.boxes.some(
+        (bx) => Math.hypot(bx.pos.x - candidate.x, bx.pos.y - candidate.y) < BOX_RADIUS + TREAT_RADIUS + 30
+      );
+      if (nearBox) continue;
+      if (this.isNearFeeder(candidate, TREAT_RADIUS + 46)) continue;
 
       const foodCapacity = Math.max(1, this.config.treatEnergyAmount);
       const treat: TreatStickEntity = {
@@ -2444,6 +3339,538 @@ export class GameEngine {
       return treat;
     }
     return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Breakable Floor Mystery Boxes (Melee or Toy Spring breaks them)
+  // ---------------------------------------------------------------------------
+
+  private updateBreakableBoxes(dt: number): void {
+    const maxBoxes = Math.max(0, Math.round(this.config.maxBreakableBoxes));
+    if (maxBoxes > 0) {
+      this.boxSpawnTimer -= dt;
+      if (this.boxSpawnTimer <= 0) {
+        this.boxSpawnTimer = Math.max(2, this.config.boxSpawnInterval);
+        if (this.boxes.length < maxBoxes) {
+          this.trySpawnBreakableBox();
+        }
+      }
+    }
+
+    for (const box of this.boxes) {
+      box.spawnAnimTimer = Math.max(0, box.spawnAnimTimer - dt);
+      box.pulsePhase += dt * 2.8;
+    }
+  }
+
+  private trySpawnBreakableBox(): BreakableBoxEntity | null {
+    const pad = 82;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const candidate: Vec2 = {
+        x: pad + Math.random() * (this.arena.width - pad * 2),
+        y: pad + Math.random() * (this.arena.height - pad * 2),
+      };
+
+      const hitsObstacle = this.arena.obstacles.some((obs) =>
+        circleIntersectsRect(candidate, BOX_RADIUS + 26, obs)
+      );
+      if (hitsObstacle) continue;
+
+      const nearPlayer = this.players.some(
+        (p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 115
+      );
+      if (nearPlayer) continue;
+
+      const nearBomb = this.bombs.some(
+        (b) => Math.hypot(b.pos.x - candidate.x, b.pos.y - candidate.y) < BOMB_RADIUS + BOX_RADIUS + 30
+      );
+      if (nearBomb) continue;
+
+      const nearTreat = this.treats.some(
+        (t) => Math.hypot(t.pos.x - candidate.x, t.pos.y - candidate.y) < TREAT_RADIUS + BOX_RADIUS + 30
+      );
+      if (nearTreat) continue;
+
+      const nearBox = this.boxes.some(
+        (bx) => Math.hypot(bx.pos.x - candidate.x, bx.pos.y - candidate.y) < 125
+      );
+      if (nearBox) continue;
+
+      const nearTome = this.tomes.some(
+        (tm) => Math.hypot(tm.pos.x - candidate.x, tm.pos.y - candidate.y) < 75
+      );
+      if (nearTome) continue;
+      if (this.isNearFeeder(candidate, BOX_RADIUS + 46)) continue;
+
+      const box: BreakableBoxEntity = {
+        id: this.nextEntityId++,
+        pos: candidate,
+        radius: BOX_RADIUS,
+        angle: (Math.random() - 0.5) * 0.55,
+        spawnAnimTimer: 0.3,
+        pulsePhase: Math.random() * Math.PI * 2,
+      };
+      this.boxes.push(box);
+      return box;
+    }
+    return null;
+  }
+
+  private breakBox(box: BreakableBoxEntity, attacker?: PlayerState): void {
+    const idx = this.boxes.findIndex((b) => b.id === box.id);
+    if (idx === -1) return;
+    this.boxes.splice(idx, 1);
+
+    this.sounds.onBoxBreak?.(this.soundAt(box.pos, attacker));
+    this.spawnBurstParticles(box.pos, '#d4a373', 14, 210, 12);
+    this.spawnBurstParticles(box.pos, '#ffd166', 10, 180, 14);
+    this.spawnBurstParticles(box.pos, '#c77dff', 8, 160, 14);
+
+    const dropChance = Math.max(0, Math.min(100, this.config.tomeDropChancePct));
+    const droppedTome =
+      this.tomes.length < MAX_TOMES_ON_MAP && Math.random() * 100 < dropChance;
+    if (droppedTome) {
+      this.spawnTomeAt(box.pos, 0);
+    }
+
+    this.propBreakEvents.push({
+      id: this.nextEntityId++,
+      kind: 'box',
+      pos: { x: box.pos.x, y: box.pos.y },
+      z: 14,
+      droppedTome,
+      timer: 0,
+      duration: 0.55,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pushable Furniture Props (Water Cup, TV Remote, Coffee Mug) + Anti-Corner Physics
+  // ---------------------------------------------------------------------------
+
+  private updatePushableProps(dt: number): void {
+    const maxProps = Math.max(0, Math.round(this.config.maxPushableProps));
+    if (maxProps > 0 && this.furnitureSurfaces.length > 0) {
+      this.propSpawnTimer -= dt;
+      if (this.propSpawnTimer <= 0) {
+        this.propSpawnTimer = Math.max(2, this.config.propSpawnInterval);
+        if (this.pushableProps.length < maxProps) {
+          this.trySpawnPushableProp();
+        }
+      }
+    }
+
+    const toShatter: PushablePropEntity[] = [];
+
+    for (const prop of this.pushableProps) {
+      prop.spawnAnimTimer = Math.max(0, prop.spawnAnimTimer - dt);
+      prop.hitFlashTimer = Math.max(0, prop.hitFlashTimer - dt);
+      prop.pulsePhase += dt * 3.1;
+
+      const surf = this.furnitureSurfaces.find(
+        (s) => s.obstacleIndex === prop.surfaceIndex
+      );
+
+      if (prop.state === 'on-surface' && surf) {
+        // Horizontal sliding across tabletop / sofa cushion
+        prop.pos.x += prop.vel.x * dt;
+        prop.pos.y += prop.vel.y * dt;
+
+        const slideDrag = Math.exp(-3.1 * dt);
+        prop.vel.x *= slideDrag;
+        prop.vel.y *= slideDrag;
+        if (Math.hypot(prop.vel.x, prop.vel.y) < 4) {
+          prop.vel.x = 0;
+          prop.vel.y = 0;
+        }
+
+        // Little vertical hop & spin when swatted
+        if (prop.z > surf.surfaceHeight || Math.abs(prop.vz) > 1) {
+          prop.z += prop.vz * dt;
+          prop.vz -= 1100 * dt;
+          if (prop.z <= surf.surfaceHeight) {
+            prop.z = surf.surfaceHeight;
+            prop.vz = Math.abs(prop.vz) > 95 ? -prop.vz * 0.22 : 0;
+          }
+        } else {
+          prop.z = surf.surfaceHeight;
+        }
+
+        prop.angle = normalizeAngle(prop.angle + prop.spinRate * dt);
+        prop.spinRate *= Math.exp(-5.0 * dt);
+        prop.tiltX *= Math.exp(-8.0 * dt);
+        prop.tiltZ *= Math.exp(-8.0 * dt);
+
+        // Anti-corner elastic rebound & clearance margin against BLOCKED edges
+        // (sofa/armchair backrests & armrests can NEVER trap or wedge a prop!)
+        const edgeInfo = getNearestOpenEdgeDir(surf, prop.pos);
+        const blockedMargin = 16;
+        let hitBlocked = false;
+
+        if (!surf.openWest && prop.pos.x < surf.playMinX + blockedMargin) {
+          prop.pos.x = surf.playMinX + blockedMargin;
+          if (prop.vel.x < 0) prop.vel.x = Math.abs(prop.vel.x) * 0.72 + 95;
+          hitBlocked = true;
+        }
+        if (!surf.openEast && prop.pos.x > surf.playMaxX - blockedMargin) {
+          prop.pos.x = surf.playMaxX - blockedMargin;
+          if (prop.vel.x > 0) prop.vel.x = -Math.abs(prop.vel.x) * 0.72 - 95;
+          hitBlocked = true;
+        }
+        if (!surf.openNorth && prop.pos.y < surf.playMinY + blockedMargin) {
+          prop.pos.y = surf.playMinY + blockedMargin;
+          if (prop.vel.y < 0) prop.vel.y = Math.abs(prop.vel.y) * 0.72 + 95;
+          hitBlocked = true;
+        }
+        if (!surf.openSouth && prop.pos.y > surf.playMaxY - blockedMargin) {
+          prop.pos.y = surf.playMaxY - blockedMargin;
+          if (prop.vel.y > 0) prop.vel.y = -Math.abs(prop.vel.y) * 0.72 - 95;
+          hitBlocked = true;
+        }
+
+        if (hitBlocked) {
+          // Cushion bounce redirects prop toward the nearest open drop edge!
+          prop.vel.x += edgeInfo.dir.x * 145;
+          prop.vel.y += edgeInfo.dir.y * 145;
+          prop.vz = Math.max(prop.vz, 75);
+          this.spawnBurstParticles(prop.pos, '#ffe66d', 4, 80, prop.z + 6);
+        }
+
+        // Check if prop crossed an OPEN drop edge -> launch into tumble fall to floor!
+        let dropDirX = 0;
+        let dropDirY = 0;
+        if (surf.openNorth && prop.pos.y < surf.obs.y - 2) dropDirY = -1;
+        else if (surf.openSouth && prop.pos.y > surf.obs.y + surf.obs.h + 2) dropDirY = 1;
+        else if (surf.openWest && prop.pos.x < surf.obs.x - 2) dropDirX = -1;
+        else if (surf.openEast && prop.pos.x > surf.obs.x + surf.obs.w + 2) dropDirX = 1;
+
+        if (dropDirX !== 0 || dropDirY !== 0) {
+          prop.state = 'falling';
+          // Ensure enough outward horizontal carry so it clears the furniture rim & lands cleanly on open floor
+          const outwardSpd = prop.vel.x * dropDirX + prop.vel.y * dropDirY;
+          if (outwardSpd < 135) {
+            const boost = 135 - outwardSpd;
+            prop.vel.x += dropDirX * boost;
+            prop.vel.y += dropDirY * boost;
+          }
+          prop.vz = Math.max(prop.vz, 65);
+          if (Math.abs(prop.spinRate) < 5) {
+            prop.spinRate = (Math.random() < 0.5 ? -1 : 1) * 9.5;
+          }
+        } else {
+          prop.nearestEdgeDir = getNearestOpenEdgeDir(surf, prop.pos).dir;
+        }
+      } else {
+        // Tumbling off the edge to the floor!
+        const fallDrag = Math.exp(-2.6 * dt);
+        prop.vel.x *= fallDrag;
+        prop.vel.y *= fallDrag;
+        prop.pos.x += prop.vel.x * dt;
+        prop.pos.y += prop.vel.y * dt;
+
+        // Keep falling prop cleanly inside outer walls & away from tall solid obstacles
+        for (const obs of this.arena.obstacles) {
+          if (obs.jumpable) continue;
+          resolveCircleRectCollision(prop.pos, prop.vel, prop.radius, obs);
+        }
+
+        prop.vz -= 1380 * dt;
+        prop.z += prop.vz * dt;
+        prop.angle = normalizeAngle(prop.angle + prop.spinRate * dt);
+        prop.tiltX += 8.8 * dt;
+        prop.tiltZ += 6.4 * dt;
+
+        if (prop.z <= 0) {
+          prop.z = 0;
+          toShatter.push(prop);
+        }
+      }
+    }
+
+    for (const prop of toShatter) {
+      this.shatterPushableProp(prop);
+    }
+  }
+
+  private trySpawnPushableProp(): PushablePropEntity | null {
+    if (this.furnitureSurfaces.length === 0) return null;
+
+    // Count existing props per surface to distribute nicely across coffee table, sofa & armchairs
+    const surfaceCounts = this.furnitureSurfaces.map((surf) => ({
+      surf,
+      count: this.pushableProps.filter((p) => p.surfaceIndex === surf.obstacleIndex).length,
+    }));
+
+    // Prefer surfaces with fewer props; break ties favoring coffee-table & sofa-main first
+    surfaceCounts.sort((a, b) => {
+      if (a.count !== b.count) return a.count - b.count;
+      const rank = (prop?: string) =>
+        prop === 'coffee-table' ? 0 : prop === 'sofa-main' ? 1 : 2;
+      return rank(a.surf.obs.prop) - rank(b.surf.obs.prop) + (Math.random() - 0.5) * 0.4;
+    });
+
+    // Pick a kind that keeps good visual variety (water cup, remote, coffee mug)
+    const kindCounts = new Map<PushablePropKind, number>();
+    for (const k of PUSHABLE_PROP_KINDS) kindCounts.set(k, 0);
+    for (const p of this.pushableProps) {
+      kindCounts.set(p.kind, (kindCounts.get(p.kind) ?? 0) + 1);
+    }
+    const minKindCount = Math.min(...kindCounts.values());
+    const candidateKinds = PUSHABLE_PROP_KINDS.filter(
+      (k) => (kindCounts.get(k) ?? 0) === minKindCount
+    );
+    const kind = candidateKinds[Math.floor(Math.random() * candidateKinds.length)];
+
+    for (const { surf } of surfaceCounts) {
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const candidate: Vec2 = {
+          x: surf.spawnMinX + Math.random() * (surf.spawnMaxX - surf.spawnMinX),
+          y: surf.spawnMinY + Math.random() * (surf.spawnMaxY - surf.spawnMinY),
+        };
+
+        const nearProp = this.pushableProps.some(
+          (p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 58
+        );
+        if (nearProp) continue;
+
+        const nearPlayer = this.players.some(
+          (p) =>
+            p.z > 20 &&
+            Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 52
+        );
+        if (nearPlayer) continue;
+
+        const edgeInfo = getNearestOpenEdgeDir(surf, candidate);
+        const prop: PushablePropEntity = {
+          id: this.nextEntityId++,
+          kind,
+          surfaceIndex: surf.obstacleIndex,
+          pos: candidate,
+          vel: { x: 0, y: 0 },
+          z: surf.surfaceHeight,
+          vz: 0,
+          angle: Math.random() * Math.PI * 2,
+          tiltX: 0,
+          tiltZ: 0,
+          spinRate: 0,
+          radius: PUSHABLE_PROP_RADIUS,
+          state: 'on-surface',
+          swatCount: 0,
+          hitFlashTimer: 0,
+          spawnAnimTimer: 0.3,
+          pulsePhase: Math.random() * Math.PI * 2,
+          nearestEdgeDir: edgeInfo.dir,
+        };
+        this.pushableProps.push(prop);
+        return prop;
+      }
+    }
+    return null;
+  }
+
+  private swatPushableProp(prop: PushablePropEntity, attacker: PlayerState): void {
+    const surf = this.furnitureSurfaces.find(
+      (s) => s.obstacleIndex === prop.surfaceIndex
+    );
+
+    const pdx = prop.pos.x - attacker.pos.x;
+    const pdy = prop.pos.y - attacker.pos.y;
+    const pdist = Math.hypot(pdx, pdy) || 1;
+    const fx = Math.cos(attacker.facingAngle);
+    const fy = Math.sin(attacker.facingAngle);
+
+    // Blend attacker->prop direction with facing angle for intuitive swats
+    let dirX = (pdx / pdist) * 0.45 + fx * 0.55;
+    let dirY = (pdy / pdist) * 0.45 + fy * 0.55;
+    const dirLen = Math.hypot(dirX, dirY) || 1;
+    dirX /= dirLen;
+    dirY /= dirLen;
+
+    let swatSpeed = 335;
+
+    if (surf) {
+      const edgeInfo = getNearestOpenEdgeDir(surf, prop.pos);
+      const pushesBlockedNorth = !surf.openNorth && dirY < -0.15;
+      const pushesBlockedSouth = !surf.openSouth && dirY > 0.15;
+      const pushesBlockedWest = !surf.openWest && dirX < -0.15;
+      const pushesBlockedEast = !surf.openEast && dirX > 0.15;
+      const pushesIntoBlocker =
+        pushesBlockedNorth ||
+        pushesBlockedSouth ||
+        pushesBlockedWest ||
+        pushesBlockedEast;
+
+      const dotOpen = dirX * edgeInfo.dir.x + dirY * edgeInfo.dir.y;
+
+      if (prop.swatCount >= 1) {
+        // Anti-stuck guarantee: 2nd+ swat hooks cleanly toward the nearest open drop edge
+        // with guaranteed velocity to slide off the furniture!
+        dirX = dirX * 0.18 + edgeInfo.dir.x * 0.82;
+        dirY = dirY * 0.18 + edgeInfo.dir.y * 0.82;
+        const nLen = Math.hypot(dirX, dirY) || 1;
+        dirX /= nLen;
+        dirY /= nLen;
+        swatSpeed = Math.max(350, edgeInfo.dist * 3.5 + 185);
+      } else if (pushesIntoBlocker || dotOpen < -0.25) {
+        // Cat paw-hook deflection: swatting from the front toward a backrest/armrest
+        // flicks the item sideways/outward toward the open drop edge instead of wedging it!
+        dirX = dirX * 0.25 + edgeInfo.dir.x * 0.75;
+        dirY = dirY * 0.25 + edgeInfo.dir.y * 0.75;
+        const nLen = Math.hypot(dirX, dirY) || 1;
+        dirX /= nLen;
+        dirY /= nLen;
+        swatSpeed = Math.max(320, edgeInfo.dist * 2.8 + 150);
+      } else if (dotOpen > 0.35) {
+        // Gentle edge-snap assist when already swatting roughly toward an open edge
+        dirX = dirX * 0.72 + edgeInfo.dir.x * 0.28;
+        dirY = dirY * 0.72 + edgeInfo.dir.y * 0.28;
+        const nLen = Math.hypot(dirX, dirY) || 1;
+        dirX /= nLen;
+        dirY /= nLen;
+      }
+    }
+
+    prop.vel.x = dirX * swatSpeed;
+    prop.vel.y = dirY * swatSpeed;
+    prop.vz = 98;
+    prop.spinRate = (Math.random() < 0.5 ? -1 : 1) * (8.5 + Math.random() * 5.5);
+    prop.tiltX = (Math.random() - 0.5) * 0.5;
+    prop.tiltZ = (Math.random() - 0.5) * 0.5;
+    prop.hitFlashTimer = 0.18;
+    prop.swatCount += 1;
+
+    this.sounds.onPropPush?.(this.soundAt(prop.pos, attacker), prop.kind);
+    this.spawnBurstParticles(prop.pos, '#fff3b0', 7, 130, prop.z + 8);
+  }
+
+  private shatterPushableProp(prop: PushablePropEntity): void {
+    const idx = this.pushableProps.findIndex((p) => p.id === prop.id);
+    if (idx === -1) return;
+    this.pushableProps.splice(idx, 1);
+
+    // Ensure final floor shatter position is clear of any obstacles so a dropped tome is easily reachable
+    const safePos = this.findSafeFloorPosNear(prop.pos, TOME_RADIUS + 8);
+
+    this.sounds.onPropBreak?.(this.soundAt(safePos), prop.kind);
+    if (prop.kind === 'water-cup') {
+      this.spawnBurstParticles(safePos, '#8fd8ff', 18, 240, 6);
+      this.spawnBurstParticles(safePos, '#e0f7ff', 12, 190, 8);
+    } else if (prop.kind === 'remote') {
+      this.spawnBurstParticles(safePos, '#353b45', 14, 220, 6);
+      this.spawnBurstParticles(safePos, '#ff5964', 7, 180, 8);
+      this.spawnBurstParticles(safePos, '#ffd166', 6, 170, 8);
+    } else {
+      this.spawnBurstParticles(safePos, '#fff3e2', 14, 220, 6);
+      this.spawnBurstParticles(safePos, '#7a4b2a', 10, 180, 8);
+    }
+
+    const dropChance = Math.max(0, Math.min(100, this.config.tomeDropChancePct));
+    const droppedTome =
+      this.tomes.length < MAX_TOMES_ON_MAP && Math.random() * 100 < dropChance;
+    if (droppedTome) {
+      this.spawnTomeAt(safePos, 0);
+    }
+
+    this.propBreakEvents.push({
+      id: this.nextEntityId++,
+      kind: prop.kind,
+      pos: { x: safePos.x, y: safePos.y },
+      z: 6,
+      droppedTome,
+      timer: 0,
+      duration: 0.55,
+    });
+  }
+
+  /** Pushes a floor position cleanly out of any arena obstacles so pickups are always reachable. */
+  private findSafeFloorPosNear(origin: Vec2, radius: number): Vec2 {
+    const pos: Vec2 = {
+      x: Math.max(54, Math.min(this.arena.width - 54, origin.x)),
+      y: Math.max(54, Math.min(this.arena.height - 54, origin.y)),
+    };
+    const dummyVel: Vec2 = { x: 0, y: 0 };
+    for (let iter = 0; iter < 4; iter++) {
+      let moved = false;
+      for (const obs of this.arena.obstacles) {
+        if (resolveCircleRectCollision(pos, dummyVel, radius, obs)) {
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    return pos;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Meowgic Tome Power-Up Drops & Touch Pickups
+  // ---------------------------------------------------------------------------
+
+  private spawnTomeAt(origin: Vec2, groundZ = 0): MagicTomeEntity {
+    const pos = groundZ <= 1 ? this.findSafeFloorPosNear(origin, TOME_RADIUS + 6) : { ...origin };
+    const tome: MagicTomeEntity = {
+      id: this.nextEntityId++,
+      pos,
+      vel: { x: 0, y: 0 },
+      z: groundZ + 6,
+      vz: 245,
+      groundZ,
+      radius: TOME_RADIUS,
+      pickupDelay: 0.24,
+      bobPhase: Math.random() * Math.PI * 2,
+      spawnAnimTimer: 0.36,
+    };
+    this.tomes.push(tome);
+    this.sounds.onTomeSpawn?.(this.soundAt(pos));
+    this.spawnBurstParticles(pos, '#c77dff', 14, 195, groundZ + 14);
+    this.spawnBurstParticles(pos, '#ffd166', 10, 165, groundZ + 14);
+    return tome;
+  }
+
+  private updateTomes(dt: number): void {
+    const pickedIds = new Set<number>();
+
+    for (const tome of this.tomes) {
+      tome.pickupDelay = Math.max(0, tome.pickupDelay - dt);
+      tome.spawnAnimTimer = Math.max(0, tome.spawnAnimTimer - dt);
+      tome.bobPhase += dt * 3.8;
+
+      if (tome.z > tome.groundZ || Math.abs(tome.vz) > 1) {
+        tome.z += tome.vz * dt;
+        tome.vz -= 1050 * dt;
+        if (tome.z <= tome.groundZ) {
+          tome.z = tome.groundZ;
+          tome.vz = Math.abs(tome.vz) > 110 ? -tome.vz * 0.28 : 0;
+        }
+      } else {
+        tome.z = tome.groundZ;
+      }
+
+      if (tome.pickupDelay > 0) continue;
+
+      // Check if either cat touches the Meowgic Tome
+      for (const p of this.players) {
+        if (p.hp <= 0) continue;
+        if (Math.abs(p.z - tome.z) > 46) continue;
+        const dist = Math.hypot(p.pos.x - tome.pos.x, p.pos.y - tome.pos.y);
+        if (dist <= p.radius + tome.radius + 4) {
+          const roll = Math.random();
+          const buff: CatBuffKind =
+            roll < 1 / 3
+              ? 'zoomies'
+              : roll < 2 / 3
+                ? 'nine-lives'
+                : 'healing-pack';
+
+          pickedIds.add(tome.id);
+          this.grantTomeBuff(p.id, buff);
+          break;
+        }
+      }
+    }
+
+    if (pickedIds.size > 0) {
+      this.tomes = this.tomes.filter((t) => !pickedIds.has(t.id));
+    }
   }
 
   private spawnBurstParticles(
@@ -2489,6 +3916,26 @@ export class GameEngine {
       cl.timer += dt;
     }
     this.clashes = this.clashes.filter((cl) => cl.timer < cl.duration);
+
+    for (const ev of this.buffPickupEvents) {
+      ev.timer += dt;
+    }
+    this.buffPickupEvents = this.buffPickupEvents.filter((ev) => ev.timer < ev.duration);
+
+    for (const ev of this.propBreakEvents) {
+      ev.timer += dt;
+    }
+    this.propBreakEvents = this.propBreakEvents.filter((ev) => ev.timer < ev.duration);
+
+    for (const ev of this.shieldBlockEvents) {
+      ev.timer += dt;
+    }
+    this.shieldBlockEvents = this.shieldBlockEvents.filter((ev) => ev.timer < ev.duration);
+
+    for (const ev of this.foodNoticeEvents) {
+      ev.timer += dt;
+    }
+    this.foodNoticeEvents = this.foodNoticeEvents.filter((ev) => ev.timer < ev.duration);
 
     for (const pt of this.particles) {
       pt.timer += dt;

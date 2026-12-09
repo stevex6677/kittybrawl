@@ -13,11 +13,13 @@ export const DEFAULT_CONFIG: GameConfig = {
   energyDrainMinutes: 2,
   energyMinPct: 50,
 
-  // Cat Treat Sticks
-  treatSpawnInterval: 8,
-  maxTreats: 3,
+  // Cat Treat Sticks (one-time per round, non-respawnable) & Automatic Feeder
+  maxTreats: 2,
   treatEnergyAmount: 60,
-  treatEatRate: 25,
+  treatEatRate: 10,
+  feederInterval: 30,
+  feederPortionAmount: 60,
+  feederMaxFood: 240,
 
   // Movement, Impulse & Ground Friction
   maxSpeed: 260,
@@ -61,6 +63,26 @@ export const DEFAULT_CONFIG: GameConfig = {
   bombBlastRadius: 82,
   bombSpawnInterval: 3.5,
   maxBombs: 6,
+
+  // Meowgic Tomes, Breakable Floor Boxes & Pushable Furniture Props
+  tomeBuffDuration: 20,
+  tomeZoomiesBonusPct: 30,
+  tomeHealPackAmount: 50,
+  tomeHealRate: 5,
+  tomeDropChancePct: 75,
+  maxBreakableBoxes: 2,
+  boxSpawnInterval: 16,
+  maxPushableProps: 2,
+  propSpawnInterval: 16,
+
+  // Dynamic Camera
+  cameraDynamicEnabled: true,
+  cameraMinViewPct: 58,
+  cameraCharPadding: 165,
+  cameraPanSmooth: 5.5,
+  cameraZoomInSmooth: 2.8,
+  cameraZoomOutSmooth: 7.5,
+  cameraLookAhead: 0.1,
 };
 
 export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
@@ -76,6 +98,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 'Space',
       melee: 'KeyH',
       dart: 'KeyF',
+      heal: 'KeyE',
     },
     gamepad: {
       gamepadIndex: 0,
@@ -90,6 +113,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 1, // East button (A on Switch / Circle)
       melee: 2, // West button (Y / Square)
       dart: 3, // North button (X / Triangle)
+      heal: 4, // L / SL shoulder (Healing Pack self-lick)
     },
   },
   {
@@ -104,6 +128,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 'ShiftRight',
       melee: 'KeyK',
       dart: 'KeyL',
+      heal: 'KeyI',
     },
     gamepad: {
       gamepadIndex: 1,
@@ -118,6 +143,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 1,
       melee: 2,
       dart: 3,
+      heal: 4,
     },
   },
 ];

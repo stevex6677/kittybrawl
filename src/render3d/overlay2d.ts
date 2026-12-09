@@ -1,7 +1,15 @@
 import { GameEngine, MAX_ENERGY } from '../engine';
 import { BREEDS } from '../render/cat';
 import { hexToRgb, View } from '../render/view';
-import { ClashEffect, ExplosionEffect, TreatStickEntity } from '../types';
+import {
+  BuffPickupEvent,
+  ClashEffect,
+  ExplosionEffect,
+  FoodNoticeEvent,
+  PropBreakEvent,
+  ShieldBlockEvent,
+  TreatStickEntity,
+} from '../types';
 import { ObliqueOrthoCameraRig } from './camera';
 
 interface FloatText3D {
@@ -19,7 +27,11 @@ interface FloatText3D {
 const HIT_WORDS = ['HISS!', 'MRRP?!', 'BONK!', 'MEOW!', 'MROW!', 'PFFT!', 'NYA!'];
 const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
 const LICK_WORDS = ['MLEM!', 'NOM~', 'YUM!', 'PURR~'];
+const HEAL_WORDS = ['PURR~', 'LICK~', 'GROOM~', 'COZY!'];
+const CRUNCH_WORDS = ['CRONCH!', 'NOM NOM!', 'MUNCH!', 'YUM!'];
+const FEEDER_DROP_WORDS = ['DINNER TIME!', 'KIBBLE DROP!', 'DING! FOOD!'];
 const CLASH_WORDS = ['CLASH!', 'PARRY!', 'CLANG!'];
+const SHIELD_WORDS = ['IMMUNE!', 'BLOCKED!', 'NOPE!', 'NINE LIVES!'];
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 const rgba = (hex: string, a: number): string => `rgba(${hexToRgb(hex)},${a})`;
@@ -46,9 +58,21 @@ export class Overlay2DHud {
   private seenExplosions = new WeakSet<ExplosionEffect>();
   private seenClashes = new WeakSet<ClashEffect>();
   private seenOpenedTreats = new WeakSet<TreatStickEntity>();
+  private seenBuffPickups = new WeakSet<BuffPickupEvent>();
+  private seenPropBreaks = new WeakSet<PropBreakEvent>();
+  private seenShieldBlocks = new WeakSet<ShieldBlockEvent>();
+  private seenFoodNotices = new WeakSet<FoodNoticeEvent>();
   private hasOpenedTreatOnce = false;
   private hasEatenTreatOnce = false;
+  private hasEatenFeederOnce = false;
+  private hasBrokenBoxOnce = false;
+  private hasPushedPropOnce = false;
+  private lastFeederDispenseCount = 0;
+  private feederHintTimer = 0;
   private lickWordCooldown: [number, number] = [0, 0];
+  private healWordCooldown: [number, number] = [0, 0];
+  private healAccum: [number, number] = [0, 0];
+  private buffBarLift: [number, number] = [0, 0];
   private lastSimTime = 0;
 
   public shake = 0;
@@ -82,6 +106,19 @@ export class Overlay2DHud {
     for (const t of engine.treats) {
       if (t.opened) this.seenOpenedTreats.add(t);
     }
+    for (const ev of engine.buffPickupEvents) {
+      this.seenBuffPickups.add(ev);
+    }
+    for (const ev of engine.propBreakEvents) {
+      this.seenPropBreaks.add(ev);
+    }
+    for (const ev of engine.shieldBlockEvents) {
+      this.seenShieldBlocks.add(ev);
+    }
+    for (const ev of engine.foodNoticeEvents) {
+      this.seenFoodNotices.add(ev);
+    }
+    this.lastFeederDispenseCount = engine.feeder.dispenseCount;
   }
 
   public clearTransient(engine: GameEngine): void {
@@ -89,7 +126,12 @@ export class Overlay2DHud {
     this.shake = 0;
     this.flash = 0;
     this.lickWordCooldown = [0, 0];
+    this.healWordCooldown = [0, 0];
+    this.healAccum = [0, 0];
+    this.buffBarLift = [0, 0];
     this.prevHp = [engine.players[0].hp, engine.players[1].hp];
+    this.lastFeederDispenseCount = engine.feeder.dispenseCount;
+    this.feederHintTimer = 0;
   }
 
   public resize(widthPx: number, heightPx: number): void {
@@ -132,6 +174,16 @@ export class Overlay2DHud {
     }
 
     for (const p of engine.players) {
+      // Smoothly lift overhead HP/Energy bar above the cat's 3D Fire Crown / Shield Halo so they never overlap
+      const targetLift =
+        p.hp > 0 && p.activeBuff && p.buffTimer > 0
+          ? p.activeBuff === 'zoomies'
+            ? 24
+            : 20
+          : 0;
+      this.buffBarLift[p.id] +=
+        (targetLift - this.buffBarLift[p.id]) * Math.min(1, dt * 14);
+
       const lost = this.prevHp[p.id] - p.hp;
       if (lost > 0.01) {
         this.texts.push({
@@ -158,28 +210,121 @@ export class Overlay2DHud {
           });
         }
         this.shake = Math.max(this.shake, 4 + Math.min(6, lost * 0.18));
+        this.healAccum[p.id] = 0;
+      } else if (lost < -0.001) {
+        this.healAccum[p.id] += -lost;
+        if (this.healAccum[p.id] >= 5 || (!p.isHealing && this.healAccum[p.id] >= 1)) {
+          const shown = Math.round(this.healAccum[p.id]);
+          this.healAccum[p.id] = Math.max(0, this.healAccum[p.id] - shown);
+          if (shown > 0) {
+            this.texts.push({
+              worldX: p.pos.x + (Math.random() - 0.5) * 18,
+              worldY: p.z + 58,
+              worldZ: p.pos.y,
+              vx: (Math.random() - 0.5) * 16,
+              text: `+${shown}`,
+              color: '#34d399',
+              life: 0,
+              max: 0.9,
+            });
+          }
+        }
+      } else if (!p.isHealing && this.healAccum[p.id] >= 1) {
+        const shown = Math.round(this.healAccum[p.id]);
+        this.healAccum[p.id] = 0;
+        if (shown > 0) {
+          this.texts.push({
+            worldX: p.pos.x + (Math.random() - 0.5) * 16,
+            worldY: p.z + 58,
+            worldZ: p.pos.y,
+            vx: (Math.random() - 0.5) * 14,
+            text: `+${shown}`,
+            color: '#34d399',
+            life: 0,
+            max: 0.9,
+          });
+        }
       }
       this.prevHp[p.id] = p.hp;
 
-      // Occasional cute "MLEM!" / "NOM~" bubble while licking a treat stick
+      // Cozy "PURR~" / "LICK~" bubbles while self-grooming with a Healing Pack
+      this.healWordCooldown[p.id] = Math.max(0, this.healWordCooldown[p.id] - simDt);
+      if (p.isHealing && this.healWordCooldown[p.id] <= 0) {
+        this.healWordCooldown[p.id] = 1.3 + Math.random() * 0.6;
+        this.texts.push({
+          worldX: p.pos.x + (Math.random() - 0.5) * 18,
+          worldY: p.z + 64,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 14,
+          text: HEAL_WORDS[Math.floor(Math.random() * HEAL_WORDS.length)],
+          color: '#34d399',
+          life: 0,
+          max: 0.9,
+          comic: true,
+        });
+      }
+
+      // Occasional cute "MLEM!" / "CRONCH!" bubble while eating a treat stick or feeder bowl
       this.lickWordCooldown[p.id] = Math.max(0, this.lickWordCooldown[p.id] - simDt);
       if (p.isEating) {
-        this.hasEatenTreatOnce = true;
+        if (p.eatingFeeder) this.hasEatenFeederOnce = true;
+        else this.hasEatenTreatOnce = true;
       }
       if (p.isEating && this.lickWordCooldown[p.id] <= 0) {
         this.lickWordCooldown[p.id] = 1.15 + Math.random() * 0.65;
+        const words = p.eatingFeeder ? CRUNCH_WORDS : LICK_WORDS;
         this.texts.push({
           worldX: p.pos.x + (Math.random() - 0.5) * 16,
           worldY: 56,
           worldZ: p.pos.y,
           vx: (Math.random() - 0.5) * 18,
-          text: LICK_WORDS[Math.floor(Math.random() * LICK_WORDS.length)],
-          color: '#2eb872',
+          text: words[Math.floor(Math.random() * words.length)],
+          color: p.eatingFeeder ? '#f5b74c' : '#2eb872',
           life: 0,
           max: 0.85,
           comic: true,
         });
       }
+    }
+
+    // Pop a joyful dinner-bell callout whenever the Automatic Feeder starts dispensing food
+    this.feederHintTimer = Math.max(0, this.feederHintTimer - simDt);
+    if (engine.feeder.dispenseCount !== this.lastFeederDispenseCount) {
+      const increased = engine.feeder.dispenseCount > this.lastFeederDispenseCount;
+      this.lastFeederDispenseCount = engine.feeder.dispenseCount;
+      if (increased) {
+        if (!this.hasEatenFeederOnce) {
+          this.feederHintTimer = 5.0;
+        }
+        this.texts.push({
+          worldX: engine.feeder.pos.x,
+          worldY: 84,
+          worldZ: engine.feeder.pos.y,
+          vx: 0,
+          text: FEEDER_DROP_WORDS[engine.feeder.dispenseCount % FEEDER_DROP_WORDS.length],
+          color: '#ffd166',
+          life: 0,
+          max: 1.25,
+          comic: true,
+        });
+      }
+    }
+
+    // Pop unmistakable "NO FOOD!" / "NO FOOD LEFT!" callouts when trying to eat an empty bowl or finishing food
+    for (const ev of engine.foodNoticeEvents) {
+      if (this.seenFoodNotices.has(ev)) continue;
+      this.seenFoodNotices.add(ev);
+      this.texts.push({
+        worldX: ev.pos.x,
+        worldY: (ev.z ?? 0) + 42,
+        worldZ: ev.pos.y,
+        vx: (Math.random() - 0.5) * 14,
+        text: ev.text,
+        color: ev.kind === 'empty' ? '#ff7b89' : '#ffd166',
+        life: 0,
+        max: 1.05,
+        comic: true,
+      });
     }
 
     for (const cl of engine.clashes) {
@@ -219,6 +364,78 @@ export class Overlay2DHud {
       }
     }
 
+    // Pop callouts for broken mystery boxes & shattered table/sofa props
+    for (const ev of engine.propBreakEvents) {
+      if (this.seenPropBreaks.has(ev)) continue;
+      this.seenPropBreaks.add(ev);
+      if (ev.kind === 'box') this.hasBrokenBoxOnce = true;
+      else this.hasPushedPropOnce = true;
+      this.shake = Math.max(this.shake, ev.kind === 'box' ? 3.2 : 4.2);
+
+      const breakText = ev.droppedTome
+        ? 'MEOWGIC TOME!'
+        : ev.kind === 'water-cup'
+          ? 'SPLASH! CRASH!'
+          : ev.kind === 'remote'
+            ? 'SMASH!'
+            : ev.kind === 'coffee-mug'
+              ? 'CRASH!'
+              : 'CRUNCH!';
+      const breakColor = ev.droppedTome
+        ? '#9333ea'
+        : ev.kind === 'water-cup'
+          ? '#0284c7'
+          : '#d97706';
+      this.texts.push({
+        worldX: ev.pos.x,
+        worldY: ev.z + 36,
+        worldZ: ev.pos.y,
+        vx: 0,
+        text: breakText,
+        color: breakColor,
+        life: 0,
+        max: ev.droppedTome ? 1.15 : 0.85,
+        comic: true,
+      });
+    }
+
+    // Brief flash when a cat absorbs a Meowgic Tome (plus crisp callout for persistent Healing Pack)
+    for (const ev of engine.buffPickupEvents) {
+      if (this.seenBuffPickups.has(ev)) continue;
+      this.seenBuffPickups.add(ev);
+      this.flash = Math.max(this.flash, 0.14);
+      if (ev.buff === 'healing-pack') {
+        this.texts.push({
+          worldX: ev.pos.x,
+          worldY: ev.z + 62,
+          worldZ: ev.pos.y,
+          vx: 0,
+          text: 'HEAL PACK!',
+          color: '#34d399',
+          life: 0,
+          max: 1.15,
+          comic: true,
+        });
+      }
+    }
+
+    // Pop crisp immunity callout when Nine Lives Shield blocks an incoming hit
+    for (const ev of engine.shieldBlockEvents) {
+      if (this.seenShieldBlocks.has(ev)) continue;
+      this.seenShieldBlocks.add(ev);
+      this.texts.push({
+        worldX: ev.pos.x + (Math.random() - 0.5) * 14,
+        worldY: ev.z + 64,
+        worldZ: ev.pos.y,
+        vx: (Math.random() - 0.5) * 20,
+        text: SHIELD_WORDS[Math.floor(Math.random() * SHIELD_WORDS.length)],
+        color: '#0284c7',
+        life: 0,
+        max: 0.85,
+        comic: true,
+      });
+    }
+
     this.shake *= Math.exp(-dt * 13);
     if (this.shake < 0.05) this.shake = 0;
     this.flash = Math.max(0, this.flash - dt * 3);
@@ -252,8 +469,9 @@ export class Overlay2DHud {
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
       const isGlbCat = p.breed === 'milky' || p.breed === 'maki';
       const breedScale = BREEDS[p.breed].scale;
-      const overheadHeight =
-        p.z + (p.hp <= 0 ? 42 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit);
+      const baseOverhead =
+        p.hp <= 0 ? 42 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit;
+      const overheadHeight = p.z + baseOverhead + this.buffBarLift[p.id];
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
         overheadHeight,
@@ -269,8 +487,10 @@ export class Overlay2DHud {
       const barW = 46;
       const barH = 6;
       const enBarH = 3.5;
+      const hasHealPack = p.hp > 0 && p.healPackRemaining > 0.01;
+      const healBarH = hasHealPack ? 3 : 0;
       const barGap = 1.8;
-      const totalH = barH + barGap + enBarH;
+      const totalH = barH + barGap + enBarH + (hasHealPack ? barGap + healBarH : 0);
       const ratio = clamp01(p.hp / Math.max(1, cfg.maxHp));
       const energyRatio = clamp01(p.energy / MAX_ENERGY);
 
@@ -282,7 +502,7 @@ export class Overlay2DHud {
       // HP bar (top)
       if (ratio > 0) {
         const g = ctx.createLinearGradient(0, 0, 0, barH);
-        const base = ratio > 0.35 ? p.color : '#ffbe0b';
+        const base = p.isHealing ? '#34d399' : ratio > 0.35 ? p.color : '#ffbe0b';
         g.addColorStop(0, rgbaFromColor(base, 1));
         g.addColorStop(1, rgbaFromColor(base, 0.7));
         ctx.fillStyle = g;
@@ -311,6 +531,22 @@ export class Overlay2DHud {
         ctx.fillStyle = enColor;
         ctx.beginPath();
         ctx.roundRect(-barW / 2, enY, barW * energyRatio, enBarH, 2);
+        ctx.fill();
+      }
+
+      // Persistent Healing Pack reserve strip (visible whenever cat holds unused Healing Pack HP)
+      if (hasHealPack) {
+        const hpPackY = enY + enBarH + barGap;
+        const packRatio = clamp01(
+          p.healPackRemaining / Math.max(1, p.healPackMax || cfg.tomeHealPackAmount)
+        );
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.18)';
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2, hpPackY, barW, healBarH, 1.5);
+        ctx.fill();
+        ctx.fillStyle = p.isHealing ? '#a7f3d0' : '#34d399';
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2, hpPackY, barW * packRatio, healBarH, 1.5);
         ctx.fill();
       }
 
@@ -348,8 +584,15 @@ export class Overlay2DHud {
       ctx.restore();
     }
 
+    // Opening-round beginner hints only appear during the first 5 seconds, fading out cleanly!
+    const OPENING_HINT_DURATION = 5.0;
+    const hintAlpha =
+      engine.simTime < OPENING_HINT_DURATION
+        ? clamp01((OPENING_HINT_DURATION - engine.simTime) / 0.8)
+        : 0;
+
     // 1b. Floor cat treat stick food-remaining bars (placed below the stick so licking stays unobstructed)
-    //     & one-time proximity hints that disappear after first trigger
+    //     & opening-round hints that disappear after 5 seconds
     for (const treat of engine.treats) {
       const screen = cameraRig.projectWorldToScreen(
         treat.pos.x,
@@ -357,10 +600,6 @@ export class Overlay2DHud {
         treat.pos.y,
         cw,
         ch
-      );
-      const nearestDist = Math.min(
-        Math.hypot(engine.players[0].pos.x - treat.pos.x, engine.players[0].pos.y - treat.pos.y),
-        Math.hypot(engine.players[1].pos.x - treat.pos.x, engine.players[1].pos.y - treat.pos.y)
       );
 
       ctx.save();
@@ -390,7 +629,8 @@ export class Overlay2DHud {
           ctx.fill();
         }
 
-        if (!this.hasEatenTreatOnce && nearestDist < 95 && treat.activeEaters === 0) {
+        if (hintAlpha > 0 && !this.hasEatenTreatOnce && treat.activeEaters === 0) {
+          ctx.globalAlpha = hintAlpha;
           ctx.font = '800 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
@@ -400,7 +640,8 @@ export class Overlay2DHud {
           ctx.fillStyle = '#a9f5bb';
           ctx.fillText('HOLD MELEE', 0, barY + th + 3);
         }
-      } else if (!this.hasOpenedTreatOnce && nearestDist < 105) {
+      } else if (hintAlpha > 0 && !this.hasOpenedTreatOnce) {
+        ctx.globalAlpha = hintAlpha;
         ctx.font = '800 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
@@ -412,6 +653,57 @@ export class Overlay2DHud {
       }
 
       ctx.restore();
+    }
+
+    // 1b-ii. Automatic Feeder top countdown timer pill + illustrated bowl-fill image indicator
+    this.drawFeederOverlay(ctx, engine, cameraRig, cw, ch, s);
+
+    // 1c. Opening-only hints (first 5 seconds) for Breakable Mystery Boxes & Pushable Table/Sofa Props
+    if (hintAlpha > 0) {
+      if (!this.hasBrokenBoxOnce) {
+        for (const box of engine.boxes) {
+          const screen = cameraRig.projectWorldToScreen(box.pos.x, 0, box.pos.y, cw, ch);
+          ctx.save();
+          ctx.globalAlpha = hintAlpha;
+          ctx.translate(screen.x, screen.y);
+          ctx.scale(s, s);
+          ctx.font = '800 7.4px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = 'rgba(14,16,26,0.92)';
+          ctx.strokeText('ATTACK TO BREAK', 0, 18);
+          ctx.fillStyle = '#ffe566';
+          ctx.fillText('ATTACK TO BREAK', 0, 18);
+          ctx.restore();
+        }
+      }
+
+      if (!this.hasPushedPropOnce) {
+        for (const prop of engine.pushableProps) {
+          if (prop.state !== 'on-surface') continue;
+          const screen = cameraRig.projectWorldToScreen(
+            prop.pos.x,
+            prop.z + 22,
+            prop.pos.y,
+            cw,
+            ch
+          );
+          ctx.save();
+          ctx.globalAlpha = hintAlpha;
+          ctx.translate(screen.x, screen.y);
+          ctx.scale(s, s);
+          ctx.font = '800 7.2px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = 'rgba(14,16,26,0.92)';
+          ctx.strokeText('MELEE TO PUSH OFF', 0, -4);
+          ctx.fillStyle = '#7ce8ff';
+          ctx.fillText('MELEE TO PUSH OFF', 0, -4);
+          ctx.restore();
+        }
+      }
     }
 
     // 2. Floating damage numbers & comic hit speech bubbles projected from 3D
@@ -522,6 +814,113 @@ export class Overlay2DHud {
       ctx.strokeText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
+      ctx.restore();
+    }
+  }
+
+  private drawFeederOverlay(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number,
+    s: number
+  ): void {
+    const f = engine.feeder;
+    if (!f) return;
+
+    const dispensing = f.dispenseTimer > 0;
+    const isFull = f.isFull && !dispensing;
+    const urgent = !dispensing && !isFull && f.timer <= 3.0;
+
+    // A. Crisp top countdown timer pill projected cleanly above the feeder lid
+    const topScreen = cameraRig.projectWorldToScreen(f.pos.x, 75, f.pos.y, cw, ch);
+    ctx.save();
+    ctx.translate(topScreen.x, topScreen.y);
+    ctx.scale(s, s);
+
+    const accent = dispensing
+      ? '#ffd166'
+      : isFull
+        ? '#80ed99'
+        : urgent
+          ? '#ff9f1c'
+          : '#4cc9f0';
+    const label = dispensing
+      ? 'POUR!'
+      : isFull
+        ? 'FULL'
+        : `${Math.max(0, Math.ceil(f.timer))}s`;
+
+    const pillW = dispensing ? 54 : 46;
+    const pillH = 16;
+    const pulseScale =
+      dispensing || urgent ? 1 + 0.06 * Math.sin(engine.simTime * 16) : 1;
+    ctx.scale(pulseScale, pulseScale);
+
+    ctx.fillStyle = 'rgba(12, 16, 26, 0.88)';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-pillW / 2, -pillH / 2, pillW, pillH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Mini circular countdown ring on the left side of the timer pill
+    const dialX = -pillW / 2 + 8.5;
+    const dialR = 4.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(dialX, 0, dialR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const progress = dispensing
+      ? 1
+      : isFull
+        ? 1
+        : clamp01(f.timer / Math.max(0.1, f.interval));
+    ctx.strokeStyle = accent;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(dialX, 0, dialR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+    ctx.stroke();
+
+    // Crisp timer readout
+    ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = dispensing ? '#ffe66d' : isFull ? '#80ed99' : '#f8fafc';
+    ctx.fillText(label, 5.5, 0.4);
+    ctx.restore();
+
+    // B. Helpful one-time "HOLD MELEE TO EAT" hint right after the first kibble release until a cat eats
+    if (
+      this.feederHintTimer > 0 &&
+      !this.hasEatenFeederOnce &&
+      f.amount > 0.01 &&
+      f.activeEaters === 0
+    ) {
+      const bowlScreen = cameraRig.projectWorldToScreen(
+        f.bowlPos.x,
+        0,
+        f.bowlPos.y,
+        cw,
+        ch
+      );
+      ctx.save();
+      ctx.translate(bowlScreen.x, bowlScreen.y);
+      ctx.scale(s, s);
+      const alpha = clamp01(this.feederHintTimer / 0.8);
+      ctx.globalAlpha = alpha;
+      ctx.font = '800 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(14,16,26,0.92)';
+      ctx.strokeText('HOLD MELEE TO EAT', 0, 18);
+      ctx.fillStyle = '#a9f5bb';
+      ctx.fillText('HOLD MELEE TO EAT', 0, 18);
       ctx.restore();
     }
   }

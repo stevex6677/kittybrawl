@@ -8,7 +8,7 @@
  * loading falls back to a code-made sound from ./synth, so the game is never silent.
  */
 import type { GameEngine, HitCause, SoundEvent, SoundHooks } from '../engine';
-import type { CatBreed, PlayerId } from '../types';
+import type { CatBreed, CatBuffKind, PlayerId, PushablePropKind } from '../types';
 import { AudioLibrary } from './library';
 import { MusicLoop } from './music';
 import { synth } from './synth';
@@ -394,6 +394,70 @@ export class SoundEffects implements SoundHooks {
   public onTreatFinish = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/treat-finish', { x: ev.x, volume: 0.75 }, synth.treatFinish);
+  };
+
+  public onFeederDispense = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/feeder-dispense', { x: ev.x, volume: 0.8 }, synth.feederDispense);
+  };
+
+  public onFeederCrunch = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/feeder-crunch', { x: ev.x, volume: 0.68 }, synth.feederCrunch);
+  };
+
+  public onFeederEmpty = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/feeder-empty', { x: ev.x, volume: 0.72 }, synth.feederEmpty);
+  };
+
+  public onBoxBreak = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/box-break', { x: ev.x, volume: 0.78 }, synth.boxBreak);
+  };
+
+  public onPropPush = (ev: SoundEvent, kind: PushablePropKind): void => {
+    if (!this.ensureContext()) return;
+    const isCup = kind !== 'remote';
+    this.playOr('sfx/combat/prop-push', { x: ev.x, volume: 0.65 }, (c, o) =>
+      synth.propPush(c, o, isCup)
+    );
+  };
+
+  public onPropBreak = (ev: SoundEvent, kind: PushablePropKind): void => {
+    if (!this.ensureContext()) return;
+    const isGlassOrCeramic = kind !== 'remote';
+    this.playOr('sfx/combat/prop-break', { x: ev.x, volume: 0.82 }, (c, o) =>
+      synth.propBreak(c, o, isGlassOrCeramic)
+    );
+  };
+
+  public onTomeSpawn = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/tome-spawn', { x: ev.x, volume: 0.7 }, synth.tomeSpawn);
+  };
+
+  public onTomePickup = (ev: SoundEvent, buff: CatBuffKind): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/tome-pickup', { x: ev.x, volume: 0.85 }, (c, o) =>
+      synth.tomePickup(c, o, buff)
+    );
+    this.duck(4, 0.3);
+  };
+
+  public onHealLick = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/heal-lick', { x: ev.x, volume: 0.72 }, synth.healLick);
+  };
+
+  public onHealFinish = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/heal-finish', { x: ev.x, volume: 0.78 }, synth.healFinish);
+  };
+
+  public onShieldBlock = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/shield-block', { x: ev.x, volume: 0.75 }, synth.shieldBlock);
   };
 
   public onWallBump = (ev: SoundEvent, impactSpeed: number): void => {

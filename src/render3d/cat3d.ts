@@ -347,6 +347,33 @@ export class PlushCat3D {
   private readonly collarGroup = new THREE.Group();
   private readonly bellPivot = new THREE.Group();
   private readonly koHaloGroup = new THREE.Group();
+  private readonly buffAuraGroup = new THREE.Group();
+  private readonly buffTimerArcMesh: THREE.Mesh;
+  private readonly buffTimerArcMat: THREE.MeshBasicMaterial;
+  private lastBuffArcFrac = -1;
+  private readonly zoomiesGroup = new THREE.Group();
+  private readonly zoomiesGroundRing: THREE.Group;
+  private readonly zoomiesRingA: THREE.Mesh;
+  private readonly zoomiesRingB: THREE.Mesh;
+  private readonly zoomiesShards: THREE.Group;
+  private readonly zoomiesHeadFlame: THREE.Group;
+  private readonly zoomiesFlameTongues: THREE.Mesh[] = [];
+  private readonly zoomiesFlameEmbers: THREE.Group;
+  private readonly zoomiesMats: THREE.MeshBasicMaterial[] = [];
+  private readonly shieldGroup = new THREE.Group();
+  private readonly shieldBubble: THREE.Mesh;
+  private readonly shieldBubbleMat: THREE.MeshPhysicalMaterial;
+  private readonly shieldRingA: THREE.Mesh;
+  private readonly shieldRingB: THREE.Mesh;
+  private readonly shieldHeadHalo: THREE.Group;
+  private readonly shieldGems: THREE.Group;
+  private readonly shieldBasicMats: THREE.MeshBasicMaterial[] = [];
+
+  // Dedicated 3D Healing Pack self-licking aura (coexists cleanly with Zoomies / Shield!)
+  private readonly healAuraGroup = new THREE.Group();
+  private readonly healGroundRing: THREE.Mesh;
+  private readonly healGroundRingMat: THREE.MeshBasicMaterial;
+  private readonly healCrosses: { group: THREE.Group; mat: THREE.MeshBasicMaterial }[] = [];
 
   private readonly furParts: FurMeshPart[] = [];
   private readonly ruffFur: FurMeshPart;
@@ -378,6 +405,7 @@ export class PlushCat3D {
   private wetTimer = 0;
   private loafSmooth = 0;
   private eatSmooth = 0;
+  private healSmooth = 0;
   private idleSettleTimer = 0.2;
   private currentSitAmount = 1;
   private readonly sitSpring = new Spring1D();
@@ -541,6 +569,381 @@ export class PlushCat3D {
     this.groundGroup.add(this.meleeArcLine);
 
     this.root.add(this.groundGroup);
+
+    // -------------------------------------------------------------------------
+    // 1b. Unique 3D Buff Status Visuals (No text — Fire Crown vs Shield Halo/Dome)
+    // -------------------------------------------------------------------------
+    this.root.add(this.buffAuraGroup);
+
+    // Sweeping 3D ground duration ring that visibly drains over the 20s buff
+    this.buffTimerArcMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ff9f1c',
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.buffTimerArcMesh = new THREE.Mesh(
+      new THREE.RingGeometry(33.5, 37.0, 48, 1, 0, Math.PI * 2),
+      this.buffTimerArcMat
+    );
+    this.buffTimerArcMesh.rotation.x = -Math.PI / 2;
+    this.buffTimerArcMesh.position.y = 0.62;
+    this.buffAuraGroup.add(this.buffTimerArcMesh);
+
+    // (A) ZOOMIES FURY — Blazing 3D Fire atop the cat's head + spinning fiery ring & sparks
+    this.zoomiesGroundRing = new THREE.Group();
+    const zGroundMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ff9f1c',
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.zoomiesMats.push(zGroundMat);
+    const zBaseRing = new THREE.Mesh(
+      this.track(new THREE.RingGeometry(28, 32.5, 40)),
+      zGroundMat
+    );
+    zBaseRing.rotation.x = -Math.PI / 2;
+    zBaseRing.position.y = 0.5;
+    this.zoomiesGroundRing.add(zBaseRing);
+
+    const zSpikeMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ffe066',
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.zoomiesMats.push(zSpikeMat);
+    const spikeShape = new THREE.Shape();
+    spikeShape.moveTo(41, 0);
+    spikeShape.lineTo(31, -4.5);
+    spikeShape.lineTo(33.5, 0);
+    spikeShape.lineTo(31, 4.5);
+    spikeShape.closePath();
+    const spikeGeo = this.track(new THREE.ShapeGeometry(spikeShape));
+    spikeGeo.rotateX(Math.PI / 2);
+    for (let k = 0; k < 6; k++) {
+      const sp = new THREE.Mesh(spikeGeo, zSpikeMat);
+      sp.position.y = 0.55;
+      sp.rotation.y = (k / 6) * Math.PI * 2;
+      this.zoomiesGroundRing.add(sp);
+    }
+    this.zoomiesGroup.add(this.zoomiesGroundRing);
+
+    const zArcMatA = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ff6b35',
+        transparent: true,
+        opacity: 0.68,
+        depthWrite: false,
+      })
+    );
+    const zArcMatB = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ffd166',
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      })
+    );
+    this.zoomiesMats.push(zArcMatA, zArcMatB);
+
+    this.zoomiesRingA = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(28, 1.35, 8, 36)),
+      zArcMatA
+    );
+    this.zoomiesRingA.position.y = 20;
+    this.zoomiesRingA.rotation.x = Math.PI / 2 + 0.36;
+
+    this.zoomiesRingB = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(25, 1.05, 8, 36)),
+      zArcMatB
+    );
+    this.zoomiesRingB.position.y = 23;
+    this.zoomiesRingB.rotation.x = Math.PI / 2 - 0.38;
+    this.zoomiesGroup.add(this.zoomiesRingA, this.zoomiesRingB);
+
+    this.zoomiesShards = new THREE.Group();
+    const shardGeo = this.track(new THREE.OctahedronGeometry(2.8, 0));
+    for (let k = 0; k < 6; k++) {
+      const ang = (k / 6) * Math.PI * 2;
+      const sh = new THREE.Mesh(shardGeo, k % 2 === 0 ? zArcMatB : zArcMatA);
+      sh.scale.set(0.75, 1.9, 0.75);
+      sh.position.set(
+        Math.cos(ang) * 30,
+        14 + (k % 3) * 8.5,
+        Math.sin(ang) * 30
+      );
+      sh.rotation.z = 0.45;
+      this.zoomiesShards.add(sh);
+    }
+    this.zoomiesGroup.add(this.zoomiesShards);
+
+    // Sculpted blazing 3D flame crown hovering directly atop the cat's head!
+    this.zoomiesHeadFlame = new THREE.Group();
+    const flameOuterMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ff3d1f',
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      })
+    );
+    const flameMidMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ff9500',
+        transparent: true,
+        opacity: 0.94,
+        depthWrite: false,
+      })
+    );
+    const flameCoreMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#fff275',
+        transparent: true,
+        opacity: 0.98,
+        depthWrite: false,
+      })
+    );
+    this.zoomiesMats.push(flameOuterMat, flameMidMat, flameCoreMat);
+
+    // Tapered teardrop flame cone geometry (base at y = 0, tip upward)
+    const buildFlameGeo = (r: number, h: number): THREE.BufferGeometry => {
+      const g = new THREE.ConeGeometry(r, h, 10, 6);
+      g.translate(0, h * 0.5, 0);
+      const pos = g.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const t = clamp01(y / h);
+        const bulge = Math.sin(Math.pow(t, 0.55) * Math.PI);
+        const scale = 0.42 + 0.78 * bulge;
+        pos.setXYZ(i, x * scale, y, z * scale);
+      }
+      g.computeVertexNormals();
+      return this.track(g);
+    };
+
+    const outerFlameGeo = buildFlameGeo(6.8, 18.5);
+    const sideFlameGeo = buildFlameGeo(4.6, 13.5);
+    const midFlameGeo = buildFlameGeo(5.0, 14.5);
+    const coreFlameGeo = buildFlameGeo(3.0, 9.8);
+
+    const centerOuter = new THREE.Mesh(outerFlameGeo, flameOuterMat);
+    const sideL = new THREE.Mesh(sideFlameGeo, flameOuterMat);
+    sideL.position.set(-4.2, 0.5, 2.2);
+    sideL.rotation.z = 0.28;
+    const sideR = new THREE.Mesh(sideFlameGeo, flameOuterMat);
+    sideR.position.set(4.2, 0.5, -2.0);
+    sideR.rotation.z = -0.26;
+    const sideBack = new THREE.Mesh(sideFlameGeo, flameOuterMat);
+    sideBack.position.set(0, 0.5, -4.0);
+    sideBack.rotation.x = -0.24;
+
+    const midFlame = new THREE.Mesh(midFlameGeo, flameMidMat);
+    midFlame.position.set(0, 1.0, 0);
+    const coreFlame = new THREE.Mesh(coreFlameGeo, flameCoreMat);
+    coreFlame.position.set(0, 1.5, 0);
+
+    this.zoomiesFlameTongues.push(
+      centerOuter,
+      sideL,
+      sideR,
+      sideBack,
+      midFlame,
+      coreFlame
+    );
+    this.zoomiesHeadFlame.add(
+      centerOuter,
+      sideL,
+      sideR,
+      sideBack,
+      midFlame,
+      coreFlame
+    );
+
+    // Rising embers floating off the top of the flame crown
+    this.zoomiesFlameEmbers = new THREE.Group();
+    const emberGeo = this.track(new THREE.OctahedronGeometry(1.6, 0));
+    for (let k = 0; k < 4; k++) {
+      const em = new THREE.Mesh(emberGeo, k % 2 === 0 ? flameCoreMat : flameMidMat);
+      this.zoomiesFlameEmbers.add(em);
+    }
+    this.zoomiesHeadFlame.add(this.zoomiesFlameEmbers);
+    this.zoomiesGroup.add(this.zoomiesHeadFlame);
+
+    this.zoomiesGroup.visible = false;
+    this.buffAuraGroup.add(this.zoomiesGroup);
+
+    // (B) NINE LIVES SHIELD — Radiant translucent cyan protective bubble + orbiting star gems
+    this.shieldBubbleMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#7ce8ff',
+        emissive: '#0ea5e9',
+        emissiveIntensity: 0.45,
+        roughness: 0.08,
+        metalness: 0.05,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.shieldBubble = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(32.5, 28, 20)),
+      this.shieldBubbleMat
+    );
+    this.shieldBubble.position.y = 23;
+    this.shieldBubble.scale.set(1.06, 0.94, 1.06);
+    this.shieldBubble.renderOrder = 6;
+    this.shieldGroup.add(this.shieldBubble);
+
+    const sRingMatA = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#64dfdf',
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      })
+    );
+    const sRingMatB = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#e0f7ff',
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      })
+    );
+    const sGroundMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#64dfdf',
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.shieldBasicMats.push(sRingMatA, sRingMatB, sGroundMat);
+
+    const sGroundHalo = new THREE.Mesh(
+      this.track(new THREE.RingGeometry(28.5, 33.5, 42)),
+      sGroundMat
+    );
+    sGroundHalo.rotation.x = -Math.PI / 2;
+    sGroundHalo.position.y = 0.5;
+    this.shieldGroup.add(sGroundHalo);
+
+    this.shieldRingA = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(33.5, 1.15, 8, 40)),
+      sRingMatA
+    );
+    this.shieldRingA.position.y = 23;
+    this.shieldRingA.rotation.x = Math.PI / 2 + 0.18;
+
+    this.shieldRingB = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(31.5, 0.85, 8, 36)),
+      sRingMatB
+    );
+    this.shieldRingB.position.y = 23;
+    this.shieldRingB.rotation.x = Math.PI / 2 - 0.34;
+    this.shieldGroup.add(this.shieldRingA, this.shieldRingB);
+
+    this.shieldGems = new THREE.Group();
+    const gemMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#fff3b0',
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      })
+    );
+    this.shieldBasicMats.push(gemMat);
+    const gemGeo = this.track(new THREE.OctahedronGeometry(3.2, 0));
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2;
+      const gem = new THREE.Mesh(gemGeo, gemMat);
+      gem.position.set(Math.cos(ang) * 34.5, 23 + (k % 2 === 0 ? 5 : -5), Math.sin(ang) * 34.5);
+      this.shieldGems.add(gem);
+    }
+    this.shieldGroup.add(this.shieldGems);
+
+    // Serene radiant celestial halo hovering above the cat's head (contrasts with Zoomies fire crown)
+    this.shieldHeadHalo = new THREE.Group();
+    const haloMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#b8f4ff',
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      })
+    );
+    this.shieldBasicMats.push(haloMat);
+    const haloTorus = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(10.5, 1.35, 10, 32)),
+      haloMat
+    );
+    haloTorus.rotation.x = Math.PI / 2;
+    const haloInner = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(7.8, 0.65, 8, 28)),
+      gemMat
+    );
+    haloInner.rotation.x = Math.PI / 2;
+    this.shieldHeadHalo.add(haloTorus, haloInner);
+    this.shieldGroup.add(this.shieldHeadHalo);
+
+    this.shieldGroup.visible = false;
+    this.buffAuraGroup.add(this.shieldGroup);
+
+    // 1c. Soothing Emerald Self-Licking Healing Aura (ground ring + rising "+" crosses)
+    this.healGroundRingMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#34d399',
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.healGroundRing = new THREE.Mesh(
+      this.track(new THREE.RingGeometry(24, 30, 44)),
+      this.healGroundRingMat
+    );
+    this.healGroundRing.rotation.x = -Math.PI / 2;
+    this.healGroundRing.position.y = 0.56;
+    this.healAuraGroup.add(this.healGroundRing);
+
+    const crossBarV = this.track(new THREE.BoxGeometry(1.5, 4.8, 1.5));
+    const crossBarH = this.track(new THREE.BoxGeometry(4.8, 1.5, 1.5));
+    for (let i = 0; i < 6; i++) {
+      const mat = this.track(
+        new THREE.MeshBasicMaterial({
+          color: i % 2 === 0 ? '#34d399' : '#a7f3d0',
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        })
+      );
+      const grp = new THREE.Group();
+      const vBar = new THREE.Mesh(crossBarV, mat);
+      const hBar = new THREE.Mesh(crossBarH, mat);
+      grp.add(vBar, hBar);
+      this.healAuraGroup.add(grp);
+      this.healCrosses.push({ group: grp, mat });
+    }
+    this.healAuraGroup.visible = false;
+    this.root.add(this.healAuraGroup);
 
     // -------------------------------------------------------------------------
     // 2. Furry Plush Body Parts (InstancedMesh Shell Rendering)
@@ -1533,12 +1936,18 @@ export class PlushCat3D {
         ? clamp01(this.throwTimer / THROW_DURATION)
         : null;
 
-    // Smoothly blend into/out of treat-licking crouch pose
+    // Smoothly blend into/out of treat-licking crouch pose and Healing Pack self-grooming pose
     const rawEat = alive && p.isEating ? 1 : 0;
     const eatRate = rawEat > this.eatSmooth ? 15 : 11;
     this.eatSmooth +=
       (rawEat - this.eatSmooth) * (1 - Math.exp(-animSimDt * eatRate));
     const eat = alive ? clamp01(this.eatSmooth) : 0;
+
+    const rawHeal = alive && p.isHealing ? 1 : 0;
+    const healRate = rawHeal > this.healSmooth ? 12 : 16;
+    this.healSmooth +=
+      (rawHeal - this.healSmooth) * (1 - Math.exp(-animSimDt * healRate));
+    const heal = alive ? clamp01(this.healSmooth) : 0;
 
     // Subtle low-energy fatigue factor (0 when energy >= 30, rises gently to 1 at 0)
     const tired = alive ? clamp01((30 - p.energy) / 30) : 0;
@@ -1548,18 +1957,21 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     const isMoving = speed > 14 || p.currentMoveFreq > 0.3;
     const isJumping = p.jumpPhase !== 'grounded';
-    if (isMoving || loaf > 0.15 || eat > 0.08 || isJumping) {
+    if (p.isHealing) {
+      this.idleSettleTimer = 1;
+    } else if (isMoving || loaf > 0.15 || eat > 0.08 || isJumping) {
       this.idleSettleTimer = 0;
     } else {
       this.idleSettleTimer = Math.min(1, this.idleSettleTimer + animSimDt);
     }
     const wantsToSit =
       alive &&
-      !isMoving &&
-      !isJumping &&
-      loaf <= 0.15 &&
-      eat <= 0.08 &&
-      this.idleSettleTimer >= 0.06 &&
+      (p.isHealing ||
+        (!isMoving &&
+          !isJumping &&
+          loaf <= 0.15 &&
+          eat <= 0.08 &&
+          this.idleSettleTimer >= 0.06)) &&
       !this.scratchActive &&
       !this.throwActive;
 
@@ -1643,6 +2055,9 @@ export class PlushCat3D {
           loaf: 0,
           eat: 0,
           eatPhase: 0,
+          heal: 0,
+          healPhase: 0,
+          healSide: p.healGroomSide,
           hurt,
           wet,
           turnLean: 0,
@@ -1891,15 +2306,24 @@ export class PlushCat3D {
       const midSitTrans = 4 * sit * (1 - sit);
       const sitBreath = Math.sin(time * 2.5 + p.id * 1.9) * sit;
 
-      // Realistic cat-licking cadence driven by p.eatPhase (~4 laps/sec):
-      // u in [0..0.46]: head dips slightly down & forward as wet pink tongue extends out to the puree
-      // u in [0.46..0.82]: tongue curls upward in a J-scoop & retracts as head nods upward
-      // u in [0.82..1.0]: brief swallow micro-pause
+      // Realistic cat-licking cadence:
+      // - Treat eating (p.eatPhase ~4 laps/sec): head bows down toward floor treat, tongue scoops upward
+      // - Self-licking Healing Pack (p.healPhase ~2.8 beats/sec): sits upright, raises front mitten paw
+      //   for 3 rhythmic paw-licks, then sweeps paw over cheek & ear for a cozy face-wash!
+      const gSide = p.healGroomSide;
       const lickU = ((p.eatPhase % 1) + 1) % 1;
       let tongueExt = 0;
       let tongueTipCurl = 0;
       let lickHeadDip = 0;
       let lickHeadFwd = 0;
+      let healLickActive = false;
+      let healWashSnuggle = 0;
+      let healHeadPitchOff = 0;
+      let healHeadYawOff = 0;
+      let healHeadRollOff = 0;
+      let healHeadDropY = 0;
+      let healHeadFwdX = 0;
+
       if (eat > 0.01) {
         if (lickU < 0.46) {
           const w = lickU / 0.46;
@@ -1921,6 +2345,47 @@ export class PlushCat3D {
           tongueTipCurl = 0.15 * (1 - s);
           lickHeadDip = 1.35 * (1 - s);
           lickHeadFwd = -0.35 * (1 - s);
+        }
+      } else if (heal > 0.01) {
+        const cycle4 = ((p.healPhase % 4) + 4) % 4;
+        if (cycle4 < 3.0) {
+          // Beats 0, 1, 2: rhythmic paw-licking laps!
+          const u = cycle4 % 1;
+          healLickActive = true;
+          healHeadYawOff = -gSide * 0.2;
+          healHeadRollOff = gSide * 0.14;
+          if (u < 0.46) {
+            const e = Math.sin((u / 0.46) * Math.PI * 0.5);
+            tongueExt = e;
+            tongueTipCurl = -0.26 * e;
+            healHeadPitchOff = 0.28 + 0.14 * e;
+            healHeadDropY = -1.8 - 0.95 * e;
+            healHeadFwdX = 1.1 + 0.85 * e;
+          } else if (u < 0.82) {
+            const r = (u - 0.46) / 0.36;
+            const scoop = Math.sin(r * Math.PI);
+            tongueExt = Math.max(0, 1 - r * 1.15);
+            tongueTipCurl =
+              THREE.MathUtils.lerp(-0.26, 0.88, Math.min(1, r * 1.3)) + 0.22 * scoop;
+            healHeadPitchOff = THREE.MathUtils.lerp(0.42, 0.15, r);
+            healHeadDropY = THREE.MathUtils.lerp(-2.75, -1.0, r);
+            healHeadFwdX = THREE.MathUtils.lerp(1.95, 0.7, r);
+          } else {
+            const s = (u - 0.82) / 0.18;
+            tongueTipCurl = 0.12 * (1 - s);
+            healHeadPitchOff = THREE.MathUtils.lerp(0.15, 0.28, s);
+            healHeadDropY = THREE.MathUtils.lerp(-1.0, -1.8, s);
+            healHeadFwdX = THREE.MathUtils.lerp(0.7, 1.1, s);
+          }
+        } else {
+          // Beat 3: affectionate cheek & ear face-wash swipe!
+          const washU = cycle4 - 3.0;
+          healWashSnuggle = Math.sin(washU * Math.PI);
+          healHeadYawOff = -gSide * (0.18 + 0.16 * healWashSnuggle);
+          healHeadRollOff = gSide * (0.14 + 0.32 * healWashSnuggle);
+          healHeadPitchOff = 0.22 - 0.18 * Math.sin(washU * Math.PI * 1.15);
+          healHeadDropY = -1.3 + 0.55 * healWashSnuggle;
+          healHeadFwdX = 0.7;
         }
       }
       const eatHeadSway = Math.sin(p.eatPhase * Math.PI) * 0.08 * eat;
@@ -2007,13 +2472,14 @@ export class PlushCat3D {
         Math.min(0.35, p.currentTurnRate * 0.048)
       );
       const idleHeadTilt =
-        Math.sin(time * 1.45 + p.id * 2.1) * 0.045 * sit;
+        Math.sin(time * 1.45 + p.id * 2.1) * 0.045 * sit * (1 - heal);
       const headRoll = this.headRollSpring.step(
         turnLean * (1 - sit * 0.45) -
           waddleRoll * 0.6 * (1 - sit) * (1 - eat) +
           actionRollX * 0.7 +
           idleHeadTilt +
-          eatHeadSway,
+          eatHeadSway +
+          healHeadRollOff * heal,
         animSimDt,
         18,
         0.42
@@ -2027,12 +2493,13 @@ export class PlushCat3D {
         throwBlend * 0.14 +
           strikeIntensity * 0.16 -
           loaf * 0.1 -
-          0.05 * sit +
+          0.05 * sit * (1 - heal) +
           0.08 * midSitTrans +
           crouchHeadAim -
           jumpSpinePitch * 0.45 * airBlend +
           eat * (0.62 - lickHeadDip * 0.085) +
-          tired * (1 - eat) * 0.09,
+          heal * healHeadPitchOff +
+          tired * (1 - eat) * (1 - heal) * 0.09,
         animSimDt,
         22,
         0.4
@@ -2040,16 +2507,17 @@ export class PlushCat3D {
 
       const standHeadX =
         11.4 + 2.6 * strikeIntensity + 2.1 * throwBlend - 2.2 * loaf + eat * (3.4 + lickHeadFwd);
-      const headX = THREE.MathUtils.lerp(standHeadX, 5.8, sit) + 0.8 * midSitTrans;
+      const headX =
+        THREE.MathUtils.lerp(standHeadX, 5.8 + heal * healHeadFwdX, sit) + 0.8 * midSitTrans;
       const standHeadY = 23.8 + headBob - eat * (10.4 - lickHeadDip);
-      const sitHeadY = 28.8 + sitBreath * 0.45 + hurt * 1.5;
+      const sitHeadY = 28.8 + sitBreath * 0.45 + hurt * 1.5 + heal * healHeadDropY;
       const headY =
         THREE.MathUtils.lerp(standHeadY, sitHeadY, sit) - 1.5 * midSitTrans;
       this.headPivot.position.set(headX, headY, 0);
       // Counter-rotate head yaw against torso twist so cat keeps eyes locked on target!
       this.headPivot.rotation.set(
         headRoll,
-        -actionTwistY * 0.62,
+        -actionTwistY * 0.62 + healHeadYawOff * heal,
         -headPitch
       );
 
@@ -2070,18 +2538,22 @@ export class PlushCat3D {
       this.bellPivot.rotation.z =
         -Math.abs(bellSwing) * 0.35 - 0.12 * speedRatio * (1 - sit) - 0.18 * sit + 0.28 * eat;
 
-      // Floppy ear springs: airplane ears during scratch, alert perked ears during jump prep / throw / treat licking
-      const flatAmt = angry ? 1.0 : tired * (1 - eat) * 0.35;
+      // Floppy ear springs: airplane ears during scratch, alert perked ears during jump prep / throw / treat licking,
+      // and cozy ear brush fold on the groomed side during Healing Pack face-wash!
+      const flatAmt = angry ? 1.0 : tired * (1 - eat) * (1 - heal) * 0.35;
       const perkAmt = !angry
         ? Math.max(
             isThrowing ? throwBlend * 0.45 : 0,
             jumpCrouchAmt * 0.65,
-            eat * 0.32
+            eat * 0.32,
+            heal * 0.18
           )
         : 0.0;
       const eatEarTwitch = eat > 0.3 ? Math.sin(p.eatPhase * Math.PI * 2) * 0.14 * eat : 0;
+      const healEarBrushL = heal * healWashSnuggle * (gSide < 0 ? 0.62 : 0.1);
+      const healEarBrushR = heal * healWashSnuggle * (gSide > 0 ? 0.62 : 0.1);
       const idleEarTwitch =
-        sit > 0.6 && Math.sin(time * 3.7 + p.id * 4.2) > 0.92
+        sit > 0.6 && heal < 0.2 && Math.sin(time * 3.7 + p.id * 4.2) > 0.92
           ? Math.sin(time * 28) * 0.18 * sit
           : 0;
       this.ears[0].spring.step(
@@ -2090,7 +2562,8 @@ export class PlushCat3D {
           flatAmt * 0.75 +
           perkAmt * 0.4 +
           idleEarTwitch +
-          eatEarTwitch,
+          eatEarTwitch -
+          healEarBrushL,
         animSimDt,
         23,
         0.3
@@ -2100,7 +2573,8 @@ export class PlushCat3D {
           turnLean * 0.55 -
           flatAmt * 0.75 +
           perkAmt * 0.4 -
-          eatEarTwitch * 0.7,
+          eatEarTwitch * 0.7 -
+          healEarBrushR,
         animSimDt,
         26,
         0.32
@@ -2261,6 +2735,92 @@ export class PlushCat3D {
         this.strikeArm.elbowPivot.rotation.set(0, elbowYaw, 0);
         this.strikeArm.wristPivot.rotation.set(wristRoll, wristYaw, wristPitch);
         this.strikeArm.wristPivot.scale.setScalar(pawEmphasis);
+      } else if (heal > 0.08) {
+        // Cozy Self-Licking Grooming Forelimb (soft mitten paw, claws retracted!):
+        // Beats 0..2: hold paw neatly at muzzle height while bobbing subtly with each tongue lap
+        // Beat 3: lift paw up beside ear & wipe smoothly down across the cheek!
+        hiddenStubbyLeg = gSide > 0 ? this.legs[1] : this.legs[0];
+        this.strikeArm.shoulderPivot.visible = true;
+        this.strikeArm.clawGroup.visible = false;
+
+        this.strikeArm.shoulderPivot.position.set(
+          THREE.MathUtils.lerp(7.6, 5.6, heal),
+          bodyY + 3.6 + 1.0 * sit,
+          gSide * 5.9
+        );
+
+        const cycle4 = ((p.healPhase % 4) + 4) % 4;
+        let shYaw = -gSide * 0.42;
+        let shPitch = 0.22;
+        let shRoll = -gSide * 0.18;
+        let elbowYaw = gSide * 1.52;
+        let elbowPitch = 0.34;
+        let wristYaw = gSide * 0.36;
+        let wristRoll = gSide * 0.82;
+        let wristPitch = 0.14;
+
+        if (cycle4 < 3.0) {
+          // Paw-lick beats: tiny rhythmic bob toward the scooping tongue
+          const u = cycle4 % 1;
+          const lap = Math.sin(u * Math.PI);
+          shPitch = 0.22 + 0.08 * lap;
+          elbowYaw = gSide * (1.52 + 0.08 * lap);
+          elbowPitch = 0.32 + 0.1 * lap;
+          wristPitch = 0.12 + 0.22 * lap;
+        } else {
+          // Cheek & ear face-wash arc!
+          const washU = cycle4 - 3.0;
+          if (washU < 0.36) {
+            const w = Math.sin((washU / 0.36) * Math.PI * 0.5);
+            shYaw = -gSide * THREE.MathUtils.lerp(0.42, 0.54, w);
+            shPitch = THREE.MathUtils.lerp(0.22, 0.68, w);
+            shRoll = -gSide * THREE.MathUtils.lerp(0.18, 0.36, w);
+            elbowYaw = gSide * THREE.MathUtils.lerp(1.52, 1.72, w);
+            elbowPitch = THREE.MathUtils.lerp(0.34, 0.58, w);
+            wristRoll = gSide * THREE.MathUtils.lerp(0.82, 1.15, w);
+            wristPitch = THREE.MathUtils.lerp(0.14, -0.25, w);
+          } else if (washU < 0.78) {
+            const r = (washU - 0.36) / 0.42;
+            const wipe = Math.sin(r * Math.PI * 0.5);
+            shYaw = -gSide * THREE.MathUtils.lerp(0.54, 0.34, wipe);
+            shPitch = THREE.MathUtils.lerp(0.68, 0.14, wipe);
+            shRoll = -gSide * THREE.MathUtils.lerp(0.36, 0.12, wipe);
+            elbowYaw = gSide * THREE.MathUtils.lerp(1.72, 1.44, wipe);
+            elbowPitch = THREE.MathUtils.lerp(0.58, 0.26, wipe);
+            wristRoll = gSide * THREE.MathUtils.lerp(1.15, 0.72, wipe);
+            wristPitch = THREE.MathUtils.lerp(-0.25, 0.24, wipe);
+          } else {
+            const rec = (washU - 0.78) / 0.22;
+            shYaw = -gSide * THREE.MathUtils.lerp(0.34, 0.42, rec);
+            shPitch = THREE.MathUtils.lerp(0.14, 0.22, rec);
+            shRoll = -gSide * THREE.MathUtils.lerp(0.12, 0.18, rec);
+            elbowYaw = gSide * THREE.MathUtils.lerp(1.44, 1.52, rec);
+            elbowPitch = THREE.MathUtils.lerp(0.26, 0.34, rec);
+            wristRoll = gSide * THREE.MathUtils.lerp(0.72, 0.82, rec);
+            wristPitch = THREE.MathUtils.lerp(0.24, 0.14, rec);
+          }
+        }
+
+        // Smooth lift-in / lower-out when entering or leaving grooming
+        const armBlend = THREE.MathUtils.smoothstep(heal, 0.08, 0.75);
+        this.strikeArm.shoulderPivot.rotation.set(
+          shRoll * armBlend,
+          THREE.MathUtils.lerp(0, shYaw, armBlend),
+          THREE.MathUtils.lerp(-0.85, shPitch, armBlend)
+        );
+        this.strikeArm.elbowPivot.rotation.set(
+          0,
+          elbowYaw * armBlend,
+          elbowPitch * armBlend
+        );
+        this.strikeArm.wristPivot.rotation.set(
+          wristRoll * armBlend,
+          wristYaw * armBlend,
+          wristPitch * armBlend
+        );
+        this.strikeArm.wristPivot.scale.setScalar(
+          THREE.MathUtils.lerp(0.68, 0.82, armBlend)
+        );
       } else {
         this.strikeArm.shoulderPivot.visible = false;
       }
@@ -2478,12 +3038,12 @@ export class PlushCat3D {
       );
 
       // Face expressions:
-      // - Eating/Licking: blissful happy closed ^ ^ eyes & animated wet-pink scooping tongue!
+      // - Eating or Self-Licking Heal: blissful happy closed ^ ^ eyes & animated wet-pink scooping tongue!
       // - Scratching: fierce slit pupils, furrowed brows, open hiss mouth with fangs
       // - Throwing toy spring: bright wide pupils, playful fang-free "o" chirp mouth!
-      const happyEatingEyes = eat > 0.35 && hurt <= 0.06 && !angry;
+      const happyClosedEyes = (eat > 0.35 || heal > 0.22) && hurt <= 0.06 && !angry;
       const blinking =
-        (this.blinkTimer < 0 || happyEatingEyes) &&
+        (this.blinkTimer < 0 || happyClosedEyes) &&
         !angry &&
         !isThrowing &&
         jumpCrouchAmt < 0.05;
@@ -2502,8 +3062,8 @@ export class PlushCat3D {
           eye.openGroup.visible = false;
           eye.blinkMesh.visible = true;
           eye.hurtGroup.visible = false;
-          // Happy eating eyes squeeze up slightly brighter & wider like joyful "^ ^" arcs
-          eye.blinkMesh.scale.setScalar(happyEatingEyes ? 1.12 : 1.0);
+          // Happy eating/grooming eyes squeeze up slightly brighter & wider like joyful "^ ^" arcs
+          eye.blinkMesh.scale.setScalar(happyClosedEyes ? 1.12 : 1.0);
         } else {
           eye.openGroup.visible = true;
           eye.blinkMesh.visible = false;
@@ -2517,18 +3077,33 @@ export class PlushCat3D {
       const showHiss = isScratching && scratchU < 0.72 && hurt <= 0.06;
       const showChirp =
         !showHiss && isThrowing && throwU < 0.65 && hurt <= 0.06;
-      const showLick = !showHiss && !showChirp && eat > 0.25 && hurt <= 0.06;
+      const showEatLick = !showHiss && !showChirp && eat > 0.25 && hurt <= 0.06;
+      const showHealLick =
+        !showHiss &&
+        !showChirp &&
+        !showEatLick &&
+        heal > 0.25 &&
+        healLickActive &&
+        hurt <= 0.06;
+      const showLick = showEatLick || showHealLick;
       this.hissMouthGroup.visible = showHiss;
       this.chirpMouthMesh.visible = showChirp;
       this.lickMouthGroup.visible = showLick;
       this.calmMouthGroup.visible = !showHiss && !showChirp && !showLick;
 
       if (showLick) {
-        const ext = tongueExt * eat;
-        this.lickTongueBase.position.set(10.1 + ext * 3.1, -3.45 - ext * 0.55, 0);
-        this.lickTongueBase.rotation.set(0, 0, -0.22 - ext * 0.34);
-        const tongueScaleX = 0.35 + ext * 0.95;
-        this.lickTongueBase.scale.set(tongueScaleX, 0.95, 0.92 + ext * 0.16);
+        const ext = tongueExt * (showEatLick ? eat : heal);
+        if (showHealLick) {
+          this.lickTongueBase.position.set(10.0 + ext * 2.5, -3.35 - ext * 0.25, gSide * (0.4 + ext * 0.7));
+          this.lickTongueBase.rotation.set(0, -gSide * 0.22, -0.14 - ext * 0.24);
+          const tongueScaleX = 0.34 + ext * 0.84;
+          this.lickTongueBase.scale.set(tongueScaleX, 0.9, 0.88 + ext * 0.14);
+        } else {
+          this.lickTongueBase.position.set(10.1 + ext * 3.1, -3.45 - ext * 0.55, 0);
+          this.lickTongueBase.rotation.set(0, 0, -0.22 - ext * 0.34);
+          const tongueScaleX = 0.35 + ext * 0.95;
+          this.lickTongueBase.scale.set(tongueScaleX, 0.95, 0.92 + ext * 0.16);
+        }
         this.lickTongueTipPivot.rotation.set(0, 0, tongueTipCurl);
       }
 
@@ -2557,6 +3132,9 @@ export class PlushCat3D {
           loaf,
           eat,
           eatPhase: p.eatPhase,
+          heal,
+          healPhase: p.healPhase,
+          healSide: p.healGroomSide,
           hurt,
           wet,
           turnLean,
@@ -2581,6 +3159,8 @@ export class PlushCat3D {
     }
 
     // Update matrices so claw-tip/throw-paw world positions and fur gravity droop are 100% current
+    this.updateBuffAuras(p, catWorldY, alive, time);
+    this.updateHealAura(heal, catWorldY, alive, time);
     this.root.updateMatrixWorld(true);
 
     // Populate live 3D world-space claw-tip positions for 4-claw scratch trail emitters!
@@ -2643,7 +3223,167 @@ export class PlushCat3D {
     }
   }
 
+  private updateBuffAuras(
+    p: PlayerState,
+    catWorldY: number,
+    alive: boolean,
+    time: number
+  ): void {
+    const active = alive && p.activeBuff !== null && p.buffTimer > 0;
+    this.buffAuraGroup.visible = active;
+    if (!active) {
+      this.zoomiesGroup.visible = false;
+      this.shieldGroup.visible = false;
+      return;
+    }
+
+    this.buffAuraGroup.position.set(0, catWorldY, 0);
+
+    // Visual 3D duration ring around the cat's paws (sweeps smoothly from 100% -> 0% over 20s)
+    const buffFrac = clamp01(
+      p.buffTimer / Math.max(0.01, p.buffMaxDuration || 20)
+    );
+    const quantFrac = Math.round(buffFrac * 96) / 96;
+    if (Math.abs(quantFrac - this.lastBuffArcFrac) > 0.005) {
+      this.lastBuffArcFrac = quantFrac;
+      this.buffTimerArcMesh.geometry.dispose();
+      const arcAngle = Math.max(0.06, quantFrac * Math.PI * 2);
+      this.buffTimerArcMesh.geometry = new THREE.RingGeometry(
+        33.5,
+        37.2,
+        48,
+        1,
+        Math.PI / 2,
+        arcAngle
+      );
+    }
+
+    // Head-top world offset so the Fire Crown / Shield Halo tracks sitting vs standing & Milky height!
+    const sit = this.currentSitAmount;
+    const isMilky = p.breed === 'milky';
+    const headFwd = isMilky ? 6 : 12 * (1 - sit * 0.45);
+    const headTopY = isMilky ? 55 : 46 + sit * 10;
+    const hx = Math.cos(p.facingAngle) * headFwd;
+    const hz = Math.sin(p.facingAngle) * headFwd;
+
+    // Gentle rapid pulse warning in the final 3.5 seconds so both players anticipate expiry
+    const expiring = p.buffTimer <= 3.5;
+    const blink = expiring ? 0.42 + 0.58 * Math.abs(Math.sin(time * 12)) : 1.0;
+
+    if (p.activeBuff === 'zoomies') {
+      this.zoomiesGroup.visible = true;
+      this.shieldGroup.visible = false;
+
+      this.buffTimerArcMat.color.set('#ff9f1c');
+      this.buffTimerArcMat.opacity = 0.88 * blink;
+
+      // Animated blazing fire crown nestled right atop the cat's head!
+      this.zoomiesHeadFlame.position.set(hx, headTopY - 2, hz);
+      this.zoomiesHeadFlame.rotation.y = time * 1.6;
+      const flameIntensity = 0.82 + 0.18 * buffFrac;
+      this.zoomiesFlameTongues.forEach((tongue, idx) => {
+        const f = time * (13 + idx * 2.1) + idx * 1.37;
+        const stretchY = (0.86 + 0.24 * Math.sin(f)) * flameIntensity;
+        const swayXZ = 0.92 + 0.14 * Math.cos(f * 1.2);
+        tongue.scale.set(swayXZ, stretchY, swayXZ);
+      });
+      this.zoomiesFlameEmbers.children.forEach((em, idx) => {
+        const cycle = (time * 1.85 + idx * 0.25) % 1;
+        const ang = time * 3.5 + idx * 1.57;
+        const rad = 2.2 + Math.sin(cycle * Math.PI) * 4.5;
+        em.position.set(Math.cos(ang) * rad, 6 + cycle * 15, Math.sin(ang) * rad);
+        em.scale.setScalar((1 - cycle) * 1.05);
+      });
+
+      this.zoomiesGroundRing.rotation.y = time * 4.8;
+      const pulse = 1 + Math.sin(time * 11) * 0.06;
+      this.zoomiesGroundRing.scale.setScalar(pulse);
+
+      this.zoomiesRingA.rotation.z = time * 5.2;
+      this.zoomiesRingB.rotation.z = -time * 6.4;
+      this.zoomiesShards.rotation.y = time * 6.0;
+      this.zoomiesShards.children.forEach((child, idx) => {
+        child.position.y = 13 + (idx % 3) * 8 + Math.sin(time * 9 + idx * 1.4) * 3.5;
+        child.rotation.y = time * 7;
+      });
+
+      const baseOpacities = [0.72, 0.85, 0.68, 0.78, 0.9, 0.94, 0.98];
+      for (let i = 0; i < this.zoomiesMats.length; i++) {
+        this.zoomiesMats[i].opacity = (baseOpacities[i] ?? 0.75) * blink;
+      }
+    } else if (p.activeBuff === 'nine-lives') {
+      this.zoomiesGroup.visible = false;
+      this.shieldGroup.visible = true;
+
+      this.buffTimerArcMat.color.set('#64dfdf');
+      this.buffTimerArcMat.opacity = 0.9 * blink;
+
+      // Floating serene halo ring snugly above the cat's ears
+      this.shieldHeadHalo.position.set(
+        hx,
+        headTopY + 4 + Math.sin(time * 4.0) * 1.8,
+        hz
+      );
+      this.shieldHeadHalo.rotation.y = time * 2.2;
+      this.shieldHeadHalo.rotation.z = Math.sin(time * 2.6) * 0.12;
+
+      const blockFlash = clamp01(p.shieldBlockTimer / 0.28);
+      const breathe = 1 + Math.sin(time * 3.4) * 0.035 + blockFlash * 0.14;
+      this.shieldBubble.scale.set(1.06 * breathe, 0.94 * breathe, 1.06 * breathe);
+
+      this.shieldBubbleMat.color.set(blockFlash > 0.1 ? '#ffffff' : '#7ce8ff');
+      this.shieldBubbleMat.emissive.set(blockFlash > 0.1 ? '#ffe566' : '#0ea5e9');
+      this.shieldBubbleMat.emissiveIntensity = 0.45 + blockFlash * 1.35;
+      this.shieldBubbleMat.opacity = (0.28 + blockFlash * 0.34) * blink;
+
+      this.shieldRingA.rotation.z = time * 1.9;
+      this.shieldRingB.rotation.z = -time * 2.5;
+      this.shieldGems.rotation.y = time * 2.4;
+      this.shieldGems.children.forEach((gem, idx) => {
+        gem.position.y = 22 + Math.sin(time * 3.6 + idx * 1.57) * 6.5;
+        gem.rotation.y = time * 3.2;
+        gem.rotation.x = time * 2.1;
+      });
+
+      const baseOpacities = [0.72, 0.65, 0.55, 0.92, 0.92];
+      for (let i = 0; i < this.shieldBasicMats.length; i++) {
+        this.shieldBasicMats[i].opacity =
+          Math.min(1, (baseOpacities[i] ?? 0.7) + blockFlash * 0.28) * blink;
+      }
+    }
+  }
+
+  private updateHealAura(
+    healBlend: number,
+    catWorldY: number,
+    alive: boolean,
+    time: number
+  ): void {
+    const show = alive && healBlend > 0.03;
+    this.healAuraGroup.visible = show;
+    if (!show) return;
+
+    this.healAuraGroup.position.set(0, catWorldY, 0);
+    const pulse = 1 + Math.sin(time * 4.2) * 0.07;
+    this.healGroundRing.scale.setScalar(pulse * (0.75 + 0.25 * healBlend));
+    this.healGroundRingMat.opacity = (0.48 + 0.18 * Math.sin(time * 4.2)) * healBlend;
+
+    for (let i = 0; i < this.healCrosses.length; i++) {
+      const entry = this.healCrosses[i];
+      const cycle = (time * 0.72 + i / this.healCrosses.length) % 1;
+      const ang = time * 1.45 + (i * Math.PI * 2) / this.healCrosses.length;
+      const rad = 22 + Math.sin(cycle * Math.PI) * 5.5;
+      const y = 7 + cycle * 44;
+      entry.group.position.set(Math.cos(ang) * rad, y, Math.sin(ang) * rad);
+      entry.group.rotation.y = time * 1.8 + i;
+      const env = Math.sin(cycle * Math.PI);
+      entry.group.scale.setScalar((0.55 + 0.55 * env) * healBlend);
+      entry.mat.opacity = env * 0.92 * healBlend;
+    }
+  }
+
   public dispose(): void {
+    this.buffTimerArcMesh.geometry.dispose();
     for (const rig of Object.values(this.glbRigs)) {
       rig?.dispose();
     }
