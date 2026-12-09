@@ -77,7 +77,7 @@ Three.js `GLTFLoader` strips `:` from Tripo's `tripo::` names. Additionally, on 
 
 ### Scale, Framing & Material Tuning
 - **Scale (`src/render3d/milkyGlb.ts` & `src/render3d/cat3d.ts`):** `MILKY_LOCAL_SCALE = 60` inside `poseRoot` (which scales by `CAT_SCALE = 1.31`), `MILKY_KO_LIFT = 0.17 * MILKY_LOCAL_SCALE` (`10.2`) so her flank rests cleanly on the floor after the `90°` KO roll.
-- **Overhead HUD (`src/render3d/overlay2d.ts`):** `overheadHeight = p.z + 80` for Milky when alive so the floating HP bar clears her upright tail and ears.
+- **Overhead HUD (`src/render3d/overlay2d.ts`):** `overheadHeight = p.z + 78 + 8 * sit` for Milky when alive so the floating HP bar clears her ears both while running and while sitting upright.
 - **Dielectric Felt Shading:** Tripo's glTF omits `metallicFactor` (which defaults to `1.0` in glTF 2.0 and darkens fur under ACES Filmic). On clone (`SkeletonUtils.clone` + per-instance `.material.clone()`), `MilkyGlbRig` forces `metalness = 0`, `metalnessMap = null`, `roughnessMap = null`, `roughness = 0.82`, linear albedo lift `RGB(1.32, 1.32, 1.32)`, `normalScale = (0.55, 0.55)`, plus dynamic emissive hurt flash and wet-fur gloss (`roughness` down to `0.22`).
 
 ### Procedural Locomotion, IK & Jump Architecture
