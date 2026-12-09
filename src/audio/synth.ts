@@ -80,6 +80,18 @@ export const synth = {
     tone(ctx, out, 'sine', 240, 560, 0.11, 0.08);
   },
 
+  /** Light springy feline leap whoosh */
+  jump(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 210, 480, 0.13, 0.09);
+    noiseBurst(ctx, out, 0.1, 'bandpass', 480, 1300, 0.08);
+  },
+
+  /** Soft padded paw landing thump */
+  land(ctx: AudioContext, out: Out, onFurniture: boolean): void {
+    tone(ctx, out, 'triangle', onFurniture ? 165 : 135, 62, 0.08, 0.085);
+    noiseBurst(ctx, out, 0.055, 'lowpass', onFurniture ? 520 : 380, 140, 0.065);
+  },
+
   /** Cartoon "boi-oi-oing" for springs */
   boing(ctx: AudioContext, out: Out): void {
     const now = ctx.currentTime;

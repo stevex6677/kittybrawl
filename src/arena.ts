@@ -32,30 +32,68 @@ export const ARENA_MAPS: ArenaMap[] = [
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
-      { x: 134, y: 476 },
-      { x: 1066, y: 476 },
+      { x: 130, y: 492 },
+      { x: 1070, y: 492 },
     ],
     facing: [0, Math.PI],
     obstacles: [
       ...outerWalls(),
-      // North wall focal media console & widescreen TV (centered, flush with north wall)
-      { x: 452, y: 28, w: 296, h: 64, kind: 'wall', prop: 'media-cabinet' },
-      // North corners: deluxe multi-story cat condo tower (NW) & tall bookcase + monstera (NE)
-      { x: 32, y: 32, w: 98, h: 88, kind: 'pillar', prop: 'cat-tree' },
-      { x: 1070, y: 32, w: 98, h: 88, kind: 'pillar', prop: 'bookcase-cabinet' },
-      // Full-size 3-seater sofas + walnut accent end tables flanking the upper rug
-      { x: 222, y: 184, w: 234, h: 108, kind: 'wall', prop: 'sofa-left' },
-      { x: 148, y: 212, w: 64, h: 64, kind: 'pillar', prop: 'side-table-left' },
-      { x: 744, y: 184, w: 234, h: 108, kind: 'wall', prop: 'sofa-right' },
-      { x: 988, y: 212, w: 64, h: 64, kind: 'pillar', prop: 'side-table-right' },
-      // Central solid-oak & tempered-glass coffee table on the woven area rug
-      { x: 488, y: 422, w: 224, h: 108, kind: 'crate', prop: 'coffee-table' },
-      // Lower conversation zone: cane-webbing record sideboard & fluted tea credenza
-      { x: 226, y: 660, w: 208, h: 66, kind: 'wall', prop: 'sideboard-left' },
-      { x: 766, y: 660, w: 208, h: 66, kind: 'wall', prop: 'sideboard-right' },
-      // South corners: open corrugated cat shipping box (SW) & knit pouf + toy basket (SE)
-      { x: 42, y: 756, w: 78, h: 66, kind: 'crate', prop: 'cardboard-box' },
-      { x: 1080, y: 756, w: 78, h: 66, kind: 'crate', prop: 'pouf-basket' },
+      // --- UNJUMPABLE TALL / OCCUPIED FURNITURE (clearly tall or filled with TV / lamps / plants) ---
+      // North wall focal media console & giant 75" widescreen TV (flush with north wall)
+      { x: 416, y: 28, w: 368, h: 74, kind: 'wall', prop: 'media-cabinet', jumpable: false },
+      // North corners: tall multi-story cat condo tower (NW) & floor-to-ceiling bookcase + monstera (NE)
+      { x: 32, y: 32, w: 120, h: 108, kind: 'pillar', prop: 'cat-tree', jumpable: false },
+      { x: 1048, y: 32, w: 120, h: 108, kind: 'pillar', prop: 'bookcase-cabinet', jumpable: false },
+      // Lower flank tall sideboard cabinets topped with tall lamps, vinyl/books & foliage
+      { x: 148, y: 678, w: 146, h: 100, kind: 'wall', prop: 'sideboard-left', jumpable: false },
+      { x: 906, y: 678, w: 146, h: 100, kind: 'wall', prop: 'sideboard-right', jumpable: false },
+
+      // --- JUMPABLE BIG HERO FURNITURE (realistic cat-scale sofas, coffee table & plush daybed) ---
+      // Full-size 3-seater sofas: tall unjumpable backrest along north edge + huge jumpable seat deck
+      { x: 158, y: 184, w: 344, h: 34, kind: 'wall', prop: 'sofa-back-collider', jumpable: false },
+      {
+        x: 158,
+        y: 218,
+        w: 344,
+        h: 120,
+        kind: 'wall',
+        prop: 'sofa-left',
+        jumpable: true,
+        surfaceHeight: 48,
+      },
+      { x: 698, y: 184, w: 344, h: 34, kind: 'wall', prop: 'sofa-back-collider', jumpable: false },
+      {
+        x: 698,
+        y: 218,
+        w: 344,
+        h: 120,
+        kind: 'wall',
+        prop: 'sofa-right',
+        jumpable: true,
+        surfaceHeight: 48,
+      },
+      // Giant central solid-oak & tempered-glass coffee table on the woven area rug
+      {
+        x: 444,
+        y: 414,
+        w: 312,
+        h: 158,
+        kind: 'crate',
+        prop: 'coffee-table',
+        jumpable: true,
+        surfaceHeight: 44,
+      },
+      // Big plush mid-century lounge bed / daybed in the lower conversation zone (360° jumpable)
+      {
+        x: 452,
+        y: 656,
+        w: 296,
+        h: 146,
+        kind: 'crate',
+        prop: 'daybed',
+        jumpable: true,
+        surfaceHeight: 40,
+      },
     ],
   },
   {
@@ -215,6 +253,31 @@ export function circleIntersectsRect(
   const dx = pos.x - closestX;
   const dy = pos.y - closestY;
   return dx * dx + dy * dy < radius * radius;
+}
+
+/**
+ * Returns the highest jumpable furniture surface height at world floor coordinates `pos`
+ * (using an optional edge pad so cats standing near a furniture rim stay supported).
+ * Returns 0 when over open floor.
+ */
+export function getJumpableSurfaceAt(
+  arena: ArenaMap,
+  pos: Vec2,
+  edgePad = 6
+): number {
+  let maxH = 0;
+  for (const obs of arena.obstacles) {
+    if (!obs.jumpable || !obs.surfaceHeight) continue;
+    if (
+      pos.x >= obs.x - edgePad &&
+      pos.x <= obs.x + obs.w + edgePad &&
+      pos.y >= obs.y - edgePad &&
+      pos.y <= obs.y + obs.h + edgePad
+    ) {
+      if (obs.surfaceHeight > maxH) maxH = obs.surfaceHeight;
+    }
+  }
+  return maxH;
 }
 
 /**

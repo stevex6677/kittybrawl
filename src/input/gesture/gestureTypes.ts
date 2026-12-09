@@ -102,7 +102,7 @@ export const DEFAULT_GESTURE_CONFIG: GestureControlConfig = {
   feetRaiseThresholdCm: 2,
   moveGain: 120,
   walkExpo: 0.18,
-  moveSpeedMax: 370,
+  moveSpeedMax: 260,
   maxTurnSpeedRad: 6.4,
   leanDeadzoneDeg: 3.5,
   leanMaxDeg: 14,

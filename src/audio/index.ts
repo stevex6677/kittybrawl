@@ -301,6 +301,20 @@ export class SoundEffects implements SoundHooks {
     this.playOr('sfx/movement/dash', { x: ev.x, volume: 0.65 }, synth.dash);
   };
 
+  public onJump = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/movement/jump', { x: ev.x, volume: 0.6 }, synth.jump);
+  };
+
+  public onLand = (ev: SoundEvent, onFurniture: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      `sfx/steps/${onFurniture ? 'wood' : this.surface()}`,
+      { x: ev.x, volume: onFurniture ? 0.62 : 0.52, rate: onFurniture ? 0.88 : 0.82, jitter: 0.06 },
+      (c, o) => synth.land(c, o, onFurniture)
+    );
+  };
+
   public onMelee = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/swipe', { x: ev.x, volume: 0.8 }, synth.swipe);

@@ -1,7 +1,8 @@
 import { getBundledSettings, persistSettingsToFile } from './settingsStore';
 import { GameConfig, PlayerBindings } from './types';
 
-const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v2';
+const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v3';
+const LEGACY_BINDINGS_V2_KEY = 'kitty_brawl_bindings_v2';
 const LEGACY_BINDINGS_V1_KEY = 'kitty_brawl_bindings_v1';
 
 /** Feature flag: hides gesture UI & disables gesture camera tracking while keeping all logic intact. */
@@ -11,7 +12,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
 
   // Movement, Impulse & Ground Friction
-  maxSpeed: 370,
+  maxSpeed: 260,
   controlMomentum: 0,
   brakeEnabled: false,
   tapImpulse: 110,
@@ -23,6 +24,11 @@ export const DEFAULT_CONFIG: GameConfig = {
   dashSpeed: 800,
   dashDuration: 0.14,
   dashCooldown: 1.1,
+
+  // Jump
+  jumpVelocity: 430,
+  jumpGravity: 3800,
+  jumpCooldown: 0.16,
 
   // Melee Attack
   meleeDamage: 22,
@@ -57,6 +63,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       move: 'KeyV',
       brake: 'KeyC',
       dash: 'KeyG',
+      jump: 'Space',
       melee: 'KeyH',
       dart: 'KeyF',
     },
@@ -68,8 +75,9 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       dpadLeft: 14,
       dpadRight: 15,
       move: 5, // R / SR shoulder (legacy tap-move)
-      brake: 1, // East button (A on Switch; disabled by default)
+      brake: 6, // ZL / LT (disabled by default)
       dash: 0, // South button (B / Cross)
+      jump: 1, // East button (A on Switch / Circle)
       melee: 2, // West button (Y / Square)
       dart: 3, // North button (X / Triangle)
     },
@@ -83,6 +91,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       move: 'KeyM',
       brake: 'Comma',
       dash: 'KeyJ',
+      jump: 'ShiftRight',
       melee: 'KeyK',
       dart: 'KeyL',
     },
@@ -94,8 +103,9 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       dpadLeft: 14,
       dpadRight: 15,
       move: 5,
-      brake: 1,
+      brake: 6,
       dash: 0,
+      jump: 1,
       melee: 2,
       dart: 3,
     },
@@ -138,8 +148,10 @@ export function loadBindings(): [PlayerBindings, PlayerBindings] {
     const raw = localStorage.getItem(BINDINGS_STORAGE_KEY);
     if (!raw) {
       const fresh = structuredClone(DEFAULT_BINDINGS);
-      // Carry over controller slot assignment & Joy-Con stick rotation calibration from v1 if present
-      const legacyRaw = localStorage.getItem(LEGACY_BINDINGS_V1_KEY);
+      // Carry over controller slot assignment & Joy-Con stick rotation calibration from v2/v1 if present
+      const legacyRaw =
+        localStorage.getItem(LEGACY_BINDINGS_V2_KEY) ??
+        localStorage.getItem(LEGACY_BINDINGS_V1_KEY);
       if (legacyRaw) {
         const legacy = JSON.parse(legacyRaw);
         if (Array.isArray(legacy) && legacy.length === 2) {

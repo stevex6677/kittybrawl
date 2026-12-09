@@ -150,6 +150,35 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
     ],
   },
   {
+    title: 'Jump (Furniture & Obstacles)',
+    items: [
+      {
+        key: 'jumpVelocity',
+        label: 'Jump Takeoff Speed',
+        min: 380,
+        max: 900,
+        step: 10,
+        unit: ' u/s',
+      },
+      {
+        key: 'jumpGravity',
+        label: 'Jump Gravity',
+        min: 1800,
+        max: 6000,
+        step: 100,
+        unit: ' u/s²',
+      },
+      {
+        key: 'jumpCooldown',
+        label: 'Jump Cooldown',
+        min: 0.05,
+        max: 1.0,
+        step: 0.05,
+        unit: ' s',
+      },
+    ],
+  },
+  {
     title: 'Paw Swipe (Range & Angle)',
     items: [
       {
@@ -2166,6 +2195,7 @@ export class GameUI {
           | 'move'
           | 'brake'
           | 'dash'
+          | 'jump'
           | 'melee'
           | 'dart'
           | 'dpadUp'
@@ -2179,6 +2209,7 @@ export class GameUI {
         { label: 'Move Down', gpKey: 'dpadDown', kbKey: 'down' },
         { label: 'Move Left', gpKey: 'dpadLeft', kbKey: 'left' },
         { label: 'Move Right', gpKey: 'dpadRight', kbKey: 'right' },
+        { label: 'Jump (Tables, Sofas & Beds)', gpKey: 'jump', kbKey: 'jump' },
         { label: 'Paw Swipe (Melee)', gpKey: 'melee', kbKey: 'melee' },
         { label: 'Dash', gpKey: 'dash', kbKey: 'dash' },
         { label: 'Throw Toy Spring (Ranged)', gpKey: 'dart', kbKey: 'dart' },
@@ -2277,6 +2308,7 @@ export class GameUI {
       <div class="cheat-player ${cls}">
         <h4>${label}</h4>
         <div class="cheat-row"><span>Move (8-way)</span><span>${k(kb.up)}${k(kb.left)}${k(kb.down)}${k(kb.right)}</span></div>
+        <div class="cheat-row"><span>Jump</span><span>${k(kb.jump)}</span></div>
         <div class="cheat-row"><span>Paw swipe (Melee)</span><span>${k(kb.melee)}</span></div>
         <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? k(kb.dash) : 'OFF'}</span></div>
         <div class="cheat-row"><span>Throw toy spring</span><span>${k(kb.dart)}</span></div>
@@ -2287,7 +2319,7 @@ export class GameUI {
       gestureCard +
       card('Player 1', 'p1', b0.keyboard) +
       card('Player 2', 'p2', b1.keyboard) +
-      '<div class="cheat-rule">Directions move and aim immediately (hold two keys for diagonals) with Dash for quick bursts. Water balloons splash on contact or when hit by a spring. Springs bounce off walls — watch out, a ricochet can bonk you too!</div>';
+      '<div class="cheat-rule">Jump onto big furniture like sofas, coffee tables, and beds — tall TV consoles, bookcases, and lamp cabinets cannot be jumped onto. Cats at different heights can still hit each other!</div>';
   }
 
   public updateHud(): void {
@@ -2538,21 +2570,32 @@ function drawMapPreview(map: ArenaMap): HTMLCanvasElement {
     g.strokeStyle = '#c45a43';
     g.lineWidth = 10;
     g.beginPath();
-    g.roundRect(275, 231, 650, 490, 16);
+    g.roundRect(210, 215, 780, 560, 18);
     g.fill();
     g.stroke();
   }
 
   for (const o of map.obstacles) {
+    if (o.prop === 'sofa-back-collider') continue;
     let color =
       o.kind === 'pillar'
         ? theme.pillarFront
         : o.kind === 'crate'
           ? theme.crateFront
           : theme.wallTop;
-    if (o.prop === 'sofa-left') color = '#33847d';
-    else if (o.prop === 'sofa-right') color = '#d6c4ac';
-    else if (
+    let drawY = o.y;
+    let drawH = o.h;
+    if (o.prop === 'sofa-left') {
+      color = '#33847d';
+      drawY -= 34;
+      drawH += 34;
+    } else if (o.prop === 'sofa-right') {
+      color = '#d6c4ac';
+      drawY -= 34;
+      drawH += 34;
+    } else if (o.prop === 'daybed') {
+      color = '#f0e4d2';
+    } else if (
       o.prop === 'media-cabinet' ||
       o.prop === 'sideboard-left' ||
       o.prop === 'sideboard-right' ||
@@ -2567,9 +2610,14 @@ function drawMapPreview(map: ArenaMap): HTMLCanvasElement {
       color = '#dfd2c0';
     }
     g.fillStyle = 'rgba(0,0,0,0.35)';
-    g.fillRect(o.x + 8, o.y + 10, o.w, o.h);
+    g.fillRect(o.x + 8, drawY + 10, o.w, drawH);
     g.fillStyle = color;
-    g.fillRect(o.x, o.y, o.w, o.h);
+    g.fillRect(o.x, drawY, o.w, drawH);
+    if (o.jumpable) {
+      g.strokeStyle = 'rgba(255, 245, 214, 0.85)';
+      g.lineWidth = 5;
+      g.strokeRect(o.x + 3, o.y + 3, o.w - 6, o.h - 6);
+    }
   }
 
   const colors = ['#ff5964', '#35a7ff'];

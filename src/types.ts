@@ -16,6 +16,10 @@ export interface RectObstacle {
   kind: 'wall' | 'crate' | 'pillar';
   /** Optional cosmetic 3D prop identifier (ignored by collision/physics). */
   prop?: string;
+  /** True when cats can jump onto and stand on top of this furniture piece. */
+  jumpable?: boolean;
+  /** Walkable top surface elevation (world units) when `jumpable` is true. */
+  surfaceHeight?: number;
 }
 
 export interface ArenaMap {
@@ -45,6 +49,11 @@ export interface GameConfig {
   dashSpeed: number;
   dashDuration: number;
   dashCooldown: number;
+
+  // Jump
+  jumpVelocity: number;
+  jumpGravity: number;
+  jumpCooldown: number;
 
   // Melee Attack
   meleeDamage: number;
@@ -99,6 +108,8 @@ export interface PlayerControlFrame {
   gestureBrakeRatio?: number;
   /** Rising-edge Dash press (keyboard/controller) */
   dashPressed?: boolean;
+  /** Rising-edge Jump press (keyboard/controller) */
+  jumpPressed?: boolean;
   /** Rising-edge Melee attack press */
   meleePressed: boolean;
   /** Rising-edge toy spring throw press */
@@ -109,6 +120,7 @@ export type BindableAction =
   | 'move'
   | 'brake'
   | 'dash'
+  | 'jump'
   | 'melee'
   | 'dart'
   | 'up'
@@ -124,6 +136,7 @@ export interface KeyboardBindings {
   move: string;
   brake: string;
   dash: string;
+  jump: string;
   melee: string;
   dart: string;
 }
@@ -142,6 +155,7 @@ export interface GamepadBindings {
   move: number;
   brake: number;
   dash: number;
+  jump: number;
   melee: number;
   dart: number;
 }
@@ -165,6 +179,34 @@ export interface PlayerState {
   knockbackVel: Vec2;
   /** Smoothed stride impulse reservoir so discrete Move taps accelerate smoothly without 1-frame stutter */
   impulsePool: Vec2;
+  /** Vertical elevation of the cat's paws above floor level (world units) */
+  z: number;
+  /** Vertical velocity (world units/sec) */
+  vz: number;
+  /** Supporting surface elevation directly beneath the cat (0 = floor, >0 = furniture top) */
+  groundZ: number;
+  /** Current feline jump biomechanics phase */
+  jumpPhase: 'grounded' | 'crouch' | 'airborne' | 'land';
+  /** Remaining pre-jump anticipation crouch time (seconds) */
+  jumpCrouchTimer: number;
+  /** Remaining landing shock-absorption squash time (seconds) */
+  jumpLandTimer: number;
+  /** Remaining cooldown before next jump can start (seconds) */
+  jumpCooldownTimer: number;
+  /** Subtle forward horizontal boost applied at takeoff when leaping onto nearby furniture */
+  jumpLaunchBoost: Vec2;
+  /** Committed ballistic horizontal velocity while airborne (prevents mid-air "flying" steering) */
+  jumpAirVel: Vec2;
+  /** Target takeoff vertical speed computed for the current crouch -> vault */
+  pendingJumpVz: number;
+  /** Locked landing target position for the current realistic cat jump */
+  jumpTargetPos: Vec2;
+  /** Locked landing target elevation (0 = floor, >0 = furniture surfaceHeight) */
+  jumpTargetZ: number;
+  /** Total ballistic flight duration for the current jump (seconds) */
+  jumpAirDuration: number;
+  /** Elapsed time in current airborne jump arc (seconds) */
+  jumpAirElapsed: number;
   radius: number;
   facingAngle: number; // radians
 
@@ -196,6 +238,8 @@ export interface DartProjectile {
   ownerId: PlayerId;
   color: string;
   pos: Vec2;
+  /** Elevation above floor level (world units) */
+  z: number;
   vel: Vec2;
   angle: number;
   distanceTraveled: number;
@@ -223,6 +267,7 @@ export interface BombEntity {
 export interface SlashEffect {
   ownerId: PlayerId;
   pos: Vec2;
+  z: number;
   angle: number;
   arcRad: number;
   range: number;
@@ -240,6 +285,7 @@ export interface ExplosionEffect {
 
 export interface Particle {
   pos: Vec2;
+  z?: number;
   vel: Vec2;
   radius: number;
   color: string;

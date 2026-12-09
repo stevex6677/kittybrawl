@@ -369,6 +369,7 @@ export class InputManager {
     let moveTaps = this.keyTapCounts.get(kb.move) ?? 0;
     let brakeTaps = this.keyTapCounts.get(kb.brake) ?? 0;
     let dashPressed = (this.keyTapCounts.get(kb.dash) ?? 0) > 0;
+    let jumpPressed = (this.keyTapCounts.get(kb.jump) ?? 0) > 0;
     let meleePressed = (this.keyTapCounts.get(kb.melee) ?? 0) > 0;
     let dartPressed = (this.keyTapCounts.get(kb.dart) ?? 0) > 0;
 
@@ -408,6 +409,7 @@ export class InputManager {
       if (justPressed(gpBind.move)) moveTaps += 1;
       if (justPressed(gpBind.brake)) brakeTaps += 1;
       if (justPressed(gpBind.dash)) dashPressed = true;
+      if (justPressed(gpBind.jump)) jumpPressed = true;
       if (justPressed(gpBind.melee)) meleePressed = true;
       if (justPressed(gpBind.dart)) dartPressed = true;
     }
@@ -423,6 +425,7 @@ export class InputManager {
         moveTaps,
         brakeTaps,
         dashPressed,
+        jumpPressed,
         meleePressed,
         dartPressed,
       };
@@ -439,6 +442,7 @@ export class InputManager {
       brakeTaps: brakeTaps + gestureFrame.brakeTaps,
       gestureBrakeRatio: gestureFrame.gestureBrakeRatio,
       dashPressed: dashPressed || gestureFrame.dashPressed,
+      jumpPressed: jumpPressed || gestureFrame.jumpPressed,
       meleePressed: meleePressed || gestureFrame.meleePressed,
       dartPressed: dartPressed || gestureFrame.dartPressed,
     };
@@ -451,6 +455,7 @@ export class InputManager {
       moveTaps: 0,
       brakeTaps: 0,
       dashPressed: false,
+      jumpPressed: false,
       meleePressed: false,
       dartPressed: false,
     };

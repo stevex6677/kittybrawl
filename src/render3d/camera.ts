@@ -63,8 +63,8 @@ export class ObliqueOrthoCameraRig {
     const centerZ = arena.height * 0.485;
 
     // Tight, bold tabletop framing:
-    //  1) Top of north windows/backdrop (courtyard features full-scale 8ft room wall & tall casement windows)
-    const topBackdropY = arena.id === 'courtyard' ? 212 : 108;
+    //  1) Top of north windows/backdrop (courtyard features full-scale tall room wall & casement windows)
+    const topBackdropY = arena.id === 'courtyard' ? 232 : 108;
     const topBackdropZ = arena.id === 'courtyard' ? 28 : 0;
     const dYTop = topBackdropY - centerY;
     const dZTop = topBackdropZ - centerZ;

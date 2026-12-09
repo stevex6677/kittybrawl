@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine } from '../engine';
 import { BREEDS } from '../render/cat';
 import {
@@ -502,7 +503,7 @@ export class PropsAndVfx3D {
     onBalloonSplashCat?: (playerId: PlayerId) => void
   ): void {
     this.currentArenaId = engine.arena.id;
-    this.updateSprings(engine.darts, simDt, time, throwInfos);
+    this.updateSprings(engine, simDt, time, throwInfos);
     this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
     this.detectAndSpawnSplashes(engine, onBalloonSplashCat);
     this.updateSplashesAndPuddles(engine, simDt);
@@ -581,19 +582,22 @@ export class PropsAndVfx3D {
   }
 
   private updateSprings(
-    darts: DartProjectile[],
+    engine: GameEngine,
     simDt: number,
     time: number,
     throwInfos: [ActiveCatThrowInfo, ActiveCatThrowInfo]
   ): void {
+    const darts = engine.darts;
     for (let i = 0; i < darts.length; i++) {
       const d = darts[i];
       const slot = this.ensureSpringSlot(i);
       slot.group.visible = true;
 
       const spent = d.stuckTimer > 0;
-      const surfY = this.surfaceY(d.pos.x, d.pos.y);
-      const baseHeight = spent ? surfY + 3.4 : 18.0;
+      const floorSurfY = this.surfaceY(d.pos.x, d.pos.y);
+      const furnSurfY = getJumpableSurfaceAt(engine.arena, d.pos, 0);
+      const surfY = Math.max(floorSurfY, furnSurfY);
+      const baseHeight = spent ? Math.max(floorSurfY, d.z) + 3.4 : Math.max(surfY + 12, d.z);
 
       // Spawn a crisp 3D wrist-flick release ring when a fresh toy spring is pitched!
       const tInfo = throwInfos[d.ownerId];
@@ -666,9 +670,18 @@ export class PropsAndVfx3D {
         slot.trailMat.color.set(d.color);
       }
 
-      const renderSurfY = this.surfaceY(renderX, renderZ);
+      const renderFloorY = this.surfaceY(renderX, renderZ);
+      const renderFurnY = getJumpableSurfaceAt(
+        engine.arena,
+        { x: renderX, y: renderZ },
+        0
+      );
+      const renderSurfY = Math.max(
+        renderFloorY,
+        renderY >= renderFurnY - 4 ? renderFurnY : 0
+      );
       slot.shadow.visible = !spent;
-      slot.shadow.position.set(2.5, -renderY + renderSurfY + 0.12, 3.0);
+      slot.shadow.position.set(2.5, -renderY + renderSurfY + 0.14, 3.0);
     }
 
     for (let i = darts.length; i < this.springSlots.length; i++) {
@@ -889,8 +902,9 @@ export class PropsAndVfx3D {
 
       for (const p of engine.players) {
         if (
+          p.z <= 76 &&
           Math.hypot(p.pos.x - ex.pos.x, p.pos.y - ex.pos.y) <=
-          ex.radius + p.radius
+            ex.radius + p.radius
         ) {
           onBalloonSplashCat?.(p.id);
         }
@@ -1191,7 +1205,7 @@ export class PropsAndVfx3D {
 
     const hitX = victim.pos.x - nx * victim.radius * 0.35;
     const hitZ = victim.pos.y - ny * victim.radius * 0.35;
-    const hitY = this.surfaceY(hitX, hitZ) + 22;
+    const hitY = Math.max(this.surfaceY(hitX, hitZ), victim.z) + 22;
 
     // 1. Crisp 3D 4-claw impact gash flash across the victim cat!
     const gashGroup = new THREE.Group();
@@ -1263,7 +1277,7 @@ export class PropsAndVfx3D {
         rig.active = true;
         rig.x = sl.pos.x;
         rig.y = sl.pos.y;
-        rig.surfaceY = this.surfaceY(sl.pos.x, sl.pos.y);
+        rig.surfaceY = Math.max(this.surfaceY(sl.pos.x, sl.pos.y), sl.z);
         rig.facingAngle = sl.angle;
         rig.arcRad = sl.arcRad;
         rig.range = sl.range;
@@ -1316,11 +1330,20 @@ export class PropsAndVfx3D {
         continue;
       }
 
-      // Follow attacker slightly during lunge so the 4 claw trails stay locked to the paw!
+      // Follow attacker slightly during lunge & vertical jumps so the 4 claw trails stay locked to the paw!
       const owner = engine.players[rig.ownerId];
+      const opp = engine.players[rig.ownerId === 0 ? 1 : 0];
       rig.x = THREE.MathUtils.lerp(rig.x, owner.pos.x, Math.min(1, simDt * 18));
       rig.y = THREE.MathUtils.lerp(rig.y, owner.pos.y, Math.min(1, simDt * 18));
-      rig.surfaceY = this.surfaceY(rig.x, rig.y);
+      rig.surfaceY = Math.max(this.surfaceY(rig.x, rig.y), owner.z);
+
+      // Subtle vertical slash tilt toward opponent when fighting across different heights (table <-> floor)
+      const oppDist = Math.hypot(opp.pos.x - owner.pos.x, opp.pos.y - owner.pos.y);
+      const heightDiff = opp.z - owner.z;
+      const crossHeightTilt =
+        oppDist <= rig.range + opp.radius + 40 && Math.abs(heightDiff) > 8
+          ? THREE.MathUtils.clamp(Math.atan2(heightDiff, Math.max(36, oppDist)) * 0.65, -0.45, 0.45)
+          : 0;
 
       const progress = clamp01(rig.timer / rig.duration);
       // Wait for the cat's ~13% wind-up coil before emitting the 4 claw-slash ribbons,
@@ -1339,7 +1362,7 @@ export class PropsAndVfx3D {
 
       rig.group.visible = true;
       rig.group.position.set(rig.x, rig.surfaceY, rig.y);
-      rig.group.rotation.set(0, -rig.facingAngle, 0);
+      rig.group.rotation.set(0, -rig.facingAngle, crossHeightTilt);
 
       this.write4ClawRibbonGeometry(
         rig.outerBuf,
@@ -1437,7 +1460,7 @@ export class PropsAndVfx3D {
       const progress = clamp01(pt.timer / Math.max(0.01, pt.duration));
       const life = 1 - progress;
       const burst = pt.alpha >= 0.85;
-      const surfY = this.surfaceY(pt.pos.x, pt.pos.y);
+      const surfY = Math.max(this.surfaceY(pt.pos.x, pt.pos.y), pt.z ?? 0);
       const yHeight = surfY + (burst ? 4 + 20 * life * life : 3 + progress * 6);
       const rad = pt.radius * (0.45 + 0.65 * life);
 

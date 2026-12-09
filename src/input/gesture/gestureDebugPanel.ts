@@ -52,7 +52,7 @@ export class GestureDebugPanel {
     scopeCanvas: HTMLCanvasElement,
     matrixEl: HTMLElement,
     logEl: HTMLElement,
-    getMoveSpeedMax: () => number = () => 370
+    getMoveSpeedMax: () => number = () => 260
   ) {
     this.gesture = gesture;
     this.getMoveSpeedMax = getMoveSpeedMax;

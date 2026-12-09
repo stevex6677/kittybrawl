@@ -97,10 +97,13 @@ export class Overlay2DHud {
       this.flash = Math.max(this.flash, 0.08);
 
       for (const p of engine.players) {
-        if (Math.hypot(p.pos.x - ex.pos.x, p.pos.y - ex.pos.y) <= ex.radius + p.radius) {
+        if (
+          p.z <= 76 &&
+          Math.hypot(p.pos.x - ex.pos.x, p.pos.y - ex.pos.y) <= ex.radius + p.radius
+        ) {
           this.texts.push({
             worldX: p.pos.x,
-            worldY: 76,
+            worldY: p.z + 76,
             worldZ: p.pos.y,
             vx: 0,
             text: SPLASH_WORDS[Math.floor(Math.random() * SPLASH_WORDS.length)],
@@ -118,7 +121,7 @@ export class Overlay2DHud {
       if (lost > 0.01) {
         this.texts.push({
           worldX: p.pos.x,
-          worldY: 58,
+          worldY: p.z + 58,
           worldZ: p.pos.y,
           vx: (Math.random() - 0.5) * 40,
           text: `-${Math.round(lost)}`,
@@ -129,7 +132,7 @@ export class Overlay2DHud {
         if (Math.random() < 0.5 && p.hp > 0) {
           this.texts.push({
             worldX: p.pos.x + (Math.random() - 0.5) * 20,
-            worldY: 70,
+            worldY: p.z + 70,
             worldZ: p.pos.y,
             vx: (Math.random() - 0.5) * 30,
             text: HIT_WORDS[Math.floor(Math.random() * HIT_WORDS.length)],
@@ -175,7 +178,7 @@ export class Overlay2DHud {
     // projected from each cat's 3D head-top position (gliding up cleanly when sitting upright)!
     for (const p of engine.players) {
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const overheadHeight = p.hp <= 0 ? 42 : 64 + 10 * sit;
+      const overheadHeight = p.z + (p.hp <= 0 ? 42 : 64 + 10 * sit);
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
         overheadHeight,

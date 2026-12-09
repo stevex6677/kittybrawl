@@ -1,6 +1,7 @@
 import {
   ARENA_MAPS,
   circleIntersectsRect,
+  getJumpableSurfaceAt,
   resolveCircleRectCollision,
   segmentIntersectsRect,
 } from './arena';
@@ -32,6 +33,8 @@ export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
   onBrake?: (ev: SoundEvent) => void;
   onDash?: (ev: SoundEvent) => void;
+  onJump?: (ev: SoundEvent) => void;
+  onLand?: (ev: SoundEvent, onFurniture: boolean) => void;
   onMelee?: (ev: SoundEvent) => void;
   onDartThrow?: (ev: SoundEvent) => void;
   onSpringBounce?: (ev: SoundEvent) => void;
@@ -51,6 +54,14 @@ export interface SoundHooks {
 
 /** Only bumps faster than this (px/s into the wall) make a sound */
 const WALL_BUMP_MIN_SPEED = 230;
+
+/** Realistic feline jump timing & physics constants */
+const JUMP_CROUCH_DURATION = 0.2;
+const JUMP_LAND_DURATION = 0.14;
+const JUMP_LAND_STICK_TIME = 0.07;
+const JUMP_LEDGE_SNAP_MARGIN = 10;
+const JUMP_SUPPORT_EDGE_PAD = 6;
+const JUMP_OVER_CAT_CLEARANCE = 34;
 
 const PLAYER_RADIUS = 22;
 const BOMB_RADIUS = 20;
@@ -121,6 +132,20 @@ export class GameEngine {
       selfVel: { x: 0, y: 0 },
       knockbackVel: { x: 0, y: 0 },
       impulsePool: { x: 0, y: 0 },
+      z: 0,
+      vz: 0,
+      groundZ: 0,
+      jumpPhase: 'grounded',
+      jumpCrouchTimer: 0,
+      jumpLandTimer: 0,
+      jumpCooldownTimer: 0,
+      jumpLaunchBoost: { x: 0, y: 0 },
+      jumpAirVel: { x: 0, y: 0 },
+      pendingJumpVz: 0,
+      jumpTargetPos: { ...this.arena.spawns[id] },
+      jumpTargetZ: 0,
+      jumpAirDuration: 0,
+      jumpAirElapsed: 0,
       radius: PLAYER_RADIUS,
       facingAngle: this.arena.facing[id],
       hp: this.config.maxHp,
@@ -218,23 +243,50 @@ export class GameEngine {
     // 2. Player vs Player body collision
     this.resolvePlayerPlayerCollision();
 
-    // 3. Player vs Arena Obstacle collisions
+    // 3. Player vs Arena Obstacle collisions (height-aware for jumpable furniture)
     for (const p of this.players) {
       this.wallBumpCooldown[p.id] = Math.max(0, this.wallBumpCooldown[p.id] - dt);
       const vx = p.vel.x;
       const vy = p.vel.y;
       let bumped = false;
+      let bumpedSolid = false;
       for (const obs of this.arena.obstacles) {
-        if (resolveCircleRectCollision(p.pos, p.vel, p.radius, obs)) bumped = true;
+        // Cats high enough to clear a jumpable furniture piece—or mid-vault onto a verified
+        // jumpable target—pass smoothly onto its top surface without snagging the side rim
+        const vaultingOntoJumpable =
+          p.jumpPhase === 'airborne' &&
+          p.jumpAirDuration > 0 &&
+          p.jumpTargetZ > 0 &&
+          obs.jumpable;
+        if (
+          vaultingOntoJumpable ||
+          (obs.jumpable &&
+            obs.surfaceHeight !== undefined &&
+            p.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN)
+        ) {
+          continue;
+        }
+        if (resolveCircleRectCollision(p.pos, p.vel, p.radius, obs)) {
+          bumped = true;
+          if (!obs.jumpable) bumpedSolid = true;
+        }
       }
       if (bumped) {
         if (Math.abs(p.vel.x) < 1e-3) {
           p.knockbackVel.x = 0;
           p.selfVel.x = 0;
+          if (bumpedSolid) {
+            p.jumpLaunchBoost.x = 0;
+            p.jumpAirVel.x = 0;
+          }
         }
         if (Math.abs(p.vel.y) < 1e-3) {
           p.knockbackVel.y = 0;
           p.selfVel.y = 0;
+          if (bumpedSolid) {
+            p.jumpLaunchBoost.y = 0;
+            p.jumpAirVel.y = 0;
+          }
         }
       }
       if (bumped && this.wallBumpCooldown[p.id] <= 0) {
@@ -245,6 +297,9 @@ export class GameEngine {
           this.sounds.onWallBump?.(this.soundAt(p.pos, p), impactSpeed);
         }
       }
+
+      // Resolve vertical landing / drop-off after horizontal movement & wall clamping
+      this.resolvePlayerVerticalSupport(p, dt);
     }
 
     // 4. Update toy springs & check hits
@@ -317,6 +372,7 @@ export class GameEngine {
   ): void {
     // Cooldowns & timers
     p.dashCooldownTimer = Math.max(0, p.dashCooldownTimer - dt);
+    p.jumpCooldownTimer = Math.max(0, p.jumpCooldownTimer - dt);
     p.meleeCooldownTimer = Math.max(0, p.meleeCooldownTimer - dt);
     p.dartCooldownTimer = Math.max(0, p.dartCooldownTimer - dt);
     p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
@@ -325,16 +381,28 @@ export class GameEngine {
     p.gestureStepDustTimer = Math.max(0, p.gestureStepDustTimer - dt);
     p.directStepAudioTimer = Math.max(0, p.directStepAudioTimer - dt);
 
+    if (p.jumpPhase === 'land') {
+      p.jumpLandTimer = Math.max(0, p.jumpLandTimer - dt);
+      if (p.jumpLandTimer <= 0) {
+        p.jumpPhase = 'grounded';
+      }
+    }
+
     // Facing direction changes from stick/arrow input OR continuous gesture angular velocity
-    if (frame.aimVector) {
-      p.facingAngle = Math.atan2(frame.aimVector.y, frame.aimVector.x);
-      p.currentTurnRate = 0;
-    } else if (
-      frame.angularVelocity !== undefined &&
-      Math.abs(frame.angularVelocity) > 1e-4
-    ) {
-      p.facingAngle = normalizeAngle(p.facingAngle + frame.angularVelocity * dt);
-      p.currentTurnRate = frame.angularVelocity;
+    // (locked onto the jump target during pre-jump crouch & ballistic flight so the cat aims realistically!)
+    if (p.jumpPhase !== 'crouch' && p.jumpPhase !== 'airborne') {
+      if (frame.aimVector) {
+        p.facingAngle = Math.atan2(frame.aimVector.y, frame.aimVector.x);
+        p.currentTurnRate = 0;
+      } else if (
+        frame.angularVelocity !== undefined &&
+        Math.abs(frame.angularVelocity) > 1e-4
+      ) {
+        p.facingAngle = normalizeAngle(p.facingAngle + frame.angularVelocity * dt);
+        p.currentTurnRate = frame.angularVelocity;
+      } else {
+        p.currentTurnRate = 0;
+      }
     } else {
       p.currentTurnRate = 0;
     }
@@ -353,7 +421,86 @@ export class GameEngine {
         y: Math.sin(p.facingAngle),
       };
       this.sounds.onDash?.(this.soundAt(p.pos, p));
-      this.spawnBurstParticles(p.pos, p.accentColor, 10, 180);
+      this.spawnBurstParticles(p.pos, p.accentColor, 10, 180, p.z);
+    }
+
+    // Trigger Jump: REAL CAT SEQUENCE
+    // 1) Stop immediately & plant paws
+    // 2) Crouch low, coil haunches, lock eyes on the exact target landing spot (0.20s)
+    // 3) Spring along an exact parabolic arc straight onto the target surface & stick the landing!
+    if (
+      frame.jumpPressed &&
+      p.jumpCooldownTimer <= 0 &&
+      (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
+    ) {
+      p.jumpPhase = 'crouch';
+      p.jumpCrouchTimer = JUMP_CROUCH_DURATION;
+      p.jumpLandTimer = 0;
+      p.dashTimer = 0;
+      p.selfVel.x = 0;
+      p.selfVel.y = 0;
+      p.impulsePool.x = 0;
+      p.impulsePool.y = 0;
+
+      const aimDir = frame.directMoveVector ?? {
+        x: Math.cos(p.facingAngle),
+        y: Math.sin(p.facingAngle),
+      };
+      const target = this.computeCatJumpTarget(p, aimDir.x, aimDir.y);
+      p.jumpTargetPos = target.pos;
+      p.jumpTargetZ = target.z;
+
+      const tdx = target.pos.x - p.pos.x;
+      const tdy = target.pos.y - p.pos.y;
+      if (Math.hypot(tdx, tdy) > 4) {
+        p.facingAngle = Math.atan2(tdy, tdx);
+      }
+    }
+
+    // Advance pre-jump preparation crouch -> explosive exact parabolic liftoff!
+    if (p.jumpPhase === 'crouch') {
+      p.jumpCrouchTimer -= dt;
+      if (p.jumpCrouchTimer <= 0) {
+        p.jumpCrouchTimer = 0;
+        p.jumpPhase = 'airborne';
+        p.jumpCooldownTimer = this.config.jumpCooldown;
+
+        // Solve exact ballistic parabola from current (pos, z) -> (jumpTargetPos, jumpTargetZ)
+        const g = Math.max(1200, this.config.jumpGravity);
+        const z0 = p.z;
+        const z1 = p.jumpTargetZ;
+        const dist = Math.hypot(
+          p.jumpTargetPos.x - p.pos.x,
+          p.jumpTargetPos.y - p.pos.y
+        );
+        // Low, natural feline arc peak: just clears the furniture rim (+10) or short pounce (+20)
+        const baseHopH = Math.max(
+          16,
+          Math.min(26, (this.config.jumpVelocity * this.config.jumpVelocity) / (2 * g))
+        );
+        const zPeak =
+          z1 > z0 + 2
+            ? z1 + 10
+            : z1 < z0 - 2
+              ? z0 + 10
+              : z0 + (dist > 16 ? baseHopH : Math.min(18, baseHopH));
+
+        const tUp = Math.sqrt(Math.max(0.002, (2 * Math.max(2, zPeak - z0)) / g));
+        const tDown = Math.sqrt(Math.max(0.002, (2 * Math.max(2, zPeak - z1)) / g));
+        const flightT = Math.max(0.16, tUp + tDown);
+
+        p.vz = g * tUp;
+        p.jumpAirDuration = flightT;
+        p.jumpAirElapsed = 0;
+        p.jumpAirVel = {
+          x: (p.jumpTargetPos.x - p.pos.x) / flightT,
+          y: (p.jumpTargetPos.y - p.pos.y) / flightT,
+        };
+        p.jumpLaunchBoost = { x: 0, y: 0 };
+
+        this.sounds.onJump?.(this.soundAt(p.pos, p));
+        this.spawnBurstParticles(p.pos, '#f5ebe0', 7, 115, p.z);
+      }
     }
 
     // Record discrete Move & Brake button taps (Brake taps are gated by config.brakeEnabled)
@@ -420,6 +567,7 @@ export class GameEngine {
       // Dash trail particle
       this.particles.push({
         pos: { x: p.pos.x, y: p.pos.y },
+        z: p.z,
         vel: { x: 0, y: 0 },
         radius: p.radius * 0.78,
         color: p.color,
@@ -478,7 +626,22 @@ export class GameEngine {
       const targetVy = dir ? dir.y * this.config.maxSpeed : 0;
       const momentum = Math.max(0, Math.min(0.98, this.config.controlMomentum));
 
-      if (momentum <= 0.001) {
+      if (p.jumpPhase === 'crouch') {
+        // Stop completely while coiling & aiming before jumping!
+        p.selfVel.x = 0;
+        p.selfVel.y = 0;
+      } else if (p.jumpPhase === 'airborne') {
+        // Pure committed ballistic leap toward target spot (zero mid-air flying!)
+        p.selfVel.x = p.jumpAirVel.x;
+        p.selfVel.y = p.jumpAirVel.y;
+      } else if (
+        p.jumpPhase === 'land' &&
+        p.jumpLandTimer > JUMP_LAND_DURATION - JUMP_LAND_STICK_TIME
+      ) {
+        // Brief padded paw-impact settle so the cat sticks its landing cleanly on the furniture!
+        p.selfVel.x = 0;
+        p.selfVel.y = 0;
+      } else if (momentum <= 0.001) {
         p.selfVel.x = targetVx;
         p.selfVel.y = targetVy;
       } else {
@@ -521,8 +684,8 @@ export class GameEngine {
       p.vel.x = p.selfVel.x + p.knockbackVel.x;
       p.vel.y = p.selfVel.y + p.knockbackVel.y;
 
-      // Subtle paw dust & footsteps while running via keyboard/controller
-      if (dir && Math.hypot(p.selfVel.x, p.selfVel.y) > 40) {
+      // Subtle paw dust & footsteps while running on a surface via keyboard/controller
+      if (p.jumpPhase !== 'airborne' && dir && Math.hypot(p.selfVel.x, p.selfVel.y) > 40) {
         if (p.gestureStepDustTimer <= 0) {
           p.gestureStepDustTimer = 0.18;
           this.particles.push({
@@ -530,6 +693,7 @@ export class GameEngine {
               x: p.pos.x - fx * p.radius * 0.85,
               y: p.pos.y - fy * p.radius * 0.85,
             },
+            z: p.z,
             vel: {
               x: -fx * 45 + (Math.random() - 0.5) * 26,
               y: -fy * 45 + (Math.random() - 0.5) * 26,
@@ -728,7 +892,22 @@ export class GameEngine {
       }
     }
 
-    // Integrate position
+    // Exact midpoint ballistic vertical integration so targeted jumps hit their exact landing spot
+    if (p.jumpPhase === 'airborne') {
+      const g = Math.max(1200, this.config.jumpGravity);
+      p.jumpAirElapsed += dt;
+      p.z += p.vz * dt - 0.5 * g * dt * dt;
+      p.vz -= g * dt;
+    } else if (p.jumpPhase !== 'crouch') {
+      p.jumpLaunchBoost.x = 0;
+      p.jumpLaunchBoost.y = 0;
+      p.jumpAirVel.x = 0;
+      p.jumpAirVel.y = 0;
+      p.jumpAirDuration = 0;
+      p.jumpAirElapsed = 0;
+    }
+
+    // Integrate horizontal position
     p.pos.x += p.vel.x * dt;
     p.pos.y += p.vel.y * dt;
 
@@ -740,6 +919,193 @@ export class GameEngine {
     // Trigger Toy Spring throw
     if (frame.dartPressed && p.dartCooldownTimer <= 0) {
       this.performDartAttack(p);
+    }
+  }
+
+  /**
+   * Computes a realistic cat jump target landing spot (x, y, z) along the cat's aim direction:
+   * - If facing a jumpable table/sofa/bed within reach (with no solid wall blocking the path),
+   *   targets a comfortable landing spot cleanly inside that furniture's top surface.
+   * - If on furniture facing off the edge, targets a clean floor spot just past the edge.
+   * - If on open floor with no jumpable furniture ahead, targets a short forward pounce spot
+   *   clamped safely in front of any solid unjumpable obstacle.
+   */
+  private computeCatJumpTarget(
+    p: PlayerState,
+    dirX: number,
+    dirY: number
+  ): { pos: Vec2; z: number } {
+    const baseAng = Math.atan2(dirY, dirX);
+    const maxReach = 155;
+    const step = 8;
+    const isSolidBlocked = (pt: Vec2): boolean =>
+      this.arena.obstacles.some(
+        (obs) => !obs.jumpable && circleIntersectsRect(pt, p.radius, obs)
+      );
+
+    // 1. Scan along center ray and a narrow ±20° cone for a jumpable furniture piece at a DIFFERENT height
+    for (const angOff of [0, -0.32, 0.32]) {
+      const cx = Math.cos(baseAng + angOff);
+      const cy = Math.sin(baseAng + angOff);
+      for (let d = 24; d <= maxReach; d += step) {
+        const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
+        // Never allow jumping through an unjumpable solid wall/TV/bookcase/sofa backrest!
+        if (
+          this.arena.obstacles.some(
+            (obs) => !obs.jumpable && circleIntersectsRect(probe, p.radius * 0.65, obs)
+          )
+        ) {
+          break;
+        }
+        const hitObs = this.arena.obstacles.find(
+          (obs) =>
+            obs.jumpable &&
+            obs.surfaceHeight !== undefined &&
+            Math.abs(obs.surfaceHeight - p.z) > 2 &&
+            probe.x >= obs.x &&
+            probe.x <= obs.x + obs.w &&
+            probe.y >= obs.y &&
+            probe.y <= obs.y + obs.h
+        );
+        if (hitObs && hitObs.surfaceHeight !== undefined) {
+          // Step comfortably past the rim and clamp cleanly inside the walkable surface
+          const inset = Math.min(28, hitObs.w * 0.35, hitObs.h * 0.35);
+          const rawX = probe.x + cx * 34;
+          const rawY = probe.y + cy * 34;
+          const tx = Math.max(
+            hitObs.x + inset,
+            Math.min(hitObs.x + hitObs.w - inset, rawX)
+          );
+          const ty = Math.max(
+            hitObs.y + inset,
+            Math.min(hitObs.y + hitObs.h - inset, rawY)
+          );
+          const landing = { x: tx, y: ty };
+          if (!isSolidBlocked(landing)) {
+            return { pos: landing, z: hitObs.surfaceHeight };
+          }
+        }
+      }
+    }
+
+    // 2. If currently ON furniture and aiming off an edge onto open floor, target a clean floor spot
+    const cx = Math.cos(baseAng);
+    const cy = Math.sin(baseAng);
+    if (p.z > 2) {
+      let leftFurniture = false;
+      for (let d = 20; d <= 150; d += step) {
+        const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
+        if (isSolidBlocked(probe)) break;
+        const surfHere = getJumpableSurfaceAt(this.arena, probe, 2);
+        if (surfHere === 0) {
+          leftFurniture = true;
+          // Land ~34 units past the edge on the open floor
+          const floorSpot = { x: probe.x + cx * 30, y: probe.y + cy * 30 };
+          if (
+            !isSolidBlocked(floorSpot) &&
+            getJumpableSurfaceAt(this.arena, floorSpot, 4) === 0
+          ) {
+            return { pos: floorSpot, z: 0 };
+          }
+          return { pos: probe, z: 0 };
+        }
+      }
+      if (!leftFurniture) {
+        // Short pounce across the same wide sofa/table/bed surface
+        let best = { x: p.pos.x, y: p.pos.y };
+        for (let d = 16; d <= 84; d += step) {
+          const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
+          if (isSolidBlocked(probe)) break;
+          if (getJumpableSurfaceAt(this.arena, probe, -10) >= p.z - 2) {
+            best = probe;
+          } else {
+            break;
+          }
+        }
+        return { pos: best, z: p.z };
+      }
+    }
+
+    // 3. Open floor with no jumpable furniture ahead: short realistic forward pounce (stops before walls!)
+    let bestFloor = { x: p.pos.x, y: p.pos.y };
+    for (let d = 12; d <= 86; d += step) {
+      const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
+      const blocked = this.arena.obstacles.some((obs) =>
+        circleIntersectsRect(probe, p.radius + 3, obs)
+      );
+      if (blocked) break;
+      bestFloor = probe;
+    }
+    return { pos: bestFloor, z: 0 };
+  }
+
+  /**
+   * Resolves landing on top of jumpable furniture (tables, sofas, beds) and
+   * smooth gravity drop-off when walking or getting knocked off a furniture edge.
+   */
+  private resolvePlayerVerticalSupport(p: PlayerState, dt: number): void {
+    // Find highest jumpable surface underneath the cat's center that the cat is above (or nearly above)
+    let supportZ = 0;
+    for (const obs of this.arena.obstacles) {
+      if (!obs.jumpable || !obs.surfaceHeight) continue;
+      if (
+        p.pos.x >= obs.x - JUMP_SUPPORT_EDGE_PAD &&
+        p.pos.x <= obs.x + obs.w + JUMP_SUPPORT_EDGE_PAD &&
+        p.pos.y >= obs.y - JUMP_SUPPORT_EDGE_PAD &&
+        p.pos.y <= obs.y + obs.h + JUMP_SUPPORT_EDGE_PAD
+      ) {
+        if (
+          p.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN &&
+          obs.surfaceHeight > supportZ
+        ) {
+          supportZ = obs.surfaceHeight;
+        }
+      }
+    }
+
+    p.groundZ = supportZ;
+
+    if (p.jumpPhase === 'airborne') {
+      // Land on supporting surface (floor or furniture top) while descending
+      if (p.vz <= 0 && p.z <= supportZ) {
+        const impactSpeed = Math.abs(p.vz);
+        p.z = supportZ;
+        p.vz = 0;
+        p.jumpLaunchBoost.x = 0;
+        p.jumpLaunchBoost.y = 0;
+        p.jumpAirVel.x = 0;
+        p.jumpAirVel.y = 0;
+        p.jumpAirDuration = 0;
+        p.jumpAirElapsed = 0;
+        p.jumpPhase = 'land';
+        p.jumpLandTimer = JUMP_LAND_DURATION;
+        if (impactSpeed > 70) {
+          this.sounds.onLand?.(this.soundAt(p.pos, p), supportZ > 0);
+          this.spawnBurstParticles(p.pos, '#f5ebe0', 6, 105, supportZ);
+        }
+      }
+    } else if (p.jumpPhase !== 'crouch') {
+      // Grounded or finishing land: check if cat stepped/slid off a furniture edge!
+      if (p.z > supportZ + 0.5) {
+        p.jumpPhase = 'airborne';
+        p.jumpAirDuration = 0;
+        p.jumpAirElapsed = 0;
+        p.jumpTargetZ = 0;
+        p.jumpAirVel = { x: p.selfVel.x * 0.7, y: p.selfVel.y * 0.7 };
+        p.vz = -this.config.jumpGravity * dt;
+      } else {
+        p.z = supportZ;
+        p.vz = 0;
+      }
+    } else {
+      // During brief pre-jump crouch, stay synced with current surface or start dropping if knocked off
+      if (p.z > supportZ + 0.5) {
+        p.jumpPhase = 'airborne';
+        p.jumpCrouchTimer = 0;
+        p.vz = 0;
+      } else {
+        p.z = supportZ;
+      }
     }
   }
 
@@ -768,6 +1134,7 @@ export class GameEngine {
     this.slashes.push({
       ownerId: attacker.id,
       pos: { x: attacker.pos.x, y: attacker.pos.y },
+      z: attacker.z,
       angle: attacker.facingAngle,
       arcRad,
       range,
@@ -805,9 +1172,11 @@ export class GameEngine {
       const angleDiff = Math.abs(normalizeAngle(angToTarget - attacker.facingAngle));
 
       if (angleDiff <= arcRad * 0.5 + bodyAngularSlack) {
-        // Ensure no wall sits directly between attacker and target
-        const blocked = this.arena.obstacles.some((obs) =>
-          segmentIntersectsRect(attacker.pos, target.pos, obs)
+        // Ensure no tall unjumpable wall sits directly between attacker and target.
+        // Jumpable furniture (tables, sofas, beds) NEVER blocks melee so cats at different
+        // heights (e.g. one on the table, one on the floor) can always hit each other!
+        const blocked = this.arena.obstacles.some(
+          (obs) => !obs.jumpable && segmentIntersectsRect(attacker.pos, target.pos, obs)
         );
         if (!blocked) {
           const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
@@ -851,6 +1220,7 @@ export class GameEngine {
           x: attacker.pos.x + dirX * (attacker.radius + 8),
           y: attacker.pos.y + dirY * (attacker.radius + 8),
         },
+        z: attacker.z + 20,
         vel: {
           x: dirX * this.config.dartSpeed,
           y: dirY * this.config.dartSpeed,
@@ -889,12 +1259,15 @@ export class GameEngine {
       cause,
       target.hp / Math.max(1, this.config.maxHp)
     );
-    this.spawnBurstParticles(target.pos, target.color, 14, 230);
+    this.spawnBurstParticles(target.pos, target.color, 14, 230, target.z);
   }
 
   private resolvePlayerPlayerCollision(): void {
     const p0 = this.players[0];
     const p1 = this.players[1];
+    // Cats separated vertically (e.g. jumping cleanly over each other) pass without colliding
+    if (Math.abs(p0.z - p1.z) >= JUMP_OVER_CAT_CLEARANCE) return;
+
     const dx = p1.pos.x - p0.pos.x;
     const dy = p1.pos.y - p0.pos.y;
     const minDist = p0.radius + p1.radius;
@@ -925,13 +1298,17 @@ export class GameEngine {
     }
   }
 
-  private collidesWithObstacle(pos: Vec2, radius: number): boolean {
-    return this.arena.obstacles.some((obs) => circleIntersectsRect(pos, radius, obs));
+  /** Checks collision only against tall/solid unjumpable obstacles (springs fly over tables/sofas/beds). */
+  private collidesWithSolidObstacle(pos: Vec2, radius: number): boolean {
+    return this.arena.obstacles.some(
+      (obs) => !obs.jumpable && circleIntersectsRect(pos, radius, obs)
+    );
   }
 
-  /** A spent spring drops to the floor and wobbles for a moment before vanishing. */
+  /** A spent spring drops to the floor (or tabletop) and wobbles for a moment before vanishing. */
   private flopSpring(dart: DartProjectile): void {
     dart.stuckTimer = SPRING_FLOP_TIME;
+    dart.z = getJumpableSurfaceAt(this.arena, dart.pos, 0);
     dart.vel.x = 0;
     dart.vel.y = 0;
     this.sounds.onSpringFlop?.(this.soundAt(dart.pos));
@@ -963,17 +1340,33 @@ export class GameEngine {
 
         if (dart.distanceTraveled >= dart.maxRange) {
           this.flopSpring(dart);
-          this.spawnBurstParticles(dart.pos, dart.color, 4, 60);
+          this.spawnBurstParticles(dart.pos, dart.color, 4, 60, dart.z);
           break;
         }
 
-        // Hit an obstacle? Ricochet while bounces remain, otherwise flop to the floor
+        // Smoothly adjust visual flight height so springs clear jumpable furniture and
+        // arc naturally toward opponents standing at different elevations!
+        const surfaceHere = getJumpableSurfaceAt(this.arena, dart.pos, 4);
+        const oppForHeight = this.players[dart.ownerId === 0 ? 1 : 0];
+        const toOppX = oppForHeight.pos.x - dart.pos.x;
+        const toOppY = oppForHeight.pos.y - dart.pos.y;
+        const toOppLen = Math.hypot(toOppX, toOppY) || 1;
+        const dartSpd = Math.hypot(dart.vel.x, dart.vel.y) || 1;
+        const aimAlign =
+          (toOppX * dart.vel.x + toOppY * dart.vel.y) / (toOppLen * dartSpd);
+        const desiredZ =
+          aimAlign > 0.25
+            ? Math.max(surfaceHere + 18, oppForHeight.z + 20)
+            : Math.max(surfaceHere + 18, 20);
+        dart.z += (desiredZ - dart.z) * Math.min(1, subDt * 9.5);
+
+        // Hit a tall/solid obstacle? Ricochet while bounces remain, otherwise flop to the surface
         const hitR = dart.radius * 0.7;
-        if (this.collidesWithObstacle(dart.pos, hitR)) {
+        if (this.collidesWithSolidObstacle(dart.pos, hitR)) {
           if (dart.bouncesLeft > 0) {
             // Find which axis caused the hit by retrying each half of the step on its own
-            const hitX = this.collidesWithObstacle({ x: prevX + stepX, y: prevY }, hitR);
-            const hitY = this.collidesWithObstacle({ x: prevX, y: prevY + stepY }, hitR);
+            const hitX = this.collidesWithSolidObstacle({ x: prevX + stepX, y: prevY }, hitR);
+            const hitY = this.collidesWithSolidObstacle({ x: prevX, y: prevY + stepY }, hitR);
             if (hitX || !hitY) dart.vel.x = -dart.vel.x;
             if (hitY || !hitX) dart.vel.y = -dart.vel.y;
             dart.pos.x = prevX;
@@ -983,12 +1376,12 @@ export class GameEngine {
             dart.hasBounced = true;
             dart.sinceBounce = 0;
             this.sounds.onSpringBounce?.(this.soundAt(dart.pos));
-            this.spawnBurstParticles(dart.pos, '#fff4c2', 5, 90);
+            this.spawnBurstParticles(dart.pos, '#fff4c2', 5, 90, dart.z);
           } else {
             dart.pos.x = prevX;
             dart.pos.y = prevY;
             this.flopSpring(dart);
-            this.spawnBurstParticles(dart.pos, '#f8f9fa', 5, 90);
+            this.spawnBurstParticles(dart.pos, '#f8f9fa', 5, 90, dart.z);
           }
           break;
         }
@@ -1047,10 +1440,11 @@ export class GameEngine {
       b.pulsePhase += dt * 4.5;
     }
 
-    // Check player contact with bombs
+    // Check player contact with floor water balloons (cats can leap cleanly over them!)
     const triggeredIds: number[] = [];
     for (const bomb of this.bombs) {
       for (const p of this.players) {
+        if (p.z >= 34) continue;
         const dist = Math.hypot(p.pos.x - bomb.pos.x, p.pos.y - bomb.pos.y);
         if (dist <= p.radius + bomb.radius) {
           triggeredIds.push(bomb.id);
@@ -1083,8 +1477,9 @@ export class GameEngine {
     this.spawnBurstParticles(bomb.pos, '#8fd8ff', 22, 300);
     this.spawnBurstParticles(bomb.pos, '#ffffff', 14, 200);
 
-    // Damage & knockback players inside blast radius
+    // Damage & knockback players inside 3D splash dome (splashes floor & adjacent table/bed cats!)
     for (const p of this.players) {
+      if (p.z > 76) continue;
       const dx = p.pos.x - bomb.pos.x;
       const dy = p.pos.y - bomb.pos.y;
       const dist = Math.hypot(dx, dy);
@@ -1165,13 +1560,15 @@ export class GameEngine {
     origin: Vec2,
     color: string,
     count: number,
-    maxSpeed: number
+    maxSpeed: number,
+    z = 0
   ): void {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = (0.25 + Math.random() * 0.75) * maxSpeed;
       this.particles.push({
         pos: { x: origin.x, y: origin.y },
+        z,
         vel: { x: Math.cos(ang) * spd, y: Math.sin(ang) * spd },
         radius: 3 + Math.random() * 4,
         color,
@@ -1189,6 +1586,7 @@ export class GameEngine {
       const owner = this.players[s.ownerId];
       s.pos.x = owner.pos.x;
       s.pos.y = owner.pos.y;
+      s.z = owner.z;
     }
     this.slashes = this.slashes.filter((s) => s.timer < s.duration);
 

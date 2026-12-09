@@ -870,11 +870,11 @@ export class LivingRoomScene3D implements IArenaScene3D {
     this.buildFloorRegisterVent(284, 62);
     this.buildFloorRegisterVent(916, 62);
 
-    // Rectangular 650 x 490 woven wool area rug centered at (600, 476)
-    const rugW = 650;
-    const rugD = 490;
+    // Rectangular 780 x 560 woven wool area rug centered at (600, 495)
+    const rugW = 780;
+    const rugD = 560;
     const rugCx = 600;
-    const rugCz = 476;
+    const rugCz = 495;
 
     const aoTex = this.track(createRectAoTexture());
     const rugShadow = new THREE.Mesh(
@@ -1019,9 +1019,9 @@ export class LivingRoomScene3D implements IArenaScene3D {
     const W = arena.width; // 1200
     const D = arena.height; // 900
     const wallT = 28;
-    const ceilingY = 244; // True 8-foot (244 cm) residential ceiling height
-    const chairRailY = 88; // Realistic 88 cm wainscot chair rail
-    const baseH = 15; // Realistic 15 cm architectural baseboard
+    const ceilingY = 264; // Tall realistic living-room ceiling proportional to plush cats
+    const chairRailY = 98; // Realistic wainscot chair rail
+    const baseH = 16; // Realistic architectural baseboard
 
     const plasterTex = this.track(makePlasterWallTexture());
     const upperWallMat = this.track(
@@ -1157,10 +1157,10 @@ export class LivingRoomScene3D implements IArenaScene3D {
     this.root.add(southBody, southCap, southInnerBase);
 
     // --- D. Two Grand Recessed Double-Casement Windows + Floor-to-Ceiling Drapes ---
-    const winCentersX = [276, 924];
-    const winW = 154;
-    const winH = 130;
-    const winCenterY = 134; // Sill at Y = 69, Head at Y = 199!
+    const winCentersX = [272, 928];
+    const winW = 148;
+    const winH = 138;
+    const winCenterY = 148; // Sill at Y = 79, Head at Y = 217!
     const winSky = this.track(makeWindowGardenTexture());
 
     for (let wi = 0; wi < winCentersX.length; wi++) {
@@ -1564,9 +1564,9 @@ export class LivingRoomScene3D implements IArenaScene3D {
     doorCz: number,
     trimMat: THREE.Material
   ): void {
-    // True residential 96cm x 204cm 6-panel wood interior door on Right Wall (facing -X into room)
-    const doorW = 96;
-    const doorH = 204;
+    // True residential 6-panel wood interior door on Right Wall (facing -X into room)
+    const doorW = 104;
+    const doorH = 222;
     const g = new THREE.Group();
     g.position.set(innerWallX, 0, doorCz);
 
@@ -1685,16 +1685,16 @@ export class LivingRoomScene3D implements IArenaScene3D {
       h: number;
       kind: 'botanical' | 'landscape' | 'cat-silhouette' | 'abstract';
     }[] = [
-      { x: 422, y: 152, w: 56, h: 72, kind: 'botanical' },
-      { x: 778, y: 152, w: 56, h: 72, kind: 'cat-silhouette' },
+      { x: 392, y: 162, w: 54, h: 70, kind: 'botanical' },
+      { x: 808, y: 162, w: 54, h: 70, kind: 'cat-silhouette' },
     ];
     for (const a of northArt) {
       this.addFramedArtwork(a.x, a.y, wallT + 1.4, a.w, a.h, 0, a.kind);
     }
 
-    // 2. Round Walnut & Brass Wall Clock on North Wall between NW Cat Tower & Left Drape
+    // 2. Round Walnut & Brass Wall Clock on North Wall cleanly centered above the TV
     const clockGroup = new THREE.Group();
-    clockGroup.position.set(148, 174, wallT + 1.6);
+    clockGroup.position.set(600, 234, wallT + 1.6);
     const clockRim = new THREE.Mesh(
       this.track(new THREE.CylinderGeometry(18, 18, 2.8, 28)),
       this.walnutMat
@@ -1896,12 +1896,25 @@ export class LivingRoomScene3D implements IArenaScene3D {
     for (const obs of arena.obstacles) {
       const role = obstacleRole(obs, arena);
       if (role !== 'inner') continue; // Perimeter handled by buildRoomArchitecture
+      if (obs.prop === 'sofa-back-collider') continue; // Unified visually inside sofa-left / sofa-right
 
       const cx = obs.x + obs.w / 2;
       const cz = obs.y + obs.h / 2;
       const surfY = getArenaSurfaceY(arena.id, cx, cz);
 
-      this.addFurnitureAoPad(cx, surfY + 0.1, cz, obs.w, obs.h, furnitureAoMat);
+      if (obs.prop === 'sofa-left' || obs.prop === 'sofa-right') {
+        const backExtra = 34;
+        this.addFurnitureAoPad(
+          cx,
+          surfY + 0.1,
+          obs.y - backExtra + (obs.h + backExtra) / 2,
+          obs.w,
+          obs.h + backExtra,
+          furnitureAoMat
+        );
+      } else {
+        this.addFurnitureAoPad(cx, surfY + 0.1, cz, obs.w, obs.h, furnitureAoMat);
+      }
 
       switch (obs.prop) {
         case 'media-cabinet':
@@ -1921,6 +1934,9 @@ export class LivingRoomScene3D implements IArenaScene3D {
           break;
         case 'coffee-table':
           this.buildCoffeeTable(obs, surfY);
+          break;
+        case 'daybed':
+          this.buildDaybed(obs, surfY, fabricBump);
           break;
         case 'sideboard-left':
           this.buildCaneSideboardCabinet(obs, surfY, cane);
@@ -1979,17 +1995,19 @@ export class LivingRoomScene3D implements IArenaScene3D {
     }
   }
 
-  // --- A. Full-Size 3-Seater Plush Sofa (234 x 108, Seat 46.5, Arm 62, Back 84) ---
+  // --- A. Realistic Cat-Scale 3-Seater Plush Sofa (344 x 154, Seat Y = 56, Arm 74, Back 114) ---
   private buildRealisticSofa(
     obs: RectObstacle,
     variant: 'teal' | 'oatmeal',
     fabricBump: THREE.Texture
   ): void {
     const isTeal = variant === 'teal';
-    const w = obs.w; // 234
-    const d = obs.h; // 108
+    const backExtra = 34; // North backrest strip collider (obs.y - 34 .. obs.y)
+    const w = obs.w; // 344
+    const d = obs.h + backExtra; // 154 total depth
     const cx = obs.x + w / 2;
-    const cz = obs.y + d / 2;
+    const cz = obs.y - backExtra + d / 2;
+    const seatTopY = obs.surfaceHeight ?? 56;
 
     const g = new THREE.Group();
     g.position.set(cx, 0, cz);
@@ -2007,13 +2025,13 @@ export class LivingRoomScene3D implements IArenaScene3D {
     );
     const cushionMat = this.track(
       new THREE.MeshPhysicalMaterial({
-        color: isTeal ? '#32857d' : '#d0bc9f',
+        color: isTeal ? '#369087' : '#d8c5a8',
         bumpMap: fabricBump,
-        bumpScale: 1.1,
-        roughness: 0.8,
-        sheen: 0.86,
-        sheenRoughness: 0.48,
-        sheenColor: new THREE.Color(isTeal ? '#bcfff7' : '#fff8ed'),
+        bumpScale: 1.05,
+        roughness: 0.78,
+        sheen: 0.9,
+        sheenRoughness: 0.45,
+        sheenColor: new THREE.Color(isTeal ? '#c8fff8' : '#fffaf0'),
       })
     );
     const pipingMat = this.track(
@@ -2023,91 +2041,79 @@ export class LivingRoomScene3D implements IArenaScene3D {
       })
     );
 
-    // 1. Mid-century tapered walnut legs (H = 12) + center support leg + walnut plinth rail
-    const legH = 12;
-    this.addTaperedLegs(g, w, d, legH, 12, 11, 3.2, 1.9);
-    const centerLeg = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(2.4, 1.6, legH, 8)),
-      this.walnutMat
-    );
-    centerLeg.position.set(0, legH / 2, 0);
+    // 1. Mid-century tapered walnut legs (H = 14) + center support legs + walnut plinth rail
+    const legH = 14;
+    this.addTaperedLegs(g, w, d, legH, 16, 14, 3.8, 2.2);
+    for (const mx of [-w * 0.18, w * 0.18]) {
+      const centerLeg = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(2.8, 1.8, legH, 8)),
+        this.walnutMat
+      );
+      centerLeg.position.set(mx, legH / 2, 0);
+      g.add(centerLeg);
+    }
     const plinth = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(w - 6, 3.8, d - 6, 2, 1.1)),
+      this.track(new RoundedBoxGeometry(w - 8, 4.6, d - 8, 2, 1.4)),
       this.walnutMat
     );
-    plinth.position.y = legH + 1.5;
+    plinth.position.y = legH + 2.0;
     plinth.castShadow = true;
-    g.add(centerLeg, plinth);
+    g.add(plinth);
 
-    // 2. Upholstered lower seat deck (Y = 15..28.5)
-    const deckH = 13.5;
+    // 2. Upholstered lower seat deck (Y = 16..28)
+    const deckH = 12;
     const deck = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(w - 2, deckH, d - 2, 3, 3.4)),
+      this.track(new RoundedBoxGeometry(w - 2, deckH, d - 2, 3, 3.6)),
       frameMat
     );
-    deck.position.y = legH + 3.0 + deckH / 2;
+    deck.position.y = legH + 2.0 + deckH / 2;
     deck.castShadow = true;
     deck.receiveShadow = true;
     g.add(deck);
 
-    // 3. Structural upholstered outer back panel along North (-Z) side (Y = 15..74)
-    const backFrameT = 18;
-    const backFrameH = 59;
+    // 3. Tall Structural Upholstered Back Panel along North (-Z) edge (occupies backExtra = 34!)
+    const backFrameT = 20;
+    const backFrameH = 78;
     const backFrame = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(w, backFrameH, backFrameT, 3, 5.2)),
+      this.track(new RoundedBoxGeometry(w, backFrameH, backFrameT, 3, 6.0)),
       frameMat
     );
-    backFrame.position.set(0, legH + 3 + backFrameH / 2, -d / 2 + backFrameT / 2);
+    backFrame.position.set(0, legH + 2 + backFrameH / 2, -d / 2 + backFrameT / 2);
     backFrame.castShadow = true;
     backFrame.receiveShadow = true;
     g.add(backFrame);
 
-    // 4. Tailored Wide Track/Bolster Armrests on Left & Right (w = 23, Y = 15..62)
-    const armW = 23;
-    const armH = 47;
+    // 4. Sleek Low-Profile Track Armrests on Left & Right (w = 22, top Y = 68)
+    const armW = 22;
+    const armH = 52;
     const armGeo = this.track(
-      new RoundedBoxGeometry(armW, armH, d - 1.5, 4, 6.2)
+      new RoundedBoxGeometry(armW, armH, d - 2, 4, 6.5)
     );
-    const bolsterGeo = this.track(
-      new THREE.CapsuleGeometry(7.6, d - 30, 6, 12)
-    );
-    bolsterGeo.rotateX(Math.PI / 2);
-
     for (const side of [-1, 1]) {
       const arm = new THREE.Mesh(armGeo, frameMat);
-      arm.position.set(side * (w / 2 - armW / 2), legH + 3 + armH / 2, 0.5);
+      arm.position.set(side * (w / 2 - armW / 2), legH + 2 + armH / 2, 0.5);
       arm.castShadow = true;
       arm.receiveShadow = true;
-
-      // Soft inner bolster roll cushion resting against inside of armrest
-      const innerBolster = new THREE.Mesh(bolsterGeo, cushionMat);
-      innerBolster.position.set(
-        side * (w / 2 - armW - 4.8),
-        52.5,
-        7
-      );
-      innerBolster.castShadow = true;
-      innerBolster.receiveShadow = true;
-      g.add(arm, innerBolster);
+      g.add(arm);
     }
 
-    // 5. Three Deep Plump Removable Seat Cushions (Y = 26.5..46.8) with welt piping
-    const innerSpan = w - armW * 2; // 188 -> 3 deep 62cm cushions!
+    // 5. Three Wide, Deep, Inviting Plush Seat Cushions (exact flat top at Y = seatTopY = 48!)
+    const innerSpan = w - armW * 2; // 300 wide -> 3 massive 100-unit cushions!
     const nSeats = 3;
-    const seatW = innerSpan / nSeats - 1.5;
-    const seatD = d - backFrameT - 1.5; // ~88.5 cm deep lounge seat!
-    const seatH = 20.2;
-    const seatY = legH + 3.0 + deckH + seatH / 2 - 2.0; // top at Y ≈ 46.6
-    const seatZ = backFrameT / 2 + 0.5;
+    const seatW = innerSpan / nSeats - 2.0;
+    const seatD = d - backExtra + 4; // ~124 deep lounge seat!
+    const seatH = 22;
+    const seatY = seatTopY - seatH / 2; // Top sits flush at Y = 48.0!
+    const seatZ = backExtra / 2 - 1;
 
     const seatGeo = this.track(
-      new RoundedBoxGeometry(seatW, seatH, seatD, 4, 5.8)
+      new RoundedBoxGeometry(seatW, seatH, seatD, 4, 6.2)
     );
-    const backCushH = 39;
+    const backCushH = 54;
     const backCushGeo = this.track(
-      new RoundedBoxGeometry(seatW - 0.6, backCushH, 21.5, 4, 6.8)
+      new RoundedBoxGeometry(seatW - 1.0, backCushH, 20, 4, 6.5)
     );
-    const tuftBtnGeo = this.track(new THREE.SphereGeometry(1.85, 8, 6));
+    const tuftBtnGeo = this.track(new THREE.SphereGeometry(2.2, 8, 6));
 
     for (let i = 0; i < nSeats; i++) {
       const cxOff = -innerSpan / 2 + ((i + 0.5) * innerSpan) / nSeats;
@@ -2118,33 +2124,32 @@ export class LivingRoomScene3D implements IArenaScene3D {
       seat.receiveShadow = true;
       g.add(seat);
 
-      // Front welt seam piping detail on each seat cushion
+      // Front welt seam piping detail along cushion front edge
       const welt = new THREE.Mesh(
-        this.track(new THREE.CapsuleGeometry(0.95, seatW - 9, 4, 8)),
+        this.track(new THREE.CapsuleGeometry(1.1, seatW - 10, 4, 8)),
         pipingMat
       );
       welt.rotation.z = Math.PI / 2;
-      welt.position.set(cxOff, seatY + seatH / 2 - 1.5, seatZ + seatD / 2 - 1.3);
+      welt.position.set(cxOff, seatTopY - 1.6, seatZ + seatD / 2 - 1.6);
       g.add(welt);
 
-      // Tall Reclined Plush Tufted Back Cushion (top reaches Y ≈ 84!)
+      // Tall Reclined Plush Tufted Back Cushion tucked inside backrest zone (reaches Y ≈ 114!)
       const backCush = new THREE.Mesh(backCushGeo, cushionMat);
-      backCush.position.set(cxOff, 64.0, -d / 2 + backFrameT + 7.5);
-      backCush.rotation.x = -0.15;
+      backCush.position.set(cxOff, 84.0, -d / 2 + backFrameT + 6.5);
+      backCush.rotation.x = -0.11;
       backCush.castShadow = true;
       backCush.receiveShadow = true;
       g.add(backCush);
 
-      // Twin subtle upholstery button tufts on each back cushion
-      for (const tx of [-13, 13]) {
+      for (const tx of [-18, 18]) {
         const btn = new THREE.Mesh(tuftBtnGeo, pipingMat);
         btn.scale.set(1, 1, 0.45);
-        btn.position.set(cxOff + tx, 65.0, -d / 2 + backFrameT + 17.8);
+        btn.position.set(cxOff + tx, 85.0, -d / 2 + backFrameT + 16.0);
         g.add(btn);
       }
     }
 
-    // 6. Layered Designer Throw Pillows (realistic 45cm x 45cm scale!)
+    // 6. Accent Throw Pillows tucked neatly at the rear corners so central seat stays wide open for jumping cats!
     const pillow1Mat = this.track(
       new THREE.MeshPhysicalMaterial({
         color: isTeal ? '#e5a93c' : '#2f6e66',
@@ -2165,40 +2170,23 @@ export class LivingRoomScene3D implements IArenaScene3D {
         sheenColor: new THREE.Color('#ffd8c9'),
       })
     );
-    const lumbarMat = this.track(
-      new THREE.MeshPhysicalMaterial({
-        color: isTeal ? '#f2e6d4' : '#dfa648',
-        bumpMap: fabricBump,
-        bumpScale: 0.8,
-        roughness: 0.82,
-        sheen: 0.7,
-      })
-    );
 
-    const sqPillowGeo = this.track(new RoundedBoxGeometry(39, 37, 15, 4, 5.8));
+    const sqPillowGeo = this.track(new RoundedBoxGeometry(40, 38, 14, 4, 5.5));
     const pLeft = new THREE.Mesh(sqPillowGeo, pillow1Mat);
-    pLeft.position.set(-innerSpan / 2 + 23, 61, -7);
-    pLeft.rotation.set(-0.24, 0.34, 0.14);
+    pLeft.position.set(-innerSpan / 2 + 24, seatTopY + 18, -d / 2 + backExtra + 8);
+    pLeft.rotation.set(-0.22, 0.42, 0.12);
     pLeft.castShadow = true;
     pLeft.receiveShadow = true;
 
     const pRight = new THREE.Mesh(sqPillowGeo, pillow2Mat);
-    pRight.position.set(innerSpan / 2 - 24, 61, -6);
-    pRight.rotation.set(-0.22, -0.32, -0.12);
+    pRight.position.set(innerSpan / 2 - 24, seatTopY + 18, -d / 2 + backExtra + 8);
+    pRight.rotation.set(-0.2, -0.42, -0.12);
     pRight.castShadow = true;
     pRight.receiveShadow = true;
+    g.add(pLeft, pRight);
 
-    const lumbar = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(42, 22, 13.5, 3, 5.0)),
-      lumbarMat
-    );
-    lumbar.position.set(isTeal ? -innerSpan / 2 + 39 : innerSpan / 2 - 39, 54.5, 6);
-    lumbar.rotation.set(-0.28, isTeal ? 0.18 : -0.18, 0.05);
-    lumbar.castShadow = true;
-    g.add(pLeft, pRight, lumbar);
-
-    // 7. Organically Draped Woven Throw Blanket with Hanging Fringe Tassels!
-    const throwSide = isTeal ? 1 : -1;
+    // 7. Draped Woven Throw Blanket over outer armrest (with hanging fringe tassels!)
+    const throwSide = isTeal ? -1 : 1;
     const throwMat = this.track(
       new THREE.MeshPhysicalMaterial({
         color: isTeal ? '#f2e6d5' : '#c45e45',
@@ -2209,75 +2197,66 @@ export class LivingRoomScene3D implements IArenaScene3D {
         sheenColor: new THREE.Color('#fff5e8'),
       })
     );
-    const blanketW = 46;
+    const blanketW = 54;
     const armX = throwSide * (w / 2 - armW / 2);
 
-    const throwSeatDrape = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(36, 3.0, blanketW, 3, 1.5)),
-      throwMat
-    );
-    throwSeatDrape.position.set(throwSide * (innerSpan / 2 - 19), 47.6, 13);
-    throwSeatDrape.rotation.set(0.03, throwSide * 0.12, throwSide * 0.08);
-
-    const throwInnerSlope = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(20, 3.0, blanketW - 2, 2, 1.4)),
-      throwMat
-    );
-    throwInnerSlope.position.set(throwSide * (w / 2 - armW - 3), 55.2, 12.5);
-    throwInnerSlope.rotation.z = throwSide * 0.68;
-
     const throwArmCrown = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(armW + 4, 3.2, blanketW - 2, 3, 1.5)),
+      this.track(new RoundedBoxGeometry(armW + 4, 3.4, blanketW, 3, 1.5)),
       throwMat
     );
-    throwArmCrown.position.set(armX, 63.2, 12);
+    throwArmCrown.position.set(armX, 69.0, 16);
     throwArmCrown.castShadow = true;
 
     const throwOuterFall = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(3.2, 34, blanketW - 3, 3, 1.5)),
+      this.track(new RoundedBoxGeometry(3.4, 38, blanketW - 2, 3, 1.5)),
       throwMat
     );
-    throwOuterFall.position.set(throwSide * (w / 2 + 1.1), 46.5, 12);
+    throwOuterFall.position.set(throwSide * (w / 2 + 1.2), 49.5, 16);
     throwOuterFall.rotation.z = -throwSide * 0.05;
     throwOuterFall.castShadow = true;
-    g.add(throwSeatDrape, throwInnerSlope, throwArmCrown, throwOuterFall);
 
-    // Individual woven fringe tassels hanging from the blanket hem!
-    const tasselGeo = this.track(new THREE.CapsuleGeometry(0.85, 5.2, 3, 6));
+    const throwInnerFall = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(3.0, 18, blanketW - 4, 2, 1.3)),
+      throwMat
+    );
+    throwInnerFall.position.set(throwSide * (w / 2 - armW - 0.8), 59.5, 16);
+    g.add(throwArmCrown, throwOuterFall, throwInnerFall);
+
+    const tasselGeo = this.track(new THREE.CapsuleGeometry(0.95, 5.8, 3, 6));
     const tasselMat = this.track(
       new THREE.MeshStandardMaterial({ color: '#f7eee0', roughness: 0.9 })
     );
     for (let t = -4; t <= 4; t++) {
       const tassel = new THREE.Mesh(tasselGeo, tasselMat);
-      tassel.position.set(throwSide * (w / 2 + 1.8), 27.2, 12 + t * 4.6);
+      tassel.position.set(throwSide * (w / 2 + 2.0), 30.8, 16 + t * 5.6);
       tassel.rotation.z = -throwSide * 0.08;
       g.add(tassel);
     }
 
-    // 8. Brushed-Brass Standing Floor Lamp tucked cleanly at outer back sofa corner (H = 156)
+    // 8. Brushed-Brass Standing Floor Lamp tucked behind the outer backrest corner (H = 176)
     const lampSide = isTeal ? -1 : 1;
-    const flX = lampSide * (w / 2 + 5);
+    const flX = lampSide * (w / 2 - 14);
     const flZ = -d / 2 + 12;
     const flBase = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(11, 12, 2.2, 18)),
+      this.track(new THREE.CylinderGeometry(12, 13, 2.4, 18)),
       this.brassMat
     );
-    flBase.position.set(flX, 1.1, flZ);
+    flBase.position.set(flX, 1.2, flZ);
     const flPole = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(1.3, 1.5, 146, 10)),
+      this.track(new THREE.CylinderGeometry(1.5, 1.8, 168, 10)),
       this.brassMat
     );
-    flPole.position.set(flX, 74, flZ);
+    flPole.position.set(flX, 85, flZ);
     flPole.castShadow = true;
     const flArm = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(1.1, 1.1, 24, 8)),
+      this.track(new THREE.CylinderGeometry(1.2, 1.2, 26, 8)),
       this.brassMat
     );
-    flArm.position.set(flX - lampSide * 9, 149, flZ + 6);
+    flArm.position.set(flX - lampSide * 10, 171, flZ + 6);
     flArm.rotation.z = lampSide * 1.15;
     flArm.rotation.y = -lampSide * 0.4;
     const flShade = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(12, 17, 19, 20)),
+      this.track(new THREE.CylinderGeometry(14, 19, 22, 20)),
       this.track(
         new THREE.MeshStandardMaterial({
           color: '#fff5e0',
@@ -2287,25 +2266,26 @@ export class LivingRoomScene3D implements IArenaScene3D {
         })
       )
     );
-    flShade.position.set(flX - lampSide * 18, 144, flZ + 11);
+    flShade.position.set(flX - lampSide * 20, 165, flZ + 12);
     flShade.castShadow = true;
     g.add(flBase, flPole, flArm, flShade);
 
     this.root.add(g);
   }
 
-  // --- B. Solid Oak & Tempered-Glass Coffee Table (224 x 108, H = 46) ---
+  // --- B. Giant Solid Oak & Tempered-Glass Coffee Table (312 x 158, Exact Top Y = 50) ---
   private buildCoffeeTable(obs: RectObstacle, surfY: number): void {
-    const w = obs.w; // 224
-    const d = obs.h; // 108
-    const H = 46;
+    const w = obs.w; // 312
+    const d = obs.h; // 158
+    const targetTopY = obs.surfaceHeight ?? 50;
+    const H = targetTopY - surfY; // exact top flush at world Y = 50!
     const g = new THREE.Group();
     g.position.set(obs.x + w / 2, surfY, obs.y + d / 2);
 
-    // 1. 4 splayed white-oak legs + lower magazine rack frame (Y = 14.5)
-    const legGeo = this.track(new THREE.CylinderGeometry(3.4, 2.0, H - 2, 12));
-    const hx = w / 2 - 12;
-    const hz = d / 2 - 10;
+    // 1. 4 sturdy splayed white-oak legs + lower magazine rack frame
+    const legGeo = this.track(new THREE.CylinderGeometry(4.2, 2.5, H - 2, 12));
+    const hx = w / 2 - 16;
+    const hz = d / 2 - 14;
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const leg = new THREE.Mesh(legGeo, this.whiteOakMat);
@@ -2316,55 +2296,56 @@ export class LivingRoomScene3D implements IArenaScene3D {
       }
     }
 
-    // Slatted lower magazine shelf (Y = 14.5) visible through the tempered-glass top!
-    const shelfY = 14.5;
+    // Slatted lower magazine shelf (Y = 16) visible through the tempered-glass top!
+    const shelfY = 16;
     for (const sz of [-1, 1]) {
       const stretcher = new THREE.Mesh(
-        this.track(new RoundedBoxGeometry(w - 24, 3.0, 3.8, 1, 0.8)),
+        this.track(new RoundedBoxGeometry(w - 30, 3.4, 4.4, 1, 0.8)),
         this.whiteOakMat
       );
       stretcher.position.set(0, shelfY, sz * (hz - 2));
       g.add(stretcher);
     }
-    const slatGeo = this.track(new RoundedBoxGeometry(w - 28, 1.8, 4.8, 1, 0.5));
-    for (let zOff = -hz + 8; zOff <= hz - 8; zOff += 10.2) {
+    const slatGeo = this.track(new RoundedBoxGeometry(w - 36, 2.0, 5.4, 1, 0.5));
+    for (let zOff = -hz + 10; zOff <= hz - 10; zOff += 12.5) {
       const slat = new THREE.Mesh(slatGeo, this.whiteOakMat);
-      slat.position.set(0, shelfY + 0.9, zOff);
+      slat.position.set(0, shelfY + 1.0, zOff);
       slat.receiveShadow = true;
       g.add(slat);
     }
 
-    // Magazines & woven rattan basket resting on lower shelf
+    // Magazines & woven rattan basket tucked cleanly on the LOWER shelf (out of cats' way on top!)
     const mag1 = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(36, 3.0, 26, 1, 0.5)),
+      this.track(new RoundedBoxGeometry(44, 3.4, 32, 1, 0.5)),
       this.track(new THREE.MeshStandardMaterial({ color: '#dfd6c7', roughness: 0.45 }))
     );
-    mag1.position.set(-44, shelfY + 3.0, 2);
+    mag1.position.set(-56, shelfY + 3.2, 4);
     mag1.rotation.y = 0.14;
     const mag2 = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(34, 2.4, 25, 1, 0.5)),
+      this.track(new RoundedBoxGeometry(40, 2.8, 30, 1, 0.5)),
       this.track(new THREE.MeshStandardMaterial({ color: '#c86a51', roughness: 0.4 }))
     );
-    mag2.position.set(-42, shelfY + 5.5, 1);
+    mag2.position.set(-52, shelfY + 6.0, 2);
     mag2.rotation.y = -0.08;
 
     const lowBasket = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(42, 15, 30, 2, 2.4)),
+      this.track(new RoundedBoxGeometry(56, 17, 40, 2, 2.6)),
       this.track(new THREE.MeshStandardMaterial({ color: '#c49a62', roughness: 0.82 }))
     );
-    lowBasket.position.set(44, shelfY + 8.8, 0);
+    lowBasket.position.set(60, shelfY + 9.8, 0);
     lowBasket.castShadow = true;
     g.add(mag1, mag2, lowBasket);
 
-    // 2. Beveled Solid White-Oak Tabletop Frame + Recessed Tempered-Glass Center Panel (Y = 43.5..46)
-    const rimW = 16;
-    const glassW = w - rimW * 2; // 192
-    const glassD = d - rimW * 2; // 76
-    const topY = H - 2.4;
+    // 2. Beveled Solid White-Oak Tabletop Frame + Clear Recessed Tempered-Glass Deck (top at H)
+    const rimW = 22;
+    const glassW = w - rimW * 2; // 268
+    const glassD = d - rimW * 2; // 114
+    const railH = 5.6;
+    const topY = H - railH / 2;
 
     for (const sz of [-1, 1]) {
       const longRail = new THREE.Mesh(
-        this.track(new RoundedBoxGeometry(w, 4.8, rimW, 2, 1.6)),
+        this.track(new RoundedBoxGeometry(w, railH, rimW, 2, 1.8)),
         this.whiteOakMat
       );
       longRail.position.set(0, topY, sz * (d / 2 - rimW / 2));
@@ -2374,7 +2355,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     }
     for (const sx of [-1, 1]) {
       const shortRail = new THREE.Mesh(
-        this.track(new RoundedBoxGeometry(rimW, 4.8, glassD + 1, 2, 1.6)),
+        this.track(new RoundedBoxGeometry(rimW, railH, glassD + 1, 2, 1.8)),
         this.whiteOakMat
       );
       shortRail.position.set(sx * (w / 2 - rimW / 2), topY, 0);
@@ -2384,40 +2365,31 @@ export class LivingRoomScene3D implements IArenaScene3D {
     }
 
     const glassPanel = new THREE.Mesh(
-      this.track(new THREE.BoxGeometry(glassW + 1, 2.0, glassD + 1)),
+      this.track(new THREE.BoxGeometry(glassW + 1, 2.4, glassD + 1)),
       this.track(
         new THREE.MeshPhysicalMaterial({
-          color: '#d4ece5',
-          roughness: 0.06,
-          metalness: 0.05,
+          color: '#dcefe9',
+          roughness: 0.08,
+          metalness: 0.04,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.04,
+          clearcoatRoughness: 0.05,
           transparent: true,
-          opacity: 0.48,
+          opacity: 0.56,
           envMapIntensity: 1.25,
         })
       )
     );
-    glassPanel.position.set(0, H - 1.4, 0);
+    glassPanel.position.set(0, H - 1.2, 0);
     glassPanel.receiveShadow = true;
     g.add(glassPanel);
 
-    // 3. Realistic Lived-In Tabletop Props (Y = 46+)
-    // (a) Walnut serving tray (46 x 31) with latte-art ceramic mug, coaster & glowing candle
-    const tray = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(46, 2.6, 31, 2, 1.1)),
-      this.walnutMat
-    );
-    tray.position.set(-42, H + 0.9, -4);
-    tray.rotation.y = 0.06;
-    tray.castShadow = true;
-    g.add(tray);
-
+    // 3. Low-Profile Corner Props pushed neatly to far edges so central tabletop stays wide open for cats!
+    // (a) Corner coasters & latte mug at far NW corner
     const coaster = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(6.2, 6.2, 0.9, 16)),
+      this.track(new THREE.CylinderGeometry(6.8, 6.8, 0.9, 16)),
       this.track(new THREE.MeshStandardMaterial({ color: '#b58453', roughness: 0.85 }))
     );
-    coaster.position.set(-52, H + 2.5, -2);
+    coaster.position.set(-w / 2 + 26, H + 0.45, -d / 2 + 24);
 
     const mugMat = this.track(
       new THREE.MeshPhysicalMaterial({
@@ -2427,19 +2399,19 @@ export class LivingRoomScene3D implements IArenaScene3D {
       })
     );
     const mugBody = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(4.9, 4.2, 10.8, 16)),
+      this.track(new THREE.CylinderGeometry(5.2, 4.5, 11.2, 16)),
       mugMat
     );
-    mugBody.position.set(-52, H + 8.2, -2);
+    mugBody.position.set(-w / 2 + 26, H + 6.4, -d / 2 + 24);
     mugBody.castShadow = true;
     const mugHandle = new THREE.Mesh(
-      this.track(new THREE.TorusGeometry(2.9, 0.8, 8, 12, Math.PI * 1.1)),
+      this.track(new THREE.TorusGeometry(3.0, 0.85, 8, 12, Math.PI * 1.1)),
       mugMat
     );
     mugHandle.rotation.z = -Math.PI / 2;
-    mugHandle.position.set(-56.8, H + 8.2, -2);
+    mugHandle.position.set(-w / 2 + 21, H + 6.4, -d / 2 + 24);
     const latteTop = new THREE.Mesh(
-      this.track(new THREE.CircleGeometry(4.5, 16)),
+      this.track(new THREE.CircleGeometry(4.8, 16)),
       this.track(
         new THREE.MeshStandardMaterial({
           map: this.track(makeLatteArtTexture()),
@@ -2448,98 +2420,174 @@ export class LivingRoomScene3D implements IArenaScene3D {
       )
     );
     latteTop.rotation.x = -Math.PI / 2;
-    latteTop.position.set(-52, H + 13.65, -2);
+    latteTop.position.set(-w / 2 + 26, H + 12.05, -d / 2 + 24);
     g.add(coaster, mugBody, mugHandle, latteTop);
 
-    // Scented amber-glass jar candle with glowing flame
-    const candleJar = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(4.8, 4.5, 10.0, 14)),
-      this.track(
-        new THREE.MeshPhysicalMaterial({
-          color: '#c97b36',
-          roughness: 0.14,
-          clearcoat: 0.95,
-        })
-      )
-    );
-    candleJar.position.set(-31, H + 7.2, -6);
-    candleJar.castShadow = true;
-    const flame = new THREE.Mesh(
-      this.track(new THREE.ConeGeometry(1.2, 3.6, 8)),
-      this.track(new THREE.MeshBasicMaterial({ color: '#ffdf85' }))
-    );
-    flame.position.set(-31, H + 13.8, -6);
-    g.add(candleJar, flame);
-
-    // (b) Stack of 2 oversized hardcover coffee-table art books (34 x 25)
+    // (b) Flat coffee-table art book + TV remote along far NE edge
     const book1 = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(34, 4.2, 25, 1, 0.6)),
+      this.track(new RoundedBoxGeometry(36, 3.2, 26, 1, 0.6)),
       this.track(new THREE.MeshStandardMaterial({ color: '#2b5953', roughness: 0.52 }))
     );
-    book1.position.set(22, H + 2.1, 6);
-    book1.rotation.y = -0.1;
+    book1.position.set(w / 2 - 34, H + 1.6, -d / 2 + 24);
+    book1.rotation.y = -0.08;
     book1.castShadow = true;
 
-    const book2 = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(31, 3.8, 22.5, 1, 0.6)),
-      this.track(new THREE.MeshStandardMaterial({ color: '#e8dcc8', roughness: 0.48 }))
-    );
-    book2.position.set(22, H + 6.1, 6);
-    book2.rotation.y = 0.05;
-    book2.castShadow = true;
-    g.add(book1, book2);
-
-    // (c) Sleek matte-charcoal TV remote control with micro-buttons!
     const remote = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(5.8, 1.6, 21.5, 2, 0.6)),
+      this.track(new RoundedBoxGeometry(6.0, 1.5, 22, 2, 0.6)),
       this.track(new THREE.MeshStandardMaterial({ color: '#222428', roughness: 0.38 }))
     );
-    remote.position.set(-6, H + 0.9, 17);
-    remote.rotation.y = 0.38;
+    remote.position.set(-w / 2 + 64, H + 0.8, -d / 2 + 20);
+    remote.rotation.y = 0.28;
     remote.castShadow = true;
     const pwrBtn = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(0.85, 0.85, 0.5, 8)),
+      this.track(new THREE.CylinderGeometry(0.9, 0.9, 0.5, 8)),
       this.track(new THREE.MeshBasicMaterial({ color: '#e84a4a' }))
     );
-    pwrBtn.position.set(-7.8, H + 1.8, 12);
-    g.add(remote, pwrBtn);
-
-    // (d) Low ceramic centerpiece planter with lush green rosette succulent + coral yarn ball
-    this.addLushHouseplant(g, 68, H, -8, '#efe7da', 0.86, false);
-
-    const yarnBall = new THREE.Mesh(
-      this.track(new THREE.SphereGeometry(5.2, 12, 10)),
-      this.track(new THREE.MeshStandardMaterial({ color: '#e06d53', roughness: 0.85 }))
-    );
-    yarnBall.position.set(56, H + 5.0, 18);
-    yarnBall.castShadow = true;
-    g.add(yarnBall);
+    pwrBtn.position.set(-w / 2 + 62, H + 1.7, -d / 2 + 15);
+    g.add(book1, remote, pwrBtn);
 
     this.root.add(g);
   }
 
-  // --- C. Mid-Century Walnut Media Console & 70" Smart TV (296 x 64, H = 62 + TV to 170) ---
-  private buildMediaCabinet(obs: RectObstacle): void {
+  // --- B2. Big Cozy Mid-Century Plush Daybed / Lounge Bed (296 x 146, Exact Top Y = 46) ---
+  private buildDaybed(
+    obs: RectObstacle,
+    surfY: number,
+    fabricBump: THREE.Texture
+  ): void {
     const w = obs.w; // 296
-    const d = obs.h; // 64
-    const H = 62;
-    const legH = 14;
-    const bodyH = H - legH; // 48
+    const d = obs.h; // 146
+    const targetTopY = obs.surfaceHeight ?? 46;
+    const H = targetTopY - surfY;
+    const g = new THREE.Group();
+    g.position.set(obs.x + w / 2, surfY, obs.y + d / 2);
+
+    // 1. Mid-century tapered walnut legs (H = 11) + solid walnut platform bed frame (Y = 11..20)
+    const legH = 11;
+    this.addTaperedLegs(g, w, d, legH, 16, 14, 3.6, 2.1);
+    const frameH = 9;
+    const bedFrame = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w, frameH, d, 3, 2.8)),
+      this.walnutMat
+    );
+    bedFrame.position.y = legH + frameH / 2;
+    bedFrame.castShadow = true;
+    bedFrame.receiveShadow = true;
+    g.add(bedFrame);
+
+    // 2. Plump Quilted Cream-Linen Tufted Mattress (top flush at Y = H -> world Y = 46!)
+    const mattH = Math.max(14, H - (legH + frameH) + 2);
+    const mattMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#f2e8d9',
+        bumpMap: fabricBump,
+        bumpScale: 1.0,
+        roughness: 0.82,
+        sheen: 0.9,
+        sheenRoughness: 0.45,
+        sheenColor: new THREE.Color('#fffaf2'),
+      })
+    );
+    const mattress = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 6, mattH, d - 6, 4, 6.2)),
+      mattMat
+    );
+    mattress.position.y = H - mattH / 2;
+    mattress.castShadow = true;
+    mattress.receiveShadow = true;
+    g.add(mattress);
+
+    // Subtle mattress piping border + diamond tuft dimples so it reads unmistakably as a plush bed!
+    const tuftMat = this.track(
+      new THREE.MeshStandardMaterial({ color: '#c9b79e', roughness: 0.85 })
+    );
+    const tuftGeo = this.track(new THREE.SphereGeometry(2.0, 8, 6));
+    for (const tx of [-84, -28, 28, 84]) {
+      for (const tz of [-34, 0, 34]) {
+        const tuft = new THREE.Mesh(tuftGeo, tuftMat);
+        tuft.scale.set(1.2, 0.35, 1.2);
+        tuft.position.set(tx, H - 0.1, tz);
+        g.add(tuft);
+      }
+    }
+
+    // 3. Soft Sage-Teal Folded Waffle Bed Runner Blanket across one end (flat on top so cats stand on it!)
+    const runnerMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#c9674c',
+        bumpMap: fabricBump,
+        bumpScale: 1.35,
+        roughness: 0.86,
+        sheen: 0.78,
+        sheenColor: new THREE.Color('#ffd8cc'),
+      })
+    );
+    const runnerW = 62;
+    const runnerTop = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(runnerW, 1.8, d - 2, 2, 0.8)),
+      runnerMat
+    );
+    runnerTop.position.set(w / 2 - runnerW / 2 - 22, H + 0.35, 0);
+    runnerTop.receiveShadow = true;
+    for (const sz of [-1, 1]) {
+      const drape = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(runnerW - 2, 22, 2.4, 2, 0.8)),
+        runnerMat
+      );
+      drape.position.set(w / 2 - runnerW / 2 - 22, H - 10, sz * (d / 2 - 0.5));
+      drape.castShadow = true;
+      g.add(drape);
+    }
+    g.add(runnerTop);
+
+    // 4. Two Plush Cylindrical Bolster Pillows tucked neatly at the very far Left & Right ends
+    const bolsterMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#3a7f78',
+        bumpMap: fabricBump,
+        bumpScale: 0.9,
+        roughness: 0.82,
+        sheen: 0.82,
+        sheenColor: new THREE.Color('#b8f5ee'),
+      })
+    );
+    const bolsterGeo = this.track(
+      new THREE.CapsuleGeometry(8.5, d - 34, 8, 14)
+    );
+    bolsterGeo.rotateX(Math.PI / 2);
+    for (const side of [-1, 1]) {
+      const bolster = new THREE.Mesh(bolsterGeo, bolsterMat);
+      bolster.position.set(side * (w / 2 - 14), H + 6.5, 0);
+      bolster.castShadow = true;
+      bolster.receiveShadow = true;
+      g.add(bolster);
+    }
+
+    this.root.add(g);
+  }
+
+  // --- C. Mid-Century Walnut Media Console & Giant 75" Smart TV (368 x 74, H = 72 + TV to 204) ---
+  private buildMediaCabinet(obs: RectObstacle): void {
+    const w = obs.w; // 368
+    const d = obs.h; // 74
+    const H = 72;
+    const legH = 16;
+    const bodyH = H - legH; // 56
     const g = new THREE.Group();
     g.position.set(obs.x + w / 2, 0, obs.y + d / 2);
 
-    this.addTaperedLegs(g, w, d, legH, 16, 10, 3.0, 1.7);
+    this.addTaperedLegs(g, w, d, legH, 18, 11, 3.4, 1.9);
 
     const midLeg = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(2.4, 1.6, legH, 8)),
+      this.track(new THREE.CylinderGeometry(2.8, 1.8, legH, 8)),
       this.walnutMat
     );
     midLeg.position.set(0, legH / 2, 0);
     g.add(midLeg);
 
-    // Main walnut credenza case (Y = 14..62)
+    // Main walnut credenza case (Y = 16..72)
     const carcase = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(w, bodyH, d, 3, 2.6)),
+      this.track(new RoundedBoxGeometry(w, bodyH, d, 3, 2.8)),
       this.walnutMat
     );
     carcase.position.y = legH + bodyH / 2;
@@ -2548,7 +2596,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     g.add(carcase);
 
     // Dark recessed open center media bay on front (+Z) face + walnut shelf
-    const bayW = 96;
+    const bayW = 116;
     const bayH = bodyH - 8;
     const darkBayMat = this.track(
       new THREE.MeshStandardMaterial({ color: '#1e130c', roughness: 0.85 })
@@ -2559,35 +2607,35 @@ export class LivingRoomScene3D implements IArenaScene3D {
     );
     bayRecess.position.set(0, legH + bodyH / 2, d / 2 - 1.2);
     const midShelf = new THREE.Mesh(
-      this.track(new THREE.BoxGeometry(bayW - 1, 2.6, 6)),
+      this.track(new THREE.BoxGeometry(bayW - 1, 2.8, 6)),
       this.walnutMat
     );
     midShelf.position.set(0, legH + bodyH / 2, d / 2 - 0.8);
     g.add(bayRecess, midShelf);
 
-    // Game console with glowing cyan LED strip + wireless controller in open media bay
+    // Game console with glowing cyan LED strip in open media bay
     const consoleBox = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(40, 7.8, 11, 2, 1.2)),
+      this.track(new RoundedBoxGeometry(46, 8.6, 12, 2, 1.2)),
       this.track(new THREE.MeshStandardMaterial({ color: '#f0eee9', roughness: 0.32 }))
     );
-    consoleBox.position.set(-16, legH + bodyH / 2 + 5.6, d / 2 - 1.5);
+    consoleBox.position.set(-18, legH + bodyH / 2 + 6.2, d / 2 - 1.5);
     const consoleCore = new THREE.Mesh(
-      this.track(new THREE.BoxGeometry(38, 4.5, 11.6)),
+      this.track(new THREE.BoxGeometry(44, 5.0, 12.6)),
       this.track(new THREE.MeshStandardMaterial({ color: '#1b1d21', roughness: 0.35 }))
     );
     consoleCore.position.copy(consoleBox.position);
     const consoleLed = new THREE.Mesh(
-      this.track(new THREE.BoxGeometry(20, 1.0, 12.0)),
+      this.track(new THREE.BoxGeometry(24, 1.2, 13.0)),
       this.track(new THREE.MeshBasicMaterial({ color: '#5ce1e6' }))
     );
-    consoleLed.position.set(-16, legH + bodyH / 2 + 6.8, d / 2 - 1.5);
+    consoleLed.position.set(-18, legH + bodyH / 2 + 7.6, d / 2 - 1.5);
     g.add(consoleBox, consoleCore, consoleLed);
 
-    // Left & Right Slatted Tambour Walnut Doors (16 3D vertical slats + brass pulls!)
-    const doorW = (w - bayW - 16) / 2; // ~92 each
-    const slatGeo = this.track(new RoundedBoxGeometry(3.8, bayH, 2.4, 1, 0.7));
+    // Left & Right Slatted Tambour Walnut Doors
+    const doorW = (w - bayW - 18) / 2;
+    const slatGeo = this.track(new RoundedBoxGeometry(4.2, bayH, 2.4, 1, 0.7));
     for (const side of [-1, 1]) {
-      const doorCx = side * (bayW / 2 + 4 + doorW / 2);
+      const doorCx = side * (bayW / 2 + 5 + doorW / 2);
       const backer = new THREE.Mesh(
         this.track(new THREE.PlaneGeometry(doorW, bayH)),
         darkBayMat
@@ -2595,32 +2643,32 @@ export class LivingRoomScene3D implements IArenaScene3D {
       backer.position.set(doorCx, legH + bodyH / 2, d / 2 + 0.15);
       g.add(backer);
 
-      const nSlats = 16;
+      const nSlats = 18;
       for (let s = 0; s < nSlats; s++) {
-        const sx = doorCx - doorW / 2 + 3.4 + (s / (nSlats - 1)) * (doorW - 6.8);
+        const sx = doorCx - doorW / 2 + 3.6 + (s / (nSlats - 1)) * (doorW - 7.2);
         const slat = new THREE.Mesh(slatGeo, this.whiteOakMat);
         slat.position.set(sx, legH + bodyH / 2, d / 2 + 0.7);
         g.add(slat);
       }
 
       const pull = new THREE.Mesh(
-        this.track(new RoundedBoxGeometry(2.4, 16, 3.0, 1, 0.6)),
+        this.track(new RoundedBoxGeometry(2.6, 18, 3.2, 1, 0.6)),
         this.brassMat
       );
       pull.position.set(
-        doorCx - side * (doorW / 2 - 7),
+        doorCx - side * (doorW / 2 - 8),
         legH + bodyH / 2,
         d / 2 + 2.2
       );
       g.add(pull);
     }
 
-    // --- 70-Inch Ultra-Thin Bezel 4K Smart TV on Top of Media Console (w = 172, h = 98) ---
-    const tvW = 172;
-    const tvH = 98;
-    const tvZ = -5;
+    // --- 75-Inch Ultra-Thin Bezel 4K Smart TV on Top of Media Console (w = 212, h = 118, top Y = 202!) ---
+    const tvW = 212;
+    const tvH = 118;
+    const tvZ = -6;
     const standBase = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(62, 2.0, 24, 2, 0.7)),
+      this.track(new RoundedBoxGeometry(74, 2.4, 28, 2, 0.8)),
       this.track(
         new THREE.MeshStandardMaterial({
           color: '#3a3d42',
@@ -2629,15 +2677,15 @@ export class LivingRoomScene3D implements IArenaScene3D {
         })
       )
     );
-    standBase.position.set(0, H + 1.0, tvZ);
+    standBase.position.set(0, H + 1.2, tvZ);
     const standNeck = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(18, 11, 4.8, 1, 0.8)),
+      this.track(new RoundedBoxGeometry(20, 12, 5.4, 1, 0.8)),
       standBase.material
     );
-    standNeck.position.set(0, H + 6.0, tvZ - 2);
+    standNeck.position.set(0, H + 7.0, tvZ - 2);
 
     const tvBezel = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(tvW, tvH, 3.6, 2, 1.0)),
+      this.track(new RoundedBoxGeometry(tvW, tvH, 4.0, 2, 1.0)),
       this.track(
         new THREE.MeshStandardMaterial({
           color: '#191b1f',
@@ -2646,12 +2694,12 @@ export class LivingRoomScene3D implements IArenaScene3D {
         })
       )
     );
-    tvBezel.position.set(0, H + 9 + tvH / 2, tvZ);
+    tvBezel.position.set(0, H + 11 + tvH / 2, tvZ);
     tvBezel.castShadow = true;
 
     const tvScreenTex = this.track(makeTvScreenTexture());
     const tvScreen = new THREE.Mesh(
-      this.track(new THREE.PlaneGeometry(tvW - 4.8, tvH - 4.8)),
+      this.track(new THREE.PlaneGeometry(tvW - 5.2, tvH - 5.2)),
       this.track(
         new THREE.MeshPhysicalMaterial({
           map: tvScreenTex,
@@ -2664,21 +2712,21 @@ export class LivingRoomScene3D implements IArenaScene3D {
         })
       )
     );
-    tvScreen.position.set(0, H + 9 + tvH / 2, tvZ + 1.9);
+    tvScreen.position.set(0, H + 11 + tvH / 2, tvZ + 2.1);
     g.add(standBase, standNeck, tvBezel, tvScreen);
 
     // Sleek acoustic-fabric Dolby Soundbar in front of TV stand
     const soundbar = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(110, 6.8, 9.8, 2, 1.8)),
+      this.track(new RoundedBoxGeometry(132, 7.6, 11, 2, 1.8)),
       this.track(new THREE.MeshStandardMaterial({ color: '#26282e', roughness: 0.72 }))
     );
-    soundbar.position.set(0, H + 3.4, tvZ + 20);
+    soundbar.position.set(0, H + 3.8, tvZ + 23);
     soundbar.castShadow = true;
     g.add(soundbar);
 
     // Left of TV: Tall ribbed ceramic vase with fluffy dried pampas stems
     const vase = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(7.0, 9.5, 25, 16)),
+      this.track(new THREE.CylinderGeometry(8.2, 11.2, 30, 16)),
       this.track(
         new THREE.MeshPhysicalMaterial({
           color: '#f2eadc',
@@ -2687,7 +2735,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
         })
       )
     );
-    vase.position.set(-118, H + 12.5, 3);
+    vase.position.set(-144, H + 15, 3);
     vase.castShadow = true;
     g.add(vase);
 
@@ -2695,27 +2743,27 @@ export class LivingRoomScene3D implements IArenaScene3D {
       new THREE.MeshStandardMaterial({ color: '#e6d4b8', roughness: 0.92 })
     );
     for (const [ang, tilt, hAdd] of [
-      [-0.22, -0.18, 32],
-      [0.05, 0.12, 38],
-      [0.25, 0.22, 28],
+      [-0.22, -0.18, 38],
+      [0.05, 0.12, 46],
+      [0.25, 0.22, 34],
     ]) {
       const stem = new THREE.Mesh(
-        this.track(new THREE.CylinderGeometry(0.5, 0.6, hAdd, 6)),
+        this.track(new THREE.CylinderGeometry(0.6, 0.7, hAdd, 6)),
         this.walnutMat
       );
-      stem.position.set(-118 + tilt * 15, H + 25 + hAdd / 2, 3 + ang * 8);
+      stem.position.set(-144 + tilt * 18, H + 30 + hAdd / 2, 3 + ang * 8);
       stem.rotation.z = -tilt;
       const plume = new THREE.Mesh(
-        this.track(new THREE.CapsuleGeometry(3.0, 15, 5, 10)),
+        this.track(new THREE.CapsuleGeometry(3.4, 18, 5, 10)),
         plumeMat
       );
-      plume.position.set(-118 + tilt * 26, H + 27 + hAdd, 3 + ang * 10);
+      plume.position.set(-144 + tilt * 30, H + 32 + hAdd, 3 + ang * 10);
       plume.rotation.z = -tilt * 1.2;
       g.add(stem, plume);
     }
 
-    // Right of TV: Trailing green Pothos houseplant in matte sage ceramic pot
-    this.addLushHouseplant(g, 116, H, 5, '#4c7c73', 1.28, true);
+    // Right of TV: Lush Trailing Pothos houseplant in matte sage ceramic pot
+    this.addLushHouseplant(g, 142, H, 5, '#4c7c73', 1.48, true);
 
     this.root.add(g);
   }
@@ -2831,24 +2879,24 @@ export class LivingRoomScene3D implements IArenaScene3D {
     this.root.add(g);
   }
 
-  // --- E. Lower-Left Cane-Webbing Sideboard Cabinet + Vinyl Record Player (208 x 66, H = 62) ---
+  // --- E. Lower-Left Tall Cane Sideboard + Tall Glowing Table Lamp & Vinyl Stack (146 x 100, H = 74, Lamp to 154) ---
   private buildCaneSideboardCabinet(
     obs: RectObstacle,
     surfY: number,
     cane: { map: THREE.Texture; bumpMap: THREE.Texture }
   ): void {
-    const w = obs.w; // 208
-    const d = obs.h; // 66
-    const H = 62;
-    const legH = 13;
-    const bodyH = H - legH; // 49
+    const w = obs.w; // 146
+    const d = obs.h; // 100
+    const H = 74;
+    const legH = 15;
+    const bodyH = H - legH; // 59
     const g = new THREE.Group();
     g.position.set(obs.x + w / 2, surfY * 0.3, obs.y + d / 2);
 
-    this.addTaperedLegs(g, w, d, legH, 14, 9, 2.8, 1.6);
+    this.addTaperedLegs(g, w, d, legH, 14, 12, 3.2, 1.8);
 
     const body = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(w, bodyH, d, 3, 2.6)),
+      this.track(new RoundedBoxGeometry(w, bodyH, d, 3, 2.8)),
       this.walnutMat
     );
     body.position.y = legH + bodyH / 2;
@@ -2865,14 +2913,13 @@ export class LivingRoomScene3D implements IArenaScene3D {
       })
     );
 
-    // Left & Right bright woven rattan/cane inset doors framed by 4 beveled walnut stiles/rails!
-    const doorW = 64;
-    const doorH = bodyH - 8;
+    // Pair of bright woven rattan/cane inset doors framed by beveled white-oak stiles/rails
+    const doorW = (w - 16) / 2;
+    const doorH = bodyH - 10;
     const doorCy = legH + bodyH / 2;
-    const frameBarW = 4.6;
+    const frameBarW = 4.8;
     for (const side of [-1, 1]) {
-      const dx = side * (w / 2 - doorW / 2 - 5);
-      // Woven golden rattan cane webbing panel clearly visible in front of cabinet face!
+      const dx = side * (doorW / 2 + 2.5);
       const canePanel = new THREE.Mesh(
         this.track(new THREE.PlaneGeometry(doorW - frameBarW * 2 + 1, doorH - frameBarW * 2 + 1)),
         caneMat
@@ -2880,7 +2927,6 @@ export class LivingRoomScene3D implements IArenaScene3D {
       canePanel.position.set(dx, doorCy, d / 2 + 0.65);
       g.add(canePanel);
 
-      // 4 crisp walnut door-frame stiles & rails around the cane webbing
       for (const sy of [-1, 1]) {
         const hRail = new THREE.Mesh(
           this.track(new RoundedBoxGeometry(doorW, frameBarW, 1.6, 1, 0.4)),
@@ -2899,44 +2945,25 @@ export class LivingRoomScene3D implements IArenaScene3D {
       }
 
       const knob = new THREE.Mesh(
-        this.track(new THREE.CylinderGeometry(1.7, 1.7, 2.6, 10)),
+        this.track(new THREE.CylinderGeometry(2.0, 2.0, 2.8, 10)),
         this.brassMat
       );
       knob.rotation.x = Math.PI / 2;
-      knob.position.set(
-        dx - side * (doorW / 2 - 2.4),
-        doorCy,
-        d / 2 + 2.0
-      );
+      knob.position.set(dx - side * (doorW / 2 - 4), doorCy, d / 2 + 2.1);
       g.add(knob);
     }
 
-    // 3 center walnut drawers with brass bar pulls
-    const drawerW = w - doorW * 2 - 18; // ~62
-    const drawerH = (doorH - 4) / 3;
-    for (let r = 0; r < 3; r++) {
-      const dy = legH + 5.5 + drawerH * (r + 0.5) + r * 2;
-      const drawer = new THREE.Mesh(
-        this.track(new RoundedBoxGeometry(drawerW, drawerH, 1.6, 1, 0.5)),
-        this.darkWalnutMat
-      );
-      drawer.position.set(0, dy, d / 2 + 0.4);
-      const pull = new THREE.Mesh(
-        this.track(new RoundedBoxGeometry(15, 1.8, 2.4, 1, 0.5)),
-        this.brassMat
-      );
-      pull.position.set(0, dy, d / 2 + 1.7);
-      g.add(drawer, pull);
-    }
+    // --- Tall Occupied Tabletop (clearly UNJUMPABLE): Big Glowing Table Lamp (to Y=154) + Vinyl Player + Plant ---
+    this.addTallTableLamp(g, -30, H, -10, '#c96a4b', obs.x);
 
-    // --- Tabletop Props: Vintage Vinyl Turntable + Wire Rack of LP Records + Planter ---
+    // Compact spinning vinyl turntable on front-right of cabinet
     const ttGroup = new THREE.Group();
-    ttGroup.position.set(-42, H, 0);
+    ttGroup.position.set(28, H, 14);
     const plinth = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(50, 6.8, 40, 2, 1.2)),
+      this.track(new RoundedBoxGeometry(48, 7.2, 42, 2, 1.2)),
       this.whiteOakMat
     );
-    plinth.position.y = 3.4;
+    plinth.position.y = 3.6;
     plinth.castShadow = true;
 
     const platter = new THREE.Mesh(
@@ -2949,13 +2976,12 @@ export class LivingRoomScene3D implements IArenaScene3D {
         })
       )
     );
-    platter.position.set(-3.5, 7.5, 0);
+    platter.position.set(-2.5, 7.8, 0);
 
-    // Spinning black 12" vinyl LP disc with coral center label!
     const discPivot = new THREE.Group();
-    discPivot.position.set(-3.5, 8.4, 0);
+    discPivot.position.set(-2.5, 8.7, 0);
     const vinyl = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(15.4, 15.4, 0.6, 28)),
+      this.track(new THREE.CylinderGeometry(15.2, 15.2, 0.6, 28)),
       this.track(
         new THREE.MeshPhysicalMaterial({
           color: '#141518',
@@ -2974,64 +3000,40 @@ export class LivingRoomScene3D implements IArenaScene3D {
     );
     discPivot.add(vinyl, label, labelDot);
     this.turntableDisc = discPivot;
-
-    const tonearm = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(0.5, 0.5, 24, 8)),
-      platter.material
-    );
-    tonearm.rotation.x = Math.PI / 2;
-    tonearm.rotation.z = 0.28;
-    tonearm.position.set(14.5, 9.4, -1.5);
-
-    const lid = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(49.5, 5.2, 39.5, 2, 0.8)),
-      this.track(
-        new THREE.MeshPhysicalMaterial({
-          color: '#eef6fa',
-          roughness: 0.06,
-          clearcoat: 1.0,
-          transparent: true,
-          opacity: 0.3,
-        })
-      )
-    );
-    lid.position.set(0, 13.5, -3.5);
-    lid.rotation.x = -0.26;
-    ttGroup.add(plinth, platter, discPivot, tonearm, lid);
+    ttGroup.add(plinth, platter, discPivot);
     g.add(ttGroup);
 
-    // Upright 12" LP vinyl record jackets in a brass wire stand
-    const sleeveColors = ['#d96b43', '#2e6f67', '#e3ad46', '#3d4c63', '#ebe0cf', '#b55446'];
+    // Tall upright LP vinyl sleeves + tall potted houseplant filling the rear-right corner
+    const sleeveColors = ['#d96b43', '#2e6f67', '#e3ad46', '#3d4c63', '#ebe0cf'];
     sleeveColors.forEach((col, i) => {
       const sleeve = new THREE.Mesh(
-        this.track(new RoundedBoxGeometry(1.5, 34, 34, 1, 0.3)),
+        this.track(new RoundedBoxGeometry(2.0, 38, 36, 1, 0.3)),
         this.track(new THREE.MeshStandardMaterial({ color: col, roughness: 0.45 }))
       );
-      sleeve.position.set(16 + i * 3.8, H + 17.0, -1);
-      sleeve.rotation.z = -0.09 - i * 0.015;
+      sleeve.position.set(16 + i * 5.2, H + 19.0, -24);
+      sleeve.rotation.z = -0.08 - i * 0.015;
       sleeve.castShadow = true;
       g.add(sleeve);
     });
-
-    this.addLushHouseplant(g, 68, H, 2, '#e6dccb', 0.95, false);
+    this.addLushHouseplant(g, -34, H, 26, '#e6dccb', 1.25, false);
 
     this.root.add(g);
   }
 
-  // --- F. Lower-Right Fluted Credenza Cabinet + Ceramic Tea Set (208 x 66, H = 62) ---
+  // --- F. Lower-Right Tall Fluted Credenza + Tall Glowing Table Lamp & Potted Plant (146 x 100, H = 74, Lamp to 154) ---
   private buildFlutedCredenzaCabinet(obs: RectObstacle, surfY: number): void {
-    const w = obs.w; // 208
-    const d = obs.h; // 66
-    const H = 62;
-    const legH = 13;
-    const bodyH = H - legH; // 49
+    const w = obs.w; // 146
+    const d = obs.h; // 100
+    const H = 74;
+    const legH = 15;
+    const bodyH = H - legH; // 59
     const g = new THREE.Group();
     g.position.set(obs.x + w / 2, surfY * 0.3, obs.y + d / 2);
 
-    this.addTaperedLegs(g, w, d, legH, 14, 9, 2.8, 1.6);
+    this.addTaperedLegs(g, w, d, legH, 14, 12, 3.2, 1.8);
 
     const body = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(w, bodyH, d, 3, 2.6)),
+      this.track(new RoundedBoxGeometry(w, bodyH, d, 3, 2.8)),
       this.walnutMat
     );
     body.position.y = legH + bodyH / 2;
@@ -3039,10 +3041,10 @@ export class LivingRoomScene3D implements IArenaScene3D {
     body.receiveShadow = true;
     g.add(body);
 
-    // 3D Vertical Fluted White-Oak Door Fronts + Half-Moon Brass Pulls!
-    const fluteH = bodyH - 7;
-    const fluteGeo = this.track(new THREE.CylinderGeometry(2.4, 2.4, fluteH, 10));
-    const nFlutes = 30;
+    // 3D Vertical Fluted White-Oak Door Fronts + Half-Moon Brass Pulls
+    const fluteH = bodyH - 8;
+    const fluteGeo = this.track(new THREE.CylinderGeometry(2.6, 2.6, fluteH, 10));
+    const nFlutes = 20;
     const spanW = w - 16;
     for (let i = 0; i < nFlutes; i++) {
       const fx = -spanW / 2 + (i / (nFlutes - 1)) * spanW;
@@ -3051,27 +3053,36 @@ export class LivingRoomScene3D implements IArenaScene3D {
       g.add(flute);
     }
 
-    // Two pairs of brushed-brass half-moon cabinet pulls
     const pullGeo = this.track(
-      new THREE.CylinderGeometry(5.8, 5.8, 1.5, 16, 1, false, 0, Math.PI)
+      new THREE.CylinderGeometry(6.4, 6.4, 1.6, 16, 1, false, 0, Math.PI)
     );
-    for (const px of [-52, 52]) {
-      for (const side of [-1, 1]) {
-        const pull = new THREE.Mesh(pullGeo, this.brassMat);
-        pull.rotation.x = Math.PI / 2;
-        pull.rotation.z = side > 0 ? -Math.PI / 2 : Math.PI / 2;
-        pull.position.set(px + side * 1.5, legH + bodyH / 2, d / 2 + 2.6);
-        g.add(pull);
-      }
+    for (const side of [-1, 1]) {
+      const pull = new THREE.Mesh(pullGeo, this.brassMat);
+      pull.rotation.x = Math.PI / 2;
+      pull.rotation.z = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+      pull.position.set(side * 1.8, legH + bodyH / 2, d / 2 + 2.8);
+      g.add(pull);
     }
 
-    // --- Tabletop Props: Bamboo Tea Service (Celadon Teapot & Cups), Books + Brass Arch ---
-    const teaTray = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(48, 2.4, 32, 2, 1.0)),
-      this.whiteOakMat
-    );
-    teaTray.position.set(38, H + 1.2, 2);
-    teaTray.castShadow = true;
+    // --- Tall Occupied Tabletop (clearly UNJUMPABLE): Tall Lamp (to Y=154) + Tall Plant + Upright Books ---
+    this.addTallTableLamp(g, 30, H, -10, '#2f6e66', obs.x);
+    this.addLushHouseplant(g, 34, H, 26, '#efe7da', 1.32, false);
+
+    // Tall upright row of hardcover books + ceramic teapot filling left side
+    const bookCols = ['#c45a43', '#2e635c', '#e6dac6', '#d49a42', '#3a4659', '#b86f4c'];
+    let bx = -58;
+    bookCols.forEach((col, idx) => {
+      const bw = 5.2 + (idx % 2) * 1.2;
+      const bh = 32 + (idx % 3) * 4.5;
+      const bk = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(bw, bh, 26, 1, 0.5)),
+        this.track(new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 }))
+      );
+      bk.position.set(bx + bw / 2, H + bh / 2, -20);
+      bk.castShadow = true;
+      g.add(bk);
+      bx += bw + 0.6;
+    });
 
     const celadonMat = this.track(
       new THREE.MeshPhysicalMaterial({
@@ -3081,54 +3092,83 @@ export class LivingRoomScene3D implements IArenaScene3D {
       })
     );
     const teapot = new THREE.Mesh(
-      this.track(new THREE.SphereGeometry(9.4, 16, 12)),
+      this.track(new THREE.SphereGeometry(11.5, 16, 12)),
       celadonMat
     );
-    teapot.scale.set(1, 0.82, 1);
-    teapot.position.set(29, H + 9.0, 1);
+    teapot.scale.set(1, 0.84, 1);
+    teapot.position.set(-34, H + 10.5, 20);
     teapot.castShadow = true;
     const potLid = new THREE.Mesh(
-      this.track(new THREE.SphereGeometry(2.3, 10, 8)),
+      this.track(new THREE.SphereGeometry(2.8, 10, 8)),
       this.walnutMat
     );
-    potLid.position.set(29, H + 17.2, 1);
-
-    const cupGeo = this.track(new THREE.CylinderGeometry(3.8, 3.0, 6.4, 14));
-    for (const [cxOff, czOff] of [
-      [47, -5],
-      [50, 8],
-    ]) {
-      const cup = new THREE.Mesh(cupGeo, celadonMat);
-      cup.position.set(cxOff, H + 5.6, czOff);
-      cup.castShadow = true;
-      g.add(cup);
-    }
-    g.add(teaTray, teapot, potLid);
-
-    // Upright row of 8 hardcover books held by a brass arch bookend
-    const bookCols = ['#c45a43', '#2e635c', '#e6dac6', '#d49a42', '#3a4659', '#b86f4c', '#6e8767', '#dfd2be'];
-    let bx = -74;
-    bookCols.forEach((col, idx) => {
-      const bw = 4.2 + (idx % 2) * 1.2;
-      const bh = 25 + (idx % 3) * 3.0;
-      const bk = new THREE.Mesh(
-        this.track(new RoundedBoxGeometry(bw, bh, 20, 1, 0.5)),
-        this.track(new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 }))
-      );
-      bk.position.set(bx + bw / 2, H + bh / 2, -2);
-      bk.castShadow = true;
-      g.add(bk);
-      bx += bw + 0.5;
-    });
-    const bookend = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(8.2, 8.2, 12, 14, 1, false, 0, Math.PI)),
-      this.brassMat
-    );
-    bookend.rotation.x = Math.PI / 2;
-    bookend.position.set(bx + 7, H, -2);
-    g.add(bookend);
+    potLid.position.set(-34, H + 20.5, 20);
+    g.add(teapot, potLid);
 
     this.root.add(g);
+  }
+
+  /** Large sculptural ceramic & pleated-linen table lamp rising ~80 units above a tall sideboard. */
+  private addTallTableLamp(
+    parent: THREE.Group,
+    x: number,
+    baseY: number,
+    z: number,
+    lampBaseHex: string,
+    seed: number
+  ): void {
+    const lampBase = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(14.5, 18, 14)),
+      this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: lampBaseHex,
+          roughness: 0.24,
+          clearcoat: 0.82,
+        })
+      )
+    );
+    lampBase.scale.set(1, 1.38, 1);
+    lampBase.position.set(x, baseY + 18, z);
+    lampBase.castShadow = true;
+
+    const lampNeck = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(2.0, 2.6, 13, 10)),
+      this.brassMat
+    );
+    lampNeck.position.set(x, baseY + 38, z);
+
+    const lampShade = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(19, 25, 32, 24)),
+      this.track(
+        new THREE.MeshStandardMaterial({
+          color: '#fff3db',
+          emissive: '#ffba5c',
+          emissiveIntensity: 0.92,
+          roughness: 0.68,
+        })
+      )
+    );
+    lampShade.position.set(x, baseY + 56, z);
+    lampShade.castShadow = true;
+
+    const haloMat = this.track(
+      new THREE.MeshBasicMaterial({
+        map: this.haloTex,
+        transparent: true,
+        opacity: 0.36,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const lampHalo = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(78, 78)),
+      haloMat
+    );
+    lampHalo.rotation.x = -Math.PI / 2;
+    lampHalo.position.set(x, baseY + 0.5, z);
+    this.lampGlows.push({ mat: haloMat, baseOpacity: 0.36, seed: seed * 0.05 });
+
+    parent.add(lampBase, lampNeck, lampShade, lampHalo);
   }
 
   // --- G. Deluxe Multi-Story Sherpa & Sisal Cat Condo Tower (NW Corner: 98 x 88, H = 146) ---
@@ -3137,10 +3177,11 @@ export class LivingRoomScene3D implements IArenaScene3D {
     fabricBump: THREE.Texture,
     sisal: { map: THREE.Texture; bumpMap: THREE.Texture }
   ): void {
-    const w = obs.w; // 98
-    const d = obs.h; // 88
+    const w = 98;
+    const d = 88;
     const g = new THREE.Group();
-    g.position.set(obs.x + w / 2, 0, obs.y + d / 2);
+    g.position.set(obs.x + obs.w / 2, 0, obs.y + obs.h / 2);
+    g.scale.set(obs.w / w, 1.24, obs.h / d);
 
     const sherpaMat = this.track(
       new THREE.MeshPhysicalMaterial({
@@ -3342,12 +3383,13 @@ export class LivingRoomScene3D implements IArenaScene3D {
     this.root.add(g);
   }
 
-  // --- H. Tall 194-cm Walnut Display Bookcase & Floor Monstera (NE Corner: 98 x 88, H = 194) ---
+  // --- H. Tall Walnut Display Bookcase & Floor Monstera (NE Corner: 120 x 108, H = 236) ---
   private buildBookcaseAndMonstera(obs: RectObstacle): void {
-    const w = obs.w; // 98
-    const d = obs.h; // 88
+    const w = 98;
+    const d = 88;
     const g = new THREE.Group();
-    g.position.set(obs.x + w / 2, 0, obs.y + d / 2);
+    g.position.set(obs.x + obs.w / 2, 0, obs.y + obs.h / 2);
+    g.scale.set(obs.w / w, 1.22, obs.h / d);
 
     // 1. Tall Walnut Bookcase matching interior door header height (w = 88, d = 46, H = 194!)
     const bcW = 88;

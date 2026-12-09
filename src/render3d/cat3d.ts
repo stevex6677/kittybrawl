@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine } from '../engine';
 import { BREEDS, BreedLook } from '../render/cat';
 import { CatBreed, DartProjectile, PlayerState, SlashEffect } from '../types';
@@ -373,6 +374,8 @@ export class PlushCat3D {
   private readonly sitSpring = new Spring1D();
   private koProgress = 0;
   private prevHurtTimer = 0;
+  private prevJumpPhase: PlayerState['jumpPhase'] = 'grounded';
+  private jumpAirSmooth = 0;
   private hitStopFrames = 0;
   private hitWobbleTimer = 0;
   private lastMeleeRange = -1;
@@ -1206,6 +1209,8 @@ export class PlushCat3D {
     this.hitStopFrames = 0;
     this.hitWobbleTimer = 0;
     this.prevHurtTimer = 0;
+    this.prevJumpPhase = 'grounded';
+    this.jumpAirSmooth = 0;
     this.scratchActive = false;
     this.scratchTimer = 0;
     this.scratchInfo.active = false;
@@ -1268,8 +1273,32 @@ export class PlushCat3D {
     const look = this.syncBreedIfChanged(p.breed);
     const cfg = engine.config;
 
-    const surfaceY = getArenaSurfaceY(engine.arena.id, p.pos.x, p.pos.y);
-    this.root.position.set(p.pos.x, surfaceY, p.pos.y);
+    const floorSurfaceY = getArenaSurfaceY(engine.arena.id, p.pos.x, p.pos.y);
+    const furnBelowY = getJumpableSurfaceAt(engine.arena, p.pos, 4);
+    const shadowSurfaceY =
+      p.groundZ > 0
+        ? p.groundZ
+        : furnBelowY > 0 && p.z >= furnBelowY - 11
+          ? furnBelowY
+          : floorSurfaceY;
+    const catWorldY = Math.max(floorSurfaceY, p.z);
+    const airHeight = Math.max(0, catWorldY - shadowSurfaceY);
+
+    this.root.position.set(p.pos.x, 0, p.pos.y);
+    this.groundGroup.position.set(0, shadowSurfaceY, 0);
+
+    // Fire natural vestibular head/ear/bell impulse on touchdown!
+    if (p.jumpPhase === 'land' && this.prevJumpPhase === 'airborne') {
+      this.headBobSpring.vel -= 85;
+      this.ears[0].spring.vel += 14;
+      this.ears[1].spring.vel -= 12;
+      this.bellSpring.vel += 11;
+    }
+    this.prevJumpPhase = p.jumpPhase;
+
+    const airTarget = p.jumpPhase === 'airborne' ? 1 : 0;
+    this.jumpAirSmooth +=
+      (airTarget - this.jumpAirSmooth) * (1 - Math.exp(-simDt * 45));
 
     this.collarMat.color.set(p.color);
     this.collarMat.emissive.set(p.color);
@@ -1446,7 +1475,8 @@ export class PlushCat3D {
     // Smooth Sit <-> Move Posture State Machine & Spring-Damper Transition
     // -------------------------------------------------------------------------
     const isMoving = speed > 14 || p.currentMoveFreq > 0.3;
-    if (isMoving || loaf > 0.15) {
+    const isJumping = p.jumpPhase !== 'grounded';
+    if (isMoving || loaf > 0.15 || isJumping) {
       this.idleSettleTimer = 0;
     } else {
       this.idleSettleTimer = Math.min(1, this.idleSettleTimer + animSimDt);
@@ -1454,6 +1484,7 @@ export class PlushCat3D {
     const wantsToSit =
       alive &&
       !isMoving &&
+      !isJumping &&
       loaf <= 0.15 &&
       this.idleSettleTimer >= 0.06 &&
       !this.scratchActive &&
@@ -1505,7 +1536,11 @@ export class PlushCat3D {
       const ease = 1 - Math.pow(1 - k, 3);
       const hop = Math.sin(k * Math.PI) * 11 * (1 - k * 0.35);
 
-      this.poseRoot.position.set(jitterX, (8.2 * ease + hop) * baseS, jitterZ);
+      this.poseRoot.position.set(
+        jitterX,
+        catWorldY + (8.2 * ease + hop) * baseS,
+        jitterZ
+      );
       this.poseRoot.rotation.set(
         Math.PI * 0.96 * ease,
         -p.facingAngle,
@@ -1558,7 +1593,7 @@ export class PlushCat3D {
       this.koHaloGroup.visible = true;
       this.koHaloGroup.position.set(
         Math.cos(p.facingAngle) * 10 * baseS,
-        29 * baseS,
+        catWorldY + 29 * baseS,
         Math.sin(p.facingAngle) * 10 * baseS
       );
       this.koHaloGroup.children.forEach((child, i) => {
@@ -1573,15 +1608,87 @@ export class PlushCat3D {
       });
 
       this.contactShadow.scale.set(1.22 * look.scale, 0.95 * look.scale, 1);
+      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.92;
     } else {
       this.koProgress = 0;
       this.koHaloGroup.visible = false;
 
+      // -----------------------------------------------------------------------
+      // Realistic Multi-Phase Feline Jump Biomechanics:
+      // 1) Stop & Coil Crouch (0.20s) with haunch-wiggle + upward target gaze
+      // 2) Explosive Takeoff Stretch & Hind Kick
+      // 3) Mid-Air Arch & Front-Paw Landing Reach
+      // 4) Soft Padded Shock-Absorption Landing (0.14s)
+      // -----------------------------------------------------------------------
+      const jumpCrouchU =
+        p.jumpPhase === 'crouch' ? clamp01(1 - p.jumpCrouchTimer / 0.2) : 0;
+      const jumpCrouchAmt =
+        p.jumpPhase === 'crouch'
+          ? Math.sin(Math.min(1, jumpCrouchU * 1.45) * Math.PI * 0.5)
+          : 0;
+      // Authentic feline haunch-load butt-wiggle while coiling to spring!
+      const crouchWiggle =
+        p.jumpPhase === 'crouch'
+          ? Math.sin(jumpCrouchU * Math.PI * 4.0) * jumpCrouchAmt
+          : 0;
+      const jumpingUpTarget = p.jumpTargetZ > p.z + 2;
+      const jumpingDownTarget = p.jumpTargetZ < p.z - 2;
+
+      const jumpLandU =
+        p.jumpPhase === 'land' ? clamp01(1 - p.jumpLandTimer / 0.14) : 1;
+      const jumpLandComp =
+        p.jumpPhase === 'land'
+          ? Math.sin(jumpLandU * Math.PI) * Math.exp(-jumpLandU * 2.2)
+          : 0;
+      const airBlend = this.jumpAirSmooth;
+      const vn = THREE.MathUtils.clamp(
+        p.vz / Math.max(1, Math.max(520, cfg.jumpVelocity)),
+        -1.25,
+        1.15
+      );
+
+      // Deep crouch coil -> explosive vertical stretch -> soft landing squash!
+      if (jumpCrouchAmt > 0.01) {
+        const sy = 1 - 0.25 * jumpCrouchAmt;
+        squashY *= sy;
+        squashXZ /= Math.sqrt(Math.max(0.55, sy));
+      } else if (airBlend > 0.01) {
+        const stretch = Math.max(0, vn) * 0.2 * airBlend;
+        const sy = 1 + stretch;
+        squashY *= sy;
+        squashXZ /= Math.sqrt(sy);
+      } else if (jumpLandComp > 0.01) {
+        const sy = 1 - 0.24 * jumpLandComp;
+        squashY *= sy;
+        squashXZ /= Math.sqrt(Math.max(0.55, sy));
+      }
+
+      const crouchPitch = jumpingUpTarget
+        ? 0.28 * jumpCrouchAmt
+        : jumpingDownTarget
+          ? -0.14 * jumpCrouchAmt
+          : 0.16 * jumpCrouchAmt;
+      const jumpSpinePitch =
+        crouchPitch +
+        THREE.MathUtils.clamp(vn * 0.48, -0.4, 0.48) * airBlend -
+        0.15 * jumpLandComp;
+      const jumpBodyDrop =
+        -5.4 * jumpCrouchAmt - 3.6 * jumpLandComp + Math.max(0, vn) * 1.6 * airBlend;
+
+      const groundWalkFactor = 1 - airBlend;
       const bob =
-        Math.abs(Math.sin(this.walkPhase)) * 2.1 * speedRatio * (1 - loaf * 0.8);
+        Math.abs(Math.sin(this.walkPhase)) *
+        2.1 *
+        speedRatio *
+        (1 - loaf * 0.8) *
+        groundWalkFactor;
       const waddleRoll =
-        Math.sin(this.walkPhase) * 0.105 * speedRatio * (1 - loaf);
-      const sprintPitch = -0.11 * speedRatio * (1 - loaf);
+        Math.sin(this.walkPhase) *
+        0.105 *
+        speedRatio *
+        (1 - loaf) *
+        groundWalkFactor;
+      const sprintPitch = -0.11 * speedRatio * (1 - loaf) * groundWalkFactor;
 
       // -----------------------------------------------------------------------
       // Biomechanical Cat-Scratch & Toy-Spring Pitcher Throw Torso Dynamics
@@ -1657,8 +1764,13 @@ export class PlushCat3D {
         }
       }
 
-      // Smoothly lean out of the upright sit when lunging to scratch or pitching a spring
-      const sit = rawSit * (1 - strikeIntensity) * (1 - throwBlend * 0.82);
+      // Smoothly lean out of the upright sit when lunging to scratch, pitching a spring, or jumping
+      const sit =
+        rawSit *
+        (1 - strikeIntensity) *
+        (1 - throwBlend * 0.82) *
+        (1 - airBlend) *
+        (1 - jumpCrouchAmt);
       this.currentSitAmount = sit;
       // Mid-transition crouch/push-off arc (peaks at sit = 0.5 during Sit <-> Move!)
       const midSitTrans = 4 * sit * (1 - sit);
@@ -1668,7 +1780,7 @@ export class PlushCat3D {
       const fy = Math.sin(p.facingAngle);
       this.poseRoot.position.set(
         jitterX + fx * lungeForward * baseS,
-        0,
+        catWorldY,
         jitterZ + fy * lungeForward * baseS
       );
       this.poseRoot.rotation.set(0, -p.facingAngle + actionTwistY, 0);
@@ -1678,35 +1790,55 @@ export class PlushCat3D {
         baseS * squashXZ
       );
 
-      // Blend horizontal standing/running spine <-> proud ~46-deg upright sitting spine
+      // Blend horizontal standing/running spine <-> proud ~46-deg upright sitting spine + jump pitch
       const standBodyY =
-        13.0 - 4.8 * loaf + bob + Math.max(0, actionPitchZ) * 10.5;
+        13.0 -
+        4.8 * loaf +
+        bob +
+        jumpBodyDrop +
+        Math.max(0, actionPitchZ) * 10.5;
       const sitBodyY = 13.6 + sitBreath * 0.35;
       const bodyY =
         THREE.MathUtils.lerp(standBodyY, sitBodyY, sit) - 1.9 * midSitTrans;
-      const bodyX = THREE.MathUtils.lerp(-1.0, -2.2, sit);
+      const bodyX = THREE.MathUtils.lerp(-1.0, -2.2, sit) - 2.6 * jumpCrouchAmt;
       const sitSpinePitch = 0.8 * sit - 0.11 * midSitTrans;
 
-      this.bodyGroup.position.set(bodyX, bodyY, 0);
+      this.bodyGroup.position.set(bodyX, bodyY, crouchWiggle * 1.25);
       this.bodyGroup.rotation.set(
-        (waddleRoll + actionRollX) * (1 - sit * 0.7),
+        (waddleRoll + actionRollX) * (1 - sit * 0.7) + crouchWiggle * 0.16,
         0,
-        sprintPitch * (1 - sit) + sitSpinePitch + actionPitchZ
+        sprintPitch * (1 - sit) + sitSpinePitch + actionPitchZ + jumpSpinePitch
       );
       this.bodyGroup.scale.set(
-        1 + 0.05 * loaf + 0.06 * strikeIntensity - 0.04 * sit,
-        1 - 0.21 * loaf + (0.03 + sitBreath * 0.012) * sit,
-        1 + 0.14 * loaf + (0.07 + sitBreath * 0.012) * sit
+        1 +
+          0.05 * loaf +
+          0.06 * strikeIntensity +
+          0.12 * Math.abs(vn) * airBlend -
+          0.1 * jumpCrouchAmt -
+          0.04 * sit,
+        1 -
+          0.21 * loaf -
+          0.06 * airBlend -
+          0.08 * jumpCrouchAmt +
+          (0.03 + sitBreath * 0.012) * sit,
+        1 +
+          0.14 * loaf -
+          0.06 * airBlend +
+          0.14 * jumpCrouchAmt +
+          (0.07 + sitBreath * 0.012) * sit
       );
       // Keep Maine Coon / Ragdoll neck ruff centered around upright neck when sitting
       this.ruffFur.mesh.position.set(7.8 + 2.3 * sit, 4.4 - 2.1 * sit, 0);
 
       // Head rises proudly over upright chest when sitting, or leans fiercely into combat!
+      // While airborne, counter-pitch head so the cat's eyes stay locked on its landing spot!
       const headBob = this.headBobSpring.step(
         bob * 0.85 * (1 - sit) +
+          jumpBodyDrop * 0.75 +
           hurt * 1.8 -
           loaf * 5.2 +
-          Math.max(0, actionPitchZ) * 11,
+          Math.max(0, actionPitchZ) * 11 +
+          Math.max(0, jumpSpinePitch) * 7.5,
         animSimDt,
         21,
         0.38
@@ -1726,12 +1858,19 @@ export class PlushCat3D {
         18,
         0.42
       );
+      const crouchHeadAim = jumpingUpTarget
+        ? -0.34 * jumpCrouchAmt
+        : jumpingDownTarget
+          ? 0.24 * jumpCrouchAmt
+          : -0.1 * jumpCrouchAmt;
       const headPitch = this.headPitchSpring.step(
         throwBlend * 0.14 +
           strikeIntensity * 0.16 -
           loaf * 0.1 -
           0.05 * sit +
-          0.08 * midSitTrans,
+          0.08 * midSitTrans +
+          crouchHeadAim -
+          jumpSpinePitch * 0.45 * airBlend,
         animSimDt,
         22,
         0.4
@@ -1768,9 +1907,12 @@ export class PlushCat3D {
       this.bellPivot.rotation.z =
         -Math.abs(bellSwing) * 0.35 - 0.12 * speedRatio * (1 - sit) - 0.18 * sit;
 
-      // Floppy ear springs: airplane ears during scratch, alert perked ears during throw, gentle idle twitch while sitting
+      // Floppy ear springs: airplane ears during scratch, alert perked ears during jump prep / throw
       const flatAmt = angry ? 1.0 : 0.0;
-      const perkAmt = isThrowing && !angry ? throwBlend * 0.45 : 0.0;
+      const perkAmt =
+        !angry
+          ? Math.max(isThrowing ? throwBlend * 0.45 : 0, jumpCrouchAmt * 0.65)
+          : 0.0;
       const idleEarTwitch =
         sit > 0.6 && Math.sin(time * 3.7 + p.id * 4.2) > 0.92
           ? Math.sin(time * 28) * 0.18 * sit
@@ -1990,8 +2132,7 @@ export class PlushCat3D {
         const walkY = standBodyY - 2.6 + lift * 0.4;
 
         if (leg.front) {
-          // Sitting front paws: planted neatly side-by-side in front of proud upright chest,
-          // with an adorable alternating paw-step during Sit<->Move transition or turn-in-place!
+          // Sitting front paws + realistic airborne feline front-paw tuck (ascent) -> landing reach (descent)!
           const transStep =
             midSitTrans * (side > 0 ? 1.5 : 0.65) +
             Math.max(0, Math.sin(time * 14 + leg.phase)) * turnShuffleAmp;
@@ -1999,40 +2140,77 @@ export class PlushCat3D {
           const sitFrontY = 12.6 + transStep;
           const sitFrontZ = leg.baseZ * 0.72;
 
+          // Ascent: paws tucked/reaching forward; Descent: front paws extended down to absorb landing
+          const riseT = clamp01((vn + 0.35) / 1.15);
+          const airFrontX = THREE.MathUtils.lerp(walkX + 3.6, walkX + 2.5, riseT);
+          const airFrontY = THREE.MathUtils.lerp(standBodyY - 4.0, standBodyY + 1.8, riseT);
+          const airFrontRot = THREE.MathUtils.lerp(-0.52, -1.05, riseT);
+
+          const baseX =
+            THREE.MathUtils.lerp(walkX, sitFrontX, sit) +
+            jumpCrouchAmt * 1.8 +
+            jumpLandComp * 1.8;
+          const baseY = THREE.MathUtils.lerp(walkY, sitFrontY, sit) - jumpCrouchAmt * 1.4;
+          const baseZ = THREE.MathUtils.lerp(walkZ, sitFrontZ, sit);
+          const baseRot =
+            THREE.MathUtils.lerp(stride * groundWalkFactor, 0.08, sit) -
+            0.35 * jumpCrouchAmt -
+            0.22 * jumpLandComp;
+
           leg.pivot.position.set(
-            THREE.MathUtils.lerp(walkX, sitFrontX, sit),
-            THREE.MathUtils.lerp(walkY, sitFrontY, sit),
-            THREE.MathUtils.lerp(walkZ, sitFrontZ, sit)
+            THREE.MathUtils.lerp(baseX, airFrontX, airBlend),
+            THREE.MathUtils.lerp(baseY, airFrontY, airBlend),
+            baseZ
           );
           leg.pivot.rotation.set(
             0,
             0,
-            THREE.MathUtils.lerp(stride, 0.08, sit)
+            THREE.MathUtils.lerp(baseRot, airFrontRot, airBlend)
           );
           leg.pivot.scale.set(
             1,
-            THREE.MathUtils.lerp(walkLegScaleLen, 1.28, sit),
+            THREE.MathUtils.lerp(
+              THREE.MathUtils.lerp(walkLegScaleLen, 1.28, sit),
+              1.08,
+              airBlend
+            ),
             1
           );
         } else {
-          // Sitting hind legs: haunches folded down onto the rug with furry hind paws peeking forward-outward!
+          // Sitting hind legs + realistic explosive hind kick-back (ascent) -> forward tuck (descent)!
           const sitHindX = -4.6;
           const sitHindY = 3.3 + midSitTrans * 1.1;
           const sitHindZ = side * 6.8;
 
+          const riseT = clamp01((vn + 0.3) / 1.1);
+          const airHindX = THREE.MathUtils.lerp(walkX + 1.6, walkX - 3.2, riseT);
+          const airHindY = THREE.MathUtils.lerp(standBodyY - 2.4, standBodyY - 0.8, riseT);
+          const airHindRot = THREE.MathUtils.lerp(-0.28, 1.22, riseT);
+
+          const baseX = THREE.MathUtils.lerp(walkX, sitHindX, sit) - jumpCrouchAmt * 2.2;
+          const baseY = THREE.MathUtils.lerp(walkY, sitHindY, sit) - jumpCrouchAmt * 2.4;
+          const baseZ = THREE.MathUtils.lerp(walkZ, sitHindZ, sit);
+          const baseRot =
+            THREE.MathUtils.lerp(stride * groundWalkFactor, 1.42, sit) +
+            1.15 * jumpCrouchAmt;
+
           leg.pivot.position.set(
-            THREE.MathUtils.lerp(walkX, sitHindX, sit),
-            THREE.MathUtils.lerp(walkY, sitHindY, sit),
-            THREE.MathUtils.lerp(walkZ, sitHindZ, sit)
+            THREE.MathUtils.lerp(baseX, airHindX, airBlend),
+            THREE.MathUtils.lerp(baseY, airHindY, airBlend),
+            baseZ
           );
           leg.pivot.rotation.set(
             side * 0.12 * sit,
             -side * 0.28 * sit,
-            THREE.MathUtils.lerp(stride, 1.42, sit)
+            THREE.MathUtils.lerp(baseRot, airHindRot, airBlend)
           );
           leg.pivot.scale.set(
             1 + 0.08 * sit,
-            THREE.MathUtils.lerp(walkLegScaleLen, 1.06, sit),
+            THREE.MathUtils.lerp(
+              THREE.MathUtils.lerp(walkLegScaleLen, 1.06, sit),
+              1.12,
+              airBlend
+            ),
             1 + 0.06 * sit
           );
         }
@@ -2045,9 +2223,16 @@ export class PlushCat3D {
       const targetSwayZ =
         Math.sin(time * wagFreq + p.id * 1.7) *
           (5.5 + speedRatio * 3.0) *
-          (1 - hurt) -
+          (1 - hurt) *
+          (1 - jumpCrouchAmt) +
+        crouchWiggle * 8.5 -
         turnLean * 18 -
         actionTwistY * 14;
+      // Dynamic feline jump tail: drops low & twitches tensely during prep crouch, streams back on ascent, sweeps HIGH on descent!
+      const jumpTailDeltaH =
+        -11.5 * jumpCrouchAmt +
+        (-11.0 * Math.max(0, vn) + 17.0 * Math.max(0, -vn)) * airBlend +
+        4.5 * jumpLandComp;
       const targetTailH =
         standBodyY +
         13.5 -
@@ -2055,7 +2240,8 @@ export class PlushCat3D {
         loaf * 8.5 +
         hurt * 10.5 +
         strikeIntensity * 4.5 +
-        throwBlend * 3.8;
+        throwBlend * 3.8 +
+        jumpTailDeltaH;
       this.tailSwaySpring.step(
         targetSwayZ,
         targetTailH,
@@ -2122,8 +2308,12 @@ export class PlushCat3D {
       // Face expressions:
       // - Scratching: fierce slit pupils, furrowed brows, open hiss mouth with fangs
       // - Throwing toy spring: bright wide pupils, playful fang-free "o" chirp mouth!
-      const blinking = this.blinkTimer < 0 && !angry && !isThrowing;
-      const pupilNarrow = angry ? 0.48 : isThrowing ? 2.02 : 1.78;
+      const blinking = this.blinkTimer < 0 && !angry && !isThrowing && jumpCrouchAmt < 0.05;
+      const pupilNarrow = angry
+        ? 0.48
+        : isThrowing || jumpCrouchAmt > 0.1
+          ? 2.08
+          : 1.78;
       for (const eye of this.eyes) {
         eye.koGroup.visible = false;
         if (hurt > 0.06) {
@@ -2151,11 +2341,17 @@ export class PlushCat3D {
       this.chirpMouthMesh.visible = showChirp;
       this.calmMouthGroup.visible = !showHiss && !showChirp;
 
+      const airShadowScale = 1 / (1 + airHeight * 0.011);
+      const airShadowOpacity = 0.92 / (1 + airHeight * 0.014);
       this.contactShadow.scale.set(
-        (1.0 + 0.14 * loaf + 0.12 * strikeIntensity - 0.1 * sit) * look.scale,
-        (1.0 + 0.1 * loaf + 0.06 * sit) * look.scale,
+        (1.0 + 0.14 * loaf + 0.12 * strikeIntensity - 0.1 * sit) *
+          look.scale *
+          airShadowScale,
+        (1.0 + 0.1 * loaf + 0.06 * sit) * look.scale * airShadowScale,
         1
       );
+      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity =
+        airShadowOpacity;
     }
 
     // Update matrices so claw-tip/throw-paw world positions and fur gravity droop are 100% current

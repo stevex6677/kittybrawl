@@ -1,7 +1,7 @@
 {
   "game": {
     "maxHp": 100,
-    "maxSpeed": 370,
+    "maxSpeed": 260,
     "controlMomentum": 0,
     "brakeEnabled": false,
     "tapImpulse": 110,
@@ -11,6 +11,9 @@
     "dashSpeed": 800,
     "dashDuration": 0.14,
     "dashCooldown": 1.1,
+    "jumpVelocity": 430,
+    "jumpGravity": 3800,
+    "jumpCooldown": 0.16,
     "meleeDamage": 22,
     "meleeCooldown": 0.5,
     "meleeRange": 80,
@@ -35,7 +38,7 @@
     "feetRaiseThresholdCm": 2,
     "moveGain": 120,
     "walkExpo": 0.18,
-    "moveSpeedMax": 370,
+    "moveSpeedMax": 260,
     "maxTurnSpeedRad": 6.4,
     "leanDeadzoneDeg": 3.5,
     "leanMaxDeg": 14,
