@@ -289,20 +289,28 @@ const GESTURE_TUNING_GROUPS: GestureTuningGroupSpec[] = [
       {
         source: 'gesture',
         key: 'feetRaiseThresholdCm',
-        label: 'Feet Raise Threshold (feet_raise_threshold)',
-        min: 4,
+        label: 'Lift Noise Deadzone (feet_raise_threshold)',
+        min: 0,
         max: 35,
-        step: 1,
+        step: 0.5,
         unit: ' cm',
       },
       {
         source: 'gesture',
         key: 'moveGain',
-        label: 'Move Gain (move_gain)',
+        label: 'Move Gain (freq × lift sensitivity)',
         min: 20,
         max: 400,
         step: 5,
-        unit: ' px/s/Hz',
+        unit: ' px/s',
+      },
+      {
+        source: 'gesture',
+        key: 'walkExpo',
+        label: 'Low-Speed Precision Expo (walk_expo)',
+        min: 0.0,
+        max: 0.85,
+        step: 0.02,
       },
       {
         source: 'game',
@@ -1528,7 +1536,7 @@ export class GameUI {
     const c = this.engine.config;
     switch (groupId) {
       case 'walking':
-        return `≥${Math.round(g.feetRaiseThresholdCm)}cm · gain ${Math.round(g.moveGain)} · fric ${c.friction.toFixed(1)}/s`;
+        return `dz ${g.feetRaiseThresholdCm.toFixed(1)}cm · gain ${Math.round(g.moveGain)} · expo ${Math.round(g.walkExpo * 100)}% · fric ${c.friction.toFixed(1)}/s`;
       case 'steering':
         return g.rotateMode === 'steering-wheel'
           ? `Wheel FPV (${Math.round(g.wheelExpo * 100)}% expo)`
@@ -1603,7 +1611,7 @@ export class GameUI {
         const head = document.createElement('div');
         head.className = 'wheel-curve-title walk-curve-title';
         head.innerHTML =
-          '<span>Walk Speed Curve</span><span>step_frequency → move_speed</span>';
+          '<span>Walk Speed Curve</span><span>freq × lift → move_speed</span>';
         const cnv = document.createElement('canvas');
         cnv.className = 'wheel-curve-canvas';
         card.append(head, cnv);
@@ -1619,7 +1627,7 @@ export class GameUI {
             badgeSpan.textContent = this.getGroupSummaryText('walking');
             if (gainSliderInput && gainValSpan) {
               gainSliderInput.value = String(nextGain);
-              gainValSpan.textContent = `${Math.round(nextGain)} px/s/Hz`;
+              gainValSpan.textContent = `${Math.round(nextGain)} px/s`;
             }
             this.dockWalkChart?.render();
           }
@@ -1764,11 +1772,10 @@ export class GameUI {
     const gcfg = this.gesture.getConfig();
     const maxSpd = Math.round(this.engine.config.maxSpeed);
     const gain = Math.round(gcfg.moveGain);
-    const capHz = (maxSpd / Math.max(1, gcfg.moveGain)).toFixed(1);
     if (this.gestureLegendMove) {
-      this.gestureLegendMove.innerHTML = `<strong>Move:</strong> Step ≥${Math.round(
-        gcfg.feetRaiseThresholdCm
-      )}cm · min(${gain} × freq, ${maxSpd} px/s) (max @ ${capHz}Hz)`;
+      this.gestureLegendMove.innerHTML = `<strong>Move:</strong> Walk / jog (speed ∝ freq × lift · dz ${gcfg.feetRaiseThresholdCm.toFixed(
+        1
+      )}cm · gain ${gain} · max ${maxSpd} px/s)`;
     }
     if (gcfg.rotateMode === 'steering-wheel') {
       this.gestureLegendRotate.innerHTML =
@@ -2194,10 +2201,10 @@ export class GameUI {
       gestureSnaps[1].tracked;
 
     this.p1Telemetry.textContent = p1CamTracked
-      ? `Step: ${gestureSnaps[0].stepFrequency.toFixed(2)} Hz · Speed: ${s1}`
+      ? `Cadence: ${gestureSnaps[0].debug.rawCadenceHz.toFixed(1)}Hz · Lift: ${Math.round(gestureSnaps[0].debug.stepHeightCm)}cm · Speed: ${s1}`
       : `Tap: ${p1.currentMoveFreq.toFixed(1)} Hz · Speed: ${s1}`;
     this.p2Telemetry.textContent = p2CamTracked
-      ? `Step: ${gestureSnaps[1].stepFrequency.toFixed(2)} Hz · Speed: ${s2}`
+      ? `Cadence: ${gestureSnaps[1].debug.rawCadenceHz.toFixed(1)}Hz · Lift: ${Math.round(gestureSnaps[1].debug.stepHeightCm)}cm · Speed: ${s2}`
       : `Tap: ${p2.currentMoveFreq.toFixed(1)} Hz · Speed: ${s2}`;
 
     if (gestureStatus.state === 'active') {

@@ -67,10 +67,12 @@ export interface GestureControlConfig {
   rotateMode: RotateGestureMode;
   /** Minimum torso/core pose confidence [0.45..0.85] required to accept a human skeleton (default 0.65) */
   minPoseConfidence: number;
-  /** Minimum vertical foot raise in cm required to qualify as a step (feet_raise_threshold, default 15 cm) */
+  /** Minimum vertical foot/knee lift deadzone in cm to filter idle posture sway (default 4 cm) */
   feetRaiseThresholdCm: number;
-  /** Linear gain ((px/s) / Hz) mapping step_frequency -> move_speed: move_speed = min(move_gain * step_frequency, move_speed_max) */
+  /** Gain ((px/s) / eff-Hz) mapping effective gait pace (freq × height/15cm) -> move_speed */
   moveGain: number;
+  /** Thumbstick-style low-speed precision curve [0..0.85]: 0 = linear, 0.38 = fine slow-walk control */
+  walkExpo: number;
   /** Maximum move speed cap in px/s (move_speed_max, synced with GameConfig.maxSpeed) */
   moveSpeedMax: number;
   maxTurnSpeedRad: number; // Rotate 1 (Body Lean): rad/s at max lean
@@ -97,8 +99,9 @@ export const DEFAULT_GESTURE_CONFIG: GestureControlConfig = {
   zoneMode: 'auto',
   rotateMode: 'body-lean',
   minPoseConfidence: 0.65,
-  feetRaiseThresholdCm: 15,
-  moveGain: 125,
+  feetRaiseThresholdCm: 2,
+  moveGain: 120,
+  walkExpo: 0.18,
   moveSpeedMax: 370,
   maxTurnSpeedRad: 6.4,
   leanDeadzoneDeg: 3.5,
@@ -136,12 +139,18 @@ export interface PlayerGestureDebugDetail {
   neutralLeanDeg: number;
   neutralForwardPitchDeg: number;
 
-  // 1. Walk -> Move internals (move_speed = min(move_gain * step_frequency, move_speed_max))
+  // 1. Walk -> Move internals (capped-height throttle × unattenuated step cadence)
   legDiff: number;
   footLiftCm: number;
+  /** Smoothed per-step peak raise height in cm */
+  stepHeightCm: number;
   feetRaiseThresholdCm: number;
+  legSpeedCmS: number;
   smoothedLegSpeed: number;
+  /** Effective gait pace on Walk Curve X-axis (freqDrive × cappedHeightFactor) */
   stepFrequency: number;
+  /** Sub-frame measured step cadence in Hz */
+  rawCadenceHz: number;
   moveGain: number;
   rawMoveSpeed: number;
   moveSpeed: number;

@@ -16,14 +16,11 @@ const CDN_WASM_FALLBACK =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
 
 const CORE_VISIBILITY_INDICES = [
+  POSE_LANDMARK.NOSE,
   POSE_LANDMARK.LEFT_SHOULDER,
   POSE_LANDMARK.RIGHT_SHOULDER,
   POSE_LANDMARK.LEFT_HIP,
   POSE_LANDMARK.RIGHT_HIP,
-  POSE_LANDMARK.LEFT_WRIST,
-  POSE_LANDMARK.RIGHT_WRIST,
-  POSE_LANDMARK.LEFT_KNEE,
-  POSE_LANDMARK.RIGHT_KNEE,
 ];
 
 export interface VideoDeviceOption {
@@ -317,11 +314,11 @@ export class PoseDetector {
       return 'OutOfFrameEdge';
     }
 
-    // Head must sit above shoulders, and hips must sit below shoulders
-    if (nose.y >= shoulderMidY - 0.012) {
+    // Head must sit above shoulders (allow slight overlap when shrugging / raising arms overhead for a slash)
+    if (nose.y >= shoulderMidY + 0.035) {
       return 'Anatomy (HeadBelowShoulders)';
     }
-    if (hipMidY <= shoulderMidY + 0.065) {
+    if (hipMidY <= shoulderMidY + 0.055) {
       return 'Anatomy (CollapsedSpine)';
     }
 
@@ -342,15 +339,16 @@ export class PoseDetector {
       return `Anatomy (Aspect ${torsoAspect.toFixed(2)})`;
     }
 
-    // When lower body joints claim visibility, enforce downward hip -> knee -> ankle ordering
+    // When lower body joints claim visibility, check the planted (lower) leg ordering
+    // so high-knee marching/running steps never trigger false KneesAboveHips rejections.
     if (lk && rk && lk.visibility > 0.45 && rk.visibility > 0.45) {
-      const kneeMidY = (lk.y + rk.y) * 0.5;
-      if (kneeMidY <= hipMidY + 0.035) {
+      const plantedKneeY = Math.max(lk.y, rk.y);
+      if (plantedKneeY <= hipMidY + 0.025) {
         return 'Anatomy (KneesAboveHips)';
       }
       if (la && ra && la.visibility > 0.45 && ra.visibility > 0.45) {
-        const ankleMidY = (la.y + ra.y) * 0.5;
-        if (ankleMidY <= kneeMidY + 0.025) {
+        const plantedAnkleY = Math.max(la.y, ra.y);
+        if (plantedAnkleY <= plantedKneeY + 0.015) {
           return 'Anatomy (AnklesAboveKnees)';
         }
       }
