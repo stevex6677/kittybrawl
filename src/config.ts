@@ -9,6 +9,14 @@ export const GESTURE_CONTROL_ENABLED = false;
 
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
+  energyDrainMinutes: 2,
+  energyMinPct: 50,
+
+  // Cat Treat Sticks
+  treatSpawnInterval: 8,
+  maxTreats: 3,
+  treatEnergyAmount: 60,
+  treatEatRate: 25,
 
   // Movement, Impulse & Ground Friction
   maxSpeed: 370,

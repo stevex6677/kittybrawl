@@ -6,7 +6,7 @@ import {
   sanitizeGameConfig,
   saveConfig,
 } from './config';
-import { GameEngine } from './engine';
+import { GameEngine, MAX_ENERGY } from './engine';
 import {
   CameraZoneMode,
   DebugLabTab,
@@ -249,6 +249,57 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
         min: 0,
         max: 4,
         step: 1,
+      },
+    ],
+  },
+  {
+    title: 'Energy & Cat Treat Sticks',
+    items: [
+      {
+        key: 'energyDrainMinutes',
+        label: 'Energy Drain Time (100 → 0)',
+        min: 0.25,
+        max: 10,
+        step: 0.25,
+        unit: ' min',
+      },
+      {
+        key: 'energyMinPct',
+        label: 'Speed & Attack at 0 Energy',
+        min: 10,
+        max: 100,
+        step: 5,
+        unit: '%',
+      },
+      {
+        key: 'treatSpawnInterval',
+        label: 'Treat Stick Spawn Interval',
+        min: 2,
+        max: 30,
+        step: 1,
+        unit: ' s',
+      },
+      {
+        key: 'maxTreats',
+        label: 'Max Treat Sticks on Floor',
+        min: 0,
+        max: 8,
+        step: 1,
+      },
+      {
+        key: 'treatEnergyAmount',
+        label: 'Treat Stick Food Amount (1:1 Energy)',
+        min: 10,
+        max: 100,
+        step: 5,
+      },
+      {
+        key: 'treatEatRate',
+        label: 'Treat Eating Speed (Food / Energy per s)',
+        min: 5,
+        max: 100,
+        step: 5,
+        unit: ' /s',
       },
     ],
   },
@@ -519,6 +570,10 @@ export class GameUI {
   private p2HpFill = document.getElementById('p2-hp-fill') as HTMLElement;
   private p1HpText = document.getElementById('p1-hp-text') as HTMLElement;
   private p2HpText = document.getElementById('p2-hp-text') as HTMLElement;
+  private p1EnergyFill = document.getElementById('p1-energy-fill') as HTMLElement;
+  private p2EnergyFill = document.getElementById('p2-energy-fill') as HTMLElement;
+  private p1EnergyText = document.getElementById('p1-energy-text') as HTMLElement;
+  private p2EnergyText = document.getElementById('p2-energy-text') as HTMLElement;
   private p1Wins = document.getElementById('p1-wins') as HTMLElement;
   private p2Wins = document.getElementById('p2-wins') as HTMLElement;
   private p1Telemetry = document.getElementById('p1-telemetry') as HTMLElement;
@@ -2287,7 +2342,7 @@ export class GameUI {
       gestureCard +
       card('Player 1', 'p1', b0.keyboard) +
       card('Player 2', 'p2', b1.keyboard) +
-      '<div class="cheat-rule">Directions move and aim immediately (hold two keys for diagonals) with Dash for quick bursts. Water balloons splash on contact or when hit by a spring. Springs bounce off walls — watch out, a ricochet can bonk you too!</div>';
+      '<div class="cheat-rule">Directions move and aim immediately (hold two keys for diagonals) with Dash for quick bursts. Energy drains over time, lowering speed &amp; attack — claw-swipe a cat treat stick on the floor to rip it open, then hold Melee to lick and recharge! Water balloons splash on contact or when hit by a spring. Springs bounce off walls — watch out, a ricochet can bonk you too!</div>';
   }
 
   public updateHud(): void {
@@ -2311,6 +2366,23 @@ export class GameUI {
       this.ghostRatio[i] = target >= g ? target : Math.max(target, g - 0.012);
       this.hpGhost[i].style.width = `${this.ghostRatio[i] * 100}%`;
     });
+
+    // Energy (stamina) bars directly below HP
+    const energyEntries: [typeof p1, HTMLElement, HTMLElement][] = [
+      [p1, this.p1EnergyFill, this.p1EnergyText],
+      [p2, this.p2EnergyFill, this.p2EnergyText],
+    ];
+    for (const [player, fill, text] of energyEntries) {
+      const pct = Math.max(0, Math.min(100, (player.energy / MAX_ENERGY) * 100));
+      fill.style.width = `${pct}%`;
+      fill.classList.toggle('eating', player.isEating);
+      fill.classList.toggle('low', !player.isEating && pct <= 25);
+      fill.classList.toggle('mid', !player.isEating && pct > 25 && pct <= 55);
+      const powerPct = Math.round(this.engine.getEnergyStatScale(player) * 100);
+      text.textContent = player.isEating
+        ? `👅 ${Math.round(player.energy)} · ${powerPct}%`
+        : `⚡ ${Math.round(player.energy)} · ${powerPct}%`;
+    }
 
     this.p1Wins.textContent = `${p1.wins}`;
     this.p2Wins.textContent = `${p2.wins}`;
