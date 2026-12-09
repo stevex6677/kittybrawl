@@ -19,11 +19,6 @@
                 <span class="hud-breed" id="p1-breed">American Shorthair</span>
                 <span class="hud-pad" id="p1-pad-status">⌨ Keyboard</span>
               </div>
-              <div class="hud-hp">
-                <div class="hud-hp-ghost" id="p1-hp-ghost"></div>
-                <div class="hud-hp-fill" id="p1-hp-fill"></div>
-                <span class="hud-hp-text" id="p1-hp-text">100</span>
-              </div>
               <div class="hud-energy" title="Energy — refills from cat treat sticks and the automatic feeder bowl; low energy reduces speed &amp; attack">
                 <div class="hud-energy-fill" id="p1-energy-fill"></div>
                 <span class="hud-energy-text" id="p1-energy-text">⚡ 100</span>
@@ -65,11 +60,6 @@
                 <span class="hud-breed" id="p2-breed">Ragdoll</span>
                 <span class="hud-badge">P2</span>
               </div>
-              <div class="hud-hp">
-                <div class="hud-hp-ghost" id="p2-hp-ghost"></div>
-                <div class="hud-hp-fill" id="p2-hp-fill"></div>
-                <span class="hud-hp-text" id="p2-hp-text">100</span>
-              </div>
               <div class="hud-energy" title="Energy — refills from cat treat sticks and the automatic feeder bowl; low energy reduces speed &amp; attack">
                 <div class="hud-energy-fill" id="p2-energy-fill"></div>
                 <span class="hud-energy-text" id="p2-energy-text">⚡ 100</span>
@@ -101,68 +91,130 @@
             </div>
           </div>
 
-          <!-- Pause menu -->
+          <!-- Pause menu: tabbed game-style menu (side nav + pages). Player slots are laid out for up to 6 fighters. -->
           <div id="pause-menu" class="pause-menu hidden">
-            <div class="menu-card">
-              <header class="menu-header">
-                <div>
-                  <div class="menu-title">KITTY BRAWL</div>
-                  <div class="menu-subtitle">Paused</div>
+            <div class="gm-shell" role="dialog" aria-modal="true" aria-label="Pause menu">
+              <aside class="gm-side">
+                <div class="gm-logo" aria-label="Kitty Brawl">
+                  <span class="gm-logo-top">KITTY</span>
+                  <span class="gm-logo-bottom">BRAWL</span>
                 </div>
-                <div class="menu-score" id="menu-score">P1 0 – 0 P2</div>
-              </header>
+                <div class="gm-paused-tag"><span class="gm-paused-dot"></span>Paused</div>
 
-              <div class="menu-actions">
-                <button id="btn-resume" class="btn btn-primary btn-lg">
-                  Resume <kbd>Esc</kbd>
-                </button>
-                <button id="btn-restart" class="btn btn-lg">Restart Round</button>
-                <button id="btn-reset-match-menu" class="btn btn-lg">Reset Score</button>
-              </div>
+                <nav class="gm-nav" role="tablist" aria-label="Menu sections">
+                  <button id="btn-resume" class="gm-nav-btn gm-resume" type="button">
+                    <span class="gm-nav-icon">▶</span><span class="gm-nav-label">Resume</span><kbd>Esc</kbd>
+                  </button>
+                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="fighters">
+                    <span class="gm-nav-icon">🐱</span><span class="gm-nav-label">Fighters</span>
+                  </button>
+                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="arena">
+                    <span class="gm-nav-icon">🏠</span><span class="gm-nav-label">Arena</span>
+                  </button>
+                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="options">
+                    <span class="gm-nav-icon">⚙</span><span class="gm-nav-label">Options</span>
+                  </button>
+                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="howto">
+                    <span class="gm-nav-icon">📖</span><span class="gm-nav-label">How to Play</span>
+                  </button>
+                </nav>
 
-              <section class="menu-section">
-                <h3>Choose Your Cats</h3>
-                <div class="breed-picker" id="breed-picker"></div>
-              </section>
+                <div class="gm-side-foot">
+                  <button id="btn-restart" class="gm-side-btn" type="button">↻ Restart Round</button>
+                  <button id="btn-reset-match-menu" class="gm-side-btn danger" type="button">✕ Reset Score</button>
+                </div>
+              </aside>
 
-              <section class="menu-section">
-                <h3>Arena</h3>
-                <div class="map-grid" id="map-grid"></div>
-              </section>
+              <main class="gm-main">
+                <header class="gm-topbar">
+                  <h2 class="gm-page-title" id="gm-page-title">Fighters</h2>
+                  <div class="gm-scoreboard" id="menu-score" aria-label="Match score"></div>
+                </header>
 
-              <section class="menu-section menu-options">
-                <select
-                  id="select-render-3d-quality"
-                  title="3D Plush Fur Shells, Shadows &amp; Post-FX Preset"
-                >
-                  <option value="low">3D Quality: Low (8 shells)</option>
-                  <option value="med">3D Quality: Med (16 shells)</option>
-                  <option value="high">3D Quality: High (24 shells + Bloom)</option>
-                </select>
-                <button id="btn-menu-gesture" class="btn btn-gesture hidden">
-                  Gesture Cam: OFF
-                </button>
-                <button id="btn-menu-debug-lab" class="btn btn-debug hidden">
-                  Gesture Tuning &amp; Lab
-                </button>
-                <button id="btn-controls" class="btn btn-accent">
-                  Controllers &amp; Keys
-                </button>
-                <button id="btn-settings" class="btn">Game Settings</button>
-                <button id="btn-mute" class="btn">Sound: ON</button>
-                <button id="btn-telemetry" class="btn">Telemetry: OFF</button>
-                <button id="btn-test-mode" class="btn">Test Mode: OFF</button>
-              </section>
+                <div class="gm-pages">
+                  <!-- Fighters: player slots (up to 6) + shared cat roster -->
+                  <section class="gm-page" data-menu-page="fighters">
+                    <div class="slot-row" id="player-slots"></div>
+                    <div class="gm-subhead">
+                      <span>Roster</span>
+                      <span class="gm-subhead-hint" id="roster-target">Choosing for P1</span>
+                    </div>
+                    <div class="roster" id="breed-picker"></div>
+                    <div class="roster-bio" id="roster-bio"></div>
+                  </section>
 
-              <section class="menu-section">
-                <h3>Audio</h3>
-                <div class="audio-sliders" id="audio-sliders"></div>
-              </section>
+                  <section class="gm-page" data-menu-page="arena">
+                    <div class="gm-subhead">
+                      <span>Choose an Arena</span>
+                      <span class="gm-subhead-hint">Switching arenas restarts the round</span>
+                    </div>
+                    <div class="map-grid" id="map-grid"></div>
+                  </section>
 
-              <section class="menu-section">
-                <h3>How to Play</h3>
-                <div class="cheatsheet" id="controls-hint-bar"></div>
-              </section>
+                  <section class="gm-page" data-menu-page="options">
+                    <div class="opt-group">
+                      <h3 class="opt-group-title">Graphics</h3>
+                      <div class="opt-row">
+                        <div class="opt-label">3D Quality<small>Fur shells, shadows &amp; post-FX</small></div>
+                        <div class="gm-seg" id="quality-seg" role="radiogroup" aria-label="3D quality">
+                          <button type="button" data-quality="low">Low</button>
+                          <button type="button" data-quality="med">Medium</button>
+                          <button type="button" data-quality="high">High</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="opt-group">
+                      <h3 class="opt-group-title">Audio</h3>
+                      <div class="opt-row">
+                        <div class="opt-label">Sound</div>
+                        <button id="btn-mute" class="gm-switch" type="button" role="switch" aria-checked="true"></button>
+                      </div>
+                      <div class="audio-sliders" id="audio-sliders"></div>
+                    </div>
+
+                    <div class="opt-group">
+                      <h3 class="opt-group-title">Controls &amp; Gameplay</h3>
+                      <div class="opt-row">
+                        <div class="opt-label">Controllers &amp; Keys<small>Rebind keys, assign Joy-Cons &amp; gamepads</small></div>
+                        <button id="btn-controls" class="gm-btn" type="button">Configure</button>
+                      </div>
+                      <div class="opt-row">
+                        <div class="opt-label">Game Settings<small>Speed, damage, energy &amp; more (live tunable)</small></div>
+                        <button id="btn-settings" class="gm-btn" type="button">Open</button>
+                      </div>
+                    </div>
+
+                    <div class="opt-group">
+                      <h3 class="opt-group-title">Developer</h3>
+                      <div class="opt-row">
+                        <div class="opt-label">Telemetry<small>Speed &amp; dash readouts under each player</small></div>
+                        <button id="btn-telemetry" class="gm-switch" type="button" role="switch" aria-checked="false"></button>
+                      </div>
+                      <div class="opt-row">
+                        <div class="opt-label">Test Mode<small>Sandbox panel to set HP, energy &amp; tomes</small></div>
+                        <button id="btn-test-mode" class="gm-switch" type="button" role="switch" aria-checked="false"></button>
+                      </div>
+                      <div class="opt-row opt-row-buttons">
+                        <button id="btn-menu-gesture" class="btn btn-gesture hidden" type="button">Gesture Cam: OFF</button>
+                        <button id="btn-menu-debug-lab" class="btn btn-debug hidden" type="button">Gesture Tuning &amp; Lab</button>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section class="gm-page" data-menu-page="howto">
+                    <div class="cheatsheet" id="controls-hint-bar"></div>
+                    <div class="gm-howto-actions">
+                      <button id="btn-controls-howto" class="gm-btn" type="button">Customize Controls</button>
+                    </div>
+                  </section>
+                </div>
+
+                <footer class="gm-footer">
+                  <span><kbd>Q</kbd><kbd>E</kbd> / <kbd>LB</kbd><kbd>RB</kbd> Switch tab</span>
+                  <span><kbd>Esc</kbd> / <kbd>Start</kbd> Resume</span>
+                </footer>
+              </main>
             </div>
           </div>
 

@@ -44,6 +44,25 @@ import {
 const TELEMETRY_STORAGE_KEY = 'kitty_brawl_show_telemetry';
 const TEST_MODE_STORAGE_KEY = 'kitty_brawl_test_mode';
 const BREEDS_STORAGE_KEY = 'kitty_brawl_breeds_v1';
+const MENU_TAB_STORAGE_KEY = 'kitty_brawl_menu_tab';
+
+/** Pause-menu sections, in nav order (Q/E and LB/RB cycle through these). */
+const MENU_TABS = ['fighters', 'arena', 'options', 'howto'] as const;
+type MenuTab = (typeof MENU_TABS)[number];
+const MENU_TAB_TITLES: Record<MenuTab, string> = {
+  fighters: 'Fighters',
+  arena: 'Arena',
+  options: 'Options',
+  howto: 'How to Play',
+};
+
+/**
+ * The menu always lays out this many player slots; slots beyond the engine's
+ * current player count render as locked placeholders until more players are supported.
+ */
+const MAX_PLAYER_SLOTS = 6;
+/** Slot colors for P1–P6 (P1/P2 match the in-game team colors). */
+const PLAYER_SLOT_COLORS = ['#ff5964', '#35a7ff', '#4ade80', '#ffd166', '#c084fc', '#ff9f43'];
 
 function loadBreeds(): [CatBreed, CatBreed] | null {
   try {
@@ -761,10 +780,6 @@ export class GameUI {
   private debugPanel: GestureDebugPanel;
 
   // HUD elements
-  private p1HpFill = document.getElementById('p1-hp-fill') as HTMLElement;
-  private p2HpFill = document.getElementById('p2-hp-fill') as HTMLElement;
-  private p1HpText = document.getElementById('p1-hp-text') as HTMLElement;
-  private p2HpText = document.getElementById('p2-hp-text') as HTMLElement;
   private p1EnergyFill = document.getElementById('p1-energy-fill') as HTMLElement;
   private p2EnergyFill = document.getElementById('p2-energy-fill') as HTMLElement;
   private p1EnergyText = document.getElementById('p1-energy-text') as HTMLElement;
@@ -803,11 +818,6 @@ export class GameUI {
   private testDraggingEnergy = false;
   private p1PadStatus = document.getElementById('p1-pad-status') as HTMLElement;
   private p2PadStatus = document.getElementById('p2-pad-status') as HTMLElement;
-  private hpGhost = [
-    document.getElementById('p1-hp-ghost') as HTMLElement,
-    document.getElementById('p2-hp-ghost') as HTMLElement,
-  ];
-  private ghostRatio = [1, 1];
 
   // Pause Menu, Overlay & Modals
   private roundOverlay = document.getElementById('round-overlay') as HTMLElement;
@@ -832,6 +842,15 @@ export class GameUI {
   private hintBar = document.getElementById('controls-hint-bar') as HTMLElement;
   private pauseMenu = document.getElementById('pause-menu') as HTMLElement;
   private menuScore = document.getElementById('menu-score') as HTMLElement;
+  private menuPageTitle = document.getElementById('gm-page-title') as HTMLElement;
+  private playerSlots = document.getElementById('player-slots') as HTMLElement;
+  private rosterTarget = document.getElementById('roster-target') as HTMLElement;
+  private rosterBio = document.getElementById('roster-bio') as HTMLElement;
+  private qualitySeg = document.getElementById('quality-seg') as HTMLElement;
+  private menuTab: MenuTab = 'fighters';
+  /** Player whose cat the Fighters roster currently assigns. */
+  private rosterPid: PlayerId = 0;
+  private menuPadPrev = new Map<number, boolean[]>();
   private mapGrid = document.getElementById('map-grid') as HTMLElement;
   private breedPicker = document.getElementById('breed-picker') as HTMLElement;
   private breedLabels = [
@@ -848,9 +867,6 @@ export class GameUI {
   private btnMenuGesture = document.getElementById(
     'btn-menu-gesture'
   ) as HTMLButtonElement | null;
-  private selectRender3dQuality = document.getElementById(
-    'select-render-3d-quality'
-  ) as HTMLSelectElement | null;
   private btnMenuDebugLab = document.getElementById(
     'btn-menu-debug-lab'
   ) as HTMLButtonElement | null;
@@ -1141,9 +1157,10 @@ export class GameUI {
     });
 
     const btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
+    setSwitch(btnMute, !this.audio.muted);
     btnMute.addEventListener('click', () => {
       this.audio.muted = !this.audio.muted;
-      btnMute.textContent = this.audio.muted ? 'Sound: OFF' : 'Sound: ON';
+      setSwitch(btnMute, !this.audio.muted);
       btnMute.blur();
     });
     this.renderAudioSliders();
@@ -1174,9 +1191,11 @@ export class GameUI {
       });
 
     // Controls modal open/close
-    document.getElementById('btn-controls')?.addEventListener('click', () => {
-      this.openModal('controls');
-    });
+    for (const id of ['btn-controls', 'btn-controls-howto']) {
+      document.getElementById(id)?.addEventListener('click', () => {
+        this.openModal('controls');
+      });
+    }
     document
       .getElementById('btn-close-controls')
       ?.addEventListener('click', () => {
@@ -1227,7 +1246,7 @@ export class GameUI {
       'btn-telemetry'
     ) as HTMLButtonElement;
     const applyTelemetry = () => {
-      btnTelemetry.textContent = `Telemetry: ${this.showTelemetry ? 'ON' : 'OFF'}`;
+      setSwitch(btnTelemetry, this.showTelemetry);
       this.p1Telemetry.classList.toggle('hidden', !this.showTelemetry);
       this.p2Telemetry.classList.toggle('hidden', !this.showTelemetry);
     };
@@ -1257,8 +1276,7 @@ export class GameUI {
       'btn-test-mode'
     ) as HTMLButtonElement;
     const applyTestMode = () => {
-      btnTestMode.textContent = `Test Mode: ${this.testModeEnabled ? 'ON' : 'OFF'}`;
-      btnTestMode.classList.toggle('btn-accent', this.testModeEnabled);
+      setSwitch(btnTestMode, this.testModeEnabled);
       this.testModePanel.classList.toggle('hidden', !this.testModeEnabled);
       this.testModePanel.classList.toggle('collapsed', this.testModeCollapsed);
       this.btnTestCollapse.textContent = this.testModeCollapsed ? '▴' : '▾';
@@ -1289,29 +1307,46 @@ export class GameUI {
     });
     this.setupTestModeControls();
 
-    const syncRender3dControls = () => {
-      if (this.selectRender3dQuality) {
-        this.selectRender3dQuality.value = this.render3d.getQuality();
-      }
-    };
-    syncRender3dControls();
-    this.render3d.onChange(syncRender3dControls);
-
-    this.selectRender3dQuality?.addEventListener('change', () => {
-      if (!this.selectRender3dQuality) return;
-      this.render3d.setQuality(this.selectRender3dQuality.value as QualityPreset);
-      this.selectRender3dQuality.blur();
+    this.syncQualitySeg();
+    this.render3d.onChange(() => this.syncQualitySeg());
+    this.qualitySeg.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.render3d.setQuality(btn.dataset.quality as QualityPreset);
+        btn.blur();
+      });
     });
+
+    // Section tabs
+    try {
+      const savedTab = localStorage.getItem(MENU_TAB_STORAGE_KEY) as MenuTab | null;
+      if (savedTab && MENU_TABS.includes(savedTab)) this.menuTab = savedTab;
+    } catch {
+      // Ignore storage errors
+    }
+    this.pauseMenu.querySelectorAll<HTMLButtonElement>('[data-menu-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setMenuTab(btn.dataset.menuTab as MenuTab);
+        btn.blur();
+      });
+    });
+    this.setMenuTab(this.menuTab);
 
     // Esc toggles the menu (or backs out of a sub-dialog). Registered in the
     // capture phase so it runs before key-binding capture swallows Escape.
     window.addEventListener(
       'keydown',
       (e) => {
-        if (e.code !== 'Escape' || this.input.isCapturing()) return;
-        e.preventDefault();
-        if (this.modalOpen) this.closeModals();
-        else this.toggleMenu();
+        if (this.input.isCapturing()) return;
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          if (this.modalOpen) this.closeModals();
+          else this.toggleMenu();
+          return;
+        }
+        if (this.menuOpen && !this.modalOpen && (e.code === 'KeyQ' || e.code === 'KeyE')) {
+          e.preventDefault();
+          this.cycleMenuTab(e.code === 'KeyQ' ? -1 : 1);
+        }
       },
       true
     );
@@ -1359,14 +1394,12 @@ export class GameUI {
     this.menuOpen = true;
     this.engine.paused = true;
     this.input.inputBlocked = true;
-    this.renderBreedPicker();
+    this.menuPadPrev.clear();
+    this.renderFighters();
     this.renderMapGrid();
     this.renderHintBar();
-    if (this.selectRender3dQuality) {
-      this.selectRender3dQuality.value = this.render3d.getQuality();
-    }
-    const [p1, p2] = this.engine.players;
-    this.menuScore.textContent = `P1 ${p1.wins} – ${p2.wins} P2`;
+    this.syncQualitySeg();
+    this.renderMenuScoreboard();
     this.pauseMenu.classList.remove('hidden');
     this.menuTip.classList.add('faded');
   }
@@ -1386,36 +1419,187 @@ export class GameUI {
     this.breedLabels[id].textContent = BREEDS[breed].name;
   }
 
-  private renderBreedPicker(): void {
-    this.breedPicker.innerHTML = '';
+  private syncQualitySeg(): void {
+    const q = this.render3d.getQuality();
+    this.qualitySeg.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      const on = btn.dataset.quality === q;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-checked', String(on));
+    });
+  }
+
+  private setMenuTab(tab: MenuTab): void {
+    this.menuTab = tab;
+    this.pauseMenu.querySelectorAll<HTMLElement>('[data-menu-tab]').forEach((btn) => {
+      const on = btn.dataset.menuTab === tab;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', String(on));
+    });
+    this.pauseMenu.querySelectorAll<HTMLElement>('[data-menu-page]').forEach((page) => {
+      page.classList.toggle('active', page.dataset.menuPage === tab);
+    });
+    this.menuPageTitle.textContent = MENU_TAB_TITLES[tab];
+    try {
+      localStorage.setItem(MENU_TAB_STORAGE_KEY, tab);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private cycleMenuTab(dir: 1 | -1): void {
+    const i = MENU_TABS.indexOf(this.menuTab);
+    this.setMenuTab(MENU_TABS[(i + dir + MENU_TABS.length) % MENU_TABS.length]);
+  }
+
+  /** LB/RB cycle tabs while the pause menu is open (Start/+ resume is handled by the main loop). */
+  private pollMenuGamepadNav(): void {
+    if (this.modalOpen || this.input.isCapturing()) return;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of pads) {
+      if (!gp || !gp.connected) continue;
+      const prev = this.menuPadPrev.get(gp.index);
+      const now = gp.buttons.map((b) => b.pressed);
+      this.menuPadPrev.set(gp.index, now);
+      // First frame after opening only records state, so the press that opened the menu is ignored
+      if (!prev) continue;
+      const edge = (b: number) => now[b] && !prev[b];
+      if (edge(4)) this.cycleMenuTab(-1);
+      if (edge(5)) this.cycleMenuTab(1);
+    }
+  }
+
+  private renderMenuScoreboard(): void {
+    this.menuScore.innerHTML = '';
+    this.engine.players.forEach((p, i) => {
+      const chip = document.createElement('div');
+      chip.className = 'gm-score-chip';
+      chip.style.setProperty('--pc', PLAYER_SLOT_COLORS[i]);
+      chip.title = `${BREEDS[this.engine.breeds[i]].name} — ${p.wins} round win${p.wins === 1 ? '' : 's'}`;
+      const tag = document.createElement('span');
+      tag.className = 'gm-score-tag';
+      tag.textContent = `P${i + 1}`;
+      const wins = document.createElement('span');
+      wins.className = 'gm-score-wins';
+      wins.textContent = String(p.wins);
+      chip.append(tag, wins);
+      this.menuScore.appendChild(chip);
+    });
+  }
+
+  /** Input source label for a player, mirrored from the HUD badge (keyboard / controller / camera / bot). */
+  private inputLabelFor(id: PlayerId): string {
+    const el = id === 0 ? this.p1PadStatus : this.p2PadStatus;
+    return el.textContent?.trim() || 'Keyboard';
+  }
+
+  private renderFighters(): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    for (const id of [0, 1] as PlayerId[]) {
-      const player = this.engine.players[id];
-      const row = document.createElement('div');
-      row.className = `breed-row ${id === 0 ? 'p1' : 'p2'}`;
-      const label = document.createElement('div');
-      label.className = 'breed-row-label';
-      label.textContent = id === 0 ? 'P1' : 'P2';
-      row.appendChild(label);
-      for (const breed of BREED_ORDER) {
-        const look = BREEDS[breed];
-        const card = document.createElement('button');
-        card.className = 'breed-card' + (this.engine.breeds[id] === breed ? ' active' : '');
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(140 * dpr);
-        canvas.height = Math.round(120 * dpr);
-        drawCatPortrait(canvas, breed, player.color, player.accentColor, id * 1.3);
-        const name = document.createElement('div');
-        name.className = 'breed-card-name';
-        name.textContent = look.name;
-        card.append(canvas, name);
-        card.addEventListener('click', () => {
-          this.setBreed(id, breed);
-          this.renderBreedPicker();
-        });
-        row.appendChild(card);
+    const playerCount = this.engine.players.length;
+    if (this.rosterPid >= playerCount) this.rosterPid = 0;
+
+    // Player slots: active players first, then locked placeholders up to MAX_PLAYER_SLOTS
+    this.playerSlots.innerHTML = '';
+    for (let i = 0; i < MAX_PLAYER_SLOTS; i++) {
+      const color = PLAYER_SLOT_COLORS[i];
+      const slot = document.createElement('button');
+      slot.type = 'button';
+      slot.style.setProperty('--pc', color);
+      const tag = document.createElement('div');
+      tag.className = 'slot-tag';
+      tag.textContent = `P${i + 1}`;
+
+      if (i >= playerCount) {
+        slot.className = 'player-slot locked';
+        slot.disabled = true;
+        slot.title = 'More players coming soon';
+        const empty = document.createElement('div');
+        empty.className = 'slot-empty';
+        empty.innerHTML = '<span class="slot-empty-icon">+</span><span>Coming soon</span>';
+        slot.append(tag, empty);
+        this.playerSlots.appendChild(slot);
+        continue;
       }
-      this.breedPicker.appendChild(row);
+
+      const id = i as PlayerId;
+      const player = this.engine.players[id];
+      const breed = this.engine.breeds[id];
+      slot.className = 'player-slot' + (id === this.rosterPid ? ' picking' : '');
+      slot.setAttribute('aria-pressed', String(id === this.rosterPid));
+      slot.title = `Choose a cat for P${i + 1}`;
+      const art = document.createElement('div');
+      art.className = 'slot-art';
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(160 * dpr);
+      canvas.height = Math.round(137 * dpr);
+      drawCatPortrait(canvas, breed, player.color, player.accentColor, id * 1.3);
+      art.appendChild(canvas);
+      const name = document.createElement('div');
+      name.className = 'slot-name';
+      name.textContent = BREEDS[breed].name;
+      const meta = document.createElement('div');
+      meta.className = 'slot-meta';
+      const input = document.createElement('span');
+      input.className = 'slot-input';
+      input.textContent = this.inputLabelFor(id);
+      const wins = document.createElement('span');
+      wins.className = 'slot-wins';
+      wins.textContent = `★ ${player.wins}`;
+      meta.append(input, wins);
+      slot.append(tag, art, name, meta);
+      slot.addEventListener('click', () => {
+        this.rosterPid = id;
+        this.renderFighters();
+      });
+      this.playerSlots.appendChild(slot);
+    }
+
+    // Shared roster: one card per breed, tagged with every player who picked it
+    const target = this.engine.players[this.rosterPid];
+    this.rosterTarget.textContent = `Choosing for P${this.rosterPid + 1}`;
+    this.rosterTarget.style.setProperty('--pc', PLAYER_SLOT_COLORS[this.rosterPid]);
+    this.breedPicker.innerHTML = '';
+    this.breedPicker.style.setProperty('--pc', PLAYER_SLOT_COLORS[this.rosterPid]);
+    const showBio = (breed: CatBreed) => {
+      const name = document.createElement('strong');
+      name.textContent = BREEDS[breed].name;
+      this.rosterBio.replaceChildren(name, document.createTextNode(BREEDS[breed].blurb));
+    };
+    const pickedBreed = this.engine.breeds[this.rosterPid];
+    this.rosterBio.style.setProperty('--pc', PLAYER_SLOT_COLORS[this.rosterPid]);
+    showBio(pickedBreed);
+    for (const breed of BREED_ORDER) {
+      const look = BREEDS[breed];
+      const card = document.createElement('button');
+      card.type = 'button';
+      const mine = this.engine.breeds[this.rosterPid] === breed;
+      card.className = 'roster-card' + (mine ? ' active' : '');
+      card.title = look.blurb;
+      const pips = document.createElement('div');
+      pips.className = 'roster-pips';
+      this.engine.breeds.forEach((b, pid) => {
+        if (b !== breed) return;
+        const pip = document.createElement('span');
+        pip.className = 'roster-pip';
+        pip.style.setProperty('--pc', PLAYER_SLOT_COLORS[pid]);
+        pip.textContent = `P${pid + 1}`;
+        pips.appendChild(pip);
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(140 * dpr);
+      canvas.height = Math.round(120 * dpr);
+      drawCatPortrait(canvas, breed, target.color, target.accentColor, this.rosterPid * 1.3);
+      const name = document.createElement('div');
+      name.className = 'roster-name';
+      name.textContent = look.name;
+      card.append(pips, canvas, name);
+      card.addEventListener('mouseenter', () => showBio(breed));
+      card.addEventListener('mouseleave', () => showBio(this.engine.breeds[this.rosterPid]));
+      card.addEventListener('click', () => {
+        this.setBreed(this.rosterPid, breed);
+        this.renderFighters();
+        this.renderMenuScoreboard();
+      });
+      this.breedPicker.appendChild(card);
     }
   }
 
@@ -1432,7 +1616,7 @@ export class GameUI {
       card.appendChild(name);
       card.addEventListener('click', () => {
         this.engine.setArena(m.id);
-        this.closeMenu();
+        this.renderMapGrid();
       });
       this.mapGrid.appendChild(card);
     }
@@ -2635,29 +2819,9 @@ export class GameUI {
 
   public updateHud(): void {
     const [p1, p2] = this.engine.players;
-    const maxHp = this.engine.config.maxHp;
+    if (this.menuOpen) this.pollMenuGamepadNav();
 
-    const r1 = Math.max(0, Math.min(100, (p1.hp / maxHp) * 100));
-    const r2 = Math.max(0, Math.min(100, (p2.hp / maxHp) * 100));
-
-    this.p1HpFill.style.width = `${r1}%`;
-    this.p2HpFill.style.width = `${r2}%`;
-    this.p1HpFill.classList.toggle('healing', p1.isHealing);
-    this.p2HpFill.classList.toggle('healing', p2.isHealing);
-    this.p1HpFill.classList.toggle('low', !p1.isHealing && r1 <= 35);
-    this.p2HpFill.classList.toggle('low', !p2.isHealing && r2 <= 35);
-    this.p1HpText.textContent = `${Math.ceil(p1.hp)}`;
-    this.p2HpText.textContent = `${Math.ceil(p2.hp)}`;
-
-    // Lagging "damage taken" ghost bar
-    [r1, r2].forEach((r, i) => {
-      const target = r / 100;
-      const g = this.ghostRatio[i];
-      this.ghostRatio[i] = target >= g ? target : Math.max(target, g - 0.012);
-      this.hpGhost[i].style.width = `${this.ghostRatio[i] * 100}%`;
-    });
-
-    // Energy (stamina) bars directly below HP
+    // Energy (stamina) bars (HP is shown by the overhead bars in the arena)
     const energyEntries: [typeof p1, HTMLElement, HTMLElement][] = [
       [p1, this.p1EnergyFill, this.p1EnergyText],
       [p2, this.p2EnergyFill, this.p2EnergyText],
@@ -3067,6 +3231,13 @@ export class GameUI {
       this.testEnergyVal.textContent = `${enVal}`;
     }
   }
+}
+
+/** On/off switch button used in the pause menu Options page. */
+function setSwitch(btn: HTMLButtonElement, on: boolean): void {
+  btn.setAttribute('aria-checked', String(on));
+  btn.classList.toggle('on', on);
+  btn.textContent = on ? 'ON' : 'OFF';
 }
 
 /** Tiny top-down thumbnail of an arena layout, tinted with its theme colors. */
