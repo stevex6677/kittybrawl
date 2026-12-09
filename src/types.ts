@@ -27,6 +27,12 @@ export interface RectObstacle {
   vaultHeight?: number;
 }
 
+export interface FeederPlacement {
+  pos: Vec2;
+  /** Direction the dispenser chute & bowl face (radians; Math.PI / 2 = South toward camera) */
+  facingAngle: number;
+}
+
 export interface ArenaMap {
   id: string;
   name: string;
@@ -34,6 +40,7 @@ export interface ArenaMap {
   height: number;
   spawns: [Vec2, Vec2];
   facing: [number, number];
+  feeder: FeederPlacement;
   obstacles: RectObstacle[];
 }
 
@@ -45,13 +52,19 @@ export interface GameConfig {
   /** Speed & attack percentage (10..100) when Energy reaches 0 */
   energyMinPct: number;
 
-  // Cat Treat Sticks
-  treatSpawnInterval: number;
+  // Cat Treat Sticks (one-time per round, non-respawnable) & Automatic Feeder
+  /** Number of treat sticks spawned at the start of each round (never respawn) */
   maxTreats: number;
   /** Total Energy restored by eating a full treat stick */
   treatEnergyAmount: number;
-  /** Energy restored per second while licking an opened treat stick */
+  /** Energy restored per second while eating a treat stick or feeder kibble */
   treatEatRate: number;
+  /** Seconds between automatic feeder food releases */
+  feederInterval: number;
+  /** Food (1:1 Energy) added to the bowl per automatic feeder release */
+  feederPortionAmount: number;
+  /** Maximum accumulated food capacity of the feeder bowl (1:1 Energy) */
+  feederMaxFood: number;
 
   // Movement, Impulse & Ground Friction
   maxSpeed: number;
@@ -258,16 +271,19 @@ export interface PlayerState {
   energy: number;
   wins: number;
 
-  // Treat eating / licking state
+  // Treat / feeder bowl eating state
   isEating: boolean;
   eatingTreatId: number | null;
-  /** Advances at ~4 cycles/sec while licking a treat stick to drive tongue & head animation */
+  /** True when actively munching kibble from the automatic feeder bowl */
+  eatingFeeder: boolean;
+  /** Advances at ~4 cycles/sec while eating to drive tongue & head animation */
   eatPhase: number;
   /** Grace timer so both holding and rapid-tapping melee feel smooth while eating */
   eatHoldGraceTimer: number;
   eatLickSoundTimer: number;
   eatLickParticleTimer: number;
   fullNoticeCooldown: number;
+  emptyNoticeCooldown: number;
 
   // Tap-frequency & turn-rate tracking
   moveTapTimestamps: number[];
@@ -363,6 +379,53 @@ export interface TreatStickEntity {
   pulsePhase: number;
   /** Number of cats actively licking this treat stick on the current step */
   activeEaters: number;
+}
+
+export interface AutomaticFeederEntity {
+  /** World-space center of the automatic feeder tower */
+  pos: Vec2;
+  /** Direction the dispenser chute & bowl face (radians) */
+  facingAngle: number;
+  /** World-space center of the food bowl in front of the feeder */
+  bowlPos: Vec2;
+  /** Solid collider radius of the feeder body */
+  bodyRadius: number;
+  /** Outer radius of the food bowl */
+  bowlRadius: number;
+  /** Time remaining (seconds) until the next food release */
+  timer: number;
+  /** Configured seconds between releases */
+  interval: number;
+  /** Accumulated food currently in the bowl (1:1 Energy units, 0..maxAmount) */
+  amount: number;
+  /** Maximum food the bowl can accumulate (1:1 Energy units) */
+  maxAmount: number;
+  /** Active food-release animation remaining time (seconds; > 0 while pouring) */
+  dispenseTimer: number;
+  /** Total duration of a single dispense animation (seconds) */
+  dispenseDuration: number;
+  /** Food units still pouring into the bowl during the active release animation */
+  dispensePendingFood: number;
+  /** Monotonic counter incremented each time a release begins */
+  dispenseCount: number;
+  /** True when the bowl is at max capacity and the timer pauses until food is eaten */
+  isFull: boolean;
+  /** Number of cats currently eating from the bowl on this step */
+  activeEaters: number;
+  /** Brief flash/rattle timer when a cat tries to eat from an empty bowl */
+  emptyClinkTimer: number;
+  /** Continuous animation phase for subtle glow rings */
+  pulsePhase: number;
+}
+
+export interface FoodNoticeEvent {
+  id: number;
+  playerId: PlayerId;
+  pos: Vec2;
+  text: string;
+  kind: 'empty' | 'finished';
+  timer: number;
+  duration: number;
 }
 
 export interface SlashEffect {

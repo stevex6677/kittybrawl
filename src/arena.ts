@@ -36,6 +36,8 @@ export const ARENA_MAPS: ArenaMap[] = [
       { x: 1060, y: 566 },
     ],
     facing: [0, Math.PI],
+    // Flush against the North wall under the sunlit window right beside the cat tree
+    feeder: { pos: { x: 234, y: 54 }, facingAngle: Math.PI / 2 },
     obstacles: [
       ...outerWalls(),
       // --- UNJUMPABLE PERIMETER & ACCENT FURNITURE ---
@@ -113,6 +115,8 @@ export const ARENA_MAPS: ArenaMap[] = [
       { x: 1050, y: 720 },
     ],
     facing: [0, Math.PI],
+    // Flush against the North kitchen wall, balanced between both corner spawns
+    feeder: { pos: { x: 880, y: 54 }, facingAngle: Math.PI / 2 },
     obstacles: [
       ...outerWalls(),
       // Central fridge
@@ -137,6 +141,8 @@ export const ARENA_MAPS: ArenaMap[] = [
       { x: 1040, y: 450 },
     ],
     facing: [0, Math.PI],
+    // Flush against the center North bedroom wall, clear of the north-center pillar
+    feeder: { pos: { x: 600, y: 54 }, facingAngle: Math.PI / 2 },
     obstacles: [
       ...outerWalls(),
       { x: 340, y: 229, w: 68, h: 68, kind: 'pillar' },
@@ -160,6 +166,8 @@ export const ARENA_MAPS: ArenaMap[] = [
       { x: 1050, y: 180 },
     ],
     facing: [0, Math.PI],
+    // Flush against the North backyard wall, clear of picket fences and snowmen
+    feeder: { pos: { x: 440, y: 54 }, facingAngle: Math.PI / 2 },
     obstacles: [
       ...outerWalls(),
       // Central fence
@@ -191,6 +199,8 @@ export const ARENA_MAPS: ArenaMap[] = [
       { x: 1060, y: 450 },
     ],
     facing: [0, Math.PI],
+    // Flush against the center North laundry wall, clear of the top washer
+    feeder: { pos: { x: 600, y: 54 }, facingAngle: Math.PI / 2 },
     obstacles: [
       ...outerWalls(),
       // Central washer
@@ -228,6 +238,8 @@ export const ARENA_MAPS: ArenaMap[] = [
       { x: 1070, y: 450 },
     ],
     facing: [0, Math.PI],
+    // Flush against the North pier wall, clear of fish crates and railings
+    feeder: { pos: { x: 390, y: 54 }, facingAngle: Math.PI / 2 },
     obstacles: [
       ...outerWalls(),
       // Pier railings

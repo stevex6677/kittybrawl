@@ -10,6 +10,7 @@ import {
 } from './arena';
 import {
   ArenaMap,
+  AutomaticFeederEntity,
   BombEntity,
   BreakableBoxEntity,
   BuffPickupEvent,
@@ -18,6 +19,7 @@ import {
   ClashEffect,
   DartProjectile,
   ExplosionEffect,
+  FoodNoticeEvent,
   GameConfig,
   MagicTomeEntity,
   Particle,
@@ -63,6 +65,9 @@ export interface SoundHooks {
   onTreatOpen?: (ev: SoundEvent) => void;
   onTreatLick?: (ev: SoundEvent) => void;
   onTreatFinish?: (ev: SoundEvent) => void;
+  onFeederDispense?: (ev: SoundEvent) => void;
+  onFeederCrunch?: (ev: SoundEvent) => void;
+  onFeederEmpty?: (ev: SoundEvent) => void;
   onBoxBreak?: (ev: SoundEvent) => void;
   onPropPush?: (ev: SoundEvent, kind: PushablePropKind) => void;
   onPropBreak?: (ev: SoundEvent, kind: PushablePropKind) => void;
@@ -99,6 +104,14 @@ const PUSHABLE_PROP_KINDS: PushablePropKind[] = ['water-cup', 'remote', 'coffee-
 const TREAT_TIP_OFFSET = 14;
 const TREAT_EAT_EXTRA_REACH = 40;
 const TREAT_FLAVORS: TreatFlavor[] = ['salmon', 'tuna', 'chicken'];
+const FEEDER_BODY_RADIUS = 20;
+const FEEDER_BOWL_RADIUS = 21;
+const FEEDER_BOWL_OFFSET = 36;
+const FEEDER_BOWL_SOFT_RADIUS = 11;
+const FEEDER_EAT_EXTRA_REACH = 38;
+const FEEDER_DISPENSE_DURATION = 1.6;
+const FEEDER_POUR_START = 0.22;
+const FEEDER_POUR_END = 1.25;
 export const MAX_ENERGY = 100;
 const DART_RADIUS = 7;
 /** Generous extra horizontal hit radius against cats ("favor the shooter") while wall collision stays tight */
@@ -162,12 +175,14 @@ export class GameEngine {
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
+  public feeder!: AutomaticFeederEntity;
   public boxes: BreakableBoxEntity[] = [];
   public pushableProps: PushablePropEntity[] = [];
   public tomes: MagicTomeEntity[] = [];
   public buffPickupEvents: BuffPickupEvent[] = [];
   public propBreakEvents: PropBreakEvent[] = [];
   public shieldBlockEvents: ShieldBlockEvent[] = [];
+  public foodNoticeEvents: FoodNoticeEvent[] = [];
   public slashes: SlashEffect[] = [];
   public clashes: ClashEffect[] = [];
   public explosions: ExplosionEffect[] = [];
@@ -182,9 +197,9 @@ export class GameEngine {
   public breeds: [CatBreed, CatBreed] = ['milky', 'ragdoll'];
 
   private bombSpawnTimer = 0;
-  private treatSpawnTimer = 0;
   private boxSpawnTimer = 0;
   private propSpawnTimer = 0;
+  private feederPourParticleTimer = 0;
   private furnitureSurfaces: FurnitureSurfaceInfo[] = [];
   private nextEntityId = 1;
   private sounds: SoundHooks;
@@ -242,11 +257,13 @@ export class GameEngine {
       wins,
       isEating: false,
       eatingTreatId: null,
+      eatingFeeder: false,
       eatPhase: 0,
       eatHoldGraceTimer: 0,
       eatLickSoundTimer: 0,
       eatLickParticleTimer: 0,
       fullNoticeCooldown: 0,
+      emptyNoticeCooldown: 0,
       moveTapTimestamps: [],
       brakeTapTimestamps: [],
       currentMoveFreq: 0,
@@ -305,6 +322,53 @@ export class GameEngine {
         treat.maxAmount = next.treatEnergyAmount;
       }
     }
+    // Sync automatic feeder capacity & countdown interval cleanly mid-round
+    if (this.feeder) {
+      const nextInterval = Math.max(2, next.feederInterval);
+      const nextMax = Math.max(10, next.feederMaxFood);
+      this.feeder.interval = nextInterval;
+      this.feeder.maxAmount = nextMax;
+      this.feeder.amount = Math.min(this.feeder.amount, nextMax);
+      if (this.feeder.amount >= nextMax - 0.01) {
+        this.feeder.isFull = true;
+        this.feeder.timer = 0;
+      } else {
+        if (this.feeder.isFull) {
+          this.feeder.isFull = false;
+          this.feeder.timer = nextInterval;
+        } else {
+          this.feeder.timer = Math.min(this.feeder.timer, nextInterval);
+        }
+      }
+    }
+  }
+
+  private createFeeder(): AutomaticFeederEntity {
+    const { pos, facingAngle } = this.arena.feeder;
+    const interval = Math.max(2, this.config.feederInterval);
+    const maxAmount = Math.max(10, this.config.feederMaxFood);
+    return {
+      pos: { x: pos.x, y: pos.y },
+      facingAngle,
+      bowlPos: {
+        x: pos.x + Math.cos(facingAngle) * FEEDER_BOWL_OFFSET,
+        y: pos.y + Math.sin(facingAngle) * FEEDER_BOWL_OFFSET,
+      },
+      bodyRadius: FEEDER_BODY_RADIUS,
+      bowlRadius: FEEDER_BOWL_RADIUS,
+      timer: interval,
+      interval,
+      amount: 0,
+      maxAmount,
+      dispenseTimer: 0,
+      dispenseDuration: FEEDER_DISPENSE_DURATION,
+      dispensePendingFood: 0,
+      dispenseCount: 0,
+      isFull: false,
+      activeEaters: 0,
+      emptyClinkTimer: 0,
+      pulsePhase: 0,
+    };
   }
 
   public resetRound(resetScores = false): void {
@@ -314,12 +378,15 @@ export class GameEngine {
     this.darts = [];
     this.bombs = [];
     this.treats = [];
+    this.feeder = this.createFeeder();
+    this.feederPourParticleTimer = 0;
     this.boxes = [];
     this.pushableProps = [];
     this.tomes = [];
     this.buffPickupEvents = [];
     this.propBreakEvents = [];
     this.shieldBlockEvents = [];
+    this.foodNoticeEvents = [];
     this.slashes = [];
     this.clashes = [];
     this.explosions = [];
@@ -333,7 +400,6 @@ export class GameEngine {
     this.simTime = 0;
     this.furnitureSurfaces = getFurnitureSurfaces(this.arena);
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
-    this.treatSpawnTimer = this.config.treatSpawnInterval * 0.65;
     this.boxSpawnTimer = this.config.boxSpawnInterval * 0.7;
     this.propSpawnTimer = this.config.propSpawnInterval * 0.75;
     this.wallBumpCooldown = [0, 0];
@@ -343,8 +409,9 @@ export class GameEngine {
     for (let i = 0; i < initialCount; i++) {
       this.trySpawnBomb();
     }
-    // Spawn 1 initial cat treat stick on the floor so players see treats right away
-    if (this.config.maxTreats >= 1) {
+    // Spawn one-time cat treat sticks for this round (they do not respawn once eaten)
+    const initialTreats = Math.max(0, Math.round(this.config.maxTreats));
+    for (let i = 0; i < initialTreats; i++) {
       this.trySpawnTreat();
     }
     // Spawn initial breakable floor boxes & pushable furniture props
@@ -455,10 +522,11 @@ export class GameEngine {
 
     if (this.winnerId !== null) return;
 
-    // Reset per-frame eater counters on treat sticks before updating players
+    // Reset per-frame eater counters on treat sticks & automatic feeder before updating players
     for (const treat of this.treats) {
       treat.activeEaters = 0;
     }
+    this.feeder.activeEaters = 0;
 
     // 1. Update players (input, physics, eating, attack windups & spring throws)
     this.updatePlayer(this.players[0], effectiveFrames[0], dt);
@@ -531,6 +599,47 @@ export class GameEngine {
       // Resolve vertical landing / drop-off after horizontal movement & wall clamping
       this.resolvePlayerVerticalSupport(p, dt);
 
+      // Solid collision with Automatic Feeder tower body (cats walk around it; high jumps clear it)
+      if (p.z < 60) {
+        const fdx = p.pos.x - this.feeder.pos.x;
+        const fdy = p.pos.y - this.feeder.pos.y;
+        const minFDist = p.radius + this.feeder.bodyRadius;
+        const fDistSq = fdx * fdx + fdy * fdy;
+        if (fDistSq > 1e-6 && fDistSq < minFDist * minFDist) {
+          const dist = Math.sqrt(fDistSq);
+          const nx = fdx / dist;
+          const ny = fdy / dist;
+          const overlap = minFDist - dist;
+          p.pos.x += nx * overlap;
+          p.pos.y += ny * overlap;
+          const vn = p.vel.x * nx + p.vel.y * ny;
+          if (vn < 0) {
+            p.vel.x -= vn * nx;
+            p.vel.y -= vn * ny;
+          }
+        }
+      }
+      // Soft low rim collision with the feeder's food bowl so grounded cats stand around the bowl instead of inside the kibble
+      if (p.z < 12) {
+        const bdx = p.pos.x - this.feeder.bowlPos.x;
+        const bdy = p.pos.y - this.feeder.bowlPos.y;
+        const minBDist = p.radius + FEEDER_BOWL_SOFT_RADIUS;
+        const bDistSq = bdx * bdx + bdy * bdy;
+        if (bDistSq > 1e-6 && bDistSq < minBDist * minBDist) {
+          const dist = Math.sqrt(bDistSq);
+          const nx = bdx / dist;
+          const ny = bdy / dist;
+          const overlap = minBDist - dist;
+          p.pos.x += nx * overlap;
+          p.pos.y += ny * overlap;
+          const vn = p.vel.x * nx + p.vel.y * ny;
+          if (vn < 0) {
+            p.vel.x -= vn * nx;
+            p.vel.y -= vn * ny;
+          }
+        }
+      }
+
       // Soft collision with intact floor mystery boxes (cats can walk around or jump over them)
       if (p.z < 24) {
         for (const box of this.boxes) {
@@ -564,8 +673,9 @@ export class GameEngine {
     // 5. Update bombs & check contact explosions
     this.updateBombs(dt);
 
-    // 5b. Update cat treat sticks (spawning, timers, cleanup)
+    // 5b. Update cat treat sticks (non-respawnable animations & cleanup) & automatic feeder
     this.updateTreats(dt);
+    this.updateFeeder(dt);
 
     // 5c. Update breakable floor boxes, pushable furniture props & Meowgic Tomes
     this.updateBreakableBoxes(dt);
@@ -676,6 +786,7 @@ export class GameEngine {
     p.eatLickSoundTimer = Math.max(0, p.eatLickSoundTimer - dt);
     p.eatLickParticleTimer = Math.max(0, p.eatLickParticleTimer - dt);
     p.fullNoticeCooldown = Math.max(0, p.fullNoticeCooldown - dt);
+    p.emptyNoticeCooldown = Math.max(0, p.emptyNoticeCooldown - dt);
 
     if (p.jumpPhase === 'land') {
       p.jumpLandTimer = Math.max(0, p.jumpLandTimer - dt);
@@ -684,11 +795,11 @@ export class GameEngine {
       }
     }
 
-    // Check if the cat should be eating (licking) an opened cat treat stick nearby
-    const eatingTreat = this.resolvePlayerEating(p, frame, dt);
+    // Check if the cat should be eating (licking a treat stick or munching kibble from the feeder bowl)
+    const eatingTarget = this.resolvePlayerEating(p, frame, dt);
 
     // Linear Energy drain over time when alive and not actively eating
-    if (!eatingTreat && this.config.energyDrainMinutes > 0) {
+    if (!eatingTarget && this.config.energyDrainMinutes > 0) {
       const drainPerSec = MAX_ENERGY / (this.config.energyDrainMinutes * 60);
       p.energy = Math.max(0, p.energy - drainPerSec * dt);
     }
@@ -703,9 +814,11 @@ export class GameEngine {
     // (locked onto the jump target during pre-jump crouch & ballistic flight so the cat aims realistically!)
     if (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne') {
       p.currentTurnRate = 0;
-    } else if (eatingTreat) {
-      const tip = this.getTreatTipPos(eatingTreat);
-      const targetAngle = Math.atan2(tip.y - p.pos.y, tip.x - p.pos.x);
+    } else if (eatingTarget) {
+      const targetAngle = Math.atan2(
+        eatingTarget.targetPos.y - p.pos.y,
+        eatingTarget.targetPos.x - p.pos.x
+      );
       const diff = normalizeAngle(targetAngle - p.facingAngle);
       p.facingAngle = normalizeAngle(
         p.facingAngle + diff * Math.min(1, dt * 16)
@@ -726,7 +839,7 @@ export class GameEngine {
 
     // Trigger Dash (keyboard/controller; when dashEnabled is true)
     if (
-      !eatingTreat &&
+      !eatingTarget &&
       this.config.dashEnabled &&
       frame.dashPressed &&
       p.dashCooldownTimer <= 0 &&
@@ -901,8 +1014,8 @@ export class GameEngine {
     const fy = Math.sin(p.facingAngle);
     const friction = Math.max(0.05, this.config.friction);
 
-    if (eatingTreat) {
-      // Gently settle in front of the treat's open puree tip while licking!
+    if (eatingTarget) {
+      // Gently settle in front of the treat tip or feeder bowl rim while eating!
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
 
@@ -918,11 +1031,10 @@ export class GameEngine {
         p.knockbackVel.y *= kbScale;
       }
 
-      const tip = this.getTreatTipPos(eatingTreat);
-      const dx = tip.x - p.pos.x;
-      const dy = tip.y - p.pos.y;
+      const dx = eatingTarget.targetPos.x - p.pos.x;
+      const dy = eatingTarget.targetPos.y - p.pos.y;
       const dist = Math.hypot(dx, dy);
-      const idealDist = p.radius + 11;
+      const idealDist = eatingTarget.idealDist;
       if (dist > 1) {
         const err = dist - idealDist;
         const pullSpeed = Math.max(-110, Math.min(130, err * 5.2));
@@ -1321,9 +1433,9 @@ export class GameEngine {
       });
     }
 
-    // Trigger Melee Attack windup (skipped while eating a treat stick or staggered by hitstun)
+    // Trigger Melee Attack windup (skipped while eating or staggered by hitstun)
     if (
-      !eatingTreat &&
+      !eatingTarget &&
       frame.meleePressed &&
       p.meleeCooldownTimer <= 0 &&
       p.meleePhase === 'idle' &&
@@ -1333,7 +1445,7 @@ export class GameEngine {
     }
 
     // Trigger Toy Spring throw
-    if (!eatingTreat && frame.dartPressed && p.dartCooldownTimer <= 0) {
+    if (!eatingTarget && frame.dartPressed && p.dartCooldownTimer <= 0) {
       this.performDartAttack(p);
     }
   }
@@ -1577,17 +1689,18 @@ export class GameEngine {
   }
 
   /**
-   * Resolves continuous-melee eating of an opened cat treat stick.
-   * Returns the TreatStickEntity being licked this step, or null if not eating.
+   * Resolves continuous-melee eating of an opened cat treat stick or kibble from the automatic feeder bowl.
+   * Returns target eating geometry for player alignment/facing, or null if not eating.
    */
   private resolvePlayerEating(
     p: PlayerState,
     frame: PlayerControlFrame,
     dt: number
-  ): TreatStickEntity | null {
+  ): { targetPos: Vec2; idealDist: number; kind: 'treat' | 'feeder' } | null {
     const stopEating = (): null => {
       p.isEating = false;
       p.eatingTreatId = null;
+      p.eatingFeeder = false;
       return null;
     };
 
@@ -1611,8 +1724,8 @@ export class GameEngine {
       return stopEating();
     }
 
-    // Find the closest opened, non-empty treat stick within eating reach (and not mid-rip)
-    const maxEatDist = p.radius + TREAT_RADIUS + TREAT_EAT_EXTRA_REACH;
+    // 1. Evaluate opened, non-empty treat sticks within eating reach
+    const maxTreatDist = p.radius + TREAT_RADIUS + TREAT_EAT_EXTRA_REACH;
     let bestTreat: TreatStickEntity | null = null;
     let bestScore = Infinity;
 
@@ -1624,14 +1737,13 @@ export class GameEngine {
       const distCenter = Math.hypot(treat.pos.x - p.pos.x, treat.pos.y - p.pos.y);
       const distTip = Math.hypot(tip.x - p.pos.x, tip.y - p.pos.y);
       const dist = Math.min(distCenter, distTip);
-      if (dist > maxEatDist) continue;
+      if (dist > maxTreatDist) continue;
 
       const blocked = this.arena.obstacles.some((obs) =>
         segmentIntersectsRect(p.pos, tip, obs)
       );
       if (blocked) continue;
 
-      // Prefer the treat we are already eating so we don't flip-flop between adjacent sticks
       const stickyBonus = p.eatingTreatId === treat.id ? -24 : 0;
       const score = dist + stickyBonus;
       if (score < bestScore) {
@@ -1640,19 +1752,82 @@ export class GameEngine {
       }
     }
 
-    if (!bestTreat) {
+    // 2. Evaluate the Automatic Feeder bowl when it has accumulated kibble
+    let pickFeeder = false;
+    if (this.feeder.amount > 0.01) {
+      const bowl = this.feeder.bowlPos;
+      const maxBowlDist = p.radius + this.feeder.bowlRadius + FEEDER_EAT_EXTRA_REACH;
+      const distBowl = Math.hypot(bowl.x - p.pos.x, bowl.y - p.pos.y);
+      if (distBowl <= maxBowlDist) {
+        const blocked = this.arena.obstacles.some((obs) =>
+          segmentIntersectsRect(p.pos, bowl, obs)
+        );
+        if (!blocked) {
+          const stickyBonus = p.eatingFeeder ? -24 : 0;
+          const bowlScore = distBowl + stickyBonus;
+          if (bowlScore < bestScore) {
+            bestScore = bowlScore;
+            bestTreat = null;
+            pickFeeder = true;
+          }
+        }
+      }
+    }
+
+    if (!bestTreat && !pickFeeder) {
+      // If the cat pressed/held Melee right next to the empty feeder bowl, clearly indicate there is no food!
+      if (meleeInputActive && this.feeder.amount <= 0.01 && p.emptyNoticeCooldown <= 0) {
+        const bowl = this.feeder.bowlPos;
+        const maxBowlDist = p.radius + this.feeder.bowlRadius + FEEDER_EAT_EXTRA_REACH;
+        const distBowl = Math.hypot(bowl.x - p.pos.x, bowl.y - p.pos.y);
+        if (distBowl <= maxBowlDist) {
+          const blocked = this.arena.obstacles.some((obs) =>
+            segmentIntersectsRect(p.pos, bowl, obs)
+          );
+          const opp = this.players[p.id === 0 ? 1 : 0];
+          const oppInMelee =
+            Math.hypot(opp.pos.x - p.pos.x, opp.pos.y - p.pos.y) - opp.radius <=
+            this.config.meleeRange + 12;
+          const sealedTreatNear = this.treats.some(
+            (t) =>
+              !t.opened &&
+              Math.hypot(t.pos.x - p.pos.x, t.pos.y - p.pos.y) <= this.config.meleeRange + t.radius
+          );
+          const boxNear = this.boxes.some(
+            (bx) =>
+              Math.hypot(bx.pos.x - p.pos.x, bx.pos.y - p.pos.y) <= this.config.meleeRange + bx.radius
+          );
+          if (!blocked && !oppInMelee && !sealedTreatNear && !boxNear) {
+            p.emptyNoticeCooldown = 1.25;
+            this.feeder.emptyClinkTimer = 0.45;
+            this.sounds.onFeederEmpty?.(this.soundAt(bowl, p));
+            this.foodNoticeEvents.push({
+              id: this.nextEntityId++,
+              playerId: p.id,
+              pos: { x: bowl.x, y: bowl.y },
+              text: 'NO FOOD!',
+              kind: 'empty',
+              timer: 0,
+              duration: 1.0,
+            });
+          }
+        }
+      }
       return stopEating();
     }
 
-    // If the player is actively steering away from the treat, let them move freely instead of locking into eating
-    const tip = this.getTreatTipPos(bestTreat);
-    const toTreatX = tip.x - p.pos.x;
-    const toTreatY = tip.y - p.pos.y;
-    const toTreatDist = Math.hypot(toTreatX, toTreatY) || 1;
+    const targetPos = pickFeeder
+      ? this.feeder.bowlPos
+      : this.getTreatTipPos(bestTreat!);
+    const toFoodX = targetPos.x - p.pos.x;
+    const toFoodY = targetPos.y - p.pos.y;
+    const toFoodDist = Math.hypot(toFoodX, toFoodY) || 1;
+
+    // If the player is actively steering away from the food, let them move freely instead of locking into eating
     if (frame.directMoveVector) {
       const dot =
-        (frame.directMoveVector.x * toTreatX + frame.directMoveVector.y * toTreatY) /
-        toTreatDist;
+        (frame.directMoveVector.x * toFoodX + frame.directMoveVector.y * toFoodY) /
+        toFoodDist;
       if (dot < 0.25) {
         p.eatHoldGraceTimer = 0;
         return stopEating();
@@ -1660,7 +1835,7 @@ export class GameEngine {
     }
 
     // If an enemy cat is right inside our melee strike cone on a fresh press,
-    // prioritize combat swipe unless we are already locked into eating or clearly aiming at the treat.
+    // prioritize combat swipe unless we are already locked into eating or clearly aiming at the food.
     if (frame.meleePressed && !p.isEating) {
       const opponent = this.players[p.id === 0 ? 1 : 0];
       const odx = opponent.pos.x - p.pos.x;
@@ -1669,12 +1844,12 @@ export class GameEngine {
       const arcRad = (this.config.meleeAngle * Math.PI) / 180;
       if (odist - opponent.radius <= this.config.meleeRange) {
         const angOpp = Math.atan2(ody, odx);
-        const angTreat = Math.atan2(toTreatY, toTreatX);
+        const angFood = Math.atan2(toFoodY, toFoodX);
         const oppDiff = Math.abs(normalizeAngle(angOpp - p.facingAngle));
-        const treatDiff = Math.abs(normalizeAngle(angTreat - p.facingAngle));
+        const foodDiff = Math.abs(normalizeAngle(angFood - p.facingAngle));
         const slack =
           odist > 1 ? Math.asin(Math.min(1, opponent.radius / odist)) : Math.PI;
-        if (oppDiff <= arcRad * 0.5 + slack && oppDiff <= treatDiff + 0.15) {
+        if (oppDiff <= arcRad * 0.5 + slack && oppDiff <= foodDiff + 0.15) {
           const blockedOpp = this.arena.obstacles.some((obs) =>
             segmentIntersectsRect(p.pos, opponent.pos, obs)
           );
@@ -1685,52 +1860,115 @@ export class GameEngine {
       }
     }
 
-    // If Energy is already full, don't waste the treat stick!
+    // If Energy is already full, don't waste the treat stick or bowl kibble!
     if (p.energy >= MAX_ENERGY - 0.01) {
       p.energy = MAX_ENERGY;
       p.eatHoldGraceTimer = 0;
       return stopEating();
     }
 
-    // Active eating / licking!
+    // Active eating!
     if (meleeInputActive) {
       p.eatHoldGraceTimer = 0.2;
     }
     p.isEating = true;
-    p.eatingTreatId = bestTreat.id;
-    bestTreat.activeEaters += 1;
-
-    // Exact 1:1 mapping: every 1 unit of food eaten from the stick restores 1 unit of Energy
     const eatRate = Math.max(1, this.config.treatEatRate);
     const desiredGain = eatRate * dt;
     const roomLeft = MAX_ENERGY - p.energy;
-    const consumed = Math.min(desiredGain, roomLeft, bestTreat.amount);
 
-    p.energy = Math.min(MAX_ENERGY, p.energy + consumed);
-    bestTreat.amount = Math.max(0, bestTreat.amount - consumed);
-
-    // Advance licking cycle (~4 laps per second)
+    // Advance licking/munching cycle (~4 laps per second)
     p.eatPhase += dt * 4.0;
+
+    if (pickFeeder) {
+      p.eatingTreatId = null;
+      p.eatingFeeder = true;
+      this.feeder.activeEaters += 1;
+
+      const consumed = Math.min(desiredGain, roomLeft, this.feeder.amount);
+      p.energy = Math.min(MAX_ENERGY, p.energy + consumed);
+      this.feeder.amount = Math.max(0, this.feeder.amount - consumed);
+
+      // Rhythmic dry kibble crunch sound effect
+      if (p.eatLickSoundTimer <= 0) {
+        p.eatLickSoundTimer = 0.24;
+        this.sounds.onFeederCrunch?.(this.soundAt(targetPos, p));
+      }
+
+      // Crunchy golden-brown kibble crumbs & happy sparkles while munching
+      if (p.eatLickParticleTimer <= 0) {
+        p.eatLickParticleTimer = 0.2;
+        const crumbColors = ['#c9883a', '#9c5d26', '#e6b15c', '#fff3b0'];
+        this.particles.push({
+          pos: {
+            x: targetPos.x + (Math.random() - 0.5) * 14,
+            y: targetPos.y + (Math.random() - 0.5) * 14,
+          },
+          z: 8,
+          vel: {
+            x: (Math.random() - 0.5) * 56,
+            y: (Math.random() - 0.5) * 56,
+          },
+          radius: 2.3 + Math.random() * 1.6,
+          color: crumbColors[Math.floor(Math.random() * crumbColors.length)],
+          alpha: 0.85,
+          timer: 0,
+          duration: 0.26 + Math.random() * 0.14,
+        });
+      }
+
+      if (this.feeder.amount <= 0.01) {
+        this.feeder.amount = 0;
+        this.sounds.onTreatFinish?.(this.soundAt(targetPos, p));
+        this.spawnBurstParticles(targetPos, '#ffe66d', 10, 145, 8);
+        p.emptyNoticeCooldown = 1.1;
+        this.feeder.emptyClinkTimer = 0.35;
+        this.foodNoticeEvents.push({
+          id: this.nextEntityId++,
+          playerId: p.id,
+          pos: { x: targetPos.x, y: targetPos.y },
+          text: 'NO FOOD LEFT!',
+          kind: 'finished',
+          timer: 0,
+          duration: 1.05,
+        });
+        p.eatHoldGraceTimer = 0;
+        p.isEating = false;
+        p.eatingFeeder = false;
+      }
+
+      return { targetPos, idealDist: p.radius + 17, kind: 'feeder' };
+    }
+
+    // Treat stick eating
+    const treat = bestTreat!;
+    p.eatingTreatId = treat.id;
+    p.eatingFeeder = false;
+    treat.activeEaters += 1;
+
+    // Exact 1:1 mapping: every 1 unit of food eaten from the stick restores 1 unit of Energy
+    const consumed = Math.min(desiredGain, roomLeft, treat.amount);
+    p.energy = Math.min(MAX_ENERGY, p.energy + consumed);
+    treat.amount = Math.max(0, treat.amount - consumed);
 
     // Rhythmic wet licking sound effect
     if (p.eatLickSoundTimer <= 0) {
       p.eatLickSoundTimer = 0.25;
-      this.sounds.onTreatLick?.(this.soundAt(tip, p));
+      this.sounds.onTreatLick?.(this.soundAt(targetPos, p));
     }
 
     // Tiny creamy puree droplets & happy golden sparkles while licking
     if (p.eatLickParticleTimer <= 0) {
       p.eatLickParticleTimer = 0.22;
       const pureeColor =
-        bestTreat.flavor === 'salmon'
+        treat.flavor === 'salmon'
           ? '#ffab91'
-          : bestTreat.flavor === 'tuna'
+          : treat.flavor === 'tuna'
             ? '#f8a5a0'
             : '#ffe082';
       this.particles.push({
         pos: {
-          x: tip.x + (Math.random() - 0.5) * 10,
-          y: tip.y + (Math.random() - 0.5) * 10,
+          x: targetPos.x + (Math.random() - 0.5) * 10,
+          y: targetPos.y + (Math.random() - 0.5) * 10,
         },
         vel: {
           x: (Math.random() - 0.5) * 48,
@@ -1745,17 +1983,26 @@ export class GameEngine {
     }
 
     // Check if the treat stick was just licked completely clean
-    if (bestTreat.amount <= 0.01) {
-      bestTreat.amount = 0;
-      this.sounds.onTreatFinish?.(this.soundAt(tip, p));
-      this.spawnBurstParticles(tip, '#ffe66d', 12, 160);
-      this.spawnBurstParticles(tip, '#ffb3c6', 8, 120);
+    if (treat.amount <= 0.01) {
+      treat.amount = 0;
+      this.sounds.onTreatFinish?.(this.soundAt(targetPos, p));
+      this.spawnBurstParticles(targetPos, '#ffe66d', 12, 160);
+      this.spawnBurstParticles(targetPos, '#ffb3c6', 8, 120);
+      this.foodNoticeEvents.push({
+        id: this.nextEntityId++,
+        playerId: p.id,
+        pos: { x: targetPos.x, y: targetPos.y },
+        text: 'ALL GONE!',
+        kind: 'finished',
+        timer: 0,
+        duration: 1.0,
+      });
       p.eatHoldGraceTimer = 0;
       p.isEating = false;
       p.eatingTreatId = null;
     }
 
-    return bestTreat;
+    return { targetPos, idealDist: p.radius + 11, kind: 'treat' };
   }
 
   /**
@@ -2267,9 +2514,20 @@ export class GameEngine {
 
   /** Checks collision only against tall/solid unjumpable obstacles (springs fly over tables/sofas/beds). */
   private collidesWithSolidObstacle(pos: Vec2, radius: number): boolean {
-    return this.arena.obstacles.some(
-      (obs) => !obs.jumpable && circleIntersectsRect(pos, radius, obs)
-    );
+    if (
+      this.arena.obstacles.some(
+        (obs) => !obs.jumpable && circleIntersectsRect(pos, radius, obs)
+      )
+    ) {
+      return true;
+    }
+    if (this.feeder) {
+      const fdx = pos.x - this.feeder.pos.x;
+      const fdy = pos.y - this.feeder.pos.y;
+      const r = radius + this.feeder.bodyRadius;
+      if (fdx * fdx + fdy * fdy < r * r) return true;
+    }
+    return false;
   }
 
   /** A spent spring drops to the floor (or tabletop) and wobbles for a moment before vanishing. */
@@ -2597,6 +2855,7 @@ export class GameEngine {
         (bx) => Math.hypot(bx.pos.x - candidate.x, bx.pos.y - candidate.y) < BOMB_RADIUS + BOX_RADIUS + 26
       );
       if (nearBox) continue;
+      if (this.isNearFeeder(candidate, BOMB_RADIUS + 34)) continue;
 
       const bomb: BombEntity = {
         id: this.nextEntityId++,
@@ -2611,19 +2870,16 @@ export class GameEngine {
     return null;
   }
 
-  private updateTreats(dt: number): void {
-    // Periodic cat treat stick spawner
-    if (this.config.maxTreats > 0) {
-      this.treatSpawnTimer -= dt;
-      if (this.treatSpawnTimer <= 0) {
-        this.treatSpawnTimer = this.config.treatSpawnInterval;
-        if (this.treats.length < this.config.maxTreats) {
-          const spawned = this.trySpawnTreat();
-          if (spawned) this.sounds.onTreatSpawn?.(this.soundAt(spawned.pos));
-        }
-      }
-    }
+  private isNearFeeder(pt: Vec2, extraPad: number): boolean {
+    if (!this.feeder) return false;
+    const distBody = Math.hypot(pt.x - this.feeder.pos.x, pt.y - this.feeder.pos.y);
+    if (distBody < this.feeder.bodyRadius + extraPad) return true;
+    const distBowl = Math.hypot(pt.x - this.feeder.bowlPos.x, pt.y - this.feeder.bowlPos.y);
+    return distBowl < this.feeder.bowlRadius + extraPad;
+  }
 
+  private updateTreats(dt: number): void {
+    // Cat treat sticks are one-time per round (non-respawnable)
     for (const treat of this.treats) {
       treat.spawnAnimTimer = Math.max(0, treat.spawnAnimTimer - dt);
       treat.openAnimTimer = Math.max(0, treat.openAnimTimer - dt);
@@ -2632,6 +2888,102 @@ export class GameEngine {
 
     // Remove completely eaten treat sticks
     this.treats = this.treats.filter((t) => t.amount > 0.01);
+  }
+
+  private updateFeeder(dt: number): void {
+    const f = this.feeder;
+    if (!f) return;
+
+    f.emptyClinkTimer = Math.max(0, f.emptyClinkTimer - dt);
+    f.pulsePhase += dt * (f.dispenseTimer > 0 ? 7.5 : f.amount > 0.01 ? 3.2 : 1.8);
+
+    // 1. Active dispensing sequence: smoothly pour kibble into the bowl while animation plays
+    if (f.dispenseTimer > 0) {
+      const prevElapsed = f.dispenseDuration - f.dispenseTimer;
+      f.dispenseTimer = Math.max(0, f.dispenseTimer - dt);
+      const nextElapsed = f.dispenseDuration - f.dispenseTimer;
+
+      // Pour food continuously during the active cascade window [FEEDER_POUR_START .. FEEDER_POUR_END]
+      const overlapStart = Math.max(prevElapsed, FEEDER_POUR_START);
+      const overlapEnd = Math.min(nextElapsed, FEEDER_POUR_END);
+      if (overlapEnd > overlapStart && f.dispensePendingFood > 0) {
+        const pourSpan = Math.max(0.1, FEEDER_POUR_END - FEEDER_POUR_START);
+        const portion = Math.max(1, this.config.feederPortionAmount);
+        const addNow = Math.min(
+          f.dispensePendingFood,
+          portion * ((overlapEnd - overlapStart) / pourSpan)
+        );
+        f.dispensePendingFood = Math.max(0, f.dispensePendingFood - addNow);
+        f.amount = Math.min(f.maxAmount, f.amount + addNow);
+
+        // Appetizing golden kibble sparkles while pouring into the bowl
+        this.feederPourParticleTimer -= dt;
+        if (this.feederPourParticleTimer <= 0) {
+          this.feederPourParticleTimer = 0.09;
+          this.particles.push({
+            pos: {
+              x: f.bowlPos.x + (Math.random() - 0.5) * 18,
+              y: f.bowlPos.y + (Math.random() - 0.5) * 18,
+            },
+            z: 10 + Math.random() * 8,
+            vel: {
+              x: (Math.random() - 0.5) * 62,
+              y: (Math.random() - 0.5) * 62,
+            },
+            radius: 2.2 + Math.random() * 1.4,
+            color: Math.random() < 0.55 ? '#ffe082' : '#d69745',
+            alpha: 0.9,
+            timer: 0,
+            duration: 0.28 + Math.random() * 0.14,
+          });
+        }
+      }
+
+      // Flush any rounding remainder when the dispense sequence completes
+      if (f.dispenseTimer <= 0) {
+        if (f.dispensePendingFood > 0) {
+          f.amount = Math.min(f.maxAmount, f.amount + f.dispensePendingFood);
+          f.dispensePendingFood = 0;
+        }
+        if (f.amount >= f.maxAmount - 0.01) {
+          f.amount = f.maxAmount;
+          f.isFull = true;
+          f.timer = 0;
+        }
+      }
+      return;
+    }
+
+    // 2. Countdown to next food release (pauses cleanly when bowl is at max capacity)
+    const interval = Math.max(2, this.config.feederInterval);
+    f.interval = interval;
+    const portion = Math.max(0, this.config.feederPortionAmount);
+    if (portion <= 0) return;
+
+    if (f.amount >= f.maxAmount - 0.01) {
+      f.amount = f.maxAmount;
+      f.isFull = true;
+      f.timer = 0;
+      return;
+    }
+
+    if (f.isFull) {
+      // Cat just ate from a full bowl: resume countdown for the next refill
+      f.isFull = false;
+      f.timer = interval;
+    }
+
+    f.timer -= dt;
+    if (f.timer <= 0) {
+      f.timer = interval;
+      f.dispenseDuration = FEEDER_DISPENSE_DURATION;
+      f.dispenseTimer = FEEDER_DISPENSE_DURATION;
+      f.dispensePendingFood = portion;
+      f.dispenseCount += 1;
+      this.feederPourParticleTimer = 0;
+      this.sounds.onFeederDispense?.(this.soundAt(f.bowlPos));
+      this.spawnBurstParticles(f.bowlPos, '#ffe66d', 8, 120, 14);
+    }
   }
 
   private trySpawnTreat(): TreatStickEntity | null {
@@ -2669,6 +3021,7 @@ export class GameEngine {
         (bx) => Math.hypot(bx.pos.x - candidate.x, bx.pos.y - candidate.y) < BOX_RADIUS + TREAT_RADIUS + 30
       );
       if (nearBox) continue;
+      if (this.isNearFeeder(candidate, TREAT_RADIUS + 46)) continue;
 
       const foodCapacity = Math.max(1, this.config.treatEnergyAmount);
       const treat: TreatStickEntity = {
@@ -2750,6 +3103,7 @@ export class GameEngine {
         (tm) => Math.hypot(tm.pos.x - candidate.x, tm.pos.y - candidate.y) < 75
       );
       if (nearTome) continue;
+      if (this.isNearFeeder(candidate, BOX_RADIUS + 46)) continue;
 
       const box: BreakableBoxEntity = {
         id: this.nextEntityId++,
@@ -3297,6 +3651,11 @@ export class GameEngine {
       ev.timer += dt;
     }
     this.shieldBlockEvents = this.shieldBlockEvents.filter((ev) => ev.timer < ev.duration);
+
+    for (const ev of this.foodNoticeEvents) {
+      ev.timer += dt;
+    }
+    this.foodNoticeEvents = this.foodNoticeEvents.filter((ev) => ev.timer < ev.duration);
 
     for (const pt of this.particles) {
       pt.timer += dt;

@@ -47,9 +47,10 @@ function noiseBurst(
   fromHz: number,
   toHz: number,
   level: number,
-  curve = 1
+  curve = 1,
+  delay = 0
 ): void {
-  const now = ctx.currentTime;
+  const now = ctx.currentTime + delay;
   const src = ctx.createBufferSource();
   src.buffer = noiseBuffer(ctx, seconds, curve);
   const filter = ctx.createBiquadFilter();
@@ -177,6 +178,38 @@ export const synth = {
     [659.25, 880, 1174.66].forEach((f, i) =>
       tone(ctx, out, 'triangle', f, f * 1.03, 0.16, 0.08, i * 0.055)
     );
+  },
+
+  /** Cheerful smart-feeder chime + mechanical auger whirr + cascading kibble clatter into steel bowl */
+  feederDispense(ctx: AudioContext, out: Out): void {
+    // 1. Friendly two-tone smart-feeder "ding-dong!" dinner bell
+    tone(ctx, out, 'sine', 880, 880, 0.22, 0.11, 0);
+    tone(ctx, out, 'sine', 1174.66, 1174.66, 0.3, 0.12, 0.09);
+    // 2. Soft servo/auger mechanical hum while dispensing
+    tone(ctx, out, 'triangle', 120, 148, 0.95, 0.045, 0.14);
+    // 3. Staggered dry-kibble pellets rattling into the stainless-steel bowl
+    for (let i = 0; i < 14; i++) {
+      const d = 0.22 + i * 0.068 + Math.random() * 0.025;
+      const pitch = 1550 + Math.random() * 1450;
+      noiseBurst(ctx, out, 0.032, 'bandpass', pitch, pitch * 0.65, 0.075, 2.2, d);
+      if (i % 3 === 0) {
+        tone(ctx, out, 'triangle', 980 + Math.random() * 620, 740, 0.035, 0.032, d);
+      }
+    }
+  },
+
+  /** Crisp dry cat kibble crunch while munching from the automatic feeder bowl */
+  feederCrunch(ctx: AudioContext, out: Out): void {
+    const jitter = 0.9 + Math.random() * 0.22;
+    noiseBurst(ctx, out, 0.06, 'bandpass', 2200 * jitter, 980 * jitter, 0.13, 1.5);
+    tone(ctx, out, 'triangle', 380 * jitter, 175 * jitter, 0.05, 0.055);
+    noiseBurst(ctx, out, 0.04, 'highpass', 3100 * jitter, 1900 * jitter, 0.07, 1.2, 0.028);
+  },
+
+  /** Hollow stainless-steel bowl clink when a cat tries to eat from an empty bowl */
+  feederEmpty(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 1120, 960, 0.14, 0.09);
+    tone(ctx, out, 'triangle', 640, 480, 0.12, 0.06, 0.045);
   },
 
   /** Crisp corrugated cardboard smash + pop */
