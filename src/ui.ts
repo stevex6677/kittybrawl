@@ -298,7 +298,7 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
     ],
   },
   {
-    title: 'Energy & Cat Treat Sticks',
+    title: 'Energy, Treat Sticks & Auto Feeder',
     items: [
       {
         key: 'energyDrainMinutes',
@@ -317,16 +317,8 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
         unit: '%',
       },
       {
-        key: 'treatSpawnInterval',
-        label: 'Treat Stick Spawn Interval',
-        min: 2,
-        max: 30,
-        step: 1,
-        unit: ' s',
-      },
-      {
         key: 'maxTreats',
-        label: 'Max Treat Sticks on Floor',
+        label: 'Initial Treat Sticks per Round (No Respawn)',
         min: 0,
         max: 8,
         step: 1,
@@ -340,11 +332,33 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
       {
         key: 'treatEatRate',
-        label: 'Treat Eating Speed (Food / Energy per s)',
+        label: 'Eating Speed (Food / Energy per s)',
         min: 5,
         max: 100,
         step: 5,
         unit: ' /s',
+      },
+      {
+        key: 'feederInterval',
+        label: 'Auto Feeder Release Interval',
+        min: 5,
+        max: 60,
+        step: 1,
+        unit: ' s',
+      },
+      {
+        key: 'feederPortionAmount',
+        label: 'Auto Feeder Food per Release',
+        min: 10,
+        max: 120,
+        step: 5,
+      },
+      {
+        key: 'feederMaxFood',
+        label: 'Auto Feeder Bowl Max Capacity',
+        min: 60,
+        max: 400,
+        step: 20,
       },
     ],
   },
@@ -2455,7 +2469,7 @@ export class GameUI {
       gestureCard +
       card('Player 1', 'p1', b0.keyboard) +
       card('Player 2', 'p2', b1.keyboard) +
-      '<div class="cheat-rule">Jump onto big furniture like sofas, coffee tables, and beds — tall TV consoles, bookcases, and lamp cabinets cannot be jumped onto, and cats at different heights can still hit each other! Energy drains over time, lowering speed &amp; attack — claw-swipe a cat treat stick on the floor to rip it open, then hold Melee to lick and recharge!</div>';
+      '<div class="cheat-rule">Jump onto big furniture like sofas, coffee tables, and beds — tall TV consoles, bookcases, and lamp cabinets cannot be jumped onto, and cats at different heights can still hit each other! Energy drains over time, lowering speed &amp; attack — cat treat sticks are limited per round (swipe to rip open, hold Melee to lick), and the Automatic Feeder drops accumulating kibble into its bowl whenever its top timer hits 0 (hold Melee by the bowl to eat)!</div>';
   }
 
   public updateHud(): void {

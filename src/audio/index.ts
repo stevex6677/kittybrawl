@@ -395,6 +395,21 @@ export class SoundEffects implements SoundHooks {
     this.playOr('sfx/combat/treat-finish', { x: ev.x, volume: 0.75 }, synth.treatFinish);
   };
 
+  public onFeederDispense = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/feeder-dispense', { x: ev.x, volume: 0.8 }, synth.feederDispense);
+  };
+
+  public onFeederCrunch = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/feeder-crunch', { x: ev.x, volume: 0.68 }, synth.feederCrunch);
+  };
+
+  public onFeederEmpty = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/feeder-empty', { x: ev.x, volume: 0.72 }, synth.feederEmpty);
+  };
+
   public onBoxBreak = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/box-break', { x: ev.x, volume: 0.78 }, synth.boxBreak);

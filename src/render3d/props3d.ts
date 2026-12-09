@@ -15,6 +15,7 @@ import {
   TreatStickEntity,
 } from '../types';
 import { ActiveCatScratchInfo, ActiveCatThrowInfo } from './cat3d';
+import { AutomaticFeeder3D } from './feeder3d';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -512,6 +513,7 @@ export class PropsAndVfx3D {
   private readonly dropletMesh: THREE.InstancedMesh;
   private readonly furTuftMesh: THREE.InstancedMesh;
   private readonly particleMesh: THREE.InstancedMesh;
+  private readonly feeder3d: AutomaticFeeder3D;
   private readonly maxDroplets = 128;
   private readonly maxFurTufts = 96;
   private readonly maxParticles = 180;
@@ -540,6 +542,8 @@ export class PropsAndVfx3D {
     this.throwRingGeo = this.track(new THREE.RingGeometry(0.68, 1.0, 28));
 
     this.scratchRigs = [this.createScratchRig(0), this.createScratchRig(1)];
+    this.feeder3d = new AutomaticFeeder3D(shadowTexture);
+    this.root.add(this.feeder3d.root);
 
     // Pooled water splash droplets (1 draw call)
     const dropGeo = this.track(new THREE.SphereGeometry(1, 10, 8));
@@ -675,6 +679,7 @@ export class PropsAndVfx3D {
 
   public syncFromEngine(engine: GameEngine): void {
     this.prevPlayerHp = [engine.players[0].hp, engine.players[1].hp];
+    this.feeder3d.syncFromEngine(engine.feeder);
   }
 
   public clearTransient(): void {
@@ -701,6 +706,7 @@ export class PropsAndVfx3D {
       p.mat.dispose();
     }
     this.puddles.length = 0;
+    this.feeder3d.clearTransient();
   }
 
   public update(
@@ -715,6 +721,12 @@ export class PropsAndVfx3D {
     this.updateSprings(engine, simDt, time, throwInfos);
     this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
     this.updateTreatSticks(engine.treats, time);
+    this.feeder3d.update(
+      engine.feeder,
+      this.surfaceY(engine.feeder.pos.x, engine.feeder.pos.y),
+      simDt,
+      time
+    );
     this.updateBreakableBoxes(engine.boxes, time);
     this.updatePushableProps(engine.pushableProps, time);
     this.updateTomes(engine.tomes, time);
@@ -2676,6 +2688,7 @@ export class PropsAndVfx3D {
 
   public dispose(): void {
     this.clearTransient();
+    this.feeder3d.dispose();
     for (const b of this.balloonSlots) {
       b.warnRing.geometry.dispose();
     }

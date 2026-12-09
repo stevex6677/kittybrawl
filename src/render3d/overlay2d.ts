@@ -4,6 +4,7 @@ import {
   BuffPickupEvent,
   ClashEffect,
   ExplosionEffect,
+  FoodNoticeEvent,
   PropBreakEvent,
   ShieldBlockEvent,
   TreatStickEntity,
@@ -25,6 +26,8 @@ interface FloatText3D {
 const HIT_WORDS = ['HISS!', 'MRRP?!', 'BONK!', 'MEOW!', 'MROW!', 'PFFT!', 'NYA!'];
 const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
 const LICK_WORDS = ['MLEM!', 'NOM~', 'YUM!', 'PURR~'];
+const CRUNCH_WORDS = ['CRONCH!', 'NOM NOM!', 'MUNCH!', 'YUM!'];
+const FEEDER_DROP_WORDS = ['DINNER TIME!', 'KIBBLE DROP!', 'DING! FOOD!'];
 const CLASH_WORDS = ['CLASH!', 'PARRY!', 'CLANG!'];
 const SHIELD_WORDS = ['IMMUNE!', 'BLOCKED!', 'NOPE!', 'NINE LIVES!'];
 
@@ -56,10 +59,14 @@ export class Overlay2DHud {
   private seenBuffPickups = new WeakSet<BuffPickupEvent>();
   private seenPropBreaks = new WeakSet<PropBreakEvent>();
   private seenShieldBlocks = new WeakSet<ShieldBlockEvent>();
+  private seenFoodNotices = new WeakSet<FoodNoticeEvent>();
   private hasOpenedTreatOnce = false;
   private hasEatenTreatOnce = false;
+  private hasEatenFeederOnce = false;
   private hasBrokenBoxOnce = false;
   private hasPushedPropOnce = false;
+  private lastFeederDispenseCount = 0;
+  private feederHintTimer = 0;
   private lickWordCooldown: [number, number] = [0, 0];
   private buffBarLift: [number, number] = [0, 0];
   private lastSimTime = 0;
@@ -104,6 +111,10 @@ export class Overlay2DHud {
     for (const ev of engine.shieldBlockEvents) {
       this.seenShieldBlocks.add(ev);
     }
+    for (const ev of engine.foodNoticeEvents) {
+      this.seenFoodNotices.add(ev);
+    }
+    this.lastFeederDispenseCount = engine.feeder.dispenseCount;
   }
 
   public clearTransient(engine: GameEngine): void {
@@ -113,6 +124,8 @@ export class Overlay2DHud {
     this.lickWordCooldown = [0, 0];
     this.buffBarLift = [0, 0];
     this.prevHp = [engine.players[0].hp, engine.players[1].hp];
+    this.lastFeederDispenseCount = engine.feeder.dispenseCount;
+    this.feederHintTimer = 0;
   }
 
   public resize(widthPx: number, heightPx: number): void {
@@ -194,25 +207,67 @@ export class Overlay2DHud {
       }
       this.prevHp[p.id] = p.hp;
 
-      // Occasional cute "MLEM!" / "NOM~" bubble while licking a treat stick
+      // Occasional cute "MLEM!" / "CRONCH!" bubble while eating a treat stick or feeder bowl
       this.lickWordCooldown[p.id] = Math.max(0, this.lickWordCooldown[p.id] - simDt);
       if (p.isEating) {
-        this.hasEatenTreatOnce = true;
+        if (p.eatingFeeder) this.hasEatenFeederOnce = true;
+        else this.hasEatenTreatOnce = true;
       }
       if (p.isEating && this.lickWordCooldown[p.id] <= 0) {
         this.lickWordCooldown[p.id] = 1.15 + Math.random() * 0.65;
+        const words = p.eatingFeeder ? CRUNCH_WORDS : LICK_WORDS;
         this.texts.push({
           worldX: p.pos.x + (Math.random() - 0.5) * 16,
           worldY: 56,
           worldZ: p.pos.y,
           vx: (Math.random() - 0.5) * 18,
-          text: LICK_WORDS[Math.floor(Math.random() * LICK_WORDS.length)],
-          color: '#2eb872',
+          text: words[Math.floor(Math.random() * words.length)],
+          color: p.eatingFeeder ? '#f5b74c' : '#2eb872',
           life: 0,
           max: 0.85,
           comic: true,
         });
       }
+    }
+
+    // Pop a joyful dinner-bell callout whenever the Automatic Feeder starts dispensing food
+    this.feederHintTimer = Math.max(0, this.feederHintTimer - simDt);
+    if (engine.feeder.dispenseCount !== this.lastFeederDispenseCount) {
+      const increased = engine.feeder.dispenseCount > this.lastFeederDispenseCount;
+      this.lastFeederDispenseCount = engine.feeder.dispenseCount;
+      if (increased) {
+        if (!this.hasEatenFeederOnce) {
+          this.feederHintTimer = 5.0;
+        }
+        this.texts.push({
+          worldX: engine.feeder.pos.x,
+          worldY: 84,
+          worldZ: engine.feeder.pos.y,
+          vx: 0,
+          text: FEEDER_DROP_WORDS[engine.feeder.dispenseCount % FEEDER_DROP_WORDS.length],
+          color: '#ffd166',
+          life: 0,
+          max: 1.25,
+          comic: true,
+        });
+      }
+    }
+
+    // Pop unmistakable "NO FOOD!" / "NO FOOD LEFT!" callouts when trying to eat an empty bowl or finishing food
+    for (const ev of engine.foodNoticeEvents) {
+      if (this.seenFoodNotices.has(ev)) continue;
+      this.seenFoodNotices.add(ev);
+      this.texts.push({
+        worldX: ev.pos.x,
+        worldY: 36,
+        worldZ: ev.pos.y,
+        vx: (Math.random() - 0.5) * 14,
+        text: ev.text,
+        color: ev.kind === 'empty' ? '#ff7b89' : '#ffd166',
+        life: 0,
+        max: 1.05,
+        comic: true,
+      });
     }
 
     for (const cl of engine.clashes) {
@@ -510,6 +565,9 @@ export class Overlay2DHud {
       ctx.restore();
     }
 
+    // 1b-ii. Automatic Feeder top countdown timer pill + illustrated bowl-fill image indicator
+    this.drawFeederOverlay(ctx, engine, cameraRig, cw, ch, s);
+
     // 1c. Opening-only hints (first 5 seconds) for Breakable Mystery Boxes & Pushable Table/Sofa Props
     if (hintAlpha > 0) {
       if (!this.hasBrokenBoxOnce) {
@@ -666,6 +724,113 @@ export class Overlay2DHud {
       ctx.strokeText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
+      ctx.restore();
+    }
+  }
+
+  private drawFeederOverlay(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number,
+    s: number
+  ): void {
+    const f = engine.feeder;
+    if (!f) return;
+
+    const dispensing = f.dispenseTimer > 0;
+    const isFull = f.isFull && !dispensing;
+    const urgent = !dispensing && !isFull && f.timer <= 3.0;
+
+    // A. Crisp top countdown timer pill projected cleanly above the feeder lid
+    const topScreen = cameraRig.projectWorldToScreen(f.pos.x, 75, f.pos.y, cw, ch);
+    ctx.save();
+    ctx.translate(topScreen.x, topScreen.y);
+    ctx.scale(s, s);
+
+    const accent = dispensing
+      ? '#ffd166'
+      : isFull
+        ? '#80ed99'
+        : urgent
+          ? '#ff9f1c'
+          : '#4cc9f0';
+    const label = dispensing
+      ? 'POUR!'
+      : isFull
+        ? 'FULL'
+        : `${Math.max(0, Math.ceil(f.timer))}s`;
+
+    const pillW = dispensing ? 54 : 46;
+    const pillH = 16;
+    const pulseScale =
+      dispensing || urgent ? 1 + 0.06 * Math.sin(engine.simTime * 16) : 1;
+    ctx.scale(pulseScale, pulseScale);
+
+    ctx.fillStyle = 'rgba(12, 16, 26, 0.88)';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-pillW / 2, -pillH / 2, pillW, pillH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Mini circular countdown ring on the left side of the timer pill
+    const dialX = -pillW / 2 + 8.5;
+    const dialR = 4.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(dialX, 0, dialR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const progress = dispensing
+      ? 1
+      : isFull
+        ? 1
+        : clamp01(f.timer / Math.max(0.1, f.interval));
+    ctx.strokeStyle = accent;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(dialX, 0, dialR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+    ctx.stroke();
+
+    // Crisp timer readout
+    ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = dispensing ? '#ffe66d' : isFull ? '#80ed99' : '#f8fafc';
+    ctx.fillText(label, 5.5, 0.4);
+    ctx.restore();
+
+    // B. Helpful one-time "HOLD MELEE TO EAT" hint right after the first kibble release until a cat eats
+    if (
+      this.feederHintTimer > 0 &&
+      !this.hasEatenFeederOnce &&
+      f.amount > 0.01 &&
+      f.activeEaters === 0
+    ) {
+      const bowlScreen = cameraRig.projectWorldToScreen(
+        f.bowlPos.x,
+        0,
+        f.bowlPos.y,
+        cw,
+        ch
+      );
+      ctx.save();
+      ctx.translate(bowlScreen.x, bowlScreen.y);
+      ctx.scale(s, s);
+      const alpha = clamp01(this.feederHintTimer / 0.8);
+      ctx.globalAlpha = alpha;
+      ctx.font = '800 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(14,16,26,0.92)';
+      ctx.strokeText('HOLD MELEE TO EAT', 0, 18);
+      ctx.fillStyle = '#a9f5bb';
+      ctx.fillText('HOLD MELEE TO EAT', 0, 18);
       ctx.restore();
     }
   }

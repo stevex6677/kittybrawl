@@ -13,11 +13,13 @@ export const DEFAULT_CONFIG: GameConfig = {
   energyDrainMinutes: 2,
   energyMinPct: 50,
 
-  // Cat Treat Sticks
-  treatSpawnInterval: 8,
-  maxTreats: 3,
+  // Cat Treat Sticks (one-time per round, non-respawnable) & Automatic Feeder
+  maxTreats: 2,
   treatEnergyAmount: 60,
-  treatEatRate: 25,
+  treatEatRate: 10,
+  feederInterval: 30,
+  feederPortionAmount: 60,
+  feederMaxFood: 240,
 
   // Movement, Impulse & Ground Friction
   maxSpeed: 260,
