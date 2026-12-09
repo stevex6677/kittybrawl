@@ -1728,7 +1728,7 @@ export class PlushCat3D {
           : 0;
       const airBlend = this.jumpAirSmooth;
       const vn = THREE.MathUtils.clamp(
-        p.vz / Math.max(1, Math.max(520, cfg.jumpVelocity)),
+        p.vz / Math.max(1, Math.max(360, cfg.jumpVelocity)),
         -1.25,
         1.15
       );
@@ -2538,6 +2538,10 @@ export class PlushCat3D {
           animSimDt,
           time,
           playerId: p.id,
+          jumpCrouch: jumpCrouchAmt,
+          jumpAir: airBlend,
+          jumpVn: vn,
+          jumpSpinePitch,
         });
       }
     }

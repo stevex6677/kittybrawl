@@ -32,68 +32,75 @@ export const ARENA_MAPS: ArenaMap[] = [
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
-      { x: 130, y: 492 },
-      { x: 1070, y: 492 },
+      { x: 140, y: 566 },
+      { x: 1060, y: 566 },
     ],
     facing: [0, Math.PI],
     obstacles: [
       ...outerWalls(),
-      // --- UNJUMPABLE TALL / OCCUPIED FURNITURE (clearly tall or filled with TV / lamps / plants) ---
-      // North wall focal media console & giant 75" widescreen TV (flush with north wall)
+      // --- UNJUMPABLE PERIMETER & ACCENT FURNITURE ---
+      // North wall focal media console & 75" widescreen TV (centered, flush with north wall, facing south)
       { x: 416, y: 28, w: 368, h: 74, kind: 'wall', prop: 'media-cabinet', jumpable: false },
-      // North corners: tall multi-story cat condo tower (NW) & floor-to-ceiling bookcase + monstera (NE)
+      // North corners: tall multi-story cat condo tower (NW by window) & tall bookcase + monstera (NE by window)
       { x: 32, y: 32, w: 120, h: 108, kind: 'pillar', prop: 'cat-tree', jumpable: false },
       { x: 1048, y: 32, w: 120, h: 108, kind: 'pillar', prop: 'bookcase-cabinet', jumpable: false },
-      // Lower flank tall sideboard cabinets topped with tall lamps, vinyl/books & foliage
-      { x: 148, y: 678, w: 146, h: 100, kind: 'wall', prop: 'sideboard-left', jumpable: false },
-      { x: 906, y: 678, w: 146, h: 100, kind: 'wall', prop: 'sideboard-right', jumpable: false },
+      // Left wall cane-webbing vinyl record sideboard flush beneath the gallery art & brass sconce (facing east)
+      { x: 28, y: 226, w: 74, h: 176, kind: 'wall', prop: 'sideboard-left', jumpable: false },
+      // Matching walnut end tables with glowing ceramic table lamps tucked flush beside the main sofa arms
+      { x: 344, y: 678, w: 72, h: 72, kind: 'pillar', prop: 'side-table-left', jumpable: false },
+      { x: 784, y: 678, w: 72, h: 72, kind: 'pillar', prop: 'side-table-right', jumpable: false },
+      // Foreground corner cat-friendly accents: open corrugated cat box (SW) & woven pouf + toy basket (SE)
+      { x: 44, y: 782, w: 82, h: 68, kind: 'crate', prop: 'cardboard-box', jumpable: false },
+      { x: 1074, y: 782, w: 82, h: 68, kind: 'crate', prop: 'pouf-basket', jumpable: false },
 
-      // --- JUMPABLE BIG HERO FURNITURE (realistic cat-scale sofas, coffee table & plush daybed) ---
-      // Full-size 3-seater sofas: tall unjumpable backrest along north edge + huge jumpable seat deck
-      { x: 158, y: 184, w: 344, h: 34, kind: 'wall', prop: 'sofa-back-collider', jumpable: false },
+      // --- JUMPABLE CONVERSATION-GROUP FURNITURE (classic U-shaped living room facing the TV) ---
+      // Central solid white-oak & tempered-glass coffee table on the woven kilim area rug
       {
-        x: 158,
-        y: 218,
-        w: 344,
-        h: 120,
-        kind: 'wall',
-        prop: 'sofa-left',
-        jumpable: true,
-        surfaceHeight: 48,
-      },
-      { x: 698, y: 184, w: 344, h: 34, kind: 'wall', prop: 'sofa-back-collider', jumpable: false },
-      {
-        x: 698,
-        y: 218,
-        w: 344,
-        h: 120,
-        kind: 'wall',
-        prop: 'sofa-right',
-        jumpable: true,
-        surfaceHeight: 48,
-      },
-      // Giant central solid-oak & tempered-glass coffee table on the woven area rug
-      {
-        x: 444,
-        y: 414,
-        w: 312,
-        h: 158,
+        x: 456,
+        y: 374,
+        w: 288,
+        h: 144,
         kind: 'crate',
         prop: 'coffee-table',
         jumpable: true,
-        surfaceHeight: 44,
+        surfaceHeight: 42,
       },
-      // Big plush mid-century lounge bed / daybed in the lower conversation zone (360° jumpable)
+      // West mid-century lounge armchair facing east toward the coffee table (backrest on west edge + jumpable seat)
+      { x: 224, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false, vaultHeight: 86 },
       {
-        x: 452,
-        y: 656,
-        w: 296,
-        h: 146,
-        kind: 'crate',
-        prop: 'daybed',
+        x: 256,
+        y: 368,
+        w: 108,
+        h: 156,
+        kind: 'wall',
+        prop: 'armchair-left',
         jumpable: true,
-        surfaceHeight: 40,
+        surfaceHeight: 46,
       },
+      // East mid-century lounge armchair facing west toward the coffee table (jumpable seat + backrest on east edge)
+      {
+        x: 836,
+        y: 368,
+        w: 108,
+        h: 156,
+        kind: 'wall',
+        prop: 'armchair-right',
+        jumpable: true,
+        surfaceHeight: 46,
+      },
+      { x: 944, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false, vaultHeight: 86 },
+      // Hero 3-seater plush teal sofa facing NORTH directly at the coffee table & TV (jumpable seat + low-profile backrest on south edge)
+      {
+        x: 416,
+        y: 612,
+        w: 368,
+        h: 112,
+        kind: 'wall',
+        prop: 'sofa-main',
+        jumpable: true,
+        surfaceHeight: 48,
+      },
+      { x: 416, y: 724, w: 368, h: 32, kind: 'wall', prop: 'sofa-back-collider', jumpable: false, vaultHeight: 80 },
     ],
   },
   {

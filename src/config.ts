@@ -35,7 +35,7 @@ export const DEFAULT_CONFIG: GameConfig = {
 
   // Jump
   jumpVelocity: 430,
-  jumpGravity: 3800,
+  jumpGravity: 1800,
   jumpCooldown: 0.16,
 
   // Melee Attack

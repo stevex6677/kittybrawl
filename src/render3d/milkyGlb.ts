@@ -85,6 +85,10 @@ export interface MilkyPoseInputs {
   animSimDt: number;
   time: number;
   playerId: 0 | 1;
+  jumpCrouch?: number;
+  jumpAir?: number;
+  jumpVn?: number;
+  jumpSpinePitch?: number;
 }
 
 /**
@@ -298,9 +302,19 @@ export class MilkyGlbRig {
       bone.quaternion.copy(restQ);
     }
 
-    // 2. Advance or settle the baked quadruped walk cycle
+    // 2. Advance or settle the baked quadruped walk cycle (paused cleanly during jump crouch & flight)
+    const jumpCrouch = inp.jumpCrouch ?? 0;
+    const jumpAir = inp.jumpAir ?? 0;
+    const jumpVn = inp.jumpVn ?? 0;
+    const jumpSpinePitch = inp.jumpSpinePitch ?? 0;
+
     const activeWalk = inp.alive
-      ? inp.speedRatio * (1 - inp.sit * 0.92) * (1 - inp.loaf * 0.75) * (1 - inp.eat * 0.95)
+      ? inp.speedRatio *
+        (1 - inp.sit * 0.92) *
+        (1 - inp.loaf * 0.75) *
+        (1 - inp.eat * 0.95) *
+        (1 - jumpCrouch * 0.95) *
+        (1 - jumpAir)
       : 0;
 
     if (this.mixer) {
@@ -323,6 +337,7 @@ export class MilkyGlbRig {
     }
 
     // Update world matrices up to clonedScene before applying top-down model-space bone layers
+    this.group.rotation.set(0, 0, inp.alive ? jumpSpinePitch * 0.72 : 0);
     this.group.updateWorldMatrix(true, false);
     this.modelPivot.position.set(0, 0, 0);
     this.modelPivot.rotation.set(0, -Math.PI / 2, 0);
@@ -417,9 +432,24 @@ export class MilkyGlbRig {
           0
         );
 
-        const hipFold = 0.1 * sit + 0.48 * loaf + 0.12 * eat;
-        const kneeFold = -0.16 * sit - 0.88 * loaf - 0.22 * eat;
-        const ankleFold = 0.08 * sit + 0.4 * loaf + 0.1 * eat;
+        const airUp = Math.max(0, jumpVn) * jumpAir;
+        const airDown = Math.max(0, -jumpVn) * jumpAir;
+        const hipFold =
+          0.1 * sit +
+          0.48 * loaf +
+          0.12 * eat +
+          0.52 * jumpCrouch -
+          0.42 * airUp +
+          0.18 * airDown;
+        const kneeFold =
+          -0.16 * sit -
+          0.88 * loaf -
+          0.22 * eat -
+          0.82 * jumpCrouch +
+          0.35 * airUp -
+          0.22 * airDown;
+        const ankleFold =
+          0.08 * sit + 0.4 * loaf + 0.1 * eat + 0.34 * jumpCrouch - 0.2 * airUp;
         this.rotateBoneModelEuler('tripo1_Left_Limb_0', hipFold, 0, 0);
         this.rotateBoneModelEuler('tripo1_Left_Limb_1', kneeFold, 0, 0);
         this.rotateBoneModelEuler('tripo1_Left_Limb_2', ankleFold, 0, 0);
@@ -435,23 +465,37 @@ export class MilkyGlbRig {
           (isScratching && inp.scratchSide > 0) ||
           (isThrowing && inp.throwSide > 0);
 
+        const frontJumpPitch =
+          -0.36 * jumpCrouch + 0.56 * airUp + 0.42 * airDown;
+        const frontKneeJump =
+          0.58 * jumpCrouch - 0.18 * airUp - 0.14 * airDown;
         if (!leftAttacking) {
           this.rotateBoneModelEuler(
             'tripo0_Left_Limb_0',
-            -0.14 * sit - 0.52 * loaf - 0.28 * eat,
+            -0.14 * sit - 0.52 * loaf - 0.28 * eat + frontJumpPitch,
             0,
             -0.08 * eat
           );
-          this.rotateBoneModelEuler('tripo0_Left_Limb_1', 0.9 * loaf + 0.48 * eat, 0, 0);
+          this.rotateBoneModelEuler(
+            'tripo0_Left_Limb_1',
+            0.9 * loaf + 0.48 * eat + frontKneeJump,
+            0,
+            0
+          );
         }
         if (!rightAttacking) {
           this.rotateBoneModelEuler(
             'tripo0_Right_Limb_0',
-            -0.14 * sit - 0.52 * loaf - 0.28 * eat,
+            -0.14 * sit - 0.52 * loaf - 0.28 * eat + frontJumpPitch,
             0,
             0.08 * eat
           );
-          this.rotateBoneModelEuler('tripo0_Right_Limb_1', 0.9 * loaf + 0.48 * eat, 0, 0);
+          this.rotateBoneModelEuler(
+            'tripo0_Right_Limb_1',
+            0.9 * loaf + 0.48 * eat + frontKneeJump,
+            0,
+            0
+          );
         }
       }
 

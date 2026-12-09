@@ -20,6 +20,11 @@ export interface RectObstacle {
   jumpable?: boolean;
   /** Walkable top surface elevation (world units) when `jumpable` is true. */
   surfaceHeight?: number;
+  /**
+   * Optional barrier height (world units) for low non-standable ledges like sofa/armchair backrests.
+   * Grounded cats still collide with it, but jumping cats can leap cleanly up and over it.
+   */
+  vaultHeight?: number;
 }
 
 export interface ArenaMap {
@@ -221,6 +226,10 @@ export interface PlayerState {
   jumpAirDuration: number;
   /** Elapsed time in current airborne jump arc (seconds) */
   jumpAirElapsed: number;
+  /** Effective gravity (u/s²) solved for the current targeted jump parabola (0 = default config gravity) */
+  jumpAirGravity: number;
+  /** Height of any low backrest/barrier being vaulted over during the current jump (0 = none) */
+  jumpVaultHeight: number;
   radius: number;
   facingAngle: number; // radians
 

@@ -22,9 +22,9 @@ export interface IArenaScene3D {
  */
 export function getArenaSurfaceY(arenaId: string, x: number, y: number): number {
   if (arenaId === 'courtyard') {
-    // Rectangular 780 x 560 woven wool area rug centered at (600, 495) with 18-unit rounded corners
-    const qx = Math.max(0, Math.abs(x - 600) - (390 - 18));
-    const qy = Math.max(0, Math.abs(y - 495) - (280 - 18));
+    // Rectangular 800 x 520 woven wool area rug centered at (600, 515) with 18-unit rounded corners
+    const qx = Math.max(0, Math.abs(x - 600) - (400 - 18));
+    const qy = Math.max(0, Math.abs(y - 515) - (260 - 18));
     const cornerDist = Math.hypot(qx, qy);
     return 1.45 * clamp01((20 - cornerDist) / 5);
   }

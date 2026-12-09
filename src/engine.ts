@@ -159,6 +159,8 @@ export class GameEngine {
       jumpTargetZ: 0,
       jumpAirDuration: 0,
       jumpAirElapsed: 0,
+      jumpAirGravity: 0,
+      jumpVaultHeight: 0,
       radius: PLAYER_RADIUS,
       facingAngle: this.arena.facing[id],
       hp: this.config.maxHp,
@@ -309,14 +311,20 @@ export class GameEngine {
       let bumpedSolid = false;
       for (const obs of this.arena.obstacles) {
         // Cats high enough to clear a jumpable furniture piece—or mid-vault onto a verified
-        // jumpable target—pass smoothly onto its top surface without snagging the side rim
+        // jumpable target / over a low sofa or armchair backrest—pass smoothly without snagging
         const vaultingOntoJumpable =
           p.jumpPhase === 'airborne' &&
           p.jumpAirDuration > 0 &&
           p.jumpTargetZ > 0 &&
           obs.jumpable;
+        const clearingVaultBarrier =
+          obs.vaultHeight !== undefined &&
+          p.jumpPhase === 'airborne' &&
+          p.jumpAirDuration > 0 &&
+          p.jumpVaultHeight >= obs.vaultHeight;
         if (
           vaultingOntoJumpable ||
+          clearingVaultBarrier ||
           (obs.jumpable &&
             obs.surfaceHeight !== undefined &&
             p.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN)
@@ -535,6 +543,7 @@ export class GameEngine {
       const target = this.computeCatJumpTarget(p, aimDir.x, aimDir.y);
       p.jumpTargetPos = target.pos;
       p.jumpTargetZ = target.z;
+      p.jumpVaultHeight = target.vaultHeight;
 
       const tdx = target.pos.x - p.pos.x;
       const tdy = target.pos.y - p.pos.y;
@@ -551,31 +560,59 @@ export class GameEngine {
         p.jumpPhase = 'airborne';
         p.jumpCooldownTimer = this.config.jumpCooldown;
 
-        // Solve exact ballistic parabola from current (pos, z) -> (jumpTargetPos, jumpTargetZ)
-        const g = Math.max(1200, this.config.jumpGravity);
+        // Solve exact realistic feline ballistic parabola from (pos, z0) -> (jumpTargetPos, z1)
+        const gBase = Math.max(1000, this.config.jumpGravity);
         const z0 = p.z;
         const z1 = p.jumpTargetZ;
         const dist = Math.hypot(
           p.jumpTargetPos.x - p.pos.x,
           p.jumpTargetPos.y - p.pos.y
         );
-        // Low, natural feline arc peak: just clears the furniture rim (+10) or short pounce (+20)
-        const baseHopH = Math.max(
-          16,
-          Math.min(26, (this.config.jumpVelocity * this.config.jumpVelocity) / (2 * g))
-        );
-        const zPeak =
-          z1 > z0 + 2
-            ? z1 + 10
-            : z1 < z0 - 2
-              ? z0 + 10
-              : z0 + (dist > 16 ? baseHopH : Math.min(18, baseHopH));
 
-        const tUp = Math.sqrt(Math.max(0.002, (2 * Math.max(2, zPeak - z0)) / g));
-        const tDown = Math.sqrt(Math.max(0.002, (2 * Math.max(2, zPeak - z1)) / g));
-        const flightT = Math.max(0.16, tUp + tDown);
+        // Natural feline arc peak scaled to BOTH elevation difference and horizontal gap distance:
+        // - Elevated -> elevated (e.g. sofa <-> coffee table, armchair <-> coffee table):
+        //   cat springs UP and gracefully arcs over the gap instead of zipping flat across it.
+        // - Floor <-> furniture: clean rim clearance scaled mildly with horizontal distance.
+        // - Same-surface pounce: natural athletic hop height.
+        const elevatedToElevated = z0 > 2 && z1 > 2 && dist > 36;
+        const baseHopH = Math.max(18, Math.min(30, 14 + dist * 0.14));
+        let zPeak: number;
+        if (elevatedToElevated) {
+          const gapArcLift = Math.max(24, Math.min(46, 14 + dist * 0.16));
+          zPeak = Math.max(z0, z1) + gapArcLift;
+        } else if (z1 > z0 + 2) {
+          const rimClearance = Math.max(14, Math.min(30, 10 + dist * 0.1));
+          zPeak = z1 + rimClearance;
+        } else if (z1 < z0 - 2) {
+          const hopClearance = Math.max(12, Math.min(26, 8 + dist * 0.1));
+          zPeak = z0 + hopClearance;
+        } else {
+          zPeak = z0 + (dist > 16 ? baseHopH : Math.min(18, baseHopH));
+        }
+        // When vaulting over a low sofa/armchair backrest, arc cleanly above the backrest top!
+        if (p.jumpVaultHeight > 0) {
+          const vaultMargin = 14 + Math.max(0, (dist - 100) * 0.22);
+          zPeak = Math.max(zPeak, p.jumpVaultHeight + vaultMargin);
+        }
 
-        p.vz = g * tUp;
+        const hUp = Math.max(4, zPeak - z0);
+        const hDown = Math.max(4, zPeak - z1);
+        const sumSqrt = Math.sqrt(2 * hUp) + Math.sqrt(2 * hDown);
+        const naturalFlightT = sumSqrt / Math.sqrt(gBase);
+
+        // Cap horizontal leap speed to authentic feline athleticism (~1.45x running speed)
+        // so long sofa-to-table leaps always have readable, realistic airtime rather than teleporting.
+        const maxHorizLeapSpeed = Math.max(340, effectiveMaxSpeed * 1.45);
+        const minHorizFlightT = dist > 1 ? dist / maxHorizLeapSpeed : 0;
+        const minBaseFlightT = dist > 36 ? 0.28 : 0.22;
+        const flightT = Math.max(minBaseFlightT, naturalFlightT, minHorizFlightT);
+
+        // Solve exact effective gravity so the cat reaches zPeak and lands on (jumpTargetPos, z1) at t = flightT
+        const gEff = (sumSqrt / flightT) * (sumSqrt / flightT);
+        const tUp = Math.sqrt((2 * hUp) / gEff);
+
+        p.vz = gEff * tUp;
+        p.jumpAirGravity = gEff;
         p.jumpAirDuration = flightT;
         p.jumpAirElapsed = 0;
         p.jumpAirVel = {
@@ -1013,7 +1050,10 @@ export class GameEngine {
 
     // Exact midpoint ballistic vertical integration so targeted jumps hit their exact landing spot
     if (p.jumpPhase === 'airborne') {
-      const g = Math.max(1200, this.config.jumpGravity);
+      const g =
+        p.jumpAirGravity > 0
+          ? p.jumpAirGravity
+          : Math.max(1000, this.config.jumpGravity);
       p.jumpAirElapsed += dt;
       p.z += p.vz * dt - 0.5 * g * dt * dt;
       p.vz -= g * dt;
@@ -1024,6 +1064,8 @@ export class GameEngine {
       p.jumpAirVel.y = 0;
       p.jumpAirDuration = 0;
       p.jumpAirElapsed = 0;
+      p.jumpAirGravity = 0;
+      p.jumpVaultHeight = 0;
     }
 
     // Integrate horizontal position
@@ -1053,7 +1095,7 @@ export class GameEngine {
     p: PlayerState,
     dirX: number,
     dirY: number
-  ): { pos: Vec2; z: number } {
+  ): { pos: Vec2; z: number; vaultHeight: number } {
     const baseAng = Math.atan2(dirY, dirX);
     const maxReach = 155;
     const step = 8;
@@ -1061,33 +1103,69 @@ export class GameEngine {
       this.arena.obstacles.some(
         (obs) => !obs.jumpable && circleIntersectsRect(pt, p.radius, obs)
       );
+    // Hard unvaultable obstacles (outer walls, TV console, bookcase, cat tree, lamps, boxes)
+    const isHardBlocked = (pt: Vec2, radius: number): boolean =>
+      this.arena.obstacles.some(
+        (obs) =>
+          !obs.jumpable &&
+          obs.vaultHeight === undefined &&
+          circleIntersectsRect(pt, radius, obs)
+      );
+    const maxVaultBarrierAt = (pt: Vec2, radius: number): number => {
+      let maxH = 0;
+      for (const obs of this.arena.obstacles) {
+        if (
+          !obs.jumpable &&
+          obs.vaultHeight !== undefined &&
+          circleIntersectsRect(pt, radius, obs)
+        ) {
+          if (obs.vaultHeight > maxH) maxH = obs.vaultHeight;
+        }
+      }
+      return maxH;
+    };
 
-    // 1. Scan along center ray and a narrow ±20° cone for a jumpable furniture piece at a DIFFERENT height
+    // Identify the jumpable furniture piece the cat is currently standing on (if any)
+    const currentObs =
+      p.z > 2
+        ? this.arena.obstacles.find(
+            (obs) =>
+              obs.jumpable &&
+              obs.surfaceHeight !== undefined &&
+              Math.abs(obs.surfaceHeight - p.z) <= 2 &&
+              p.pos.x >= obs.x - JUMP_SUPPORT_EDGE_PAD &&
+              p.pos.x <= obs.x + obs.w + JUMP_SUPPORT_EDGE_PAD &&
+              p.pos.y >= obs.y - JUMP_SUPPORT_EDGE_PAD &&
+              p.pos.y <= obs.y + obs.h + JUMP_SUPPORT_EDGE_PAD
+          )
+        : undefined;
+
+    // 1. Scan along center ray and a narrow ±20° cone for another jumpable furniture piece within reach
     for (const angOff of [0, -0.32, 0.32]) {
       const cx = Math.cos(baseAng + angOff);
       const cy = Math.sin(baseAng + angOff);
+      let rayVaultH = 0;
       for (let d = 24; d <= maxReach; d += step) {
         const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
-        // Never allow jumping through an unjumpable solid wall/TV/bookcase/sofa backrest!
-        if (
-          this.arena.obstacles.some(
-            (obs) => !obs.jumpable && circleIntersectsRect(probe, p.radius * 0.65, obs)
-          )
-        ) {
+        // Never allow jumping through an unjumpable solid wall/TV/bookcase/lamp!
+        if (isHardBlocked(probe, p.radius * 0.65)) {
           break;
         }
+        const barrierH = maxVaultBarrierAt(probe, p.radius * 0.65);
+        if (barrierH > rayVaultH) rayVaultH = barrierH;
+
         const hitObs = this.arena.obstacles.find(
           (obs) =>
             obs.jumpable &&
+            obs !== currentObs &&
             obs.surfaceHeight !== undefined &&
-            Math.abs(obs.surfaceHeight - p.z) > 2 &&
             probe.x >= obs.x &&
             probe.x <= obs.x + obs.w &&
             probe.y >= obs.y &&
             probe.y <= obs.y + obs.h
         );
         if (hitObs && hitObs.surfaceHeight !== undefined) {
-          // Step comfortably past the rim and clamp cleanly inside the walkable surface
+          // Step comfortably past the rim (and clear of any backrest) inside the walkable surface
           const inset = Math.min(28, hitObs.w * 0.35, hitObs.h * 0.35);
           const rawX = probe.x + cx * 34;
           const rawY = probe.y + cy * 34;
@@ -1101,36 +1179,47 @@ export class GameEngine {
           );
           const landing = { x: tx, y: ty };
           if (!isSolidBlocked(landing)) {
-            return { pos: landing, z: hitObs.surfaceHeight };
+            return { pos: landing, z: hitObs.surfaceHeight, vaultHeight: rayVaultH };
           }
         }
       }
     }
 
-    // 2. If currently ON furniture and aiming off an edge onto open floor, target a clean floor spot
+    // 2. If currently ON furniture and aiming off an edge (including vaulting over a low sofa/armchair backrest!)
     const cx = Math.cos(baseAng);
     const cy = Math.sin(baseAng);
     if (p.z > 2) {
       let leftFurniture = false;
-      for (let d = 20; d <= 150; d += step) {
+      let rayVaultH = 0;
+      for (let d = 20; d <= 176; d += step) {
         const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
+        if (isHardBlocked(probe, p.radius * 0.85)) break;
+
+        const barrierH = maxVaultBarrierAt(probe, p.radius);
+        if (barrierH > 0) {
+          if (barrierH > rayVaultH) rayVaultH = barrierH;
+          // Still overlapping the backrest strip — keep scanning past it for clear floor on the other side
+          continue;
+        }
         if (isSolidBlocked(probe)) break;
+
         const surfHere = getJumpableSurfaceAt(this.arena, probe, 2);
         if (surfHere === 0) {
           leftFurniture = true;
-          // Land ~34 units past the edge on the open floor
-          const floorSpot = { x: probe.x + cx * 30, y: probe.y + cy * 30 };
+          // Land comfortably past the furniture rim / backrest on the open floor
+          const extra = rayVaultH > 0 ? 18 : 30;
+          const floorSpot = { x: probe.x + cx * extra, y: probe.y + cy * extra };
           if (
             !isSolidBlocked(floorSpot) &&
             getJumpableSurfaceAt(this.arena, floorSpot, 4) === 0
           ) {
-            return { pos: floorSpot, z: 0 };
+            return { pos: floorSpot, z: 0, vaultHeight: rayVaultH };
           }
-          return { pos: probe, z: 0 };
+          return { pos: probe, z: 0, vaultHeight: rayVaultH };
         }
       }
       if (!leftFurniture) {
-        // Short pounce across the same wide sofa/table/bed surface
+        // Short pounce across the same wide sofa/table surface
         let best = { x: p.pos.x, y: p.pos.y };
         for (let d = 16; d <= 84; d += step) {
           const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
@@ -1141,7 +1230,7 @@ export class GameEngine {
             break;
           }
         }
-        return { pos: best, z: p.z };
+        return { pos: best, z: p.z, vaultHeight: 0 };
       }
     }
 
@@ -1155,7 +1244,7 @@ export class GameEngine {
       if (blocked) break;
       bestFloor = probe;
     }
-    return { pos: bestFloor, z: 0 };
+    return { pos: bestFloor, z: 0, vaultHeight: 0 };
   }
 
   /**
@@ -1196,6 +1285,8 @@ export class GameEngine {
         p.jumpAirVel.y = 0;
         p.jumpAirDuration = 0;
         p.jumpAirElapsed = 0;
+        p.jumpAirGravity = 0;
+        p.jumpVaultHeight = 0;
         p.jumpPhase = 'land';
         p.jumpLandTimer = JUMP_LAND_DURATION;
         if (impactSpeed > 70) {
@@ -1209,6 +1300,8 @@ export class GameEngine {
         p.jumpPhase = 'airborne';
         p.jumpAirDuration = 0;
         p.jumpAirElapsed = 0;
+        p.jumpAirGravity = 0;
+        p.jumpVaultHeight = 0;
         p.jumpTargetZ = 0;
         p.jumpAirVel = { x: p.selfVel.x * 0.7, y: p.selfVel.y * 0.7 };
         p.vz = -this.config.jumpGravity * dt;

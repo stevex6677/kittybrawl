@@ -163,8 +163,8 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       {
         key: 'jumpGravity',
         label: 'Jump Gravity',
-        min: 1800,
-        max: 6000,
+        min: 1000,
+        max: 4500,
         step: 100,
         unit: ' u/s²',
       },
@@ -2642,35 +2642,41 @@ function drawMapPreview(map: ArenaMap): HTMLCanvasElement {
     g.strokeStyle = '#c45a43';
     g.lineWidth = 10;
     g.beginPath();
-    g.roundRect(210, 215, 780, 560, 18);
+    g.roundRect(200, 255, 800, 520, 18);
     g.fill();
     g.stroke();
   }
 
   for (const o of map.obstacles) {
-    if (o.prop === 'sofa-back-collider') continue;
+    if (
+      o.prop === 'sofa-back-collider' ||
+      o.prop === 'armchair-back-collider'
+    ) {
+      continue;
+    }
     let color =
       o.kind === 'pillar'
         ? theme.pillarFront
         : o.kind === 'crate'
           ? theme.crateFront
           : theme.wallTop;
+    let drawX = o.x;
     let drawY = o.y;
+    let drawW = o.w;
     let drawH = o.h;
-    if (o.prop === 'sofa-left') {
+    if (o.prop === 'sofa-main') {
       color = '#33847d';
-      drawY -= 34;
-      drawH += 34;
-    } else if (o.prop === 'sofa-right') {
+      drawH += 32;
+    } else if (o.prop === 'armchair-left') {
       color = '#d6c4ac';
-      drawY -= 34;
-      drawH += 34;
-    } else if (o.prop === 'daybed') {
-      color = '#f0e4d2';
+      drawX -= 32;
+      drawW += 32;
+    } else if (o.prop === 'armchair-right') {
+      color = '#d6c4ac';
+      drawW += 32;
     } else if (
       o.prop === 'media-cabinet' ||
       o.prop === 'sideboard-left' ||
-      o.prop === 'sideboard-right' ||
       o.prop === 'bookcase-cabinet' ||
       o.prop === 'side-table-left' ||
       o.prop === 'side-table-right'
@@ -2680,11 +2686,13 @@ function drawMapPreview(map: ArenaMap): HTMLCanvasElement {
       color = '#b3824c';
     } else if (o.prop === 'cat-tree') {
       color = '#dfd2c0';
+    } else if (o.prop === 'pouf-basket') {
+      color = '#dfad4c';
     }
     g.fillStyle = 'rgba(0,0,0,0.35)';
-    g.fillRect(o.x + 8, drawY + 10, o.w, drawH);
+    g.fillRect(drawX + 8, drawY + 10, drawW, drawH);
     g.fillStyle = color;
-    g.fillRect(o.x, drawY, o.w, drawH);
+    g.fillRect(drawX, drawY, drawW, drawH);
     if (o.jumpable) {
       g.strokeStyle = 'rgba(255, 245, 214, 0.85)';
       g.lineWidth = 5;
