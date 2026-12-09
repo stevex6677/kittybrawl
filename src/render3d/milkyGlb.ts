@@ -72,6 +72,8 @@ export interface MilkyPoseInputs {
   midSitTrans: number;
   sitBreath: number;
   loaf: number;
+  eat: number;
+  eatPhase: number;
   hurt: number;
   wet: number;
   turnLean: number;
@@ -114,6 +116,11 @@ export class MilkyGlbRig {
   private readonly bones = new Map<string, THREE.Bone>();
   private readonly restQuats = new Map<THREE.Bone, THREE.Quaternion>();
 
+  // Glossy wet-pink licking tongue placed in poseRoot space at Milky's muzzle when eating treats
+  private readonly lickTongueGroup = new THREE.Group();
+  private readonly lickTongueTipPivot = new THREE.Group();
+  private readonly lickTongueDisposables: { dispose: () => void }[] = [];
+
   // Scratch vectors/quaternions to keep per-frame allocations at zero
   private readonly qSceneInv = new THREE.Quaternion();
   private readonly qParentWorld = new THREE.Quaternion();
@@ -133,6 +140,32 @@ export class MilkyGlbRig {
     this.modelPivot.rotation.y = -Math.PI / 2;
     this.modelPivot.scale.setScalar(MILKY_LOCAL_SCALE);
     this.group.add(this.modelPivot);
+
+    // Build glossy wet-pink articulated licking tongue for treat-stick eating
+    const tGeo = new THREE.SphereGeometry(1, 14, 10);
+    const tMat = new THREE.MeshPhysicalMaterial({
+      color: '#ff6d94',
+      emissive: '#6e1934',
+      emissiveIntensity: 0.14,
+      roughness: 0.2,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
+    });
+    this.lickTongueDisposables.push(tGeo, tMat);
+
+    const tRoot = new THREE.Mesh(tGeo, tMat);
+    tRoot.scale.set(2.1, 0.55, 1.35);
+    tRoot.position.set(1.4, 0, 0);
+    this.lickTongueGroup.add(tRoot);
+
+    this.lickTongueTipPivot.position.set(2.8, 0, 0);
+    const tTip = new THREE.Mesh(tGeo, tMat);
+    tTip.scale.set(1.9, 0.45, 1.2);
+    tTip.position.set(1.3, 0, 0);
+    this.lickTongueTipPivot.add(tTip);
+    this.lickTongueGroup.add(this.lickTongueTipPivot);
+    this.lickTongueGroup.visible = false;
+    this.group.add(this.lickTongueGroup);
 
     if (preloadedTemplate) {
       this.initFromTemplate(preloadedTemplate);
@@ -267,7 +300,7 @@ export class MilkyGlbRig {
 
     // 2. Advance or settle the baked quadruped walk cycle
     const activeWalk = inp.alive
-      ? inp.speedRatio * (1 - inp.sit * 0.92) * (1 - inp.loaf * 0.75)
+      ? inp.speedRatio * (1 - inp.sit * 0.92) * (1 - inp.loaf * 0.75) * (1 - inp.eat * 0.95)
       : 0;
 
     if (this.mixer) {
@@ -295,6 +328,7 @@ export class MilkyGlbRig {
     this.modelPivot.rotation.set(0, -Math.PI / 2, 0);
 
     if (!inp.alive) {
+      this.lickTongueGroup.visible = false;
       // Floppy KO limbs & relaxed tail; shift modelPivot down around torso center so 90-deg side flop rests on the floor
       const k = inp.koProgress;
       const ease = 1 - Math.pow(1 - k, 3);
@@ -311,52 +345,81 @@ export class MilkyGlbRig {
     } else {
       const sit = inp.sit;
       const loaf = inp.loaf;
+      const eat = inp.eat;
       const scratchU = inp.scratchU;
       const throwU = inp.throwU;
       const isScratching = scratchU !== null;
       const isThrowing = throwU !== null;
       const angry = isScratching || inp.hurt > 0.05;
 
+      // Realistic cat-licking cadence (~4 laps/sec) matching PlushCat3D
+      const lickU = ((inp.eatPhase % 1) + 1) % 1;
+      let tongueExt = 0;
+      let tongueTipCurl = 0;
+      let lickHeadPitch = 0;
+      if (eat > 0.01) {
+        if (lickU < 0.46) {
+          const w = lickU / 0.46;
+          const ease = Math.sin(w * Math.PI * 0.5);
+          tongueExt = ease;
+          tongueTipCurl = -0.32 * ease;
+          lickHeadPitch = -0.18 * ease; // dip down onto puree
+        } else if (lickU < 0.84) {
+          const r = (lickU - 0.46) / 0.38;
+          const scoop = Math.sin(r * Math.PI);
+          tongueExt = Math.max(0, 1 - r * 1.15);
+          tongueTipCurl =
+            THREE.MathUtils.lerp(-0.32, 0.9, Math.min(1, r * 1.35)) + 0.24 * scoop;
+          lickHeadPitch = THREE.MathUtils.lerp(-0.18, 0.14, r); // gentle upward scoop nod
+        } else {
+          const s = (lickU - 0.84) / 0.16;
+          tongueExt = 0;
+          tongueTipCurl = 0.14 * (1 - s);
+          lickHeadPitch = 0.14 * (1 - s);
+        }
+      }
+
       // Vertical body offset: +3.1 keeps walk-clip paws flush with y=0 floor at scale 58
       const baseFloorY = 3.1;
       const idlePoiseDropY = -1.8 * sit - 1.2 * inp.midSitTrans;
       const loafDropY = -3.8 * loaf;
-      const idleShiftX = -1.2 * sit;
+      const eatDropY = -2.8 * eat;
+      const idleShiftX = -1.2 * sit + 2.4 * eat;
       this.modelPivot.position.set(
         idleShiftX,
-        baseFloorY + idlePoiseDropY + loafDropY,
+        baseFloorY + idlePoiseDropY + loafDropY + eatDropY,
         0
       );
       this.modelPivot.updateMatrix();
 
       // ---------------------------------------------------------------------
-      // A. Alert Feline Idle Poise, Breathing & Braking Loaf Crouch
+      // A. Alert Feline Idle Poise, Breathing, Braking Loaf & Treat Crouch
       // ---------------------------------------------------------------------
-      if (sit > 0.005 || loaf > 0.005 || Math.abs(inp.turnLean) > 0.005) {
+      if (sit > 0.005 || loaf > 0.005 || eat > 0.005 || Math.abs(inp.turnLean) > 0.005) {
         const breathPitch = inp.sitBreath * 0.024;
-        // Subtle poised feline stance when idle (keeps photorealistic quadruped skin 100% distortion-free)
+        // Subtle poised feline stance when idle, or forward shoulder dip when licking a floor treat
         this.rotateBoneModelEuler(
           'tripoSpine_0',
-          0.08 * sit + breathPitch - 0.05 * loaf,
+          0.08 * sit + breathPitch - 0.05 * loaf - 0.16 * eat,
           -inp.turnLean * 0.25,
           inp.turnLean * 0.18
         );
         this.rotateBoneModelEuler(
           'tripoSpine_2',
-          0.04 * sit - 0.04 * loaf,
+          0.04 * sit - 0.04 * loaf - 0.14 * eat,
           -inp.turnLean * 0.2,
           0
         );
         this.rotateBoneModelEuler(
           'tripoSpine_4',
-          0.02 * sit + 0.05 * loaf,
+          0.02 * sit + 0.05 * loaf - 0.1 * eat,
           -inp.turnLean * 0.15,
           0
         );
 
-        const hipFold = 0.1 * sit + 0.48 * loaf;
-        const kneeFold = -0.16 * sit - 0.88 * loaf;
-        const ankleFold = 0.08 * sit + 0.4 * loaf;
+        const hipFold = 0.1 * sit + 0.48 * loaf + 0.12 * eat;
+        const kneeFold = -0.16 * sit - 0.88 * loaf - 0.22 * eat;
+        const ankleFold = 0.08 * sit + 0.4 * loaf + 0.1 * eat;
         this.rotateBoneModelEuler('tripo1_Left_Limb_0', hipFold, 0, 0);
         this.rotateBoneModelEuler('tripo1_Left_Limb_1', kneeFold, 0, 0);
         this.rotateBoneModelEuler('tripo1_Left_Limb_2', ankleFold, 0, 0);
@@ -375,33 +438,38 @@ export class MilkyGlbRig {
         if (!leftAttacking) {
           this.rotateBoneModelEuler(
             'tripo0_Left_Limb_0',
-            -0.14 * sit - 0.52 * loaf,
+            -0.14 * sit - 0.52 * loaf - 0.28 * eat,
             0,
-            0
+            -0.08 * eat
           );
-          this.rotateBoneModelEuler('tripo0_Left_Limb_1', 0.9 * loaf, 0, 0);
+          this.rotateBoneModelEuler('tripo0_Left_Limb_1', 0.9 * loaf + 0.48 * eat, 0, 0);
         }
         if (!rightAttacking) {
           this.rotateBoneModelEuler(
             'tripo0_Right_Limb_0',
-            -0.14 * sit - 0.52 * loaf,
+            -0.14 * sit - 0.52 * loaf - 0.28 * eat,
             0,
-            0
+            0.08 * eat
           );
-          this.rotateBoneModelEuler('tripo0_Right_Limb_1', 0.9 * loaf, 0, 0);
+          this.rotateBoneModelEuler('tripo0_Right_Limb_1', 0.9 * loaf + 0.48 * eat, 0, 0);
         }
       }
 
       // ---------------------------------------------------------------------
-      // B. Neck, Head Counter-Aim, Idle Curiosity Tilt & Expressive Ears
+      // B. Neck, Head Counter-Aim, Treat-Lick Dip & Expressive Ears
       // ---------------------------------------------------------------------
       const idleTilt =
-        Math.sin(inp.time * 1.45 + inp.playerId * 2.1) * 0.075 * sit;
+        Math.sin(inp.time * 1.45 + inp.playerId * 2.1) * 0.075 * sit +
+        Math.sin(inp.eatPhase * Math.PI) * 0.07 * eat;
       const idleLookYaw =
         Math.sin(inp.time * 0.95 + inp.playerId * 1.7) * 0.085 * sit;
-      const neckCounterPitch = -0.08 * sit - 0.1 * loaf;
+      const neckCounterPitch =
+        -0.08 * sit - 0.1 * loaf - 0.46 * eat + lickHeadPitch * 0.45 * eat;
       const headCounterPitch =
-        -0.06 * sit + (isScratching ? -0.1 : isThrowing ? -0.08 : 0);
+        -0.06 * sit +
+        (isScratching ? -0.1 : isThrowing ? -0.08 : 0) -
+        0.34 * eat +
+        lickHeadPitch * 0.75 * eat;
       const headCounterYaw = inp.actionTwistY * 0.55 + idleLookYaw - inp.turnLean * 0.35;
 
       this.rotateBoneModelEuler('bone_22', neckCounterPitch, headCounterYaw * 0.45, 0);
@@ -412,19 +480,38 @@ export class MilkyGlbRig {
         idleTilt
       );
 
-      // Airplane ears during claw swipe / hurt, alert perk during spring throw
+      // Airplane ears during claw swipe / hurt, alert perk during spring throw, happy twitch while licking
       if (angry) {
         this.rotateBoneModelEuler('tripoHead_3', 0.25, 0.2, 0.42);
         this.rotateBoneModelEuler('bone_32', 0.25, -0.2, -0.42);
       } else if (isThrowing) {
         this.rotateBoneModelEuler('tripoHead_3', -0.14, 0, -0.1);
         this.rotateBoneModelEuler('bone_32', -0.14, 0, 0.1);
+      } else if (eat > 0.25) {
+        const earTw = Math.sin(inp.eatPhase * Math.PI * 2) * 0.12 * eat;
+        this.rotateBoneModelEuler('tripoHead_3', -0.12 * eat, 0, -0.08 * eat + earTw);
+        this.rotateBoneModelEuler('bone_32', -0.12 * eat, 0, 0.08 * eat - earTw);
       } else if (
         sit > 0.6 &&
         Math.sin(inp.time * 3.7 + inp.playerId * 4.2) > 0.92
       ) {
         const tw = Math.sin(inp.time * 28) * 0.22 * sit;
         this.rotateBoneModelEuler('tripoHead_3', 0, 0, tw);
+      }
+
+      // Position wet-pink licking tongue right under Milky's lowered muzzle while eating
+      const showMilkyLick = eat > 0.25 && !angry && !isThrowing;
+      this.lickTongueGroup.visible = showMilkyLick;
+      if (showMilkyLick) {
+        const ext = tongueExt * eat;
+        this.lickTongueGroup.position.set(
+          21.5 + ext * 3.2,
+          9.4 + lickHeadPitch * 6.5 - ext * 1.4,
+          0
+        );
+        this.lickTongueGroup.rotation.set(0, 0, -0.58 - ext * 0.34);
+        this.lickTongueGroup.scale.set(0.32 + ext * 0.9, 0.95, 0.92 + ext * 0.15);
+        this.lickTongueTipPivot.rotation.set(0, 0, tongueTipCurl);
       }
 
       // ---------------------------------------------------------------------
@@ -518,8 +605,9 @@ export class MilkyGlbRig {
       // ---------------------------------------------------------------------
       // D. Expressive 7-Bone Ringed Tail Wag & Sitting Curl
       // ---------------------------------------------------------------------
-      const wagFreq = 2.4 + inp.speedRatio * 4.0;
-      const wagAmp = (0.11 + inp.speedRatio * 0.12) * (1 - sit * 0.45);
+      const wagFreq = eat > 0.2 ? 5.2 : 2.4 + inp.speedRatio * 4.0;
+      const wagAmp =
+        eat > 0.2 ? 0.22 : (0.11 + inp.speedRatio * 0.12) * (1 - sit * 0.45);
       const wag =
         Math.sin(inp.time * wagFreq + inp.playerId * 1.7) * wagAmp -
         inp.turnLean * 0.35;
@@ -638,6 +726,10 @@ export class MilkyGlbRig {
       entry.mat.dispose();
     }
     this.materials.length = 0;
+    for (const d of this.lickTongueDisposables) {
+      d.dispose();
+    }
+    this.lickTongueDisposables.length = 0;
     this.bones.clear();
     this.restQuats.clear();
   }
