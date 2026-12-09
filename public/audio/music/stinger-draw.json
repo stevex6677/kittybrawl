@@ -1,0 +1,9 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": false,
+  "request": {
+    "prompt": "Short quizzical cartoon jingle: hesitant pizzicato and clarinet ending on an unresolved shrug-like chord, playful"
+  },
+  "generatedAt": "2026-12-08T10:38:12.174Z"
+}

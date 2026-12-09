@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "A small animal bumping into a padded sofa, muffled soft furniture bump, close-up, dry studio recording, no background noise, no music",
+  "durationSeconds": 0.5,
+  "generatedAt": "2026-12-08T10:37:19.688Z"
+}

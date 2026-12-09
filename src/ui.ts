@@ -1,5 +1,5 @@
 import { ARENA_MAPS } from './arena';
-import { SoundEffects } from './audio';
+import { AudioVolumes, SoundEffects } from './audio';
 import { resetConfig, sanitizeGameConfig, saveConfig } from './config';
 import { GameEngine } from './engine';
 import {
@@ -812,6 +812,7 @@ export class GameUI {
       btnMute.textContent = this.audio.muted ? 'Sound: OFF' : 'Sound: ON';
       btnMute.blur();
     });
+    this.renderAudioSliders();
 
     // Settings modal open/close
     document.getElementById('btn-settings')?.addEventListener('click', () => {
@@ -938,6 +939,36 @@ export class GameUI {
     );
 
     window.setTimeout(() => this.menuTip.classList.add('faded'), 4500);
+  }
+
+  /** Volume sliders in the pause menu (saved by the audio system) */
+  private renderAudioSliders(): void {
+    const host = document.getElementById('audio-sliders');
+    if (!host) return;
+    const labels: [keyof AudioVolumes, string][] = [
+      ['music', 'Music'],
+      ['sfx', 'Effects'],
+      ['voice', 'Cat voices'],
+      ['ambience', 'Ambience'],
+    ];
+    const volumes = this.audio.getVolumes();
+    host.innerHTML = '';
+    for (const [key, label] of labels) {
+      const row = document.createElement('label');
+      row.className = 'audio-slider';
+      const name = document.createElement('span');
+      name.textContent = label;
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.min = '0';
+      input.max = '100';
+      input.value = String(Math.round(volumes[key] * 100));
+      input.addEventListener('input', () => this.audio.setVolume(key, Number(input.value) / 100));
+      // Don't let arrow keys on a focused slider also drive the game
+      input.addEventListener('change', () => input.blur());
+      row.append(name, input);
+      host.append(row);
+    }
   }
 
   public toggleMenu(): void {

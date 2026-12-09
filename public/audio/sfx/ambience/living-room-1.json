@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "Cozy living room ambience: crackling fireplace, slow ticking clock, faint rain on the window, close-up, dry studio recording, no background noise, no music",
+  "durationSeconds": 20,
+  "generatedAt": "2026-12-08T10:37:51.636Z"
+}

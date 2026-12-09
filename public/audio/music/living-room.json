@@ -1,0 +1,59 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] swing jazz trio kicks in with a cheeky piano riff",
+        "durationMs": 15000,
+        "styles": [
+          "swing jazz trio",
+          "piano",
+          "upbeat",
+          "energetic",
+          "mischievous"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet states the playful caper melody over swinging trio",
+        "durationMs": 35000,
+        "styles": [
+          "clarinet melody",
+          "swing"
+        ]
+      },
+      {
+        "text": "[Theme B] piano and pizzicato strings trade quick sneaky phrases, playful chase feeling",
+        "durationMs": 35000,
+        "styles": [
+          "call and response",
+          "chase",
+          "playful"
+        ]
+      },
+      {
+        "text": "[Breakdown and return] short bass and brushes break, then the full trio returns to the intro groove",
+        "durationMs": 35000,
+        "styles": [
+          "bass solo",
+          "build",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 4127
+  },
+  "generatedAt": "2026-12-08T10:37:52.647Z"
+}

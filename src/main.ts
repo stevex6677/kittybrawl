@@ -65,6 +65,7 @@ function loop(now: number): void {
   if (gesture.isDebugMode()) {
     sandbox.applyPostStepOverrides(engine, dt);
   }
+  audio.update(engine);
   render3d.render(engine);
   ui.updateHud();
 

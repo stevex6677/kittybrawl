@@ -1,0 +1,9 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": false,
+  "request": {
+    "prompt": "Short comedic cartoon knockout sting: descending trombone wah-wah slide with a soft cymbal, playful not sad"
+  },
+  "generatedAt": "2026-12-08T10:38:06.031Z"
+}

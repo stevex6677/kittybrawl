@@ -1,0 +1,155 @@
+{
+  "cats/american-shorthair/hiss": [
+    "cats/american-shorthair/hiss-1.mp3",
+    "cats/american-shorthair/hiss-2.mp3",
+    "cats/american-shorthair/hiss-3.mp3"
+  ],
+  "cats/american-shorthair/hurt": [
+    "cats/american-shorthair/hurt-1.mp3",
+    "cats/american-shorthair/hurt-2.mp3",
+    "cats/american-shorthair/hurt-3.mp3"
+  ],
+  "cats/american-shorthair/ko": [
+    "cats/american-shorthair/ko-1.mp3",
+    "cats/american-shorthair/ko-2.mp3",
+    "cats/american-shorthair/ko-3.mp3"
+  ],
+  "cats/american-shorthair/win": [
+    "cats/american-shorthair/win-1.mp3",
+    "cats/american-shorthair/win-2.mp3",
+    "cats/american-shorthair/win-3.mp3"
+  ],
+  "music/living-room-intense": [
+    "music/living-room-intense.mp3"
+  ],
+  "music/living-room": [
+    "music/living-room.mp3"
+  ],
+  "music/menu": [
+    "music/menu.mp3"
+  ],
+  "music/stinger-draw": [
+    "music/stinger-draw.mp3"
+  ],
+  "music/stinger-ko": [
+    "music/stinger-ko.mp3"
+  ],
+  "music/stinger-match-win": [
+    "music/stinger-match-win.mp3"
+  ],
+  "music/stinger-round-start": [
+    "music/stinger-round-start.mp3"
+  ],
+  "music/stinger-round-win": [
+    "music/stinger-round-win.mp3"
+  ],
+  "sfx/ambience/living-room": [
+    "sfx/ambience/living-room-1.mp3"
+  ],
+  "sfx/combat/balloon-burst": [
+    "sfx/combat/balloon-burst-1.mp3",
+    "sfx/combat/balloon-burst-2.mp3",
+    "sfx/combat/balloon-burst-3.mp3"
+  ],
+  "sfx/combat/balloon-spawn": [
+    "sfx/combat/balloon-spawn-1.mp3",
+    "sfx/combat/balloon-spawn-2.mp3"
+  ],
+  "sfx/combat/balloon-warn": [
+    "sfx/combat/balloon-warn-1.mp3"
+  ],
+  "sfx/combat/ko-impact": [
+    "sfx/combat/ko-impact-1.mp3",
+    "sfx/combat/ko-impact-2.mp3"
+  ],
+  "sfx/combat/scratch-hit": [
+    "sfx/combat/scratch-hit-1.mp3",
+    "sfx/combat/scratch-hit-2.mp3",
+    "sfx/combat/scratch-hit-3.mp3"
+  ],
+  "sfx/combat/shake-off": [
+    "sfx/combat/shake-off-1.mp3",
+    "sfx/combat/shake-off-2.mp3"
+  ],
+  "sfx/combat/spring-hit": [
+    "sfx/combat/spring-hit-1.mp3",
+    "sfx/combat/spring-hit-2.mp3",
+    "sfx/combat/spring-hit-3.mp3"
+  ],
+  "sfx/combat/spring-ricochet": [
+    "sfx/combat/spring-ricochet-1.mp3",
+    "sfx/combat/spring-ricochet-2.mp3",
+    "sfx/combat/spring-ricochet-3.mp3"
+  ],
+  "sfx/combat/spring-throw": [
+    "sfx/combat/spring-throw-1.mp3",
+    "sfx/combat/spring-throw-2.mp3",
+    "sfx/combat/spring-throw-3.mp3"
+  ],
+  "sfx/combat/spring-wobble": [
+    "sfx/combat/spring-wobble-1.mp3",
+    "sfx/combat/spring-wobble-2.mp3"
+  ],
+  "sfx/combat/swipe": [
+    "sfx/combat/swipe-1.mp3",
+    "sfx/combat/swipe-2.mp3",
+    "sfx/combat/swipe-3.mp3",
+    "sfx/combat/swipe-4.mp3"
+  ],
+  "sfx/combat/thump": [
+    "sfx/combat/thump-1.mp3",
+    "sfx/combat/thump-2.mp3",
+    "sfx/combat/thump-3.mp3"
+  ],
+  "sfx/combat/wall-bump": [
+    "sfx/combat/wall-bump-1.mp3",
+    "sfx/combat/wall-bump-2.mp3"
+  ],
+  "sfx/movement/skid": [
+    "sfx/movement/skid-1.mp3",
+    "sfx/movement/skid-2.mp3"
+  ],
+  "sfx/movement/skid-snow": [
+    "sfx/movement/skid-snow-1.mp3",
+    "sfx/movement/skid-snow-2.mp3"
+  ],
+  "sfx/round/bell": [
+    "sfx/round/bell-1.mp3"
+  ],
+  "sfx/steps/carpet": [
+    "sfx/steps/carpet-1.mp3",
+    "sfx/steps/carpet-2.mp3",
+    "sfx/steps/carpet-3.mp3",
+    "sfx/steps/carpet-4.mp3"
+  ],
+  "sfx/steps/planks": [
+    "sfx/steps/planks-1.mp3",
+    "sfx/steps/planks-2.mp3",
+    "sfx/steps/planks-3.mp3",
+    "sfx/steps/planks-4.mp3"
+  ],
+  "sfx/steps/snow": [
+    "sfx/steps/snow-1.mp3",
+    "sfx/steps/snow-2.mp3",
+    "sfx/steps/snow-3.mp3",
+    "sfx/steps/snow-4.mp3"
+  ],
+  "sfx/steps/tile": [
+    "sfx/steps/tile-1.mp3",
+    "sfx/steps/tile-2.mp3",
+    "sfx/steps/tile-3.mp3",
+    "sfx/steps/tile-4.mp3"
+  ],
+  "sfx/steps/wet-tile": [
+    "sfx/steps/wet-tile-1.mp3",
+    "sfx/steps/wet-tile-2.mp3",
+    "sfx/steps/wet-tile-3.mp3",
+    "sfx/steps/wet-tile-4.mp3"
+  ],
+  "sfx/steps/wood": [
+    "sfx/steps/wood-1.mp3",
+    "sfx/steps/wood-2.mp3",
+    "sfx/steps/wood-3.mp3",
+    "sfx/steps/wood-4.mp3"
+  ]
+}

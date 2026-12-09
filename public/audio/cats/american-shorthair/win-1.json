@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "A happy house cat giving a bright chirpy trill followed by a short proud meow, close-up, dry studio recording, no background noise",
+  "durationSeconds": 1.5,
+  "generatedAt": "2026-12-08T10:28:15.652Z"
+}

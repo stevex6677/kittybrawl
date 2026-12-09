@@ -1,0 +1,9 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": false,
+  "request": {
+    "prompt": "Short jazzy cartoon fanfare: a quick sneaky clarinet flourish and a brass hit, ready-set-go feeling, playful"
+  },
+  "generatedAt": "2026-12-08T10:38:03.533Z"
+}

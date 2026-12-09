@@ -1,0 +1,387 @@
+{
+  "defaults": {
+    "modelId": "eleven_text_to_sound_v3",
+    "promptInfluence": 0.6,
+    "outputFormat": "mp3_44100_128",
+    "outDir": "public/audio"
+  },
+  "sounds": [
+    {
+      "id": "cats/american-shorthair/hiss-1",
+      "text": "A single domestic house cat hissing sharply as it lunges to swipe, close-up, dry studio recording, no background noise",
+      "durationSeconds": 1
+    },
+    {
+      "id": "cats/american-shorthair/hiss-2",
+      "text": "An irritated medium-sized house cat giving a quick spitting hiss, close-up, dry studio recording, no background noise",
+      "durationSeconds": 1
+    },
+    {
+      "id": "cats/american-shorthair/hiss-3",
+      "text": "A feisty house cat letting out a short aggressive hiss with a tiny growl at the end, close-up, dry, no background noise",
+      "durationSeconds": 1
+    },
+    {
+      "id": "cats/american-shorthair/hurt-1",
+      "text": "A house cat letting out a short startled yowl after being bopped, 'mrrOW!', close-up, dry studio recording, no background noise",
+      "durationSeconds": 1
+    },
+    {
+      "id": "cats/american-shorthair/hurt-2",
+      "text": "A surprised house cat giving a quick offended squeak-meow, close-up, dry studio recording, no background noise",
+      "durationSeconds": 1
+    },
+    {
+      "id": "cats/american-shorthair/hurt-3",
+      "text": "A house cat making a short grumpy yelp when bumped, close-up, dry studio recording, no background noise",
+      "durationSeconds": 1
+    },
+    {
+      "id": "cats/american-shorthair/ko-1",
+      "text": "A tired, defeated house cat giving a soft descending sad mew, close-up, dry studio recording, no background noise",
+      "durationSeconds": 1.5
+    },
+    {
+      "id": "cats/american-shorthair/ko-2",
+      "text": "A dizzy house cat making a long wobbly sulky 'mrrrow' that fades out, close-up, dry, no background noise",
+      "durationSeconds": 1.5
+    },
+    {
+      "id": "cats/american-shorthair/ko-3",
+      "text": "A worn-out house cat letting out a small sigh followed by a quiet whimpering meow, close-up, dry, no background noise",
+      "durationSeconds": 1.5
+    },
+    {
+      "id": "cats/american-shorthair/win-1",
+      "text": "A happy house cat giving a bright chirpy trill followed by a short proud meow, close-up, dry studio recording, no background noise",
+      "durationSeconds": 1.5
+    },
+    {
+      "id": "cats/american-shorthair/win-2",
+      "text": "A pleased house cat making a cheerful rising 'mrrp!' chirp, close-up, dry studio recording, no background noise",
+      "durationSeconds": 1.5
+    },
+    {
+      "id": "cats/american-shorthair/win-3",
+      "text": "A triumphant house cat giving a confident loud meow followed by content purring, close-up, dry, no background noise",
+      "durationSeconds": 1.5
+    },
+    {
+      "id": "sfx/combat/swipe-1",
+      "text": "A quick light whoosh of a cat paw swiping through the air with a faint claw flick, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/swipe-2",
+      "text": "A fast short swish of a furry paw swiping, cartoon game sound, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/swipe-3",
+      "text": "A snappy airy swipe of a small paw, light and playful, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/swipe-4",
+      "text": "A quick double-flick whoosh of a cat paw batting the air, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/scratch-hit-1",
+      "text": "A cat claw scratching across a plush fabric toy with a soft padded thump, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/scratch-hit-2",
+      "text": "A quick fabric rip-scratch of claws on a cushion, playful cartoon impact, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/scratch-hit-3",
+      "text": "Claws raking a fuzzy blanket with a soft muffled bop, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/thump-1",
+      "text": "A soft muffled punch into a big fluffy cushion, plush toy impact, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/thump-2",
+      "text": "A bouncy soft thud of a stuffed animal being bumped hard, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/thump-3",
+      "text": "A padded pillow whump with a tiny low thud, cartoon game hit, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/spring-throw-1",
+      "text": "A toy metal spring launched with a bright springy sproing, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/spring-throw-2",
+      "text": "A cartoon coil spring flung forward, quick rising boing, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/spring-throw-3",
+      "text": "A playful slinky spring released with a twangy sproing, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/spring-ricochet-1",
+      "text": "A small toy spring bouncing off a wooden wall, boing with a light tink, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/spring-ricochet-2",
+      "text": "A cartoon spring ricocheting off a hard surface, quick metallic boing-tink, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/spring-ricochet-3",
+      "text": "A coiled toy spring hitting furniture and bouncing away, twangy tink, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/spring-hit-1",
+      "text": "A toy spring bonking into a furry plush toy with a wobbly springy boing, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/spring-hit-2",
+      "text": "A cartoon bonk of a coil spring hitting something soft, wobbling sproing, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/spring-hit-3",
+      "text": "A comedic soft bonk followed by a short springy wobble, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/spring-wobble-1",
+      "text": "A toy metal spring lying on a floor wobbling and slowly settling, fading wub-wub-wub, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1
+    },
+    {
+      "id": "sfx/combat/spring-wobble-2",
+      "text": "A small slinky spring rattling and wobbling to a stop on a wooden floor, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1
+    },
+    {
+      "id": "sfx/combat/balloon-spawn-1",
+      "text": "A water balloon plopping down with a rubbery squeak and water sloshing inside, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/combat/balloon-spawn-2",
+      "text": "A wobbly rubber water balloon bouncing once with a squishy slosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/combat/balloon-warn-1",
+      "text": "A rubber water balloon stretching tight and creaking, tense squeaky rubber, about to burst, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.2
+    },
+    {
+      "id": "sfx/combat/balloon-burst-1",
+      "text": "A big water balloon bursting with a wet pop, splash and water droplets pattering on the floor, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.2
+    },
+    {
+      "id": "sfx/combat/balloon-burst-2",
+      "text": "A cartoon water balloon pop with a big splashy splat, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.2
+    },
+    {
+      "id": "sfx/combat/balloon-burst-3",
+      "text": "A water balloon exploding, sharp rubber pop then a wet splash spray, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.2
+    },
+    {
+      "id": "sfx/combat/shake-off-1",
+      "text": "A wet cat shaking water off its fur, quick flappy spray, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1
+    },
+    {
+      "id": "sfx/combat/shake-off-2",
+      "text": "A soaked small animal shaking itself dry, rapid wet fur rattle, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1
+    },
+    {
+      "id": "sfx/combat/ko-impact-1",
+      "text": "A big soft cartoon impact thump followed by dizzy tweeting birds circling, comedic knockout, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 2
+    },
+    {
+      "id": "sfx/combat/ko-impact-2",
+      "text": "A heavy plush bonk then cartoon dizzy chirping stars, playful knockout sound, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 2
+    },
+    {
+      "id": "sfx/combat/wall-bump-1",
+      "text": "A small animal bumping into a padded sofa, muffled soft furniture bump, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/wall-bump-2",
+      "text": "A soft thud of something furry bumping into a wooden cabinet, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/carpet-1",
+      "text": "A single soft cat paw step on thick carpet, very light padded patter, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/carpet-2",
+      "text": "A single soft cat paw step on thick carpet, very light padded patter, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/carpet-3",
+      "text": "A single soft cat paw step on thick carpet, very light padded patter, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/carpet-4",
+      "text": "A single soft cat paw step on thick carpet, very light padded patter, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/tile-1",
+      "text": "A single light cat paw step on a kitchen tile floor, soft tap, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/tile-2",
+      "text": "A single light cat paw step on a kitchen tile floor, soft tap, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/tile-3",
+      "text": "A single light cat paw step on a kitchen tile floor, soft tap, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/tile-4",
+      "text": "A single light cat paw step on a kitchen tile floor, soft tap, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/wood-1",
+      "text": "A single light cat paw step on a wooden floor, soft tap, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/wood-2",
+      "text": "A single light cat paw step on a wooden floor, soft tap, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/wood-3",
+      "text": "A single light cat paw step on a wooden floor, soft tap, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/wood-4",
+      "text": "A single light cat paw step on a wooden floor, soft tap, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/snow-1",
+      "text": "A single small cat paw step crunching into fresh snow, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/snow-2",
+      "text": "A single small cat paw step crunching into fresh snow, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/snow-3",
+      "text": "A single small cat paw step crunching into fresh snow, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/snow-4",
+      "text": "A single small cat paw step crunching into fresh snow, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/wet-tile-1",
+      "text": "A single small cat paw step on a wet tile floor, light wet pat, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/wet-tile-2",
+      "text": "A single small cat paw step on a wet tile floor, light wet pat, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/wet-tile-3",
+      "text": "A single small cat paw step on a wet tile floor, light wet pat, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/wet-tile-4",
+      "text": "A single small cat paw step on a wet tile floor, light wet pat, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/planks-1",
+      "text": "A single light cat paw step on old wooden pier planks, soft hollow knock, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/planks-2",
+      "text": "A single light cat paw step on old wooden pier planks, soft hollow knock, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/planks-3",
+      "text": "A single light cat paw step on old wooden pier planks, soft hollow knock, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/planks-4",
+      "text": "A single light cat paw step on old wooden pier planks, soft hollow knock, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/movement/skid-1",
+      "text": "A cat skidding to a stop on a smooth floor, short squeaky paw slide, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/movement/skid-2",
+      "text": "Small paws scrabbling and sliding to a quick stop on a polished floor, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/movement/skid-snow-1",
+      "text": "A cat skidding to a stop in snow, short powdery crunch slide, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/movement/skid-snow-2",
+      "text": "Small paws sliding through fresh snow and stopping, soft crunchy swish, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/round/bell-1",
+      "text": "A bright little cat toy jingle bell shaken twice, cheerful round start, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1
+    },
+    {
+      "id": "sfx/ambience/living-room-1",
+      "text": "Cozy living room ambience: crackling fireplace, slow ticking clock, faint rain on the window, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 20,
+      "loop": true,
+      "promptInfluence": 0.5
+    }
+  ]
+}

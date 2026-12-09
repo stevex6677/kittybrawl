@@ -1,0 +1,9 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": false,
+  "request": {
+    "prompt": "Celebratory jazzy cartoon finale: swing band fanfare with clarinet, trumpet, drums and a big final chord, playful and proud"
+  },
+  "generatedAt": "2026-12-08T10:38:15.390Z"
+}

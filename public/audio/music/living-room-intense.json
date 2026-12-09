@@ -1,0 +1,62 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] swing jazz trio kicks in hard with a cheeky piano riff, full drum kit and muted brass stabs",
+        "durationMs": 15000,
+        "styles": [
+          "swing big band",
+          "piano",
+          "full drum kit",
+          "brass stabs",
+          "urgent",
+          "exciting",
+          "mischievous"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet and muted trumpet state the playful caper melody over driving swing",
+        "durationMs": 35000,
+        "styles": [
+          "clarinet and muted trumpet",
+          "driving swing",
+          "intense"
+        ]
+      },
+      {
+        "text": "[Theme B] fast call and response between brass and piano, frantic cartoon chase",
+        "durationMs": 35000,
+        "styles": [
+          "frantic chase",
+          "brass hits",
+          "tom fills"
+        ]
+      },
+      {
+        "text": "[Climax and return] drum break with brass shouts, then back to the intro groove",
+        "durationMs": 35000,
+        "styles": [
+          "drum break",
+          "climax",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 4127
+  },
+  "generatedAt": "2026-12-08T10:38:00.642Z"
+}

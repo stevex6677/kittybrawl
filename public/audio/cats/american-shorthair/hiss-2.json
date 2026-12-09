@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "An irritated medium-sized house cat giving a quick spitting hiss, close-up, dry studio recording, no background noise",
+  "durationSeconds": 1,
+  "generatedAt": "2026-12-08T10:28:01.651Z"
+}

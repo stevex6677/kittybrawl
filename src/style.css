@@ -565,6 +565,30 @@ kbd {
   gap: 8px;
 }
 
+.audio-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 16px;
+}
+
+.audio-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.audio-slider span {
+  width: 64px;
+  flex-shrink: 0;
+}
+
+.audio-slider input[type='range'] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
 .map-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

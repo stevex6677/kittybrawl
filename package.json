@@ -6,9 +6,15 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "gen:sfx": "node --env-file-if-exists=.env scripts/gen-sfx.mjs",
+    "gen:music": "node --env-file-if-exists=.env scripts/gen-music.mjs",
+    "audio:index": "node scripts/build-audio-index.mjs",
+    "predev": "node scripts/build-audio-index.mjs",
+    "prebuild": "node scripts/build-audio-index.mjs"
   },
   "devDependencies": {
+    "@elevenlabs/elevenlabs-js": "^2.81.0",
     "@types/three": "^0.187.0",
     "typescript": "^5.6.3",
     "vite": "^6.0.0"

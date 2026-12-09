@@ -1,0 +1,122 @@
+/**
+ * Loads the generated audio files listed in public/audio/index.json, evens out their
+ * loudness, and picks a random variation of a sound (never the same one twice in a row).
+ */
+
+export interface LoadedClip {
+  buffer: AudioBuffer;
+  /** Gain that brings this clip to the library's common level */
+  gain: number;
+}
+
+type Index = Record<string, string[]>;
+
+const BASE = `${import.meta.env.BASE_URL}audio/`;
+
+/** Clips are measured on load: short effects by peak, long loops (music/ambience) by RMS */
+const TARGET_PEAK = 0.8;
+const TARGET_RMS = 0.12;
+
+function measureGain(buffer: AudioBuffer, byRms: boolean): number {
+  let peak = 0;
+  let sumSq = 0;
+  let count = 0;
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    const data = buffer.getChannelData(c);
+    // Every 4th sample is plenty for a level estimate
+    for (let i = 0; i < data.length; i += 4) {
+      const v = Math.abs(data[i]);
+      if (v > peak) peak = v;
+      sumSq += v * v;
+      count++;
+    }
+  }
+  if (peak < 1e-4) return 1;
+  const peakGain = TARGET_PEAK / peak;
+  if (!byRms) return Math.min(peakGain, 30);
+  const rms = Math.sqrt(sumSq / Math.max(1, count));
+  // Never boost music/ambience so far that it clips
+  return Math.min(TARGET_RMS / Math.max(rms, 1e-4), 0.98 / peak, 30);
+}
+
+export class AudioLibrary {
+  private index: Index = {};
+  private clips = new Map<string, LoadedClip[]>();
+  private loading = new Map<string, Promise<LoadedClip[]>>();
+  private lastPick = new Map<string, number>();
+  public ready: Promise<void>;
+  /** True once index.json has been fetched (or failed) */
+  public isReady = false;
+
+  constructor(private ctx: AudioContext) {
+    this.ready = fetch(`${BASE}index.json`)
+      .then((r) => (r.ok ? (r.json() as Promise<Index>) : {}))
+      .then((idx) => {
+        this.index = idx;
+      })
+      .catch(() => {
+        this.index = {};
+      })
+      .finally(() => {
+        this.isReady = true;
+      });
+  }
+
+  has(key: string): boolean {
+    return key in this.index;
+  }
+
+  keys(prefix: string): string[] {
+    return Object.keys(this.index).filter((k) => k.startsWith(prefix));
+  }
+
+  /** Start fetching + decoding every variation of a sound (safe to call repeatedly). */
+  load(key: string): Promise<LoadedClip[]> {
+    const existing = this.loading.get(key);
+    if (existing) return existing;
+    const byRms = key.startsWith('music/') || key.includes('/ambience/');
+    // Wait for the index so a load requested early doesn't resolve to nothing
+    const p = this.ready
+      .then(() =>
+        Promise.all(
+          (this.index[key] ?? []).map(async (file) => {
+            const res = await fetch(BASE + file);
+            const buffer = await this.ctx.decodeAudioData(await res.arrayBuffer());
+            return { buffer, gain: measureGain(buffer, byRms) };
+          })
+        )
+      )
+      .then((clips) => {
+        this.clips.set(key, clips);
+        return clips;
+      })
+      .catch((err) => {
+        console.warn(`[audio] failed to load ${key}`, err);
+        return [];
+      });
+    this.loading.set(key, p);
+    return p;
+  }
+
+  /** A random loaded variation, avoiding the one played last time. Null if not loaded yet. */
+  pick(key: string): LoadedClip | null {
+    const clips = this.clips.get(key);
+    if (!clips || clips.length === 0) return null;
+    if (clips.length === 1) return clips[0];
+    const last = this.lastPick.get(key);
+    let i: number;
+    if (last === undefined) {
+      i = Math.floor(Math.random() * clips.length);
+    } else {
+      i = Math.floor(Math.random() * (clips.length - 1));
+      if (i >= last) i++;
+    }
+    this.lastPick.set(key, i);
+    return clips[i];
+  }
+
+  /** First (or only) variation, for music/ambience tracks */
+  first(key: string): LoadedClip | null {
+    return this.clips.get(key)?.[0] ?? null;
+  }
+}

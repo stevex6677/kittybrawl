@@ -19,16 +19,37 @@ import {
   Vec2,
 } from './types';
 
-export interface SoundHooks {
-  onMoveTap?: (freqRatio: number) => void;
-  onBrake?: () => void;
-  onMelee?: () => void;
-  onDartThrow?: () => void;
-  onSpringBounce?: () => void;
-  onHitPlayer?: () => void;
-  onBombExplode?: () => void;
-  onRoundOver?: () => void;
+/** Where a sound happens: `x` is 0 (left edge) .. 1 (right edge) of the arena, used for stereo panning. */
+export interface SoundEvent {
+  x: number;
+  playerId?: PlayerId;
+  breed?: CatBreed;
 }
+
+export type HitCause = 'melee' | 'spring' | 'balloon';
+
+export interface SoundHooks {
+  onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
+  onBrake?: (ev: SoundEvent) => void;
+  onMelee?: (ev: SoundEvent) => void;
+  onDartThrow?: (ev: SoundEvent) => void;
+  onSpringBounce?: (ev: SoundEvent) => void;
+  /** A spent spring drops to the floor */
+  onSpringFlop?: (ev: SoundEvent) => void;
+  /** `hpFrac` is the victim's remaining HP fraction after the hit */
+  onHitPlayer?: (ev: SoundEvent, cause: HitCause, hpFrac: number) => void;
+  onBombSpawn?: (ev: SoundEvent) => void;
+  onBombExplode?: (ev: SoundEvent) => void;
+  /** A cat slammed into furniture fast; `impactSpeed` in px/s */
+  onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
+  /** A cat's HP hit 0 */
+  onKO?: (ev: SoundEvent) => void;
+  onRoundStart?: () => void;
+  onRoundOver?: (winner: PlayerId | 'draw') => void;
+}
+
+/** Only bumps faster than this (px/s into the wall) make a sound */
+const WALL_BUMP_MIN_SPEED = 230;
 
 const PLAYER_RADIUS = 22;
 const BOMB_RADIUS = 20;
@@ -76,6 +97,7 @@ export class GameEngine {
   private bombSpawnTimer = 0;
   private nextEntityId = 1;
   private sounds: SoundHooks;
+  private wallBumpCooldown: [number, number] = [0, 0];
 
   constructor(config: GameConfig, sounds: SoundHooks = {}) {
     this.config = config;
@@ -150,12 +172,23 @@ export class GameEngine {
     this.winnerId = null;
     this.simTime = 0;
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
+    this.wallBumpCooldown = [0, 0];
 
     // Spawn 2 initial water balloons on the map so hazards exist right away
     const initialCount = Math.min(2, this.config.maxBombs);
     for (let i = 0; i < initialCount; i++) {
       this.trySpawnBomb();
     }
+    this.sounds.onRoundStart?.();
+  }
+
+  /** Sound position/identity for a world point, optionally tied to a cat */
+  private soundAt(pos: Vec2, player?: PlayerState): SoundEvent {
+    return {
+      x: Math.min(1, Math.max(0, pos.x / Math.max(1, this.arena.width))),
+      playerId: player?.id,
+      breed: player?.breed,
+    };
   }
 
   public step(dt: number, frames: [PlayerControlFrame, PlayerControlFrame]): void {
@@ -177,8 +210,20 @@ export class GameEngine {
 
     // 3. Player vs Arena Obstacle collisions
     for (const p of this.players) {
+      this.wallBumpCooldown[p.id] = Math.max(0, this.wallBumpCooldown[p.id] - dt);
+      const vx = p.vel.x;
+      const vy = p.vel.y;
+      let bumped = false;
       for (const obs of this.arena.obstacles) {
-        resolveCircleRectCollision(p.pos, p.vel, p.radius, obs);
+        if (resolveCircleRectCollision(p.pos, p.vel, p.radius, obs)) bumped = true;
+      }
+      if (bumped && this.wallBumpCooldown[p.id] <= 0) {
+        // Speed lost into the wall = how hard the cat hit it
+        const impactSpeed = Math.hypot(vx - p.vel.x, vy - p.vel.y);
+        if (impactSpeed >= WALL_BUMP_MIN_SPEED) {
+          this.wallBumpCooldown[p.id] = 0.35;
+          this.sounds.onWallBump?.(this.soundAt(p.pos, p), impactSpeed);
+        }
       }
     }
 
@@ -194,6 +239,8 @@ export class GameEngine {
     if (p0Dead || p1Dead) {
       this.players[0].hp = Math.max(0, this.players[0].hp);
       this.players[1].hp = Math.max(0, this.players[1].hp);
+      if (p0Dead) this.sounds.onKO?.(this.soundAt(this.players[0].pos, this.players[0]));
+      if (p1Dead) this.sounds.onKO?.(this.soundAt(this.players[1].pos, this.players[1]));
       if (p0Dead && p1Dead) {
         this.winnerId = 'draw';
       } else if (p0Dead) {
@@ -203,7 +250,7 @@ export class GameEngine {
         this.winnerId = 0;
         this.players[0].wins += 1;
       }
-      this.sounds.onRoundOver?.();
+      this.sounds.onRoundOver?.(this.winnerId);
     }
   }
 
@@ -358,7 +405,7 @@ export class GameEngine {
         1,
         projectedSpeed / Math.max(1, this.config.maxSpeed)
       );
-      this.sounds.onMoveTap?.(pitchRatio);
+      this.sounds.onMoveTap?.(pitchRatio, this.soundAt(p.pos, p));
 
       this.particles.push({
         pos: {
@@ -459,7 +506,7 @@ export class GameEngine {
       p.impulsePool.y *= scale;
       speed = nextSpeed;
 
-      this.sounds.onBrake?.();
+      this.sounds.onBrake?.(this.soundAt(p.pos, p));
       this.spawnBurstParticles(p.pos, '#ffe66d', 5, 95);
     }
 
@@ -478,7 +525,7 @@ export class GameEngine {
 
       if (frame.gestureBrakeRatio > 0.35 && p.gestureBrakeAudioCooldown <= 0) {
         p.gestureBrakeAudioCooldown = 0.28;
-        this.sounds.onBrake?.();
+        this.sounds.onBrake?.(this.soundAt(p.pos, p));
         this.spawnBurstParticles(p.pos, '#ffe66d', 4, 85);
       }
     } else if (p.currentBrakeFreq > 0.5 && speed > 0) {
@@ -538,7 +585,7 @@ export class GameEngine {
       timer: 0,
       duration: 0.18,
     });
-    this.sounds.onMelee?.();
+    this.sounds.onMelee?.(this.soundAt(attacker.pos, attacker));
 
     // Deflect/destroy enemy flying darts inside melee cone
     for (const dart of this.darts) {
@@ -579,7 +626,8 @@ export class GameEngine {
             target,
             this.config.meleeDamage,
             kbDirX * this.config.meleeKnockback,
-            kbDirY * this.config.meleeKnockback
+            kbDirY * this.config.meleeKnockback,
+            'melee'
           );
         }
       }
@@ -630,20 +678,25 @@ export class GameEngine {
       });
     }
 
-    this.sounds.onDartThrow?.();
+    this.sounds.onDartThrow?.(this.soundAt(attacker.pos, attacker));
   }
 
   private damagePlayer(
     target: PlayerState,
     damage: number,
     knockbackX: number,
-    knockbackY: number
+    knockbackY: number,
+    cause: HitCause
   ): void {
     target.hp = Math.max(0, target.hp - damage);
     target.hurtFlashTimer = 0.16;
     target.vel.x += knockbackX;
     target.vel.y += knockbackY;
-    this.sounds.onHitPlayer?.();
+    this.sounds.onHitPlayer?.(
+      this.soundAt(target.pos, target),
+      cause,
+      target.hp / Math.max(1, this.config.maxHp)
+    );
     this.spawnBurstParticles(target.pos, target.color, 14, 230);
   }
 
@@ -689,6 +742,7 @@ export class GameEngine {
     dart.stuckTimer = SPRING_FLOP_TIME;
     dart.vel.x = 0;
     dart.vel.y = 0;
+    this.sounds.onSpringFlop?.(this.soundAt(dart.pos));
   }
 
   private updateDarts(dt: number): void {
@@ -736,7 +790,7 @@ export class GameEngine {
             dart.bouncesLeft -= 1;
             dart.hasBounced = true;
             dart.sinceBounce = 0;
-            this.sounds.onSpringBounce?.();
+            this.sounds.onSpringBounce?.(this.soundAt(dart.pos));
             this.spawnBurstParticles(dart.pos, '#fff4c2', 5, 90);
           } else {
             dart.pos.x = prevX;
@@ -760,7 +814,8 @@ export class GameEngine {
             victim,
             dart.damage,
             (dart.vel.x / speed) * 210,
-            (dart.vel.y / speed) * 210
+            (dart.vel.y / speed) * 210,
+            'spring'
           );
           break;
         }
@@ -789,7 +844,8 @@ export class GameEngine {
       if (this.bombSpawnTimer <= 0) {
         this.bombSpawnTimer = this.config.bombSpawnInterval;
         if (this.bombs.length < this.config.maxBombs) {
-          this.trySpawnBomb();
+          const spawned = this.trySpawnBomb();
+          if (spawned) this.sounds.onBombSpawn?.(this.soundAt(spawned.pos));
         }
       }
     }
@@ -830,7 +886,7 @@ export class GameEngine {
       duration: 0.34,
     });
 
-    this.sounds.onBombExplode?.();
+    this.sounds.onBombExplode?.(this.soundAt(bomb.pos));
     // Water droplets flying everywhere
     this.spawnBurstParticles(bomb.pos, '#8fd8ff', 22, 300);
     this.spawnBurstParticles(bomb.pos, '#ffffff', 14, 200);
@@ -856,7 +912,7 @@ export class GameEngine {
         const dmg = this.config.bombDamage * falloff;
         const nx = dist > 1 ? dx / dist : Math.cos(p.facingAngle + Math.PI);
         const ny = dist > 1 ? dy / dist : Math.sin(p.facingAngle + Math.PI);
-        this.damagePlayer(p, dmg, nx * 420 * falloff, ny * 420 * falloff);
+        this.damagePlayer(p, dmg, nx * 420 * falloff, ny * 420 * falloff, 'balloon');
       }
     }
 
@@ -874,7 +930,7 @@ export class GameEngine {
     }
   }
 
-  private trySpawnBomb(): void {
+  private trySpawnBomb(): BombEntity | null {
     const pad = 65;
     for (let attempt = 0; attempt < 40; attempt++) {
       const candidate: Vec2 = {
@@ -900,15 +956,17 @@ export class GameEngine {
       );
       if (nearBomb) continue;
 
-      this.bombs.push({
+      const bomb: BombEntity = {
         id: this.nextEntityId++,
         pos: candidate,
         radius: BOMB_RADIUS,
         spawnAnimTimer: 0.25,
         pulsePhase: Math.random() * Math.PI * 2,
-      });
-      return;
+      };
+      this.bombs.push(bomb);
+      return bomb;
     }
+    return null;
   }
 
   private spawnBurstParticles(

@@ -1,0 +1,9 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": false,
+  "request": {
+    "prompt": "Short triumphant jazzy cartoon victory jingle: clarinet and muted trumpet flourish ending on a bright major chord"
+  },
+  "generatedAt": "2026-12-08T10:38:09.610Z"
+}

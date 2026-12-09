@@ -1,0 +1,56 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] relaxed sneaky vibraphone motif over walking bass",
+        "durationMs": 15000,
+        "styles": [
+          "relaxed",
+          "vibraphone",
+          "light brushes",
+          "lounge"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet plays the playful sneaky main melody",
+        "durationMs": 30000,
+        "styles": [
+          "clarinet melody",
+          "light swing"
+        ]
+      },
+      {
+        "text": "[Theme B] pizzicato strings answer the clarinet, gentle and curious",
+        "durationMs": 30000,
+        "styles": [
+          "pizzicato strings",
+          "curious",
+          "tiptoeing"
+        ]
+      },
+      {
+        "text": "[Turnaround] soft vamp leading back to the intro, ends on the same groove it started with",
+        "durationMs": 15000,
+        "styles": [
+          "relaxed",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ]
+  },
+  "generatedAt": "2026-12-08T10:37:44.598Z"
+}

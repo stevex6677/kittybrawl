@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "A triumphant house cat giving a confident loud meow followed by content purring, close-up, dry, no background noise",
+  "durationSeconds": 1.5,
+  "generatedAt": "2026-12-08T10:28:19.166Z"
+}

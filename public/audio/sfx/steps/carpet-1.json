@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "A single soft cat paw step on thick carpet, very light padded patter, close-up, dry studio recording, no background noise, no music",
+  "durationSeconds": 0.5,
+  "generatedAt": "2026-12-08T10:37:21.787Z"
+}

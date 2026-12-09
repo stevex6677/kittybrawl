@@ -1,0 +1,58 @@
+{
+  "defaults": {
+    "modelId": "music_v2_5",
+    "outputFormat": "mp3_44100_128",
+    "outDir": "public/audio/music"
+  },
+  "themeStyles": [
+    "instrumental",
+    "playful jazz caper",
+    "sneaky cartoon heist",
+    "128 BPM",
+    "D minor",
+    "pizzicato strings",
+    "upright bass",
+    "brushed drums",
+    "clarinet"
+  ],
+  "negativeStyles": ["vocals", "singing", "lyrics", "spoken words", "dark", "horror", "aggressive metal"],
+  "tracks": [
+    {
+      "id": "menu",
+      "loop": true,
+      "chunks": [
+        { "text": "[Intro] relaxed sneaky vibraphone motif over walking bass", "durationMs": 15000, "styles": ["relaxed", "vibraphone", "light brushes", "lounge"] },
+        { "text": "[Theme A] clarinet plays the playful sneaky main melody", "durationMs": 30000, "styles": ["clarinet melody", "light swing"] },
+        { "text": "[Theme B] pizzicato strings answer the clarinet, gentle and curious", "durationMs": 30000, "styles": ["pizzicato strings", "curious", "tiptoeing"] },
+        { "text": "[Turnaround] soft vamp leading back to the intro, ends on the same groove it started with", "durationMs": 15000, "styles": ["relaxed", "seamless loop"] }
+      ]
+    },
+    {
+      "id": "living-room",
+      "loop": true,
+      "seed": 4127,
+      "chunks": [
+        { "text": "[Intro] swing jazz trio kicks in with a cheeky piano riff", "durationMs": 15000, "styles": ["swing jazz trio", "piano", "upbeat", "energetic", "mischievous"] },
+        { "text": "[Theme A] clarinet states the playful caper melody over swinging trio", "durationMs": 35000, "styles": ["clarinet melody", "swing"] },
+        { "text": "[Theme B] piano and pizzicato strings trade quick sneaky phrases, playful chase feeling", "durationMs": 35000, "styles": ["call and response", "chase", "playful"] },
+        { "text": "[Breakdown and return] short bass and brushes break, then the full trio returns to the intro groove", "durationMs": 35000, "styles": ["bass solo", "build", "seamless loop"] }
+      ]
+    },
+    {
+      "id": "living-room-intense",
+      "loop": true,
+      "seed": 4127,
+      "chunks": [
+        { "text": "[Intro] swing jazz trio kicks in hard with a cheeky piano riff, full drum kit and muted brass stabs", "durationMs": 15000, "styles": ["swing big band", "piano", "full drum kit", "brass stabs", "urgent", "exciting", "mischievous"] },
+        { "text": "[Theme A] clarinet and muted trumpet state the playful caper melody over driving swing", "durationMs": 35000, "styles": ["clarinet and muted trumpet", "driving swing", "intense"] },
+        { "text": "[Theme B] fast call and response between brass and piano, frantic cartoon chase", "durationMs": 35000, "styles": ["frantic chase", "brass hits", "tom fills"] },
+        { "text": "[Climax and return] drum break with brass shouts, then back to the intro groove", "durationMs": 35000, "styles": ["drum break", "climax", "seamless loop"] }
+      ]
+    },
+    { "id": "stinger-round-start", "prompt": "Short jazzy cartoon fanfare: a quick sneaky clarinet flourish and a brass hit, ready-set-go feeling, playful", "lengthMs": 4000 },
+    { "id": "stinger-ko", "prompt": "Short comedic cartoon knockout sting: descending trombone wah-wah slide with a soft cymbal, playful not sad", "lengthMs": 4000 },
+    { "id": "stinger-round-win", "prompt": "Short triumphant jazzy cartoon victory jingle: clarinet and muted trumpet flourish ending on a bright major chord", "lengthMs": 6000 },
+    { "id": "stinger-draw", "prompt": "Short quizzical cartoon jingle: hesitant pizzicato and clarinet ending on an unresolved shrug-like chord, playful", "lengthMs": 4000 },
+    { "id": "stinger-match-win", "prompt": "Celebratory jazzy cartoon finale: swing band fanfare with clarinet, trumpet, drums and a big final chord, playful and proud", "lengthMs": 10000 }
+  ]
+}
