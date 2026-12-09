@@ -1,6 +1,6 @@
-# 3D Real-Life Cat Modeling Guide (Tripo Studio MCP)
+# 3D Real-Life Cat Modeling Guide (Nano Banana 3 + Tripo Studio MCP)
 
-This document records how **Milky** was modeled, rigged, animated, and integrated into Kitty Brawl using the **Tripo Studio MCP**, and serves as a repeatable playbook for modifying Milky later or adding other real-life cats.
+This document records how **Milky** was modeled, rigged, animated, and integrated into Kitty Brawl—covering the current **v2 stylized plush/vinyl-toy rebuild** and the original **v1 photo-direct Tripo build**—and serves as a repeatable playbook for modifying Milky or adding other real-life cats.
 
 ---
 
@@ -9,103 +9,134 @@ This document records how **Milky** was modeled, rigged, animated, and integrate
 | Path | Git-tracked? | Purpose |
 |---|---|---|
 | `references/cats/<slug>/` | **No** (`.gitignore` → `/references/`) | Raw owner photos (`.jpg`, `.heic`, `.png`) |
-| `references/cats/<slug>/preprocessed/` | **No** | Clean foreground cutouts, collar-healed & square-padded PNGs uploaded to Tripo |
-| `public/models/<slug>.glb` | **Yes** | Final rigged + walk-baked Meshopt `.glb` loaded at runtime |
+| `references/cats/<slug>/preprocessed/` | **No** | Clean cutouts, stylized 2D concepts, and square-padded PNGs uploaded to Tripo |
+| `public/models/<slug>.glb` | **Yes** | Final rigged Meshopt + quantized `.glb` loaded at runtime |
 | `public/models/<slug>-portrait.png` | **Yes** | Retina `350×300` transparent PNG portrait for the **Choose Your Cats** menu card |
-| `src/render3d/<slug>Glb.ts` | **Yes** | Three.js `GLTFLoader` + `MeshoptDecoder` + `SkeletonUtils` quadruped rig adapter |
+| `src/render3d/<slug>Glb.ts` | **Yes** | Three.js `GLTFLoader` + `MeshoptDecoder` + `SkeletonUtils` procedural quadruped IK rig |
+| `dev-harness/milky.{html,ts}` | **No** (`.git/info/exclude`) | Optional local Three.js harness for side-view gait, pose, and jump filmstrips |
 
 > **Worktree note:** Because `/references/` is gitignored, copy any newly added `references/cats/<slug>/` folder to the primary checkout (`<repo-root>/references/cats/<slug>/`) before archiving temporary git worktrees.
 
 ---
 
-## 2. How Milky Was Created (Provenance & Asset IDs)
+## 2. How Milky v2 (Current Model) Was Built
 
-### Reference Photos (`references/cats/milky/`)
-- **`IMG_2380.jpg` (Primary modeling input):** Outdoor three-quarter right-side walking shot on flat stone tiles. Chosen because **all four legs/paws are cleanly separated**, her **upright ringed tail** is completely visible, and **both eyes, ears, and facial tabby stripes** are in view at once.
-- **`IMG_2381.jpg`:** Front walking shot from the same patio walk (used for cross-checking chest/face markings; not combined directly with `IMG_2380.jpg` in raw multiview because the front paws are in the opposite stride phase).
-- **`IMG_2382.jpg`:** Back view sitting on a counter (used to verify her dark charcoal dorsal spine stripe; excluded from multiview modeling because sitting tail-down conflicts with standing tail-up geometry).
-- **`IMG_0833.heic`:** Close-up indoor portrait (used to verify her golden-green iris hue, nose tone, and facial `"M"` tabby lines).
+Milky v1 was generated directly from an outdoor mid-stride photo (`IMG_2380.jpg`). While realistic, it had an asymmetric mid-stride bind pose, rough fur silhouette edges, and depended on a baked Tripo walk loop. **Milky v2** rebuilds her to match Kitty Brawl's cozy plush/vinyl-toy diorama aesthetic with a **symmetric 4-paw neutral bind pose** and a **100% procedural, stride-locked IK + jump rig**.
 
-### Local Image Preprocessing (`references/cats/milky/preprocessed/`)
-1. **Foreground cutout (`milky_2380_clean.png`, `1320×1460`):** Extracted Milky's silhouette on macOS via Apple Vision `VNGenerateForegroundInstanceMaskRequest`, removing the aluminum ladder, blue rail, pavement tiles, and harsh ground cast shadow.
-2. **Collar & spill cleanup:** Clone-healed the small pink collar tag beneath her chin (`x: 995..1045, y: 715..770`) using adjacent shaded throat fur and neutralized cyan edge spill from the ladder rail.
-3. **Square padding (`milky_2380_padded.png`, `1664×1664`):** Centered the cutout at `88%` scale inside a square transparent sRGB PNG so Tripo's square input crop would not clip her upright tail tip, ears, or extended front right paw.
-4. **Menu portrait (`public/models/milky-portrait.png`, `350×300`):** Tightly cropped and downsampled from `milky_2380_clean.png` for the cat picker UI.
+### Step 1 — Reference Photos (`references/cats/milky/`)
+- **`IMG_2380.jpg`:** Outdoor 3/4 right-side walking shot (body coat tone, faint mackerel tabby stripes, upright ringed tail, proportions).
+- **`IMG_0833.heic`:** Indoor close-up portrait (golden-green iris with gold outer ring, dusty brick-pink nose, cream muzzle/eye rims, forehead `"M"` markings).
+- **`IMG_2381.jpg` & `IMG_2382.jpg`:** Front and back cross-checks (pale chest/throat, continuous charcoal dorsal spine stripe).
 
-### Tripo Studio MCP Pipeline & Personal Account IDs
+### Step 2 — Stylized Neutral-Stance Concept Art (Nano Banana 3)
+Instead of feeding a mid-stride photo straight into image-to-3D, we first generated a clean 3D-toy concept image from Milky's reference photos using **Nano Banana 3** in two passes:
+1. **Fresh concept (`concept_v3_fresh_plush.png`):** Generated from the walk + face reference photos with:
+   - **Style:** Soft plush / Pixar-like vinyl toy, matte felt surface, painted-on fur pattern (no sculpted fur spikes, no black outlines, no whiskers/collar).
+   - **Proportions:** Slightly chibi (~40% head height), rounded torso, sturdy clearly jointed legs (~1/3 body height) with round paws, upright tail with gentle tip curl.
+   - **Identity:** Cool blue-grey mackerel tabby, cream eye rims and muzzle/chest, brick-pink nose, yellow-green eyes, forehead `"M"`, bold ringed tail with dark tip.
+   - **Rig-ready pose:** Neutral standing pose—all four legs straight down, symmetric, and cleanly separated with visible gaps between front/hind and left/right pairs; 3/4 front-right view (~15° elevation); flat shadowless studio lighting on pure white background.
+2. **Refinement edit (`concept_v4_v3edit.png`):** Edited `concept_v3_fresh_plush.png` to:
+   - Soften body/flank/leg stripes by ~50% while keeping the forehead `"M"` and tail rings bold.
+   - Add a soft continuous charcoal-grey dorsal stripe from neck to tail base.
+   - Smooth out all remaining cheek/chest/tail-tip silhouette fuzz into a clean vinyl-toy outline.
+   - Aim both eyes straight ahead along the body's forward axis.
 
-All tasks below live in the connected **Tripo Studio personal account** and can be queried or extended later via MCP:
+### Step 3 — Local Foreground Cutout & Padding
+- Extracted Milky's silhouette onto a transparent sRGB PNG on macOS via Apple Vision (`VNGenerateForegroundInstanceMaskRequest`) and square-padded it with generous margin so Tripo's input crop would not clip her ears, paws, or tail tip.
+
+### Step 4 — Tripo Smart Mesh Generation, Rigging & Export
+- Generated the stylized 3D mesh + 2K PBR textures via **Tripo Studio Smart Mesh** (`ProduceID` / mesh node `tripo_node_01a2596b-5f3c-7abd-b053-60a444200c22`), auto-rigged with `topology: "quadruped"` (`49` bones), and exported as a quantized Meshopt GLB to `public/models/milky.glb`.
+
+#### Final Asset Specifications (`public/models/milky.glb`)
+| Property | Value |
+|---|---|
+| File size | `4.0 MB` (`4,195,052` bytes) |
+| glTF Extensions | `KHR_mesh_quantization`, `EXT_meshopt_compression` |
+| Geometry | 1 skinned mesh (`tripo_node_01a2596b-5f3c-7abd-b053-60a444200c22`), `21,315` vertices, `24,970` triangles |
+| Textures | `2048×2048` sRGB Albedo (`JPEG`), `2048×2048` Normal (`JPEG`), Metallic/Roughness (`PNG`) |
+| Rest bounding box | `X ∈ [-0.500, +0.500]` (`1.0` model unit nose-to-tail-tip), `Y ∈ [0, 0.801]` (paws at `y = 0`, ear tips `~0.71`, tail tip `0.801`), `Z ∈ [-0.172, +0.172]` |
+| Coordinate orientation | Already faces **`+X`** (`+Y` up, `+Z` cat's right flank) — matches `PlushCat3D.poseRoot` directly (no `-90°` Y-rotation needed) |
+| Skeleton | `49` bones (symmetric standing bind pose). An embedded `preset:quadruped:walk.001` clip (`2.6s`, `18` tracks) exists in the file but is **not played at runtime**. |
+
+---
+
+## 3. Runtime Rig, IK & Procedural Animation (`src/render3d/milkyGlb.ts`)
+
+### Bone Remapping (Critical Tripo Auto-Rig Quirk)
+Three.js `GLTFLoader` strips `:` from Tripo's `tripo::` names. Additionally, on this stylized mesh Tripo's quadruped auto-rig mislabeled several limb chains, so `src/render3d/milkyGlb.ts` maps bones **by 3D rest position**, not by Tripo label:
+
+| Logical Role | Sanitized Three.js Bone Name(s) | Notes |
+|---|---|---|
+| Root / Spine / Head | `tripoRoot`, `tripoSpine_0`, `tripoSpine_1`, `tripoHead_0` (neck), `tripoHead_1` (head), `bone_23` (nose) | Right ear is `tripoHead_2/3`; left ear is skinned to the skull |
+| Tail (base → tip) | `tripoTail_0` .. `tripoTail_4`, **`tripo1_Left_Limb_0`** | Auto-rig labeled the tail tip as a hind limb |
+| Front Chest Bridge | `tripo0_Right_Limb_0` | Carries both front legs |
+| Front Left (`FL`, `-Z`) | `tripo0_Right_Limb_1` .. `tripo0_Right_Limb_5` | `[scapula, shoulder, elbow, wrist, toe]` |
+| Front Right (`FR`, `+Z`) | `bone_30` .. `bone_34` | `[scapula, shoulder, elbow, wrist, toe]` |
+| Hind Left (`HL`, `-Z`) | `tripo0_Left_Limb_0` .. `tripo0_Left_Limb_3` | `[hip, knee, hock, toe]` |
+| Hind Right (`HR`, `+Z`) | `tripo1_Right_Limb_0` .. `tripo1_Right_Limb_3` | `[hip, knee, hock, toe]` |
+
+### Scale, Framing & Material Tuning
+- **Scale (`src/render3d/milkyGlb.ts` & `src/render3d/cat3d.ts`):** `MILKY_LOCAL_SCALE = 60` inside `poseRoot` (which scales by `CAT_SCALE = 1.31`), `MILKY_KO_LIFT = 0.17 * MILKY_LOCAL_SCALE` (`10.2`) so her flank rests cleanly on the floor after the `90°` KO roll.
+- **Overhead HUD (`src/render3d/overlay2d.ts`):** `overheadHeight = p.z + 80` for Milky when alive so the floating HP bar clears her upright tail and ears.
+- **Dielectric Felt Shading:** Tripo's glTF omits `metallicFactor` (which defaults to `1.0` in glTF 2.0 and darkens fur under ACES Filmic). On clone (`SkeletonUtils.clone` + per-instance `.material.clone()`), `MilkyGlbRig` forces `metalness = 0`, `metalnessMap = null`, `roughnessMap = null`, `roughness = 0.82`, linear albedo lift `RGB(1.32, 1.32, 1.32)`, `normalScale = (0.55, 0.55)`, plus dynamic emissive hurt flash and wet-fur gloss (`roughness` down to `0.22`).
+
+### Procedural Locomotion, IK & Jump Architecture
+Every frame resets all 49 bones to the symmetric bind pose, then layers:
+1. **Stride-Locked 3-Gait Clock:** Converts world planar speed to model units/sec (`vSmooth`) and smoothly blends **Walk** (lateral sequence, duty `0.62`), **Trot** (diagonal pairs, `0.55–1.1` mu/s, duty `0.45`), and **Gallop/Bound** (`1.7–2.5` mu/s, duty `0.27`). Stride frequency enforces `freq = max(gaitFrequency, v * duty / MAX_STANCE_SWEEP)` with `sweep = (duty * v) / freq` so planted paws always match ground speed and **never skate**.
+2. **Whole-Body Posture & Spine:** Rotates `tripoRoot` around `bodyPivot` (locomotion/jump) or `hipPivot` (sit/eat) with gallop pitch/bob, S-curve spine flex (`spine0`/`spine1`), turn roll, and head gaze stabilization (neck counter-rotates `80%` of body pitch and `70%` of spine flex, with idle chin-up toward the camera).
+3. **Analytic 2-Bone Leg IK (`solveLeg`):** Swings the front scapula with horizontal reach (`dx`), solves the upper/lower limb triangle with pole vectors derived from the unsolved chain (elbow back, knee forward), and aims the wrist/hock toward the flexed toe target. Keeps all 4 paws planted on `y = 0` during walking, sitting, braking loaf crouch, treat eating, and jump coil/landing.
+4. **Phase-Keyed Realistic Jump (No Cartoon Squash/Stretch):**
+   - `PlushCat3D` skips `squashY`/`squashXZ` scaling for Milky and passes `airborne`, `jumpCrouch`, `jumpLand`, normalized flight progress `jumpAirU`, and height delta `jumpRise = clamp((jumpTargetZ - z) / 50, -1, 1)`.
+   - `MilkyGlbRig` latches `jumpRise` prior to take-off and holds the last `jumpAirU` through the landing blend so landing never pops or replays lift-off.
+   - **Coil:** Haunches sink (`-0.12` drop, hock flex `+0.85`), tail drops low and still, chest and head aim up at elevated furniture (`riseUp`) or down over an edge (`riseDown`).
+   - **Flight (`AIR_KEYS = [0, 0.14, 0.36, 0.7, 1]`):** Seamless `launchCoil` handoff from the crouched pose → explosive hind-leg push-off & tucked front paws → S-curve mid-air extension/arch → front-paws-first reach & hind tuck over table edges → braced touchdown, with slight left/right leg phase offset (`±0.035 * side`) and body-frame paw targets (`bodyRelative`).
+   - **Landing:** Soft absorption dip (`-0.075` drop, `-0.1` pitch) easing smoothly back into ground IK.
+5. **Expressive Tail, Combat, Treat-Licking & KO:**
+   - 5-segment ringed tail (`stream` flattens behind during gallop/coil/flight, curls to the side during sit, wags faster while eating).
+   - `0.36s` front-leg claw swipe (`applySwipe` + world-space 4-claw emitters `populateClawTipsWorld`) and `0.34s` toy-spring throw (`applyThrow` + `populateThrowPawWorld`) layered onto the striking front leg.
+   - Glossy wet-pink articulated tongue (`lickTongueGroup`) anchored to `bone_23` (nose) with a ~4 laps/sec licking cycle.
+   - KO side-flop (`updateKo`) shifts the torso over the roll pivot and droops head, limbs, and tail.
+
+---
+
+## 4. Historical Provenance: Milky v1 (Original Tripo Account IDs)
+
+The original photo-direct realistic Milky v1 assets remain in the connected **Tripo Studio personal account**:
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
-| **1. 3D Mesh + PBR** | `tripo_image_to_model` | `family: "hd"`, `model_version: "v3.5-20261108"`, `geometry_quality: "standard"`, `face_limit: 30000`, `texture: true`, `texture_quality: "standard"` (2K), `pbr: true`, `delight: true` | `01a25912-a8cc-7e4b-85d0-44251d1dbb42` | **Base Model ID:** `01a25913-eeea-7e66-bef7-b24d446c9cd9` (`18,196` verts, 2K Albedo + ORM + NormalGL) |
-| **2. Quadruped Rig** | `tripo_rig_model` | `source_model_id: "01a25913-eeea-7e66-bef7-b24d446c9cd9"`, `topology: "quadruped"` (default `tripo` spec) | `01a25915-5cd1-7502-9e01-373e2b9c7f6f` | **Rigged Model ID:** `01a25915-c682-73e1-9459-f704c46e36c4` (`49` joints) |
-| **3. Walk Retarget** | `tripo_retarget_model` | `source_model_id: "01a25915-c682-73e1-9459-f704c46e36c4"`, `motion_source: "preset"`, `motion_id: "preset:quadruped:walk"` | `01a25916-b452-760b-87d6-f2b5e24baaf6` | Attached clip `preset:quadruped:walk` (`2.5667s`, `22` channels, in-place) |
-| **4. Baked GLB Export** | `tripo_export_model` | `source_model_id: "01a25915-c682-73e1-9459-f704c46e36c4"`, `format: "glb"`, `name: "milky"`, `animations: ["01a25916-b452-760b-87d6-f2b5e24baaf6"]` | `01a25917-59a8-75ee-a08d-f54381f77135` | **Export ID:** `01a25917-8886-765f-a8e1-06f2422104e6` → `public/models/milky.glb` (`2.61 MB`) |
+| **1. 3D Mesh + PBR** | `tripo_image_to_model` | `family: "hd"`, `model_version: "v3.5-20261108"`, `geometry_quality: "standard"`, `face_limit: 30000`, `texture: true` (2K), `pbr: true`, `delight: true` | `01a25912-a8cc-7e4b-85d0-44251d1dbb42` | **Base Model ID:** `01a25913-eeea-7e66-bef7-b24d446c9cd9` (`18,196` verts) |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` | `01a25915-5cd1-7502-9e01-373e2b9c7f6f` | **Rigged Model ID:** `01a25915-c682-73e1-9459-f704c46e36c4` (`49` joints) |
+| **3. Walk Retarget** | `tripo_retarget_model` | `motion_id: "preset:quadruped:walk"` | `01a25916-b452-760b-87d6-f2b5e24baaf6` | Attached clip (`2.5667s`, `22` channels) |
+| **4. Baked GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "milky"` | `01a25917-59a8-75ee-a08d-f54381f77135` | **Export ID:** `01a25917-8886-765f-a8e1-06f2422104e6` (`2.61 MB`, replaced by v2) |
 
 ---
 
-## 3. How to Modify Milky Later
+## 5. Playbook: Modeling & Adding Another Real-Life Cat
 
-- **Re-texture or upscale Milky's coat without re-modeling:**
-  1. Pass **Base Model ID** `01a25913-eeea-7e66-bef7-b24d446c9cd9` as `source_model_id` to `tripo_texture_model` (or `tripo_texture_upscale` for 4K), with `delight: true`.
-  2. Re-run `tripo_rig_model` (`topology: "quadruped"`), `tripo_retarget_model` (`preset:quadruped:walk`), and `tripo_export_model` (`format: "glb"`, `animations: [<new_retarget_task_id>]`).
-- **Add new Tripo animations (e.g., run, pounce, idle) to Milky's existing rig:**
-  1. Browse quadruped presets with `tripo_list_motion_presets` (`topology: "quadruped"`) or generate a custom motion with `tripo_text_to_motion`.
-  2. Retarget onto **Rigged Model ID** `01a25915-c682-73e1-9459-f704c46e36c4` via `tripo_retarget_model`.
-  3. Call `tripo_export_model` on `01a25915-c682-73e1-9459-f704c46e36c4` with `format: "glb"` and `animations: ["01a25916-b452-760b-87d6-f2b5e24baaf6", "<new_retarget_task_id>"]` to bake all clips into `public/models/milky.glb`.
-- **Tune Milky's in-game size, coat brightness, or combat poses:**
-  - Edit `src/render3d/milkyGlb.ts`:
-    - `MILKY_LOCAL_SCALE` (default `58.0`, multiplied by `CAT_SCALE = 1.31` in `PlushCat3D`).
-    - `NEUTRAL_STANCE_TIME` (default `0.051`s — the frame in `preset:quadruped:walk` where all four paws stand symmetrically).
-    - Material roughness / diffuse brightness (`cm.color.setRGB(...)`, `cm.roughness`, `cm.envMapIntensity`).
-    - Procedural bone layers in `MilkyGlbRig.update()` (idle breathing/head tilt, braking loaf crouch, 0.36s front-leg claw swipe, 0.34s toy-spring pitch, KO side-flop).
+### Step 1 — Gather Reference Photos
+- Collect 2–4 well-lit photos covering the coat markings from the side, face/eyes close-up, chest, and back/spine stripe.
 
----
+### Step 2 — Generate a Neutral-Stance Stylized Concept (Recommended)
+- Feed the reference photos into **Nano Banana 3** (or equivalent image generator) to produce a **single 3/4-view stylized plush/vinyl-toy concept** with:
+  - All four legs **straight down, symmetric, and separated** (never mid-stride or sitting).
+  - Smooth matte felt silhouette (no spiky fur tufts, no whiskers, no collar, no outlines).
+  - Flat shadowless studio lighting on a pure white background, eyes looking straight ahead.
+- Cut out the foreground onto a transparent PNG (e.g., macOS Vision `VNGenerateForegroundInstanceMaskRequest`) and square-pad with ~10–12% margin.
 
-## 4. Playbook: Modeling & Adding Another Real-Life Cat
+### Step 3 — Generate, Rig & Export in Tripo Studio MCP
+1. Upload the padded PNG via `tripo_create_image_upload_grant` + HTTP `PUT`.
+2. Run `tripo_image_to_model` (`pbr: true`, `delight: true`, `face_limit: 30000`, 2K texture; Smart Mesh or HD v3.5).
+3. Inspect the preview via `tripo_get_model_asset`, then run `tripo_rig_model` (`topology: "quadruped"`).
+4. Export to GLB via `tripo_export_model` (`format: "glb"`) and download via `curl --http2` to `public/models/<slug>.glb`.
 
-### Step 1 — Pick the Right Photo
-- **Best single photo:** Cat **standing or mid-walk on a flat, hard floor** from a **three-quarter side angle** where **all 4 legs are separated**, the **full tail** is visible, and **both eyes/face** can be seen.
-- **Avoid as primary input:** Sitting/loafing photos on wrinkled bedding (hind legs fuse into a blob that cannot rig as a quadruped, and sheet wrinkles bake into the paws).
-- **Avoid mixing inconsistent poses in `tripo_multiview_to_model`:** Only use `tripo_multiview_to_model` if `front` and `left`/`right`/`back` share the **same posture and tail position** (e.g., synchronized turntable/burst shots). Note also that `tripo_generate_multiview_images` treats the input camera angle as `"front"` — if you feed it a side profile, its returned `result_key` labels (`front`/`left`/`right`/`back`) will be rotated 90° relative to the cat's head. For a sharp 3/4-side photo, **`tripo_image_to_model` with HD v3.5 (`v3.5-20261108`)** auto-canonicalizes the 3D orientation directly and preserves real photo fur detail best.
-
-### Step 2 — Cut Out, Clean & Square-Pad Locally
-1. Convert `.heic` → sRGB `.png` if needed (`sips -s format png input.heic --out out.png`).
-2. Isolate the cat onto a transparent background using macOS Vision (`VNGenerateForegroundInstanceMaskRequest`) so background objects and floor shadows never merge into the mesh.
-3. Heal out any unwanted collar/tags and neutralize colored background edge spill.
-4. Center the cutout at ~`88%` of a `1664×1664` transparent square PNG so ears, tail tip, and extended paws have generous margin.
-
-### Step 3 — Generate, Rig, Retarget & Export in Tripo MCP
-1. Request an upload grant (`tripo_create_image_upload_grant` with `content_type: "image/png"` and exact `size_bytes`) and HTTP `PUT` the padded PNG bytes with the grant's exact `required_headers`.
-2. Call `tripo_image_to_model`:
-   - `family: "hd"`, `model_version: "v3.5-20261108"`, `geometry_quality: "standard"`
-   - `face_limit: 30000` (keeps vertex count ~18k for 60 FPS WebGL)
-   - `texture: true`, `texture_quality: "standard"` (2K), `pbr: true`, `delight: true` (removes outdoor/room lighting shadows from albedo)
-3. Inspect the preview thumbnail via `tripo_get_model_asset`, then call `tripo_rig_model` with `topology: "quadruped"` (omit `spec` to keep the native `tripo` rig convention compatible with Tripo quadruped presets).
-4. Call `tripo_retarget_model` with `motion_source: "preset"` and `motion_id: "preset:quadruped:walk"`.
-5. Call `tripo_export_model` with `format: "glb"` and `animations: [<retarget_task_id>]`, read `tripo_get_model_export`, and download via HTTP/2 `curl --http2` to `public/models/<slug>.glb`:
-   ```sh
-   printf 'url = "%s"\n' "$signed_url" | \
-     curl --disable --http2 --fail --silent --show-error --output public/models/<slug>.glb --config -
-   ```
-
-### Step 4 — Three.js & Kitty Brawl Technical Gotchas
-When wiring a new Tripo quadruped `.glb` into Kitty Brawl (or making `MilkyGlbRig` generic across multiple `.glb` cats):
-
-1. **Sanitized Three.js Bone Names:**
-   Tripo names quadruped joints `tripo::Root`, `tripo::Spine_0..6`, `tripo::Head_0..5`, `tripo::Tail_0..6`, `tripo::0_Left_Limb_0..4` (front left), `tripo::0_Right_Limb_0..4` (front right), `tripo::1_Left_Limb_0..3` (hind left), `tripo::1_Right_Limb_0..4` (hind right). Three.js `GLTFLoader` strips `:` colons via `PropertyBinding.sanitizeNodeName`, so look up **`tripoRoot`**, **`tripoSpine_0`**, **`tripo0_Right_Limb_4`**, etc.
-2. **Coordinate System Alignment:**
-   Tripo exports quadrupeds facing **`-Z`** (`+Y` up, `+X` cat's right flank), with paws resting at `y = 0`. Kitty Brawl's `PlushCat3D.poseRoot` faces **`+X`** (`+Y` up, `+Z` cat's right flank). Rotate the inner `modelPivot` by **`rotation.y = -Math.PI / 2`**.
-3. **Meshopt & Multi-Player Cloning:**
-   Tripo GLBs use `EXT_meshopt_compression` + `KHR_mesh_quantization`. Configure `loader.setMeshoptDecoder(MeshoptDecoder)` (bundled in `three/examples/jsm/libs/meshopt_decoder.module.js`), and clone per player with **`SkeletonUtils.clone(scene)`** (plus per-instance `.material.clone()`) so P1 and P2 can both play the same cat simultaneously with independent skeletons and hurt/wet material flashes.
-4. **Dielectric Fur Shading Fix:**
-   Tripo's glTF `pbrMetallicRoughness` omits `metallicFactor`, which defaults to `1.0` in glTF 2.0 and darkens mid-grey fur under ACES Filmic tone mapping. Always force `mat.metalness = 0`, `mat.metalnessMap = null`, `mat.roughness ≈ 0.86`, and apply a slight linear `mat.color` lift (`~1.35–1.42`) so coat patterns match the real photo in-arena.
-5. **Symmetric Idle Stance (`NEUTRAL_STANCE_TIME`):**
-   If the input photo was mid-stride, the rest bind pose has asymmetric legs, while `preset:quadruped:walk` passes through a symmetric 4-paw stance twice per cycle. Scan `0..clip.duration` in a quick Node script to pick the timestamp where `|FL.z - FR.z|` is minimized, and ease `walkClock` to that timestamp when `speedRatio` drops to `0`.
-6. **Files to Register a New Playable Cat:**
+### Step 4 — Verify Skeleton & Wire Into Kitty Brawl
+1. **Inspect actual bone coordinates before writing code:** Never trust Tripo's `0_Left`/`0_Right`/`1_Left`/`1_Right` bone labels blindly—dump all bone world positions in rest pose to confirm which chain is FL/FR/HL/HR/Tail and whether the model faces `+X` or `-Z`.
+2. **Use `MeshoptDecoder` + `SkeletonUtils.clone`:** Clone both skeleton and materials per player instance, force dielectric fur shading (`metalness = 0`, `metalnessMap = null`), and drive locomotion/jump via `MilkyGlbRig`'s stride-locked IK pattern rather than raw baked clips.
+3. **Register the new playable cat in:**
    - `src/types.ts` — add `'<slug>'` to `CatBreed`
-   - `src/render/cat.ts` — add `BREEDS['<slug>']`, add to `BREED_ORDER`, and register portrait image in `drawCatPortrait`
-   - `src/style.css` — update `.breed-row` `grid-template-columns` count if adding another column (or wrap to a responsive grid)
+   - `src/render/cat.ts` — add `BREEDS['<slug>']`, add to `BREED_ORDER`, and register the portrait image in `drawCatPortrait`
+   - `src/style.css` — update `.breed-row` `grid-template-columns` if adding a column
    - `src/audio/index.ts` — add voice pitch multiplier in `BREED_PITCH`
-   - `src/render3d/cat3d.ts` & `src/render3d/overlay2d.ts` — route the breed to its GLB rig and tune `overheadHeight` so the floating HP bar clears the tail tip
+   - `src/render3d/cat3d.ts` & `src/render3d/overlay2d.ts` — route the breed to its GLB rig, disable plush squash-and-stretch during jump, and tune `overheadHeight` so the floating HP bar clears the tail/ears
+4. **Verify visually before merging:** Check side-view walk/trot/gallop/sit/jump filmstrips and deterministic in-game Playwright captures (floor-to-table jump, table-to-chair jump, drop jump to floor, flat hop, claw swipe, throw, treat licking, KO) with zero console errors.

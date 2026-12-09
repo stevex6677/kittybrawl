@@ -9,7 +9,7 @@ import {
   FurPartKind,
   PlushFurMaterialHandle,
 } from './furMaterial';
-import { MilkyGlbRig } from './milkyGlb';
+import { MILKY_KO_LIFT, MilkyGlbRig } from './milkyGlb';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 const MAX_SHELLS = 24;
@@ -1955,7 +1955,7 @@ export class PlushCat3D {
       const ease = 1 - Math.pow(1 - k, 3);
       const hop = Math.sin(k * Math.PI) * 11 * (1 - k * 0.35);
 
-      const koLiftY = useMilkyGlb ? 18.6 : 8.2;
+      const koLiftY = useMilkyGlb ? MILKY_KO_LIFT : 8.2;
       const koRollX = useMilkyGlb ? Math.PI * 0.5 : Math.PI * 0.96;
       this.poseRoot.position.set(
         jitterX,
@@ -1973,6 +1973,8 @@ export class PlushCat3D {
         this.milkyRig.update({
           alive: false,
           koProgress: k,
+          speed: 0,
+          worldScale: look.scale * CAT_SCALE,
           speedRatio: 0,
           sit: 0,
           midSitTrans: 0,
@@ -1988,6 +1990,11 @@ export class PlushCat3D {
           scratchSide: this.scratchSide,
           throwU: null,
           throwSide: this.throwSide,
+          airborne: 0,
+          jumpCrouch: 0,
+          jumpLand: 0,
+          jumpAirU: 0,
+          jumpRise: 0,
           animSimDt,
           time,
           playerId: p.id,
@@ -2091,7 +2098,10 @@ export class PlushCat3D {
       );
 
       // Deep crouch coil -> explosive vertical stretch -> soft landing squash!
-      if (jumpCrouchAmt > 0.01) {
+      // (Plush only: the Milky rig poses a real coil/flight/landing instead of scaling the model.)
+      if (useMilkyGlb) {
+        // Leave squashY / squashXZ untouched
+      } else if (jumpCrouchAmt > 0.01) {
         const sy = 1 - 0.25 * jumpCrouchAmt;
         squashY *= sy;
         squashXZ /= Math.sqrt(Math.max(0.55, sy));
@@ -2877,6 +2887,8 @@ export class PlushCat3D {
         this.milkyRig.update({
           alive: true,
           koProgress: 0,
+          speed,
+          worldScale: look.scale * CAT_SCALE,
           speedRatio,
           sit,
           midSitTrans,
@@ -2892,13 +2904,17 @@ export class PlushCat3D {
           scratchSide: this.scratchSide,
           throwU,
           throwSide: this.throwSide,
+          airborne: airBlend,
+          jumpCrouch: jumpCrouchAmt,
+          jumpLand: jumpLandComp,
+          jumpAirU:
+            p.jumpPhase === 'airborne' && p.jumpAirDuration > 0
+              ? clamp01(p.jumpAirElapsed / p.jumpAirDuration)
+              : 0,
+          jumpRise: THREE.MathUtils.clamp((p.jumpTargetZ - p.z) / 50, -1, 1),
           animSimDt,
           time,
           playerId: p.id,
-          jumpCrouch: jumpCrouchAmt,
-          jumpAir: airBlend,
-          jumpVn: vn,
-          jumpSpinePitch,
         });
       }
     }
@@ -3006,7 +3022,7 @@ export class PlushCat3D {
     const sit = this.currentSitAmount;
     const isMilky = p.breed === 'milky';
     const headFwd = isMilky ? 6 : 12 * (1 - sit * 0.45);
-    const headTopY = isMilky ? 62 : 46 + sit * 10;
+    const headTopY = isMilky ? 55 : 46 + sit * 10;
     const hx = Math.cos(p.facingAngle) * headFwd;
     const hz = Math.sin(p.facingAngle) * headFwd;
 
