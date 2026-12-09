@@ -77,6 +77,20 @@ const TREAT_EAT_EXTRA_REACH = 40;
 const TREAT_FLAVORS: TreatFlavor[] = ['salmon', 'tuna', 'chicken'];
 export const MAX_ENERGY = 100;
 const DART_RADIUS = 7;
+/** Generous extra horizontal hit radius against cats ("favor the shooter") while wall collision stays tight */
+const DART_CAT_HIT_EXTRA = 4;
+/** Nominal cruising height of a toy spring above the floor or furniture surface */
+const SPRING_CRUISE_HEIGHT = 16;
+/** Vertical half-thickness of a flying spring for 3D cat hit detection */
+const SPRING_VERTICAL_HALF_HEIGHT = 5;
+/** Vertical height of a cat's body hurtbox above p.z (matches JUMP_OVER_CAT_CLEARANCE) */
+const CAT_BODY_HEIGHT = 34;
+/** Airborne cats tuck their paws slightly so well-timed jumps cleanly clear floor-level springs */
+const CAT_AIRBORNE_PAW_TUCK = 4;
+/** Mid-flight homing only tracks an opponent inside this forward half-cone */
+const SPRING_HOMING_CONE_RAD = (28 * Math.PI) / 180;
+/** Cap total mid-flight curve so springs feel playful & dodgeable rather than heat-seeking */
+const SPRING_HOMING_MAX_BEND_RAD = (20 * Math.PI) / 180;
 /** Spent springs lie on the floor wobbling for this long before vanishing */
 const SPRING_FLOP_TIME = 0.55;
 const TAP_WINDOW_SEC = 1.1;
@@ -1543,9 +1557,10 @@ export class GameEngine {
     });
     this.sounds.onMelee?.(this.soundAt(attacker.pos, attacker));
 
-    // Deflect/destroy enemy flying darts inside melee cone
+    // Deflect/destroy enemy flying darts inside melee cone (within melee vertical reach)
     for (const dart of this.darts) {
       if (!dart.alive || dart.stuckTimer > 0 || dart.ownerId === attacker.id) continue;
+      if (Math.abs(dart.z - (attacker.z + SPRING_CRUISE_HEIGHT)) > 36) continue;
       const dx = dart.pos.x - attacker.pos.x;
       const dy = dart.pos.y - attacker.pos.y;
       const dist = Math.hypot(dx, dy);
@@ -1553,7 +1568,7 @@ export class GameEngine {
         const ang = Math.atan2(dy, dx);
         if (Math.abs(normalizeAngle(ang - attacker.facingAngle)) <= arcRad * 0.5 + 0.15) {
           dart.alive = false;
-          this.spawnBurstParticles(dart.pos, '#ffffff', 8, 160);
+          this.spawnBurstParticles(dart.pos, '#ffffff', 8, 160, dart.z);
         }
       }
     }
@@ -1622,10 +1637,99 @@ export class GameEngine {
     }
   }
 
+  private hasClearSpringLOS(from: Vec2, to: Vec2): boolean {
+    return !this.arena.obstacles.some(
+      (obs) => !obs.jumpable && segmentIntersectsRect(from, to, obs)
+    );
+  }
+
+  private isSpringAtCatHeight(dart: DartProjectile, cat: PlayerState): boolean {
+    const catBottomZ =
+      cat.jumpPhase === 'airborne' ? cat.z + CAT_AIRBORNE_PAW_TUCK : cat.z;
+    const catTopZ = cat.z + CAT_BODY_HEIGHT;
+    return (
+      dart.z + SPRING_VERTICAL_HALF_HEIGHT >= catBottomZ &&
+      dart.z - SPRING_VERTICAL_HALF_HEIGHT <= catTopZ
+    );
+  }
+
   private performDartAttack(attacker: PlayerState): void {
     attacker.dartCooldownTimer = this.config.dartCooldown;
     const count = Math.max(1, Math.round(this.config.dartCount));
     const spreadRad = (this.config.dartSpreadAngle * Math.PI) / 180;
+    const assistConeRad =
+      (Math.max(0, this.config.dartAimAssistAngle) * Math.PI) / 180;
+    const spawnOffset = attacker.radius + 8;
+
+    let aimBaseAngle = attacker.facingAngle;
+    const startZ = attacker.z + SPRING_CRUISE_HEIGHT;
+    let lockedTargetZ = SPRING_CRUISE_HEIGHT;
+    let elevationDist = Math.min(260, this.config.dartRange);
+    let hasLockedTarget = false;
+
+    // 1. Launch-time aim magnetism & elevation lock toward the opponent
+    const opponent = this.players[attacker.id === 0 ? 1 : 0];
+    const oppDx = opponent.pos.x - attacker.pos.x;
+    const oppDy = opponent.pos.y - attacker.pos.y;
+    const oppDist = Math.hypot(oppDx, oppDy);
+    if (
+      oppDist > 4 &&
+      oppDist <= this.config.dartRange * 1.15 &&
+      this.hasClearSpringLOS(attacker.pos, opponent.pos)
+    ) {
+      const toOppAngle = Math.atan2(oppDy, oppDx);
+      const angDiff = Math.abs(normalizeAngle(toOppAngle - attacker.facingAngle));
+      if (assistConeRad > 0 && angDiff <= assistConeRad) {
+        aimBaseAngle = toOppAngle;
+      }
+      // Lock elevation toward the opponent's current height when throwing generally toward them
+      // (handles floor <-> sofa/table automatically, while locking height so subsequent jumps dodge!)
+      const finalOppDiff = Math.abs(normalizeAngle(toOppAngle - aimBaseAngle));
+      if (finalOppDiff <= Math.max(assistConeRad, 0.45)) {
+        lockedTargetZ = opponent.z + SPRING_CRUISE_HEIGHT;
+        elevationDist = Math.max(24, oppDist - spawnOffset);
+        hasLockedTarget = true;
+      }
+    }
+
+    // 2. Subtle secondary magnetism toward a floor water balloon if not aiming near the opponent
+    if (!hasLockedTarget && assistConeRad > 0 && this.bombs.length > 0) {
+      const balloonCone = Math.min(assistConeRad, (14 * Math.PI) / 180);
+      let bestBomb: BombEntity | null = null;
+      let bestAng = balloonCone;
+      let bestDist = Infinity;
+      for (const bomb of this.bombs) {
+        const bdx = bomb.pos.x - attacker.pos.x;
+        const bdy = bomb.pos.y - attacker.pos.y;
+        const bDist = Math.hypot(bdx, bdy);
+        if (bDist <= 8 || bDist > this.config.dartRange) continue;
+        if (!this.hasClearSpringLOS(attacker.pos, bomb.pos)) continue;
+        const bAng = Math.atan2(bdy, bdx);
+        const diff = Math.abs(normalizeAngle(bAng - attacker.facingAngle));
+        if (diff <= bestAng && (diff < bestAng - 0.02 || bDist < bestDist)) {
+          bestAng = diff;
+          bestDist = bDist;
+          bestBomb = bomb;
+        }
+      }
+      if (bestBomb) {
+        aimBaseAngle = Math.atan2(
+          bestBomb.pos.y - attacker.pos.y,
+          bestBomb.pos.x - attacker.pos.x
+        );
+        lockedTargetZ = SPRING_CRUISE_HEIGHT;
+        elevationDist = Math.max(24, bestDist - spawnOffset);
+        hasLockedTarget = true;
+      }
+    }
+
+    const estTime = Math.max(
+      0.06,
+      elevationDist / Math.max(120, this.config.dartSpeed)
+    );
+    const initialVz = hasLockedTarget
+      ? Math.max(-460, Math.min(460, (lockedTargetZ - startZ) / estTime))
+      : 0;
 
     for (let i = 0; i < count; i++) {
       let angleOffset = 0;
@@ -1637,7 +1741,7 @@ export class GameEngine {
         angleOffset = -spreadRad / 2 + (spreadRad * i) / (count - 1);
       }
 
-      const angle = attacker.facingAngle + angleOffset;
+      const angle = normalizeAngle(aimBaseAngle + angleOffset);
       const dirX = Math.cos(angle);
       const dirY = Math.sin(angle);
 
@@ -1646,15 +1750,19 @@ export class GameEngine {
         ownerId: attacker.id,
         color: attacker.color,
         pos: {
-          x: attacker.pos.x + dirX * (attacker.radius + 8),
-          y: attacker.pos.y + dirY * (attacker.radius + 8),
+          x: attacker.pos.x + dirX * spawnOffset,
+          y: attacker.pos.y + dirY * spawnOffset,
         },
-        z: attacker.z + 20,
+        z: startZ,
+        vz: initialVz,
+        targetZ: lockedTargetZ,
+        elevationDist,
         vel: {
           x: dirX * this.config.dartSpeed,
           y: dirY * this.config.dartSpeed,
         },
         angle,
+        homingTurnedRad: 0,
         distanceTraveled: 0,
         maxRange: this.config.dartRange,
         damage: this.config.dartDamage * this.getEnergyStatScale(attacker),
@@ -1738,12 +1846,16 @@ export class GameEngine {
   private flopSpring(dart: DartProjectile): void {
     dart.stuckTimer = SPRING_FLOP_TIME;
     dart.z = getJumpableSurfaceAt(this.arena, dart.pos, 0);
+    dart.vz = 0;
     dart.vel.x = 0;
     dart.vel.y = 0;
     this.sounds.onSpringFlop?.(this.soundAt(dart.pos));
   }
 
   private updateDarts(dt: number): void {
+    const homingRateRad =
+      (Math.max(0, this.config.dartHomingTurnRate) * Math.PI) / 180;
+
     for (const dart of this.darts) {
       if (!dart.alive) continue;
       dart.sinceBounce += dt;
@@ -1759,8 +1871,47 @@ export class GameEngine {
       const subDt = dt / subSteps;
 
       for (let s = 0; s < subSteps; s++) {
+        const opponent = this.players[dart.ownerId === 0 ? 1 : 0];
+        const dartSpd = Math.hypot(dart.vel.x, dart.vel.y) || 1;
+
+        // Gentle mid-flight horizontal tracking (narrow forward cone, capped total curve,
+        // disabled after wall bounces or if the opponent leaps cleanly above the spring)
+        if (
+          !dart.hasBounced &&
+          homingRateRad > 0 &&
+          dart.homingTurnedRad < SPRING_HOMING_MAX_BEND_RAD
+        ) {
+          const toOppX = opponent.pos.x - dart.pos.x;
+          const toOppY = opponent.pos.y - dart.pos.y;
+          const toOppDist = Math.hypot(toOppX, toOppY);
+          const oppJumpedOver =
+            opponent.jumpPhase === 'airborne' &&
+            opponent.z + CAT_AIRBORNE_PAW_TUCK >
+              dart.z + SPRING_VERTICAL_HALF_HEIGHT + 4;
+          if (
+            toOppDist > 14 &&
+            toOppDist <= dart.maxRange &&
+            !oppJumpedOver &&
+            this.hasClearSpringLOS(dart.pos, opponent.pos)
+          ) {
+            const toOppAngle = Math.atan2(toOppY, toOppX);
+            const angDiff = normalizeAngle(toOppAngle - dart.angle);
+            if (Math.abs(angDiff) <= SPRING_HOMING_CONE_RAD) {
+              const remainingBudget =
+                SPRING_HOMING_MAX_BEND_RAD - dart.homingTurnedRad;
+              const maxStep = Math.min(homingRateRad * subDt, remainingBudget);
+              const delta = Math.max(-maxStep, Math.min(maxStep, angDiff));
+              dart.angle = normalizeAngle(dart.angle + delta);
+              dart.vel.x = Math.cos(dart.angle) * dartSpd;
+              dart.vel.y = Math.sin(dart.angle) * dartSpd;
+              dart.homingTurnedRad += Math.abs(delta);
+            }
+          }
+        }
+
         const prevX = dart.pos.x;
         const prevY = dart.pos.y;
+        const prevZ = dart.z;
         const stepX = dart.vel.x * subDt;
         const stepY = dart.vel.y * subDt;
         dart.pos.x += stepX;
@@ -1773,21 +1924,40 @@ export class GameEngine {
           break;
         }
 
-        // Smoothly adjust visual flight height so springs clear jumpable furniture and
-        // arc naturally toward opponents standing at different elevations!
+        // Smooth 3D elevation: follow launch-locked target height (floor <-> sofa/table),
+        // clear jumpable furniture along the way, and NEVER chase a cat who jumps after launch!
         const surfaceHere = getJumpableSurfaceAt(this.arena, dart.pos, 4);
-        const oppForHeight = this.players[dart.ownerId === 0 ? 1 : 0];
-        const toOppX = oppForHeight.pos.x - dart.pos.x;
-        const toOppY = oppForHeight.pos.y - dart.pos.y;
-        const toOppLen = Math.hypot(toOppX, toOppY) || 1;
-        const dartSpd = Math.hypot(dart.vel.x, dart.vel.y) || 1;
-        const aimAlign =
-          (toOppX * dart.vel.x + toOppY * dart.vel.y) / (toOppLen * dartSpd);
-        const desiredZ =
-          aimAlign > 0.25
-            ? Math.max(surfaceHere + 18, oppForHeight.z + 20)
-            : Math.max(surfaceHere + 18, 20);
-        dart.z += (desiredZ - dart.z) * Math.min(1, subDt * 9.5);
+        const minClearZ = surfaceHere + SPRING_CRUISE_HEIGHT;
+        const remainingElevDist = dart.elevationDist - dart.distanceTraveled;
+
+        if (!dart.hasBounced && remainingElevDist > 10) {
+          const desiredZ = Math.max(minClearZ, dart.targetZ);
+          const remTime = remainingElevDist / Math.max(120, dartSpd);
+          const reqVz = Math.max(-460, Math.min(460, (desiredZ - dart.z) / remTime));
+          dart.vz += (reqVz - dart.vz) * Math.min(1, subDt * 24);
+          dart.z += dart.vz * subDt;
+          // Prevent overshooting desiredZ and always lift smoothly over furniture tops
+          if (
+            (prevZ <= desiredZ && dart.z > desiredZ) ||
+            (prevZ >= desiredZ && dart.z < desiredZ)
+          ) {
+            dart.z = desiredZ;
+            dart.vz *= 0.25;
+          }
+          if (dart.z < minClearZ) {
+            dart.z += (minClearZ - dart.z) * Math.min(1, subDt * 22);
+            dart.vz = (dart.z - prevZ) / Math.max(1e-4, subDt);
+          }
+        } else {
+          const holdTarget =
+            !dart.hasBounced && dart.distanceTraveled <= dart.elevationDist + 45;
+          const desiredZ = holdTarget
+            ? Math.max(minClearZ, dart.targetZ)
+            : Math.max(minClearZ, SPRING_CRUISE_HEIGHT);
+          const rate = dart.z < minClearZ ? 20 : holdTarget ? 12 : 6;
+          dart.z += (desiredZ - dart.z) * Math.min(1, subDt * rate);
+          dart.vz = (dart.z - prevZ) / Math.max(1e-4, subDt);
+        }
 
         // Hit a tall/solid obstacle? Ricochet while bounces remain, otherwise flop to the surface
         const hitR = dart.radius * 0.7;
@@ -1804,6 +1974,7 @@ export class GameEngine {
             dart.bouncesLeft -= 1;
             dart.hasBounced = true;
             dart.sinceBounce = 0;
+            dart.targetZ = SPRING_CRUISE_HEIGHT;
             this.sounds.onSpringBounce?.(this.soundAt(dart.pos));
             this.spawnBurstParticles(dart.pos, '#fff4c2', 5, 90, dart.z);
           } else {
@@ -1815,11 +1986,14 @@ export class GameEngine {
           break;
         }
 
-        // Hit a cat? The opponent always counts; after a ricochet the thrower can bonk themself too
-        const opponent = this.players[dart.ownerId === 0 ? 1 : 0];
+        // Hit a cat? 3D check (generous horizontal radius + vertical height overlap so jumps dodge!)
+        // Opponent always counts; after a ricochet the thrower can bonk themself too.
         const candidates = dart.hasBounced ? [opponent, this.players[dart.ownerId]] : [opponent];
         const victim = candidates.find(
-          (p) => Math.hypot(p.pos.x - dart.pos.x, p.pos.y - dart.pos.y) <= p.radius + dart.radius
+          (p) =>
+            Math.hypot(p.pos.x - dart.pos.x, p.pos.y - dart.pos.y) <=
+              p.radius + dart.radius + DART_CAT_HIT_EXTRA &&
+            this.isSpringAtCatHeight(dart, p)
         );
         if (victim) {
           dart.alive = false;
@@ -1834,16 +2008,18 @@ export class GameEngine {
           break;
         }
 
-        // Hit a water balloon? Pop it!
-        const hitBomb = this.bombs.find(
-          (b) =>
-            Math.hypot(b.pos.x - dart.pos.x, b.pos.y - dart.pos.y) <=
-            b.radius + dart.radius
-        );
-        if (hitBomb) {
-          dart.alive = false;
-          this.detonateBombById(hitBomb.id);
-          break;
+        // Hit a floor water balloon? Pop it (springs cruising high over furniture fly cleanly above)
+        if (dart.z <= 42) {
+          const hitBomb = this.bombs.find(
+            (b) =>
+              Math.hypot(b.pos.x - dart.pos.x, b.pos.y - dart.pos.y) <=
+              b.radius + dart.radius
+          );
+          if (hitBomb) {
+            dart.alive = false;
+            this.detonateBombById(hitBomb.id);
+            break;
+          }
         }
       }
     }

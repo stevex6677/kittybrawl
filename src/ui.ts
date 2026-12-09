@@ -279,6 +279,22 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
         max: 4,
         step: 1,
       },
+      {
+        key: 'dartAimAssistAngle',
+        label: 'Aim Assist Cone (launch snap toward target)',
+        min: 0,
+        max: 45,
+        step: 1,
+        unit: '°',
+      },
+      {
+        key: 'dartHomingTurnRate',
+        label: 'Mid-Flight Tracking (gentle curve toward target)',
+        min: 0,
+        max: 240,
+        step: 5,
+        unit: '°/s',
+      },
     ],
   },
   {

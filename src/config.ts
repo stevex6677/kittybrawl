@@ -53,6 +53,8 @@ export const DEFAULT_CONFIG: GameConfig = {
   dartSpreadAngle: 0,
   dartCount: 1,
   dartBounces: 1,
+  dartAimAssistAngle: 22,
+  dartHomingTurnRate: 75,
 
   // Bombs
   bombDamage: 28,

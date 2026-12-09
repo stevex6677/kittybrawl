@@ -263,10 +263,12 @@ interface ScratchImpactGash {
 
 interface SpringSlot {
   group: THREE.Group;
+  bodyGroup: THREE.Group;
   coilP1: THREE.Mesh;
   coilP2: THREE.Mesh;
   trail: THREE.Mesh;
   shadow: THREE.Mesh;
+  shadowMat: THREE.MeshBasicMaterial;
   mat: THREE.MeshPhysicalMaterial;
   trailMat: THREE.MeshBasicMaterial;
 }
@@ -585,6 +587,8 @@ export class PropsAndVfx3D {
   private ensureSpringSlot(index: number): SpringSlot {
     while (this.springSlots.length <= index) {
       const group = new THREE.Group();
+      const bodyGroup = new THREE.Group();
+      group.add(bodyGroup);
       const mat = this.track(
         new THREE.MeshPhysicalMaterial({
           vertexColors: true,
@@ -601,7 +605,7 @@ export class PropsAndVfx3D {
       coilP1.castShadow = true;
       const coilP2 = new THREE.Mesh(this.p2HelixGeo, mat);
       coilP2.castShadow = true;
-      group.add(coilP1, coilP2);
+      bodyGroup.add(coilP1, coilP2);
 
       const trailGeo = this.track(new THREE.PlaneGeometry(44, 13));
       trailGeo.rotateX(-Math.PI / 2);
@@ -618,18 +622,19 @@ export class PropsAndVfx3D {
         })
       );
       const trail = new THREE.Mesh(trailGeo, trailMat);
-      group.add(trail);
+      bodyGroup.add(trail);
 
+      const shadowMat = this.track(
+        new THREE.MeshBasicMaterial({
+          map: this.shadowTex,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+        })
+      );
       const shadow = new THREE.Mesh(
         this.track(new THREE.PlaneGeometry(26, 13)),
-        this.track(
-          new THREE.MeshBasicMaterial({
-            map: this.shadowTex,
-            transparent: true,
-            opacity: 0.55,
-            depthWrite: false,
-          })
-        )
+        shadowMat
       );
       shadow.rotation.x = -Math.PI / 2;
       group.add(shadow);
@@ -637,10 +642,12 @@ export class PropsAndVfx3D {
       this.root.add(group);
       this.springSlots.push({
         group,
+        bodyGroup,
         coilP1,
         coilP2,
         trail,
         shadow,
+        shadowMat,
         mat,
         trailMat,
       });
@@ -713,6 +720,12 @@ export class PropsAndVfx3D {
 
       slot.group.position.set(renderX, renderY, renderZ);
       slot.group.rotation.set(0, -d.angle, 0);
+      const horizSpeed = Math.hypot(d.vel.x, d.vel.y);
+      const pitch =
+        spent || horizSpeed < 1
+          ? 0
+          : Math.max(-0.55, Math.min(0.55, Math.atan2(d.vz, horizSpeed)));
+      slot.bodyGroup.rotation.z = pitch;
 
       slot.coilP1.visible = d.ownerId === 0;
       slot.coilP2.visible = d.ownerId === 1;
@@ -747,8 +760,11 @@ export class PropsAndVfx3D {
         renderFloorY,
         renderY >= renderFurnY - 4 ? renderFurnY : 0
       );
+      const heightAboveSurf = Math.max(0, renderY - renderSurfY);
       slot.shadow.visible = !spent;
       slot.shadow.position.set(2.5, -renderY + renderSurfY + 0.14, 3.0);
+      slot.shadow.scale.setScalar(Math.max(0.55, 1.0 - heightAboveSurf * 0.0045));
+      slot.shadowMat.opacity = Math.max(0.2, 0.58 - heightAboveSurf * 0.0045);
     }
 
     for (let i = darts.length; i < this.springSlots.length; i++) {

@@ -88,6 +88,10 @@ export interface GameConfig {
   dartCount: number;
   /** How many times a toy spring ricochets off walls before it flops to the floor */
   dartBounces: number;
+  /** Launch-time aim magnetism cone half-angle in degrees (0 disables) */
+  dartAimAssistAngle: number;
+  /** Gentle mid-flight steering rate toward the opponent in deg/s (0 disables) */
+  dartHomingTurnRate: number;
 
   // Map Bombs
   bombDamage: number;
@@ -276,8 +280,16 @@ export interface DartProjectile {
   pos: Vec2;
   /** Elevation above floor level (world units) */
   z: number;
+  /** Vertical velocity (world units/s) for 3D flight arcs and coil pitch */
+  vz: number;
+  /** Locked target elevation computed at launch (auto-pitched for furniture, does not chase mid-air jumps) */
+  targetZ: number;
+  /** Horizontal flight distance over which the spring reaches targetZ */
+  elevationDist: number;
   vel: Vec2;
   angle: number;
+  /** Cumulative mid-flight homing angle applied so far (radians) */
+  homingTurnedRad: number;
   distanceTraveled: number;
   maxRange: number;
   damage: number;

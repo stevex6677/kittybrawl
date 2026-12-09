@@ -32,6 +32,8 @@
     "dartSpreadAngle": 0,
     "dartCount": 1,
     "dartBounces": 1,
+    "dartAimAssistAngle": 22,
+    "dartHomingTurnRate": 75,
     "bombDamage": 28,
     "bombBlastRadius": 82,
     "bombSpawnInterval": 3.5,
