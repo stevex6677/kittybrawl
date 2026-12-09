@@ -1,6 +1,12 @@
 {
   "game": {
     "maxHp": 100,
+    "energyDrainMinutes": 2,
+    "energyMinPct": 50,
+    "treatSpawnInterval": 8,
+    "maxTreats": 3,
+    "treatEnergyAmount": 60,
+    "treatEatRate": 25,
     "maxSpeed": 370,
     "controlMomentum": 0,
     "brakeEnabled": false,

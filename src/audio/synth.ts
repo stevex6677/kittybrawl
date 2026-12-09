@@ -132,4 +132,31 @@ export const synth = {
     tone(ctx, out, 'sine', 1400, 700, 0.045, 0.08);
     noiseBurst(ctx, out, 0.02, 'highpass', 3000, 2000, 0.03);
   },
+
+  /** Soft gentle drop/sparkle when a cat treat stick spawns on the floor */
+  treatSpawn(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 540, 820, 0.09, 0.06);
+    tone(ctx, out, 'triangle', 880, 1180, 0.11, 0.045, 0.04);
+  },
+
+  /** Crisp foil tear + pop when a cat swipes open a treat stick */
+  treatOpen(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.13, 'bandpass', 2400, 5200, 0.18, 0.8);
+    tone(ctx, out, 'triangle', 320, 760, 0.09, 0.11, 0.03);
+    tone(ctx, out, 'sine', 960, 1320, 0.11, 0.07, 0.06);
+  },
+
+  /** Cute soft wet cat tongue lap ("mlem") while licking puree */
+  treatLick(ctx: AudioContext, out: Out): void {
+    const jitter = 0.92 + Math.random() * 0.18;
+    tone(ctx, out, 'sine', 260 * jitter, 510 * jitter, 0.075, 0.055);
+    noiseBurst(ctx, out, 0.055, 'bandpass', 1500 * jitter, 2700 * jitter, 0.05, 1.4);
+  },
+
+  /** Happy little chime when a cat licks a treat stick clean */
+  treatFinish(ctx: AudioContext, out: Out): void {
+    [659.25, 880, 1174.66].forEach((f, i) =>
+      tone(ctx, out, 'triangle', f, f * 1.03, 0.16, 0.08, i * 0.055)
+    );
+  },
 };

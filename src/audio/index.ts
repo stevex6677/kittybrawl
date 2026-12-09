@@ -349,6 +349,26 @@ export class SoundEffects implements SoundHooks {
     this.duck(5, 0.35);
   };
 
+  public onTreatSpawn = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/treat-spawn', { x: ev.x, volume: 0.55 }, synth.treatSpawn);
+  };
+
+  public onTreatOpen = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/treat-open', { x: ev.x, volume: 0.75 }, synth.treatOpen);
+  };
+
+  public onTreatLick = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/treat-lick', { x: ev.x, volume: 0.65 }, synth.treatLick);
+  };
+
+  public onTreatFinish = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/treat-finish', { x: ev.x, volume: 0.75 }, synth.treatFinish);
+  };
+
   public onWallBump = (ev: SoundEvent, impactSpeed: number): void => {
     if (!this.ensureContext()) return;
     const volume = Math.min(1, 0.3 + (impactSpeed - 230) / 500);

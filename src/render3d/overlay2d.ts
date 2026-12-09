@@ -1,6 +1,6 @@
-import { GameEngine } from '../engine';
+import { GameEngine, MAX_ENERGY } from '../engine';
 import { hexToRgb, View } from '../render/view';
-import { ExplosionEffect } from '../types';
+import { ExplosionEffect, TreatStickEntity } from '../types';
 import { ObliqueOrthoCameraRig } from './camera';
 
 interface FloatText3D {
@@ -17,6 +17,7 @@ interface FloatText3D {
 
 const HIT_WORDS = ['HISS!', 'MRRP?!', 'BONK!', 'MEOW!', 'MROW!', 'PFFT!', 'NYA!'];
 const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
+const LICK_WORDS = ['MLEM!', 'NOM~', 'YUM!', 'PURR~'];
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 const rgba = (hex: string, a: number): string => `rgba(${hexToRgb(hex)},${a})`;
@@ -41,6 +42,10 @@ export class Overlay2DHud {
   private prevHp: [number, number] = [100, 100];
   private texts: FloatText3D[] = [];
   private seenExplosions = new WeakSet<ExplosionEffect>();
+  private seenOpenedTreats = new WeakSet<TreatStickEntity>();
+  private hasOpenedTreatOnce = false;
+  private hasEatenTreatOnce = false;
+  private lickWordCooldown: [number, number] = [0, 0];
   private lastSimTime = 0;
 
   public shake = 0;
@@ -68,12 +73,16 @@ export class Overlay2DHud {
     for (const ex of engine.explosions) {
       this.seenExplosions.add(ex);
     }
+    for (const t of engine.treats) {
+      if (t.opened) this.seenOpenedTreats.add(t);
+    }
   }
 
   public clearTransient(engine: GameEngine): void {
     this.texts = [];
     this.shake = 0;
     this.flash = 0;
+    this.lickWordCooldown = [0, 0];
     this.prevHp = [engine.players[0].hp, engine.players[1].hp];
   }
 
@@ -142,6 +151,45 @@ export class Overlay2DHud {
         this.shake = Math.max(this.shake, 4 + Math.min(6, lost * 0.18));
       }
       this.prevHp[p.id] = p.hp;
+
+      // Occasional cute "MLEM!" / "NOM~" bubble while licking a treat stick
+      this.lickWordCooldown[p.id] = Math.max(0, this.lickWordCooldown[p.id] - simDt);
+      if (p.isEating) {
+        this.hasEatenTreatOnce = true;
+      }
+      if (p.isEating && this.lickWordCooldown[p.id] <= 0) {
+        this.lickWordCooldown[p.id] = 1.15 + Math.random() * 0.65;
+        this.texts.push({
+          worldX: p.pos.x + (Math.random() - 0.5) * 16,
+          worldY: 56,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 18,
+          text: LICK_WORDS[Math.floor(Math.random() * LICK_WORDS.length)],
+          color: '#2eb872',
+          life: 0,
+          max: 0.85,
+          comic: true,
+        });
+      }
+    }
+
+    // Pop a crisp "RIP!" / "OPEN!" bubble when a cat tears open a sealed treat stick
+    for (const treat of engine.treats) {
+      if (treat.opened && !this.seenOpenedTreats.has(treat)) {
+        this.seenOpenedTreats.add(treat);
+        this.hasOpenedTreatOnce = true;
+        this.texts.push({
+          worldX: treat.pos.x,
+          worldY: 34,
+          worldZ: treat.pos.y,
+          vx: 0,
+          text: 'RIP! YUM!',
+          color: '#ff924c',
+          life: 0,
+          max: 0.9,
+          comic: true,
+        });
+      }
     }
 
     this.shake *= Math.exp(-dt * 13);
@@ -190,13 +238,18 @@ export class Overlay2DHud {
 
       const barW = 46;
       const barH = 6;
+      const enBarH = 3.5;
+      const barGap = 1.8;
+      const totalH = barH + barGap + enBarH;
       const ratio = clamp01(p.hp / Math.max(1, cfg.maxHp));
+      const energyRatio = clamp01(p.energy / MAX_ENERGY);
 
       ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
       ctx.beginPath();
-      ctx.roundRect(-barW / 2 - 1.5, -1.5, barW + 3, barH + 3, 4);
+      ctx.roundRect(-barW / 2 - 1.5, -1.5, barW + 3, totalH + 3, 4);
       ctx.fill();
 
+      // HP bar (top)
       if (ratio > 0) {
         const g = ctx.createLinearGradient(0, 0, 0, barH);
         const base = ratio > 0.35 ? p.color : '#ffbe0b';
@@ -210,6 +263,27 @@ export class Overlay2DHud {
         ctx.fillRect(-barW / 2 + 1, 0.8, Math.max(0, barW * ratio - 2), 1.4);
       }
 
+      // Energy bar (directly below HP)
+      const enY = barH + barGap;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+      ctx.beginPath();
+      ctx.roundRect(-barW / 2, enY, barW, enBarH, 2);
+      ctx.fill();
+
+      if (energyRatio > 0) {
+        const enColor = p.isEating
+          ? '#a9f5bb'
+          : energyRatio > 0.5
+            ? '#52e3a1'
+            : energyRatio > 0.25
+              ? '#ffd166'
+              : '#ff7b54';
+        ctx.fillStyle = enColor;
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2, enY, barW * energyRatio, enBarH, 2);
+        ctx.fill();
+      }
+
       // Player tag ("P1" / "P2")
       ctx.font = '800 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
       ctx.textAlign = 'right';
@@ -217,16 +291,16 @@ export class Overlay2DHud {
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(14,16,26,0.9)';
       const tag = p.id === 0 ? 'P1' : 'P2';
-      ctx.strokeText(tag, -barW / 2 - 4, barH / 2);
+      ctx.strokeText(tag, -barW / 2 - 4, totalH / 2);
       ctx.fillStyle = p.color;
-      ctx.fillText(tag, -barW / 2 - 4, barH / 2);
+      ctx.fillText(tag, -barW / 2 - 4, totalH / 2);
 
       // Toy spring & Dash cooldown dials
       if (p.hp > 0) {
         this.drawCooldownDial(
           ctx,
           barW / 2 + 7,
-          barH / 2 - 1,
+          totalH / 2 - 0.5,
           p.dartCooldownTimer / Math.max(0.01, cfg.dartCooldown),
           p.accentColor
         );
@@ -234,11 +308,77 @@ export class Overlay2DHud {
           this.drawCooldownDial(
             ctx,
             barW / 2 + 18,
-            barH / 2 - 1,
+            totalH / 2 - 0.5,
             p.dashCooldownTimer / Math.max(0.01, cfg.dashCooldown),
             '#72efdd'
           );
         }
+      }
+
+      ctx.restore();
+    }
+
+    // 1b. Floor cat treat stick food-remaining bars (placed below the stick so licking stays unobstructed)
+    //     & one-time proximity hints that disappear after first trigger
+    for (const treat of engine.treats) {
+      const screen = cameraRig.projectWorldToScreen(
+        treat.pos.x,
+        0,
+        treat.pos.y,
+        cw,
+        ch
+      );
+      const nearestDist = Math.min(
+        Math.hypot(engine.players[0].pos.x - treat.pos.x, engine.players[0].pos.y - treat.pos.y),
+        Math.hypot(engine.players[1].pos.x - treat.pos.x, engine.players[1].pos.y - treat.pos.y)
+      );
+
+      ctx.save();
+      ctx.translate(screen.x, screen.y);
+      ctx.scale(s, s);
+
+      if (treat.opened) {
+        const tw = 28;
+        const th = 3.8;
+        const barY = 16; // Below the stick on screen so the cat's licking head & tongue stay completely visible
+        const amt = clamp01(treat.amount / Math.max(1, treat.maxAmount));
+        ctx.fillStyle = 'rgba(14, 16, 26, 0.82)';
+        ctx.beginPath();
+        ctx.roundRect(-tw / 2 - 1.2, barY - 1.2, tw + 2.4, th + 2.4, 3);
+        ctx.fill();
+
+        const barCol =
+          treat.flavor === 'salmon'
+            ? '#ff9e80'
+            : treat.flavor === 'tuna'
+              ? '#f7a19a'
+              : '#ffd166';
+        if (amt > 0) {
+          ctx.fillStyle = treat.activeEaters > 0 ? '#a9f5bb' : barCol;
+          ctx.beginPath();
+          ctx.roundRect(-tw / 2, barY, tw * amt, th, 2);
+          ctx.fill();
+        }
+
+        if (!this.hasEatenTreatOnce && nearestDist < 95 && treat.activeEaters === 0) {
+          ctx.font = '800 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = 'rgba(14,16,26,0.92)';
+          ctx.strokeText('HOLD MELEE', 0, barY + th + 3);
+          ctx.fillStyle = '#a9f5bb';
+          ctx.fillText('HOLD MELEE', 0, barY + th + 3);
+        }
+      } else if (!this.hasOpenedTreatOnce && nearestDist < 105) {
+        ctx.font = '800 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = 'rgba(14,16,26,0.92)';
+        ctx.strokeText('SWIPE TO OPEN', 0, 16);
+        ctx.fillStyle = '#ffd166';
+        ctx.fillText('SWIPE TO OPEN', 0, 16);
       }
 
       ctx.restore();
@@ -281,7 +421,12 @@ export class Overlay2DHud {
         ctx.lineTo(2, 8.5);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = t.color === '#ffffff' ? '#ff4d6d' : '#1f8fe0';
+        ctx.fillStyle =
+          t.color === '#ffffff'
+            ? '#ff4d6d'
+            : t.color === '#7fd4ff'
+              ? '#1f8fe0'
+              : t.color;
         ctx.fillText(t.text, 0, 0.5);
         ctx.restore();
         continue;
