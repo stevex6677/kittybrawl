@@ -93,7 +93,7 @@ export class GameEngine {
   public paused = false;
   public winnerId: PlayerId | 'draw' | null = null;
   /** Cosmetic cat breed per player; survives round resets */
-  public breeds: [CatBreed, CatBreed] = ['american-shorthair', 'ragdoll'];
+  public breeds: [CatBreed, CatBreed] = ['milky', 'ragdoll'];
 
   private bombSpawnTimer = 0;
   private nextEntityId = 1;
