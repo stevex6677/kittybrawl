@@ -1,4 +1,5 @@
 import { GameEngine, MAX_ENERGY } from '../engine';
+import { BREEDS } from '../render/cat';
 import { hexToRgb, View } from '../render/view';
 import { ClashEffect, ExplosionEffect, TreatStickEntity } from '../types';
 import { ObliqueOrthoCameraRig } from './camera';
@@ -249,8 +250,10 @@ export class Overlay2DHud {
     // projected from each cat's 3D head-top position (gliding up cleanly when sitting upright)!
     for (const p of engine.players) {
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
+      const isGlbCat = p.breed === 'milky' || p.breed === 'maki';
+      const breedScale = BREEDS[p.breed].scale;
       const overheadHeight =
-        p.z + (p.hp <= 0 ? 42 : p.breed === 'milky' ? 78 + 8 * sit : 64 + 10 * sit);
+        p.z + (p.hp <= 0 ? 42 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit);
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
         overheadHeight,

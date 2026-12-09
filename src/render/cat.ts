@@ -85,6 +85,25 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
     tailRadius: 4.0,
     ruff: false,
   },
+  maki: {
+    name: 'Maki',
+    blurb: 'Real-life fluffy brown tabby. Snow-white ruff, sage-green eyes.',
+    scale: 1.2,
+    fluff: 0.65,
+    furLight: '#f6f3ee',
+    furMid: '#7c5a3e',
+    furDark: '#473223',
+    belly: '#ffffff',
+    stripe: '#2d1e14',
+    point: null,
+    mitts: true,
+    eye: '#9dc08b',
+    eyeDark: '#4a6b3d',
+    nose: '#ef869b',
+    earTufts: false,
+    tailRadius: 5.8,
+    ruff: true,
+  },
   'american-shorthair': {
     name: 'American Shorthair',
     blurb: 'Silver tabby. Sleek, sturdy, always ready.',
@@ -146,6 +165,7 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
 
 export const BREED_ORDER: CatBreed[] = [
   'milky',
+  'maki',
   'american-shorthair',
   'maine-coon',
   'ragdoll',
@@ -1198,33 +1218,43 @@ function rgbToHex(color: string): string {
   return `#${to(m[0])}${to(m[1])}${to(m[2])}`;
 }
 
-let milkyPortraitImg: HTMLImageElement | null = null;
-let milkyPortraitLoaded = false;
-const pendingMilkyCanvases = new Map<
-  HTMLCanvasElement,
-  { color: string; accent: string; time: number }
+const PHOTO_PORTRAIT_FILES: Partial<Record<CatBreed, string>> = {
+  milky: 'models/milky-portrait.png',
+  maki: 'models/maki-portrait.png',
+};
+
+const portraitImages = new Map<CatBreed, HTMLImageElement>();
+const portraitLoaded = new Set<CatBreed>();
+const pendingPortraitCanvases = new Map<
+  CatBreed,
+  Map<HTMLCanvasElement, { color: string; accent: string; time: number }>
 >();
 
-function ensureMilkyPortraitImage(): HTMLImageElement | null {
-  if (typeof Image === 'undefined') return null;
-  if (!milkyPortraitImg) {
-    const img = new Image();
+function ensureBreedPortraitImage(breed: CatBreed): HTMLImageElement | null {
+  const file = PHOTO_PORTRAIT_FILES[breed];
+  if (!file || typeof Image === 'undefined') return null;
+  let img = portraitImages.get(breed);
+  if (!img) {
+    img = new Image();
     const base =
       (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ??
       '/';
-    img.src = `${base}models/milky-portrait.png`;
+    img.src = `${base}${file}`;
     img.onload = () => {
-      milkyPortraitLoaded = true;
-      for (const [cv, args] of pendingMilkyCanvases.entries()) {
-        if (cv.isConnected) {
-          drawCatPortrait(cv, 'milky', args.color, args.accent, args.time);
+      portraitLoaded.add(breed);
+      const pending = pendingPortraitCanvases.get(breed);
+      if (pending) {
+        for (const [cv, args] of pending.entries()) {
+          if (cv.isConnected) {
+            drawCatPortrait(cv, breed, args.color, args.accent, args.time);
+          }
         }
+        pending.clear();
       }
-      pendingMilkyCanvases.clear();
     };
-    milkyPortraitImg = img;
+    portraitImages.set(breed, img);
   }
-  return milkyPortraitLoaded ? milkyPortraitImg : null;
+  return portraitLoaded.has(breed) ? img : null;
 }
 
 /**
@@ -1242,8 +1272,8 @@ export function drawCatPortrait(
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  if (breed === 'milky') {
-    const photo = ensureMilkyPortraitImage();
+  if (PHOTO_PORTRAIT_FILES[breed]) {
+    const photo = ensureBreedPortraitImage(breed);
     if (photo && photo.naturalWidth > 0) {
       const cw = canvas.width;
       const ch = canvas.height;
@@ -1277,7 +1307,12 @@ export function drawCatPortrait(
       ctx.drawImage(photo, dx, dy, dw, dh);
       return;
     } else {
-      pendingMilkyCanvases.set(canvas, { color, accent, time });
+      let pending = pendingPortraitCanvases.get(breed);
+      if (!pending) {
+        pending = new Map();
+        pendingPortraitCanvases.set(breed, pending);
+      }
+      pending.set(canvas, { color, accent, time });
     }
   }
 

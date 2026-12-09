@@ -99,7 +99,32 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 4. Historical Provenance: Milky v1 (Original Tripo Account IDs)
+## 4. Maki (Second Stylized Real-Life Cat)
+
+**Maki** was built following the exact same stylized plush/vinyl-toy pipeline as Milky v2, using the shared procedural rig base (`src/render3d/catGlbRig.ts`) and a per-cat profile (`src/render3d/makiGlb.ts`).
+
+### Provenance (Tripo Studio MCP)
+- **Reference photos:** `references/cats/maki/` (`IMG_2383.jpg`, `IMG_2384.jpg`, `IMG_2385.jpg`).
+- **Stylized concept & cutout:** `references/cats/maki/concepts/concept_v1_plush_final.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/maki/preprocessed/maki_v1_padded.png`, `1090×1090`).
+- **Portrait:** `public/models/maki-portrait.png` and `public/models/milky-portrait.png` (`350×300` transparent studio renders of each 3D model sitting straight upright).
+
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset ID |
+|---|---|---|---|---|
+| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a259ab-3840-7499-929c-c07f7fc76f7f` | **Base Model ID:** `01a259b7-eef5-745c-b8b7-03477f003917` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a259be-5696-7c33-a2c8-931381adc913` | **Rigged Model ID:** `01a259be-cf26-7a12-bb84-01ba82d6337b` (native Meshopt `.glb`, downloaded directly to `public/models/maki.glb`) |
+
+### Asset & Rig Specifications (`public/models/maki.glb`, `src/render3d/makiGlb.ts`)
+- **File & Geometry:** `2.8 MB` (`2,943,828` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a259ab-3840-7499-929c-c07f7fc76f7f`), `26,082` vertices, `27,109` triangles, `44` bones, no baked clips.
+- **Rest Bounding Box & Orientation:** `X ∈ [-0.498, +0.500]` (len `0.998`), `Y ∈ [0, 0.847]` (ear tips `0.751`, tail tip `0.847`), `Z ∈ [-0.198, +0.198]`; already faces **`+X`** (`rotY = 0`).
+- **Scale & Shading Tuning:** `MAKI_LOCAL_SCALE = 57` (aligns ear/tail height with Milky's `60` while keeping Maki slightly fluffier), `MAKI_KO_LIFT = 0.185 * 57`, `sitDrop = 0.24`, `bodyPivotY = 0.42`, `koPivotDrop = 0.36`, dielectric roughness `0.82`, linear albedo lift `RGB(1.18, 1.18, 1.18)` so Maki's snow-white ruff & legs stay crisp without highlight blowout. Both Milky and Maki set `disableMipmaps: true` (`LinearFilter`) to eliminate cross-island UV gutter bleeding along dark fur seams, and apply a one-time spherical `faceRound` vertex dome pass (with welded smooth normals) to round out single-view image-to-3D face flatness.
+- **Verified Bone Quirks:**
+  - `tripoTail_0` is actually the **pelvis** (parent of the spine, HL, and real tail), so the animated tail starts at `tripoTail_1..7`.
+  - `tripoHead_0/1` are upper-chest bridge bones; neck/head/nose map to `bone_23` / `bone_24` / `bone_28`.
+  - Hind Left (`tripo1_Left_Limb_0..2`) omits a terminal toe bone (paw vertices are skinned to the hock `tripo1_Left_Limb_2`), so `QuadrupedGlbRig` synthesizes a mirrored virtual toe marker (`virtualTipOffset: [0.0467, -0.1169, -0.0156]`) matching Hind Right's hock-to-toe vector.
+
+---
+
+## 5. Historical Provenance: Milky v1 (Original Tripo Account IDs)
 
 The original photo-direct realistic Milky v1 assets remain in the connected **Tripo Studio personal account**:
 
@@ -112,7 +137,7 @@ The original photo-direct realistic Milky v1 assets remain in the connected **Tr
 
 ---
 
-## 5. Playbook: Modeling & Adding Another Real-Life Cat
+## 6. Playbook: Modeling & Adding Another Real-Life Cat
 
 ### Step 1 — Gather Reference Photos
 - Collect 2–4 well-lit photos covering the coat markings from the side, face/eyes close-up, chest, and back/spine stripe.

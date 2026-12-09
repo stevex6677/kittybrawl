@@ -9,7 +9,9 @@ import {
   FurPartKind,
   PlushFurMaterialHandle,
 } from './furMaterial';
-import { MILKY_KO_LIFT, MilkyGlbRig } from './milkyGlb';
+import { QuadrupedGlbRig } from './catGlbRig';
+import { MakiGlbRig } from './makiGlb';
+import { MilkyGlbRig } from './milkyGlb';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 const MAX_SHELLS = 24;
@@ -339,7 +341,7 @@ export class PlushCat3D {
 
   private readonly poseRoot = new THREE.Group();
   private readonly plushGroup = new THREE.Group();
-  private readonly milkyRig = new MilkyGlbRig();
+  private readonly glbRigs: Partial<Record<CatBreed, QuadrupedGlbRig>> = {};
   private readonly bodyGroup = new THREE.Group();
   private readonly headPivot = new THREE.Group();
   private readonly collarGroup = new THREE.Group();
@@ -545,7 +547,7 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     this.root.add(this.poseRoot);
     this.poseRoot.add(this.plushGroup);
-    this.poseRoot.add(this.milkyRig.group);
+    this.getOrCreateGlbRig(this.currentBreed);
     this.plushGroup.add(this.bodyGroup);
 
     const bodyFur = this.makeFurPart(sharedGeo.body, furTexture, 'body', look, 1.0);
@@ -1245,6 +1247,17 @@ export class PlushCat3D {
     this.wetTimer = Math.max(this.wetTimer, seconds);
   }
 
+  private getOrCreateGlbRig(breed: CatBreed): QuadrupedGlbRig | null {
+    if (breed !== 'milky' && breed !== 'maki') return null;
+    let rig = this.glbRigs[breed];
+    if (!rig) {
+      rig = breed === 'milky' ? new MilkyGlbRig() : new MakiGlbRig();
+      this.poseRoot.add(rig.group);
+      this.glbRigs[breed] = rig;
+    }
+    return rig;
+  }
+
   public resetTransient(): void {
     this.wetTimer = 0;
     this.loafSmooth = 0;
@@ -1268,7 +1281,9 @@ export class PlushCat3D {
     this.headRollSpring.reset();
     this.headPitchSpring.reset();
     this.bellSpring.reset();
-    this.milkyRig.resetTransient();
+    for (const rig of Object.values(this.glbRigs)) {
+      rig?.resetTransient();
+    }
   }
 
   private syncBreedIfChanged(breed: CatBreed): BreedLook {
@@ -1581,9 +1596,12 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     // KO Floppy Back-Flop vs Active Combat Pose
     // -------------------------------------------------------------------------
-    const useMilkyGlb = p.breed === 'milky' && this.milkyRig.isReady();
-    this.plushGroup.visible = !useMilkyGlb;
-    this.milkyRig.group.visible = useMilkyGlb;
+    const candidateGlbRig = this.getOrCreateGlbRig(p.breed);
+    const activeGlbRig = candidateGlbRig?.isReady() ? candidateGlbRig : null;
+    this.plushGroup.visible = !activeGlbRig;
+    for (const rig of Object.values(this.glbRigs)) {
+      if (rig) rig.group.visible = rig === activeGlbRig;
+    }
 
     if (!alive) {
       this.strikeArm.shoulderPivot.visible = false;
@@ -1598,8 +1616,8 @@ export class PlushCat3D {
       const ease = 1 - Math.pow(1 - k, 3);
       const hop = Math.sin(k * Math.PI) * 11 * (1 - k * 0.35);
 
-      const koLiftY = useMilkyGlb ? MILKY_KO_LIFT : 8.2;
-      const koRollX = useMilkyGlb ? Math.PI * 0.5 : Math.PI * 0.96;
+      const koLiftY = activeGlbRig ? activeGlbRig.profile.koLift : 8.2;
+      const koRollX = activeGlbRig ? Math.PI * 0.5 : Math.PI * 0.96;
       this.poseRoot.position.set(
         jitterX,
         catWorldY + (koLiftY * ease + hop) * baseS,
@@ -1612,8 +1630,8 @@ export class PlushCat3D {
         baseS * squashXZ
       );
 
-      if (useMilkyGlb) {
-        this.milkyRig.update({
+      if (activeGlbRig) {
+        activeGlbRig.update({
           alive: false,
           koProgress: k,
           speed: 0,
@@ -1741,8 +1759,8 @@ export class PlushCat3D {
       );
 
       // Deep crouch coil -> explosive vertical stretch -> soft landing squash!
-      // (Plush only: the Milky rig poses a real coil/flight/landing instead of scaling the model.)
-      if (useMilkyGlb) {
+      // (Plush only: GLB rigs pose a real coil/flight/landing instead of scaling the model.)
+      if (activeGlbRig) {
         // Leave squashY / squashXZ untouched
       } else if (jumpCrouchAmt > 0.01) {
         const sy = 1 - 0.25 * jumpCrouchAmt;
@@ -2526,8 +2544,8 @@ export class PlushCat3D {
       (this.contactShadow.material as THREE.MeshBasicMaterial).opacity =
         airShadowOpacity;
 
-      if (useMilkyGlb) {
-        this.milkyRig.update({
+      if (activeGlbRig) {
+        activeGlbRig.update({
           alive: true,
           koProgress: 0,
           speed,
@@ -2572,8 +2590,8 @@ export class PlushCat3D {
       this.scratchInfo.progress = scratchU;
       this.scratchInfo.emittingClaws = scratchU >= 0.14 && scratchU <= 0.62;
       if (
-        !useMilkyGlb ||
-        !this.milkyRig.populateClawTipsWorld(
+        !activeGlbRig ||
+        !activeGlbRig.populateClawTipsWorld(
           this.scratchSide,
           this.scratchInfo.clawTipsWorld
         )
@@ -2595,8 +2613,8 @@ export class PlushCat3D {
       this.throwInfo.side = this.throwSide;
       this.throwInfo.progress = throwU;
       if (
-        !useMilkyGlb ||
-        !this.milkyRig.populateThrowPawWorld(
+        !activeGlbRig ||
+        !activeGlbRig.populateThrowPawWorld(
           this.throwSide,
           this.throwInfo.pawWorld
         )
@@ -2626,7 +2644,9 @@ export class PlushCat3D {
   }
 
   public dispose(): void {
-    this.milkyRig.dispose();
+    for (const rig of Object.values(this.glbRigs)) {
+      rig?.dispose();
+    }
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
     this.meleeArcLine.geometry.dispose();

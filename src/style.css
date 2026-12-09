@@ -714,7 +714,7 @@ kbd {
 
 .breed-row {
   display: grid;
-  grid-template-columns: 34px repeat(4, minmax(0, 1fr));
+  grid-template-columns: 34px repeat(5, minmax(0, 1fr));
   gap: 8px;
   align-items: stretch;
 }
@@ -776,14 +776,8 @@ kbd {
 .breed-card-name {
   font-size: 12px;
   font-weight: 900;
-}
-
-.breed-card-blurb {
-  font-size: 10px;
-  font-weight: 600;
-  opacity: 0.7;
   text-align: center;
-  line-height: 1.25;
+  margin-top: 2px;
 }
 
 .breed-card.active .breed-card-name::after {

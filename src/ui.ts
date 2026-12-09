@@ -1179,7 +1179,6 @@ export class GameUI {
         const look = BREEDS[breed];
         const card = document.createElement('button');
         card.className = 'breed-card' + (this.engine.breeds[id] === breed ? ' active' : '');
-        card.title = look.blurb;
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(140 * dpr);
         canvas.height = Math.round(120 * dpr);
@@ -1187,10 +1186,7 @@ export class GameUI {
         const name = document.createElement('div');
         name.className = 'breed-card-name';
         name.textContent = look.name;
-        const blurb = document.createElement('div');
-        blurb.className = 'breed-card-blurb';
-        blurb.textContent = look.blurb;
-        card.append(canvas, name, blurb);
+        card.append(canvas, name);
         card.addEventListener('click', () => {
           this.setBreed(id, breed);
           this.renderBreedPicker();
