@@ -11,7 +11,8 @@ export interface QuadrupedLegDef {
   /** -1 = cat's left (-Z), +1 = cat's right (+Z) */
   side: -1 | 1;
   /**
-   * Front: [scapula, shoulder, elbow, wrist, toe] (or 4-bone [shoulder, elbow, wrist, toe]).
+   * Front: [scapula, shoulder, elbow, wrist, toe] (or 4-bone [scapula, shoulder, elbow, wrist] with `virtualTipOffset`,
+   * or 4-bone [shoulder, elbow, wrist, toe]).
    * Hind: [hip, knee, hock, toe] (or 3-bone [hip, knee, hock] with `virtualTipOffset`).
    */
   chain: readonly string[];
@@ -734,7 +735,10 @@ export class QuadrupedGlbRig {
 
     this.legs = [];
     for (const def of this.profile.legDefs) {
-      const hasScap = def.front && def.chain.length >= 5;
+      const hasScap =
+        def.front &&
+        (def.chain.length >= 5 ||
+          (def.chain.length === 4 && Boolean(def.virtualTipOffset)));
       const names = hasScap ? def.chain.slice(1) : def.chain;
       const a = this.bones.get(names[0]);
       const b = this.bones.get(names[1]);

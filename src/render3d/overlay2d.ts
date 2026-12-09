@@ -467,7 +467,11 @@ export class Overlay2DHud {
     // projected from each cat's 3D head-top position (gliding up cleanly when sitting upright)!
     for (const p of engine.players) {
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const isGlbCat = p.breed === 'milky' || p.breed === 'maki' || p.breed === 'mocha';
+      const isGlbCat =
+        p.breed === 'milky' ||
+        p.breed === 'maki' ||
+        p.breed === 'maodie' ||
+        p.breed === 'mocha';
       const breedScale = BREEDS[p.breed].scale;
       const baseOverhead =
         p.hp <= 0 ? 42 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit;
