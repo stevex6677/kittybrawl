@@ -249,19 +249,47 @@ export const synth = {
   },
 
   /** Power-up fanfare when a cat absorbs a Meowgic Tome */
-  tomePickup(ctx: AudioContext, out: Out, isZoomies: boolean): void {
-    if (isZoomies) {
+  tomePickup(
+    ctx: AudioContext,
+    out: Out,
+    buff: 'zoomies' | 'nine-lives' | 'healing-pack'
+  ): void {
+    if (buff === 'zoomies') {
       // Energetic fiery rising power chord
       [440, 554.37, 659.25, 880, 1108.73].forEach((f, i) =>
         tone(ctx, out, 'sawtooth', f, f * 1.08, 0.18, 0.06, i * 0.04)
       );
       noiseBurst(ctx, out, 0.18, 'bandpass', 900, 3200, 0.1);
-    } else {
+    } else if (buff === 'nine-lives') {
       // Crystalline protective Nine Lives Shield chime
       [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
         tone(ctx, out, 'sine', f, f * 1.02, 0.28, 0.085, i * 0.045)
       );
+    } else {
+      // Warm emerald restorative harp arpeggio for Healing Pack
+      [392.0, 493.88, 587.33, 739.99, 987.77].forEach((f, i) =>
+        tone(ctx, out, 'triangle', f, f * 1.015, 0.3, 0.085, i * 0.05)
+      );
+      tone(ctx, out, 'sine', 1174.66, 1244.5, 0.26, 0.05, 0.2);
     }
+  },
+
+  /** Cozy cat self-grooming paw lick + soft restorative purr shimmer */
+  healLick(ctx: AudioContext, out: Out): void {
+    const jitter = 0.94 + Math.random() * 0.14;
+    // Soft wet tongue brush
+    tone(ctx, out, 'sine', 240 * jitter, 460 * jitter, 0.085, 0.045);
+    noiseBurst(ctx, out, 0.065, 'bandpass', 1400 * jitter, 2400 * jitter, 0.042, 1.5);
+    // Warm low purr hum + delicate emerald sparkle
+    tone(ctx, out, 'triangle', 105 * jitter, 118 * jitter, 0.16, 0.032, 0.01);
+    tone(ctx, out, 'sine', 784 * jitter, 988 * jitter, 0.12, 0.03, 0.04);
+  },
+
+  /** Gentle uplifting chime when self-healing reaches full HP or completes the pack */
+  healFinish(ctx: AudioContext, out: Out): void {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+      tone(ctx, out, 'sine', f, f * 1.02, 0.2, 0.075, i * 0.05)
+    );
   },
 
   /** Radiant crystalline ping when Nine Lives Shield blocks damage */

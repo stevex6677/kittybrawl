@@ -439,9 +439,19 @@ export class SoundEffects implements SoundHooks {
   public onTomePickup = (ev: SoundEvent, buff: CatBuffKind): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/tome-pickup', { x: ev.x, volume: 0.85 }, (c, o) =>
-      synth.tomePickup(c, o, buff === 'zoomies')
+      synth.tomePickup(c, o, buff)
     );
     this.duck(4, 0.3);
+  };
+
+  public onHealLick = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/heal-lick', { x: ev.x, volume: 0.72 }, synth.healLick);
+  };
+
+  public onHealFinish = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/heal-finish', { x: ev.x, volume: 0.78 }, synth.healFinish);
   };
 
   public onShieldBlock = (ev: SoundEvent): void => {

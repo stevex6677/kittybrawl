@@ -26,6 +26,7 @@ interface FloatText3D {
 const HIT_WORDS = ['HISS!', 'MRRP?!', 'BONK!', 'MEOW!', 'MROW!', 'PFFT!', 'NYA!'];
 const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
 const LICK_WORDS = ['MLEM!', 'NOM~', 'YUM!', 'PURR~'];
+const HEAL_WORDS = ['PURR~', 'LICK~', 'GROOM~', 'COZY!'];
 const CRUNCH_WORDS = ['CRONCH!', 'NOM NOM!', 'MUNCH!', 'YUM!'];
 const FEEDER_DROP_WORDS = ['DINNER TIME!', 'KIBBLE DROP!', 'DING! FOOD!'];
 const CLASH_WORDS = ['CLASH!', 'PARRY!', 'CLANG!'];
@@ -68,6 +69,8 @@ export class Overlay2DHud {
   private lastFeederDispenseCount = 0;
   private feederHintTimer = 0;
   private lickWordCooldown: [number, number] = [0, 0];
+  private healWordCooldown: [number, number] = [0, 0];
+  private healAccum: [number, number] = [0, 0];
   private buffBarLift: [number, number] = [0, 0];
   private lastSimTime = 0;
 
@@ -122,6 +125,8 @@ export class Overlay2DHud {
     this.shake = 0;
     this.flash = 0;
     this.lickWordCooldown = [0, 0];
+    this.healWordCooldown = [0, 0];
+    this.healAccum = [0, 0];
     this.buffBarLift = [0, 0];
     this.prevHp = [engine.players[0].hp, engine.players[1].hp];
     this.lastFeederDispenseCount = engine.feeder.dispenseCount;
@@ -204,8 +209,59 @@ export class Overlay2DHud {
           });
         }
         this.shake = Math.max(this.shake, 4 + Math.min(6, lost * 0.18));
+        this.healAccum[p.id] = 0;
+      } else if (lost < -0.001) {
+        this.healAccum[p.id] += -lost;
+        if (this.healAccum[p.id] >= 5 || (!p.isHealing && this.healAccum[p.id] >= 1)) {
+          const shown = Math.round(this.healAccum[p.id]);
+          this.healAccum[p.id] = Math.max(0, this.healAccum[p.id] - shown);
+          if (shown > 0) {
+            this.texts.push({
+              worldX: p.pos.x + (Math.random() - 0.5) * 18,
+              worldY: p.z + 58,
+              worldZ: p.pos.y,
+              vx: (Math.random() - 0.5) * 16,
+              text: `+${shown}`,
+              color: '#34d399',
+              life: 0,
+              max: 0.9,
+            });
+          }
+        }
+      } else if (!p.isHealing && this.healAccum[p.id] >= 1) {
+        const shown = Math.round(this.healAccum[p.id]);
+        this.healAccum[p.id] = 0;
+        if (shown > 0) {
+          this.texts.push({
+            worldX: p.pos.x + (Math.random() - 0.5) * 16,
+            worldY: p.z + 58,
+            worldZ: p.pos.y,
+            vx: (Math.random() - 0.5) * 14,
+            text: `+${shown}`,
+            color: '#34d399',
+            life: 0,
+            max: 0.9,
+          });
+        }
       }
       this.prevHp[p.id] = p.hp;
+
+      // Cozy "PURR~" / "LICK~" bubbles while self-grooming with a Healing Pack
+      this.healWordCooldown[p.id] = Math.max(0, this.healWordCooldown[p.id] - simDt);
+      if (p.isHealing && this.healWordCooldown[p.id] <= 0) {
+        this.healWordCooldown[p.id] = 1.3 + Math.random() * 0.6;
+        this.texts.push({
+          worldX: p.pos.x + (Math.random() - 0.5) * 18,
+          worldY: p.z + 64,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 14,
+          text: HEAL_WORDS[Math.floor(Math.random() * HEAL_WORDS.length)],
+          color: '#34d399',
+          life: 0,
+          max: 0.9,
+          comic: true,
+        });
+      }
 
       // Occasional cute "MLEM!" / "CRONCH!" bubble while eating a treat stick or feeder bowl
       this.lickWordCooldown[p.id] = Math.max(0, this.lickWordCooldown[p.id] - simDt);
@@ -259,7 +315,7 @@ export class Overlay2DHud {
       this.seenFoodNotices.add(ev);
       this.texts.push({
         worldX: ev.pos.x,
-        worldY: 36,
+        worldY: (ev.z ?? 0) + 42,
         worldZ: ev.pos.y,
         vx: (Math.random() - 0.5) * 14,
         text: ev.text,
@@ -342,11 +398,24 @@ export class Overlay2DHud {
       });
     }
 
-    // Brief golden flash when a cat absorbs a Meowgic Tome (status is shown purely visually via 3D aura!)
+    // Brief flash when a cat absorbs a Meowgic Tome (plus crisp callout for persistent Healing Pack)
     for (const ev of engine.buffPickupEvents) {
       if (this.seenBuffPickups.has(ev)) continue;
       this.seenBuffPickups.add(ev);
       this.flash = Math.max(this.flash, 0.14);
+      if (ev.buff === 'healing-pack') {
+        this.texts.push({
+          worldX: ev.pos.x,
+          worldY: ev.z + 62,
+          worldZ: ev.pos.y,
+          vx: 0,
+          text: 'HEAL PACK!',
+          color: '#34d399',
+          life: 0,
+          max: 1.15,
+          comic: true,
+        });
+      }
     }
 
     // Pop crisp immunity callout when Nine Lives Shield blocks an incoming hit
@@ -415,8 +484,10 @@ export class Overlay2DHud {
       const barW = 46;
       const barH = 6;
       const enBarH = 3.5;
+      const hasHealPack = p.hp > 0 && p.healPackRemaining > 0.01;
+      const healBarH = hasHealPack ? 3 : 0;
       const barGap = 1.8;
-      const totalH = barH + barGap + enBarH;
+      const totalH = barH + barGap + enBarH + (hasHealPack ? barGap + healBarH : 0);
       const ratio = clamp01(p.hp / Math.max(1, cfg.maxHp));
       const energyRatio = clamp01(p.energy / MAX_ENERGY);
 
@@ -428,7 +499,7 @@ export class Overlay2DHud {
       // HP bar (top)
       if (ratio > 0) {
         const g = ctx.createLinearGradient(0, 0, 0, barH);
-        const base = ratio > 0.35 ? p.color : '#ffbe0b';
+        const base = p.isHealing ? '#34d399' : ratio > 0.35 ? p.color : '#ffbe0b';
         g.addColorStop(0, rgbaFromColor(base, 1));
         g.addColorStop(1, rgbaFromColor(base, 0.7));
         ctx.fillStyle = g;
@@ -457,6 +528,22 @@ export class Overlay2DHud {
         ctx.fillStyle = enColor;
         ctx.beginPath();
         ctx.roundRect(-barW / 2, enY, barW * energyRatio, enBarH, 2);
+        ctx.fill();
+      }
+
+      // Persistent Healing Pack reserve strip (visible whenever cat holds unused Healing Pack HP)
+      if (hasHealPack) {
+        const hpPackY = enY + enBarH + barGap;
+        const packRatio = clamp01(
+          p.healPackRemaining / Math.max(1, p.healPackMax || cfg.tomeHealPackAmount)
+        );
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.18)';
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2, hpPackY, barW, healBarH, 1.5);
+        ctx.fill();
+        ctx.fillStyle = p.isHealing ? '#a7f3d0' : '#34d399';
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2, hpPackY, barW * packRatio, healBarH, 1.5);
         ctx.fill();
       }
 

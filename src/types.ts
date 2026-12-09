@@ -117,6 +117,10 @@ export interface GameConfig {
   tomeBuffDuration: number;
   /** Speed & attack percentage bonus for Zoomies Fury (default 30) */
   tomeZoomiesBonusPct: number;
+  /** Maximum total HP stored in a Healing Pack Meowgic Tome (default 50) */
+  tomeHealPackAmount: number;
+  /** HP restored per second while the cat licks itself using a Healing Pack (default 5) */
+  tomeHealRate: number;
   /** Percentage chance (0..100) that a broken box or knocked-off prop drops a Meowgic Tome */
   tomeDropChancePct: number;
   /** Max simultaneous breakable mystery boxes on the floor */
@@ -182,6 +186,8 @@ export interface PlayerControlFrame {
   meleeHeld?: boolean;
   /** Rising-edge toy spring throw press */
   dartPressed: boolean;
+  /** Rising-edge Healing Pack self-lick toggle press */
+  healPressed?: boolean;
 }
 
 export type BindableAction =
@@ -191,6 +197,7 @@ export type BindableAction =
   | 'jump'
   | 'melee'
   | 'dart'
+  | 'heal'
   | 'up'
   | 'down'
   | 'left'
@@ -207,6 +214,7 @@ export interface KeyboardBindings {
   jump: string;
   melee: string;
   dart: string;
+  heal: string;
 }
 
 export interface GamepadBindings {
@@ -226,6 +234,7 @@ export interface GamepadBindings {
   jump: number;
   melee: number;
   dart: number;
+  heal: number;
 }
 
 export interface PlayerBindings {
@@ -334,6 +343,19 @@ export interface PlayerState {
   buffMaxDuration: number;
   /** Brief flash timer when Nine Lives Shield negates an incoming hit */
   shieldBlockTimer: number;
+
+  // Persistent Meowgic Tome: Healing Pack reserve (never expires until fully used)
+  healPackRemaining: number;
+  healPackMax: number;
+  /** True while the cat is sitting and licking itself to gradually heal HP */
+  isHealing: boolean;
+  /** Advances continuously (~3.2 cycles/sec) while self-licking to drive grooming & face-wash animation */
+  healPhase: number;
+  /** Which front paw (-1 = left, +1 = right) is currently raised for self-grooming */
+  healGroomSide: -1 | 1;
+  healSoundTimer: number;
+  healParticleTimer: number;
+  healNoticeCooldown: number;
 }
 
 export interface DartProjectile {
@@ -438,6 +460,7 @@ export interface FoodNoticeEvent {
   id: number;
   playerId: PlayerId;
   pos: Vec2;
+  z?: number;
   text: string;
   kind: 'empty' | 'finished';
   timer: number;
@@ -470,7 +493,7 @@ export interface ExplosionEffect {
   duration: number;
 }
 
-export type CatBuffKind = 'zoomies' | 'nine-lives';
+export type CatBuffKind = 'zoomies' | 'nine-lives' | 'healing-pack';
 
 export interface BreakableBoxEntity {
   id: number;

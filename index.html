@@ -32,6 +32,10 @@
                 <div class="hud-buff-fill" id="p1-buff-fill"></div>
                 <span class="hud-buff-text" id="p1-buff-text"></span>
               </div>
+              <div class="hud-healpack hidden" id="p1-healpack" title="Healing Pack — press Heal to lick yourself and restore HP gradually (never expires until used)">
+                <div class="hud-healpack-fill" id="p1-healpack-fill"></div>
+                <span class="hud-healpack-text" id="p1-healpack-text"></span>
+              </div>
               <div class="hud-telemetry hidden" id="p1-telemetry"></div>
             </div>
 
@@ -73,6 +77,10 @@
               <div class="hud-buff hidden" id="p2-buff">
                 <div class="hud-buff-fill" id="p2-buff-fill"></div>
                 <span class="hud-buff-text" id="p2-buff-text"></span>
+              </div>
+              <div class="hud-healpack hidden" id="p2-healpack" title="Healing Pack — press Heal to lick yourself and restore HP gradually (never expires until used)">
+                <div class="hud-healpack-fill" id="p2-healpack-fill"></div>
+                <span class="hud-healpack-text" id="p2-healpack-text"></span>
               </div>
               <div class="hud-telemetry hidden" id="p2-telemetry"></div>
             </div>
@@ -143,6 +151,7 @@
                 <button id="btn-settings" class="btn">Game Settings</button>
                 <button id="btn-mute" class="btn">Sound: ON</button>
                 <button id="btn-telemetry" class="btn">Telemetry: OFF</button>
+                <button id="btn-test-mode" class="btn">Test Mode: OFF</button>
               </section>
 
               <section class="menu-section">
@@ -159,6 +168,59 @@
 
           <div class="menu-tip" id="menu-tip">
             Press <kbd>Esc</kbd> or <kbd>Start</kbd> for menu
+          </div>
+
+          <!-- Floating Test Mode Sandbox Bar (visible only when Test Mode is ON) -->
+          <div id="test-mode-panel" class="test-mode-panel hidden" role="region" aria-label="Test Mode Controls">
+            <div class="test-panel-header">
+              <div class="test-panel-title">
+                <span class="test-badge">TEST</span>
+                <div class="test-player-tabs">
+                  <button type="button" class="test-tab active" id="test-tab-p1" data-pid="0">P1</button>
+                  <button type="button" class="test-tab" id="test-tab-p2" data-pid="1">P2</button>
+                </div>
+              </div>
+              <div class="test-panel-actions">
+                <button type="button" class="test-icon-btn" id="btn-test-collapse" title="Collapse / Expand">▾</button>
+                <button type="button" class="test-icon-btn" id="btn-test-close" title="Disable Test Mode">✕</button>
+              </div>
+            </div>
+
+            <div class="test-panel-body" id="test-panel-body">
+              <div class="test-row">
+                <span class="test-label">HP</span>
+                <input type="range" id="test-hp-slider" class="test-slider hp" min="0" max="100" step="1" value="100" />
+                <span class="test-val" id="test-hp-val">100</span>
+                <div class="test-chips">
+                  <button type="button" class="test-chip" data-test-hp-delta="-20">-20</button>
+                  <button type="button" class="test-chip" data-test-hp="25">25</button>
+                  <button type="button" class="test-chip" data-test-hp="50">50</button>
+                  <button type="button" class="test-chip" data-test-hp="max">Max</button>
+                </div>
+              </div>
+
+              <div class="test-row">
+                <span class="test-label">Energy</span>
+                <input type="range" id="test-energy-slider" class="test-slider energy" min="0" max="100" step="1" value="100" />
+                <span class="test-val" id="test-energy-val">100</span>
+                <div class="test-chips">
+                  <button type="button" class="test-chip" data-test-energy="0">0</button>
+                  <button type="button" class="test-chip" data-test-energy="50">50</button>
+                  <button type="button" class="test-chip" data-test-energy="100">100</button>
+                </div>
+              </div>
+
+              <div class="test-row test-tomes-row">
+                <span class="test-label">Tomes</span>
+                <div class="test-tome-btns">
+                  <button type="button" class="test-tome-btn zoomies" data-test-tome="zoomies">🔥 Zoomies</button>
+                  <button type="button" class="test-tome-btn nine-lives" data-test-tome="nine-lives">🛡️ Nine Lives</button>
+                  <button type="button" class="test-tome-btn healing-pack" data-test-tome="healing-pack">✚ Healing Pack</button>
+                  <button type="button" class="test-tome-btn spawn" id="btn-test-spawn-tome" title="Drop a Meowgic Tome in front of the selected cat">📖 Drop</button>
+                  <button type="button" class="test-tome-btn clear" id="btn-test-clear-buffs" title="Clear active buff &amp; Healing Pack">✕ Clear</button>
+                </div>
+              </div>
+            </div>
           </div>
         </main>
 

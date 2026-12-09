@@ -67,6 +67,8 @@ export const DEFAULT_CONFIG: GameConfig = {
   // Meowgic Tomes, Breakable Floor Boxes & Pushable Furniture Props
   tomeBuffDuration: 20,
   tomeZoomiesBonusPct: 30,
+  tomeHealPackAmount: 50,
+  tomeHealRate: 5,
   tomeDropChancePct: 75,
   maxBreakableBoxes: 2,
   boxSpawnInterval: 16,
@@ -96,6 +98,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 'Space',
       melee: 'KeyH',
       dart: 'KeyF',
+      heal: 'KeyE',
     },
     gamepad: {
       gamepadIndex: 0,
@@ -110,6 +113,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 1, // East button (A on Switch / Circle)
       melee: 2, // West button (Y / Square)
       dart: 3, // North button (X / Triangle)
+      heal: 4, // L / SL shoulder (Healing Pack self-lick)
     },
   },
   {
@@ -124,6 +128,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 'ShiftRight',
       melee: 'KeyK',
       dart: 'KeyL',
+      heal: 'KeyI',
     },
     gamepad: {
       gamepadIndex: 1,
@@ -138,6 +143,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 1,
       melee: 2,
       dart: 3,
+      heal: 4,
     },
   },
 ];

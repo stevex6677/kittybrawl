@@ -73,6 +73,8 @@ export interface SoundHooks {
   onPropBreak?: (ev: SoundEvent, kind: PushablePropKind) => void;
   onTomeSpawn?: (ev: SoundEvent) => void;
   onTomePickup?: (ev: SoundEvent, buff: CatBuffKind) => void;
+  onHealLick?: (ev: SoundEvent) => void;
+  onHealFinish?: (ev: SoundEvent) => void;
   onShieldBlock?: (ev: SoundEvent) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
@@ -206,11 +208,11 @@ export class GameEngine {
   private wallBumpCooldown: [number, number] = [0, 0];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
   private hitstopInputBuffer: [
-    { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
-    { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
+    { dash: boolean; jump: boolean; melee: boolean; dart: boolean; heal: boolean },
+    { dash: boolean; jump: boolean; melee: boolean; dart: boolean; heal: boolean },
   ] = [
-    { dash: false, jump: false, melee: false, dart: false },
-    { dash: false, jump: false, melee: false, dart: false },
+    { dash: false, jump: false, melee: false, dart: false, heal: false },
+    { dash: false, jump: false, melee: false, dart: false, heal: false },
   ];
 
   constructor(config: GameConfig, sounds: SoundHooks = {}) {
@@ -290,6 +292,14 @@ export class GameEngine {
       buffTimer: 0,
       buffMaxDuration: 0,
       shieldBlockTimer: 0,
+      healPackRemaining: 0,
+      healPackMax: this.config.tomeHealPackAmount,
+      isHealing: false,
+      healPhase: 0,
+      healGroomSide: isP1 ? 1 : -1,
+      healSoundTimer: 0,
+      healParticleTimer: 0,
+      healNoticeCooldown: 0,
     };
   }
 
@@ -306,6 +316,87 @@ export class GameEngine {
     this.players[id].breed = breed;
   }
 
+  /** Test Mode helper: sets a player's HP within [0, maxHp]. */
+  public setPlayerHp(id: PlayerId, hp: number): void {
+    const p = this.players[id];
+    const clamped = Math.max(0, Math.min(this.config.maxHp, hp));
+    p.hp = clamped;
+    if (clamped <= 0 || clamped >= this.config.maxHp) {
+      p.isHealing = false;
+    }
+  }
+
+  /** Test Mode helper: sets a player's Energy within [0, MAX_ENERGY]. */
+  public setPlayerEnergy(id: PlayerId, energy: number): void {
+    const p = this.players[id];
+    p.energy = Math.max(0, Math.min(MAX_ENERGY, energy));
+  }
+
+  /** Grants a specific Meowgic Tome buff to a player (used by both arena pickups and Test Mode). */
+  public grantTomeBuff(id: PlayerId, buff: CatBuffKind): void {
+    const p = this.players[id];
+    if (p.hp <= 0) return;
+
+    if (buff === 'healing-pack') {
+      // Persistent reserve up to tomeHealPackAmount (50); never expires until fully used,
+      // and never overwrites an active timed buff (Zoomies / Nine Lives Shield).
+      const packCap = Math.max(1, this.config.tomeHealPackAmount);
+      p.healPackMax = packCap;
+      p.healPackRemaining = packCap;
+    } else {
+      const duration = Math.max(1, this.config.tomeBuffDuration);
+      p.activeBuff = buff;
+      p.buffTimer = duration;
+      p.buffMaxDuration = duration;
+      p.shieldBlockTimer = 0;
+    }
+
+    this.sounds.onTomePickup?.(this.soundAt(p.pos, p), buff);
+
+    if (buff === 'zoomies') {
+      this.spawnBurstParticles(p.pos, '#ff9f1c', 18, 250, p.z + 18);
+      this.spawnBurstParticles(p.pos, '#ffe066', 14, 210, p.z + 20);
+    } else if (buff === 'nine-lives') {
+      this.spawnBurstParticles(p.pos, '#64dfdf', 18, 240, p.z + 18);
+      this.spawnBurstParticles(p.pos, '#ffffff', 12, 200, p.z + 20);
+    } else {
+      this.spawnBurstParticles(p.pos, '#34d399', 18, 235, p.z + 18);
+      this.spawnBurstParticles(p.pos, '#d1fae5', 14, 195, p.z + 20);
+    }
+
+    this.buffPickupEvents.push({
+      id: this.nextEntityId++,
+      playerId: p.id,
+      buff,
+      pos: { x: p.pos.x, y: p.pos.y },
+      z: p.z,
+      timer: 0,
+      duration: 0.85,
+    });
+  }
+
+  /** Test Mode helper: clears active timed buffs and Healing Pack reserve for a player. */
+  public clearPlayerBuffs(id: PlayerId): void {
+    const p = this.players[id];
+    p.activeBuff = null;
+    p.buffTimer = 0;
+    p.buffMaxDuration = 0;
+    p.shieldBlockTimer = 0;
+    p.healPackRemaining = 0;
+    p.isHealing = false;
+  }
+
+  /** Test Mode helper: spawns a physical Meowgic Tome in front of the selected player. */
+  public spawnTomeNearPlayer(id: PlayerId): void {
+    const p = this.players[id];
+    const dist = 72;
+    const target: Vec2 = {
+      x: p.pos.x + Math.cos(p.facingAngle) * dist,
+      y: p.pos.y + Math.sin(p.facingAngle) * dist,
+    };
+    this.spawnTomeAt(target, p.groundZ);
+  }
+
   public updateConfig(next: GameConfig): void {
     const oldMaxHp = this.config.maxHp;
     this.config = next;
@@ -313,6 +404,14 @@ export class GameEngine {
     if (oldMaxHp > 0 && next.maxHp !== oldMaxHp) {
       for (const p of this.players) {
         p.hp = Math.min(next.maxHp, (p.hp / oldMaxHp) * next.maxHp);
+      }
+    }
+    // Keep Healing Pack capacity in sync if changed mid-round
+    const nextPackCap = Math.max(1, next.tomeHealPackAmount);
+    for (const p of this.players) {
+      p.healPackMax = nextPackCap;
+      if (p.healPackRemaining > nextPackCap) {
+        p.healPackRemaining = nextPackCap;
       }
     }
     // Update untouched treat sticks to the newly configured 1:1 food amount
@@ -394,8 +493,8 @@ export class GameEngine {
     this.winnerId = null;
     this.hitstopTimer = 0;
     this.hitstopInputBuffer = [
-      { dash: false, jump: false, melee: false, dart: false },
-      { dash: false, jump: false, melee: false, dart: false },
+      { dash: false, jump: false, melee: false, dart: false, heal: false },
+      { dash: false, jump: false, melee: false, dart: false, heal: false },
     ];
     this.simTime = 0;
     this.furnitureSurfaces = getFurnitureSurfaces(this.arena);
@@ -488,6 +587,7 @@ export class GameEngine {
         if (f.jumpPressed) buf.jump = true;
         if (f.meleePressed) buf.melee = true;
         if (f.dartPressed) buf.dart = true;
+        if (f.healPressed) buf.heal = true;
       }
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
       return;
@@ -500,18 +600,20 @@ export class GameEngine {
     ];
     for (const pid of [0, 1] as const) {
       const buf = this.hitstopInputBuffer[pid];
-      if (buf.dash || buf.jump || buf.melee || buf.dart) {
+      if (buf.dash || buf.jump || buf.melee || buf.dart || buf.heal) {
         effectiveFrames[pid] = {
           ...frames[pid],
           dashPressed: frames[pid].dashPressed || buf.dash,
           jumpPressed: frames[pid].jumpPressed || buf.jump,
           meleePressed: frames[pid].meleePressed || buf.melee,
           dartPressed: frames[pid].dartPressed || buf.dart,
+          healPressed: frames[pid].healPressed || buf.heal,
         };
         buf.dash = false;
         buf.jump = false;
         buf.melee = false;
         buf.dart = false;
+        buf.heal = false;
       }
     }
 
@@ -787,6 +889,9 @@ export class GameEngine {
     p.eatLickParticleTimer = Math.max(0, p.eatLickParticleTimer - dt);
     p.fullNoticeCooldown = Math.max(0, p.fullNoticeCooldown - dt);
     p.emptyNoticeCooldown = Math.max(0, p.emptyNoticeCooldown - dt);
+    p.healSoundTimer = Math.max(0, p.healSoundTimer - dt);
+    p.healParticleTimer = Math.max(0, p.healParticleTimer - dt);
+    p.healNoticeCooldown = Math.max(0, p.healNoticeCooldown - dt);
 
     if (p.jumpPhase === 'land') {
       p.jumpLandTimer = Math.max(0, p.jumpLandTimer - dt);
@@ -795,8 +900,9 @@ export class GameEngine {
       }
     }
 
-    // Check if the cat should be eating (licking a treat stick or munching kibble from the feeder bowl)
-    const eatingTarget = this.resolvePlayerEating(p, frame, dt);
+    // Check if the cat should be self-licking (Healing Pack) or eating (treat stick / feeder bowl)
+    const isHealing = this.resolvePlayerHealing(p, frame, dt);
+    const eatingTarget = isHealing ? null : this.resolvePlayerEating(p, frame, dt);
 
     // Linear Energy drain over time when alive and not actively eating
     if (!eatingTarget && this.config.energyDrainMinutes > 0) {
@@ -812,7 +918,7 @@ export class GameEngine {
 
     // Facing direction changes from eating focus, stick/arrow input, OR gesture angular velocity
     // (locked onto the jump target during pre-jump crouch & ballistic flight so the cat aims realistically!)
-    if (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne') {
+    if (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne' || isHealing) {
       p.currentTurnRate = 0;
     } else if (eatingTarget) {
       const targetAngle = Math.atan2(
@@ -839,6 +945,7 @@ export class GameEngine {
 
     // Trigger Dash (keyboard/controller; when dashEnabled is true)
     if (
+      !isHealing &&
       !eatingTarget &&
       this.config.dashEnabled &&
       frame.dashPressed &&
@@ -1014,7 +1121,27 @@ export class GameEngine {
     const fy = Math.sin(p.facingAngle);
     const friction = Math.max(0.05, this.config.friction);
 
-    if (eatingTarget) {
+    if (isHealing) {
+      // Sit calmly in place while licking paws & grooming to restore HP (knockback still decays cleanly)
+      p.impulsePool.x = 0;
+      p.impulsePool.y = 0;
+      p.selfVel.x = 0;
+      p.selfVel.y = 0;
+
+      const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
+      if (kbSpeed > 0) {
+        const kbDrag = Math.max(4.5, friction * 2.4);
+        const nextKb = Math.max(
+          0,
+          (kbSpeed + DRY_FRICTION_SPEED) * Math.exp(-kbDrag * dt) - DRY_FRICTION_SPEED
+        );
+        const kbScale = nextKb / kbSpeed;
+        p.knockbackVel.x *= kbScale;
+        p.knockbackVel.y *= kbScale;
+      }
+      p.vel.x = p.knockbackVel.x;
+      p.vel.y = p.knockbackVel.y;
+    } else if (eatingTarget) {
       // Gently settle in front of the treat tip or feeder bowl rim while eating!
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
@@ -1433,8 +1560,9 @@ export class GameEngine {
       });
     }
 
-    // Trigger Melee Attack windup (skipped while eating or staggered by hitstun)
+    // Trigger Melee Attack windup (skipped while eating, self-healing, or staggered by hitstun)
     if (
+      !isHealing &&
       !eatingTarget &&
       frame.meleePressed &&
       p.meleeCooldownTimer <= 0 &&
@@ -1445,7 +1573,7 @@ export class GameEngine {
     }
 
     // Trigger Toy Spring throw
-    if (!eatingTarget && frame.dartPressed && p.dartCooldownTimer <= 0) {
+    if (!isHealing && !eatingTarget && frame.dartPressed && p.dartCooldownTimer <= 0) {
       this.performDartAttack(p);
     }
   }
@@ -1686,6 +1814,174 @@ export class GameEngine {
         p.z = supportZ;
       }
     }
+  }
+
+  /**
+   * Resolves Healing Pack self-licking toggle & gradual HP recovery (5 HP/s by default).
+   * - Pressing the Heal button while grounded with pack charge starts grooming.
+   * - Pressing Heal again, moving, jumping, dashing, attacking, taking damage, reaching max HP,
+   *   or exhausting the pack stops grooming cleanly without wasting remaining charge.
+   */
+  private resolvePlayerHealing(
+    p: PlayerState,
+    frame: PlayerControlFrame,
+    dt: number
+  ): boolean {
+    const grounded =
+      p.jumpPhase !== 'crouch' &&
+      p.jumpPhase !== 'airborne' &&
+      Math.abs(p.z - p.groundZ) <= 6;
+
+    const wantsMoveOrAction =
+      Boolean(frame.directMoveVector) ||
+      frame.moveTaps > 0 ||
+      (frame.gestureMoveSpeed !== undefined && frame.gestureMoveSpeed > 20) ||
+      (frame.gestureSpeedRatio !== undefined && frame.gestureSpeedRatio > 0.12) ||
+      Boolean(frame.jumpPressed) ||
+      Boolean(frame.dashPressed) ||
+      p.dashTimer > 0 ||
+      frame.meleePressed ||
+      frame.dartPressed;
+
+    if (p.isHealing) {
+      // Pressing Heal again, taking damage, leaving the ground, or performing any movement/action cancels grooming
+      if (
+        frame.healPressed ||
+        p.hp <= 0 ||
+        !grounded ||
+        p.hurtFlashTimer > 0.04 ||
+        wantsMoveOrAction ||
+        p.healPackRemaining <= 0.01
+      ) {
+        p.isHealing = false;
+        return false;
+      }
+    } else {
+      if (!frame.healPressed) return false;
+      if (p.hp <= 0 || !grounded || p.dashTimer > 0 || p.hurtFlashTimer > 0.04) {
+        return false;
+      }
+      if (p.healPackRemaining <= 0.01) {
+        if (p.healNoticeCooldown <= 0) {
+          p.healNoticeCooldown = 1.25;
+          this.foodNoticeEvents.push({
+            id: this.nextEntityId++,
+            playerId: p.id,
+            pos: { x: p.pos.x, y: p.pos.y },
+            z: p.z,
+            text: 'NO HEAL PACK!',
+            kind: 'empty',
+            timer: 0,
+            duration: 0.95,
+          });
+        }
+        return false;
+      }
+      if (p.hp >= this.config.maxHp - 0.01) {
+        p.hp = this.config.maxHp;
+        if (p.healNoticeCooldown <= 0) {
+          p.healNoticeCooldown = 1.25;
+          this.foodNoticeEvents.push({
+            id: this.nextEntityId++,
+            playerId: p.id,
+            pos: { x: p.pos.x, y: p.pos.y },
+            z: p.z,
+            text: 'FULL HP!',
+            kind: 'finished',
+            timer: 0,
+            duration: 0.9,
+          });
+        }
+        return false;
+      }
+
+      // Begin self-licking healing! Cancel any treat eating cleanly.
+      p.isHealing = true;
+      p.isEating = false;
+      p.eatingTreatId = null;
+      p.eatingFeeder = false;
+      p.eatHoldGraceTimer = 0;
+      p.healPhase = 0;
+      p.healGroomSide = p.healGroomSide === 1 ? -1 : 1;
+      p.healSoundTimer = 0.06;
+      p.healParticleTimer = 0.04;
+    }
+
+    // Active self-licking HP restoration (default 5 HP/s, 1:1 from healPackRemaining)
+    const healRate = Math.max(1, this.config.tomeHealRate);
+    const roomLeft = Math.max(0, this.config.maxHp - p.hp);
+    const healed = Math.min(healRate * dt, roomLeft, p.healPackRemaining);
+    p.hp = Math.min(this.config.maxHp, p.hp + healed);
+    p.healPackRemaining = Math.max(0, p.healPackRemaining - healed);
+
+    // Smooth grooming cadence (~2.8 beats/sec: 3 rhythmic paw licks + 1 face/cheek wash)
+    p.healPhase += dt * 2.8;
+
+    // Gentle rhythmic grooming lick + soothing purr chime
+    if (p.healSoundTimer <= 0) {
+      p.healSoundTimer = 0.36;
+      this.sounds.onHealLick?.(this.soundAt(p.pos, p));
+    }
+
+    // Soft rising emerald-mint & warm blush healing sparkles around the cat
+    if (p.healParticleTimer <= 0) {
+      p.healParticleTimer = 0.15;
+      const healColors = ['#34d399', '#6ee7b7', '#a7f3d0', '#fbcfe8'];
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 8 + Math.random() * 14;
+      this.particles.push({
+        pos: {
+          x: p.pos.x + Math.cos(ang) * rad,
+          y: p.pos.y + Math.sin(ang) * rad,
+        },
+        z: p.z + 10 + Math.random() * 18,
+        vel: {
+          x: Math.cos(ang) * 18 + (Math.random() - 0.5) * 16,
+          y: Math.sin(ang) * 18 + (Math.random() - 0.5) * 16,
+        },
+        radius: 2.6 + Math.random() * 2.1,
+        color: healColors[Math.floor(Math.random() * healColors.length)],
+        alpha: 0.9,
+        timer: 0,
+        duration: 0.42 + Math.random() * 0.2,
+      });
+    }
+
+    // Auto-stop without wasting remaining charge when HP hits max or pack runs out
+    if (p.healPackRemaining <= 0.01) {
+      p.healPackRemaining = 0;
+      p.isHealing = false;
+      this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
+      this.spawnBurstParticles(p.pos, '#34d399', 12, 165, p.z + 18);
+      this.spawnBurstParticles(p.pos, '#d1fae5', 8, 125, p.z + 20);
+      this.foodNoticeEvents.push({
+        id: this.nextEntityId++,
+        playerId: p.id,
+        pos: { x: p.pos.x, y: p.pos.y },
+        z: p.z,
+        text: 'PACK USED!',
+        kind: 'finished',
+        timer: 0,
+        duration: 1.0,
+      });
+    } else if (p.hp >= this.config.maxHp - 0.01) {
+      p.hp = this.config.maxHp;
+      p.isHealing = false;
+      this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
+      this.spawnBurstParticles(p.pos, '#6ee7b7', 10, 155, p.z + 18);
+      this.foodNoticeEvents.push({
+        id: this.nextEntityId++,
+        playerId: p.id,
+        pos: { x: p.pos.x, y: p.pos.y },
+        z: p.z,
+        text: 'FULL HP!',
+        kind: 'finished',
+        timer: 0,
+        duration: 0.95,
+      });
+    }
+
+    return p.isHealing;
   }
 
   /**
@@ -2463,6 +2759,7 @@ export class GameEngine {
     }
 
     target.hp = Math.max(0, target.hp - damage);
+    target.isHealing = false;
     target.hurtFlashTimer = 0.16;
     target.vel.x += knockbackX;
     target.vel.y += knockbackY;
@@ -3556,33 +3853,16 @@ export class GameEngine {
         if (Math.abs(p.z - tome.z) > 46) continue;
         const dist = Math.hypot(p.pos.x - tome.pos.x, p.pos.y - tome.pos.y);
         if (dist <= p.radius + tome.radius + 4) {
-          const buff: CatBuffKind = Math.random() < 0.5 ? 'zoomies' : 'nine-lives';
-          const duration = Math.max(1, this.config.tomeBuffDuration);
-          p.activeBuff = buff;
-          p.buffTimer = duration;
-          p.buffMaxDuration = duration;
-          p.shieldBlockTimer = 0;
+          const roll = Math.random();
+          const buff: CatBuffKind =
+            roll < 1 / 3
+              ? 'zoomies'
+              : roll < 2 / 3
+                ? 'nine-lives'
+                : 'healing-pack';
 
           pickedIds.add(tome.id);
-          this.sounds.onTomePickup?.(this.soundAt(p.pos, p), buff);
-
-          if (buff === 'zoomies') {
-            this.spawnBurstParticles(p.pos, '#ff9f1c', 18, 250, p.z + 18);
-            this.spawnBurstParticles(p.pos, '#ffe066', 14, 210, p.z + 20);
-          } else {
-            this.spawnBurstParticles(p.pos, '#64dfdf', 18, 240, p.z + 18);
-            this.spawnBurstParticles(p.pos, '#ffffff', 12, 200, p.z + 20);
-          }
-
-          this.buffPickupEvents.push({
-            id: this.nextEntityId++,
-            playerId: p.id,
-            buff,
-            pos: { x: p.pos.x, y: p.pos.y },
-            z: p.z,
-            timer: 0,
-            duration: 0.85,
-          });
+          this.grantTomeBuff(p.id, buff);
           break;
         }
       }
