@@ -34,9 +34,17 @@ export interface GameConfig {
 
   // Movement, Impulse & Ground Friction
   maxSpeed: number;
+  controlMomentum: number; // keyboard/controller momentum [0..1]: 0 = instant stop & snap, >0 = glide
+  brakeEnabled: boolean; // enables keyboard/controller brake (gesture squat brake is unaffected)
   tapImpulse: number; // momentum/velocity boost applied along facing per Move press (px/s)
   friction: number; // ground friction damping rate (1/s): higher stops faster, lower glides longer
   brakePower: number; // speed reduction per Brake tap (scales with brake tap freq)
+
+  // Dash (keyboard/controller)
+  dashEnabled: boolean;
+  dashSpeed: number;
+  dashDuration: number;
+  dashCooldown: number;
 
   // Melee Attack
   meleeDamage: number;
@@ -69,6 +77,12 @@ export interface GameConfig {
 export interface PlayerControlFrame {
   /** Normalized or raw aim vector. Null when stick/keys are neutral (keeps previous facing). */
   aimVector: Vec2 | null;
+  /**
+   * Direct directional movement vector from keyboard / controller stick or D-pad.
+   * Normalized unit vector when held, null when neutral.
+   * Undefined when driven purely by gesture / practice bot (keeps impulse + friction physics).
+   */
+  directMoveVector?: Vec2 | null;
   /** Optional continuous angular turn velocity in rad/s (- = Counterclockwise, + = Clockwise). */
   angularVelocity?: number;
   /** Number of discrete Move button presses since last frame */
@@ -83,6 +97,8 @@ export interface PlayerControlFrame {
   brakeTaps: number;
   /** Optional continuous brake intensity [0..1.5] from squat depth & drop speed */
   gestureBrakeRatio?: number;
+  /** Rising-edge Dash press (keyboard/controller) */
+  dashPressed?: boolean;
   /** Rising-edge Melee attack press */
   meleePressed: boolean;
   /** Rising-edge toy spring throw press */
@@ -92,6 +108,7 @@ export interface PlayerControlFrame {
 export type BindableAction =
   | 'move'
   | 'brake'
+  | 'dash'
   | 'melee'
   | 'dart'
   | 'up'
@@ -106,6 +123,7 @@ export interface KeyboardBindings {
   right: string;
   move: string;
   brake: string;
+  dash: string;
   melee: string;
   dart: string;
 }
@@ -123,6 +141,7 @@ export interface GamepadBindings {
   /** Action button indices */
   move: number;
   brake: number;
+  dash: number;
   melee: number;
   dart: number;
 }
@@ -140,6 +159,10 @@ export interface PlayerState {
   accentColor: string;
   pos: Vec2;
   vel: Vec2;
+  /** Self-propelled velocity for direct keyboard/controller movement (separate from knockback) */
+  selfVel: Vec2;
+  /** External knockback velocity that decays independently when controlMomentum is 0 */
+  knockbackVel: Vec2;
   /** Smoothed stride impulse reservoir so discrete Move taps accelerate smoothly without 1-frame stutter */
   impulsePool: Vec2;
   radius: number;
@@ -156,8 +179,12 @@ export interface PlayerState {
   currentTurnRate: number; // rad/s (- = CCW, + = CW)
   gestureBrakeAudioCooldown: number;
   gestureStepDustTimer: number;
+  directStepAudioTimer: number;
 
-  // Combat cooldowns & visual states
+  // Dash & combat cooldowns & visual states
+  dashTimer: number;
+  dashCooldownTimer: number;
+  dashDir: Vec2;
   meleeCooldownTimer: number;
   dartCooldownTimer: number;
   hurtFlashTimer: number;

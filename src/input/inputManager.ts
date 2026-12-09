@@ -360,7 +360,7 @@ export class InputManager {
     let aimX = 0;
     let aimY = 0;
 
-    // 1. Keyboard directional facing
+    // 1. Keyboard directional movement & facing (supports 8-way diagonals, e.g. Up+Right = NE)
     if (this.heldKeys.has(kb.left)) aimX -= 1;
     if (this.heldKeys.has(kb.right)) aimX += 1;
     if (this.heldKeys.has(kb.up)) aimY -= 1;
@@ -368,6 +368,7 @@ export class InputManager {
 
     let moveTaps = this.keyTapCounts.get(kb.move) ?? 0;
     let brakeTaps = this.keyTapCounts.get(kb.brake) ?? 0;
+    let dashPressed = (this.keyTapCounts.get(kb.dash) ?? 0) > 0;
     let meleePressed = (this.keyTapCounts.get(kb.melee) ?? 0) > 0;
     let dartPressed = (this.keyTapCounts.get(kb.dart) ?? 0) > 0;
 
@@ -406,6 +407,7 @@ export class InputManager {
 
       if (justPressed(gpBind.move)) moveTaps += 1;
       if (justPressed(gpBind.brake)) brakeTaps += 1;
+      if (justPressed(gpBind.dash)) dashPressed = true;
       if (justPressed(gpBind.melee)) meleePressed = true;
       if (justPressed(gpBind.dart)) dartPressed = true;
     }
@@ -417,8 +419,10 @@ export class InputManager {
     if (!gestureFrame) {
       return {
         aimVector: kbGpAim,
+        directMoveVector: kbGpAim,
         moveTaps,
         brakeTaps,
+        dashPressed,
         meleePressed,
         dartPressed,
       };
@@ -426,6 +430,7 @@ export class InputManager {
 
     return {
       aimVector: kbGpAim ?? gestureFrame.aimVector,
+      directMoveVector: kbGpAim ?? undefined,
       angularVelocity: kbGpAim ? undefined : gestureFrame.angularVelocity,
       moveTaps: moveTaps + gestureFrame.moveTaps,
       gestureMoveSpeed: gestureFrame.gestureMoveSpeed,
@@ -433,6 +438,7 @@ export class InputManager {
       gestureSpeedRatio: gestureFrame.gestureSpeedRatio,
       brakeTaps: brakeTaps + gestureFrame.brakeTaps,
       gestureBrakeRatio: gestureFrame.gestureBrakeRatio,
+      dashPressed: dashPressed || gestureFrame.dashPressed,
       meleePressed: meleePressed || gestureFrame.meleePressed,
       dartPressed: dartPressed || gestureFrame.dartPressed,
     };
@@ -441,8 +447,10 @@ export class InputManager {
   private emptyFrame(): PlayerControlFrame {
     return {
       aimVector: null,
+      directMoveVector: null,
       moveTaps: 0,
       brakeTaps: 0,
+      dashPressed: false,
       meleePressed: false,
       dartPressed: false,
     };
