@@ -467,7 +467,7 @@ export class Overlay2DHud {
     for (const p of engine.players) {
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
       const baseOverhead =
-        p.hp <= 0 ? 42 : p.breed === 'milky' ? 80 : 64 + 10 * sit;
+        p.hp <= 0 ? 42 : p.breed === 'milky' ? 78 + 8 * sit : 64 + 10 * sit;
       const overheadHeight = p.z + baseOverhead + this.buffBarLift[p.id];
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
