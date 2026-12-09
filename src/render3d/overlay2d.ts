@@ -1,6 +1,13 @@
 import { GameEngine, MAX_ENERGY } from '../engine';
 import { hexToRgb, View } from '../render/view';
-import { ClashEffect, ExplosionEffect, TreatStickEntity } from '../types';
+import {
+  BuffPickupEvent,
+  ClashEffect,
+  ExplosionEffect,
+  PropBreakEvent,
+  ShieldBlockEvent,
+  TreatStickEntity,
+} from '../types';
 import { ObliqueOrthoCameraRig } from './camera';
 
 interface FloatText3D {
@@ -19,6 +26,7 @@ const HIT_WORDS = ['HISS!', 'MRRP?!', 'BONK!', 'MEOW!', 'MROW!', 'PFFT!', 'NYA!'
 const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
 const LICK_WORDS = ['MLEM!', 'NOM~', 'YUM!', 'PURR~'];
 const CLASH_WORDS = ['CLASH!', 'PARRY!', 'CLANG!'];
+const SHIELD_WORDS = ['IMMUNE!', 'BLOCKED!', 'NOPE!', 'NINE LIVES!'];
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 const rgba = (hex: string, a: number): string => `rgba(${hexToRgb(hex)},${a})`;
@@ -45,9 +53,15 @@ export class Overlay2DHud {
   private seenExplosions = new WeakSet<ExplosionEffect>();
   private seenClashes = new WeakSet<ClashEffect>();
   private seenOpenedTreats = new WeakSet<TreatStickEntity>();
+  private seenBuffPickups = new WeakSet<BuffPickupEvent>();
+  private seenPropBreaks = new WeakSet<PropBreakEvent>();
+  private seenShieldBlocks = new WeakSet<ShieldBlockEvent>();
   private hasOpenedTreatOnce = false;
   private hasEatenTreatOnce = false;
+  private hasBrokenBoxOnce = false;
+  private hasPushedPropOnce = false;
   private lickWordCooldown: [number, number] = [0, 0];
+  private buffBarLift: [number, number] = [0, 0];
   private lastSimTime = 0;
 
   public shake = 0;
@@ -81,6 +95,15 @@ export class Overlay2DHud {
     for (const t of engine.treats) {
       if (t.opened) this.seenOpenedTreats.add(t);
     }
+    for (const ev of engine.buffPickupEvents) {
+      this.seenBuffPickups.add(ev);
+    }
+    for (const ev of engine.propBreakEvents) {
+      this.seenPropBreaks.add(ev);
+    }
+    for (const ev of engine.shieldBlockEvents) {
+      this.seenShieldBlocks.add(ev);
+    }
   }
 
   public clearTransient(engine: GameEngine): void {
@@ -88,6 +111,7 @@ export class Overlay2DHud {
     this.shake = 0;
     this.flash = 0;
     this.lickWordCooldown = [0, 0];
+    this.buffBarLift = [0, 0];
     this.prevHp = [engine.players[0].hp, engine.players[1].hp];
   }
 
@@ -131,6 +155,16 @@ export class Overlay2DHud {
     }
 
     for (const p of engine.players) {
+      // Smoothly lift overhead HP/Energy bar above the cat's 3D Fire Crown / Shield Halo so they never overlap
+      const targetLift =
+        p.hp > 0 && p.activeBuff && p.buffTimer > 0
+          ? p.activeBuff === 'zoomies'
+            ? 24
+            : 20
+          : 0;
+      this.buffBarLift[p.id] +=
+        (targetLift - this.buffBarLift[p.id]) * Math.min(1, dt * 14);
+
       const lost = this.prevHp[p.id] - p.hp;
       if (lost > 0.01) {
         this.texts.push({
@@ -218,6 +252,65 @@ export class Overlay2DHud {
       }
     }
 
+    // Pop callouts for broken mystery boxes & shattered table/sofa props
+    for (const ev of engine.propBreakEvents) {
+      if (this.seenPropBreaks.has(ev)) continue;
+      this.seenPropBreaks.add(ev);
+      if (ev.kind === 'box') this.hasBrokenBoxOnce = true;
+      else this.hasPushedPropOnce = true;
+      this.shake = Math.max(this.shake, ev.kind === 'box' ? 3.2 : 4.2);
+
+      const breakText = ev.droppedTome
+        ? 'MEOWGIC TOME!'
+        : ev.kind === 'water-cup'
+          ? 'SPLASH! CRASH!'
+          : ev.kind === 'remote'
+            ? 'SMASH!'
+            : ev.kind === 'coffee-mug'
+              ? 'CRASH!'
+              : 'CRUNCH!';
+      const breakColor = ev.droppedTome
+        ? '#9333ea'
+        : ev.kind === 'water-cup'
+          ? '#0284c7'
+          : '#d97706';
+      this.texts.push({
+        worldX: ev.pos.x,
+        worldY: ev.z + 36,
+        worldZ: ev.pos.y,
+        vx: 0,
+        text: breakText,
+        color: breakColor,
+        life: 0,
+        max: ev.droppedTome ? 1.15 : 0.85,
+        comic: true,
+      });
+    }
+
+    // Brief golden flash when a cat absorbs a Meowgic Tome (status is shown purely visually via 3D aura!)
+    for (const ev of engine.buffPickupEvents) {
+      if (this.seenBuffPickups.has(ev)) continue;
+      this.seenBuffPickups.add(ev);
+      this.flash = Math.max(this.flash, 0.14);
+    }
+
+    // Pop crisp immunity callout when Nine Lives Shield blocks an incoming hit
+    for (const ev of engine.shieldBlockEvents) {
+      if (this.seenShieldBlocks.has(ev)) continue;
+      this.seenShieldBlocks.add(ev);
+      this.texts.push({
+        worldX: ev.pos.x + (Math.random() - 0.5) * 14,
+        worldY: ev.z + 64,
+        worldZ: ev.pos.y,
+        vx: (Math.random() - 0.5) * 20,
+        text: SHIELD_WORDS[Math.floor(Math.random() * SHIELD_WORDS.length)],
+        color: '#0284c7',
+        life: 0,
+        max: 0.85,
+        comic: true,
+      });
+    }
+
     this.shake *= Math.exp(-dt * 13);
     if (this.shake < 0.05) this.shake = 0;
     this.flash = Math.max(0, this.flash - dt * 3);
@@ -249,8 +342,9 @@ export class Overlay2DHud {
     // projected from each cat's 3D head-top position (gliding up cleanly when sitting upright)!
     for (const p of engine.players) {
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const overheadHeight =
-        p.z + (p.hp <= 0 ? 42 : p.breed === 'milky' ? 89 : 64 + 10 * sit);
+      const baseOverhead =
+        p.hp <= 0 ? 42 : p.breed === 'milky' ? 89 : 64 + 10 * sit;
+      const overheadHeight = p.z + baseOverhead + this.buffBarLift[p.id];
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
         overheadHeight,
@@ -345,8 +439,15 @@ export class Overlay2DHud {
       ctx.restore();
     }
 
+    // Opening-round beginner hints only appear during the first 5 seconds, fading out cleanly!
+    const OPENING_HINT_DURATION = 5.0;
+    const hintAlpha =
+      engine.simTime < OPENING_HINT_DURATION
+        ? clamp01((OPENING_HINT_DURATION - engine.simTime) / 0.8)
+        : 0;
+
     // 1b. Floor cat treat stick food-remaining bars (placed below the stick so licking stays unobstructed)
-    //     & one-time proximity hints that disappear after first trigger
+    //     & opening-round hints that disappear after 5 seconds
     for (const treat of engine.treats) {
       const screen = cameraRig.projectWorldToScreen(
         treat.pos.x,
@@ -354,10 +455,6 @@ export class Overlay2DHud {
         treat.pos.y,
         cw,
         ch
-      );
-      const nearestDist = Math.min(
-        Math.hypot(engine.players[0].pos.x - treat.pos.x, engine.players[0].pos.y - treat.pos.y),
-        Math.hypot(engine.players[1].pos.x - treat.pos.x, engine.players[1].pos.y - treat.pos.y)
       );
 
       ctx.save();
@@ -387,7 +484,8 @@ export class Overlay2DHud {
           ctx.fill();
         }
 
-        if (!this.hasEatenTreatOnce && nearestDist < 95 && treat.activeEaters === 0) {
+        if (hintAlpha > 0 && !this.hasEatenTreatOnce && treat.activeEaters === 0) {
+          ctx.globalAlpha = hintAlpha;
           ctx.font = '800 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
@@ -397,7 +495,8 @@ export class Overlay2DHud {
           ctx.fillStyle = '#a9f5bb';
           ctx.fillText('HOLD MELEE', 0, barY + th + 3);
         }
-      } else if (!this.hasOpenedTreatOnce && nearestDist < 105) {
+      } else if (hintAlpha > 0 && !this.hasOpenedTreatOnce) {
+        ctx.globalAlpha = hintAlpha;
         ctx.font = '800 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
@@ -409,6 +508,54 @@ export class Overlay2DHud {
       }
 
       ctx.restore();
+    }
+
+    // 1c. Opening-only hints (first 5 seconds) for Breakable Mystery Boxes & Pushable Table/Sofa Props
+    if (hintAlpha > 0) {
+      if (!this.hasBrokenBoxOnce) {
+        for (const box of engine.boxes) {
+          const screen = cameraRig.projectWorldToScreen(box.pos.x, 0, box.pos.y, cw, ch);
+          ctx.save();
+          ctx.globalAlpha = hintAlpha;
+          ctx.translate(screen.x, screen.y);
+          ctx.scale(s, s);
+          ctx.font = '800 7.4px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = 'rgba(14,16,26,0.92)';
+          ctx.strokeText('ATTACK TO BREAK', 0, 18);
+          ctx.fillStyle = '#ffe566';
+          ctx.fillText('ATTACK TO BREAK', 0, 18);
+          ctx.restore();
+        }
+      }
+
+      if (!this.hasPushedPropOnce) {
+        for (const prop of engine.pushableProps) {
+          if (prop.state !== 'on-surface') continue;
+          const screen = cameraRig.projectWorldToScreen(
+            prop.pos.x,
+            prop.z + 22,
+            prop.pos.y,
+            cw,
+            ch
+          );
+          ctx.save();
+          ctx.globalAlpha = hintAlpha;
+          ctx.translate(screen.x, screen.y);
+          ctx.scale(s, s);
+          ctx.font = '800 7.2px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = 'rgba(14,16,26,0.92)';
+          ctx.strokeText('MELEE TO PUSH OFF', 0, -4);
+          ctx.fillStyle = '#7ce8ff';
+          ctx.fillText('MELEE TO PUSH OFF', 0, -4);
+          ctx.restore();
+        }
+      }
     }
 
     // 2. Floating damage numbers & comic hit speech bubbles projected from 3D

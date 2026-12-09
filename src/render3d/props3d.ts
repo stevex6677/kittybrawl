@@ -4,9 +4,12 @@ import { GameEngine } from '../engine';
 import { BREEDS } from '../render/cat';
 import {
   BombEntity,
+  BreakableBoxEntity,
   DartProjectile,
   ExplosionEffect,
+  MagicTomeEntity,
   PlayerId,
+  PushablePropEntity,
   SlashEffect,
   TreatFlavor,
   TreatStickEntity,
@@ -152,6 +155,101 @@ const TREAT_FLAVOR_COLORS: Record<
     puree: '#fae0a8',
   },
 };
+
+function makeMysteryBoxFaceTexture(): THREE.CanvasTexture {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const g = c.getContext('2d');
+  if (!g) throw new Error('2D context unavailable');
+
+  // Warm corrugated kraft cardboard base
+  const grad = g.createLinearGradient(0, 0, S, S);
+  grad.addColorStop(0, '#deb37c');
+  grad.addColorStop(0.5, '#cc9a5e');
+  grad.addColorStop(1, '#b68145');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, S, S);
+
+  // Subtle cardboard corrugation lines
+  g.fillStyle = 'rgba(92, 54, 18, 0.1)';
+  for (let y = 0; y < S; y += 6) {
+    g.fillRect(0, y, S, 2);
+  }
+
+  // Thick royal-purple + gold border trim so it pops unmistakably from static decor
+  g.strokeStyle = '#6d28d9';
+  g.lineWidth = 10;
+  g.strokeRect(5, 5, S - 10, S - 10);
+  g.strokeStyle = '#ffd166';
+  g.lineWidth = 3;
+  g.strokeRect(12, 12, S - 24, S - 24);
+
+  // Diagonal magic tape stripe across center
+  g.fillStyle = 'rgba(124, 58, 237, 0.28)';
+  g.fillRect(0, S / 2 - 14, S, 28);
+
+  // Glowing golden "?" mystery badge in the middle
+  const glow = g.createRadialGradient(S / 2, S / 2, 4, S / 2, S / 2, 42);
+  glow.addColorStop(0, 'rgba(255, 236, 153, 0.85)');
+  glow.addColorStop(0.6, 'rgba(199, 125, 255, 0.35)');
+  glow.addColorStop(1, 'rgba(199, 125, 255, 0)');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, S, S);
+
+  g.font = '900 72px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineWidth = 8;
+  g.strokeStyle = '#3b1066';
+  g.strokeText('?', S / 2, S / 2 + 4);
+  g.fillStyle = '#ffe566';
+  g.fillText('?', S / 2, S / 2 + 4);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeTomePageTexture(): THREE.CanvasTexture {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const g = c.getContext('2d');
+  if (!g) throw new Error('2D context unavailable');
+
+  g.fillStyle = '#fff7e0';
+  g.fillRect(0, 0, S, S);
+  g.strokeStyle = '#d4a359';
+  g.lineWidth = 4;
+  g.strokeRect(6, 6, S - 12, S - 12);
+
+  // Glowing arcane cat-paw & star glyph on the open spellbook page
+  g.fillStyle = '#9333ea';
+  g.beginPath();
+  g.ellipse(S / 2, S / 2 + 12, 22, 17, 0, 0, Math.PI * 2);
+  g.fill();
+  for (const [tx, ty] of [
+    [-20, -14],
+    [-7, -23],
+    [7, -23],
+    [20, -14],
+  ]) {
+    g.beginPath();
+    g.arc(S / 2 + tx, S / 2 + ty, 8.5, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  g.fillStyle = '#f59e0b';
+  g.fillRect(16, S - 22, S - 32, 5);
+  g.fillRect(24, 16, S - 48, 4);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 /** Fluffy pinched fur-tuft geometry for melee scratch hit bursts. */
 function buildFurTuftGeometry(): THREE.BufferGeometry {
@@ -300,6 +398,42 @@ interface TreatSlot {
   flavor: TreatFlavor;
 }
 
+interface BoxSlot {
+  group: THREE.Group;
+  crateGroup: THREE.Group;
+  shadow: THREE.Mesh;
+  glowRing: THREE.Mesh;
+  glowRingMat: THREE.MeshBasicMaterial;
+  sparkleOrb: THREE.Mesh;
+}
+
+interface PushablePropSlot {
+  group: THREE.Group;
+  propGroup: THREE.Group;
+  waterCupGroup: THREE.Group;
+  remoteGroup: THREE.Group;
+  coffeeMugGroup: THREE.Group;
+  shadow: THREE.Mesh;
+  ringGroup: THREE.Group;
+  ringMesh: THREE.Mesh;
+  ringMat: THREE.MeshBasicMaterial;
+  arrowPivot: THREE.Group;
+  arrowMesh: THREE.Mesh;
+  arrowMat: THREE.MeshBasicMaterial;
+}
+
+interface TomeSlot {
+  group: THREE.Group;
+  bookGroup: THREE.Group;
+  leftWing: THREE.Group;
+  rightWing: THREE.Group;
+  runeGlow: THREE.Mesh;
+  starsGroup: THREE.Group;
+  shadow: THREE.Mesh;
+  haloRing: THREE.Mesh;
+  haloRingMat: THREE.MeshBasicMaterial;
+}
+
 interface SplashDroplet {
   x: number;
   y: number;
@@ -335,11 +469,16 @@ export class PropsAndVfx3D {
   private readonly gashBladeGeo: THREE.BufferGeometry;
   private readonly throwRingGeo: THREE.BufferGeometry;
   private readonly trailTex: THREE.CanvasTexture;
+  private readonly mysteryBoxTex: THREE.CanvasTexture;
+  private readonly tomePageTex: THREE.CanvasTexture;
   private readonly shadowTex: THREE.Texture;
 
   private readonly springSlots: SpringSlot[] = [];
   private readonly balloonSlots: BalloonSlot[] = [];
   private readonly treatSlots: TreatSlot[] = [];
+  private readonly boxSlots: BoxSlot[] = [];
+  private readonly pushablePropSlots: PushablePropSlot[] = [];
+  private readonly tomeSlots: TomeSlot[] = [];
   private readonly scratchRigs: [ClawScratchRig, ClawScratchRig];
   private readonly impactGashes: ScratchImpactGash[] = [];
   private readonly throwRings: {
@@ -389,6 +528,8 @@ export class PropsAndVfx3D {
     this.treatTubeGeo = this.track(buildTreatTubeGeometry());
     this.puddleGeo = this.track(new THREE.CircleGeometry(1, 24));
     this.trailTex = this.track(makeSwooshTrailTexture());
+    this.mysteryBoxTex = this.track(makeMysteryBoxFaceTexture());
+    this.tomePageTex = this.track(makeTomePageTexture());
 
     // Razor diamond blade for on-hit 4-claw cross-gash impact flash
     const gashShape = new THREE.Shape();
@@ -574,6 +715,9 @@ export class PropsAndVfx3D {
     this.updateSprings(engine, simDt, time, throwInfos);
     this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
     this.updateTreatSticks(engine.treats, time);
+    this.updateBreakableBoxes(engine.boxes, time);
+    this.updatePushableProps(engine.pushableProps, time);
+    this.updateTomes(engine.tomes, time);
     this.detectAndSpawnSplashes(engine, onBalloonSplashCat);
     this.updateSplashesAndPuddles(engine, simDt);
     this.updateClawScratchesAndFurHits(engine, simDt, scratchInfos);
@@ -1243,6 +1387,697 @@ export class PropsAndVfx3D {
 
     for (let i = treats.length; i < this.treatSlots.length; i++) {
       this.treatSlots[i].group.visible = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2c. Breakable Floor Mystery Boxes (Melee or Toy Spring Smashes Them)
+  // ---------------------------------------------------------------------------
+
+  private ensureBoxSlot(index: number): BoxSlot {
+    while (this.boxSlots.length <= index) {
+      const group = new THREE.Group();
+      const crateGroup = new THREE.Group();
+
+      const boxMat = this.track(
+        new THREE.MeshStandardMaterial({
+          map: this.mysteryBoxTex,
+          roughness: 0.62,
+          metalness: 0.05,
+        })
+      );
+      const tapeMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: '#7c3aed',
+          emissive: '#4c1d95',
+          emissiveIntensity: 0.35,
+          roughness: 0.32,
+          metalness: 0.15,
+        })
+      );
+      const goldMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: '#ffd166',
+          emissive: '#b45309',
+          emissiveIntensity: 0.38,
+          roughness: 0.22,
+          metalness: 0.65,
+        })
+      );
+
+      const cube = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(28, 25, 28)),
+        boxMat
+      );
+      cube.position.y = 12.5;
+      cube.castShadow = true;
+      cube.receiveShadow = true;
+      crateGroup.add(cube);
+
+      // Decorative purple-gold crossed ribbon/tape lid strips
+      const strapA = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(29.2, 2.2, 5.2)),
+        tapeMat
+      );
+      strapA.position.y = 24.4;
+      const strapB = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(5.2, 2.2, 29.2)),
+        tapeMat
+      );
+      strapB.position.y = 24.4;
+      const topBow = new THREE.Mesh(
+        this.track(new THREE.OctahedronGeometry(3.6, 0)),
+        goldMat
+      );
+      topBow.position.y = 27.6;
+      topBow.scale.set(1.2, 0.75, 1.2);
+      crateGroup.add(strapA, strapB, topBow);
+
+      // Floating subtle magic mote above the box hinting at Meowgic Tome inside
+      const sparkleOrb = new THREE.Mesh(
+        this.track(new THREE.OctahedronGeometry(2.4, 0)),
+        this.track(
+          new THREE.MeshBasicMaterial({
+            color: '#ffe566',
+            transparent: true,
+            opacity: 0.85,
+          })
+        )
+      );
+      sparkleOrb.position.set(0, 33, 0);
+      crateGroup.add(sparkleOrb);
+
+      group.add(crateGroup);
+
+      const shadow = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(46, 46)),
+        this.track(
+          new THREE.MeshBasicMaterial({
+            map: this.shadowTex,
+            transparent: true,
+            opacity: 0.68,
+            depthWrite: false,
+          })
+        )
+      );
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.set(2.5, 0.1, 3.0);
+      group.add(shadow);
+
+      const glowRingMat = this.track(
+        new THREE.MeshBasicMaterial({
+          color: '#ffd166',
+          transparent: true,
+          opacity: 0.52,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      const glowRing = new THREE.Mesh(
+        this.track(new THREE.RingGeometry(21.5, 24.8, 36)),
+        glowRingMat
+      );
+      glowRing.rotation.x = -Math.PI / 2;
+      glowRing.position.y = 0.16;
+      group.add(glowRing);
+
+      this.root.add(group);
+      this.boxSlots.push({
+        group,
+        crateGroup,
+        shadow,
+        glowRing,
+        glowRingMat,
+        sparkleOrb,
+      });
+    }
+    return this.boxSlots[index];
+  }
+
+  private updateBreakableBoxes(boxes: BreakableBoxEntity[], time: number): void {
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      const slot = this.ensureBoxSlot(i);
+      slot.group.visible = true;
+
+      const surfY = this.surfaceY(b.pos.x, b.pos.y);
+      slot.group.position.set(b.pos.x, surfY, b.pos.y);
+
+      const drop =
+        b.spawnAnimTimer > 0 ? Math.pow(b.spawnAnimTimer / 0.3, 2) * 130 : 0;
+      const landed = 1 - clamp01(drop / 130);
+
+      // Playful periodic mystery-box rattle/hop every ~2.4s so players know it's breakable!
+      const cycle = (time + b.id * 0.73) % 2.4;
+      const rattle = cycle < 0.42 ? Math.sin((cycle / 0.42) * Math.PI) : 0;
+      const rockZ = rattle * Math.sin(cycle * 38) * 0.13;
+      const hopY = rattle * 3.4;
+
+      slot.crateGroup.position.set(0, drop + hopY, 0);
+      slot.crateGroup.rotation.set(0, b.angle, rockZ);
+      const squash =
+        b.spawnAnimTimer > 0 && b.spawnAnimTimer < 0.08 ? 0.84 : 1.0;
+      slot.crateGroup.scale.set(
+        (1 / Math.sqrt(squash)) * (0.85 + 0.15 * landed),
+        squash * (0.85 + 0.15 * landed),
+        (1 / Math.sqrt(squash)) * (0.85 + 0.15 * landed)
+      );
+
+      slot.sparkleOrb.position.y = 33 + Math.sin(time * 4.5 + b.id) * 2.8;
+      slot.sparkleOrb.rotation.y = time * 3.2;
+      slot.sparkleOrb.rotation.x = time * 2.1;
+
+      slot.shadow.scale.setScalar(0.55 + 0.45 * landed);
+      slot.glowRingMat.opacity = (0.38 + Math.sin(b.pulsePhase * 1.4) * 0.16) * landed;
+      const ringScale = 1 + Math.sin(b.pulsePhase * 1.4) * 0.04;
+      slot.glowRing.scale.setScalar(ringScale);
+    }
+
+    for (let i = boxes.length; i < this.boxSlots.length; i++) {
+      this.boxSlots[i].group.visible = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2d. Pushable Furniture Props (Water Cup, TV Remote, Coffee Mug)
+  // ---------------------------------------------------------------------------
+
+  private ensurePushablePropSlot(index: number): PushablePropSlot {
+    while (this.pushablePropSlots.length <= index) {
+      const group = new THREE.Group();
+      const propGroup = new THREE.Group();
+
+      // 1) Tall Sparkling Water Cup (glass tumbler + vivid cyan water + ice cubes + straw)
+      const waterCupGroup = new THREE.Group();
+      const glassMat = this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: '#e6f9ff',
+          roughness: 0.05,
+          metalness: 0.02,
+          clearcoat: 1.0,
+          transparent: true,
+          opacity: 0.52,
+          depthWrite: false,
+        })
+      );
+      const waterMat = this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: '#29b6f6',
+          emissive: '#0277bd',
+          emissiveIntensity: 0.34,
+          roughness: 0.08,
+          clearcoat: 1.0,
+          transparent: true,
+          opacity: 0.85,
+        })
+      );
+      const iceMat = this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: '#ffffff',
+          emissive: '#b3e5fc',
+          emissiveIntensity: 0.25,
+          roughness: 0.12,
+          clearcoat: 1.0,
+        })
+      );
+      const strawMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: '#ff6b8b',
+          emissive: '#8f1d3b',
+          emissiveIntensity: 0.25,
+          roughness: 0.3,
+        })
+      );
+
+      const waterFill = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(6.0, 4.7, 13.5, 16)),
+        waterMat
+      );
+      waterFill.position.y = 7.4;
+      waterCupGroup.add(waterFill);
+
+      const ice1 = new THREE.Mesh(this.track(new THREE.BoxGeometry(3.2, 2.8, 3.2)), iceMat);
+      ice1.position.set(-1.6, 13.6, 1.0);
+      ice1.rotation.set(0.3, 0.5, 0.2);
+      const ice2 = new THREE.Mesh(this.track(new THREE.BoxGeometry(2.8, 2.6, 2.8)), iceMat);
+      ice2.position.set(1.8, 13.3, -1.2);
+      ice2.rotation.set(-0.2, 0.8, 0.35);
+      waterCupGroup.add(ice1, ice2);
+
+      const glassOuter = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(7.0, 5.4, 19.0, 18)),
+        glassMat
+      );
+      glassOuter.position.y = 9.5;
+      glassOuter.castShadow = true;
+      waterCupGroup.add(glassOuter);
+
+      const rim = new THREE.Mesh(
+        this.track(new THREE.TorusGeometry(6.9, 0.55, 8, 20)),
+        iceMat
+      );
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 19.0;
+      waterCupGroup.add(rim);
+
+      const straw = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(0.75, 0.75, 22, 8)),
+        strawMat
+      );
+      straw.position.set(2.2, 13.5, 0);
+      straw.rotation.z = -0.22;
+      waterCupGroup.add(straw);
+      propGroup.add(waterCupGroup);
+
+      // 2) Chunky TV Remote Control (sleek dark chassis + glowing red power button + colorful keys)
+      const remoteGroup = new THREE.Group();
+      const bodyMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: '#252932',
+          roughness: 0.32,
+          metalness: 0.18,
+        })
+      );
+      const remoteBody = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(10.8, 4.2, 26.0)),
+        bodyMat
+      );
+      remoteBody.position.y = 2.6;
+      remoteBody.castShadow = true;
+      remoteGroup.add(remoteBody);
+
+      // Glowing red power button at top
+      const powerBtn = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(1.75, 1.75, 1.0, 12)),
+        this.track(
+          new THREE.MeshBasicMaterial({ color: '#ff4d5a' })
+        )
+      );
+      powerBtn.position.set(-2.6, 5.0, -9.2);
+      remoteGroup.add(powerBtn);
+
+      // Bright cyan D-pad ring in middle
+      const dpad = new THREE.Mesh(
+        this.track(new THREE.TorusGeometry(2.6, 0.75, 8, 16)),
+        this.track(
+          new THREE.MeshStandardMaterial({
+            color: '#64dfdf',
+            emissive: '#1d9bf0',
+            emissiveIntensity: 0.45,
+            roughness: 0.25,
+          })
+        )
+      );
+      dpad.rotation.x = Math.PI / 2;
+      dpad.position.set(0, 5.0, -2.0);
+      remoteGroup.add(dpad);
+
+      // Colorful keypad buttons so the remote pops on dark or light furniture
+      const keyColors = ['#ffd166', '#80ed99', '#4cc9f0', '#f7f9fc'];
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          const btn = new THREE.Mesh(
+            this.track(new THREE.BoxGeometry(1.9, 0.9, 1.7)),
+            this.track(
+              new THREE.MeshStandardMaterial({
+                color: keyColors[(r * 3 + c) % keyColors.length],
+                emissive: keyColors[(r * 3 + c) % keyColors.length],
+                emissiveIntensity: 0.22,
+                roughness: 0.35,
+              })
+            )
+          );
+          btn.position.set((c - 1) * 2.8, 5.0, 3.6 + r * 3.1);
+          remoteGroup.add(btn);
+        }
+      }
+      propGroup.add(remoteGroup);
+
+      // 3) Glossy Coral-Cream Ceramic Coffee Mug with chunky handle & latte foam top
+      const coffeeMugGroup = new THREE.Group();
+      const mugGlazeMat = this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: '#ff8a65',
+          emissive: '#7f240b',
+          emissiveIntensity: 0.16,
+          roughness: 0.14,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.08,
+        })
+      );
+      const mugBody = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(6.8, 6.0, 15.5, 18)),
+        mugGlazeMat
+      );
+      mugBody.position.y = 7.75;
+      mugBody.castShadow = true;
+      coffeeMugGroup.add(mugBody);
+
+      const mugHandle = new THREE.Mesh(
+        this.track(new THREE.TorusGeometry(4.0, 1.25, 10, 14, Math.PI * 1.15)),
+        mugGlazeMat
+      );
+      mugHandle.rotation.z = -Math.PI / 2;
+      mugHandle.position.set(-6.4, 8.0, 0);
+      coffeeMugGroup.add(mugHandle);
+
+      const coffeeTop = new THREE.Mesh(
+        this.track(new THREE.CircleGeometry(6.1, 16)),
+        this.track(new THREE.MeshStandardMaterial({ color: '#6b3e26', roughness: 0.3 }))
+      );
+      coffeeTop.rotation.x = -Math.PI / 2;
+      coffeeTop.position.y = 15.6;
+      const foamDot = new THREE.Mesh(
+        this.track(new THREE.CircleGeometry(3.1, 12)),
+        this.track(new THREE.MeshStandardMaterial({ color: '#fff4e6', roughness: 0.4 }))
+      );
+      foamDot.rotation.x = -Math.PI / 2;
+      foamDot.position.y = 15.7;
+      coffeeMugGroup.add(coffeeTop, foamDot);
+      propGroup.add(coffeeMugGroup);
+
+      group.add(propGroup);
+
+      // Soft contact shadow directly underneath
+      const shadow = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(30, 30)),
+        this.track(
+          new THREE.MeshBasicMaterial({
+            map: this.shadowTex,
+            transparent: true,
+            opacity: 0.56,
+            depthWrite: false,
+          })
+        )
+      );
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.set(1.5, 0.25, 2.0);
+      group.add(shadow);
+
+      // Bright interactive pushable ring + animated edge-push directional chevron!
+      const ringGroup = new THREE.Group();
+      const ringMat = this.track(
+        new THREE.MeshBasicMaterial({
+          color: '#64dfdf',
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      const ringMesh = new THREE.Mesh(
+        this.track(new THREE.RingGeometry(14.5, 17.5, 32)),
+        ringMat
+      );
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.y = 0.35;
+      ringGroup.add(ringMesh);
+
+      const arrowPivot = new THREE.Group();
+      const arrowShape = new THREE.Shape();
+      arrowShape.moveTo(27, 0);
+      arrowShape.lineTo(19, -5.5);
+      arrowShape.lineTo(21.2, 0);
+      arrowShape.lineTo(19, 5.5);
+      arrowShape.closePath();
+      const arrowGeo = this.track(new THREE.ShapeGeometry(arrowShape));
+      arrowGeo.rotateX(Math.PI / 2);
+      const arrowMat = this.track(
+        new THREE.MeshBasicMaterial({
+          color: '#ffe066',
+          transparent: true,
+          opacity: 0.9,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      const arrowMesh = new THREE.Mesh(arrowGeo, arrowMat);
+      arrowMesh.position.y = 0.42;
+      arrowPivot.add(arrowMesh);
+      ringGroup.add(arrowPivot);
+
+      group.add(ringGroup);
+      this.root.add(group);
+
+      this.pushablePropSlots.push({
+        group,
+        propGroup,
+        waterCupGroup,
+        remoteGroup,
+        coffeeMugGroup,
+        shadow,
+        ringGroup,
+        ringMesh,
+        ringMat,
+        arrowPivot,
+        arrowMesh,
+        arrowMat,
+      });
+    }
+    return this.pushablePropSlots[index];
+  }
+
+  private updatePushableProps(props: PushablePropEntity[], time: number): void {
+    for (let i = 0; i < props.length; i++) {
+      const p = props[i];
+      const slot = this.ensurePushablePropSlot(i);
+      slot.group.visible = true;
+
+      slot.waterCupGroup.visible = p.kind === 'water-cup';
+      slot.remoteGroup.visible = p.kind === 'remote';
+      slot.coffeeMugGroup.visible = p.kind === 'coffee-mug';
+
+      const dropSpawn =
+        p.spawnAnimTimer > 0 ? Math.pow(p.spawnAnimTimer / 0.3, 2) * 85 : 0;
+      const landed = 1 - clamp01(dropSpawn / 85);
+
+      slot.group.position.set(p.pos.x, p.z, p.pos.y);
+
+      const idleWiggle =
+        p.state === 'on-surface' && Math.hypot(p.vel.x, p.vel.y) < 5
+          ? Math.sin(p.pulsePhase * 1.6) * 0.06
+          : 0;
+      const hitPop = p.hitFlashTimer > 0 ? 1 + (p.hitFlashTimer / 0.18) * 0.18 : 1;
+
+      slot.propGroup.position.set(0, dropSpawn, 0);
+      slot.propGroup.rotation.set(
+        p.tiltX + idleWiggle,
+        -p.angle,
+        p.tiltZ + idleWiggle * 0.6
+      );
+      slot.propGroup.scale.setScalar((0.82 + 0.18 * landed) * hitPop);
+
+      const onSurface = p.state === 'on-surface';
+      slot.ringGroup.visible = onSurface;
+      slot.shadow.visible = onSurface;
+      if (onSurface) {
+        slot.shadow.scale.setScalar(0.55 + 0.45 * landed);
+        const pulse = 0.5 + 0.5 * Math.sin(p.pulsePhase * 1.5);
+        slot.ringMat.color.set(p.hitFlashTimer > 0 ? '#ffffff' : '#64dfdf');
+        slot.ringMat.opacity = (0.48 + pulse * 0.32) * landed;
+        slot.ringMesh.scale.setScalar(1 + pulse * 0.07);
+
+        // Point animated chevron toward the nearest open drop edge!
+        const edgeAngle = Math.atan2(p.nearestEdgeDir.y, p.nearestEdgeDir.x);
+        slot.arrowPivot.rotation.y = -edgeAngle;
+        const nudge = Math.sin(time * 6.5 + p.id) * 3.0;
+        slot.arrowMesh.position.set(nudge, 0.42, 0);
+        slot.arrowMat.opacity = (0.62 + 0.34 * Math.sin(time * 6.5 + p.id)) * landed;
+      }
+    }
+
+    for (let i = props.length; i < this.pushablePropSlots.length; i++) {
+      this.pushablePropSlots[i].group.visible = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2e. Floating Glowing Meowgic Tome Power-Up
+  // ---------------------------------------------------------------------------
+
+  private ensureTomeSlot(index: number): TomeSlot {
+    while (this.tomeSlots.length <= index) {
+      const group = new THREE.Group();
+      const bookGroup = new THREE.Group();
+
+      const coverMat = this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: '#6d28d9',
+          emissive: '#4c1d95',
+          emissiveIntensity: 0.48,
+          roughness: 0.25,
+          metalness: 0.22,
+          clearcoat: 0.85,
+        })
+      );
+      const goldMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: '#ffd166',
+          emissive: '#d97706',
+          emissiveIntensity: 0.45,
+          roughness: 0.2,
+          metalness: 0.78,
+        })
+      );
+      const pageMat = this.track(
+        new THREE.MeshStandardMaterial({
+          map: this.tomePageTex,
+          emissive: '#fef3c7',
+          emissiveIntensity: 0.28,
+          roughness: 0.42,
+        })
+      );
+
+      // Ornate gold spine
+      const spine = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(3.2, 3.0, 20.5)),
+        goldMat
+      );
+      bookGroup.add(spine);
+
+      // Left & right open wings (hardcover + illuminated parchment pages)
+      const buildWing = (side: -1 | 1): THREE.Group => {
+        const wing = new THREE.Group();
+        const cover = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(12.2, 1.5, 20.0)),
+          coverMat
+        );
+        cover.position.set(side * 6.4, -0.35, 0);
+        cover.castShadow = true;
+
+        const trim = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(12.8, 0.7, 20.6)),
+          goldMat
+        );
+        trim.position.set(side * 6.5, -0.85, 0);
+
+        const pages = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(10.8, 1.6, 18.2)),
+          pageMat
+        );
+        pages.position.set(side * 5.8, 0.9, 0);
+        wing.add(cover, trim, pages);
+        return wing;
+      };
+
+      const leftWing = buildWing(-1);
+      const rightWing = buildWing(1);
+      bookGroup.add(leftWing, rightWing);
+
+      // Shimmering arcane aura orb hovering over the open pages
+      const runeGlow = new THREE.Mesh(
+        this.track(new THREE.OctahedronGeometry(4.2, 1)),
+        this.track(
+          new THREE.MeshBasicMaterial({
+            color: '#f5d0fe',
+            transparent: true,
+            opacity: 0.78,
+          })
+        )
+      );
+      runeGlow.position.set(0, 7.5, 0);
+      bookGroup.add(runeGlow);
+
+      // 3 orbiting golden magic stars
+      const starsGroup = new THREE.Group();
+      const starGeo = this.track(new THREE.OctahedronGeometry(2.1, 0));
+      const starMat = this.track(
+        new THREE.MeshBasicMaterial({ color: '#ffe566' })
+      );
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2;
+        const st = new THREE.Mesh(starGeo, starMat);
+        st.position.set(Math.cos(a) * 16.5, 5.5 + (k % 2) * 3.0, Math.sin(a) * 16.5);
+        starsGroup.add(st);
+      }
+      bookGroup.add(starsGroup);
+
+      group.add(bookGroup);
+
+      const shadow = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(34, 34)),
+        this.track(
+          new THREE.MeshBasicMaterial({
+            map: this.shadowTex,
+            transparent: true,
+            opacity: 0.58,
+            depthWrite: false,
+          })
+        )
+      );
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.set(2.0, 0.12, 2.5);
+      group.add(shadow);
+
+      const haloRingMat = this.track(
+        new THREE.MeshBasicMaterial({
+          color: '#c77dff',
+          transparent: true,
+          opacity: 0.62,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      const haloRing = new THREE.Mesh(
+        this.track(new THREE.RingGeometry(17.5, 22.0, 36)),
+        haloRingMat
+      );
+      haloRing.rotation.x = -Math.PI / 2;
+      haloRing.position.y = 0.18;
+      group.add(haloRing);
+
+      this.root.add(group);
+      this.tomeSlots.push({
+        group,
+        bookGroup,
+        leftWing,
+        rightWing,
+        runeGlow,
+        starsGroup,
+        shadow,
+        haloRing,
+        haloRingMat,
+      });
+    }
+    return this.tomeSlots[index];
+  }
+
+  private updateTomes(tomes: MagicTomeEntity[], time: number): void {
+    for (let i = 0; i < tomes.length; i++) {
+      const tm = tomes[i];
+      const slot = this.ensureTomeSlot(i);
+      slot.group.visible = true;
+
+      const floorY = this.surfaceY(tm.pos.x, tm.pos.y);
+      slot.group.position.set(tm.pos.x, floorY + tm.groundZ, tm.pos.y);
+
+      const hoverBob = 14.5 + Math.sin(tm.bobPhase) * 3.8 + (tm.z - tm.groundZ);
+      const spawnScale =
+        tm.spawnAnimTimer > 0
+          ? 0.45 + 0.55 * (1 - tm.spawnAnimTimer / 0.36)
+          : 1.0;
+
+      slot.bookGroup.position.set(0, hoverBob, 0);
+      slot.bookGroup.rotation.set(0.32, time * 1.45 + tm.id, Math.sin(tm.bobPhase * 0.7) * 0.12);
+      slot.bookGroup.scale.setScalar(spawnScale);
+
+      // Gentle magical page flap!
+      const flap = 0.34 + Math.sin(tm.bobPhase * 1.5) * 0.14;
+      slot.leftWing.rotation.z = -flap;
+      slot.rightWing.rotation.z = flap;
+
+      slot.runeGlow.rotation.y = -time * 3.0;
+      slot.runeGlow.scale.setScalar(0.85 + 0.25 * Math.sin(time * 5.2 + tm.id));
+      slot.starsGroup.rotation.y = time * 2.8;
+
+      const hFactor = clamp01(1 - (tm.z - tm.groundZ) / 90);
+      slot.shadow.scale.setScalar(0.6 + 0.4 * hFactor);
+      slot.haloRingMat.opacity = (0.42 + 0.28 * Math.sin(tm.bobPhase * 1.3)) * hFactor;
+      slot.haloRing.scale.setScalar(1 + Math.sin(tm.bobPhase * 1.3) * 0.1);
+    }
+
+    for (let i = tomes.length; i < this.tomeSlots.length; i++) {
+      this.tomeSlots[i].group.visible = false;
     }
   }
 

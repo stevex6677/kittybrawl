@@ -37,7 +37,14 @@
     "bombDamage": 28,
     "bombBlastRadius": 82,
     "bombSpawnInterval": 3.5,
-    "maxBombs": 6
+    "maxBombs": 6,
+    "tomeBuffDuration": 20,
+    "tomeZoomiesBonusPct": 30,
+    "tomeDropChancePct": 75,
+    "maxBreakableBoxes": 2,
+    "boxSpawnInterval": 16,
+    "maxPushableProps": 2,
+    "propSpawnInterval": 16
   },
   "gesture": {
     "zoneMode": "auto",

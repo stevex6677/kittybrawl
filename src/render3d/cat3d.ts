@@ -345,6 +345,27 @@ export class PlushCat3D {
   private readonly collarGroup = new THREE.Group();
   private readonly bellPivot = new THREE.Group();
   private readonly koHaloGroup = new THREE.Group();
+  private readonly buffAuraGroup = new THREE.Group();
+  private readonly buffTimerArcMesh: THREE.Mesh;
+  private readonly buffTimerArcMat: THREE.MeshBasicMaterial;
+  private lastBuffArcFrac = -1;
+  private readonly zoomiesGroup = new THREE.Group();
+  private readonly zoomiesGroundRing: THREE.Group;
+  private readonly zoomiesRingA: THREE.Mesh;
+  private readonly zoomiesRingB: THREE.Mesh;
+  private readonly zoomiesShards: THREE.Group;
+  private readonly zoomiesHeadFlame: THREE.Group;
+  private readonly zoomiesFlameTongues: THREE.Mesh[] = [];
+  private readonly zoomiesFlameEmbers: THREE.Group;
+  private readonly zoomiesMats: THREE.MeshBasicMaterial[] = [];
+  private readonly shieldGroup = new THREE.Group();
+  private readonly shieldBubble: THREE.Mesh;
+  private readonly shieldBubbleMat: THREE.MeshPhysicalMaterial;
+  private readonly shieldRingA: THREE.Mesh;
+  private readonly shieldRingB: THREE.Mesh;
+  private readonly shieldHeadHalo: THREE.Group;
+  private readonly shieldGems: THREE.Group;
+  private readonly shieldBasicMats: THREE.MeshBasicMaterial[] = [];
 
   private readonly furParts: FurMeshPart[] = [];
   private readonly ruffFur: FurMeshPart;
@@ -539,6 +560,342 @@ export class PlushCat3D {
     this.groundGroup.add(this.meleeArcLine);
 
     this.root.add(this.groundGroup);
+
+    // -------------------------------------------------------------------------
+    // 1b. Unique 3D Buff Status Visuals (No text — Fire Crown vs Shield Halo/Dome)
+    // -------------------------------------------------------------------------
+    this.root.add(this.buffAuraGroup);
+
+    // Sweeping 3D ground duration ring that visibly drains over the 20s buff
+    this.buffTimerArcMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ff9f1c',
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.buffTimerArcMesh = new THREE.Mesh(
+      new THREE.RingGeometry(33.5, 37.0, 48, 1, 0, Math.PI * 2),
+      this.buffTimerArcMat
+    );
+    this.buffTimerArcMesh.rotation.x = -Math.PI / 2;
+    this.buffTimerArcMesh.position.y = 0.62;
+    this.buffAuraGroup.add(this.buffTimerArcMesh);
+
+    // (A) ZOOMIES FURY — Blazing 3D Fire atop the cat's head + spinning fiery ring & sparks
+    this.zoomiesGroundRing = new THREE.Group();
+    const zGroundMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ff9f1c',
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.zoomiesMats.push(zGroundMat);
+    const zBaseRing = new THREE.Mesh(
+      this.track(new THREE.RingGeometry(28, 32.5, 40)),
+      zGroundMat
+    );
+    zBaseRing.rotation.x = -Math.PI / 2;
+    zBaseRing.position.y = 0.5;
+    this.zoomiesGroundRing.add(zBaseRing);
+
+    const zSpikeMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ffe066',
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.zoomiesMats.push(zSpikeMat);
+    const spikeShape = new THREE.Shape();
+    spikeShape.moveTo(41, 0);
+    spikeShape.lineTo(31, -4.5);
+    spikeShape.lineTo(33.5, 0);
+    spikeShape.lineTo(31, 4.5);
+    spikeShape.closePath();
+    const spikeGeo = this.track(new THREE.ShapeGeometry(spikeShape));
+    spikeGeo.rotateX(Math.PI / 2);
+    for (let k = 0; k < 6; k++) {
+      const sp = new THREE.Mesh(spikeGeo, zSpikeMat);
+      sp.position.y = 0.55;
+      sp.rotation.y = (k / 6) * Math.PI * 2;
+      this.zoomiesGroundRing.add(sp);
+    }
+    this.zoomiesGroup.add(this.zoomiesGroundRing);
+
+    const zArcMatA = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ff6b35',
+        transparent: true,
+        opacity: 0.68,
+        depthWrite: false,
+      })
+    );
+    const zArcMatB = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ffd166',
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      })
+    );
+    this.zoomiesMats.push(zArcMatA, zArcMatB);
+
+    this.zoomiesRingA = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(28, 1.35, 8, 36)),
+      zArcMatA
+    );
+    this.zoomiesRingA.position.y = 20;
+    this.zoomiesRingA.rotation.x = Math.PI / 2 + 0.36;
+
+    this.zoomiesRingB = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(25, 1.05, 8, 36)),
+      zArcMatB
+    );
+    this.zoomiesRingB.position.y = 23;
+    this.zoomiesRingB.rotation.x = Math.PI / 2 - 0.38;
+    this.zoomiesGroup.add(this.zoomiesRingA, this.zoomiesRingB);
+
+    this.zoomiesShards = new THREE.Group();
+    const shardGeo = this.track(new THREE.OctahedronGeometry(2.8, 0));
+    for (let k = 0; k < 6; k++) {
+      const ang = (k / 6) * Math.PI * 2;
+      const sh = new THREE.Mesh(shardGeo, k % 2 === 0 ? zArcMatB : zArcMatA);
+      sh.scale.set(0.75, 1.9, 0.75);
+      sh.position.set(
+        Math.cos(ang) * 30,
+        14 + (k % 3) * 8.5,
+        Math.sin(ang) * 30
+      );
+      sh.rotation.z = 0.45;
+      this.zoomiesShards.add(sh);
+    }
+    this.zoomiesGroup.add(this.zoomiesShards);
+
+    // Sculpted blazing 3D flame crown hovering directly atop the cat's head!
+    this.zoomiesHeadFlame = new THREE.Group();
+    const flameOuterMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ff3d1f',
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      })
+    );
+    const flameMidMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ff9500',
+        transparent: true,
+        opacity: 0.94,
+        depthWrite: false,
+      })
+    );
+    const flameCoreMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#fff275',
+        transparent: true,
+        opacity: 0.98,
+        depthWrite: false,
+      })
+    );
+    this.zoomiesMats.push(flameOuterMat, flameMidMat, flameCoreMat);
+
+    // Tapered teardrop flame cone geometry (base at y = 0, tip upward)
+    const buildFlameGeo = (r: number, h: number): THREE.BufferGeometry => {
+      const g = new THREE.ConeGeometry(r, h, 10, 6);
+      g.translate(0, h * 0.5, 0);
+      const pos = g.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const t = clamp01(y / h);
+        const bulge = Math.sin(Math.pow(t, 0.55) * Math.PI);
+        const scale = 0.42 + 0.78 * bulge;
+        pos.setXYZ(i, x * scale, y, z * scale);
+      }
+      g.computeVertexNormals();
+      return this.track(g);
+    };
+
+    const outerFlameGeo = buildFlameGeo(6.8, 18.5);
+    const sideFlameGeo = buildFlameGeo(4.6, 13.5);
+    const midFlameGeo = buildFlameGeo(5.0, 14.5);
+    const coreFlameGeo = buildFlameGeo(3.0, 9.8);
+
+    const centerOuter = new THREE.Mesh(outerFlameGeo, flameOuterMat);
+    const sideL = new THREE.Mesh(sideFlameGeo, flameOuterMat);
+    sideL.position.set(-4.2, 0.5, 2.2);
+    sideL.rotation.z = 0.28;
+    const sideR = new THREE.Mesh(sideFlameGeo, flameOuterMat);
+    sideR.position.set(4.2, 0.5, -2.0);
+    sideR.rotation.z = -0.26;
+    const sideBack = new THREE.Mesh(sideFlameGeo, flameOuterMat);
+    sideBack.position.set(0, 0.5, -4.0);
+    sideBack.rotation.x = -0.24;
+
+    const midFlame = new THREE.Mesh(midFlameGeo, flameMidMat);
+    midFlame.position.set(0, 1.0, 0);
+    const coreFlame = new THREE.Mesh(coreFlameGeo, flameCoreMat);
+    coreFlame.position.set(0, 1.5, 0);
+
+    this.zoomiesFlameTongues.push(
+      centerOuter,
+      sideL,
+      sideR,
+      sideBack,
+      midFlame,
+      coreFlame
+    );
+    this.zoomiesHeadFlame.add(
+      centerOuter,
+      sideL,
+      sideR,
+      sideBack,
+      midFlame,
+      coreFlame
+    );
+
+    // Rising embers floating off the top of the flame crown
+    this.zoomiesFlameEmbers = new THREE.Group();
+    const emberGeo = this.track(new THREE.OctahedronGeometry(1.6, 0));
+    for (let k = 0; k < 4; k++) {
+      const em = new THREE.Mesh(emberGeo, k % 2 === 0 ? flameCoreMat : flameMidMat);
+      this.zoomiesFlameEmbers.add(em);
+    }
+    this.zoomiesHeadFlame.add(this.zoomiesFlameEmbers);
+    this.zoomiesGroup.add(this.zoomiesHeadFlame);
+
+    this.zoomiesGroup.visible = false;
+    this.buffAuraGroup.add(this.zoomiesGroup);
+
+    // (B) NINE LIVES SHIELD — Radiant translucent cyan protective bubble + orbiting star gems
+    this.shieldBubbleMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#7ce8ff',
+        emissive: '#0ea5e9',
+        emissiveIntensity: 0.45,
+        roughness: 0.08,
+        metalness: 0.05,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.shieldBubble = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(32.5, 28, 20)),
+      this.shieldBubbleMat
+    );
+    this.shieldBubble.position.y = 23;
+    this.shieldBubble.scale.set(1.06, 0.94, 1.06);
+    this.shieldBubble.renderOrder = 6;
+    this.shieldGroup.add(this.shieldBubble);
+
+    const sRingMatA = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#64dfdf',
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      })
+    );
+    const sRingMatB = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#e0f7ff',
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      })
+    );
+    const sGroundMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#64dfdf',
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.shieldBasicMats.push(sRingMatA, sRingMatB, sGroundMat);
+
+    const sGroundHalo = new THREE.Mesh(
+      this.track(new THREE.RingGeometry(28.5, 33.5, 42)),
+      sGroundMat
+    );
+    sGroundHalo.rotation.x = -Math.PI / 2;
+    sGroundHalo.position.y = 0.5;
+    this.shieldGroup.add(sGroundHalo);
+
+    this.shieldRingA = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(33.5, 1.15, 8, 40)),
+      sRingMatA
+    );
+    this.shieldRingA.position.y = 23;
+    this.shieldRingA.rotation.x = Math.PI / 2 + 0.18;
+
+    this.shieldRingB = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(31.5, 0.85, 8, 36)),
+      sRingMatB
+    );
+    this.shieldRingB.position.y = 23;
+    this.shieldRingB.rotation.x = Math.PI / 2 - 0.34;
+    this.shieldGroup.add(this.shieldRingA, this.shieldRingB);
+
+    this.shieldGems = new THREE.Group();
+    const gemMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#fff3b0',
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      })
+    );
+    this.shieldBasicMats.push(gemMat);
+    const gemGeo = this.track(new THREE.OctahedronGeometry(3.2, 0));
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2;
+      const gem = new THREE.Mesh(gemGeo, gemMat);
+      gem.position.set(Math.cos(ang) * 34.5, 23 + (k % 2 === 0 ? 5 : -5), Math.sin(ang) * 34.5);
+      this.shieldGems.add(gem);
+    }
+    this.shieldGroup.add(this.shieldGems);
+
+    // Serene radiant celestial halo hovering above the cat's head (contrasts with Zoomies fire crown)
+    this.shieldHeadHalo = new THREE.Group();
+    const haloMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#b8f4ff',
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      })
+    );
+    this.shieldBasicMats.push(haloMat);
+    const haloTorus = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(10.5, 1.35, 10, 32)),
+      haloMat
+    );
+    haloTorus.rotation.x = Math.PI / 2;
+    const haloInner = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(7.8, 0.65, 8, 28)),
+      gemMat
+    );
+    haloInner.rotation.x = Math.PI / 2;
+    this.shieldHeadHalo.add(haloTorus, haloInner);
+    this.shieldGroup.add(this.shieldHeadHalo);
+
+    this.shieldGroup.visible = false;
+    this.buffAuraGroup.add(this.shieldGroup);
 
     // -------------------------------------------------------------------------
     // 2. Furry Plush Body Parts (InstancedMesh Shell Rendering)
@@ -2547,6 +2904,7 @@ export class PlushCat3D {
     }
 
     // Update matrices so claw-tip/throw-paw world positions and fur gravity droop are 100% current
+    this.updateBuffAuras(p, catWorldY, alive, time);
     this.root.updateMatrixWorld(true);
 
     // Populate live 3D world-space claw-tip positions for 4-claw scratch trail emitters!
@@ -2609,7 +2967,138 @@ export class PlushCat3D {
     }
   }
 
+  private updateBuffAuras(
+    p: PlayerState,
+    catWorldY: number,
+    alive: boolean,
+    time: number
+  ): void {
+    const active = alive && p.activeBuff !== null && p.buffTimer > 0;
+    this.buffAuraGroup.visible = active;
+    if (!active) {
+      this.zoomiesGroup.visible = false;
+      this.shieldGroup.visible = false;
+      return;
+    }
+
+    this.buffAuraGroup.position.set(0, catWorldY, 0);
+
+    // Visual 3D duration ring around the cat's paws (sweeps smoothly from 100% -> 0% over 20s)
+    const buffFrac = clamp01(
+      p.buffTimer / Math.max(0.01, p.buffMaxDuration || 20)
+    );
+    const quantFrac = Math.round(buffFrac * 96) / 96;
+    if (Math.abs(quantFrac - this.lastBuffArcFrac) > 0.005) {
+      this.lastBuffArcFrac = quantFrac;
+      this.buffTimerArcMesh.geometry.dispose();
+      const arcAngle = Math.max(0.06, quantFrac * Math.PI * 2);
+      this.buffTimerArcMesh.geometry = new THREE.RingGeometry(
+        33.5,
+        37.2,
+        48,
+        1,
+        Math.PI / 2,
+        arcAngle
+      );
+    }
+
+    // Head-top world offset so the Fire Crown / Shield Halo tracks sitting vs standing & Milky height!
+    const sit = this.currentSitAmount;
+    const isMilky = p.breed === 'milky';
+    const headFwd = isMilky ? 6 : 12 * (1 - sit * 0.45);
+    const headTopY = isMilky ? 62 : 46 + sit * 10;
+    const hx = Math.cos(p.facingAngle) * headFwd;
+    const hz = Math.sin(p.facingAngle) * headFwd;
+
+    // Gentle rapid pulse warning in the final 3.5 seconds so both players anticipate expiry
+    const expiring = p.buffTimer <= 3.5;
+    const blink = expiring ? 0.42 + 0.58 * Math.abs(Math.sin(time * 12)) : 1.0;
+
+    if (p.activeBuff === 'zoomies') {
+      this.zoomiesGroup.visible = true;
+      this.shieldGroup.visible = false;
+
+      this.buffTimerArcMat.color.set('#ff9f1c');
+      this.buffTimerArcMat.opacity = 0.88 * blink;
+
+      // Animated blazing fire crown nestled right atop the cat's head!
+      this.zoomiesHeadFlame.position.set(hx, headTopY - 2, hz);
+      this.zoomiesHeadFlame.rotation.y = time * 1.6;
+      const flameIntensity = 0.82 + 0.18 * buffFrac;
+      this.zoomiesFlameTongues.forEach((tongue, idx) => {
+        const f = time * (13 + idx * 2.1) + idx * 1.37;
+        const stretchY = (0.86 + 0.24 * Math.sin(f)) * flameIntensity;
+        const swayXZ = 0.92 + 0.14 * Math.cos(f * 1.2);
+        tongue.scale.set(swayXZ, stretchY, swayXZ);
+      });
+      this.zoomiesFlameEmbers.children.forEach((em, idx) => {
+        const cycle = (time * 1.85 + idx * 0.25) % 1;
+        const ang = time * 3.5 + idx * 1.57;
+        const rad = 2.2 + Math.sin(cycle * Math.PI) * 4.5;
+        em.position.set(Math.cos(ang) * rad, 6 + cycle * 15, Math.sin(ang) * rad);
+        em.scale.setScalar((1 - cycle) * 1.05);
+      });
+
+      this.zoomiesGroundRing.rotation.y = time * 4.8;
+      const pulse = 1 + Math.sin(time * 11) * 0.06;
+      this.zoomiesGroundRing.scale.setScalar(pulse);
+
+      this.zoomiesRingA.rotation.z = time * 5.2;
+      this.zoomiesRingB.rotation.z = -time * 6.4;
+      this.zoomiesShards.rotation.y = time * 6.0;
+      this.zoomiesShards.children.forEach((child, idx) => {
+        child.position.y = 13 + (idx % 3) * 8 + Math.sin(time * 9 + idx * 1.4) * 3.5;
+        child.rotation.y = time * 7;
+      });
+
+      const baseOpacities = [0.72, 0.85, 0.68, 0.78, 0.9, 0.94, 0.98];
+      for (let i = 0; i < this.zoomiesMats.length; i++) {
+        this.zoomiesMats[i].opacity = (baseOpacities[i] ?? 0.75) * blink;
+      }
+    } else if (p.activeBuff === 'nine-lives') {
+      this.zoomiesGroup.visible = false;
+      this.shieldGroup.visible = true;
+
+      this.buffTimerArcMat.color.set('#64dfdf');
+      this.buffTimerArcMat.opacity = 0.9 * blink;
+
+      // Floating serene halo ring snugly above the cat's ears
+      this.shieldHeadHalo.position.set(
+        hx,
+        headTopY + 4 + Math.sin(time * 4.0) * 1.8,
+        hz
+      );
+      this.shieldHeadHalo.rotation.y = time * 2.2;
+      this.shieldHeadHalo.rotation.z = Math.sin(time * 2.6) * 0.12;
+
+      const blockFlash = clamp01(p.shieldBlockTimer / 0.28);
+      const breathe = 1 + Math.sin(time * 3.4) * 0.035 + blockFlash * 0.14;
+      this.shieldBubble.scale.set(1.06 * breathe, 0.94 * breathe, 1.06 * breathe);
+
+      this.shieldBubbleMat.color.set(blockFlash > 0.1 ? '#ffffff' : '#7ce8ff');
+      this.shieldBubbleMat.emissive.set(blockFlash > 0.1 ? '#ffe566' : '#0ea5e9');
+      this.shieldBubbleMat.emissiveIntensity = 0.45 + blockFlash * 1.35;
+      this.shieldBubbleMat.opacity = (0.28 + blockFlash * 0.34) * blink;
+
+      this.shieldRingA.rotation.z = time * 1.9;
+      this.shieldRingB.rotation.z = -time * 2.5;
+      this.shieldGems.rotation.y = time * 2.4;
+      this.shieldGems.children.forEach((gem, idx) => {
+        gem.position.y = 22 + Math.sin(time * 3.6 + idx * 1.57) * 6.5;
+        gem.rotation.y = time * 3.2;
+        gem.rotation.x = time * 2.1;
+      });
+
+      const baseOpacities = [0.72, 0.65, 0.55, 0.92, 0.92];
+      for (let i = 0; i < this.shieldBasicMats.length; i++) {
+        this.shieldBasicMats[i].opacity =
+          Math.min(1, (baseOpacities[i] ?? 0.7) + blockFlash * 0.28) * blink;
+      }
+    }
+  }
+
   public dispose(): void {
+    this.buffTimerArcMesh.geometry.dispose();
     this.milkyRig.dispose();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;

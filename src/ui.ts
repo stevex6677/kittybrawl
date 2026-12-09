@@ -392,6 +392,65 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
       },
     ],
   },
+  {
+    title: 'Meowgic Tome, Mystery Boxes & Pushable Props',
+    items: [
+      {
+        key: 'tomeBuffDuration',
+        label: 'Meowgic Tome Buff Duration',
+        min: 5,
+        max: 45,
+        step: 1,
+        unit: ' s',
+      },
+      {
+        key: 'tomeZoomiesBonusPct',
+        label: 'Zoomies Fury Speed & Attack Bonus',
+        min: 10,
+        max: 100,
+        step: 5,
+        unit: '%',
+      },
+      {
+        key: 'tomeDropChancePct',
+        label: 'Meowgic Tome Drop Chance',
+        min: 0,
+        max: 100,
+        step: 5,
+        unit: '%',
+      },
+      {
+        key: 'maxBreakableBoxes',
+        label: 'Max Breakable Floor Boxes',
+        min: 0,
+        max: 8,
+        step: 1,
+      },
+      {
+        key: 'boxSpawnInterval',
+        label: 'Floor Box Respawn Interval',
+        min: 3,
+        max: 30,
+        step: 1,
+        unit: ' s',
+      },
+      {
+        key: 'maxPushableProps',
+        label: 'Max Pushable Table/Sofa Props',
+        min: 0,
+        max: 6,
+        step: 1,
+      },
+      {
+        key: 'propSpawnInterval',
+        label: 'Table/Sofa Prop Respawn Interval',
+        min: 3,
+        max: 30,
+        step: 1,
+        unit: ' s',
+      },
+    ],
+  },
 ];
 
 type TuningGroupId = 'walking' | 'steering' | 'actions' | 'tracking';
@@ -619,6 +678,12 @@ export class GameUI {
   private p2EnergyFill = document.getElementById('p2-energy-fill') as HTMLElement;
   private p1EnergyText = document.getElementById('p1-energy-text') as HTMLElement;
   private p2EnergyText = document.getElementById('p2-energy-text') as HTMLElement;
+  private p1BuffEl = document.getElementById('p1-buff') as HTMLElement;
+  private p2BuffEl = document.getElementById('p2-buff') as HTMLElement;
+  private p1BuffFill = document.getElementById('p1-buff-fill') as HTMLElement;
+  private p2BuffFill = document.getElementById('p2-buff-fill') as HTMLElement;
+  private p1BuffText = document.getElementById('p1-buff-text') as HTMLElement;
+  private p2BuffText = document.getElementById('p2-buff-text') as HTMLElement;
   private p1Wins = document.getElementById('p1-wins') as HTMLElement;
   private p2Wins = document.getElementById('p2-wins') as HTMLElement;
   private p1Telemetry = document.getElementById('p1-telemetry') as HTMLElement;
@@ -2426,10 +2491,34 @@ export class GameUI {
       fill.classList.toggle('eating', player.isEating);
       fill.classList.toggle('low', !player.isEating && pct <= 25);
       fill.classList.toggle('mid', !player.isEating && pct > 25 && pct <= 55);
-      const powerPct = Math.round(this.engine.getEnergyStatScale(player) * 100);
+      const powerPct = Math.round(this.engine.getEffectiveStatScale(player) * 100);
       text.textContent = player.isEating
         ? `👅 ${Math.round(player.energy)} · ${powerPct}%`
         : `⚡ ${Math.round(player.energy)} · ${powerPct}%`;
+    }
+
+    // Active Meowgic Tome buff status bar (Zoomies Fury / Nine Lives Shield)
+    const buffEntries: [typeof p1, HTMLElement, HTMLElement, HTMLElement][] = [
+      [p1, this.p1BuffEl, this.p1BuffFill, this.p1BuffText],
+      [p2, this.p2BuffEl, this.p2BuffFill, this.p2BuffText],
+    ];
+    for (const [player, wrap, fill, text] of buffEntries) {
+      const hasBuff = player.activeBuff !== null && player.buffTimer > 0 && player.hp > 0;
+      wrap.classList.toggle('hidden', !hasBuff);
+      if (!hasBuff || !player.activeBuff) continue;
+
+      const isZoomies = player.activeBuff === 'zoomies';
+      wrap.classList.toggle('zoomies', isZoomies);
+      wrap.classList.toggle('nine-lives', !isZoomies);
+      wrap.classList.toggle('expiring', player.buffTimer <= 3.5);
+
+      const pct = Math.max(
+        0,
+        Math.min(100, (player.buffTimer / Math.max(0.01, player.buffMaxDuration || 20)) * 100)
+      );
+      fill.style.width = `${pct}%`;
+      // Purely visual icon + draining color bar (no status text!)
+      text.textContent = isZoomies ? '🔥' : '🛡️';
     }
 
     this.p1Wins.textContent = `${p1.wins}`;

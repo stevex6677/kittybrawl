@@ -520,34 +520,6 @@ function makeClockFaceTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function makeLatteArtTexture(): THREE.CanvasTexture {
-  const S = 64;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d');
-  if (!g) throw new Error('2D context unavailable');
-
-  g.fillStyle = '#7a4b2a';
-  g.fillRect(0, 0, S, S);
-  // Steamed milk Rosetta / Heart foam art
-  g.fillStyle = '#f7efe2';
-  g.beginPath();
-  g.arc(25, 27, 9, 0, Math.PI * 2);
-  g.arc(39, 27, 9, 0, Math.PI * 2);
-  g.fill();
-  g.beginPath();
-  g.moveTo(16.5, 30);
-  g.lineTo(32, 48);
-  g.lineTo(47.5, 30);
-  g.closePath();
-  g.fill();
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 function makeSunbeamTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 128;
@@ -2604,68 +2576,8 @@ export class LivingRoomScene3D implements IArenaScene3D {
     glassPanel.receiveShadow = true;
     g.add(glassPanel);
 
-    // 3. Low-Profile Corner Props pushed neatly to far edges so central tabletop stays wide open for cats!
-    // (a) Corner coasters & latte mug at far NW corner
-    const coaster = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(6.8, 6.8, 0.9, 16)),
-      this.track(new THREE.MeshStandardMaterial({ color: '#b58453', roughness: 0.85 }))
-    );
-    coaster.position.set(-w / 2 + 26, H + 0.45, -d / 2 + 24);
-
-    const mugMat = this.track(
-      new THREE.MeshPhysicalMaterial({
-        color: '#f5efe6',
-        roughness: 0.2,
-        clearcoat: 0.85,
-      })
-    );
-    const mugBody = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(5.2, 4.5, 11.2, 16)),
-      mugMat
-    );
-    mugBody.position.set(-w / 2 + 26, H + 6.4, -d / 2 + 24);
-    mugBody.castShadow = true;
-    const mugHandle = new THREE.Mesh(
-      this.track(new THREE.TorusGeometry(3.0, 0.85, 8, 12, Math.PI * 1.1)),
-      mugMat
-    );
-    mugHandle.rotation.z = -Math.PI / 2;
-    mugHandle.position.set(-w / 2 + 21, H + 6.4, -d / 2 + 24);
-    const latteTop = new THREE.Mesh(
-      this.track(new THREE.CircleGeometry(4.8, 16)),
-      this.track(
-        new THREE.MeshStandardMaterial({
-          map: this.track(makeLatteArtTexture()),
-          roughness: 0.32,
-        })
-      )
-    );
-    latteTop.rotation.x = -Math.PI / 2;
-    latteTop.position.set(-w / 2 + 26, H + 12.05, -d / 2 + 24);
-    g.add(coaster, mugBody, mugHandle, latteTop);
-
-    // (b) Flat coffee-table art book + TV remote along far NE edge
-    const book1 = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(36, 3.2, 26, 1, 0.6)),
-      this.track(new THREE.MeshStandardMaterial({ color: '#2b5953', roughness: 0.52 }))
-    );
-    book1.position.set(w / 2 - 34, H + 1.6, -d / 2 + 24);
-    book1.rotation.y = -0.08;
-    book1.castShadow = true;
-
-    const remote = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(6.0, 1.5, 22, 2, 0.6)),
-      this.track(new THREE.MeshStandardMaterial({ color: '#222428', roughness: 0.38 }))
-    );
-    remote.position.set(-w / 2 + 64, H + 0.8, -d / 2 + 20);
-    remote.rotation.y = 0.28;
-    remote.castShadow = true;
-    const pwrBtn = new THREE.Mesh(
-      this.track(new THREE.CylinderGeometry(0.9, 0.9, 0.5, 8)),
-      this.track(new THREE.MeshBasicMaterial({ color: '#e84a4a' }))
-    );
-    pwrBtn.position.set(-w / 2 + 62, H + 1.7, -d / 2 + 15);
-    g.add(book1, remote, pwrBtn);
+    // Tabletop stays clean of static mugs/remotes so every cup, mug, and TV remote
+    // placed on the table is unambiguously interactive and pushable!
 
     this.root.add(g);
   }

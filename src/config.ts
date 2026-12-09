@@ -61,6 +61,15 @@ export const DEFAULT_CONFIG: GameConfig = {
   bombBlastRadius: 82,
   bombSpawnInterval: 3.5,
   maxBombs: 6,
+
+  // Meowgic Tomes, Breakable Floor Boxes & Pushable Furniture Props
+  tomeBuffDuration: 20,
+  tomeZoomiesBonusPct: 30,
+  tomeDropChancePct: 75,
+  maxBreakableBoxes: 2,
+  boxSpawnInterval: 16,
+  maxPushableProps: 2,
+  propSpawnInterval: 16,
 };
 
 export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [

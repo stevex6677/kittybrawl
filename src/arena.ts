@@ -343,6 +343,198 @@ export function resolveCircleRectCollision(
   return true;
 }
 
+export interface FurnitureSurfaceInfo {
+  obstacleIndex: number;
+  obs: RectObstacle;
+  surfaceHeight: number;
+  /** Playable inner bounds for sliding pushable props (inset from armrests/backrests) */
+  playMinX: number;
+  playMaxX: number;
+  playMinY: number;
+  playMaxY: number;
+  /** Safe spawn bounds (well clear of corners, armrests, backrests, and throw pillows) */
+  spawnMinX: number;
+  spawnMaxX: number;
+  spawnMinY: number;
+  spawnMaxY: number;
+  /** Which edges are open drop edges where props can fall cleanly to the floor */
+  openNorth: boolean;
+  openSouth: boolean;
+  openWest: boolean;
+  openEast: boolean;
+}
+
+/**
+ * Returns metadata for every jumpable furniture surface in `arena`, including
+ * which edges are open drop edges vs blocked by backrests/armrests/walls.
+ */
+export function getFurnitureSurfaces(arena: ArenaMap): FurnitureSurfaceInfo[] {
+  const result: FurnitureSurfaceInfo[] = [];
+
+  for (let i = 0; i < arena.obstacles.length; i++) {
+    const obs = arena.obstacles[i];
+    if (!obs.jumpable || !obs.surfaceHeight) continue;
+
+    let openNorth = true;
+    let openSouth = true;
+    let openWest = true;
+    let openEast = true;
+
+    let insetNorth = 0;
+    let insetSouth = 0;
+    let insetWest = 0;
+    let insetEast = 0;
+
+    if (obs.prop === 'sofa-main') {
+      // Hero sofa faces North: South is backrest, West/East have armrests & side tables
+      openNorth = true;
+      openSouth = false;
+      openWest = false;
+      openEast = false;
+      insetWest = 30;
+      insetEast = 30;
+      insetSouth = 26;
+    } else if (obs.prop === 'armchair-left') {
+      // Faces East: West is backrest, North/South have armrests
+      openEast = true;
+      openWest = false;
+      openNorth = false;
+      openSouth = false;
+      insetWest = 22;
+      insetNorth = 28;
+      insetSouth = 28;
+    } else if (obs.prop === 'armchair-right') {
+      // Faces West: East is backrest, North/South have armrests
+      openWest = true;
+      openEast = false;
+      openNorth = false;
+      openSouth = false;
+      insetEast = 22;
+      insetNorth = 28;
+      insetSouth = 28;
+    } else {
+      // Generic jumpable table: check if any non-jumpable obstacle blocks each edge
+      const probeDist = 26;
+      const midX = obs.x + obs.w * 0.5;
+      const midY = obs.y + obs.h * 0.5;
+      const blockedAt = (pt: Vec2) =>
+        arena.obstacles.some(
+          (other) => !other.jumpable && circleIntersectsRect(pt, 14, other)
+        );
+      if (blockedAt({ x: midX, y: obs.y - probeDist })) openNorth = false;
+      if (blockedAt({ x: midX, y: obs.y + obs.h + probeDist })) openSouth = false;
+      if (blockedAt({ x: obs.x - probeDist, y: midY })) openWest = false;
+      if (blockedAt({ x: obs.x + obs.w + probeDist, y: midY })) openEast = false;
+    }
+
+    const playMinX = obs.x + insetWest;
+    const playMaxX = obs.x + obs.w - insetEast;
+    const playMinY = obs.y + insetNorth;
+    const playMaxY = obs.y + obs.h - insetSouth;
+
+    // Safe spawn bounds keep props away from corners/backrests so they are always inviting & easy to push
+    const spawnPadX = Math.min(34, (playMaxX - playMinX) * 0.24);
+    const spawnPadY = Math.min(28, (playMaxY - playMinY) * 0.24);
+
+    let spawnMinX = playMinX + (openWest ? Math.min(28, spawnPadX) : Math.max(22, spawnPadX));
+    let spawnMaxX = playMaxX - (openEast ? Math.min(28, spawnPadX) : Math.max(22, spawnPadX));
+    let spawnMinY = playMinY + (openNorth ? Math.min(18, spawnPadY) : Math.max(22, spawnPadY));
+    let spawnMaxY = playMaxY - (openSouth ? Math.min(18, spawnPadY) : Math.max(22, spawnPadY));
+
+    // For sofa, bias spawn into the inviting front half near the open North edge
+    if (obs.prop === 'sofa-main') {
+      spawnMinY = obs.y + 18;
+      spawnMaxY = obs.y + 56;
+      spawnMinX = obs.x + 60;
+      spawnMaxX = obs.x + obs.w - 60;
+    } else if (obs.prop === 'armchair-left') {
+      spawnMinX = obs.x + 48;
+      spawnMaxX = obs.x + obs.w - 20;
+      spawnMinY = obs.y + 46;
+      spawnMaxY = obs.y + obs.h - 46;
+    } else if (obs.prop === 'armchair-right') {
+      spawnMinX = obs.x + 20;
+      spawnMaxX = obs.x + obs.w - 48;
+      spawnMinY = obs.y + 46;
+      spawnMaxY = obs.y + obs.h - 46;
+    }
+
+    if (spawnMinX > spawnMaxX) {
+      const cx = (playMinX + playMaxX) * 0.5;
+      spawnMinX = cx;
+      spawnMaxX = cx;
+    }
+    if (spawnMinY > spawnMaxY) {
+      const cy = (playMinY + playMaxY) * 0.5;
+      spawnMinY = cy;
+      spawnMaxY = cy;
+    }
+
+    result.push({
+      obstacleIndex: i,
+      obs,
+      surfaceHeight: obs.surfaceHeight,
+      playMinX,
+      playMaxX,
+      playMinY,
+      playMaxY,
+      spawnMinX,
+      spawnMaxX,
+      spawnMinY,
+      spawnMaxY,
+      openNorth,
+      openSouth,
+      openWest,
+      openEast,
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Computes the unit vector from `pos` straight toward the nearest open drop edge
+ * of `surf`, along with the distance to that edge.
+ */
+export function getNearestOpenEdgeDir(
+  surf: FurnitureSurfaceInfo,
+  pos: Vec2
+): { dir: Vec2; dist: number } {
+  let bestDist = Infinity;
+  let bestDir: Vec2 = { x: 0, y: -1 };
+
+  if (surf.openNorth) {
+    const d = Math.max(0, pos.y - surf.playMinY);
+    if (d < bestDist) {
+      bestDist = d;
+      bestDir = { x: 0, y: -1 };
+    }
+  }
+  if (surf.openSouth) {
+    const d = Math.max(0, surf.playMaxY - pos.y);
+    if (d < bestDist) {
+      bestDist = d;
+      bestDir = { x: 0, y: 1 };
+    }
+  }
+  if (surf.openWest) {
+    const d = Math.max(0, pos.x - surf.playMinX);
+    if (d < bestDist) {
+      bestDist = d;
+      bestDir = { x: -1, y: 0 };
+    }
+  }
+  if (surf.openEast) {
+    const d = Math.max(0, surf.playMaxX - pos.x);
+    if (d < bestDist) {
+      bestDist = d;
+      bestDir = { x: 1, y: 0 };
+    }
+  }
+
+  return { dir: bestDir, dist: bestDist };
+}
+
 /**
  * Liang-Barsky line-segment vs AABB intersection for melee line-of-sight checks.
  */

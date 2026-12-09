@@ -377,6 +377,68 @@ kbd {
   color: #f8fafc;
 }
 
+.hud-buff {
+  position: relative;
+  height: 15px;
+  border-radius: 7px;
+  background: rgba(8, 12, 24, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.hud-buff.zoomies {
+  border-color: rgba(255, 159, 28, 0.8);
+  box-shadow: 0 0 10px rgba(255, 159, 28, 0.35);
+}
+
+.hud-buff.nine-lives {
+  border-color: rgba(100, 223, 223, 0.85);
+  box-shadow: 0 0 10px rgba(100, 223, 223, 0.35);
+}
+
+.hud-buff-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  border-radius: 6px;
+}
+
+.p1 .hud-buff-fill {
+  left: 0;
+}
+
+.p2 .hud-buff-fill {
+  right: 0;
+}
+
+.hud-buff.zoomies .hud-buff-fill {
+  background: linear-gradient(180deg, #ffd166, #ff9f1c 55%, #e85d04);
+}
+
+.hud-buff.nine-lives .hud-buff-fill {
+  background: linear-gradient(180deg, #baf2ff, #48cae4 55%, #0096c7);
+}
+
+.hud-buff.expiring .hud-buff-fill {
+  animation: hp-pulse 0.32s ease-in-out infinite alternate;
+}
+
+.hud-buff-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
 .hud-telemetry {
   font-size: 10.5px;
   color: var(--text-muted);

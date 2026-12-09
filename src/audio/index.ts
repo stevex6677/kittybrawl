@@ -8,7 +8,7 @@
  * loading falls back to a code-made sound from ./synth, so the game is never silent.
  */
 import type { GameEngine, HitCause, SoundEvent, SoundHooks } from '../engine';
-import type { CatBreed, PlayerId } from '../types';
+import type { CatBreed, CatBuffKind, PlayerId, PushablePropKind } from '../types';
 import { AudioLibrary } from './library';
 import { MusicLoop } from './music';
 import { synth } from './synth';
@@ -393,6 +393,45 @@ export class SoundEffects implements SoundHooks {
   public onTreatFinish = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/treat-finish', { x: ev.x, volume: 0.75 }, synth.treatFinish);
+  };
+
+  public onBoxBreak = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/box-break', { x: ev.x, volume: 0.78 }, synth.boxBreak);
+  };
+
+  public onPropPush = (ev: SoundEvent, kind: PushablePropKind): void => {
+    if (!this.ensureContext()) return;
+    const isCup = kind !== 'remote';
+    this.playOr('sfx/combat/prop-push', { x: ev.x, volume: 0.65 }, (c, o) =>
+      synth.propPush(c, o, isCup)
+    );
+  };
+
+  public onPropBreak = (ev: SoundEvent, kind: PushablePropKind): void => {
+    if (!this.ensureContext()) return;
+    const isGlassOrCeramic = kind !== 'remote';
+    this.playOr('sfx/combat/prop-break', { x: ev.x, volume: 0.82 }, (c, o) =>
+      synth.propBreak(c, o, isGlassOrCeramic)
+    );
+  };
+
+  public onTomeSpawn = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/tome-spawn', { x: ev.x, volume: 0.7 }, synth.tomeSpawn);
+  };
+
+  public onTomePickup = (ev: SoundEvent, buff: CatBuffKind): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/tome-pickup', { x: ev.x, volume: 0.85 }, (c, o) =>
+      synth.tomePickup(c, o, buff === 'zoomies')
+    );
+    this.duck(4, 0.3);
+  };
+
+  public onShieldBlock = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/shield-block', { x: ev.x, volume: 0.75 }, synth.shieldBlock);
   };
 
   public onWallBump = (ev: SoundEvent, impactSpeed: number): void => {

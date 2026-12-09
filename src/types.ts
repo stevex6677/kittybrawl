@@ -98,6 +98,22 @@ export interface GameConfig {
   bombBlastRadius: number;
   bombSpawnInterval: number;
   maxBombs: number;
+
+  // Meowgic Tomes, Breakable Floor Boxes & Pushable Furniture Props
+  /** Duration (seconds) of Zoomies Fury / Nine Lives Shield buffs */
+  tomeBuffDuration: number;
+  /** Speed & attack percentage bonus for Zoomies Fury (default 30) */
+  tomeZoomiesBonusPct: number;
+  /** Percentage chance (0..100) that a broken box or knocked-off prop drops a Meowgic Tome */
+  tomeDropChancePct: number;
+  /** Max simultaneous breakable mystery boxes on the floor */
+  maxBreakableBoxes: number;
+  /** Respawn interval (seconds) for breakable floor boxes */
+  boxSpawnInterval: number;
+  /** Max simultaneous pushable props (water cup, TV remote, mug) on furniture */
+  maxPushableProps: number;
+  /** Respawn interval (seconds) for pushable furniture props */
+  propSpawnInterval: number;
 }
 
 /**
@@ -279,6 +295,13 @@ export interface PlayerState {
   dartCooldownTimer: number;
   hurtFlashTimer: number;
   invulnTimer: number;
+
+  // Active Meowgic Tome buff status
+  activeBuff: CatBuffKind | null;
+  buffTimer: number;
+  buffMaxDuration: number;
+  /** Brief flash timer when Nine Lives Shield negates an incoming hit */
+  shieldBlockTimer: number;
 }
 
 export interface DartProjectile {
@@ -364,6 +387,89 @@ export interface ClashEffect {
 export interface ExplosionEffect {
   pos: Vec2;
   radius: number;
+  timer: number;
+  duration: number;
+}
+
+export type CatBuffKind = 'zoomies' | 'nine-lives';
+
+export interface BreakableBoxEntity {
+  id: number;
+  pos: Vec2;
+  radius: number;
+  angle: number;
+  spawnAnimTimer: number;
+  pulsePhase: number;
+}
+
+export type PushablePropKind = 'water-cup' | 'remote' | 'coffee-mug';
+
+export interface PushablePropEntity {
+  id: number;
+  kind: PushablePropKind;
+  /** Which furniture obstacle index in arena.obstacles this prop sits on */
+  surfaceIndex: number;
+  pos: Vec2;
+  vel: Vec2;
+  /** Elevation above floor (starts at furniture surfaceHeight, drops to 0 when pushed off) */
+  z: number;
+  vz: number;
+  /** Horizontal orientation in radians */
+  angle: number;
+  /** Tumble tilt / spin while sliding or falling off furniture */
+  tiltX: number;
+  tiltZ: number;
+  spinRate: number;
+  radius: number;
+  state: 'on-surface' | 'falling';
+  /** Number of melee swats received on the surface (guarantees edge-clear on repeated swats) */
+  swatCount: number;
+  hitFlashTimer: number;
+  spawnAnimTimer: number;
+  pulsePhase: number;
+  /** Cached direction unit vector toward the nearest open drop edge for visual cues */
+  nearestEdgeDir: Vec2;
+}
+
+export interface MagicTomeEntity {
+  id: number;
+  pos: Vec2;
+  vel: Vec2;
+  z: number;
+  vz: number;
+  groundZ: number;
+  radius: number;
+  /** Brief pop-out reveal delay before cats can absorb it */
+  pickupDelay: number;
+  bobPhase: number;
+  spawnAnimTimer: number;
+}
+
+export interface BuffPickupEvent {
+  id: number;
+  playerId: PlayerId;
+  buff: CatBuffKind;
+  pos: Vec2;
+  z: number;
+  timer: number;
+  duration: number;
+}
+
+export interface PropBreakEvent {
+  id: number;
+  kind: 'box' | PushablePropKind;
+  pos: Vec2;
+  z: number;
+  droppedTome: boolean;
+  timer: number;
+  duration: number;
+}
+
+export interface ShieldBlockEvent {
+  id: number;
+  playerId: PlayerId;
+  pos: Vec2;
+  z: number;
   timer: number;
   duration: number;
 }

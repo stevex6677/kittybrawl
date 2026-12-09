@@ -178,4 +178,63 @@ export const synth = {
       tone(ctx, out, 'triangle', f, f * 1.03, 0.16, 0.08, i * 0.055)
     );
   },
+
+  /** Crisp corrugated cardboard smash + pop */
+  boxBreak(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.16, 'bandpass', 1100, 320, 0.24, 1.1);
+    tone(ctx, out, 'triangle', 220, 74, 0.12, 0.16);
+    tone(ctx, out, 'sine', 420, 190, 0.09, 0.08, 0.02);
+  },
+
+  /** Tactile paw-swat clack/slide on tabletop or sofa */
+  propPush(ctx: AudioContext, out: Out, isCup: boolean): void {
+    tone(ctx, out, 'triangle', isCup ? 920 : 480, isCup ? 640 : 280, 0.075, 0.1);
+    noiseBurst(ctx, out, 0.09, 'bandpass', 1800, 900, 0.1, 1.3);
+  },
+
+  /** Shatter sound when a cup/mug/remote hits the floor */
+  propBreak(ctx: AudioContext, out: Out, isGlassOrCeramic: boolean): void {
+    if (isGlassOrCeramic) {
+      noiseBurst(ctx, out, 0.22, 'highpass', 2600, 1400, 0.22, 1.2);
+      [1980, 2640, 3120, 1540].forEach((f, i) =>
+        tone(ctx, out, 'sine', f, f * 0.86, 0.11, 0.065, i * 0.018)
+      );
+      tone(ctx, out, 'triangle', 175, 68, 0.14, 0.12);
+    } else {
+      // TV remote plastic clatter & crack
+      noiseBurst(ctx, out, 0.16, 'bandpass', 1600, 520, 0.22, 1.1);
+      tone(ctx, out, 'square', 380, 130, 0.085, 0.08);
+      tone(ctx, out, 'triangle', 620, 240, 0.07, 0.09, 0.045);
+    }
+  },
+
+  /** Shimmering magical arpeggio when a Meowgic Tome pops out */
+  tomeSpawn(ctx: AudioContext, out: Out): void {
+    [587.33, 739.99, 880, 1174.66].forEach((f, i) =>
+      tone(ctx, out, 'sine', f, f * 1.04, 0.2, 0.075, i * 0.045)
+    );
+  },
+
+  /** Power-up fanfare when a cat absorbs a Meowgic Tome */
+  tomePickup(ctx: AudioContext, out: Out, isZoomies: boolean): void {
+    if (isZoomies) {
+      // Energetic fiery rising power chord
+      [440, 554.37, 659.25, 880, 1108.73].forEach((f, i) =>
+        tone(ctx, out, 'sawtooth', f, f * 1.08, 0.18, 0.06, i * 0.04)
+      );
+      noiseBurst(ctx, out, 0.18, 'bandpass', 900, 3200, 0.1);
+    } else {
+      // Crystalline protective Nine Lives Shield chime
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
+        tone(ctx, out, 'sine', f, f * 1.02, 0.28, 0.085, i * 0.045)
+      );
+    }
+  },
+
+  /** Radiant crystalline ping when Nine Lives Shield blocks damage */
+  shieldBlock(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 1380, 1960, 0.14, 0.12);
+    tone(ctx, out, 'triangle', 920, 1240, 0.16, 0.09, 0.015);
+    noiseBurst(ctx, out, 0.06, 'highpass', 3200, 2200, 0.08);
+  },
 };
