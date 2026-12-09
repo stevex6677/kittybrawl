@@ -106,6 +106,29 @@ export interface GameConfig {
   /** Gentle mid-flight steering rate toward the opponent in deg/s (0 disables) */
   dartHomingTurnRate: number;
 
+  // Cat Skills (hold Special with a full skill meter)
+  skillsEnabled: boolean;
+  /** Skill meter gained per second just by being in the fight */
+  skillMeterPassiveRate: number;
+  /** Skill meter gained per HP of damage dealt (excluding skill damage) */
+  skillMeterPerDamageDealt: number;
+  /** Skill meter gained per HP of damage taken */
+  skillMeterPerDamageTaken: number;
+  /** Seconds Special must be held (with a full meter) to unleash the skill */
+  skillHoldTime: number;
+  /** Milky's Hairball Storm: damage per regular hairball */
+  hairballDamage: number;
+  /** Damage of the finale mega hairball */
+  hairballMegaDamage: number;
+  /** Maximum total storm damage one opponent can take per cast */
+  hairballDamageCap: number;
+  /** Random (ambient) hairballs per second at the storm's peak */
+  hairballPeakRate: number;
+  /** Seconds between hairballs aimed at each opponent */
+  hairballAimedInterval: number;
+  /** Seconds of falling-shadow warning before a regular hairball lands */
+  hairballWarnTime: number;
+
   // Map Bombs
   bombDamage: number;
   bombBlastRadius: number;
@@ -184,10 +207,10 @@ export interface PlayerControlFrame {
   meleePressed: boolean;
   /** Continuous Melee button hold (licks an opened treat stick when nearby) */
   meleeHeld?: boolean;
-  /** Rising-edge toy spring throw press */
+  /** Rising-edge Special press (tap = toy spring; during a skill = cancel it) */
   dartPressed: boolean;
-  /** Rising-edge Healing Pack self-lick toggle press */
-  healPressed?: boolean;
+  /** Continuous Special hold (held with a full skill meter = unleash the cat skill) */
+  dartHeld?: boolean;
 }
 
 export type BindableAction =
@@ -197,7 +220,6 @@ export type BindableAction =
   | 'jump'
   | 'melee'
   | 'dart'
-  | 'heal'
   | 'up'
   | 'down'
   | 'left'
@@ -214,7 +236,6 @@ export interface KeyboardBindings {
   jump: string;
   melee: string;
   dart: string;
-  heal: string;
 }
 
 export interface GamepadBindings {
@@ -234,7 +255,6 @@ export interface GamepadBindings {
   jump: number;
   melee: number;
   dart: number;
-  heal: number;
 }
 
 export interface PlayerBindings {
@@ -356,6 +376,74 @@ export interface PlayerState {
   healSoundTimer: number;
   healParticleTimer: number;
   healNoticeCooldown: number;
+  /** How long the Paw button has been held (drives hold-to-groom) */
+  pawHoldTimer: number;
+
+  // Cat skill (meter fills over the round; hold Special when full)
+  /** 0..100; resets every round */
+  skillMeter: number;
+  /** How long Special has been held with a full meter (charges the skill) */
+  skillChargeTimer: number;
+  /** Special was pressed with a full meter: tap (release) = spring, hold = skill */
+  specialPending: boolean;
+  /** Active skill, or null */
+  skillActive: CatSkillKind | null;
+  /** Seconds elapsed since the active skill started */
+  skillTimer: number;
+  /** Total duration of the active skill */
+  skillDuration: number;
+  /** Increments on every hairball heave (renderer uses it to time mouth launches) */
+  skillHeaveCount: number;
+  /** Seconds since the most recent heave (drives the heave body pulse) */
+  skillHeaveAge: number;
+  /** Skill damage dealt to each opponent during the current cast (index = PlayerId) */
+  skillDamageDealt: number[];
+  /** Brief immunity after being hit by a hairball (prevents overlapping double hits) */
+  hairballImmuneTimer: number;
+  /** Remaining slow (sticky fur) after a hairball hit */
+  hairballSlowTimer: number;
+  /** Visual: a hairball stuck on the cat's head like a hat (seconds left) */
+  hairballHatTimer: number;
+}
+
+export type CatSkillKind = 'hairball-storm';
+
+/** One hairball from Milky's Hairball Storm: falls from the sky, telegraphed by a growing shadow */
+export interface HairballEntity {
+  id: number;
+  ownerId: PlayerId;
+  /** Landing spot */
+  pos: Vec2;
+  /** Surface height at the landing spot (0 = floor) */
+  landZ: number;
+  /** Seconds since spawn */
+  timer: number;
+  /** Seconds from spawn to impact */
+  fallDuration: number;
+  /** Hit radius around the landing spot */
+  radius: number;
+  damage: number;
+  knockback: number;
+  mega: boolean;
+  /** Rare joke item (hair tie) instead of a fuzzy ball — visual only */
+  oddity: boolean;
+  /** Set once it has landed; it then lingers briefly for the bounce animation */
+  landed: boolean;
+  /** Seconds since landing */
+  landedTimer: number;
+  /** Small random seed for visual variety */
+  seed: number;
+}
+
+/** Splat left behind by a landed hairball (visual only) */
+export interface HairballSplat {
+  id: number;
+  pos: Vec2;
+  z: number;
+  radius: number;
+  timer: number;
+  duration: number;
+  seed: number;
 }
 
 export interface DartProjectile {

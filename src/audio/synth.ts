@@ -298,4 +298,30 @@ export const synth = {
     tone(ctx, out, 'triangle', 920, 1240, 0.16, 0.09, 0.015);
     noiseBurst(ctx, out, 0.06, 'highpass', 3200, 2200, 0.08);
   },
+
+  /** Skill unleashed: rising whoosh with a throaty gulp */
+  skillStart(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.45, 'bandpass', 300, 1800, 0.14, 0.6);
+    tone(ctx, out, 'triangle', 160, 420, 0.4, 0.09);
+    tone(ctx, out, 'sine', 300, 140, 0.12, 0.12, 0.2);
+  },
+
+  /** Skill meter full: sparkly two-step chime */
+  skillReady(ctx: AudioContext, out: Out): void {
+    [880, 1318.5, 1760].forEach((f, i) => tone(ctx, out, 'sine', f, f * 1.01, 0.22, 0.07, i * 0.06));
+  },
+
+  /** A cat's throaty "hk" heave (mega = the long final "HURK") */
+  hairballHeave(ctx: AudioContext, out: Out, mega: boolean): void {
+    const len = mega ? 0.32 : 0.1;
+    noiseBurst(ctx, out, len, 'bandpass', mega ? 1100 : 1500, mega ? 320 : 520, mega ? 0.3 : 0.2, 0.7);
+    tone(ctx, out, 'sawtooth', mega ? 150 : 210, mega ? 60 : 95, len * 0.9, mega ? 0.1 : 0.06);
+    if (mega) tone(ctx, out, 'square', 95, 55, 0.2, 0.04, 0.12);
+  },
+
+  /** Soft wet "plop" of a landing hairball */
+  hairballPlop(ctx: AudioContext, out: Out, mega: boolean): void {
+    tone(ctx, out, 'sine', mega ? 160 : 300, mega ? 45 : 90, mega ? 0.22 : 0.09, mega ? 0.22 : 0.1);
+    noiseBurst(ctx, out, mega ? 0.18 : 0.07, 'lowpass', mega ? 900 : 1400, 200, mega ? 0.16 : 0.07);
+  },
 };

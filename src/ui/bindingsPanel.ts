@@ -203,7 +203,6 @@ export class BindingsPanel {
           | 'jump'
           | 'melee'
           | 'dart'
-          | 'heal'
           | 'dpadUp'
           | 'dpadDown'
           | 'dpadLeft'
@@ -216,10 +215,9 @@ export class BindingsPanel {
         { label: 'Move Left', gpKey: 'dpadLeft', kbKey: 'left' },
         { label: 'Move Right', gpKey: 'dpadRight', kbKey: 'right' },
         { label: 'Jump (Tables, Sofas & Beds)', gpKey: 'jump', kbKey: 'jump' },
-        { label: 'Paw Swipe (Melee)', gpKey: 'melee', kbKey: 'melee' },
+        { label: 'Paw: Tap = Swipe · Hold = Lick (Eat / Groom-Heal)', gpKey: 'melee', kbKey: 'melee' },
+        { label: 'Special: Tap = Toy Spring · Hold = Cat Skill', gpKey: 'dart', kbKey: 'dart' },
         { label: 'Dash', gpKey: 'dash', kbKey: 'dash' },
-        { label: 'Throw Toy Spring (Ranged)', gpKey: 'dart', kbKey: 'dart' },
-        { label: 'Heal / Lick Self (Healing Pack)', gpKey: 'heal', kbKey: 'heal' },
         {
           label: brakeDisabled ? 'Brake (Disabled)' : 'Brake (Tap = Slow)',
           gpKey: 'brake',

@@ -373,7 +373,7 @@ export class InputManager {
     let meleePressed = (this.keyTapCounts.get(kb.melee) ?? 0) > 0;
     let meleeHeld = this.heldKeys.has(kb.melee);
     let dartPressed = (this.keyTapCounts.get(kb.dart) ?? 0) > 0;
-    let healPressed = (this.keyTapCounts.get(kb.heal) ?? 0) > 0;
+    let dartHeld = this.heldKeys.has(kb.dart);
 
     // 2. Gamepad input
     const gp =
@@ -421,7 +421,13 @@ export class InputManager {
         meleeHeld = true;
       }
       if (justPressed(gpBind.dart)) dartPressed = true;
-      if (justPressed(gpBind.heal)) healPressed = true;
+      if (
+        gpBind.dart >= 0 &&
+        gpBind.dart < gp.buttons.length &&
+        this.isButtonPressed(gp.buttons[gpBind.dart])
+      ) {
+        dartHeld = true;
+      }
     }
 
     const aimMag = Math.hypot(aimX, aimY);
@@ -439,7 +445,7 @@ export class InputManager {
         meleePressed,
         meleeHeld,
         dartPressed,
-        healPressed,
+        dartHeld,
       };
     }
 
@@ -458,7 +464,7 @@ export class InputManager {
       meleePressed: meleePressed || gestureFrame.meleePressed,
       meleeHeld: meleeHeld || Boolean(gestureFrame.meleeHeld),
       dartPressed: dartPressed || gestureFrame.dartPressed,
-      healPressed: healPressed || Boolean(gestureFrame.healPressed),
+      dartHeld: dartHeld || Boolean(gestureFrame.dartHeld),
     };
   }
 
@@ -473,7 +479,7 @@ export class InputManager {
       meleePressed: false,
       meleeHeld: false,
       dartPressed: false,
-      healPressed: false,
+      dartHeld: false,
     };
   }
 }

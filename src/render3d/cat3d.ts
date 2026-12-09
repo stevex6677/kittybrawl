@@ -406,6 +406,7 @@ export class PlushCat3D {
   private loafSmooth = 0;
   private eatSmooth = 0;
   private healSmooth = 0;
+  private vomitSmooth = 0;
   private idleSettleTimer = 0.2;
   private currentSitAmount = 1;
   private readonly sitSpring = new Spring1D();
@@ -1665,6 +1666,7 @@ export class PlushCat3D {
     this.wetTimer = 0;
     this.loafSmooth = 0;
     this.eatSmooth = 0;
+    this.vomitSmooth = 0;
     this.idleSettleTimer = 0.2;
     this.sitSpring.reset(1);
     this.koProgress = 0;
@@ -1949,6 +1951,13 @@ export class PlushCat3D {
       (rawHeal - this.healSmooth) * (1 - Math.exp(-animSimDt * healRate));
     const heal = alive ? clamp01(this.healSmooth) : 0;
 
+    // Hairball Storm (vomiting) pose blend
+    const casting = alive && p.skillActive === 'hairball-storm';
+    const rawVomit = casting ? 1 : 0;
+    this.vomitSmooth +=
+      (rawVomit - this.vomitSmooth) * (1 - Math.exp(-animSimDt * (rawVomit > this.vomitSmooth ? 10 : 7)));
+    const vomit = alive ? clamp01(this.vomitSmooth) : 0;
+
     // Subtle low-energy fatigue factor (0 when energy >= 30, rises gently to 1 at 0)
     const tired = alive ? clamp01((30 - p.energy) / 30) : 0;
 
@@ -1959,7 +1968,7 @@ export class PlushCat3D {
     const isJumping = p.jumpPhase !== 'grounded';
     if (p.isHealing) {
       this.idleSettleTimer = 1;
-    } else if (isMoving || loaf > 0.15 || eat > 0.08 || isJumping) {
+    } else if (isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05) {
       this.idleSettleTimer = 0;
     } else {
       this.idleSettleTimer = Math.min(1, this.idleSettleTimer + animSimDt);
@@ -1971,6 +1980,7 @@ export class PlushCat3D {
           !isJumping &&
           loaf <= 0.15 &&
           eat <= 0.08 &&
+          vomit <= 0.05 &&
           this.idleSettleTimer >= 0.06)) &&
       !this.scratchActive &&
       !this.throwActive;
@@ -3135,6 +3145,8 @@ export class PlushCat3D {
           heal,
           healPhase: p.healPhase,
           healSide: p.healGroomSide,
+          vomit,
+          vomitT: p.skillTimer,
           hurt,
           wet,
           turnLean,

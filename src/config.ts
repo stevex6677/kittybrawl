@@ -59,6 +59,19 @@ export const DEFAULT_CONFIG: GameConfig = {
   dartAimAssistAngle: 22,
   dartHomingTurnRate: 75,
 
+  // Cat Skills
+  skillsEnabled: true,
+  skillMeterPassiveRate: 1.5,
+  skillMeterPerDamageDealt: 1,
+  skillMeterPerDamageTaken: 0.6,
+  skillHoldTime: 0.4,
+  hairballDamage: 6,
+  hairballMegaDamage: 12,
+  hairballDamageCap: 35,
+  hairballPeakRate: 10,
+  hairballAimedInterval: 0.6,
+  hairballWarnTime: 0.8,
+
   // Bombs
   bombDamage: 28,
   bombBlastRadius: 82,
@@ -99,7 +112,6 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 'Space',
       melee: 'KeyH',
       dart: 'KeyF',
-      heal: 'KeyE',
     },
     gamepad: {
       gamepadIndex: 0,
@@ -112,9 +124,8 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       brake: 6, // ZL / LT (disabled by default)
       dash: 0, // South button (B / Cross)
       jump: 1, // East button (A on Switch / Circle)
-      melee: 2, // West button (Y / Square)
-      dart: 3, // North button (X / Triangle)
-      heal: 4, // L / SL shoulder (Healing Pack self-lick)
+      melee: 2, // West button (Y / Square): tap = swipe, hold = lick (eat / groom-heal)
+      dart: 3, // North button (X / Triangle): tap = toy spring, hold = cat skill
     },
   },
   {
@@ -129,7 +140,6 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 'ShiftRight',
       melee: 'KeyK',
       dart: 'KeyL',
-      heal: 'KeyI',
     },
     gamepad: {
       gamepadIndex: 1,
@@ -144,7 +154,6 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       jump: 1,
       melee: 2,
       dart: 3,
-      heal: 4,
     },
   },
 ];

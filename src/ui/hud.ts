@@ -2,6 +2,7 @@ import { GameEngine, MAX_ENERGY } from '../engine';
 import { GestureController, PracticeSandbox } from '../input/gesture';
 import { formatKeyCode, InputManager } from '../input/inputManager';
 import { BREEDS } from '../render/cat';
+import { SKILL_METER_MAX, SKILL_NAMES, skillForBreed } from '../skills';
 import { CatBreed, PlayerId } from '../types';
 import { byId } from './dom';
 import { PLAYER_COLORS, PLAYER_IDS } from './players';
@@ -16,6 +17,10 @@ interface PlayerPanel {
   padStatus: HTMLElement;
   energyFill: HTMLElement;
   energyText: HTMLElement;
+  skill: HTMLElement;
+  skillFill: HTMLElement;
+  skillCharge: HTMLElement;
+  skillText: HTMLElement;
   buff: HTMLElement;
   buffFill: HTMLElement;
   buffText: HTMLElement;
@@ -33,6 +38,10 @@ function queryPlayerPanel(id: PlayerId): PlayerPanel {
     padStatus: byId(`${p}-pad-status`),
     energyFill: byId(`${p}-energy-fill`),
     energyText: byId(`${p}-energy-text`),
+    skill: byId(`${p}-skill`),
+    skillFill: byId(`${p}-skill-fill`),
+    skillCharge: byId(`${p}-skill-charge`),
+    skillText: byId(`${p}-skill-text`),
     buff: byId(`${p}-buff`),
     buffFill: byId(`${p}-buff-fill`),
     buffText: byId(`${p}-buff-text`),
@@ -84,6 +93,7 @@ export class Hud {
       const player = this.engine.players[id];
       const panel = this.panels[id];
       this.updateEnergy(player, panel);
+      this.updateSkill(player, panel);
       this.updateBuff(player, panel);
       this.updateHealPack(player, panel);
       panel.wins.textContent = `${player.wins}`;
@@ -103,6 +113,36 @@ export class Hud {
     const powerPct = Math.round(this.engine.getEffectiveStatScale(player) * 100);
     const icon = player.isEating ? '👅' : '⚡';
     panel.energyText.textContent = `${icon} ${Math.round(player.energy)} · ${powerPct}%`;
+  }
+
+  /** Skill meter: fills over the round; glows when ready; shows time left while the skill runs. */
+  private updateSkill(player: Player, panel: PlayerPanel): void {
+    const kind = skillForBreed(player.breed);
+    const show = kind !== null && this.engine.config.skillsEnabled;
+    panel.skill.classList.toggle('hidden', !show);
+    if (!show) return;
+
+    const active = player.skillActive !== null;
+    const ready = !active && player.skillMeter >= SKILL_METER_MAX;
+    panel.skill.classList.toggle('active', active);
+    panel.skill.classList.toggle('ready', ready);
+    const name = SKILL_NAMES[kind];
+    if (active) {
+      const left = Math.max(0, player.skillDuration - player.skillTimer);
+      panel.skillFill.style.width = `${clampPct((left / Math.max(0.01, player.skillDuration)) * 100)}%`;
+      panel.skillCharge.style.width = '0%';
+      panel.skillText.textContent = `🌀 ${name}!`;
+      return;
+    }
+    panel.skillFill.style.width = `${clampPct((player.skillMeter / SKILL_METER_MAX) * 100)}%`;
+    const hold = Math.max(0.05, this.engine.config.skillHoldTime);
+    panel.skillCharge.style.width = ready ? `${clampPct((player.skillChargeTimer / hold) * 100)}%` : '0%';
+    if (ready) {
+      const key = formatKeyCode(this.input.getBindings()[player.id].keyboard.dart);
+      panel.skillText.textContent = `✨ ${name} · hold [${key}]`;
+    } else {
+      panel.skillText.textContent = `🌀 ${Math.floor(player.skillMeter)}%`;
+    }
   }
 
   /** Active Meowgic Tome buff (Zoomies Fury / Nine Lives Shield): icon + draining bar. */
@@ -133,8 +173,8 @@ export class Hud {
     if (player.isHealing) {
       panel.healPackText.textContent = `👅 +${Math.round(this.engine.config.tomeHealRate)}/s · ${rem}`;
     } else {
-      const keyLabel = formatKeyCode(this.input.getBindings()[player.id].keyboard.heal);
-      panel.healPackText.textContent = `✚ ${rem} · [${keyLabel}]`;
+      const keyLabel = formatKeyCode(this.input.getBindings()[player.id].keyboard.melee);
+      panel.healPackText.textContent = `✚ ${rem} · hold [${keyLabel}]`;
     }
   }
 

@@ -6,7 +6,7 @@ import { KeyboardBindings } from '../types';
 import { PLAYER_IDS } from './players';
 
 const RULES =
-  'Jump onto big furniture like sofas, coffee tables, and beds — tall TV consoles, bookcases, and lamp cabinets cannot be jumped onto, and cats at different heights can still hit each other! Energy drains over time, lowering speed &amp; attack — cat treat sticks are limited per round (swipe to rip open, hold Melee to lick), and the Automatic Feeder drops accumulating kibble into its bowl whenever its top timer hits 0 (hold Melee by the bowl to eat)! Break mystery boxes or knock props off furniture for Meowgic Tomes: Zoomies Fury, Nine Lives Shield, or a persistent Healing Pack (press Heal to sit and lick yourself for +5 HP/s, up to 50 HP total — never expires until all used)!';
+  'Jump onto big furniture like sofas, coffee tables, and beds — tall TV consoles, bookcases, and lamp cabinets cannot be jumped onto, and cats at different heights can still hit each other! Energy drains over time, lowering speed &amp; attack — cat treat sticks are limited per round (swipe to rip open, hold Paw to lick), and the Automatic Feeder drops accumulating kibble into its bowl whenever its top timer hits 0 (hold Paw by the bowl to eat)! Break mystery boxes or knock props off furniture for Meowgic Tomes: Zoomies Fury, Nine Lives Shield, or a persistent Healing Pack (hold Paw away from food to sit and groom yourself for +5 HP/s, up to 50 HP total — never expires until all used)! Fighting fills your <b>skill meter</b>: when it glows, hold Special to unleash your cat&rsquo;s signature skill (press Special again to stop early).';
 
 const kbd = (code: string) => `<kbd>${formatKeyCode(code)}</kbd>`;
 
@@ -39,10 +39,9 @@ function playerCard(
         <h4>${label}</h4>
         <div class="cheat-row"><span>Move (8-way)</span><span>${kbd(kb.up)}${kbd(kb.left)}${kbd(kb.down)}${kbd(kb.right)}</span></div>
         <div class="cheat-row"><span>Jump</span><span>${kbd(kb.jump)}</span></div>
-        <div class="cheat-row"><span>Paw swipe (Melee)</span><span>${kbd(kb.melee)}</span></div>
+        <div class="cheat-row"><span>Paw: tap swipe · hold lick / groom-heal</span><span>${kbd(kb.melee)}</span></div>
+        <div class="cheat-row"><span>Special: tap toy spring · hold cat skill</span><span>${kbd(kb.dart)}</span></div>
         <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? kbd(kb.dash) : 'OFF'}</span></div>
-        <div class="cheat-row"><span>Throw toy spring</span><span>${kbd(kb.dart)}</span></div>
-        <div class="cheat-row"><span>Self-lick heal (Healing Pack)</span><span>${kbd(kb.heal)}</span></div>
         ${brakeEnabled ? `<div class="cheat-row"><span>Brake (tap)</span><span>${kbd(kb.brake)}</span></div>` : ''}
       </div>`;
 }
