@@ -223,7 +223,8 @@ export class Overlay2DHud {
     // projected from each cat's 3D head-top position (gliding up cleanly when sitting upright)!
     for (const p of engine.players) {
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const overheadHeight = p.hp <= 0 ? 42 : 64 + 10 * sit;
+      const overheadHeight =
+        p.hp <= 0 ? 42 : p.breed === 'milky' ? 89 : 64 + 10 * sit;
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
         overheadHeight,

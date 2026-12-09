@@ -8,6 +8,7 @@ import {
   FurPartKind,
   PlushFurMaterialHandle,
 } from './furMaterial';
+import { MilkyGlbRig } from './milkyGlb';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 const MAX_SHELLS = 24;
@@ -336,6 +337,8 @@ export class PlushCat3D {
   private readonly meleeArcLine: THREE.Line;
 
   private readonly poseRoot = new THREE.Group();
+  private readonly plushGroup = new THREE.Group();
+  private readonly milkyRig = new MilkyGlbRig();
   private readonly bodyGroup = new THREE.Group();
   private readonly headPivot = new THREE.Group();
   private readonly collarGroup = new THREE.Group();
@@ -538,7 +541,9 @@ export class PlushCat3D {
     // 2. Furry Plush Body Parts (InstancedMesh Shell Rendering)
     // -------------------------------------------------------------------------
     this.root.add(this.poseRoot);
-    this.poseRoot.add(this.bodyGroup);
+    this.poseRoot.add(this.plushGroup);
+    this.poseRoot.add(this.milkyRig.group);
+    this.plushGroup.add(this.bodyGroup);
 
     const bodyFur = this.makeFurPart(sharedGeo.body, furTexture, 'body', look, 1.0);
     this.bodyGroup.add(bodyFur.mesh);
@@ -551,7 +556,7 @@ export class PlushCat3D {
 
     this.tailFur = this.makeFurPart(sharedGeo.tail, furTexture, 'tail', look, 1.0);
     this.tailFur.mesh.frustumCulled = false;
-    this.poseRoot.add(this.tailFur.mesh);
+    this.plushGroup.add(this.tailFur.mesh);
 
     // 4 stubby walking legs with pink toe beans
     const beanMat = this.track(
@@ -601,7 +606,7 @@ export class PlushCat3D {
       }
       pivot.add(beansGroup);
 
-      this.poseRoot.add(pivot);
+      this.plushGroup.add(pivot);
       this.legs.push({
         pivot,
         furPart,
@@ -708,7 +713,7 @@ export class PlushCat3D {
     wristPivot.add(pawReleaseNode);
 
     shoulderPivot.visible = false;
-    this.poseRoot.add(shoulderPivot);
+    this.plushGroup.add(shoulderPivot);
     this.strikeArm = {
       shoulderPivot,
       elbowPivot,
@@ -722,7 +727,7 @@ export class PlushCat3D {
     // 3. Head, Floppy Ears, Breed Ear Tufts, Expressive Face, Collar & Bell
     // -------------------------------------------------------------------------
     this.headPivot.position.set(11.4, 24.2, 0);
-    this.poseRoot.add(this.headPivot);
+    this.plushGroup.add(this.headPivot);
 
     const headFur = this.makeFurPart(sharedGeo.head, furTexture, 'head', look, 1.0);
     this.headPivot.add(headFur.mesh);
@@ -1123,7 +1128,7 @@ export class PlushCat3D {
     bellSlit.position.set(1.9, -2.4, 0);
     this.bellPivot.add(bellSphere, bellBand, bellSlit);
     this.collarGroup.add(this.bellPivot);
-    this.poseRoot.add(this.collarGroup);
+    this.plushGroup.add(this.collarGroup);
 
     // -------------------------------------------------------------------------
     // 4. KO Orbiting Dizzy Stars & Fishbone Halo
@@ -1258,6 +1263,7 @@ export class PlushCat3D {
     this.headRollSpring.reset();
     this.headPitchSpring.reset();
     this.bellSpring.reset();
+    this.milkyRig.resetTransient();
   }
 
   private syncBreedIfChanged(breed: CatBreed): BreedLook {
@@ -1544,6 +1550,10 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     // KO Floppy Back-Flop vs Active Combat Pose
     // -------------------------------------------------------------------------
+    const useMilkyGlb = p.breed === 'milky' && this.milkyRig.isReady();
+    this.plushGroup.visible = !useMilkyGlb;
+    this.milkyRig.group.visible = useMilkyGlb;
+
     if (!alive) {
       this.strikeArm.shoulderPivot.visible = false;
       this.scratchInfo.active = false;
@@ -1557,17 +1567,42 @@ export class PlushCat3D {
       const ease = 1 - Math.pow(1 - k, 3);
       const hop = Math.sin(k * Math.PI) * 11 * (1 - k * 0.35);
 
-      this.poseRoot.position.set(jitterX, (8.2 * ease + hop) * baseS, jitterZ);
-      this.poseRoot.rotation.set(
-        Math.PI * 0.96 * ease,
-        -p.facingAngle,
-        0.08 * ease
+      const koLiftY = useMilkyGlb ? 18.6 : 8.2;
+      const koRollX = useMilkyGlb ? Math.PI * 0.5 : Math.PI * 0.96;
+      this.poseRoot.position.set(
+        jitterX,
+        (koLiftY * ease + hop) * baseS,
+        jitterZ
       );
+      this.poseRoot.rotation.set(koRollX * ease, -p.facingAngle, 0.08 * ease);
       this.poseRoot.scale.set(
         baseS * squashXZ,
         baseS * squashY,
         baseS * squashXZ
       );
+
+      if (useMilkyGlb) {
+        this.milkyRig.update({
+          alive: false,
+          koProgress: k,
+          speedRatio: 0,
+          sit: 0,
+          midSitTrans: 0,
+          sitBreath: 0,
+          loaf: 0,
+          hurt,
+          wet,
+          turnLean: 0,
+          actionTwistY: 0,
+          scratchU: null,
+          scratchSide: this.scratchSide,
+          throwU: null,
+          throwSide: this.throwSide,
+          animSimDt,
+          time,
+          playerId: p.id,
+        });
+      }
 
       this.bodyGroup.position.set(-1, 0, 0);
       this.bodyGroup.rotation.set(0, 0, 0);
@@ -2269,6 +2304,29 @@ export class PlushCat3D {
         (1.0 + 0.1 * loaf + 0.06 * sit) * look.scale,
         1
       );
+
+      if (useMilkyGlb) {
+        this.milkyRig.update({
+          alive: true,
+          koProgress: 0,
+          speedRatio,
+          sit,
+          midSitTrans,
+          sitBreath,
+          loaf,
+          hurt,
+          wet,
+          turnLean,
+          actionTwistY,
+          scratchU,
+          scratchSide: this.scratchSide,
+          throwU,
+          throwSide: this.throwSide,
+          animSimDt,
+          time,
+          playerId: p.id,
+        });
+      }
     }
 
     // Update matrices so claw-tip/throw-paw world positions and fur gravity droop are 100% current
@@ -2280,10 +2338,18 @@ export class PlushCat3D {
       this.scratchInfo.side = this.scratchSide;
       this.scratchInfo.progress = scratchU;
       this.scratchInfo.emittingClaws = scratchU >= 0.14 && scratchU <= 0.62;
-      for (let i = 0; i < 4; i++) {
-        this.strikeArm.clawTipNodes[i].getWorldPosition(
-          this.scratchInfo.clawTipsWorld[i]
-        );
+      if (
+        !useMilkyGlb ||
+        !this.milkyRig.populateClawTipsWorld(
+          this.scratchSide,
+          this.scratchInfo.clawTipsWorld
+        )
+      ) {
+        for (let i = 0; i < 4; i++) {
+          this.strikeArm.clawTipNodes[i].getWorldPosition(
+            this.scratchInfo.clawTipsWorld[i]
+          );
+        }
       }
     } else {
       this.scratchInfo.active = false;
@@ -2295,7 +2361,15 @@ export class PlushCat3D {
       this.throwInfo.active = true;
       this.throwInfo.side = this.throwSide;
       this.throwInfo.progress = throwU;
-      this.strikeArm.pawReleaseNode.getWorldPosition(this.throwInfo.pawWorld);
+      if (
+        !useMilkyGlb ||
+        !this.milkyRig.populateThrowPawWorld(
+          this.throwSide,
+          this.throwInfo.pawWorld
+        )
+      ) {
+        this.strikeArm.pawReleaseNode.getWorldPosition(this.throwInfo.pawWorld);
+      }
     } else {
       this.throwInfo.active = false;
     }
@@ -2319,6 +2393,7 @@ export class PlushCat3D {
   }
 
   public dispose(): void {
+    this.milkyRig.dispose();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
     this.meleeArcLine.geometry.dispose();

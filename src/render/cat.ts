@@ -66,6 +66,25 @@ export interface BreedLook {
 }
 
 export const BREEDS: Record<CatBreed, BreedLook> = {
+  milky: {
+    name: 'Milky',
+    blurb: 'Real-life grey tabby star. Golden-green eyes, zero collar.',
+    scale: 1.0,
+    fluff: 0.16,
+    furLight: '#d8d0c5',
+    furMid: '#726e6a',
+    furDark: '#4a4744',
+    belly: '#e5ddd2',
+    stripe: '#2e2c2a',
+    point: null,
+    mitts: false,
+    eye: '#b5c852',
+    eyeDark: '#5b6b1e',
+    nose: '#b9786d',
+    earTufts: false,
+    tailRadius: 4.0,
+    ruff: false,
+  },
   'american-shorthair': {
     name: 'American Shorthair',
     blurb: 'Silver tabby. Sleek, sturdy, always ready.',
@@ -125,7 +144,12 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
   },
 };
 
-export const BREED_ORDER: CatBreed[] = ['american-shorthair', 'maine-coon', 'ragdoll'];
+export const BREED_ORDER: CatBreed[] = [
+  'milky',
+  'american-shorthair',
+  'maine-coon',
+  'ragdoll',
+];
 
 const OUTLINE = '#3a2a33';
 /** Global on-screen size of the cats relative to their collision circle */
@@ -1174,6 +1198,35 @@ function rgbToHex(color: string): string {
   return `#${to(m[0])}${to(m[1])}${to(m[2])}`;
 }
 
+let milkyPortraitImg: HTMLImageElement | null = null;
+let milkyPortraitLoaded = false;
+const pendingMilkyCanvases = new Map<
+  HTMLCanvasElement,
+  { color: string; accent: string; time: number }
+>();
+
+function ensureMilkyPortraitImage(): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  if (!milkyPortraitImg) {
+    const img = new Image();
+    const base =
+      (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ??
+      '/';
+    img.src = `${base}models/milky-portrait.png`;
+    img.onload = () => {
+      milkyPortraitLoaded = true;
+      for (const [cv, args] of pendingMilkyCanvases.entries()) {
+        if (cv.isConnected) {
+          drawCatPortrait(cv, 'milky', args.color, args.accent, args.time);
+        }
+      }
+      pendingMilkyCanvases.clear();
+    };
+    milkyPortraitImg = img;
+  }
+  return milkyPortraitLoaded ? milkyPortraitImg : null;
+}
+
 /**
  * Renders a breed portrait (3/4 view, idle) for the cat picker.
  */
@@ -1188,6 +1241,46 @@ export function drawCatPortrait(
   if (!ctx) return;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (breed === 'milky') {
+    const photo = ensureMilkyPortraitImage();
+    if (photo && photo.naturalWidth > 0) {
+      const cw = canvas.width;
+      const ch = canvas.height;
+      // Team-colored floor ring + soft ground shadow matching the 3D arena
+      ctx.save();
+      ctx.translate(cw * 0.5, ch * 0.86);
+      ctx.fillStyle = rgba(color, 0.18);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, cw * 0.34, ch * 0.095, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = rgba(color, 0.85);
+      ctx.lineWidth = Math.max(1.5, cw * 0.014);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, cw * 0.27, ch * 0.07, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      const pad = ch * 0.04;
+      const availW = cw - pad * 2;
+      const availH = ch * 0.92 - pad;
+      const scale = Math.min(
+        availW / photo.naturalWidth,
+        availH / photo.naturalHeight
+      );
+      const dw = photo.naturalWidth * scale;
+      const dh = photo.naturalHeight * scale;
+      const dx = (cw - dw) * 0.5;
+      const dy = ch * 0.92 - dh;
+      ctx.drawImage(photo, dx, dy, dw, dh);
+      return;
+    } else {
+      pendingMilkyCanvases.set(canvas, { color, accent, time });
+    }
+  }
+
   const s = Math.min(canvas.width / 86, canvas.height / 74);
   ctx.setTransform(s, 0, 0, s, canvas.width / 2 + 2 * s, canvas.height * 0.86);
   // Soft floor shadow

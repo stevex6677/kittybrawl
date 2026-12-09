@@ -40,7 +40,12 @@ const FALLBACK_MUSIC = 'living-room';
 
 /** Cats without their own voice files borrow this one at a different pitch */
 const VOICE_FALLBACK_BREED: CatBreed = 'american-shorthair';
-const BREED_PITCH: Record<string, number> = { 'american-shorthair': 1, 'maine-coon': 0.84, ragdoll: 1.16 };
+const BREED_PITCH: Record<string, number> = {
+  milky: 1.05,
+  'american-shorthair': 1,
+  'maine-coon': 0.84,
+  ragdoll: 1.16,
+};
 
 /** HP fraction below which the battle music switches to its intense version */
 const LOW_HP_FRAC = 0.3;
