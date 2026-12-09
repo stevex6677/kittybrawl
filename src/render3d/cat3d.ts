@@ -11,6 +11,7 @@ import {
 } from './furMaterial';
 import { QuadrupedGlbRig } from './catGlbRig';
 import { MakiGlbRig } from './makiGlb';
+import { MaodieGlbRig } from './maodieGlb';
 import { MilkyGlbRig } from './milkyGlb';
 import { getArenaSurfaceY } from './sceneBase3d';
 
@@ -1651,10 +1652,15 @@ export class PlushCat3D {
   }
 
   private getOrCreateGlbRig(breed: CatBreed): QuadrupedGlbRig | null {
-    if (breed !== 'milky' && breed !== 'maki') return null;
+    if (breed !== 'milky' && breed !== 'maki' && breed !== 'maodie') return null;
     let rig = this.glbRigs[breed];
     if (!rig) {
-      rig = breed === 'milky' ? new MilkyGlbRig() : new MakiGlbRig();
+      rig =
+        breed === 'milky'
+          ? new MilkyGlbRig()
+          : breed === 'maki'
+            ? new MakiGlbRig()
+            : new MaodieGlbRig();
       this.poseRoot.add(rig.group);
       this.glbRigs[breed] = rig;
     }
@@ -3260,9 +3266,9 @@ export class PlushCat3D {
 
     // Head-top world offset so the Fire Crown / Shield Halo tracks sitting vs standing & Milky height!
     const sit = this.currentSitAmount;
-    const isMilky = p.breed === 'milky';
-    const headFwd = isMilky ? 6 : 12 * (1 - sit * 0.45);
-    const headTopY = isMilky ? 55 : 46 + sit * 10;
+    const isGlb = p.breed === 'milky' || p.breed === 'maki' || p.breed === 'maodie';
+    const headFwd = isGlb ? 6 : 12 * (1 - sit * 0.45);
+    const headTopY = isGlb ? 55 : 46 + sit * 10;
     const hx = Math.cos(p.facingAngle) * headFwd;
     const hz = Math.sin(p.facingAngle) * headFwd;
 

@@ -104,6 +104,25 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
     tailRadius: 5.8,
     ruff: true,
   },
+  maodie: {
+    name: 'Maodie',
+    blurb: 'Stoic folded-ear ginger tabby. Airplane ears, unimpressed glare.',
+    scale: 1.0,
+    fluff: 0.2,
+    furLight: '#f5dfc1',
+    furMid: '#d99e63',
+    furDark: '#a66832',
+    belly: '#faeedb',
+    stripe: '#9b5c2a',
+    point: null,
+    mitts: false,
+    eye: '#c68a32',
+    eyeDark: '#4e2b0d',
+    nose: '#c8725e',
+    earTufts: false,
+    tailRadius: 4.3,
+    ruff: false,
+  },
   'american-shorthair': {
     name: 'American Shorthair',
     blurb: 'Silver tabby. Sleek, sturdy, always ready.',
@@ -166,6 +185,7 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
 export const BREED_ORDER: CatBreed[] = [
   'milky',
   'maki',
+  'maodie',
   'american-shorthair',
   'maine-coon',
   'ragdoll',
@@ -1221,6 +1241,7 @@ function rgbToHex(color: string): string {
 const PHOTO_PORTRAIT_FILES: Partial<Record<CatBreed, string>> = {
   milky: 'models/milky-portrait.png',
   maki: 'models/maki-portrait.png',
+  maodie: 'models/maodie-portrait.png',
 };
 
 const portraitImages = new Map<CatBreed, HTMLImageElement>();
