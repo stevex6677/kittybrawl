@@ -1,7 +1,7 @@
 export type PlayerId = 0 | 1;
 
 /** Cat breeds players can pick. Purely cosmetic: gameplay is identical. */
-export type CatBreed = 'american-shorthair' | 'maine-coon' | 'ragdoll';
+export type CatBreed = 'milky' | 'american-shorthair' | 'maine-coon' | 'ragdoll';
 
 export interface Vec2 {
   x: number;
@@ -33,8 +33,20 @@ export interface ArenaMap {
 }
 
 export interface GameConfig {
-  // Health
+  // Health & Energy (Stamina)
   maxHp: number;
+  /** Minutes for Energy to drop linearly from 100 to 0 */
+  energyDrainMinutes: number;
+  /** Speed & attack percentage (10..100) when Energy reaches 0 */
+  energyMinPct: number;
+
+  // Cat Treat Sticks
+  treatSpawnInterval: number;
+  maxTreats: number;
+  /** Total Energy restored by eating a full treat stick */
+  treatEnergyAmount: number;
+  /** Energy restored per second while licking an opened treat stick */
+  treatEatRate: number;
 
   // Movement, Impulse & Ground Friction
   maxSpeed: number;
@@ -112,6 +124,8 @@ export interface PlayerControlFrame {
   jumpPressed?: boolean;
   /** Rising-edge Melee attack press */
   meleePressed: boolean;
+  /** Continuous Melee button hold (licks an opened treat stick when nearby) */
+  meleeHeld?: boolean;
   /** Rising-edge toy spring throw press */
   dartPressed: boolean;
 }
@@ -211,7 +225,20 @@ export interface PlayerState {
   facingAngle: number; // radians
 
   hp: number;
+  /** Cat Energy (0..100); drains linearly over time and scales speed & attack */
+  energy: number;
   wins: number;
+
+  // Treat eating / licking state
+  isEating: boolean;
+  eatingTreatId: number | null;
+  /** Advances at ~4 cycles/sec while licking a treat stick to drive tongue & head animation */
+  eatPhase: number;
+  /** Grace timer so both holding and rapid-tapping melee feel smooth while eating */
+  eatHoldGraceTimer: number;
+  eatLickSoundTimer: number;
+  eatLickParticleTimer: number;
+  fullNoticeCooldown: number;
 
   // Tap-frequency & turn-rate tracking
   moveTapTimestamps: number[];
@@ -262,6 +289,28 @@ export interface BombEntity {
   radius: number;
   spawnAnimTimer: number;
   pulsePhase: number;
+}
+
+export type TreatFlavor = 'salmon' | 'tuna' | 'chicken';
+
+export interface TreatStickEntity {
+  id: number;
+  pos: Vec2;
+  /** Orientation on the floor in radians (+angle points toward the tear-open puree tip) */
+  angle: number;
+  radius: number;
+  flavor: TreatFlavor;
+  /** Must be melee-attacked first to tear open before cats can lick it */
+  opened: boolean;
+  /** Remaining food amount in 1:1 Energy units (starts at maxAmount, drops to 0) */
+  amount: number;
+  /** Initial food capacity of this treat stick in 1:1 Energy units */
+  maxAmount: number;
+  spawnAnimTimer: number;
+  openAnimTimer: number;
+  pulsePhase: number;
+  /** Number of cats actively licking this treat stick on the current step */
+  activeEaters: number;
 }
 
 export interface SlashEffect {

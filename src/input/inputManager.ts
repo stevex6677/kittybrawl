@@ -371,6 +371,7 @@ export class InputManager {
     let dashPressed = (this.keyTapCounts.get(kb.dash) ?? 0) > 0;
     let jumpPressed = (this.keyTapCounts.get(kb.jump) ?? 0) > 0;
     let meleePressed = (this.keyTapCounts.get(kb.melee) ?? 0) > 0;
+    let meleeHeld = this.heldKeys.has(kb.melee);
     let dartPressed = (this.keyTapCounts.get(kb.dart) ?? 0) > 0;
 
     // 2. Gamepad input
@@ -411,6 +412,13 @@ export class InputManager {
       if (justPressed(gpBind.dash)) dashPressed = true;
       if (justPressed(gpBind.jump)) jumpPressed = true;
       if (justPressed(gpBind.melee)) meleePressed = true;
+      if (
+        gpBind.melee >= 0 &&
+        gpBind.melee < gp.buttons.length &&
+        this.isButtonPressed(gp.buttons[gpBind.melee])
+      ) {
+        meleeHeld = true;
+      }
       if (justPressed(gpBind.dart)) dartPressed = true;
     }
 
@@ -427,6 +435,7 @@ export class InputManager {
         dashPressed,
         jumpPressed,
         meleePressed,
+        meleeHeld,
         dartPressed,
       };
     }
@@ -444,6 +453,7 @@ export class InputManager {
       dashPressed: dashPressed || gestureFrame.dashPressed,
       jumpPressed: jumpPressed || gestureFrame.jumpPressed,
       meleePressed: meleePressed || gestureFrame.meleePressed,
+      meleeHeld: meleeHeld || Boolean(gestureFrame.meleeHeld),
       dartPressed: dartPressed || gestureFrame.dartPressed,
     };
   }
@@ -457,6 +467,7 @@ export class InputManager {
       dashPressed: false,
       jumpPressed: false,
       meleePressed: false,
+      meleeHeld: false,
       dartPressed: false,
     };
   }

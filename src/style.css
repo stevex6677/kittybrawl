@@ -311,6 +311,72 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+.hud-energy {
+  position: relative;
+  height: 11px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.hud-energy-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #86f2bd, #3dd68c 55%, #23a86b);
+  transition: filter 0.15s;
+}
+
+.p1 .hud-energy-fill {
+  left: 0;
+}
+
+.p2 .hud-energy-fill {
+  right: 0;
+}
+
+.hud-energy-fill.mid {
+  background: linear-gradient(180deg, #ffe68f, #ffc845 55%, #de9b18);
+}
+
+.hud-energy-fill.low {
+  background: linear-gradient(180deg, #ffa47a, #ff6b4a 55%, #c93f28);
+  animation: hp-pulse 0.8s ease-in-out infinite alternate;
+}
+
+.hud-energy-fill.eating {
+  background: linear-gradient(180deg, #c6ffdd, #6ef2a8 55%, #2cc978) !important;
+  filter: brightness(1.18);
+}
+
+.hud-energy-fill::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 1.5px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.hud-energy-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
 .hud-telemetry {
   font-size: 10.5px;
   color: var(--text-muted);
@@ -648,7 +714,7 @@ kbd {
 
 .breed-row {
   display: grid;
-  grid-template-columns: 34px repeat(3, 1fr);
+  grid-template-columns: 34px repeat(4, minmax(0, 1fr));
   gap: 8px;
   align-items: stretch;
 }

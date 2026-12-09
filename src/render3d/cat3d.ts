@@ -9,6 +9,7 @@ import {
   FurPartKind,
   PlushFurMaterialHandle,
 } from './furMaterial';
+import { MilkyGlbRig } from './milkyGlb';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 const MAX_SHELLS = 24;
@@ -337,6 +338,8 @@ export class PlushCat3D {
   private readonly meleeArcLine: THREE.Line;
 
   private readonly poseRoot = new THREE.Group();
+  private readonly plushGroup = new THREE.Group();
+  private readonly milkyRig = new MilkyGlbRig();
   private readonly bodyGroup = new THREE.Group();
   private readonly headPivot = new THREE.Group();
   private readonly collarGroup = new THREE.Group();
@@ -359,16 +362,20 @@ export class PlushCat3D {
   private readonly hissMouthGroup = new THREE.Group();
   private readonly chirpMouthMesh: THREE.Mesh;
   private readonly blepMesh: THREE.Mesh;
+  private readonly lickMouthGroup = new THREE.Group();
+  private readonly lickTongueBase = new THREE.Group();
+  private readonly lickTongueTipPivot = new THREE.Group();
 
   private currentBreed: CatBreed;
   private currentShells = 16;
   private currentAlphaToCov = true;
 
-  // Procedural animation, sit<->move transition, claw-scratch & spring-throw state
+  // Procedural animation, sit<->move transition, eat/lick, claw-scratch & spring-throw state
   private walkPhase = 0;
   private blinkTimer = 1.8 + Math.random() * 2.5;
   private wetTimer = 0;
   private loafSmooth = 0;
+  private eatSmooth = 0;
   private idleSettleTimer = 0.2;
   private currentSitAmount = 1;
   private readonly sitSpring = new Spring1D();
@@ -537,7 +544,9 @@ export class PlushCat3D {
     // 2. Furry Plush Body Parts (InstancedMesh Shell Rendering)
     // -------------------------------------------------------------------------
     this.root.add(this.poseRoot);
-    this.poseRoot.add(this.bodyGroup);
+    this.poseRoot.add(this.plushGroup);
+    this.poseRoot.add(this.milkyRig.group);
+    this.plushGroup.add(this.bodyGroup);
 
     const bodyFur = this.makeFurPart(sharedGeo.body, furTexture, 'body', look, 1.0);
     this.bodyGroup.add(bodyFur.mesh);
@@ -550,7 +559,7 @@ export class PlushCat3D {
 
     this.tailFur = this.makeFurPart(sharedGeo.tail, furTexture, 'tail', look, 1.0);
     this.tailFur.mesh.frustumCulled = false;
-    this.poseRoot.add(this.tailFur.mesh);
+    this.plushGroup.add(this.tailFur.mesh);
 
     // 4 stubby walking legs with pink toe beans
     const beanMat = this.track(
@@ -600,7 +609,7 @@ export class PlushCat3D {
       }
       pivot.add(beansGroup);
 
-      this.poseRoot.add(pivot);
+      this.plushGroup.add(pivot);
       this.legs.push({
         pivot,
         furPart,
@@ -707,7 +716,7 @@ export class PlushCat3D {
     wristPivot.add(pawReleaseNode);
 
     shoulderPivot.visible = false;
-    this.poseRoot.add(shoulderPivot);
+    this.plushGroup.add(shoulderPivot);
     this.strikeArm = {
       shoulderPivot,
       elbowPivot,
@@ -721,7 +730,7 @@ export class PlushCat3D {
     // 3. Head, Floppy Ears, Breed Ear Tufts, Expressive Face, Collar & Bell
     // -------------------------------------------------------------------------
     this.headPivot.position.set(11.4, 24.2, 0);
-    this.poseRoot.add(this.headPivot);
+    this.plushGroup.add(this.headPivot);
 
     const headFur = this.makeFurPart(sharedGeo.head, furTexture, 'head', look, 1.0);
     this.headPivot.add(headFur.mesh);
@@ -890,6 +899,42 @@ export class PlushCat3D {
     this.blepMesh.rotation.z = 0.2;
     this.blepMesh.visible = false;
     this.headPivot.add(this.blepMesh);
+
+    // Articulated wet-pink licking tongue & mouth rig for realistic treat-stick licking!
+    const lickCav = new THREE.Mesh(
+      padSphere,
+      this.track(new THREE.MeshStandardMaterial({ color: '#7a2236', roughness: 0.55 }))
+    );
+    lickCav.scale.set(0.95, 1.45, 2.0);
+    lickCav.position.set(10.55, -3.35, 0);
+    this.lickMouthGroup.add(lickCav);
+
+    const tongueMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#ff6d94',
+        emissive: '#6e1934',
+        emissiveIntensity: 0.14,
+        roughness: 0.2,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.12,
+      })
+    );
+    this.lickTongueBase.position.set(10.35, -3.45, 0);
+    const tongueRoot = new THREE.Mesh(padSphere, tongueMat);
+    tongueRoot.scale.set(2.3, 0.62, 1.6);
+    tongueRoot.position.set(1.6, 0, 0);
+    this.lickTongueBase.add(tongueRoot);
+
+    this.lickTongueTipPivot.position.set(3.2, 0, 0);
+    const tongueTip = new THREE.Mesh(padSphere, tongueMat);
+    tongueTip.scale.set(2.15, 0.5, 1.42);
+    tongueTip.position.set(1.5, 0, 0);
+    this.lickTongueTipPivot.add(tongueTip);
+
+    this.lickTongueBase.add(this.lickTongueTipPivot);
+    this.lickMouthGroup.add(this.lickTongueBase);
+    this.lickMouthGroup.visible = false;
+    this.headPivot.add(this.lickMouthGroup);
 
     const whiskerMat = this.track(
       new THREE.MeshStandardMaterial({
@@ -1086,7 +1131,7 @@ export class PlushCat3D {
     bellSlit.position.set(1.9, -2.4, 0);
     this.bellPivot.add(bellSphere, bellBand, bellSlit);
     this.collarGroup.add(this.bellPivot);
-    this.poseRoot.add(this.collarGroup);
+    this.plushGroup.add(this.collarGroup);
 
     // -------------------------------------------------------------------------
     // 4. KO Orbiting Dizzy Stars & Fishbone Halo
@@ -1203,6 +1248,7 @@ export class PlushCat3D {
   public resetTransient(): void {
     this.wetTimer = 0;
     this.loafSmooth = 0;
+    this.eatSmooth = 0;
     this.idleSettleTimer = 0.2;
     this.sitSpring.reset(1);
     this.koProgress = 0;
@@ -1222,6 +1268,7 @@ export class PlushCat3D {
     this.headRollSpring.reset();
     this.headPitchSpring.reset();
     this.bellSpring.reset();
+    this.milkyRig.resetTransient();
   }
 
   private syncBreedIfChanged(breed: CatBreed): BreedLook {
@@ -1471,12 +1518,22 @@ export class PlushCat3D {
         ? clamp01(this.throwTimer / THROW_DURATION)
         : null;
 
+    // Smoothly blend into/out of treat-licking crouch pose
+    const rawEat = alive && p.isEating ? 1 : 0;
+    const eatRate = rawEat > this.eatSmooth ? 15 : 11;
+    this.eatSmooth +=
+      (rawEat - this.eatSmooth) * (1 - Math.exp(-animSimDt * eatRate));
+    const eat = alive ? clamp01(this.eatSmooth) : 0;
+
+    // Subtle low-energy fatigue factor (0 when energy >= 30, rises gently to 1 at 0)
+    const tired = alive ? clamp01((30 - p.energy) / 30) : 0;
+
     // -------------------------------------------------------------------------
     // Smooth Sit <-> Move Posture State Machine & Spring-Damper Transition
     // -------------------------------------------------------------------------
     const isMoving = speed > 14 || p.currentMoveFreq > 0.3;
     const isJumping = p.jumpPhase !== 'grounded';
-    if (isMoving || loaf > 0.15 || isJumping) {
+    if (isMoving || loaf > 0.15 || eat > 0.08 || isJumping) {
       this.idleSettleTimer = 0;
     } else {
       this.idleSettleTimer = Math.min(1, this.idleSettleTimer + animSimDt);
@@ -1486,6 +1543,7 @@ export class PlushCat3D {
       !isMoving &&
       !isJumping &&
       loaf <= 0.15 &&
+      eat <= 0.08 &&
       this.idleSettleTimer >= 0.06 &&
       !this.scratchActive &&
       !this.throwActive;
@@ -1523,6 +1581,10 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     // KO Floppy Back-Flop vs Active Combat Pose
     // -------------------------------------------------------------------------
+    const useMilkyGlb = p.breed === 'milky' && this.milkyRig.isReady();
+    this.plushGroup.visible = !useMilkyGlb;
+    this.milkyRig.group.visible = useMilkyGlb;
+
     if (!alive) {
       this.strikeArm.shoulderPivot.visible = false;
       this.scratchInfo.active = false;
@@ -1536,21 +1598,44 @@ export class PlushCat3D {
       const ease = 1 - Math.pow(1 - k, 3);
       const hop = Math.sin(k * Math.PI) * 11 * (1 - k * 0.35);
 
+      const koLiftY = useMilkyGlb ? 18.6 : 8.2;
+      const koRollX = useMilkyGlb ? Math.PI * 0.5 : Math.PI * 0.96;
       this.poseRoot.position.set(
         jitterX,
-        catWorldY + (8.2 * ease + hop) * baseS,
+        catWorldY + (koLiftY * ease + hop) * baseS,
         jitterZ
       );
-      this.poseRoot.rotation.set(
-        Math.PI * 0.96 * ease,
-        -p.facingAngle,
-        0.08 * ease
-      );
+      this.poseRoot.rotation.set(koRollX * ease, -p.facingAngle, 0.08 * ease);
       this.poseRoot.scale.set(
         baseS * squashXZ,
         baseS * squashY,
         baseS * squashXZ
       );
+
+      if (useMilkyGlb) {
+        this.milkyRig.update({
+          alive: false,
+          koProgress: k,
+          speedRatio: 0,
+          sit: 0,
+          midSitTrans: 0,
+          sitBreath: 0,
+          loaf: 0,
+          eat: 0,
+          eatPhase: 0,
+          hurt,
+          wet,
+          turnLean: 0,
+          actionTwistY: 0,
+          scratchU: null,
+          scratchSide: this.scratchSide,
+          throwU: null,
+          throwSide: this.throwSide,
+          animSimDt,
+          time,
+          playerId: p.id,
+        });
+      }
 
       this.bodyGroup.position.set(-1, 0, 0);
       this.bodyGroup.rotation.set(0, 0, 0);
@@ -1588,6 +1673,7 @@ export class PlushCat3D {
       }
       this.calmMouthGroup.visible = false;
       this.hissMouthGroup.visible = false;
+      this.lickMouthGroup.visible = false;
       this.blepMesh.visible = true;
 
       this.koHaloGroup.visible = true;
@@ -1764,17 +1850,52 @@ export class PlushCat3D {
         }
       }
 
-      // Smoothly lean out of the upright sit when lunging to scratch, pitching a spring, or jumping
+      // Smoothly lean out of the upright sit when lunging to scratch, pitching a spring, licking a treat, or jumping
       const sit =
         rawSit *
         (1 - strikeIntensity) *
         (1 - throwBlend * 0.82) *
+        (1 - eat) *
         (1 - airBlend) *
         (1 - jumpCrouchAmt);
       this.currentSitAmount = sit;
       // Mid-transition crouch/push-off arc (peaks at sit = 0.5 during Sit <-> Move!)
       const midSitTrans = 4 * sit * (1 - sit);
       const sitBreath = Math.sin(time * 2.5 + p.id * 1.9) * sit;
+
+      // Realistic cat-licking cadence driven by p.eatPhase (~4 laps/sec):
+      // u in [0..0.46]: head dips slightly down & forward as wet pink tongue extends out to the puree
+      // u in [0.46..0.82]: tongue curls upward in a J-scoop & retracts as head nods upward
+      // u in [0.82..1.0]: brief swallow micro-pause
+      const lickU = ((p.eatPhase % 1) + 1) % 1;
+      let tongueExt = 0;
+      let tongueTipCurl = 0;
+      let lickHeadDip = 0;
+      let lickHeadFwd = 0;
+      if (eat > 0.01) {
+        if (lickU < 0.46) {
+          const w = lickU / 0.46;
+          const ease = Math.sin(w * Math.PI * 0.5);
+          tongueExt = ease;
+          tongueTipCurl = -0.32 * ease; // tip dips onto the puree
+          lickHeadDip = -1.65 * ease;
+          lickHeadFwd = 1.55 * ease;
+        } else if (lickU < 0.84) {
+          const r = (lickU - 0.46) / 0.38;
+          const scoop = Math.sin(r * Math.PI);
+          tongueExt = Math.max(0, 1 - r * 1.15);
+          tongueTipCurl = THREE.MathUtils.lerp(-0.32, 0.92, Math.min(1, r * 1.35)) + 0.25 * scoop;
+          lickHeadDip = THREE.MathUtils.lerp(-1.65, 1.35, r); // gentle upward scoop nod!
+          lickHeadFwd = THREE.MathUtils.lerp(1.55, -0.35, r);
+        } else {
+          const s = (lickU - 0.84) / 0.16;
+          tongueExt = 0;
+          tongueTipCurl = 0.15 * (1 - s);
+          lickHeadDip = 1.35 * (1 - s);
+          lickHeadFwd = -0.35 * (1 - s);
+        }
+      }
+      const eatHeadSway = Math.sin(p.eatPhase * Math.PI) * 0.08 * eat;
 
       const fx = Math.cos(p.facingAngle);
       const fy = Math.sin(p.facingAngle);
@@ -1790,50 +1911,60 @@ export class PlushCat3D {
         baseS * squashXZ
       );
 
-      // Blend horizontal standing/running spine <-> proud ~46-deg upright sitting spine + jump pitch
+      // Blend horizontal standing/running spine <-> proud ~46-deg upright sitting spine <-> treat-eating crouch + jump pitch
       const standBodyY =
         13.0 -
-        4.8 * loaf +
-        bob +
+        4.8 * loaf -
+        2.6 * eat +
+        bob * (1 - eat * 0.7) +
         jumpBodyDrop +
         Math.max(0, actionPitchZ) * 10.5;
       const sitBodyY = 13.6 + sitBreath * 0.35;
       const bodyY =
         THREE.MathUtils.lerp(standBodyY, sitBodyY, sit) - 1.9 * midSitTrans;
-      const bodyX = THREE.MathUtils.lerp(-1.0, -2.2, sit) - 2.6 * jumpCrouchAmt;
+      const bodyX =
+        THREE.MathUtils.lerp(-1.0 + 1.4 * eat, -2.2, sit) - 2.6 * jumpCrouchAmt;
       const sitSpinePitch = 0.8 * sit - 0.11 * midSitTrans;
+      const eatSpinePitch = -0.26 * eat + lickHeadDip * 0.025 * eat;
 
       this.bodyGroup.position.set(bodyX, bodyY, crouchWiggle * 1.25);
       this.bodyGroup.rotation.set(
-        (waddleRoll + actionRollX) * (1 - sit * 0.7) + crouchWiggle * 0.16,
+        (waddleRoll + actionRollX) * (1 - sit * 0.7) * (1 - eat * 0.8) +
+          crouchWiggle * 0.16,
         0,
-        sprintPitch * (1 - sit) + sitSpinePitch + actionPitchZ + jumpSpinePitch
+        sprintPitch * (1 - sit) * (1 - eat) +
+          sitSpinePitch +
+          eatSpinePitch +
+          actionPitchZ +
+          jumpSpinePitch
       );
       this.bodyGroup.scale.set(
         1 +
           0.05 * loaf +
           0.06 * strikeIntensity +
+          0.04 * eat +
           0.12 * Math.abs(vn) * airBlend -
           0.1 * jumpCrouchAmt -
           0.04 * sit,
         1 -
           0.21 * loaf -
+          0.07 * eat -
           0.06 * airBlend -
           0.08 * jumpCrouchAmt +
           (0.03 + sitBreath * 0.012) * sit,
         1 +
-          0.14 * loaf -
+          0.14 * loaf +
+          0.08 * eat -
           0.06 * airBlend +
           0.14 * jumpCrouchAmt +
           (0.07 + sitBreath * 0.012) * sit
       );
       // Keep Maine Coon / Ragdoll neck ruff centered around upright neck when sitting
-      this.ruffFur.mesh.position.set(7.8 + 2.3 * sit, 4.4 - 2.1 * sit, 0);
+      this.ruffFur.mesh.position.set(7.8 + 2.3 * sit + 1.1 * eat, 4.4 - 2.1 * sit - 1.2 * eat, 0);
 
-      // Head rises proudly over upright chest when sitting, or leans fiercely into combat!
-      // While airborne, counter-pitch head so the cat's eyes stay locked on its landing spot!
+      // Head rises proudly over upright chest when sitting, crouches over treats, or tracks jump target!
       const headBob = this.headBobSpring.step(
-        bob * 0.85 * (1 - sit) +
+        bob * 0.85 * (1 - sit) * (1 - eat) +
           jumpBodyDrop * 0.75 +
           hurt * 1.8 -
           loaf * 5.2 +
@@ -1851,9 +1982,10 @@ export class PlushCat3D {
         Math.sin(time * 1.45 + p.id * 2.1) * 0.045 * sit;
       const headRoll = this.headRollSpring.step(
         turnLean * (1 - sit * 0.45) -
-          waddleRoll * 0.6 * (1 - sit) +
+          waddleRoll * 0.6 * (1 - sit) * (1 - eat) +
           actionRollX * 0.7 +
-          idleHeadTilt,
+          idleHeadTilt +
+          eatHeadSway,
         animSimDt,
         18,
         0.42
@@ -1870,16 +2002,18 @@ export class PlushCat3D {
           0.05 * sit +
           0.08 * midSitTrans +
           crouchHeadAim -
-          jumpSpinePitch * 0.45 * airBlend,
+          jumpSpinePitch * 0.45 * airBlend +
+          eat * (0.62 - lickHeadDip * 0.085) +
+          tired * (1 - eat) * 0.09,
         animSimDt,
         22,
         0.4
       );
 
       const standHeadX =
-        11.4 + 2.6 * strikeIntensity + 2.1 * throwBlend - 2.2 * loaf;
+        11.4 + 2.6 * strikeIntensity + 2.1 * throwBlend - 2.2 * loaf + eat * (3.4 + lickHeadFwd);
       const headX = THREE.MathUtils.lerp(standHeadX, 5.8, sit) + 0.8 * midSitTrans;
-      const standHeadY = 23.8 + headBob;
+      const standHeadY = 23.8 + headBob - eat * (10.4 - lickHeadDip);
       const sitHeadY = 28.8 + sitBreath * 0.45 + hurt * 1.5;
       const headY =
         THREE.MathUtils.lerp(standHeadY, sitHeadY, sit) - 1.5 * midSitTrans;
@@ -1891,28 +2025,33 @@ export class PlushCat3D {
         -headPitch
       );
 
-      const collarOffsetX = THREE.MathUtils.lerp(-2.7, -0.7, sit);
-      this.collarGroup.position.set(headX + collarOffsetX, headY - 7.4, 0);
+      const collarOffsetX = THREE.MathUtils.lerp(-2.7 - 1.2 * eat, -0.7, sit);
+      this.collarGroup.position.set(headX + collarOffsetX, headY - 7.4 + 1.8 * eat, 0);
       this.collarGroup.rotation.z = -headPitch * 0.5 + 0.26 * sit;
       const bellSwing = this.bellSpring.step(
         Math.sin(this.walkPhase * 2) * 0.28 * speedRatio * (1 - sit) +
           turnLean * 1.1 +
           actionTwistY * 1.35 +
-          throwBlend * 0.4,
+          throwBlend * 0.4 +
+          eatHeadSway * 1.6,
         animSimDt,
         27,
         0.24
       );
       this.bellPivot.rotation.x = bellSwing;
       this.bellPivot.rotation.z =
-        -Math.abs(bellSwing) * 0.35 - 0.12 * speedRatio * (1 - sit) - 0.18 * sit;
+        -Math.abs(bellSwing) * 0.35 - 0.12 * speedRatio * (1 - sit) - 0.18 * sit + 0.28 * eat;
 
-      // Floppy ear springs: airplane ears during scratch, alert perked ears during jump prep / throw
-      const flatAmt = angry ? 1.0 : 0.0;
-      const perkAmt =
-        !angry
-          ? Math.max(isThrowing ? throwBlend * 0.45 : 0, jumpCrouchAmt * 0.65)
-          : 0.0;
+      // Floppy ear springs: airplane ears during scratch, alert perked ears during jump prep / throw / treat licking
+      const flatAmt = angry ? 1.0 : tired * (1 - eat) * 0.35;
+      const perkAmt = !angry
+        ? Math.max(
+            isThrowing ? throwBlend * 0.45 : 0,
+            jumpCrouchAmt * 0.65,
+            eat * 0.32
+          )
+        : 0.0;
+      const eatEarTwitch = eat > 0.3 ? Math.sin(p.eatPhase * Math.PI * 2) * 0.14 * eat : 0;
       const idleEarTwitch =
         sit > 0.6 && Math.sin(time * 3.7 + p.id * 4.2) > 0.92
           ? Math.sin(time * 28) * 0.18 * sit
@@ -1922,7 +2061,8 @@ export class PlushCat3D {
           turnLean * 0.55 -
           flatAmt * 0.75 +
           perkAmt * 0.4 +
-          idleEarTwitch,
+          idleEarTwitch +
+          eatEarTwitch,
         animSimDt,
         23,
         0.3
@@ -1931,7 +2071,8 @@ export class PlushCat3D {
         -bob * 0.06 * (1 - sit) -
           turnLean * 0.55 -
           flatAmt * 0.75 +
-          perkAmt * 0.4,
+          perkAmt * 0.4 -
+          eatEarTwitch * 0.7,
         animSimDt,
         26,
         0.32
@@ -2218,11 +2359,12 @@ export class PlushCat3D {
 
       // Expressive springy Bezier tail:
       // - While moving/fighting: bouncy vertical counterbalance tail
+      // - While licking a treat: happy contented tail wag!
       // - While sitting: curls gracefully low along the floor around the haunches with a lazy tip flick!
-      const wagFreq = 2.3 + speedRatio * 4.2;
+      const wagFreq = eat > 0.2 ? 5.2 : 2.3 + speedRatio * 4.2 - tired * 0.7;
       const targetSwayZ =
         Math.sin(time * wagFreq + p.id * 1.7) *
-          (5.5 + speedRatio * 3.0) *
+          (eat > 0.2 ? 9.0 : (5.5 + speedRatio * 3.0) * (1 - tired * 0.35)) *
           (1 - hurt) *
           (1 - jumpCrouchAmt) +
         crouchWiggle * 8.5 -
@@ -2237,7 +2379,9 @@ export class PlushCat3D {
         standBodyY +
         13.5 -
         speedRatio * 5.5 -
-        loaf * 8.5 +
+        loaf * 8.5 -
+        tired * 4.0 * (1 - eat) +
+        eat * 5.5 +
         hurt * 10.5 +
         strikeIntensity * 4.5 +
         throwBlend * 3.8 +
@@ -2306,9 +2450,15 @@ export class PlushCat3D {
       );
 
       // Face expressions:
+      // - Eating/Licking: blissful happy closed ^ ^ eyes & animated wet-pink scooping tongue!
       // - Scratching: fierce slit pupils, furrowed brows, open hiss mouth with fangs
       // - Throwing toy spring: bright wide pupils, playful fang-free "o" chirp mouth!
-      const blinking = this.blinkTimer < 0 && !angry && !isThrowing && jumpCrouchAmt < 0.05;
+      const happyEatingEyes = eat > 0.35 && hurt <= 0.06 && !angry;
+      const blinking =
+        (this.blinkTimer < 0 || happyEatingEyes) &&
+        !angry &&
+        !isThrowing &&
+        jumpCrouchAmt < 0.05;
       const pupilNarrow = angry
         ? 0.48
         : isThrowing || jumpCrouchAmt > 0.1
@@ -2324,6 +2474,8 @@ export class PlushCat3D {
           eye.openGroup.visible = false;
           eye.blinkMesh.visible = true;
           eye.hurtGroup.visible = false;
+          // Happy eating eyes squeeze up slightly brighter & wider like joyful "^ ^" arcs
+          eye.blinkMesh.scale.setScalar(happyEatingEyes ? 1.12 : 1.0);
         } else {
           eye.openGroup.visible = true;
           eye.blinkMesh.visible = false;
@@ -2337,9 +2489,20 @@ export class PlushCat3D {
       const showHiss = isScratching && scratchU < 0.72 && hurt <= 0.06;
       const showChirp =
         !showHiss && isThrowing && throwU < 0.65 && hurt <= 0.06;
+      const showLick = !showHiss && !showChirp && eat > 0.25 && hurt <= 0.06;
       this.hissMouthGroup.visible = showHiss;
       this.chirpMouthMesh.visible = showChirp;
-      this.calmMouthGroup.visible = !showHiss && !showChirp;
+      this.lickMouthGroup.visible = showLick;
+      this.calmMouthGroup.visible = !showHiss && !showChirp && !showLick;
+
+      if (showLick) {
+        const ext = tongueExt * eat;
+        this.lickTongueBase.position.set(10.1 + ext * 3.1, -3.45 - ext * 0.55, 0);
+        this.lickTongueBase.rotation.set(0, 0, -0.22 - ext * 0.34);
+        const tongueScaleX = 0.35 + ext * 0.95;
+        this.lickTongueBase.scale.set(tongueScaleX, 0.95, 0.92 + ext * 0.16);
+        this.lickTongueTipPivot.rotation.set(0, 0, tongueTipCurl);
+      }
 
       const airShadowScale = 1 / (1 + airHeight * 0.011);
       const airShadowOpacity = 0.92 / (1 + airHeight * 0.014);
@@ -2352,6 +2515,31 @@ export class PlushCat3D {
       );
       (this.contactShadow.material as THREE.MeshBasicMaterial).opacity =
         airShadowOpacity;
+
+      if (useMilkyGlb) {
+        this.milkyRig.update({
+          alive: true,
+          koProgress: 0,
+          speedRatio,
+          sit,
+          midSitTrans,
+          sitBreath,
+          loaf,
+          eat,
+          eatPhase: p.eatPhase,
+          hurt,
+          wet,
+          turnLean,
+          actionTwistY,
+          scratchU,
+          scratchSide: this.scratchSide,
+          throwU,
+          throwSide: this.throwSide,
+          animSimDt,
+          time,
+          playerId: p.id,
+        });
+      }
     }
 
     // Update matrices so claw-tip/throw-paw world positions and fur gravity droop are 100% current
@@ -2363,10 +2551,18 @@ export class PlushCat3D {
       this.scratchInfo.side = this.scratchSide;
       this.scratchInfo.progress = scratchU;
       this.scratchInfo.emittingClaws = scratchU >= 0.14 && scratchU <= 0.62;
-      for (let i = 0; i < 4; i++) {
-        this.strikeArm.clawTipNodes[i].getWorldPosition(
-          this.scratchInfo.clawTipsWorld[i]
-        );
+      if (
+        !useMilkyGlb ||
+        !this.milkyRig.populateClawTipsWorld(
+          this.scratchSide,
+          this.scratchInfo.clawTipsWorld
+        )
+      ) {
+        for (let i = 0; i < 4; i++) {
+          this.strikeArm.clawTipNodes[i].getWorldPosition(
+            this.scratchInfo.clawTipsWorld[i]
+          );
+        }
       }
     } else {
       this.scratchInfo.active = false;
@@ -2378,7 +2574,15 @@ export class PlushCat3D {
       this.throwInfo.active = true;
       this.throwInfo.side = this.throwSide;
       this.throwInfo.progress = throwU;
-      this.strikeArm.pawReleaseNode.getWorldPosition(this.throwInfo.pawWorld);
+      if (
+        !useMilkyGlb ||
+        !this.milkyRig.populateThrowPawWorld(
+          this.throwSide,
+          this.throwInfo.pawWorld
+        )
+      ) {
+        this.strikeArm.pawReleaseNode.getWorldPosition(this.throwInfo.pawWorld);
+      }
     } else {
       this.throwInfo.active = false;
     }
@@ -2402,6 +2606,7 @@ export class PlushCat3D {
   }
 
   public dispose(): void {
+    this.milkyRig.dispose();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
     this.meleeArcLine.geometry.dispose();

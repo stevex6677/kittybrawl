@@ -8,6 +8,8 @@ import {
   ExplosionEffect,
   PlayerId,
   SlashEffect,
+  TreatFlavor,
+  TreatStickEntity,
 } from '../types';
 import { ActiveCatScratchInfo, ActiveCatThrowInfo } from './cat3d';
 import { getArenaSurfaceY } from './sceneBase3d';
@@ -106,6 +108,50 @@ function buildBalloonTeardropGeometry(): THREE.BufferGeometry {
   geo.computeVertexNormals();
   return geo;
 }
+
+/** Pillowy foil squeeze-tube pouch geometry (x: -1..+1, z: -1..+1, y: -1..+1) */
+function buildTreatTubeGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(1, 24, 16);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const nx = pos.getX(i);
+    const ny = pos.getY(i);
+    const nz = pos.getZ(i);
+    // Elongated pillow tube: fuller near front (+X), tapered & flattened toward crimped tail (-X)
+    const u = (nx + 1) * 0.5; // 0 at tail, 1 at open end
+    const env = Math.sin(Math.pow(u, 0.72) * Math.PI * 0.94 + 0.08);
+    const x = nx * 13.5;
+    const z = nz * (4.2 + 2.4 * env);
+    const y = ny * (0.9 + 2.6 * env * (0.55 + 0.45 * u));
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const TREAT_FLAVOR_COLORS: Record<
+  TreatFlavor,
+  { foil: string; foilEmissive: string; accent: string; puree: string }
+> = {
+  salmon: {
+    foil: '#ff6f7d',
+    foilEmissive: '#5c1420',
+    accent: '#ffd166',
+    puree: '#ff9e80',
+  },
+  tuna: {
+    foil: '#2ec4d6',
+    foilEmissive: '#0c3f4d',
+    accent: '#ff8fab',
+    puree: '#f7a19a',
+  },
+  chicken: {
+    foil: '#f5b700',
+    foilEmissive: '#593c00',
+    accent: '#ff6b6b',
+    puree: '#fae0a8',
+  },
+};
 
 /** Fluffy pinched fur-tuft geometry for melee scratch hit bursts. */
 function buildFurTuftGeometry(): THREE.BufferGeometry {
@@ -235,6 +281,23 @@ interface BalloonSlot {
   lastBlastRadius: number;
 }
 
+interface TreatSlot {
+  group: THREE.Group;
+  stickGroup: THREE.Group;
+  plumpGroup: THREE.Group;
+  squeezedTail: THREE.Mesh;
+  foilMat: THREE.MeshPhysicalMaterial;
+  accentMat: THREE.MeshStandardMaterial;
+  pureeMat: THREE.MeshPhysicalMaterial;
+  sealedCap: THREE.Group;
+  openedGroup: THREE.Group;
+  pureeBlob: THREE.Mesh;
+  shadow: THREE.Mesh;
+  glowRing: THREE.Mesh;
+  glowRingMat: THREE.MeshBasicMaterial;
+  flavor: TreatFlavor;
+}
+
 interface SplashDroplet {
   x: number;
   y: number;
@@ -265,6 +328,7 @@ export class PropsAndVfx3D {
   private readonly p1HelixGeo: THREE.BufferGeometry;
   private readonly p2HelixGeo: THREE.BufferGeometry;
   private readonly balloonGeo: THREE.BufferGeometry;
+  private readonly treatTubeGeo: THREE.BufferGeometry;
   private readonly puddleGeo: THREE.BufferGeometry;
   private readonly gashBladeGeo: THREE.BufferGeometry;
   private readonly throwRingGeo: THREE.BufferGeometry;
@@ -273,6 +337,7 @@ export class PropsAndVfx3D {
 
   private readonly springSlots: SpringSlot[] = [];
   private readonly balloonSlots: BalloonSlot[] = [];
+  private readonly treatSlots: TreatSlot[] = [];
   private readonly scratchRigs: [ClawScratchRig, ClawScratchRig];
   private readonly impactGashes: ScratchImpactGash[] = [];
   private readonly throwRings: {
@@ -319,6 +384,7 @@ export class PropsAndVfx3D {
     this.p1HelixGeo = this.track(buildHelixGeometry('#ff5964', '#ffe066'));
     this.p2HelixGeo = this.track(buildHelixGeometry('#35a7ff', '#80ffdb'));
     this.balloonGeo = this.track(buildBalloonTeardropGeometry());
+    this.treatTubeGeo = this.track(buildTreatTubeGeometry());
     this.puddleGeo = this.track(new THREE.CircleGeometry(1, 24));
     this.trailTex = this.track(makeSwooshTrailTexture());
 
@@ -505,6 +571,7 @@ export class PropsAndVfx3D {
     this.currentArenaId = engine.arena.id;
     this.updateSprings(engine, simDt, time, throwInfos);
     this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
+    this.updateTreatSticks(engine.treats, time);
     this.detectAndSpawnSplashes(engine, onBalloonSplashCat);
     this.updateSplashesAndPuddles(engine, simDt);
     this.updateClawScratchesAndFurHits(engine, simDt, scratchInfos);
@@ -885,6 +952,281 @@ export class PropsAndVfx3D {
 
     for (let i = bombs.length; i < this.balloonSlots.length; i++) {
       this.balloonSlots[i].group.visible = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2b. Churu-Style 3D Cat Treat Sticks (Sealed -> Claw-Opened -> Squeezed Puree)
+  // ---------------------------------------------------------------------------
+
+  private ensureTreatSlot(index: number): TreatSlot {
+    while (this.treatSlots.length <= index) {
+      const group = new THREE.Group();
+      const stickGroup = new THREE.Group();
+      const plumpGroup = new THREE.Group();
+
+      const initPalette = TREAT_FLAVOR_COLORS.salmon;
+      const foilMat = this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: initPalette.foil,
+          emissive: initPalette.foilEmissive,
+          emissiveIntensity: 0.22,
+          roughness: 0.22,
+          metalness: 0.28,
+          clearcoat: 0.72,
+          clearcoatRoughness: 0.14,
+        })
+      );
+      const creamLabelMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: '#fff8ec',
+          roughness: 0.35,
+          metalness: 0.05,
+        })
+      );
+      const accentMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: initPalette.accent,
+          roughness: 0.3,
+          metalness: 0.12,
+        })
+      );
+      const crimpMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: '#e5e9f0',
+          roughness: 0.25,
+          metalness: 0.65,
+        })
+      );
+      const pureeMat = this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: initPalette.puree,
+          emissive: initPalette.puree,
+          emissiveIntensity: 0.14,
+          roughness: 0.18,
+          metalness: 0.0,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.1,
+        })
+      );
+
+      // Main plump pillow-pouch tube
+      const tubeMesh = new THREE.Mesh(this.treatTubeGeo, foilMat);
+      tubeMesh.castShadow = true;
+      tubeMesh.receiveShadow = true;
+      plumpGroup.add(tubeMesh);
+
+      // Cute glossy cream center packaging label wrap + flavor stripe
+      const labelGeo = this.track(new THREE.CylinderGeometry(5.3, 5.1, 10.5, 18, 1, true));
+      labelGeo.rotateZ(Math.PI / 2);
+      const labelMesh = new THREE.Mesh(labelGeo, creamLabelMat);
+      labelMesh.scale.set(1, 0.62, 1.15);
+      labelMesh.position.set(0.5, 0.25, 0);
+      plumpGroup.add(labelMesh);
+
+      const stripeGeo = this.track(new THREE.BoxGeometry(3.4, 1.2, 8.2));
+      const stripeMesh = new THREE.Mesh(stripeGeo, accentMat);
+      stripeMesh.position.set(0.5, 3.0, 0);
+      plumpGroup.add(stripeMesh);
+
+      stickGroup.add(plumpGroup);
+
+      // Flattened empty-foil section that stays behind as the cat squeezes/licks the treat
+      const squeezedTail = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(1, 0.75, 10.6)),
+        foilMat
+      );
+      squeezedTail.position.set(-13.5, -1.6, 0);
+      squeezedTail.visible = false;
+      stickGroup.add(squeezedTail);
+
+      // Crimped silver tail seal at the back (-X)
+      const tailCrimp = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(3.2, 0.9, 11.4)),
+        crimpMat
+      );
+      tailCrimp.position.set(-14.6, -1.4, 0);
+      stickGroup.add(tailCrimp);
+
+      // SEALED state: intact metallic tear-off top cap with golden tear notch line at +X
+      const sealedCap = new THREE.Group();
+      const capTab = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(4.4, 1.15, 10.4)),
+        crimpMat
+      );
+      capTab.position.set(15.2, -0.3, 0);
+      const tearLine = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(0.95, 1.65, 10.8)),
+        accentMat
+      );
+      tearLine.position.set(13.1, -0.25, 0);
+      sealedCap.add(capTab, tearLine);
+      stickGroup.add(sealedCap);
+
+      // OPENED state: torn open dark foil lip + glossy creamy puree dollop oozing out at +X!
+      const openedGroup = new THREE.Group();
+      const openRim = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(3.5, 4.1, 1.8, 14)),
+        this.track(new THREE.MeshStandardMaterial({ color: '#3b242c', roughness: 0.6 }))
+      );
+      openRim.rotation.z = Math.PI / 2;
+      openRim.scale.set(1, 0.62, 1.15);
+      openRim.position.set(13.2, 0.1, 0);
+      openedGroup.add(openRim);
+
+      const pureeBlob = new THREE.Mesh(
+        this.track(new THREE.SphereGeometry(1, 16, 12)),
+        pureeMat
+      );
+      pureeBlob.position.set(15.6, 0.35, 0);
+      pureeBlob.scale.set(4.8, 2.75, 4.0);
+      pureeBlob.castShadow = true;
+      openedGroup.add(pureeBlob);
+
+      openedGroup.visible = false;
+      stickGroup.add(openedGroup);
+
+      stickGroup.position.y = 3.6;
+      group.add(stickGroup);
+
+      const shadow = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(42, 22)),
+        this.track(
+          new THREE.MeshBasicMaterial({
+            map: this.shadowTex,
+            transparent: true,
+            opacity: 0.62,
+            depthWrite: false,
+          })
+        )
+      );
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.set(1.5, 0.1, 2.2);
+      group.add(shadow);
+
+      const glowRingMat = this.track(
+        new THREE.MeshBasicMaterial({
+          color: '#ffd166',
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      const glowRing = new THREE.Mesh(
+        this.track(new THREE.RingGeometry(19.5, 22.0, 36)),
+        glowRingMat
+      );
+      glowRing.rotation.x = -Math.PI / 2;
+      glowRing.position.y = 0.14;
+      group.add(glowRing);
+
+      this.root.add(group);
+      this.treatSlots.push({
+        group,
+        stickGroup,
+        plumpGroup,
+        squeezedTail,
+        foilMat,
+        accentMat,
+        pureeMat,
+        sealedCap,
+        openedGroup,
+        pureeBlob,
+        shadow,
+        glowRing,
+        glowRingMat,
+        flavor: 'salmon',
+      });
+    }
+    return this.treatSlots[index];
+  }
+
+  private updateTreatSticks(treats: TreatStickEntity[], time: number): void {
+    for (let i = 0; i < treats.length; i++) {
+      const t = treats[i];
+      const slot = this.ensureTreatSlot(i);
+      slot.group.visible = true;
+
+      if (slot.flavor !== t.flavor) {
+        slot.flavor = t.flavor;
+        const pal = TREAT_FLAVOR_COLORS[t.flavor];
+        slot.foilMat.color.set(pal.foil);
+        slot.foilMat.emissive.set(pal.foilEmissive);
+        slot.accentMat.color.set(pal.accent);
+        slot.pureeMat.color.set(pal.puree);
+        slot.pureeMat.emissive.set(pal.puree);
+      }
+
+      const surfY = this.surfaceY(t.pos.x, t.pos.y);
+      slot.group.position.set(t.pos.x, surfY, t.pos.y);
+      slot.group.rotation.set(0, -t.angle, 0);
+
+      // Pop-in drop on spawn & celebratory wiggle on rip-open
+      const drop =
+        t.spawnAnimTimer > 0 ? Math.pow(t.spawnAnimTimer / 0.28, 2) * 110 : 0;
+      const landed = 1 - clamp01(drop / 110);
+      const ripShake =
+        t.openAnimTimer > 0
+          ? Math.sin(t.openAnimTimer * 52) * (t.openAnimTimer / 0.28) * 0.24
+          : 0;
+      const lickWiggle =
+        t.activeEaters > 0 ? Math.sin(time * 24 + t.id) * 0.08 : 0;
+
+      // Subtle inviting float-wiggle when sealed, steady on floor when opened
+      const idleRock = !t.opened ? Math.sin(t.pulsePhase) * 0.06 : 0;
+      slot.stickGroup.position.set(0, 3.6 + drop, 0);
+      slot.stickGroup.rotation.set(idleRock + lickWiggle, ripShake, ripShake * 0.5);
+      slot.stickGroup.scale.setScalar(0.85 + 0.15 * landed);
+
+      // Progressive squeeze-out visual as food `amount` goes maxAmount -> 0
+      const amt = clamp01(t.amount / Math.max(1, t.maxAmount));
+      const plumpLen = 0.22 + 0.78 * amt;
+      const plumpHeight = 0.38 + 0.62 * Math.sqrt(amt);
+      slot.plumpGroup.scale.set(plumpLen, plumpHeight, 0.88 + 0.12 * amt);
+      // Pin the front (+13.5) edge of the plump pouch at the open tip while squeezing from behind!
+      slot.plumpGroup.position.set(13.5 * (1 - plumpLen), -(1 - plumpHeight) * 1.4, 0);
+
+      const emptyLen = 27 * (1 - plumpLen);
+      if (emptyLen > 0.6) {
+        slot.squeezedTail.visible = true;
+        slot.squeezedTail.scale.set(emptyLen, 1, 1);
+        slot.squeezedTail.position.set(-13.5 + emptyLen * 0.5, -1.65, 0);
+      } else {
+        slot.squeezedTail.visible = false;
+      }
+
+      slot.sealedCap.visible = !t.opened;
+      slot.openedGroup.visible = t.opened;
+
+      if (t.opened) {
+        const pureePulse =
+          t.activeEaters > 0
+            ? 1 + Math.sin(time * 25 + t.id) * 0.16
+            : 1 + Math.sin(t.pulsePhase * 1.4) * 0.05;
+        const pureeAmtScale = 0.45 + 0.55 * Math.sqrt(amt);
+        slot.pureeBlob.scale.set(
+          4.8 * pureeAmtScale * pureePulse,
+          2.75 * pureeAmtScale / Math.sqrt(pureePulse),
+          4.0 * pureeAmtScale * pureePulse
+        );
+      }
+
+      slot.shadow.scale.setScalar(0.55 + 0.45 * landed);
+      if (t.opened) {
+        slot.glowRingMat.color.set(t.activeEaters > 0 ? '#ffe66d' : '#80ed99');
+        slot.glowRingMat.opacity =
+          (t.activeEaters > 0
+            ? 0.52 + Math.sin(time * 12) * 0.15
+            : 0.34 + Math.sin(t.pulsePhase) * 0.1) * landed;
+      } else {
+        slot.glowRingMat.color.set('#ffd166');
+        slot.glowRingMat.opacity = (0.24 + Math.sin(t.pulsePhase) * 0.09) * landed;
+      }
+    }
+
+    for (let i = treats.length; i < this.treatSlots.length; i++) {
+      this.treatSlots[i].group.visible = false;
     }
   }
 

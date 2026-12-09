@@ -17,6 +17,8 @@ import {
   PlayerId,
   PlayerState,
   SlashEffect,
+  TreatFlavor,
+  TreatStickEntity,
   Vec2,
 } from './types';
 
@@ -44,6 +46,10 @@ export interface SoundHooks {
   onHitPlayer?: (ev: SoundEvent, cause: HitCause, hpFrac: number) => void;
   onBombSpawn?: (ev: SoundEvent) => void;
   onBombExplode?: (ev: SoundEvent) => void;
+  onTreatSpawn?: (ev: SoundEvent) => void;
+  onTreatOpen?: (ev: SoundEvent) => void;
+  onTreatLick?: (ev: SoundEvent) => void;
+  onTreatFinish?: (ev: SoundEvent) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -65,6 +71,11 @@ const JUMP_OVER_CAT_CLEARANCE = 34;
 
 const PLAYER_RADIUS = 22;
 const BOMB_RADIUS = 20;
+const TREAT_RADIUS = 17;
+const TREAT_TIP_OFFSET = 14;
+const TREAT_EAT_EXTRA_REACH = 40;
+const TREAT_FLAVORS: TreatFlavor[] = ['salmon', 'tuna', 'chicken'];
+export const MAX_ENERGY = 100;
 const DART_RADIUS = 7;
 /** Spent springs lie on the floor wobbling for this long before vanishing */
 const SPRING_FLOP_TIME = 0.55;
@@ -96,6 +107,7 @@ export class GameEngine {
   public players: [PlayerState, PlayerState];
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
+  public treats: TreatStickEntity[] = [];
   public slashes: SlashEffect[] = [];
   public explosions: ExplosionEffect[] = [];
   public particles: Particle[] = [];
@@ -104,9 +116,10 @@ export class GameEngine {
   public paused = false;
   public winnerId: PlayerId | 'draw' | null = null;
   /** Cosmetic cat breed per player; survives round resets */
-  public breeds: [CatBreed, CatBreed] = ['american-shorthair', 'ragdoll'];
+  public breeds: [CatBreed, CatBreed] = ['milky', 'ragdoll'];
 
   private bombSpawnTimer = 0;
+  private treatSpawnTimer = 0;
   private nextEntityId = 1;
   private sounds: SoundHooks;
   private wallBumpCooldown: [number, number] = [0, 0];
@@ -149,7 +162,15 @@ export class GameEngine {
       radius: PLAYER_RADIUS,
       facingAngle: this.arena.facing[id],
       hp: this.config.maxHp,
+      energy: MAX_ENERGY,
       wins,
+      isEating: false,
+      eatingTreatId: null,
+      eatPhase: 0,
+      eatHoldGraceTimer: 0,
+      eatLickSoundTimer: 0,
+      eatLickParticleTimer: 0,
+      fullNoticeCooldown: 0,
       moveTapTimestamps: [],
       brakeTapTimestamps: [],
       currentMoveFreq: 0,
@@ -193,6 +214,13 @@ export class GameEngine {
         p.hp = Math.min(next.maxHp, (p.hp / oldMaxHp) * next.maxHp);
       }
     }
+    // Update untouched treat sticks to the newly configured 1:1 food amount
+    for (const treat of this.treats) {
+      if (!treat.opened && Math.abs(treat.amount - treat.maxAmount) < 1e-3) {
+        treat.amount = next.treatEnergyAmount;
+        treat.maxAmount = next.treatEnergyAmount;
+      }
+    }
   }
 
   public resetRound(resetScores = false): void {
@@ -201,12 +229,14 @@ export class GameEngine {
     this.players = [this.createPlayer(0, w0), this.createPlayer(1, w1)];
     this.darts = [];
     this.bombs = [];
+    this.treats = [];
     this.slashes = [];
     this.explosions = [];
     this.particles = [];
     this.winnerId = null;
     this.simTime = 0;
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
+    this.treatSpawnTimer = this.config.treatSpawnInterval * 0.65;
     this.wallBumpCooldown = [0, 0];
 
     // Spawn 2 initial water balloons on the map so hazards exist right away
@@ -214,7 +244,29 @@ export class GameEngine {
     for (let i = 0; i < initialCount; i++) {
       this.trySpawnBomb();
     }
+    // Spawn 1 initial cat treat stick on the floor so players see treats right away
+    if (this.config.maxTreats >= 1) {
+      this.trySpawnTreat();
+    }
     this.sounds.onRoundStart?.();
+  }
+
+  /**
+   * Linear speed & attack multiplier driven by the cat's Energy (0..100).
+   * At 100 Energy => 1.0 (100%). At 0 Energy => energyMinPct / 100 (default 0.5).
+   */
+  public getEnergyStatScale(p: PlayerState): number {
+    const minScale = Math.max(0.1, Math.min(1, this.config.energyMinPct / 100));
+    const energyFrac = Math.max(0, Math.min(1, p.energy / MAX_ENERGY));
+    return minScale + (1 - minScale) * energyFrac;
+  }
+
+  /** World-space position of a treat stick's tear-open puree tip. */
+  public getTreatTipPos(treat: TreatStickEntity): Vec2 {
+    return {
+      x: treat.pos.x + Math.cos(treat.angle) * TREAT_TIP_OFFSET,
+      y: treat.pos.y + Math.sin(treat.angle) * TREAT_TIP_OFFSET,
+    };
   }
 
   /** Sound position/identity for a world point, optionally tied to a cat */
@@ -236,7 +288,12 @@ export class GameEngine {
 
     if (this.winnerId !== null) return;
 
-    // 1. Update players (input, physics, attacks)
+    // Reset per-frame eater counters on treat sticks before updating players
+    for (const treat of this.treats) {
+      treat.activeEaters = 0;
+    }
+
+    // 1. Update players (input, physics, eating, attacks)
     this.updatePlayer(this.players[0], frames[0], dt);
     this.updatePlayer(this.players[1], frames[1], dt);
 
@@ -307,6 +364,9 @@ export class GameEngine {
 
     // 5. Update bombs & check contact explosions
     this.updateBombs(dt);
+
+    // 5b. Update cat treat sticks (spawning, timers, cleanup)
+    this.updateTreats(dt);
 
     // 6. Check win condition (0 HP loses)
     const p0Dead = this.players[0].hp <= 0;
@@ -380,6 +440,10 @@ export class GameEngine {
     p.gestureBrakeAudioCooldown = Math.max(0, p.gestureBrakeAudioCooldown - dt);
     p.gestureStepDustTimer = Math.max(0, p.gestureStepDustTimer - dt);
     p.directStepAudioTimer = Math.max(0, p.directStepAudioTimer - dt);
+    p.eatHoldGraceTimer = Math.max(0, p.eatHoldGraceTimer - dt);
+    p.eatLickSoundTimer = Math.max(0, p.eatLickSoundTimer - dt);
+    p.eatLickParticleTimer = Math.max(0, p.eatLickParticleTimer - dt);
+    p.fullNoticeCooldown = Math.max(0, p.fullNoticeCooldown - dt);
 
     if (p.jumpPhase === 'land') {
       p.jumpLandTimer = Math.max(0, p.jumpLandTimer - dt);
@@ -388,27 +452,49 @@ export class GameEngine {
       }
     }
 
-    // Facing direction changes from stick/arrow input OR continuous gesture angular velocity
+    // Check if the cat should be eating (licking) an opened cat treat stick nearby
+    const eatingTreat = this.resolvePlayerEating(p, frame, dt);
+
+    // Linear Energy drain over time when alive and not actively eating
+    if (!eatingTreat && this.config.energyDrainMinutes > 0) {
+      const drainPerSec = MAX_ENERGY / (this.config.energyDrainMinutes * 60);
+      p.energy = Math.max(0, p.energy - drainPerSec * dt);
+    }
+
+    // Energy-driven linear speed & attack multiplier (100% at 100 Energy -> energyMinPct% at 0 Energy)
+    const statScale = this.getEnergyStatScale(p);
+    const effectiveMaxSpeed = this.config.maxSpeed * statScale;
+    const effectiveDashSpeed = this.config.dashSpeed * statScale;
+    const effectiveTapImpulse = this.config.tapImpulse * statScale;
+
+    // Facing direction changes from eating focus, stick/arrow input, OR gesture angular velocity
     // (locked onto the jump target during pre-jump crouch & ballistic flight so the cat aims realistically!)
-    if (p.jumpPhase !== 'crouch' && p.jumpPhase !== 'airborne') {
-      if (frame.aimVector) {
-        p.facingAngle = Math.atan2(frame.aimVector.y, frame.aimVector.x);
-        p.currentTurnRate = 0;
-      } else if (
-        frame.angularVelocity !== undefined &&
-        Math.abs(frame.angularVelocity) > 1e-4
-      ) {
-        p.facingAngle = normalizeAngle(p.facingAngle + frame.angularVelocity * dt);
-        p.currentTurnRate = frame.angularVelocity;
-      } else {
-        p.currentTurnRate = 0;
-      }
+    if (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne') {
+      p.currentTurnRate = 0;
+    } else if (eatingTreat) {
+      const tip = this.getTreatTipPos(eatingTreat);
+      const targetAngle = Math.atan2(tip.y - p.pos.y, tip.x - p.pos.x);
+      const diff = normalizeAngle(targetAngle - p.facingAngle);
+      p.facingAngle = normalizeAngle(
+        p.facingAngle + diff * Math.min(1, dt * 16)
+      );
+      p.currentTurnRate = 0;
+    } else if (frame.aimVector) {
+      p.facingAngle = Math.atan2(frame.aimVector.y, frame.aimVector.x);
+      p.currentTurnRate = 0;
+    } else if (
+      frame.angularVelocity !== undefined &&
+      Math.abs(frame.angularVelocity) > 1e-4
+    ) {
+      p.facingAngle = normalizeAngle(p.facingAngle + frame.angularVelocity * dt);
+      p.currentTurnRate = frame.angularVelocity;
     } else {
       p.currentTurnRate = 0;
     }
 
     // Trigger Dash (keyboard/controller; when dashEnabled is true)
     if (
+      !eatingTreat &&
       this.config.dashEnabled &&
       frame.dashPressed &&
       p.dashCooldownTimer <= 0 &&
@@ -522,13 +608,13 @@ export class GameEngine {
 
     const gestureTargetSpeed =
       frame.gestureMoveSpeed !== undefined
-        ? Math.min(Math.max(0, frame.gestureMoveSpeed), this.config.maxSpeed)
+        ? Math.min(Math.max(0, frame.gestureMoveSpeed) * statScale, effectiveMaxSpeed)
         : frame.gestureSpeedRatio !== undefined
-          ? Math.min(1, Math.max(0, frame.gestureSpeedRatio)) * this.config.maxSpeed
+          ? Math.min(1, Math.max(0, frame.gestureSpeedRatio)) * effectiveMaxSpeed
           : 0;
     const gestureSpeedRatio =
-      this.config.maxSpeed > 0
-        ? Math.min(1, gestureTargetSpeed / this.config.maxSpeed)
+      effectiveMaxSpeed > 0
+        ? Math.min(1, gestureTargetSpeed / effectiveMaxSpeed)
         : 0;
 
     if (
@@ -554,11 +640,44 @@ export class GameEngine {
     const fy = Math.sin(p.facingAngle);
     const friction = Math.max(0.05, this.config.friction);
 
-    if (p.dashTimer > 0) {
+    if (eatingTreat) {
+      // Gently settle in front of the treat's open puree tip while licking!
+      p.impulsePool.x = 0;
+      p.impulsePool.y = 0;
+
+      const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
+      if (kbSpeed > 0) {
+        const kbDrag = Math.max(4.5, friction * 2.4);
+        const nextKb = Math.max(
+          0,
+          (kbSpeed + DRY_FRICTION_SPEED) * Math.exp(-kbDrag * dt) - DRY_FRICTION_SPEED
+        );
+        const kbScale = nextKb / kbSpeed;
+        p.knockbackVel.x *= kbScale;
+        p.knockbackVel.y *= kbScale;
+      }
+
+      const tip = this.getTreatTipPos(eatingTreat);
+      const dx = tip.x - p.pos.x;
+      const dy = tip.y - p.pos.y;
+      const dist = Math.hypot(dx, dy);
+      const idealDist = p.radius + 11;
+      if (dist > 1) {
+        const err = dist - idealDist;
+        const pullSpeed = Math.max(-110, Math.min(130, err * 5.2));
+        p.selfVel.x = (dx / dist) * pullSpeed;
+        p.selfVel.y = (dy / dist) * pullSpeed;
+      } else {
+        p.selfVel.x = 0;
+        p.selfVel.y = 0;
+      }
+      p.vel.x = p.selfVel.x + p.knockbackVel.x;
+      p.vel.y = p.selfVel.y + p.knockbackVel.y;
+    } else if (p.dashTimer > 0) {
       // Active Dash burst along dashDir
       p.dashTimer = Math.max(0, p.dashTimer - dt);
-      p.vel.x = p.dashDir.x * this.config.dashSpeed;
-      p.vel.y = p.dashDir.y * this.config.dashSpeed;
+      p.vel.x = p.dashDir.x * effectiveDashSpeed;
+      p.vel.y = p.dashDir.y * effectiveDashSpeed;
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
       p.knockbackVel.x = 0;
@@ -584,15 +703,15 @@ export class GameEngine {
             p.selfVel.y = 0;
           } else {
             const exitSpeed =
-              Math.min(this.config.maxSpeed * 0.75, this.config.dashSpeed * 0.45) *
+              Math.min(effectiveMaxSpeed * 0.75, effectiveDashSpeed * 0.45) *
               momentum;
             p.selfVel.x = p.dashDir.x * exitSpeed;
             p.selfVel.y = p.dashDir.y * exitSpeed;
           }
         } else {
           const exitSpeed = Math.min(
-            this.config.maxSpeed * 0.75,
-            this.config.dashSpeed * 0.45
+            effectiveMaxSpeed * 0.75,
+            effectiveDashSpeed * 0.45
           );
           p.vel.x = p.dashDir.x * exitSpeed;
           p.vel.y = p.dashDir.y * exitSpeed;
@@ -601,8 +720,8 @@ export class GameEngine {
     } else if (frame.directMoveVector !== undefined) {
       // -----------------------------------------------------------------------
       // Direct Directional Movement (Keyboard & Controller)
-      // Direction input immediately faces and moves at maxSpeed (supports 8-way
-      // diagonals on keyboard and 360° stick / 8-way D-pad on controller).
+      // Direction input immediately faces and moves at effectiveMaxSpeed (supports
+      // 8-way diagonals on keyboard and 360° stick / 8-way D-pad on controller).
       // controlMomentum = 0 -> instant stop & instant direction change.
       // -----------------------------------------------------------------------
       p.impulsePool.x = 0;
@@ -622,8 +741,8 @@ export class GameEngine {
       }
 
       const dir = frame.directMoveVector;
-      const targetVx = dir ? dir.x * this.config.maxSpeed : 0;
-      const targetVy = dir ? dir.y * this.config.maxSpeed : 0;
+      const targetVx = dir ? dir.x * effectiveMaxSpeed : 0;
+      const targetVy = dir ? dir.y * effectiveMaxSpeed : 0;
       const momentum = Math.max(0, Math.min(0.98, this.config.controlMomentum));
 
       if (p.jumpPhase === 'crouch') {
@@ -707,7 +826,7 @@ export class GameEngine {
         }
         if (p.directStepAudioTimer <= 0) {
           p.directStepAudioTimer = 0.26;
-          this.sounds.onMoveTap?.(0.65, this.soundAt(p.pos, p));
+          this.sounds.onMoveTap?.(0.65 * statScale, this.soundAt(p.pos, p));
         }
       } else {
         p.directStepAudioTimer = Math.min(p.directStepAudioTimer, 0.06);
@@ -742,11 +861,11 @@ export class GameEngine {
       // 2. Discrete Move presses: cushioned stride impulse along facingAngle
       if (frame.moveTaps > 0) {
         activelyPushing = true;
-        const totalImpulse = this.config.tapImpulse * frame.moveTaps;
+        const totalImpulse = effectiveTapImpulse * frame.moveTaps;
         const immediate = totalImpulse * IMMEDIATE_IMPULSE_FRAC;
         const buffered = totalImpulse * (1 - IMMEDIATE_IMPULSE_FRAC);
 
-        this.applyMoveDeltaVel(p, fx * immediate, fy * immediate);
+        this.applyMoveDeltaVel(p, fx * immediate, fy * immediate, effectiveMaxSpeed);
         p.impulsePool.x += fx * buffered;
         p.impulsePool.y += fy * buffered;
 
@@ -756,7 +875,7 @@ export class GameEngine {
         );
         const pitchRatio = Math.min(
           1,
-          projectedSpeed / Math.max(1, this.config.maxSpeed)
+          projectedSpeed / Math.max(1, effectiveMaxSpeed)
         );
         this.sounds.onMoveTap?.(pitchRatio, this.soundAt(p.pos, p));
 
@@ -778,12 +897,12 @@ export class GameEngine {
       } else if (gestureTargetSpeed > 0.5) {
         // 3. Camera walking / practice bot cadence: smooth continuous impulse stream along facingAngle.
         // Matches ground friction so steady walking at step_frequency smoothly converges to
-        // min(move_gain * step_frequency, maxSpeed) without 2-Hz step lurch/stutter,
+        // min(move_gain * step_frequency, effectiveMaxSpeed) without 2-Hz step lurch/stutter,
         // while turning or stopping still obeys pure directional momentum & ground friction.
         activelyPushing = true;
         const walkDeltaV =
           (gestureTargetSpeed + DRY_FRICTION_SPEED) * (1 - Math.exp(-friction * dt));
-        this.applyMoveDeltaVel(p, fx * walkDeltaV, fy * walkDeltaV);
+        this.applyMoveDeltaVel(p, fx * walkDeltaV, fy * walkDeltaV, effectiveMaxSpeed);
 
         if (p.gestureStepDustTimer <= 0) {
           p.gestureStepDustTimer = Math.max(
@@ -816,7 +935,7 @@ export class GameEngine {
         const addY = p.impulsePool.y * release;
         p.impulsePool.x -= addX;
         p.impulsePool.y -= addY;
-        this.applyMoveDeltaVel(p, addX, addY);
+        this.applyMoveDeltaVel(p, addX, addY, effectiveMaxSpeed);
       } else {
         p.impulsePool.x = 0;
         p.impulsePool.y = 0;
@@ -824,7 +943,7 @@ export class GameEngine {
 
       // Subtle paw-skid dust when actively pushing across existing high-speed momentum
       speed = Math.hypot(p.vel.x, p.vel.y);
-      if (activelyPushing && speed > this.config.maxSpeed * 0.42) {
+      if (activelyPushing && speed > effectiveMaxSpeed * 0.42) {
         const velAngle = Math.atan2(p.vel.y, p.vel.x);
         const diff = Math.abs(normalizeAngle(p.facingAngle - velAngle));
         if (diff > 0.55 && Math.random() < 0.42) {
@@ -911,13 +1030,13 @@ export class GameEngine {
     p.pos.x += p.vel.x * dt;
     p.pos.y += p.vel.y * dt;
 
-    // Trigger Melee Attack
-    if (frame.meleePressed && p.meleeCooldownTimer <= 0) {
+    // Trigger Melee Attack (skipped while actively eating an opened treat stick)
+    if (!eatingTreat && frame.meleePressed && p.meleeCooldownTimer <= 0) {
       this.performMeleeAttack(p);
     }
 
     // Trigger Toy Spring throw
-    if (frame.dartPressed && p.dartCooldownTimer <= 0) {
+    if (!eatingTreat && frame.dartPressed && p.dartCooldownTimer <= 0) {
       this.performDartAttack(p);
     }
   }
@@ -1110,12 +1229,199 @@ export class GameEngine {
   }
 
   /**
-   * Adds self-propelled movement velocity along facing direction without allowing
-   * normal movement to exceed `maxSpeed` (while preserving higher knockback speeds).
+   * Resolves continuous-melee eating of an opened cat treat stick.
+   * Returns the TreatStickEntity being licked this step, or null if not eating.
    */
-  private applyMoveDeltaVel(p: PlayerState, dvx: number, dvy: number): void {
+  private resolvePlayerEating(
+    p: PlayerState,
+    frame: PlayerControlFrame,
+    dt: number
+  ): TreatStickEntity | null {
+    const stopEating = (): null => {
+      p.isEating = false;
+      p.eatingTreatId = null;
+      return null;
+    };
+
+    if (
+      p.hp <= 0 ||
+      p.z > 16 ||
+      p.jumpPhase === 'crouch' ||
+      p.jumpPhase === 'airborne' ||
+      frame.jumpPressed ||
+      p.dashTimer > 0 ||
+      frame.dashPressed ||
+      frame.dartPressed ||
+      p.hurtFlashTimer > 0.04
+    ) {
+      p.eatHoldGraceTimer = 0;
+      return stopEating();
+    }
+
+    const meleeInputActive = Boolean(frame.meleeHeld || frame.meleePressed);
+    if (!meleeInputActive && !(p.isEating && p.eatHoldGraceTimer > 0)) {
+      return stopEating();
+    }
+
+    // Find the closest opened, non-empty treat stick within eating reach (and not mid-rip)
+    const maxEatDist = p.radius + TREAT_RADIUS + TREAT_EAT_EXTRA_REACH;
+    let bestTreat: TreatStickEntity | null = null;
+    let bestScore = Infinity;
+
+    for (const treat of this.treats) {
+      if (!treat.opened || treat.amount <= 0.01 || treat.openAnimTimer > 0.08) {
+        continue;
+      }
+      const tip = this.getTreatTipPos(treat);
+      const distCenter = Math.hypot(treat.pos.x - p.pos.x, treat.pos.y - p.pos.y);
+      const distTip = Math.hypot(tip.x - p.pos.x, tip.y - p.pos.y);
+      const dist = Math.min(distCenter, distTip);
+      if (dist > maxEatDist) continue;
+
+      const blocked = this.arena.obstacles.some((obs) =>
+        segmentIntersectsRect(p.pos, tip, obs)
+      );
+      if (blocked) continue;
+
+      // Prefer the treat we are already eating so we don't flip-flop between adjacent sticks
+      const stickyBonus = p.eatingTreatId === treat.id ? -24 : 0;
+      const score = dist + stickyBonus;
+      if (score < bestScore) {
+        bestScore = score;
+        bestTreat = treat;
+      }
+    }
+
+    if (!bestTreat) {
+      return stopEating();
+    }
+
+    // If the player is actively steering away from the treat, let them move freely instead of locking into eating
+    const tip = this.getTreatTipPos(bestTreat);
+    const toTreatX = tip.x - p.pos.x;
+    const toTreatY = tip.y - p.pos.y;
+    const toTreatDist = Math.hypot(toTreatX, toTreatY) || 1;
+    if (frame.directMoveVector) {
+      const dot =
+        (frame.directMoveVector.x * toTreatX + frame.directMoveVector.y * toTreatY) /
+        toTreatDist;
+      if (dot < 0.25) {
+        p.eatHoldGraceTimer = 0;
+        return stopEating();
+      }
+    }
+
+    // If an enemy cat is right inside our melee strike cone on a fresh press,
+    // prioritize combat swipe unless we are already locked into eating or clearly aiming at the treat.
+    if (frame.meleePressed && !p.isEating) {
+      const opponent = this.players[p.id === 0 ? 1 : 0];
+      const odx = opponent.pos.x - p.pos.x;
+      const ody = opponent.pos.y - p.pos.y;
+      const odist = Math.hypot(odx, ody);
+      const arcRad = (this.config.meleeAngle * Math.PI) / 180;
+      if (odist - opponent.radius <= this.config.meleeRange) {
+        const angOpp = Math.atan2(ody, odx);
+        const angTreat = Math.atan2(toTreatY, toTreatX);
+        const oppDiff = Math.abs(normalizeAngle(angOpp - p.facingAngle));
+        const treatDiff = Math.abs(normalizeAngle(angTreat - p.facingAngle));
+        const slack =
+          odist > 1 ? Math.asin(Math.min(1, opponent.radius / odist)) : Math.PI;
+        if (oppDiff <= arcRad * 0.5 + slack && oppDiff <= treatDiff + 0.15) {
+          const blockedOpp = this.arena.obstacles.some((obs) =>
+            segmentIntersectsRect(p.pos, opponent.pos, obs)
+          );
+          if (!blockedOpp) {
+            return stopEating();
+          }
+        }
+      }
+    }
+
+    // If Energy is already full, don't waste the treat stick!
+    if (p.energy >= MAX_ENERGY - 0.01) {
+      p.energy = MAX_ENERGY;
+      p.eatHoldGraceTimer = 0;
+      return stopEating();
+    }
+
+    // Active eating / licking!
+    if (meleeInputActive) {
+      p.eatHoldGraceTimer = 0.2;
+    }
+    p.isEating = true;
+    p.eatingTreatId = bestTreat.id;
+    bestTreat.activeEaters += 1;
+
+    // Exact 1:1 mapping: every 1 unit of food eaten from the stick restores 1 unit of Energy
+    const eatRate = Math.max(1, this.config.treatEatRate);
+    const desiredGain = eatRate * dt;
+    const roomLeft = MAX_ENERGY - p.energy;
+    const consumed = Math.min(desiredGain, roomLeft, bestTreat.amount);
+
+    p.energy = Math.min(MAX_ENERGY, p.energy + consumed);
+    bestTreat.amount = Math.max(0, bestTreat.amount - consumed);
+
+    // Advance licking cycle (~4 laps per second)
+    p.eatPhase += dt * 4.0;
+
+    // Rhythmic wet licking sound effect
+    if (p.eatLickSoundTimer <= 0) {
+      p.eatLickSoundTimer = 0.25;
+      this.sounds.onTreatLick?.(this.soundAt(tip, p));
+    }
+
+    // Tiny creamy puree droplets & happy golden sparkles while licking
+    if (p.eatLickParticleTimer <= 0) {
+      p.eatLickParticleTimer = 0.22;
+      const pureeColor =
+        bestTreat.flavor === 'salmon'
+          ? '#ffab91'
+          : bestTreat.flavor === 'tuna'
+            ? '#f8a5a0'
+            : '#ffe082';
+      this.particles.push({
+        pos: {
+          x: tip.x + (Math.random() - 0.5) * 10,
+          y: tip.y + (Math.random() - 0.5) * 10,
+        },
+        vel: {
+          x: (Math.random() - 0.5) * 48,
+          y: (Math.random() - 0.5) * 48,
+        },
+        radius: 2.6 + Math.random() * 1.8,
+        color: Math.random() < 0.65 ? pureeColor : '#fff3b0',
+        alpha: 0.85,
+        timer: 0,
+        duration: 0.28 + Math.random() * 0.14,
+      });
+    }
+
+    // Check if the treat stick was just licked completely clean
+    if (bestTreat.amount <= 0.01) {
+      bestTreat.amount = 0;
+      this.sounds.onTreatFinish?.(this.soundAt(tip, p));
+      this.spawnBurstParticles(tip, '#ffe66d', 12, 160);
+      this.spawnBurstParticles(tip, '#ffb3c6', 8, 120);
+      p.eatHoldGraceTimer = 0;
+      p.isEating = false;
+      p.eatingTreatId = null;
+    }
+
+    return bestTreat;
+  }
+
+  /**
+   * Adds self-propelled movement velocity along facing direction without allowing
+   * normal movement to exceed `maxSpeedCap` (while preserving higher knockback speeds).
+   */
+  private applyMoveDeltaVel(
+    p: PlayerState,
+    dvx: number,
+    dvy: number,
+    maxSpeedCap = this.config.maxSpeed
+  ): void {
     const preSpeed = Math.hypot(p.vel.x, p.vel.y);
-    const capSpeed = Math.max(preSpeed, this.config.maxSpeed);
+    const capSpeed = Math.max(preSpeed, maxSpeedCap);
     p.vel.x += dvx;
     p.vel.y += dvy;
     const postSpeed = Math.hypot(p.vel.x, p.vel.y);
@@ -1159,6 +1465,35 @@ export class GameEngine {
       }
     }
 
+    // Tear open any sealed cat treat sticks caught inside the melee swipe cone!
+    for (const treat of this.treats) {
+      if (treat.opened) continue;
+      const tdx = treat.pos.x - attacker.pos.x;
+      const tdy = treat.pos.y - attacker.pos.y;
+      const tdist = Math.hypot(tdx, tdy);
+      if (tdist - treat.radius <= range + 8) {
+        const angToTreat = Math.atan2(tdy, tdx);
+        const treatSlack =
+          tdist > 1 ? Math.asin(Math.min(1, (treat.radius + 6) / tdist)) : Math.PI;
+        if (
+          Math.abs(normalizeAngle(angToTreat - attacker.facingAngle)) <=
+          arcRad * 0.5 + treatSlack
+        ) {
+          const blocked = this.arena.obstacles.some((obs) =>
+            segmentIntersectsRect(attacker.pos, treat.pos, obs)
+          );
+          if (!blocked) {
+            treat.opened = true;
+            treat.openAnimTimer = 0.28;
+            const tip = this.getTreatTipPos(treat);
+            this.sounds.onTreatOpen?.(this.soundAt(tip, attacker));
+            this.spawnBurstParticles(tip, '#fff3b0', 10, 170);
+            this.spawnBurstParticles(tip, '#ffab91', 8, 130);
+          }
+        }
+      }
+    }
+
     // Check melee hit against opponent
     const target = this.players[attacker.id === 0 ? 1 : 0];
     const dx = target.pos.x - attacker.pos.x;
@@ -1181,9 +1516,10 @@ export class GameEngine {
         if (!blocked) {
           const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
           const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
+          const meleeDmg = this.config.meleeDamage * this.getEnergyStatScale(attacker);
           this.damagePlayer(
             target,
-            this.config.meleeDamage,
+            meleeDmg,
             kbDirX * this.config.meleeKnockback,
             kbDirY * this.config.meleeKnockback,
             'melee'
@@ -1228,7 +1564,7 @@ export class GameEngine {
         angle,
         distanceTraveled: 0,
         maxRange: this.config.dartRange,
-        damage: this.config.dartDamage,
+        damage: this.config.dartDamage * this.getEnergyStatScale(attacker),
         radius: DART_RADIUS,
         bouncesLeft: Math.max(0, Math.round(this.config.dartBounces)),
         hasBounced: false,
@@ -1537,11 +1873,15 @@ export class GameEngine {
       );
       if (nearPlayer) continue;
 
-      // Avoid overlapping other bombs
+      // Avoid overlapping other bombs or treat sticks
       const nearBomb = this.bombs.some(
         (b) => Math.hypot(b.pos.x - candidate.x, b.pos.y - candidate.y) < BOMB_RADIUS * 3.2
       );
       if (nearBomb) continue;
+      const nearTreat = this.treats.some(
+        (t) => Math.hypot(t.pos.x - candidate.x, t.pos.y - candidate.y) < BOMB_RADIUS + TREAT_RADIUS + 26
+      );
+      if (nearTreat) continue;
 
       const bomb: BombEntity = {
         id: this.nextEntityId++,
@@ -1552,6 +1892,82 @@ export class GameEngine {
       };
       this.bombs.push(bomb);
       return bomb;
+    }
+    return null;
+  }
+
+  private updateTreats(dt: number): void {
+    // Periodic cat treat stick spawner
+    if (this.config.maxTreats > 0) {
+      this.treatSpawnTimer -= dt;
+      if (this.treatSpawnTimer <= 0) {
+        this.treatSpawnTimer = this.config.treatSpawnInterval;
+        if (this.treats.length < this.config.maxTreats) {
+          const spawned = this.trySpawnTreat();
+          if (spawned) this.sounds.onTreatSpawn?.(this.soundAt(spawned.pos));
+        }
+      }
+    }
+
+    for (const treat of this.treats) {
+      treat.spawnAnimTimer = Math.max(0, treat.spawnAnimTimer - dt);
+      treat.openAnimTimer = Math.max(0, treat.openAnimTimer - dt);
+      treat.pulsePhase += dt * (treat.opened ? 3.8 : 2.6);
+    }
+
+    // Remove completely eaten treat sticks
+    this.treats = this.treats.filter((t) => t.amount > 0.01);
+  }
+
+  private trySpawnTreat(): TreatStickEntity | null {
+    const pad = 74;
+    for (let attempt = 0; attempt < 45; attempt++) {
+      const candidate: Vec2 = {
+        x: pad + Math.random() * (this.arena.width - pad * 2),
+        y: pad + Math.random() * (this.arena.height - pad * 2),
+      };
+
+      // Leave comfortable licking room around obstacles
+      const hitsObstacle = this.arena.obstacles.some((obs) =>
+        circleIntersectsRect(candidate, TREAT_RADIUS + 26, obs)
+      );
+      if (hitsObstacle) continue;
+
+      // Avoid spawning right under a cat
+      const nearPlayer = this.players.some(
+        (p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 95
+      );
+      if (nearPlayer) continue;
+
+      // Avoid overlapping bombs
+      const nearBomb = this.bombs.some(
+        (b) => Math.hypot(b.pos.x - candidate.x, b.pos.y - candidate.y) < BOMB_RADIUS + TREAT_RADIUS + 28
+      );
+      if (nearBomb) continue;
+
+      // Spread treat sticks nicely across the floor
+      const nearTreat = this.treats.some(
+        (t) => Math.hypot(t.pos.x - candidate.x, t.pos.y - candidate.y) < 110
+      );
+      if (nearTreat) continue;
+
+      const foodCapacity = Math.max(1, this.config.treatEnergyAmount);
+      const treat: TreatStickEntity = {
+        id: this.nextEntityId++,
+        pos: candidate,
+        angle: Math.random() * Math.PI * 2,
+        radius: TREAT_RADIUS,
+        flavor: TREAT_FLAVORS[Math.floor(Math.random() * TREAT_FLAVORS.length)],
+        opened: false,
+        amount: foodCapacity,
+        maxAmount: foodCapacity,
+        spawnAnimTimer: 0.28,
+        openAnimTimer: 0,
+        pulsePhase: Math.random() * Math.PI * 2,
+        activeEaters: 0,
+      };
+      this.treats.push(treat);
+      return treat;
     }
     return null;
   }
