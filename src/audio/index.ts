@@ -45,6 +45,7 @@ const BREED_PITCH: Record<string, number> = {
   milky: 1.05,
   maki: 0.96,
   maodie: 0.92,
+  hana: 1.1,
   mocha: 0.84,
   'american-shorthair': 1,
   ragdoll: 1.16,

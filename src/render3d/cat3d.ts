@@ -10,6 +10,7 @@ import {
   PlushFurMaterialHandle,
 } from './furMaterial';
 import { QuadrupedGlbRig } from './catGlbRig';
+import { HanaGlbRig } from './hanaGlb';
 import { MakiGlbRig } from './makiGlb';
 import { MaodieGlbRig } from './maodieGlb';
 import { MilkyGlbRig } from './milkyGlb';
@@ -1657,6 +1658,7 @@ export class PlushCat3D {
       breed !== 'milky' &&
       breed !== 'maki' &&
       breed !== 'maodie' &&
+      breed !== 'hana' &&
       breed !== 'mocha'
     ) {
       return null;
@@ -1670,7 +1672,9 @@ export class PlushCat3D {
             ? new MakiGlbRig()
             : breed === 'maodie'
               ? new MaodieGlbRig()
-              : new MochaGlbRig();
+              : breed === 'hana'
+                ? new HanaGlbRig()
+                : new MochaGlbRig();
       this.poseRoot.add(rig.group);
       this.glbRigs[breed] = rig;
     }
@@ -3280,6 +3284,7 @@ export class PlushCat3D {
       p.breed === 'milky' ||
       p.breed === 'maki' ||
       p.breed === 'maodie' ||
+      p.breed === 'hana' ||
       p.breed === 'mocha';
     const breedScale = BREEDS[p.breed].scale;
     const headFwd = isGlbCat ? 6 : 12 * (1 - sit * 0.45);

@@ -149,7 +149,34 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 6. Mocha (Fourth Stylized Real-Life Cat — Maine Coon)
+## 6. Hana (Fourth Stylized Cat — Tricolor Calico)
+
+**Hana** (花 / 三花) was built with the exact same stylized plush/vinyl-toy pipeline as Milky v2, Maki, and Maodie, using `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) and her per-cat profile (`src/render3d/hanaGlb.ts`).
+
+### Provenance (Tripo Studio MCP)
+- **Reference photo:** `references/cats/hana/reference_calico.jpg`.
+- **Stylized concept & cutout:** `references/cats/hana/concepts/concept_v1_plush_final.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/hana/preprocessed/hana_v1_padded.png`, `1036×1036`).
+- **Portrait:** `public/models/hana-portrait.png` (`350×300` transparent studio render sitting straight upright, matching Milky and Maki's elevation and bottom margin).
+
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset ID |
+|---|---|---|---|---|
+| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a25a27-8c45-7986-82e8-6897545022c6` | **Base Model ID:** `01a25a29-511c-730a-a76f-48b31bfc1f1c` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25a2a-db59-7d59-9396-259aec54e0ec` | **Rigged Model ID:** `01a25a2b-56ff-731c-b6ee-640e416bda54` (native Meshopt `.glb`, downloaded directly to `public/models/hana.glb`) |
+
+### Asset & Rig Specifications (`public/models/hana.glb`, `src/render3d/hanaGlb.ts`)
+- **File & Geometry:** `2.8 MB` (`2,803,648` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25a27-8c45-7986-82e8-6897545022c6`), `24,437` vertices, `26,196` triangles, `44` bones, no baked clips.
+- **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.788]` (ear tips `0.712`, tail tip `0.788`), `Z ∈ [-0.193, +0.193]`; already faces **`+X`** (`rotY = 0`).
+- **Scale & Shading Tuning:** `HANA_LOCAL_SCALE = 60` (`BREEDS.hana.scale = 1.05`, placing Hana cleanly between sleek Milky `1.0` and big fluffy Maki `1.2`), `HANA_KO_LIFT = 0.185 * 60`, `bodyPivotY = 0.38`, `sitDrop = 0.24`, `koPivotDrop = 0.34`, `albedoLift = [1.18, 1.18, 1.18]`, `disableMipmaps: true`, and `faceRound` dome rounding tuned to Hana's skull center `(0.35, 0.53)`.
+- **Verified Bone Quirks:**
+  - `tripo0_Right_Limb_0` is actually the **thoracic spine** between `tripoSpine_1` and `tripoHead_0` (chest bridge).
+  - `tripoHead_1` / `tripoHead_2` / `bone_8` map to neck / skull base / centered muzzle-nose anchor.
+  - Front legs hang symmetrically from `tripoHead_0`: FL (`-Z`) = `bone_16..20`, FR (`+Z`) = `bone_22..26`.
+  - Hind legs hang symmetrically from `bone_32` / `bone_38`: HL (`-Z`) = `tripo0_Left_Limb_0..3`, HR (`+Z`) = `tripo1_Left_Limb_0..3` (both complete with paw bones; no virtual tip needed).
+  - Tail (`tripoTail_0..4`) is a pure 5-segment chain parented directly to `tripoRoot`.
+
+---
+
+## 7. Mocha (Fifth Stylized Real-Life Cat — Maine Coon)
 
 **Mocha** replaces the procedural `maine-coon` slot using the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/mochaGlb.ts`). Saved player selections referencing `'maine-coon'` transparently migrate to `'mocha'` in `src/ui/pauseMenu.ts`.
 
@@ -176,7 +203,7 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 7. Historical Provenance: Milky v1 (Original Tripo Account IDs)
+## 8. Historical Provenance: Milky v1 (Original Tripo Account IDs)
 
 The original photo-direct realistic Milky v1 assets remain in the connected **Tripo Studio personal account**:
 
@@ -189,7 +216,7 @@ The original photo-direct realistic Milky v1 assets remain in the connected **Tr
 
 ---
 
-## 8. Playbook: Modeling & Adding Another Real-Life Cat
+## 9. Playbook: Modeling & Adding Another Real-Life Cat
 
 ### Step 1 — Gather Reference Photos
 - Collect 2–4 well-lit photos covering the coat markings from the side, face/eyes close-up, chest, and back/spine stripe.

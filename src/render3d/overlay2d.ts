@@ -471,6 +471,7 @@ export class Overlay2DHud {
         p.breed === 'milky' ||
         p.breed === 'maki' ||
         p.breed === 'maodie' ||
+        p.breed === 'hana' ||
         p.breed === 'mocha';
       const breedScale = BREEDS[p.breed].scale;
       const baseOverhead =
