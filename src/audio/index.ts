@@ -12,6 +12,7 @@ import type { CatBreed, CatBuffKind, PlayerId, PushablePropKind } from '../types
 import { AudioLibrary } from './library';
 import { MusicLoop } from './music';
 import { synth } from './synth';
+import { readStorageJson, writeStorageJson } from '../storage';
 
 export type AudioGroup = 'music' | 'sfx' | 'voice' | 'ambience' | 'ui';
 
@@ -151,11 +152,9 @@ export class SoundEffects implements SoundHooks {
   }
 
   private loadVolumes(): AudioVolumes {
-    try {
-      const raw = localStorage.getItem(VOLUMES_STORAGE_KEY);
-      if (raw) return { ...DEFAULT_VOLUMES, ...(JSON.parse(raw) as Partial<AudioVolumes>) };
-    } catch {
-      /* ignore bad storage */
+    const saved = readStorageJson(VOLUMES_STORAGE_KEY);
+    if (saved && typeof saved === 'object') {
+      return { ...DEFAULT_VOLUMES, ...(saved as Partial<AudioVolumes>) };
     }
     return { ...DEFAULT_VOLUMES };
   }
@@ -175,7 +174,7 @@ export class SoundEffects implements SoundHooks {
 
   setVolume(group: keyof AudioVolumes, value: number): void {
     this.volumes[group] = Math.min(1, Math.max(0, value));
-    localStorage.setItem(VOLUMES_STORAGE_KEY, JSON.stringify(this.volumes));
+    writeStorageJson(VOLUMES_STORAGE_KEY, this.volumes);
     this.applyVolumes();
   }
 

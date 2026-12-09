@@ -1,4 +1,5 @@
 import type { GameEngine } from '../engine';
+import { readStorage, writeStorage } from '../storage';
 
 export type QualityPreset = 'low' | 'med' | 'high';
 
@@ -58,7 +59,7 @@ export function loadRender3DQuality(): QualityPreset {
       saveRender3DQuality(qParam);
       return qParam;
     }
-    const saved = localStorage.getItem(R3D_QUALITY_KEY);
+    const saved = readStorage(R3D_QUALITY_KEY);
     if (saved === 'low' || saved === 'med' || saved === 'high') {
       return saved;
     }
@@ -69,11 +70,7 @@ export function loadRender3DQuality(): QualityPreset {
 }
 
 export function saveRender3DQuality(quality: QualityPreset): void {
-  try {
-    localStorage.setItem(R3D_QUALITY_KEY, quality);
-  } catch {
-    // Ignore storage errors
-  }
+  writeStorage(R3D_QUALITY_KEY, quality);
 }
 
 export interface Render3DStats {

@@ -1,5 +1,6 @@
 import { GameEngine } from '../../engine';
 import { PlayerControlFrame, PlayerId } from '../../types';
+import { writeStorageJson } from '../../storage';
 
 export type PracticeBotMode = 'off' | 'dummy' | 'sparring';
 export type DebugLabTab = 'tune' | 'diagnostics';
@@ -63,11 +64,7 @@ export function loadDebugLabState(): PersistedDebugLabState {
 }
 
 export function saveDebugLabState(state: PersistedDebugLabState): void {
-  try {
-    localStorage.setItem(DEBUG_LAB_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage errors
-  }
+  writeStorageJson(DEBUG_LAB_STORAGE_KEY, state);
 }
 
 /**

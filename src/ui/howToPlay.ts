@@ -1,0 +1,65 @@
+import { GESTURE_CONTROL_ENABLED } from '../config';
+import { GameEngine } from '../engine';
+import { GestureController } from '../input/gesture';
+import { formatKeyCode, InputManager } from '../input/inputManager';
+import { KeyboardBindings } from '../types';
+import { PLAYER_IDS } from './players';
+
+const RULES =
+  'Jump onto big furniture like sofas, coffee tables, and beds — tall TV consoles, bookcases, and lamp cabinets cannot be jumped onto, and cats at different heights can still hit each other! Energy drains over time, lowering speed &amp; attack — cat treat sticks are limited per round (swipe to rip open, hold Melee to lick), and the Automatic Feeder drops accumulating kibble into its bowl whenever its top timer hits 0 (hold Melee by the bowl to eat)! Break mystery boxes or knock props off furniture for Meowgic Tomes: Zoomies Fury, Nine Lives Shield, or a persistent Healing Pack (press Heal to sit and lick yourself for +5 HP/s, up to 50 HP total — never expires until all used)!';
+
+const kbd = (code: string) => `<kbd>${formatKeyCode(code)}</kbd>`;
+
+function gestureCard(gesture: GestureController): string {
+  if (!GESTURE_CONTROL_ENABLED || !gesture.isActive()) return '';
+  const cfg = gesture.getConfig();
+  const rotate =
+    cfg.rotateMode === 'steering-wheel'
+      ? 'Steering Wheel Hands (FPV rate curve)'
+      : 'Body Lean / Twist Left (CCW) or Right (CW)';
+  return `
+      <div class="cheat-player cheat-gesture">
+        <h4>Full-Body Gesture Camera Active (1P Full Zone · 2P Left/Right Split)</h4>
+        <div class="cheat-row"><span>Move</span><span>Walk / run in place (feet ≥${Math.round(cfg.feetRaiseThresholdCm)}cm · gain ${Math.round(cfg.moveGain)})</span></div>
+        <div class="cheat-row"><span>Brake (Loaf)</span><span>Squat down (faster drop = harder brake)</span></div>
+        <div class="cheat-row"><span>Rotate</span><span>${rotate}</span></div>
+        <div class="cheat-row"><span>Paw Swipe / Toy Spring</span><span>2-Hand Diagonal Slash / Inward X-Slash</span></div>
+      </div>`;
+}
+
+function playerCard(
+  label: string,
+  cls: string,
+  kb: KeyboardBindings,
+  dashEnabled: boolean,
+  brakeEnabled: boolean
+): string {
+  return `
+      <div class="cheat-player ${cls}">
+        <h4>${label}</h4>
+        <div class="cheat-row"><span>Move (8-way)</span><span>${kbd(kb.up)}${kbd(kb.left)}${kbd(kb.down)}${kbd(kb.right)}</span></div>
+        <div class="cheat-row"><span>Jump</span><span>${kbd(kb.jump)}</span></div>
+        <div class="cheat-row"><span>Paw swipe (Melee)</span><span>${kbd(kb.melee)}</span></div>
+        <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? kbd(kb.dash) : 'OFF'}</span></div>
+        <div class="cheat-row"><span>Throw toy spring</span><span>${kbd(kb.dart)}</span></div>
+        <div class="cheat-row"><span>Self-lick heal (Healing Pack)</span><span>${kbd(kb.heal)}</span></div>
+        ${brakeEnabled ? `<div class="cheat-row"><span>Brake (tap)</span><span>${kbd(kb.brake)}</span></div>` : ''}
+      </div>`;
+}
+
+/** Pause menu "How to Play" page: per-player key cheatsheet plus the rules. */
+export function renderHowToPlay(
+  host: HTMLElement,
+  engine: GameEngine,
+  input: InputManager,
+  gesture: GestureController
+): void {
+  const bindings = input.getBindings();
+  const { dashEnabled, brakeEnabled } = engine.config;
+  host.innerHTML =
+    gestureCard(gesture) +
+    PLAYER_IDS.map((id) =>
+      playerCard(`Player ${id + 1}`, `p${id + 1}`, bindings[id].keyboard, dashEnabled, brakeEnabled)
+    ).join('') +
+    `<div class="cheat-rule">${RULES}</div>`;
+}

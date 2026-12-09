@@ -6,7 +6,7 @@ import { GameEngine } from './engine';
 import { GestureController, PracticeSandbox } from './input/gesture';
 import { InputManager } from './input/inputManager';
 import { Render3DController } from './render3d/controller';
-import { GameUI } from './ui';
+import { GameUI } from './ui/gameUI';
 
 const stage = document.querySelector('.stage-wrap') as HTMLElement;
 

@@ -1,5 +1,6 @@
 import { getBundledSettings, persistSettingsToFile } from './settingsStore';
 import { GameConfig, PlayerBindings } from './types';
+import { writeStorageJson } from './storage';
 
 const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v3';
 const LEGACY_BINDINGS_V2_KEY = 'kitty_brawl_bindings_v2';
@@ -226,11 +227,7 @@ export function loadBindings(): [PlayerBindings, PlayerBindings] {
 }
 
 export function saveBindings(bindings: [PlayerBindings, PlayerBindings]): void {
-  try {
-    localStorage.setItem(BINDINGS_STORAGE_KEY, JSON.stringify(bindings));
-  } catch {
-    // Ignore storage errors
-  }
+  writeStorageJson(BINDINGS_STORAGE_KEY, bindings);
 }
 
 export function resetBindings(): [PlayerBindings, PlayerBindings] {
