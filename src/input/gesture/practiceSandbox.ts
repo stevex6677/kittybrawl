@@ -176,6 +176,7 @@ export class PracticeSandbox {
 
     if (this.state.fastCooldowns) {
       for (const p of engine.players) {
+        p.dashCooldownTimer = Math.min(p.dashCooldownTimer, 0.14);
         p.meleeCooldownTimer = Math.min(p.meleeCooldownTimer, 0.14);
         p.dartCooldownTimer = Math.min(p.dartCooldownTimer, 0.14);
       }

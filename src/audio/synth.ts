@@ -75,6 +75,11 @@ export const synth = {
     tone(ctx, out, 'sawtooth', 190, 75, 0.07, 0.055);
   },
 
+  dash(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.14, 'bandpass', 620, 1750, 0.14);
+    tone(ctx, out, 'sine', 240, 560, 0.11, 0.08);
+  },
+
   /** Cartoon "boi-oi-oing" for springs */
   boing(ctx: AudioContext, out: Out): void {
     const now = ctx.currentTime;

@@ -1,16 +1,28 @@
 import { getBundledSettings, persistSettingsToFile } from './settingsStore';
 import { GameConfig, PlayerBindings } from './types';
 
-const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v1';
+const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v2';
+const LEGACY_BINDINGS_V1_KEY = 'kitty_brawl_bindings_v1';
+
+/** Feature flag: hides gesture UI & disables gesture camera tracking while keeping all logic intact. */
+export const GESTURE_CONTROL_ENABLED = false;
 
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
 
   // Movement, Impulse & Ground Friction
   maxSpeed: 370,
+  controlMomentum: 0,
+  brakeEnabled: false,
   tapImpulse: 110,
   friction: 2.2,
   brakePower: 110,
+
+  // Dash (keyboard/controller)
+  dashEnabled: true,
+  dashSpeed: 800,
+  dashDuration: 0.14,
+  dashCooldown: 1.1,
 
   // Melee Attack
   meleeDamage: 22,
@@ -42,10 +54,11 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       down: 'KeyS',
       left: 'KeyA',
       right: 'KeyD',
-      move: 'KeyF',
-      brake: 'KeyG',
-      melee: 'KeyE',
-      dart: 'KeyR',
+      move: 'KeyV',
+      brake: 'KeyC',
+      dash: 'KeyG',
+      melee: 'KeyH',
+      dart: 'KeyF',
     },
     gamepad: {
       gamepadIndex: 0,
@@ -54,10 +67,11 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       dpadDown: 13,
       dpadLeft: 14,
       dpadRight: 15,
-      move: 0, // South button (B on Switch)
-      brake: 1, // East button (A on Switch)
-      melee: 2, // West button (Y on Switch)
-      dart: 3, // North button (X on Switch)
+      move: 5, // R / SR shoulder (legacy tap-move)
+      brake: 1, // East button (A on Switch; disabled by default)
+      dash: 0, // South button (B / Cross)
+      melee: 2, // West button (Y / Square)
+      dart: 3, // North button (X / Triangle)
     },
   },
   {
@@ -68,6 +82,7 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       right: 'ArrowRight',
       move: 'KeyM',
       brake: 'Comma',
+      dash: 'KeyJ',
       melee: 'KeyK',
       dart: 'KeyL',
     },
@@ -78,8 +93,9 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       dpadDown: 13,
       dpadLeft: 14,
       dpadRight: 15,
-      move: 0,
+      move: 5,
       brake: 1,
+      dash: 0,
       melee: 2,
       dart: 3,
     },
@@ -120,7 +136,28 @@ export function resetConfig(): GameConfig {
 export function loadBindings(): [PlayerBindings, PlayerBindings] {
   try {
     const raw = localStorage.getItem(BINDINGS_STORAGE_KEY);
-    if (!raw) return structuredClone(DEFAULT_BINDINGS);
+    if (!raw) {
+      const fresh = structuredClone(DEFAULT_BINDINGS);
+      // Carry over controller slot assignment & Joy-Con stick rotation calibration from v1 if present
+      const legacyRaw = localStorage.getItem(LEGACY_BINDINGS_V1_KEY);
+      if (legacyRaw) {
+        const legacy = JSON.parse(legacyRaw);
+        if (Array.isArray(legacy) && legacy.length === 2) {
+          for (const pid of [0, 1] as const) {
+            const gp = legacy[pid]?.gamepad;
+            if (gp && typeof gp === 'object') {
+              if (gp.gamepadIndex === null || typeof gp.gamepadIndex === 'number') {
+                fresh[pid].gamepad.gamepadIndex = gp.gamepadIndex;
+              }
+              if (typeof gp.stickRotationRad === 'number') {
+                fresh[pid].gamepad.stickRotationRad = gp.stickRotationRad;
+              }
+            }
+          }
+        }
+      }
+      return fresh;
+    }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length === 2) {
       return [

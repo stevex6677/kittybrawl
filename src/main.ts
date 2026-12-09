@@ -1,7 +1,7 @@
 import './style.css';
 import './storageMigration'; // must stay first: renames legacy localStorage keys before anything reads them
 import { SoundEffects } from './audio';
-import { loadConfig } from './config';
+import { GESTURE_CONTROL_ENABLED, loadConfig } from './config';
 import { GameEngine } from './engine';
 import { GestureController, PracticeSandbox } from './input/gesture';
 import { InputManager } from './input/inputManager';
@@ -22,9 +22,11 @@ const ui = new GameUI(engine, input, audio, gesture, sandbox, render3d);
 let lastTimestamp = performance.now();
 let roundOverElapsedSec = 0;
 
-input.setGestureProvider(gesture.pollPlayerFrame, () =>
-  gesture.pollConfirmGesture(roundOverElapsedSec >= 1.0)
-);
+if (GESTURE_CONTROL_ENABLED) {
+  input.setGestureProvider(gesture.pollPlayerFrame, () =>
+    gesture.pollConfirmGesture(roundOverElapsedSec >= 1.0)
+  );
+}
 
 function loop(now: number): void {
   const rawDt = (now - lastTimestamp) / 1000;
@@ -33,7 +35,9 @@ function loop(now: number): void {
   const dt = Math.min(0.05, Math.max(0.001, rawDt));
 
   // Process new webcam pose frames (non-blocking ~30Hz) & update preview overlay
-  gesture.tick(now);
+  if (GESTURE_CONTROL_ENABLED) {
+    gesture.tick(now);
+  }
 
   // Controller Start/+ opens the pause menu (it confirms "next round" on the KO screen instead)
   if (input.pollMenuPressed() && engine.winnerId === null) {
@@ -50,11 +54,13 @@ function loop(now: number): void {
   } else {
     roundOverElapsedSec = 0;
     // Clear any stale gesture confirm flags accumulated during active combat
-    gesture.pollConfirmGesture(false);
+    if (GESTURE_CONTROL_ENABLED) {
+      gesture.pollConfirmGesture(false);
+    }
   }
 
   const frames = input.pollFrames();
-  if (gesture.isDebugMode()) {
+  if (GESTURE_CONTROL_ENABLED && gesture.isDebugMode()) {
     const botFrame = sandbox.buildP2BotFrame(engine, dt);
     if (botFrame) {
       frames[1] = botFrame;
@@ -62,7 +68,7 @@ function loop(now: number): void {
   }
 
   engine.step(dt, frames);
-  if (gesture.isDebugMode()) {
+  if (GESTURE_CONTROL_ENABLED && gesture.isDebugMode()) {
     sandbox.applyPostStepOverrides(engine, dt);
   }
   audio.update(engine);

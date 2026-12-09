@@ -296,6 +296,11 @@ export class SoundEffects implements SoundHooks {
     this.playOr(key, { x: ev.x, volume: 0.45 }, synth.brake);
   };
 
+  public onDash = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/movement/dash', { x: ev.x, volume: 0.65 }, synth.dash);
+  };
+
   public onMelee = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/swipe', { x: ev.x, volume: 0.8 }, synth.swipe);

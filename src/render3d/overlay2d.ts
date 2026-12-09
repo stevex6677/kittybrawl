@@ -221,7 +221,7 @@ export class Overlay2DHud {
       ctx.fillStyle = p.color;
       ctx.fillText(tag, -barW / 2 - 4, barH / 2);
 
-      // Toy spring cooldown dial
+      // Toy spring & Dash cooldown dials
       if (p.hp > 0) {
         this.drawCooldownDial(
           ctx,
@@ -230,6 +230,15 @@ export class Overlay2DHud {
           p.dartCooldownTimer / Math.max(0.01, cfg.dartCooldown),
           p.accentColor
         );
+        if (cfg.dashEnabled) {
+          this.drawCooldownDial(
+            ctx,
+            barW / 2 + 18,
+            barH / 2 - 1,
+            p.dashCooldownTimer / Math.max(0.01, cfg.dashCooldown),
+            '#72efdd'
+          );
+        }
       }
 
       ctx.restore();

@@ -1,6 +1,11 @@
 import { ARENA_MAPS } from './arena';
 import { AudioVolumes, SoundEffects } from './audio';
-import { resetConfig, sanitizeGameConfig, saveConfig } from './config';
+import {
+  GESTURE_CONTROL_ENABLED,
+  resetConfig,
+  sanitizeGameConfig,
+  saveConfig,
+} from './config';
 import { GameEngine } from './engine';
 import {
   CameraZoneMode,
@@ -58,8 +63,12 @@ function saveBreeds(breeds: [CatBreed, CatBreed]): void {
   }
 }
 
+type GameNumericKey = {
+  [K in keyof GameConfig]: GameConfig[K] extends number ? K : never;
+}[keyof GameConfig];
+
 interface SliderSpec {
-  key: keyof GameConfig;
+  key: GameNumericKey;
   label: string;
   min: number;
   max: number;
@@ -72,8 +81,23 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
     title: 'Movement, Impulse & Ground Friction',
     items: [
       {
+        key: 'maxSpeed',
+        label: 'Move Speed Max (move_speed_max)',
+        min: 100,
+        max: 900,
+        step: 10,
+        unit: ' px/s',
+      },
+      {
+        key: 'controlMomentum',
+        label: 'Keyboard/Pad Momentum (0 = Instant Stop)',
+        min: 0,
+        max: 0.95,
+        step: 0.05,
+      },
+      {
         key: 'tapImpulse',
-        label: 'Move Impulse per Tap',
+        label: 'Move Impulse per Tap (Legacy)',
         min: 40,
         max: 240,
         step: 5,
@@ -88,19 +112,40 @@ const SETTING_SECTIONS: { title: string; items: SliderSpec[] }[] = [
         unit: ' /s',
       },
       {
-        key: 'maxSpeed',
-        label: 'Move Speed Max (move_speed_max)',
-        min: 100,
-        max: 900,
-        step: 10,
-        unit: ' px/s',
-      },
-      {
         key: 'brakePower',
         label: 'Brake Strength per Tap',
         min: 30,
         max: 260,
         step: 5,
+      },
+    ],
+  },
+  {
+    title: 'Dash',
+    items: [
+      {
+        key: 'dashSpeed',
+        label: 'Dash Speed',
+        min: 450,
+        max: 1200,
+        step: 25,
+        unit: ' px/s',
+      },
+      {
+        key: 'dashDuration',
+        label: 'Dash Duration',
+        min: 0.08,
+        max: 0.35,
+        step: 0.01,
+        unit: ' s',
+      },
+      {
+        key: 'dashCooldown',
+        label: 'Dash Cooldown',
+        min: 0.2,
+        max: 4.0,
+        step: 0.1,
+        unit: ' s',
       },
     ],
   },
@@ -634,7 +679,7 @@ export class GameUI {
   // Live two-way control bindings for mirrored settings across Game Settings & Gesture Lab
   private settingsDomBindings = {
     sliders: new Map<
-      keyof GameConfig,
+      GameNumericKey,
       {
         slider: HTMLInputElement;
         valSpan: HTMLElement;
@@ -645,7 +690,7 @@ export class GameUI {
 
   private dockDomBindings = {
     gameSliders: new Map<
-      keyof GameConfig,
+      GameNumericKey,
       {
         slider: HTMLInputElement;
         valSpan: HTMLElement;
@@ -694,10 +739,13 @@ export class GameUI {
     this.initCursorAutoHide();
     this.initGestureDock();
     this.initDebugLab();
+    this.syncGestureFeatureVisibility();
     this.renderSettingsSliders();
     this.renderBindingsModal();
     this.renderHintBar();
-    this.restorePersistedDebugLabSession();
+    if (GESTURE_CONTROL_ENABLED) {
+      this.restorePersistedDebugLabSession();
+    }
     if (this.debugAutosavePill) {
       this.debugAutosavePill.textContent = import.meta.env.DEV
         ? 'config/settings.json ✓'
@@ -1090,7 +1138,18 @@ export class GameUI {
   // Gesture Dock & Debug Lab
   // ---------------------------------------------------------------------------
 
+  private syncGestureFeatureVisibility(): void {
+    const show = GESTURE_CONTROL_ENABLED;
+    this.btnGestureToolbar.classList.toggle('hidden', !show);
+    this.btnMenuGesture?.classList.toggle('hidden', !show);
+    this.btnMenuDebugLab?.classList.toggle('hidden', !show);
+    if (!show) {
+      this.gestureDock.classList.add('hidden');
+    }
+  }
+
   private toggleGestureToolbarAction(): void {
+    if (!GESTURE_CONTROL_ENABLED) return;
     const dockHidden = this.gestureDock.classList.contains('hidden');
     if (!this.gesture.isActive()) {
       this.gestureDock.classList.remove('hidden');
@@ -1111,6 +1170,7 @@ export class GameUI {
   }
 
   private openGestureLab(tab?: DebugLabTab, startCamIfOff = false): void {
+    if (!GESTURE_CONTROL_ENABLED) return;
     this.gestureDock.classList.remove('hidden');
     this.applyDebugModeUI(true);
     if (tab) {
@@ -1127,6 +1187,7 @@ export class GameUI {
   }
 
   private toggleMenuDebugLabAction(): void {
+    if (!GESTURE_CONTROL_ENABLED) return;
     const dockVisible = !this.gestureDock.classList.contains('hidden');
     if (dockVisible && this.gesture.isDebugMode()) {
       this.applyDebugModeUI(false);
@@ -1471,7 +1532,7 @@ export class GameUI {
   }
 
   private applyGameNumericSetting(
-    key: keyof GameConfig,
+    key: GameNumericKey,
     num: number
   ): void {
     const next = { ...this.engine.config, [key]: num };
@@ -1482,6 +1543,19 @@ export class GameUI {
       this.gesture.updateConfig({ moveSpeedMax: num });
     }
     this.syncMirroredControlsInPlace();
+    this.flashAutoSaved();
+  }
+
+  private applyGameBooleanSetting(
+    key: 'brakeEnabled' | 'dashEnabled',
+    val: boolean
+  ): void {
+    const next = { ...this.engine.config, [key]: val };
+    this.engine.updateConfig(next);
+    saveConfig(next, true);
+    this.renderSettingsSliders();
+    this.renderBindingsModal();
+    this.renderHintBar();
     this.flashAutoSaved();
   }
 
@@ -1836,9 +1910,51 @@ export class GameUI {
       const grid = document.createElement('div');
       grid.className = 'settings-grid';
 
+      if (sec.title === 'Movement, Impulse & Ground Friction') {
+        const brakeToggleItem = document.createElement('div');
+        brakeToggleItem.className = 'setting-item';
+        const toggleLabel = document.createElement('label');
+        toggleLabel.className = 'setting-label-row';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = 'Enable Brake (Keyboard & Controller)';
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = cfg.brakeEnabled;
+        check.addEventListener('change', () => {
+          this.applyGameBooleanSetting('brakeEnabled', check.checked);
+        });
+        toggleLabel.append(nameSpan, check);
+        brakeToggleItem.appendChild(toggleLabel);
+        grid.appendChild(brakeToggleItem);
+      }
+
+      if (sec.title === 'Dash') {
+        const dashToggleItem = document.createElement('div');
+        dashToggleItem.className = 'setting-item';
+        const toggleLabel = document.createElement('label');
+        toggleLabel.className = 'setting-label-row';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = 'Enable Dash (Keyboard & Controller)';
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = cfg.dashEnabled;
+        check.addEventListener('change', () => {
+          this.applyGameBooleanSetting('dashEnabled', check.checked);
+        });
+        toggleLabel.append(nameSpan, check);
+        dashToggleItem.appendChild(toggleLabel);
+        grid.appendChild(dashToggleItem);
+      }
+
       for (const spec of sec.items) {
         const item = document.createElement('div');
         item.className = 'setting-item';
+        if (
+          (sec.title === 'Dash' && !cfg.dashEnabled) ||
+          (spec.key === 'brakePower' && !cfg.brakeEnabled)
+        ) {
+          item.style.opacity = '0.45';
+        }
 
         const labelRow = document.createElement('div');
         labelRow.className = 'setting-label-row';
@@ -1847,7 +1963,7 @@ export class GameUI {
         const nameSpan = document.createElement('span');
         nameSpan.textContent = spec.label;
         nameWrap.appendChild(nameSpan);
-        if (spec.key === 'maxSpeed') {
+        if (GESTURE_CONTROL_ENABLED && spec.key === 'maxSpeed') {
           nameWrap.appendChild(this.createSyncedBadge());
         }
 
@@ -1884,25 +2000,27 @@ export class GameUI {
       this.settingsBody.appendChild(card);
     }
 
-    // Compact cross-link directing webcam gesture tuning to the live Gesture Lab dock
-    const callout = document.createElement('div');
-    callout.className = 'settings-gesture-callout';
-    const textWrap = document.createElement('div');
-    textWrap.className = 'settings-gesture-callout-text';
-    textWrap.innerHTML = `
-      <strong>Webcam Gesture Controls</strong>
-      <span>Tune pose thresholds, walk &amp; steering curves, sensitivities, and practice bot live alongside the camera preview.</span>
-    `;
-    const openBtn = document.createElement('button');
-    openBtn.type = 'button';
-    openBtn.className = 'btn btn-debug';
-    openBtn.textContent = 'Open Gesture Tuning →';
-    openBtn.addEventListener('click', () => {
-      this.closeMenu();
-      this.openGestureLab('tune', false);
-    });
-    callout.append(textWrap, openBtn);
-    this.settingsBody.appendChild(callout);
+    if (GESTURE_CONTROL_ENABLED) {
+      // Compact cross-link directing webcam gesture tuning to the live Gesture Lab dock
+      const callout = document.createElement('div');
+      callout.className = 'settings-gesture-callout';
+      const textWrap = document.createElement('div');
+      textWrap.className = 'settings-gesture-callout-text';
+      textWrap.innerHTML = `
+        <strong>Webcam Gesture Controls</strong>
+        <span>Tune pose thresholds, walk &amp; steering curves, sensitivities, and practice bot live alongside the camera preview.</span>
+      `;
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-debug';
+      openBtn.textContent = 'Open Gesture Tuning →';
+      openBtn.addEventListener('click', () => {
+        this.closeMenu();
+        this.openGestureLab('tune', false);
+      });
+      callout.append(textWrap, openBtn);
+      this.settingsBody.appendChild(callout);
+    }
   }
 
   private showCaptureBanner(msg: string): void {
@@ -2041,11 +2159,13 @@ export class GameUI {
       `;
       const tbody = document.createElement('tbody');
 
+      const brakeDisabled = !this.engine.config.brakeEnabled;
       const actionRows: {
         label: string;
         gpKey:
           | 'move'
           | 'brake'
+          | 'dash'
           | 'melee'
           | 'dart'
           | 'dpadUp'
@@ -2053,19 +2173,26 @@ export class GameUI {
           | 'dpadLeft'
           | 'dpadRight';
         kbKey: keyof KeyboardBindings;
+        dimmed?: boolean;
       }[] = [
-        { label: 'Move (Tap = Speed)', gpKey: 'move', kbKey: 'move' },
-        { label: 'Brake (Tap = Slow)', gpKey: 'brake', kbKey: 'brake' },
-        { label: 'Paw Swipe', gpKey: 'melee', kbKey: 'melee' },
-        { label: 'Throw Toy Spring', gpKey: 'dart', kbKey: 'dart' },
-        { label: 'Face Up', gpKey: 'dpadUp', kbKey: 'up' },
-        { label: 'Face Down', gpKey: 'dpadDown', kbKey: 'down' },
-        { label: 'Face Left', gpKey: 'dpadLeft', kbKey: 'left' },
-        { label: 'Face Right', gpKey: 'dpadRight', kbKey: 'right' },
+        { label: 'Move Up', gpKey: 'dpadUp', kbKey: 'up' },
+        { label: 'Move Down', gpKey: 'dpadDown', kbKey: 'down' },
+        { label: 'Move Left', gpKey: 'dpadLeft', kbKey: 'left' },
+        { label: 'Move Right', gpKey: 'dpadRight', kbKey: 'right' },
+        { label: 'Paw Swipe (Melee)', gpKey: 'melee', kbKey: 'melee' },
+        { label: 'Dash', gpKey: 'dash', kbKey: 'dash' },
+        { label: 'Throw Toy Spring (Ranged)', gpKey: 'dart', kbKey: 'dart' },
+        {
+          label: brakeDisabled ? 'Brake (Disabled)' : 'Brake (Tap = Slow)',
+          gpKey: 'brake',
+          kbKey: 'brake',
+          dimmed: brakeDisabled,
+        },
       ];
 
       for (const row of actionRows) {
         const tr = document.createElement('tr');
+        if (row.dimmed) tr.style.opacity = '0.5';
         const tdName = document.createElement('td');
         tdName.textContent = row.label;
 
@@ -2127,8 +2254,9 @@ export class GameUI {
     const [b0, b1] = this.input.getBindings();
     const k = (code: string) => `<kbd>${formatKeyCode(code)}</kbd>`;
 
-    const gestureCard = this.gesture.isActive()
-      ? `
+    const gestureCard =
+      GESTURE_CONTROL_ENABLED && this.gesture.isActive()
+        ? `
       <div class="cheat-player cheat-gesture">
         <h4>Full-Body Gesture Camera Active (1P Full Zone · 2P Left/Right Split)</h4>
         <div class="cheat-row"><span>Move</span><span>Walk / run in place (feet ≥${Math.round(gCfg.feetRaiseThresholdCm)}cm · gain ${Math.round(gCfg.moveGain)})</span></div>
@@ -2142,21 +2270,24 @@ export class GameUI {
       </div>`
       : '';
 
+    const dashEnabled = this.engine.config.dashEnabled;
+    const brakeEnabled = this.engine.config.brakeEnabled;
+
     const card = (label: string, cls: string, kb: KeyboardBindings) => `
       <div class="cheat-player ${cls}">
         <h4>${label}</h4>
-        <div class="cheat-row"><span>Aim</span><span>${k(kb.up)}${k(kb.left)}${k(kb.down)}${k(kb.right)}</span></div>
-        <div class="cheat-row"><span>Move (tap faster = faster)</span><span>${k(kb.move)}</span></div>
-        <div class="cheat-row"><span>Brake (tap)</span><span>${k(kb.brake)}</span></div>
-        <div class="cheat-row"><span>Paw swipe</span><span>${k(kb.melee)}</span></div>
+        <div class="cheat-row"><span>Move (8-way)</span><span>${k(kb.up)}${k(kb.left)}${k(kb.down)}${k(kb.right)}</span></div>
+        <div class="cheat-row"><span>Paw swipe (Melee)</span><span>${k(kb.melee)}</span></div>
+        <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? k(kb.dash) : 'OFF'}</span></div>
         <div class="cheat-row"><span>Throw toy spring</span><span>${k(kb.dart)}</span></div>
+        ${brakeEnabled ? `<div class="cheat-row"><span>Brake (tap)</span><span>${k(kb.brake)}</span></div>` : ''}
       </div>`;
 
     this.hintBar.innerHTML =
       gestureCard +
       card('Player 1', 'p1', b0.keyboard) +
       card('Player 2', 'p2', b1.keyboard) +
-      '<div class="cheat-rule">Turning only aims — each MOVE tap (or camera step) adds momentum toward where you face, ground friction glides you to a stop, and BRAKE (or squat) stops fast. Water balloons splash on contact or when hit by a spring. Springs bounce off walls — watch out, a ricochet can bonk you too!</div>';
+      '<div class="cheat-rule">Directions move and aim immediately (hold two keys for diagonals) with Dash for quick bursts. Water balloons splash on contact or when hit by a spring. Springs bounce off walls — watch out, a ricochet can bonk you too!</div>';
   }
 
   public updateHud(): void {
@@ -2200,12 +2331,19 @@ export class GameUI {
       gestureStatus.zoneSplit === 'split' &&
       gestureSnaps[1].tracked;
 
+    const fmtDash = (cd: number) =>
+      this.engine.config.dashEnabled
+        ? cd <= 0
+          ? ' · Dash: Ready'
+          : ` · Dash: ${cd.toFixed(1)}s`
+        : '';
+
     this.p1Telemetry.textContent = p1CamTracked
       ? `Cadence: ${gestureSnaps[0].debug.rawCadenceHz.toFixed(1)}Hz · Lift: ${Math.round(gestureSnaps[0].debug.stepHeightCm)}cm · Speed: ${s1}`
-      : `Tap: ${p1.currentMoveFreq.toFixed(1)} Hz · Speed: ${s1}`;
+      : `Speed: ${s1}${fmtDash(p1.dashCooldownTimer)}`;
     this.p2Telemetry.textContent = p2CamTracked
       ? `Cadence: ${gestureSnaps[1].debug.rawCadenceHz.toFixed(1)}Hz · Lift: ${Math.round(gestureSnaps[1].debug.stepHeightCm)}cm · Speed: ${s2}`
-      : `Tap: ${p2.currentMoveFreq.toFixed(1)} Hz · Speed: ${s2}`;
+      : `Speed: ${s2}${fmtDash(p2.dashCooldownTimer)}`;
 
     if (gestureStatus.state === 'active') {
       this.syncGestureStatusControls();
