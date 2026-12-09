@@ -9,6 +9,7 @@ import { createArenaScene3D } from './arenas3d';
 import { ObliqueOrthoCameraRig } from './camera';
 import { createSharedCatGeometries, PlushCat3D, SharedCatGeometries } from './cat3d';
 import { createLivingRoomEnvironment } from './environment';
+import { HairballStorm3D } from './hairballStorm3d';
 import { Overlay2DHud } from './overlay2d';
 import {
   IRenderer3D,
@@ -39,6 +40,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly shadowTex: THREE.CanvasTexture;
   private readonly cats: [PlushCat3D, PlushCat3D];
   private readonly propsVfx: PropsAndVfx3D;
+  private readonly hairballStorm: HairballStorm3D;
   private readonly ambientMotes: GpuAmbientMotes3D;
   private readonly overlay: Overlay2DHud;
 
@@ -130,6 +132,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.propsVfx = new PropsAndVfx3D(this.shadowTex);
     this.scene.add(this.propsVfx.root);
 
+    this.hairballStorm = new HairballStorm3D();
+    this.scene.add(this.hairballStorm.root);
+
     this.applyQualityPreset(this.quality);
     this.syncFromEngine(initialEngine);
     this.setVisible(true);
@@ -160,6 +165,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.cats[0].resetTransient();
     this.cats[1].resetTransient();
     this.propsVfx.clearTransient();
+    this.hairballStorm.clearTransient(engine);
     this.overlay.clearTransient(engine);
     this.cameraRig.reset();
   }
@@ -307,6 +313,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       this.cats[0].resetTransient();
       this.cats[1].resetTransient();
       this.propsVfx.clearTransient();
+      this.hairballStorm.clearTransient(engine);
       this.overlay.clearTransient(engine);
       this.cameraRig.reset();
     }
@@ -349,6 +356,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
         this.cats[soakedPlayerId].markSoaked(2.2);
       }
     );
+    this.hairballStorm.update(engine, simDt, this.time);
 
     // Render 3D pass
     this.renderer.info.reset();
@@ -399,6 +407,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.cats[1].dispose();
     this.sharedCatGeo.dispose();
     this.propsVfx.dispose();
+    this.hairballStorm.dispose();
     this.furTex.dispose();
     this.shadowTex.dispose();
     this.ambientMotes.dispose();

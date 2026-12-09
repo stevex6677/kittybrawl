@@ -358,6 +358,9 @@ export class SoundEffects implements SoundHooks {
       this.duck(4, 0.25);
     } else if (cause === 'spring') {
       this.playOr('sfx/combat/spring-hit', { x: ev.x }, synth.hit);
+    } else if (cause === 'hairball') {
+      // The plop plays in onHairballLand; the cat shakes the hairball "hat" off a moment later
+      this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.5, delay: 1.0, rate: 1.1 });
     } else {
       // The burst itself plays in onBombExplode; the soaked cat shakes off afterwards
       this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.6, delay: 0.45 });
@@ -454,6 +457,36 @@ export class SoundEffects implements SoundHooks {
   public onHealFinish = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/heal-finish', { x: ev.x, volume: 0.78 }, synth.healFinish);
+  };
+
+  public onSkillStart = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/skill-start', { x: ev.x, volume: 0.8 }, synth.skillStart);
+    this.duck(6, 1.2);
+  };
+
+  public onSkillReady = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/skill-ready', { x: ev.x, volume: 0.6 }, synth.skillReady);
+  };
+
+  public onHairballHeave = (ev: SoundEvent, mega: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      mega ? 'sfx/skills/hairball-hurk' : 'sfx/skills/hairball-heave',
+      { x: ev.x, volume: mega ? 0.9 : 0.7, rate: BREED_PITCH[ev.breed ?? ''] ?? 1 },
+      (c, o) => synth.hairballHeave(c, o, mega)
+    );
+    if (mega) this.duck(5, 0.5);
+  };
+
+  public onHairballLand = (ev: SoundEvent, mega: boolean, hit: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      mega ? 'sfx/skills/hairball-mega-land' : 'sfx/skills/hairball-plop',
+      { x: ev.x, volume: mega ? 0.95 : hit ? 0.7 : 0.4, jitter: 0.15 },
+      (c, o) => synth.hairballPlop(c, o, mega)
+    );
   };
 
   public onShieldBlock = (ev: SoundEvent): void => {

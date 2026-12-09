@@ -21,6 +21,8 @@ import {
   ExplosionEffect,
   FoodNoticeEvent,
   GameConfig,
+  HairballEntity,
+  HairballSplat,
   MagicTomeEntity,
   Particle,
   PlayerControlFrame,
@@ -35,6 +37,13 @@ import {
   TreatStickEntity,
   Vec2,
 } from './types';
+import {
+  HAIRBALL_HEAVE_TIMES,
+  HAIRBALL_STORM,
+  hairballRainEnvelope,
+  SKILL_METER_MAX,
+  skillForBreed,
+} from './skills';
 
 /** Where a sound happens: `x` is 0 (left edge) .. 1 (right edge) of the arena, used for stereo panning. */
 export interface SoundEvent {
@@ -43,7 +52,7 @@ export interface SoundEvent {
   breed?: CatBreed;
 }
 
-export type HitCause = 'melee' | 'spring' | 'balloon';
+export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball';
 
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
@@ -76,6 +85,14 @@ export interface SoundHooks {
   onHealLick?: (ev: SoundEvent) => void;
   onHealFinish?: (ev: SoundEvent) => void;
   onShieldBlock?: (ev: SoundEvent) => void;
+  /** A cat unleashed its skill */
+  onSkillStart?: (ev: SoundEvent) => void;
+  /** The skill meter just became full */
+  onSkillReady?: (ev: SoundEvent) => void;
+  /** Milky heaves a hairball up (`mega` = the final big one) */
+  onHairballHeave?: (ev: SoundEvent, mega: boolean) => void;
+  /** A falling hairball landed; `hit` = it struck a cat */
+  onHairballLand?: (ev: SoundEvent, mega: boolean, hit: boolean) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -163,6 +180,19 @@ const IMPULSE_SMOOTH_TAU = 0.11;
  * Ensures cruising speed scales linearly with tap/step frequency while bringing slides to a clean full stop.
  */
 const DRY_FRICTION_SPEED = 9;
+/** Hold Paw this long (with no food nearby and a Healing Pack) to start grooming */
+const PAW_GROOM_HOLD_TIME = 0.3;
+
+/** Per-cast scheduler for Milky's Hairball Storm */
+interface HairballStormState {
+  heaveIdx: number;
+  megaDone: boolean;
+  ambientAcc: number;
+  /** Next aimed drop time per opponent (index = PlayerId) */
+  nextAimedAt: number[];
+  /** Recent impact spots, so the random rain spreads out */
+  recent: { x: number; y: number; t: number }[];
+}
 
 function normalizeAngle(angle: number): number {
   while (angle > Math.PI) angle -= Math.PI * 2;
@@ -189,6 +219,9 @@ export class GameEngine {
   public clashes: ClashEffect[] = [];
   public explosions: ExplosionEffect[] = [];
   public particles: Particle[] = [];
+  /** Milky's Hairball Storm: falling hairballs and the splats they leave */
+  public hairballs: HairballEntity[] = [];
+  public hairballSplats: HairballSplat[] = [];
 
   public simTime = 0;
   public paused = false;
@@ -206,13 +239,14 @@ export class GameEngine {
   private nextEntityId = 1;
   private sounds: SoundHooks;
   private wallBumpCooldown: [number, number] = [0, 0];
+  private stormState: (HairballStormState | null)[] = [null, null];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
   private hitstopInputBuffer: [
-    { dash: boolean; jump: boolean; melee: boolean; dart: boolean; heal: boolean },
-    { dash: boolean; jump: boolean; melee: boolean; dart: boolean; heal: boolean },
+    { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
+    { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
   ] = [
-    { dash: false, jump: false, melee: false, dart: false, heal: false },
-    { dash: false, jump: false, melee: false, dart: false, heal: false },
+    { dash: false, jump: false, melee: false, dart: false },
+    { dash: false, jump: false, melee: false, dart: false },
   ];
 
   constructor(config: GameConfig, sounds: SoundHooks = {}) {
@@ -300,6 +334,19 @@ export class GameEngine {
       healSoundTimer: 0,
       healParticleTimer: 0,
       healNoticeCooldown: 0,
+      pawHoldTimer: 0,
+      skillMeter: 0,
+      skillChargeTimer: 0,
+      specialPending: false,
+      skillActive: null,
+      skillTimer: 0,
+      skillDuration: 0,
+      skillHeaveCount: 0,
+      skillHeaveAge: 99,
+      skillDamageDealt: [0, 0],
+      hairballImmuneTimer: 0,
+      hairballSlowTimer: 0,
+      hairballHatTimer: 0,
     };
   }
 
@@ -384,6 +431,13 @@ export class GameEngine {
     p.shieldBlockTimer = 0;
     p.healPackRemaining = 0;
     p.isHealing = false;
+  }
+
+  /** Test Mode helper: fills the selected cat's skill meter (if its breed has a skill). */
+  public fillSkillMeter(id: PlayerId): void {
+    const p = this.players[id];
+    if (p.skillActive) return;
+    this.addSkillMeter(p, SKILL_METER_MAX);
   }
 
   /** Test Mode helper: spawns a physical Meowgic Tome in front of the selected player. */
@@ -490,11 +544,14 @@ export class GameEngine {
     this.clashes = [];
     this.explosions = [];
     this.particles = [];
+    this.hairballs = [];
+    this.hairballSplats = [];
+    this.stormState = [null, null];
     this.winnerId = null;
     this.hitstopTimer = 0;
     this.hitstopInputBuffer = [
-      { dash: false, jump: false, melee: false, dart: false, heal: false },
-      { dash: false, jump: false, melee: false, dart: false, heal: false },
+      { dash: false, jump: false, melee: false, dart: false },
+      { dash: false, jump: false, melee: false, dart: false },
     ];
     this.simTime = 0;
     this.furnitureSurfaces = getFurnitureSurfaces(this.arena);
@@ -587,7 +644,6 @@ export class GameEngine {
         if (f.jumpPressed) buf.jump = true;
         if (f.meleePressed) buf.melee = true;
         if (f.dartPressed) buf.dart = true;
-        if (f.healPressed) buf.heal = true;
       }
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
       return;
@@ -600,20 +656,18 @@ export class GameEngine {
     ];
     for (const pid of [0, 1] as const) {
       const buf = this.hitstopInputBuffer[pid];
-      if (buf.dash || buf.jump || buf.melee || buf.dart || buf.heal) {
+      if (buf.dash || buf.jump || buf.melee || buf.dart) {
         effectiveFrames[pid] = {
           ...frames[pid],
           dashPressed: frames[pid].dashPressed || buf.dash,
           jumpPressed: frames[pid].jumpPressed || buf.jump,
           meleePressed: frames[pid].meleePressed || buf.melee,
           dartPressed: frames[pid].dartPressed || buf.dart,
-          healPressed: frames[pid].healPressed || buf.heal,
         };
         buf.dash = false;
         buf.jump = false;
         buf.melee = false;
         buf.dart = false;
-        buf.heal = false;
       }
     }
 
@@ -621,6 +675,8 @@ export class GameEngine {
 
     // Keep visual effects animating even after KO
     this.updateVisualEffects(dt);
+    // Hairballs already in the air still land after a KO (they just can't hurt anyone)
+    this.updateHairballs(dt);
 
     if (this.winnerId !== null) return;
 
@@ -790,6 +846,9 @@ export class GameEngine {
     if (p0Dead || p1Dead) {
       this.players[0].hp = Math.max(0, this.players[0].hp);
       this.players[1].hp = Math.max(0, this.players[1].hp);
+      for (const p of this.players) {
+        if (p.skillActive) this.endSkill(p);
+      }
       if (p0Dead) this.sounds.onKO?.(this.soundAt(this.players[0].pos, this.players[0]));
       if (p1Dead) this.sounds.onKO?.(this.soundAt(this.players[1].pos, this.players[1]));
       if (p0Dead && p1Dead) {
@@ -892,6 +951,10 @@ export class GameEngine {
     p.healSoundTimer = Math.max(0, p.healSoundTimer - dt);
     p.healParticleTimer = Math.max(0, p.healParticleTimer - dt);
     p.healNoticeCooldown = Math.max(0, p.healNoticeCooldown - dt);
+    p.hairballImmuneTimer = Math.max(0, p.hairballImmuneTimer - dt);
+    p.hairballSlowTimer = Math.max(0, p.hairballSlowTimer - dt);
+    p.hairballHatTimer = Math.max(0, p.hairballHatTimer - dt);
+    p.pawHoldTimer = frame.meleeHeld ? p.pawHoldTimer + dt : 0;
 
     if (p.jumpPhase === 'land') {
       p.jumpLandTimer = Math.max(0, p.jumpLandTimer - dt);
@@ -900,9 +963,25 @@ export class GameEngine {
       }
     }
 
-    // Check if the cat should be self-licking (Healing Pack) or eating (treat stick / feeder bowl)
-    const isHealing = this.resolvePlayerHealing(p, frame, dt);
-    const eatingTarget = isHealing ? null : this.resolvePlayerEating(p, frame, dt);
+    // Cat skill: meter, hold-to-unleash, and the active skill itself (locks the cat in place)
+    const skill = this.updateSkill(p, frame, dt);
+    const casting = skill.casting;
+
+    // Hold Paw = lick: eat a nearby treat / feeder bowl, otherwise groom-heal with a Healing Pack
+    let isHealing = false;
+    let eatingTarget: ReturnType<GameEngine['resolvePlayerEating']> = null;
+    if (casting) {
+      p.isHealing = false;
+      p.isEating = false;
+      p.eatingTreatId = null;
+      p.eatingFeeder = false;
+    } else if (p.isHealing) {
+      isHealing = this.resolvePlayerHealing(p, frame, dt);
+    } else {
+      eatingTarget = this.resolvePlayerEating(p, frame, dt);
+      if (!eatingTarget) isHealing = this.resolvePlayerHealing(p, frame, dt);
+    }
+    const locked = isHealing || casting;
 
     // Linear Energy drain over time when alive and not actively eating
     if (!eatingTarget && this.config.energyDrainMinutes > 0) {
@@ -912,13 +991,14 @@ export class GameEngine {
 
     // Combined Energy + Zoomies Fury speed & attack multiplier
     const statScale = this.getEffectiveStatScale(p);
-    const effectiveMaxSpeed = this.config.maxSpeed * statScale;
-    const effectiveDashSpeed = this.config.dashSpeed * statScale;
+    const slowScale = p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1;
+    const effectiveMaxSpeed = this.config.maxSpeed * statScale * slowScale;
+    const effectiveDashSpeed = this.config.dashSpeed * statScale * slowScale;
     const effectiveTapImpulse = this.config.tapImpulse * statScale;
 
     // Facing direction changes from eating focus, stick/arrow input, OR gesture angular velocity
     // (locked onto the jump target during pre-jump crouch & ballistic flight so the cat aims realistically!)
-    if (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne' || isHealing) {
+    if (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne' || locked) {
       p.currentTurnRate = 0;
     } else if (eatingTarget) {
       const targetAngle = Math.atan2(
@@ -945,7 +1025,7 @@ export class GameEngine {
 
     // Trigger Dash (keyboard/controller; when dashEnabled is true)
     if (
-      !isHealing &&
+      !locked &&
       !eatingTarget &&
       this.config.dashEnabled &&
       frame.dashPressed &&
@@ -967,6 +1047,7 @@ export class GameEngine {
     // 2) Crouch low, coil haunches, lock eyes on the exact target landing spot (0.20s)
     // 3) Spring along an exact parabolic arc straight onto the target surface & stick the landing!
     if (
+      !casting &&
       frame.jumpPressed &&
       p.jumpCooldownTimer <= 0 &&
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
@@ -1121,7 +1202,18 @@ export class GameEngine {
     const fy = Math.sin(p.facingAngle);
     const friction = Math.max(0.05, this.config.friction);
 
-    if (isHealing) {
+    if (casting) {
+      // Planted in place while heaving: can't move and can't be pushed
+      p.impulsePool.x = 0;
+      p.impulsePool.y = 0;
+      p.selfVel.x = 0;
+      p.selfVel.y = 0;
+      p.knockbackVel.x = 0;
+      p.knockbackVel.y = 0;
+      p.dashTimer = 0;
+      p.vel.x = 0;
+      p.vel.y = 0;
+    } else if (isHealing) {
       // Sit calmly in place while licking paws & grooming to restore HP (knockback still decays cleanly)
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
@@ -1562,7 +1654,7 @@ export class GameEngine {
 
     // Trigger Melee Attack windup (skipped while eating, self-healing, or staggered by hitstun)
     if (
-      !isHealing &&
+      !locked &&
       !eatingTarget &&
       frame.meleePressed &&
       p.meleeCooldownTimer <= 0 &&
@@ -1573,7 +1665,12 @@ export class GameEngine {
     }
 
     // Trigger Toy Spring throw
-    if (!isHealing && !eatingTarget && frame.dartPressed && p.dartCooldownTimer <= 0) {
+    if (
+      !locked &&
+      !eatingTarget &&
+      ((frame.dartPressed && !skill.consumedSpecial) || skill.releaseSpring) &&
+      p.dartCooldownTimer <= 0
+    ) {
       this.performDartAttack(p);
     }
   }
@@ -1817,9 +1914,9 @@ export class GameEngine {
   }
 
   /**
-   * Resolves Healing Pack self-licking toggle & gradual HP recovery (5 HP/s by default).
-   * - Pressing the Heal button while grounded with pack charge starts grooming.
-   * - Pressing Heal again, moving, jumping, dashing, attacking, taking damage, reaching max HP,
+   * Resolves Healing Pack self-grooming & gradual HP recovery (5 HP/s by default).
+   * - Holding Paw (with no food in reach) while grounded with pack charge starts grooming.
+   * - Releasing Paw, moving, jumping, dashing, attacking, taking damage, reaching max HP,
    *   or exhausting the pack stops grooming cleanly without wasting remaining charge.
    */
   private resolvePlayerHealing(
@@ -1844,9 +1941,9 @@ export class GameEngine {
       frame.dartPressed;
 
     if (p.isHealing) {
-      // Pressing Heal again, taking damage, leaving the ground, or performing any movement/action cancels grooming
+      // Releasing Paw, taking damage, leaving the ground, or performing any movement/action cancels grooming
       if (
-        frame.healPressed ||
+        !frame.meleeHeld ||
         p.hp <= 0 ||
         !grounded ||
         p.hurtFlashTimer > 0.04 ||
@@ -1857,26 +1954,12 @@ export class GameEngine {
         return false;
       }
     } else {
-      if (!frame.healPressed) return false;
+      // Holding Paw with nothing to eat: groom only if there's a Healing Pack (silently ignored otherwise)
+      if (!frame.meleeHeld || p.pawHoldTimer < PAW_GROOM_HOLD_TIME) return false;
       if (p.hp <= 0 || !grounded || p.dashTimer > 0 || p.hurtFlashTimer > 0.04) {
         return false;
       }
-      if (p.healPackRemaining <= 0.01) {
-        if (p.healNoticeCooldown <= 0) {
-          p.healNoticeCooldown = 1.25;
-          this.foodNoticeEvents.push({
-            id: this.nextEntityId++,
-            playerId: p.id,
-            pos: { x: p.pos.x, y: p.pos.y },
-            z: p.z,
-            text: 'NO HEAL PACK!',
-            kind: 'empty',
-            timer: 0,
-            duration: 0.95,
-          });
-        }
-        return false;
-      }
+      if (p.healPackRemaining <= 0.01) return false;
       if (p.hp >= this.config.maxHp - 0.01) {
         p.hp = this.config.maxHp;
         if (p.healNoticeCooldown <= 0) {
@@ -2394,7 +2477,8 @@ export class GameEngine {
       meleeDmg,
       kbDirX * this.config.meleeKnockback,
       kbDirY * this.config.meleeKnockback,
-      'melee'
+      'melee',
+      attacker
     );
     this.hitstopTimer = Math.max(
       this.hitstopTimer,
@@ -2729,13 +2813,351 @@ export class GameEngine {
     this.sounds.onDartThrow?.(this.soundAt(attacker.pos, attacker));
   }
 
+  // ---------------------------------------------------------------------------
+  // Cat skills
+  // ---------------------------------------------------------------------------
+
+  /** Adds to a cat's skill meter (only cats that have a skill, and not while it's running). */
+  private addSkillMeter(p: PlayerState, amount: number): void {
+    if (amount <= 0 || p.skillActive || !this.config.skillsEnabled) return;
+    if (!skillForBreed(p.breed)) return;
+    const wasFull = p.skillMeter >= SKILL_METER_MAX;
+    p.skillMeter = Math.min(SKILL_METER_MAX, p.skillMeter + amount);
+    if (!wasFull && p.skillMeter >= SKILL_METER_MAX) {
+      this.sounds.onSkillReady?.(this.soundAt(p.pos, p));
+    }
+  }
+
+  /**
+   * Fills the meter, charges the skill while Special is held with a full meter, and runs the
+   * active skill. A new Special press during the skill cancels it (and doesn't throw a spring).
+   *
+   * Tap vs hold: with a full meter the spring waits for the release, so holding Special unleashes
+   * the skill without throwing a spring first. Otherwise the spring fires on press as usual.
+   */
+  private updateSkill(
+    p: PlayerState,
+    frame: PlayerControlFrame,
+    dt: number
+  ): { casting: boolean; consumedSpecial: boolean; releaseSpring: boolean } {
+    const idle = { casting: false, consumedSpecial: false, releaseSpring: false };
+    if (p.skillActive) {
+      if (p.hp <= 0) {
+        this.endSkill(p);
+        return idle;
+      }
+      if (frame.dartPressed) {
+        this.endSkill(p);
+        return { ...idle, consumedSpecial: true };
+      }
+      p.skillTimer += dt;
+      p.skillHeaveAge += dt;
+      this.updateHairballStorm(p, dt);
+      if (p.skillTimer >= p.skillDuration) {
+        this.endSkill(p);
+        return idle;
+      }
+      return { ...idle, casting: true };
+    }
+
+    if (!this.config.skillsEnabled || !skillForBreed(p.breed) || p.hp <= 0) {
+      p.skillChargeTimer = 0;
+      p.specialPending = false;
+      return idle;
+    }
+    this.addSkillMeter(p, Math.max(0, this.config.skillMeterPassiveRate) * dt);
+
+    // A press with a full meter is held back: tap = spring on release, hold = skill
+    let consumedSpecial = false;
+    if (frame.dartPressed && p.skillMeter >= SKILL_METER_MAX) {
+      p.specialPending = true;
+      p.skillChargeTimer = 0;
+      consumedSpecial = true;
+    }
+    if (!p.specialPending) {
+      p.skillChargeTimer = 0;
+      return idle;
+    }
+    if (!frame.dartHeld) {
+      // Released before the skill charged: it was a tap, so throw the spring now
+      p.specialPending = false;
+      p.skillChargeTimer = 0;
+      return { ...idle, consumedSpecial, releaseSpring: true };
+    }
+
+    const grounded =
+      (p.jumpPhase === 'grounded' || p.jumpPhase === 'land') && Math.abs(p.z - p.groundZ) <= 6;
+    const canCharge = grounded && p.hitstunTimer <= 0 && p.dashTimer <= 0;
+    if (!canCharge) {
+      // Keep the press pending (release still throws a spring), but restart the charge
+      p.skillChargeTimer = 0;
+      return { ...idle, consumedSpecial };
+    }
+    p.skillChargeTimer += dt;
+    if (p.skillChargeTimer < Math.max(0.05, this.config.skillHoldTime)) {
+      return { ...idle, consumedSpecial };
+    }
+    this.startSkill(p);
+    return { ...idle, casting: true, consumedSpecial: true };
+  }
+
+  private startSkill(p: PlayerState): void {
+    const kind = skillForBreed(p.breed);
+    if (!kind) return;
+    p.skillActive = kind;
+    p.skillTimer = 0;
+    p.skillDuration = HAIRBALL_STORM.duration;
+    p.skillHeaveCount = 0;
+    p.skillHeaveAge = 99;
+    p.skillDamageDealt = this.players.map(() => 0);
+    p.skillMeter = 0;
+    p.skillChargeTimer = 0;
+    p.specialPending = false;
+    p.isHealing = false;
+    p.isEating = false;
+    p.eatingTreatId = null;
+    p.eatingFeeder = false;
+    p.dashTimer = 0;
+    if (p.meleePhase === 'windup') {
+      p.meleePhase = 'idle';
+      p.meleePhaseTimer = 0;
+    }
+    this.stormState[p.id] = {
+      heaveIdx: 0,
+      megaDone: false,
+      ambientAcc: 0,
+      nextAimedAt: this.players.map(() => HAIRBALL_STORM.aimedStart),
+      recent: [],
+    };
+    this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
+  }
+
+  private endSkill(p: PlayerState): void {
+    p.skillActive = null;
+    p.skillTimer = 0;
+    p.skillChargeTimer = 0;
+    this.stormState[p.id] = null;
+  }
+
+  /** Milky's heaves and the rain they call down (hairballs already falling keep falling). */
+  private updateHairballStorm(p: PlayerState, dt: number): void {
+    const st = this.stormState[p.id];
+    if (!st) return;
+    const H = HAIRBALL_STORM;
+    const t = p.skillTimer;
+    const fx = Math.cos(p.facingAngle);
+    const fy = Math.sin(p.facingAngle);
+
+    const heave = (mega: boolean, at: number) => {
+      p.skillHeaveCount += 1;
+      p.skillHeaveAge = Math.max(0, t - at);
+      // Small backward shuffle with every heave, like a real cat
+      p.pos.x -= fx * H.heaveShuffle * (mega ? 2 : 1);
+      p.pos.y -= fy * H.heaveShuffle * (mega ? 2 : 1);
+      this.sounds.onHairballHeave?.(this.soundAt(p.pos, p), mega);
+    };
+
+    while (st.heaveIdx < HAIRBALL_HEAVE_TIMES.length && t >= HAIRBALL_HEAVE_TIMES[st.heaveIdx]) {
+      heave(false, HAIRBALL_HEAVE_TIMES[st.heaveIdx]);
+      st.heaveIdx += 1;
+    }
+
+    const opponents = this.players.filter((o) => o.id !== p.id && o.hp > 0);
+    if (!st.megaDone && t >= H.megaHeave) {
+      st.megaDone = true;
+      heave(true, H.megaHeave);
+      for (const o of opponents) {
+        const fall = this.hairballWarnTime() * H.megaFallFactor;
+        this.spawnHairball(p, this.predictLanding(o, fall * 0.5, 22), true);
+      }
+    }
+
+    // Random rain, spread out so it blankets the room
+    st.recent = st.recent.filter((r) => t - r.t < 1.2);
+    const drop = (pos: Vec2, mega: boolean) => {
+      this.spawnHairball(p, pos, mega);
+      st.recent.push({ x: pos.x, y: pos.y, t });
+    };
+
+    st.ambientAcc += Math.max(0, this.config.hairballPeakRate) * hairballRainEnvelope(t) * dt;
+    while (st.ambientAcc >= 1) {
+      st.ambientAcc -= 1;
+      drop(this.pickAmbientHairballSpot(st, t), false);
+    }
+
+    // Aimed drops: one every few tenths of a second at each opponent's predicted position
+    if (t >= H.aimedStart && t <= H.aimedEnd) {
+      const interval = Math.max(0.15, this.config.hairballAimedInterval);
+      for (const o of opponents) {
+        if (t < st.nextAimedAt[o.id]) continue;
+        st.nextAimedAt[o.id] = t + interval;
+        drop(this.predictLanding(o, this.hairballWarnTime() * 0.6, 34), false);
+      }
+    }
+  }
+
+  private hairballWarnTime(): number {
+    return Math.max(0.3, this.config.hairballWarnTime);
+  }
+
+  /** Where a cat will roughly be after `lead` seconds, plus some scatter (kept out of walls). */
+  private predictLanding(o: PlayerState, lead: number, scatter: number): Vec2 {
+    const ang = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(Math.random()) * scatter;
+    const guess = {
+      x: o.pos.x + o.vel.x * lead + Math.cos(ang) * r,
+      y: o.pos.y + o.vel.y * lead + Math.sin(ang) * r,
+    };
+    const m = 30;
+    guess.x = Math.min(this.arena.width - m, Math.max(m, guess.x));
+    guess.y = Math.min(this.arena.height - m, Math.max(m, guess.y));
+    return this.isOpenFloor(guess) ? guess : { x: o.pos.x, y: o.pos.y };
+  }
+
+  private isOpenFloor(pt: Vec2): boolean {
+    return !this.arena.obstacles.some((obs) => !obs.jumpable && circleIntersectsRect(pt, 12, obs));
+  }
+
+  private pickAmbientHairballSpot(st: HairballStormState, t: number): Vec2 {
+    const m = 40;
+    let fallback: Vec2 | null = null;
+    for (let tries = 0; tries < 12; tries++) {
+      const pt = {
+        x: m + Math.random() * (this.arena.width - m * 2),
+        y: m + Math.random() * (this.arena.height - m * 2),
+      };
+      if (!this.isOpenFloor(pt)) continue;
+      fallback ??= pt;
+      const crowded = st.recent.some(
+        (r) => t - r.t < 1.2 && Math.hypot(r.x - pt.x, r.y - pt.y) < HAIRBALL_STORM.ambientSpacing
+      );
+      if (!crowded) return pt;
+    }
+    return fallback ?? { x: this.arena.width / 2, y: this.arena.height / 2 };
+  }
+
+  private spawnHairball(owner: PlayerState, pos: Vec2, mega: boolean): void {
+    const H = HAIRBALL_STORM;
+    const warn = this.hairballWarnTime();
+    this.hairballs.push({
+      id: this.nextEntityId++,
+      ownerId: owner.id,
+      pos: { x: pos.x, y: pos.y },
+      landZ: getJumpableSurfaceAt(this.arena, pos, 0),
+      timer: 0,
+      fallDuration: mega ? warn * H.megaFallFactor : warn * (0.92 + Math.random() * 0.16),
+      radius: mega ? H.megaRadius : H.normalRadius,
+      damage: mega ? this.config.hairballMegaDamage : this.config.hairballDamage,
+      knockback: mega ? H.megaKnockback : H.normalKnockback,
+      mega,
+      oddity: !mega && Math.random() < H.oddityChance,
+      landed: false,
+      landedTimer: 0,
+      seed: Math.random(),
+    });
+  }
+
+  private updateHairballs(dt: number): void {
+    if (this.hairballs.length === 0 && this.hairballSplats.length === 0) return;
+    for (const hb of this.hairballs) {
+      if (hb.landed) {
+        hb.landedTimer += dt;
+        continue;
+      }
+      hb.timer += dt;
+      if (hb.timer >= hb.fallDuration) this.landHairball(hb);
+    }
+    this.hairballs = this.hairballs.filter(
+      (hb) => !hb.landed || hb.landedTimer < HAIRBALL_STORM.landedLinger
+    );
+    for (const sp of this.hairballSplats) sp.timer += dt;
+    this.hairballSplats = this.hairballSplats.filter((sp) => sp.timer < sp.duration);
+  }
+
+  private landHairball(hb: HairballEntity): void {
+    const H = HAIRBALL_STORM;
+    hb.landed = true;
+    hb.landedTimer = 0;
+    hb.timer = hb.fallDuration;
+    this.hairballSplats.push({
+      id: this.nextEntityId++,
+      pos: { x: hb.pos.x, y: hb.pos.y },
+      z: hb.landZ,
+      radius: (hb.mega ? 48 : 24) * (0.85 + hb.seed * 0.3),
+      timer: 0,
+      duration: H.splatDuration,
+      seed: hb.seed,
+    });
+    // Fur tufts drift away from the impact
+    const furColors = ['#8a847d', '#d8d0c5', '#5e5a55', '#b9b0a5'];
+    const tufts = hb.mega ? 18 : 8 + Math.floor(hb.seed * 4);
+    for (let i = 0; i < tufts; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (hb.mega ? 90 : 45) + Math.random() * 50;
+      this.particles.push({
+        pos: { x: hb.pos.x + Math.cos(ang) * 6, y: hb.pos.y + Math.sin(ang) * 6 },
+        z: hb.landZ + 4 + Math.random() * 10,
+        vel: { x: Math.cos(ang) * spd, y: Math.sin(ang) * spd },
+        radius: 2.2 + Math.random() * 2.6,
+        color: furColors[i % furColors.length],
+        alpha: 0.85,
+        timer: 0,
+        duration: 0.6 + Math.random() * 0.5,
+      });
+    }
+
+    let hit = false;
+    const owner = this.players[hb.ownerId];
+    if (this.winnerId === null && owner) {
+      for (const p of this.players) {
+        if (p.id === hb.ownerId || p.hp <= 0 || p.hairballImmuneTimer > 0) continue;
+        const dx = p.pos.x - hb.pos.x;
+        const dy = p.pos.y - hb.pos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > hb.radius + p.radius) continue;
+        // Cats leaping well above the landing surface dodge it
+        if (p.z > hb.landZ + 60) continue;
+        const alreadyDealt = owner.skillDamageDealt[p.id] ?? 0;
+        const remaining = Math.max(0, this.config.hairballDamageCap - alreadyDealt);
+        if (remaining <= 0.01) continue;
+        const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle + Math.PI);
+        const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle + Math.PI);
+        const hpBefore = p.hp;
+        this.damagePlayer(
+          p,
+          Math.min(hb.damage, remaining),
+          dirX * hb.knockback,
+          dirY * hb.knockback,
+          'hairball',
+          owner
+        );
+        owner.skillDamageDealt[p.id] = alreadyDealt + (hpBefore - p.hp);
+        p.hairballImmuneTimer = H.immuneTime;
+        p.hairballSlowTimer = H.slowTime;
+        p.hairballHatTimer = hb.mega ? H.megaHatTime : H.hatTime;
+        if (hb.mega) {
+          p.hitstunTimer = Math.max(p.hitstunTimer, H.megaStun);
+          this.hitstopTimer = Math.max(this.hitstopTimer, 0.05);
+        }
+        hit = true;
+      }
+    }
+    this.sounds.onHairballLand?.(this.soundAt(hb.pos), hb.mega, hit);
+  }
+
   private damagePlayer(
     target: PlayerState,
     damage: number,
     knockbackX: number,
     knockbackY: number,
-    cause: HitCause
+    cause: HitCause,
+    attacker?: PlayerState
   ): void {
+    // A cat mid-skill is planted: it still takes damage but can't be knocked around
+    if (target.skillActive) {
+      knockbackX = 0;
+      knockbackY = 0;
+    }
     // Nine Lives Shield completely ignores all damage!
     if (this.hasDamageImmunity(target)) {
       target.shieldBlockTimer = 0.28;
@@ -2758,9 +3180,16 @@ export class GameEngine {
       return;
     }
 
+    const hpBefore = target.hp;
     target.hp = Math.max(0, target.hp - damage);
+    const dealt = hpBefore - target.hp;
     target.isHealing = false;
+    target.pawHoldTimer = 0;
     target.hurtFlashTimer = 0.16;
+    this.addSkillMeter(target, dealt * this.config.skillMeterPerDamageTaken);
+    if (attacker && cause !== 'hairball') {
+      this.addSkillMeter(attacker, dealt * this.config.skillMeterPerDamageDealt);
+    }
     target.vel.x += knockbackX;
     target.vel.y += knockbackY;
     target.knockbackVel.x += knockbackX;
@@ -2788,23 +3217,28 @@ export class GameEngine {
       const dist = Math.sqrt(distSq);
       const nx = dx / dist;
       const ny = dy / dist;
-      const overlap = (minDist - dist) * 0.5;
+      const overlap = minDist - dist;
+      // A cat mid-skill is planted, so the other cat takes the whole push
+      const p0Planted = p0.skillActive !== null;
+      const p1Planted = p1.skillActive !== null;
+      const w0 = p0Planted === p1Planted ? 0.5 : p0Planted ? 0 : 1;
+      const w1 = 1 - w0;
 
-      p0.pos.x -= nx * overlap;
-      p0.pos.y -= ny * overlap;
-      p1.pos.x += nx * overlap;
-      p1.pos.y += ny * overlap;
+      p0.pos.x -= nx * overlap * w0;
+      p0.pos.y -= ny * overlap * w0;
+      p1.pos.x += nx * overlap * w1;
+      p1.pos.y += ny * overlap * w1;
 
       // Elastic bump exchange along collision normal
       const relVx = p1.vel.x - p0.vel.x;
       const relVy = p1.vel.y - p0.vel.y;
       const sepVel = relVx * nx + relVy * ny;
       if (sepVel < 0) {
-        const impulse = sepVel * 0.85;
-        p0.vel.x += nx * impulse;
-        p0.vel.y += ny * impulse;
-        p1.vel.x -= nx * impulse;
-        p1.vel.y -= ny * impulse;
+        const impulse = sepVel * 0.85 * 2;
+        p0.vel.x += nx * impulse * w0;
+        p0.vel.y += ny * impulse * w0;
+        p1.vel.x -= nx * impulse * w1;
+        p1.vel.y -= ny * impulse * w1;
       }
     }
   }
@@ -2988,7 +3422,8 @@ export class GameEngine {
             dart.damage,
             (dart.vel.x / speed) * 210,
             (dart.vel.y / speed) * 210,
-            'spring'
+            'spring',
+            this.players[dart.ownerId]
           );
           break;
         }

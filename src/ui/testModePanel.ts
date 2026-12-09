@@ -159,6 +159,7 @@ export class TestModePanel {
     // Drop a physical tome in front of the player / clear buffs & Healing Pack
     onClick('#btn-test-spawn-tome', () => this.engine.spawnTomeNearPlayer(this.selectedPid));
     onClick('#btn-test-clear-buffs', () => this.engine.clearPlayerBuffs(this.selectedPid));
+    onClick('#btn-test-fill-skill', () => this.engine.fillSkillMeter(this.selectedPid));
   }
 
   private sync(force: boolean): void {

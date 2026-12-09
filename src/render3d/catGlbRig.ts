@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { HAIRBALL_HEAVE_TIMES, HAIRBALL_STORM } from '../skills';
 
 export type LegKey = 'FL' | 'FR' | 'HL' | 'HR';
 
@@ -325,6 +326,69 @@ function applyFaceRoundingToMesh(
 }
 
 /** Eased piecewise interpolation of `vals` over ascending `keys` (clamped at both ends). */
+/** Every heave of the Hairball Storm, including the final mega heave */
+const VOMIT_EVENTS: readonly number[] = [...HAIRBALL_HEAVE_TIMES, HAIRBALL_STORM.megaHeave];
+
+/** Smooth bump centred on `c` with half-width `w` */
+function bump(t: number, c: number, w: number): number {
+  const d = Math.abs(t - c) / w;
+  return d >= 1 ? 0 : 0.5 + 0.5 * Math.cos(d * Math.PI);
+}
+
+/**
+ * Body beats of a cat bringing up a hairball, from the skill timer:
+ * hunch and gulp, then rhythmic heaves (back humps up, then the neck thrusts forward/down with the
+ * mouth open), a deeper wind-up for the final big one, then a smug head shake and lip lick.
+ */
+export interface VomitBeats {
+  /** 0..1 back hump (builds before each heave, releases on the thrust) */
+  arch: number;
+  /** 0..1 neck thrust with open mouth (snaps on the heave, decays quickly) */
+  thrust: number;
+  /** 0..1 warning-phase gulps */
+  gulp: number;
+  /** 0..1 lip lick (warning gulps and after the finale) */
+  lick: number;
+  /** -1..1 head shake after the finale */
+  shake: number;
+  /** True while the final mega heave dominates */
+  mega: boolean;
+}
+
+export function vomitBeats(t: number): VomitBeats {
+  const H = HAIRBALL_STORM;
+  const out: VomitBeats = { arch: 0, thrust: 0, gulp: 0, lick: 0, shake: 0, mega: false };
+  if (t < H.warnEnd) {
+    out.arch = 0.55 * smoothstep(0, 0.3, t) + 0.35 * smoothstep(0.32, H.warnEnd, t);
+    out.gulp = bump(t, 0.2, 0.08) + bump(t, 0.4, 0.08);
+    out.lick = bump(t, 0.1, 0.07);
+    return out;
+  }
+  let i = 0;
+  while (i + 1 < VOMIT_EVENTS.length && t >= VOMIT_EVENTS[i + 1]) i++;
+  const prev = VOMIT_EVENTS[i];
+  const age = t - prev;
+  const isMegaPrev = i === VOMIT_EVENTS.length - 1;
+  const next = isMegaPrev ? Infinity : VOMIT_EVENTS[i + 1];
+  const nextIsMega = i + 1 === VOMIT_EVENTS.length - 1;
+  const thrustRaw = age < 0.06 ? smoothstep(0, 0.06, age) : Math.exp(-(age - 0.06) / (isMegaPrev ? 0.16 : 0.09));
+  // Wind-up for the next heave: the back humps up over the second half of the gap
+  const gap = next - prev;
+  const wind = Number.isFinite(gap) ? smoothstep(gap * 0.35, gap, age) * (nextIsMega ? 1.45 : 1) : 0;
+  out.thrust = thrustRaw * (isMegaPrev ? 1.35 : 1);
+  out.arch = Math.max(0, 0.5 + 0.5 * wind - 0.75 * thrustRaw);
+  out.mega = isMegaPrev || nextIsMega;
+  if (isMegaPrev) {
+    // Smug recovery: settle, shake the head, lick the lips
+    const rec = smoothstep(0.15, 0.4, age);
+    out.arch *= 1 - rec;
+    const sh = THREE.MathUtils.clamp((age - 0.28) / 0.22, 0, 1);
+    out.shake = sh > 0 && sh < 1 ? Math.sin(sh * Math.PI * 5) * Math.sin(sh * Math.PI) : 0;
+    out.lick = bump(age, 0.2, 0.08);
+  }
+  return out;
+}
+
 function keyed(u: number, keys: readonly number[], vals: readonly number[]): number {
   if (u <= keys[0]) return vals[0];
   for (let i = 1; i < keys.length; i++) {
@@ -419,6 +483,10 @@ export interface QuadrupedPoseInputs {
   healPhase?: number;
   /** Which front paw (-1 = left, +1 = right) is raised for grooming */
   healSide?: -1 | 1;
+  /** 0..1 smoothed Hairball Storm (vomiting) blend */
+  vomit?: number;
+  /** Seconds since the Hairball Storm started (drives heave beats) */
+  vomitT?: number;
   hurt: number;
   wet: number;
   turnLean: number;
@@ -516,6 +584,8 @@ export class QuadrupedGlbRig {
   private readonly lickTongueGroup = new THREE.Group();
   private readonly lickTongueTipPivot = new THREE.Group();
   private readonly lickTongueDisposables: { dispose: () => void }[] = [];
+  /** Dark open-mouth shape shown during hairball heaves (the model has no jaw bone) */
+  private readonly vomitMouth: THREE.Mesh;
 
   // Scratch vectors/quaternions to keep per-frame allocations at zero
   private readonly qSceneInv = new THREE.Quaternion();
@@ -582,6 +652,12 @@ export class QuadrupedGlbRig {
     this.lickTongueGroup.add(this.lickTongueTipPivot);
     this.lickTongueGroup.visible = false;
     this.group.add(this.lickTongueGroup);
+
+    const mouthMat = new THREE.MeshStandardMaterial({ color: '#3b1620', roughness: 0.55 });
+    this.lickTongueDisposables.push(mouthMat);
+    this.vomitMouth = new THREE.Mesh(tGeo, mouthMat);
+    this.vomitMouth.visible = false;
+    this.group.add(this.vomitMouth);
 
     if (preloadedTemplate) {
       this.initFromTemplate(preloadedTemplate);
@@ -1012,6 +1088,7 @@ export class QuadrupedGlbRig {
   private updateKo(inp: QuadrupedPoseInputs): void {
     const B = this.profile.bones;
     this.lickTongueGroup.visible = false;
+    this.vomitMouth.visible = false;
     // PlushCat3D rolls poseRoot 90 deg about +X (onto right flank). Shift the body's
     // mid-height back over the shadow so the roll pivots around the torso, not the paws.
     const k = inp.koProgress;
@@ -1045,6 +1122,13 @@ export class QuadrupedGlbRig {
     const heal = THREE.MathUtils.clamp(inp.heal ?? 0, 0, 1);
     const healPhase = inp.healPhase ?? 0;
     const gSide: -1 | 1 = inp.healSide ?? 1;
+    const vomit = THREE.MathUtils.clamp(inp.vomit ?? 0, 0, 1);
+    const vb = vomitBeats(inp.vomitT ?? 0);
+    const vArch = vb.arch * vomit;
+    const vThrust = vb.thrust * vomit;
+    const vGulp = vb.gulp * vomit;
+    // Fast effort shudder through the thrust
+    const vShudder = Math.sin(inp.time * 62) * vThrust * (vb.mega ? 1.6 : 1);
     const crouch = inp.jumpCrouch;
     // Hold the last flight progress while the landing blends back onto the ground
     if (inp.jumpAirU > 0) this.airULatched = THREE.MathUtils.clamp(inp.jumpAirU, 0, 1);
@@ -1076,7 +1160,8 @@ export class QuadrupedGlbRig {
     // Distance the body travels while a paw is planted == the paw's sweep, so it never skates
     const sweep = (duty * v) / freq;
 
-    const gaitGate = (1 - sit) * (1 - eat) * (1 - heal) * (1 - air) * (1 - crouch * 0.85);
+    const gaitGate =
+      (1 - sit) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - crouch * 0.85);
     const ampTarget = smoothstep(0.015, 0.16, v) * gaitGate;
     this.gaitAmp += (ampTarget - this.gaitAmp) * (1 - Math.exp(-dt * 14));
     const amp = this.gaitAmp;
@@ -1121,21 +1206,27 @@ export class QuadrupedGlbRig {
     ]);
     const jumpPitch = coilPitch + flightPitch * air - 0.1 * land;
     const actionPitch = (isScratching || isThrowing ? 0.05 : 0) * (1 - sit);
-    const bodyPitch = sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf;
-    const bodyRoll = inp.turnLean * 0.1 * (1 - sit) + walkSway;
+    // Hairball heave: chest dips toward the floor, lurching forward with every thrust
+    const vomitPitch = -0.07 * vomit - 0.07 * vThrust + 0.03 * vArch;
+    const bodyPitch =
+      sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch;
+    const bodyRoll = inp.turnLean * 0.1 * (1 - sit) + walkSway + 0.012 * vShudder;
     const bodyYaw = 0;
 
     const hipW = Math.min(1, sit + eat);
     this.vTmp.copy(this.bodyPivot).lerp(this.hipPivot, hipW);
     const sitDrop = this.profile.sitDrop ?? 0.255;
     this.bodyOffset.set(
-      0.03 * eat - 0.025 * Math.max(crouch, launchCoil),
+      0.03 * eat - 0.025 * Math.max(crouch, launchCoil) + 0.03 * vThrust - 0.012 * vArch,
       gaitBob -
         runCrouch -
         sitDrop * sit -
         0.02 * inp.midSitTrans -
         0.07 * loaf -
         0.025 * eat -
+        0.055 * vomit -
+        0.015 * vThrust +
+        0.004 * vShudder -
         0.12 * Math.max(crouch, launchCoil) -
         0.075 * land,
       0
@@ -1149,8 +1240,10 @@ export class QuadrupedGlbRig {
     // S-curve arch/extension: mid-back rises/falls while the shoulders stay at reach height
     // Same S-curve in flight: long extension off the push, back rounding as the hinds gather
     const airFlex = keyed(airU, AIR_KEYS, [0.35, -1, -0.35, 0.55, 0.25]) * air + 0.35 * crouch;
-    const spineFlex0 = 0.11 * gallopFlex + 0.09 * airFlex + 0.06 * sit;
-    const spineFlex1 = -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit;
+    // Hairball hunch: the back humps up between heaves and flattens on each thrust
+    const spineFlex0 = 0.11 * gallopFlex + 0.09 * airFlex + 0.06 * sit + 0.62 * vArch;
+    const spineFlex1 =
+      -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit - 0.88 * vArch;
     this.rot(B.spine0, spineFlex0, -inp.turnLean * 0.18, 0);
     this.rot(B.spine1, spineFlex1, -inp.turnLean * 0.14, 0);
 
@@ -1226,11 +1319,17 @@ export class QuadrupedGlbRig {
       Math.sin(inp.time * 0.95 + inp.playerId * 1.7) * 0.12 * sit * (1 - heal);
     // Keep the gaze level while the body rocks, pitches into a sit or bows to a treat
     const stabilize = -(bodyPitch - eatPitch) * 0.85 - (spineFlex0 + spineFlex1) * 0.75;
+    // Hairball: neck stretched low and forward, thrusting down with each heave; gulps in the warning
+    const vomitNeck = -0.75 * vomit - 0.4 * vThrust + 0.15 * vArch - 0.16 * vGulp;
     const neckPitch =
-      stabilize - 0.5 * eat + lickHeadPitch * 0.4 * eat + healHeadPitch * 0.45 * heal;
+      stabilize -
+      0.5 * eat +
+      lickHeadPitch * 0.4 * eat +
+      healHeadPitch * 0.45 * heal +
+      vomitNeck;
     // Chin-up toward the high gameplay camera while idle/sitting so the face stays readable
     const idleChinUp =
-      (0.07 + 0.12 * sit) * (1 - eat) * (1 - heal) * (1 - wGallop * amp) * (1 - air);
+      (0.07 + 0.12 * sit) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - wGallop * amp) * (1 - air);
     // Eyes locked on the landing spot: up at a high target while coiling, down as dropping in
     const jumpLook =
       (0.16 * riseUp - 0.2 * riseDown) * crouch +
@@ -1241,11 +1340,17 @@ export class QuadrupedGlbRig {
       (isScratching ? -0.1 : isThrowing ? -0.06 : 0) -
       0.3 * eat +
       lickHeadPitch * 0.8 * eat +
-      healHeadPitch * 0.75 * heal;
+      healHeadPitch * 0.75 * heal +
+      // Nose kept pointing forward so the open mouth faces the floor ahead
+      (0.26 * vomit + 0.12 * vThrust + 0.1 * vGulp + 0.05 * vShudder);
     const headYaw =
-      inp.actionTwistY * 0.55 + idleLookYaw - inp.turnLean * 0.35 + healHeadYaw * heal;
+      inp.actionTwistY * 0.55 +
+      idleLookYaw -
+      inp.turnLean * 0.35 +
+      healHeadYaw * heal +
+      0.42 * vb.shake * vomit;
     this.rot(B.neck, neckPitch, headYaw * 0.45, 0);
-    this.rot(B.head, headPitch, headYaw * 0.55, idleTilt);
+    this.rot(B.head, headPitch, headYaw * 0.55, idleTilt + 0.2 * vb.shake * vomit);
 
     // -------------------------------------------------------------------------
     // D. Expressive tail: upright walk, streaming gallop, curled sit
@@ -1266,11 +1371,20 @@ export class QuadrupedGlbRig {
     // the haunch just above the floor when sitting upright
     const stream = Math.max(wGallop * amp, 0.85 * air, 0.9 * crouch);
     const tailCounter = -bodyPitch * 0.5 * (1 - sit);
+    // Hairball: tail held low and stiff, only the tip twitching
+    const vTailTwitch = Math.sin(inp.time * 9.5 + inp.playerId) * 0.3 * vomit;
     this.rot(
       B.tail[0],
-      tailCounter + 0.75 * stream + 0.24 * sit + 0.3 * loaf - 0.1 * inp.hurt + 0.12 * gallopFlex,
-      wag * 0.45 + sitCurlSide * 0.72 * sit,
-      wag * 0.3
+      tailCounter +
+        0.75 * stream +
+        0.24 * sit +
+        0.3 * loaf -
+        0.1 * inp.hurt +
+        0.12 * gallopFlex +
+        0.95 * vomit +
+        0.12 * vArch,
+      (wag * 0.45 + sitCurlSide * 0.72 * sit) * (1 - vomit),
+      wag * 0.3 * (1 - vomit)
     );
     this.rot(
       B.tail[1],
@@ -1290,7 +1404,12 @@ export class QuadrupedGlbRig {
       wag * 0.7 + sitCurlSide * 0.6 * sit + idleFlick * 1.3,
       0
     );
-    this.rot(B.tail[4], -0.1 * stream + 0.18 * sit, wag * 0.8 + idleFlick * 1.5, 0);
+    this.rot(
+      B.tail[4],
+      -0.1 * stream + 0.18 * sit - 0.2 * vomit,
+      (wag * 0.8 + idleFlick * 1.5) * (1 - vomit) + vTailTwitch,
+      0
+    );
 
     // -------------------------------------------------------------------------
     // E. Leg IK: planted stance, arcing swing, posture & airborne tucks
@@ -1326,9 +1445,11 @@ export class QuadrupedGlbRig {
 
       // Posture placement (all relative to rest toe, model space)
       if (def.front) {
-        dx += -0.105 * sit - 0.015 * eat + 0.02 * loaf + 0.015 * crouch;
+        // Hairball: front paws braced
+        dx += -0.105 * sit - 0.015 * eat + 0.02 * loaf + 0.015 * crouch + 0.008 * vomit;
       } else {
-        dx += 0.095 * sit + 0.01 * loaf - 0.02 * crouch;
+        dx += 0.095 * sit + 0.01 * loaf - 0.02 * crouch - 0.015 * vomit;
+        flex += 0.55 * vomit + 0.15 * vArch;
         dx -= 0.015 * wGallop * amp;
         // Sitting: hock settles onto the floor behind the paw
         // Coil: hocks sink toward the floor to load the haunches
@@ -1378,6 +1499,8 @@ export class QuadrupedGlbRig {
     // G. Treat-licking / self-grooming tongue anchored to the nose bone
     // -------------------------------------------------------------------------
     const angry = isScratching || inp.hurt > 0.05;
+    this.updateVomitMouth(vomit, vb, vThrust);
+    if (vomit > 0.25) return;
     const showEatLick = eat > 0.25 && !angry && !isThrowing;
     const showHealLick = !showEatLick && heal > 0.25 && healLickActive && !angry && !isThrowing;
     const showLick = showEatLick || showHealLick;
@@ -1405,6 +1528,41 @@ export class QuadrupedGlbRig {
         this.lickTongueGroup.scale.set(0.25 + ext * 0.6, 0.85, 0.85 + ext * 0.15);
       }
       this.lickTongueTipPivot.rotation.set(0, 0, tongueTipCurl);
+    }
+  }
+
+  /** Open mouth + tongue pushed out on each heave; lip licks in the warning and the recovery. */
+  private updateVomitMouth(vomit: number, vb: VomitBeats, vThrust: number): void {
+    const nose = this.bones.get(this.profile.bones.nose);
+    const open = vomit > 0.25 ? Math.max(vThrust, 0) : 0;
+    const lick = vomit > 0.25 ? vb.lick : 0;
+    this.vomitMouth.visible = open > 0.05 && !!nose;
+    if (vomit <= 0.25 || !nose) {
+      if (vomit > 0.25) this.lickTongueGroup.visible = false;
+      return;
+    }
+    nose.getWorldPosition(this.vTmp);
+    this.group.worldToLocal(this.vTmp);
+    if (this.vomitMouth.visible) {
+      const m = Math.min(1.4, open);
+      this.vomitMouth.position.set(this.vTmp.x + 0.2, this.vTmp.y - 2.4 - m * 0.8, this.vTmp.z);
+      this.vomitMouth.scale.set(1.1 + 0.5 * m, 0.4 + 1.1 * m, 1.5 + 0.5 * m);
+    }
+    const ext = Math.max(open * 0.85, lick);
+    this.lickTongueGroup.visible = ext > 0.08;
+    if (!this.lickTongueGroup.visible) return;
+    if (lick > open) {
+      // Lip lick: tongue flicks out and curls up over the nose
+      this.lickTongueGroup.position.set(this.vTmp.x + 0.4 + ext * 1.6, this.vTmp.y - 1.6, this.vTmp.z);
+      this.lickTongueGroup.rotation.set(0, 0, -0.1 + ext * 0.2);
+      this.lickTongueGroup.scale.set(0.2 + ext * 0.45, 0.8, 0.85);
+      this.lickTongueTipPivot.rotation.set(0, 0, 0.7 * ext);
+    } else {
+      // Heave: tongue pushed down and out of the open mouth
+      this.lickTongueGroup.position.set(this.vTmp.x + 0.6 + ext * 1.4, this.vTmp.y - 2.9 - ext * 1.3, this.vTmp.z);
+      this.lickTongueGroup.rotation.set(0, 0, -0.75 - ext * 0.3);
+      this.lickTongueGroup.scale.set(0.3 + ext * 0.5, 0.9, 1.0);
+      this.lickTongueTipPivot.rotation.set(0, 0, -0.35 * ext);
     }
   }
 

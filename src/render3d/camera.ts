@@ -249,6 +249,8 @@ export class ObliqueOrthoCameraRig {
     const dynamicActive =
       config.cameraDynamicEnabled !== false &&
       players.length > 0 &&
+      // Full-room view while a cat skill (e.g. the Hairball Storm) blankets the map
+      !players.some((p) => p.skillActive !== null) &&
       minFrac < 0.995;
 
     if (dynamicActive) {

@@ -371,6 +371,99 @@ kbd {
   color: #ffffff;
 }
 
+.hud-skill {
+  position: relative;
+  height: 15px;
+  border-radius: 7px;
+  background: rgba(20, 16, 28, 0.76);
+  border: 1px solid rgba(196, 181, 253, 0.45);
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.hud-skill-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #d6cfe9, #9d8fc4 55%, #6b5b9a);
+  transition: width 0.15s linear;
+}
+
+.p1 .hud-skill-fill,
+.p1 .hud-skill-charge {
+  left: 0;
+}
+
+.p2 .hud-skill-fill,
+.p2 .hud-skill-charge {
+  right: 0;
+}
+
+/* Hold-to-unleash progress, drawn over the full meter */
+.hud-skill-charge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: rgba(255, 255, 255, 0.55);
+  mix-blend-mode: overlay;
+}
+
+.hud-skill.ready {
+  border-color: #fde68a;
+  animation: skill-ready-glow 0.7s ease-in-out infinite alternate;
+}
+
+.hud-skill.ready .hud-skill-fill {
+  background: linear-gradient(90deg, #fde68a, #f9a8d4 35%, #c4b5fd 65%, #fde68a);
+  background-size: 200% 100%;
+  animation: skill-ready-sheen 1.4s linear infinite;
+}
+
+.hud-skill.active {
+  border-color: #f9a8d4;
+  box-shadow: 0 0 14px rgba(249, 168, 212, 0.7);
+}
+
+.hud-skill.active .hud-skill-fill {
+  background: linear-gradient(180deg, #fbcfe8, #f472b6 55%, #be185d);
+}
+
+@keyframes skill-ready-glow {
+  from {
+    box-shadow: 0 0 6px rgba(253, 230, 138, 0.45);
+  }
+  to {
+    box-shadow: 0 0 16px rgba(253, 230, 138, 0.95);
+  }
+}
+
+@keyframes skill-ready-sheen {
+  from {
+    background-position: 0% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+
+.hud-skill-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
 .hud-healpack {
   position: relative;
   height: 15px;
@@ -766,6 +859,12 @@ kbd {
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.2);
   color: #cbd5e1;
+}
+
+.test-tome-btn.skill {
+  background: rgba(244, 114, 182, 0.22);
+  border-color: rgba(249, 168, 212, 0.6);
+  color: #fce7f3;
 }
 
 /* Round over banner ------------------------------------------------------ */
