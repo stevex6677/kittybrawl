@@ -254,6 +254,9 @@ interface LegRig {
   b: THREE.Bone;
   c: THREE.Bone;
   tip: THREE.Bone;
+  /** Rest local positions of elbow/knee (`b`) and wrist/hock (`c`) for gentle sit reach. */
+  restBPos: THREE.Vector3;
+  restCPos: THREE.Vector3;
   /** Rest toe position in model space. */
   restTip: THREE.Vector3;
   /** Rest wrist/hock -> toe vector in model space. */
@@ -479,6 +482,8 @@ export class MilkyGlbRig {
         b,
         c,
         tip,
+        restBPos: b.position.clone(),
+        restCPos: c.position.clone(),
         restTip,
         restFoot,
         target: new THREE.Vector3(),
@@ -605,10 +610,19 @@ export class MilkyGlbRig {
   }
 
   /** Solve one leg: scapula swing, 2-bone IK onto the wrist/hock target, then aim the paw. */
-  private solveLeg(leg: LegRig): void {
-    // Scapula follows the reach so the shoulder joint travels with the stride
+  private solveLeg(leg: LegRig, sit = 0): void {
+    // Scapula follows the reach so the shoulder joint travels with the stride;
+    // when sitting upright, counter-rotate the scapula downward and gently lengthen the
+    // front upper/lower arm segments so straight vertical front legs stay planted on y = 0.
     if (leg.scap) {
-      this.rotModel(leg.scap, THREE.MathUtils.clamp(leg.dx * 2.8, -0.5, 0.5), 0, 0);
+      const strideSwing = THREE.MathUtils.clamp(leg.dx * 2.8, -0.5, 0.5) * (1 - sit);
+      this.rotModel(leg.scap, strideSwing - 0.72 * sit, 0, 0);
+    }
+    if (leg.def.front && sit > 0.001) {
+      const reachScale = 1 + 0.17 * sit;
+      leg.b.position.copy(leg.restBPos).multiplyScalar(reachScale);
+      leg.c.position.copy(leg.restCPos).multiplyScalar(reachScale);
+      leg.a.updateMatrixWorld(true);
     }
 
     // Wrist / hock target = toe target minus the (flexed) paw vector
@@ -669,6 +683,10 @@ export class MilkyGlbRig {
     }
     if (this.rootBone) {
       this.rootBone.position.copy(this.rootRestPos);
+    }
+    for (const leg of this.legs) {
+      leg.b.position.copy(leg.restBPos);
+      leg.c.position.copy(leg.restCPos);
     }
 
     this.modelPivot.position.set(0, 0, 0);
@@ -785,7 +803,7 @@ export class MilkyGlbRig {
     // -------------------------------------------------------------------------
     // B. Whole-body posture (root): sit, eat, crouch, jump, lean
     // -------------------------------------------------------------------------
-    const sitPitch = 0.56 * sit - 0.06 * inp.midSitTrans;
+    const sitPitch = 0.86 * sit - 0.06 * inp.midSitTrans;
     const eatPitch = -0.2 * eat;
     // Jump: hold the height change from the coil through the flight (target z resets on landing)
     if (air < 0.05) this.jumpRiseLatched = THREE.MathUtils.clamp(inp.jumpRise, -1, 1);
@@ -815,7 +833,7 @@ export class MilkyGlbRig {
       0.03 * eat - 0.025 * Math.max(crouch, launchCoil),
       gaitBob -
         runCrouch -
-        0.225 * sit -
+        0.255 * sit -
         0.02 * inp.midSitTrans -
         0.07 * loaf -
         0.025 * eat -
@@ -832,8 +850,8 @@ export class MilkyGlbRig {
     // S-curve arch/extension: mid-back rises/falls while the shoulders stay at reach height
     // Same S-curve in flight: long extension off the push, back rounding as the hinds gather
     const airFlex = keyed(airU, AIR_KEYS, [0.35, -1, -0.35, 0.55, 0.25]) * air + 0.35 * crouch;
-    const spineFlex0 = 0.11 * gallopFlex + 0.09 * airFlex;
-    const spineFlex1 = -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.15 * sit;
+    const spineFlex0 = 0.11 * gallopFlex + 0.09 * airFlex + 0.06 * sit;
+    const spineFlex1 = -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit;
     this.rot(BONE.spine0, spineFlex0, -inp.turnLean * 0.18, 0);
     this.rot(BONE.spine1, spineFlex1, -inp.turnLean * 0.14, 0);
 
@@ -868,10 +886,10 @@ export class MilkyGlbRig {
       Math.sin(inp.eatPhase * Math.PI) * 0.06 * eat;
     const idleLookYaw = Math.sin(inp.time * 0.95 + inp.playerId * 1.7) * 0.12 * sit;
     // Keep the gaze level while the body rocks, pitches into a sit or bows to a treat
-    const stabilize = -(bodyPitch - eatPitch) * 0.8 - (spineFlex0 + spineFlex1) * 0.7;
+    const stabilize = -(bodyPitch - eatPitch) * 0.85 - (spineFlex0 + spineFlex1) * 0.75;
     const neckPitch = stabilize - 0.5 * eat + lickHeadPitch * 0.4 * eat;
     // Chin-up toward the high gameplay camera while idle/sitting so her face stays readable
-    const idleChinUp = (0.07 + 0.2 * sit) * (1 - eat) * (1 - wGallop * amp) * (1 - air);
+    const idleChinUp = (0.07 + 0.12 * sit) * (1 - eat) * (1 - wGallop * amp) * (1 - air);
     // Eyes locked on the landing spot: up at a high target while coiling, down as she drops in
     const jumpLook =
       (0.16 * riseUp - 0.2 * riseDown) * crouch +
@@ -901,29 +919,35 @@ export class MilkyGlbRig {
       Math.sin(inp.time * wagFreq + inp.playerId * 1.7) * wagAmp - inp.turnLean * 0.3;
     const sitCurlSide = inp.playerId === 0 ? 1 : -1;
     const idleFlick = Math.sin(inp.time * 1.95 + inp.playerId * 2.3) * 0.12 * sit;
-    // Tail: low and still in the coil, then streams out behind as a balance rudder in flight
+    // Tail: low and still in the coil, streams out behind in flight, and curls snugly around
+    // the haunch just above the floor when sitting upright
     const stream = Math.max(wGallop * amp, 0.85 * air, 0.9 * crouch);
-    const tailCounter = -bodyPitch * 0.5;
+    const tailCounter = -bodyPitch * 0.5 * (1 - sit);
     this.rot(
       BONE.tail[0],
-      tailCounter + 0.75 * stream + 0.95 * sit + 0.3 * loaf - 0.1 * inp.hurt + 0.12 * gallopFlex,
-      wag * 0.45 + sitCurlSide * 0.55 * sit,
+      tailCounter + 0.75 * stream + 0.24 * sit + 0.3 * loaf - 0.1 * inp.hurt + 0.12 * gallopFlex,
+      wag * 0.45 + sitCurlSide * 0.72 * sit,
       wag * 0.3
     );
-    this.rot(BONE.tail[1], 0.25 * stream + 0.3 * sit, wag * 0.5 + sitCurlSide * 0.5 * sit, 0);
+    this.rot(
+      BONE.tail[1],
+      0.25 * stream + 0.24 * sit,
+      wag * 0.5 + sitCurlSide * 0.68 * sit,
+      -sitCurlSide * 0.14 * sit
+    );
     this.rot(
       BONE.tail[2],
-      -0.1 * stream + 0.2 * sit,
-      wag * 0.6 + sitCurlSide * 0.55 * sit + idleFlick,
-      wag * 0.3
+      -0.1 * stream + 0.06 * sit,
+      wag * 0.6 + sitCurlSide * 0.68 * sit + idleFlick,
+      wag * 0.3 - sitCurlSide * 0.16 * sit
     );
     this.rot(
       BONE.tail[3],
-      -0.15 * stream,
-      wag * 0.7 + sitCurlSide * 0.55 * sit + idleFlick * 1.3,
+      -0.15 * stream + 0.12 * sit,
+      wag * 0.7 + sitCurlSide * 0.6 * sit + idleFlick * 1.3,
       0
     );
-    this.rot(BONE.tail[4], -0.1 * stream, wag * 0.8 + idleFlick * 1.5, 0);
+    this.rot(BONE.tail[4], -0.1 * stream + 0.18 * sit, wag * 0.8 + idleFlick * 1.5, 0);
 
     // -------------------------------------------------------------------------
     // E. Leg IK: planted stance, arcing swing, posture & airborne tucks
@@ -959,18 +983,21 @@ export class MilkyGlbRig {
 
       // Posture placement (all relative to rest toe, model space)
       if (def.front) {
-        dx += -0.045 * sit - 0.015 * eat + 0.02 * loaf + 0.015 * crouch;
+        dx += -0.105 * sit - 0.015 * eat + 0.02 * loaf + 0.015 * crouch;
       } else {
-        dx += 0.07 * sit + 0.01 * loaf - 0.02 * crouch;
+        dx += 0.095 * sit + 0.01 * loaf - 0.02 * crouch;
         dx -= 0.015 * wGallop * amp;
         // Sitting: hock settles onto the floor behind the paw
         // Coil: hocks sink toward the floor to load the haunches
-        flex += 1.05 * sit + 0.35 * loaf + 0.85 * crouch;
+        flex += 1.15 * sit + 0.35 * loaf + 0.85 * crouch;
       }
 
       leg.target.copy(leg.restTip);
       leg.target.x += dx;
       leg.target.y += dy;
+      if (def.front && sit > 0.001) {
+        leg.target.z *= 1 - 0.22 * sit;
+      }
 
       // Airborne: paws follow the flight keyframes in the body frame instead of the floor.
       // Left/right pairs are slightly out of sync, as a real cat's never move as one block.
@@ -990,7 +1017,7 @@ export class MilkyGlbRig {
 
       leg.dx = dx;
       leg.flex = flex;
-      this.solveLeg(leg);
+      this.solveLeg(leg, sit);
     }
 
     // -------------------------------------------------------------------------
