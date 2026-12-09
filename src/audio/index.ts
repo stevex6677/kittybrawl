@@ -326,6 +326,13 @@ export class SoundEffects implements SoundHooks {
     this.catVoice(ev, 'hiss', 1.4);
   };
 
+  public onMeleeClash = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    if (this.ctx) synth.clash(this.ctx, this.groups.sfx);
+    this.play('sfx/combat/thump', { x: ev.x, volume: 0.35, rate: 1.35 });
+    this.duck(3, 0.18);
+  };
+
   public onDartThrow = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/spring-throw', { x: ev.x, volume: 0.7 }, synth.springThrow);

@@ -122,6 +122,13 @@ export const synth = {
     noiseBurst(ctx, out, 0.14, 'bandpass', 900, 320, 0.22);
   },
 
+  /** Crisp parry / claw-clash ring + spark snap */
+  clash(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.08, 'highpass', 2400, 1200, 0.2);
+    tone(ctx, out, 'triangle', 1240, 740, 0.13, 0.14);
+    tone(ctx, out, 'sine', 1860, 1120, 0.14, 0.09, 0.015);
+  },
+
   springThrow(ctx: AudioContext, out: Out): void {
     tone(ctx, out, 'triangle', 780, 340, 0.085, 0.11);
   },

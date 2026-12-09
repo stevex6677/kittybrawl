@@ -1,6 +1,6 @@
 import { GameEngine, MAX_ENERGY } from '../engine';
 import { hexToRgb, View } from '../render/view';
-import { ExplosionEffect, TreatStickEntity } from '../types';
+import { ClashEffect, ExplosionEffect, TreatStickEntity } from '../types';
 import { ObliqueOrthoCameraRig } from './camera';
 
 interface FloatText3D {
@@ -18,6 +18,7 @@ interface FloatText3D {
 const HIT_WORDS = ['HISS!', 'MRRP?!', 'BONK!', 'MEOW!', 'MROW!', 'PFFT!', 'NYA!'];
 const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
 const LICK_WORDS = ['MLEM!', 'NOM~', 'YUM!', 'PURR~'];
+const CLASH_WORDS = ['CLASH!', 'PARRY!', 'CLANG!'];
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 const rgba = (hex: string, a: number): string => `rgba(${hexToRgb(hex)},${a})`;
@@ -42,6 +43,7 @@ export class Overlay2DHud {
   private prevHp: [number, number] = [100, 100];
   private texts: FloatText3D[] = [];
   private seenExplosions = new WeakSet<ExplosionEffect>();
+  private seenClashes = new WeakSet<ClashEffect>();
   private seenOpenedTreats = new WeakSet<TreatStickEntity>();
   private hasOpenedTreatOnce = false;
   private hasEatenTreatOnce = false;
@@ -72,6 +74,9 @@ export class Overlay2DHud {
     this.lastSimTime = engine.simTime;
     for (const ex of engine.explosions) {
       this.seenExplosions.add(ex);
+    }
+    for (const cl of engine.clashes) {
+      this.seenClashes.add(cl);
     }
     for (const t of engine.treats) {
       if (t.opened) this.seenOpenedTreats.add(t);
@@ -174,6 +179,24 @@ export class Overlay2DHud {
           comic: true,
         });
       }
+    }
+
+    for (const cl of engine.clashes) {
+      if (this.seenClashes.has(cl)) continue;
+      this.seenClashes.add(cl);
+      this.shake = Math.max(this.shake, 5.5);
+      this.flash = Math.max(this.flash, 0.06);
+      this.texts.push({
+        worldX: cl.pos.x,
+        worldY: cl.z + 44,
+        worldZ: cl.pos.y,
+        vx: 0,
+        text: CLASH_WORDS[Math.floor(Math.random() * CLASH_WORDS.length)],
+        color: '#ffe066',
+        life: 0,
+        max: 0.95,
+        comic: true,
+      });
     }
 
     // Pop a crisp "RIP!" / "OPEN!" bubble when a cat tears open a sealed treat stick

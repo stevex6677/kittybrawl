@@ -299,7 +299,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     const dt = Math.min(0.05, Math.max(0, rawMs / 1000));
     this.time += dt;
-    const simDt = engine.paused ? 0 : dt;
+    const simDt = engine.paused || engine.hitstopTimer > 0 ? 0 : dt;
 
     if (engine.simTime + 1e-6 < this.lastSimTime) {
       this.cats[0].resetTransient();

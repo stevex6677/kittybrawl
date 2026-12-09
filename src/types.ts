@@ -268,6 +268,14 @@ export interface PlayerState {
   dashCooldownTimer: number;
   dashDir: Vec2;
   meleeCooldownTimer: number;
+  /** Melee strike lifecycle: brief windup -> active hit window -> idle */
+  meleePhase: 'idle' | 'windup' | 'active';
+  /** Remaining time (s) in the current meleePhase */
+  meleePhaseTimer: number;
+  /** Prevents a single active swing from dealing damage or clashing more than once */
+  meleeHitDealt: boolean;
+  /** Brief stagger after taking a melee hit (cancels un-active melee windup) */
+  hitstunTimer: number;
   dartCooldownTimer: number;
   hurtFlashTimer: number;
   invulnTimer: number;
@@ -342,6 +350,13 @@ export interface SlashEffect {
   arcRad: number;
   range: number;
   color: string;
+  timer: number;
+  duration: number;
+}
+
+export interface ClashEffect {
+  pos: Vec2;
+  z: number;
   timer: number;
   duration: number;
 }

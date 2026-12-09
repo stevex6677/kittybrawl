@@ -9,6 +9,7 @@ import {
   ArenaMap,
   BombEntity,
   CatBreed,
+  ClashEffect,
   DartProjectile,
   ExplosionEffect,
   GameConfig,
@@ -38,6 +39,7 @@ export interface SoundHooks {
   onJump?: (ev: SoundEvent) => void;
   onLand?: (ev: SoundEvent, onFurniture: boolean) => void;
   onMelee?: (ev: SoundEvent) => void;
+  onMeleeClash?: (ev: SoundEvent) => void;
   onDartThrow?: (ev: SoundEvent) => void;
   onSpringBounce?: (ev: SoundEvent) => void;
   /** A spent spring drops to the floor */
@@ -93,6 +95,22 @@ const SPRING_HOMING_CONE_RAD = (28 * Math.PI) / 180;
 const SPRING_HOMING_MAX_BEND_RAD = (20 * Math.PI) / 180;
 /** Spent springs lie on the floor wobbling for this long before vanishing */
 const SPRING_FLOP_TIME = 0.55;
+/** Brief paw-cock windup before melee hitbox becomes active (aligns with 3D scratch animation) */
+const MELEE_STARTUP_DURATION = 0.045;
+/** Active swipe window during which melee hits opponent, deflects springs, and opens treats */
+const MELEE_ACTIVE_DURATION = 0.065;
+/** If opponent's counter-swing is within this much time of becoming active, trigger a Claw Clash */
+const MELEE_CLASH_WINDUP_GRACE = 0.035;
+/** Brief stagger applied on a clean melee hit (interrupts opponent's late melee windup) */
+const MELEE_HITSTUN_DURATION = 0.11;
+/** Micro freeze-frame duration on a clean melee hit (s) */
+const MELEE_HITSTOP_HIT = 0.038;
+/** Freeze-frame duration on a simultaneous Claw Clash (s) */
+const MELEE_HITSTOP_CLASH = 0.055;
+/** Symmetric recoil speed applied to both cats on a Claw Clash (px/s) */
+const MELEE_CLASH_KNOCKBACK = 260;
+/** Max vertical gap for melee hits (allows floor <-> sofa/table while letting high leaps evade) */
+const MELEE_MAX_VERTICAL_DIFF = 56;
 const TAP_WINDOW_SEC = 1.1;
 /** Reference cadence (Hz) used solely to normalize Brake tap-frequency feel & loaf animation */
 const REF_BRAKE_TAP_FREQ = 7.5;
@@ -123,12 +141,15 @@ export class GameEngine {
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
   public slashes: SlashEffect[] = [];
+  public clashes: ClashEffect[] = [];
   public explosions: ExplosionEffect[] = [];
   public particles: Particle[] = [];
 
   public simTime = 0;
   public paused = false;
   public winnerId: PlayerId | 'draw' | null = null;
+  /** Remaining combat impact freeze-frame time (s); freezes simulation & 3D pose briefly on hits/clashes */
+  public hitstopTimer = 0;
   /** Cosmetic cat breed per player; survives round resets */
   public breeds: [CatBreed, CatBreed] = ['milky', 'ragdoll'];
 
@@ -137,6 +158,14 @@ export class GameEngine {
   private nextEntityId = 1;
   private sounds: SoundHooks;
   private wallBumpCooldown: [number, number] = [0, 0];
+  /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
+  private hitstopInputBuffer: [
+    { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
+    { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
+  ] = [
+    { dash: false, jump: false, melee: false, dart: false },
+    { dash: false, jump: false, melee: false, dart: false },
+  ];
 
   constructor(config: GameConfig, sounds: SoundHooks = {}) {
     this.config = config;
@@ -202,6 +231,10 @@ export class GameEngine {
         y: Math.sin(this.arena.facing[id]),
       },
       meleeCooldownTimer: 0,
+      meleePhase: 'idle',
+      meleePhaseTimer: 0,
+      meleeHitDealt: false,
+      hitstunTimer: 0,
       dartCooldownTimer: 0,
       hurtFlashTimer: 0,
       invulnTimer: 0,
@@ -247,9 +280,15 @@ export class GameEngine {
     this.bombs = [];
     this.treats = [];
     this.slashes = [];
+    this.clashes = [];
     this.explosions = [];
     this.particles = [];
     this.winnerId = null;
+    this.hitstopTimer = 0;
+    this.hitstopInputBuffer = [
+      { dash: false, jump: false, melee: false, dart: false },
+      { dash: false, jump: false, melee: false, dart: false },
+    ];
     this.simTime = 0;
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
     this.treatSpawnTimer = this.config.treatSpawnInterval * 0.65;
@@ -297,6 +336,42 @@ export class GameEngine {
   public step(dt: number, frames: [PlayerControlFrame, PlayerControlFrame]): void {
     if (this.paused) return;
 
+    // Brief combat hitstop freeze-frame: buffer any rising-edge presses so zero inputs are dropped
+    if (this.hitstopTimer > 0) {
+      for (const pid of [0, 1] as const) {
+        const f = frames[pid];
+        const buf = this.hitstopInputBuffer[pid];
+        if (f.dashPressed) buf.dash = true;
+        if (f.jumpPressed) buf.jump = true;
+        if (f.meleePressed) buf.melee = true;
+        if (f.dartPressed) buf.dart = true;
+      }
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      return;
+    }
+
+    // Merge any inputs buffered during hitstop into this frame
+    const effectiveFrames: [PlayerControlFrame, PlayerControlFrame] = [
+      frames[0],
+      frames[1],
+    ];
+    for (const pid of [0, 1] as const) {
+      const buf = this.hitstopInputBuffer[pid];
+      if (buf.dash || buf.jump || buf.melee || buf.dart) {
+        effectiveFrames[pid] = {
+          ...frames[pid],
+          dashPressed: frames[pid].dashPressed || buf.dash,
+          jumpPressed: frames[pid].jumpPressed || buf.jump,
+          meleePressed: frames[pid].meleePressed || buf.melee,
+          dartPressed: frames[pid].dartPressed || buf.dart,
+        };
+        buf.dash = false;
+        buf.jump = false;
+        buf.melee = false;
+        buf.dart = false;
+      }
+    }
+
     this.simTime += dt;
 
     // Keep visual effects animating even after KO
@@ -309,9 +384,9 @@ export class GameEngine {
       treat.activeEaters = 0;
     }
 
-    // 1. Update players (input, physics, eating, attacks)
-    this.updatePlayer(this.players[0], frames[0], dt);
-    this.updatePlayer(this.players[1], frames[1], dt);
+    // 1. Update players (input, physics, eating, attack windups & spring throws)
+    this.updatePlayer(this.players[0], effectiveFrames[0], dt);
+    this.updatePlayer(this.players[1], effectiveFrames[1], dt);
 
     // 2. Player vs Player body collision
     this.resolvePlayerPlayerCollision();
@@ -380,6 +455,9 @@ export class GameEngine {
       // Resolve vertical landing / drop-off after horizontal movement & wall clamping
       this.resolvePlayerVerticalSupport(p, dt);
     }
+
+    // 3b. Symmetric melee combat resolution (evaluated after BOTH players moved & resolved collisions)
+    this.resolveMeleeCombat();
 
     // 4. Update toy springs & check hits
     this.updateDarts(dt);
@@ -456,7 +534,27 @@ export class GameEngine {
     p.dashCooldownTimer = Math.max(0, p.dashCooldownTimer - dt);
     p.jumpCooldownTimer = Math.max(0, p.jumpCooldownTimer - dt);
     p.meleeCooldownTimer = Math.max(0, p.meleeCooldownTimer - dt);
+    p.hitstunTimer = Math.max(0, p.hitstunTimer - dt);
     p.dartCooldownTimer = Math.max(0, p.dartCooldownTimer - dt);
+
+    // Advance melee strike lifecycle (windup -> active -> idle)
+    if (p.meleePhase === 'windup') {
+      p.meleePhaseTimer -= dt;
+      if (p.meleePhaseTimer <= 0) {
+        p.meleePhase = 'active';
+        p.meleePhaseTimer = MELEE_ACTIVE_DURATION + p.meleePhaseTimer;
+        if (p.meleePhaseTimer <= 0) {
+          p.meleePhase = 'idle';
+          p.meleePhaseTimer = 0;
+        }
+      }
+    } else if (p.meleePhase === 'active') {
+      p.meleePhaseTimer -= dt;
+      if (p.meleePhaseTimer <= 0) {
+        p.meleePhase = 'idle';
+        p.meleePhaseTimer = 0;
+      }
+    }
     p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
     p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     p.gestureBrakeAudioCooldown = Math.max(0, p.gestureBrakeAudioCooldown - dt);
@@ -1086,9 +1184,15 @@ export class GameEngine {
     p.pos.x += p.vel.x * dt;
     p.pos.y += p.vel.y * dt;
 
-    // Trigger Melee Attack (skipped while actively eating an opened treat stick)
-    if (!eatingTreat && frame.meleePressed && p.meleeCooldownTimer <= 0) {
-      this.performMeleeAttack(p);
+    // Trigger Melee Attack windup (skipped while eating a treat stick or staggered by hitstun)
+    if (
+      !eatingTreat &&
+      frame.meleePressed &&
+      p.meleeCooldownTimer <= 0 &&
+      p.meleePhase === 'idle' &&
+      p.hitstunTimer <= 0
+    ) {
+      this.startMeleeAttack(p);
     }
 
     // Trigger Toy Spring throw
@@ -1539,8 +1643,11 @@ export class GameEngine {
     }
   }
 
-  private performMeleeAttack(attacker: PlayerState): void {
+  private startMeleeAttack(attacker: PlayerState): void {
     attacker.meleeCooldownTimer = this.config.meleeCooldown;
+    attacker.meleePhase = 'windup';
+    attacker.meleePhaseTimer = MELEE_STARTUP_DURATION;
+    attacker.meleeHitDealt = false;
     const arcRad = (this.config.meleeAngle * Math.PI) / 180;
     const range = this.config.meleeRange;
 
@@ -1556,84 +1663,182 @@ export class GameEngine {
       duration: 0.18,
     });
     this.sounds.onMelee?.(this.soundAt(attacker.pos, attacker));
+  }
 
-    // Deflect/destroy enemy flying darts inside melee cone (within melee vertical reach)
-    for (const dart of this.darts) {
-      if (!dart.alive || dart.stuckTimer > 0 || dart.ownerId === attacker.id) continue;
-      if (Math.abs(dart.z - (attacker.z + SPRING_CRUISE_HEIGHT)) > 36) continue;
-      const dx = dart.pos.x - attacker.pos.x;
-      const dy = dart.pos.y - attacker.pos.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist <= range + dart.radius) {
-        const ang = Math.atan2(dy, dx);
-        if (Math.abs(normalizeAngle(ang - attacker.facingAngle)) <= arcRad * 0.5 + 0.15) {
-          dart.alive = false;
-          this.spawnBurstParticles(dart.pos, '#ffffff', 8, 160, dart.z);
-        }
-      }
+  private isMeleeInConeAndLOS(attacker: PlayerState, target: PlayerState): boolean {
+    // Allow floor <-> sofa/table hits while letting a high mid-air leap evade a grounded swipe
+    if (Math.abs(target.z - attacker.z) > MELEE_MAX_VERTICAL_DIFF) return false;
+    const dx = target.pos.x - attacker.pos.x;
+    const dy = target.pos.y - attacker.pos.y;
+    const dist = Math.hypot(dx, dy);
+    const range = this.config.meleeRange;
+    if (dist - target.radius > range) return false;
+
+    const arcRad = (this.config.meleeAngle * Math.PI) / 180;
+    const angToTarget = Math.atan2(dy, dx);
+    // Angular width subtended by target's body radius so close-range slashes never whiff
+    const bodyAngularSlack =
+      dist > 1 ? Math.asin(Math.min(1, target.radius / dist)) : Math.PI;
+    const angleDiff = Math.abs(normalizeAngle(angToTarget - attacker.facingAngle));
+    if (angleDiff > arcRad * 0.5 + bodyAngularSlack) return false;
+
+    // Jumpable furniture (tables, sofas, beds) NEVER blocks melee so cats at different
+    // heights (e.g. one on the table, one on the floor) can always hit each other!
+    const blocked = this.arena.obstacles.some(
+      (obs) => !obs.jumpable && segmentIntersectsRect(attacker.pos, target.pos, obs)
+    );
+    return !blocked;
+  }
+
+  private applyMeleeHit(attacker: PlayerState, target: PlayerState): void {
+    attacker.meleeHitDealt = true;
+
+    // Clean hit interrupts an opponent's un-active melee windup with brief stagger
+    if (target.meleePhase === 'windup') {
+      target.meleePhase = 'idle';
+      target.meleePhaseTimer = 0;
+    }
+    target.hitstunTimer = Math.max(target.hitstunTimer, MELEE_HITSTUN_DURATION);
+
+    const dx = target.pos.x - attacker.pos.x;
+    const dy = target.pos.y - attacker.pos.y;
+    const dist = Math.hypot(dx, dy);
+    const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
+    const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
+    const meleeDmg = this.config.meleeDamage * this.getEnergyStatScale(attacker);
+    this.damagePlayer(
+      target,
+      meleeDmg,
+      kbDirX * this.config.meleeKnockback,
+      kbDirY * this.config.meleeKnockback,
+      'melee'
+    );
+    this.hitstopTimer = Math.max(this.hitstopTimer, MELEE_HITSTOP_HIT);
+  }
+
+  private applyMeleeClash(p0: PlayerState, p1: PlayerState): void {
+    // Consume both active/clashing swings and refund a bit of cooldown to keep brawls lively
+    for (const p of [p0, p1]) {
+      p.meleeHitDealt = true;
+      p.meleePhase = 'idle';
+      p.meleePhaseTimer = 0;
+      p.meleeCooldownTimer = Math.min(p.meleeCooldownTimer, 0.28);
     }
 
-    // Tear open any sealed cat treat sticks caught inside the melee swipe cone!
-    for (const treat of this.treats) {
-      if (treat.opened) continue;
-      const tdx = treat.pos.x - attacker.pos.x;
-      const tdy = treat.pos.y - attacker.pos.y;
-      const tdist = Math.hypot(tdx, tdy);
-      if (tdist - treat.radius <= range + 8) {
-        const angToTreat = Math.atan2(tdy, tdx);
-        const treatSlack =
-          tdist > 1 ? Math.asin(Math.min(1, (treat.radius + 6) / tdist)) : Math.PI;
-        if (
-          Math.abs(normalizeAngle(angToTreat - attacker.facingAngle)) <=
-          arcRad * 0.5 + treatSlack
-        ) {
-          const blocked = this.arena.obstacles.some((obs) =>
-            segmentIntersectsRect(attacker.pos, treat.pos, obs)
-          );
-          if (!blocked) {
-            treat.opened = true;
-            treat.openAnimTimer = 0.28;
-            const tip = this.getTreatTipPos(treat);
-            this.sounds.onTreatOpen?.(this.soundAt(tip, attacker));
-            this.spawnBurstParticles(tip, '#fff3b0', 10, 170);
-            this.spawnBurstParticles(tip, '#ffab91', 8, 130);
+    const dx = p1.pos.x - p0.pos.x;
+    const dy = p1.pos.y - p0.pos.y;
+    const dist = Math.hypot(dx, dy);
+    const nx = dist > 1 ? dx / dist : Math.cos(p0.facingAngle);
+    const ny = dist > 1 ? dy / dist : Math.sin(p0.facingAngle);
+
+    // Symmetric recoil away from the clash point
+    p0.vel.x -= nx * MELEE_CLASH_KNOCKBACK;
+    p0.vel.y -= ny * MELEE_CLASH_KNOCKBACK;
+    p0.knockbackVel.x -= nx * MELEE_CLASH_KNOCKBACK;
+    p0.knockbackVel.y -= ny * MELEE_CLASH_KNOCKBACK;
+
+    p1.vel.x += nx * MELEE_CLASH_KNOCKBACK;
+    p1.vel.y += ny * MELEE_CLASH_KNOCKBACK;
+    p1.knockbackVel.x += nx * MELEE_CLASH_KNOCKBACK;
+    p1.knockbackVel.y += ny * MELEE_CLASH_KNOCKBACK;
+
+    const mid: Vec2 = {
+      x: (p0.pos.x + p1.pos.x) * 0.5,
+      y: (p0.pos.y + p1.pos.y) * 0.5,
+    };
+    const midZ = (p0.z + p1.z) * 0.5 + 18;
+
+    this.clashes.push({
+      pos: mid,
+      z: midZ,
+      timer: 0,
+      duration: 0.35,
+    });
+    this.spawnBurstParticles(mid, '#ffffff', 12, 260, midZ);
+    this.spawnBurstParticles(mid, '#ffe066', 10, 210, midZ);
+    this.sounds.onMeleeClash?.(this.soundAt(mid));
+    this.hitstopTimer = Math.max(this.hitstopTimer, MELEE_HITSTOP_CLASH);
+  }
+
+  private resolveMeleeCombat(): void {
+    const arcRad = (this.config.meleeAngle * Math.PI) / 180;
+    const range = this.config.meleeRange;
+
+    // 1. Active swipes deflect enemy flying toy springs & tear open sealed treat sticks
+    for (const attacker of this.players) {
+      if (attacker.meleePhase !== 'active') continue;
+
+      for (const dart of this.darts) {
+        if (!dart.alive || dart.stuckTimer > 0 || dart.ownerId === attacker.id) continue;
+        if (Math.abs(dart.z - (attacker.z + SPRING_CRUISE_HEIGHT)) > 36) continue;
+        const dx = dart.pos.x - attacker.pos.x;
+        const dy = dart.pos.y - attacker.pos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= range + dart.radius) {
+          const ang = Math.atan2(dy, dx);
+          if (Math.abs(normalizeAngle(ang - attacker.facingAngle)) <= arcRad * 0.5 + 0.15) {
+            dart.alive = false;
+            this.spawnBurstParticles(dart.pos, '#ffffff', 8, 160, dart.z);
+          }
+        }
+      }
+
+      for (const treat of this.treats) {
+        if (treat.opened) continue;
+        const tdx = treat.pos.x - attacker.pos.x;
+        const tdy = treat.pos.y - attacker.pos.y;
+        const tdist = Math.hypot(tdx, tdy);
+        if (tdist - treat.radius <= range + 8) {
+          const angToTreat = Math.atan2(tdy, tdx);
+          const treatSlack =
+            tdist > 1 ? Math.asin(Math.min(1, (treat.radius + 6) / tdist)) : Math.PI;
+          if (
+            Math.abs(normalizeAngle(angToTreat - attacker.facingAngle)) <=
+            arcRad * 0.5 + treatSlack
+          ) {
+            const blocked = this.arena.obstacles.some((obs) =>
+              segmentIntersectsRect(attacker.pos, treat.pos, obs)
+            );
+            if (!blocked) {
+              treat.opened = true;
+              treat.openAnimTimer = 0.28;
+              const tip = this.getTreatTipPos(treat);
+              this.sounds.onTreatOpen?.(this.soundAt(tip, attacker));
+              this.spawnBurstParticles(tip, '#fff3b0', 10, 170);
+              this.spawnBurstParticles(tip, '#ffab91', 8, 130);
+            }
           }
         }
       }
     }
 
-    // Check melee hit against opponent
-    const target = this.players[attacker.id === 0 ? 1 : 0];
-    const dx = target.pos.x - attacker.pos.x;
-    const dy = target.pos.y - attacker.pos.y;
-    const dist = Math.hypot(dx, dy);
+    // 2. Symmetric cat-vs-cat melee hit / Claw Clash evaluation (zero P1 port-priority bias!)
+    const p0 = this.players[0];
+    const p1 = this.players[1];
 
-    if (dist - target.radius <= range) {
-      const angToTarget = Math.atan2(dy, dx);
-      // Angular width subtended by target's body radius so close-range slashes never whiff
-      const bodyAngularSlack = dist > 1 ? Math.asin(Math.min(1, target.radius / dist)) : Math.PI;
-      const angleDiff = Math.abs(normalizeAngle(angToTarget - attacker.facingAngle));
+    const p0InRange = !p0.meleeHitDealt && this.isMeleeInConeAndLOS(p0, p1);
+    const p1InRange = !p1.meleeHitDealt && this.isMeleeInConeAndLOS(p1, p0);
 
-      if (angleDiff <= arcRad * 0.5 + bodyAngularSlack) {
-        // Ensure no tall unjumpable wall sits directly between attacker and target.
-        // Jumpable furniture (tables, sofas, beds) NEVER blocks melee so cats at different
-        // heights (e.g. one on the table, one on the floor) can always hit each other!
-        const blocked = this.arena.obstacles.some(
-          (obs) => !obs.jumpable && segmentIntersectsRect(attacker.pos, target.pos, obs)
-        );
-        if (!blocked) {
-          const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
-          const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
-          const meleeDmg = this.config.meleeDamage * this.getEnergyStatScale(attacker);
-          this.damagePlayer(
-            target,
-            meleeDmg,
-            kbDirX * this.config.meleeKnockback,
-            kbDirY * this.config.meleeKnockback,
-            'melee'
-          );
-        }
-      }
+    const p0ActiveHit = p0.meleePhase === 'active' && p0InRange;
+    const p1ActiveHit = p1.meleePhase === 'active' && p1InRange;
+
+    const p0ClashReady =
+      p0InRange &&
+      (p0.meleePhase === 'active' ||
+        (p0.meleePhase === 'windup' &&
+          p0.meleePhaseTimer <= MELEE_CLASH_WINDUP_GRACE));
+    const p1ClashReady =
+      p1InRange &&
+      (p1.meleePhase === 'active' ||
+        (p1.meleePhase === 'windup' &&
+          p1.meleePhaseTimer <= MELEE_CLASH_WINDUP_GRACE));
+
+    if ((p0ActiveHit || p1ActiveHit) && p0ClashReady && p1ClashReady) {
+      this.applyMeleeClash(p0, p1);
+    } else if (p0ActiveHit) {
+      this.applyMeleeHit(p0, p1);
+    } else if (p1ActiveHit) {
+      this.applyMeleeHit(p1, p0);
     }
   }
 
@@ -2279,6 +2484,11 @@ export class GameEngine {
       ex.timer += dt;
     }
     this.explosions = this.explosions.filter((ex) => ex.timer < ex.duration);
+
+    for (const cl of this.clashes) {
+      cl.timer += dt;
+    }
+    this.clashes = this.clashes.filter((cl) => cl.timer < cl.duration);
 
     for (const pt of this.particles) {
       pt.timer += dt;
