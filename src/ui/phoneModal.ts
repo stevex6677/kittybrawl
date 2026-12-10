@@ -1,14 +1,20 @@
+import QRCode from 'qrcode';
 import { renderDeviceSvg } from '../input/gamepadProfiles';
 import { InputManager } from '../input/inputManager';
 import { PHONE_VIRTUAL_INDEX_BASE } from '../input/phoneProtocol';
 import { MAX_PLAYERS } from '../types';
 import { PLAYER_COLORS } from './players';
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
 /**
- * Reusable LAN Phone Controller pairing modal.
- * Fetches `/__api/lan-info` for the host's LAN IP + QR SVG, lets the user switch
- * network interfaces if multiple exist, copy the URL, buzz/identify phones, and
- * see total connected physical gamepads + phones (up to 10 players).
+ * Reusable Phone Controller pairing modal.
+ * Renders a QR code (client-side) for `controller.html?room=…`, which phones use to
+ * dial this page directly over WebRTC. Lets the user copy the URL, buzz/identify
+ * phones, and see total connected physical gamepads + phones (up to 10 players).
+ *
+ * When the page is opened via localhost during `npm run dev`, the QR points at one
+ * of the dev machine's LAN IPs instead (baked in by vite.config.js at dev time only).
  */
 export class PhonePairingModal {
   private readonly backdrop: HTMLElement;
@@ -22,6 +28,7 @@ export class PhonePairingModal {
   private readonly statusEl: HTMLElement;
   private open = false;
   private selectedIp = '';
+  private renderedRoom = '';
   private onCloseCb: (() => void) | null = null;
 
   constructor(private readonly input: InputManager) {
@@ -36,7 +43,7 @@ export class PhonePairingModal {
       <div class="modal-panel phone-modal-panel">
         <header class="modal-header phone-modal-header">
           <div>
-            <h3>📱 手机扫码当手柄（局域网）</h3>
+            <h3>📱 手机扫码当手柄</h3>
             <p class="phone-modal-sub">支持最多 ${MAX_PLAYERS} 人同屏混连（物理手柄 + 手机）</p>
           </div>
           <button type="button" class="btn btn-icon phone-modal-close" aria-label="Close">✕</button>
@@ -51,11 +58,11 @@ export class PhonePairingModal {
               <button type="button" class="btn phone-copy-btn" id="phone-copy-btn">复制</button>
             </div>
             <div class="phone-ip-row hidden" id="phone-ip-wrap">
-              <label for="phone-ip-select">切换网卡 IP：</label>
+              <label for="phone-ip-select">切换电脑 IP：</label>
               <select id="phone-ip-select" class="phone-ip-select"></select>
             </div>
             <div class="phone-modal-tip">
-              手机与电脑连接<strong>同一 Wi-Fi</strong>（或手机开热点给电脑），用微信/相机扫码即可开玩，无需安装 App。
+              手机与电脑连接<strong>同一 Wi-Fi</strong>（或手机开热点给电脑），用相机扫码即可开玩，无需安装 App。两端都需能上网（仅用于建立连接）。
             </div>
           </div>
 
@@ -103,7 +110,10 @@ export class PhonePairingModal {
     });
 
     this.input.onChange(() => {
-      if (this.open) this.renderConnectedList();
+      if (!this.open) return;
+      this.renderConnectedList();
+      // Room id can be regenerated if the old one was still held by another tab
+      if (this.input.getPhoneBridge().getRoomId() !== this.renderedRoom) void this.refreshLanInfo();
     });
   }
 
@@ -129,31 +139,47 @@ export class PhonePairingModal {
   }
 
   private async refreshLanInfo(): Promise<void> {
-    const info = await this.input.getPhoneBridge().fetchLanInfo(this.selectedIp || undefined);
-    if (!info) {
-      this.qrHost.innerHTML =
-        '<div class="phone-qr-loading">无法获取局域网地址<br/><small>请通过 npm run dev 或 npm run preview 启动</small></div>';
-      this.urlInput.value = `${window.location.origin}/controller.html`;
-      this.ipSelectWrap.classList.add('hidden');
-      return;
+    const bridge = this.input.getPhoneBridge();
+    const onLoopback = LOOPBACK_HOSTS.has(window.location.hostname);
+    const lanHosts = onLoopback ? __DEV_LAN_HOSTS__ : [];
+
+    if (lanHosts.length > 0 && !lanHosts.includes(this.selectedIp)) {
+      this.selectedIp = lanHosts[0];
     }
 
-    this.selectedIp = info.preferredAddress;
-    this.qrHost.innerHTML = info.qrSvg;
-    this.urlInput.value = info.controllerUrl;
-
-    if (info.addresses.length > 1) {
+    if (lanHosts.length > 1) {
       this.ipSelectWrap.classList.remove('hidden');
       this.ipSelect.innerHTML = '';
-      for (const addr of info.addresses) {
+      for (const addr of lanHosts) {
         const opt = document.createElement('option');
         opt.value = addr;
         opt.textContent = addr;
-        opt.selected = addr === info.preferredAddress;
+        opt.selected = addr === this.selectedIp;
         this.ipSelect.appendChild(opt);
       }
     } else {
       this.ipSelectWrap.classList.add('hidden');
+    }
+
+    this.renderedRoom = bridge.getRoomId();
+    const url = bridge.getControllerUrl(lanHosts.length > 0 ? this.selectedIp : undefined);
+    this.urlInput.value = url;
+
+    if (onLoopback && lanHosts.length === 0) {
+      this.qrHost.innerHTML =
+        '<div class="phone-qr-loading">当前通过 localhost 打开，手机无法访问<br/><small>请用电脑的局域网 IP 或已部署的网址打开游戏后再扫码</small></div>';
+      return;
+    }
+
+    try {
+      this.qrHost.innerHTML = await QRCode.toString(url, {
+        type: 'svg',
+        margin: 1,
+        width: 220,
+        color: { dark: '#14111d', light: '#ffffff' },
+      });
+    } catch {
+      this.qrHost.innerHTML = '<div class="phone-qr-loading">二维码生成失败，请复制下方链接</div>';
     }
   }
 
@@ -169,11 +195,12 @@ export class PhonePairingModal {
       <span>👥 已接入 <b>${total} / ${MAX_PLAYERS}</b></span>
     `;
 
-    const relayOk = this.input.getPhoneBridge().isRelayConnected();
-    this.statusEl.className = 'phone-relay-status ' + (relayOk ? 'ok' : 'err');
-    this.statusEl.textContent = relayOk
-      ? '● 局域网手柄服务已就绪 · 扫码即自动加入'
-      : '● 正在连接本地局域网服务…';
+    const bridge = this.input.getPhoneBridge();
+    const ready = bridge.isSignalingReady();
+    this.statusEl.className = 'phone-relay-status ' + (ready ? 'ok' : 'err');
+    this.statusEl.textContent = ready
+      ? `● 手柄房间已就绪（${bridge.getRoomId()}）· 扫码即自动加入`
+      : `● ${bridge.getSignalingError() ?? '正在连接握手服务器…'}`;
 
     this.listEl.innerHTML = '';
     if (pads.length === 0) {
@@ -198,7 +225,7 @@ export class PhonePairingModal {
         <span class="phone-row-icon">${renderDeviceSvg(pad.profile.kind, 22)}</span>
         <div class="phone-row-info">
           <div class="phone-row-name"></div>
-          <div class="phone-row-sub">${isPhone ? 'LAN 手机手柄' : pad.index >= 100 ? 'WebHID 手柄' : 'USB / 蓝牙手柄'}</div>
+          <div class="phone-row-sub">${isPhone ? '手机手柄' : pad.index >= 100 ? 'WebHID 手柄' : 'USB / 蓝牙手柄'}</div>
         </div>
         <div class="phone-row-actions"></div>
       `;

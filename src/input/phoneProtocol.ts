@@ -1,5 +1,12 @@
+import type { PeerOptions } from 'peerjs';
+
 /**
- * Shared protocol constants & types for LAN Phone Controllers (`/__ws/controller`).
+ * Shared protocol constants & types for Phone Controllers.
+ *
+ * Transport is a direct WebRTC DataChannel (PeerJS) between the game page (host)
+ * and each phone, so the site can be deployed as pure static files. The public
+ * PeerJS broker is only used for the initial handshake; gameplay traffic flows
+ * peer-to-peer over the local network.
  *
  * Button bit positions match W3C Standard Gamepad button indices so virtual phone
  * pads plug directly into InputManager, MenuNavigator, and GamepadProfiles:
@@ -9,8 +16,38 @@
  *   3 = Jump / X
  *   9 = Menu / Pause (+)
  */
-export const PHONE_WS_PATH = '/__ws/controller';
-export const PHONE_LAN_INFO_PATH = '/__api/lan-info';
+
+/** Query param on controller.html carrying the host's room code. */
+export const PHONE_ROOM_PARAM = 'room';
+
+const HOST_PEER_PREFIX = 'kittybrawl-v1-';
+
+export function hostPeerIdForRoom(room: string): string {
+  return `${HOST_PEER_PREFIX}${room}`;
+}
+
+/** Shared PeerJS options for host + phones (public PeerJS cloud broker + default STUN/TURN). */
+export const PHONE_PEER_OPTIONS: PeerOptions = {
+  debug: 0,
+};
+
+/** DataConnection options used by phones when dialing the host. */
+export const PHONE_CONN_OPTIONS = {
+  serialization: 'json',
+  // Unordered (but still retransmitted) channel: no head-of-line blocking on
+  // lossy Wi-Fi. Stale input states are discarded on the host by `seq`.
+  reliable: false,
+} as const;
+
+/** Phone sends `ping` every PHONE_PING_INTERVAL_MS; either side drops the link after PHONE_LINK_TIMEOUT_MS of silence. */
+export const PHONE_PING_INTERVAL_MS = 2000;
+export const PHONE_LINK_TIMEOUT_MS = 8000;
+
+/** Metadata a phone attaches when opening its DataConnection. */
+export interface PhoneConnectMetadata {
+  clientId: string;
+  name?: string;
+}
 
 export const PHONE_BTN_DASH = 1 << 0;
 export const PHONE_BTN_MELEE = 1 << 1;
@@ -25,23 +62,6 @@ export interface PhoneInputState {
   stickY: number;
   buttons: number;
   seq: number;
-}
-
-export interface PhoneSnapshotEntry {
-  clientId: string;
-  slot: number;
-  name: string;
-  state: PhoneInputState;
-}
-
-export interface LanInfoResponse {
-  addresses: string[];
-  preferredAddress: string;
-  port: number;
-  controllerUrl: string;
-  qrSvg: string;
-  connectedPhones: number;
-  maxPlayers: number;
 }
 
 export interface PhoneFeedbackPayload {

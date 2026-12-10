@@ -1,12 +1,19 @@
 import './style.css';
+import Peer, { type DataConnection } from 'peerjs';
 import {
   PHONE_BTN_DART,
   PHONE_BTN_DASH,
   PHONE_BTN_JUMP,
   PHONE_BTN_MELEE,
   PHONE_BTN_MENU,
-  PHONE_WS_PATH,
+  PHONE_CONN_OPTIONS,
+  PHONE_LINK_TIMEOUT_MS,
+  PHONE_PEER_OPTIONS,
+  PHONE_PING_INTERVAL_MS,
+  PHONE_ROOM_PARAM,
+  PhoneConnectMetadata,
   PhoneFeedbackPayload,
+  hostPeerIdForRoom,
 } from '../input/phoneProtocol';
 
 const CLIENT_ID_KEY = 'kitty_brawl_phone_client_id_v1';
@@ -62,9 +69,16 @@ const BIT_MAP: Record<string, number> = {
 };
 
 const clientId = getOrCreateClientId();
-let ws: WebSocket | null = null;
+const roomId = (new URLSearchParams(window.location.search).get(PHONE_ROOM_PARAM) || '')
+  .trim()
+  .toLowerCase();
+let peer: Peer | null = null;
+let conn: DataConnection | null = null;
 let reconnectTimer: number | null = null;
 let reconnectDelay = 600;
+let connectTimeout: number | null = null;
+let lastHostMessageAt = 0;
+let kicked = false;
 let seq = 0;
 let assignedSlot = 0;
 
@@ -106,8 +120,18 @@ function setNetState(state: 'connecting' | 'ok' | 'err', label?: string): void {
   if (label !== undefined) pingEl.textContent = label;
 }
 
+function sendToHost(payload: unknown): boolean {
+  if (!conn || !conn.open) return false;
+  try {
+    void conn.send(payload);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function sendState(force = false): void {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!conn || !conn.open) return;
   const now = performance.now();
   const buttonsChanged = buttonMask !== lastSentButtons;
   const stickDelta = Math.hypot(stickX - lastSentX, stickY - lastSentY);
@@ -134,19 +158,13 @@ function sendState(force = false): void {
   lastSentY = stickY;
   lastSentButtons = buttonMask;
   seq += 1;
-  try {
-    ws.send(
-      JSON.stringify({
-        type: 'state',
-        stickX: Math.round(stickX * 1000) / 1000,
-        stickY: Math.round(stickY * 1000) / 1000,
-        buttons: buttonMask,
-        seq,
-      })
-    );
-  } catch {
-    // ignore
-  }
+  sendToHost({
+    type: 'state',
+    stickX: Math.round(stickX * 1000) / 1000,
+    stickY: Math.round(stickY * 1000) / 1000,
+    buttons: buttonMask,
+    seq,
+  });
 }
 
 function applyFeedback(fb: PhoneFeedbackPayload): void {
@@ -179,110 +197,194 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
   btnDartLabelEl.textContent = fb.skillReady ? '长按放大招!' : '弹簧 / 大招';
 }
 
-function connect(): void {
-  setNetState('connecting', '连接中');
-  setOverlay(true, '正在连接游戏主机...', '请确保手机与电脑连接在同一 Wi-Fi');
+function handleHostMessage(msg: Record<string, unknown>): void {
+  lastHostMessageAt = performance.now();
 
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${window.location.host}${PHONE_WS_PATH}?role=phone&clientId=${encodeURIComponent(
-    clientId
-  )}`;
-
-  const socket = new WebSocket(url);
-  ws = socket;
-
-  socket.addEventListener('open', () => {
-    reconnectDelay = 600;
-    setNetState('ok', '-- ms');
+  if (msg.type === 'welcome') {
+    assignedSlot = typeof msg.slot === 'number' ? msg.slot : 0;
+    badgeEl.textContent = `手机 #${assignedSlot + 1}`;
+    setOverlay(false);
+    catNameEl.textContent = '已连接 · 按 A 确认加入';
+    vibrate(25);
     sendState(true);
-  });
+    return;
+  }
 
-  socket.addEventListener('message', (ev) => {
-    let msg: Record<string, unknown>;
-    try {
-      msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
-    } catch {
-      return;
-    }
+  if (msg.type === 'feedback') {
+    setOverlay(false);
+    applyFeedback(msg as unknown as PhoneFeedbackPayload);
+    return;
+  }
 
-    if (msg.type === 'welcome') {
-      assignedSlot = typeof msg.slot === 'number' ? msg.slot : 0;
-      badgeEl.textContent = `手机 #${assignedSlot + 1}`;
-      const hostOnline = Boolean(msg.hostConnected);
-      if (hostOnline) {
-        setOverlay(false);
-        catNameEl.textContent = '已连接 · 按 A 确认加入';
-        vibrate(25);
-      } else {
-        setOverlay(true, '已连上局域网，等待游戏页面打开', '请在电脑浏览器打开 Kitty Brawl 游戏窗口');
-      }
-      sendState(true);
-      return;
-    }
+  if (msg.type === 'rumble') {
+    const dur = typeof msg.durationMs === 'number' ? Math.min(350, Math.max(15, msg.durationMs)) : 80;
+    vibrate(Math.round(dur));
+    return;
+  }
 
-    if (msg.type === 'host_status') {
-      if (msg.hostConnected) {
-        setOverlay(false);
-        vibrate(20);
-        sendState(true);
-      } else {
-        setOverlay(true, '等待电脑游戏窗口...', '电脑端暂未打开游戏或正在刷新');
-      }
-      return;
-    }
+  if (msg.type === 'pong' && typeof msg.t === 'number') {
+    const rtt = Math.max(1, Math.round(performance.now() - msg.t));
+    setNetState('ok', `${rtt} ms`);
+    return;
+  }
 
-    if (msg.type === 'feedback') {
-      setOverlay(false);
-      applyFeedback(msg as unknown as PhoneFeedbackPayload);
-      return;
-    }
+  if (msg.type === 'kick') {
+    kicked = true;
+    setNetState('err', '已断开');
+    setOverlay(true, '已被主机断开连接', '刷新页面可重新加入');
+    return;
+  }
 
-    if (msg.type === 'rumble') {
-      const dur = typeof msg.durationMs === 'number' ? Math.min(350, Math.max(15, msg.durationMs)) : 80;
-      vibrate(Math.round(dur));
-      return;
-    }
-
-    if (msg.type === 'pong' && typeof msg.t === 'number') {
-      const rtt = Math.max(1, Math.round(performance.now() - msg.t));
-      setNetState('ok', `${rtt} ms`);
-      return;
-    }
-
-    if (msg.type === 'error') {
-      setOverlay(true, '连接人数已满', String(msg.message || '请稍后再试'));
-    }
-  });
-
-  socket.addEventListener('close', (ev) => {
-    ws = null;
-    if (ev.code === 4001) {
-      setNetState('err', '已断开');
-      setOverlay(true, '已被主机断开连接', '刷新页面可重新加入');
-      return;
-    }
-    setNetState('err', '重连中');
-    setOverlay(true, '连接已断开，正在重连...', '请保持在同一局域网');
-    if (reconnectTimer === null) {
-      reconnectTimer = window.setTimeout(() => {
-        reconnectTimer = null;
-        reconnectDelay = Math.min(3500, Math.round(reconnectDelay * 1.35));
-        connect();
-      }, reconnectDelay);
-    }
-  });
+  if (msg.type === 'error') {
+    setOverlay(true, '连接人数已满', String(msg.message || '请稍后再试'));
+  }
 }
 
-// Live RTT ping every 2.5s
-window.setInterval(() => {
-  if (ws && ws.readyState === WebSocket.OPEN) {
+function clearConnectTimeout(): void {
+  if (connectTimeout !== null) {
+    window.clearTimeout(connectTimeout);
+    connectTimeout = null;
+  }
+}
+
+function dropConnection(): void {
+  clearConnectTimeout();
+  const old = conn;
+  conn = null;
+  if (old) {
     try {
-      ws.send(JSON.stringify({ type: 'ping', t: performance.now() }));
+      old.close();
     } catch {
       // ignore
     }
   }
-}, 2500);
+}
+
+function scheduleReconnect(): void {
+  if (kicked || reconnectTimer !== null) return;
+  const delay = reconnectDelay;
+  reconnectDelay = Math.min(4000, Math.round(reconnectDelay * 1.35));
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+  }, delay);
+}
+
+/** Dial the game page over a WebRTC DataChannel (creating our own PeerJS identity first if needed). */
+function connect(): void {
+  if (kicked) return;
+  if (!roomId) {
+    setNetState('err', '无房间');
+    setOverlay(true, '缺少房间号', '请用手机扫描游戏页面上的二维码打开本页');
+    return;
+  }
+
+  if (!peer || peer.destroyed) {
+    startPeer();
+    return;
+  }
+  if (peer.disconnected) {
+    // Broker link dropped; re-register before dialing (existing channels are unaffected)
+    peer.reconnect();
+    return;
+  }
+
+  dropConnection();
+  setNetState('connecting', '连接中');
+
+  const metadata: PhoneConnectMetadata = { clientId };
+  const c = peer.connect(hostPeerIdForRoom(roomId), { ...PHONE_CONN_OPTIONS, metadata });
+  conn = c;
+
+  // ICE can stall silently (e.g. AP isolation); give up and retry instead of hanging forever
+  connectTimeout = window.setTimeout(() => {
+    if (conn !== c || c.open) return;
+    dropConnection();
+    setOverlay(true, '连接游戏主机超时，正在重试...', '请确认电脑游戏页面已打开，且手机与电脑连接在同一 Wi-Fi');
+    scheduleReconnect();
+  }, 12000);
+
+  c.on('open', () => {
+    if (conn !== c) return;
+    clearConnectTimeout();
+    reconnectDelay = 600;
+    lastHostMessageAt = performance.now();
+    setNetState('ok', '-- ms');
+    sendState(true);
+  });
+
+  c.on('data', (raw) => {
+    if (conn !== c) return;
+    const msg = raw as Record<string, unknown> | null;
+    if (msg && typeof msg === 'object') handleHostMessage(msg);
+  });
+
+  const onGone = () => {
+    if (conn !== c) return;
+    conn = null;
+    clearConnectTimeout();
+    if (kicked) return;
+    setNetState('err', '重连中');
+    setOverlay(true, '连接已断开，正在重连...', '电脑游戏页面可能已关闭或正在刷新');
+    scheduleReconnect();
+  };
+  c.on('close', onGone);
+  c.on('error', onGone);
+}
+
+function startPeer(): void {
+  setNetState('connecting', '连接中');
+  setOverlay(true, '正在连接游戏主机...', '请确保电脑上的游戏页面已打开');
+
+  const p = new Peer(PHONE_PEER_OPTIONS);
+  peer = p;
+
+  p.on('open', () => {
+    if (peer !== p) return;
+    connect();
+  });
+
+  p.on('error', (err) => {
+    if (peer !== p) return;
+    const type = (err as { type?: string }).type ?? '';
+    if (type === 'peer-unavailable') {
+      // Host page isn't registered right now (closed / refreshing) — keep polling
+      dropConnection();
+      setNetState('err', '等待主机');
+      setOverlay(true, '等待电脑游戏窗口...', '请在电脑浏览器打开 Kitty Brawl 游戏页面');
+      scheduleReconnect();
+      return;
+    }
+    if (type === 'browser-incompatible') {
+      setNetState('err', '不支持');
+      setOverlay(true, '此浏览器不支持 WebRTC', '请换用系统自带浏览器（Safari / Chrome）打开');
+      return;
+    }
+    setNetState('err', '重连中');
+    setOverlay(true, '无法连接握手服务器，正在重试...', '手机需要能访问互联网（仅用于建立连接）');
+    if (p.destroyed) peer = null;
+    scheduleReconnect();
+  });
+
+  p.on('disconnected', () => {
+    if (peer !== p || p.destroyed) return;
+    // Only matters for new connections; an open DataChannel keeps working
+    if (!conn || !conn.open) scheduleReconnect();
+  });
+}
+
+// Live RTT ping (also serves as the host's liveness signal) + host silence detection
+window.setInterval(() => {
+  if (!conn || !conn.open) return;
+  if (performance.now() - lastHostMessageAt > PHONE_LINK_TIMEOUT_MS) {
+    dropConnection();
+    setNetState('err', '重连中');
+    setOverlay(true, '主机无响应，正在重连...', '请保持在同一局域网');
+    scheduleReconnect();
+    return;
+  }
+  sendToHost({ type: 'ping', t: performance.now() });
+}, PHONE_PING_INTERVAL_MS);
 
 // ---------------------------------------------------------------------------
 // Floating Virtual Joystick (multi-touch pointer tracking)
