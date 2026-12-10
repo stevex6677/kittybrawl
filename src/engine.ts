@@ -42,6 +42,7 @@ import {
   Vec2,
 } from './types';
 import {
+  BUNNY_KICK,
   HAIRBALL_HEAVE_TIMES,
   HAIRBALL_STORM,
   hairballRainEnvelope,
@@ -65,7 +66,7 @@ export interface SoundEvent {
   breed?: CatBreed;
 }
 
-export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball' | 'hiss' | 'scratcher' | 'slam';
+export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball' | 'hiss' | 'scratcher' | 'slam' | 'bunny-kick';
 
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
@@ -130,6 +131,18 @@ export interface SoundHooks {
   onCharmed?: (ev: SoundEvent) => void;
   /** A charmed cat snaps out of it */
   onCharmBroken?: (ev: SoundEvent) => void;
+  /** Coco crouches and wiggles her butt before pouncing */
+  onBunnyWiggle?: (ev: SoundEvent) => void;
+  /** Coco springs through the air toward her target */
+  onBunnyPounce?: (ev: SoundEvent) => void;
+  /** Coco latches onto an opponent and rolls them onto the floor */
+  onBunnyGrab?: (ev: SoundEvent) => void;
+  /** One rapid hind-leg rabbit kick lands (`kickIndex` = 0..5) */
+  onBunnyKickHit?: (ev: SoundEvent, kickIndex: number) => void;
+  /** The finale double-leg springboard shove sends the victim flying */
+  onBunnyLaunch?: (ev: SoundEvent) => void;
+  /** Coco missed and flops onto her back kicking empty air */
+  onBunnyWhiff?: (ev: SoundEvent) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -237,6 +250,19 @@ interface HairballStormState {
   recent: { x: number; y: number; t: number }[];
 }
 
+/** Per-cast trajectory & kick scheduler for Coco's Bunny Kick */
+interface BunnyKickRuntimeState {
+  startPos: Vec2;
+  startZ: number;
+  aimPos: Vec2;
+  aimZ: number;
+  kicksDone: number;
+  kickDur: number;
+  launchFired: boolean;
+  reboundDir: Vec2;
+  whiffWhooshesDone: number;
+}
+
 /** A charmed cat's controls: nothing at all */
 const NEUTRAL_FRAME: PlayerControlFrame = {
   aimVector: null,
@@ -305,7 +331,7 @@ export class GameEngine {
   /** Remaining combat impact freeze-frame time (s); freezes simulation & 3D pose briefly on hits/clashes */
   public hitstopTimer = 0;
   /** Cosmetic cat breed per player; survives round resets */
-  public breeds: [CatBreed, CatBreed] = ['milky', 'ragdoll'];
+  public breeds: [CatBreed, CatBreed] = ['milky', 'coco'];
   /** AI difficulty per player slot (null = human); survives round resets */
   public aiPlayers: [AiDifficulty | null, AiDifficulty | null] = [null, null];
 
@@ -325,6 +351,8 @@ export class GameEngine {
   /** Per cat: Scratcher Rampage roar / finale slam already happened this cast */
   private rampageRoarDone: [boolean, boolean] = [false, false];
   private rampageSlamDone: [boolean, boolean] = [false, false];
+  /** Per cat: live trajectory & kick-tick state for Coco's Bunny Kick */
+  private bunnyState: (BunnyKickRuntimeState | null)[] = [null, null];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
   private hitstopInputBuffer: [
     { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
@@ -452,6 +480,14 @@ export class GameEngine {
       charmImmuneTimer: 0,
       charmedCount: 0,
       charmBreakCount: 0,
+      bunnyKickPhase: 'none',
+      bunnyKickPhaseTimer: 0,
+      bunnyKickTarget: null,
+      bunnyKickCount: 0,
+      bunnyKickLaunchCount: 0,
+      bunnyKickWhiffCount: 0,
+      bunnyGrabbedBy: null,
+      bunnyKickHitAge: 99,
       lastSkillCast: null,
       skillCastAge: 99,
     };
@@ -667,6 +703,7 @@ export class GameEngine {
     this.rampageRoarDone = [false, false];
     this.rampageSlamDone = [false, false];
     this.stormState = [null, null];
+    this.bunnyState = [null, null];
     this.winnerId = null;
     this.hitstopTimer = 0;
     this.hitstopInputBuffer = [
@@ -1045,11 +1082,24 @@ export class GameEngine {
       }
     }
     const charmed = p.charmTimer > 0;
-    const frame = charmed
-      ? NEUTRAL_FRAME
-      : p.reversedTimer > 0 && p.hp > 0
-        ? reverseControls(rawFrame)
-        : rawFrame;
+    p.bunnyKickHitAge = Math.min(99, p.bunnyKickHitAge + dt);
+    if (p.bunnyGrabbedBy !== null) {
+      const grappler = this.players[p.bunnyGrabbedBy];
+      const stillPinned =
+        !!grappler &&
+        grappler.hp > 0 &&
+        grappler.skillActive === 'bunny-kick' &&
+        (grappler.bunnyKickPhase === 'kick' || grappler.bunnyKickPhase === 'launch') &&
+        grappler.bunnyKickTarget === p.id;
+      if (!stillPinned || p.hp <= 0) p.bunnyGrabbedBy = null;
+    }
+    const grabbed = p.bunnyGrabbedBy !== null;
+    const frame =
+      charmed || grabbed
+        ? NEUTRAL_FRAME
+        : p.reversedTimer > 0 && p.hp > 0
+          ? reverseControls(rawFrame)
+          : rawFrame;
     p.skillCastAge = Math.min(99, p.skillCastAge + dt);
 
     // Cooldowns & timers
@@ -1132,7 +1182,7 @@ export class GameEngine {
       eatingTarget = this.resolvePlayerEating(p, frame, dt);
       if (!eatingTarget) isHealing = this.resolvePlayerHealing(p, frame, dt);
     }
-    const locked = isHealing || casting;
+    const locked = isHealing || casting || grabbed;
 
     // Linear Energy drain over time when alive and not actively eating
     if (!eatingTarget && this.config.energyDrainMinutes > 0) {
@@ -1360,8 +1410,8 @@ export class GameEngine {
     const fy = Math.sin(p.facingAngle);
     const friction = Math.max(0.05, this.config.friction);
 
-    if (casting) {
-      // Planted in place while heaving: can't move and can't be pushed
+    if (casting || grabbed) {
+      // Planted in place while casting or pinned in a Bunny Kick grapple: can't move or drift
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
       p.selfVel.x = 0;
@@ -2040,6 +2090,9 @@ export class GameEngine {
     }
 
     p.groundZ = supportZ;
+
+    // During Coco's Bunny Kick pounce arc, updateBunnyKick drives p.z directly over furniture
+    if (p.skillActive === 'bunny-kick' && p.bunnyKickPhase === 'pounce') return;
 
     if (p.jumpPhase === 'airborne') {
       // Land on supporting surface (floor or furniture top) while descending
@@ -3063,6 +3116,7 @@ export class GameEngine {
         return idle;
       }
       const rampage = p.skillActive === 'scratcher-rampage';
+      const bunny = p.skillActive === 'bunny-kick';
       // Scratcher Rampage: Special never cancels it; mid-rampage it brings the finale slam forward
       let consumedSpecial = false;
       if (rampage && frame.dartPressed) {
@@ -3072,8 +3126,17 @@ export class GameEngine {
           p.skillDuration = p.skillTimer + SCRATCHER_RAMPAGE.finaleLen;
         }
       }
+      // Bunny Kick: Special during the kick flurry jumps straight into the launch finisher early
+      if (bunny && frame.dartPressed) {
+        consumedSpecial = true;
+        if (p.bunnyKickPhase === 'kick') {
+          p.bunnyKickPhase = 'launch';
+          p.bunnyKickPhaseTimer = 0;
+          p.skillDuration = p.skillTimer + BUNNY_KICK.launchTotalDur + BUNNY_KICK.recoverDur;
+        }
+      }
       // Special cancels a planted skill; during an aura it's just the toy spring again
-      if (!rampage && isPlantedSkill(p.skillActive) && frame.dartPressed) {
+      if (!rampage && !bunny && isPlantedSkill(p.skillActive) && frame.dartPressed) {
         this.endSkill(p);
         return { ...idle, consumedSpecial: true };
       }
@@ -3083,7 +3146,8 @@ export class GameEngine {
       if (p.skillActive === 'hissteria') this.updateHissteria(p);
       if (rampage) this.updateScratcherRampage(p);
       if (p.skillActive === 'spotlight-charm') this.updateSpotlightCharm(p);
-      if (p.skillTimer >= p.skillDuration) {
+      if (bunny) this.updateBunnyKick(p, dt);
+      if (p.skillActive && p.skillTimer >= p.skillDuration) {
         this.endSkill(p);
         return { ...idle, consumedSpecial };
       }
@@ -3151,7 +3215,13 @@ export class GameEngine {
                   SPOTLIGHT_CHARM.introEnd + SPOTLIGHT_CHARM.outroLen + 1,
                   this.config.charmSkillDuration
                 )
-              : HAIRBALL_STORM.duration;
+              : kind === 'bunny-kick'
+                ? BUNNY_KICK.wiggleDur +
+                  BUNNY_KICK.pounceDur +
+                  Math.max(0.5, this.config.bunnyKickDuration) +
+                  BUNNY_KICK.launchTotalDur +
+                  BUNNY_KICK.recoverDur
+                : HAIRBALL_STORM.duration;
     p.lastSkillCast = kind;
     p.skillCastAge = 0;
     this.hissBlastDone[p.id] = false;
@@ -3180,16 +3250,20 @@ export class GameEngine {
         nextAimedAt: this.players.map(() => HAIRBALL_STORM.aimedStart),
         recent: [],
       };
+    } else if (kind === 'bunny-kick') {
+      this.initBunnyKick(p);
     } else {
       p.peeCooldown = 0;
     }
     this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
     if (kind === 'spotlight-charm') this.sounds.onSpotlight?.(this.soundAt(p.pos, p));
+    if (kind === 'bunny-kick') this.sounds.onBunnyWiggle?.(this.soundAt(p.pos, p));
   }
 
   private endSkill(p: PlayerState): void {
     if (p.skillActive === 'scratcher-rampage') p.radius = PLAYER_RADIUS;
     if (p.skillActive === 'spotlight-charm') this.releaseCharmsBy(p);
+    if (p.skillActive === 'bunny-kick') this.releaseBunnyKick(p);
     p.skillActive = null;
     p.skillTimer = 0;
     p.skillChargeTimer = 0;
@@ -3568,6 +3642,413 @@ export class GameEngine {
   }
 
   // ---------------------------------------------------------------------------
+  // Coco's Bunny Kick (兔子蹬)
+  // ---------------------------------------------------------------------------
+
+  /** Closest valid enemy within Coco's pounce range and unobstructed by tall solid walls. */
+  private findBunnyKickTarget(p: PlayerState): PlayerState | null {
+    const maxRange = Math.max(80, this.config.bunnyKickRange);
+    let best: PlayerState | null = null;
+    let bestDist = Infinity;
+    for (const o of this.players) {
+      if (o === p || !this.areEnemies(p, o) || o.hp <= 0) continue;
+      if (o.bunnyGrabbedBy !== null) continue;
+      if (o.skillActive === 'bunny-kick' && (o.bunnyKickPhase === 'kick' || o.bunnyKickPhase === 'launch')) {
+        continue;
+      }
+      if (Math.abs(o.z - p.z) > BUNNY_KICK.verticalLockReach) continue;
+      const dist = Math.hypot(o.pos.x - p.pos.x, o.pos.y - p.pos.y);
+      if (dist > maxRange + o.radius) continue;
+      const blocked = this.arena.obstacles.some(
+        (obs) => !obs.jumpable && segmentIntersectsRect(p.pos, o.pos, obs)
+      );
+      if (blocked) continue;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  /** Clamps a point cleanly inside the arena and outside tall non-jumpable obstacles. */
+  private clampOutsideSolid(pt: Vec2, radius: number): Vec2 {
+    const out = {
+      x: Math.max(radius, Math.min(this.arena.width - radius, pt.x)),
+      y: Math.max(radius, Math.min(this.arena.height - radius, pt.y)),
+    };
+    const zeroVel = { x: 0, y: 0 };
+    for (const obs of this.arena.obstacles) {
+      if (!obs.jumpable) resolveCircleRectCollision(out, zeroVel, radius, obs);
+    }
+    out.x = Math.max(radius, Math.min(this.arena.width - radius, out.x));
+    out.y = Math.max(radius, Math.min(this.arena.height - radius, out.y));
+    return out;
+  }
+
+  private initBunnyKick(p: PlayerState): void {
+    const target = this.findBunnyKickTarget(p);
+    p.bunnyKickPhase = 'wiggle';
+    p.bunnyKickPhaseTimer = 0;
+    p.bunnyKickTarget = target ? target.id : null;
+    p.jumpPhase = 'grounded';
+    p.jumpCrouchTimer = 0;
+    p.vz = 0;
+
+    let aimPos: Vec2;
+    let aimZ = p.groundZ;
+    if (target) {
+      const dx = target.pos.x - p.pos.x;
+      const dy = target.pos.y - p.pos.y;
+      if (Math.hypot(dx, dy) > 2) p.facingAngle = Math.atan2(dy, dx);
+      aimPos = { x: target.pos.x, y: target.pos.y };
+      aimZ = target.groundZ;
+    } else {
+      const rawAim = {
+        x: p.pos.x + Math.cos(p.facingAngle) * BUNNY_KICK.whiffLungeDist,
+        y: p.pos.y + Math.sin(p.facingAngle) * BUNNY_KICK.whiffLungeDist,
+      };
+      aimPos = this.clampOutsideSolid(rawAim, p.radius);
+      aimZ = getJumpableSurfaceAt(this.arena, aimPos);
+    }
+
+    this.bunnyState[p.id] = {
+      startPos: { x: p.pos.x, y: p.pos.y },
+      startZ: p.z,
+      aimPos,
+      aimZ,
+      kicksDone: 0,
+      kickDur: Math.max(0.5, this.config.bunnyKickDuration),
+      launchFired: false,
+      reboundDir: { x: -Math.cos(p.facingAngle), y: -Math.sin(p.facingAngle) },
+      whiffWhooshesDone: 0,
+    };
+  }
+
+  private releaseBunnyKick(p: PlayerState): void {
+    for (const o of this.players) {
+      if (o.bunnyGrabbedBy === p.id) o.bunnyGrabbedBy = null;
+    }
+    p.bunnyKickPhase = 'none';
+    p.bunnyKickPhaseTimer = 0;
+    p.bunnyKickTarget = null;
+    this.bunnyState[p.id] = null;
+  }
+
+  private enterBunnyWhiff(p: PlayerState, st: BunnyKickRuntimeState): void {
+    p.bunnyKickPhase = 'whiff';
+    p.bunnyKickPhaseTimer = 0;
+    p.bunnyKickTarget = null;
+    p.bunnyKickWhiffCount += 1;
+    st.whiffWhooshesDone = 0;
+    p.groundZ = getJumpableSurfaceAt(this.arena, p.pos);
+    p.z = p.groundZ;
+    p.vz = 0;
+    p.skillDuration = p.skillTimer + BUNNY_KICK.whiffDur + BUNNY_KICK.recoverDur;
+    this.sounds.onBunnyWhiff?.(this.soundAt(p.pos, p));
+    this.spawnBurstParticles(p.pos, '#f5ebe0', 8, 130, p.z + 8);
+  }
+
+  private updateBunnyKick(p: PlayerState, dt: number): void {
+    const st = this.bunnyState[p.id];
+    if (!st) {
+      this.endSkill(p);
+      return;
+    }
+    const B = BUNNY_KICK;
+    p.bunnyKickPhaseTimer += dt;
+    const pt = p.bunnyKickPhaseTimer;
+
+    if (p.bunnyKickPhase === 'wiggle') {
+      // Keep tracking target direction during the coiled butt-wiggle telegraph
+      const target = p.bunnyKickTarget !== null ? this.players[p.bunnyKickTarget] : null;
+      if (target && target.hp > 0 && target.bunnyGrabbedBy === null) {
+        const dx = target.pos.x - p.pos.x;
+        const dy = target.pos.y - p.pos.y;
+        if (Math.hypot(dx, dy) > 2) p.facingAngle = Math.atan2(dy, dx);
+        st.aimPos = { x: target.pos.x, y: target.pos.y };
+        st.aimZ = target.groundZ;
+      }
+      if (Math.random() < dt * 14) {
+        this.particles.push({
+          pos: {
+            x: p.pos.x - Math.cos(p.facingAngle) * 14 + (Math.random() - 0.5) * 12,
+            y: p.pos.y - Math.sin(p.facingAngle) * 14 + (Math.random() - 0.5) * 12,
+          },
+          z: p.z + 2,
+          vel: { x: (Math.random() - 0.5) * 40, y: (Math.random() - 0.5) * 40 },
+          radius: 3.2,
+          color: '#efe5d8',
+          alpha: 0.65,
+          timer: 0,
+          duration: 0.22,
+        });
+      }
+      if (pt >= B.wiggleDur) {
+        st.startPos = { x: p.pos.x, y: p.pos.y };
+        st.startZ = p.z;
+        p.bunnyKickPhase = 'pounce';
+        p.bunnyKickPhaseTimer = 0;
+        this.sounds.onBunnyPounce?.(this.soundAt(p.pos, p));
+        this.spawnBurstParticles(p.pos, '#f5ebe0', 10, 160, p.z + 6);
+      }
+      return;
+    }
+
+    if (p.bunnyKickPhase === 'pounce') {
+      const u = Math.min(1, pt / B.pounceDur);
+      const target = p.bunnyKickTarget !== null ? this.players[p.bunnyKickTarget] : null;
+      // Track live target during the first 70% of the pounce, then commit so a sharp Dash/Jump can dodge
+      if (target && target.hp > 0 && u < 0.7) {
+        const blocked = this.arena.obstacles.some(
+          (obs) => !obs.jumpable && segmentIntersectsRect(st.startPos, target.pos, obs)
+        );
+        if (!blocked) {
+          st.aimPos.x += (target.pos.x - st.aimPos.x) * Math.min(1, dt * 16);
+          st.aimPos.y += (target.pos.y - st.aimPos.y) * Math.min(1, dt * 16);
+          st.aimZ = target.groundZ;
+        }
+      }
+
+      const ease = 1 - (1 - u) * (1 - u) * 0.35;
+      const nextPos = this.clampOutsideSolid(
+        {
+          x: st.startPos.x + (st.aimPos.x - st.startPos.x) * ease,
+          y: st.startPos.y + (st.aimPos.y - st.startPos.y) * ease,
+        },
+        p.radius
+      );
+      const dx = st.aimPos.x - st.startPos.x;
+      const dy = st.aimPos.y - st.startPos.y;
+      if (Math.hypot(dx, dy) > 4) p.facingAngle = Math.atan2(dy, dx);
+      p.pos.x = nextPos.x;
+      p.pos.y = nextPos.y;
+      const peakZ = Math.max(st.startZ, st.aimZ) + B.pounceArcHeight;
+      const baseZ = st.startZ + (st.aimZ - st.startZ) * u;
+      p.z = baseZ + 4 * u * (1 - u) * (peakZ - Math.max(st.startZ, st.aimZ) * 0.5 - baseZ * 0.5);
+
+      // Check grab once near the target (after 55% flight) or on landing
+      if (u >= 0.55) {
+        let caught: PlayerState | null = null;
+        if (target && target.hp > 0 && target.bunnyGrabbedBy === null) {
+          const d = Math.hypot(target.pos.x - p.pos.x, target.pos.y - p.pos.y);
+          if (d <= B.grabDist + target.radius * 0.45 && Math.abs(target.z - p.z) <= B.grabVerticalTol) {
+            caught = target;
+          }
+        }
+        // Also allow opportunistic grab of any enemy right at the landing spot
+        if (!caught && u >= 0.9) {
+          for (const o of this.players) {
+            if (o === p || !this.areEnemies(p, o) || o.hp <= 0 || o.bunnyGrabbedBy !== null) continue;
+            if (o.skillActive === 'bunny-kick' && (o.bunnyKickPhase === 'kick' || o.bunnyKickPhase === 'launch')) continue;
+            const d = Math.hypot(o.pos.x - p.pos.x, o.pos.y - p.pos.y);
+            if (d <= B.grabDist && Math.abs(o.z - p.z) <= B.grabVerticalTol) {
+              caught = o;
+              break;
+            }
+          }
+        }
+
+        if (caught) {
+          // Nine Lives Shield bounces the grab away cleanly!
+          if (this.hasDamageImmunity(caught)) {
+            this.damagePlayer(caught, 0, 0, 0, 'bunny-kick', p);
+            this.enterBunnyWhiff(p, st);
+            return;
+          }
+          // Latch on! Interrupt the victim and pull both snugly belly-to-belly on the victim's surface
+          if (caught.charmTimer > 0) this.breakCharm(caught);
+          if (caught.meleePhase === 'windup') {
+            caught.meleePhase = 'idle';
+            caught.meleePhaseTimer = 0;
+          }
+          caught.dashTimer = 0;
+          caught.isEating = false;
+          caught.eatingTreatId = null;
+          caught.eatingFeeder = false;
+          caught.isHealing = false;
+          caught.specialPending = false;
+          caught.skillChargeTimer = 0;
+          caught.jumpPhase = 'grounded';
+          caught.vz = 0;
+          caught.z = caught.groundZ;
+          caught.vel.x = 0;
+          caught.vel.y = 0;
+          caught.selfVel.x = 0;
+          caught.selfVel.y = 0;
+          caught.knockbackVel.x = 0;
+          caught.knockbackVel.y = 0;
+          caught.bunnyGrabbedBy = p.id;
+          caught.bunnyKickHitAge = 99;
+
+          const gdx = caught.pos.x - p.pos.x;
+          const gdy = caught.pos.y - p.pos.y;
+          const dir = Math.hypot(gdx, gdy) > 2 ? Math.atan2(gdy, gdx) : p.facingAngle;
+          p.facingAngle = dir;
+          caught.facingAngle = normalizeAngle(dir + Math.PI);
+          st.reboundDir = { x: -Math.cos(dir), y: -Math.sin(dir) };
+
+          const spacing = B.grappleSpacing + Math.max(0, caught.radius - PLAYER_RADIUS) * 0.65;
+          const desiredCoco = this.clampOutsideSolid(
+            {
+              x: caught.pos.x - Math.cos(dir) * spacing,
+              y: caught.pos.y - Math.sin(dir) * spacing,
+            },
+            p.radius
+          );
+          p.pos.x = desiredCoco.x;
+          p.pos.y = desiredCoco.y;
+          p.groundZ = caught.groundZ;
+          p.z = caught.groundZ;
+          p.vz = 0;
+
+          p.bunnyKickTarget = caught.id;
+          p.bunnyKickPhase = 'kick';
+          p.bunnyKickPhaseTimer = 0;
+          st.kicksDone = 0;
+          st.launchFired = false;
+          p.skillDuration = p.skillTimer + st.kickDur + B.launchTotalDur + B.recoverDur;
+          this.sounds.onBunnyGrab?.(this.soundAt(caught.pos, p));
+          this.spawnBurstParticles(caught.pos, '#fff5e4', 12, 175, caught.z + 18);
+          return;
+        }
+      }
+
+      if (u >= 1) {
+        this.enterBunnyWhiff(p, st);
+      }
+      return;
+    }
+
+    if (p.bunnyKickPhase === 'kick') {
+      const victim = p.bunnyKickTarget !== null ? this.players[p.bunnyKickTarget] : null;
+      if (!victim || victim.hp <= 0 || victim.bunnyGrabbedBy !== p.id) {
+        p.bunnyKickPhase = 'recover';
+        p.bunnyKickPhaseTimer = 0;
+        p.skillDuration = p.skillTimer + B.recoverDur;
+        return;
+      }
+
+      // Hold the victim snugly at Coco's belly while kicking
+      const spacing = B.grappleSpacing + Math.max(0, victim.radius - PLAYER_RADIUS) * 0.65;
+      const fx = Math.cos(p.facingAngle);
+      const fy = Math.sin(p.facingAngle);
+      const holdPos = this.clampOutsideSolid(
+        { x: p.pos.x + fx * spacing, y: p.pos.y + fy * spacing },
+        victim.radius
+      );
+      victim.pos.x = holdPos.x;
+      victim.pos.y = holdPos.y;
+      victim.z = p.z;
+      victim.groundZ = p.groundZ;
+      victim.facingAngle = normalizeAngle(p.facingAngle + Math.PI);
+
+      // Fire 6 rapid belly-kick damage ticks across the flurry
+      const totalDmg = Math.max(0, this.config.bunnyKickDamage) * this.getEffectiveStatScale(p);
+      const perKickDmg = (totalDmg * (1 - B.finisherDamageShare)) / B.kickCount;
+      const stepDur = st.kickDur / (B.kickCount + 0.5);
+      while (st.kicksDone < B.kickCount && pt >= (st.kicksDone + 0.65) * stepDur) {
+        const idx = st.kicksDone;
+        st.kicksDone += 1;
+        p.bunnyKickCount += 1;
+        victim.bunnyKickHitAge = 0;
+        this.damagePlayer(victim, perKickDmg, 0, 0, 'bunny-kick', p);
+        this.sounds.onBunnyKickHit?.(this.soundAt(victim.pos, p), idx);
+        const mid = { x: (p.pos.x + victim.pos.x) * 0.5, y: (p.pos.y + victim.pos.y) * 0.5 };
+        this.spawnBurstParticles(mid, '#fff8ed', 6, 155, p.z + 18);
+        this.spawnBurstParticles(mid, victim.accentColor, 4, 130, p.z + 20);
+        if (victim.hp <= 0) {
+          victim.bunnyGrabbedBy = null;
+          p.bunnyKickPhase = 'recover';
+          p.bunnyKickPhaseTimer = 0;
+          p.skillDuration = p.skillTimer + B.recoverDur;
+          return;
+        }
+      }
+
+      if (pt >= st.kickDur) {
+        p.bunnyKickPhase = 'launch';
+        p.bunnyKickPhaseTimer = 0;
+        st.launchFired = false;
+      }
+      return;
+    }
+
+    if (p.bunnyKickPhase === 'launch') {
+      const victim = p.bunnyKickTarget !== null ? this.players[p.bunnyKickTarget] : null;
+      const fx = Math.cos(p.facingAngle);
+      const fy = Math.sin(p.facingAngle);
+      if (!st.launchFired && pt >= B.launchCoilDur) {
+        st.launchFired = true;
+        if (victim && victim.hp > 0) {
+          victim.bunnyGrabbedBy = null;
+          victim.bunnyKickHitAge = 0;
+          const totalDmg = Math.max(0, this.config.bunnyKickDamage) * this.getEffectiveStatScale(p);
+          const finDmg = totalDmg * B.finisherDamageShare;
+          const kb = B.launchKnockback;
+          this.damagePlayer(victim, finDmg, fx * kb, fy * kb, 'bunny-kick', p);
+          victim.hitstunTimer = Math.max(victim.hitstunTimer, B.launchStun);
+          // Pop the victim airborne so they tumble backward across the room!
+          if (victim.hp > 0 && !isPlantedNow(victim)) {
+            victim.jumpPhase = 'airborne';
+            victim.z = victim.groundZ + 2;
+            victim.vz = B.launchVz;
+            victim.jumpAirVel = { x: 0, y: 0 };
+            victim.jumpAirDuration = 0.28;
+            victim.jumpAirElapsed = 0;
+            victim.jumpAirGravity = 0;
+          }
+          p.bunnyKickLaunchCount += 1;
+          this.sounds.onBunnyLaunch?.(this.soundAt(victim.pos, p));
+          this.spawnBurstParticles(victim.pos, '#fff7e6', 16, 280, victim.z + 20);
+          this.spawnBurstParticles(victim.pos, '#7dd3fc', 10, 230, victim.z + 22);
+        }
+      }
+      if (st.launchFired) {
+        // Small comedic backward rebound slide on Coco
+        const reb = B.casterRebound * (1 - Math.min(1, (pt - B.launchCoilDur) / 0.14));
+        const nextPos = this.clampOutsideSolid(
+          { x: p.pos.x + st.reboundDir.x * reb * dt, y: p.pos.y + st.reboundDir.y * reb * dt },
+          p.radius
+        );
+        p.pos.x = nextPos.x;
+        p.pos.y = nextPos.y;
+      }
+      if (pt >= B.launchTotalDur) {
+        p.bunnyKickTarget = null;
+        p.bunnyKickPhase = 'recover';
+        p.bunnyKickPhaseTimer = 0;
+      }
+      return;
+    }
+
+    if (p.bunnyKickPhase === 'whiff') {
+      // Comical empty-air rabbit kicks!
+      if (st.whiffWhooshesDone < 3 && pt >= 0.1 + st.whiffWhooshesDone * 0.15) {
+        st.whiffWhooshesDone += 1;
+        this.spawnBurstParticles(
+          { x: p.pos.x + Math.cos(p.facingAngle) * 14, y: p.pos.y + Math.sin(p.facingAngle) * 14 },
+          '#f5ebe0',
+          4,
+          95,
+          p.z + 14
+        );
+      }
+      if (pt >= B.whiffDur) {
+        p.bunnyKickPhase = 'recover';
+        p.bunnyKickPhaseTimer = 0;
+      }
+      return;
+    }
+
+    if (p.bunnyKickPhase === 'recover') {
+      if (pt >= B.recoverDur) {
+        this.endSkill(p);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Mocha's Scratcher Rampage
   // ---------------------------------------------------------------------------
 
@@ -3754,6 +4235,10 @@ export class GameEngine {
   ): void {
     // Any hit, from anyone, snaps a charmed cat out of it
     if (target.charmTimer > 0) this.breakCharm(target);
+    // Water balloon splash breaks Coco out of a Bunny Kick grapple
+    if (target.skillActive === 'bunny-kick' && cause === 'balloon' && target.hp > 0) {
+      this.endSkill(target);
+    }
     // A cat mid-skill is planted: it still takes damage but can't be knocked around
     if (isPlantedNow(target)) {
       knockbackX = 0;
@@ -3796,7 +4281,14 @@ export class GameEngine {
     target.pawHoldTimer = 0;
     target.hurtFlashTimer = 0.16;
     this.addSkillMeter(target, dealt * this.config.skillMeterPerDamageTaken);
-    if (attacker && cause !== 'hairball' && cause !== 'hiss' && cause !== 'scratcher' && cause !== 'slam') {
+    if (
+      attacker &&
+      cause !== 'hairball' &&
+      cause !== 'hiss' &&
+      cause !== 'scratcher' &&
+      cause !== 'slam' &&
+      cause !== 'bunny-kick'
+    ) {
       this.addSkillMeter(attacker, dealt * this.config.skillMeterPerDamageDealt);
     }
     target.vel.x += knockbackX;
@@ -3814,6 +4306,8 @@ export class GameEngine {
   private resolvePlayerPlayerCollision(): void {
     const p0 = this.players[0];
     const p1 = this.players[1];
+    // Cats locked in Coco's Bunny Kick grapple stay belly-to-belly without bouncing apart
+    if (p0.bunnyGrabbedBy === p1.id || p1.bunnyGrabbedBy === p0.id) return;
     // Cats separated vertically (e.g. jumping cleanly over each other) pass without colliding
     if (Math.abs(p0.z - p1.z) >= JUMP_OVER_CAT_CLEARANCE) return;
 

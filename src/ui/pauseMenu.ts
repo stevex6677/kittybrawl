@@ -40,7 +40,9 @@ const AUDIO_SLIDERS: [keyof AudioVolumes, string][] = [
 function loadBreeds(): CatBreed[] | null {
   const parsed = readStorageJson(BREEDS_STORAGE_KEY);
   if (!Array.isArray(parsed) || parsed.length !== PLAYER_IDS.length) return null;
-  const migrated = parsed.map((b) => (b === 'maine-coon' ? 'mocha' : b));
+  const migrated = parsed.map((b) =>
+    b === 'maine-coon' ? 'mocha' : b === 'ragdoll' ? 'coco' : b
+  );
   if (migrated.every((b): b is CatBreed => BREED_ORDER.includes(b as CatBreed))) {
     return migrated;
   }

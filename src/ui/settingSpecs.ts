@@ -253,7 +253,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
     ],
   },
   {
-    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage · Hana: Spotlight Charm)',
+    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage · Hana: Spotlight Charm · Coco: Bunny Kick)',
     toggle: { key: 'skillsEnabled', label: 'Enable Cat Skills (hold Special)', dims: 'all' },
     items: [
       { key: 'skillMeterPassiveRate', label: 'Meter Gain per Second', min: 0, max: 10, step: 0.5, unit: '/s' },
@@ -280,6 +280,9 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'charmSkillDuration', label: 'Spotlight Charm Duration', min: 3, max: 20, step: 0.5, unit: ' s' },
       { key: 'charmRadius', label: 'Spotlight Stage Radius', min: 60, max: 350, step: 10, unit: ' px' },
       { key: 'charmMaxTime', label: 'Max Charm per Cat', min: 0.5, max: 8, step: 0.25, unit: ' s' },
+      { key: 'bunnyKickRange', label: 'Bunny Kick Pounce Range', min: 120, max: 420, step: 10, unit: ' px' },
+      { key: 'bunnyKickDamage', label: 'Bunny Kick Total Damage', min: 10, max: 70, step: 2, unit: ' HP' },
+      { key: 'bunnyKickDuration', label: 'Bunny Kick Flurry Duration', min: 0.6, max: 2.5, step: 0.05, unit: ' s' },
     ],
   },
   {

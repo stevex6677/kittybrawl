@@ -16,6 +16,7 @@ export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   maodie: 'hissteria',
   mocha: 'scratcher-rampage',
   hana: 'spotlight-charm',
+  coco: 'bunny-kick',
 };
 
 export const SKILL_NAMES: Record<CatSkillKind, string> = {
@@ -24,6 +25,7 @@ export const SKILL_NAMES: Record<CatSkillKind, string> = {
   hissteria: 'Hissteria',
   'scratcher-rampage': 'Scratcher Rampage',
   'spotlight-charm': 'Spotlight Charm',
+  'bunny-kick': 'Bunny Kick',
 };
 
 /** The camera pulls back to the whole room only for skills that cover the whole room. */
@@ -45,6 +47,7 @@ export function isPlantedNow(p: { skillActive: CatSkillKind | null; skillTimer: 
     return p.skillTimer < SCRATCHER_RAMPAGE.riseEnd || p.skillTimer >= p.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
   }
   if (p.skillActive === 'spotlight-charm') return p.skillTimer < SPOTLIGHT_CHARM.introEnd;
+  if (p.skillActive === 'bunny-kick') return true;
   return isPlantedSkill(p.skillActive);
 }
 
@@ -371,3 +374,51 @@ export function charmBeats(t: number, duration: number): CharmBeats {
   const light = sm(0, 0.12, t) * (1 - sm(duration - C.outroLen, duration, t));
   return { stand, pose, light, live: t >= C.introEnd && t < duration - C.outroLen };
 }
+
+/**
+ * Coco's Bunny Kick (兔子蹬): classic real-cat-fight grapple.
+ *
+ * Phases (`bunnyKickPhase` / `bunnyKickPhaseTimer`):
+ * - `wiggle`  (0.24 s): flat predatory crouch with a rapid cute butt wiggle aimed at the closest enemy
+ * - `pounce`  (0.24 s): explosive ballistic pounce arc (front paws stretched wide to grab); tracks
+ *                       early flight, commits late so a sharp Dash/Jump can dodge
+ * - `kick`    (1.25 s default): rolls onto her back/side, clamps front paws around the opponent's
+ *                       torso and jackhammers both hind legs at ~12 Hz into their belly (6 hits)
+ * - `launch`  (0.14 s): brief comical coil (`0.08 s`) then double-leg springboard shove sending
+ *                       the opponent flying across the room
+ * - `whiff`   (0.58 s): missed or nobody in range — flops onto her back and furiously bunny-kicks
+ *                       empty air before sheepishly getting up
+ * - `recover` (0.34 s): rolls briskly back onto all fours with a fluff shake
+ */
+export const BUNNY_KICK = {
+  wiggleDur: 0.24,
+  pounceDur: 0.24,
+  launchCoilDur: 0.08,
+  launchTotalDur: 0.16,
+  whiffDur: 0.58,
+  recoverDur: 0.34,
+  /** Horizontal grab radius on arrival / late pounce (px) */
+  grabDist: 68,
+  /** Vertical tolerance for latching onto an enemy on furniture or mid-hop (px) */
+  grabVerticalTol: 64,
+  /** Belly-to-belly spacing between Coco and a normal-sized victim during the grapple (px) */
+  grappleSpacing: 52,
+  /** Forward lunge distance when nobody is in lock-on range (px) */
+  whiffLungeDist: 145,
+  /** Peak pounce height above the higher of start/landing elevation (px) */
+  pounceArcHeight: 58,
+  /** Number of rapid belly-kick damage ticks before the finale shove */
+  kickCount: 6,
+  /** Fraction of total `bunnyKickDamage` dealt by the finale launch shove */
+  finisherDamageShare: 0.34,
+  /** Horizontal knockback applied to the victim on the finale double-leg launch */
+  launchKnockback: 620,
+  /** Upward launch pop (px/s) so the victim tumbles through the air */
+  launchVz: 250,
+  /** Brief stagger after being launched */
+  launchStun: 0.45,
+  /** Slight backward rebound on Coco as she kicks the victim away */
+  casterRebound: 115,
+  /** Height difference (px) across which Coco can lock on and pounce (onto sofas/tables) */
+  verticalLockReach: 110,
+} as const;

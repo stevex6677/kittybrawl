@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { HAIRBALL_HEAVE_TIMES, HAIRBALL_STORM, hissBeats, SCARE_PEE } from '../skills';
+import { BUNNY_KICK, HAIRBALL_HEAVE_TIMES, HAIRBALL_STORM, hissBeats, SCARE_PEE } from '../skills';
+import { BunnyKickPhase } from '../types';
 import { ScratcherProp } from './scratcherProp';
 
 export type LegKey = 'FL' | 'FR' | 'HL' | 'HR';
@@ -545,6 +546,10 @@ export interface QuadrupedPoseInputs {
   diva?: { stand: number; pose: number } | null;
   /** 0..1 smoothed starstruck daze of a charmed cat */
   charmed?: number;
+  /** Coco's Bunny Kick (兔子蹬) caster pose inputs */
+  bunnyKick?: { phase: BunnyKickPhase; t: number } | null;
+  /** Grabbed victim state when pinned by Coco's Bunny Kick */
+  bunnyGrabbed?: { hitAge: number } | null;
   hurt: number;
   wet: number;
   turnLean: number;
@@ -1009,6 +1014,45 @@ export class QuadrupedGlbRig {
     this.rotModel(this.bones.get(name), pitch, yaw, roll);
   }
 
+  /**
+   * Like `rotModel`, but applies `(pitch, yaw, roll)` in the currently rotated body's frame
+   * (conjugated by `this.bodyDq`). Essential when the cat is rolled onto its side/back (e.g.
+   * Bunny Kick) so `pitch > 0` still swings limbs toward the nose/belly and never into the floor.
+   */
+  private rotBody(
+    bone: THREE.Bone | undefined | null,
+    pitch: number,
+    yaw: number,
+    roll: number
+  ): void {
+    if (!bone || !bone.parent) return;
+    if (Math.abs(pitch) < 1e-5 && Math.abs(yaw) < 1e-5 && Math.abs(roll) < 1e-5) {
+      return;
+    }
+    bone.parent.getWorldQuaternion(this.qParentWorld);
+    this.qParentModel.multiplyQuaternions(this.qSceneInv, this.qParentWorld);
+
+    this.eulerScratch.set(-roll, yaw, pitch, 'YZX');
+    this.qAim.setFromEuler(this.eulerScratch);
+    // qModelDelta = bodyDq * qBodyLocal * bodyDq^-1
+    this.qWorld.copy(this.bodyDq).invert();
+    this.qModelDelta.copy(this.bodyDq).multiply(this.qAim).multiply(this.qWorld);
+
+    this.qLocalDelta
+      .copy(this.qParentModel)
+      .invert()
+      .multiply(this.qModelDelta)
+      .multiply(this.qParentModel);
+
+    bone.quaternion.premultiply(this.qLocalDelta);
+    bone.updateMatrixWorld(true);
+  }
+
+  private rotB(name: string | undefined, pitch: number, yaw: number, roll: number): void {
+    if (!name) return;
+    this.rotBody(this.bones.get(name), pitch, yaw, roll);
+  }
+
   /** Rotate `bone` so the world point `fromW` (in its subtree) swings onto the ray toward `toW`. */
   private aimBone(bone: THREE.Bone, fromW: THREE.Vector3, toW: THREE.Vector3): void {
     if (!bone.parent) return;
@@ -1207,7 +1251,254 @@ export class QuadrupedGlbRig {
     this.rot(B.tail[4], 0.25 * k, 0, 0);
   }
 
+  /**
+   * Coco's Bunny Kick (兔子蹬):
+   * - wiggle: flat predatory crouch with a head-stabilized 16 Hz butt wiggle
+   * - pounce: soaring tackle with front paws stretched wide like grappling hooks
+   * - kick / whiff: rolled onto back/side, front paws bear-hugging, hind legs jackhammering at 12 Hz
+   * - launch: brief deep double-leg coil, then explosive simultaneous springboard shove
+   * - recover: brisk roll back onto all fours + cute fluff shake
+   */
+  private updateBunnyKick(phase: BunnyKickPhase, t: number): void {
+    const B = this.profile.bones;
+    this.hideScratcher();
+    this.lickTongueGroup.visible = false;
+    this.vomitMouth.visible = false;
+    this.hissFangs.visible = false;
+
+    if (phase === 'wiggle') {
+      const u = THREE.MathUtils.clamp(t / BUNNY_KICK.wiggleDur, 0, 1);
+      const e = smoothstep(0, 0.35, u);
+      const wig = Math.sin(t * Math.PI * 2 * 16) * e;
+      this.bodyOffset.set(-0.03 * e, -0.13 * e, 0);
+      this.applyBodyTransform(this.bodyPivot, -0.18 * e, 0.24 * wig, 0.16 * wig, this.bodyOffset);
+      // Counter-twist spine & stabilize head so Coco's eyes stay locked straight ahead while her butt wiggles!
+      this.rot(B.spine0, 0.16 * e, -0.22 * wig, -0.14 * wig);
+      this.rot(B.spine1, -0.18 * e, -0.12 * wig, -0.1 * wig);
+      this.rot(B.neck, 0.22 * e, -0.06 * wig, -0.08 * wig);
+      this.rot(B.head, 0.12 * e, 0, -0.06 * wig);
+      this.rot(B.tail[0], -0.52 * e, 0.25 * wig, 0);
+      this.rot(B.tail[1], -0.12 * e, 0.4 * Math.sin(t * 28) * e, 0);
+      this.rot(B.tail[2], 0.05 * e, 0.65 * Math.sin(t * 28 - 0.5) * e, 0);
+      this.rot(B.tail[3], 0.1 * e, 0.7 * Math.sin(t * 28 - 1.0) * e, 0);
+      this.alignedRoot.updateMatrixWorld(true);
+      this.mSceneWorld.copy(this.alignedRoot.matrixWorld);
+      for (const leg of this.legs) {
+        leg.target.copy(leg.restTip);
+        leg.target.x += leg.def.front ? 0.03 * e : -0.03 * e;
+        leg.dx = 0;
+        leg.flex = leg.def.front ? -0.15 * e : 0.78 * e;
+        this.solveLeg(leg, 0);
+      }
+      return;
+    }
+
+    if (phase === 'pounce') {
+      const u = THREE.MathUtils.clamp(t / BUNNY_KICK.pounceDur, 0, 1);
+      const pitch = THREE.MathUtils.lerp(0.34, -0.24, smoothstep(0, 1, u));
+      this.bodyOffset.set(0.02, 0.04 * Math.sin(u * Math.PI), 0);
+      this.applyBodyTransform(this.bodyPivot, pitch, 0, 0, this.bodyOffset);
+      this.rot(B.spine0, -0.1, 0, 0);
+      this.rot(B.spine1, 0.14, 0, 0);
+      this.rot(B.neck, 0.18 - pitch * 0.5, 0, 0);
+      this.rot(B.head, 0.12, 0, 0);
+      this.rot(B.tail[0], -0.78, 0, 0);
+      this.rot(B.tail[1], -0.25, 0, 0);
+      for (const leg of this.legs) {
+        const s = leg.def.side;
+        if (leg.def.front) {
+          // Front paws outstretched wide forward like grappling hooks
+          this.rotModel(leg.a, 1.38, -s * 0.24, s * 0.34);
+          this.rotModel(leg.b, -0.26, 0, 0);
+          this.rotModel(leg.c, 0.28, 0, 0);
+        } else {
+          // Hind legs trailing like a launched torpedo
+          this.rotModel(leg.a, -0.92 + 0.38 * u, 0, s * 0.12);
+          this.rotModel(leg.b, -0.18, 0, 0);
+          this.rotModel(leg.c, -0.32, 0, 0);
+        }
+      }
+      return;
+    }
+
+    if (phase === 'kick' || phase === 'whiff' || phase === 'launch') {
+      const rollIn = phase === 'launch' ? 1 : smoothstep(0, 0.09, t);
+      const isLaunch = phase === 'launch';
+      const postShove = isLaunch && t >= BUNNY_KICK.launchCoilDur;
+      const shoveU = postShove
+        ? smoothstep(BUNNY_KICK.launchCoilDur, BUNNY_KICK.launchCoilDur + 0.045, t)
+        : 0;
+      const coilU = isLaunch && !postShove ? smoothstep(0, BUNNY_KICK.launchCoilDur, t) : 0;
+
+      const kickFreq = phase === 'whiff' ? 13.5 : 12.0;
+      const jiggle = isLaunch ? 0 : Math.sin(t * Math.PI * 2 * kickFreq) * 0.025 * rollIn;
+
+      // Roll onto her left side/back (~102 deg, bodyRoll = -1.78) so her belly, snow-white
+      // bear-hugging paws and 12 Hz kicking hind feet face up/forward clearly toward the camera!
+      const bodyRoll = -1.78 * rollIn;
+      const bodyPitch = (0.16 + 0.14 * coilU - 0.2 * shoveU) * rollIn + jiggle;
+      const bodyYaw = (isLaunch ? 0 : Math.sin(t * 17) * 0.06) * rollIn;
+      this.bodyOffset.set(
+        (0.02 - 0.08 * shoveU) * rollIn,
+        -0.09 * rollIn + jiggle * 0.35,
+        0
+      );
+      this.applyBodyTransform(this.bodyPivot, bodyPitch, bodyRoll, bodyYaw, this.bodyOffset);
+
+      // Fierce C-crunch spine & lifted chin so Coco's face & ears stay cleanly above the floor!
+      const chomp = isLaunch ? 0 : Math.sin(t * 24) * 0.16 * rollIn;
+      this.rotB(B.spine0, (-0.16 - 0.12 * coilU + 0.18 * shoveU) * rollIn, 0.06 * Math.sin(t * 18) * rollIn, 0);
+      this.rotB(B.spine1, (-0.18 - 0.1 * coilU + 0.2 * shoveU) * rollIn, 0, 0);
+      this.rotB(B.neck, (0.18 + 0.12 * shoveU) * rollIn, chomp * 0.5, 0);
+      this.rotB(B.head, (0.2 + 0.14 * shoveU) * rollIn, chomp, Math.sin(t * 20) * 0.1 * rollIn);
+
+      // Tail thrashing furiously behind her
+      const tailWhip = Math.sin(t * 21) * rollIn;
+      this.rotB(B.tail[0], -0.45 * rollIn, 0.65 * tailWhip, 0);
+      this.rotB(B.tail[1], -0.15 * rollIn, 0.55 * Math.sin(t * 21 - 0.6) * rollIn, 0);
+      this.rotB(B.tail[2], 0, 0.55 * Math.sin(t * 21 - 1.2) * rollIn, 0);
+      this.rotB(B.tail[3], 0, 0.55 * Math.sin(t * 21 - 1.8) * rollIn, 0);
+
+      for (const leg of this.legs) {
+        const s = leg.def.side;
+        if (leg.def.front) {
+          // Bear-hug clamp reaching straight forward (+X) around the opponent's torso!
+          const hug = 1 - shoveU;
+          const clutch = isLaunch ? 0 : Math.sin(t * 16 + s) * 0.08;
+          this.rotBody(
+            leg.a,
+            (1.45 * hug + 0.75 * shoveU + clutch) * rollIn,
+            -s * (0.36 * hug - 0.28 * shoveU) * rollIn,
+            s * (-0.24 * hug + 0.52 * shoveU) * rollIn
+          );
+          this.rotBody(leg.b, (0.38 * hug - 0.2 * shoveU) * rollIn, 0, -s * 0.16 * hug * rollIn);
+          this.rotBody(leg.c, 0.28 * hug * rollIn, 0, 0);
+        } else {
+          // BLISTERING RABBIT KICKS (兔子蹬) firing straight forward into the opponent's belly!
+          let hipP: number;
+          let kneeP: number;
+          let hockP: number;
+          let hipRoll: number;
+          if (isLaunch) {
+            if (!postShove) {
+              // Deep symmetrical springboard coil right before the big shove
+              hipP = THREE.MathUtils.lerp(1.05, 0.78, coilU);
+              kneeP = THREE.MathUtils.lerp(-1.2, -1.48, coilU);
+              hockP = THREE.MathUtils.lerp(0.95, 1.22, coilU);
+              hipRoll = s * 0.1;
+            } else {
+              // Explosive double-leg springboard extension launching the victim!
+              hipP = THREE.MathUtils.lerp(0.78, 2.05, shoveU);
+              kneeP = THREE.MathUtils.lerp(-1.48, 0.18, shoveU);
+              hockP = THREE.MathUtils.lerp(1.22, -0.52, shoveU);
+              hipRoll = s * THREE.MathUtils.lerp(0.1, 0.24, shoveU);
+            }
+          } else {
+            // 12 Hz rapid-fire piston kicks, left & right offset by 0.20 cycle
+            const cyc = t * kickFreq + (s > 0 ? 0.2 : 0);
+            const raw = 0.5 - 0.5 * Math.cos(cyc * Math.PI * 2);
+            const k = Math.pow(raw, 0.72);
+            hipP = THREE.MathUtils.lerp(0.82, 2.02, k);
+            kneeP = THREE.MathUtils.lerp(-1.45, 0.22, k);
+            hockP = THREE.MathUtils.lerp(1.12, -0.48, k);
+            hipRoll = s * (0.08 + 0.14 * k);
+          }
+          this.rotBody(leg.a, hipP * rollIn, -s * 0.08 * rollIn, hipRoll * rollIn);
+          this.rotBody(leg.b, kneeP * rollIn, 0, 0);
+          this.rotBody(leg.c, hockP * rollIn, 0, 0);
+        }
+      }
+      return;
+    }
+
+    // phase === 'recover': brisk roll back onto all fours + cute fluff-shake!
+    const u = THREE.MathUtils.clamp(t / BUNNY_KICK.recoverDur, 0, 1);
+    const unroll = 1 - smoothstep(0, 0.62, u);
+    const shakeEnv = u > 0.42 ? Math.sin(THREE.MathUtils.clamp((u - 0.42) / 0.58, 0, 1) * Math.PI) : 0;
+    const shake = Math.sin(u * 38) * 0.22 * shakeEnv;
+    this.bodyOffset.set(0, -0.09 * unroll, 0);
+    this.applyBodyTransform(this.bodyPivot, 0.16 * unroll, -1.78 * unroll + shake, 0, this.bodyOffset);
+    this.rotB(B.neck, 0, 0, shake * 1.2);
+    this.rotB(B.head, 0.08 * (1 - unroll), 0, shake * 1.5);
+    this.rotB(B.tail[0], -0.25 * unroll, shake * 2.2, 0);
+    if (unroll < 0.45) {
+      this.alignedRoot.updateMatrixWorld(true);
+      this.mSceneWorld.copy(this.alignedRoot.matrixWorld);
+      for (const leg of this.legs) {
+        leg.target.copy(leg.restTip);
+        leg.dx = 0;
+        leg.flex = 0;
+        this.solveLeg(leg, 0);
+      }
+    } else {
+      for (const leg of this.legs) {
+        this.rotBody(leg.a, 0.6 * unroll, 0, leg.def.side * 0.22 * unroll);
+        this.rotBody(leg.b, -0.45 * unroll, 0, 0);
+      }
+    }
+  }
+
+  /**
+   * Grabbed victim animation while Coco is bunny-kicking their belly:
+   * rolled onto their side/back facing Coco, all 4 paws flailing wildly in the air, head recoiling!
+   */
+  private updateBunnyGrabbed(inp: QuadrupedPoseInputs, hitAge: number): void {
+    const B = this.profile.bones;
+    this.hideScratcher();
+    this.lickTongueGroup.visible = false;
+    this.vomitMouth.visible = false;
+    const t = inp.time;
+    const recoil = Math.exp(-Math.max(0, hitAge) * 14);
+    const squirm = Math.sin(t * 22 + inp.playerId);
+
+    this.bodyOffset.set(-0.075 * recoil, -0.12 + 0.03 * recoil, 0.015 * squirm);
+    this.applyBodyTransform(
+      this.bodyPivot,
+      0.14 - 0.14 * recoil,
+      1.48 + 0.14 * squirm - 0.18 * recoil,
+      0.08 * Math.cos(t * 19),
+      this.bodyOffset
+    );
+    this.rotB(B.spine0, 0.14 + 0.2 * recoil, 0.1 * squirm, 0);
+    this.rotB(B.spine1, 0.16 + 0.22 * recoil, -0.12 * squirm, 0);
+    this.rotB(B.neck, 0.24 + 0.34 * recoil, 0.18 * Math.sin(t * 18), 0.14 * squirm);
+    this.rotB(B.head, 0.22 + 0.38 * recoil, 0.24 * Math.sin(t * 21), -0.16 * squirm);
+
+    // Startled open-mouth gasp on each kick thump
+    this.updateHissMouth(0.45 * recoil + 0.15, squirm * 0.4);
+
+    // Tail whipping in distress
+    this.rotB(B.tail[0], 0.35, 0.7 * Math.sin(t * 24), 0.2);
+    this.rotB(B.tail[1], 0.2, 0.65 * Math.sin(t * 24 - 0.7), 0);
+    this.rotB(B.tail[2], 0.15, 0.6 * Math.sin(t * 24 - 1.4), 0);
+
+    // All 4 legs flailing helplessly in the air in body-local axes!
+    for (const leg of this.legs) {
+      const s = leg.def.side;
+      if (leg.def.front) {
+        const flail = Math.sin(t * 27 + s * 1.5);
+        this.rotBody(leg.a, 0.85 + 0.5 * flail, s * 0.24, s * (0.42 + 0.22 * Math.cos(t * 23 + s)));
+        this.rotBody(leg.b, -0.5 - 0.4 * Math.cos(t * 27 + s), 0, 0);
+        this.rotBody(leg.c, 0.32 * flail, 0, 0);
+      } else {
+        const flail = Math.sin(t * 29 + s * 2.1 + 1.0);
+        this.rotBody(leg.a, 0.45 + 0.6 * flail, s * 0.18, s * (0.38 + 0.22 * Math.sin(t * 25)));
+        this.rotBody(leg.b, -0.55 + 0.42 * flail, 0, 0);
+        this.rotBody(leg.c, 0.35 - 0.45 * flail, 0, 0);
+      }
+    }
+  }
+
   private updateAlive(inp: QuadrupedPoseInputs): void {
+    // Coco's Bunny Kick caster choreography & pinned victim flail take full body ownership
+    if (inp.bunnyKick && inp.bunnyKick.phase !== 'none') {
+      this.updateBunnyKick(inp.bunnyKick.phase, inp.bunnyKick.t);
+      return;
+    }
+    if (inp.bunnyGrabbed) {
+      this.updateBunnyGrabbed(inp, inp.bunnyGrabbed.hitAge);
+      return;
+    }
     const B = this.profile.bones;
     const dt = Math.max(0, inp.animSimDt);
     const sit = inp.sit;

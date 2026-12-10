@@ -1,6 +1,7 @@
 import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
 import {
+  BUNNY_KICK,
   HISSTERIA,
   isPlantedNow,
   peePuddleSize,
@@ -496,6 +497,30 @@ export class CatAiBrain {
       }
     }
 
+    // 1b. Coco's Bunny Kick pounce: dash sideways when Coco wiggles/pounces at us!
+    if (
+      prof.dodgeDashAllowed &&
+      opp.skillActive === 'bunny-kick' &&
+      (opp.bunnyKickPhase === 'pounce' ||
+        (opp.bunnyKickPhase === 'wiggle' && opp.bunnyKickPhaseTimer >= BUNNY_KICK.wiggleDur * 0.55)) &&
+      dist(me.pos, opp.pos) <= engine.config.bunnyKickRange + 40
+    ) {
+      const toMe = normalize(me.pos.x - opp.pos.x, me.pos.y - opp.pos.y) ?? { x: 1, y: 0 };
+      const p1 = { x: -toMe.y, y: toMe.x };
+      const p2 = { x: toMe.y, y: -toMe.x };
+      const side = this.scoreDodgeDir(engine, me, p1) >= this.scoreDodgeDir(engine, me, p2) ? p1 : p2;
+      const canDash = engine.config.dashEnabled && me.dashCooldownTimer <= 0;
+      return {
+        urgent: true,
+        urgency: 3,
+        moveDir: side,
+        aimOverride: side,
+        wantDash: canDash,
+        wantJump: !canDash && !isGiantMocha && grounded && me.jumpCooldownTimer <= 0,
+        deflectableDart: null,
+      };
+    }
+
     // 2. Falling hairballs (Milky's Hairball Storm)
     let worstHairball: HairballEntity | null = null;
     let worstHbScore = 0;
@@ -867,6 +892,12 @@ export class CatAiBrain {
         return dOpp <= 310;
       case 'spotlight-charm':
         return opp.charmImmuneTimer <= 0.4 && dOpp <= engine.config.charmRadius * 1.45;
+      case 'bunny-kick':
+        return (
+          dOpp <= engine.config.bunnyKickRange * 0.92 &&
+          Math.abs(opp.z - me.z) <= BUNNY_KICK.verticalLockReach &&
+          hasClearCombatLOS(engine.arena, me.pos, opp.pos)
+        );
     }
   }
 
