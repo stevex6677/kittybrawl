@@ -350,6 +350,16 @@ export class SoundEffects implements SoundHooks {
     this.play('sfx/combat/spring-wobble', { x: ev.x, volume: 0.35 });
   };
 
+  public onSpringPickup = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.play('sfx/combat/spring-ricochet', { x: ev.x, volume: 0.42, rate: 1.55 });
+  };
+
+  public onSpringEmpty = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.play('sfx/combat/spring-wobble', { x: ev.x, volume: 0.28, rate: 0.72 });
+  };
+
   public onHitPlayer = (ev: SoundEvent, cause: HitCause, hpFrac: number): void => {
     if (!this.ensureContext()) return;
     if (cause === 'melee') {

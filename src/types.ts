@@ -1,5 +1,8 @@
 export type PlayerId = 0 | 1;
 
+/** AI skill level for an AI-controlled player slot. */
+export type AiDifficulty = 'easy' | 'smart';
+
 /** Cat breeds players can pick. Purely cosmetic: gameplay is identical. */
 export type CatBreed =
   | 'milky'
@@ -300,6 +303,8 @@ export interface PlayerBindings {
 export interface PlayerState {
   id: PlayerId;
   name: string;
+  isAi: boolean;
+  aiDifficulty: AiDifficulty | null;
   breed: CatBreed;
   color: string;
   accentColor: string;
@@ -389,6 +394,11 @@ export interface PlayerState {
   /** Brief stagger after taking a melee hit (cancels un-active melee windup) */
   hitstunTimer: number;
   dartCooldownTimer: number;
+  /** Carried Toy Springs (starts at 2 per round, max 3; picked up off the floor on touch) */
+  springs: number;
+  /** Brief flash timer on the overhead spring pips when pressing Special with 0 springs */
+  emptySpringFlashTimer: number;
+  emptySpringNoticeCooldown: number;
   hurtFlashTimer: number;
   invulnTimer: number;
 
@@ -596,7 +606,17 @@ export interface DartProjectile {
   hasBounced: boolean;
   /** Seconds since the last ricochet (drives the boing squash animation) */
   sinceBounce: number;
-  stuckTimer: number; // > 0 while the spent spring wobbles on the floor before fading
+  stuckTimer: number; // > 0 while the landed spring wobbles on the floor
+  /** True once the spring has landed on the floor/furniture and can be picked up on touch */
+  grounded: boolean;
+  /** False only for bonus multi-shot fan springs (dartCount > 1) so total ammo stays conserved */
+  collectible: boolean;
+  /** Brief settle delay after landing before a cat can auto-pickup this spring */
+  pickupDelay: number;
+  /** Seconds spent resting on the floor (drives gentle idle rock & pickup halo) */
+  groundAge: number;
+  /** Short bounce/scatter velocity when popped off a hit cat, bomb, box, or melee deflect */
+  scatterVel: Vec2;
   alive: boolean;
 }
 

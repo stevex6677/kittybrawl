@@ -366,6 +366,8 @@ interface SpringSlot {
   coilP1: THREE.Mesh;
   coilP2: THREE.Mesh;
   trail: THREE.Mesh;
+  pickupRing: THREE.Mesh;
+  pickupRingMat: THREE.MeshBasicMaterial;
   shadow: THREE.Mesh;
   shadowMat: THREE.MeshBasicMaterial;
   mat: THREE.MeshPhysicalMaterial;
@@ -795,6 +797,22 @@ export class PropsAndVfx3D {
       shadow.rotation.x = -Math.PI / 2;
       group.add(shadow);
 
+      // Subtle glowing floor halo for collectible grounded springs
+      const pickupRingGeo = this.track(new THREE.RingGeometry(11.5, 14.5, 24));
+      pickupRingGeo.rotateX(-Math.PI / 2);
+      const pickupRingMat = this.track(
+        new THREE.MeshBasicMaterial({
+          color: '#ffe89a',
+          transparent: true,
+          opacity: 0.65,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      const pickupRing = new THREE.Mesh(pickupRingGeo, pickupRingMat);
+      pickupRing.visible = false;
+      group.add(pickupRing);
+
       this.root.add(group);
       this.springSlots.push({
         group,
@@ -802,6 +820,8 @@ export class PropsAndVfx3D {
         coilP1,
         coilP2,
         trail,
+        pickupRing,
+        pickupRingMat,
         shadow,
         shadowMat,
         mat,
@@ -823,17 +843,20 @@ export class PropsAndVfx3D {
       const slot = this.ensureSpringSlot(i);
       slot.group.visible = true;
 
-      const spent = d.stuckTimer > 0;
+      const grounded = d.grounded;
       const floorSurfY = this.surfaceY(d.pos.x, d.pos.y);
       const furnSurfY = getJumpableSurfaceAt(engine.arena, d.pos, 0);
       const surfY = Math.max(floorSurfY, furnSurfY);
-      const baseHeight = spent ? Math.max(floorSurfY, d.z) + 3.4 : Math.max(surfY + 12, d.z);
+      const idleBob = grounded && d.vz === 0 ? 1.2 + Math.sin(time * 4.5 + d.id * 1.7) * 1.1 : 0;
+      const baseHeight = grounded
+        ? Math.max(floorSurfY, d.z) + 4.2 + idleBob
+        : Math.max(surfY + 12, d.z);
 
       // Spawn a crisp 3D wrist-flick release ring when a fresh toy spring is pitched!
       const tInfo = throwInfos[d.ownerId];
       if (!this.seenThrownDarts.has(d)) {
         this.seenThrownDarts.add(d);
-        if (!spent && !d.hasBounced && d.distanceTraveled < 64) {
+        if (!grounded && !d.hasBounced && d.distanceTraveled < 64) {
           const ringMat = new THREE.MeshBasicMaterial({
             color: d.ownerId === 0 ? '#ffe066' : '#80ffdb',
             transparent: true,
@@ -860,7 +883,7 @@ export class PropsAndVfx3D {
       let launchStretch = 0;
       let trailScale = 1;
 
-      if (!spent && !d.hasBounced && d.distanceTraveled < 54 && tInfo.active) {
+      if (!grounded && !d.hasBounced && d.distanceTraveled < 54 && tInfo.active) {
         const u = clamp01(d.distanceTraveled / 54);
         const smooth = u * u * (3 - 2 * u);
         renderX = THREE.MathUtils.lerp(tInfo.pawWorld.x, d.pos.x, smooth);
@@ -878,8 +901,10 @@ export class PropsAndVfx3D {
       slot.group.rotation.set(0, -d.angle, 0);
       const horizSpeed = Math.hypot(d.vel.x, d.vel.y);
       const pitch =
-        spent || horizSpeed < 1
-          ? 0
+        grounded || horizSpeed < 1
+          ? grounded
+            ? Math.sin(time * 3.5 + d.id) * 0.1
+            : 0
           : Math.max(-0.55, Math.min(0.55, Math.atan2(d.vz, horizSpeed)));
       slot.bodyGroup.rotation.z = pitch;
 
@@ -889,19 +914,18 @@ export class PropsAndVfx3D {
 
       const boing =
         Math.sin(d.sinceBounce * 40) * Math.exp(-d.sinceBounce * 7) * 0.54;
-      const flight = spent
+      const flight = grounded
         ? Math.sin(time * 30) * 0.2 * clamp01(d.stuckTimer / 0.55)
         : Math.sin(time * 22 + d.id) * 0.1;
       const axial = Math.max(0.42, 1 + boing + flight + launchStretch);
       const radial = 1 / Math.sqrt(axial);
 
       activeCoil.scale.set(axial, radial, radial);
-      activeCoil.rotation.x = spent ? d.id * 1.3 : time * 15 + d.id;
+      activeCoil.rotation.x = grounded ? d.id * 1.3 + time * 1.2 : time * 15 + d.id;
 
-      const alpha = spent ? clamp01(d.stuckTimer / 0.3) : 1;
-      slot.mat.opacity = alpha;
-      slot.trail.visible = !spent && trailScale > 0.12;
-      if (!spent) {
+      slot.mat.opacity = 1;
+      slot.trail.visible = !grounded && trailScale > 0.12;
+      if (!grounded) {
         slot.trail.scale.set(trailScale, 1, 1);
         slot.trailMat.color.set(d.color);
       }
@@ -917,10 +941,23 @@ export class PropsAndVfx3D {
         renderY >= renderFurnY - 4 ? renderFurnY : 0
       );
       const heightAboveSurf = Math.max(0, renderY - renderSurfY);
-      slot.shadow.visible = !spent;
-      slot.shadow.position.set(2.5, -renderY + renderSurfY + 0.14, 3.0);
-      slot.shadow.scale.setScalar(Math.max(0.55, 1.0 - heightAboveSurf * 0.0045));
-      slot.shadowMat.opacity = Math.max(0.2, 0.58 - heightAboveSurf * 0.0045);
+      slot.shadow.visible = true;
+      slot.shadow.position.set(grounded ? 0 : 2.5, -renderY + renderSurfY + 0.14, grounded ? 0 : 3.0);
+      slot.shadow.scale.setScalar(
+        grounded ? 0.85 : Math.max(0.55, 1.0 - heightAboveSurf * 0.0045)
+      );
+      slot.shadowMat.opacity = grounded
+        ? 0.42
+        : Math.max(0.2, 0.58 - heightAboveSurf * 0.0045);
+
+      // Pulsing golden pickup halo on the surface beneath grounded collectible springs
+      slot.pickupRing.visible = grounded && d.collectible;
+      if (slot.pickupRing.visible) {
+        const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + d.id * 1.3);
+        slot.pickupRing.position.set(0, -renderY + renderSurfY + 0.22, 0);
+        slot.pickupRing.scale.setScalar(0.92 + pulse * 0.16);
+        slot.pickupRingMat.opacity = d.pickupDelay > 0 ? 0.22 : 0.42 + pulse * 0.32;
+      }
     }
 
     for (let i = darts.length; i < this.springSlots.length; i++) {

@@ -1,3 +1,4 @@
+import { AiManager } from '../ai';
 import { ARENA_MAPS } from '../arena';
 import { AudioVolumes, SoundEffects } from '../audio';
 import { GameEngine } from '../engine';
@@ -53,6 +54,7 @@ export interface PauseMenuDeps {
   gesture: GestureController;
   render3d: Render3DController;
   hud: Hud;
+  ai: AiManager;
   openModal: (which: 'settings' | 'controls') => void;
   closeModals: () => void;
   isModalOpen: () => boolean;
@@ -79,11 +81,10 @@ export class PauseMenu {
   private padPrev = new Map<number, boolean[]>();
 
   constructor(private readonly deps: PauseMenuDeps) {
-    const { engine, hud } = deps;
+    const { engine } = deps;
 
     const savedBreeds = loadBreeds();
     savedBreeds?.forEach((breed, id) => engine.setBreed(id as PlayerId, breed));
-    engine.breeds.forEach((breed, id) => hud.setBreedLabel(id as PlayerId, breed));
 
     byId('btn-menu').addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
@@ -283,10 +284,9 @@ export class PauseMenu {
   // ---------------------------------------------------------------------------
 
   private setBreed(id: PlayerId, breed: CatBreed): void {
-    const { engine, hud } = this.deps;
+    const { engine } = this.deps;
     engine.setBreed(id, breed);
     writeStorageJson(BREEDS_STORAGE_KEY, engine.breeds);
-    hud.setBreedLabel(id, breed);
   }
 
   private renderScoreboard(): void {
@@ -296,10 +296,10 @@ export class PauseMenu {
       const chip = document.createElement('div');
       chip.className = 'gm-score-chip';
       chip.style.setProperty('--pc', PLAYER_COLORS[i]);
-      chip.title = `${BREEDS[engine.breeds[i]].name} — ${p.wins} round win${p.wins === 1 ? '' : 's'}`;
+      chip.title = `${BREEDS[engine.breeds[i]].name}${p.isAi ? ' (AI)' : ''} — ${p.wins} round win${p.wins === 1 ? '' : 's'}`;
       const tag = document.createElement('span');
       tag.className = 'gm-score-tag';
-      tag.textContent = `P${i + 1}`;
+      tag.textContent = p.isAi ? `P${i + 1} AI` : `P${i + 1}`;
       const wins = document.createElement('span');
       wins.className = 'gm-score-wins';
       wins.textContent = String(p.wins);
@@ -316,36 +316,49 @@ export class PauseMenu {
 
   /** Active players first, then locked placeholders up to MAX_PLAYER_SLOTS. */
   private renderPlayerSlots(): void {
-    const { engine, hud } = this.deps;
+    const { engine, hud, ai } = this.deps;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.playerSlots.innerHTML = '';
     for (let i = 0; i < MAX_PLAYER_SLOTS; i++) {
-      const slot = document.createElement('button');
-      slot.type = 'button';
-      slot.style.setProperty('--pc', PLAYER_COLORS[i]);
-      const tag = document.createElement('div');
-      tag.className = 'slot-tag';
-      tag.textContent = `P${i + 1}`;
-
       if (i >= engine.players.length) {
-        slot.className = 'player-slot locked';
-        slot.disabled = true;
-        slot.title = 'More players coming soon';
+        const locked = document.createElement('button');
+        locked.type = 'button';
+        locked.style.setProperty('--pc', PLAYER_COLORS[i]);
+        locked.className = 'player-slot locked';
+        locked.disabled = true;
+        locked.title = 'More players coming soon';
+        const tag = document.createElement('div');
+        tag.className = 'slot-tag';
+        tag.textContent = `P${i + 1}`;
         const empty = document.createElement('div');
         empty.className = 'slot-empty';
         empty.innerHTML = '<span class="slot-empty-icon">+</span><span>Coming soon</span>';
-        slot.append(tag, empty);
-        this.playerSlots.appendChild(slot);
+        locked.append(tag, empty);
+        this.playerSlots.appendChild(locked);
         continue;
       }
 
       const id = i as PlayerId;
       const player = engine.players[id];
       const breed = engine.breeds[id];
+      const aiDiff = ai.getDifficulty(id);
+      const isAi = aiDiff !== null;
       const picking = id === this.rosterPid;
-      slot.className = 'player-slot' + (picking ? ' picking' : '');
+
+      const slot = document.createElement('div');
+      slot.role = 'button';
+      slot.tabIndex = 0;
+      slot.style.setProperty('--pc', PLAYER_COLORS[i]);
+      slot.className =
+        'player-slot' +
+        (picking ? ' picking' : '') +
+        (isAi ? ` is-ai is-ai-${aiDiff}` : '');
       slot.setAttribute('aria-pressed', String(picking));
       slot.title = `Choose a cat for P${i + 1}`;
+
+      const tag = document.createElement('div');
+      tag.className = 'slot-tag';
+      tag.textContent = isAi ? `P${i + 1} · ${aiDiff === 'easy' ? 'EASY' : 'AI'}` : `P${i + 1}`;
 
       const art = document.createElement('div');
       art.className = 'slot-art';
@@ -359,20 +372,81 @@ export class PauseMenu {
       name.className = 'slot-name';
       name.textContent = BREEDS[breed].name;
 
+      // Human / AI controller segmented toggle
+      const ctrlSeg = document.createElement('div');
+      ctrlSeg.className = 'slot-ctrl-seg';
+      ctrlSeg.setAttribute('role', 'radiogroup');
+      ctrlSeg.setAttribute('aria-label', `P${i + 1} controller`);
+      const makeCtrlBtn = (label: string, wantAi: boolean) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const active = isAi === wantAi;
+        btn.className = 'slot-ctrl-btn' + (active ? ' active' : '') + (wantAi ? ' ai' : '');
+        btn.setAttribute('role', 'radio');
+        btn.setAttribute('aria-checked', String(active));
+        btn.textContent = label;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          ai.setAi(id, wantAi ? ai.getLastDifficulty(id) : null);
+          this.renderFighters();
+          this.renderScoreboard();
+        });
+        return btn;
+      };
+      ctrlSeg.append(makeCtrlBtn('Human', false), makeCtrlBtn('🤖 AI', true));
+
+      // AI difficulty sub-toggle (Easy / Smart) shown when AI is active
+      let diffSeg: HTMLDivElement | null = null;
+      if (isAi) {
+        diffSeg = document.createElement('div');
+        diffSeg.className = 'slot-diff-seg';
+        diffSeg.setAttribute('role', 'radiogroup');
+        diffSeg.setAttribute('aria-label', `P${i + 1} AI difficulty`);
+        const makeDiffBtn = (label: string, diff: 'easy' | 'smart') => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const active = aiDiff === diff;
+          btn.className = `slot-diff-btn ${diff}` + (active ? ' active' : '');
+          btn.setAttribute('role', 'radio');
+          btn.setAttribute('aria-checked', String(active));
+          btn.textContent = label;
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            ai.setAi(id, diff);
+            this.renderFighters();
+            this.renderScoreboard();
+          });
+          return btn;
+        };
+        diffSeg.append(makeDiffBtn('Easy', 'easy'), makeDiffBtn('Smart', 'smart'));
+      }
+
       const meta = document.createElement('div');
       meta.className = 'slot-meta';
       const inputLabel = document.createElement('span');
       inputLabel.className = 'slot-input';
-      inputLabel.textContent = hud.inputLabel(id);
+      inputLabel.textContent = isAi
+        ? aiDiff === 'easy'
+          ? '🤖 Easy'
+          : '🤖 Smart'
+        : hud.inputLabel(id);
       const wins = document.createElement('span');
       wins.className = 'slot-wins';
       wins.textContent = `★ ${player.wins}`;
       meta.append(inputLabel, wins);
 
-      slot.append(tag, art, name, meta);
-      slot.addEventListener('click', () => {
+      if (diffSeg) slot.append(tag, art, name, ctrlSeg, diffSeg, meta);
+      else slot.append(tag, art, name, ctrlSeg, meta);
+      const selectSlot = () => {
         this.rosterPid = id;
         this.renderFighters();
+      };
+      slot.addEventListener('click', selectSlot);
+      slot.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectSlot();
+        }
       });
       this.playerSlots.appendChild(slot);
     }
@@ -386,7 +460,11 @@ export class PauseMenu {
     const target = engine.players[pid];
     const color = PLAYER_COLORS[pid];
 
-    this.rosterTarget.textContent = `Choosing for P${pid + 1}`;
+    const targetDiff = engine.players[pid].aiDifficulty;
+    const targetLabel = targetDiff
+      ? `P${pid + 1} (${targetDiff === 'easy' ? 'Easy AI' : 'Smart AI'})`
+      : `P${pid + 1}`;
+    this.rosterTarget.textContent = `Choosing for ${targetLabel}`;
     this.rosterTarget.style.setProperty('--pc', color);
     this.roster.style.setProperty('--pc', color);
     this.rosterBio.style.setProperty('--pc', color);

@@ -1927,7 +1927,7 @@ export class PlushCat3D {
       for (const d of engine.darts) {
         if (d.ownerId === p.id && !this.seenDarts.has(d)) {
           this.seenDarts.add(d);
-          if (d.distanceTraveled < 64 && !d.hasBounced && d.stuckTimer <= 0) {
+          if (d.distanceTraveled < 64 && !d.hasBounced && !d.grounded && d.stuckTimer <= 0) {
             freshDart = d;
           }
         }

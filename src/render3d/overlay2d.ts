@@ -1,4 +1,4 @@
-import { GameEngine, MAX_ENERGY } from '../engine';
+import { GameEngine, MAX_ENERGY, SPRING_MAX_CARRY } from '../engine';
 import { BREEDS } from '../render/cat';
 import { hexToRgb, View } from '../render/view';
 import {
@@ -82,6 +82,7 @@ function rgbaFromColor(color: string, a: number): string {
  */
 export class Overlay2DHud {
   public readonly canvas: HTMLCanvasElement;
+  public showTelemetry = false;
   private readonly ctx: CanvasRenderingContext2D;
 
   private prevHp: [number, number] = [100, 100];
@@ -104,6 +105,8 @@ export class Overlay2DHud {
   private healWordCooldown: [number, number] = [0, 0];
   private healAccum: [number, number] = [0, 0];
   private buffBarLift: [number, number] = [0, 0];
+  /** Smooth 0..1 visibility for the contextual Energy bar (shown only when < 60% or eating) */
+  private energyBarVis: [number, number] = [0, 0];
   private lastSimTime = 0;
   /** Pee damage is shown separately: small yellow numbers in batches, no shake */
   private prevPeeDamage: [number, number] = [0, 0];
@@ -177,6 +180,7 @@ export class Overlay2DHud {
     this.healWordCooldown = [0, 0];
     this.healAccum = [0, 0];
     this.buffBarLift = [0, 0];
+    this.energyBarVis = [0, 0];
     this.prevHp = [engine.players[0].hp, engine.players[1].hp];
     this.syncPeeState(engine);
     this.peeDamageAccum = [0, 0];
@@ -301,7 +305,7 @@ export class Overlay2DHud {
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
-      ctx.translate(b.x, b.y - 22 * s);
+      ctx.translate(b.x, b.y - 20 * s);
       ctx.scale(s, s);
       ctx.fillStyle = 'rgba(50, 8, 36, 0.9)';
       ctx.beginPath();
@@ -546,6 +550,10 @@ export class Overlay2DHud {
           : 0;
       this.buffBarLift[p.id] +=
         (targetLift - this.buffBarLift[p.id]) * Math.min(1, dt * 14);
+
+      const wantEnergyBar = p.hp > 0 && (p.energy < 60 || p.isEating);
+      this.energyBarVis[p.id] +=
+        ((wantEnergyBar ? 1 : 0) - this.energyBarVis[p.id]) * Math.min(1, dt * 12);
 
       // Pee damage is reported by updatePeeEvents, so leave it out of the hit numbers
       const peeLostNow = Math.max(0, p.peeDamageTotal - this.prevPeeDamage[p.id]);
@@ -849,8 +857,13 @@ export class Overlay2DHud {
     // 0. Spotlight Charm: dim the room around the stage
     this.drawStageDim(ctx, engine, cameraRig, cw, ch);
 
-    // 1. Overhead HP bars, P1/P2 badges, and toy spring cooldown dials
-    // projected from each cat's 3D head-top position (gliding up cleanly when sitting upright)!
+    // 1. Minimal, contextual overhead character status:
+    //    - Always visible: Player tag + HP bar + 3 Toy Spring pips
+    //    - Contextual (only when actionable): Energy bar (< 60% or eating),
+    //      Healing Pack (tiny emerald '+' dot when carried; draining strip only while grooming),
+    //      Skill Orb (only when 100% ready, charging, or active).
+    //    - Active buffs (Zoomies / Nine Lives) are shown purely diegetically on the 3D cat.
+    const nowSec = performance.now() / 1000;
     for (const p of engine.players) {
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
       const isGlbCat =
@@ -875,102 +888,192 @@ export class Overlay2DHud {
       ctx.translate(screen.x, screen.y);
       ctx.scale(s, s);
 
-      const barW = 46;
-      const barH = 6;
-      const enBarH = 3.5;
+      const barW = 50;
+      const barH = 4.2;
+      const barGap = 1.6;
+      const enVis = this.energyBarVis[p.id];
+      const showEnergy = enVis > 0.04;
+      const enSlotH = showEnergy ? (barGap + barH) * enVis : 0;
       const hasHealPack = p.hp > 0 && p.healPackRemaining > 0.01;
-      const healBarH = hasHealPack ? 3 : 0;
-      const barGap = 1.8;
-      const totalH = barH + barGap + enBarH + (hasHealPack ? barGap + healBarH : 0);
+      const showHealBar = hasHealPack && p.isHealing;
+      const healBarH = showHealBar ? 3.2 : 0;
+      const barsH = barH + enSlotH + (showHealBar ? barGap + healBarH : 0);
       const ratio = clamp01(p.hp / Math.max(1, cfg.maxHp));
       const energyRatio = clamp01(p.energy / MAX_ENERGY);
 
+      // Universal per-stat colors (identical across all players, clearly distinct from each other):
+      // HP = Crimson Red, Energy = Amber Gold, Healing Pack = Emerald Green,
+      // Toy Springs = Sky Blue, Skill = Gold (ready) / Magenta (active).
+      const HP_TOP = '#ff5c72';
+      const HP_BOT = '#dc2626';
+      const ENERGY_COLOR = p.isEating ? '#fef08a' : energyRatio > 0.25 ? '#fbbf24' : '#f97316';
+      const SPRING_COLOR = '#38bdf8';
+
+      // Dark pill backdrop for HP (+ contextual Energy / active Heal bar)
       ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
       ctx.beginPath();
-      ctx.roundRect(-barW / 2 - 1.5, -1.5, barW + 3, totalH + 3, 4);
+      ctx.roundRect(-barW / 2 - 1.5, -1.5, barW + 3, barsH + 3, 4);
       ctx.fill();
 
-      // HP bar (top)
-      if (ratio > 0) {
-        const g = ctx.createLinearGradient(0, 0, 0, barH);
-        const base = p.isHealing ? '#34d399' : ratio > 0.35 ? p.color : '#ffbe0b';
-        g.addColorStop(0, rgbaFromColor(base, 1));
-        g.addColorStop(1, rgbaFromColor(base, 0.7));
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.roundRect(-barW / 2, 0, barW * ratio, barH, 3);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,0.35)';
-        ctx.fillRect(-barW / 2 + 1, 0.8, Math.max(0, barW * ratio - 2), 1.4);
-      }
-
-      // Energy bar (directly below HP)
-      const enY = barH + barGap;
+      // HP bar (top, universal crimson red for all players)
       ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
       ctx.beginPath();
-      ctx.roundRect(-barW / 2, enY, barW, enBarH, 2);
+      ctx.roundRect(-barW / 2, 0, barW, barH, 2);
       ctx.fill();
 
-      if (energyRatio > 0) {
-        const enColor = p.isEating
-          ? '#a9f5bb'
-          : energyRatio > 0.5
-            ? '#52e3a1'
-            : energyRatio > 0.25
-              ? '#ffd166'
-              : '#ff7b54';
-        ctx.fillStyle = enColor;
+      if (ratio > 0) {
+        const g = ctx.createLinearGradient(0, 0, 0, barH);
+        g.addColorStop(0, HP_TOP);
+        g.addColorStop(1, HP_BOT);
+        ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.roundRect(-barW / 2, enY, barW * energyRatio, enBarH, 2);
+        ctx.roundRect(-barW / 2, 0, barW * ratio, barH, 2);
         ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.32)';
+        ctx.fillRect(-barW / 2 + 1, 0.6, Math.max(0, barW * ratio - 2), 1);
       }
 
-      // Persistent Healing Pack reserve strip (visible whenever cat holds unused Healing Pack HP)
-      if (hasHealPack) {
-        const hpPackY = enY + enBarH + barGap;
+      // Contextual Energy bar (same thickness as HP; fades in only when < 60% or eating)
+      if (showEnergy) {
+        const enY = barH + barGap * enVis;
+        const curEnH = barH * enVis;
+        ctx.save();
+        ctx.globalAlpha = clamp01(enVis);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2, enY, barW, curEnH, 2);
+        ctx.fill();
+
+        if (energyRatio > 0) {
+          ctx.fillStyle = ENERGY_COLOR;
+          ctx.beginPath();
+          ctx.roundRect(-barW / 2, enY, barW * energyRatio, curEnH, 2);
+          ctx.fill();
+          if (curEnH > 2.2) {
+            ctx.fillStyle = 'rgba(255,255,255,0.28)';
+            ctx.fillRect(-barW / 2 + 1, enY + 0.6, Math.max(0, barW * energyRatio - 2), 1);
+          }
+        }
+        ctx.restore();
+      }
+
+      // Contextual Healing Pack bar (shown ONLY while actively grooming)
+      if (showHealBar) {
+        const hpPackY = barH + enSlotH + barGap;
         const packRatio = clamp01(
           p.healPackRemaining / Math.max(1, p.healPackMax || cfg.tomeHealPackAmount)
         );
-        ctx.fillStyle = 'rgba(52, 211, 153, 0.18)';
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.2)';
         ctx.beginPath();
         ctx.roundRect(-barW / 2, hpPackY, barW, healBarH, 1.5);
         ctx.fill();
-        ctx.fillStyle = p.isHealing ? '#a7f3d0' : '#34d399';
+        ctx.fillStyle = '#6ee7b7';
         ctx.beginPath();
         ctx.roundRect(-barW / 2, hpPackY, barW * packRatio, healBarH, 1.5);
         ctx.fill();
       }
 
-      // Player tag ("P1" / "P2")
+      // 3 Toy Spring ammo pips directly beneath the bar block (universal sky blue)
+      const pipY = barsH + 3.2;
+      const pipH = 3.4;
+      if (p.hp > 0) {
+        const pipGap = 3.5;
+        const pipW = (barW - pipGap * (SPRING_MAX_CARRY - 1)) / SPRING_MAX_CARRY;
+        const cdFrac = clamp01(p.dartCooldownTimer / Math.max(0.01, cfg.dartCooldown));
+        const emptyFlash = p.emptySpringFlashTimer > 0 && p.springs === 0;
+        const flashAlpha = emptyFlash ? 0.55 + 0.45 * Math.sin(nowSec * 36) : 0;
+
+        for (let i = 0; i < SPRING_MAX_CARRY; i++) {
+          const px = -barW / 2 + i * (pipW + pipGap);
+          const filled = i < p.springs;
+          const isNextOnCd = filled && i === p.springs - 1 && cdFrac > 0;
+
+          ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
+          ctx.beginPath();
+          ctx.roundRect(px - 0.8, pipY - 0.8, pipW + 1.6, pipH + 1.6, 2);
+          ctx.fill();
+
+          if (filled) {
+            if (isNextOnCd) {
+              ctx.fillStyle = rgbaFromColor(SPRING_COLOR, 0.3);
+              ctx.beginPath();
+              ctx.roundRect(px, pipY, pipW, pipH, 1.5);
+              ctx.fill();
+              ctx.fillStyle = SPRING_COLOR;
+              ctx.beginPath();
+              ctx.roundRect(px, pipY, pipW * (1 - cdFrac), pipH, 1.5);
+              ctx.fill();
+            } else {
+              ctx.fillStyle = SPRING_COLOR;
+              ctx.beginPath();
+              ctx.roundRect(px, pipY, pipW, pipH, 1.5);
+              ctx.fill();
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+              ctx.fillRect(px + 1.5, pipY + 0.5, Math.max(0, pipW - 3), 0.9);
+            }
+          } else {
+            ctx.fillStyle = emptyFlash
+              ? `rgba(255, 107, 107, ${0.45 * flashAlpha})`
+              : 'rgba(255, 255, 255, 0.08)';
+            ctx.beginPath();
+            ctx.roundRect(px, pipY, pipW, pipH, 1.5);
+            ctx.fill();
+            ctx.strokeStyle = emptyFlash
+              ? `rgba(255, 107, 107, ${0.95 * flashAlpha})`
+              : 'rgba(255, 255, 255, 0.22)';
+            ctx.lineWidth = 0.7;
+            ctx.beginPath();
+            ctx.roundRect(px, pipY, pipW, pipH, 1.5);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Player tag on the left (keeps per-player color to identify P1 vs P2)
       ctx.font = '800 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(14,16,26,0.9)';
-      const tag = p.id === 0 ? 'P1' : 'P2';
-      ctx.strokeText(tag, -barW / 2 - 4, totalH / 2);
+      const tag = p.aiDifficulty === 'easy'
+        ? `P${p.id + 1} EASY`
+        : p.isAi
+          ? `P${p.id + 1} AI`
+          : `P${p.id + 1}`;
+      ctx.strokeText(tag, -barW / 2 - 4, barsH / 2);
       ctx.fillStyle = p.color;
-      ctx.fillText(tag, -barW / 2 - 4, totalH / 2);
+      ctx.fillText(tag, -barW / 2 - 4, barsH / 2);
 
-      // Toy spring & Dash cooldown dials
+      // Right side (contextual only — completely empty during normal play!):
+      // - Glowing Skill Orb ONLY when ready (100%), charging, or active
+      // - Tiny emerald '+' dot ONLY when holding an unused Healing Pack (not currently grooming)
       if (p.hp > 0) {
-        this.drawCooldownDial(
-          ctx,
-          barW / 2 + 7,
-          totalH / 2 - 0.5,
-          p.dartCooldownTimer / Math.max(0.01, cfg.dartCooldown),
-          p.accentColor
-        );
-        if (cfg.dashEnabled) {
-          this.drawCooldownDial(
-            ctx,
-            barW / 2 + 18,
-            totalH / 2 - 0.5,
-            p.dashCooldownTimer / Math.max(0.01, cfg.dashCooldown),
-            '#72efdd'
-          );
+        let nextX = barW / 2 + 7.5;
+        const skillVisible =
+          cfg.skillsEnabled &&
+          skillForBreed(p.breed) !== null &&
+          (p.skillActive !== null || p.skillMeter >= SKILL_METER_MAX);
+        if (skillVisible) {
+          this.drawSkillDial(ctx, nextX, barsH / 2, p, cfg.skillHoldTime);
+          nextX += 11.5;
         }
-        this.drawSkillDial(ctx, barW / 2 + (cfg.dashEnabled ? 29 : 18), totalH / 2 - 0.5, p, cfg.skillHoldTime);
+        if (hasHealPack && !p.isHealing) {
+          this.drawHealPackDot(ctx, nextX, barsH / 2);
+        }
+      }
+
+      // Optional Developer Telemetry readout tucked neatly underneath
+      if (this.showTelemetry && p.hp > 0) {
+        const spd = Math.round(Math.hypot(p.vel.x, p.vel.y));
+        ctx.font = '700 7px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = 'rgba(14,16,26,0.9)';
+        const tText = `${spd} px/s`;
+        ctx.strokeText(tText, 0, pipY + pipH + 2.5);
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+        ctx.fillText(tText, 0, pipY + pipH + 2.5);
       }
 
       ctx.restore();
@@ -1328,33 +1431,23 @@ export class Overlay2DHud {
     }
   }
 
-  private drawCooldownDial(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    remaining: number,
-    color: string
-  ): void {
-    const r = 4;
-    const ready = remaining <= 0;
-    ctx.fillStyle = 'rgba(14,16,26,0.85)';
+  /** Tiny emerald '+' indicator shown beside the HP bar while carrying an unused Healing Pack. */
+  private drawHealPackDot(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    const r = 4.2;
+    ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
     ctx.beginPath();
-    ctx.arc(x, y, r + 1.4, 0, Math.PI * 2);
+    ctx.arc(x, y, r + 1.3, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = ready ? color : rgbaFromColor(color, 0.85);
+    ctx.fillStyle = '#34d399';
     ctx.beginPath();
-    if (ready) {
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-    } else {
-      const frac = 1 - clamp01(remaining);
-      ctx.moveTo(x, y);
-      ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
-      ctx.closePath();
-    }
+    ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - 2.3, y - 0.75, 4.6, 1.5);
+    ctx.fillRect(x - 0.75, y - 2.3, 1.5, 4.6);
   }
 
-  /** Skill meter dial next to the cooldown dials: fills up, glows when ready, rings while charging. */
+  /** Skill orb shown ONLY when 100% ready (pulsing gold + white hold-charge ring) or active (draining magenta). */
   private drawSkillDial(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -1501,7 +1594,7 @@ export class Overlay2DHud {
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       ctx.globalAlpha = vis;
-      ctx.translate(b.x, b.y - 22 * s);
+      ctx.translate(b.x, b.y - 20 * s);
       ctx.scale(s, s);
       const wob = Math.sin(now * 9) * 0.12;
       ctx.rotate(wob);

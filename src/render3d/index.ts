@@ -201,6 +201,10 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     }
   }
 
+  public setTelemetryVisible(visible: boolean): void {
+    this.overlay.showTelemetry = visible;
+  }
+
   public syncFromEngine(engine: GameEngine): void {
     this.ensureActiveArena(engine.arena, engine);
     this.lastSimTime = engine.simTime;
