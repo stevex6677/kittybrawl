@@ -1308,7 +1308,11 @@ export class GameEngine {
     // 1) Stop immediately & plant paws
     // 2) Crouch low, coil haunches, lock eyes on the exact target landing spot (0.20s)
     // 3) Spring along an exact parabolic arc straight onto the target surface & stick the landing!
-    if (
+    const jumpAimDir = frame.directMoveVector ?? {
+      x: Math.cos(p.facingAngle),
+      y: Math.sin(p.facingAngle),
+    };
+    const jumpTarget =
       !casting &&
       // A giant Mocha is far too heavy to jump; Hana won't break her catwalk to hop
       p.skillActive !== 'scratcher-rampage' &&
@@ -1316,7 +1320,10 @@ export class GameEngine {
       frame.jumpPressed &&
       p.jumpCooldownTimer <= 0 &&
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
-    ) {
+        ? this.computeCatJumpTarget(p, jumpAimDir.x, jumpAimDir.y)
+        : null;
+    // Jumps only fire when there is furniture to leap onto (or a ledge to hop down from)
+    if (jumpTarget) {
       p.jumpPhase = 'crouch';
       p.jumpCrouchTimer = JUMP_CROUCH_DURATION;
       p.jumpLandTimer = 0;
@@ -1326,11 +1333,7 @@ export class GameEngine {
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
 
-      const aimDir = frame.directMoveVector ?? {
-        x: Math.cos(p.facingAngle),
-        y: Math.sin(p.facingAngle),
-      };
-      const target = this.computeCatJumpTarget(p, aimDir.x, aimDir.y);
+      const target = jumpTarget;
       p.jumpTargetPos = target.pos;
       p.jumpTargetZ = target.z;
       p.jumpVaultHeight = target.vaultHeight;
@@ -1963,14 +1966,14 @@ export class GameEngine {
    * - If facing a jumpable table/sofa/bed within reach (with no solid wall blocking the path),
    *   targets a comfortable landing spot cleanly inside that furniture's top surface.
    * - If on furniture facing off the edge, targets a clean floor spot just past the edge.
-   * - If on open floor with no jumpable furniture ahead, targets a short forward pounce spot
-   *   clamped safely in front of any solid unjumpable obstacle.
+   * - Otherwise (open floor with no jumpable furniture ahead, or a hop across the same
+   *   surface) returns null: cats only jump to change level, never hop on flat ground.
    */
   private computeCatJumpTarget(
     p: PlayerState,
     dirX: number,
     dirY: number
-  ): { pos: Vec2; z: number; vaultHeight: number } {
+  ): { pos: Vec2; z: number; vaultHeight: number } | null {
     const baseAng = Math.atan2(dirY, dirX);
     const maxReach = 155;
     const step = 8;
@@ -2064,7 +2067,6 @@ export class GameEngine {
     const cx = Math.cos(baseAng);
     const cy = Math.sin(baseAng);
     if (p.z > 2) {
-      let leftFurniture = false;
       let rayVaultH = 0;
       for (let d = 20; d <= 176; d += step) {
         const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
@@ -2080,7 +2082,6 @@ export class GameEngine {
 
         const surfHere = getJumpableSurfaceAt(this.arena, probe, 2);
         if (surfHere === 0) {
-          leftFurniture = true;
           // Land comfortably past the furniture rim / backrest on the open floor
           const extra = rayVaultH > 0 ? 18 : 30;
           const floorSpot = { x: probe.x + cx * extra, y: probe.y + cy * extra };
@@ -2093,33 +2094,10 @@ export class GameEngine {
           return { pos: probe, z: 0, vaultHeight: rayVaultH };
         }
       }
-      if (!leftFurniture) {
-        // Short pounce across the same wide sofa/table surface
-        let best = { x: p.pos.x, y: p.pos.y };
-        for (let d = 16; d <= 84; d += step) {
-          const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
-          if (isSolidBlocked(probe)) break;
-          if (getJumpableSurfaceAt(this.arena, probe, -10) >= p.z - 2) {
-            best = probe;
-          } else {
-            break;
-          }
-        }
-        return { pos: best, z: p.z, vaultHeight: 0 };
-      }
     }
 
-    // 3. Open floor with no jumpable furniture ahead: short realistic forward pounce (stops before walls!)
-    let bestFloor = { x: p.pos.x, y: p.pos.y };
-    for (let d = 12; d <= 86; d += step) {
-      const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
-      const blocked = this.arena.obstacles.some((obs) =>
-        circleIntersectsRect(probe, p.radius + 3, obs)
-      );
-      if (blocked) break;
-      bestFloor = probe;
-    }
-    return { pos: bestFloor, z: 0, vaultHeight: 0 };
+    // 3. No furniture to leap onto and no edge to hop down from: flat-ground jumps do nothing
+    return null;
   }
 
   /**
@@ -2927,7 +2905,8 @@ export class GameEngine {
       // Swat pushable furniture props (water cup, TV remote, coffee mug) toward the edge!
       for (const prop of this.pushableProps) {
         if (prop.state !== 'on-surface' || prop.hitFlashTimer > 0) continue;
-        if (Math.abs(prop.z - attacker.z) > MELEE_MAX_VERTICAL_DIFF + 10) continue;
+        // Cats must be up on the same table/sofa/bed to swat its props — no reaching up from the floor
+        if (!this.isCatOnPropSurface(attacker, prop)) continue;
         const pdx = prop.pos.x - attacker.pos.x;
         const pdy = prop.pos.y - attacker.pos.y;
         const pdist = Math.hypot(pdx, pdy);
@@ -5634,6 +5613,25 @@ export class GameEngine {
       }
     }
     return null;
+  }
+
+  /** True if the cat is standing (or hovering) on top of the furniture piece holding this prop */
+  private isCatOnPropSurface(cat: PlayerState, prop: PushablePropEntity): boolean {
+    const surf = this.furnitureSurfaces.find((s) => s.obstacleIndex === prop.surfaceIndex);
+    if (!surf) return false;
+    const obs = surf.obs;
+    return (
+      cat.z >= surf.surfaceHeight - 4 &&
+      cat.pos.x >= obs.x - JUMP_SUPPORT_EDGE_PAD &&
+      cat.pos.x <= obs.x + obs.w + JUMP_SUPPORT_EDGE_PAD &&
+      cat.pos.y >= obs.y - JUMP_SUPPORT_EDGE_PAD &&
+      cat.pos.y <= obs.y + obs.h + JUMP_SUPPORT_EDGE_PAD
+    );
+  }
+
+  /** Whether pressing Jump right now while aiming along `dir` would actually launch a jump */
+  public canCatJumpToward(cat: PlayerState, dir: Vec2): boolean {
+    return this.computeCatJumpTarget(cat, dir.x, dir.y) !== null;
   }
 
   private swatPushableProp(prop: PushablePropEntity, attacker: PlayerState): void {
