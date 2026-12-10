@@ -47,8 +47,8 @@ const BREED_PITCH: Record<string, number> = {
   maodie: 0.92,
   hana: 1.1,
   mocha: 0.84,
+  coco: 1.16,
   'american-shorthair': 1,
-  ragdoll: 1.16,
 };
 
 /** HP fraction below which the battle music switches to its intense version */
@@ -539,6 +539,42 @@ export class SoundEffects implements SoundHooks {
   public onCharmBroken = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/skills/charm-broken', { x: ev.x, volume: 0.55 }, synth.charmBroken);
+  };
+
+  public onBunnyWiggle = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/bunny-wiggle', { x: ev.x, volume: 0.7 }, synth.bunnyWiggle);
+  };
+
+  public onBunnyPounce = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/bunny-pounce', { x: ev.x, volume: 0.8 }, synth.bunnyPounce);
+    this.duck(3.5, 0.35);
+  };
+
+  public onBunnyGrab = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/bunny-grab', { x: ev.x, volume: 0.85 }, synth.bunnyGrab);
+  };
+
+  public onBunnyKickHit = (ev: SoundEvent, kickIndex: number): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/bunny-kick',
+      { x: ev.x, volume: 0.78, rate: 1 + Math.min(5, kickIndex) * 0.06, jitter: 0.03 },
+      (ctx, out) => synth.bunnyKickHit(ctx, out, kickIndex)
+    );
+  };
+
+  public onBunnyLaunch = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/bunny-launch', { x: ev.x, volume: 0.92 }, synth.bunnyLaunch);
+    this.duck(6, 0.5);
+  };
+
+  public onBunnyWhiff = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/bunny-whiff', { x: ev.x, volume: 0.65 }, synth.bunnyWhiff);
   };
 
   /** Cartoon "wah-wah-wahhh" for a cat whose controls just got scrambled */

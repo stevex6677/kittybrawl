@@ -140,7 +140,9 @@ export class Hud {
               ? `📦 ${name} · ${Math.ceil(left)}s`
               : player.skillActive === 'spotlight-charm'
                 ? `💖 ${name} · ${Math.ceil(left)}s`
-                : `🌀 ${name}!`;
+                : player.skillActive === 'bunny-kick'
+                  ? `🐇 ${name}!`
+                  : `🌀 ${name}!`;
       return;
     }
     panel.skillFill.style.width = `${clampPct((player.skillMeter / SKILL_METER_MAX) * 100)}%`;

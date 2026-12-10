@@ -399,6 +399,50 @@ export const synth = {
     tone(ctx, out, 'triangle', 900, 300, 0.18, 0.07, 0.02);
   },
 
+  /** Pre-pounce butt wiggle: cute rapid paw-scuff trill */
+  bunnyWiggle(ctx: AudioContext, out: Out): void {
+    for (let i = 0; i < 4; i++) {
+      const d = i * 0.05;
+      noiseBurst(ctx, out, 0.035, 'bandpass', 1400 + i * 160, 900, 0.09, 2.2, d);
+      tone(ctx, out, 'triangle', 320 + i * 45, 420 + i * 50, 0.04, 0.04, d);
+    }
+  },
+
+  /** Predatory spring pounce: snappy whoosh + upward cat-spring boing */
+  bunnyPounce(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.14, 'bandpass', 650, 2200, 0.18, 1.2);
+    tone(ctx, out, 'sine', 240, 620, 0.16, 0.1);
+  },
+
+  /** Latching tackle thud: chunky plush wrestle impact */
+  bunnyGrab(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 165, 58, 0.14, 0.22);
+    noiseBurst(ctx, out, 0.09, 'lowpass', 700, 220, 0.2, 0.8);
+  },
+
+  /** One rapid rabbit-kick belly thump (rises slightly in pitch across the 6-hit combo!) */
+  bunnyKickHit(ctx: AudioContext, out: Out, kickIndex = 0): void {
+    const pitch = 1 + Math.min(5, kickIndex) * 0.07;
+    tone(ctx, out, 'sine', 180 * pitch, 72 * pitch, 0.08, 0.2);
+    tone(ctx, out, 'triangle', 340 * pitch, 190 * pitch, 0.06, 0.09);
+    noiseBurst(ctx, out, 0.05, 'bandpass', 1100 * pitch, 500, 0.14, 1.4);
+  },
+
+  /** Finale double-leg springboard shove: elastic boing + chunky launch boom */
+  bunnyLaunch(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 140, 48, 0.24, 0.26);
+    tone(ctx, out, 'triangle', 220, 740, 0.22, 0.13, 0.02);
+    noiseBurst(ctx, out, 0.18, 'bandpass', 1500, 420, 0.22, 0.9, 0.01);
+  },
+
+  /** Missed pounce: comical fluttering air-kick whooshes */
+  bunnyWhiff(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 220, 95, 0.12, 0.12);
+    for (let i = 0; i < 4; i++) {
+      noiseBurst(ctx, out, 0.06, 'bandpass', 950 + i * 110, 450, 0.11, 1.8, 0.08 + i * 0.11);
+    }
+  },
+
   /** Descending "wah-wah-wahhh" (sad trombone), then a wobbly dizzy warble */
   confused(ctx: AudioContext, out: Out, delay = 0): void {
     tone(ctx, out, 'triangle', 392, 370, 0.2, 0.08, delay);

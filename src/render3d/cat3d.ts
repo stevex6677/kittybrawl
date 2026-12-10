@@ -11,6 +11,7 @@ import {
 } from './furMaterial';
 import { peeBeats, QuadrupedGlbRig } from './catGlbRig';
 import { charmBeats, hissBeats, rampageBeats, SCARE_PEE, SCRATCHER_RAMPAGE } from '../skills';
+import { CocoGlbRig } from './cocoGlb';
 import { HanaGlbRig } from './hanaGlb';
 import { MakiGlbRig } from './makiGlb';
 import { MaodieGlbRig } from './maodieGlb';
@@ -1664,7 +1665,8 @@ export class PlushCat3D {
       breed !== 'maki' &&
       breed !== 'maodie' &&
       breed !== 'hana' &&
-      breed !== 'mocha'
+      breed !== 'mocha' &&
+      breed !== 'coco'
     ) {
       return null;
     }
@@ -1679,7 +1681,9 @@ export class PlushCat3D {
               ? new MaodieGlbRig()
               : breed === 'hana'
                 ? new HanaGlbRig()
-                : new MochaGlbRig();
+                : breed === 'mocha'
+                  ? new MochaGlbRig()
+                  : new CocoGlbRig();
       this.poseRoot.add(rig.group);
       this.glbRigs[breed] = rig;
     }
@@ -2017,6 +2021,10 @@ export class PlushCat3D {
     this.charmedSmooth += (rawCharmed - this.charmedSmooth) * (1 - Math.exp(-animSimDt * 6));
     const charmedAmt = alive ? clamp01(this.charmedSmooth) : 0;
 
+    // Coco's Bunny Kick (兔子蹬): caster choreography and pinned victim flail
+    const bunnyActive = alive && p.skillActive === 'bunny-kick' && p.bunnyKickPhase !== 'none';
+    const bunnyGrabbed = alive && p.bunnyGrabbedBy !== null;
+
     // Subtle low-energy fatigue factor (0 when energy >= 30, rises gently to 1 at 0)
     const tired = alive ? clamp01((30 - p.energy) / 30) : 0;
 
@@ -2029,7 +2037,7 @@ export class PlushCat3D {
       this.idleSettleTimer = 1;
     } else if (
       isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
-      rampaging || diva
+      rampaging || diva || bunnyActive || bunnyGrabbed
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -2048,6 +2056,8 @@ export class PlushCat3D {
           hissT < 0 &&
           !rampaging &&
           !diva &&
+          !bunnyActive &&
+          !bunnyGrabbed &&
           this.idleSettleTimer >= 0.06)) &&
       !this.scratchActive &&
       !this.throwActive;
@@ -2502,15 +2512,25 @@ export class PlushCat3D {
       const eatSpinePitch = -0.26 * eat + lickHeadDip * 0.025 * eat;
 
       this.bodyGroup.position.set(bodyX, bodyY, crouchWiggle * 1.25);
+      // Procedural plush cat (e.g. American Shorthair) pinned by Coco's Bunny Kick:
+      // roll onto side, jolt on each kick thump, and flail limbs in panic!
+      const grabRecoil = bunnyGrabbed ? Math.exp(-Math.max(0, p.bunnyKickHitAge) * 14) : 0;
+      const grabSquirm = bunnyGrabbed ? Math.sin(time * 22 + p.id) : 0;
+      const grabRollX = bunnyGrabbed ? -1.42 + 0.16 * grabSquirm + 0.18 * grabRecoil : 0;
+      if (bunnyGrabbed) {
+        this.bodyGroup.position.set(bodyX - 3.2 * grabRecoil, 10.5 + 1.8 * grabRecoil, grabSquirm * 1.4);
+      }
       this.bodyGroup.rotation.set(
         (waddleRoll + actionRollX) * (1 - sit * 0.7) * (1 - eat * 0.8) +
-          crouchWiggle * 0.16,
+          crouchWiggle * 0.16 +
+          grabRollX,
         0,
         sprintPitch * (1 - sit) * (1 - eat) +
           sitSpinePitch +
           eatSpinePitch +
           actionPitchZ +
-          jumpSpinePitch
+          jumpSpinePitch +
+          (bunnyGrabbed ? 0.16 - 0.18 * grabRecoil : 0)
       );
       this.bodyGroup.scale.set(
         1 +
@@ -3024,6 +3044,16 @@ export class PlushCat3D {
             1 + 0.06 * sit
           );
         }
+        if (bunnyGrabbed) {
+          const flail = Math.sin(time * (leg.front ? 27 : 29) + side * 1.7 + (leg.front ? 0 : 1.1));
+          leg.pivot.position.set(leg.baseX, 11.2, side * (leg.front ? 6.5 : 7.0));
+          leg.pivot.rotation.set(
+            -1.42 + side * 0.45,
+            side * 0.25 * flail,
+            (leg.front ? 0.85 : 0.55) + 0.65 * flail
+          );
+          leg.pivot.scale.set(1, 1.05, 1);
+        }
       }
 
       // Expressive springy Bezier tail:
@@ -3240,6 +3270,8 @@ export class PlushCat3D {
             : null,
           diva: diva ? { stand: cb.stand, pose: cb.pose } : null,
           charmed: charmedAmt,
+          bunnyKick: bunnyActive ? { phase: p.bunnyKickPhase, t: p.bunnyKickPhaseTimer } : null,
+          bunnyGrabbed: bunnyGrabbed ? { hitAge: p.bunnyKickHitAge } : null,
           hurt,
           wet,
           turnLean,
@@ -3370,7 +3402,8 @@ export class PlushCat3D {
       p.breed === 'maki' ||
       p.breed === 'maodie' ||
       p.breed === 'hana' ||
-      p.breed === 'mocha';
+      p.breed === 'mocha' ||
+      p.breed === 'coco';
     const breedScale = BREEDS[p.breed].scale;
     const headFwd = isGlbCat ? 6 : 12 * (1 - sit * 0.45);
     const headTopY = isGlbCat ? 55 * breedScale : 46 + sit * 10;

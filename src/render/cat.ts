@@ -180,23 +180,23 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
     tailRadius: 6.4,
     ruff: true,
   },
-  ragdoll: {
-    name: 'Ragdoll',
-    blurb: 'Seal mitted. Blue eyes, floppy, secretly fierce.',
-    scale: 1.06,
-    fluff: 0.55,
+  coco: {
+    name: 'Coco',
+    blurb: 'Seal bicolor Ragdoll. Sapphire-blue eyes, snow-white ruff, plush plume tail.',
+    scale: 1.08,
+    fluff: 0.64,
     furLight: '#fffcf6',
-    furMid: '#f1e6d6',
-    furDark: '#cbb495',
+    furMid: '#e6d6c3',
+    furDark: '#6b4d3a',
     belly: '#ffffff',
     stripe: null,
     point: '#5a4033',
     mitts: true,
-    eye: '#3fb0ff',
-    eyeDark: '#1662b8',
-    nose: '#cf8a8a',
+    eye: '#4db8ff',
+    eyeDark: '#1b64b5',
+    nose: '#ef8ea3',
     earTufts: false,
-    tailRadius: 5.2,
+    tailRadius: 5.8,
     ruff: true,
   },
 };
@@ -207,8 +207,8 @@ export const BREED_ORDER: CatBreed[] = [
   'maodie',
   'hana',
   'mocha',
+  'coco',
   'american-shorthair',
-  'ragdoll',
 ];
 
 const OUTLINE = '#3a2a33';
@@ -1264,6 +1264,7 @@ const PHOTO_PORTRAIT_FILES: Partial<Record<CatBreed, string>> = {
   maodie: 'models/maodie-portrait.png',
   hana: 'models/hana-portrait.png',
   mocha: 'models/mocha-portrait.png',
+  coco: 'models/coco-portrait.png',
 };
 
 const portraitImages = new Map<CatBreed, HTMLImageElement>();

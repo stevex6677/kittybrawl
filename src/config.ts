@@ -85,6 +85,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   charmSkillDuration: 7,
   charmRadius: 150,
   charmMaxTime: 2.5,
+  bunnyKickRange: 240,
+  bunnyKickDamage: 36,
+  bunnyKickDuration: 1.25,
 
   // Bombs
   bombDamage: 28,

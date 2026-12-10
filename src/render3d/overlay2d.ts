@@ -50,6 +50,8 @@ const HISSED_WORDS = ['WHA?!', 'HUH?!', 'RUDE!', '@#$%!', 'MY EARS!', 'SO MEAN!'
 const CONFUSED_WORDS = ['WRONG WAY!', 'WHICH WAY?!', 'UP IS DOWN?!', 'HUH??', 'LEFT IS RIGHT?!', 'WHEEE?'];
 const CONFUSED_COLOR = '#8b5cf6';
 const BONK_WORDS = ['BONK!', 'THWACK!', 'WHAP!', 'CARDBOARD?!', 'SMACK!', 'OOF!'];
+const BUNNY_KICK_WORDS = ['THUMP!', 'KICK!', 'MY BELLY!', 'STOP!!', 'BUNNY FEET!', 'OW OW OW!'];
+const BUNNY_WHIFF_WORDS = ['AIR KICK?!', 'GREEBLES?!', 'WHIFF!'];
 const CHARMED_WORDS = ['WOW\u2026', '\u2665 SO PRETTY \u2665', 'MRRROW~', '*STARES*', 'SHE\u2019S A STAR!', '\u2665\u2665\u2665'];
 const UNCHARMED_WORDS = ['WAIT, WHAT?!', 'SNAP OUT OF IT!', 'HUH?!', 'WHERE AM I?', 'NOT AGAIN!'];
 
@@ -113,6 +115,9 @@ export class Overlay2DHud {
   private wasScared: [boolean, boolean] = [false, false];
   private lastHissedCount: [number, number] = [0, 0];
   private lastBonkedCount: [number, number] = [0, 0];
+  private lastBunnyKickCount: [number, number] = [0, 0];
+  private lastBunnyLaunchCount: [number, number] = [0, 0];
+  private lastBunnyWhiffCount: [number, number] = [0, 0];
   private lastCharmedCount: [number, number] = [0, 0];
   private lastCharmBreakCount: [number, number] = [0, 0];
   private seenSlamWaves = new Set<number>();
@@ -195,6 +200,9 @@ export class Overlay2DHud {
     ];
     this.lastHissedCount = [engine.players[0].hissedCount, engine.players[1].hissedCount];
     this.lastBonkedCount = [engine.players[0].bonkedCount, engine.players[1].bonkedCount];
+    this.lastBunnyKickCount = [engine.players[0].bunnyKickCount, engine.players[1].bunnyKickCount];
+    this.lastBunnyLaunchCount = [engine.players[0].bunnyKickLaunchCount, engine.players[1].bunnyKickLaunchCount];
+    this.lastBunnyWhiffCount = [engine.players[0].bunnyKickWhiffCount, engine.players[1].bunnyKickWhiffCount];
     this.seenSlamWaves = new Set(engine.slamWaves.map((w) => w.id));
     this.lastCharmedCount = [engine.players[0].charmedCount, engine.players[1].charmedCount];
     this.lastCharmBreakCount = [engine.players[0].charmBreakCount, engine.players[1].charmBreakCount];
@@ -297,7 +305,7 @@ export class Overlay2DHud {
         ctx.fill();
       }
       // Countdown badge over the HP bar
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha'].includes(p.breed);
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco'].includes(p.breed);
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
@@ -325,6 +333,63 @@ export class Overlay2DHud {
       ctx.fillStyle = '#ffb3d6';
       ctx.fillText(label, 19, 0.5);
       ctx.restore();
+    }
+  }
+
+  /** Rapid comic "THUMP!/MY BELLY!" on each bunny kick, "YEET!" on launch, "AIR KICK?!" on whiff. */
+  private updateBunnyKickEvents(engine: GameEngine): void {
+    for (const p of engine.players) {
+      const victim = p.bunnyKickTarget !== null ? engine.players[p.bunnyKickTarget] : null;
+      if (p.bunnyKickCount > this.lastBunnyKickCount[p.id]) {
+        const at = victim ?? p;
+        // Pop comic callout on every other rapid kick so the screen stays punchy and readable
+        if (p.bunnyKickCount % 2 === 1) {
+          this.texts.push({
+            worldX: at.pos.x + (Math.random() - 0.5) * 26,
+            worldY: at.z + 64 + Math.random() * 14,
+            worldZ: at.pos.y,
+            vx: (Math.random() - 0.5) * 42,
+            text: this.pick(BUNNY_KICK_WORDS),
+            color: '#7dd3fc',
+            life: 0,
+            max: 0.78,
+            comic: true,
+          });
+        }
+      }
+      this.lastBunnyKickCount[p.id] = p.bunnyKickCount;
+
+      if (p.bunnyKickLaunchCount > this.lastBunnyLaunchCount[p.id]) {
+        const fx = Math.cos(p.facingAngle);
+        const fy = Math.sin(p.facingAngle);
+        this.texts.push({
+          worldX: p.pos.x + fx * 30,
+          worldY: p.z + 72,
+          worldZ: p.pos.y + fy * 30,
+          vx: fx * 55,
+          text: 'YEET!',
+          color: '#38bdf8',
+          life: 0,
+          max: 1.05,
+          comic: true,
+        });
+      }
+      this.lastBunnyLaunchCount[p.id] = p.bunnyKickLaunchCount;
+
+      if (p.bunnyKickWhiffCount > this.lastBunnyWhiffCount[p.id]) {
+        this.texts.push({
+          worldX: p.pos.x,
+          worldY: p.z + 68,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 22,
+          text: this.pick(BUNNY_WHIFF_WORDS),
+          color: '#cbd5e1',
+          life: 0,
+          max: 0.95,
+          comic: true,
+        });
+      }
+      this.lastBunnyWhiffCount[p.id] = p.bunnyKickWhiffCount;
     }
   }
 
@@ -656,6 +721,7 @@ export class Overlay2DHud {
     this.updateHissEvents(engine, simDt);
     this.updateBonkEvents(engine);
     this.updateCharmEvents(engine);
+    this.updateBunnyKickEvents(engine);
 
     // Pop a joyful dinner-bell callout whenever the Automatic Feeder starts dispensing food
     this.feederHintTimer = Math.max(0, this.feederHintTimer - simDt);
@@ -858,7 +924,8 @@ export class Overlay2DHud {
         p.breed === 'maki' ||
         p.breed === 'maodie' ||
         p.breed === 'hana' ||
-        p.breed === 'mocha';
+        p.breed === 'mocha' ||
+        p.breed === 'coco';
       const breedScale = BREEDS[p.breed].scale;
       const baseOverhead =
         p.hp <= 0 ? 42 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit;
@@ -1495,7 +1562,7 @@ export class Overlay2DHud {
       }
 
       // Badge: swapped arrows with a draining ring and seconds left
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha'].includes(p.breed);
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco'].includes(p.breed);
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
@@ -1656,10 +1723,20 @@ export class Overlay2DHud {
     const hiss = kind === 'hissteria';
     const club = kind === 'scratcher-rampage';
     const charm = kind === 'spotlight-charm';
+    const bunny = kind === 'bunny-kick';
     const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
-    g.addColorStop(0, pee ? '#fffbe0' : hiss ? '#fff1e0' : club ? '#fff4e2' : charm ? '#fff0f7' : '#ffffff');
-    g.addColorStop(0.45, pee ? '#ffe066' : hiss ? '#ffb066' : club ? '#e2b47a' : charm ? '#ff9ccb' : '#d9d0c4');
-    g.addColorStop(1, pee ? '#e0a800' : hiss ? '#e0552a' : club ? '#94602c' : charm ? '#d6337f' : '#8b857e');
+    g.addColorStop(
+      0,
+      pee ? '#fffbe0' : hiss ? '#fff1e0' : club ? '#fff4e2' : charm ? '#fff0f7' : bunny ? '#f0f9ff' : '#ffffff'
+    );
+    g.addColorStop(
+      0.45,
+      pee ? '#ffe066' : hiss ? '#ffb066' : club ? '#e2b47a' : charm ? '#ff9ccb' : bunny ? '#7dd3fc' : '#d9d0c4'
+    );
+    g.addColorStop(
+      1,
+      pee ? '#e0a800' : hiss ? '#e0552a' : club ? '#94602c' : charm ? '#d6337f' : bunny ? '#0284c7' : '#8b857e'
+    );
     ctx.fillStyle = g;
     ctx.fillText(title, 0, 0);
     const sub = `P${caster.id + 1} ${BREEDS[caster.breed].name.toUpperCase()}`;
@@ -1677,13 +1754,28 @@ export class Overlay2DHud {
           ? 'HE GOT BIG. RUN!'
           : charm
             ? 'DON\u2019T LOOK AT HER!'
-            : 'WATCH THE SHADOWS!';
+            : bunny
+              ? 'RABBIT FEET ENGAGED!'
+              : 'WATCH THE SHADOWS!';
       if (hiss) {
         const caught = engine.players.some((o) => o.id !== caster.id && o.reversedTimer > 0);
         hint = t < HISSTERIA.blastAt + 0.05 ? '' : caught ? 'CONTROLS REVERSED!' : '\u2026WHIFF.';
       }
+      if (bunny && caster.bunnyKickPhase === 'whiff') {
+        hint = '\u2026KICKING EMPTY AIR?!';
+      }
       ctx.strokeText(hint, 0, size * 0.68);
-      ctx.fillStyle = pee ? '#fff3b0' : hiss ? '#ffd2b0' : club ? '#f3d9b5' : charm ? '#ffc4e1' : '#ffe7b3';
+      ctx.fillStyle = pee
+        ? '#fff3b0'
+        : hiss
+          ? '#ffd2b0'
+          : club
+            ? '#f3d9b5'
+            : charm
+              ? '#ffc4e1'
+              : bunny
+                ? '#bae6fd'
+                : '#ffe7b3';
       ctx.fillText(hint, 0, size * 0.68);
     }
     ctx.restore();

@@ -7,8 +7,8 @@ export type CatBreed =
   | 'maodie'
   | 'hana'
   | 'mocha'
-  | 'american-shorthair'
-  | 'ragdoll';
+  | 'coco'
+  | 'american-shorthair';
 
 export interface Vec2 {
   x: number;
@@ -163,6 +163,12 @@ export interface GameConfig {
   charmRadius: number;
   /** Longest a single cat stays charmed (s; shorter when several are charmed at once) */
   charmMaxTime: number;
+  /** Coco's Bunny Kick: max pounce lock-on range to the closest opponent (px) */
+  bunnyKickRange: number;
+  /** Coco's Bunny Kick: total damage across the rapid kicks and launch finisher */
+  bunnyKickDamage: number;
+  /** Coco's Bunny Kick: how long the rapid belly-kick flurry lasts (s) */
+  bunnyKickDuration: number;
 
   // Map Bombs
   bombDamage: number;
@@ -477,12 +483,38 @@ export interface PlayerState {
   charmedCount: number;
   charmBreakCount: number;
 
+  // Coco's Bunny Kick (兔子蹬)
+  /** Active phase of Coco's Bunny Kick skill */
+  bunnyKickPhase: BunnyKickPhase;
+  /** Seconds elapsed in the current Bunny Kick phase */
+  bunnyKickPhaseTimer: number;
+  /** Opponent Coco locked onto or is actively grappling */
+  bunnyKickTarget: PlayerId | null;
+  /** Increments on every rapid belly-kick hit (VFX + callouts detect fresh kicks) */
+  bunnyKickCount: number;
+  /** Increments when the finale double-leg shove launches the victim */
+  bunnyKickLaunchCount: number;
+  /** Increments when Coco misses the pounce and flops into kicking empty air */
+  bunnyKickWhiffCount: number;
+  /** Who currently has this cat pinned in a Bunny Kick grapple, or null */
+  bunnyGrabbedBy: PlayerId | null;
+  /** Seconds since this cat last took a Bunny Kick thump (drives recoil jolt) */
+  bunnyKickHitAge: number;
+
   /** Last skill this cat cast and seconds since (banner keeps playing after short skills end) */
   lastSkillCast: CatSkillKind | null;
   skillCastAge: number;
 }
 
-export type CatSkillKind = 'hairball-storm' | 'scare-pee' | 'hissteria' | 'scratcher-rampage' | 'spotlight-charm';
+export type BunnyKickPhase = 'none' | 'wiggle' | 'pounce' | 'kick' | 'whiff' | 'launch' | 'recover';
+
+export type CatSkillKind =
+  | 'hairball-storm'
+  | 'scare-pee'
+  | 'hissteria'
+  | 'scratcher-rampage'
+  | 'spotlight-charm'
+  | 'bunny-kick';
 
 /** The finale ground slam of Mocha's Scratcher Rampage (visual shockwave; the hit is instant) */
 export interface SlamWave {
