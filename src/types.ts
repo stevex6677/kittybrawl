@@ -12,7 +12,7 @@ export type CatBreed =
   | 'mocha'
   | 'coco'
   | 'pico'
-  | 'american-shorthair';
+  | 'momo';
 
 export interface Vec2 {
   x: number;
@@ -173,6 +173,12 @@ export interface GameConfig {
   bunnyKickDuration: number;
   /** Pico's Zoomies Yowl: duration of the Zoomies Fury buff granted to Pico and teammates (s) */
   zoomiesYowlDuration: number;
+  /** Momo's Roomba Ride: total duration of riding the robot vacuum (s) */
+  roombaDuration: number;
+  /** Momo's Roomba Ride: fixed movement speed multiplier of Max Speed (ignores Energy & floor slows) */
+  roombaSpeedMult: number;
+  /** Momo's Roomba Ride: bumper ram damage when colliding with an opponent at cruising speed */
+  roombaBumpDamage: number;
 
   // Map Bombs
   bombDamage: number;
@@ -538,6 +544,14 @@ export interface PlayerState {
   /** Seconds since this cat last took a Bunny Kick thump (drives recoil jolt) */
   bunnyKickHitAge: number;
 
+  // Momo's Roomba Ride (扫地机器人骑士)
+  /** Increments on every Roomba bumper ram hit (VFX, bumper recoil & callouts detect fresh bonks) */
+  roombaBumpCount: number;
+  /** Seconds since the last Roomba bumper impact (drives physical front-bumper spring recoil & LED flash) */
+  roombaBumpAge: number;
+  /** Increments when a Water Balloon short-circuits Momo's Roomba */
+  roombaZapCount: number;
+
   /** Last skill this cat cast and seconds since (banner keeps playing after short skills end) */
   lastSkillCast: CatSkillKind | null;
   skillCastAge: number;
@@ -552,7 +566,8 @@ export type CatSkillKind =
   | 'scratcher-rampage'
   | 'spotlight-charm'
   | 'bunny-kick'
-  | 'zoomies-yowl';
+  | 'zoomies-yowl'
+  | 'roomba-ride';
 
 /** Expanding 360° sound-wave ring from Pico's "老吴老吴" Zoomies Yowl (visual; buff lands on beat 2) */
 export interface YowlWave {

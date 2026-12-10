@@ -97,6 +97,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   bunnyKickDamage: 36,
   bunnyKickDuration: 1.25,
   zoomiesYowlDuration: 12,
+  roombaDuration: 11,
+  roombaSpeedMult: 1.2,
+  roombaBumpDamage: 10,
 
   // Bombs
   bombDamage: 28,

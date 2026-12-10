@@ -16,6 +16,7 @@ import { BunnyKick3D } from './bunnyKick3d';
 import { Spotlight3D } from './spotlight3d';
 import { ScarePee3D } from './scarePee3d';
 import { ZoomiesYowl3D } from './zoomiesYowl3d';
+import { Roomba3D } from './roomba3d';
 import { Overlay2DHud } from './overlay2d';
 import {
   IRenderer3D,
@@ -53,6 +54,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly spotlight: Spotlight3D;
   private readonly bunnyKick: BunnyKick3D;
   private readonly zoomiesYowl: ZoomiesYowl3D;
+  private readonly roombaVfx: Roomba3D;
   private readonly ambientMotes: GpuAmbientMotes3D;
   private readonly overlay: Overlay2DHud;
 
@@ -165,6 +167,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.zoomiesYowl = new ZoomiesYowl3D();
     this.scene.add(this.zoomiesYowl.root);
 
+    this.roombaVfx = new Roomba3D();
+    this.scene.add(this.roombaVfx.root);
+
     this.applyQualityPreset(this.quality);
     this.syncFromEngine(initialEngine);
     this.setVisible(true);
@@ -197,6 +202,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.propsVfx.clearTransient();
     this.hairballStorm.clearTransient(engine);
     this.scarePee.clearTransient(engine);
+    this.roombaVfx.clearTransient(engine);
     this.overlay.clearTransient(engine);
     this.cameraRig.reset();
   }
@@ -399,6 +405,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.spotlight.update(engine, this.time);
     this.bunnyKick.update(engine, simDt, this.time);
     this.zoomiesYowl.update(engine, this.time);
+    this.roombaVfx.update(engine, simDt);
 
     // Render 3D pass
     this.renderer.info.reset();
@@ -456,6 +463,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.spotlight.dispose();
     this.bunnyKick.dispose();
     this.zoomiesYowl.dispose();
+    this.roombaVfx.dispose();
     this.furTex.dispose();
     this.shadowTex.dispose();
     this.ambientMotes.dispose();

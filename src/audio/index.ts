@@ -8,7 +8,7 @@
  * loading falls back to a code-made sound from ./synth, so the game is never silent.
  */
 import type { GameEngine, HitCause, SoundEvent, SoundHooks } from '../engine';
-import type { CatBreed, CatBuffKind, PlayerId, PushablePropKind } from '../types';
+import type { CatBuffKind, PlayerId, PushablePropKind } from '../types';
 import { AudioLibrary } from './library';
 import { MusicLoop } from './music';
 import { synth } from './synth';
@@ -40,7 +40,7 @@ const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: st
 const FALLBACK_MUSIC = 'living-room';
 
 /** Cats without their own voice files borrow this one at a different pitch */
-const VOICE_FALLBACK_BREED: CatBreed = 'american-shorthair';
+const VOICE_FALLBACK_BREED = 'american-shorthair';
 const BREED_PITCH: Record<string, number> = {
   milky: 1.05,
   maki: 0.96,
@@ -49,7 +49,7 @@ const BREED_PITCH: Record<string, number> = {
   mocha: 0.84,
   coco: 1.16,
   pico: 0.94,
-  'american-shorthair': 1,
+  momo: 1,
 };
 
 /** HP fraction below which the battle music switches to its intense version */
@@ -379,6 +379,8 @@ export class SoundEffects implements SoundHooks {
     } else if (cause === 'hairball') {
       // The plop plays in onHairballLand; the cat shakes the hairball "hat" off a moment later
       this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.5, delay: 1.0, rate: 1.1 });
+    } else if (cause === 'roomba') {
+      // Bumper thock & beep-boop play in onRoombaBump
     } else {
       // The burst itself plays in onBombExplode; the soaked cat shakes off afterwards
       this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.6, delay: 0.45 });
@@ -615,6 +617,32 @@ export class SoundEffects implements SoundHooks {
       );
       this.duck(6, 0.85);
     }
+  };
+
+  public onRoombaStart = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/roomba-start', { x: ev.x, volume: 0.85 }, synth.roombaStart);
+    this.duck(4, 0.45);
+  };
+
+  public onRoombaBump = (ev: SoundEvent, hitCat: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/roomba-bump',
+      { x: ev.x, volume: hitCat ? 0.85 : 0.65, jitter: 0.06 },
+      (c, o) => synth.roombaBump(c, o, hitCat)
+    );
+    if (hitCat) this.duck(3, 0.2);
+  };
+
+  public onRoombaEnd = (ev: SoundEvent, zapped: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      zapped ? 'sfx/skills/roomba-zap' : 'sfx/skills/roomba-end',
+      { x: ev.x, volume: zapped ? 0.9 : 0.72 },
+      (c, o) => synth.roombaEnd(c, o, zapped)
+    );
+    if (zapped) this.duck(5, 0.4);
   };
 
   /** Cartoon "wah-wah-wahhh" for a cat whose controls just got scrambled */

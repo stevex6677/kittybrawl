@@ -51,6 +51,7 @@ import {
   isPlantedNow,
   isPlantedSkill,
   peePuddleSize,
+  ROOMBA_RIDE,
   SCARE_PEE,
   SCRATCHER_RAMPAGE,
   rampageBeats,
@@ -68,7 +69,16 @@ export interface SoundEvent {
   breed?: CatBreed;
 }
 
-export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball' | 'hiss' | 'scratcher' | 'slam' | 'bunny-kick';
+export type HitCause =
+  | 'melee'
+  | 'spring'
+  | 'balloon'
+  | 'hairball'
+  | 'hiss'
+  | 'scratcher'
+  | 'slam'
+  | 'bunny-kick'
+  | 'roomba';
 
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
@@ -150,6 +160,12 @@ export interface SoundHooks {
    * Fires on beat 1 (`yowl1`, "老吴~") and beat 2 (`rally`, "老吴——!!" team Zoomies burst).
    */
   onZoomiesYowl?: (ev: SoundEvent, phase: 'yowl1' | 'rally') => void;
+  /** Momo summons the robot vacuum with a cheerful startup chime & motor spin-up */
+  onRoombaStart?: (ev: SoundEvent) => void;
+  /** Momo's Roomba bumper rams an opponent or smashes a floor box */
+  onRoombaBump?: (ev: SoundEvent, hitCat: boolean) => void;
+  /** Momo's Roomba powers down normally (`zapped = false`) or short-circuits from a water balloon (`zapped = true`) */
+  onRoombaEnd?: (ev: SoundEvent, zapped: boolean) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -370,6 +386,11 @@ export class GameEngine {
   private yowlRallyDone: [boolean, boolean] = [false, false];
   /** Per cat: live trajectory & kick-tick state for Coco's Bunny Kick */
   private bunnyState: (BunnyKickRuntimeState | null)[] = [null, null];
+  /** Per rider -> opponent cooldown (s) between Roomba bumper rams */
+  private roombaBumpCooldown: [number[], number[]] = [
+    [0, 0],
+    [0, 0],
+  ];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
   private hitstopInputBuffer: [
     { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
@@ -505,6 +526,9 @@ export class GameEngine {
       bunnyKickWhiffCount: 0,
       bunnyGrabbedBy: null,
       bunnyKickHitAge: 99,
+      roombaBumpCount: 0,
+      roombaBumpAge: 99,
+      roombaZapCount: 0,
       lastSkillCast: null,
       skillCastAge: 99,
     };
@@ -941,6 +965,9 @@ export class GameEngine {
         if (impactSpeed >= WALL_BUMP_MIN_SPEED) {
           this.wallBumpCooldown[p.id] = 0.35;
           this.sounds.onWallBump?.(this.soundAt(p.pos, p), impactSpeed);
+          if (p.skillActive === 'roomba-ride') {
+            p.roombaBumpAge = 0;
+          }
         }
       }
 
@@ -988,14 +1015,25 @@ export class GameEngine {
         }
       }
 
-      // Soft collision with intact floor mystery boxes (cats can walk around or jump over them)
+      // Soft collision with intact floor mystery boxes (cats can walk around or jump over them;
+      // Momo cruising on his Roomba smashes right through them!)
       if (p.z < 24) {
-        for (const box of this.boxes) {
+        const roombaCruising =
+          p.skillActive === 'roomba-ride' &&
+          !isPlantedNow(p) &&
+          Math.hypot(p.vel.x, p.vel.y) >= ROOMBA_RIDE.bumpMinSpeed;
+        for (const box of [...this.boxes]) {
           const bdx = p.pos.x - box.pos.x;
           const bdy = p.pos.y - box.pos.y;
           const minDist = p.radius + box.radius;
           const distSq = bdx * bdx + bdy * bdy;
           if (distSq > 1e-6 && distSq < minDist * minDist) {
+            if (roombaCruising) {
+              p.roombaBumpAge = 0;
+              this.sounds.onRoombaBump?.(this.soundAt(box.pos, p), false);
+              this.breakBox(box, p);
+              continue;
+            }
             const dist = Math.sqrt(distSq);
             const nx = bdx / dist;
             const ny = bdy / dist;
@@ -1223,15 +1261,24 @@ export class GameEngine {
     }
 
     // Combined Energy + Zoomies Fury speed & attack multiplier
+    const ridingRoomba = p.skillActive === 'roomba-ride';
     const statScale = this.getEffectiveStatScale(p);
     const slowScale =
       (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
       (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
       (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
       (p.skillActive === 'spotlight-charm' ? SPOTLIGHT_CHARM.walkSpeedScale : 1);
-    const effectiveMaxSpeed = this.config.maxSpeed * statScale * slowScale;
-    const effectiveDashSpeed = this.config.dashSpeed * statScale * slowScale;
-    const effectiveTapImpulse = this.config.tapImpulse * statScale;
+    // Momo's Roomba Ride runs at a fixed multiple of Max Speed (default 1.2x), unaffected by Energy or floor slows
+    const roombaMult = Math.max(0.5, this.config.roombaSpeedMult);
+    const effectiveMaxSpeed = ridingRoomba
+      ? this.config.maxSpeed * roombaMult
+      : this.config.maxSpeed * statScale * slowScale;
+    const effectiveDashSpeed = ridingRoomba
+      ? this.config.dashSpeed * roombaMult
+      : this.config.dashSpeed * statScale * slowScale;
+    const effectiveTapImpulse = ridingRoomba
+      ? this.config.tapImpulse * roombaMult
+      : this.config.tapImpulse * statScale;
 
     // Facing direction changes from eating focus, stick/arrow input, OR gesture angular velocity
     // (locked onto the jump target during pre-jump crouch & ballistic flight so the cat aims realistically!)
@@ -1288,9 +1335,10 @@ export class GameEngine {
     // 3) Spring along an exact parabolic arc straight onto the target surface & stick the landing!
     if (
       !casting &&
-      // A giant Mocha is far too heavy to jump; Hana won't break her catwalk to hop
+      // A giant Mocha is far too heavy to jump; Hana won't break her catwalk; Roombas stay grounded
       p.skillActive !== 'scratcher-rampage' &&
       p.skillActive !== 'spotlight-charm' &&
+      p.skillActive !== 'roomba-ride' &&
       frame.jumpPressed &&
       p.jumpCooldownTimer <= 0 &&
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
@@ -3188,6 +3236,7 @@ export class GameEngine {
       if (p.skillActive === 'spotlight-charm') this.updateSpotlightCharm(p);
       if (bunny) this.updateBunnyKick(p, dt);
       if (yowl) this.updateZoomiesYowl(p);
+      if (p.skillActive === 'roomba-ride') this.updateRoombaRide(p, dt);
       if (p.skillActive && p.skillTimer >= p.skillDuration) {
         this.endSkill(p);
         return { ...idle, consumedSpecial };
@@ -3264,7 +3313,12 @@ export class GameEngine {
                   BUNNY_KICK.recoverDur
                 : kind === 'zoomies-yowl'
                   ? ZOOMIES_YOWL.duration
-                  : HAIRBALL_STORM.duration;
+                  : kind === 'roomba-ride'
+                    ? Math.max(
+                        ROOMBA_RIDE.mountEnd + ROOMBA_RIDE.dismountLen + 1,
+                        this.config.roombaDuration
+                      )
+                    : HAIRBALL_STORM.duration;
     p.lastSkillCast = kind;
     p.skillCastAge = 0;
     this.hissBlastDone[p.id] = false;
@@ -3300,21 +3354,57 @@ export class GameEngine {
     } else {
       p.peeCooldown = 0;
     }
-    if (kind !== 'zoomies-yowl') {
+    if (kind !== 'zoomies-yowl' && kind !== 'roomba-ride') {
       this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
     }
     if (kind === 'spotlight-charm') this.sounds.onSpotlight?.(this.soundAt(p.pos, p));
     if (kind === 'bunny-kick') this.sounds.onBunnyWiggle?.(this.soundAt(p.pos, p));
+    if (kind === 'roomba-ride') {
+      this.roombaBumpCooldown[p.id] = [0, 0];
+      p.roombaBumpAge = 99;
+      this.sounds.onRoombaStart?.(this.soundAt(p.pos, p));
+      this.spawnBurstParticles(p.pos, '#38f2d8', 12, 160, p.z + 6);
+    }
   }
 
-  private endSkill(p: PlayerState): void {
+  private endSkill(p: PlayerState, suppressRoombaEndSound = false): void {
     if (p.skillActive === 'scratcher-rampage') p.radius = PLAYER_RADIUS;
     if (p.skillActive === 'spotlight-charm') this.releaseCharmsBy(p);
     if (p.skillActive === 'bunny-kick') this.releaseBunnyKick(p);
+    if (p.skillActive === 'roomba-ride' && !suppressRoombaEndSound && p.hp > 0) {
+      this.sounds.onRoombaEnd?.(this.soundAt(p.pos, p), false);
+    }
     p.skillActive = null;
     p.skillTimer = 0;
     p.skillChargeTimer = 0;
     this.stormState[p.id] = null;
+  }
+
+  /** Momo's Roomba Ride per-step upkeep: ticks bumper cooldowns and auto-vacuums floor puddles & splats. */
+  private updateRoombaRide(p: PlayerState, dt: number): void {
+    p.roombaBumpAge += dt;
+    const cds = this.roombaBumpCooldown[p.id];
+    for (let i = 0; i < cds.length; i++) {
+      if (cds[i] > 0) cds[i] = Math.max(0, cds[i] - dt);
+    }
+    if (isPlantedNow(p)) return;
+
+    // Auto-vacuum Maki's pee puddles beneath the chassis
+    for (const pd of this.peePuddles) {
+      if (Math.abs(p.z - pd.z) > 18) continue;
+      const d = Math.hypot(p.pos.x - pd.pos.x, p.pos.y - pd.pos.y);
+      if (d <= pd.radius + p.radius + 14) {
+        pd.timer += ROOMBA_RIDE.puddleVacuumRate * dt;
+      }
+    }
+    // Auto-vacuum hairball floor splats
+    for (const sp of this.hairballSplats) {
+      if (Math.abs(p.z - sp.z) > 18) continue;
+      const d = Math.hypot(p.pos.x - sp.pos.x, p.pos.y - sp.pos.y);
+      if (d <= sp.radius + p.radius + 12) {
+        sp.timer = sp.duration;
+      }
+    }
   }
 
   /** Milky's heaves and the rain they call down (hairballs already falling keep falling). */
@@ -4283,6 +4373,11 @@ export class GameEngine {
     for (const p of this.players) {
       p.peeSoakTimer = Math.max(0, p.peeSoakTimer - dt);
       if (this.peePuddles.length === 0 || p.hp <= 0) continue;
+      // Riding a Roomba keeps Momo's paws high & dry above floor puddles!
+      if (p.skillActive === 'roomba-ride') {
+        this.peeStingTimer[p.id] = 0;
+        continue;
+      }
       let inPuddle: PeePuddle | null = null;
       for (const pd of this.peePuddles) {
         if (pd.ownerId === p.id) continue;
@@ -4330,9 +4425,15 @@ export class GameEngine {
   ): void {
     // Any hit, from anyone, snaps a charmed cat out of it
     if (target.charmTimer > 0) this.breakCharm(target);
-    // Water balloon splash breaks Coco out of a Bunny Kick grapple
+    // Water balloon splash breaks Coco out of a Bunny Kick grapple or short-circuits Momo's Roomba!
     if (target.skillActive === 'bunny-kick' && cause === 'balloon' && target.hp > 0) {
       this.endSkill(target);
+    } else if (target.skillActive === 'roomba-ride' && cause === 'balloon' && target.hp > 0) {
+      target.roombaZapCount += 1;
+      this.sounds.onRoombaEnd?.(this.soundAt(target.pos, target), true);
+      this.spawnBurstParticles(target.pos, '#38f2d8', 14, 240, target.z + 10);
+      this.spawnBurstParticles(target.pos, '#fde047', 10, 220, target.z + 14);
+      this.endSkill(target, true);
     }
     // A cat mid-skill is planted: it still takes damage but can't be knocked around
     if (isPlantedNow(target)) {
@@ -4342,6 +4443,10 @@ export class GameEngine {
       // A giant Mocha barely budges
       knockbackX *= SCRATCHER_RAMPAGE.knockbackTaken;
       knockbackY *= SCRATCHER_RAMPAGE.knockbackTaken;
+    } else if (target.skillActive === 'roomba-ride') {
+      // Motorized Roomba chassis resists nearly half of incoming knockback
+      knockbackX *= ROOMBA_RIDE.knockbackTaken;
+      knockbackY *= ROOMBA_RIDE.knockbackTaken;
     }
     // Scaredy Pee: any hit (even one the shield blocks) scares Maki into peeing on the spot
     if (target.skillActive === 'scare-pee' && target.hp > 0) {
@@ -4406,16 +4511,22 @@ export class GameEngine {
       // A cat mid-skill is planted, so the other cat takes the whole push
       const p0Planted = isPlantedNow(p0);
       const p1Planted = isPlantedNow(p1);
-      // A giant Mocha shoulders the other cat aside (takes only a sliver of the push)
+      // A giant Mocha shoulders the other cat aside; a cruising Roomba also holds heavier weight
       const p0Giant = !p0Planted && p0.skillActive === 'scratcher-rampage';
       const p1Giant = !p1Planted && p1.skillActive === 'scratcher-rampage';
+      const p0Roomba = !p0Planted && p0.skillActive === 'roomba-ride';
+      const p1Roomba = !p1Planted && p1.skillActive === 'roomba-ride';
       const w0 =
         p0Planted === p1Planted
-          ? p0Giant === p1Giant
-            ? 0.5
-            : p0Giant
+          ? p0Giant !== p1Giant
+            ? p0Giant
               ? 0.15
               : 0.85
+            : p0Roomba !== p1Roomba
+              ? p0Roomba
+                ? 0.25
+                : 0.75
+              : 0.5
           : p0Planted
             ? 0
             : 1;
@@ -4437,6 +4548,31 @@ export class GameEngine {
         p1.vel.x -= nx * impulse * w1;
         p1.vel.y -= ny * impulse * w1;
       }
+
+      // Roomba Bumper Ram: colliding with an opponent while cruising deals light bump damage + knockback
+      const tryRoombaBump = (rider: PlayerState, opp: PlayerState, dirX: number, dirY: number) => {
+        if (rider.skillActive !== 'roomba-ride' || isPlantedNow(rider) || opp.hp <= 0) return;
+        const speed = Math.hypot(rider.vel.x, rider.vel.y);
+        if (speed < ROOMBA_RIDE.bumpMinSpeed) return;
+        if ((this.roombaBumpCooldown[rider.id][opp.id] ?? 0) > 0) return;
+
+        this.roombaBumpCooldown[rider.id][opp.id] = ROOMBA_RIDE.bumpCooldown;
+        rider.roombaBumpCount += 1;
+        rider.roombaBumpAge = 0;
+
+        const dmg = Math.max(0, this.config.roombaBumpDamage);
+        const kb = ROOMBA_RIDE.bumpKnockback;
+        if (!isPlantedNow(opp) && !this.hasDamageImmunity(opp)) {
+          opp.hitstunTimer = Math.max(opp.hitstunTimer, ROOMBA_RIDE.bumpStun);
+        }
+        this.damagePlayer(opp, dmg, dirX * kb, dirY * kb, 'roomba', rider);
+        const mid = { x: (rider.pos.x + opp.pos.x) * 0.5, y: (rider.pos.y + opp.pos.y) * 0.5 };
+        this.sounds.onRoombaBump?.(this.soundAt(mid, rider), true);
+        this.spawnBurstParticles(mid, '#38f2d8', 9, 220, rider.z + 10);
+        this.spawnBurstParticles(mid, '#ffbe0b', 7, 190, rider.z + 12);
+      };
+      tryRoombaBump(p0, p1, nx, ny);
+      tryRoombaBump(p1, p0, -nx, -ny);
     }
   }
 
@@ -4553,8 +4689,10 @@ export class GameEngine {
           for (const p of this.players) {
             if (p.hp <= 0 || p.springs >= SPRING_MAX_CARRY) continue;
             if (Math.abs(p.z - dart.z) > SPRING_PICKUP_MAX_VERTICAL_DIFF) continue;
+            const extraReach =
+              p.skillActive === 'roomba-ride' ? ROOMBA_RIDE.springSuctionBonus : 0;
             const d = Math.hypot(p.pos.x - dart.pos.x, p.pos.y - dart.pos.y);
-            if (d <= p.radius + dart.radius + SPRING_PICKUP_EXTRA_REACH && d < bestDist) {
+            if (d <= p.radius + dart.radius + SPRING_PICKUP_EXTRA_REACH + extraReach && d < bestDist) {
               bestDist = d;
               picker = p;
             }

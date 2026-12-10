@@ -753,8 +753,9 @@ export class CatAiBrain {
     const skillKind = engine.config.skillsEnabled ? skillForBreed(me.breed) : null;
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
     const isSpotlightHana = me.skillActive === 'spotlight-charm';
+    const isRidingRoomba = me.skillActive === 'roomba-ride';
 
-    if (isGiantMocha || isSpotlightHana) {
+    if (isGiantMocha || isSpotlightHana || isRidingRoomba) {
       return { mode: 'fight' };
     }
 
@@ -901,6 +902,9 @@ export class CatAiBrain {
       case 'zoomies-yowl':
         // Cast at safe breathing room when not already riding a long Zoomies Fury buff
         return !(me.activeBuff === 'zoomies' && me.buffTimer > 3) && dOpp > 105;
+      case 'roomba-ride':
+        // Great anytime on the floor, especially when Energy is low or chasing down an opponent
+        return me.energy < 70 || dOpp > 90;
     }
   }
 
@@ -1238,6 +1242,7 @@ export class CatAiBrain {
 
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
     const isSpotlightHana = me.skillActive === 'spotlight-charm';
+    const isRidingRoomba = me.skillActive === 'roomba-ride';
     const meleeRange = isGiantMocha
       ? Math.max(engine.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
       : engine.config.meleeRange;
@@ -1274,6 +1279,7 @@ export class CatAiBrain {
     const rushOpponent =
       isGiantMocha ||
       isSpotlightHana ||
+      isRidingRoomba ||
       me.activeBuff === 'zoomies' ||
       opp.charmTimer > 0 ||
       opp.isEating ||

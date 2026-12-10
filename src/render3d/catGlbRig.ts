@@ -107,6 +107,8 @@ export interface QuadrupedGlbProfile {
   bodyPivotY?: number;
   /** Optional KO torso-center drop in model units (default 0.3). */
   koPivotDrop?: number;
+  /** Optional model-space offset from `bones.nose` to the interior muzzle/mouth anchor. */
+  noseOffset?: readonly [number, number, number];
   bones: QuadrupedBoneMap;
   legDefs: readonly QuadrupedLegDef[];
 }
@@ -647,6 +649,7 @@ export class QuadrupedGlbRig {
   private readonly bodyPivot = new THREE.Vector3(0, 0.34, 0);
   /** Bone-parented dorsal back surface anchor for wearable accessories (e.g. Healing Pack). */
   private backAnchor: THREE.Object3D | null = null;
+  private noseAnchor: THREE.Object3D | null = null;
   /** Measured rest-pose torso half-width & belly clearance (model units). */
   private backHalfWidth = 0.13;
   private sleepDropY = 0.22;
@@ -893,6 +896,22 @@ export class QuadrupedGlbRig {
           noseBone.updateMatrixWorld(true);
         }
       }
+    }
+
+    const baseNoseBone = this.bones.get(this.profile.bones.nose) ?? null;
+    if (baseNoseBone && this.profile.noseOffset) {
+      const [ox, oy, oz] = this.profile.noseOffset;
+      const worldPt = baseNoseBone.getWorldPosition(new THREE.Vector3());
+      worldPt.x += ox;
+      worldPt.y += oy;
+      worldPt.z += oz;
+      const anchor = new THREE.Object3D();
+      anchor.position.copy(baseNoseBone.worldToLocal(worldPt));
+      baseNoseBone.add(anchor);
+      anchor.updateMatrixWorld(true);
+      this.noseAnchor = anchor;
+    } else {
+      this.noseAnchor = baseNoseBone;
     }
 
     const root = this.bones.get(this.profile.bones.root) ?? null;
@@ -2241,7 +2260,7 @@ export class QuadrupedGlbRig {
     const showHealLick = !showEatLick && heal > 0.25 && healLickActive && !angry && !isThrowing;
     const showLick = showEatLick || showHealLick;
     this.lickTongueGroup.visible = showLick;
-    const nose = this.bones.get(B.nose);
+    const nose = this.noseAnchor;
     if (showLick && nose) {
       const ext = tongueExt * (showEatLick ? eat : heal);
       nose.getWorldPosition(this.vTmp);
@@ -2269,7 +2288,7 @@ export class QuadrupedGlbRig {
 
   /** Open mouth + tongue pushed out on each heave; lip licks in the warning and the recovery. */
   private updateVomitMouth(vomit: number, vb: VomitBeats, vThrust: number): void {
-    const nose = this.bones.get(this.profile.bones.nose);
+    const nose = this.noseAnchor;
     const open = vomit > 0.25 ? Math.max(vThrust, 0) : 0;
     const lick = vomit > 0.25 ? vb.lick : 0;
     this.vomitMouth.visible = open > 0.05 && !!nose;
@@ -2304,7 +2323,7 @@ export class QuadrupedGlbRig {
 
   /** Wide-open hissing mouth with fangs, anchored under the nose. */
   private updateHissMouth(open: number, rage: number): void {
-    const nose = this.bones.get(this.profile.bones.nose);
+    const nose = this.noseAnchor;
     this.hissFangs.visible = open > 0.05 && !!nose;
     if (!this.hissFangs.visible || !nose) return;
     nose.getWorldPosition(this.vTmp);
@@ -2329,7 +2348,7 @@ export class QuadrupedGlbRig {
    * Distinct from Hissteria's flat wide snarl: rounder vocal cavity that pulses with throat vibrato.
    */
   private updateYowlMouth(open: number, warble: number, burst: number, headLift: number): void {
-    const nose = this.bones.get(this.profile.bones.nose);
+    const nose = this.noseAnchor;
     this.hissFangs.visible = open > 0.12 && !!nose;
     if (!nose) {
       this.vomitMouth.visible = false;

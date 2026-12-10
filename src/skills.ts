@@ -18,6 +18,7 @@ export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   hana: 'spotlight-charm',
   coco: 'bunny-kick',
   pico: 'zoomies-yowl',
+  momo: 'roomba-ride',
 };
 
 export const SKILL_NAMES: Record<CatSkillKind, string> = {
@@ -28,6 +29,7 @@ export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'spotlight-charm': 'Spotlight Charm',
   'bunny-kick': 'Bunny Kick',
   'zoomies-yowl': 'Zoomies Yowl',
+  'roomba-ride': 'Roomba Ride',
 };
 
 /** The camera pulls back to the whole room only for skills that cover the whole room. */
@@ -50,6 +52,7 @@ export function isPlantedNow(p: { skillActive: CatSkillKind | null; skillTimer: 
   }
   if (p.skillActive === 'spotlight-charm') return p.skillTimer < SPOTLIGHT_CHARM.introEnd;
   if (p.skillActive === 'bunny-kick') return true;
+  if (p.skillActive === 'roomba-ride') return p.skillTimer < ROOMBA_RIDE.mountEnd;
   return isPlantedSkill(p.skillActive);
 }
 
@@ -254,6 +257,9 @@ export const SCRATCHER_RAMPAGE = {
 export function overheadHeightScale(p: { skillActive: CatSkillKind | null; skillTimer: number; skillDuration: number }): number {
   if (p.skillActive === 'spotlight-charm') {
     return 1 + 0.45 * charmBeats(p.skillTimer, p.skillDuration).stand;
+  }
+  if (p.skillActive === 'roomba-ride') {
+    return 1 + 0.14 * roombaBeats(p.skillTimer, p.skillDuration).mounted;
   }
   if (p.skillActive !== 'scratcher-rampage') return 1;
   const b = rampageBeats(p.skillTimer, p.skillDuration);
@@ -527,4 +533,96 @@ export function yowlBeats(t: number): YowlBeats {
   const recover = sm(1.16, 1.24, t) * (1 - sm(1.30, Z.duration, t));
 
   return { puff, arch, earFlat, open, warble, headLift, headYaw, rallyBurst, recover };
+}
+
+/**
+ * Momo's Roomba Ride (扫地机器人骑士): summons a sleek designer robot vacuum and hops regally
+ * onto its top deck. While riding, Momo cruises at a fixed multiple of Max Speed (default 1.2×),
+ * completely unaffected by Energy drain or sticky floor slows (pee puddles / hairballs).
+ *
+ * Extra details:
+ * - Bumper Ram: colliding with an opponent while cruising deals light bump damage + knockback
+ *   (with a brief per-target cooldown so it never stunlocks) and physically recoils the front bumper.
+ * - Auto-Vacuum Cleanup: driving over Maki's pee puddles or hairball splats vacuums them away,
+ *   sucks up nearby floor Toy Springs from an expanded radius, and bumps breakable boxes open!
+ * - Heavy Motorized Chassis: takes 45% reduced incoming knockback, cannot jump onto furniture.
+ * - Counterplay: a Water Balloon splash short-circuits the Roomba and ejects Momo early!
+ *
+ * Timeline (seconds since the cast, `skillTimer`):
+ * 0.00–0.42  summon & mount (planted): dock ring blooms, Roomba rises/powers on, Momo hops onto deck
+ * 0.42–end-0.36  cruising: fixed speed 1.2× maxSpeed (ignores Energy), bumper rams, vacuum suction
+ * last 0.36  power-down & hop-off: Momo hops back to the floor as the Roomba shrinks into its dock
+ */
+export const ROOMBA_RIDE = {
+  mountEnd: 0.42,
+  dismountLen: 0.36,
+  /** Deck elevation in cat poseRoot-local units (Momo's paws rest cleanly at this height) */
+  deckHeightLocal: 9.8,
+  /** Visual radius of the Roomba chassis in cat poseRoot-local units */
+  chassisRadiusLocal: 26.5,
+  /** Fraction of incoming knockback Momo still takes while anchored on the Roomba */
+  knockbackTaken: 0.55,
+  /** Minimum cruising speed (px/s) needed for a bumper ram hit */
+  bumpMinSpeed: 120,
+  /** Horizontal knockback dealt by a Roomba bumper ram */
+  bumpKnockback: 390,
+  /** Brief stagger applied to a bumper-rammed opponent */
+  bumpStun: 0.22,
+  /** Cooldown between bumper rams on the same opponent (s) */
+  bumpCooldown: 0.85,
+  /** Extra suction reach (px) when scooping up grounded Toy Springs */
+  springSuctionBonus: 26,
+  /** Speed at which driving over a pee puddle dries/vacuums it away (s/s) */
+  puddleVacuumRate: 14,
+  /** Last seconds where the LED ring pulses amber as a low-battery warning */
+  lowBatteryWarn: 2.2,
+} as const;
+
+export interface RoombaBeats {
+  /** 0..1 Roomba visibility / scale-in & scale-out envelope */
+  botScale: number;
+  /** 0..1 how settled Momo is on the Roomba deck (0 = floor, 1 = seated on deck) */
+  mounted: number;
+  /** 0..1 vertical hop arc during mount & dismount */
+  hopArc: number;
+  /** 0..1 summon / dismiss holographic dock ring intensity */
+  dockRing: number;
+  /** 0..1 low-battery amber warning in the final seconds */
+  lowBattery: number;
+}
+
+export function roombaBeats(t: number, duration: number): RoombaBeats {
+  const R = ROOMBA_RIDE;
+  const none: RoombaBeats = { botScale: 0, mounted: 0, hopArc: 0, dockRing: 0, lowBattery: 0 };
+  if (t < 0 || t >= duration) return none;
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const rem = duration - t;
+
+  // Roomba scales in briskly (0..0.24s) with a slight bouncy pop, then scales down over dismountLen
+  const inRaw = sm(0, 0.24, t);
+  const inBounce = t < 0.34 ? Math.sin(Math.min(1, t / 0.34) * Math.PI) * 0.08 : 0;
+  const outFade = sm(0, R.dismountLen * 0.72, rem);
+  const botScale = Math.min(1.08, (inRaw + inBounce) * outFade);
+
+  // Momo hops up onto the deck (0.10..0.40s) and hops off (last 0.34..0.06s)
+  const mountU = Math.min(1, Math.max(0, (t - 0.08) / (R.mountEnd - 0.08)));
+  const dismountU = Math.min(1, Math.max(0, (R.dismountLen - rem) / (R.dismountLen - 0.04)));
+  const mounted = sm(0.12, R.mountEnd, t) * (1 - sm(0.06, R.dismountLen, R.dismountLen - rem));
+  const hopIn = mountU > 0 && mountU < 1 ? Math.sin(mountU * Math.PI) : 0;
+  const hopOut = dismountU > 0 && dismountU < 1 ? Math.sin(dismountU * Math.PI) : 0;
+  const hopArc = Math.max(hopIn, hopOut * 0.85);
+
+  const dockIn = sm(0, 0.14, t) * (1 - sm(0.28, 0.55, t));
+  const dockOut = sm(0, 0.16, R.dismountLen - rem) * sm(0, 0.14, rem);
+  const dockRing = Math.max(dockIn, dockOut);
+
+  const lowBattery =
+    rem < R.lowBatteryWarn && rem > R.dismountLen
+      ? 1 - (rem - R.dismountLen) / (R.lowBatteryWarn - R.dismountLen)
+      : 0;
+
+  return { botScale, mounted, hopArc, dockRing, lowBattery };
 }
