@@ -358,6 +358,8 @@ export class SoundEffects implements SoundHooks {
       this.duck(4, 0.25);
     } else if (cause === 'spring') {
       this.playOr('sfx/combat/spring-hit', { x: ev.x }, synth.hit);
+    } else if (cause === 'hiss') {
+      // The blast and the "wah-wah" confusion play in onHiss / onConfused
     } else if (cause === 'hairball') {
       // The plop plays in onHairballLand; the cat shakes the hairball "hat" off a moment later
       this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.5, delay: 1.0, rate: 1.1 });
@@ -487,6 +489,21 @@ export class SoundEffects implements SoundHooks {
     this.playOr('sfx/skills/pee-stream', { x: ev.x, volume: 0.6, delay: 0.14, jitter: 0.06 }, (c, o) =>
       synth.peeStream(c, o, 0.14)
     );
+  };
+
+  /** Maodie's furious hiss: a real cat hiss on top of a long airy spit-hiss */
+  public onHiss = (ev: SoundEvent, hit: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.voiceCooldown.delete(`${ev.playerId}`);
+    this.catVoice(ev, 'hiss', 0.6);
+    this.playOr('sfx/skills/hiss-blast', { x: ev.x, volume: 0.85 }, (c, o) => synth.hissBlast(c, o, hit));
+    this.duck(6, 0.7);
+  };
+
+  /** Cartoon "wah-wah-wahhh" for a cat whose controls just got scrambled */
+  public onConfused = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/confused', { x: ev.x, volume: 0.6, delay: 0.12 }, (c, o) => synth.confused(c, o, 0.12));
   };
 
   public onPeeSquelch = (ev: SoundEvent): void => {

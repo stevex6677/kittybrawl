@@ -132,7 +132,11 @@ export class Hud {
       panel.skillFill.style.width = `${clampPct((left / Math.max(0.01, player.skillDuration)) * 100)}%`;
       panel.skillCharge.style.width = '0%';
       panel.skillText.textContent =
-        player.skillActive === 'scare-pee' ? `💦 ${name} · ${Math.ceil(left)}s` : `🌀 ${name}!`;
+        player.skillActive === 'scare-pee'
+          ? `💦 ${name} · ${Math.ceil(left)}s`
+          : player.skillActive === 'hissteria'
+            ? `😾 ${name}!`
+            : `🌀 ${name}!`;
       return;
     }
     panel.skillFill.style.width = `${clampPct((player.skillMeter / SKILL_METER_MAX) * 100)}%`;

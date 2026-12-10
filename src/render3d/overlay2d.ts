@@ -10,7 +10,14 @@ import {
   ShieldBlockEvent,
   TreatStickEntity,
 } from '../types';
-import { peePuddleSize, SCARE_PEE, SKILL_METER_MAX, SKILL_NAMES, skillForBreed } from '../skills';
+import {
+  HISSTERIA,
+  peePuddleSize,
+  SCARE_PEE,
+  SKILL_METER_MAX,
+  SKILL_NAMES,
+  skillForBreed,
+} from '../skills';
 import { HairballEntity } from '../types';
 import { ObliqueOrthoCameraRig } from './camera';
 
@@ -37,6 +44,9 @@ const SHIELD_WORDS = ['IMMUNE!', 'BLOCKED!', 'NOPE!', 'NINE LIVES!'];
 const SCARED_WORDS = ['EEK!', 'YIKES!', 'MEEP!', 'AAAH!', 'NOT AGAIN!', 'OOPS...'];
 const PEE_WORDS = ['PSSSHH~', 'TINKLE~', 'SPRITZ!', 'DRIP DRIP'];
 const EW_WORDS = ['EW!', 'GROSS!', 'ICK!', 'MY PAWS!', 'IT\u2019S WARM?!', 'STINKY!'];
+const HISSED_WORDS = ['WHA?!', 'HUH?!', 'RUDE!', '@#$%!', 'MY EARS!', 'SO MEAN!'];
+const CONFUSED_WORDS = ['WRONG WAY!', 'WHICH WAY?!', 'UP IS DOWN?!', 'HUH??', 'LEFT IS RIGHT?!', 'WHEEE?'];
+const CONFUSED_COLOR = '#8b5cf6';
 const PEE_TEXT_COLOR = '#c99700';
 const PEE_NUMBER_COLOR = '#f7d038';
 
@@ -87,6 +97,8 @@ export class Overlay2DHud {
   private ewCooldown: [number, number] = [0, 0];
   private lastPeeCount: [number, number] = [0, 0];
   private wasScared: [boolean, boolean] = [false, false];
+  private lastHissedCount: [number, number] = [0, 0];
+  private confusedWordCooldown: [number, number] = [0, 0];
 
   public shake = 0;
   private flash = 0;
@@ -151,6 +163,7 @@ export class Overlay2DHud {
     this.syncPeeState(engine);
     this.peeDamageAccum = [0, 0];
     this.ewCooldown = [0, 0];
+    this.confusedWordCooldown = [0, 0];
     this.lastFeederDispenseCount = engine.feeder.dispenseCount;
     this.feederHintTimer = 0;
   }
@@ -162,6 +175,45 @@ export class Overlay2DHud {
       engine.players[0].skillActive === 'scare-pee',
       engine.players[1].skillActive === 'scare-pee',
     ];
+    this.lastHissedCount = [engine.players[0].hissedCount, engine.players[1].hissedCount];
+  }
+
+  /** "WHA?!" when hissed at, then the odd "WRONG WAY!" while stumbling around reversed. */
+  private updateHissEvents(engine: GameEngine, simDt: number): void {
+    for (const p of engine.players) {
+      if (p.hissedCount > this.lastHissedCount[p.id]) {
+        this.texts.push({
+          worldX: p.pos.x + (Math.random() - 0.5) * 12,
+          worldY: p.z + 78,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 20,
+          text: this.pick(HISSED_WORDS),
+          color: '#ffffff',
+          life: 0,
+          max: 1.0,
+          comic: true,
+        });
+        this.confusedWordCooldown[p.id] = 1.4;
+      }
+      this.lastHissedCount[p.id] = p.hissedCount;
+
+      this.confusedWordCooldown[p.id] = Math.max(0, this.confusedWordCooldown[p.id] - simDt);
+      const moving = Math.hypot(p.vel.x, p.vel.y) > 40;
+      if (p.reversedTimer > 0.4 && p.hp > 0 && moving && this.confusedWordCooldown[p.id] <= 0) {
+        this.confusedWordCooldown[p.id] = 1.7 + Math.random() * 0.9;
+        this.texts.push({
+          worldX: p.pos.x + (Math.random() - 0.5) * 16,
+          worldY: p.z + 74,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 18,
+          text: this.pick(CONFUSED_WORDS),
+          color: CONFUSED_COLOR,
+          life: 0,
+          max: 0.95,
+          comic: true,
+        });
+      }
+    }
   }
 
   private pick(words: readonly string[]): string {
@@ -416,6 +468,7 @@ export class Overlay2DHud {
     }
 
     this.updatePeeEvents(engine, simDt);
+    this.updateHissEvents(engine, simDt);
 
     // Pop a joyful dinner-bell callout whenever the Automatic Feeder starts dispensing food
     this.feederHintTimer = Math.max(0, this.feederHintTimer - simDt);
@@ -855,6 +908,10 @@ export class Overlay2DHud {
       }
     }
 
+    // 1a. Hissteria: shouted letters flying out of the cone, and dazed cats' "?" orbit + countdown
+    if (engine.hissWaves.length > 0) this.drawHissLetters(ctx, engine, cameraRig, cw, ch, s);
+    this.drawConfusion(ctx, engine, cameraRig, cw, ch, s, sitAmounts);
+
     // 1b. Stink lines and buzzing flies over Maki's pee puddles
     if (engine.peePuddles.length > 0) this.drawPeeStink(ctx, engine, cameraRig, cw, ch, s);
 
@@ -1152,6 +1209,134 @@ export class Overlay2DHud {
     }
   }
 
+  /** "HSSSSSS!" shouted out of Maodie's mouth: letters fly along the cone, shaking with rage. */
+  private drawHissLetters(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number,
+    s: number
+  ): void {
+    const word = 'HSSSSSS!';
+    const now = performance.now() / 1000;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const w of engine.hissWaves) {
+      const life = w.timer / w.duration;
+      const sweep = 1 - Math.pow(1 - Math.min(1, w.timer / HISSTERIA.waveTime), 2.2);
+      const alpha = 1 - Math.max(0, (life - 0.55) / 0.45);
+      if (alpha <= 0.01) continue;
+      const fx = Math.cos(w.angle);
+      const fy = Math.sin(w.angle);
+      for (let i = 0; i < word.length; i++) {
+        // Each letter flies out to its own spot along the center line, the first ones nearest the mouth
+        const along = (0.1 + (i / (word.length - 1)) * 0.95) * w.radius * sweep;
+        const wob = Math.sin(now * 40 + i * 1.7) * 2.2;
+        const pt = cameraRig.projectWorldToScreen(
+          w.pos.x + fx * (20 + along) - fy * wob,
+          w.z + 30 + Math.sin(i * 0.9 + now * 25) * 2,
+          w.pos.y + fy * (20 + along) + fx * wob,
+          cw,
+          ch
+        );
+        const size = (12 + i * 1.8) * s * (0.6 + 0.4 * sweep);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(Math.sin(now * 33 + i * 2.1) * 0.22);
+        ctx.font = `900 italic ${Math.round(size)}px "Comic Sans MS", "Chalkboard SE", -apple-system, sans-serif`;
+        ctx.lineWidth = size * 0.22;
+        ctx.strokeStyle = 'rgba(40, 10, 10, 0.9)';
+        ctx.strokeText(word[i], 0, 0);
+        ctx.fillStyle = i === word.length - 1 ? '#ffffff' : w.hit ? '#ff6b3d' : '#ffa65c';
+        ctx.fillText(word[i], 0, 0);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Dazed cats: "?" marks and tiny swirls orbiting the head, plus a reversed-arrows countdown badge. */
+  private drawConfusion(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number,
+    s: number,
+    sitAmounts?: [number, number]
+  ): void {
+    const now = performance.now() / 1000;
+    for (const p of engine.players) {
+      if (p.reversedTimer <= 0 || p.hp <= 0) continue;
+      const k = clamp01(p.reversedTimer / Math.max(0.01, p.reversedDuration));
+      const intro = clamp01((p.reversedDuration - p.reversedTimer) / 0.25);
+      const outro = clamp01(p.reversedTimer / 0.3);
+      const vis = Math.min(intro, outro);
+      const headY = p.z + 40 * BREEDS[p.breed].scale + 6 * (sitAmounts ? sitAmounts[p.id] : 0);
+      // Orbiting glyphs around the head (drawn as a tilted ellipse in world space)
+      const glyphs = ['?', '@', '?', '\u2733', '?'];
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      for (let i = 0; i < glyphs.length; i++) {
+        const a = now * 3.4 + (i / glyphs.length) * Math.PI * 2;
+        const pt = cameraRig.projectWorldToScreen(
+          p.pos.x + Math.cos(a) * 27,
+          headY + Math.sin(a * 2) * 2.5,
+          p.pos.y + Math.sin(a) * 16,
+          cw,
+          ch
+        );
+        const front = Math.sin(a) > 0;
+        const size = (glyphs[i] === '?' ? 14 : 10) * s * (front ? 1.1 : 0.85) * (0.5 + 0.5 * vis);
+        ctx.globalAlpha = vis * (front ? 1 : 0.65);
+        ctx.font = `900 ${Math.round(size)}px "Comic Sans MS", "Chalkboard SE", -apple-system, sans-serif`;
+        ctx.lineWidth = size * 0.25;
+        ctx.strokeStyle = 'rgba(30, 14, 50, 0.85)';
+        ctx.strokeText(glyphs[i], 0 + pt.x, pt.y);
+        ctx.fillStyle = glyphs[i] === '?' ? '#c4b5fd' : '#fde68a';
+        ctx.fillText(glyphs[i], pt.x, pt.y);
+      }
+
+      // Badge: swapped arrows with a draining ring and seconds left
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha'].includes(p.breed);
+      const sit = sitAmounts ? sitAmounts[p.id] : 0;
+      const over = p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) + this.buffBarLift[p.id];
+      const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
+      ctx.globalAlpha = vis;
+      ctx.translate(b.x, b.y - 22 * s);
+      ctx.scale(s, s);
+      const wob = Math.sin(now * 9) * 0.12;
+      ctx.rotate(wob);
+      ctx.fillStyle = 'rgba(30, 14, 50, 0.9)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#a78bfa';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 10, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ede9fe';
+      ctx.font = '900 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText('\u21C4', 0, 0.5);
+      ctx.rotate(-wob);
+      ctx.font = '900 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(30, 14, 50, 0.9)';
+      const label = `${p.reversedTimer.toFixed(1)}s`;
+      ctx.strokeText(label, 19, 0.5);
+      ctx.fillStyle = '#c4b5fd';
+      ctx.fillText(label, 19, 0.5);
+      ctx.restore();
+    }
+  }
+
   /** Wavy cartoon stink lines rising off each puddle, and a couple of flies on the older ones. */
   private drawPeeStink(
     ctx: CanvasRenderingContext2D,
@@ -1255,13 +1440,14 @@ export class Overlay2DHud {
     ch: number,
     s: number
   ): void {
-    const caster = engine.players.find((p) => p.skillActive && p.skillTimer < 1.5);
-    if (!caster || !caster.skillActive) return;
-    const t = caster.skillTimer;
+    const caster = engine.players.find((p) => p.lastSkillCast && p.skillCastAge < 1.5 && p.hp > 0);
+    if (!caster || !caster.lastSkillCast) return;
+    const kind = caster.lastSkillCast;
+    const t = caster.skillCastAge;
     const scale = t < 0.18 ? 2.4 - (t / 0.18) * 1.4 : 1 + 0.03 * Math.sin(t * 18) * Math.max(0, 1 - t);
     const alpha = t > 1.05 ? 1 - (t - 1.05) / 0.45 : Math.min(1, t / 0.08 + 0.2);
     const size = Math.round(s * 58);
-    const title = `${SKILL_NAMES[caster.skillActive].toUpperCase()}!`;
+    const title = `${SKILL_NAMES[kind].toUpperCase()}!`;
     ctx.save();
     ctx.globalAlpha = clamp01(alpha);
     ctx.translate(cw / 2, ch * 0.3);
@@ -1274,11 +1460,12 @@ export class Overlay2DHud {
     ctx.lineWidth = size * 0.16;
     ctx.strokeStyle = 'rgba(20, 12, 24, 0.88)';
     ctx.strokeText(title, 0, 0);
-    const pee = caster.skillActive === 'scare-pee';
+    const pee = kind === 'scare-pee';
+    const hiss = kind === 'hissteria';
     const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
-    g.addColorStop(0, pee ? '#fffbe0' : '#ffffff');
-    g.addColorStop(0.45, pee ? '#ffe066' : '#d9d0c4');
-    g.addColorStop(1, pee ? '#e0a800' : '#8b857e');
+    g.addColorStop(0, pee ? '#fffbe0' : hiss ? '#fff1e0' : '#ffffff');
+    g.addColorStop(0.45, pee ? '#ffe066' : hiss ? '#ffb066' : '#d9d0c4');
+    g.addColorStop(1, pee ? '#e0a800' : hiss ? '#e0552a' : '#8b857e');
     ctx.fillStyle = g;
     ctx.fillText(title, 0, 0);
     const sub = `P${caster.id + 1} ${BREEDS[caster.breed].name.toUpperCase()}`;
@@ -1290,9 +1477,13 @@ export class Overlay2DHud {
     {
       ctx.font = `800 ${Math.round(size * 0.24)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       ctx.lineWidth = size * 0.07;
-      const hint = pee ? 'HIT HIM\u2026 IF YOU DARE!' : 'WATCH THE SHADOWS!';
+      let hint = pee ? 'HIT HIM\u2026 IF YOU DARE!' : 'WATCH THE SHADOWS!';
+      if (hiss) {
+        const caught = engine.players.some((o) => o.id !== caster.id && o.reversedTimer > 0);
+        hint = t < HISSTERIA.blastAt + 0.05 ? '' : caught ? 'CONTROLS REVERSED!' : '\u2026WHIFF.';
+      }
       ctx.strokeText(hint, 0, size * 0.68);
-      ctx.fillStyle = pee ? '#fff3b0' : '#ffe7b3';
+      ctx.fillStyle = pee ? '#fff3b0' : hiss ? '#ffd2b0' : '#ffe7b3';
       ctx.fillText(hint, 0, size * 0.68);
     }
     ctx.restore();

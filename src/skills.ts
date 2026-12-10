@@ -13,16 +13,23 @@ export const SKILL_METER_MAX = 100;
 export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   milky: 'hairball-storm',
   maki: 'scare-pee',
+  maodie: 'hissteria',
 };
 
 export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'hairball-storm': 'Hairball Storm',
   'scare-pee': 'Scaredy Pee',
+  hissteria: 'Hissteria',
 };
+
+/** The camera pulls back to the whole room only for skills that cover the whole room. */
+export function skillWantsFullRoomCamera(kind: CatSkillKind | null): boolean {
+  return kind === 'hairball-storm';
+}
 
 /** Planted skills lock the caster in place (no moving, no knockback, Special cancels them). */
 export function isPlantedSkill(kind: CatSkillKind | null): boolean {
-  return kind === 'hairball-storm';
+  return kind === 'hairball-storm' || kind === 'hissteria';
 }
 
 export function skillForBreed(breed: CatBreed): CatSkillKind | null {
@@ -131,4 +138,48 @@ export function peePuddleSize(t: number, duration: number): number {
   const growEase = 1 - (1 - grow) * (1 - grow);
   const dry = Math.min(1, Math.max(0, (duration - t) / SCARE_PEE.dryTime));
   return growEase * (0.35 + 0.65 * dry);
+}
+
+/**
+ * Maodie's Hissteria: one instant, furious hiss. A 120-degree cone in front of him hits every
+ * opponent once (damage + shove + flinch) and scrambles their controls for 6 seconds: every
+ * direction is reversed (up is down, left is right). Nothing shortens it.
+ *
+ * Timeline (seconds since the cast, `skillTimer`):
+ * 0.00–0.07  puff: fur explodes, back arches, mouth snaps open
+ * 0.07       BLAST: the hit lands, the sound wave leaves his mouth
+ * 0.07–0.75  the long hiss: head thrust forward, fangs out, trembling with rage
+ * 0.75–1.05  unimpressed recovery: mouth shuts, a slow blink, tail flick
+ */
+export const HISSTERIA = {
+  duration: 1.05,
+  blastAt: 0.07,
+  hissEnd: 0.75,
+  /** Full cone width (degrees) */
+  coneDeg: 120,
+  /** How long the sound wave takes to sweep out to full radius (visual) */
+  waveTime: 0.42,
+  knockback: 330,
+  /** Brief stagger on the victims */
+  flinch: 0.35,
+  /** Height difference (px) the hiss still reaches (it's sound, so sofas don't stop it) */
+  verticalReach: 110,
+} as const;
+
+/** 0..1 hiss pose beats for the rig */
+export function hissBeats(t: number): { puff: number; open: number; thrust: number; recover: number } {
+  const H = HISSTERIA;
+  if (t < 0 || t >= H.duration) return { puff: 0, open: 0, thrust: 0, recover: 0 };
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const off = 1 - sm(H.hissEnd, H.duration, t);
+  const puff = sm(0, H.blastAt, t) * off;
+  const open = sm(0.02, H.blastAt, t) * (1 - sm(H.hissEnd - 0.05, H.hissEnd + 0.12, t));
+  // Thrust snaps forward on the blast, then holds a little lower
+  const thrust = sm(H.blastAt - 0.03, H.blastAt + 0.05, t) * (0.75 + 0.25 * Math.exp(-(t - H.blastAt) * 8)) *
+    (1 - sm(H.hissEnd - 0.05, H.hissEnd + 0.15, t));
+  const recover = sm(H.hissEnd, H.hissEnd + 0.1, t) * (1 - sm(H.duration - 0.12, H.duration, t));
+  return { puff, open, thrust, recover };
 }

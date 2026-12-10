@@ -10,7 +10,7 @@ import {
   PlushFurMaterialHandle,
 } from './furMaterial';
 import { peeBeats, QuadrupedGlbRig } from './catGlbRig';
-import { SCARE_PEE } from '../skills';
+import { hissBeats, SCARE_PEE } from '../skills';
 import { HanaGlbRig } from './hanaGlb';
 import { MakiGlbRig } from './makiGlb';
 import { MaodieGlbRig } from './maodieGlb';
@@ -412,6 +412,7 @@ export class PlushCat3D {
   private healSmooth = 0;
   private vomitSmooth = 0;
   private scaredSmooth = 0;
+  private confusedSmooth = 0;
   private idleSettleTimer = 0.2;
   private currentSitAmount = 1;
   private readonly sitSpring = new Spring1D();
@@ -1690,6 +1691,7 @@ export class PlushCat3D {
     this.eatSmooth = 0;
     this.vomitSmooth = 0;
     this.scaredSmooth = 0;
+    this.confusedSmooth = 0;
     this.idleSettleTimer = 0.2;
     this.sitSpring.reset(1);
     this.koProgress = 0;
@@ -1994,6 +1996,13 @@ export class PlushCat3D {
     const pb = peeBeats(peeT);
     const startle = Math.max(pb.startle, scareJolt);
 
+    // Hissteria: the caster's hiss clock, and the victims' daze while their controls are reversed
+    const hissT = alive && p.skillActive === 'hissteria' ? p.skillTimer : -1;
+    const hb = hissBeats(hissT);
+    const rawConfused = alive && p.reversedTimer > 0 ? 1 : 0;
+    this.confusedSmooth += (rawConfused - this.confusedSmooth) * (1 - Math.exp(-animSimDt * 5));
+    const confused = alive ? clamp01(this.confusedSmooth) : 0;
+
     // Subtle low-energy fatigue factor (0 when energy >= 30, rises gently to 1 at 0)
     const tired = alive ? clamp01((30 - p.energy) / 30) : 0;
 
@@ -2004,7 +2013,9 @@ export class PlushCat3D {
     const isJumping = p.jumpPhase !== 'grounded';
     if (p.isHealing) {
       this.idleSettleTimer = 1;
-    } else if (isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05) {
+    } else if (
+      isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05 || hissT >= 0
+    ) {
       this.idleSettleTimer = 0;
     } else {
       this.idleSettleTimer = Math.min(1, this.idleSettleTimer + animSimDt);
@@ -2019,6 +2030,7 @@ export class PlushCat3D {
           vomit <= 0.05 &&
           pb.squat <= 0.05 &&
           startle <= 0.05 &&
+          hissT < 0 &&
           this.idleSettleTimer >= 0.06)) &&
       !this.scratchActive &&
       !this.throwActive;
@@ -2441,8 +2453,8 @@ export class PlushCat3D {
       const fx = Math.cos(p.facingAngle);
       const fy = Math.sin(p.facingAngle);
       // Scaredy Pee: jump out of his fur (hop + puff), and a nervous shiver for the whole aura
-      const scareHop = startle * startle * 9 * baseS;
-      const puff = 1 + 0.12 * startle + 0.03 * scared;
+      const scareHop = startle * startle * 9 * baseS + hb.puff * 2.5 * baseS;
+      const puff = 1 + 0.12 * startle + 0.03 * scared + 0.14 * hb.puff;
       const shiver = Math.sin(time * 43 + p.id * 1.7) * (0.45 * scared + 0.7 * pb.squat);
       this.poseRoot.position.set(
         jitterX + fx * lungeForward * baseS - fy * shiver,
@@ -3192,6 +3204,8 @@ export class PlushCat3D {
           peeT,
           scareJolt,
           scared,
+          hissT,
+          confused,
           hurt,
           wet,
           turnLean,

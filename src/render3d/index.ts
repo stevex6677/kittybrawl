@@ -10,6 +10,7 @@ import { ObliqueOrthoCameraRig } from './camera';
 import { createSharedCatGeometries, PlushCat3D, SharedCatGeometries } from './cat3d';
 import { createLivingRoomEnvironment } from './environment';
 import { HairballStorm3D } from './hairballStorm3d';
+import { Hissteria3D } from './hissteria3d';
 import { ScarePee3D } from './scarePee3d';
 import { Overlay2DHud } from './overlay2d';
 import {
@@ -43,6 +44,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly propsVfx: PropsAndVfx3D;
   private readonly hairballStorm: HairballStorm3D;
   private readonly scarePee: ScarePee3D;
+  private readonly hissteria: Hissteria3D;
   private readonly ambientMotes: GpuAmbientMotes3D;
   private readonly overlay: Overlay2DHud;
 
@@ -139,6 +141,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     this.scarePee = new ScarePee3D();
     this.scene.add(this.scarePee.root);
+
+    this.hissteria = new Hissteria3D();
+    this.scene.add(this.hissteria.root);
 
     this.applyQualityPreset(this.quality);
     this.syncFromEngine(initialEngine);
@@ -365,6 +370,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     );
     this.hairballStorm.update(engine, simDt, this.time);
     this.scarePee.update(engine, simDt, this.time);
+    this.hissteria.update(engine, this.time);
 
     // Render 3D pass
     this.renderer.info.reset();
@@ -417,6 +423,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.propsVfx.dispose();
     this.hairballStorm.dispose();
     this.scarePee.dispose();
+    this.hissteria.dispose();
     this.furTex.dispose();
     this.shadowTex.dispose();
     this.ambientMotes.dispose();

@@ -75,6 +75,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   scarePeeRadius: 50,
   scarePeeDps: 6,
   scarePeePuddleDuration: 10,
+  hissRadius: 180,
+  hissDamage: 15,
+  hissReverseDuration: 6,
 
   // Bombs
   bombDamage: 28,

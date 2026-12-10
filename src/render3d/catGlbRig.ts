@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { HAIRBALL_HEAVE_TIMES, HAIRBALL_STORM, SCARE_PEE } from '../skills';
+import { HAIRBALL_HEAVE_TIMES, HAIRBALL_STORM, hissBeats, SCARE_PEE } from '../skills';
 
 export type LegKey = 'FL' | 'FR' | 'HL' | 'HR';
 
@@ -518,6 +518,10 @@ export interface QuadrupedPoseInputs {
   scareJolt?: number;
   /** 0..1 smoothed Scaredy Pee aura: nervous trembling, tail tucked low */
   scared?: number;
+  /** Seconds since a Hissteria cast started (< 0 or past its duration = not hissing) */
+  hissT?: number;
+  /** 0..1 smoothed "controls reversed" daze: head wobbling, body swaying */
+  confused?: number;
   hurt: number;
   wet: number;
   turnLean: number;
@@ -617,6 +621,8 @@ export class QuadrupedGlbRig {
   private readonly lickTongueDisposables: { dispose: () => void }[] = [];
   /** Dark open-mouth shape shown during hairball heaves (the model has no jaw bone) */
   private readonly vomitMouth: THREE.Mesh;
+  /** Two big upper fangs + two small lower ones, shown in the hissing mouth */
+  private readonly hissFangs = new THREE.Group();
 
   // Scratch vectors/quaternions to keep per-frame allocations at zero
   private readonly qSceneInv = new THREE.Quaternion();
@@ -689,6 +695,19 @@ export class QuadrupedGlbRig {
     this.vomitMouth = new THREE.Mesh(tGeo, mouthMat);
     this.vomitMouth.visible = false;
     this.group.add(this.vomitMouth);
+
+    const fangGeo = new THREE.ConeGeometry(0.3, 1, 6);
+    const fangMat = new THREE.MeshStandardMaterial({ color: '#fffaf0', roughness: 0.3 });
+    this.lickTongueDisposables.push(fangGeo, fangMat);
+    for (const [z, upper] of [[-0.85, true], [0.85, true], [-0.62, false], [0.62, false]] as const) {
+      const fang = new THREE.Mesh(fangGeo, fangMat);
+      // Upper fangs point down, lower ones point up
+      fang.rotation.z = upper ? Math.PI : 0;
+      fang.userData = { z, upper };
+      this.hissFangs.add(fang);
+    }
+    this.hissFangs.visible = false;
+    this.group.add(this.hissFangs);
 
     if (preloadedTemplate) {
       this.initFromTemplate(preloadedTemplate);
@@ -1120,6 +1139,7 @@ export class QuadrupedGlbRig {
     const B = this.profile.bones;
     this.lickTongueGroup.visible = false;
     this.vomitMouth.visible = false;
+    this.hissFangs.visible = false;
     // PlushCat3D rolls poseRoot 90 deg about +X (onto right flank). Shift the body's
     // mid-height back over the shadow so the roll pivots around the torso, not the paws.
     const k = inp.koProgress;
@@ -1168,6 +1188,18 @@ export class QuadrupedGlbRig {
     const scared = THREE.MathUtils.clamp(inp.scared ?? 0, 0, 1) * (1 - pSquat);
     const pQuiver = Math.sin(inp.time * 55 + inp.playerId) * (0.6 * pSquat + 0.35 * pStartle);
     const tremble = Math.sin(inp.time * 41 + inp.playerId * 1.3) * scared;
+    // Hissteria: puffed up and arched, mouth wide, head thrust forward, shaking with rage
+    const hb = hissBeats(inp.hissT ?? -1);
+    const hPuff = hb.puff;
+    const hOpen = hb.open;
+    const hThrust = hb.thrust;
+    const hRecover = hb.recover;
+    const hRage = Math.sin(inp.time * 70 + inp.playerId) * hOpen;
+    // Daze after being hissed at: slow drunken head circles and body sway
+    const confused = THREE.MathUtils.clamp(inp.confused ?? 0, 0, 1);
+    const dazeA = inp.time * 2.6 + inp.playerId * 1.9;
+    const dazeRoll = Math.sin(dazeA) * confused;
+    const dazeYaw = Math.cos(dazeA * 0.8) * confused;
     const crouch = inp.jumpCrouch;
     // Hold the last flight progress while the landing blends back onto the ground
     if (inp.jumpAirU > 0) this.airULatched = THREE.MathUtils.clamp(inp.jumpAirU, 0, 1);
@@ -1201,7 +1233,7 @@ export class QuadrupedGlbRig {
 
     const gaitGate =
       (1 - sit) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - crouch * 0.85) *
-      (1 - pSquat) * (1 - 0.7 * pStartle);
+      (1 - pSquat) * (1 - 0.7 * pStartle) * (1 - hPuff);
     const ampTarget = smoothstep(0.015, 0.16, v) * gaitGate;
     this.gaitAmp += (ampTarget - this.gaitAmp) * (1 - Math.exp(-dt * 14));
     const amp = this.gaitAmp;
@@ -1249,11 +1281,12 @@ export class QuadrupedGlbRig {
     // Hairball heave: chest dips toward the floor, lurching forward with every thrust
     const vomitPitch = -0.07 * vomit - 0.07 * vThrust + 0.03 * vArch;
     // Scared pee: rear drops into a squat (nose up); the startle rears up a touch
-    const peePitch = 0.3 * pSquat * (1 - sit) - 0.05 * pStartle;
+    const peePitch = 0.3 * pSquat * (1 - sit) - 0.05 * pStartle - 0.06 * hThrust + 0.04 * hPuff;
     const bodyPitch =
       sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch;
     const bodyRoll =
-      inp.turnLean * 0.1 * (1 - sit) + walkSway + 0.012 * vShudder + 0.02 * pQuiver + 0.012 * tremble;
+      inp.turnLean * 0.1 * (1 - sit) + walkSway + 0.012 * vShudder + 0.02 * pQuiver + 0.012 * tremble +
+      0.018 * hRage + 0.07 * dazeRoll;
     const bodyYaw = 0;
 
     const hipW = Math.min(1, sit + eat);
@@ -1271,7 +1304,8 @@ export class QuadrupedGlbRig {
         0.015 * vThrust +
         0.004 * vShudder -
         0.085 * pSquat * (1 - sit) +
-        0.03 * pStartle -
+        0.03 * pStartle +
+        0.035 * hPuff -
         0.018 * scared -
         0.12 * Math.max(crouch, launchCoil) -
         0.075 * land,
@@ -1288,9 +1322,9 @@ export class QuadrupedGlbRig {
     const airFlex = keyed(airU, AIR_KEYS, [0.35, -1, -0.35, 0.55, 0.25]) * air + 0.35 * crouch;
     // Hairball hunch: the back humps up between heaves and flattens on each thrust
     // Startle: the classic Halloween-cat arch
-    const spineFlex0 = 0.11 * gallopFlex + 0.09 * airFlex + 0.06 * sit + 0.62 * vArch + 0.36 * pStartle;
+    const spineFlex0 = 0.11 * gallopFlex + 0.09 * airFlex + 0.06 * sit + 0.62 * vArch + 0.36 * pStartle + 0.3 * hPuff;
     const spineFlex1 =
-      -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit - 0.88 * vArch - 0.52 * pStartle;
+      -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit - 0.88 * vArch - 0.52 * pStartle - 0.42 * hPuff;
     this.rot(B.spine0, spineFlex0, -inp.turnLean * 0.18, 0);
     this.rot(B.spine1, spineFlex1, -inp.turnLean * 0.14, 0);
 
@@ -1361,13 +1395,15 @@ export class QuadrupedGlbRig {
     const idleTilt =
       Math.sin(inp.time * 1.45 + inp.playerId * 2.1) * 0.075 * sit * (1 - heal) +
       Math.sin(inp.eatPhase * Math.PI) * 0.06 * eat +
-      healHeadRoll * heal;
+      healHeadRoll * heal +
+      0.32 * dazeRoll;
     const idleLookYaw =
       Math.sin(inp.time * 0.95 + inp.playerId * 1.7) * 0.12 * sit * (1 - heal);
     // Keep the gaze level while the body rocks, pitches into a sit or bows to a treat
     const stabilize = -(bodyPitch - eatPitch) * 0.85 - (spineFlex0 + spineFlex1) * 0.75;
     // Hairball: neck stretched low and forward, thrusting down with each heave; gulps in the warning
-    const vomitNeck = -0.75 * vomit - 0.4 * vThrust + 0.15 * vArch - 0.16 * vGulp;
+    const vomitNeck =
+      -0.75 * vomit - 0.4 * vThrust + 0.15 * vArch - 0.16 * vGulp - 0.42 * hThrust + 0.04 * hRage;
     const neckPitch =
       stabilize -
       0.5 * eat +
@@ -1391,7 +1427,11 @@ export class QuadrupedGlbRig {
       // Nose kept pointing forward so the open mouth faces the floor ahead
       (0.26 * vomit + 0.12 * vThrust + 0.1 * vGulp + 0.05 * vShudder) +
       0.18 * pStartle +
-      0.04 * pQuiver;
+      0.04 * pQuiver +
+      // Hiss: nose up so the open mouth faces the victim; smug chin-up afterwards
+      0.62 * hThrust +
+      0.03 * hRage +
+      0.16 * hRecover;
     // Peeing: a guilty glance back over the shoulder, then away
     const peeLook =
       pSquat * 0.55 * Math.sin(Math.min(1, (inp.peeT ?? 99) / SCARE_PEE.streamEnd) * Math.PI * 1.5) +
@@ -1405,7 +1445,10 @@ export class QuadrupedGlbRig {
       healHeadYaw * heal +
       0.42 * vb.shake * vomit +
       peeLook +
-      nervousLook;
+      nervousLook +
+      // "Hmph": looks away after the hiss
+      0.3 * hRecover +
+      0.35 * dazeYaw;
     this.rot(B.neck, neckPitch, headYaw * 0.45, 0);
     this.rot(B.head, headPitch, headYaw * 0.55, idleTilt + 0.2 * vb.shake * vomit);
 
@@ -1431,7 +1474,7 @@ export class QuadrupedGlbRig {
     // Hairball: tail held low and stiff, only the tip twitching
     const vTailTwitch = Math.sin(inp.time * 9.5 + inp.playerId) * 0.3 * vomit;
     // Scared pee: tail shoots straight up (bottle brush) and quivers; the aura keeps it tucked low
-    const tailUp = Math.max(pStartle, pSquat);
+    const tailUp = Math.max(pStartle, pSquat, hPuff);
     const tailStraight = 1 - tailUp;
     this.rot(
       B.tail[0],
@@ -1469,7 +1512,8 @@ export class QuadrupedGlbRig {
     this.rot(
       B.tail[4],
       (-0.1 * stream + 0.18 * sit - 0.2 * vomit) * tailStraight + 0.15 * scared,
-      ((wag * 0.8 + idleFlick * 1.5) * (1 - vomit) + vTailTwitch) * tailStraight + 0.25 * pQuiver,
+      ((wag * 0.8 + idleFlick * 1.5) * (1 - vomit) + vTailTwitch) * tailStraight + 0.25 * pQuiver +
+        Math.sin(inp.time * 14) * 0.5 * hRecover,
       0
     );
 
@@ -1509,13 +1553,15 @@ export class QuadrupedGlbRig {
       if (def.front) {
         // Hairball: front paws braced; startle: front paws splayed forward, stiff
         dx += -0.105 * sit - 0.015 * eat + 0.02 * loaf + 0.015 * crouch + 0.008 * vomit + 0.02 * pStartle;
-        flex -= 0.2 * pStartle;
+        flex -= 0.2 * pStartle + 0.25 * hPuff;
+        // Hiss: front paws planted wide, braced against the blast
+        dx += 0.025 * hThrust;
       } else {
         dx += 0.095 * sit + 0.01 * loaf - 0.02 * crouch - 0.015 * vomit;
         flex += 0.55 * vomit + 0.15 * vArch;
         // Pee squat: hocks fold down, paws step forward under the belly; startle locks them stiff
         dx += 0.075 * pSquat * (1 - sit);
-        flex += 1.3 * pSquat * (1 - sit) - 0.2 * pStartle + 0.15 * scared;
+        flex += 1.3 * pSquat * (1 - sit) - 0.2 * pStartle + 0.15 * scared - 0.2 * hPuff;
         // Bury-it kicks: one hind paw at a time flicks backward
         if (pKick > 0.001) {
           const kickSide = def.side > 0 ? 1 : 0;
@@ -1574,6 +1620,9 @@ export class QuadrupedGlbRig {
     // -------------------------------------------------------------------------
     const angry = isScratching || inp.hurt > 0.05;
     this.updateVomitMouth(vomit, vb, vThrust);
+    this.updateHissMouth(hOpen, hRage);
+    if (hOpen > 0.05) this.lickTongueGroup.visible = false;
+    if (hOpen > 0.05) return;
     if (vomit > 0.25) return;
     const showEatLick = eat > 0.25 && !angry && !isThrowing;
     const showHealLick = !showEatLick && heal > 0.25 && healLickActive && !angry && !isThrowing;
@@ -1637,6 +1686,28 @@ export class QuadrupedGlbRig {
       this.lickTongueGroup.rotation.set(0, 0, -0.75 - ext * 0.3);
       this.lickTongueGroup.scale.set(0.3 + ext * 0.5, 0.9, 1.0);
       this.lickTongueTipPivot.rotation.set(0, 0, -0.35 * ext);
+    }
+  }
+
+  /** Wide-open hissing mouth with fangs, anchored under the nose. */
+  private updateHissMouth(open: number, rage: number): void {
+    const nose = this.bones.get(this.profile.bones.nose);
+    this.hissFangs.visible = open > 0.05 && !!nose;
+    if (!this.hissFangs.visible || !nose) return;
+    nose.getWorldPosition(this.vTmp);
+    this.group.worldToLocal(this.vTmp);
+    const m = open * (2.1 + 0.12 * rage);
+    const cx = this.vTmp.x + 0.5;
+    const cy = this.vTmp.y - 2.3 - m * 0.75;
+    const halfH = 0.45 + 1.15 * m;
+    this.vomitMouth.visible = true;
+    this.vomitMouth.position.set(cx, cy, this.vTmp.z);
+    this.vomitMouth.scale.set(1.2 + 0.4 * m, halfH, 1.6 + 0.5 * m);
+    for (const fang of this.hissFangs.children) {
+      const { z, upper } = fang.userData as { z: number; upper: boolean };
+      const len = (upper ? 1.8 : 0.9) * Math.min(1, open * 1.3);
+      fang.position.set(cx + 1.0, upper ? cy + halfH * 0.85 - len * 0.5 : cy - halfH * 0.85 + len * 0.5, this.vTmp.z + z * (1 + 0.25 * m));
+      fang.scale.set(1, Math.max(0.01, len), 1);
     }
   }
 

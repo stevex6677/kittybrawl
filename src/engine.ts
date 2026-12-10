@@ -23,6 +23,7 @@ import {
   GameConfig,
   HairballEntity,
   HairballSplat,
+  HissWave,
   PeePuddle,
   MagicTomeEntity,
   Particle,
@@ -42,6 +43,7 @@ import {
   HAIRBALL_HEAVE_TIMES,
   HAIRBALL_STORM,
   hairballRainEnvelope,
+  HISSTERIA,
   isPlantedSkill,
   peePuddleSize,
   SCARE_PEE,
@@ -56,7 +58,7 @@ export interface SoundEvent {
   breed?: CatBreed;
 }
 
-export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball';
+export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball' | 'hiss';
 
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
@@ -101,6 +103,10 @@ export interface SoundHooks {
   onScarePee?: (ev: SoundEvent) => void;
   /** A cat stung by a pee puddle (fires every sting pulse while it stands in one) */
   onPeeSquelch?: (ev: SoundEvent) => void;
+  /** Maodie's big hiss goes off (`hit` = it caught someone) */
+  onHiss?: (ev: SoundEvent, hit: boolean) => void;
+  /** A hissed cat's controls just got scrambled */
+  onConfused?: (ev: SoundEvent) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -202,6 +208,19 @@ interface HairballStormState {
   recent: { x: number; y: number; t: number }[];
 }
 
+const flipVec = (v: Vec2 | null | undefined): Vec2 | null | undefined =>
+  v ? { x: -v.x, y: -v.y } : v;
+
+/** Mirror every directional input (keyboard, stick, D-pad and turn rate). */
+function reverseControls(frame: PlayerControlFrame): PlayerControlFrame {
+  return {
+    ...frame,
+    aimVector: flipVec(frame.aimVector) ?? null,
+    directMoveVector: flipVec(frame.directMoveVector),
+    angularVelocity: frame.angularVelocity !== undefined ? -frame.angularVelocity : undefined,
+  };
+}
+
 function normalizeAngle(angle: number): number {
   while (angle > Math.PI) angle -= Math.PI * 2;
   while (angle < -Math.PI) angle += Math.PI * 2;
@@ -232,6 +251,8 @@ export class GameEngine {
   public hairballSplats: HairballSplat[] = [];
   /** Maki's Scaredy Pee puddles */
   public peePuddles: PeePuddle[] = [];
+  /** Maodie's Hissteria sound-wave cones (visual) */
+  public hissWaves: HissWave[] = [];
 
   public simTime = 0;
   public paused = false;
@@ -252,6 +273,8 @@ export class GameEngine {
   private stormState: (HairballStormState | null)[] = [null, null];
   /** Per cat: time until the next visible "sting" pulse while standing in pee */
   private peeStingTimer: [number, number] = [0, 0];
+  /** Per cat: whether the current Hissteria cast already went off */
+  private hissBlastDone: [boolean, boolean] = [false, false];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
   private hitstopInputBuffer: [
     { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
@@ -364,6 +387,11 @@ export class GameEngine {
       peeCooldown: 0,
       peeSoakTimer: 0,
       peeDamageTotal: 0,
+      reversedTimer: 0,
+      reversedDuration: 0,
+      hissedCount: 0,
+      lastSkillCast: null,
+      skillCastAge: 99,
     };
   }
 
@@ -565,6 +593,8 @@ export class GameEngine {
     this.hairballSplats = [];
     this.peePuddles = [];
     this.peeStingTimer = [0, 0];
+    this.hissWaves = [];
+    this.hissBlastDone = [false, false];
     this.stormState = [null, null];
     this.winnerId = null;
     this.hitstopTimer = 0;
@@ -925,9 +955,14 @@ export class GameEngine {
 
   private updatePlayer(
     p: PlayerState,
-    frame: PlayerControlFrame,
+    rawFrame: PlayerControlFrame,
     dt: number
   ): void {
+    // Hissteria: every direction the player asks for is flipped (up <-> down, left <-> right)
+    p.reversedTimer = Math.max(0, p.reversedTimer - dt);
+    const frame = p.reversedTimer > 0 && p.hp > 0 ? reverseControls(rawFrame) : rawFrame;
+    p.skillCastAge = Math.min(99, p.skillCastAge + dt);
+
     // Cooldowns & timers
     p.dashCooldownTimer = Math.max(0, p.dashCooldownTimer - dt);
     p.jumpCooldownTimer = Math.max(0, p.jumpCooldownTimer - dt);
@@ -2882,6 +2917,7 @@ export class GameEngine {
       p.skillTimer += dt;
       p.skillHeaveAge += dt;
       if (p.skillActive === 'hairball-storm') this.updateHairballStorm(p, dt);
+      if (p.skillActive === 'hissteria') this.updateHissteria(p);
       if (p.skillTimer >= p.skillDuration) {
         this.endSkill(p);
         return idle;
@@ -2938,7 +2974,12 @@ export class GameEngine {
     p.skillDuration =
       kind === 'scare-pee'
         ? Math.max(1, this.config.scarePeeAuraDuration)
-        : HAIRBALL_STORM.duration;
+        : kind === 'hissteria'
+          ? HISSTERIA.duration
+          : HAIRBALL_STORM.duration;
+    p.lastSkillCast = kind;
+    p.skillCastAge = 0;
+    this.hissBlastDone[p.id] = false;
     p.skillHeaveCount = 0;
     p.skillHeaveAge = 99;
     p.skillDamageDealt = this.players.map(() => 0);
@@ -3182,6 +3223,86 @@ export class GameEngine {
   }
 
   // ---------------------------------------------------------------------------
+  // Maodie's Hissteria
+  // ---------------------------------------------------------------------------
+
+  /** The hiss goes off once, a moment into the cast: everyone in the cone is hit at once. */
+  private updateHissteria(p: PlayerState): void {
+    if (this.hissBlastDone[p.id] || p.skillTimer < HISSTERIA.blastAt) return;
+    this.hissBlastDone[p.id] = true;
+    const H = HISSTERIA;
+    const radius = Math.max(20, this.config.hissRadius);
+    const half = ((H.coneDeg / 2) * Math.PI) / 180;
+    let hit = false;
+    for (const o of this.players) {
+      if (o.id === p.id || o.hp <= 0) continue;
+      if (Math.abs(o.z - p.z) > H.verticalReach) continue;
+      const dx = o.pos.x - p.pos.x;
+      const dy = o.pos.y - p.pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist - o.radius > radius) continue;
+      // Body width counts, so a cat half inside the cone edge is still caught
+      const slack = dist > 1 ? Math.asin(Math.min(1, o.radius / dist)) : Math.PI;
+      if (Math.abs(normalizeAngle(Math.atan2(dy, dx) - p.facingAngle)) > half + slack) continue;
+      // Tall furniture (bookcases, TV consoles) blocks it; sofas and tables don't
+      if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(p.pos, o.pos, obs))) {
+        continue;
+      }
+      hit = true;
+      const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle);
+      const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
+      const immune = this.hasDamageImmunity(o);
+      this.damagePlayer(o, this.config.hissDamage, dirX * H.knockback, dirY * H.knockback, 'hiss', p);
+      if (immune) continue;
+      // Startled stiff, then scrambled: the reversal always runs its full length (re-hits refresh it)
+      o.hitstunTimer = Math.max(o.hitstunTimer, H.flinch);
+      if (o.meleePhase === 'windup') {
+        o.meleePhase = 'idle';
+        o.meleePhaseTimer = 0;
+      }
+      o.isEating = false;
+      o.eatingTreatId = null;
+      o.eatingFeeder = false;
+      const dur = Math.max(0.5, this.config.hissReverseDuration);
+      o.reversedTimer = dur;
+      o.reversedDuration = dur;
+      o.hissedCount += 1;
+      this.spawnBurstParticles(o.pos, '#ffd6a5', 10, 200, o.z + 20);
+      this.sounds.onConfused?.(this.soundAt(o.pos, o));
+    }
+    if (hit) this.hitstopTimer = Math.max(this.hitstopTimer, 0.07);
+    this.hissWaves.push({
+      id: this.nextEntityId++,
+      ownerId: p.id,
+      pos: { x: p.pos.x, y: p.pos.y },
+      z: p.z,
+      angle: p.facingAngle,
+      radius,
+      timer: 0,
+      duration: H.waveTime + 0.35,
+      hit,
+    });
+    // Spit flecks flying out of the mouth
+    const fx = Math.cos(p.facingAngle);
+    const fy = Math.sin(p.facingAngle);
+    for (let i = 0; i < 10; i++) {
+      const a = p.facingAngle + (Math.random() - 0.5) * half * 1.6;
+      const spd = 160 + Math.random() * 180;
+      this.particles.push({
+        pos: { x: p.pos.x + fx * 24, y: p.pos.y + fy * 24 },
+        z: p.z + 24 + Math.random() * 6,
+        vel: { x: Math.cos(a) * spd, y: Math.sin(a) * spd },
+        radius: 1.6 + Math.random() * 1.6,
+        color: '#e8f6ff',
+        alpha: 0.9,
+        timer: 0,
+        duration: 0.28 + Math.random() * 0.2,
+      });
+    }
+    this.sounds.onHiss?.(this.soundAt(p.pos, p), hit);
+  }
+
+  // ---------------------------------------------------------------------------
   // Maki's Scaredy Pee
   // ---------------------------------------------------------------------------
 
@@ -3316,7 +3437,7 @@ export class GameEngine {
     target.pawHoldTimer = 0;
     target.hurtFlashTimer = 0.16;
     this.addSkillMeter(target, dealt * this.config.skillMeterPerDamageTaken);
-    if (attacker && cause !== 'hairball') {
+    if (attacker && cause !== 'hairball' && cause !== 'hiss') {
       this.addSkillMeter(attacker, dealt * this.config.skillMeterPerDamageDealt);
     }
     target.vel.x += knockbackX;
@@ -4461,6 +4582,9 @@ export class GameEngine {
   }
 
   private updateVisualEffects(dt: number): void {
+    for (const w of this.hissWaves) w.timer += dt;
+    this.hissWaves = this.hissWaves.filter((w) => w.timer < w.duration);
+
     for (const s of this.slashes) {
       s.timer += dt;
       // Follow attacker slightly during active swing

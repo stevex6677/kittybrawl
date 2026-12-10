@@ -143,6 +143,12 @@ export interface GameConfig {
   scarePeeDps: number;
   /** Seconds before a puddle dries up */
   scarePeePuddleDuration: number;
+  /** Maodie's Hissteria: reach of the 120-degree hiss cone (px) */
+  hissRadius: number;
+  /** One-time hiss damage */
+  hissDamage: number;
+  /** Seconds a hissed cat's controls stay reversed */
+  hissReverseDuration: number;
 
   // Map Bombs
   bombDamage: number;
@@ -431,9 +437,36 @@ export interface PlayerState {
   peeSoakTimer: number;
   /** Cumulative pee damage taken this round (overlay shows it apart from normal hits) */
   peeDamageTotal: number;
+
+  // Maodie's Hissteria
+  /** > 0 while this cat's directional controls are reversed (seconds left) */
+  reversedTimer: number;
+  /** Full length of the current reversal (for countdown rings) */
+  reversedDuration: number;
+  /** Increments every time this cat gets hissed at (renderer/overlay detect fresh hits) */
+  hissedCount: number;
+
+  /** Last skill this cat cast and seconds since (banner keeps playing after short skills end) */
+  lastSkillCast: CatSkillKind | null;
+  skillCastAge: number;
 }
 
-export type CatSkillKind = 'hairball-storm' | 'scare-pee';
+export type CatSkillKind = 'hairball-storm' | 'scare-pee' | 'hissteria';
+
+/** The sound-wave cone of a hiss (visual; the hit is resolved instantly) */
+export interface HissWave {
+  id: number;
+  ownerId: PlayerId;
+  pos: Vec2;
+  z: number;
+  /** Facing angle of the cone center */
+  angle: number;
+  radius: number;
+  timer: number;
+  duration: number;
+  /** Whether it hit anyone */
+  hit: boolean;
+}
 
 /** A puddle from Maki's Scaredy Pee: hurts opponents standing in it until it dries */
 export interface PeePuddle {

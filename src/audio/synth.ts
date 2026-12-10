@@ -337,6 +337,26 @@ export const synth = {
     }
   },
 
+  /** Long airy spit-hiss with a low growl under it; a hit adds a punchy thump */
+  hissBlast(ctx: AudioContext, out: Out, hit: boolean): void {
+    noiseBurst(ctx, out, 0.08, 'highpass', 2500, 5000, 0.16, 1);
+    noiseBurst(ctx, out, 0.75, 'bandpass', 5200, 3400, 0.18, 0.4, 0.04);
+    noiseBurst(ctx, out, 0.7, 'highpass', 6500, 4500, 0.07, 0.5, 0.05);
+    tone(ctx, out, 'sawtooth', 120, 85, 0.6, 0.05, 0.03);
+    if (hit) tone(ctx, out, 'sine', 160, 55, 0.18, 0.2, 0.05);
+  },
+
+  /** Descending "wah-wah-wahhh" (sad trombone), then a wobbly dizzy warble */
+  confused(ctx: AudioContext, out: Out, delay = 0): void {
+    tone(ctx, out, 'triangle', 392, 370, 0.2, 0.08, delay);
+    tone(ctx, out, 'triangle', 370, 349, 0.2, 0.08, delay + 0.22);
+    tone(ctx, out, 'triangle', 349, 262, 0.5, 0.09, delay + 0.44);
+    for (let i = 0; i < 6; i++) {
+      const f = 900 + (i % 2) * 240;
+      tone(ctx, out, 'sine', f, f * 1.05, 0.07, 0.025, delay + 0.95 + i * 0.08);
+    }
+  },
+
   /** Soggy paw squelch in a puddle */
   peeSquelch(ctx: AudioContext, out: Out): void {
     noiseBurst(ctx, out, 0.12, 'lowpass', 1100, 260, 0.09, 0.8);
