@@ -479,7 +479,12 @@ export class CatAiBrain {
       if (finaleElapsed >= 0 && finaleElapsed < SCRATCHER_RAMPAGE.slamAt + 0.05 && dOpp < slamRadius) {
         const away = normalize(me.pos.x - opp.pos.x, me.pos.y - opp.pos.y) ?? { x: 1, y: 0 };
         const timeToSlam = SCRATCHER_RAMPAGE.slamAt - finaleElapsed;
-        const canJumpOver = !isGiantMocha && grounded && me.jumpCooldownTimer <= 0 && timeToSlam <= 0.34;
+        const canJumpOver =
+          !isGiantMocha &&
+          grounded &&
+          me.jumpCooldownTimer <= 0 &&
+          timeToSlam <= 0.34 &&
+          engine.canCatJumpToward(me, away);
         const canDashOut =
           prof.dodgeDashAllowed &&
           engine.config.dashEnabled &&
@@ -516,7 +521,12 @@ export class CatAiBrain {
         moveDir: side,
         aimOverride: side,
         wantDash: canDash,
-        wantJump: !canDash && !isGiantMocha && grounded && me.jumpCooldownTimer <= 0,
+        wantJump:
+          !canDash &&
+          !isGiantMocha &&
+          grounded &&
+          me.jumpCooldownTimer <= 0 &&
+          engine.canCatJumpToward(me, side),
         deflectableDart: null,
       };
     }
@@ -621,7 +631,8 @@ export class CatAiBrain {
         closestThreat.dart.z < me.z + 24 &&
         closestThreat.ttc < 0.24 &&
         closestThreat.ttc > 0.06 &&
-        Math.random() < prof.dodgeJumpChance;
+        Math.random() < prof.dodgeJumpChance &&
+        engine.canCatJumpToward(me, closestThreat.perp);
       const wantDash =
         prof.dodgeDashAllowed &&
         !deflectable &&
