@@ -82,6 +82,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   rampageSwingDamage: 30,
   rampageSlamRadius: 170,
   rampageSlamDamage: 22,
+  charmSkillDuration: 7,
+  charmRadius: 150,
+  charmMaxTime: 2.5,
 
   // Bombs
   bombDamage: 28,

@@ -12,6 +12,7 @@ import { createLivingRoomEnvironment } from './environment';
 import { HairballStorm3D } from './hairballStorm3d';
 import { Hissteria3D } from './hissteria3d';
 import { RampageSlam3D } from './rampageSlam3d';
+import { Spotlight3D } from './spotlight3d';
 import { ScarePee3D } from './scarePee3d';
 import { Overlay2DHud } from './overlay2d';
 import {
@@ -47,6 +48,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly scarePee: ScarePee3D;
   private readonly hissteria: Hissteria3D;
   private readonly rampageSlam: RampageSlam3D;
+  private readonly spotlight: Spotlight3D;
   private readonly ambientMotes: GpuAmbientMotes3D;
   private readonly overlay: Overlay2DHud;
 
@@ -149,6 +151,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     this.rampageSlam = new RampageSlam3D();
     this.scene.add(this.rampageSlam.root);
+
+    this.spotlight = new Spotlight3D();
+    this.scene.add(this.spotlight.root);
 
     this.applyQualityPreset(this.quality);
     this.syncFromEngine(initialEngine);
@@ -377,6 +382,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.scarePee.update(engine, simDt, this.time);
     this.hissteria.update(engine, this.time);
     this.rampageSlam.update(engine, this.time);
+    this.spotlight.update(engine, this.time);
 
     // Render 3D pass
     this.renderer.info.reset();
@@ -431,6 +437,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.scarePee.dispose();
     this.hissteria.dispose();
     this.rampageSlam.dispose();
+    this.spotlight.dispose();
     this.furTex.dispose();
     this.shadowTex.dispose();
     this.ambientMotes.dispose();

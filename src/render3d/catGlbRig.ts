@@ -541,6 +541,10 @@ export interface QuadrupedPoseInputs {
   confused?: number;
   /** Scratcher Rampage: standing up, holding and swinging the cardboard scratcher */
   rampage?: RampagePoseInputs | null;
+  /** Spotlight Charm: upright catwalk strut (`stand`) and the opening pose (`pose`) */
+  diva?: { stand: number; pose: number } | null;
+  /** 0..1 smoothed starstruck daze of a charmed cat */
+  charmed?: number;
   hurt: number;
   wet: number;
   turnLean: number;
@@ -1241,7 +1245,13 @@ export class QuadrupedGlbRig {
     const dazeYaw = Math.cos(dazeA * 0.8) * confused;
     // Scratcher Rampage: upright on the hind legs, scratcher in both front paws
     const rp = inp.rampage ?? null;
-    const rStand = rp ? THREE.MathUtils.clamp(rp.stand, 0, 1) : 0;
+    // Spotlight Charm catwalk: same upright stance, dainty paws and swinging hips instead
+    const dv = inp.diva ?? null;
+    const dStand = dv ? THREE.MathUtils.clamp(dv.stand, 0, 1) : 0;
+    const dPose = dv ? THREE.MathUtils.clamp(dv.pose, 0, 1) : 0;
+    const rStand = Math.max(rp ? THREE.MathUtils.clamp(rp.stand, 0, 1) : 0, dStand);
+    const charmed = THREE.MathUtils.clamp(inp.charmed ?? 0, 0, 1);
+    const dreamy = Math.sin(inp.time * 1.7 + inp.playerId * 2.2) * charmed;
     const rRaise = rp ? rp.raise : 0;
     const rSlam = rp ? rp.slam : 0;
     const rSwingU = rp && rp.hold > 0 ? rp.swingU : null;
@@ -1331,16 +1341,18 @@ export class QuadrupedGlbRig {
     const peePitch = 0.3 * pSquat * (1 - sit) - 0.05 * pStartle - 0.06 * hThrust + 0.04 * hPuff;
     // Rampage: reared up almost vertical; leans back to heave the scratcher overhead, folds
     // forward over the slam, and leans into every swing
-    const standPitch = (1.22 + 0.14 * rRaise - 0.5 * rSlam - 0.1 * rEffort) * rStand;
+    const standPitch = (1.22 + 0.14 * rRaise - 0.5 * rSlam - 0.1 * rEffort + 0.06 * dPose) * rStand;
     const bodyPitch =
       sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch +
       standPitch;
     // Upright waddle: big side-to-side rock with every step
-    const waddle = 0.1 * Math.sin(TAU * ph) * amp * rStand;
+    // (the diva sways much less: her hips swing instead)
+    const waddle = 0.1 * Math.sin(TAU * ph) * amp * (rStand - 0.6 * dStand);
     const bodyRoll =
       inp.turnLean * 0.1 * (1 - sit) * (1 - rStand) + walkSway + 0.012 * vShudder + 0.02 * pQuiver + 0.012 * tremble +
-      0.018 * hRage + 0.07 * dazeRoll + waddle;
-    const bodyYaw = 0;
+      0.018 * hRage + 0.07 * dazeRoll + waddle + 0.03 * dreamy;
+    // Catwalk: hips swing side to side with every step; idle she keeps a slow sassy sway
+    const bodyYaw = dStand * (0.16 * Math.sin(TAU * ph) * amp + 0.06 * Math.sin(inp.time * 2.2) * (1 - amp));
 
     const hipW = Math.min(1, sit + eat + rStand);
     this.vTmp.copy(this.bodyPivot).lerp(this.hipPivot, hipW);
@@ -1452,7 +1464,10 @@ export class QuadrupedGlbRig {
       Math.sin(inp.time * 1.45 + inp.playerId * 2.1) * 0.075 * sit * (1 - heal) +
       Math.sin(inp.eatPhase * Math.PI) * 0.06 * eat +
       healHeadRoll * heal +
-      0.32 * dazeRoll;
+      0.32 * dazeRoll +
+      // Starstruck: slow lovesick head tilts; the diva cocks her head for the pose
+      0.3 * dreamy +
+      0.22 * dPose;
     const idleLookYaw =
       Math.sin(inp.time * 0.95 + inp.playerId * 1.7) * 0.12 * sit * (1 - heal);
     // Keep the gaze level while the body rocks, pitches into a sit or bows to a treat
@@ -1487,7 +1502,11 @@ export class QuadrupedGlbRig {
       // Hiss: nose up so the open mouth faces the victim; smug chin-up afterwards
       0.62 * hThrust +
       0.03 * hRage +
-      0.16 * hRecover;
+      0.16 * hRecover +
+      // Diva: chin up; starstruck: gazing up at the star
+      0.12 * dStand +
+      0.18 * dPose +
+      0.12 * charmed;
     // Peeing: a guilty glance back over the shoulder, then away
     const peeLook =
       pSquat * 0.55 * Math.sin(Math.min(1, (inp.peeT ?? 99) / SCARE_PEE.streamEnd) * Math.PI * 1.5) +
@@ -1544,8 +1563,11 @@ export class QuadrupedGlbRig {
         0.12 * vArch -
         1.05 * tailUp +
         0.55 * scared -
-        0.45 * rStand,
-      (wag * 0.45 + sitCurlSide * 0.72 * sit) * (1 - vomit) * tailStraight + 0.12 * pQuiver,
+        0.45 * rStand -
+        0.55 * dStand,
+      (wag * 0.45 + sitCurlSide * 0.72 * sit) * (1 - vomit) * tailStraight + 0.12 * pQuiver +
+        // Catwalk: tail high, sashaying side to side
+        0.35 * Math.sin(inp.time * 2.4 + inp.playerId) * dStand,
       wag * 0.3 * (1 - vomit) * tailStraight
     );
     this.rot(
@@ -1584,6 +1606,7 @@ export class QuadrupedGlbRig {
     const liftHind = blend3(GAIT_LIFT_HIND, wTrot, wGallop) * amp * (1 + 1.3 * rStand);
     const stepSweep = sweep * amp;
     if (rp && rStand > 0.001) this.computeGrip(rp);
+    if (dv && dStand > 0.001) this.shoulderMidModel(this.gripModel);
 
     for (const leg of this.legs) {
       const def = leg.def;
@@ -1673,6 +1696,18 @@ export class QuadrupedGlbRig {
         leg.target.lerp(this.vTmp, rStand);
         flex = THREE.MathUtils.lerp(flex, -0.55, rStand);
         dx *= 1 - rStand;
+      } else if (def.front && dv && dStand > 0.001) {
+        // Diva: dainty paws held up by the chest, bobbing with the strut; for the opening pose the
+        // right paw goes up by her cheek
+        const bob = 0.018 * Math.sin(TAU * 2 * ph + (def.side > 0 ? 0 : Math.PI)) * amp;
+        this.vTmp.copy(this.gripModel).add(this.vX.set(0.13, -0.2 + bob, def.side * 0.055));
+        if (def.side > 0 && dPose > 0.001) {
+          this.vTmp2.copy(this.gripModel).add(this.vX.set(0.12, 0.1, 0.1));
+          this.vTmp.lerp(this.vTmp2, dPose);
+        }
+        leg.target.lerp(this.vTmp, dStand);
+        flex = THREE.MathUtils.lerp(flex, -1.15, dStand);
+        dx *= 1 - dStand;
       }
 
       leg.dx = dx;
@@ -1804,11 +1839,8 @@ export class QuadrupedGlbRig {
     const fl = this.frontLeg(-1);
     const fr = this.frontLeg(1);
     if (!fl || !fr) return;
-    this.mInv.copy(this.mSceneWorld).invert();
     // Shoulder midpoint after the body has reared up
-    fl.a.getWorldPosition(this.vB);
-    fr.a.getWorldPosition(this.vC);
-    const S = this.vT.copy(this.vB).add(this.vC).multiplyScalar(0.5).applyMatrix4(this.mInv);
+    const S = this.shoulderMidModel(this.vT);
 
     // Rest: shouldered over the right shoulder, paws at the chest
     const grip = this.gripModel.copy(S).add(this.vX.set(0.13, -0.17, 0.05));
@@ -1857,6 +1889,17 @@ export class QuadrupedGlbRig {
       grip.lerp(this.vB.copy(S).add(this.vX.set(0.3, -0.1, 0)), rp.slam);
       face.lerp(this.vC.crossVectors(this.vA, this.zAxis), rp.slam);
     }
+  }
+
+  /** Model-space midpoint of the two front shoulders (call after the body transform). */
+  private shoulderMidModel(out: THREE.Vector3): THREE.Vector3 {
+    const fl = this.frontLeg(-1);
+    const fr = this.frontLeg(1);
+    if (!fl || !fr) return out.set(0.2, 0.4, 0);
+    this.mInv.copy(this.mSceneWorld).invert();
+    fl.a.getWorldPosition(this.vB);
+    fr.a.getWorldPosition(this.vC);
+    return out.copy(this.vB).add(this.vC).multiplyScalar(0.5).applyMatrix4(this.mInv);
   }
 
   private ensureScratcher(): ScratcherProp {

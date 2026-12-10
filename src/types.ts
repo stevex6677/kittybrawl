@@ -157,6 +157,12 @@ export interface GameConfig {
   rampageSlamRadius: number;
   /** Damage of the finale ground slam */
   rampageSlamDamage: number;
+  /** Hana's Spotlight Charm: total length of the catwalk (s) */
+  charmSkillDuration: number;
+  /** Radius of the spotlight stage that charms enemies (px) */
+  charmRadius: number;
+  /** Longest a single cat stays charmed (s; shorter when several are charmed at once) */
+  charmMaxTime: number;
 
   // Map Bombs
   bombDamage: number;
@@ -458,12 +464,25 @@ export interface PlayerState {
   /** Increments on every scratcher hit landed on this cat (renderer/overlay detect fresh BONKs) */
   bonkedCount: number;
 
+  // Hana's Spotlight Charm
+  /** > 0 while this cat is charmed: no control, staring at the star (seconds left) */
+  charmTimer: number;
+  /** Full length of the current charm (for countdown rings) */
+  charmDuration: number;
+  /** Who charmed this cat */
+  charmedBy: PlayerId | null;
+  /** > 0 after snapping out of a charm: can't be charmed again yet */
+  charmImmuneTimer: number;
+  /** Increments every time this cat gets charmed / snaps out (renderer/overlay detect fresh ones) */
+  charmedCount: number;
+  charmBreakCount: number;
+
   /** Last skill this cat cast and seconds since (banner keeps playing after short skills end) */
   lastSkillCast: CatSkillKind | null;
   skillCastAge: number;
 }
 
-export type CatSkillKind = 'hairball-storm' | 'scare-pee' | 'hissteria' | 'scratcher-rampage';
+export type CatSkillKind = 'hairball-storm' | 'scare-pee' | 'hissteria' | 'scratcher-rampage' | 'spotlight-charm';
 
 /** The finale ground slam of Mocha's Scratcher Rampage (visual shockwave; the hit is instant) */
 export interface SlamWave {

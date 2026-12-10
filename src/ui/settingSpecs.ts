@@ -253,7 +253,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
     ],
   },
   {
-    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage)',
+    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage · Hana: Spotlight Charm)',
     toggle: { key: 'skillsEnabled', label: 'Enable Cat Skills (hold Special)', dims: 'all' },
     items: [
       { key: 'skillMeterPassiveRate', label: 'Meter Gain per Second', min: 0, max: 10, step: 0.5, unit: '/s' },
@@ -277,6 +277,9 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'rampageSwingDamage', label: 'Scratcher Swing Damage', min: 0, max: 60, step: 1 },
       { key: 'rampageSlamRadius', label: 'Finale Slam Radius', min: 60, max: 350, step: 10, unit: ' px' },
       { key: 'rampageSlamDamage', label: 'Finale Slam Damage', min: 0, max: 60, step: 1 },
+      { key: 'charmSkillDuration', label: 'Spotlight Charm Duration', min: 3, max: 20, step: 0.5, unit: ' s' },
+      { key: 'charmRadius', label: 'Spotlight Stage Radius', min: 60, max: 350, step: 10, unit: ' px' },
+      { key: 'charmMaxTime', label: 'Max Charm per Cat', min: 0.5, max: 8, step: 0.25, unit: ' s' },
     ],
   },
   {

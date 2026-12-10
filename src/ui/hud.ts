@@ -138,7 +138,9 @@ export class Hud {
             ? `😾 ${name}!`
             : player.skillActive === 'scratcher-rampage'
               ? `📦 ${name} · ${Math.ceil(left)}s`
-              : `🌀 ${name}!`;
+              : player.skillActive === 'spotlight-charm'
+                ? `💖 ${name} · ${Math.ceil(left)}s`
+                : `🌀 ${name}!`;
       return;
     }
     panel.skillFill.style.width = `${clampPct((player.skillMeter / SKILL_METER_MAX) * 100)}%`;

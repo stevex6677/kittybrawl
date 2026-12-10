@@ -15,6 +15,7 @@ import {
   peePuddleSize,
   SCARE_PEE,
   SKILL_METER_MAX,
+  charmBeats,
   overheadHeightScale,
   SKILL_NAMES,
   skillForBreed,
@@ -49,6 +50,17 @@ const HISSED_WORDS = ['WHA?!', 'HUH?!', 'RUDE!', '@#$%!', 'MY EARS!', 'SO MEAN!'
 const CONFUSED_WORDS = ['WRONG WAY!', 'WHICH WAY?!', 'UP IS DOWN?!', 'HUH??', 'LEFT IS RIGHT?!', 'WHEEE?'];
 const CONFUSED_COLOR = '#8b5cf6';
 const BONK_WORDS = ['BONK!', 'THWACK!', 'WHAP!', 'CARDBOARD?!', 'SMACK!', 'OOF!'];
+const CHARMED_WORDS = ['WOW\u2026', '\u2665 SO PRETTY \u2665', 'MRRROW~', '*STARES*', 'SHE\u2019S A STAR!', '\u2665\u2665\u2665'];
+const UNCHARMED_WORDS = ['WAIT, WHAT?!', 'SNAP OUT OF IT!', 'HUH?!', 'WHERE AM I?', 'NOT AGAIN!'];
+
+/** Classic heart path centered on (x, y), `r` ~ half width */
+function heartPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x, y + r * 0.9);
+  ctx.bezierCurveTo(x - r * 1.3, y + r * 0.05, x - r * 0.9, y - r * 1.05, x, y - r * 0.4);
+  ctx.bezierCurveTo(x + r * 0.9, y - r * 1.05, x + r * 1.3, y + r * 0.05, x, y + r * 0.9);
+  ctx.closePath();
+}
 const PEE_TEXT_COLOR = '#c99700';
 const PEE_NUMBER_COLOR = '#f7d038';
 
@@ -101,6 +113,8 @@ export class Overlay2DHud {
   private wasScared: [boolean, boolean] = [false, false];
   private lastHissedCount: [number, number] = [0, 0];
   private lastBonkedCount: [number, number] = [0, 0];
+  private lastCharmedCount: [number, number] = [0, 0];
+  private lastCharmBreakCount: [number, number] = [0, 0];
   private seenSlamWaves = new Set<number>();
   private confusedWordCooldown: [number, number] = [0, 0];
 
@@ -182,6 +196,136 @@ export class Overlay2DHud {
     this.lastHissedCount = [engine.players[0].hissedCount, engine.players[1].hissedCount];
     this.lastBonkedCount = [engine.players[0].bonkedCount, engine.players[1].bonkedCount];
     this.seenSlamWaves = new Set(engine.slamWaves.map((w) => w.id));
+    this.lastCharmedCount = [engine.players[0].charmedCount, engine.players[1].charmedCount];
+    this.lastCharmBreakCount = [engine.players[0].charmBreakCount, engine.players[1].charmBreakCount];
+  }
+
+  /** Lovesick words when a cat gets charmed, a startled one when it snaps out of it. */
+  private updateCharmEvents(engine: GameEngine): void {
+    for (const p of engine.players) {
+      const words =
+        p.charmedCount > this.lastCharmedCount[p.id]
+          ? { list: CHARMED_WORDS, color: '#ff7ab8' }
+          : p.charmBreakCount > this.lastCharmBreakCount[p.id]
+            ? { list: UNCHARMED_WORDS, color: '#ffffff' }
+            : null;
+      this.lastCharmedCount[p.id] = p.charmedCount;
+      this.lastCharmBreakCount[p.id] = p.charmBreakCount;
+      if (!words || p.hp <= 0) continue;
+      this.texts.push({
+        worldX: p.pos.x + (Math.random() - 0.5) * 12,
+        worldY: p.z + 76,
+        worldZ: p.pos.y,
+        vx: (Math.random() - 0.5) * 16,
+        text: this.pick(words.list),
+        color: words.color,
+        life: 0,
+        max: 1.0,
+        comic: true,
+      });
+    }
+  }
+
+  /** The rest of the room dims around the spotlight stage. */
+  private drawStageDim(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number
+  ): void {
+    const star = engine.players.find((p) => p.skillActive === 'spotlight-charm' && p.hp > 0);
+    if (!star) return;
+    const light = charmBeats(star.skillTimer, star.skillDuration).light;
+    if (light <= 0.01) return;
+    const R = Math.max(20, engine.config.charmRadius);
+    const c = cameraRig.projectWorldToScreen(star.pos.x, star.z, star.pos.y, cw, ch);
+    const e = cameraRig.projectWorldToScreen(star.pos.x + R, star.z, star.pos.y, cw, ch);
+    const r = Math.max(10, Math.abs(e.x - c.x));
+    const g = ctx.createRadialGradient(c.x, c.y, r * 0.95, c.x, c.y, r * 3.2);
+    g.addColorStop(0, 'rgba(18, 8, 30, 0)');
+    g.addColorStop(1, `rgba(18, 8, 30, ${0.5 * light})`);
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.restore();
+  }
+
+  /** Heart eyes over charmed cats, little hearts floating toward the star, and a countdown. */
+  private drawCharmed(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number,
+    s: number,
+    sitAmounts?: [number, number]
+  ): void {
+    const now = performance.now() / 1000;
+    for (const p of engine.players) {
+      if (p.charmTimer <= 0 || p.hp <= 0) continue;
+      const star = p.charmedBy !== null ? engine.players[p.charmedBy] : undefined;
+      const k = clamp01(p.charmTimer / Math.max(0.01, p.charmDuration));
+      const vis = Math.min(clamp01((p.charmDuration - p.charmTimer) / 0.2), clamp01(p.charmTimer / 0.2));
+      const sit = sitAmounts ? sitAmounts[p.id] : 0;
+      const headY = p.z + (44 + 8 * sit) * BREEDS[p.breed].scale;
+      ctx.save();
+      // Hearts drifting from the charmed cat over to the star
+      if (star) {
+        for (let i = 0; i < 3; i++) {
+          const u = (now * 0.7 + i / 3 + p.id * 0.17) % 1;
+          const wx = p.pos.x + (star.pos.x - p.pos.x) * u * 0.8;
+          const wz = p.pos.y + (star.pos.y - p.pos.y) * u * 0.8;
+          const wy = headY + 10 + Math.sin(u * Math.PI) * 26 + Math.sin(now * 5 + i) * 3;
+          const pt = cameraRig.projectWorldToScreen(wx, wy, wz, cw, ch);
+          ctx.globalAlpha = vis * Math.sin(u * Math.PI) * 0.9;
+          heartPath(ctx, pt.x, pt.y, (4 + 2 * Math.sin(u * Math.PI)) * s);
+          ctx.fillStyle = '#ff5fa8';
+          ctx.fill();
+        }
+      }
+      // Two big pulsing heart "eyes" floating over the head
+      const pulse = 1 + 0.15 * Math.sin(now * 9 + p.id);
+      const h = cameraRig.projectWorldToScreen(p.pos.x, headY + 6, p.pos.y, cw, ch);
+      ctx.globalAlpha = vis;
+      for (const dx of [-7, 7]) {
+        heartPath(ctx, h.x + dx * s, h.y, 6.5 * s * pulse);
+        ctx.lineWidth = 2 * s;
+        ctx.strokeStyle = 'rgba(60, 10, 40, 0.85)';
+        ctx.stroke();
+        ctx.fillStyle = '#ff3d8b';
+        ctx.fill();
+      }
+      // Countdown badge over the HP bar
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha'].includes(p.breed);
+      const over =
+        p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
+      const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
+      ctx.translate(b.x, b.y - 22 * s);
+      ctx.scale(s, s);
+      ctx.fillStyle = 'rgba(50, 8, 36, 0.9)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ff7ab8';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 10, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2);
+      ctx.stroke();
+      heartPath(ctx, 0, 0.5, 5);
+      ctx.fillStyle = '#ffd1e6';
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(50, 8, 36, 0.9)';
+      const label = `${p.charmTimer.toFixed(1)}s`;
+      ctx.strokeText(label, 19, 0.5);
+      ctx.fillStyle = '#ffb3d6';
+      ctx.fillText(label, 19, 0.5);
+      ctx.restore();
+    }
   }
 
   /** Big comic "BONK!" on every scratcher hit, and "KA-THOOM!" when the slam lands. */
@@ -511,6 +655,7 @@ export class Overlay2DHud {
     this.updatePeeEvents(engine, simDt);
     this.updateHissEvents(engine, simDt);
     this.updateBonkEvents(engine);
+    this.updateCharmEvents(engine);
 
     // Pop a joyful dinner-bell callout whenever the Automatic Feeder starts dispensing food
     this.feederHintTimer = Math.max(0, this.feederHintTimer - simDt);
@@ -700,6 +845,9 @@ export class Overlay2DHud {
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
+
+    // 0. Spotlight Charm: dim the room around the stage
+    this.drawStageDim(ctx, engine, cameraRig, cw, ch);
 
     // 1. Overhead HP bars, P1/P2 badges, and toy spring cooldown dials
     // projected from each cat's 3D head-top position (gliding up cleanly when sitting upright)!
@@ -953,6 +1101,7 @@ export class Overlay2DHud {
     // 1a. Hissteria: shouted letters flying out of the cone, and dazed cats' "?" orbit + countdown
     if (engine.hissWaves.length > 0) this.drawHissLetters(ctx, engine, cameraRig, cw, ch, s);
     this.drawConfusion(ctx, engine, cameraRig, cw, ch, s, sitAmounts);
+    this.drawCharmed(ctx, engine, cameraRig, cw, ch, s, sitAmounts);
 
     // 1b. Stink lines and buzzing flies over Maki's pee puddles
     if (engine.peePuddles.length > 0) this.drawPeeStink(ctx, engine, cameraRig, cw, ch, s);
@@ -1506,10 +1655,11 @@ export class Overlay2DHud {
     const pee = kind === 'scare-pee';
     const hiss = kind === 'hissteria';
     const club = kind === 'scratcher-rampage';
+    const charm = kind === 'spotlight-charm';
     const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
-    g.addColorStop(0, pee ? '#fffbe0' : hiss ? '#fff1e0' : club ? '#fff4e2' : '#ffffff');
-    g.addColorStop(0.45, pee ? '#ffe066' : hiss ? '#ffb066' : club ? '#e2b47a' : '#d9d0c4');
-    g.addColorStop(1, pee ? '#e0a800' : hiss ? '#e0552a' : club ? '#94602c' : '#8b857e');
+    g.addColorStop(0, pee ? '#fffbe0' : hiss ? '#fff1e0' : club ? '#fff4e2' : charm ? '#fff0f7' : '#ffffff');
+    g.addColorStop(0.45, pee ? '#ffe066' : hiss ? '#ffb066' : club ? '#e2b47a' : charm ? '#ff9ccb' : '#d9d0c4');
+    g.addColorStop(1, pee ? '#e0a800' : hiss ? '#e0552a' : club ? '#94602c' : charm ? '#d6337f' : '#8b857e');
     ctx.fillStyle = g;
     ctx.fillText(title, 0, 0);
     const sub = `P${caster.id + 1} ${BREEDS[caster.breed].name.toUpperCase()}`;
@@ -1521,13 +1671,19 @@ export class Overlay2DHud {
     {
       ctx.font = `800 ${Math.round(size * 0.24)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       ctx.lineWidth = size * 0.07;
-      let hint = pee ? 'HIT HIM\u2026 IF YOU DARE!' : club ? 'HE GOT BIG. RUN!' : 'WATCH THE SHADOWS!';
+      let hint = pee
+        ? 'HIT HIM\u2026 IF YOU DARE!'
+        : club
+          ? 'HE GOT BIG. RUN!'
+          : charm
+            ? 'DON\u2019T LOOK AT HER!'
+            : 'WATCH THE SHADOWS!';
       if (hiss) {
         const caught = engine.players.some((o) => o.id !== caster.id && o.reversedTimer > 0);
         hint = t < HISSTERIA.blastAt + 0.05 ? '' : caught ? 'CONTROLS REVERSED!' : '\u2026WHIFF.';
       }
       ctx.strokeText(hint, 0, size * 0.68);
-      ctx.fillStyle = pee ? '#fff3b0' : hiss ? '#ffd2b0' : club ? '#f3d9b5' : '#ffe7b3';
+      ctx.fillStyle = pee ? '#fff3b0' : hiss ? '#ffd2b0' : club ? '#f3d9b5' : charm ? '#ffc4e1' : '#ffe7b3';
       ctx.fillText(hint, 0, size * 0.68);
     }
     ctx.restore();

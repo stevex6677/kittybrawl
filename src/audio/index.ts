@@ -525,6 +525,22 @@ export class SoundEffects implements SoundHooks {
     this.duck(7, 0.6);
   };
 
+  public onSpotlight = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/spotlight-on', { x: ev.x, volume: 0.8 }, synth.spotlightOn);
+    this.duck(4, 0.4);
+  };
+
+  public onCharmed = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/charmed', { x: ev.x, volume: 0.6 }, synth.charmed);
+  };
+
+  public onCharmBroken = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/charm-broken', { x: ev.x, volume: 0.55 }, synth.charmBroken);
+  };
+
   /** Cartoon "wah-wah-wahhh" for a cat whose controls just got scrambled */
   public onConfused = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;

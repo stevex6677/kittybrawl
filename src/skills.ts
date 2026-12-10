@@ -15,6 +15,7 @@ export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   maki: 'scare-pee',
   maodie: 'hissteria',
   mocha: 'scratcher-rampage',
+  hana: 'spotlight-charm',
 };
 
 export const SKILL_NAMES: Record<CatSkillKind, string> = {
@@ -22,6 +23,7 @@ export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'scare-pee': 'Scaredy Pee',
   hissteria: 'Hissteria',
   'scratcher-rampage': 'Scratcher Rampage',
+  'spotlight-charm': 'Spotlight Charm',
 };
 
 /** The camera pulls back to the whole room only for skills that cover the whole room. */
@@ -42,6 +44,7 @@ export function isPlantedNow(p: { skillActive: CatSkillKind | null; skillTimer: 
   if (p.skillActive === 'scratcher-rampage') {
     return p.skillTimer < SCRATCHER_RAMPAGE.riseEnd || p.skillTimer >= p.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
   }
+  if (p.skillActive === 'spotlight-charm') return p.skillTimer < SPOTLIGHT_CHARM.introEnd;
   return isPlantedSkill(p.skillActive);
 }
 
@@ -244,6 +247,9 @@ export const SCRATCHER_RAMPAGE = {
 
 /** How much taller than usual a cat stands right now (giant + upright Mocha), for overhead UI */
 export function overheadHeightScale(p: { skillActive: CatSkillKind | null; skillTimer: number; skillDuration: number }): number {
+  if (p.skillActive === 'spotlight-charm') {
+    return 1 + 0.45 * charmBeats(p.skillTimer, p.skillDuration).stand;
+  }
   if (p.skillActive !== 'scratcher-rampage') return 1;
   const b = rampageBeats(p.skillTimer, p.skillDuration);
   return (1 + (SCRATCHER_RAMPAGE.growScale - 1) * b.grow) * (1 + 0.45 * b.stand);
@@ -307,4 +313,61 @@ export function rampageBeats(t: number, duration: number): RampageBeats {
     hold = f < 0.95 ? 1 : 0;
   }
   return { stand, grow, draw, hold, raise, slam, sinceSlam, broken, roar };
+}
+
+/**
+ * Hana's Spotlight Charm: a stage light drops on her, she stands up and struts a catwalk. Every
+ * enemy inside the spotlight stage (and in sight) freezes and stares at her, starstruck: no
+ * control at all until they get hit (by anyone), leave the stage, lose sight of her, or the charm
+ * runs out. Afterwards they're immune to it for a moment so it can't chain.
+ *
+ * Timeline (seconds since the cast, `skillTimer`):
+ * 0.00–0.80  the spotlight drops with a clack, she rises onto her hind legs and strikes a pose
+ *            (planted; nobody is charmed yet, so enemies get a moment to back off)
+ * 0.80–end   catwalk: upright strut with swinging hips, charming anyone on the stage
+ * last 0.40  back down onto all fours, the light fades
+ */
+export const SPOTLIGHT_CHARM = {
+  introEnd: 0.8,
+  outroLen: 0.4,
+  /** Catwalk speed vs. normal */
+  walkSpeedScale: 0.85,
+  /** Height difference (px) the charm still reaches (cats on a sofa still see her) */
+  verticalReach: 110,
+  /** A charmed cat breaks free once it's this much past the stage edge (hysteresis) */
+  leaveSlack: 1.15,
+  /** Seconds of charm immunity after snapping out of it */
+  immuneTime: 2,
+  /** Charm length shrinks with every extra cat charmed at once: base / (1 + k * (n - 1)) */
+  crowdFalloff: 0.35,
+  /** Shortest a charm can get */
+  minTime: 0.8,
+  /** How fast a charmed cat turns its head/body to face her (rad/s-ish smoothing rate) */
+  turnRate: 7,
+} as const;
+
+/** 0..1 rig beats of the Spotlight Charm */
+export interface CharmBeats {
+  /** Standing upright on the hind legs */
+  stand: number;
+  /** The opening pose (paw up, chin up) */
+  pose: number;
+  /** Spotlight intensity (drops in, fades at the end) */
+  light: number;
+  /** Catwalk active (charming) */
+  live: boolean;
+}
+
+export function charmBeats(t: number, duration: number): CharmBeats {
+  const C = SPOTLIGHT_CHARM;
+  if (t < 0 || t >= duration) return { stand: 0, pose: 0, light: 0, live: false };
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const out = 1 - sm(duration - C.outroLen, duration, t);
+  const stand = sm(0.1, 0.5, t) * out;
+  const pose = sm(0.35, 0.55, t) * (1 - sm(C.introEnd - 0.05, C.introEnd + 0.25, t));
+  const light = sm(0, 0.12, t) * (1 - sm(duration - C.outroLen, duration, t));
+  return { stand, pose, light, live: t >= C.introEnd && t < duration - C.outroLen };
 }

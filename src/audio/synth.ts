@@ -377,6 +377,28 @@ export const synth = {
     if (hit) tone(ctx, out, 'triangle', 300, 120, 0.15, 0.12, 0.02);
   },
 
+  /** Stage light slamming on: heavy clack, then an electric hum and a sparkly shimmer */
+  spotlightOn(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.07, 'bandpass', 1800, 900, 0.22, 1.2);
+    tone(ctx, out, 'square', 140, 120, 0.06, 0.06);
+    tone(ctx, out, 'sawtooth', 100, 100, 0.6, 0.025, 0.05);
+    const notes = [1047, 1319, 1568, 2093];
+    notes.forEach((f, i) => tone(ctx, out, 'sine', f, f, 0.35, 0.05, 0.12 + i * 0.07));
+  },
+
+  /** Lovesick "ooh~": a rising sigh with a twinkle on top */
+  charmed(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 520, 880, 0.35, 0.08);
+    tone(ctx, out, 'triangle', 660, 1100, 0.35, 0.04, 0.03);
+    tone(ctx, out, 'sine', 1760, 2350, 0.2, 0.04, 0.22);
+  },
+
+  /** Snapping out of it: a quick pop and a falling slide */
+  charmBroken(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.05, 'highpass', 2500, 1500, 0.12, 1);
+    tone(ctx, out, 'triangle', 900, 300, 0.18, 0.07, 0.02);
+  },
+
   /** Descending "wah-wah-wahhh" (sad trombone), then a wobbly dizzy warble */
   confused(ctx: AudioContext, out: Out, delay = 0): void {
     tone(ctx, out, 'triangle', 392, 370, 0.2, 0.08, delay);

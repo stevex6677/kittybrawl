@@ -51,6 +51,8 @@ import {
   SCARE_PEE,
   SCRATCHER_RAMPAGE,
   rampageBeats,
+  SPOTLIGHT_CHARM,
+  charmBeats,
   SKILL_METER_MAX,
   skillForBreed,
 } from './skills';
@@ -117,6 +119,12 @@ export interface SoundHooks {
   onScratcherSwing?: (ev: SoundEvent) => void;
   /** The finale ground slam lands (`hit` = it caught someone) and the scratcher snaps */
   onRampageSlam?: (ev: SoundEvent, hit: boolean) => void;
+  /** Hana's spotlight clacks on */
+  onSpotlight?: (ev: SoundEvent) => void;
+  /** A cat falls under Hana's charm */
+  onCharmed?: (ev: SoundEvent) => void;
+  /** A charmed cat snaps out of it */
+  onCharmBroken?: (ev: SoundEvent) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -217,6 +225,20 @@ interface HairballStormState {
   /** Recent impact spots, so the random rain spreads out */
   recent: { x: number; y: number; t: number }[];
 }
+
+/** A charmed cat's controls: nothing at all */
+const NEUTRAL_FRAME: PlayerControlFrame = {
+  aimVector: null,
+  directMoveVector: null,
+  moveTaps: 0,
+  brakeTaps: 0,
+  dashPressed: false,
+  jumpPressed: false,
+  meleePressed: false,
+  meleeHeld: false,
+  dartPressed: false,
+  dartHeld: false,
+};
 
 const flipVec = (v: Vec2 | null | undefined): Vec2 | null | undefined =>
   v ? { x: -v.x, y: -v.y } : v;
@@ -406,6 +428,12 @@ export class GameEngine {
       reversedDuration: 0,
       hissedCount: 0,
       bonkedCount: 0,
+      charmTimer: 0,
+      charmDuration: 0,
+      charmedBy: null,
+      charmImmuneTimer: 0,
+      charmedCount: 0,
+      charmBreakCount: 0,
       lastSkillCast: null,
       skillCastAge: 99,
     };
@@ -979,7 +1007,25 @@ export class GameEngine {
   ): void {
     // Hissteria: every direction the player asks for is flipped (up <-> down, left <-> right)
     p.reversedTimer = Math.max(0, p.reversedTimer - dt);
-    const frame = p.reversedTimer > 0 && p.hp > 0 ? reverseControls(rawFrame) : rawFrame;
+    // Spotlight Charm: a charmed cat ignores every input and turns to stare at the star
+    p.charmImmuneTimer = Math.max(0, p.charmImmuneTimer - dt);
+    if (p.charmTimer > 0) {
+      p.charmTimer -= dt;
+      const star = p.charmedBy !== null ? this.players[p.charmedBy] : undefined;
+      if (p.charmTimer <= 0 || p.hp <= 0 || !star) {
+        this.breakCharm(p);
+      } else {
+        const want = Math.atan2(star.pos.y - p.pos.y, star.pos.x - p.pos.x);
+        const diff = normalizeAngle(want - p.facingAngle);
+        p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, dt * SPOTLIGHT_CHARM.turnRate));
+      }
+    }
+    const charmed = p.charmTimer > 0;
+    const frame = charmed
+      ? NEUTRAL_FRAME
+      : p.reversedTimer > 0 && p.hp > 0
+        ? reverseControls(rawFrame)
+        : rawFrame;
     p.skillCastAge = Math.min(99, p.skillCastAge + dt);
 
     // Cooldowns & timers
@@ -1073,7 +1119,8 @@ export class GameEngine {
     const slowScale =
       (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
       (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
-      (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1);
+      (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
+      (p.skillActive === 'spotlight-charm' ? SPOTLIGHT_CHARM.walkSpeedScale : 1);
     const effectiveMaxSpeed = this.config.maxSpeed * statScale * slowScale;
     const effectiveDashSpeed = this.config.dashSpeed * statScale * slowScale;
     const effectiveTapImpulse = this.config.tapImpulse * statScale;
@@ -1130,8 +1177,9 @@ export class GameEngine {
     // 3) Spring along an exact parabolic arc straight onto the target surface & stick the landing!
     if (
       !casting &&
-      // A giant Mocha is far too heavy to jump
+      // A giant Mocha is far too heavy to jump; Hana won't break her catwalk to hop
       p.skillActive !== 'scratcher-rampage' &&
+      p.skillActive !== 'spotlight-charm' &&
       frame.jumpPressed &&
       p.jumpCooldownTimer <= 0 &&
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
@@ -2984,6 +3032,7 @@ export class GameEngine {
       if (p.skillActive === 'hairball-storm') this.updateHairballStorm(p, dt);
       if (p.skillActive === 'hissteria') this.updateHissteria(p);
       if (rampage) this.updateScratcherRampage(p);
+      if (p.skillActive === 'spotlight-charm') this.updateSpotlightCharm(p);
       if (p.skillTimer >= p.skillDuration) {
         this.endSkill(p);
         return { ...idle, consumedSpecial };
@@ -3047,7 +3096,12 @@ export class GameEngine {
                 SCRATCHER_RAMPAGE.riseEnd + SCRATCHER_RAMPAGE.finaleLen + 1,
                 this.config.rampageDuration
               )
-            : HAIRBALL_STORM.duration;
+            : kind === 'spotlight-charm'
+              ? Math.max(
+                  SPOTLIGHT_CHARM.introEnd + SPOTLIGHT_CHARM.outroLen + 1,
+                  this.config.charmSkillDuration
+                )
+              : HAIRBALL_STORM.duration;
     p.lastSkillCast = kind;
     p.skillCastAge = 0;
     this.hissBlastDone[p.id] = false;
@@ -3080,10 +3134,12 @@ export class GameEngine {
       p.peeCooldown = 0;
     }
     this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
+    if (kind === 'spotlight-charm') this.sounds.onSpotlight?.(this.soundAt(p.pos, p));
   }
 
   private endSkill(p: PlayerState): void {
     if (p.skillActive === 'scratcher-rampage') p.radius = PLAYER_RADIUS;
+    if (p.skillActive === 'spotlight-charm') this.releaseCharmsBy(p);
     p.skillActive = null;
     p.skillTimer = 0;
     p.skillChargeTimer = 0;
@@ -3377,6 +3433,91 @@ export class GameEngine {
   }
 
   // ---------------------------------------------------------------------------
+  // Hana's Spotlight Charm
+  // ---------------------------------------------------------------------------
+
+  /** Whether `b` is on the other side from `a` (1v1 for now; teams later) */
+  private areEnemies(a: PlayerState, b: PlayerState): boolean {
+    return a.id !== b.id;
+  }
+
+  /** Whether `o` stands on Hana's stage and can see her (tall furniture blocks the view) */
+  private onCharmStage(star: PlayerState, o: PlayerState, slack: number): boolean {
+    if (Math.abs(o.z - star.z) > SPOTLIGHT_CHARM.verticalReach) return false;
+    const dist = Math.hypot(o.pos.x - star.pos.x, o.pos.y - star.pos.y);
+    if (dist - o.radius > Math.max(20, this.config.charmRadius) * slack) return false;
+    return !this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(star.pos, o.pos, obs));
+  }
+
+  /** Charm everyone who steps onto the stage; let go of anyone who left it or lost sight of her. */
+  private updateSpotlightCharm(p: PlayerState): void {
+    const C = SPOTLIGHT_CHARM;
+    if (!charmBeats(p.skillTimer, p.skillDuration).live) {
+      this.releaseCharmsBy(p);
+      return;
+    }
+    for (const o of this.players) {
+      if (o.charmTimer > 0 && o.charmedBy === p.id && !this.onCharmStage(p, o, C.leaveSlack)) {
+        this.breakCharm(o);
+      }
+    }
+    const fresh = this.players.filter(
+      (o) =>
+        o !== p &&
+        this.areEnemies(p, o) &&
+        o.hp > 0 &&
+        o.charmTimer <= 0 &&
+        o.charmImmuneTimer <= 0 &&
+        !this.hasDamageImmunity(o) &&
+        this.onCharmStage(p, o, 1)
+    );
+    if (fresh.length === 0) return;
+    // A whole crowd charmed at once stays charmed for less time each (team fights)
+    const n = this.players.filter((o) => o.charmTimer > 0 && o.charmedBy === p.id).length + fresh.length;
+    const dur = Math.max(C.minTime, Math.max(0.5, this.config.charmMaxTime) / (1 + C.crowdFalloff * (n - 1)));
+    for (const o of fresh) {
+      o.charmTimer = dur;
+      o.charmDuration = dur;
+      o.charmedBy = p.id;
+      o.charmedCount += 1;
+      // Drop whatever it was doing (a held Special must not fire a spring on "release")
+      if (o.meleePhase === 'windup') {
+        o.meleePhase = 'idle';
+        o.meleePhaseTimer = 0;
+      }
+      o.dashTimer = 0;
+      o.isEating = false;
+      o.eatingTreatId = null;
+      o.eatingFeeder = false;
+      o.isHealing = false;
+      o.specialPending = false;
+      o.skillChargeTimer = 0;
+      this.spawnBurstParticles(o.pos, '#ff8fc7', 8, 120, o.z + 40);
+      this.sounds.onCharmed?.(this.soundAt(o.pos, o));
+    }
+  }
+
+  /** A charmed cat snaps out of it (and can't be charmed again for a moment). */
+  private breakCharm(o: PlayerState): void {
+    if (o.charmTimer <= 0 && o.charmedBy === null) return;
+    const wasCharmed = o.charmTimer > 0;
+    o.charmTimer = 0;
+    o.charmDuration = 0;
+    o.charmedBy = null;
+    o.charmImmuneTimer = SPOTLIGHT_CHARM.immuneTime;
+    if (wasCharmed && o.hp > 0) {
+      o.charmBreakCount += 1;
+      this.sounds.onCharmBroken?.(this.soundAt(o.pos, o));
+    }
+  }
+
+  private releaseCharmsBy(p: PlayerState): void {
+    for (const o of this.players) {
+      if (o.charmedBy === p.id) this.breakCharm(o);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Mocha's Scratcher Rampage
   // ---------------------------------------------------------------------------
 
@@ -3532,6 +3673,7 @@ export class GameEngine {
       }
       p.peeSoakTimer = 0.25;
       if (this.hasDamageImmunity(p)) continue;
+      if (p.charmTimer > 0) this.breakCharm(p);
 
       const hpBefore = p.hp;
       p.hp = Math.max(0, p.hp - Math.max(0, this.config.scarePeeDps) * dt);
@@ -3560,6 +3702,8 @@ export class GameEngine {
     cause: HitCause,
     attacker?: PlayerState
   ): void {
+    // Any hit, from anyone, snaps a charmed cat out of it
+    if (target.charmTimer > 0) this.breakCharm(target);
     // A cat mid-skill is planted: it still takes damage but can't be knocked around
     if (isPlantedNow(target)) {
       knockbackX = 0;
