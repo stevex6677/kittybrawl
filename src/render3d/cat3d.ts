@@ -16,18 +16,24 @@ import {
   laserBeats,
   pounceBeats,
   rampageBeats,
+  ROOMBA_RIDE,
+  roombaBeats,
   SCARE_PEE,
   SCRATCHER_RAMPAGE,
   yowlBeats,
 } from '../skills';
 import { CocoGlbRig } from './cocoGlb';
+import { DidiGlbRig } from './didiGlb';
 import { HanaGlbRig } from './hanaGlb';
 import { HealPackProp } from './healPackProp';
 import { MakiGlbRig } from './makiGlb';
 import { MaodieGlbRig } from './maodieGlb';
 import { MilkyGlbRig } from './milkyGlb';
 import { MochaGlbRig } from './mochaGlb';
+import { MomoGlbRig } from './momoGlb';
 import { PicoGlbRig } from './picoGlb';
+import { RoombaProp } from './roombaProp';
+import { YoloGlbRig } from './yoloGlb';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 const MAX_SHELLS = 24;
@@ -388,6 +394,7 @@ export class PlushCat3D {
   // Dedicated 3D Healing Pack backpack (classic white + red cross worn on the cat's back)
   // & self-licking healing aura (coexists cleanly with Zoomies / Shield!)
   private readonly healPack = new HealPackProp();
+  private readonly roombaProp = new RoombaProp();
   private readonly backAnchorPosScratch = new THREE.Vector3();
   private readonly backAnchorQuatScratch = new THREE.Quaternion();
   private readonly packWorldPosScratch = new THREE.Vector3();
@@ -981,6 +988,7 @@ export class PlushCat3D {
     this.root.add(this.poseRoot);
     this.poseRoot.add(this.plushGroup);
     this.poseRoot.add(this.healPack.group);
+    this.poseRoot.add(this.roombaProp.root);
     this.getOrCreateGlbRig(this.currentBreed);
     this.plushGroup.add(this.bodyGroup);
 
@@ -1701,7 +1709,10 @@ export class PlushCat3D {
       breed !== 'hana' &&
       breed !== 'mocha' &&
       breed !== 'coco' &&
-      breed !== 'pico'
+      breed !== 'pico' &&
+      breed !== 'didi' &&
+      breed !== 'yolo' &&
+      breed !== 'momo'
     ) {
       return null;
     }
@@ -1720,7 +1731,13 @@ export class PlushCat3D {
                   ? new MochaGlbRig()
                   : breed === 'coco'
                     ? new CocoGlbRig()
-                    : new PicoGlbRig();
+                    : breed === 'pico'
+                      ? new PicoGlbRig()
+                      : breed === 'didi'
+                        ? new DidiGlbRig()
+                        : breed === 'yolo'
+                          ? new YoloGlbRig()
+                          : new MomoGlbRig();
       this.poseRoot.add(rig.group);
       this.glbRigs[breed] = rig;
     }
@@ -1755,6 +1772,13 @@ export class PlushCat3D {
     this.headPitchSpring.reset();
     this.bellSpring.reset();
     this.healPack.reset();
+    this.roombaProp.root.visible = false;
+    for (const rig of Object.values(this.glbRigs)) {
+      if (rig) {
+        rig.group.position.set(0, 0, 0);
+        rig.group.rotation.set(0, 0, 0);
+      }
+    }
     for (const rig of Object.values(this.glbRigs)) {
       rig?.resetTransient();
     }
@@ -1804,7 +1828,8 @@ export class PlushCat3D {
     engine: GameEngine,
     simDt: number,
     dt: number,
-    time: number
+    time: number,
+    cloneId?: number
   ): void {
     const look = this.syncBreedIfChanged(p.breed);
     const cfg = engine.config;
@@ -1838,6 +1863,10 @@ export class PlushCat3D {
 
     this.collarMat.color.set(p.color);
     this.collarMat.emissive.set(p.color);
+    (this.teamRingFill.material as THREE.MeshBasicMaterial).color.set(p.color);
+    (this.teamRingStroke.material as THREE.MeshBasicMaterial).color.set(p.color);
+    (this.speedArcMesh.material as THREE.MeshBasicMaterial).color.set(p.accentColor);
+    (this.facingChevron.material as THREE.MeshBasicMaterial).color.set(p.accentColor);
     const alive = p.hp > 0;
     this.teamRingFill.visible = alive;
     this.teamRingStroke.visible = alive;
@@ -1919,7 +1948,13 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     // Trigger & Advance Realistic Multi-Phase Cat Claw Scratch (0.36s, alternating paws!)
     // -------------------------------------------------------------------------
-    const slash = alive ? engine.slashes.find((s) => s.ownerId === p.id) : undefined;
+    const slash = alive
+      ? engine.slashes.find((s) =>
+          cloneId !== undefined
+            ? s.cloneId === cloneId
+            : s.cloneId === undefined && s.ownerId === p.id
+        )
+      : undefined;
     if (slash && !this.seenSlashes.has(slash)) {
       this.seenSlashes.add(slash);
       // Alternate Left <-> Right paw on consecutive scratches, defaulting on fresh round
@@ -1964,7 +1999,7 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     // Trigger & Advance Articulated Toy-Spring Throw Action (0.34s, pitcher fling!)
     // -------------------------------------------------------------------------
-    if (alive) {
+    if (alive && cloneId === undefined) {
       let freshDart: DartProjectile | undefined;
       for (const d of engine.darts) {
         if (d.ownerId === p.id && !this.seenDarts.has(d)) {
@@ -2073,6 +2108,14 @@ export class PlushCat3D {
     const yowlT = alive && p.skillActive === 'zoomies-yowl' ? p.skillTimer : -1;
     const yb = yowlBeats(yowlT);
 
+    // Didi's Space Heater ("小太阳"): snappy placement pose + cozy warmth glow inside friendly ring
+    const heaterPlaceT = alive && p.skillActive === 'space-heater' ? p.skillTimer : -1;
+    const heaterWarm = alive ? clamp01(p.heaterWarmTimer / 0.22) : 0;
+
+    // Momo's Roomba Ride (扫地机器人骑士): sleek designer robot vacuum with regal boss-cat perch
+    const ridingRoomba = alive && p.skillActive === 'roomba-ride';
+    const rmb = roombaBeats(ridingRoomba ? p.skillTimer : -1, p.skillDuration);
+
     // Subtle low-energy fatigue factor (0 when energy >= 30, rises gently to 1 at 0)
     const tired = alive ? clamp01((30 - p.energy) / 30) : 0;
 
@@ -2085,7 +2128,7 @@ export class PlushCat3D {
       this.idleSettleTimer = 1;
     } else if (
       isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
-      yowlT >= 0 || rampaging || bunnyActive || bunnyGrabbed || huntAmt > 0.05
+      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -2104,6 +2147,7 @@ export class PlushCat3D {
           startle <= 0.05 &&
           hissT < 0 &&
           yowlT < 0 &&
+          heaterPlaceT < 0 &&
           !rampaging &&
           !lasering &&
           huntAmt <= 0.05 &&
@@ -2178,6 +2222,9 @@ export class PlushCat3D {
       );
 
       if (activeGlbRig) {
+        this.roombaProp.root.visible = false;
+        activeGlbRig.group.position.set(0, 0, 0);
+        activeGlbRig.group.rotation.set(0, 0, 0);
         activeGlbRig.update({
           alive: false,
           koProgress: k,
@@ -3311,17 +3358,49 @@ export class PlushCat3D {
       (this.contactShadow.material as THREE.MeshBasicMaterial).opacity =
         airShadowOpacity;
 
+      // Update Momo's 3D Roomba prop & elevate/seat the cat cleanly on its plush top deck
+      this.roombaProp.update({
+        beats: rmb,
+        speed,
+        turnLean,
+        dashing: p.dashTimer > 0,
+        bumpAge: p.roombaBumpAge,
+        dt: animSimDt,
+        time,
+      });
+      if (ridingRoomba) {
+        this.contactShadow.scale.set(1.22 * look.scale, 1.22 * look.scale, 1);
+      }
+
       if (activeGlbRig) {
+        if (ridingRoomba) {
+          const deckLift = rmb.mounted * ROOMBA_RIDE.deckHeightLocal + rmb.hopArc * 13.5;
+          const deckShiftX = rmb.mounted * -2.8;
+          const bumpJolt =
+            p.roombaBumpAge >= 0 && p.roombaBumpAge < 0.25
+              ? Math.sin((p.roombaBumpAge / 0.25) * Math.PI) * 0.09
+              : 0;
+          activeGlbRig.group.position.set(deckShiftX, deckLift, 0);
+          activeGlbRig.group.rotation.set(
+            THREE.MathUtils.clamp(turnLean, -1, 1) * 0.065 * rmb.mounted,
+            0,
+            bumpJolt
+          );
+        } else {
+          activeGlbRig.group.position.set(0, 0, 0);
+          activeGlbRig.group.rotation.set(0, 0, 0);
+        }
+        const rigSit = ridingRoomba ? rmb.mounted * 0.92 : sit;
         activeGlbRig.update({
           alive: true,
           koProgress: 0,
-          speed,
+          speed: ridingRoomba ? 0 : speed,
           worldScale: look.scale * CAT_SCALE * giant,
-          speedRatio,
-          sit,
-          midSitTrans,
+          speedRatio: ridingRoomba ? 0 : speedRatio,
+          sit: rigSit,
+          midSitTrans: ridingRoomba ? rmb.hopArc : midSitTrans,
           sitBreath,
-          loaf,
+          loaf: ridingRoomba ? 0 : loaf,
           eat,
           eatPhase: p.eatPhase,
           heal,
@@ -3334,6 +3413,8 @@ export class PlushCat3D {
           scared,
           hissT,
           yowlT,
+          heaterPlaceT,
+          heaterWarm,
           confused,
           rampage: rampaging
             ? {
@@ -3394,6 +3475,12 @@ export class PlushCat3D {
         this.backAnchorQuatScratch
       )
     ) {
+      if (ridingRoomba) {
+        this.backAnchorPosScratch
+          .applyQuaternion(activeGlbRig.group.quaternion)
+          .add(activeGlbRig.group.position);
+        this.backAnchorQuatScratch.premultiply(activeGlbRig.group.quaternion);
+      }
       this.healPack.group.position.copy(this.backAnchorPosScratch);
       this.healPack.group.quaternion.copy(this.backAnchorQuatScratch);
       torsoHalfWidth = activeGlbRig.getTorsoHalfWidthLocal();
@@ -3541,7 +3628,10 @@ export class PlushCat3D {
       p.breed === 'hana' ||
       p.breed === 'mocha' ||
       p.breed === 'coco' ||
-      p.breed === 'pico';
+      p.breed === 'pico' ||
+      p.breed === 'didi' ||
+      p.breed === 'yolo' ||
+      p.breed === 'momo';
     const breedScale = BREEDS[p.breed].scale;
     const headFwd = isGlbCat ? 6 : 12 * (1 - sit * 0.45);
     const headTopY = isGlbCat ? 55 * breedScale : 46 + sit * 10;
@@ -3687,6 +3777,7 @@ export class PlushCat3D {
   public dispose(): void {
     this.buffTimerArcMesh.geometry.dispose();
     this.healPack.dispose();
+    this.roombaProp.dispose();
     for (const rig of Object.values(this.glbRigs)) {
       rig?.dispose();
     }

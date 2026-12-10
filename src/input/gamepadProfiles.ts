@@ -54,6 +54,32 @@ export interface GamepadProfile {
   confirmButtons: readonly number[];
 }
 
+/** Face buttons that confirm / go back in menus. */
+export interface MenuNavButtons {
+  confirm: number;
+  back: number;
+}
+
+/**
+ * Menu confirm/back per hardware, following each platform's convention:
+ * - Switch Pro / dual Joy-Con: A (right) confirms, B (bottom) goes back.
+ * - Sideways Joy-Con (R): the buttons labelled A and B.
+ * - Sideways Joy-Con (L) has no letters: right button confirms, bottom goes back (same spots as a Pro pad).
+ * - Xbox / PlayStation / generic: bottom (A / ✕) confirms, right (B / ○) goes back.
+ */
+export function getMenuNavButtons(kind: GamepadKind): MenuNavButtons {
+  switch (kind) {
+    case 'switch-pro':
+    case 'joycon-dual':
+    case 'joycon-l':
+      return { confirm: 1, back: 0 };
+    case 'joycon-r':
+      return { confirm: 0, back: 2 };
+    default:
+      return { confirm: 0, back: 1 };
+  }
+}
+
 /**
  * Identifies Nintendo Switch Pro Controller, single Joy-Con (L)/(R), combined Joy-Con (L+R),
  * Xbox, PlayStation, or generic gamepads from browser Gamepad metadata.

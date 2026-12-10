@@ -35,8 +35,11 @@ import {
   PropBreakEvent,
   PushablePropEntity,
   PushablePropKind,
+  ShadowCloneState,
+  ShadowPoofEvent,
   ShieldBlockEvent,
   SlashEffect,
+  SpaceHeaterEntity,
   TreatFlavor,
   TreatStickEntity,
   Vec2,
@@ -51,12 +54,15 @@ import {
   isPlantedNow,
   isPlantedSkill,
   peePuddleSize,
+  ROOMBA_RIDE,
   SCARE_PEE,
   SCRATCHER_RAMPAGE,
+  SHADOW_CLONES,
   rampageBeats,
   LASER_POINTER,
   laserBeats,
   pounceBeats,
+  SPACE_HEATER,
   SKILL_METER_MAX,
   skillForBreed,
   ZOOMIES_YOWL,
@@ -78,7 +84,9 @@ export type HitCause =
   | 'scratcher'
   | 'slam'
   | 'bunny-kick'
-  | 'laser-crash';
+  | 'laser-crash'
+  | 'shadow-clone'
+  | 'roomba';
 
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
@@ -166,6 +174,20 @@ export interface SoundHooks {
    * Fires on beat 1 (`yowl1`, "老吴~") and beat 2 (`rally`, "老吴——!!" team Zoomies burst).
    */
   onZoomiesYowl?: (ev: SoundEvent, phase: 'yowl1' | 'rally') => void;
+  /** Didi sets down and switches ON her red-glowing mini Space Heater ("小太阳") */
+  onSpaceHeaterPlace?: (ev: SoundEvent) => void;
+  /** Gentle warm recovery chime while basking inside a friendly Space Heater circle */
+  onSpaceHeaterPulse?: (ev: SoundEvent) => void;
+  /** Yolo's Shadow Clones: lights dim and black cat splits into 3 in dark smoke */
+  onShadowClonesStart?: (ev: SoundEvent) => void;
+  /** A Shadow Clone shatters/pops into dark smoke when struck */
+  onShadowClonePop?: (ev: SoundEvent) => void;
+  /** Momo summons the robot vacuum with a cheerful startup chime & motor spin-up */
+  onRoombaStart?: (ev: SoundEvent) => void;
+  /** Momo's Roomba bumper rams an opponent or smashes a floor box */
+  onRoombaBump?: (ev: SoundEvent, hitCat: boolean) => void;
+  /** Momo's Roomba powers down normally (`zapped = false`) or short-circuits from a water balloon (`zapped = true`) */
+  onRoombaEnd?: (ev: SoundEvent, zapped: boolean) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -353,6 +375,12 @@ export class GameEngine {
   public slamWaves: SlamWave[] = [];
   /** Pico's Zoomies Yowl ("老吴老吴") expanding vocal / rally shockwaves (visual) */
   public yowlWaves: YowlWave[] = [];
+  /** Didi's active mini Space Heaters ("小太阳") warming Didi & allies in range */
+  public spaceHeaters: SpaceHeaterEntity[] = [];
+  /** Yolo's Shadow Clones: active AI decoys (identical 3D look & status bar, fragile real HP) */
+  public shadowClones: ShadowCloneState[] = [];
+  /** Dark smoke + gold spark bursts when Shadow Clones split or pop (visual) */
+  public shadowPoofs: ShadowPoofEvent[] = [];
 
   public simTime = 0;
   public paused = false;
@@ -384,6 +412,10 @@ export class GameEngine {
   /** Per cat: Pico's Zoomies Yowl beat 1 ("老吴~") & beat 2 rally ("老吴——!!") already fired */
   private yowlBeat1Done: [boolean, boolean] = [false, false];
   private yowlRallyDone: [boolean, boolean] = [false, false];
+  /** Per cat: Didi's Space Heater switch-on click already fired this cast */
+  private heaterPlaceDone: [boolean, boolean] = [false, false];
+  /** Per cat: countdown until next cozy warmth pulse while inside a friendly Space Heater */
+  private heaterPulseTimer: [number, number] = [0, 0];
   /** Per cat: live trajectory & kick-tick state for Coco's Bunny Kick */
   private bunnyState: (BunnyKickRuntimeState | null)[] = [null, null];
   /** Per cat: Laser Pointer flick burst velocity, gesture steering heading, click on/off fired */
@@ -394,6 +426,11 @@ export class GameEngine {
   private laserSteerAngle: [number, number] = [0, 0];
   private laserClickOnDone: [boolean, boolean] = [false, false];
   private laserClickOffDone: [boolean, boolean] = [false, false];
+  /** Per rider -> opponent cooldown (s) between Roomba bumper rams */
+  private roombaBumpCooldown: [number[], number[]] = [
+    [0, 0],
+    [0, 0],
+  ];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
   private hitstopInputBuffer: [
     { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
@@ -540,6 +577,12 @@ export class GameEngine {
       bunnyKickWhiffCount: 0,
       bunnyGrabbedBy: null,
       bunnyKickHitAge: 99,
+      heaterWarmTimer: 0,
+      heaterPulseCount: 0,
+      heaterHealedTotal: 0,
+      roombaBumpCount: 0,
+      roombaBumpAge: 99,
+      roombaZapCount: 0,
       lastSkillCast: null,
       skillCastAge: 99,
     };
@@ -768,6 +811,11 @@ export class GameEngine {
     this.yowlWaves = [];
     this.yowlBeat1Done = [false, false];
     this.yowlRallyDone = [false, false];
+    this.spaceHeaters = [];
+    this.heaterPlaceDone = [false, false];
+    this.heaterPulseTimer = [0, 0];
+    this.shadowClones = [];
+    this.shadowPoofs = [];
     this.stormState = [null, null];
     this.bunnyState = [null, null];
     this.laserFlickVel = [
@@ -908,6 +956,7 @@ export class GameEngine {
     // Hairballs already in the air still land after a KO (they just can't hurt anyone)
     this.updateHairballs(dt);
     this.updatePeePuddleTimers(dt);
+    this.updateSpaceHeaterTimers(dt);
 
     if (this.winnerId !== null) return;
 
@@ -983,6 +1032,9 @@ export class GameEngine {
         if (impactSpeed >= WALL_BUMP_MIN_SPEED) {
           this.wallBumpCooldown[p.id] = 0.35;
           this.sounds.onWallBump?.(this.soundAt(p.pos, p), impactSpeed);
+          if (p.skillActive === 'roomba-ride') {
+            p.roombaBumpAge = 0;
+          }
         }
       }
 
@@ -1030,14 +1082,25 @@ export class GameEngine {
         }
       }
 
-      // Soft collision with intact floor mystery boxes (cats can walk around or jump over them)
+      // Soft collision with intact floor mystery boxes (cats can walk around or jump over them;
+      // Momo cruising on his Roomba smashes right through them!)
       if (p.z < 24) {
-        for (const box of this.boxes) {
+        const roombaCruising =
+          p.skillActive === 'roomba-ride' &&
+          !isPlantedNow(p) &&
+          Math.hypot(p.vel.x, p.vel.y) >= ROOMBA_RIDE.bumpMinSpeed;
+        for (const box of [...this.boxes]) {
           const bdx = p.pos.x - box.pos.x;
           const bdy = p.pos.y - box.pos.y;
           const minDist = p.radius + box.radius;
           const distSq = bdx * bdx + bdy * bdy;
           if (distSq > 1e-6 && distSq < minDist * minDist) {
+            if (roombaCruising) {
+              p.roombaBumpAge = 0;
+              this.sounds.onRoombaBump?.(this.soundAt(box.pos, p), false);
+              this.breakBox(box, p);
+              continue;
+            }
             const dist = Math.sqrt(distSq);
             const nx = bdx / dist;
             const ny = bdy / dist;
@@ -1054,7 +1117,10 @@ export class GameEngine {
       }
     }
 
-    // 3b. Symmetric melee combat resolution (evaluated after BOTH players moved & resolved collisions)
+    // 3b. Update Yolo's Shadow Clones (flanking AI, attacks, physics & collision)
+    this.updateShadowClones(dt);
+
+    // 3c. Symmetric melee combat resolution (evaluated after BOTH players & clones moved)
     this.resolveMeleeCombat();
 
     // 4. Update toy springs & check hits
@@ -1074,6 +1140,9 @@ export class GameEngine {
 
     // 5d. Maki's pee puddles sting opponents standing in them
     this.applyPeePuddleDamage(dt);
+
+    // 5e. Didi's Space Heaters restore HP & Energy to Didi and allies inside their warm circle
+    this.applySpaceHeaterWarmth(dt);
 
     // 6. Check win condition (0 HP loses)
     const p0Dead = this.players[0].hp <= 0;
@@ -1258,15 +1327,24 @@ export class GameEngine {
     }
 
     // Combined Energy + Zoomies Fury speed & attack multiplier
+    const ridingRoomba = p.skillActive === 'roomba-ride';
     const statScale = this.getEffectiveStatScale(p);
     const slowScale =
       (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
       (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
       (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
       (p.laserHookedBy !== null ? LASER_POINTER.chaseSpeedScale : 1);
-    const effectiveMaxSpeed = this.config.maxSpeed * statScale * slowScale;
-    const effectiveDashSpeed = this.config.dashSpeed * statScale * slowScale;
-    const effectiveTapImpulse = this.config.tapImpulse * statScale;
+    // Momo's Roomba Ride runs at a fixed multiple of Max Speed (default 1.2x), unaffected by Energy or floor slows
+    const roombaMult = Math.max(0.5, this.config.roombaSpeedMult);
+    const effectiveMaxSpeed = ridingRoomba
+      ? this.config.maxSpeed * roombaMult
+      : this.config.maxSpeed * statScale * slowScale;
+    const effectiveDashSpeed = ridingRoomba
+      ? this.config.dashSpeed * roombaMult
+      : this.config.dashSpeed * statScale * slowScale;
+    const effectiveTapImpulse = ridingRoomba
+      ? this.config.tapImpulse * roombaMult
+      : this.config.tapImpulse * statScale;
 
     // Facing direction changes from eating focus, stick/arrow input, OR gesture angular velocity
     // (locked onto the jump target during pre-jump crouch & ballistic flight so the cat aims realistically!)
@@ -1321,14 +1399,22 @@ export class GameEngine {
     // 1) Stop immediately & plant paws
     // 2) Crouch low, coil haunches, lock eyes on the exact target landing spot (0.20s)
     // 3) Spring along an exact parabolic arc straight onto the target surface & stick the landing!
-    if (
+    const jumpAimDir = frame.directMoveVector ?? {
+      x: Math.cos(p.facingAngle),
+      y: Math.sin(p.facingAngle),
+    };
+    const jumpTarget =
       !casting &&
-      // A giant Mocha is far too heavy to jump
+      // A giant Mocha is far too heavy to jump; Roombas stay grounded
       p.skillActive !== 'scratcher-rampage' &&
+      p.skillActive !== 'roomba-ride' &&
       frame.jumpPressed &&
       p.jumpCooldownTimer <= 0 &&
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
-    ) {
+        ? this.computeCatJumpTarget(p, jumpAimDir.x, jumpAimDir.y)
+        : null;
+    // Jumps only fire when there is furniture to leap onto (or a ledge to hop down from)
+    if (jumpTarget) {
       p.jumpPhase = 'crouch';
       p.jumpCrouchTimer = JUMP_CROUCH_DURATION;
       p.jumpLandTimer = 0;
@@ -1338,11 +1424,7 @@ export class GameEngine {
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
 
-      const aimDir = frame.directMoveVector ?? {
-        x: Math.cos(p.facingAngle),
-        y: Math.sin(p.facingAngle),
-      };
-      const target = this.computeCatJumpTarget(p, aimDir.x, aimDir.y);
+      const target = jumpTarget;
       p.jumpTargetPos = target.pos;
       p.jumpTargetZ = target.z;
       p.jumpVaultHeight = target.vaultHeight;
@@ -1975,14 +2057,14 @@ export class GameEngine {
    * - If facing a jumpable table/sofa/bed within reach (with no solid wall blocking the path),
    *   targets a comfortable landing spot cleanly inside that furniture's top surface.
    * - If on furniture facing off the edge, targets a clean floor spot just past the edge.
-   * - If on open floor with no jumpable furniture ahead, targets a short forward pounce spot
-   *   clamped safely in front of any solid unjumpable obstacle.
+   * - Otherwise (open floor with no jumpable furniture ahead, or a hop across the same
+   *   surface) returns null: cats only jump to change level, never hop on flat ground.
    */
   private computeCatJumpTarget(
     p: PlayerState,
     dirX: number,
     dirY: number
-  ): { pos: Vec2; z: number; vaultHeight: number } {
+  ): { pos: Vec2; z: number; vaultHeight: number } | null {
     const baseAng = Math.atan2(dirY, dirX);
     const maxReach = 155;
     const step = 8;
@@ -2076,7 +2158,6 @@ export class GameEngine {
     const cx = Math.cos(baseAng);
     const cy = Math.sin(baseAng);
     if (p.z > 2) {
-      let leftFurniture = false;
       let rayVaultH = 0;
       for (let d = 20; d <= 176; d += step) {
         const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
@@ -2092,7 +2173,6 @@ export class GameEngine {
 
         const surfHere = getJumpableSurfaceAt(this.arena, probe, 2);
         if (surfHere === 0) {
-          leftFurniture = true;
           // Land comfortably past the furniture rim / backrest on the open floor
           const extra = rayVaultH > 0 ? 18 : 30;
           const floorSpot = { x: probe.x + cx * extra, y: probe.y + cy * extra };
@@ -2105,33 +2185,10 @@ export class GameEngine {
           return { pos: probe, z: 0, vaultHeight: rayVaultH };
         }
       }
-      if (!leftFurniture) {
-        // Short pounce across the same wide sofa/table surface
-        let best = { x: p.pos.x, y: p.pos.y };
-        for (let d = 16; d <= 84; d += step) {
-          const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
-          if (isSolidBlocked(probe)) break;
-          if (getJumpableSurfaceAt(this.arena, probe, -10) >= p.z - 2) {
-            best = probe;
-          } else {
-            break;
-          }
-        }
-        return { pos: best, z: p.z, vaultHeight: 0 };
-      }
     }
 
-    // 3. Open floor with no jumpable furniture ahead: short realistic forward pounce (stops before walls!)
-    let bestFloor = { x: p.pos.x, y: p.pos.y };
-    for (let d = 12; d <= 86; d += step) {
-      const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
-      const blocked = this.arena.obstacles.some((obs) =>
-        circleIntersectsRect(probe, p.radius + 3, obs)
-      );
-      if (blocked) break;
-      bestFloor = probe;
-    }
-    return { pos: bestFloor, z: 0, vaultHeight: 0 };
+    // 3. No furniture to leap onto and no edge to hop down from: flat-ground jumps do nothing
+    return null;
   }
 
   /**
@@ -2939,7 +2996,8 @@ export class GameEngine {
       // Swat pushable furniture props (water cup, TV remote, coffee mug) toward the edge!
       for (const prop of this.pushableProps) {
         if (prop.state !== 'on-surface' || prop.hitFlashTimer > 0) continue;
-        if (Math.abs(prop.z - attacker.z) > MELEE_MAX_VERTICAL_DIFF + 10) continue;
+        // Cats must be up on the same table/sofa/bed to swat its props — no reaching up from the floor
+        if (!this.isCatOnPropSurface(attacker, prop)) continue;
         const pdx = prop.pos.x - attacker.pos.x;
         const pdy = prop.pos.y - attacker.pos.y;
         const pdist = Math.hypot(pdx, pdy);
@@ -2962,6 +3020,34 @@ export class GameEngine {
             }
           }
         }
+      }
+    }
+
+    // 3. Active player swipes also strike enemy Shadow Clones (pops fragile decoys!)
+    for (const attacker of this.players) {
+      if (attacker.meleePhase !== 'active' || attacker.hp <= 0) continue;
+      const scratcher = this.isScratcherSwinger(attacker);
+      const baseDmg = scratcher ? this.config.rampageSwingDamage : this.config.meleeDamage;
+      const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
+      const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
+      for (const clone of this.shadowClones) {
+        if (!clone.alive || clone.ownerId === attacker.id) continue;
+        // Prevent a single 0.065s active melee window from multi-hitting the same clone across frames
+        if (clone.state.hurtFlashTimer > 0.06) continue;
+        if (!this.isMeleeInConeAndLOS(attacker, clone.state)) continue;
+        const dx = clone.state.pos.x - attacker.pos.x;
+        const dy = clone.state.pos.y - attacker.pos.y;
+        const dist = Math.hypot(dx, dy);
+        const nx = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
+        const ny = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
+        this.damageShadowClone(
+          clone,
+          meleeDmg,
+          nx * kb,
+          ny * kb,
+          scratcher ? 'scratcher' : 'melee',
+          attacker
+        );
       }
     }
 
@@ -3187,6 +3273,7 @@ export class GameEngine {
       const rampage = p.skillActive === 'scratcher-rampage';
       const bunny = p.skillActive === 'bunny-kick';
       const yowl = p.skillActive === 'zoomies-yowl';
+      const heater = p.skillActive === 'space-heater';
       // Scratcher Rampage: Special never cancels it; mid-rampage it brings the finale slam forward
       let consumedSpecial = false;
       if (rampage && frame.dartPressed) {
@@ -3222,6 +3309,8 @@ export class GameEngine {
       if (p.skillActive === 'laser-pointer') this.updateLaserPointer(p, frame, dt);
       if (bunny) this.updateBunnyKick(p, dt);
       if (yowl) this.updateZoomiesYowl(p);
+      if (heater) this.updateSpaceHeaterCast(p);
+      if (p.skillActive === 'roomba-ride') this.updateRoombaRide(p, dt);
       if (p.skillActive && p.skillTimer >= p.skillDuration) {
         this.endSkill(p);
         return { ...idle, consumedSpecial };
@@ -3234,7 +3323,11 @@ export class GameEngine {
       p.specialPending = false;
       return idle;
     }
-    this.addSkillMeter(p, Math.max(0, this.config.skillMeterPassiveRate) * dt);
+    // Pause passive skill meter gain while Didi already has an active Space Heater on the arena
+    const hasOwnHeater = this.spaceHeaters.some((h) => h.ownerId === p.id);
+    if (!hasOwnHeater) {
+      this.addSkillMeter(p, Math.max(0, this.config.skillMeterPassiveRate) * dt);
+    }
 
     // A press with a full meter is held back: tap = spring on release, hold = skill
     let consumedSpecial = false;
@@ -3298,7 +3391,16 @@ export class GameEngine {
                   BUNNY_KICK.recoverDur
                 : kind === 'zoomies-yowl'
                   ? ZOOMIES_YOWL.duration
-                  : HAIRBALL_STORM.duration;
+                  : kind === 'space-heater'
+                    ? SPACE_HEATER.castDuration
+                    : kind === 'shadow-clones'
+                      ? Math.max(3, this.config.shadowClonesDuration)
+                      : kind === 'roomba-ride'
+                        ? Math.max(
+                            ROOMBA_RIDE.mountEnd + ROOMBA_RIDE.dismountLen + 1,
+                            this.config.roombaDuration
+                          )
+                    : HAIRBALL_STORM.duration;
     p.lastSkillCast = kind;
     p.skillCastAge = 0;
     this.hissBlastDone[p.id] = false;
@@ -3306,6 +3408,7 @@ export class GameEngine {
     this.rampageSlamDone[p.id] = false;
     this.yowlBeat1Done[p.id] = false;
     this.yowlRallyDone[p.id] = false;
+    this.heaterPlaceDone[p.id] = false;
     p.skillHeaveCount = 0;
     p.skillHeaveAge = 99;
     p.skillDamageDealt = this.players.map(() => 0);
@@ -3333,23 +3436,68 @@ export class GameEngine {
       this.initBunnyKick(p);
     } else if (kind === 'laser-pointer') {
       this.initLaserPointer(p);
+    } else if (kind === 'shadow-clones') {
+      this.initShadowClones(p);
     } else {
       p.peeCooldown = 0;
     }
-    if (kind !== 'zoomies-yowl') {
+    if (
+      kind !== 'zoomies-yowl' &&
+      kind !== 'space-heater' &&
+      kind !== 'shadow-clones' &&
+      kind !== 'roomba-ride'
+    ) {
       this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
     }
     if (kind === 'bunny-kick') this.sounds.onBunnyWiggle?.(this.soundAt(p.pos, p));
+    if (kind === 'shadow-clones') this.sounds.onShadowClonesStart?.(this.soundAt(p.pos, p));
+    if (kind === 'roomba-ride') {
+      this.roombaBumpCooldown[p.id] = [0, 0];
+      p.roombaBumpAge = 99;
+      this.sounds.onRoombaStart?.(this.soundAt(p.pos, p));
+      this.spawnBurstParticles(p.pos, '#38f2d8', 12, 160, p.z + 6);
+    }
   }
 
-  private endSkill(p: PlayerState): void {
+  private endSkill(p: PlayerState, suppressRoombaEndSound = false): void {
     if (p.skillActive === 'scratcher-rampage') p.radius = PLAYER_RADIUS;
     if (p.skillActive === 'laser-pointer') this.releaseLaserVictims(p);
     if (p.skillActive === 'bunny-kick') this.releaseBunnyKick(p);
+    if (p.skillActive === 'shadow-clones') this.despawnShadowClonesBy(p.id, true);
+    if (p.skillActive === 'roomba-ride' && !suppressRoombaEndSound && p.hp > 0) {
+      this.sounds.onRoombaEnd?.(this.soundAt(p.pos, p), false);
+    }
     p.skillActive = null;
     p.skillTimer = 0;
     p.skillChargeTimer = 0;
     this.stormState[p.id] = null;
+  }
+
+  /** Momo's Roomba Ride per-step upkeep: ticks bumper cooldowns and auto-vacuums floor puddles & splats. */
+  private updateRoombaRide(p: PlayerState, dt: number): void {
+    p.roombaBumpAge += dt;
+    const cds = this.roombaBumpCooldown[p.id];
+    for (let i = 0; i < cds.length; i++) {
+      if (cds[i] > 0) cds[i] = Math.max(0, cds[i] - dt);
+    }
+    if (isPlantedNow(p)) return;
+
+    // Auto-vacuum Maki's pee puddles beneath the chassis
+    for (const pd of this.peePuddles) {
+      if (Math.abs(p.z - pd.z) > 18) continue;
+      const d = Math.hypot(p.pos.x - pd.pos.x, p.pos.y - pd.pos.y);
+      if (d <= pd.radius + p.radius + 14) {
+        pd.timer += ROOMBA_RIDE.puddleVacuumRate * dt;
+      }
+    }
+    // Auto-vacuum hairball floor splats
+    for (const sp of this.hairballSplats) {
+      if (Math.abs(p.z - sp.z) > 18) continue;
+      const d = Math.hypot(p.pos.x - sp.pos.x, p.pos.y - sp.pos.y);
+      if (d <= sp.radius + p.radius + 12) {
+        sp.timer = sp.duration;
+      }
+    }
   }
 
   /** Milky's heaves and the rain they call down (hairballs already falling keep falling). */
@@ -3554,6 +3702,19 @@ export class GameEngine {
         }
         hit = true;
       }
+      // Hairballs also shatter enemy Shadow Clones inside the blast radius
+      for (const clone of this.shadowClones) {
+        if (!clone.alive || clone.ownerId === hb.ownerId) continue;
+        const c = clone.state;
+        const dx = c.pos.x - hb.pos.x;
+        const dy = c.pos.y - hb.pos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > hb.radius + c.radius || c.z > hb.landZ + 60) continue;
+        const dirX = dist > 1 ? dx / dist : Math.cos(c.facingAngle + Math.PI);
+        const dirY = dist > 1 ? dy / dist : Math.sin(c.facingAngle + Math.PI);
+        this.damageShadowClone(clone, hb.damage, dirX * hb.knockback, dirY * hb.knockback, 'hairball', owner);
+        hit = true;
+      }
     }
     this.sounds.onHairballLand?.(this.soundAt(hb.pos), hb.mega, hit);
   }
@@ -3605,6 +3766,23 @@ export class GameEngine {
       o.hissedCount += 1;
       this.spawnBurstParticles(o.pos, '#ffd6a5', 10, 200, o.z + 20);
       this.sounds.onConfused?.(this.soundAt(o.pos, o));
+    }
+    // Hissteria cone also blasts enemy Shadow Clones
+    for (const clone of this.shadowClones) {
+      if (!clone.alive || clone.ownerId === p.id) continue;
+      const c = clone.state;
+      if (Math.abs(c.z - p.z) > H.verticalReach) continue;
+      const dx = c.pos.x - p.pos.x;
+      const dy = c.pos.y - p.pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist - c.radius > radius) continue;
+      const slack = dist > 1 ? Math.asin(Math.min(1, c.radius / dist)) : Math.PI;
+      if (Math.abs(normalizeAngle(Math.atan2(dy, dx) - p.facingAngle)) > half + slack) continue;
+      if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(p.pos, c.pos, obs))) continue;
+      hit = true;
+      const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle);
+      const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
+      this.damageShadowClone(clone, this.config.hissDamage, dirX * H.knockback, dirY * H.knockback, 'hiss', p);
     }
     if (hit) this.hitstopTimer = Math.max(this.hitstopTimer, 0.07);
     this.hissWaves.push({
@@ -3690,6 +3868,647 @@ export class GameEngine {
       this.spawnBurstParticles(p.pos, '#ff7b00', 22, 300, p.z + 24);
       this.spawnBurstParticles(p.pos, '#fff3b0', 16, 230, p.z + 30);
       this.sounds.onZoomiesYowl?.(this.soundAt(p.pos, p), 'rally');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Yolo's Shadow Clones (暗影分身)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Computes a safe, obstacle-free standing spot near `desired`, clamped inside the arena
+   * and pushed out of solid obstacles (keeping jumpable furniture top surfaces intact).
+   */
+  private resolveSafeClonePos(desired: Vec2, fallback: Vec2): { pos: Vec2; groundZ: number } {
+    const pad = PLAYER_RADIUS + 10;
+    const pos: Vec2 = {
+      x: Math.max(pad, Math.min(this.arena.width - pad, desired.x)),
+      y: Math.max(pad, Math.min(this.arena.height - pad, desired.y)),
+    };
+    const dummyVel: Vec2 = { x: 0, y: 0 };
+    for (let iter = 0; iter < 4; iter++) {
+      for (const obs of this.arena.obstacles) {
+        if (obs.jumpable) continue;
+        resolveCircleRectCollision(pos, dummyVel, PLAYER_RADIUS + 2, obs);
+      }
+      pos.x = Math.max(pad, Math.min(this.arena.width - pad, pos.x));
+      pos.y = Math.max(pad, Math.min(this.arena.height - pad, pos.y));
+    }
+    const stillBlocked = this.arena.obstacles.some(
+      (obs) => !obs.jumpable && circleIntersectsRect(pos, PLAYER_RADIUS * 0.9, obs)
+    );
+    if (stillBlocked) {
+      pos.x = fallback.x;
+      pos.y = fallback.y;
+    }
+    const groundZ = getJumpableSurfaceAt(this.arena, pos, PLAYER_RADIUS * 0.5);
+    return { pos, groundZ };
+  }
+
+  private spawnShadowPoof(ownerId: PlayerId, pos: Vec2, z: number, kind: 'split' | 'pop'): void {
+    this.shadowPoofs.push({
+      id: this.nextEntityId++,
+      ownerId,
+      pos: { x: pos.x, y: pos.y },
+      z,
+      timer: 0,
+      duration: SHADOW_CLONES.poofDuration,
+      kind,
+    });
+    // Dense obsidian smoke + purple shadow wisps + golden cat-eye sparks
+    const nDark = kind === 'pop' ? 16 : 12;
+    const nGold = kind === 'pop' ? 9 : 6;
+    this.spawnBurstParticles(pos, '#1a1626', nDark, kind === 'pop' ? 240 : 190, z + 18);
+    this.spawnBurstParticles(pos, '#5b21b6', Math.round(nDark * 0.55), 175, z + 22);
+    this.spawnBurstParticles(pos, '#facc15', nGold, 210, z + 26);
+  }
+
+  /**
+   * Splits Yolo into 3 identical cats (real Yolo + 2 AI decoys) shuffled across a triangle
+   * around the cast point so opponents cannot tell who stayed at the original spot.
+   */
+  private initShadowClones(owner: PlayerState): void {
+    // Clear any stale clones owned by this player first
+    this.shadowClones = this.shadowClones.filter((c) => c.ownerId !== owner.id);
+
+    const origin = { x: owner.pos.x, y: owner.pos.y };
+    const originZ = owner.z;
+    this.spawnShadowPoof(owner.id, origin, originZ, 'split');
+
+    const opp = this.players[owner.id === 0 ? 1 : 0];
+    const baseAngle = Math.random() * Math.PI * 2;
+    const radius = SHADOW_CLONES.splitRadius;
+    const slots: { pos: Vec2; groundZ: number }[] = [];
+    for (let i = 0; i < 3; i++) {
+      const ang = baseAngle + (i * Math.PI * 2) / 3;
+      const target: Vec2 = {
+        x: origin.x + Math.cos(ang) * radius,
+        y: origin.y + Math.sin(ang) * radius,
+      };
+      slots.push(this.resolveSafeClonePos(target, origin));
+    }
+
+    // Fisher-Yates shuffle the 3 triangle positions so real Yolo is equally likely to appear in any slot
+    for (let i = slots.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = slots[i];
+      slots[i] = slots[j];
+      slots[j] = tmp;
+    }
+
+    // Move real Yolo into shuffled slot 0 (instant shadow step!)
+    owner.pos.x = slots[0].pos.x;
+    owner.pos.y = slots[0].pos.y;
+    owner.groundZ = slots[0].groundZ;
+    owner.z = slots[0].groundZ;
+    owner.vz = 0;
+    owner.jumpPhase = 'grounded';
+    owner.vel.x = 0;
+    owner.vel.y = 0;
+    owner.selfVel.x = 0;
+    owner.selfVel.y = 0;
+    if (opp && opp.hp > 0) {
+      owner.facingAngle = Math.atan2(opp.pos.y - owner.pos.y, opp.pos.x - owner.pos.x);
+    }
+    this.spawnShadowPoof(owner.id, owner.pos, owner.z, 'split');
+
+    const cloneHp = Math.max(1, this.config.shadowCloneHp);
+    for (let s = 0; s < SHADOW_CLONES.cloneCount; s++) {
+      const slotPos = slots[s + 1];
+      const fakeState: PlayerState = structuredClone(owner);
+      fakeState.pos = { x: slotPos.pos.x, y: slotPos.pos.y };
+      fakeState.vel = { x: 0, y: 0 };
+      fakeState.selfVel = { x: 0, y: 0 };
+      fakeState.knockbackVel = { x: 0, y: 0 };
+      fakeState.impulsePool = { x: 0, y: 0 };
+      fakeState.z = slotPos.groundZ;
+      fakeState.vz = 0;
+      fakeState.groundZ = slotPos.groundZ;
+      fakeState.jumpPhase = 'grounded';
+      fakeState.jumpCrouchTimer = 0;
+      fakeState.jumpLandTimer = 0;
+      fakeState.jumpCooldownTimer = 0.25 + s * 0.2;
+      fakeState.meleePhase = 'idle';
+      fakeState.meleePhaseTimer = 0;
+      fakeState.meleeCooldownTimer = 0.22 + s * 0.16;
+      fakeState.meleeHitDealt = false;
+      fakeState.hurtFlashTimer = 0;
+      fakeState.hitstunTimer = 0;
+      fakeState.dashTimer = 0;
+      fakeState.isEating = false;
+      fakeState.isHealing = false;
+      if (opp && opp.hp > 0) {
+        fakeState.facingAngle = Math.atan2(opp.pos.y - slotPos.pos.y, opp.pos.x - slotPos.pos.x);
+      }
+
+      const clone: ShadowCloneState = {
+        id: this.nextEntityId++,
+        ownerId: owner.id,
+        slot: s as 0 | 1,
+        realHp: cloneHp,
+        maxRealHp: cloneHp,
+        alive: true,
+        age: 0,
+        flankSign: s === 0 ? -1 : 1,
+        aiPhase: Math.random() * Math.PI * 2,
+        aiDecisionTimer: 0.45 + Math.random() * 0.65,
+        aiPauseTimer: 0,
+        state: fakeState,
+      };
+      this.shadowClones.push(clone);
+      this.spawnShadowPoof(owner.id, slotPos.pos, slotPos.groundZ, 'split');
+    }
+  }
+
+  private despawnShadowClonesBy(ownerId: PlayerId, withPoof: boolean): void {
+    for (const c of this.shadowClones) {
+      if (c.ownerId !== ownerId) continue;
+      if (c.alive && withPoof) {
+        this.spawnShadowPoof(c.ownerId, c.state.pos, c.state.z, 'pop');
+      }
+      c.alive = false;
+    }
+    this.shadowClones = this.shadowClones.filter((c) => c.alive);
+  }
+
+  /**
+   * Damages a fragile Shadow Clone's hidden `realHp` (never mutates owner HP).
+   * Pops the clone into dark smoke + gold sparks once `realHp <= 0`.
+   */
+  private damageShadowClone(
+    clone: ShadowCloneState,
+    damage: number,
+    knockbackX: number,
+    knockbackY: number,
+    cause: HitCause,
+    _attacker?: PlayerState
+  ): void {
+    if (!clone.alive) return;
+    const cs = clone.state;
+    clone.realHp = Math.max(0, clone.realHp - Math.max(0, damage));
+    cs.hurtFlashTimer = 0.16;
+    cs.hitstunTimer = Math.max(cs.hitstunTimer, 0.16);
+    if (cs.meleePhase === 'windup') {
+      cs.meleePhase = 'idle';
+      cs.meleePhaseTimer = 0;
+    }
+    cs.vel.x += knockbackX;
+    cs.vel.y += knockbackY;
+    cs.knockbackVel.x += knockbackX;
+    cs.knockbackVel.y += knockbackY;
+
+    if (clone.realHp <= 0) {
+      clone.alive = false;
+      this.spawnShadowPoof(clone.ownerId, cs.pos, cs.z, 'pop');
+      this.sounds.onShadowClonePop?.(this.soundAt(cs.pos, cs));
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.032);
+    } else {
+      this.sounds.onHitPlayer?.(
+        this.soundAt(cs.pos, cs),
+        cause,
+        clone.realHp / Math.max(1, clone.maxRealHp)
+      );
+      this.spawnBurstParticles(cs.pos, cs.color, 10, 200, cs.z + 12);
+    }
+  }
+
+  /** Syncs mirrored HUD/visual properties, drives simple flanking AI, attacks, and physics for all Shadow Clones. */
+  private updateShadowClones(dt: number): void {
+    if (this.shadowClones.length === 0) return;
+
+    for (const clone of this.shadowClones) {
+      if (!clone.alive) continue;
+      const owner = this.players[clone.ownerId];
+      if (!owner || owner.hp <= 0 || owner.skillActive !== 'shadow-clones') {
+        clone.alive = false;
+        continue;
+      }
+
+      clone.age += dt;
+      const cs = clone.state;
+
+      // Mirror real Yolo's exact HUD & visual state so opponents cannot distinguish clones from real Yolo!
+      cs.breed = owner.breed;
+      cs.name = owner.name;
+      cs.isAi = owner.isAi;
+      cs.aiDifficulty = owner.aiDifficulty;
+      cs.color = owner.color;
+      cs.accentColor = owner.accentColor;
+      cs.hp = owner.hp;
+      cs.energy = owner.energy;
+      cs.springs = owner.springs;
+      cs.activeBuff = owner.activeBuff;
+      cs.buffTimer = owner.buffTimer;
+      cs.buffMaxDuration = owner.buffMaxDuration;
+      cs.healPackRemaining = owner.healPackRemaining;
+      cs.skillMeter = owner.skillMeter;
+      cs.skillActive = owner.skillActive;
+      cs.skillTimer = owner.skillTimer;
+      cs.skillDuration = owner.skillDuration;
+      cs.skillChargeTimer = owner.skillChargeTimer;
+      cs.emptySpringFlashTimer = owner.emptySpringFlashTimer;
+
+      // Tick clone combat & animation timers
+      cs.hurtFlashTimer = Math.max(0, cs.hurtFlashTimer - dt);
+      cs.hitstunTimer = Math.max(0, cs.hitstunTimer - dt);
+      cs.meleeCooldownTimer = Math.max(0, cs.meleeCooldownTimer - dt);
+      cs.jumpCooldownTimer = Math.max(0, cs.jumpCooldownTimer - dt);
+      cs.jumpLandTimer = Math.max(0, cs.jumpLandTimer - dt);
+      if (cs.jumpPhase === 'land' && cs.jumpLandTimer <= 0) {
+        cs.jumpPhase = 'grounded';
+      }
+
+      // Advance clone melee phase (windup -> active -> idle)
+      if (cs.meleePhase !== 'idle') {
+        cs.meleePhaseTimer -= dt;
+        if (cs.meleePhaseTimer <= 0) {
+          if (cs.meleePhase === 'windup') {
+            cs.meleePhase = 'active';
+            cs.meleePhaseTimer = MELEE_ACTIVE_DURATION;
+          } else {
+            cs.meleePhase = 'idle';
+            cs.meleePhaseTimer = 0;
+          }
+        }
+      }
+
+      const opp = this.players[owner.id === 0 ? 1 : 0];
+      const hasOpp = opp && opp.hp > 0;
+
+      // Periodic player-like micro-pause / flank jitter so clones feel organic
+      clone.aiDecisionTimer -= dt;
+      if (clone.aiDecisionTimer <= 0) {
+        clone.aiDecisionTimer = 0.75 + Math.random() * 0.95;
+        clone.aiPauseTimer = Math.random() < 0.2 ? 0.16 + Math.random() * 0.16 : 0;
+      }
+      clone.aiPauseTimer = Math.max(0, clone.aiPauseTimer - dt);
+
+      const effScale = this.getEffectiveStatScale(owner);
+      const maxSpd = this.config.maxSpeed * effScale * (clone.slot === 0 ? 0.96 : 1.0);
+
+      if (hasOpp && cs.hitstunTimer <= 0 && clone.aiPauseTimer <= 0) {
+        const dx = opp.pos.x - cs.pos.x;
+        const dy = opp.pos.y - cs.pos.y;
+        const dist = Math.hypot(dx, dy);
+        const dirToOpp = Math.atan2(dy, dx);
+
+        // Smooth flanking curve: approaches from left/right flank at medium range, then converges in melee
+        const flankWeight = Math.min(1, Math.max(0, (dist - this.config.meleeRange * 0.85) / 140));
+        const sway = Math.sin(clone.age * 2.4 + clone.aiPhase) * 0.16;
+        const desiredAngle = normalizeAngle(dirToOpp + clone.flankSign * 0.58 * flankWeight + sway);
+
+        // 5-ray obstacle feeler steering so clones walk smoothly around solid walls & bookcases
+        let moveAngle = desiredAngle;
+        const probeDist = PLAYER_RADIUS + 26;
+        const isDirClear = (ang: number): boolean => {
+          const px = cs.pos.x + Math.cos(ang) * probeDist;
+          const py = cs.pos.y + Math.sin(ang) * probeDist;
+          if (px < PLAYER_RADIUS + 8 || px > this.arena.width - PLAYER_RADIUS - 8) return false;
+          if (py < PLAYER_RADIUS + 8 || py > this.arena.height - PLAYER_RADIUS - 8) return false;
+          return !this.arena.obstacles.some(
+            (obs) => !obs.jumpable && circleIntersectsRect({ x: px, y: py }, PLAYER_RADIUS * 0.92, obs)
+          );
+        };
+        if (!isDirClear(desiredAngle)) {
+          const offsets = [
+            clone.flankSign * 0.65,
+            -clone.flankSign * 0.65,
+            clone.flankSign * 1.25,
+            -clone.flankSign * 1.25,
+            Math.PI,
+          ];
+          for (const off of offsets) {
+            const cand = normalizeAngle(desiredAngle + off);
+            if (isDirClear(cand)) {
+              moveAngle = cand;
+              break;
+            }
+          }
+        }
+
+        // Smooth facing turn toward opponent when close, or toward movement direction when closing in
+        const faceTarget = dist < this.config.meleeRange * 1.65 ? dirToOpp : moveAngle;
+        const angDiff = normalizeAngle(faceTarget - cs.facingAngle);
+        const maxTurn = 11 * dt;
+        cs.facingAngle = normalizeAngle(
+          cs.facingAngle + Math.max(-maxTurn, Math.min(maxTurn, angDiff))
+        );
+
+        // Move toward target unless already right inside ideal claw-swipe sweet spot
+        const idealStop = this.config.meleeRange * 0.64;
+        if (dist > idealStop) {
+          cs.selfVel.x = Math.cos(moveAngle) * maxSpd;
+          cs.selfVel.y = Math.sin(moveAngle) * maxSpd;
+        } else {
+          // Slight strafe around the opponent in close quarters
+          const strafeAng = normalizeAngle(dirToOpp + clone.flankSign * (Math.PI / 2));
+          cs.selfVel.x = Math.cos(strafeAng) * maxSpd * 0.48;
+          cs.selfVel.y = Math.sin(strafeAng) * maxSpd * 0.48;
+        }
+
+        // Simple jump onto jumpable furniture if opponent is elevated or a sofa/table sits directly ahead
+        if (cs.jumpPhase === 'grounded' && cs.jumpCooldownTimer <= 0 && cs.z <= cs.groundZ + 2) {
+          const aheadPos = {
+            x: cs.pos.x + Math.cos(moveAngle) * (PLAYER_RADIUS + 24),
+            y: cs.pos.y + Math.sin(moveAngle) * (PLAYER_RADIUS + 24),
+          };
+          const aheadSurf = getJumpableSurfaceAt(this.arena, aheadPos, 4);
+          if (aheadSurf > cs.z + 10 || (opp.z > cs.z + 20 && dist < 170)) {
+            cs.jumpPhase = 'airborne';
+            cs.vz = this.config.jumpVelocity;
+            cs.jumpCooldownTimer = Math.max(0.55, this.config.jumpCooldown * 2.5);
+            cs.jumpAirDuration = (2 * this.config.jumpVelocity) / Math.max(400, this.config.jumpGravity);
+            cs.jumpAirElapsed = 0;
+            this.sounds.onJump?.(this.soundAt(cs.pos, cs));
+          }
+        }
+
+        // Attack with Paw Swipe when in range & facing opponent!
+        if (
+          cs.meleePhase === 'idle' &&
+          cs.meleeCooldownTimer <= 0 &&
+          dist - opp.radius <= this.config.meleeRange * 0.96 &&
+          Math.abs(opp.z - cs.z) <= MELEE_MAX_VERTICAL_DIFF &&
+          Math.abs(normalizeAngle(dirToOpp - cs.facingAngle)) <= ((this.config.meleeAngle * Math.PI) / 180) * 0.55
+        ) {
+          cs.meleePhase = 'windup';
+          cs.meleePhaseTimer = MELEE_STARTUP_DURATION;
+          cs.meleeCooldownTimer = this.config.meleeCooldown * SHADOW_CLONES.cloneCooldownScale;
+          cs.meleeHitDealt = false;
+          const arcRad = (this.config.meleeAngle * Math.PI) / 180;
+          this.slashes.push({
+            ownerId: owner.id,
+            cloneId: clone.id,
+            pos: { x: cs.pos.x, y: cs.pos.y },
+            z: cs.z,
+            angle: cs.facingAngle,
+            arcRad,
+            range: this.config.meleeRange,
+            color: cs.accentColor,
+            timer: 0,
+            duration: 0.18,
+          });
+          this.sounds.onMelee?.(this.soundAt(cs.pos, cs));
+        }
+      } else {
+        cs.selfVel.x *= Math.exp(-10 * dt);
+        cs.selfVel.y *= Math.exp(-10 * dt);
+      }
+
+      // Decay knockback & integrate position
+      const kbDamp = Math.exp(-7.5 * dt);
+      cs.knockbackVel.x *= kbDamp;
+      cs.knockbackVel.y *= kbDamp;
+      cs.vel.x = cs.selfVel.x + cs.knockbackVel.x;
+      cs.vel.y = cs.selfVel.y + cs.knockbackVel.y;
+      cs.pos.x += cs.vel.x * dt;
+      cs.pos.y += cs.vel.y * dt;
+
+      // Vertical jump & gravity integration
+      const surfZ = getJumpableSurfaceAt(this.arena, cs.pos, cs.radius * 0.45);
+      cs.groundZ = surfZ;
+      if (cs.jumpPhase === 'airborne' || cs.z > surfZ + 0.5) {
+        cs.jumpAirElapsed += dt;
+        cs.vz -= this.config.jumpGravity * dt;
+        cs.z += cs.vz * dt;
+        if (cs.z <= surfZ && cs.vz <= 0) {
+          cs.z = surfZ;
+          cs.vz = 0;
+          cs.jumpPhase = 'land';
+          cs.jumpLandTimer = JUMP_LAND_DURATION;
+        }
+      } else {
+        cs.z = surfZ;
+        cs.vz = 0;
+      }
+
+      // Arena boundary & obstacle collisions
+      const wallPad = cs.radius + 4;
+      cs.pos.x = Math.max(wallPad, Math.min(this.arena.width - wallPad, cs.pos.x));
+      cs.pos.y = Math.max(wallPad, Math.min(this.arena.height - wallPad, cs.pos.y));
+      for (const obs of this.arena.obstacles) {
+        if (obs.jumpable && obs.surfaceHeight !== undefined && cs.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN) {
+          continue;
+        }
+        resolveCircleRectCollision(cs.pos, cs.vel, cs.radius, obs);
+      }
+
+      // Evaluate clone active Paw Swipe hit on opponent!
+      if (
+        hasOpp &&
+        cs.meleePhase === 'active' &&
+        !cs.meleeHitDealt &&
+        this.isMeleeInConeAndLOS(cs, opp)
+      ) {
+        cs.meleeHitDealt = true;
+        const dx = opp.pos.x - cs.pos.x;
+        const dy = opp.pos.y - cs.pos.y;
+        const dist = Math.hypot(dx, dy);
+        const kbX = dist > 1 ? dx / dist : Math.cos(cs.facingAngle);
+        const kbY = dist > 1 ? dy / dist : Math.sin(cs.facingAngle);
+        const dmg = Math.max(0, this.config.shadowCloneDamage) * effScale;
+        const kb = this.config.meleeKnockback * SHADOW_CLONES.cloneKnockbackScale;
+        if (!this.hasDamageImmunity(opp)) {
+          opp.hitstunTimer = Math.max(opp.hitstunTimer, SHADOW_CLONES.cloneHitstun);
+        }
+        this.damagePlayer(opp, dmg, kbX * kb, kbY * kb, 'shadow-clone', owner);
+        this.hitstopTimer = Math.max(this.hitstopTimer, MELEE_HITSTOP_HIT * 0.65);
+      }
+    }
+
+    // Soft body separation so the 3 Yolos (real + 2 clones) and opponent never stack on one spot
+    for (let i = 0; i < this.shadowClones.length; i++) {
+      const a = this.shadowClones[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < this.shadowClones.length; j++) {
+        const b = this.shadowClones[j];
+        if (!b.alive) continue;
+        if (Math.abs(a.state.z - b.state.z) >= JUMP_OVER_CAT_CLEARANCE) continue;
+        const dx = b.state.pos.x - a.state.pos.x;
+        const dy = b.state.pos.y - a.state.pos.y;
+        const minD = a.state.radius + b.state.radius;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > 1e-4 && dSq < minD * minD) {
+          const d = Math.sqrt(dSq);
+          const push = (minD - d) * 0.5;
+          const nx = dx / d;
+          const ny = dy / d;
+          a.state.pos.x -= nx * push;
+          a.state.pos.y -= ny * push;
+          b.state.pos.x += nx * push;
+          b.state.pos.y += ny * push;
+        }
+      }
+      for (const p of this.players) {
+        if (p.hp <= 0 || Math.abs(a.state.z - p.z) >= JUMP_OVER_CAT_CLEARANCE) continue;
+        const dx = a.state.pos.x - p.pos.x;
+        const dy = a.state.pos.y - p.pos.y;
+        const minD = a.state.radius + p.radius;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > 1e-4 && dSq < minD * minD) {
+          const d = Math.sqrt(dSq);
+          const push = minD - d;
+          const nx = dx / d;
+          const ny = dy / d;
+          // Clone yields more so real players never feel unfairly body-blocked by decoys
+          a.state.pos.x += nx * push * 0.85;
+          a.state.pos.y += ny * push * 0.85;
+          p.pos.x -= nx * push * 0.15;
+          p.pos.y -= ny * push * 0.15;
+        }
+      }
+    }
+
+    this.shadowClones = this.shadowClones.filter((c) => c.alive);
+
+    // If all of an owner's Shadow Clones were popped, end the skill early so the lights come back up!
+    for (const p of this.players) {
+      if (p.skillActive === 'shadow-clones') {
+        const remaining = this.shadowClones.some((c) => c.ownerId === p.id && c.alive);
+        if (!remaining) {
+          this.endSkill(p);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Didi's Space Heater ("小太阳暖气霸主")
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Places Didi's glowing red mini Space Heater on the floor or furniture right in front of her
+   * at `SPACE_HEATER.clickAt`. Once placed, the heater persists for `config.spaceHeaterDuration`
+   * while Didi is free to move and fight.
+   */
+  private updateSpaceHeaterCast(p: PlayerState): void {
+    const S = SPACE_HEATER;
+    if (this.heaterPlaceDone[p.id] || p.skillTimer < S.clickAt) return;
+    this.heaterPlaceDone[p.id] = true;
+
+    const fx = Math.cos(p.facingAngle);
+    const fy = Math.sin(p.facingAngle);
+    const margin = 24;
+    let pos: Vec2 = {
+      x: Math.max(margin, Math.min(this.arena.width - margin, p.pos.x + fx * S.placeOffset)),
+      y: Math.max(margin, Math.min(this.arena.height - margin, p.pos.y + fy * S.placeOffset)),
+    };
+    // Never clip into non-jumpable solid walls/consoles; fall back to Didi's own spot if blocked
+    const hitsSolidWall = this.arena.obstacles.some(
+      (obs) => !obs.jumpable && circleIntersectsRect(pos, 16, obs)
+    );
+    if (hitsSolidWall) {
+      pos = { x: p.pos.x, y: p.pos.y };
+    }
+    const z = getJumpableSurfaceAt(this.arena, pos, 0);
+
+    // Retire any older heater owned by this same cat so each cat has at most `maxPerOwner`
+    const own = this.spaceHeaters.filter(
+      (h) => h.ownerId === p.id && h.duration - h.timer > S.coolDownTime
+    );
+    if (own.length >= S.maxPerOwner) {
+      const oldest = own.reduce((a, b) => (a.timer > b.timer ? a : b));
+      oldest.duration = oldest.timer + S.coolDownTime * 0.4;
+    }
+
+    this.spaceHeaters.push({
+      id: this.nextEntityId++,
+      ownerId: p.id,
+      pos,
+      z,
+      facingAngle: p.facingAngle,
+      radius: Math.max(40, this.config.spaceHeaterRadius),
+      timer: 0,
+      duration: Math.max(2, this.config.spaceHeaterDuration),
+    });
+
+    // Warm cherry-red & golden ember ignition pop right at the heater dish
+    this.spawnBurstParticles(pos, '#ff5c28', 16, 185, z + 18);
+    this.spawnBurstParticles(pos, '#ffd166', 12, 145, z + 22);
+    this.sounds.onSpaceHeaterPlace?.(this.soundAt(pos, p));
+  }
+
+  private updateSpaceHeaterTimers(dt: number): void {
+    if (this.spaceHeaters.length === 0) return;
+    for (const h of this.spaceHeaters) h.timer += dt;
+    this.spaceHeaters = this.spaceHeaters.filter((h) => h.timer < h.duration);
+  }
+
+  /**
+   * Restores HP and Energy continuously to Didi and any living teammate standing inside her
+   * Space Heater circle. Opponents can freely push in and fight, receiving zero warmth benefits.
+   */
+  private applySpaceHeaterWarmth(dt: number): void {
+    const S = SPACE_HEATER;
+    const healRate = Math.max(0, this.config.spaceHeaterHealRate);
+    const energyRate = Math.max(0, this.config.spaceHeaterEnergyRate);
+    const maxHp = this.config.maxHp;
+
+    for (const p of this.players) {
+      p.heaterWarmTimer = Math.max(0, p.heaterWarmTimer - dt);
+      if (this.spaceHeaters.length === 0 || p.hp <= 0) {
+        this.heaterPulseTimer[p.id] = 0;
+        continue;
+      }
+
+      let activeHeater: SpaceHeaterEntity | null = null;
+      for (const h of this.spaceHeaters) {
+        const owner = this.players[h.ownerId];
+        // Ally-only: Didi herself or any teammate (`!areEnemies(owner, p)`). Enemies get nothing!
+        if (h.ownerId !== p.id && (!owner || this.areEnemies(owner, p))) continue;
+        if (Math.abs(p.z - h.z) > S.verticalReach) continue;
+        const reach = h.radius + p.radius * S.bodyOverlap;
+        if (Math.hypot(p.pos.x - h.pos.x, p.pos.y - h.pos.y) <= reach) {
+          activeHeater = h;
+          break;
+        }
+      }
+
+      if (!activeHeater) {
+        this.heaterPulseTimer[p.id] = 0;
+        continue;
+      }
+
+      p.heaterWarmTimer = 0.24;
+      let gainedAny = false;
+      if (healRate > 0 && p.hp < maxHp) {
+        const before = p.hp;
+        p.hp = Math.min(maxHp, p.hp + healRate * dt);
+        const healed = p.hp - before;
+        if (healed > 0) {
+          p.heaterHealedTotal += healed;
+          gainedAny = true;
+        }
+      }
+      if (energyRate > 0 && p.energy < 100) {
+        const before = p.energy;
+        p.energy = Math.min(100, p.energy + energyRate * dt);
+        if (p.energy > before) gainedAny = true;
+      }
+
+      this.heaterPulseTimer[p.id] -= dt;
+      if (this.heaterPulseTimer[p.id] <= 0) {
+        this.heaterPulseTimer[p.id] = S.pulseInterval;
+        if (gainedAny) {
+          p.heaterPulseCount += 1;
+          this.sounds.onSpaceHeaterPulse?.(this.soundAt(p.pos, p));
+        }
+        // Cozy rising golden-coral warmth embers around the basking cat
+        for (let i = 0; i < (gainedAny ? 4 : 2); i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = 6 + Math.random() * 16;
+          this.particles.push({
+            pos: { x: p.pos.x + Math.cos(ang) * dist, y: p.pos.y + Math.sin(ang) * dist },
+            vel: { x: (Math.random() - 0.5) * 18, y: -24 - Math.random() * 26 },
+            z: p.z + 10 + Math.random() * 20,
+            color: i % 2 === 0 ? '#ff7a3d' : '#ffd966',
+            radius: 2.2 + Math.random() * 1.8,
+            alpha: 0.9,
+            timer: 0,
+            duration: 0.45 + Math.random() * 0.25,
+          });
+        }
+      }
     }
   }
 
@@ -4498,6 +5317,22 @@ export class GameEngine {
       o.eatingTreatId = null;
       o.eatingFeeder = false;
     }
+    // Finale slam shockwave also shatters enemy Shadow Clones on the same surface
+    for (const clone of this.shadowClones) {
+      if (!clone.alive || clone.ownerId === p.id) continue;
+      const c = clone.state;
+      if (Math.abs(c.groundZ - p.z) > 20 || c.z - c.groundZ > R.slamDodgeHeight) continue;
+      const dx = c.pos.x - center.x;
+      const dy = c.pos.y - center.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist - c.radius > radius) continue;
+      if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(center, c.pos, obs))) continue;
+      hit = true;
+      const dirX = dist > 1 ? dx / dist : fx;
+      const dirY = dist > 1 ? dy / dist : fy;
+      const falloff = 1 - 0.45 * Math.min(1, dist / radius);
+      this.damageShadowClone(clone, this.config.rampageSlamDamage, dirX * R.slamKnockback * falloff, dirY * R.slamKnockback * falloff, 'slam', p);
+    }
     if (hit) this.hitstopTimer = Math.max(this.hitstopTimer, 0.09);
     this.slamWaves.push({
       id: this.nextEntityId++,
@@ -4581,6 +5416,11 @@ export class GameEngine {
     for (const p of this.players) {
       p.peeSoakTimer = Math.max(0, p.peeSoakTimer - dt);
       if (this.peePuddles.length === 0 || p.hp <= 0) continue;
+      // Riding a Roomba keeps Momo's paws high & dry above floor puddles!
+      if (p.skillActive === 'roomba-ride') {
+        this.peeStingTimer[p.id] = 0;
+        continue;
+      }
       let inPuddle: PeePuddle | null = null;
       for (const pd of this.peePuddles) {
         if (pd.ownerId === p.id) continue;
@@ -4615,6 +5455,24 @@ export class GameEngine {
         this.sounds.onPeeSquelch?.(this.soundAt(p.pos, p));
       }
     }
+    // Pee puddles also damage enemy Shadow Clones standing in them
+    if (this.peePuddles.length > 0 && this.shadowClones.length > 0) {
+      for (const clone of this.shadowClones) {
+        if (!clone.alive) continue;
+        const c = clone.state;
+        for (const pd of this.peePuddles) {
+          if (pd.ownerId === clone.ownerId) continue;
+          const size = peePuddleSize(pd.timer, pd.duration);
+          if (size < 0.3) continue;
+          if (c.z > pd.z + SCARE_PEE.heightTolerance || c.z < pd.z - SCARE_PEE.heightTolerance) continue;
+          const reach = pd.radius * size + c.radius * SCARE_PEE.bodyOverlap;
+          if (Math.hypot(c.pos.x - pd.pos.x, c.pos.y - pd.pos.y) <= reach) {
+            this.damageShadowClone(clone, Math.max(0, this.config.scarePeeDps) * dt, 0, 0, 'melee');
+            break;
+          }
+        }
+      }
+    }
   }
 
   private damagePlayer(
@@ -4625,9 +5483,15 @@ export class GameEngine {
     cause: HitCause,
     _attacker?: PlayerState
   ): void {
-    // Water balloon splash breaks Coco out of a Bunny Kick grapple
+    // Water balloon splash breaks Coco out of a Bunny Kick grapple or short-circuits Momo's Roomba!
     if (target.skillActive === 'bunny-kick' && cause === 'balloon' && target.hp > 0) {
       this.endSkill(target);
+    } else if (target.skillActive === 'roomba-ride' && cause === 'balloon' && target.hp > 0) {
+      target.roombaZapCount += 1;
+      this.sounds.onRoombaEnd?.(this.soundAt(target.pos, target), true);
+      this.spawnBurstParticles(target.pos, '#38f2d8', 14, 240, target.z + 10);
+      this.spawnBurstParticles(target.pos, '#fde047', 10, 220, target.z + 14);
+      this.endSkill(target, true);
     }
     // A cat mid-skill is planted: it still takes damage but can't be knocked around
     if (isPlantedNow(target)) {
@@ -4637,6 +5501,10 @@ export class GameEngine {
       // A giant Mocha barely budges
       knockbackX *= SCRATCHER_RAMPAGE.knockbackTaken;
       knockbackY *= SCRATCHER_RAMPAGE.knockbackTaken;
+    } else if (target.skillActive === 'roomba-ride') {
+      // Motorized Roomba chassis resists nearly half of incoming knockback
+      knockbackX *= ROOMBA_RIDE.knockbackTaken;
+      knockbackY *= ROOMBA_RIDE.knockbackTaken;
     }
     // Scaredy Pee: any hit (even one the shield blocks) scares Maki into peeing on the spot
     if (target.skillActive === 'scare-pee' && target.hp > 0) {
@@ -4701,16 +5569,22 @@ export class GameEngine {
       // A cat mid-skill is planted, so the other cat takes the whole push
       const p0Planted = isPlantedNow(p0);
       const p1Planted = isPlantedNow(p1);
-      // A giant Mocha shoulders the other cat aside (takes only a sliver of the push)
+      // A giant Mocha shoulders the other cat aside; a cruising Roomba also holds heavier weight
       const p0Giant = !p0Planted && p0.skillActive === 'scratcher-rampage';
       const p1Giant = !p1Planted && p1.skillActive === 'scratcher-rampage';
+      const p0Roomba = !p0Planted && p0.skillActive === 'roomba-ride';
+      const p1Roomba = !p1Planted && p1.skillActive === 'roomba-ride';
       const w0 =
         p0Planted === p1Planted
-          ? p0Giant === p1Giant
-            ? 0.5
-            : p0Giant
+          ? p0Giant !== p1Giant
+            ? p0Giant
               ? 0.15
               : 0.85
+            : p0Roomba !== p1Roomba
+              ? p0Roomba
+                ? 0.25
+                : 0.75
+              : 0.5
           : p0Planted
             ? 0
             : 1;
@@ -4732,6 +5606,31 @@ export class GameEngine {
         p1.vel.x -= nx * impulse * w1;
         p1.vel.y -= ny * impulse * w1;
       }
+
+      // Roomba Bumper Ram: colliding with an opponent while cruising deals light bump damage + knockback
+      const tryRoombaBump = (rider: PlayerState, opp: PlayerState, dirX: number, dirY: number) => {
+        if (rider.skillActive !== 'roomba-ride' || isPlantedNow(rider) || opp.hp <= 0) return;
+        const speed = Math.hypot(rider.vel.x, rider.vel.y);
+        if (speed < ROOMBA_RIDE.bumpMinSpeed) return;
+        if ((this.roombaBumpCooldown[rider.id][opp.id] ?? 0) > 0) return;
+
+        this.roombaBumpCooldown[rider.id][opp.id] = ROOMBA_RIDE.bumpCooldown;
+        rider.roombaBumpCount += 1;
+        rider.roombaBumpAge = 0;
+
+        const dmg = Math.max(0, this.config.roombaBumpDamage);
+        const kb = ROOMBA_RIDE.bumpKnockback;
+        if (!isPlantedNow(opp) && !this.hasDamageImmunity(opp)) {
+          opp.hitstunTimer = Math.max(opp.hitstunTimer, ROOMBA_RIDE.bumpStun);
+        }
+        this.damagePlayer(opp, dmg, dirX * kb, dirY * kb, 'roomba', rider);
+        const mid = { x: (rider.pos.x + opp.pos.x) * 0.5, y: (rider.pos.y + opp.pos.y) * 0.5 };
+        this.sounds.onRoombaBump?.(this.soundAt(mid, rider), true);
+        this.spawnBurstParticles(mid, '#38f2d8', 9, 220, rider.z + 10);
+        this.spawnBurstParticles(mid, '#ffbe0b', 7, 190, rider.z + 12);
+      };
+      tryRoombaBump(p0, p1, nx, ny);
+      tryRoombaBump(p1, p0, -nx, -ny);
     }
   }
 
@@ -4848,8 +5747,10 @@ export class GameEngine {
           for (const p of this.players) {
             if (p.hp <= 0 || p.springs >= SPRING_MAX_CARRY) continue;
             if (Math.abs(p.z - dart.z) > SPRING_PICKUP_MAX_VERTICAL_DIFF) continue;
+            const extraReach =
+              p.skillActive === 'roomba-ride' ? ROOMBA_RIDE.springSuctionBonus : 0;
             const d = Math.hypot(p.pos.x - dart.pos.x, p.pos.y - dart.pos.y);
-            if (d <= p.radius + dart.radius + SPRING_PICKUP_EXTRA_REACH && d < bestDist) {
+            if (d <= p.radius + dart.radius + SPRING_PICKUP_EXTRA_REACH + extraReach && d < bestDist) {
               bestDist = d;
               picker = p;
             }
@@ -4874,37 +5775,43 @@ export class GameEngine {
         const dartSpd = Math.hypot(dart.vel.x, dart.vel.y) || 1;
 
         // Gentle mid-flight horizontal tracking (narrow forward cone, capped total curve,
-        // disabled after wall bounces or if the opponent leaps cleanly above the spring)
+        // disabled after wall bounces or if the opponent leaps cleanly above the spring).
+        // Picks the nearest valid enemy (real opponent OR Shadow Clone) so homing never gives away fakes!
         if (
           !dart.hasBounced &&
           homingRateRad > 0 &&
           dart.homingTurnedRad < SPRING_HOMING_MAX_BEND_RAD
         ) {
-          const toOppX = opponent.pos.x - dart.pos.x;
-          const toOppY = opponent.pos.y - dart.pos.y;
-          const toOppDist = Math.hypot(toOppX, toOppY);
-          const oppJumpedOver =
-            opponent.jumpPhase === 'airborne' &&
-            opponent.z + CAT_AIRBORNE_PAW_TUCK >
-              dart.z + SPRING_VERTICAL_HALF_HEIGHT + 4;
-          if (
-            toOppDist > 14 &&
-            toOppDist <= dart.maxRange &&
-            !oppJumpedOver &&
-            this.hasClearSpringLOS(dart.pos, opponent.pos)
-          ) {
-            const toOppAngle = Math.atan2(toOppY, toOppX);
-            const angDiff = normalizeAngle(toOppAngle - dart.angle);
-            if (Math.abs(angDiff) <= SPRING_HOMING_CONE_RAD) {
-              const remainingBudget =
-                SPRING_HOMING_MAX_BEND_RAD - dart.homingTurnedRad;
-              const maxStep = Math.min(homingRateRad * subDt, remainingBudget);
-              const delta = Math.max(-maxStep, Math.min(maxStep, angDiff));
-              dart.angle = normalizeAngle(dart.angle + delta);
-              dart.vel.x = Math.cos(dart.angle) * dartSpd;
-              dart.vel.y = Math.sin(dart.angle) * dartSpd;
-              dart.homingTurnedRad += Math.abs(delta);
+          const homingTargets: PlayerState[] = [opponent];
+          for (const clone of this.shadowClones) {
+            if (clone.alive && clone.ownerId !== dart.ownerId) homingTargets.push(clone.state);
+          }
+          let bestTarget: PlayerState | null = null;
+          let bestAng = Infinity;
+          for (const cand of homingTargets) {
+            const cDx = cand.pos.x - dart.pos.x;
+            const cDy = cand.pos.y - dart.pos.y;
+            const cDist = Math.hypot(cDx, cDy);
+            const jumpedOver =
+              cand.jumpPhase === 'airborne' &&
+              cand.z + CAT_AIRBORNE_PAW_TUCK > dart.z + SPRING_VERTICAL_HALF_HEIGHT + 4;
+            if (cDist <= 14 || cDist > dart.maxRange || jumpedOver) continue;
+            const cAng = Math.abs(normalizeAngle(Math.atan2(cDy, cDx) - dart.angle));
+            if (cAng <= SPRING_HOMING_CONE_RAD && cAng < bestAng && this.hasClearSpringLOS(dart.pos, cand.pos)) {
+              bestAng = cAng;
+              bestTarget = cand;
             }
+          }
+          if (bestTarget) {
+            const toOppAngle = Math.atan2(bestTarget.pos.y - dart.pos.y, bestTarget.pos.x - dart.pos.x);
+            const angDiff = normalizeAngle(toOppAngle - dart.angle);
+            const remainingBudget = SPRING_HOMING_MAX_BEND_RAD - dart.homingTurnedRad;
+            const maxStep = Math.min(homingRateRad * subDt, remainingBudget);
+            const delta = Math.max(-maxStep, Math.min(maxStep, angDiff));
+            dart.angle = normalizeAngle(dart.angle + delta);
+            dart.vel.x = Math.cos(dart.angle) * dartSpd;
+            dart.vel.y = Math.sin(dart.angle) * dartSpd;
+            dart.homingTurnedRad += Math.abs(delta);
           }
         }
 
@@ -5001,6 +5908,31 @@ export class GameEngine {
           const hitVy = dart.vel.y / speed;
           this.damagePlayer(
             victim,
+            dart.damage,
+            hitVx * 210,
+            hitVy * 210,
+            'spring',
+            this.players[dart.ownerId]
+          );
+          break;
+        }
+
+        // Hit an enemy Shadow Clone? Shatters the decoy & consumes the spring just like a real hit!
+        const hitClone = this.shadowClones.find(
+          (cl) =>
+            cl.alive &&
+            (dart.hasBounced || cl.ownerId !== dart.ownerId) &&
+            Math.hypot(cl.state.pos.x - dart.pos.x, cl.state.pos.y - dart.pos.y) <=
+              cl.state.radius + dart.radius + DART_CAT_HIT_EXTRA &&
+            this.isSpringAtCatHeight(dart, cl.state)
+        );
+        if (hitClone) {
+          dart.alive = false;
+          const speed = Math.hypot(dart.vel.x, dart.vel.y) || 1;
+          const hitVx = dart.vel.x / speed;
+          const hitVy = dart.vel.y / speed;
+          this.damageShadowClone(
+            hitClone,
             dart.damage,
             hitVx * 210,
             hitVy * 210,
@@ -5194,6 +6126,27 @@ export class GameEngine {
         const nx = dist > 1 ? dx / dist : Math.cos(p.facingAngle + Math.PI);
         const ny = dist > 1 ? dy / dist : Math.sin(p.facingAngle + Math.PI);
         this.damagePlayer(p, dmg, nx * 420 * falloff, ny * 420 * falloff, 'balloon');
+      }
+    }
+
+    // Water balloon splash also shatters Shadow Clones inside the blast dome
+    for (const clone of this.shadowClones) {
+      if (!clone.alive) continue;
+      const c = clone.state;
+      if (c.z > 76) continue;
+      const dx = c.pos.x - bomb.pos.x;
+      const dy = c.pos.y - bomb.pos.y;
+      const dist = Math.hypot(dx, dy);
+      const maxHitDist = blastRadius + c.radius;
+      if (dist <= maxHitDist) {
+        const innerCore = bomb.radius + c.radius + 14;
+        const falloff =
+          dist <= innerCore
+            ? 1
+            : Math.max(0.55, 1 - ((dist - innerCore) / Math.max(1, maxHitDist - innerCore)) * 0.45);
+        const nx = dist > 1 ? dx / dist : Math.cos(c.facingAngle + Math.PI);
+        const ny = dist > 1 ? dy / dist : Math.sin(c.facingAngle + Math.PI);
+        this.damageShadowClone(clone, this.config.bombDamage * falloff, nx * 420 * falloff, ny * 420 * falloff, 'balloon');
       }
     }
 
@@ -5760,6 +6713,25 @@ export class GameEngine {
     return null;
   }
 
+  /** True if the cat is standing (or hovering) on top of the furniture piece holding this prop */
+  private isCatOnPropSurface(cat: PlayerState, prop: PushablePropEntity): boolean {
+    const surf = this.furnitureSurfaces.find((s) => s.obstacleIndex === prop.surfaceIndex);
+    if (!surf) return false;
+    const obs = surf.obs;
+    return (
+      cat.z >= surf.surfaceHeight - 4 &&
+      cat.pos.x >= obs.x - JUMP_SUPPORT_EDGE_PAD &&
+      cat.pos.x <= obs.x + obs.w + JUMP_SUPPORT_EDGE_PAD &&
+      cat.pos.y >= obs.y - JUMP_SUPPORT_EDGE_PAD &&
+      cat.pos.y <= obs.y + obs.h + JUMP_SUPPORT_EDGE_PAD
+    );
+  }
+
+  /** Whether pressing Jump right now while aiming along `dir` would actually launch a jump */
+  public canCatJumpToward(cat: PlayerState, dir: Vec2): boolean {
+    return this.computeCatJumpTarget(cat, dir.x, dir.y) !== null;
+  }
+
   private swatPushableProp(prop: PushablePropEntity, attacker: PlayerState): void {
     const surf = this.furnitureSurfaces.find(
       (s) => s.obstacleIndex === prop.surfaceIndex
@@ -5995,14 +6967,25 @@ export class GameEngine {
     this.slamWaves = this.slamWaves.filter((w) => w.timer < w.duration);
     for (const w of this.yowlWaves) w.timer += dt;
     this.yowlWaves = this.yowlWaves.filter((w) => w.timer < w.duration);
+    for (const pf of this.shadowPoofs) pf.timer += dt;
+    this.shadowPoofs = this.shadowPoofs.filter((pf) => pf.timer < pf.duration);
 
     for (const s of this.slashes) {
       s.timer += dt;
-      // Follow attacker slightly during active swing
-      const owner = this.players[s.ownerId];
-      s.pos.x = owner.pos.x;
-      s.pos.y = owner.pos.y;
-      s.z = owner.z;
+      // Follow attacker slightly during active swing (supports both real players & Shadow Clones)
+      if (s.cloneId !== undefined) {
+        const cl = this.shadowClones.find((c) => c.id === s.cloneId);
+        if (cl) {
+          s.pos.x = cl.state.pos.x;
+          s.pos.y = cl.state.pos.y;
+          s.z = cl.state.z;
+        }
+      } else {
+        const owner = this.players[s.ownerId];
+        s.pos.x = owner.pos.x;
+        s.pos.y = owner.pos.y;
+        s.z = owner.z;
+      }
     }
     this.slashes = this.slashes.filter((s) => s.timer < s.duration);
 

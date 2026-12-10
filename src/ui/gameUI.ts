@@ -9,6 +9,7 @@ import { Render3DController } from '../render3d/controller';
 import { onExternalSettingsFileChange } from '../settingsStore';
 import { AutosavePill } from './autosavePill';
 import { ControllersPanel } from './controllersPanel';
+import { FrontEnd } from './frontEnd';
 import { byId } from './dom';
 import { GameSettings } from './gameSettings';
 import { GestureLab } from './gestureLab';
@@ -30,6 +31,7 @@ export class GameUI {
   private readonly controllersPanel: ControllersPanel;
   private readonly testPanel: TestModePanel;
   private readonly gestureLab: GestureLab;
+  private readonly frontEnd: FrontEnd;
   private readonly toastEl = byId('controller-toast');
   private toastTimer = 0;
 
@@ -60,16 +62,22 @@ export class GameUI {
       render3d,
       hud: this.hud,
       ai,
+      settings,
       openModal: (which) => this.openModal(which),
       closeModals: () => this.closeModals(),
       isModalOpen: () => this.openModalKind !== null,
+      getModalPanel: () =>
+        this.openModalKind
+          ? this.modals[this.openModalKind].querySelector<HTMLElement>('.modal-panel')
+          : null,
       onTabChange: (tab) => {
         this.controllersPanel?.cancelCapture();
-        if (tab === 'controllers') this.controllersPanel?.render();
+        if (tab === 'controls' || tab === 'advanced') this.controllersPanel?.render();
       },
       onMenuClose: () => {
         this.controllersPanel?.cancelCapture();
       },
+      onQuitToMainMenu: () => this.frontEnd.quitToMainMenu(),
     });
     this.gestureLab = new GestureLab(engine, input, gesture, sandbox, settings, autosave, {
       isMenuOpen: () => this.menu.isOpen(),
@@ -88,10 +96,12 @@ export class GameUI {
     settings.onChange(() => this.menu.refreshHowTo());
     ai.onChange(() => {
       this.hud.update();
-      this.menu.refreshFighters();
+      this.menu.refreshScoreboard();
       this.menu.refreshHowTo();
     });
     input.onHardwareEvent((ev) => this.showHardwareToast(ev));
+
+    this.frontEnd = new FrontEnd({ engine, input, audio, ai, render3d, menu: this.menu });
 
     this.initModals(settings);
     this.initKeyboardShortcuts();
@@ -113,16 +123,30 @@ export class GameUI {
 
   /** Controller Start/+ (or − on single Joy-Con L), polled by the main loop. */
   toggleMenu(): void {
-    this.menu.toggle();
+    if (this.menu.isOpen()) this.menu.close();
+    else if (this.frontEnd.isActive()) this.frontEnd.onMenuButton();
+    else this.menu.toggle();
+  }
+
+  /** Front-end screen fully covers the arena (skip 3D rendering). */
+  isFrontEndOpaque(): boolean {
+    return this.frontEnd.isOpaque();
+  }
+
+  /** The match is over: the KO screen must not start another round. */
+  blocksRoundConfirm(): boolean {
+    return this.frontEnd.blocksRoundConfirm();
   }
 
   /** Called once per frame after the engine steps. */
   updateHud(): void {
+    this.frontEnd.update();
     this.hud.update();
     this.menu.update();
     this.testPanel.update();
     this.gestureLab.update();
-    if (this.menu.isOpen() && this.menu.getTab() === 'controllers') {
+    const tab = this.menu.getTab();
+    if (this.menu.isOpen() && (tab === 'controls' || tab === 'advanced')) {
       this.controllersPanel.updateLive();
     }
   }
@@ -137,7 +161,7 @@ export class GameUI {
       text = `${ev.name} connected → Player ${ev.assignedTo + 1}`;
       tone = 'connected';
     } else if (ev.type === 'connected') {
-      text = `${ev.name} connected · Open Menu → Controllers to assign`;
+      text = `${ev.name} connected · Menu → Controls to assign`;
       tone = 'connected';
     } else {
       text =
@@ -191,6 +215,7 @@ export class GameUI {
 
   /**
    * Esc toggles the menu (or backs out of a modal); Q/E switch menu tabs.
+   * Arrows / Enter / Backspace are handled by the menu's controller-style navigator.
    * Capture phase so it runs before key-binding capture swallows Escape.
    */
   private initKeyboardShortcuts(): void {
@@ -201,6 +226,8 @@ export class GameUI {
         if (e.code === 'Escape') {
           e.preventDefault();
           if (this.openModalKind) this.closeModals();
+          else if (this.menu.isOpen()) this.menu.close();
+          else if (this.frontEnd.isActive()) this.frontEnd.back();
           else this.menu.toggle();
           return;
         }

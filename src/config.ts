@@ -100,6 +100,16 @@ export const DEFAULT_CONFIG: GameConfig = {
   bunnyKickDamage: 36,
   bunnyKickDuration: 1.25,
   zoomiesYowlDuration: 12,
+  spaceHeaterDuration: 12,
+  spaceHeaterRadius: 145,
+  spaceHeaterHealRate: 6,
+  spaceHeaterEnergyRate: 10,
+  shadowClonesDuration: 9,
+  shadowCloneHp: 15,
+  shadowCloneDamage: 8,
+  roombaDuration: 11,
+  roombaSpeedMult: 1.2,
+  roombaBumpDamage: 10,
 
   // Bombs
   bombDamage: 28,

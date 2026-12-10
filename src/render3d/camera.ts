@@ -107,7 +107,8 @@ export class ObliqueOrthoCameraRig {
     config: GameConfig,
     dt = 0,
     shakeWorldX = 0,
-    shakeWorldY = 0
+    shakeWorldY = 0,
+    extraCats?: readonly PlayerState[]
   ): View {
     const safeW = Math.max(1, cw);
     const safeH = Math.max(1, ch);
@@ -265,7 +266,9 @@ export class ObliqueOrthoCameraRig {
       let maxBaseTopHeight = 96;
       let maxFullTopHeight = 96;
 
-      for (const p of players) {
+      const trackedCats: readonly PlayerState[] =
+        extraCats && extraCats.length > 0 ? [...players, ...extraCats] : players;
+      for (const p of trackedCats) {
         const alive = p.hp > 0;
         const leadX = alive
           ? THREE.MathUtils.clamp(
@@ -299,7 +302,10 @@ export class ObliqueOrthoCameraRig {
           p.breed === 'hana' ||
           p.breed === 'mocha' ||
           p.breed === 'coco' ||
-          p.breed === 'pico';
+          p.breed === 'pico' ||
+          p.breed === 'didi' ||
+          p.breed === 'yolo' ||
+          p.breed === 'momo';
         const baseOverhead = alive ? (isGlbCat ? 98 : 88) : 52;
         const baseTopH = p.groundZ + baseOverhead;
         const fullTopH = p.z + baseOverhead;

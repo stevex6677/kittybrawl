@@ -6,6 +6,7 @@ import {
   BUNNY_KICK,
   HAIRBALL_HEAVE_TIMES,
   HAIRBALL_STORM,
+  heaterPlaceBeats,
   hissBeats,
   SCARE_PEE,
   yowlBeats,
@@ -99,6 +100,12 @@ export interface QuadrupedGlbProfile {
   disableMipmaps?: boolean;
   /** Optional smooth 3D head/face dome rounding applied once to the template mesh. */
   faceRound?: QuadrupedFaceRoundConfig;
+  /**
+   * Optional skin-weight sanitizer for auto-rigged meshes where a bone accidentally captures
+   * distant vertices on another body part (e.g. tail tip capturing an ear edge). Zeros out
+   * that bone's weight beyond `maxDistance` (model units) in rest pose and renormalizes.
+   */
+  stripRemoteBoneWeights?: readonly { bone: string; maxDistance: number }[];
   /** Optional sit front-leg reach elongation factor (default 0.17). */
   sitFrontReach?: number;
   /** Optional vertical hip drop in model units while sitting upright (default 0.255). */
@@ -107,6 +114,8 @@ export interface QuadrupedGlbProfile {
   bodyPivotY?: number;
   /** Optional KO torso-center drop in model units (default 0.3). */
   koPivotDrop?: number;
+  /** Optional model-space offset from `bones.nose` to the interior muzzle/mouth anchor. */
+  noseOffset?: readonly [number, number, number];
   bones: QuadrupedBoneMap;
   legDefs: readonly QuadrupedLegDef[];
 }
@@ -196,6 +205,91 @@ function computeFaceRoundDelta(
 
   out.set(dx, 0, dz);
   return Math.abs(dx) > 1e-6 || Math.abs(dz) > 1e-6;
+}
+
+/**
+ * Strips stray skin weights from vertices located farther than `maxDistance` from a bone
+ * in rest pose (e.g. an auto-rig tail tip accidentally grabbing ear vertices) and renormalizes
+ * each affected vertex's remaining influences. Runs once per shared template geometry.
+ */
+function stripRemoteBoneWeightsOnMesh(
+  mesh: THREE.Mesh,
+  rules: readonly { bone: string; maxDistance: number }[]
+): void {
+  const skinned = mesh as THREE.SkinnedMesh;
+  if (!skinned.isSkinnedMesh || !skinned.skeleton) return;
+  const geo = skinned.geometry;
+  if (geo.userData.__remoteWeightsStripped) return;
+  geo.userData.__remoteWeightsStripped = true;
+
+  const posAttr = geo.attributes.position;
+  const skinIdx = geo.attributes.skinIndex;
+  const srcW = geo.attributes.skinWeight;
+  if (!posAttr || !skinIdx || !srcW) return;
+
+  const bones = skinned.skeleton.bones;
+  const checks: { boneIndex: number; pos: THREE.Vector3; maxDistSq: number }[] = [];
+  for (const r of rules) {
+    const bi = bones.findIndex((b) => b.name === r.bone);
+    if (bi >= 0) {
+      checks.push({
+        boneIndex: bi,
+        pos: bones[bi].getWorldPosition(new THREE.Vector3()),
+        maxDistSq: r.maxDistance * r.maxDistance,
+      });
+    }
+  }
+  if (checks.length === 0) return;
+
+  // Ensure skinWeight is a writable Float32 BufferAttribute (Meshopt GLBs often quantize weights)
+  let weightAttr: THREE.BufferAttribute;
+  if (
+    srcW instanceof THREE.BufferAttribute &&
+    srcW.array instanceof Float32Array &&
+    !srcW.normalized
+  ) {
+    weightAttr = srcW;
+  } else {
+    const arr = new Float32Array(srcW.count * 4);
+    for (let i = 0; i < srcW.count; i++) {
+      arr[i * 4] = srcW.getX(i);
+      arr[i * 4 + 1] = srcW.getY(i);
+      arr[i * 4 + 2] = srcW.getZ(i);
+      arr[i * 4 + 3] = srcW.getW(i);
+    }
+    weightAttr = new THREE.BufferAttribute(arr, 4);
+    geo.setAttribute('skinWeight', weightAttr);
+  }
+
+  const v = new THREE.Vector3();
+  const ws = [0, 0, 0, 0];
+  let modified = false;
+  for (let i = 0; i < posAttr.count; i++) {
+    v.fromBufferAttribute(posAttr, i).applyMatrix4(skinned.matrixWorld);
+    let dirty = false;
+    for (let k = 0; k < 4; k++) {
+      ws[k] = weightAttr.getComponent(i, k);
+    }
+    for (const c of checks) {
+      if (v.distanceToSquared(c.pos) <= c.maxDistSq) continue;
+      for (let k = 0; k < 4; k++) {
+        if (skinIdx.getComponent(i, k) === c.boneIndex && ws[k] > 0) {
+          ws[k] = 0;
+          dirty = true;
+        }
+      }
+    }
+    if (!dirty) continue;
+    const sum = ws[0] + ws[1] + ws[2] + ws[3];
+    if (sum > 1e-6) {
+      const inv = 1 / sum;
+      weightAttr.setXYZW(i, ws[0] * inv, ws[1] * inv, ws[2] * inv, ws[3] * inv);
+      modified = true;
+    }
+  }
+  if (modified) {
+    weightAttr.needsUpdate = true;
+  }
 }
 
 /**
@@ -550,6 +644,10 @@ export interface QuadrupedPoseInputs {
   hissT?: number;
   /** Seconds since Pico's Zoomies Yowl ("老吴老吴") started (< 0 = not yowling) */
   yowlT?: number;
+  /** Seconds since Didi's Space Heater placement started (< 0 = not placing) */
+  heaterPlaceT?: number;
+  /** 0..1 cozy warmth glow when basking inside a friendly Space Heater circle */
+  heaterWarm?: number;
   /** 0..1 smoothed "controls reversed" daze: head wobbling, body swaying */
   confused?: number;
   /** Scratcher Rampage: standing up, holding and swinging the cardboard scratcher */
@@ -653,6 +751,7 @@ export class QuadrupedGlbRig {
   private readonly bodyPivot = new THREE.Vector3(0, 0.34, 0);
   /** Bone-parented dorsal back surface anchor for wearable accessories (e.g. Healing Pack). */
   private backAnchor: THREE.Object3D | null = null;
+  private noseAnchor: THREE.Object3D | null = null;
   /** Measured rest-pose torso half-width & belly clearance (model units). */
   private backHalfWidth = 0.13;
   private sleepDropY = 0.22;
@@ -878,6 +977,12 @@ export class QuadrupedGlbRig {
         : clonedMats[0];
     }
 
+    if (this.profile.stripRemoteBoneWeights?.length) {
+      for (const mesh of meshes) {
+        stripRemoteBoneWeightsOnMesh(mesh, this.profile.stripRemoteBoneWeights);
+      }
+    }
+
     if (this.profile.faceRound) {
       for (const mesh of meshes) {
         applyFaceRoundingToMesh(mesh, this.profile.faceRound);
@@ -901,6 +1006,22 @@ export class QuadrupedGlbRig {
           noseBone.updateMatrixWorld(true);
         }
       }
+    }
+
+    const baseNoseBone = this.bones.get(this.profile.bones.nose) ?? null;
+    if (baseNoseBone && this.profile.noseOffset) {
+      const [ox, oy, oz] = this.profile.noseOffset;
+      const worldPt = baseNoseBone.getWorldPosition(new THREE.Vector3());
+      worldPt.x += ox;
+      worldPt.y += oy;
+      worldPt.z += oz;
+      const anchor = new THREE.Object3D();
+      anchor.position.copy(baseNoseBone.worldToLocal(worldPt));
+      baseNoseBone.add(anchor);
+      anchor.updateMatrixWorld(true);
+      this.noseAnchor = anchor;
+    } else {
+      this.noseAnchor = baseNoseBone;
     }
 
     const root = this.bones.get(this.profile.bones.root) ?? null;
@@ -1294,11 +1415,16 @@ export class QuadrupedGlbRig {
       this.updateAlive(inp);
     }
 
-    // PBR Hurt Flash & Wet Fur Sheen
+    // PBR Hurt Flash, Cozy Space Heater Glow & Wet Fur Sheen
+    const warmGlow = THREE.MathUtils.clamp(inp.heaterWarm ?? 0, 0, 1);
     for (const entry of this.materials) {
       if (inp.hurt > 0.01) {
         entry.mat.emissive.setRGB(0.85, 0.22, 0.14);
         entry.mat.emissiveIntensity = inp.hurt * 0.52;
+      } else if (warmGlow > 0.01) {
+        entry.mat.emissive.setRGB(0.95, 0.34, 0.1);
+        entry.mat.emissiveIntensity =
+          warmGlow * (0.055 + 0.02 * Math.sin(inp.time * 5.2 + inp.playerId));
       } else {
         entry.mat.emissive.setRGB(0, 0, 0);
         entry.mat.emissiveIntensity = 0;
@@ -1706,6 +1832,12 @@ export class QuadrupedGlbRig {
     const yHeadYaw = yb.headYaw;
     const yEar = yb.earFlat;
     const yBurst = yb.rallyBurst;
+    // Didi's Space Heater placement: quick chilly shiver -> reach down to click ON -> happy perk-up
+    const hpb = heaterPlaceBeats(inp.heaterPlaceT ?? -1);
+    const hShiver = hpb.shiver;
+    const hReach = hpb.reach;
+    const hPerk = hpb.perk;
+    const heaterWarm = THREE.MathUtils.clamp(inp.heaterWarm ?? 0, 0, 1);
     // Daze after being hissed at: slow drunken head circles and body sway
     const confused = THREE.MathUtils.clamp(inp.confused ?? 0, 0, 1);
     const dazeA = inp.time * 2.6 + inp.playerId * 1.9;
@@ -1830,12 +1962,13 @@ export class QuadrupedGlbRig {
     const huntPitch = -0.07 * hStalk * (1 - hWiggle) - 0.16 * hWiggle + 0.3 * hLeap - 0.2 * hSlap;
     const bodyPitch =
       sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch +
-      standPitch + laserPitch + huntPitch;
+      standPitch + laserPitch + huntPitch - 0.16 * hReach + 0.11 * hPerk;
     // Upright waddle: big side-to-side rock with every step
     const waddle = 0.1 * Math.sin(TAU * ph) * amp * rStand;
     const bodyRoll =
       inp.turnLean * 0.1 * (1 - sit) * (1 - rStand) + walkSway + 0.012 * vShudder + 0.02 * pQuiver + 0.012 * tremble +
-      0.018 * hRage + 0.024 * yWarble + 0.06 * yHeadYaw + 0.07 * dazeRoll + waddle + 0.05 * wigOsc;
+      0.018 * hRage + 0.024 * yWarble + 0.06 * yHeadYaw + 0.07 * dazeRoll + waddle + 0.05 * wigOsc +
+      Math.sin(inp.time * 62 + inp.playerId) * 0.075 * hShiver;
     // Yowl: slight side-on intimidation stance ("侧身炸毛威慑") so the arched silhouette reads huge
     // Hunt wiggle: the rump swings side to side
     const bodyYaw = 0.22 * yPuff * (inp.playerId === 0 ? 1 : -1) + 0.07 * wigOsc;
@@ -2013,7 +2146,9 @@ export class QuadrupedGlbRig {
       // Yowl ("老—吴~~"): chin dips low on "老", then throws head high on "吴~~" with throat vibrato
       0.56 * yHeadLift +
       0.14 * yBurst +
-      0.065 * yWarble;
+      0.065 * yWarble -
+      0.24 * hReach +
+      0.22 * hPerk;
     // Peeing: a guilty glance back over the shoulder, then away
     const peeLook =
       pSquat * 0.55 * Math.sin(Math.min(1, (inp.peeT ?? 99) / SCARE_PEE.streamEnd) * Math.PI * 1.5) +
@@ -2046,13 +2181,15 @@ export class QuadrupedGlbRig {
     // -------------------------------------------------------------------------
     // D. Expressive tail: upright walk, streaming gallop, curled sit
     // -------------------------------------------------------------------------
-    const wagFreq = eat > 0.2 ? 5.2 : 2.2 + inp.speedRatio * 3.0;
+    const wagFreq = eat > 0.2 ? 5.2 : heaterWarm > 0.2 && sit > 0.4 ? 3.8 : 2.2 + inp.speedRatio * 3.0;
     const wagAmp =
       eat > 0.2
         ? 0.2
-        : (0.1 + inp.speedRatio * 0.08) *
-          (1 - sit * 0.5) *
-          (1 - wGallop * 0.5) *
+        : heaterWarm > 0.2 && sit > 0.4
+          ? 0.19
+          : (0.1 + inp.speedRatio * 0.08) *
+            (1 - sit * 0.5) *
+            (1 - wGallop * 0.5) *
           (1 - 0.8 * Math.max(air, crouch));
     const wag =
       Math.sin(inp.time * wagFreq + inp.playerId * 1.7) * wagAmp - inp.turnLean * 0.3;
@@ -2287,7 +2424,7 @@ export class QuadrupedGlbRig {
     const showHealLick = !showEatLick && heal > 0.25 && healLickActive && !angry && !isThrowing;
     const showLick = showEatLick || showHealLick;
     this.lickTongueGroup.visible = showLick;
-    const nose = this.bones.get(B.nose);
+    const nose = this.noseAnchor;
     if (showLick && nose) {
       const ext = tongueExt * (showEatLick ? eat : heal);
       nose.getWorldPosition(this.vTmp);
@@ -2315,7 +2452,7 @@ export class QuadrupedGlbRig {
 
   /** Open mouth + tongue pushed out on each heave; lip licks in the warning and the recovery. */
   private updateVomitMouth(vomit: number, vb: VomitBeats, vThrust: number): void {
-    const nose = this.bones.get(this.profile.bones.nose);
+    const nose = this.noseAnchor;
     const open = vomit > 0.25 ? Math.max(vThrust, 0) : 0;
     const lick = vomit > 0.25 ? vb.lick : 0;
     this.vomitMouth.visible = open > 0.05 && !!nose;
@@ -2350,7 +2487,7 @@ export class QuadrupedGlbRig {
 
   /** Wide-open hissing mouth with fangs, anchored under the nose. */
   private updateHissMouth(open: number, rage: number): void {
-    const nose = this.bones.get(this.profile.bones.nose);
+    const nose = this.noseAnchor;
     this.hissFangs.visible = open > 0.05 && !!nose;
     if (!this.hissFangs.visible || !nose) return;
     nose.getWorldPosition(this.vTmp);
@@ -2375,7 +2512,7 @@ export class QuadrupedGlbRig {
    * Distinct from Hissteria's flat wide snarl: rounder vocal cavity that pulses with throat vibrato.
    */
   private updateYowlMouth(open: number, warble: number, burst: number, headLift: number): void {
-    const nose = this.bones.get(this.profile.bones.nose);
+    const nose = this.noseAnchor;
     this.hissFangs.visible = open > 0.12 && !!nose;
     if (!nose) {
       this.vomitMouth.visible = false;

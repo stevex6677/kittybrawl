@@ -21,6 +21,11 @@ const ai = new AiManager(engine);
 const render3d = new Render3DController(stage, engine);
 const ui = new GameUI(engine, input, audio, gesture, sandbox, render3d, ai);
 
+// Dev-only handle for debugging from the console / automated UI checks
+if (import.meta.env.DEV) {
+  (window as unknown as { __kittyBrawl: unknown }).__kittyBrawl = { engine, input, ai };
+}
+
 let lastTimestamp = performance.now();
 let roundOverElapsedSec = 0;
 
@@ -47,7 +52,7 @@ function loop(now: number): void {
   }
 
   // Allow starting next round via controller button / Space / Enter / Slash gesture when KO overlay is visible
-  if (engine.winnerId !== null && !engine.paused) {
+  if (engine.winnerId !== null && !engine.paused && !ui.blocksRoundConfirm()) {
     roundOverElapsedSec += dt;
     if (input.pollAnyConfirmPressed()) {
       roundOverElapsedSec = 0;
@@ -75,7 +80,8 @@ function loop(now: number): void {
     sandbox.applyPostStepOverrides(engine, dt);
   }
   audio.update(engine);
-  render3d.render(engine);
+  // Title / menus fully cover the arena; skip drawing it underneath
+  if (!ui.isFrontEndOpaque()) render3d.render(engine);
   ui.updateHud();
 
   requestAnimationFrame(loop);

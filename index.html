@@ -4,7 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <title>Kitty Brawl — 2P Arena</title>
+    <title>Kitty Brawl</title>
+    <meta name="theme-color" content="#1a1030" />
+    <style>
+      /* Critical boot-screen styles: painted before the JS bundle (and style.css) arrive */
+      html, body { margin: 0; height: 100%; background: #120b22; overflow: hidden; }
+      #fe-root { position: fixed; inset: 0; z-index: 28; font-family: 'Avenir Next', 'Nunito', 'Segoe UI', system-ui, sans-serif; }
+      .fe-boot { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px;
+        background: radial-gradient(ellipse at 50% 35%, #3a2160 0%, #1a1030 55%, #0c0818 100%); color: #f1f5f9; transition: opacity .45s ease; }
+      .fe-boot.fe-boot-done { opacity: 0; }
+      .fe-boot-logo { width: min(360px, 52vw); animation: fe-bob 1.1s ease-in-out infinite alternate; filter: drop-shadow(0 10px 24px rgba(0,0,0,.5)); }
+      .fe-boot-bar { width: min(460px, 70vw); height: 12px; border-radius: 99px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,209,102,.25); overflow: hidden; }
+      .fe-boot-bar-fill { width: 0; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #ffd166, #ff8a3d); transition: width .25s ease; }
+      .fe-boot-meta { display: flex; justify-content: space-between; width: min(460px, 70vw); margin-top: -18px; font-size: 13px; font-weight: 700; color: #a99cc4; }
+      @keyframes fe-bob { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(-8px) rotate(2deg); } }
+    </style>
   </head>
   <body>
     <div id="app">
@@ -51,10 +65,23 @@
             </div>
           </div>
 
-          <!-- Pause menu: tabbed game-style menu (side nav + pages). Player slots are laid out for up to 6 fighters. -->
-          <div id="pause-menu" class="pause-menu hidden">
+          <!-- Front end: boot / title / main menu / fighter & stage select / VS / results (built by FrontEnd) -->
+          <div id="fe-root" data-nav-root>
+            <section class="fe-screen fe-boot fe-show">
+              <img class="fe-boot-logo" src="/ui/logo.webp" alt="Kitty Brawl" />
+              <div>
+                <div class="fe-boot-bar"><div class="fe-boot-bar-fill"></div></div>
+              </div>
+              <div class="fe-boot-meta"><span class="fe-boot-status">Loading…</span><span class="fe-boot-pct">0%</span></div>
+              <div class="fe-boot-tip hidden"><span class="fe-boot-tip-label">TIP</span><span class="fe-boot-tip-text"></span></div>
+            </section>
+          </div>
+
+          <!-- Pause menu: controller-first tabbed menu (side nav + pages). Every control is reachable with
+               stick / D-pad + A / B and L / R; mouse-oriented extras live under Advanced. -->
+          <div id="pause-menu" class="pause-menu hidden" data-nav-root>
             <div class="gm-shell" role="dialog" aria-modal="true" aria-label="Pause menu">
-              <aside class="gm-side">
+              <aside class="gm-side" data-nav-zone>
                 <div class="gm-logo" aria-label="Kitty Brawl">
                   <span class="gm-logo-top">KITTY</span>
                   <span class="gm-logo-bottom">BRAWL</span>
@@ -62,114 +89,90 @@
                 <div class="gm-paused-tag"><span class="gm-paused-dot"></span>Paused</div>
 
                 <nav class="gm-nav" role="tablist" aria-label="Menu sections">
-                  <button id="btn-resume" class="gm-nav-btn gm-resume" type="button">
-                    <span class="gm-nav-icon">▶</span><span class="gm-nav-label">Resume</span><kbd>Esc</kbd>
+                  <button id="btn-resume" class="gm-nav-btn gm-resume" type="button" data-nav-id="nav-resume">
+                    <span class="gm-nav-icon">▶</span><span class="gm-nav-label">Resume</span>
                   </button>
-                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="fighters">
-                    <span class="gm-nav-icon">🐱</span><span class="gm-nav-label">Fighters</span>
+                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="controls" data-nav-home data-nav-id="tab-controls">
+                    <span class="gm-nav-icon">🎮</span><span class="gm-nav-label">Controls</span>
                   </button>
-                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="controllers">
-                    <span class="gm-nav-icon">🎮</span><span class="gm-nav-label">Controllers</span>
-                  </button>
-                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="arena">
-                    <span class="gm-nav-icon">🏠</span><span class="gm-nav-label">Arena</span>
-                  </button>
-                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="options">
+                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="options" data-nav-home data-nav-id="tab-options">
                     <span class="gm-nav-icon">⚙</span><span class="gm-nav-label">Options</span>
                   </button>
-                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="howto">
+                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="howto" data-nav-home data-nav-id="tab-howto">
                     <span class="gm-nav-icon">📖</span><span class="gm-nav-label">How to Play</span>
+                  </button>
+                  <button class="gm-nav-btn gm-nav-minor" type="button" role="tab" data-menu-tab="advanced" data-nav-home data-nav-id="tab-advanced">
+                    <span class="gm-nav-icon">🛠</span><span class="gm-nav-label">Advanced</span>
                   </button>
                 </nav>
 
                 <div class="gm-side-foot">
-                  <button id="btn-restart" class="gm-side-btn" type="button">↻ Restart Round</button>
-                  <button id="btn-reset-match-menu" class="gm-side-btn danger" type="button">✕ Reset Score</button>
+                  <button id="btn-restart" class="gm-side-btn" type="button" data-nav-id="nav-restart">↻ Restart Round</button>
+                  <button id="btn-reset-match-menu" class="gm-side-btn danger" type="button" data-nav-id="nav-reset-score">✕ Reset Score</button>
+                  <button id="btn-quit-main" class="gm-side-btn" type="button" data-nav-id="nav-quit">⌂ Quit to Main Menu</button>
                 </div>
               </aside>
 
-              <main class="gm-main">
+              <main class="gm-main" data-nav-zone>
                 <header class="gm-topbar">
-                  <h2 class="gm-page-title" id="gm-page-title">Fighters</h2>
+                  <div class="gm-title-wrap">
+                    <span class="gm-tab-hint" id="gm-tab-prev"></span>
+                    <h2 class="gm-page-title" id="gm-page-title">Controls</h2>
+                    <span class="gm-tab-hint" id="gm-tab-next"></span>
+                  </div>
                   <div class="gm-scoreboard" id="menu-score" aria-label="Match score"></div>
                 </header>
 
-                <div class="gm-pages">
-                  <!-- Fighters: player slots (up to 6) + shared cat roster -->
-                  <section class="gm-page" data-menu-page="fighters">
-                    <div class="slot-row" id="player-slots"></div>
-                    <div class="gm-subhead">
-                      <span>Roster</span>
-                      <span class="gm-subhead-hint" id="roster-target">Choosing for P1</span>
-                    </div>
-                    <div class="roster" id="breed-picker"></div>
-                    <div class="roster-bio" id="roster-bio"></div>
+                <div id="ctrl-capture-banner" class="ctrl-capture-banner hidden">
+                  <span id="ctrl-capture-text"></span>
+                  <button id="btn-ctrl-cancel-capture" class="ctrl-mini-btn" type="button" data-nav-skip>
+                    Cancel
+                  </button>
+                </div>
+
+                <div class="gm-pages" id="gm-pages">
+
+
+                  <section class="gm-page" data-menu-page="controls">
+                    <div class="ctrl-player-decks" id="ctrl-player-decks"></div>
                   </section>
 
-                  <section class="gm-page" data-menu-page="controllers">
-                    <div class="gm-subhead ctrl-top-subhead">
-                      <span>Connected Devices</span>
+                  <section class="gm-page" data-menu-page="options">
+                    <div id="options-body"></div>
+                  </section>
+
+                  <section class="gm-page" data-menu-page="howto">
+                    <div class="cheatsheet" id="controls-hint-bar"></div>
+                    <div class="gm-howto-actions">
+                      <button id="btn-controls-howto" class="gm-btn" type="button">Customize Controls</button>
+                    </div>
+                  </section>
+
+                  <!-- Advanced: rarely changed, mouse / keyboard friendly -->
+                  <section class="gm-page" data-menu-page="advanced">
+                    <p class="adv-intro">
+                      Rarely-changed settings. Best adjusted with a mouse or keyboard.
+                    </p>
+
+                    <div class="opt-group">
+                      <h3 class="opt-group-title">Controllers &amp; Devices</h3>
                       <div class="ctrl-top-actions">
                         <button id="btn-pair-webhid" class="ctrl-pair-btn hidden" type="button">
                           + Connect Switch / Bluetooth Pad
                         </button>
                         <button id="btn-reset-bindings" class="ctrl-reset-btn" type="button">
-                          ↺ Reset All Defaults
+                          ↺ Reset All Controls to Defaults
                         </button>
                       </div>
-                    </div>
-                    <div class="ctrl-devices-dock" id="ctrl-devices-dock"></div>
-                    <div id="ctrl-capture-banner" class="ctrl-capture-banner hidden">
-                      <span id="ctrl-capture-text"></span>
-                      <button id="btn-ctrl-cancel-capture" class="ctrl-mini-btn" type="button">
-                        Cancel
-                      </button>
-                    </div>
-                    <div class="gm-subhead">
-                      <span>Player Assignments</span>
-                      <span class="gm-subhead-hint">Each player picks Keyboard or a specific Switch / game controller</span>
-                    </div>
-                    <div class="ctrl-player-decks" id="ctrl-player-decks"></div>
-                  </section>
-
-                  <section class="gm-page" data-menu-page="arena">
-                    <div class="gm-subhead">
-                      <span>Choose an Arena</span>
-                      <span class="gm-subhead-hint">Switching arenas restarts the round</span>
-                    </div>
-                    <div class="map-grid" id="map-grid"></div>
-                  </section>
-
-                  <section class="gm-page" data-menu-page="options">
-                    <div class="opt-group">
-                      <h3 class="opt-group-title">Graphics</h3>
-                      <div class="opt-row">
-                        <div class="opt-label">3D Quality<small>Fur shells, shadows &amp; post-FX</small></div>
-                        <div class="gm-seg" id="quality-seg" role="radiogroup" aria-label="3D quality">
-                          <button type="button" data-quality="low">Low</button>
-                          <button type="button" data-quality="med">Medium</button>
-                          <button type="button" data-quality="high">High</button>
-                        </div>
-                      </div>
+                      <div class="ctrl-devices-dock" id="ctrl-devices-dock"></div>
+                      <div class="adv-subtitle">Stick Grip &amp; Calibration</div>
+                      <div class="ctrl-grip-list" id="ctrl-grip-list"></div>
                     </div>
 
                     <div class="opt-group">
-                      <h3 class="opt-group-title">Audio</h3>
+                      <h3 class="opt-group-title">Game Tuning</h3>
                       <div class="opt-row">
-                        <div class="opt-label">Sound</div>
-                        <button id="btn-mute" class="gm-switch" type="button" role="switch" aria-checked="true"></button>
-                      </div>
-                      <div class="audio-sliders" id="audio-sliders"></div>
-                    </div>
-
-                    <div class="opt-group">
-                      <h3 class="opt-group-title">Controls &amp; Gameplay</h3>
-                      <div class="opt-row">
-                        <div class="opt-label">Controllers &amp; Keys<small>Rebind keys, assign Joy-Cons &amp; gamepads</small></div>
-                        <button id="btn-controls" class="gm-btn" type="button">Configure</button>
-                      </div>
-                      <div class="opt-row">
-                        <div class="opt-label">Game Settings<small>Speed, damage, energy &amp; more (live tunable)</small></div>
+                        <div class="opt-label">All Game Settings<small>Speed, damage, energy, skills, camera &amp; more (live tunable)</small></div>
                         <button id="btn-settings" class="gm-btn" type="button">Open</button>
                       </div>
                     </div>
@@ -190,30 +193,18 @@
                       </div>
                     </div>
                   </section>
-
-                  <section class="gm-page" data-menu-page="howto">
-                    <div class="cheatsheet" id="controls-hint-bar"></div>
-                    <div class="gm-howto-actions">
-                      <button id="btn-controls-howto" class="gm-btn" type="button">Customize Controls</button>
-                    </div>
-                  </section>
                 </div>
 
-                <footer class="gm-footer">
-                  <span><kbd>Q</kbd><kbd>E</kbd> / <kbd>L</kbd><kbd>R</kbd> <kbd>SL</kbd><kbd>SR</kbd> Switch tab</span>
-                  <span><kbd>Esc</kbd> / <kbd>+</kbd><kbd>−</kbd> Resume</span>
-                </footer>
+                <footer class="gm-footer" id="gm-hints"></footer>
               </main>
             </div>
-            <!-- Floating Quick Device Picker Popover (anchored to Fighters player slots) -->
-            <div id="slot-device-popover" class="dev-popover hidden" role="menu" aria-label="Choose input device"></div>
           </div>
 
           <!-- Hardware Connect / Disconnect Toast -->
           <div id="controller-toast" class="controller-toast hidden" role="status" aria-live="polite"></div>
 
           <div class="menu-tip" id="menu-tip">
-            Press <kbd>Esc</kbd> or <kbd>+</kbd> for menu
+            Press <kbd>+</kbd> / <kbd>Esc</kbd> for menu
           </div>
 
           <!-- Floating Test Mode Sandbox Bar (visible only when Test Mode is ON) -->

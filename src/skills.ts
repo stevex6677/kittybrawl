@@ -18,6 +18,9 @@ export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   hana: 'laser-pointer',
   coco: 'bunny-kick',
   pico: 'zoomies-yowl',
+  didi: 'space-heater',
+  yolo: 'shadow-clones',
+  momo: 'roomba-ride',
 };
 
 export const SKILL_NAMES: Record<CatSkillKind, string> = {
@@ -28,6 +31,9 @@ export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'laser-pointer': 'Laser Pointer',
   'bunny-kick': 'Bunny Kick',
   'zoomies-yowl': 'Zoomies Yowl',
+  'space-heater': 'Space Heater',
+  'shadow-clones': 'Shadow Clones',
+  'roomba-ride': 'Roomba Ride',
 };
 
 /** The camera pulls back to the whole room only for skills that cover the whole room. */
@@ -37,7 +43,12 @@ export function skillWantsFullRoomCamera(kind: CatSkillKind | null): boolean {
 
 /** Planted skills lock the caster in place (no moving, no knockback, Special cancels them). */
 export function isPlantedSkill(kind: CatSkillKind | null): boolean {
-  return kind === 'hairball-storm' || kind === 'hissteria' || kind === 'zoomies-yowl';
+  return (
+    kind === 'hairball-storm' ||
+    kind === 'hissteria' ||
+    kind === 'zoomies-yowl' ||
+    kind === 'space-heater'
+  );
 }
 
 /**
@@ -50,6 +61,7 @@ export function isPlantedNow(p: { skillActive: CatSkillKind | null; skillTimer: 
   }
   if (p.skillActive === 'laser-pointer') return true;
   if (p.skillActive === 'bunny-kick') return true;
+  if (p.skillActive === 'roomba-ride') return p.skillTimer < ROOMBA_RIDE.mountEnd;
   return isPlantedSkill(p.skillActive);
 }
 
@@ -255,6 +267,9 @@ export function overheadHeightScale(p: { skillActive: CatSkillKind | null; skill
   if (p.skillActive === 'laser-pointer') {
     // Sitting up on her haunches: a little taller than her usual sit
     return 1 + 0.12 * laserBeats(p.skillTimer, p.skillDuration).sit;
+  }
+  if (p.skillActive === 'roomba-ride') {
+    return 1 + 0.14 * roombaBeats(p.skillTimer, p.skillDuration).mounted;
   }
   if (p.skillActive !== 'scratcher-rampage') return 1;
   const b = rampageBeats(p.skillTimer, p.skillDuration);
@@ -578,4 +593,201 @@ export function yowlBeats(t: number): YowlBeats {
   const recover = sm(1.16, 1.24, t) * (1 - sm(1.30, Z.duration, t));
 
   return { puff, arch, earFlat, open, warble, headLift, headYaw, rallyBurst, recover };
+}
+
+/**
+ * Yolo's Shadow Clones (暗影分身): the lights dim across the entire room as the black cat melts
+ * into the shadows and splits into 3 identical Yolos (real Yolo + 2 AI decoys) shuffled across a
+ * tight triangle of smoke puffs so opponents cannot tell which one is real.
+ *
+ * Each decoy mirrors real Yolo's exact overhead status bar (tag, HP, energy, toy springs, active
+ * skill ring) and 3D appearance, prowls independently with flanking AI, and swipes with claws—yet
+ * secretly holds only fragile `shadowCloneHp` (default 15 HP, popping in 1 normal hit into dark
+ * smoke and golden sparks).
+ */
+export const SHADOW_CLONES = {
+  /** Number of AI decoy clones spawned (total Yolos on screen = 1 + count = 3) */
+  cloneCount: 2,
+  /** Fade-in time for the full-room shadow dimming (s) */
+  dimInTime: 0.32,
+  /** Fade-out time when the skill ends or all clones pop (s) */
+  dimOutTime: 0.55,
+  /** Target triangle scatter radius around cast position when shuffling real + 2 clones (px) */
+  splitRadius: 88,
+  /** Clone melee knockback multiplier vs. normal swipe knockback */
+  cloneKnockbackScale: 0.55,
+  /** Clone hitstun inflicted on opponent swipe hit (s) */
+  cloneHitstun: 0.14,
+  /** Clone swipe cooldown multiplier vs. normal meleeCooldown */
+  cloneCooldownScale: 1.75,
+  /** Duration of the 3D smoke poof VFX on split / pop (s) */
+  poofDuration: 0.52,
+} as const;
+
+/** 0..1 room-dimming envelope for Yolo's Shadow Clones at skill time `t` of `duration`. */
+export function shadowDimEnvelope(t: number, duration: number): number {
+  if (t < 0 || duration <= 0) return 0;
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / Math.max(1e-4, b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const fadeIn = sm(0, SHADOW_CLONES.dimInTime, t);
+  const fadeOut = 1 - sm(Math.max(SHADOW_CLONES.dimInTime, duration - SHADOW_CLONES.dimOutTime), duration, t);
+  return fadeIn * fadeOut;
+}
+
+/**
+ * Didi's Space Heater ("小太阳暖气霸主"):
+ * Devon Rex cats hate the cold, so Didi sets down a glowing red parabolic mini space heater
+ * ("小太阳") on the floor or furniture in front of her. Didi and all living teammates inside
+ * its warm circular zone continuously recover HP and Energy while enemies can freely push in
+ * to attack (getting zero warmth benefits).
+ *
+ * Cast timeline (seconds since cast started, `skillTimer`):
+ * 0.00–0.18  chilly shiver & reach down to set the mini space heater in front of Didi
+ * 0.18       CLICK! Heater switches on, quartz coils flare cherry-red, warm circle blooms
+ * 0.18–0.52  happy cozy perk-up & tail wag, then Didi is free to fight or bask inside the ring
+ */
+export const SPACE_HEATER = {
+  /** Short planted placement animation (s); the heater entity itself lasts `config.spaceHeaterDuration` */
+  castDuration: 0.52,
+  /** Moment the heater clicks ON and spawns on the ground */
+  clickAt: 0.18,
+  /** Placement distance in front of Didi along her facing angle (px) */
+  placeOffset: 34,
+  /** Warm-up ramp from cold coils to full glowing red-orange (s) */
+  warmUpTime: 0.55,
+  /** Cool-down fade over the heater's final seconds (s) */
+  coolDownTime: 0.85,
+  /** Ally counts as "inside" if center is within radius + this fraction of body radius */
+  bodyOverlap: 0.45,
+  /** Vertical tolerance (px) above/below the heater's surface height */
+  verticalReach: 64,
+  /** Visual warmth pulse interval while an ally is actively regenerating HP or Energy (s) */
+  pulseInterval: 0.58,
+  /** Max active heaters per caster (casting a new one retires the older one) */
+  maxPerOwner: 1,
+} as const;
+
+export interface HeaterPlaceBeats {
+  /** 0..1 chilly Devon Rex shiver right before switching the heater on */
+  shiver: number;
+  /** 0..1 forward reach-down to set & click on the space heater */
+  reach: number;
+  /** 0..1 joyful cozy perk-up hop after the red glow flares on */
+  perk: number;
+}
+
+export function heaterPlaceBeats(t: number): HeaterPlaceBeats {
+  const S = SPACE_HEATER;
+  if (t < 0 || t >= S.castDuration) return { shiver: 0, reach: 0, perk: 0 };
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const shiver = sm(0, 0.04, t) * (1 - sm(0.11, S.clickAt, t));
+  const reach = sm(0.05, S.clickAt, t) * (1 - sm(S.clickAt + 0.04, 0.34, t));
+  const perk = sm(S.clickAt + 0.02, 0.32, t) * (1 - sm(0.40, S.castDuration, t));
+  return { shiver, reach, perk };
+}
+
+/** 0..1 coil & floor-ring warmth intensity over a Space Heater's lifetime. */
+export function spaceHeaterWarmth(timer: number, duration: number): number {
+  const S = SPACE_HEATER;
+  const up = Math.min(1, Math.max(0, timer / S.warmUpTime));
+  const upEase = 1 - Math.pow(1 - up, 2.4);
+  const down = Math.min(1, Math.max(0, (duration - timer) / S.coolDownTime));
+  return upEase * down;
+}
+
+/**
+ * Momo's Roomba Ride (扫地机器人骑士): summons a sleek designer robot vacuum and hops regally
+ * onto its top deck. While riding, Momo cruises at a fixed multiple of Max Speed (default 1.2×),
+ * completely unaffected by Energy drain or sticky floor slows (pee puddles / hairballs).
+ *
+ * Extra details:
+ * - Bumper Ram: colliding with an opponent while cruising deals light bump damage + knockback
+ *   (with a brief per-target cooldown so it never stunlocks) and physically recoils the front bumper.
+ * - Auto-Vacuum Cleanup: driving over Maki's pee puddles or hairball splats vacuums them away,
+ *   sucks up nearby floor Toy Springs from an expanded radius, and bumps breakable boxes open!
+ * - Heavy Motorized Chassis: takes 45% reduced incoming knockback, cannot jump onto furniture.
+ * - Counterplay: a Water Balloon splash short-circuits the Roomba and ejects Momo early!
+ *
+ * Timeline (seconds since the cast, `skillTimer`):
+ * 0.00–0.42  summon & mount (planted): dock ring blooms, Roomba rises/powers on, Momo hops onto deck
+ * 0.42–end-0.36  cruising: fixed speed 1.2× maxSpeed (ignores Energy), bumper rams, vacuum suction
+ * last 0.36  power-down & hop-off: Momo hops back to the floor as the Roomba shrinks into its dock
+ */
+export const ROOMBA_RIDE = {
+  mountEnd: 0.42,
+  dismountLen: 0.36,
+  /** Deck elevation in cat poseRoot-local units (Momo's paws rest cleanly at this height) */
+  deckHeightLocal: 9.8,
+  /** Visual radius of the Roomba chassis in cat poseRoot-local units */
+  chassisRadiusLocal: 26.5,
+  /** Fraction of incoming knockback Momo still takes while anchored on the Roomba */
+  knockbackTaken: 0.55,
+  /** Minimum cruising speed (px/s) needed for a bumper ram hit */
+  bumpMinSpeed: 120,
+  /** Horizontal knockback dealt by a Roomba bumper ram */
+  bumpKnockback: 390,
+  /** Brief stagger applied to a bumper-rammed opponent */
+  bumpStun: 0.22,
+  /** Cooldown between bumper rams on the same opponent (s) */
+  bumpCooldown: 0.85,
+  /** Extra suction reach (px) when scooping up grounded Toy Springs */
+  springSuctionBonus: 26,
+  /** Speed at which driving over a pee puddle dries/vacuums it away (s/s) */
+  puddleVacuumRate: 14,
+  /** Last seconds where the LED ring pulses amber as a low-battery warning */
+  lowBatteryWarn: 2.2,
+} as const;
+
+export interface RoombaBeats {
+  /** 0..1 Roomba visibility / scale-in & scale-out envelope */
+  botScale: number;
+  /** 0..1 how settled Momo is on the Roomba deck (0 = floor, 1 = seated on deck) */
+  mounted: number;
+  /** 0..1 vertical hop arc during mount & dismount */
+  hopArc: number;
+  /** 0..1 summon / dismiss holographic dock ring intensity */
+  dockRing: number;
+  /** 0..1 low-battery amber warning in the final seconds */
+  lowBattery: number;
+}
+
+export function roombaBeats(t: number, duration: number): RoombaBeats {
+  const R = ROOMBA_RIDE;
+  const none: RoombaBeats = { botScale: 0, mounted: 0, hopArc: 0, dockRing: 0, lowBattery: 0 };
+  if (t < 0 || t >= duration) return none;
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const rem = duration - t;
+
+  // Roomba scales in briskly (0..0.24s) with a slight bouncy pop, then scales down over dismountLen
+  const inRaw = sm(0, 0.24, t);
+  const inBounce = t < 0.34 ? Math.sin(Math.min(1, t / 0.34) * Math.PI) * 0.08 : 0;
+  const outFade = sm(0, R.dismountLen * 0.72, rem);
+  const botScale = Math.min(1.08, (inRaw + inBounce) * outFade);
+
+  // Momo hops up onto the deck (0.10..0.40s) and hops off (last 0.34..0.06s)
+  const mountU = Math.min(1, Math.max(0, (t - 0.08) / (R.mountEnd - 0.08)));
+  const dismountU = Math.min(1, Math.max(0, (R.dismountLen - rem) / (R.dismountLen - 0.04)));
+  const mounted = sm(0.12, R.mountEnd, t) * (1 - sm(0.06, R.dismountLen, R.dismountLen - rem));
+  const hopIn = mountU > 0 && mountU < 1 ? Math.sin(mountU * Math.PI) : 0;
+  const hopOut = dismountU > 0 && dismountU < 1 ? Math.sin(dismountU * Math.PI) : 0;
+  const hopArc = Math.max(hopIn, hopOut * 0.85);
+
+  const dockIn = sm(0, 0.14, t) * (1 - sm(0.28, 0.55, t));
+  const dockOut = sm(0, 0.16, R.dismountLen - rem) * sm(0, 0.14, rem);
+  const dockRing = Math.max(dockIn, dockOut);
+
+  const lowBattery =
+    rem < R.lowBatteryWarn && rem > R.dismountLen
+      ? 1 - (rem - R.dismountLen) / (R.lowBatteryWarn - R.dismountLen)
+      : 0;
+
+  return { botScale, mounted, hopArc, dockRing, lowBattery };
 }
