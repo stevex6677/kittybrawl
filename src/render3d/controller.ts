@@ -115,6 +115,16 @@ export class Render3DController {
     this.renderer3d?.setTelemetryVisible(visible);
   }
 
+  /** Starts loading the 3D renderer during the boot screen; resolves once it can draw (or failed). */
+  public preload(engine: GameEngine): Promise<void> {
+    this.ensureLoaded(engine);
+    if (!this.loadPromise) return Promise.resolve();
+    return this.loadPromise.then(
+      () => undefined,
+      () => undefined
+    );
+  }
+
   private ensureLoaded(engine: GameEngine): void {
     if (this.renderer3d || this.loadPromise || this.loadError) return;
     this.loadPromise = import('./index')
