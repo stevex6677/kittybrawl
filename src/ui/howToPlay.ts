@@ -1,14 +1,20 @@
 import { GESTURE_CONTROL_ENABLED } from '../config';
 import { GameEngine } from '../engine';
+import { formatButtonForKind, GamepadKind } from '../input/gamepadProfiles';
 import { GestureController } from '../input/gesture';
 import { formatKeyCode, InputManager } from '../input/inputManager';
-import { KeyboardBindings } from '../types';
+import { GamepadBindings, KeyboardBindings } from '../types';
 import { PLAYER_IDS } from './players';
 
 const RULES =
   'Each cat starts with <b>2 Toy Springs</b> (carry up to <b>3</b>): hits consume the spring, misses land on the floor for anyone to scoop up, and fresh springs periodically pop up around the arena! Jump onto big furniture like sofas, coffee tables, and beds — tall TV consoles, bookcases, and lamp cabinets cannot be jumped onto, and cats at different heights can still hit each other! Energy drains over time (and with each Dash), lowering speed &amp; attack — cat treat sticks are limited per round (swipe to rip open, hold Paw to lick), and the Automatic Feeder drops accumulating kibble into its bowl whenever its top timer hits 0 (hold Paw by the bowl to eat)! Break mystery boxes or knock props off furniture for Meowgic Tomes: Zoomies Fury, Nine Lives Shield, or a persistent Healing Pack (hold Paw away from food to sit and groom yourself for +5 HP/s, up to 50 HP total — never expires until all used)! Your <b>skill meter</b> fills over time: when it glows, hold Special to unleash your cat&rsquo;s signature skill (even with 0 springs). Milky&rsquo;s <b>Hairball Storm</b> rains hairballs (press Special again to stop early); Maki&rsquo;s <b>Scaredy Pee</b> is a long aura: every hit scares him into a puddle that hurts opponents standing in it; Maodie&rsquo;s <b>Hissteria</b> blasts a 120&deg; cone in front of him and reverses the victims&rsquo; controls (up&harr;down, left&harr;right) for 6&nbsp;s; Mocha&rsquo;s <b>Scratcher Rampage</b> makes him stand up, grow huge and swing a cardboard scratcher with Paw (too heavy to jump, hard to knock back), ending in a ground slam &mdash; press Special to slam early, and jump to dodge the shockwave; Hana&rsquo;s <b>Spotlight Charm</b> puts her on a catwalk under a spotlight: enemies on her stage freeze and stare at her until they get hit, leave the stage, or 2.5&nbsp;s pass (then they&rsquo;re immune for 2&nbsp;s); Coco&rsquo;s <b>Bunny Kick</b> does a quick butt-wiggle then pounces onto the closest opponent in range, latches on with her front paws, rolls onto her back to rapid-fire bunny-kick their belly, and launches them flying across the room (press Special to launch early &mdash; or Dash to make her kick empty air!); Pico&rsquo;s <b>Zoomies Yowl</b> puffs up with airplane ears and belts out a two-beat &ldquo;Lao Wu~ Lao Wu~!&rdquo; cat-fight battle cry, granting <b>Zoomies Fury</b> (+speed &amp; attack) to himself and all living teammates.';
 
 const kbd = (code: string) => `<kbd>${formatKeyCode(code)}</kbd>`;
+
+const gpCap = (btn: number, kind: GamepadKind) => {
+  const fmt = formatButtonForKind(btn, kind);
+  return `<span class="gp-cap ${fmt.badgeStyle}">${fmt.short}</span>`;
+};
 
 function gestureCard(gesture: GestureController): string {
   if (!GESTURE_CONTROL_ENABLED || !gesture.isActive()) return '';
@@ -27,8 +33,9 @@ function gestureCard(gesture: GestureController): string {
       </div>`;
 }
 
-function playerCard(
+function keyboardCard(
   label: string,
+  deviceTag: string,
   cls: string,
   kb: KeyboardBindings,
   dashEnabled: boolean,
@@ -36,7 +43,7 @@ function playerCard(
 ): string {
   return `
       <div class="cheat-player ${cls}">
-        <h4>${label}</h4>
+        <h4><span>${label}</span><span class="cheat-device-tag">${deviceTag}</span></h4>
         <div class="cheat-row"><span>Move (8-way)</span><span>${kbd(kb.up)}${kbd(kb.left)}${kbd(kb.down)}${kbd(kb.right)}</span></div>
         <div class="cheat-row"><span>Jump</span><span>${kbd(kb.jump)}</span></div>
         <div class="cheat-row"><span>Paw: tap swipe · hold lick / groom-heal</span><span>${kbd(kb.melee)}</span></div>
@@ -46,7 +53,31 @@ function playerCard(
       </div>`;
 }
 
-/** Pause menu "How to Play" page: per-player key cheatsheet plus the rules. */
+function gamepadCard(
+  label: string,
+  deviceTag: string,
+  cls: string,
+  gp: GamepadBindings,
+  kind: GamepadKind,
+  dashEnabled: boolean,
+  brakeEnabled: boolean
+): string {
+  const isSingleJoyCon = kind === 'joycon-l' || kind === 'joycon-r';
+  const pauseBtn = kind === 'joycon-l' ? '−' : kind === 'xbox' ? 'Menu' : kind === 'playstation' ? 'Opt' : '+';
+  return `
+      <div class="cheat-player ${cls}">
+        <h4><span>${label}</span><span class="cheat-device-tag pad">${deviceTag}</span></h4>
+        <div class="cheat-row"><span>Move (8-way)</span><span>${isSingleJoyCon ? 'Analog Stick' : 'L-Stick / D-Pad'}</span></div>
+        <div class="cheat-row"><span>Jump</span><span>${gpCap(gp.jump, kind)}</span></div>
+        <div class="cheat-row"><span>Paw: tap swipe · hold lick / groom-heal</span><span>${gpCap(gp.melee, kind)}</span></div>
+        <div class="cheat-row"><span>Special: tap toy spring · hold cat skill</span><span>${gpCap(gp.dart, kind)}</span></div>
+        <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? gpCap(gp.dash, kind) : 'OFF'}</span></div>
+        ${brakeEnabled ? `<div class="cheat-row"><span>Brake (tap)</span><span>${gpCap(gp.brake, kind)}</span></div>` : ''}
+        <div class="cheat-row"><span>Pause Menu</span><span><span class="gp-cap system">${pauseBtn}</span></span></div>
+      </div>`;
+}
+
+/** Pause menu "How to Play" page: per-player device-aware cheatsheet plus the rules. */
 export function renderHowToPlay(
   host: HTMLElement,
   engine: GameEngine,
@@ -62,7 +93,26 @@ export function renderHowToPlay(
       const label = diff
         ? `Player ${id + 1} (🤖 ${diff === 'easy' ? 'Easy AI' : 'Smart AI'})`
         : `Player ${id + 1}`;
-      return playerCard(label, `p${id + 1}`, bindings[id].keyboard, dashEnabled, brakeEnabled);
+      const summary = input.getPlayerDeviceSummary(id);
+      if (summary.kind === 'gamepad') {
+        return gamepadCard(
+          label,
+          summary.label,
+          `p${id + 1}`,
+          bindings[id].gamepad,
+          summary.gamepadKind ?? 'switch-pro',
+          dashEnabled,
+          brakeEnabled
+        );
+      }
+      return keyboardCard(
+        label,
+        summary.label,
+        `p${id + 1}`,
+        input.getEffectiveKeyboardBindings(id),
+        dashEnabled,
+        brakeEnabled
+      );
     }).join('') +
     `<div class="cheat-rule">${RULES}</div>`;
 }

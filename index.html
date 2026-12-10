@@ -68,6 +68,9 @@
                   <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="fighters">
                     <span class="gm-nav-icon">🐱</span><span class="gm-nav-label">Fighters</span>
                   </button>
+                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="controllers">
+                    <span class="gm-nav-icon">🎮</span><span class="gm-nav-label">Controllers</span>
+                  </button>
                   <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="arena">
                     <span class="gm-nav-icon">🏠</span><span class="gm-nav-label">Arena</span>
                   </button>
@@ -101,6 +104,32 @@
                     </div>
                     <div class="roster" id="breed-picker"></div>
                     <div class="roster-bio" id="roster-bio"></div>
+                  </section>
+
+                  <section class="gm-page" data-menu-page="controllers">
+                    <div class="gm-subhead ctrl-top-subhead">
+                      <span>Connected Devices</span>
+                      <div class="ctrl-top-actions">
+                        <button id="btn-pair-webhid" class="ctrl-pair-btn hidden" type="button">
+                          + Connect Switch / Bluetooth Pad
+                        </button>
+                        <button id="btn-reset-bindings" class="ctrl-reset-btn" type="button">
+                          ↺ Reset All Defaults
+                        </button>
+                      </div>
+                    </div>
+                    <div class="ctrl-devices-dock" id="ctrl-devices-dock"></div>
+                    <div id="ctrl-capture-banner" class="ctrl-capture-banner hidden">
+                      <span id="ctrl-capture-text"></span>
+                      <button id="btn-ctrl-cancel-capture" class="ctrl-mini-btn" type="button">
+                        Cancel
+                      </button>
+                    </div>
+                    <div class="gm-subhead">
+                      <span>Player Assignments</span>
+                      <span class="gm-subhead-hint">Each player picks Keyboard or a specific Switch / game controller</span>
+                    </div>
+                    <div class="ctrl-player-decks" id="ctrl-player-decks"></div>
                   </section>
 
                   <section class="gm-page" data-menu-page="arena">
@@ -171,15 +200,20 @@
                 </div>
 
                 <footer class="gm-footer">
-                  <span><kbd>Q</kbd><kbd>E</kbd> / <kbd>LB</kbd><kbd>RB</kbd> Switch tab</span>
-                  <span><kbd>Esc</kbd> / <kbd>Start</kbd> Resume</span>
+                  <span><kbd>Q</kbd><kbd>E</kbd> / <kbd>L</kbd><kbd>R</kbd> <kbd>SL</kbd><kbd>SR</kbd> Switch tab</span>
+                  <span><kbd>Esc</kbd> / <kbd>+</kbd><kbd>−</kbd> Resume</span>
                 </footer>
               </main>
             </div>
+            <!-- Floating Quick Device Picker Popover (anchored to Fighters player slots) -->
+            <div id="slot-device-popover" class="dev-popover hidden" role="menu" aria-label="Choose input device"></div>
           </div>
 
+          <!-- Hardware Connect / Disconnect Toast -->
+          <div id="controller-toast" class="controller-toast hidden" role="status" aria-live="polite"></div>
+
           <div class="menu-tip" id="menu-tip">
-            Press <kbd>Esc</kbd> or <kbd>Start</kbd> for menu
+            Press <kbd>Esc</kbd> or <kbd>+</kbd> for menu
           </div>
 
           <!-- Floating Test Mode Sandbox Bar (visible only when Test Mode is ON) -->
@@ -499,26 +533,6 @@
             </div>
           </div>
           <div class="modal-body" id="settings-body"></div>
-        </div>
-      </div>
-
-      <!-- Controller & Keyboard Binding Modal -->
-      <div id="controls-modal" class="modal-backdrop hidden">
-        <div class="modal-panel modal-wide">
-          <div class="modal-header">
-            <h3>Controllers &amp; Key Bindings</h3>
-            <div class="modal-header-actions">
-              <button id="btn-reset-bindings" class="btn btn-sm">Reset Defaults</button>
-              <button id="btn-close-controls" class="btn btn-primary btn-sm">Done</button>
-            </div>
-          </div>
-          <div class="modal-body">
-            <div class="gamepad-banner" id="gamepad-live-list">
-              Connect Switch Joy-Cons or Pro Controllers via Bluetooth/USB, then press any button on them to wake up browser detection.
-            </div>
-            <div id="capture-prompt" class="capture-banner hidden"></div>
-            <div class="bindings-grid" id="bindings-grid"></div>
-          </div>
         </div>
       </div>
     </div>

@@ -2,12 +2,13 @@ import { AiManager } from '../ai';
 import { SoundEffects } from '../audio';
 import { sanitizeGameConfig } from '../config';
 import { GameEngine } from '../engine';
+import { renderDeviceSvg } from '../input/gamepadProfiles';
 import { GestureController, PracticeSandbox } from '../input/gesture';
-import { InputManager } from '../input/inputManager';
+import { HardwareNoticeEvent, InputManager } from '../input/inputManager';
 import { Render3DController } from '../render3d/controller';
 import { onExternalSettingsFileChange } from '../settingsStore';
 import { AutosavePill } from './autosavePill';
-import { BindingsPanel } from './bindingsPanel';
+import { ControllersPanel } from './controllersPanel';
 import { byId } from './dom';
 import { GameSettings } from './gameSettings';
 import { GestureLab } from './gestureLab';
@@ -16,23 +17,24 @@ import { PauseMenu } from './pauseMenu';
 import { SettingsPanel } from './settingsPanel';
 import { TestModePanel } from './testModePanel';
 
-type ModalKind = 'settings' | 'controls';
+type ModalKind = 'settings';
 
 /**
- * Wires the DOM UI together: HUD, pause menu, settings/bindings modals, test mode
- * panel and gesture lab. Owns pause/modal state and the global keyboard shortcuts.
+ * Wires the DOM UI together: HUD, pause menu (including the Controllers studio),
+ * settings modal, test mode panel, hardware connection toasts, and gesture lab.
  */
 export class GameUI {
   private readonly hud: Hud;
   private readonly menu: PauseMenu;
   private readonly settingsPanel: SettingsPanel;
-  private readonly bindingsPanel: BindingsPanel;
+  private readonly controllersPanel: ControllersPanel;
   private readonly testPanel: TestModePanel;
   private readonly gestureLab: GestureLab;
+  private readonly toastEl = byId('controller-toast');
+  private toastTimer = 0;
 
   private readonly modals: Record<ModalKind, HTMLElement> = {
     settings: byId('settings-modal'),
-    controls: byId('controls-modal'),
   };
   private openModalKind: ModalKind | null = null;
 
@@ -61,6 +63,13 @@ export class GameUI {
       openModal: (which) => this.openModal(which),
       closeModals: () => this.closeModals(),
       isModalOpen: () => this.openModalKind !== null,
+      onTabChange: (tab) => {
+        this.controllersPanel?.cancelCapture();
+        if (tab === 'controllers') this.controllersPanel?.render();
+      },
+      onMenuClose: () => {
+        this.controllersPanel?.cancelCapture();
+      },
     });
     this.gestureLab = new GestureLab(engine, input, gesture, sandbox, settings, autosave, {
       isMenuOpen: () => this.menu.isOpen(),
@@ -72,18 +81,23 @@ export class GameUI {
       this.menu.close();
       this.gestureLab.openTuning();
     });
-    this.bindingsPanel = new BindingsPanel(engine, input, settings, () => this.menu.refreshHowTo());
+    this.controllersPanel = new ControllersPanel(engine, input, ai, settings, () => {
+      this.menu.refreshHowTo();
+    });
+
     settings.onChange(() => this.menu.refreshHowTo());
     ai.onChange(() => {
       this.hud.update();
+      this.menu.refreshFighters();
       this.menu.refreshHowTo();
     });
+    input.onHardwareEvent((ev) => this.showHardwareToast(ev));
 
     this.initModals(settings);
     this.initKeyboardShortcuts();
     this.initCursorAutoHide();
     this.settingsPanel.render();
-    this.bindingsPanel.render();
+    this.controllersPanel.render();
 
     onExternalSettingsFileChange((external) => {
       const prevRotateMode = this.gesture.getConfig().rotateMode;
@@ -97,7 +111,7 @@ export class GameUI {
     });
   }
 
-  /** Controller Start/+ (polled by the main loop). */
+  /** Controller Start/+ (or − on single Joy-Con L), polled by the main loop. */
   toggleMenu(): void {
     this.menu.toggle();
   }
@@ -108,12 +122,44 @@ export class GameUI {
     this.menu.update();
     this.testPanel.update();
     this.gestureLab.update();
-    if (this.openModalKind === 'controls') this.bindingsPanel.updateLivePads();
+    if (this.menu.isOpen() && this.menu.getTab() === 'controllers') {
+      this.controllersPanel.updateLive();
+    }
+  }
+
+  private showHardwareToast(ev: HardwareNoticeEvent): void {
+    let text = '';
+    let tone = 'connected';
+    if (ev.type === 'reconnected' && ev.assignedTo !== undefined) {
+      text = `${ev.name} reconnected → Player ${ev.assignedTo + 1}`;
+      tone = 'connected';
+    } else if (ev.type === 'connected' && ev.assignedTo !== undefined) {
+      text = `${ev.name} connected → Player ${ev.assignedTo + 1}`;
+      tone = 'connected';
+    } else if (ev.type === 'connected') {
+      text = `${ev.name} connected · Open Menu → Controllers to assign`;
+      tone = 'connected';
+    } else {
+      text =
+        ev.assignedTo !== undefined
+          ? `Player ${ev.assignedTo + 1}'s ${ev.name} disconnected`
+          : `${ev.name} disconnected`;
+      tone = 'disconnected';
+    }
+
+    this.toastEl.className = `controller-toast ${tone}`;
+    this.toastEl.innerHTML = `
+      <span class="controller-toast-icon">${renderDeviceSvg(ev.kind, 22)}</span>
+      <span class="controller-toast-text">${text}</span>
+    `;
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.add('hidden');
+    }, 3400);
   }
 
   private initModals(settings: GameSettings): void {
     byId('btn-close-settings').addEventListener('click', () => this.closeModals());
-    byId('btn-close-controls').addEventListener('click', () => this.closeModals());
     byId('btn-reset-settings').addEventListener('click', () => settings.reset());
     // Backdrop click dismisses
     for (const el of Object.values(this.modals)) {
@@ -127,15 +173,13 @@ export class GameUI {
     this.openModalKind = which;
     this.engine.paused = true;
     this.input.inputBlocked = true;
-    if (which === 'settings') this.settingsPanel.render();
-    else this.bindingsPanel.render();
+    this.settingsPanel.render();
     for (const [kind, el] of Object.entries(this.modals)) {
       el.classList.toggle('hidden', kind !== which);
     }
   }
 
   private closeModals(): void {
-    this.bindingsPanel.cancelCapture();
     for (const el of Object.values(this.modals)) el.classList.add('hidden');
     this.openModalKind = null;
     // Modals opened from the pause menu return to the pause menu rather than unpausing
