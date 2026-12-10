@@ -37,6 +37,7 @@ import {
   PushablePropKind,
   ShieldBlockEvent,
   SlashEffect,
+  SpaceHeaterEntity,
   TreatFlavor,
   TreatStickEntity,
   Vec2,
@@ -55,6 +56,7 @@ import {
   SCARE_PEE,
   SCRATCHER_RAMPAGE,
   rampageBeats,
+  SPACE_HEATER,
   SPOTLIGHT_CHARM,
   charmBeats,
   SKILL_METER_MAX,
@@ -160,6 +162,10 @@ export interface SoundHooks {
    * Fires on beat 1 (`yowl1`, "老吴~") and beat 2 (`rally`, "老吴——!!" team Zoomies burst).
    */
   onZoomiesYowl?: (ev: SoundEvent, phase: 'yowl1' | 'rally') => void;
+  /** Didi sets down and switches ON her red-glowing mini Space Heater ("小太阳") */
+  onSpaceHeaterPlace?: (ev: SoundEvent) => void;
+  /** Gentle warm recovery chime while basking inside a friendly Space Heater circle */
+  onSpaceHeaterPulse?: (ev: SoundEvent) => void;
   /** Momo summons the robot vacuum with a cheerful startup chime & motor spin-up */
   onRoombaStart?: (ev: SoundEvent) => void;
   /** Momo's Roomba bumper rams an opponent or smashes a floor box */
@@ -353,6 +359,8 @@ export class GameEngine {
   public slamWaves: SlamWave[] = [];
   /** Pico's Zoomies Yowl ("老吴老吴") expanding vocal / rally shockwaves (visual) */
   public yowlWaves: YowlWave[] = [];
+  /** Didi's active mini Space Heaters ("小太阳") warming Didi & allies in range */
+  public spaceHeaters: SpaceHeaterEntity[] = [];
 
   public simTime = 0;
   public paused = false;
@@ -384,6 +392,10 @@ export class GameEngine {
   /** Per cat: Pico's Zoomies Yowl beat 1 ("老吴~") & beat 2 rally ("老吴——!!") already fired */
   private yowlBeat1Done: [boolean, boolean] = [false, false];
   private yowlRallyDone: [boolean, boolean] = [false, false];
+  /** Per cat: Didi's Space Heater switch-on click already fired this cast */
+  private heaterPlaceDone: [boolean, boolean] = [false, false];
+  /** Per cat: countdown until next cozy warmth pulse while inside a friendly Space Heater */
+  private heaterPulseTimer: [number, number] = [0, 0];
   /** Per cat: live trajectory & kick-tick state for Coco's Bunny Kick */
   private bunnyState: (BunnyKickRuntimeState | null)[] = [null, null];
   /** Per rider -> opponent cooldown (s) between Roomba bumper rams */
@@ -526,6 +538,9 @@ export class GameEngine {
       bunnyKickWhiffCount: 0,
       bunnyGrabbedBy: null,
       bunnyKickHitAge: 99,
+      heaterWarmTimer: 0,
+      heaterPulseCount: 0,
+      heaterHealedTotal: 0,
       roombaBumpCount: 0,
       roombaBumpAge: 99,
       roombaZapCount: 0,
@@ -757,6 +772,9 @@ export class GameEngine {
     this.yowlWaves = [];
     this.yowlBeat1Done = [false, false];
     this.yowlRallyDone = [false, false];
+    this.spaceHeaters = [];
+    this.heaterPlaceDone = [false, false];
+    this.heaterPulseTimer = [0, 0];
     this.stormState = [null, null];
     this.bunnyState = [null, null];
     this.winnerId = null;
@@ -891,6 +909,7 @@ export class GameEngine {
     // Hairballs already in the air still land after a KO (they just can't hurt anyone)
     this.updateHairballs(dt);
     this.updatePeePuddleTimers(dt);
+    this.updateSpaceHeaterTimers(dt);
 
     if (this.winnerId !== null) return;
 
@@ -1070,6 +1089,9 @@ export class GameEngine {
 
     // 5d. Maki's pee puddles sting opponents standing in them
     this.applyPeePuddleDamage(dt);
+
+    // 5e. Didi's Space Heaters restore HP & Energy to Didi and allies inside their warm circle
+    this.applySpaceHeaterWarmth(dt);
 
     // 6. Check win condition (0 HP loses)
     const p0Dead = this.players[0].hp <= 0;
@@ -1333,7 +1355,11 @@ export class GameEngine {
     // 1) Stop immediately & plant paws
     // 2) Crouch low, coil haunches, lock eyes on the exact target landing spot (0.20s)
     // 3) Spring along an exact parabolic arc straight onto the target surface & stick the landing!
-    if (
+    const jumpAimDir = frame.directMoveVector ?? {
+      x: Math.cos(p.facingAngle),
+      y: Math.sin(p.facingAngle),
+    };
+    const jumpTarget =
       !casting &&
       // A giant Mocha is far too heavy to jump; Hana won't break her catwalk; Roombas stay grounded
       p.skillActive !== 'scratcher-rampage' &&
@@ -1342,7 +1368,10 @@ export class GameEngine {
       frame.jumpPressed &&
       p.jumpCooldownTimer <= 0 &&
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
-    ) {
+        ? this.computeCatJumpTarget(p, jumpAimDir.x, jumpAimDir.y)
+        : null;
+    // Jumps only fire when there is furniture to leap onto (or a ledge to hop down from)
+    if (jumpTarget) {
       p.jumpPhase = 'crouch';
       p.jumpCrouchTimer = JUMP_CROUCH_DURATION;
       p.jumpLandTimer = 0;
@@ -1352,11 +1381,7 @@ export class GameEngine {
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
 
-      const aimDir = frame.directMoveVector ?? {
-        x: Math.cos(p.facingAngle),
-        y: Math.sin(p.facingAngle),
-      };
-      const target = this.computeCatJumpTarget(p, aimDir.x, aimDir.y);
+      const target = jumpTarget;
       p.jumpTargetPos = target.pos;
       p.jumpTargetZ = target.z;
       p.jumpVaultHeight = target.vaultHeight;
@@ -1989,14 +2014,14 @@ export class GameEngine {
    * - If facing a jumpable table/sofa/bed within reach (with no solid wall blocking the path),
    *   targets a comfortable landing spot cleanly inside that furniture's top surface.
    * - If on furniture facing off the edge, targets a clean floor spot just past the edge.
-   * - If on open floor with no jumpable furniture ahead, targets a short forward pounce spot
-   *   clamped safely in front of any solid unjumpable obstacle.
+   * - Otherwise (open floor with no jumpable furniture ahead, or a hop across the same
+   *   surface) returns null: cats only jump to change level, never hop on flat ground.
    */
   private computeCatJumpTarget(
     p: PlayerState,
     dirX: number,
     dirY: number
-  ): { pos: Vec2; z: number; vaultHeight: number } {
+  ): { pos: Vec2; z: number; vaultHeight: number } | null {
     const baseAng = Math.atan2(dirY, dirX);
     const maxReach = 155;
     const step = 8;
@@ -2090,7 +2115,6 @@ export class GameEngine {
     const cx = Math.cos(baseAng);
     const cy = Math.sin(baseAng);
     if (p.z > 2) {
-      let leftFurniture = false;
       let rayVaultH = 0;
       for (let d = 20; d <= 176; d += step) {
         const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
@@ -2106,7 +2130,6 @@ export class GameEngine {
 
         const surfHere = getJumpableSurfaceAt(this.arena, probe, 2);
         if (surfHere === 0) {
-          leftFurniture = true;
           // Land comfortably past the furniture rim / backrest on the open floor
           const extra = rayVaultH > 0 ? 18 : 30;
           const floorSpot = { x: probe.x + cx * extra, y: probe.y + cy * extra };
@@ -2119,33 +2142,10 @@ export class GameEngine {
           return { pos: probe, z: 0, vaultHeight: rayVaultH };
         }
       }
-      if (!leftFurniture) {
-        // Short pounce across the same wide sofa/table surface
-        let best = { x: p.pos.x, y: p.pos.y };
-        for (let d = 16; d <= 84; d += step) {
-          const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
-          if (isSolidBlocked(probe)) break;
-          if (getJumpableSurfaceAt(this.arena, probe, -10) >= p.z - 2) {
-            best = probe;
-          } else {
-            break;
-          }
-        }
-        return { pos: best, z: p.z, vaultHeight: 0 };
-      }
     }
 
-    // 3. Open floor with no jumpable furniture ahead: short realistic forward pounce (stops before walls!)
-    let bestFloor = { x: p.pos.x, y: p.pos.y };
-    for (let d = 12; d <= 86; d += step) {
-      const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
-      const blocked = this.arena.obstacles.some((obs) =>
-        circleIntersectsRect(probe, p.radius + 3, obs)
-      );
-      if (blocked) break;
-      bestFloor = probe;
-    }
-    return { pos: bestFloor, z: 0, vaultHeight: 0 };
+    // 3. No furniture to leap onto and no edge to hop down from: flat-ground jumps do nothing
+    return null;
   }
 
   /**
@@ -2953,7 +2953,8 @@ export class GameEngine {
       // Swat pushable furniture props (water cup, TV remote, coffee mug) toward the edge!
       for (const prop of this.pushableProps) {
         if (prop.state !== 'on-surface' || prop.hitFlashTimer > 0) continue;
-        if (Math.abs(prop.z - attacker.z) > MELEE_MAX_VERTICAL_DIFF + 10) continue;
+        // Cats must be up on the same table/sofa/bed to swat its props — no reaching up from the floor
+        if (!this.isCatOnPropSurface(attacker, prop)) continue;
         const pdx = prop.pos.x - attacker.pos.x;
         const pdy = prop.pos.y - attacker.pos.y;
         const pdist = Math.hypot(pdx, pdy);
@@ -3201,6 +3202,7 @@ export class GameEngine {
       const rampage = p.skillActive === 'scratcher-rampage';
       const bunny = p.skillActive === 'bunny-kick';
       const yowl = p.skillActive === 'zoomies-yowl';
+      const heater = p.skillActive === 'space-heater';
       // Scratcher Rampage: Special never cancels it; mid-rampage it brings the finale slam forward
       let consumedSpecial = false;
       if (rampage && frame.dartPressed) {
@@ -3236,6 +3238,7 @@ export class GameEngine {
       if (p.skillActive === 'spotlight-charm') this.updateSpotlightCharm(p);
       if (bunny) this.updateBunnyKick(p, dt);
       if (yowl) this.updateZoomiesYowl(p);
+      if (heater) this.updateSpaceHeaterCast(p);
       if (p.skillActive === 'roomba-ride') this.updateRoombaRide(p, dt);
       if (p.skillActive && p.skillTimer >= p.skillDuration) {
         this.endSkill(p);
@@ -3249,7 +3252,11 @@ export class GameEngine {
       p.specialPending = false;
       return idle;
     }
-    this.addSkillMeter(p, Math.max(0, this.config.skillMeterPassiveRate) * dt);
+    // Pause passive skill meter gain while Didi already has an active Space Heater on the arena
+    const hasOwnHeater = this.spaceHeaters.some((h) => h.ownerId === p.id);
+    if (!hasOwnHeater) {
+      this.addSkillMeter(p, Math.max(0, this.config.skillMeterPassiveRate) * dt);
+    }
 
     // A press with a full meter is held back: tap = spring on release, hold = skill
     let consumedSpecial = false;
@@ -3313,11 +3320,13 @@ export class GameEngine {
                   BUNNY_KICK.recoverDur
                 : kind === 'zoomies-yowl'
                   ? ZOOMIES_YOWL.duration
-                  : kind === 'roomba-ride'
-                    ? Math.max(
-                        ROOMBA_RIDE.mountEnd + ROOMBA_RIDE.dismountLen + 1,
-                        this.config.roombaDuration
-                      )
+                  : kind === 'space-heater'
+                    ? SPACE_HEATER.castDuration
+                    : kind === 'roomba-ride'
+                      ? Math.max(
+                          ROOMBA_RIDE.mountEnd + ROOMBA_RIDE.dismountLen + 1,
+                          this.config.roombaDuration
+                        )
                     : HAIRBALL_STORM.duration;
     p.lastSkillCast = kind;
     p.skillCastAge = 0;
@@ -3326,6 +3335,7 @@ export class GameEngine {
     this.rampageSlamDone[p.id] = false;
     this.yowlBeat1Done[p.id] = false;
     this.yowlRallyDone[p.id] = false;
+    this.heaterPlaceDone[p.id] = false;
     p.skillHeaveCount = 0;
     p.skillHeaveAge = 99;
     p.skillDamageDealt = this.players.map(() => 0);
@@ -3354,7 +3364,7 @@ export class GameEngine {
     } else {
       p.peeCooldown = 0;
     }
-    if (kind !== 'zoomies-yowl' && kind !== 'roomba-ride') {
+    if (kind !== 'zoomies-yowl' && kind !== 'space-heater' && kind !== 'roomba-ride') {
       this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
     }
     if (kind === 'spotlight-charm') this.sounds.onSpotlight?.(this.soundAt(p.pos, p));
@@ -3749,6 +3759,146 @@ export class GameEngine {
       this.spawnBurstParticles(p.pos, '#ff7b00', 22, 300, p.z + 24);
       this.spawnBurstParticles(p.pos, '#fff3b0', 16, 230, p.z + 30);
       this.sounds.onZoomiesYowl?.(this.soundAt(p.pos, p), 'rally');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Didi's Space Heater ("小太阳暖气霸主")
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Places Didi's glowing red mini Space Heater on the floor or furniture right in front of her
+   * at `SPACE_HEATER.clickAt`. Once placed, the heater persists for `config.spaceHeaterDuration`
+   * while Didi is free to move and fight.
+   */
+  private updateSpaceHeaterCast(p: PlayerState): void {
+    const S = SPACE_HEATER;
+    if (this.heaterPlaceDone[p.id] || p.skillTimer < S.clickAt) return;
+    this.heaterPlaceDone[p.id] = true;
+
+    const fx = Math.cos(p.facingAngle);
+    const fy = Math.sin(p.facingAngle);
+    const margin = 24;
+    let pos: Vec2 = {
+      x: Math.max(margin, Math.min(this.arena.width - margin, p.pos.x + fx * S.placeOffset)),
+      y: Math.max(margin, Math.min(this.arena.height - margin, p.pos.y + fy * S.placeOffset)),
+    };
+    // Never clip into non-jumpable solid walls/consoles; fall back to Didi's own spot if blocked
+    const hitsSolidWall = this.arena.obstacles.some(
+      (obs) => !obs.jumpable && circleIntersectsRect(pos, 16, obs)
+    );
+    if (hitsSolidWall) {
+      pos = { x: p.pos.x, y: p.pos.y };
+    }
+    const z = getJumpableSurfaceAt(this.arena, pos, 0);
+
+    // Retire any older heater owned by this same cat so each cat has at most `maxPerOwner`
+    const own = this.spaceHeaters.filter(
+      (h) => h.ownerId === p.id && h.duration - h.timer > S.coolDownTime
+    );
+    if (own.length >= S.maxPerOwner) {
+      const oldest = own.reduce((a, b) => (a.timer > b.timer ? a : b));
+      oldest.duration = oldest.timer + S.coolDownTime * 0.4;
+    }
+
+    this.spaceHeaters.push({
+      id: this.nextEntityId++,
+      ownerId: p.id,
+      pos,
+      z,
+      facingAngle: p.facingAngle,
+      radius: Math.max(40, this.config.spaceHeaterRadius),
+      timer: 0,
+      duration: Math.max(2, this.config.spaceHeaterDuration),
+    });
+
+    // Warm cherry-red & golden ember ignition pop right at the heater dish
+    this.spawnBurstParticles(pos, '#ff5c28', 16, 185, z + 18);
+    this.spawnBurstParticles(pos, '#ffd166', 12, 145, z + 22);
+    this.sounds.onSpaceHeaterPlace?.(this.soundAt(pos, p));
+  }
+
+  private updateSpaceHeaterTimers(dt: number): void {
+    if (this.spaceHeaters.length === 0) return;
+    for (const h of this.spaceHeaters) h.timer += dt;
+    this.spaceHeaters = this.spaceHeaters.filter((h) => h.timer < h.duration);
+  }
+
+  /**
+   * Restores HP and Energy continuously to Didi and any living teammate standing inside her
+   * Space Heater circle. Opponents can freely push in and fight, receiving zero warmth benefits.
+   */
+  private applySpaceHeaterWarmth(dt: number): void {
+    const S = SPACE_HEATER;
+    const healRate = Math.max(0, this.config.spaceHeaterHealRate);
+    const energyRate = Math.max(0, this.config.spaceHeaterEnergyRate);
+    const maxHp = this.config.maxHp;
+
+    for (const p of this.players) {
+      p.heaterWarmTimer = Math.max(0, p.heaterWarmTimer - dt);
+      if (this.spaceHeaters.length === 0 || p.hp <= 0) {
+        this.heaterPulseTimer[p.id] = 0;
+        continue;
+      }
+
+      let activeHeater: SpaceHeaterEntity | null = null;
+      for (const h of this.spaceHeaters) {
+        const owner = this.players[h.ownerId];
+        // Ally-only: Didi herself or any teammate (`!areEnemies(owner, p)`). Enemies get nothing!
+        if (h.ownerId !== p.id && (!owner || this.areEnemies(owner, p))) continue;
+        if (Math.abs(p.z - h.z) > S.verticalReach) continue;
+        const reach = h.radius + p.radius * S.bodyOverlap;
+        if (Math.hypot(p.pos.x - h.pos.x, p.pos.y - h.pos.y) <= reach) {
+          activeHeater = h;
+          break;
+        }
+      }
+
+      if (!activeHeater) {
+        this.heaterPulseTimer[p.id] = 0;
+        continue;
+      }
+
+      p.heaterWarmTimer = 0.24;
+      let gainedAny = false;
+      if (healRate > 0 && p.hp < maxHp) {
+        const before = p.hp;
+        p.hp = Math.min(maxHp, p.hp + healRate * dt);
+        const healed = p.hp - before;
+        if (healed > 0) {
+          p.heaterHealedTotal += healed;
+          gainedAny = true;
+        }
+      }
+      if (energyRate > 0 && p.energy < 100) {
+        const before = p.energy;
+        p.energy = Math.min(100, p.energy + energyRate * dt);
+        if (p.energy > before) gainedAny = true;
+      }
+
+      this.heaterPulseTimer[p.id] -= dt;
+      if (this.heaterPulseTimer[p.id] <= 0) {
+        this.heaterPulseTimer[p.id] = S.pulseInterval;
+        if (gainedAny) {
+          p.heaterPulseCount += 1;
+          this.sounds.onSpaceHeaterPulse?.(this.soundAt(p.pos, p));
+        }
+        // Cozy rising golden-coral warmth embers around the basking cat
+        for (let i = 0; i < (gainedAny ? 4 : 2); i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = 6 + Math.random() * 16;
+          this.particles.push({
+            pos: { x: p.pos.x + Math.cos(ang) * dist, y: p.pos.y + Math.sin(ang) * dist },
+            vel: { x: (Math.random() - 0.5) * 18, y: -24 - Math.random() * 26 },
+            z: p.z + 10 + Math.random() * 20,
+            color: i % 2 === 0 ? '#ff7a3d' : '#ffd966',
+            radius: 2.2 + Math.random() * 1.8,
+            alpha: 0.9,
+            timer: 0,
+            duration: 0.45 + Math.random() * 0.25,
+          });
+        }
+      }
     }
   }
 
@@ -5601,6 +5751,25 @@ export class GameEngine {
       }
     }
     return null;
+  }
+
+  /** True if the cat is standing (or hovering) on top of the furniture piece holding this prop */
+  private isCatOnPropSurface(cat: PlayerState, prop: PushablePropEntity): boolean {
+    const surf = this.furnitureSurfaces.find((s) => s.obstacleIndex === prop.surfaceIndex);
+    if (!surf) return false;
+    const obs = surf.obs;
+    return (
+      cat.z >= surf.surfaceHeight - 4 &&
+      cat.pos.x >= obs.x - JUMP_SUPPORT_EDGE_PAD &&
+      cat.pos.x <= obs.x + obs.w + JUMP_SUPPORT_EDGE_PAD &&
+      cat.pos.y >= obs.y - JUMP_SUPPORT_EDGE_PAD &&
+      cat.pos.y <= obs.y + obs.h + JUMP_SUPPORT_EDGE_PAD
+    );
+  }
+
+  /** Whether pressing Jump right now while aiming along `dir` would actually launch a jump */
+  public canCatJumpToward(cat: PlayerState, dir: Vec2): boolean {
+    return this.computeCatJumpTarget(cat, dir.x, dir.y) !== null;
   }
 
   private swatPushableProp(prop: PushablePropEntity, attacker: PlayerState): void {

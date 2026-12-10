@@ -8,6 +8,7 @@ import {
   FoodNoticeEvent,
   PropBreakEvent,
   ShieldBlockEvent,
+  SpaceHeaterEntity,
   TreatStickEntity,
   YowlWave,
 } from '../types';
@@ -40,6 +41,7 @@ const HIT_WORDS = ['HISS!', 'MRRP?!', 'BONK!', 'MEOW!', 'MROW!', 'PFFT!', 'NYA!'
 const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
 const LICK_WORDS = ['MLEM!', 'NOM~', 'YUM!', 'PURR~'];
 const HEAL_WORDS = ['PURR~', 'LICK~', 'GROOM~', 'COZY!'];
+const WARM_WORDS = ['TOASTY~', 'SO WARM~', 'COZY~', 'SUNNY~'];
 const CRUNCH_WORDS = ['CRONCH!', 'NOM NOM!', 'MUNCH!', 'YUM!'];
 const FEEDER_DROP_WORDS = ['DINNER TIME!', 'KIBBLE DROP!', 'DING! FOOD!'];
 const CLASH_WORDS = ['CLASH!', 'PARRY!', 'CLANG!'];
@@ -99,6 +101,7 @@ export class Overlay2DHud {
   private feederHintTimer = 0;
   private lickWordCooldown: [number, number] = [0, 0];
   private healWordCooldown: [number, number] = [0, 0];
+  private warmWordCooldown: [number, number] = [0, 0];
   private healAccum: [number, number] = [0, 0];
   private buffBarLift: [number, number] = [0, 0];
   /** Smooth 0..1 visibility for the contextual Energy bar (shown only when < 60% or eating) */
@@ -127,6 +130,7 @@ export class Overlay2DHud {
   /** 0..1 smoothed "a storm is raging" amount (fur cloud + dim) */
   private stormBlend = 0;
   private seenHairballLandings = new WeakSet<HairballEntity>();
+  private seenSpaceHeaters = new WeakSet<SpaceHeaterEntity>();
 
   constructor(container: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -168,6 +172,9 @@ export class Overlay2DHud {
     }
     for (const ev of engine.foodNoticeEvents) {
       this.seenFoodNotices.add(ev);
+    }
+    for (const h of engine.spaceHeaters) {
+      this.seenSpaceHeaters.add(h);
     }
     this.lastFeederDispenseCount = engine.feeder.dispenseCount;
   }
@@ -344,7 +351,7 @@ export class Overlay2DHud {
         ctx.fill();
       }
       // Countdown badge over the HP bar
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'momo'].includes(p.breed);
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi', 'momo'].includes(p.breed);
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
@@ -651,7 +658,8 @@ export class Overlay2DHud {
       this.buffBarLift[p.id] +=
         (targetLift - this.buffBarLift[p.id]) * Math.min(1, dt * 14);
 
-      const wantEnergyBar = p.hp > 0 && (p.energy < 60 || p.isEating);
+      const wantEnergyBar =
+        p.hp > 0 && (p.energy < 60 || p.isEating || (p.heaterWarmTimer > 0 && p.energy < 99.5));
       this.energyBarVis[p.id] +=
         ((wantEnergyBar ? 1 : 0) - this.energyBarVis[p.id]) * Math.min(1, dt * 12);
 
@@ -686,7 +694,8 @@ export class Overlay2DHud {
         this.healAccum[p.id] = 0;
       } else if (lost < -0.001) {
         this.healAccum[p.id] += -lost;
-        if (this.healAccum[p.id] >= 5 || (!p.isHealing && this.healAccum[p.id] >= 1)) {
+        const steadyHeal = p.isHealing || p.heaterWarmTimer > 0;
+        if (this.healAccum[p.id] >= 5 || (!steadyHeal && this.healAccum[p.id] >= 1)) {
           const shown = Math.round(this.healAccum[p.id]);
           this.healAccum[p.id] = Math.max(0, this.healAccum[p.id] - shown);
           if (shown > 0) {
@@ -702,7 +711,7 @@ export class Overlay2DHud {
             });
           }
         }
-      } else if (!p.isHealing && this.healAccum[p.id] >= 1) {
+      } else if (!p.isHealing && p.heaterWarmTimer <= 0 && this.healAccum[p.id] >= 1) {
         const shown = Math.round(this.healAccum[p.id]);
         this.healAccum[p.id] = 0;
         if (shown > 0) {
@@ -719,6 +728,23 @@ export class Overlay2DHud {
         }
       }
       this.prevHp[p.id] = p.hp;
+
+      // Cozy "TOASTY~" / "SO WARM~" bubbles while basking inside Didi's Space Heater circle
+      this.warmWordCooldown[p.id] = Math.max(0, this.warmWordCooldown[p.id] - simDt);
+      if (p.heaterWarmTimer > 0 && p.hp > 0 && this.warmWordCooldown[p.id] <= 0) {
+        this.warmWordCooldown[p.id] = 2.1 + Math.random() * 0.9;
+        this.texts.push({
+          worldX: p.pos.x + (Math.random() - 0.5) * 18,
+          worldY: p.z + 66,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 14,
+          text: WARM_WORDS[Math.floor(Math.random() * WARM_WORDS.length)],
+          color: '#ff9248',
+          life: 0,
+          max: 0.95,
+          comic: true,
+        });
+      }
 
       // Cozy "PURR~" / "LICK~" bubbles while self-grooming with a Healing Pack
       this.healWordCooldown[p.id] = Math.max(0, this.healWordCooldown[p.id] - simDt);
@@ -943,6 +969,23 @@ export class Overlay2DHud {
       }
     }
 
+    // Didi's Space Heater ("小太阳"): crisp switch-on callout when placed on the floor
+    for (const h of engine.spaceHeaters) {
+      if (this.seenSpaceHeaters.has(h)) continue;
+      this.seenSpaceHeaters.add(h);
+      this.texts.push({
+        worldX: h.pos.x,
+        worldY: h.z + 44,
+        worldZ: h.pos.y,
+        vx: 0,
+        text: 'CLICK! ☀️',
+        color: '#ff7b3a',
+        life: 0,
+        max: 1.05,
+        comic: true,
+      });
+    }
+
     // Pop crisp immunity callout when Nine Lives Shield blocks an incoming hit
     for (const ev of engine.shieldBlockEvents) {
       if (this.seenShieldBlocks.has(ev)) continue;
@@ -1020,6 +1063,7 @@ export class Overlay2DHud {
         p.breed === 'mocha' ||
         p.breed === 'coco' ||
         p.breed === 'pico' ||
+        p.breed === 'didi' ||
         p.breed === 'momo';
       const breedScale = BREEDS[p.breed].scale;
       const baseOverhead =
@@ -1166,9 +1210,13 @@ export class Overlay2DHud {
       ctx.fillText(tag, -barW / 2 - 4, barsH / 2);
 
       // Right side:
-      // - Skill Orb: fills clockwise over time (violet -> glowing gold when ready -> magenta active)
+      // - Skill Orb: fills clockwise over time (violet -> glowing gold when ready -> magenta/orange active)
       if (p.hp > 0 && cfg.skillsEnabled && skillForBreed(p.breed) !== null) {
-        this.drawSkillDial(ctx, barW / 2 + 7.5, barsH / 2, p, cfg.skillHoldTime);
+        const ownHeater = engine.spaceHeaters.find((h) => h.ownerId === p.id);
+        const heaterRemain = ownHeater
+          ? 1 - clamp01(ownHeater.timer / Math.max(0.01, ownHeater.duration))
+          : null;
+        this.drawSkillDial(ctx, barW / 2 + 7.5, barsH / 2, p, cfg.skillHoldTime, heaterRemain);
       }
 
       // Optional Developer Telemetry readout tucked neatly underneath
@@ -1546,11 +1594,13 @@ export class Overlay2DHud {
     x: number,
     y: number,
     p: GameEngine['players'][number],
-    holdTime: number
+    holdTime: number,
+    heaterRemain: number | null = null
   ): void {
     if (!skillForBreed(p.breed)) return;
     const frac = clamp01(p.skillMeter / SKILL_METER_MAX);
-    const ready = frac >= 1 && !p.skillActive;
+    const hasHeater = heaterRemain !== null;
+    const ready = frac >= 1 && !p.skillActive && !hasHeater;
     const r = 4.6;
     const now = performance.now() / 1000;
     if (ready) {
@@ -1563,8 +1613,18 @@ export class Overlay2DHud {
     ctx.arc(x, y, r + 1.4, 0, Math.PI * 2);
     ctx.fill();
     if (ready) ctx.restore();
-    const col = p.skillActive ? '#f472b6' : ready ? '#fde68a' : '#b8aedc';
-    const shown = p.skillActive ? 1 - clamp01(p.skillTimer / Math.max(0.01, p.skillDuration)) : frac;
+    const col = hasHeater
+      ? '#ff6b35'
+      : p.skillActive
+        ? '#f472b6'
+        : ready
+          ? '#fde68a'
+          : '#b8aedc';
+    const shown = hasHeater
+      ? heaterRemain
+      : p.skillActive
+        ? 1 - clamp01(p.skillTimer / Math.max(0.01, p.skillDuration))
+        : frac;
     ctx.fillStyle = col;
     ctx.beginPath();
     if (shown >= 0.999) {
@@ -1681,7 +1741,7 @@ export class Overlay2DHud {
       }
 
       // Badge: swapped arrows with a draining ring and seconds left
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'momo'].includes(p.breed);
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi', 'momo'].includes(p.breed);
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
@@ -1844,6 +1904,7 @@ export class Overlay2DHud {
     const charm = kind === 'spotlight-charm';
     const bunny = kind === 'bunny-kick';
     const yowl = kind === 'zoomies-yowl';
+    const heater = kind === 'space-heater';
     const roomba = kind === 'roomba-ride';
     const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
     g.addColorStop(
@@ -1860,8 +1921,10 @@ export class Overlay2DHud {
                 ? '#f0f9ff'
                 : yowl
                   ? '#fff9db'
-                  : roomba
-                    ? '#e8fffb'
+                  : heater
+                    ? '#fff5e6'
+                    : roomba
+                      ? '#e8fffb'
                     : '#ffffff'
     );
     g.addColorStop(
@@ -1878,8 +1941,10 @@ export class Overlay2DHud {
                 ? '#7dd3fc'
                 : yowl
                   ? '#ffb703'
-                  : roomba
-                    ? '#38f2d8'
+                  : heater
+                    ? '#ff7a3d'
+                    : roomba
+                      ? '#38f2d8'
                     : '#d9d0c4'
     );
     g.addColorStop(
@@ -1896,8 +1961,10 @@ export class Overlay2DHud {
                 ? '#0284c7'
                 : yowl
                   ? '#e85d04'
-                  : roomba
-                    ? '#0b8f8c'
+                  : heater
+                    ? '#d62828'
+                    : roomba
+                      ? '#0b8f8c'
                     : '#8b857e'
     );
     ctx.fillStyle = g;
@@ -1921,8 +1988,10 @@ export class Overlay2DHud {
               ? 'RABBIT FEET ENGAGED!'
               : yowl
                 ? '老吴~ 老吴~! TEAM ZOOMIES!'
-                : roomba
-                  ? '1.2× CRUISE CONTROL! HONK HONK!'
+                : heater
+                  ? 'SO WARM~ STAY IN THE RING!'
+                  : roomba
+                    ? '1.2× CRUISE CONTROL! HONK HONK!'
                   : 'WATCH THE SHADOWS!';
       if (hiss) {
         const caught = engine.players.some((o) => o.id !== caster.id && o.reversedTimer > 0);
@@ -1944,8 +2013,10 @@ export class Overlay2DHud {
                 ? '#bae6fd'
                 : yowl
                   ? '#ffe08a'
-                  : roomba
-                    ? '#a7fff2'
+                  : heater
+                    ? '#ffd4a3'
+                    : roomba
+                      ? '#a7fff2'
                     : '#ffe7b3';
       ctx.fillText(hint, 0, size * 0.68);
     }
