@@ -2514,6 +2514,7 @@ export class PropsAndVfx3D {
     for (const sl of engine.slashes) {
       if (!this.seenSlashes.has(sl)) {
         this.seenSlashes.add(sl);
+        if (sl.cloneId !== undefined) continue;
         const rig = this.scratchRigs[sl.ownerId];
         const info = scratchInfos[sl.ownerId];
         rig.active = true;

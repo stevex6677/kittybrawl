@@ -260,7 +260,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
     ],
   },
   {
-    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage · Hana: Spotlight Charm · Coco: Bunny Kick · Pico: Zoomies Yowl)',
+    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage · Hana: Spotlight Charm · Coco: Bunny Kick · Pico: Zoomies Yowl · Yolo: Shadow Clones)',
     toggle: { key: 'skillsEnabled', label: 'Enable Cat Skills (hold Special)', dims: 'all' },
     items: [
       { key: 'skillMeterPassiveRate', label: 'Meter Gain per Second', min: 0, max: 20, step: 0.5, unit: '/s' },
@@ -289,6 +289,9 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'bunnyKickDamage', label: 'Bunny Kick Total Damage', min: 10, max: 70, step: 2, unit: ' HP' },
       { key: 'bunnyKickDuration', label: 'Bunny Kick Flurry Duration', min: 0.6, max: 2.5, step: 0.05, unit: ' s' },
       { key: 'zoomiesYowlDuration', label: 'Zoomies Yowl Team Buff Duration', min: 4, max: 30, step: 1, unit: ' s' },
+      { key: 'shadowClonesDuration', label: 'Shadow Clones Duration', min: 4, max: 20, step: 1, unit: ' s' },
+      { key: 'shadowCloneHp', label: 'Shadow Clone Secret HP', min: 1, max: 50, step: 1, unit: ' HP' },
+      { key: 'shadowCloneDamage', label: 'Shadow Clone Swipe Damage', min: 0, max: 30, step: 1, unit: ' HP' },
     ],
   },
   {

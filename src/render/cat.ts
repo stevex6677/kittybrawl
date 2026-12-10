@@ -218,6 +218,25 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
     tailRadius: 4.8,
     ruff: false,
   },
+  yolo: {
+    name: 'Yolo',
+    blurb: 'Velvet black plush cat. Round cheeks, bright golden-yellow eyes, sleek obsidian coat.',
+    scale: 1.04,
+    fluff: 0.24,
+    furLight: '#3b3c42',
+    furMid: '#232428',
+    furDark: '#121316',
+    belly: '#2c2d33',
+    stripe: null,
+    point: null,
+    mitts: false,
+    eye: '#ebd052',
+    eyeDark: '#8a6b12',
+    nose: '#202126',
+    earTufts: false,
+    tailRadius: 4.6,
+    ruff: false,
+  },
 };
 
 export const BREED_ORDER: CatBreed[] = [
@@ -228,6 +247,7 @@ export const BREED_ORDER: CatBreed[] = [
   'mocha',
   'coco',
   'pico',
+  'yolo',
   'american-shorthair',
 ];
 
@@ -1286,6 +1306,7 @@ const PHOTO_PORTRAIT_FILES: Partial<Record<CatBreed, string>> = {
   mocha: 'models/mocha-portrait.png',
   coco: 'models/coco-portrait.png',
   pico: 'models/pico-portrait.png',
+  yolo: 'models/yolo-portrait.png',
 };
 
 const portraitImages = new Map<CatBreed, HTMLImageElement>();

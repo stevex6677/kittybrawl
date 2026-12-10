@@ -35,6 +35,8 @@ import {
   PropBreakEvent,
   PushablePropEntity,
   PushablePropKind,
+  ShadowCloneState,
+  ShadowPoofEvent,
   ShieldBlockEvent,
   SlashEffect,
   TreatFlavor,
@@ -53,6 +55,7 @@ import {
   peePuddleSize,
   SCARE_PEE,
   SCRATCHER_RAMPAGE,
+  SHADOW_CLONES,
   rampageBeats,
   SPOTLIGHT_CHARM,
   charmBeats,
@@ -68,7 +71,7 @@ export interface SoundEvent {
   breed?: CatBreed;
 }
 
-export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball' | 'hiss' | 'scratcher' | 'slam' | 'bunny-kick';
+export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball' | 'hiss' | 'scratcher' | 'slam' | 'bunny-kick' | 'shadow-clone';
 
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
@@ -150,6 +153,10 @@ export interface SoundHooks {
    * Fires on beat 1 (`yowl1`, "老吴~") and beat 2 (`rally`, "老吴——!!" team Zoomies burst).
    */
   onZoomiesYowl?: (ev: SoundEvent, phase: 'yowl1' | 'rally') => void;
+  /** Yolo's Shadow Clones: lights dim and black cat splits into 3 in dark smoke */
+  onShadowClonesStart?: (ev: SoundEvent) => void;
+  /** A Shadow Clone shatters/pops into dark smoke when struck */
+  onShadowClonePop?: (ev: SoundEvent) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -337,6 +344,10 @@ export class GameEngine {
   public slamWaves: SlamWave[] = [];
   /** Pico's Zoomies Yowl ("老吴老吴") expanding vocal / rally shockwaves (visual) */
   public yowlWaves: YowlWave[] = [];
+  /** Yolo's Shadow Clones: active AI decoys (identical 3D look & status bar, fragile real HP) */
+  public shadowClones: ShadowCloneState[] = [];
+  /** Dark smoke + gold spark bursts when Shadow Clones split or pop (visual) */
+  public shadowPoofs: ShadowPoofEvent[] = [];
 
   public simTime = 0;
   public paused = false;
@@ -733,6 +744,8 @@ export class GameEngine {
     this.yowlWaves = [];
     this.yowlBeat1Done = [false, false];
     this.yowlRallyDone = [false, false];
+    this.shadowClones = [];
+    this.shadowPoofs = [];
     this.stormState = [null, null];
     this.bunnyState = [null, null];
     this.winnerId = null;
@@ -1012,7 +1025,10 @@ export class GameEngine {
       }
     }
 
-    // 3b. Symmetric melee combat resolution (evaluated after BOTH players moved & resolved collisions)
+    // 3b. Update Yolo's Shadow Clones (flanking AI, attacks, physics & collision)
+    this.updateShadowClones(dt);
+
+    // 3c. Symmetric melee combat resolution (evaluated after BOTH players & clones moved)
     this.resolveMeleeCombat();
 
     // 4. Update toy springs & check hits
@@ -2931,6 +2947,34 @@ export class GameEngine {
       }
     }
 
+    // 3. Active player swipes also strike enemy Shadow Clones (pops fragile decoys!)
+    for (const attacker of this.players) {
+      if (attacker.meleePhase !== 'active' || attacker.hp <= 0) continue;
+      const scratcher = this.isScratcherSwinger(attacker);
+      const baseDmg = scratcher ? this.config.rampageSwingDamage : this.config.meleeDamage;
+      const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
+      const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
+      for (const clone of this.shadowClones) {
+        if (!clone.alive || clone.ownerId === attacker.id) continue;
+        // Prevent a single 0.065s active melee window from multi-hitting the same clone across frames
+        if (clone.state.hurtFlashTimer > 0.06) continue;
+        if (!this.isMeleeInConeAndLOS(attacker, clone.state)) continue;
+        const dx = clone.state.pos.x - attacker.pos.x;
+        const dy = clone.state.pos.y - attacker.pos.y;
+        const dist = Math.hypot(dx, dy);
+        const nx = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
+        const ny = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
+        this.damageShadowClone(
+          clone,
+          meleeDmg,
+          nx * kb,
+          ny * kb,
+          scratcher ? 'scratcher' : 'melee',
+          attacker
+        );
+      }
+    }
+
     // 2. Symmetric cat-vs-cat melee hit / Claw Clash evaluation (zero P1 port-priority bias!)
     const p0 = this.players[0];
     const p1 = this.players[1];
@@ -3264,7 +3308,9 @@ export class GameEngine {
                   BUNNY_KICK.recoverDur
                 : kind === 'zoomies-yowl'
                   ? ZOOMIES_YOWL.duration
-                  : HAIRBALL_STORM.duration;
+                  : kind === 'shadow-clones'
+                    ? Math.max(3, this.config.shadowClonesDuration)
+                    : HAIRBALL_STORM.duration;
     p.lastSkillCast = kind;
     p.skillCastAge = 0;
     this.hissBlastDone[p.id] = false;
@@ -3297,20 +3343,24 @@ export class GameEngine {
       };
     } else if (kind === 'bunny-kick') {
       this.initBunnyKick(p);
+    } else if (kind === 'shadow-clones') {
+      this.initShadowClones(p);
     } else {
       p.peeCooldown = 0;
     }
-    if (kind !== 'zoomies-yowl') {
+    if (kind !== 'zoomies-yowl' && kind !== 'shadow-clones') {
       this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
     }
     if (kind === 'spotlight-charm') this.sounds.onSpotlight?.(this.soundAt(p.pos, p));
     if (kind === 'bunny-kick') this.sounds.onBunnyWiggle?.(this.soundAt(p.pos, p));
+    if (kind === 'shadow-clones') this.sounds.onShadowClonesStart?.(this.soundAt(p.pos, p));
   }
 
   private endSkill(p: PlayerState): void {
     if (p.skillActive === 'scratcher-rampage') p.radius = PLAYER_RADIUS;
     if (p.skillActive === 'spotlight-charm') this.releaseCharmsBy(p);
     if (p.skillActive === 'bunny-kick') this.releaseBunnyKick(p);
+    if (p.skillActive === 'shadow-clones') this.despawnShadowClonesBy(p.id, true);
     p.skillActive = null;
     p.skillTimer = 0;
     p.skillChargeTimer = 0;
@@ -3519,6 +3569,19 @@ export class GameEngine {
         }
         hit = true;
       }
+      // Hairballs also shatter enemy Shadow Clones inside the blast radius
+      for (const clone of this.shadowClones) {
+        if (!clone.alive || clone.ownerId === hb.ownerId) continue;
+        const c = clone.state;
+        const dx = c.pos.x - hb.pos.x;
+        const dy = c.pos.y - hb.pos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > hb.radius + c.radius || c.z > hb.landZ + 60) continue;
+        const dirX = dist > 1 ? dx / dist : Math.cos(c.facingAngle + Math.PI);
+        const dirY = dist > 1 ? dy / dist : Math.sin(c.facingAngle + Math.PI);
+        this.damageShadowClone(clone, hb.damage, dirX * hb.knockback, dirY * hb.knockback, 'hairball', owner);
+        hit = true;
+      }
     }
     this.sounds.onHairballLand?.(this.soundAt(hb.pos), hb.mega, hit);
   }
@@ -3570,6 +3633,23 @@ export class GameEngine {
       o.hissedCount += 1;
       this.spawnBurstParticles(o.pos, '#ffd6a5', 10, 200, o.z + 20);
       this.sounds.onConfused?.(this.soundAt(o.pos, o));
+    }
+    // Hissteria cone also blasts enemy Shadow Clones
+    for (const clone of this.shadowClones) {
+      if (!clone.alive || clone.ownerId === p.id) continue;
+      const c = clone.state;
+      if (Math.abs(c.z - p.z) > H.verticalReach) continue;
+      const dx = c.pos.x - p.pos.x;
+      const dy = c.pos.y - p.pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist - c.radius > radius) continue;
+      const slack = dist > 1 ? Math.asin(Math.min(1, c.radius / dist)) : Math.PI;
+      if (Math.abs(normalizeAngle(Math.atan2(dy, dx) - p.facingAngle)) > half + slack) continue;
+      if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(p.pos, c.pos, obs))) continue;
+      hit = true;
+      const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle);
+      const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
+      this.damageShadowClone(clone, this.config.hissDamage, dirX * H.knockback, dirY * H.knockback, 'hiss', p);
     }
     if (hit) this.hitstopTimer = Math.max(this.hitstopTimer, 0.07);
     this.hissWaves.push({
@@ -3659,6 +3739,507 @@ export class GameEngine {
       this.spawnBurstParticles(p.pos, '#ff7b00', 22, 300, p.z + 24);
       this.spawnBurstParticles(p.pos, '#fff3b0', 16, 230, p.z + 30);
       this.sounds.onZoomiesYowl?.(this.soundAt(p.pos, p), 'rally');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Yolo's Shadow Clones (暗影分身)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Computes a safe, obstacle-free standing spot near `desired`, clamped inside the arena
+   * and pushed out of solid obstacles (keeping jumpable furniture top surfaces intact).
+   */
+  private resolveSafeClonePos(desired: Vec2, fallback: Vec2): { pos: Vec2; groundZ: number } {
+    const pad = PLAYER_RADIUS + 10;
+    const pos: Vec2 = {
+      x: Math.max(pad, Math.min(this.arena.width - pad, desired.x)),
+      y: Math.max(pad, Math.min(this.arena.height - pad, desired.y)),
+    };
+    const dummyVel: Vec2 = { x: 0, y: 0 };
+    for (let iter = 0; iter < 4; iter++) {
+      for (const obs of this.arena.obstacles) {
+        if (obs.jumpable) continue;
+        resolveCircleRectCollision(pos, dummyVel, PLAYER_RADIUS + 2, obs);
+      }
+      pos.x = Math.max(pad, Math.min(this.arena.width - pad, pos.x));
+      pos.y = Math.max(pad, Math.min(this.arena.height - pad, pos.y));
+    }
+    const stillBlocked = this.arena.obstacles.some(
+      (obs) => !obs.jumpable && circleIntersectsRect(pos, PLAYER_RADIUS * 0.9, obs)
+    );
+    if (stillBlocked) {
+      pos.x = fallback.x;
+      pos.y = fallback.y;
+    }
+    const groundZ = getJumpableSurfaceAt(this.arena, pos, PLAYER_RADIUS * 0.5);
+    return { pos, groundZ };
+  }
+
+  private spawnShadowPoof(ownerId: PlayerId, pos: Vec2, z: number, kind: 'split' | 'pop'): void {
+    this.shadowPoofs.push({
+      id: this.nextEntityId++,
+      ownerId,
+      pos: { x: pos.x, y: pos.y },
+      z,
+      timer: 0,
+      duration: SHADOW_CLONES.poofDuration,
+      kind,
+    });
+    // Dense obsidian smoke + purple shadow wisps + golden cat-eye sparks
+    const nDark = kind === 'pop' ? 16 : 12;
+    const nGold = kind === 'pop' ? 9 : 6;
+    this.spawnBurstParticles(pos, '#1a1626', nDark, kind === 'pop' ? 240 : 190, z + 18);
+    this.spawnBurstParticles(pos, '#5b21b6', Math.round(nDark * 0.55), 175, z + 22);
+    this.spawnBurstParticles(pos, '#facc15', nGold, 210, z + 26);
+  }
+
+  /**
+   * Splits Yolo into 3 identical cats (real Yolo + 2 AI decoys) shuffled across a triangle
+   * around the cast point so opponents cannot tell who stayed at the original spot.
+   */
+  private initShadowClones(owner: PlayerState): void {
+    // Clear any stale clones owned by this player first
+    this.shadowClones = this.shadowClones.filter((c) => c.ownerId !== owner.id);
+
+    const origin = { x: owner.pos.x, y: owner.pos.y };
+    const originZ = owner.z;
+    this.spawnShadowPoof(owner.id, origin, originZ, 'split');
+
+    const opp = this.players[owner.id === 0 ? 1 : 0];
+    const baseAngle = Math.random() * Math.PI * 2;
+    const radius = SHADOW_CLONES.splitRadius;
+    const slots: { pos: Vec2; groundZ: number }[] = [];
+    for (let i = 0; i < 3; i++) {
+      const ang = baseAngle + (i * Math.PI * 2) / 3;
+      const target: Vec2 = {
+        x: origin.x + Math.cos(ang) * radius,
+        y: origin.y + Math.sin(ang) * radius,
+      };
+      slots.push(this.resolveSafeClonePos(target, origin));
+    }
+
+    // Fisher-Yates shuffle the 3 triangle positions so real Yolo is equally likely to appear in any slot
+    for (let i = slots.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = slots[i];
+      slots[i] = slots[j];
+      slots[j] = tmp;
+    }
+
+    // Move real Yolo into shuffled slot 0 (instant shadow step!)
+    owner.pos.x = slots[0].pos.x;
+    owner.pos.y = slots[0].pos.y;
+    owner.groundZ = slots[0].groundZ;
+    owner.z = slots[0].groundZ;
+    owner.vz = 0;
+    owner.jumpPhase = 'grounded';
+    owner.vel.x = 0;
+    owner.vel.y = 0;
+    owner.selfVel.x = 0;
+    owner.selfVel.y = 0;
+    if (opp && opp.hp > 0) {
+      owner.facingAngle = Math.atan2(opp.pos.y - owner.pos.y, opp.pos.x - owner.pos.x);
+    }
+    this.spawnShadowPoof(owner.id, owner.pos, owner.z, 'split');
+
+    const cloneHp = Math.max(1, this.config.shadowCloneHp);
+    for (let s = 0; s < SHADOW_CLONES.cloneCount; s++) {
+      const slotPos = slots[s + 1];
+      const fakeState: PlayerState = structuredClone(owner);
+      fakeState.pos = { x: slotPos.pos.x, y: slotPos.pos.y };
+      fakeState.vel = { x: 0, y: 0 };
+      fakeState.selfVel = { x: 0, y: 0 };
+      fakeState.knockbackVel = { x: 0, y: 0 };
+      fakeState.impulsePool = { x: 0, y: 0 };
+      fakeState.z = slotPos.groundZ;
+      fakeState.vz = 0;
+      fakeState.groundZ = slotPos.groundZ;
+      fakeState.jumpPhase = 'grounded';
+      fakeState.jumpCrouchTimer = 0;
+      fakeState.jumpLandTimer = 0;
+      fakeState.jumpCooldownTimer = 0.25 + s * 0.2;
+      fakeState.meleePhase = 'idle';
+      fakeState.meleePhaseTimer = 0;
+      fakeState.meleeCooldownTimer = 0.22 + s * 0.16;
+      fakeState.meleeHitDealt = false;
+      fakeState.hurtFlashTimer = 0;
+      fakeState.hitstunTimer = 0;
+      fakeState.dashTimer = 0;
+      fakeState.isEating = false;
+      fakeState.isHealing = false;
+      if (opp && opp.hp > 0) {
+        fakeState.facingAngle = Math.atan2(opp.pos.y - slotPos.pos.y, opp.pos.x - slotPos.pos.x);
+      }
+
+      const clone: ShadowCloneState = {
+        id: this.nextEntityId++,
+        ownerId: owner.id,
+        slot: s as 0 | 1,
+        realHp: cloneHp,
+        maxRealHp: cloneHp,
+        alive: true,
+        age: 0,
+        flankSign: s === 0 ? -1 : 1,
+        aiPhase: Math.random() * Math.PI * 2,
+        aiDecisionTimer: 0.45 + Math.random() * 0.65,
+        aiPauseTimer: 0,
+        state: fakeState,
+      };
+      this.shadowClones.push(clone);
+      this.spawnShadowPoof(owner.id, slotPos.pos, slotPos.groundZ, 'split');
+    }
+  }
+
+  private despawnShadowClonesBy(ownerId: PlayerId, withPoof: boolean): void {
+    for (const c of this.shadowClones) {
+      if (c.ownerId !== ownerId) continue;
+      if (c.alive && withPoof) {
+        this.spawnShadowPoof(c.ownerId, c.state.pos, c.state.z, 'pop');
+      }
+      c.alive = false;
+    }
+    this.shadowClones = this.shadowClones.filter((c) => c.alive);
+  }
+
+  /**
+   * Damages a fragile Shadow Clone's hidden `realHp` (never mutates owner HP).
+   * Pops the clone into dark smoke + gold sparks once `realHp <= 0`.
+   */
+  private damageShadowClone(
+    clone: ShadowCloneState,
+    damage: number,
+    knockbackX: number,
+    knockbackY: number,
+    cause: HitCause,
+    _attacker?: PlayerState
+  ): void {
+    if (!clone.alive) return;
+    const cs = clone.state;
+    clone.realHp = Math.max(0, clone.realHp - Math.max(0, damage));
+    cs.hurtFlashTimer = 0.16;
+    cs.hitstunTimer = Math.max(cs.hitstunTimer, 0.16);
+    if (cs.meleePhase === 'windup') {
+      cs.meleePhase = 'idle';
+      cs.meleePhaseTimer = 0;
+    }
+    cs.vel.x += knockbackX;
+    cs.vel.y += knockbackY;
+    cs.knockbackVel.x += knockbackX;
+    cs.knockbackVel.y += knockbackY;
+
+    if (clone.realHp <= 0) {
+      clone.alive = false;
+      this.spawnShadowPoof(clone.ownerId, cs.pos, cs.z, 'pop');
+      this.sounds.onShadowClonePop?.(this.soundAt(cs.pos, cs));
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.032);
+    } else {
+      this.sounds.onHitPlayer?.(
+        this.soundAt(cs.pos, cs),
+        cause,
+        clone.realHp / Math.max(1, clone.maxRealHp)
+      );
+      this.spawnBurstParticles(cs.pos, cs.color, 10, 200, cs.z + 12);
+    }
+  }
+
+  /** Syncs mirrored HUD/visual properties, drives simple flanking AI, attacks, and physics for all Shadow Clones. */
+  private updateShadowClones(dt: number): void {
+    if (this.shadowClones.length === 0) return;
+
+    for (const clone of this.shadowClones) {
+      if (!clone.alive) continue;
+      const owner = this.players[clone.ownerId];
+      if (!owner || owner.hp <= 0 || owner.skillActive !== 'shadow-clones') {
+        clone.alive = false;
+        continue;
+      }
+
+      clone.age += dt;
+      const cs = clone.state;
+
+      // Mirror real Yolo's exact HUD & visual state so opponents cannot distinguish clones from real Yolo!
+      cs.breed = owner.breed;
+      cs.name = owner.name;
+      cs.isAi = owner.isAi;
+      cs.aiDifficulty = owner.aiDifficulty;
+      cs.color = owner.color;
+      cs.accentColor = owner.accentColor;
+      cs.hp = owner.hp;
+      cs.energy = owner.energy;
+      cs.springs = owner.springs;
+      cs.activeBuff = owner.activeBuff;
+      cs.buffTimer = owner.buffTimer;
+      cs.buffMaxDuration = owner.buffMaxDuration;
+      cs.healPackRemaining = owner.healPackRemaining;
+      cs.skillMeter = owner.skillMeter;
+      cs.skillActive = owner.skillActive;
+      cs.skillTimer = owner.skillTimer;
+      cs.skillDuration = owner.skillDuration;
+      cs.skillChargeTimer = owner.skillChargeTimer;
+      cs.emptySpringFlashTimer = owner.emptySpringFlashTimer;
+
+      // Tick clone combat & animation timers
+      cs.hurtFlashTimer = Math.max(0, cs.hurtFlashTimer - dt);
+      cs.hitstunTimer = Math.max(0, cs.hitstunTimer - dt);
+      cs.meleeCooldownTimer = Math.max(0, cs.meleeCooldownTimer - dt);
+      cs.jumpCooldownTimer = Math.max(0, cs.jumpCooldownTimer - dt);
+      cs.jumpLandTimer = Math.max(0, cs.jumpLandTimer - dt);
+      if (cs.jumpPhase === 'land' && cs.jumpLandTimer <= 0) {
+        cs.jumpPhase = 'grounded';
+      }
+
+      // Advance clone melee phase (windup -> active -> idle)
+      if (cs.meleePhase !== 'idle') {
+        cs.meleePhaseTimer -= dt;
+        if (cs.meleePhaseTimer <= 0) {
+          if (cs.meleePhase === 'windup') {
+            cs.meleePhase = 'active';
+            cs.meleePhaseTimer = MELEE_ACTIVE_DURATION;
+          } else {
+            cs.meleePhase = 'idle';
+            cs.meleePhaseTimer = 0;
+          }
+        }
+      }
+
+      const opp = this.players[owner.id === 0 ? 1 : 0];
+      const hasOpp = opp && opp.hp > 0;
+
+      // Periodic player-like micro-pause / flank jitter so clones feel organic
+      clone.aiDecisionTimer -= dt;
+      if (clone.aiDecisionTimer <= 0) {
+        clone.aiDecisionTimer = 0.75 + Math.random() * 0.95;
+        clone.aiPauseTimer = Math.random() < 0.2 ? 0.16 + Math.random() * 0.16 : 0;
+      }
+      clone.aiPauseTimer = Math.max(0, clone.aiPauseTimer - dt);
+
+      const effScale = this.getEffectiveStatScale(owner);
+      const maxSpd = this.config.maxSpeed * effScale * (clone.slot === 0 ? 0.96 : 1.0);
+
+      if (hasOpp && cs.hitstunTimer <= 0 && clone.aiPauseTimer <= 0) {
+        const dx = opp.pos.x - cs.pos.x;
+        const dy = opp.pos.y - cs.pos.y;
+        const dist = Math.hypot(dx, dy);
+        const dirToOpp = Math.atan2(dy, dx);
+
+        // Smooth flanking curve: approaches from left/right flank at medium range, then converges in melee
+        const flankWeight = Math.min(1, Math.max(0, (dist - this.config.meleeRange * 0.85) / 140));
+        const sway = Math.sin(clone.age * 2.4 + clone.aiPhase) * 0.16;
+        const desiredAngle = normalizeAngle(dirToOpp + clone.flankSign * 0.58 * flankWeight + sway);
+
+        // 5-ray obstacle feeler steering so clones walk smoothly around solid walls & bookcases
+        let moveAngle = desiredAngle;
+        const probeDist = PLAYER_RADIUS + 26;
+        const isDirClear = (ang: number): boolean => {
+          const px = cs.pos.x + Math.cos(ang) * probeDist;
+          const py = cs.pos.y + Math.sin(ang) * probeDist;
+          if (px < PLAYER_RADIUS + 8 || px > this.arena.width - PLAYER_RADIUS - 8) return false;
+          if (py < PLAYER_RADIUS + 8 || py > this.arena.height - PLAYER_RADIUS - 8) return false;
+          return !this.arena.obstacles.some(
+            (obs) => !obs.jumpable && circleIntersectsRect({ x: px, y: py }, PLAYER_RADIUS * 0.92, obs)
+          );
+        };
+        if (!isDirClear(desiredAngle)) {
+          const offsets = [
+            clone.flankSign * 0.65,
+            -clone.flankSign * 0.65,
+            clone.flankSign * 1.25,
+            -clone.flankSign * 1.25,
+            Math.PI,
+          ];
+          for (const off of offsets) {
+            const cand = normalizeAngle(desiredAngle + off);
+            if (isDirClear(cand)) {
+              moveAngle = cand;
+              break;
+            }
+          }
+        }
+
+        // Smooth facing turn toward opponent when close, or toward movement direction when closing in
+        const faceTarget = dist < this.config.meleeRange * 1.65 ? dirToOpp : moveAngle;
+        const angDiff = normalizeAngle(faceTarget - cs.facingAngle);
+        const maxTurn = 11 * dt;
+        cs.facingAngle = normalizeAngle(
+          cs.facingAngle + Math.max(-maxTurn, Math.min(maxTurn, angDiff))
+        );
+
+        // Move toward target unless already right inside ideal claw-swipe sweet spot
+        const idealStop = this.config.meleeRange * 0.64;
+        if (dist > idealStop) {
+          cs.selfVel.x = Math.cos(moveAngle) * maxSpd;
+          cs.selfVel.y = Math.sin(moveAngle) * maxSpd;
+        } else {
+          // Slight strafe around the opponent in close quarters
+          const strafeAng = normalizeAngle(dirToOpp + clone.flankSign * (Math.PI / 2));
+          cs.selfVel.x = Math.cos(strafeAng) * maxSpd * 0.48;
+          cs.selfVel.y = Math.sin(strafeAng) * maxSpd * 0.48;
+        }
+
+        // Simple jump onto jumpable furniture if opponent is elevated or a sofa/table sits directly ahead
+        if (cs.jumpPhase === 'grounded' && cs.jumpCooldownTimer <= 0 && cs.z <= cs.groundZ + 2) {
+          const aheadPos = {
+            x: cs.pos.x + Math.cos(moveAngle) * (PLAYER_RADIUS + 24),
+            y: cs.pos.y + Math.sin(moveAngle) * (PLAYER_RADIUS + 24),
+          };
+          const aheadSurf = getJumpableSurfaceAt(this.arena, aheadPos, 4);
+          if (aheadSurf > cs.z + 10 || (opp.z > cs.z + 20 && dist < 170)) {
+            cs.jumpPhase = 'airborne';
+            cs.vz = this.config.jumpVelocity;
+            cs.jumpCooldownTimer = Math.max(0.55, this.config.jumpCooldown * 2.5);
+            cs.jumpAirDuration = (2 * this.config.jumpVelocity) / Math.max(400, this.config.jumpGravity);
+            cs.jumpAirElapsed = 0;
+            this.sounds.onJump?.(this.soundAt(cs.pos, cs));
+          }
+        }
+
+        // Attack with Paw Swipe when in range & facing opponent!
+        if (
+          cs.meleePhase === 'idle' &&
+          cs.meleeCooldownTimer <= 0 &&
+          dist - opp.radius <= this.config.meleeRange * 0.96 &&
+          Math.abs(opp.z - cs.z) <= MELEE_MAX_VERTICAL_DIFF &&
+          Math.abs(normalizeAngle(dirToOpp - cs.facingAngle)) <= ((this.config.meleeAngle * Math.PI) / 180) * 0.55
+        ) {
+          cs.meleePhase = 'windup';
+          cs.meleePhaseTimer = MELEE_STARTUP_DURATION;
+          cs.meleeCooldownTimer = this.config.meleeCooldown * SHADOW_CLONES.cloneCooldownScale;
+          cs.meleeHitDealt = false;
+          const arcRad = (this.config.meleeAngle * Math.PI) / 180;
+          this.slashes.push({
+            ownerId: owner.id,
+            cloneId: clone.id,
+            pos: { x: cs.pos.x, y: cs.pos.y },
+            z: cs.z,
+            angle: cs.facingAngle,
+            arcRad,
+            range: this.config.meleeRange,
+            color: cs.accentColor,
+            timer: 0,
+            duration: 0.18,
+          });
+          this.sounds.onMelee?.(this.soundAt(cs.pos, cs));
+        }
+      } else {
+        cs.selfVel.x *= Math.exp(-10 * dt);
+        cs.selfVel.y *= Math.exp(-10 * dt);
+      }
+
+      // Decay knockback & integrate position
+      const kbDamp = Math.exp(-7.5 * dt);
+      cs.knockbackVel.x *= kbDamp;
+      cs.knockbackVel.y *= kbDamp;
+      cs.vel.x = cs.selfVel.x + cs.knockbackVel.x;
+      cs.vel.y = cs.selfVel.y + cs.knockbackVel.y;
+      cs.pos.x += cs.vel.x * dt;
+      cs.pos.y += cs.vel.y * dt;
+
+      // Vertical jump & gravity integration
+      const surfZ = getJumpableSurfaceAt(this.arena, cs.pos, cs.radius * 0.45);
+      cs.groundZ = surfZ;
+      if (cs.jumpPhase === 'airborne' || cs.z > surfZ + 0.5) {
+        cs.jumpAirElapsed += dt;
+        cs.vz -= this.config.jumpGravity * dt;
+        cs.z += cs.vz * dt;
+        if (cs.z <= surfZ && cs.vz <= 0) {
+          cs.z = surfZ;
+          cs.vz = 0;
+          cs.jumpPhase = 'land';
+          cs.jumpLandTimer = JUMP_LAND_DURATION;
+        }
+      } else {
+        cs.z = surfZ;
+        cs.vz = 0;
+      }
+
+      // Arena boundary & obstacle collisions
+      const wallPad = cs.radius + 4;
+      cs.pos.x = Math.max(wallPad, Math.min(this.arena.width - wallPad, cs.pos.x));
+      cs.pos.y = Math.max(wallPad, Math.min(this.arena.height - wallPad, cs.pos.y));
+      for (const obs of this.arena.obstacles) {
+        if (obs.jumpable && obs.surfaceHeight !== undefined && cs.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN) {
+          continue;
+        }
+        resolveCircleRectCollision(cs.pos, cs.vel, cs.radius, obs);
+      }
+
+      // Evaluate clone active Paw Swipe hit on opponent!
+      if (
+        hasOpp &&
+        cs.meleePhase === 'active' &&
+        !cs.meleeHitDealt &&
+        this.isMeleeInConeAndLOS(cs, opp)
+      ) {
+        cs.meleeHitDealt = true;
+        const dx = opp.pos.x - cs.pos.x;
+        const dy = opp.pos.y - cs.pos.y;
+        const dist = Math.hypot(dx, dy);
+        const kbX = dist > 1 ? dx / dist : Math.cos(cs.facingAngle);
+        const kbY = dist > 1 ? dy / dist : Math.sin(cs.facingAngle);
+        const dmg = Math.max(0, this.config.shadowCloneDamage) * effScale;
+        const kb = this.config.meleeKnockback * SHADOW_CLONES.cloneKnockbackScale;
+        if (!this.hasDamageImmunity(opp)) {
+          opp.hitstunTimer = Math.max(opp.hitstunTimer, SHADOW_CLONES.cloneHitstun);
+        }
+        this.damagePlayer(opp, dmg, kbX * kb, kbY * kb, 'shadow-clone', owner);
+        this.hitstopTimer = Math.max(this.hitstopTimer, MELEE_HITSTOP_HIT * 0.65);
+      }
+    }
+
+    // Soft body separation so the 3 Yolos (real + 2 clones) and opponent never stack on one spot
+    for (let i = 0; i < this.shadowClones.length; i++) {
+      const a = this.shadowClones[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < this.shadowClones.length; j++) {
+        const b = this.shadowClones[j];
+        if (!b.alive) continue;
+        if (Math.abs(a.state.z - b.state.z) >= JUMP_OVER_CAT_CLEARANCE) continue;
+        const dx = b.state.pos.x - a.state.pos.x;
+        const dy = b.state.pos.y - a.state.pos.y;
+        const minD = a.state.radius + b.state.radius;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > 1e-4 && dSq < minD * minD) {
+          const d = Math.sqrt(dSq);
+          const push = (minD - d) * 0.5;
+          const nx = dx / d;
+          const ny = dy / d;
+          a.state.pos.x -= nx * push;
+          a.state.pos.y -= ny * push;
+          b.state.pos.x += nx * push;
+          b.state.pos.y += ny * push;
+        }
+      }
+      for (const p of this.players) {
+        if (p.hp <= 0 || Math.abs(a.state.z - p.z) >= JUMP_OVER_CAT_CLEARANCE) continue;
+        const dx = a.state.pos.x - p.pos.x;
+        const dy = a.state.pos.y - p.pos.y;
+        const minD = a.state.radius + p.radius;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > 1e-4 && dSq < minD * minD) {
+          const d = Math.sqrt(dSq);
+          const push = minD - d;
+          const nx = dx / d;
+          const ny = dy / d;
+          // Clone yields more so real players never feel unfairly body-blocked by decoys
+          a.state.pos.x += nx * push * 0.85;
+          a.state.pos.y += ny * push * 0.85;
+          p.pos.x -= nx * push * 0.15;
+          p.pos.y -= ny * push * 0.15;
+        }
+      }
+    }
+
+    this.shadowClones = this.shadowClones.filter((c) => c.alive);
+
+    // If all of an owner's Shadow Clones were popped, end the skill early so the lights come back up!
+    for (const p of this.players) {
+      if (p.skillActive === 'shadow-clones') {
+        const remaining = this.shadowClones.some((c) => c.ownerId === p.id && c.alive);
+        if (!remaining) {
+          this.endSkill(p);
+        }
+      }
     }
   }
 
@@ -4200,6 +4781,22 @@ export class GameEngine {
       o.eatingTreatId = null;
       o.eatingFeeder = false;
     }
+    // Finale slam shockwave also shatters enemy Shadow Clones on the same surface
+    for (const clone of this.shadowClones) {
+      if (!clone.alive || clone.ownerId === p.id) continue;
+      const c = clone.state;
+      if (Math.abs(c.groundZ - p.z) > 20 || c.z - c.groundZ > R.slamDodgeHeight) continue;
+      const dx = c.pos.x - center.x;
+      const dy = c.pos.y - center.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist - c.radius > radius) continue;
+      if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(center, c.pos, obs))) continue;
+      hit = true;
+      const dirX = dist > 1 ? dx / dist : fx;
+      const dirY = dist > 1 ? dy / dist : fy;
+      const falloff = 1 - 0.45 * Math.min(1, dist / radius);
+      this.damageShadowClone(clone, this.config.rampageSlamDamage, dirX * R.slamKnockback * falloff, dirY * R.slamKnockback * falloff, 'slam', p);
+    }
     if (hit) this.hitstopTimer = Math.max(this.hitstopTimer, 0.09);
     this.slamWaves.push({
       id: this.nextEntityId++,
@@ -4316,6 +4913,24 @@ export class GameEngine {
         this.spawnBurstParticles(p.pos, '#f3d34a', 5, 110, p.z + 3);
         this.spawnBurstParticles(p.pos, '#fff2a6', 3, 80, p.z + 3);
         this.sounds.onPeeSquelch?.(this.soundAt(p.pos, p));
+      }
+    }
+    // Pee puddles also damage enemy Shadow Clones standing in them
+    if (this.peePuddles.length > 0 && this.shadowClones.length > 0) {
+      for (const clone of this.shadowClones) {
+        if (!clone.alive) continue;
+        const c = clone.state;
+        for (const pd of this.peePuddles) {
+          if (pd.ownerId === clone.ownerId) continue;
+          const size = peePuddleSize(pd.timer, pd.duration);
+          if (size < 0.3) continue;
+          if (c.z > pd.z + SCARE_PEE.heightTolerance || c.z < pd.z - SCARE_PEE.heightTolerance) continue;
+          const reach = pd.radius * size + c.radius * SCARE_PEE.bodyOverlap;
+          if (Math.hypot(c.pos.x - pd.pos.x, c.pos.y - pd.pos.y) <= reach) {
+            this.damageShadowClone(clone, Math.max(0, this.config.scarePeeDps) * dt, 0, 0, 'melee');
+            break;
+          }
+        }
       }
     }
   }
@@ -4579,37 +5194,43 @@ export class GameEngine {
         const dartSpd = Math.hypot(dart.vel.x, dart.vel.y) || 1;
 
         // Gentle mid-flight horizontal tracking (narrow forward cone, capped total curve,
-        // disabled after wall bounces or if the opponent leaps cleanly above the spring)
+        // disabled after wall bounces or if the opponent leaps cleanly above the spring).
+        // Picks the nearest valid enemy (real opponent OR Shadow Clone) so homing never gives away fakes!
         if (
           !dart.hasBounced &&
           homingRateRad > 0 &&
           dart.homingTurnedRad < SPRING_HOMING_MAX_BEND_RAD
         ) {
-          const toOppX = opponent.pos.x - dart.pos.x;
-          const toOppY = opponent.pos.y - dart.pos.y;
-          const toOppDist = Math.hypot(toOppX, toOppY);
-          const oppJumpedOver =
-            opponent.jumpPhase === 'airborne' &&
-            opponent.z + CAT_AIRBORNE_PAW_TUCK >
-              dart.z + SPRING_VERTICAL_HALF_HEIGHT + 4;
-          if (
-            toOppDist > 14 &&
-            toOppDist <= dart.maxRange &&
-            !oppJumpedOver &&
-            this.hasClearSpringLOS(dart.pos, opponent.pos)
-          ) {
-            const toOppAngle = Math.atan2(toOppY, toOppX);
-            const angDiff = normalizeAngle(toOppAngle - dart.angle);
-            if (Math.abs(angDiff) <= SPRING_HOMING_CONE_RAD) {
-              const remainingBudget =
-                SPRING_HOMING_MAX_BEND_RAD - dart.homingTurnedRad;
-              const maxStep = Math.min(homingRateRad * subDt, remainingBudget);
-              const delta = Math.max(-maxStep, Math.min(maxStep, angDiff));
-              dart.angle = normalizeAngle(dart.angle + delta);
-              dart.vel.x = Math.cos(dart.angle) * dartSpd;
-              dart.vel.y = Math.sin(dart.angle) * dartSpd;
-              dart.homingTurnedRad += Math.abs(delta);
+          const homingTargets: PlayerState[] = [opponent];
+          for (const clone of this.shadowClones) {
+            if (clone.alive && clone.ownerId !== dart.ownerId) homingTargets.push(clone.state);
+          }
+          let bestTarget: PlayerState | null = null;
+          let bestAng = Infinity;
+          for (const cand of homingTargets) {
+            const cDx = cand.pos.x - dart.pos.x;
+            const cDy = cand.pos.y - dart.pos.y;
+            const cDist = Math.hypot(cDx, cDy);
+            const jumpedOver =
+              cand.jumpPhase === 'airborne' &&
+              cand.z + CAT_AIRBORNE_PAW_TUCK > dart.z + SPRING_VERTICAL_HALF_HEIGHT + 4;
+            if (cDist <= 14 || cDist > dart.maxRange || jumpedOver) continue;
+            const cAng = Math.abs(normalizeAngle(Math.atan2(cDy, cDx) - dart.angle));
+            if (cAng <= SPRING_HOMING_CONE_RAD && cAng < bestAng && this.hasClearSpringLOS(dart.pos, cand.pos)) {
+              bestAng = cAng;
+              bestTarget = cand;
             }
+          }
+          if (bestTarget) {
+            const toOppAngle = Math.atan2(bestTarget.pos.y - dart.pos.y, bestTarget.pos.x - dart.pos.x);
+            const angDiff = normalizeAngle(toOppAngle - dart.angle);
+            const remainingBudget = SPRING_HOMING_MAX_BEND_RAD - dart.homingTurnedRad;
+            const maxStep = Math.min(homingRateRad * subDt, remainingBudget);
+            const delta = Math.max(-maxStep, Math.min(maxStep, angDiff));
+            dart.angle = normalizeAngle(dart.angle + delta);
+            dart.vel.x = Math.cos(dart.angle) * dartSpd;
+            dart.vel.y = Math.sin(dart.angle) * dartSpd;
+            dart.homingTurnedRad += Math.abs(delta);
           }
         }
 
@@ -4706,6 +5327,31 @@ export class GameEngine {
           const hitVy = dart.vel.y / speed;
           this.damagePlayer(
             victim,
+            dart.damage,
+            hitVx * 210,
+            hitVy * 210,
+            'spring',
+            this.players[dart.ownerId]
+          );
+          break;
+        }
+
+        // Hit an enemy Shadow Clone? Shatters the decoy & consumes the spring just like a real hit!
+        const hitClone = this.shadowClones.find(
+          (cl) =>
+            cl.alive &&
+            (dart.hasBounced || cl.ownerId !== dart.ownerId) &&
+            Math.hypot(cl.state.pos.x - dart.pos.x, cl.state.pos.y - dart.pos.y) <=
+              cl.state.radius + dart.radius + DART_CAT_HIT_EXTRA &&
+            this.isSpringAtCatHeight(dart, cl.state)
+        );
+        if (hitClone) {
+          dart.alive = false;
+          const speed = Math.hypot(dart.vel.x, dart.vel.y) || 1;
+          const hitVx = dart.vel.x / speed;
+          const hitVy = dart.vel.y / speed;
+          this.damageShadowClone(
+            hitClone,
             dart.damage,
             hitVx * 210,
             hitVy * 210,
@@ -4899,6 +5545,27 @@ export class GameEngine {
         const nx = dist > 1 ? dx / dist : Math.cos(p.facingAngle + Math.PI);
         const ny = dist > 1 ? dy / dist : Math.sin(p.facingAngle + Math.PI);
         this.damagePlayer(p, dmg, nx * 420 * falloff, ny * 420 * falloff, 'balloon');
+      }
+    }
+
+    // Water balloon splash also shatters Shadow Clones inside the blast dome
+    for (const clone of this.shadowClones) {
+      if (!clone.alive) continue;
+      const c = clone.state;
+      if (c.z > 76) continue;
+      const dx = c.pos.x - bomb.pos.x;
+      const dy = c.pos.y - bomb.pos.y;
+      const dist = Math.hypot(dx, dy);
+      const maxHitDist = blastRadius + c.radius;
+      if (dist <= maxHitDist) {
+        const innerCore = bomb.radius + c.radius + 14;
+        const falloff =
+          dist <= innerCore
+            ? 1
+            : Math.max(0.55, 1 - ((dist - innerCore) / Math.max(1, maxHitDist - innerCore)) * 0.45);
+        const nx = dist > 1 ? dx / dist : Math.cos(c.facingAngle + Math.PI);
+        const ny = dist > 1 ? dy / dist : Math.sin(c.facingAngle + Math.PI);
+        this.damageShadowClone(clone, this.config.bombDamage * falloff, nx * 420 * falloff, ny * 420 * falloff, 'balloon');
       }
     }
 
@@ -5700,14 +6367,25 @@ export class GameEngine {
     this.slamWaves = this.slamWaves.filter((w) => w.timer < w.duration);
     for (const w of this.yowlWaves) w.timer += dt;
     this.yowlWaves = this.yowlWaves.filter((w) => w.timer < w.duration);
+    for (const pf of this.shadowPoofs) pf.timer += dt;
+    this.shadowPoofs = this.shadowPoofs.filter((pf) => pf.timer < pf.duration);
 
     for (const s of this.slashes) {
       s.timer += dt;
-      // Follow attacker slightly during active swing
-      const owner = this.players[s.ownerId];
-      s.pos.x = owner.pos.x;
-      s.pos.y = owner.pos.y;
-      s.z = owner.z;
+      // Follow attacker slightly during active swing (supports both real players & Shadow Clones)
+      if (s.cloneId !== undefined) {
+        const cl = this.shadowClones.find((c) => c.id === s.cloneId);
+        if (cl) {
+          s.pos.x = cl.state.pos.x;
+          s.pos.y = cl.state.pos.y;
+          s.z = cl.state.z;
+        }
+      } else {
+        const owner = this.players[s.ownerId];
+        s.pos.x = owner.pos.x;
+        s.pos.y = owner.pos.y;
+        s.z = owner.z;
+      }
     }
     this.slashes = this.slashes.filter((s) => s.timer < s.duration);
 

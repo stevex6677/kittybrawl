@@ -97,6 +97,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   bunnyKickDamage: 36,
   bunnyKickDuration: 1.25,
   zoomiesYowlDuration: 12,
+  shadowClonesDuration: 9,
+  shadowCloneHp: 15,
+  shadowCloneDamage: 8,
 
   // Bombs
   bombDamage: 28,
