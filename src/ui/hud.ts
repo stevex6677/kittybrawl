@@ -142,7 +142,9 @@ export class Hud {
                 ? `💖 ${name} · ${Math.ceil(left)}s`
                 : player.skillActive === 'bunny-kick'
                   ? `🐇 ${name}!`
-                  : `🌀 ${name}!`;
+                  : player.skillActive === 'zoomies-yowl'
+                    ? `🔥 ${name}!`
+                    : `🌀 ${name}!`;
       return;
     }
     panel.skillFill.style.width = `${clampPct((player.skillMeter / SKILL_METER_MAX) * 100)}%`;

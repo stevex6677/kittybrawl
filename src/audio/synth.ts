@@ -465,4 +465,20 @@ export const synth = {
     tone(ctx, out, 'sine', mega ? 160 : 300, mega ? 45 : 90, mega ? 0.22 : 0.09, mega ? 0.22 : 0.1);
     noiseBurst(ctx, out, mega ? 0.18 : 0.07, 'lowpass', mega ? 900 : 1400, 200, mega ? 0.16 : 0.07);
   },
+
+  /** Fallback synth warbling cat-fight yowl ("老—吴~~") when MP3 clips are unavailable */
+  zoomiesYowl(ctx: AudioContext, out: Out, climax: boolean): void {
+    const dur = climax ? 0.55 : 0.42;
+    const base = climax ? 340 : 300;
+    tone(ctx, out, 'sawtooth', base * 0.85, base * 1.45, dur * 0.45, climax ? 0.09 : 0.07);
+    tone(ctx, out, 'triangle', base * 1.45, base * 1.05, dur * 0.55, climax ? 0.11 : 0.08, dur * 0.4);
+    noiseBurst(ctx, out, dur * 0.5, 'bandpass', 1250, 720, climax ? 0.08 : 0.05, 2.2, 0.04);
+  },
+
+  /** Fallback fiery team-rally ignition burst layered on beat 2 */
+  zoomiesRally(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.32, 'bandpass', 520, 2200, 0.22, 0.9);
+    tone(ctx, out, 'triangle', 392, 784, 0.28, 0.11, 0.02);
+    tone(ctx, out, 'sine', 587, 1175, 0.32, 0.09, 0.08);
+  },
 };

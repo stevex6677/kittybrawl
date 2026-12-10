@@ -9,6 +9,7 @@ import {
   PropBreakEvent,
   ShieldBlockEvent,
   TreatStickEntity,
+  YowlWave,
 } from '../types';
 import {
   HISSTERIA,
@@ -93,6 +94,7 @@ export class Overlay2DHud {
   private seenOpenedTreats = new WeakSet<TreatStickEntity>();
   private seenBuffPickups = new WeakSet<BuffPickupEvent>();
   private seenPropBreaks = new WeakSet<PropBreakEvent>();
+  private seenYowlWaves = new WeakSet<YowlWave>();
   private seenShieldBlocks = new WeakSet<ShieldBlockEvent>();
   private seenFoodNotices = new WeakSet<FoodNoticeEvent>();
   private hasOpenedTreatOnce = false;
@@ -305,7 +307,7 @@ export class Overlay2DHud {
         ctx.fill();
       }
       // Countdown badge over the HP bar
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco'].includes(p.breed);
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico'].includes(p.breed);
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
@@ -855,6 +857,50 @@ export class Overlay2DHud {
       }
     }
 
+    // Pico's Zoomies Yowl ("老吴老吴"): pop comic vibrato callouts + rally flash & shake
+    for (const w of engine.yowlWaves) {
+      if (this.seenYowlWaves.has(w)) continue;
+      this.seenYowlWaves.add(w);
+      if (w.rally) {
+        this.flash = Math.max(this.flash, 0.22);
+        this.shake = Math.max(this.shake, 8.5);
+        this.texts.push({
+          worldX: w.pos.x,
+          worldY: w.z + 78,
+          worldZ: w.pos.y,
+          vx: 0,
+          text: '老吴——!!',
+          color: '#ff6b00',
+          life: 0,
+          max: 1.05,
+          comic: true,
+        });
+        this.texts.push({
+          worldX: w.pos.x,
+          worldY: w.z + 52,
+          worldZ: w.pos.y,
+          vx: 0,
+          text: '🔥 TEAM ZOOMIES!',
+          color: '#ffbe0b',
+          life: 0,
+          max: 1.2,
+          comic: true,
+        });
+      } else {
+        this.texts.push({
+          worldX: w.pos.x + (Math.random() - 0.5) * 10,
+          worldY: w.z + 68,
+          worldZ: w.pos.y,
+          vx: (Math.random() - 0.5) * 14,
+          text: '老吴~!',
+          color: '#ff9f1c',
+          life: 0,
+          max: 0.72,
+          comic: true,
+        });
+      }
+    }
+
     // Pop crisp immunity callout when Nine Lives Shield blocks an incoming hit
     for (const ev of engine.shieldBlockEvents) {
       if (this.seenShieldBlocks.has(ev)) continue;
@@ -925,7 +971,8 @@ export class Overlay2DHud {
         p.breed === 'maodie' ||
         p.breed === 'hana' ||
         p.breed === 'mocha' ||
-        p.breed === 'coco';
+        p.breed === 'coco' ||
+        p.breed === 'pico';
       const breedScale = BREEDS[p.breed].scale;
       const baseOverhead =
         p.hp <= 0 ? 42 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit;
@@ -1562,7 +1609,7 @@ export class Overlay2DHud {
       }
 
       // Badge: swapped arrows with a draining ring and seconds left
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco'].includes(p.breed);
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico'].includes(p.breed);
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
@@ -1724,18 +1771,55 @@ export class Overlay2DHud {
     const club = kind === 'scratcher-rampage';
     const charm = kind === 'spotlight-charm';
     const bunny = kind === 'bunny-kick';
+    const yowl = kind === 'zoomies-yowl';
     const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
     g.addColorStop(
       0,
-      pee ? '#fffbe0' : hiss ? '#fff1e0' : club ? '#fff4e2' : charm ? '#fff0f7' : bunny ? '#f0f9ff' : '#ffffff'
+      pee
+        ? '#fffbe0'
+        : hiss
+          ? '#fff1e0'
+          : club
+            ? '#fff4e2'
+            : charm
+              ? '#fff0f7'
+              : bunny
+                ? '#f0f9ff'
+                : yowl
+                  ? '#fff9db'
+                  : '#ffffff'
     );
     g.addColorStop(
       0.45,
-      pee ? '#ffe066' : hiss ? '#ffb066' : club ? '#e2b47a' : charm ? '#ff9ccb' : bunny ? '#7dd3fc' : '#d9d0c4'
+      pee
+        ? '#ffe066'
+        : hiss
+          ? '#ffb066'
+          : club
+            ? '#e2b47a'
+            : charm
+              ? '#ff9ccb'
+              : bunny
+                ? '#7dd3fc'
+                : yowl
+                  ? '#ffb703'
+                  : '#d9d0c4'
     );
     g.addColorStop(
       1,
-      pee ? '#e0a800' : hiss ? '#e0552a' : club ? '#94602c' : charm ? '#d6337f' : bunny ? '#0284c7' : '#8b857e'
+      pee
+        ? '#e0a800'
+        : hiss
+          ? '#e0552a'
+          : club
+            ? '#94602c'
+            : charm
+              ? '#d6337f'
+              : bunny
+                ? '#0284c7'
+                : yowl
+                  ? '#e85d04'
+                  : '#8b857e'
     );
     ctx.fillStyle = g;
     ctx.fillText(title, 0, 0);
@@ -1756,7 +1840,9 @@ export class Overlay2DHud {
             ? 'DON\u2019T LOOK AT HER!'
             : bunny
               ? 'RABBIT FEET ENGAGED!'
-              : 'WATCH THE SHADOWS!';
+              : yowl
+                ? '老吴~ 老吴~! TEAM ZOOMIES!'
+                : 'WATCH THE SHADOWS!';
       if (hiss) {
         const caught = engine.players.some((o) => o.id !== caster.id && o.reversedTimer > 0);
         hint = t < HISSTERIA.blastAt + 0.05 ? '' : caught ? 'CONTROLS REVERSED!' : '\u2026WHIFF.';
@@ -1775,7 +1861,9 @@ export class Overlay2DHud {
               ? '#ffc4e1'
               : bunny
                 ? '#bae6fd'
-                : '#ffe7b3';
+                : yowl
+                  ? '#ffe08a'
+                  : '#ffe7b3';
       ctx.fillText(hint, 0, size * 0.68);
     }
     ctx.restore();

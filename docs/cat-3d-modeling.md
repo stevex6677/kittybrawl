@@ -231,7 +231,35 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 9. Historical Provenance: Milky v1 (Original Tripo Account IDs)
+## 9. Pico (Seventh Stylized Real-Life Cat — British Shorthair / British Blue)
+
+**Pico** (蓝猫 / 英短蓝猫) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/picoGlb.ts`), preserving the reference photo's chubby British Shorthair jowls, glowing copper-amber eyes, dark charcoal-slate nose, solid cool blue-grey coat, and blunt-tipped upright tail.
+
+### Provenance (Tripo Studio MCP)
+- **Reference photo:** `references/cats/pico/pico_ref.jpg`
+- **Stylized concept & cutout:** `references/cats/pico/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/pico/preprocessed/pico_v1_padded.png`, `1020×1020`).
+- **Portrait:** `public/models/pico-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `milky-portrait.png` and `coco-portrait.png`).
+
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
+|---|---|---|---|---|
+| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a25e73-e937-7e43-aba9-ed282a62774c` | **Base Model ID:** `01a25e75-0b4f-78d5-a0d8-6807c720d8e7` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25e76-01f6-7627-866c-b732ee0d6560` | **Rigged Model ID:** `01a25e78-d08d-7a47-a60e-c35d34230bb6` |
+| **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "pico"` | `01a25e79-63f5-7e71-b86c-beed20c15257` | **Export ID:** `01a25e79-7fd2-736c-b53c-d21d44d29f77` (Meshopt `.glb`, downloaded to `public/models/pico.glb`) |
+
+### Asset & Rig Specifications (`public/models/pico.glb`, `src/render3d/picoGlb.ts`)
+- **File & Geometry:** `1.8 MB` (`1,865,636` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25e79-63f5-7e71-b86c-beed20c15257`), `24,264` vertices, `27,232` triangles, `51` bones, no baked clips.
+- **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.834]` (ear tips `0.752`, tail tip `0.834`), `Z ∈ [-0.194, +0.194]` (chubby cheek half-width `0.194`, cobby torso `0.172`); already faces **`+X`** (`rotY = 0`).
+- **Scale & Shading Tuning:** `PICO_LOCAL_SCALE = 58` (with `BREEDS.pico.scale = 1.06`, matching Coco/Hana's medium-plush stature with stockier British Shorthair cheeks and torso), `PICO_KO_LIFT = 0.185 * 58`, `sitFrontReach = 0.21`, `sitDrop = 0.265`, `bodyPivotY = 0.36`, `koPivotDrop = 0.33`, dielectric roughness `0.82`, linear albedo lift `RGB(0.86, 0.90, 0.98)` (cool slate-blue multiplier keeping his blue-grey fur rich under ACES Filmic while preserving vivid copper-amber eyes), `disableMipmaps: true`. The generated head is already plump and round (`depth/width = 0.87`), so no `faceRound` override is needed.
+- **Verified Bone Quirks:**
+  - `tripoSpine_0` is the **pelvis/hub** carrying `tripoSpine_1`, both hind legs, the tail, and belly bones (`bone_47..50`); mapping `spine0 = tripoSpine_1` and `spine1 = tripoSpine_2` yields a clean mid-back S-curve decoupled from the hind hips and tail.
+  - `tripoHead_0` is the chest bridge carrying both front legs (`tripo0_Left_Limb_0..4` FL `-Z`, `tripo0_Right_Limb_0..4` FR `+Z` — complete symmetric 5-bone chains) and the neck (`tripoHead_1`).
+  - Neck / Head / Nose map to `tripoHead_1` / `tripoHead_2` / `tripoHead_5` (centered interior muzzle anchor for treat-licking tongue placement).
+  - Hind legs hang symmetrically from `tripoSpine_0`: HL (`-Z`) = `tripo1_Left_Limb_0..3`, HR (`+Z`) = `tripo1_Right_Limb_0..3` (`*_4` rides along as child toe tip).
+  - Tail (`bone_40`, `bone_41`, `tripoTail_0..4`) is a complete 7-bone chain from rump base to blunt tip.
+
+---
+
+## 10. Historical Provenance: Milky v1 (Original Tripo Account IDs)
 
 The original photo-direct realistic Milky v1 assets remain in the connected **Tripo Studio personal account**:
 
@@ -244,7 +272,7 @@ The original photo-direct realistic Milky v1 assets remain in the connected **Tr
 
 ---
 
-## 10. Playbook: Modeling & Adding Another Real-Life Cat
+## 11. Playbook: Modeling & Adding Another Real-Life Cat
 
 ### Step 1 — Gather Reference Photos
 - Collect 2–4 well-lit photos covering the coat markings from the side, face/eyes close-up, chest, and back/spine stripe.

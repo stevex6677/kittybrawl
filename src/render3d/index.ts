@@ -15,6 +15,7 @@ import { RampageSlam3D } from './rampageSlam3d';
 import { BunnyKick3D } from './bunnyKick3d';
 import { Spotlight3D } from './spotlight3d';
 import { ScarePee3D } from './scarePee3d';
+import { ZoomiesYowl3D } from './zoomiesYowl3d';
 import { Overlay2DHud } from './overlay2d';
 import {
   IRenderer3D,
@@ -51,6 +52,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly rampageSlam: RampageSlam3D;
   private readonly spotlight: Spotlight3D;
   private readonly bunnyKick: BunnyKick3D;
+  private readonly zoomiesYowl: ZoomiesYowl3D;
   private readonly ambientMotes: GpuAmbientMotes3D;
   private readonly overlay: Overlay2DHud;
 
@@ -159,6 +161,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     this.bunnyKick = new BunnyKick3D();
     this.scene.add(this.bunnyKick.root);
+
+    this.zoomiesYowl = new ZoomiesYowl3D();
+    this.scene.add(this.zoomiesYowl.root);
 
     this.applyQualityPreset(this.quality);
     this.syncFromEngine(initialEngine);
@@ -389,6 +394,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.rampageSlam.update(engine, this.time);
     this.spotlight.update(engine, this.time);
     this.bunnyKick.update(engine, simDt, this.time);
+    this.zoomiesYowl.update(engine, this.time);
 
     // Render 3D pass
     this.renderer.info.reset();
@@ -445,6 +451,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.rampageSlam.dispose();
     this.spotlight.dispose();
     this.bunnyKick.dispose();
+    this.zoomiesYowl.dispose();
     this.furTex.dispose();
     this.shadowTex.dispose();
     this.ambientMotes.dispose();

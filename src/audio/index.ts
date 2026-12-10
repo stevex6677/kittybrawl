@@ -48,6 +48,7 @@ const BREED_PITCH: Record<string, number> = {
   hana: 1.1,
   mocha: 0.84,
   coco: 1.16,
+  pico: 0.94,
   'american-shorthair': 1,
 };
 
@@ -575,6 +576,35 @@ export class SoundEffects implements SoundHooks {
   public onBunnyWhiff = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/skills/bunny-whiff', { x: ev.x, volume: 0.65 }, synth.bunnyWhiff);
+  };
+
+  /**
+   * Pico's "老吴老吴" Zoomies Yowl battle cry + fiery team Zoomies rally burst
+   * (ElevenLabs SFX v3 clips in `public/audio/sfx/skills/zoomies-*`, with synth fallback).
+   */
+  public onZoomiesYowl = (ev: SoundEvent, phase: 'yowl1' | 'rally'): void => {
+    if (!this.ensureContext()) return;
+    const rate = BREED_PITCH[ev.breed ?? 'pico'] ?? 0.94;
+    if (phase === 'yowl1') {
+      this.playOr(
+        'sfx/skills/zoomies-yowl',
+        { group: 'voice', x: ev.x, volume: 0.9, rate, jitter: 0.04 },
+        (ctx, out) => synth.zoomiesYowl(ctx, out, false)
+      );
+      this.duck(3.5, 0.55);
+    } else {
+      this.playOr(
+        'sfx/skills/zoomies-yowl-climax',
+        { group: 'voice', x: ev.x, volume: 1.0, rate, jitter: 0.04 },
+        (ctx, out) => synth.zoomiesYowl(ctx, out, true)
+      );
+      this.playOr(
+        'sfx/skills/zoomies-rally',
+        { group: 'sfx', x: ev.x, volume: 0.85, delay: 0.06, jitter: 0.04 },
+        synth.zoomiesRally
+      );
+      this.duck(6, 0.85);
+    }
   };
 
   /** Cartoon "wah-wah-wahhh" for a cat whose controls just got scrambled */

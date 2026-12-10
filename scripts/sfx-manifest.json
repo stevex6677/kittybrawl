@@ -382,6 +382,42 @@
       "durationSeconds": 20,
       "loop": true,
       "promptInfluence": 0.5
+    },
+    {
+      "id": "sfx/skills/zoomies-yowl-1",
+      "text": "A single territorial chubby tomcat making a classic dramatic cat-fight warbling yowl 'mrr-laaao-wooo' wavering in pitch during a feline standoff, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.65,
+      "promptInfluence": 0.7
+    },
+    {
+      "id": "sfx/skills/zoomies-yowl-2",
+      "text": "A single grumpy fighting house cat letting out a deep nasal wavering standoff yowl 'laao-wooo' with feline throat vibrato, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.65,
+      "promptInfluence": 0.7
+    },
+    {
+      "id": "sfx/skills/zoomies-yowl-climax-1",
+      "text": "A single furious fighting tomcat belting out a loud drawn-out wavering warbling battle yowl 'laaaao-woooooo!' with intense feline throat vibrato and fierce growl undertone, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9,
+      "promptInfluence": 0.7
+    },
+    {
+      "id": "sfx/skills/zoomies-yowl-climax-2",
+      "text": "An angry territorial tomcat screaming a dramatic two-tone wavering cat-fight war cry 'mrr-laaaao-wooo!' with loud throat warble, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9,
+      "promptInfluence": 0.7
+    },
+    {
+      "id": "sfx/skills/zoomies-rally-1",
+      "text": "A punchy cartoon fiery power-up shockwave burst with a blazing flame whoosh and bright energetic rising chime sparkle, playful arcade team buff activation, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9,
+      "promptInfluence": 0.65
+    },
+    {
+      "id": "sfx/skills/zoomies-rally-2",
+      "text": "A crisp energetic arcade speed-boost power-up flame ignition whoosh with shimmering golden sparkle, playful cartoon game buff sound, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9,
+      "promptInfluence": 0.65
     }
   ]
 }

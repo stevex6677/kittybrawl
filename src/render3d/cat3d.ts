@@ -10,13 +10,14 @@ import {
   PlushFurMaterialHandle,
 } from './furMaterial';
 import { peeBeats, QuadrupedGlbRig } from './catGlbRig';
-import { charmBeats, hissBeats, rampageBeats, SCARE_PEE, SCRATCHER_RAMPAGE } from '../skills';
+import { charmBeats, hissBeats, rampageBeats, SCARE_PEE, SCRATCHER_RAMPAGE, yowlBeats } from '../skills';
 import { CocoGlbRig } from './cocoGlb';
 import { HanaGlbRig } from './hanaGlb';
 import { MakiGlbRig } from './makiGlb';
 import { MaodieGlbRig } from './maodieGlb';
 import { MilkyGlbRig } from './milkyGlb';
 import { MochaGlbRig } from './mochaGlb';
+import { PicoGlbRig } from './picoGlb';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 const MAX_SHELLS = 24;
@@ -1666,7 +1667,8 @@ export class PlushCat3D {
       breed !== 'maodie' &&
       breed !== 'hana' &&
       breed !== 'mocha' &&
-      breed !== 'coco'
+      breed !== 'coco' &&
+      breed !== 'pico'
     ) {
       return null;
     }
@@ -1683,7 +1685,9 @@ export class PlushCat3D {
                 ? new HanaGlbRig()
                 : breed === 'mocha'
                   ? new MochaGlbRig()
-                  : new CocoGlbRig();
+                  : breed === 'coco'
+                    ? new CocoGlbRig()
+                    : new PicoGlbRig();
       this.poseRoot.add(rig.group);
       this.glbRigs[breed] = rig;
     }
@@ -2025,6 +2029,10 @@ export class PlushCat3D {
     const bunnyActive = alive && p.skillActive === 'bunny-kick' && p.bunnyKickPhase !== 'none';
     const bunnyGrabbed = alive && p.bunnyGrabbedBy !== null;
 
+    // Pico's Zoomies Yowl ("老吴老吴"): arched-back puff, airplane ears & two warbling battle yowls
+    const yowlT = alive && p.skillActive === 'zoomies-yowl' ? p.skillTimer : -1;
+    const yb = yowlBeats(yowlT);
+
     // Subtle low-energy fatigue factor (0 when energy >= 30, rises gently to 1 at 0)
     const tired = alive ? clamp01((30 - p.energy) / 30) : 0;
 
@@ -2037,7 +2045,7 @@ export class PlushCat3D {
       this.idleSettleTimer = 1;
     } else if (
       isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
-      rampaging || diva || bunnyActive || bunnyGrabbed
+      yowlT >= 0 || rampaging || diva || bunnyActive || bunnyGrabbed
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -2054,6 +2062,7 @@ export class PlushCat3D {
           pb.squat <= 0.05 &&
           startle <= 0.05 &&
           hissT < 0 &&
+          yowlT < 0 &&
           !rampaging &&
           !diva &&
           !bunnyActive &&
@@ -2480,9 +2489,14 @@ export class PlushCat3D {
       const fx = Math.cos(p.facingAngle);
       const fy = Math.sin(p.facingAngle);
       // Scaredy Pee: jump out of his fur (hop + puff), and a nervous shiver for the whole aura
-      const scareHop = startle * startle * 9 * baseS + hb.puff * 2.5 * baseS;
-      const puff = 1 + 0.12 * startle + 0.03 * scared + 0.14 * hb.puff;
-      const shiver = Math.sin(time * 43 + p.id * 1.7) * (0.45 * scared + 0.7 * pb.squat);
+      // Zoomies Yowl: puffs up like a furious furry bowling ball and pops on the rally climax
+      const scareHop =
+        startle * startle * 9 * baseS + hb.puff * 2.5 * baseS + yb.rallyBurst * 5.5 * baseS;
+      const puff =
+        1 + 0.12 * startle + 0.03 * scared + 0.14 * hb.puff + 0.14 * yb.puff + 0.09 * yb.rallyBurst;
+      const shiver =
+        Math.sin(time * 43 + p.id * 1.7) * (0.45 * scared + 0.7 * pb.squat) +
+        yb.warble * 0.55;
       this.poseRoot.position.set(
         jitterX + fx * lungeForward * baseS - fy * shiver,
         catWorldY + scareHop,
@@ -3253,6 +3267,7 @@ export class PlushCat3D {
           scareJolt,
           scared,
           hissT,
+          yowlT,
           confused,
           rampage: rampaging
             ? {
@@ -3403,7 +3418,8 @@ export class PlushCat3D {
       p.breed === 'maodie' ||
       p.breed === 'hana' ||
       p.breed === 'mocha' ||
-      p.breed === 'coco';
+      p.breed === 'coco' ||
+      p.breed === 'pico';
     const breedScale = BREEDS[p.breed].scale;
     const headFwd = isGlbCat ? 6 : 12 * (1 - sit * 0.45);
     const headTopY = isGlbCat ? 55 * breedScale : 46 + sit * 10;
