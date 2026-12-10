@@ -645,6 +645,11 @@ export class QuadrupedGlbRig {
   /** Model-space hip midpoint (sit/eat pivot) and body center (gait rocking pivot). */
   private readonly hipPivot = new THREE.Vector3(-0.2, 0.35, 0);
   private readonly bodyPivot = new THREE.Vector3(0, 0.34, 0);
+  /** Bone-parented dorsal back surface anchor for wearable accessories (e.g. Healing Pack). */
+  private backAnchor: THREE.Object3D | null = null;
+  /** Measured rest-pose torso half-width & belly clearance (model units). */
+  private backHalfWidth = 0.13;
+  private sleepDropY = 0.22;
   private legs: LegRig[] = [];
 
   // Gait state
@@ -967,6 +972,69 @@ export class QuadrupedGlbRig {
       });
     }
 
+    // Measure dorsal mid-back surface, torso half-width, and belly clearance in restFrame
+    // so wearable accessories (Healing Pack) sit flush on every breed's fur and the curled
+    // sleeping KO pose settles right on y = 0.
+    const spine0Bone = this.bones.get(this.profile.bones.spine0) ?? null;
+    const spine1Bone = this.bones.get(this.profile.bones.spine1) ?? null;
+    let anchorBone: THREE.Bone | null = spine0Bone ?? spine1Bone ?? root;
+    if (spine0Bone && spine1Bone) {
+      const s0x = spine0Bone.getWorldPosition(this.vA).x;
+      const s1x = spine1Bone.getWorldPosition(this.vB).x;
+      anchorBone = Math.abs(s1x - 0.01) < Math.abs(s0x - 0.01) ? spine1Bone : spine0Bone;
+    }
+
+    const rawAnchorX = anchorBone
+      ? THREE.MathUtils.clamp(anchorBone.getWorldPosition(this.vA).x, -0.07, 0.06)
+      : 0;
+    let backTopY = 0;
+    let maxHalfZ = 0;
+    let minBellyY = Infinity;
+    const vScan = new THREE.Vector3();
+
+    for (const mesh of meshes) {
+      const posAttr = mesh.geometry.attributes.position as
+        | THREE.BufferAttribute
+        | THREE.InterleavedBufferAttribute
+        | undefined;
+      if (!posAttr) continue;
+      for (let i = 0; i < posAttr.count; i++) {
+        vScan.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+        if (Math.abs(vScan.x - rawAnchorX) <= 0.075) {
+          if (Math.abs(vScan.z) <= 0.06 && vScan.y > 0.24 && vScan.y < 0.62) {
+            if (vScan.y > backTopY) backTopY = vScan.y;
+          }
+          if (vScan.y > 0.2 && vScan.y < 0.56) {
+            const az = Math.abs(vScan.z);
+            if (az > maxHalfZ) maxHalfZ = az;
+          }
+        }
+        if (Math.abs(vScan.x) <= 0.065 && Math.abs(vScan.z) <= 0.055 && vScan.y > 0.09) {
+          if (vScan.y < minBellyY) minBellyY = vScan.y;
+        }
+      }
+    }
+
+    const resolvedBackY = backTopY > 0.25 ? backTopY - 0.008 : 0.48;
+    this.backHalfWidth =
+      maxHalfZ > 0.06 ? THREE.MathUtils.clamp(maxHalfZ, 0.095, 0.19) : 0.13;
+    this.sleepDropY =
+      Number.isFinite(minBellyY) && minBellyY > 0.1
+        ? THREE.MathUtils.clamp(minBellyY * 0.9, 0.15, 0.26)
+        : 0.21;
+
+    if (anchorBone) {
+      const anchor = new THREE.Object3D();
+      anchor.name = 'backAccessoryAnchor';
+      const worldPoint = new THREE.Vector3(rawAnchorX, resolvedBackY, 0);
+      anchor.position.copy(anchorBone.worldToLocal(worldPoint));
+      anchorBone.getWorldQuaternion(this.qWorld);
+      anchor.quaternion.copy(this.qWorld).invert();
+      anchorBone.add(anchor);
+      anchor.updateMatrixWorld(true);
+      this.backAnchor = anchor;
+    }
+
     // Move cloned scene into alignedRoot inside modelPivot
     this.alignedRoot.add(cloned);
     this.ready = true;
@@ -1233,34 +1301,111 @@ export class QuadrupedGlbRig {
     }
   }
 
+  /**
+   * Curled-up sleeping cat KO pose ("盘成一个圈睡觉"):
+   * Settles softly down onto the floor, curls spine + neck + head tightly into a cozy
+   * C-shape circle, tucks all four paws snugly underneath, and wraps the tail all the
+   * way around toward the nose with a slow, peaceful sleeping breath.
+   */
   private updateKo(inp: QuadrupedPoseInputs): void {
     const B = this.profile.bones;
     this.lickTongueGroup.visible = false;
     this.vomitMouth.visible = false;
     this.hissFangs.visible = false;
     this.hideScratcher();
-    // PlushCat3D rolls poseRoot 90 deg about +X (onto right flank). Shift the body's
-    // mid-height back over the shadow so the roll pivots around the torso, not the paws.
-    const k = inp.koProgress;
-    const ease = 1 - Math.pow(1 - k, 3);
-    const koDrop = this.profile.koPivotDrop ?? 0.3;
-    this.modelPivot.position.set(0, -koDrop * this.profile.localScale * ease, 0);
-    this.modelPivot.updateMatrixWorld(true);
-    this.alignedRoot.getWorldQuaternion(this.qSceneInv).invert();
 
-    const wig = Math.sin(inp.time * 6.5 + inp.playerId) * 0.08;
-    this.rot(B.neck, -0.25 * k, wig, 0.12 * k);
-    this.rot(B.head, -0.15 * k, 0, 0.1 * k);
-    // Floppy limbs drooping toward the floor (right side)
-    for (const leg of this.legs) {
-      const fl = leg.def.front ? 1 : -1;
-      const w = leg.def.side > 0 ? wig : -wig;
-      this.rotModel(leg.a, fl * 0.35 * k + w, 0, 0.3 * k);
-      this.rotModel(leg.b, -fl * 0.25 * k, 0, 0);
+    const k = THREE.MathUtils.clamp(inp.koProgress, 0, 1);
+    const e = smoothstep(0, 1, k);
+    const breath = Math.sin(inp.time * 2.0 + inp.playerId * 1.9);
+    const breathAmt = (breath * 0.5 + 0.5) * e;
+
+    // 1. Settle torso smoothly onto the floor with a gentle cozy side-lean (not a stiff 90° flop)
+    const bodyPitch = 0.06 * e;
+    const bodyRoll = -0.24 * e; // slight snuggle lean toward the curled inside (-Z)
+    this.bodyOffset.set(
+      -0.025 * e,
+      -this.sleepDropY * e + 0.009 * breathAmt,
+      0.03 * e
+    );
+    this.applyBodyTransform(this.bodyPivot, bodyPitch, bodyRoll, 0, this.bodyOffset);
+
+    // 2. Curve spine, neck & head smoothly into a tight sleeping circle toward -Z (+yaw)
+    const spineYaw0 = 0.62 * e;
+    const spineYaw1 = 0.68 * e;
+    this.rotB(B.spine0, 0.14 * e + 0.025 * breathAmt, spineYaw0, -0.06 * e);
+    this.rotB(B.spine1, 0.10 * e + 0.025 * breathAmt, spineYaw1, -0.05 * e);
+
+    // Helper: apply nose-down pitch around the spine's ALREADY-yawed right axis
+    // `right = (sin(accYaw), 0, cos(accYaw))` so the head tucks straight down onto the
+    // tucked paws/floor instead of rolling sideways!
+    const tuckHeadBone = (
+      boneName: string,
+      accYaw: number,
+      pitchRad: number,
+      yawRad: number,
+      rollRad: number
+    ): void => {
+      const ca = Math.cos(accYaw);
+      const sa = Math.sin(accYaw);
+      // Forward axis = (ca, 0, -sa), Right axis = (sa, 0, ca)
+      // pitchRad around Right + rollRad around -Forward -> project onto body (+Z, -X)
+      const bodyPitch = pitchRad * ca + rollRad * sa;
+      const bodyRoll = -pitchRad * sa + rollRad * ca;
+      this.rotB(boneName, bodyPitch, yawRad, bodyRoll);
+    };
+
+    const accAfterSpine = spineYaw0 + spineYaw1;
+    if (B.neck !== B.head) {
+      const neckYaw = 0.58 * e;
+      tuckHeadBone(B.neck, accAfterSpine, -0.48 * e, neckYaw, -0.14 * e);
+      tuckHeadBone(
+        B.head,
+        accAfterSpine + neckYaw,
+        -0.36 * e + 0.025 * breathAmt,
+        0.46 * e,
+        -0.22 * e
+      );
+    } else {
+      // Maodie maps neck & head to the same bone; combine smoothly without double-rotating
+      tuckHeadBone(
+        B.head,
+        accAfterSpine,
+        -0.68 * e + 0.025 * breathAmt,
+        0.92 * e,
+        -0.24 * e
+      );
     }
-    this.rot(B.tail[0], 0.9 * k, wig * 1.5, 0.2 * k);
-    this.rot(B.tail[2], 0.35 * k, 0, 0);
-    this.rot(B.tail[4], 0.25 * k, 0, 0);
+
+    // Relaxed sleeping ears
+    if (B.earL) this.rotB(B.earL, -0.06 * e, 0, -0.22 * e);
+    if (B.earR) this.rotB(B.earR, -0.06 * e, 0, 0.22 * e);
+
+    // 3. Tuck all four paws neatly underneath / against the curled belly
+    for (const leg of this.legs) {
+      const s = leg.def.side;
+      if (leg.def.front) {
+        if (leg.scap) this.rotModel(leg.scap, -0.32 * e, 0, 0);
+        this.rotModel(leg.a, -0.92 * e, s * 0.18 * e, -s * 0.34 * e);
+        this.rotModel(leg.b, 1.55 * e, 0, -s * 0.18 * e);
+        this.rotModel(leg.c, 0.52 * e, 0, 0);
+      } else {
+        this.rotModel(leg.a, 1.12 * e, -s * 0.14 * e, -s * 0.36 * e);
+        this.rotModel(leg.b, -1.52 * e, 0, 0);
+        this.rotModel(leg.c, 1.02 * e, 0, 0);
+      }
+    }
+
+    // 4. Lower tail onto the floor (+pitch) and wrap snugly around -Z (-yaw) toward the nose
+    const tailPitches = [0.94, 0.26, 0.1, 0.04, 0.0, 0.0, 0.0];
+    const tailYaws = [-0.68, -0.62, -0.58, -0.52, -0.44, -0.34, -0.24];
+    const tailRolls = [0.14, 0.08, 0.02, 0, 0, 0, 0];
+    for (let i = 0; i < B.tail.length; i++) {
+      const pAng = (tailPitches[i] ?? 0) * e;
+      const tipBreath = i >= 3 ? 0.035 * breath * e : 0;
+      const yAng = (tailYaws[i] ?? -0.2) * e + tipBreath;
+      const rAng = (tailRolls[i] ?? 0) * e;
+      this.rotB(B.tail[i], pAng, yAng, rAng);
+    }
   }
 
   /**
@@ -2609,6 +2754,30 @@ export class QuadrupedGlbRig {
     }
     outPaw.y = Math.max(12, outPaw.y);
     return true;
+  }
+
+  /**
+   * Populates the mid-back dorsal surface position and orientation in `this.group`
+   * (`poseRoot`-local) space so wearable props (like the Healing Pack backpack) sit
+   * snugly on the cat's back across all animations and breeds.
+   */
+  public populateBackAnchorLocal(
+    outPos: THREE.Vector3,
+    outQuat: THREE.Quaternion
+  ): boolean {
+    if (!this.ready || !this.backAnchor) return false;
+    this.group.updateMatrixWorld(true);
+    this.backAnchor.getWorldPosition(outPos);
+    this.group.worldToLocal(outPos);
+    this.backAnchor.getWorldQuaternion(outQuat);
+    this.group.getWorldQuaternion(this.qWorld).invert();
+    outQuat.premultiply(this.qWorld);
+    return true;
+  }
+
+  /** Measured torso half-width in `poseRoot`-local units for fitting backpack straps. */
+  public getTorsoHalfWidthLocal(): number {
+    return this.backHalfWidth * this.profile.localScale;
   }
 
   public dispose(): void {

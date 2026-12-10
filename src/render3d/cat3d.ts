@@ -13,6 +13,7 @@ import { peeBeats, QuadrupedGlbRig } from './catGlbRig';
 import { charmBeats, hissBeats, rampageBeats, SCARE_PEE, SCRATCHER_RAMPAGE, yowlBeats } from '../skills';
 import { CocoGlbRig } from './cocoGlb';
 import { HanaGlbRig } from './hanaGlb';
+import { HealPackProp } from './healPackProp';
 import { MakiGlbRig } from './makiGlb';
 import { MaodieGlbRig } from './maodieGlb';
 import { MilkyGlbRig } from './milkyGlb';
@@ -375,7 +376,16 @@ export class PlushCat3D {
   private readonly shieldGems: THREE.Group;
   private readonly shieldBasicMats: THREE.MeshBasicMaterial[] = [];
 
-  // Dedicated 3D Healing Pack self-licking aura (coexists cleanly with Zoomies / Shield!)
+  // Dedicated 3D Healing Pack backpack (classic white + red cross worn on the cat's back)
+  // & self-licking healing aura (coexists cleanly with Zoomies / Shield!)
+  private readonly healPack = new HealPackProp();
+  private readonly backAnchorPosScratch = new THREE.Vector3();
+  private readonly backAnchorQuatScratch = new THREE.Quaternion();
+  private readonly packWorldPosScratch = new THREE.Vector3();
+  private readonly packLocalAuraScratch = new THREE.Vector3();
+  private readonly plushBackAnchor = new THREE.Object3D();
+  private readonly koSleepSprites: { sprite: THREE.Sprite; mat: THREE.SpriteMaterial }[] = [];
+
   private readonly healAuraGroup = new THREE.Group();
   private readonly healGroundRing: THREE.Mesh;
   private readonly healGroundRingMat: THREE.MeshBasicMaterial;
@@ -960,8 +970,12 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     this.root.add(this.poseRoot);
     this.poseRoot.add(this.plushGroup);
+    this.poseRoot.add(this.healPack.group);
     this.getOrCreateGlbRig(this.currentBreed);
     this.plushGroup.add(this.bodyGroup);
+
+    this.plushBackAnchor.position.set(-1.2, 10.0, 0);
+    this.bodyGroup.add(this.plushBackAnchor);
 
     const bodyFur = this.makeFurPart(sharedGeo.body, furTexture, 'body', look, 1.0);
     this.bodyGroup.add(bodyFur.mesh);
@@ -1549,42 +1563,46 @@ export class PlushCat3D {
     this.plushGroup.add(this.collarGroup);
 
     // -------------------------------------------------------------------------
-    // 4. KO Orbiting Dizzy Stars & Fishbone Halo
+    // 4. KO Cozy Floating "Zzz" Sleep Bubbles (matches curled-up sleeping KO pose)
     // -------------------------------------------------------------------------
-    const starMat = this.track(
-      new THREE.MeshStandardMaterial({
-        color: '#ffe066',
-        emissive: '#6b4e00',
-        roughness: 0.35,
-        metalness: 0.2,
-      })
-    );
+    const makeSleepZTexture = (): THREE.CanvasTexture => {
+      const S = 128;
+      const c = document.createElement('canvas');
+      c.width = S;
+      c.height = S;
+      const g = c.getContext('2d');
+      if (!g) throw new Error('2D context unavailable');
+      g.clearRect(0, 0, S, S);
+      g.font = '900 88px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.lineJoin = 'round';
+      g.lineWidth = 14;
+      g.strokeStyle = 'rgba(30, 41, 59, 0.85)';
+      g.strokeText('Z', S / 2, S / 2 + 4);
+      const grad = g.createLinearGradient(0, 22, 0, S - 22);
+      grad.addColorStop(0, '#e0f2fe');
+      grad.addColorStop(1, '#93c5fd');
+      g.fillStyle = grad;
+      g.fillText('Z', S / 2, S / 2 + 4);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    };
+    const sleepZTex = this.track(makeSleepZTexture());
     for (let i = 0; i < 3; i++) {
-      const sMesh = new THREE.Mesh(sharedGeo.star, starMat);
-      sMesh.rotation.x = Math.PI / 2;
-      this.koHaloGroup.add(sMesh);
+      const mat = this.track(
+        new THREE.SpriteMaterial({
+          map: sleepZTex,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        })
+      );
+      const sprite = new THREE.Sprite(mat);
+      this.koHaloGroup.add(sprite);
+      this.koSleepSprites.push({ sprite, mat });
     }
-    const fishBone = new THREE.Group();
-    const boneSpine = new THREE.Mesh(
-      this.track(new THREE.CapsuleGeometry(0.45, 7.5, 4, 8)),
-      whiskerMat
-    );
-    boneSpine.rotation.z = Math.PI / 2;
-    fishBone.add(boneSpine);
-    const ribGeo = this.track(new THREE.CapsuleGeometry(0.35, 3.6, 4, 6));
-    for (const rx of [-1.8, 0, 1.8]) {
-      const rib = new THREE.Mesh(ribGeo, whiskerMat);
-      rib.position.x = rx;
-      fishBone.add(rib);
-    }
-    const fishSkull = new THREE.Mesh(
-      this.track(new THREE.SphereGeometry(1.7, 10, 8)),
-      whiskerMat
-    );
-    fishSkull.position.x = 4.4;
-    fishBone.add(fishSkull);
-    fishBone.rotation.x = Math.PI / 2;
-    this.koHaloGroup.add(fishBone);
 
     this.koHaloGroup.visible = false;
     this.root.add(this.koHaloGroup);
@@ -1721,6 +1739,7 @@ export class PlushCat3D {
     this.headRollSpring.reset();
     this.headPitchSpring.reset();
     this.bellSpring.reset();
+    this.healPack.reset();
     for (const rig of Object.values(this.glbRigs)) {
       rig?.resetTransient();
     }
@@ -2119,19 +2138,15 @@ export class PlushCat3D {
       this.chirpMouthMesh.visible = false;
       this.currentSitAmount = 0;
 
-      this.koProgress = Math.min(1, this.koProgress + dt * 2.5);
+      // Cozy curled-up sleeping circle KO ("像猫睡觉一样盘成一个圈睡觉")
+      this.koProgress = Math.min(1, this.koProgress + dt * 1.9);
       const k = this.koProgress;
-      const ease = 1 - Math.pow(1 - k, 3);
-      const hop = Math.sin(k * Math.PI) * 11 * (1 - k * 0.35);
+      const ease = k * k * (3 - 2 * k);
+      const sleepBreath = Math.sin(time * 2.0 + p.id * 1.9);
+      const breathAmt = (sleepBreath * 0.5 + 0.5) * ease;
 
-      const koLiftY = activeGlbRig ? activeGlbRig.profile.koLift : 8.2;
-      const koRollX = activeGlbRig ? Math.PI * 0.5 : Math.PI * 0.96;
-      this.poseRoot.position.set(
-        jitterX,
-        catWorldY + (koLiftY * ease + hop) * baseS,
-        jitterZ
-      );
-      this.poseRoot.rotation.set(koRollX * ease, -p.facingAngle, 0.08 * ease);
+      this.poseRoot.position.set(jitterX, catWorldY, jitterZ);
+      this.poseRoot.rotation.set(0, -p.facingAngle, 0);
       this.poseRoot.scale.set(
         baseS * squashXZ,
         baseS * squashY,
@@ -2173,64 +2188,87 @@ export class PlushCat3D {
         });
       }
 
-      this.bodyGroup.position.set(-1, 0, 0);
-      this.bodyGroup.rotation.set(0, 0, 0);
-      this.bodyGroup.scale.set(1.06, 0.88, 1.08);
+      // Procedural plush cat: curled sleeping cinnamon-roll circle on the floor
+      this.bodyGroup.position.set(-1.5 * ease, 8.2 + 0.35 * breathAmt, 1.5 * ease);
+      this.bodyGroup.rotation.set(-0.14 * ease, 0.42 * ease, 0.06 * ease);
+      this.bodyGroup.scale.set(
+        0.96,
+        0.84 + 0.045 * breathAmt,
+        1.12 + 0.03 * breathAmt
+      );
 
-      const wiggle = Math.sin(time * 7.5 + p.id) * 0.05;
-      this.headPivot.position.set(13.5, 1.5, 0);
-      this.headPivot.rotation.set(0.52, 0.12, -0.18 + wiggle);
-      this.collarGroup.position.set(8.5, 1.2, 0);
+      this.headPivot.position.set(
+        THREE.MathUtils.lerp(12.2, 8.2, ease),
+        THREE.MathUtils.lerp(18.5, 7.8 + 0.25 * breathAmt, ease),
+        -8.2 * ease
+      );
+      this.headPivot.rotation.set(-0.22 * ease, 1.58 * ease, -0.32 * ease);
+      this.collarGroup.position.set(
+        THREE.MathUtils.lerp(8.8, 6.2, ease),
+        THREE.MathUtils.lerp(16.0, 7.6, ease),
+        -4.8 * ease
+      );
+      this.collarGroup.rotation.set(-0.12 * ease, 1.15 * ease, 0);
 
-      this.legs.forEach((leg, idx) => {
+      // Tuck all four paws neatly under the curled body
+      this.legs.forEach((leg) => {
         leg.pivot.visible = true;
         const side = leg.baseZ < 0 ? -1 : 1;
-        const flopWig = Math.sin(time * 6.5 + idx * 1.4) * 0.09;
-        leg.pivot.position.set(leg.baseX, -1.5, leg.baseZ * 0.92);
-        leg.pivot.rotation.set(
-          side * 0.32 * ease,
-          0,
-          (leg.front ? 0.25 : -0.22) + flopWig
+        leg.pivot.position.set(
+          leg.baseX * (1 - 0.32 * ease),
+          THREE.MathUtils.lerp(4.2, 3.0, ease),
+          leg.baseZ * (1 - 0.35 * ease)
         );
-        leg.pivot.scale.setScalar(1);
+        leg.pivot.rotation.set(
+          -side * 0.45 * ease,
+          0,
+          (leg.front ? -1.15 : 1.15) * ease
+        );
+        leg.pivot.scale.setScalar(1 - 0.14 * ease);
       });
 
+      // Wrap fluffy tail snugly around the curled side (-Z) toward the sleeping nose
       const tu = this.tailFur.handle.uniforms;
-      tu.uTailP0.value.set(-13, 0, 0);
-      tu.uTailP1.value.set(-20, 1.5, 3.5);
-      tu.uTailP2.value.set(-26, 2.2, 5.5);
-      tu.uTailP3.value.set(-30, 2.5, 2.5);
+      tu.uTailP0.value.set(-11, 5.2, -0.8);
+      tu.uTailP1.value.set(-12.5, 3.6, -12.0 * ease);
+      tu.uTailP2.value.set(-1.5 * ease, 3.2, -16.2 * ease);
+      tu.uTailP3.value.set(
+        9.2 * ease,
+        3.5 + 0.2 * breathAmt,
+        (-12.2 + 0.4 * sleepBreath) * ease
+      );
 
+      // Peaceful closed sleeping eyes & cozy calm mouth
       for (const eye of this.eyes) {
         eye.openGroup.visible = false;
-        eye.blinkMesh.visible = false;
+        eye.blinkMesh.visible = true;
         eye.hurtGroup.visible = false;
-        eye.koGroup.visible = true;
+        eye.koGroup.visible = false;
       }
-      this.calmMouthGroup.visible = false;
+      this.calmMouthGroup.visible = true;
       this.hissMouthGroup.visible = false;
       this.lickMouthGroup.visible = false;
-      this.blepMesh.visible = true;
+      this.blepMesh.visible = false;
 
-      this.koHaloGroup.visible = true;
-      this.koHaloGroup.position.set(
-        Math.cos(p.facingAngle) * 10 * baseS,
-        catWorldY + 29 * baseS,
-        Math.sin(p.facingAngle) * 10 * baseS
-      );
-      this.koHaloGroup.children.forEach((child, i) => {
-        const ang = time * 3.1 + (i * Math.PI * 2) / 4;
-        child.position.set(
-          Math.cos(ang) * 18 * baseS,
-          Math.sin(ang * 2) * 1.8,
-          Math.sin(ang) * 14 * baseS
-        );
-        child.rotation.z = ang + time * 1.5;
-        child.scale.setScalar(look.scale);
-      });
+      // Gently drifting pastel "Z z z" bubbles rising above the sleeping cat
+      this.koHaloGroup.visible = ease > 0.25;
+      this.koHaloGroup.position.set(0, catWorldY + 23 * baseS, 0);
+      for (let i = 0; i < this.koSleepSprites.length; i++) {
+        const entry = this.koSleepSprites[i];
+        const cycle = (time * 0.42 + i / this.koSleepSprites.length) % 1;
+        const swayX = (6 + Math.sin(cycle * Math.PI * 2 + i * 1.4) * 5.0) * baseS;
+        const driftZ = Math.cos(cycle * Math.PI * 1.5 + i) * 3.0 * baseS;
+        const riseY = cycle * 32 * baseS;
+        const env = Math.sin(cycle * Math.PI);
+        const sz = (6.2 + 6.2 * cycle) * baseS;
+        entry.sprite.position.set(swayX, riseY, driftZ);
+        entry.sprite.scale.set(sz, sz, 1);
+        entry.mat.opacity = env * 0.95 * ease;
+      }
 
-      this.contactShadow.scale.set(1.22 * look.scale, 0.95 * look.scale, 1);
-      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.92;
+      // Cozy round contact shadow beneath the curled sleeping circle
+      this.contactShadow.scale.set(1.12 * look.scale, 1.12 * look.scale, 1);
+      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.9;
     } else {
       this.koProgress = 0;
       this.koHaloGroup.visible = false;
@@ -3314,10 +3352,58 @@ export class PlushCat3D {
       }
     }
 
-    // Update matrices so claw-tip/throw-paw world positions and fur gravity droop are 100% current
+    // Mount & animate the classic white + red-cross Healing Pack backpack on the cat's back
+    // (automatically vanishes cleanly on KO so the sleeping cat curls up without a bag!)
+    let torsoHalfWidth = 10.6;
+    if (
+      activeGlbRig &&
+      activeGlbRig.populateBackAnchorLocal(
+        this.backAnchorPosScratch,
+        this.backAnchorQuatScratch
+      )
+    ) {
+      this.healPack.group.position.copy(this.backAnchorPosScratch);
+      this.healPack.group.quaternion.copy(this.backAnchorQuatScratch);
+      torsoHalfWidth = activeGlbRig.getTorsoHalfWidthLocal();
+    } else {
+      this.poseRoot.updateMatrixWorld(true);
+      this.plushBackAnchor.getWorldPosition(this.backAnchorPosScratch);
+      this.poseRoot.worldToLocal(this.backAnchorPosScratch);
+      this.plushBackAnchor.getWorldQuaternion(this.backAnchorQuatScratch);
+      this.poseRoot.getWorldQuaternion(this.worldQuatScratch).invert();
+      this.backAnchorQuatScratch.premultiply(this.worldQuatScratch);
+      this.healPack.group.position.copy(this.backAnchorPosScratch);
+      this.healPack.group.quaternion.copy(this.backAnchorQuatScratch);
+    }
+
+    const packCap = Math.max(1, p.healPackMax || cfg.tomeHealPackAmount);
+    const hasHealPack = alive && p.healPackRemaining > 0.01;
+    const packFill = hasHealPack ? clamp01(p.healPackRemaining / packCap) : 0;
+    const supineBlend =
+      bunnyActive &&
+      (p.bunnyKickPhase === 'kick' ||
+        p.bunnyKickPhase === 'whiff' ||
+        p.bunnyKickPhase === 'launch')
+        ? 1
+        : 0;
+    this.healPack.update({
+      hasPack: hasHealPack,
+      fillRatio: packFill,
+      isHealing: alive && p.isHealing,
+      alive,
+      speedRatio,
+      vz: p.vz,
+      hurt,
+      supineBlend,
+      torsoHalfWidth,
+      dt: animSimDt > 0 ? animSimDt : dt,
+      time,
+    });
+
+    // Update matrices so backpack/claw-tip/throw-paw world positions and fur gravity droop are 100% current
     this.updateBuffAuras(p, catWorldY, alive, time);
-    this.updateHealAura(heal, catWorldY, alive, time);
     this.root.updateMatrixWorld(true);
+    this.updateHealAura(heal, catWorldY, alive, time);
 
     // Populate live 3D world-space claw-tip positions for 4-claw scratch trail emitters!
     if (scratchU !== null && alive) {
@@ -3532,13 +3618,33 @@ export class PlushCat3D {
     this.healGroundRing.scale.setScalar(pulse * (0.75 + 0.25 * healBlend));
     this.healGroundRingMat.opacity = (0.48 + 0.18 * Math.sin(time * 4.2)) * healBlend;
 
+    // Emit rising healing '+' crosses directly from the worn medical backpack when visible
+    const hasPackPos = this.healPack.getTopWorldPos(this.packWorldPosScratch);
+    let ox = 0;
+    let oy = 12;
+    let oz = 0;
+    if (hasPackPos) {
+      this.healAuraGroup.updateMatrixWorld(true);
+      this.packLocalAuraScratch.copy(this.packWorldPosScratch);
+      this.healAuraGroup.worldToLocal(this.packLocalAuraScratch);
+      ox = this.packLocalAuraScratch.x;
+      oy = this.packLocalAuraScratch.y;
+      oz = this.packLocalAuraScratch.z;
+    }
+
     for (let i = 0; i < this.healCrosses.length; i++) {
       const entry = this.healCrosses[i];
-      const cycle = (time * 0.72 + i / this.healCrosses.length) % 1;
-      const ang = time * 1.45 + (i * Math.PI * 2) / this.healCrosses.length;
-      const rad = 22 + Math.sin(cycle * Math.PI) * 5.5;
-      const y = 7 + cycle * 44;
-      entry.group.position.set(Math.cos(ang) * rad, y, Math.sin(ang) * rad);
+      const cycle = (time * 0.78 + i / this.healCrosses.length) % 1;
+      const ang = time * 1.5 + (i * Math.PI * 2) / this.healCrosses.length;
+      const rad = hasPackPos
+        ? 5.5 + cycle * 11.5
+        : 22 + Math.sin(cycle * Math.PI) * 5.5;
+      const y = (hasPackPos ? oy : 7) + cycle * 38;
+      entry.group.position.set(
+        ox + Math.cos(ang) * rad,
+        y,
+        oz + Math.sin(ang) * rad
+      );
       entry.group.rotation.y = time * 1.8 + i;
       const env = Math.sin(cycle * Math.PI);
       entry.group.scale.setScalar((0.55 + 0.55 * env) * healBlend);
@@ -3548,6 +3654,7 @@ export class PlushCat3D {
 
   public dispose(): void {
     this.buffTimerArcMesh.geometry.dispose();
+    this.healPack.dispose();
     for (const rig of Object.values(this.glbRigs)) {
       rig?.dispose();
     }

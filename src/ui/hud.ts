@@ -13,8 +13,8 @@ type GestureSnapshots = ReturnType<GestureController['getSnapshots']>;
 
 /**
  * In-game DOM overlay: compact top-center round score and the round-over banner.
- * Per-player combat status (HP, energy, springs, skill, buffs, healing pack) lives
- * directly above each cat in `Overlay2DHud` so players never have to look away.
+ * Per-player combat status (HP, energy, springs, skill) lives directly above each cat
+ * in `Overlay2DHud` so players never have to look away; buffs & Healing Pack live on the 3D cat.
  */
 export class Hud {
   private readonly wins = PLAYER_IDS.map((id) => byId(`p${id + 1}-wins`));

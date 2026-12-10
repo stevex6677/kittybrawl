@@ -964,9 +964,9 @@ export class Overlay2DHud {
     // 1. Minimal, contextual overhead character status:
     //    - Always visible: Player tag + HP bar + 3 Toy Spring pips
     //    - Contextual (only when actionable): Energy bar (< 60% or eating),
-    //      Healing Pack (tiny emerald '+' dot when carried; draining strip only while grooming),
     //      Skill Orb (only when 100% ready, charging, or active).
-    //    - Active buffs (Zoomies / Nine Lives) are shown purely diegetically on the 3D cat.
+    //    - Active buffs (Zoomies / Nine Lives) and Healing Pack (worn medical backpack)
+    //      are shown purely diegetically on the 3D cat.
     const nowSec = performance.now() / 1000;
     for (const p of engine.players) {
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
@@ -980,7 +980,7 @@ export class Overlay2DHud {
         p.breed === 'pico';
       const breedScale = BREEDS[p.breed].scale;
       const baseOverhead =
-        p.hp <= 0 ? 42 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit;
+        p.hp <= 0 ? 52 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit;
       const overheadHeight = p.z + baseOverhead * overheadHeightScale(p) + this.buffBarLift[p.id];
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
@@ -1000,22 +1000,19 @@ export class Overlay2DHud {
       const enVis = this.energyBarVis[p.id];
       const showEnergy = enVis > 0.04;
       const enSlotH = showEnergy ? (barGap + barH) * enVis : 0;
-      const hasHealPack = p.hp > 0 && p.healPackRemaining > 0.01;
-      const showHealBar = hasHealPack && p.isHealing;
-      const healBarH = showHealBar ? 3.2 : 0;
-      const barsH = barH + enSlotH + (showHealBar ? barGap + healBarH : 0);
+      const barsH = barH + enSlotH;
       const ratio = clamp01(p.hp / Math.max(1, cfg.maxHp));
       const energyRatio = clamp01(p.energy / MAX_ENERGY);
 
       // Universal per-stat colors (identical across all players, clearly distinct from each other):
-      // HP = Crimson Red, Energy = Amber Gold, Healing Pack = Emerald Green,
+      // HP = Crimson Red, Energy = Amber Gold,
       // Toy Springs = Sky Blue, Skill = Gold (ready) / Magenta (active).
       const HP_TOP = '#ff5c72';
       const HP_BOT = '#dc2626';
       const ENERGY_COLOR = p.isEating ? '#fef08a' : energyRatio > 0.25 ? '#fbbf24' : '#f97316';
       const SPRING_COLOR = '#38bdf8';
 
-      // Dark pill backdrop for HP (+ contextual Energy / active Heal bar)
+      // Dark pill backdrop for HP (+ contextual Energy bar)
       ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
       ctx.beginPath();
       ctx.roundRect(-barW / 2 - 1.5, -1.5, barW + 3, barsH + 3, 4);
@@ -1061,22 +1058,6 @@ export class Overlay2DHud {
           }
         }
         ctx.restore();
-      }
-
-      // Contextual Healing Pack bar (shown ONLY while actively grooming)
-      if (showHealBar) {
-        const hpPackY = barH + enSlotH + barGap;
-        const packRatio = clamp01(
-          p.healPackRemaining / Math.max(1, p.healPackMax || cfg.tomeHealPackAmount)
-        );
-        ctx.fillStyle = 'rgba(52, 211, 153, 0.2)';
-        ctx.beginPath();
-        ctx.roundRect(-barW / 2, hpPackY, barW, healBarH, 1.5);
-        ctx.fill();
-        ctx.fillStyle = '#6ee7b7';
-        ctx.beginPath();
-        ctx.roundRect(-barW / 2, hpPackY, barW * packRatio, healBarH, 1.5);
-        ctx.fill();
       }
 
       // 3 Toy Spring ammo dots directly beneath the bar block (universal sky blue, no CD sweep)
@@ -1143,16 +1124,8 @@ export class Overlay2DHud {
 
       // Right side:
       // - Skill Orb: fills clockwise over time (violet -> glowing gold when ready -> magenta active)
-      // - Tiny emerald '+' dot ONLY when holding an unused Healing Pack (not currently grooming)
-      if (p.hp > 0) {
-        let nextX = barW / 2 + 7.5;
-        if (cfg.skillsEnabled && skillForBreed(p.breed) !== null) {
-          this.drawSkillDial(ctx, nextX, barsH / 2, p, cfg.skillHoldTime);
-          nextX += 11.5;
-        }
-        if (hasHealPack && !p.isHealing) {
-          this.drawHealPackDot(ctx, nextX, barsH / 2);
-        }
+      if (p.hp > 0 && cfg.skillsEnabled && skillForBreed(p.breed) !== null) {
+        this.drawSkillDial(ctx, barW / 2 + 7.5, barsH / 2, p, cfg.skillHoldTime);
       }
 
       // Optional Developer Telemetry readout tucked neatly underneath
@@ -1522,22 +1495,6 @@ export class Overlay2DHud {
       ctx.fillText('HOLD PAW TO EAT', 0, 18);
       ctx.restore();
     }
-  }
-
-  /** Tiny emerald '+' indicator shown beside the HP bar while carrying an unused Healing Pack. */
-  private drawHealPackDot(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-    const r = 4.2;
-    ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
-    ctx.beginPath();
-    ctx.arc(x, y, r + 1.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#34d399';
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x - 2.3, y - 0.75, 4.6, 1.5);
-    ctx.fillRect(x - 0.75, y - 2.3, 1.5, 4.6);
   }
 
   /** Skill orb shown ONLY when 100% ready (pulsing gold + white hold-charge ring) or active (draining magenta). */
