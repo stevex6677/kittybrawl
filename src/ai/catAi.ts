@@ -777,8 +777,9 @@ export class CatAiBrain {
     const skillKind = engine.config.skillsEnabled ? skillForBreed(me.breed) : null;
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
     const isSpotlightHana = me.skillActive === 'spotlight-charm';
+    const isRidingRoomba = me.skillActive === 'roomba-ride';
 
-    if (isGiantMocha || isSpotlightHana) {
+    if (isGiantMocha || isSpotlightHana || isRidingRoomba) {
       return { mode: 'fight' };
     }
 
@@ -934,6 +935,9 @@ export class CatAiBrain {
       case 'shadow-clones':
         // Split into 3 identical Yolos once within mid-range combat distance
         return dOpp <= 420;
+      case 'roomba-ride':
+        // Great anytime on the floor, especially when Energy is low or chasing down an opponent
+        return me.energy < 70 || dOpp > 90;
     }
   }
 
@@ -1271,6 +1275,7 @@ export class CatAiBrain {
 
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
     const isSpotlightHana = me.skillActive === 'spotlight-charm';
+    const isRidingRoomba = me.skillActive === 'roomba-ride';
     const meleeRange = isGiantMocha
       ? Math.max(engine.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
       : engine.config.meleeRange;
@@ -1313,6 +1318,7 @@ export class CatAiBrain {
     const rushOpponent =
       isGiantMocha ||
       isSpotlightHana ||
+      isRidingRoomba ||
       me.activeBuff === 'zoomies' ||
       opp.charmTimer > 0 ||
       opp.isEating ||

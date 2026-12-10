@@ -59,7 +59,13 @@ function loadBreeds(): CatBreed[] | null {
   const parsed = readStorageJson(BREEDS_STORAGE_KEY);
   if (!Array.isArray(parsed) || parsed.length !== PLAYER_IDS.length) return null;
   const migrated = parsed.map((b) =>
-    b === 'maine-coon' ? 'mocha' : b === 'ragdoll' ? 'coco' : b
+    b === 'maine-coon'
+      ? 'mocha'
+      : b === 'ragdoll'
+        ? 'coco'
+        : b === 'american-shorthair'
+          ? 'momo'
+          : b
   );
   if (migrated.every((b): b is CatBreed => BREED_ORDER.includes(b as CatBreed))) {
     return migrated;

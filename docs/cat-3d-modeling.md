@@ -314,7 +314,34 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 12. Historical Provenance: Milky v1 (Original Tripo Account IDs)
+## 12. Momo (Tenth Stylized Real-Life Cat — Classic Silver Tabby American Shorthair)
+
+**Momo** replaces the procedural `american-shorthair` slot using the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/momoGlb.ts`). Saved player selections referencing `'american-shorthair'` transparently migrate to `'momo'` in `src/ui/pauseMenu.ts`, while `src/audio/index.ts` retains `'american-shorthair'` as the string key for `VOICE_FALLBACK_BREED` so existing voice clips in `public/audio/cats/american-shorthair/` continue working for all breeds.
+
+### Provenance (Tripo Studio MCP)
+- **Reference photo:** `references/cats/momo/momo_ref.jpg`
+- **Stylized concept & cutout:** `references/cats/momo/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/momo/preprocessed/momo_v1_padded.png`, `1020×1020`).
+- **Portrait:** `public/models/momo-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `milky-portrait.png`, `coco-portrait.png`, and `pico-portrait.png`).
+
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
+|---|---|---|---|---|
+| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a25f1f-9c54-7692-8d0a-b7d982f3e5a0` | **Base Model ID:** `01a25f20-a971-71c9-af54-dc5a5707f3d2` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25f21-80c2-7a35-add4-b6ebf07f3d1f` | **Rigged Model ID:** `01a25f21-c94f-7c80-b170-d3168c885964` |
+| **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "momo"` | `01a25f22-2fc3-7d82-a6f1-50fe95d18d88` | **Export ID:** `01a25f22-4fe3-72b2-8a67-35048d2b84c3` (Meshopt `.glb`, downloaded to `public/models/momo.glb`) |
+
+### Asset & Rig Specifications (`public/models/momo.glb`, `src/render3d/momoGlb.ts`)
+- **File & Geometry:** `2.6 MB` (`2,729,540` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25f22-2fc3-7d82-a6f1-50fe95d18d88`), `23,883` vertices, `25,198` triangles, `52` bones, no baked clips.
+- **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.807]` (ear tips `0.710`, tail tip `0.807`), `Z ∈ [-0.188, +0.188]` (chubby cheek half-width `0.188`, torso `0.146`); already faces **`+X`** (`rotY = 0`).
+- **Scale & Shading Tuning:** `MOMO_LOCAL_SCALE = 60` (with `BREEDS.momo.scale = 1.02`, matching Milky's agile stature with classic American Shorthair plush cheeks), `MOMO_KO_LIFT = 0.178 * 60`, `sitFrontReach = 0.20`, `sitDrop = 0.25`, `bodyPivotY = 0.36`, `koPivotDrop = 0.33`, dielectric roughness `0.82`, linear albedo lift `RGB(1.12, 1.12, 1.12)` (keeps the frosty silver-white chest and paws crisp while keeping the high-contrast charcoal classic bull's-eye flank swirls bold under ACES Filmic), `disableMipmaps: true`. The generated head is already plump and spherical (`depth/width = 1.005`), so no `faceRound` override is needed.
+- **Verified Bone Quirks:**
+  - `tripoRoot` directly parents the lumbar spine (`tripoSpine_0`), both hind legs (`tripo1_Left/Right_Limb_0`), and the tail (`tripoTail_0`); mapping `spine0 = tripoSpine_0` and `spine1 = tripoSpine_1` keeps forward spine flex cleanly decoupled from the hips and tail.
+  - `tripoSpine_2` is the chest bridge carrying both front legs and the neck (`tripoHead_0`); the front scapulae are labeled `tripoSpine_3` (FL, `-Z`) and `bone_33` (FR, `+Z`), followed by `tripo0_Left_Limb_0..3` and `tripo0_Right_Limb_0..3` (complete symmetric 5-bone front chains).
+  - Neck / Head / Nose map to `tripoHead_0` / `tripoHead_2` / `bone_18` with `noseOffset: [-0.048, -0.015, -0.014]` so the virtual mouth/tongue anchor sits cleanly inside the snout `(0.430, 0.476, 0.000)` matching Milky and Pico. Individual ear bones map to `earL = bone_22` and `earR = tripoHead_3`.
+  - Hind legs (`tripo1_Left_Limb_0..3`, `tripo1_Right_Limb_0..3`) and tail (`tripoTail_0..4`, `bone_51`) are complete symmetric chains.
+
+---
+
+## 13. Historical Provenance: Milky v1 (Original Tripo Account IDs)
 
 The original photo-direct realistic Milky v1 assets remain in the connected **Tripo Studio personal account**:
 
@@ -327,7 +354,7 @@ The original photo-direct realistic Milky v1 assets remain in the connected **Tr
 
 ---
 
-## 13. Playbook: Modeling & Adding Another Real-Life Cat
+## 14. Playbook: Modeling & Adding Another Real-Life Cat
 
 ### Step 1 — Gather Reference Photos
 - Collect 2–4 well-lit photos covering the coat markings from the side, face/eyes close-up, chest, and back/spine stripe.

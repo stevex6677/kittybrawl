@@ -33,8 +33,8 @@ const ROSTER: RosterEntry[] = [...BREED_ORDER, RANDOM];
 const ASSET_BASE = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 const asset = (p: string) => `${ASSET_BASE}${p}`;
 
-/** Every breed with a 3D model (American Shorthair is still the procedural placeholder). */
-const MODEL_BREEDS = BREED_ORDER.filter((b) => b !== 'american-shorthair');
+/** Every breed now has a 3D model and portrait. */
+const MODEL_BREEDS = BREED_ORDER;
 const MODEL_FILES = MODEL_BREEDS.map((b) => `models/${b}.glb`);
 
 const TIPS = [

@@ -14,7 +14,7 @@ export type CatBreed =
   | 'pico'
   | 'didi'
   | 'yolo'
-  | 'american-shorthair';
+  | 'momo';
 
 export interface Vec2 {
   x: number;
@@ -189,6 +189,12 @@ export interface GameConfig {
   shadowCloneHp: number;
   /** Yolo's Shadow Clones: paw-swipe damage dealt by each shadow clone */
   shadowCloneDamage: number;
+  /** Momo's Roomba Ride: total duration of riding the robot vacuum (s) */
+  roombaDuration: number;
+  /** Momo's Roomba Ride: fixed movement speed multiplier of Max Speed (ignores Energy & floor slows) */
+  roombaSpeedMult: number;
+  /** Momo's Roomba Ride: bumper ram damage when colliding with an opponent at cruising speed */
+  roombaBumpDamage: number;
 
   // Map Bombs
   bombDamage: number;
@@ -562,6 +568,14 @@ export interface PlayerState {
   /** Cumulative HP restored by friendly Space Heaters this round */
   heaterHealedTotal: number;
 
+  // Momo's Roomba Ride (扫地机器人骑士)
+  /** Increments on every Roomba bumper ram hit (VFX, bumper recoil & callouts detect fresh bonks) */
+  roombaBumpCount: number;
+  /** Seconds since the last Roomba bumper impact (drives physical front-bumper spring recoil & LED flash) */
+  roombaBumpAge: number;
+  /** Increments when a Water Balloon short-circuits Momo's Roomba */
+  roombaZapCount: number;
+
   /** Last skill this cat cast and seconds since (banner keeps playing after short skills end) */
   lastSkillCast: CatSkillKind | null;
   skillCastAge: number;
@@ -578,7 +592,8 @@ export type CatSkillKind =
   | 'bunny-kick'
   | 'zoomies-yowl'
   | 'space-heater'
-  | 'shadow-clones';
+  | 'shadow-clones'
+  | 'roomba-ride';
 
 /** Didi's mini red-glowing parabolic Space Heater ("小太阳"): warms & restores HP + Energy to Didi & allies in range */
 export interface SpaceHeaterEntity {

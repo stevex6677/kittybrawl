@@ -18,6 +18,7 @@ import { ScarePee3D } from './scarePee3d';
 import { ShadowClones3D } from './shadowClones3d';
 import { ZoomiesYowl3D } from './zoomiesYowl3d';
 import { SpaceHeater3D } from './spaceHeater3d';
+import { Roomba3D } from './roomba3d';
 import { Overlay2DHud } from './overlay2d';
 import {
   IRenderer3D,
@@ -57,6 +58,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly zoomiesYowl: ZoomiesYowl3D;
   private readonly spaceHeaters: SpaceHeater3D;
   private readonly shadowClones: ShadowClones3D;
+  private readonly roombaVfx: Roomba3D;
   private readonly ambientMotes: GpuAmbientMotes3D;
   private readonly overlay: Overlay2DHud;
 
@@ -179,6 +181,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     );
     this.scene.add(this.shadowClones.root);
 
+    this.roombaVfx = new Roomba3D();
+    this.scene.add(this.roombaVfx.root);
+
     this.applyQualityPreset(this.quality);
     this.syncFromEngine(initialEngine);
     this.setVisible(true);
@@ -212,6 +217,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.hairballStorm.clearTransient(engine);
     this.scarePee.clearTransient(engine);
     this.shadowClones.clearTransient();
+    this.roombaVfx.clearTransient(engine);
     this.overlay.clearTransient(engine);
     this.cameraRig.reset();
   }
@@ -422,6 +428,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.bunnyKick.update(engine, simDt, this.time);
     this.zoomiesYowl.update(engine, this.time);
     this.spaceHeaters.update(engine, this.time);
+    this.roombaVfx.update(engine, simDt);
     this.shadowClones.update(engine, simDt, dt, this.time);
 
     // Yolo's Shadow Clones: smoothly dim the entire room's lighting & exposure
@@ -492,6 +499,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.zoomiesYowl.dispose();
     this.spaceHeaters.dispose();
     this.shadowClones.dispose();
+    this.roombaVfx.dispose();
     this.furTex.dispose();
     this.shadowTex.dispose();
     this.ambientMotes.dispose();

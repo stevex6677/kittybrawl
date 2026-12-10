@@ -142,23 +142,23 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
     tailRadius: 5.6,
     ruff: true,
   },
-  'american-shorthair': {
-    name: 'American Shorthair',
-    blurb: 'Silver tabby. Sleek, sturdy, always ready.',
-    scale: 1.0,
-    fluff: 0.12,
-    furLight: '#e9ebef',
-    furMid: '#aeb4be',
-    furDark: '#6c7380',
-    belly: '#f3f4f6',
-    stripe: '#33363e',
+  momo: {
+    name: 'Momo',
+    blurb: 'Classic silver tabby American Shorthair. Chubby cheeks, sage-green eyes, bold swirl coat.',
+    scale: 1.02,
+    fluff: 0.2,
+    furLight: '#f1f3f5',
+    furMid: '#c4c9cf',
+    furDark: '#696f78',
+    belly: '#f8f9fa',
+    stripe: '#23262b',
     point: null,
-    mitts: false,
-    eye: '#a8d64a',
-    eyeDark: '#4e7f16',
-    nose: '#ee8f9f',
+    mitts: true,
+    eye: '#9dc08b',
+    eyeDark: '#476139',
+    nose: '#c86a58',
     earTufts: false,
-    tailRadius: 3.7,
+    tailRadius: 4.5,
     ruff: false,
   },
   mocha: {
@@ -268,7 +268,7 @@ export const BREED_ORDER: CatBreed[] = [
   'pico',
   'didi',
   'yolo',
-  'american-shorthair',
+  'momo',
 ];
 
 const OUTLINE = '#3a2a33';
@@ -1328,6 +1328,7 @@ const PHOTO_PORTRAIT_FILES: Partial<Record<CatBreed, string>> = {
   pico: 'models/pico-portrait.png',
   didi: 'models/didi-portrait.png',
   yolo: 'models/yolo-portrait.png',
+  momo: 'models/momo-portrait.png',
 };
 
 const portraitImages = new Map<CatBreed, HTMLImageElement>();

@@ -104,6 +104,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   shadowClonesDuration: 9,
   shadowCloneHp: 15,
   shadowCloneDamage: 8,
+  roombaDuration: 11,
+  roombaSpeedMult: 1.2,
+  roombaBumpDamage: 10,
 
   // Bombs
   bombDamage: 28,

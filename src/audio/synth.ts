@@ -513,4 +513,37 @@ export const synth = {
     tone(ctx, out, 'triangle', 460, 145, 0.15, 0.13);
     tone(ctx, out, 'sine', 880, 330, 0.18, 0.06, 0.02);
   },
+
+  /** Cheerful robot-vacuum startup chime (C5-E5-G5-C6) + smooth brushless turbine spin-up */
+  roombaStart(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 523.25, 523.25, 0.075, 0.11, 0.0);
+    tone(ctx, out, 'sine', 659.25, 659.25, 0.075, 0.11, 0.07);
+    tone(ctx, out, 'sine', 783.99, 783.99, 0.085, 0.12, 0.14);
+    tone(ctx, out, 'triangle', 1046.5, 1046.5, 0.18, 0.12, 0.22);
+    // Smooth motor & suction spin-up whirr
+    tone(ctx, out, 'triangle', 140, 340, 0.36, 0.06, 0.08);
+    noiseBurst(ctx, out, 0.36, 'bandpass', 420, 1450, 0.08, 1.4, 0.08);
+  },
+
+  /** Spring-loaded bumper thock + cute 2-tone robot "beep-boop!" alert */
+  roombaBump(ctx: AudioContext, out: Out, hitCat: boolean): void {
+    tone(ctx, out, 'sine', 165, 58, 0.09, hitCat ? 0.18 : 0.12);
+    noiseBurst(ctx, out, 0.07, 'lowpass', 950, 260, hitCat ? 0.14 : 0.09, 0.9);
+    tone(ctx, out, 'sine', 880, 880, 0.065, 0.09, 0.03);
+    tone(ctx, out, 'sine', 660, 620, 0.09, 0.09, 0.1);
+  },
+
+  /** Descending robot power-down chime, or fizzy electric short-circuit zap on water balloon hit */
+  roombaEnd(ctx: AudioContext, out: Out, zapped: boolean): void {
+    if (zapped) {
+      noiseBurst(ctx, out, 0.28, 'bandpass', 2400, 600, 0.2, 2.4);
+      tone(ctx, out, 'sawtooth', 720, 190, 0.14, 0.09, 0.0);
+      tone(ctx, out, 'sawtooth', 540, 110, 0.18, 0.08, 0.12);
+      return;
+    }
+    tone(ctx, out, 'sine', 783.99, 783.99, 0.08, 0.09, 0.0);
+    tone(ctx, out, 'sine', 659.25, 659.25, 0.08, 0.09, 0.08);
+    tone(ctx, out, 'sine', 523.25, 490, 0.16, 0.09, 0.16);
+    tone(ctx, out, 'triangle', 320, 110, 0.26, 0.05, 0.04);
+  },
 };

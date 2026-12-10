@@ -121,6 +121,8 @@ export class Overlay2DHud {
   private lastBunnyWhiffCount: [number, number] = [0, 0];
   private lastCharmedCount: [number, number] = [0, 0];
   private lastCharmBreakCount: [number, number] = [0, 0];
+  private lastRoombaBumpCount: [number, number] = [0, 0];
+  private lastRoombaZapCount: [number, number] = [0, 0];
   private seenSlamWaves = new Set<number>();
   private confusedWordCooldown: [number, number] = [0, 0];
 
@@ -212,6 +214,45 @@ export class Overlay2DHud {
     this.seenSlamWaves = new Set(engine.slamWaves.map((w) => w.id));
     this.lastCharmedCount = [engine.players[0].charmedCount, engine.players[1].charmedCount];
     this.lastCharmBreakCount = [engine.players[0].charmBreakCount, engine.players[1].charmBreakCount];
+    this.lastRoombaBumpCount = [engine.players[0].roombaBumpCount, engine.players[1].roombaBumpCount];
+    this.lastRoombaZapCount = [engine.players[0].roombaZapCount, engine.players[1].roombaZapCount];
+  }
+
+  /** Momo's Roomba Ride comic callouts on bumper rams and water-balloon short-circuits. */
+  private updateRoombaEvents(engine: GameEngine): void {
+    const bumpWords = ['BEEP-BOOP!', 'BONK!', 'HONK!', 'SWEEP!'];
+    for (const p of engine.players) {
+      if (p.roombaBumpCount > this.lastRoombaBumpCount[p.id]) {
+        this.lastRoombaBumpCount[p.id] = p.roombaBumpCount;
+        this.shake = Math.max(this.shake, 4.5);
+        this.texts.push({
+          worldX: p.pos.x + Math.cos(p.facingAngle) * 24,
+          worldY: p.z + 64,
+          worldZ: p.pos.y + Math.sin(p.facingAngle) * 24,
+          vx: (Math.random() - 0.5) * 20,
+          text: this.pick(bumpWords),
+          color: '#6ef7e4',
+          life: 0,
+          max: 0.85,
+          comic: true,
+        });
+      }
+      if (p.roombaZapCount > this.lastRoombaZapCount[p.id]) {
+        this.lastRoombaZapCount[p.id] = p.roombaZapCount;
+        this.shake = Math.max(this.shake, 7.5);
+        this.texts.push({
+          worldX: p.pos.x,
+          worldY: p.z + 78,
+          worldZ: p.pos.y,
+          vx: 0,
+          text: 'SHORT CIRCUIT!',
+          color: '#fde047',
+          life: 0,
+          max: 1.15,
+          comic: true,
+        });
+      }
+    }
   }
 
   /** Lovesick words when a cat gets charmed, a startled one when it snaps out of it. */
@@ -332,7 +373,7 @@ export class Overlay2DHud {
         ctx.fill();
       }
       // Countdown badge over the HP bar
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi', 'yolo'].includes(p.breed);
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi', 'yolo', 'momo'].includes(p.breed);
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
@@ -771,6 +812,7 @@ export class Overlay2DHud {
     this.updateHissEvents(engine, simDt);
     this.updateBonkEvents(engine);
     this.updateCharmEvents(engine);
+    this.updateRoombaEvents(engine);
     this.updateBunnyKickEvents(engine);
 
     // Pop a joyful dinner-bell callout whenever the Automatic Feeder starts dispensing food
@@ -1059,7 +1101,8 @@ export class Overlay2DHud {
         p.breed === 'coco' ||
         p.breed === 'pico' ||
         p.breed === 'didi' ||
-        p.breed === 'yolo';
+        p.breed === 'yolo' ||
+        p.breed === 'momo';
       const breedScale = BREEDS[p.breed].scale;
       const baseOverhead =
         p.hp <= 0 ? 52 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit;
@@ -1736,7 +1779,7 @@ export class Overlay2DHud {
       }
 
       // Badge: swapped arrows with a draining ring and seconds left
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi', 'yolo'].includes(p.breed);
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi', 'yolo', 'momo'].includes(p.breed);
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
@@ -1901,6 +1944,7 @@ export class Overlay2DHud {
     const yowl = kind === 'zoomies-yowl';
     const heater = kind === 'space-heater';
     const shadow = kind === 'shadow-clones';
+    const roomba = kind === 'roomba-ride';
     const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
     g.addColorStop(
       0,
@@ -1920,6 +1964,8 @@ export class Overlay2DHud {
                     ? '#fff5e6'
                     : shadow
                       ? '#fef9c3'
+                      : roomba
+                        ? '#e8fffb'
                     : '#ffffff'
     );
     g.addColorStop(
@@ -1940,6 +1986,8 @@ export class Overlay2DHud {
                     ? '#ff7a3d'
                     : shadow
                       ? '#facc15'
+                      : roomba
+                        ? '#38f2d8'
                     : '#d9d0c4'
     );
     g.addColorStop(
@@ -1960,6 +2008,8 @@ export class Overlay2DHud {
                     ? '#d62828'
                     : shadow
                       ? '#7c3aed'
+                      : roomba
+                        ? '#0b8f8c'
                     : '#8b857e'
     );
     ctx.fillStyle = g;
@@ -1985,6 +2035,8 @@ export class Overlay2DHud {
                 ? '老吴~ 老吴~! TEAM ZOOMIES!'
                 : heater
                   ? 'SO WARM~ STAY IN THE RING!'
+                  : roomba
+                    ? '1.2× CRUISE CONTROL! HONK HONK!'
                   : 'WATCH THE SHADOWS!';
       if (hiss) {
         const caught = engine.players.some((o) => o.id !== caster.id && o.reversedTimer > 0);
@@ -2008,6 +2060,8 @@ export class Overlay2DHud {
                   ? '#ffe08a'
                   : heater
                     ? '#ffd4a3'
+                    : roomba
+                      ? '#a7fff2'
                     : '#ffe7b3';
       ctx.fillText(hint, 0, size * 0.68);
     }
