@@ -259,7 +259,35 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 10. Yolo (Eighth Stylized Real-Life Cat — Velvet Black Shorthair)
+## 10. Didi (Eighth Stylized Real-Life Cat — Bicolor Devon Rex)
+
+**Didi** (德文猫 / 德文卷毛猫) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/didiGlb.ts`), preserving the owner photo's oversized bat-like Devon Rex ears, large round slate-blue-grey eyes, crisp white inverted-V muzzle blaze, baby-pink nose, wavy espresso-black rex coat, white chest bib, and four plump white mittens.
+
+### Provenance (Tripo Studio MCP)
+- **Reference photo:** `references/cats/didi/didi_ref.jpg`
+- **Stylized concept & cutout:** `references/cats/didi/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/didi/preprocessed/didi_v1_padded.png`, `1018×1018`).
+- **Portrait:** `public/models/didi-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `milky-portrait.png`, `coco-portrait.png`, and `pico-portrait.png`).
+
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
+|---|---|---|---|---|
+| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a25f1d-b655-75a4-982d-41e016569e63` | **Base Model ID:** `01a25f1e-d37b-7c68-b1d3-8f9af0a34f28` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25f20-87d9-7671-89f3-e370ad09854c` | **Rigged Model ID:** `01a25f21-140c-7677-aca1-9943275700f7` |
+| **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "didi"` | `01a25f21-4a64-7950-a38a-cb514b5e679c` | **Export ID:** `01a25f21-6667-7eab-b15e-64b3539a6596` (Meshopt `.glb`, downloaded to `public/models/didi.glb`) |
+
+### Asset & Rig Specifications (`public/models/didi.glb`, `src/render3d/didiGlb.ts`)
+- **File & Geometry:** `2.0 MB` (`2,143,324` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25f21-4a64-7950-a38a-cb514b5e679c`), `23,959` vertices, `26,124` triangles, `42` bones, no baked clips.
+- **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.756]` (Devon Rex ear tips `0.732`, tail tip `0.756`), `Z ∈ [-0.212, +0.212]` (ear/cheek half-width `0.212`, sleek torso `0.149`); already faces **`+X`** (`rotY = 0`).
+- **Scale & Shading Tuning:** `DIDI_LOCAL_SCALE = 59` (with `BREEDS.didi.scale = 1.0`, matching sleek Milky's height with a slimmer Devon Rex build), `DIDI_KO_LIFT = 0.162 * 59`, `sitFrontReach = 0.19`, `sitDrop = 0.24`, `bodyPivotY = 0.38`, `koPivotDrop = 0.32`, dielectric roughness `0.82`, warm linear albedo lift `RGB(1.36, 1.32, 1.28)` so her dark wavy espresso-black coat stays readable without blowing out the snow-white blaze, chest bib, or four mittens, `disableMipmaps: true`. The head is plump and spherical in side profile (`depth/width = 0.824`), so no `faceRound` override is required.
+- **Verified Bone Quirks:**
+  - `tripoSpine_0` is the **pelvis/hub** carrying both hind legs and the mislabeled mid-back/chest spine (`tripo0_Left_Limb_0` mid-back → `tripo0_Left_Limb_1` upper-chest bridge carrying both front legs and `tripoHead_0`).
+  - `tripoHead_0` is the combined neck/skull pivot carrying all facial bones (`bone_7..19`) and both articulated Devon Rex ear chains (`earL = tripoHead_1`, `earR = bone_10`); mapping `spine0 = tripo0_Left_Limb_0`, `spine1 = tripo0_Left_Limb_1`, `neck = head = tripoHead_0`, and `nose = bone_8` (interior chin/mouth anchor) keeps gaze stabilization decoupled from the front legs and places the treat-licking tongue cleanly inside the mouth.
+  - Front legs (`bone_20..23` FL `-Z`, `bone_24..27` FR `+Z`) are 4-bone `[scapula, shoulder, elbow, wrist]` chains omitting a terminal toe bone (mitten vertices are skinned to `bone_23` / `bone_27` at `y = 0.0522`), resolved via `virtualTipOffset: [0.05, -0.0522, ±0.002]`.
+  - Hind legs (`tripo1_Left_Limb_0..3` HL `-Z`, `tripo0_Right_Limb_0..3` HR `+Z`) are complete symmetric 4-bone chains.
+  - Tail (`tripoTail_0..4`) is a clean 5-bone chain parented to `tripoRoot`. Its unused child `bone_41` accidentally received stray skin weights on 117 left-ear vertices (`~0.81` model units away), so `DIDI_PROFILE.stripRemoteBoneWeights` strips `bone_41` influence beyond `0.35` model units and renormalizes the remaining ear weights on template load.
+
+---
+
+## 11. Yolo (Ninth Stylized Real-Life Cat — Velvet Black Shorthair)
 
 **Yolo** was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/yoloGlb.ts`), preserving the reference photo's chubby plush black cheeks, bright pale golden-yellow wide eyes, charcoal-black nose, dark muted inner ears, and solid deep obsidian-velvet coat.
 
@@ -286,7 +314,7 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 11. Historical Provenance: Milky v1 (Original Tripo Account IDs)
+## 12. Historical Provenance: Milky v1 (Original Tripo Account IDs)
 
 The original photo-direct realistic Milky v1 assets remain in the connected **Tripo Studio personal account**:
 
@@ -299,7 +327,7 @@ The original photo-direct realistic Milky v1 assets remain in the connected **Tr
 
 ---
 
-## 12. Playbook: Modeling & Adding Another Real-Life Cat
+## 13. Playbook: Modeling & Adding Another Real-Life Cat
 
 ### Step 1 — Gather Reference Photos
 - Collect 2–4 well-lit photos covering the coat markings from the side, face/eyes close-up, chest, and back/spine stripe.

@@ -12,6 +12,7 @@ export type CatBreed =
   | 'mocha'
   | 'coco'
   | 'pico'
+  | 'didi'
   | 'yolo'
   | 'american-shorthair';
 
@@ -174,6 +175,14 @@ export interface GameConfig {
   bunnyKickDuration: number;
   /** Pico's Zoomies Yowl: duration of the Zoomies Fury buff granted to Pico and teammates (s) */
   zoomiesYowlDuration: number;
+  /** Didi's Space Heater: how long the mini space heater stays lit (s) */
+  spaceHeaterDuration: number;
+  /** Didi's Space Heater: radius of the warm healing & energy circle (px) */
+  spaceHeaterRadius: number;
+  /** Didi's Space Heater: HP restored per second to Didi & allies inside the circle */
+  spaceHeaterHealRate: number;
+  /** Didi's Space Heater: Energy restored per second to Didi & allies inside the circle */
+  spaceHeaterEnergyRate: number;
   /** Yolo's Shadow Clones: how long the arena stays darkened and clones remain active (s) */
   shadowClonesDuration: number;
   /** Yolo's Shadow Clones: true hidden HP of each clone (overhead bar still mirrors real Yolo!) */
@@ -545,6 +554,14 @@ export interface PlayerState {
   /** Seconds since this cat last took a Bunny Kick thump (drives recoil jolt) */
   bunnyKickHitAge: number;
 
+  // Didi's Space Heater (小太阳)
+  /** > 0 while this cat is basking in a friendly Space Heater circle (visual warmth glow) */
+  heaterWarmTimer: number;
+  /** Increments periodically while receiving HP or Energy inside a friendly Space Heater */
+  heaterPulseCount: number;
+  /** Cumulative HP restored by friendly Space Heaters this round */
+  heaterHealedTotal: number;
+
   /** Last skill this cat cast and seconds since (banner keeps playing after short skills end) */
   lastSkillCast: CatSkillKind | null;
   skillCastAge: number;
@@ -560,7 +577,25 @@ export type CatSkillKind =
   | 'spotlight-charm'
   | 'bunny-kick'
   | 'zoomies-yowl'
+  | 'space-heater'
   | 'shadow-clones';
+
+/** Didi's mini red-glowing parabolic Space Heater ("小太阳"): warms & restores HP + Energy to Didi & allies in range */
+export interface SpaceHeaterEntity {
+  id: number;
+  ownerId: PlayerId;
+  pos: Vec2;
+  /** Surface height under the heater (0 = floor) */
+  z: number;
+  /** Initial facing direction of the parabolic reflector dish (radians) */
+  facingAngle: number;
+  /** Warmth circle radius (px) */
+  radius: number;
+  /** Seconds elapsed since switched on */
+  timer: number;
+  /** Total active duration (s) */
+  duration: number;
+}
 
 /** One AI-driven decoy spawned by Yolo's Shadow Clones skill. */
 export interface ShadowCloneState {

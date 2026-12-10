@@ -12,6 +12,7 @@ import {
 import { peeBeats, QuadrupedGlbRig } from './catGlbRig';
 import { charmBeats, hissBeats, rampageBeats, SCARE_PEE, SCRATCHER_RAMPAGE, yowlBeats } from '../skills';
 import { CocoGlbRig } from './cocoGlb';
+import { DidiGlbRig } from './didiGlb';
 import { HanaGlbRig } from './hanaGlb';
 import { HealPackProp } from './healPackProp';
 import { MakiGlbRig } from './makiGlb';
@@ -1688,6 +1689,7 @@ export class PlushCat3D {
       breed !== 'mocha' &&
       breed !== 'coco' &&
       breed !== 'pico' &&
+      breed !== 'didi' &&
       breed !== 'yolo'
     ) {
       return null;
@@ -1709,7 +1711,9 @@ export class PlushCat3D {
                     ? new CocoGlbRig()
                     : breed === 'pico'
                       ? new PicoGlbRig()
-                      : new YoloGlbRig();
+                      : breed === 'didi'
+                        ? new DidiGlbRig()
+                        : new YoloGlbRig();
       this.poseRoot.add(rig.group);
       this.glbRigs[breed] = rig;
     }
@@ -2067,6 +2071,10 @@ export class PlushCat3D {
     const yowlT = alive && p.skillActive === 'zoomies-yowl' ? p.skillTimer : -1;
     const yb = yowlBeats(yowlT);
 
+    // Didi's Space Heater ("小太阳"): snappy placement pose + cozy warmth glow inside friendly ring
+    const heaterPlaceT = alive && p.skillActive === 'space-heater' ? p.skillTimer : -1;
+    const heaterWarm = alive ? clamp01(p.heaterWarmTimer / 0.22) : 0;
+
     // Subtle low-energy fatigue factor (0 when energy >= 30, rises gently to 1 at 0)
     const tired = alive ? clamp01((30 - p.energy) / 30) : 0;
 
@@ -2079,7 +2087,7 @@ export class PlushCat3D {
       this.idleSettleTimer = 1;
     } else if (
       isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
-      yowlT >= 0 || rampaging || diva || bunnyActive || bunnyGrabbed
+      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || diva || bunnyActive || bunnyGrabbed
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -2097,6 +2105,7 @@ export class PlushCat3D {
           startle <= 0.05 &&
           hissT < 0 &&
           yowlT < 0 &&
+          heaterPlaceT < 0 &&
           !rampaging &&
           !diva &&
           !bunnyActive &&
@@ -3325,6 +3334,8 @@ export class PlushCat3D {
           scared,
           hissT,
           yowlT,
+          heaterPlaceT,
+          heaterWarm,
           confused,
           rampage: rampaging
             ? {
@@ -3525,6 +3536,7 @@ export class PlushCat3D {
       p.breed === 'mocha' ||
       p.breed === 'coco' ||
       p.breed === 'pico' ||
+      p.breed === 'didi' ||
       p.breed === 'yolo';
     const breedScale = BREEDS[p.breed].scale;
     const headFwd = isGlbCat ? 6 : 12 * (1 - sit * 0.45);

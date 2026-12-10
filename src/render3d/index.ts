@@ -17,6 +17,7 @@ import { Spotlight3D } from './spotlight3d';
 import { ScarePee3D } from './scarePee3d';
 import { ShadowClones3D } from './shadowClones3d';
 import { ZoomiesYowl3D } from './zoomiesYowl3d';
+import { SpaceHeater3D } from './spaceHeater3d';
 import { Overlay2DHud } from './overlay2d';
 import {
   IRenderer3D,
@@ -54,6 +55,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly spotlight: Spotlight3D;
   private readonly bunnyKick: BunnyKick3D;
   private readonly zoomiesYowl: ZoomiesYowl3D;
+  private readonly spaceHeaters: SpaceHeater3D;
   private readonly shadowClones: ShadowClones3D;
   private readonly ambientMotes: GpuAmbientMotes3D;
   private readonly overlay: Overlay2DHud;
@@ -166,6 +168,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     this.zoomiesYowl = new ZoomiesYowl3D();
     this.scene.add(this.zoomiesYowl.root);
+
+    this.spaceHeaters = new SpaceHeater3D();
+    this.scene.add(this.spaceHeaters.root);
 
     this.shadowClones = new ShadowClones3D(
       this.sharedCatGeo,
@@ -416,6 +421,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.spotlight.update(engine, this.time);
     this.bunnyKick.update(engine, simDt, this.time);
     this.zoomiesYowl.update(engine, this.time);
+    this.spaceHeaters.update(engine, this.time);
     this.shadowClones.update(engine, simDt, dt, this.time);
 
     // Yolo's Shadow Clones: smoothly dim the entire room's lighting & exposure
@@ -484,6 +490,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.spotlight.dispose();
     this.bunnyKick.dispose();
     this.zoomiesYowl.dispose();
+    this.spaceHeaters.dispose();
     this.shadowClones.dispose();
     this.furTex.dispose();
     this.shadowTex.dispose();

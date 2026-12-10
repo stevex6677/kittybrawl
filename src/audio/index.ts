@@ -49,6 +49,7 @@ const BREED_PITCH: Record<string, number> = {
   mocha: 0.84,
   coco: 1.16,
   pico: 0.94,
+  didi: 1.22,
   yolo: 0.98,
   'american-shorthair': 1,
 };
@@ -616,6 +617,27 @@ export class SoundEffects implements SoundHooks {
       );
       this.duck(6, 0.85);
     }
+  };
+
+  /** Didi sets down & clicks ON her red-glowing mini Space Heater ("小太阳") */
+  public onSpaceHeaterPlace = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/space-heater-place',
+      { group: 'sfx', x: ev.x, volume: 0.85, jitter: 0.04 },
+      synth.spaceHeaterPlace
+    );
+    this.duck(2.5, 0.4);
+  };
+
+  /** Soft cozy chime pulse while Didi or an ally recovers HP/Energy inside a Space Heater */
+  public onSpaceHeaterPulse = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/space-heater-pulse',
+      { group: 'sfx', x: ev.x, volume: 0.35, jitter: 0.08 },
+      synth.spaceHeaterPulse
+    );
   };
 
   /** Cartoon "wah-wah-wahhh" for a cat whose controls just got scrambled */
