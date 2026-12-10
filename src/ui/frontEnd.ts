@@ -33,9 +33,9 @@ const ROSTER: RosterEntry[] = [...BREED_ORDER, RANDOM];
 const ASSET_BASE = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 const asset = (p: string) => `${ASSET_BASE}${p}`;
 
-const MODEL_FILES = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico'].map(
-  (n) => `models/${n}.glb`
-);
+/** Every breed with a 3D model (American Shorthair is still the procedural placeholder). */
+const MODEL_BREEDS = BREED_ORDER.filter((b) => b !== 'american-shorthair');
+const MODEL_FILES = MODEL_BREEDS.map((b) => `models/${b}.glb`);
 
 const TIPS = [
   'Hold <b>Special</b> when your skill meter glows to unleash your cat’s signature move.',
@@ -347,7 +347,7 @@ export class FrontEnd {
       'ui/menu-bg.webp',
       'ui/logo.webp',
       ...ARENA_MAPS.map((m) => `ui/arena-${m.id}.webp`),
-      ...BREED_ORDER.filter((b) => b !== 'american-shorthair').map((b) => `models/${b}-portrait.png`),
+      ...MODEL_BREEDS.map((b) => `models/${b}-portrait.png`),
     ];
     const work: Promise<void>[] = [];
     const engineProgress = track('Warming up the 3D engine…', 6);

@@ -4093,8 +4093,12 @@ body.fe-results .hud {
 /* Fighter select --------------------------------------------------------- */
 .fe-roster {
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  /* 10 cats + Random = two balanced rows (6 + 5) */
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
+  /* Card height follows width: cap by viewport height so short screens keep room for the panels */
+  width: min(100%, 125vh);
+  margin: 0 auto;
 }
 
 .fe-card {
@@ -4698,7 +4702,6 @@ body.fe-results .hud {
 
 @media (max-width: 1100px) {
   .fe-roster {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
     row-gap: 18px;
   }
   .fe-stage-grid {
