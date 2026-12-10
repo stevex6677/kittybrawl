@@ -12,6 +12,7 @@ export type CatBreed =
   | 'mocha'
   | 'coco'
   | 'pico'
+  | 'didi'
   | 'american-shorthair';
 
 export interface Vec2 {
@@ -173,6 +174,14 @@ export interface GameConfig {
   bunnyKickDuration: number;
   /** Pico's Zoomies Yowl: duration of the Zoomies Fury buff granted to Pico and teammates (s) */
   zoomiesYowlDuration: number;
+  /** Didi's Space Heater: how long the mini space heater stays lit (s) */
+  spaceHeaterDuration: number;
+  /** Didi's Space Heater: radius of the warm healing & energy circle (px) */
+  spaceHeaterRadius: number;
+  /** Didi's Space Heater: HP restored per second to Didi & allies inside the circle */
+  spaceHeaterHealRate: number;
+  /** Didi's Space Heater: Energy restored per second to Didi & allies inside the circle */
+  spaceHeaterEnergyRate: number;
 
   // Map Bombs
   bombDamage: number;
@@ -538,6 +547,14 @@ export interface PlayerState {
   /** Seconds since this cat last took a Bunny Kick thump (drives recoil jolt) */
   bunnyKickHitAge: number;
 
+  // Didi's Space Heater (小太阳)
+  /** > 0 while this cat is basking in a friendly Space Heater circle (visual warmth glow) */
+  heaterWarmTimer: number;
+  /** Increments periodically while receiving HP or Energy inside a friendly Space Heater */
+  heaterPulseCount: number;
+  /** Cumulative HP restored by friendly Space Heaters this round */
+  heaterHealedTotal: number;
+
   /** Last skill this cat cast and seconds since (banner keeps playing after short skills end) */
   lastSkillCast: CatSkillKind | null;
   skillCastAge: number;
@@ -552,7 +569,25 @@ export type CatSkillKind =
   | 'scratcher-rampage'
   | 'spotlight-charm'
   | 'bunny-kick'
-  | 'zoomies-yowl';
+  | 'zoomies-yowl'
+  | 'space-heater';
+
+/** Didi's mini red-glowing parabolic Space Heater ("小太阳"): warms & restores HP + Energy to Didi & allies in range */
+export interface SpaceHeaterEntity {
+  id: number;
+  ownerId: PlayerId;
+  pos: Vec2;
+  /** Surface height under the heater (0 = floor) */
+  z: number;
+  /** Initial facing direction of the parabolic reflector dish (radians) */
+  facingAngle: number;
+  /** Warmth circle radius (px) */
+  radius: number;
+  /** Seconds elapsed since switched on */
+  timer: number;
+  /** Total active duration (s) */
+  duration: number;
+}
 
 /** Expanding 360° sound-wave ring from Pico's "老吴老吴" Zoomies Yowl (visual; buff lands on beat 2) */
 export interface YowlWave {

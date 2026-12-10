@@ -901,6 +901,12 @@ export class CatAiBrain {
       case 'zoomies-yowl':
         // Cast at safe breathing room when not already riding a long Zoomies Fury buff
         return !(me.activeBuff === 'zoomies' && me.buffTimer > 3) && dOpp > 105;
+      case 'space-heater':
+        // Place Space Heater when missing HP/Energy or with comfortable space and no active heater
+        return (
+          !engine.spaceHeaters.some((h) => h.ownerId === me.id) &&
+          (me.hp < engine.config.maxHp * 0.9 || me.energy < 80 || dOpp > 120)
+        );
     }
   }
 
@@ -1271,6 +1277,12 @@ export class CatAiBrain {
     }
 
     // 2. Desired positioning goal
+    const friendlyHeater = engine.spaceHeaters.find((h) => h.ownerId === me.id);
+    const wantWarmth =
+      !!friendlyHeater &&
+      (me.hp < engine.config.maxHp * 0.92 || me.energy < 82) &&
+      opp.hp > engine.config.meleeDamage * 1.1;
+
     const rushOpponent =
       isGiantMocha ||
       isSpotlightHana ||
@@ -1278,11 +1290,22 @@ export class CatAiBrain {
       opp.charmTimer > 0 ||
       opp.isEating ||
       opp.isHealing ||
+      opp.heaterWarmTimer > 0 ||
       isPlantedNow(opp) ||
       opp.hp <= engine.config.meleeDamage * 1.1;
 
     let moveGoal: Vec2;
-    if (rushOpponent || !clearLOS) {
+    if (wantWarmth && friendlyHeater) {
+      // Classic Devon Rex: stay cozy inside the Space Heater ring while facing/fighting the intruder
+      const dx = opp.pos.x - friendlyHeater.pos.x;
+      const dy = opp.pos.y - friendlyHeater.pos.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const holdR = Math.min(d, friendlyHeater.radius * 0.62);
+      moveGoal = clampToArena(engine.arena, {
+        x: friendlyHeater.pos.x + (dx / d) * holdR,
+        y: friendlyHeater.pos.y + (dy / d) * holdR,
+      });
+    } else if (rushOpponent || !clearLOS) {
       moveGoal = opp.pos;
     } else if (dOpp > 155) {
       const tang = { x: -dirToOpp.y * this.strafeSign, y: dirToOpp.x * this.strafeSign };
