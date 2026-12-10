@@ -12,6 +12,7 @@ import {
 import { peeBeats, QuadrupedGlbRig } from './catGlbRig';
 import { charmBeats, hissBeats, rampageBeats, SCARE_PEE, SCRATCHER_RAMPAGE, yowlBeats } from '../skills';
 import { CocoGlbRig } from './cocoGlb';
+import { DidiGlbRig } from './didiGlb';
 import { HanaGlbRig } from './hanaGlb';
 import { HealPackProp } from './healPackProp';
 import { MakiGlbRig } from './makiGlb';
@@ -19,6 +20,7 @@ import { MaodieGlbRig } from './maodieGlb';
 import { MilkyGlbRig } from './milkyGlb';
 import { MochaGlbRig } from './mochaGlb';
 import { PicoGlbRig } from './picoGlb';
+import { YoloGlbRig } from './yoloGlb';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 const MAX_SHELLS = 24;
@@ -1686,7 +1688,9 @@ export class PlushCat3D {
       breed !== 'hana' &&
       breed !== 'mocha' &&
       breed !== 'coco' &&
-      breed !== 'pico'
+      breed !== 'pico' &&
+      breed !== 'didi' &&
+      breed !== 'yolo'
     ) {
       return null;
     }
@@ -1705,7 +1709,11 @@ export class PlushCat3D {
                   ? new MochaGlbRig()
                   : breed === 'coco'
                     ? new CocoGlbRig()
-                    : new PicoGlbRig();
+                    : breed === 'pico'
+                      ? new PicoGlbRig()
+                      : breed === 'didi'
+                        ? new DidiGlbRig()
+                        : new YoloGlbRig();
       this.poseRoot.add(rig.group);
       this.glbRigs[breed] = rig;
     }
@@ -1789,7 +1797,8 @@ export class PlushCat3D {
     engine: GameEngine,
     simDt: number,
     dt: number,
-    time: number
+    time: number,
+    cloneId?: number
   ): void {
     const look = this.syncBreedIfChanged(p.breed);
     const cfg = engine.config;
@@ -1823,6 +1832,10 @@ export class PlushCat3D {
 
     this.collarMat.color.set(p.color);
     this.collarMat.emissive.set(p.color);
+    (this.teamRingFill.material as THREE.MeshBasicMaterial).color.set(p.color);
+    (this.teamRingStroke.material as THREE.MeshBasicMaterial).color.set(p.color);
+    (this.speedArcMesh.material as THREE.MeshBasicMaterial).color.set(p.accentColor);
+    (this.facingChevron.material as THREE.MeshBasicMaterial).color.set(p.accentColor);
     const alive = p.hp > 0;
     this.teamRingFill.visible = alive;
     this.teamRingStroke.visible = alive;
@@ -1904,7 +1917,13 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     // Trigger & Advance Realistic Multi-Phase Cat Claw Scratch (0.36s, alternating paws!)
     // -------------------------------------------------------------------------
-    const slash = alive ? engine.slashes.find((s) => s.ownerId === p.id) : undefined;
+    const slash = alive
+      ? engine.slashes.find((s) =>
+          cloneId !== undefined
+            ? s.cloneId === cloneId
+            : s.cloneId === undefined && s.ownerId === p.id
+        )
+      : undefined;
     if (slash && !this.seenSlashes.has(slash)) {
       this.seenSlashes.add(slash);
       // Alternate Left <-> Right paw on consecutive scratches, defaulting on fresh round
@@ -1949,7 +1968,7 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     // Trigger & Advance Articulated Toy-Spring Throw Action (0.34s, pitcher fling!)
     // -------------------------------------------------------------------------
-    if (alive) {
+    if (alive && cloneId === undefined) {
       let freshDart: DartProjectile | undefined;
       for (const d of engine.darts) {
         if (d.ownerId === p.id && !this.seenDarts.has(d)) {
@@ -2052,6 +2071,10 @@ export class PlushCat3D {
     const yowlT = alive && p.skillActive === 'zoomies-yowl' ? p.skillTimer : -1;
     const yb = yowlBeats(yowlT);
 
+    // Didi's Space Heater ("小太阳"): snappy placement pose + cozy warmth glow inside friendly ring
+    const heaterPlaceT = alive && p.skillActive === 'space-heater' ? p.skillTimer : -1;
+    const heaterWarm = alive ? clamp01(p.heaterWarmTimer / 0.22) : 0;
+
     // Subtle low-energy fatigue factor (0 when energy >= 30, rises gently to 1 at 0)
     const tired = alive ? clamp01((30 - p.energy) / 30) : 0;
 
@@ -2064,7 +2087,7 @@ export class PlushCat3D {
       this.idleSettleTimer = 1;
     } else if (
       isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
-      yowlT >= 0 || rampaging || diva || bunnyActive || bunnyGrabbed
+      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || diva || bunnyActive || bunnyGrabbed
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -2082,6 +2105,7 @@ export class PlushCat3D {
           startle <= 0.05 &&
           hissT < 0 &&
           yowlT < 0 &&
+          heaterPlaceT < 0 &&
           !rampaging &&
           !diva &&
           !bunnyActive &&
@@ -3310,6 +3334,8 @@ export class PlushCat3D {
           scared,
           hissT,
           yowlT,
+          heaterPlaceT,
+          heaterWarm,
           confused,
           rampage: rampaging
             ? {
@@ -3509,7 +3535,9 @@ export class PlushCat3D {
       p.breed === 'hana' ||
       p.breed === 'mocha' ||
       p.breed === 'coco' ||
-      p.breed === 'pico';
+      p.breed === 'pico' ||
+      p.breed === 'didi' ||
+      p.breed === 'yolo';
     const breedScale = BREEDS[p.breed].scale;
     const headFwd = isGlbCat ? 6 : 12 * (1 - sit * 0.45);
     const headTopY = isGlbCat ? 55 * breedScale : 46 + sit * 10;

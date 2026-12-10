@@ -49,6 +49,8 @@ const BREED_PITCH: Record<string, number> = {
   mocha: 0.84,
   coco: 1.16,
   pico: 0.94,
+  didi: 1.22,
+  yolo: 0.98,
   'american-shorthair': 1,
 };
 
@@ -374,7 +376,7 @@ export class SoundEffects implements SoundHooks {
 
   public onHitPlayer = (ev: SoundEvent, cause: HitCause, hpFrac: number): void => {
     if (!this.ensureContext()) return;
-    if (cause === 'melee') {
+    if (cause === 'melee' || cause === 'shadow-clone') {
       this.playOr('sfx/combat/scratch-hit', { x: ev.x }, synth.hit);
       this.play('sfx/combat/thump', { x: ev.x, volume: 0.55 });
       this.duck(4, 0.25);
@@ -628,6 +630,27 @@ export class SoundEffects implements SoundHooks {
     }
   };
 
+  /** Didi sets down & clicks ON her red-glowing mini Space Heater ("小太阳") */
+  public onSpaceHeaterPlace = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/space-heater-place',
+      { group: 'sfx', x: ev.x, volume: 0.85, jitter: 0.04 },
+      synth.spaceHeaterPlace
+    );
+    this.duck(2.5, 0.4);
+  };
+
+  /** Soft cozy chime pulse while Didi or an ally recovers HP/Energy inside a Space Heater */
+  public onSpaceHeaterPulse = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/space-heater-pulse',
+      { group: 'sfx', x: ev.x, volume: 0.35, jitter: 0.08 },
+      synth.spaceHeaterPulse
+    );
+  };
+
   /** Cartoon "wah-wah-wahhh" for a cat whose controls just got scrambled */
   public onConfused = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
@@ -637,6 +660,27 @@ export class SoundEffects implements SoundHooks {
   public onPeeSquelch = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/skills/pee-squelch', { x: ev.x, volume: 0.45, jitter: 0.2 }, synth.peeSquelch);
+  };
+
+  /** Yolo's Shadow Clones cast: lights dim + smoke split */
+  public onShadowClonesStart = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/shadow-clones-start',
+      { x: ev.x, volume: 0.9, jitter: 0.04 },
+      synth.shadowClonesStart
+    );
+    this.duck(5, 0.65);
+  };
+
+  /** A Shadow Clone pops into smoke when struck */
+  public onShadowClonePop = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/shadow-clone-pop',
+      { x: ev.x, volume: 0.82, jitter: 0.08 },
+      synth.shadowClonePop
+    );
   };
 
   public onHairballLand = (ev: SoundEvent, mega: boolean, hit: boolean): void => {

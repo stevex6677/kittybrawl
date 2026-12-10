@@ -271,7 +271,20 @@ export class CatAiBrain {
 
     const prof = AI_PROFILES[this.difficulty];
     const me = engine.players[this.id];
-    const opp = engine.players[this.id === 0 ? 1 : 0];
+    const realOpp = engine.players[this.id === 0 ? 1 : 0];
+    // AI cannot see through Yolo's Shadow Clones: treats the nearest living decoy/real Yolo as target!
+    let opp = realOpp;
+    if (engine.shadowClones.length > 0 && realOpp.hp > 0) {
+      let bestDist = dist(me.pos, realOpp.pos);
+      for (const cl of engine.shadowClones) {
+        if (!cl.alive || cl.ownerId === this.id) continue;
+        const cd = dist(me.pos, cl.state.pos);
+        if (cd < bestDist) {
+          bestDist = cd;
+          opp = cl.state;
+        }
+      }
+    }
 
     // Dead, round over, or charmed: idle
     if (engine.winnerId !== null || me.hp <= 0 || me.charmTimer > 0) {
@@ -479,7 +492,12 @@ export class CatAiBrain {
       if (finaleElapsed >= 0 && finaleElapsed < SCRATCHER_RAMPAGE.slamAt + 0.05 && dOpp < slamRadius) {
         const away = normalize(me.pos.x - opp.pos.x, me.pos.y - opp.pos.y) ?? { x: 1, y: 0 };
         const timeToSlam = SCRATCHER_RAMPAGE.slamAt - finaleElapsed;
-        const canJumpOver = !isGiantMocha && grounded && me.jumpCooldownTimer <= 0 && timeToSlam <= 0.34;
+        const canJumpOver =
+          !isGiantMocha &&
+          grounded &&
+          me.jumpCooldownTimer <= 0 &&
+          timeToSlam <= 0.34 &&
+          engine.canCatJumpToward(me, away);
         const canDashOut =
           prof.dodgeDashAllowed &&
           engine.config.dashEnabled &&
@@ -516,7 +534,12 @@ export class CatAiBrain {
         moveDir: side,
         aimOverride: side,
         wantDash: canDash,
-        wantJump: !canDash && !isGiantMocha && grounded && me.jumpCooldownTimer <= 0,
+        wantJump:
+          !canDash &&
+          !isGiantMocha &&
+          grounded &&
+          me.jumpCooldownTimer <= 0 &&
+          engine.canCatJumpToward(me, side),
         deflectableDart: null,
       };
     }
@@ -621,7 +644,8 @@ export class CatAiBrain {
         closestThreat.dart.z < me.z + 24 &&
         closestThreat.ttc < 0.24 &&
         closestThreat.ttc > 0.06 &&
-        Math.random() < prof.dodgeJumpChance;
+        Math.random() < prof.dodgeJumpChance &&
+        engine.canCatJumpToward(me, closestThreat.perp);
       const wantDash =
         prof.dodgeDashAllowed &&
         !deflectable &&
@@ -901,6 +925,15 @@ export class CatAiBrain {
       case 'zoomies-yowl':
         // Cast at safe breathing room when not already riding a long Zoomies Fury buff
         return !(me.activeBuff === 'zoomies' && me.buffTimer > 3) && dOpp > 105;
+      case 'space-heater':
+        // Place Space Heater when missing HP/Energy or with comfortable space and no active heater
+        return (
+          !engine.spaceHeaters.some((h) => h.ownerId === me.id) &&
+          (me.hp < engine.config.maxHp * 0.9 || me.energy < 80 || dOpp > 120)
+        );
+      case 'shadow-clones':
+        // Split into 3 identical Yolos once within mid-range combat distance
+        return dOpp <= 420;
     }
   }
 
@@ -1271,6 +1304,12 @@ export class CatAiBrain {
     }
 
     // 2. Desired positioning goal
+    const friendlyHeater = engine.spaceHeaters.find((h) => h.ownerId === me.id);
+    const wantWarmth =
+      !!friendlyHeater &&
+      (me.hp < engine.config.maxHp * 0.92 || me.energy < 82) &&
+      opp.hp > engine.config.meleeDamage * 1.1;
+
     const rushOpponent =
       isGiantMocha ||
       isSpotlightHana ||
@@ -1278,11 +1317,22 @@ export class CatAiBrain {
       opp.charmTimer > 0 ||
       opp.isEating ||
       opp.isHealing ||
+      opp.heaterWarmTimer > 0 ||
       isPlantedNow(opp) ||
       opp.hp <= engine.config.meleeDamage * 1.1;
 
     let moveGoal: Vec2;
-    if (rushOpponent || !clearLOS) {
+    if (wantWarmth && friendlyHeater) {
+      // Classic Devon Rex: stay cozy inside the Space Heater ring while facing/fighting the intruder
+      const dx = opp.pos.x - friendlyHeater.pos.x;
+      const dy = opp.pos.y - friendlyHeater.pos.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const holdR = Math.min(d, friendlyHeater.radius * 0.62);
+      moveGoal = clampToArena(engine.arena, {
+        x: friendlyHeater.pos.x + (dx / d) * holdR,
+        y: friendlyHeater.pos.y + (dy / d) * holdR,
+      });
+    } else if (rushOpponent || !clearLOS) {
       moveGoal = opp.pos;
     } else if (dOpp > 155) {
       const tang = { x: -dirToOpp.y * this.strafeSign, y: dirToOpp.x * this.strafeSign };

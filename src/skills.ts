@@ -18,6 +18,8 @@ export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   hana: 'spotlight-charm',
   coco: 'bunny-kick',
   pico: 'zoomies-yowl',
+  didi: 'space-heater',
+  yolo: 'shadow-clones',
 };
 
 export const SKILL_NAMES: Record<CatSkillKind, string> = {
@@ -28,6 +30,8 @@ export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'spotlight-charm': 'Spotlight Charm',
   'bunny-kick': 'Bunny Kick',
   'zoomies-yowl': 'Zoomies Yowl',
+  'space-heater': 'Space Heater',
+  'shadow-clones': 'Shadow Clones',
 };
 
 /** The camera pulls back to the whole room only for skills that cover the whole room. */
@@ -37,7 +41,12 @@ export function skillWantsFullRoomCamera(kind: CatSkillKind | null): boolean {
 
 /** Planted skills lock the caster in place (no moving, no knockback, Special cancels them). */
 export function isPlantedSkill(kind: CatSkillKind | null): boolean {
-  return kind === 'hairball-storm' || kind === 'hissteria' || kind === 'zoomies-yowl';
+  return (
+    kind === 'hairball-storm' ||
+    kind === 'hissteria' ||
+    kind === 'zoomies-yowl' ||
+    kind === 'space-heater'
+  );
 }
 
 /**
@@ -527,4 +536,109 @@ export function yowlBeats(t: number): YowlBeats {
   const recover = sm(1.16, 1.24, t) * (1 - sm(1.30, Z.duration, t));
 
   return { puff, arch, earFlat, open, warble, headLift, headYaw, rallyBurst, recover };
+}
+
+/**
+ * Yolo's Shadow Clones (暗影分身): the lights dim across the entire room as the black cat melts
+ * into the shadows and splits into 3 identical Yolos (real Yolo + 2 AI decoys) shuffled across a
+ * tight triangle of smoke puffs so opponents cannot tell which one is real.
+ *
+ * Each decoy mirrors real Yolo's exact overhead status bar (tag, HP, energy, toy springs, active
+ * skill ring) and 3D appearance, prowls independently with flanking AI, and swipes with claws—yet
+ * secretly holds only fragile `shadowCloneHp` (default 15 HP, popping in 1 normal hit into dark
+ * smoke and golden sparks).
+ */
+export const SHADOW_CLONES = {
+  /** Number of AI decoy clones spawned (total Yolos on screen = 1 + count = 3) */
+  cloneCount: 2,
+  /** Fade-in time for the full-room shadow dimming (s) */
+  dimInTime: 0.32,
+  /** Fade-out time when the skill ends or all clones pop (s) */
+  dimOutTime: 0.55,
+  /** Target triangle scatter radius around cast position when shuffling real + 2 clones (px) */
+  splitRadius: 88,
+  /** Clone melee knockback multiplier vs. normal swipe knockback */
+  cloneKnockbackScale: 0.55,
+  /** Clone hitstun inflicted on opponent swipe hit (s) */
+  cloneHitstun: 0.14,
+  /** Clone swipe cooldown multiplier vs. normal meleeCooldown */
+  cloneCooldownScale: 1.75,
+  /** Duration of the 3D smoke poof VFX on split / pop (s) */
+  poofDuration: 0.52,
+} as const;
+
+/** 0..1 room-dimming envelope for Yolo's Shadow Clones at skill time `t` of `duration`. */
+export function shadowDimEnvelope(t: number, duration: number): number {
+  if (t < 0 || duration <= 0) return 0;
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / Math.max(1e-4, b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const fadeIn = sm(0, SHADOW_CLONES.dimInTime, t);
+  const fadeOut = 1 - sm(Math.max(SHADOW_CLONES.dimInTime, duration - SHADOW_CLONES.dimOutTime), duration, t);
+  return fadeIn * fadeOut;
+}
+
+/**
+ * Didi's Space Heater ("小太阳暖气霸主"):
+ * Devon Rex cats hate the cold, so Didi sets down a glowing red parabolic mini space heater
+ * ("小太阳") on the floor or furniture in front of her. Didi and all living teammates inside
+ * its warm circular zone continuously recover HP and Energy while enemies can freely push in
+ * to attack (getting zero warmth benefits).
+ *
+ * Cast timeline (seconds since cast started, `skillTimer`):
+ * 0.00–0.18  chilly shiver & reach down to set the mini space heater in front of Didi
+ * 0.18       CLICK! Heater switches on, quartz coils flare cherry-red, warm circle blooms
+ * 0.18–0.52  happy cozy perk-up & tail wag, then Didi is free to fight or bask inside the ring
+ */
+export const SPACE_HEATER = {
+  /** Short planted placement animation (s); the heater entity itself lasts `config.spaceHeaterDuration` */
+  castDuration: 0.52,
+  /** Moment the heater clicks ON and spawns on the ground */
+  clickAt: 0.18,
+  /** Placement distance in front of Didi along her facing angle (px) */
+  placeOffset: 34,
+  /** Warm-up ramp from cold coils to full glowing red-orange (s) */
+  warmUpTime: 0.55,
+  /** Cool-down fade over the heater's final seconds (s) */
+  coolDownTime: 0.85,
+  /** Ally counts as "inside" if center is within radius + this fraction of body radius */
+  bodyOverlap: 0.45,
+  /** Vertical tolerance (px) above/below the heater's surface height */
+  verticalReach: 64,
+  /** Visual warmth pulse interval while an ally is actively regenerating HP or Energy (s) */
+  pulseInterval: 0.58,
+  /** Max active heaters per caster (casting a new one retires the older one) */
+  maxPerOwner: 1,
+} as const;
+
+export interface HeaterPlaceBeats {
+  /** 0..1 chilly Devon Rex shiver right before switching the heater on */
+  shiver: number;
+  /** 0..1 forward reach-down to set & click on the space heater */
+  reach: number;
+  /** 0..1 joyful cozy perk-up hop after the red glow flares on */
+  perk: number;
+}
+
+export function heaterPlaceBeats(t: number): HeaterPlaceBeats {
+  const S = SPACE_HEATER;
+  if (t < 0 || t >= S.castDuration) return { shiver: 0, reach: 0, perk: 0 };
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const shiver = sm(0, 0.04, t) * (1 - sm(0.11, S.clickAt, t));
+  const reach = sm(0.05, S.clickAt, t) * (1 - sm(S.clickAt + 0.04, 0.34, t));
+  const perk = sm(S.clickAt + 0.02, 0.32, t) * (1 - sm(0.40, S.castDuration, t));
+  return { shiver, reach, perk };
+}
+
+/** 0..1 coil & floor-ring warmth intensity over a Space Heater's lifetime. */
+export function spaceHeaterWarmth(timer: number, duration: number): number {
+  const S = SPACE_HEATER;
+  const up = Math.min(1, Math.max(0, timer / S.warmUpTime));
+  const upEase = 1 - Math.pow(1 - up, 2.4);
+  const down = Math.min(1, Math.max(0, (duration - timer) / S.coolDownTime));
+  return upEase * down;
 }

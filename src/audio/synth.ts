@@ -481,4 +481,36 @@ export const synth = {
     tone(ctx, out, 'triangle', 392, 784, 0.28, 0.11, 0.02);
     tone(ctx, out, 'sine', 587, 1175, 0.32, 0.09, 0.08);
   },
+
+  /** Didi's Space Heater ("小太阳"): crisp rotary switch CLACK + warm coil hum swell + cozy chord */
+  spaceHeaterPlace(ctx: AudioContext, out: Out): void {
+    // Tactile plastic switch click/clack
+    noiseBurst(ctx, out, 0.032, 'highpass', 2200, 1200, 0.22, 1.4);
+    tone(ctx, out, 'square', 1100, 320, 0.028, 0.08);
+    // Warm cozy quartz-coil power-on hum & sunbeam triad
+    tone(ctx, out, 'sine', 165, 220, 0.42, 0.09, 0.03);
+    tone(ctx, out, 'triangle', 440, 554, 0.28, 0.07, 0.06);
+    tone(ctx, out, 'sine', 659, 880, 0.34, 0.06, 0.11);
+  },
+
+  /** Soft warm restorative sparkle pulse while Didi / allies recover HP & Energy inside the heater */
+  spaceHeaterPulse(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 587, 740, 0.16, 0.035);
+    tone(ctx, out, 'triangle', 880, 1046, 0.14, 0.022, 0.04);
+  },
+
+  /** Yolo's Shadow Clones: lights-out sub-drop + billowing dark smoke whoosh + twin golden chimes */
+  shadowClonesStart(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 190, 48, 0.42, 0.24);
+    noiseBurst(ctx, out, 0.38, 'bandpass', 1400, 280, 0.19, 1.3);
+    tone(ctx, out, 'triangle', 523, 659, 0.22, 0.07, 0.05);
+    tone(ctx, out, 'sine', 784, 1046, 0.24, 0.055, 0.11);
+  },
+
+  /** Shadow Clone shattered: crisp smoky pop + quick descending shadow shimmer */
+  shadowClonePop(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.16, 'bandpass', 1900, 380, 0.17, 1.5);
+    tone(ctx, out, 'triangle', 460, 145, 0.15, 0.13);
+    tone(ctx, out, 'sine', 880, 330, 0.18, 0.06, 0.02);
+  },
 };

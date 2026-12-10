@@ -12,6 +12,8 @@ export type CatBreed =
   | 'mocha'
   | 'coco'
   | 'pico'
+  | 'didi'
+  | 'yolo'
   | 'american-shorthair';
 
 export interface Vec2 {
@@ -173,6 +175,20 @@ export interface GameConfig {
   bunnyKickDuration: number;
   /** Pico's Zoomies Yowl: duration of the Zoomies Fury buff granted to Pico and teammates (s) */
   zoomiesYowlDuration: number;
+  /** Didi's Space Heater: how long the mini space heater stays lit (s) */
+  spaceHeaterDuration: number;
+  /** Didi's Space Heater: radius of the warm healing & energy circle (px) */
+  spaceHeaterRadius: number;
+  /** Didi's Space Heater: HP restored per second to Didi & allies inside the circle */
+  spaceHeaterHealRate: number;
+  /** Didi's Space Heater: Energy restored per second to Didi & allies inside the circle */
+  spaceHeaterEnergyRate: number;
+  /** Yolo's Shadow Clones: how long the arena stays darkened and clones remain active (s) */
+  shadowClonesDuration: number;
+  /** Yolo's Shadow Clones: true hidden HP of each clone (overhead bar still mirrors real Yolo!) */
+  shadowCloneHp: number;
+  /** Yolo's Shadow Clones: paw-swipe damage dealt by each shadow clone */
+  shadowCloneDamage: number;
 
   // Map Bombs
   bombDamage: number;
@@ -538,6 +554,14 @@ export interface PlayerState {
   /** Seconds since this cat last took a Bunny Kick thump (drives recoil jolt) */
   bunnyKickHitAge: number;
 
+  // Didi's Space Heater (小太阳)
+  /** > 0 while this cat is basking in a friendly Space Heater circle (visual warmth glow) */
+  heaterWarmTimer: number;
+  /** Increments periodically while receiving HP or Energy inside a friendly Space Heater */
+  heaterPulseCount: number;
+  /** Cumulative HP restored by friendly Space Heaters this round */
+  heaterHealedTotal: number;
+
   /** Last skill this cat cast and seconds since (banner keeps playing after short skills end) */
   lastSkillCast: CatSkillKind | null;
   skillCastAge: number;
@@ -552,7 +576,65 @@ export type CatSkillKind =
   | 'scratcher-rampage'
   | 'spotlight-charm'
   | 'bunny-kick'
-  | 'zoomies-yowl';
+  | 'zoomies-yowl'
+  | 'space-heater'
+  | 'shadow-clones';
+
+/** Didi's mini red-glowing parabolic Space Heater ("小太阳"): warms & restores HP + Energy to Didi & allies in range */
+export interface SpaceHeaterEntity {
+  id: number;
+  ownerId: PlayerId;
+  pos: Vec2;
+  /** Surface height under the heater (0 = floor) */
+  z: number;
+  /** Initial facing direction of the parabolic reflector dish (radians) */
+  facingAngle: number;
+  /** Warmth circle radius (px) */
+  radius: number;
+  /** Seconds elapsed since switched on */
+  timer: number;
+  /** Total active duration (s) */
+  duration: number;
+}
+
+/** One AI-driven decoy spawned by Yolo's Shadow Clones skill. */
+export interface ShadowCloneState {
+  id: number;
+  ownerId: PlayerId;
+  /** Clone slot (0 or 1) for stable flanking & 3D rig pooling */
+  slot: 0 | 1;
+  /** True fragile HP (overhead bar displays `state.hp`, mirrored from the real Yolo) */
+  realHp: number;
+  maxRealHp: number;
+  alive: boolean;
+  /** Seconds since spawn */
+  age: number;
+  /** Preferred flank side (-1 left, +1 right) so the two clones fan out naturally */
+  flankSign: -1 | 1;
+  /** Periodic slight strafe/hesitation seed so clone movement feels player-like */
+  aiPhase: number;
+  /** Brief timer for periodic fake pauses / direction shifts */
+  aiDecisionTimer: number;
+  aiPauseTimer: number;
+  /**
+   * Full PlayerState-compatible mirror for 3D rendering (`PlushCat3D`) and overhead HUD (`Overlay2DHud`).
+   * Its `hp`, `energy`, `springs`, `activeBuff`, `skillActive`, etc. mirror the owner every tick so
+   * opponents cannot tell real Yolo from a clone by inspecting the status bar or 3D accessories.
+   */
+  state: PlayerState;
+}
+
+/** Expanding dark-smoke + golden-spark burst when Yolo splits into shadow clones or a clone pops. */
+export interface ShadowPoofEvent {
+  id: number;
+  ownerId: PlayerId;
+  pos: Vec2;
+  z: number;
+  timer: number;
+  duration: number;
+  /** 'split' on cast emergence, 'pop' when a clone is shattered or expires */
+  kind: 'split' | 'pop';
+}
 
 /** Expanding 360° sound-wave ring from Pico's "老吴老吴" Zoomies Yowl (visual; buff lands on beat 2) */
 export interface YowlWave {
@@ -774,6 +856,8 @@ export interface FoodNoticeEvent {
 
 export interface SlashEffect {
   ownerId: PlayerId;
+  /** Optional Shadow Clone ID when a clone swings instead of the real player */
+  cloneId?: number;
   pos: Vec2;
   z: number;
   angle: number;
