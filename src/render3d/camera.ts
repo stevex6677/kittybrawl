@@ -298,7 +298,8 @@ export class ObliqueOrthoCameraRig {
           p.breed === 'maodie' ||
           p.breed === 'hana' ||
           p.breed === 'mocha' ||
-          p.breed === 'coco';
+          p.breed === 'coco' ||
+          p.breed === 'pico';
         const baseOverhead = alive ? (isGlbCat ? 98 : 88) : 52;
         const baseTopH = p.groundZ + baseOverhead;
         const fullTopH = p.z + baseOverhead;

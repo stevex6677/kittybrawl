@@ -17,6 +17,7 @@ export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   mocha: 'scratcher-rampage',
   hana: 'spotlight-charm',
   coco: 'bunny-kick',
+  pico: 'zoomies-yowl',
 };
 
 export const SKILL_NAMES: Record<CatSkillKind, string> = {
@@ -26,6 +27,7 @@ export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'scratcher-rampage': 'Scratcher Rampage',
   'spotlight-charm': 'Spotlight Charm',
   'bunny-kick': 'Bunny Kick',
+  'zoomies-yowl': 'Zoomies Yowl',
 };
 
 /** The camera pulls back to the whole room only for skills that cover the whole room. */
@@ -35,7 +37,7 @@ export function skillWantsFullRoomCamera(kind: CatSkillKind | null): boolean {
 
 /** Planted skills lock the caster in place (no moving, no knockback, Special cancels them). */
 export function isPlantedSkill(kind: CatSkillKind | null): boolean {
-  return kind === 'hairball-storm' || kind === 'hissteria';
+  return kind === 'hairball-storm' || kind === 'hissteria' || kind === 'zoomies-yowl';
 }
 
 /**
@@ -422,3 +424,107 @@ export const BUNNY_KICK = {
   /** Height difference (px) across which Coco can lock on and pounce (onto sofas/tables) */
   verticalLockReach: 110,
 } as const;
+
+/**
+ * Pico's Zoomies Yowl ("老吴老吴" battle cry): a classic cat-fight standoff yowl that rallies
+ * Pico and all living teammates into Zoomies Fury (+30% speed & attack).
+ *
+ * Timeline (seconds since the cast, `skillTimer`):
+ * 0.00–0.16  puff & brace: Halloween-cat arch, fur puffs up, airplane ears pin flat, tail bristles
+ * 0.16–0.56  yowl beat 1 ("老——吴~~"): chin dips low ("老—") then lifts & swings with feline throat
+ *            vibrato ("—吴~~"), mouth warbles open; sonic ring #1 fires at 0.22 s
+ * 0.56–0.68  deep inhale gulp: mouth shuts, shoulders coil down for the big second cry
+ * 0.68–1.18  yowl beat 2 ("老——吴~~~~!!"): bigger arch, head thrown up & shaking with intense
+ *            vibrato; at 0.86 s the 360° fiery rally shockwave erupts and grants Zoomies Fury
+ *            to Pico and every living teammate
+ * 1.18–1.38  battle-ready drop back onto all fours to charge straight into the fight
+ */
+export const ZOOMIES_YOWL = {
+  duration: 1.38,
+  /** When beat 1 ("老吴~!") sonic ring & callout pop */
+  yowl1At: 0.22,
+  /** When beat 2 ("老吴——!!") rally burst & team Zoomies Fury buff fire */
+  rallyAt: 0.86,
+  /** Visual expansion radius (px) of the beat 1 vocal ring */
+  wave1Radius: 155,
+  /** Visual expansion radius (px) of the beat 2 team-rally shockwave */
+  rallyWaveRadius: 310,
+  /** Duration of beat 1 / beat 2 visual waves (s) */
+  wave1Dur: 0.44,
+  rallyWaveDur: 0.65,
+} as const;
+
+export interface YowlBeats {
+  /** 0..1 overall puffed-up fighting stance envelope */
+  puff: number;
+  /** 0..1 dramatic arched-back Halloween-cat spine curve */
+  arch: number;
+  /** 0..1 airplane-ear flattening */
+  earFlat: number;
+  /** 0..1 mouth open amplitude (two distinct rhythmic syllables + throat vibrato) */
+  open: number;
+  /** -1..+1 throat vibrato oscillation while yowling */
+  warble: number;
+  /** -1..+1 chin dip on "老" (-), head thrown up/back on "吴~~" (+) */
+  headLift: number;
+  /** -1..+1 menacing cat-fight side-to-side head weave */
+  headYaw: number;
+  /** 0..1 extra burst recoil right when the rally buff ignites */
+  rallyBurst: number;
+  /** 0..1 final settle into sprint crouch */
+  recover: number;
+}
+
+export function yowlBeats(t: number): YowlBeats {
+  const Z = ZOOMIES_YOWL;
+  const none: YowlBeats = {
+    puff: 0, arch: 0, earFlat: 0, open: 0, warble: 0, headLift: 0, headYaw: 0, rallyBurst: 0, recover: 0,
+  };
+  if (t < 0 || t >= Z.duration) return none;
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+
+  const out = 1 - sm(1.18, Z.duration, t);
+  const puff = sm(0, 0.14, t) * out;
+  const earFlat = sm(0.02, 0.14, t) * (1 - sm(1.16, Z.duration, t));
+
+  // Syllable 1 ("老—吴~~"): 0.16..0.56
+  const s1 = sm(0.16, 0.22, t) * (1 - sm(0.49, 0.57, t));
+  const s1u = Math.min(1, Math.max(0, (t - 0.16) / 0.40));
+  // Syllable 2 ("老——吴~~~~!!"): 0.68..1.18
+  const s2 = sm(0.68, 0.75, t) * (1 - sm(1.10, 1.20, t));
+  const s2u = Math.min(1, Math.max(0, (t - 0.68) / 0.50));
+  // Inhale coil between the two syllables (0.55..0.69)
+  const inhale = sm(0.54, 0.61, t) * (1 - sm(0.64, 0.70, t));
+
+  // Classic "Lao-Wu" mouth modulation: opens on "Lao", rounds & warbles on sustained "Wuuu~"
+  const vib1 = Math.sin((t - 0.16) * 42) * s1;
+  const vib2 = Math.sin((t - 0.68) * 52) * s2;
+  const warble = vib1 * 0.7 + vib2;
+  const open = Math.min(
+    1,
+    s1 * (0.72 + 0.18 * Math.sin(s1u * Math.PI * 2.5) + 0.1 * vib1) +
+      s2 * (0.94 + 0.12 * Math.sin(s2u * Math.PI * 3.0) + 0.12 * vib2)
+  );
+
+  // Back arches high throughout, dipping briefly on inhale and peaking on beat 2
+  const arch = puff * (0.78 - 0.25 * inhale + 0.28 * s2);
+
+  // Head pitch: dips low for "老—" then throws chin up & back for "—吴~~", even bigger on beat 2
+  const lift1 = s1 * (-0.42 * (1 - sm(0.15, 0.45, s1u)) + 0.62 * sm(0.28, 0.75, s1u));
+  const lift2 = s2 * (-0.52 * (1 - sm(0.12, 0.36, s2u)) + 1.0 * sm(0.24, 0.62, s2u));
+  const headLift = lift1 + lift2 - 0.32 * inhale;
+
+  // Menacing cat-fight head weave left -> right across the two yowls
+  const headYaw =
+    s1 * 0.65 * Math.sin(s1u * Math.PI * 1.35) -
+    s2 * 0.85 * Math.sin(s2u * Math.PI * 1.6);
+
+  const rallyBurst =
+    t >= Z.rallyAt ? Math.exp(-(t - Z.rallyAt) * 7.5) * sm(Z.rallyAt, Z.rallyAt + 0.03, t) : 0;
+  const recover = sm(1.16, 1.24, t) * (1 - sm(1.30, Z.duration, t));
+
+  return { puff, arch, earFlat, open, warble, headLift, headYaw, rallyBurst, recover };
+}

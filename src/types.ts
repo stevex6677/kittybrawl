@@ -11,6 +11,7 @@ export type CatBreed =
   | 'hana'
   | 'mocha'
   | 'coco'
+  | 'pico'
   | 'american-shorthair';
 
 export interface Vec2 {
@@ -170,6 +171,8 @@ export interface GameConfig {
   bunnyKickDamage: number;
   /** Coco's Bunny Kick: how long the rapid belly-kick flurry lasts (s) */
   bunnyKickDuration: number;
+  /** Pico's Zoomies Yowl: duration of the Zoomies Fury buff granted to Pico and teammates (s) */
+  zoomiesYowlDuration: number;
 
   // Map Bombs
   bombDamage: number;
@@ -522,7 +525,22 @@ export type CatSkillKind =
   | 'hissteria'
   | 'scratcher-rampage'
   | 'spotlight-charm'
-  | 'bunny-kick';
+  | 'bunny-kick'
+  | 'zoomies-yowl';
+
+/** Expanding 360° sound-wave ring from Pico's "老吴老吴" Zoomies Yowl (visual; buff lands on beat 2) */
+export interface YowlWave {
+  id: number;
+  ownerId: PlayerId;
+  pos: Vec2;
+  z: number;
+  /** Outer expansion radius (px) */
+  radius: number;
+  timer: number;
+  duration: number;
+  /** False on beat 1 ("老吴~"), true on the huge beat 2 team-rally burst ("老吴——!!") */
+  rally: boolean;
+}
 
 /** The finale ground slam of Mocha's Scratcher Rampage (visual shockwave; the hit is instant) */
 export interface SlamWave {

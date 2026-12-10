@@ -116,6 +116,18 @@
   "sfx/round/bell": [
     "sfx/round/bell-1.mp3"
   ],
+  "sfx/skills/zoomies-rally": [
+    "sfx/skills/zoomies-rally-1.mp3",
+    "sfx/skills/zoomies-rally-2.mp3"
+  ],
+  "sfx/skills/zoomies-yowl": [
+    "sfx/skills/zoomies-yowl-1.mp3",
+    "sfx/skills/zoomies-yowl-2.mp3"
+  ],
+  "sfx/skills/zoomies-yowl-climax": [
+    "sfx/skills/zoomies-yowl-climax-1.mp3",
+    "sfx/skills/zoomies-yowl-climax-2.mp3"
+  ],
   "sfx/steps/carpet": [
     "sfx/steps/carpet-1.mp3",
     "sfx/steps/carpet-2.mp3",

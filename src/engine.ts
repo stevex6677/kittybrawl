@@ -40,6 +40,7 @@ import {
   TreatFlavor,
   TreatStickEntity,
   Vec2,
+  YowlWave,
 } from './types';
 import {
   BUNNY_KICK,
@@ -57,6 +58,7 @@ import {
   charmBeats,
   SKILL_METER_MAX,
   skillForBreed,
+  ZOOMIES_YOWL,
 } from './skills';
 
 /** Where a sound happens: `x` is 0 (left edge) .. 1 (right edge) of the arena, used for stereo panning. */
@@ -143,6 +145,11 @@ export interface SoundHooks {
   onBunnyLaunch?: (ev: SoundEvent) => void;
   /** Coco missed and flops onto her back kicking empty air */
   onBunnyWhiff?: (ev: SoundEvent) => void;
+  /**
+   * Pico's "老吴老吴" Zoomies Yowl battle cry & team rally SFX.
+   * Fires on beat 1 (`yowl1`, "老吴~") and beat 2 (`rally`, "老吴——!!" team Zoomies burst).
+   */
+  onZoomiesYowl?: (ev: SoundEvent, phase: 'yowl1' | 'rally') => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -328,6 +335,8 @@ export class GameEngine {
   public hissWaves: HissWave[] = [];
   /** Mocha's Scratcher Rampage finale shockwaves (visual) */
   public slamWaves: SlamWave[] = [];
+  /** Pico's Zoomies Yowl ("老吴老吴") expanding vocal / rally shockwaves (visual) */
+  public yowlWaves: YowlWave[] = [];
 
   public simTime = 0;
   public paused = false;
@@ -356,6 +365,9 @@ export class GameEngine {
   /** Per cat: Scratcher Rampage roar / finale slam already happened this cast */
   private rampageRoarDone: [boolean, boolean] = [false, false];
   private rampageSlamDone: [boolean, boolean] = [false, false];
+  /** Per cat: Pico's Zoomies Yowl beat 1 ("老吴~") & beat 2 rally ("老吴——!!") already fired */
+  private yowlBeat1Done: [boolean, boolean] = [false, false];
+  private yowlRallyDone: [boolean, boolean] = [false, false];
   /** Per cat: live trajectory & kick-tick state for Coco's Bunny Kick */
   private bunnyState: (BunnyKickRuntimeState | null)[] = [null, null];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
@@ -533,8 +545,12 @@ export class GameEngine {
     p.energy = Math.max(0, Math.min(MAX_ENERGY, energy));
   }
 
-  /** Grants a specific Meowgic Tome buff to a player (used by both arena pickups and Test Mode). */
-  public grantTomeBuff(id: PlayerId, buff: CatBuffKind): void {
+  /** Grants a specific Meowgic Tome buff to a player (used by arena pickups, Test Mode, and Pico's team skill). */
+  public grantTomeBuff(
+    id: PlayerId,
+    buff: CatBuffKind,
+    opts?: { durationOverride?: number; silent?: boolean }
+  ): void {
     const p = this.players[id];
     if (p.hp <= 0) return;
 
@@ -545,14 +561,21 @@ export class GameEngine {
       p.healPackMax = packCap;
       p.healPackRemaining = packCap;
     } else {
-      const duration = Math.max(1, this.config.tomeBuffDuration);
-      p.activeBuff = buff;
-      p.buffTimer = duration;
-      p.buffMaxDuration = duration;
+      const duration = Math.max(1, opts?.durationOverride ?? this.config.tomeBuffDuration);
+      if (p.activeBuff === buff && p.buffTimer > duration) {
+        // Never shorten an existing longer buff of the same kind (e.g. a 20 s Meowgic Tome)
+        p.buffMaxDuration = Math.max(p.buffMaxDuration, p.buffTimer);
+      } else {
+        p.activeBuff = buff;
+        p.buffTimer = duration;
+        p.buffMaxDuration = duration;
+      }
       p.shieldBlockTimer = 0;
     }
 
-    this.sounds.onTomePickup?.(this.soundAt(p.pos, p), buff);
+    if (!opts?.silent) {
+      this.sounds.onTomePickup?.(this.soundAt(p.pos, p), buff);
+    }
 
     if (buff === 'zoomies') {
       this.spawnBurstParticles(p.pos, '#ff9f1c', 18, 250, p.z + 18);
@@ -707,6 +730,9 @@ export class GameEngine {
     this.slamWaves = [];
     this.rampageRoarDone = [false, false];
     this.rampageSlamDone = [false, false];
+    this.yowlWaves = [];
+    this.yowlBeat1Done = [false, false];
+    this.yowlRallyDone = [false, false];
     this.stormState = [null, null];
     this.bunnyState = [null, null];
     this.winnerId = null;
@@ -3126,6 +3152,7 @@ export class GameEngine {
       }
       const rampage = p.skillActive === 'scratcher-rampage';
       const bunny = p.skillActive === 'bunny-kick';
+      const yowl = p.skillActive === 'zoomies-yowl';
       // Scratcher Rampage: Special never cancels it; mid-rampage it brings the finale slam forward
       let consumedSpecial = false;
       if (rampage && frame.dartPressed) {
@@ -3144,8 +3171,12 @@ export class GameEngine {
           p.skillDuration = p.skillTimer + BUNNY_KICK.launchTotalDur + BUNNY_KICK.recoverDur;
         }
       }
+      // Zoomies Yowl: short committed battle cry; Special does not accidentally abort before the team buff fires
+      if (yowl && frame.dartPressed) {
+        consumedSpecial = true;
+      }
       // Special cancels a planted skill; during an aura it's just the toy spring again
-      if (!rampage && !bunny && isPlantedSkill(p.skillActive) && frame.dartPressed) {
+      if (!rampage && !bunny && !yowl && isPlantedSkill(p.skillActive) && frame.dartPressed) {
         this.endSkill(p);
         return { ...idle, consumedSpecial: true };
       }
@@ -3156,6 +3187,7 @@ export class GameEngine {
       if (rampage) this.updateScratcherRampage(p);
       if (p.skillActive === 'spotlight-charm') this.updateSpotlightCharm(p);
       if (bunny) this.updateBunnyKick(p, dt);
+      if (yowl) this.updateZoomiesYowl(p);
       if (p.skillActive && p.skillTimer >= p.skillDuration) {
         this.endSkill(p);
         return { ...idle, consumedSpecial };
@@ -3230,12 +3262,16 @@ export class GameEngine {
                   Math.max(0.5, this.config.bunnyKickDuration) +
                   BUNNY_KICK.launchTotalDur +
                   BUNNY_KICK.recoverDur
-                : HAIRBALL_STORM.duration;
+                : kind === 'zoomies-yowl'
+                  ? ZOOMIES_YOWL.duration
+                  : HAIRBALL_STORM.duration;
     p.lastSkillCast = kind;
     p.skillCastAge = 0;
     this.hissBlastDone[p.id] = false;
     this.rampageRoarDone[p.id] = false;
     this.rampageSlamDone[p.id] = false;
+    this.yowlBeat1Done[p.id] = false;
+    this.yowlRallyDone[p.id] = false;
     p.skillHeaveCount = 0;
     p.skillHeaveAge = 99;
     p.skillDamageDealt = this.players.map(() => 0);
@@ -3264,7 +3300,9 @@ export class GameEngine {
     } else {
       p.peeCooldown = 0;
     }
-    this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
+    if (kind !== 'zoomies-yowl') {
+      this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
+    }
     if (kind === 'spotlight-charm') this.sounds.onSpotlight?.(this.soundAt(p.pos, p));
     if (kind === 'bunny-kick') this.sounds.onBunnyWiggle?.(this.soundAt(p.pos, p));
   }
@@ -3572,6 +3610,56 @@ export class GameEngine {
   /** Whether `b` is on the other side from `a` (1v1 for now; teams later) */
   private areEnemies(a: PlayerState, b: PlayerState): boolean {
     return a.id !== b.id;
+  }
+
+  /**
+   * Pico's Zoomies Yowl ("老吴老吴"):
+   * - Beat 1 (`yowl1At`): emits the first vocal shockwave ring and warm spark puff.
+   * - Beat 2 (`rallyAt`): emits the big 360° fiery rally shockwave and grants Zoomies Fury
+   *   to Pico himself AND every living teammate (`!areEnemies(p, o)`).
+   */
+  private updateZoomiesYowl(p: PlayerState): void {
+    const Z = ZOOMIES_YOWL;
+    if (!this.yowlBeat1Done[p.id] && p.skillTimer >= Z.yowl1At) {
+      this.yowlBeat1Done[p.id] = true;
+      this.yowlWaves.push({
+        id: this.nextEntityId++,
+        ownerId: p.id,
+        pos: { x: p.pos.x, y: p.pos.y },
+        z: p.z,
+        radius: Z.wave1Radius,
+        timer: 0,
+        duration: Z.wave1Dur,
+        rally: false,
+      });
+      this.spawnBurstParticles(p.pos, '#ffd166', 10, 175, p.z + 28);
+      this.sounds.onZoomiesYowl?.(this.soundAt(p.pos, p), 'yowl1');
+    }
+
+    if (!this.yowlRallyDone[p.id] && p.skillTimer >= Z.rallyAt) {
+      this.yowlRallyDone[p.id] = true;
+      this.yowlWaves.push({
+        id: this.nextEntityId++,
+        ownerId: p.id,
+        pos: { x: p.pos.x, y: p.pos.y },
+        z: p.z,
+        radius: Z.rallyWaveRadius,
+        timer: 0,
+        duration: Z.rallyWaveDur,
+        rally: true,
+      });
+      const duration = Math.max(1, this.config.zoomiesYowlDuration);
+      // Grant Zoomies Fury to Pico + all living teammates (N-player team-ready)
+      for (const ally of this.players) {
+        if (ally.hp <= 0) continue;
+        if (ally.id !== p.id && this.areEnemies(p, ally)) continue;
+        // Audio deferred to TODO(audio) on onZoomiesYowl
+        this.grantTomeBuff(ally.id, 'zoomies', { durationOverride: duration, silent: true });
+      }
+      this.spawnBurstParticles(p.pos, '#ff7b00', 22, 300, p.z + 24);
+      this.spawnBurstParticles(p.pos, '#fff3b0', 16, 230, p.z + 30);
+      this.sounds.onZoomiesYowl?.(this.soundAt(p.pos, p), 'rally');
+    }
   }
 
   /** Whether `o` stands on Hana's stage and can see her (tall furniture blocks the view) */
@@ -5610,6 +5698,8 @@ export class GameEngine {
     this.hissWaves = this.hissWaves.filter((w) => w.timer < w.duration);
     for (const w of this.slamWaves) w.timer += dt;
     this.slamWaves = this.slamWaves.filter((w) => w.timer < w.duration);
+    for (const w of this.yowlWaves) w.timer += dt;
+    this.yowlWaves = this.yowlWaves.filter((w) => w.timer < w.duration);
 
     for (const s of this.slashes) {
       s.timer += dt;

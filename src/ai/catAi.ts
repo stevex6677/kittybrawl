@@ -898,6 +898,9 @@ export class CatAiBrain {
           Math.abs(opp.z - me.z) <= BUNNY_KICK.verticalLockReach &&
           hasClearCombatLOS(engine.arena, me.pos, opp.pos)
         );
+      case 'zoomies-yowl':
+        // Cast at safe breathing room when not already riding a long Zoomies Fury buff
+        return !(me.activeBuff === 'zoomies' && me.buffTimer > 3) && dOpp > 105;
     }
   }
 

@@ -87,6 +87,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   bunnyKickRange: 240,
   bunnyKickDamage: 36,
   bunnyKickDuration: 1.25,
+  zoomiesYowlDuration: 12,
 
   // Bombs
   bombDamage: 28,

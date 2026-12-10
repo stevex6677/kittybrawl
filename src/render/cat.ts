@@ -199,6 +199,25 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
     tailRadius: 5.8,
     ruff: true,
   },
+  pico: {
+    name: 'Pico',
+    blurb: 'Plush British Shorthair (British Blue). Chubby cheeks, copper-amber eyes, solid blue-grey coat.',
+    scale: 1.06,
+    fluff: 0.28,
+    furLight: '#9ca5b2',
+    furMid: '#6f7886',
+    furDark: '#474f5c',
+    belly: '#8a94a2',
+    stripe: null,
+    point: null,
+    mitts: false,
+    eye: '#e08b24',
+    eyeDark: '#874308',
+    nose: '#3a404a',
+    earTufts: false,
+    tailRadius: 4.8,
+    ruff: false,
+  },
 };
 
 export const BREED_ORDER: CatBreed[] = [
@@ -208,6 +227,7 @@ export const BREED_ORDER: CatBreed[] = [
   'hana',
   'mocha',
   'coco',
+  'pico',
   'american-shorthair',
 ];
 
@@ -1265,6 +1285,7 @@ const PHOTO_PORTRAIT_FILES: Partial<Record<CatBreed, string>> = {
   hana: 'models/hana-portrait.png',
   mocha: 'models/mocha-portrait.png',
   coco: 'models/coco-portrait.png',
+  pico: 'models/pico-portrait.png',
 };
 
 const portraitImages = new Map<CatBreed, HTMLImageElement>();

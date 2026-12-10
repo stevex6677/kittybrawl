@@ -75,6 +75,7 @@ export class Hud {
     this.updateRoundOverlay();
   }
 
+  /** Whether the gesture camera currently drives this player. */
   private cameraOwns(
     id: PlayerId,
     status: GestureStatus,
