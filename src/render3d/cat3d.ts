@@ -10,7 +10,16 @@ import {
   PlushFurMaterialHandle,
 } from './furMaterial';
 import { peeBeats, QuadrupedGlbRig } from './catGlbRig';
-import { charmBeats, hissBeats, rampageBeats, SCARE_PEE, SCRATCHER_RAMPAGE, yowlBeats } from '../skills';
+import {
+  hissBeats,
+  LASER_POINTER,
+  laserBeats,
+  pounceBeats,
+  rampageBeats,
+  SCARE_PEE,
+  SCRATCHER_RAMPAGE,
+  yowlBeats,
+} from '../skills';
 import { CocoGlbRig } from './cocoGlb';
 import { HanaGlbRig } from './hanaGlb';
 import { HealPackProp } from './healPackProp';
@@ -425,7 +434,8 @@ export class PlushCat3D {
   private vomitSmooth = 0;
   private scaredSmooth = 0;
   private confusedSmooth = 0;
-  private charmedSmooth = 0;
+  private huntSmooth = 0;
+  private activeGlbRig: QuadrupedGlbRig | null = null;
   private idleSettleTimer = 0.2;
   private currentSitAmount = 1;
   private readonly sitSpring = new Spring1D();
@@ -1612,6 +1622,11 @@ export class PlushCat3D {
     this.setShellCount(this.currentShells, this.currentAlphaToCov);
   }
 
+  /** World-space laser pointer grip between Hana's front paws (null = not holding it / no GLB rig). */
+  public getLaserGripWorld(out: THREE.Vector3): THREE.Vector3 | null {
+    return this.activeGlbRig ? this.activeGlbRig.getLaserGripWorld(out) : null;
+  }
+
   public getScratchInfo(): ActiveCatScratchInfo {
     return this.scratchInfo;
   }
@@ -1719,7 +1734,7 @@ export class PlushCat3D {
     this.vomitSmooth = 0;
     this.scaredSmooth = 0;
     this.confusedSmooth = 0;
-    this.charmedSmooth = 0;
+    this.huntSmooth = 0;
     this.idleSettleTimer = 0.2;
     this.sitSpring.reset(1);
     this.koProgress = 0;
@@ -2028,7 +2043,9 @@ export class PlushCat3D {
     // Hissteria: the caster's hiss clock, and the victims' daze while their controls are reversed
     const hissT = alive && p.skillActive === 'hissteria' ? p.skillTimer : -1;
     const hb = hissBeats(hissT);
-    const rawConfused = alive && p.reversedTimer > 0 ? 1 : 0;
+    // (also: seeing stars after a laser crash, and looking around for the vanished dot)
+    const rawConfused =
+      alive && (p.reversedTimer > 0 || p.laserDazeTimer > 0 || p.laserLostTimer > 0) ? 1 : 0;
     this.confusedSmooth += (rawConfused - this.confusedSmooth) * (1 - Math.exp(-animSimDt * 5));
     const confused = alive ? clamp01(this.confusedSmooth) : 0;
 
@@ -2037,12 +2054,16 @@ export class PlushCat3D {
     const rb = rampageBeats(rampaging ? p.skillTimer : -1, p.skillDuration);
     const giant = 1 + (SCRATCHER_RAMPAGE.growScale - 1) * rb.grow;
 
-    // Spotlight Charm: Hana's catwalk, and the starstruck daze of the cats she charmed
-    const diva = alive && p.skillActive === 'spotlight-charm';
-    const cb = charmBeats(diva ? p.skillTimer : -1, p.skillDuration);
-    const rawCharmed = alive && p.charmTimer > 0 ? 1 : 0;
-    this.charmedSmooth += (rawCharmed - this.charmedSmooth) * (1 - Math.exp(-animSimDt * 6));
-    const charmedAmt = alive ? clamp01(this.charmedSmooth) : 0;
+    // Laser Pointer: Hana sat up with the pointer, and the cats hunting her red dot
+    const lasering = alive && p.skillActive === 'laser-pointer';
+    const lb = laserBeats(lasering ? p.skillTimer : -1, p.skillDuration);
+    const laserLookDown = lasering
+      ? clamp01(70 / Math.max(40, Math.hypot(p.laserDot.x - p.pos.x, p.laserDot.y - p.pos.y)))
+      : 0;
+    const rawHunt = alive && p.laserHookedBy !== null && p.laserDazeTimer <= 0 ? 1 : 0;
+    this.huntSmooth += (rawHunt - this.huntSmooth) * (1 - Math.exp(-animSimDt * 8));
+    const huntAmt = alive ? clamp01(this.huntSmooth) : 0;
+    const pounce = pounceBeats(p.laserPounceT >= 0 ? p.laserPounceT / LASER_POINTER.pounceDur : -1);
 
     // Coco's Bunny Kick (兔子蹬): caster choreography and pinned victim flail
     const bunnyActive = alive && p.skillActive === 'bunny-kick' && p.bunnyKickPhase !== 'none';
@@ -2064,7 +2085,7 @@ export class PlushCat3D {
       this.idleSettleTimer = 1;
     } else if (
       isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
-      yowlT >= 0 || rampaging || diva || bunnyActive || bunnyGrabbed
+      yowlT >= 0 || rampaging || bunnyActive || bunnyGrabbed || huntAmt > 0.05
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -2073,6 +2094,7 @@ export class PlushCat3D {
     const wantsToSit =
       alive &&
       (p.isHealing ||
+        (lasering && lb.sit > 0.05) ||
         (!isMoving &&
           !isJumping &&
           loaf <= 0.15 &&
@@ -2083,7 +2105,8 @@ export class PlushCat3D {
           hissT < 0 &&
           yowlT < 0 &&
           !rampaging &&
-          !diva &&
+          !lasering &&
+          huntAmt <= 0.05 &&
           !bunnyActive &&
           !bunnyGrabbed &&
           this.idleSettleTimer >= 0.06)) &&
@@ -2125,6 +2148,7 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     const candidateGlbRig = this.getOrCreateGlbRig(p.breed);
     const activeGlbRig = candidateGlbRig?.isReady() ? candidateGlbRig : null;
+    this.activeGlbRig = activeGlbRig;
     this.plushGroup.visible = !activeGlbRig;
     for (const rig of Object.values(this.glbRigs)) {
       if (rig) rig.group.visible = rig === activeGlbRig;
@@ -3325,8 +3349,16 @@ export class PlushCat3D {
                 swingSide: this.scratchSide,
               }
             : null,
-          diva: diva ? { stand: cb.stand, pose: cb.pose } : null,
-          charmed: charmedAmt,
+          laser: lasering ? { sit: lb.sit, hold: lb.hold, click: lb.click, lookDown: laserLookDown } : null,
+          hunt:
+            huntAmt > 0.001
+              ? {
+                  stalk: huntAmt,
+                  wiggle: pounce.wiggle * huntAmt,
+                  leap: pounce.leap * huntAmt,
+                  slap: pounce.slap * huntAmt,
+                }
+              : null,
           bunnyKick: bunnyActive ? { phase: p.bunnyKickPhase, t: p.bunnyKickPhaseTimer } : null,
           bunnyGrabbed: bunnyGrabbed ? { hitAge: p.bunnyKickHitAge } : null,
           hurt,

@@ -54,8 +54,9 @@ import {
   SCARE_PEE,
   SCRATCHER_RAMPAGE,
   rampageBeats,
-  SPOTLIGHT_CHARM,
-  charmBeats,
+  LASER_POINTER,
+  laserBeats,
+  pounceBeats,
   SKILL_METER_MAX,
   skillForBreed,
   ZOOMIES_YOWL,
@@ -68,7 +69,16 @@ export interface SoundEvent {
   breed?: CatBreed;
 }
 
-export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball' | 'hiss' | 'scratcher' | 'slam' | 'bunny-kick';
+export type HitCause =
+  | 'melee'
+  | 'spring'
+  | 'balloon'
+  | 'hairball'
+  | 'hiss'
+  | 'scratcher'
+  | 'slam'
+  | 'bunny-kick'
+  | 'laser-crash';
 
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
@@ -127,12 +137,18 @@ export interface SoundHooks {
   onScratcherSwing?: (ev: SoundEvent) => void;
   /** The finale ground slam lands (`hit` = it caught someone) and the scratcher snaps */
   onRampageSlam?: (ev: SoundEvent, hit: boolean) => void;
-  /** Hana's spotlight clacks on */
-  onSpotlight?: (ev: SoundEvent) => void;
-  /** A cat falls under Hana's charm */
-  onCharmed?: (ev: SoundEvent) => void;
-  /** A charmed cat snaps out of it */
-  onCharmBroken?: (ev: SoundEvent) => void;
+  /** Hana's laser pointer clicks on (`on`) or off */
+  onLaserClick?: (ev: SoundEvent, on: boolean) => void;
+  /** A cat locks onto the red dot (hunting chatter) */
+  onLaserHooked?: (ev: SoundEvent) => void;
+  /** A hooked cat mashes free of the dot */
+  onLaserFree?: (ev: SoundEvent) => void;
+  /** A hooked cat sprints face-first into a wall / furniture */
+  onLaserCrash?: (ev: SoundEvent) => void;
+  /** A hooked cat slaps both paws down on the dot */
+  onLaserPounce?: (ev: SoundEvent) => void;
+  /** Hana flicks the dot */
+  onLaserFlick?: (ev: SoundEvent) => void;
   /** Coco crouches and wiggles her butt before pouncing */
   onBunnyWiggle?: (ev: SoundEvent) => void;
   /** Coco springs through the air toward her target */
@@ -274,7 +290,7 @@ interface BunnyKickRuntimeState {
   whiffWhooshesDone: number;
 }
 
-/** A charmed cat's controls: nothing at all */
+/** A cat that has no say in what it does (grappled, dazed, looking for the vanished dot) */
 const NEUTRAL_FRAME: PlayerControlFrame = {
   aimVector: null,
   directMoveVector: null,
@@ -370,6 +386,14 @@ export class GameEngine {
   private yowlRallyDone: [boolean, boolean] = [false, false];
   /** Per cat: live trajectory & kick-tick state for Coco's Bunny Kick */
   private bunnyState: (BunnyKickRuntimeState | null)[] = [null, null];
+  /** Per cat: Laser Pointer flick burst velocity, gesture steering heading, click on/off fired */
+  private laserFlickVel: Vec2[] = [
+    { x: 0, y: 0 },
+    { x: 0, y: 0 },
+  ];
+  private laserSteerAngle: [number, number] = [0, 0];
+  private laserClickOnDone: [boolean, boolean] = [false, false];
+  private laserClickOffDone: [boolean, boolean] = [false, false];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
   private hitstopInputBuffer: [
     { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
@@ -491,12 +515,23 @@ export class GameEngine {
       reversedDuration: 0,
       hissedCount: 0,
       bonkedCount: 0,
-      charmTimer: 0,
-      charmDuration: 0,
-      charmedBy: null,
-      charmImmuneTimer: 0,
-      charmedCount: 0,
-      charmBreakCount: 0,
+      laserDot: { x: 0, y: 0 },
+      laserDotVel: { x: 0, y: 0 },
+      laserDotZ: 0,
+      laserFlickCooldown: 0,
+      laserFlickCount: 0,
+      laserHookedBy: null,
+      laserStruggle: 0,
+      laserImmuneTimer: 0,
+      laserDazeTimer: 0,
+      laserRunUp: 0,
+      laserPounceT: -1,
+      laserPounceRest: 0,
+      laserLostTimer: 0,
+      laserHookCount: 0,
+      laserFreeCount: 0,
+      laserCrashCount: 0,
+      laserPounceCount: 0,
       bunnyKickPhase: 'none',
       bunnyKickPhaseTimer: 0,
       bunnyKickTarget: null,
@@ -735,6 +770,12 @@ export class GameEngine {
     this.yowlRallyDone = [false, false];
     this.stormState = [null, null];
     this.bunnyState = [null, null];
+    this.laserFlickVel = [
+      { x: 0, y: 0 },
+      { x: 0, y: 0 },
+    ];
+    this.laserClickOnDone = [false, false];
+    this.laserClickOffDone = [false, false];
     this.winnerId = null;
     this.hitstopTimer = 0;
     this.hitstopInputBuffer = [
@@ -935,6 +976,7 @@ export class GameEngine {
           }
         }
       }
+      if (bumped && p.laserHookedBy !== null) this.checkLaserCrash(p, vx, vy);
       if (bumped && this.wallBumpCooldown[p.id] <= 0) {
         // Speed lost into the wall = how hard the cat hit it
         const impactSpeed = Math.hypot(vx - p.vel.x, vy - p.vel.y);
@@ -1100,20 +1142,8 @@ export class GameEngine {
   ): void {
     // Hissteria: every direction the player asks for is flipped (up <-> down, left <-> right)
     p.reversedTimer = Math.max(0, p.reversedTimer - dt);
-    // Spotlight Charm: a charmed cat ignores every input and turns to stare at the star
-    p.charmImmuneTimer = Math.max(0, p.charmImmuneTimer - dt);
-    if (p.charmTimer > 0) {
-      p.charmTimer -= dt;
-      const star = p.charmedBy !== null ? this.players[p.charmedBy] : undefined;
-      if (p.charmTimer <= 0 || p.hp <= 0 || !star) {
-        this.breakCharm(p);
-      } else {
-        const want = Math.atan2(star.pos.y - p.pos.y, star.pos.x - p.pos.x);
-        const diff = normalizeAngle(want - p.facingAngle);
-        p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, dt * SPOTLIGHT_CHARM.turnRate));
-      }
-    }
-    const charmed = p.charmTimer > 0;
+    // Laser Pointer: a hooked cat's paws belong to the red dot (mashing buttons fights it)
+    const chaseFrame = this.updateLaserVictim(p, rawFrame, dt);
     p.bunnyKickHitAge = Math.min(99, p.bunnyKickHitAge + dt);
     if (p.bunnyGrabbedBy !== null) {
       const grappler = this.players[p.bunnyGrabbedBy];
@@ -1126,9 +1156,10 @@ export class GameEngine {
       if (!stillPinned || p.hp <= 0) p.bunnyGrabbedBy = null;
     }
     const grabbed = p.bunnyGrabbedBy !== null;
-    const frame =
-      charmed || grabbed
-        ? NEUTRAL_FRAME
+    const frame = grabbed
+      ? NEUTRAL_FRAME
+      : chaseFrame
+        ? chaseFrame
         : p.reversedTimer > 0 && p.hp > 0
           ? reverseControls(rawFrame)
           : rawFrame;
@@ -1221,6 +1252,10 @@ export class GameEngine {
       const drainPerSec = MAX_ENERGY / (this.config.energyDrainMinutes * 60);
       p.energy = Math.max(0, p.energy - drainPerSec * dt);
     }
+    // Chasing the red dot is exhausting
+    if (p.laserHookedBy !== null && p.hp > 0) {
+      p.energy = Math.max(0, p.energy - Math.max(0, this.config.laserEnergyDrain) * dt);
+    }
 
     // Combined Energy + Zoomies Fury speed & attack multiplier
     const statScale = this.getEffectiveStatScale(p);
@@ -1228,7 +1263,7 @@ export class GameEngine {
       (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
       (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
       (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
-      (p.skillActive === 'spotlight-charm' ? SPOTLIGHT_CHARM.walkSpeedScale : 1);
+      (p.laserHookedBy !== null ? LASER_POINTER.chaseSpeedScale : 1);
     const effectiveMaxSpeed = this.config.maxSpeed * statScale * slowScale;
     const effectiveDashSpeed = this.config.dashSpeed * statScale * slowScale;
     const effectiveTapImpulse = this.config.tapImpulse * statScale;
@@ -1288,9 +1323,8 @@ export class GameEngine {
     // 3) Spring along an exact parabolic arc straight onto the target surface & stick the landing!
     if (
       !casting &&
-      // A giant Mocha is far too heavy to jump; Hana won't break her catwalk to hop
+      // A giant Mocha is far too heavy to jump
       p.skillActive !== 'scratcher-rampage' &&
-      p.skillActive !== 'spotlight-charm' &&
       frame.jumpPressed &&
       p.jumpCooldownTimer <= 0 &&
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
@@ -3185,7 +3219,7 @@ export class GameEngine {
       if (p.skillActive === 'hairball-storm') this.updateHairballStorm(p, dt);
       if (p.skillActive === 'hissteria') this.updateHissteria(p);
       if (rampage) this.updateScratcherRampage(p);
-      if (p.skillActive === 'spotlight-charm') this.updateSpotlightCharm(p);
+      if (p.skillActive === 'laser-pointer') this.updateLaserPointer(p, frame, dt);
       if (bunny) this.updateBunnyKick(p, dt);
       if (yowl) this.updateZoomiesYowl(p);
       if (p.skillActive && p.skillTimer >= p.skillDuration) {
@@ -3251,10 +3285,10 @@ export class GameEngine {
                 SCRATCHER_RAMPAGE.riseEnd + SCRATCHER_RAMPAGE.finaleLen + 1,
                 this.config.rampageDuration
               )
-            : kind === 'spotlight-charm'
+            : kind === 'laser-pointer'
               ? Math.max(
-                  SPOTLIGHT_CHARM.introEnd + SPOTLIGHT_CHARM.outroLen + 1,
-                  this.config.charmSkillDuration
+                  LASER_POINTER.introEnd + LASER_POINTER.outroLen + 1,
+                  this.config.laserDuration
                 )
               : kind === 'bunny-kick'
                 ? BUNNY_KICK.wiggleDur +
@@ -3297,19 +3331,20 @@ export class GameEngine {
       };
     } else if (kind === 'bunny-kick') {
       this.initBunnyKick(p);
+    } else if (kind === 'laser-pointer') {
+      this.initLaserPointer(p);
     } else {
       p.peeCooldown = 0;
     }
     if (kind !== 'zoomies-yowl') {
       this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
     }
-    if (kind === 'spotlight-charm') this.sounds.onSpotlight?.(this.soundAt(p.pos, p));
     if (kind === 'bunny-kick') this.sounds.onBunnyWiggle?.(this.soundAt(p.pos, p));
   }
 
   private endSkill(p: PlayerState): void {
     if (p.skillActive === 'scratcher-rampage') p.radius = PLAYER_RADIUS;
-    if (p.skillActive === 'spotlight-charm') this.releaseCharmsBy(p);
+    if (p.skillActive === 'laser-pointer') this.releaseLaserVictims(p);
     if (p.skillActive === 'bunny-kick') this.releaseBunnyKick(p);
     p.skillActive = null;
     p.skillTimer = 0;
@@ -3603,10 +3638,6 @@ export class GameEngine {
     this.sounds.onHiss?.(this.soundAt(p.pos, p), hit);
   }
 
-  // ---------------------------------------------------------------------------
-  // Hana's Spotlight Charm
-  // ---------------------------------------------------------------------------
-
   /** Whether `b` is on the other side from `a` (1v1 for now; teams later) */
   private areEnemies(a: PlayerState, b: PlayerState): boolean {
     return a.id !== b.id;
@@ -3662,80 +3693,347 @@ export class GameEngine {
     }
   }
 
-  /** Whether `o` stands on Hana's stage and can see her (tall furniture blocks the view) */
-  private onCharmStage(star: PlayerState, o: PlayerState, slack: number): boolean {
-    if (Math.abs(o.z - star.z) > SPOTLIGHT_CHARM.verticalReach) return false;
-    const dist = Math.hypot(o.pos.x - star.pos.x, o.pos.y - star.pos.y);
-    if (dist - o.radius > Math.max(20, this.config.charmRadius) * slack) return false;
-    return !this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(star.pos, o.pos, obs));
-  }
+  // ---------------------------------------------------------------------------
+  // Hana's Laser Pointer
+  // ---------------------------------------------------------------------------
 
-  /** Charm everyone who steps onto the stage; let go of anyone who left it or lost sight of her. */
-  private updateSpotlightCharm(p: PlayerState): void {
-    const C = SPOTLIGHT_CHARM;
-    if (!charmBeats(p.skillTimer, p.skillDuration).live) {
-      this.releaseCharmsBy(p);
-      return;
-    }
-    for (const o of this.players) {
-      if (o.charmTimer > 0 && o.charmedBy === p.id && !this.onCharmStage(p, o, C.leaveSlack)) {
-        this.breakCharm(o);
+  /** Height of whatever the red dot is shining on (sofa seat, coffee table, or the floor). */
+  private laserSurfaceZ(pt: Vec2): number {
+    let z = 0;
+    for (const obs of this.arena.obstacles) {
+      if (!obs.jumpable || obs.surfaceHeight === undefined) continue;
+      if (pt.x >= obs.x && pt.x <= obs.x + obs.w && pt.y >= obs.y && pt.y <= obs.y + obs.h) {
+        z = Math.max(z, obs.surfaceHeight);
       }
     }
-    const fresh = this.players.filter(
-      (o) =>
-        o !== p &&
-        this.areEnemies(p, o) &&
-        o.hp > 0 &&
-        o.charmTimer <= 0 &&
-        o.charmImmuneTimer <= 0 &&
-        !this.hasDamageImmunity(o) &&
-        this.onCharmStage(p, o, 1)
+    return z;
+  }
+
+  /** Whether the dot is up on a wall / solid furniture face, where no cat can actually reach it */
+  public laserDotOnSolid(pt: Vec2): boolean {
+    return this.arena.obstacles.some(
+      (obs) => !obs.jumpable && pt.x > obs.x && pt.x < obs.x + obs.w && pt.y > obs.y && pt.y < obs.y + obs.h
     );
-    if (fresh.length === 0) return;
-    // A whole crowd charmed at once stays charmed for less time each (team fights)
-    const n = this.players.filter((o) => o.charmTimer > 0 && o.charmedBy === p.id).length + fresh.length;
-    const dur = Math.max(C.minTime, Math.max(0.5, this.config.charmMaxTime) / (1 + C.crowdFalloff * (n - 1)));
-    for (const o of fresh) {
-      o.charmTimer = dur;
-      o.charmDuration = dur;
-      o.charmedBy = p.id;
-      o.charmedCount += 1;
-      // Drop whatever it was doing (a held Special must not fire a spring on "release")
-      if (o.meleePhase === 'windup') {
-        o.meleePhase = 'idle';
-        o.meleePhaseTimer = 0;
+  }
+
+  /** Keep the dot in the room (it may climb a little way up the walls). */
+  private clampLaserDot(p: PlayerState): void {
+    const m = 10;
+    const d = p.laserDot;
+    const cx = Math.max(m, Math.min(this.arena.width - m, d.x));
+    const cy = Math.max(m, Math.min(this.arena.height - m, d.y));
+    if (cx !== d.x) {
+      p.laserDotVel.x = 0;
+      this.laserFlickVel[p.id].x = 0;
+    }
+    if (cy !== d.y) {
+      p.laserDotVel.y = 0;
+      this.laserFlickVel[p.id].y = 0;
+    }
+    d.x = cx;
+    d.y = cy;
+  }
+
+  private initLaserPointer(p: PlayerState): void {
+    const L = LASER_POINTER;
+    const fx = Math.cos(p.facingAngle);
+    const fy = Math.sin(p.facingAngle);
+    p.laserDot = { x: p.pos.x + fx * L.spawnDist, y: p.pos.y + fy * L.spawnDist };
+    p.laserDotVel = { x: 0, y: 0 };
+    p.laserFlickCooldown = 0;
+    this.laserFlickVel[p.id] = { x: 0, y: 0 };
+    this.laserSteerAngle[p.id] = p.facingAngle;
+    this.laserClickOnDone[p.id] = false;
+    this.laserClickOffDone[p.id] = false;
+    this.clampLaserDot(p);
+    p.laserDotZ = this.laserSurfaceZ(p.laserDot);
+  }
+
+  /**
+   * Which way (and how hard, 0..1) the caster pushes the dot this frame: the move stick / keys,
+   * an aim vector, or for gesture control a heading turned by the wrist and driven by stepping.
+   */
+  private readLaserSteer(p: PlayerState, frame: PlayerControlFrame, dt: number): Vec2 {
+    let v: Vec2;
+    if (frame.directMoveVector !== undefined) {
+      v = frame.directMoveVector ?? { x: 0, y: 0 };
+    } else if (frame.aimVector) {
+      v = frame.aimVector;
+    } else {
+      if (frame.angularVelocity !== undefined) {
+        this.laserSteerAngle[p.id] = normalizeAngle(this.laserSteerAngle[p.id] + frame.angularVelocity * dt);
       }
-      o.dashTimer = 0;
-      o.isEating = false;
-      o.eatingTreatId = null;
-      o.eatingFeeder = false;
-      o.isHealing = false;
-      o.specialPending = false;
-      o.skillChargeTimer = 0;
-      this.spawnBurstParticles(o.pos, '#ff8fc7', 8, 120, o.z + 40);
-      this.sounds.onCharmed?.(this.soundAt(o.pos, o));
+      const ratio =
+        frame.gestureSpeedRatio !== undefined
+          ? frame.gestureSpeedRatio
+          : frame.gestureMoveSpeed !== undefined
+            ? frame.gestureMoveSpeed / Math.max(1, this.config.maxSpeed)
+            : frame.moveTaps > 0
+              ? 1
+              : 0;
+      const k = Math.min(1, Math.max(0, ratio));
+      v = { x: Math.cos(this.laserSteerAngle[p.id]) * k, y: Math.sin(this.laserSteerAngle[p.id]) * k };
     }
+    const len = Math.hypot(v.x, v.y);
+    return len > 1 ? { x: v.x / len, y: v.y / len } : v;
   }
 
-  /** A charmed cat snaps out of it (and can't be charmed again for a moment). */
-  private breakCharm(o: PlayerState): void {
-    if (o.charmTimer <= 0 && o.charmedBy === null) return;
-    const wasCharmed = o.charmTimer > 0;
-    o.charmTimer = 0;
-    o.charmDuration = 0;
-    o.charmedBy = null;
-    o.charmImmuneTimer = SPOTLIGHT_CHARM.immuneTime;
-    if (wasCharmed && o.hp > 0) {
-      o.charmBreakCount += 1;
-      this.sounds.onCharmBroken?.(this.soundAt(o.pos, o));
-    }
-  }
+  /** Steer the dot, keep the pointer on it, and hook every enemy that spots it. */
+  private updateLaserPointer(p: PlayerState, frame: PlayerControlFrame, dt: number): void {
+    const L = LASER_POINTER;
+    const beats = laserBeats(p.skillTimer, p.skillDuration);
+    p.laserFlickCooldown = Math.max(0, p.laserFlickCooldown - dt);
 
-  private releaseCharmsBy(p: PlayerState): void {
+    // Click on: the dot zips out of the tip
+    if (!this.laserClickOnDone[p.id] && p.skillTimer >= L.introEnd - 0.04) {
+      this.laserClickOnDone[p.id] = true;
+      p.laserDotVel.x = Math.cos(p.facingAngle) * 260;
+      p.laserDotVel.y = Math.sin(p.facingAngle) * 260;
+      this.spawnBurstParticles(p.laserDot, '#ff2d3d', 8, 140, p.laserDotZ + 2);
+      this.sounds.onLaserClick?.(this.soundAt(p.laserDot, p), true);
+    }
+    // Click off: the dot winks out and every chaser is left wondering where it went
+    if (!this.laserClickOffDone[p.id] && p.skillTimer >= p.skillDuration - L.outroLen) {
+      this.laserClickOffDone[p.id] = true;
+      this.sounds.onLaserClick?.(this.soundAt(p.laserDot, p), false);
+      this.releaseLaserVictims(p);
+    }
+    if (!beats.live) return;
+
+    // Steering: the dot eases toward the stick's velocity (quick, but readable)
+    const steer = this.readLaserSteer(p, frame, dt);
+    const maxV = Math.max(60, this.config.laserDotSpeed);
+    const k = 1 - Math.exp(-L.dotAccel * dt);
+    p.laserDotVel.x += (steer.x * maxV - p.laserDotVel.x) * k;
+    p.laserDotVel.y += (steer.y * maxV - p.laserDotVel.y) * k;
+
+    // Flick (Paw): a quick zip ahead
+    const flick = this.laserFlickVel[p.id];
+    if (frame.meleePressed && p.laserFlickCooldown <= 0) {
+      const sl = Math.hypot(steer.x, steer.y);
+      const vl = Math.hypot(p.laserDotVel.x, p.laserDotVel.y);
+      const dir =
+        sl > 0.2
+          ? { x: steer.x / sl, y: steer.y / sl }
+          : vl > 20
+            ? { x: p.laserDotVel.x / vl, y: p.laserDotVel.y / vl }
+            : { x: Math.cos(p.facingAngle), y: Math.sin(p.facingAngle) };
+      flick.x = dir.x * L.flickSpeed;
+      flick.y = dir.y * L.flickSpeed;
+      p.laserFlickCooldown = L.flickCooldown;
+      p.laserFlickCount += 1;
+      this.sounds.onLaserFlick?.(this.soundAt(p.laserDot, p));
+    }
+    const fDecay = Math.exp(-L.flickDecay * dt);
+    flick.x *= fDecay;
+    flick.y *= fDecay;
+
+    p.laserDot.x += (p.laserDotVel.x + flick.x) * dt;
+    p.laserDot.y += (p.laserDotVel.y + flick.y) * dt;
+    this.clampLaserDot(p);
+    p.laserDotZ = this.laserSurfaceZ(p.laserDot);
+
+    // She keeps the pointer (and her eyes) on the dot
+    const want = Math.atan2(p.laserDot.y - p.pos.y, p.laserDot.x - p.pos.x);
+    const diff = normalizeAngle(want - p.facingAngle);
+    p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, dt * L.turnRate));
+
+    // Hook every enemy that can see the dot close by
+    const R = Math.max(40, this.config.laserHookRadius);
     for (const o of this.players) {
-      if (o.charmedBy === p.id) this.breakCharm(o);
+      if (
+        o === p ||
+        !this.areEnemies(p, o) ||
+        o.hp <= 0 ||
+        o.laserHookedBy !== null ||
+        o.laserImmuneTimer > 0 ||
+        o.skillActive !== null ||
+        o.bunnyGrabbedBy !== null ||
+        this.hasDamageImmunity(o)
+      ) {
+        continue;
+      }
+      if (Math.abs(o.z - p.laserDotZ) > L.verticalReach) continue;
+      if (Math.hypot(o.pos.x - p.laserDot.x, o.pos.y - p.laserDot.y) - o.radius > R) continue;
+      const blocked = this.arena.obstacles.some(
+        (obs) => !obs.jumpable && segmentIntersectsRect(o.pos, p.laserDot, obs)
+      );
+      if (blocked) continue;
+      this.hookLaser(o, p);
     }
+  }
+
+  private hookLaser(o: PlayerState, hunter: PlayerState): void {
+    o.laserHookedBy = hunter.id;
+    o.laserStruggle = 0;
+    o.laserRunUp = 0;
+    o.laserDazeTimer = 0;
+    o.laserPounceT = -1;
+    o.laserPounceRest = 0;
+    o.laserLostTimer = 0;
+    o.laserHookCount += 1;
+    // Drop whatever it was doing (a held Special must not fire a spring on "release")
+    if (o.meleePhase === 'windup') {
+      o.meleePhase = 'idle';
+      o.meleePhaseTimer = 0;
+    }
+    o.dashTimer = 0;
+    o.isEating = false;
+    o.eatingTreatId = null;
+    o.eatingFeeder = false;
+    o.isHealing = false;
+    o.specialPending = false;
+    o.skillChargeTimer = 0;
+    this.spawnBurstParticles(o.pos, '#ff4d5e', 8, 120, o.z + 40);
+    this.sounds.onLaserHooked?.(this.soundAt(o.pos, o));
+  }
+
+  /** Let go of the dot: `mashed` = fought free (short immunity), otherwise the light just went out. */
+  private unhookLaser(o: PlayerState, mashed: boolean): void {
+    if (o.laserHookedBy === null) return;
+    o.laserHookedBy = null;
+    o.laserStruggle = 0;
+    o.laserDazeTimer = 0;
+    o.laserPounceT = -1;
+    o.laserRunUp = 0;
+    if (mashed && o.hp > 0) {
+      o.laserImmuneTimer = LASER_POINTER.immuneTime;
+      o.laserFreeCount += 1;
+      this.spawnBurstParticles(o.pos, '#ffffff', 10, 170, o.z + 30);
+      this.sounds.onLaserFree?.(this.soundAt(o.pos, o));
+    }
+  }
+
+  /** The light went out: chasers stand there going "where'd it go?!" for a moment. */
+  private releaseLaserVictims(p: PlayerState): void {
+    for (const o of this.players) {
+      if (o.laserHookedBy !== p.id) continue;
+      this.unhookLaser(o, false);
+      if (o.hp > 0) o.laserLostTimer = LASER_POINTER.lostTime;
+    }
+  }
+
+  /**
+   * A hooked cat's controls this frame (null = not hooked, use the player's own input):
+   * mash-to-escape, post-crash daze, sprint at the dot, hop furniture after it, wiggle & pounce.
+   */
+  private updateLaserVictim(p: PlayerState, raw: PlayerControlFrame, dt: number): PlayerControlFrame | null {
+    const L = LASER_POINTER;
+    p.laserImmuneTimer = Math.max(0, p.laserImmuneTimer - dt);
+    if (p.laserHookedBy === null) {
+      if (p.laserLostTimer <= 0) return null;
+      p.laserLostTimer = Math.max(0, p.laserLostTimer - dt);
+      if (p.hp <= 0) return null;
+      // Looking around for the vanished dot
+      p.facingAngle = normalizeAngle(p.facingAngle + Math.sin(this.simTime * 7 + p.id) * dt * 3.2);
+      return NEUTRAL_FRAME;
+    }
+    const hunter = this.players[p.laserHookedBy];
+    if (!hunter || hunter.hp <= 0 || hunter.skillActive !== 'laser-pointer' || p.hp <= 0) {
+      this.unhookLaser(p, false);
+      return null;
+    }
+
+    // Mash any button to fight it
+    const presses =
+      (raw.dashPressed ? 1 : 0) + (raw.jumpPressed ? 1 : 0) + (raw.meleePressed ? 1 : 0) + (raw.dartPressed ? 1 : 0);
+    p.laserStruggle =
+      Math.max(0, p.laserStruggle - L.struggleDecay * dt) + presses / Math.max(1, this.config.laserStruggleTaps);
+    if (p.laserStruggle >= 1) {
+      this.unhookLaser(p, true);
+      return NEUTRAL_FRAME;
+    }
+
+    // Seeing stars after a crash
+    if (p.laserDazeTimer > 0) {
+      p.laserDazeTimer = Math.max(0, p.laserDazeTimer - dt);
+      p.laserRunUp = 0;
+      return NEUTRAL_FRAME;
+    }
+
+    const dot = hunter.laserDot;
+    const dx = dot.x - p.pos.x;
+    const dy = dot.y - p.pos.y;
+    const d = Math.hypot(dx, dy);
+    const dir = d > 1e-3 ? { x: dx / d, y: dy / d } : { x: Math.cos(p.facingAngle), y: Math.sin(p.facingAngle) };
+
+    // Run-up: how long it's been sprinting flat out (a crash needs a proper run-up)
+    const chaseSpeed = this.config.maxSpeed * this.getEffectiveStatScale(p) * L.chaseSpeedScale;
+    const speed = Math.hypot(p.vel.x, p.vel.y);
+    p.laserRunUp = speed >= chaseSpeed * 0.5 ? p.laserRunUp + dt : 0;
+
+    const chaseFrame = (move: Vec2 | null, jump = false): PlayerControlFrame => ({
+      ...NEUTRAL_FRAME,
+      aimVector: dir,
+      directMoveVector: move,
+      jumpPressed: jump,
+    });
+
+    // Mid-pounce: wiggle, then leap and slap both paws down
+    if (p.laserPounceT >= 0) {
+      const before = p.laserPounceT / L.pounceDur;
+      p.laserPounceT += dt;
+      const u = p.laserPounceT / L.pounceDur;
+      if (before < L.pounceSlapAt && u >= L.pounceSlapAt) {
+        p.laserPounceCount += 1;
+        const onIt = d < L.pounceRange * 0.8;
+        if (onIt) this.spawnBurstParticles(dot, '#ff6b78', 6, 110, hunter.laserDotZ + 2);
+        this.sounds.onLaserPounce?.(this.soundAt(p.pos, p));
+      }
+      if (u >= 1) {
+        p.laserPounceT = -1;
+        p.laserPounceRest = L.pounceRest;
+      }
+      const leap = pounceBeats(Math.min(0.999, u)).leap;
+      return chaseFrame(leap > 0.2 ? { x: dir.x * 0.75, y: dir.y * 0.75 } : null);
+    }
+    p.laserPounceRest = Math.max(0, p.laserPounceRest - dt);
+
+    // Dot up on a wall / solid furniture: no slowing down, just charge straight at it
+    if (this.laserDotOnSolid(dot)) return chaseFrame(dir);
+    const grounded = p.jumpPhase === 'grounded' || p.jumpPhase === 'land';
+    const sameLevel = Math.abs(p.z - hunter.laserDotZ) < 14;
+    if (d < L.pounceRange && sameLevel && grounded && p.laserPounceRest <= 0) {
+      p.laserPounceT = 0;
+      return chaseFrame(null);
+    }
+    // Hop up onto (or down off) the furniture the dot is on
+    const hop = !sameLevel && d < L.hopRange && grounded && p.jumpCooldownTimer <= 0;
+    // Settle onto the dot instead of overshooting it
+    const mag = d < L.pounceRange ? Math.max(0, Math.min(1, d / L.pounceRange)) : 1;
+    return chaseFrame({ x: dir.x * mag, y: dir.y * mag }, hop);
+  }
+
+  /** A hooked cat that hits a wall / solid furniture at a full sprint crashes into it. */
+  private checkLaserCrash(p: PlayerState, vxBefore: number, vyBefore: number): void {
+    const L = LASER_POINTER;
+    if (p.laserHookedBy === null || p.laserDazeTimer > 0 || p.hp <= 0 || p.laserRunUp < L.crashRunUp) return;
+    const chaseSpeed = this.config.maxSpeed * this.getEffectiveStatScale(p) * L.chaseSpeedScale;
+    const lost = Math.hypot(vxBefore - p.vel.x, vyBefore - p.vel.y);
+    if (lost < chaseSpeed * L.crashImpactFrac) return;
+    const hunter = this.players[p.laserHookedBy];
+    const severity = Math.max(0.6, Math.min(1, lost / Math.max(1, chaseSpeed)));
+    const inSpeed = Math.hypot(vxBefore, vyBefore) || 1;
+    const bounce = 170;
+    p.laserDazeTimer = L.crashDaze;
+    p.laserRunUp = 0;
+    p.laserPounceT = -1;
+    p.laserCrashCount += 1;
+    p.hitstunTimer = Math.max(p.hitstunTimer, L.crashDaze);
+    const hpBefore = p.hp;
+    this.damagePlayer(
+      p,
+      Math.max(0, this.config.laserCrashDamage) * severity,
+      (-vxBefore / inSpeed) * bounce,
+      (-vyBefore / inSpeed) * bounce,
+      'laser-crash',
+      hunter
+    );
+    if (hunter) hunter.skillDamageDealt[p.id] = (hunter.skillDamageDealt[p.id] ?? 0) + (hpBefore - p.hp);
+    const at = { x: p.pos.x + (vxBefore / inSpeed) * p.radius, y: p.pos.y + (vyBefore / inSpeed) * p.radius };
+    this.spawnBurstParticles(at, '#fff3b0', 10, 200, p.z + 26);
+    this.spawnBurstParticles(at, '#d9cbb8', 8, 150, p.z + 10);
+    this.sounds.onLaserCrash?.(this.soundAt(p.pos, p));
   }
 
   // ---------------------------------------------------------------------------
@@ -3954,7 +4252,7 @@ export class GameEngine {
             return;
           }
           // Latch on! Interrupt the victim and pull both snugly belly-to-belly on the victim's surface
-          if (caught.charmTimer > 0) this.breakCharm(caught);
+          if (caught.laserHookedBy !== null) this.unhookLaser(caught, false);
           if (caught.meleePhase === 'windup') {
             caught.meleePhase = 'idle';
             caught.meleePhaseTimer = 0;
@@ -4301,7 +4599,6 @@ export class GameEngine {
       }
       p.peeSoakTimer = 0.25;
       if (this.hasDamageImmunity(p)) continue;
-      if (p.charmTimer > 0) this.breakCharm(p);
 
       const hpBefore = p.hp;
       p.hp = Math.max(0, p.hp - Math.max(0, this.config.scarePeeDps) * dt);
@@ -4328,8 +4625,6 @@ export class GameEngine {
     cause: HitCause,
     _attacker?: PlayerState
   ): void {
-    // Any hit, from anyone, snaps a charmed cat out of it
-    if (target.charmTimer > 0) this.breakCharm(target);
     // Water balloon splash breaks Coco out of a Bunny Kick grapple
     if (target.skillActive === 'bunny-kick' && cause === 'balloon' && target.hp > 0) {
       this.endSkill(target);

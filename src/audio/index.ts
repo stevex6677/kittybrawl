@@ -374,8 +374,8 @@ export class SoundEffects implements SoundHooks {
     } else if (cause === 'scratcher') {
       this.playOr('sfx/skills/scratcher-bonk', { x: ev.x, volume: 0.8 }, synth.scratcherBonk);
       this.duck(4, 0.25);
-    } else if (cause === 'slam') {
-      // The boom plays in onRampageSlam
+    } else if (cause === 'slam' || cause === 'laser-crash') {
+      // The boom plays in onRampageSlam / the crash in onLaserCrash
     } else if (cause === 'hairball') {
       // The plop plays in onHairballLand; the cat shakes the hairball "hat" off a moment later
       this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.5, delay: 1.0, rate: 1.1 });
@@ -536,20 +536,38 @@ export class SoundEffects implements SoundHooks {
     this.duck(7, 0.6);
   };
 
-  public onSpotlight = (ev: SoundEvent): void => {
+  public onLaserClick = (ev: SoundEvent, on: boolean): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/spotlight-on', { x: ev.x, volume: 0.8 }, synth.spotlightOn);
-    this.duck(4, 0.4);
+    this.playOr(on ? 'sfx/skills/laser-on' : 'sfx/skills/laser-off', { x: ev.x, volume: 0.7 }, (c, o) =>
+      synth.laserClick(c, o, on)
+    );
   };
 
-  public onCharmed = (ev: SoundEvent): void => {
+  public onLaserFlick = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/charmed', { x: ev.x, volume: 0.6 }, synth.charmed);
+    this.playOr('sfx/skills/laser-flick', { x: ev.x, volume: 0.5, jitter: 0.1 }, synth.laserFlick);
   };
 
-  public onCharmBroken = (ev: SoundEvent): void => {
+  public onLaserHooked = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/charm-broken', { x: ev.x, volume: 0.55 }, synth.charmBroken);
+    this.playOr('sfx/skills/laser-chatter', { x: ev.x, volume: 0.65 }, synth.laserHooked);
+  };
+
+  public onLaserFree = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/laser-free', { x: ev.x, volume: 0.55 }, synth.laserFree);
+  };
+
+  public onLaserCrash = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/laser-crash', { x: ev.x, volume: 0.85 }, synth.laserCrash);
+    this.play('sfx/combat/wall-bump', { x: ev.x, volume: 0.7 });
+    this.duck(4, 0.3);
+  };
+
+  public onLaserPounce = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/laser-pounce', { x: ev.x, volume: 0.5, jitter: 0.12 }, synth.laserPounce);
   };
 
   public onBunnyWiggle = (ev: SoundEvent): void => {

@@ -377,26 +377,51 @@ export const synth = {
     if (hit) tone(ctx, out, 'triangle', 300, 120, 0.15, 0.12, 0.02);
   },
 
-  /** Stage light slamming on: heavy clack, then an electric hum and a sparkly shimmer */
-  spotlightOn(ctx: AudioContext, out: Out): void {
-    noiseBurst(ctx, out, 0.07, 'bandpass', 1800, 900, 0.22, 1.2);
-    tone(ctx, out, 'square', 140, 120, 0.06, 0.06);
-    tone(ctx, out, 'sawtooth', 100, 100, 0.6, 0.025, 0.05);
-    const notes = [1047, 1319, 1568, 2093];
-    notes.forEach((f, i) => tone(ctx, out, 'sine', f, f, 0.35, 0.05, 0.12 + i * 0.07));
+  /** Laser pointer switch: a tiny plastic click and a faint electronic "pew" up (on) or down (off) */
+  laserClick(ctx: AudioContext, out: Out, on: boolean): void {
+    noiseBurst(ctx, out, 0.025, 'highpass', 4200, 3000, 0.16, 1.5);
+    tone(ctx, out, 'square', 2400, 2200, 0.018, 0.035);
+    if (on) tone(ctx, out, 'sine', 1500, 3200, 0.12, 0.04, 0.03);
+    else tone(ctx, out, 'sine', 2800, 900, 0.14, 0.035, 0.02);
   },
 
-  /** Lovesick "ooh~": a rising sigh with a twinkle on top */
-  charmed(ctx: AudioContext, out: Out): void {
-    tone(ctx, out, 'sine', 520, 880, 0.35, 0.08);
-    tone(ctx, out, 'triangle', 660, 1100, 0.35, 0.04, 0.03);
-    tone(ctx, out, 'sine', 1760, 2350, 0.2, 0.04, 0.22);
+  /** Flick: a quick bright zip */
+  laserFlick(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 900, 3400, 0.08, 0.045);
+    noiseBurst(ctx, out, 0.06, 'bandpass', 3500, 5500, 0.05, 2);
   },
 
-  /** Snapping out of it: a quick pop and a falling slide */
-  charmBroken(ctx: AudioContext, out: Out): void {
+  /** Hooked: the prey-chatter every cat makes at a red dot ("ek-ek-ek-ek") */
+  laserHooked(ctx: AudioContext, out: Out): void {
+    for (let i = 0; i < 5; i++) {
+      const d = i * 0.062;
+      const f = 1150 + (i % 2) * 140 + i * 25;
+      tone(ctx, out, 'triangle', f, f * 0.82, 0.045, 0.07, d);
+      noiseBurst(ctx, out, 0.03, 'bandpass', 2600, 1800, 0.035, 3, d);
+    }
+  },
+
+  /** Mashing free: a pop and a falling slide */
+  laserFree(ctx: AudioContext, out: Out): void {
     noiseBurst(ctx, out, 0.05, 'highpass', 2500, 1500, 0.12, 1);
     tone(ctx, out, 'triangle', 900, 300, 0.18, 0.07, 0.02);
+  },
+
+  /** Face-first into the wall: thud, cartoon boing, and a little twinkle of stars */
+  laserCrash(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 150, 48, 0.22, 0.3);
+    noiseBurst(ctx, out, 0.16, 'lowpass', 900, 200, 0.22, 0.8);
+    tone(ctx, out, 'sine', 260, 520, 0.09, 0.09, 0.05);
+    tone(ctx, out, 'sine', 520, 230, 0.22, 0.08, 0.14);
+    const notes = [2093, 2637, 3136];
+    notes.forEach((f, i) => tone(ctx, out, 'sine', f, f, 0.12, 0.025, 0.26 + i * 0.07));
+  },
+
+  /** Pounce slap: two soft paws smacking the floor */
+  laserPounce(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.05, 'bandpass', 900, 500, 0.12, 1.4);
+    noiseBurst(ctx, out, 0.04, 'bandpass', 1100, 600, 0.09, 1.4, 0.03);
+    tone(ctx, out, 'sine', 180, 90, 0.06, 0.06);
   },
 
   /** Pre-pounce butt wiggle: cute rapid paw-scuff trill */

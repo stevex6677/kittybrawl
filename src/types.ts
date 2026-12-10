@@ -159,12 +159,18 @@ export interface GameConfig {
   rampageSlamRadius: number;
   /** Damage of the finale ground slam */
   rampageSlamDamage: number;
-  /** Hana's Spotlight Charm: total length of the catwalk (s) */
-  charmSkillDuration: number;
-  /** Radius of the spotlight stage that charms enemies (px) */
-  charmRadius: number;
-  /** Longest a single cat stays charmed (s; shorter when several are charmed at once) */
-  charmMaxTime: number;
+  /** Hana's Laser Pointer: total length of the skill (s) */
+  laserDuration: number;
+  /** How close (px) the red dot has to come for an enemy to get hooked */
+  laserHookRadius: number;
+  /** Top speed of the red dot (px/s) */
+  laserDotSpeed: number;
+  /** Damage when a hooked cat crashes into a wall or solid furniture at full sprint */
+  laserCrashDamage: number;
+  /** Button presses needed to mash free of the dot */
+  laserStruggleTaps: number;
+  /** Extra energy a hooked cat burns per second while chasing */
+  laserEnergyDrain: number;
   /** Coco's Bunny Kick: max pounce lock-on range to the closest opponent (px) */
   bunnyKickRange: number;
   /** Coco's Bunny Kick: total damage across the rapid kicks and launch finisher */
@@ -507,18 +513,40 @@ export interface PlayerState {
   /** Increments on every scratcher hit landed on this cat (renderer/overlay detect fresh BONKs) */
   bonkedCount: number;
 
-  // Hana's Spotlight Charm
-  /** > 0 while this cat is charmed: no control, staring at the star (seconds left) */
-  charmTimer: number;
-  /** Full length of the current charm (for countdown rings) */
-  charmDuration: number;
-  /** Who charmed this cat */
-  charmedBy: PlayerId | null;
-  /** > 0 after snapping out of a charm: can't be charmed again yet */
-  charmImmuneTimer: number;
-  /** Increments every time this cat gets charmed / snaps out (renderer/overlay detect fresh ones) */
-  charmedCount: number;
-  charmBreakCount: number;
+  // Hana's Laser Pointer (caster side)
+  /** Where the red dot is (only meaningful while this cat's laser is on) */
+  laserDot: Vec2;
+  /** The red dot's velocity (px/s) */
+  laserDotVel: Vec2;
+  /** Surface height under the dot (floor 0, sofa seat, ...) */
+  laserDotZ: number;
+  /** Remaining flick cooldown (s) */
+  laserFlickCooldown: number;
+  /** Increments on every flick (VFX streak) */
+  laserFlickCount: number;
+
+  // Hana's Laser Pointer (victim side)
+  /** Whose red dot this cat is chasing (null = free) */
+  laserHookedBy: PlayerId | null;
+  /** 0..1 mash-to-break-free meter */
+  laserStruggle: number;
+  /** > 0 after mashing free: ignores the dot */
+  laserImmuneTimer: number;
+  /** > 0 while dazed after a crash */
+  laserDazeTimer: number;
+  /** Seconds of uninterrupted sprinting (a crash needs a proper run-up) */
+  laserRunUp: number;
+  /** Seconds into the current pounce (< 0 = not pouncing) */
+  laserPounceT: number;
+  /** Rest before the next pounce */
+  laserPounceRest: number;
+  /** > 0 while looking around for the vanished dot */
+  laserLostTimer: number;
+  /** Event counters (renderer/overlay/audio detect fresh ones) */
+  laserHookCount: number;
+  laserFreeCount: number;
+  laserCrashCount: number;
+  laserPounceCount: number;
 
   // Coco's Bunny Kick (兔子蹬)
   /** Active phase of Coco's Bunny Kick skill */
@@ -550,7 +578,7 @@ export type CatSkillKind =
   | 'scare-pee'
   | 'hissteria'
   | 'scratcher-rampage'
-  | 'spotlight-charm'
+  | 'laser-pointer'
   | 'bunny-kick'
   | 'zoomies-yowl';
 

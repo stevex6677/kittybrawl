@@ -15,7 +15,7 @@ export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   maki: 'scare-pee',
   maodie: 'hissteria',
   mocha: 'scratcher-rampage',
-  hana: 'spotlight-charm',
+  hana: 'laser-pointer',
   coco: 'bunny-kick',
   pico: 'zoomies-yowl',
 };
@@ -25,7 +25,7 @@ export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'scare-pee': 'Scaredy Pee',
   hissteria: 'Hissteria',
   'scratcher-rampage': 'Scratcher Rampage',
-  'spotlight-charm': 'Spotlight Charm',
+  'laser-pointer': 'Laser Pointer',
   'bunny-kick': 'Bunny Kick',
   'zoomies-yowl': 'Zoomies Yowl',
 };
@@ -48,7 +48,7 @@ export function isPlantedNow(p: { skillActive: CatSkillKind | null; skillTimer: 
   if (p.skillActive === 'scratcher-rampage') {
     return p.skillTimer < SCRATCHER_RAMPAGE.riseEnd || p.skillTimer >= p.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
   }
-  if (p.skillActive === 'spotlight-charm') return p.skillTimer < SPOTLIGHT_CHARM.introEnd;
+  if (p.skillActive === 'laser-pointer') return true;
   if (p.skillActive === 'bunny-kick') return true;
   return isPlantedSkill(p.skillActive);
 }
@@ -252,8 +252,9 @@ export const SCRATCHER_RAMPAGE = {
 
 /** How much taller than usual a cat stands right now (giant + upright Mocha), for overhead UI */
 export function overheadHeightScale(p: { skillActive: CatSkillKind | null; skillTimer: number; skillDuration: number }): number {
-  if (p.skillActive === 'spotlight-charm') {
-    return 1 + 0.45 * charmBeats(p.skillTimer, p.skillDuration).stand;
+  if (p.skillActive === 'laser-pointer') {
+    // Sitting up on her haunches: a little taller than her usual sit
+    return 1 + 0.12 * laserBeats(p.skillTimer, p.skillDuration).sit;
   }
   if (p.skillActive !== 'scratcher-rampage') return 1;
   const b = rampageBeats(p.skillTimer, p.skillDuration);
@@ -321,60 +322,110 @@ export function rampageBeats(t: number, duration: number): RampageBeats {
 }
 
 /**
- * Hana's Spotlight Charm: a stage light drops on her, she stands up and struts a catwalk. Every
- * enemy inside the spotlight stage (and in sight) freezes and stares at her, starstruck: no
- * control at all until they get hit (by anyone), leave the stage, lose sight of her, or the charm
- * runs out. Afterwards they're immune to it for a moment so it can't chain.
+ * Hana's Laser Pointer (激光笔 / "Red Dot"): she sits up on her haunches, clicks on a little laser
+ * pointer and steers the red dot around the room with the move stick. Every enemy that sees the
+ * dot near them gets HOOKED: pure hunting instinct takes over and they sprint after it, stalking,
+ * butt-wiggling and pouncing wherever she drives it — into walls, furniture and puddles.
+ *
+ * - Hooked cats can't attack, eat, groom, dash or throw; they just chase (a bit faster than a
+ *   normal run) and burn energy doing it. Hits from anyone do NOT snap them out of it.
+ * - Slamming into a wall / solid furniture side after a proper run-up = CRASH: damage + a short
+ *   daze (stars), and the run-up resets, so she has to lead them out and back in for the next one.
+ * - Break free by mashing any button (Paw / Special / Dash / Jump). Freed cats ignore the dot
+ *   for a couple of seconds.
+ * - When it ends (time up, Special pressed, or Hana KO'd) still-hooked cats stand around for a
+ *   moment going "where'd it go?" — a free opening for her.
+ * - Paw = flick: the dot darts ahead in a quick zip (great for yanking a cat into a wall).
+ * - Hana is planted the whole time (takes damage, no knockback); Special ends it early.
  *
  * Timeline (seconds since the cast, `skillTimer`):
- * 0.00–0.80  the spotlight drops with a clack, she rises onto her hind legs and strikes a pose
- *            (planted; nobody is charmed yet, so enemies get a moment to back off)
- * 0.80–end   catwalk: upright strut with swinging hips, charming anyone on the stage
- * last 0.40  back down onto all fours, the light fades
+ * 0.00–0.50  sits up, pulls out the pointer and clicks it on (the dot zips out of the tip)
+ * 0.50–end   live: steer the dot, hook & crash enemies
+ * last 0.35  click: the dot winks out, she drops back onto all fours
  */
-export const SPOTLIGHT_CHARM = {
-  introEnd: 0.8,
-  outroLen: 0.4,
-  /** Catwalk speed vs. normal */
-  walkSpeedScale: 0.85,
-  /** Height difference (px) the charm still reaches (cats on a sofa still see her) */
-  verticalReach: 110,
-  /** A charmed cat breaks free once it's this much past the stage edge (hysteresis) */
-  leaveSlack: 1.15,
-  /** Seconds of charm immunity after snapping out of it */
-  immuneTime: 2,
-  /** Charm length shrinks with every extra cat charmed at once: base / (1 + k * (n - 1)) */
-  crowdFalloff: 0.35,
-  /** Shortest a charm can get */
-  minTime: 0.8,
-  /** How fast a charmed cat turns its head/body to face her (rad/s-ish smoothing rate) */
-  turnRate: 7,
+export const LASER_POINTER = {
+  introEnd: 0.5,
+  outroLen: 0.35,
+  /** Where the dot first lands in front of her (px) */
+  spawnDist: 70,
+  /** How quickly the dot reaches the stick's target velocity (1/s) */
+  dotAccel: 14,
+  /** Flick (Paw): extra burst speed added in the travel direction (px/s), and its cooldown (s) */
+  flickSpeed: 1350,
+  flickDecay: 9,
+  flickCooldown: 0.45,
+  /** Height difference (px) across which a cat still notices the dot */
+  verticalReach: 140,
+  /** Chasing speed vs. a normal run (cats sprint after the dot) */
+  chaseSpeedScale: 1.12,
+  /** Within this distance the chaser settles onto the dot and starts pouncing (px) */
+  pounceRange: 44,
+  /** One pounce: butt wiggle then a two-paw slap (s) */
+  pounceDur: 0.46,
+  /** Pounce slap moment within the pounce (0..1) */
+  pounceSlapAt: 0.55,
+  /** Pause after a pounce before the next one (s) */
+  pounceRest: 0.18,
+  /** Distance at which a chaser hops up/down furniture to follow the dot (px) */
+  hopRange: 150,
+  /** Seconds of uninterrupted sprinting needed before a collision counts as a crash */
+  crashRunUp: 0.28,
+  /** Fraction of the chase speed lost into the obstacle for a crash */
+  crashImpactFrac: 0.5,
+  /** Daze after a crash (s): stars, no movement (still hooked) */
+  crashDaze: 0.65,
+  /** Seconds of free-will after mashing out (can't be hooked again yet) */
+  immuneTime: 2.2,
+  /** Struggle meter decay per second (it's a mash, not a slow fill) */
+  struggleDecay: 0.3,
+  /** "Where'd it go?!" look-around after the dot vanishes on still-hooked cats (s) */
+  lostTime: 0.75,
+  /** How fast the caster turns to keep the pointer on the dot (smoothing rate) */
+  turnRate: 9,
 } as const;
 
-/** 0..1 rig beats of the Spotlight Charm */
-export interface CharmBeats {
-  /** Standing upright on the hind legs */
-  stand: number;
-  /** The opening pose (paw up, chin up) */
-  pose: number;
-  /** Spotlight intensity (drops in, fades at the end) */
-  light: number;
-  /** Catwalk active (charming) */
+/** 0..1 rig beats of Hana's Laser Pointer */
+export interface LaserBeats {
+  /** Sitting up on the haunches holding the pointer */
+  sit: number;
+  /** Pointer in the paws (drawn during the intro, tucked away in the outro) */
+  hold: number;
+  /** Dot brightness (clicks on at the end of the intro, winks out at the start of the outro) */
+  dot: number;
+  /** 0..1 "click" pulse right when the pointer switches on / off */
+  click: number;
+  /** Live: steering & hooking */
   live: boolean;
 }
 
-export function charmBeats(t: number, duration: number): CharmBeats {
-  const C = SPOTLIGHT_CHARM;
-  if (t < 0 || t >= duration) return { stand: 0, pose: 0, light: 0, live: false };
+export function laserBeats(t: number, duration: number): LaserBeats {
+  const L = LASER_POINTER;
+  if (t < 0 || t >= duration) return { sit: 0, hold: 0, dot: 0, click: 0, live: false };
   const sm = (a: number, b: number, x: number) => {
     const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
     return u * u * (3 - 2 * u);
   };
-  const out = 1 - sm(duration - C.outroLen, duration, t);
-  const stand = sm(0.1, 0.5, t) * out;
-  const pose = sm(0.35, 0.55, t) * (1 - sm(C.introEnd - 0.05, C.introEnd + 0.25, t));
-  const light = sm(0, 0.12, t) * (1 - sm(duration - C.outroLen, duration, t));
-  return { stand, pose, light, live: t >= C.introEnd && t < duration - C.outroLen };
+  const outAt = duration - L.outroLen;
+  const sit = sm(0, 0.28, t) * (1 - sm(outAt + 0.1, duration, t));
+  const hold = sm(0.12, 0.38, t) * (1 - sm(outAt + 0.05, duration - 0.05, t));
+  const dot = sm(L.introEnd - 0.06, L.introEnd, t) * (1 - sm(outAt, outAt + 0.06, t));
+  const pulse = (at: number) => Math.max(0, 1 - Math.abs(t - at) / 0.09);
+  const click = Math.max(pulse(L.introEnd - 0.04), pulse(outAt));
+  return { sit, hold, dot, click, live: t >= L.introEnd && t < outAt };
+}
+
+/** 0..1 beats of one hooked cat's pounce (`u` = 0..1 progress through `pounceDur`) */
+export function pounceBeats(u: number): { wiggle: number; leap: number; slap: number } {
+  if (u < 0 || u >= 1) return { wiggle: 0, leap: 0, slap: 0 };
+  const S = LASER_POINTER.pounceSlapAt;
+  const sm = (a: number, b: number, x: number) => {
+    const v = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return v * v * (3 - 2 * v);
+  };
+  const wiggle = sm(0, 0.12, u) * (1 - sm(S - 0.14, S - 0.04, u));
+  const leap = sm(S - 0.12, S, u) * (1 - sm(S + 0.05, 0.95, u));
+  const slap = sm(S - 0.04, S, u) * (1 - sm(S + 0.18, 1, u));
+  return { wiggle, leap, slap };
 }
 
 /**

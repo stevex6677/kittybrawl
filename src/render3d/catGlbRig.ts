@@ -554,10 +554,16 @@ export interface QuadrupedPoseInputs {
   confused?: number;
   /** Scratcher Rampage: standing up, holding and swinging the cardboard scratcher */
   rampage?: RampagePoseInputs | null;
-  /** Spotlight Charm: upright catwalk strut (`stand`) and the opening pose (`pose`) */
-  diva?: { stand: number; pose: number } | null;
-  /** 0..1 smoothed starstruck daze of a charmed cat */
-  charmed?: number;
+  /**
+   * Hana's Laser Pointer: sitting up on the haunches (`sit`), pointer held in both front paws
+   * (`hold`), the switch `click` pulse, and how far down (`lookDown`, 0..1) the dot is.
+   */
+  laser?: { sit: number; hold: number; click: number; lookDown: number } | null;
+  /**
+   * Chasing Hana's red dot: low stalk (`stalk`), the pre-pounce butt `wiggle`, the `leap`, and
+   * the two-paw `slap` down onto the dot.
+   */
+  hunt?: { stalk: number; wiggle: number; leap: number; slap: number } | null;
   /** Coco's Bunny Kick (兔子蹬) caster pose inputs */
   bunnyKick?: { phase: BunnyKickPhase; t: number } | null;
   /** Grabbed victim state when pinned by Coco's Bunny Kick */
@@ -672,6 +678,8 @@ export class QuadrupedGlbRig {
   private scratcher: ScratcherProp | null = null;
   /** Model-space grip point and scratcher axis for this frame */
   private readonly gripModel = new THREE.Vector3();
+  private readonly laserGripWorld = new THREE.Vector3();
+  private laserGripValid = false;
   private readonly gripDir = new THREE.Vector3(0, 1, 0);
   private readonly gripFace = new THREE.Vector3(0, 0, 1);
   /** Snapped pieces tumbling to the floor after the slam (group-local units) */
@@ -1279,6 +1287,7 @@ export class QuadrupedGlbRig {
     this.alignedRoot.updateMatrixWorld(true);
     this.alignedRoot.getWorldQuaternion(this.qSceneInv).invert();
 
+    this.laserGripValid = false;
     if (!inp.alive) {
       this.updateKo(inp);
     } else {
@@ -1704,13 +1713,21 @@ export class QuadrupedGlbRig {
     const dazeYaw = Math.cos(dazeA * 0.8) * confused;
     // Scratcher Rampage: upright on the hind legs, scratcher in both front paws
     const rp = inp.rampage ?? null;
-    // Spotlight Charm catwalk: same upright stance, dainty paws and swinging hips instead
-    const dv = inp.diva ?? null;
-    const dStand = dv ? THREE.MathUtils.clamp(dv.stand, 0, 1) : 0;
-    const dPose = dv ? THREE.MathUtils.clamp(dv.pose, 0, 1) : 0;
-    const rStand = Math.max(rp ? THREE.MathUtils.clamp(rp.stand, 0, 1) : 0, dStand);
-    const charmed = THREE.MathUtils.clamp(inp.charmed ?? 0, 0, 1);
-    const dreamy = Math.sin(inp.time * 1.7 + inp.playerId * 2.2) * charmed;
+    const rStand = rp ? THREE.MathUtils.clamp(rp.stand, 0, 1) : 0;
+    // Laser Pointer: sat up tall like a meerkat, pointer in both front paws, eyes on the dot
+    const lz = inp.laser ?? null;
+    const lSit = lz ? THREE.MathUtils.clamp(lz.sit, 0, 1) : 0;
+    const lHold = lz ? THREE.MathUtils.clamp(lz.hold, 0, 1) : 0;
+    const lClick = lz ? THREE.MathUtils.clamp(lz.click, 0, 1) : 0;
+    const lDown = lz ? THREE.MathUtils.clamp(lz.lookDown, 0, 1) : 0;
+    // Red-dot hunt: low stalk, butt wiggle, leap, two-paw slap
+    const hu = inp.hunt ?? null;
+    const hStalk = hu ? THREE.MathUtils.clamp(hu.stalk, 0, 1) : 0;
+    const hWiggle = hu ? THREE.MathUtils.clamp(hu.wiggle, 0, 1) : 0;
+    const hLeap = hu ? THREE.MathUtils.clamp(hu.leap, 0, 1) : 0;
+    const hSlap = hu ? THREE.MathUtils.clamp(hu.slap, 0, 1) : 0;
+    // Fast little rump shimmy (a real cat's pre-pounce wiggle)
+    const wigOsc = Math.sin(inp.time * 26 + inp.playerId) * hWiggle;
     const rRaise = rp ? rp.raise : 0;
     const rSlam = rp ? rp.slam : 0;
     const rSwingU = rp && rp.hold > 0 ? rp.swingU : null;
@@ -1749,7 +1766,7 @@ export class QuadrupedGlbRig {
 
     const gaitGate =
       (1 - sit) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - crouch * 0.85) *
-      (1 - pSquat) * (1 - 0.7 * pStartle) * (1 - hPuff) * (1 - yPuff);
+      (1 - pSquat) * (1 - 0.7 * pStartle) * (1 - hPuff) * (1 - yPuff) * (1 - Math.max(hLeap, hSlap));
     const ampTarget = smoothstep(0.015, 0.16, v) * gaitGate;
     this.gaitAmp += (ampTarget - this.gaitAmp) * (1 - Math.exp(-dt * 14));
     const amp = this.gaitAmp;
@@ -1806,27 +1823,28 @@ export class QuadrupedGlbRig {
       0.08 * yBurst;
     // Rampage: reared up almost vertical; leans back to heave the scratcher overhead, folds
     // forward over the slam, and leans into every swing
-    const standPitch = (1.22 + 0.14 * rRaise - 0.5 * rSlam - 0.1 * rEffort + 0.06 * dPose) * rStand;
+    const standPitch = (1.22 + 0.14 * rRaise - 0.5 * rSlam - 0.1 * rEffort) * rStand;
+    // Laser: sits up taller than a normal sit; hunt: nose low, rump up for the wiggle, nose up
+    // through the leap, and down onto the dot for the slap
+    const laserPitch = 0.32 * lSit;
+    const huntPitch = -0.07 * hStalk * (1 - hWiggle) - 0.16 * hWiggle + 0.3 * hLeap - 0.2 * hSlap;
     const bodyPitch =
       sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch +
-      standPitch;
+      standPitch + laserPitch + huntPitch;
     // Upright waddle: big side-to-side rock with every step
-    // (the diva sways much less: her hips swing instead)
-    const waddle = 0.1 * Math.sin(TAU * ph) * amp * (rStand - 0.6 * dStand);
+    const waddle = 0.1 * Math.sin(TAU * ph) * amp * rStand;
     const bodyRoll =
       inp.turnLean * 0.1 * (1 - sit) * (1 - rStand) + walkSway + 0.012 * vShudder + 0.02 * pQuiver + 0.012 * tremble +
-      0.018 * hRage + 0.024 * yWarble + 0.06 * yHeadYaw + 0.07 * dazeRoll + waddle + 0.03 * dreamy;
-    // Catwalk: hips swing side to side with every step; idle she keeps a slow sassy sway
+      0.018 * hRage + 0.024 * yWarble + 0.06 * yHeadYaw + 0.07 * dazeRoll + waddle + 0.05 * wigOsc;
     // Yowl: slight side-on intimidation stance ("侧身炸毛威慑") so the arched silhouette reads huge
-    const bodyYaw =
-      dStand * (0.16 * Math.sin(TAU * ph) * amp + 0.06 * Math.sin(inp.time * 2.2) * (1 - amp)) +
-      0.22 * yPuff * (inp.playerId === 0 ? 1 : -1);
+    // Hunt wiggle: the rump swings side to side
+    const bodyYaw = 0.22 * yPuff * (inp.playerId === 0 ? 1 : -1) + 0.07 * wigOsc;
 
     const hipW = Math.min(1, sit + eat + rStand);
     this.vTmp.copy(this.bodyPivot).lerp(this.hipPivot, hipW);
     const sitDrop = this.profile.sitDrop ?? 0.255;
     this.bodyOffset.set(
-      0.03 * eat - 0.025 * Math.max(crouch, launchCoil) + 0.03 * vThrust - 0.012 * vArch,
+      0.03 * eat - 0.025 * Math.max(crouch, launchCoil) + 0.03 * vThrust - 0.012 * vArch + 0.06 * hLeap,
       gaitBob -
         runCrouch -
         sitDrop * sit -
@@ -1844,7 +1862,12 @@ export class QuadrupedGlbRig {
         0.018 * scared -
         0.12 * Math.max(crouch, launchCoil) -
         0.075 * land -
-        (0.03 + 0.05 * rSlam) * rStand,
+        (0.03 + 0.05 * rSlam) * rStand +
+        0.035 * lSit -
+        0.06 * hStalk * (1 - hLeap) -
+        0.03 * hWiggle +
+        0.07 * hLeap -
+        0.03 * hSlap,
       0
     );
     this.applyBodyTransform(this.vTmp, bodyPitch, bodyRoll, bodyYaw, this.bodyOffset);
@@ -1937,9 +1960,8 @@ export class QuadrupedGlbRig {
       Math.sin(inp.eatPhase * Math.PI) * 0.06 * eat +
       healHeadRoll * heal +
       0.32 * dazeRoll +
-      // Starstruck: slow lovesick head tilts; the diva cocks her head for the pose
-      0.3 * dreamy +
-      0.22 * dPose +
+      // Laser: a curious head tilt at the dot
+      0.16 * lHold * Math.sin(inp.time * 1.3 + 0.6) +
       // Yowl: menacing tilted-cheek standoff roll + throat vibrato quiver
       0.22 * yHeadYaw +
       0.055 * yWarble;
@@ -1950,7 +1972,10 @@ export class QuadrupedGlbRig {
     // Hairball: neck stretched low and forward, thrusting down with each heave; gulps in the warning
     const vomitNeck =
       -0.75 * vomit - 0.4 * vThrust + 0.15 * vArch - 0.16 * vGulp - 0.42 * hThrust + 0.04 * hRage +
-      0.22 * yHeadLift - 0.16 * yPuff + 0.045 * yWarble;
+      0.22 * yHeadLift - 0.16 * yPuff + 0.045 * yWarble -
+      // Hunt: head pushed low and forward toward the prey
+      0.2 * hStalk -
+      0.12 * hWiggle;
     const neckPitch =
       stabilize -
       0.5 * eat +
@@ -1979,10 +2004,12 @@ export class QuadrupedGlbRig {
       0.62 * hThrust +
       0.03 * hRage +
       0.16 * hRecover +
-      // Diva: chin up; starstruck: gazing up at the star
-      0.12 * dStand +
-      0.18 * dPose +
-      0.12 * charmed +
+      // Laser: eyes down on the dot; hunt: eyes locked level on the prey (counter the low body)
+      -0.55 * lDown * lHold +
+      0.12 * hStalk +
+      0.18 * hWiggle -
+      0.12 * hLeap +
+      0.2 * hSlap +
       // Yowl ("老—吴~~"): chin dips low on "老", then throws head high on "吴~~" with throat vibrato
       0.56 * yHeadLift +
       0.14 * yBurst +
@@ -2054,12 +2081,12 @@ export class QuadrupedGlbRig {
         0.12 * vArch -
         1.05 * tailUp +
         0.55 * scared -
-        0.45 * rStand -
-        0.55 * dStand,
+        0.45 * rStand +
+        // Hunt: tail held low and level behind the stalk
+        0.35 * hStalk,
       (wag * 0.45 + sitCurlSide * 0.72 * sit) * (1 - vomit) * tailStraight + 0.12 * pQuiver +
         yTailLash * 0.5 +
-        // Catwalk: tail high, sashaying side to side
-        0.35 * Math.sin(inp.time * 2.4 + inp.playerId) * dStand,
+        0.25 * wigOsc,
       wag * 0.3 * (1 - vomit) * tailStraight
     );
     this.rot(
@@ -2085,7 +2112,10 @@ export class QuadrupedGlbRig {
       (-0.1 * stream + 0.18 * sit - 0.2 * vomit) * tailStraight + 0.15 * scared,
       ((wag * 0.8 + idleFlick * 1.5) * (1 - vomit) + vTailTwitch) * tailStraight + 0.25 * pQuiver +
         Math.sin(inp.time * 14) * 0.5 * hRecover +
-        yTailLash * 1.4,
+        yTailLash * 1.4 +
+        // Hunt: the tail tip twitches with excitement; Hana's flicks happily while she plays
+        Math.sin(inp.time * 17 + inp.playerId) * 0.55 * hStalk +
+        Math.sin(inp.time * 6.5) * 0.4 * lHold,
       0
     );
 
@@ -2099,7 +2129,7 @@ export class QuadrupedGlbRig {
     const liftHind = blend3(GAIT_LIFT_HIND, wTrot, wGallop) * amp * (1 + 1.3 * rStand);
     const stepSweep = sweep * amp;
     if (rp && rStand > 0.001) this.computeGrip(rp);
-    if (dv && dStand > 0.001) this.shoulderMidModel(this.gripModel);
+    if (lz && lHold > 0.001) this.shoulderMidModel(this.gripModel);
 
     for (const leg of this.legs) {
       const def = leg.def;
@@ -2131,6 +2161,14 @@ export class QuadrupedGlbRig {
         flex -= 0.2 * pStartle + 0.25 * hPuff;
         // Hiss: front paws planted wide, braced against the blast
         dx += 0.025 * hThrust;
+        if (hu) {
+          // Hunt — stalk: paws a touch ahead; wiggle: kneading in place; leap: both paws reach
+          // up & forward; slap: slammed down flat on the dot
+          const knead = hWiggle * 0.012 * Math.max(0, Math.sin(inp.time * 13 + (def.side > 0 ? 0 : Math.PI)));
+          dx += 0.02 * hStalk + 0.16 * hLeap + 0.13 * hSlap;
+          dy += knead + 0.1 * hLeap * (1 - hSlap);
+          flex += -0.6 * hLeap + 0.25 * hSlap;
+        }
       } else {
         dx += 0.095 * sit + 0.01 * loaf - 0.02 * crouch - 0.015 * vomit;
         flex += 0.55 * vomit + 0.15 * vArch;
@@ -2152,6 +2190,13 @@ export class QuadrupedGlbRig {
         // Upright: flat-footed like a bear, paws a little wider and under the hips
         dx += 0.03 * rStand;
         flex += 0.45 * rStand;
+        if (hu) {
+          // Hunt — wiggle: hind paws treading in place; leap: pushing off, extended back
+          const tread = hWiggle * 0.02 * Math.max(0, Math.sin(inp.time * 26 + (def.side > 0 ? 0 : Math.PI)));
+          dx -= 0.02 * hStalk + 0.08 * hLeap;
+          dy += tread + 0.04 * hLeap;
+          flex += 0.35 * hStalk + 0.3 * hWiggle - 0.4 * hLeap;
+        }
       }
 
       leg.target.copy(leg.restTip);
@@ -2159,6 +2204,10 @@ export class QuadrupedGlbRig {
       leg.target.y += dy;
       if (def.front && sit > 0.001) {
         leg.target.z *= 1 - 0.22 * sit;
+      }
+      // Pouncing: both front paws come together onto the dot
+      if (def.front && (hLeap > 0.001 || hSlap > 0.001)) {
+        leg.target.z *= 1 - 0.25 * Math.max(hLeap, hSlap);
       }
 
       // Airborne: paws follow the flight keyframes in the body frame instead of the floor.
@@ -2189,31 +2238,28 @@ export class QuadrupedGlbRig {
         leg.target.lerp(this.vTmp, rStand);
         flex = THREE.MathUtils.lerp(flex, -0.55, rStand);
         dx *= 1 - rStand;
-      } else if (def.front && dv && dStand > 0.001) {
-        // Diva: dainty paws held up by the chest, bobbing with the strut; for the opening pose the
-        // right paw goes up by her cheek
-        const bob = 0.018 * Math.sin(TAU * 2 * ph + (def.side > 0 ? 0 : Math.PI)) * amp;
-        this.vTmp.copy(this.gripModel).add(this.vX.set(0.13, -0.2 + bob, def.side * 0.055));
-        if (def.side > 0 && dPose > 0.001) {
-          this.vTmp2.copy(this.gripModel).add(this.vX.set(0.12, 0.1, 0.1));
-          this.vTmp.lerp(this.vTmp2, dPose);
-        }
-        leg.target.lerp(this.vTmp, dStand);
-        flex = THREE.MathUtils.lerp(flex, -1.15, dStand);
-        dx *= 1 - dStand;
+      } else if (def.front && lz && lHold > 0.001) {
+        // Laser: both front paws up in front of the chest clutching the pointer, angled down
+        // toward the dot; a little squeeze on the switch as it clicks
+        this.vTmp
+          .copy(this.gripModel)
+          .add(this.vX.set(0.15 - 0.03 * lDown, -0.15 - 0.05 * lDown - 0.012 * lClick, def.side * 0.03));
+        leg.target.lerp(this.vTmp, lHold);
+        flex = THREE.MathUtils.lerp(flex, -1.05, lHold);
+        dx *= 1 - lHold;
       }
-
       leg.dx = dx;
       leg.flex = flex;
       this.solveLeg(leg, sit);
     }
     this.updateScratcher(rp, dt);
+    this.updateLaserGrip(lHold);
 
     // -------------------------------------------------------------------------
     // F. Claw Swipe (0.36s), Spring Pitch (0.34s), or Self-Licking Grooming
     // -------------------------------------------------------------------------
-    if (rp && rStand > 0.05) {
-      // Front legs are busy with the scratcher
+    if ((rp && rStand > 0.05) || lHold > 0.05) {
+      // Front legs are busy with the scratcher / laser pointer
     } else if (scratchU !== null) {
       this.applySwipe(scratchU, inp.scratchSide);
     } else if (throwU !== null) {
@@ -2432,6 +2478,23 @@ export class QuadrupedGlbRig {
       grip.lerp(this.vB.copy(S).add(this.vX.set(0.3, -0.1, 0)), rp.slam);
       face.lerp(this.vC.crossVectors(this.vA, this.zAxis), rp.slam);
     }
+  }
+
+  /** World-space point between the two front paws while Hana holds her laser pointer. */
+  private updateLaserGrip(hold: number): void {
+    const fl = this.frontLeg(-1);
+    const fr = this.frontLeg(1);
+    this.laserGripValid = hold > 0.01 && !!fl && !!fr;
+    if (!this.laserGripValid || !fl || !fr) return;
+    fl.tip.getWorldPosition(this.vA);
+    fr.tip.getWorldPosition(this.vB);
+    this.laserGripWorld.copy(this.vA).add(this.vB).multiplyScalar(0.5);
+  }
+
+  /** Where the laser pointer sits in Hana's paws (world space), or null when not holding it. */
+  public getLaserGripWorld(out: THREE.Vector3): THREE.Vector3 | null {
+    if (!this.laserGripValid || !this.group.visible) return null;
+    return out.copy(this.laserGripWorld);
   }
 
   /** Model-space midpoint of the two front shoulders (call after the body transform). */

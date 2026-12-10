@@ -307,6 +307,17 @@ export class ObliqueOrthoCameraRig {
         if (fullTopH > maxFullTopHeight) maxFullTopHeight = fullTopH;
       }
 
+      // Keep Hana's red dot on screen too (it can run off ahead of every cat)
+      for (const p of players) {
+        if (p.skillActive !== 'laser-pointer' || p.hp <= 0) continue;
+        const dx = THREE.MathUtils.clamp(p.laserDot.x, 0, arena.width);
+        const dz = THREE.MathUtils.clamp(p.laserDot.y, 0, arena.height);
+        if (dx < rawMinX) rawMinX = dx;
+        if (dx > rawMaxX) rawMaxX = dx;
+        if (dz < rawMinZ) rawMinZ = dz;
+        if (dz > rawMaxZ) rawMaxZ = dz;
+      }
+
       // Apply breathing room around the character group, clamped to the arena's outer edges
       // so cats hugging a wall don't pull the camera outward to frame exterior void.
       const padNorth = pad * 0.92;

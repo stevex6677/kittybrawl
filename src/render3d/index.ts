@@ -13,7 +13,7 @@ import { HairballStorm3D } from './hairballStorm3d';
 import { Hissteria3D } from './hissteria3d';
 import { RampageSlam3D } from './rampageSlam3d';
 import { BunnyKick3D } from './bunnyKick3d';
-import { Spotlight3D } from './spotlight3d';
+import { LaserPointer3D } from './laserPointer3d';
 import { ScarePee3D } from './scarePee3d';
 import { ZoomiesYowl3D } from './zoomiesYowl3d';
 import { Overlay2DHud } from './overlay2d';
@@ -50,7 +50,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly scarePee: ScarePee3D;
   private readonly hissteria: Hissteria3D;
   private readonly rampageSlam: RampageSlam3D;
-  private readonly spotlight: Spotlight3D;
+  private readonly laserPointer: LaserPointer3D;
+  private readonly gripScratch: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()];
   private readonly bunnyKick: BunnyKick3D;
   private readonly zoomiesYowl: ZoomiesYowl3D;
   private readonly ambientMotes: GpuAmbientMotes3D;
@@ -156,8 +157,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.rampageSlam = new RampageSlam3D();
     this.scene.add(this.rampageSlam.root);
 
-    this.spotlight = new Spotlight3D();
-    this.scene.add(this.spotlight.root);
+    this.laserPointer = new LaserPointer3D();
+    this.scene.add(this.laserPointer.root);
 
     this.bunnyKick = new BunnyKick3D();
     this.scene.add(this.bunnyKick.root);
@@ -396,7 +397,10 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.scarePee.update(engine, simDt, this.time);
     this.hissteria.update(engine, this.time);
     this.rampageSlam.update(engine, this.time);
-    this.spotlight.update(engine, this.time);
+    this.laserPointer.update(engine, simDt, this.time, [
+      this.cats[0].getLaserGripWorld(this.gripScratch[0]),
+      this.cats[1].getLaserGripWorld(this.gripScratch[1]),
+    ]);
     this.bunnyKick.update(engine, simDt, this.time);
     this.zoomiesYowl.update(engine, this.time);
 
@@ -453,7 +457,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.scarePee.dispose();
     this.hissteria.dispose();
     this.rampageSlam.dispose();
-    this.spotlight.dispose();
+    this.laserPointer.dispose();
     this.bunnyKick.dispose();
     this.zoomiesYowl.dispose();
     this.furTex.dispose();

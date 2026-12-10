@@ -4,6 +4,7 @@ import {
   BUNNY_KICK,
   HISSTERIA,
   isPlantedNow,
+  laserBeats,
   peePuddleSize,
   SCARE_PEE,
   SCRATCHER_RAMPAGE,
@@ -64,8 +65,12 @@ interface AiProfile {
   dodgeDashAllowed: boolean;
   /** Whether the AI leaps over Mocha's finale shockwave */
   dodgeSlamEnabled: boolean;
-  /** Whether the AI actively backs out of Hana's Spotlight Charm */
-  dodgeSpotlightEnabled: boolean;
+  /** Whether the AI actively backs away from Hana's red dot */
+  dodgeLaserEnabled: boolean;
+  /** Button presses per second when mashing free of the red dot */
+  laserMashRate: number;
+  /** Seconds before the AI notices it's hooked and starts mashing */
+  laserMashDelay: number;
   /** Whether the AI shoots water balloons near the opponent */
   trickBombEnabled: boolean;
   /** Whether the AI dashes offensively to punish vulnerable targets */
@@ -111,7 +116,9 @@ const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
     dodgeJumpChance: 0.08,
     dodgeDashAllowed: false,
     dodgeSlamEnabled: false,
-    dodgeSpotlightEnabled: false,
+    dodgeLaserEnabled: false,
+    laserMashRate: 4.2,
+    laserMashDelay: 0.7,
     trickBombEnabled: false,
     closeDashAllowed: false,
     cancelHairballStorm: false,
@@ -140,7 +147,9 @@ const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
     dodgeJumpChance: 0.35,
     dodgeDashAllowed: true,
     dodgeSlamEnabled: true,
-    dodgeSpotlightEnabled: true,
+    dodgeLaserEnabled: true,
+    laserMashRate: 7.5,
+    laserMashDelay: 0.3,
     trickBombEnabled: true,
     closeDashAllowed: true,
     cancelHairballStorm: true,
@@ -182,7 +191,7 @@ function randRange(min: number, max: number): number {
 /**
  * Cat AI brain supporting `'easy'` and `'smart'` skill profiles.
  * Produces standard `PlayerControlFrame` inputs — obeys the exact same physics,
- * cooldowns, Hissteria confusion, and Spotlight Charm rules as a human player.
+ * cooldowns, Hissteria confusion, and Laser Pointer rules as a human player.
  */
 export class CatAiBrain {
   private readonly id: PlayerId;
@@ -218,6 +227,16 @@ export class CatAiBrain {
 
   // Fair Hissteria adaptation (confused briefly before clumsily compensating)
   private reverseElapsed = 0;
+
+  // Laser Pointer: mashing free as a victim, and steering the dot as Hana
+  private laserHookedElapsed = 0;
+  private laserMashAcc = 0;
+  private laserMashButton = 0;
+  private laserPhase: 'lure' | 'slam' = 'lure';
+  private laserPhaseTimer = 0;
+  private laserSlamTarget: Vec2 | null = null;
+  private laserLureTarget: Vec2 | null = null;
+  private laserLastCrash = 0;
 
   // Track round resets so brain resets cleanly
   private lastSimTime = -1;
@@ -259,6 +278,12 @@ export class CatAiBrain {
     this.stuckCheckTimer = 0;
     this.unstuckTimer = 0;
     this.reverseElapsed = 0;
+    this.laserHookedElapsed = 0;
+    this.laserMashAcc = 0;
+    this.laserPhase = 'lure';
+    this.laserPhaseTimer = 0;
+    this.laserSlamTarget = null;
+    this.laserLureTarget = null;
   }
 
   public buildFrame(engine: GameEngine, dt: number): PlayerControlFrame {
@@ -273,9 +298,18 @@ export class CatAiBrain {
     const me = engine.players[this.id];
     const opp = engine.players[this.id === 0 ? 1 : 0];
 
-    // Dead, round over, or charmed: idle
-    if (engine.winnerId !== null || me.hp <= 0 || me.charmTimer > 0) {
+    // Dead or round over: idle
+    if (engine.winnerId !== null || me.hp <= 0) {
       return this.emptyFrame();
+    }
+    // Hooked on the red dot: the body chases on its own, so just mash to break free
+    if (me.laserHookedBy !== null) {
+      return this.mashFreeOfLaser(prof, dt);
+    }
+    this.laserHookedElapsed = 0;
+    // Hana: steer the red dot
+    if (me.skillActive === 'laser-pointer') {
+      return this.steerLaser(engine, me, opp, dt);
     }
 
     // Track Hissteria confusion duration (human-like delayed adaptation)
@@ -641,17 +675,22 @@ export class CatAiBrain {
       };
     }
 
-    // 4. Hana's Spotlight Charm: get off her stage ASAP!
-    if (prof.dodgeSpotlightEnabled && opp.skillActive === 'spotlight-charm' && me.charmImmuneTimer <= 0.4) {
-      const dOpp = dist(me.pos, opp.pos);
-      const dangerR = engine.config.charmRadius + 38;
-      if (dOpp < dangerR && hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {
-        const away = this.pickSafeEscapeDir(engine, me, opp.pos);
+    // 4. Hana's red dot: don't look at it, get away from it!
+    if (
+      prof.dodgeLaserEnabled &&
+      opp.skillActive === 'laser-pointer' &&
+      laserBeats(opp.skillTimer, opp.skillDuration).dot > 0 &&
+      me.laserImmuneTimer <= 0.4
+    ) {
+      const dDot = dist(me.pos, opp.laserDot);
+      const hookR = engine.config.laserHookRadius;
+      if (dDot < hookR + 70 && hasClearCombatLOS(engine.arena, me.pos, opp.laserDot)) {
+        const away = this.pickSafeEscapeDir(engine, me, opp.laserDot);
         const wantDash =
           prof.dodgeDashAllowed &&
           engine.config.dashEnabled &&
           me.dashCooldownTimer <= 0 &&
-          dOpp < engine.config.charmRadius + 5;
+          dDot < hookR + 15;
         return {
           urgent: true,
           urgency: 2,
@@ -752,13 +791,13 @@ export class CatAiBrain {
     const oppHpFrac = opp.hp / Math.max(1, maxHp);
     const skillKind = engine.config.skillsEnabled ? skillForBreed(me.breed) : null;
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
-    const isSpotlightHana = me.skillActive === 'spotlight-charm';
 
-    if (isGiantMocha || isSpotlightHana) {
+    if (isGiantMocha) {
       return { mode: 'fight' };
     }
 
-    if (opp.charmTimer > 0.25) {
+    // Opponent is busy chasing the dot (or looking for it): free hits
+    if (opp.laserHookedBy !== null || opp.laserLostTimer > 0) {
       return { mode: 'fight' };
     }
 
@@ -890,8 +929,12 @@ export class CatAiBrain {
         );
       case 'scratcher-rampage':
         return dOpp <= 310;
-      case 'spotlight-charm':
-        return opp.charmImmuneTimer <= 0.4 && dOpp <= engine.config.charmRadius * 1.45;
+      case 'laser-pointer':
+        return (
+          opp.laserImmuneTimer <= 0.3 &&
+          opp.skillActive === null &&
+          dOpp <= engine.config.laserHookRadius + 180
+        );
       case 'bunny-kick':
         return (
           dOpp <= engine.config.bunnyKickRange * 0.92 &&
@@ -1237,7 +1280,7 @@ export class CatAiBrain {
     const dirToOpp = { x: toOppX / dOpp, y: toOppY / dOpp };
 
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
-    const isSpotlightHana = me.skillActive === 'spotlight-charm';
+    const oppDistracted = opp.laserHookedBy !== null || opp.laserLostTimer > 0;
     const meleeRange = isGiantMocha
       ? Math.max(engine.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
       : engine.config.meleeRange;
@@ -1273,9 +1316,8 @@ export class CatAiBrain {
     // 2. Desired positioning goal
     const rushOpponent =
       isGiantMocha ||
-      isSpotlightHana ||
       me.activeBuff === 'zoomies' ||
-      opp.charmTimer > 0 ||
+      oppDistracted ||
       opp.isEating ||
       opp.isHealing ||
       isPlantedNow(opp) ||
@@ -1304,13 +1346,12 @@ export class CatAiBrain {
     const wantDashToClose =
       prof.closeDashAllowed &&
       !isGiantMocha &&
-      !isSpotlightHana &&
       engine.config.dashEnabled &&
       me.dashCooldownTimer <= 0 &&
       clearLOS &&
       dOpp > effectiveMeleeReach + 45 &&
       dOpp < 250 &&
-      (opp.isEating || opp.isHealing || opp.charmTimer > 0 || (rushOpponent && me.meleeCooldownTimer <= 0.1));
+      (opp.isEating || opp.isHealing || oppDistracted || (rushOpponent && me.meleeCooldownTimer <= 0.1));
 
     const frame = this.moveTowardGoal(engine, me, opp, moveGoal, dt, {
       allowFurniture: !isGiantMocha && (opp.z > 15 || !clearLOS),
@@ -1578,6 +1619,143 @@ export class CatAiBrain {
       aimVector: flip(frame.aimVector) ?? null,
       directMoveVector: flip(frame.directMoveVector),
     };
+  }
+
+  /** Hooked on the dot: after a beat of "ooh, red dot", mash buttons to snap out of it. */
+  private mashFreeOfLaser(prof: AiProfile, dt: number): PlayerControlFrame {
+    this.laserHookedElapsed += dt;
+    const frame = this.emptyFrame();
+    if (this.laserHookedElapsed < prof.laserMashDelay) return frame;
+    this.laserMashAcc += prof.laserMashRate * dt * (0.75 + Math.random() * 0.5);
+    if (this.laserMashAcc < 1) return frame;
+    this.laserMashAcc -= 1;
+    // Alternate buttons (a fresh press every time), never Special so nothing fires on release
+    this.laserMashButton = (this.laserMashButton + 1) % 3;
+    if (this.laserMashButton === 0) frame.dashPressed = true;
+    else if (this.laserMashButton === 1) frame.jumpPressed = true;
+    else frame.meleePressed = true;
+    return frame;
+  }
+
+  /**
+   * Hana steering her red dot: hook the opponent, lead them out into open floor for a run-up,
+   * then whip the dot onto the nearest wall / solid furniture face in front of them (crash!).
+   */
+  private steerLaser(engine: GameEngine, me: PlayerState, opp: PlayerState, dt: number): PlayerControlFrame {
+    const frame = this.emptyFrame();
+    if (!laserBeats(me.skillTimer, me.skillDuration).live) return frame;
+    const dot = me.laserDot;
+    const hooked = opp.laserHookedBy === me.id;
+    let target: Vec2;
+    if (!hooked) {
+      // Bring the dot into their face
+      this.laserPhase = 'lure';
+      this.laserPhaseTimer = 0;
+      this.laserLureTarget = null;
+      target = opp.pos;
+    } else {
+      this.laserPhaseTimer += dt;
+      if (opp.laserCrashCount !== this.laserLastCrash) {
+        this.laserLastCrash = opp.laserCrashCount;
+        this.laserPhase = 'lure';
+        this.laserPhaseTimer = 0;
+        this.laserLureTarget = null;
+      }
+      if (this.laserPhase === 'lure') {
+        if (!this.laserLureTarget || dist(dot, this.laserLureTarget) < 40) {
+          this.laserLureTarget = this.pickLaserLurePoint(engine, opp);
+        }
+        target = this.laserLureTarget;
+        if (opp.laserDazeTimer <= 0 && (opp.laserRunUp > 0.4 || this.laserPhaseTimer > 1.8)) {
+          this.laserSlamTarget = this.pickLaserSlamPoint(engine, opp);
+          if (this.laserSlamTarget) {
+            this.laserPhase = 'slam';
+            this.laserPhaseTimer = 0;
+          }
+        }
+      } else {
+        target = this.laserSlamTarget ?? opp.pos;
+        if (this.laserPhaseTimer > 1.7) {
+          this.laserPhase = 'lure';
+          this.laserPhaseTimer = 0;
+          this.laserLureTarget = null;
+        }
+      }
+    }
+    const dx = target.x - dot.x;
+    const dy = target.y - dot.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 2) {
+      const mag = Math.min(1, d / 70) * (this.difficulty === 'easy' ? 0.8 : 1);
+      frame.directMoveVector = { x: (dx / d) * mag, y: (dy / d) * mag };
+      frame.aimVector = { x: dx / d, y: dy / d };
+    } else {
+      frame.directMoveVector = { x: 0, y: 0 };
+    }
+    // Whip it over with a flick when the slam point is far away
+    if (
+      this.difficulty !== 'easy' &&
+      hooked &&
+      this.laserPhase === 'slam' &&
+      d > 150 &&
+      me.laserFlickCooldown <= 0
+    ) {
+      frame.meleePressed = true;
+    }
+    return frame;
+  }
+
+  /** Open floor ~220 px from the cat, away from the closest solid obstacle, for a long run-up. */
+  private pickLaserLurePoint(engine: GameEngine, opp: PlayerState): Vec2 {
+    const arena = engine.arena;
+    let best: Vec2 = { x: arena.width / 2, y: arena.height / 2 };
+    let bestScore = -Infinity;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + Math.random() * 0.3;
+      const cand = clampToArena(arena, {
+        x: opp.pos.x + Math.cos(a) * 230,
+        y: opp.pos.y + Math.sin(a) * 230,
+      });
+      if (engine.laserDotOnSolid(cand)) continue;
+      if (!hasClearCombatLOS(arena, opp.pos, cand)) continue;
+      // Prefer long straight runs toward the middle of the room
+      const toCenter = -dist(cand, { x: arena.width / 2, y: arena.height / 2 }) * 0.15;
+      const score = dist(cand, opp.pos) + toCenter + Math.random() * 25;
+      if (score > bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+    }
+    return best;
+  }
+
+  /** A point just inside the face of a wall / solid furniture the cat is already running toward. */
+  private pickLaserSlamPoint(engine: GameEngine, opp: PlayerState): Vec2 | null {
+    const sp = Math.hypot(opp.vel.x, opp.vel.y);
+    const heading = sp > 20 ? { x: opp.vel.x / sp, y: opp.vel.y / sp } : null;
+    let best: Vec2 | null = null;
+    let bestScore = -Infinity;
+    for (const obs of engine.arena.obstacles) {
+      if (obs.jumpable) continue;
+      const cx = Math.max(obs.x, Math.min(obs.x + obs.w, opp.pos.x));
+      const cy = Math.max(obs.y, Math.min(obs.y + obs.h, opp.pos.y));
+      const dx = cx - opp.pos.x;
+      const dy = cy - opp.pos.y;
+      const d = Math.hypot(dx, dy);
+      // Needs room for a sprint, but not a cross-room trek
+      if (d < 70 || d > 360) continue;
+      const dir = { x: dx / d, y: dy / d };
+      const ahead = heading ? heading.x * dir.x + heading.y * dir.y : 0.5;
+      const pt = { x: cx + dir.x * 12, y: cy + dir.y * 12 };
+      if (!engine.laserDotOnSolid(pt)) continue;
+      // The straight run there must be clear (otherwise it crashes into something else first: also fine)
+      const score = ahead * 160 - Math.abs(d - 180) * 0.5 + Math.random() * 20;
+      if (score > bestScore) {
+        bestScore = score;
+        best = pt;
+      }
+    }
+    return best;
   }
 
   private emptyFrame(): PlayerControlFrame {

@@ -16,7 +16,7 @@ import {
   peePuddleSize,
   SCARE_PEE,
   SKILL_METER_MAX,
-  charmBeats,
+  laserBeats,
   overheadHeightScale,
   SKILL_NAMES,
   skillForBreed,
@@ -53,17 +53,12 @@ const CONFUSED_COLOR = '#8b5cf6';
 const BONK_WORDS = ['BONK!', 'THWACK!', 'WHAP!', 'CARDBOARD?!', 'SMACK!', 'OOF!'];
 const BUNNY_KICK_WORDS = ['THUMP!', 'KICK!', 'MY BELLY!', 'STOP!!', 'BUNNY FEET!', 'OW OW OW!'];
 const BUNNY_WHIFF_WORDS = ['AIR KICK?!', 'GREEBLES?!', 'WHIFF!'];
-const CHARMED_WORDS = ['WOW\u2026', '\u2665 SO PRETTY \u2665', 'MRRROW~', '*STARES*', 'SHE\u2019S A STAR!', '\u2665\u2665\u2665'];
-const UNCHARMED_WORDS = ['WAIT, WHAT?!', 'SNAP OUT OF IT!', 'HUH?!', 'WHERE AM I?', 'NOT AGAIN!'];
+const HOOKED_WORDS = ['RED DOT!!', 'MUST. CATCH.', 'EK-EK-EK!', '*CHATTERS*', 'MINE!!', 'GOTTA GET IT!'];
+const LASER_FREE_WORDS = ['SNAP OUT OF IT!', 'NOT FALLING FOR IT!', 'WAIT, WHAT?!', 'I\u2019M FREE!', 'NICE TRY!'];
+const LASER_CRASH_WORDS = ['BONK!', 'WALL?!', 'SPLAT!', 'OOF!', 'WORTH IT!', 'WHO PUT THAT THERE?!'];
+const LASER_LOST_WORDS = ['WHERE\u2019D IT GO?!', '???', 'IT WAS RIGHT THERE!', 'HUH?!'];
+const LASER_POUNCE_WORDS = ['GOTCHA!', '\u2026MISSED?!', 'POUNCE!', 'GOT IT! \u2026NOPE.'];
 
-/** Classic heart path centered on (x, y), `r` ~ half width */
-function heartPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
-  ctx.beginPath();
-  ctx.moveTo(x, y + r * 0.9);
-  ctx.bezierCurveTo(x - r * 1.3, y + r * 0.05, x - r * 0.9, y - r * 1.05, x, y - r * 0.4);
-  ctx.bezierCurveTo(x + r * 0.9, y - r * 1.05, x + r * 1.3, y + r * 0.05, x, y + r * 0.9);
-  ctx.closePath();
-}
 const PEE_TEXT_COLOR = '#c99700';
 const PEE_NUMBER_COLOR = '#f7d038';
 
@@ -115,8 +110,11 @@ export class Overlay2DHud {
   private lastBunnyKickCount: [number, number] = [0, 0];
   private lastBunnyLaunchCount: [number, number] = [0, 0];
   private lastBunnyWhiffCount: [number, number] = [0, 0];
-  private lastCharmedCount: [number, number] = [0, 0];
-  private lastCharmBreakCount: [number, number] = [0, 0];
+  private lastLaserHook: [number, number] = [0, 0];
+  private lastLaserFree: [number, number] = [0, 0];
+  private lastLaserCrash: [number, number] = [0, 0];
+  private lastLaserPounce: [number, number] = [0, 0];
+  private wasLaserLost: [boolean, boolean] = [false, false];
   private seenSlamWaves = new Set<number>();
   private confusedWordCooldown: [number, number] = [0, 0];
 
@@ -202,21 +200,34 @@ export class Overlay2DHud {
     this.lastBunnyLaunchCount = [engine.players[0].bunnyKickLaunchCount, engine.players[1].bunnyKickLaunchCount];
     this.lastBunnyWhiffCount = [engine.players[0].bunnyKickWhiffCount, engine.players[1].bunnyKickWhiffCount];
     this.seenSlamWaves = new Set(engine.slamWaves.map((w) => w.id));
-    this.lastCharmedCount = [engine.players[0].charmedCount, engine.players[1].charmedCount];
-    this.lastCharmBreakCount = [engine.players[0].charmBreakCount, engine.players[1].charmBreakCount];
+    this.lastLaserHook = [engine.players[0].laserHookCount, engine.players[1].laserHookCount];
+    this.lastLaserFree = [engine.players[0].laserFreeCount, engine.players[1].laserFreeCount];
+    this.lastLaserCrash = [engine.players[0].laserCrashCount, engine.players[1].laserCrashCount];
+    this.lastLaserPounce = [engine.players[0].laserPounceCount, engine.players[1].laserPounceCount];
+    this.wasLaserLost = [engine.players[0].laserLostTimer > 0, engine.players[1].laserLostTimer > 0];
   }
 
-  /** Lovesick words when a cat gets charmed, a startled one when it snaps out of it. */
-  private updateCharmEvents(engine: GameEngine): void {
+  /** Comic callouts for the red dot: hooked, crashed, pounced, mashed free, lost it. */
+  private updateLaserEvents(engine: GameEngine): void {
     for (const p of engine.players) {
-      const words =
-        p.charmedCount > this.lastCharmedCount[p.id]
-          ? { list: CHARMED_WORDS, color: '#ff7ab8' }
-          : p.charmBreakCount > this.lastCharmBreakCount[p.id]
-            ? { list: UNCHARMED_WORDS, color: '#ffffff' }
-            : null;
-      this.lastCharmedCount[p.id] = p.charmedCount;
-      this.lastCharmBreakCount[p.id] = p.charmBreakCount;
+      let words: { list: readonly string[]; color: string; big?: boolean } | null = null;
+      if (p.laserCrashCount > this.lastLaserCrash[p.id]) {
+        words = { list: LASER_CRASH_WORDS, color: '#ffe066', big: true };
+        this.shake = Math.max(this.shake, 6);
+      } else if (p.laserHookCount > this.lastLaserHook[p.id]) {
+        words = { list: HOOKED_WORDS, color: '#ff5a6a' };
+      } else if (p.laserFreeCount > this.lastLaserFree[p.id]) {
+        words = { list: LASER_FREE_WORDS, color: '#ffffff' };
+      } else if (p.laserLostTimer > 0 && !this.wasLaserLost[p.id]) {
+        words = { list: LASER_LOST_WORDS, color: '#c4b5fd' };
+      } else if (p.laserPounceCount > this.lastLaserPounce[p.id] && p.laserPounceCount % 2 === 1) {
+        words = { list: LASER_POUNCE_WORDS, color: '#ffb3ba' };
+      }
+      this.lastLaserCrash[p.id] = p.laserCrashCount;
+      this.lastLaserHook[p.id] = p.laserHookCount;
+      this.lastLaserFree[p.id] = p.laserFreeCount;
+      this.lastLaserPounce[p.id] = p.laserPounceCount;
+      this.wasLaserLost[p.id] = p.laserLostTimer > 0;
       if (!words || p.hp <= 0) continue;
       this.texts.push({
         worldX: p.pos.x + (Math.random() - 0.5) * 12,
@@ -226,39 +237,41 @@ export class Overlay2DHud {
         text: this.pick(words.list),
         color: words.color,
         life: 0,
-        max: 1.0,
+        max: words.big ? 1.1 : 0.95,
         comic: true,
       });
     }
   }
 
-  /** The rest of the room dims around the spotlight stage. */
-  private drawStageDim(
+  /** Movie-night dim: the room darkens a touch so the red dot pops. */
+  private drawLaserDim(
     ctx: CanvasRenderingContext2D,
     engine: GameEngine,
     cameraRig: ObliqueOrthoCameraRig,
     cw: number,
     ch: number
   ): void {
-    const star = engine.players.find((p) => p.skillActive === 'spotlight-charm' && p.hp > 0);
-    if (!star) return;
-    const light = charmBeats(star.skillTimer, star.skillDuration).light;
-    if (light <= 0.01) return;
-    const R = Math.max(20, engine.config.charmRadius);
-    const c = cameraRig.projectWorldToScreen(star.pos.x, star.z, star.pos.y, cw, ch);
-    const e = cameraRig.projectWorldToScreen(star.pos.x + R, star.z, star.pos.y, cw, ch);
+    const caster = engine.players.find((p) => p.skillActive === 'laser-pointer' && p.hp > 0);
+    if (!caster) return;
+    const k = laserBeats(caster.skillTimer, caster.skillDuration).dot;
+    if (k <= 0.01) return;
+    const c = cameraRig.projectWorldToScreen(caster.laserDot.x, caster.laserDotZ, caster.laserDot.y, cw, ch);
+    const e = cameraRig.projectWorldToScreen(caster.laserDot.x + 160, caster.laserDotZ, caster.laserDot.y, cw, ch);
     const r = Math.max(10, Math.abs(e.x - c.x));
-    const g = ctx.createRadialGradient(c.x, c.y, r * 0.95, c.x, c.y, r * 3.2);
-    g.addColorStop(0, 'rgba(18, 8, 30, 0)');
-    g.addColorStop(1, `rgba(18, 8, 30, ${0.5 * light})`);
+    const g = ctx.createRadialGradient(c.x, c.y, r * 0.3, c.x, c.y, r * 4);
+    g.addColorStop(0, 'rgba(10, 4, 18, 0)');
+    g.addColorStop(1, `rgba(10, 4, 18, ${0.32 * k})`);
     ctx.save();
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, cw, ch);
     ctx.restore();
   }
 
-  /** Heart eyes over charmed cats, little hearts floating toward the star, and a countdown. */
-  private drawCharmed(
+  /**
+   * Over every hooked cat: huge dilated hunting eyes tracking the dot (with a red glint), a
+   * "MASH!" struggle meter, and orbiting stars while dazed after a crash.
+   */
+  private drawLaserHooked(
     ctx: CanvasRenderingContext2D,
     engine: GameEngine,
     cameraRig: ObliqueOrthoCameraRig,
@@ -269,67 +282,103 @@ export class Overlay2DHud {
   ): void {
     const now = performance.now() / 1000;
     for (const p of engine.players) {
-      if (p.charmTimer <= 0 || p.hp <= 0) continue;
-      const star = p.charmedBy !== null ? engine.players[p.charmedBy] : undefined;
-      const k = clamp01(p.charmTimer / Math.max(0.01, p.charmDuration));
-      const vis = Math.min(clamp01((p.charmDuration - p.charmTimer) / 0.2), clamp01(p.charmTimer / 0.2));
+      if (p.hp <= 0 || p.laserHookedBy === null) continue;
+      const hunter = engine.players[p.laserHookedBy];
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const headY = p.z + (44 + 8 * sit) * BREEDS[p.breed].scale;
-      ctx.save();
-      // Hearts drifting from the charmed cat over to the star
-      if (star) {
-        for (let i = 0; i < 3; i++) {
-          const u = (now * 0.7 + i / 3 + p.id * 0.17) % 1;
-          const wx = p.pos.x + (star.pos.x - p.pos.x) * u * 0.8;
-          const wz = p.pos.y + (star.pos.y - p.pos.y) * u * 0.8;
-          const wy = headY + 10 + Math.sin(u * Math.PI) * 26 + Math.sin(now * 5 + i) * 3;
-          const pt = cameraRig.projectWorldToScreen(wx, wy, wz, cw, ch);
-          ctx.globalAlpha = vis * Math.sin(u * Math.PI) * 0.9;
-          heartPath(ctx, pt.x, pt.y, (4 + 2 * Math.sin(u * Math.PI)) * s);
-          ctx.fillStyle = '#ff5fa8';
-          ctx.fill();
-        }
-      }
-      // Two big pulsing heart "eyes" floating over the head
-      const pulse = 1 + 0.15 * Math.sin(now * 9 + p.id);
-      const h = cameraRig.projectWorldToScreen(p.pos.x, headY + 6, p.pos.y, cw, ch);
-      ctx.globalAlpha = vis;
-      for (const dx of [-7, 7]) {
-        heartPath(ctx, h.x + dx * s, h.y, 6.5 * s * pulse);
-        ctx.lineWidth = 2 * s;
-        ctx.strokeStyle = 'rgba(60, 10, 40, 0.85)';
-        ctx.stroke();
-        ctx.fillStyle = '#ff3d8b';
-        ctx.fill();
-      }
-      // Countdown badge over the HP bar
       const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico'].includes(p.breed);
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
-      ctx.translate(b.x, b.y - 20 * s);
+      const dz = cameraRig.projectWorldToScreen(hunter.laserDot.x, hunter.laserDotZ, hunter.laserDot.y, cw, ch);
+      let lx = dz.x - b.x;
+      let ly = dz.y - b.y;
+      const ll = Math.hypot(lx, ly) || 1;
+      lx /= ll;
+      ly /= ll;
+
+      // Dazed: stars circling the head
+      if (p.laserDazeTimer > 0) {
+        const headY = p.z + 40 * BREEDS[p.breed].scale + 6 * sit;
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (let i = 0; i < 4; i++) {
+          const a = now * 6 + (i / 4) * Math.PI * 2;
+          const pt = cameraRig.projectWorldToScreen(
+            p.pos.x + Math.cos(a) * 24,
+            headY + 4,
+            p.pos.y + Math.sin(a) * 14,
+            cw,
+            ch
+          );
+          const front = Math.sin(a) > 0;
+          const size = 13 * s * (front ? 1.1 : 0.8);
+          ctx.globalAlpha = front ? 1 : 0.6;
+          ctx.font = `900 ${Math.round(size)}px -apple-system, sans-serif`;
+          ctx.lineWidth = size * 0.22;
+          ctx.strokeStyle = 'rgba(40, 20, 0, 0.85)';
+          ctx.strokeText('\u2605', pt.x, pt.y);
+          ctx.fillStyle = '#ffe066';
+          ctx.fillText('\u2605', pt.x, pt.y);
+        }
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.translate(b.x, b.y - 22 * s);
       ctx.scale(s, s);
-      ctx.fillStyle = 'rgba(50, 8, 36, 0.9)';
+      // Two big hunting eyes: dilated pupils looking at the dot, a red glint in each
+      const pulse = 1 + 0.06 * Math.sin(now * 12 + p.id);
+      for (const ex of [-7.5, 7.5]) {
+        ctx.save();
+        ctx.translate(ex, 0);
+        ctx.scale(pulse, pulse);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 6.6, 7.6, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff6d6';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(30, 10, 10, 0.9)';
+        ctx.stroke();
+        const px = lx * 1.6;
+        const py = ly * 1.6;
+        ctx.beginPath();
+        ctx.arc(px, py, 5, 0, Math.PI * 2);
+        ctx.fillStyle = '#14080a';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(px + lx * 1.8, py + ly * 1.8, 1.6, 0, Math.PI * 2);
+        ctx.fillStyle = '#ff2d3d';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(px - 1.6, py - 2, 1, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.restore();
+      }
+      // MASH! struggle meter
+      const w = 34;
+      const y = 12;
+      const shake = Math.sin(now * 40) * 0.8 * p.laserStruggle;
+      ctx.translate(shake, 0);
+      ctx.fillStyle = 'rgba(30, 8, 12, 0.85)';
       ctx.beginPath();
-      ctx.arc(0, 0, 10, 0, Math.PI * 2);
+      ctx.roundRect(-w / 2 - 1.5, y - 1.5, w + 3, 7, 3.5);
       ctx.fill();
-      ctx.strokeStyle = '#ff7ab8';
-      ctx.lineWidth = 2.4;
+      ctx.fillStyle = p.laserStruggle > 0.7 ? '#ffffff' : '#ff6b78';
       ctx.beginPath();
-      ctx.arc(0, 0, 10, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2);
-      ctx.stroke();
-      heartPath(ctx, 0, 0.5, 5);
-      ctx.fillStyle = '#ffd1e6';
+      ctx.roundRect(-w / 2, y, w * clamp01(p.laserStruggle), 4, 2);
       ctx.fill();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '900 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      const blink = 0.75 + 0.25 * Math.sin(now * 14);
+      ctx.font = '900 8px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
       ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(50, 8, 36, 0.9)';
-      const label = `${p.charmTimer.toFixed(1)}s`;
-      ctx.strokeText(label, 19, 0.5);
-      ctx.fillStyle = '#ffb3d6';
-      ctx.fillText(label, 19, 0.5);
+      ctx.strokeStyle = 'rgba(30, 8, 12, 0.9)';
+      ctx.strokeText('MASH!', 0, y + 12);
+      ctx.globalAlpha = blink;
+      ctx.fillStyle = '#ffd1d6';
+      ctx.fillText('MASH!', 0, y + 12);
       ctx.restore();
     }
   }
@@ -722,7 +771,7 @@ export class Overlay2DHud {
     this.updatePeeEvents(engine, simDt);
     this.updateHissEvents(engine, simDt);
     this.updateBonkEvents(engine);
-    this.updateCharmEvents(engine);
+    this.updateLaserEvents(engine);
     this.updateBunnyKickEvents(engine);
 
     // Pop a joyful dinner-bell callout whenever the Automatic Feeder starts dispensing food
@@ -958,8 +1007,8 @@ export class Overlay2DHud {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
 
-    // 0. Spotlight Charm: dim the room around the stage
-    this.drawStageDim(ctx, engine, cameraRig, cw, ch);
+    // 0. Laser Pointer: dim the room so the red dot pops
+    this.drawLaserDim(ctx, engine, cameraRig, cw, ch);
 
     // 1. Minimal, contextual overhead character status:
     //    - Always visible: Player tag + HP bar + 3 Toy Spring pips
@@ -1270,7 +1319,7 @@ export class Overlay2DHud {
     // 1a. Hissteria: shouted letters flying out of the cone, and dazed cats' "?" orbit + countdown
     if (engine.hissWaves.length > 0) this.drawHissLetters(ctx, engine, cameraRig, cw, ch, s);
     this.drawConfusion(ctx, engine, cameraRig, cw, ch, s, sitAmounts);
-    this.drawCharmed(ctx, engine, cameraRig, cw, ch, s, sitAmounts);
+    this.drawLaserHooked(ctx, engine, cameraRig, cw, ch, s, sitAmounts);
 
     // 1b. Stink lines and buzzing flies over Maki's pee puddles
     if (engine.peePuddles.length > 0) this.drawPeeStink(ctx, engine, cameraRig, cw, ch, s);
@@ -1798,7 +1847,7 @@ export class Overlay2DHud {
     const pee = kind === 'scare-pee';
     const hiss = kind === 'hissteria';
     const club = kind === 'scratcher-rampage';
-    const charm = kind === 'spotlight-charm';
+    const laser = kind === 'laser-pointer';
     const bunny = kind === 'bunny-kick';
     const yowl = kind === 'zoomies-yowl';
     const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
@@ -1810,8 +1859,8 @@ export class Overlay2DHud {
           ? '#fff1e0'
           : club
             ? '#fff4e2'
-            : charm
-              ? '#fff0f7'
+            : laser
+              ? '#fff0f0'
               : bunny
                 ? '#f0f9ff'
                 : yowl
@@ -1826,8 +1875,8 @@ export class Overlay2DHud {
           ? '#ffb066'
           : club
             ? '#e2b47a'
-            : charm
-              ? '#ff9ccb'
+            : laser
+              ? '#ff6b78'
               : bunny
                 ? '#7dd3fc'
                 : yowl
@@ -1842,8 +1891,8 @@ export class Overlay2DHud {
           ? '#e0552a'
           : club
             ? '#94602c'
-            : charm
-              ? '#d6337f'
+            : laser
+              ? '#c81d2f'
               : bunny
                 ? '#0284c7'
                 : yowl
@@ -1865,8 +1914,8 @@ export class Overlay2DHud {
         ? 'HIT HIM\u2026 IF YOU DARE!'
         : club
           ? 'HE GOT BIG. RUN!'
-          : charm
-            ? 'DON\u2019T LOOK AT HER!'
+          : laser
+            ? 'DON\u2019T CHASE THE DOT!'
             : bunny
               ? 'RABBIT FEET ENGAGED!'
               : yowl
@@ -1875,6 +1924,9 @@ export class Overlay2DHud {
       if (hiss) {
         const caught = engine.players.some((o) => o.id !== caster.id && o.reversedTimer > 0);
         hint = t < HISSTERIA.blastAt + 0.05 ? '' : caught ? 'CONTROLS REVERSED!' : '\u2026WHIFF.';
+      }
+      if (laser && engine.players.some((o) => o.laserHookedBy === caster.id)) {
+        hint = 'HOOKED! MASH TO SNAP OUT OF IT!';
       }
       if (bunny && caster.bunnyKickPhase === 'whiff') {
         hint = '\u2026KICKING EMPTY AIR?!';
@@ -1886,8 +1938,8 @@ export class Overlay2DHud {
           ? '#ffd2b0'
           : club
             ? '#f3d9b5'
-            : charm
-              ? '#ffc4e1'
+            : laser
+              ? '#ffc4ca'
               : bunny
                 ? '#bae6fd'
                 : yowl
