@@ -11,39 +11,15 @@
       <!-- Main Full-Screen 3D Stage + Optional Gesture Camera Tracking Dock (arena itself is never split) -->
       <div class="stage-layout">
         <main class="stage-wrap">
-          <!-- Floating in-game HUD (sits over the backdrop strip above the arena) -->
+          <!-- Floating in-game HUD (compact top-center score & menu; per-cat status lives right above each cat) -->
           <div class="hud" id="hud">
-            <div class="hud-player p1">
-              <div class="hud-player-top">
-                <span class="hud-badge">P1</span>
-                <span class="hud-breed" id="p1-breed">American Shorthair</span>
-                <span class="hud-pad" id="p1-pad-status">⌨ Keyboard</span>
-              </div>
-              <div class="hud-energy" title="Energy — refills from cat treat sticks and the automatic feeder bowl; low energy reduces speed &amp; attack">
-                <div class="hud-energy-fill" id="p1-energy-fill"></div>
-                <span class="hud-energy-text" id="p1-energy-text">⚡ 100</span>
-              </div>
-              <div class="hud-skill hidden" id="p1-skill" title="Skill meter — fills as you fight; when it glows, hold Special to unleash your cat's skill (press Special again to stop)">
-                <div class="hud-skill-fill" id="p1-skill-fill"></div>
-                <div class="hud-skill-charge" id="p1-skill-charge"></div>
-                <span class="hud-skill-text" id="p1-skill-text"></span>
-              </div>
-              <div class="hud-buff hidden" id="p1-buff">
-                <div class="hud-buff-fill" id="p1-buff-fill"></div>
-                <span class="hud-buff-text" id="p1-buff-text"></span>
-              </div>
-              <div class="hud-healpack hidden" id="p1-healpack" title="Healing Pack — hold Paw (away from food) to groom yourself and restore HP gradually (never expires until used)">
-                <div class="hud-healpack-fill" id="p1-healpack-fill"></div>
-                <span class="hud-healpack-text" id="p1-healpack-text"></span>
-              </div>
-              <div class="hud-telemetry hidden" id="p1-telemetry"></div>
-            </div>
-
             <div class="hud-center">
               <div class="hud-score">
+                <span class="hud-score-tag p1">P1</span>
                 <span class="hud-score-p1" id="p1-wins">0</span>
                 <span class="hud-score-sep">:</span>
                 <span class="hud-score-p2" id="p2-wins">0</span>
+                <span class="hud-score-tag p2">P2</span>
               </div>
               <div class="hud-center-btns">
                 <button class="hud-menu-btn" id="btn-menu" title="Menu (Esc)">
@@ -57,32 +33,6 @@
                   Gesture Cam: OFF
                 </button>
               </div>
-            </div>
-
-            <div class="hud-player p2">
-              <div class="hud-player-top">
-                <span class="hud-pad" id="p2-pad-status">⌨ Keyboard</span>
-                <span class="hud-breed" id="p2-breed">Ragdoll</span>
-                <span class="hud-badge">P2</span>
-              </div>
-              <div class="hud-energy" title="Energy — refills from cat treat sticks and the automatic feeder bowl; low energy reduces speed &amp; attack">
-                <div class="hud-energy-fill" id="p2-energy-fill"></div>
-                <span class="hud-energy-text" id="p2-energy-text">⚡ 100</span>
-              </div>
-              <div class="hud-skill hidden" id="p2-skill" title="Skill meter — fills as you fight; when it glows, hold Special to unleash your cat's skill (press Special again to stop)">
-                <div class="hud-skill-fill" id="p2-skill-fill"></div>
-                <div class="hud-skill-charge" id="p2-skill-charge"></div>
-                <span class="hud-skill-text" id="p2-skill-text"></span>
-              </div>
-              <div class="hud-buff hidden" id="p2-buff">
-                <div class="hud-buff-fill" id="p2-buff-fill"></div>
-                <span class="hud-buff-text" id="p2-buff-text"></span>
-              </div>
-              <div class="hud-healpack hidden" id="p2-healpack" title="Healing Pack — hold Paw (away from food) to groom yourself and restore HP gradually (never expires until used)">
-                <div class="hud-healpack-fill" id="p2-healpack-fill"></div>
-                <span class="hud-healpack-text" id="p2-healpack-text"></span>
-              </div>
-              <div class="hud-telemetry hidden" id="p2-telemetry"></div>
             </div>
           </div>
 

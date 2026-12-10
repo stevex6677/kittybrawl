@@ -9,6 +9,7 @@ import {
   segmentIntersectsRect,
 } from './arena';
 import {
+  AiDifficulty,
   ArenaMap,
   AutomaticFeederEntity,
   BombEntity,
@@ -81,6 +82,10 @@ export interface SoundHooks {
   onSpringBounce?: (ev: SoundEvent) => void;
   /** A spent spring drops to the floor */
   onSpringFlop?: (ev: SoundEvent) => void;
+  /** A cat scoops a landed toy spring off the floor */
+  onSpringPickup?: (ev: SoundEvent) => void;
+  /** A cat tries to throw a toy spring while carrying 0 */
+  onSpringEmpty?: (ev: SoundEvent) => void;
   /** `hpFrac` is the victim's remaining HP fraction after the hit */
   onHitPlayer?: (ev: SoundEvent, cause: HitCause, hpFrac: number) => void;
   onBombSpawn?: (ev: SoundEvent) => void;
@@ -184,6 +189,12 @@ const FEEDER_DISPENSE_DURATION = 1.6;
 const FEEDER_POUR_START = 0.22;
 const FEEDER_POUR_END = 1.25;
 export const MAX_ENERGY = 100;
+/** Toy Springs each cat starts a round carrying */
+export const SPRING_START_COUNT = 2;
+/** Maximum Toy Springs a cat can carry at once */
+export const SPRING_MAX_CARRY = 3;
+const SPRING_PICKUP_EXTRA_REACH = 14;
+const SPRING_PICKUP_MAX_VERTICAL_DIFF = 34;
 const DART_RADIUS = 7;
 /** Generous extra horizontal hit radius against cats ("favor the shooter") while wall collision stays tight */
 const DART_CAT_HIT_EXTRA = 4;
@@ -330,6 +341,8 @@ export class GameEngine {
   public hitstopTimer = 0;
   /** Cosmetic cat breed per player; survives round resets */
   public breeds: [CatBreed, CatBreed] = ['milky', 'coco'];
+  /** AI difficulty per player slot (null = human); survives round resets */
+  public aiPlayers: [AiDifficulty | null, AiDifficulty | null] = [null, null];
 
   private bombSpawnTimer = 0;
   private boxSpawnTimer = 0;
@@ -374,6 +387,8 @@ export class GameEngine {
     return {
       id,
       name: isP1 ? 'Player 1' : 'Player 2',
+      isAi: this.aiPlayers[id] !== null,
+      aiDifficulty: this.aiPlayers[id],
       breed: this.breeds[id],
       color: isP1 ? '#ff5964' : '#35a7ff',
       accentColor: isP1 ? '#ffe066' : '#80ffdb',
@@ -432,6 +447,9 @@ export class GameEngine {
       meleeHitDealt: false,
       hitstunTimer: 0,
       dartCooldownTimer: 0,
+      springs: SPRING_START_COUNT,
+      emptySpringFlashTimer: 0,
+      emptySpringNoticeCooldown: 0,
       hurtFlashTimer: 0,
       invulnTimer: 0,
       activeBuff: null,
@@ -498,6 +516,12 @@ export class GameEngine {
   public setBreed(id: PlayerId, breed: CatBreed): void {
     this.breeds[id] = breed;
     this.players[id].breed = breed;
+  }
+
+  public setPlayerAi(id: PlayerId, difficulty: AiDifficulty | null): void {
+    this.aiPlayers[id] = difficulty;
+    this.players[id].isAi = difficulty !== null;
+    this.players[id].aiDifficulty = difficulty;
   }
 
   /** Test Mode helper: sets a player's HP within [0, maxHp]. */
@@ -1110,6 +1134,8 @@ export class GameEngine {
     p.meleeCooldownTimer = Math.max(0, p.meleeCooldownTimer - dt);
     p.hitstunTimer = Math.max(0, p.hitstunTimer - dt);
     p.dartCooldownTimer = Math.max(0, p.dartCooldownTimer - dt);
+    p.emptySpringFlashTimer = Math.max(0, p.emptySpringFlashTimer - dt);
+    p.emptySpringNoticeCooldown = Math.max(0, p.emptySpringNoticeCooldown - dt);
 
     // Advance melee strike lifecycle (windup -> active -> idle)
     if (p.meleePhase === 'windup') {
@@ -1872,14 +1898,32 @@ export class GameEngine {
       this.startMeleeAttack(p);
     }
 
-    // Trigger Toy Spring throw
+    // Trigger Toy Spring throw (consumes 1 carried spring; empty tap gives a quick cue)
     if (
       !locked &&
       !eatingTarget &&
       ((frame.dartPressed && !skill.consumedSpecial) || skill.releaseSpring) &&
       p.dartCooldownTimer <= 0
     ) {
-      this.performDartAttack(p);
+      if (p.springs > 0) {
+        this.performDartAttack(p);
+      } else {
+        p.emptySpringFlashTimer = 0.42;
+        if (p.emptySpringNoticeCooldown <= 0) {
+          p.emptySpringNoticeCooldown = 0.75;
+          this.sounds.onSpringEmpty?.(this.soundAt(p.pos, p));
+          this.foodNoticeEvents.push({
+            id: this.nextEntityId++,
+            playerId: p.id,
+            pos: { x: p.pos.x, y: p.pos.y },
+            z: p.z,
+            text: 'NO SPRINGS',
+            kind: 'empty',
+            timer: 0,
+            duration: 0.7,
+          });
+        }
+      }
     }
   }
 
@@ -2779,7 +2823,7 @@ export class GameEngine {
       const range = this.meleeRangeOf(attacker);
 
       for (const dart of this.darts) {
-        if (!dart.alive || dart.stuckTimer > 0 || dart.ownerId === attacker.id) continue;
+        if (!dart.alive || dart.grounded || dart.stuckTimer > 0 || dart.ownerId === attacker.id) continue;
         if (Math.abs(dart.z - (attacker.z + SPRING_CRUISE_HEIGHT)) > 36) continue;
         const dx = dart.pos.x - attacker.pos.x;
         const dy = dart.pos.y - attacker.pos.y;
@@ -2787,8 +2831,8 @@ export class GameEngine {
         if (dist <= range + dart.radius) {
           const ang = Math.atan2(dy, dx);
           if (Math.abs(normalizeAngle(ang - attacker.facingAngle)) <= arcRad * 0.5 + 0.15) {
-            dart.alive = false;
             this.spawnBurstParticles(dart.pos, '#ffffff', 8, 160, dart.z);
+            this.dropSpringToFloor(dart, attacker.facingAngle + (Math.random() - 0.5) * 0.5, 145);
           }
         }
       }
@@ -2930,6 +2974,7 @@ export class GameEngine {
   }
 
   private performDartAttack(attacker: PlayerState): void {
+    attacker.springs = Math.max(0, attacker.springs - 1);
     attacker.dartCooldownTimer = this.config.dartCooldown;
     const count = Math.max(1, Math.round(this.config.dartCount));
     const spreadRad = (this.config.dartSpreadAngle * Math.PI) / 180;
@@ -3051,6 +3096,11 @@ export class GameEngine {
         hasBounced: false,
         sinceBounce: 99,
         stuckTimer: 0,
+        grounded: false,
+        collectible: i === 0,
+        pickupDelay: 0,
+        groundAge: 0,
+        scatterVel: { x: 0, y: 0 },
         alive: true,
       });
     }
@@ -4414,14 +4464,41 @@ export class GameEngine {
     return false;
   }
 
-  /** A spent spring drops to the floor (or tabletop) and wobbles for a moment before vanishing. */
-  private flopSpring(dart: DartProjectile): void {
+  /**
+   * Transitions a flying spring into a persistent collectible floor/tabletop toy.
+   * When `scatterSpeed > 0`, it pops off the impact point in a short hop so hit cats
+   * don't immediately re-absorb it on the exact impact frame.
+   */
+  private dropSpringToFloor(
+    dart: DartProjectile,
+    scatterAngle?: number,
+    scatterSpeed = 0
+  ): void {
+    if (!dart.collectible) {
+      dart.alive = false;
+      return;
+    }
+    dart.grounded = true;
     dart.stuckTimer = SPRING_FLOP_TIME;
-    dart.z = getJumpableSurfaceAt(this.arena, dart.pos, 0);
-    dart.vz = 0;
+    dart.groundAge = 0;
     dart.vel.x = 0;
     dart.vel.y = 0;
-    this.sounds.onSpringFlop?.(this.soundAt(dart.pos));
+    const surfZ = getJumpableSurfaceAt(this.arena, dart.pos, 0);
+    if (scatterSpeed > 0) {
+      const ang = scatterAngle ?? dart.angle + Math.PI;
+      dart.scatterVel.x = Math.cos(ang) * scatterSpeed;
+      dart.scatterVel.y = Math.sin(ang) * scatterSpeed;
+      dart.z = Math.max(surfZ + 6, dart.z);
+      dart.vz = 155;
+      dart.pickupDelay = 0.3;
+    } else {
+      dart.scatterVel.x = 0;
+      dart.scatterVel.y = 0;
+      dart.z = surfZ;
+      dart.vz = 0;
+      dart.pickupDelay = 0.16;
+      this.sounds.onSpringFlop?.(this.soundAt(dart.pos));
+    }
   }
 
   private updateDarts(dt: number): void {
@@ -4432,9 +4509,70 @@ export class GameEngine {
       if (!dart.alive) continue;
       dart.sinceBounce += dt;
 
-      if (dart.stuckTimer > 0) {
-        dart.stuckTimer -= dt;
-        if (dart.stuckTimer <= 0) dart.alive = false;
+      if (dart.grounded) {
+        dart.groundAge += dt;
+        dart.stuckTimer = Math.max(0, dart.stuckTimer - dt);
+        dart.pickupDelay = Math.max(0, dart.pickupDelay - dt);
+
+        // Short hop & slide when popped off an impact, clamped safely inside solid walls
+        const scSpd = Math.hypot(dart.scatterVel.x, dart.scatterVel.y);
+        if (scSpd > 1) {
+          const nx = dart.pos.x + dart.scatterVel.x * dt;
+          const ny = dart.pos.y + dart.scatterVel.y * dt;
+          const hitR = dart.radius + 3;
+          if (!this.collidesWithSolidObstacle({ x: nx, y: dart.pos.y }, hitR)) {
+            dart.pos.x = nx;
+          } else {
+            dart.scatterVel.x *= -0.45;
+          }
+          if (!this.collidesWithSolidObstacle({ x: dart.pos.x, y: ny }, hitR)) {
+            dart.pos.y = ny;
+          } else {
+            dart.scatterVel.y *= -0.45;
+          }
+          const damp = Math.exp(-7.5 * dt);
+          dart.scatterVel.x *= damp;
+          dart.scatterVel.y *= damp;
+        } else {
+          dart.scatterVel.x = 0;
+          dart.scatterVel.y = 0;
+        }
+
+        // Settle vertically onto floor or furniture surface
+        const surfZ = getJumpableSurfaceAt(this.arena, dart.pos, 0);
+        if (dart.z > surfZ || dart.vz > 0) {
+          dart.vz -= 980 * dt;
+          dart.z += dart.vz * dt;
+          if (dart.z <= surfZ) {
+            dart.z = surfZ;
+            dart.vz = 0;
+            this.sounds.onSpringFlop?.(this.soundAt(dart.pos));
+          }
+        } else {
+          dart.z = surfZ;
+        }
+
+        // Auto-pickup on touch for any alive cat carrying fewer than SPRING_MAX_CARRY
+        if (dart.pickupDelay <= 0) {
+          let picker: PlayerState | null = null;
+          let bestDist = Infinity;
+          for (const p of this.players) {
+            if (p.hp <= 0 || p.springs >= SPRING_MAX_CARRY) continue;
+            if (Math.abs(p.z - dart.z) > SPRING_PICKUP_MAX_VERTICAL_DIFF) continue;
+            const d = Math.hypot(p.pos.x - dart.pos.x, p.pos.y - dart.pos.y);
+            if (d <= p.radius + dart.radius + SPRING_PICKUP_EXTRA_REACH && d < bestDist) {
+              bestDist = d;
+              picker = p;
+            }
+          }
+          if (picker) {
+            picker.springs = Math.min(SPRING_MAX_CARRY, picker.springs + 1);
+            picker.emptySpringFlashTimer = 0;
+            dart.alive = false;
+            this.sounds.onSpringPickup?.(this.soundAt(dart.pos, picker));
+            this.spawnBurstParticles(dart.pos, picker.accentColor, 7, 130, dart.z + 10);
+          }
+        }
         continue;
       }
 
@@ -4491,7 +4629,7 @@ export class GameEngine {
         dart.distanceTraveled += Math.hypot(stepX, stepY);
 
         if (dart.distanceTraveled >= dart.maxRange) {
-          this.flopSpring(dart);
+          this.dropSpringToFloor(dart);
           this.spawnBurstParticles(dart.pos, dart.color, 4, 60, dart.z);
           break;
         }
@@ -4552,7 +4690,7 @@ export class GameEngine {
           } else {
             dart.pos.x = prevX;
             dart.pos.y = prevY;
-            this.flopSpring(dart);
+            this.dropSpringToFloor(dart);
             this.spawnBurstParticles(dart.pos, '#f8f9fa', 5, 90, dart.z);
           }
           break;
@@ -4568,16 +4706,21 @@ export class GameEngine {
             this.isSpringAtCatHeight(dart, p)
         );
         if (victim) {
-          dart.alive = false;
           const speed = Math.hypot(dart.vel.x, dart.vel.y) || 1;
+          const hitVx = dart.vel.x / speed;
+          const hitVy = dart.vel.y / speed;
           this.damagePlayer(
             victim,
             dart.damage,
-            (dart.vel.x / speed) * 210,
-            (dart.vel.y / speed) * 210,
+            hitVx * 210,
+            hitVy * 210,
             'spring',
             this.players[dart.ownerId]
           );
+          // Pop the spring playfully off the impact so it lands nearby as a floor pickup
+          const side = Math.random() < 0.5 ? 1 : -1;
+          const bounceAng = Math.atan2(-hitVy, -hitVx) + side * (0.55 + Math.random() * 0.45);
+          this.dropSpringToFloor(dart, bounceAng, 130);
           break;
         }
 
@@ -4589,7 +4732,8 @@ export class GameEngine {
               b.radius + dart.radius
           );
           if (hitBomb) {
-            dart.alive = false;
+            const bounceAng = dart.angle + Math.PI + (Math.random() - 0.5) * 0.9;
+            this.dropSpringToFloor(dart, bounceAng, 165);
             this.detonateBombById(hitBomb.id);
             break;
           }
@@ -4601,7 +4745,8 @@ export class GameEngine {
               box.radius + dart.radius + 4
           );
           if (hitBox) {
-            dart.alive = false;
+            const bounceAng = dart.angle + Math.PI + (Math.random() - 0.5) * 0.9;
+            this.dropSpringToFloor(dart, bounceAng, 135);
             this.breakBox(hitBox, this.players[dart.ownerId]);
             break;
           }

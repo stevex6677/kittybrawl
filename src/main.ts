@@ -1,5 +1,6 @@
 import './style.css';
 import './storageMigration'; // must stay first: renames legacy localStorage keys before anything reads them
+import { AiManager } from './ai';
 import { SoundEffects } from './audio';
 import { GESTURE_CONTROL_ENABLED, loadConfig } from './config';
 import { GameEngine } from './engine';
@@ -16,8 +17,9 @@ const input = new InputManager();
 const gesture = new GestureController();
 const sandbox = new PracticeSandbox();
 const engine = new GameEngine(config, audio);
+const ai = new AiManager(engine);
 const render3d = new Render3DController(stage, engine);
-const ui = new GameUI(engine, input, audio, gesture, sandbox, render3d);
+const ui = new GameUI(engine, input, audio, gesture, sandbox, render3d, ai);
 
 let lastTimestamp = performance.now();
 let roundOverElapsedSec = 0;
@@ -60,6 +62,7 @@ function loop(now: number): void {
   }
 
   const frames = input.pollFrames();
+  ai.applyFrames(frames, dt);
   if (GESTURE_CONTROL_ENABLED && gesture.isDebugMode()) {
     const botFrame = sandbox.buildP2BotFrame(engine, dt);
     if (botFrame) {

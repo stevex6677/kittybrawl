@@ -1,0 +1,1597 @@
+import { getJumpableSurfaceAt } from '../arena';
+import { GameEngine, SPRING_MAX_CARRY } from '../engine';
+import {
+  BUNNY_KICK,
+  HISSTERIA,
+  isPlantedNow,
+  peePuddleSize,
+  SCARE_PEE,
+  SCRATCHER_RAMPAGE,
+  SKILL_METER_MAX,
+  skillForBreed,
+} from '../skills';
+import {
+  AiDifficulty,
+  BombEntity,
+  BreakableBoxEntity,
+  CatSkillKind,
+  DartProjectile,
+  HairballEntity,
+  MagicTomeEntity,
+  PlayerControlFrame,
+  PlayerId,
+  PlayerState,
+  PushablePropEntity,
+  TreatStickEntity,
+  Vec2,
+} from '../types';
+import {
+  clampToArena,
+  findArenaPath,
+  hasClearCombatLOS,
+  shouldJumpAlongDirection,
+} from './nav';
+
+type AiMode =
+  | 'fight'
+  | 'retreat'
+  | 'eat'
+  | 'heal'
+  | 'tome'
+  | 'spring'
+  | 'box'
+  | 'prop'
+  | 'cast-skill';
+
+interface AiProfile {
+  /** Full angular jitter window for Toy Spring aim (radians) */
+  aimSpreadRad: number;
+  /** Fraction of projectile travel time used to lead moving targets (0..1) */
+  leadFactor: number;
+  /** Randomized cooldown pause between melee swipes (seconds) */
+  meleePauseMin: number;
+  meleePauseMax: number;
+  /** Randomized cooldown pause between Toy Spring shots (seconds) */
+  springPauseMin: number;
+  springPauseMax: number;
+  /** Probability of reacting to dodge an incoming Toy Spring (latched per projectile) */
+  dodgeSpringChance: number;
+  /** Probability of melee-deflecting a close incoming Toy Spring */
+  deflectChance: number;
+  /** Probability of jumping over a floor-level incoming Toy Spring */
+  dodgeJumpChance: number;
+  /** Whether the AI dashes defensively out of projectiles / hairballs / spotlight */
+  dodgeDashAllowed: boolean;
+  /** Whether the AI leaps over Mocha's finale shockwave */
+  dodgeSlamEnabled: boolean;
+  /** Whether the AI actively backs out of Hana's Spotlight Charm */
+  dodgeSpotlightEnabled: boolean;
+  /** Whether the AI shoots water balloons near the opponent */
+  trickBombEnabled: boolean;
+  /** Whether the AI dashes offensively to punish vulnerable targets */
+  closeDashAllowed: boolean;
+  /** Whether Milky cancels Hairball Storm when pressured at low HP */
+  cancelHairballStorm: boolean;
+  /** Whether Mocha triggers an early finale slam when opponent is in range */
+  mochaEarlySlam: boolean;
+  /** Extra wait after skill meter hits 100 before unleashing (seconds) */
+  skillCastDelay: number;
+  /** Max distance to chase dropped Meowgic Tomes */
+  tomeMaxDist: number;
+  /** HP fraction below which the AI tries to groom-heal */
+  healHpThreshold: number;
+  /** Energy level below which the AI seeks food */
+  eatEnergyThreshold: number;
+  /** Whether the AI actively breaks boxes and swats furniture props */
+  seekBoxesAndProps: boolean;
+  /** Whether the AI kites away from Giant Mocha */
+  kiteGiantMocha: boolean;
+  /** Seconds before the AI starts compensating for Maodie's Hissteria */
+  hissteriaAdaptSec: number;
+  /** Directional wobble amplitude after adapting to Hissteria (radians) */
+  hissteriaWobble: number;
+  /** Occasional brief breather pauses so beginners have openings (0 = never) */
+  breatherChance: number;
+  /** Movement speed multiplier via analog stick magnitude (0..1) */
+  moveSpeedScale: number;
+  /** Reaction delay after entering melee range before swinging (seconds) */
+  meleeReactionDelay: number;
+}
+
+const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
+  easy: {
+    aimSpreadRad: 0.72, // ~±20°
+    leadFactor: 0.1,
+    meleePauseMin: 1.05,
+    meleePauseMax: 1.55,
+    springPauseMin: 1.4,
+    springPauseMax: 2.3,
+    dodgeSpringChance: 0.22,
+    deflectChance: 0,
+    dodgeJumpChance: 0.08,
+    dodgeDashAllowed: false,
+    dodgeSlamEnabled: false,
+    dodgeSpotlightEnabled: false,
+    trickBombEnabled: false,
+    closeDashAllowed: false,
+    cancelHairballStorm: false,
+    mochaEarlySlam: false,
+    skillCastDelay: 2.2,
+    tomeMaxDist: 230,
+    healHpThreshold: 0.34,
+    eatEnergyThreshold: 30,
+    seekBoxesAndProps: false,
+    kiteGiantMocha: false,
+    hissteriaAdaptSec: 3.8,
+    hissteriaWobble: 0.55,
+    breatherChance: 0.55,
+    moveSpeedScale: 0.74,
+    meleeReactionDelay: 0.24,
+  },
+  smart: {
+    aimSpreadRad: 0.19, // ~±5.5°
+    leadFactor: 0.5,
+    meleePauseMin: 0.08,
+    meleePauseMax: 0.18,
+    springPauseMin: 0.45,
+    springPauseMax: 0.85,
+    dodgeSpringChance: 1.0,
+    deflectChance: 0.72,
+    dodgeJumpChance: 0.35,
+    dodgeDashAllowed: true,
+    dodgeSlamEnabled: true,
+    dodgeSpotlightEnabled: true,
+    trickBombEnabled: true,
+    closeDashAllowed: true,
+    cancelHairballStorm: true,
+    mochaEarlySlam: true,
+    skillCastDelay: 0,
+    tomeMaxDist: 420,
+    healHpThreshold: 0.64,
+    eatEnergyThreshold: 50,
+    seekBoxesAndProps: true,
+    kiteGiantMocha: true,
+    hissteriaAdaptSec: 1.35,
+    hissteriaWobble: 0.24,
+    breatherChance: 0,
+    moveSpeedScale: 1.0,
+    meleeReactionDelay: 0,
+  },
+};
+
+function normalize(x: number, y: number): Vec2 | null {
+  const m = Math.hypot(x, y);
+  if (m < 1e-4) return null;
+  return { x: x / m, y: y / m };
+}
+
+function rotateVec(v: Vec2, rad: number): Vec2 {
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
+}
+
+function dist(a: Vec2, b: Vec2): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function randRange(min: number, max: number): number {
+  return min + Math.random() * (max - min);
+}
+
+/**
+ * Cat AI brain supporting `'easy'` and `'smart'` skill profiles.
+ * Produces standard `PlayerControlFrame` inputs — obeys the exact same physics,
+ * cooldowns, Hissteria confusion, and Spotlight Charm rules as a human player.
+ */
+export class CatAiBrain {
+  private readonly id: PlayerId;
+  private difficulty: AiDifficulty;
+
+  // Pathfinding cache
+  private path: Vec2[] = [];
+  private pathGoal: Vec2 | null = null;
+  private pathRefreshTimer = 0;
+
+  // Lively strafing & natural reaction cadence
+  private strafeSign: -1 | 1;
+  private strafeFlipTimer: number;
+  private attackPauseTimer = 0;
+  private springHesitationTimer = 0;
+  private aimNoiseAngle = 0;
+  private aimNoiseTimer = 0;
+  private skillReadyElapsed = 0;
+
+  // Easy AI breather pauses & melee reaction delay (gives beginners natural openings)
+  private breatherCheckTimer = 1.4;
+  private breatherTimer = 0;
+  private inMeleeRangeTime = 0;
+
+  // Latched per-projectile dodge decision so Easy AI doesn't flicker frame-to-frame
+  private dartDodgeDecisions = new Map<number, boolean>();
+
+  // Stuck detection & recovery
+  private lastCheckPos: Vec2 = { x: 0, y: 0 };
+  private stuckCheckTimer = 0;
+  private unstuckTimer = 0;
+  private unstuckDir: Vec2 = { x: 1, y: 0 };
+
+  // Fair Hissteria adaptation (confused briefly before clumsily compensating)
+  private reverseElapsed = 0;
+
+  // Track round resets so brain resets cleanly
+  private lastSimTime = -1;
+
+  constructor(id: PlayerId, difficulty: AiDifficulty = 'smart') {
+    this.id = id;
+    this.difficulty = difficulty;
+    this.strafeSign = id === 0 ? 1 : -1;
+    this.strafeFlipTimer = 1.2 + Math.random() * 1.4;
+  }
+
+  public setDifficulty(difficulty: AiDifficulty): void {
+    if (this.difficulty === difficulty) return;
+    this.difficulty = difficulty;
+    this.dartDodgeDecisions.clear();
+    this.breatherTimer = 0;
+  }
+
+  public getDifficulty(): AiDifficulty {
+    return this.difficulty;
+  }
+
+  public reset(): void {
+    const prof = AI_PROFILES[this.difficulty];
+    this.path = [];
+    this.pathGoal = null;
+    this.pathRefreshTimer = 0;
+    this.strafeSign = Math.random() < 0.5 ? 1 : -1;
+    this.strafeFlipTimer = 1.1 + Math.random() * 1.4;
+    this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax) + 0.15;
+    this.springHesitationTimer = randRange(prof.springPauseMin, prof.springPauseMax);
+    this.aimNoiseAngle = 0;
+    this.aimNoiseTimer = 0;
+    this.skillReadyElapsed = 0;
+    this.breatherCheckTimer = 1.2 + Math.random() * 1.1;
+    this.breatherTimer = 0;
+    this.inMeleeRangeTime = 0;
+    this.dartDodgeDecisions.clear();
+    this.stuckCheckTimer = 0;
+    this.unstuckTimer = 0;
+    this.reverseElapsed = 0;
+  }
+
+  public buildFrame(engine: GameEngine, dt: number): PlayerControlFrame {
+    // Detect round restart automatically
+    if (engine.simTime < this.lastSimTime || this.lastSimTime < 0) {
+      this.reset();
+      this.lastCheckPos = { ...engine.players[this.id].pos };
+    }
+    this.lastSimTime = engine.simTime;
+
+    const prof = AI_PROFILES[this.difficulty];
+    const me = engine.players[this.id];
+    const opp = engine.players[this.id === 0 ? 1 : 0];
+
+    // Dead, round over, or charmed: idle
+    if (engine.winnerId !== null || me.hp <= 0 || me.charmTimer > 0) {
+      return this.emptyFrame();
+    }
+
+    // Track Hissteria confusion duration (human-like delayed adaptation)
+    if (me.reversedTimer > 0) {
+      this.reverseElapsed += dt;
+    } else {
+      this.reverseElapsed = 0;
+    }
+
+    // Track how long skill meter has been full (for Easy AI cast delay)
+    if (me.skillMeter >= SKILL_METER_MAX && !me.skillActive) {
+      this.skillReadyElapsed += dt;
+    } else {
+      this.skillReadyElapsed = 0;
+    }
+
+    // Update timers
+    this.pathRefreshTimer = Math.max(0, this.pathRefreshTimer - dt);
+    this.attackPauseTimer = Math.max(0, this.attackPauseTimer - dt);
+    this.springHesitationTimer = Math.max(0, this.springHesitationTimer - dt);
+    this.unstuckTimer = Math.max(0, this.unstuckTimer - dt);
+    this.breatherTimer = Math.max(0, this.breatherTimer - dt);
+
+    if (prof.breatherChance > 0) {
+      this.breatherCheckTimer -= dt;
+      if (this.breatherCheckTimer <= 0) {
+        this.breatherCheckTimer = 1.6 + Math.random() * 1.4;
+        if (Math.random() < prof.breatherChance && dist(me.pos, opp.pos) > 105) {
+          this.breatherTimer = 0.42 + Math.random() * 0.36;
+        }
+      }
+    }
+
+    // Prune stale dart dodge decisions
+    if (this.dartDodgeDecisions.size > 16) {
+      const aliveIds = new Set(engine.darts.map((d) => d.id));
+      for (const id of this.dartDodgeDecisions.keys()) {
+        if (!aliveIds.has(id)) this.dartDodgeDecisions.delete(id);
+      }
+    }
+
+    this.strafeFlipTimer -= dt;
+    if (this.strafeFlipTimer <= 0) {
+      this.strafeSign = this.strafeSign === 1 ? -1 : 1;
+      this.strafeFlipTimer = 1.3 + Math.random() * 1.7;
+    }
+
+    this.aimNoiseTimer -= dt;
+    if (this.aimNoiseTimer <= 0) {
+      this.aimNoiseAngle = (Math.random() - 0.5) * prof.aimSpreadRad;
+      this.aimNoiseTimer = 0.22 + Math.random() * 0.22;
+    }
+
+    // If planted in a skill (e.g. Hairball Storm): stay planted unless in lethal close danger
+    if (isPlantedNow(me)) {
+      let cancelSkill = false;
+      if (
+        prof.cancelHairballStorm &&
+        me.skillActive === 'hairball-storm' &&
+        me.skillTimer > 1.2 &&
+        dist(me.pos, opp.pos) < 115 &&
+        me.hp < engine.config.maxHp * 0.35 &&
+        opp.hp > engine.config.meleeDamage
+      ) {
+        cancelSkill = true;
+      }
+      return {
+        ...this.emptyFrame(),
+        dartPressed: cancelSkill,
+      };
+    }
+
+    // Check immediate threats (incoming springs, falling hairballs, Mocha slam, Hana spotlight)
+    const dodge = this.evaluateImmediateDodge(engine, me, opp, prof);
+
+    // If actively charging a skill (`specialPending`), finish holding unless a lethal dodge interrupts
+    if (me.specialPending && !me.skillActive) {
+      if (dodge.urgent && dodge.urgency >= 2) {
+        return this.applyHissteriaAdaptation(me, prof, {
+          aimVector: dodge.moveDir,
+          directMoveVector: dodge.moveDir,
+          moveTaps: 0,
+          brakeTaps: 0,
+          dashPressed: dodge.wantDash,
+          jumpPressed: dodge.wantJump,
+          meleePressed: false,
+          meleeHeld: false,
+          dartPressed: false,
+          dartHeld: false,
+        });
+      }
+      const aimAtOpp = normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
+      return this.applyHissteriaAdaptation(me, prof, {
+        aimVector: aimAtOpp,
+        directMoveVector: null,
+        moveTaps: 0,
+        brakeTaps: 0,
+        dashPressed: false,
+        jumpPressed: false,
+        meleePressed: false,
+        meleeHeld: false,
+        dartPressed: false,
+        dartHeld: true,
+      });
+    }
+
+    // If dodging a high-priority projectile/hairball/slam, execute dodge right away
+    if (dodge.urgent) {
+      let meleePressed = false;
+      let aimVec = dodge.aimOverride ?? dodge.moveDir;
+      if (
+        prof.deflectChance > 0 &&
+        dodge.deflectableDart &&
+        me.meleeCooldownTimer <= 0 &&
+        this.attackPauseTimer <= 0 &&
+        Math.random() < prof.deflectChance
+      ) {
+        aimVec = normalize(
+          dodge.deflectableDart.pos.x - me.pos.x,
+          dodge.deflectableDart.pos.y - me.pos.y
+        );
+        meleePressed = true;
+        this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
+      }
+      return this.applyHissteriaAdaptation(me, prof, {
+        aimVector: aimVec,
+        directMoveVector: dodge.moveDir,
+        moveTaps: 0,
+        brakeTaps: 0,
+        dashPressed: dodge.wantDash,
+        jumpPressed: dodge.wantJump,
+        meleePressed,
+        meleeHeld: false,
+        dartPressed: false,
+        dartHeld: false,
+      });
+    }
+
+    // Easy AI brief casual breather when not in melee range or eating/healing
+    if (
+      this.breatherTimer > 0 &&
+      !me.isEating &&
+      !me.isHealing &&
+      !me.skillActive &&
+      dist(me.pos, opp.pos) > engine.config.meleeRange + 40
+    ) {
+      const faceOpp = normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
+      return this.applyHissteriaAdaptation(me, prof, {
+        ...this.emptyFrame(),
+        aimVector: faceOpp,
+      });
+    }
+
+    // Choose / update tactical mode
+    const plan = this.chooseTacticalPlan(engine, me, opp, prof);
+
+    // Build action frame from the chosen tactical plan
+    const rawFrame = this.executePlan(engine, me, opp, plan, prof, dt);
+    return this.applyHissteriaAdaptation(me, prof, rawFrame);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Immediate Dodge & Threat Detection
+  // ---------------------------------------------------------------------------
+
+  private evaluateImmediateDodge(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    prof: AiProfile
+  ): {
+    urgent: boolean;
+    urgency: number;
+    moveDir: Vec2 | null;
+    aimOverride: Vec2 | null;
+    wantDash: boolean;
+    wantJump: boolean;
+    deflectableDart: DartProjectile | null;
+  } {
+    const none = {
+      urgent: false,
+      urgency: 0,
+      moveDir: null,
+      aimOverride: null,
+      wantDash: false,
+      wantJump: false,
+      deflectableDart: null,
+    };
+
+    const grounded =
+      (me.jumpPhase === 'grounded' || me.jumpPhase === 'land') &&
+      Math.abs(me.z - me.groundZ) <= 6;
+    const isGiantMocha = me.skillActive === 'scratcher-rampage';
+
+    // 1. Mocha's finale ground slam: jump right before impact!
+    if (prof.dodgeSlamEnabled && opp.skillActive === 'scratcher-rampage') {
+      const finaleStart = opp.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
+      const finaleElapsed = opp.skillTimer - finaleStart;
+      const slamRadius = engine.config.rampageSlamRadius + me.radius + 18;
+      const dOpp = dist(me.pos, opp.pos);
+      if (finaleElapsed >= 0 && finaleElapsed < SCRATCHER_RAMPAGE.slamAt + 0.05 && dOpp < slamRadius) {
+        const away = normalize(me.pos.x - opp.pos.x, me.pos.y - opp.pos.y) ?? { x: 1, y: 0 };
+        const timeToSlam = SCRATCHER_RAMPAGE.slamAt - finaleElapsed;
+        const canJumpOver = !isGiantMocha && grounded && me.jumpCooldownTimer <= 0 && timeToSlam <= 0.34;
+        const canDashOut =
+          prof.dodgeDashAllowed &&
+          engine.config.dashEnabled &&
+          me.dashCooldownTimer <= 0 &&
+          !canJumpOver;
+        return {
+          urgent: true,
+          urgency: 3,
+          moveDir: away,
+          aimOverride: away,
+          wantDash: canDashOut,
+          wantJump: canJumpOver,
+          deflectableDart: null,
+        };
+      }
+    }
+
+    // 1b. Coco's Bunny Kick pounce: dash sideways when Coco wiggles/pounces at us!
+    if (
+      prof.dodgeDashAllowed &&
+      opp.skillActive === 'bunny-kick' &&
+      (opp.bunnyKickPhase === 'pounce' ||
+        (opp.bunnyKickPhase === 'wiggle' && opp.bunnyKickPhaseTimer >= BUNNY_KICK.wiggleDur * 0.55)) &&
+      dist(me.pos, opp.pos) <= engine.config.bunnyKickRange + 40
+    ) {
+      const toMe = normalize(me.pos.x - opp.pos.x, me.pos.y - opp.pos.y) ?? { x: 1, y: 0 };
+      const p1 = { x: -toMe.y, y: toMe.x };
+      const p2 = { x: toMe.y, y: -toMe.x };
+      const side = this.scoreDodgeDir(engine, me, p1) >= this.scoreDodgeDir(engine, me, p2) ? p1 : p2;
+      const canDash = engine.config.dashEnabled && me.dashCooldownTimer <= 0;
+      return {
+        urgent: true,
+        urgency: 3,
+        moveDir: side,
+        aimOverride: side,
+        wantDash: canDash,
+        wantJump: !canDash && !isGiantMocha && grounded && me.jumpCooldownTimer <= 0,
+        deflectableDart: null,
+      };
+    }
+
+    // 2. Falling hairballs (Milky's Hairball Storm)
+    let worstHairball: HairballEntity | null = null;
+    let worstHbScore = 0;
+    const maxHbWarn = this.difficulty === 'easy' ? 0.52 : 0.72;
+    for (const hb of engine.hairballs) {
+      if (hb.landed || hb.ownerId === me.id) continue;
+      // Easy AI mostly reacts to mega hairballs or very close regular ones
+      if (this.difficulty === 'easy' && !hb.mega && dist(me.pos, hb.pos) > hb.radius + 4) continue;
+      const timeLeft = hb.fallDuration - hb.timer;
+      if (timeLeft > maxHbWarn || timeLeft < -0.05) continue;
+      const hitR = hb.radius + me.radius + (hb.mega ? 18 : 10);
+      const d = dist(me.pos, hb.pos);
+      if (d < hitR) {
+        const score = (hb.mega ? 3.5 : 1.5) * (1 - timeLeft / 0.75) + (1 - d / hitR);
+        if (score > worstHbScore) {
+          worstHbScore = score;
+          worstHairball = hb;
+        }
+      }
+    }
+    if (worstHairball) {
+      const away = this.pickSafeEscapeDir(engine, me, worstHairball.pos);
+      const timeLeft = worstHairball.fallDuration - worstHairball.timer;
+      const wantDash =
+        prof.dodgeDashAllowed &&
+        engine.config.dashEnabled &&
+        me.dashCooldownTimer <= 0 &&
+        (worstHairball.mega || timeLeft < 0.28);
+      return {
+        urgent: true,
+        urgency: worstHairball.mega ? 3 : 2,
+        moveDir: away,
+        aimOverride: away,
+        wantDash,
+        wantJump: false,
+        deflectableDart: null,
+      };
+    }
+
+    // 3. Incoming toy spring projectiles
+    let closestThreat: { dart: DartProjectile; ttc: number; perp: Vec2; distNow: number } | null = null;
+    for (const dart of engine.darts) {
+      if (!dart.alive || dart.grounded || dart.stuckTimer > 0) continue;
+      if (dart.ownerId === me.id && !dart.hasBounced) continue;
+      const speed = Math.hypot(dart.vel.x, dart.vel.y);
+      if (speed < 40) continue;
+      if (Math.abs(dart.z - (me.z + 16)) > 32) continue;
+
+      const rx = me.pos.x - dart.pos.x;
+      const ry = me.pos.y - dart.pos.y;
+      const vx = dart.vel.x;
+      const vy = dart.vel.y;
+      const ttc = (rx * vx + ry * vy) / (speed * speed);
+      if (ttc < 0 || ttc > 0.38) continue;
+
+      const closestX = dart.pos.x + vx * ttc;
+      const closestY = dart.pos.y + vy * ttc;
+      const missDist = Math.hypot(me.pos.x - closestX, me.pos.y - closestY);
+      const dangerR = me.radius + dart.radius + 16;
+      if (missDist > dangerR) continue;
+
+      // Latch whether we notice & react to this projectile
+      let shouldDodge = this.dartDodgeDecisions.get(dart.id);
+      if (shouldDodge === undefined) {
+        shouldDodge = Math.random() < prof.dodgeSpringChance;
+        this.dartDodgeDecisions.set(dart.id, shouldDodge);
+      }
+      if (!shouldDodge) continue;
+
+      const dNow = Math.hypot(rx, ry);
+      if (!closestThreat || ttc < closestThreat.ttc) {
+        const p1 = { x: -vy / speed, y: vx / speed };
+        const p2 = { x: vy / speed, y: -vx / speed };
+        const side1 = this.scoreDodgeDir(engine, me, p1);
+        const side2 = this.scoreDodgeDir(engine, me, p2);
+        closestThreat = {
+          dart,
+          ttc,
+          perp: side1 >= side2 ? p1 : p2,
+          distNow: dNow,
+        };
+      }
+    }
+
+    if (closestThreat) {
+      const deflectable =
+        prof.deflectChance > 0 &&
+        closestThreat.distNow <= engine.config.meleeRange + 14 &&
+        closestThreat.ttc <= 0.16 &&
+        me.meleeCooldownTimer <= 0
+          ? closestThreat.dart
+          : null;
+      const canJumpOver =
+        !deflectable &&
+        !isGiantMocha &&
+        grounded &&
+        me.jumpCooldownTimer <= 0 &&
+        closestThreat.dart.z < me.z + 24 &&
+        closestThreat.ttc < 0.24 &&
+        closestThreat.ttc > 0.06 &&
+        Math.random() < prof.dodgeJumpChance;
+      const wantDash =
+        prof.dodgeDashAllowed &&
+        !deflectable &&
+        !canJumpOver &&
+        engine.config.dashEnabled &&
+        me.dashCooldownTimer <= 0 &&
+        closestThreat.ttc < 0.22;
+
+      return {
+        urgent: true,
+        urgency: 2,
+        moveDir: closestThreat.perp,
+        aimOverride: closestThreat.perp,
+        wantDash,
+        wantJump: canJumpOver,
+        deflectableDart: deflectable,
+      };
+    }
+
+    // 4. Hana's Spotlight Charm: get off her stage ASAP!
+    if (prof.dodgeSpotlightEnabled && opp.skillActive === 'spotlight-charm' && me.charmImmuneTimer <= 0.4) {
+      const dOpp = dist(me.pos, opp.pos);
+      const dangerR = engine.config.charmRadius + 38;
+      if (dOpp < dangerR && hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {
+        const away = this.pickSafeEscapeDir(engine, me, opp.pos);
+        const wantDash =
+          prof.dodgeDashAllowed &&
+          engine.config.dashEnabled &&
+          me.dashCooldownTimer <= 0 &&
+          dOpp < engine.config.charmRadius + 5;
+        return {
+          urgent: true,
+          urgency: 2,
+          moveDir: away,
+          aimOverride: away,
+          wantDash,
+          wantJump: false,
+          deflectableDart: null,
+        };
+      }
+    }
+
+    // 5. Standing inside opponent's pee puddle: step out immediately
+    for (const pud of engine.peePuddles) {
+      if (pud.ownerId === me.id) continue;
+      const r = pud.radius * peePuddleSize(pud.timer, pud.duration);
+      if (r < 8) continue;
+      if (Math.abs(me.z - pud.z) <= SCARE_PEE.heightTolerance && dist(me.pos, pud.pos) < r + me.radius * 0.6) {
+        const away = this.pickSafeEscapeDir(engine, me, pud.pos);
+        return {
+          urgent: true,
+          urgency: 1,
+          moveDir: away,
+          aimOverride: null,
+          wantDash: false,
+          wantJump: false,
+          deflectableDart: null,
+        };
+      }
+    }
+
+    return none;
+  }
+
+  private scoreDodgeDir(engine: GameEngine, me: PlayerState, dir: Vec2): number {
+    const probe = { x: me.pos.x + dir.x * 78, y: me.pos.y + dir.y * 78 };
+    let score = 0;
+    const edgeX = Math.min(probe.x, engine.arena.width - probe.x);
+    const edgeY = Math.min(probe.y, engine.arena.height - probe.y);
+    score += Math.min(edgeX, edgeY) * 0.015;
+    if (probe.x < 48 || probe.x > engine.arena.width - 48 || probe.y < 48 || probe.y > engine.arena.height - 48) {
+      score -= 8;
+    }
+    for (const b of engine.bombs) {
+      const d = dist(probe, b.pos);
+      if (d < engine.config.bombBlastRadius + 20) score -= 12;
+    }
+    for (const pud of engine.peePuddles) {
+      if (pud.ownerId === me.id) continue;
+      if (dist(probe, pud.pos) < pud.radius + 25) score -= 7;
+    }
+    if (!hasClearCombatLOS(engine.arena, me.pos, probe)) score -= 10;
+    return score;
+  }
+
+  private pickSafeEscapeDir(engine: GameEngine, me: PlayerState, threatPos: Vec2): Vec2 {
+    const base = normalize(me.pos.x - threatPos.x, me.pos.y - threatPos.y) ?? { x: 1, y: 0 };
+    const candidates = [
+      base,
+      rotateVec(base, 0.55),
+      rotateVec(base, -0.55),
+      rotateVec(base, 1.15),
+      rotateVec(base, -1.15),
+    ];
+    let best = base;
+    let bestScore = -Infinity;
+    for (const c of candidates) {
+      const s = this.scoreDodgeDir(engine, me, c);
+      if (s > bestScore) {
+        bestScore = s;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  // ---------------------------------------------------------------------------
+  // High-Level Tactical Planning
+  // ---------------------------------------------------------------------------
+
+  private chooseTacticalPlan(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    prof: AiProfile
+  ): {
+    mode: AiMode;
+    tome?: MagicTomeEntity;
+    spring?: DartProjectile;
+    treat?: TreatStickEntity;
+    useFeeder?: boolean;
+    box?: BreakableBoxEntity;
+    prop?: PushablePropEntity;
+  } {
+    const dOpp = dist(me.pos, opp.pos);
+    const maxHp = engine.config.maxHp;
+    const hpFrac = me.hp / Math.max(1, maxHp);
+    const oppHpFrac = opp.hp / Math.max(1, maxHp);
+    const skillKind = engine.config.skillsEnabled ? skillForBreed(me.breed) : null;
+    const isGiantMocha = me.skillActive === 'scratcher-rampage';
+    const isSpotlightHana = me.skillActive === 'spotlight-charm';
+
+    if (isGiantMocha || isSpotlightHana) {
+      return { mode: 'fight' };
+    }
+
+    if (opp.charmTimer > 0.25) {
+      return { mode: 'fight' };
+    }
+
+    // 1. Cast Cat Signature Skill when meter is full and conditions are right
+    if (
+      skillKind &&
+      !me.skillActive &&
+      me.skillMeter >= SKILL_METER_MAX &&
+      this.skillReadyElapsed >= prof.skillCastDelay &&
+      this.shouldCastSkillNow(engine, me, opp, skillKind, dOpp)
+    ) {
+      return { mode: 'cast-skill' };
+    }
+
+    // 2. Continue active self-healing if safe and not full yet
+    if (me.isHealing) {
+      const safeToKeepHealing =
+        me.hp < maxHp * 0.92 &&
+        me.healPackRemaining > 1 &&
+        (dOpp > 190 || !hasClearCombatLOS(engine.arena, me.pos, opp.pos));
+      if (safeToKeepHealing) {
+        return { mode: 'heal' };
+      }
+    }
+
+    // 3. Continue active eating if energy isn't full and opponent isn't rushing us
+    if (me.isEating && me.energy < 92 && dOpp > 155) {
+      if (me.eatingFeeder && engine.feeder.amount > 1) {
+        return { mode: 'eat', useFeeder: true };
+      }
+      if (me.eatingTreatId !== null) {
+        const curTreat = engine.treats.find((t) => t.id === me.eatingTreatId && t.amount > 1);
+        if (curTreat) {
+          return { mode: 'eat', treat: curTreat };
+        }
+      }
+    }
+
+    // 4. Grab a dropped Meowgic Tome
+    const bestTome = this.findBestTome(engine, me, opp, prof.tomeMaxDist);
+    if (bestTome && (dOpp > 110 || dist(me.pos, bestTome.pos) < 130)) {
+      return { mode: 'tome', tome: bestTome };
+    }
+
+    // 5. Start self-healing if we have a Healing Pack, low HP, and breathing room
+    if (
+      me.healPackRemaining >= 8 &&
+      hpFrac < prof.healHpThreshold &&
+      (dOpp > 265 || (dOpp > 195 && !hasClearCombatLOS(engine.arena, me.pos, opp.pos)))
+    ) {
+      return { mode: 'heal' };
+    }
+
+    // 6. Seek food (Treat Stick or Automatic Feeder) when Energy is low
+    const hungry =
+      me.energy < prof.eatEnergyThreshold ||
+      (this.difficulty === 'smart' && me.energy < 68 && dOpp > 320);
+    if (hungry && (oppHpFrac > 0.22 || dOpp > 190)) {
+      const food = this.findBestFood(engine, me, opp);
+      if (food) {
+        return { mode: 'eat', treat: food.treat, useFeeder: food.useFeeder };
+      }
+    }
+
+    // 7. Kite / retreat from Giant Mocha unless Mocha is near KO
+    if (
+      prof.kiteGiantMocha &&
+      opp.skillActive === 'scratcher-rampage' &&
+      opp.hp > engine.config.meleeDamage * 1.2
+    ) {
+      return { mode: 'retreat' };
+    }
+
+    // 7b. Scoop up nearby landed Toy Springs on the floor when carrying fewer than max (3)
+    if (me.springs < SPRING_MAX_CARRY && dOpp > 125) {
+      const springRadius =
+        this.difficulty === 'easy'
+          ? me.springs === 0
+            ? 165
+            : 0
+          : me.springs === 0
+            ? 320
+            : 155;
+      if (springRadius > 0) {
+        const floorSpring = this.findNearbyFloorSpring(engine, me, opp, springRadius);
+        if (floorSpring) {
+          return { mode: 'spring', spring: floorSpring };
+        }
+      }
+    }
+
+    // 8. Opportunistically break a nearby floor mystery box or swat a furniture prop for a Tome
+    if (prof.seekBoxesAndProps && dOpp > 210 && oppHpFrac > 0.25) {
+      const nearBox = this.findNearbyBox(engine, me, 240);
+      if (nearBox) {
+        return { mode: 'box', box: nearBox };
+      }
+      const nearProp = this.findNearbyProp(engine, me, 220);
+      if (nearProp) {
+        return { mode: 'prop', prop: nearProp };
+      }
+    }
+
+    return { mode: 'fight' };
+  }
+
+  private shouldCastSkillNow(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    kind: CatSkillKind,
+    dOpp: number
+  ): boolean {
+    const grounded =
+      (me.jumpPhase === 'grounded' || me.jumpPhase === 'land') &&
+      Math.abs(me.z - me.groundZ) <= 6;
+    if (!grounded || me.dashTimer > 0 || me.hitstunTimer > 0) return false;
+
+    switch (kind) {
+      case 'scare-pee':
+        return true;
+      case 'hairball-storm':
+        return dOpp > 175 || !hasClearCombatLOS(engine.arena, me.pos, opp.pos);
+      case 'hissteria':
+        return (
+          opp.reversedTimer <= 0.5 &&
+          dOpp <= engine.config.hissRadius * 0.92 &&
+          Math.abs(opp.z - me.z) <= HISSTERIA.verticalReach
+        );
+      case 'scratcher-rampage':
+        return dOpp <= 310;
+      case 'spotlight-charm':
+        return opp.charmImmuneTimer <= 0.4 && dOpp <= engine.config.charmRadius * 1.45;
+      case 'bunny-kick':
+        return (
+          dOpp <= engine.config.bunnyKickRange * 0.92 &&
+          Math.abs(opp.z - me.z) <= BUNNY_KICK.verticalLockReach &&
+          hasClearCombatLOS(engine.arena, me.pos, opp.pos)
+        );
+      case 'zoomies-yowl':
+        // Cast at safe breathing room when not already riding a long Zoomies Fury buff
+        return !(me.activeBuff === 'zoomies' && me.buffTimer > 3) && dOpp > 105;
+    }
+  }
+
+  private findBestTome(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    maxDist: number
+  ): MagicTomeEntity | null {
+    let best: MagicTomeEntity | null = null;
+    let bestScore = Infinity;
+    for (const tome of engine.tomes) {
+      const myD = dist(me.pos, tome.pos);
+      const oppD = dist(opp.pos, tome.pos);
+      if (myD > maxDist && myD > oppD + 80) continue;
+      const score = myD - (myD < oppD ? 70 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = tome;
+      }
+    }
+    return best;
+  }
+
+  private findBestFood(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState
+  ): { treat?: TreatStickEntity; useFeeder?: boolean } | null {
+    let bestScore = Infinity;
+    let result: { treat?: TreatStickEntity; useFeeder?: boolean } | null = null;
+
+    for (const treat of engine.treats) {
+      if (treat.amount < 8) continue;
+      const d = dist(me.pos, treat.pos);
+      const dOppToTreat = dist(opp.pos, treat.pos);
+      const score = d + (treat.opened ? -65 : 20) + (dOppToTreat < 140 ? 150 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        result = { treat };
+      }
+    }
+
+    if (engine.feeder.amount >= 15) {
+      const bowl = engine.feeder.bowlPos;
+      const d = dist(me.pos, bowl);
+      const dOppToBowl = dist(opp.pos, bowl);
+      const score = d - 40 + (dOppToBowl < 140 ? 150 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        result = { useFeeder: true };
+      }
+    }
+
+    return result;
+  }
+
+  private findNearbyFloorSpring(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    maxDist: number
+  ): DartProjectile | null {
+    let best: DartProjectile | null = null;
+    let bestScore = Infinity;
+    for (const d of engine.darts) {
+      if (!d.alive || !d.grounded || !d.collectible || d.pickupDelay > 0.15) continue;
+      const myD = dist(me.pos, d.pos);
+      if (myD > maxDist) continue;
+      const oppD = dist(opp.pos, d.pos);
+      // Slight bonus for denying a spring the opponent is closer to, unless it's right in their face
+      if (oppD < 65 && myD > 120) continue;
+      const score = myD - (myD < oppD ? 30 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = d;
+      }
+    }
+    return best;
+  }
+
+  private findNearbyBox(
+    engine: GameEngine,
+    me: PlayerState,
+    maxDist: number
+  ): BreakableBoxEntity | null {
+    let best: BreakableBoxEntity | null = null;
+    let bestD = maxDist;
+    for (const box of engine.boxes) {
+      const d = dist(me.pos, box.pos);
+      if (d < bestD) {
+        bestD = d;
+        best = box;
+      }
+    }
+    return best;
+  }
+
+  private findNearbyProp(
+    engine: GameEngine,
+    me: PlayerState,
+    maxDist: number
+  ): PushablePropEntity | null {
+    let best: PushablePropEntity | null = null;
+    let bestD = maxDist;
+    for (const prop of engine.pushableProps) {
+      if (prop.state !== 'on-surface') continue;
+      const d = dist(me.pos, prop.pos);
+      if (d < bestD) {
+        bestD = d;
+        best = prop;
+      }
+    }
+    return best;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Plan Execution
+  // ---------------------------------------------------------------------------
+
+  private executePlan(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    plan: ReturnType<CatAiBrain['chooseTacticalPlan']>,
+    prof: AiProfile,
+    dt: number
+  ): PlayerControlFrame {
+    const toOppX = opp.pos.x - me.pos.x;
+    const toOppY = opp.pos.y - me.pos.y;
+    const dOpp = Math.hypot(toOppX, toOppY) || 1;
+    const dirToOpp = { x: toOppX / dOpp, y: toOppY / dOpp };
+
+    // --- CAST SKILL ---
+    if (plan.mode === 'cast-skill') {
+      return {
+        aimVector: dirToOpp,
+        directMoveVector: null,
+        moveTaps: 0,
+        brakeTaps: 0,
+        dashPressed: false,
+        jumpPressed: false,
+        meleePressed: false,
+        meleeHeld: false,
+        dartPressed: true,
+        dartHeld: true,
+      };
+    }
+
+    // --- SELF HEAL (Healing Pack) ---
+    if (plan.mode === 'heal') {
+      return {
+        aimVector: dirToOpp,
+        directMoveVector: null,
+        moveTaps: 0,
+        brakeTaps: 0,
+        dashPressed: false,
+        jumpPressed: false,
+        meleePressed: false,
+        meleeHeld: true,
+        dartPressed: false,
+        dartHeld: false,
+      };
+    }
+
+    // --- EAT (Treat Stick or Automatic Feeder) ---
+    if (plan.mode === 'eat') {
+      if (plan.useFeeder) {
+        const bowl = engine.feeder.bowlPos;
+        const dBowl = dist(me.pos, bowl);
+        const eatReach = me.radius + engine.feeder.bowlRadius + 28;
+        if (dBowl <= eatReach && me.z < 12 && hasClearCombatLOS(engine.arena, me.pos, bowl)) {
+          return {
+            aimVector: normalize(bowl.x - me.pos.x, bowl.y - me.pos.y),
+            directMoveVector: null,
+            moveTaps: 0,
+            brakeTaps: 0,
+            dashPressed: false,
+            jumpPressed: false,
+            meleePressed: false,
+            meleeHeld: true,
+            dartPressed: false,
+            dartHeld: false,
+          };
+        }
+        return this.moveTowardGoal(engine, me, opp, bowl, dt, { allowFurniture: false });
+      }
+
+      if (plan.treat) {
+        const t = plan.treat;
+        const tip = engine.getTreatTipPos(t);
+        const dTreat = Math.min(dist(me.pos, t.pos), dist(me.pos, tip));
+        const aimFood = normalize(tip.x - me.pos.x, tip.y - me.pos.y);
+
+        if (!t.opened) {
+          if (dTreat <= engine.config.meleeRange - 6 && me.z < 16 && me.meleeCooldownTimer <= 0) {
+            return {
+              aimVector: aimFood,
+              directMoveVector: null,
+              moveTaps: 0,
+              brakeTaps: 0,
+              dashPressed: false,
+              jumpPressed: false,
+              meleePressed: true,
+              meleeHeld: false,
+              dartPressed: false,
+              dartHeld: false,
+            };
+          }
+          return this.moveTowardGoal(engine, me, opp, t.pos, dt, { allowFurniture: false });
+        }
+
+        const eatReach = me.radius + t.radius + 30;
+        if (dTreat <= eatReach && me.z < 12 && hasClearCombatLOS(engine.arena, me.pos, tip)) {
+          return {
+            aimVector: aimFood,
+            directMoveVector: null,
+            moveTaps: 0,
+            brakeTaps: 0,
+            dashPressed: false,
+            jumpPressed: false,
+            meleePressed: false,
+            meleeHeld: true,
+            dartPressed: false,
+            dartHeld: false,
+          };
+        }
+        return this.moveTowardGoal(engine, me, opp, tip, dt, { allowFurniture: false });
+      }
+    }
+
+    // --- PICK UP TOME ---
+    if (plan.mode === 'tome' && plan.tome) {
+      const frame = this.moveTowardGoal(engine, me, opp, plan.tome.pos, dt, {
+        allowFurniture: true,
+        wantDashIfFar:
+          prof.closeDashAllowed &&
+          dist(me.pos, plan.tome.pos) > 170 &&
+          dist(opp.pos, plan.tome.pos) < 260,
+      });
+      return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
+    }
+
+    // --- PICK UP LANDED FLOOR SPRING ---
+    if (plan.mode === 'spring' && plan.spring) {
+      const frame = this.moveTowardGoal(engine, me, opp, plan.spring.pos, dt, {
+        allowFurniture: plan.spring.z > 6,
+      });
+      return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
+    }
+
+    // --- BREAK MYSTERY BOX ---
+    if (plan.mode === 'box' && plan.box) {
+      const box = plan.box;
+      const dBox = dist(me.pos, box.pos);
+      if (dBox <= engine.config.meleeRange - 4 && me.z < 20 && me.meleeCooldownTimer <= 0) {
+        return {
+          aimVector: normalize(box.pos.x - me.pos.x, box.pos.y - me.pos.y),
+          directMoveVector: null,
+          moveTaps: 0,
+          brakeTaps: 0,
+          dashPressed: false,
+          jumpPressed: false,
+          meleePressed: true,
+          meleeHeld: false,
+          dartPressed: false,
+          dartHeld: false,
+        };
+      }
+      const frame = this.moveTowardGoal(engine, me, opp, box.pos, dt, { allowFurniture: false });
+      return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
+    }
+
+    // --- PUSH FURNITURE PROP OFF EDGE ---
+    if (plan.mode === 'prop' && plan.prop) {
+      const prop = plan.prop;
+      const behindPos = {
+        x: prop.pos.x - prop.nearestEdgeDir.x * 26,
+        y: prop.pos.y - prop.nearestEdgeDir.y * 26,
+      };
+      const sameElevation = Math.abs(me.z - prop.z) <= 22;
+      const dProp = dist(me.pos, prop.pos);
+      if (sameElevation && dProp <= engine.config.meleeRange - 12 && me.meleeCooldownTimer <= 0) {
+        const aimDir = normalize(
+          prop.nearestEdgeDir.x * 0.7 + ((prop.pos.x - me.pos.x) / Math.max(1, dProp)) * 0.3,
+          prop.nearestEdgeDir.y * 0.7 + ((prop.pos.y - me.pos.y) / Math.max(1, dProp)) * 0.3
+        );
+        return {
+          aimVector: aimDir,
+          directMoveVector: null,
+          moveTaps: 0,
+          brakeTaps: 0,
+          dashPressed: false,
+          jumpPressed: false,
+          meleePressed: true,
+          meleeHeld: false,
+          dartPressed: false,
+          dartHeld: false,
+        };
+      }
+      const goal = sameElevation ? behindPos : prop.pos;
+      const frame = this.moveTowardGoal(engine, me, opp, goal, dt, { allowFurniture: true });
+      return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
+    }
+
+    // --- RETREAT / KITE (e.g. away from Giant Mocha) ---
+    if (plan.mode === 'retreat') {
+      const away = this.pickSafeEscapeDir(engine, me, opp.pos);
+      const kiteGoal = clampToArena(engine.arena, {
+        x: me.pos.x + away.x * 260,
+        y: me.pos.y + away.y * 260,
+      });
+      const frame = this.moveTowardGoal(engine, me, opp, kiteGoal, dt, {
+        allowFurniture: true,
+        wantDashIfFar: prof.dodgeDashAllowed && dOpp < 185,
+      });
+      return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
+    }
+
+    // --- FIGHT (Main Combat Mode) ---
+    return this.executeFight(engine, me, opp, prof, dt);
+  }
+
+  private executeFight(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    prof: AiProfile,
+    dt: number
+  ): PlayerControlFrame {
+    const toOppX = opp.pos.x - me.pos.x;
+    const toOppY = opp.pos.y - me.pos.y;
+    const dOpp = Math.hypot(toOppX, toOppY) || 1;
+    const dirToOpp = { x: toOppX / dOpp, y: toOppY / dOpp };
+
+    const isGiantMocha = me.skillActive === 'scratcher-rampage';
+    const isSpotlightHana = me.skillActive === 'spotlight-charm';
+    const meleeRange = isGiantMocha
+      ? Math.max(engine.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
+      : engine.config.meleeRange;
+    const effectiveMeleeReach = meleeRange + opp.radius - 6;
+
+    const clearLOS = hasClearCombatLOS(engine.arena, me.pos, opp.pos);
+    const verticalOk = Math.abs(opp.z - me.z) <= 52;
+
+    // 1. Mocha's early finale slam when opponent is right inside slam radius and nearly finished
+    if (prof.mochaEarlySlam && isGiantMocha) {
+      const finaleAt = me.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
+      const slamReady = me.skillTimer >= SCRATCHER_RAMPAGE.riseEnd && me.skillTimer < finaleAt;
+      if (
+        slamReady &&
+        dOpp <= engine.config.rampageSlamRadius * 0.78 &&
+        (opp.hp <= engine.config.rampageSlamDamage + 6 || finaleAt - me.skillTimer < 1.2)
+      ) {
+        return {
+          aimVector: dirToOpp,
+          directMoveVector: null,
+          moveTaps: 0,
+          brakeTaps: 0,
+          dashPressed: false,
+          jumpPressed: false,
+          meleePressed: false,
+          meleeHeld: false,
+          dartPressed: true,
+          dartHeld: false,
+        };
+      }
+    }
+
+    // 2. Desired positioning goal
+    const rushOpponent =
+      isGiantMocha ||
+      isSpotlightHana ||
+      me.activeBuff === 'zoomies' ||
+      opp.charmTimer > 0 ||
+      opp.isEating ||
+      opp.isHealing ||
+      isPlantedNow(opp) ||
+      opp.hp <= engine.config.meleeDamage * 1.1;
+
+    let moveGoal: Vec2;
+    if (rushOpponent || !clearLOS) {
+      moveGoal = opp.pos;
+    } else if (dOpp > 155) {
+      const tang = { x: -dirToOpp.y * this.strafeSign, y: dirToOpp.x * this.strafeSign };
+      const flankAmt = this.difficulty === 'easy' ? 115 : 75;
+      moveGoal = clampToArena(engine.arena, {
+        x: opp.pos.x + tang.x * flankAmt,
+        y: opp.pos.y + tang.y * flankAmt,
+      });
+    } else if (dOpp < effectiveMeleeReach * 0.65 && me.meleeCooldownTimer > 0.14) {
+      const tang = { x: -dirToOpp.y * this.strafeSign, y: dirToOpp.x * this.strafeSign };
+      moveGoal = clampToArena(engine.arena, {
+        x: me.pos.x + (tang.x * 0.85 - dirToOpp.x * 0.35) * 110,
+        y: me.pos.y + (tang.y * 0.85 - dirToOpp.y * 0.35) * 110,
+      });
+    } else {
+      moveGoal = opp.pos;
+    }
+
+    const wantDashToClose =
+      prof.closeDashAllowed &&
+      !isGiantMocha &&
+      !isSpotlightHana &&
+      engine.config.dashEnabled &&
+      me.dashCooldownTimer <= 0 &&
+      clearLOS &&
+      dOpp > effectiveMeleeReach + 45 &&
+      dOpp < 250 &&
+      (opp.isEating || opp.isHealing || opp.charmTimer > 0 || (rushOpponent && me.meleeCooldownTimer <= 0.1));
+
+    const frame = this.moveTowardGoal(engine, me, opp, moveGoal, dt, {
+      allowFurniture: !isGiantMocha && (opp.z > 15 || !clearLOS),
+      wantDashIfFar: wantDashToClose,
+    });
+
+    // 3. Melee attack when in reach + clear LOS (with difficulty-based reaction delay)
+    if (dOpp <= effectiveMeleeReach && verticalOk && clearLOS) {
+      this.inMeleeRangeTime += dt;
+    } else {
+      this.inMeleeRangeTime = 0;
+    }
+
+    if (
+      dOpp <= effectiveMeleeReach &&
+      verticalOk &&
+      clearLOS &&
+      me.meleeCooldownTimer <= 0 &&
+      this.attackPauseTimer <= 0 &&
+      this.inMeleeRangeTime >= prof.meleeReactionDelay
+    ) {
+      frame.aimVector = dirToOpp;
+      frame.meleePressed = true;
+      this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
+      return frame;
+    }
+
+    // 4. Ranged Toy Spring
+    return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
+  }
+
+  private augmentWithOpportunisticCombat(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    prof: AiProfile,
+    frame: PlayerControlFrame
+  ): PlayerControlFrame {
+    if (me.skillActive === 'scratcher-rampage') return frame;
+    if (this.attackPauseTimer > 0) return frame;
+
+    const dOpp = dist(me.pos, opp.pos);
+
+    if (
+      dOpp <= engine.config.meleeRange + opp.radius - 8 &&
+      Math.abs(opp.z - me.z) <= 52 &&
+      me.meleeCooldownTimer <= 0 &&
+      hasClearCombatLOS(engine.arena, me.pos, opp.pos)
+    ) {
+      frame.aimVector = normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
+      frame.meleePressed = true;
+      this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
+      return frame;
+    }
+
+    if (me.springs <= 0 || me.dartCooldownTimer > 0 || this.springHesitationTimer > 0) return frame;
+
+    // A. Smart trick shot: detonate a water balloon right next to the opponent
+    if (prof.trickBombEnabled) {
+      const trickBomb = this.findBombNearOpponent(engine, me, opp);
+      if (trickBomb) {
+        const aimBomb = normalize(trickBomb.pos.x - me.pos.x, trickBomb.pos.y - me.pos.y);
+        if (aimBomb) {
+          frame.aimVector = aimBomb;
+          frame.dartPressed = true;
+          frame.dartHeld = false;
+          this.springHesitationTimer = randRange(prof.springPauseMin, prof.springPauseMax);
+          return frame;
+        }
+      }
+    }
+
+    // B. Lead-aimed Toy Spring shot at opponent (Smart AI saves its last spring for cleaner shots)
+    const maxSpringDist =
+      this.difficulty === 'smart' && me.springs === 1 && !opp.isEating && !opp.isHealing
+        ? engine.config.dartRange * 0.76
+        : engine.config.dartRange * 0.94;
+    if (
+      dOpp > engine.config.meleeRange * 0.95 &&
+      dOpp <= maxSpringDist &&
+      hasClearCombatLOS(engine.arena, me.pos, opp.pos)
+    ) {
+      const travelTime = dOpp / Math.max(150, engine.config.dartSpeed);
+      const lead = Math.min(0.45, travelTime * prof.leadFactor);
+      const predPos = {
+        x: opp.pos.x + opp.vel.x * lead,
+        y: opp.pos.y + opp.vel.y * lead,
+      };
+      const rawAim = normalize(predPos.x - me.pos.x, predPos.y - me.pos.y);
+      if (rawAim) {
+        frame.aimVector = rotateVec(rawAim, this.aimNoiseAngle);
+        frame.dartPressed = true;
+        frame.dartHeld = false;
+        this.springHesitationTimer = randRange(prof.springPauseMin, prof.springPauseMax);
+      }
+    }
+
+    return frame;
+  }
+
+  private findBombNearOpponent(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState
+  ): BombEntity | null {
+    const blastR = engine.config.bombBlastRadius;
+    const maxRange = engine.config.dartRange * 0.95;
+    for (const bomb of engine.bombs) {
+      if (dist(opp.pos, bomb.pos) > blastR + opp.radius * 0.5) continue;
+      if (dist(me.pos, bomb.pos) < blastR + me.radius + 26) continue;
+      if (dist(me.pos, bomb.pos) > maxRange) continue;
+      if (!hasClearCombatLOS(engine.arena, me.pos, bomb.pos)) continue;
+      return bomb;
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Navigation, Steering & Jump Triggers
+  // ---------------------------------------------------------------------------
+
+  private moveTowardGoal(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    goal: Vec2,
+    dt: number,
+    options: { allowFurniture?: boolean; wantDashIfFar?: boolean } = {}
+  ): PlayerControlFrame {
+    const allowFurniture = options.allowFurniture ?? true;
+    const isGiantMocha = me.skillActive === 'scratcher-rampage';
+
+    const hazards: { pos: Vec2; radius: number }[] = [];
+    for (const bomb of engine.bombs) {
+      if (me.z < 34) {
+        hazards.push({ pos: bomb.pos, radius: bomb.radius + me.radius + 22 });
+      }
+    }
+    for (const pud of engine.peePuddles) {
+      if (pud.ownerId === me.id) continue;
+      const r = pud.radius * peePuddleSize(pud.timer, pud.duration);
+      if (r > 8) hazards.push({ pos: pud.pos, radius: r + me.radius + 14 });
+    }
+
+    const goalMoved = !this.pathGoal || dist(this.pathGoal, goal) > 48;
+    if (this.pathRefreshTimer <= 0 || goalMoved || this.path.length === 0) {
+      this.path = findArenaPath(engine.arena, me.pos, goal, {
+        allowFurniture: allowFurniture && !isGiantMocha,
+        avoidPoints: hazards,
+      });
+      this.pathGoal = { ...goal };
+      this.pathRefreshTimer = (this.difficulty === 'easy' ? 0.34 : 0.24) + Math.random() * 0.08;
+    }
+
+    while (this.path.length > 1 && dist(me.pos, this.path[0]) < 28) {
+      this.path.shift();
+    }
+
+    const waypoint = this.path[0] ?? goal;
+    let moveDir = normalize(waypoint.x - me.pos.x, waypoint.y - me.pos.y);
+
+    if (moveDir && hazards.length > 0) {
+      let steerX = moveDir.x;
+      let steerY = moveDir.y;
+      for (const h of hazards) {
+        const dx = me.pos.x - h.pos.x;
+        const dy = me.pos.y - h.pos.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.1 && d < h.radius + 22) {
+          const push = ((h.radius + 22 - d) / (h.radius + 22)) * 2.4;
+          steerX += (dx / d) * push;
+          steerY += (dy / d) * push;
+        }
+      }
+      moveDir = normalize(steerX, steerY) ?? moveDir;
+    }
+
+    this.stuckCheckTimer += dt;
+    if (this.stuckCheckTimer >= 0.42) {
+      const moved = dist(me.pos, this.lastCheckPos);
+      this.lastCheckPos = { ...me.pos };
+      this.stuckCheckTimer = 0;
+      if (moved < 12 && dist(me.pos, goal) > 45 && me.jumpPhase === 'grounded') {
+        const base = moveDir ?? { x: 1, y: 0 };
+        const sign = Math.random() < 0.5 ? 1 : -1;
+        this.unstuckDir = { x: -base.y * sign, y: base.x * sign };
+        this.unstuckTimer = 0.36;
+        this.pathRefreshTimer = 0;
+      }
+    }
+
+    let jumpPressed = false;
+    if (this.unstuckTimer > 0) {
+      moveDir = this.unstuckDir;
+      if (!isGiantMocha && me.jumpCooldownTimer <= 0 && shouldJumpAlongDirection(engine.arena, me.pos, me.z, moveDir)) {
+        jumpPressed = true;
+      }
+    }
+
+    if (
+      !jumpPressed &&
+      !isGiantMocha &&
+      moveDir &&
+      me.jumpCooldownTimer <= 0 &&
+      me.jumpPhase === 'grounded' &&
+      allowFurniture
+    ) {
+      const nextH = getJumpableSurfaceAt(engine.arena, waypoint, 4);
+      const goalH = getJumpableSurfaceAt(engine.arena, goal, 4);
+      const wantsFurniture = nextH > 0 || goalH > 0 || me.z > 6;
+      if (wantsFurniture && shouldJumpAlongDirection(engine.arena, me.pos, me.z, moveDir)) {
+        jumpPressed = true;
+      }
+    }
+
+    const wantDash =
+      Boolean(options.wantDashIfFar) &&
+      !jumpPressed &&
+      !isGiantMocha &&
+      engine.config.dashEnabled &&
+      me.dashCooldownTimer <= 0 &&
+      moveDir !== null &&
+      hasClearCombatLOS(engine.arena, me.pos, {
+        x: me.pos.x + moveDir.x * 110,
+        y: me.pos.y + moveDir.y * 110,
+      });
+
+    const aimVec = moveDir ?? normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
+    const speedScale = AI_PROFILES[this.difficulty].moveSpeedScale;
+    const scaledMove =
+      moveDir && speedScale < 0.999
+        ? { x: moveDir.x * speedScale, y: moveDir.y * speedScale }
+        : moveDir;
+
+    return {
+      aimVector: aimVec,
+      directMoveVector: scaledMove,
+      moveTaps: 0,
+      brakeTaps: 0,
+      dashPressed: wantDash,
+      jumpPressed,
+      meleePressed: false,
+      meleeHeld: false,
+      dartPressed: false,
+      dartHeld: false,
+    };
+  }
+
+  private applyHissteriaAdaptation(
+    me: PlayerState,
+    prof: AiProfile,
+    frame: PlayerControlFrame
+  ): PlayerControlFrame {
+    if (me.reversedTimer <= 0) return frame;
+    if (this.reverseElapsed < prof.hissteriaAdaptSec) {
+      return frame;
+    }
+    const wobble = Math.sin(this.reverseElapsed * 5.2) * prof.hissteriaWobble;
+    const flip = (v: Vec2 | null | undefined): Vec2 | null | undefined => {
+      if (!v) return v;
+      return rotateVec({ x: -v.x, y: -v.y }, wobble);
+    };
+    return {
+      ...frame,
+      aimVector: flip(frame.aimVector) ?? null,
+      directMoveVector: flip(frame.directMoveVector),
+    };
+  }
+
+  private emptyFrame(): PlayerControlFrame {
+    return {
+      aimVector: null,
+      directMoveVector: null,
+      moveTaps: 0,
+      brakeTaps: 0,
+      dashPressed: false,
+      jumpPressed: false,
+      meleePressed: false,
+      meleeHeld: false,
+      dartPressed: false,
+      dartHeld: false,
+    };
+  }
+}

@@ -18,6 +18,7 @@ export class Render3DController {
   private readonly stageContainer: HTMLElement;
 
   private quality: QualityPreset;
+  private telemetryVisible = false;
   private renderer3d: IRenderer3D | null = null;
   private loadPromise: Promise<IRenderer3D> | null = null;
   private loadError: string | null = null;
@@ -109,6 +110,11 @@ export class Render3DController {
     this.emitChange();
   }
 
+  public setTelemetryVisible(visible: boolean): void {
+    this.telemetryVisible = visible;
+    this.renderer3d?.setTelemetryVisible(visible);
+  }
+
   private ensureLoaded(engine: GameEngine): void {
     if (this.renderer3d || this.loadPromise || this.loadError) return;
     this.loadPromise = import('./index')
@@ -121,6 +127,7 @@ export class Render3DController {
         this.renderer3d = instance;
         this.loadPromise = null;
         instance.setVisible(true);
+        instance.setTelemetryVisible(this.telemetryVisible);
         this.syncHudControls();
         this.emitChange();
         return instance;

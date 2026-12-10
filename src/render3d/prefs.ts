@@ -85,6 +85,7 @@ export interface Render3DStats {
 
 export interface IRenderer3D {
   setVisible(visible: boolean): void;
+  setTelemetryVisible(visible: boolean): void;
   setQuality(quality: QualityPreset): void;
   getQuality(): QualityPreset;
   syncFromEngine(engine: GameEngine): void;

@@ -1,3 +1,4 @@
+import { AiManager } from '../ai';
 import { SoundEffects } from '../audio';
 import { sanitizeGameConfig } from '../config';
 import { GameEngine } from '../engine';
@@ -41,12 +42,13 @@ export class GameUI {
     audio: SoundEffects,
     private readonly gesture: GestureController,
     sandbox: PracticeSandbox,
-    render3d: Render3DController
+    render3d: Render3DController,
+    ai: AiManager
   ) {
     const autosave = new AutosavePill(byId('debug-autosave-pill'));
     const settings = new GameSettings(engine, gesture, autosave);
 
-    this.hud = new Hud(engine, input, gesture, sandbox);
+    this.hud = new Hud(engine, input, gesture, sandbox, ai, render3d);
     this.testPanel = new TestModePanel(engine);
     this.menu = new PauseMenu({
       engine,
@@ -55,6 +57,7 @@ export class GameUI {
       gesture,
       render3d,
       hud: this.hud,
+      ai,
       openModal: (which) => this.openModal(which),
       closeModals: () => this.closeModals(),
       isModalOpen: () => this.openModalKind !== null,
@@ -71,6 +74,10 @@ export class GameUI {
     });
     this.bindingsPanel = new BindingsPanel(engine, input, settings, () => this.menu.refreshHowTo());
     settings.onChange(() => this.menu.refreshHowTo());
+    ai.onChange(() => {
+      this.hud.update();
+      this.menu.refreshHowTo();
+    });
 
     this.initModals(settings);
     this.initKeyboardShortcuts();
