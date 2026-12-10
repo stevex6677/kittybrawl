@@ -11,8 +11,8 @@ export const GESTURE_CONTROL_ENABLED = false;
 
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
-  energyDrainMinutes: 2,
-  energyMinPct: 50,
+  energyDrainMinutes: 1,
+  energyMinPct: 35,
 
   // Cat Treat Sticks (one-time per round, non-respawnable) & Automatic Feeder
   maxTreats: 2,
@@ -35,6 +35,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   dashSpeed: 800,
   dashDuration: 0.14,
   dashCooldown: 1.1,
+  dashEnergyCost: 8,
 
   // Jump
   jumpVelocity: 430,
@@ -61,9 +62,7 @@ export const DEFAULT_CONFIG: GameConfig = {
 
   // Cat Skills
   skillsEnabled: true,
-  skillMeterPassiveRate: 1.5,
-  skillMeterPerDamageDealt: 1,
-  skillMeterPerDamageTaken: 0.6,
+  skillMeterPassiveRate: 5,
   skillHoldTime: 0.4,
   hairballDamage: 6,
   hairballMegaDamage: 12,
@@ -92,8 +91,8 @@ export const DEFAULT_CONFIG: GameConfig = {
   // Bombs
   bombDamage: 28,
   bombBlastRadius: 82,
-  bombSpawnInterval: 3.5,
-  maxBombs: 6,
+  bombSpawnInterval: 7,
+  maxBombs: 3,
 
   // Meowgic Tomes, Breakable Floor Boxes & Pushable Furniture Props
   tomeBuffDuration: 20,

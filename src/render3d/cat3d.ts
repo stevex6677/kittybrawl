@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
-import { GameEngine } from '../engine';
+import { GameEngine, JUMP_CROUCH_DURATION, JUMP_LAND_DURATION } from '../engine';
 import { BREEDS, BreedLook } from '../render/cat';
 import { CatBreed, DartProjectile, PlayerState, SlashEffect } from '../types';
 import {
@@ -2234,7 +2234,9 @@ export class PlushCat3D {
       // 4) Soft Padded Shock-Absorption Landing (0.14s)
       // -----------------------------------------------------------------------
       const jumpCrouchU =
-        p.jumpPhase === 'crouch' ? clamp01(1 - p.jumpCrouchTimer / 0.2) : 0;
+        p.jumpPhase === 'crouch'
+          ? clamp01(1 - p.jumpCrouchTimer / JUMP_CROUCH_DURATION)
+          : 0;
       const jumpCrouchAmt =
         p.jumpPhase === 'crouch'
           ? Math.sin(Math.min(1, jumpCrouchU * 1.45) * Math.PI * 0.5)
@@ -2248,7 +2250,9 @@ export class PlushCat3D {
       const jumpingDownTarget = p.jumpTargetZ < p.z - 2;
 
       const jumpLandU =
-        p.jumpPhase === 'land' ? clamp01(1 - p.jumpLandTimer / 0.14) : 1;
+        p.jumpPhase === 'land'
+          ? clamp01(1 - p.jumpLandTimer / JUMP_LAND_DURATION)
+          : 1;
       const jumpLandComp =
         p.jumpPhase === 'land'
           ? Math.sin(jumpLandU * Math.PI) * Math.exp(-jumpLandU * 2.2)

@@ -89,6 +89,8 @@ export interface GameConfig {
   dashSpeed: number;
   dashDuration: number;
   dashCooldown: number;
+  /** Energy consumed on each Dash (0 disables) */
+  dashEnergyCost: number;
 
   // Jump
   jumpVelocity: number;
@@ -118,12 +120,8 @@ export interface GameConfig {
 
   // Cat Skills (hold Special with a full skill meter)
   skillsEnabled: boolean;
-  /** Skill meter gained per second just by being in the fight */
+  /** Skill meter gained per second over time (reaches 100 purely by elapsed time) */
   skillMeterPassiveRate: number;
-  /** Skill meter gained per HP of damage dealt (excluding skill damage) */
-  skillMeterPerDamageDealt: number;
-  /** Skill meter gained per HP of damage taken */
-  skillMeterPerDamageTaken: number;
   /** Seconds Special must be held (with a full meter) to unleash the skill */
   skillHoldTime: number;
   /** Milky's Hairball Storm: damage per regular hairball */

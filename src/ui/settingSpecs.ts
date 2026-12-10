@@ -102,6 +102,13 @@ export const SETTING_SECTIONS: SettingSection[] = [
         step: 0.1,
         unit: ' s',
       },
+      {
+        key: 'dashEnergyCost',
+        label: 'Dash Energy Cost',
+        min: 0,
+        max: 30,
+        step: 1,
+      },
     ],
   },
   {
@@ -256,9 +263,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
     title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage · Hana: Spotlight Charm · Coco: Bunny Kick)',
     toggle: { key: 'skillsEnabled', label: 'Enable Cat Skills (hold Special)', dims: 'all' },
     items: [
-      { key: 'skillMeterPassiveRate', label: 'Meter Gain per Second', min: 0, max: 10, step: 0.5, unit: '/s' },
-      { key: 'skillMeterPerDamageDealt', label: 'Meter Gain per HP Dealt', min: 0, max: 4, step: 0.1 },
-      { key: 'skillMeterPerDamageTaken', label: 'Meter Gain per HP Taken', min: 0, max: 4, step: 0.1 },
+      { key: 'skillMeterPassiveRate', label: 'Meter Gain per Second', min: 0, max: 20, step: 0.5, unit: '/s' },
       { key: 'skillHoldTime', label: 'Hold Special to Unleash', min: 0.1, max: 1.5, step: 0.05, unit: ' s' },
       { key: 'hairballDamage', label: 'Hairball Damage', min: 1, max: 30, step: 1 },
       { key: 'hairballMegaDamage', label: 'Mega Hairball Damage', min: 1, max: 50, step: 1 },

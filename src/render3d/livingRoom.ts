@@ -1952,6 +1952,12 @@ export class LivingRoomScene3D implements IArenaScene3D {
         case 'pouf-basket':
           this.buildPoufAndToyBasket(obs, fabricBump);
           break;
+        case 'room-divider':
+          this.buildMidRoomDivider(obs, surfY);
+          break;
+        case 'mid-pillar':
+          this.buildMidCatPillar(obs, surfY, sisal, fabricBump);
+          break;
         default:
           this.buildOpenCardboardBox(obs, cardboard, fabricBump);
           break;
@@ -3784,6 +3790,288 @@ export class LivingRoomScene3D implements IArenaScene3D {
     featherTip.position.set(basketX + 13, 48, basketZ + 5.5);
     featherTip.rotation.z = -0.5;
     g.add(wand, featherTip);
+
+    this.root.add(g);
+  }
+
+  // --- K. Midfield Slatted Walnut Room Divider & Planter Trough (132 x 42, H = 86; hard cover) ---
+  private buildMidRoomDivider(obs: RectObstacle, surfY: number): void {
+    const w = obs.w;
+    const d = obs.h;
+    const g = new THREE.Group();
+    g.position.set(obs.x + w / 2, surfY, obs.y + d / 2);
+
+    // Tapered walnut legs with brass tips
+    const legH = 12;
+    this.addTaperedLegs(g, w, d, legH, 10, 7, 2.2, 1.4);
+
+    // Low walnut planter credenza trough
+    const troughH = 22;
+    const trough = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 2, troughH, d - 2, 3, 2.6)),
+      this.walnutMat
+    );
+    trough.position.set(0, legH + troughH / 2, 0);
+    trough.castShadow = true;
+    trough.receiveShadow = true;
+    g.add(trough);
+
+    // Dark soil bed recessed inside the top of the trough
+    const soilMat = this.track(
+      new THREE.MeshStandardMaterial({ color: '#3b2b20', roughness: 0.95 })
+    );
+    const soil = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(w - 10, 2, d - 10)),
+      soilMat
+    );
+    soil.position.set(0, legH + troughH - 0.4, 0);
+    g.add(soil);
+
+    // Subtle brass accent strip wrapping the trough front & back
+    const trim = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(w - 0.6, 1.8, d - 0.6)),
+      this.brassMat
+    );
+    trim.position.set(0, legH + 4.5, 0);
+    g.add(trim);
+
+    // Mid-century vertical white-oak slats framed in walnut (H = 86: unmistakably solid cover!)
+    const screenBottomY = legH + troughH - 1;
+    const screenH = 52;
+    const topRailY = screenBottomY + screenH;
+
+    // End posts
+    for (const sx of [-1, 1]) {
+      const post = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(5.2, screenH + 2, 5.2, 2, 1.0)),
+        this.darkWalnutMat
+      );
+      post.position.set(sx * (w / 2 - 4.5), screenBottomY + screenH / 2, 0);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      g.add(post);
+    }
+
+    // Top walnut cap rail
+    const topRail = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 3, 4.4, 6.2, 2, 1.2)),
+      this.darkWalnutMat
+    );
+    topRail.position.set(0, topRailY, 0);
+    topRail.castShadow = true;
+    topRail.receiveShadow = true;
+    g.add(topRail);
+
+    // Vertical oak louver slats (allows warm afternoon sunlight streaks while blocking cats & springs)
+    const slatCount = 9;
+    const innerSpan = w - 22;
+    for (let i = 0; i < slatCount; i++) {
+      const u = slatCount > 1 ? i / (slatCount - 1) - 0.5 : 0;
+      const slat = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(3.2, screenH - 1, 5.2, 2, 0.7)),
+        this.whiteOakMat
+      );
+      slat.position.set(u * innerSpan, screenBottomY + screenH / 2, 0);
+      slat.rotation.y = 0.24;
+      slat.castShadow = true;
+      slat.receiveShadow = true;
+      g.add(slat);
+    }
+
+    // Lush snake-plant blades & trailing greenery tucked in the planter trough on both sides
+    const leafDark = this.track(
+      new THREE.MeshStandardMaterial({ color: '#2f6d42', roughness: 0.65 })
+    );
+    const leafLight = this.track(
+      new THREE.MeshStandardMaterial({ color: '#4d9359', roughness: 0.6 })
+    );
+    const rng = mulberry32(hashString(`mid-divider-${obs.x}-${obs.y}`));
+    for (const clusterX of [-w * 0.3, 0, w * 0.3]) {
+      for (let b = 0; b < 5; b++) {
+        const bladeH = 14 + rng() * 14;
+        const blade = new THREE.Mesh(
+          this.track(new THREE.ConeGeometry(2.6 + rng() * 1.1, bladeH, 5)),
+          b % 2 === 0 ? leafDark : leafLight
+        );
+        const ox = (rng() - 0.5) * 18;
+        const oz = (b % 2 === 0 ? 1 : -1) * (6 + rng() * 5);
+        blade.position.set(clusterX + ox, screenBottomY + bladeH * 0.45, oz);
+        blade.rotation.set((rng() - 0.5) * 0.28, rng() * Math.PI, (rng() - 0.5) * 0.24);
+        blade.castShadow = true;
+        g.add(blade);
+      }
+    }
+
+    this.root.add(g);
+  }
+
+  // --- L. Midfield Sisal Scratching & Botanical Planter Pillar (72 x 64, H = 102; hard cover) ---
+  private buildMidCatPillar(
+    obs: RectObstacle,
+    surfY: number,
+    sisal: { map: THREE.Texture; bumpMap: THREE.Texture },
+    fabricBump: THREE.Texture
+  ): void {
+    const w = obs.w;
+    const d = obs.h;
+    const g = new THREE.Group();
+    g.position.set(obs.x + w / 2, surfY, obs.y + d / 2);
+
+    // Heavy chamfered walnut plinth base with brass foot accent
+    const plinthH = 11;
+    const plinth = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 2, plinthH, d - 2, 3, 2.8)),
+      this.walnutMat
+    );
+    plinth.position.set(0, plinthH / 2, 0);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    g.add(plinth);
+
+    const brassBand = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 1, 1.8, d - 1, 2, 0.8)),
+      this.brassMat
+    );
+    brassBand.position.set(0, plinthH - 1.5, 0);
+    g.add(brassBand);
+
+    // Tall sisal-wrapped cat scratching column (offset slightly West)
+    const sisalMat = this.track(
+      new THREE.MeshStandardMaterial({
+        map: sisal.map,
+        bumpMap: sisal.bumpMap,
+        bumpScale: 1.2,
+        roughness: 0.9,
+      })
+    );
+    const colH = 74;
+    const col = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(11.5, 12.2, colH, 18)),
+      sisalMat
+    );
+    col.position.set(-12, plinthH + colH / 2, -2);
+    col.castShadow = true;
+    col.receiveShadow = true;
+    g.add(col);
+
+    // Small decorative walnut finial cap (too narrow/tall to jump onto — reads clearly as a pillar)
+    const capMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#efe4d3',
+        bumpMap: fabricBump,
+        bumpScale: 0.6,
+        roughness: 0.88,
+      })
+    );
+    const cap = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(14, 12.5, 6.5, 18)),
+      this.darkWalnutMat
+    );
+    cap.position.set(-12, plinthH + colH + 2.5, -2);
+    cap.castShadow = true;
+    g.add(cap);
+
+    const topper = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(7.5, 14, 10)),
+      capMat
+    );
+    topper.scale.set(1.1, 0.72, 1.1);
+    topper.position.set(-12, plinthH + colH + 8.2, -2);
+    topper.castShadow = true;
+    g.add(topper);
+
+    // Dangling brass toy arm + animated plush pom-pom
+    const arm = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(0.9, 0.9, 18, 8)),
+      this.brassMat
+    );
+    arm.rotation.z = Math.PI / 2;
+    arm.position.set(-22, plinthH + colH - 2, -2);
+    g.add(arm);
+
+    const pomPivot = new THREE.Group();
+    pomPivot.position.set(-30, plinthH + colH - 2, -2);
+    const cord = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(0.45, 0.45, 16, 6)),
+      capMat
+    );
+    cord.position.set(0, -8, 0);
+    const pom = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(4.4, 12, 10)),
+      this.track(new THREE.MeshStandardMaterial({ color: '#e47a5e', roughness: 0.85 }))
+    );
+    pom.position.set(0, -17, 0);
+    pom.castShadow = true;
+    pomPivot.add(cord, pom);
+    g.add(pomPivot);
+    this.pomPoms.push({ pivot: pomPivot, seed: obs.x * 0.13 + obs.y * 0.07 });
+
+    // Ribbed cream-terracotta architectural planter & lush fiddle-leaf fig beside the scratching column
+    const potMat = this.track(
+      new THREE.MeshStandardMaterial({ color: '#c87354', roughness: 0.62, metalness: 0.05 })
+    );
+    const pot = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(14.5, 11.8, 30, 18)),
+      potMat
+    );
+    pot.position.set(14, plinthH + 15, 4);
+    pot.castShadow = true;
+    pot.receiveShadow = true;
+    g.add(pot);
+
+    const potRim = new THREE.Mesh(
+      this.track(new THREE.TorusGeometry(14.5, 1.5, 8, 20)),
+      potMat
+    );
+    potRim.rotation.x = Math.PI / 2;
+    potRim.position.set(14, plinthH + 29.5, 4);
+    g.add(potRim);
+
+    // Woody stems + sculpted fiddle-leaf foliage rising up to ~98 units
+    const stemMat = this.track(
+      new THREE.MeshStandardMaterial({ color: '#5b4330', roughness: 0.85 })
+    );
+    const leafMatA = this.track(
+      new THREE.MeshStandardMaterial({ color: '#2b6b3e', roughness: 0.5 })
+    );
+    const leafMatB = this.track(
+      new THREE.MeshStandardMaterial({ color: '#3f8751', roughness: 0.48 })
+    );
+    for (const [ox, oz, h, tiltX, tiltZ] of [
+      [0, 0, 44, 0.08, -0.06],
+      [4, -3, 36, -0.14, 0.18],
+      [-4, 4, 32, 0.16, -0.15],
+    ] as [number, number, number, number, number][]) {
+      const stem = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(1.1, 1.8, h, 8)),
+        stemMat
+      );
+      stem.position.set(14 + ox, plinthH + 28 + h / 2, 4 + oz);
+      stem.rotation.set(tiltX, 0, tiltZ);
+      stem.castShadow = true;
+      g.add(stem);
+    }
+
+    const leafSpecs: [number, number, number, number, number, number][] = [
+      [14, plinthH + 74, 4, 12, 0.35, 0.2],
+      [22, plinthH + 66, 0, 11, -0.3, 1.2],
+      [6, plinthH + 64, 9, 10.5, 0.4, 2.4],
+      [18, plinthH + 58, 12, 10, 0.5, 3.7],
+      [9, plinthH + 56, -4, 10.5, -0.42, 4.9],
+      [20, plinthH + 49, -6, 9.5, -0.45, 0.7],
+      [12, plinthH + 80, 2, 9.5, 0.15, 2.1],
+    ];
+    leafSpecs.forEach(([lx, ly, lz, rad, pitch, yaw], idx) => {
+      const leaf = new THREE.Mesh(
+        this.track(new THREE.SphereGeometry(rad, 12, 8)),
+        idx % 2 === 0 ? leafMatA : leafMatB
+      );
+      leaf.scale.set(1.0, 0.14, 1.32);
+      leaf.position.set(lx, ly, lz);
+      leaf.rotation.set(pitch, yaw, 0);
+      leaf.castShadow = true;
+      g.add(leaf);
+    });
 
     this.root.add(g);
   }

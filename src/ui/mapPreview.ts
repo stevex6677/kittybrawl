@@ -68,6 +68,10 @@ export function drawMapPreview(map: ArenaMap): HTMLCanvasElement {
       color = '#b3824c';
     } else if (o.prop === 'cat-tree') {
       color = '#dfd2c0';
+    } else if (o.prop === 'room-divider') {
+      color = '#6b4226';
+    } else if (o.prop === 'mid-pillar') {
+      color = '#3b7a4b';
     } else if (o.prop === 'pouf-basket') {
       color = '#dfad4c';
     }

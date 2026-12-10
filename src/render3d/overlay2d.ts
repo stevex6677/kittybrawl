@@ -1,6 +1,6 @@
 import { GameEngine, MAX_ENERGY, SPRING_MAX_CARRY } from '../engine';
 import { BREEDS } from '../render/cat';
-import { hexToRgb, View } from '../render/view';
+import { View } from '../render/view';
 import {
   BuffPickupEvent,
   ClashEffect,
@@ -67,14 +67,6 @@ const PEE_TEXT_COLOR = '#c99700';
 const PEE_NUMBER_COLOR = '#f7d038';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
-const rgba = (hex: string, a: number): string => `rgba(${hexToRgb(hex)},${a})`;
-
-function rgbaFromColor(color: string, a: number): string {
-  if (color.startsWith('#')) return rgba(color, a);
-  const m = color.match(/\d+(\.\d+)?/g);
-  if (!m || m.length < 3) return color;
-  return `rgba(${m[0]},${m[1]},${m[2]},${a})`;
-}
 
 /**
  * Transparent 2D canvas layered over the 3D WebGL view.
@@ -1040,57 +1032,48 @@ export class Overlay2DHud {
         ctx.fill();
       }
 
-      // 3 Toy Spring ammo pips directly beneath the bar block (universal sky blue)
-      const pipY = barsH + 3.2;
-      const pipH = 3.4;
+      // 3 Toy Spring ammo dots directly beneath the bar block (universal sky blue, no CD sweep)
+      const dotR = 2.4;
+      const dotY = barsH + 5.6;
+      const pipY = dotY - dotR;
+      const pipH = dotR * 2;
       if (p.hp > 0) {
-        const pipGap = 3.5;
-        const pipW = (barW - pipGap * (SPRING_MAX_CARRY - 1)) / SPRING_MAX_CARRY;
-        const cdFrac = clamp01(p.dartCooldownTimer / Math.max(0.01, cfg.dartCooldown));
+        const dotSpacing = 9.5;
+        const startX = -((SPRING_MAX_CARRY - 1) * dotSpacing) / 2;
         const emptyFlash = p.emptySpringFlashTimer > 0 && p.springs === 0;
         const flashAlpha = emptyFlash ? 0.55 + 0.45 * Math.sin(nowSec * 36) : 0;
 
         for (let i = 0; i < SPRING_MAX_CARRY; i++) {
-          const px = -barW / 2 + i * (pipW + pipGap);
+          const cx = startX + i * dotSpacing;
           const filled = i < p.springs;
-          const isNextOnCd = filled && i === p.springs - 1 && cdFrac > 0;
 
           ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
           ctx.beginPath();
-          ctx.roundRect(px - 0.8, pipY - 0.8, pipW + 1.6, pipH + 1.6, 2);
+          ctx.arc(cx, dotY, dotR + 1.1, 0, Math.PI * 2);
           ctx.fill();
 
           if (filled) {
-            if (isNextOnCd) {
-              ctx.fillStyle = rgbaFromColor(SPRING_COLOR, 0.3);
-              ctx.beginPath();
-              ctx.roundRect(px, pipY, pipW, pipH, 1.5);
-              ctx.fill();
-              ctx.fillStyle = SPRING_COLOR;
-              ctx.beginPath();
-              ctx.roundRect(px, pipY, pipW * (1 - cdFrac), pipH, 1.5);
-              ctx.fill();
-            } else {
-              ctx.fillStyle = SPRING_COLOR;
-              ctx.beginPath();
-              ctx.roundRect(px, pipY, pipW, pipH, 1.5);
-              ctx.fill();
-              ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-              ctx.fillRect(px + 1.5, pipY + 0.5, Math.max(0, pipW - 3), 0.9);
-            }
+            ctx.fillStyle = SPRING_COLOR;
+            ctx.beginPath();
+            ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+            ctx.beginPath();
+            ctx.arc(cx - 0.7, dotY - 0.7, 0.75, 0, Math.PI * 2);
+            ctx.fill();
           } else {
             ctx.fillStyle = emptyFlash
               ? `rgba(255, 107, 107, ${0.45 * flashAlpha})`
-              : 'rgba(255, 255, 255, 0.08)';
+              : 'rgba(255, 255, 255, 0.1)';
             ctx.beginPath();
-            ctx.roundRect(px, pipY, pipW, pipH, 1.5);
+            ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
             ctx.fill();
             ctx.strokeStyle = emptyFlash
               ? `rgba(255, 107, 107, ${0.95 * flashAlpha})`
-              : 'rgba(255, 255, 255, 0.22)';
-            ctx.lineWidth = 0.7;
+              : 'rgba(255, 255, 255, 0.28)';
+            ctx.lineWidth = 0.75;
             ctx.beginPath();
-            ctx.roundRect(px, pipY, pipW, pipH, 1.5);
+            ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
             ctx.stroke();
           }
         }
@@ -1111,16 +1094,12 @@ export class Overlay2DHud {
       ctx.fillStyle = p.color;
       ctx.fillText(tag, -barW / 2 - 4, barsH / 2);
 
-      // Right side (contextual only — completely empty during normal play!):
-      // - Glowing Skill Orb ONLY when ready (100%), charging, or active
+      // Right side:
+      // - Skill Orb: fills clockwise over time (violet -> glowing gold when ready -> magenta active)
       // - Tiny emerald '+' dot ONLY when holding an unused Healing Pack (not currently grooming)
       if (p.hp > 0) {
         let nextX = barW / 2 + 7.5;
-        const skillVisible =
-          cfg.skillsEnabled &&
-          skillForBreed(p.breed) !== null &&
-          (p.skillActive !== null || p.skillMeter >= SKILL_METER_MAX);
-        if (skillVisible) {
+        if (cfg.skillsEnabled && skillForBreed(p.breed) !== null) {
           this.drawSkillDial(ctx, nextX, barsH / 2, p, cfg.skillHoldTime);
           nextX += 11.5;
         }

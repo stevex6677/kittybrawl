@@ -154,10 +154,10 @@ export interface SoundHooks {
 /** Only bumps faster than this (px/s into the wall) make a sound */
 const WALL_BUMP_MIN_SPEED = 230;
 
-/** Realistic feline jump timing & physics constants */
-const JUMP_CROUCH_DURATION = 0.2;
-const JUMP_LAND_DURATION = 0.14;
-const JUMP_LAND_STICK_TIME = 0.07;
+/** Snappy feline jump timing & physics constants */
+export const JUMP_CROUCH_DURATION = 0.06;
+export const JUMP_LAND_DURATION = 0.12;
+const JUMP_LAND_STICK_TIME = 0.025;
 const JUMP_LEDGE_SNAP_MARGIN = 10;
 const JUMP_SUPPORT_EDGE_PAD = 6;
 const JUMP_OVER_CAT_CLEARANCE = 34;
@@ -188,6 +188,10 @@ export const SPRING_START_COUNT = 2;
 export const SPRING_MAX_CARRY = 3;
 const SPRING_PICKUP_EXTRA_REACH = 14;
 const SPRING_PICKUP_MAX_VERTICAL_DIFF = 34;
+const SPRING_SPAWN_INTERVAL = 7;
+const SPRING_SPAWN_CHANCE = 0.65;
+const MAX_FLOOR_SPRINGS = 3;
+const MAX_TOTAL_SPRINGS_IN_ARENA = 6;
 const DART_RADIUS = 7;
 /** Generous extra horizontal hit radius against cats ("favor the shooter") while wall collision stays tight */
 const DART_CAT_HIT_EXTRA = 4;
@@ -338,6 +342,7 @@ export class GameEngine {
   private bombSpawnTimer = 0;
   private boxSpawnTimer = 0;
   private propSpawnTimer = 0;
+  private springSpawnTimer = 0;
   private feederPourParticleTimer = 0;
   private furnitureSurfaces: FurnitureSurfaceInfo[] = [];
   private nextEntityId = 1;
@@ -715,10 +720,11 @@ export class GameEngine {
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
     this.boxSpawnTimer = this.config.boxSpawnInterval * 0.7;
     this.propSpawnTimer = this.config.propSpawnInterval * 0.75;
+    this.springSpawnTimer = SPRING_SPAWN_INTERVAL;
     this.wallBumpCooldown = [0, 0];
 
-    // Spawn 2 initial water balloons on the map so hazards exist right away
-    const initialCount = Math.min(2, this.config.maxBombs);
+    // Spawn 1 initial water balloon on the map so hazards exist right away without clutter
+    const initialCount = Math.min(1, this.config.maxBombs);
     for (let i = 0; i < initialCount; i++) {
       this.trySpawnBomb();
     }
@@ -1239,6 +1245,9 @@ export class GameEngine {
     ) {
       p.dashTimer = this.config.dashDuration;
       p.dashCooldownTimer = this.config.dashCooldown;
+      if (this.config.dashEnergyCost > 0) {
+        p.energy = Math.max(0, p.energy - this.config.dashEnergyCost);
+      }
       p.dashDir = {
         x: Math.cos(p.facingAngle),
         y: Math.sin(p.facingAngle),
@@ -4208,9 +4217,7 @@ export class GameEngine {
 
       const hpBefore = p.hp;
       p.hp = Math.max(0, p.hp - Math.max(0, this.config.scarePeeDps) * dt);
-      const dealt = hpBefore - p.hp;
-      p.peeDamageTotal += dealt;
-      this.addSkillMeter(p, dealt * this.config.skillMeterPerDamageTaken);
+      p.peeDamageTotal += hpBefore - p.hp;
 
       // A visible "ew, gross" pulse: flash, soggy splashes, squelch, and grooming stops
       this.peeStingTimer[p.id] -= dt;
@@ -4231,7 +4238,7 @@ export class GameEngine {
     knockbackX: number,
     knockbackY: number,
     cause: HitCause,
-    attacker?: PlayerState
+    _attacker?: PlayerState
   ): void {
     // Any hit, from anyone, snaps a charmed cat out of it
     if (target.charmTimer > 0) this.breakCharm(target);
@@ -4274,23 +4281,10 @@ export class GameEngine {
       return;
     }
 
-    const hpBefore = target.hp;
     target.hp = Math.max(0, target.hp - damage);
-    const dealt = hpBefore - target.hp;
     target.isHealing = false;
     target.pawHoldTimer = 0;
     target.hurtFlashTimer = 0.16;
-    this.addSkillMeter(target, dealt * this.config.skillMeterPerDamageTaken);
-    if (
-      attacker &&
-      cause !== 'hairball' &&
-      cause !== 'hiss' &&
-      cause !== 'scratcher' &&
-      cause !== 'slam' &&
-      cause !== 'bunny-kick'
-    ) {
-      this.addSkillMeter(attacker, dealt * this.config.skillMeterPerDamageDealt);
-    }
     target.vel.x += knockbackX;
     target.vel.y += knockbackY;
     target.knockbackVel.x += knockbackX;
@@ -4618,6 +4612,7 @@ export class GameEngine {
             this.isSpringAtCatHeight(dart, p)
         );
         if (victim) {
+          dart.alive = false;
           const speed = Math.hypot(dart.vel.x, dart.vel.y) || 1;
           const hitVx = dart.vel.x / speed;
           const hitVy = dart.vel.y / speed;
@@ -4629,10 +4624,6 @@ export class GameEngine {
             'spring',
             this.players[dart.ownerId]
           );
-          // Pop the spring playfully off the impact so it lands nearby as a floor pickup
-          const side = Math.random() < 0.5 ? 1 : -1;
-          const bounceAng = Math.atan2(-hitVy, -hitVx) + side * (0.55 + Math.random() * 0.45);
-          this.dropSpringToFloor(dart, bounceAng, 130);
           break;
         }
 
@@ -4644,13 +4635,12 @@ export class GameEngine {
               b.radius + dart.radius
           );
           if (hitBomb) {
-            const bounceAng = dart.angle + Math.PI + (Math.random() - 0.5) * 0.9;
-            this.dropSpringToFloor(dart, bounceAng, 165);
+            dart.alive = false;
             this.detonateBombById(hitBomb.id);
             break;
           }
 
-          // Hit a breakable floor mystery box? Smash it open!
+          // Hit a breakable floor mystery box? Smash it open and drop the spring nearby
           const hitBox = this.boxes.find(
             (box) =>
               Math.hypot(box.pos.x - dart.pos.x, box.pos.y - dart.pos.y) <=
@@ -4667,6 +4657,80 @@ export class GameEngine {
     }
 
     this.darts = this.darts.filter((d) => d.alive);
+
+    // Periodic probabilistic floor Toy Spring spawner so missed/consumed springs stay replenished
+    this.springSpawnTimer -= dt;
+    if (this.springSpawnTimer <= 0) {
+      this.springSpawnTimer = SPRING_SPAWN_INTERVAL;
+      const floorSprings = this.darts.filter((d) => d.grounded && d.collectible).length;
+      const totalSprings =
+        this.players[0].springs +
+        this.players[1].springs +
+        this.darts.filter((d) => d.collectible).length;
+      if (
+        floorSprings < MAX_FLOOR_SPRINGS &&
+        totalSprings < MAX_TOTAL_SPRINGS_IN_ARENA &&
+        Math.random() < SPRING_SPAWN_CHANCE
+      ) {
+        this.trySpawnFloorSpring();
+      }
+    }
+  }
+
+  private trySpawnFloorSpring(): DartProjectile | null {
+    const pad = 80;
+    for (let attempt = 0; attempt < 45; attempt++) {
+      const candidate: Vec2 = {
+        x: pad + Math.random() * (this.arena.width - pad * 2),
+        y: pad + Math.random() * (this.arena.height - pad * 2),
+      };
+      if (this.arena.obstacles.some((obs) => circleIntersectsRect(candidate, DART_RADIUS + 20, obs))) {
+        continue;
+      }
+      if (this.isNearFeeder(candidate, DART_RADIUS + 24)) continue;
+      if (this.players.some((p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 110)) {
+        continue;
+      }
+      if (this.bombs.some((b) => Math.hypot(b.pos.x - candidate.x, b.pos.y - candidate.y) < 65)) {
+        continue;
+      }
+      if (this.darts.some((d) => d.grounded && Math.hypot(d.pos.x - candidate.x, d.pos.y - candidate.y) < 85)) {
+        continue;
+      }
+      const ownerId: PlayerId = Math.random() < 0.5 ? 0 : 1;
+      const spring: DartProjectile = {
+        id: this.nextEntityId++,
+        ownerId,
+        color: this.players[ownerId].color,
+        pos: candidate,
+        z: 14,
+        vz: 130,
+        targetZ: 0,
+        elevationDist: 0,
+        vel: { x: 0, y: 0 },
+        angle: Math.random() * Math.PI * 2,
+        homingTurnedRad: 0,
+        distanceTraveled: 0,
+        maxRange: this.config.dartRange,
+        damage: this.config.dartDamage,
+        radius: DART_RADIUS,
+        bouncesLeft: 0,
+        hasBounced: false,
+        sinceBounce: 99,
+        stuckTimer: SPRING_FLOP_TIME,
+        grounded: true,
+        collectible: true,
+        pickupDelay: 0.25,
+        groundAge: 0,
+        scatterVel: { x: 0, y: 0 },
+        alive: true,
+      };
+      this.darts.push(spring);
+      this.spawnBurstParticles(candidate, '#ffe89a', 7, 110, 12);
+      this.sounds.onSpringFlop?.(this.soundAt(candidate));
+      return spring;
+    }
+    return null;
   }
 
   private updateBombs(dt: number): void {
