@@ -10,7 +10,7 @@ import {
   PlushFurMaterialHandle,
 } from './furMaterial';
 import { peeBeats, QuadrupedGlbRig } from './catGlbRig';
-import { hissBeats, SCARE_PEE } from '../skills';
+import { hissBeats, rampageBeats, SCARE_PEE, SCRATCHER_RAMPAGE } from '../skills';
 import { HanaGlbRig } from './hanaGlb';
 import { MakiGlbRig } from './makiGlb';
 import { MaodieGlbRig } from './maodieGlb';
@@ -2003,6 +2003,11 @@ export class PlushCat3D {
     this.confusedSmooth += (rawConfused - this.confusedSmooth) * (1 - Math.exp(-animSimDt * 5));
     const confused = alive ? clamp01(this.confusedSmooth) : 0;
 
+    // Scratcher Rampage: standing up, growing huge, holding / swinging / slamming the scratcher
+    const rampaging = alive && p.skillActive === 'scratcher-rampage';
+    const rb = rampageBeats(rampaging ? p.skillTimer : -1, p.skillDuration);
+    const giant = 1 + (SCRATCHER_RAMPAGE.growScale - 1) * rb.grow;
+
     // Subtle low-energy fatigue factor (0 when energy >= 30, rises gently to 1 at 0)
     const tired = alive ? clamp01((30 - p.energy) / 30) : 0;
 
@@ -2014,7 +2019,8 @@ export class PlushCat3D {
     if (p.isHealing) {
       this.idleSettleTimer = 1;
     } else if (
-      isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05 || hissT >= 0
+      isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
+      rampaging
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -2031,6 +2037,7 @@ export class PlushCat3D {
           pb.squat <= 0.05 &&
           startle <= 0.05 &&
           hissT < 0 &&
+          !rampaging &&
           this.idleSettleTimer >= 0.06)) &&
       !this.scratchActive &&
       !this.throwActive;
@@ -2047,7 +2054,7 @@ export class PlushCat3D {
     const isThrowing = throwU !== null;
     const angry = alive && (isScratching || hurt > 0.05);
 
-    const baseS = look.scale * CAT_SCALE * (1 + hurt * 0.06);
+    const baseS = look.scale * CAT_SCALE * (1 + hurt * 0.06) * giant;
     let squashY = 1.0;
     let squashXZ = 1.0;
     let jitterX = 0;
@@ -3176,8 +3183,9 @@ export class PlushCat3D {
       this.contactShadow.scale.set(
         (1.0 + 0.14 * loaf + 0.12 * strikeIntensity - 0.1 * sit) *
           look.scale *
+          giant *
           airShadowScale,
-        (1.0 + 0.1 * loaf + 0.06 * sit) * look.scale * airShadowScale,
+        (1.0 + 0.1 * loaf + 0.06 * sit) * look.scale * giant * airShadowScale,
         1
       );
       (this.contactShadow.material as THREE.MeshBasicMaterial).opacity =
@@ -3188,7 +3196,7 @@ export class PlushCat3D {
           alive: true,
           koProgress: 0,
           speed,
-          worldScale: look.scale * CAT_SCALE,
+          worldScale: look.scale * CAT_SCALE * giant,
           speedRatio,
           sit,
           midSitTrans,
@@ -3206,6 +3214,20 @@ export class PlushCat3D {
           scared,
           hissT,
           confused,
+          rampage: rampaging
+            ? {
+                stand: rb.stand,
+                draw: rb.draw,
+                hold: rb.hold,
+                raise: rb.raise,
+                slam: rb.slam,
+                sinceSlam: rb.sinceSlam,
+                broken: rb.broken,
+                roar: rb.roar,
+                swingU: scratchU,
+                swingSide: this.scratchSide,
+              }
+            : null,
           hurt,
           wet,
           turnLean,

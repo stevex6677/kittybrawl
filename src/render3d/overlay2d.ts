@@ -15,6 +15,7 @@ import {
   peePuddleSize,
   SCARE_PEE,
   SKILL_METER_MAX,
+  overheadHeightScale,
   SKILL_NAMES,
   skillForBreed,
 } from '../skills';
@@ -47,6 +48,7 @@ const EW_WORDS = ['EW!', 'GROSS!', 'ICK!', 'MY PAWS!', 'IT\u2019S WARM?!', 'STIN
 const HISSED_WORDS = ['WHA?!', 'HUH?!', 'RUDE!', '@#$%!', 'MY EARS!', 'SO MEAN!'];
 const CONFUSED_WORDS = ['WRONG WAY!', 'WHICH WAY?!', 'UP IS DOWN?!', 'HUH??', 'LEFT IS RIGHT?!', 'WHEEE?'];
 const CONFUSED_COLOR = '#8b5cf6';
+const BONK_WORDS = ['BONK!', 'THWACK!', 'WHAP!', 'CARDBOARD?!', 'SMACK!', 'OOF!'];
 const PEE_TEXT_COLOR = '#c99700';
 const PEE_NUMBER_COLOR = '#f7d038';
 
@@ -98,6 +100,8 @@ export class Overlay2DHud {
   private lastPeeCount: [number, number] = [0, 0];
   private wasScared: [boolean, boolean] = [false, false];
   private lastHissedCount: [number, number] = [0, 0];
+  private lastBonkedCount: [number, number] = [0, 0];
+  private seenSlamWaves = new Set<number>();
   private confusedWordCooldown: [number, number] = [0, 0];
 
   public shake = 0;
@@ -176,6 +180,43 @@ export class Overlay2DHud {
       engine.players[1].skillActive === 'scare-pee',
     ];
     this.lastHissedCount = [engine.players[0].hissedCount, engine.players[1].hissedCount];
+    this.lastBonkedCount = [engine.players[0].bonkedCount, engine.players[1].bonkedCount];
+    this.seenSlamWaves = new Set(engine.slamWaves.map((w) => w.id));
+  }
+
+  /** Big comic "BONK!" on every scratcher hit, and "KA-THOOM!" when the slam lands. */
+  private updateBonkEvents(engine: GameEngine): void {
+    for (const p of engine.players) {
+      if (p.bonkedCount > this.lastBonkedCount[p.id]) {
+        this.texts.push({
+          worldX: p.pos.x + (Math.random() - 0.5) * 14,
+          worldY: p.z + 70,
+          worldZ: p.pos.y,
+          vx: (Math.random() - 0.5) * 30,
+          text: this.pick(BONK_WORDS),
+          color: '#e9b872',
+          life: 0,
+          max: 0.9,
+          comic: true,
+        });
+      }
+      this.lastBonkedCount[p.id] = p.bonkedCount;
+    }
+    for (const w of engine.slamWaves) {
+      if (this.seenSlamWaves.has(w.id)) continue;
+      this.seenSlamWaves.add(w.id);
+      this.texts.push({
+        worldX: w.pos.x,
+        worldY: w.z + 40,
+        worldZ: w.pos.y,
+        vx: 0,
+        text: 'KA-THOOM!',
+        color: '#ffcf70',
+        life: 0,
+        max: 1.2,
+        comic: true,
+      });
+    }
   }
 
   /** "WHA?!" when hissed at, then the odd "WRONG WAY!" while stumbling around reversed. */
@@ -469,6 +510,7 @@ export class Overlay2DHud {
 
     this.updatePeeEvents(engine, simDt);
     this.updateHissEvents(engine, simDt);
+    this.updateBonkEvents(engine);
 
     // Pop a joyful dinner-bell callout whenever the Automatic Feeder starts dispensing food
     this.feederHintTimer = Math.max(0, this.feederHintTimer - simDt);
@@ -672,7 +714,7 @@ export class Overlay2DHud {
       const breedScale = BREEDS[p.breed].scale;
       const baseOverhead =
         p.hp <= 0 ? 42 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit;
-      const overheadHeight = p.z + baseOverhead + this.buffBarLift[p.id];
+      const overheadHeight = p.z + baseOverhead * overheadHeightScale(p) + this.buffBarLift[p.id];
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
         overheadHeight,
@@ -1306,7 +1348,8 @@ export class Overlay2DHud {
       // Badge: swapped arrows with a draining ring and seconds left
       const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha'].includes(p.breed);
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const over = p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) + this.buffBarLift[p.id];
+      const over =
+        p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       ctx.globalAlpha = vis;
       ctx.translate(b.x, b.y - 22 * s);
@@ -1462,10 +1505,11 @@ export class Overlay2DHud {
     ctx.strokeText(title, 0, 0);
     const pee = kind === 'scare-pee';
     const hiss = kind === 'hissteria';
+    const club = kind === 'scratcher-rampage';
     const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
-    g.addColorStop(0, pee ? '#fffbe0' : hiss ? '#fff1e0' : '#ffffff');
-    g.addColorStop(0.45, pee ? '#ffe066' : hiss ? '#ffb066' : '#d9d0c4');
-    g.addColorStop(1, pee ? '#e0a800' : hiss ? '#e0552a' : '#8b857e');
+    g.addColorStop(0, pee ? '#fffbe0' : hiss ? '#fff1e0' : club ? '#fff4e2' : '#ffffff');
+    g.addColorStop(0.45, pee ? '#ffe066' : hiss ? '#ffb066' : club ? '#e2b47a' : '#d9d0c4');
+    g.addColorStop(1, pee ? '#e0a800' : hiss ? '#e0552a' : club ? '#94602c' : '#8b857e');
     ctx.fillStyle = g;
     ctx.fillText(title, 0, 0);
     const sub = `P${caster.id + 1} ${BREEDS[caster.breed].name.toUpperCase()}`;
@@ -1477,13 +1521,13 @@ export class Overlay2DHud {
     {
       ctx.font = `800 ${Math.round(size * 0.24)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       ctx.lineWidth = size * 0.07;
-      let hint = pee ? 'HIT HIM\u2026 IF YOU DARE!' : 'WATCH THE SHADOWS!';
+      let hint = pee ? 'HIT HIM\u2026 IF YOU DARE!' : club ? 'HE GOT BIG. RUN!' : 'WATCH THE SHADOWS!';
       if (hiss) {
         const caught = engine.players.some((o) => o.id !== caster.id && o.reversedTimer > 0);
         hint = t < HISSTERIA.blastAt + 0.05 ? '' : caught ? 'CONTROLS REVERSED!' : '\u2026WHIFF.';
       }
       ctx.strokeText(hint, 0, size * 0.68);
-      ctx.fillStyle = pee ? '#fff3b0' : hiss ? '#ffd2b0' : '#ffe7b3';
+      ctx.fillStyle = pee ? '#fff3b0' : hiss ? '#ffd2b0' : club ? '#f3d9b5' : '#ffe7b3';
       ctx.fillText(hint, 0, size * 0.68);
     }
     ctx.restore();

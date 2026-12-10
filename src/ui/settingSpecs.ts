@@ -253,7 +253,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
     ],
   },
   {
-    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria)',
+    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage)',
     toggle: { key: 'skillsEnabled', label: 'Enable Cat Skills (hold Special)', dims: 'all' },
     items: [
       { key: 'skillMeterPassiveRate', label: 'Meter Gain per Second', min: 0, max: 10, step: 0.5, unit: '/s' },
@@ -273,6 +273,10 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'hissRadius', label: 'Hiss Cone Reach', min: 60, max: 400, step: 10, unit: ' px' },
       { key: 'hissDamage', label: 'Hiss Damage', min: 0, max: 50, step: 1 },
       { key: 'hissReverseDuration', label: 'Reversed Controls Duration', min: 1, max: 15, step: 0.5, unit: ' s' },
+      { key: 'rampageDuration', label: 'Scratcher Rampage Duration', min: 4, max: 25, step: 0.5, unit: ' s' },
+      { key: 'rampageSwingDamage', label: 'Scratcher Swing Damage', min: 0, max: 60, step: 1 },
+      { key: 'rampageSlamRadius', label: 'Finale Slam Radius', min: 60, max: 350, step: 10, unit: ' px' },
+      { key: 'rampageSlamDamage', label: 'Finale Slam Damage', min: 0, max: 60, step: 1 },
     ],
   },
   {

@@ -3,6 +3,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { HAIRBALL_HEAVE_TIMES, HAIRBALL_STORM, hissBeats, SCARE_PEE } from '../skills';
+import { ScratcherProp } from './scratcherProp';
 
 export type LegKey = 'FL' | 'FR' | 'HL' | 'HR';
 
@@ -443,6 +444,22 @@ const AIR_HIND = {
   flex: [0.45, -1.05, -0.7, -0.45, -0.05],
 } as const;
 
+/** Mocha's Scratcher Rampage pose drivers (see `rampageBeats` in skills.ts) */
+export interface RampagePoseInputs {
+  stand: number;
+  draw: number;
+  hold: number;
+  raise: number;
+  slam: number;
+  sinceSlam: number;
+  broken: boolean;
+  roar: number;
+  /** 0..1 progress of the current scratcher swing, or null */
+  swingU: number | null;
+  /** +1 = forehand (wound up on the right), -1 = backhand */
+  swingSide: -1 | 1;
+}
+
 export interface QuadrupedGlbTemplate {
   scene: THREE.Group;
 }
@@ -522,6 +539,8 @@ export interface QuadrupedPoseInputs {
   hissT?: number;
   /** 0..1 smoothed "controls reversed" daze: head wobbling, body swaying */
   confused?: number;
+  /** Scratcher Rampage: standing up, holding and swinging the cardboard scratcher */
+  rampage?: RampagePoseInputs | null;
   hurt: number;
   wet: number;
   turnLean: number;
@@ -623,6 +642,25 @@ export class QuadrupedGlbRig {
   private readonly vomitMouth: THREE.Mesh;
   /** Two big upper fangs + two small lower ones, shown in the hissing mouth */
   private readonly hissFangs = new THREE.Group();
+  /** Scratcher Rampage club (created on first use) */
+  private scratcher: ScratcherProp | null = null;
+  /** Model-space grip point and scratcher axis for this frame */
+  private readonly gripModel = new THREE.Vector3();
+  private readonly gripDir = new THREE.Vector3(0, 1, 0);
+  private readonly gripFace = new THREE.Vector3(0, 0, 1);
+  /** Snapped pieces tumbling to the floor after the slam (group-local units) */
+  private readonly debris: {
+    piece: 'upper' | 'lower';
+    launched: boolean;
+    vel: THREE.Vector3;
+    spin: THREE.Vector3;
+  }[] = [
+    { piece: 'upper', launched: false, vel: new THREE.Vector3(), spin: new THREE.Vector3() },
+    { piece: 'lower', launched: false, vel: new THREE.Vector3(), spin: new THREE.Vector3() },
+  ];
+  private readonly mInv = new THREE.Matrix4();
+  private readonly mBasis = new THREE.Matrix4();
+  private readonly vX = new THREE.Vector3();
 
   // Scratch vectors/quaternions to keep per-frame allocations at zero
   private readonly qSceneInv = new THREE.Quaternion();
@@ -1140,6 +1178,7 @@ export class QuadrupedGlbRig {
     this.lickTongueGroup.visible = false;
     this.vomitMouth.visible = false;
     this.hissFangs.visible = false;
+    this.hideScratcher();
     // PlushCat3D rolls poseRoot 90 deg about +X (onto right flank). Shift the body's
     // mid-height back over the shadow so the roll pivots around the torso, not the paws.
     const k = inp.koProgress;
@@ -1200,6 +1239,13 @@ export class QuadrupedGlbRig {
     const dazeA = inp.time * 2.6 + inp.playerId * 1.9;
     const dazeRoll = Math.sin(dazeA) * confused;
     const dazeYaw = Math.cos(dazeA * 0.8) * confused;
+    // Scratcher Rampage: upright on the hind legs, scratcher in both front paws
+    const rp = inp.rampage ?? null;
+    const rStand = rp ? THREE.MathUtils.clamp(rp.stand, 0, 1) : 0;
+    const rRaise = rp ? rp.raise : 0;
+    const rSlam = rp ? rp.slam : 0;
+    const rSwingU = rp && rp.hold > 0 ? rp.swingU : null;
+    const rEffort = rSwingU !== null ? Math.sin(Math.PI * THREE.MathUtils.clamp(rSwingU, 0, 1)) : 0;
     const crouch = inp.jumpCrouch;
     // Hold the last flight progress while the landing blends back onto the ground
     if (inp.jumpAirU > 0) this.airULatched = THREE.MathUtils.clamp(inp.jumpAirU, 0, 1);
@@ -1223,8 +1269,9 @@ export class QuadrupedGlbRig {
     this.vSmooth += (vModel - this.vSmooth) * (1 - Math.exp(-dt * 12));
     const v = this.vSmooth;
 
-    const wTrot = smoothstep(TROT_BLEND[0], TROT_BLEND[1], v);
-    const wGallop = smoothstep(GALLOP_BLEND[0], GALLOP_BLEND[1], v);
+    // Upright he can only waddle (no trot or gallop on two legs)
+    const wTrot = smoothstep(TROT_BLEND[0], TROT_BLEND[1], v) * (1 - rStand);
+    const wGallop = smoothstep(GALLOP_BLEND[0], GALLOP_BLEND[1], v) * (1 - rStand);
     const duty = blend3(GAIT_DUTY, wTrot, wGallop);
     // Never let a planted paw cover more ground than the leg can reach: step faster instead
     const freq = Math.max(gaitFrequency(v, wTrot, wGallop), (v * duty) / MAX_STANCE_SWEEP);
@@ -1282,14 +1329,20 @@ export class QuadrupedGlbRig {
     const vomitPitch = -0.07 * vomit - 0.07 * vThrust + 0.03 * vArch;
     // Scared pee: rear drops into a squat (nose up); the startle rears up a touch
     const peePitch = 0.3 * pSquat * (1 - sit) - 0.05 * pStartle - 0.06 * hThrust + 0.04 * hPuff;
+    // Rampage: reared up almost vertical; leans back to heave the scratcher overhead, folds
+    // forward over the slam, and leans into every swing
+    const standPitch = (1.22 + 0.14 * rRaise - 0.5 * rSlam - 0.1 * rEffort) * rStand;
     const bodyPitch =
-      sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch;
+      sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch +
+      standPitch;
+    // Upright waddle: big side-to-side rock with every step
+    const waddle = 0.1 * Math.sin(TAU * ph) * amp * rStand;
     const bodyRoll =
-      inp.turnLean * 0.1 * (1 - sit) + walkSway + 0.012 * vShudder + 0.02 * pQuiver + 0.012 * tremble +
-      0.018 * hRage + 0.07 * dazeRoll;
+      inp.turnLean * 0.1 * (1 - sit) * (1 - rStand) + walkSway + 0.012 * vShudder + 0.02 * pQuiver + 0.012 * tremble +
+      0.018 * hRage + 0.07 * dazeRoll + waddle;
     const bodyYaw = 0;
 
-    const hipW = Math.min(1, sit + eat);
+    const hipW = Math.min(1, sit + eat + rStand);
     this.vTmp.copy(this.bodyPivot).lerp(this.hipPivot, hipW);
     const sitDrop = this.profile.sitDrop ?? 0.255;
     this.bodyOffset.set(
@@ -1308,7 +1361,8 @@ export class QuadrupedGlbRig {
         0.035 * hPuff -
         0.018 * scared -
         0.12 * Math.max(crouch, launchCoil) -
-        0.075 * land,
+        0.075 * land -
+        (0.03 + 0.05 * rSlam) * rStand,
       0
     );
     this.applyBodyTransform(this.vTmp, bodyPitch, bodyRoll, bodyYaw, this.bodyOffset);
@@ -1325,8 +1379,10 @@ export class QuadrupedGlbRig {
     const spineFlex0 = 0.11 * gallopFlex + 0.09 * airFlex + 0.06 * sit + 0.62 * vArch + 0.36 * pStartle + 0.3 * hPuff;
     const spineFlex1 =
       -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit - 0.88 * vArch - 0.52 * pStartle - 0.42 * hPuff;
-    this.rot(B.spine0, spineFlex0, -inp.turnLean * 0.18, 0);
-    this.rot(B.spine1, spineFlex1, -inp.turnLean * 0.14, 0);
+    // Rampage: chest thrown back while heaving overhead, curled over the slam
+    const rSpine = (0.16 * rRaise - 0.22 * rSlam) * rStand;
+    this.rot(B.spine0, spineFlex0 + rSpine * 0.5, -inp.turnLean * 0.18, 0);
+    this.rot(B.spine1, spineFlex1 + rSpine, -inp.turnLean * 0.14, 0);
 
     // Realistic cat-licking cadence (~4 laps/sec for treats, 4-beat paw-lick + face-wash for Healing Pack)
     const lickU = ((inp.eatPhase % 1) + 1) % 1;
@@ -1487,7 +1543,8 @@ export class QuadrupedGlbRig {
         0.95 * vomit +
         0.12 * vArch -
         1.05 * tailUp +
-        0.55 * scared,
+        0.55 * scared -
+        0.45 * rStand,
       (wag * 0.45 + sitCurlSide * 0.72 * sit) * (1 - vomit) * tailStraight + 0.12 * pQuiver,
       wag * 0.3 * (1 - vomit) * tailStraight
     );
@@ -1523,8 +1580,10 @@ export class QuadrupedGlbRig {
     this.alignedRoot.updateMatrixWorld(true);
     this.mSceneWorld.copy(this.alignedRoot.matrixWorld);
     const liftFront = blend3(GAIT_LIFT_FRONT, wTrot, wGallop) * amp;
-    const liftHind = blend3(GAIT_LIFT_HIND, wTrot, wGallop) * amp;
+    // Upright: high-knee stomping march
+    const liftHind = blend3(GAIT_LIFT_HIND, wTrot, wGallop) * amp * (1 + 1.3 * rStand);
     const stepSweep = sweep * amp;
+    if (rp && rStand > 0.001) this.computeGrip(rp);
 
     for (const leg of this.legs) {
       const def = leg.def;
@@ -1574,6 +1633,9 @@ export class QuadrupedGlbRig {
         // Sitting: hock settles onto the floor behind the paw
         // Coil: hocks sink toward the floor to load the haunches
         flex += 1.15 * sit + 0.35 * loaf + 0.85 * crouch;
+        // Upright: flat-footed like a bear, paws a little wider and under the hips
+        dx += 0.03 * rStand;
+        flex += 0.45 * rStand;
       }
 
       leg.target.copy(leg.restTip);
@@ -1599,15 +1661,32 @@ export class QuadrupedGlbRig {
         flex = THREE.MathUtils.lerp(flex, kf, air);
       }
 
+      // Upright: front paws leave the floor and hold the scratcher (the right one reaches
+      // behind the back to pull it out first)
+      if (def.front && rp && rStand > 0.001) {
+        this.vTmp.copy(this.gripModel);
+        this.vTmp.z += def.side * 0.032;
+        if (rp.draw > 0.001 && def.side > 0) {
+          this.vTmp2.copy(this.gripModel).add(this.vX.set(-0.32, 0.1, 0.16));
+          this.vTmp.lerp(this.vTmp2, rp.draw);
+        }
+        leg.target.lerp(this.vTmp, rStand);
+        flex = THREE.MathUtils.lerp(flex, -0.55, rStand);
+        dx *= 1 - rStand;
+      }
+
       leg.dx = dx;
       leg.flex = flex;
       this.solveLeg(leg, sit);
     }
+    this.updateScratcher(rp, dt);
 
     // -------------------------------------------------------------------------
     // F. Claw Swipe (0.36s), Spring Pitch (0.34s), or Self-Licking Grooming
     // -------------------------------------------------------------------------
-    if (scratchU !== null) {
+    if (rp && rStand > 0.05) {
+      // Front legs are busy with the scratcher
+    } else if (scratchU !== null) {
       this.applySwipe(scratchU, inp.scratchSide);
     } else if (throwU !== null) {
       this.applyThrow(throwU, inp.throwSide);
@@ -1620,9 +1699,11 @@ export class QuadrupedGlbRig {
     // -------------------------------------------------------------------------
     const angry = isScratching || inp.hurt > 0.05;
     this.updateVomitMouth(vomit, vb, vThrust);
-    this.updateHissMouth(hOpen, hRage);
-    if (hOpen > 0.05) this.lickTongueGroup.visible = false;
-    if (hOpen > 0.05) return;
+    const roar = rp ? rp.roar : 0;
+    const mouthOpen = Math.max(hOpen, roar);
+    this.updateHissMouth(mouthOpen, hRage + Math.sin(inp.time * 60) * roar * 0.6);
+    if (mouthOpen > 0.05) this.lickTongueGroup.visible = false;
+    if (mouthOpen > 0.05) return;
     if (vomit > 0.25) return;
     const showEatLick = eat > 0.25 && !angry && !isThrowing;
     const showHealLick = !showEatLick && heal > 0.25 && healLickActive && !angry && !isThrowing;
@@ -1708,6 +1789,170 @@ export class QuadrupedGlbRig {
       const len = (upper ? 1.8 : 0.9) * Math.min(1, open * 1.3);
       fang.position.set(cx + 1.0, upper ? cy + halfH * 0.85 - len * 0.5 : cy - halfH * 0.85 + len * 0.5, this.vTmp.z + z * (1 + 0.25 * m));
       fang.scale.set(1, Math.max(0.01, len), 1);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scratcher Rampage: grip pose and the cardboard club
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Where the paws hold the scratcher (model space) and which way it points this frame:
+   * shouldered at rest, a big flat-faced horizontal swing, heaved overhead, slammed down.
+   */
+  private computeGrip(rp: RampagePoseInputs): void {
+    const fl = this.frontLeg(-1);
+    const fr = this.frontLeg(1);
+    if (!fl || !fr) return;
+    this.mInv.copy(this.mSceneWorld).invert();
+    // Shoulder midpoint after the body has reared up
+    fl.a.getWorldPosition(this.vB);
+    fr.a.getWorldPosition(this.vC);
+    const S = this.vT.copy(this.vB).add(this.vC).multiplyScalar(0.5).applyMatrix4(this.mInv);
+
+    // Rest: shouldered over the right shoulder, paws at the chest
+    const grip = this.gripModel.copy(S).add(this.vX.set(0.13, -0.17, 0.05));
+    const dir = this.gripDir.set(-0.45, 1, 0.38).normalize();
+    // Face hints: shouldered/overhead/slam show the face forward/down; swings lead with the face
+    const face = this.gripFace.crossVectors(dir, this.zAxis);
+
+    if (rp.swingU !== null) {
+      const u = THREE.MathUtils.clamp(rp.swingU, 0, 1);
+      const s = rp.swingSide;
+      let yaw: number;
+      let el: number;
+      let w: number;
+      if (u < 0.14) {
+        const e = 1 - (1 - u / 0.14) ** 2;
+        yaw = s * 2.1;
+        el = 0.4;
+        w = e;
+      } else if (u < 0.62) {
+        const r = (u - 0.14) / 0.48;
+        const e = r < 0.5 ? 2 * r * r : 1 - (-2 * r + 2) ** 2 / 2;
+        yaw = THREE.MathUtils.lerp(s * 2.1, -s * 1.25, e);
+        el = THREE.MathUtils.lerp(0.4, -0.12, e);
+        w = 1;
+      } else {
+        yaw = -s * 1.25;
+        el = -0.12;
+        w = 1 - smoothstep(0.62, 1, u);
+      }
+      this.vA.set(Math.cos(yaw) * Math.cos(el), Math.sin(el), Math.sin(yaw) * Math.cos(el));
+      dir.lerp(this.vA, w).normalize();
+      this.vB.copy(S).add(this.vX.set(0.17, -0.14, 0.07 * Math.sin(yaw)));
+      grip.lerp(this.vB, w);
+      this.vC.crossVectors(this.vUp, dir);
+      if (this.vC.lengthSq() > 1e-6) face.lerp(this.vC.normalize(), w);
+    }
+    if (rp.raise > 0.001) {
+      this.vA.set(-0.5, 1, 0).normalize();
+      dir.lerp(this.vA, rp.raise).normalize();
+      grip.lerp(this.vB.copy(S).add(this.vX.set(0.02, 0.2, 0)), rp.raise);
+      face.lerp(this.vC.crossVectors(this.vA, this.zAxis), rp.raise);
+    }
+    if (rp.slam > 0.001) {
+      this.vA.set(1, -0.85, 0).normalize();
+      dir.lerp(this.vA, rp.slam).normalize();
+      grip.lerp(this.vB.copy(S).add(this.vX.set(0.3, -0.1, 0)), rp.slam);
+      face.lerp(this.vC.crossVectors(this.vA, this.zAxis), rp.slam);
+    }
+  }
+
+  private ensureScratcher(): ScratcherProp {
+    if (!this.scratcher) {
+      this.scratcher = new ScratcherProp();
+      this.group.add(this.scratcher.group);
+    }
+    return this.scratcher;
+  }
+
+  /** Put both halves back together in the paws. */
+  private reassembleScratcher(sp: ScratcherProp): void {
+    for (const d of this.debris) d.launched = false;
+    sp.group.add(sp.lower);
+    sp.group.add(sp.upper);
+    sp.lower.position.set(0, 0, 0);
+    sp.lower.quaternion.identity();
+    sp.lower.scale.setScalar(1);
+    sp.upper.position.set(0, sp.snapY, 0);
+    sp.upper.quaternion.identity();
+    sp.upper.scale.setScalar(1);
+  }
+
+  private hideScratcher(): void {
+    const sp = this.scratcher;
+    if (!sp) return;
+    if (sp.group.visible || this.debris.some((d) => d.launched)) this.reassembleScratcher(sp);
+    sp.group.visible = false;
+  }
+
+  /** Scratcher in the paws, and the two snapped halves tumbling to the floor after the slam. */
+  private updateScratcher(rp: RampagePoseInputs | null, dt: number): void {
+    if (!rp || (rp.hold <= 0 && !rp.broken)) {
+      this.hideScratcher();
+      return;
+    }
+    const sp = this.ensureScratcher();
+    if (!rp.broken && this.debris.some((d) => d.launched)) this.reassembleScratcher(sp);
+    sp.group.visible = true;
+    sp.setBroken(rp.broken);
+
+    // Grip: midway between the two front paws
+    const fl = this.frontLeg(-1);
+    const fr = this.frontLeg(1);
+    if (fl && fr) {
+      fl.tip.getWorldPosition(this.vA);
+      fr.tip.getWorldPosition(this.vB);
+      this.vA.add(this.vB).multiplyScalar(0.5);
+      this.group.worldToLocal(this.vA);
+      sp.group.position.copy(this.vA);
+    }
+    // Orientation: +Y along the scratcher, +Z = the wide face's normal
+    const y = this.gripDir;
+    const z = this.vC.copy(this.gripFace).addScaledVector(y, -this.gripFace.dot(y));
+    if (z.lengthSq() < 1e-6) z.set(0, 0, 1).addScaledVector(y, -y.z);
+    z.normalize();
+    const x = this.vX.crossVectors(y, z).normalize();
+    this.mBasis.makeBasis(x, y, z);
+    sp.group.quaternion.setFromRotationMatrix(this.mBasis);
+    sp.group.updateMatrixWorld(true);
+
+    if (!rp.broken) return;
+    const t = rp.sinceSlam;
+    const fade = 1 - smoothstep(0.6, 0.92, t);
+    for (const d of this.debris) {
+      const obj = d.piece === 'upper' ? sp.upper : sp.lower;
+      if (!d.launched && (d.piece === 'upper' || t >= 0.38)) {
+        // Snap: the piece leaves the paws and becomes its own little rigid body
+        d.launched = true;
+        this.group.attach(obj);
+        if (d.piece === 'upper') {
+          d.vel.set(55, 120, (Math.random() - 0.5) * 50);
+          d.spin.set((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, -11);
+        } else {
+          d.vel.set(-8, 25, 14);
+          d.spin.set(2.5, 0, 3);
+        }
+      }
+      if (!d.launched) continue;
+      d.vel.y -= 430 * dt;
+      obj.position.addScaledVector(d.vel, dt);
+      this.eulerScratch.set(d.spin.x * dt, d.spin.y * dt, d.spin.z * dt);
+      obj.quaternion.multiply(this.qLocalDelta.setFromEuler(this.eulerScratch));
+      const rest = 2.2;
+      if (obj.position.y < rest) {
+        obj.position.y = rest;
+        d.vel.y = Math.abs(d.vel.y) > 40 ? -d.vel.y * 0.3 : 0;
+        d.vel.x *= 0.45;
+        d.vel.z *= 0.45;
+        d.spin.multiplyScalar(0.4);
+        // Settle flat on the floor
+        this.eulerScratch.set(Math.PI / 2, 0, 0);
+        this.qAim.setFromEuler(this.eulerScratch);
+        obj.quaternion.slerp(this.qAim, 0.35);
+      }
+      obj.scale.setScalar(Math.max(0.001, fade));
     }
   }
 
@@ -1865,6 +2110,15 @@ export class QuadrupedGlbRig {
     side: -1 | 1,
     outTips: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3]
   ): boolean {
+    // Holding the scratcher: the swoosh trails come off its far end instead of the claws
+    const sp = this.scratcher;
+    if (sp && sp.group.visible && !this.debris.some((d) => d.launched)) {
+      for (let i = 0; i < 4; i++) {
+        outTips[i].set(0, sp.tipY * (0.55 + 0.15 * i), 0);
+        sp.group.localToWorld(outTips[i]);
+      }
+      return true;
+    }
     const leg = this.frontLeg(side);
     if (!leg) return false;
 
@@ -1926,6 +2180,8 @@ export class QuadrupedGlbRig {
       d.dispose();
     }
     this.lickTongueDisposables.length = 0;
+    this.scratcher?.dispose();
+    this.scratcher = null;
     this.bones.clear();
     this.restQuats.clear();
     this.legs = [];

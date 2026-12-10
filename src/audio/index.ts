@@ -360,6 +360,11 @@ export class SoundEffects implements SoundHooks {
       this.playOr('sfx/combat/spring-hit', { x: ev.x }, synth.hit);
     } else if (cause === 'hiss') {
       // The blast and the "wah-wah" confusion play in onHiss / onConfused
+    } else if (cause === 'scratcher') {
+      this.playOr('sfx/skills/scratcher-bonk', { x: ev.x, volume: 0.8 }, synth.scratcherBonk);
+      this.duck(4, 0.25);
+    } else if (cause === 'slam') {
+      // The boom plays in onRampageSlam
     } else if (cause === 'hairball') {
       // The plop plays in onHairballLand; the cat shakes the hairball "hat" off a moment later
       this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.5, delay: 1.0, rate: 1.1 });
@@ -498,6 +503,26 @@ export class SoundEffects implements SoundHooks {
     this.catVoice(ev, 'hiss', 0.6);
     this.playOr('sfx/skills/hiss-blast', { x: ev.x, volume: 0.85 }, (c, o) => synth.hissBlast(c, o, hit));
     this.duck(6, 0.7);
+  };
+
+  /** Mocha rears up and grows: a big roar */
+  public onRampageRoar = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.voiceCooldown.delete(`${ev.playerId}`);
+    this.catVoice(ev, 'hiss', 0.6);
+    this.playOr('sfx/skills/rampage-roar', { x: ev.x, volume: 0.8 }, synth.rampageRoar);
+  };
+
+  public onScratcherSwing = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/scratcher-swing', { x: ev.x, volume: 0.6, jitter: 0.1 }, synth.scratcherSwing);
+  };
+
+  /** Finale ground slam */
+  public onRampageSlam = (ev: SoundEvent, hit: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/skills/rampage-slam', { x: ev.x, volume: 0.9 }, (c, o) => synth.rampageSlam(c, o, hit));
+    this.duck(7, 0.6);
   };
 
   /** Cartoon "wah-wah-wahhh" for a cat whose controls just got scrambled */

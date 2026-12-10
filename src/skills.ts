@@ -14,12 +14,14 @@ export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   milky: 'hairball-storm',
   maki: 'scare-pee',
   maodie: 'hissteria',
+  mocha: 'scratcher-rampage',
 };
 
 export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'hairball-storm': 'Hairball Storm',
   'scare-pee': 'Scaredy Pee',
   hissteria: 'Hissteria',
+  'scratcher-rampage': 'Scratcher Rampage',
 };
 
 /** The camera pulls back to the whole room only for skills that cover the whole room. */
@@ -30,6 +32,17 @@ export function skillWantsFullRoomCamera(kind: CatSkillKind | null): boolean {
 /** Planted skills lock the caster in place (no moving, no knockback, Special cancels them). */
 export function isPlantedSkill(kind: CatSkillKind | null): boolean {
   return kind === 'hairball-storm' || kind === 'hissteria';
+}
+
+/**
+ * Whether a cat is locked in place right now. Planted skills are for their whole length; the
+ * Scratcher Rampage only while Mocha stands up and grows, and during the finale slam.
+ */
+export function isPlantedNow(p: { skillActive: CatSkillKind | null; skillTimer: number; skillDuration: number }): boolean {
+  if (p.skillActive === 'scratcher-rampage') {
+    return p.skillTimer < SCRATCHER_RAMPAGE.riseEnd || p.skillTimer >= p.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
+  }
+  return isPlantedSkill(p.skillActive);
 }
 
 export function skillForBreed(breed: CatBreed): CatSkillKind | null {
@@ -182,4 +195,116 @@ export function hissBeats(t: number): { puff: number; open: number; thrust: numb
     (1 - sm(H.hissEnd - 0.05, H.hissEnd + 0.15, t));
   const recover = sm(H.hissEnd, H.hissEnd + 0.1, t) * (1 - sm(H.duration - 0.12, H.duration, t));
   return { puff, open, thrust, recover };
+}
+
+/**
+ * Mocha's Scratcher Rampage: the gentle giant stands up on his hind legs, grows huge and pulls a
+ * cardboard scratcher out from behind his back. While giant he waddles around upright and every
+ * Paw swipe is a big two-handed scratcher swing (longer reach, wider arc, huge knockback); he is
+ * too heavy to jump and barely gets pushed around. It ends with an overhead ground slam that
+ * snaps the scratcher in half (press Special to slam early), then he shrinks back down.
+ *
+ * Timeline (seconds since the cast, `skillTimer`; the finale is relative to `skillDuration`):
+ * 0.00–0.45  rear up onto the hind legs (planted)
+ * 0.25–0.80  GROW, with a little overshoot wobble; roar at 0.35
+ * 0.50–0.95  reach behind the back and pull out the scratcher, rest it on the shoulder
+ * 0.95–end-1.35  rampage: upright waddle, scratcher swings
+ * finale (1.35 s, planted):
+ *   0.00–0.40  heave it overhead
+ *   0.42       SLAM: shockwave on the floor, scratcher snaps in half
+ *   0.42–0.80  hold the impact pose, staring at the broken stub
+ *   0.80–1.20  shrink back down onto all fours
+ */
+export const SCRATCHER_RAMPAGE = {
+  riseEnd: 0.95,
+  finaleLen: 1.35,
+  slamAt: 0.42,
+  roarAt: 0.35,
+  /** Visual size multiplier at full giant */
+  growScale: 1.55,
+  /** Hitbox radius multiplier at full giant */
+  radiusScale: 1.3,
+  /** Scratcher swing vs. normal claw swipe */
+  swingRange: 128,
+  swingAngle: 160,
+  swingKnockback: 640,
+  swingHitstun: 0.3,
+  swingCooldownScale: 1.35,
+  /** Upright waddle is slower than trotting on all fours */
+  walkSpeedScale: 0.82,
+  /** Fraction of incoming knockback a giant Mocha still takes */
+  knockbackTaken: 0.3,
+  slamKnockback: 560,
+  slamStun: 0.55,
+  /** Cats this far above the floor under them (mid-jump) leap over the shockwave */
+  slamDodgeHeight: 26,
+  /** Visual shockwave length */
+  slamWaveTime: 0.55,
+} as const;
+
+/** How much taller than usual a cat stands right now (giant + upright Mocha), for overhead UI */
+export function overheadHeightScale(p: { skillActive: CatSkillKind | null; skillTimer: number; skillDuration: number }): number {
+  if (p.skillActive !== 'scratcher-rampage') return 1;
+  const b = rampageBeats(p.skillTimer, p.skillDuration);
+  return (1 + (SCRATCHER_RAMPAGE.growScale - 1) * b.grow) * (1 + 0.45 * b.stand);
+}
+
+/** 0..1 rig beats of the Scratcher Rampage */
+export interface RampageBeats {
+  /** Standing upright on the hind legs */
+  stand: number;
+  /** Giant growth (1 = full `growScale`); briefly overshoots past 1 */
+  grow: number;
+  /** Reaching behind the back to pull the scratcher out (peaks mid-draw) */
+  draw: number;
+  /** Scratcher visible in the paws */
+  hold: number;
+  /** Finale: scratcher heaved overhead */
+  raise: number;
+  /** Finale: impact pose (snaps in on the slam, holds, then releases) */
+  slam: number;
+  /** Seconds since the slam (< 0 before it) */
+  sinceSlam: number;
+  /** Finale: scratcher already snapped in half */
+  broken: boolean;
+  /** 0..1 mouth wide open (the roar while growing, the yell on the slam) */
+  roar: number;
+}
+
+export function rampageBeats(t: number, duration: number): RampageBeats {
+  const R = SCRATCHER_RAMPAGE;
+  const none: RampageBeats = {
+    stand: 0, grow: 0, draw: 0, hold: 0, raise: 0, slam: 0, sinceSlam: -1, broken: false, roar: 0,
+  };
+  if (t < 0 || t >= duration) return none;
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const f = t - (duration - R.finaleLen);
+  // Growth: ease in, overshoot to ~1.08, settle
+  const g = sm(0.25, 0.7, t);
+  const wobble = t > 0.6 && t < 1.0 ? Math.sin(((t - 0.6) / 0.4) * Math.PI) * 0.08 : 0;
+  let grow = g + wobble;
+  let stand = sm(0, 0.45, t);
+  const drawU = Math.min(1, Math.max(0, (t - 0.5) / 0.45));
+  const draw = drawU > 0 && drawU < 1 ? Math.sin(drawU * Math.PI) : 0;
+  let hold = t >= 0.72 ? 1 : 0;
+  let raise = 0;
+  let slam = 0;
+  let sinceSlam = -1;
+  let broken = false;
+  let roar = sm(R.roarAt - 0.06, R.roarAt + 0.02, t) * (1 - sm(0.78, 0.92, t));
+  if (f >= 0) {
+    roar = Math.max(roar, sm(R.slamAt - 0.12, R.slamAt, f) * (1 - sm(R.slamAt + 0.2, R.slamAt + 0.35, f)));
+    raise = sm(0, 0.38, f) * (1 - sm(R.slamAt - 0.04, R.slamAt, f));
+    slam = sm(R.slamAt - 0.05, R.slamAt, f) * (1 - sm(0.72, 0.95, f));
+    sinceSlam = f - R.slamAt;
+    broken = f >= R.slamAt;
+    const down = sm(0.8, 1.2, f);
+    grow *= 1 - down;
+    stand *= 1 - down;
+    hold = f < 0.95 ? 1 : 0;
+  }
+  return { stand, grow, draw, hold, raise, slam, sinceSlam, broken, roar };
 }

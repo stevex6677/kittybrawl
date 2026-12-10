@@ -346,6 +346,37 @@ export const synth = {
     if (hit) tone(ctx, out, 'sine', 160, 55, 0.18, 0.2, 0.05);
   },
 
+  /** Growing roar: a low growl sliding up into a big cartoon "RAWR", with a stretching creak */
+  rampageRoar(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sawtooth', 70, 150, 0.55, 0.07);
+    tone(ctx, out, 'sawtooth', 105, 220, 0.6, 0.05, 0.05);
+    noiseBurst(ctx, out, 0.6, 'bandpass', 500, 1400, 0.09, 0.6, 0.04);
+    // "boing-g-g" growth wobble
+    for (let i = 0; i < 4; i++) tone(ctx, out, 'sine', 160 + i * 60, 220 + i * 70, 0.12, 0.05, 0.1 + i * 0.11);
+  },
+
+  /** Heavy cardboard whoosh */
+  scratcherSwing(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.26, 'bandpass', 380, 1300, 0.14, 0.7);
+    tone(ctx, out, 'sine', 140, 80, 0.2, 0.04);
+  },
+
+  /** Hollow cardboard "BONK" */
+  scratcherBonk(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'triangle', 320, 140, 0.14, 0.2);
+    tone(ctx, out, 'sine', 120, 60, 0.18, 0.18);
+    noiseBurst(ctx, out, 0.12, 'lowpass', 2200, 500, 0.12, 0.9);
+  },
+
+  /** Ground slam: deep boom, rumble, and the scratcher tearing in half */
+  rampageSlam(ctx: AudioContext, out: Out, hit: boolean): void {
+    tone(ctx, out, 'sine', 95, 32, 0.7, 0.35);
+    noiseBurst(ctx, out, 0.9, 'lowpass', 700, 90, 0.22, 0.5);
+    noiseBurst(ctx, out, 0.35, 'bandpass', 2400, 900, 0.12, 0.8, 0.03);
+    noiseBurst(ctx, out, 0.18, 'highpass', 3000, 1800, 0.08, 1, 0.12);
+    if (hit) tone(ctx, out, 'triangle', 300, 120, 0.15, 0.12, 0.02);
+  },
+
   /** Descending "wah-wah-wahhh" (sad trombone), then a wobbly dizzy warble */
   confused(ctx: AudioContext, out: Out, delay = 0): void {
     tone(ctx, out, 'triangle', 392, 370, 0.2, 0.08, delay);

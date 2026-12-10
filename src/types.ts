@@ -149,6 +149,14 @@ export interface GameConfig {
   hissDamage: number;
   /** Seconds a hissed cat's controls stay reversed */
   hissReverseDuration: number;
+  /** Mocha's Scratcher Rampage: total length of the giant-mode skill (s), finale slam included */
+  rampageDuration: number;
+  /** Damage of one cardboard-scratcher swing (replaces the claw swipe while giant) */
+  rampageSwingDamage: number;
+  /** Radius of the finale ground-slam shockwave (px) */
+  rampageSlamRadius: number;
+  /** Damage of the finale ground slam */
+  rampageSlamDamage: number;
 
   // Map Bombs
   bombDamage: number;
@@ -446,12 +454,30 @@ export interface PlayerState {
   /** Increments every time this cat gets hissed at (renderer/overlay detect fresh hits) */
   hissedCount: number;
 
+  // Mocha's Scratcher Rampage
+  /** Increments on every scratcher hit landed on this cat (renderer/overlay detect fresh BONKs) */
+  bonkedCount: number;
+
   /** Last skill this cat cast and seconds since (banner keeps playing after short skills end) */
   lastSkillCast: CatSkillKind | null;
   skillCastAge: number;
 }
 
-export type CatSkillKind = 'hairball-storm' | 'scare-pee' | 'hissteria';
+export type CatSkillKind = 'hairball-storm' | 'scare-pee' | 'hissteria' | 'scratcher-rampage';
+
+/** The finale ground slam of Mocha's Scratcher Rampage (visual shockwave; the hit is instant) */
+export interface SlamWave {
+  id: number;
+  ownerId: PlayerId;
+  pos: Vec2;
+  z: number;
+  /** Facing angle of the slammer (the scratcher's broken half flies off this way) */
+  angle: number;
+  radius: number;
+  timer: number;
+  duration: number;
+  hit: boolean;
+}
 
 /** The sound-wave cone of a hiss (visual; the hit is resolved instantly) */
 export interface HissWave {

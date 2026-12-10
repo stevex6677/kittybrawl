@@ -24,6 +24,7 @@ import {
   HairballEntity,
   HairballSplat,
   HissWave,
+  SlamWave,
   PeePuddle,
   MagicTomeEntity,
   Particle,
@@ -44,9 +45,12 @@ import {
   HAIRBALL_STORM,
   hairballRainEnvelope,
   HISSTERIA,
+  isPlantedNow,
   isPlantedSkill,
   peePuddleSize,
   SCARE_PEE,
+  SCRATCHER_RAMPAGE,
+  rampageBeats,
   SKILL_METER_MAX,
   skillForBreed,
 } from './skills';
@@ -58,7 +62,7 @@ export interface SoundEvent {
   breed?: CatBreed;
 }
 
-export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball' | 'hiss';
+export type HitCause = 'melee' | 'spring' | 'balloon' | 'hairball' | 'hiss' | 'scratcher' | 'slam';
 
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
@@ -107,6 +111,12 @@ export interface SoundHooks {
   onHiss?: (ev: SoundEvent, hit: boolean) => void;
   /** A hissed cat's controls just got scrambled */
   onConfused?: (ev: SoundEvent) => void;
+  /** Mocha stands up and starts growing (the roar) */
+  onRampageRoar?: (ev: SoundEvent) => void;
+  /** A giant Mocha swings the cardboard scratcher */
+  onScratcherSwing?: (ev: SoundEvent) => void;
+  /** The finale ground slam lands (`hit` = it caught someone) and the scratcher snaps */
+  onRampageSlam?: (ev: SoundEvent, hit: boolean) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -253,6 +263,8 @@ export class GameEngine {
   public peePuddles: PeePuddle[] = [];
   /** Maodie's Hissteria sound-wave cones (visual) */
   public hissWaves: HissWave[] = [];
+  /** Mocha's Scratcher Rampage finale shockwaves (visual) */
+  public slamWaves: SlamWave[] = [];
 
   public simTime = 0;
   public paused = false;
@@ -275,6 +287,9 @@ export class GameEngine {
   private peeStingTimer: [number, number] = [0, 0];
   /** Per cat: whether the current Hissteria cast already went off */
   private hissBlastDone: [boolean, boolean] = [false, false];
+  /** Per cat: Scratcher Rampage roar / finale slam already happened this cast */
+  private rampageRoarDone: [boolean, boolean] = [false, false];
+  private rampageSlamDone: [boolean, boolean] = [false, false];
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
   private hitstopInputBuffer: [
     { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
@@ -390,6 +405,7 @@ export class GameEngine {
       reversedTimer: 0,
       reversedDuration: 0,
       hissedCount: 0,
+      bonkedCount: 0,
       lastSkillCast: null,
       skillCastAge: 99,
     };
@@ -595,6 +611,9 @@ export class GameEngine {
     this.peeStingTimer = [0, 0];
     this.hissWaves = [];
     this.hissBlastDone = [false, false];
+    this.slamWaves = [];
+    this.rampageRoarDone = [false, false];
+    this.rampageSlamDone = [false, false];
     this.stormState = [null, null];
     this.winnerId = null;
     this.hitstopTimer = 0;
@@ -1053,7 +1072,8 @@ export class GameEngine {
     const statScale = this.getEffectiveStatScale(p);
     const slowScale =
       (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
-      (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1);
+      (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
+      (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1);
     const effectiveMaxSpeed = this.config.maxSpeed * statScale * slowScale;
     const effectiveDashSpeed = this.config.dashSpeed * statScale * slowScale;
     const effectiveTapImpulse = this.config.tapImpulse * statScale;
@@ -1110,6 +1130,8 @@ export class GameEngine {
     // 3) Spring along an exact parabolic arc straight onto the target surface & stick the landing!
     if (
       !casting &&
+      // A giant Mocha is far too heavy to jump
+      p.skillActive !== 'scratcher-rampage' &&
       frame.jumpPressed &&
       p.jumpCooldownTimer <= 0 &&
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
@@ -2468,13 +2490,35 @@ export class GameEngine {
     }
   }
 
+  /** A giant Mocha swinging the cardboard scratcher (instead of a claw swipe) */
+  private isScratcherSwinger(p: PlayerState): boolean {
+    return p.skillActive === 'scratcher-rampage' && !isPlantedNow(p);
+  }
+
+  /** Melee reach (px): the scratcher reaches much further than claws */
+  private meleeRangeOf(p: PlayerState): number {
+    return this.isScratcherSwinger(p)
+      ? Math.max(this.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
+      : this.config.meleeRange;
+  }
+
+  /** Full melee arc (radians) */
+  private meleeArcOf(p: PlayerState): number {
+    const deg = this.isScratcherSwinger(p)
+      ? Math.max(this.config.meleeAngle, SCRATCHER_RAMPAGE.swingAngle)
+      : this.config.meleeAngle;
+    return (deg * Math.PI) / 180;
+  }
+
   private startMeleeAttack(attacker: PlayerState): void {
-    attacker.meleeCooldownTimer = this.config.meleeCooldown;
+    const scratcher = this.isScratcherSwinger(attacker);
+    attacker.meleeCooldownTimer =
+      this.config.meleeCooldown * (scratcher ? SCRATCHER_RAMPAGE.swingCooldownScale : 1);
     attacker.meleePhase = 'windup';
     attacker.meleePhaseTimer = MELEE_STARTUP_DURATION;
     attacker.meleeHitDealt = false;
-    const arcRad = (this.config.meleeAngle * Math.PI) / 180;
-    const range = this.config.meleeRange;
+    const arcRad = this.meleeArcOf(attacker);
+    const range = this.meleeRangeOf(attacker);
 
     this.slashes.push({
       ownerId: attacker.id,
@@ -2487,7 +2531,8 @@ export class GameEngine {
       timer: 0,
       duration: 0.18,
     });
-    this.sounds.onMelee?.(this.soundAt(attacker.pos, attacker));
+    if (scratcher) this.sounds.onScratcherSwing?.(this.soundAt(attacker.pos, attacker));
+    else this.sounds.onMelee?.(this.soundAt(attacker.pos, attacker));
   }
 
   private isMeleeInConeAndLOS(attacker: PlayerState, target: PlayerState): boolean {
@@ -2496,10 +2541,10 @@ export class GameEngine {
     const dx = target.pos.x - attacker.pos.x;
     const dy = target.pos.y - attacker.pos.y;
     const dist = Math.hypot(dx, dy);
-    const range = this.config.meleeRange;
+    const range = this.meleeRangeOf(attacker);
     if (dist - target.radius > range) return false;
 
-    const arcRad = (this.config.meleeAngle * Math.PI) / 180;
+    const arcRad = this.meleeArcOf(attacker);
     const angToTarget = Math.atan2(dy, dx);
     // Angular width subtended by target's body radius so close-range slashes never whiff
     const bodyAngularSlack =
@@ -2517,6 +2562,7 @@ export class GameEngine {
 
   private applyMeleeHit(attacker: PlayerState, target: PlayerState): void {
     attacker.meleeHitDealt = true;
+    const scratcher = this.isScratcherSwinger(attacker);
 
     const immune = this.hasDamageImmunity(target);
     if (!immune) {
@@ -2525,7 +2571,10 @@ export class GameEngine {
         target.meleePhase = 'idle';
         target.meleePhaseTimer = 0;
       }
-      target.hitstunTimer = Math.max(target.hitstunTimer, MELEE_HITSTUN_DURATION);
+      target.hitstunTimer = Math.max(
+        target.hitstunTimer,
+        scratcher ? SCRATCHER_RAMPAGE.swingHitstun : MELEE_HITSTUN_DURATION
+      );
     }
 
     const dx = target.pos.x - attacker.pos.x;
@@ -2533,18 +2582,21 @@ export class GameEngine {
     const dist = Math.hypot(dx, dy);
     const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
     const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
-    const meleeDmg = this.config.meleeDamage * this.getEffectiveStatScale(attacker);
-    this.damagePlayer(
-      target,
-      meleeDmg,
-      kbDirX * this.config.meleeKnockback,
-      kbDirY * this.config.meleeKnockback,
-      'melee',
-      attacker
-    );
+    const baseDmg = scratcher ? this.config.rampageSwingDamage : this.config.meleeDamage;
+    const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
+    const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
+    this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, scratcher ? 'scratcher' : 'melee', attacker);
+    if (scratcher) {
+      // BONK: cardboard shreds fly off the scratcher
+      if (!immune) target.bonkedCount += 1;
+      const hz = target.z + 26;
+      this.spawnBurstParticles(target.pos, '#c8955a', 12, 240, hz);
+      this.spawnBurstParticles(target.pos, '#e9c99a', 8, 200, hz);
+      this.spawnBurstParticles(target.pos, '#8a5a2b', 5, 170, hz);
+    }
     this.hitstopTimer = Math.max(
       this.hitstopTimer,
-      immune ? MELEE_HITSTOP_HIT * 0.5 : MELEE_HITSTOP_HIT
+      (immune ? 0.5 : 1) * (scratcher ? MELEE_HITSTOP_HIT * 2.2 : MELEE_HITSTOP_HIT)
     );
   }
 
@@ -2593,12 +2645,11 @@ export class GameEngine {
   }
 
   private resolveMeleeCombat(): void {
-    const arcRad = (this.config.meleeAngle * Math.PI) / 180;
-    const range = this.config.meleeRange;
-
     // 1. Active swipes deflect enemy flying toy springs & tear open sealed treat sticks
     for (const attacker of this.players) {
       if (attacker.meleePhase !== 'active') continue;
+      const arcRad = this.meleeArcOf(attacker);
+      const range = this.meleeRangeOf(attacker);
 
       for (const dart of this.darts) {
         if (!dart.alive || dart.stuckTimer > 0 || dart.ownerId === attacker.id) continue;
@@ -2721,7 +2772,12 @@ export class GameEngine {
         (p1.meleePhase === 'windup' &&
           p1.meleePhaseTimer <= MELEE_CLASH_WINDUP_GRACE));
 
-    if ((p0ActiveHit || p1ActiveHit) && p0ClashReady && p1ClashReady) {
+    // Claws can't clash with a cardboard scratcher: it just bonks straight through
+    const scratcherInvolved = this.isScratcherSwinger(p0) || this.isScratcherSwinger(p1);
+    if (scratcherInvolved && (p0ActiveHit || p1ActiveHit)) {
+      if (p0ActiveHit) this.applyMeleeHit(p0, p1);
+      if (p1ActiveHit) this.applyMeleeHit(p1, p0);
+    } else if ((p0ActiveHit || p1ActiveHit) && p0ClashReady && p1ClashReady) {
       this.applyMeleeClash(p0, p1);
     } else if (p0ActiveHit) {
       this.applyMeleeHit(p0, p1);
@@ -2908,9 +2964,18 @@ export class GameEngine {
         this.endSkill(p);
         return idle;
       }
-      const planted = isPlantedSkill(p.skillActive);
+      const rampage = p.skillActive === 'scratcher-rampage';
+      // Scratcher Rampage: Special never cancels it; mid-rampage it brings the finale slam forward
+      let consumedSpecial = false;
+      if (rampage && frame.dartPressed) {
+        consumedSpecial = true;
+        const finaleAt = p.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
+        if (p.skillTimer >= SCRATCHER_RAMPAGE.riseEnd && p.skillTimer < finaleAt) {
+          p.skillDuration = p.skillTimer + SCRATCHER_RAMPAGE.finaleLen;
+        }
+      }
       // Special cancels a planted skill; during an aura it's just the toy spring again
-      if (planted && frame.dartPressed) {
+      if (!rampage && isPlantedSkill(p.skillActive) && frame.dartPressed) {
         this.endSkill(p);
         return { ...idle, consumedSpecial: true };
       }
@@ -2918,11 +2983,12 @@ export class GameEngine {
       p.skillHeaveAge += dt;
       if (p.skillActive === 'hairball-storm') this.updateHairballStorm(p, dt);
       if (p.skillActive === 'hissteria') this.updateHissteria(p);
+      if (rampage) this.updateScratcherRampage(p);
       if (p.skillTimer >= p.skillDuration) {
         this.endSkill(p);
-        return idle;
+        return { ...idle, consumedSpecial };
       }
-      return { ...idle, casting: planted };
+      return { ...idle, casting: isPlantedNow(p), consumedSpecial };
     }
 
     if (!this.config.skillsEnabled || !skillForBreed(p.breed) || p.hp <= 0) {
@@ -2963,7 +3029,7 @@ export class GameEngine {
       return { ...idle, consumedSpecial };
     }
     this.startSkill(p);
-    return { ...idle, casting: isPlantedSkill(p.skillActive), consumedSpecial: true };
+    return { ...idle, casting: isPlantedNow(p), consumedSpecial: true };
   }
 
   private startSkill(p: PlayerState): void {
@@ -2976,10 +3042,17 @@ export class GameEngine {
         ? Math.max(1, this.config.scarePeeAuraDuration)
         : kind === 'hissteria'
           ? HISSTERIA.duration
-          : HAIRBALL_STORM.duration;
+          : kind === 'scratcher-rampage'
+            ? Math.max(
+                SCRATCHER_RAMPAGE.riseEnd + SCRATCHER_RAMPAGE.finaleLen + 1,
+                this.config.rampageDuration
+              )
+            : HAIRBALL_STORM.duration;
     p.lastSkillCast = kind;
     p.skillCastAge = 0;
     this.hissBlastDone[p.id] = false;
+    this.rampageRoarDone[p.id] = false;
+    this.rampageSlamDone[p.id] = false;
     p.skillHeaveCount = 0;
     p.skillHeaveAge = 99;
     p.skillDamageDealt = this.players.map(() => 0);
@@ -3010,6 +3083,7 @@ export class GameEngine {
   }
 
   private endSkill(p: PlayerState): void {
+    if (p.skillActive === 'scratcher-rampage') p.radius = PLAYER_RADIUS;
     p.skillActive = null;
     p.skillTimer = 0;
     p.skillChargeTimer = 0;
@@ -3303,6 +3377,93 @@ export class GameEngine {
   }
 
   // ---------------------------------------------------------------------------
+  // Mocha's Scratcher Rampage
+  // ---------------------------------------------------------------------------
+
+  /** Growth (hitbox follows the visual size), the roar, and the finale ground slam. */
+  private updateScratcherRampage(p: PlayerState): void {
+    const R = SCRATCHER_RAMPAGE;
+    const beats = rampageBeats(p.skillTimer, p.skillDuration);
+    p.radius = PLAYER_RADIUS * (1 + (R.radiusScale - 1) * Math.min(1, beats.grow));
+
+    if (!this.rampageRoarDone[p.id] && p.skillTimer >= R.roarAt) {
+      this.rampageRoarDone[p.id] = true;
+      this.sounds.onRampageRoar?.(this.soundAt(p.pos, p));
+    }
+
+    const finaleT = p.skillTimer - (p.skillDuration - R.finaleLen);
+    if (this.rampageSlamDone[p.id] || finaleT < R.slamAt) return;
+    this.rampageSlamDone[p.id] = true;
+
+    // The scratcher hits the floor just ahead of him; the shockwave rolls out from there
+    const fx = Math.cos(p.facingAngle);
+    const fy = Math.sin(p.facingAngle);
+    const center = { x: p.pos.x + fx * p.radius * 1.4, y: p.pos.y + fy * p.radius * 1.4 };
+    const radius = Math.max(40, this.config.rampageSlamRadius);
+    let hit = false;
+    for (const o of this.players) {
+      if (o.id === p.id || o.hp <= 0) continue;
+      // It's a floor shockwave: cats on another surface or mid-leap above it are safe
+      if (Math.abs(o.groundZ - p.z) > 20 || o.z - o.groundZ > R.slamDodgeHeight) continue;
+      const dx = o.pos.x - center.x;
+      const dy = o.pos.y - center.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist - o.radius > radius) continue;
+      if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(center, o.pos, obs))) {
+        continue;
+      }
+      hit = true;
+      const dirX = dist > 1 ? dx / dist : fx;
+      const dirY = dist > 1 ? dy / dist : fy;
+      // Strongest near the impact
+      const falloff = 1 - 0.45 * Math.min(1, dist / radius);
+      const immune = this.hasDamageImmunity(o);
+      const kb = R.slamKnockback * falloff;
+      this.damagePlayer(o, this.config.rampageSlamDamage, dirX * kb, dirY * kb, 'slam', p);
+      if (immune) continue;
+      o.bonkedCount += 1;
+      o.hitstunTimer = Math.max(o.hitstunTimer, R.slamStun);
+      if (o.meleePhase === 'windup') {
+        o.meleePhase = 'idle';
+        o.meleePhaseTimer = 0;
+      }
+      o.isEating = false;
+      o.eatingTreatId = null;
+      o.eatingFeeder = false;
+    }
+    if (hit) this.hitstopTimer = Math.max(this.hitstopTimer, 0.09);
+    this.slamWaves.push({
+      id: this.nextEntityId++,
+      ownerId: p.id,
+      pos: center,
+      z: p.z,
+      angle: p.facingAngle,
+      radius,
+      timer: 0,
+      duration: R.slamWaveTime + 0.5,
+      hit,
+    });
+    // Dust ring and a burst of cardboard as the scratcher snaps
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2 + Math.random() * 0.2;
+      const spd = 180 + Math.random() * 120;
+      this.particles.push({
+        pos: { x: center.x + Math.cos(a) * 10, y: center.y + Math.sin(a) * 10 },
+        z: p.z + 3,
+        vel: { x: Math.cos(a) * spd, y: Math.sin(a) * spd },
+        radius: 4 + Math.random() * 4,
+        color: '#e6dccb',
+        alpha: 0.75,
+        timer: 0,
+        duration: 0.4 + Math.random() * 0.25,
+      });
+    }
+    this.spawnBurstParticles(center, '#c8955a', 16, 260, p.z + 14);
+    this.spawnBurstParticles(center, '#8a5a2b', 8, 200, p.z + 14);
+    this.sounds.onRampageSlam?.(this.soundAt(center, p), hit);
+  }
+
+  // ---------------------------------------------------------------------------
   // Maki's Scaredy Pee
   // ---------------------------------------------------------------------------
 
@@ -3400,9 +3561,13 @@ export class GameEngine {
     attacker?: PlayerState
   ): void {
     // A cat mid-skill is planted: it still takes damage but can't be knocked around
-    if (isPlantedSkill(target.skillActive)) {
+    if (isPlantedNow(target)) {
       knockbackX = 0;
       knockbackY = 0;
+    } else if (target.skillActive === 'scratcher-rampage') {
+      // A giant Mocha barely budges
+      knockbackX *= SCRATCHER_RAMPAGE.knockbackTaken;
+      knockbackY *= SCRATCHER_RAMPAGE.knockbackTaken;
     }
     // Scaredy Pee: any hit (even one the shield blocks) scares Maki into peeing on the spot
     if (target.skillActive === 'scare-pee' && target.hp > 0) {
@@ -3437,7 +3602,7 @@ export class GameEngine {
     target.pawHoldTimer = 0;
     target.hurtFlashTimer = 0.16;
     this.addSkillMeter(target, dealt * this.config.skillMeterPerDamageTaken);
-    if (attacker && cause !== 'hairball' && cause !== 'hiss') {
+    if (attacker && cause !== 'hairball' && cause !== 'hiss' && cause !== 'scratcher' && cause !== 'slam') {
       this.addSkillMeter(attacker, dealt * this.config.skillMeterPerDamageDealt);
     }
     target.vel.x += knockbackX;
@@ -3469,9 +3634,21 @@ export class GameEngine {
       const ny = dy / dist;
       const overlap = minDist - dist;
       // A cat mid-skill is planted, so the other cat takes the whole push
-      const p0Planted = isPlantedSkill(p0.skillActive);
-      const p1Planted = isPlantedSkill(p1.skillActive);
-      const w0 = p0Planted === p1Planted ? 0.5 : p0Planted ? 0 : 1;
+      const p0Planted = isPlantedNow(p0);
+      const p1Planted = isPlantedNow(p1);
+      // A giant Mocha shoulders the other cat aside (takes only a sliver of the push)
+      const p0Giant = !p0Planted && p0.skillActive === 'scratcher-rampage';
+      const p1Giant = !p1Planted && p1.skillActive === 'scratcher-rampage';
+      const w0 =
+        p0Planted === p1Planted
+          ? p0Giant === p1Giant
+            ? 0.5
+            : p0Giant
+              ? 0.15
+              : 0.85
+          : p0Planted
+            ? 0
+            : 1;
       const w1 = 1 - w0;
 
       p0.pos.x -= nx * overlap * w0;
@@ -4584,6 +4761,8 @@ export class GameEngine {
   private updateVisualEffects(dt: number): void {
     for (const w of this.hissWaves) w.timer += dt;
     this.hissWaves = this.hissWaves.filter((w) => w.timer < w.duration);
+    for (const w of this.slamWaves) w.timer += dt;
+    this.slamWaves = this.slamWaves.filter((w) => w.timer < w.duration);
 
     for (const s of this.slashes) {
       s.timer += dt;
