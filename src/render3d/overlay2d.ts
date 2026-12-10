@@ -6,6 +6,7 @@ import {
   ClashEffect,
   ExplosionEffect,
   FoodNoticeEvent,
+  PlayerState,
   PropBreakEvent,
   ShieldBlockEvent,
   SpaceHeaterEntity,
@@ -264,6 +265,27 @@ export class Overlay2DHud {
     ctx.restore();
   }
 
+  /** Yolo's Shadow Clones: smoothly dims the entire room into midnight shadow. */
+  private drawShadowDim(
+    ctx: CanvasRenderingContext2D,
+    cw: number,
+    ch: number,
+    shadowDim: number
+  ): void {
+    if (shadowDim <= 0.005) return;
+    const cx = cw * 0.5;
+    const cy = ch * 0.5;
+    const outerR = Math.hypot(cx, cy) * 1.05;
+    const g = ctx.createRadialGradient(cx, cy, outerR * 0.22, cx, cy, outerR);
+    g.addColorStop(0, `rgba(6, 8, 22, ${0.36 * shadowDim})`);
+    g.addColorStop(0.65, `rgba(5, 7, 20, ${0.52 * shadowDim})`);
+    g.addColorStop(1, `rgba(3, 4, 14, ${0.68 * shadowDim})`);
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.restore();
+  }
+
   /** Heart eyes over charmed cats, little hearts floating toward the star, and a countdown. */
   private drawCharmed(
     ctx: CanvasRenderingContext2D,
@@ -310,7 +332,7 @@ export class Overlay2DHud {
         ctx.fill();
       }
       // Countdown badge over the HP bar
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi'].includes(p.breed);
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi', 'yolo'].includes(p.breed);
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
@@ -990,7 +1012,9 @@ export class Overlay2DHud {
     engine: GameEngine,
     cameraRig: ObliqueOrthoCameraRig,
     view: View,
-    sitAmounts?: [number, number]
+    sitAmounts?: [number, number],
+    cloneSitAmounts?: ReadonlyMap<number, number>,
+    shadowDim = 0
   ): void {
     const ctx = this.ctx;
     const cw = this.canvas.width;
@@ -1001,8 +1025,9 @@ export class Overlay2DHud {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
 
-    // 0. Spotlight Charm: dim the room around the stage
+    // 0. Spotlight Charm: dim the room around the stage; Shadow Clones: dim the entire room
     this.drawStageDim(ctx, engine, cameraRig, cw, ch);
+    this.drawShadowDim(ctx, cw, ch, shadowDim);
 
     // 1. Minimal, contextual overhead character status:
     //    - Always visible: Player tag + HP bar + 3 Toy Spring pips
@@ -1010,9 +1035,21 @@ export class Overlay2DHud {
     //      Skill Orb (only when 100% ready, charging, or active).
     //    - Active buffs (Zoomies / Nine Lives) and Healing Pack (worn medical backpack)
     //      are shown purely diegetically on the 3D cat.
+    //    - Yolo's Shadow Clones render through the exact same status bar loop so they are
+    //      visually indistinguishable from real Yolo!
     const nowSec = performance.now() / 1000;
-    for (const p of engine.players) {
-      const sit = sitAmounts ? sitAmounts[p.id] : 0;
+    const statusEntries: { p: PlayerState; sit: number }[] = engine.players.map((p) => ({
+      p,
+      sit: sitAmounts ? sitAmounts[p.id] : 0,
+    }));
+    for (const clone of engine.shadowClones) {
+      if (!clone.alive) continue;
+      statusEntries.push({
+        p: clone.state,
+        sit: cloneSitAmounts?.get(clone.id) ?? 0,
+      });
+    }
+    for (const { p, sit } of statusEntries) {
       const isGlbCat =
         p.breed === 'milky' ||
         p.breed === 'maki' ||
@@ -1021,7 +1058,8 @@ export class Overlay2DHud {
         p.breed === 'mocha' ||
         p.breed === 'coco' ||
         p.breed === 'pico' ||
-        p.breed === 'didi';
+        p.breed === 'didi' ||
+        p.breed === 'yolo';
       const breedScale = BREEDS[p.breed].scale;
       const baseOverhead =
         p.hp <= 0 ? 52 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit;
@@ -1698,7 +1736,7 @@ export class Overlay2DHud {
       }
 
       // Badge: swapped arrows with a draining ring and seconds left
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi'].includes(p.breed);
+      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi', 'yolo'].includes(p.breed);
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
       const over =
         p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
@@ -1862,6 +1900,7 @@ export class Overlay2DHud {
     const bunny = kind === 'bunny-kick';
     const yowl = kind === 'zoomies-yowl';
     const heater = kind === 'space-heater';
+    const shadow = kind === 'shadow-clones';
     const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
     g.addColorStop(
       0,
@@ -1879,6 +1918,8 @@ export class Overlay2DHud {
                   ? '#fff9db'
                   : heater
                     ? '#fff5e6'
+                    : shadow
+                      ? '#fef9c3'
                     : '#ffffff'
     );
     g.addColorStop(
@@ -1897,6 +1938,8 @@ export class Overlay2DHud {
                   ? '#ffb703'
                   : heater
                     ? '#ff7a3d'
+                    : shadow
+                      ? '#facc15'
                     : '#d9d0c4'
     );
     g.addColorStop(
@@ -1915,6 +1958,8 @@ export class Overlay2DHud {
                   ? '#e85d04'
                   : heater
                     ? '#d62828'
+                    : shadow
+                      ? '#7c3aed'
                     : '#8b857e'
     );
     ctx.fillStyle = g;

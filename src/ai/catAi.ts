@@ -271,7 +271,20 @@ export class CatAiBrain {
 
     const prof = AI_PROFILES[this.difficulty];
     const me = engine.players[this.id];
-    const opp = engine.players[this.id === 0 ? 1 : 0];
+    const realOpp = engine.players[this.id === 0 ? 1 : 0];
+    // AI cannot see through Yolo's Shadow Clones: treats the nearest living decoy/real Yolo as target!
+    let opp = realOpp;
+    if (engine.shadowClones.length > 0 && realOpp.hp > 0) {
+      let bestDist = dist(me.pos, realOpp.pos);
+      for (const cl of engine.shadowClones) {
+        if (!cl.alive || cl.ownerId === this.id) continue;
+        const cd = dist(me.pos, cl.state.pos);
+        if (cd < bestDist) {
+          bestDist = cd;
+          opp = cl.state;
+        }
+      }
+    }
 
     // Dead, round over, or charmed: idle
     if (engine.winnerId !== null || me.hp <= 0 || me.charmTimer > 0) {
@@ -918,6 +931,9 @@ export class CatAiBrain {
           !engine.spaceHeaters.some((h) => h.ownerId === me.id) &&
           (me.hp < engine.config.maxHp * 0.9 || me.energy < 80 || dOpp > 120)
         );
+      case 'shadow-clones':
+        // Split into 3 identical Yolos once within mid-range combat distance
+        return dOpp <= 420;
     }
   }
 

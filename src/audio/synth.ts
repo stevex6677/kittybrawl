@@ -498,4 +498,19 @@ export const synth = {
     tone(ctx, out, 'sine', 587, 740, 0.16, 0.035);
     tone(ctx, out, 'triangle', 880, 1046, 0.14, 0.022, 0.04);
   },
+
+  /** Yolo's Shadow Clones: lights-out sub-drop + billowing dark smoke whoosh + twin golden chimes */
+  shadowClonesStart(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 190, 48, 0.42, 0.24);
+    noiseBurst(ctx, out, 0.38, 'bandpass', 1400, 280, 0.19, 1.3);
+    tone(ctx, out, 'triangle', 523, 659, 0.22, 0.07, 0.05);
+    tone(ctx, out, 'sine', 784, 1046, 0.24, 0.055, 0.11);
+  },
+
+  /** Shadow Clone shattered: crisp smoky pop + quick descending shadow shimmer */
+  shadowClonePop(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.16, 'bandpass', 1900, 380, 0.17, 1.5);
+    tone(ctx, out, 'triangle', 460, 145, 0.15, 0.13);
+    tone(ctx, out, 'sine', 880, 330, 0.18, 0.06, 0.02);
+  },
 };
