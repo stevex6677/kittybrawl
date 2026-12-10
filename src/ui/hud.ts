@@ -60,12 +60,11 @@ export class Hud {
           : '📷 Cam (Right)';
     }
 
-    const gpIdx = this.input.getBindings()[id].gamepad.gamepadIndex;
-    const pad =
-      gpIdx !== null
-        ? this.input.getConnectedGamepads().find((p) => p.index === gpIdx)
-        : undefined;
-    return pad ? `🎮 Pad ${pad.index}` : '⌨ Keyboard';
+    const summary = this.input.getPlayerDeviceSummary(id);
+    if (summary.kind === 'gamepad') {
+      return summary.connected ? `🎮 ${summary.shortLabel}` : `⚠ ${summary.shortLabel}`;
+    }
+    return `⌨ ${summary.shortLabel}`;
   }
 
   update(): void {

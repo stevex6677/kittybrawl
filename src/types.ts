@@ -270,6 +270,21 @@ export type BindableAction =
   | 'left'
   | 'right';
 
+export type KeyboardPresetId = 'wasd' | 'arrows';
+
+export type StickRotationMode = 'auto' | 'manual';
+
+export type InputDeviceSelection =
+  | { kind: 'keyboard'; preset: KeyboardPresetId }
+  | {
+      kind: 'gamepad';
+      gamepadIndex: number;
+      /** Hardware ID remembered across disconnects/replugs so controllers auto-reattach. */
+      preferredId?: string;
+      /** Friendly display name snapshot shown if the controller is temporarily disconnected. */
+      preferredName?: string;
+    };
+
 export interface KeyboardBindings {
   up: string;
   down: string;
@@ -284,9 +299,11 @@ export interface KeyboardBindings {
 }
 
 export interface GamepadBindings {
-  /** Index into navigator.getGamepads(), or null for auto/none */
+  /** Legacy/active gamepad slot mirror (kept in sync with PlayerBindings.device) */
   gamepadIndex: number | null;
-  /** Rotation offset in radians for sideways single Joy-Con calibration */
+  /** 'auto' rotates raw HID single Joy-Cons sideways automatically; 'manual' uses stickRotationRad */
+  stickRotationMode: StickRotationMode;
+  /** Manual rotation offset in radians for sideways single Joy-Con calibration */
   stickRotationRad: number;
   /** Optional button indices for directional facing (D-pad / sideways face buttons) */
   dpadUp: number | null;
@@ -303,8 +320,17 @@ export interface GamepadBindings {
 }
 
 export interface PlayerBindings {
+  /** Explicit input device chosen by this player (Keyboard WASD, Keyboard Arrows, or a specific gamepad). */
+  device: InputDeviceSelection;
+  /** True when the player manually chose Keyboard over available controllers (prevents auto-override). */
+  keyboardPinned?: boolean;
   keyboard: KeyboardBindings;
   gamepad: GamepadBindings;
+}
+
+export interface InputSettingsBundle {
+  keyboardPresets: Record<KeyboardPresetId, KeyboardBindings>;
+  players: [PlayerBindings, PlayerBindings];
 }
 
 export interface PlayerState {

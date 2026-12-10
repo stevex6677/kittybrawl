@@ -2,13 +2,14 @@ import { AiManager } from '../ai';
 import { ARENA_MAPS } from '../arena';
 import { AudioVolumes, SoundEffects } from '../audio';
 import { GameEngine } from '../engine';
+import { renderDeviceSvg } from '../input/gamepadProfiles';
 import { GestureController } from '../input/gesture';
 import { InputManager } from '../input/inputManager';
 import { BREED_ORDER, BREEDS, drawCatPortrait } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { QualityPreset } from '../render3d/prefs';
 import { readStorage, readStorageJson, writeStorage, writeStorageJson } from '../storage';
-import { CatBreed, PlayerId } from '../types';
+import { CatBreed, InputDeviceSelection, PlayerId } from '../types';
 import { byId, setSwitch } from './dom';
 import { renderHowToPlay } from './howToPlay';
 import { Hud } from './hud';
@@ -19,11 +20,12 @@ const BREEDS_STORAGE_KEY = 'kitty_brawl_breeds_v1';
 const TELEMETRY_STORAGE_KEY = 'kitty_brawl_show_telemetry';
 const MENU_TAB_STORAGE_KEY = 'kitty_brawl_menu_tab';
 
-/** Pause-menu sections, in nav order (Q/E and LB/RB cycle through these). */
-const MENU_TABS = ['fighters', 'arena', 'options', 'howto'] as const;
-type MenuTab = (typeof MENU_TABS)[number];
+/** Pause-menu sections, in nav order (Q/E and LB/RB or SL/SR cycle through these). */
+export const MENU_TABS = ['fighters', 'controllers', 'arena', 'options', 'howto'] as const;
+export type MenuTab = (typeof MENU_TABS)[number];
 const MENU_TAB_TITLES: Record<MenuTab, string> = {
   fighters: 'Fighters',
+  controllers: 'Controllers',
   arena: 'Arena',
   options: 'Options',
   howto: 'How to Play',
@@ -57,12 +59,14 @@ export interface PauseMenuDeps {
   render3d: Render3DController;
   hud: Hud;
   ai: AiManager;
-  openModal: (which: 'settings' | 'controls') => void;
+  openModal: (which: 'settings') => void;
   closeModals: () => void;
   isModalOpen: () => boolean;
+  onTabChange?: (tab: MenuTab) => void;
+  onMenuClose?: () => void;
 }
 
-/** Tabbed pause menu: Fighters (up to 6 player slots), Arena, Options, How to Play. */
+/** Tabbed pause menu: Fighters (up to 6 player slots), Controllers, Arena, Options, How to Play. */
 export class PauseMenu {
   private readonly root = byId('pause-menu');
   private readonly pageTitle = byId('gm-page-title');
@@ -75,15 +79,18 @@ export class PauseMenu {
   private readonly qualitySeg = byId('quality-seg');
   private readonly howTo = byId('controls-hint-bar');
   private readonly menuTip = byId('menu-tip');
+  private readonly devicePopover = byId('slot-device-popover');
 
   private open = false;
   private tab: MenuTab = 'fighters';
   /** Player whose cat the Fighters roster currently assigns. */
   private rosterPid: PlayerId = 0;
+  private popoverPid: PlayerId | null = null;
+  private slotDeviceBtns = new Map<PlayerId, HTMLButtonElement>();
   private padPrev = new Map<number, boolean[]>();
 
   constructor(private readonly deps: PauseMenuDeps) {
-    const { engine } = deps;
+    const { engine, input } = deps;
 
     const savedBreeds = loadBreeds();
     savedBreeds?.forEach((breed, id) => engine.setBreed(id as PlayerId, breed));
@@ -95,6 +102,12 @@ export class PauseMenu {
     byId('btn-resume').addEventListener('click', () => this.close());
     this.root.addEventListener('click', (e) => {
       if (e.target === this.root) this.close();
+      else if (
+        this.popoverPid !== null &&
+        !this.devicePopover.contains(e.target as Node)
+      ) {
+        this.closeDevicePopover();
+      }
     });
     byId('btn-restart').addEventListener('click', () => {
       engine.resetRound(false);
@@ -103,6 +116,16 @@ export class PauseMenu {
     byId('btn-reset-match-menu').addEventListener('click', () => {
       engine.resetRound(true);
       this.close();
+    });
+
+    input.onChange(() => {
+      if (this.open) {
+        this.renderPlayerSlots();
+        this.refreshHowTo();
+        if (this.popoverPid !== null) {
+          this.closeDevicePopover();
+        }
+      }
     });
 
     this.initTabs();
@@ -116,6 +139,15 @@ export class PauseMenu {
     return this.open;
   }
 
+  getTab(): MenuTab {
+    return this.tab;
+  }
+
+  openToTab(tab: MenuTab): void {
+    this.setTab(tab);
+    if (!this.open) this.openMenu();
+  }
+
   toggle(): void {
     if (this.deps.isModalOpen()) return;
     if (this.open) this.close();
@@ -123,11 +155,13 @@ export class PauseMenu {
   }
 
   close(): void {
+    this.closeDevicePopover();
     if (this.deps.isModalOpen()) this.deps.closeModals();
     this.open = false;
     this.root.classList.add('hidden');
     this.deps.engine.paused = false;
     this.deps.input.inputBlocked = false;
+    this.deps.onMenuClose?.();
     (document.activeElement as HTMLElement | null)?.blur?.();
   }
 
@@ -143,10 +177,31 @@ export class PauseMenu {
     renderHowToPlay(this.howTo, engine, input, gesture);
   }
 
-  /** Called every frame while open: LB/RB cycle tabs (Start/+ resume is handled by the main loop). */
+  /** Re-renders Fighters slots (e.g. when AI mode changes externally). */
+  refreshFighters(): void {
+    if (this.open) {
+      this.renderFighters();
+      this.renderScoreboard();
+    }
+  }
+
+  /** Called every frame while open: LB/RB (or SL/SR on Joy-Con) cycle tabs; pulses active player device pills. */
   update(): void {
     if (!this.open || this.deps.isModalOpen() || this.deps.input.isCapturing()) return;
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+
+    // Subtle live pulse on Fighters player slot device buttons when that player's controller is active
+    if (this.tab === 'fighters' && this.slotDeviceBtns.size > 0) {
+      const pads = this.deps.input.getConnectedGamepads();
+      for (const [pid, btn] of this.slotDeviceBtns) {
+        const dev = this.deps.input.getPlayerDevice(pid);
+        const active =
+          dev.kind === 'gamepad' &&
+          Boolean(pads.find((p) => p.index === dev.gamepadIndex)?.isActive);
+        btn.classList.toggle('live-pulse', active);
+      }
+    }
+
+    const pads = this.deps.input.getAllLiveGamepads();
     for (const gp of pads) {
       if (!gp || !gp.connected) continue;
       const prev = this.padPrev.get(gp.index);
@@ -166,11 +221,13 @@ export class PauseMenu {
     engine.paused = true;
     input.inputBlocked = true;
     this.padPrev.clear();
+    this.closeDevicePopover();
     this.renderFighters();
     this.renderMapGrid();
     this.refreshHowTo();
     this.syncQualitySeg();
     this.renderScoreboard();
+    this.deps.onTabChange?.(this.tab);
     this.root.classList.remove('hidden');
     this.menuTip.classList.add('faded');
   }
@@ -191,7 +248,8 @@ export class PauseMenu {
     this.setTab(this.tab);
   }
 
-  private setTab(tab: MenuTab): void {
+  setTab(tab: MenuTab): void {
+    this.closeDevicePopover();
     this.tab = tab;
     this.root.querySelectorAll<HTMLElement>('[data-menu-tab]').forEach((btn) => {
       const on = btn.dataset.menuTab === tab;
@@ -203,6 +261,7 @@ export class PauseMenu {
     });
     this.pageTitle.textContent = MENU_TAB_TITLES[tab];
     writeStorage(MENU_TAB_STORAGE_KEY, tab);
+    this.deps.onTabChange?.(tab);
   }
 
   // ---------------------------------------------------------------------------
@@ -245,7 +304,7 @@ export class PauseMenu {
 
     byId('btn-settings').addEventListener('click', () => openModal('settings'));
     for (const id of ['btn-controls', 'btn-controls-howto']) {
-      byId(id).addEventListener('click', () => openModal('controls'));
+      byId(id).addEventListener('click', () => this.setTab('controllers'));
     }
   }
 
@@ -318,9 +377,11 @@ export class PauseMenu {
 
   /** Active players first, then locked placeholders up to MAX_PLAYER_SLOTS. */
   private renderPlayerSlots(): void {
-    const { engine, hud, ai } = this.deps;
+    const { engine, input, ai } = this.deps;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.playerSlots.innerHTML = '';
+    this.slotDeviceBtns.clear();
+
     for (let i = 0; i < MAX_PLAYER_SLOTS; i++) {
       if (i >= engine.players.length) {
         const locked = document.createElement('button');
@@ -389,6 +450,7 @@ export class PauseMenu {
         btn.textContent = label;
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
+          this.closeDevicePopover();
           ai.setAi(id, wantAi ? ai.getLastDifficulty(id) : null);
           this.renderFighters();
           this.renderScoreboard();
@@ -397,10 +459,10 @@ export class PauseMenu {
       };
       ctrlSeg.append(makeCtrlBtn('Human', false), makeCtrlBtn('🤖 AI', true));
 
-      // AI difficulty sub-toggle (Easy / Smart) shown when AI is active
-      let diffSeg: HTMLDivElement | null = null;
+      // Sub-row: AI difficulty (if AI) OR interactive Input Device selector button (if Human)
+      let subControl: HTMLElement;
       if (isAi) {
-        diffSeg = document.createElement('div');
+        const diffSeg = document.createElement('div');
         diffSeg.className = 'slot-diff-seg';
         diffSeg.setAttribute('role', 'radiogroup');
         diffSeg.setAttribute('aria-label', `P${i + 1} AI difficulty`);
@@ -421,25 +483,46 @@ export class PauseMenu {
           return btn;
         };
         diffSeg.append(makeDiffBtn('Easy', 'easy'), makeDiffBtn('Smart', 'smart'));
+        subControl = diffSeg;
+      } else {
+        const summary = input.getPlayerDeviceSummary(id);
+        const devBtn = document.createElement('button');
+        devBtn.type = 'button';
+        devBtn.className =
+          'slot-device-btn' +
+          (summary.kind === 'gamepad' ? ' is-pad' : '') +
+          (!summary.connected ? ' is-offline' : '') +
+          (this.popoverPid === id ? ' open' : '');
+        devBtn.style.setProperty('--dev-accent', summary.accentColor);
+        devBtn.title = `Input: ${summary.label} — click to switch device`;
+        devBtn.innerHTML = `
+          <span class="slot-device-icon">${renderDeviceSvg(summary.svgKind, 18)}</span>
+          <span class="slot-device-label">${summary.shortLabel}</span>
+          <span class="slot-device-caret">▾</span>
+        `;
+        devBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.popoverPid === id) {
+            this.closeDevicePopover();
+          } else {
+            this.openDevicePopover(id, devBtn);
+          }
+        });
+        this.slotDeviceBtns.set(id, devBtn);
+        subControl = devBtn;
       }
 
       const meta = document.createElement('div');
       meta.className = 'slot-meta';
-      const inputLabel = document.createElement('span');
-      inputLabel.className = 'slot-input';
-      inputLabel.textContent = isAi
-        ? aiDiff === 'easy'
-          ? '🤖 Easy'
-          : '🤖 Smart'
-        : hud.inputLabel(id);
       const wins = document.createElement('span');
       wins.className = 'slot-wins';
-      wins.textContent = `★ ${player.wins}`;
-      meta.append(inputLabel, wins);
+      wins.textContent = `★ ${player.wins} win${player.wins === 1 ? '' : 's'}`;
+      meta.appendChild(wins);
 
-      if (diffSeg) slot.append(tag, art, name, ctrlSeg, diffSeg, meta);
-      else slot.append(tag, art, name, ctrlSeg, meta);
+      slot.append(tag, art, name, ctrlSeg, subControl, meta);
+
       const selectSlot = () => {
+        this.closeDevicePopover();
         this.rosterPid = id;
         this.renderFighters();
       };
@@ -451,6 +534,166 @@ export class PauseMenu {
         }
       });
       this.playerSlots.appendChild(slot);
+    }
+  }
+
+  private openDevicePopover(pid: PlayerId, anchor: HTMLElement): void {
+    const { input } = this.deps;
+    const pads = input.getConnectedGamepads();
+    this.popoverPid = pid;
+
+    this.devicePopover.innerHTML = '';
+    this.devicePopover.style.setProperty('--pc', PLAYER_COLORS[pid]);
+
+    const head = document.createElement('div');
+    head.className = 'dev-pop-head';
+    head.innerHTML = `<span class="dev-pop-badge">P${pid + 1}</span><span>Choose Input Device</span>`;
+    this.devicePopover.appendChild(head);
+
+    const list = document.createElement('div');
+    list.className = 'dev-pop-list';
+
+    const addOpt = (
+      device: InputDeviceSelection,
+      svgKind: Parameters<typeof renderDeviceSvg>[0],
+      label: string,
+      accent: string
+    ) => {
+      const owner = input.getDeviceOwner(device);
+      const selected = owner === pid;
+      const ownedByOther = owner !== null && owner !== pid;
+
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'dev-pop-item' + (selected ? ' active' : '');
+      item.style.setProperty('--opt-accent', accent);
+      const rightTag = selected
+        ? '<span class="dev-pop-tag active">✓</span>'
+        : ownedByOther
+          ? `<span class="dev-pop-tag swap" style="--other-pc:${PLAYER_COLORS[owner]}">⇄ P${owner + 1}</span>`
+          : '';
+      item.innerHTML = `
+        <span class="dev-pop-icon">${renderDeviceSvg(svgKind, 20)}</span>
+        <span class="dev-pop-label">${label}</span>
+        ${rightTag}
+      `;
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        input.assignDevice(pid, device);
+        this.closeDevicePopover();
+      });
+      list.appendChild(item);
+    };
+
+    addOpt({ kind: 'keyboard', preset: 'wasd' }, 'keyboard-wasd', 'Keyboard (WASD)', '#ffd166');
+    addOpt(
+      { kind: 'keyboard', preset: 'arrows' },
+      'keyboard-arrows',
+      'Keyboard (Arrows)',
+      '#7dd3fc'
+    );
+
+    for (const pad of pads) {
+      addOpt(
+        {
+          kind: 'gamepad',
+          gamepadIndex: pad.index,
+          preferredId: pad.id,
+          preferredName: pad.displayName,
+        },
+        pad.profile.kind,
+        pad.displayName,
+        pad.profile.accentColor
+      );
+    }
+
+    if (pads.length === 0) {
+      const tip = document.createElement('div');
+      tip.className = 'dev-pop-empty';
+      tip.textContent = input.isWebHidSupported()
+        ? 'Press any button to wake a standard pad, or connect a Switch / 3rd-party Bluetooth pad below.'
+        : 'Connect a Switch / game controller & press any button to wake it';
+      list.appendChild(tip);
+    }
+
+    if (input.isWebHidSupported()) {
+      const hidItem = document.createElement('button');
+      hidItem.type = 'button';
+      hidItem.className = 'dev-pop-item hid-pair';
+      hidItem.innerHTML = `
+        <span class="dev-pop-icon">${renderDeviceSvg('switch-pro', 20)}</span>
+        <span class="dev-pop-label">+ Connect Switch / 3rd-Party Pad</span>
+      `;
+      hidItem.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.closeDevicePopover();
+        void input.pairSwitchController(pid);
+      });
+      list.appendChild(hidItem);
+    }
+
+    this.devicePopover.appendChild(list);
+
+    const foot = document.createElement('div');
+    foot.className = 'dev-pop-foot';
+
+    const quickJoin = document.createElement('button');
+    quickJoin.type = 'button';
+    quickJoin.className = 'dev-pop-action accent';
+    quickJoin.textContent = '⚡ Press Pad Button';
+    quickJoin.addEventListener('click', (e) => {
+      e.stopPropagation();
+      quickJoin.textContent = 'Press any button on controller…';
+      quickJoin.disabled = true;
+      input.startCapture(
+        (cap) => {
+          if (cap.source === 'gamepad') {
+            input.assignDevice(pid, { kind: 'gamepad', gamepadIndex: cap.gamepadIndex });
+          }
+          this.closeDevicePopover();
+        },
+        () => this.closeDevicePopover()
+      );
+    });
+
+    const openStudio = document.createElement('button');
+    openStudio.type = 'button';
+    openStudio.className = 'dev-pop-action';
+    openStudio.textContent = '⚙ Configure & Test…';
+    openStudio.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.closeDevicePopover();
+      this.setTab('controllers');
+    });
+
+    foot.append(quickJoin, openStudio);
+    this.devicePopover.appendChild(foot);
+
+    // Position popover neatly under the clicked button, clamped to viewport
+    this.devicePopover.classList.remove('hidden');
+    const anchorRect = anchor.getBoundingClientRect();
+    const popRect = this.devicePopover.getBoundingClientRect();
+    const margin = 12;
+    let left = anchorRect.left + anchorRect.width / 2 - popRect.width / 2;
+    left = Math.max(margin, Math.min(window.innerWidth - popRect.width - margin, left));
+    let top = anchorRect.bottom + 8;
+    if (top + popRect.height > window.innerHeight - margin) {
+      top = Math.max(margin, anchorRect.top - popRect.height - 8);
+    }
+    this.devicePopover.style.left = `${Math.round(left)}px`;
+    this.devicePopover.style.top = `${Math.round(top)}px`;
+
+    for (const [id, btn] of this.slotDeviceBtns) {
+      btn.classList.toggle('open', id === pid);
+    }
+  }
+
+  public closeDevicePopover(): void {
+    if (this.popoverPid === null) return;
+    this.popoverPid = null;
+    this.devicePopover.classList.add('hidden');
+    for (const btn of this.slotDeviceBtns.values()) {
+      btn.classList.remove('open');
     }
   }
 

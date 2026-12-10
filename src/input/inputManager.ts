@@ -1,10 +1,27 @@
 import {
+  GamepadBindings,
+  InputDeviceSelection,
+  InputSettingsBundle,
+  KeyboardBindings,
+  KeyboardPresetId,
   PlayerBindings,
   PlayerControlFrame,
   PlayerId,
+  StickRotationMode,
   Vec2,
 } from '../types';
-import { loadBindings, resetBindings, saveBindings } from '../config';
+import { loadInputBundle, resetInputBundle, saveInputBundle } from '../config';
+import {
+  decodeHidHatSwitch,
+  formatButtonForKind,
+  FormattedGamepadButton,
+  GamepadKind,
+  GamepadProfile,
+  getGamepadProfile,
+  rotateVec2,
+  rumbleGamepad,
+} from './gamepadProfiles';
+import { isWebHidSupported, SwitchWebHidBridge } from './switchWebHid';
 
 export type RebindCapture =
   | { source: 'keyboard'; code: string }
@@ -13,12 +30,43 @@ export type RebindCapture =
 export interface ConnectedGamepadInfo {
   index: number;
   id: string;
+  profile: GamepadProfile;
+  /** Friendly unique name (e.g. "Switch Pro", or "Switch Pro #2" when duplicates exist). */
+  displayName: string;
+  /** Compact name for player cards (e.g. "Joy-Con L", "Switch Pro"). */
+  shortName: string;
   buttonsPressed: number[];
+  /** Raw unrotated stick/hat vector. */
   stick: Vec2;
+  /** True when any button is held or stick is deflected past deadzone. */
+  isActive: boolean;
+  /** True when the browser exposes a vibrationActuator for haptic identify. */
+  canRumble: boolean;
 }
 
-const STICK_DEADZONE = 0.28;
+export interface PlayerDeviceSummary {
+  kind: 'keyboard' | 'gamepad';
+  preset?: KeyboardPresetId;
+  gamepadIndex?: number;
+  gamepadKind?: GamepadKind;
+  svgKind: GamepadKind | 'keyboard-wasd' | 'keyboard-arrows';
+  label: string;
+  shortLabel: string;
+  connected: boolean;
+  accentColor: string;
+}
+
+export interface HardwareNoticeEvent {
+  type: 'connected' | 'disconnected' | 'reconnected';
+  name: string;
+  kind: GamepadKind;
+  gamepadIndex: number;
+  assignedTo?: PlayerId;
+}
+
+const STICK_DEADZONE = 0.26;
 const BUTTON_PRESS_THRESHOLD = 0.45;
+const PLAYER_IDS: readonly PlayerId[] = [0, 1];
 
 export function formatKeyCode(code: string): string {
   if (code.startsWith('Key')) return code.slice(3);
@@ -30,50 +78,78 @@ export function formatKeyCode(code: string): string {
     ArrowRight: '→',
     ShiftLeft: 'L-Shift',
     ShiftRight: 'R-Shift',
+    ControlLeft: 'L-Ctrl',
+    ControlRight: 'R-Ctrl',
+    AltLeft: 'L-Alt',
+    AltRight: 'R-Alt',
     Space: 'Space',
     Comma: ',',
     Period: '.',
     Slash: '/',
     Semicolon: ';',
     Quote: "'",
+    BracketLeft: '[',
+    BracketRight: ']',
+    Minus: '-',
+    Equal: '=',
+    Backquote: '`',
     Enter: 'Enter',
+    Backspace: 'Bksp',
+    Tab: 'Tab',
   };
   return map[code] ?? code;
 }
 
-export function formatGamepadButton(btn: number | null): string {
-  if (btn === null) return 'Unbound';
-  const standardNames: Record<number, string> = {
-    0: 'Btn 0 (B / Cross)',
-    1: 'Btn 1 (A / Circle)',
-    2: 'Btn 2 (Y / Square)',
-    3: 'Btn 3 (X / Triangle)',
-    4: 'Btn 4 (L / SL)',
-    5: 'Btn 5 (R / SR)',
-    6: 'Btn 6 (ZL / LT)',
-    7: 'Btn 7 (ZR / RT)',
-    8: 'Btn 8 (- / Select)',
-    9: 'Btn 9 (+ / Start)',
-    10: 'Btn 10 (L-Stick)',
-    11: 'Btn 11 (R-Stick)',
-    12: 'D-Up (12)',
-    13: 'D-Down (13)',
-    14: 'D-Left (14)',
-    15: 'D-Right (15)',
+export function formatGamepadButton(
+  btn: number | null,
+  kind: GamepadKind = 'switch-pro'
+): string {
+  return formatButtonForKind(btn, kind).label;
+}
+
+export function formatGamepadButtonSpec(
+  btn: number | null,
+  kind: GamepadKind = 'switch-pro'
+): FormattedGamepadButton {
+  return formatButtonForKind(btn, kind);
+}
+
+function devicesEqual(a: InputDeviceSelection, b: InputDeviceSelection): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'keyboard' && b.kind === 'keyboard') return a.preset === b.preset;
+  if (a.kind === 'gamepad' && b.kind === 'gamepad') return a.gamepadIndex === b.gamepadIndex;
+  return false;
+}
+
+function applyRadialDeadzone(raw: Vec2, deadzone = STICK_DEADZONE): Vec2 {
+  const mag = Math.hypot(raw.x, raw.y);
+  if (mag < deadzone) return { x: 0, y: 0 };
+  const clamped = Math.min(1, mag);
+  const scaled = (clamped - deadzone) / (1 - deadzone);
+  return {
+    x: (raw.x / mag) * scaled,
+    y: (raw.y / mag) * scaled,
   };
-  return standardNames[btn] ?? `Btn ${btn}`;
 }
 
 export class InputManager {
-  private bindings: [PlayerBindings, PlayerBindings];
+  private bundle: InputSettingsBundle;
   private heldKeys = new Set<string>();
   private keyTapCounts = new Map<string, number>();
   private prevGamepadButtons = new Map<number, boolean[]>();
+  private prevMenuButton = new Map<number, boolean>();
+  /** Tracks last known connected pads so polling also notices connects/disconnects if events don't fire. */
+  private knownPadIds = new Map<number, { id: string; name: string; kind: GamepadKind }>();
 
   private captureCallback: ((capture: RebindCapture) => void) | null = null;
   private stickCalibrateCallback:
     | ((gamepadIndex: number, rawStick: Vec2) => void)
     | null = null;
+  private cancelCallback: (() => void) | null = null;
+
+  private changeListeners = new Set<() => void>();
+  private hardwareListeners = new Set<(ev: HardwareNoticeEvent) => void>();
+  private readonly webHid = new SwitchWebHidBridge();
 
   /**
    * Optional hook for camera/gesture input provider.
@@ -88,22 +164,254 @@ export class InputManager {
   public inputBlocked = false;
 
   constructor() {
-    this.bindings = loadBindings();
+    this.bundle = loadInputBundle();
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('gamepadconnected', this.onGamepadConnected);
+    window.addEventListener('gamepaddisconnected', this.onGamepadDisconnected);
+    this.webHid.onChange(() => {
+      this.syncKnownPads(this.rawGamepads());
+      this.emitChange();
+    });
+    // Apply controller-first priority immediately if any native pads are already connected at boot
+    this.syncKnownPads(this.rawGamepads());
   }
 
-  private prevMenuButton = new Map<number, boolean>();
+  public isWebHidSupported(): boolean {
+    return isWebHidSupported();
+  }
 
-  /** Rising edge of any controller's Start/+ button (toggles the pause menu). */
+  /**
+   * Opens the browser's WebHID Bluetooth/USB picker to connect Nintendo Switch or
+   * third-party Switch controllers (like Lic Pro Controller) that macOS/Gamepad API hide.
+   */
+  public async pairSwitchController(assignToPlayer?: PlayerId): Promise<number[]> {
+    const indices = await this.webHid.requestPairController();
+    this.syncKnownPads(this.rawGamepads());
+    if (indices.length > 0 && assignToPlayer !== undefined) {
+      this.assignDevice(assignToPlayer, { kind: 'gamepad', gamepadIndex: indices[0] });
+    } else if (indices.length > 0) {
+      this.buzzGamepad(indices[0]);
+      this.emitChange();
+    }
+    return indices;
+  }
+
+  public onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
+  }
+
+  public onHardwareEvent(listener: (ev: HardwareNoticeEvent) => void): () => void {
+    this.hardwareListeners.add(listener);
+    return () => this.hardwareListeners.delete(listener);
+  }
+
+  private emitChange(): void {
+    for (const fn of this.changeListeners) fn();
+  }
+
+  private emitHardwareEvent(ev: HardwareNoticeEvent): void {
+    for (const fn of this.hardwareListeners) fn(ev);
+  }
+
+  private onGamepadConnected = (e: GamepadEvent): void => {
+    this.handlePadConnected(e.gamepad);
+  };
+
+  private onGamepadDisconnected = (e: GamepadEvent): void => {
+    this.handlePadDisconnected(e.gamepad.index, e.gamepad);
+  };
+
+  private handlePadConnected(gp: Gamepad): void {
+    const profile = getGamepadProfile(gp);
+    const alreadyKnown = this.knownPadIds.has(gp.index);
+    this.knownPadIds.set(gp.index, { id: gp.id, name: profile.name, kind: profile.kind });
+
+    const pads = this.rawGamepads();
+
+    // 1. Re-attach if a player had previously used this exact controller (by index or hardware ID)
+    let assignedTo: PlayerId | undefined;
+    let wasReconnected = false;
+    for (const pid of PLAYER_IDS) {
+      const dev = this.bundle.players[pid].device;
+      if (dev.kind !== 'gamepad') continue;
+      if (dev.gamepadIndex === gp.index) {
+        dev.preferredId = gp.id;
+        dev.preferredName = profile.name;
+        this.bundle.players[pid].gamepad.gamepadIndex = gp.index;
+        assignedTo = pid;
+        wasReconnected = true;
+        break;
+      }
+      const oldSlotConnected = Boolean(this.findPadByIndex(pads, dev.gamepadIndex)?.connected);
+      if (!oldSlotConnected && dev.preferredId && dev.preferredId === gp.id) {
+        const other = (pid === 0 ? 1 : 0) as PlayerId;
+        const otherDev = this.bundle.players[other].device;
+        const ownedByOther = otherDev.kind === 'gamepad' && otherDev.gamepadIndex === gp.index;
+        if (!ownedByOther) {
+          dev.gamepadIndex = gp.index;
+          dev.preferredName = profile.name;
+          this.bundle.players[pid].gamepad.gamepadIndex = gp.index;
+          assignedTo = pid;
+          wasReconnected = true;
+          saveInputBundle(this.bundle);
+          break;
+        }
+      }
+    }
+
+    // 2. Controller-first priority: if no player owns this controller yet, automatically assign it
+    // to the first player (P1, then P2) who is on unpinned Keyboard or an offline controller.
+    if (assignedTo === undefined) {
+      const autoPid = this.autoAssignPadToOpenSlot(gp, pads);
+      if (autoPid !== undefined) {
+        assignedTo = autoPid;
+      }
+    }
+
+    if (!alreadyKnown) {
+      this.emitHardwareEvent({
+        type: wasReconnected ? 'reconnected' : 'connected',
+        name: profile.name,
+        kind: profile.kind,
+        gamepadIndex: gp.index,
+        assignedTo,
+      });
+    }
+    this.emitChange();
+  }
+
+  /**
+   * Assigns an unclaimed connected controller to the first eligible player slot (P1 -> P2):
+   * prefers players on unpinned Keyboard or whose previously assigned controller is offline.
+   */
+  private autoAssignPadToOpenSlot(
+    gp: Gamepad,
+    pads: readonly Gamepad[]
+  ): PlayerId | undefined {
+    // Already owned by a player?
+    for (const pid of PLAYER_IDS) {
+      const dev = this.bundle.players[pid].device;
+      if (dev.kind === 'gamepad' && dev.gamepadIndex === gp.index) return undefined;
+    }
+
+    const profile = getGamepadProfile(gp);
+    for (const pid of PLAYER_IDS) {
+      const player = this.bundle.players[pid];
+      const dev = player.device;
+      const eligible =
+        (dev.kind === 'keyboard' && !player.keyboardPinned) ||
+        (dev.kind === 'gamepad' && !this.findPadByIndex(pads, dev.gamepadIndex)?.connected);
+
+      if (eligible) {
+        this.applyDeviceDirect(pid, {
+          kind: 'gamepad',
+          gamepadIndex: gp.index,
+          preferredId: gp.id,
+          preferredName: profile.name,
+        });
+        player.keyboardPinned = false;
+        saveInputBundle(this.bundle);
+        return pid;
+      }
+    }
+    return undefined;
+  }
+
+  /** Ensures any unassigned connected controllers fill open P1/P2 slots in controller-first order. */
+  private autoAssignAllConnectedPads(pads: readonly Gamepad[]): boolean {
+    let changed = false;
+    for (const gp of pads) {
+      if (!gp || !gp.connected) continue;
+      if (this.autoAssignPadToOpenSlot(gp, pads) !== undefined) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private handlePadDisconnected(index: number, gp?: Gamepad): void {
+    const prev = this.knownPadIds.get(index);
+    const profile = gp ? getGamepadProfile(gp) : null;
+    const name = prev?.name ?? profile?.name ?? `Pad #${index + 1}`;
+    const kind: GamepadKind = prev?.kind ?? profile?.kind ?? 'generic';
+    this.knownPadIds.delete(index);
+    this.prevGamepadButtons.delete(index);
+    this.prevMenuButton.delete(index);
+
+    let assignedTo: PlayerId | undefined;
+    for (const pid of PLAYER_IDS) {
+      const dev = this.bundle.players[pid].device;
+      if (dev.kind === 'gamepad' && dev.gamepadIndex === index) {
+        assignedTo = pid;
+        break;
+      }
+    }
+
+    this.emitHardwareEvent({
+      type: 'disconnected',
+      name,
+      kind,
+      gamepadIndex: index,
+      assignedTo,
+    });
+    this.emitChange();
+  }
+
+  /** Returns all connected native Gamepad API pads plus WebHID virtual Switch pads. */
+  public getAllLiveGamepads(): Gamepad[] {
+    const out: Gamepad[] = [];
+    const native = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (let i = 0; i < native.length; i++) {
+      const gp = native[i];
+      if (gp && gp.connected) out.push(gp);
+    }
+    for (const vgp of this.webHid.getVirtualGamepads()) {
+      if (vgp.connected) out.push(vgp);
+    }
+    return out;
+  }
+
+  private rawGamepads(): readonly Gamepad[] {
+    return this.getAllLiveGamepads();
+  }
+
+  private findPadByIndex(pads: readonly Gamepad[], index: number): Gamepad | null {
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i].index === index) return pads[i];
+    }
+    return null;
+  }
+
+  /** Syncs known pads on poll so simulated or already-connected pads are discovered reliably. */
+  private syncKnownPads(pads: readonly (Gamepad | null)[]): void {
+    const liveIndices = new Set<number>();
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (!gp || !gp.connected) continue;
+      liveIndices.add(gp.index);
+      if (!this.knownPadIds.has(gp.index)) {
+        this.handlePadConnected(gp);
+      }
+    }
+    for (const idx of [...this.knownPadIds.keys()]) {
+      if (!liveIndices.has(idx)) {
+        this.handlePadDisconnected(idx);
+      }
+    }
+  }
+
+  /** Rising edge of any controller's Menu button (+ on Switch Pro/Joy-Con R, − or + on Joy-Con L). */
   public pollMenuPressed(): boolean {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pads = this.rawGamepads();
     let pressed = false;
     for (let i = 0; i < pads.length; i++) {
       const gp = pads[i];
       if (!gp || !gp.connected) continue;
-      const down = this.isButtonPressed(gp.buttons[9]);
+      const profile = getGamepadProfile(gp);
+      const down = profile.menuButtons.some((b) => this.isButtonPressed(gp.buttons[b]));
       if (down && !this.prevMenuButton.get(gp.index)) pressed = true;
       this.prevMenuButton.set(gp.index, down);
     }
@@ -111,17 +419,201 @@ export class InputManager {
   }
 
   public getBindings(): [PlayerBindings, PlayerBindings] {
-    return this.bindings;
+    return this.bundle.players;
+  }
+
+  public getKeyboardPreset(preset: KeyboardPresetId): KeyboardBindings {
+    return this.bundle.keyboardPresets[preset];
+  }
+
+  public getEffectiveKeyboardBindings(playerId: PlayerId): KeyboardBindings {
+    const dev = this.bundle.players[playerId].device;
+    const preset: KeyboardPresetId =
+      dev.kind === 'keyboard' ? dev.preset : playerId === 0 ? 'wasd' : 'arrows';
+    return this.bundle.keyboardPresets[preset];
+  }
+
+  public getPlayerDevice(playerId: PlayerId): InputDeviceSelection {
+    return this.bundle.players[playerId].device;
+  }
+
+  /** Finds which player currently owns a given device, or null if unassigned. */
+  public getDeviceOwner(device: InputDeviceSelection): PlayerId | null {
+    for (const pid of PLAYER_IDS) {
+      if (devicesEqual(this.bundle.players[pid].device, device)) return pid;
+    }
+    return null;
+  }
+
+  /**
+   * Assigns an input device to a player.
+   * If the other player already holds that device, swaps their devices cleanly so
+   * two players never collide on the same keyboard layout or controller.
+   */
+  public assignDevice(
+    playerId: PlayerId,
+    nextDevice: InputDeviceSelection,
+    options?: { rumble?: boolean }
+  ): void {
+    const otherId: PlayerId = playerId === 0 ? 1 : 0;
+    const prevSelf = structuredClone(this.bundle.players[playerId].device);
+    const prevOther = structuredClone(this.bundle.players[otherId].device);
+
+    const enriched: InputDeviceSelection = structuredClone(nextDevice);
+    if (enriched.kind === 'gamepad') {
+      const live = this.getConnectedGamepads().find((p) => p.index === enriched.gamepadIndex);
+      if (live) {
+        enriched.preferredId = live.id;
+        enriched.preferredName = live.displayName;
+      }
+    }
+
+    if (devicesEqual(prevSelf, enriched)) {
+      if (enriched.kind === 'gamepad' && options?.rumble !== false) {
+        this.buzzGamepad(enriched.gamepadIndex);
+      }
+      return;
+    }
+
+    // Swap if the other player owns the requested device
+    if (devicesEqual(prevOther, enriched)) {
+      this.applyDeviceDirect(otherId, prevSelf);
+      // If the other player got swapped onto keyboard, keep them eligible for future controllers unless pinned
+      if (prevSelf.kind === 'gamepad') {
+        this.bundle.players[otherId].keyboardPinned = false;
+      }
+    }
+    this.applyDeviceDirect(playerId, enriched);
+    // Explicitly picking Keyboard pins it so controller-first priority won't silently override the player's choice;
+    // picking a Controller clears the keyboard pin.
+    this.bundle.players[playerId].keyboardPinned = enriched.kind === 'keyboard';
+
+    saveInputBundle(this.bundle);
+    if (enriched.kind === 'gamepad' && options?.rumble !== false) {
+      this.buzzGamepad(enriched.gamepadIndex);
+    }
+    this.emitChange();
+  }
+
+  private applyDeviceDirect(playerId: PlayerId, device: InputDeviceSelection): void {
+    const p = this.bundle.players[playerId];
+    p.device = device;
+    if (device.kind === 'gamepad') {
+      p.gamepad.gamepadIndex = device.gamepadIndex;
+    } else {
+      p.gamepad.gamepadIndex = null;
+      p.keyboard = { ...this.bundle.keyboardPresets[device.preset] };
+    }
+  }
+
+  public setGamepadStickRotation(
+    playerId: PlayerId,
+    mode: StickRotationMode,
+    rad = 0
+  ): void {
+    const gp = this.bundle.players[playerId].gamepad;
+    gp.stickRotationMode = mode;
+    gp.stickRotationRad = mode === 'auto' ? 0 : rad;
+    saveInputBundle(this.bundle);
+    this.emitChange();
+  }
+
+  public rebindKeyboardPreset(
+    preset: KeyboardPresetId,
+    action: keyof KeyboardBindings,
+    code: string
+  ): void {
+    this.bundle.keyboardPresets[preset][action] = code;
+    for (const pid of PLAYER_IDS) {
+      const dev = this.bundle.players[pid].device;
+      if (dev.kind === 'keyboard' && dev.preset === preset) {
+        this.bundle.players[pid].keyboard = { ...this.bundle.keyboardPresets[preset] };
+      }
+    }
+    saveInputBundle(this.bundle);
+    this.emitChange();
+  }
+
+  public rebindGamepadAction(
+    playerId: PlayerId,
+    action:
+      | 'move'
+      | 'brake'
+      | 'dash'
+      | 'jump'
+      | 'melee'
+      | 'dart'
+      | 'dpadUp'
+      | 'dpadDown'
+      | 'dpadLeft'
+      | 'dpadRight',
+    buttonIndex: number
+  ): void {
+    this.bundle.players[playerId].gamepad[action] = buttonIndex;
+    saveInputBundle(this.bundle);
+    this.emitChange();
   }
 
   public updateBindings(next: [PlayerBindings, PlayerBindings]): void {
-    this.bindings = next;
-    saveBindings(this.bindings);
+    this.bundle.players = next;
+    saveInputBundle(this.bundle);
+    this.emitChange();
   }
 
   public resetToDefaults(): [PlayerBindings, PlayerBindings] {
-    this.bindings = resetBindings();
-    return this.bindings;
+    this.bundle = resetInputBundle();
+    // Controller-first priority: immediately assign any connected controllers to P1 / P2
+    this.autoAssignAllConnectedPads(this.rawGamepads());
+    this.emitChange();
+    return this.bundle.players;
+  }
+
+  /** Brief tactile buzz on a connected controller so players can identify which pad it is. */
+  public buzzGamepad(gamepadIndex: number): boolean {
+    const gp = this.findPadByIndex(this.rawGamepads(), gamepadIndex);
+    return rumbleGamepad(gp, 120, 0.28, 0.5);
+  }
+
+  public getPlayerDeviceSummary(playerId: PlayerId): PlayerDeviceSummary {
+    const dev = this.bundle.players[playerId].device;
+    if (dev.kind === 'keyboard') {
+      const isWasd = dev.preset === 'wasd';
+      return {
+        kind: 'keyboard',
+        preset: dev.preset,
+        svgKind: isWasd ? 'keyboard-wasd' : 'keyboard-arrows',
+        label: isWasd ? 'Keyboard (WASD)' : 'Keyboard (Arrows)',
+        shortLabel: isWasd ? 'WASD' : 'Arrows',
+        connected: true,
+        accentColor: isWasd ? '#ffd166' : '#7dd3fc',
+      };
+    }
+
+    const live = this.getConnectedGamepads().find((p) => p.index === dev.gamepadIndex);
+    if (live) {
+      return {
+        kind: 'gamepad',
+        gamepadIndex: live.index,
+        gamepadKind: live.profile.kind,
+        svgKind: live.profile.kind,
+        label: live.displayName,
+        shortLabel: live.shortName,
+        connected: true,
+        accentColor: live.profile.accentColor,
+      };
+    }
+
+    const fallbackName = dev.preferredName ?? `Pad #${dev.gamepadIndex + 1}`;
+    return {
+      kind: 'gamepad',
+      gamepadIndex: dev.gamepadIndex,
+      gamepadKind: 'generic',
+      svgKind: 'generic',
+      label: `${fallbackName} (Offline)`,
+      shortLabel: 'Offline',
+      connected: false,
+      accentColor: '#f59e0b',
+    };
   }
 
   public setGestureProvider(
@@ -132,21 +624,30 @@ export class InputManager {
     this.externalConfirmProvider = confirmProvider;
   }
 
-  public startCapture(cb: (capture: RebindCapture) => void): void {
+  public startCapture(
+    cb: (capture: RebindCapture) => void,
+    onCancel?: () => void
+  ): void {
     this.captureCallback = cb;
     this.stickCalibrateCallback = null;
+    this.cancelCallback = onCancel ?? null;
   }
 
   public startStickUpCalibration(
-    cb: (gamepadIndex: number, rawStick: Vec2) => void
+    cb: (gamepadIndex: number, rawStick: Vec2) => void,
+    onCancel?: () => void
   ): void {
     this.stickCalibrateCallback = cb;
     this.captureCallback = null;
+    this.cancelCallback = onCancel ?? null;
   }
 
   public cancelCapture(): void {
+    const onCancel = this.cancelCallback;
     this.captureCallback = null;
     this.stickCalibrateCallback = null;
+    this.cancelCallback = null;
+    onCancel?.();
   }
 
   public isCapturing(): boolean {
@@ -166,15 +667,18 @@ export class InputManager {
       return;
     }
 
-    if (this.captureCallback) {
+    if (this.captureCallback || this.stickCalibrateCallback) {
       e.preventDefault();
       if (e.code === 'Escape') {
         this.cancelCapture();
         return;
       }
-      const cb = this.captureCallback;
-      this.captureCallback = null;
-      cb({ source: 'keyboard', code: e.code });
+      if (this.captureCallback) {
+        const cb = this.captureCallback;
+        this.captureCallback = null;
+        this.cancelCallback = null;
+        cb({ source: 'keyboard', code: e.code });
+      }
       return;
     }
 
@@ -209,25 +713,72 @@ export class InputManager {
   };
 
   public getConnectedGamepads(): ConnectedGamepadInfo[] {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const list: ConnectedGamepadInfo[] = [];
+    const pads = this.rawGamepads();
+    const rawList: { gp: Gamepad; profile: GamepadProfile }[] = [];
+    const nameCounts = new Map<string, number>();
+
     for (let i = 0; i < pads.length; i++) {
       const gp = pads[i];
       if (!gp || !gp.connected) continue;
+      const profile = getGamepadProfile(gp);
+      rawList.push({ gp, profile });
+      nameCounts.set(profile.name, (nameCounts.get(profile.name) ?? 0) + 1);
+    }
+
+    const nameSeen = new Map<string, number>();
+    return rawList.map(({ gp, profile }) => {
+      const count = nameCounts.get(profile.name) ?? 1;
+      const ord = (nameSeen.get(profile.name) ?? 0) + 1;
+      nameSeen.set(profile.name, ord);
+      const displayName = count > 1 ? `${profile.name} #${ord}` : profile.name;
+      const shortName = count > 1 ? `${profile.shortName} #${ord}` : profile.shortName;
+
       const pressed: number[] = [];
       for (let b = 0; b < gp.buttons.length; b++) {
         if (this.isButtonPressed(gp.buttons[b])) {
           pressed.push(b);
         }
       }
-      list.push({
+      const stick = this.readRawStick(gp, profile);
+      const isActive = pressed.length > 0 || Math.hypot(stick.x, stick.y) >= STICK_DEADZONE;
+      const canRumble = Boolean(
+        (gp as Gamepad & { vibrationActuator?: { playEffect?: unknown } })
+          .vibrationActuator?.playEffect
+      );
+
+      return {
         index: gp.index,
         id: gp.id,
+        profile,
+        displayName,
+        shortName,
         buttonsPressed: pressed,
-        stick: this.readRawStick(gp),
-      });
-    }
-    return list;
+        stick,
+        isActive,
+        canRumble,
+      };
+    });
+  }
+
+  /** Effective stick rotation in radians for a player on a given gamepad profile. */
+  public getEffectiveStickRotationRad(
+    playerId: PlayerId,
+    profile: GamepadProfile
+  ): number {
+    const gpBind = this.bundle.players[playerId].gamepad;
+    return gpBind.stickRotationMode === 'manual'
+      ? gpBind.stickRotationRad
+      : profile.autoStickRotationRad;
+  }
+
+  /** Returns the post-rotation, deadzone-filtered movement vector for a player's gamepad (for live UI radar). */
+  public getEffectiveStickForPlayer(playerId: PlayerId): Vec2 {
+    const dev = this.bundle.players[playerId].device;
+    if (dev.kind !== 'gamepad') return { x: 0, y: 0 };
+    const gp = this.findPadByIndex(this.rawGamepads(), dev.gamepadIndex);
+    if (!gp || !gp.connected) return { x: 0, y: 0 };
+    const profile = getGamepadProfile(gp);
+    return this.readPlayerGamepadDirection(gp, profile, this.bundle.players[playerId].gamepad);
   }
 
   private isButtonPressed(btn: GamepadButton | undefined): boolean {
@@ -236,33 +787,79 @@ export class InputManager {
   }
 
   /**
-   * Reads primary stick (axes 0,1) or POV hat switch (axis 9 on some single Joy-Cons).
+   * Reads primary analog stick (axes 0,1) or POV hat switch (axis 9 on raw HID Joy-Cons / Switch Pro).
    */
-  private readRawStick(gp: Gamepad): Vec2 {
-    let x = gp.axes[0] ?? 0;
-    let y = gp.axes[1] ?? 0;
+  private readRawStick(gp: Gamepad, profile: GamepadProfile): Vec2 {
+    const ax = gp.axes[0] ?? 0;
+    const ay = gp.axes[1] ?? 0;
+    if (Math.hypot(ax, ay) >= STICK_DEADZONE) {
+      return { x: ax, y: ay };
+    }
 
-    // Fallback to POV hat switch (axis 9) used by some Bluetooth Joy-Con drivers
-    if (Math.hypot(x, y) < STICK_DEADZONE && gp.axes.length >= 10) {
-      const hat = gp.axes[9];
-      // Standard HID hat values sit between -1.0 (N) and +1.0 (NW), neutral > 1.1 or ~0
-      if (hat >= -1.05 && hat <= 1.05 && Math.abs(hat) > 0.01) {
-        // Convert [-1 .. 7/7] clockwise from North: angle = ((hat + 1) * 3.5) * 45 deg from North
-        const octant = Math.round(((hat + 1) * 7) / 2);
-        const angleFromNorth = (octant * Math.PI) / 4;
-        x = Math.sin(angleFromNorth);
-        y = -Math.cos(angleFromNorth);
+    // Fallback to POV hat switch (axis 9) used by raw HID Bluetooth Joy-Cons & Switch Pro D-Pad
+    if (gp.axes.length >= 10) {
+      const hat = decodeHidHatSwitch(gp.axes[9]);
+      if (hat) return hat;
+    }
+
+    // Some single Joy-Con drivers expose the stick on axes[0,1] even when slightly below threshold
+    if (profile.isSingleJoyCon) {
+      return { x: ax, y: ay };
+    }
+    return { x: ax, y: ay };
+  }
+
+  private readPlayerGamepadDirection(
+    gp: Gamepad,
+    profile: GamepadProfile,
+    gpBind: GamepadBindings
+  ): Vec2 {
+    const rotRad =
+      gpBind.stickRotationMode === 'manual'
+        ? gpBind.stickRotationRad
+        : profile.autoStickRotationRad;
+
+    // 1. Primary analog stick (axes 0,1)
+    const ax = gp.axes[0] ?? 0;
+    const ay = gp.axes[1] ?? 0;
+    const analog = applyRadialDeadzone({ x: ax, y: ay });
+    if (Math.hypot(analog.x, analog.y) > 0.01) {
+      return rotateVec2(analog, rotRad);
+    }
+
+    // 2. POV hat switch (axis 9) — primary stick on raw HID Joy-Con, or D-pad on raw HID Pro Controller
+    if (gp.axes.length >= 10) {
+      const hat = decodeHidHatSwitch(gp.axes[9]);
+      if (hat) {
+        return profile.isSingleJoyCon ? rotateVec2(hat, rotRad) : hat;
       }
     }
 
-    return { x, y };
+    // 3. D-Pad buttons (12..15 on standard controllers).
+    // IMPORTANT: On raw HID single Joy-Con (L/R), buttons 12..15 are Home/Capture/L/ZL/R/ZR — NOT a D-Pad!
+    const allowDpadButtons = !profile.isSingleJoyCon || profile.isStandardMapping;
+    if (allowDpadButtons && !profile.isSingleJoyCon) {
+      let dx = 0;
+      let dy = 0;
+      if (gpBind.dpadLeft !== null && this.isButtonPressed(gp.buttons[gpBind.dpadLeft])) dx -= 1;
+      if (gpBind.dpadRight !== null && this.isButtonPressed(gp.buttons[gpBind.dpadRight])) dx += 1;
+      if (gpBind.dpadUp !== null && this.isButtonPressed(gp.buttons[gpBind.dpadUp])) dy -= 1;
+      if (gpBind.dpadDown !== null && this.isButtonPressed(gp.buttons[gpBind.dpadDown])) dy += 1;
+      if (dx !== 0 || dy !== 0) {
+        const len = Math.hypot(dx, dy);
+        return { x: dx / len, y: dy / len };
+      }
+    }
+
+    return { x: 0, y: 0 };
   }
 
   /**
    * Polls both players' control frames and clears per-frame tap counters.
    */
   public pollFrames(): [PlayerControlFrame, PlayerControlFrame] {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pads = this.rawGamepads();
+    this.syncKnownPads(pads);
 
     // Handle active gamepad capture or stick calibration first
     if (this.captureCallback || this.stickCalibrateCallback) {
@@ -270,6 +867,7 @@ export class InputManager {
         const gp = pads[i];
         if (!gp || !gp.connected) continue;
         const prev = this.prevGamepadButtons.get(gp.index) ?? [];
+        const profile = getGamepadProfile(gp);
 
         if (this.captureCallback) {
           for (let b = 0; b < gp.buttons.length; b++) {
@@ -277,6 +875,7 @@ export class InputManager {
             if (now && !prev[b]) {
               const cb = this.captureCallback;
               this.captureCallback = null;
+              this.cancelCallback = null;
               this.updatePrevGamepadState(pads);
               this.keyTapCounts.clear();
               cb({ source: 'gamepad', gamepadIndex: gp.index, buttonIndex: b });
@@ -286,10 +885,11 @@ export class InputManager {
         }
 
         if (this.stickCalibrateCallback) {
-          const stick = this.readRawStick(gp);
+          const stick = this.readRawStick(gp, profile);
           if (Math.hypot(stick.x, stick.y) > 0.65) {
             const cb = this.stickCalibrateCallback;
             this.stickCalibrateCallback = null;
+            this.cancelCallback = null;
             this.updatePrevGamepadState(pads);
             this.keyTapCounts.clear();
             cb(gp.index, stick);
@@ -315,13 +915,13 @@ export class InputManager {
   }
 
   public pollAnyConfirmPressed(): boolean {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pads = this.rawGamepads();
     for (let i = 0; i < pads.length; i++) {
       const gp = pads[i];
       if (!gp || !gp.connected) continue;
       const prev = this.prevGamepadButtons.get(gp.index) ?? [];
-      // Start/+ (9) or face buttons 0/1
-      for (const b of [0, 1, 9]) {
+      const profile = getGamepadProfile(gp);
+      for (const b of profile.confirmButtons) {
         if (this.isButtonPressed(gp.buttons[b]) && !prev[b]) {
           return true;
         }
@@ -330,7 +930,10 @@ export class InputManager {
     if (this.externalConfirmProvider && this.externalConfirmProvider()) {
       return true;
     }
-    return (this.keyTapCounts.get('Space') ?? 0) > 0 || (this.keyTapCounts.get('Enter') ?? 0) > 0;
+    return (
+      (this.keyTapCounts.get('Space') ?? 0) > 0 ||
+      (this.keyTapCounts.get('Enter') ?? 0) > 0
+    );
   }
 
   private updatePrevGamepadState(pads: readonly (Gamepad | null)[]): void {
@@ -353,80 +956,73 @@ export class InputManager {
       ? this.externalGestureProvider(playerId)
       : null;
 
-    const bind = this.bindings[playerId];
-    const kb = bind.keyboard;
-    const gpBind = bind.gamepad;
+    const bind = this.bundle.players[playerId];
+    const device = bind.device;
 
     let aimX = 0;
     let aimY = 0;
+    let moveTaps = 0;
+    let brakeTaps = 0;
+    let dashPressed = false;
+    let jumpPressed = false;
+    let meleePressed = false;
+    let meleeHeld = false;
+    let dartPressed = false;
+    let dartHeld = false;
 
-    // 1. Keyboard directional movement & facing (supports 8-way diagonals, e.g. Up+Right = NE)
-    if (this.heldKeys.has(kb.left)) aimX -= 1;
-    if (this.heldKeys.has(kb.right)) aimX += 1;
-    if (this.heldKeys.has(kb.up)) aimY -= 1;
-    if (this.heldKeys.has(kb.down)) aimY += 1;
+    if (device.kind === 'keyboard') {
+      // Exclusive Keyboard Preset routing (WASD or Arrows)
+      const kb = this.bundle.keyboardPresets[device.preset];
+      if (this.heldKeys.has(kb.left)) aimX -= 1;
+      if (this.heldKeys.has(kb.right)) aimX += 1;
+      if (this.heldKeys.has(kb.up)) aimY -= 1;
+      if (this.heldKeys.has(kb.down)) aimY += 1;
 
-    let moveTaps = this.keyTapCounts.get(kb.move) ?? 0;
-    let brakeTaps = this.keyTapCounts.get(kb.brake) ?? 0;
-    let dashPressed = (this.keyTapCounts.get(kb.dash) ?? 0) > 0;
-    let jumpPressed = (this.keyTapCounts.get(kb.jump) ?? 0) > 0;
-    let meleePressed = (this.keyTapCounts.get(kb.melee) ?? 0) > 0;
-    let meleeHeld = this.heldKeys.has(kb.melee);
-    let dartPressed = (this.keyTapCounts.get(kb.dart) ?? 0) > 0;
-    let dartHeld = this.heldKeys.has(kb.dart);
+      moveTaps = this.keyTapCounts.get(kb.move) ?? 0;
+      brakeTaps = this.keyTapCounts.get(kb.brake) ?? 0;
+      dashPressed = (this.keyTapCounts.get(kb.dash) ?? 0) > 0;
+      jumpPressed = (this.keyTapCounts.get(kb.jump) ?? 0) > 0;
+      meleePressed = (this.keyTapCounts.get(kb.melee) ?? 0) > 0;
+      meleeHeld = this.heldKeys.has(kb.melee);
+      dartPressed = (this.keyTapCounts.get(kb.dart) ?? 0) > 0;
+      dartHeld = this.heldKeys.has(kb.dart);
+    } else {
+      // Exclusive Gamepad routing (Nintendo Switch Pro / Joy-Con L / Joy-Con R / WebHID / Xbox / PS)
+      const gp = this.findPadByIndex(pads as readonly Gamepad[], device.gamepadIndex);
+      if (gp && gp.connected) {
+        const gpBind = bind.gamepad;
+        const profile = getGamepadProfile(gp);
+        const prev = this.prevGamepadButtons.get(gp.index) ?? [];
 
-    // 2. Gamepad input
-    const gp =
-      gpBind.gamepadIndex !== null ? pads[gpBind.gamepadIndex] ?? null : null;
-    if (gp && gp.connected) {
-      const prev = this.prevGamepadButtons.get(gp.index) ?? [];
+        const dir = this.readPlayerGamepadDirection(gp, profile, gpBind);
+        aimX = dir.x;
+        aimY = dir.y;
 
-      // Check analog stick first
-      const rawStick = this.readRawStick(gp);
-      const stickMag = Math.hypot(rawStick.x, rawStick.y);
-      if (stickMag >= STICK_DEADZONE) {
-        const cos = Math.cos(gpBind.stickRotationRad);
-        const sin = Math.sin(gpBind.stickRotationRad);
-        aimX = rawStick.x * cos - rawStick.y * sin;
-        aimY = rawStick.x * sin + rawStick.y * cos;
-      } else {
-        // Check D-Pad buttons
-        let dx = 0;
-        let dy = 0;
-        if (gpBind.dpadLeft !== null && this.isButtonPressed(gp.buttons[gpBind.dpadLeft])) dx -= 1;
-        if (gpBind.dpadRight !== null && this.isButtonPressed(gp.buttons[gpBind.dpadRight])) dx += 1;
-        if (gpBind.dpadUp !== null && this.isButtonPressed(gp.buttons[gpBind.dpadUp])) dy -= 1;
-        if (gpBind.dpadDown !== null && this.isButtonPressed(gp.buttons[gpBind.dpadDown])) dy += 1;
-        if (dx !== 0 || dy !== 0) {
-          aimX = dx;
-          aimY = dy;
+        const justPressed = (btnIdx: number): boolean => {
+          if (btnIdx < 0 || btnIdx >= gp.buttons.length) return false;
+          return this.isButtonPressed(gp.buttons[btnIdx]) && !prev[btnIdx];
+        };
+
+        if (justPressed(gpBind.move)) moveTaps += 1;
+        if (justPressed(gpBind.brake)) brakeTaps += 1;
+        if (justPressed(gpBind.dash)) dashPressed = true;
+        if (justPressed(gpBind.jump)) jumpPressed = true;
+        if (justPressed(gpBind.melee)) meleePressed = true;
+        if (
+          gpBind.melee >= 0 &&
+          gpBind.melee < gp.buttons.length &&
+          this.isButtonPressed(gp.buttons[gpBind.melee])
+        ) {
+          meleeHeld = true;
         }
-      }
-
-      const justPressed = (btnIdx: number): boolean => {
-        if (btnIdx < 0 || btnIdx >= gp.buttons.length) return false;
-        return this.isButtonPressed(gp.buttons[btnIdx]) && !prev[btnIdx];
-      };
-
-      if (justPressed(gpBind.move)) moveTaps += 1;
-      if (justPressed(gpBind.brake)) brakeTaps += 1;
-      if (justPressed(gpBind.dash)) dashPressed = true;
-      if (justPressed(gpBind.jump)) jumpPressed = true;
-      if (justPressed(gpBind.melee)) meleePressed = true;
-      if (
-        gpBind.melee >= 0 &&
-        gpBind.melee < gp.buttons.length &&
-        this.isButtonPressed(gp.buttons[gpBind.melee])
-      ) {
-        meleeHeld = true;
-      }
-      if (justPressed(gpBind.dart)) dartPressed = true;
-      if (
-        gpBind.dart >= 0 &&
-        gpBind.dart < gp.buttons.length &&
-        this.isButtonPressed(gp.buttons[gpBind.dart])
-      ) {
-        dartHeld = true;
+        if (justPressed(gpBind.dart)) dartPressed = true;
+        if (
+          gpBind.dart >= 0 &&
+          gpBind.dart < gp.buttons.length &&
+          this.isButtonPressed(gp.buttons[gpBind.dart])
+        ) {
+          dartHeld = true;
+        }
       }
     }
 

@@ -1,8 +1,17 @@
 import { getBundledSettings, persistSettingsToFile } from './settingsStore';
-import { GameConfig, PlayerBindings } from './types';
+import {
+  GameConfig,
+  InputDeviceSelection,
+  InputSettingsBundle,
+  KeyboardBindings,
+  KeyboardPresetId,
+  PlayerBindings,
+} from './types';
 import { writeStorageJson } from './storage';
 
-const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v3';
+const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v5';
+const LEGACY_BINDINGS_V4_KEY = 'kitty_brawl_bindings_v4';
+const LEGACY_BINDINGS_V3_KEY = 'kitty_brawl_bindings_v3';
 const LEGACY_BINDINGS_V2_KEY = 'kitty_brawl_bindings_v2';
 const LEGACY_BINDINGS_V1_KEY = 'kitty_brawl_bindings_v1';
 
@@ -12,7 +21,7 @@ export const GESTURE_CONTROL_ENABLED = false;
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
   energyDrainMinutes: 1,
-  energyMinPct: 35,
+  energyMinPct: 60,
 
   // Cat Treat Sticks (one-time per round, non-respawnable) & Automatic Feeder
   maxTreats: 2,
@@ -116,22 +125,40 @@ export const DEFAULT_CONFIG: GameConfig = {
   cameraLookAhead: 0.1,
 };
 
+export const DEFAULT_KEYBOARD_PRESETS: Record<KeyboardPresetId, KeyboardBindings> = {
+  wasd: {
+    up: 'KeyW',
+    down: 'KeyS',
+    left: 'KeyA',
+    right: 'KeyD',
+    move: 'KeyV',
+    brake: 'KeyC',
+    dash: 'KeyG',
+    jump: 'Space',
+    melee: 'KeyH',
+    dart: 'KeyF',
+  },
+  arrows: {
+    up: 'ArrowUp',
+    down: 'ArrowDown',
+    left: 'ArrowLeft',
+    right: 'ArrowRight',
+    move: 'KeyM',
+    brake: 'Comma',
+    dash: 'KeyJ',
+    jump: 'ShiftRight',
+    melee: 'KeyK',
+    dart: 'KeyL',
+  },
+};
+
 export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
   {
-    keyboard: {
-      up: 'KeyW',
-      down: 'KeyS',
-      left: 'KeyA',
-      right: 'KeyD',
-      move: 'KeyV',
-      brake: 'KeyC',
-      dash: 'KeyG',
-      jump: 'Space',
-      melee: 'KeyH',
-      dart: 'KeyF',
-    },
+    device: { kind: 'keyboard', preset: 'wasd' },
+    keyboard: { ...DEFAULT_KEYBOARD_PRESETS.wasd },
     gamepad: {
-      gamepadIndex: 0,
+      gamepadIndex: null,
+      stickRotationMode: 'auto',
       stickRotationRad: 0,
       dpadUp: 12,
       dpadDown: 13,
@@ -139,27 +166,18 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       dpadRight: 15,
       move: 5, // R / SR shoulder (legacy tap-move)
       brake: 6, // ZL / LT (disabled by default)
-      dash: 0, // South button (B / Cross)
-      jump: 1, // East button (A on Switch / Circle)
-      melee: 2, // West button (Y / Square): tap = swipe, hold = lick (eat / groom-heal)
-      dart: 3, // North button (X / Triangle): tap = toy spring, hold = cat skill
+      dash: 0, // B (Bottom / South)
+      melee: 1, // A (Right / East): tap = swipe, hold = lick (eat / groom-heal)
+      dart: 2, // Y (Left / West): tap = toy spring, hold = cat skill
+      jump: 3, // X (Top / North)
     },
   },
   {
-    keyboard: {
-      up: 'ArrowUp',
-      down: 'ArrowDown',
-      left: 'ArrowLeft',
-      right: 'ArrowRight',
-      move: 'KeyM',
-      brake: 'Comma',
-      dash: 'KeyJ',
-      jump: 'ShiftRight',
-      melee: 'KeyK',
-      dart: 'KeyL',
-    },
+    device: { kind: 'keyboard', preset: 'arrows' },
+    keyboard: { ...DEFAULT_KEYBOARD_PRESETS.arrows },
     gamepad: {
-      gamepadIndex: 1,
+      gamepadIndex: null,
+      stickRotationMode: 'auto',
       stickRotationRad: 0,
       dpadUp: 12,
       dpadDown: 13,
@@ -167,13 +185,20 @@ export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
       dpadRight: 15,
       move: 5,
       brake: 6,
-      dash: 0,
-      jump: 1,
-      melee: 2,
-      dart: 3,
+      dash: 0, // B
+      melee: 1, // A
+      dart: 2, // Y (Special)
+      jump: 3, // X
     },
   },
 ];
+
+export function createDefaultInputBundle(): InputSettingsBundle {
+  return {
+    keyboardPresets: structuredClone(DEFAULT_KEYBOARD_PRESETS),
+    players: structuredClone(DEFAULT_BINDINGS),
+  };
+}
 
 /** Keeps only keys that still exist in `defaults` (drops retired settings such as the old Dash keys). */
 function pickKnown<T extends object>(defaults: T, saved: unknown): Partial<T> {
@@ -206,58 +231,188 @@ export function resetConfig(): GameConfig {
   return fresh;
 }
 
-export function loadBindings(): [PlayerBindings, PlayerBindings] {
+function sanitizeDevice(
+  raw: unknown,
+  fallback: InputDeviceSelection
+): InputDeviceSelection {
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  const obj = raw as Record<string, unknown>;
+  if (obj.kind === 'keyboard') {
+    const preset: KeyboardPresetId =
+      obj.preset === 'arrows' ? 'arrows' : 'wasd';
+    return { kind: 'keyboard', preset };
+  }
+  if (obj.kind === 'gamepad' && typeof obj.gamepadIndex === 'number' && obj.gamepadIndex >= 0) {
+    return {
+      kind: 'gamepad',
+      gamepadIndex: Math.floor(obj.gamepadIndex),
+      preferredId: typeof obj.preferredId === 'string' ? obj.preferredId : undefined,
+      preferredName: typeof obj.preferredName === 'string' ? obj.preferredName : undefined,
+    };
+  }
+  return { ...fallback };
+}
+
+export function loadInputBundle(): InputSettingsBundle {
+  const defaults = createDefaultInputBundle();
   try {
     const raw = localStorage.getItem(BINDINGS_STORAGE_KEY);
-    if (!raw) {
-      const fresh = structuredClone(DEFAULT_BINDINGS);
-      // Carry over controller slot assignment & Joy-Con stick rotation calibration from v2/v1 if present
-      const legacyRaw =
-        localStorage.getItem(LEGACY_BINDINGS_V2_KEY) ??
-        localStorage.getItem(LEGACY_BINDINGS_V1_KEY);
-      if (legacyRaw) {
-        const legacy = JSON.parse(legacyRaw);
-        if (Array.isArray(legacy) && legacy.length === 2) {
-          for (const pid of [0, 1] as const) {
-            const gp = legacy[pid]?.gamepad;
-            if (gp && typeof gp === 'object') {
-              if (gp.gamepadIndex === null || typeof gp.gamepadIndex === 'number') {
-                fresh[pid].gamepad.gamepadIndex = gp.gamepadIndex;
-              }
-              if (typeof gp.stickRotationRad === 'number') {
-                fresh[pid].gamepad.stickRotationRad = gp.stickRotationRad;
-              }
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<InputSettingsBundle>;
+      if (parsed && Array.isArray(parsed.players) && parsed.players.length === 2) {
+        const keyboardPresets: Record<KeyboardPresetId, KeyboardBindings> = {
+          wasd: {
+            ...defaults.keyboardPresets.wasd,
+            ...pickKnown(defaults.keyboardPresets.wasd, parsed.keyboardPresets?.wasd),
+          },
+          arrows: {
+            ...defaults.keyboardPresets.arrows,
+            ...pickKnown(defaults.keyboardPresets.arrows, parsed.keyboardPresets?.arrows),
+          },
+        };
+        const players: [PlayerBindings, PlayerBindings] = [0, 1].map((pid) => {
+          const def = defaults.players[pid];
+          const src = parsed.players?.[pid];
+          const device = sanitizeDevice(src?.device, def.device);
+          const gamepad = {
+            ...def.gamepad,
+            ...pickKnown(def.gamepad, src?.gamepad),
+          };
+          gamepad.gamepadIndex = device.kind === 'gamepad' ? device.gamepadIndex : null;
+          if (gamepad.stickRotationMode !== 'auto' && gamepad.stickRotationMode !== 'manual') {
+            gamepad.stickRotationMode = 'auto';
+          }
+          const presetKey: KeyboardPresetId =
+            device.kind === 'keyboard' ? device.preset : pid === 0 ? 'wasd' : 'arrows';
+          return {
+            device,
+            keyboardPinned: Boolean(src?.keyboardPinned),
+            keyboard: { ...keyboardPresets[presetKey] },
+            gamepad,
+          };
+        }) as [PlayerBindings, PlayerBindings];
+        return { keyboardPresets, players };
+      }
+    }
+
+    // Migrate from v4: keep player device assignment, stick rotation & keyboard presets,
+    // and upgrade legacy default face buttons (dash:0, jump:1, melee:2, dart:3) to the new defaults (A=melee, B=dash, Y=special, X=jump).
+    const v4Raw = localStorage.getItem(LEGACY_BINDINGS_V4_KEY);
+    if (v4Raw) {
+      const parsed = JSON.parse(v4Raw) as Partial<InputSettingsBundle>;
+      if (parsed && Array.isArray(parsed.players) && parsed.players.length === 2) {
+        const keyboardPresets: Record<KeyboardPresetId, KeyboardBindings> = {
+          wasd: {
+            ...defaults.keyboardPresets.wasd,
+            ...pickKnown(defaults.keyboardPresets.wasd, parsed.keyboardPresets?.wasd),
+          },
+          arrows: {
+            ...defaults.keyboardPresets.arrows,
+            ...pickKnown(defaults.keyboardPresets.arrows, parsed.keyboardPresets?.arrows),
+          },
+        };
+        const players: [PlayerBindings, PlayerBindings] = [0, 1].map((pid) => {
+          const def = defaults.players[pid];
+          const src = parsed.players?.[pid];
+          const device = sanitizeDevice(src?.device, def.device);
+          const rawGp = src?.gamepad;
+          const wasOldDefaultFace =
+            rawGp &&
+            rawGp.dash === 0 &&
+            rawGp.jump === 1 &&
+            rawGp.melee === 2 &&
+            rawGp.dart === 3;
+          const gamepad = {
+            ...def.gamepad,
+            ...pickKnown(def.gamepad, rawGp),
+            ...(wasOldDefaultFace
+              ? {
+                  dash: def.gamepad.dash,
+                  melee: def.gamepad.melee,
+                  dart: def.gamepad.dart,
+                  jump: def.gamepad.jump,
+                }
+              : {}),
+          };
+          gamepad.gamepadIndex = device.kind === 'gamepad' ? device.gamepadIndex : null;
+          if (gamepad.stickRotationMode !== 'auto' && gamepad.stickRotationMode !== 'manual') {
+            gamepad.stickRotationMode = 'auto';
+          }
+          const presetKey: KeyboardPresetId =
+            device.kind === 'keyboard' ? device.preset : pid === 0 ? 'wasd' : 'arrows';
+          return {
+            device,
+            keyboardPinned: false,
+            keyboard: { ...keyboardPresets[presetKey] },
+            gamepad,
+          };
+        }) as [PlayerBindings, PlayerBindings];
+        const migrated = { keyboardPresets, players };
+        saveInputBundle(migrated);
+        return migrated;
+      }
+    }
+
+    // Migrate gracefully from v3 / v2 / v1 bindings if present
+    const legacyRaw =
+      localStorage.getItem(LEGACY_BINDINGS_V3_KEY) ??
+      localStorage.getItem(LEGACY_BINDINGS_V2_KEY) ??
+      localStorage.getItem(LEGACY_BINDINGS_V1_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      if (Array.isArray(legacy) && legacy.length === 2) {
+        const presetKeys: [KeyboardPresetId, KeyboardPresetId] = ['wasd', 'arrows'];
+        for (const pid of [0, 1] as const) {
+          const src = legacy[pid];
+          if (src?.keyboard && typeof src.keyboard === 'object') {
+            defaults.keyboardPresets[presetKeys[pid]] = {
+              ...defaults.keyboardPresets[presetKeys[pid]],
+              ...pickKnown(defaults.keyboardPresets[presetKeys[pid]], src.keyboard),
+            };
+            defaults.players[pid].keyboard = {
+              ...defaults.keyboardPresets[presetKeys[pid]],
+            };
+          }
+          const gp = src?.gamepad;
+          if (gp && typeof gp === 'object') {
+            defaults.players[pid].gamepad = {
+              ...defaults.players[pid].gamepad,
+              ...pickKnown(defaults.players[pid].gamepad, gp),
+            };
+            defaults.players[pid].gamepad.gamepadIndex = null;
+            if (typeof gp.stickRotationRad === 'number' && Math.abs(gp.stickRotationRad) > 0.01) {
+              defaults.players[pid].gamepad.stickRotationMode = 'manual';
+              defaults.players[pid].gamepad.stickRotationRad = gp.stickRotationRad;
             }
           }
         }
       }
-      return fresh;
     }
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length === 2) {
-      return [
-        {
-          keyboard: { ...DEFAULT_BINDINGS[0].keyboard, ...pickKnown(DEFAULT_BINDINGS[0].keyboard, parsed[0]?.keyboard) },
-          gamepad: { ...DEFAULT_BINDINGS[0].gamepad, ...pickKnown(DEFAULT_BINDINGS[0].gamepad, parsed[0]?.gamepad) },
-        },
-        {
-          keyboard: { ...DEFAULT_BINDINGS[1].keyboard, ...pickKnown(DEFAULT_BINDINGS[1].keyboard, parsed[1]?.keyboard) },
-          gamepad: { ...DEFAULT_BINDINGS[1].gamepad, ...pickKnown(DEFAULT_BINDINGS[1].gamepad, parsed[1]?.gamepad) },
-        },
-      ];
-    }
-    return structuredClone(DEFAULT_BINDINGS);
+    return defaults;
   } catch {
-    return structuredClone(DEFAULT_BINDINGS);
+    return defaults;
   }
 }
 
+export function saveInputBundle(bundle: InputSettingsBundle): void {
+  writeStorageJson(BINDINGS_STORAGE_KEY, bundle);
+}
+
+export function resetInputBundle(): InputSettingsBundle {
+  const fresh = createDefaultInputBundle();
+  saveInputBundle(fresh);
+  return fresh;
+}
+
+export function loadBindings(): [PlayerBindings, PlayerBindings] {
+  return loadInputBundle().players;
+}
+
 export function saveBindings(bindings: [PlayerBindings, PlayerBindings]): void {
-  writeStorageJson(BINDINGS_STORAGE_KEY, bindings);
+  const current = loadInputBundle();
+  saveInputBundle({ ...current, players: bindings });
 }
 
 export function resetBindings(): [PlayerBindings, PlayerBindings] {
-  const fresh = structuredClone(DEFAULT_BINDINGS);
-  saveBindings(fresh);
-  return fresh;
+  return resetInputBundle().players;
 }
