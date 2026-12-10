@@ -8,12 +8,14 @@ import {
   DartProjectile,
   ExplosionEffect,
   MagicTomeEntity,
+  MAX_PLAYERS,
   PlayerId,
   PushablePropEntity,
   SlashEffect,
   TreatFlavor,
   TreatStickEntity,
 } from '../types';
+import { getPlayerAccentColor, getPlayerColor } from '../ui/players';
 import { ActiveCatScratchInfo, ActiveCatThrowInfo } from './cat3d';
 import { AutomaticFeeder3D } from './feeder3d';
 import { getArenaSurfaceY } from './sceneBase3d';
@@ -363,8 +365,7 @@ interface ScratchImpactGash {
 interface SpringSlot {
   group: THREE.Group;
   bodyGroup: THREE.Group;
-  coilP1: THREE.Mesh;
-  coilP2: THREE.Mesh;
+  coil: THREE.Mesh;
   trail: THREE.Mesh;
   pickupRing: THREE.Mesh;
   pickupRingMat: THREE.MeshBasicMaterial;
@@ -464,8 +465,7 @@ interface Puddle3D {
 export class PropsAndVfx3D {
   public readonly root = new THREE.Group();
 
-  private readonly p1HelixGeo: THREE.BufferGeometry;
-  private readonly p2HelixGeo: THREE.BufferGeometry;
+  private readonly helixGeo: THREE.BufferGeometry;
   private readonly balloonGeo: THREE.BufferGeometry;
   private readonly treatTubeGeo: THREE.BufferGeometry;
   private readonly puddleGeo: THREE.BufferGeometry;
@@ -482,7 +482,7 @@ export class PropsAndVfx3D {
   private readonly boxSlots: BoxSlot[] = [];
   private readonly pushablePropSlots: PushablePropSlot[] = [];
   private readonly tomeSlots: TomeSlot[] = [];
-  private readonly scratchRigs: [ClawScratchRig, ClawScratchRig];
+  private readonly scratchRigs: ClawScratchRig[] = [];
   private readonly impactGashes: ScratchImpactGash[] = [];
   private readonly throwRings: {
     mesh: THREE.Mesh;
@@ -497,7 +497,7 @@ export class PropsAndVfx3D {
   private readonly seenExplosions = new WeakSet<ExplosionEffect>();
   private readonly seenSlashes = new WeakSet<SlashEffect>();
   private readonly seenThrownDarts = new WeakSet<DartProjectile>();
-  private prevPlayerHp: [number, number] = [100, 100];
+  private prevPlayerHp: number[] = Array.from({ length: MAX_PLAYERS }, () => 100);
   private currentArenaId = 'courtyard';
 
   private surfaceY(x: number, y: number): number {
@@ -526,8 +526,7 @@ export class PropsAndVfx3D {
 
   constructor(shadowTexture: THREE.Texture) {
     this.shadowTex = shadowTexture;
-    this.p1HelixGeo = this.track(buildHelixGeometry('#ff5964', '#ffe066'));
-    this.p2HelixGeo = this.track(buildHelixGeometry('#35a7ff', '#80ffdb'));
+    this.helixGeo = this.track(buildHelixGeometry('#ffffff', '#fff5cc'));
     this.balloonGeo = this.track(buildBalloonTeardropGeometry());
     this.treatTubeGeo = this.track(buildTreatTubeGeometry());
     this.puddleGeo = this.track(new THREE.CircleGeometry(1, 24));
@@ -543,7 +542,8 @@ export class PropsAndVfx3D {
     this.gashBladeGeo = this.track(new THREE.ShapeGeometry(gashShape));
     this.throwRingGeo = this.track(new THREE.RingGeometry(0.68, 1.0, 28));
 
-    this.scratchRigs = [this.createScratchRig(0), this.createScratchRig(1)];
+    this.ensureScratchRig(0);
+    this.ensureScratchRig(1);
     this.feeder3d = new AutomaticFeeder3D(shadowTexture);
     this.root.add(this.feeder3d.root);
 
@@ -614,6 +614,13 @@ export class PropsAndVfx3D {
     this.root.add(this.particleMesh);
   }
 
+  private ensureScratchRig(ownerId: PlayerId): ClawScratchRig {
+    while (this.scratchRigs.length <= ownerId) {
+      this.scratchRigs.push(this.createScratchRig(this.scratchRigs.length));
+    }
+    return this.scratchRigs[ownerId];
+  }
+
   private createScratchRig(ownerId: PlayerId): ClawScratchRig {
     const group = new THREE.Group();
     group.visible = false;
@@ -622,7 +629,7 @@ export class PropsAndVfx3D {
     this.track(outerBuf.geo);
     const outerMat = this.track(
       new THREE.MeshBasicMaterial({
-        color: ownerId === 0 ? '#e62e4d' : '#168fe8',
+        color: getPlayerColor(ownerId),
         transparent: true,
         opacity: 0.86,
         depthWrite: false,
@@ -680,7 +687,7 @@ export class PropsAndVfx3D {
   }
 
   public syncFromEngine(engine: GameEngine): void {
-    this.prevPlayerHp = [engine.players[0].hp, engine.players[1].hp];
+    this.prevPlayerHp = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.hp ?? 100);
     this.feeder3d.syncFromEngine(engine.feeder);
   }
 
@@ -715,8 +722,8 @@ export class PropsAndVfx3D {
     engine: GameEngine,
     simDt: number,
     time: number,
-    scratchInfos: [ActiveCatScratchInfo, ActiveCatScratchInfo],
-    throwInfos: [ActiveCatThrowInfo, ActiveCatThrowInfo],
+    scratchInfos: ActiveCatScratchInfo[],
+    throwInfos: ActiveCatThrowInfo[],
     onBalloonSplashCat?: (playerId: PlayerId) => void
   ): void {
     this.currentArenaId = engine.arena.id;
@@ -759,11 +766,9 @@ export class PropsAndVfx3D {
           opacity: 1,
         })
       );
-      const coilP1 = new THREE.Mesh(this.p1HelixGeo, mat);
-      coilP1.castShadow = true;
-      const coilP2 = new THREE.Mesh(this.p2HelixGeo, mat);
-      coilP2.castShadow = true;
-      bodyGroup.add(coilP1, coilP2);
+      const coil = new THREE.Mesh(this.helixGeo, mat);
+      coil.castShadow = true;
+      bodyGroup.add(coil);
 
       const trailGeo = this.track(new THREE.PlaneGeometry(44, 13));
       trailGeo.rotateX(-Math.PI / 2);
@@ -817,8 +822,7 @@ export class PropsAndVfx3D {
       this.springSlots.push({
         group,
         bodyGroup,
-        coilP1,
-        coilP2,
+        coil,
         trail,
         pickupRing,
         pickupRingMat,
@@ -835,7 +839,7 @@ export class PropsAndVfx3D {
     engine: GameEngine,
     simDt: number,
     time: number,
-    throwInfos: [ActiveCatThrowInfo, ActiveCatThrowInfo]
+    throwInfos: ActiveCatThrowInfo[]
   ): void {
     const darts = engine.darts;
     for (let i = 0; i < darts.length; i++) {
@@ -858,7 +862,7 @@ export class PropsAndVfx3D {
         this.seenThrownDarts.add(d);
         if (!grounded && !d.hasBounced && d.distanceTraveled < 64) {
           const ringMat = new THREE.MeshBasicMaterial({
-            color: d.ownerId === 0 ? '#ffe066' : '#80ffdb',
+            color: getPlayerAccentColor(d.ownerId),
             transparent: true,
             opacity: 0.9,
             depthWrite: false,
@@ -867,7 +871,7 @@ export class PropsAndVfx3D {
           const ringMesh = new THREE.Mesh(this.throwRingGeo, ringMat);
           const rx = d.pos.x + Math.cos(d.angle) * 6;
           const rz = d.pos.y + Math.sin(d.angle) * 6;
-          const ry = tInfo.active ? Math.max(17, tInfo.pawWorld.y) : 20.5;
+          const ry = tInfo?.active ? Math.max(17, tInfo.pawWorld.y) : 20.5;
           ringMesh.position.set(rx, ry, rz);
           ringMesh.rotation.y = -d.angle + Math.PI / 2;
           ringMesh.scale.setScalar(5.5);
@@ -883,7 +887,7 @@ export class PropsAndVfx3D {
       let launchStretch = 0;
       let trailScale = 1;
 
-      if (!grounded && !d.hasBounced && d.distanceTraveled < 54 && tInfo.active) {
+      if (!grounded && !d.hasBounced && d.distanceTraveled < 54 && tInfo?.active) {
         const u = clamp01(d.distanceTraveled / 54);
         const smooth = u * u * (3 - 2 * u);
         renderX = THREE.MathUtils.lerp(tInfo.pawWorld.x, d.pos.x, smooth);
@@ -908,9 +912,8 @@ export class PropsAndVfx3D {
           : Math.max(-0.55, Math.min(0.55, Math.atan2(d.vz, horizSpeed)));
       slot.bodyGroup.rotation.z = pitch;
 
-      slot.coilP1.visible = d.ownerId === 0;
-      slot.coilP2.visible = d.ownerId === 1;
-      const activeCoil = d.ownerId === 0 ? slot.coilP1 : slot.coilP2;
+      slot.mat.color.set(d.color);
+      const activeCoil = slot.coil;
 
       const boing =
         Math.sin(d.sinceBounce * 40) * Math.exp(-d.sinceBounce * 7) * 0.54;
@@ -2508,14 +2511,14 @@ export class PropsAndVfx3D {
   private updateClawScratchesAndFurHits(
     engine: GameEngine,
     simDt: number,
-    scratchInfos: [ActiveCatScratchInfo, ActiveCatScratchInfo]
+    scratchInfos: ActiveCatScratchInfo[]
   ): void {
     // 1. Trigger a fresh 4-claw 3D scratch rig whenever a player performs a melee slash
     for (const sl of engine.slashes) {
       if (!this.seenSlashes.has(sl)) {
         this.seenSlashes.add(sl);
         if (sl.cloneId !== undefined) continue;
-        const rig = this.scratchRigs[sl.ownerId];
+        const rig = this.ensureScratchRig(sl.ownerId);
         const info = scratchInfos[sl.ownerId];
         rig.active = true;
         rig.x = sl.pos.x;
@@ -2524,8 +2527,8 @@ export class PropsAndVfx3D {
         rig.facingAngle = sl.angle;
         rig.arcRad = sl.arcRad;
         rig.range = sl.range;
-        rig.side = info.active ? info.side : 1;
-        rig.color = sl.ownerId === 0 ? '#e62e4d' : '#168fe8';
+        rig.side = info?.active ? info.side : 1;
+        rig.color = getPlayerColor(sl.ownerId);
         rig.duration = 0.36;
         // Sync initial progress if slash was already partially elapsed (e.g. frozen snapshot)
         rig.timer =
@@ -2535,31 +2538,39 @@ export class PropsAndVfx3D {
 
     // 2. Detect melee hit on opponent -> burst of breed-colored flying fur tufts + 4-claw gash!
     for (const p of engine.players) {
-      const lost = this.prevPlayerHp[p.id] - p.hp;
+      const prev = this.prevPlayerHp[p.id] ?? p.hp;
+      const lost = prev - p.hp;
       if (lost > 0.5) {
-        const otherId: PlayerId = p.id === 0 ? 1 : 0;
-        const otherScratching =
-          scratchInfos[otherId].active ||
-          this.scratchRigs[otherId].active ||
-          engine.slashes.some((s) => s.ownerId === otherId);
-        // Only spawn fur-scratch burst if a cat actually scratched them (not just a distant water balloon)
-        const dist = Math.hypot(
-          p.pos.x - engine.players[otherId].pos.x,
-          p.pos.y - engine.players[otherId].pos.y
-        );
-        if (otherScratching && dist <= engine.config.meleeRange + p.radius + 36) {
+        let bestAttacker: PlayerId | null = null;
+        let bestDist = engine.config.meleeRange + p.radius + 36;
+        for (const other of engine.players) {
+          if (other.id === p.id || other.hp <= 0) continue;
+          const otherRig = this.scratchRigs[other.id];
+          const otherInfo = scratchInfos[other.id];
+          const otherScratching =
+            Boolean(otherInfo?.active) ||
+            Boolean(otherRig?.active) ||
+            engine.slashes.some((s) => s.ownerId === other.id);
+          if (!otherScratching) continue;
+          const dist = Math.hypot(p.pos.x - other.pos.x, p.pos.y - other.pos.y);
+          if (dist <= bestDist) {
+            bestDist = dist;
+            bestAttacker = other.id;
+          }
+        }
+        if (bestAttacker !== null) {
           this.spawnMeleeFurHitBurst(
             engine,
-            otherId,
+            bestAttacker,
             p.id,
-            scratchInfos[otherId].side
+            scratchInfos[bestAttacker]?.side ?? 1
           );
         }
       }
       this.prevPlayerHp[p.id] = p.hp;
     }
 
-    // 3. Advance & deform both players' 3D 4-claw scratch blades
+    // 3. Advance & deform all players' 3D 4-claw scratch blades
     for (const rig of this.scratchRigs) {
       if (!rig.active) {
         rig.group.visible = false;
@@ -2575,17 +2586,30 @@ export class PropsAndVfx3D {
 
       // Follow attacker slightly during lunge & vertical jumps so the 4 claw trails stay locked to the paw!
       const owner = engine.players[rig.ownerId];
-      const opp = engine.players[rig.ownerId === 0 ? 1 : 0];
+      if (!owner) {
+        rig.active = false;
+        rig.group.visible = false;
+        continue;
+      }
       rig.x = THREE.MathUtils.lerp(rig.x, owner.pos.x, Math.min(1, simDt * 18));
       rig.y = THREE.MathUtils.lerp(rig.y, owner.pos.y, Math.min(1, simDt * 18));
       rig.surfaceY = Math.max(this.surfaceY(rig.x, rig.y), owner.z);
 
-      // Subtle vertical slash tilt toward opponent when fighting across different heights (table <-> floor)
-      const oppDist = Math.hypot(opp.pos.x - owner.pos.x, opp.pos.y - owner.pos.y);
-      const heightDiff = opp.z - owner.z;
+      // Subtle vertical slash tilt toward nearest enemy when fighting across different heights (table <-> floor)
+      let nearestOpp = null;
+      let nearestOppDist = Infinity;
+      for (const cand of engine.players) {
+        if (cand.id === owner.id || cand.hp <= 0) continue;
+        const d = Math.hypot(cand.pos.x - owner.pos.x, cand.pos.y - owner.pos.y);
+        if (d < nearestOppDist) {
+          nearestOppDist = d;
+          nearestOpp = cand;
+        }
+      }
+      const heightDiff = nearestOpp ? nearestOpp.z - owner.z : 0;
       const crossHeightTilt =
-        oppDist <= rig.range + opp.radius + 40 && Math.abs(heightDiff) > 8
-          ? THREE.MathUtils.clamp(Math.atan2(heightDiff, Math.max(36, oppDist)) * 0.65, -0.45, 0.45)
+        nearestOpp && nearestOppDist <= rig.range + nearestOpp.radius + 40 && Math.abs(heightDiff) > 8
+          ? THREE.MathUtils.clamp(Math.atan2(heightDiff, Math.max(36, nearestOppDist)) * 0.65, -0.45, 0.45)
           : 0;
 
       const progress = clamp01(rig.timer / rig.duration);

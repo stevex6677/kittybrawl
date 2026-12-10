@@ -15,6 +15,7 @@ import { GameSettings } from './gameSettings';
 import { GestureLab } from './gestureLab';
 import { Hud } from './hud';
 import { PauseMenu } from './pauseMenu';
+import { PhonePairingModal } from './phoneModal';
 import { SettingsPanel } from './settingsPanel';
 import { TestModePanel } from './testModePanel';
 
@@ -32,6 +33,7 @@ export class GameUI {
   private readonly testPanel: TestModePanel;
   private readonly gestureLab: GestureLab;
   private readonly frontEnd: FrontEnd;
+  private readonly phoneModal: PhonePairingModal;
   private readonly toastEl = byId('controller-toast');
   private toastTimer = 0;
 
@@ -89,9 +91,17 @@ export class GameUI {
       this.menu.close();
       this.gestureLab.openTuning();
     });
-    this.controllersPanel = new ControllersPanel(engine, input, ai, settings, () => {
-      this.menu.refreshHowTo();
-    });
+    this.phoneModal = new PhonePairingModal(input);
+    this.controllersPanel = new ControllersPanel(
+      engine,
+      input,
+      ai,
+      settings,
+      () => {
+        this.menu.refreshHowTo();
+      },
+      () => this.openPhoneModal()
+    );
 
     settings.onChange(() => this.menu.refreshHowTo());
     ai.onChange(() => {
@@ -101,7 +111,16 @@ export class GameUI {
     });
     input.onHardwareEvent((ev) => this.showHardwareToast(ev));
 
-    this.frontEnd = new FrontEnd({ engine, input, audio, ai, render3d, menu: this.menu });
+    this.frontEnd = new FrontEnd({
+      engine,
+      input,
+      audio,
+      ai,
+      render3d,
+      menu: this.menu,
+      openPhoneModal: () => this.openPhoneModal(),
+      isPhoneModalOpen: () => this.phoneModal.isOpen(),
+    });
 
     this.initModals(settings);
     this.initKeyboardShortcuts();
@@ -121,8 +140,24 @@ export class GameUI {
     });
   }
 
+  public openPhoneModal(): void {
+    this.phoneModal.show();
+  }
+
+  public getPhonePhase(): 'lobby' | 'playing' | 'results' | 'waiting' {
+    return this.frontEnd.getPhonePhase();
+  }
+
+  public getLobbyBreedName(pid: number): string {
+    return this.frontEnd.getLobbyBreedName(pid);
+  }
+
   /** Controller Start/+ (or − on single Joy-Con L), polled by the main loop. */
   toggleMenu(): void {
+    if (this.phoneModal.isOpen()) {
+      this.phoneModal.close();
+      return;
+    }
     if (this.menu.isOpen()) this.menu.close();
     else if (this.frontEnd.isActive()) this.frontEnd.onMenuButton();
     else this.menu.toggle();
@@ -225,7 +260,8 @@ export class GameUI {
         if (this.input.isCapturing()) return;
         if (e.code === 'Escape') {
           e.preventDefault();
-          if (this.openModalKind) this.closeModals();
+          if (this.phoneModal.isOpen()) this.phoneModal.close();
+          else if (this.openModalKind) this.closeModals();
           else if (this.menu.isOpen()) this.menu.close();
           else if (this.frontEnd.isActive()) this.frontEnd.back();
           else this.menu.toggle();

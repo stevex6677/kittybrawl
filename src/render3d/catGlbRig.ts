@@ -686,7 +686,7 @@ export interface QuadrupedPoseInputs {
   jumpRise: number;
   animSimDt: number;
   time: number;
-  playerId: 0 | 1;
+  playerId: number;
 }
 
 interface LegRig {

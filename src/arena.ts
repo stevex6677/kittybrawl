@@ -591,3 +591,103 @@ export function segmentIntersectsRect(
 
   return t0 <= t1;
 }
+
+const arenaSpawnCache = new Map<string, { spawns: Vec2[]; facing: number[] }>();
+
+/**
+ * Returns up to `count` deterministic, obstacle-free spawn positions & facing angles
+ * for any arena (preserving canonical P1/P2 spawns and using farthest-point sampling
+ * for P3..P10 so every cat starts well-separated and clear of furniture/feeder).
+ */
+export function getArenaSpawns(
+  arena: ArenaMap,
+  count: number
+): { spawns: Vec2[]; facing: number[] } {
+  const cached = arenaSpawnCache.get(arena.id);
+  if (cached && cached.spawns.length >= count) {
+    return {
+      spawns: cached.spawns.slice(0, count).map((p) => ({ x: p.x, y: p.y })),
+      facing: cached.facing.slice(0, count),
+    };
+  }
+
+  const targetCount = Math.max(count, 10);
+  const spawns: Vec2[] = arena.spawns.map((p) => ({ x: p.x, y: p.y }));
+  const facing: number[] = [...arena.facing];
+
+  const clearance = 36;
+  const feederClearance = 85;
+  const wallPad = 76;
+  const cx = arena.width * 0.5;
+  const cy = arena.height * 0.5;
+
+  const isPointClear = (p: Vec2): boolean => {
+    if (
+      p.x < wallPad ||
+      p.x > arena.width - wallPad ||
+      p.y < wallPad ||
+      p.y > arena.height - wallPad
+    ) {
+      return false;
+    }
+    const fdx = p.x - arena.feeder.pos.x;
+    const fdy = p.y - arena.feeder.pos.y;
+    if (fdx * fdx + fdy * fdy < feederClearance * feederClearance) return false;
+    for (const obs of arena.obstacles) {
+      if (circleIntersectsRect(p, clearance, obs)) return false;
+    }
+    return true;
+  };
+
+  // Build candidate grid of valid floor points
+  const candidates: Vec2[] = [];
+  const step = 36;
+  for (let y = wallPad; y <= arena.height - wallPad; y += step) {
+    for (let x = wallPad; x <= arena.width - wallPad; x += step) {
+      const pt = { x, y };
+      if (isPointClear(pt)) candidates.push(pt);
+    }
+  }
+
+  while (spawns.length < targetCount && candidates.length > 0) {
+    let bestPt: Vec2 | null = null;
+    let bestScore = -1;
+    for (const c of candidates) {
+      let minDistSq = Infinity;
+      for (const s of spawns) {
+        const dx = c.x - s.x;
+        const dy = c.y - s.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < minDistSq) minDistSq = d2;
+      }
+      // Slight preference for outer ring over dead center so cats face inward cleanly
+      const centerDist = Math.hypot(c.x - cx, c.y - cy);
+      const score = Math.sqrt(minDistSq) + centerDist * 0.08;
+      if (score > bestScore) {
+        bestScore = score;
+        bestPt = c;
+      }
+    }
+    if (!bestPt) break;
+    spawns.push({ x: bestPt.x, y: bestPt.y });
+    facing.push(Math.atan2(cy - bestPt.y, cx - bestPt.x));
+  }
+
+  // Fallback if an unusually crowded arena ever ran out of candidates
+  while (spawns.length < targetCount) {
+    const idx = spawns.length;
+    const angle = (idx / targetCount) * Math.PI * 2;
+    const p = {
+      x: cx + Math.cos(angle) * 260,
+      y: cy + Math.sin(angle) * 200,
+    };
+    spawns.push(p);
+    facing.push(Math.atan2(cy - p.y, cx - p.x));
+  }
+
+  arenaSpawnCache.set(arena.id, { spawns, facing });
+  return {
+    spawns: spawns.slice(0, count).map((p) => ({ x: p.x, y: p.y })),
+    facing: facing.slice(0, count),
+  };
+}

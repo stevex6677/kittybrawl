@@ -6,6 +6,7 @@ import {
   ClashEffect,
   ExplosionEffect,
   FoodNoticeEvent,
+  MAX_PLAYERS,
   PlayerState,
   PropBreakEvent,
   ShieldBlockEvent,
@@ -78,7 +79,7 @@ export class Overlay2DHud {
   public showTelemetry = false;
   private readonly ctx: CanvasRenderingContext2D;
 
-  private prevHp: [number, number] = [100, 100];
+  private prevHp: number[] = Array.from({ length: MAX_PLAYERS }, () => 100);
   private texts: FloatText3D[] = [];
   private seenExplosions = new WeakSet<ExplosionEffect>();
   private seenClashes = new WeakSet<ClashEffect>();
@@ -95,34 +96,34 @@ export class Overlay2DHud {
   private hasPushedPropOnce = false;
   private lastFeederDispenseCount = 0;
   private feederHintTimer = 0;
-  private lickWordCooldown: [number, number] = [0, 0];
-  private healWordCooldown: [number, number] = [0, 0];
-  private warmWordCooldown: [number, number] = [0, 0];
-  private healAccum: [number, number] = [0, 0];
-  private buffBarLift: [number, number] = [0, 0];
+  private lickWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private healWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private warmWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private healAccum: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private buffBarLift: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   /** Smooth 0..1 visibility for the contextual Energy bar (shown only when < 60% or eating) */
-  private energyBarVis: [number, number] = [0, 0];
+  private energyBarVis: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private lastSimTime = 0;
   /** Pee damage is shown separately: small yellow numbers in batches, no shake */
-  private prevPeeDamage: [number, number] = [0, 0];
-  private peeDamageAccum: [number, number] = [0, 0];
-  private ewCooldown: [number, number] = [0, 0];
-  private lastPeeCount: [number, number] = [0, 0];
-  private wasScared: [boolean, boolean] = [false, false];
-  private lastHissedCount: [number, number] = [0, 0];
-  private lastBonkedCount: [number, number] = [0, 0];
-  private lastBunnyKickCount: [number, number] = [0, 0];
-  private lastBunnyLaunchCount: [number, number] = [0, 0];
-  private lastBunnyWhiffCount: [number, number] = [0, 0];
-  private lastLaserHook: [number, number] = [0, 0];
-  private lastLaserFree: [number, number] = [0, 0];
-  private lastLaserCrash: [number, number] = [0, 0];
-  private lastLaserPounce: [number, number] = [0, 0];
-  private wasLaserLost: [boolean, boolean] = [false, false];
-  private lastRoombaBumpCount: [number, number] = [0, 0];
-  private lastRoombaZapCount: [number, number] = [0, 0];
+  private prevPeeDamage: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private peeDamageAccum: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private ewCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastPeeCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private wasScared: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
+  private lastHissedCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastBonkedCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastBunnyKickCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastBunnyLaunchCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastBunnyWhiffCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastLaserHook: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastLaserFree: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastLaserCrash: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastLaserPounce: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private wasLaserLost: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
+  private lastRoombaBumpCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastRoombaZapCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private seenSlamWaves = new Set<number>();
-  private confusedWordCooldown: [number, number] = [0, 0];
+  private confusedWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
 
   public shake = 0;
   private flash = 0;
@@ -148,7 +149,7 @@ export class Overlay2DHud {
   }
 
   public syncFromEngine(engine: GameEngine): void {
-    this.prevHp = [engine.players[0].hp, engine.players[1].hp];
+    this.prevHp = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.hp ?? 100);
     this.syncPeeState(engine);
     this.lastSimTime = engine.simTime;
     for (const ex of engine.explosions) {
@@ -183,40 +184,38 @@ export class Overlay2DHud {
     this.shake = 0;
     this.flash = 0;
     this.stormBlend = 0;
-    this.lickWordCooldown = [0, 0];
-    this.healWordCooldown = [0, 0];
-    this.healAccum = [0, 0];
-    this.buffBarLift = [0, 0];
-    this.energyBarVis = [0, 0];
-    this.prevHp = [engine.players[0].hp, engine.players[1].hp];
+    this.lickWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.healWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.warmWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.healAccum = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.buffBarLift = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.energyBarVis = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.prevHp = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.hp ?? 100);
     this.syncPeeState(engine);
-    this.peeDamageAccum = [0, 0];
-    this.ewCooldown = [0, 0];
-    this.confusedWordCooldown = [0, 0];
+    this.peeDamageAccum = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.ewCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.confusedWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.lastFeederDispenseCount = engine.feeder.dispenseCount;
     this.feederHintTimer = 0;
   }
 
   private syncPeeState(engine: GameEngine): void {
-    this.prevPeeDamage = [engine.players[0].peeDamageTotal, engine.players[1].peeDamageTotal];
-    this.lastPeeCount = [engine.players[0].peeCount, engine.players[1].peeCount];
-    this.wasScared = [
-      engine.players[0].skillActive === 'scare-pee',
-      engine.players[1].skillActive === 'scare-pee',
-    ];
-    this.lastHissedCount = [engine.players[0].hissedCount, engine.players[1].hissedCount];
-    this.lastBonkedCount = [engine.players[0].bonkedCount, engine.players[1].bonkedCount];
-    this.lastBunnyKickCount = [engine.players[0].bunnyKickCount, engine.players[1].bunnyKickCount];
-    this.lastBunnyLaunchCount = [engine.players[0].bunnyKickLaunchCount, engine.players[1].bunnyKickLaunchCount];
-    this.lastBunnyWhiffCount = [engine.players[0].bunnyKickWhiffCount, engine.players[1].bunnyKickWhiffCount];
+    this.prevPeeDamage = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.peeDamageTotal ?? 0);
+    this.lastPeeCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.peeCount ?? 0);
+    this.wasScared = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.skillActive === 'scare-pee');
+    this.lastHissedCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.hissedCount ?? 0);
+    this.lastBonkedCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.bonkedCount ?? 0);
+    this.lastBunnyKickCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.bunnyKickCount ?? 0);
+    this.lastBunnyLaunchCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.bunnyKickLaunchCount ?? 0);
+    this.lastBunnyWhiffCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.bunnyKickWhiffCount ?? 0);
     this.seenSlamWaves = new Set(engine.slamWaves.map((w) => w.id));
-    this.lastLaserHook = [engine.players[0].laserHookCount, engine.players[1].laserHookCount];
-    this.lastLaserFree = [engine.players[0].laserFreeCount, engine.players[1].laserFreeCount];
-    this.lastLaserCrash = [engine.players[0].laserCrashCount, engine.players[1].laserCrashCount];
-    this.lastLaserPounce = [engine.players[0].laserPounceCount, engine.players[1].laserPounceCount];
-    this.wasLaserLost = [engine.players[0].laserLostTimer > 0, engine.players[1].laserLostTimer > 0];
-    this.lastRoombaBumpCount = [engine.players[0].roombaBumpCount, engine.players[1].roombaBumpCount];
-    this.lastRoombaZapCount = [engine.players[0].roombaZapCount, engine.players[1].roombaZapCount];
+    this.lastLaserHook = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.laserHookCount ?? 0);
+    this.lastLaserFree = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.laserFreeCount ?? 0);
+    this.lastLaserCrash = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.laserCrashCount ?? 0);
+    this.lastLaserPounce = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.laserPounceCount ?? 0);
+    this.wasLaserLost = Array.from({ length: MAX_PLAYERS }, (_, i) => (engine.players[i]?.laserLostTimer ?? 0) > 0);
+    this.lastRoombaBumpCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.roombaBumpCount ?? 0);
+    this.lastRoombaZapCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.roombaZapCount ?? 0);
   }
 
   /** Momo's Roomba Ride comic callouts on bumper rams and water-balloon short-circuits. */
@@ -348,7 +347,7 @@ export class Overlay2DHud {
     cw: number,
     ch: number,
     s: number,
-    sitAmounts?: [number, number]
+    sitAmounts?: number[]
   ): void {
     const now = performance.now() / 1000;
     for (const p of engine.players) {
@@ -1103,7 +1102,7 @@ export class Overlay2DHud {
     engine: GameEngine,
     cameraRig: ObliqueOrthoCameraRig,
     view: View,
-    sitAmounts?: [number, number],
+    sitAmounts?: number[],
     cloneSitAmounts?: ReadonlyMap<number, number>,
     shadowDim = 0
   ): void {
@@ -1792,7 +1791,7 @@ export class Overlay2DHud {
     cw: number,
     ch: number,
     s: number,
-    sitAmounts?: [number, number]
+    sitAmounts?: number[]
   ): void {
     const now = performance.now() / 1000;
     for (const p of engine.players) {

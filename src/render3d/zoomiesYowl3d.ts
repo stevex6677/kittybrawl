@@ -9,7 +9,7 @@ import { getArenaSurfaceY } from './sceneBase3d';
  *   warm golden floor flash, and a rising vertical halo ring around Pico as Zoomies Fury ignites!
  */
 
-const MAX_WAVES = 4;
+const MAX_WAVES = 10;
 
 function createYowlFloorMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({

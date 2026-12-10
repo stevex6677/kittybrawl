@@ -6,8 +6,13 @@ import { GESTURE_CONTROL_ENABLED, loadConfig } from './config';
 import { GameEngine } from './engine';
 import { GestureController, PracticeSandbox } from './input/gesture';
 import { InputManager } from './input/inputManager';
+import { PHONE_VIRTUAL_INDEX_BASE } from './input/phoneProtocol';
+import { BREEDS } from './render/cat';
 import { Render3DController } from './render3d/controller';
+import { SKILL_METER_MAX } from './skills';
+import { MAX_PLAYERS } from './types';
 import { GameUI } from './ui/gameUI';
+import { getPlayerColor } from './ui/players';
 
 const stage = document.querySelector('.stage-wrap') as HTMLElement;
 
@@ -28,6 +33,82 @@ if (import.meta.env.DEV) {
 
 let lastTimestamp = performance.now();
 let roundOverElapsedSec = 0;
+const prevPlayerHp: number[] = Array.from({ length: MAX_PLAYERS }, () => config.maxHp);
+
+function syncPhoneFeedback(): void {
+  const bridge = input.getPhoneBridge();
+  if (bridge.getPhoneCount() === 0) return;
+
+  const phase = ui.getPhonePhase();
+  const phonePads = bridge.getVirtualGamepads();
+
+  for (const pad of phonePads) {
+    const owner = input.getDeviceOwner({ kind: 'gamepad', gamepadIndex: pad.index });
+    if (owner === null) {
+      bridge.sendFeedback(pad.index, {
+        playerId: null,
+        playerLabel: `手机 #${pad.index - PHONE_VIRTUAL_INDEX_BASE + 1}`,
+        color: '#38bdf8',
+        breedName: '',
+        hp: 100,
+        maxHp: 100,
+        skillMeter: 0,
+        skillReady: false,
+        alive: true,
+        phase: 'waiting',
+      });
+      continue;
+    }
+
+    const p = engine.players[owner];
+    const color = getPlayerColor(owner);
+    const breedName =
+      phase === 'lobby'
+        ? ui.getLobbyBreedName(owner) || (p ? BREEDS[p.breed].name : '')
+        : p
+          ? BREEDS[p.breed].name
+          : '';
+    const hp = p ? p.hp : engine.config.maxHp;
+    const maxHp = engine.config.maxHp;
+    const skillMeter = p ? p.skillMeter : 0;
+    const skillReady = Boolean(
+      p && engine.config.skillsEnabled && !p.skillActive && p.skillMeter >= SKILL_METER_MAX - 0.1
+    );
+    const alive = p ? p.hp > 0 : true;
+
+    bridge.sendFeedback(pad.index, {
+      playerId: owner,
+      playerLabel: `P${owner + 1}`,
+      color,
+      breedName,
+      hp,
+      maxHp,
+      skillMeter,
+      skillReady,
+      alive,
+      phase,
+    });
+  }
+
+  // Trigger brief haptic rumble on a player's phone when their cat takes damage during combat
+  if (phase === 'playing' && !engine.paused) {
+    for (const p of engine.players) {
+      const prev = prevPlayerHp[p.id] ?? p.hp;
+      if (prev - p.hp >= 2) {
+        const dev = input.getPlayerDevice(p.id);
+        if (dev.kind === 'gamepad' && dev.gamepadIndex >= PHONE_VIRTUAL_INDEX_BASE) {
+          const isKo = p.hp <= 0;
+          bridge.sendRumble(dev.gamepadIndex, isKo ? 220 : 70, isKo ? 0.9 : 0.4, isKo ? 1.0 : 0.65);
+        }
+      }
+      prevPlayerHp[p.id] = p.hp;
+    }
+  } else {
+    for (const p of engine.players) {
+      prevPlayerHp[p.id] = p.hp;
+    }
+  }
+}
 
 if (GESTURE_CONTROL_ENABLED) {
   input.setGestureProvider(gesture.pollPlayerFrame, () =>
@@ -66,11 +147,11 @@ function loop(now: number): void {
     }
   }
 
-  const frames = input.pollFrames();
+  const frames = input.pollFrames(engine.playerCount);
   ai.applyFrames(frames, dt);
   if (GESTURE_CONTROL_ENABLED && gesture.isDebugMode()) {
     const botFrame = sandbox.buildP2BotFrame(engine, dt);
-    if (botFrame) {
+    if (botFrame && frames.length > 1) {
       frames[1] = botFrame;
     }
   }
@@ -83,6 +164,7 @@ function loop(now: number): void {
   // Title / menus fully cover the arena; skip drawing it underneath
   if (!ui.isFrontEndOpaque()) render3d.render(engine);
   ui.updateHud();
+  syncPhoneFeedback();
 
   requestAnimationFrame(loop);
 }

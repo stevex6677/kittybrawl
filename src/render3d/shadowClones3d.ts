@@ -28,8 +28,8 @@ interface PoofVisual {
  */
 export class ShadowClones3D {
   public readonly root = new THREE.Group();
-  private readonly catSlots: (PlushCat3D | null)[] = [null, null, null, null];
-  private readonly slotCloneId: (number | null)[] = [null, null, null, null];
+  private readonly catSlots: (PlushCat3D | null)[] = Array.from({ length: 12 }, () => null);
+  private readonly slotCloneId: (number | null)[] = Array.from({ length: 12 }, () => null);
   private readonly sitAmounts = new Map<number, number>();
   private readonly poofPool: PoofVisual[] = [];
   private readonly puffGeo: THREE.SphereGeometry;

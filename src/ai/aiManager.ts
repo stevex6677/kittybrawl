@@ -1,6 +1,6 @@
 import { GameEngine } from '../engine';
 import { readStorageJson, writeStorageJson } from '../storage';
-import { AiDifficulty, PlayerControlFrame, PlayerId } from '../types';
+import { AiDifficulty, MAX_PLAYERS, PlayerControlFrame, PlayerId } from '../types';
 import { CatAiBrain } from './catAi';
 
 const AI_PLAYERS_STORAGE_KEY = 'kitty_brawl_ai_players_v1';
@@ -12,50 +12,52 @@ function parseSlotDifficulty(raw: unknown): AiDifficulty | null {
   return null;
 }
 
-function loadAiModes(): [AiDifficulty | null, AiDifficulty | null] {
+function loadAiModes(): (AiDifficulty | null)[] {
   const parsed = readStorageJson(AI_PLAYERS_STORAGE_KEY);
-  if (Array.isArray(parsed) && parsed.length === 2) {
-    return [parseSlotDifficulty(parsed[0]), parseSlotDifficulty(parsed[1])];
+  const modes: (AiDifficulty | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
+  if (Array.isArray(parsed)) {
+    const len = Math.min(parsed.length, MAX_PLAYERS);
+    for (let i = 0; i < len; i++) {
+      modes[i] = parseSlotDifficulty(parsed[i]);
+    }
   }
-  return [null, null];
+  return modes;
 }
 
 /**
- * Manages which player slots (P1 / P2) are AI-controlled and at which difficulty
+ * Manages which player slots (P1..P10) are AI-controlled and at which difficulty
  * (`'easy'` or `'smart'`), persists the selection, and drives each AI slot's `CatAiBrain`.
  */
 export class AiManager {
-  private modes: [AiDifficulty | null, AiDifficulty | null];
-  private lastDifficulty: [AiDifficulty, AiDifficulty] = ['smart', 'smart'];
-  private readonly brains: [CatAiBrain, CatAiBrain];
+  private modes: (AiDifficulty | null)[];
+  private lastDifficulty: AiDifficulty[];
+  private readonly brains: CatAiBrain[];
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly engine: GameEngine) {
     this.modes = loadAiModes();
-    this.lastDifficulty = [
-      this.modes[0] ?? 'smart',
-      this.modes[1] ?? 'smart',
-    ];
-    this.brains = [
-      new CatAiBrain(0, this.lastDifficulty[0]),
-      new CatAiBrain(1, this.lastDifficulty[1]),
-    ];
+    this.lastDifficulty = this.modes.map((m) => m ?? 'smart');
+    this.brains = Array.from(
+      { length: MAX_PLAYERS },
+      (_, id) => new CatAiBrain(id, this.lastDifficulty[id])
+    );
     this.syncToEngine();
   }
 
   public isAi(id: PlayerId): boolean {
-    return this.modes[id] !== null;
+    return (this.modes[id] ?? null) !== null;
   }
 
   public getDifficulty(id: PlayerId): AiDifficulty | null {
-    return this.modes[id];
+    return this.modes[id] ?? null;
   }
 
   public getLastDifficulty(id: PlayerId): AiDifficulty {
-    return this.lastDifficulty[id];
+    return this.lastDifficulty[id] ?? 'smart';
   }
 
   public setAi(id: PlayerId, difficulty: AiDifficulty | null): void {
+    if (id < 0 || id >= MAX_PLAYERS) return;
     if (this.modes[id] === difficulty) return;
     const wasAi = this.modes[id] !== null;
     this.modes[id] = difficulty;
@@ -73,20 +75,20 @@ export class AiManager {
     this.listeners.add(cb);
   }
 
-  /** Replaces human control frames with AI frames for any AI-enabled player slots. */
-  public applyFrames(
-    frames: [PlayerControlFrame, PlayerControlFrame],
-    dt: number
-  ): void {
-    for (const id of [0, 1] as const) {
+  /** Replaces human control frames with AI frames for any AI-enabled active player slots. */
+  public applyFrames(frames: PlayerControlFrame[], dt: number): void {
+    const count = Math.min(frames.length, this.engine.players.length, MAX_PLAYERS);
+    for (let id = 0; id < count; id++) {
       if (this.modes[id] !== null) {
         frames[id] = this.brains[id].buildFrame(this.engine, dt);
       }
     }
   }
 
-  private syncToEngine(): void {
-    this.engine.setPlayerAi(0, this.modes[0]);
-    this.engine.setPlayerAi(1, this.modes[1]);
+  public syncToEngine(): void {
+    const count = this.engine.players.length;
+    for (let id = 0; id < count; id++) {
+      this.engine.setPlayerAi(id, this.modes[id] ?? null);
+    }
   }
 }

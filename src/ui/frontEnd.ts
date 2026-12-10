@@ -8,11 +8,11 @@ import { BREED_ORDER, BREEDS, drawCatPortrait } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { BREED_SKILLS, SKILL_NAMES } from '../skills';
 import { readStorage, writeStorage } from '../storage';
-import { AiDifficulty, CatBreed, KeyboardPresetId, PlayerId } from '../types';
+import { AiDifficulty, CatBreed, KeyboardPresetId, MAX_PLAYERS, PlayerId } from '../types';
 import { hintCap, HintMode, MenuNavigator } from './menuNav';
 import { createCycle, onNavActivate } from './menuWidgets';
 import { PauseMenu, saveBreeds } from './pauseMenu';
-import { PLAYER_COLORS, PLAYER_IDS } from './players';
+import { getPlayerAccentColor, getPlayerColor, PLAYER_COLORS } from './players';
 
 /**
  * Front end: boot / loading → title ("press any button") → main menu → fighter select →
@@ -68,6 +68,8 @@ export interface FrontEndDeps {
   ai: AiManager;
   render3d: Render3DController;
   menu: PauseMenu;
+  openPhoneModal: () => void;
+  isPhoneModalOpen: () => boolean;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] {
@@ -143,7 +145,9 @@ export class FrontEnd {
 
     this.nav = new MenuNavigator(deps.input, {
       getScope: () =>
-        this.deps.menu.isOpen() || !['main', 'stage', 'results'].includes(this.screen)
+        this.deps.menu.isOpen() ||
+        this.deps.isPhoneModalOpen() ||
+        !['main', 'stage', 'results'].includes(this.screen)
           ? null
           : (this.screens.get(this.screen) ?? null),
       getHomeTarget: () => null,
@@ -167,7 +171,10 @@ export class FrontEnd {
 
     window.addEventListener('keydown', this.onKeyDown, true);
     deps.input.onChange(() => {
-      if (this.screen === 'select') this.renderSelect();
+      if (this.screen === 'select') {
+        this.expandSlotsForConnectedPads();
+        this.renderSelect();
+      }
       if (this.screen === 'main') this.renderMainFooter();
     });
 
@@ -230,6 +237,21 @@ export class FrontEnd {
     this.showScreen('main');
   }
 
+  /** Public read-only snapshot for pushing live status back to LAN Phone controllers. */
+  getPhonePhase(): 'lobby' | 'playing' | 'results' | 'waiting' {
+    if (this.screen === 'none') return 'playing';
+    if (this.screen === 'select' || this.screen === 'stage' || this.screen === 'vs') return 'lobby';
+    if (this.screen === 'results') return 'results';
+    return 'waiting';
+  }
+
+  getLobbyBreedName(pid: PlayerId): string {
+    const slot = this.slots[pid];
+    if (!slot) return '';
+    const entry = slot.locked ? slot.breed : ROSTER[slot.cursor];
+    return entry === RANDOM ? 'Random' : BREEDS[entry].name;
+  }
+
   /** Called every frame from the main loop (after the engine step). */
   update(now = performance.now()): void {
     const { engine } = this.deps;
@@ -238,7 +260,7 @@ export class FrontEnd {
       this.watchForMatchEnd(now);
       return;
     }
-    if (this.deps.menu.isOpen()) return;
+    if (this.deps.menu.isOpen() || this.deps.isPhoneModalOpen()) return;
 
     // Keep the engine frozen behind every front-end screen
     engine.paused = true;
@@ -396,7 +418,7 @@ export class FrontEnd {
       <img class="fe-title-logo" src="${asset('ui/logo.webp')}" alt="Kitty Brawl" />
       <div class="fe-press">Press any button</div>
       <div class="fe-sound-hint hidden">🔈 Click or press a key to turn on sound</div>
-      <div class="fe-title-foot"><span>Couch brawler for 2 players</span><span>v0.1.0</span></div>`;
+      <div class="fe-title-foot"><span>Couch party brawler for 2–10 players</span><span>v0.2.0</span></div>`;
     s.addEventListener('pointerdown', () => this.advanceFromTitle());
     this.root.appendChild(s);
     this.screens.set('title', s);
@@ -458,7 +480,7 @@ export class FrontEnd {
       return b;
     };
 
-    item('main-versus', '⚔️', 'Versus', 'Brawl a friend on the couch', () => this.startSetup('versus')).dataset.navDefault = '';
+    item('main-versus', '⚔️', 'Party Versus', 'Brawl 2–10 players with gamepads & phones', () => this.startSetup('versus')).dataset.navDefault = '';
 
     // vs Computer: ◀ ▶ picks difficulty, A starts
     const cpu = item('main-cpu', '🤖', 'vs Computer', '', () => this.startSetup('cpu'));
@@ -481,6 +503,9 @@ export class FrontEnd {
     });
     renderDiff();
 
+    item('main-phones', '📱', 'Phone Controllers', 'Scan LAN QR code to join (up to 10 players)', () =>
+      this.deps.openPhoneModal()
+    );
     item('main-options', '⚙️', 'Options', 'Controls, audio, graphics & gameplay', () =>
       this.openMenuPanel('options')
     );
@@ -496,8 +521,11 @@ export class FrontEnd {
   private renderMainFooter(): void {
     const host = this.screens.get('main')!.querySelector<HTMLElement>('.fe-devices')!;
     host.innerHTML = '';
-    for (const pid of PLAYER_IDS) {
+    const livePads = this.deps.input.getConnectedGamepads();
+    const visibleCount = Math.max(2, Math.min(MAX_PLAYERS, livePads.length));
+    for (let pid = 0; pid < visibleCount; pid++) {
       const sum = this.deps.input.getPlayerDeviceSummary(pid);
+      if (pid >= 2 && sum.kind === 'unassigned') continue;
       const chip = el(
         'span',
         'fe-device-chip' + (sum.kind === 'gamepad' && !sum.connected ? ' offline' : ''),
@@ -506,6 +534,15 @@ export class FrontEnd {
       chip.querySelector('span')!.textContent = sum.shortLabel;
       host.appendChild(chip);
     }
+    const phoneCount = this.deps.input.getConnectedPhoneCount();
+    const qrChip = el(
+      'button',
+      'fe-device-chip fe-phone-chip',
+      `<span>📱 ${phoneCount} Phone${phoneCount === 1 ? '' : 's'} · QR</span>`
+    );
+    qrChip.type = 'button';
+    qrChip.addEventListener('click', () => this.deps.openPhoneModal());
+    host.appendChild(qrChip);
   }
 
   private openMenuPanel(tab: 'options' | 'controls' | 'howto'): void {
@@ -524,25 +561,101 @@ export class FrontEnd {
   private startSetup(mode: Mode): void {
     this.mode = mode;
     const { ai } = this.deps;
-    ai.setAi(0, null);
-    ai.setAi(1, mode === 'cpu' ? this.cpuDifficulty : null);
+    for (let pid = 0; pid < MAX_PLAYERS; pid++) {
+      ai.setAi(pid, mode === 'cpu' && pid === 1 ? this.cpuDifficulty : null);
+    }
     this.showScreen('select');
   }
 
+  private createSlot(pid: PlayerId, human: boolean): SlotState {
+    const breed = this.deps.engine.breeds[pid] ?? BREED_ORDER[pid % BREED_ORDER.length];
+    return {
+      human,
+      pickedBy: human ? pid : 0,
+      cursor: Math.max(0, ROSTER.indexOf(breed)),
+      locked: false,
+      breed,
+      randomPick: false,
+    };
+  }
+
   private resetSelect(): void {
-    const { engine } = this.deps;
-    this.slots = PLAYER_IDS.map((pid) => {
-      const human = !(this.mode === 'cpu' && pid === 1);
-      const breed = engine.breeds[pid];
-      return {
-        human,
-        pickedBy: human ? pid : 0,
-        cursor: Math.max(0, ROSTER.indexOf(breed)),
-        locked: false,
-        breed,
-        randomPick: false,
-      };
+    const livePads = this.deps.input.getConnectedGamepads();
+    const desiredCount =
+      this.mode === 'versus'
+        ? Math.max(2, Math.min(MAX_PLAYERS, livePads.length))
+        : 2;
+    this.slots = Array.from({ length: desiredCount }, (_, pid) =>
+      this.createSlot(pid, !(this.mode === 'cpu' && pid === 1))
+    );
+    this.expandSlotsForConnectedPads();
+    this.syncSlotCount();
+  }
+
+  /** Automatically adds human slots (up to 10) whenever a connected gamepad/phone owns a higher slot. */
+  private expandSlotsForConnectedPads(): void {
+    const livePads = this.deps.input.getConnectedGamepads();
+    let maxOwned = this.slots.length - 1;
+    for (const pad of livePads) {
+      const owner = this.deps.input.getDeviceOwner({ kind: 'gamepad', gamepadIndex: pad.index });
+      if (owner !== null && owner > maxOwned && owner < MAX_PLAYERS) {
+        maxOwned = owner;
+      }
+    }
+    while (this.slots.length <= maxOwned && this.slots.length < MAX_PLAYERS) {
+      this.slots.push(this.createSlot(this.slots.length, true));
+    }
+    this.syncSlotCount();
+  }
+
+  private addSlot(human: boolean): void {
+    if (this.slots.length >= MAX_PLAYERS) return;
+    const pid = this.slots.length;
+    this.slots.push(this.createSlot(pid, human));
+    this.syncSlotCount();
+    this.renderSelect();
+  }
+
+  private removeSlot(pid: PlayerId): void {
+    if (this.slots.length <= 2 || pid < 0 || pid >= this.slots.length) return;
+    this.slots.splice(pid, 1);
+    // Re-index pickedBy for human slots after removal
+    this.slots.forEach((s, idx) => {
+      s.pickedBy = s.human ? idx : 0;
     });
+    this.syncSlotCount();
+    this.renderSelect();
+  }
+
+  private toggleSlotHuman(pid: PlayerId): void {
+    const slot = this.slots[pid];
+    if (!slot || pid === 0) return;
+    slot.human = !slot.human;
+    slot.pickedBy = slot.human ? pid : 0;
+    slot.locked = false;
+    this.deps.ai.setAi(pid, slot.human ? null : this.cpuDifficulty);
+    this.renderSelect();
+  }
+
+  private syncSlotCount(): void {
+    const count = Math.max(2, Math.min(MAX_PLAYERS, this.slots.length));
+    this.deps.input.setActiveSlotCount(count);
+  }
+
+  private applySlotsToEngine(): void {
+    const { engine, ai, input } = this.deps;
+    const count = Math.max(2, Math.min(MAX_PLAYERS, this.slots.length));
+    input.setActiveSlotCount(count);
+    for (let pid = 0; pid < count; pid++) {
+      const slot = this.slots[pid];
+      engine.setBreed(pid, slot.breed);
+      ai.setAi(pid, slot.human ? null : this.cpuDifficulty);
+    }
+    for (let pid = count; pid < MAX_PLAYERS; pid++) {
+      ai.setAi(pid, null);
+    }
+    engine.setPlayerCount(count, true);
+    ai.syncToEngine();
   }
 
   private allLocked(): boolean {
@@ -564,8 +677,16 @@ export class FrontEnd {
     s.innerHTML = `
       <div class="fe-select-bg"></div>
       <header class="fe-select-head">
-        <h2>Choose Your Fighter</h2>
-        <span class="fe-select-mode"></span>
+        <div class="fe-select-head-left">
+          <h2>Choose Your Fighter</h2>
+          <span class="fe-select-mode"></span>
+        </div>
+        <div class="fe-select-tools">
+          <span class="fe-slot-counter"></span>
+          <button type="button" class="fe-tool-btn" data-action="add-human">+ Player</button>
+          <button type="button" class="fe-tool-btn" data-action="add-cpu">+ CPU</button>
+          <button type="button" class="fe-tool-btn fe-tool-phone" data-action="phone-qr">📱 Phone QR</button>
+        </div>
       </header>
       <div class="fe-roster"></div>
       <div class="fe-panels"></div>
@@ -574,19 +695,31 @@ export class FrontEnd {
     s.querySelector('.fe-ready-bar')!.addEventListener('click', () => {
       if (this.allLocked()) this.showScreen('stage');
     });
+    s.querySelector('[data-action="add-human"]')!.addEventListener('click', () => this.addSlot(true));
+    s.querySelector('[data-action="add-cpu"]')!.addEventListener('click', () => this.addSlot(false));
+    s.querySelector('[data-action="phone-qr"]')!.addEventListener('click', () => this.deps.openPhoneModal());
     this.root.appendChild(s);
     this.screens.set('select', s);
   }
 
   private renderSelect(): void {
     const s = this.screens.get('select')!;
-    const { engine, input } = this.deps;
+    const { input } = this.deps;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isMulti = this.slots.length > 2;
+    const phoneCount = input.getConnectedPhoneCount();
 
     s.querySelector('.fe-select-mode')!.textContent =
       this.mode === 'versus'
-        ? `Versus · First to ${this.roundsToWin}`
+        ? `${isMulti ? `${this.slots.length}-Cat Brawl` : 'Versus'} · First to ${this.roundsToWin}`
         : `vs Computer (${this.cpuDifficulty === 'easy' ? 'Easy' : 'Smart'}) · First to ${this.roundsToWin}`;
+    s.querySelector('.fe-slot-counter')!.textContent = `${this.slots.length} / ${MAX_PLAYERS} Cats`;
+    const addHumanBtn = s.querySelector<HTMLButtonElement>('[data-action="add-human"]')!;
+    const addCpuBtn = s.querySelector<HTMLButtonElement>('[data-action="add-cpu"]')!;
+    const phoneBtn = s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!;
+    addHumanBtn.disabled = this.slots.length >= MAX_PLAYERS;
+    addCpuBtn.disabled = this.slots.length >= MAX_PLAYERS;
+    phoneBtn.textContent = phoneCount > 0 ? `📱 Phones (${phoneCount}) · QR` : '📱 Connect Phones (QR)';
 
     // Roster cards with player cursor tokens
     const roster = s.querySelector<HTMLElement>('.fe-roster')!;
@@ -609,7 +742,7 @@ export class FrontEnd {
       this.slots.forEach((slot, pid) => {
         const picking = !slot.locked && this.activeSlotFor(slot.pickedBy) === pid;
         if (slot.cursor !== idx || (!picking && !slot.locked)) return;
-        const t = el('span', 'fe-token' + (slot.locked ? ' locked' : ''), slot.human ? `P${pid + 1}` : 'CPU');
+        const t = el('span', 'fe-token' + (slot.locked ? ' locked' : ''), slot.human ? `P${pid + 1}` : `C${pid + 1}`);
         t.style.setProperty('--pc', PLAYER_COLORS[pid]);
         tokens.appendChild(t);
       });
@@ -625,8 +758,10 @@ export class FrontEnd {
       roster.appendChild(card);
     });
 
-    // Player panels
+    // Player panels (2-column hero for 2P; responsive compact grid for 3–10P)
     const panels = s.querySelector<HTMLElement>('.fe-panels')!;
+    panels.classList.toggle('multi', isMulti);
+    panels.dataset.count = String(this.slots.length);
     panels.innerHTML = '';
     this.slots.forEach((slot, i) => {
       const pid = i as PlayerId;
@@ -634,13 +769,13 @@ export class FrontEnd {
       const breed: CatBreed | null = entry === RANDOM ? null : entry;
       const p = el('div', 'fe-panel' + (slot.locked ? ' locked' : '') + (slot.human ? '' : ' cpu'));
       p.style.setProperty('--pc', PLAYER_COLORS[pid]);
-      const tag = slot.human ? `P${pid + 1}` : `CPU · ${this.cpuDifficulty === 'easy' ? 'Easy' : 'Smart'}`;
+      const tag = slot.human ? `P${pid + 1}` : `CPU ${pid + 1}`;
       const art = el('div', 'fe-panel-art');
       if (breed) {
         const cv = el('canvas');
-        cv.width = Math.round(300 * dpr);
-        cv.height = Math.round(256 * dpr);
-        drawCatPortrait(cv, breed, engine.players[pid].color, engine.players[pid].accentColor, pid * 1.3);
+        cv.width = Math.round((isMulti ? 180 : 300) * dpr);
+        cv.height = Math.round((isMulti ? 154 : 256) * dpr);
+        drawCatPortrait(cv, breed, getPlayerColor(pid), getPlayerAccentColor(pid), pid * 1.3);
         art.appendChild(cv);
       } else {
         art.appendChild(el('div', 'fe-panel-random', '?'));
@@ -648,7 +783,10 @@ export class FrontEnd {
       const skill = breed && BREED_SKILLS[breed] ? SKILL_NAMES[BREED_SKILLS[breed]!] : null;
       const info = el('div', 'fe-panel-info');
       info.innerHTML = `
-        <div class="fe-panel-tag">${tag}</div>
+        <div class="fe-panel-head-row">
+          <div class="fe-panel-tag">${tag}</div>
+          <div class="fe-panel-mini-actions"></div>
+        </div>
         <div class="fe-panel-name"></div>
         <div class="fe-panel-skill">${skill ? `✦ ${skill}` : breed ? 'No signature skill yet' : 'Leave it to fate!'}</div>
         <div class="fe-panel-blurb"></div>
@@ -656,17 +794,47 @@ export class FrontEnd {
       info.querySelector('.fe-panel-name')!.textContent =
         breed ? BREEDS[breed].name + (slot.randomPick ? ' 🎲' : '') : 'Random';
       info.querySelector('.fe-panel-blurb')!.textContent = breed ? BREEDS[breed].blurb : '';
+
+      const miniActions = info.querySelector<HTMLElement>('.fe-panel-mini-actions')!;
+      if (pid > 0) {
+        const modeBtn = el('button', 'fe-mini-pill', slot.human ? 'CPU' : 'Human');
+        modeBtn.type = 'button';
+        modeBtn.title = slot.human ? 'Switch slot to CPU' : 'Switch slot to Human';
+        modeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.toggleSlotHuman(pid);
+        });
+        miniActions.appendChild(modeBtn);
+      }
+      if (this.slots.length > 2) {
+        const rmBtn = el('button', 'fe-mini-pill fe-mini-remove', '×');
+        rmBtn.type = 'button';
+        rmBtn.title = `Remove P${pid + 1}`;
+        rmBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.removeSlot(pid);
+        });
+        miniActions.appendChild(rmBtn);
+      }
+
       const devHost = info.querySelector<HTMLElement>('.fe-panel-device')!;
       if (slot.human) {
         const sum = input.getPlayerDeviceSummary(pid);
-        devHost.innerHTML = `${renderDeviceSvg(sum.svgKind, 16)}<span></span>`;
-        devHost.querySelector('span')!.textContent = sum.connected ? sum.label : `${sum.label} (offline)`;
+        devHost.innerHTML = `${renderDeviceSvg(sum.svgKind, 15)}<span></span>`;
+        devHost.querySelector('span')!.textContent =
+          sum.kind === 'unassigned'
+            ? 'Press A on pad/phone'
+            : sum.connected
+              ? isMulti
+                ? sum.shortLabel
+                : sum.label
+              : `${sum.shortLabel} (offline)`;
       } else {
         devHost.textContent = 'Picked by P1';
       }
       p.append(art, info);
       if (slot.locked) p.appendChild(el('div', 'fe-panel-stamp', 'READY'));
-      else p.appendChild(el('div', 'fe-panel-help', this.panelHelp(pid, slot)));
+      else if (!isMulti) p.appendChild(el('div', 'fe-panel-help', this.panelHelp(pid, slot)));
       panels.appendChild(p);
     });
 
@@ -675,7 +843,7 @@ export class FrontEnd {
     bar.classList.toggle('hidden', !ready);
     bar.querySelector('em')!.innerHTML = `Press ${hintCap(this.hintMode, 'confirm')} to choose a stage`;
     s.querySelector('.fe-select-help')!.innerHTML =
-      'Each player picks with their own controller or keys · New controller? Press <b>A / ✕</b> on it to join · <kbd>Esc</kbd> / <b>B</b> back';
+      `Up to ${MAX_PLAYERS} players (gamepads + LAN phones) · New pad/phone? Press <b>A / ✕</b> to join · <kbd>Esc</kbd> / <b>B</b> back`;
   }
 
   /** "◀ ▶ choose · A lock in" using the glyphs of that player's own device. */
@@ -754,7 +922,7 @@ export class FrontEnd {
 
   private clickRoster(idx: number): void {
     // Mouse: picks for the first player that still has an open slot
-    for (const pid of PLAYER_IDS) {
+    for (let pid = 0; pid < this.slots.length; pid++) {
       if (!this.slots[pid].human) continue;
       const slotIdx = this.activeSlotFor(pid);
       if (slotIdx === null) continue;
@@ -764,12 +932,18 @@ export class FrontEnd {
     }
   }
 
-  /** First human player not already on a live controller (a new pad joins as them). */
+  /** First human slot not on a live controller, or auto-creates a new slot up to MAX_PLAYERS. */
   private joinTarget(): PlayerId | null {
-    for (const pid of PLAYER_IDS) {
+    for (let pid = 0; pid < this.slots.length; pid++) {
       if (!this.slots[pid]?.human) continue;
       const sum = this.deps.input.getPlayerDeviceSummary(pid);
       if (sum.kind !== 'gamepad' || !sum.connected) return pid;
+    }
+    if (this.slots.length < MAX_PLAYERS) {
+      const nextPid = this.slots.length;
+      this.slots.push(this.createSlot(nextPid, true));
+      this.syncSlotCount();
+      return nextPid;
     }
     return null;
   }
@@ -836,10 +1010,10 @@ export class FrontEnd {
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         if (this.allLocked()) this.showScreen('stage');
         else {
-          const kbPlayer = PLAYER_IDS.find(
-            (pid) => this.slots[pid].human && input.getPlayerDevice(pid).kind === 'keyboard'
+          const kbPlayer = this.slots.findIndex(
+            (slot, pid) => slot.human && input.getPlayerDevice(pid).kind === 'keyboard'
           );
-          if (kbPlayer !== undefined) this.lockIn(kbPlayer);
+          if (kbPlayer >= 0) this.lockIn(kbPlayer);
         }
         continue;
       }
@@ -867,7 +1041,7 @@ export class FrontEnd {
       this.advanceFromTitle();
       return;
     }
-    if (this.screen === 'select' && !this.deps.menu.isOpen() && !this.deps.input.isCapturing()) {
+    if (this.screen === 'select' && !this.deps.menu.isOpen() && !this.deps.isPhoneModalOpen() && !this.deps.input.isCapturing()) {
       if (e.code === 'Escape') return; // GameUI routes Esc to back()
       e.preventDefault();
       this.hintMode = { kind: 'keyboard' };
@@ -951,6 +1125,10 @@ export class FrontEnd {
       <div class="fe-vs-side left"></div>
       <div class="fe-vs-side right"></div>
       <div class="fe-vs-mark">VS</div>
+      <div class="fe-vs-multi-wrap hidden">
+        <div class="fe-vs-multi-title"></div>
+        <div class="fe-vs-multi-grid"></div>
+      </div>
       <div class="fe-vs-stage"></div>`;
     this.root.appendChild(s);
     this.screens.set('vs', s);
@@ -960,24 +1138,50 @@ export class FrontEnd {
     const { engine } = this.deps;
     const s = this.screens.get('vs')!;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.applySlotsToEngine();
     engine.setArena(this.arenaId);
     engine.resetRound(true);
-    (['left', 'right'] as const).forEach((side, i) => {
-      const pid = i as PlayerId;
-      const slot = this.slots[pid];
-      const host = s.querySelector<HTMLElement>(`.fe-vs-side.${side}`)!;
-      host.style.setProperty('--pc', PLAYER_COLORS[pid]);
-      host.innerHTML = '';
-      const cv = el('canvas');
-      cv.width = Math.round(420 * dpr);
-      cv.height = Math.round(360 * dpr);
-      drawCatPortrait(cv, slot.breed, engine.players[pid].color, engine.players[pid].accentColor, pid);
-      const skill = BREED_SKILLS[slot.breed];
-      const info = el('div', 'fe-vs-info');
-      info.innerHTML = `<span class="fe-vs-tag">${slot.human ? `P${pid + 1}` : 'CPU'}</span><b></b><small>${skill ? `✦ ${SKILL_NAMES[skill]}` : ''}</small>`;
-      info.querySelector('b')!.textContent = BREEDS[slot.breed].name;
-      host.append(cv, info);
-    });
+
+    const isMulti = this.slots.length > 2;
+    s.classList.toggle('multi', isMulti);
+    const multiWrap = s.querySelector<HTMLElement>('.fe-vs-multi-wrap')!;
+    multiWrap.classList.toggle('hidden', !isMulti);
+
+    if (!isMulti) {
+      (['left', 'right'] as const).forEach((side, i) => {
+        const pid = i as PlayerId;
+        const slot = this.slots[pid];
+        const host = s.querySelector<HTMLElement>(`.fe-vs-side.${side}`)!;
+        host.style.setProperty('--pc', PLAYER_COLORS[pid]);
+        host.innerHTML = '';
+        const cv = el('canvas');
+        cv.width = Math.round(420 * dpr);
+        cv.height = Math.round(360 * dpr);
+        drawCatPortrait(cv, slot.breed, engine.players[pid].color, engine.players[pid].accentColor, pid);
+        const skill = BREED_SKILLS[slot.breed];
+        const info = el('div', 'fe-vs-info');
+        info.innerHTML = `<span class="fe-vs-tag">${slot.human ? `P${pid + 1}` : 'CPU'}</span><b></b><small>${skill ? `✦ ${SKILL_NAMES[skill]}` : ''}</small>`;
+        info.querySelector('b')!.textContent = BREEDS[slot.breed].name;
+        host.append(cv, info);
+      });
+    } else {
+      multiWrap.querySelector('.fe-vs-multi-title')!.textContent = `${this.slots.length}-CAT FREE-FOR-ALL!`;
+      const grid = multiWrap.querySelector<HTMLElement>('.fe-vs-multi-grid')!;
+      grid.innerHTML = '';
+      this.slots.forEach((slot, pid) => {
+        const card = el('div', 'fe-vs-mini-card');
+        card.style.setProperty('--pc', PLAYER_COLORS[pid]);
+        const cv = el('canvas');
+        cv.width = Math.round(180 * dpr);
+        cv.height = Math.round(154 * dpr);
+        drawCatPortrait(cv, slot.breed, engine.players[pid].color, engine.players[pid].accentColor, pid);
+        const info = el('div', 'fe-vs-mini-info');
+        info.innerHTML = `<span class="fe-vs-tag">${slot.human ? `P${pid + 1}` : `CPU ${pid + 1}`}</span><b></b>`;
+        info.querySelector('b')!.textContent = BREEDS[slot.breed].name;
+        card.append(cv, info);
+        grid.appendChild(card);
+      });
+    }
     const arena = ARENA_MAPS.find((m) => m.id === this.arenaId);
     s.querySelector('.fe-vs-stage')!.textContent = `${arena?.name ?? ''} · First to ${this.roundsToWin}`;
     this.vsTimer = performance.now() + VS_DURATION_MS;

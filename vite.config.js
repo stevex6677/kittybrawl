@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+import { lanControllerPlugin } from './scripts/lanControllerPlugin.mjs';
 
 const SETTINGS_FILE = fileURLToPath(
   new URL('./config/settings.json', import.meta.url)
@@ -147,5 +148,19 @@ function settingsFileSyncPlugin() {
 }
 
 export default defineConfig({
-  plugins: [settingsFileSyncPlugin()],
+  plugins: [settingsFileSyncPlugin(), lanControllerPlugin()],
+  server: {
+    host: true,
+  },
+  preview: {
+    host: true,
+  },
+  build: {
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        controller: fileURLToPath(new URL('./controller.html', import.meta.url)),
+      },
+    },
+  },
 });

@@ -7,6 +7,7 @@ export type GamepadKind =
   | 'joycon-dual'
   | 'xbox'
   | 'playstation'
+  | 'phone'
   | 'generic';
 
 export type ButtonBadgeStyle =
@@ -72,6 +73,7 @@ export function getMenuNavButtons(kind: GamepadKind): MenuNavButtons {
     case 'switch-pro':
     case 'joycon-dual':
     case 'joycon-l':
+    case 'phone':
       return { confirm: 1, back: 0 };
     case 'joycon-r':
       return { confirm: 0, back: 2 };
@@ -86,6 +88,10 @@ export function getMenuNavButtons(kind: GamepadKind): MenuNavButtons {
  */
 export function detectGamepadKind(gp: Pick<Gamepad, 'id' | 'mapping' | 'buttons'>): GamepadKind {
   const id = gp.id.toLowerCase();
+
+  if (id.includes('kitty-phone')) {
+    return 'phone';
+  }
 
   // Nintendo Vendor ID 057e (decimal 1406) or explicit Nintendo/Joy-Con/Pro strings
   const isNintendoVendor =
@@ -258,6 +264,23 @@ export function getGamepadProfile(
         confirmButtons: [0, 1, 9],
       };
 
+    case 'phone': {
+      const m = gp.id.match(/Kitty-Phone \(([^)]+)\)/i);
+      const friendly = m ? m[1].trim() : 'Phone';
+      return {
+        kind: 'phone',
+        name: friendly,
+        shortName: friendly.length > 10 ? `${friendly.slice(0, 9)}…` : friendly,
+        isSwitch: false,
+        isSingleJoyCon: false,
+        accentColor: '#38bdf8',
+        isStandardMapping: true,
+        autoStickRotationRad: 0,
+        menuButtons: [9],
+        confirmButtons: [1, 9],
+      };
+    }
+
     default: {
       const label = cleanGenericId(gp.id);
       return {
@@ -314,6 +337,17 @@ export function formatButtonForKind(
 ): FormattedGamepadButton {
   if (btn === null) {
     return { short: '—', label: 'Unbound', badgeStyle: 'default' };
+  }
+
+  if (kind === 'phone') {
+    const map: Record<number, FormattedGamepadButton> = {
+      0: { short: 'B', label: 'B · Dash', badgeStyle: 'switch-b' },
+      1: { short: 'A', label: 'A · Paw', badgeStyle: 'switch-a' },
+      2: { short: 'Y', label: 'Y · Skill', badgeStyle: 'switch-y' },
+      3: { short: 'X', label: 'X · Jump', badgeStyle: 'switch-x' },
+      9: { short: 'MENU', label: 'Menu', badgeStyle: 'system' },
+    };
+    return map[btn] ?? { short: `B${btn}`, label: `Button ${btn}`, badgeStyle: 'default' };
   }
 
   if (kind === 'switch-pro' || kind === 'joycon-dual') {
@@ -573,6 +607,21 @@ export function renderDeviceSvg(
       <circle cx="28.3" cy="11.8" r="1.15" fill="#ff5964"/>
       <circle cx="26" cy="13.9" r="1.15" fill="#ffd166"/>
       <circle cx="23.7" cy="11.8" r="1.15" fill="#35a7ff"/>
+    </svg>`;
+  }
+
+  if (kind === 'phone') {
+    // Landscape phone controller icon with left virtual stick + right 4-button diamond
+    return `<svg ${s}>
+      <rect x="2.5" y="5" width="31" height="18" rx="4" fill="#131c2e" stroke="#38bdf8" stroke-width="1.5"/>
+      <rect x="4.5" y="7" width="27" height="14" rx="2.2" fill="#0f172a"/>
+      <circle cx="11.5" cy="14" r="4" fill="#1e293b" stroke="#38bdf8" stroke-width="1.2"/>
+      <circle cx="11.5" cy="14" r="1.8" fill="#7dd3fc"/>
+      <circle cx="24.5" cy="10.8" r="1.4" fill="#ffd166"/>
+      <circle cx="27.4" cy="14" r="1.55" fill="#ff5964"/>
+      <circle cx="24.5" cy="17.2" r="1.4" fill="#4ade80"/>
+      <circle cx="21.6" cy="14" r="1.4" fill="#c084fc"/>
+      <rect x="16.2" y="8.2" width="3.6" height="1.2" rx="0.6" fill="#64748b"/>
     </svg>`;
   }
 

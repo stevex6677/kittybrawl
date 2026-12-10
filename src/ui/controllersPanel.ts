@@ -12,10 +12,11 @@ import {
 } from '../input/inputManager';
 import { BREEDS } from '../render/cat';
 import { KeyboardBindings, PlayerId } from '../types';
+import { PHONE_VIRTUAL_INDEX_BASE } from '../input/phoneProtocol';
 import { createDeviceCycle } from './deviceChoices';
 import { byId } from './dom';
 import { GameSettings } from './gameSettings';
-import { PLAYER_COLORS, PLAYER_IDS } from './players';
+import { PLAYER_COLORS } from './players';
 
 type GamepadActionKey = 'jump' | 'melee' | 'dart' | 'dash' | 'brake';
 
@@ -53,7 +54,8 @@ export class ControllersPanel {
     private readonly input: InputManager,
     private readonly ai: AiManager,
     settings: GameSettings,
-    private readonly onChanged: () => void
+    private readonly onChanged: () => void,
+    private readonly onOpenPhoneModal?: () => void
   ) {
     settings.onChange((change) => {
       if (change === 'layout') this.render();
@@ -124,7 +126,8 @@ export class ControllersPanel {
       }
     }
 
-    for (const pid of PLAYER_IDS) {
+    for (const p of this.engine.players) {
+      const pid = p.id;
       const dot = this.liveStickDots.get(pid);
       if (dot) {
         const v = this.input.getEffectiveStickForPlayer(pid);
@@ -222,7 +225,12 @@ export class ControllersPanel {
       liveTag.className = 'ctrl-live-tag';
       liveTag.textContent = pad.profile.isSwitch ? 'Switch' : 'Ready';
       const slotTag = document.createElement('span');
-      slotTag.textContent = pad.index >= 100 ? ' · WebHID' : ` · Slot ${pad.index + 1}`;
+      slotTag.textContent =
+        pad.index >= PHONE_VIRTUAL_INDEX_BASE
+          ? ' · LAN Phone'
+          : pad.index >= 100
+            ? ' · WebHID'
+            : ` · Slot ${pad.index + 1}`;
       subEl.append(liveTag, slotTag);
       info.append(nameEl, subEl);
 
@@ -292,14 +300,29 @@ export class ControllersPanel {
     this.decksHost.innerHTML = '';
     const bindings = this.input.getBindings();
 
+    if (this.onOpenPhoneModal) {
+      const phoneCount = this.input.getConnectedPhoneCount();
+      const bar = document.createElement('div');
+      bar.className = 'ctrl-no-pad-tip ctrl-phone-bar';
+      bar.innerHTML = `${renderDeviceSvg('phone', 22)}<span>LAN Phone Controllers (up to 10 total players · ${phoneCount} phone${phoneCount === 1 ? '' : 's'} connected)</span>`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary ctrl-phone-qr-btn';
+      btn.textContent = '📱 Scan QR to Join';
+      btn.addEventListener('click', () => this.onOpenPhoneModal?.());
+      bar.appendChild(btn);
+      this.decksHost.appendChild(bar);
+    }
+
     if (pads.length === 0) {
       const tip = document.createElement('div');
       tip.className = 'ctrl-no-pad-tip';
-      tip.innerHTML = `${renderDeviceSvg('switch-pro', 22)}<span>No controller detected — press any button on a controller to wake it. Bluetooth pairing for Switch pads is under <b>Advanced</b>.</span>`;
+      tip.innerHTML = `${renderDeviceSvg('switch-pro', 22)}<span>No controller detected — press any button on a controller to wake it, or scan the QR code above with phones.</span>`;
       this.decksHost.appendChild(tip);
     }
 
-    for (const pid of PLAYER_IDS) {
+    for (const player of this.engine.players) {
+      const pid = player.id;
       const dev = bindings[pid].device;
       const summary = this.input.getPlayerDeviceSummary(pid);
       const aiDiff = this.ai.getDifficulty(pid);
@@ -343,6 +366,15 @@ export class ControllersPanel {
         createDeviceCycle({ input: this.input, ai: this.ai, pid, navId: `ctrl-${pid}-device` })
       );
       deck.appendChild(devRow);
+
+      if (dev.kind === 'unassigned') {
+        const note = document.createElement('div');
+        note.className = 'ctrl-ai-note';
+        note.textContent = 'No controller assigned yet — connect a phone/gamepad or use ◀ ▶ above.';
+        deck.appendChild(note);
+        this.decksHost.appendChild(deck);
+        continue;
+      }
 
       const label = document.createElement('div');
       label.className = 'ctrl-section-label';
@@ -498,7 +530,8 @@ export class ControllersPanel {
     const bindings = this.input.getBindings();
     let any = false;
 
-    for (const pid of PLAYER_IDS) {
+    for (const p of this.engine.players) {
+      const pid = p.id;
       const pb = bindings[pid];
       const dev = pb.device;
       if (dev.kind !== 'gamepad' || this.ai.getDifficulty(pid) !== null) continue;

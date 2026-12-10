@@ -4,6 +4,7 @@ import {
   InputSettingsBundle,
   KeyboardBindings,
   KeyboardPresetId,
+  MAX_PLAYERS,
   PlayerBindings,
   PlayerControlFrame,
   PlayerId,
@@ -23,6 +24,8 @@ import {
   rotateVec2,
   rumbleGamepad,
 } from './gamepadProfiles';
+import { PhoneControllerBridge } from './phoneBridge';
+import { PhoneFeedbackPayload } from './phoneProtocol';
 import { isWebHidSupported, SwitchWebHidBridge } from './switchWebHid';
 
 export type RebindCapture =
@@ -59,7 +62,7 @@ export interface MenuPadState {
 }
 
 export interface PlayerDeviceSummary {
-  kind: 'keyboard' | 'gamepad';
+  kind: 'keyboard' | 'gamepad' | 'unassigned';
   preset?: KeyboardPresetId;
   gamepadIndex?: number;
   gamepadKind?: GamepadKind;
@@ -80,7 +83,7 @@ export interface HardwareNoticeEvent {
 
 const STICK_DEADZONE = 0.26;
 const BUTTON_PRESS_THRESHOLD = 0.45;
-const PLAYER_IDS: readonly PlayerId[] = [0, 1];
+const ALL_PLAYER_IDS: readonly PlayerId[] = Array.from({ length: MAX_PLAYERS }, (_, i) => i);
 
 export function formatKeyCode(code: string): string {
   if (code.startsWith('Key')) return code.slice(3);
@@ -130,6 +133,7 @@ export function formatGamepadButtonSpec(
 
 function devicesEqual(a: InputDeviceSelection, b: InputDeviceSelection): boolean {
   if (a.kind !== b.kind) return false;
+  if (a.kind === 'unassigned') return true;
   if (a.kind === 'keyboard' && b.kind === 'keyboard') return a.preset === b.preset;
   if (a.kind === 'gamepad' && b.kind === 'gamepad') return a.gamepadIndex === b.gamepadIndex;
   return false;
@@ -164,6 +168,9 @@ export class InputManager {
   private changeListeners = new Set<() => void>();
   private hardwareListeners = new Set<(ev: HardwareNoticeEvent) => void>();
   private readonly webHid = new SwitchWebHidBridge();
+  private readonly phoneBridge = new PhoneControllerBridge();
+  /** How many player slots are currently active (2..10); synced from lobby/engine. */
+  private activeSlotCount = 2;
 
   /**
    * Optional hook for camera/gesture input provider.
@@ -188,8 +195,41 @@ export class InputManager {
       this.syncKnownPads(this.rawGamepads());
       this.emitChange();
     });
+    this.phoneBridge.onChange(() => {
+      this.syncKnownPads(this.rawGamepads());
+      this.emitChange();
+    });
     // Apply controller-first priority immediately if any native pads are already connected at boot
     this.syncKnownPads(this.rawGamepads());
+  }
+
+  public getPhoneBridge(): PhoneControllerBridge {
+    return this.phoneBridge;
+  }
+
+  public getConnectedPhoneCount(): number {
+    return this.phoneBridge.getPhoneCount();
+  }
+
+  public setActiveSlotCount(count: number): void {
+    const clamped = Math.max(2, Math.min(MAX_PLAYERS, Math.round(count)));
+    if (this.activeSlotCount === clamped) return;
+    this.activeSlotCount = clamped;
+    this.autoAssignAllConnectedPads(this.rawGamepads());
+    this.emitChange();
+  }
+
+  public getActiveSlotCount(): number {
+    return this.activeSlotCount;
+  }
+
+  public sendPhoneFeedback(
+    playerId: PlayerId,
+    feedback: Omit<PhoneFeedbackPayload, 'type' | 'clientId'>
+  ): void {
+    const dev = this.bundle.players[playerId]?.device;
+    if (!dev || dev.kind !== 'gamepad') return;
+    this.phoneBridge.sendFeedback(dev.gamepadIndex, feedback);
   }
 
   public isWebHidSupported(): boolean {
@@ -248,7 +288,7 @@ export class InputManager {
     // 1. Re-attach if a player had previously used this exact controller (by index or hardware ID)
     let assignedTo: PlayerId | undefined;
     let wasReconnected = false;
-    for (const pid of PLAYER_IDS) {
+    for (const pid of ALL_PLAYER_IDS) {
       const dev = this.bundle.players[pid].device;
       if (dev.kind !== 'gamepad') continue;
       if (dev.gamepadIndex === gp.index) {
@@ -261,9 +301,11 @@ export class InputManager {
       }
       const oldSlotConnected = Boolean(this.findPadByIndex(pads, dev.gamepadIndex)?.connected);
       if (!oldSlotConnected && dev.preferredId && dev.preferredId === gp.id) {
-        const other = (pid === 0 ? 1 : 0) as PlayerId;
-        const otherDev = this.bundle.players[other].device;
-        const ownedByOther = otherDev.kind === 'gamepad' && otherDev.gamepadIndex === gp.index;
+        const ownedByOther = ALL_PLAYER_IDS.some((otherPid) => {
+          if (otherPid === pid) return false;
+          const otherDev = this.bundle.players[otherPid].device;
+          return otherDev.kind === 'gamepad' && otherDev.gamepadIndex === gp.index;
+        });
         if (!ownedByOther) {
           dev.gamepadIndex = gp.index;
           dev.preferredName = profile.name;
@@ -277,7 +319,7 @@ export class InputManager {
     }
 
     // 2. Controller-first priority: if no player owns this controller yet, automatically assign it
-    // to the first player (P1, then P2) who is on unpinned Keyboard or an offline controller.
+    // to the first eligible player slot (P1..P10) who is on unpinned Keyboard, unassigned, or offline.
     if (assignedTo === undefined) {
       const autoPid = this.autoAssignPadToOpenSlot(gp, pads);
       if (autoPid !== undefined) {
@@ -298,24 +340,25 @@ export class InputManager {
   }
 
   /**
-   * Assigns an unclaimed connected controller to the first eligible player slot (P1 -> P2):
-   * prefers players on unpinned Keyboard or whose previously assigned controller is offline.
+   * Assigns an unclaimed connected controller to the first eligible player slot (P1 -> P10):
+   * prefers players on unpinned Keyboard, unassigned slots, or offline controllers.
    */
   private autoAssignPadToOpenSlot(
     gp: Gamepad,
     pads: readonly Gamepad[]
   ): PlayerId | undefined {
     // Already owned by a player?
-    for (const pid of PLAYER_IDS) {
+    for (const pid of ALL_PLAYER_IDS) {
       const dev = this.bundle.players[pid].device;
       if (dev.kind === 'gamepad' && dev.gamepadIndex === gp.index) return undefined;
     }
 
     const profile = getGamepadProfile(gp);
-    for (const pid of PLAYER_IDS) {
+    for (const pid of ALL_PLAYER_IDS) {
       const player = this.bundle.players[pid];
       const dev = player.device;
       const eligible =
+        dev.kind === 'unassigned' ||
         (dev.kind === 'keyboard' && !player.keyboardPinned) ||
         (dev.kind === 'gamepad' && !this.findPadByIndex(pads, dev.gamepadIndex)?.connected);
 
@@ -356,7 +399,7 @@ export class InputManager {
     this.prevMenuButton.delete(index);
 
     let assignedTo: PlayerId | undefined;
-    for (const pid of PLAYER_IDS) {
+    for (const pid of ALL_PLAYER_IDS) {
       const dev = this.bundle.players[pid].device;
       if (dev.kind === 'gamepad' && dev.gamepadIndex === index) {
         assignedTo = pid;
@@ -374,7 +417,7 @@ export class InputManager {
     this.emitChange();
   }
 
-  /** Returns all connected native Gamepad API pads plus WebHID virtual Switch pads. */
+  /** Returns all connected native Gamepad API pads, WebHID Switch pads, and LAN Phone controllers. */
   public getAllLiveGamepads(): Gamepad[] {
     const out: Gamepad[] = [];
     const native = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -384,6 +427,9 @@ export class InputManager {
     }
     for (const vgp of this.webHid.getVirtualGamepads()) {
       if (vgp.connected) out.push(vgp);
+    }
+    for (const pgp of this.phoneBridge.getVirtualGamepads()) {
+      if (pgp.connected) out.push(pgp);
     }
     return out;
   }
@@ -474,7 +520,7 @@ export class InputManager {
     return pressed;
   }
 
-  public getBindings(): [PlayerBindings, PlayerBindings] {
+  public getBindings(): PlayerBindings[] {
     return this.bundle.players;
   }
 
@@ -483,27 +529,28 @@ export class InputManager {
   }
 
   public getEffectiveKeyboardBindings(playerId: PlayerId): KeyboardBindings {
-    const dev = this.bundle.players[playerId].device;
+    const dev = this.bundle.players[playerId]?.device;
     const preset: KeyboardPresetId =
-      dev.kind === 'keyboard' ? dev.preset : playerId === 0 ? 'wasd' : 'arrows';
+      dev?.kind === 'keyboard' ? dev.preset : playerId === 0 ? 'wasd' : 'arrows';
     return this.bundle.keyboardPresets[preset];
   }
 
   public getPlayerDevice(playerId: PlayerId): InputDeviceSelection {
-    return this.bundle.players[playerId].device;
+    return this.bundle.players[playerId]?.device ?? { kind: 'unassigned' };
   }
 
   /** Finds which player currently owns a given device, or null if unassigned. */
   public getDeviceOwner(device: InputDeviceSelection): PlayerId | null {
-    for (const pid of PLAYER_IDS) {
+    if (device.kind === 'unassigned') return null;
+    for (const pid of ALL_PLAYER_IDS) {
       if (devicesEqual(this.bundle.players[pid].device, device)) return pid;
     }
     return null;
   }
 
   /**
-   * Assigns an input device to a player.
-   * If the other player already holds that device, swaps their devices cleanly so
+   * Assigns an input device to a player (P1..P10).
+   * If another player already holds that device, swaps their devices cleanly so
    * two players never collide on the same keyboard layout or controller.
    */
   public assignDevice(
@@ -511,9 +558,8 @@ export class InputManager {
     nextDevice: InputDeviceSelection,
     options?: { rumble?: boolean }
   ): void {
-    const otherId: PlayerId = playerId === 0 ? 1 : 0;
+    if (playerId < 0 || playerId >= MAX_PLAYERS) return;
     const prevSelf = structuredClone(this.bundle.players[playerId].device);
-    const prevOther = structuredClone(this.bundle.players[otherId].device);
 
     const enriched: InputDeviceSelection = structuredClone(nextDevice);
     if (enriched.kind === 'gamepad') {
@@ -531,17 +577,17 @@ export class InputManager {
       return;
     }
 
-    // Swap if the other player owns the requested device
-    if (devicesEqual(prevOther, enriched)) {
-      this.applyDeviceDirect(otherId, prevSelf);
-      // If the other player got swapped onto keyboard, keep them eligible for future controllers unless pinned
-      if (prevSelf.kind === 'gamepad') {
-        this.bundle.players[otherId].keyboardPinned = false;
+    // Swap if another player currently owns the requested device
+    const currentOwner = this.getDeviceOwner(enriched);
+    if (currentOwner !== null && currentOwner !== playerId) {
+      this.applyDeviceDirect(currentOwner, prevSelf);
+      if (prevSelf.kind === 'gamepad' || prevSelf.kind === 'unassigned') {
+        this.bundle.players[currentOwner].keyboardPinned = false;
       }
     }
     this.applyDeviceDirect(playerId, enriched);
     // Explicitly picking Keyboard pins it so controller-first priority won't silently override the player's choice;
-    // picking a Controller clears the keyboard pin.
+    // picking a Controller or Unassigned clears the keyboard pin.
     this.bundle.players[playerId].keyboardPinned = enriched.kind === 'keyboard';
 
     saveInputBundle(this.bundle);
@@ -556,9 +602,11 @@ export class InputManager {
     p.device = device;
     if (device.kind === 'gamepad') {
       p.gamepad.gamepadIndex = device.gamepadIndex;
-    } else {
+    } else if (device.kind === 'keyboard') {
       p.gamepad.gamepadIndex = null;
       p.keyboard = { ...this.bundle.keyboardPresets[device.preset] };
+    } else {
+      p.gamepad.gamepadIndex = null;
     }
   }
 
@@ -580,7 +628,7 @@ export class InputManager {
     code: string
   ): void {
     this.bundle.keyboardPresets[preset][action] = code;
-    for (const pid of PLAYER_IDS) {
+    for (const pid of ALL_PLAYER_IDS) {
       const dev = this.bundle.players[pid].device;
       if (dev.kind === 'keyboard' && dev.preset === preset) {
         this.bundle.players[pid].keyboard = { ...this.bundle.keyboardPresets[preset] };
@@ -610,13 +658,13 @@ export class InputManager {
     this.emitChange();
   }
 
-  public updateBindings(next: [PlayerBindings, PlayerBindings]): void {
+  public updateBindings(next: PlayerBindings[]): void {
     this.bundle.players = next;
     saveInputBundle(this.bundle);
     this.emitChange();
   }
 
-  public resetToDefaults(): [PlayerBindings, PlayerBindings] {
+  public resetToDefaults(): PlayerBindings[] {
     this.bundle = resetInputBundle();
     // Controller-first priority: immediately assign any connected controllers to P1 / P2
     this.autoAssignAllConnectedPads(this.rawGamepads());
@@ -631,7 +679,17 @@ export class InputManager {
   }
 
   public getPlayerDeviceSummary(playerId: PlayerId): PlayerDeviceSummary {
-    const dev = this.bundle.players[playerId].device;
+    const dev = this.bundle.players[playerId]?.device ?? { kind: 'unassigned' };
+    if (dev.kind === 'unassigned') {
+      return {
+        kind: 'unassigned',
+        svgKind: 'phone',
+        label: 'No Controller',
+        shortLabel: 'Open',
+        connected: false,
+        accentColor: '#94a3b8',
+      };
+    }
     if (dev.kind === 'keyboard') {
       const isWasd = dev.preset === 'wasd';
       return {
@@ -911,9 +969,10 @@ export class InputManager {
   }
 
   /**
-   * Polls both players' control frames and clears per-frame tap counters.
+   * Polls active players' control frames (up to MAX_PLAYERS) and clears per-frame tap counters.
    */
-  public pollFrames(): [PlayerControlFrame, PlayerControlFrame] {
+  public pollFrames(playerCount = this.activeSlotCount): PlayerControlFrame[] {
+    const count = Math.max(2, Math.min(MAX_PLAYERS, Math.round(playerCount)));
     const pads = this.rawGamepads();
     this.syncKnownPads(pads);
 
@@ -935,7 +994,7 @@ export class InputManager {
               this.updatePrevGamepadState(pads);
               this.keyTapCounts.clear();
               cb({ source: 'gamepad', gamepadIndex: gp.index, buttonIndex: b });
-              return [this.emptyFrame(), this.emptyFrame()];
+              return Array.from({ length: count }, () => this.emptyFrame());
             }
           }
         }
@@ -949,7 +1008,7 @@ export class InputManager {
             this.updatePrevGamepadState(pads);
             this.keyTapCounts.clear();
             cb(gp.index, stick);
-            return [this.emptyFrame(), this.emptyFrame()];
+            return Array.from({ length: count }, () => this.emptyFrame());
           }
         }
       }
@@ -958,16 +1017,17 @@ export class InputManager {
     if (this.inputBlocked) {
       this.updatePrevGamepadState(pads);
       this.keyTapCounts.clear();
-      return [this.emptyFrame(), this.emptyFrame()];
+      return Array.from({ length: count }, () => this.emptyFrame());
     }
 
-    const frame0 = this.buildPlayerFrame(0, pads);
-    const frame1 = this.buildPlayerFrame(1, pads);
+    const frames: PlayerControlFrame[] = Array.from({ length: count }, (_, pid) =>
+      this.buildPlayerFrame(pid, pads)
+    );
 
     this.updatePrevGamepadState(pads);
     this.keyTapCounts.clear();
 
-    return [frame0, frame1];
+    return frames;
   }
 
   public pollAnyConfirmPressed(): boolean {
@@ -1042,8 +1102,8 @@ export class InputManager {
       meleeHeld = this.heldKeys.has(kb.melee);
       dartPressed = (this.keyTapCounts.get(kb.dart) ?? 0) > 0;
       dartHeld = this.heldKeys.has(kb.dart);
-    } else {
-      // Exclusive Gamepad routing (Nintendo Switch Pro / Joy-Con L / Joy-Con R / WebHID / Xbox / PS)
+    } else if (device.kind === 'gamepad') {
+      // Exclusive Gamepad routing (Nintendo Switch Pro / Joy-Con / WebHID / Xbox / PS / LAN Phone)
       const gp = this.findPadByIndex(pads as readonly Gamepad[], device.gamepadIndex);
       if (gp && gp.connected) {
         const gpBind = bind.gamepad;

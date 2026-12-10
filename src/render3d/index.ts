@@ -47,14 +47,14 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly sharedCatGeo: SharedCatGeometries;
   private readonly furTex: THREE.DataTexture;
   private readonly shadowTex: THREE.CanvasTexture;
-  private readonly cats: [PlushCat3D, PlushCat3D];
+  private readonly cats: PlushCat3D[] = [];
   private readonly propsVfx: PropsAndVfx3D;
   private readonly hairballStorm: HairballStorm3D;
   private readonly scarePee: ScarePee3D;
   private readonly hissteria: Hissteria3D;
   private readonly rampageSlam: RampageSlam3D;
   private readonly laserPointer: LaserPointer3D;
-  private readonly gripScratch: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()];
+  private readonly gripScratch: THREE.Vector3[] = [];
   private readonly bunnyKick: BunnyKick3D;
   private readonly zoomiesYowl: ZoomiesYowl3D;
   private readonly spaceHeaters: SpaceHeater3D;
@@ -132,21 +132,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.shadowTex = createSoftShadowTexture();
     this.sharedCatGeo = createSharedCatGeometries();
 
-    this.cats = [
-      new PlushCat3D(
-        this.sharedCatGeo,
-        this.furTex,
-        this.shadowTex,
-        initialEngine.players[0]
-      ),
-      new PlushCat3D(
-        this.sharedCatGeo,
-        this.furTex,
-        this.shadowTex,
-        initialEngine.players[1]
-      ),
-    ];
-    this.scene.add(this.cats[0].root, this.cats[1].root);
+    this.ensureCatPool(initialEngine);
 
     this.propsVfx = new PropsAndVfx3D(this.shadowTex);
     this.scene.add(this.propsVfx.root);
@@ -212,8 +198,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     const spec = QUALITY_SPECS[this.quality];
     this.activeArenaScene.setShadows(spec.shadows, spec.shadowMapSize);
 
-    this.cats[0].resetTransient();
-    this.cats[1].resetTransient();
+    for (const cat of this.cats) {
+      cat.resetTransient();
+    }
     this.propsVfx.clearTransient();
     this.hairballStorm.clearTransient(engine);
     this.scarePee.clearTransient(engine);
@@ -263,8 +250,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.activeArenaScene.setShadows(spec.shadows, spec.shadowMapSize);
 
     const useAlphaToCov = spec.msaaSamples > 0;
-    this.cats[0].setShellCount(spec.shells, useAlphaToCov);
-    this.cats[1].setShellCount(spec.shells, useAlphaToCov);
+    for (const cat of this.cats) {
+      cat.setShellCount(spec.shells, useAlphaToCov);
+    }
     this.shadowClones.setShellCount(spec.shells, useAlphaToCov);
 
     // Force resize & composer rebuild on next render frame
@@ -351,9 +339,31 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     return { cw: this.overlay.canvas.width, ch: this.overlay.canvas.height, dpr };
   }
 
+  private ensureCatPool(engine: GameEngine): void {
+    const spec = QUALITY_SPECS[this.quality];
+    const useAlphaToCov = spec.msaaSamples > 0;
+    while (this.cats.length < engine.players.length) {
+      const idx = this.cats.length;
+      const cat = new PlushCat3D(
+        this.sharedCatGeo,
+        this.furTex,
+        this.shadowTex,
+        engine.players[idx]
+      );
+      cat.setShellCount(spec.shells, useAlphaToCov);
+      this.cats.push(cat);
+      this.gripScratch.push(new THREE.Vector3());
+      this.scene.add(cat.root);
+    }
+    for (let i = 0; i < this.cats.length; i++) {
+      this.cats[i].root.visible = i < engine.players.length;
+    }
+  }
+
   public render(engine: GameEngine): void {
     if (!this.visible) return;
 
+    this.ensureCatPool(engine);
     this.ensureActiveArena(engine.arena, engine);
 
     const now = performance.now();
@@ -368,8 +378,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     const simDt = engine.paused || engine.hitstopTimer > 0 ? 0 : dt;
 
     if (engine.simTime + 1e-6 < this.lastSimTime) {
-      this.cats[0].resetTransient();
-      this.cats[1].resetTransient();
+      for (const cat of this.cats) {
+        cat.resetTransient();
+      }
       this.propsVfx.clearTransient();
       this.hairballStorm.clearTransient(engine);
       this.scarePee.clearTransient(engine);
@@ -408,27 +419,35 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.activeArenaScene.update(this.time);
     this.ambientMotes.update(this.time, dpr);
 
-    this.cats[0].update(engine.players[0], engine, simDt, dt, this.time);
-    this.cats[1].update(engine.players[1], engine, simDt, dt, this.time);
+    const count = engine.players.length;
+    const scratchInfos = [];
+    const throwInfos = [];
+    const grips = [];
+    const sitAmounts: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const cat = this.cats[i];
+      cat.update(engine.players[i], engine, simDt, dt, this.time);
+      scratchInfos.push(cat.getScratchInfo());
+      throwInfos.push(cat.getThrowInfo());
+      grips.push(cat.getLaserGripWorld(this.gripScratch[i]));
+      sitAmounts.push(cat.getSitAmount());
+    }
 
     this.propsVfx.update(
       engine,
       simDt,
       this.time,
-      [this.cats[0].getScratchInfo(), this.cats[1].getScratchInfo()],
-      [this.cats[0].getThrowInfo(), this.cats[1].getThrowInfo()],
+      scratchInfos,
+      throwInfos,
       (soakedPlayerId) => {
-        this.cats[soakedPlayerId].markSoaked(2.2);
+        this.cats[soakedPlayerId]?.markSoaked(2.2);
       }
     );
     this.hairballStorm.update(engine, simDt, this.time);
     this.scarePee.update(engine, simDt, this.time);
     this.hissteria.update(engine, this.time);
     this.rampageSlam.update(engine, this.time);
-    this.laserPointer.update(engine, simDt, this.time, [
-      this.cats[0].getLaserGripWorld(this.gripScratch[0]),
-      this.cats[1].getLaserGripWorld(this.gripScratch[1]),
-    ]);
+    this.laserPointer.update(engine, simDt, this.time, grips);
     this.bunnyKick.update(engine, simDt, this.time);
     this.zoomiesYowl.update(engine, this.time);
     this.spaceHeaters.update(engine, this.time);
@@ -455,7 +474,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       engine,
       this.cameraRig,
       view,
-      [this.cats[0].getSitAmount(), this.cats[1].getSitAmount()],
+      sitAmounts,
       this.shadowClones.getSitAmounts(),
       shadowDim
     );
@@ -490,8 +509,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   public dispose(): void {
     this.disposeComposer();
     this.activeArenaScene.dispose();
-    this.cats[0].dispose();
-    this.cats[1].dispose();
+    for (const cat of this.cats) {
+      cat.dispose();
+    }
     this.sharedCatGeo.dispose();
     this.propsVfx.dispose();
     this.hairballStorm.dispose();

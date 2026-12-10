@@ -57,7 +57,7 @@ const GAMEPLAY_TOGGLES: { key: GameBooleanKey; label: string; sub: string }[] = 
 /** Saved cat choice per player, or null if missing/invalid. */
 function loadBreeds(): CatBreed[] | null {
   const parsed = readStorageJson(BREEDS_STORAGE_KEY);
-  if (!Array.isArray(parsed) || parsed.length !== PLAYER_IDS.length) return null;
+  if (!Array.isArray(parsed) || parsed.length < 2) return null;
   const migrated = parsed.map((b) =>
     b === 'maine-coon'
       ? 'mocha'

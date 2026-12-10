@@ -2,6 +2,7 @@ import {
   ARENA_MAPS,
   circleIntersectsRect,
   FurnitureSurfaceInfo,
+  getArenaSpawns,
   getFurnitureSurfaces,
   getJumpableSurfaceAt,
   getNearestOpenEdgeDir,
@@ -28,6 +29,7 @@ import {
   SlamWave,
   PeePuddle,
   MagicTomeEntity,
+  MAX_PLAYERS,
   Particle,
   PlayerControlFrame,
   PlayerId,
@@ -345,10 +347,26 @@ function normalizeAngle(angle: number): number {
   return angle;
 }
 
+import { getPlayerAccentColor, getPlayerColor } from './ui/players';
+
+export const DEFAULT_PLAYER_BREEDS: readonly CatBreed[] = [
+  'milky',
+  'coco',
+  'maki',
+  'maodie',
+  'hana',
+  'mocha',
+  'pico',
+  'didi',
+  'yolo',
+  'momo',
+];
+
 export class GameEngine {
   public config: GameConfig;
   public arena: ArenaMap;
-  public players: [PlayerState, PlayerState];
+  public playerCount = 2;
+  public players: PlayerState[] = [];
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
@@ -387,10 +405,10 @@ export class GameEngine {
   public winnerId: PlayerId | 'draw' | null = null;
   /** Remaining combat impact freeze-frame time (s); freezes simulation & 3D pose briefly on hits/clashes */
   public hitstopTimer = 0;
-  /** Cosmetic cat breed per player; survives round resets */
-  public breeds: [CatBreed, CatBreed] = ['milky', 'coco'];
+  /** Cosmetic cat breed per player slot (P1..P10); survives round resets */
+  public breeds: CatBreed[] = [...DEFAULT_PLAYER_BREEDS];
   /** AI difficulty per player slot (null = human); survives round resets */
-  public aiPlayers: [AiDifficulty | null, AiDifficulty | null] = [null, null];
+  public aiPlayers: (AiDifficulty | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
 
   private bombSpawnTimer = 0;
   private boxSpawnTimer = 0;
@@ -400,65 +418,68 @@ export class GameEngine {
   private furnitureSurfaces: FurnitureSurfaceInfo[] = [];
   private nextEntityId = 1;
   private sounds: SoundHooks;
-  private wallBumpCooldown: [number, number] = [0, 0];
-  private stormState: (HairballStormState | null)[] = [null, null];
+  private wallBumpCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private stormState: (HairballStormState | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
   /** Per cat: time until the next visible "sting" pulse while standing in pee */
-  private peeStingTimer: [number, number] = [0, 0];
+  private peeStingTimer: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   /** Per cat: whether the current Hissteria cast already went off */
-  private hissBlastDone: [boolean, boolean] = [false, false];
+  private hissBlastDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   /** Per cat: Scratcher Rampage roar / finale slam already happened this cast */
-  private rampageRoarDone: [boolean, boolean] = [false, false];
-  private rampageSlamDone: [boolean, boolean] = [false, false];
+  private rampageRoarDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
+  private rampageSlamDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   /** Per cat: Pico's Zoomies Yowl beat 1 ("老吴~") & beat 2 rally ("老吴——!!") already fired */
-  private yowlBeat1Done: [boolean, boolean] = [false, false];
-  private yowlRallyDone: [boolean, boolean] = [false, false];
+  private yowlBeat1Done: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
+  private yowlRallyDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   /** Per cat: Didi's Space Heater switch-on click already fired this cast */
-  private heaterPlaceDone: [boolean, boolean] = [false, false];
+  private heaterPlaceDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   /** Per cat: countdown until next cozy warmth pulse while inside a friendly Space Heater */
-  private heaterPulseTimer: [number, number] = [0, 0];
+  private heaterPulseTimer: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   /** Per cat: live trajectory & kick-tick state for Coco's Bunny Kick */
-  private bunnyState: (BunnyKickRuntimeState | null)[] = [null, null];
+  private bunnyState: (BunnyKickRuntimeState | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
   /** Per cat: Laser Pointer flick burst velocity, gesture steering heading, click on/off fired */
-  private laserFlickVel: Vec2[] = [
-    { x: 0, y: 0 },
-    { x: 0, y: 0 },
-  ];
-  private laserSteerAngle: [number, number] = [0, 0];
-  private laserClickOnDone: [boolean, boolean] = [false, false];
-  private laserClickOffDone: [boolean, boolean] = [false, false];
+  private laserFlickVel: Vec2[] = Array.from({ length: MAX_PLAYERS }, () => ({ x: 0, y: 0 }));
+  private laserSteerAngle: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private laserClickOnDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
+  private laserClickOffDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   /** Per rider -> opponent cooldown (s) between Roomba bumper rams */
-  private roombaBumpCooldown: [number[], number[]] = [
-    [0, 0],
-    [0, 0],
-  ];
+  private roombaBumpCooldown: number[][] = Array.from({ length: MAX_PLAYERS }, () =>
+    Array.from({ length: MAX_PLAYERS }, () => 0)
+  );
   /** Buffers rising-edge button presses received during hitstop so no input is ever dropped */
-  private hitstopInputBuffer: [
-    { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
-    { dash: boolean; jump: boolean; melee: boolean; dart: boolean },
-  ] = [
-    { dash: false, jump: false, melee: false, dart: false },
-    { dash: false, jump: false, melee: false, dart: false },
-  ];
+  private hitstopInputBuffer: { dash: boolean; jump: boolean; melee: boolean; dart: boolean }[] =
+    Array.from({ length: MAX_PLAYERS }, () => ({
+      dash: false,
+      jump: false,
+      melee: false,
+      dart: false,
+    }));
+  /** Tracks which players have already triggered their elimination KO sound/cleanup this round */
+  private koAnnounced: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
 
-  constructor(config: GameConfig, sounds: SoundHooks = {}) {
+  constructor(config: GameConfig, sounds: SoundHooks = {}, initialPlayerCount = 2) {
     this.config = config;
     this.sounds = sounds;
     this.arena = ARENA_MAPS[0];
-    this.players = [this.createPlayer(0, 0), this.createPlayer(1, 0)];
-    this.resetRound(false);
+    this.playerCount = Math.max(2, Math.min(MAX_PLAYERS, Math.round(initialPlayerCount)));
+    this.resetRound(true);
   }
 
-  private createPlayer(id: PlayerId, wins: number): PlayerState {
-    const isP1 = id === 0;
+  private createPlayer(
+    id: PlayerId,
+    wins: number,
+    spawnPos: Vec2,
+    spawnFacing: number
+  ): PlayerState {
+    const breed = this.breeds[id] ?? DEFAULT_PLAYER_BREEDS[id % DEFAULT_PLAYER_BREEDS.length];
     return {
       id,
-      name: isP1 ? 'Player 1' : 'Player 2',
-      isAi: this.aiPlayers[id] !== null,
-      aiDifficulty: this.aiPlayers[id],
-      breed: this.breeds[id],
-      color: isP1 ? '#ff5964' : '#35a7ff',
-      accentColor: isP1 ? '#ffe066' : '#80ffdb',
-      pos: { ...this.arena.spawns[id] },
+      name: `Player ${id + 1}`,
+      isAi: (this.aiPlayers[id] ?? null) !== null,
+      aiDifficulty: this.aiPlayers[id] ?? null,
+      breed,
+      color: getPlayerColor(id),
+      accentColor: getPlayerAccentColor(id),
+      pos: { x: spawnPos.x, y: spawnPos.y },
       vel: { x: 0, y: 0 },
       selfVel: { x: 0, y: 0 },
       knockbackVel: { x: 0, y: 0 },
@@ -473,14 +494,14 @@ export class GameEngine {
       jumpLaunchBoost: { x: 0, y: 0 },
       jumpAirVel: { x: 0, y: 0 },
       pendingJumpVz: 0,
-      jumpTargetPos: { ...this.arena.spawns[id] },
+      jumpTargetPos: { x: spawnPos.x, y: spawnPos.y },
       jumpTargetZ: 0,
       jumpAirDuration: 0,
       jumpAirElapsed: 0,
       jumpAirGravity: 0,
       jumpVaultHeight: 0,
       radius: PLAYER_RADIUS,
-      facingAngle: this.arena.facing[id],
+      facingAngle: spawnFacing,
       hp: this.config.maxHp,
       energy: MAX_ENERGY,
       wins,
@@ -504,13 +525,14 @@ export class GameEngine {
       dashTimer: 0,
       dashCooldownTimer: 0,
       dashDir: {
-        x: Math.cos(this.arena.facing[id]),
-        y: Math.sin(this.arena.facing[id]),
+        x: Math.cos(spawnFacing),
+        y: Math.sin(spawnFacing),
       },
       meleeCooldownTimer: 0,
       meleePhase: 'idle',
       meleePhaseTimer: 0,
       meleeHitDealt: false,
+      meleeHitTargets: [],
       hitstunTimer: 0,
       dartCooldownTimer: 0,
       springs: SPRING_START_COUNT,
@@ -526,7 +548,7 @@ export class GameEngine {
       healPackMax: this.config.tomeHealPackAmount,
       isHealing: false,
       healPhase: 0,
-      healGroomSide: isP1 ? 1 : -1,
+      healGroomSide: id % 2 === 0 ? 1 : -1,
       healSoundTimer: 0,
       healParticleTimer: 0,
       healNoticeCooldown: 0,
@@ -539,7 +561,7 @@ export class GameEngine {
       skillDuration: 0,
       skillHeaveCount: 0,
       skillHeaveAge: 99,
-      skillDamageDealt: [0, 0],
+      skillDamageDealt: Array.from({ length: MAX_PLAYERS }, () => 0),
       hairballImmuneTimer: 0,
       hairballSlowTimer: 0,
       hairballHatTimer: 0,
@@ -588,6 +610,13 @@ export class GameEngine {
     };
   }
 
+  public setPlayerCount(count: number, resetScores = true): void {
+    const clamped = Math.max(2, Math.min(MAX_PLAYERS, Math.round(count)));
+    if (this.playerCount === clamped && this.players.length === clamped && !resetScores) return;
+    this.playerCount = clamped;
+    this.resetRound(resetScores);
+  }
+
   public setArena(mapId: string): void {
     const found = ARENA_MAPS.find((m) => m.id === mapId);
     if (found) {
@@ -597,19 +626,24 @@ export class GameEngine {
   }
 
   public setBreed(id: PlayerId, breed: CatBreed): void {
+    if (id < 0 || id >= MAX_PLAYERS) return;
     this.breeds[id] = breed;
-    this.players[id].breed = breed;
+    if (this.players[id]) this.players[id].breed = breed;
   }
 
   public setPlayerAi(id: PlayerId, difficulty: AiDifficulty | null): void {
+    if (id < 0 || id >= MAX_PLAYERS) return;
     this.aiPlayers[id] = difficulty;
-    this.players[id].isAi = difficulty !== null;
-    this.players[id].aiDifficulty = difficulty;
+    if (this.players[id]) {
+      this.players[id].isAi = difficulty !== null;
+      this.players[id].aiDifficulty = difficulty;
+    }
   }
 
   /** Test Mode helper: sets a player's HP within [0, maxHp]. */
   public setPlayerHp(id: PlayerId, hp: number): void {
     const p = this.players[id];
+    if (!p) return;
     const clamped = Math.max(0, Math.min(this.config.maxHp, hp));
     p.hp = clamped;
     if (clamped <= 0 || clamped >= this.config.maxHp) {
@@ -620,6 +654,7 @@ export class GameEngine {
   /** Test Mode helper: sets a player's Energy within [0, MAX_ENERGY]. */
   public setPlayerEnergy(id: PlayerId, energy: number): void {
     const p = this.players[id];
+    if (!p) return;
     p.energy = Math.max(0, Math.min(MAX_ENERGY, energy));
   }
 
@@ -630,7 +665,7 @@ export class GameEngine {
     opts?: { durationOverride?: number; silent?: boolean }
   ): void {
     const p = this.players[id];
-    if (p.hp <= 0) return;
+    if (!p || p.hp <= 0) return;
 
     if (buff === 'healing-pack') {
       // Persistent reserve up to tomeHealPackAmount (50); never expires until fully used,
@@ -680,6 +715,7 @@ export class GameEngine {
   /** Test Mode helper: clears active timed buffs and Healing Pack reserve for a player. */
   public clearPlayerBuffs(id: PlayerId): void {
     const p = this.players[id];
+    if (!p) return;
     p.activeBuff = null;
     p.buffTimer = 0;
     p.buffMaxDuration = 0;
@@ -691,13 +727,14 @@ export class GameEngine {
   /** Test Mode helper: fills the selected cat's skill meter (if its breed has a skill). */
   public fillSkillMeter(id: PlayerId): void {
     const p = this.players[id];
-    if (p.skillActive) return;
+    if (!p || p.skillActive) return;
     this.addSkillMeter(p, SKILL_METER_MAX);
   }
 
   /** Test Mode helper: spawns a physical Meowgic Tome in front of the selected player. */
   public spawnTomeNearPlayer(id: PlayerId): void {
     const p = this.players[id];
+    if (!p) return;
     const dist = 72;
     const target: Vec2 = {
       x: p.pos.x + Math.cos(p.facingAngle) * dist,
@@ -780,9 +817,11 @@ export class GameEngine {
   }
 
   public resetRound(resetScores = false): void {
-    const w0 = resetScores ? 0 : this.players[0].wins;
-    const w1 = resetScores ? 0 : this.players[1].wins;
-    this.players = [this.createPlayer(0, w0), this.createPlayer(1, w1)];
+    const prevWins = this.players.map((p) => (resetScores ? 0 : p.wins));
+    const { spawns, facing } = getArenaSpawns(this.arena, this.playerCount);
+    this.players = Array.from({ length: this.playerCount }, (_, id) =>
+      this.createPlayer(id, prevWins[id] ?? 0, spawns[id], facing[id])
+    );
     this.darts = [];
     this.bombs = [];
     this.treats = [];
@@ -802,49 +841,54 @@ export class GameEngine {
     this.hairballs = [];
     this.hairballSplats = [];
     this.peePuddles = [];
-    this.peeStingTimer = [0, 0];
+    this.peeStingTimer = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.hissWaves = [];
-    this.hissBlastDone = [false, false];
+    this.hissBlastDone = Array.from({ length: MAX_PLAYERS }, () => false);
     this.slamWaves = [];
-    this.rampageRoarDone = [false, false];
-    this.rampageSlamDone = [false, false];
+    this.rampageRoarDone = Array.from({ length: MAX_PLAYERS }, () => false);
+    this.rampageSlamDone = Array.from({ length: MAX_PLAYERS }, () => false);
     this.yowlWaves = [];
-    this.yowlBeat1Done = [false, false];
-    this.yowlRallyDone = [false, false];
+    this.yowlBeat1Done = Array.from({ length: MAX_PLAYERS }, () => false);
+    this.yowlRallyDone = Array.from({ length: MAX_PLAYERS }, () => false);
     this.spaceHeaters = [];
-    this.heaterPlaceDone = [false, false];
-    this.heaterPulseTimer = [0, 0];
+    this.heaterPlaceDone = Array.from({ length: MAX_PLAYERS }, () => false);
+    this.heaterPulseTimer = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.shadowClones = [];
     this.shadowPoofs = [];
-    this.stormState = [null, null];
-    this.bunnyState = [null, null];
-    this.laserFlickVel = [
-      { x: 0, y: 0 },
-      { x: 0, y: 0 },
-    ];
-    this.laserClickOnDone = [false, false];
-    this.laserClickOffDone = [false, false];
+    this.stormState = Array.from({ length: MAX_PLAYERS }, () => null);
+    this.bunnyState = Array.from({ length: MAX_PLAYERS }, () => null);
+    this.laserFlickVel = Array.from({ length: MAX_PLAYERS }, () => ({ x: 0, y: 0 }));
+    this.laserSteerAngle = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.laserClickOnDone = Array.from({ length: MAX_PLAYERS }, () => false);
+    this.laserClickOffDone = Array.from({ length: MAX_PLAYERS }, () => false);
+    this.roombaBumpCooldown = Array.from({ length: MAX_PLAYERS }, () =>
+      Array.from({ length: MAX_PLAYERS }, () => 0)
+    );
+    this.koAnnounced = Array.from({ length: MAX_PLAYERS }, () => false);
     this.winnerId = null;
     this.hitstopTimer = 0;
-    this.hitstopInputBuffer = [
-      { dash: false, jump: false, melee: false, dart: false },
-      { dash: false, jump: false, melee: false, dart: false },
-    ];
+    this.hitstopInputBuffer = Array.from({ length: MAX_PLAYERS }, () => ({
+      dash: false,
+      jump: false,
+      melee: false,
+      dart: false,
+    }));
     this.simTime = 0;
     this.furnitureSurfaces = getFurnitureSurfaces(this.arena);
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
     this.boxSpawnTimer = this.config.boxSpawnInterval * 0.7;
     this.propSpawnTimer = this.config.propSpawnInterval * 0.75;
     this.springSpawnTimer = SPRING_SPAWN_INTERVAL;
-    this.wallBumpCooldown = [0, 0];
+    this.wallBumpCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
 
     // Spawn 1 initial water balloon on the map so hazards exist right away without clutter
     const initialCount = Math.min(1, this.config.maxBombs);
     for (let i = 0; i < initialCount; i++) {
       this.trySpawnBomb();
     }
-    // Spawn one-time cat treat sticks for this round (they do not respawn once eaten)
-    const initialTreats = Math.max(0, Math.round(this.config.maxTreats));
+    // Spawn one-time cat treat sticks for this round (scales gently with player count)
+    const extraTreats = Math.floor(Math.max(0, this.players.length - 2) / 2);
+    const initialTreats = Math.max(0, Math.round(this.config.maxTreats) + extraTreats);
     for (let i = 0; i < initialTreats; i++) {
       this.trySpawnTreat();
     }
@@ -910,13 +954,16 @@ export class GameEngine {
     };
   }
 
-  public step(dt: number, frames: [PlayerControlFrame, PlayerControlFrame]): void {
+  public step(dt: number, frames: PlayerControlFrame[]): void {
     if (this.paused) return;
+
+    const count = this.players.length;
 
     // Brief combat hitstop freeze-frame: buffer any rising-edge presses so zero inputs are dropped
     if (this.hitstopTimer > 0) {
-      for (const pid of [0, 1] as const) {
+      for (let pid = 0; pid < count; pid++) {
         const f = frames[pid];
+        if (!f) continue;
         const buf = this.hitstopInputBuffer[pid];
         if (f.dashPressed) buf.dash = true;
         if (f.jumpPressed) buf.jump = true;
@@ -928,26 +975,25 @@ export class GameEngine {
     }
 
     // Merge any inputs buffered during hitstop into this frame
-    const effectiveFrames: [PlayerControlFrame, PlayerControlFrame] = [
-      frames[0],
-      frames[1],
-    ];
-    for (const pid of [0, 1] as const) {
+    const effectiveFrames: PlayerControlFrame[] = Array.from({ length: count }, (_, pid) => {
+      const f = frames[pid] ?? NEUTRAL_FRAME;
       const buf = this.hitstopInputBuffer[pid];
-      if (buf.dash || buf.jump || buf.melee || buf.dart) {
-        effectiveFrames[pid] = {
-          ...frames[pid],
-          dashPressed: frames[pid].dashPressed || buf.dash,
-          jumpPressed: frames[pid].jumpPressed || buf.jump,
-          meleePressed: frames[pid].meleePressed || buf.melee,
-          dartPressed: frames[pid].dartPressed || buf.dart,
+      if (buf && (buf.dash || buf.jump || buf.melee || buf.dart)) {
+        const merged: PlayerControlFrame = {
+          ...f,
+          dashPressed: f.dashPressed || buf.dash,
+          jumpPressed: f.jumpPressed || buf.jump,
+          meleePressed: f.meleePressed || buf.melee,
+          dartPressed: f.dartPressed || buf.dart,
         };
         buf.dash = false;
         buf.jump = false;
         buf.melee = false;
         buf.dart = false;
+        return merged;
       }
-    }
+      return f;
+    });
 
     this.simTime += dt;
 
@@ -967,14 +1013,16 @@ export class GameEngine {
     this.feeder.activeEaters = 0;
 
     // 1. Update players (input, physics, eating, attack windups & spring throws)
-    this.updatePlayer(this.players[0], effectiveFrames[0], dt);
-    this.updatePlayer(this.players[1], effectiveFrames[1], dt);
+    for (let pid = 0; pid < count; pid++) {
+      this.updatePlayer(this.players[pid], effectiveFrames[pid], dt);
+    }
 
     // 2. Player vs Player body collision
     this.resolvePlayerPlayerCollision();
 
     // 3. Player vs Arena Obstacle collisions (height-aware for jumpable furniture)
     for (const p of this.players) {
+      if (p.hp <= 0) continue;
       this.wallBumpCooldown[p.id] = Math.max(0, this.wallBumpCooldown[p.id] - dt);
       const vx = p.vel.x;
       const vy = p.vel.y;
@@ -1144,25 +1192,40 @@ export class GameEngine {
     // 5e. Didi's Space Heaters restore HP & Energy to Didi and allies inside their warm circle
     this.applySpaceHeaterWarmth(dt);
 
-    // 6. Check win condition (0 HP loses)
-    const p0Dead = this.players[0].hp <= 0;
-    const p1Dead = this.players[1].hp <= 0;
-    if (p0Dead || p1Dead) {
-      this.players[0].hp = Math.max(0, this.players[0].hp);
-      this.players[1].hp = Math.max(0, this.players[1].hp);
+    // 6. Check eliminations & Last Cat Standing win condition (supports 2..10 players)
+    for (const p of this.players) {
+      if (p.hp <= 0) {
+        p.hp = 0;
+        if (!this.koAnnounced[p.id]) {
+          this.koAnnounced[p.id] = true;
+          if (p.skillActive) this.endSkill(p);
+          p.meleePhase = 'idle';
+          p.meleePhaseTimer = 0;
+          p.isEating = false;
+          p.isHealing = false;
+          p.bunnyGrabbedBy = null;
+          p.laserHookedBy = null;
+          p.vel.x = 0;
+          p.vel.y = 0;
+          p.selfVel.x = 0;
+          p.selfVel.y = 0;
+          p.knockbackVel.x = 0;
+          p.knockbackVel.y = 0;
+          this.sounds.onKO?.(this.soundAt(p.pos, p));
+        }
+      }
+    }
+
+    const alivePlayers = this.players.filter((p) => p.hp > 0);
+    if (alivePlayers.length <= 1) {
       for (const p of this.players) {
         if (p.skillActive) this.endSkill(p);
       }
-      if (p0Dead) this.sounds.onKO?.(this.soundAt(this.players[0].pos, this.players[0]));
-      if (p1Dead) this.sounds.onKO?.(this.soundAt(this.players[1].pos, this.players[1]));
-      if (p0Dead && p1Dead) {
-        this.winnerId = 'draw';
-      } else if (p0Dead) {
-        this.winnerId = 1;
-        this.players[1].wins += 1;
+      if (alivePlayers.length === 1) {
+        this.winnerId = alivePlayers[0].id;
+        alivePlayers[0].wins += 1;
       } else {
-        this.winnerId = 0;
-        this.players[0].wins += 1;
+        this.winnerId = 'draw';
       }
       this.sounds.onRoundOver?.(this.winnerId);
     }
@@ -1209,6 +1272,19 @@ export class GameEngine {
     rawFrame: PlayerControlFrame,
     dt: number
   ): void {
+    // Eliminated cats stay downed mid-round in multi-player brawls without moving or attacking
+    if (p.hp <= 0) {
+      p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
+      p.vel.x *= Math.exp(-10 * dt);
+      p.vel.y *= Math.exp(-10 * dt);
+      if (p.z > p.groundZ) {
+        p.vz -= 1200 * dt;
+        p.z = Math.max(p.groundZ, p.z + p.vz * dt);
+        if (p.z <= p.groundZ) p.vz = 0;
+      }
+      return;
+    }
+
     // Hissteria: every direction the player asks for is flipped (up <-> down, left <-> right)
     p.reversedTimer = Math.max(0, p.reversedTimer - dt);
     // Laser Pointer: a hooked cat's paws belong to the red dot (mashing buttons fights it)
@@ -2518,10 +2594,13 @@ export class GameEngine {
           const blocked = this.arena.obstacles.some((obs) =>
             segmentIntersectsRect(p.pos, bowl, obs)
           );
-          const opp = this.players[p.id === 0 ? 1 : 0];
-          const oppInMelee =
-            Math.hypot(opp.pos.x - p.pos.x, opp.pos.y - p.pos.y) - opp.radius <=
-            this.config.meleeRange + 12;
+          const oppInMelee = this.players.some(
+            (opp) =>
+              this.areEnemies(p, opp) &&
+              opp.hp > 0 &&
+              Math.hypot(opp.pos.x - p.pos.x, opp.pos.y - p.pos.y) - opp.radius <=
+                this.config.meleeRange + 12
+          );
           const sealedTreatNear = this.treats.some(
             (t) =>
               !t.opened &&
@@ -2571,24 +2650,26 @@ export class GameEngine {
     // If an enemy cat is right inside our melee strike cone on a fresh press,
     // prioritize combat swipe unless we are already locked into eating or clearly aiming at the food.
     if (frame.meleePressed && !p.isEating) {
-      const opponent = this.players[p.id === 0 ? 1 : 0];
-      const odx = opponent.pos.x - p.pos.x;
-      const ody = opponent.pos.y - p.pos.y;
-      const odist = Math.hypot(odx, ody);
       const arcRad = (this.config.meleeAngle * Math.PI) / 180;
-      if (odist - opponent.radius <= this.config.meleeRange) {
-        const angOpp = Math.atan2(ody, odx);
-        const angFood = Math.atan2(toFoodY, toFoodX);
-        const oppDiff = Math.abs(normalizeAngle(angOpp - p.facingAngle));
-        const foodDiff = Math.abs(normalizeAngle(angFood - p.facingAngle));
-        const slack =
-          odist > 1 ? Math.asin(Math.min(1, opponent.radius / odist)) : Math.PI;
-        if (oppDiff <= arcRad * 0.5 + slack && oppDiff <= foodDiff + 0.15) {
-          const blockedOpp = this.arena.obstacles.some((obs) =>
-            segmentIntersectsRect(p.pos, opponent.pos, obs)
-          );
-          if (!blockedOpp) {
-            return stopEating();
+      const angFood = Math.atan2(toFoodY, toFoodX);
+      const foodDiff = Math.abs(normalizeAngle(angFood - p.facingAngle));
+      for (const opponent of this.players) {
+        if (!this.areEnemies(p, opponent) || opponent.hp <= 0) continue;
+        const odx = opponent.pos.x - p.pos.x;
+        const ody = opponent.pos.y - p.pos.y;
+        const odist = Math.hypot(odx, ody);
+        if (odist - opponent.radius <= this.config.meleeRange) {
+          const angOpp = Math.atan2(ody, odx);
+          const oppDiff = Math.abs(normalizeAngle(angOpp - p.facingAngle));
+          const slack =
+            odist > 1 ? Math.asin(Math.min(1, opponent.radius / odist)) : Math.PI;
+          if (oppDiff <= arcRad * 0.5 + slack && oppDiff <= foodDiff + 0.15) {
+            const blockedOpp = this.arena.obstacles.some((obs) =>
+              segmentIntersectsRect(p.pos, opponent.pos, obs)
+            );
+            if (!blockedOpp) {
+              return stopEating();
+            }
           }
         }
       }
@@ -2788,6 +2869,7 @@ export class GameEngine {
     attacker.meleePhase = 'windup';
     attacker.meleePhaseTimer = MELEE_STARTUP_DURATION;
     attacker.meleeHitDealt = false;
+    attacker.meleeHitTargets = [];
     const arcRad = this.meleeArcOf(attacker);
     const range = this.meleeRangeOf(attacker);
 
@@ -2833,6 +2915,9 @@ export class GameEngine {
 
   private applyMeleeHit(attacker: PlayerState, target: PlayerState): void {
     attacker.meleeHitDealt = true;
+    if (!attacker.meleeHitTargets.includes(target.id)) {
+      attacker.meleeHitTargets.push(target.id);
+    }
     const scratcher = this.isScratcherSwinger(attacker);
 
     const immune = this.hasDamageImmunity(target);
@@ -3051,38 +3136,48 @@ export class GameEngine {
       }
     }
 
-    // 2. Symmetric cat-vs-cat melee hit / Claw Clash evaluation (zero P1 port-priority bias!)
-    const p0 = this.players[0];
-    const p1 = this.players[1];
+    // 2. Symmetric cat-vs-cat melee hit / Claw Clash evaluation across all living pairs
+    const n = this.players.length;
+    for (let i = 0; i < n; i++) {
+      const p0 = this.players[i];
+      if (p0.hp <= 0) continue;
+      for (let j = i + 1; j < n; j++) {
+        const p1 = this.players[j];
+        if (p1.hp <= 0 || !this.areEnemies(p0, p1)) continue;
 
-    const p0InRange = !p0.meleeHitDealt && this.isMeleeInConeAndLOS(p0, p1);
-    const p1InRange = !p1.meleeHitDealt && this.isMeleeInConeAndLOS(p1, p0);
+        const p0InRange =
+          !p0.meleeHitTargets.includes(p1.id) && this.isMeleeInConeAndLOS(p0, p1);
+        const p1InRange =
+          !p1.meleeHitTargets.includes(p0.id) && this.isMeleeInConeAndLOS(p1, p0);
 
-    const p0ActiveHit = p0.meleePhase === 'active' && p0InRange;
-    const p1ActiveHit = p1.meleePhase === 'active' && p1InRange;
+        const p0ActiveHit = p0.meleePhase === 'active' && p0InRange;
+        const p1ActiveHit = p1.meleePhase === 'active' && p1InRange;
+        if (!p0ActiveHit && !p1ActiveHit) continue;
 
-    const p0ClashReady =
-      p0InRange &&
-      (p0.meleePhase === 'active' ||
-        (p0.meleePhase === 'windup' &&
-          p0.meleePhaseTimer <= MELEE_CLASH_WINDUP_GRACE));
-    const p1ClashReady =
-      p1InRange &&
-      (p1.meleePhase === 'active' ||
-        (p1.meleePhase === 'windup' &&
-          p1.meleePhaseTimer <= MELEE_CLASH_WINDUP_GRACE));
+        const p0ClashReady =
+          p0InRange &&
+          (p0.meleePhase === 'active' ||
+            (p0.meleePhase === 'windup' &&
+              p0.meleePhaseTimer <= MELEE_CLASH_WINDUP_GRACE));
+        const p1ClashReady =
+          p1InRange &&
+          (p1.meleePhase === 'active' ||
+            (p1.meleePhase === 'windup' &&
+              p1.meleePhaseTimer <= MELEE_CLASH_WINDUP_GRACE));
 
-    // Claws can't clash with a cardboard scratcher: it just bonks straight through
-    const scratcherInvolved = this.isScratcherSwinger(p0) || this.isScratcherSwinger(p1);
-    if (scratcherInvolved && (p0ActiveHit || p1ActiveHit)) {
-      if (p0ActiveHit) this.applyMeleeHit(p0, p1);
-      if (p1ActiveHit) this.applyMeleeHit(p1, p0);
-    } else if ((p0ActiveHit || p1ActiveHit) && p0ClashReady && p1ClashReady) {
-      this.applyMeleeClash(p0, p1);
-    } else if (p0ActiveHit) {
-      this.applyMeleeHit(p0, p1);
-    } else if (p1ActiveHit) {
-      this.applyMeleeHit(p1, p0);
+        // Claws can't clash with a cardboard scratcher: it just bonks straight through
+        const scratcherInvolved = this.isScratcherSwinger(p0) || this.isScratcherSwinger(p1);
+        if (scratcherInvolved) {
+          if (p0ActiveHit) this.applyMeleeHit(p0, p1);
+          if (p1ActiveHit) this.applyMeleeHit(p1, p0);
+        } else if (p0ClashReady && p1ClashReady) {
+          this.applyMeleeClash(p0, p1);
+        } else if (p0ActiveHit) {
+          this.applyMeleeHit(p0, p1);
+        } else if (p1ActiveHit) {
+          this.applyMeleeHit(p1, p0);
+        }
+      }
     }
   }
 
@@ -3117,27 +3212,35 @@ export class GameEngine {
     let elevationDist = Math.min(260, this.config.dartRange);
     let hasLockedTarget = false;
 
-    // 1. Launch-time aim magnetism & elevation lock toward the opponent
-    const opponent = this.players[attacker.id === 0 ? 1 : 0];
-    const oppDx = opponent.pos.x - attacker.pos.x;
-    const oppDy = opponent.pos.y - attacker.pos.y;
-    const oppDist = Math.hypot(oppDx, oppDy);
-    if (
-      oppDist > 4 &&
-      oppDist <= this.config.dartRange * 1.15 &&
-      this.hasClearSpringLOS(attacker.pos, opponent.pos)
-    ) {
-      const toOppAngle = Math.atan2(oppDy, oppDx);
-      const angDiff = Math.abs(normalizeAngle(toOppAngle - attacker.facingAngle));
-      if (assistConeRad > 0 && angDiff <= assistConeRad) {
-        aimBaseAngle = toOppAngle;
+    // 1. Launch-time aim magnetism & elevation lock toward the best-aligned living opponent
+    let bestAimOpp: PlayerState | null = null;
+    let bestAimDiff = Math.max(assistConeRad, 0.45);
+    let bestAimDist = Infinity;
+    let bestAimAngle = attacker.facingAngle;
+    for (const candidate of this.players) {
+      if (!this.areEnemies(attacker, candidate) || candidate.hp <= 0) continue;
+      const cdx = candidate.pos.x - attacker.pos.x;
+      const cdy = candidate.pos.y - attacker.pos.y;
+      const cdist = Math.hypot(cdx, cdy);
+      if (cdist <= 4 || cdist > this.config.dartRange * 1.15) continue;
+      if (!this.hasClearSpringLOS(attacker.pos, candidate.pos)) continue;
+      const toCand = Math.atan2(cdy, cdx);
+      const diff = Math.abs(normalizeAngle(toCand - attacker.facingAngle));
+      if (diff <= bestAimDiff && (diff < bestAimDiff - 0.05 || cdist < bestAimDist)) {
+        bestAimOpp = candidate;
+        bestAimDiff = diff;
+        bestAimDist = cdist;
+        bestAimAngle = toCand;
       }
-      // Lock elevation toward the opponent's current height when throwing generally toward them
-      // (handles floor <-> sofa/table automatically, while locking height so subsequent jumps dodge!)
-      const finalOppDiff = Math.abs(normalizeAngle(toOppAngle - aimBaseAngle));
+    }
+    if (bestAimOpp) {
+      if (assistConeRad > 0 && bestAimDiff <= assistConeRad) {
+        aimBaseAngle = bestAimAngle;
+      }
+      const finalOppDiff = Math.abs(normalizeAngle(bestAimAngle - aimBaseAngle));
       if (finalOppDiff <= Math.max(assistConeRad, 0.45)) {
-        lockedTargetZ = opponent.z + SPRING_CRUISE_HEIGHT;
-        elevationDist = Math.max(24, oppDist - spawnOffset);
+        lockedTargetZ = bestAimOpp.z + SPRING_CRUISE_HEIGHT;
+        elevationDist = Math.max(24, bestAimDist - spawnOffset);
         hasLockedTarget = true;
       }
     }
@@ -3452,7 +3555,7 @@ export class GameEngine {
     if (kind === 'bunny-kick') this.sounds.onBunnyWiggle?.(this.soundAt(p.pos, p));
     if (kind === 'shadow-clones') this.sounds.onShadowClonesStart?.(this.soundAt(p.pos, p));
     if (kind === 'roomba-ride') {
-      this.roombaBumpCooldown[p.id] = [0, 0];
+      this.roombaBumpCooldown[p.id] = Array.from({ length: MAX_PLAYERS }, () => 0);
       p.roombaBumpAge = 99;
       this.sounds.onRoombaStart?.(this.soundAt(p.pos, p));
       this.spawnBurstParticles(p.pos, '#38f2d8', 12, 160, p.z + 6);
@@ -3935,7 +4038,7 @@ export class GameEngine {
     const originZ = owner.z;
     this.spawnShadowPoof(owner.id, origin, originZ, 'split');
 
-    const opp = this.players[owner.id === 0 ? 1 : 0];
+    const opp = this.findNearestLivingEnemy(owner) ?? owner;
     const baseAngle = Math.random() * Math.PI * 2;
     const radius = SHADOW_CLONES.splitRadius;
     const slots: { pos: Vec2; groundZ: number }[] = [];
@@ -4132,8 +4235,8 @@ export class GameEngine {
         }
       }
 
-      const opp = this.players[owner.id === 0 ? 1 : 0];
-      const hasOpp = opp && opp.hp > 0;
+      const opp = this.findNearestLivingEnemy(owner, cs.pos);
+      const hasOpp = !!opp && opp.hp > 0;
 
       // Periodic player-like micro-pause / flank jitter so clones feel organic
       clone.aiDecisionTimer -= dt;
@@ -5548,89 +5651,112 @@ export class GameEngine {
     this.spawnBurstParticles(target.pos, target.color, 14, 230, target.z);
   }
 
-  private resolvePlayerPlayerCollision(): void {
-    const p0 = this.players[0];
-    const p1 = this.players[1];
-    // Cats locked in Coco's Bunny Kick grapple stay belly-to-belly without bouncing apart
-    if (p0.bunnyGrabbedBy === p1.id || p1.bunnyGrabbedBy === p0.id) return;
-    // Cats separated vertically (e.g. jumping cleanly over each other) pass without colliding
-    if (Math.abs(p0.z - p1.z) >= JUMP_OVER_CAT_CLEARANCE) return;
-
-    const dx = p1.pos.x - p0.pos.x;
-    const dy = p1.pos.y - p0.pos.y;
-    const minDist = p0.radius + p1.radius;
-    const distSq = dx * dx + dy * dy;
-
-    if (distSq > 0 && distSq < minDist * minDist) {
-      const dist = Math.sqrt(distSq);
-      const nx = dx / dist;
-      const ny = dy / dist;
-      const overlap = minDist - dist;
-      // A cat mid-skill is planted, so the other cat takes the whole push
-      const p0Planted = isPlantedNow(p0);
-      const p1Planted = isPlantedNow(p1);
-      // A giant Mocha shoulders the other cat aside; a cruising Roomba also holds heavier weight
-      const p0Giant = !p0Planted && p0.skillActive === 'scratcher-rampage';
-      const p1Giant = !p1Planted && p1.skillActive === 'scratcher-rampage';
-      const p0Roomba = !p0Planted && p0.skillActive === 'roomba-ride';
-      const p1Roomba = !p1Planted && p1.skillActive === 'roomba-ride';
-      const w0 =
-        p0Planted === p1Planted
-          ? p0Giant !== p1Giant
-            ? p0Giant
-              ? 0.15
-              : 0.85
-            : p0Roomba !== p1Roomba
-              ? p0Roomba
-                ? 0.25
-                : 0.75
-              : 0.5
-          : p0Planted
-            ? 0
-            : 1;
-      const w1 = 1 - w0;
-
-      p0.pos.x -= nx * overlap * w0;
-      p0.pos.y -= ny * overlap * w0;
-      p1.pos.x += nx * overlap * w1;
-      p1.pos.y += ny * overlap * w1;
-
-      // Elastic bump exchange along collision normal
-      const relVx = p1.vel.x - p0.vel.x;
-      const relVy = p1.vel.y - p0.vel.y;
-      const sepVel = relVx * nx + relVy * ny;
-      if (sepVel < 0) {
-        const impulse = sepVel * 0.85 * 2;
-        p0.vel.x += nx * impulse * w0;
-        p0.vel.y += ny * impulse * w0;
-        p1.vel.x -= nx * impulse * w1;
-        p1.vel.y -= ny * impulse * w1;
+  private findNearestLivingEnemy(source: PlayerState, fromPos: Vec2 = source.pos): PlayerState | null {
+    let best: PlayerState | null = null;
+    let bestDistSq = Infinity;
+    for (const cand of this.players) {
+      if (!this.areEnemies(source, cand) || cand.hp <= 0) continue;
+      const dx = cand.pos.x - fromPos.x;
+      const dy = cand.pos.y - fromPos.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        best = cand;
       }
+    }
+    return best;
+  }
 
-      // Roomba Bumper Ram: colliding with an opponent while cruising deals light bump damage + knockback
-      const tryRoombaBump = (rider: PlayerState, opp: PlayerState, dirX: number, dirY: number) => {
-        if (rider.skillActive !== 'roomba-ride' || isPlantedNow(rider) || opp.hp <= 0) return;
-        const speed = Math.hypot(rider.vel.x, rider.vel.y);
-        if (speed < ROOMBA_RIDE.bumpMinSpeed) return;
-        if ((this.roombaBumpCooldown[rider.id][opp.id] ?? 0) > 0) return;
+  private resolvePlayerPlayerCollision(): void {
+    const n = this.players.length;
+    for (let i = 0; i < n; i++) {
+      const p0 = this.players[i];
+      if (p0.hp <= 0) continue;
+      for (let j = i + 1; j < n; j++) {
+        const p1 = this.players[j];
+        if (p1.hp <= 0) continue;
+        // Cats locked in Coco's Bunny Kick grapple stay belly-to-belly without bouncing apart
+        if (p0.bunnyGrabbedBy === p1.id || p1.bunnyGrabbedBy === p0.id) continue;
+        // Cats separated vertically (e.g. jumping cleanly over each other) pass without colliding
+        if (Math.abs(p0.z - p1.z) >= JUMP_OVER_CAT_CLEARANCE) continue;
 
-        this.roombaBumpCooldown[rider.id][opp.id] = ROOMBA_RIDE.bumpCooldown;
-        rider.roombaBumpCount += 1;
-        rider.roombaBumpAge = 0;
+        const dx = p1.pos.x - p0.pos.x;
+        const dy = p1.pos.y - p0.pos.y;
+        const minDist = p0.radius + p1.radius;
+        const distSq = dx * dx + dy * dy;
 
-        const dmg = Math.max(0, this.config.roombaBumpDamage);
-        const kb = ROOMBA_RIDE.bumpKnockback;
-        if (!isPlantedNow(opp) && !this.hasDamageImmunity(opp)) {
-          opp.hitstunTimer = Math.max(opp.hitstunTimer, ROOMBA_RIDE.bumpStun);
+        if (distSq > 0 && distSq < minDist * minDist) {
+          const dist = Math.sqrt(distSq);
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const overlap = minDist - dist;
+          // A cat mid-skill is planted, so the other cat takes the whole push
+          const p0Planted = isPlantedNow(p0);
+          const p1Planted = isPlantedNow(p1);
+          // A giant Mocha shoulders the other cat aside; a cruising Roomba also holds heavier weight
+          const p0Giant = !p0Planted && p0.skillActive === 'scratcher-rampage';
+          const p1Giant = !p1Planted && p1.skillActive === 'scratcher-rampage';
+          const p0Roomba = !p0Planted && p0.skillActive === 'roomba-ride';
+          const p1Roomba = !p1Planted && p1.skillActive === 'roomba-ride';
+          const w0 =
+            p0Planted === p1Planted
+              ? p0Giant !== p1Giant
+                ? p0Giant
+                  ? 0.15
+                  : 0.85
+                : p0Roomba !== p1Roomba
+                  ? p0Roomba
+                    ? 0.25
+                    : 0.75
+                  : 0.5
+              : p0Planted
+                ? 0
+                : 1;
+          const w1 = 1 - w0;
+
+          p0.pos.x -= nx * overlap * w0;
+          p0.pos.y -= ny * overlap * w0;
+          p1.pos.x += nx * overlap * w1;
+          p1.pos.y += ny * overlap * w1;
+
+          // Elastic bump exchange along collision normal
+          const relVx = p1.vel.x - p0.vel.x;
+          const relVy = p1.vel.y - p0.vel.y;
+          const sepVel = relVx * nx + relVy * ny;
+          if (sepVel < 0) {
+            const impulse = sepVel * 0.85 * 2;
+            p0.vel.x += nx * impulse * w0;
+            p0.vel.y += ny * impulse * w0;
+            p1.vel.x -= nx * impulse * w1;
+            p1.vel.y -= ny * impulse * w1;
+          }
+
+          // Roomba Bumper Ram: colliding with an opponent while cruising deals light bump damage + knockback
+          const tryRoombaBump = (rider: PlayerState, opp: PlayerState, dirX: number, dirY: number) => {
+            if (rider.skillActive !== 'roomba-ride' || isPlantedNow(rider) || opp.hp <= 0) return;
+            const speed = Math.hypot(rider.vel.x, rider.vel.y);
+            if (speed < ROOMBA_RIDE.bumpMinSpeed) return;
+            if ((this.roombaBumpCooldown[rider.id][opp.id] ?? 0) > 0) return;
+
+            this.roombaBumpCooldown[rider.id][opp.id] = ROOMBA_RIDE.bumpCooldown;
+            rider.roombaBumpCount += 1;
+            rider.roombaBumpAge = 0;
+
+            const dmg = Math.max(0, this.config.roombaBumpDamage);
+            const kb = ROOMBA_RIDE.bumpKnockback;
+            if (!isPlantedNow(opp) && !this.hasDamageImmunity(opp)) {
+              opp.hitstunTimer = Math.max(opp.hitstunTimer, ROOMBA_RIDE.bumpStun);
+            }
+            this.damagePlayer(opp, dmg, dirX * kb, dirY * kb, 'roomba', rider);
+            const mid = { x: (rider.pos.x + opp.pos.x) * 0.5, y: (rider.pos.y + opp.pos.y) * 0.5 };
+            this.sounds.onRoombaBump?.(this.soundAt(mid, rider), true);
+            this.spawnBurstParticles(mid, '#38f2d8', 9, 220, rider.z + 10);
+            this.spawnBurstParticles(mid, '#ffbe0b', 7, 190, rider.z + 12);
+          };
+          tryRoombaBump(p0, p1, nx, ny);
+          tryRoombaBump(p1, p0, -nx, -ny);
         }
-        this.damagePlayer(opp, dmg, dirX * kb, dirY * kb, 'roomba', rider);
-        const mid = { x: (rider.pos.x + opp.pos.x) * 0.5, y: (rider.pos.y + opp.pos.y) * 0.5 };
-        this.sounds.onRoombaBump?.(this.soundAt(mid, rider), true);
-        this.spawnBurstParticles(mid, '#38f2d8', 9, 220, rider.z + 10);
-        this.spawnBurstParticles(mid, '#ffbe0b', 7, 190, rider.z + 12);
-      };
-      tryRoombaBump(p0, p1, nx, ny);
-      tryRoombaBump(p1, p0, -nx, -ny);
+      }
     }
   }
 
@@ -5771,18 +5897,23 @@ export class GameEngine {
       const subDt = dt / subSteps;
 
       for (let s = 0; s < subSteps; s++) {
-        const opponent = this.players[dart.ownerId === 0 ? 1 : 0];
+        const owner = this.players[dart.ownerId];
         const dartSpd = Math.hypot(dart.vel.x, dart.vel.y) || 1;
 
         // Gentle mid-flight horizontal tracking (narrow forward cone, capped total curve,
         // disabled after wall bounces or if the opponent leaps cleanly above the spring).
-        // Picks the nearest valid enemy (real opponent OR Shadow Clone) so homing never gives away fakes!
+        // Picks the nearest valid living enemy (real opponent OR Shadow Clone) so homing never gives away fakes!
         if (
           !dart.hasBounced &&
           homingRateRad > 0 &&
           dart.homingTurnedRad < SPRING_HOMING_MAX_BEND_RAD
         ) {
-          const homingTargets: PlayerState[] = [opponent];
+          const homingTargets: PlayerState[] = [];
+          for (const cand of this.players) {
+            if (cand.hp > 0 && (!owner || this.areEnemies(owner, cand))) {
+              homingTargets.push(cand);
+            }
+          }
           for (const clone of this.shadowClones) {
             if (clone.alive && clone.ownerId !== dart.ownerId) homingTargets.push(clone.state);
           }
@@ -5893,10 +6024,11 @@ export class GameEngine {
         }
 
         // Hit a cat? 3D check (generous horizontal radius + vertical height overlap so jumps dodge!)
-        // Opponent always counts; after a ricochet the thrower can bonk themself too.
-        const candidates = dart.hasBounced ? [opponent, this.players[dart.ownerId]] : [opponent];
-        const victim = candidates.find(
+        // Living opponents always count; after a ricochet the thrower can bonk themself too.
+        const victim = this.players.find(
           (p) =>
+            p.hp > 0 &&
+            (dart.hasBounced || p.id !== dart.ownerId) &&
             Math.hypot(p.pos.x - dart.pos.x, p.pos.y - dart.pos.y) <=
               p.radius + dart.radius + DART_CAT_HIT_EXTRA &&
             this.isSpringAtCatHeight(dart, p)
@@ -5978,13 +6110,13 @@ export class GameEngine {
     if (this.springSpawnTimer <= 0) {
       this.springSpawnTimer = SPRING_SPAWN_INTERVAL;
       const floorSprings = this.darts.filter((d) => d.grounded && d.collectible).length;
-      const totalSprings =
-        this.players[0].springs +
-        this.players[1].springs +
-        this.darts.filter((d) => d.collectible).length;
+      const carriedSprings = this.players.reduce((sum, p) => sum + (p.hp > 0 ? p.springs : 0), 0);
+      const totalSprings = carriedSprings + this.darts.filter((d) => d.collectible).length;
+      const maxFloor = Math.max(MAX_FLOOR_SPRINGS, Math.ceil(this.players.length * 1.1));
+      const maxTotal = Math.max(MAX_TOTAL_SPRINGS_IN_ARENA, this.players.length * 2 + 2);
       if (
-        floorSprings < MAX_FLOOR_SPRINGS &&
-        totalSprings < MAX_TOTAL_SPRINGS_IN_ARENA &&
+        floorSprings < maxFloor &&
+        totalSprings < maxTotal &&
         Math.random() < SPRING_SPAWN_CHANCE
       ) {
         this.trySpawnFloorSpring();
@@ -6012,7 +6144,7 @@ export class GameEngine {
       if (this.darts.some((d) => d.grounded && Math.hypot(d.pos.x - candidate.x, d.pos.y - candidate.y) < 85)) {
         continue;
       }
-      const ownerId: PlayerId = Math.random() < 0.5 ? 0 : 1;
+      const ownerId: PlayerId = Math.floor(Math.random() * this.players.length);
       const spring: DartProjectile = {
         id: this.nextEntityId++,
         ownerId,
@@ -6070,7 +6202,7 @@ export class GameEngine {
     const triggeredIds: number[] = [];
     for (const bomb of this.bombs) {
       for (const p of this.players) {
-        if (p.z >= 34) continue;
+        if (p.hp <= 0 || p.z >= 34) continue;
         const dist = Math.hypot(p.pos.x - bomb.pos.x, p.pos.y - bomb.pos.y);
         if (dist <= p.radius + bomb.radius) {
           triggeredIds.push(bomb.id);
@@ -6105,7 +6237,7 @@ export class GameEngine {
 
     // Damage & knockback players inside 3D splash dome (splashes floor & adjacent table/bed cats!)
     for (const p of this.players) {
-      if (p.z > 76) continue;
+      if (p.hp <= 0 || p.z > 76) continue;
       const dx = p.pos.x - bomb.pos.x;
       const dy = p.pos.y - bomb.pos.y;
       const dist = Math.hypot(dx, dy);

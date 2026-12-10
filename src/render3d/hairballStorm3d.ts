@@ -245,7 +245,7 @@ export class HairballStorm3D {
   private readonly hats: HatState[] = [];
 
   private launches: LaunchBall[] = [];
-  private lastHeaveCount: number[] = [0, 0];
+  private lastHeaveCount: number[] = Array.from({ length: 10 }, () => 0);
   private arenaId = '';
 
   private readonly dummy = new THREE.Object3D();
@@ -313,7 +313,7 @@ export class HairballStorm3D {
     this.splats.renderOrder = 1;
     this.root.add(this.splats);
 
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 10; i++) {
       const mesh = new THREE.Mesh(this.ballGeo, this.ballMat);
       mesh.visible = false;
       mesh.castShadow = true;
@@ -324,7 +324,7 @@ export class HairballStorm3D {
 
   public clearTransient(engine: GameEngine): void {
     this.launches = [];
-    this.lastHeaveCount = engine.players.map((p) => p.skillHeaveCount);
+    this.lastHeaveCount = Array.from({ length: 10 }, (_, i) => engine.players[i]?.skillHeaveCount ?? 0);
     for (const h of this.hats) {
       h.mesh.visible = false;
       h.last = 0;

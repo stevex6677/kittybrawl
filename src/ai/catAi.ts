@@ -244,7 +244,7 @@ export class CatAiBrain {
   constructor(id: PlayerId, difficulty: AiDifficulty = 'smart') {
     this.id = id;
     this.difficulty = difficulty;
-    this.strafeSign = id === 0 ? 1 : -1;
+    this.strafeSign = id % 2 === 0 ? 1 : -1;
     this.strafeFlipTimer = 1.2 + Math.random() * 1.4;
   }
 
@@ -296,11 +296,25 @@ export class CatAiBrain {
 
     const prof = AI_PROFILES[this.difficulty];
     const me = engine.players[this.id];
-    const realOpp = engine.players[this.id === 0 ? 1 : 0];
-    // AI cannot see through Yolo's Shadow Clones: treats the nearest living decoy/real Yolo as target!
-    let opp = realOpp;
-    if (engine.shadowClones.length > 0 && realOpp.hp > 0) {
-      let bestDist = dist(me.pos, realOpp.pos);
+    if (!me) return this.emptyFrame();
+
+    // Dead or round over: idle
+    if (engine.winnerId !== null || me.hp <= 0) {
+      return this.emptyFrame();
+    }
+
+    // Pick nearest living enemy player (or enemy Yolo shadow clone — AI cannot see through decoys!)
+    let opp: PlayerState | null = null;
+    let bestDist = Infinity;
+    for (const candidate of engine.players) {
+      if (candidate.id === this.id || candidate.hp <= 0) continue;
+      const d = dist(me.pos, candidate.pos);
+      if (d < bestDist) {
+        bestDist = d;
+        opp = candidate;
+      }
+    }
+    if (engine.shadowClones.length > 0) {
       for (const cl of engine.shadowClones) {
         if (!cl.alive || cl.ownerId === this.id) continue;
         const cd = dist(me.pos, cl.state.pos);
@@ -310,9 +324,7 @@ export class CatAiBrain {
         }
       }
     }
-
-    // Dead or round over: idle
-    if (engine.winnerId !== null || me.hp <= 0) {
+    if (!opp) {
       return this.emptyFrame();
     }
     // Hooked on the red dot: the body chases on its own, so just mash to break free
@@ -491,7 +503,7 @@ export class CatAiBrain {
   private evaluateImmediateDodge(
     engine: GameEngine,
     me: PlayerState,
-    opp: PlayerState,
+    _opp: PlayerState,
     prof: AiProfile
   ): {
     urgent: boolean;
@@ -517,65 +529,79 @@ export class CatAiBrain {
       Math.abs(me.z - me.groundZ) <= 6;
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
 
-    // 1. Mocha's finale ground slam: jump right before impact!
-    if (prof.dodgeSlamEnabled && opp.skillActive === 'scratcher-rampage') {
-      const finaleStart = opp.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
-      const finaleElapsed = opp.skillTimer - finaleStart;
-      const slamRadius = engine.config.rampageSlamRadius + me.radius + 18;
-      const dOpp = dist(me.pos, opp.pos);
-      if (finaleElapsed >= 0 && finaleElapsed < SCRATCHER_RAMPAGE.slamAt + 0.05 && dOpp < slamRadius) {
-        const away = normalize(me.pos.x - opp.pos.x, me.pos.y - opp.pos.y) ?? { x: 1, y: 0 };
-        const timeToSlam = SCRATCHER_RAMPAGE.slamAt - finaleElapsed;
-        const canJumpOver =
-          !isGiantMocha &&
-          grounded &&
-          me.jumpCooldownTimer <= 0 &&
-          timeToSlam <= 0.34 &&
-          engine.canCatJumpToward(me, away);
-        const canDashOut =
-          prof.dodgeDashAllowed &&
-          engine.config.dashEnabled &&
-          me.dashCooldownTimer <= 0 &&
-          !canJumpOver;
-        return {
-          urgent: true,
-          urgency: 3,
-          moveDir: away,
-          aimOverride: away,
-          wantDash: canDashOut,
-          wantJump: canJumpOver,
-          deflectableDart: null,
-        };
+    // 1. Mocha's finale ground slam: jump right before impact (check ALL living enemies!)
+    if (prof.dodgeSlamEnabled) {
+      for (const enemy of engine.players) {
+        if (enemy.id === me.id || enemy.hp <= 0 || enemy.skillActive !== 'scratcher-rampage') {
+          continue;
+        }
+        const finaleStart = enemy.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
+        const finaleElapsed = enemy.skillTimer - finaleStart;
+        const slamRadius = engine.config.rampageSlamRadius + me.radius + 18;
+        const dOpp = dist(me.pos, enemy.pos);
+        if (finaleElapsed >= 0 && finaleElapsed < SCRATCHER_RAMPAGE.slamAt + 0.05 && dOpp < slamRadius) {
+          const away = normalize(me.pos.x - enemy.pos.x, me.pos.y - enemy.pos.y) ?? { x: 1, y: 0 };
+          const timeToSlam = SCRATCHER_RAMPAGE.slamAt - finaleElapsed;
+          const canJumpOver =
+            !isGiantMocha &&
+            grounded &&
+            me.jumpCooldownTimer <= 0 &&
+            timeToSlam <= 0.34 &&
+            engine.canCatJumpToward(me, away);
+          const canDashOut =
+            prof.dodgeDashAllowed &&
+            engine.config.dashEnabled &&
+            me.dashCooldownTimer <= 0 &&
+            !canJumpOver;
+          return {
+            urgent: true,
+            urgency: 3,
+            moveDir: away,
+            aimOverride: away,
+            wantDash: canDashOut,
+            wantJump: canJumpOver,
+            deflectableDart: null,
+          };
+        }
       }
     }
 
-    // 1b. Coco's Bunny Kick pounce: dash sideways when Coco wiggles/pounces at us!
-    if (
-      prof.dodgeDashAllowed &&
-      opp.skillActive === 'bunny-kick' &&
-      (opp.bunnyKickPhase === 'pounce' ||
-        (opp.bunnyKickPhase === 'wiggle' && opp.bunnyKickPhaseTimer >= BUNNY_KICK.wiggleDur * 0.55)) &&
-      dist(me.pos, opp.pos) <= engine.config.bunnyKickRange + 40
-    ) {
-      const toMe = normalize(me.pos.x - opp.pos.x, me.pos.y - opp.pos.y) ?? { x: 1, y: 0 };
-      const p1 = { x: -toMe.y, y: toMe.x };
-      const p2 = { x: toMe.y, y: -toMe.x };
-      const side = this.scoreDodgeDir(engine, me, p1) >= this.scoreDodgeDir(engine, me, p2) ? p1 : p2;
-      const canDash = engine.config.dashEnabled && me.dashCooldownTimer <= 0;
-      return {
-        urgent: true,
-        urgency: 3,
-        moveDir: side,
-        aimOverride: side,
-        wantDash: canDash,
-        wantJump:
-          !canDash &&
-          !isGiantMocha &&
-          grounded &&
-          me.jumpCooldownTimer <= 0 &&
-          engine.canCatJumpToward(me, side),
-        deflectableDart: null,
-      };
+    // 1b. Coco's Bunny Kick pounce: dash sideways when any Coco wiggles/pounces at us!
+    if (prof.dodgeDashAllowed) {
+      for (const enemy of engine.players) {
+        if (
+          enemy.id === me.id ||
+          enemy.hp <= 0 ||
+          enemy.skillActive !== 'bunny-kick' ||
+          !(
+            enemy.bunnyKickPhase === 'pounce' ||
+            (enemy.bunnyKickPhase === 'wiggle' &&
+              enemy.bunnyKickPhaseTimer >= BUNNY_KICK.wiggleDur * 0.55)
+          ) ||
+          dist(me.pos, enemy.pos) > engine.config.bunnyKickRange + 40
+        ) {
+          continue;
+        }
+        const toMe = normalize(me.pos.x - enemy.pos.x, me.pos.y - enemy.pos.y) ?? { x: 1, y: 0 };
+        const p1 = { x: -toMe.y, y: toMe.x };
+        const p2 = { x: toMe.y, y: -toMe.x };
+        const side = this.scoreDodgeDir(engine, me, p1) >= this.scoreDodgeDir(engine, me, p2) ? p1 : p2;
+        const canDash = engine.config.dashEnabled && me.dashCooldownTimer <= 0;
+        return {
+          urgent: true,
+          urgency: 3,
+          moveDir: side,
+          aimOverride: side,
+          wantDash: canDash,
+          wantJump:
+            !canDash &&
+            !isGiantMocha &&
+            grounded &&
+            me.jumpCooldownTimer <= 0 &&
+            engine.canCatJumpToward(me, side),
+          deflectableDart: null,
+        };
+      }
     }
 
     // 2. Falling hairballs (Milky's Hairball Storm)
@@ -699,31 +725,36 @@ export class CatAiBrain {
       };
     }
 
-    // 4. Hana's red dot: don't look at it, get away from it!
-    if (
-      prof.dodgeLaserEnabled &&
-      opp.skillActive === 'laser-pointer' &&
-      laserBeats(opp.skillTimer, opp.skillDuration).dot > 0 &&
-      me.laserImmuneTimer <= 0.4
-    ) {
-      const dDot = dist(me.pos, opp.laserDot);
-      const hookR = engine.config.laserHookRadius;
-      if (dDot < hookR + 70 && hasClearCombatLOS(engine.arena, me.pos, opp.laserDot)) {
-        const away = this.pickSafeEscapeDir(engine, me, opp.laserDot);
-        const wantDash =
-          prof.dodgeDashAllowed &&
-          engine.config.dashEnabled &&
-          me.dashCooldownTimer <= 0 &&
-          dDot < hookR + 15;
-        return {
-          urgent: true,
-          urgency: 2,
-          moveDir: away,
-          aimOverride: away,
-          wantDash,
-          wantJump: false,
-          deflectableDart: null,
-        };
+    // 4. Hana's red dot: don't look at it, get away from it (check ALL living enemies!)
+    if (prof.dodgeLaserEnabled && me.laserImmuneTimer <= 0.4) {
+      for (const enemy of engine.players) {
+        if (
+          enemy.id === me.id ||
+          enemy.hp <= 0 ||
+          enemy.skillActive !== 'laser-pointer' ||
+          laserBeats(enemy.skillTimer, enemy.skillDuration).dot <= 0
+        ) {
+          continue;
+        }
+        const dDot = dist(me.pos, enemy.laserDot);
+        const hookR = engine.config.laserHookRadius;
+        if (dDot < hookR + 70 && hasClearCombatLOS(engine.arena, me.pos, enemy.laserDot)) {
+          const away = this.pickSafeEscapeDir(engine, me, enemy.laserDot);
+          const wantDash =
+            prof.dodgeDashAllowed &&
+            engine.config.dashEnabled &&
+            me.dashCooldownTimer <= 0 &&
+            dDot < hookR + 15;
+          return {
+            urgent: true,
+            urgency: 2,
+            moveDir: away,
+            aimOverride: away,
+            wantDash,
+            wantJump: false,
+            deflectableDart: null,
+          };
+        }
       }
     }
 

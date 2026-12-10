@@ -13,7 +13,7 @@ import { getArenaSurfaceY } from './sceneBase3d';
  * At most two waves exist at once (one per cat), so it's two pooled meshes.
  */
 
-const MAX_WAVES = 2;
+const MAX_WAVES = 10;
 
 function createWaveMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({

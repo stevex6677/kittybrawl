@@ -25,6 +25,7 @@ function deviceChoices(input: InputManager): DeviceChoice[] {
       },
     });
   }
+  out.push({ device: { kind: 'unassigned' } });
   return out;
 }
 

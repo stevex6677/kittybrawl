@@ -5,6 +5,7 @@ import {
   InputSettingsBundle,
   KeyboardBindings,
   KeyboardPresetId,
+  MAX_PLAYERS,
   PlayerBindings,
 } from './types';
 import { writeStorageJson } from './storage';
@@ -165,46 +166,41 @@ export const DEFAULT_KEYBOARD_PRESETS: Record<KeyboardPresetId, KeyboardBindings
   },
 };
 
-export const DEFAULT_BINDINGS: [PlayerBindings, PlayerBindings] = [
-  {
-    device: { kind: 'keyboard', preset: 'wasd' },
-    keyboard: { ...DEFAULT_KEYBOARD_PRESETS.wasd },
-    gamepad: {
-      gamepadIndex: null,
-      stickRotationMode: 'auto',
-      stickRotationRad: 0,
-      dpadUp: 12,
-      dpadDown: 13,
-      dpadLeft: 14,
-      dpadRight: 15,
-      move: 5, // R / SR shoulder (legacy tap-move)
-      brake: 6, // ZL / LT (disabled by default)
-      dash: 0, // B (Bottom / South)
-      melee: 1, // A (Right / East): tap = swipe, hold = lick (eat / groom-heal)
-      dart: 2, // Y (Left / West): tap = toy spring, hold = cat skill
-      jump: 3, // X (Top / North)
-    },
-  },
-  {
-    device: { kind: 'keyboard', preset: 'arrows' },
-    keyboard: { ...DEFAULT_KEYBOARD_PRESETS.arrows },
-    gamepad: {
-      gamepadIndex: null,
-      stickRotationMode: 'auto',
-      stickRotationRad: 0,
-      dpadUp: 12,
-      dpadDown: 13,
-      dpadLeft: 14,
-      dpadRight: 15,
-      move: 5,
-      brake: 6,
-      dash: 0, // B
-      melee: 1, // A
-      dart: 2, // Y (Special)
-      jump: 3, // X
-    },
-  },
-];
+function createDefaultGamepadBindings(): PlayerBindings['gamepad'] {
+  return {
+    gamepadIndex: null,
+    stickRotationMode: 'auto',
+    stickRotationRad: 0,
+    dpadUp: 12,
+    dpadDown: 13,
+    dpadLeft: 14,
+    dpadRight: 15,
+    move: 5, // R / SR shoulder (legacy tap-move)
+    brake: 6, // ZL / LT (disabled by default)
+    dash: 0, // B (Bottom / South)
+    melee: 1, // A (Right / East): tap = swipe, hold = lick (eat / groom-heal)
+    dart: 2, // Y (Left / West): tap = toy spring, hold = cat skill
+    jump: 3, // X (Top / North)
+  };
+}
+
+export const DEFAULT_BINDINGS: PlayerBindings[] = Array.from(
+  { length: MAX_PLAYERS },
+  (_, pid): PlayerBindings => {
+    const preset: KeyboardPresetId = pid === 0 ? 'wasd' : 'arrows';
+    const device: InputDeviceSelection =
+      pid === 0
+        ? { kind: 'keyboard', preset: 'wasd' }
+        : pid === 1
+          ? { kind: 'keyboard', preset: 'arrows' }
+          : { kind: 'unassigned' };
+    return {
+      device,
+      keyboard: { ...DEFAULT_KEYBOARD_PRESETS[preset] },
+      gamepad: createDefaultGamepadBindings(),
+    };
+  }
+);
 
 export function createDefaultInputBundle(): InputSettingsBundle {
   return {
@@ -263,6 +259,9 @@ function sanitizeDevice(
       preferredName: typeof obj.preferredName === 'string' ? obj.preferredName : undefined,
     };
   }
+  if (obj.kind === 'unassigned') {
+    return { kind: 'unassigned' };
+  }
   return { ...fallback };
 }
 
@@ -272,7 +271,7 @@ export function loadInputBundle(): InputSettingsBundle {
     const raw = localStorage.getItem(BINDINGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<InputSettingsBundle>;
-      if (parsed && Array.isArray(parsed.players) && parsed.players.length === 2) {
+      if (parsed && Array.isArray(parsed.players) && parsed.players.length >= 2) {
         const keyboardPresets: Record<KeyboardPresetId, KeyboardBindings> = {
           wasd: {
             ...defaults.keyboardPresets.wasd,
@@ -283,7 +282,7 @@ export function loadInputBundle(): InputSettingsBundle {
             ...pickKnown(defaults.keyboardPresets.arrows, parsed.keyboardPresets?.arrows),
           },
         };
-        const players: [PlayerBindings, PlayerBindings] = [0, 1].map((pid) => {
+        const players: PlayerBindings[] = Array.from({ length: MAX_PLAYERS }, (_, pid) => {
           const def = defaults.players[pid];
           const src = parsed.players?.[pid];
           const device = sanitizeDevice(src?.device, def.device);
@@ -303,7 +302,7 @@ export function loadInputBundle(): InputSettingsBundle {
             keyboard: { ...keyboardPresets[presetKey] },
             gamepad,
           };
-        }) as [PlayerBindings, PlayerBindings];
+        });
         return { keyboardPresets, players };
       }
     }
@@ -313,7 +312,7 @@ export function loadInputBundle(): InputSettingsBundle {
     const v4Raw = localStorage.getItem(LEGACY_BINDINGS_V4_KEY);
     if (v4Raw) {
       const parsed = JSON.parse(v4Raw) as Partial<InputSettingsBundle>;
-      if (parsed && Array.isArray(parsed.players) && parsed.players.length === 2) {
+      if (parsed && Array.isArray(parsed.players) && parsed.players.length >= 2) {
         const keyboardPresets: Record<KeyboardPresetId, KeyboardBindings> = {
           wasd: {
             ...defaults.keyboardPresets.wasd,
@@ -324,7 +323,7 @@ export function loadInputBundle(): InputSettingsBundle {
             ...pickKnown(defaults.keyboardPresets.arrows, parsed.keyboardPresets?.arrows),
           },
         };
-        const players: [PlayerBindings, PlayerBindings] = [0, 1].map((pid) => {
+        const players: PlayerBindings[] = Array.from({ length: MAX_PLAYERS }, (_, pid) => {
           const def = defaults.players[pid];
           const src = parsed.players?.[pid];
           const device = sanitizeDevice(src?.device, def.device);
@@ -359,7 +358,7 @@ export function loadInputBundle(): InputSettingsBundle {
             keyboard: { ...keyboardPresets[presetKey] },
             gamepad,
           };
-        }) as [PlayerBindings, PlayerBindings];
+        });
         const migrated = { keyboardPresets, players };
         saveInputBundle(migrated);
         return migrated;
@@ -417,15 +416,15 @@ export function resetInputBundle(): InputSettingsBundle {
   return fresh;
 }
 
-export function loadBindings(): [PlayerBindings, PlayerBindings] {
+export function loadBindings(): PlayerBindings[] {
   return loadInputBundle().players;
 }
 
-export function saveBindings(bindings: [PlayerBindings, PlayerBindings]): void {
+export function saveBindings(bindings: PlayerBindings[]): void {
   const current = loadInputBundle();
   saveInputBundle({ ...current, players: bindings });
 }
 
-export function resetBindings(): [PlayerBindings, PlayerBindings] {
+export function resetBindings(): PlayerBindings[] {
   return resetInputBundle().players;
 }

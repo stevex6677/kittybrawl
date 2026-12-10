@@ -2,7 +2,6 @@ import { GameEngine, MAX_ENERGY } from '../engine';
 import { readStorage, writeStorage } from '../storage';
 import { CatBuffKind, PlayerId } from '../types';
 import { byId, setSwitch } from './dom';
-import { PLAYER_IDS } from './players';
 
 const TEST_MODE_STORAGE_KEY = 'kitty_brawl_test_mode';
 
@@ -13,7 +12,9 @@ const TEST_MODE_STORAGE_KEY = 'kitty_brawl_test_mode';
 export class TestModePanel {
   private readonly panel = byId('test-mode-panel');
   private readonly menuSwitch = byId<HTMLButtonElement>('btn-test-mode');
-  private readonly tabs = PLAYER_IDS.map((id) => byId<HTMLButtonElement>(`test-tab-p${id + 1}`));
+  private readonly tabsHost = document.querySelector('#test-mode-panel .test-player-tabs') as HTMLElement;
+  private tabs: HTMLButtonElement[] = [];
+  private lastPlayerCount = 0;
   private readonly btnCollapse = byId<HTMLButtonElement>('btn-test-collapse');
   private readonly btnClose = byId<HTMLButtonElement>('btn-test-close');
   private readonly hpSlider = byId<HTMLInputElement>('test-hp-slider');
@@ -44,20 +45,39 @@ export class TestModePanel {
       this.applyVisibility();
       this.btnCollapse.blur();
     });
-    this.tabs.forEach((tab, id) => {
-      tab.addEventListener('click', () => {
-        this.selectPlayer(id as PlayerId);
-        tab.blur();
-      });
-    });
+    this.rebuildTabs();
     this.bindSliders();
     this.bindQuickActions();
     this.applyVisibility();
   }
 
+  private rebuildTabs(): void {
+    const count = this.engine.players.length;
+    if (count === this.lastPlayerCount && this.tabs.length === count) return;
+    this.lastPlayerCount = count;
+    if (this.selectedPid >= count) this.selectedPid = 0;
+    this.tabsHost.innerHTML = '';
+    this.tabs = [];
+    for (let id = 0; id < count; id++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'test-tab' + (id === this.selectedPid ? ' active' : '');
+      btn.dataset.pid = String(id);
+      btn.textContent = `P${id + 1}`;
+      btn.addEventListener('click', () => {
+        this.selectPlayer(id);
+        btn.blur();
+      });
+      this.tabsHost.appendChild(btn);
+      this.tabs.push(btn);
+    }
+  }
+
   /** Called every frame: mirrors live HP/energy into the sliders unless one is being dragged. */
   update(): void {
-    if (this.enabled) this.sync(false);
+    if (!this.enabled) return;
+    this.rebuildTabs();
+    this.sync(false);
   }
 
   private setEnabled(enabled: boolean): void {

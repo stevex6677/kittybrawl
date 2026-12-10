@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#0f1220" />
+    <title>Kitty Brawl · 手机手柄</title>
+  </head>
+  <body>
+    <div id="pad-app" class="pad-app">
+      <header class="pad-topbar">
+        <div class="pad-identity">
+          <span id="pad-player-badge" class="pad-badge">连接中</span>
+          <div class="pad-meta">
+            <div id="pad-cat-name" class="pad-cat-name">Kitty Brawl 手柄</div>
+            <div id="pad-hp-wrap" class="pad-hp-wrap" hidden>
+              <div id="pad-hp-fill" class="pad-hp-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pad-top-actions">
+          <span id="pad-net" class="pad-net">
+            <i id="pad-net-dot" class="pad-net-dot"></i>
+            <span id="pad-ping">-- ms</span>
+          </span>
+          <button id="btn-menu" class="pad-mini-btn" type="button" data-btn="menu">菜单</button>
+          <button id="btn-full" class="pad-mini-btn" type="button">全屏</button>
+        </div>
+      </header>
+
+      <div id="pad-rotate-hint" class="pad-rotate-hint" hidden>
+        <span>建议横屏握持手机，操控更顺手</span>
+      </div>
+
+      <main class="pad-surface">
+        <!-- Left zone: floating virtual joystick -->
+        <section id="stick-zone" class="stick-zone" aria-label="方向摇杆">
+          <div id="stick-base" class="stick-base">
+            <div class="stick-ring"></div>
+            <div class="stick-cross stick-cross-h"></div>
+            <div class="stick-cross stick-cross-v"></div>
+            <div id="stick-knob" class="stick-knob"></div>
+          </div>
+          <div class="zone-caption">滑动控制方向</div>
+        </section>
+
+        <!-- Right zone: traditional 4-button console diamond -->
+        <section class="buttons-zone" aria-label="动作按键">
+          <div class="btn-diamond">
+            <button
+              id="btn-jump"
+              class="pad-btn pad-btn-x"
+              type="button"
+              data-bit="jump"
+            >
+              <span class="btn-glyph">X</span>
+              <span class="btn-label">跳跃</span>
+            </button>
+
+            <button
+              id="btn-dart"
+              class="pad-btn pad-btn-y"
+              type="button"
+              data-bit="dart"
+            >
+              <span id="skill-ring" class="skill-ring"></span>
+              <span class="btn-glyph">Y</span>
+              <span id="btn-dart-label" class="btn-label">弹簧 / 大招</span>
+            </button>
+
+            <button
+              id="btn-melee"
+              class="pad-btn pad-btn-a"
+              type="button"
+              data-bit="melee"
+            >
+              <span class="btn-glyph">A</span>
+              <span class="btn-label">抓击 / 确认</span>
+            </button>
+
+            <button
+              id="btn-dash"
+              class="pad-btn pad-btn-b"
+              type="button"
+              data-bit="dash"
+            >
+              <span class="btn-glyph">B</span>
+              <span class="btn-label">冲刺 / 返回</span>
+            </button>
+          </div>
+        </section>
+      </main>
+
+      <div id="pad-overlay" class="pad-overlay" hidden>
+        <div class="pad-overlay-card">
+          <div id="pad-overlay-title" class="pad-overlay-title">正在连接电脑主机...</div>
+          <div id="pad-overlay-sub" class="pad-overlay-sub">请确保手机和电脑在同一局域网</div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/controller/main.ts"></script>
+  </body>
+</html>

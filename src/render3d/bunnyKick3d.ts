@@ -26,8 +26,8 @@ interface LaunchRing {
   life: number;
 }
 
-const MAX_PUFFS = 28;
-const MAX_RINGS = 2;
+const MAX_PUFFS = 48;
+const MAX_RINGS = 10;
 const SWIRL_COUNT = 8;
 
 export class BunnyKick3D {
@@ -50,8 +50,8 @@ export class BunnyKick3D {
   private readonly ringGeo: THREE.RingGeometry;
   private readonly rings: LaunchRing[] = [];
 
-  private lastKickCount: number[] = [0, 0];
-  private lastLaunchCount: number[] = [0, 0];
+  private lastKickCount: number[] = Array.from({ length: 10 }, () => 0);
+  private lastLaunchCount: number[] = Array.from({ length: 10 }, () => 0);
 
   constructor() {
     this.root.name = 'bunny-kick-vfx';

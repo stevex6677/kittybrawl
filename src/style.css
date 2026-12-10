@@ -4711,3 +4711,604 @@ body.fe-results .hud {
     display: none;
   }
 }
+
+/* ============================================================================
+ * 10-Player Party Lobby, Multi-Cat VS, Compact HUD & LAN Phone Pairing Modal
+ * ============================================================================ */
+
+.fe-devices {
+  flex-wrap: wrap;
+}
+
+.fe-phone-chip {
+  cursor: pointer;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.14);
+  color: #e0f2fe;
+  font-family: inherit;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.fe-phone-chip:hover {
+  background: rgba(56, 189, 248, 0.28);
+  transform: translateY(-1px);
+}
+
+.fe-select-head {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.fe-select-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.fe-select-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fe-slot-counter {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffe08a;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 224, 138, 0.12);
+  border: 1px solid rgba(255, 224, 138, 0.3);
+}
+
+.fe-tool-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 6px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.fe-tool-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  transform: translateY(-1px);
+}
+
+.fe-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.fe-tool-btn.fe-tool-phone {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.18);
+  color: #e0f2fe;
+}
+
+.fe-tool-btn.fe-tool-phone:hover {
+  background: rgba(56, 189, 248, 0.32);
+}
+
+.fe-card-tokens {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+  padding: 0 4px;
+}
+
+.fe-panel-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.fe-panel-mini-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fe-mini-pill {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.65);
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.fe-mini-pill:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.fe-mini-pill.fe-mini-remove {
+  padding: 2px 6px;
+  color: #fda4af;
+  border-color: rgba(253, 164, 175, 0.35);
+}
+
+.fe-mini-pill.fe-mini-remove:hover {
+  background: rgba(225, 29, 72, 0.35);
+  color: #fff;
+}
+
+/* 3–10 player compact responsive grid */
+.fe-panels.multi {
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 10px;
+  max-height: none;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.fe-panels.multi .fe-panel {
+  flex-direction: row !important;
+  text-align: left !important;
+  padding: 10px 12px;
+  gap: 10px;
+  min-height: 112px;
+  align-items: center;
+}
+
+.fe-panels.multi .fe-panel:nth-child(2) .fe-panel-info,
+.fe-panels.multi .fe-panel:nth-child(2) .fe-panel-device {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.fe-panels.multi .fe-panel-art {
+  width: 72px;
+  height: 64px;
+  flex: 0 0 72px;
+}
+
+.fe-panels.multi .fe-panel-art canvas {
+  width: 72px;
+  height: 64px;
+}
+
+.fe-panels.multi .fe-panel-name {
+  font-size: 16px;
+}
+
+.fe-panels.multi .fe-panel-skill {
+  font-size: 11px;
+}
+
+.fe-panels.multi .fe-panel-blurb {
+  display: none;
+}
+
+.fe-panels.multi .fe-panel-device {
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.fe-panels.multi .fe-panel-stamp {
+  left: auto !important;
+  right: 10px;
+  bottom: 8px;
+  top: auto;
+  transform: rotate(-8deg);
+  font-size: 12px;
+  padding: 3px 8px;
+}
+
+/* Multi-cat VS splash */
+.fe-vs.multi .fe-vs-side,
+.fe-vs.multi .fe-vs-mark {
+  display: none;
+}
+
+.fe-vs-multi-wrap {
+  position: relative;
+  z-index: 4;
+  width: min(1140px, 94vw);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 24px 16px 64px;
+}
+
+.fe-vs-multi-wrap.hidden {
+  display: none;
+}
+
+.fe-vs-multi-title {
+  font-size: clamp(28px, 4.2vw, 52px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  color: #ffe08a;
+  text-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+}
+
+.fe-vs-multi-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.fe-vs-mini-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(15, 19, 34, 0.85);
+  border: 2px solid color-mix(in srgb, var(--pc) 75%, transparent);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+}
+
+.fe-vs-mini-card canvas {
+  width: 110px;
+  height: 94px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 60%, #fff6e6, #f0d6b0 75%);
+}
+
+.fe-vs-mini-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 900;
+}
+
+/* Results screen wrapping for 3–10 players */
+.fe-results-score {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 720px;
+  font-size: 22px;
+}
+
+/* Multi-player compact in-game HUD score bar */
+.hud-score.multi {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: min(760px, 82vw);
+  padding: 6px 10px;
+}
+
+.hud-score-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 19, 34, 0.78);
+  border: 1.5px solid color-mix(in srgb, var(--pc) 75%, transparent);
+  font-size: 12px;
+  font-weight: 800;
+  color: #f8fafc;
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+
+.hud-score-pill.ko {
+  opacity: 0.42;
+  filter: grayscale(0.75);
+}
+
+.hud-score-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pc);
+}
+
+.hud-score-pill em {
+  font-style: normal;
+  color: #ffe08a;
+  font-weight: 900;
+}
+
+/* Controls page phone QR banner */
+.ctrl-phone-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.ctrl-phone-qr-btn {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+/* LAN Phone QR Pairing Modal */
+.phone-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 10, 20, 0.76);
+  backdrop-filter: blur(8px);
+  padding: 18px;
+}
+
+.phone-modal-backdrop.hidden {
+  display: none;
+}
+
+.phone-modal-panel {
+  width: min(760px, 96vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: 20px;
+  background: #14192b;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  color: #f8fafc;
+}
+
+.phone-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.phone-modal-header h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.phone-modal-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.phone-modal-body {
+  display: grid;
+  grid-template-columns: 270px 1fr;
+  gap: 20px;
+  padding: 20px 22px 22px;
+}
+
+@media (max-width: 680px) {
+  .phone-modal-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.phone-modal-qr-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.phone-qr-box {
+  width: 224px;
+  height: 224px;
+  border-radius: 16px;
+  background: #ffffff;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+.phone-qr-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.phone-qr-loading {
+  color: #334155;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  padding: 12px;
+}
+
+.phone-url-row {
+  width: 100%;
+  display: flex;
+  gap: 6px;
+}
+
+.phone-url-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 14, 24, 0.85);
+  color: #7dd3fc;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.phone-copy-btn {
+  flex: 0 0 auto;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
+.phone-ip-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.phone-ip-row.hidden {
+  display: none;
+}
+
+.phone-ip-select {
+  flex: 1;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0f1424;
+  color: #f8fafc;
+  font-size: 12px;
+}
+
+.phone-modal-tip {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #94a3b8;
+  text-align: center;
+}
+
+.phone-modal-list-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.phone-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 13px;
+  color: #cbd5e1;
+}
+
+.phone-summary-bar b {
+  color: #ffe08a;
+}
+
+.phone-relay-status {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.phone-relay-status.ok {
+  color: #4ade80;
+}
+
+.phone-relay-status.err {
+  color: #fbbf24;
+}
+
+.phone-connected-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.phone-empty {
+  padding: 26px 16px;
+  border-radius: 14px;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  color: #94a3b8;
+  font-size: 13px;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.phone-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.phone-row.is-phone {
+  border-color: rgba(56, 189, 248, 0.28);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.phone-row-badge {
+  flex: 0 0 auto;
+  min-width: 34px;
+  text-align: center;
+  padding: 3px 7px;
+  border-radius: 8px;
+  color: #0b0e19;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.phone-row-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.phone-row-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.phone-row-name {
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.phone-row-sub {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.phone-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.phone-kick-btn {
+  appearance: none;
+  border: 1px solid rgba(251, 113, 133, 0.4);
+  background: rgba(225, 29, 72, 0.16);
+  color: #fda4af;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.phone-kick-btn:hover {
+  background: rgba(225, 29, 72, 0.35);
+  color: #fff;
+}

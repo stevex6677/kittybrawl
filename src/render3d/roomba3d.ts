@@ -38,9 +38,9 @@ export class Roomba3D {
   private readonly ringGeo: THREE.RingGeometry;
   private readonly motes: DustMote[] = [];
   private readonly rings: ImpactRing[] = [];
-  private readonly emitAcc: [number, number] = [0, 0];
-  private readonly lastBumpCount: [number, number] = [0, 0];
-  private readonly lastZapCount: [number, number] = [0, 0];
+  private readonly emitAcc: number[] = Array.from({ length: 10 }, () => 0);
+  private readonly lastBumpCount: number[] = Array.from({ length: 10 }, () => 0);
+  private readonly lastZapCount: number[] = Array.from({ length: 10 }, () => 0);
 
   constructor() {
     this.root.name = 'roomba-vfx';
@@ -125,8 +125,7 @@ export class Roomba3D {
       r.age = r.life;
       r.mesh.visible = false;
     }
-    this.emitAcc[0] = 0;
-    this.emitAcc[1] = 0;
+    this.emitAcc.fill(0);
     for (const p of engine.players) {
       this.lastBumpCount[p.id] = p.roombaBumpCount;
       this.lastZapCount[p.id] = p.roombaZapCount;

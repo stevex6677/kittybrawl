@@ -6,22 +6,23 @@ import { BREEDS } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { PlayerId } from '../types';
 import { byId } from './dom';
-import { PLAYER_COLORS, PLAYER_IDS } from './players';
+import { PLAYER_COLORS } from './players';
 
 type GestureStatus = ReturnType<GestureController['getStatus']>;
 type GestureSnapshots = ReturnType<GestureController['getSnapshots']>;
 
 /**
- * In-game DOM overlay: compact top-center round score and the round-over banner.
+ * In-game DOM overlay: compact top-center round score (2–10 players) and the round-over banner.
  * Per-player combat status (HP, energy, springs, skill) lives directly above each cat
  * in `Overlay2DHud` so players never have to look away; buffs & Healing Pack live on the 3D cat.
  */
 export class Hud {
-  private readonly wins = PLAYER_IDS.map((id) => byId(`p${id + 1}-wins`));
+  private readonly scoreHost = document.querySelector('#hud .hud-score') as HTMLElement;
   private readonly roundOverlay = byId('round-overlay');
   private readonly winnerTitle = byId('winner-title');
   private readonly winnerSubtitle = byId('winner-subtitle');
   private lastWinnerShown: PlayerId | 'draw' | null = null;
+  private lastScoreSig = '';
 
   constructor(
     private readonly engine: GameEngine,
@@ -52,7 +53,7 @@ export class Hud {
 
     const status = this.gesture.getStatus();
     const snaps = this.gesture.getSnapshots();
-    if (this.cameraOwns(id, status, snaps)) {
+    if (id < 2 && this.cameraOwns(id, status, snaps)) {
       return status.zoneSplit === 'single'
         ? '📷 Cam (Full)'
         : id === 0
@@ -62,16 +63,45 @@ export class Hud {
 
     const summary = this.input.getPlayerDeviceSummary(id);
     if (summary.kind === 'gamepad') {
-      return summary.connected ? `🎮 ${summary.shortLabel}` : `⚠ ${summary.shortLabel}`;
+      const icon = summary.gamepadKind === 'phone' ? '📱' : '🎮';
+      return summary.connected ? `${icon} ${summary.shortLabel}` : `⚠ ${summary.shortLabel}`;
+    }
+    if (summary.kind === 'unassigned') {
+      return '— Open';
     }
     return `⌨ ${summary.shortLabel}`;
   }
 
   update(): void {
-    for (const id of PLAYER_IDS) {
-      this.wins[id].textContent = `${this.engine.players[id].wins}`;
-    }
+    this.updateScoreBar();
     this.updateRoundOverlay();
+  }
+
+  private updateScoreBar(): void {
+    const players = this.engine.players;
+    const sig = players.map((p) => `${p.id}:${p.wins}:${p.hp > 0 ? 1 : 0}`).join('|');
+    if (sig === this.lastScoreSig) return;
+    this.lastScoreSig = sig;
+
+    if (players.length === 2) {
+      this.scoreHost.classList.remove('multi');
+      this.scoreHost.innerHTML = `
+        <span class="hud-score-tag p1">P1</span>
+        <span class="hud-score-p1" id="p1-wins">${players[0].wins}</span>
+        <span class="hud-score-sep">:</span>
+        <span class="hud-score-p2" id="p2-wins">${players[1].wins}</span>
+        <span class="hud-score-tag p2">P2</span>
+      `;
+      return;
+    }
+
+    this.scoreHost.classList.add('multi');
+    this.scoreHost.innerHTML = players
+      .map((p) => {
+        const ko = p.hp <= 0 ? ' ko' : '';
+        return `<span class="hud-score-pill${ko}" style="--pc:${PLAYER_COLORS[p.id]}"><i class="hud-score-dot"></i><b>P${p.id + 1}</b><em>${p.wins}</em></span>`;
+      })
+      .join('');
   }
 
   /** Whether the gesture camera currently drives this player. */
@@ -83,7 +113,7 @@ export class Hud {
     return (
       status.state === 'active' &&
       (id === 0 || status.zoneSplit === 'split') &&
-      snaps[id].tracked
+      Boolean(snaps[id]?.tracked)
     );
   }
 
@@ -97,17 +127,26 @@ export class Hud {
     }
     const players = this.engine.players;
     if (winner === 'draw') {
-      this.winnerTitle.textContent = 'Double KO — Draw!';
+      this.winnerTitle.textContent = players.length > 2 ? 'All Cats Down — Draw!' : 'Double KO — Draw!';
       this.winnerTitle.style.color = 'var(--accent)';
     } else {
-      const diff = players[winner].aiDifficulty;
+      const p = players[winner];
+      const diff = p.aiDifficulty;
       const aiSuffix = diff ? (diff === 'easy' ? ' (Easy AI)' : ' (Smart AI)') : '';
-      this.winnerTitle.textContent = `P${winner + 1}${aiSuffix} ${BREEDS[players[winner].breed].name} Wins!`;
+      this.winnerTitle.textContent = `P${winner + 1}${aiSuffix} ${BREEDS[p.breed].name} Wins!`;
       this.winnerTitle.style.color = PLAYER_COLORS[winner];
     }
-    const p1Tag = players[0].isAi ? 'P1 AI' : 'P1';
-    const p2Tag = players[1].isAi ? 'P2 AI' : 'P2';
-    this.winnerSubtitle.textContent = `${p1Tag} ${players[0].wins} – ${players[1].wins} ${p2Tag}`;
+
+    if (players.length === 2) {
+      const p1Tag = players[0].isAi ? 'P1 AI' : 'P1';
+      const p2Tag = players[1].isAi ? 'P2 AI' : 'P2';
+      this.winnerSubtitle.textContent = `${p1Tag} ${players[0].wins} – ${players[1].wins} ${p2Tag}`;
+    } else {
+      const ranked = [...players].sort((a, b) => b.wins - a.wins || a.id - b.id);
+      this.winnerSubtitle.textContent = ranked
+        .map((p) => `${p.isAi ? `P${p.id + 1} AI` : `P${p.id + 1}`} ${p.wins}`)
+        .join('  ·  ');
+    }
     this.roundOverlay.classList.remove('hidden');
   }
 }

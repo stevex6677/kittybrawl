@@ -1,4 +1,5 @@
-export type PlayerId = 0 | 1;
+export const MAX_PLAYERS = 10;
+export type PlayerId = number;
 
 /** AI skill level for an AI-controlled player slot. */
 export type AiDifficulty = 'easy' | 'smart';
@@ -51,8 +52,8 @@ export interface ArenaMap {
   name: string;
   width: number;
   height: number;
-  spawns: [Vec2, Vec2];
-  facing: [number, number];
+  spawns: Vec2[];
+  facing: number[];
   feeder: FeederPlacement;
   obstacles: RectObstacle[];
 }
@@ -311,7 +312,8 @@ export type InputDeviceSelection =
       preferredId?: string;
       /** Friendly display name snapshot shown if the controller is temporarily disconnected. */
       preferredName?: string;
-    };
+    }
+  | { kind: 'unassigned' };
 
 export interface KeyboardBindings {
   up: string;
@@ -358,7 +360,7 @@ export interface PlayerBindings {
 
 export interface InputSettingsBundle {
   keyboardPresets: Record<KeyboardPresetId, KeyboardBindings>;
-  players: [PlayerBindings, PlayerBindings];
+  players: PlayerBindings[];
 }
 
 export interface PlayerState {
@@ -452,6 +454,8 @@ export interface PlayerState {
   meleePhaseTimer: number;
   /** Prevents a single active swing from dealing damage or clashing more than once */
   meleeHitDealt: boolean;
+  /** Tracks which player IDs have already been hit by the current active swing (for multi-target brawls) */
+  meleeHitTargets: PlayerId[];
   /** Brief stagger after taking a melee hit (cancels un-active melee windup) */
   hitstunTimer: number;
   dartCooldownTimer: number;

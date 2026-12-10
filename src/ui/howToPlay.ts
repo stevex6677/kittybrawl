@@ -4,7 +4,7 @@ import { formatButtonForKind, GamepadKind } from '../input/gamepadProfiles';
 import { GestureController } from '../input/gesture';
 import { formatKeyCode, InputManager } from '../input/inputManager';
 import { GamepadBindings, KeyboardBindings } from '../types';
-import { PLAYER_IDS } from './players';
+import { PLAYER_COLORS } from './players';
 
 const RULES =
   'Each cat starts with <b>2 Toy Springs</b> (carry up to <b>3</b>): hits consume the spring, misses land on the floor for anyone to scoop up, and fresh springs periodically pop up around the arena! Jump onto big furniture like sofas, coffee tables, and beds (jumping only works toward furniture or off a ledge — not on flat floor) — tall TV consoles, bookcases, and lamp cabinets cannot be jumped onto, and cats at different heights can still hit each other! Energy drains over time (and with each Dash), lowering speed &amp; attack — cat treat sticks are limited per round (swipe to rip open, hold Paw to lick), and the Automatic Feeder drops accumulating kibble into its bowl whenever its top timer hits 0 (hold Paw by the bowl to eat)! Break mystery boxes or knock props off furniture (you must be up on the furniture to swat them) for Meowgic Tomes: Zoomies Fury, Nine Lives Shield, or a persistent Healing Pack (hold Paw away from food to sit and groom yourself for +5 HP/s, up to 50 HP total — never expires until all used)! Your <b>skill meter</b> fills over time: when it glows, hold Special to unleash your cat&rsquo;s signature skill (even with 0 springs). Milky&rsquo;s <b>Hairball Storm</b> rains hairballs (press Special again to stop early); Maki&rsquo;s <b>Scaredy Pee</b> is a long aura: every hit scares him into a puddle that hurts opponents standing in it; Maodie&rsquo;s <b>Hissteria</b> blasts a 120&deg; cone in front of him and reverses the victims&rsquo; controls (up&harr;down, left&harr;right) for 6&nbsp;s; Mocha&rsquo;s <b>Scratcher Rampage</b> makes him stand up, grow huge and swing a cardboard scratcher with Paw (too heavy to jump, hard to knock back), ending in a ground slam &mdash; press Special to slam early, and jump up onto furniture to dodge the shockwave; Hana&rsquo;s <b>Laser Pointer</b> has her sit up and steer a red dot with the move stick (Paw flicks it ahead): any enemy who sees the dot nearby gets <b>hooked</b> and can only chase it &mdash; stalking, butt-wiggling and pouncing, burning energy &mdash; and sprinting face-first into a wall or solid furniture (where she parks the dot) costs HP and a dizzy moment; mash any button to snap out of it, and when the light clicks off, chasers spend a moment looking for it; Coco&rsquo;s <b>Bunny Kick</b> does a quick butt-wiggle then pounces onto the closest opponent in range, latches on with her front paws, rolls onto her back to rapid-fire bunny-kick their belly, and launches them flying across the room (press Special to launch early &mdash; or Dash to make her kick empty air!); Pico&rsquo;s <b>Zoomies Yowl</b> puffs up with airplane ears and belts out a two-beat &ldquo;Lao Wu~ Lao Wu~!&rdquo; cat-fight battle cry, granting <b>Zoomies Fury</b> (+speed &amp; attack) to himself and all living teammates; Didi&rsquo;s <b>Space Heater</b> sets down a glowing red mini space heater on the floor or furniture: Didi and her teammates continuously recover <b>HP and Energy</b> inside its warm circle while enemies can push in to fight (without getting any warmth); Yolo&rsquo;s <b>Shadow Clones</b> dims the entire room and splits him into <b>3 identical black cats</b> (real Yolo + 2 attacking AI decoys shuffled in smoke) sharing the exact same overhead status bar &mdash; hit a fake to pop it in a puff of dark shadow!; Momo&rsquo;s <b>Roomba Ride</b> summons a robot vacuum and rides atop it at a fixed <b>1.2&times; Max Speed</b> (unaffected by low Energy or floor puddles), vacuuming up puddles &amp; nearby Toy Springs, smashing boxes, and bumper-bonking rivals (watch out &mdash; Water Balloons short-circuit it!).';
@@ -37,13 +37,14 @@ function keyboardCard(
   label: string,
   deviceTag: string,
   cls: string,
+  color: string,
   kb: KeyboardBindings,
   dashEnabled: boolean,
   brakeEnabled: boolean
 ): string {
   return `
-      <div class="cheat-player ${cls}">
-        <h4><span>${label}</span><span class="cheat-device-tag">${deviceTag}</span></h4>
+      <div class="cheat-player ${cls}" style="--pc:${color}">
+        <h4><span style="color:${color}">${label}</span><span class="cheat-device-tag">${deviceTag}</span></h4>
         <div class="cheat-row"><span>Move (8-way)</span><span>${kbd(kb.up)}${kbd(kb.left)}${kbd(kb.down)}${kbd(kb.right)}</span></div>
         <div class="cheat-row"><span>Jump</span><span>${kbd(kb.jump)}</span></div>
         <div class="cheat-row"><span>Paw: tap swipe · hold lick / groom-heal</span><span>${kbd(kb.melee)}</span></div>
@@ -57,17 +58,19 @@ function gamepadCard(
   label: string,
   deviceTag: string,
   cls: string,
+  color: string,
   gp: GamepadBindings,
   kind: GamepadKind,
   dashEnabled: boolean,
   brakeEnabled: boolean
 ): string {
   const isSingleJoyCon = kind === 'joycon-l' || kind === 'joycon-r';
-  const pauseBtn = kind === 'joycon-l' ? '−' : kind === 'xbox' ? 'Menu' : kind === 'playstation' ? 'Opt' : '+';
+  const moveText = kind === 'phone' ? 'Virtual Stick' : isSingleJoyCon ? 'Analog Stick' : 'L-Stick / D-Pad';
+  const pauseBtn = kind === 'phone' ? 'Menu' : kind === 'joycon-l' ? '−' : kind === 'xbox' ? 'Menu' : kind === 'playstation' ? 'Opt' : '+';
   return `
-      <div class="cheat-player ${cls}">
-        <h4><span>${label}</span><span class="cheat-device-tag pad">${deviceTag}</span></h4>
-        <div class="cheat-row"><span>Move (8-way)</span><span>${isSingleJoyCon ? 'Analog Stick' : 'L-Stick / D-Pad'}</span></div>
+      <div class="cheat-player ${cls}" style="--pc:${color}">
+        <h4><span style="color:${color}">${label}</span><span class="cheat-device-tag pad">${deviceTag}</span></h4>
+        <div class="cheat-row"><span>Move (8-way)</span><span>${moveText}</span></div>
         <div class="cheat-row"><span>Jump</span><span>${gpCap(gp.jump, kind)}</span></div>
         <div class="cheat-row"><span>Paw: tap swipe · hold lick / groom-heal</span><span>${gpCap(gp.melee, kind)}</span></div>
         <div class="cheat-row"><span>Special: tap toy spring · hold cat skill</span><span>${gpCap(gp.dart, kind)}</span></div>
@@ -88,31 +91,37 @@ export function renderHowToPlay(
   const { dashEnabled, brakeEnabled } = engine.config;
   host.innerHTML =
     gestureCard(gesture) +
-    PLAYER_IDS.map((id) => {
-      const diff = engine.players[id].aiDifficulty;
-      const label = diff
-        ? `Player ${id + 1} (🤖 ${diff === 'easy' ? 'Easy AI' : 'Smart AI'})`
-        : `Player ${id + 1}`;
-      const summary = input.getPlayerDeviceSummary(id);
-      if (summary.kind === 'gamepad') {
-        return gamepadCard(
+    engine.players
+      .map((p) => {
+        const id = p.id;
+        const diff = p.aiDifficulty;
+        const label = diff
+          ? `Player ${id + 1} (🤖 ${diff === 'easy' ? 'Easy AI' : 'Smart AI'})`
+          : `Player ${id + 1}`;
+        const color = PLAYER_COLORS[id];
+        const summary = input.getPlayerDeviceSummary(id);
+        if (summary.kind === 'gamepad') {
+          return gamepadCard(
+            label,
+            summary.label,
+            `p${id + 1}`,
+            color,
+            bindings[id].gamepad,
+            summary.gamepadKind ?? 'switch-pro',
+            dashEnabled,
+            brakeEnabled
+          );
+        }
+        return keyboardCard(
           label,
           summary.label,
           `p${id + 1}`,
-          bindings[id].gamepad,
-          summary.gamepadKind ?? 'switch-pro',
+          color,
+          input.getEffectiveKeyboardBindings(id),
           dashEnabled,
           brakeEnabled
         );
-      }
-      return keyboardCard(
-        label,
-        summary.label,
-        `p${id + 1}`,
-        input.getEffectiveKeyboardBindings(id),
-        dashEnabled,
-        brakeEnabled
-      );
-    }).join('') +
+      })
+      .join('') +
     `<div class="cheat-rule">${RULES}</div>`;
 }

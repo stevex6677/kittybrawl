@@ -16,11 +16,11 @@ import { getArenaSurfaceY } from './sceneBase3d';
  * Everything is instanced; the whole effect is five draw calls at most.
  */
 
-const MAX_PUDDLES = 16;
+const MAX_PUDDLES = 32;
 const STREAM_SEGMENTS = 22;
-const MAX_STREAMS = 2;
+const MAX_STREAMS = 10;
 const SPLASHES_PER_STREAM = 7;
-const MAX_SWEAT = 24;
+const MAX_SWEAT = 48;
 /** Where the stream leaves Maki: this far behind his center, this high */
 const REAR_BACK = 27;
 const REAR_UP = 12;
@@ -196,8 +196,8 @@ export class ScarePee3D {
   private readonly sweat: THREE.InstancedMesh;
 
   private sweatDrops: SweatDrop[] = [];
-  private sweatTimer: number[] = [0, 0];
-  private lastPeeCount: number[] = [0, 0];
+  private sweatTimer: number[] = Array.from({ length: 10 }, () => 0);
+  private lastPeeCount: number[] = Array.from({ length: 10 }, () => 0);
   private arenaId = '';
 
   private readonly dummy = new THREE.Object3D();
@@ -227,11 +227,11 @@ export class ScarePee3D {
     this.root.add(this.puddles);
 
     this.auraMat = createDecalMaterial('aura');
-    this.auras = new THREE.InstancedMesh(this.decalGeo.clone(), this.auraMat, 2);
-    this.aAlpha = new THREE.InstancedBufferAttribute(new Float32Array(2), 1);
-    this.aSeed = new THREE.InstancedBufferAttribute(new Float32Array(2), 1);
+    this.auras = new THREE.InstancedMesh(this.decalGeo.clone(), this.auraMat, 10);
+    this.aAlpha = new THREE.InstancedBufferAttribute(new Float32Array(10), 1);
+    this.aSeed = new THREE.InstancedBufferAttribute(new Float32Array(10), 1);
     this.auras.geometry.setAttribute('aAlpha', this.aAlpha);
-    this.auras.geometry.setAttribute('aFresh', new THREE.InstancedBufferAttribute(new Float32Array(2), 1));
+    this.auras.geometry.setAttribute('aFresh', new THREE.InstancedBufferAttribute(new Float32Array(10), 1));
     this.auras.geometry.setAttribute('aSeed', this.aSeed);
     this.auras.frustumCulled = false;
     this.auras.count = 0;
@@ -274,8 +274,8 @@ export class ScarePee3D {
 
   public clearTransient(engine: GameEngine): void {
     this.sweatDrops = [];
-    this.sweatTimer = [0, 0];
-    this.lastPeeCount = engine.players.map((p) => p.peeCount);
+    this.sweatTimer = Array.from({ length: 10 }, () => 0);
+    this.lastPeeCount = Array.from({ length: 10 }, (_, i) => engine.players[i]?.peeCount ?? 0);
   }
 
   private surfaceY(x: number, y: number, z: number): number {
