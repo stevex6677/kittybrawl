@@ -19,6 +19,7 @@ export const BREED_SKILLS: Partial<Record<CatBreed, CatSkillKind>> = {
   coco: 'bunny-kick',
   pico: 'zoomies-yowl',
   didi: 'space-heater',
+  yolo: 'shadow-clones',
   momo: 'roomba-ride',
 };
 
@@ -31,6 +32,7 @@ export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'bunny-kick': 'Bunny Kick',
   'zoomies-yowl': 'Zoomies Yowl',
   'space-heater': 'Space Heater',
+  'shadow-clones': 'Shadow Clones',
   'roomba-ride': 'Roomba Ride',
 };
 
@@ -540,6 +542,47 @@ export function yowlBeats(t: number): YowlBeats {
   const recover = sm(1.16, 1.24, t) * (1 - sm(1.30, Z.duration, t));
 
   return { puff, arch, earFlat, open, warble, headLift, headYaw, rallyBurst, recover };
+}
+
+/**
+ * Yolo's Shadow Clones (暗影分身): the lights dim across the entire room as the black cat melts
+ * into the shadows and splits into 3 identical Yolos (real Yolo + 2 AI decoys) shuffled across a
+ * tight triangle of smoke puffs so opponents cannot tell which one is real.
+ *
+ * Each decoy mirrors real Yolo's exact overhead status bar (tag, HP, energy, toy springs, active
+ * skill ring) and 3D appearance, prowls independently with flanking AI, and swipes with claws—yet
+ * secretly holds only fragile `shadowCloneHp` (default 15 HP, popping in 1 normal hit into dark
+ * smoke and golden sparks).
+ */
+export const SHADOW_CLONES = {
+  /** Number of AI decoy clones spawned (total Yolos on screen = 1 + count = 3) */
+  cloneCount: 2,
+  /** Fade-in time for the full-room shadow dimming (s) */
+  dimInTime: 0.32,
+  /** Fade-out time when the skill ends or all clones pop (s) */
+  dimOutTime: 0.55,
+  /** Target triangle scatter radius around cast position when shuffling real + 2 clones (px) */
+  splitRadius: 88,
+  /** Clone melee knockback multiplier vs. normal swipe knockback */
+  cloneKnockbackScale: 0.55,
+  /** Clone hitstun inflicted on opponent swipe hit (s) */
+  cloneHitstun: 0.14,
+  /** Clone swipe cooldown multiplier vs. normal meleeCooldown */
+  cloneCooldownScale: 1.75,
+  /** Duration of the 3D smoke poof VFX on split / pop (s) */
+  poofDuration: 0.52,
+} as const;
+
+/** 0..1 room-dimming envelope for Yolo's Shadow Clones at skill time `t` of `duration`. */
+export function shadowDimEnvelope(t: number, duration: number): number {
+  if (t < 0 || duration <= 0) return 0;
+  const sm = (a: number, b: number, x: number) => {
+    const u = Math.min(1, Math.max(0, (x - a) / Math.max(1e-4, b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  const fadeIn = sm(0, SHADOW_CLONES.dimInTime, t);
+  const fadeOut = 1 - sm(Math.max(SHADOW_CLONES.dimInTime, duration - SHADOW_CLONES.dimOutTime), duration, t);
+  return fadeIn * fadeOut;
 }
 
 /**

@@ -287,7 +287,34 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 11. Momo (Ninth Stylized Real-Life Cat — Classic Silver Tabby American Shorthair)
+## 11. Yolo (Ninth Stylized Real-Life Cat — Velvet Black Shorthair)
+
+**Yolo** was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/yoloGlb.ts`), preserving the reference photo's chubby plush black cheeks, bright pale golden-yellow wide eyes, charcoal-black nose, dark muted inner ears, and solid deep obsidian-velvet coat.
+
+### Provenance (Tripo Studio MCP)
+- **Reference photo:** `references/cats/yolo/yolo_ref.jpg`.
+- **Stylized concept & cutout:** `references/cats/yolo/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/yolo/preprocessed/yolo_v1_padded.png`, `1037×1037`).
+- **Portrait:** `public/models/yolo-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `pico-portrait.png` and `milky-portrait.png`).
+
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
+|---|---|---|---|---|
+| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a25f1f-66e9-71f2-84e5-35e2e7209e7c` | **Base Model ID:** `01a25f20-8537-715d-9dac-3b84e722a34e` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25f21-5bb1-7939-85d7-c973fc5e42ed` | **Rigged Model ID:** `01a25f22-378e-7249-8e57-a18e02b133ce` |
+| **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "yolo"` | `01a25f22-bac4-7243-9b2b-ff2fe52fe563` | **Export ID:** `01a25f22-d072-7cab-9620-c4d84f3e7894` (Meshopt `.glb`, downloaded to `public/models/yolo.glb`) |
+
+### Asset & Rig Specifications (`public/models/yolo.glb`, `src/render3d/yoloGlb.ts`)
+- **File & Geometry:** `1.6 MB` (`1,631,616` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25f22-bac4-7243-9b2b-ff2fe52fe563`), `24,968` vertices, `26,567` triangles, `69` bones, no baked clips.
+- **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.856]` (ear tips `0.760`, tail tip `0.856`), `Z ∈ [-0.199, +0.199]` (chubby cheek half-width `0.199`, cobby torso `0.173`); already faces **`+X`** (`rotY = 0`).
+- **Scale & Shading Tuning:** `YOLO_LOCAL_SCALE = 58` (with `BREEDS.yolo.scale = 1.04`, matching Pico/Hana's cobby plush stature), `YOLO_KO_LIFT = 0.185 * 58`, `sitFrontReach = 0.21`, `sitDrop = 0.255`, `bodyPivotY = 0.37`, `koPivotDrop = 0.33`, dielectric roughness `0.82`, linear albedo lift `RGB(1.15, 1.15, 1.18)` (preserves cheek, muzzle, and paw contours on the deep velvet-black coat under ACES Filmic while keeping the golden-yellow eyes vibrant), `disableMipmaps: true`. The generated head is already plump and spherical (`depth/width = 0.847`), so no `faceRound` override is required.
+- **Verified Bone Quirks:**
+  - `tripoRoot` directly parents `tripoSpine_0`, both hind legs (`tripo1_Left_Limb_0`, `tripo1_Right_Limb_0`), and the tail base (`bone_62`), so mapping `spine0 = tripoSpine_0` and `spine1 = tripoSpine_1` keeps lumbar/mid-back S-curve flex cleanly decoupled from the hind hips and tail.
+  - `tripoSpine_2` is the chest bridge carrying both front legs and the neck (`tripoHead_0`). Tripo auto-rig labeled the Front Right scapula `tripoSpine_3` (`+0.2362, 0.4807, +0.0527`), symmetrically mirroring Front Left's `bone_44` (`+0.2362, 0.4807, -0.0527`), giving two complete symmetric 5-bone front chains (`FL`: `bone_44`, `tripo0_Left_Limb_0..3`; `FR`: `tripoSpine_3`, `tripo0_Right_Limb_0..3`).
+  - Neck / Head / Nose map to `tripoHead_0` / `tripoHead_2` / `tripoHead_7`, with symmetric individual ear chains `earL = bone_28` and `earR = bone_7`.
+  - Hind legs (`tripo1_Left_Limb_0..3`, `tripo1_Right_Limb_0..3`) and tail (`bone_62`, `tripoTail_0..4`, `bone_68`) are complete symmetric chains.
+
+---
+
+## 12. Momo (Tenth Stylized Real-Life Cat — Classic Silver Tabby American Shorthair)
 
 **Momo** replaces the procedural `american-shorthair` slot using the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/momoGlb.ts`). Saved player selections referencing `'american-shorthair'` transparently migrate to `'momo'` in `src/ui/pauseMenu.ts`, while `src/audio/index.ts` retains `'american-shorthair'` as the string key for `VOICE_FALLBACK_BREED` so existing voice clips in `public/audio/cats/american-shorthair/` continue working for all breeds.
 
@@ -314,7 +341,7 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 12. Historical Provenance: Milky v1 (Original Tripo Account IDs)
+## 13. Historical Provenance: Milky v1 (Original Tripo Account IDs)
 
 The original photo-direct realistic Milky v1 assets remain in the connected **Tripo Studio personal account**:
 
@@ -327,7 +354,7 @@ The original photo-direct realistic Milky v1 assets remain in the connected **Tr
 
 ---
 
-## 13. Playbook: Modeling & Adding Another Real-Life Cat
+## 14. Playbook: Modeling & Adding Another Real-Life Cat
 
 ### Step 1 — Gather Reference Photos
 - Collect 2–4 well-lit photos covering the coat markings from the side, face/eyes close-up, chest, and back/spine stripe.

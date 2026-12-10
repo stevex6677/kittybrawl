@@ -260,7 +260,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
     ],
   },
   {
-    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage · Hana: Spotlight Charm · Coco: Bunny Kick · Pico: Zoomies Yowl · Didi: Space Heater · Momo: Roomba Ride)',
+    title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage · Hana: Spotlight Charm · Coco: Bunny Kick · Pico: Zoomies Yowl · Didi: Space Heater · Yolo: Shadow Clones · Momo: Roomba Ride)',
     toggle: { key: 'skillsEnabled', label: 'Enable Cat Skills (hold Special)', dims: 'all' },
     items: [
       { key: 'skillMeterPassiveRate', label: 'Meter Gain per Second', min: 0, max: 20, step: 0.5, unit: '/s' },
@@ -293,6 +293,9 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'spaceHeaterRadius', label: 'Space Heater Warm Circle Radius', min: 70, max: 260, step: 5, unit: ' px' },
       { key: 'spaceHeaterHealRate', label: 'Space Heater HP Regen', min: 1, max: 20, step: 1, unit: ' HP/s' },
       { key: 'spaceHeaterEnergyRate', label: 'Space Heater Energy Regen', min: 0, max: 30, step: 1, unit: ' /s' },
+      { key: 'shadowClonesDuration', label: 'Shadow Clones Duration', min: 4, max: 20, step: 1, unit: ' s' },
+      { key: 'shadowCloneHp', label: 'Shadow Clone Secret HP', min: 1, max: 50, step: 1, unit: ' HP' },
+      { key: 'shadowCloneDamage', label: 'Shadow Clone Swipe Damage', min: 0, max: 30, step: 1, unit: ' HP' },
       { key: 'roombaDuration', label: 'Roomba Ride Duration', min: 4, max: 20, step: 0.5, unit: ' s' },
       { key: 'roombaSpeedMult', label: 'Roomba Fixed Speed (× Max Speed)', min: 1.0, max: 1.6, step: 0.05, unit: '×' },
       { key: 'roombaBumpDamage', label: 'Roomba Bumper Ram Damage', min: 0, max: 25, step: 1, unit: ' HP' },

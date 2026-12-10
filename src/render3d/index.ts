@@ -15,6 +15,7 @@ import { RampageSlam3D } from './rampageSlam3d';
 import { BunnyKick3D } from './bunnyKick3d';
 import { Spotlight3D } from './spotlight3d';
 import { ScarePee3D } from './scarePee3d';
+import { ShadowClones3D } from './shadowClones3d';
 import { ZoomiesYowl3D } from './zoomiesYowl3d';
 import { SpaceHeater3D } from './spaceHeater3d';
 import { Roomba3D } from './roomba3d';
@@ -56,6 +57,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly bunnyKick: BunnyKick3D;
   private readonly zoomiesYowl: ZoomiesYowl3D;
   private readonly spaceHeaters: SpaceHeater3D;
+  private readonly shadowClones: ShadowClones3D;
   private readonly roombaVfx: Roomba3D;
   private readonly ambientMotes: GpuAmbientMotes3D;
   private readonly overlay: Overlay2DHud;
@@ -172,6 +174,13 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.spaceHeaters = new SpaceHeater3D();
     this.scene.add(this.spaceHeaters.root);
 
+    this.shadowClones = new ShadowClones3D(
+      this.sharedCatGeo,
+      this.furTex,
+      this.shadowTex
+    );
+    this.scene.add(this.shadowClones.root);
+
     this.roombaVfx = new Roomba3D();
     this.scene.add(this.roombaVfx.root);
 
@@ -207,6 +216,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.propsVfx.clearTransient();
     this.hairballStorm.clearTransient(engine);
     this.scarePee.clearTransient(engine);
+    this.shadowClones.clearTransient();
     this.roombaVfx.clearTransient(engine);
     this.overlay.clearTransient(engine);
     this.cameraRig.reset();
@@ -254,6 +264,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     const useAlphaToCov = spec.msaaSamples > 0;
     this.cats[0].setShellCount(spec.shells, useAlphaToCov);
     this.cats[1].setShellCount(spec.shells, useAlphaToCov);
+    this.shadowClones.setShellCount(spec.shells, useAlphaToCov);
 
     // Force resize & composer rebuild on next render frame
     this.lastW = 0;
@@ -361,6 +372,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       this.propsVfx.clearTransient();
       this.hairballStorm.clearTransient(engine);
       this.scarePee.clearTransient(engine);
+      this.shadowClones.clearTransient();
       this.overlay.clearTransient(engine);
       this.cameraRig.reset();
     }
@@ -375,6 +387,10 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     const shakeMag = this.overlay.shake;
     const shakeWorldX = shakeMag > 0.05 ? (Math.random() * 2 - 1) * shakeMag : 0;
     const shakeWorldY = shakeMag > 0.05 ? (Math.random() * 2 - 1) * shakeMag : 0;
+    const activeCloneStates =
+      engine.shadowClones.length > 0
+        ? engine.shadowClones.filter((c) => c.alive).map((c) => c.state)
+        : undefined;
     const view = this.cameraRig.update(
       cw,
       ch,
@@ -383,7 +399,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       engine.config,
       camDt,
       shakeWorldX,
-      shakeWorldY
+      shakeWorldY,
+      activeCloneStates
     );
 
     // Update active 3D arena props, zero-CPU GPU ambient motes, Plush Cats, and 3D Props/VFX!
@@ -412,6 +429,13 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.zoomiesYowl.update(engine, this.time);
     this.spaceHeaters.update(engine, this.time);
     this.roombaVfx.update(engine, simDt);
+    this.shadowClones.update(engine, simDt, dt, this.time);
+
+    // Yolo's Shadow Clones: smoothly dim the entire room's lighting & exposure
+    const shadowDim = this.shadowClones.getDimAmount();
+    this.renderer.toneMappingExposure = 0.95 - 0.44 * shadowDim;
+    this.scene.environmentIntensity =
+      this.activeArenaScene.envIntensity * (1 - 0.65 * shadowDim);
 
     // Render 3D pass
     this.renderer.info.reset();
@@ -423,10 +447,14 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.lastDrawCalls = this.renderer.info.render.calls;
 
     // Render transparent 2D HUD overlay projected from 3D world positions
-    this.overlay.draw(engine, this.cameraRig, view, [
-      this.cats[0].getSitAmount(),
-      this.cats[1].getSitAmount(),
-    ]);
+    this.overlay.draw(
+      engine,
+      this.cameraRig,
+      view,
+      [this.cats[0].getSitAmount(), this.cats[1].getSitAmount()],
+      this.shadowClones.getSitAmounts(),
+      shadowDim
+    );
 
     window.__kittyBrawl3dStats = this.getStats();
   }
@@ -470,6 +498,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.bunnyKick.dispose();
     this.zoomiesYowl.dispose();
     this.spaceHeaters.dispose();
+    this.shadowClones.dispose();
     this.roombaVfx.dispose();
     this.furTex.dispose();
     this.shadowTex.dispose();
