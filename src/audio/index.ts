@@ -282,6 +282,17 @@ export class SoundEffects implements SoundHooks {
     return ARENA_AUDIO[this.arenaId]?.surface ?? 'carpet';
   }
 
+  /** False until the first click / key press lets the browser start audio. */
+  isUnlocked(): boolean {
+    return this.unlocked;
+  }
+
+  /** Front-end jingles (title confirm, match victory). */
+  playStinger(kind: 'match-win' | 'round-start'): void {
+    if (!this.ensureContext()) return;
+    this.play(`music/stinger-${kind}`, { group: 'music', jitter: 0 });
+  }
+
   private uiClick(): void {
     const ctx = this.ensureContext();
     if (ctx && !this._muted) synth.click(ctx, this.groups.ui);

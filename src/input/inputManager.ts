@@ -18,6 +18,8 @@ import {
   GamepadKind,
   GamepadProfile,
   getGamepadProfile,
+  getMenuNavButtons,
+  MenuNavButtons,
   rotateVec2,
   rumbleGamepad,
 } from './gamepadProfiles';
@@ -42,6 +44,18 @@ export interface ConnectedGamepadInfo {
   isActive: boolean;
   /** True when the browser exposes a vibrationActuator for haptic identify. */
   canRumble: boolean;
+}
+
+/** One controller's state as seen by menu navigation (direction already rotated for sideways Joy-Cons). */
+export interface MenuPadState {
+  index: number;
+  kind: GamepadKind;
+  /** Stick / hat / D-pad direction; x and y are each in -1..1 (screen space, +y = down). */
+  dir: Vec2;
+  /** Right stick vertical axis for scrolling (0 when the pad has none). */
+  scroll: number;
+  buttons: boolean[];
+  nav: MenuNavButtons;
 }
 
 export interface PlayerDeviceSummary {
@@ -401,6 +415,48 @@ export class InputManager {
         this.handlePadDisconnected(idx);
       }
     }
+  }
+
+  /**
+   * Raw per-pad state for menu navigation. Uses the owning player's stick rotation (or the
+   * hardware's automatic one) so a sideways Joy-Con navigates the way it is held.
+   */
+  public readMenuPads(): MenuPadState[] {
+    const out: MenuPadState[] = [];
+    for (const gp of this.rawGamepads()) {
+      if (!gp || !gp.connected) continue;
+      const profile = getGamepadProfile(gp);
+      const owner = this.getDeviceOwner({ kind: 'gamepad', gamepadIndex: gp.index });
+      const bind: GamepadBindings =
+        owner !== null
+          ? this.bundle.players[owner].gamepad
+          : {
+              gamepadIndex: gp.index,
+              stickRotationMode: 'auto',
+              stickRotationRad: 0,
+              dpadUp: 12,
+              dpadDown: 13,
+              dpadLeft: 14,
+              dpadRight: 15,
+              move: -1,
+              brake: -1,
+              dash: -1,
+              jump: -1,
+              melee: -1,
+              dart: -1,
+            };
+      const dir = this.readPlayerGamepadDirection(gp, profile, bind);
+      const rawScroll = profile.isSingleJoyCon ? 0 : (gp.axes[3] ?? 0);
+      out.push({
+        index: gp.index,
+        kind: profile.kind,
+        dir,
+        scroll: Math.abs(rawScroll) >= STICK_DEADZONE ? rawScroll : 0,
+        buttons: gp.buttons.map((b) => this.isButtonPressed(b)),
+        nav: getMenuNavButtons(profile.kind),
+      });
+    }
+    return out;
   }
 
   /** Rising edge of any controller's Menu button (+ on Switch Pro/Joy-Con R, − or + on Joy-Con L). */

@@ -11,29 +11,39 @@ import {
   InputManager,
 } from '../input/inputManager';
 import { BREEDS } from '../render/cat';
-import { InputDeviceSelection, KeyboardBindings, PlayerId } from '../types';
+import { KeyboardBindings, PlayerId } from '../types';
+import { createDeviceCycle } from './deviceChoices';
 import { byId } from './dom';
 import { GameSettings } from './gameSettings';
 import { PLAYER_COLORS, PLAYER_IDS } from './players';
 
 type GamepadActionKey = 'jump' | 'melee' | 'dart' | 'dash' | 'brake';
 
+const ACTION_ROWS: { label: string; key: GamepadActionKey & keyof KeyboardBindings }[] = [
+  { label: 'Jump', key: 'jump' },
+  { label: 'Paw · tap swipe, hold lick / heal', key: 'melee' },
+  { label: 'Special · tap spring, hold skill', key: 'dart' },
+  { label: 'Dash', key: 'dash' },
+  { label: 'Brake', key: 'brake' },
+];
+
 /**
- * Full-page "Controllers" studio inside the Pause Menu:
- * - Live connected hardware dock (Switch Pro, Joy-Con L/R, Dual Joy-Con, Xbox, PS, Keyboards)
- * - Per-player exclusive device selector with automatic zero-conflict swapping
- * - Live stick radar & Joy-Con sideways orientation presets + Stick UP calibration
- * - Context-aware button / key rebinding with Switch-authentic button badges
+ * Controls page + the controller part of the Advanced page.
+ * - Controls (controller-first): per player input device and button map. Select a row and
+ *   press the new button to rebind; A on the device row takes the controller you're holding.
+ * - Advanced: connected hardware (identify by rumble, Bluetooth pairing), stick grip
+ *   orientation & calibration, reset all bindings.
  */
 export class ControllersPanel {
   private readonly devicesDock = byId('ctrl-devices-dock');
+  private readonly gripList = byId('ctrl-grip-list');
   private readonly captureBanner = byId('ctrl-capture-banner');
   private readonly captureText = byId('ctrl-capture-text');
   private readonly decksHost = byId('ctrl-player-decks');
 
   /** Cached signature of connected pads so DOM only rebuilds when hardware changes. */
   private lastHardwareSig = '';
-  /** Live references for 60fps zero-DOM-churn telemetry (stick radar dots & active pills). */
+  /** Live references for per-frame telemetry without DOM churn (stick radar dots & pressed buttons). */
   private liveStickDots = new Map<PlayerId, HTMLElement>();
   private liveBtnReadouts = new Map<PlayerId, HTMLElement>();
   private liveDockTiles = new Map<number, { tile: HTMLElement; liveTag: HTMLElement }>();
@@ -86,7 +96,7 @@ export class ControllersPanel {
     this.captureBanner.classList.add('hidden');
   }
 
-  /** Called every animation frame while the Controllers page is visible. */
+  /** Called every animation frame while the Controls or Advanced page is visible. */
   public updateLive(): void {
     const pads = this.input.getConnectedGamepads();
     const sig = pads.map((p) => `${p.index}:${p.id}`).join('|');
@@ -95,17 +105,15 @@ export class ControllersPanel {
       return;
     }
 
-    // Update live dock tile activity glow & pressed buttons
     for (const pad of pads) {
       const refs = this.liveDockTiles.get(pad.index);
       if (!refs) continue;
       refs.tile.classList.toggle('live-active', pad.isActive);
       if (pad.buttonsPressed.length > 0) {
-        const names = pad.buttonsPressed
+        refs.liveTag.textContent = pad.buttonsPressed
           .slice(0, 3)
           .map((b) => formatButtonForKind(b, pad.profile.kind).short)
           .join(' ');
-        refs.liveTag.textContent = names;
         refs.liveTag.classList.add('pressed');
       } else if (Math.hypot(pad.stick.x, pad.stick.y) >= 0.26) {
         refs.liveTag.textContent = 'Stick';
@@ -116,34 +124,30 @@ export class ControllersPanel {
       }
     }
 
-    // Update per-player live stick radar dots & button readouts
     for (const pid of PLAYER_IDS) {
       const dot = this.liveStickDots.get(pid);
       if (dot) {
         const v = this.input.getEffectiveStickForPlayer(pid);
         const mag = Math.hypot(v.x, v.y);
-        const clampedX = mag > 1 ? v.x / mag : v.x;
-        const clampedY = mag > 1 ? v.y / mag : v.y;
-        dot.style.transform = `translate(${(clampedX * 15).toFixed(1)}px, ${(clampedY * 15).toFixed(1)}px)`;
+        const cx = mag > 1 ? v.x / mag : v.x;
+        const cy = mag > 1 ? v.y / mag : v.y;
+        dot.style.transform = `translate(${(cx * 15).toFixed(1)}px, ${(cy * 15).toFixed(1)}px)`;
         dot.classList.toggle('active', mag > 0.08);
       }
 
       const readout = this.liveBtnReadouts.get(pid);
       if (readout) {
         const dev = this.input.getPlayerDevice(pid);
-        if (dev.kind === 'gamepad') {
-          const pad = pads.find((p) => p.index === dev.gamepadIndex);
-          if (pad && pad.buttonsPressed.length > 0) {
-            const labels = pad.buttonsPressed
-              .slice(0, 3)
-              .map((b) => formatButtonForKind(b, pad.profile.kind).short)
-              .join(' + ');
-            readout.textContent = labels;
-            readout.classList.add('active');
-          } else {
-            readout.textContent = pad ? 'Press to test' : 'Offline';
-            readout.classList.remove('active');
-          }
+        const pad = dev.kind === 'gamepad' ? pads.find((p) => p.index === dev.gamepadIndex) : undefined;
+        if (pad && pad.buttonsPressed.length > 0) {
+          readout.textContent = pad.buttonsPressed
+            .slice(0, 3)
+            .map((b) => formatButtonForKind(b, pad.profile.kind).short)
+            .join(' + ');
+          readout.classList.add('active');
+        } else {
+          readout.textContent = pad ? 'Press buttons to test' : dev.kind === 'gamepad' ? 'Offline' : '';
+          readout.classList.remove('active');
         }
       }
     }
@@ -157,6 +161,7 @@ export class ControllersPanel {
     this.liveDockTiles.clear();
 
     this.renderDevicesDock(pads);
+    this.renderGripList(pads);
     this.renderPlayerDecks(pads);
   }
 
@@ -270,418 +275,182 @@ export class ControllersPanel {
           <strong>No Switch / Gamepad detected yet</strong>
           <span>${
             canHid
-              ? 'Standard controllers wake when you <b>press any button</b>. Using a <b>third-party Switch controller</b> (e.g. Lic Pro) on macOS? Click <b>Connect Switch / Bluetooth Pad</b> to link it directly.'
+              ? 'Standard controllers wake when you <b>press any button</b>. Using a <b>third-party Switch controller</b> (e.g. Lic Pro) on macOS? Click <b>Connect Switch / Bluetooth Pad</b> above to link it directly.'
               : 'Pair Switch Joy-Con (L/R), Switch Pro, Xbox, or PlayStation via Bluetooth or USB, then <b>press any button</b>. For third-party Switch pads on macOS, open in <b>Chrome / Edge</b> for direct Bluetooth WebHID support.'
           }</span>
         </div>
       `;
-      if (canHid) {
-        const pairBtn = document.createElement('button');
-        pairBtn.type = 'button';
-        pairBtn.className = 'ctrl-pair-btn';
-        pairBtn.textContent = '+ Connect Switch / Bluetooth Pad';
-        pairBtn.addEventListener('click', () => {
-          void this.input.pairSwitchController();
-        });
-        hint.appendChild(pairBtn);
-      }
       this.devicesDock.appendChild(hint);
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Controls page: one deck per player
+  // ---------------------------------------------------------------------------
 
   private renderPlayerDecks(pads: ConnectedGamepadInfo[]): void {
     this.decksHost.innerHTML = '';
     const bindings = this.input.getBindings();
 
+    if (pads.length === 0) {
+      const tip = document.createElement('div');
+      tip.className = 'ctrl-no-pad-tip';
+      tip.innerHTML = `${renderDeviceSvg('switch-pro', 22)}<span>No controller detected — press any button on a controller to wake it. Bluetooth pairing for Switch pads is under <b>Advanced</b>.</span>`;
+      this.decksHost.appendChild(tip);
+    }
+
     for (const pid of PLAYER_IDS) {
-      const pb = bindings[pid];
-      const dev = pb.device;
+      const dev = bindings[pid].device;
       const summary = this.input.getPlayerDeviceSummary(pid);
       const aiDiff = this.ai.getDifficulty(pid);
-      const isAi = aiDiff !== null;
       const breed = this.engine.breeds[pid];
 
       const deck = document.createElement('section');
-      deck.className = 'ctrl-deck' + (isAi ? ' is-ai' : '');
+      deck.className = 'ctrl-deck' + (aiDiff ? ' is-ai' : '');
       deck.style.setProperty('--pc', PLAYER_COLORS[pid]);
 
-      // --- Deck Header ---
       const head = document.createElement('div');
       head.className = 'ctrl-deck-head';
-
-      const who = document.createElement('div');
-      who.className = 'ctrl-deck-who';
-      const badge = document.createElement('span');
-      badge.className = 'ctrl-player-badge';
-      badge.textContent = `P${pid + 1}`;
-      const title = document.createElement('div');
-      title.className = 'ctrl-deck-title';
-      title.innerHTML = `<strong>Player ${pid + 1}</strong><small>${BREEDS[breed].name}${isAi ? ` · 🤖 ${aiDiff === 'easy' ? 'Easy' : 'Smart'} AI` : ''}</small>`;
-      who.append(badge, title);
-
-      const headActions = document.createElement('div');
-      headActions.className = 'ctrl-deck-actions';
-
-      if (isAi) {
-        const humanBtn = document.createElement('button');
-        humanBtn.type = 'button';
-        humanBtn.className = 'ctrl-mini-btn accent';
-        humanBtn.textContent = 'Switch to Human';
-        humanBtn.addEventListener('click', () => {
-          this.ai.setAi(pid, null);
-        });
-        headActions.appendChild(humanBtn);
-      }
-
-      const claimBtn = document.createElement('button');
-      claimBtn.type = 'button';
-      claimBtn.className = 'ctrl-mini-btn claim';
-      claimBtn.textContent = '⚡ Press Pad to Claim';
-      claimBtn.title = 'Click, then press any button on a Switch or game controller to assign it';
-      claimBtn.addEventListener('click', () => {
-        this.showCaptureBanner(
-          `Player ${pid + 1}: Press ANY button on the Switch / game controller you want to use (Esc to cancel)`
-        );
-        this.input.startCapture(
-          (cap) => {
-            this.hideCaptureBanner();
-            if (cap.source === 'gamepad') {
-              if (this.ai.getDifficulty(pid) !== null) {
-                this.ai.setAi(pid, null);
-              }
-              this.input.assignDevice(pid, {
-                kind: 'gamepad',
-                gamepadIndex: cap.gamepadIndex,
-              });
-            }
-          },
-          () => this.hideCaptureBanner()
-        );
-      });
-      headActions.appendChild(claimBtn);
-
-      head.append(who, headActions);
+      head.innerHTML = `
+        <div class="ctrl-deck-who">
+          <span class="ctrl-player-badge">P${pid + 1}</span>
+          <div class="ctrl-deck-title"><strong>Player ${pid + 1}</strong><small>${BREEDS[breed].name}${aiDiff ? ` · 🤖 ${aiDiff === 'easy' ? 'Easy' : 'Smart'} AI` : ''}</small></div>
+        </div>`;
+      const readout = document.createElement('span');
+      readout.className = 'ctrl-live-btn-readout';
+      head.appendChild(readout);
+      if (dev.kind === 'gamepad') this.liveBtnReadouts.set(pid, readout);
       deck.appendChild(head);
 
-      // --- Device Picker Grid ---
-      const pickerLabel = document.createElement('div');
-      pickerLabel.className = 'ctrl-section-label';
-      pickerLabel.textContent = 'Input Device';
-      deck.appendChild(pickerLabel);
+      if (aiDiff) {
+        const note = document.createElement('div');
+        note.className = 'ctrl-ai-note';
+        // Human / CPU is decided before the match (main menu → Versus / vs Computer)
+        note.textContent = 'Computer-controlled for this match.';
+        deck.append(note);
+        this.decksHost.appendChild(deck);
+        continue;
+      }
 
-      const deviceGrid = document.createElement('div');
-      deviceGrid.className = 'ctrl-device-grid';
-
-      const addDeviceOption = (
-        optionDevice: InputDeviceSelection,
-        svgKind: GamepadKind | 'keyboard-wasd' | 'keyboard-arrows',
-        label: string,
-        accent: string,
-        offline = false
-      ) => {
-        const owner = this.input.getDeviceOwner(optionDevice);
-        const selected = owner === pid;
-        const ownedByOther = owner !== null && owner !== pid;
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className =
-          'ctrl-device-opt' +
-          (selected ? ' selected' : '') +
-          (offline ? ' offline' : '');
-        btn.style.setProperty('--opt-accent', accent);
-        btn.setAttribute('aria-pressed', String(selected));
-
-        const swapTag = ownedByOther
-          ? `<span class="ctrl-swap-tag" style="--other-pc:${PLAYER_COLORS[owner]}">⇄ P${owner + 1}</span>`
-          : selected
-            ? `<span class="ctrl-check-tag">✓</span>`
-            : '';
-
-        btn.innerHTML = `
-          <span class="ctrl-device-opt-icon">${renderDeviceSvg(svgKind, 24)}</span>
-          <span class="ctrl-device-opt-label">${label}</span>
-          ${swapTag}
-        `;
-        btn.title = ownedByOther
-          ? `Currently used by P${owner + 1} — click to swap devices`
-          : `Assign ${label} to Player ${pid + 1}`;
-        btn.addEventListener('click', () => {
-          this.cancelCapture();
-          if (this.ai.getDifficulty(pid) !== null) {
-            this.ai.setAi(pid, null);
-          }
-          this.input.assignDevice(pid, optionDevice);
-        });
-        deviceGrid.appendChild(btn);
-      };
-
-      // Keyboard presets always selectable for every player
-      addDeviceOption(
-        { kind: 'keyboard', preset: 'wasd' },
-        'keyboard-wasd',
-        'Keyboard (WASD)',
-        '#ffd166'
+      // Input device: ◀ ▶ cycles, A on a controller takes that controller
+      const devRow = document.createElement('div');
+      devRow.className = 'ctrl-bind-row ctrl-device-row';
+      const devLabel = document.createElement('span');
+      devLabel.className = 'ctrl-bind-action';
+      devLabel.innerHTML = 'Input device<small>◀ ▶ to change, or press A / ✕ on the pad you want</small>';
+      devRow.append(
+        devLabel,
+        createDeviceCycle({ input: this.input, ai: this.ai, pid, navId: `ctrl-${pid}-device` })
       );
-      addDeviceOption(
-        { kind: 'keyboard', preset: 'arrows' },
-        'keyboard-arrows',
-        'Keyboard (Arrows)',
-        '#7dd3fc'
-      );
+      deck.appendChild(devRow);
 
-      // Every connected controller
-      for (const pad of pads) {
-        addDeviceOption(
-          {
-            kind: 'gamepad',
-            gamepadIndex: pad.index,
-            preferredId: pad.id,
-            preferredName: pad.displayName,
-          },
-          pad.profile.kind,
-          pad.displayName,
-          pad.profile.accentColor
-        );
-      }
-
-      // If this player's saved gamepad is currently offline, show it clearly
-      if (dev.kind === 'gamepad' && !summary.connected) {
-        addDeviceOption(dev, 'generic', summary.label, '#f59e0b', true);
-      }
-
-      deck.appendChild(deviceGrid);
-
-      // --- Live Stick & Orientation Studio (when Gamepad is selected) ---
-      if (dev.kind === 'gamepad') {
-        const livePad = pads.find((p) => p.index === dev.gamepadIndex);
-        const studio = document.createElement('div');
-        studio.className = 'ctrl-pad-studio';
-
-        // Stick Radar
-        const radar = document.createElement('div');
-        radar.className = 'ctrl-stick-radar';
-        radar.title = 'Live stick direction (after orientation)';
-        const dot = document.createElement('div');
-        dot.className = 'ctrl-stick-dot';
-        radar.appendChild(dot);
-        this.liveStickDots.set(pid, dot);
-
-        // Orientation controls
-        const orientWrap = document.createElement('div');
-        orientWrap.className = 'ctrl-orient-wrap';
-
-        const orientHead = document.createElement('div');
-        orientHead.className = 'ctrl-orient-head';
-        const effectiveDeg = livePad
-          ? Math.round(
-              (this.input.getEffectiveStickRotationRad(pid, livePad.profile) * 180) / Math.PI
-            )
-          : Math.round((pb.gamepad.stickRotationRad * 180) / Math.PI);
-        const modeText =
-          pb.gamepad.stickRotationMode === 'auto'
-            ? `Auto (${effectiveDeg}°)`
-            : `Manual (${effectiveDeg}°)`;
-
-        const orientTitle = document.createElement('span');
-        orientTitle.textContent = `Stick Grip · ${modeText}`;
-        const liveReadout = document.createElement('span');
-        liveReadout.className = 'ctrl-live-btn-readout';
-        liveReadout.textContent = livePad ? 'Press to test' : 'Offline';
-        this.liveBtnReadouts.set(pid, liveReadout);
-        orientHead.append(orientTitle, liveReadout);
-
-        const orientBtns = document.createElement('div');
-        orientBtns.className = 'ctrl-orient-btns';
-
-        const addOrientBtn = (
-          label: string,
-          titleText: string,
-          active: boolean,
-          onClick: () => void
-        ) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'ctrl-orient-btn' + (active ? ' active' : '');
-          b.textContent = label;
-          b.title = titleText;
-          b.addEventListener('click', onClick);
-          orientBtns.appendChild(b);
-        };
-
-        const isAuto = pb.gamepad.stickRotationMode === 'auto';
-        const manualDeg = Math.round((pb.gamepad.stickRotationRad * 180) / Math.PI);
-        addOrientBtn(
-          'Auto',
-          'Automatically handles Switch Pro, macOS Standard Joy-Con, and raw HID sideways Joy-Con',
-          isAuto,
-          () => this.input.setGamepadStickRotation(pid, 'auto', 0)
-        );
-        addOrientBtn(
-          '0°',
-          'Standard upright stick orientation',
-          !isAuto && Math.abs(manualDeg) < 5,
-          () => this.input.setGamepadStickRotation(pid, 'manual', 0)
-        );
-        addOrientBtn(
-          '-90°',
-          'Sideways Joy-Con (L) manual rotation',
-          !isAuto && Math.abs(manualDeg + 90) < 5,
-          () => this.input.setGamepadStickRotation(pid, 'manual', -Math.PI / 2)
-        );
-        addOrientBtn(
-          '+90°',
-          'Sideways Joy-Con (R) manual rotation',
-          !isAuto && Math.abs(manualDeg - 90) < 5,
-          () => this.input.setGamepadStickRotation(pid, 'manual', Math.PI / 2)
-        );
-
-        const calBtn = document.createElement('button');
-        calBtn.type = 'button';
-        calBtn.className = 'ctrl-orient-btn cal';
-        calBtn.textContent = 'Calibrate UP';
-        calBtn.title = 'Push stick UP in the direction you hold your controller';
-        calBtn.addEventListener('click', () => {
-          this.showCaptureBanner(
-            `Player ${pid + 1}: Push and hold the stick UP the way you hold your controller (Esc to cancel)`
-          );
-          this.input.startStickUpCalibration(
-            (gpIdx, raw) => {
-              this.hideCaptureBanner();
-              const rawAngle = Math.atan2(raw.y, raw.x);
-              const offset = -Math.PI / 2 - rawAngle;
-              // Snap to nearest 90° if within 18° for crisp cardinal directions
-              const snapped =
-                Math.abs(((offset * 180) / Math.PI) % 90) < 18 ||
-                Math.abs(((offset * 180) / Math.PI) % 90) > 72
-                  ? Math.round(offset / (Math.PI / 2)) * (Math.PI / 2)
-                  : offset;
-              this.input.assignDevice(pid, { kind: 'gamepad', gamepadIndex: gpIdx });
-              this.input.setGamepadStickRotation(pid, 'manual', snapped);
-            },
-            () => this.hideCaptureBanner()
-          );
-        });
-        orientBtns.appendChild(calBtn);
-
-        orientWrap.append(orientHead, orientBtns);
-        studio.append(radar, orientWrap);
-        deck.appendChild(studio);
-      }
-
-      // --- Context-Aware Bindings Table ---
-      const bindLabel = document.createElement('div');
-      bindLabel.className = 'ctrl-section-label';
-      bindLabel.innerHTML =
+      const label = document.createElement('div');
+      label.className = 'ctrl-section-label';
+      label.innerHTML =
         dev.kind === 'gamepad'
-          ? `<span>${summary.label} Button Map</span><small>Click any button to rebind</small>`
-          : `<span>${summary.label} Key Map</span><small>Click any key to rebind</small>`;
-      deck.appendChild(bindLabel);
+          ? '<span>Button Map</span><small>Select an action, then press the new button</small>'
+          : '<span>Key Map</span><small>Select an action, then press the new key</small>';
+      deck.appendChild(label);
 
       if (dev.kind === 'gamepad') {
-        const kind: GamepadKind = summary.gamepadKind ?? 'switch-pro';
-        deck.appendChild(this.buildGamepadBindList(pid, kind, pb.gamepad.jump, pb.gamepad.melee, pb.gamepad.dart, pb.gamepad.dash, pb.gamepad.brake));
+        deck.appendChild(this.buildGamepadBindList(pid, summary.gamepadKind ?? 'switch-pro'));
+        const livePad = pads.find((p) => p.index === dev.gamepadIndex);
+        if (livePad?.canRumble) {
+          const buzz = document.createElement('button');
+          buzz.type = 'button';
+          buzz.className = 'ctrl-row-btn';
+          buzz.dataset.navId = `ctrl-${pid}-buzz`;
+          buzz.textContent = '〰 Identify (rumble)';
+          buzz.addEventListener('click', () => this.input.buzzGamepad(livePad.index));
+          deck.appendChild(buzz);
+        }
       } else {
-        deck.appendChild(
-          this.buildKeyboardBindList(pid, dev.preset, this.input.getKeyboardPreset(dev.preset))
-        );
+        deck.appendChild(this.buildKeyboardBindList(pid, dev.preset, this.input.getKeyboardPreset(dev.preset)));
       }
 
       this.decksHost.appendChild(deck);
     }
   }
 
-  private buildGamepadBindList(
-    pid: PlayerId,
-    kind: GamepadKind,
-    jumpBtn: number,
-    meleeBtn: number,
-    dartBtn: number,
-    dashBtn: number,
-    brakeBtn: number
-  ): HTMLElement {
+  private visibleActions(): typeof ACTION_ROWS {
+    const brakeEnabled = this.engine.config.brakeEnabled;
+    return ACTION_ROWS.filter((r) => r.key !== 'brake' || brakeEnabled);
+  }
+
+  private buildGamepadBindList(pid: PlayerId, kind: GamepadKind): HTMLElement {
     const list = document.createElement('div');
     list.className = 'ctrl-bind-list';
-
-    const brakeEnabled = this.engine.config.brakeEnabled;
+    const gp = this.input.getBindings()[pid].gamepad;
     const isSingleJoyCon = kind === 'joycon-l' || kind === 'joycon-r';
 
-    // Movement info row (non-rebindable stick summary)
     const moveRow = document.createElement('div');
     moveRow.className = 'ctrl-bind-row static';
     moveRow.innerHTML = `
-      <span class="ctrl-bind-action">Move (8-way)</span>
-      <span class="ctrl-bind-static">${isSingleJoyCon ? 'Analog Stick' : 'Left Stick / D-Pad'}</span>
-    `;
+      <span class="ctrl-bind-action">Move</span>
+      <span class="ctrl-bind-static">${isSingleJoyCon ? 'Stick' : 'Left Stick / D-Pad'}</span>`;
     list.appendChild(moveRow);
 
-    const rows: { label: string; key: GamepadActionKey; btnIdx: number; dimmed?: boolean }[] = [
-      { label: 'Jump (Furniture)', key: 'jump', btnIdx: jumpBtn },
-      { label: 'Paw (Swipe · Hold: Lick / Heal)', key: 'melee', btnIdx: meleeBtn },
-      { label: 'Special (Spring · Hold: Skill)', key: 'dart', btnIdx: dartBtn },
-      { label: 'Dash', key: 'dash', btnIdx: dashBtn },
-    ];
-    if (brakeEnabled) {
-      rows.push({ label: 'Brake (Tap = Slow)', key: 'brake', btnIdx: brakeBtn });
-    }
-
-    for (const row of rows) {
-      const item = document.createElement('div');
-      item.className = 'ctrl-bind-row';
-
-      const name = document.createElement('span');
-      name.className = 'ctrl-bind-action';
-      name.textContent = row.label;
-
-      const fmt = formatButtonForKind(row.btnIdx, kind);
+    for (const row of this.visibleActions()) {
+      const fmt = formatButtonForKind(gp[row.key], kind);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'ctrl-rebind-btn';
-      btn.innerHTML = `<span class="gp-cap ${fmt.badgeStyle}">${fmt.short}</span><span class="ctrl-rebind-desc">${fmt.label}</span>`;
+      btn.className = 'ctrl-bind-row ctrl-bind-btn';
+      btn.dataset.navId = `ctrl-${pid}-bind-${row.key}`;
+      btn.innerHTML = `
+        <span class="ctrl-bind-action"></span>
+        <span class="ctrl-rebind-btn"><span class="gp-cap ${fmt.badgeStyle}">${fmt.short}</span><span class="ctrl-rebind-desc">${fmt.label}</span></span>`;
+      btn.querySelector('.ctrl-bind-action')!.textContent = row.label;
       btn.addEventListener('click', () => {
-        this.showCaptureBanner(
-          `Player ${pid + 1} [${row.label}]: Press a CONTROLLER button (Esc to cancel)`
-        );
+        this.showCaptureBanner(`Player ${pid + 1} · ${row.label}: press the new controller button (Esc to cancel)`);
+        btn.classList.add('capturing');
         this.input.startCapture(
           (cap) => {
             this.hideCaptureBanner();
+            btn.classList.remove('capturing');
             if (cap.source === 'gamepad') {
               this.input.assignDevice(pid, { kind: 'gamepad', gamepadIndex: cap.gamepadIndex }, { rumble: false });
               this.input.rebindGamepadAction(pid, row.key, cap.buttonIndex);
             }
           },
-          () => this.hideCaptureBanner()
+          () => {
+            this.hideCaptureBanner();
+            btn.classList.remove('capturing');
+          }
         );
       });
-
-      item.append(name, btn);
-      list.appendChild(item);
+      list.appendChild(btn);
     }
 
-    // Pause shortcut note (especially helpful for single Joy-Con L where Pause is Minus "−")
+    const pauseSymbol = kind === 'joycon-l' ? '−' : kind === 'xbox' ? 'Menu' : kind === 'playstation' ? 'Opt' : '+';
     const pauseRow = document.createElement('div');
     pauseRow.className = 'ctrl-bind-row static';
-    const pauseSymbol = kind === 'joycon-l' ? '−' : kind === 'xbox' ? 'Menu' : kind === 'playstation' ? 'Opt' : '+';
     pauseRow.innerHTML = `
       <span class="ctrl-bind-action">Pause Menu</span>
-      <span class="ctrl-bind-static"><span class="gp-cap system">${pauseSymbol}</span></span>
-    `;
+      <span class="ctrl-bind-static"><span class="gp-cap system">${pauseSymbol}</span></span>`;
     list.appendChild(pauseRow);
-
     return list;
   }
 
-  private buildKeyboardBindList(
-    pid: PlayerId,
-    preset: 'wasd' | 'arrows',
-    kb: KeyboardBindings
-  ): HTMLElement {
+  private startKeyCapture(btn: HTMLElement, msg: string, preset: 'wasd' | 'arrows', key: keyof KeyboardBindings): void {
+    this.showCaptureBanner(msg);
+    btn.classList.add('capturing');
+    this.input.startCapture(
+      (cap) => {
+        this.hideCaptureBanner();
+        btn.classList.remove('capturing');
+        if (cap.source === 'keyboard') this.input.rebindKeyboardPreset(preset, key, cap.code);
+      },
+      () => {
+        this.hideCaptureBanner();
+        btn.classList.remove('capturing');
+      }
+    );
+  }
+
+  private buildKeyboardBindList(pid: PlayerId, preset: 'wasd' | 'arrows', kb: KeyboardBindings): HTMLElement {
     const list = document.createElement('div');
     list.className = 'ctrl-bind-list';
 
-    const brakeEnabled = this.engine.config.brakeEnabled;
-
-    // Compact 4-way movement row
     const moveRow = document.createElement('div');
     moveRow.className = 'ctrl-bind-row';
     const moveLabel = document.createElement('span');
@@ -689,79 +458,127 @@ export class ControllersPanel {
     moveLabel.textContent = 'Move (Up / Left / Down / Right)';
     const dirWrap = document.createElement('div');
     dirWrap.className = 'ctrl-dir-keys';
-
-    const dirKeys: { key: keyof KeyboardBindings; hint: string }[] = [
-      { key: 'up', hint: 'Move Up' },
-      { key: 'left', hint: 'Move Left' },
-      { key: 'down', hint: 'Move Down' },
-      { key: 'right', hint: 'Move Right' },
-    ];
-    for (const d of dirKeys) {
+    for (const d of ['up', 'left', 'down', 'right'] as const) {
       const kBtn = document.createElement('button');
       kBtn.type = 'button';
       kBtn.className = 'ctrl-key-cap';
-      kBtn.textContent = formatKeyCode(kb[d.key]);
-      kBtn.title = `Click to rebind ${d.hint}`;
-      kBtn.addEventListener('click', () => {
-        this.showCaptureBanner(
-          `Player ${pid + 1} [${d.hint}]: Press a KEYBOARD key (Esc to cancel)`
-        );
-        this.input.startCapture(
-          (cap) => {
-            this.hideCaptureBanner();
-            if (cap.source === 'keyboard') {
-              this.input.rebindKeyboardPreset(preset, d.key, cap.code);
-            }
-          },
-          () => this.hideCaptureBanner()
-        );
-      });
+      kBtn.dataset.navId = `ctrl-${pid}-key-${d}`;
+      kBtn.textContent = formatKeyCode(kb[d]);
+      kBtn.title = `Rebind Move ${d}`;
+      kBtn.addEventListener('click', () =>
+        this.startKeyCapture(kBtn, `Player ${pid + 1} · Move ${d}: press a keyboard key (Esc to cancel)`, preset, d)
+      );
       dirWrap.appendChild(kBtn);
     }
     moveRow.append(moveLabel, dirWrap);
     list.appendChild(moveRow);
 
-    const rows: { label: string; key: keyof KeyboardBindings }[] = [
-      { label: 'Jump (Furniture)', key: 'jump' },
-      { label: 'Paw (Swipe · Hold: Lick / Heal)', key: 'melee' },
-      { label: 'Special (Spring · Hold: Skill)', key: 'dart' },
-      { label: 'Dash', key: 'dash' },
-    ];
-    if (brakeEnabled) {
-      rows.push({ label: 'Brake (Tap = Slow)', key: 'brake' });
-    }
-
-    for (const row of rows) {
-      const item = document.createElement('div');
-      item.className = 'ctrl-bind-row';
-
-      const name = document.createElement('span');
-      name.className = 'ctrl-bind-action';
-      name.textContent = row.label;
-
+    for (const row of this.visibleActions()) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'ctrl-key-cap wide';
-      btn.textContent = formatKeyCode(kb[row.key]);
-      btn.addEventListener('click', () => {
+      btn.className = 'ctrl-bind-row ctrl-bind-btn';
+      btn.dataset.navId = `ctrl-${pid}-key-${row.key}`;
+      btn.innerHTML = '<span class="ctrl-bind-action"></span><span class="ctrl-key-cap wide"></span>';
+      btn.querySelector('.ctrl-bind-action')!.textContent = row.label;
+      btn.querySelector('.ctrl-key-cap')!.textContent = formatKeyCode(kb[row.key]);
+      btn.addEventListener('click', () =>
+        this.startKeyCapture(btn, `Player ${pid + 1} · ${row.label}: press a keyboard key (Esc to cancel)`, preset, row.key)
+      );
+      list.appendChild(btn);
+    }
+    return list;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Advanced: stick grip orientation & calibration
+  // ---------------------------------------------------------------------------
+
+  private renderGripList(pads: ConnectedGamepadInfo[]): void {
+    this.gripList.innerHTML = '';
+    const bindings = this.input.getBindings();
+    let any = false;
+
+    for (const pid of PLAYER_IDS) {
+      const pb = bindings[pid];
+      const dev = pb.device;
+      if (dev.kind !== 'gamepad' || this.ai.getDifficulty(pid) !== null) continue;
+      any = true;
+      const livePad = pads.find((p) => p.index === dev.gamepadIndex);
+
+      const row = document.createElement('div');
+      row.className = 'ctrl-pad-studio';
+      row.style.setProperty('--pc', PLAYER_COLORS[pid]);
+
+      const radar = document.createElement('div');
+      radar.className = 'ctrl-stick-radar';
+      radar.title = 'Live stick direction (after orientation)';
+      const dot = document.createElement('div');
+      dot.className = 'ctrl-stick-dot';
+      radar.appendChild(dot);
+      this.liveStickDots.set(pid, dot);
+
+      const wrap = document.createElement('div');
+      wrap.className = 'ctrl-orient-wrap';
+      const effectiveDeg = livePad
+        ? Math.round((this.input.getEffectiveStickRotationRad(pid, livePad.profile) * 180) / Math.PI)
+        : Math.round((pb.gamepad.stickRotationRad * 180) / Math.PI);
+      const isAuto = pb.gamepad.stickRotationMode === 'auto';
+      const headEl = document.createElement('div');
+      headEl.className = 'ctrl-orient-head';
+      headEl.innerHTML = `<span><b class="ctrl-grip-badge">P${pid + 1}</b> ${this.input.getPlayerDeviceSummary(pid).label} · Grip ${isAuto ? 'Auto' : 'Manual'} (${effectiveDeg}°)</span>`;
+
+      const btns = document.createElement('div');
+      btns.className = 'ctrl-orient-btns';
+      const manualDeg = Math.round((pb.gamepad.stickRotationRad * 180) / Math.PI);
+      const addBtn = (label: string, title: string, active: boolean, onClick: () => void) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ctrl-orient-btn' + (active ? ' active' : '');
+        b.textContent = label;
+        b.title = title;
+        b.addEventListener('click', onClick);
+        btns.appendChild(b);
+      };
+      addBtn('Auto', 'Handles Switch Pro, standard Joy-Con and raw sideways Joy-Con automatically', isAuto, () =>
+        this.input.setGamepadStickRotation(pid, 'auto', 0)
+      );
+      addBtn('0°', 'Upright stick', !isAuto && Math.abs(manualDeg) < 5, () =>
+        this.input.setGamepadStickRotation(pid, 'manual', 0)
+      );
+      addBtn('-90°', 'Sideways Joy-Con (L)', !isAuto && Math.abs(manualDeg + 90) < 5, () =>
+        this.input.setGamepadStickRotation(pid, 'manual', -Math.PI / 2)
+      );
+      addBtn('+90°', 'Sideways Joy-Con (R)', !isAuto && Math.abs(manualDeg - 90) < 5, () =>
+        this.input.setGamepadStickRotation(pid, 'manual', Math.PI / 2)
+      );
+      addBtn('Calibrate UP', 'Push the stick UP the way you hold the controller', false, () => {
         this.showCaptureBanner(
-          `Player ${pid + 1} [${row.label}]: Press a KEYBOARD key (Esc to cancel)`
+          `Player ${pid + 1}: push and hold the stick UP the way you hold your controller (Esc to cancel)`
         );
-        this.input.startCapture(
-          (cap) => {
+        this.input.startStickUpCalibration(
+          (gpIdx, raw) => {
             this.hideCaptureBanner();
-            if (cap.source === 'keyboard') {
-              this.input.rebindKeyboardPreset(preset, row.key, cap.code);
-            }
+            const offset = -Math.PI / 2 - Math.atan2(raw.y, raw.x);
+            // Snap to the nearest 90° when within 18° for crisp cardinal directions
+            const rem = Math.abs(((offset * 180) / Math.PI) % 90);
+            const snapped = rem < 18 || rem > 72 ? Math.round(offset / (Math.PI / 2)) * (Math.PI / 2) : offset;
+            this.input.assignDevice(pid, { kind: 'gamepad', gamepadIndex: gpIdx });
+            this.input.setGamepadStickRotation(pid, 'manual', snapped);
           },
           () => this.hideCaptureBanner()
         );
       });
 
-      item.append(name, btn);
-      list.appendChild(item);
+      wrap.append(headEl, btns);
+      row.append(radar, wrap);
+      this.gripList.appendChild(row);
     }
 
-    return list;
+    if (!any) {
+      const empty = document.createElement('div');
+      empty.className = 'adv-empty';
+      empty.textContent = 'Assign a controller to a player to adjust its stick grip.';
+      this.gripList.appendChild(empty);
+    }
   }
 }
