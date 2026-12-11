@@ -228,20 +228,38 @@ function stripRemoteBoneWeightsOnMesh(
   if (!posAttr || !skinIdx || !srcW) return;
 
   const bones = skinned.skeleton.bones;
+  const boneWorldPos = bones.map((b) => b.getWorldPosition(new THREE.Vector3()));
+  const excludedBones = new Set<number>();
   const checks: { boneIndex: number; pos: THREE.Vector3; maxDistSq: number }[] = [];
   for (const r of rules) {
     const bi = bones.findIndex((b) => b.name === r.bone);
     if (bi >= 0) {
+      excludedBones.add(bi);
       checks.push({
         boneIndex: bi,
-        pos: bones[bi].getWorldPosition(new THREE.Vector3()),
+        pos: boneWorldPos[bi],
         maxDistSq: r.maxDistance * r.maxDistance,
       });
     }
   }
   if (checks.length === 0) return;
 
-  // Ensure skinWeight is a writable Float32 BufferAttribute (Meshopt GLBs often quantize weights)
+  // Ensure skinIndex & skinWeight are writable BufferAttributes (Meshopt GLBs often quantize weights)
+  let indexAttr: THREE.BufferAttribute;
+  if (skinIdx instanceof THREE.BufferAttribute && !skinIdx.normalized) {
+    indexAttr = skinIdx;
+  } else {
+    const arr = new Uint16Array(skinIdx.count * 4);
+    for (let i = 0; i < skinIdx.count; i++) {
+      arr[i * 4] = skinIdx.getX(i);
+      arr[i * 4 + 1] = skinIdx.getY(i);
+      arr[i * 4 + 2] = skinIdx.getZ(i);
+      arr[i * 4 + 3] = skinIdx.getW(i);
+    }
+    indexAttr = new THREE.BufferAttribute(arr, 4);
+    geo.setAttribute('skinIndex', indexAttr);
+  }
+
   let weightAttr: THREE.BufferAttribute;
   if (
     srcW instanceof THREE.BufferAttribute &&
@@ -264,6 +282,7 @@ function stripRemoteBoneWeightsOnMesh(
   const v = new THREE.Vector3();
   const ws = [0, 0, 0, 0];
   let modified = false;
+  let indexModified = false;
   for (let i = 0; i < posAttr.count; i++) {
     v.fromBufferAttribute(posAttr, i).applyMatrix4(skinned.matrixWorld);
     let dirty = false;
@@ -273,7 +292,7 @@ function stripRemoteBoneWeightsOnMesh(
     for (const c of checks) {
       if (v.distanceToSquared(c.pos) <= c.maxDistSq) continue;
       for (let k = 0; k < 4; k++) {
-        if (skinIdx.getComponent(i, k) === c.boneIndex && ws[k] > 0) {
+        if (indexAttr.getComponent(i, k) === c.boneIndex && ws[k] > 0) {
           ws[k] = 0;
           dirty = true;
         }
@@ -285,10 +304,31 @@ function stripRemoteBoneWeightsOnMesh(
       const inv = 1 / sum;
       weightAttr.setXYZW(i, ws[0] * inv, ws[1] * inv, ws[2] * inv, ws[3] * inv);
       modified = true;
+    } else {
+      // Orphaned vertex (100% bound to the excluded bone): bind to nearest valid rest-pose bone
+      let bestBone = -1;
+      let bestD2 = Infinity;
+      for (let bi = 0; bi < bones.length; bi++) {
+        if (excludedBones.has(bi)) continue;
+        const d2 = v.distanceToSquared(boneWorldPos[bi]);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestBone = bi;
+        }
+      }
+      if (bestBone >= 0) {
+        indexAttr.setXYZW(i, bestBone, 0, 0, 0);
+        weightAttr.setXYZW(i, 1, 0, 0, 0);
+        indexModified = true;
+        modified = true;
+      }
     }
   }
   if (modified) {
     weightAttr.needsUpdate = true;
+  }
+  if (indexModified) {
+    indexAttr.needsUpdate = true;
   }
 }
 
