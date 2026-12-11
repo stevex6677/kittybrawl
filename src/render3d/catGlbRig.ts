@@ -93,9 +93,15 @@ export interface QuadrupedGlbProfile {
   offsetZ?: number;
   /**
    * Optional rest-pose yaw correction (radians about +Y, + turns toward -Z / cat's left)
-   * applied once to `bones.neck` on template init to straighten a baked neck twist in the GLB.
+   * applied once to `bones.head` on template init to straighten a baked head turn in the GLB.
    */
   headRestYaw?: number;
+  /**
+   * Fraction (0..1, default 0) of `headRestYaw` applied to `bones.neck` instead of the head, when
+   * they are different bones. Spreading a large correction over both joints avoids a visible
+   * "collar" seam where the fully-weighted skull mesh meets the neck.
+   */
+  headRestYawNeckShare?: number;
   /** Linear RGB multiplier on albedo texture to match the bright diorama lighting. */
   albedoLift?: readonly [number, number, number];
   /** Optional roughness override (default 0.82). */
@@ -982,11 +988,21 @@ export class QuadrupedGlbRig {
     restFrame.updateMatrixWorld(true);
 
     if (this.profile.headRestYaw) {
+      const headBone = this.bones.get(this.profile.bones.head);
       const neckBone = this.bones.get(this.profile.bones.neck);
-      if (neckBone && neckBone.parent) {
-        this.qSceneInv.identity();
-        this.rotModel(neckBone, 0, this.profile.headRestYaw, 0);
+      const neckShare =
+        neckBone && neckBone !== headBone
+          ? THREE.MathUtils.clamp(this.profile.headRestYawNeckShare ?? 0, 0, 1)
+          : 0;
+      this.qSceneInv.identity();
+      if (neckBone && neckBone.parent && neckShare > 0) {
+        this.rotModel(neckBone, 0, this.profile.headRestYaw * neckShare, 0);
         this.restQuats.set(neckBone, neckBone.quaternion.clone());
+        restFrame.updateMatrixWorld(true);
+      }
+      if (headBone && headBone.parent) {
+        this.rotModel(headBone, 0, this.profile.headRestYaw * (1 - neckShare), 0);
+        this.restQuats.set(headBone, headBone.quaternion.clone());
         restFrame.updateMatrixWorld(true);
       }
     }
