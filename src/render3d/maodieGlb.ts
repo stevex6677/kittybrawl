@@ -57,8 +57,20 @@ export const MAODIE_PROFILE: QuadrupedGlbProfile = {
   normalScale: 0.9,
   disableMipmaps: true,
   bodyPivotY: 0.42,
-  sitFrontReach: 0.1,
-  sitDrop: 0.22,
+  // Natural upright sit (chest tall, front paws together, tail wrapped on the floor). His short
+  // front legs limit how upright he can sit with the rump resting on the floor.
+  sitPitch: 0.85,
+  sitDrop: 0.28,
+  sitHindLift: 0.01,
+  sitUpright: {
+    frontPawHalfGap: 0.045,
+    frontPawAhead: 0.04,
+    hindForward: 0.2,
+    tailRadius: 0.22,
+    tailFloorY: 0.035,
+    tailCenterX: 0.1,
+    tailStartDeg: 60,
+  },
   koPivotDrop: 0.34,
   bones: {
     root: 'tripoRoot',

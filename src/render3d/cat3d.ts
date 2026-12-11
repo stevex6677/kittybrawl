@@ -2062,6 +2062,8 @@ export class PlushCat3D {
     this.vomitSmooth +=
       (rawVomit - this.vomitSmooth) * (1 - Math.exp(-animSimDt * (rawVomit > this.vomitSmooth ? 10 : 7)));
     const vomit = alive ? clamp01(this.vomitSmooth) : 0;
+    // Rigs with a seated heave (Milky) sit down for the whole cast instead of crouching
+    const vomitSeated = casting && Boolean(this.activeGlbRig?.profile.vomitSit);
 
     // Scaredy Pee: nervous aura blend, pee beat clock, and the activation jolt
     const rawScared = alive && p.skillActive === 'scare-pee' ? 1 : 0;
@@ -2128,7 +2130,7 @@ export class PlushCat3D {
     if (p.isHealing) {
       this.idleSettleTimer = 1;
     } else if (
-      isMoving || loaf > 0.15 || eat > 0.08 || isJumping || vomit > 0.05 || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
+      isMoving || loaf > 0.15 || eat > 0.08 || isJumping || (vomit > 0.05 && !vomitSeated) || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
       yowlT >= 0 || heaterPlaceT >= 0 || rampaging || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05
     ) {
       this.idleSettleTimer = 0;
@@ -2138,6 +2140,7 @@ export class PlushCat3D {
     const wantsToSit =
       alive &&
       (p.isHealing ||
+        vomitSeated ||
         (lasering && lb.sit > 0.05) ||
         (!isMoving &&
           !isJumping &&

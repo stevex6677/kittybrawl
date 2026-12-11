@@ -47,8 +47,8 @@ Following the exact same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR + `rotY` / `
 | glTF Extensions | `KHR_mesh_quantization`, `EXT_meshopt_compression` |
 | Geometry | 1 skinned mesh (`tripo_node_01a263a6-16b7-7737-96e5-41d1d0490ae9`), `29,262` vertices, `49,270` triangles |
 | Textures | `4096×4096` BaseColor / Normal / Roughness-Metallic PBR maps (`JPEG`); `disableMipmaps: true` at runtime |
-| Rest bounding box & orientation | Aligned forward along **`+X`** via `rotY = -0.18` (`-10.3°`), centered on `Z = 0` via `offsetZ = 0.055`, plus `headRestYaw = 0.43` (`+24.6°` one-time rest-pose skull yaw correction in `QuadrupedGlbRig` so torso, front paws, and face align dead straight along `+X`, matching Maki v2). Aligned spans: `Y ∈ [0, 1.000]` (ear tips `0.923`, tail tip `1.000`), torso half-width `0.199`. True anatomical 3D head depth — no `faceRound` vertex warp needed. |
-| Skeleton | `32` bones, zero baked clips, bilateral articulated ears (`earL = bone_7`, `earR = bone_8`). 64 stray front-paw vertices weighted to `tripo1_Left_Limb_3` are cleanly stripped via `stripRemoteBoneWeights`. |
+| Rest bounding box & orientation | Torso aligned along **`+X`** via `rotY = -0.337` (`-19.3°`) and centered on `Z = 0` via `offsetZ = 0.035`, plus `headRestYaw = 0.587` (`+33.6°` one-time rest-pose skull yaw correction in `QuadrupedGlbRig` so the face also points dead straight along `+X`). See *Torso Alignment* in §5b: the earlier face-only alignment (`rotY = -0.18`, `offsetZ = 0.055`, `headRestYaw = 0.43`) left the body turned ~9°. Aligned spans: `Y ∈ [0, 1.000]` (ear tips `0.923`, tail tip `1.000`), torso half-width `0.199`. True anatomical 3D head depth — no `faceRound` vertex warp needed. |
+| Skeleton | `36` bones (`32` from Tripo plus the baked right-hind chain `tripo1_Right_Limb_1..4`, see *Right Hind Leg Re-Rig* below), zero baked clips, bilateral articulated ears (`earL = bone_7`, `earR = bone_8`). 64 stray front-paw vertices weighted to `tripo1_Left_Limb_3` are cleanly stripped via `stripRemoteBoneWeights`. |
 | Portrait | `public/models/milky-portrait.png` (`700×600` Retina transparent studio render of the HD v3.5 rigged 3D model sitting straight upright, matching `maki-portrait.png`'s exact elevation, scale, tail sweep, and framing) |
 
 ---
@@ -56,7 +56,7 @@ Following the exact same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR + `rotY` / `
 ## 3. Runtime Rig, IK & Procedural Animation (`src/render3d/milkyGlb.ts`)
 
 ### Bone Remapping (Verified by 3D Rest Coordinates)
-Three.js `GLTFLoader` strips `:` from Tripo's `tripo::` names. `src/render3d/milkyGlb.ts` maps bones **by verified 3D rest position** after `rotY = -0.18`, `offsetZ = 0.055`, and `headRestYaw = 0.43`:
+Three.js `GLTFLoader` strips `:` from Tripo's `tripo::` names. `src/render3d/milkyGlb.ts` maps bones **by verified 3D rest position** after the original face-only alignment (`rotY = -0.18`, `offsetZ = 0.055`, `headRestYaw = 0.43`; coordinates shift slightly under the current torso alignment):
 
 | Logical Role | Sanitized Three.js Bone Name(s) | Notes |
 |---|---|---|
@@ -68,12 +68,19 @@ Three.js `GLTFLoader` strips `:` from Tripo's `tripo::` names. `src/render3d/mil
 | Front Left (`FL`, `-Z`) | `tripo0_Left_Limb_0..3` | Complete 4-bone `[shoulder, elbow, wrist, ankle]` chain (child `tripo0_Left_Limb_4` toe rides along) |
 | Front Right (`FR`, `+Z`) | `tripo0_Right_Limb_0..3` | Complete 4-bone `[shoulder, elbow, wrist, ankle]` chain (child `tripo0_Right_Limb_4` toe rides along) |
 | Hind Left (`HL`, `-Z`) | `tripo1_Left_Limb_0..3` | Complete 4-bone `[hip, knee, hock, paw]` chain (`stripRemoteBoneWeights` removes 64 stray front-paw verts) |
-| Hind Right (`HR`, `+Z`) | `tripo1_Right_Limb_0` | Single-bone hip chain driven by `QuadrupedGlbRig.singleBoneLegs` fallback (smooth gait swing + compact haunch tuck on sit) |
+| Hind Right (`HR`, `+Z`) | `tripo1_Right_Limb_1..4` | Complete 4-bone `[hip, knee, hock, toe]` chain under the haunch bone `tripo1_Right_Limb_0`, baked into the GLB by mirroring the left chain (see below) |
 
 ### Scale, Framing & Material Tuning
 - **Scale (`src/render3d/milkyGlb.ts` & `src/render3d/cat3d.ts`):** `MILKY_LOCAL_SCALE = 47` inside `poseRoot` (`CAT_SCALE = 1.31`), aligning Milky's ear height (`43.4`) and tail height (`47.0`) cleanly beside Maki v2 (`43.7` / `49.0`) and Momo (`43.5`); `MILKY_KO_LIFT = 0.195 * MILKY_LOCAL_SCALE` rests her flank flush on the floor after the `90°` KO roll.
 - **Overhead HUD (`src/render3d/overlay2d.ts`):** `overheadHeight = p.z + 78 + 8 * sit` for Milky when alive so the floating HP bar clears her ears both while running and while sitting upright.
-- **Photorealistic Dark Tabby Shading (Matching Maki v2):** `MilkyGlbRig` forces `metalness = 0`, `metalnessMap = null`, `roughnessMap = null`, `roughness = 0.86`, `normalScale = 0.90`, `disableMipmaps: true`, `sitFrontReach = 0.16`, `sitDrop = 0.26`, and cool dark-slate linear albedo balance `RGB(0.88, 0.90, 0.94)` so her deep dark charcoal-grey mackerel tabby coat matches her real reference photos under ACES Filmic lighting.
+- **Photorealistic Dark Tabby Shading (Matching Maki v2):** `MilkyGlbRig` forces `metalness = 0`, `metalnessMap = null`, `roughnessMap = null`, `roughness = 0.86`, `normalScale = 0.90`, `disableMipmaps: true`, and cool dark-slate linear albedo balance `RGB(0.88, 0.90, 0.94)` so her deep dark charcoal-grey mackerel tabby coat matches her real reference photos under ACES Filmic lighting.
+
+### Right Hind Leg Re-Rig (Baked into `milky.glb`)
+Tripo's quadruped auto-rig gave Milky's right hind leg a single bone: `tripo1_Right_Limb_0` carried all `2,239` leg vertices from the hip to the paw, and the rig drove it with the `singleBoneLegs` swing fallback. When she sat, the whole leg swung back as a stiff stick and poked out behind and below her rump. It was fixed in the GLB itself, so the runtime profile is an ordinary 4-bone chain:
+1. **Symmetry check:** cross-sections of the two hind legs (dominant-bone vertex centroids per 4 cm height band, in the aligned frame) match in X within ~1 cm, but the hind legs are mirrored about **`z ≈ 0.06`**, not `z = 0` (`offsetZ` centers the torso and front legs, not the hips).
+2. **New bones:** `tripo1_Right_Limb_1..4` are added as children of `tripo1_Right_Limb_0`, placed at the left chain's joints (`tripo1_Left_Limb_0..3`) mirrored across `z = 0.06` and shifted `+0.01` in X. Their inverse bind matrices are the inverse of their rest world matrices.
+3. **Weight transfer:** for every vertex with weight on `tripo1_Right_Limb_0`, find the nearest left-leg vertex to its mirror point (within 4 cm; 314 haunch vertices with no match keep their weights) and split the `tripo1_Right_Limb_0` share over the new bones in the same proportions as the mirrored vertex's left-leg weights (`bone_26` maps to `tripo1_Right_Limb_0`, `tripo1_Left_Limb_k` to `tripo1_Right_Limb_{k+1}`). Weights on other bones are untouched, so the haunch seam stays smooth.
+4. **Write-out:** glTF-Transform with the Meshopt encoder (same `EXT_meshopt_compression` + `KHR_mesh_quantization` as the export); `2,942` vertices reweighted, file size unchanged (~`8.3 MB`).
 
 ### Procedural Locomotion, IK & Jump Architecture
 Every frame resets all 49 bones to the symmetric bind pose, then layers:
@@ -111,8 +118,8 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ### Asset & Rig Specifications (`public/models/maki.glb`, `src/render3d/makiGlb.ts`)
 - **File & Geometry:** `6.3 MB`, `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a26371-92c4-740a-913c-e4613e5c7721`), `31,867` vertices, `49,168` triangles, `33` bones, `4096×4096` BaseColor / Normal / Roughness-Metallic PBR maps, no baked clips.
-- **Rest Bounding Box & Orientation:** Aligned forward along **`+X`** with `rotY = -0.25` (`-14.3°`) plus `headRestYaw = 0.31` (`+17.8°` one-time rest-pose neck yaw correction in `QuadrupedGlbRig` so both torso and head face dead straight along `+X` in every pose). Aligned spans: `X ≈ 1.02`, `Y ∈ [0, 1.00]` (ear tips `0.892`, tail tip `1.000`), `Z ≈ 0.39`. True anatomical 3D head depth — no `faceRound` vertex warp needed.
-- **Scale & Shading Tuning:** `MAKI_LOCAL_SCALE = 49` (aligns ear height `43.7` & tail height `49.0` cleanly with Milky's `42.6` / `48.1` while keeping Maki's tall fluffy stature at `BREEDS.maki.scale = 1.2`), `MAKI_KO_LIFT = 0.19 * 49`, `sitFrontReach = 0.08`, `sitDrop = 0.22`, `bodyPivotY = 0.48`, `koPivotDrop = 0.38`, dielectric roughness `0.86`, `normalScale = 0.9` (preserves crisp sculpted fur-strand relief), linear albedo lift `RGB(1.10, 1.10, 1.10)`, `disableMipmaps: true`.
+- **Rest Bounding Box & Orientation:** Torso aligned along **`+X`** with `rotY = -0.375` (`-21.5°`) and `offsetZ = 0.033`, plus `headRestYaw = 0.435` (`+24.9°` one-time rest-pose neck yaw correction in `QuadrupedGlbRig` so the head also faces dead straight along `+X`). The earlier face-only alignment (`rotY = -0.25`, `headRestYaw = 0.31`) left the body turned ~7° (see *Torso Alignment* in §5b). Aligned spans: `X ≈ 1.02`, `Y ∈ [0, 1.00]` (ear tips `0.892`, tail tip `1.000`), `Z ≈ 0.39`. True anatomical 3D head depth — no `faceRound` vertex warp needed.
+- **Scale & Shading Tuning:** `MAKI_LOCAL_SCALE = 49` (aligns ear height `43.7` & tail height `49.0` cleanly with Milky's `42.6` / `48.1` while keeping Maki's tall fluffy stature at `BREEDS.maki.scale = 1.2`), `MAKI_KO_LIFT = 0.19 * 49`, `bodyPivotY = 0.48`, `koPivotDrop = 0.38`, dielectric roughness `0.86`, `normalScale = 0.9` (preserves crisp sculpted fur-strand relief), linear albedo lift `RGB(1.10, 1.10, 1.10)`, `disableMipmaps: true`.
 - **Verified Bone Quirks:**
   - `tripoHead_0` is actually the **pelvis/hub** carrying the mid-spine (`tripoSpine_0`), the tail (`tripoTail_0..5`), and both hind legs; mapping `spine0 = tripoSpine_0` and `spine1 = ''` keeps lumbar/mid-back arching cleanly decoupled without double-rotating the single spine bone.
   - `bone_3` parents both `bone_4 -> bone_5` (skull/muzzle/ears) and `bone_6 -> bone_7` (fluffy neck/cheek ruff); mapping `neck = head = bone_3` keeps the head and cheek ruff cohesive with zero jaw shear, while `nose = bone_5` with `noseOffset: [0.075, -0.168, -0.018]` places the licking tongue cleanly inside the mouth.
@@ -147,7 +154,7 @@ HD v3.5 sculpted thick white whisker and eyebrow-whisker strands even though the
 - **File & Geometry:** `6.1 MB`, `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh, `31,267` vertices, `47,734` triangles, `4096×4096` BaseColor / Normal / Roughness-Metallic PBR maps, no baked clips.
 - **Orientation:** the GLB faces **`-Z`** with a dead-straight spine; `rotY = -π/2` aligns it to `+X`. Aligned spans: `X ∈ [-0.5, 0.5]`, `Y ∈ [0, 0.909]` (dome crown `~0.74`, tail tip `0.909`), `Z ∈ [-0.211, 0.211]`.
 - **Head turn:** the source photo has his head turned ~55° toward the camera. `headRestYaw = 1.0` with the new `headRestYawNeckShare = 0.7` puts 70% of the correction on the neck (`tripoHead_0`) and 30% on the skull (`tripoHead_3`). That swings the head back over the chest without the collar seam that a skull-only rotation produced. Higher neck shares (0.9) push the head past center and open a seam on the other side.
-- **Scale & Shading:** `MAODIE_LOCAL_SCALE = 55` (dome crown `~40.7`, level with v2), `MAODIE_KO_LIFT = 0.19 * 55`, `bodyPivotY = 0.42`, `sitFrontReach = 0.1`, `sitDrop = 0.22`, `koPivotDrop = 0.34`, roughness `0.86`, `normalScale = 0.9`, albedo lift `1.05`, `disableMipmaps: true`.
+- **Scale & Shading:** `MAODIE_LOCAL_SCALE = 55` (dome crown `~40.7`, level with v2), `MAODIE_KO_LIFT = 0.19 * 55`, `bodyPivotY = 0.42`, `koPivotDrop = 0.34`, roughness `0.86`, `normalScale = 0.9`, albedo lift `1.05`, `disableMipmaps: true`.
 - **Verified Bone Map:**
   - Spine: `spine0 = tripoSpine_1`, `spine1 = tripoSpine_3`; `tripoSpine_5` is the chest bridge carrying both front legs and the neck.
   - Neck / head / nose: `tripoHead_0` / `tripoHead_3` / `tripoHead_4`. The folded ears have no usable bones, so `earL` / `earR` stay unmapped.
@@ -173,9 +180,77 @@ HD v3.5 sculpted thick white whisker and eyebrow-whisker strands even though the
 
 > **Avoid glossy fur.** A first pass used the Principled Hair BSDF (roughness `0.35`, coat `0.2`), about 900k 9 mm strands, sheen `0.35`, and full-strength rim lights. Every strand caught a highlight, so the coat read as oily or wet. Real short cat fur is matte. Rejected variants are kept in `references/cats/maodie/blender/variants_vs_maki.png`.
 
-The WebGL harness (`dev-harness/portrait.{html,ts}`) still reproduces the original `maki-portrait.png` framing (`dist = 200`, `ty = 39.5`, exposure `0.95`) if a quick non-Cycles render is needed.
+The WebGL harness (`dev-harness/portrait.{html,ts}`) renders the other portraits (exposure `0.95`, `elev = 8`).
+
+**Upright-sit re-render:** all three portraits were re-rendered in the upright sit pose (§5b), with paws at about `y = 0.96` and ear tips at about `y = 0.08` of the frame. The new sit is lower than the old one, and the old framing (`dist = 200`, `ty = 39.5`) cropped the paws.
+
+| Portrait | Renderer | Framing |
+|---|---|---|
+| Milky | WebGL | `dist = 172`, `ty = 28.3` |
+| Maki | WebGL | `dist = 201`, `ty = 34` |
+| Maodie | Cycles | `DIST = 2.71`, `TY = 0.40`; pose re-exported with `export-pose.mjs`, other settings as in the README |
 
 ---
+
+## 5b. Upright Sit Pose (Milky, Maki, Maodie)
+
+The three photoreal cats sit like a real cat sitting tall: chest upright, straight front legs with the paws side by side under the chest, hind paws tucked forward beside them under round haunches, and the tail lying on the floor wrapped around the haunch. The other cats still use the original sit.
+
+**Torso Alignment (prerequisite):** `rotY` must line up the *torso*, not just the face. Milky's and Maki's source meshes have the body turned 9° / 7° from the face, and their original `rotY` was tuned on the face and front paws, so the hips sat off to one side of the chest. Standing, the long body hides it; sitting folds the body upright and the offset reads as "rump to one side, body to the other". The fix: least-squares fit the torso midline (per 5 cm X slice, Z midpoint of the vertices not driven by leg, tail, or head bones, from hips to shoulders), rotate by `δ = atan(slope)` (`rotY += δ`), recenter with `offsetZ = -cos δ · (intercept - offsetZ)`, and add `-δ` to `headRestYaw` so the face stays straight (Milky's ear bones end up level to 0.1°). Maodie's torso was already straight.
+
+**Shared rig options (`QuadrupedGlbProfile`):**
+- `sitPitch` (default `0.86`): nose-up body pitch about the hips. Higher is more upright but lifts the shoulders; past about `0.95` (Milky) the front legs must rotate so far back relative to the torso that the armpit skin tears.
+- `sitDrop`: hip drop. Tuned so the lowest rump vertex rests on the floor (`0` to `+0.01`).
+- `sitHindLift`: raises (or lowers, if negative) the hind paw targets. A sitting cat's hind feet lie flat, so the foot mesh can sink below the bone line.
+- `sitUpright`: turns on the upright sit.
+  - `frontPawHalfGap`: paws gathered either side of the chest midline. The midline is the midpoint of the two shoulders, because auto-rigged front legs aren't always centered (Maki's are offset `-0.05` in Z).
+  - `frontPawAhead` (default `0.04`): paws planted just ahead of the shoulder joint, so the front legs stand vertical.
+  - *Straight front legs:* with `sitUpright`, the fixed `sitFrontReach` arm stretch is ignored. Each frame the front arm is scaled to exactly the shoulder-to-paw distance (clamped `0.85`–`1.3`, blended in by `sit`), so the IK has no spare length and the elbow stays locked (about 5°, the IK's `0.999` reach clamp).
+  - `spineCurl`: forward curl of the lumbar spine. A sitting cat's back is curved, not a plank tipped back about the hips; without it the head ends up behind the front paws and the chest juts out (Milky's head was `0.28` behind her paws). The head's gaze stabilization absorbs most of the curl.
+  - `headDown`: lowers the head while sitting, countering the idle chin-up. A raised chin exposes the throat and adds to a puffed-chest look.
+  - `hindForward`: hind paw forward travel (the default sit uses `0.095`). Too small and a long thigh pushes the knee through the floor (Maodie needed `0.2`).
+  - `tailRadius`, `tailFloorY`, `tailCenterX`, `tailStartDeg`: the tail's floor path.
+
+**Tail wrap (`wrapTailOnFloor`):** the path starts at the tail base, drops to the floor at `tailStartDeg` around the hips (0° = straight behind), follows a circle of `tailRadius` around the haunch, and then stretches into an ellipse that reaches just past the front paws at 165°. Each tail bone is aimed at the point on the path one segment length ahead; the last segment's length comes from a `tailTip` marker at the farthest vertex the last tail bone drives. A tail longer than the path keeps going straight along the floor. The wrap is blended in by `sit` (off while airborne, heaving, or bottle-brushed), and the tip sways lazily. Pick `tailRadius` from the sitting haunch footprint plus the tail's thickness, or the tail sinks into the haunch.
+
+**Generic fixes (all cats):**
+- *Front reach top-up:* while sitting, a front paw that still can't reach the floor (left/right auto-rigged legs often differ in length) stretches its arm just enough, up to 8% (`SIT_FRONT_REACH_TOPUP`).
+- *Flat toes:* the posture flex that lays the hind metatarsus flat (sit, loaf, jump coil, upright stand, pee squat) used to rotate the toes up with it, showing the pads. The toe bone is now turned back by the same amount (`LegRig.toeFlat`).
+
+| Cat | `sitPitch` | `sitDrop` | `sitHindLift` | `frontPawHalfGap` / `Ahead` | `spineCurl` | `hindForward` | tail `R` / `startDeg` |
+|---|---|---|---|---|---|---|---|
+| Milky | `0.95` | `0.34` | `0.032` | `0.04` / `0.04` | `0.3` (+ `headDown 0.2`) | `0.15` | `0.25` / `60` |
+| Maki | `0.9` | `0.3` | `0` | `0.045` / `0.04` | `0.2` | `0.15` | `0.22` / `60` |
+| Maodie | `0.85` | `0.28` | `0.01` | `0.045` / `0.04` | `0` | `0.2` | `0.22` / `60` |
+
+Milky originally had `frontPawAhead 0.12` with no `headDown`: the front legs came down from behind a bulging chest and the head was thrown back. A later attempt pushed the paws to `0.18` ahead on top of the 16% `sitFrontReach` stretch. That left the arm longer than the shoulder-to-paw distance, so the IK folded the elbow and the leg read as bent. The straight-leg arm fit and `frontPawAhead 0.04` fixed it; `spineCurl` and `headDown` handle the chest.
+
+### Torso Stretch (Milky, Maki)
+
+The HD sculpts are short and stocky (torso about 1.1× shoulder height), so walking cats looked squashed next to the real, lithe cats in the reference photos. `torsoStretch: { bones, scale }` spreads the listed spine bones (pelvis first, then toward the chest bridge; not the root) along X by `scale` about their midpoint. The hind legs and tail ride back with the pelvis, and the front legs, neck, and head ride forward with the chest. Only skin weighted between those bones stretches; no mesh or bind-matrix data changes, so the shared template is untouched. Each leg's `restTip` is shifted by its spine ancestor's displacement, so gait, jump, and skill paw targets follow the longer body.
+
+The stretch weight is `1 - sit` (alive) or `1 - koProgress` (KO). It eases back to the modeled length when the cat sits or curls up, so the tuned sit poses and the KO curl are unchanged. Both cats use `scale = 1.6`: about `+0.19` model units of waist, giving a torso of about 1.5× shoulder height. The tabby stripes widen slightly over the waist, and Maki's ragged belly fringe stretches a little, but nothing tears. Bones: Milky `tripoSpine_0..2`, Maki `tripoHead_0` (pelvis hub) and `tripoSpine_0`.
+
+Milky's tail is short (~`0.39` model units), so it ends beside her hind paw rather than at the front paws; Maki's and Maodie's longer tails reach the front.
+
+### Seated Hairball Storm (Milky)
+
+Milky's ultimate used to play standing, in a crouch. The back humped up and each thrust dropped the head onto the chest, so it never read as a cat bringing something up. The heave now plays sitting, with the front legs straight and the neck stretched forward.
+
+- **Sitting down:** `cat3d.ts` sits the cat for the whole cast when the active rig's profile has `vomitSit` (`vomitSeated`). Otherwise vomiting blocks the sit, as before. From a stand, the sit spring and the vomit blend settle in about `0.3 s`, inside the `0.6 s` warning phase.
+- **Standing vs seated terms:** the standing crouch terms are weighted by `vStand = vomit · (1 - sit)`. These are the body drop, hind crouch flex, low neck, back hump, and thrust head-drop. The seated terms are weighted by `vSit = vomit · sit`.
+  - Milky has a single lumbar bone (`spine1` is empty), and the standing hump pitches it nose-up. In a sit, that lifted the chest up and back, and every thrust dropped it.
+- **Neck reach:** `bones.neck` and `bones.head` are both `tripoHead_1`, so the neck root `tripoHead_0` (the head bone's parent) was never posed.
+  - The seated pose tips the neck root forward and down by `neckPitch` (default `-1.4`).
+  - It scales the head bone's offset from the neck root by `1 + reach` (default `1.6`). The neck skin stretches and the head pushes out in front of the chest.
+  - The head undoes `neckPitch`, so `headPitch` (default `-0.2`) is the nose's own tilt.
+  - Each heave draws the head back a little on the wind-up (`-0.12 · arch`) and lunges it out on the thrust (`+0.35 · thrust`). The mouth opens as before.
+  - `headReach` restores the head bone's rest offset every frame.
+- **Keep the body upright:** `lean` and `hunch` (both default `0`) tip the body forward, but they lower the shoulders. With `lean = 0.15`, the front elbows folded 64–72°, beyond what the straight-arm sit fit (minimum `0.85` scale) can absorb.
+  - With the defaults, the elbows stay at about 5° through the whole cast, including the mega heave.
+  - The seated thrust only dips the body pitch by `0.035`, half the standing value.
+- **Rest of the pose:** the tail stays wrapped on the floor, and the idle head sway and look-around are switched off during the cast.
+- **Testing:** use harness `pose=vomit&vsit=1&vt=<storm seconds>`. Add `vramp=1` to start the cast from a stand.
 
 ## 6. Hana (Fourth Stylized Cat — Tricolor Calico)
 
