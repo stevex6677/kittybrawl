@@ -34,6 +34,8 @@ export interface QuadrupedLegDef {
   virtualTipOffset?: readonly [number, number, number];
   /** Gait phase offsets (cycles) for [walk, trot, gallop]. */
   offsets: readonly [number, number, number];
+  /** Optional multiplier on sit-pose ankle/hock flex (use <1 when a 3-bone hind chain ends at the knee). */
+  sitFlexScale?: number;
 }
 
 export interface QuadrupedBoneMap {
@@ -87,6 +89,8 @@ export interface QuadrupedGlbProfile {
   koLift: number;
   /** Optional Y rotation (radians) to align the GLB's forward direction with +X. */
   rotY?: number;
+  /** Optional Z translation (model units) applied in rest pose to center an off-axis GLB on Z = 0. */
+  offsetZ?: number;
   /**
    * Optional rest-pose yaw correction (radians about +Y, + turns toward -Z / cat's left)
    * applied once to `bones.neck` on template init to straighten a baked neck twist in the GLB.
@@ -801,6 +805,7 @@ export class QuadrupedGlbRig {
   private backHalfWidth = 0.13;
   private sleepDropY = 0.22;
   private legs: LegRig[] = [];
+  private singleBoneLegs: { def: QuadrupedLegDef; hip: THREE.Bone }[] = [];
 
   // Gait state
   private gaitPhase = 0;
@@ -967,7 +972,7 @@ export class QuadrupedGlbRig {
     // Capture rest-pose data in aligned model space (+X forward, +Y up, +Z right)
     // before attaching to modelPivot (whose scale is localScale).
     const restFrame = new THREE.Group();
-    cloned.position.set(0, 0, 0);
+    cloned.position.set(0, 0, this.profile.offsetZ ?? 0);
     cloned.quaternion.identity();
     if (this.profile.rotY) {
       cloned.rotation.y = this.profile.rotY;
@@ -1108,7 +1113,13 @@ export class QuadrupedGlbRig {
     }
 
     this.legs = [];
+    this.singleBoneLegs = [];
     for (const def of this.profile.legDefs) {
+      if (def.chain.length === 1) {
+        const hip = this.bones.get(def.chain[0]);
+        if (hip) this.singleBoneLegs.push({ def, hip });
+        continue;
+      }
       const hasScap =
         def.front &&
         (def.chain.length >= 5 ||
@@ -2378,7 +2389,7 @@ export class QuadrupedGlbRig {
         dx -= 0.015 * wGallop * amp;
         // Sitting: hock settles onto the floor behind the paw
         // Coil: hocks sink toward the floor to load the haunches
-        flex += 1.15 * sit + 0.35 * loaf + 0.85 * crouch;
+        flex += 1.15 * sit * (def.sitFlexScale ?? 1) + 0.35 * loaf + 0.85 * crouch;
         // Upright: flat-footed like a bear, paws a little wider and under the hips
         dx += 0.03 * rStand;
         flex += 0.45 * rStand;
@@ -2443,6 +2454,18 @@ export class QuadrupedGlbRig {
       leg.dx = dx;
       leg.flex = flex;
       this.solveLeg(leg, sit);
+    }
+    for (const { def, hip } of this.singleBoneLegs) {
+      const off = blend3(def.offsets, wTrot, wGallop);
+      const p = fract(ph + off);
+      const swing = Math.sin(p * Math.PI * 2) * 0.34 * amp;
+      // Tuck single-bone hind leg smoothly backward & compactly into the haunch when sitting/loafing
+      // so the paw never pokes below y = 0 or forward past the front paws
+      const tuck = Math.max(sit, loaf * 0.85, crouch * 0.55);
+      const sitTuck = -1.18 * sit - 0.55 * loaf - 0.45 * crouch;
+      const airSwing = keyed(airU, AIR_KEYS, [0.35, -0.55, -0.25, 0.35, 0.15]) * air;
+      this.rot(hip.name, sitTuck + swing + airSwing, 0, 0);
+      hip.scale.setScalar(1 - 0.22 * tuck);
     }
     this.updateScratcher(rp, dt);
     this.updateLaserGrip(lHold);

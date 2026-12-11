@@ -1,6 +1,6 @@
 # 3D Real-Life Cat Modeling Guide (Nano Banana 3 + Tripo Studio MCP)
 
-This document records how **Milky** was modeled, rigged, animated, and integrated into Kitty Brawl—covering the current **v4 cute-realistic dark-tabby rebuild**, the prior v2 stylized plush build, and the original v1 photo-direct build—and serves as a repeatable playbook for modifying Milky or adding other real-life cats.
+This document records how **Milky** was modeled, rigged, animated, and integrated into Kitty Brawl—covering the current **v3 photorealistic HD v3.5 rebuild (matching Maki v2's HD pipeline)**, the prior v2 stylized plush build, and the original v1 photo-direct build—and serves as a repeatable playbook for modifying Milky or adding other real-life cats.
 
 ---
 
@@ -19,62 +19,61 @@ This document records how **Milky** was modeled, rigged, animated, and integrate
 
 ---
 
-## 2. How Milky v4 (Current Model) Was Built
+## 2. How Milky v3 (Current Model — Photorealistic HD v3.5 Rebuild) Was Built
 
-Milky v2 used an overly smooth, light-grey vinyl-toy aesthetic, while an intermediate v3 realistic-only build leaned too lean/stern next to the rest of the roster. **Milky v4** hits the sweet spot of **realistic velvety short-hair fur & facial detail + irresistibly cute plush cheeks and big golden-olive-green eyes**, matching Milky's true deep dark charcoal-slate mackerel tabby coat from all four reference photos (`IMG_2380.jpg`, `IMG_2381.jpg`, `IMG_2382.jpg`, `IMG_0833.heic` / `ref_photo_face.jpg`) and fitting seamlessly beside Momo, Maki, and Coco.
+Following the exact same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR + `rotY` / `headRestYaw`** pipeline used for **Maki v2**, **Milky v3** replaces the pale smooth vinyl-toy v2 model with a **photorealistic 37K-triangle / 4K-PBR sculpt** built from all four owner reference photos (`IMG_2380.jpg`, `IMG_2381.jpg`, `IMG_2382.jpg`, `IMG_0833.heic` / `ref_photo_face.jpg`). Compared to Smart Mesh P2 (which stylized/distorted facial features), **HD v3.5** faithfully preserves Milky's sweet realistic face, golden-olive-green eyes, terracotta nose, muted dusty-pink inner ears, sculpted short-hair fur strands, and deep dark charcoal-slate mackerel tabby coat.
 
 ### Step 1 — Reference Photos (`references/cats/milky/`)
 - **`IMG_2380.jpg`:** Outdoor 3/4 right-side walking shot (dark slate-grey coat tone, blended charcoal mackerel tabby stripes, upright boldly ringed tail, cozy healthy shorthair build).
-- **`IMG_0833.heic` (`concepts/ref_photo_face.jpg`):** Indoor close-up portrait (adorable round cheeks, big golden-olive-green eyes, dusty terracotta-pink nose, creamy whisker pads & eye rings, crisp forehead `"M"` and cheek mascara streaks, muted dusty-pink inner ears).
+- **`IMG_0833.heic` (`concepts/ref_photo_face.jpg`):** Indoor close-up portrait (sweet natural shorthair face, big golden-olive-green eyes, dusty terracotta-pink nose, creamy muzzle & eye rings, crisp forehead `"M"` and cheek mascara streaks, muted dusty-pink inner ears).
 - **`IMG_2381.jpg` & `IMG_2382.jpg`:** Front and back cross-checks (deep charcoal-slate back/spine, dark outer ears, bold upper-chest necklaces, warm cream-taupe undercoat ticking).
 
-### Step 2 — Cute-Realistic Neutral-Stance Concept & Cutout
-- Generated a cute-realistic 3D CGI studio concept (`concepts/concept_v6_cute_realistic_dark.jpg`) via Nano Banana referencing `ref_photo_face.jpg`, `IMG_2380.jpg`, and Momo's silky fur style benchmark (`momo/concepts/concept_v1_plush.jpg`): velvety realistic short-hair fur grain, deep dark charcoal-slate grey tabby coat, plush round cheeks, bright golden-olive eyes, zero collar, zero floating whisker wires, neutral symmetric 4-paw stance on `#FFFFFF`.
-- Cut out via Apple Vision (`VNGenerateForegroundInstanceMaskRequest`) and square-padded to `1018×1018` transparent sRGB PNG (`preprocessed/milky_v6_cute_realistic_padded.png`).
+### Step 2 — Photorealistic ~20° Front-3/4 Studio Concept & Cutout
+- Generated a clean whisker-free ~20–25° front-3/4 studio photograph (`concepts/concept_v7_front34_realistic_dark.jpg`) via Nano Banana matching Maki v2's exact front-3/4 camera angle (`maki/concepts/concept_v2_realistic_clean.jpg`) and Milky's real face & dark charcoal-slate mackerel tabby coat (`ref_photo_face.jpg`, `IMG_2380.jpg`, `IMG_2381.jpg`, `IMG_2382.jpg`). Keeping the input near front-3/4 (instead of a 55° side profile) ensures symmetric eyes, natural cheeks, aligned front legs, and a clean sitting silhouette.
+- Cut out via Apple Vision (`VNGenerateForegroundInstanceMaskRequest`) and square-padded to `1038×1038` transparent sRGB PNG (`preprocessed/milky_v7_front34_padded.png`).
 
-### Step 3 — Tripo Smart Mesh P2 (35K Tris + 4K PBR), Rigging & Export
+### Step 3 — Tripo HD v3.5 (50K Tris + 4K PBR, Matching Maki v2), Rigging & Export
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
-| **1. Smart Mesh + 4K PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 35000`, `symmetry: true`, `texture: true`, `texture_quality: "detailed"`, `pbr: true`, `delight: true` | `01a26383-edfc-745c-8cb2-da5b02b7a920` | **Base Model ID:** `01a26385-72da-7dc4-b54f-c5fb2eab74b4` |
-| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a26386-32d2-709d-9b00-e3de9ebb16ec` | **Rigged Model ID:** `01a26386-cb6e-73cd-8985-67e05c02ea0c` |
-| **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "milky"` | `01a26387-071d-716c-bf50-3cbf3d70f2ae` | **Export ID:** `01a26387-2bea-74b4-b6fc-95ea78158ccd` (Meshopt `.glb`, downloaded to `public/models/milky.glb`) |
+| **1. HD Mesh + 4K PBR** | `tripo_image_to_model` | `family: "hd"`, `model_version: "v3.5-20261108"`, `geometry_quality: "standard"`, `face_limit: 50000`, `texture: true`, `texture_quality: "detailed"` (4K), `pbr: true`, `delight: true` | `01a263a1-7325-7020-b10b-e9f13c19e664` | **Base Model ID:** `01a263a3-205d-7ad2-abff-c6a65651fc40` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a263a4-3d0f-78df-94c1-2ef4c2901c61` | **Rigged Model ID:** `01a263a4-7cbf-7c5a-ad85-76980c098623` |
+| **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "milky"` | `01a263a6-16b7-7737-96e5-41d1d0490ae9` | **Export ID:** `01a263a6-3c2e-7a9d-b70c-317c11743162` (Meshopt `.glb`, downloaded to `public/models/milky.glb`) |
 
 #### Final Asset Specifications (`public/models/milky.glb` & `public/models/milky-portrait.png`)
 | Property | Value |
 |---|---|
-| File size | `6.7 MB` (`6,999,612` bytes) |
+| File size | `7.9 MB` (`8,285,120` bytes) |
 | glTF Extensions | `KHR_mesh_quantization`, `EXT_meshopt_compression` |
-| Geometry | 1 skinned mesh (`tripo_node_01a26387-071d-716c-bf50-3cbf3d70f2ae`), `36,482` vertices, `34,003` triangles |
-| Textures | 4K sRGB Albedo (`JPEG`), 4K Normal (`JPEG`), Metallic/Roughness (`JPEG`); `disableMipmaps: true` at runtime |
-| Rest bounding box | `X ∈ [-0.500, +0.500]` (`1.0` model unit nose-to-tail-tip), `Y ∈ [0, 0.818]` (paws at `y = 0`, ear tips `0.719`, tail tip `0.818`), `Z ∈ [-0.190, +0.190]` (plush cheeks `0.190`, torso `0.146`) |
-| Coordinate orientation | Canonical **`+X` forward** (`+Y` up, `+Z` right), `rotY = 0`; naturally plump spherical head (no `faceRound` override needed) |
-| Skeleton | `52` symmetric bones, zero baked clips, full bilateral 3-bone `earL`/`earR` articulation. One orphaned left-ear vertex bound to `neutral_bone` is automatically rebound to its nearest ear bone via `stripRemoteBoneWeights` |
-| Portrait | `public/models/milky-portrait.png` (`700×600` Retina transparent studio render sitting upright, matching Momo/Maki/Coco's pose, framing, and bottom margin) |
+| Geometry | 1 skinned mesh (`tripo_node_01a263a6-16b7-7737-96e5-41d1d0490ae9`), `29,262` vertices, `49,270` triangles |
+| Textures | `4096×4096` BaseColor / Normal / Roughness-Metallic PBR maps (`JPEG`); `disableMipmaps: true` at runtime |
+| Rest bounding box & orientation | Aligned forward along **`+X`** via `rotY = -0.18` (`-10.3°`), centered on `Z = 0` via `offsetZ = 0.055`, plus `headRestYaw = 0.43` (`+24.6°` one-time rest-pose skull yaw correction in `QuadrupedGlbRig` so torso, front paws, and face align dead straight along `+X`, matching Maki v2). Aligned spans: `Y ∈ [0, 1.000]` (ear tips `0.923`, tail tip `1.000`), torso half-width `0.199`. True anatomical 3D head depth — no `faceRound` vertex warp needed. |
+| Skeleton | `32` bones, zero baked clips, bilateral articulated ears (`earL = bone_7`, `earR = bone_8`). 64 stray front-paw vertices weighted to `tripo1_Left_Limb_3` are cleanly stripped via `stripRemoteBoneWeights`. |
+| Portrait | `public/models/milky-portrait.png` (`700×600` Retina transparent studio render of the HD v3.5 rigged 3D model sitting straight upright, matching `maki-portrait.png`'s exact elevation, scale, tail sweep, and framing) |
 
 ---
 
 ## 3. Runtime Rig, IK & Procedural Animation (`src/render3d/milkyGlb.ts`)
 
 ### Bone Remapping (Verified by 3D Rest Coordinates)
-Three.js `GLTFLoader` strips `:` from Tripo's `tripo::` names. `src/render3d/milkyGlb.ts` maps bones **by verified 3D rest position**:
+Three.js `GLTFLoader` strips `:` from Tripo's `tripo::` names. `src/render3d/milkyGlb.ts` maps bones **by verified 3D rest position** after `rotY = -0.18`, `offsetZ = 0.055`, and `headRestYaw = 0.43`:
 
 | Logical Role | Sanitized Three.js Bone Name(s) | Notes |
 |---|---|---|
-| Root | `tripoRoot` | Floor origin `(0, 0.036, 0)`; directly parents lumbar spine, both hind legs, and tail |
-| Spine | `tripoSpine_0` (`spine0` lumbar), `tripoSpine_1` (`spine1` mid-back) | `tripo0_Right_Limb_0` is the chest bridge carrying both front legs and neck |
-| Neck / Head / Nose | `tripoHead_0` (neck), `tripoHead_2` (skull pivot), `bone_22` (`noseOffset: [-0.044, -0.002, 0.002]`) | Decoupled from chest bridge; mouth/tongue anchors cleanly inside snout |
-| Ears (`earL` / `earR`) | `bone_10` (`-Z` chain `bone_10..12`), `tripoHead_4` (`+Z` chain `tripoHead_4..6`) | Full 3-bone symmetric ear chains for airplane-ear flattening |
-| Tail (base → tip) | `tripoTail_0..6`, **`tripo1_Left_Limb_0`** | Pure 8-segment plush tail chain parented directly to `tripoRoot` |
-| Front Left (`FL`, `-Z`) | `bone_25` .. `bone_29` | Complete 5-bone `[scapula, shoulder, elbow, wrist, toe]` chain |
-| Front Right (`FR`, `+Z`) | `bone_30` .. `bone_34` | Exact mirror 5-bone `[scapula, shoulder, elbow, wrist, toe]` chain |
-| Hind Left (`HL`, `-Z`) | `tripo0_Left_Limb_0` .. `tripo0_Left_Limb_3` | Complete 4-bone `[hip, knee, hock, paw]` chain |
-| Hind Right (`HR`, `+Z`) | `tripo1_Right_Limb_0` .. `tripo1_Right_Limb_3` | Exact mirror 4-bone `[hip, knee, hock, paw]` chain |
+| Root | `tripoRoot` | Floor origin `(0, 0.025, 0)`; parents pelvis (`tripoSpine_0`), tail, and both hind legs |
+| Spine | `tripoSpine_1` (`spine0` lumbar), `spine1 = ''` | `tripoSpine_2` is the chest bridge carrying both front legs and `tripoHead_0` |
+| Neck / Head / Nose | `neck = head = tripoHead_1` (skull pivot straightened by `headRestYaw`), `bone_9` (`noseOffset: [-0.045, -0.025, 0]`) | Decoupled from chest bridge; mouth/tongue anchors cleanly inside snout |
+| Ears (`earL` / `earR`) | `bone_7` (`-Z`), `bone_8` (`+Z`) | Aligned to identical X (`0.333`) after `headRestYaw` |
+| Tail (base → tip) | `tripoTail_0..2` | 3-segment upright ringed tail chain (skipping pelvis hub `bone_22` so tail curls smoothly along the floor when sitting) |
+| Front Left (`FL`, `-Z`) | `tripo0_Left_Limb_0..3` | Complete 4-bone `[shoulder, elbow, wrist, ankle]` chain (child `tripo0_Left_Limb_4` toe rides along) |
+| Front Right (`FR`, `+Z`) | `tripo0_Right_Limb_0..3` | Complete 4-bone `[shoulder, elbow, wrist, ankle]` chain (child `tripo0_Right_Limb_4` toe rides along) |
+| Hind Left (`HL`, `-Z`) | `tripo1_Left_Limb_0..3` | Complete 4-bone `[hip, knee, hock, paw]` chain (`stripRemoteBoneWeights` removes 64 stray front-paw verts) |
+| Hind Right (`HR`, `+Z`) | `tripo1_Right_Limb_0` | Single-bone hip chain driven by `QuadrupedGlbRig.singleBoneLegs` fallback (smooth gait swing + compact haunch tuck on sit) |
 
 ### Scale, Framing & Material Tuning
-- **Scale (`src/render3d/milkyGlb.ts` & `src/render3d/cat3d.ts`):** `MILKY_LOCAL_SCALE = 60` inside `poseRoot` (`CAT_SCALE = 1.31`), matching Momo's `60` scale & `0.71` ear height; `MILKY_KO_LIFT = 0.178 * MILKY_LOCAL_SCALE` rests her flank flush on the floor after the `90°` KO roll.
+- **Scale (`src/render3d/milkyGlb.ts` & `src/render3d/cat3d.ts`):** `MILKY_LOCAL_SCALE = 47` inside `poseRoot` (`CAT_SCALE = 1.31`), aligning Milky's ear height (`43.4`) and tail height (`47.0`) cleanly beside Maki v2 (`43.7` / `49.0`) and Momo (`43.5`); `MILKY_KO_LIFT = 0.195 * MILKY_LOCAL_SCALE` rests her flank flush on the floor after the `90°` KO roll.
 - **Overhead HUD (`src/render3d/overlay2d.ts`):** `overheadHeight = p.z + 78 + 8 * sit` for Milky when alive so the floating HP bar clears her ears both while running and while sitting upright.
-- **Dark Velvety Fur Shading:** `MilkyGlbRig` forces `metalness = 0`, `metalnessMap = null`, `roughnessMap = null`, `roughness = 0.80`, `normalScale = 0.72` (soft velvety 4K fur texture without harshness), `disableMipmaps: true`, and cool dark-slate linear albedo balance `RGB(0.90, 0.91, 0.95)` so her deep dark charcoal-grey coat stays faithful to the reference photos under ACES Filmic lighting without washing out.
+- **Photorealistic Dark Tabby Shading (Matching Maki v2):** `MilkyGlbRig` forces `metalness = 0`, `metalnessMap = null`, `roughnessMap = null`, `roughness = 0.86`, `normalScale = 0.90`, `disableMipmaps: true`, `sitFrontReach = 0.16`, `sitDrop = 0.26`, and cool dark-slate linear albedo balance `RGB(0.88, 0.90, 0.94)` so her deep dark charcoal-grey mackerel tabby coat matches her real reference photos under ACES Filmic lighting.
 
 ### Procedural Locomotion, IK & Jump Architecture
 Every frame resets all 49 bones to the symmetric bind pose, then layers:
