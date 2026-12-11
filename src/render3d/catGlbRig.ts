@@ -87,6 +87,11 @@ export interface QuadrupedGlbProfile {
   koLift: number;
   /** Optional Y rotation (radians) to align the GLB's forward direction with +X. */
   rotY?: number;
+  /**
+   * Optional rest-pose yaw correction (radians about +Y, + turns toward -Z / cat's left)
+   * applied once to `bones.neck` on template init to straighten a baked neck twist in the GLB.
+   */
+  headRestYaw?: number;
   /** Linear RGB multiplier on albedo texture to match the bright diorama lighting. */
   albedoLift?: readonly [number, number, number];
   /** Optional roughness override (default 0.82). */
@@ -970,6 +975,16 @@ export class QuadrupedGlbRig {
     cloned.scale.setScalar(1);
     restFrame.add(cloned);
     restFrame.updateMatrixWorld(true);
+
+    if (this.profile.headRestYaw) {
+      const neckBone = this.bones.get(this.profile.bones.neck);
+      if (neckBone && neckBone.parent) {
+        this.qSceneInv.identity();
+        this.rotModel(neckBone, 0, this.profile.headRestYaw, 0);
+        this.restQuats.set(neckBone, neckBone.quaternion.clone());
+        restFrame.updateMatrixWorld(true);
+      }
+    }
 
     for (const mesh of meshes) {
       mesh.castShadow = true;
