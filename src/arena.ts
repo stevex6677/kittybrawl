@@ -74,8 +74,10 @@ export const ARENA_MAPS: ArenaMap[] = [
         jumpable: true,
         surfaceHeight: 42,
       },
-      // West mid-century lounge armchair facing east toward the coffee table (solid backrest wall + jumpable seat)
+      // West mid-century lounge armchair facing east toward the coffee table (solid backrest + armrests + jumpable seat)
       { x: 224, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false },
+      { x: 256, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false },
+      { x: 256, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false },
       {
         x: 256,
         y: 368,
@@ -86,7 +88,7 @@ export const ARENA_MAPS: ArenaMap[] = [
         jumpable: true,
         surfaceHeight: 46,
       },
-      // East mid-century lounge armchair facing west toward the coffee table (jumpable seat + solid backrest wall)
+      // East mid-century lounge armchair facing west toward the coffee table (jumpable seat + solid backrest + armrests)
       {
         x: 836,
         y: 368,
@@ -97,8 +99,10 @@ export const ARENA_MAPS: ArenaMap[] = [
         jumpable: true,
         surfaceHeight: 46,
       },
+      { x: 836, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false },
+      { x: 836, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false },
       { x: 944, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false },
-      // Hero 3-seater plush teal sofa facing NORTH directly at the coffee table & TV (jumpable seat + solid backrest wall)
+      // Hero 3-seater plush teal sofa facing NORTH directly at the coffee table & TV (jumpable seat + solid backrest & armrests)
       {
         x: 416,
         y: 612,
@@ -109,6 +113,8 @@ export const ARENA_MAPS: ArenaMap[] = [
         jumpable: true,
         surfaceHeight: 48,
       },
+      { x: 416, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false },
+      { x: 764, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false },
       { x: 416, y: 724, w: 368, h: 32, kind: 'wall', prop: 'sofa-back-collider', jumpable: false },
     ],
   },
@@ -360,6 +366,34 @@ export function resolveCircleRectCollision(
   }
 
   return true;
+}
+
+/**
+ * Resolves a quadruped cat's body circle AND optional forward head/snout circle against an AABB.
+ * Keeping lateral width at `radius` preserves smooth navigation through corridors while the forward
+ * head circle prevents noses from clipping into sofa armrests, backrests, furniture rims, and walls.
+ */
+export function resolveCatRectCollision(
+  pos: Vec2,
+  vel: Vec2,
+  radius: number,
+  facingAngle: number,
+  headOffset: number,
+  headRadius: number,
+  rect: RectObstacle
+): boolean {
+  let hit = resolveCircleRectCollision(pos, vel, radius, rect);
+  if (headOffset > 0 && headRadius > 0) {
+    const hx = pos.x + Math.cos(facingAngle) * headOffset;
+    const hy = pos.y + Math.sin(facingAngle) * headOffset;
+    const headPos: Vec2 = { x: hx, y: hy };
+    if (resolveCircleRectCollision(headPos, vel, headRadius, rect)) {
+      pos.x += headPos.x - hx;
+      pos.y += headPos.y - hy;
+      hit = true;
+    }
+  }
+  return hit;
 }
 
 export interface FurnitureSurfaceInfo {

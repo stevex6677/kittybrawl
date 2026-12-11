@@ -6,6 +6,7 @@ import {
   getFurnitureSurfaces,
   getJumpableSurfaceAt,
   getNearestOpenEdgeDir,
+  resolveCatRectCollision,
   resolveCircleRectCollision,
   segmentIntersectsRect,
 } from './arena';
@@ -206,10 +207,22 @@ export const JUMP_CROUCH_DURATION = 0.06;
 export const JUMP_LAND_DURATION = 0.12;
 const JUMP_LAND_STICK_TIME = 0.025;
 const JUMP_LEDGE_SNAP_MARGIN = 10;
-const JUMP_SUPPORT_EDGE_PAD = 6;
+/**
+ * Inset (negative pad) from jumpable furniture AABB edges so cats' paws stay on the
+ * beveled cushion/tabletop rim instead of hovering in mid-air past the edge.
+ */
+const JUMP_SUPPORT_EDGE_PAD = -10;
 const JUMP_OVER_CAT_CLEARANCE = 34;
 
 const PLAYER_RADIUS = 22;
+/**
+ * Forward head/snout collision circle for quadruped cats (world units).
+ * Cat torso/flanks fit within PLAYER_RADIUS (22), while the snout extends ~36–39 units ahead
+ * along `facingAngle`. Checking this narrower forward circle stops noses from clipping into
+ * sofa armrests, backrests, furniture edges, and walls without widening lateral corridor width.
+ */
+const CAT_HEAD_COLLISION_OFFSET = 18;
+const CAT_HEAD_COLLISION_RADIUS = 17;
 const BOMB_RADIUS = 20;
 const TREAT_RADIUS = 17;
 const BOX_RADIUS = 19;
@@ -1026,34 +1039,54 @@ export class GameEngine {
       this.wallBumpCooldown[p.id] = Math.max(0, this.wallBumpCooldown[p.id] - dt);
       const vx = p.vel.x;
       const vy = p.vel.y;
+      const useHeadCollider =
+        p.skillActive !== 'scratcher-rampage' && p.skillActive !== 'roomba-ride';
+      const headScale = p.radius / PLAYER_RADIUS;
+      const headOffset = useHeadCollider ? CAT_HEAD_COLLISION_OFFSET * headScale : 0;
+      const headRadius = useHeadCollider ? CAT_HEAD_COLLISION_RADIUS * headScale : 0;
       let bumped = false;
       let bumpedSolid = false;
-      for (const obs of this.arena.obstacles) {
-        // Cats high enough to clear a jumpable furniture piece—or mid-vault onto a verified
-        // jumpable target / over a low sofa or armchair backrest—pass smoothly without snagging
-        const vaultingOntoJumpable =
-          p.jumpPhase === 'airborne' &&
-          p.jumpAirDuration > 0 &&
-          p.jumpTargetZ > 0 &&
-          obs.jumpable;
-        const clearingVaultBarrier =
-          obs.vaultHeight !== undefined &&
-          p.jumpPhase === 'airborne' &&
-          p.jumpAirDuration > 0 &&
-          p.jumpVaultHeight >= obs.vaultHeight;
-        if (
-          vaultingOntoJumpable ||
-          clearingVaultBarrier ||
-          (obs.jumpable &&
-            obs.surfaceHeight !== undefined &&
-            p.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN)
-        ) {
-          continue;
+      for (let pass = 0; pass < 2; pass++) {
+        let passHit = false;
+        for (const obs of this.arena.obstacles) {
+          // Cats high enough to clear a jumpable furniture piece—or mid-vault onto a verified
+          // jumpable target / over a low sofa or armchair backrest—pass smoothly without snagging
+          const vaultingOntoJumpable =
+            p.jumpPhase === 'airborne' &&
+            p.jumpAirDuration > 0 &&
+            p.jumpTargetZ > 0 &&
+            obs.jumpable;
+          const clearingVaultBarrier =
+            obs.vaultHeight !== undefined &&
+            p.jumpPhase === 'airborne' &&
+            p.jumpAirDuration > 0 &&
+            p.jumpVaultHeight >= obs.vaultHeight;
+          if (
+            vaultingOntoJumpable ||
+            clearingVaultBarrier ||
+            (obs.jumpable &&
+              obs.surfaceHeight !== undefined &&
+              p.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN)
+          ) {
+            continue;
+          }
+          if (
+            resolveCatRectCollision(
+              p.pos,
+              p.vel,
+              p.radius,
+              p.facingAngle,
+              headOffset,
+              headRadius,
+              obs
+            )
+          ) {
+            bumped = true;
+            passHit = true;
+            if (!obs.jumpable) bumpedSolid = true;
+          }
         }
-        if (resolveCircleRectCollision(p.pos, p.vel, p.radius, obs)) {
-          bumped = true;
-          if (!obs.jumpable) bumpedSolid = true;
-        }
+        if (!passHit) break;
       }
       if (bumped) {
         if (Math.abs(p.vel.x) < 1e-3) {
@@ -1091,22 +1124,36 @@ export class GameEngine {
 
       // Solid collision with Automatic Feeder tower body (cats walk around it; high jumps clear it)
       if (p.z < 60) {
-        const fdx = p.pos.x - this.feeder.pos.x;
-        const fdy = p.pos.y - this.feeder.pos.y;
-        const minFDist = p.radius + this.feeder.bodyRadius;
-        const fDistSq = fdx * fdx + fdy * fdy;
-        if (fDistSq > 1e-6 && fDistSq < minFDist * minFDist) {
-          const dist = Math.sqrt(fDistSq);
-          const nx = fdx / dist;
-          const ny = fdy / dist;
-          const overlap = minFDist - dist;
-          p.pos.x += nx * overlap;
-          p.pos.y += ny * overlap;
-          const vn = p.vel.x * nx + p.vel.y * ny;
-          if (vn < 0) {
-            p.vel.x -= vn * nx;
-            p.vel.y -= vn * ny;
+        const resolveFeederCircle = (cx: number, cy: number, r: number): { dx: number; dy: number } => {
+          const fdx = cx - this.feeder.pos.x;
+          const fdy = cy - this.feeder.pos.y;
+          const minFDist = r + this.feeder.bodyRadius;
+          const fDistSq = fdx * fdx + fdy * fdy;
+          if (fDistSq > 1e-6 && fDistSq < minFDist * minFDist) {
+            const dist = Math.sqrt(fDistSq);
+            const nx = fdx / dist;
+            const ny = fdy / dist;
+            const overlap = minFDist - dist;
+            const vn = p.vel.x * nx + p.vel.y * ny;
+            if (vn < 0) {
+              p.vel.x -= vn * nx;
+              p.vel.y -= vn * ny;
+            }
+            return { dx: nx * overlap, dy: ny * overlap };
           }
+          return { dx: 0, dy: 0 };
+        };
+        const bodyPush = resolveFeederCircle(p.pos.x, p.pos.y, p.radius);
+        p.pos.x += bodyPush.dx;
+        p.pos.y += bodyPush.dy;
+        if (headOffset > 0 && headRadius > 0) {
+          const headPush = resolveFeederCircle(
+            p.pos.x + Math.cos(p.facingAngle) * headOffset,
+            p.pos.y + Math.sin(p.facingAngle) * headOffset,
+            headRadius
+          );
+          p.pos.x += headPush.dx;
+          p.pos.y += headPush.dy;
         }
       }
       // Soft low rim collision with the feeder's food bowl so grounded cats stand around the bowl instead of inside the kibble
@@ -2210,20 +2257,28 @@ export class GameEngine {
             probe.y <= obs.y + obs.h
         );
         if (hitObs && hitObs.surfaceHeight !== undefined) {
-          // Step comfortably past the rim (and clear of any backrest) inside the walkable surface
+          // Step comfortably past the rim (and cleanly clear of any armrests/backrests) inside the walkable surface
           const inset = Math.min(28, hitObs.w * 0.35, hitObs.h * 0.35);
           const rawX = probe.x + cx * 34;
           const rawY = probe.y + cy * 34;
-          const tx = Math.max(
-            hitObs.x + inset,
-            Math.min(hitObs.x + hitObs.w - inset, rawX)
-          );
-          const ty = Math.max(
-            hitObs.y + inset,
-            Math.min(hitObs.y + hitObs.h - inset, rawY)
-          );
-          const landing = { x: tx, y: ty };
-          if (!isSolidBlocked(landing)) {
+          const landing: Vec2 = {
+            x: Math.max(hitObs.x + inset, Math.min(hitObs.x + hitObs.w - inset, rawX)),
+            y: Math.max(hitObs.y + inset, Math.min(hitObs.y + hitObs.h - inset, rawY)),
+          };
+          const zeroVel: Vec2 = { x: 0, y: 0 };
+          for (let iter = 0; iter < 2; iter++) {
+            for (const obs of this.arena.obstacles) {
+              if (!obs.jumpable) {
+                resolveCircleRectCollision(landing, zeroVel, p.radius + 2, obs);
+              }
+            }
+          }
+          const onHitObs =
+            landing.x >= hitObs.x - JUMP_SUPPORT_EDGE_PAD &&
+            landing.x <= hitObs.x + hitObs.w + JUMP_SUPPORT_EDGE_PAD &&
+            landing.y >= hitObs.y - JUMP_SUPPORT_EDGE_PAD &&
+            landing.y <= hitObs.y + hitObs.h + JUMP_SUPPORT_EDGE_PAD;
+          if (onHitObs && !isSolidBlocked(landing)) {
             return { pos: landing, z: hitObs.surfaceHeight, vaultHeight: rayVaultH };
           }
         }
@@ -2249,16 +2304,20 @@ export class GameEngine {
 
         const surfHere = getJumpableSurfaceAt(this.arena, probe, 2);
         if (surfHere === 0) {
-          // Land comfortably past the furniture rim / backrest on the open floor
-          const extra = rayVaultH > 0 ? 18 : 30;
-          const floorSpot = { x: probe.x + cx * extra, y: probe.y + cy * extra };
-          if (
-            !isSolidBlocked(floorSpot) &&
-            getJumpableSurfaceAt(this.arena, floorSpot, 4) === 0
-          ) {
-            return { pos: floorSpot, z: 0, vaultHeight: rayVaultH };
+          // Land comfortably past the furniture rim / backrest on the open floor so body & head never clip the edge
+          const clearSteps = rayVaultH > 0 ? [32, 24] : [38, 28];
+          for (const extra of clearSteps) {
+            const floorSpot = { x: probe.x + cx * extra, y: probe.y + cy * extra };
+            if (
+              !isSolidBlocked(floorSpot) &&
+              getJumpableSurfaceAt(this.arena, floorSpot, p.radius) === 0
+            ) {
+              return { pos: floorSpot, z: 0, vaultHeight: rayVaultH };
+            }
           }
-          return { pos: probe, z: 0, vaultHeight: rayVaultH };
+          if (getJumpableSurfaceAt(this.arena, probe, p.radius) === 0) {
+            return { pos: probe, z: 0, vaultHeight: rayVaultH };
+          }
         }
       }
     }
@@ -2326,8 +2385,58 @@ export class GameEngine {
         p.jumpAirGravity = 0;
         p.jumpVaultHeight = 0;
         p.jumpTargetZ = 0;
-        p.jumpAirVel = { x: p.selfVel.x * 0.7, y: p.selfVel.y * 0.7 };
-        p.vz = -this.config.jumpGravity * dt;
+
+        // Give a crisp, natural feline step-off hop away from the ledge rim so the cat clears
+        // the sofa/table/armchair edge cleanly instead of dropping straight through the cushion!
+        const edgeInset = Math.max(0, -JUMP_SUPPORT_EDGE_PAD);
+        let outX = 0;
+        let outY = 0;
+        let bestDistSq = Infinity;
+        for (const obs of this.arena.obstacles) {
+          if (!obs.jumpable || !obs.surfaceHeight) continue;
+          if (Math.abs(obs.surfaceHeight - p.z) > 6) continue;
+          const minX = obs.x + edgeInset;
+          const maxX = obs.x + obs.w - edgeInset;
+          const minY = obs.y + edgeInset;
+          const maxY = obs.y + obs.h - edgeInset;
+          const clampedX = Math.max(minX, Math.min(maxX, p.pos.x));
+          const clampedY = Math.max(minY, Math.min(maxY, p.pos.y));
+          const dx = p.pos.x - clampedX;
+          const dy = p.pos.y - clampedY;
+          const dSq = dx * dx + dy * dy;
+          if (dSq > 1e-4 && dSq < bestDistSq && dSq <= (p.radius + 32) * (p.radius + 32)) {
+            bestDistSq = dSq;
+            const d = Math.sqrt(dSq);
+            outX = dx / d;
+            outY = dy / d;
+          }
+        }
+
+        let airVx = p.selfVel.x * 0.75;
+        let airVy = p.selfVel.y * 0.75;
+        let hopVz = -this.config.jumpGravity * dt;
+
+        if (outX !== 0 || outY !== 0) {
+          // Verify the immediate step-off lane isn't blocked by a solid wall
+          const probe = { x: p.pos.x + outX * 36, y: p.pos.y + outY * 36 };
+          const wallBlocked = this.arena.obstacles.some(
+            (obs) => !obs.jumpable && circleIntersectsRect(probe, p.radius * 0.85, obs)
+          );
+          if (!wallBlocked) {
+            const minOutSpeed = 255;
+            const curOut = (airVx + p.knockbackVel.x) * outX + (airVy + p.knockbackVel.y) * outY;
+            if (curOut < minOutSpeed) {
+              const boost = minOutSpeed - curOut;
+              airVx += outX * boost;
+              airVy += outY * boost;
+            }
+            // Small ~6px feline lip-clearance hop keeps paws above surfaceHeight until body clears the rim
+            hopVz = 155;
+          }
+        }
+
+        p.jumpAirVel = { x: airVx, y: airVy };
+        p.vz = hopVz;
       } else {
         p.z = supportZ;
         p.vz = 0;
@@ -4004,7 +4113,7 @@ export class GameEngine {
       pos.x = fallback.x;
       pos.y = fallback.y;
     }
-    const groundZ = getJumpableSurfaceAt(this.arena, pos, PLAYER_RADIUS * 0.5);
+    const groundZ = getJumpableSurfaceAt(this.arena, pos, JUMP_SUPPORT_EDGE_PAD);
     return { pos, groundZ };
   }
 
@@ -4368,7 +4477,7 @@ export class GameEngine {
       cs.pos.y += cs.vel.y * dt;
 
       // Vertical jump & gravity integration
-      const surfZ = getJumpableSurfaceAt(this.arena, cs.pos, cs.radius * 0.45);
+      const surfZ = getJumpableSurfaceAt(this.arena, cs.pos, JUMP_SUPPORT_EDGE_PAD);
       cs.groundZ = surfZ;
       if (cs.jumpPhase === 'airborne' || cs.z > surfZ + 0.5) {
         cs.jumpAirElapsed += dt;
@@ -4389,11 +4498,27 @@ export class GameEngine {
       const wallPad = cs.radius + 4;
       cs.pos.x = Math.max(wallPad, Math.min(this.arena.width - wallPad, cs.pos.x));
       cs.pos.y = Math.max(wallPad, Math.min(this.arena.height - wallPad, cs.pos.y));
-      for (const obs of this.arena.obstacles) {
-        if (obs.jumpable && obs.surfaceHeight !== undefined && cs.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN) {
-          continue;
+      for (let pass = 0; pass < 2; pass++) {
+        let passHit = false;
+        for (const obs of this.arena.obstacles) {
+          if (obs.jumpable && obs.surfaceHeight !== undefined && cs.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN) {
+            continue;
+          }
+          if (
+            resolveCatRectCollision(
+              cs.pos,
+              cs.vel,
+              cs.radius,
+              cs.facingAngle,
+              CAT_HEAD_COLLISION_OFFSET,
+              CAT_HEAD_COLLISION_RADIUS,
+              obs
+            )
+          ) {
+            passHit = true;
+          }
         }
-        resolveCircleRectCollision(cs.pos, cs.vel, cs.radius, obs);
+        if (!passHit) break;
       }
 
       // Evaluate clone active Paw Swipe hit on opponent!
@@ -5026,7 +5151,7 @@ export class GameEngine {
         y: p.pos.y + Math.sin(p.facingAngle) * BUNNY_KICK.whiffLungeDist,
       };
       aimPos = this.clampOutsideSolid(rawAim, p.radius);
-      aimZ = getJumpableSurfaceAt(this.arena, aimPos);
+      aimZ = getJumpableSurfaceAt(this.arena, aimPos, JUMP_SUPPORT_EDGE_PAD);
     }
 
     this.bunnyState[p.id] = {
@@ -5058,7 +5183,7 @@ export class GameEngine {
     p.bunnyKickTarget = null;
     p.bunnyKickWhiffCount += 1;
     st.whiffWhooshesDone = 0;
-    p.groundZ = getJumpableSurfaceAt(this.arena, p.pos);
+    p.groundZ = getJumpableSurfaceAt(this.arena, p.pos, JUMP_SUPPORT_EDGE_PAD);
     p.z = p.groundZ;
     p.vz = 0;
     p.skillDuration = p.skillTimer + BUNNY_KICK.whiffDur + BUNNY_KICK.recoverDur;

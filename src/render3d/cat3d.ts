@@ -1835,7 +1835,7 @@ export class PlushCat3D {
     const cfg = engine.config;
 
     const floorSurfaceY = getArenaSurfaceY(engine.arena.id, p.pos.x, p.pos.y);
-    const furnBelowY = getJumpableSurfaceAt(engine.arena, p.pos, 4);
+    const furnBelowY = getJumpableSurfaceAt(engine.arena, p.pos, -6);
     const shadowSurfaceY =
       p.groundZ > 0
         ? p.groundZ

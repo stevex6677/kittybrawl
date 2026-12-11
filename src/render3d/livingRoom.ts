@@ -1471,17 +1471,17 @@ export class LivingRoomScene3D implements IArenaScene3D {
         sheenColor: new THREE.Color('#ffd9c8'),
       })
     );
-    const pleatGeo = this.track(new THREE.CylinderGeometry(4.5, 5.5, drapeH, 12));
-    const ringGeo = this.track(new THREE.TorusGeometry(2.6, 0.55, 8, 14));
+    const pleatGeo = this.track(new THREE.CylinderGeometry(4.2, 5.0, drapeH, 12));
+    const ringGeo = this.track(new THREE.TorusGeometry(2.4, 0.52, 8, 14));
 
     for (const side of [-1, 1]) {
       const panelBaseX = side * (winW / 2 + 16);
       for (let p = 0; p < 4; p++) {
-        const pOff = (p - 1.5) * 6.4;
-        const zWave = 6.6 + (p % 2 === 0 ? 1.4 : -0.5);
+        const pOff = (p - 1.5) * 6.2;
+        const zWave = 3.2 + (p % 2 === 0 ? 0.85 : -0.35);
         const pleat = new THREE.Mesh(pleatGeo, curtainMat);
         pleat.position.set(panelBaseX + pOff, drapeCenterYLoc, zWave);
-        pleat.scale.set(1, 1, 0.78);
+        pleat.scale.set(1, 1, 0.52);
         pleat.castShadow = true;
         pleat.receiveShadow = true;
         g.add(pleat);
@@ -1489,16 +1489,16 @@ export class LivingRoomScene3D implements IArenaScene3D {
         // Brass curtain ring on the rod above each pleat
         const ring = new THREE.Mesh(ringGeo, this.brassMat);
         ring.rotation.y = Math.PI / 2;
-        ring.position.set(panelBaseX + pOff, rodYLoc, 7.0);
+        ring.position.set(panelBaseX + pOff, rodYLoc, 4.0);
         g.add(ring);
       }
 
       // Woven fabric tie-back strap around waist height (Y ≈ 96 -> yLoc = -38)
       const tie = new THREE.Mesh(
-        this.track(new RoundedBoxGeometry(28, 4.4, 8.6, 2, 1.5)),
+        this.track(new RoundedBoxGeometry(27, 4.4, 5.6, 2, 1.4)),
         trimMat
       );
-      tie.position.set(panelBaseX, -38, 7.2);
+      tie.position.set(panelBaseX, -38, 4.0);
       g.add(tie);
     }
 
@@ -1509,22 +1509,22 @@ export class LivingRoomScene3D implements IArenaScene3D {
       this.brassMat
     );
     rod.rotation.z = Math.PI / 2;
-    rod.position.set(0, rodYLoc, 6.6);
+    rod.position.set(0, rodYLoc, 3.8);
     g.add(rod);
 
     for (const side of [-1, 1]) {
       const bracket = new THREE.Mesh(
-        this.track(new THREE.CylinderGeometry(1.1, 1.1, 6.8, 8)),
+        this.track(new THREE.CylinderGeometry(1.1, 1.1, 4.2, 8)),
         this.brassMat
       );
       bracket.rotation.x = Math.PI / 2;
-      bracket.position.set(side * (rodLen / 2 - 10), rodYLoc, 3.3);
+      bracket.position.set(side * (rodLen / 2 - 10), rodYLoc, 2.0);
 
       const finial = new THREE.Mesh(
-        this.track(new THREE.SphereGeometry(3.8, 14, 12)),
+        this.track(new THREE.SphereGeometry(3.6, 14, 12)),
         this.brassMat
       );
-      finial.position.set(side * (rodLen / 2 + 2), rodYLoc, 6.6);
+      finial.position.set(side * (rodLen / 2 + 2), rodYLoc, 3.8);
       g.add(bracket, finial);
     }
 
@@ -1870,7 +1870,9 @@ export class LivingRoomScene3D implements IArenaScene3D {
       if (role !== 'inner') continue; // Perimeter handled by buildRoomArchitecture
       if (
         obs.prop === 'sofa-back-collider' ||
-        obs.prop === 'armchair-back-collider'
+        obs.prop === 'sofa-arm-collider' ||
+        obs.prop === 'armchair-back-collider' ||
+        obs.prop === 'armchair-arm-collider'
       ) {
         continue; // Unified visually inside sofa-main / armchair-left / armchair-right
       }
@@ -2132,7 +2134,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     );
     const backCushH = 38;
     const backCushGeo = this.track(
-      new RoundedBoxGeometry(seatW - 1.5, backCushH, 17, 4, 5.6)
+      new RoundedBoxGeometry(seatW - 1.5, backCushH, 15.0, 4, 5.2)
     );
     const tuftBtnGeo = this.track(new THREE.SphereGeometry(2.0, 8, 6));
 
@@ -2154,10 +2156,10 @@ export class LivingRoomScene3D implements IArenaScene3D {
       welt.position.set(cxOff, seatTopY - 1.5, seatZ + seatD / 2 - 1.5);
       g.add(welt);
 
-      // Reclined Low-Profile Plush Tufted Back Cushion tucked neatly inside backrest zone (top Y ≈ 81)
+      // Reclined Low-Profile Plush Tufted Back Cushion tucked cleanly behind backrest collider (y >= 724)
       const backCush = new THREE.Mesh(backCushGeo, cushionMat);
-      backCush.position.set(cxOff, seatTopY + 14.5, -d / 2 + backFrameT + 6.0);
-      backCush.rotation.x = -0.14;
+      backCush.position.set(cxOff, seatTopY + 14.5, -d / 2 + backFrameT + 4.0);
+      backCush.rotation.x = -0.11;
       backCush.castShadow = true;
       backCush.receiveShadow = true;
       g.add(backCush);
@@ -2165,12 +2167,12 @@ export class LivingRoomScene3D implements IArenaScene3D {
       for (const tx of [-19, 19]) {
         const btn = new THREE.Mesh(tuftBtnGeo, pipingMat);
         btn.scale.set(1, 1, 0.45);
-        btn.position.set(cxOff + tx, seatTopY + 15.5, -d / 2 + backFrameT + 14.5);
+        btn.position.set(cxOff + tx, seatTopY + 15.5, -d / 2 + backFrameT + 11.4);
         g.add(btn);
       }
     }
 
-    // 6. Accent Throw Pillows tucked neatly at the rear corners so central seat stays wide open for cats!
+    // 6. Accent Throw Pillows tucked snugly into the rear corners clear of cat collision arcs
     const pillow1Mat = this.track(
       new THREE.MeshPhysicalMaterial({
         color: '#e5a93c',
@@ -2192,16 +2194,16 @@ export class LivingRoomScene3D implements IArenaScene3D {
       })
     );
 
-    const sqPillowGeo = this.track(new RoundedBoxGeometry(36, 30, 12, 4, 4.8));
+    const sqPillowGeo = this.track(new RoundedBoxGeometry(26, 26, 8.5, 4, 3.8));
     const pLeft = new THREE.Mesh(sqPillowGeo, pillow1Mat);
-    pLeft.position.set(-innerSpan / 2 + 24, seatTopY + 14, -d / 2 + backExtra + 8);
-    pLeft.rotation.set(-0.22, 0.44, 0.1);
+    pLeft.position.set(-innerSpan / 2 + 13.5, seatTopY + 13, -d / 2 + backExtra - 1.5);
+    pLeft.rotation.set(-0.18, 0.68, 0.08);
     pLeft.castShadow = true;
     pLeft.receiveShadow = true;
 
     const pRight = new THREE.Mesh(sqPillowGeo, pillow2Mat);
-    pRight.position.set(innerSpan / 2 - 24, seatTopY + 14, -d / 2 + backExtra + 8);
-    pRight.rotation.set(-0.2, -0.44, -0.1);
+    pRight.position.set(innerSpan / 2 - 13.5, seatTopY + 13, -d / 2 + backExtra - 1.5);
+    pRight.rotation.set(-0.18, -0.68, -0.08);
     pRight.castShadow = true;
     pRight.receiveShadow = true;
     g.add(pLeft, pRight);
@@ -2384,14 +2386,14 @@ export class LivingRoomScene3D implements IArenaScene3D {
     welt.position.set(0, seatTopY - 1.5, seatZ + seatD / 2 - 1.5);
     g.add(welt);
 
-    // 5. Plush Reclined Button-Tufted Back Cushion (rises to Y ≈ 88 inside backrest collider!)
+    // 5. Plush Reclined Button-Tufted Back Cushion (tucked cleanly behind backrest collider!)
     const backCushH = 44;
     const backCush = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(innerSpan - 4, backCushH, 18, 4, 5.8)),
+      this.track(new RoundedBoxGeometry(innerSpan - 4, backCushH, 15.0, 4, 5.2)),
       cushionMat
     );
-    backCush.position.set(0, seatTopY + 18, -chairD / 2 + backFrameT + 6.0);
-    backCush.rotation.x = -0.14;
+    backCush.position.set(0, seatTopY + 18, -chairD / 2 + backFrameT + 3.8);
+    backCush.rotation.x = -0.1;
     backCush.castShadow = true;
     backCush.receiveShadow = true;
     g.add(backCush);
@@ -2400,11 +2402,11 @@ export class LivingRoomScene3D implements IArenaScene3D {
     for (const tx of [-24, 24]) {
       const btn = new THREE.Mesh(tuftBtnGeo, pipingMat);
       btn.scale.set(1, 1, 0.45);
-      btn.position.set(tx, seatTopY + 19.5, -chairD / 2 + backFrameT + 15.0);
+      btn.position.set(tx, seatTopY + 19.5, -chairD / 2 + backFrameT + 11.4);
       g.add(btn);
     }
 
-    // 6. Accent Throw Pillow tucked neatly against the rear-north corner of the armchair
+    // 6. Accent Throw Pillow tucked snugly into the rear-north corner clear of cat collision arcs
     const pillowMat = this.track(
       new THREE.MeshPhysicalMaterial({
         color: isLeft ? '#cf6a4c' : '#e2a83e',
@@ -2418,15 +2420,15 @@ export class LivingRoomScene3D implements IArenaScene3D {
     // North corner in local coords: +X for left chair (rot +PI/2), -X for right chair (rot -PI/2)
     const northLocalSign = isLeft ? 1 : -1;
     const pillow = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(36, 30, 12, 4, 4.8)),
+      this.track(new RoundedBoxGeometry(25, 25, 8.5, 4, 3.8)),
       pillowMat
     );
     pillow.position.set(
-      northLocalSign * (innerSpan / 2 - 22),
-      seatTopY + 14.5,
-      -chairD / 2 + backExtra + 8
+      northLocalSign * (innerSpan / 2 - 13.5),
+      seatTopY + 13.5,
+      -chairD / 2 + backExtra - 1.5
     );
-    pillow.rotation.set(-0.22, -northLocalSign * 0.45, -northLocalSign * 0.12);
+    pillow.rotation.set(-0.18, -northLocalSign * 0.68, -northLocalSign * 0.08);
     pillow.castShadow = true;
     pillow.receiveShadow = true;
     g.add(pillow);
@@ -3548,18 +3550,19 @@ export class LivingRoomScene3D implements IArenaScene3D {
     parent.add(pg);
   }
 
-  // --- I. Open Corrugated Cardboard Cat Shipping Box (SW Corner: 78 x 66, H = 44) ---
+  // --- I. Open Corrugated Cardboard Cat Shipping Box (SW Corner: 82 x 68 collider, H = 44) ---
   private buildOpenCardboardBox(
     obs: RectObstacle,
     cardboard: { sideMap: THREE.Texture; topMap: THREE.Texture },
     fabricBump: THREE.Texture
   ): void {
-    const w = obs.w; // 78
-    const d = obs.h; // 66
+    // Inset carton body slightly inside the collider so the open top flaps stay strictly within obs bounds
+    const w = Math.max(40, obs.w - 12);
+    const d = Math.max(36, obs.h - 12);
     const H = 44;
     const wallT = 2.6;
     const g = new THREE.Group();
-    g.position.set(obs.x + w / 2, 0, obs.y + d / 2);
+    g.position.set(obs.x + obs.w / 2, 0, obs.y + obs.h / 2);
 
     const outerMat = this.track(
       new THREE.MeshStandardMaterial({
@@ -3648,39 +3651,39 @@ export class LivingRoomScene3D implements IArenaScene3D {
     toyMouse.position.set(12, 16.5, -4);
     g.add(blanket, toyMouse);
 
-    // 4 Open Flaring Corrugated Top Flaps (angled outward ~30 deg below horizontal so open flaps read boldly!)
-    const fbFlapLen = 21;
+    // 4 Open Flaring Corrugated Top Flaps draped steeply down the sides (staying within collider footprint!)
+    const fbFlapLen = 17;
     const fbFlapGeo = this.track(
       new RoundedBoxGeometry(w - 1, 1.9, fbFlapLen, 1, 0.5)
     );
     for (const sz of [-1, 1]) {
       const pivot = new THREE.Group();
       pivot.position.set(0, H, sz * (d / 2 - 0.8));
-      // Flap extends in +sz direction; rotating by sz * 0.48 tilts it gracefully downward-outward!
-      pivot.rotation.x = sz * 0.48;
+      // Folded ~70 deg downward-outward -> projects only ~5.8 units (< 6px inset inside collider)
+      pivot.rotation.x = sz * 1.22;
       const flap = new THREE.Mesh(fbFlapGeo, kraftPlainMat);
       flap.position.z = sz * (fbFlapLen / 2);
       flap.castShadow = true;
       flap.receiveShadow = true;
 
       const tapeStrip = new THREE.Mesh(
-        this.track(new THREE.PlaneGeometry(w - 6, 6.5)),
+        this.track(new THREE.PlaneGeometry(w - 6, 5.5)),
         tapeGlossMat
       );
       tapeStrip.rotation.x = -Math.PI / 2;
-      tapeStrip.position.set(0, 1.05, sz * (fbFlapLen - 3.5));
+      tapeStrip.position.set(0, 1.05, sz * (fbFlapLen - 3.0));
       pivot.add(flap, tapeStrip);
       g.add(pivot);
     }
 
-    const lrFlapLen = 18;
+    const lrFlapLen = 15;
     const lrFlapGeo = this.track(
       new RoundedBoxGeometry(lrFlapLen, 1.9, d - 2, 1, 0.5)
     );
     for (const sx of [-1, 1]) {
       const pivot = new THREE.Group();
       pivot.position.set(sx * (w / 2 - 0.8), H, 0);
-      pivot.rotation.z = -sx * 0.58;
+      pivot.rotation.z = -sx * 1.22;
       const flap = new THREE.Mesh(lrFlapGeo, kraftPlainMat);
       flap.position.x = sx * (lrFlapLen / 2);
       flap.castShadow = true;
