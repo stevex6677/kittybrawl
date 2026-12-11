@@ -37,6 +37,7 @@
           </span>
           <button id="btn-menu" class="pad-mini-btn" type="button" data-btn="menu">Menu</button>
           <button id="btn-full" class="pad-mini-btn" type="button">Full</button>
+          <button id="btn-layout" class="pad-mini-btn pad-help-btn" type="button" aria-label="Customize buttons">⚙</button>
           <button id="btn-help" class="pad-mini-btn pad-help-btn" type="button" aria-label="Help">?</button>
         </div>
       </header>
@@ -104,12 +105,33 @@
         </section>
       </main>
 
+      <!-- Button layout editor (spacing / size / drag to move) -->
+      <div id="pad-layout-panel" class="pad-layout-panel" hidden role="dialog" aria-label="Customize buttons">
+        <div class="pad-layout-title">Customize buttons</div>
+        <p class="pad-layout-hint">Drag the buttons on the right to move them.</p>
+        <label class="pad-layout-row">
+          <span>Spacing</span>
+          <input id="layout-spacing" type="range" min="0" max="100" step="1" />
+          <output id="layout-spacing-val"></output>
+        </label>
+        <label class="pad-layout-row">
+          <span>Size</span>
+          <input id="layout-size" type="range" min="75" max="130" step="5" />
+          <output id="layout-size-val"></output>
+        </label>
+        <div class="pad-layout-actions">
+          <button id="layout-reset" class="pad-mini-btn" type="button">Reset</button>
+          <button id="layout-done" class="pad-help-done pad-layout-done" type="button">Done</button>
+        </div>
+      </div>
+
       <div id="pad-overlay" class="pad-overlay" hidden>
         <div class="pad-overlay-card">
           <div id="pad-overlay-title" class="pad-overlay-title">Connecting to the game...</div>
           <div id="pad-overlay-sub" class="pad-overlay-sub">Make sure your phone and computer are on the same Wi-Fi</div>
           <div class="pad-overlay-actions">
             <button id="btn-room" class="pad-mini-btn" type="button" hidden>Enter room code</button>
+            <button id="btn-overlay-layout" class="pad-mini-btn" type="button">Buttons</button>
             <button id="btn-overlay-help" class="pad-mini-btn" type="button">Help</button>
           </div>
         </div>
@@ -159,6 +181,7 @@
                 <li><span class="pad-help-key key-y">Y</span><span><b>Tap</b> for Toy Spring · <b>hold</b> for your cat's Skill when it glows</span></li>
                 <li><span class="pad-help-key key-menu">≡</span><span><b>Menu</b> — pause the game</span></li>
               </ul>
+              <p class="pad-help-note">Buttons too far apart or in an awkward spot? Tap <b>⚙</b> to change their spacing and size, and drag them where your thumb rests.</p>
               <p class="pad-help-note">Keep your phone on the same Wi-Fi as the computer. The screen stays awake while you play.</p>
             </section>
           </div>

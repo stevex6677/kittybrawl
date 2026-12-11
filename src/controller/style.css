@@ -308,12 +308,21 @@ body {
   touch-action: none;
 }
 
+/* Zero-size anchor at the cluster's centre. Layout is driven by CSS vars set from
+ * the phone's saved layout (see layout section in main.ts):
+ *   --cluster-x/--cluster-y  centre position as a fraction of the buttons zone
+ *   --btn-dist               centre-to-button distance (spacing)
+ *   --btn-scale              button size multiplier */
 .btn-diamond {
-  position: relative;
-  width: min(268px, 44vw, 68vh);
-  height: min(244px, 40vw, 64vh);
-  min-width: 210px;
-  min-height: 196px;
+  --cluster-x: 0.5;
+  --cluster-y: 0.5;
+  --btn-dist: 86px;
+  --btn-scale: 1;
+  position: absolute;
+  left: calc(var(--cluster-x) * 100%);
+  top: calc(var(--cluster-y) * 100%);
+  width: 0;
+  height: 0;
 }
 
 .pad-btn {
@@ -321,8 +330,13 @@ body {
   appearance: none;
   border: 2px solid rgba(255, 255, 255, 0.22);
   border-radius: 50%;
-  width: 82px;
-  height: 82px;
+  --w: calc(82px * var(--btn-scale));
+  width: var(--w);
+  height: var(--w);
+  left: 0;
+  top: 0;
+  margin-left: calc(var(--w) / -2);
+  margin-top: calc(var(--w) / -2);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -343,14 +357,14 @@ body {
 }
 
 .btn-glyph {
-  font-size: 24px;
+  font-size: calc(24px * var(--btn-scale));
   font-weight: 900;
   line-height: 1;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
 .btn-label {
-  font-size: 10px;
+  font-size: calc(10px * min(1.15, var(--btn-scale)));
   font-weight: 800;
   opacity: 0.92;
   letter-spacing: 0.02em;
@@ -359,31 +373,22 @@ body {
 
 /* X (Top): Jump */
 .pad-btn-x {
-  left: 50%;
-  top: 0;
-  margin-left: -40px;
-  width: 80px;
-  height: 80px;
+  --w: calc(80px * var(--btn-scale));
+  top: calc(-1 * var(--btn-dist));
   background: radial-gradient(circle at 35% 25%, #60a5fa, #2563eb 78%);
 }
 
 /* B (Bottom): Dash / Back */
 .pad-btn-b {
-  left: 50%;
-  bottom: 0;
-  margin-left: -40px;
-  width: 80px;
-  height: 80px;
+  --w: calc(80px * var(--btn-scale));
+  top: var(--btn-dist);
   background: radial-gradient(circle at 35% 25%, #4ade80, #16a34a 78%);
 }
 
 /* Y (Left): Toy Spring / Cat Skill */
 .pad-btn-y {
-  left: 0;
-  top: 50%;
-  margin-top: -42px;
-  width: 84px;
-  height: 84px;
+  --w: calc(84px * var(--btn-scale));
+  left: calc(-1 * var(--btn-dist));
   background: radial-gradient(circle at 35% 25%, #c084fc, #7c3aed 78%);
 }
 
@@ -417,11 +422,8 @@ body {
 
 /* A (Right): Primary Melee / Lick / Confirm */
 .pad-btn-a {
-  right: 0;
-  top: 50%;
-  margin-top: -46px;
-  width: 92px;
-  height: 92px;
+  --w: calc(92px * var(--btn-scale));
+  left: var(--btn-dist);
   background: radial-gradient(circle at 35% 25%, #ff7a84, #e11d48 78%);
   border-color: rgba(255, 224, 102, 0.55);
 }
@@ -486,8 +488,10 @@ body {
 
 .pad-help-btn {
   width: 30px;
-  padding: 6px 0;
+  padding: 4px 0;
   text-align: center;
+  font-size: 15px;
+  line-height: 18px;
 }
 
 .pad-help {
@@ -644,4 +648,113 @@ body {
   font-size: 14px;
   font-weight: 800;
   cursor: pointer;
+}
+
+/* ---------------------------------------------------------------------------
+ * Button layout editor
+ * ------------------------------------------------------------------------- */
+.pad-layout-panel {
+  position: fixed;
+  z-index: 30;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  width: min(300px, 44vw);
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: rgba(24, 30, 48, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
+  touch-action: manipulation;
+}
+
+.pad-layout-panel[hidden] {
+  display: none;
+}
+
+@media (orientation: portrait) {
+  .pad-layout-panel {
+    width: auto;
+    right: max(12px, env(safe-area-inset-right, 0px));
+  }
+}
+
+.pad-layout-title {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.pad-layout-hint {
+  margin: 4px 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pad-layout-row {
+  display: grid;
+  grid-template-columns: 58px 1fr 42px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 6px 0;
+}
+
+.pad-layout-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--pc);
+  touch-action: manipulation;
+}
+
+.pad-layout-row output {
+  text-align: right;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pad-layout-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pad-layout-done {
+  flex: 1;
+  margin: 0;
+  padding: 8px;
+}
+
+/* While editing: stick is inert, cluster shows a draggable dashed frame */
+.pad-app.layout-editing .stick-zone {
+  opacity: 0.25;
+  pointer-events: none;
+}
+
+.pad-app.layout-editing .btn-diamond::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(2 * (var(--btn-dist) + 46px * var(--btn-scale)) + 10px);
+  height: calc(2 * (var(--btn-dist) + 46px * var(--btn-scale)) + 10px);
+  transform: translate(-50%, -50%);
+  border: 2px dashed color-mix(in srgb, var(--pc) 70%, white);
+  border-radius: 32px;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: grab;
+}
+
+.pad-app.layout-editing .btn-diamond.dragging::before {
+  cursor: grabbing;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.pad-app.layout-editing .pad-btn {
+  animation: none;
+}
+
+/* Connection overlay steps aside while customizing (it can be done before joining) */
+.pad-app.layout-editing .pad-overlay {
+  display: none;
 }

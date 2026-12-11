@@ -554,6 +554,7 @@ function bindButton(el: HTMLElement, bitKey: string): void {
 
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    if (layoutEditing) return; // no game input while customizing the layout
     void requestWakeLock();
     el.setPointerCapture(e.pointerId);
     activeButtonPointers.set(e.pointerId, { bit, el });
@@ -581,6 +582,171 @@ document.querySelectorAll<HTMLElement>('[data-bit]').forEach((el) => {
   bindButton(el, el.dataset.bit || '');
 });
 bindButton(btnMenuEl, 'menu');
+
+// ---------------------------------------------------------------------------
+// Button layout: spacing / size / position, saved per phone
+// ---------------------------------------------------------------------------
+const LAYOUT_KEY = 'kitty_brawl_pad_layout_v1';
+const DEFAULT_DIST_PX = 86;
+const MIN_DIST_PX = 58;
+const MAX_DIST_PX = 130;
+/** Radius of the biggest button (A) at scale 1 — used for overlap + edge clamping. */
+const MAX_BTN_RADIUS_PX = 46;
+
+interface PadLayout {
+  /** 0..100 slider value mapped onto MIN..MAX centre-to-button distance */
+  spacing: number;
+  /** Button size in percent (75..130) */
+  size: number;
+  /** Cluster centre as a fraction of the buttons zone (0..1) */
+  x: number;
+  y: number;
+}
+
+const DEFAULT_LAYOUT: PadLayout = {
+  spacing: Math.round(((DEFAULT_DIST_PX - MIN_DIST_PX) / (MAX_DIST_PX - MIN_DIST_PX)) * 100),
+  size: 100,
+  x: 0.5,
+  y: 0.5,
+};
+
+function clampNum(v: unknown, lo: number, hi: number, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
+}
+
+function loadLayout(): PadLayout {
+  try {
+    const raw = JSON.parse(storageGet(LAYOUT_KEY) || 'null') as Partial<PadLayout> | null;
+    if (!raw || typeof raw !== 'object') return { ...DEFAULT_LAYOUT };
+    return {
+      spacing: clampNum(raw.spacing, 0, 100, DEFAULT_LAYOUT.spacing),
+      size: clampNum(raw.size, 75, 130, DEFAULT_LAYOUT.size),
+      x: clampNum(raw.x, 0, 1, DEFAULT_LAYOUT.x),
+      y: clampNum(raw.y, 0, 1, DEFAULT_LAYOUT.y),
+    };
+  } catch {
+    return { ...DEFAULT_LAYOUT };
+  }
+}
+
+let layout = loadLayout();
+let layoutEditing = false;
+
+const buttonsZoneEl = document.querySelector('.buttons-zone') as HTMLElement;
+const diamondEl = document.querySelector('.btn-diamond') as HTMLElement;
+const layoutPanelEl = document.getElementById('pad-layout-panel') as HTMLElement;
+const spacingInput = document.getElementById('layout-spacing') as HTMLInputElement;
+const sizeInput = document.getElementById('layout-size') as HTMLInputElement;
+const spacingVal = document.getElementById('layout-spacing-val') as HTMLOutputElement;
+const sizeVal = document.getElementById('layout-size-val') as HTMLOutputElement;
+
+function layoutMetrics(l: PadLayout): { scale: number; dist: number; extent: number } {
+  const scale = l.size / 100;
+  const wanted = MIN_DIST_PX + (l.spacing / 100) * (MAX_DIST_PX - MIN_DIST_PX);
+  // Neighbouring buttons sit dist·√2 apart; never let them overlap
+  const minNoOverlap = ((MAX_BTN_RADIUS_PX + 40) * scale) / Math.SQRT2 + 2;
+  const dist = Math.max(wanted, minNoOverlap);
+  return { scale, dist, extent: dist + MAX_BTN_RADIUS_PX * scale + 6 };
+}
+
+/** Keep the whole cluster on-screen inside the buttons zone. */
+function clampedCentre(l: PadLayout): { x: number; y: number } {
+  const { extent } = layoutMetrics(l);
+  const w = buttonsZoneEl.clientWidth || 1;
+  const h = buttonsZoneEl.clientHeight || 1;
+  const fit = (v: number, size: number) =>
+    size <= extent * 2 ? 0.5 : Math.max(extent / size, Math.min(1 - extent / size, v));
+  return { x: fit(l.x, w), y: fit(l.y, h) };
+}
+
+function applyLayout(): void {
+  const { scale, dist } = layoutMetrics(layout);
+  const c = clampedCentre(layout);
+  diamondEl.style.setProperty('--btn-dist', `${dist.toFixed(1)}px`);
+  diamondEl.style.setProperty('--btn-scale', scale.toFixed(3));
+  diamondEl.style.setProperty('--cluster-x', c.x.toFixed(4));
+  diamondEl.style.setProperty('--cluster-y', c.y.toFixed(4));
+  spacingInput.value = String(layout.spacing);
+  sizeInput.value = String(layout.size);
+  spacingVal.textContent = `${Math.round((dist / DEFAULT_DIST_PX) * 100)}%`;
+  sizeVal.textContent = `${layout.size}%`;
+}
+
+function saveLayout(): void {
+  storageSet(LAYOUT_KEY, JSON.stringify(layout));
+}
+
+function setLayoutEditing(on: boolean): void {
+  layoutEditing = on;
+  if (on) clearAllInputs();
+  appEl.classList.toggle('layout-editing', on);
+  layoutPanelEl.hidden = !on;
+  if (!on) saveLayout();
+}
+
+spacingInput.addEventListener('input', () => {
+  layout.spacing = Number(spacingInput.value);
+  applyLayout();
+});
+sizeInput.addEventListener('input', () => {
+  layout.size = Number(sizeInput.value);
+  applyLayout();
+});
+document.getElementById('btn-layout')!.addEventListener('click', () => setLayoutEditing(!layoutEditing));
+document.getElementById('btn-overlay-layout')!.addEventListener('click', () => setLayoutEditing(true));
+document.getElementById('layout-done')!.addEventListener('click', () => setLayoutEditing(false));
+document.getElementById('layout-reset')!.addEventListener('click', () => {
+  layout = { ...DEFAULT_LAYOUT };
+  applyLayout();
+});
+
+// Drag-to-move: capture phase on the cluster so button handlers never see these touches
+let dragPointerId: number | null = null;
+let dragStart = { px: 0, py: 0, x: 0, y: 0 };
+
+diamondEl.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (!layoutEditing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (dragPointerId !== null) return;
+    dragPointerId = e.pointerId;
+    diamondEl.setPointerCapture(e.pointerId);
+    diamondEl.classList.add('dragging');
+    // Start from where the cluster actually is (it may have been clamped)
+    const c = clampedCentre(layout);
+    dragStart = { px: e.clientX, py: e.clientY, x: c.x, y: c.y };
+  },
+  { capture: true }
+);
+
+diamondEl.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== dragPointerId) return;
+  e.preventDefault();
+  const w = buttonsZoneEl.clientWidth || 1;
+  const h = buttonsZoneEl.clientHeight || 1;
+  layout.x = Math.max(0, Math.min(1, dragStart.x + (e.clientX - dragStart.px) / w));
+  layout.y = Math.max(0, Math.min(1, dragStart.y + (e.clientY - dragStart.py) / h));
+  // Store the clamped centre so "drag past the edge" doesn't leave hidden slack
+  const c = clampedCentre(layout);
+  layout.x = c.x;
+  layout.y = c.y;
+  applyLayout();
+});
+
+function endDrag(e: PointerEvent): void {
+  if (e.pointerId !== dragPointerId) return;
+  dragPointerId = null;
+  diamondEl.classList.remove('dragging');
+}
+diamondEl.addEventListener('pointerup', endDrag);
+diamondEl.addEventListener('pointercancel', endDrag);
+diamondEl.addEventListener('lostpointercapture', endDrag);
+
+// Re-clamp on rotation / fullscreen changes
+window.addEventListener('resize', applyLayout);
+applyLayout();
 
 // ---------------------------------------------------------------------------
 // Fullscreen: Android / iPad use the Fullscreen API (auto-entered on first tap);
