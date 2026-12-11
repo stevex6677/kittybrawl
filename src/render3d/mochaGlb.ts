@@ -9,118 +9,112 @@ import {
 
 /**
  * Scale of mocha.glb inside PlushCat3D.poseRoot (which itself scales by CAT_SCALE = 1.31
- * and BREEDS.mocha.scale = 1.22). Mocha spans 1.000 model units nose-to-tail-tip along +X,
- * 0.754 units to the lynx ear tips, and 0.835 units to the tail tip (comparable to Maki's
- * 0.751 ear / 0.847 tail at scale 57). Scale 58 gives Mocha a slightly grander Maine Coon
- * gentle-giant presence alongside Milky and Maki.
+ * and BREEDS.mocha.scale = 1.22). Mocha v2 (photorealistic HD v3.5 rebuild) spans ~1.0 model
+ * units nose-to-tail along +X, ~0.90 units to the lynx ear tips, and 1.000 units to the curled
+ * plume tip. Scale 49 matches Maki v2 (also 49), so the two big long-haired cats stand level.
  */
-export const MOCHA_LOCAL_SCALE = 58;
+export const MOCHA_LOCAL_SCALE = 49;
 
 /**
  * poseRoot lift (poseRoot-local units, multiplied by baseS in PlushCat3D) that rests
  * Mocha's flank on the floor once the KO roll has turned him 90 degrees onto his side.
  */
-export const MOCHA_KO_LIFT = 0.175 * MOCHA_LOCAL_SCALE;
+export const MOCHA_KO_LIFT = 0.19 * MOCHA_LOCAL_SCALE;
 
 /**
- * Bone names in mocha.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates:
- * - `tripoRoot` sits at floor origin `(0, 0.021, 0)` and directly parents the tail (`tripoTail_0..6`),
- *   the real spine (`tripo1_Left_Limb_0..4`), HR (`tripo0_Right_Limb_0..3`), and HL (`tripo1_Right_Limb_0..4`).
- * - Spine: `tripo1_Left_Limb_0` (-0.092) -> `tripo1_Left_Limb_1` (-0.061) -> `tripo1_Left_Limb_2` (-0.033)
- *   -> `tripo1_Left_Limb_3` (+0.057) -> `tripo1_Left_Limb_4` (+0.146) -> `tripoHead_0` (+0.228 chest bridge).
- * - Front legs hang from `tripoHead_0`:
- *   - FL (`-Z`): `tripoSpine_0`, `bone_43..46` [scapula, shoulder, elbow, wrist, toe]
- *   - FR (`+Z`): `bone_37..41` [scapula, shoulder, elbow, wrist, toe]
- * - Neck / Head / Nose hang from `tripoHead_0`:
- *   - `tripoHead_1` (lower neck/mane) -> `tripoHead_2` (neck) -> `tripoHead_3` (skull) -> `tripoHead_4` (muzzle/nose).
- * - Hind legs hang from `tripoRoot`:
- *   - HL (`-Z`): `tripo1_Right_Limb_0..3` [hip, knee, hock, paw] (`tripo1_Right_Limb_4` is child toe tip)
- *   - HR (`+Z`): `tripo0_Right_Limb_0..3` [hip, knee, hock, paw]
- * - Tail (`tripoTail_0..6`): pure tail chain from rump base `(-0.197, 0.447)` to plume tip `(-0.381, 0.782)`.
+ * Bone names in mocha.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates
+ * after aligning the torso with +X (`rotY = -1.103`, `offsetZ = 0.046`; the GLB faces about -Z,
+ * turned ~27° toward +X, like the front-3/4 concept photo):
+ * - `tripoRoot` sits at the floor origin and parents the pelvis `tripo0_Left_Limb_0`.
+ * - Spine (mislabeled as a limb): `tripo0_Left_Limb_0` (pelvis, carries both hind legs and the tail)
+ *   -> `tripo0_Left_Limb_1` (lumbar) -> `tripo0_Left_Limb_2` (mid-back) -> `tripo0_Left_Limb_3`
+ *   (chest bridge carrying both front legs and the neck).
+ * - Neck / Head / Nose: `tripoHead_0` (neck root) -> `tripoHead_1` (skull, all face vertices),
+ *   `bone_22` (muzzle anchor, no vertices). The concept photo has his head turned ~45° toward the
+ *   camera (his right); `headRestYaw` straightens it, split between neck and skull.
+ * - Ears: `bone_21` (left, -Z) and `tripoHead_2` (right, +Z).
+ * - Front legs (5-bone `[scapula, shoulder, elbow, wrist, toe]` chains):
+ *   - FL (`-Z`): `tripoSpine_0`, `tripoSpine_1`, `bone_10..12`
+ *   - FR (`+Z`): `bone_13..17`
+ * - Hind legs (3-bone `[hip, knee, hock]` chains + virtual toe tips), both under the pelvis:
+ *   - HL (`-Z`): `tripo0_Right_Limb_0..2` (re-parented from `tripoRoot` to the pelvis in the GLB)
+ *   - HR (`+Z`): `bone_26`, `bone_27`, `tripo1_Right_Limb_hock` (Tripo gave this leg a single
+ *     knee-to-paw bone; the hock bone and its weights were baked into the GLB)
+ * - Tail: `tripoTail_0..2` (3-bone curled plume).
+ *
+ * Tripo HD v3.5 sculpts whiskers as thick strands even from a whisker-free input; they were cut
+ * out of the shipped GLB (see docs/cat-3d-modeling.md, Mocha section).
  */
 export const MOCHA_PROFILE: QuadrupedGlbProfile = {
   id: 'mocha',
   modelFile: 'models/mocha.glb',
   localScale: MOCHA_LOCAL_SCALE,
   koLift: MOCHA_KO_LIFT,
-  rotY: 0,
-  // Warm lift between Maki (1.18) and Milky (1.32) so golden-caramel mane glows cleanly without blowing out cream muzzle
-  albedoLift: [1.22, 1.22, 1.22],
+  rotY: -1.103,
+  offsetZ: 0.046,
+  headRestYaw: 0.8,
+  headRestYawNeckShare: 0,
+  albedoLift: [1.05, 1.05, 1.05],
+  roughness: 0.86,
+  normalScale: 0.9,
   disableMipmaps: true,
-  faceRound: {
-    centerX: 0.355,
-    centerY: 0.56,
-    neckYBack: 0.49,
-    neckYFront: 0.39,
-    earFadeY0: 0.64,
-    earFadeY1: 0.71,
-    headScaleX: 1.15,
-    headScaleZ: 0.96,
-    radiusY: 0.145,
-    radiusZ: 0.215,
-    domeForward: 0.056,
-    cheekPullback: 0.026,
-    muzzleY: 0.474,
-    muzzleOffset: -0.064,
-    muzzleRadius: 0.052,
+  // Long, lithe body while walking (the source sculpt is short and stocky)
+  torsoStretch: { bones: ['tripo0_Left_Limb_0', 'tripo0_Left_Limb_1', 'tripo0_Left_Limb_2'], scale: 1.5 },
+  bodyPivotY: 0.48,
+  sitPitch: 0.9,
+  sitDrop: 0.3,
+  sitHindLift: 0,
+  sitUpright: {
+    frontPawHalfGap: 0.045,
+    frontPawAhead: 0.04,
+    hindForward: 0.15,
+    spineCurl: 0.2,
+    tailRadius: 0.24,
+    tailFloorY: 0.035,
+    tailCenterX: 0.1,
+    tailStartDeg: 60,
   },
-  bodyPivotY: 0.41,
-  sitDrop: 0.24,
-  koPivotDrop: 0.35,
+  koPivotDrop: 0.38,
   bones: {
     root: 'tripoRoot',
-    spine0: 'tripo1_Left_Limb_0',
-    spine1: 'tripo1_Left_Limb_3',
-    neck: 'tripoHead_1',
-    head: 'tripoHead_3',
-    nose: 'tripoHead_4',
-    tail: [
-      'tripoTail_0',
-      'tripoTail_1',
-      'tripoTail_2',
-      'tripoTail_3',
-      'tripoTail_4',
-      'tripoTail_5',
-      'tripoTail_6',
-    ],
+    spine0: 'tripo0_Left_Limb_1',
+    spine1: 'tripo0_Left_Limb_2',
+    neck: 'tripoHead_0',
+    head: 'tripoHead_1',
+    nose: 'bone_22',
+    earL: 'bone_21',
+    earR: 'tripoHead_2',
+    tail: ['tripoTail_0', 'tripoTail_1', 'tripoTail_2'],
   },
   legDefs: [
     {
       key: 'FL',
       front: true,
       side: -1,
-      chain: ['tripoSpine_0', 'bone_43', 'bone_44', 'bone_45', 'bone_46'],
+      chain: ['tripoSpine_0', 'tripoSpine_1', 'bone_10', 'bone_11', 'bone_12'],
       offsets: [0, 0, 0],
     },
     {
       key: 'FR',
       front: true,
       side: 1,
-      chain: ['bone_37', 'bone_38', 'bone_39', 'bone_40', 'bone_41'],
+      chain: ['bone_13', 'bone_14', 'bone_15', 'bone_16', 'bone_17'],
       offsets: [0.5, 0.5, 0.1],
     },
     {
       key: 'HL',
       front: false,
       side: -1,
-      chain: [
-        'tripo1_Right_Limb_0',
-        'tripo1_Right_Limb_1',
-        'tripo1_Right_Limb_2',
-        'tripo1_Right_Limb_3',
-      ],
+      chain: ['tripo0_Right_Limb_0', 'tripo0_Right_Limb_1', 'tripo0_Right_Limb_2'],
+      virtualTipOffset: [0.07, -0.11, 0],
       offsets: [0.75, 0.5, 0.5],
     },
     {
       key: 'HR',
       front: false,
       side: 1,
-      chain: [
-        'tripo0_Right_Limb_0',
-        'tripo0_Right_Limb_1',
-        'tripo0_Right_Limb_2',
-        'tripo0_Right_Limb_3',
-      ],
+      chain: ['bone_26', 'bone_27', 'tripo1_Right_Limb_hock'],
+      virtualTipOffset: [0.07, -0.11, 0],
       offsets: [0.25, 0, -0.4],
     },
   ],

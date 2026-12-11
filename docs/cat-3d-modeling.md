@@ -192,7 +192,7 @@ The WebGL harness (`dev-harness/portrait.{html,ts}`) renders the other portraits
 
 ---
 
-## 5b. Upright Sit Pose (Milky, Maki, Maodie)
+## 5b. Upright Sit Pose (Milky, Maki, Maodie, Mocha, Hana)
 
 The three photoreal cats sit like a real cat sitting tall: chest upright, straight front legs with the paws side by side under the chest, hind paws tucked forward beside them under round haunches, and the tail lying on the floor wrapped around the haunch. The other cats still use the original sit.
 
@@ -222,6 +222,8 @@ The three photoreal cats sit like a real cat sitting tall: chest upright, straig
 | Milky | `0.95` | `0.34` | `0.032` | `0.04` / `0.04` | `0.3` (+ `headDown 0.2`) | `0.15` | `0.25` / `60` |
 | Maki | `0.9` | `0.3` | `0` | `0.045` / `0.04` | `0.2` | `0.15` | `0.22` / `60` |
 | Maodie | `0.85` | `0.28` | `0.01` | `0.045` / `0.04` | `0` | `0.2` | `0.22` / `60` |
+| Mocha | `0.9` | `0.3` | `0` | `0.045` / `0.04` | `0.2` | `0.15` | `0.24` / `60` |
+| Hana | `0.9` | `0.3` | `0` | `0.045` / `0.04` | `0.2` | `0.15` | `0.24` / `60` |
 
 Milky originally had `frontPawAhead 0.12` with no `headDown`: the front legs came down from behind a bulging chest and the head was thrown back. A later attempt pushed the paws to `0.18` ahead on top of the 16% `sitFrontReach` stretch. That left the arm longer than the shoulder-to-paw distance, so the IK folded the elbow and the leg read as bent. The straight-leg arm fit and `frontPawAhead 0.04` fixed it; `spineCurl` and `headDown` handle the chest.
 
@@ -252,57 +254,86 @@ Milky's ultimate used to play standing, in a crouch. The back humped up and each
 - **Rest of the pose:** the tail stays wrapped on the floor, and the idle head sway and look-around are switched off during the cast.
 - **Testing:** use harness `pose=vomit&vsit=1&vt=<storm seconds>`. Add `vramp=1` to start the cast from a stand.
 
-## 6. Hana (Fourth Stylized Cat — Tricolor Calico)
+## 6. Hana (Fourth Real-Life Cat — Tricolor Calico, Photorealistic v2 HD v3.5 Rebuild)
 
-**Hana** (花 / 三花) was built with the exact same stylized plush/vinyl-toy pipeline as Milky v2, Maki, and Maodie, using `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) and her per-cat profile (`src/render3d/hanaGlb.ts`).
+**Hana** (花 / 三花) v2 uses the same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR** pipeline as Maki v2, Milky v3, Maodie v3 and Mocha v2. It replaces the v1 stylized plush/vinyl-toy Smart Mesh model. The new model keeps the reference's look: a fluffy semi-longhair calico with a snow-white chest ruff, muzzle, belly and legs; large black and warm caramel-orange patches over the back and flanks; a black-and-orange head cap with a white blaze; big round amber eyes; a small pink nose; and a raised banded plume tail. It runs on the shared `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) with the per-cat profile in `src/render3d/hanaGlb.ts`.
 
-### Provenance (Tripo Studio MCP)
+### Provenance (Tripo Studio MCP — v2 HD v3.5 Rebuild)
 - **Reference photo:** `references/cats/hana/reference_calico.jpg`.
-- **Stylized concept & cutout:** `references/cats/hana/concepts/concept_v1_plush_final.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/hana/preprocessed/hana_v1_padded.png`, `1036×1036`).
-- **Portrait:** `public/models/hana-portrait.png` (`350×300` transparent studio render sitting straight upright, matching Milky and Maki's elevation and bottom margin).
+- **Concept:** `concepts/concept_v2_realistic_nowhisker.jpg`. A Nano Banana front-3/4 studio photo with Maki v2's camera angle, four straight separated legs, a raised tail, and no whiskers (the second attempt; the first still had faint whiskers). It was cut out with Apple Vision and square-padded with 11% margin to `1072×1072` (`preprocessed/hana_v2_real_padded.png`).
+- **Portrait:** `public/models/hana-portrait.png`, a `700×600` Retina transparent WebGL render (`dev-harness/portrait.ts`) of the upright sit. Framing: `dist = 192`, `ty = 34`, `elev = 8`, `exp = 0.95`. Ear tips land at `y = 50` and paws at `y = 578`.
+- **v1 (replaced):** Smart Mesh P2 plush model, task `01a25a27-8c45-7986-82e8-6897545022c6`, rigged model `01a25a2b-56ff-731c-b6ee-640e416bda54`.
 
-| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset ID |
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
-| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a25a27-8c45-7986-82e8-6897545022c6` | **Base Model ID:** `01a25a29-511c-730a-a76f-48b31bfc1f1c` |
-| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25a2a-db59-7d59-9396-259aec54e0ec` | **Rigged Model ID:** `01a25a2b-56ff-731c-b6ee-640e416bda54` (native Meshopt `.glb`, downloaded directly to `public/models/hana.glb`) |
+| **1. HD Mesh + 4K PBR** | `tripo_image_to_model` | `family: "hd"`, `model_version: "v3.5-20261108"`, `geometry_quality: "standard"`, `face_limit: 50000`, `texture: true`, `texture_quality: "detailed"` (4K), `pbr: true`, `delight: true` | `01a26736-6abe-74aa-9b69-fe2460a2eb88` | **Base Model ID:** `01a26738-79eb-7098-81f6-12588afc634b` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a26739-0c92-7def-b8b0-307176b25224` | **Rigged Model ID:** `01a26739-8a61-74ba-a907-4ba7e8cf0769` |
+| **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "hana"` | `01a2673a-74b8-7e80-855d-a7c74aace2ad` | **Export ID:** `01a2673a-9a4a-7aff-9737-6f87ee6f20a7` |
+| **4. Whisker strip** | local (`dev-harness/thin.*` + `strip-tris.mjs`) | 522 triangles removed | — | `public/models/hana.glb` |
+
+The auto-rig came out clean this time (a real spine chain, complete legs, both hind legs under the pelvis), so no bones needed re-baking.
+
+### Whisker Removal
+The thickness scan used `thr = 0.015`, `need = 2` and `minTris = 25`, limited to the muzzle band `x > 0.3`, `0.55 < y < 0.77` in the `rotY = -1.14` frame. The upper bound skips small specks at the ear bases. Result: `48,744 → 48,222` triangles. One short strand next to the muzzle wasn't flagged (it is thicker where it joins the cheek); it reads as fur at card size.
 
 ### Asset & Rig Specifications (`public/models/hana.glb`, `src/render3d/hanaGlb.ts`)
-- **File & Geometry:** `2.8 MB` (`2,803,648` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25a27-8c45-7986-82e8-6897545022c6`), `24,437` vertices, `26,196` triangles, `44` bones, no baked clips.
-- **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.788]` (ear tips `0.712`, tail tip `0.788`), `Z ∈ [-0.193, +0.193]`; already faces **`+X`** (`rotY = 0`).
-- **Scale & Shading Tuning:** `HANA_LOCAL_SCALE = 60` (`BREEDS.hana.scale = 1.05`, placing Hana cleanly between sleek Milky `1.0` and big fluffy Maki `1.2`), `HANA_KO_LIFT = 0.185 * 60`, `bodyPivotY = 0.38`, `sitDrop = 0.24`, `koPivotDrop = 0.34`, `albedoLift = [1.18, 1.18, 1.18]`, `disableMipmaps: true`, and `faceRound` dome rounding tuned to Hana's skull center `(0.35, 0.53)`.
-- **Verified Bone Quirks:**
-  - `tripo0_Right_Limb_0` is actually the **thoracic spine** between `tripoSpine_1` and `tripoHead_0` (chest bridge).
-  - `tripoHead_1` / `tripoHead_2` / `bone_8` map to neck / skull base / centered muzzle-nose anchor.
-  - Front legs hang symmetrically from `tripoHead_0`: FL (`-Z`) = `bone_16..20`, FR (`+Z`) = `bone_22..26`.
-  - Hind legs hang symmetrically from `bone_32` / `bone_38`: HL (`-Z`) = `tripo0_Left_Limb_0..3`, HR (`+Z`) = `tripo1_Left_Limb_0..3` (both complete with paw bones; no virtual tip needed).
-  - Tail (`tripoTail_0..4`) is a pure 5-segment chain parented directly to `tripoRoot`.
+- **File & Geometry:** `6.6 MB`, `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh, `34,786` vertices, `48,222` triangles, `33` bones, `4096×4096` BaseColor / Normal / Roughness-Metallic PBR maps, no baked clips.
+- **Orientation:** the GLB faces about `-Z`, turned toward `+X` like the concept. The torso midline fit (§5b) is straight at `rotY = -1.14` (slope `0.001`, `offsetZ = 0.044`). However, the sculpt's neck and head sit about `0.06` to her right of the torso line, because the chest was turned toward the camera. Neck share can't fix this: the neck pivot is too close to the skull. So the body is yawed a further `+0.09` rad (`rotY = -1.05`, about 5°), which centres the head over the chest in the sit and portrait. In the top-down walk view the head lines up with the spine, and the body yaw isn't visible.
+- **Head turn:** the concept has her head turned about 40° toward the camera; ear bones and nose tip agree to within 4°. `headRestYaw = 0.56` (`0.65` minus the extra body yaw) with `headRestYawNeckShare = 0.3`.
+- **Nose:** there is no nose bone, so `nose = tripoHead_1` with `noseOffset: [0.085, -0.075, 0.075]`. That puts the mouth anchor just inside the muzzle; the rest-pose nose tip is at `(0.48, 0.68, 0.11)` before the head correction.
+- **Scale & Shading:** `HANA_LOCAL_SCALE = 47` (ear tips about `0.91 × 47 ≈ 42.8`, level with v1), `HANA_KO_LIFT = 0.19 * 47`, `bodyPivotY = 0.45`, `koPivotDrop = 0.36`, roughness `0.86`, `normalScale = 0.9`, albedo lift `1.05`, `disableMipmaps: true`. `BREEDS.hana.scale` stays at `1.05`. The v1 `faceRound` warp was dropped because the HD head has true depth.
+- **Torso stretch:** `tripoSpine_0..1`, `scale = 1.5`.
+- **Upright sit:** the same values as Mocha (`sitPitch 0.9`, `sitDrop 0.3`, `frontPawHalfGap 0.045`, `frontPawAhead 0.04`, `hindForward 0.15`, `spineCurl 0.2`, tail `R 0.24` / `startDeg 60`).
+- **Verified Bone Map:**
+  - Spine: `tripoSpine_0` (pelvis, carries both hind legs and the tail) → `tripoSpine_1` (`spine0`) → `tripoSpine_2` (chest bridge carrying both front legs and the neck).
+  - Neck / head: `tripoHead_0` / `tripoHead_1`.
+  - Ears: `earL = tripoHead_2`, `earR = bone_7`.
+  - Front legs are 5-bone `[scapula, shoulder, elbow, wrist, paw]` chains: FL (`-Z`) = `bone_8`, `tripo0_Left_Limb_0..3`; FR (`+Z`) = `tripoSpine_3` (mislabeled scapula), `tripo0_Right_Limb_0..3`.
+  - Hind legs are 4-bone `[hip, knee, hock, paw]` chains (`*_3` toe tips ride along): HL (`-Z`) = `bone_18`, `tripo1_Left_Limb_0..2`; HR (`+Z`) = `bone_23`, `tripo1_Right_Limb_0..2`.
+  - Tail: `tripoTail_0..2` (3-bone raised plume).
 
 ---
 
-## 7. Mocha (Fifth Stylized Real-Life Cat — Maine Coon)
+## 7. Mocha (Fifth Real-Life Cat — Maine Coon, Photorealistic v2 HD v3.5 Rebuild)
 
-**Mocha** replaces the procedural `maine-coon` slot using the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/mochaGlb.ts`). Saved player selections referencing `'maine-coon'` transparently migrate to `'mocha'` in `src/ui/pauseMenu.ts`.
+**Mocha** v2 uses the same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR** pipeline as Maki v2, Milky v3 and Maodie v3. It replaces the v1 stylized plush/vinyl-toy Smart Mesh model. The new model keeps the reference photo's huge brown mackerel-tabby Maine Coon look: golden-caramel ground coat with black stripes, a dark forehead "M", pale yellow-green eyes, a terracotta nose, a cream muzzle, a shaggy lion-like chest mane, lynx-tipped ears, banded legs, and a curled plume tail. It runs on the shared `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) with the per-cat profile in `src/render3d/mochaGlb.ts`. Saved selections referencing `'maine-coon'` still migrate to `'mocha'` in `src/ui/pauseMenu.ts`.
 
-### Provenance (Tripo Studio MCP)
-- **Reference photo:** `references/cats/mocha/mocha_ref.jpg`
-- **Stylized concept & cutout:** `references/cats/mocha/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/mocha/preprocessed/mocha_v1_padded.png`, `1030×1030`).
-- **Portrait:** `public/models/mocha-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `milky-portrait.png` and `maki-portrait.png`).
+### Provenance (Tripo Studio MCP — v2 HD v3.5 Rebuild)
+- **Reference photo:** `references/cats/mocha/mocha_ref.jpg`.
+- **Concept:** `concepts/concept_v2_realistic_nowhisker.jpg`. A Nano Banana front-3/4 studio photo with Maki v2's camera angle (`maki/concepts/concept_v2_realistic_clean.jpg`), four straight separated legs, a raised tail, and no whiskers (the third attempt; the first two still had short muzzle whiskers). It was cut out with Apple Vision (`VNGenerateForegroundInstanceMaskRequest`) and square-padded with 11% margin to `1072×1072` (`preprocessed/mocha_v2_real_padded.png`).
+- **Portrait:** `public/models/mocha-portrait.png`, a `700×600` Retina transparent WebGL render (`dev-harness/portrait.ts`) of the upright sit. Framing: `dist = 194`, `ty = 29`, `elev = 8`, `exp = 0.95`. Ear tips land at `y = 49` and paws at `y = 576`, matching Maki/Milky.
+- **v1 (replaced):** Smart Mesh P2 plush model, task `01a25a24-3557-79a1-976a-7d9cfe0e0a13`, rigged model `01a25a26-9f6c-7200-be6f-3786c407682b`.
 
-| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset ID |
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
-| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a25a24-3557-79a1-976a-7d9cfe0e0a13` | **Base Model ID:** `01a25a25-0489-7a45-adb3-bbb55a7a8b48` |
-| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25a25-fae9-7a38-9ed7-22fd0eeedcfe` | **Rigged Model ID:** `01a25a26-9f6c-7200-be6f-3786c407682b` (native Meshopt `.glb`, downloaded directly to `public/models/mocha.glb`) |
+| **1. HD Mesh + 4K PBR** | `tripo_image_to_model` | `family: "hd"`, `model_version: "v3.5-20261108"`, `geometry_quality: "standard"`, `face_limit: 50000`, `texture: true`, `texture_quality: "detailed"` (4K), `pbr: true`, `delight: true` | `01a2648a-c701-737c-9d88-eb5d88189f4e` | **Base Model ID:** `01a2648c-9ef5-7bd7-a513-2e204ad03160` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a2648d-981f-7480-96de-07d796f425f4` | **Rigged Model ID:** `01a2648d-d6e1-74dc-8e2b-7dc1ffe50c2f` |
+| **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "mocha"` | `01a2648e-bad3-7d79-9046-23a07f6bebbe` | **Export ID:** `01a2648f-089b-77f1-84aa-447547deedfe` |
+| **4. Rig fixes** | local (glTF-Transform, `dev-harness/bake-mocha.mjs`) | HL re-parented to the pelvis; HR hock bone baked | — | — |
+| **5. Whisker strip** | local (`dev-harness/thin.*` + `strip-tris.mjs`) | 1,892 triangles removed | — | `public/models/mocha.glb` |
+
+### Rig Fixes (Baked into `mocha.glb`)
+Tripo's quadruped auto-rig left two problems, fixed in the GLB by `dev-harness/bake-mocha.mjs` (local):
+1. **Left hind leg hung from `tripoRoot`.** The right hind leg and the tail hang from the pelvis, so `torsoStretch` and spine posing would have left the left haunch behind. `tripo0_Right_Limb_0` was re-parented to the pelvis `tripo0_Left_Limb_0`, keeping its world transform (error `6e-8`). Bind matrices are unchanged.
+2. **Right hind leg had only two bones.** `bone_27` carried everything from the knee to the paw, so the foot couldn't flex. A child bone `tripo1_Right_Limb_hock` was added at the hock: the centroid of `bone_27` vertices at `y = 0.13`, the same height as the left hock `tripo0_Right_Limb_2`. Its inverse bind matrix is the inverse of its rest world matrix. `bone_27`'s weight moves onto it with a smoothstep band from `y = 0.155` (all `bone_27`) to `y = 0.105` (all hock); 881 vertices were reweighted.
+
+### Whisker Removal
+As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input. The thickness scan used `thr = 0.012`, `need = 2` and `minTris = 25`, limited to the muzzle band `x > 0.3`, `0.6 < y < 0.78` in the aligned frame. The lower bound keeps the long chest-mane tuft tips, which are also thin. The upper bound keeps the lynx ear-tip tufts, which are a signature of the breed. Result: `47,624 → 45,732` triangles. Short white stubs remain on the whisker pads; they are visible in close-ups but read as whisker-pad fur at card and in-game size.
 
 ### Asset & Rig Specifications (`public/models/mocha.glb`, `src/render3d/mochaGlb.ts`)
-- **File & Geometry:** `2.2 MB` (`2,349,836` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25a24-3557-79a1-976a-7d9cfe0e0a13`), `16,311` vertices, `27,312` triangles, `55` bones, no baked clips.
-- **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.835]` (lynx ear tips `0.754`, tail tip `0.835`), `Z ∈ [-0.244, +0.244]` (mane/cheek ruff `0.244`, torso `0.150`); already faces **`+X`** (`rotY = 0`).
-- **Scale & Shading Tuning:** `MOCHA_LOCAL_SCALE = 58` (with `BREEDS.mocha.scale = 1.22` for a slightly grander Maine Coon gentle-giant stature alongside Maki's `57 × 1.2` and Milky's `60 × 1.0`), `MOCHA_KO_LIFT = 0.175 * 58`, `sitDrop = 0.24`, `bodyPivotY = 0.41`, `koPivotDrop = 0.35`, dielectric roughness `0.82`, linear albedo lift `RGB(1.22, 1.22, 1.22)`, `disableMipmaps: true`, and tuned `faceRound` (`muzzleY: 0.474`, `muzzleOffset: -0.064`, `headScaleZ: 0.96` preserving the wide cheek ruff).
-- **Verified Bone Quirks:**
-  - The real spine chain is mislabeled `tripo1_Left_Limb_0..4` → `tripoHead_0` (chest bridge carrying both front legs and neck).
-  - Front Left (`-Z`) is `tripoSpine_0`, `bone_43..46`; Front Right (`+Z`) is `bone_37..41`.
-  - Hind Left (`-Z`) is `tripo1_Right_Limb_0..3` (with child `tripo1_Right_Limb_4` toe tip); Hind Right (`+Z`) is `tripo0_Right_Limb_0..3`.
-  - Neck maps to `tripoHead_1` (lower neck/mane base) and head to `tripoHead_3` so sitting upright and treat-licking pivot cleanly without pinching the golden chest ruff; nose/muzzle maps to `tripoHead_4`.
-  - Tail (`tripoTail_0..6`) is purely the tail chain (`tripoTail_0` starts at rump base `x = -0.197` and does not parent the spine or hind legs).
+- **File & Geometry:** `7.6 MB`, `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh, `28,227` vertices, `45,732` triangles, `29` bones (28 from Tripo plus the baked hock), `4096×4096` BaseColor / Normal / Roughness-Metallic PBR maps, no baked clips.
+- **Orientation:** the GLB faces about `-Z`, turned toward `+X` like the front-3/4 concept. `rotY = -1.103` (`-63.2°`) and `offsetZ = 0.046` align the torso midline. The hips-to-shoulders least-squares fit (§5b) has slope `0.003`, so the torso is straight. Aligned spans: `X ≈ [-0.49, 0.51]`, `Y ∈ [0, 1.000]` (lynx ear tips `~0.90`, tail tip `1.000`).
+- **Head turn:** the concept photo has the head turned about 45° toward the camera (the cat's right). `headRestYaw = 0.8` straightens it, with `headRestYawNeckShare = 0`, so the whole correction goes on the skull bone. Unlike Maodie, the neck root (`tripoHead_0`) sits on the chest bridge, so putting share on it swings the whole head sideways off the chest (`0.6` left it visibly off-centre). Skull-only rotation leaves no collar seam because the mane hides the junction.
+- **Scale & Shading:** `MOCHA_LOCAL_SCALE = 49` (same as Maki; ear tips about `44` local units versus v1's `43.7`), `MOCHA_KO_LIFT = 0.19 * 49`, `bodyPivotY = 0.48`, `koPivotDrop = 0.38`, roughness `0.86`, `normalScale = 0.9`, albedo lift `1.05`, `disableMipmaps: true`. `BREEDS.mocha.scale` stays at `1.22`. The v1 `faceRound` warp was dropped because the HD head has true depth.
+- **Torso stretch:** `tripo0_Left_Limb_0..2` (pelvis, lumbar, mid-back), `scale = 1.5`.
+- **Upright sit:** `sitPitch 0.9`, `sitDrop 0.3`, `sitHindLift 0`, `frontPawHalfGap 0.045`, `frontPawAhead 0.04`, `hindForward 0.15`, `spineCurl 0.2`, tail `R 0.24` / `startDeg 60`. These are Maki's values, except the tail radius is a little wider for the heavier haunch.
+- **Verified Bone Map:**
+  - Spine (mislabeled as a limb): `tripo0_Left_Limb_0` (pelvis, carries both hind legs and the tail) → `_1` (`spine0`) → `_2` (`spine1`) → `_3` (chest bridge carrying both front legs and the neck).
+  - Neck / head / nose: `tripoHead_0` / `tripoHead_1` (skull, all face vertices) / `bone_22` (muzzle anchor, no vertices).
+  - Ears: `earL = bone_21`, `earR = tripoHead_2`.
+  - Front legs are 5-bone `[scapula, shoulder, elbow, wrist, toe]` chains: FL (`-Z`) = `tripoSpine_0`, `tripoSpine_1`, `bone_10..12`; FR (`+Z`) = `bone_13..17`.
+  - Hind legs are 3-bone `[hip, knee, hock]` chains with `virtualTipOffset: [0.07, -0.11, 0]`: HL (`-Z`) = `tripo0_Right_Limb_0..2`; HR (`+Z`) = `bone_26`, `bone_27`, `tripo1_Right_Limb_hock`.
+  - Tail: `tripoTail_0..2` (3-bone curled plume).
 
 ---
 
