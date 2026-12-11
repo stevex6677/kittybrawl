@@ -47,7 +47,7 @@ function syncPhoneFeedback(): void {
     if (owner === null) {
       bridge.sendFeedback(pad.index, {
         playerId: null,
-        playerLabel: `手机 #${pad.index - PHONE_VIRTUAL_INDEX_BASE + 1}`,
+        playerLabel: `Phone ${pad.index - PHONE_VIRTUAL_INDEX_BASE + 1}`,
         color: '#38bdf8',
         breedName: '',
         hp: 100,

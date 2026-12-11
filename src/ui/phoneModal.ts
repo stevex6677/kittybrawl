@@ -43,26 +43,29 @@ export class PhonePairingModal {
       <div class="modal-panel phone-modal-panel">
         <header class="modal-header phone-modal-header">
           <div>
-            <h3>📱 手机扫码当手柄</h3>
-            <p class="phone-modal-sub">支持最多 ${MAX_PLAYERS} 人同屏混连（物理手柄 + 手机）</p>
+            <h3>📱 Use Your Phone as a Controller</h3>
+            <p class="phone-modal-sub">Up to ${MAX_PLAYERS} players on one screen (gamepads + phones)</p>
           </div>
           <button type="button" class="btn btn-icon phone-modal-close" aria-label="Close">✕</button>
         </header>
         <div class="phone-modal-body">
           <div class="phone-modal-qr-col">
             <div class="phone-qr-box" id="phone-qr-host">
-              <div class="phone-qr-loading">正在生成二维码…</div>
+              <div class="phone-qr-loading">Generating QR code…</div>
             </div>
             <div class="phone-url-row">
               <input type="text" readonly class="phone-url-input" id="phone-url-input" value="" />
-              <button type="button" class="btn phone-copy-btn" id="phone-copy-btn">复制</button>
+              <button type="button" class="btn phone-copy-btn" id="phone-copy-btn">Copy</button>
             </div>
             <div class="phone-ip-row hidden" id="phone-ip-wrap">
-              <label for="phone-ip-select">切换电脑 IP：</label>
+              <label for="phone-ip-select">Computer IP:</label>
               <select id="phone-ip-select" class="phone-ip-select"></select>
             </div>
             <div class="phone-modal-tip">
-              手机与电脑连接<strong>同一 Wi-Fi</strong>（或手机开热点给电脑），用相机扫码即可开玩，无需安装 App。两端都需能上网（仅用于建立连接）。
+              Connect your phone and computer to the <strong>same Wi-Fi</strong> (or a phone hotspot), then scan with your camera — no app needed. Both devices need internet access to pair.
+            </div>
+            <div class="phone-modal-tip">
+              Address bar in the way? On Android the controller goes fullscreen on first tap. On iPhone, add it to the Home Screen (Share → Add to Home Screen) — tap <strong>?</strong> on the phone for steps. Room code: <strong class="phone-room-code"></strong>
             </div>
           </div>
 
@@ -96,8 +99,8 @@ export class PhonePairingModal {
       if (!url) return;
       try {
         await navigator.clipboard.writeText(url);
-        this.copyBtn.textContent = '已复制';
-        window.setTimeout(() => (this.copyBtn.textContent = '复制'), 1400);
+        this.copyBtn.textContent = 'Copied';
+        window.setTimeout(() => (this.copyBtn.textContent = 'Copy'), 1400);
       } catch {
         this.urlInput.select();
         document.execCommand('copy');
@@ -162,12 +165,13 @@ export class PhonePairingModal {
     }
 
     this.renderedRoom = bridge.getRoomId();
+    this.backdrop.querySelectorAll('.phone-room-code').forEach((el) => (el.textContent = this.renderedRoom));
     const url = bridge.getControllerUrl(lanHosts.length > 0 ? this.selectedIp : undefined);
     this.urlInput.value = url;
 
     if (onLoopback && lanHosts.length === 0) {
       this.qrHost.innerHTML =
-        '<div class="phone-qr-loading">当前通过 localhost 打开，手机无法访问<br/><small>请用电脑的局域网 IP 或已部署的网址打开游戏后再扫码</small></div>';
+        "<div class=\"phone-qr-loading\">This page is open via localhost, which phones can't reach<br/><small>Open the game via your computer's LAN IP or the deployed URL, then scan</small></div>";
       return;
     }
 
@@ -179,7 +183,7 @@ export class PhonePairingModal {
         color: { dark: '#14111d', light: '#ffffff' },
       });
     } catch {
-      this.qrHost.innerHTML = '<div class="phone-qr-loading">二维码生成失败，请复制下方链接</div>';
+      this.qrHost.innerHTML = `<div class="phone-qr-loading">Couldn't generate the QR code — copy the link below instead</div>`;
     }
   }
 
@@ -190,23 +194,23 @@ export class PhonePairingModal {
     const total = Math.min(MAX_PLAYERS, pads.length);
 
     this.summaryEl.innerHTML = `
-      <span>🎮 物理手柄 <b>${physical.length}</b></span>
-      <span>📱 手机手柄 <b>${phones.length}</b></span>
-      <span>👥 已接入 <b>${total} / ${MAX_PLAYERS}</b></span>
+      <span>🎮 Gamepads <b>${physical.length}</b></span>
+      <span>📱 Phones <b>${phones.length}</b></span>
+      <span>👥 Players <b>${total} / ${MAX_PLAYERS}</b></span>
     `;
 
     const bridge = this.input.getPhoneBridge();
     const ready = bridge.isSignalingReady();
     this.statusEl.className = 'phone-relay-status ' + (ready ? 'ok' : 'err');
     this.statusEl.textContent = ready
-      ? `● 手柄房间已就绪（${bridge.getRoomId()}）· 扫码即自动加入`
-      : `● ${bridge.getSignalingError() ?? '正在连接握手服务器…'}`;
+      ? `● Room ${bridge.getRoomId()} is ready · Scan to join`
+      : `● ${bridge.getSignalingError() ?? 'Connecting to the pairing server…'}`;
 
     this.listEl.innerHTML = '';
     if (pads.length === 0) {
       this.listEl.innerHTML = `
         <div class="phone-empty">
-          还没有设备连入。用手机扫描左侧二维码，或按下物理手柄任意键即可加入！
+          No devices yet. Scan the QR code with a phone, or press any button on a gamepad to join!
         </div>
       `;
       return;
@@ -218,14 +222,14 @@ export class PhonePairingModal {
       const row = document.createElement('div');
       row.className = 'phone-row' + (isPhone ? ' is-phone' : '');
       const badgeColor = owner !== null ? PLAYER_COLORS[owner] : '#64748b';
-      const badgeLabel = owner !== null ? `P${owner + 1}` : '待分配';
+      const badgeLabel = owner !== null ? `P${owner + 1}` : 'Unassigned';
 
       row.innerHTML = `
         <span class="phone-row-badge" style="background:${badgeColor}">${badgeLabel}</span>
         <span class="phone-row-icon">${renderDeviceSvg(pad.profile.kind, 22)}</span>
         <div class="phone-row-info">
           <div class="phone-row-name"></div>
-          <div class="phone-row-sub">${isPhone ? '手机手柄' : pad.index >= 100 ? 'WebHID 手柄' : 'USB / 蓝牙手柄'}</div>
+          <div class="phone-row-sub">${isPhone ? 'Phone controller' : pad.index >= 100 ? 'WebHID gamepad' : 'USB / Bluetooth gamepad'}</div>
         </div>
         <div class="phone-row-actions"></div>
       `;
@@ -236,7 +240,7 @@ export class PhonePairingModal {
         const buzz = document.createElement('button');
         buzz.type = 'button';
         buzz.className = 'ctrl-buzz-btn';
-        buzz.title = '震动识别';
+        buzz.title = 'Buzz to identify';
         buzz.textContent = '〰';
         buzz.addEventListener('click', () => this.input.buzzGamepad(pad.index));
         actions.appendChild(buzz);
@@ -245,8 +249,8 @@ export class PhonePairingModal {
         const kick = document.createElement('button');
         kick.type = 'button';
         kick.className = 'phone-kick-btn';
-        kick.title = '断开该手机';
-        kick.textContent = '断开';
+        kick.title = 'Disconnect this phone';
+        kick.textContent = 'Kick';
         kick.addEventListener('click', () => this.input.getPhoneBridge().kickPhone(pad.index));
         actions.appendChild(kick);
       }

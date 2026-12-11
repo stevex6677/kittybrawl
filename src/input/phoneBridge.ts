@@ -103,7 +103,7 @@ export class PhoneControllerBridge {
         }
       });
     } else {
-      this.signalingError = '此浏览器不支持 WebRTC';
+      this.signalingError = 'This browser does not support WebRTC';
     }
   }
 
@@ -288,13 +288,13 @@ export class PhoneControllerBridge {
             // ignore
           }
         }
-        this.signalingError = '房间号被占用，正在重试…';
+        this.signalingError = 'Room code is in use, retrying…';
       } else if (type === 'browser-incompatible') {
-        this.signalingError = '此浏览器不支持 WebRTC';
+        this.signalingError = 'This browser does not support WebRTC';
         this.emitChange();
         return;
       } else {
-        this.signalingError = '无法连接握手服务器（需要联网），正在重试…';
+        this.signalingError = 'Can\'t reach the pairing server (internet required), retrying…';
       }
       this.emitChange();
 

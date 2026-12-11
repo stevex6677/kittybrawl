@@ -1,23 +1,29 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
+    <!-- iOS: "Add to Home Screen" launches this page fullscreen (no Safari address bar).
+         No web manifest on purpose, so iOS keeps the current ?room=… URL as the start URL. -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Kitty Pad" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="theme-color" content="#0f1220" />
-    <title>Kitty Brawl · 手机手柄</title>
+    <title>Kitty Brawl · Phone Controller</title>
   </head>
   <body>
     <div id="pad-app" class="pad-app">
       <header class="pad-topbar">
         <div class="pad-identity">
-          <span id="pad-player-badge" class="pad-badge">连接中</span>
+          <span id="pad-player-badge" class="pad-badge">Connecting</span>
           <div class="pad-meta">
-            <div id="pad-cat-name" class="pad-cat-name">Kitty Brawl 手柄</div>
+            <div id="pad-cat-name" class="pad-cat-name">Kitty Brawl Controller</div>
             <div id="pad-hp-wrap" class="pad-hp-wrap" hidden>
               <div id="pad-hp-fill" class="pad-hp-fill"></div>
             </div>
@@ -29,29 +35,30 @@
             <i id="pad-net-dot" class="pad-net-dot"></i>
             <span id="pad-ping">-- ms</span>
           </span>
-          <button id="btn-menu" class="pad-mini-btn" type="button" data-btn="menu">菜单</button>
-          <button id="btn-full" class="pad-mini-btn" type="button">全屏</button>
+          <button id="btn-menu" class="pad-mini-btn" type="button" data-btn="menu">Menu</button>
+          <button id="btn-full" class="pad-mini-btn" type="button">Full</button>
+          <button id="btn-help" class="pad-mini-btn pad-help-btn" type="button" aria-label="Help">?</button>
         </div>
       </header>
 
       <div id="pad-rotate-hint" class="pad-rotate-hint" hidden>
-        <span>建议横屏握持手机，操控更顺手</span>
+        <span>Rotate your phone to landscape for the best grip</span>
       </div>
 
       <main class="pad-surface">
         <!-- Left zone: floating virtual joystick -->
-        <section id="stick-zone" class="stick-zone" aria-label="方向摇杆">
+        <section id="stick-zone" class="stick-zone" aria-label="Movement stick">
           <div id="stick-base" class="stick-base">
             <div class="stick-ring"></div>
             <div class="stick-cross stick-cross-h"></div>
             <div class="stick-cross stick-cross-v"></div>
             <div id="stick-knob" class="stick-knob"></div>
           </div>
-          <div class="zone-caption">滑动控制方向</div>
+          <div class="zone-caption">Drag to move</div>
         </section>
 
         <!-- Right zone: traditional 4-button console diamond -->
-        <section class="buttons-zone" aria-label="动作按键">
+        <section class="buttons-zone" aria-label="Action buttons">
           <div class="btn-diamond">
             <button
               id="btn-jump"
@@ -60,7 +67,7 @@
               data-bit="jump"
             >
               <span class="btn-glyph">X</span>
-              <span class="btn-label">跳跃</span>
+              <span class="btn-label">Jump</span>
             </button>
 
             <button
@@ -71,7 +78,7 @@
             >
               <span id="skill-ring" class="skill-ring"></span>
               <span class="btn-glyph">Y</span>
-              <span id="btn-dart-label" class="btn-label">弹簧 / 大招</span>
+              <span id="btn-dart-label" class="btn-label">Spring / Skill</span>
             </button>
 
             <button
@@ -81,7 +88,7 @@
               data-bit="melee"
             >
               <span class="btn-glyph">A</span>
-              <span class="btn-label">抓击 / 确认</span>
+              <span class="btn-label">Swipe / OK</span>
             </button>
 
             <button
@@ -91,7 +98,7 @@
               data-bit="dash"
             >
               <span class="btn-glyph">B</span>
-              <span class="btn-label">冲刺 / 返回</span>
+              <span class="btn-label">Dash / Back</span>
             </button>
           </div>
         </section>
@@ -99,8 +106,64 @@
 
       <div id="pad-overlay" class="pad-overlay" hidden>
         <div class="pad-overlay-card">
-          <div id="pad-overlay-title" class="pad-overlay-title">正在连接电脑主机...</div>
-          <div id="pad-overlay-sub" class="pad-overlay-sub">请确保手机和电脑在同一局域网</div>
+          <div id="pad-overlay-title" class="pad-overlay-title">Connecting to the game...</div>
+          <div id="pad-overlay-sub" class="pad-overlay-sub">Make sure your phone and computer are on the same Wi-Fi</div>
+          <div class="pad-overlay-actions">
+            <button id="btn-room" class="pad-mini-btn" type="button" hidden>Enter room code</button>
+            <button id="btn-overlay-help" class="pad-mini-btn" type="button">Help</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Instructions sheet: fullscreen setup (per platform) + button guide -->
+      <div id="pad-help" class="pad-help" hidden role="dialog" aria-modal="true" aria-labelledby="pad-help-title">
+        <div class="pad-help-card">
+          <header class="pad-help-head">
+            <h2 id="pad-help-title">How to use your phone controller</h2>
+            <button id="btn-help-close" class="pad-mini-btn" type="button" aria-label="Close">✕</button>
+          </header>
+
+          <div class="pad-help-body">
+            <section class="pad-help-section" data-platform="ios">
+              <h3>📱 Go fullscreen on iPhone / iPad</h3>
+              <p class="pad-help-note">Safari can't hide its address bar for websites, but a Home Screen icon opens fullscreen:</p>
+              <ol>
+                <li>Tap the <b>Share</b> button <span class="pad-help-glyph">⬆︎</span> in Safari's toolbar.</li>
+                <li>Choose <b>Add to Home Screen</b>, then tap <b>Add</b>.</li>
+                <li>Open <b>Kitty Pad</b> from your Home Screen — no address bar, and it reconnects to this game automatically.</li>
+              </ol>
+              <p class="pad-help-note">Opened inside WeChat or another app? Use its <b>•••</b> menu → <b>Open in Safari</b> first.</p>
+              <p class="pad-help-note">Playing on a different computer later? Tap <b>Enter room code</b> on the waiting screen and type the code shown in the game's QR window.</p>
+            </section>
+
+            <section class="pad-help-section" data-platform="tap">
+              <h3>📱 Go fullscreen</h3>
+              <ol>
+                <li>Just tap anywhere on the controller — it switches to fullscreen (and locks to landscape where supported).</li>
+                <li>If the address bar comes back (e.g. after swiping), tap the screen again or press <b>Full</b>.</li>
+              </ol>
+            </section>
+
+            <section class="pad-help-section" data-platform="standalone">
+              <h3>✅ You're running fullscreen</h3>
+              <p class="pad-help-note">To join a game on a different computer, tap <b>Enter room code</b> on the waiting screen and type the code shown in the game's QR window.</p>
+            </section>
+
+            <section class="pad-help-section">
+              <h3>🎮 Buttons</h3>
+              <ul class="pad-help-buttons">
+                <li><span class="pad-help-key key-stick">◎</span><span><b>Left side</b> — drag anywhere to move</span></li>
+                <li><span class="pad-help-key key-a">A</span><span><b>Swipe</b> · confirm in menus · hold to lick / eat / heal</span></li>
+                <li><span class="pad-help-key key-b">B</span><span><b>Dash</b> · back in menus</span></li>
+                <li><span class="pad-help-key key-x">X</span><span><b>Jump</b></span></li>
+                <li><span class="pad-help-key key-y">Y</span><span><b>Tap</b> for Toy Spring · <b>hold</b> for your cat's Skill when it glows</span></li>
+                <li><span class="pad-help-key key-menu">≡</span><span><b>Menu</b> — pause the game</span></li>
+              </ul>
+              <p class="pad-help-note">Keep your phone on the same Wi-Fi as the computer. The screen stays awake while you play.</p>
+            </section>
+          </div>
+
+          <button id="btn-help-done" class="pad-help-done" type="button">Got it</button>
         </div>
       </div>
     </div>

@@ -68,10 +68,71 @@ const BIT_MAP: Record<string, number> = {
   menu: PHONE_BTN_MENU,
 };
 
+// ---------------------------------------------------------------------------
+// Platform detection (fullscreen strategy + which instructions to show)
+// ---------------------------------------------------------------------------
+type FsDocument = Document & {
+  webkitFullscreenEnabled?: boolean;
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void>;
+};
+type FsElement = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
+const fsDoc = document as FsDocument;
+
+const IS_IOS =
+  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/** Launched from a Home Screen icon (no browser UI at all). */
+const IS_STANDALONE =
+  window.matchMedia('(display-mode: standalone)').matches ||
+  window.matchMedia('(display-mode: fullscreen)').matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true;
+/** Element Fullscreen API works here (Android, iPad) — not on iPhone Safari. */
+const FS_SUPPORTED = Boolean(document.fullscreenEnabled || fsDoc.webkitFullscreenEnabled);
+
+type HelpPlatform = 'standalone' | 'tap' | 'ios' | 'none';
+const HELP_PLATFORM: HelpPlatform = IS_STANDALONE
+  ? 'standalone'
+  : FS_SUPPORTED
+    ? 'tap'
+    : IS_IOS
+      ? 'ios'
+      : 'none';
+
+// ---------------------------------------------------------------------------
+// Room code: from the QR URL, remembered for Home Screen launches
+// ---------------------------------------------------------------------------
+const LAST_ROOM_KEY = 'kitty_brawl_last_room_v1';
+const HELP_SEEN_KEY = 'kitty_brawl_pad_help_seen_v1';
+
+function normalizeRoom(raw: string | null | undefined): string {
+  const v = (raw || '').trim().toLowerCase();
+  return /^[a-z0-9]{4,16}$/.test(v) ? v : '';
+}
+
+function storageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore (private mode)
+  }
+}
+
+const urlRoom = normalizeRoom(new URLSearchParams(window.location.search).get(PHONE_ROOM_PARAM));
+const savedRoom = normalizeRoom(storageGet(LAST_ROOM_KEY));
+// A Home Screen app always relaunches its original URL, so a room typed in later
+// (saved locally) must win there; in the browser the freshly scanned QR URL wins.
+let roomId = IS_STANDALONE ? savedRoom || urlRoom : urlRoom || savedRoom;
+
 const clientId = getOrCreateClientId();
-const roomId = (new URLSearchParams(window.location.search).get(PHONE_ROOM_PARAM) || '')
-  .trim()
-  .toLowerCase();
 let peer: Peer | null = null;
 let conn: DataConnection | null = null;
 let reconnectTimer: number | null = null;
@@ -173,38 +234,39 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
   }
   badgeEl.textContent = fb.playerLabel || `P${(fb.playerId ?? assignedSlot) + 1}`;
   if (fb.phase === 'playing') {
-    catNameEl.textContent = fb.alive ? fb.breedName : `${fb.breedName} · 已淘汰`;
+    catNameEl.textContent = fb.alive ? fb.breedName : `${fb.breedName} · Knocked out`;
     hpWrapEl.hidden = false;
     const pct = Math.max(0, Math.min(100, (fb.hp / Math.max(1, fb.maxHp)) * 100));
     hpFillEl.style.width = `${pct}%`;
     hpFillEl.classList.toggle('low', pct <= 30);
     appEl.classList.toggle('eliminated', !fb.alive);
   } else if (fb.phase === 'lobby') {
-    catNameEl.textContent = fb.breedName ? `选猫中 · ${fb.breedName}` : '大厅准备中';
+    catNameEl.textContent = fb.breedName ? `Picking · ${fb.breedName}` : 'In the lobby';
     hpWrapEl.hidden = true;
     appEl.classList.remove('eliminated');
   } else if (fb.phase === 'results') {
-    catNameEl.textContent = fb.breedName ? `${fb.breedName} · 本局结束` : '本局结束';
+    catNameEl.textContent = fb.breedName ? `${fb.breedName} · Round over` : 'Round over';
     hpWrapEl.hidden = true;
     appEl.classList.remove('eliminated');
   } else {
-    catNameEl.textContent = '按 A 键加入对战';
+    catNameEl.textContent = 'Press A to join';
     hpWrapEl.hidden = true;
     appEl.classList.remove('eliminated');
   }
 
   btnDartEl.classList.toggle('skill-ready', Boolean(fb.skillReady && fb.alive));
-  btnDartLabelEl.textContent = fb.skillReady ? '长按放大招!' : '弹簧 / 大招';
+  btnDartLabelEl.textContent = fb.skillReady ? 'Hold for Skill!' : 'Spring / Skill';
 }
 
 function handleHostMessage(msg: Record<string, unknown>): void {
   lastHostMessageAt = performance.now();
 
   if (msg.type === 'welcome') {
+    storageSet(LAST_ROOM_KEY, roomId);
     assignedSlot = typeof msg.slot === 'number' ? msg.slot : 0;
-    badgeEl.textContent = `手机 #${assignedSlot + 1}`;
+    badgeEl.textContent = `Phone ${assignedSlot + 1}`;
     setOverlay(false);
-    catNameEl.textContent = '已连接 · 按 A 确认加入';
+    catNameEl.textContent = 'Connected · Press A to join';
     vibrate(25);
     sendState(true);
     return;
@@ -230,13 +292,13 @@ function handleHostMessage(msg: Record<string, unknown>): void {
 
   if (msg.type === 'kick') {
     kicked = true;
-    setNetState('err', '已断开');
-    setOverlay(true, '已被主机断开连接', '刷新页面可重新加入');
+    setNetState('err', 'Offline');
+    setOverlay(true, 'Disconnected by the host', 'Reload this page to rejoin');
     return;
   }
 
   if (msg.type === 'error') {
-    setOverlay(true, '连接人数已满', String(msg.message || '请稍后再试'));
+    setOverlay(true, 'All controller slots are full', String(msg.message || 'Please try again later'));
   }
 }
 
@@ -274,8 +336,12 @@ function scheduleReconnect(): void {
 function connect(): void {
   if (kicked) return;
   if (!roomId) {
-    setNetState('err', '无房间');
-    setOverlay(true, '缺少房间号', '请用手机扫描游戏页面上的二维码打开本页');
+    setNetState('err', 'No room');
+    setOverlay(
+      true,
+      'Missing room code',
+      'Scan the QR code shown in the game, or tap Enter room code and type the code from the QR window'
+    );
     return;
   }
 
@@ -290,7 +356,7 @@ function connect(): void {
   }
 
   dropConnection();
-  setNetState('connecting', '连接中');
+  setNetState('connecting', 'Connecting');
 
   const metadata: PhoneConnectMetadata = { clientId };
   const c = peer.connect(hostPeerIdForRoom(roomId), { ...PHONE_CONN_OPTIONS, metadata });
@@ -300,7 +366,7 @@ function connect(): void {
   connectTimeout = window.setTimeout(() => {
     if (conn !== c || c.open) return;
     dropConnection();
-    setOverlay(true, '连接游戏主机超时，正在重试...', '请确认电脑游戏页面已打开，且手机与电脑连接在同一 Wi-Fi');
+    setOverlay(true, 'Connection timed out, retrying...', 'Make sure the game is open on the computer and both devices are on the same Wi-Fi');
     scheduleReconnect();
   }, 12000);
 
@@ -324,8 +390,8 @@ function connect(): void {
     conn = null;
     clearConnectTimeout();
     if (kicked) return;
-    setNetState('err', '重连中');
-    setOverlay(true, '连接已断开，正在重连...', '电脑游戏页面可能已关闭或正在刷新');
+    setNetState('err', 'Reconnecting');
+    setOverlay(true, 'Connection lost, reconnecting...', 'The game page may have been closed or reloaded');
     scheduleReconnect();
   };
   c.on('close', onGone);
@@ -333,8 +399,8 @@ function connect(): void {
 }
 
 function startPeer(): void {
-  setNetState('connecting', '连接中');
-  setOverlay(true, '正在连接游戏主机...', '请确保电脑上的游戏页面已打开');
+  setNetState('connecting', 'Connecting');
+  setOverlay(true, 'Connecting to the game...', 'Make sure the game is open on the computer');
 
   const p = new Peer(PHONE_PEER_OPTIONS);
   peer = p;
@@ -350,18 +416,18 @@ function startPeer(): void {
     if (type === 'peer-unavailable') {
       // Host page isn't registered right now (closed / refreshing) — keep polling
       dropConnection();
-      setNetState('err', '等待主机');
-      setOverlay(true, '等待电脑游戏窗口...', '请在电脑浏览器打开 Kitty Brawl 游戏页面');
+      setNetState('err', 'Waiting');
+      setOverlay(true, 'Waiting for the game...', 'Open Kitty Brawl in the computer\'s browser');
       scheduleReconnect();
       return;
     }
     if (type === 'browser-incompatible') {
-      setNetState('err', '不支持');
-      setOverlay(true, '此浏览器不支持 WebRTC', '请换用系统自带浏览器（Safari / Chrome）打开');
+      setNetState('err', 'Unsupported');
+      setOverlay(true, 'This browser does not support WebRTC', 'Open this page in Safari or Chrome instead');
       return;
     }
-    setNetState('err', '重连中');
-    setOverlay(true, '无法连接握手服务器，正在重试...', '手机需要能访问互联网（仅用于建立连接）');
+    setNetState('err', 'Reconnecting');
+    setOverlay(true, 'Can\'t reach the pairing server, retrying...', 'Your phone needs internet access (only to set up the connection)');
     if (p.destroyed) peer = null;
     scheduleReconnect();
   });
@@ -378,8 +444,8 @@ window.setInterval(() => {
   if (!conn || !conn.open) return;
   if (performance.now() - lastHostMessageAt > PHONE_LINK_TIMEOUT_MS) {
     dropConnection();
-    setNetState('err', '重连中');
-    setOverlay(true, '主机无响应，正在重连...', '请保持在同一局域网');
+    setNetState('err', 'Reconnecting');
+    setOverlay(true, 'Game not responding, reconnecting...', 'Stay on the same Wi-Fi as the computer');
     scheduleReconnect();
     return;
   }
@@ -516,23 +582,133 @@ document.querySelectorAll<HTMLElement>('[data-bit]').forEach((el) => {
 });
 bindButton(btnMenuEl, 'menu');
 
-// Fullscreen toggle (where supported; iOS Safari falls back gracefully)
+// ---------------------------------------------------------------------------
+// Fullscreen: Android / iPad use the Fullscreen API (auto-entered on first tap);
+// iPhone Safari can't, so the Full button opens the Add-to-Home-Screen guide.
+// ---------------------------------------------------------------------------
+let autoFullscreen = true;
+
+function isFullscreen(): boolean {
+  return Boolean(document.fullscreenElement || fsDoc.webkitFullscreenElement);
+}
+
+function enterFullscreen(): void {
+  const root = document.documentElement as FsElement;
+  const req = root.requestFullscreen
+    ? root.requestFullscreen({ navigationUI: 'hide' })
+    : root.webkitRequestFullscreen?.();
+  void Promise.resolve(req)
+    .then(() => {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (o: string) => Promise<void>;
+      };
+      return orientation?.lock?.('landscape');
+    })
+    .catch(() => {
+      // Denied / unsupported — the controller still works in the browser
+    });
+}
+
+function exitFullscreen(): void {
+  void (document.exitFullscreen?.() ?? fsDoc.webkitExitFullscreen?.())?.catch?.(() => {});
+}
+
+function syncFullButton(): void {
+  if (IS_STANDALONE && !FS_SUPPORTED) {
+    btnFullEl.hidden = true; // Home Screen app on iPhone: already fullscreen
+    return;
+  }
+  btnFullEl.textContent = isFullscreen() ? 'Exit' : 'Full';
+}
+
 btnFullEl.addEventListener('click', () => {
   void requestWakeLock();
-  const doc = document as Document & {
-    webkitFullscreenElement?: Element;
-    webkitExitFullscreen?: () => Promise<void>;
-  };
-  const root = document.documentElement as HTMLElement & {
-    webkitRequestFullscreen?: () => Promise<void>;
-  };
-  if (doc.fullscreenElement || doc.webkitFullscreenElement) {
-    void (doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
-    btnFullEl.textContent = '全屏';
-  } else {
-    void (root.requestFullscreen?.() ?? root.webkitRequestFullscreen?.());
-    btnFullEl.textContent = '退出';
+  if (!FS_SUPPORTED) {
+    openHelp();
+    return;
   }
+  if (isFullscreen()) {
+    autoFullscreen = false; // respect an explicit exit; don't re-enter on the next tap
+    exitFullscreen();
+  } else {
+    autoFullscreen = true;
+    enterFullscreen();
+  }
+});
+
+if (FS_SUPPORTED) {
+  // Browsers only allow fullscreen from a user gesture: piggyback on the first touch
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (!autoFullscreen || isFullscreen()) return;
+      if (e.target instanceof Node && btnFullEl.contains(e.target)) return;
+      enterFullscreen();
+    },
+    { capture: true }
+  );
+  document.addEventListener('fullscreenchange', syncFullButton);
+  document.addEventListener('webkitfullscreenchange', syncFullButton);
+}
+syncFullButton();
+
+// ---------------------------------------------------------------------------
+// Instructions sheet + manual room code entry
+// ---------------------------------------------------------------------------
+const helpEl = document.getElementById('pad-help') as HTMLElement;
+
+function openHelp(): void {
+  clearAllInputs();
+  helpEl.hidden = false;
+}
+
+function closeHelp(): void {
+  helpEl.hidden = true;
+  storageSet(HELP_SEEN_KEY, '1');
+}
+
+helpEl.querySelectorAll<HTMLElement>('[data-platform]').forEach((section) => {
+  section.hidden = section.dataset.platform !== HELP_PLATFORM;
+});
+
+for (const id of ['btn-help', 'btn-overlay-help']) {
+  document.getElementById(id)?.addEventListener('click', openHelp);
+}
+for (const id of ['btn-help-close', 'btn-help-done']) {
+  document.getElementById(id)?.addEventListener('click', closeHelp);
+}
+helpEl.addEventListener('click', (e) => {
+  if (e.target === helpEl) closeHelp();
+});
+
+// iPhone in Safari: explain Add to Home Screen once, since that's the only way to hide the address bar
+if (HELP_PLATFORM === 'ios' && !storageGet(HELP_SEEN_KEY)) {
+  openHelp();
+}
+
+const btnRoomEl = document.getElementById('btn-room') as HTMLButtonElement;
+btnRoomEl.hidden = false;
+btnRoomEl.addEventListener('click', () => {
+  const entered = window.prompt("Enter the room code shown in the game's QR window:", roomId);
+  if (entered === null) return;
+  const next = normalizeRoom(entered);
+  if (!next) {
+    window.alert('Room codes are 4–16 letters or numbers.');
+    return;
+  }
+  roomId = next;
+  storageSet(LAST_ROOM_KEY, next);
+  const url = new URL(window.location.href);
+  url.searchParams.set(PHONE_ROOM_PARAM, next);
+  history.replaceState(null, '', url.toString());
+  kicked = false;
+  reconnectDelay = 600;
+  if (reconnectTimer !== null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  dropConnection();
+  connect();
 });
 
 // Orientation hint
