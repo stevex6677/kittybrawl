@@ -99,28 +99,30 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 4. Maki (Second Stylized Real-Life Cat)
+## 4. Maki (Second Real-Life Cat — Photorealistic v2 HD Rebuild)
 
-**Maki** was built following the exact same stylized plush/vinyl-toy pipeline as Milky v2, using the shared procedural rig base (`src/render3d/catGlbRig.ts`) and a per-cat profile (`src/render3d/makiGlb.ts`).
+**Maki** was rebuilt in **v2** for high-realism fidelity and rich fur detail matching the owner's real-life photos (`IMG_2383.jpg`, `IMG_2384.jpg`, `IMG_2385.jpg`) — replacing the earlier smooth vinyl-toy v1 model with a **Tripo HD v3.5 (`v3.5-20261108`)** photorealistic 50K-triangle / 4K-PBR sculpt that captures Maki's cool dark charcoal-brown mackerel tabby coat, layered shaggy snow-white chest mane, white inverted-V facial blaze, pale sage-green eyes with black eyeliner, bubblegum-pink nose, white inner-ear tufts, pure white legs/paws, and feathery bottle-brush tail. Still driven by the shared procedural rig base (`src/render3d/catGlbRig.ts`) and per-cat profile (`src/render3d/makiGlb.ts`).
 
-### Provenance (Tripo Studio MCP)
+### Provenance (Tripo Studio MCP — v2 Photorealistic HD Rebuild)
 - **Reference photos:** `references/cats/maki/` (`IMG_2383.jpg`, `IMG_2384.jpg`, `IMG_2385.jpg`).
-- **Stylized concept & cutout:** `references/cats/maki/concepts/concept_v1_plush_final.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/maki/preprocessed/maki_v1_padded.png`, `1090×1090`).
-- **Portrait:** `public/models/maki-portrait.png` and `public/models/milky-portrait.png` (`350×300` transparent studio renders of each 3D model sitting straight upright).
+- **Photorealistic neutral-stance concept & cutout:** `references/cats/maki/concepts/concept_v2_realistic_clean.jpg` (aligned head-to-spine front-3/4 studio photo generated from all 3 owner photos, with eyebrow/muzzle whiskers removed for clean 3D reconstruction) → macOS Vision cutout & square-padded PNG (`references/cats/maki/preprocessed/maki_v2_real_padded.png`, `1039×1039`).
+- **Portrait:** `public/models/maki-portrait.png` (`700×600` Retina transparent studio render of the v2 rigged 3D model sitting straight upright, paws anchored at `y = 0.97` matching `milky-portrait.png` and `mocha-portrait.png`).
 
-| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset ID |
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
-| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a259ab-3840-7499-929c-c07f7fc76f7f` | **Base Model ID:** `01a259b7-eef5-745c-b8b7-03477f003917` |
-| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a259be-5696-7c33-a2c8-931381adc913` | **Rigged Model ID:** `01a259be-cf26-7a12-bb84-01ba82d6337b` (native Meshopt `.glb`, downloaded directly to `public/models/maki.glb`) |
+| **1. HD Mesh + 4K PBR** | `tripo_image_to_model` | `family: "hd"`, `model_version: "v3.5-20261108"`, `geometry_quality: "standard"`, `face_limit: 50000`, `texture: true`, `texture_quality: "detailed"` (4K), `pbr: true`, `delight: true` | `01a2636b-b9f7-7829-bbb9-621c082bbd30` | **Base Model ID:** `01a2636d-6232-7656-9b13-1be8ead3959d` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a26370-6cab-7826-adab-6c445939b650` | **Rigged Model ID:** `01a26370-d3dc-7453-94b5-01a56d17b66e` |
+| **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "maki"` | `01a26371-92c4-740a-913c-e4613e5c7721` | **Export ID:** `01a26371-b9a5-72fd-bd7f-cbb86008f6ee` (Meshopt `.glb`, downloaded to `public/models/maki.glb`) |
 
 ### Asset & Rig Specifications (`public/models/maki.glb`, `src/render3d/makiGlb.ts`)
-- **File & Geometry:** `2.8 MB` (`2,943,828` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a259ab-3840-7499-929c-c07f7fc76f7f`), `26,082` vertices, `27,109` triangles, `44` bones, no baked clips.
-- **Rest Bounding Box & Orientation:** `X ∈ [-0.498, +0.500]` (len `0.998`), `Y ∈ [0, 0.847]` (ear tips `0.751`, tail tip `0.847`), `Z ∈ [-0.198, +0.198]`; already faces **`+X`** (`rotY = 0`).
-- **Scale & Shading Tuning:** `MAKI_LOCAL_SCALE = 57` (aligns ear/tail height with Milky's `60` while keeping Maki slightly fluffier), `MAKI_KO_LIFT = 0.185 * 57`, `sitDrop = 0.24`, `bodyPivotY = 0.42`, `koPivotDrop = 0.36`, dielectric roughness `0.82`, linear albedo lift `RGB(1.18, 1.18, 1.18)` so Maki's snow-white ruff & legs stay crisp without highlight blowout. Both Milky and Maki set `disableMipmaps: true` (`LinearFilter`) to eliminate cross-island UV gutter bleeding along dark fur seams, and apply a one-time spherical `faceRound` vertex dome pass (with welded smooth normals) to round out single-view image-to-3D face flatness.
+- **File & Geometry:** `6.3 MB`, `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a26371-92c4-740a-913c-e4613e5c7721`), `31,867` vertices, `49,168` triangles, `33` bones, `4096×4096` BaseColor / Normal / Roughness-Metallic PBR maps, no baked clips.
+- **Rest Bounding Box & Orientation:** Aligned forward along **`+X`** with `rotY = -0.25` (`-14.3°`) plus `headRestYaw = 0.31` (`+17.8°` one-time rest-pose neck yaw correction in `QuadrupedGlbRig` so both torso and head face dead straight along `+X` in every pose). Aligned spans: `X ≈ 1.02`, `Y ∈ [0, 1.00]` (ear tips `0.892`, tail tip `1.000`), `Z ≈ 0.39`. True anatomical 3D head depth — no `faceRound` vertex warp needed.
+- **Scale & Shading Tuning:** `MAKI_LOCAL_SCALE = 49` (aligns ear height `43.7` & tail height `49.0` cleanly with Milky's `42.6` / `48.1` while keeping Maki's tall fluffy stature at `BREEDS.maki.scale = 1.2`), `MAKI_KO_LIFT = 0.19 * 49`, `sitFrontReach = 0.08`, `sitDrop = 0.22`, `bodyPivotY = 0.48`, `koPivotDrop = 0.38`, dielectric roughness `0.86`, `normalScale = 0.9` (preserves crisp sculpted fur-strand relief), linear albedo lift `RGB(1.10, 1.10, 1.10)`, `disableMipmaps: true`.
 - **Verified Bone Quirks:**
-  - `tripoTail_0` is actually the **pelvis** (parent of the spine, HL, and real tail), so the animated tail starts at `tripoTail_1..7`.
-  - `tripoHead_0/1` are upper-chest bridge bones; neck/head/nose map to `bone_23` / `bone_24` / `bone_28`.
-  - Hind Left (`tripo1_Left_Limb_0..2`) omits a terminal toe bone (paw vertices are skinned to the hock `tripo1_Left_Limb_2`), so `QuadrupedGlbRig` synthesizes a mirrored virtual toe marker (`virtualTipOffset: [0.0467, -0.1169, -0.0156]`) matching Hind Right's hock-to-toe vector.
+  - `tripoHead_0` is actually the **pelvis/hub** carrying the mid-spine (`tripoSpine_0`), the tail (`tripoTail_0..5`), and both hind legs; mapping `spine0 = tripoSpine_0` and `spine1 = ''` keeps lumbar/mid-back arching cleanly decoupled without double-rotating the single spine bone.
+  - `bone_3` parents both `bone_4 -> bone_5` (skull/muzzle/ears) and `bone_6 -> bone_7` (fluffy neck/cheek ruff); mapping `neck = head = bone_3` keeps the head and cheek ruff cohesive with zero jaw shear, while `nose = bone_5` with `noseOffset: [0.075, -0.168, -0.018]` places the licking tongue cleanly inside the mouth.
+  - Front legs (`FL`: `tripoSpine_1`, `tripo1_Right_Limb_0..1`; `FR`: `bone_11`, `tripo1_Left_Limb_0..1`) are 3-bone `[shoulder, elbow, wrist]` chains completed via `virtualTipOffset` so paws rest flush on `y = 0`.
+  - Hind legs (`HL`: `tripo0_Right_Limb_0..3`; `HR`: `tripo0_Left_Limb_0..3`) and tail (`tripoTail_0..5`) are complete chains.
 
 ---
 

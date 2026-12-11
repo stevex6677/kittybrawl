@@ -9,81 +9,67 @@ import {
 
 /**
  * Scale of maki.glb inside PlushCat3D.poseRoot (which itself scales by CAT_SCALE = 1.31).
- * Maki spans 0.998 model units nose-to-tail-tip along +X, 0.751 units to the ear tips,
- * and 0.847 units to the tail tip (vs Milky's 0.710 ear / 0.801 tail at scale 60).
- * Scale 57 aligns Maki's ear & tail height with Milky while keeping Maki slightly fluffier.
+ * Maki v2 (photorealistic HD v3.5 rebuild) spans 1.018 model units nose-to-tail along +X,
+ * 0.892 units to the ear tips, and 1.000 units to the tail tip (vs Milky's 0.710 ear / 0.801 tail at scale 60).
+ * Scale 49 aligns Maki's ear & tail height cleanly with Milky/Mocha while preserving her tall, fluffy stature.
  */
-export const MAKI_LOCAL_SCALE = 57;
+export const MAKI_LOCAL_SCALE = 49;
 
 /**
  * poseRoot lift (poseRoot-local units, multiplied by baseS in PlushCat3D) that rests
  * Maki's flank on the floor once the KO roll has turned him 90 degrees onto his side.
  */
-export const MAKI_KO_LIFT = 0.185 * MAKI_LOCAL_SCALE;
+export const MAKI_KO_LIFT = 0.19 * MAKI_LOCAL_SCALE;
 
 /**
- * Bone names in maki.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates:
- * - `tripoRoot` sits at floor origin `(0, 0.016, 0)` and parents `tripo1_Right_Limb_0` (HR)
- *   plus `tripoTail_0` (which is actually the PELVIS at `(-0.205, 0.445, 0)`, carrying
- *   the spine, HL, and the real tail `tripoTail_1..7`!).
- * - Spine: `tripoSpine_0` (-0.127) -> `tripoSpine_1` (-0.049) -> `tripoSpine_2` (+0.029)
- *   -> `tripoSpine_3` (+0.107) -> `tripoHead_0` (+0.193) -> `tripoHead_1` (+0.271 chest bridge).
- * - Front legs hang from `tripoHead_1`:
- *   - FL (`-Z`): `tripo0_Left_Limb_0..4` [scapula, shoulder, elbow, wrist, toe]
- *   - FR (`+Z`): `tripo0_Right_Limb_0..4` [scapula, shoulder, elbow, wrist, toe]
- * - Neck / Head / Nose hang from `tripoHead_1`:
- *   - `bone_22` (chest junction) -> `bone_23` (neck) -> `bone_24` (skull base) -> `bone_25` (cranium)
- *   - `bone_26..28` (muzzle/nose tip at `(0.438, 0.488, 0)`).
- * - Hind legs:
- *   - HR (`+Z`): `tripo1_Right_Limb_0..3` [hip, knee, hock, toe]
- *   - HL (`-Z`): `tripo1_Left_Limb_0..2` [hip, knee, hock] (no leaf toe bone; skinned to hock,
- *     so we synthesize a mirrored virtual toe marker from HR's hock->toe offset).
- * - Tail: `tripoTail_1..7` (never include `tripoTail_0`, which is the pelvis).
+ * Bone names in maki.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates
+ * after aligning forward along +X with `rotY = -0.368` (-21.1°):
+ * - `tripoRoot` sits at floor origin `(0, 0.0449, 0)` and parents `tripoHead_0` (actually the PELVIS
+ *   at `(-0.283, 0.503, -0.025)`, carrying the spine, tail, and both hind legs).
+ * - Spine: `tripoSpine_0` `(+0.029, 0.471, +0.005)` carries both front legs and the neck (`bone_3`).
+ * - Neck / Head / Nose: `bone_3` `(+0.276, 0.525, -0.026)` parents both `bone_4 -> bone_5` (skull/muzzle/ears)
+ *   and `bone_6 -> bone_7` (fluffy neck/cheek ruff). Mapping `neck = head = bone_3` keeps the head and
+ *   cheek ruff moving as one cohesive unit with zero jaw/ruff shear; `nose = bone_5` + `noseOffset`
+ *   anchors the licking tongue right inside the muzzle.
+ * - Front legs (3-bone `[shoulder, elbow, wrist]` chains with virtual toe tips resting at y ≈ 0):
+ *   - FL (`-Z`): `tripoSpine_1` -> `tripo1_Right_Limb_0` -> `tripo1_Right_Limb_1`
+ *   - FR (`+Z`): `bone_11` -> `tripo1_Left_Limb_0` -> `tripo1_Left_Limb_1`
+ * - Hind legs (complete 4-bone `[hip, knee, hock, toe]` chains):
+ *   - HL (`-Z`): `tripo0_Right_Limb_0..3`
+ *   - HR (`+Z`): `tripo0_Left_Limb_0..3`
+ * - Tail: `tripoTail_0..5` (6-bone feathered plume chain).
  */
 export const MAKI_PROFILE: QuadrupedGlbProfile = {
   id: 'maki',
   modelFile: 'models/maki.glb',
   localScale: MAKI_LOCAL_SCALE,
   koLift: MAKI_KO_LIFT,
-  rotY: 0,
-  // Slightly gentler lift than Milky's 1.32 so Maki's bright white ruff & paws stay soft without blowing out
-  albedoLift: [1.18, 1.18, 1.18],
+  rotY: -0.25,
+  headRestYaw: 0.31,
+  // Balanced lift so Maki's snow-white shaggy ruff keeps crisp fur-strand relief without blowing out
+  albedoLift: [1.10, 1.10, 1.10],
+  roughness: 0.86,
+  normalScale: 0.9,
   disableMipmaps: true,
-  faceRound: {
-    centerX: 0.355,
-    centerY: 0.565,
-    neckYBack: 0.50,
-    neckYFront: 0.42,
-    earFadeY0: 0.65,
-    earFadeY1: 0.72,
-    headScaleX: 1.28,
-    headScaleZ: 0.91,
-    radiusY: 0.15,
-    radiusZ: 0.185,
-    domeForward: 0.074,
-    cheekPullback: 0.032,
-    muzzleY: 0.500,
-    muzzleOffset: -0.030,
-    muzzleRadius: 0.08,
-  },
-  bodyPivotY: 0.42,
-  sitDrop: 0.24,
-  koPivotDrop: 0.36,
+  bodyPivotY: 0.48,
+  sitFrontReach: 0.08,
+  sitDrop: 0.22,
+  koPivotDrop: 0.38,
+  noseOffset: [0.075, -0.168, -0.018],
   bones: {
     root: 'tripoRoot',
     spine0: 'tripoSpine_0',
-    spine1: 'tripoSpine_2',
-    neck: 'bone_23',
-    head: 'bone_24',
-    nose: 'bone_28',
+    spine1: '',
+    neck: 'bone_3',
+    head: 'bone_3',
+    nose: 'bone_5',
     tail: [
+      'tripoTail_0',
       'tripoTail_1',
       'tripoTail_2',
       'tripoTail_3',
       'tripoTail_4',
       'tripoTail_5',
-      'tripoTail_6',
-      'tripoTail_7',
     ],
   },
   legDefs: [
@@ -91,26 +77,16 @@ export const MAKI_PROFILE: QuadrupedGlbProfile = {
       key: 'FL',
       front: true,
       side: -1,
-      chain: [
-        'tripo0_Left_Limb_0',
-        'tripo0_Left_Limb_1',
-        'tripo0_Left_Limb_2',
-        'tripo0_Left_Limb_3',
-        'tripo0_Left_Limb_4',
-      ],
+      chain: ['tripoSpine_1', 'tripo1_Right_Limb_0', 'tripo1_Right_Limb_1'],
+      virtualTipOffset: [0.047, -0.075, 0.002],
       offsets: [0, 0, 0],
     },
     {
       key: 'FR',
       front: true,
       side: 1,
-      chain: [
-        'tripo0_Right_Limb_0',
-        'tripo0_Right_Limb_1',
-        'tripo0_Right_Limb_2',
-        'tripo0_Right_Limb_3',
-        'tripo0_Right_Limb_4',
-      ],
+      chain: ['bone_11', 'tripo1_Left_Limb_0', 'tripo1_Left_Limb_1'],
+      virtualTipOffset: [0.046, -0.079, 0.007],
       offsets: [0.5, 0.5, 0.1],
     },
     {
@@ -118,11 +94,11 @@ export const MAKI_PROFILE: QuadrupedGlbProfile = {
       front: false,
       side: -1,
       chain: [
-        'tripo1_Left_Limb_0',
-        'tripo1_Left_Limb_1',
-        'tripo1_Left_Limb_2',
+        'tripo0_Right_Limb_0',
+        'tripo0_Right_Limb_1',
+        'tripo0_Right_Limb_2',
+        'tripo0_Right_Limb_3',
       ],
-      virtualTipOffset: [0.0467, -0.1169, -0.0156],
       offsets: [0.75, 0.5, 0.5],
     },
     {
@@ -130,10 +106,10 @@ export const MAKI_PROFILE: QuadrupedGlbProfile = {
       front: false,
       side: 1,
       chain: [
-        'tripo1_Right_Limb_0',
-        'tripo1_Right_Limb_1',
-        'tripo1_Right_Limb_2',
-        'tripo1_Right_Limb_3',
+        'tripo0_Left_Limb_0',
+        'tripo0_Left_Limb_1',
+        'tripo0_Left_Limb_2',
+        'tripo0_Left_Limb_3',
       ],
       offsets: [0.25, 0, -0.4],
     },
