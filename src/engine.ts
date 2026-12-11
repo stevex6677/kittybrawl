@@ -10,6 +10,7 @@ import {
   resolveCircleRectCollision,
   segmentIntersectsRect,
 } from './arena';
+import { BREED_STATS, getBreedStats, ResolvedBreedStats } from './breedStats';
 import {
   AiDifficulty,
   ArenaMap,
@@ -484,6 +485,7 @@ export class GameEngine {
     spawnFacing: number
   ): PlayerState {
     const breed = this.breeds[id] ?? DEFAULT_PLAYER_BREEDS[id % DEFAULT_PLAYER_BREEDS.length];
+    const stats = getBreedStats(breed, this.config);
     return {
       id,
       name: `Player ${id + 1}`,
@@ -515,8 +517,10 @@ export class GameEngine {
       jumpVaultHeight: 0,
       radius: PLAYER_RADIUS,
       facingAngle: spawnFacing,
-      hp: this.config.maxHp,
-      energy: MAX_ENERGY,
+      hp: stats.maxHp,
+      maxHp: stats.maxHp,
+      energy: stats.maxEnergy,
+      maxEnergy: stats.maxEnergy,
       wins,
       isEating: false,
       eatingTreatId: null,
@@ -638,11 +642,18 @@ export class GameEngine {
     }
   }
 
+  /** Resolved combat/movement stats for a player or breed under the current GameConfig. */
+  public getPlayerStats(pOrBreed: PlayerState | CatBreed): ResolvedBreedStats {
+    const breed = typeof pOrBreed === 'string' ? pOrBreed : pOrBreed.breed;
+    return getBreedStats(breed, this.config);
+  }
+
   public setBreed(id: PlayerId, breed: CatBreed): void {
     if (id < 0 || id >= MAX_PLAYERS) return;
     this.breeds[id] = breed;
     const p = this.players[id];
     if (p) {
+      const nextStats = getBreedStats(breed, this.config);
       if (p.breed !== breed) {
         if (p.skillActive) this.endSkill(p, true);
         p.skillChargeTimer = 0;
@@ -650,13 +661,40 @@ export class GameEngine {
         p.peeTimer = 99;
         p.peeCooldown = 0;
         if (!skillForBreed(breed)) p.skillMeter = 0;
+        const hpFrac = p.maxHp > 0 ? p.hp / p.maxHp : 1;
+        const enFrac = p.maxEnergy > 0 ? p.energy / p.maxEnergy : 1;
+        p.maxHp = nextStats.maxHp;
+        p.maxEnergy = nextStats.maxEnergy;
+        p.hp = Math.min(nextStats.maxHp, hpFrac * nextStats.maxHp);
+        p.energy = Math.min(nextStats.maxEnergy, enFrac * nextStats.maxEnergy);
+      } else {
+        p.maxHp = nextStats.maxHp;
+        p.maxEnergy = nextStats.maxEnergy;
       }
       p.breed = breed;
     }
   }
 
-  /** Test Mode helper: switches a player's cat breed live mid-round with a brief sparkle burst. */
-  public swapPlayerBreed(id: PlayerId, breed: CatBreed): void {
+  /** Guarantees every active player slot (0..playerCount-1) has a distinct cat breed. */
+  private ensureUniqueActiveBreeds(): void {
+    const used = new Set<CatBreed>();
+    for (let id = 0; id < this.playerCount; id++) {
+      let breed = this.breeds[id] ?? DEFAULT_PLAYER_BREEDS[id % DEFAULT_PLAYER_BREEDS.length];
+      if (used.has(breed)) {
+        breed = DEFAULT_PLAYER_BREEDS.find((b) => !used.has(b)) ?? breed;
+      }
+      this.breeds[id] = breed;
+      used.add(breed);
+    }
+  }
+
+  /** Test Mode helper: switches a player's cat breed live mid-round with a brief sparkle burst.
+   *  Returns false if another active player already owns that cat. */
+  public swapPlayerBreed(id: PlayerId, breed: CatBreed): boolean {
+    if (id < 0 || id >= this.players.length) return false;
+    if (this.players.some((other) => other.id !== id && other.breed === breed)) {
+      return false;
+    }
     const p = this.players[id];
     const changed = this.breeds[id] !== breed || (p !== undefined && p.breed !== breed);
     this.setBreed(id, breed);
@@ -664,6 +702,7 @@ export class GameEngine {
       this.spawnBurstParticles(p.pos, p.color, 14, 210, p.z + 20);
       this.spawnBurstParticles(p.pos, p.accentColor, 10, 175, p.z + 24);
     }
+    return true;
   }
 
   public setPlayerAi(id: PlayerId, difficulty: AiDifficulty | null): void {
@@ -675,22 +714,22 @@ export class GameEngine {
     }
   }
 
-  /** Test Mode helper: sets a player's HP within [0, maxHp]. */
+  /** Test Mode helper: sets a player's HP within [0, p.maxHp]. */
   public setPlayerHp(id: PlayerId, hp: number): void {
     const p = this.players[id];
     if (!p) return;
-    const clamped = Math.max(0, Math.min(this.config.maxHp, hp));
+    const clamped = Math.max(0, Math.min(p.maxHp, hp));
     p.hp = clamped;
-    if (clamped <= 0 || clamped >= this.config.maxHp) {
+    if (clamped <= 0 || clamped >= p.maxHp) {
       p.isHealing = false;
     }
   }
 
-  /** Test Mode helper: sets a player's Energy within [0, MAX_ENERGY]. */
+  /** Test Mode helper: sets a player's Energy within [0, p.maxEnergy]. */
   public setPlayerEnergy(id: PlayerId, energy: number): void {
     const p = this.players[id];
     if (!p) return;
-    p.energy = Math.max(0, Math.min(MAX_ENERGY, energy));
+    p.energy = Math.max(0, Math.min(p.maxEnergy, energy));
   }
 
   /** Grants a specific Meowgic Tome buff to a player (used by arena pickups, Test Mode, and Pico's team skill). */
@@ -804,13 +843,16 @@ export class GameEngine {
   }
 
   public updateConfig(next: GameConfig): void {
-    const oldMaxHp = this.config.maxHp;
     this.config = next;
-    // Scale live HP proportionally if maxHp changed mid-round
-    if (oldMaxHp > 0 && next.maxHp !== oldMaxHp) {
-      for (const p of this.players) {
-        p.hp = Math.min(next.maxHp, (p.hp / oldMaxHp) * next.maxHp);
+    // Scale live HP proportionally if each cat's maxHp changed mid-round
+    for (const p of this.players) {
+      const nextStats = getBreedStats(p.breed, next);
+      if (p.maxHp > 0 && nextStats.maxHp !== p.maxHp) {
+        p.hp = Math.min(nextStats.maxHp, (p.hp / p.maxHp) * nextStats.maxHp);
       }
+      p.maxHp = nextStats.maxHp;
+      p.maxEnergy = nextStats.maxEnergy;
+      p.energy = Math.min(nextStats.maxEnergy, p.energy);
     }
     // Keep Healing Pack capacity in sync if changed mid-round
     const nextPackCap = Math.max(1, next.tomeHealPackAmount);
@@ -877,6 +919,7 @@ export class GameEngine {
   }
 
   public resetRound(resetScores = false): void {
+    this.ensureUniqueActiveBreeds();
     const prevWins = this.players.map((p) => (resetScores ? 0 : p.wins));
     const { spawns, facing } = getArenaSpawns(this.arena, this.playerCount);
     this.players = Array.from({ length: this.playerCount }, (_, id) =>
@@ -975,7 +1018,7 @@ export class GameEngine {
    */
   public getEnergyStatScale(p: PlayerState): number {
     const minScale = Math.max(0.1, Math.min(1, this.config.energyMinPct / 100));
-    const energyFrac = Math.max(0, Math.min(1, p.energy / MAX_ENERGY));
+    const energyFrac = Math.max(0, Math.min(1, p.energy / Math.max(1, p.maxEnergy)));
     return minScale + (1 - minScale) * energyFrac;
   }
 
@@ -1501,16 +1544,18 @@ export class GameEngine {
       (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
       (p.laserHookedBy !== null ? LASER_POINTER.chaseSpeedScale : 1);
     // Momo's Roomba Ride runs at a fixed multiple of Max Speed (default 1.2x), unaffected by Energy or floor slows
+    const breedStats = this.getPlayerStats(p);
+    const breedSpeedMult = BREED_STATS[p.breed].speedMult;
     const roombaMult = Math.max(0.5, this.config.roombaSpeedMult);
     const effectiveMaxSpeed = ridingRoomba
-      ? this.config.maxSpeed * roombaMult
-      : this.config.maxSpeed * statScale * slowScale;
+      ? breedStats.maxSpeed * roombaMult
+      : breedStats.maxSpeed * statScale * slowScale;
     const effectiveDashSpeed = ridingRoomba
-      ? this.config.dashSpeed * roombaMult
-      : this.config.dashSpeed * statScale * slowScale;
+      ? this.config.dashSpeed * breedSpeedMult * roombaMult
+      : this.config.dashSpeed * breedSpeedMult * statScale * slowScale;
     const effectiveTapImpulse = ridingRoomba
-      ? this.config.tapImpulse * roombaMult
-      : this.config.tapImpulse * statScale;
+      ? this.config.tapImpulse * breedSpeedMult * roombaMult
+      : this.config.tapImpulse * breedSpeedMult * statScale;
 
     // Facing direction changes from eating focus, stick/arrow input, OR gesture angular velocity
     // (locked onto the jump target during pre-jump crouch & ballistic flight so the cat aims realistically!)
@@ -2570,8 +2615,8 @@ export class GameEngine {
         return false;
       }
       if (p.healPackRemaining <= 0.01) return false;
-      if (p.hp >= this.config.maxHp - 0.01) {
-        p.hp = this.config.maxHp;
+      if (p.hp >= p.maxHp - 0.01) {
+        p.hp = p.maxHp;
         if (p.healNoticeCooldown <= 0) {
           p.healNoticeCooldown = 1.25;
           this.foodNoticeEvents.push({
@@ -2602,9 +2647,9 @@ export class GameEngine {
 
     // Active self-licking HP restoration (default 5 HP/s, 1:1 from healPackRemaining)
     const healRate = Math.max(1, this.config.tomeHealRate);
-    const roomLeft = Math.max(0, this.config.maxHp - p.hp);
+    const roomLeft = Math.max(0, p.maxHp - p.hp);
     const healed = Math.min(healRate * dt, roomLeft, p.healPackRemaining);
-    p.hp = Math.min(this.config.maxHp, p.hp + healed);
+    p.hp = Math.min(p.maxHp, p.hp + healed);
     p.healPackRemaining = Math.max(0, p.healPackRemaining - healed);
 
     // Smooth grooming cadence (~2.8 beats/sec: 3 rhythmic paw licks + 1 face/cheek wash)
@@ -2657,8 +2702,8 @@ export class GameEngine {
         timer: 0,
         duration: 1.0,
       });
-    } else if (p.hp >= this.config.maxHp - 0.01) {
-      p.hp = this.config.maxHp;
+    } else if (p.hp >= p.maxHp - 0.01) {
+      p.hp = p.maxHp;
       p.isHealing = false;
       this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
       this.spawnBurstParticles(p.pos, '#6ee7b7', 10, 155, p.z + 18);
@@ -2855,8 +2900,8 @@ export class GameEngine {
     }
 
     // If Energy is already full, don't waste the treat stick or bowl kibble!
-    if (p.energy >= MAX_ENERGY - 0.01) {
-      p.energy = MAX_ENERGY;
+    if (p.energy >= p.maxEnergy - 0.01) {
+      p.energy = p.maxEnergy;
       p.eatHoldGraceTimer = 0;
       return stopEating();
     }
@@ -2868,7 +2913,7 @@ export class GameEngine {
     p.isEating = true;
     const eatRate = Math.max(1, this.config.treatEatRate);
     const desiredGain = eatRate * dt;
-    const roomLeft = MAX_ENERGY - p.energy;
+    const roomLeft = p.maxEnergy - p.energy;
 
     // Advance licking/munching cycle (~4 laps per second)
     p.eatPhase += dt * 4.0;
@@ -2879,7 +2924,7 @@ export class GameEngine {
       this.feeder.activeEaters += 1;
 
       const consumed = Math.min(desiredGain, roomLeft, this.feeder.amount);
-      p.energy = Math.min(MAX_ENERGY, p.energy + consumed);
+      p.energy = Math.min(p.maxEnergy, p.energy + consumed);
       this.feeder.amount = Math.max(0, this.feeder.amount - consumed);
 
       // Rhythmic dry kibble crunch sound effect
@@ -2941,7 +2986,7 @@ export class GameEngine {
 
     // Exact 1:1 mapping: every 1 unit of food eaten from the stick restores 1 unit of Energy
     const consumed = Math.min(desiredGain, roomLeft, treat.amount);
-    p.energy = Math.min(MAX_ENERGY, p.energy + consumed);
+    p.energy = Math.min(p.maxEnergy, p.energy + consumed);
     treat.amount = Math.max(0, treat.amount - consumed);
 
     // Rhythmic wet licking sound effect
@@ -3117,7 +3162,9 @@ export class GameEngine {
     const dist = Math.hypot(dx, dy);
     const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
     const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
-    const baseDmg = scratcher ? this.config.rampageSwingDamage : this.config.meleeDamage;
+    const baseDmg = scratcher
+      ? this.config.rampageSwingDamage
+      : this.getPlayerStats(attacker).meleeDamage;
     const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
     const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
     this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, scratcher ? 'scratcher' : 'melee', attacker);
@@ -3291,7 +3338,9 @@ export class GameEngine {
     for (const attacker of this.players) {
       if (attacker.meleePhase !== 'active' || attacker.hp <= 0) continue;
       const scratcher = this.isScratcherSwinger(attacker);
-      const baseDmg = scratcher ? this.config.rampageSwingDamage : this.config.meleeDamage;
+      const baseDmg = scratcher
+      ? this.config.rampageSwingDamage
+      : this.getPlayerStats(attacker).meleeDamage;
       const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
       const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
       for (const clone of this.shadowClones) {
@@ -3501,7 +3550,7 @@ export class GameEngine {
         homingTurnedRad: 0,
         distanceTraveled: 0,
         maxRange: this.config.dartRange,
-        damage: this.config.dartDamage * this.getEffectiveStatScale(attacker),
+        damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker),
         radius: DART_RADIUS,
         bouncesLeft: Math.max(0, Math.round(this.config.dartBounces)),
         hasBounced: false,
@@ -4426,7 +4475,7 @@ export class GameEngine {
       clone.aiPauseTimer = Math.max(0, clone.aiPauseTimer - dt);
 
       const effScale = this.getEffectiveStatScale(owner);
-      const maxSpd = this.config.maxSpeed * effScale * (clone.slot === 0 ? 0.96 : 1.0);
+      const maxSpd = this.getPlayerStats(owner).maxSpeed * effScale * (clone.slot === 0 ? 0.96 : 1.0);
 
       if (hasOpp && cs.hitstunTimer <= 0 && clone.aiPauseTimer <= 0) {
         const dx = opp.pos.x - cs.pos.x;
@@ -4740,7 +4789,6 @@ export class GameEngine {
     const S = SPACE_HEATER;
     const healRate = Math.max(0, this.config.spaceHeaterHealRate);
     const energyRate = Math.max(0, this.config.spaceHeaterEnergyRate);
-    const maxHp = this.config.maxHp;
 
     for (const p of this.players) {
       p.heaterWarmTimer = Math.max(0, p.heaterWarmTimer - dt);
@@ -4769,18 +4817,18 @@ export class GameEngine {
 
       p.heaterWarmTimer = 0.24;
       let gainedAny = false;
-      if (healRate > 0 && p.hp < maxHp) {
+      if (healRate > 0 && p.hp < p.maxHp) {
         const before = p.hp;
-        p.hp = Math.min(maxHp, p.hp + healRate * dt);
+        p.hp = Math.min(p.maxHp, p.hp + healRate * dt);
         const healed = p.hp - before;
         if (healed > 0) {
           p.heaterHealedTotal += healed;
           gainedAny = true;
         }
       }
-      if (energyRate > 0 && p.energy < 100) {
+      if (energyRate > 0 && p.energy < p.maxEnergy) {
         const before = p.energy;
-        p.energy = Math.min(100, p.energy + energyRate * dt);
+        p.energy = Math.min(p.maxEnergy, p.energy + energyRate * dt);
         if (p.energy > before) gainedAny = true;
       }
 
@@ -5075,7 +5123,7 @@ export class GameEngine {
     const dir = d > 1e-3 ? { x: dx / d, y: dy / d } : { x: Math.cos(p.facingAngle), y: Math.sin(p.facingAngle) };
 
     // Run-up: how long it's been sprinting flat out (a crash needs a proper run-up)
-    const chaseSpeed = this.config.maxSpeed * this.getEffectiveStatScale(p) * L.chaseSpeedScale;
+    const chaseSpeed = this.getPlayerStats(p).maxSpeed * this.getEffectiveStatScale(p) * L.chaseSpeedScale;
     const speed = Math.hypot(p.vel.x, p.vel.y);
     p.laserRunUp = speed >= chaseSpeed * 0.5 ? p.laserRunUp + dt : 0;
 
@@ -5125,7 +5173,7 @@ export class GameEngine {
   private checkLaserCrash(p: PlayerState, vxBefore: number, vyBefore: number): void {
     const L = LASER_POINTER;
     if (p.laserHookedBy === null || p.laserDazeTimer > 0 || p.hp <= 0 || p.laserRunUp < L.crashRunUp) return;
-    const chaseSpeed = this.config.maxSpeed * this.getEffectiveStatScale(p) * L.chaseSpeedScale;
+    const chaseSpeed = this.getPlayerStats(p).maxSpeed * this.getEffectiveStatScale(p) * L.chaseSpeedScale;
     const lost = Math.hypot(vxBefore - p.vel.x, vyBefore - p.vel.y);
     if (lost < chaseSpeed * L.crashImpactFrac) return;
     const hunter = this.players[p.laserHookedBy];
@@ -5841,7 +5889,7 @@ export class GameEngine {
     this.sounds.onHitPlayer?.(
       this.soundAt(target.pos, target),
       cause,
-      target.hp / Math.max(1, this.config.maxHp)
+      target.hp / Math.max(1, target.maxHp)
     );
     this.spawnBurstParticles(target.pos, target.color, 14, 230, target.z);
   }

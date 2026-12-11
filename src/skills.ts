@@ -245,7 +245,7 @@ export const SCRATCHER_RAMPAGE = {
   /** Hitbox radius multiplier at full giant */
   radiusScale: 1.3,
   /** Scratcher swing vs. normal claw swipe */
-  swingRange: 128,
+  swingRange: 155,
   swingAngle: 160,
   swingKnockback: 640,
   swingHitstun: 0.3,

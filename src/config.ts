@@ -89,7 +89,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   hissDamage: 15,
   hissReverseDuration: 6,
   rampageDuration: 10,
-  rampageSwingDamage: 30,
+  rampageSwingDamage: 36,
   rampageSlamRadius: 170,
   rampageSlamDamage: 22,
   laserDuration: 6,

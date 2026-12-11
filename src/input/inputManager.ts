@@ -14,6 +14,7 @@ import {
 import { loadInputBundle, resetInputBundle, saveInputBundle } from '../config';
 import {
   decodeHidHatSwitch,
+  detectGamepadKind,
   formatButtonForKind,
   FormattedGamepadButton,
   GamepadKind,
@@ -136,6 +137,53 @@ function devicesEqual(a: InputDeviceSelection, b: InputDeviceSelection): boolean
   if (a.kind === 'unassigned') return true;
   if (a.kind === 'keyboard' && b.kind === 'keyboard') return a.preset === b.preset;
   if (a.kind === 'gamepad' && b.kind === 'gamepad') return a.gamepadIndex === b.gamepadIndex;
+  return false;
+}
+
+function extractVidPid(id: string): string | null {
+  const vp = id.match(/vendor:\s*([0-9a-f]{4}).*?product:\s*([0-9a-f]{4})/i);
+  if (vp) return `${vp[1].toLowerCase()}:${vp[2].toLowerCase()}`;
+  const dash = id.match(/^([0-9a-f]{4})[-:]([0-9a-f]{4})\b/i);
+  if (dash) return `${dash[1].toLowerCase()}:${dash[2].toLowerCase()}`;
+  return null;
+}
+
+function normalizePadName(id: string): string {
+  return id
+    .replace(/^[0-9a-f]{4}[-:][0-9a-f]{4}[-:\s]*/i, '')
+    .replace(/\((standard gamepad|extended gamepad|webhid)[^)]*\)/gi, '')
+    .replace(/\((vendor:|product:)[^)]*\)/gi, '')
+    .replace(/\b(standard gamepad|extended gamepad)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+const OFFICIAL_PRO_NAMES = new Set([
+  'pro controller',
+  'switch pro controller',
+  'nintendo switch pro controller',
+]);
+
+function isSamePhysicalGamepad(nativePad: Gamepad, hidPad: Gamepad): boolean {
+  const nKind = detectGamepadKind(nativePad);
+  const hKind = detectGamepadKind(hidPad);
+  if (nKind !== hKind) return false;
+
+  const nVp = extractVidPid(nativePad.id);
+  const hVp = extractVidPid(hidPad.id);
+  if (nVp && hVp && nVp !== hVp) return false;
+
+  const nName = normalizePadName(nativePad.id);
+  const hName = normalizePadName(hidPad.id);
+  if (nName && hName && nName === hName) return true;
+
+  if (nVp === '057e:2009' && hVp === '057e:2009') {
+    return OFFICIAL_PRO_NAMES.has(nName) && OFFICIAL_PRO_NAMES.has(hName);
+  }
+  if ((hKind === 'joycon-l' || hKind === 'joycon-r') && nVp && nVp === hVp) {
+    return true;
+  }
   return false;
 }
 
@@ -389,6 +437,49 @@ export class InputManager {
     return changed;
   }
 
+  /**
+   * Packs connected gamepads into the lowest available player slots (P1..Pn), closing gaps left
+   * behind by offline controllers, unassigned slots, or unpinned keyboards from earlier sessions.
+   */
+  public compactConnectedGamepads(): boolean {
+    const pads = this.rawGamepads();
+    this.syncKnownPads(pads);
+    let changed = this.autoAssignAllConnectedPads(pads);
+
+    for (const pid of ALL_PLAYER_IDS) {
+      const player = this.bundle.players[pid];
+      const dev = player.device;
+      if (dev.kind !== 'gamepad') continue;
+      const live = this.findPadByIndex(pads, dev.gamepadIndex);
+      if (!live || !live.connected) continue;
+
+      for (let targetPid = 0; targetPid < pid; targetPid++) {
+        const target = this.bundle.players[targetPid];
+        const tDev = target.device;
+        const targetOpen =
+          tDev.kind === 'unassigned' ||
+          (tDev.kind === 'keyboard' && !target.keyboardPinned) ||
+          (tDev.kind === 'gamepad' && !this.findPadByIndex(pads, tDev.gamepadIndex)?.connected);
+
+        if (!targetOpen) continue;
+
+        const movedDev = structuredClone(dev);
+        this.applyDeviceDirect(targetPid, movedDev);
+        target.keyboardPinned = false;
+        this.applyDeviceDirect(pid, { kind: 'unassigned' });
+        player.keyboardPinned = false;
+        changed = true;
+        break;
+      }
+    }
+
+    if (changed) {
+      saveInputBundle(this.bundle);
+      this.emitChange();
+    }
+    return changed;
+  }
+
   private handlePadDisconnected(index: number, gp?: Gamepad): void {
     const prev = this.knownPadIds.get(index);
     const profile = gp ? getGamepadProfile(gp) : null;
@@ -417,17 +508,50 @@ export class InputManager {
     this.emitChange();
   }
 
-  /** Returns all connected native Gamepad API pads, WebHID Switch pads, and LAN Phone controllers. */
+  /**
+   * Returns all connected native Gamepad API pads, WebHID Switch pads, and LAN Phone controllers,
+   * deduplicating controllers that appear simultaneously in native Gamepad API and WebHID.
+   */
   public getAllLiveGamepads(): Gamepad[] {
-    const out: Gamepad[] = [];
+    const nativePads: Gamepad[] = [];
     const native = navigator.getGamepads ? navigator.getGamepads() : [];
     for (let i = 0; i < native.length; i++) {
       const gp = native[i];
-      if (gp && gp.connected) out.push(gp);
+      if (gp && gp.connected) nativePads.push(gp);
     }
-    for (const vgp of this.webHid.getVirtualGamepads()) {
-      if (vgp.connected) out.push(vgp);
+
+    const hidPads = this.webHid.getVirtualGamepads().filter((vgp) => vgp.connected);
+    const hasHidJoyConL = hidPads.some((p) => detectGamepadKind(p) === 'joycon-l');
+    const hasHidJoyConR = hidPads.some((p) => detectGamepadKind(p) === 'joycon-r');
+
+    // On macOS, paired Joy-Con (L+R) can appear as 1 combined native pad AND 2 WebHID pads.
+    // When both L & R are opened via WebHID, drop the combined native grip so 2 Joy-Cons = 2 players.
+    const filteredNative =
+      hasHidJoyConL && hasHidJoyConR
+        ? nativePads.filter((gp) => detectGamepadKind(gp) !== 'joycon-dual')
+        : nativePads;
+    const hasNativeDualJoyCon = filteredNative.some(
+      (gp) => detectGamepadKind(gp) === 'joycon-dual'
+    );
+
+    const out: Gamepad[] = [...filteredNative];
+    const consumedNative = new Set<number>();
+
+    for (const vgp of hidPads) {
+      const hKind = detectGamepadKind(vgp);
+      if (hasNativeDualJoyCon && (hKind === 'joycon-l' || hKind === 'joycon-r')) {
+        continue;
+      }
+      const matchIdx = filteredNative.findIndex(
+        (ngp, idx) => !consumedNative.has(idx) && isSamePhysicalGamepad(ngp, vgp)
+      );
+      if (matchIdx >= 0) {
+        consumedNative.add(matchIdx);
+        continue;
+      }
+      out.push(vgp);
     }
+
     for (const pgp of this.phoneBridge.getVirtualGamepads()) {
       if (pgp.connected) out.push(pgp);
     }

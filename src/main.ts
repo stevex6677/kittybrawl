@@ -69,7 +69,7 @@ function syncPhoneFeedback(): void {
           ? BREEDS[p.breed].name
           : '';
     const hp = p ? p.hp : engine.config.maxHp;
-    const maxHp = engine.config.maxHp;
+    const maxHp = p ? p.maxHp : engine.config.maxHp;
     const skillMeter = p ? p.skillMeter : 0;
     const skillReady = Boolean(
       p && engine.config.skillsEnabled && !p.skillActive && p.skillMeter >= SKILL_METER_MAX - 0.1

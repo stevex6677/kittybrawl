@@ -396,8 +396,8 @@ export class CatAiBrain {
         me.skillActive === 'hairball-storm' &&
         me.skillTimer > 1.2 &&
         dist(me.pos, opp.pos) < 115 &&
-        me.hp < engine.config.maxHp * 0.35 &&
-        opp.hp > engine.config.meleeDamage
+        me.hp < me.maxHp * 0.35 &&
+        opp.hp > engine.getPlayerStats(me).meleeDamage
       ) {
         cancelSkill = true;
       }
@@ -841,9 +841,10 @@ export class CatAiBrain {
     prop?: PushablePropEntity;
   } {
     const dOpp = dist(me.pos, opp.pos);
-    const maxHp = engine.config.maxHp;
+    const maxHp = me.maxHp;
     const hpFrac = me.hp / Math.max(1, maxHp);
-    const oppHpFrac = opp.hp / Math.max(1, maxHp);
+    const oppHpFrac = opp.hp / Math.max(1, opp.maxHp);
+    const myMeleeDmg = engine.getPlayerStats(me).meleeDamage;
     const skillKind = engine.config.skillsEnabled ? skillForBreed(me.breed) : null;
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
     const isRidingRoomba = me.skillActive === 'roomba-ride';
@@ -880,7 +881,7 @@ export class CatAiBrain {
     }
 
     // 3. Continue active eating if energy isn't full and opponent isn't rushing us
-    if (me.isEating && me.energy < 92 && dOpp > 155) {
+    if (me.isEating && me.energy < me.maxEnergy * 0.92 && dOpp > 155) {
       if (me.eatingFeeder && engine.feeder.amount > 1) {
         return { mode: 'eat', useFeeder: true };
       }
@@ -908,9 +909,10 @@ export class CatAiBrain {
     }
 
     // 6. Seek food (Treat Stick or Automatic Feeder) when Energy is low
+    const energyPct = (me.energy / Math.max(1, me.maxEnergy)) * 100;
     const hungry =
-      me.energy < prof.eatEnergyThreshold ||
-      (this.difficulty === 'smart' && me.energy < 68 && dOpp > 320);
+      energyPct < prof.eatEnergyThreshold ||
+      (this.difficulty === 'smart' && energyPct < 68 && dOpp > 320);
     if (hungry && (oppHpFrac > 0.22 || dOpp > 190)) {
       const food = this.findBestFood(engine, me, opp);
       if (food) {
@@ -922,7 +924,7 @@ export class CatAiBrain {
     if (
       prof.kiteGiantMocha &&
       opp.skillActive === 'scratcher-rampage' &&
-      opp.hp > engine.config.meleeDamage * 1.2
+      opp.hp > myMeleeDmg * 1.2
     ) {
       return { mode: 'retreat' };
     }
@@ -1004,14 +1006,14 @@ export class CatAiBrain {
         // Place Space Heater when missing HP/Energy or with comfortable space and no active heater
         return (
           !engine.spaceHeaters.some((h) => h.ownerId === me.id) &&
-          (me.hp < engine.config.maxHp * 0.9 || me.energy < 80 || dOpp > 120)
+          (me.hp < me.maxHp * 0.9 || me.energy < me.maxEnergy * 0.8 || dOpp > 120)
         );
       case 'shadow-clones':
         // Split into 3 identical Yolos once within mid-range combat distance
         return dOpp <= 420;
       case 'roomba-ride':
         // Great anytime on the floor, especially when Energy is low or chasing down an opponent
-        return me.energy < 70 || dOpp > 90;
+        return me.energy < me.maxEnergy * 0.7 || dOpp > 90;
     }
   }
 
@@ -1383,11 +1385,12 @@ export class CatAiBrain {
     }
 
     // 2. Desired positioning goal
+    const myMeleeDmg = engine.getPlayerStats(me).meleeDamage;
     const friendlyHeater = engine.spaceHeaters.find((h) => h.ownerId === me.id);
     const wantWarmth =
       !!friendlyHeater &&
-      (me.hp < engine.config.maxHp * 0.92 || me.energy < 82) &&
-      opp.hp > engine.config.meleeDamage * 1.1;
+      (me.hp < me.maxHp * 0.92 || me.energy < me.maxEnergy * 0.82) &&
+      opp.hp > myMeleeDmg * 1.1;
 
     const rushOpponent =
       isGiantMocha ||
@@ -1398,7 +1401,7 @@ export class CatAiBrain {
       opp.isHealing ||
       opp.heaterWarmTimer > 0 ||
       isPlantedNow(opp) ||
-      opp.hp <= engine.config.meleeDamage * 1.1;
+      opp.hp <= myMeleeDmg * 1.1;
 
     let moveGoal: Vec2;
     if (wantWarmth && friendlyHeater) {

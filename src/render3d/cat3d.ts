@@ -1874,7 +1874,8 @@ export class PlushCat3D {
     this.meleeArcLine.visible = alive;
 
     const speed = Math.hypot(p.vel.x, p.vel.y);
-    const speedRatio = clamp01(speed / Math.max(1, cfg.maxSpeed));
+    const catMaxSpeed = Math.max(1, engine.getPlayerStats(p).maxSpeed);
+    const speedRatio = clamp01(speed / catMaxSpeed);
 
     if (alive) {
       this.facingChevron.rotation.y = -p.facingAngle;
@@ -1938,7 +1939,7 @@ export class PlushCat3D {
     const rawLoaf =
       alive && p.currentBrakeFreq > 0.45 && speed > 14
         ? clamp01((p.currentBrakeFreq - 0.35) / 3.2) *
-          (speed < cfg.maxSpeed * 0.55 ? 1.0 : 0.65)
+          (speed < catMaxSpeed * 0.55 ? 1.0 : 0.65)
         : 0;
     const loafRate = rawLoaf > this.loafSmooth ? 14 : 8;
     this.loafSmooth +=

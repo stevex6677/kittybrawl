@@ -157,8 +157,8 @@ export class PracticeSandbox {
 
   public applyPostStepOverrides(engine: GameEngine, dt: number): void {
     if (this.state.infiniteHp) {
-      const maxHp = engine.config.maxHp;
       for (const p of engine.players) {
+        const maxHp = p.maxHp;
         if (p.hp <= 0) {
           p.hp = maxHp;
         } else if (p.hp < maxHp) {

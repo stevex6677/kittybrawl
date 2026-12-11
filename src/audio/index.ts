@@ -809,7 +809,7 @@ export class SoundEffects implements SoundHooks {
     if (wanted !== this.musicWanted) this.switchMusic(wanted);
 
     if (this.music && wanted !== 'menu' && wanted !== null) {
-      const low = engine.players.some((p) => p.hp / Math.max(1, engine.config.maxHp) < LOW_HP_FRAC);
+      const low = engine.players.some((p) => p.hp / Math.max(1, p.maxHp) < LOW_HP_FRAC);
       this.music.setIntensity(low && this.roundLive ? 1 : 0);
     }
 

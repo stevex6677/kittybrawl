@@ -68,7 +68,12 @@ function loadBreeds(): CatBreed[] | null {
           : b
   );
   if (migrated.every((b): b is CatBreed => BREED_ORDER.includes(b as CatBreed))) {
-    return migrated;
+    const used = new Set<CatBreed>();
+    return migrated.map((b) => {
+      const unique = used.has(b) ? (BREED_ORDER.find((c) => !used.has(c)) ?? b) : b;
+      used.add(unique);
+      return unique;
+    });
   }
   return null;
 }

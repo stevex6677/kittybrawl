@@ -1,4 +1,4 @@
-import { GameEngine, MAX_ENERGY, SPRING_MAX_CARRY } from '../engine';
+import { GameEngine, SPRING_MAX_CARRY } from '../engine';
 import { BREEDS } from '../render/cat';
 import { View } from '../render/view';
 import {
@@ -730,9 +730,9 @@ export class Overlay2DHud {
 
       const wantEnergyBar =
         p.hp > 0 &&
-        (p.energy < MAX_ENERGY * 0.7 ||
+        (p.energy < p.maxEnergy * 0.7 ||
           p.isEating ||
-          (p.heaterWarmTimer > 0 && p.energy < 99.5));
+          (p.heaterWarmTimer > 0 && p.energy < p.maxEnergy - 0.5));
       this.energyBarVis[p.id] +=
         ((wantEnergyBar ? 1 : 0) - this.energyBarVis[p.id]) * Math.min(1, dt * 12);
 
@@ -1190,8 +1190,8 @@ export class Overlay2DHud {
       const showEnergy = enVis > 0.04;
       const enSlotH = showEnergy ? (barGap + barH) * enVis : 0;
       const barsH = barH + enSlotH;
-      const ratio = clamp01(p.hp / Math.max(1, cfg.maxHp));
-      const energyRatio = clamp01(p.energy / MAX_ENERGY);
+      const ratio = clamp01(p.hp / Math.max(1, p.maxHp));
+      const energyRatio = clamp01(p.energy / Math.max(1, p.maxEnergy));
 
       // Universal per-stat colors (identical across all players, clearly distinct from each other):
       // HP = Crimson Red, Energy = Amber Gold,

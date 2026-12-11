@@ -4,7 +4,7 @@ export type PlayerId = number;
 /** AI skill level for an AI-controlled player slot. */
 export type AiDifficulty = 'easy' | 'smart';
 
-/** Cat breeds players can pick. Purely cosmetic: gameplay is identical. */
+/** Cat breeds players can pick, each with distinct stats and a signature skill. */
 export type CatBreed =
   | 'milky'
   | 'maki'
@@ -413,8 +413,12 @@ export interface PlayerState {
   facingAngle: number; // radians
 
   hp: number;
-  /** Cat Energy (0..100); drains linearly over time and scales speed & attack */
+  /** Per-cat maximum HP (global config.maxHp * breed hp multiplier) */
+  maxHp: number;
+  /** Cat Energy (0..maxEnergy); drains linearly over time and scales speed & attack */
   energy: number;
+  /** Per-cat maximum Energy (BASE_MAX_ENERGY * breed energy multiplier) */
+  maxEnergy: number;
   wins: number;
 
   // Treat / feeder bowl eating state
