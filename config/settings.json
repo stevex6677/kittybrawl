@@ -1,7 +1,7 @@
 {
   "game": {
     "maxHp": 100,
-    "energyDrainMinutes": 1,
+    "energyDrainMinutes": 1.5,
     "energyMinPct": 60,
     "maxTreats": 2,
     "treatEnergyAmount": 60,

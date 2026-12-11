@@ -55,18 +55,22 @@ export interface GamepadProfile {
   confirmButtons: readonly number[];
 }
 
-/** Face buttons that confirm / go back in menus. */
+/** Face buttons that confirm / go back / secondary actions in menus. */
 export interface MenuNavButtons {
   confirm: number;
   back: number;
+  /** Top / North face button (Switch X / Xbox Y / PS △ / Joy-Con R X) — e.g. + CPU */
+  addCpu: number;
+  /** Left / West face button (Switch Y / Xbox X / PS □ / Joy-Con R Y) — e.g. − CPU */
+  removeCpu: number;
 }
 
 /**
  * Menu confirm/back per hardware, following each platform's convention:
- * - Switch Pro / dual Joy-Con: A (right) confirms, B (bottom) goes back.
- * - Sideways Joy-Con (R): the buttons labelled A and B.
- * - Sideways Joy-Con (L) has no letters: right button confirms, bottom goes back (same spots as a Pro pad).
- * - Xbox / PlayStation / generic: bottom (A / ✕) confirms, right (B / ○) goes back.
+ * - Switch Pro / dual Joy-Con: A (right) confirms, B (bottom) goes back, X adds CPU, Y removes CPU.
+ * - Sideways Joy-Con (R): the buttons labelled A, B, X, Y.
+ * - Sideways Joy-Con (L) has no letters: right button confirms, bottom goes back, top adds CPU, left removes CPU.
+ * - Xbox / PlayStation / generic: bottom (A / ✕) confirms, right (B / ○) goes back, top (Y / △) adds CPU, left (X / □) removes CPU.
  */
 export function getMenuNavButtons(kind: GamepadKind): MenuNavButtons {
   switch (kind) {
@@ -74,11 +78,11 @@ export function getMenuNavButtons(kind: GamepadKind): MenuNavButtons {
     case 'joycon-dual':
     case 'joycon-l':
     case 'phone':
-      return { confirm: 1, back: 0 };
+      return { confirm: 1, back: 0, addCpu: 3, removeCpu: 2 };
     case 'joycon-r':
-      return { confirm: 0, back: 2 };
+      return { confirm: 0, back: 2, addCpu: 1, removeCpu: 3 };
     default:
-      return { confirm: 0, back: 1 };
+      return { confirm: 0, back: 1, addCpu: 3, removeCpu: 2 };
   }
 }
 

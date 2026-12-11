@@ -7,7 +7,7 @@ import { BREED_ORDER, BREEDS } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { QualityPreset } from '../render3d/prefs';
 import { readStorage, readStorageJson, writeStorage, writeStorageJson } from '../storage';
-import { CatBreed, PlayerId } from '../types';
+import { AiDifficulty, CatBreed, PlayerId } from '../types';
 import { byId, setSwitch } from './dom';
 import { GameSettings } from './gameSettings';
 import { renderHowToPlay } from './howToPlay';
@@ -422,6 +422,26 @@ export class PauseMenu {
     );
 
     const play = createGroup('Gameplay', 'Fine-tuning lives in Advanced');
+    const aiPlayers = engine.players.filter((p) => p.isAi);
+    if (aiPlayers.length > 0) {
+      const currentAiDiff: AiDifficulty = aiPlayers[0].aiDifficulty ?? 'smart';
+      play.append(
+        createChoiceRow<AiDifficulty>({
+          navId: 'opt-ai-diff',
+          label: 'AI Difficulty',
+          sub: 'Applies to all CPU cats in this match',
+          options: [
+            { value: 'easy', label: 'Easy' },
+            { value: 'smart', label: 'Smart' },
+          ],
+          value: currentAiDiff,
+          onChange: (next) => {
+            for (const p of aiPlayers) this.deps.ai.setAi(p.id, next);
+            this.renderOptions();
+          },
+        })
+      );
+    }
     const cfg = engine.config;
     for (const t of GAMEPLAY_TOGGLES) {
       play.append(

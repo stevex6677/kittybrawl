@@ -343,7 +343,7 @@ export function rampageBeats(t: number, duration: number): RampageBeats {
  * butt-wiggling and pouncing wherever she drives it — into walls, furniture and puddles.
  *
  * - Hooked cats can't attack, eat, groom, dash or throw; they just chase (a bit faster than a
- *   normal run) and burn energy doing it. Hits from anyone do NOT snap them out of it.
+ *   normal run). Hits from anyone do NOT snap them out of it.
  * - Slamming into a wall / solid furniture side after a proper run-up = CRASH: damage + a short
  *   daze (stars), and the run-up resets, so she has to lead them out and back in for the next one.
  * - Break free by mashing any button (Paw / Special / Dash / Jump). Freed cats ignore the dot

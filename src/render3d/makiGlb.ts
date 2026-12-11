@@ -55,6 +55,7 @@ export const MAKI_PROFILE: QuadrupedGlbProfile = {
   sitFrontReach: 0.08,
   sitDrop: 0.22,
   koPivotDrop: 0.38,
+  backAnchorX: -0.04,
   noseOffset: [0.075, -0.168, -0.018],
   bones: {
     root: 'tripoRoot',

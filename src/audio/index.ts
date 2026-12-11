@@ -433,9 +433,14 @@ export class SoundEffects implements SoundHooks {
     this.playOr('sfx/combat/treat-finish', { x: ev.x, volume: 0.75 }, synth.treatFinish);
   };
 
+  public onFeederMotor = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/feeder-motor', { x: ev.x, volume: 0.85 }, synth.feederMotor);
+  };
+
   public onFeederDispense = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/combat/feeder-dispense', { x: ev.x, volume: 0.8 }, synth.feederDispense);
+    this.playOr('sfx/combat/feeder-kibble', { x: ev.x, volume: 0.9 }, synth.feederDispense);
   };
 
   public onFeederCrunch = (ev: SoundEvent): void => {

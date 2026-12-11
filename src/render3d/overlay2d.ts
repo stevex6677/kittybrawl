@@ -729,7 +729,10 @@ export class Overlay2DHud {
         (targetLift - this.buffBarLift[p.id]) * Math.min(1, dt * 14);
 
       const wantEnergyBar =
-        p.hp > 0 && (p.energy < 60 || p.isEating || (p.heaterWarmTimer > 0 && p.energy < 99.5));
+        p.hp > 0 &&
+        (p.energy < MAX_ENERGY * 0.7 ||
+          p.isEating ||
+          (p.heaterWarmTimer > 0 && p.energy < 99.5));
       this.energyBarVis[p.id] +=
         ((wantEnergyBar ? 1 : 0) - this.energyBarVis[p.id]) * Math.min(1, dt * 12);
 
@@ -940,7 +943,25 @@ export class Overlay2DHud {
       }
     }
 
-    // Pop callouts for broken mystery boxes & shattered table/sofa props
+    // Pop callouts for broken mystery boxes & shattered table/sofa props:
+    // - If a buff was granted directly, buffPickupEvents displays the celebratory buff banner above the cat.
+    // - If unlucky (no buff rolled), show a playful cat-themed "unlucky" comic callout!
+    const UNLUCKY_BOX_QUIPS = [
+      'UNLUCKY! 😿',
+      'EMPTY BOX...',
+      'JUST LINT!',
+      'PAW LUCK!',
+      'NOPE! 😿',
+      'MEOW-CH!',
+    ];
+    const UNLUCKY_PROP_QUIPS = [
+      'UNLUCKY! 😿',
+      'JUST MESS!',
+      'PURE CHAOS!',
+      'PAW LUCK!',
+      'NOPE! 😿',
+      'WORTH IT?',
+    ];
     for (const ev of engine.propBreakEvents) {
       if (this.seenPropBreaks.has(ev)) continue;
       this.seenPropBreaks.add(ev);
@@ -948,51 +969,45 @@ export class Overlay2DHud {
       else this.hasPushedPropOnce = true;
       this.shake = Math.max(this.shake, ev.kind === 'box' ? 3.2 : 4.2);
 
-      const breakText = ev.droppedTome
-        ? 'MEOWGIC TOME!'
-        : ev.kind === 'water-cup'
-          ? 'SPLASH! CRASH!'
-          : ev.kind === 'remote'
-            ? 'SMASH!'
-            : ev.kind === 'coffee-mug'
-              ? 'CRASH!'
-              : 'CRUNCH!';
-      const breakColor = ev.droppedTome
-        ? '#9333ea'
-        : ev.kind === 'water-cup'
-          ? '#0284c7'
-          : '#d97706';
-      this.texts.push({
-        worldX: ev.pos.x,
-        worldY: ev.z + 36,
-        worldZ: ev.pos.y,
-        vx: 0,
-        text: breakText,
-        color: breakColor,
-        life: 0,
-        max: ev.droppedTome ? 1.15 : 0.85,
-        comic: true,
-      });
-    }
-
-    // Brief flash when a cat absorbs a Meowgic Tome (plus crisp callout for persistent Healing Pack)
-    for (const ev of engine.buffPickupEvents) {
-      if (this.seenBuffPickups.has(ev)) continue;
-      this.seenBuffPickups.add(ev);
-      this.flash = Math.max(this.flash, 0.14);
-      if (ev.buff === 'healing-pack') {
+      if (!ev.grantedBuff) {
+        const quips = ev.kind === 'box' ? UNLUCKY_BOX_QUIPS : UNLUCKY_PROP_QUIPS;
+        const text = quips[ev.id % quips.length];
         this.texts.push({
           worldX: ev.pos.x,
-          worldY: ev.z + 62,
+          worldY: ev.z + 40,
           worldZ: ev.pos.y,
           vx: 0,
-          text: 'HEAL PACK!',
-          color: '#34d399',
+          text,
+          color: '#cbd5e1',
           life: 0,
           max: 1.15,
           comic: true,
         });
       }
+    }
+
+    // Celebratory flash & crisp comic callout whenever a cat receives a power-up buff
+    for (const ev of engine.buffPickupEvents) {
+      if (this.seenBuffPickups.has(ev)) continue;
+      this.seenBuffPickups.add(ev);
+      this.flash = Math.max(this.flash, 0.14);
+      const buffMeta: Record<typeof ev.buff, { text: string; color: string }> = {
+        zoomies: { text: '🔥 ZOOMIES!', color: '#ff9f1c' },
+        'nine-lives': { text: '🛡️ NINE LIVES!', color: '#38bdf8' },
+        'healing-pack': { text: '✚ HEAL PACK!', color: '#34d399' },
+      };
+      const meta = buffMeta[ev.buff];
+      this.texts.push({
+        worldX: ev.pos.x,
+        worldY: ev.z + 64,
+        worldZ: ev.pos.y,
+        vx: 0,
+        text: meta.text,
+        color: meta.color,
+        life: 0,
+        max: 1.2,
+        comic: true,
+      });
     }
 
     // Pico's Zoomies Yowl ("老吴老吴"): pop comic vibrato callouts + rally flash & shake

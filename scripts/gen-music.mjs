@@ -13,10 +13,12 @@
 import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadSharedEnv } from './load-env.mjs';
 
 const CREDITS_PER_MINUTE = 900; // approximate, from the ElevenLabs pricing FAQ
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+loadSharedEnv(root);
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const force = args.includes('--force');

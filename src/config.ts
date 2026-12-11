@@ -10,7 +10,8 @@ import {
 } from './types';
 import { writeStorageJson } from './storage';
 
-const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v5';
+const BINDINGS_STORAGE_KEY = 'kitty_brawl_bindings_v6';
+const LEGACY_BINDINGS_V5_KEY = 'kitty_brawl_bindings_v5';
 const LEGACY_BINDINGS_V4_KEY = 'kitty_brawl_bindings_v4';
 const LEGACY_BINDINGS_V3_KEY = 'kitty_brawl_bindings_v3';
 const LEGACY_BINDINGS_V2_KEY = 'kitty_brawl_bindings_v2';
@@ -21,7 +22,7 @@ export const GESTURE_CONTROL_ENABLED = false;
 
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
-  energyDrainMinutes: 1,
+  energyDrainMinutes: 1.5,
   energyMinPct: 60,
 
   // Cat Treat Sticks (one-time per round, non-respawnable) & Automatic Feeder
@@ -96,7 +97,6 @@ export const DEFAULT_CONFIG: GameConfig = {
   laserDotSpeed: 480,
   laserCrashDamage: 13,
   laserStruggleTaps: 10,
-  laserEnergyDrain: 5,
   bunnyKickRange: 240,
   bunnyKickDamage: 36,
   bunnyKickDuration: 1.25,
@@ -148,7 +148,7 @@ export const DEFAULT_KEYBOARD_PRESETS: Record<KeyboardPresetId, KeyboardBindings
     move: 'KeyV',
     brake: 'KeyC',
     dash: 'KeyG',
-    jump: 'Space',
+    jump: 'KeyT',
     melee: 'KeyH',
     dart: 'KeyF',
   },
@@ -307,16 +307,63 @@ export function loadInputBundle(): InputSettingsBundle {
       }
     }
 
+    // Migrate from v5: keep all device assignments, gamepad & keyboard bindings,
+    // and upgrade the old default WASD Jump key ('Space') to 'KeyT'.
+    const v5Raw = localStorage.getItem(LEGACY_BINDINGS_V5_KEY);
+    if (v5Raw) {
+      const parsed = JSON.parse(v5Raw) as Partial<InputSettingsBundle>;
+      if (parsed && Array.isArray(parsed.players) && parsed.players.length >= 2) {
+        const parsedWasd = pickKnown(defaults.keyboardPresets.wasd, parsed.keyboardPresets?.wasd);
+        if (parsedWasd.jump === 'Space') parsedWasd.jump = defaults.keyboardPresets.wasd.jump;
+        const keyboardPresets: Record<KeyboardPresetId, KeyboardBindings> = {
+          wasd: {
+            ...defaults.keyboardPresets.wasd,
+            ...parsedWasd,
+          },
+          arrows: {
+            ...defaults.keyboardPresets.arrows,
+            ...pickKnown(defaults.keyboardPresets.arrows, parsed.keyboardPresets?.arrows),
+          },
+        };
+        const players: PlayerBindings[] = Array.from({ length: MAX_PLAYERS }, (_, pid) => {
+          const def = defaults.players[pid];
+          const src = parsed.players?.[pid];
+          const device = sanitizeDevice(src?.device, def.device);
+          const gamepad = {
+            ...def.gamepad,
+            ...pickKnown(def.gamepad, src?.gamepad),
+          };
+          gamepad.gamepadIndex = device.kind === 'gamepad' ? device.gamepadIndex : null;
+          if (gamepad.stickRotationMode !== 'auto' && gamepad.stickRotationMode !== 'manual') {
+            gamepad.stickRotationMode = 'auto';
+          }
+          const presetKey: KeyboardPresetId =
+            device.kind === 'keyboard' ? device.preset : pid === 0 ? 'wasd' : 'arrows';
+          return {
+            device,
+            keyboardPinned: Boolean(src?.keyboardPinned),
+            keyboard: { ...keyboardPresets[presetKey] },
+            gamepad,
+          };
+        });
+        const migrated = { keyboardPresets, players };
+        saveInputBundle(migrated);
+        return migrated;
+      }
+    }
+
     // Migrate from v4: keep player device assignment, stick rotation & keyboard presets,
     // and upgrade legacy default face buttons (dash:0, jump:1, melee:2, dart:3) to the new defaults (A=melee, B=dash, Y=special, X=jump).
     const v4Raw = localStorage.getItem(LEGACY_BINDINGS_V4_KEY);
     if (v4Raw) {
       const parsed = JSON.parse(v4Raw) as Partial<InputSettingsBundle>;
       if (parsed && Array.isArray(parsed.players) && parsed.players.length >= 2) {
+        const parsedWasd = pickKnown(defaults.keyboardPresets.wasd, parsed.keyboardPresets?.wasd);
+        if (parsedWasd.jump === 'Space') parsedWasd.jump = defaults.keyboardPresets.wasd.jump;
         const keyboardPresets: Record<KeyboardPresetId, KeyboardBindings> = {
           wasd: {
             ...defaults.keyboardPresets.wasd,
-            ...pickKnown(defaults.keyboardPresets.wasd, parsed.keyboardPresets?.wasd),
+            ...parsedWasd,
           },
           arrows: {
             ...defaults.keyboardPresets.arrows,

@@ -129,6 +129,8 @@ export interface QuadrupedGlbProfile {
   bodyPivotY?: number;
   /** Optional KO torso-center drop in model units (default 0.3). */
   koPivotDrop?: number;
+  /** Optional model-space X for the dorsal back accessory anchor (e.g. Healing Pack). */
+  backAnchorX?: number;
   /** Optional model-space offset from `bones.nose` to the interior muzzle/mouth anchor. */
   noseOffset?: readonly [number, number, number];
   bones: QuadrupedBoneMap;
@@ -1195,11 +1197,25 @@ export class QuadrupedGlbRig {
       anchorBone = Math.abs(s1x - 0.01) < Math.abs(s0x - 0.01) ? spine1Bone : spine0Bone;
     }
 
-    const rawAnchorX = anchorBone
-      ? THREE.MathUtils.clamp(anchorBone.getWorldPosition(this.vA).x, -0.07, 0.06)
-      : 0;
-    let backTopY = 0;
-    let maxHalfZ = 0;
+    const anchorBoneWorld = anchorBone
+      ? anchorBone.getWorldPosition(this.vA)
+      : this.vA.set(0, 0.36, 0);
+    const rawAnchorX =
+      this.profile.backAnchorX !== undefined
+        ? this.profile.backAnchorX
+        : anchorBone
+          ? THREE.MathUtils.clamp(anchorBoneWorld.x, -0.07, 0.06)
+          : 0;
+    const anchorBoneY = anchorBoneWorld.y;
+    // Scale the dorsal scan window to the spine bone's height so taller models (like Maki v2,
+    // whose spine sits at y ≈ 0.47 and back at y ≈ 0.70) measure their true dorsal surface
+    // instead of clipping below 0.62 and falling onto belly vertices.
+    const backMinY = Math.max(0.24, anchorBoneY);
+    const backMaxY = Math.max(0.62, anchorBoneY + 0.3);
+    const torsoMaxY = Math.max(0.56, backMaxY - 0.02);
+
+    let minTorsoZ = Infinity;
+    let maxTorsoZ = -Infinity;
     let minBellyY = Infinity;
     const vScan = new THREE.Vector3();
 
@@ -1211,14 +1227,9 @@ export class QuadrupedGlbRig {
       if (!posAttr) continue;
       for (let i = 0; i < posAttr.count; i++) {
         vScan.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
-        if (Math.abs(vScan.x - rawAnchorX) <= 0.075) {
-          if (Math.abs(vScan.z) <= 0.06 && vScan.y > 0.24 && vScan.y < 0.62) {
-            if (vScan.y > backTopY) backTopY = vScan.y;
-          }
-          if (vScan.y > 0.2 && vScan.y < 0.56) {
-            const az = Math.abs(vScan.z);
-            if (az > maxHalfZ) maxHalfZ = az;
-          }
+        if (Math.abs(vScan.x - rawAnchorX) <= 0.075 && vScan.y > 0.2 && vScan.y < torsoMaxY) {
+          if (vScan.z < minTorsoZ) minTorsoZ = vScan.z;
+          if (vScan.z > maxTorsoZ) maxTorsoZ = vScan.z;
         }
         if (Math.abs(vScan.x) <= 0.065 && Math.abs(vScan.z) <= 0.055 && vScan.y > 0.09) {
           if (vScan.y < minBellyY) minBellyY = vScan.y;
@@ -1226,9 +1237,34 @@ export class QuadrupedGlbRig {
       }
     }
 
-    const resolvedBackY = backTopY > 0.25 ? backTopY - 0.008 : 0.48;
+    const hasTorsoZ =
+      Number.isFinite(minTorsoZ) && Number.isFinite(maxTorsoZ) && maxTorsoZ > minTorsoZ;
+    const backCenterZ = hasTorsoZ ? (minTorsoZ + maxTorsoZ) * 0.5 : 0;
+    const measuredHalfZ = hasTorsoZ ? (maxTorsoZ - minTorsoZ) * 0.5 : 0;
+
+    let backTopY = 0;
+    for (const mesh of meshes) {
+      const posAttr = mesh.geometry.attributes.position as
+        | THREE.BufferAttribute
+        | THREE.InterleavedBufferAttribute
+        | undefined;
+      if (!posAttr) continue;
+      for (let i = 0; i < posAttr.count; i++) {
+        vScan.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+        if (
+          Math.abs(vScan.x - rawAnchorX) <= 0.075 &&
+          Math.abs(vScan.z - backCenterZ) <= 0.06 &&
+          vScan.y > backMinY &&
+          vScan.y < backMaxY
+        ) {
+          if (vScan.y > backTopY) backTopY = vScan.y;
+        }
+      }
+    }
+
+    const resolvedBackY = backTopY > backMinY ? backTopY - 0.008 : Math.max(0.48, anchorBoneY + 0.14);
     this.backHalfWidth =
-      maxHalfZ > 0.06 ? THREE.MathUtils.clamp(maxHalfZ, 0.095, 0.19) : 0.13;
+      measuredHalfZ > 0.06 ? THREE.MathUtils.clamp(measuredHalfZ, 0.095, 0.21) : 0.13;
     this.sleepDropY =
       Number.isFinite(minBellyY) && minBellyY > 0.1
         ? THREE.MathUtils.clamp(minBellyY * 0.9, 0.15, 0.26)
@@ -1237,7 +1273,7 @@ export class QuadrupedGlbRig {
     if (anchorBone) {
       const anchor = new THREE.Object3D();
       anchor.name = 'backAccessoryAnchor';
-      const worldPoint = new THREE.Vector3(rawAnchorX, resolvedBackY, 0);
+      const worldPoint = new THREE.Vector3(rawAnchorX, resolvedBackY, backCenterZ);
       anchor.position.copy(anchorBone.worldToLocal(worldPoint));
       anchorBone.getWorldQuaternion(this.qWorld);
       anchor.quaternion.copy(this.qWorld).invert();

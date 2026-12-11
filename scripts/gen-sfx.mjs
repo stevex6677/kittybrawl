@@ -13,11 +13,13 @@
 import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadSharedEnv } from './load-env.mjs';
 
 const CREDITS_PER_SECOND = 40; // manual duration pricing
 const CREDITS_PER_AUTO_GENERATION = 200; // when durationSeconds is omitted
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+loadSharedEnv(root);
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const force = args.includes('--force');

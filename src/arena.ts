@@ -74,10 +74,10 @@ export const ARENA_MAPS: ArenaMap[] = [
         jumpable: true,
         surfaceHeight: 42,
       },
-      // West mid-century lounge armchair facing east toward the coffee table (solid backrest + armrests + jumpable seat)
+      // West mid-century lounge armchair facing east toward the coffee table (tall unjumpable backrest + vaultable armrests + jumpable seat)
       { x: 224, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false },
-      { x: 256, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false },
-      { x: 256, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false },
+      { x: 256, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
+      { x: 256, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
       {
         x: 256,
         y: 368,
@@ -88,7 +88,7 @@ export const ARENA_MAPS: ArenaMap[] = [
         jumpable: true,
         surfaceHeight: 46,
       },
-      // East mid-century lounge armchair facing west toward the coffee table (jumpable seat + solid backrest + armrests)
+      // East mid-century lounge armchair facing west toward the coffee table (jumpable seat + vaultable armrests + tall unjumpable backrest)
       {
         x: 836,
         y: 368,
@@ -99,10 +99,10 @@ export const ARENA_MAPS: ArenaMap[] = [
         jumpable: true,
         surfaceHeight: 46,
       },
-      { x: 836, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false },
-      { x: 836, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false },
+      { x: 836, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
+      { x: 836, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
       { x: 944, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false },
-      // Hero 3-seater plush teal sofa facing NORTH directly at the coffee table & TV (jumpable seat + solid backrest & armrests)
+      // Hero 3-seater plush teal sofa facing NORTH directly at the coffee table & TV (jumpable seat + vaultable armrests + tall unjumpable backrest)
       {
         x: 416,
         y: 612,
@@ -113,8 +113,8 @@ export const ARENA_MAPS: ArenaMap[] = [
         jumpable: true,
         surfaceHeight: 48,
       },
-      { x: 416, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false },
-      { x: 764, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false },
+      { x: 416, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false, vaultHeight: 62 },
+      { x: 764, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false, vaultHeight: 62 },
       { x: 416, y: 724, w: 368, h: 32, kind: 'wall', prop: 'sofa-back-collider', jumpable: false },
     ],
   },

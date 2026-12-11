@@ -418,6 +418,30 @@
       "text": "A crisp energetic arcade speed-boost power-up flame ignition whoosh with shimmering golden sparkle, playful cartoon game buff sound, close-up, dry studio recording, no background noise, no music",
       "durationSeconds": 0.9,
       "promptInfluence": 0.65
+    },
+    {
+      "id": "sfx/combat/feeder-motor-1",
+      "text": "Realistic close-up recording of a small electric automatic pet feeder motor and plastic rotating food turntable starting up, steady low mechanical whirring with soft plastic gear clicks and dry kibble gently shifting inside the hopper, dry indoor studio recording, no background noise, no music",
+      "durationSeconds": 2.1,
+      "promptInfluence": 0.7
+    },
+    {
+      "id": "sfx/combat/feeder-motor-2",
+      "text": "Realistic close-up recording of an automatic cat feeder internal carousel motor spinning for two seconds before dispensing, crisp compact electric servo whirr and subtle rhythmic plastic ratchet clicks, dry indoor studio recording, no background noise, no music",
+      "durationSeconds": 2.1,
+      "promptInfluence": 0.7
+    },
+    {
+      "id": "sfx/combat/feeder-kibble-1",
+      "text": "Realistic close-up recording of dry hard cat kibble pellets dropping one by one down a plastic chute and clattering into a stainless steel metal pet bowl, crisp individual tinkling and rattling pellets hitting metal then slowing to a few final drops, dry indoor studio recording, no background noise, no music",
+      "durationSeconds": 1.8,
+      "promptInfluence": 0.7
+    },
+    {
+      "id": "sfx/combat/feeder-kibble-2",
+      "text": "Realistic close-up recording of dry cat food kibble pellets tumbling and scattering piece by piece into a metal stainless steel cat bowl, crisp metallic ping and dry crunchy clatter tapering off at the end, dry indoor studio recording, no background noise, no music",
+      "durationSeconds": 1.8,
+      "promptInfluence": 0.7
     }
   ]
 }

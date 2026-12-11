@@ -427,8 +427,8 @@ export function shouldJumpAlongDirection(
   const ny = dir.y / mag;
 
   if (z < 6) {
-    // Grounded on floor: check if a jumpable furniture piece sits 26..85px directly ahead
-    for (const d of [30, 52, 74]) {
+    // Grounded on floor: require being right up close to the furniture rim (matches engine's 62px floor reach)
+    for (const d of [36, 48, 60]) {
       const probe = { x: pos.x + nx * d, y: pos.y + ny * d };
       // Don't jump into an unvaultable solid wall
       const hardBlocked = arena.obstacles.some(
@@ -445,8 +445,8 @@ export function shouldJumpAlongDirection(
     return false;
   }
 
-  // On furniture: check if a low vaultable backrest sits right ahead
-  for (const d of [24, 44]) {
+  // On furniture: check if a vaultable armrest sits right ahead
+  for (const d of [36, 52]) {
     const probe = { x: pos.x + nx * d, y: pos.y + ny * d };
     const hasVault = arena.obstacles.some(
       (obs) =>

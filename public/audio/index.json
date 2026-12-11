@@ -58,6 +58,14 @@
   "sfx/combat/balloon-warn": [
     "sfx/combat/balloon-warn-1.mp3"
   ],
+  "sfx/combat/feeder-kibble": [
+    "sfx/combat/feeder-kibble-1.mp3",
+    "sfx/combat/feeder-kibble-2.mp3"
+  ],
+  "sfx/combat/feeder-motor": [
+    "sfx/combat/feeder-motor-1.mp3",
+    "sfx/combat/feeder-motor-2.mp3"
+  ],
   "sfx/combat/ko-impact": [
     "sfx/combat/ko-impact-1.mp3",
     "sfx/combat/ko-impact-2.mp3"

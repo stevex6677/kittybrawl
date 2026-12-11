@@ -180,20 +180,31 @@ export const synth = {
     );
   },
 
-  /** Cheerful smart-feeder chime + mechanical auger whirr + cascading kibble clatter into steel bowl */
+  /** Realistic 2-second electric turntable / auger motor warm-up before dispensing kibble */
+  feederMotor(ctx: AudioContext, out: Out): void {
+    // Small DC gear-motor whirr ramping up and humming steadily for 2.0s
+    tone(ctx, out, 'sawtooth', 95, 138, 0.35, 0.032, 0);
+    tone(ctx, out, 'triangle', 138, 134, 1.68, 0.042, 0.32);
+    tone(ctx, out, 'sine', 276, 268, 1.65, 0.022, 0.32);
+    // Subtle rhythmic plastic carousel gear ticks & internal dry kibble shifting
+    for (let i = 0; i < 12; i++) {
+      const t = 0.14 + i * 0.155 + Math.random() * 0.02;
+      noiseBurst(ctx, out, 0.022, 'bandpass', 1200 + Math.random() * 500, 700, 0.045, 2.8, t);
+    }
+  },
+
+  /** Individual dry cat kibble pellets tumbling and clattering into the stainless-steel bowl */
   feederDispense(ctx: AudioContext, out: Out): void {
-    // 1. Friendly two-tone smart-feeder "ding-dong!" dinner bell
-    tone(ctx, out, 'sine', 880, 880, 0.22, 0.11, 0);
-    tone(ctx, out, 'sine', 1174.66, 1174.66, 0.3, 0.12, 0.09);
-    // 2. Soft servo/auger mechanical hum while dispensing
-    tone(ctx, out, 'triangle', 120, 148, 0.95, 0.045, 0.14);
-    // 3. Staggered dry-kibble pellets rattling into the stainless-steel bowl
-    for (let i = 0; i < 14; i++) {
-      const d = 0.22 + i * 0.068 + Math.random() * 0.025;
-      const pitch = 1550 + Math.random() * 1450;
-      noiseBurst(ctx, out, 0.032, 'bandpass', pitch, pitch * 0.65, 0.075, 2.2, d);
-      if (i % 3 === 0) {
-        tone(ctx, out, 'triangle', 980 + Math.random() * 620, 740, 0.035, 0.032, d);
+    // 22 staggered individual kibble pellets hitting stainless steel, tapering off naturally
+    for (let i = 0; i < 22; i++) {
+      const u = i / 21;
+      const d = u * u * 0.25 + u * 1.18 + Math.random() * 0.03;
+      const pitch = 1750 + Math.random() * 1650;
+      const gain = (0.085 - u * 0.025) * (0.75 + Math.random() * 0.5);
+      noiseBurst(ctx, out, 0.028, 'bandpass', pitch, pitch * 0.62, gain, 2.6, d);
+      if (i % 2 === 0) {
+        // Crisp metallic stainless-steel bowl ping from hard dry kibble
+        tone(ctx, out, 'sine', 2100 + Math.random() * 1100, 1550, 0.042, gain * 0.45, d);
       }
     }
   },

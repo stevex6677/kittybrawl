@@ -184,7 +184,7 @@
                         <button id="btn-telemetry" class="gm-switch" type="button" role="switch" aria-checked="false"></button>
                       </div>
                       <div class="opt-row">
-                        <div class="opt-label">Test Mode<small>Sandbox panel to set HP, energy &amp; tomes</small></div>
+                        <div class="opt-label">Test Mode<small>Sandbox panel to switch cats, set HP, energy &amp; tomes</small></div>
                         <button id="btn-test-mode" class="gm-switch" type="button" role="switch" aria-checked="false"></button>
                       </div>
                       <div class="opt-row opt-row-buttons">
@@ -224,6 +224,11 @@
             </div>
 
             <div class="test-panel-body" id="test-panel-body">
+              <div class="test-row test-cats-row">
+                <span class="test-label">Cat</span>
+                <div class="test-cat-grid" id="test-cat-grid" role="group" aria-label="Switch cat breed"></div>
+              </div>
+
               <div class="test-row">
                 <span class="test-label">HP</span>
                 <input type="range" id="test-hp-slider" class="test-slider hp" min="0" max="100" step="1" value="100" />
@@ -256,6 +261,7 @@
                   <button type="button" class="test-tome-btn spawn" id="btn-test-spawn-tome" title="Drop a Meowgic Tome in front of the selected cat">📖 Drop</button>
                   <button type="button" class="test-tome-btn clear" id="btn-test-clear-buffs" title="Clear active buff &amp; Healing Pack">✕ Clear</button>
                   <button type="button" class="test-tome-btn skill" id="btn-test-fill-skill" title="Fill the selected cat's skill meter (then hold Special)">🌀 Fill Skill</button>
+                  <button type="button" class="test-tome-btn feeder" id="btn-test-trigger-feeder" title="Trigger the Automatic Feeder dispense sequence now">🥣 Feeder</button>
                 </div>
               </div>
             </div>

@@ -11,11 +11,12 @@ import {
   InputManager,
 } from '../input/inputManager';
 import { BREEDS } from '../render/cat';
-import { KeyboardBindings, PlayerId } from '../types';
+import { AiDifficulty, KeyboardBindings, PlayerId } from '../types';
 import { PHONE_VIRTUAL_INDEX_BASE } from '../input/phoneProtocol';
 import { createDeviceCycle } from './deviceChoices';
 import { byId } from './dom';
 import { GameSettings } from './gameSettings';
+import { createChoiceRow } from './menuWidgets';
 import { PLAYER_COLORS } from './players';
 
 type GamepadActionKey = 'jump' | 'melee' | 'dart' | 'dash' | 'brake';
@@ -173,7 +174,7 @@ export class ControllersPanel {
 
     // 1. Always-available keyboard layout tiles
     const kbSpecs: { preset: 'wasd' | 'arrows'; name: string; sub: string }[] = [
-      { preset: 'wasd', name: 'Keyboard · WASD', sub: 'WASD + Space / H / F / G' },
+      { preset: 'wasd', name: 'Keyboard · WASD', sub: 'WASD + T / H / F / G' },
       { preset: 'arrows', name: 'Keyboard · Arrows', sub: 'Arrows + Shift / K / L / J' },
     ];
 
@@ -346,11 +347,22 @@ export class ControllersPanel {
       deck.appendChild(head);
 
       if (aiDiff) {
-        const note = document.createElement('div');
-        note.className = 'ctrl-ai-note';
-        // Human / CPU is decided before the match (main menu → Versus / vs Computer)
-        note.textContent = 'Computer-controlled for this match.';
-        deck.append(note);
+        deck.append(
+          createChoiceRow<AiDifficulty>({
+            navId: `ctrl-${pid}-ai-diff`,
+            label: 'AI Difficulty',
+            sub: 'Computer-controlled for this match',
+            options: [
+              { value: 'easy', label: 'Easy' },
+              { value: 'smart', label: 'Smart' },
+            ],
+            value: aiDiff,
+            onChange: (next) => {
+              this.ai.setAi(pid, next);
+              this.render();
+            },
+          })
+        );
         this.decksHost.appendChild(deck);
         continue;
       }

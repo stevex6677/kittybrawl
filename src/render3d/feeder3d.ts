@@ -934,8 +934,8 @@ export class AutomaticFeeder3D {
     for (let i = 0; i < count; i++) {
       const k = this.kibblePool[i];
       k.active = true;
-      // Stagger release smoothly across the 0.18s .. 1.18s pour window
-      k.delay = 0.18 + (i / count) * 0.96 + (Math.random() - 0.5) * 0.04;
+      // Stagger release smoothly across the 2.00s .. 3.40s pour window (after the 2.0s motor spin-up)
+      k.delay = 2.0 + (i / count) * 1.38 + (Math.random() - 0.5) * 0.04;
       k.x = (Math.random() - 0.5) * 7.2;
       k.y = 17.5 + (Math.random() - 0.5) * 2.0;
       k.z = 17.5 + (Math.random() - 0.5) * 1.5;
@@ -1075,35 +1075,42 @@ export class AutomaticFeeder3D {
     const elapsed = dispensing ? feeder.dispenseDuration - feeder.dispenseTimer : 0;
     const foodFrac = clamp01(feeder.amount / Math.max(1, feeder.maxAmount));
 
-    // 1. Dispenser mechanical animation: body motor hum, auger spin, chute flap open/close
+    // 1. Dispenser mechanical animation: 2.0s turntable motor warm-up, chute open, kibble cascade, flap close
     let flapOpen = 0;
     if (dispensing) {
-      // Smooth spring open [0..0.22s], stay open [0.22..1.25s], snap shut [1.25..1.55s]
-      if (elapsed < 0.22) {
-        const u = clamp01(elapsed / 0.22);
+      // Closed during 0..1.82s motor spin-up, spring open [1.82..2.02s], stay open [2.02..3.50s], snap shut [3.50..3.80s]
+      if (elapsed < 1.82) {
+        flapOpen = 0;
+      } else if (elapsed < 2.02) {
+        const u = clamp01((elapsed - 1.82) / 0.2);
         flapOpen = 1 - Math.pow(1 - u, 3);
-      } else if (elapsed < 1.25) {
+      } else if (elapsed < 3.5) {
         flapOpen = 1 + Math.sin(elapsed * 32) * 0.04;
       } else {
-        const u = clamp01((elapsed - 1.25) / 0.3);
+        const u = clamp01((elapsed - 3.5) / 0.3);
         flapOpen = Math.pow(1 - u, 2);
       }
 
-      // Active pouring motor wobble & joyful squash-stretch
-      const pourActive = elapsed >= 0.12 && elapsed <= 1.3;
-      const hum = pourActive ? Math.sin(elapsed * 44) : 0;
-      const bounce = elapsed < 0.22 ? Math.sin((elapsed / 0.22) * Math.PI) * 0.055 : 0;
+      // Motor hum vibration throughout spin-up & pouring, plus joyful chute-open bounce at ~2.0s
+      const motorActive = elapsed <= 3.55;
+      const motorRamp = clamp01(elapsed / 0.35);
+      const hum = motorActive ? Math.sin(elapsed * 46) * motorRamp : 0;
+      const bounce =
+        elapsed >= 1.82 && elapsed < 2.06
+          ? Math.sin(((elapsed - 1.82) / 0.24) * Math.PI) * 0.055
+          : 0;
       this.bodyGroup.scale.set(
-        1 + bounce * 0.7 + hum * 0.012,
-        1 - bounce + hum * 0.014,
-        1 + bounce * 0.7 - hum * 0.012
+        1 + bounce * 0.7 + hum * 0.01,
+        1 - bounce + hum * 0.012,
+        1 + bounce * 0.7 - hum * 0.01
       );
-      this.bodyGroup.rotation.z = hum * 0.025;
+      this.bodyGroup.rotation.z = hum * 0.022;
 
-      // Spin internal hopper auger & agitate hopper kibble
-      this.augerGroup.rotation.y += simDt * 12.5;
-      this.hopperKibbleMesh.rotation.y += simDt * 1.8;
-      this.hopperKibbleMesh.position.y = 43.8 + Math.sin(elapsed * 36) * 0.45;
+      // Spin internal hopper turntable/auger & agitate hopper kibble during motor run
+      const augerSpeed = motorActive ? 9.5 + motorRamp * 4.0 : 0;
+      this.augerGroup.rotation.y += simDt * augerSpeed;
+      this.hopperKibbleMesh.rotation.y += simDt * (1.2 + motorRamp * 0.9);
+      this.hopperKibbleMesh.position.y = 43.8 + Math.sin(elapsed * 36) * 0.4 * motorRamp;
     } else {
       // Subtle pre-release anticipation tremor in the final 0.6s
       const preTremor =

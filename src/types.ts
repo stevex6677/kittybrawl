@@ -172,8 +172,6 @@ export interface GameConfig {
   laserCrashDamage: number;
   /** Button presses needed to mash free of the dot */
   laserStruggleTaps: number;
-  /** Extra energy a hooked cat burns per second while chasing */
-  laserEnergyDrain: number;
   /** Coco's Bunny Kick: max pounce lock-on range to the closest opponent (px) */
   bunnyKickRange: number;
   /** Coco's Bunny Kick: total damage across the rapid kicks and launch finisher */
@@ -962,6 +960,8 @@ export interface PushablePropEntity {
   state: 'on-surface' | 'falling';
   /** Number of melee swats received on the surface (guarantees edge-clear on repeated swats) */
   swatCount: number;
+  /** Player who last swatted this prop (receives the random buff if it shatters successfully) */
+  lastSwattedBy: PlayerId | null;
   hitFlashTimer: number;
   spawnAnimTimer: number;
   pulsePhase: number;
@@ -999,6 +999,10 @@ export interface PropBreakEvent {
   pos: Vec2;
   z: number;
   droppedTome: boolean;
+  /** Buff granted directly on break/shatter, or null when unlucky */
+  grantedBuff: CatBuffKind | null;
+  /** Player credited with breaking the box / knocking off the prop */
+  playerId?: PlayerId;
   timer: number;
   duration: number;
 }

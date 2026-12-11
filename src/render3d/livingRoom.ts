@@ -1999,7 +1999,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     }
   }
 
-  // --- A. Hero North-Facing 3-Seater Mid-Century Plush Sofa (368 x 144, Seat Y = 48, Arm 64, Low Back 80) ---
+  // --- A. Hero North-Facing 3-Seater Mid-Century Plush Sofa (368 x 144, Seat Y = 48, Arm 62, Tall Back 99) ---
   private buildNorthFacingMainSofa(
     obs: RectObstacle,
     surfY: number,
@@ -2076,10 +2076,10 @@ export class LivingRoomScene3D implements IArenaScene3D {
     deck.receiveShadow = true;
     g.add(deck);
 
-    // 3. Sleek Low-Profile Mid-Century Backrest Panel along local -Z (World South edge; top Y ≈ 79)
-    // Keeps camera sightlines over the sofa completely clear while looking handsome from behind!
+    // 3. Tall Mid-Century High-Back Panel along local -Z (World South edge; top Y ≈ 99)
+    // Clearly taller than the 62px vaultable armrests so the "jump armrests, blocked by tall backrest" mechanic reads immediately!
     const backFrameT = 18;
-    const backFrameH = 62;
+    const backFrameH = 84;
     const backFrame = new THREE.Mesh(
       this.track(new RoundedBoxGeometry(w, backFrameH, backFrameT, 3, 5.2)),
       frameMat
@@ -2132,7 +2132,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     const seatGeo = this.track(
       new RoundedBoxGeometry(seatW, seatH, seatD, 4, 5.8)
     );
-    const backCushH = 38;
+    const backCushH = 56;
     const backCushGeo = this.track(
       new RoundedBoxGeometry(seatW - 1.5, backCushH, 15.0, 4, 5.2)
     );
@@ -2156,10 +2156,10 @@ export class LivingRoomScene3D implements IArenaScene3D {
       welt.position.set(cxOff, seatTopY - 1.5, seatZ + seatD / 2 - 1.5);
       g.add(welt);
 
-      // Reclined Low-Profile Plush Tufted Back Cushion tucked cleanly behind backrest collider (y >= 724)
+      // Reclined Tall Plush Tufted Back Cushion tucked cleanly behind backrest collider (y >= 724)
       const backCush = new THREE.Mesh(backCushGeo, cushionMat);
-      backCush.position.set(cxOff, seatTopY + 14.5, -d / 2 + backFrameT + 4.0);
-      backCush.rotation.x = -0.11;
+      backCush.position.set(cxOff, seatTopY + 23.5, -d / 2 + backFrameT + 4.0);
+      backCush.rotation.x = -0.09;
       backCush.castShadow = true;
       backCush.receiveShadow = true;
       g.add(backCush);
@@ -2167,7 +2167,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
       for (const tx of [-19, 19]) {
         const btn = new THREE.Mesh(tuftBtnGeo, pipingMat);
         btn.scale.set(1, 1, 0.45);
-        btn.position.set(cxOff + tx, seatTopY + 15.5, -d / 2 + backFrameT + 11.4);
+        btn.position.set(cxOff + tx, seatTopY + 25.5, -d / 2 + backFrameT + 11.4);
         g.add(btn);
       }
     }
@@ -2230,18 +2230,18 @@ export class LivingRoomScene3D implements IArenaScene3D {
     throwBackCrown.castShadow = true;
 
     const throwRearFall = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(blanketW - 2, 40, 3.2, 3, 1.4)),
+      this.track(new RoundedBoxGeometry(blanketW - 2, 52, 3.2, 3, 1.4)),
       throwMat
     );
-    throwRearFall.position.set(blanketX, legH + 2 + backFrameH - 19, -d / 2 - 1.2);
+    throwRearFall.position.set(blanketX, legH + 2 + backFrameH - 25, -d / 2 - 1.2);
     throwRearFall.rotation.x = 0.04;
     throwRearFall.castShadow = true;
 
     const throwInnerFall = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(blanketW - 4, 16, 2.8, 2, 1.2)),
+      this.track(new RoundedBoxGeometry(blanketW - 4, 22, 2.8, 2, 1.2)),
       throwMat
     );
-    throwInnerFall.position.set(blanketX, legH + 2 + backFrameH - 7, -d / 2 + backFrameT + 1.2);
+    throwInnerFall.position.set(blanketX, legH + 2 + backFrameH - 10, -d / 2 + backFrameT + 1.2);
     g.add(throwBackCrown, throwRearFall, throwInnerFall);
 
     const tasselGeo = this.track(new THREE.CapsuleGeometry(0.95, 5.4, 3, 6));
@@ -2250,7 +2250,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     );
     for (let t = -4; t <= 4; t++) {
       const tassel = new THREE.Mesh(tasselGeo, tasselMat);
-      tassel.position.set(blanketX + t * 5.8, legH + 2 + backFrameH - 40.5, -d / 2 - 2.0);
+      tassel.position.set(blanketX + t * 5.8, legH + 2 + backFrameH - 52.5, -d / 2 - 2.0);
       tassel.rotation.x = 0.08;
       g.add(tassel);
     }
@@ -2327,9 +2327,9 @@ export class LivingRoomScene3D implements IArenaScene3D {
     deck.receiveShadow = true;
     g.add(deck);
 
-    // 3. Structural Backrest Frame along local -Z (inside backExtra = 32 collider!)
+    // 3. Tall Structural High-Back Frame along local -Z (inside backExtra = 32 collider; top Y ≈ 104 vs 64px armrests!)
     const backFrameT = 18;
-    const backFrameH = 68;
+    const backFrameH = 88;
     const backFrame = new THREE.Mesh(
       this.track(new RoundedBoxGeometry(chairW - 2, backFrameH, backFrameT, 3, 5.4)),
       frameFabricMat
@@ -2386,14 +2386,14 @@ export class LivingRoomScene3D implements IArenaScene3D {
     welt.position.set(0, seatTopY - 1.5, seatZ + seatD / 2 - 1.5);
     g.add(welt);
 
-    // 5. Plush Reclined Button-Tufted Back Cushion (tucked cleanly behind backrest collider!)
-    const backCushH = 44;
+    // 5. Tall Plush Reclined Button-Tufted Back Cushion (tucked cleanly behind backrest collider!)
+    const backCushH = 60;
     const backCush = new THREE.Mesh(
       this.track(new RoundedBoxGeometry(innerSpan - 4, backCushH, 15.0, 4, 5.2)),
       cushionMat
     );
-    backCush.position.set(0, seatTopY + 18, -chairD / 2 + backFrameT + 3.8);
-    backCush.rotation.x = -0.1;
+    backCush.position.set(0, seatTopY + 26, -chairD / 2 + backFrameT + 3.8);
+    backCush.rotation.x = -0.09;
     backCush.castShadow = true;
     backCush.receiveShadow = true;
     g.add(backCush);
@@ -2402,7 +2402,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     for (const tx of [-24, 24]) {
       const btn = new THREE.Mesh(tuftBtnGeo, pipingMat);
       btn.scale.set(1, 1, 0.45);
-      btn.position.set(tx, seatTopY + 19.5, -chairD / 2 + backFrameT + 11.4);
+      btn.position.set(tx, seatTopY + 28, -chairD / 2 + backFrameT + 11.4);
       g.add(btn);
     }
 

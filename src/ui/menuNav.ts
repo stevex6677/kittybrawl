@@ -409,7 +409,10 @@ export class MenuNavigator {
 }
 
 /** Renders a small button glyph for on-screen hints. */
-export function hintCap(mode: HintMode, action: 'confirm' | 'back' | 'prevTab' | 'nextTab' | 'menu'): string {
+export function hintCap(
+  mode: HintMode,
+  action: 'confirm' | 'back' | 'prevTab' | 'nextTab' | 'menu' | 'addCpu' | 'removeCpu' | 'aiDiff'
+): string {
   if (mode.kind === 'keyboard') {
     const keys: Record<typeof action, string> = {
       confirm: 'Enter',
@@ -417,22 +420,32 @@ export function hintCap(mode: HintMode, action: 'confirm' | 'back' | 'prevTab' |
       prevTab: 'Q',
       nextTab: 'E',
       menu: 'Esc',
+      addCpu: '+',
+      removeCpu: '−',
+      aiDiff: 'Tab',
     };
     return `<kbd>${keys[action]}</kbd>`;
   }
+  if (action === 'aiDiff' && mode.pad === 'phone') return '';
   const nav = getMenuNavButtons(mode.pad);
   const btn =
     action === 'confirm'
       ? nav.confirm
       : action === 'back'
         ? nav.back
-        : action === 'prevTab'
-          ? 4
-          : action === 'nextTab'
-            ? 5
-            : mode.pad === 'joycon-l'
-              ? 8
-              : 9;
+        : action === 'addCpu'
+          ? nav.addCpu
+          : action === 'removeCpu'
+            ? nav.removeCpu
+            : action === 'aiDiff'
+              ? 6
+              : action === 'prevTab'
+                ? 4
+                : action === 'nextTab'
+                  ? 5
+                  : mode.pad === 'joycon-l'
+                    ? 8
+                    : 9;
   const fmt = formatButtonForKind(btn, mode.pad);
   return `<span class="gp-cap ${fmt.badgeStyle}">${fmt.short}</span>`;
 }
