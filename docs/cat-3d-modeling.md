@@ -163,7 +163,7 @@ HD v3.5 sculpted thick white whisker and eyebrow-whisker strands even though the
    - fan-fill the 16 holes left by the whisker strip, with UVs blended from the rim;
    - strongly smooth around the whisker-pad holes, using a small radius at the eyebrows so the eyes aren't touched;
    - smooth a band at the head/neck junction.
-3. **Materials:** a matte Principled BSDF with the 4K albedo (saturation ×1.25), normal map, roughness `0.8`, specular `0.15`, light subsurface, and **no sheen**. A clear glass cornea sphere (IOR `1.05`) sits over each eye; eyes are found from the dark pupil texels. These give the catchlights.
+3. **Materials:** a matte Principled BSDF with the 4K albedo (saturation ×1.25), normal map, roughness `0.8`, specular `0.15`, light subsurface, and **no sheen**. Eye reflections are off (`CORNEA=0`). Setting `CORNEA=1` adds a clear glass cornea sphere (IOR `1.05`) over each eye, placed from the dark pupil texels, which gives catchlights.
 4. **Fur:** about 450k short (~`6 mm`) hair curves generated in numpy rather than a particle system, which kept rescaling `hair_length`.
    - Strands are area-weighted over the surface, with none on the eyes or nose.
    - Each strand gets the albedo color at its root. They're combed toward the tail and down, with slight droop and jitter.
