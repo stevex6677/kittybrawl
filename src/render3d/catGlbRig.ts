@@ -34,6 +34,8 @@ export interface QuadrupedLegDef {
   virtualTipOffset?: readonly [number, number, number];
   /** Gait phase offsets (cycles) for [walk, trot, gallop]. */
   offsets: readonly [number, number, number];
+  /** Optional multiplier on sit-pose ankle/hock flex (use <1 when a 3-bone hind chain ends at the knee). */
+  sitFlexScale?: number;
 }
 
 export interface QuadrupedBoneMap {
@@ -87,6 +89,8 @@ export interface QuadrupedGlbProfile {
   koLift: number;
   /** Optional Y rotation (radians) to align the GLB's forward direction with +X. */
   rotY?: number;
+  /** Optional Z translation (model units) applied in rest pose to center an off-axis GLB on Z = 0. */
+  offsetZ?: number;
   /**
    * Optional rest-pose yaw correction (radians about +Y, + turns toward -Z / cat's left)
    * applied once to `bones.neck` on template init to straighten a baked neck twist in the GLB.
@@ -233,20 +237,38 @@ function stripRemoteBoneWeightsOnMesh(
   if (!posAttr || !skinIdx || !srcW) return;
 
   const bones = skinned.skeleton.bones;
+  const boneWorldPos = bones.map((b) => b.getWorldPosition(new THREE.Vector3()));
+  const excludedBones = new Set<number>();
   const checks: { boneIndex: number; pos: THREE.Vector3; maxDistSq: number }[] = [];
   for (const r of rules) {
     const bi = bones.findIndex((b) => b.name === r.bone);
     if (bi >= 0) {
+      excludedBones.add(bi);
       checks.push({
         boneIndex: bi,
-        pos: bones[bi].getWorldPosition(new THREE.Vector3()),
+        pos: boneWorldPos[bi],
         maxDistSq: r.maxDistance * r.maxDistance,
       });
     }
   }
   if (checks.length === 0) return;
 
-  // Ensure skinWeight is a writable Float32 BufferAttribute (Meshopt GLBs often quantize weights)
+  // Ensure skinIndex & skinWeight are writable BufferAttributes (Meshopt GLBs often quantize weights)
+  let indexAttr: THREE.BufferAttribute;
+  if (skinIdx instanceof THREE.BufferAttribute && !skinIdx.normalized) {
+    indexAttr = skinIdx;
+  } else {
+    const arr = new Uint16Array(skinIdx.count * 4);
+    for (let i = 0; i < skinIdx.count; i++) {
+      arr[i * 4] = skinIdx.getX(i);
+      arr[i * 4 + 1] = skinIdx.getY(i);
+      arr[i * 4 + 2] = skinIdx.getZ(i);
+      arr[i * 4 + 3] = skinIdx.getW(i);
+    }
+    indexAttr = new THREE.BufferAttribute(arr, 4);
+    geo.setAttribute('skinIndex', indexAttr);
+  }
+
   let weightAttr: THREE.BufferAttribute;
   if (
     srcW instanceof THREE.BufferAttribute &&
@@ -269,6 +291,7 @@ function stripRemoteBoneWeightsOnMesh(
   const v = new THREE.Vector3();
   const ws = [0, 0, 0, 0];
   let modified = false;
+  let indexModified = false;
   for (let i = 0; i < posAttr.count; i++) {
     v.fromBufferAttribute(posAttr, i).applyMatrix4(skinned.matrixWorld);
     let dirty = false;
@@ -278,7 +301,7 @@ function stripRemoteBoneWeightsOnMesh(
     for (const c of checks) {
       if (v.distanceToSquared(c.pos) <= c.maxDistSq) continue;
       for (let k = 0; k < 4; k++) {
-        if (skinIdx.getComponent(i, k) === c.boneIndex && ws[k] > 0) {
+        if (indexAttr.getComponent(i, k) === c.boneIndex && ws[k] > 0) {
           ws[k] = 0;
           dirty = true;
         }
@@ -290,10 +313,31 @@ function stripRemoteBoneWeightsOnMesh(
       const inv = 1 / sum;
       weightAttr.setXYZW(i, ws[0] * inv, ws[1] * inv, ws[2] * inv, ws[3] * inv);
       modified = true;
+    } else {
+      // Orphaned vertex (100% bound to the excluded bone): bind to nearest valid rest-pose bone
+      let bestBone = -1;
+      let bestD2 = Infinity;
+      for (let bi = 0; bi < bones.length; bi++) {
+        if (excludedBones.has(bi)) continue;
+        const d2 = v.distanceToSquared(boneWorldPos[bi]);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestBone = bi;
+        }
+      }
+      if (bestBone >= 0) {
+        indexAttr.setXYZW(i, bestBone, 0, 0, 0);
+        weightAttr.setXYZW(i, 1, 0, 0, 0);
+        indexModified = true;
+        modified = true;
+      }
     }
   }
   if (modified) {
     weightAttr.needsUpdate = true;
+  }
+  if (indexModified) {
+    indexAttr.needsUpdate = true;
   }
 }
 
@@ -761,6 +805,7 @@ export class QuadrupedGlbRig {
   private backHalfWidth = 0.13;
   private sleepDropY = 0.22;
   private legs: LegRig[] = [];
+  private singleBoneLegs: { def: QuadrupedLegDef; hip: THREE.Bone }[] = [];
 
   // Gait state
   private gaitPhase = 0;
@@ -927,7 +972,7 @@ export class QuadrupedGlbRig {
     // Capture rest-pose data in aligned model space (+X forward, +Y up, +Z right)
     // before attaching to modelPivot (whose scale is localScale).
     const restFrame = new THREE.Group();
-    cloned.position.set(0, 0, 0);
+    cloned.position.set(0, 0, this.profile.offsetZ ?? 0);
     cloned.quaternion.identity();
     if (this.profile.rotY) {
       cloned.rotation.y = this.profile.rotY;
@@ -1068,7 +1113,13 @@ export class QuadrupedGlbRig {
     }
 
     this.legs = [];
+    this.singleBoneLegs = [];
     for (const def of this.profile.legDefs) {
+      if (def.chain.length === 1) {
+        const hip = this.bones.get(def.chain[0]);
+        if (hip) this.singleBoneLegs.push({ def, hip });
+        continue;
+      }
       const hasScap =
         def.front &&
         (def.chain.length >= 5 ||
@@ -2338,7 +2389,7 @@ export class QuadrupedGlbRig {
         dx -= 0.015 * wGallop * amp;
         // Sitting: hock settles onto the floor behind the paw
         // Coil: hocks sink toward the floor to load the haunches
-        flex += 1.15 * sit + 0.35 * loaf + 0.85 * crouch;
+        flex += 1.15 * sit * (def.sitFlexScale ?? 1) + 0.35 * loaf + 0.85 * crouch;
         // Upright: flat-footed like a bear, paws a little wider and under the hips
         dx += 0.03 * rStand;
         flex += 0.45 * rStand;
@@ -2403,6 +2454,18 @@ export class QuadrupedGlbRig {
       leg.dx = dx;
       leg.flex = flex;
       this.solveLeg(leg, sit);
+    }
+    for (const { def, hip } of this.singleBoneLegs) {
+      const off = blend3(def.offsets, wTrot, wGallop);
+      const p = fract(ph + off);
+      const swing = Math.sin(p * Math.PI * 2) * 0.34 * amp;
+      // Tuck single-bone hind leg smoothly backward & compactly into the haunch when sitting/loafing
+      // so the paw never pokes below y = 0 or forward past the front paws
+      const tuck = Math.max(sit, loaf * 0.85, crouch * 0.55);
+      const sitTuck = -1.18 * sit - 0.55 * loaf - 0.45 * crouch;
+      const airSwing = keyed(airU, AIR_KEYS, [0.35, -0.55, -0.25, 0.35, 0.15]) * air;
+      this.rot(hip.name, sitTuck + swing + airSwing, 0, 0);
+      hip.scale.setScalar(1 - 0.22 * tuck);
     }
     this.updateScratcher(rp, dt);
     this.updateLaserGrip(lHold);
