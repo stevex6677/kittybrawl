@@ -5495,3 +5495,442 @@ body.fe-results .hud {
   background: rgba(225, 29, 72, 0.35);
   color: #fff;
 }
+
+/* ============================================================================
+ * Team Battle: Choose Teams lobby, team VS splash, team results & HUD
+ * ============================================================================ */
+
+.fe-teams-board {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr) minmax(0, 1fr);
+  gap: 18px;
+  flex: 1;
+  min-height: 0;
+  width: min(100%, 1500px);
+  margin: 0 auto;
+}
+
+/* Choose Teams: title on its own row, toolbar always on its own row below it,
+   so adding the first AI (which reveals the difficulty button) never reflows the header */
+.fe-teams .fe-select-head {
+  flex-direction: column;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+
+.fe-teams .fe-select-tools {
+  justify-content: flex-start;
+}
+
+.fe-team-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px 14px 12px;
+  border-radius: 22px;
+  border: 2px solid color-mix(in srgb, var(--tc, #94a3b8) 55%, transparent);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--tc, #94a3b8) 22%, transparent), rgba(10, 6, 20, 0.55) 60%);
+  box-shadow: inset 0 0 40px color-mix(in srgb, var(--tc, #94a3b8) 12%, transparent);
+}
+
+.fe-team-col.bench {
+  --tc: #94a3b8;
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.035);
+  box-shadow: none;
+}
+
+.fe-team-col.bench.empty {
+  opacity: 0.7;
+}
+
+.fe-team-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fe-team-head b {
+  font-size: clamp(18px, 2vw, 28px);
+  font-weight: 900;
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--tc);
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.35);
+}
+
+.fe-team-col.bench .fe-team-head b {
+  color: #e2e8f0;
+}
+
+.fe-team-count {
+  font-size: 13px;
+  font-weight: 900;
+  color: rgba(241, 245, 249, 0.75);
+  font-variant-numeric: tabular-nums;
+}
+
+.fe-team-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.fe-team-empty {
+  display: grid;
+  place-items: center;
+  min-height: 70px;
+  border-radius: 14px;
+  border: 2px dashed rgba(255, 255, 255, 0.14);
+  color: rgba(241, 245, 249, 0.5);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.fe-team-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 16px;
+  border: 2px solid color-mix(in srgb, var(--pc) 70%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--pc) 28%, #1a1030), rgba(18, 11, 34, 0.9));
+  color: #f8fafc;
+  cursor: pointer;
+  animation: fe-team-in 0.22s cubic-bezier(0.2, 1.3, 0.4, 1);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.fe-team-card:hover {
+  transform: translateY(-1px);
+}
+
+.fe-team-card.ready {
+  border-color: #bbf7d0;
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.55), 0 0 18px rgba(74, 222, 128, 0.35);
+}
+
+.fe-team-card.ai {
+  cursor: default;
+  border-style: dashed;
+}
+
+@keyframes fe-team-in {
+  from {
+    transform: scale(0.9);
+    opacity: 0;
+  }
+}
+
+.fe-team-card canvas {
+  width: 72px;
+  height: auto;
+  flex: none;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 60%, #fff6e6, #f0d6b0 70%);
+}
+
+.fe-team-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fe-team-card-info b {
+  font-size: 17px;
+  font-weight: 900;
+  font-style: italic;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fe-team-card-info small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 800;
+  color: rgba(241, 245, 249, 0.78);
+}
+
+.fe-team-card.ready .fe-team-card-info small {
+  color: #86efac;
+}
+
+.fe-team-tag {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--pc);
+  color: #0f131c;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.fe-team-arrow {
+  flex: none;
+  width: 28px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.fe-team-arrow:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.fe-team-arrow:disabled {
+  opacity: 0.18;
+  cursor: default;
+}
+
+.fe-team-ai-tools {
+  display: flex;
+  gap: 4px;
+}
+
+.fe-team-mini {
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.fe-team-mini.remove:hover {
+  background: rgba(244, 63, 94, 0.35);
+}
+
+.fe-team-ai-row {
+  display: flex;
+  gap: 8px;
+}
+
+.fe-team-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 2px dashed color-mix(in srgb, var(--tc) 70%, transparent);
+  background: color-mix(in srgb, var(--tc) 14%, transparent);
+  color: #fff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.fe-team-ai-btn.minus {
+  flex: 0 0 auto;
+  border-style: solid;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fda4af;
+}
+
+.fe-team-ai-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tc) 30%, transparent);
+}
+
+.fe-team-ai-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.fe-team-ai-btn.hidden {
+  display: none;
+}
+
+.fe-team-bench-hint {
+  padding: 8px 6px 2px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: rgba(241, 245, 249, 0.7);
+}
+
+.fe-team-bench-hint b {
+  color: #fff;
+}
+
+.fe-team-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 9vh;
+  z-index: 5;
+  padding: 10px 20px;
+  border-radius: 999px;
+  background: rgba(15, 10, 28, 0.92);
+  border: 1px solid rgba(255, 209, 102, 0.6);
+  color: #ffe9b0;
+  font-size: 15px;
+  font-weight: 900;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.fe-team-toast.pop {
+  animation: fe-team-toast 0.25s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+.fe-team-toast.hidden {
+  display: none;
+}
+
+@keyframes fe-team-toast {
+  from {
+    transform: translateX(-50%) translateY(10px) scale(0.9);
+    opacity: 0;
+  }
+}
+
+/* The team lobby's ready banner sits low so the board stays readable */
+.fe-teams .fe-ready-bar.fe-team-ready {
+  top: auto;
+  bottom: 0;
+  padding: 10px 16px 12px;
+  transform: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, #ff4d5e 92%, transparent) 15%,
+    rgba(255, 209, 102, 0.97) 50%,
+    color-mix(in srgb, #3b8bff 92%, transparent) 85%,
+    transparent
+  );
+  animation: fe-team-ready 0.35s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+
+.fe-teams .fe-ready-bar.fe-team-ready > span {
+  font-size: clamp(20px, 2.4vw, 32px);
+}
+
+/* Keep the board (and its + Add AI buttons) clear of the ready banner */
+.fe-teams:has(.fe-team-ready:not(.hidden)) .fe-select-foot {
+  visibility: hidden;
+}
+
+@keyframes fe-team-ready {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+/* VS splash: Red left panel vs Blue right panel */
+.fe-vs.team .fe-vs-side {
+  gap: 18px;
+}
+
+.fe-vs-team-title {
+  font-size: clamp(30px, 4vw, 56px);
+  font-weight: 900;
+  font-style: italic;
+  text-transform: uppercase;
+  color: #fff;
+  text-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+}
+
+.fe-vs-team-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 170px));
+  justify-content: center;
+  gap: 12px;
+  width: 78%;
+}
+
+.fe-vs-team-grid.dense {
+  grid-template-columns: repeat(3, minmax(0, 130px));
+}
+
+.fe-vs.team .fe-vs-side.left .fe-vs-team-title,
+.fe-vs.team .fe-vs-side.left .fe-vs-team-grid {
+  margin-right: 14%;
+}
+
+.fe-vs.team .fe-vs-side.right .fe-vs-team-title,
+.fe-vs.team .fe-vs-side.right .fe-vs-team-grid {
+  margin-left: 14%;
+}
+
+.fe-vs-team-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 2px solid var(--mc);
+  background: rgba(0, 0, 0, 0.22);
+  color: #fff;
+  animation: fe-team-in 0.35s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+.fe-vs-team-card canvas {
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.4));
+}
+
+/* Results: the whole winning team on the podium */
+.fe-results-art.team {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  max-width: 640px;
+}
+
+.fe-results-art.team canvas {
+  width: 120px;
+}
+
+/* In-match HUD: one pip per teammate beside the team score */
+.hud-team-pips {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.hud-team-pip {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--pc);
+  box-shadow: 0 0 6px var(--pc);
+}
+
+.hud-team-pip.ko {
+  opacity: 0.25;
+  box-shadow: none;
+}
+
+@media (max-width: 1100px) {
+  .fe-teams-board {
+    gap: 10px;
+  }
+  .fe-team-card canvas {
+    width: 56px;
+  }
+}

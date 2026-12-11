@@ -4,8 +4,13 @@ import {
   PHONE_BTN_DART,
   PHONE_BTN_DASH,
   PHONE_BTN_JUMP,
+  PHONE_BTN_L,
   PHONE_BTN_MELEE,
   PHONE_BTN_MENU,
+  PHONE_BTN_MINUS,
+  PHONE_BTN_R,
+  PHONE_BTN_ZL,
+  PHONE_BTN_ZR,
   PHONE_CONN_OPTIONS,
   PHONE_LINK_TIMEOUT_MS,
   PHONE_PEER_OPTIONS,
@@ -65,6 +70,11 @@ const BIT_MAP: Record<string, number> = {
   melee: PHONE_BTN_MELEE,
   dart: PHONE_BTN_DART,
   jump: PHONE_BTN_JUMP,
+  l: PHONE_BTN_L,
+  r: PHONE_BTN_R,
+  zl: PHONE_BTN_ZL,
+  zr: PHONE_BTN_ZR,
+  minus: PHONE_BTN_MINUS,
   menu: PHONE_BTN_MENU,
 };
 
@@ -533,7 +543,7 @@ stickZoneEl.addEventListener('pointercancel', releaseStick);
 stickZoneEl.addEventListener('lostpointercapture', releaseStick);
 
 // ---------------------------------------------------------------------------
-// Action Buttons + Menu Button (independent multi-touch per pointerId)
+// Action, shoulder (L / R / ZL / ZR) and system (− / +) buttons (independent multi-touch per pointerId)
 // ---------------------------------------------------------------------------
 const activeButtonPointers = new Map<number, { bit: number; el: HTMLElement }>();
 

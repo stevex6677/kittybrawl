@@ -66,7 +66,7 @@ function gamepadCard(
 ): string {
   const isSingleJoyCon = kind === 'joycon-l' || kind === 'joycon-r';
   const moveText = kind === 'phone' ? 'Virtual Stick' : isSingleJoyCon ? 'Analog Stick' : 'L-Stick / D-Pad';
-  const pauseBtn = kind === 'phone' ? 'Menu' : kind === 'joycon-l' ? '−' : kind === 'xbox' ? 'Menu' : kind === 'playstation' ? 'Opt' : '+';
+  const pauseBtn = kind === 'phone' ? '+' : kind === 'joycon-l' ? '−' : kind === 'xbox' ? 'Menu' : kind === 'playstation' ? 'Opt' : '+';
   return `
       <div class="cheat-player ${cls}" style="--pc:${color}">
         <h4><span style="color:${color}">${label}</span><span class="cheat-device-tag pad">${deviceTag}</span></h4>

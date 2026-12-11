@@ -44,6 +44,7 @@ import {
   ShieldBlockEvent,
   SlashEffect,
   SpaceHeaterEntity,
+  TeamId,
   TreatFlavor,
   TreatStickEntity,
   Vec2,
@@ -361,7 +362,12 @@ function normalizeAngle(angle: number): number {
   return angle;
 }
 
-import { getPlayerAccentColor, getPlayerColor } from './ui/players';
+import {
+  getPlayerAccentColor,
+  getPlayerColor,
+  getTeamMemberAccent,
+  getTeamMemberColor,
+} from './ui/players';
 
 export const DEFAULT_PLAYER_BREEDS: readonly CatBreed[] = [
   'milky',
@@ -417,6 +423,15 @@ export class GameEngine {
   public simTime = 0;
   public paused = false;
   public winnerId: PlayerId | 'draw' | null = null;
+  /**
+   * Team Battle: side per player slot (0 = Red, 1 = Blue), or all `null` for free-for-all.
+   * Survives round resets; set by the lobby before a match.
+   */
+  public teams: (TeamId | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
+  /** Team Battle: rounds won per side [Red, Blue] this match. */
+  public teamWins: [number, number] = [0, 0];
+  /** Team Battle: side that won the last round (null while playing / draw / FFA). */
+  public winnerTeam: TeamId | null = null;
   /** Remaining combat impact freeze-frame time (s); freezes simulation & 3D pose briefly on hits/clashes */
   public hitstopTimer = 0;
   /** Cosmetic cat breed per player slot (P1..P10); survives round resets */
@@ -486,14 +501,20 @@ export class GameEngine {
   ): PlayerState {
     const breed = this.breeds[id] ?? DEFAULT_PLAYER_BREEDS[id % DEFAULT_PLAYER_BREEDS.length];
     const stats = getBreedStats(breed, this.config);
+    const team = this.isTeamMode() ? (this.teams[id] ?? null) : null;
+    let memberIdx = 0;
+    if (team !== null) {
+      for (let i = 0; i < id; i++) if (this.teams[i] === team) memberIdx++;
+    }
     return {
       id,
       name: `Player ${id + 1}`,
       isAi: (this.aiPlayers[id] ?? null) !== null,
       aiDifficulty: this.aiPlayers[id] ?? null,
+      team,
       breed,
-      color: getPlayerColor(id),
-      accentColor: getPlayerAccentColor(id),
+      color: team === null ? getPlayerColor(id) : getTeamMemberColor(team, memberIdx),
+      accentColor: team === null ? getPlayerAccentColor(id) : getTeamMemberAccent(team, memberIdx),
       pos: { x: spawnPos.x, y: spawnPos.y },
       vel: { x: 0, y: 0 },
       selfVel: { x: 0, y: 0 },
@@ -625,6 +646,25 @@ export class GameEngine {
       lastSkillCast: null,
       skillCastAge: 99,
     };
+  }
+
+  /**
+   * Team Battle setup: one side per slot (0 = Red, 1 = Blue). Pass `null` (or all-null) for
+   * free-for-all. Takes effect on the next `resetRound` / `setPlayerCount`.
+   */
+  public setTeams(teams: (TeamId | null)[] | null): void {
+    this.teams = Array.from({ length: MAX_PLAYERS }, (_, i) => teams?.[i] ?? null);
+  }
+
+  /** True when the active players are split into Red vs Blue (both sides populated). */
+  public isTeamMode(): boolean {
+    let red = false;
+    let blue = false;
+    for (let i = 0; i < this.playerCount; i++) {
+      if (this.teams[i] === 0) red = true;
+      else if (this.teams[i] === 1) blue = true;
+    }
+    return red && blue;
   }
 
   public setPlayerCount(count: number, resetScores = true): void {
@@ -921,7 +961,9 @@ export class GameEngine {
   public resetRound(resetScores = false): void {
     this.ensureUniqueActiveBreeds();
     const prevWins = this.players.map((p) => (resetScores ? 0 : p.wins));
-    const { spawns, facing } = getArenaSpawns(this.arena, this.playerCount);
+    if (resetScores) this.teamWins = [0, 0];
+    this.winnerTeam = null;
+    const { spawns, facing } = this.getRoundSpawns();
     this.players = Array.from({ length: this.playerCount }, (_, id) =>
       this.createPlayer(id, prevWins[id] ?? 0, spawns[id], facing[id])
     );
@@ -1354,6 +1396,28 @@ export class GameEngine {
     }
 
     const alivePlayers = this.players.filter((p) => p.hp > 0);
+    if (this.isTeamMode()) {
+      // Team Battle: the round ends when only one side (or nobody) is left standing
+      const aliveTeams = new Set(alivePlayers.map((p) => p.team));
+      if (aliveTeams.size <= 1) {
+        for (const p of this.players) {
+          if (p.skillActive) this.endSkill(p);
+        }
+        if (alivePlayers.length > 0) {
+          const team = alivePlayers[0].team as TeamId;
+          this.winnerTeam = team;
+          this.teamWins[team] += 1;
+          // Every member shares the team score so per-cat `wins` == team wins
+          for (const p of this.players) if (p.team === team) p.wins += 1;
+          this.winnerId = alivePlayers[0].id;
+        } else {
+          this.winnerTeam = null;
+          this.winnerId = 'draw';
+        }
+        this.sounds.onRoundOver?.(this.winnerId);
+      }
+      return;
+    }
     if (alivePlayers.length <= 1) {
       for (const p of this.players) {
         if (p.skillActive) this.endSkill(p);
@@ -1366,6 +1430,36 @@ export class GameEngine {
       }
       this.sounds.onRoundOver?.(this.winnerId);
     }
+  }
+
+  /**
+   * Spawn points for this round. Free-for-all uses the arena's spread-out spawn order;
+   * Team Battle puts Red on the left half and Blue on the right half, facing the center.
+   */
+  private getRoundSpawns(): { spawns: Vec2[]; facing: number[] } {
+    const base = getArenaSpawns(this.arena, this.playerCount);
+    if (!this.isTeamMode()) return base;
+    const pool = getArenaSpawns(this.arena, MAX_PLAYERS).spawns;
+    const byX = [...pool].sort((a, b) => a.x - b.x);
+    const red: PlayerId[] = [];
+    const blue: PlayerId[] = [];
+    for (let id = 0; id < this.playerCount; id++) (this.teams[id] === 1 ? blue : red).push(id);
+    const spawns: Vec2[] = new Array(this.playerCount);
+    const facing: number[] = new Array(this.playerCount);
+    const cx = this.arena.width * 0.5;
+    const cy = this.arena.height * 0.5;
+    const place = (ids: PlayerId[], pts: Vec2[]) => {
+      // Spread teammates top-to-bottom so they don't stack on one another
+      const sorted = [...pts].sort((a, b) => a.y - b.y);
+      ids.forEach((id, i) => {
+        const pt = sorted[i] ?? base.spawns[id];
+        spawns[id] = { x: pt.x, y: pt.y };
+        facing[id] = Math.atan2(cy - pt.y, cx - pt.x);
+      });
+    };
+    place(red, byX.slice(0, red.length));
+    place(blue, byX.slice(byX.length - blue.length));
+    return { spawns, facing };
   }
 
   /**
@@ -3234,7 +3328,7 @@ export class GameEngine {
       const range = this.meleeRangeOf(attacker);
 
       for (const dart of this.darts) {
-        if (!dart.alive || dart.grounded || dart.stuckTimer > 0 || dart.ownerId === attacker.id) continue;
+        if (!dart.alive || dart.grounded || dart.stuckTimer > 0 || !this.areEnemyIds(dart.ownerId, attacker.id)) continue;
         if (Math.abs(dart.z - (attacker.z + SPRING_CRUISE_HEIGHT)) > 36) continue;
         const dx = dart.pos.x - attacker.pos.x;
         const dy = dart.pos.y - attacker.pos.y;
@@ -3344,7 +3438,7 @@ export class GameEngine {
       const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
       const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
       for (const clone of this.shadowClones) {
-        if (!clone.alive || clone.ownerId === attacker.id) continue;
+        if (!clone.alive || !this.areEnemyIds(clone.ownerId, attacker.id)) continue;
         // Prevent a single 0.065s active melee window from multi-hitting the same clone across frames
         if (clone.state.hurtFlashTimer > 0.06) continue;
         if (!this.isMeleeInConeAndLOS(attacker, clone.state)) continue;
@@ -4002,7 +4096,7 @@ export class GameEngine {
     const owner = this.players[hb.ownerId];
     if (this.winnerId === null && owner) {
       for (const p of this.players) {
-        if (p.id === hb.ownerId || p.hp <= 0 || p.hairballImmuneTimer > 0) continue;
+        if (!this.areEnemyIds(hb.ownerId, p.id) || p.hp <= 0 || p.hairballImmuneTimer > 0) continue;
         const dx = p.pos.x - hb.pos.x;
         const dy = p.pos.y - hb.pos.y;
         const dist = Math.hypot(dx, dy);
@@ -4035,7 +4129,7 @@ export class GameEngine {
       }
       // Hairballs also shatter enemy Shadow Clones inside the blast radius
       for (const clone of this.shadowClones) {
-        if (!clone.alive || clone.ownerId === hb.ownerId) continue;
+        if (!clone.alive || !this.areEnemyIds(clone.ownerId, hb.ownerId)) continue;
         const c = clone.state;
         const dx = c.pos.x - hb.pos.x;
         const dy = c.pos.y - hb.pos.y;
@@ -4063,7 +4157,7 @@ export class GameEngine {
     const half = ((H.coneDeg / 2) * Math.PI) / 180;
     let hit = false;
     for (const o of this.players) {
-      if (o.id === p.id || o.hp <= 0) continue;
+      if (!this.areEnemies(p, o) || o.hp <= 0) continue;
       if (Math.abs(o.z - p.z) > H.verticalReach) continue;
       const dx = o.pos.x - p.pos.x;
       const dy = o.pos.y - p.pos.y;
@@ -4100,7 +4194,7 @@ export class GameEngine {
     }
     // Hissteria cone also blasts enemy Shadow Clones
     for (const clone of this.shadowClones) {
-      if (!clone.alive || clone.ownerId === p.id) continue;
+      if (!clone.alive || !this.areEnemyIds(clone.ownerId, p.id)) continue;
       const c = clone.state;
       if (Math.abs(c.z - p.z) > H.verticalReach) continue;
       const dx = c.pos.x - p.pos.x;
@@ -4147,9 +4241,18 @@ export class GameEngine {
     this.sounds.onHiss?.(this.soundAt(p.pos, p), hit);
   }
 
-  /** Whether `b` is on the other side from `a` (1v1 for now; teams later) */
-  private areEnemies(a: PlayerState, b: PlayerState): boolean {
-    return a.id !== b.id;
+  /** Whether `b` is on the other side from `a` (different cat in FFA, other team in Team Battle) */
+  public areEnemies(a: PlayerState, b: PlayerState): boolean {
+    return this.areEnemyIds(a.id, b.id);
+  }
+
+  /** Id-based variant of `areEnemies` (for owned entities: springs, hairballs, puddles, clones). */
+  public areEnemyIds(a: PlayerId, b: PlayerId): boolean {
+    if (a === b) return false;
+    const ta = this.players[a]?.team ?? null;
+    const tb = this.players[b]?.team ?? null;
+    if (ta !== null && tb !== null) return ta !== tb;
+    return true;
   }
 
   /**
@@ -5634,7 +5737,7 @@ export class GameEngine {
     const radius = Math.max(40, this.config.rampageSlamRadius);
     let hit = false;
     for (const o of this.players) {
-      if (o.id === p.id || o.hp <= 0) continue;
+      if (!this.areEnemies(p, o) || o.hp <= 0) continue;
       // It's a floor shockwave: cats on another surface or mid-leap above it are safe
       if (Math.abs(o.groundZ - p.z) > 20 || o.z - o.groundZ > R.slamDodgeHeight) continue;
       const dx = o.pos.x - center.x;
@@ -5665,7 +5768,7 @@ export class GameEngine {
     }
     // Finale slam shockwave also shatters enemy Shadow Clones on the same surface
     for (const clone of this.shadowClones) {
-      if (!clone.alive || clone.ownerId === p.id) continue;
+      if (!clone.alive || !this.areEnemyIds(clone.ownerId, p.id)) continue;
       const c = clone.state;
       if (Math.abs(c.groundZ - p.z) > 20 || c.z - c.groundZ > R.slamDodgeHeight) continue;
       const dx = c.pos.x - center.x;
@@ -5769,7 +5872,7 @@ export class GameEngine {
       }
       let inPuddle: PeePuddle | null = null;
       for (const pd of this.peePuddles) {
-        if (pd.ownerId === p.id) continue;
+        if (!this.areEnemyIds(pd.ownerId, p.id)) continue;
         const size = peePuddleSize(pd.timer, pd.duration);
         if (size < 0.3) continue;
         // Paws have to touch it: cats up on furniture or mid-leap above it stay dry
@@ -5807,7 +5910,7 @@ export class GameEngine {
         if (!clone.alive) continue;
         const c = clone.state;
         for (const pd of this.peePuddles) {
-          if (pd.ownerId === clone.ownerId) continue;
+          if (!this.areEnemyIds(pd.ownerId, clone.ownerId)) continue;
           const size = peePuddleSize(pd.timer, pd.duration);
           if (size < 0.3) continue;
           if (c.z > pd.z + SCARE_PEE.heightTolerance || c.z < pd.z - SCARE_PEE.heightTolerance) continue;
@@ -5976,7 +6079,7 @@ export class GameEngine {
 
           // Roomba Bumper Ram: colliding with an opponent while cruising deals light bump damage + knockback
           const tryRoombaBump = (rider: PlayerState, opp: PlayerState, dirX: number, dirY: number) => {
-            if (rider.skillActive !== 'roomba-ride' || isPlantedNow(rider) || opp.hp <= 0) return;
+            if (rider.skillActive !== 'roomba-ride' || isPlantedNow(rider) || opp.hp <= 0 || !this.areEnemies(rider, opp)) return;
             const speed = Math.hypot(rider.vel.x, rider.vel.y);
             if (speed < ROOMBA_RIDE.bumpMinSpeed) return;
             if ((this.roombaBumpCooldown[rider.id][opp.id] ?? 0) > 0) return;
@@ -6158,7 +6261,7 @@ export class GameEngine {
             }
           }
           for (const clone of this.shadowClones) {
-            if (clone.alive && clone.ownerId !== dart.ownerId) homingTargets.push(clone.state);
+            if (clone.alive && this.areEnemyIds(clone.ownerId, dart.ownerId)) homingTargets.push(clone.state);
           }
           let bestTarget: PlayerState | null = null;
           let bestAng = Infinity;
@@ -6271,7 +6374,7 @@ export class GameEngine {
         const victim = this.players.find(
           (p) =>
             p.hp > 0 &&
-            (dart.hasBounced || p.id !== dart.ownerId) &&
+            (p.id === dart.ownerId ? dart.hasBounced : this.areEnemyIds(dart.ownerId, p.id)) &&
             Math.hypot(p.pos.x - dart.pos.x, p.pos.y - dart.pos.y) <=
               p.radius + dart.radius + DART_CAT_HIT_EXTRA &&
             this.isSpringAtCatHeight(dart, p)
@@ -6296,7 +6399,7 @@ export class GameEngine {
         const hitClone = this.shadowClones.find(
           (cl) =>
             cl.alive &&
-            (dart.hasBounced || cl.ownerId !== dart.ownerId) &&
+            (cl.ownerId === dart.ownerId ? dart.hasBounced : this.areEnemyIds(dart.ownerId, cl.ownerId)) &&
             Math.hypot(cl.state.pos.x - dart.pos.x, cl.state.pos.y - dart.pos.y) <=
               cl.state.radius + dart.radius + DART_CAT_HIT_EXTRA &&
             this.isSpringAtCatHeight(dart, cl.state)

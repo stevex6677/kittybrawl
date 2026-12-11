@@ -9,20 +9,30 @@ import { BREED_ORDER, BREEDS, drawCatPortrait } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { BREED_SKILLS, SKILL_NAMES } from '../skills';
 import { readStorage, writeStorage } from '../storage';
-import { AiDifficulty, CatBreed, KeyboardPresetId, MAX_PLAYERS, PlayerId } from '../types';
+import { AiDifficulty, CatBreed, KeyboardPresetId, MAX_PLAYERS, PlayerId, TeamId } from '../types';
 import { hintCap, HintMode, MenuNavigator } from './menuNav';
 import { createCycle, onNavActivate } from './menuWidgets';
 import { PauseMenu, saveBreeds } from './pauseMenu';
-import { PLAYER_COLORS } from './players';
+import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
 
 /**
  * Front end: boot / loading → title ("press any button") → main menu → fighter select →
- * stage select → VS splash → match → match results. The pause menu is reused (in a
- * reduced "front-end" mode) for Options and How to Play.
+ * choose teams → stage select → VS splash → match → match results. The pause menu is reused
+ * (in a reduced "front-end" mode) for Options and How to Play.
+ *
+ * The game has a single mode: Red vs Blue team brawl.
+ *   1. Fighter select — humans only (no AI yet): join, pick a cat, lock in.
+ *   2. Choose Teams — every player moves their card ◀ Red / ▶ Blue and confirms; AI cats can be
+ *      added to either side at any time (LB / RB, or “+ AI” which fills the smaller side),
+ *      up to 5 cats per team.
+ *   3. Stage select → VS → match (Red spawns left, Blue right, no friendly fire).
  */
 
-type Screen = 'boot' | 'title' | 'main' | 'select' | 'stage' | 'vs' | 'results' | 'none';
-type Mode = 'versus' | 'cpu';
+type Screen = 'boot' | 'title' | 'main' | 'select' | 'teams' | 'stage' | 'vs' | 'results' | 'none';
+
+/** Max cats per side in Team Battle (5 v 5). */
+const TEAM_MAX = Math.floor(MAX_PLAYERS / 2);
+const TOAST_MS = 1800;
 
 const ROUNDS_STORAGE_KEY = 'kitty_brawl_rounds_to_win';
 const CPU_DIFF_STORAGE_KEY = 'kitty_brawl_cpu_difficulty';
@@ -62,6 +72,10 @@ interface SlotState {
   randomPick: boolean;
   /** True when added via instant `+ CPU` (auto-rolled & ready; skipped by B undo). */
   autoCpu?: boolean;
+  /** Team Battle side (null = still on the bench / free-for-all). */
+  team: TeamId | null;
+  /** Team Battle: the player confirmed their side (AI slots are always ready). */
+  teamReady: boolean;
 }
 
 export interface FrontEndDeps {
@@ -121,7 +135,6 @@ export class FrontEnd {
   private readonly nav: MenuNavigator;
   private hintMode: HintMode = { kind: 'keyboard' };
 
-  private mode: Mode = 'versus';
   private cpuDifficulty: AiDifficulty;
   private roundsToWin: number;
   private arenaId: string;
@@ -141,6 +154,8 @@ export class FrontEnd {
   private syncingSlots = false;
   /** Default false for a clean beginner-friendly roster; toggled via the 📊 Stats button. */
   private showStats = false;
+  /** Team lobby: transient hint (“Red team is full”, “Pick a side first”…). */
+  private toastTimer = 0;
 
   constructor(private readonly deps: FrontEndDeps) {
     this.root = document.getElementById('fe-root') as HTMLElement;
@@ -171,6 +186,7 @@ export class FrontEnd {
     this.buildTitle();
     this.buildMain();
     this.buildSelect();
+    this.buildTeams();
     this.buildStage();
     this.buildVs();
     this.buildResults();
@@ -182,6 +198,7 @@ export class FrontEnd {
         this.expandSlotsForConnectedPads();
         this.renderSelect();
       }
+      if (this.screen === 'teams') this.renderTeams();
       if (this.screen === 'main') this.renderMainFooter();
     });
 
@@ -202,7 +219,7 @@ export class FrontEnd {
 
   /** True when nothing of the 3D scene is visible, so rendering can be skipped. */
   isOpaque(): boolean {
-    return ['boot', 'title', 'main', 'select', 'stage'].includes(this.screen);
+    return ['boot', 'title', 'main', 'select', 'teams', 'stage'].includes(this.screen);
   }
 
   /** The match is decided: the KO screen must not start another round. */
@@ -213,7 +230,8 @@ export class FrontEnd {
   /** Controller + / Start while a front-end screen is showing. */
   onMenuButton(): void {
     if (this.screen === 'title') this.advanceFromTitle();
-    else if (this.screen === 'select' && this.allLocked()) this.showScreen('stage');
+    else if (this.screen === 'select' && this.allLocked()) this.advanceFromSelect();
+    else if (this.screen === 'teams' && this.teamsReady()) this.showScreen('stage');
   }
 
   /** Esc / B: one step back through the flow. */
@@ -225,8 +243,11 @@ export class FrontEnd {
       case 'select':
         this.showScreen('main');
         break;
-      case 'stage':
+      case 'teams':
         this.showScreen('select');
+        break;
+      case 'stage':
+        this.showScreen('teams');
         break;
       default:
         break;
@@ -247,7 +268,7 @@ export class FrontEnd {
   /** Public read-only snapshot for pushing live status back to LAN Phone controllers. */
   getPhonePhase(): 'lobby' | 'playing' | 'results' | 'waiting' {
     if (this.screen === 'none') return 'playing';
-    if (this.screen === 'select' || this.screen === 'stage' || this.screen === 'vs') return 'lobby';
+    if (this.screen === 'select' || this.screen === 'teams' || this.screen === 'stage' || this.screen === 'vs') return 'lobby';
     if (this.screen === 'results') return 'results';
     return 'waiting';
   }
@@ -273,6 +294,7 @@ export class FrontEnd {
     engine.paused = true;
     if (this.screen === 'title') this.updateTitle(now);
     else if (this.screen === 'select') this.updateSelect(now);
+    else if (this.screen === 'teams') this.updateTeams(now);
     else if (this.screen === 'vs') {
       if (now >= this.vsTimer) this.startMatch();
     } else if (this.screen === 'boot') {
@@ -316,8 +338,11 @@ export class FrontEnd {
       if (restore) this.nav.focus(restore);
       else this.nav.focusFirstIn(this.screens.get('main')!);
     } else if (next === 'select') {
-      if (prev !== 'stage') this.resetSelect();
+      if (prev === 'results' && this.slots.length > 0) this.reopenTeamLobby();
+      else if (prev !== 'stage' && prev !== 'teams') this.resetSelect();
       this.renderSelect();
+    } else if (next === 'teams') {
+      this.enterTeams(prev !== 'stage');
     } else if (next === 'stage') {
       this.renderStage();
       const current = this.screens
@@ -493,24 +518,9 @@ export class FrontEnd {
       return b;
     };
 
-    item('main-versus', '⚔️', 'Party Versus', 'Brawl 2–10 players with gamepads & phones', () => this.startSetup('versus')).dataset.navDefault = '';
-
-    // vs Computer: ◀ ▶ picks difficulty, A starts
-    const cpu = item('main-cpu', '🤖', 'vs Computer', '', () => this.startSetup('cpu'));
-    cpu.setAttribute('data-nav-adjust', '');
-    const diff = el('span', 'fe-main-diff');
-    cpu.appendChild(diff);
-    const renderDiff = () => {
-      cpu.querySelector('small')!.textContent = 'Practice against a CPU cat';
-      diff.innerHTML = `<i data-d="-1">◀</i><span>${this.cpuDifficulty === 'easy' ? 'Easy' : 'Smart'}</span><i data-d="1">▶</i>`;
-    };
-    const flip = () => this.toggleCpuDifficulty();
-    cpu.addEventListener('nav-adjust', flip);
-    diff.addEventListener('click', (e) => {
-      e.stopPropagation();
-      flip();
-    });
-    renderDiff();
+    item('main-play', '⚔️', 'Play', 'Red vs Blue team brawl · 1–10 players, add AI cats to either side', () =>
+      this.startSetup()
+    ).dataset.navDefault = '';
 
     item('main-phones', '📱', 'Phone Controllers', 'Scan LAN QR code to join (up to 10 players)', () =>
       this.deps.openPhoneModal()
@@ -567,12 +577,9 @@ export class FrontEnd {
   // Fighter select (each player drives their own cursor)
   // ---------------------------------------------------------------------------
 
-  private startSetup(mode: Mode): void {
-    this.mode = mode;
+  private startSetup(): void {
     const { ai } = this.deps;
-    for (let pid = 0; pid < MAX_PLAYERS; pid++) {
-      ai.setAi(pid, mode === 'cpu' && pid === 1 ? this.cpuDifficulty : null);
-    }
+    for (let pid = 0; pid < MAX_PLAYERS; pid++) ai.setAi(pid, null);
     this.showScreen('select');
   }
 
@@ -676,46 +683,24 @@ export class FrontEnd {
       locked: false,
       breed,
       randomPick: false,
+      team: null,
+      teamReady: false,
     };
   }
 
   private toggleCpuDifficulty(): void {
     this.cpuDifficulty = this.cpuDifficulty === 'easy' ? 'smart' : 'easy';
     writeStorage(CPU_DIFF_STORAGE_KEY, this.cpuDifficulty);
-    // Keep Main Menu's `vs Computer` difficulty badge in sync
-    const mainDiff = this.screens.get('main')?.querySelector('.fe-main-diff span');
-    if (mainDiff) mainDiff.textContent = this.cpuDifficulty === 'easy' ? 'Easy' : 'Smart';
     // Update every active CPU slot's live AI difficulty
     this.slots.forEach((slot, pid) => {
       if (!slot.human) this.deps.ai.setAi(pid as PlayerId, this.cpuDifficulty);
     });
     if (this.screen === 'select') this.renderSelect();
+    if (this.screen === 'teams') this.renderTeams();
   }
 
   private humanCount(): number {
     return this.slots.filter((s) => s.human).length;
-  }
-
-  /** Converts the default solo auto-CPU (1P + 1 auto-CPU) into human P2 for a clean 1v1. */
-  private promoteSoloAutoCpuToHuman(): boolean {
-    if (
-      this.slots.length === 2 &&
-      this.slots[0].human &&
-      !this.slots[1].human &&
-      this.slots[1].autoCpu
-    ) {
-      const slot = this.slots[1];
-      slot.human = true;
-      slot.pickedBy = 1;
-      slot.locked = false;
-      slot.randomPick = false;
-      slot.autoCpu = false;
-      this.deps.ai.setAi(1, null);
-      this.resolveCursorCollisions();
-      this.syncSlotCount();
-      return true;
-    }
-    return false;
   }
 
   private resetSelect(): void {
@@ -727,24 +712,18 @@ export class FrontEnd {
     }
     const livePads = this.deps.input.getConnectedGamepads();
     this.slots = [];
-    if (this.mode === 'versus' && livePads.length >= 2) {
-      const desiredHumans = Math.min(MAX_PLAYERS, livePads.length);
-      for (let pid = 0; pid < desiredHumans; pid++) {
-        this.slots.push(this.createSlot(pid, true));
-      }
-      this.expandSlotsForConnectedPads();
-    } else {
-      // Solo player (0–1 pads connected, or vs Computer): 1 Human (P1) + 1 auto-ready AI (C2)
-      this.slots.push(this.createSlot(0, true));
-      this.pushAutoCpuSlot();
+    // Humans only: AI cats are added later, on the Choose Teams screen
+    const desiredHumans = Math.max(1, Math.min(MAX_PLAYERS, livePads.length));
+    for (let pid = 0; pid < desiredHumans; pid++) {
+      this.slots.push(this.createSlot(pid, true));
     }
+    this.expandSlotsForConnectedPads();
     this.resolveCursorCollisions();
     this.syncSlotCount();
   }
 
   /** Automatically adds human slots (up to 10) whenever a connected gamepad/phone owns a higher slot. */
   private expandSlotsForConnectedPads(): void {
-    if (this.mode === 'cpu') return;
     if (this.slots.every((s) => !s.locked || s.autoCpu)) {
       this.syncingSlots = true;
       try {
@@ -754,9 +733,6 @@ export class FrontEnd {
       }
     }
     const livePads = this.deps.input.getConnectedGamepads();
-    if (livePads.length >= 2) {
-      this.promoteSoloAutoCpuToHuman();
-    }
     let maxOwned = this.slots.length - 1;
     for (const pad of livePads) {
       const owner = this.deps.input.getDeviceOwner({ kind: 'gamepad', gamepadIndex: pad.index });
@@ -781,7 +757,6 @@ export class FrontEnd {
 
   /** Inserts a new human slot right after existing humans (keeps P1..Ph before CPUs). */
   private addHumanSlot(): PlayerId | null {
-    if (this.promoteSoloAutoCpuToHuman()) return 1;
     if (this.slots.length >= MAX_PLAYERS) return null;
     const insertIdx = this.humanCount() as PlayerId;
     const next = this.createSlot(insertIdx, true);
@@ -790,21 +765,18 @@ export class FrontEnd {
     return insertIdx;
   }
 
-  /** Removes the last human player (down to 1P); ensures at least 2 cats by adding a CPU if needed. */
+  /** Removes the last human player (down to 1P). */
   private removeHumanSlot(): void {
     const humans = this.humanCount();
     if (humans <= 1) return;
     const idx = humans - 1;
     this.slots.splice(idx, 1);
-    if (this.slots.length < 2) {
-      this.pushAutoCpuSlot();
-    }
     this.reindexSlots();
     this.renderSelect();
   }
 
   /** Appends an auto-ready CPU slot without re-rendering (internal helper). */
-  private pushAutoCpuSlot(): boolean {
+  private pushAutoCpuSlot(team: TeamId | null = null): boolean {
     if (this.slots.length >= MAX_PLAYERS) return false;
     const pool = BREED_ORDER.filter((b) => this.lockedOwnerOf(b) === null);
     if (pool.length === 0) return false;
@@ -822,32 +794,14 @@ export class FrontEnd {
       breed,
       randomPick: true,
       autoCpu: true,
+      team,
+      teamReady: true,
     });
     this.deps.engine.setBreed(pid, breed);
     this.deps.ai.setAi(pid, this.cpuDifficulty);
 
     this.resolveCursorCollisions();
     return true;
-  }
-
-  /** Instant-adds a CPU slot with a random unclaimed cat, immediately locked & ready. */
-  private addCpuInstant(): void {
-    if (!this.pushAutoCpuSlot()) return;
-    this.syncSlotCount();
-    this.renderSelect();
-  }
-
-  /** Removes the last CPU slot (keeping at least 2 fighters total). */
-  private removeCpuSlot(): void {
-    if (this.slots.length <= 2) return;
-    for (let i = this.slots.length - 1; i >= 0; i--) {
-      if (!this.slots[i].human) {
-        this.slots.splice(i, 1);
-        this.reindexSlots();
-        this.renderSelect();
-        return;
-      }
-    }
   }
 
   private syncSlotCount(): void {
@@ -864,6 +818,7 @@ export class FrontEnd {
     const { engine, ai, input } = this.deps;
     const count = Math.max(2, Math.min(MAX_PLAYERS, this.slots.length));
     input.setActiveSlotCount(count);
+    engine.setTeams(this.slots.map((s) => s.team));
     const assigned = new Set<CatBreed>();
     for (let pid = 0; pid < count; pid++) {
       const slot = this.slots[pid];
@@ -909,9 +864,6 @@ export class FrontEnd {
           <span class="fe-ready-counter"></span>
           <button type="button" class="fe-tool-btn" data-action="add-human">+ Player</button>
           <button type="button" class="fe-tool-btn fe-tool-remove" data-action="remove-human" title="Remove human player (down to 1P)">− Player</button>
-          <button type="button" class="fe-tool-btn fe-tool-cpu" data-action="add-cpu">+ CPU</button>
-          <button type="button" class="fe-tool-btn fe-tool-remove" data-action="remove-cpu" title="Remove last CPU">− CPU</button>
-          <button type="button" class="fe-tool-btn fe-tool-diff" data-action="toggle-diff" title="Switch AI difficulty (Easy / Smart)">🤖 AI</button>
           <button type="button" class="fe-tool-btn fe-tool-stats" data-action="toggle-stats" aria-pressed="false" title="Toggle detailed cat stats">📊 Stats</button>
           <button type="button" class="fe-tool-btn fe-tool-phone" data-action="phone-qr">📱 Phone QR</button>
         </div>
@@ -920,20 +872,13 @@ export class FrontEnd {
       <div class="fe-ready-bar hidden"><span>Ready to brawl!</span><em></em></div>
       <footer class="fe-select-foot"><span class="fe-select-help"></span></footer>`;
     s.querySelector('.fe-ready-bar')!.addEventListener('click', () => {
-      if (this.allLocked()) this.showScreen('stage');
+      if (this.allLocked()) this.advanceFromSelect();
     });
     s.querySelector('[data-action="add-human"]')!.addEventListener('click', () => {
       if (this.addHumanSlot() !== null) this.renderSelect();
     });
     s.querySelector('[data-action="remove-human"]')!.addEventListener('click', () =>
       this.removeHumanSlot()
-    );
-    s.querySelector('[data-action="add-cpu"]')!.addEventListener('click', () => this.addCpuInstant());
-    s.querySelector('[data-action="remove-cpu"]')!.addEventListener('click', () =>
-      this.removeCpuSlot()
-    );
-    s.querySelector('[data-action="toggle-diff"]')!.addEventListener('click', () =>
-      this.toggleCpuDifficulty()
     );
     s.querySelector('[data-action="toggle-stats"]')!.addEventListener('click', () => {
       this.showStats = !this.showStats;
@@ -948,7 +893,6 @@ export class FrontEnd {
     const s = this.screens.get('select')!;
     const { input } = this.deps;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const isMulti = this.slots.length > 2;
     const phoneCount = input.getConnectedPhoneCount();
     const lockedCount = this.slots.filter((slot) => slot.locked).length;
     const ready = this.allLocked();
@@ -956,9 +900,7 @@ export class FrontEnd {
     const humanTotal = this.humanCount();
     const cpuTotal = this.slots.length - humanTotal;
     s.querySelector('.fe-select-mode')!.textContent =
-      cpuTotal === 0
-        ? `${isMulti ? `${this.slots.length}-Cat Brawl` : 'Versus'} · First to ${this.roundsToWin}`
-        : `${humanTotal}P vs ${cpuTotal} CPU (${this.cpuDifficulty === 'easy' ? 'Easy' : 'Smart'}) · First to ${this.roundsToWin}`;
+      `Red vs Blue · Step 1 of 2: pick your cat · First to ${this.roundsToWin}`;
     s.querySelector('.fe-slot-counter')!.textContent =
       cpuTotal > 0 ? `${humanTotal}P + ${cpuTotal} CPU` : `${humanTotal}P`;
     const readyCounter = s.querySelector<HTMLElement>('.fe-ready-counter')!;
@@ -969,27 +911,14 @@ export class FrontEnd {
 
     const addHumanBtn = s.querySelector<HTMLButtonElement>('[data-action="add-human"]')!;
     const removeHumanBtn = s.querySelector<HTMLButtonElement>('[data-action="remove-human"]')!;
-    const addCpuBtn = s.querySelector<HTMLButtonElement>('[data-action="add-cpu"]')!;
-    const removeCpuBtn = s.querySelector<HTMLButtonElement>('[data-action="remove-cpu"]')!;
-    const diffBtn = s.querySelector<HTMLButtonElement>('[data-action="toggle-diff"]')!;
     const statsBtn = s.querySelector<HTMLButtonElement>('[data-action="toggle-stats"]')!;
     const phoneBtn = s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!;
     addHumanBtn.disabled = this.slots.length >= MAX_PLAYERS;
     removeHumanBtn.classList.toggle('hidden', humanTotal <= 1);
-    addCpuBtn.disabled = this.slots.length >= MAX_PLAYERS;
-    addCpuBtn.innerHTML = `${hintCap(this.hintMode, 'addCpu')}<span>+ CPU</span>`;
-    removeCpuBtn.classList.toggle('hidden', cpuTotal <= 0 || this.slots.length <= 2);
-    removeCpuBtn.innerHTML = `${hintCap(this.hintMode, 'removeCpu')}<span>− CPU</span>`;
-    diffBtn.classList.toggle('hidden', cpuTotal <= 0);
-    diffBtn.classList.toggle('is-easy', this.cpuDifficulty === 'easy');
-    diffBtn.classList.toggle('is-smart', this.cpuDifficulty === 'smart');
-    const diffCap = hintCap(this.hintMode, 'aiDiff');
-    diffBtn.innerHTML = `${diffCap}<span>🤖 AI: ${this.cpuDifficulty === 'easy' ? 'Easy' : 'Smart'}</span>`;
     statsBtn.classList.toggle('active', this.showStats);
     statsBtn.setAttribute('aria-pressed', String(this.showStats));
     statsBtn.textContent = this.showStats ? '📊 Stats: On' : '📊 Stats';
     phoneBtn.textContent = phoneCount > 0 ? `📱 Phones (${phoneCount}) · QR` : '📱 Connect Phones (QR)';
-
     // Roster cards: clean gallery by default, or 3-row detailed view when 📊 Stats is toggled on
     const roster = s.querySelector<HTMLElement>('.fe-roster')!;
     roster.classList.toggle('show-stats', this.showStats);
@@ -1107,9 +1036,8 @@ export class FrontEnd {
 
     const bar = s.querySelector<HTMLElement>('.fe-ready-bar')!;
     bar.classList.toggle('hidden', !ready);
-    bar.querySelector('em')!.innerHTML = `Press ${hintCap(this.hintMode, 'confirm')} to choose a stage`;
-    s.querySelector('.fe-select-help')!.innerHTML =
-      `Choose fighter · ${hintCap(this.hintMode, 'confirm')} lock in · ${hintCap(this.hintMode, 'back')} undo / back · ${hintCap(this.hintMode, 'addCpu')} / ${hintCap(this.hintMode, 'removeCpu')} ±CPU · New pad/phone? Press <b>A / ✕</b> to join`;
+    bar.querySelector('em')!.innerHTML = `Press ${hintCap(this.hintMode, 'confirm')} to choose teams`;
+    s.querySelector('.fe-select-help')!.innerHTML = `Choose fighter · ${hintCap(this.hintMode, 'confirm')} lock in · ${hintCap(this.hintMode, 'back')} undo / back · AI cats are added on the next screen · New pad/phone? Press <b>A / ✕</b> to join`;
   }
 
   private moveCursor(pid: PlayerId, dir: 'left' | 'right' | 'up' | 'down'): void {
@@ -1162,7 +1090,7 @@ export class FrontEnd {
 
   private lockIn(pid: PlayerId): void {
     if (this.allLocked()) {
-      this.showScreen('stage');
+      this.advanceFromSelect();
       return;
     }
     const slotIdx = this.activeSlotFor(pid);
@@ -1243,16 +1171,12 @@ export class FrontEnd {
     }
   }
 
-  /** First human slot not on a live controller, replaces default solo CPU, inserts a new human, or replaces a CPU if full. */
+  /** First human slot not on a live controller, inserts a new human, or replaces a CPU if full. */
   private joinTarget(): PlayerId | null {
     for (let pid = 0; pid < this.slots.length; pid++) {
       if (!this.slots[pid]?.human) continue;
       const sum = this.deps.input.getPlayerDeviceSummary(pid);
       if (sum.kind !== 'gamepad' || !sum.connected) return pid;
-    }
-    // Solo default lobby (1P + 1 auto-CPU): a 2nd friend joining turns C2 into P2 for a clean 1v1
-    if (this.promoteSoloAutoCpuToHuman()) {
-      return 1;
     }
     if (this.slots.length < MAX_PLAYERS) {
       return this.addHumanSlot();
@@ -1314,12 +1238,6 @@ export class FrontEnd {
       else if (edge(pad.nav.back)) {
         this.unlock(owner);
         if (this.screen !== 'select') return;
-      } else if (edge(pad.nav.addCpu) || edge(5)) {
-        this.addCpuInstant();
-      } else if (edge(pad.nav.removeCpu) || edge(4)) {
-        this.removeCpuSlot();
-      } else if ((edge(6) || edge(7)) && this.slots.some((s) => !s.human)) {
-        this.toggleCpuDifficulty();
       }
 
       const ax = pad.dir.x;
@@ -1349,20 +1267,8 @@ export class FrontEnd {
     const keys = this.keyQueue;
     this.keyQueue = [];
     for (const e of keys) {
-      if (!e.repeat && e.code === 'Tab' && this.slots.some((s) => !s.human)) {
-        this.toggleCpuDifficulty();
-        continue;
-      }
-      if (!e.repeat && (e.code === 'Equal' || e.code === 'NumpadAdd' || e.code === 'BracketRight')) {
-        this.addCpuInstant();
-        continue;
-      }
-      if (!e.repeat && (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.code === 'BracketLeft')) {
-        this.removeCpuSlot();
-        continue;
-      }
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-        if (this.allLocked()) this.showScreen('stage');
+        if (this.allLocked()) this.advanceFromSelect();
         else {
           const kbPlayer = this.slots.findIndex(
             (slot, pid) =>
@@ -1398,13 +1304,514 @@ export class FrontEnd {
       this.advanceFromTitle();
       return;
     }
-    if (this.screen === 'select' && !this.deps.menu.isOpen() && !this.deps.isPhoneModalOpen() && !this.deps.input.isCapturing()) {
+    if (
+      (this.screen === 'select' || this.screen === 'teams') &&
+      !this.deps.menu.isOpen() &&
+      !this.deps.isPhoneModalOpen() &&
+      !this.deps.input.isCapturing()
+    ) {
       if (e.code === 'Escape') return; // GameUI routes Esc to back()
       e.preventDefault();
       this.hintMode = { kind: 'keyboard' };
       this.keyQueue.push(e);
     }
   };
+
+  // ---------------------------------------------------------------------------
+  // Team Battle: Choose Teams (step 2 of 2, after every human has locked a cat)
+  // ---------------------------------------------------------------------------
+
+  /** Fighter select is done: on to the team lobby. */
+  private advanceFromSelect(): void {
+    if (!this.allLocked()) return;
+    this.showScreen('teams');
+  }
+
+  /** Back from match results with “Change Fighters”: keep the lobby (sides, AI) but re-pick cats. */
+  private reopenTeamLobby(): void {
+    for (const s of this.slots) {
+      if (!s.human) continue;
+      s.locked = false;
+      s.randomPick = false;
+      s.teamReady = false;
+      s.cursor = Math.max(0, ROSTER.indexOf(s.breed));
+    }
+    this.reindexSlots();
+    this.expandSlotsForConnectedPads();
+  }
+
+  private enterTeams(resetReady: boolean): void {
+    for (const s of this.slots) {
+      if (!s.human) {
+        // An AI always belongs to a side; park strays on the smaller team
+        if (s.team === null) s.team = this.teamCount(0) <= this.teamCount(1) ? 0 : 1;
+        s.teamReady = true;
+      } else if (resetReady || s.team === null) {
+        s.teamReady = false;
+      }
+    }
+    this.syncSlotCount();
+    this.toastTimer = 0;
+    this.renderTeams();
+  }
+
+  private teamCount(team: TeamId): number {
+    return this.slots.filter((s) => s.team === team).length;
+  }
+
+  private teamsReady(): boolean {
+    if (this.slots.length < 2) return false;
+    if (this.teamCount(0) < 1 || this.teamCount(1) < 1) return false;
+    return this.slots.every((s) => s.team !== null && (!s.human || s.teamReady));
+  }
+
+  /** Color a slot wears in the lobby: its in-match team shade once on a side, else its P# color. */
+  private teamSlotColor(pid: number): string {
+    const slot = this.slots[pid];
+    if (!slot || slot.team === null) return PLAYER_COLORS[pid];
+    let idx = 0;
+    for (let i = 0; i < pid; i++) if (this.slots[i].team === slot.team) idx++;
+    return getTeamMemberColor(slot.team, idx);
+  }
+
+  private toast(msg: string): void {
+    const t = this.screens.get('teams')?.querySelector<HTMLElement>('.fe-team-toast');
+    if (!t) return;
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    // Restart the pop animation on repeated messages
+    t.classList.remove('pop');
+    void t.offsetWidth;
+    t.classList.add('pop');
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => t.classList.add('hidden'), TOAST_MS);
+  }
+
+  /** ◀ / ▶ on a human card: Bench → Red / Blue, or back to the bench. */
+  private moveTeam(pid: PlayerId, dir: -1 | 1): void {
+    const slot = this.slots[pid];
+    if (!slot?.human) return;
+    if (slot.teamReady) {
+      this.toast(`P${pid + 1} is ready — press B to change sides`);
+      return;
+    }
+    let next: TeamId | null = slot.team;
+    if (slot.team === null) next = dir < 0 ? 0 : 1;
+    else if (slot.team === 0 && dir > 0) next = null;
+    else if (slot.team === 1 && dir < 0) next = null;
+    if (next === slot.team) return;
+    if (next !== null && this.teamCount(next) >= TEAM_MAX) {
+      this.toast(`${TEAM_NAMES[next]} team is full (${TEAM_MAX}/${TEAM_MAX})`);
+      return;
+    }
+    slot.team = next;
+    this.renderTeams();
+  }
+
+  /** A: on the bench → join the smaller side; on a side → ready up; all ready → stage select. */
+  private teamConfirm(pid: PlayerId): void {
+    if (this.teamsReady()) {
+      this.showScreen('stage');
+      return;
+    }
+    const slot = this.slots[pid];
+    if (!slot?.human) return;
+    if (slot.team === null) {
+      const red = this.teamCount(0);
+      const blue = this.teamCount(1);
+      const target: TeamId = red < blue ? 0 : blue < red ? 1 : 0;
+      const pick: TeamId = this.teamCount(target) < TEAM_MAX ? target : target === 0 ? 1 : 0;
+      if (this.teamCount(pick) >= TEAM_MAX) {
+        this.toast('Both teams are full');
+        return;
+      }
+      slot.team = pick;
+    } else if (!slot.teamReady) {
+      slot.teamReady = true;
+      if (!this.teamsReady()) {
+        if (this.teamCount(0) === 0 || this.teamCount(1) === 0) {
+          const empty: TeamId = this.teamCount(0) === 0 ? 0 : 1;
+          this.toast(`${TEAM_NAMES[empty]} team needs a cat — add AI or switch sides`);
+        }
+      }
+    }
+    this.renderTeams();
+  }
+
+  /** B: un-ready → back to the bench → back to fighter select (re-pick this player's cat). */
+  private teamBack(pid: PlayerId): void {
+    const slot = this.slots[pid];
+    if (!slot?.human) return;
+    if (slot.teamReady) slot.teamReady = false;
+    else if (slot.team !== null) slot.team = null;
+    else {
+      slot.locked = false;
+      slot.randomPick = false;
+      slot.cursor = Math.max(0, ROSTER.indexOf(slot.breed));
+      this.resolveCursorCollisions();
+      this.showScreen('select');
+      return;
+    }
+    this.renderTeams();
+  }
+
+  private addTeamAi(team: TeamId): boolean {
+    if (this.slots.length >= MAX_PLAYERS) {
+      this.toast(`Lobby is full (${MAX_PLAYERS} cats)`);
+      return false;
+    }
+    if (this.teamCount(team) >= TEAM_MAX) {
+      this.toast(`${TEAM_NAMES[team]} team is full (${TEAM_MAX}/${TEAM_MAX})`);
+      return false;
+    }
+    if (!this.pushAutoCpuSlot(team)) {
+      this.toast('No free cats left for an AI');
+      return false;
+    }
+    this.syncSlotCount();
+    this.renderTeams();
+    return true;
+  }
+
+  private removeTeamAi(team: TeamId | null, slotIdx?: number): void {
+    let idx = slotIdx ?? -1;
+    if (idx < 0) {
+      for (let i = this.slots.length - 1; i >= 0; i--) {
+        if (!this.slots[i].human && (team === null || this.slots[i].team === team)) {
+          idx = i;
+          break;
+        }
+      }
+    }
+    if (idx < 0 || this.slots[idx]?.human) {
+      this.toast(team === null ? 'No AI cats to remove' : `No AI on ${TEAM_NAMES[team]} team`);
+      return;
+    }
+    this.slots.splice(idx, 1);
+    this.deps.ai.setAi(this.slots.length as PlayerId, null);
+    this.reindexSlots();
+    this.renderTeams();
+  }
+
+  /** Randomly splits every player who hasn't confirmed a side across Red / Blue. */
+  private shuffleTeams(): void {
+    const free = this.slots
+      .map((s, i) => ({ s, i }))
+      .filter(({ s }) => s.human && !s.teamReady);
+    if (free.length === 0) {
+      this.toast('Everyone already confirmed a side');
+      return;
+    }
+    for (const { s } of free) s.team = null;
+    for (let i = free.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [free[i], free[j]] = [free[j], free[i]];
+    }
+    for (const { s } of free) {
+      const red = this.teamCount(0);
+      const blue = this.teamCount(1);
+      const pick: TeamId = red < blue ? 0 : blue < red ? 1 : Math.random() < 0.5 ? 0 : 1;
+      s.team = this.teamCount(pick) < TEAM_MAX ? pick : pick === 0 ? 1 : 0;
+    }
+    this.renderTeams();
+  }
+
+  /** Swaps an AI's cat for another random unclaimed breed. */
+  private rerollAi(slotIdx: number): void {
+    const slot = this.slots[slotIdx];
+    if (!slot || slot.human) return;
+    const pool = BREED_ORDER.filter((b) => b !== slot.breed && this.lockedOwnerOf(b, slotIdx) === null);
+    if (pool.length === 0) return;
+    const breed = pool[Math.floor(Math.random() * pool.length)];
+    slot.breed = breed;
+    slot.cursor = Math.max(0, ROSTER.indexOf(breed));
+    this.deps.engine.setBreed(slotIdx as PlayerId, breed);
+    this.renderTeams();
+  }
+
+  private buildTeams(): void {
+    const s = el('section', 'fe-screen fe-select fe-teams');
+    const sideCol = (team: TeamId) => `
+      <div class="fe-team-col ${team === 0 ? 'red' : 'blue'}" data-team="${team}" style="--tc:${TEAM_COLORS[team]}">
+        <div class="fe-team-head"><b>${TEAM_NAMES[team]} Team</b><span class="fe-team-count"></span></div>
+        <div class="fe-team-list"></div>
+        <div class="fe-team-ai-row">
+          <button type="button" class="fe-team-ai-btn" data-action="add-ai" data-team="${team}"></button>
+          <button type="button" class="fe-team-ai-btn minus" data-action="remove-ai" data-team="${team}"></button>
+        </div>
+      </div>`;
+    s.innerHTML = `
+      <div class="fe-select-bg"></div>
+      <header class="fe-select-head">
+        <div class="fe-select-head-left">
+          <h2>Choose Teams</h2>
+          <span class="fe-select-mode"></span>
+        </div>
+        <div class="fe-select-tools">
+          <span class="fe-ready-counter"></span>
+          <button type="button" class="fe-tool-btn" data-action="shuffle" title="Randomly split players who haven't confirmed"></button>
+          <button type="button" class="fe-tool-btn fe-tool-diff" data-action="toggle-diff" title="Switch AI difficulty (Easy / Smart)"></button>
+          <button type="button" class="fe-tool-btn fe-tool-phone" data-action="phone-qr"></button>
+        </div>
+      </header>
+      <div class="fe-teams-board">
+        ${sideCol(0)}
+        <div class="fe-team-col bench">
+          <div class="fe-team-head"><b>Choose a Side</b><span class="fe-team-count"></span></div>
+          <div class="fe-team-list"></div>
+          <div class="fe-team-bench-hint"></div>
+        </div>
+        ${sideCol(1)}
+      </div>
+      <div class="fe-team-toast hidden"></div>
+      <div class="fe-ready-bar fe-team-ready hidden"><span>Teams Locked!</span><em></em></div>
+      <footer class="fe-select-foot"><span class="fe-select-help"></span></footer>`;
+
+    s.querySelector('.fe-ready-bar')!.addEventListener('click', () => {
+      if (this.teamsReady()) this.showScreen('stage');
+    });
+    s.querySelectorAll<HTMLButtonElement>('[data-action="add-ai"]').forEach((b) =>
+      b.addEventListener('click', () => this.addTeamAi(Number(b.dataset.team) as TeamId))
+    );
+    s.querySelectorAll<HTMLButtonElement>('[data-action="remove-ai"]').forEach((b) =>
+      b.addEventListener('click', () => this.removeTeamAi(Number(b.dataset.team) as TeamId))
+    );
+    s.querySelector('[data-action="shuffle"]')!.addEventListener('click', () => this.shuffleTeams());
+    s.querySelector('[data-action="toggle-diff"]')!.addEventListener('click', () => this.toggleCpuDifficulty());
+    s.querySelector('[data-action="phone-qr"]')!.addEventListener('click', () => this.deps.openPhoneModal());
+    this.root.appendChild(s);
+    this.screens.set('teams', s);
+  }
+
+  private renderTeams(): void {
+    const s = this.screens.get('teams')!;
+    const m = this.hintMode;
+    const red = this.teamCount(0);
+    const blue = this.teamCount(1);
+    const humans = this.slots.filter((x) => x.human);
+    const readyHumans = humans.filter((x) => x.teamReady && x.team !== null).length;
+    const ready = this.teamsReady();
+    const diffName = this.cpuDifficulty === 'easy' ? 'Easy' : 'Smart';
+
+    s.querySelector('.fe-select-mode')!.textContent =
+      `Red vs Blue · Step 2 of 2: pick a side · ${red} v ${blue} · First to ${this.roundsToWin}`;
+    const counter = s.querySelector<HTMLElement>('.fe-ready-counter')!;
+    counter.textContent = `${ready ? '✓ ' : ''}${readyHumans} / ${humans.length} Ready`;
+    counter.classList.toggle('all-ready', ready);
+
+    const shuffleCap = m.kind === 'keyboard' ? '<kbd>\\</kbd>' : hintCap(m, 'addCpu');
+    s.querySelector<HTMLButtonElement>('[data-action="shuffle"]')!.innerHTML = `${shuffleCap}<span>🔀 Random Teams</span>`;
+    const hasAi = this.slots.some((x) => !x.human);
+    const diffBtn = s.querySelector<HTMLButtonElement>('[data-action="toggle-diff"]')!;
+    // AI difficulty only matters once there is at least one AI cat
+    diffBtn.classList.toggle('hidden', !hasAi);
+    diffBtn.classList.toggle('is-easy', this.cpuDifficulty === 'easy');
+    diffBtn.classList.toggle('is-smart', this.cpuDifficulty === 'smart');
+    diffBtn.innerHTML = `${hintCap(m, 'teamDiff')}<span>🤖 AI: ${diffName}</span>`;
+    const phoneCount = this.deps.input.getConnectedPhoneCount();
+    s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!.textContent =
+      phoneCount > 0 ? `📱 Phones (${phoneCount}) · QR` : '📱 Connect Phones (QR)';
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cols = s.querySelectorAll<HTMLElement>('.fe-team-col');
+    const lists = {
+      red: cols[0].querySelector<HTMLElement>('.fe-team-list')!,
+      bench: cols[1].querySelector<HTMLElement>('.fe-team-list')!,
+      blue: cols[2].querySelector<HTMLElement>('.fe-team-list')!,
+    };
+    Object.values(lists).forEach((l) => (l.innerHTML = ''));
+
+    this.slots.forEach((slot, pid) => {
+      const color = this.teamSlotColor(pid);
+      const card = el(
+        'div',
+        'fe-team-card' + (slot.human ? '' : ' ai') + (slot.human && slot.teamReady ? ' ready' : '')
+      );
+      card.style.setProperty('--pc', color);
+      const cv = el('canvas');
+      cv.width = Math.round(96 * dpr);
+      cv.height = Math.round(82 * dpr);
+      drawCatPortrait(cv, slot.breed, color, '#ffffff', pid * 0.7);
+      const info = el('div', 'fe-team-card-info');
+      const tag = slot.human ? `P${pid + 1}` : 'CPU';
+      let status: string;
+      if (!slot.human) status = `🤖 ${diffName} AI`;
+      else if (slot.team === null) status = `${hintCap(m, 'confirm')} auto-pick · ◀ Red · Blue ▶`;
+      else if (slot.teamReady) status = '✓ READY';
+      else status = `${hintCap(m, 'confirm')} confirm side`;
+      info.innerHTML = `<span class="fe-team-tag">${tag}</span><b></b><small>${status}</small>`;
+      info.querySelector('b')!.textContent = BREEDS[slot.breed].name;
+
+      if (slot.human) {
+        const left = el('button', 'fe-team-arrow left', '◀');
+        const right = el('button', 'fe-team-arrow right', '▶');
+        left.type = right.type = 'button';
+        left.title = slot.team === 1 ? 'Back to bench' : 'Join Red team';
+        right.title = slot.team === 0 ? 'Back to bench' : 'Join Blue team';
+        left.disabled = slot.team === 0 || slot.teamReady;
+        right.disabled = slot.team === 1 || slot.teamReady;
+        left.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.moveTeam(pid, -1);
+        });
+        right.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.moveTeam(pid, 1);
+        });
+        card.addEventListener('click', () => {
+          if (slot.teamReady) {
+            slot.teamReady = false;
+            this.renderTeams();
+          } else this.teamConfirm(pid);
+        });
+        card.append(left, cv, info, right);
+      } else {
+        const tools = el('div', 'fe-team-ai-tools');
+        const reroll = el('button', 'fe-team-mini', '🎲');
+        reroll.type = 'button';
+        reroll.title = 'Give this AI a different cat';
+        reroll.addEventListener('click', () => this.rerollAi(pid));
+        const remove = el('button', 'fe-team-mini remove', '✕');
+        remove.type = 'button';
+        remove.title = 'Remove this AI';
+        remove.addEventListener('click', () => this.removeTeamAi(slot.team, pid));
+        tools.append(reroll, remove);
+        card.append(cv, info, tools);
+      }
+      (slot.team === 0 ? lists.red : slot.team === 1 ? lists.blue : lists.bench).appendChild(card);
+    });
+
+    // Empty-slot placeholders keep each side's capacity readable at a glance
+    ([0, 1] as TeamId[]).forEach((team) => {
+      const list = team === 0 ? lists.red : lists.blue;
+      const n = this.teamCount(team);
+      if (n === 0) list.appendChild(el('div', 'fe-team-empty', 'No cats yet'));
+      cols[team === 0 ? 0 : 2].querySelector('.fe-team-count')!.textContent = `${n} / ${TEAM_MAX}`;
+      const add = cols[team === 0 ? 0 : 2].querySelector<HTMLButtonElement>('[data-action="add-ai"]')!;
+      add.innerHTML = `${hintCap(m, team === 0 ? 'lb' : 'rb')}<span>+ Add AI</span>`;
+      add.disabled = n >= TEAM_MAX || this.slots.length >= MAX_PLAYERS;
+      const rem = cols[team === 0 ? 0 : 2].querySelector<HTMLButtonElement>('[data-action="remove-ai"]')!;
+      rem.innerHTML = `${hintCap(m, team === 0 ? 'lt' : 'rt')}<span>− AI</span>`;
+      rem.classList.toggle('hidden', !this.slots.some((x) => !x.human && x.team === team));
+    });
+    const benchN = this.slots.filter((x) => x.team === null).length;
+    cols[1].querySelector('.fe-team-count')!.textContent = benchN > 0 ? `${benchN} waiting` : '';
+    cols[1].classList.toggle('empty', benchN === 0);
+    cols[1].querySelector('.fe-team-bench-hint')!.innerHTML =
+      benchN > 0
+        ? `Move <b>◀</b> to join Red or <b>▶</b> to join Blue`
+        : red === 0 || blue === 0
+          ? `Both sides need at least one cat — add AI with ${hintCap(m, red === 0 ? 'lb' : 'rb')}`
+          : 'Everyone has picked a side';
+
+    const bar = s.querySelector<HTMLElement>('.fe-ready-bar')!;
+    bar.classList.toggle('hidden', !ready);
+    const uneven = red !== blue ? ` · ⚠ uneven teams` : '';
+    bar.querySelector('span')!.textContent = `Red ${red} vs ${blue} Blue`;
+    bar.querySelector('em')!.innerHTML = `Press ${hintCap(m, 'confirm')} to choose a stage${uneven}`;
+
+    const kb = m.kind === 'keyboard';
+    s.querySelector('.fe-select-help')!.innerHTML = [
+      `${kb ? '← →' : '◀ ▶'} pick side`,
+      `${hintCap(m, 'confirm')} confirm`,
+      `${hintCap(m, 'back')} undo / back`,
+      `${hintCap(m, 'lb')} / ${hintCap(m, 'rb')} +AI Red / Blue · ${hintCap(m, 'lt')} / ${hintCap(m, 'rt')} −AI`,
+      `${m.kind === 'keyboard' ? '<kbd>\\</kbd>' : hintCap(m, 'addCpu')} random teams`,
+      hasAi ? `${hintCap(m, 'teamDiff')} AI difficulty` : '',
+      'New pad/phone? Press <b>A / ✕</b> to join',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  private updateTeams(now: number): void {
+    const { input } = this.deps;
+    for (const pad of input.readMenuPads()) {
+      const prev = this.padPrev.get(pad.index);
+      this.padPrev.set(pad.index, pad.buttons);
+      if (!prev) continue;
+      const edge = (b: number) => Boolean(pad.buttons[b] && !prev[b]);
+      const owner = this.humanOwnerOfPad(pad.index);
+      const anyEdge = pad.buttons.some((b, i) => b && !prev[i]);
+      if (anyEdge && (this.hintMode.kind !== 'gamepad' || this.hintMode.pad !== pad.kind)) {
+        this.hintMode = { kind: 'gamepad', pad: pad.kind };
+        this.renderTeams();
+      }
+
+      if (owner === null) {
+        // A late joiner first needs a cat: hop back to fighter select with their new slot
+        if (edge(pad.nav.confirm)) {
+          const humansBefore = this.humanCount();
+          const target = this.joinTarget();
+          if (target !== null) {
+            input.assignDevice(target, { kind: 'gamepad', gamepadIndex: pad.index });
+            if (this.humanCount() > humansBefore || !this.slots[target]?.locked) {
+              this.showScreen('select');
+              return;
+            }
+            this.renderTeams();
+          }
+        }
+        continue;
+      }
+
+      if (edge(pad.nav.confirm)) this.teamConfirm(owner);
+      else if (edge(pad.nav.back)) this.teamBack(owner);
+      else if (edge(4)) this.addTeamAi(0);
+      else if (edge(5)) this.addTeamAi(1);
+      else if (edge(6)) this.removeTeamAi(0);
+      else if (edge(7)) this.removeTeamAi(1);
+      else if (edge(pad.nav.addCpu)) this.shuffleTeams();
+      else if (edge(pad.nav.removeCpu) && this.slots.some((x) => !x.human)) this.toggleCpuDifficulty();
+      if (this.screen !== 'teams') return;
+
+      // Horizontal flick moves this player's card one column (no auto-repeat)
+      const ax = pad.dir.x;
+      const dir = Math.abs(ax) >= 0.5 && Math.abs(ax) > Math.abs(pad.dir.y) ? (ax > 0 ? 'right' : 'left') : null;
+      const rep = this.padRepeat.get(pad.index);
+      if (!dir) this.padRepeat.delete(pad.index);
+      else if (!rep || rep.dir !== dir) {
+        this.padRepeat.set(pad.index, { dir, next: now });
+        this.moveTeam(owner, dir === 'left' ? -1 : 1);
+      }
+    }
+
+    const keys = this.keyQueue;
+    this.keyQueue = [];
+    for (const e of keys) {
+      if (e.repeat) continue;
+      if (e.code === 'Tab') {
+        if (this.slots.some((x) => !x.human)) this.toggleCpuDifficulty();
+      }
+      else if (e.code === 'BracketLeft') (e.shiftKey ? this.removeTeamAi(0) : this.addTeamAi(0));
+      else if (e.code === 'BracketRight') (e.shiftKey ? this.removeTeamAi(1) : this.addTeamAi(1));
+      else if (e.code === 'Minus' || e.code === 'NumpadSubtract') this.removeTeamAi(null);
+      else if (e.code === 'Backslash') this.shuffleTeams();
+      else if (e.code === 'Backspace') this.back();
+      else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+        if (this.teamsReady()) this.showScreen('stage');
+        else {
+          const kbPlayer = this.slots.findIndex(
+            (slot, pid) => slot.human && input.getPlayerDevice(pid).kind === 'keyboard' && !slot.teamReady
+          );
+          if (kbPlayer >= 0) this.teamConfirm(kbPlayer);
+        }
+      } else {
+        for (const preset of ['wasd', 'arrows'] as KeyboardPresetId[]) {
+          const kb = input.getKeyboardPreset(preset);
+          const owner = input.getDeviceOwner({ kind: 'keyboard', preset });
+          if (owner === null || !this.slots[owner]?.human) continue;
+          if (e.code === kb.left) this.moveTeam(owner, -1);
+          else if (e.code === kb.right) this.moveTeam(owner, 1);
+          else if (e.code === kb.jump || e.code === kb.melee) this.teamConfirm(owner);
+          else if (e.code === kb.dash) this.teamBack(owner);
+          else continue;
+          break;
+        }
+      }
+      if (this.screen !== 'teams') return;
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Stage select
@@ -1467,9 +1874,13 @@ export class FrontEnd {
       return true;
     });
     opts.append(label, cycle);
-    s.querySelector('.fe-select-mode')!.textContent = this.slots
-      .map((slot, pid) => `${slot.human ? `P${pid + 1}` : 'CPU'} ${BREEDS[slot.breed].name}`)
-      .join('  vs  ');
+    const side = (team: TeamId) =>
+      this.slots
+        .map((slot, pid) => ({ slot, pid }))
+        .filter(({ slot }) => slot.team === team)
+        .map(({ slot, pid }) => `${slot.human ? `P${pid + 1}` : 'CPU'} ${BREEDS[slot.breed].name}`)
+        .join(', ');
+    s.querySelector('.fe-select-mode')!.textContent = `RED: ${side(0)}   vs   BLUE: ${side(1)}`;
   }
 
   // ---------------------------------------------------------------------------
@@ -1482,10 +1893,6 @@ export class FrontEnd {
       <div class="fe-vs-side left"></div>
       <div class="fe-vs-side right"></div>
       <div class="fe-vs-mark">VS</div>
-      <div class="fe-vs-multi-wrap hidden">
-        <div class="fe-vs-multi-title"></div>
-        <div class="fe-vs-multi-grid"></div>
-      </div>
       <div class="fe-vs-stage"></div>`;
     this.root.appendChild(s);
     this.screens.set('vs', s);
@@ -1499,44 +1906,32 @@ export class FrontEnd {
     engine.setArena(this.arenaId);
     engine.resetRound(true);
 
-    const isMulti = this.slots.length > 2;
-    s.classList.toggle('multi', isMulti);
-    const multiWrap = s.querySelector<HTMLElement>('.fe-vs-multi-wrap')!;
-    multiWrap.classList.toggle('hidden', !isMulti);
-
-    if (!isMulti) {
-      (['left', 'right'] as const).forEach((side, i) => {
-        const pid = i as PlayerId;
-        const slot = this.slots[pid];
-        const host = s.querySelector<HTMLElement>(`.fe-vs-side.${side}`)!;
-        host.style.setProperty('--pc', PLAYER_COLORS[pid]);
+    s.classList.add('team');
+    {
+      // Red fills the left panel, Blue the right: one mini portrait per cat
+      (['left', 'right'] as const).forEach((sideName, team) => {
+        const host = s.querySelector<HTMLElement>(`.fe-vs-side.${sideName}`)!;
+        host.style.setProperty('--pc', TEAM_COLORS[team]);
         host.innerHTML = '';
-        const cv = el('canvas');
-        cv.width = Math.round(420 * dpr);
-        cv.height = Math.round(360 * dpr);
-        drawCatPortrait(cv, slot.breed, engine.players[pid].color, engine.players[pid].accentColor, pid);
-        const skill = BREED_SKILLS[slot.breed];
-        const info = el('div', 'fe-vs-info');
-        info.innerHTML = `<span class="fe-vs-tag">${slot.human ? `P${pid + 1}` : 'CPU'}</span><b></b><small>${skill ? `✦ ${SKILL_NAMES[skill]}` : ''}</small>`;
-        info.querySelector('b')!.textContent = BREEDS[slot.breed].name;
-        host.append(cv, info);
-      });
-    } else {
-      multiWrap.querySelector('.fe-vs-multi-title')!.textContent = `${this.slots.length}-CAT FREE-FOR-ALL!`;
-      const grid = multiWrap.querySelector<HTMLElement>('.fe-vs-multi-grid')!;
-      grid.innerHTML = '';
-      this.slots.forEach((slot, pid) => {
-        const card = el('div', 'fe-vs-mini-card');
-        card.style.setProperty('--pc', PLAYER_COLORS[pid]);
-        const cv = el('canvas');
-        cv.width = Math.round(180 * dpr);
-        cv.height = Math.round(154 * dpr);
-        drawCatPortrait(cv, slot.breed, engine.players[pid].color, engine.players[pid].accentColor, pid);
-        const info = el('div', 'fe-vs-mini-info');
-        info.innerHTML = `<span class="fe-vs-tag">${slot.human ? `P${pid + 1}` : `CPU ${pid + 1}`}</span><b></b>`;
-        info.querySelector('b')!.textContent = BREEDS[slot.breed].name;
-        card.append(cv, info);
-        grid.appendChild(card);
+        const title = el('div', 'fe-vs-team-title', `${TEAM_NAMES[team]} Team`);
+        const grid = el('div', 'fe-vs-team-grid');
+        const members = engine.players.filter((p) => p.team === team);
+        grid.classList.toggle('dense', members.length > 3);
+        for (const p of members) {
+          const slot = this.slots[p.id];
+          const card = el('div', 'fe-vs-team-card');
+          card.style.setProperty('--mc', p.color);
+          const cv = el('canvas');
+          cv.width = Math.round(200 * dpr);
+          cv.height = Math.round(172 * dpr);
+          drawCatPortrait(cv, p.breed, p.color, p.accentColor, p.id);
+          const info = el('div', 'fe-vs-mini-info');
+          info.innerHTML = `<span class="fe-vs-tag">${slot?.human ? `P${p.id + 1}` : 'CPU'}</span><b></b>`;
+          info.querySelector('b')!.textContent = BREEDS[p.breed].name;
+          card.append(cv, info);
+          grid.appendChild(card);
+        }
+        host.append(title, grid);
       });
     }
     const arena = ARENA_MAPS.find((m) => m.id === this.arenaId);
@@ -1610,6 +2005,29 @@ export class FrontEnd {
     const p = engine.players[winner];
     const art = s.querySelector<HTMLElement>('.fe-results-art')!;
     art.innerHTML = '';
+    const team = engine.isTeamMode() ? (engine.winnerTeam ?? p.team) : null;
+    art.classList.toggle('team', team !== null);
+    if (team !== null) {
+      // Team Battle: the whole winning side takes the podium
+      for (const m of engine.players.filter((pl) => pl.team === team)) {
+        const cv = el('canvas');
+        cv.width = Math.round(160 * dpr);
+        cv.height = Math.round(137 * dpr);
+        drawCatPortrait(cv, m.breed, m.color, m.accentColor, m.id);
+        art.appendChild(cv);
+      }
+      s.style.setProperty('--pc', TEAM_COLORS[team]);
+      s.querySelector('.fe-results-title')!.textContent = `${TEAM_NAMES[team]} Team wins the match!`;
+      const [r, b] = engine.teamWins;
+      s.querySelector('.fe-results-score')!.innerHTML =
+        `<span style="--pc:${TEAM_COLORS[0]}"><b>RED</b>${r}</span><i>–</i><span style="--pc:${TEAM_COLORS[1]}"><b>BLUE</b>${b}</span>`;
+      document.body.classList.remove('fe-match-point');
+      audio.playStinger('match-win');
+      engine.paused = true;
+      this.deps.input.inputBlocked = true;
+      this.showScreen('results');
+      return;
+    }
     const cv = el('canvas');
     cv.width = Math.round(320 * dpr);
     cv.height = Math.round(274 * dpr);

@@ -3,6 +3,8 @@ export type PlayerId = number;
 
 /** AI skill level for an AI-controlled player slot. */
 export type AiDifficulty = 'easy' | 'smart';
+/** Team Battle side: 0 = Red (left), 1 = Blue (right). `null` = free-for-all. */
+export type TeamId = 0 | 1;
 
 /** Cat breeds players can pick, each with distinct stats and a signature skill. */
 export type CatBreed =
@@ -366,6 +368,8 @@ export interface PlayerState {
   name: string;
   isAi: boolean;
   aiDifficulty: AiDifficulty | null;
+  /** Team Battle side (null in free-for-all modes) */
+  team: TeamId | null;
   breed: CatBreed;
   color: string;
   accentColor: string;

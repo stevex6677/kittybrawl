@@ -6,7 +6,7 @@ import { BREEDS } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { PlayerId } from '../types';
 import { byId } from './dom';
-import { PLAYER_COLORS } from './players';
+import { PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
 
 type GestureStatus = ReturnType<GestureController['getStatus']>;
 type GestureSnapshots = ReturnType<GestureController['getSnapshots']>;
@@ -79,9 +79,33 @@ export class Hud {
 
   private updateScoreBar(): void {
     const players = this.engine.players;
-    const sig = players.map((p) => `${p.id}:${p.wins}:${p.hp > 0 ? 1 : 0}`).join('|');
+    const teamMode = this.engine.isTeamMode();
+    const sig =
+      (teamMode ? `T${this.engine.teamWins.join(':')}|` : '') +
+      players.map((p) => `${p.id}:${p.wins}:${p.hp > 0 ? 1 : 0}`).join('|');
     if (sig === this.lastScoreSig) return;
     this.lastScoreSig = sig;
+
+    if (teamMode) {
+      // Team Battle: RED n : n BLUE with a pip per cat (dimmed when KO'd)
+      this.scoreHost.classList.remove('multi');
+      const pips = (team: 0 | 1) =>
+        players
+          .filter((p) => p.team === team)
+          .map((p) => `<i class="hud-team-pip${p.hp > 0 ? '' : ' ko'}" style="--pc:${p.color}"></i>`)
+          .join('');
+      const [red, blue] = this.engine.teamWins;
+      this.scoreHost.innerHTML = `
+        <span class="hud-team-pips">${pips(0)}</span>
+        <span class="hud-score-tag" style="background:${TEAM_COLORS[0]}">RED</span>
+        <span class="hud-score-p1" style="color:${TEAM_COLORS[0]}">${red}</span>
+        <span class="hud-score-sep">:</span>
+        <span class="hud-score-p2" style="color:${TEAM_COLORS[1]}">${blue}</span>
+        <span class="hud-score-tag" style="background:${TEAM_COLORS[1]}">BLUE</span>
+        <span class="hud-team-pips">${pips(1)}</span>
+      `;
+      return;
+    }
 
     if (players.length === 2) {
       this.scoreHost.classList.remove('multi');
@@ -126,6 +150,20 @@ export class Hud {
       return;
     }
     const players = this.engine.players;
+    if (this.engine.isTeamMode()) {
+      const [red, blue] = this.engine.teamWins;
+      if (winner === 'draw') {
+        this.winnerTitle.textContent = 'Both Teams Down — Draw!';
+        this.winnerTitle.style.color = 'var(--accent)';
+      } else {
+        const team = this.engine.winnerTeam ?? 0;
+        this.winnerTitle.textContent = `${TEAM_NAMES[team]} Team Wins the Round!`;
+        this.winnerTitle.style.color = TEAM_COLORS[team];
+      }
+      this.winnerSubtitle.textContent = `RED ${red} – ${blue} BLUE`;
+      this.roundOverlay.classList.remove('hidden');
+      return;
+    }
     if (winner === 'draw') {
       this.winnerTitle.textContent = players.length > 2 ? 'All Cats Down — Draw!' : 'Double KO — Draw!';
       this.winnerTitle.style.color = 'var(--accent)';

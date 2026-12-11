@@ -408,10 +408,26 @@ export class MenuNavigator {
   };
 }
 
+export type HintAction =
+  | 'confirm'
+  | 'back'
+  | 'prevTab'
+  | 'nextTab'
+  | 'menu'
+  | 'addCpu'
+  | 'removeCpu'
+  | 'aiDiff'
+  /** Team Battle lobby: shoulder / trigger shortcuts and the AI difficulty face button */
+  | 'lb'
+  | 'rb'
+  | 'lt'
+  | 'rt'
+  | 'teamDiff';
+
 /** Renders a small button glyph for on-screen hints. */
 export function hintCap(
   mode: HintMode,
-  action: 'confirm' | 'back' | 'prevTab' | 'nextTab' | 'menu' | 'addCpu' | 'removeCpu' | 'aiDiff'
+  action: HintAction
 ): string {
   if (mode.kind === 'keyboard') {
     const keys: Record<typeof action, string> = {
@@ -423,10 +439,14 @@ export function hintCap(
       addCpu: '+',
       removeCpu: '−',
       aiDiff: 'Tab',
+      lb: '[',
+      rb: ']',
+      lt: '⇧[',
+      rt: '⇧]',
+      teamDiff: 'Tab',
     };
     return `<kbd>${keys[action]}</kbd>`;
   }
-  if (action === 'aiDiff' && mode.pad === 'phone') return '';
   const nav = getMenuNavButtons(mode.pad);
   const btn =
     action === 'confirm'
@@ -437,6 +457,16 @@ export function hintCap(
           ? nav.addCpu
           : action === 'removeCpu'
             ? nav.removeCpu
+            : action === 'teamDiff'
+              ? nav.removeCpu
+            : action === 'lb'
+              ? 4
+            : action === 'rb'
+              ? 5
+            : action === 'lt'
+              ? 6
+            : action === 'rt'
+              ? 7
             : action === 'aiDiff'
               ? 6
               : action === 'prevTab'

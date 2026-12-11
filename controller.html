@@ -35,7 +35,6 @@
             <i id="pad-net-dot" class="pad-net-dot"></i>
             <span id="pad-ping">-- ms</span>
           </span>
-          <button id="btn-menu" class="pad-mini-btn" type="button" data-btn="menu">Menu</button>
           <button id="btn-full" class="pad-mini-btn" type="button">Full</button>
           <button id="btn-layout" class="pad-mini-btn pad-help-btn" type="button" aria-label="Customize buttons">⚙</button>
           <button id="btn-help" class="pad-mini-btn pad-help-btn" type="button" aria-label="Help">?</button>
@@ -47,6 +46,20 @@
       </div>
 
       <main class="pad-surface">
+        <!-- Switch-style shoulder buttons (ZL / L … R / ZR) and system buttons (− / +) -->
+        <div class="pad-shoulders left" aria-label="Left shoulder buttons">
+          <button class="pad-shoulder zl" type="button" data-bit="zl">ZL</button>
+          <button class="pad-shoulder l" type="button" data-bit="l">L</button>
+        </div>
+        <div class="pad-system" aria-label="System buttons">
+          <button class="pad-sys minus" type="button" data-bit="minus" aria-label="Minus">−</button>
+          <button id="btn-menu" class="pad-sys plus" type="button" aria-label="Plus (pause)">+</button>
+        </div>
+        <div class="pad-shoulders right" aria-label="Right shoulder buttons">
+          <button class="pad-shoulder r" type="button" data-bit="r">R</button>
+          <button class="pad-shoulder zr" type="button" data-bit="zr">ZR</button>
+        </div>
+
         <!-- Left zone: floating virtual joystick -->
         <section id="stick-zone" class="stick-zone" aria-label="Movement stick">
           <div id="stick-base" class="stick-base">
@@ -179,7 +192,8 @@
                 <li><span class="pad-help-key key-b">B</span><span><b>Dash</b> · back in menus</span></li>
                 <li><span class="pad-help-key key-x">X</span><span><b>Jump</b></span></li>
                 <li><span class="pad-help-key key-y">Y</span><span><b>Tap</b> for Toy Spring · <b>hold</b> for your cat's Skill when it glows</span></li>
-                <li><span class="pad-help-key key-menu">≡</span><span><b>Menu</b> — pause the game</span></li>
+                <li><span class="pad-help-key key-menu">L R</span><span><b>L / R · ZL / ZR</b> — shoulder buttons, same as a Switch controller (e.g. add AI to Red / Blue in Choose Teams)</span></li>
+                <li><span class="pad-help-key key-menu">+</span><span><b>+</b> — pause the game · <b>−</b> works like the Switch minus button</span></li>
               </ul>
               <p class="pad-help-note">Buttons too far apart or in an awkward spot? Tap <b>⚙</b> to change their spacing and size, and drag them where your thumb rests.</p>
               <p class="pad-help-note">Keep your phone on the same Wi-Fi as the computer. The screen stays awake while you play.</p>

@@ -53,7 +53,15 @@ export const PHONE_BTN_DASH = 1 << 0;
 export const PHONE_BTN_MELEE = 1 << 1;
 export const PHONE_BTN_DART = 1 << 2;
 export const PHONE_BTN_JUMP = 1 << 3;
+/** Shoulder / trigger / system buttons use the same bit = W3C standard gamepad index as a Switch Pro pad. */
+export const PHONE_BTN_L = 1 << 4;
+export const PHONE_BTN_R = 1 << 5;
+export const PHONE_BTN_ZL = 1 << 6;
+export const PHONE_BTN_ZR = 1 << 7;
+export const PHONE_BTN_MINUS = 1 << 8;
+/** `+` button (pause / start), same bit as the old Menu button */
 export const PHONE_BTN_MENU = 1 << 9;
+export const PHONE_BTN_PLUS = PHONE_BTN_MENU;
 
 export const PHONE_VIRTUAL_INDEX_BASE = 200;
 

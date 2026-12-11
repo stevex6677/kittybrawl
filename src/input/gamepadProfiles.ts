@@ -349,7 +349,12 @@ export function formatButtonForKind(
       1: { short: 'A', label: 'A · Paw', badgeStyle: 'switch-a' },
       2: { short: 'Y', label: 'Y · Skill', badgeStyle: 'switch-y' },
       3: { short: 'X', label: 'X · Jump', badgeStyle: 'switch-x' },
-      9: { short: 'MENU', label: 'Menu', badgeStyle: 'system' },
+      4: { short: 'L', label: 'L', badgeStyle: 'shoulder' },
+      5: { short: 'R', label: 'R', badgeStyle: 'shoulder' },
+      6: { short: 'ZL', label: 'ZL', badgeStyle: 'shoulder' },
+      7: { short: 'ZR', label: 'ZR', badgeStyle: 'shoulder' },
+      8: { short: '−', label: '− (Minus)', badgeStyle: 'system' },
+      9: { short: '+', label: '+ (Pause)', badgeStyle: 'system' },
     };
     return map[btn] ?? { short: `B${btn}`, label: `Button ${btn}`, badgeStyle: 'default' };
   }

@@ -758,3 +758,104 @@ body {
 .pad-app.layout-editing .pad-overlay {
   display: none;
 }
+
+/* ---------------------------------------------------------------------------
+ * Switch-style shoulder (ZL / L, R / ZR) and system (− / +) buttons
+ * ------------------------------------------------------------------------- */
+.pad-shoulders {
+  position: absolute;
+  top: 8px;
+  z-index: 3;
+  display: flex;
+  gap: 8px;
+}
+
+.pad-shoulders.left {
+  left: 12px;
+}
+
+.pad-shoulders.right {
+  right: 12px;
+}
+
+.pad-shoulder {
+  appearance: none;
+  min-width: 66px;
+  height: 40px;
+  padding: 0 14px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05));
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: none;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35), inset 0 1px 3px rgba(255, 255, 255, 0.2);
+  transition: transform 60ms ease, background 80ms ease;
+}
+
+/* Bumpers (L / R) are rounded pills; triggers (ZL / ZR) get a squarer outer corner */
+.pad-shoulder.l,
+.pad-shoulder.r {
+  border-radius: 14px;
+}
+
+.pad-shoulders.left .pad-shoulder.zl {
+  border-radius: 18px 10px 10px 10px;
+}
+
+.pad-shoulders.right .pad-shoulder.zr {
+  border-radius: 10px 18px 10px 10px;
+}
+
+.pad-shoulder.zl,
+.pad-shoulder.zr {
+  background: linear-gradient(180deg, rgba(148, 163, 184, 0.32), rgba(148, 163, 184, 0.1));
+}
+
+.pad-shoulder.pressed,
+.pad-sys.pressed {
+  background: var(--pc);
+  color: #0b0e19;
+  border-color: transparent;
+  transform: scale(0.94);
+}
+
+.pad-system {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  gap: 18px;
+  transform: translateX(-50%);
+}
+
+.pad-sys {
+  appearance: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: none;
+  transition: transform 60ms ease;
+}
+
+@media (orientation: portrait) {
+  .pad-shoulder {
+    min-width: 54px;
+    height: 36px;
+    padding: 0 10px;
+    font-size: 14px;
+  }
+  .pad-system {
+    gap: 12px;
+  }
+}

@@ -307,7 +307,7 @@ export class CatAiBrain {
     let opp: PlayerState | null = null;
     let bestDist = Infinity;
     for (const candidate of engine.players) {
-      if (candidate.id === this.id || candidate.hp <= 0) continue;
+      if (!engine.areEnemyIds(this.id, candidate.id) || candidate.hp <= 0) continue;
       const d = dist(me.pos, candidate.pos);
       if (d < bestDist) {
         bestDist = d;
@@ -316,7 +316,7 @@ export class CatAiBrain {
     }
     if (engine.shadowClones.length > 0) {
       for (const cl of engine.shadowClones) {
-        if (!cl.alive || cl.ownerId === this.id) continue;
+        if (!cl.alive || !engine.areEnemyIds(this.id, cl.ownerId)) continue;
         const cd = dist(me.pos, cl.state.pos);
         if (cd < bestDist) {
           bestDist = cd;
@@ -532,7 +532,7 @@ export class CatAiBrain {
     // 1. Mocha's finale ground slam: jump right before impact (check ALL living enemies!)
     if (prof.dodgeSlamEnabled) {
       for (const enemy of engine.players) {
-        if (enemy.id === me.id || enemy.hp <= 0 || enemy.skillActive !== 'scratcher-rampage') {
+        if (!engine.areEnemyIds(me.id, enemy.id) || enemy.hp <= 0 || enemy.skillActive !== 'scratcher-rampage') {
           continue;
         }
         const finaleStart = enemy.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
@@ -570,7 +570,7 @@ export class CatAiBrain {
     if (prof.dodgeDashAllowed) {
       for (const enemy of engine.players) {
         if (
-          enemy.id === me.id ||
+          !engine.areEnemyIds(me.id, enemy.id) ||
           enemy.hp <= 0 ||
           enemy.skillActive !== 'bunny-kick' ||
           !(
@@ -609,7 +609,7 @@ export class CatAiBrain {
     let worstHbScore = 0;
     const maxHbWarn = this.difficulty === 'easy' ? 0.52 : 0.72;
     for (const hb of engine.hairballs) {
-      if (hb.landed || hb.ownerId === me.id) continue;
+      if (hb.landed || !engine.areEnemyIds(me.id, hb.ownerId)) continue;
       // Easy AI mostly reacts to mega hairballs or very close regular ones
       if (this.difficulty === 'easy' && !hb.mega && dist(me.pos, hb.pos) > hb.radius + 4) continue;
       const timeLeft = hb.fallDuration - hb.timer;
@@ -647,7 +647,7 @@ export class CatAiBrain {
     let closestThreat: { dart: DartProjectile; ttc: number; perp: Vec2; distNow: number } | null = null;
     for (const dart of engine.darts) {
       if (!dart.alive || dart.grounded || dart.stuckTimer > 0) continue;
-      if (dart.ownerId === me.id && !dart.hasBounced) continue;
+      if (dart.ownerId === me.id ? !dart.hasBounced : !engine.areEnemyIds(me.id, dart.ownerId)) continue;
       const speed = Math.hypot(dart.vel.x, dart.vel.y);
       if (speed < 40) continue;
       if (Math.abs(dart.z - (me.z + 16)) > 32) continue;
@@ -729,7 +729,7 @@ export class CatAiBrain {
     if (prof.dodgeLaserEnabled && me.laserImmuneTimer <= 0.4) {
       for (const enemy of engine.players) {
         if (
-          enemy.id === me.id ||
+          !engine.areEnemyIds(me.id, enemy.id) ||
           enemy.hp <= 0 ||
           enemy.skillActive !== 'laser-pointer' ||
           laserBeats(enemy.skillTimer, enemy.skillDuration).dot <= 0
@@ -760,7 +760,7 @@ export class CatAiBrain {
 
     // 5. Standing inside opponent's pee puddle: step out immediately
     for (const pud of engine.peePuddles) {
-      if (pud.ownerId === me.id) continue;
+      if (!engine.areEnemyIds(me.id, pud.ownerId)) continue;
       const r = pud.radius * peePuddleSize(pud.timer, pud.duration);
       if (r < 8) continue;
       if (Math.abs(me.z - pud.z) <= SCARE_PEE.heightTolerance && dist(me.pos, pud.pos) < r + me.radius * 0.6) {
@@ -794,7 +794,7 @@ export class CatAiBrain {
       if (d < engine.config.bombBlastRadius + 20) score -= 12;
     }
     for (const pud of engine.peePuddles) {
-      if (pud.ownerId === me.id) continue;
+      if (!engine.areEnemyIds(me.id, pud.ownerId)) continue;
       if (dist(probe, pud.pos) < pud.radius + 25) score -= 7;
     }
     if (!hasClearCombatLOS(engine.arena, me.pos, probe)) score -= 10;
@@ -1581,7 +1581,7 @@ export class CatAiBrain {
       }
     }
     for (const pud of engine.peePuddles) {
-      if (pud.ownerId === me.id) continue;
+      if (!engine.areEnemyIds(me.id, pud.ownerId)) continue;
       const r = pud.radius * peePuddleSize(pud.timer, pud.duration);
       if (r > 8) hazards.push({ pos: pud.pos, radius: r + me.radius + 14 });
     }

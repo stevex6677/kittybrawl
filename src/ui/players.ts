@@ -52,3 +52,36 @@ export function getPlayerAccentColor(id: PlayerId): string {
       PLAYER_ACCENT_COLORS.length
   ];
 }
+
+// ---------------------------------------------------------------------------
+// Team Battle colors
+// ---------------------------------------------------------------------------
+
+export const TEAM_NAMES = ['Red', 'Blue'] as const;
+
+/** Main team colors (UI panels, HUD score, VS splash, results). */
+export const TEAM_COLORS: readonly string[] = ['#ff4d5e', '#3b8bff'];
+
+/**
+ * Per-member shades so teammates share a team hue but stay distinguishable
+ * (collar, floor ring, name tag). Index = member order within the team.
+ */
+const TEAM_SHADES: readonly (readonly string[])[] = [
+  ['#ff4d5e', '#ff8a3d', '#e11d74', '#ff8fa3', '#d9480f'],
+  ['#3b8bff', '#22d3ee', '#6366f1', '#7dd3fc', '#0ea5e9'],
+];
+
+const TEAM_ACCENTS: readonly (readonly string[])[] = [
+  ['#ffe066', '#fff3b0', '#fbcfe8', '#fed7aa', '#ffd6a5'],
+  ['#80ffdb', '#c7f9ff', '#c7d2fe', '#e0f2fe', '#a5f3fc'],
+];
+
+export function getTeamMemberColor(team: 0 | 1, memberIdx: number): string {
+  const list = TEAM_SHADES[team];
+  return list[((memberIdx % list.length) + list.length) % list.length];
+}
+
+export function getTeamMemberAccent(team: 0 | 1, memberIdx: number): string {
+  const list = TEAM_ACCENTS[team];
+  return list[((memberIdx % list.length) + list.length) % list.length];
+}
