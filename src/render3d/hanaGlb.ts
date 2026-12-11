@@ -8,117 +8,110 @@ import {
 } from './catGlbRig';
 
 /**
- * Scale of hana.glb inside PlushCat3D.poseRoot (which itself scales by CAT_SCALE = 1.31).
- * Hana spans 1.000 model units nose-to-tail-tip along +X, 0.712 units to the ear tips,
- * and 0.788 units to the tail tip (matching Milky's 0.710 ear / 0.801 tail at scale 60,
- * and aligning with Maki's 0.751 ear at scale 57).
+ * Scale of hana.glb inside PlushCat3D.poseRoot (which itself scales by CAT_SCALE = 1.31
+ * and BREEDS.hana.scale = 1.05). Hana v2 (photorealistic HD v3.5 rebuild) spans ~1.0 model
+ * units nose-to-tail along +X, ~0.91 units to the ear tips, and 1.000 units to the raised
+ * plume tip. Scale 47 keeps her ear height (~42.8) level with the v1 model.
  */
-export const HANA_LOCAL_SCALE = 60;
+export const HANA_LOCAL_SCALE = 47;
 
 /**
  * poseRoot lift (poseRoot-local units, multiplied by baseS in PlushCat3D) that rests
  * Hana's flank on the floor once the KO roll has turned her 90 degrees onto her side.
  */
-export const HANA_KO_LIFT = 0.185 * HANA_LOCAL_SCALE;
+export const HANA_KO_LIFT = 0.19 * HANA_LOCAL_SCALE;
 
 /**
- * Bone names in hana.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates:
- * - `tripoRoot` sits at floor origin `(0, 0.021, 0)` and parents `tripoSpine_0`, `tripoTail_0`,
- *   `bone_32` (HL hip socket), and `bone_38` (HR hip socket).
- * - Spine: `tripoSpine_0` (-0.201) -> `tripoSpine_1` (-0.092) -> `tripo0_Right_Limb_0` (+0.037,
- *   thoracic spine mislabeled as a limb) -> `tripoHead_0` (+0.162 chest bridge).
- * - Neck / Head / Nose hang from `tripoHead_0`:
- *   - `tripoHead_1` (+0.256 neck) -> `tripoHead_2` (+0.295 skull base, parent of facial/ear bones)
- *   - `bone_8` (+0.396, 0.443, 0.002 muzzle/nose center).
- * - Front legs hang symmetrically from `tripoHead_0`:
- *   - FL (`-Z`): `bone_16..20` [scapula, shoulder, elbow, wrist, paw] (with extra toe tip `bone_21`)
- *   - FR (`+Z`): `bone_22..26` [scapula, shoulder, elbow, wrist, paw]
- * - Hind legs hang symmetrically from `bone_32` / `bone_38`:
- *   - HL (`-Z`): `tripo0_Left_Limb_0..3` [hip, knee, hock, paw] (with toe tip `tripo0_Left_Limb_4`)
- *   - HR (`+Z`): `tripo1_Left_Limb_0..3` [hip, knee, hock, paw] (with toe tip `tripo1_Left_Limb_4`)
- * - Tail: `tripoTail_0..4` (pure tail chain parented to `tripoRoot`).
+ * Bone names in hana.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates
+ * after aligning with +X (`rotY = -1.05`, `offsetZ = 0.044`: torso fit -1.14 plus 5° so the head sits over the chest; the GLB faces about -Z,
+ * turned toward +X like the front-3/4 concept photo):
+ * - `tripoRoot` sits at the floor origin and parents the pelvis `tripoSpine_0`.
+ * - Spine: `tripoSpine_0` (pelvis, carries both hind legs and the tail) -> `tripoSpine_1` (mid-back)
+ *   -> `tripoSpine_2` (chest bridge carrying both front legs and the neck).
+ * - Neck / Head: `tripoHead_0` (neck) -> `tripoHead_1` (skull, all face vertices). There is no nose
+ *   bone; `noseOffset` puts the mouth anchor just inside the muzzle. The concept photo has her head
+ *   turned ~40° toward the camera (her right); `headRestYaw` straightens it on the skull.
+ * - Ears: `tripoHead_2` (left, -Z) and `bone_7` (right, +Z).
+ * - Front legs (5-bone `[scapula, shoulder, elbow, wrist, paw]` chains):
+ *   - FL (`-Z`): `bone_8`, `tripo0_Left_Limb_0..3`
+ *   - FR (`+Z`): `tripoSpine_3` (mislabeled scapula), `tripo0_Right_Limb_0..3`
+ * - Hind legs (4-bone `[hip, knee, hock, paw]` chains; `*_3` toe tips ride along):
+ *   - HL (`-Z`): `bone_18`, `tripo1_Left_Limb_0..2`
+ *   - HR (`+Z`): `bone_23`, `tripo1_Right_Limb_0..2`
+ * - Tail: `tripoTail_0..2` (3-bone raised plume).
+ *
+ * Tripo HD v3.5 sculpts whiskers as thick strands even from a whisker-free input; they were cut
+ * out of the shipped GLB (see docs/cat-3d-modeling.md, Hana section).
  */
 export const HANA_PROFILE: QuadrupedGlbProfile = {
   id: 'hana',
   modelFile: 'models/hana.glb',
   localScale: HANA_LOCAL_SCALE,
   koLift: HANA_KO_LIFT,
-  rotY: 0,
-  // Balanced lift so Hana's snow-white ruff & paws stay crisp while keeping orange & black patches rich
-  albedoLift: [1.18, 1.18, 1.18],
+  rotY: -1.05,
+  offsetZ: 0.044,
+  headRestYaw: 0.56,
+  headRestYawNeckShare: 0.3,
+  albedoLift: [1.05, 1.05, 1.05],
+  roughness: 0.86,
+  normalScale: 0.9,
   disableMipmaps: true,
-  faceRound: {
-    centerX: 0.35,
-    centerY: 0.53,
-    neckYBack: 0.465,
-    neckYFront: 0.39,
-    earFadeY0: 0.615,
-    earFadeY1: 0.685,
-    headScaleX: 1.24,
-    headScaleZ: 0.92,
-    radiusY: 0.145,
-    radiusZ: 0.18,
-    domeForward: 0.068,
-    cheekPullback: 0.03,
-    muzzleY: 0.47,
-    muzzleOffset: -0.032,
-    muzzleRadius: 0.075,
+  // Long, lithe body while walking (the source sculpt is short and stocky)
+  torsoStretch: { bones: ['tripoSpine_0', 'tripoSpine_1'], scale: 1.5 },
+  bodyPivotY: 0.45,
+  sitPitch: 0.9,
+  sitDrop: 0.3,
+  sitHindLift: 0,
+  sitUpright: {
+    frontPawHalfGap: 0.045,
+    frontPawAhead: 0.04,
+    hindForward: 0.15,
+    spineCurl: 0.2,
+    tailRadius: 0.24,
+    tailFloorY: 0.035,
+    tailCenterX: 0.1,
+    tailStartDeg: 60,
   },
-  bodyPivotY: 0.38,
-  sitDrop: 0.24,
-  koPivotDrop: 0.34,
+  koPivotDrop: 0.36,
+  noseOffset: [0.085, -0.075, 0.075],
   bones: {
     root: 'tripoRoot',
-    spine0: 'tripoSpine_0',
-    spine1: 'tripo0_Right_Limb_0',
-    neck: 'tripoHead_1',
-    head: 'tripoHead_2',
-    nose: 'bone_8',
-    tail: [
-      'tripoTail_0',
-      'tripoTail_1',
-      'tripoTail_2',
-      'tripoTail_3',
-      'tripoTail_4',
-    ],
+    spine0: 'tripoSpine_1',
+    spine1: '',
+    neck: 'tripoHead_0',
+    head: 'tripoHead_1',
+    nose: 'tripoHead_1',
+    earL: 'tripoHead_2',
+    earR: 'bone_7',
+    tail: ['tripoTail_0', 'tripoTail_1', 'tripoTail_2'],
   },
   legDefs: [
     {
       key: 'FL',
       front: true,
       side: -1,
-      chain: ['bone_16', 'bone_17', 'bone_18', 'bone_19', 'bone_20'],
+      chain: ['bone_8', 'tripo0_Left_Limb_0', 'tripo0_Left_Limb_1', 'tripo0_Left_Limb_2', 'tripo0_Left_Limb_3'],
       offsets: [0, 0, 0],
     },
     {
       key: 'FR',
       front: true,
       side: 1,
-      chain: ['bone_22', 'bone_23', 'bone_24', 'bone_25', 'bone_26'],
+      chain: ['tripoSpine_3', 'tripo0_Right_Limb_0', 'tripo0_Right_Limb_1', 'tripo0_Right_Limb_2', 'tripo0_Right_Limb_3'],
       offsets: [0.5, 0.5, 0.1],
     },
     {
       key: 'HL',
       front: false,
       side: -1,
-      chain: [
-        'tripo0_Left_Limb_0',
-        'tripo0_Left_Limb_1',
-        'tripo0_Left_Limb_2',
-        'tripo0_Left_Limb_3',
-      ],
+      chain: ['bone_18', 'tripo1_Left_Limb_0', 'tripo1_Left_Limb_1', 'tripo1_Left_Limb_2'],
       offsets: [0.75, 0.5, 0.5],
     },
     {
       key: 'HR',
       front: false,
       side: 1,
-      chain: [
-        'tripo1_Left_Limb_0',
-        'tripo1_Left_Limb_1',
-        'tripo1_Left_Limb_2',
-        'tripo1_Left_Limb_3',
-      ],
+      chain: ['bone_23', 'tripo1_Right_Limb_0', 'tripo1_Right_Limb_1', 'tripo1_Right_Limb_2'],
       offsets: [0.25, 0, -0.4],
     },
   ],
