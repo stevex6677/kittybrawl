@@ -23,7 +23,8 @@ export const MAKI_KO_LIFT = 0.19 * MAKI_LOCAL_SCALE;
 
 /**
  * Bone names in maki.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates
- * after aligning forward along +X with `rotY = -0.368` (-21.1°):
+ * after aligning the torso along +X with `rotY = -0.375` (-21.5°) and `offsetZ = 0.033`
+ * (coordinates below were measured with an older alignment and are approximate):
  * - `tripoRoot` sits at floor origin `(0, 0.0449, 0)` and parents `tripoHead_0` (actually the PELVIS
  *   at `(-0.283, 0.503, -0.025)`, carrying the spine, tail, and both hind legs).
  * - Spine: `tripoSpine_0` `(+0.029, 0.471, +0.005)` carries both front legs and the neck (`bone_3`).
@@ -44,16 +45,38 @@ export const MAKI_PROFILE: QuadrupedGlbProfile = {
   modelFile: 'models/maki.glb',
   localScale: MAKI_LOCAL_SCALE,
   koLift: MAKI_KO_LIFT,
-  rotY: -0.25,
-  headRestYaw: 0.31,
+  // Aligns the torso (not just the face) with +X: a least-squares fit of the torso midline from
+  // hips to shoulders. The source mesh's body is turned ~7° from its face, so the older face-only
+  // alignment (rotY -0.25) left the hips off to one side, which showed badly once he sat up.
+  // headRestYaw turns the head back by the same 7° so he still looks straight ahead.
+  rotY: -0.375,
+  offsetZ: 0.033,
+  headRestYaw: 0.435,
   // Balanced lift so Maki's snow-white shaggy ruff keeps crisp fur-strand relief without blowing out
   albedoLift: [1.10, 1.10, 1.10],
   roughness: 0.86,
   normalScale: 0.9,
   disableMipmaps: true,
+  // Long, lithe body while walking (the source sculpt is short and stocky): spreads the pelvis
+  // hub and the mid-spine 1.6x apart, adding ~0.19 model units of waist
+  torsoStretch: { bones: ['tripoHead_0', 'tripoSpine_0'], scale: 1.6 },
   bodyPivotY: 0.48,
-  sitFrontReach: 0.08,
-  sitDrop: 0.22,
+  // Natural upright sit (chest tall, front paws together, tail wrapped on the floor), as upright
+  // as the front legs can reach with the rump resting on the floor
+  sitPitch: 0.9,
+  sitDrop: 0.3,
+  sitHindLift: 0,
+  sitUpright: {
+    frontPawHalfGap: 0.045,
+    frontPawAhead: 0.04,
+    hindForward: 0.15,
+    // Curved back: keeps the chest and head forward over the front paws
+    spineCurl: 0.2,
+    tailRadius: 0.22,
+    tailFloorY: 0.035,
+    tailCenterX: 0.1,
+    tailStartDeg: 60,
+  },
   koPivotDrop: 0.38,
   noseOffset: [0.075, -0.168, -0.018],
   bones: {

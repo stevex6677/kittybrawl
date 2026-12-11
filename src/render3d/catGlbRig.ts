@@ -38,6 +38,62 @@ export interface QuadrupedLegDef {
   sitFlexScale?: number;
 }
 
+export interface QuadrupedSitUpright {
+  /** Half spacing between the two front paws, measured from the chest midline (model units). */
+  frontPawHalfGap: number;
+  /** Front paws land this far ahead of the shoulder joint, so the front legs stand straight (default 0.04). */
+  frontPawAhead?: number;
+  /** Forward travel of the hind paws while sitting (model units; the default sit uses 0.095). */
+  hindForward: number;
+  /**
+   * Optional forward curl of the lumbar spine while sitting (radians, default 0). A sitting cat's
+   * back is curved, not a straight plank tipped back about the hips: curling it brings the chest
+   * and head forward over the front paws instead of leaving a puffed-out chest with the head
+   * thrown back.
+   */
+  spineCurl?: number;
+  /** Optional head lowering while sitting (radians, default 0), countering the idle chin-up. */
+  headDown?: number;
+  /** Radius of the tail's floor wrap around the hip midpoint (model units). */
+  tailRadius: number;
+  /** Height of the tail's center line above the floor (about the tail's own radius). */
+  tailFloorY: number;
+  /** Optional forward shift of the wrap center from the hip midpoint (default 0.05). */
+  tailCenterX?: number;
+  /**
+   * Optional angle (degrees, default 40) where the tail first touches the floor, measured from
+   * straight behind the hips toward the curl side. Larger values drop the tail diagonally to the
+   * side so a short tail still reaches around to the front paws.
+   */
+  tailStartDeg?: number;
+}
+
+/**
+ * Seated Hairball Storm. The cast sits the cat down (see `cat3d.ts`), and the heave plays as a
+ * hunched sit: body leaning forward, back rounded, neck stretched out low, head pushed forward.
+ */
+export interface QuadrupedVomitSit {
+  /**
+   * Forward (nose-down) lean of the sitting body (rad, default 0). Keep it small: lowering the
+   * shoulders past what the straight-arm sit fit absorbs folds the front elbows.
+   */
+  lean?: number;
+  /** Extra forward curl of the lumbar spine (rad, default 0); lowers the shoulders like `lean`. */
+  hunch?: number;
+  /** Pitch of the head bone's parent (the neck root); negative tips the neck forward and down (rad, default -1.4). */
+  neckPitch?: number;
+  /**
+   * The head bone's offset from its parent is scaled by `1 + reach` (default 1.6), so the neck
+   * stretches and the head pushes forward. Each heave stretches it a little further.
+   */
+  reach?: number;
+  /**
+   * Nose tilt on top of gaze stabilization; the head already undoes `neckPitch` (rad, default
+   * -0.2, negative is nose down).
+   */
+  headPitch?: number;
+}
+
 export interface QuadrupedBoneMap {
   root: string;
   spine0: string;
@@ -102,6 +158,15 @@ export interface QuadrupedGlbProfile {
    * "collar" seam where the fully-weighted skull mesh meets the neck.
    */
   headRestYawNeckShare?: number;
+  /**
+   * Optional torso lengthening for a long, lithe body. `bones` lists the spine from the pelvis to
+   * the chest bridge (parent first; not the root). Their rest positions are spread along X by
+   * `scale` about their midpoint, so the hind legs and tail move back with the pelvis, the front
+   * legs and head move forward with the chest, and only the waist skin stretches. Applied while
+   * standing and moving; it eases back to the modeled length as the cat sits down or is knocked
+   * out, since a sitting cat's back is curled up anyway.
+   */
+  torsoStretch?: { bones: readonly string[]; scale: number };
   /** Linear RGB multiplier on albedo texture to match the bright diorama lighting. */
   albedoLift?: readonly [number, number, number];
   /** Optional roughness override (default 0.82). */
@@ -121,10 +186,32 @@ export interface QuadrupedGlbProfile {
    * that bone's weight beyond `maxDistance` (model units) in rest pose and renormalizes.
    */
   stripRemoteBoneWeights?: readonly { bone: string; maxDistance: number }[];
-  /** Optional sit front-leg reach elongation factor (default 0.17). */
+  /**
+   * Optional sit front-leg reach elongation factor (default 0.17). Ignored with `sitUpright`,
+   * which fits the arm length so the front legs stand straight.
+   */
   sitFrontReach?: number;
   /** Optional vertical hip drop in model units while sitting upright (default 0.255). */
   sitDrop?: number;
+  /**
+   * Optional nose-up body pitch (radians) about the hips while sitting (default 0.86). Lower it
+   * when the shoulders end up higher than the front legs can reach and the front paws float.
+   */
+  sitPitch?: number;
+  /**
+   * Optional lift (model units, default 0) of the hind paw targets while sitting. A sitting cat's
+   * hind feet lie flat, so raise this when the foot/heel mesh sinks into the floor (or use a
+   * negative value when the hind paws hover above it).
+   */
+  sitHindLift?: number;
+  /**
+   * Opt-in natural upright sit, like a real cat sitting tall: front paws drawn together under
+   * the chest, hind paws tucked forward beside them under the haunches, and the tail laid on
+   * the floor, wrapped around the haunch toward the front paws.
+   */
+  sitUpright?: QuadrupedSitUpright;
+  /** Optional hunched seated pose for the Hairball Storm (otherwise the heave is played standing). */
+  vomitSit?: QuadrupedVomitSit;
   /** Optional model-space Y of the locomotion rocking pivot (default 0.34). */
   bodyPivotY?: number;
   /** Optional KO torso-center drop in model units (default 0.3). */
@@ -143,6 +230,8 @@ const GAIT_DUTY: readonly [number, number, number] = [0.62, 0.45, 0.27];
 /** Peak paw lift during swing, for [walk, trot, gallop]. */
 const GAIT_LIFT_FRONT: readonly [number, number, number] = [0.034, 0.05, 0.062];
 const GAIT_LIFT_HIND: readonly [number, number, number] = [0.03, 0.045, 0.056];
+/** Max extra front-arm stretch (fraction) used only when a sitting front paw can't reach the floor. */
+const SIT_FRONT_REACH_TOPUP = 0.08;
 /** Longest stance sweep a leg can cover without over-extending. */
 const MAX_STANCE_SWEEP = 0.26;
 /** Walk -> trot and trot -> gallop blend windows (model units / s). */
@@ -764,6 +853,16 @@ interface LegRig {
   flex: number;
   /** Per-frame horizontal offset from rest (drives scapula swing). */
   dx: number;
+  /** Rest toe position at the modeled torso length; `restTip` = this + torso stretch offset. */
+  restTipBase: THREE.Vector3;
+  /** X shift of this leg's rest toe when the torso is fully stretched (`torsoStretch`). */
+  stretchDx: number;
+  /**
+   * Per-frame toe counter-rotation (radians about +Z) for flat-footed postures: the hind paw's
+   * posture flex lays the metatarsus flat, so the toes are turned back by the same amount to
+   * stay flat on the floor instead of curling up and showing their pads.
+   */
+  toeFlat: number;
 }
 
 /**
@@ -803,6 +902,17 @@ export class QuadrupedGlbRig {
   private rootParentScale = 1;
   /** Model-space hip midpoint (sit/eat pivot) and body center (gait rocking pivot). */
   private readonly hipPivot = new THREE.Vector3(-0.2, 0.35, 0);
+  /** `torsoStretch` spine bones with their modeled and stretched local rest positions. */
+  private torsoBones: { bone: THREE.Bone; compact: THREE.Vector3; long: THREE.Vector3; dx: number }[] = [];
+  /** Rest chest midline (Z) between the shoulders, for `sitUpright` paw gathering. */
+  private frontMidZ = 0;
+  /** Head bone and its rest offset from the neck root, for the seated-vomit neck stretch */
+  private headReach: { bone: THREE.Bone; rest: THREE.Vector3 } | null = null;
+  /** Tail tip marker on the last tail bone (only built for `sitUpright`). */
+  private tailTip: THREE.Object3D | null = null;
+  /** Scratch polyline (world space) of the sitting tail's floor wrap. */
+  private readonly tailPath: THREE.Vector3[] = Array.from({ length: 48 }, () => new THREE.Vector3());
+  private readonly qTailFrom = new THREE.Quaternion();
   private readonly bodyPivot = new THREE.Vector3(0, 0.34, 0);
   /** Bone-parented dorsal back surface anchor for wearable accessories (e.g. Healing Pack). */
   private backAnchor: THREE.Object3D | null = null;
@@ -1176,10 +1286,13 @@ export class QuadrupedGlbRig {
         restBPos: b.position.clone(),
         restCPos: c.position.clone(),
         restTip,
+        restTipBase: restTip.clone(),
+        stretchDx: 0,
         restFoot,
         target: new THREE.Vector3(),
         flex: 0,
         dx: 0,
+        toeFlat: 0,
       });
     }
 
@@ -1246,9 +1359,166 @@ export class QuadrupedGlbRig {
       this.backAnchor = anchor;
     }
 
+    const frontLegs = this.legs.filter((l) => l.def.front);
+    if (frontLegs.length === 2) {
+      // Chest midline between the shoulders (auto-rigged front legs aren't always centered)
+      this.frontMidZ =
+        0.5 * (frontLegs[0].a.getWorldPosition(this.vA).z + frontLegs[1].a.getWorldPosition(this.vB).z);
+    }
+    this.tailTip = this.profile.sitUpright ? this.buildTailTip(meshes) : null;
+    this.initTorsoStretch();
+    const headBone = this.profile.vomitSit ? this.bones.get(this.profile.bones.head) : undefined;
+    if (headBone) this.headReach = { bone: headBone, rest: headBone.position.clone() };
+
     // Move cloned scene into alignedRoot inside modelPivot
     this.alignedRoot.add(cloned);
     this.ready = true;
+  }
+
+  /** Precompute the stretched spine rest positions and each leg's resulting toe shift. */
+  private initTorsoStretch(): void {
+    this.torsoBones = [];
+    const ts = this.profile.torsoStretch;
+    if (!ts || ts.scale === 1) return;
+    const bones = ts.bones
+      .map((n) => this.bones.get(n))
+      .filter((b): b is THREE.Bone => Boolean(b && b.parent && b !== this.rootBone));
+    if (bones.length < 2) return;
+    const worldX = bones.map((b) => b.getWorldPosition(this.vA).x);
+    const xc = 0.5 * (Math.min(...worldX) + Math.max(...worldX));
+    const compact = bones.map((b) => b.position.clone());
+    // Parent first: place each bone at its stretched world X (Y/Z unchanged)
+    bones.forEach((b, i) => {
+      const w = b.getWorldPosition(this.vA);
+      w.x = xc + ts.scale * (worldX[i] - xc);
+      b.position.copy(b.parent!.worldToLocal(w));
+      b.updateMatrixWorld(true);
+    });
+    this.torsoBones = bones.map((b, i) => ({
+      bone: b,
+      compact: compact[i],
+      long: b.position.clone(),
+      dx: (ts.scale - 1) * (worldX[i] - xc),
+    }));
+    for (const b of bones.slice().reverse()) {
+      b.position.copy(this.torsoBones.find((t) => t.bone === b)!.compact);
+    }
+    bones[0].updateMatrixWorld(true);
+    // Each leg rides on its nearest spine ancestor
+    for (const leg of this.legs) {
+      let p: THREE.Object3D | null = leg.a.parent;
+      while (p && !this.torsoBones.some((t) => t.bone === p)) p = p.parent;
+      const t = this.torsoBones.find((tb) => tb.bone === p);
+      leg.stretchDx = t ? t.dx : 0;
+    }
+  }
+
+  /**
+   * Marker at the tip of the last tail bone: the farthest rest-pose vertex it mainly drives,
+   * so the floor-wrap solver knows that segment's length.
+   */
+  private buildTailTip(meshes: THREE.Mesh[]): THREE.Object3D | null {
+    const tail = this.profile.bones.tail;
+    const last = this.bones.get(tail[tail.length - 1]);
+    if (!last) return null;
+    const origin = last.getWorldPosition(new THREE.Vector3());
+    const best = new THREE.Vector3();
+    let bestD = 0;
+    const v = new THREE.Vector3();
+    for (const mesh of meshes) {
+      const sm = mesh as THREE.SkinnedMesh;
+      if (!sm.isSkinnedMesh) continue;
+      const boneIdx = sm.skeleton.bones.indexOf(last);
+      const pos = sm.geometry.attributes.position;
+      const si = sm.geometry.attributes.skinIndex;
+      const sw = sm.geometry.attributes.skinWeight;
+      if (boneIdx < 0 || !si || !sw) continue;
+      for (let i = 0; i < pos.count; i++) {
+        let dom = -1;
+        let domW = 0;
+        for (let k = 0; k < 4; k++) {
+          const w = sw.getComponent(i, k);
+          if (w > domW) {
+            domW = w;
+            dom = si.getComponent(i, k);
+          }
+        }
+        if (dom !== boneIdx) continue;
+        v.fromBufferAttribute(pos, i).applyMatrix4(sm.matrixWorld);
+        const d = v.distanceTo(origin);
+        if (d > bestD) {
+          bestD = d;
+          best.copy(v);
+        }
+      }
+    }
+    if (bestD < 0.02) return null;
+    const tip = new THREE.Object3D();
+    tip.name = 'tailTip';
+    // Stop a little short of the very tip, near the center line of the tail
+    tip.position.copy(last.worldToLocal(best.lerp(origin, 0.1)));
+    last.add(tip);
+    tip.updateMatrixWorld(true);
+    return tip;
+  }
+
+  /**
+   * `sitUpright` tail: drop from the rump to the floor beside the haunch, then follow the floor
+   * around the haunch and forward to the outside of the front paws (a circle behind the hips,
+   * stretched into an ellipse that reaches the paws in front). Each tail bone is aimed at the
+   * point of the path one segment length further on, blended in by `w`. A tail longer than the
+   * path keeps going straight along the floor.
+   */
+  private wrapTailOnFloor(su: QuadrupedSitUpright, side: number, w: number, tipSway: number): void {
+    const names = this.profile.bones.tail;
+    const bones = names.map((n) => this.bones.get(n)).filter((b): b is THREE.Bone => Boolean(b));
+    if (bones.length === 0 || !this.tailTip) return;
+    const path = this.tailPath;
+    const n = path.length;
+    const cx = this.hipPivot.x + (su.tailCenterX ?? 0.05);
+    const cz = this.hipPivot.z;
+    let pawX = cx + su.tailRadius;
+    for (const leg of this.legs) if (leg.def.front) pawX = Math.max(pawX, leg.target.x);
+    const reachFront = pawX + 0.03 - cx;
+    bones[0].getWorldPosition(path[0]);
+    const th0 = THREE.MathUtils.degToRad(su.tailStartDeg ?? 40);
+    const th1 = THREE.MathUtils.degToRad(165);
+    for (let i = 1; i < n; i++) {
+      const th = th0 + ((i - 1) / (n - 2)) * (th1 - th0);
+      const c = Math.cos(th);
+      path[i]
+        .set(cx - (c > 0 ? su.tailRadius : reachFront) * c, su.tailFloorY, cz + side * su.tailRadius * Math.sin(th))
+        .applyMatrix4(this.mSceneWorld);
+    }
+    let seg = 0;
+    const joint = this.vA.copy(path[0]);
+    for (let b = 0; b < bones.length; b++) {
+      const bone = bones[b];
+      const child = b + 1 < bones.length ? bones[b + 1] : this.tailTip;
+      child.getWorldPosition(this.vB);
+      const len = joint.distanceTo(this.vB);
+      // March along the path to the first point one segment length away from this joint
+      while (seg < n - 2 && path[seg + 1].distanceTo(joint) < len) seg++;
+      const p0 = path[seg];
+      const p1 = path[seg + 1];
+      // Solve |p0 + t (p1 - p0) - joint| = len (t > 1 on the last segment extends the path)
+      this.vDir.subVectors(p1, p0);
+      this.vPerp.subVectors(p0, joint);
+      const qa = this.vDir.lengthSq();
+      const qb = 2 * this.vPerp.dot(this.vDir);
+      const qc = this.vPerp.lengthSq() - len * len;
+      const disc = Math.max(0, qb * qb - 4 * qa * qc);
+      const tMax = seg === n - 2 ? Infinity : 1;
+      const t = qa > 1e-12 ? THREE.MathUtils.clamp((-qb + Math.sqrt(disc)) / (2 * qa), 0, tMax) : 0;
+      this.vC.copy(p0).addScaledVector(this.vDir, t);
+      this.qTailFrom.copy(bone.quaternion);
+      this.aimBone(bone, this.vB, this.vC);
+      if (w < 0.999) bone.quaternion.slerp(this.qTailFrom, 1 - w);
+      bone.updateMatrixWorld(true);
+      child.getWorldPosition(joint);
+    }
+    // Lazy tip sway along the floor
+    this.rotModel(bones[bones.length - 1], 0, tipSway * w, 0);
   }
 
   public isReady(): boolean {
@@ -1413,7 +1683,8 @@ export class QuadrupedGlbRig {
       const strideSwing = THREE.MathUtils.clamp(leg.dx * 2.8, -0.5, 0.5) * (1 - sit);
       this.rotModel(leg.scap, strideSwing - 0.72 * sit, 0, 0);
     }
-    if (leg.def.front && sit > 0.001) {
+    const straightFront = Boolean(this.profile.sitUpright) && leg.def.front;
+    if (leg.def.front && sit > 0.001 && !straightFront) {
       const reachScale = 1 + (this.profile.sitFrontReach ?? 0.17) * sit;
       leg.b.position.copy(leg.restBPos).multiplyScalar(reachScale);
       leg.c.position.copy(leg.restCPos).multiplyScalar(reachScale);
@@ -1431,8 +1702,28 @@ export class QuadrupedGlbRig {
     leg.a.getWorldPosition(this.vA);
     leg.b.getWorldPosition(this.vB);
     leg.c.getWorldPosition(this.vTmp2);
-    const la = this.vA.distanceTo(this.vB);
-    const lb = this.vB.distanceTo(this.vTmp2);
+    let la = this.vA.distanceTo(this.vB);
+    let lb = this.vB.distanceTo(this.vTmp2);
+    // Sitting: if a front paw still can't reach the floor (auto-rigged left/right legs often
+    // differ in length), stretch that arm just enough to plant it instead of leaving it floating
+    if (leg.def.front && sit > 0.001) {
+      const need = this.vA.distanceTo(midTargetW) / ((la + lb) * 0.999);
+      // Upright sit: fit the arm length to the shoulder-to-paw distance so the front leg stands
+      // dead straight (a longer arm would have to bend at the elbow, a shorter one can't reach)
+      const fit = straightFront
+        ? THREE.MathUtils.lerp(1, THREE.MathUtils.clamp(need, 0.85, 1.3), sit)
+        : 0;
+      if (straightFront || need > 1) {
+        const k = straightFront ? fit : Math.min(need, 1 + SIT_FRONT_REACH_TOPUP * sit);
+        leg.b.position.multiplyScalar(k);
+        leg.c.position.multiplyScalar(k);
+        leg.a.updateMatrixWorld(true);
+        leg.b.getWorldPosition(this.vB);
+        leg.c.getWorldPosition(this.vTmp2);
+        la = this.vA.distanceTo(this.vB);
+        lb = this.vB.distanceTo(this.vTmp2);
+      }
+    }
 
     // Bend direction (elbow back / knee forward) taken from the current unsolved chain
     this.vDir.subVectors(this.vTmp2, this.vA).normalize();
@@ -1467,6 +1758,8 @@ export class QuadrupedGlbRig {
     this.aimBone(leg.b, this.vTmp2, midTargetW);
     leg.tip.getWorldPosition(this.vTmp2);
     this.aimBone(leg.c, this.vTmp2, tipW);
+    // Synthesized virtual tips are never reset to a rest pose, so only turn real toe bones
+    if (leg.toeFlat > 1e-4 && this.restQuats.has(leg.tip)) this.rotModel(leg.tip, -leg.toeFlat, 0, 0);
   }
 
   public update(inp: QuadrupedPoseInputs): void {
@@ -1479,9 +1772,18 @@ export class QuadrupedGlbRig {
     if (this.rootBone) {
       this.rootBone.position.copy(this.rootRestPos);
     }
+    // Long torso while standing/moving, easing back to the modeled length to sit or curl up
+    const stretchW = inp.alive
+      ? 1 - THREE.MathUtils.clamp(inp.sit, 0, 1)
+      : 1 - THREE.MathUtils.clamp(inp.koProgress, 0, 1);
+    for (const t of this.torsoBones) t.bone.position.lerpVectors(t.compact, t.long, stretchW);
+    if (this.headReach) this.headReach.bone.position.copy(this.headReach.rest);
     for (const leg of this.legs) {
       leg.b.position.copy(leg.restBPos);
       leg.c.position.copy(leg.restCPos);
+      leg.toeFlat = 0;
+      leg.restTip.copy(leg.restTipBase);
+      leg.restTip.x += leg.stretchDx * stretchW;
     }
 
     this.modelPivot.position.set(0, 0, 0);
@@ -1886,6 +2188,16 @@ export class QuadrupedGlbRig {
     const vArch = vb.arch * vomit;
     const vThrust = vb.thrust * vomit;
     const vGulp = vb.gulp * vomit;
+    // Seated heave (profiles with `vomitSit`; the cast sits the cat down): the standing crouch
+    // terms fade out as she sits, and the hunched-sit terms fade in
+    const vs = this.profile.vomitSit;
+    const vSeated = vs ? THREE.MathUtils.clamp(sit, 0, 1) : 0;
+    const vSit = vomit * vSeated;
+    const vStand = vomit - vSit;
+    // Standing, the hump rides up the back and the thrust drops the head; seated, the hump curls
+    // the back forward and the thrust pushes the head out
+    const vArchStand = vArch * (1 - vSeated);
+    const vThrustStand = vThrust * (1 - vSeated);
     // Fast effort shudder through the thrust
     const vShudder = Math.sin(inp.time * 62) * vThrust * (vb.mega ? 1.6 : 1);
     // Scaredy Pee: startle arch, squat, bury-kicks, and a nervous tremble for the whole aura
@@ -2005,7 +2317,7 @@ export class QuadrupedGlbRig {
     // -------------------------------------------------------------------------
     // B. Whole-body posture (root): sit, eat, crouch, jump, lean
     // -------------------------------------------------------------------------
-    const sitPitch = 0.86 * sit - 0.06 * inp.midSitTrans;
+    const sitPitch = (this.profile.sitPitch ?? 0.86) * sit - 0.06 * inp.midSitTrans;
     const eatPitch = -0.2 * eat;
     // Jump: hold the height change from the coil through the flight (target z resets on landing)
     if (air < 0.05) this.jumpRiseLatched = THREE.MathUtils.clamp(inp.jumpRise, -1, 1);
@@ -2026,7 +2338,9 @@ export class QuadrupedGlbRig {
     const jumpPitch = coilPitch + flightPitch * air - 0.1 * land;
     const actionPitch = (isScratching || isThrowing ? 0.05 : 0) * (1 - sit);
     // Hairball heave: chest dips toward the floor, lurching forward with every thrust
-    const vomitPitch = -0.07 * vomit - 0.07 * vThrust + 0.03 * vArch;
+    // Seated: the whole sitting body leans forward over the front paws
+    const vomitPitch =
+      -0.07 * vStand - (vs?.lean ?? 0) * vSit - 0.07 * vThrustStand - 0.035 * vThrust * vSeated + 0.03 * vArch;
     // Scared pee: rear drops into a squat (nose up); the startle rears up a touch
     const peePitch =
       0.3 * pSquat * (1 - sit) -
@@ -2066,7 +2380,7 @@ export class QuadrupedGlbRig {
         0.02 * inp.midSitTrans -
         0.07 * loaf -
         0.025 * eat -
-        0.055 * vomit -
+        0.055 * vStand -
         0.015 * vThrust +
         0.004 * vShudder -
         0.085 * pSquat * (1 - sit) +
@@ -2097,9 +2411,9 @@ export class QuadrupedGlbRig {
     // Hairball hunch: the back humps up between heaves and flattens on each thrust
     // Startle: the classic Halloween-cat arch
     const spineFlex0 =
-      0.11 * gallopFlex + 0.09 * airFlex + 0.06 * sit + 0.62 * vArch + 0.36 * pStartle + 0.3 * hPuff + 0.44 * yArch;
+      0.11 * gallopFlex + 0.09 * airFlex + (0.06 - (this.profile.sitUpright?.spineCurl ?? 0)) * sit - (vs?.hunch ?? 0) * vSit + 0.62 * vArchStand + 0.36 * pStartle + 0.3 * hPuff + 0.44 * yArch;
     const spineFlex1 =
-      -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit - 0.88 * vArch - 0.52 * pStartle -
+      -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit - 0.88 * vArchStand - 0.52 * pStartle -
       0.42 * hPuff - 0.62 * yArch;
     // Rampage: chest thrown back while heaving overhead, curled over the slam
     const rSpine = (0.16 * rRaise - 0.22 * rSlam) * rStand;
@@ -2171,7 +2485,7 @@ export class QuadrupedGlbRig {
     }
 
     const idleTilt =
-      Math.sin(inp.time * 1.45 + inp.playerId * 2.1) * 0.075 * sit * (1 - heal) +
+      Math.sin(inp.time * 1.45 + inp.playerId * 2.1) * 0.075 * sit * (1 - heal) * (1 - vomit) +
       Math.sin(inp.eatPhase * Math.PI) * 0.06 * eat +
       healHeadRoll * heal +
       0.32 * dazeRoll +
@@ -2181,12 +2495,12 @@ export class QuadrupedGlbRig {
       0.22 * yHeadYaw +
       0.055 * yWarble;
     const idleLookYaw =
-      Math.sin(inp.time * 0.95 + inp.playerId * 1.7) * 0.12 * sit * (1 - heal);
+      Math.sin(inp.time * 0.95 + inp.playerId * 1.7) * 0.12 * sit * (1 - heal) * (1 - vomit);
     // Keep the gaze level while the body rocks, pitches into a sit or bows to a treat
     const stabilize = -(bodyPitch - eatPitch) * 0.85 - (spineFlex0 + spineFlex1) * 0.75;
     // Hairball: neck stretched low and forward, thrusting down with each heave; gulps in the warning
     const vomitNeck =
-      -0.75 * vomit - 0.4 * vThrust + 0.15 * vArch - 0.16 * vGulp - 0.42 * hThrust + 0.04 * hRage +
+      -0.75 * vStand - 0.4 * vThrustStand + 0.15 * vArchStand - 0.16 * vGulp - 0.42 * hThrust + 0.04 * hRage +
       0.22 * yHeadLift - 0.16 * yPuff + 0.045 * yWarble -
       // Hunt: head pushed low and forward toward the prey
       0.2 * hStalk -
@@ -2205,14 +2519,16 @@ export class QuadrupedGlbRig {
       (0.16 * riseUp - 0.2 * riseDown) * crouch +
       keyed(airU, AIR_KEYS, [0.16 * riseUp - 0.2 * riseDown, 0.04, -0.04, -0.16, -0.12]) * air;
     const headPitch =
-      idleChinUp +
+      idleChinUp -
+      (this.profile.sitUpright?.headDown ?? 0) * sit +
       jumpLook +
       (isScratching ? -0.1 : isThrowing ? -0.06 : 0) -
       0.3 * eat +
       lickHeadPitch * 0.8 * eat +
       healHeadPitch * 0.75 * heal +
-      // Nose kept pointing forward so the open mouth faces the floor ahead
-      (0.26 * vomit + 0.12 * vThrust + 0.1 * vGulp + 0.05 * vShudder) +
+      // Nose kept pointing forward so the open mouth faces the floor ahead (seated: the head
+      // undoes the neck-root tip, so `headPitch` is the nose's own tilt)
+      (0.26 * vStand + ((vs?.headPitch ?? -0.2) - (vs?.neckPitch ?? -1.4)) * vSit + 0.12 * vThrust + 0.1 * vGulp + 0.05 * vShudder) +
       0.18 * pStartle +
       0.04 * pQuiver +
       // Hiss: nose up so the open mouth faces the victim; smug chin-up afterwards
@@ -2251,6 +2567,15 @@ export class QuadrupedGlbRig {
       // Yowl: sweeping side-to-side cat-fight stare + slight counter-turn against the side-on body
       0.38 * yHeadYaw -
       0.18 * yPuff * (inp.playerId === 0 ? 1 : -1);
+    // Seated heave: the neck root tips down and forward, then the neck stretches so the head
+    // reaches out (a little further on every thrust)
+    if (this.headReach && vSit > 0.001) {
+      this.rotModel(this.headReach.bone.parent as THREE.Bone, (vs?.neckPitch ?? -1.4) * vSit, 0, 0);
+      // The head draws back a little as each heave winds up, then lunges out on the thrust
+      const reach = (vs?.reach ?? 1.6) * vSit * (1 + 0.35 * vb.thrust - 0.12 * vb.arch);
+      this.headReach.bone.position.multiplyScalar(1 + reach);
+      this.headReach.bone.updateMatrixWorld(true);
+    }
     this.rot(B.neck, neckPitch, headYaw * 0.45, 0);
     this.rot(B.head, headPitch, headYaw * 0.55, idleTilt + 0.2 * vb.shake * vomit);
     // Expressive airplane ears ("飞机耳") during yowl / hiss / startle when individual ear bones exist
@@ -2357,6 +2682,7 @@ export class QuadrupedGlbRig {
       let dx = 0;
       let dy = 0;
       let flex = 0;
+      let toeFlat = 0;
       if (p < duty) {
         // Stance: paw locked to the floor while the body travels over it
         const u = p / duty;
@@ -2389,8 +2715,9 @@ export class QuadrupedGlbRig {
           flex += -0.6 * hLeap + 0.25 * hSlap;
         }
       } else {
-        dx += 0.095 * sit + 0.01 * loaf - 0.02 * crouch - 0.015 * vomit;
-        flex += 0.55 * vomit + 0.15 * vArch;
+        dx += (this.profile.sitUpright?.hindForward ?? 0.095) * sit + 0.01 * loaf - 0.02 * crouch - 0.015 * vomit;
+        dy += (this.profile.sitHindLift ?? 0) * sit;
+        flex += 0.55 * vStand + 0.15 * vArchStand;
         // Pee squat: hocks fold down, paws step forward under the belly; startle locks them stiff
         dx += 0.075 * pSquat * (1 - sit);
         flex += 1.3 * pSquat * (1 - sit) - 0.2 * pStartle + 0.15 * scared - 0.2 * hPuff;
@@ -2405,10 +2732,12 @@ export class QuadrupedGlbRig {
         dx -= 0.015 * wGallop * amp;
         // Sitting: hock settles onto the floor behind the paw
         // Coil: hocks sink toward the floor to load the haunches
-        flex += 1.15 * sit * (def.sitFlexScale ?? 1) + 0.35 * loaf + 0.85 * crouch;
+        const flatFlex = 1.15 * sit * (def.sitFlexScale ?? 1) + 0.35 * loaf + 0.85 * crouch;
+        flex += flatFlex;
         // Upright: flat-footed like a bear, paws a little wider and under the hips
         dx += 0.03 * rStand;
         flex += 0.45 * rStand;
+        toeFlat = (flatFlex + 0.45 * rStand + 1.3 * pSquat * (1 - sit)) * (1 - air);
         if (hu) {
           // Hunt — wiggle: hind paws treading in place; leap: pushing off, extended back
           const tread = hWiggle * 0.02 * Math.max(0, Math.sin(inp.time * 26 + (def.side > 0 ? 0 : Math.PI)));
@@ -2422,7 +2751,16 @@ export class QuadrupedGlbRig {
       leg.target.x += dx;
       leg.target.y += dy;
       if (def.front && sit > 0.001) {
-        leg.target.z *= 1 - 0.22 * sit;
+        const su = this.profile.sitUpright;
+        // Front paws come in under the chest (side by side for the upright sit)
+        leg.target.z = su
+          ? THREE.MathUtils.lerp(leg.target.z, this.frontMidZ + def.side * su.frontPawHalfGap, sit)
+          : leg.target.z * (1 - 0.22 * sit);
+        if (su) {
+          // Straight, near-vertical front legs: plant the paws just ahead of the shoulders
+          leg.a.getWorldPosition(this.vTmp).applyMatrix4(this.mInv.copy(this.mSceneWorld).invert());
+          leg.target.x = THREE.MathUtils.lerp(leg.target.x, this.vTmp.x + (su.frontPawAhead ?? 0.04), sit);
+        }
       }
       // Pouncing: both front paws come together onto the dot
       if (def.front && (hLeap > 0.001 || hSlap > 0.001)) {
@@ -2469,6 +2807,7 @@ export class QuadrupedGlbRig {
       }
       leg.dx = dx;
       leg.flex = flex;
+      leg.toeFlat = toeFlat;
       this.solveLeg(leg, sit);
     }
     for (const { def, hip } of this.singleBoneLegs) {
@@ -2482,6 +2821,12 @@ export class QuadrupedGlbRig {
       const airSwing = keyed(airU, AIR_KEYS, [0.35, -0.55, -0.25, 0.35, 0.15]) * air;
       this.rot(hip.name, sitTuck + swing + airSwing, 0, 0);
       hip.scale.setScalar(1 - 0.22 * tuck);
+    }
+    // Upright sit: tail laid on the floor, wrapped around the haunch toward the front paws
+    const su = this.profile.sitUpright;
+    const tailWrapW = sit * tailStraight * (1 - air) * (1 - vStand);
+    if (su && tailWrapW > 0.001) {
+      this.wrapTailOnFloor(su, sitCurlSide, tailWrapW, idleFlick * 1.5);
     }
     this.updateScratcher(rp, dt);
     this.updateLaserGrip(lHold);
