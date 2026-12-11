@@ -126,28 +126,59 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 5. Maodie (Third Stylized Real-Life Cat)
+## 5. Maodie (Third Real-Life Cat — Photorealistic v3 HD v3.5 Rebuild)
 
-**Maodie** was built with the same stylized plush/vinyl-toy pipeline (`src/render3d/catGlbRig.ts` + `src/render3d/maodieGlb.ts`), preserving the owner photo's iconic folded airplane ears, round dome skull, wide cream cheeks, deep amber-brown eyes, and stoic expression while generating a matching apricot-cream mackerel tabby plush body and upright ringed tail.
+**Maodie** v3 uses the same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR** pipeline as Maki v2 and Milky v3, replacing the v2 HD v3.1 model whose portrait looked soft and low-detail (pale smeared texture, plus a visible "collar" seam where a 27° skull-only yaw correction met the neck). It keeps his folded airplane ears, round dome skull, puffy cheeks, amber stoic glare, and sandy-apricot mackerel tabby coat. Driven by the shared `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) and the per-cat profile in `src/render3d/maodieGlb.ts`.
 
-### Provenance (Tripo Studio MCP)
+### Provenance (Tripo Studio MCP — v3 HD v3.5 Rebuild)
 - **Reference photo:** `references/cats/maodie/reference.jpg`.
-- **Stylized concept & cutout:** `references/cats/maodie/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/maodie/preprocessed/maodie_v1_padded.png`, `1124×1124`).
-- **Portrait:** `public/models/maodie-portrait.png` (`350×300` transparent studio render of Maodie sitting upright).
+- **Concept:** `concepts/concept_v2_realistic.jpg` (front-3/4 studio photo) → whisker-free edit via `agy` / Nano Banana (`concepts/concept_v3_realistic_nowhisker.png`, same cat, pose, and expression; all muzzle and eyebrow whiskers removed) → Apple Vision cutout, square-padded to `856×856` (`preprocessed/maodie_v3_nowhisker_padded.png`). An alternate edit with the head turned to follow the body (`concepts/concept_v3b_realistic_nowhisker_aligned.png`) was rejected because it softened his stoic expression.
+- **Portrait:** `public/models/maodie-portrait.png` (`700×600` Retina transparent Blender Cycles render with procedural fur, sitting upright facing camera; see *Portrait Rendering* below).
 
-| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset ID |
+| Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
-| **1. Smart Mesh + PBR** | `tripo_image_to_model` | `family: "smart_mesh"`, `model_version: "Nexus-v2.0-20260801"`, `quad: false`, `face_limit: 25000`, `symmetry: true`, `texture: true`, `texture_quality: "standard"`, `pbr: true`, `delight: true` | `01a25a1d-9392-770e-bc5c-68fc33dff7a7` | **Base Model ID:** `01a25a1f-3b6e-7111-9538-091ee487d850` |
-| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25a20-8979-7178-964d-e9ac5159a2a2` | **Rigged Model ID:** `01a25a21-6152-7699-8742-4c47a81bbe38` (native Meshopt `.glb`, downloaded directly to `public/models/maodie.glb`) |
+| **1. HD Mesh + 4K PBR** | `tripo_image_to_model` | `family: "hd"`, `model_version: "v3.5-20261108"`, `geometry_quality: "standard"`, `face_limit: 50000`, `texture: true`, `texture_quality: "detailed"` (4K), `pbr: true`, `delight: true` | `01a263c5-18c1-7931-ae86-696a511baec2` | **Base Model ID:** `01a263c7-188b-7149-99b8-b3867769a082` |
+| **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a263c8-6b94-7d7c-a79d-6f6376124e01` | **Rigged Model ID:** `01a263c8-faa6-7831-996f-a5134e092c54` |
+| **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "maodie"` | `01a263ca-5393-791e-83b1-f46199168701` | **Export ID:** `01a263ca-7738-75cb-bec8-139a45e9b0b5` |
+| **4. Whisker strip** | local (glTF-Transform) | 2,048 triangles removed | — | `public/models/maodie.glb` |
+
+### Whisker Removal (Tripo HD v3.5 Quirk)
+HD v3.5 sculpted thick white whisker and eyebrow-whisker strands even though the input image was whisker-free. On ginger fur they read as noodles, so they were cut from the exported GLB:
+1. **Detect:** for every head vertex (`x > 0.2`, `y > 0.35` after `rotY`), cast a ray inward along the negative normal against the head triangles to get a local shape-diameter thickness. Whisker strands are `< 0.012` units thick; face, muzzle, and folded ears are thicker.
+2. **Select:** triangles with at least 2 of 3 vertices under `0.012`, kept only when the connected thin patch has `≥ 25` triangles (this skips tiny specks on the folded-ear rim). Requiring only 1 thin vertex opened holes in the muzzle and ear, so don't.
+3. **Bake:** drop those triangles from the single primitive's index buffer with `@gltf-transform/core` + `meshoptimizer` (vertices untouched, re-written with `EXT_meshopt_compression` + `KHR_mesh_quantization`). Result: `49,782 → 47,734` triangles, `6.1 MB`. Small white stubs remain at the whisker pads, which read as natural whisker-pad fur at card size.
 
 ### Asset & Rig Specifications (`public/models/maodie.glb`, `src/render3d/maodieGlb.ts`)
-- **File & Geometry:** `2.8 MB` (`2,928,512` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25a1d-9392-770e-bc5c-68fc33dff7a7`), `22,378` vertices, `25,956` triangles, `37` bones, no baked clips.
-- **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.869]` (folded-ear crown `0.688`, tail tip `0.869`), `Z ∈ [-0.187, +0.187]`; already faces **`+X`** (`rotY = 0`).
-- **Scale & Shading Tuning:** `MAODIE_LOCAL_SCALE = 58`, `MAODIE_KO_LIFT = 0.178 * 58`, `sitFrontReach = 0.20`, `sitDrop = 0.235`, `bodyPivotY = 0.39`, `koPivotDrop = 0.34`, dielectric roughness `0.82`, linear albedo lift `RGB(1.16, 1.16, 1.16)`, `disableMipmaps: true`. The generated 3D head is already plump and spherical in side profile, so no `faceRound` vertex override is required.
-- **Verified Bone Quirks:**
-  - `tripoHead_0` is the upper-chest bridge carrying both front legs and `tripoHead_1`, while `tripoHead_1` is the combined neck/skull pivot carrying all facial bones (`bone_4..16`, `tripoHead_2..3`). Mapping `spine1 = tripoHead_0`, `neck = head = tripoHead_1`, and `nose = bone_7` keeps gaze stabilization decoupled from the front legs and anchors the licking tongue cleanly at the mouth.
-  - Both front legs (`tripo0_Left_Limb_0..3`, `tripo0_Right_Limb_0..3`) are 4-bone `[scapula, shoulder, elbow, wrist]` chains omitting a terminal toe bone (paw vertices are skinned to the wrist `*_3`), so `QuadrupedGlbRig` enables `hasScap = true` when a 4-bone front chain provides `virtualTipOffset: [0.05, -0.0497, ±0.003]`.
-  - Both hind legs (`tripo1_Left_Limb_0..3`, `tripo1_Right_Limb_0..3`) and tail (`tripoTail_0..3`) are complete symmetric chains.
+- **File & Geometry:** `6.1 MB`, `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh, `31,267` vertices, `47,734` triangles, `4096×4096` BaseColor / Normal / Roughness-Metallic PBR maps, no baked clips.
+- **Orientation:** the GLB faces **`-Z`** with a dead-straight spine; `rotY = -π/2` aligns it to `+X`. Aligned spans: `X ∈ [-0.5, 0.5]`, `Y ∈ [0, 0.909]` (dome crown `~0.74`, tail tip `0.909`), `Z ∈ [-0.211, 0.211]`.
+- **Head turn:** the source photo has his head turned ~55° toward the camera. `headRestYaw = 1.0` with the new `headRestYawNeckShare = 0.7` puts 70% of the correction on the neck (`tripoHead_0`) and 30% on the skull (`tripoHead_3`). That swings the head back over the chest without the collar seam that a skull-only rotation produced. Higher neck shares (0.9) push the head past center and open a seam on the other side.
+- **Scale & Shading:** `MAODIE_LOCAL_SCALE = 55` (dome crown `~40.7`, level with v2), `MAODIE_KO_LIFT = 0.19 * 55`, `bodyPivotY = 0.42`, `sitFrontReach = 0.1`, `sitDrop = 0.22`, `koPivotDrop = 0.34`, roughness `0.86`, `normalScale = 0.9`, albedo lift `1.05`, `disableMipmaps: true`.
+- **Verified Bone Map:**
+  - Spine: `spine0 = tripoSpine_1`, `spine1 = tripoSpine_3`; `tripoSpine_5` is the chest bridge carrying both front legs and the neck.
+  - Neck / head / nose: `tripoHead_0` / `tripoHead_3` / `tripoHead_4`. The folded ears have no usable bones, so `earL` / `earR` stay unmapped.
+  - Front legs are 5-bone `[scapula, shoulder, elbow, wrist, paw]` chains: FL (`-Z`) = `tripoSpine_6` (mislabeled scapula) + `tripo0_Left_Limb_0..3`; FR (`+Z`) = `bone_31` + `tripo0_Right_Limb_0..3`.
+  - Hind legs are complete 4-bone chains hanging from `tripoRoot`: HL (`-Z`) = `tripo1_Left_Limb_0..3`, HR (`+Z`) = `tripo1_Right_Limb_0..3`.
+  - Tail: `tripoTail_0..6` (7 bones; `bone_5 -> bone_6` is the tail root, unmapped). `bone_48..50` is a small belly flap, unmapped.
+
+### Portrait Rendering (Blender 5.3 Cycles + Procedural Fur)
+`public/models/maodie-portrait.png` is a ray-traced Cycles render with real hair strands (the other cats' portraits are still WebGL renders). Scripts and the saved scene live in `references/cats/maodie/blender/` (`render_portrait.py`, `maodie_portrait.blend`, `README.txt` with the exact command).
+1. **Pose:** `dev-harness/export-pose.mjs` (local) loads the game's `QuadrupedGlbRig`, settles the sit pose (`sit = 1`, 240 frames, `jumpAirU = 0`; a non-zero value puts the rig into flight keys), and bakes the skinned mesh into a static GLB in aligned model units. The render therefore uses the exact in-game posture, including the rest-pose head correction.
+2. **Mesh repair (in Blender):**
+   - weld UV-seam duplicate vertices;
+   - fan-fill the 16 holes left by the whisker strip, with UVs blended from the rim;
+   - strongly smooth around the whisker-pad holes, using a small radius at the eyebrows so the eyes aren't touched;
+   - smooth a band at the head/neck junction.
+3. **Materials:** a matte Principled BSDF with the 4K albedo (saturation ×1.25), normal map, roughness `0.8`, specular `0.15`, light subsurface, and **no sheen**. A clear glass cornea sphere (IOR `1.05`) sits over each eye; eyes are found from the dark pupil texels. These give the catchlights.
+4. **Fur:** about 450k short (~`6 mm`) hair curves generated in numpy rather than a particle system, which kept rescaling `hair_length`.
+   - Strands are area-weighted over the surface, with none on the eyes or nose.
+   - Each strand gets the albedo color at its root. They're combed toward the tail and down, with slight droop and jitter.
+   - Strands are shorter on the face and paws, and longer as a neck ruff that hides the head-turn crease.
+   - They're shaded with a **matte** Principled BSDF (roughness `0.9`, specular `0.15`). The fur only softens the silhouette; the photo-derived texture carries the realism, the same reason `maki-portrait.png` reads as real.
+5. **Light and camera:** soft studio area lights (key and fill at full strength, rims at 40%, top), dim gray world, transparent film, AgX Medium High Contrast at exposure `-0.85`. The camera matches the WebGL portrait setup (`+X`, `fov 22°`, `8°` elevation, `f/11`). Rendered at `1400×1200`, 256 samples on Metal GPU, then downscaled to `700×600`.
+
+> **Avoid glossy fur.** A first pass used the Principled Hair BSDF (roughness `0.35`, coat `0.2`), about 900k 9 mm strands, sheen `0.35`, and full-strength rim lights. Every strand caught a highlight, so the coat read as oily or wet. Real short cat fur is matte. Rejected variants are kept in `references/cats/maodie/blender/variants_vs_maki.png`.
+
+The WebGL harness (`dev-harness/portrait.{html,ts}`) still reproduces the original `maki-portrait.png` framing (`dist = 200`, `ty = 39.5`, exposure `0.95`) if a quick non-Cycles render is needed.
 
 ---
 

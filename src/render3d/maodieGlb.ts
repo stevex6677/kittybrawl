@@ -9,59 +9,73 @@ import {
 
 /**
  * Scale of maodie.glb inside PlushCat3D.poseRoot (which itself scales by CAT_SCALE = 1.31).
- * Maodie spans 1.000 model units nose-to-tail-tip along +X, 0.688 units to the folded-ear dome
- * crown, and 0.869 units to the upright ringed tail tip (vs Milky's 0.710 ear tips / 0.801 tail
- * at scale 60, and Maki's 0.751 / 0.847 at scale 57). Scale 58 aligns Maodie's body volume and
- * head crown height with Milky & Maki.
+ * Maodie v3 (photorealistic HD v3.5 rebuild) spans 1.000 model units nose-to-tail along +X,
+ * ~0.74 units to the round dome crown, and 0.909 units to the upright ringed tail tip.
+ * Scale 55 keeps his dome crown (~40.7) level with the v2 model and beside Milky and Maki.
  */
-export const MAODIE_LOCAL_SCALE = 58;
+export const MAODIE_LOCAL_SCALE = 55;
 
 /**
  * poseRoot lift (poseRoot-local units, multiplied by baseS in PlushCat3D) that rests
  * Maodie's flank on the floor once the KO roll has turned him 90 degrees onto his side.
  */
-export const MAODIE_KO_LIFT = 0.178 * MAODIE_LOCAL_SCALE;
+export const MAODIE_KO_LIFT = 0.19 * MAODIE_LOCAL_SCALE;
 
 /**
- * Bone names in maodie.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates:
- * - `tripoRoot` sits at floor origin `(0, 0.026, 0)` and parents `tripoSpine_0`, `tripo1_Left_Limb_0`,
- *   `tripo1_Right_Limb_0`, and `tripoTail_0`.
- * - Spine / Chest / Head:
- *   - `tripoSpine_0` `(-0.064, 0.393, 0)` -> `tripoHead_0` `(+0.213, 0.417, 0)` (upper-chest bridge
- *     carrying BOTH front legs and `tripoHead_1`) -> `tripoHead_1` `(+0.287, 0.491, 0)` (neck/skull
- *     base carrying all face, folded-ear, eye, and muzzle bones).
- *   - Mapping `spine1 = tripoHead_0` and `neck = head = tripoHead_1` ensures head gaze stabilization
- *     never tilts the front legs, while spine flex naturally rocks the chest.
- *   - `bone_13` sits at the nose tip `(+0.455, 0.503, 0)` (verts `x ∈ [0.490, 0.500]`).
- * - Front legs (4-bone chains omitting terminal toe; paw vertices are skinned to the wrist `*_3`):
- *   - FL (`-Z`): `tripo0_Left_Limb_0..3` [scapula, shoulder, elbow, wrist] + `virtualTipOffset`
- *   - FR (`+Z`): `tripo0_Right_Limb_0..3` [scapula, shoulder, elbow, wrist] + `virtualTipOffset`
- * - Hind legs (complete 4-bone chains):
- *   - HL (`-Z`): `tripo1_Left_Limb_0..3` [hip, knee, hock, toe]
- *   - HR (`+Z`): `tripo1_Right_Limb_0..3` [hip, knee, hock, toe]
- * - Tail: `tripoTail_0..3` (base to upright ringed tip).
+ * Bone names in maodie.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates.
+ * The GLB faces -Z; `rotY = -PI/2` aligns it to +X forward (+Z = cat's right).
+ * - `tripoRoot` sits at floor origin and parents both hind legs, the pelvis `tripoSpine_0`,
+ *   the tail base `bone_5 -> bone_6`, and a small belly flap chain (`bone_48..50`, unmapped).
+ * - Spine: `tripoSpine_0` (pelvis) -> `tripoSpine_1..4` -> `tripoSpine_5` (chest bridge carrying
+ *   both front legs and the neck).
+ * - Neck / Head / Nose: `tripoHead_0` (neck) -> `tripoHead_1` -> `tripoHead_2` (chin) ->
+ *   `tripoHead_3` (skull) -> `tripoHead_4` (nose tip). The source photo has his head turned ~55°
+ *   toward the camera; `headRestYaw = 1.0` straightens it, 70% on the neck and 30% on the skull,
+ *   so the head swings back over the chest without a collar seam.
+ * - Folded ears have no usable bones (`earL` / `earR` left unmapped).
+ * - Front legs (5-bone `[scapula, shoulder, elbow, wrist, paw]` chains; `*_4` toe tips ride along):
+ *   - FL (`-Z`): `tripoSpine_6` (mislabeled scapula), `tripo0_Left_Limb_0..3`
+ *   - FR (`+Z`): `bone_31` (scapula), `tripo0_Right_Limb_0..3`
+ * - Hind legs (complete 4-bone `[hip, knee, hock, paw]` chains):
+ *   - HL (`-Z`): `tripo1_Left_Limb_0..3`
+ *   - HR (`+Z`): `tripo1_Right_Limb_0..3`
+ * - Tail: `tripoTail_0..6` (7-bone upright ringed tail).
+ *
+ * Tripo HD v3.5 sculpts whiskers as thick white strands even from a whisker-free input; they were
+ * cut out of the shipped GLB (see docs/cat-3d-modeling.md, Maodie section).
  */
 export const MAODIE_PROFILE: QuadrupedGlbProfile = {
   id: 'maodie',
   modelFile: 'models/maodie.glb',
   localScale: MAODIE_LOCAL_SCALE,
   koLift: MAODIE_KO_LIFT,
-  rotY: 0,
-  // Warm cream/apricot tabby coat stays crisp and cozy without washing out the pale muzzle & paws
-  albedoLift: [1.16, 1.16, 1.16],
+  rotY: -Math.PI / 2,
+  headRestYaw: 1.0,
+  headRestYawNeckShare: 0.7,
+  albedoLift: [1.05, 1.05, 1.05],
+  roughness: 0.86,
+  normalScale: 0.9,
   disableMipmaps: true,
-  bodyPivotY: 0.39,
-  sitFrontReach: 0.20,
-  sitDrop: 0.235,
+  bodyPivotY: 0.42,
+  sitFrontReach: 0.1,
+  sitDrop: 0.22,
   koPivotDrop: 0.34,
   bones: {
     root: 'tripoRoot',
-    spine0: 'tripoSpine_0',
-    spine1: 'tripoHead_0',
-    neck: 'tripoHead_1',
-    head: 'tripoHead_1',
-    nose: 'bone_7',
-    tail: ['tripoTail_0', 'tripoTail_1', 'tripoTail_2', 'tripoTail_3'],
+    spine0: 'tripoSpine_1',
+    spine1: 'tripoSpine_3',
+    neck: 'tripoHead_0',
+    head: 'tripoHead_3',
+    nose: 'tripoHead_4',
+    tail: [
+      'tripoTail_0',
+      'tripoTail_1',
+      'tripoTail_2',
+      'tripoTail_3',
+      'tripoTail_4',
+      'tripoTail_5',
+      'tripoTail_6',
+    ],
   },
   legDefs: [
     {
@@ -69,12 +83,12 @@ export const MAODIE_PROFILE: QuadrupedGlbProfile = {
       front: true,
       side: -1,
       chain: [
+        'tripoSpine_6',
         'tripo0_Left_Limb_0',
         'tripo0_Left_Limb_1',
         'tripo0_Left_Limb_2',
         'tripo0_Left_Limb_3',
       ],
-      virtualTipOffset: [0.05, -0.0497, -0.003],
       offsets: [0, 0, 0],
     },
     {
@@ -82,12 +96,12 @@ export const MAODIE_PROFILE: QuadrupedGlbProfile = {
       front: true,
       side: 1,
       chain: [
+        'bone_31',
         'tripo0_Right_Limb_0',
         'tripo0_Right_Limb_1',
         'tripo0_Right_Limb_2',
         'tripo0_Right_Limb_3',
       ],
-      virtualTipOffset: [0.05, -0.0497, 0.003],
       offsets: [0.5, 0.5, 0.1],
     },
     {
