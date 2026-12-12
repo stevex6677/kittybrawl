@@ -19,7 +19,7 @@ This document records how **Milky** was modeled, rigged, animated, and integrate
 
 ---
 
-## 2. How Milky v3 (Current Model — Photorealistic HD v3.5 Rebuild) Was Built
+## 2. How Milky v3 (Photorealistic HD v3.5 Rebuild; In-Game Until v8, See §3b) Was Built
 
 Following the exact same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR + `rotY` / `headRestYaw`** pipeline used for **Maki v2**, **Milky v3** replaces the pale smooth vinyl-toy v2 model with a **photorealistic 37K-triangle / 4K-PBR sculpt** built from all four owner reference photos (`IMG_2380.jpg`, `IMG_2381.jpg`, `IMG_2382.jpg`, `IMG_0833.heic` / `ref_photo_face.jpg`). Compared to Smart Mesh P2 (which stylized/distorted facial features), **HD v3.5** faithfully preserves Milky's sweet realistic face, golden-olive-green eyes, terracotta nose, muted dusty-pink inner ears, sculpted short-hair fur strands, and deep dark charcoal-slate mackerel tabby coat.
 
@@ -98,6 +98,79 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
    - `0.36s` front-leg claw swipe (`applySwipe` + world-space 4-claw emitters `populateClawTipsWorld`) and `0.34s` toy-spring throw (`applyThrow` + `populateThrowPawWorld`) layered onto the striking front leg.
    - Glossy wet-pink articulated tongue (`lickTongueGroup`) anchored to `bone_23` (nose) with a ~4 laps/sec licking cycle.
    - KO side-flop (`updateKo`) shifts the torso over the roll pivot and droops head, limbs, and tail.
+
+---
+
+## 3b. Milky v8 — Standard Skeleton + Keyframed Clips (Current In-Game Model)
+
+Since 2026-12, in-game Milky loads **`public/models/milky-anim.glb`** instead of `milky.glb`. The v3 model (§2–3) and its files are kept unchanged: `milky.glb` stays in the repo, and the **Choose Your Cats** card still uses the static `milky-portrait.png`. v8 replaces Tripo's auto-rig with a hand-built cat skeleton and plays **keyframed clips** for sitting, walking/running and the claw swipe. All other states (jump, KO, Hairball Storm, eating, grooming, getting hit…) stay procedural.
+
+### Why a new mesh and skeleton
+
+Stress poses (sit, paw at head height, standing on the hind legs, 60° head turn, big tail bend) on the old mesh showed that Tripo's auto-rig tore the skin: **1,639 / 2,553 / 2,485 edges stretched past 2.5×** for sit / paw-up / stand, vs **227 / 1,153 / 1,015** with the new skeleton on the same mesh. The v3 sculpt also stands with its legs merged, so it was regenerated:
+
+1. **Concept** (Nano Banana via agy): Milky standing in a neutral rig pose with all four legs apart, front-3/4 view. Kept in `references/cats/milky/concepts/v8/`.
+2. **Tripo HD v3.5** image-to-model (`face_limit` 50,000, 4K PBR), task `01a26774-36b5-79fb-ab4b-9cce5075d999`, model `01a26775-3035-7111-95d5-c8c4cbd897b1`.
+3. **Rest pose** (`scripts/v8_01_rest_pose.py`): faces +X, seams welded (27,640 → 24,032 vertices), torso fitted level, ear tips scaled to `z = 0.92` (same height as v3, so `localScale` stays 47), and the head straightened iteratively (42.6° → 0.09°). The GLB therefore needs no `rotY` / `offsetZ` / `headRestYaw`.
+
+### Skeleton (`scripts/02_build_rig.py`, `kb_skeleton.py`)
+
+41 deform bones. `_L` = cat's left (−Z in three.js); there are no `.` characters, because three.js strips them from track names.
+
+| Part | Bones |
+|---|---|
+| Body | `root` (floor origin) → `pelvis` → `spine_01..05` → `neck_01` → `neck_02` → `head` |
+| Head | `jaw`, `nose`, `ear_01_L/R` → `ear_02_L/R` |
+| Front legs (on `spine_05`) | `front_scapula` → `front_upperarm` → `front_forearm` → `front_paw` → `front_toe` |
+| Hind legs (on `pelvis`) | `hind_thigh` → `hind_shin` → `hind_foot` → `hind_toe` |
+| Tail (on `pelvis`) | `tail_01..07` |
+
+- **Blender only:** IK targets at the wrists/hocks (the paw copies the target's rotation) and pole bones, with pole angles fitted so the rest pose doesn't move.
+- **Weights:** bone heat, then `scripts/03_weights.py` fixes `B,E,F,S,K`:
+  - ribcage skin behind the elbow moved off the arm;
+  - jaw, ear and tail-root capsules;
+  - root/nose weights merged into pelvis/head;
+  - local smoothing;
+  - smoothing after the 4-influence limit.
+- **Known limit:** at full reach (paw at head height, swat) the upper arm drags the chest skin. The upper arm sits inside the chest on every cat mesh, so a shoulder corrective or helper bone would be the next step.
+
+### Clips (`scripts/05_clips.py`)
+
+Each clip is posed every frame with the IK rig, and each deform bone's local transform is baked. All clips are in place. Swinging front legs are driven by an explicit wrist path (lift and trail back, then reach forward), with the paw's fold measured against the solved forearm (carpal flexion up to ~95°). Folding the paw relative to the ground instead made the paw look bent backwards at a run.
+
+| Clip | Length | What it does |
+|---|---|---|
+| `sit_idle` | 5.0 s loop @30 | Upright sit: paws together, tail wrapped on the floor toward the front paws. Two breaths, a long glance left, a short look down-right, a head tilt, one twitch per ear, tail-tip flicks. |
+| `walk` | 0.70 s loop @60 | Lateral-sequence walk (HL, FL, HR, FR):<br>• duty 0.64<br>• stride 0.344 model units<br>• heel peel and paw fold-back<br>• scapula swing<br>• hip roll/yaw<br>• tail up with a lagging sway |
+| `trot` | 25/60 s loop @60 | Diagonal trot, duty 0.46, stride 0.544. |
+| `gallop` | 0.30 s loop @60 | Transverse gallop:<br>• duty 0.30, stride 1.0<br>• spine ±7.5° gather/extend<br>• two flight phases<br>• ears back |
+| `swat_R` / `swat_L` | 0.40 s @60 | Cat-fight paw swat, not a boxing punch:<br>• weight shifts back, ears flatten<br>• paw cocks up by the chin, folded<br>• strikes out ahead of the face, pads forward<br>• rakes down and in, steps back into stance<br>Each side is posed from that leg's own joints. |
+
+### Export (`scripts/06_export.py` + glTF-Transform)
+
+- **Blender export:** IK/pole bones and constraints are removed. Each clip becomes one NLA track and is exported as one glTF animation (sampled at 60 fps). The roughness/metallic map is dropped, since the game overrides roughness and metalness.
+- **Optimize:** `gltf-transform resample` then `meshopt --level medium`. Result: `5.4 MB` (`EXT_meshopt_compression` + `KHR_mesh_quantization`), 27,639 vertices, 48,172 triangles, 4096² base colour + normal.
+
+### Runtime (`src/render3d/clipLayer.ts`, `catGlbRig.ts`)
+
+`QuadrupedGlbProfile.clips` opts a rig into keyframed clips. `MILKY_PROFILE` is currently the only user. The procedural pose is computed first; then `BoneClipLayer` samples the clips' track interpolants (no `AnimationMixer`) and slerps them onto the bones:
+
+- **Locomotion.** The walk/trot/gallop loops share one phase. Each neighbouring pair cross-fades between 15% and 55% of the way from one authored speed to the next. The phase advances by `distance / blended stride`, so planted paws don't skate. The weight is the procedural gait amplitude, which already fades out for jumps, eating, sitting, the Hairball Storm and so on. The turn lean and steering glance are re-applied on top of the clip.
+- **Sitting.** `sit_idle` is weighted by the sit amount, except while moving, eating, grooming, vomiting, airborne or in other skill poses. The procedural upright sit is still used during the 0.27 s sit-down blend and for the seated Hairball Storm.
+- **Claw swipe.** `swat_R` / `swat_L` are scrubbed by the 0.36 s scratch progress, with an envelope over the first 8% and last 16%.
+  - The striking leg is driven fully.
+  - The spine, head and tail are mostly driven, less while running.
+  - The other legs are driven only when standing still.
+  - The procedural `applySwipe` is skipped. Claw trails and hit timing still use the toe bone.
+- Clip-driven bone positions are restored to rest at the start of every frame, because the procedural rig only resets rotations.
+
+> To do the same for another cat, follow [cat-keyframe-rig-playbook.md](cat-keyframe-rig-playbook.md).
+
+### Verifying
+
+- **`dev-harness/anim.{html,ts}` + `anim-shot.mjs`** (local): contact sheets of the in-game rig. Rows are states (`stand`, `sit`, `sitdown`, `walk`, `trot`, `gallop`, `swat`, `swatL`, `swatrun`, `vomit`, `eat`, `heal`, `jump`, `ko`); columns are time samples; views are `side` / `q34` / `front` / `game`. The floor grid scrolls with the distance travelled, so foot skating shows up.
+- **Renders:** `references/cats/milky/blender/renders/clip_*.png` (Blender filmstrips) and `renders/game/sheet_*.png` (engine).
+- **Rebuild everything:** `05_clips.py` → `06_export.py` → `gltf-transform resample` + `meshopt` → copy to `public/models/milky-anim.glb`. Gait strides/speeds are printed by `05_clips.py` (`out/milky_v8_clips.json` → `gaits`) and must match `MILKY_PROFILE.clips.gaits`.
 
 ---
 
