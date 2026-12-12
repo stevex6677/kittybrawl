@@ -382,6 +382,8 @@ export interface KitchenItem {
   kind: KitchenKind;
   home: Vec2;
   homeZ: number;
+  /** Shared pickup point on the clear front edge of the counter. */
+  rackAccess?: Vec2;
   pos: Vec2;
   z: number;
   state: 'ready' | 'held' | 'windup' | 'air' | 'broken';
@@ -505,6 +507,14 @@ export interface PlayerState {
   springHoldTime: number;
   /** Current non-neutral stick direction during precision aim. */
   springAim: Vec2 | null;
+  /** Last non-neutral stick direction while aiming; survives a short stick release. */
+  aimMemory: Vec2 | null;
+  /** Remaining time (s) the remembered aim direction stays valid. */
+  aimMemoryTimer: number;
+  /** Remaining time (s) of post-throw movement protection. */
+  throwMoveLockTimer: number;
+  /** Launch direction of the last throw; a deliberate stick change ends the protection. */
+  throwMoveLockDir: Vec2 | null;
   /** Carried Toy Springs (starts at 2 per round, max 3; picked up off the floor on touch) */
   springs: number;
   /** Brief flash timer on the overhead spring pips when pressing Spring with 0 springs */

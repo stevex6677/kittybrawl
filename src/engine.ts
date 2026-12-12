@@ -1,5 +1,5 @@
 import {
-  CARRY_SPEED, DISH_DAMAGE_MULT, DISH_FLIGHT_TIME, DISH_RANGE_MULT, dishGuide, flyKitchenItem, heldDish,
+  CARRY_SPEED, DISH_DAMAGE_MULT, DISH_FLIGHT_TIME, DISH_RANGE_MULT, DISH_REFILL_TIME, dishGuide, flyKitchenItem, heldDish,
   kitchenItemsFor, nearestKitchenItem, PAN_DAMAGE, PAN_REACH_BONUS, touchesDish,
   releaseKitchenItem, resetKitchenItem, shardFraction, SHARD_RADIUS, TOSS_WINDUP,
 } from './kitchenItems';
@@ -271,6 +271,12 @@ const SPRING_SPAWN_CHANCE = 0.65;
 const MAX_FLOOR_SPRINGS = 3;
 const MAX_TOTAL_SPRINGS_IN_ARENA = 6;
 export const SPRING_AIM_DELAY = 0.16;
+/** How long a released stick keeps the last aim direction alive for a held throw. */
+export const AIM_MEMORY_TIME = 0.25;
+/** How long the still-held stick stays ignored after a throw. */
+export const THROW_MOVE_LOCK_TIME = 0.4;
+/** Stick deflection (rad) that counts as a deliberate direction change after a throw. */
+const THROW_MOVE_LOCK_TURN = (25 * Math.PI) / 180;
 /** Maximum one-time deviation from the manual guide when releasing a held throw. */
 const SPRING_RELEASE_MAX_TURN = (6 * Math.PI) / 180;
 const DART_RADIUS = 7;
@@ -596,6 +602,10 @@ export class GameEngine {
       dartCooldownTimer: 0,
       springHoldTime: 0,
       springAim: null,
+      aimMemory: null,
+      aimMemoryTimer: 0,
+      throwMoveLockTimer: 0,
+      throwMoveLockDir: null,
       springs: SPRING_START_COUNT,
       emptySpringFlashTimer: 0,
       emptySpringNoticeCooldown: 0,
@@ -729,6 +739,7 @@ export class GameEngine {
         p.skillPending = false;
         p.springHoldTime = 0;
         p.springAim = null;
+        this.clearAimState(p);
         p.peeTimer = 99;
         p.peeCooldown = 0;
         if (!skillForBreed(breed)) p.skillMeter = 0;
@@ -1051,7 +1062,9 @@ export class GameEngine {
       dart: false,
     }));
     this.simTime = 0;
-    this.furnitureSurfaces = getFurnitureSurfaces(this.arena);
+    // Reserve the back counter for fixed appliances and the playable plate rack.
+    this.furnitureSurfaces = getFurnitureSurfaces(this.arena).filter(({ obs }) =>
+      !['sink', 'range', 'pantry', 'fridge'].includes(obs.prop ?? ''));
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
     this.boxSpawnTimer = this.config.boxSpawnInterval * 0.7;
     this.propSpawnTimer = this.config.propSpawnInterval * 0.75;
@@ -1554,6 +1567,7 @@ export class GameEngine {
     if (p.hp <= 0) {
       p.springHoldTime = 0;
       p.springAim = null;
+      this.clearAimState(p);
       p.skillChargeTimer = 0;
       p.skillPending = false;
       p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
@@ -1650,6 +1664,7 @@ export class GameEngine {
       frame = { ...frame, meleePressed: false, meleeHeld: false, dartPressed: false, dartHeld: false };
       p.springHoldTime = 0;
       p.springAim = null;
+      this.clearAimState(p);
     } else if (p.kitchenItem && (p.kitchenItem.kind !== 'pan' || p.kitchenItem.state === 'windup')) {
       // Both paws are occupied. Paw cannot attack or interrupt a dish aim.
       frame = { ...frame, meleePressed: false, meleeHeld: false };
@@ -1934,6 +1949,11 @@ export class GameEngine {
     const fy = Math.sin(p.facingAngle);
     const friction = Math.max(0.05, this.config.friction);
 
+    // Plant the paws immediately so aiming from a narrow counter cannot walk the cat off it.
+    const throwingDish = !pan && (p.kitchenItem?.state === 'windup' ||
+      (heldDish(p) && (p.springHoldTime > 0 || spring === 'tap')));
+    // A throw just happened and the stick is still held along it: stay put for a moment.
+    const throwLocked = this.throwMoveLocked(p, frame, dt);
     if (casting || grabbed) {
       // The finale locks new inputs, but a leap committed during Rampage must reach its target.
       const finishLeap = !grabbed && p.skillActive === 'scratcher-rampage' && p.jumpPhase === 'airborne';
@@ -1946,8 +1966,8 @@ export class GameEngine {
       p.dashTimer = 0;
       p.vel.x = finishLeap ? p.jumpAirVel.x : 0;
       p.vel.y = finishLeap ? p.jumpAirVel.y : 0;
-    } else if (isHealing || spring === 'aim' || spring === 'throw') {
-      // Aim and grooming stop voluntary movement, never external knockback.
+    } else if (isHealing || throwingDish || throwLocked || spring === 'aim' || spring === 'throw') {
+      // Aim, grooming and the post-throw grace stop voluntary movement, never external knockback.
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
       p.selfVel.x = 0;
@@ -2413,6 +2433,7 @@ export class GameEngine {
     ) {
       if (p.springs > 0) {
         this.performDartAttack(p, spring === 'throw');
+        this.armThrowMoveLock(p, p.facingAngle);
       } else {
         p.emptySpringFlashTimer = 0.42;
         if (p.emptySpringNoticeCooldown <= 0) {
@@ -3219,6 +3240,8 @@ export class GameEngine {
         p.jumpPhase === 'airborne' || p.jumpPhase === 'crouch') return false;
     const item = nearestKitchenItem(this.arena, this.kitchenItems, p);
     if (!item) return false;
+    // After a northward jump, face back into the kitchen for a tap throw.
+    if (item.rackAccess && Math.sin(p.facingAngle) < -0.5) p.facingAngle = Math.PI / 2;
     p.kitchenItem = item;
     item.owner = p.id;
     item.state = 'held';
@@ -3238,11 +3261,11 @@ export class GameEngine {
     item.age = 0;
   }
 
-  private dishAim(p: PlayerState, precision: boolean) {
+  private dishAim(p: PlayerState, precision: boolean, baseAngle = p.facingAngle) {
     const range = this.config.dartRange * DISH_RANGE_MULT;
-    const aim = this.springLaunchAim(p, precision, range);
+    const aim = this.springLaunchAim(p, precision, range, baseAngle);
     if (aim.targetZ === null) return { angle: aim.angle, range, targetHeight: p.z, targetDistance: range };
-    const offset = p.facingAngle + aim.delta - aim.angle;
+    const offset = baseAngle + aim.delta - aim.angle;
     const along = aim.distance * Math.cos(offset);
     const lateral = Math.abs(aim.distance * Math.sin(offset));
     // Only shorten the arc for an enemy inside the shard corridor.
@@ -3272,7 +3295,7 @@ export class GameEngine {
     for (const item of this.kitchenItems) {
       item.age += dt;
       if (item.state === 'broken') {
-        if (item.age >= 8) resetKitchenItem(item);
+        if (item.age >= DISH_REFILL_TIME) resetKitchenItem(item);
         continue;
       }
       if (item.state === 'ready') {
@@ -3289,8 +3312,10 @@ export class GameEngine {
           continue;
         }
         if (item.state !== 'windup' || item.age < TOSS_WINDUP) continue;
-        const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision);
+        // The direction was fixed the moment Spring was released; the windup cannot be re-aimed.
+        const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision, item.angle);
         flightTime = item.age - TOSS_WINDUP + releaseKitchenItem(item, owner, aim);
+        if (item.kind !== 'pan') this.armThrowMoveLock(owner, item.angle);
         this.sounds.onDartThrow?.(this.soundAt(owner.pos, owner));
       } else if (item.kind !== 'pan' && !item.precision) {
         this.steerQuickThrow(item, owner, item.speed * Math.max(0, DISH_FLIGHT_TIME - item.age), dt);
@@ -3727,6 +3752,47 @@ export class GameEngine {
     return path;
   }
 
+  /** Forget every trace of a held aim and of the post-throw movement protection. */
+  private clearAimState(p: PlayerState): void {
+    p.aimMemory = null;
+    p.aimMemoryTimer = 0;
+    p.throwMoveLockTimer = 0;
+    p.throwMoveLockDir = null;
+  }
+
+  /**
+   * After a throw the stick is still pointing where the cat just aimed, so walking along it
+   * would undo the throw. Ignore that stick until it centres, turns, or the grace time runs out.
+   */
+  private armThrowMoveLock(p: PlayerState, angle: number): void {
+    p.throwMoveLockTimer = THROW_MOVE_LOCK_TIME;
+    p.throwMoveLockDir = { x: Math.cos(angle), y: Math.sin(angle) };
+  }
+
+  private throwMoveLocked(p: PlayerState, frame: PlayerControlFrame, dt: number): boolean {
+    if (p.throwMoveLockTimer <= 0) return false;
+    // A jump or dash is always a deliberate move, never a leftover from the throw.
+    if (frame.jumpPressed || frame.dashPressed) {
+      p.throwMoveLockTimer = 0;
+      p.throwMoveLockDir = null;
+      return false;
+    }
+    const stick = frame.directMoveVector ?? frame.aimVector;
+    const directed = !!stick && Math.hypot(stick.x, stick.y) > 0.01;
+    const dir = p.throwMoveLockDir;
+    const turn = directed && dir
+      ? Math.abs(normalizeAngle(Math.atan2(stick!.y, stick!.x) - Math.atan2(dir.y, dir.x)))
+      : Math.PI;
+    // Centred or deliberately turned: hand movement straight back to the player.
+    if (!directed || turn > THROW_MOVE_LOCK_TURN) {
+      p.throwMoveLockTimer = 0;
+      p.throwMoveLockDir = null;
+      return false;
+    }
+    p.throwMoveLockTimer = Math.max(0, p.throwMoveLockTimer - dt);
+    return true;
+  }
+
   /** Only a fresh press can start aiming. After a cancel, holding cannot re-arm the throw. */
   private springInput(
     p: PlayerState, frame: PlayerControlFrame, dt: number, blocked: boolean
@@ -3734,28 +3800,55 @@ export class GameEngine {
     const held = p.springHoldTime;
     p.springHoldTime = 0;
     p.springAim = null;
-    if (blocked || (!frame.dartPressed && !held)) return null;
+    p.aimMemoryTimer = Math.max(0, p.aimMemoryTimer - dt);
+    if (blocked || (!frame.dartPressed && !held)) {
+      p.aimMemory = null;
+      return null;
+    }
 
     const grounded = p.jumpPhase === 'grounded' || p.jumpPhase === 'land';
     if (!grounded || p.dashTimer > 0 || p.skillActive === 'roomba-ride' || (!p.springs && !heldDish(p))) {
       // Preserve quick shots during movement states where planting the paws is impossible.
+      p.aimMemory = null;
       return frame.dartPressed ? 'tap' : null;
     }
     const aim = frame.aimVector;
-    const directed = aim && Math.hypot(aim.x, aim.y) > 0.01;
+    const directed = !!aim && Math.hypot(aim.x, aim.y) > 0.01;
     if (!frame.dartHeld) {
+      // Releasing the stick a moment before the button still throws along the last aim.
+      const dir = directed ? aim! : p.aimMemoryTimer > 0 ? p.aimMemory : null;
+      p.aimMemory = null;
+      p.aimMemoryTimer = 0;
       if (held < SPRING_AIM_DELAY) return 'tap';
-      // Use the current stick, never the last facing angle. Neutral release cancels.
-      return directed ? 'throw' : null;
+      if (!dir) return null;
+      p.facingAngle = Math.atan2(dir.y, dir.x);
+      return 'throw';
     }
+    // While Spring is held the stick always aims; it never moves the cat.
     p.springHoldTime = held + dt;
     if (p.springHoldTime < SPRING_AIM_DELAY) return null;
-    p.springAim = directed ? aim : null;
+    if (directed) {
+      p.aimMemory = aim;
+      p.aimMemoryTimer = AIM_MEMORY_TIME;
+      p.springAim = aim;
+      return 'aim';
+    }
+    if (p.aimMemory && p.aimMemoryTimer > 0) {
+      // Stick let go, button still held: keep aiming along the remembered direction.
+      p.springAim = p.aimMemory;
+      return 'aim';
+    }
+    // Stick neutral for too long: no guide, but the button is still down, so the cat stays
+    // planted and pushing the stick again simply resumes aiming.
+    p.aimMemory = null;
     return 'aim';
   }
 
   /** Sample targets only at launch, leaving the player's facing angle untouched. */
-  private springLaunchAim(attacker: PlayerState, precision: boolean, range = this.config.dartRange) {
+  private springLaunchAim(
+    attacker: PlayerState, precision: boolean, range = this.config.dartRange,
+    baseAngle = attacker.facingAngle
+  ) {
     const degrees = precision ? this.config.dartPrecisionAssistAngle : this.config.dartAimAssistAngle;
     const cone = Math.max(0, degrees) * Math.PI / 180;
     // Elevation still works for manual shots at cats on furniture when assist is disabled.
@@ -3774,7 +3867,7 @@ export class GameEngine {
       const dy = candidate.pos.y - attacker.pos.y;
       const dist = Math.hypot(dx, dy);
       if (dist <= 4 || dist > maxDistance) continue;
-      const turn = normalizeAngle(Math.atan2(dy, dx) - attacker.facingAngle);
+      const turn = normalizeAngle(Math.atan2(dy, dx) - baseAngle);
       const diff = Math.abs(turn);
       // Prefer the closest alignment. Quick throws retain their wider tie tolerance.
       const tolerance = precision ? 0 : 0.05;
@@ -3786,7 +3879,7 @@ export class GameEngine {
       targetZ = candidate.z + SPRING_CRUISE_HEIGHT;
     }
 
-    let angle = attacker.facingAngle;
+    let angle = baseAngle;
     if (cone > 0 && bestDiff <= cone) {
       // Limit the deviation from the guide and taper it off near the edge of the cone.
       const correction = precision
@@ -5359,6 +5452,7 @@ export class GameEngine {
     o.isHealing = false;
     o.springHoldTime = 0;
     o.springAim = null;
+    this.clearAimState(o);
     o.skillPending = false;
     o.skillChargeTimer = 0;
     this.spawnBurstParticles(o.pos, '#ff4d5e', 8, 120, o.z + 40);
@@ -5735,6 +5829,7 @@ export class GameEngine {
           caught.isHealing = false;
           caught.springHoldTime = 0;
           caught.springAim = null;
+          this.clearAimState(caught);
           caught.skillPending = false;
           caught.skillChargeTimer = 0;
           caught.jumpPhase = 'grounded';

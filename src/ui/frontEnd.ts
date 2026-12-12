@@ -52,7 +52,7 @@ const MODEL_FILES = MODEL_BREEDS.map((b) => `models/${b}.glb`);
 
 const TIPS = [
   'Hold <b>Jump</b> when your skill meter glows to unleash your cat’s signature move.',
-  'Hold <b>Spring</b> to aim. Release to throw, or center the stick before releasing to cancel.',
+  'Hold <b>Spring</b> to aim. Release to throw — the stick and the button can be released in any order, and the stick never walks your cat while Spring is held.',
   'Missed Toy Springs land on the floor — anyone can scoop them back up.',
   'Energy spent on <b>Dash</b> charges your skill. Eat treats or kibble to refuel.',
   'Jump onto sofas and tables to dodge — cats at different heights can still hit each other.',
