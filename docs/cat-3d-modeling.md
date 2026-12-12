@@ -153,7 +153,7 @@ Each clip is posed every frame with the IK rig, and each deform bone's local tra
 
 ### Runtime (`src/render3d/clipLayer.ts`, `catGlbRig.ts`)
 
-`QuadrupedGlbProfile.clips` opts a rig into keyframed clips. Users: `MILKY_PROFILE`, `PICO_PROFILE` (see §9b) and `DIDI_PROFILE` (see §10b). The procedural pose is computed first; then `BoneClipLayer` samples the clips' track interpolants (no `AnimationMixer`) and slerps them onto the bones:
+`QuadrupedGlbProfile.clips` opts a rig into keyframed clips. Users: `MILKY_PROFILE`, `PICO_PROFILE` (see §9b), `DIDI_PROFILE` (see §10b) and `MOMO_PROFILE` (see §12). All four share one bone list, `STANDARD_CAT_SKELETON` in `src/render3d/standardCatSkeleton.ts` (bone names and procedural leg phases); joint positions, weights and clips are still per cat. The procedural pose is computed first; then `BoneClipLayer` samples the clips' track interpolants (no `AnimationMixer`) and slerps them onto the bones:
 
 - **Locomotion.** The walk/trot/gallop loops share one phase. Each neighbouring pair cross-fades between 15% and 55% of the way from one authored speed to the next. The phase advances by `distance / blended stride`, so planted paws don't skate. The weight is the procedural gait amplitude, which already fades out for jumps, eating, sitting, the Hairball Storm and so on. The turn lean and steering glance are re-applied on top of the clip.
 - **Sitting.** `sit_idle` is weighted by the sit amount, except while moving, eating, grooming, vomiting, airborne or in other skill poses. The procedural upright sit is still used during the 0.27 s sit-down blend and for the seated Hairball Storm.
