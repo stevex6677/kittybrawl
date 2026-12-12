@@ -1698,8 +1698,6 @@ export class GameEngine {
     };
     const jumpTarget =
       !casting &&
-      // A giant Mocha is far too heavy to jump; Roombas stay grounded
-      p.skillActive !== 'scratcher-rampage' &&
       p.skillActive !== 'roomba-ride' &&
       skill.jump &&
       p.jumpCooldownTimer <= 0 &&
@@ -1885,7 +1883,8 @@ export class GameEngine {
     const friction = Math.max(0.05, this.config.friction);
 
     if (casting || grabbed) {
-      // Planted in place while casting or pinned in a Bunny Kick grapple: can't move or drift
+      // The finale locks new inputs, but a leap committed during Rampage must reach its target.
+      const finishLeap = !grabbed && p.skillActive === 'scratcher-rampage' && p.jumpPhase === 'airborne';
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
       p.selfVel.x = 0;
@@ -1893,8 +1892,8 @@ export class GameEngine {
       p.knockbackVel.x = 0;
       p.knockbackVel.y = 0;
       p.dashTimer = 0;
-      p.vel.x = 0;
-      p.vel.y = 0;
+      p.vel.x = finishLeap ? p.jumpAirVel.x : 0;
+      p.vel.y = finishLeap ? p.jumpAirVel.y : 0;
     } else if (isHealing || spring === 'aim' || spring === 'throw') {
       // Aim and grooming stop voluntary movement, never external knockback.
       p.impulsePool.x = 0;
@@ -3783,13 +3782,6 @@ export class GameEngine {
       const bunny = p.skillActive === 'bunny-kick';
       const yowl = p.skillActive === 'zoomies-yowl';
       const heater = p.skillActive === 'space-heater';
-      // Scratcher Rampage: Jump never cancels it; mid-rampage it brings the finale slam forward
-      if (rampage && frame.jumpPressed) {
-        const finaleAt = p.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
-        if (p.skillTimer >= SCRATCHER_RAMPAGE.riseEnd && p.skillTimer < finaleAt) {
-          p.skillDuration = p.skillTimer + SCRATCHER_RAMPAGE.finaleLen;
-        }
-      }
       // Bunny Kick: Jump during the kick flurry jumps straight into the launch finisher early
       if (bunny && frame.jumpPressed) {
         if (p.bunnyKickPhase === 'kick') {
@@ -3803,7 +3795,7 @@ export class GameEngine {
         this.endSkill(p);
         return consumed;
       }
-      const jump = !rampage && !bunny && !yowl && !!frame.jumpPressed;
+      const jump = !bunny && !yowl && !!frame.jumpPressed;
       p.skillTimer += dt;
       p.skillHeaveAge += dt;
       if (p.skillActive === 'hairball-storm') this.updateHairballStorm(p, dt);
@@ -5776,6 +5768,10 @@ export class GameEngine {
   /** Growth (hitbox follows the visual size), the roar, and the finale ground slam. */
   private updateScratcherRampage(p: PlayerState): void {
     const R = SCRATCHER_RAMPAGE;
+    // Hold the raised scratcher until touchdown so the impact and shockwave share a surface.
+    if (!this.rampageSlamDone[p.id] && (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne')) {
+      p.skillTimer = Math.min(p.skillTimer, p.skillDuration - R.finaleLen + R.slamAt - R.slamWindup);
+    }
     const beats = rampageBeats(p.skillTimer, p.skillDuration);
     p.radius = PLAYER_RADIUS * (1 + (R.radiusScale - 1) * Math.min(1, beats.grow));
 
