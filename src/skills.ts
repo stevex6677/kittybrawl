@@ -220,9 +220,9 @@ export function hissBeats(t: number): { puff: number; open: number; thrust: numb
 /**
  * Mocha's Scratcher Rampage: the gentle giant stands up on his hind legs, grows huge and pulls a
  * cardboard scratcher out from behind his back. While giant he waddles around upright and every
- * Paw swipe is a big two-handed scratcher swing (longer reach, wider arc, huge knockback); he is
- * too heavy to jump and barely gets pushed around. It ends with an overhead ground slam that
- * snaps the scratcher in half (press Jump to slam early), then he shrinks back down.
+ * Paw swipe is a big two-handed scratcher swing (longer reach, wider arc, huge knockback).
+ * He can jump between surfaces and barely gets pushed around. The automatic finale waits for
+ * touchdown, snaps the scratcher in half on impact, then shrinks him back down.
  *
  * Timeline (seconds since the cast, `skillTimer`; the finale is relative to `skillDuration`):
  * 0.00–0.45  rear up onto the hind legs (planted)
@@ -239,6 +239,7 @@ export const SCRATCHER_RAMPAGE = {
   riseEnd: 0.95,
   finaleLen: 1.35,
   slamAt: 0.42,
+  slamWindup: 0.05,
   roarAt: 0.35,
   /** Visual size multiplier at full giant */
   growScale: 1.55,
@@ -325,7 +326,7 @@ export function rampageBeats(t: number, duration: number): RampageBeats {
   if (f >= 0) {
     roar = Math.max(roar, sm(R.slamAt - 0.12, R.slamAt, f) * (1 - sm(R.slamAt + 0.2, R.slamAt + 0.35, f)));
     raise = sm(0, 0.38, f) * (1 - sm(R.slamAt - 0.04, R.slamAt, f));
-    slam = sm(R.slamAt - 0.05, R.slamAt, f) * (1 - sm(0.72, 0.95, f));
+    slam = sm(R.slamAt - R.slamWindup, R.slamAt, f) * (1 - sm(0.72, 0.95, f));
     sinceSlam = f - R.slamAt;
     broken = f >= R.slamAt;
     const down = sm(0.8, 1.2, f);
