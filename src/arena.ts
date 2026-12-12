@@ -4,22 +4,22 @@ export const ARENA_WIDTH = 1200;
 export const ARENA_HEIGHT = 900;
 const WALL_THICKNESS = 28;
 
-function outerWalls(): RectObstacle[] {
+function outerWalls(width = ARENA_WIDTH, height = ARENA_HEIGHT): RectObstacle[] {
   return [
-    { x: 0, y: 0, w: ARENA_WIDTH, h: WALL_THICKNESS, kind: 'wall' },
+    { x: 0, y: 0, w: width, h: WALL_THICKNESS, kind: 'wall' },
     {
       x: 0,
-      y: ARENA_HEIGHT - WALL_THICKNESS,
-      w: ARENA_WIDTH,
+      y: height - WALL_THICKNESS,
+      w: width,
       h: WALL_THICKNESS,
       kind: 'wall',
     },
-    { x: 0, y: 0, w: WALL_THICKNESS, h: ARENA_HEIGHT, kind: 'wall' },
+    { x: 0, y: 0, w: WALL_THICKNESS, h: height, kind: 'wall' },
     {
-      x: ARENA_WIDTH - WALL_THICKNESS,
+      x: width - WALL_THICKNESS,
       y: 0,
       w: WALL_THICKNESS,
-      h: ARENA_HEIGHT,
+      h: height,
       kind: 'wall',
     },
   ];
@@ -29,6 +29,7 @@ export const ARENA_MAPS: ArenaMap[] = [
   {
     id: 'courtyard',
     name: 'Cozy Living Room',
+    size: 'small',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -121,6 +122,7 @@ export const ARENA_MAPS: ArenaMap[] = [
   {
     id: 'crossroads',
     name: 'Kitchen Crossroads',
+    size: 'small',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -147,6 +149,7 @@ export const ARENA_MAPS: ArenaMap[] = [
   {
     id: 'pillars',
     name: 'Moonlit Bedroom',
+    size: 'small',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -172,6 +175,7 @@ export const ARENA_MAPS: ArenaMap[] = [
     // must weave through staggered picket fences around a central fence.
     id: 'frost',
     name: 'Snowy Backyard',
+    size: 'small',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -205,6 +209,7 @@ export const ARENA_MAPS: ArenaMap[] = [
     // smaller ones, with cabinet brackets guarding each corner.
     id: 'forge',
     name: 'Bubbly Laundry Room',
+    size: 'small',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -244,6 +249,7 @@ export const ARENA_MAPS: ArenaMap[] = [
     // middle — great for toy spring duels down the lanes.
     id: 'docks',
     name: 'Sunset Fish Pier',
+    size: 'small',
     width: ARENA_WIDTH,
     height: ARENA_HEIGHT,
     spawns: [
@@ -274,6 +280,89 @@ export const ARENA_MAPS: ArenaMap[] = [
     ],
   },
 ];
+
+// Offset each furniture group as a unit. Seats, backs and arms must stay
+// aligned with the fixed-size 3D models and keep their original jump heights.
+function mediumLivingRoom(base: ArenaMap): ArenaMap {
+  const width = base.width * Math.SQRT2;
+  const height = base.height * Math.SQRT2;
+  const dx = width - base.width;
+  const dy = height - base.height;
+  const furniture = base.obstacles.filter(o => o.prop).map(o => {
+    const move = (fx: number, fy: number) => ({ ...o, x: o.x + dx * fx, y: o.y + dy * fy });
+    const left = o.x < base.width / 2;
+    switch (o.prop) {
+      case 'cat-tree': return move(0, 0);
+      case 'bookcase-cabinet': return move(1, 0);
+      case 'media-cabinet': return move(0.5, 0);
+      case 'sideboard-left': return move(0, 0);
+      case 'cardboard-box': return move(0, 1);
+      case 'pouf-basket': return move(1, 1);
+      case 'room-divider': return move(left ? 0.25 : 0.75, 0.25);
+      case 'mid-pillar': return move(0.5, 0.25);
+      case 'armchair-left':
+      case 'armchair-right':
+      case 'armchair-back-collider':
+      case 'armchair-arm-collider':
+        return move(left ? 0.25 : 0.75, 0.5);
+      case 'sofa-main':
+      case 'sofa-arm-collider':
+      case 'sofa-back-collider':
+      case 'side-table-left':
+      case 'side-table-right':
+        // Keep the sofa within one leap of the coffee table.
+        return move(0.5, 0.52);
+      default: return move(0.5, 0.5);
+    }
+  });
+  // Furnish the new side lanes in pairs, with open routes around the solid pieces.
+  const additions: RectObstacle[] = [
+    { x: 294, y: 44, w: 182, h: 72, kind: 'crate', prop: 'window-seat', jumpable: true, surfaceHeight: 42 },
+    { x: 148, y: 500, w: 80, h: 180, kind: 'wall', prop: 'low-bookshelf' },
+    // A stepping stone between the armchair and table, with a walking lane either side.
+    { x: 560, y: 590, w: 72, h: 84, kind: 'crate', prop: 'footstool', jumpable: true, surfaceHeight: 32 },
+    { x: 140, y: 928, w: 76, h: 76, kind: 'pillar', prop: 'floor-plant' },
+    { x: 324, y: 906, w: 156, h: 96, kind: 'crate', prop: 'cat-bed', jumpable: true, surfaceHeight: 24 },
+    { x: 502, y: 1108, w: 158, h: 42, kind: 'wall', prop: 'room-divider' },
+  ];
+  for (const item of additions) {
+    furniture.push(item, { ...item, x: width - item.x - item.w });
+  }
+
+  // Mirrored pairs keep both teams in their own lanes, even in 5v5.
+  // The original duel pair remains the outermost pair for team selection.
+  const spawns = [
+    base.spawns[0],
+    { x: 175, y: 150 },
+    { x: 218, y: 760 },
+    { x: 394, y: 306 },
+    { x: 382, y: 580 },
+  ].flatMap(({ x, y }) => [
+    { x: x * Math.SQRT2, y: y * Math.SQRT2 },
+    { x: width - x * Math.SQRT2, y: y * Math.SQRT2 },
+  ]);
+
+  return {
+    ...base,
+    size: 'medium',
+    width,
+    height,
+    spawns,
+    facing: spawns.map(p => p.x < width / 2 ? 0 : Math.PI),
+    // Keep the dispenser in the gap between the cat tower and the new window seat.
+    feeder: { ...base.feeder, pos: { x: 223, y: base.feeder.pos.y } },
+    obstacles: [...outerWalls(width, height), ...furniture],
+  };
+}
+
+const livingRoom = ARENA_MAPS.find(m => m.id === 'courtyard')!;
+const variants = new Map<string, ArenaMap[]>([
+  [livingRoom.id, [livingRoom, mediumLivingRoom(livingRoom)]],
+]);
+
+export function getArenaVariants(base: ArenaMap): readonly ArenaMap[] {
+  return variants.get(base.id) ?? [base];
+}
 
 export function circleIntersectsRect(
   pos: Vec2,
@@ -626,7 +715,7 @@ export function segmentIntersectsRect(
   return t0 <= t1;
 }
 
-const arenaSpawnCache = new Map<string, { spawns: Vec2[]; facing: number[] }>();
+const arenaSpawnCache = new WeakMap<ArenaMap, { spawns: Vec2[]; facing: number[] }>();
 
 /**
  * Returns up to `count` deterministic, obstacle-free spawn positions & facing angles
@@ -637,7 +726,7 @@ export function getArenaSpawns(
   arena: ArenaMap,
   count: number
 ): { spawns: Vec2[]; facing: number[] } {
-  const cached = arenaSpawnCache.get(arena.id);
+  const cached = arenaSpawnCache.get(arena);
   if (cached && cached.spawns.length >= count) {
     return {
       spawns: cached.spawns.slice(0, count).map((p) => ({ x: p.x, y: p.y })),
@@ -719,7 +808,7 @@ export function getArenaSpawns(
     facing.push(Math.atan2(cy - p.y, cx - p.x));
   }
 
-  arenaSpawnCache.set(arena.id, { spawns, facing });
+  arenaSpawnCache.set(arena, { spawns, facing });
   return {
     spawns: spawns.slice(0, count).map((p) => ({ x: p.x, y: p.y })),
     facing: facing.slice(0, count),

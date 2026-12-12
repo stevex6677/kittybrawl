@@ -424,15 +424,15 @@ export class CatAiBrain {
       }
       return {
         ...this.emptyFrame(),
-        dartPressed: cancelSkill,
+        jumpPressed: cancelSkill,
       };
     }
 
     // Check immediate threats (incoming springs, falling hairballs, Mocha slam, Hana's red dot)
     const dodge = this.evaluateImmediateDodge(engine, me, opp, prof);
 
-    // If actively charging a skill (`specialPending`), finish holding unless a lethal dodge interrupts
-    if (me.specialPending && !me.skillActive) {
+    // If actively charging a skill (`skillPending`), finish holding unless a lethal dodge interrupts
+    if (me.skillPending && !me.skillActive) {
       if (dodge.urgent && dodge.urgency >= 2) {
         return this.applyHissteriaAdaptation(me, prof, {
           aimVector: dodge.moveDir,
@@ -458,7 +458,7 @@ export class CatAiBrain {
         meleePressed: false,
         meleeHeld: false,
         dartPressed: false,
-        dartHeld: true,
+        jumpHeld: true,
       });
     }
 
@@ -1023,7 +1023,7 @@ export class CatAiBrain {
         );
       case 'zoomies-yowl':
         // Cast at safe breathing room when not already riding a long Zoomies Fury buff
-        return !(me.activeBuff === 'zoomies' && me.buffTimer > 3) && dOpp > 105;
+        return me.zoomiesTimer <= 3 && dOpp > 105;
       case 'space-heater':
         // Place Space Heater when missing HP/Energy or with comfortable space and no active heater
         return (
@@ -1177,11 +1177,11 @@ export class CatAiBrain {
         moveTaps: 0,
         brakeTaps: 0,
         dashPressed: false,
-        jumpPressed: false,
+        jumpPressed: true,
         meleePressed: false,
         meleeHeld: false,
-        dartPressed: true,
-        dartHeld: true,
+        dartPressed: false,
+        jumpHeld: true,
       };
     }
 
@@ -1472,10 +1472,10 @@ export class CatAiBrain {
           moveTaps: 0,
           brakeTaps: 0,
           dashPressed: false,
-          jumpPressed: false,
+          jumpPressed: true,
           meleePressed: false,
           meleeHeld: false,
-          dartPressed: true,
+          dartPressed: false,
           dartHeld: false,
         };
       }
@@ -1492,7 +1492,7 @@ export class CatAiBrain {
     const rushOpponent =
       isGiantMocha ||
       isRidingRoomba ||
-      me.activeBuff === 'zoomies' ||
+      me.zoomiesTimer > 0 ||
       oppDistracted ||
       opp.isEating ||
       opp.isHealing ||
@@ -1811,7 +1811,7 @@ export class CatAiBrain {
     this.laserMashAcc += prof.laserMashRate * dt * (0.75 + Math.random() * 0.5);
     if (this.laserMashAcc < 1) return frame;
     this.laserMashAcc -= 1;
-    // Alternate buttons (a fresh press every time), never Special so nothing fires on release
+    // Alternate buttons (a fresh press every time), never Spring so nothing fires on release
     this.laserMashButton = (this.laserMashButton + 1) % 3;
     if (this.laserMashButton === 0) frame.dashPressed = true;
     else if (this.laserMashButton === 1) frame.jumpPressed = true;

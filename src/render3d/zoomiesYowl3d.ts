@@ -127,7 +127,7 @@ export class ZoomiesYowl3D {
       const u = Math.min(1, w.timer / Math.max(0.01, w.duration));
       const ease = 1 - Math.pow(1 - u, 2.3);
       const fade = 1 - Math.pow(u, 1.5);
-      const surfY = Math.max(w.z, getArenaSurfaceY(engine.arena.id, w.pos.x, w.pos.y));
+      const surfY = Math.max(w.z, getArenaSurfaceY(engine.arena, w.pos.x, w.pos.y));
 
       floor.visible = true;
       floor.position.set(w.pos.x, surfY + 1.4, w.pos.y);

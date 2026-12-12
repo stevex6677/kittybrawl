@@ -3,6 +3,7 @@ import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine } from '../engine';
 import { BREEDS } from '../render/cat';
 import {
+  ArenaMap,
   BombEntity,
   BreakableBoxEntity,
   DartProjectile,
@@ -498,10 +499,10 @@ export class PropsAndVfx3D {
   private readonly seenSlashes = new WeakSet<SlashEffect>();
   private readonly seenThrownDarts = new WeakSet<DartProjectile>();
   private prevPlayerHp: number[] = Array.from({ length: MAX_PLAYERS }, () => 100);
-  private currentArenaId = 'courtyard';
+  private arena!: ArenaMap;
 
   private surfaceY(x: number, y: number): number {
-    return getArenaSurfaceY(this.currentArenaId, x, y);
+    return getArenaSurfaceY(this.arena, x, y);
   }
 
   private readonly splashDomes: {
@@ -726,7 +727,7 @@ export class PropsAndVfx3D {
     throwInfos: ActiveCatThrowInfo[],
     onBalloonSplashCat?: (playerId: PlayerId) => void
   ): void {
-    this.currentArenaId = engine.arena.id;
+    this.arena = engine.arena;
     this.updateSprings(engine, simDt, time, throwInfos);
     this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
     this.updateTreatSticks(engine.treats, time);

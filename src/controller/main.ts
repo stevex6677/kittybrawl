@@ -62,8 +62,8 @@ const stickBaseEl = document.getElementById('stick-base') as HTMLElement;
 const stickKnobEl = document.getElementById('stick-knob') as HTMLElement;
 const btnMenuEl = document.getElementById('btn-menu') as HTMLButtonElement;
 const btnFullEl = document.getElementById('btn-full') as HTMLButtonElement;
-const btnDartEl = document.getElementById('btn-dart') as HTMLButtonElement;
-const btnDartLabelEl = document.getElementById('btn-dart-label') as HTMLElement;
+const btnJumpEl = document.getElementById('btn-jump') as HTMLButtonElement;
+const btnJumpLabelEl = document.getElementById('btn-jump-label') as HTMLElement;
 
 const BIT_MAP: Record<string, number> = {
   dash: PHONE_BTN_DASH,
@@ -264,8 +264,8 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
     appEl.classList.remove('eliminated');
   }
 
-  btnDartEl.classList.toggle('skill-ready', Boolean(fb.skillReady && fb.alive));
-  btnDartLabelEl.textContent = fb.skillReady ? 'Hold for Skill!' : 'Spring / Skill';
+  btnJumpEl.classList.toggle('skill-ready', Boolean(fb.skillReady && fb.alive));
+  btnJumpLabelEl.textContent = fb.skillReady ? 'Hold: Skill' : 'Jump';
 }
 
 function handleHostMessage(msg: Record<string, unknown>): void {

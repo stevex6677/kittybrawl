@@ -578,7 +578,6 @@ const ARENA_SPECS_3D: Record<string, ArenaThemeSpec3D> = {
  * and Sunset Fish Pier (`docks`).
  */
 export class ThemedArenaScene3D implements IArenaScene3D {
-  public readonly arenaId: string;
   public readonly backgroundHex: string;
   public readonly envIntensity: number;
   public readonly ambientKind: AmbientKind3D;
@@ -593,8 +592,7 @@ export class ThemedArenaScene3D implements IArenaScene3D {
   private waterMat: THREE.MeshStandardMaterial | null = null;
   private readonly disposables: { dispose: () => void }[] = [];
 
-  constructor(arena: ArenaMap) {
-    this.arenaId = arena.id;
+  constructor(public readonly arena: ArenaMap) {
     this.glowTex = this.track(makeSoftGlowTexture());
     const spec = ARENA_SPECS_3D[arena.id] ?? ARENA_SPECS_3D.crossroads;
     this.backgroundHex = spec.backgroundHex;
@@ -1196,7 +1194,7 @@ export class ThemedArenaScene3D implements IArenaScene3D {
       const H = obstacleHeight(obs, arena);
       const cx = obs.x + obs.w / 2;
       const cz = obs.y + obs.h / 2;
-      const surfY = getArenaSurfaceY(arena.id, cx, cz);
+      const surfY = getArenaSurfaceY(arena, cx, cz);
 
       if (role !== 'inner') {
         this.buildPerimeter(obs, role, H, arena);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createRaisedFur } from './raisedFur';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -932,6 +933,7 @@ export class QuadrupedGlbRig {
   private disposed = false;
 
   private clonedScene: THREE.Object3D | null = null;
+  private readonly raisedFur: THREE.SkinnedMesh[] = [];
   private materials: {
     mat: THREE.MeshStandardMaterial;
     baseRoughness: number;
@@ -1457,6 +1459,14 @@ export class QuadrupedGlbRig {
     this.initTorsoStretch();
     const headBone = this.profile.vomitSit ? this.bones.get(this.profile.bones.head) : undefined;
     if (headBone) this.headReach = { bone: headBone, rest: headBone.position.clone() };
+
+    for (const mesh of meshes) {
+      if (mesh instanceof THREE.SkinnedMesh && mesh.geometry.attributes.uv) {
+        this.raisedFur.push(createRaisedFur(
+          mesh, this.profile.bones.tail, rawAnchorX, resolvedBackY, this.backHalfWidth
+        ));
+      }
+    }
 
     // Move cloned scene into alignedRoot inside modelPivot
     this.alignedRoot.add(cloned);
@@ -3571,8 +3581,20 @@ export class QuadrupedGlbRig {
     return this.backHalfWidth * this.profile.localScale;
   }
 
+  public setRaisedFur(amount: number, speed: number, wearingGear: boolean): void {
+    for (const fur of this.raisedFur) {
+      fur.visible = amount > 0.02;
+      const morph = fur.morphTargetInfluences!;
+      morph[0] = amount;
+      morph[1] = wearingGear ? 0 : amount;
+      morph[2] = amount * speed;
+    }
+  }
+
   public dispose(): void {
     this.disposed = true;
+    for (const fur of this.raisedFur) fur.geometry.dispose();
+    this.raisedFur.length = 0;
     for (const entry of this.materials) {
       entry.mat.dispose();
     }

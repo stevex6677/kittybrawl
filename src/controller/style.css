@@ -371,7 +371,7 @@ body {
   white-space: nowrap;
 }
 
-/* X (Top): Jump */
+/* X (Top): Jump / Cat Skill */
 .pad-btn-x {
   --w: calc(80px * var(--btn-scale));
   top: calc(-1 * var(--btn-dist));
@@ -385,14 +385,14 @@ body {
   background: radial-gradient(circle at 35% 25%, #4ade80, #16a34a 78%);
 }
 
-/* Y (Left): Toy Spring / Cat Skill */
+/* Y (Left): Toy Spring / Aim */
 .pad-btn-y {
   --w: calc(84px * var(--btn-scale));
   left: calc(-1 * var(--btn-dist));
   background: radial-gradient(circle at 35% 25%, #c084fc, #7c3aed 78%);
 }
 
-.pad-btn-y.skill-ready {
+.pad-btn-x.skill-ready {
   background: radial-gradient(circle at 35% 25%, #fde047, #f59e0b 75%);
   color: #1e1304;
   border-color: #fef08a;

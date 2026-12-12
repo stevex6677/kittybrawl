@@ -179,7 +179,7 @@ export class BunnyKick3D {
   }
 
   public update(engine: GameEngine, dt: number, time: number): void {
-    const arenaId = engine.arena.id;
+    const { arena } = engine;
     let showReticle = false;
     let activeKicker: (typeof engine.players)[number] | null = null;
 
@@ -197,7 +197,7 @@ export class BunnyKick3D {
         const tx = victim ? (p.pos.x + victim.pos.x) * 0.5 : p.pos.x + Math.cos(p.facingAngle) * 16;
         const tz = victim ? (p.pos.y + victim.pos.y) * 0.5 : p.pos.y + Math.sin(p.facingAngle) * 16;
         const vLook = victim ? BREEDS[victim.breed] : BREEDS[p.breed];
-        const baseY = getArenaSurfaceY(arenaId, tx, tz) + p.z;
+        const baseY = getArenaSurfaceY(arena, tx, tz) + p.z;
         this.spawnFurBurst(tx, baseY, tz, ['#fffaf2', vLook.furLight, vLook.furMid], 6, 125);
       }
 
@@ -208,7 +208,7 @@ export class BunnyKick3D {
         const fy = Math.sin(p.facingAngle);
         const lx = p.pos.x + fx * 22;
         const lz = p.pos.y + fy * 22;
-        const baseY = getArenaSurfaceY(arenaId, lx, lz) + p.z;
+        const baseY = getArenaSurfaceY(arena, lx, lz) + p.z;
         this.spawnLaunchRing(lx, baseY, lz);
         this.spawnFurBurst(lx, baseY + 4, lz, ['#ffffff', '#bae6fd', '#f3e5d0'], 12, 195);
       }
@@ -217,7 +217,7 @@ export class BunnyKick3D {
         if (p.bunnyKickPhase === 'wiggle' && victim && victim.hp > 0) {
           showReticle = true;
           const pulse = 1 + 0.14 * Math.sin(time * 28);
-          const vY = getArenaSurfaceY(arenaId, victim.pos.x, victim.pos.y) + victim.groundZ;
+          const vY = getArenaSurfaceY(arena, victim.pos.x, victim.pos.y) + victim.groundZ;
           this.reticle.position.set(victim.pos.x, vY + 2.2, victim.pos.y);
           this.reticle.scale.setScalar(pulse);
           this.reticle.rotation.z = time * 4;
@@ -239,7 +239,7 @@ export class BunnyKick3D {
       const fy = Math.sin(p.facingAngle);
       const cx = victim ? (p.pos.x + victim.pos.x) * 0.5 : p.pos.x + fx * 12;
       const cz = victim ? (p.pos.y + victim.pos.y) * 0.5 : p.pos.y + fy * 12;
-      const cy = getArenaSurfaceY(arenaId, cx, cz) + p.z;
+      const cy = getArenaSurfaceY(arena, cx, cz) + p.z;
       const isLaunch = p.bunnyKickPhase === 'launch';
 
       for (let i = 0; i < this.streaks.length; i++) {

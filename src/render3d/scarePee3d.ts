@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GameEngine } from '../engine';
 import { peePuddleSize, SCARE_PEE } from '../skills';
-import { PeePuddle, PlayerState } from '../types';
+import { ArenaMap, PeePuddle, PlayerState } from '../types';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 /**
@@ -198,7 +198,7 @@ export class ScarePee3D {
   private sweatDrops: SweatDrop[] = [];
   private sweatTimer: number[] = Array.from({ length: 10 }, () => 0);
   private lastPeeCount: number[] = Array.from({ length: 10 }, () => 0);
-  private arenaId = '';
+  private arena!: ArenaMap;
 
   private readonly dummy = new THREE.Object3D();
   private readonly vA = new THREE.Vector3();
@@ -279,11 +279,11 @@ export class ScarePee3D {
   }
 
   private surfaceY(x: number, y: number, z: number): number {
-    return Math.max(z, getArenaSurfaceY(this.arenaId, x, y));
+    return Math.max(z, getArenaSurfaceY(this.arena, x, y));
   }
 
   public update(engine: GameEngine, simDt: number, time: number): void {
-    this.arenaId = engine.arena.id;
+    this.arena = engine.arena;
     this.puddleMat.uniforms.uTime.value = time;
     this.auraMat.uniforms.uTime.value = time;
 

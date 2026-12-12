@@ -71,6 +71,19 @@ export class AiManager {
     for (const cb of this.listeners) cb();
   }
 
+  /** Replace all sandbox slots together without saving them as normal match preferences. */
+  public setTestRoster(modes: (AiDifficulty | null)[]): void {
+    this.modes = this.modes.map((_, id) => modes[id] ?? null);
+    this.modes.forEach((difficulty, id) => {
+      if (!difficulty) return;
+      this.lastDifficulty[id] = difficulty;
+      this.brains[id].setDifficulty(difficulty);
+      this.brains[id].reset();
+    });
+    this.syncToEngine();
+    for (const cb of this.listeners) cb();
+  }
+
   public onChange(cb: () => void): void {
     this.listeners.add(cb);
   }

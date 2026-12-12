@@ -55,7 +55,6 @@ export class GameUI {
     const settings = new GameSettings(engine, gesture, autosave);
 
     this.hud = new Hud(engine, input, gesture, sandbox, ai, render3d);
-    this.testPanel = new TestModePanel(engine);
     this.phoneModal = new PhonePairingModal(input);
     this.menu = new PauseMenu({
       engine,
@@ -112,7 +111,9 @@ export class GameUI {
     });
     input.onHardwareEvent((ev) => this.showHardwareToast(ev));
 
+    this.testPanel = new TestModePanel(engine, input, ai);
     this.frontEnd = new FrontEnd({
+      testPanel: this.testPanel,
       engine,
       input,
       audio,

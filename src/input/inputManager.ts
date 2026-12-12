@@ -217,8 +217,9 @@ export class InputManager {
   private hardwareListeners = new Set<(ev: HardwareNoticeEvent) => void>();
   private readonly webHid = new SwitchWebHidBridge();
   private readonly phoneBridge = new PhoneControllerBridge();
-  /** How many player slots are currently active (2..10); synced from lobby/engine. */
+  /** How many player slots are currently active (1..10); synced from lobby/engine. */
   private activeSlotCount = 2;
+  private gamepadRouter: (() => void) | null = null;
 
   /**
    * Optional hook for camera/gesture input provider.
@@ -259,11 +260,17 @@ export class InputManager {
     return this.phoneBridge.getPhoneCount();
   }
 
+  /** A temporary roster can route hot-plugged pads before the first input frame. */
+  public setGamepadRouter(route: (() => void) | null): void {
+    this.gamepadRouter = route;
+    route?.();
+  }
+
   public setActiveSlotCount(count: number): void {
-    const clamped = Math.max(2, Math.min(MAX_PLAYERS, Math.round(count)));
+    const clamped = Math.max(1, Math.min(MAX_PLAYERS, Math.round(count)));
     if (this.activeSlotCount === clamped) return;
     this.activeSlotCount = clamped;
-    this.autoAssignAllConnectedPads(this.rawGamepads());
+    if (!this.gamepadRouter) this.autoAssignAllConnectedPads(this.rawGamepads());
     this.emitChange();
   }
 
@@ -331,6 +338,29 @@ export class InputManager {
     const alreadyKnown = this.knownPadIds.has(gp.index);
     this.knownPadIds.set(gp.index, { id: gp.id, name: profile.name, kind: profile.kind });
 
+    const { assignedTo, wasReconnected } = this.assignConnectedPad(gp, profile);
+    if (!alreadyKnown) {
+      this.emitHardwareEvent({
+        type: wasReconnected ? 'reconnected' : 'connected',
+        name: profile.name,
+        kind: profile.kind,
+        gamepadIndex: gp.index,
+        assignedTo,
+      });
+    }
+    this.emitChange();
+  }
+
+  private assignConnectedPad(gp: Gamepad, profile: GamepadProfile) {
+    if (this.gamepadRouter) {
+      const device: InputDeviceSelection = { kind: 'gamepad', gamepadIndex: gp.index };
+      const previousOwner = this.getDeviceOwner(device);
+      this.gamepadRouter();
+      const owner = this.getDeviceOwner(device);
+      const assignedTo = owner !== null && owner < this.activeSlotCount ? owner : undefined;
+      return { assignedTo, wasReconnected: assignedTo === previousOwner };
+    }
+
     const pads = this.rawGamepads();
 
     // 1. Re-attach if a player had previously used this exact controller (by index or hardware ID)
@@ -375,16 +405,7 @@ export class InputManager {
       }
     }
 
-    if (!alreadyKnown) {
-      this.emitHardwareEvent({
-        type: wasReconnected ? 'reconnected' : 'connected',
-        name: profile.name,
-        kind: profile.kind,
-        gamepadIndex: gp.index,
-        assignedTo,
-      });
-    }
-    this.emitChange();
+    return { assignedTo, wasReconnected };
   }
 
   /**
@@ -498,6 +519,7 @@ export class InputManager {
       }
     }
 
+    this.gamepadRouter?.();
     this.emitHardwareEvent({
       type: 'disconnected',
       name,
@@ -680,7 +702,7 @@ export class InputManager {
   public assignDevice(
     playerId: PlayerId,
     nextDevice: InputDeviceSelection,
-    options?: { rumble?: boolean }
+    options?: { rumble?: boolean; persist?: boolean; pinKeyboard?: boolean }
   ): void {
     if (playerId < 0 || playerId >= MAX_PLAYERS) return;
     const prevSelf = structuredClone(this.bundle.players[playerId].device);
@@ -694,9 +716,9 @@ export class InputManager {
       }
     }
 
-    // An explicit keyboard choice must pin even a matching default preset.
-    const needsPin = enriched.kind === 'keyboard' && !this.bundle.players[playerId].keyboardPinned;
-    if (devicesEqual(prevSelf, enriched) && !needsPin) {
+    // A fallback keyboard stays available for automatic controller takeover.
+    const pinKeyboard = enriched.kind === 'keyboard' && options?.pinKeyboard !== false;
+    if (devicesEqual(prevSelf, enriched) && Boolean(this.bundle.players[playerId].keyboardPinned) === pinKeyboard) {
       if (enriched.kind === 'gamepad' && options?.rumble !== false) {
         this.buzzGamepad(enriched.gamepadIndex);
       }
@@ -714,9 +736,9 @@ export class InputManager {
     this.applyDeviceDirect(playerId, enriched);
     // Explicitly picking Keyboard pins it so controller-first priority won't silently override the player's choice;
     // picking a Controller or Unassigned clears the keyboard pin.
-    this.bundle.players[playerId].keyboardPinned = enriched.kind === 'keyboard';
+    this.bundle.players[playerId].keyboardPinned = pinKeyboard;
 
-    saveInputBundle(this.bundle);
+    if (options?.persist !== false) saveInputBundle(this.bundle);
     if (enriched.kind === 'gamepad' && options?.rumble !== false) {
       this.buzzGamepad(enriched.gamepadIndex);
     }
@@ -1098,7 +1120,7 @@ export class InputManager {
    * Polls active players' control frames (up to MAX_PLAYERS) and clears per-frame tap counters.
    */
   public pollFrames(playerCount = this.activeSlotCount): PlayerControlFrame[] {
-    const count = Math.max(2, Math.min(MAX_PLAYERS, Math.round(playerCount)));
+    const count = Math.max(1, Math.min(MAX_PLAYERS, Math.round(playerCount)));
     const pads = this.rawGamepads();
     this.syncKnownPads(pads);
 
@@ -1207,6 +1229,7 @@ export class InputManager {
     let brakeTaps = 0;
     let dashPressed = false;
     let jumpPressed = false;
+    let jumpHeld = false;
     let meleePressed = false;
     let meleeHeld = false;
     let dartPressed = false;
@@ -1224,6 +1247,7 @@ export class InputManager {
       brakeTaps = this.keyTapCounts.get(kb.brake) ?? 0;
       dashPressed = (this.keyTapCounts.get(kb.dash) ?? 0) > 0;
       jumpPressed = (this.keyTapCounts.get(kb.jump) ?? 0) > 0;
+      jumpHeld = this.heldKeys.has(kb.jump);
       meleePressed = (this.keyTapCounts.get(kb.melee) ?? 0) > 0;
       meleeHeld = this.heldKeys.has(kb.melee);
       dartPressed = (this.keyTapCounts.get(kb.dart) ?? 0) > 0;
@@ -1249,6 +1273,7 @@ export class InputManager {
         if (justPressed(gpBind.brake)) brakeTaps += 1;
         if (justPressed(gpBind.dash)) dashPressed = true;
         if (justPressed(gpBind.jump)) jumpPressed = true;
+        jumpHeld = this.isButtonPressed(gp.buttons[gpBind.jump]);
         if (justPressed(gpBind.melee)) meleePressed = true;
         if (
           gpBind.melee >= 0 &&
@@ -1280,6 +1305,7 @@ export class InputManager {
         brakeTaps,
         dashPressed,
         jumpPressed,
+        jumpHeld,
         meleePressed,
         meleeHeld,
         dartPressed,
@@ -1299,6 +1325,7 @@ export class InputManager {
       gestureBrakeRatio: gestureFrame.gestureBrakeRatio,
       dashPressed: dashPressed || gestureFrame.dashPressed,
       jumpPressed: jumpPressed || gestureFrame.jumpPressed,
+      jumpHeld: jumpHeld || gestureFrame.jumpHeld,
       meleePressed: meleePressed || gestureFrame.meleePressed,
       meleeHeld: meleeHeld || Boolean(gestureFrame.meleeHeld),
       dartPressed: dartPressed || gestureFrame.dartPressed,

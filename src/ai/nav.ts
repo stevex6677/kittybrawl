@@ -21,15 +21,15 @@ export interface NavGrid {
   surfaceHeight: Float32Array;
 }
 
-const gridCache = new Map<string, NavGrid>();
+const gridCache = new WeakMap<ArenaMap, NavGrid>();
 
 function isSolidObstacle(obs: RectObstacle): boolean {
   return !obs.jumpable;
 }
 
-/** Builds (and caches) a lightweight 40×30 navigation grid for an arena. */
+/** Builds (and caches) a lightweight navigation grid for an arena. */
 export function getNavGrid(arena: ArenaMap): NavGrid {
-  const cached = gridCache.get(arena.id);
+  const cached = gridCache.get(arena);
   if (cached) return cached;
 
   const cols = Math.ceil(arena.width / CELL_SIZE);
@@ -82,7 +82,7 @@ export function getNavGrid(arena: ArenaMap): NavGrid {
     cells,
     surfaceHeight,
   };
-  gridCache.set(arena.id, grid);
+  gridCache.set(arena, grid);
   return grid;
 }
 

@@ -426,7 +426,7 @@ export class SpaceHeater3D {
 
       const warmth = spaceHeaterWarmth(h.timer, h.duration);
       const remain = Math.max(0, Math.min(1, 1 - h.timer / Math.max(0.01, h.duration)));
-      const surfY = Math.max(h.z, getArenaSurfaceY(engine.arena.id, h.pos.x, h.pos.y));
+      const surfY = Math.max(h.z, getArenaSurfaceY(engine.arena, h.pos.x, h.pos.y));
 
       // Pop-in spring bounce when placed, gentle shrink-away in final 0.35s
       const popIn = Math.min(1, h.timer / 0.24);

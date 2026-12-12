@@ -111,7 +111,7 @@ export class RampageSlam3D {
       const u = Math.min(1, w.timer / T);
       const roll = 1 - Math.pow(1 - u, 2.4);
       const fade = 1 - Math.max(0, (w.timer - T * 0.6) / Math.max(0.01, w.duration - T * 0.6));
-      const y = Math.max(w.z, getArenaSurfaceY(engine.arena.id, w.pos.x, w.pos.y)) + 1.2;
+      const y = Math.max(w.z, getArenaSurfaceY(engine.arena, w.pos.x, w.pos.y)) + 1.2;
       mesh.visible = true;
       mesh.position.set(w.pos.x, y, w.pos.y);
       mesh.rotation.set(0, -w.angle, 0);

@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { ARENA_WIDTH } from '../arena';
 import { hashString, mulberry32, obstacleRole } from '../render/view';
 import { ArenaMap, RectObstacle } from '../types';
 import {
   AmbientKind3D,
   freezeStaticHierarchy,
   getArenaSurfaceY,
+  livingRoomRug,
   IArenaScene3D,
 } from './sceneBase3d';
 import {
@@ -621,7 +623,6 @@ function makeWarmHaloTexture(): THREE.CanvasTexture {
 // -----------------------------------------------------------------------------
 
 export class LivingRoomScene3D implements IArenaScene3D {
-  public readonly arenaId = 'courtyard';
   public readonly backgroundHex = '#4a311f';
   public readonly envIntensity = 0.46;
   public readonly ambientKind: AmbientKind3D = 'dust';
@@ -645,7 +646,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
   private readonly whiteOakMat: THREE.MeshStandardMaterial;
   private readonly brassMat: THREE.MeshStandardMaterial;
 
-  constructor(arena: ArenaMap) {
+  constructor(public readonly arena: ArenaMap) {
     this.haloTex = this.track(makeWarmHaloTexture());
 
     const walnutTex = createFurnitureWoodTextures(
@@ -734,6 +735,16 @@ export class LivingRoomScene3D implements IArenaScene3D {
     this.fillLight.target.position.set(600, 18, 450);
     this.root.add(this.fillLight, this.fillLight.target);
 
+    const scale = arena.width / ARENA_WIDTH;
+    for (const light of [this.keyLight, this.rimLight, this.fillLight]) {
+      light.position.multiplyScalar(scale);
+      light.target.position.multiplyScalar(scale);
+    }
+    const shadow = this.keyLight.shadow.camera;
+    shadow.zoom = 1 / scale;
+    shadow.far *= scale;
+    shadow.updateProjectionMatrix();
+
     // 2. Build Hardwood Floor, Woven Kilim Area Rug, Cutaway Room Architecture & Furniture
     this.buildFloorAndRug(arena);
     this.buildRoomArchitecture(arena);
@@ -788,7 +799,14 @@ export class LivingRoomScene3D implements IArenaScene3D {
   // ---------------------------------------------------------------------------
 
   private buildFloorAndRug(arena: ArenaMap): void {
+    const scale = arena.width / ARENA_WIDTH;
     const hw = createHardwoodTextures();
+    if (scale !== 1) {
+      for (const tex of [hw.map, hw.bumpMap, hw.roughnessMap]) {
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(scale, scale);
+      }
+    }
     this.track(hw.map);
     this.track(hw.bumpMap);
     this.track(hw.roughnessMap);
@@ -797,7 +815,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     const marginMap = hw.map.clone();
     marginMap.wrapS = THREE.RepeatWrapping;
     marginMap.wrapT = THREE.RepeatWrapping;
-    marginMap.repeat.set(1.6, 1.6);
+    marginMap.repeat.set(1.6 * scale, 1.6 * scale);
     marginMap.needsUpdate = true;
     this.track(marginMap);
 
@@ -818,7 +836,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     marginMesh.receiveShadow = true;
     this.root.add(marginMesh);
 
-    // Main satin-varnished narrow-plank white-oak floor [0..1200] x [0..900]
+    // Main satin-varnished narrow-plank white-oak floor
     const floorMesh = new THREE.Mesh(
       this.track(new THREE.PlaneGeometry(arena.width, arena.height)),
       this.track(
@@ -839,14 +857,11 @@ export class LivingRoomScene3D implements IArenaScene3D {
     this.root.add(floorMesh);
 
     // Realistic brushed-brass HVAC floor register vent set flush into the oak floor near windows
-    this.buildFloorRegisterVent(284, 62);
-    this.buildFloorRegisterVent(916, 62);
+    const ventZ = arena.size === 'medium' ? 148 : 62;
+    this.buildFloorRegisterVent(284 * scale, ventZ);
+    this.buildFloorRegisterVent(916 * scale, ventZ);
 
-    // Rectangular 800 x 520 woven wool area rug centered at (600, 515) framing the conversation group
-    const rugW = 800;
-    const rugD = 520;
-    const rugCx = 600;
-    const rugCz = 515;
+    const { width: rugW, depth: rugD, x: rugCx, z: rugCz } = livingRoomRug(arena);
 
     const aoTex = this.track(createRectAoTexture());
     const rugShadow = new THREE.Mesh(
@@ -907,7 +922,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     this.root.add(rugTop);
 
     // Knotted cream cotton fringe tassels along left & right short ends of the rug
-    const perSide = 68;
+    const perSide = Math.round(68 * scale);
     const fringeGeo = this.track(new THREE.CapsuleGeometry(0.95, 7.2, 3, 6));
     fringeGeo.rotateZ(Math.PI / 2);
     const fringeMat = this.track(
@@ -954,7 +969,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
       );
       patch.rotation.x = -Math.PI / 2;
       patch.rotation.z = -0.18;
-      patch.position.set(wx + 42, 0.14, 150);
+      patch.position.set(wx * scale + 42, 0.14, 150);
       this.root.add(patch);
     }
   }
@@ -988,8 +1003,9 @@ export class LivingRoomScene3D implements IArenaScene3D {
   // ---------------------------------------------------------------------------
 
   private buildRoomArchitecture(arena: ArenaMap): void {
-    const W = arena.width; // 1200
-    const D = arena.height; // 900
+    const W = arena.width;
+    const scale = W / ARENA_WIDTH;
+    const D = arena.height;
     const wallT = 28;
     const ceilingY = 264; // Tall realistic living-room ceiling proportional to plush cats
     const chairRailY = 98; // Realistic wainscot chair rail
@@ -1088,7 +1104,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
 
     // Shaker wainscot raised panel frames across North Wall
     const nPanelGeo = this.track(new RoundedBoxGeometry(58, 52, 2.2, 2, 0.7));
-    const nPanelCount = 16;
+    const nPanelCount = Math.round(16 * scale);
     const nPanels = new THREE.InstancedMesh(nPanelGeo, trimWhiteMat, nPanelCount);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < nPanelCount; i++) {
@@ -1129,7 +1145,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     this.root.add(southBody, southCap, southInnerBase);
 
     // --- D. Two Grand Recessed Double-Casement Windows + Floor-to-Ceiling Drapes ---
-    const winCentersX = [272, 928];
+    const winCentersX = [272 * scale, 928 * scale];
     const winW = 148;
     const winH = 138;
     const winCenterY = 148; // Sill at Y = 79, Head at Y = 217!
@@ -1661,12 +1677,12 @@ export class LivingRoomScene3D implements IArenaScene3D {
       { x: 766, y: 166, w: 48, h: 64, kind: 'cat-silhouette' },
     ];
     for (const a of northArt) {
-      this.addFramedArtwork(a.x, a.y, wallT + 1.4, a.w, a.h, 0, a.kind);
+      this.addFramedArtwork(a.x * W / ARENA_WIDTH, a.y, wallT + 1.4, a.w, a.h, 0, a.kind);
     }
 
     // 2. Round Walnut & Brass Wall Clock on North Wall cleanly centered above the TV
     const clockGroup = new THREE.Group();
-    clockGroup.position.set(600, 234, wallT + 1.6);
+    clockGroup.position.set(W / 2, 234, wallT + 1.6);
     const clockRim = new THREE.Mesh(
       this.track(new THREE.CylinderGeometry(18, 18, 2.8, 28)),
       this.walnutMat
@@ -1724,14 +1740,14 @@ export class LivingRoomScene3D implements IArenaScene3D {
         this.track(new RoundedBoxGeometry(8.2, 13.0, 1.1, 1, 0.35)),
         outletMat
       );
-      plate.position.set(ox, 26, wallT + 0.5);
+      plate.position.set(ox * W / ARENA_WIDTH, 26, wallT + 0.5);
       this.root.add(plate);
       for (const dy of [-2.8, 2.8]) {
         const sock = new THREE.Mesh(
           this.track(new THREE.PlaneGeometry(4.4, 3.4)),
           socketDarkMat
         );
-        sock.position.set(ox, 26 + dy, wallT + 1.12);
+        sock.position.set(ox * W / ARENA_WIDTH, 26 + dy, wallT + 1.12);
         this.root.add(sock);
       }
     }
@@ -1879,7 +1895,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
 
       const cx = obs.x + obs.w / 2;
       const cz = obs.y + obs.h / 2;
-      const surfY = getArenaSurfaceY(arena.id, cx, cz);
+      const surfY = getArenaSurfaceY(arena, cx, cz);
 
       if (obs.prop === 'sofa-main') {
         const backExtra = 32;
@@ -1936,6 +1952,17 @@ export class LivingRoomScene3D implements IArenaScene3D {
         case 'side-table-right':
           this.buildSideTable(obs, '#2f6e66', surfY, 1);
           break;
+        case 'footstool':
+        case 'window-seat':
+        case 'cat-bed':
+          this.buildSoftSeat(obs, surfY, fabricBump);
+          break;
+        case 'low-bookshelf':
+          this.buildLowBookshelf(obs, surfY);
+          break;
+        case 'floor-plant':
+          this.addLushHouseplant(this.root, cx, surfY, cz, '#c97755', obs.w / 16, false);
+          break;
         case 'coffee-table':
           this.buildCoffeeTable(obs, surfY);
           break;
@@ -1965,6 +1992,115 @@ export class LivingRoomScene3D implements IArenaScene3D {
           break;
       }
     }
+  }
+
+  private buildSoftSeat(obs: RectObstacle, surfY: number, fabric: THREE.Texture): void {
+    const w = obs.w;
+    const d = obs.h;
+    const top = obs.surfaceHeight! - surfY;
+    const g = new THREE.Group();
+    g.position.set(obs.x + w / 2, surfY, obs.y + d / 2);
+    this.root.add(g);
+
+    const bed = obs.prop === 'cat-bed';
+    const bench = obs.prop === 'window-seat';
+    const cloth = this.track(new THREE.MeshStandardMaterial({
+      color: bed ? '#f9dca6' : bench ? '#6eada0' : '#e4a34b',
+      bumpMap: fabric, bumpScale: 1.1, roughness: 0.9,
+    }));
+    const bedRim = obs.x < this.arena.width / 2 ? '#bc604c' : '#5478a2';
+    const trim = this.track(new THREE.MeshStandardMaterial({
+      color: bed ? bedRim : bench ? '#326860' : '#9d542e',
+      bumpMap: fabric, bumpScale: 0.85, roughness: 0.85,
+    }));
+    const cushion = (width: number, height: number, depth: number, radius: number,
+      y: number, mat: THREE.Material) => {
+      const mesh = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(width, height, depth, 3, radius)), mat
+      );
+      mesh.position.y = y;
+      mesh.castShadow = mesh.receiveShadow = true;
+      g.add(mesh);
+    };
+
+    if (bed) {
+      // Team-colored borders surround the cream sleeping pads.
+      cushion(w, top - 2, d, 10, (top - 2) / 2, trim);
+      cushion(w - 22, 12, d - 22, 6, top - 6, cloth);
+      const padGeo = this.track(new THREE.SphereGeometry(1, 12, 8));
+      const paw = (x: number, z: number, rx: number, rz: number) => {
+        const patch = new THREE.Mesh(padGeo, trim);
+        patch.scale.set(rx, 0.5, rz);
+        patch.position.set(x, top, z);
+        g.add(patch);
+      };
+      paw(0, 6, 14, 10);
+      for (const side of [-1, 1]) {
+        paw(side * 7, -12, 5, 7);
+        paw(side * 19, -5, 4.5, 6);
+      }
+      return;
+    }
+
+    const legH = bench ? 19 : 8;
+    this.addTaperedLegs(g, w, d, legH, 10, 10);
+    cushion(w - 4, 5, d - 4, 2, legH + 2.5, this.walnutMat);
+    const thick = top - legH - 5;
+    cushion(w, thick, d, 8, top - thick / 2, cloth);
+    cushion(w + 0.6, 1.4, d + 0.6, 0.7, top - thick / 2, trim);
+    const buttonGeo = this.track(new THREE.CylinderGeometry(2, 2, 0.8, 10));
+    const cols = bench ? 5 : 2;
+    for (let i = 0; i < cols; i++) {
+      for (const z of [-d / 5, d / 5]) {
+        const button = new THREE.Mesh(buttonGeo, trim);
+        button.position.set(w * ((i + 0.5) / cols - 0.5), top, z);
+        g.add(button);
+      }
+    }
+  }
+
+  private buildLowBookshelf(obs: RectObstacle, surfY: number): void {
+    // Both bookcases open toward the seating group.
+    const g = new THREE.Group();
+    const w = obs.h;
+    const d = obs.w;
+    g.position.set(obs.x + d / 2, surfY, obs.y + w / 2);
+    g.rotation.y = obs.x < this.arena.width / 2 ? Math.PI / 2 : -Math.PI / 2;
+    this.root.add(g);
+    this.addTaperedLegs(g, w, d, 10, 12, 10);
+    const shelf = this.track(new RoundedBoxGeometry(w, 5, d, 2, 1.5));
+    const upright = this.track(new THREE.BoxGeometry(4, 42, d - 4));
+    for (const y of [12.5, 59.5]) {
+      const slab = new THREE.Mesh(shelf, this.whiteOakMat);
+      slab.position.y = y;
+      slab.castShadow = slab.receiveShadow = true;
+      g.add(slab);
+    }
+    for (const x of [-w / 2 + 4, 0, w / 2 - 4]) {
+      const panel = new THREE.Mesh(upright, this.walnutMat);
+      panel.position.set(x, 36, 0);
+      panel.castShadow = true;
+      g.add(panel);
+    }
+    const books = ['#cf724b', '#e4b456', '#417d78', '#657896', '#f6d8ab'].map(color =>
+      this.track(new THREE.MeshStandardMaterial({ color, roughness: 0.74 }))
+    );
+    const bookGeo = this.track(new RoundedBoxGeometry(8, 32, 27, 1, 0.7));
+    for (let i = 0; i < 7; i++) {
+      const book = new THREE.Mesh(bookGeo, books[i % books.length]);
+      book.scale.y = 0.8 + (i % 4) * 0.08;
+      book.position.set(-w / 2 + 11 + i * 9, 15 + 16 * book.scale.y, d / 2 - 18);
+      g.add(book);
+    }
+    for (let i = 0; i < 3; i++) {
+      const book = new THREE.Mesh(bookGeo, books[i + 1]);
+      book.rotation.set(0, i * 0.13, Math.PI / 2, 'YXZ');
+      book.scale.y = 1.35;
+      book.position.set(40, 66 + i * 8, 4);
+      book.castShadow = true;
+      g.add(book);
+    }
+    this.addLushHouseplant(g, -46, 62, 0, '#faf0de', 2.5, true);
   }
 
   private addTaperedLegs(
