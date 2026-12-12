@@ -156,10 +156,13 @@ function kitchen(size: ArenaMap['size']): ArenaMap {
   obstacles.push({
     x: -RUNOFF, y: lounge.y + RUNOFF, w: lounge.w, h: lounge.h + RUNOFF, kind: 'wall',
   });
-  place('pantry', 86, 82, 116, 108);
-  place('fridge', width - 86, 82, 116, 108);
-  place('sink', (cx + 40) / 2, 74, cx - 248, 92);
-  place('range', width - (cx + 40) / 2, 74, cx - 248, 92);
+  place('pantry', 86, 82, 116, 108, 187);
+  place('fridge', width - 86, 82, 116, 108, 183);
+  // Keep the rear fixtures solid and leave a clear runway along both counter fronts.
+  for (const [prop, x] of [['sink', (cx + 40) / 2], ['range', width - (cx + 40) / 2]] as const) {
+    place(prop, x, 84, cx - 248, 112, 68);
+    place('backsplash', x, 52, cx - 248, 48);
+  }
 
   // Prep zone along the cabinet run, with a clear aisle to the feeder.
   place('island', medium ? 790 : 554, medium ? 408 : 310,

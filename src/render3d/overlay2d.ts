@@ -1,4 +1,4 @@
-import { heldDish, nearestKitchenItem, SHARD_RADIUS } from '../kitchenItems';
+import { atPlateRack, DISH_REFILL_TIME, heldDish, nearestKitchenItem, RACK_CAPACITY, SHARD_RADIUS } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, outsideArena } from '../arena';
 import { GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
 import { BREEDS } from '../render/cat';
@@ -341,9 +341,16 @@ export class Overlay2DHud {
     ctx.restore();
   }
 
-  private statusHeight(p: PlayerState, sit: number): number {
+  private statusHeight(engine: GameEngine, p: PlayerState, sit: number): number {
     const base = p.hp <= 0 ? 52 : (84 + 10 * sit + (p.kitchenItem && !p.skillActive ? 20 : 0)) * BREEDS[p.breed].scale;
-    return p.z + base * overheadHeightScale(p) + this.buffBarLift[p.id];
+    // Keep the health bar above the plates as the cat approaches the rack.
+    const rack = engine.kitchenItems.find(item => item.rackAccess);
+    const access = rack?.rackAccess;
+    const lift = rack && access
+      ? Math.max(0, Math.min(56, 2 * (115 - Math.hypot(p.pos.x - access.x, p.pos.y - access.y)))) *
+        Math.min(1, p.z / rack.homeZ)
+      : 0;
+    return p.z + base * overheadHeightScale(p) + this.buffBarLift[p.id] + lift;
   }
 
   /**
@@ -364,7 +371,7 @@ export class Overlay2DHud {
       if (p.hp <= 0 || p.laserHookedBy === null) continue;
       const hunter = engine.players[p.laserHookedBy];
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const over = this.statusHeight(p, sit);
+      const over = this.statusHeight(engine, p, sit);
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       const dz = cameraRig.projectWorldToScreen(hunter.laserDot.x, hunter.laserDotZ, hunter.laserDot.y, cw, ch);
       let lx = dz.x - b.x;
@@ -1220,7 +1227,7 @@ export class Overlay2DHud {
       });
     }
     for (const { p, sit } of statusEntries) {
-      const overheadHeight = this.statusHeight(p, sit);
+      const overheadHeight = this.statusHeight(engine, p, sit);
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
         overheadHeight,
@@ -1248,10 +1255,19 @@ export class Overlay2DHud {
       } else if (p.hp > 0 && p.rangedLabel && !p.isAi && !p.skillActive && !p.isHealing && !p.isEating &&
                  p.jumpPhase === 'grounded' && engine.players[p.id] === p && engine.kitchenItems.length) {
         const item = p.kitchenItem ?? nearestKitchenItem(engine.arena, engine.kitchenItems, p);
-        if (item && item.state !== 'windup' && p.itemFollowThrough <= 0) {
-          const hint = !p.kitchenItem ? `${p.pawLabel}  PICK UP ${item.kind.toUpperCase()}`
+        let hint = '';
+        if (!p.kitchenItem && (item?.rackAccess || (!item && engine.kitchenItems.some(i => atPlateRack(i, p))))) {
+          const rack = engine.kitchenItems.filter(i => i.rackAccess);
+          const stock = rack.filter(i => i.state === 'ready').length;
+          const next = Math.min(...rack.filter(i => i.state === 'broken').map(i => DISH_REFILL_TIME - i.age));
+          hint = stock ? `${p.pawLabel}  TAKE PLATE  ·  ${stock}/${RACK_CAPACITY}`
+            : Number.isFinite(next) ? `NEXT PLATE  ·  ${Math.ceil(next)}s` : 'RACK EMPTY';
+        } else if (item && item.state !== 'windup') {
+          hint = !p.kitchenItem ? `${p.pawLabel}  PICK UP ${item.kind.toUpperCase()}`
             : item.kind === 'pan' ? `${p.pawLabel ?? 'PAW'}  SWING   ·   ${p.rangedLabel}  DROP`
             : `${p.rangedLabel}  THROW  ·  HOLD TO AIM`;
+        }
+        if (hint && p.itemFollowThrough <= 0) {
           ctx.save();
           ctx.font = '900 10px system-ui';
           const width = ctx.measureText(hint).width + 16;
@@ -1939,7 +1955,7 @@ export class Overlay2DHud {
 
       // Badge: swapped arrows with a draining ring and seconds left
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const over = this.statusHeight(p, sit);
+      const over = this.statusHeight(engine, p, sit);
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       ctx.globalAlpha = vis;
       ctx.translate(b.x, b.y - 20 * s);

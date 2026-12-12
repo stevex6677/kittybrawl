@@ -88,7 +88,14 @@ class KitchenSlot {
     this.pivot.visible = state !== 'broken';
     this.ring.visible = state === 'ready';
     this.shards.visible = state === 'broken';
-    if (state === 'ready') {
+    if (state === 'ready' && item.rackAccess) {
+      // Stand the plates in their actual slots, slightly tilted toward the player.
+      this.ring.visible = false;
+      const rise = THREE.MathUtils.smoothstep(age, 0, 0.18);
+      this.pivot.position.y = 25 - 12 * (1 - rise);
+      this.pivot.rotation.set(-0.12, 1.14, -0.08, 'YXZ');
+      this.pivot.scale.setScalar(1.22 * rise);
+    } else if (state === 'ready') {
       const pulse = Math.sin(engine.simTime * 4);
       this.pivot.position.y = 3 + pulse * 1.2;
       this.pivot.rotation.set(-Math.PI / 2, 0, -0.9);
@@ -98,6 +105,7 @@ class KitchenSlot {
       this.ring.scale.setScalar(1 + 0.08 * pulse);
       this.ring.material.opacity = 0.78 + 0.19 * pulse;
     } else if (state === 'air') {
+      this.pivot.scale.setScalar(1);
       this.pivot.position.y = 0;
       this.pivot.rotation.set(-Math.PI / 2 + (item.kind === 'plate' ? 0.22 : age * 13),
         -item.angle, age * 18, 'YXZ');

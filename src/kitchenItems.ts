@@ -1,5 +1,5 @@
 import { circleIntersectsRect, getJumpableSurfaceAt, outsideArena, segmentIntersectsRect } from './arena';
-import type { ArenaMap, KitchenItem, KitchenKind, PlayerState, Vec2 } from './types';
+import type { ArenaMap, KitchenItem, KitchenKind, PlayerState, RectObstacle, Vec2 } from './types';
 
 export const TOSS_WINDUP = 0.15;
 export const TOSS_RECOVERY = 0.22;
@@ -8,43 +8,73 @@ export const PAN_DAMAGE = 1.6;
 export const PAN_REACH_BONUS = 12;
 // Bowls and plates differ only in appearance. Scale both with spring settings.
 export const DISH_RANGE_MULT = 1.35;
-export const DISH_DAMAGE_MULT = 1.8;
-export const SHARD_RADIUS = 90;
+export const DISH_DAMAGE_MULT = 2;
+export const SHARD_RADIUS = 110;
 export const DISH_FLIGHT_TIME = 0.6;
 const DISH_GRAVITY = 460;
+
+const PICKUP_REACH = 72;
+export const RACK_CAPACITY = 8;
+export const RACK_PITCH = 14;
+export const DISH_REFILL_TIME = 8;
+
+/** The rack sits between the sink and window, behind the walkable strip. */
+export function plateRack(sink: RectObstacle) {
+  const x = sink.x + sink.w - 78;
+  return {
+    x, y: sink.y + 26, width: RACK_PITCH * RACK_CAPACITY + 16,
+    access: { x, y: sink.y + sink.h - 30 },
+  };
+}
 
 export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
   if (arena.id !== 'kitchen') return [];
   const items: KitchenItem[] = [];
-  function add(kind: KitchenKind, surface: string, dx: number, dy: number) {
-    const o = arena.obstacles.find(o => o.prop === surface)!;
-    const home = { x: o.x + o.w / 2 + dx, y: o.y + o.h / 2 + dy };
-    const homeZ = o.surfaceHeight!;
+  function add(kind: KitchenKind, home: Vec2, homeZ: number, rackAccess?: Vec2) {
     items.push({
-      kind, home, homeZ, pos: { ...home }, z: homeZ, state: 'ready',
+      kind, home, homeZ, rackAccess, pos: { ...home }, z: homeZ, state: 'ready',
       precision: false, homingTurnedRad: 0, groundBurst: false,
       speed: 0, age: 0, owner: null, angle: 0, vz: 0,
     });
   }
-  add('pan', 'island', 5, 45);
+  function place(kind: KitchenKind, surface: string, dx: number, dy: number) {
+    const o = arena.obstacles.find(o => o.prop === surface)!;
+    add(kind, { x: o.x + o.w / 2 + dx, y: o.y + o.h / 2 + dy }, o.surfaceHeight!);
+  }
+  place('pan', 'island', 5, 45);
   const front = arena.size === 'medium' ? 51 : 41;
-  add('plate', 'dining-table', -104, front);
-  add('bowl', 'dining-table', 104, front);
+  place('plate', 'dining-table', -104, front);
+  place('bowl', 'dining-table', 104, front);
   if (arena.size === 'medium') {
-    add('plate', 'dining-table', 0, -62);
-    add('bowl', 'island', -60, -55);
+    place('plate', 'dining-table', 0, -62);
+    place('bowl', 'island', -60, -55);
+  }
+  const sink = arena.obstacles.find(o => o.prop === 'sink')!;
+  const rack = plateRack(sink);
+  for (let i = 0; i < RACK_CAPACITY; i++) {
+    const slotX = rack.x + (i - (RACK_CAPACITY - 1) / 2) * RACK_PITCH;
+    add('plate', { x: slotX, y: rack.y }, sink.surfaceHeight!, rack.access);
   }
   return items;
 }
 
+export function atPlateRack(item: KitchenItem, p: PlayerState) {
+  const access = item.rackAccess;
+  return !!access && p.groundZ === item.homeZ && Math.abs(p.z - item.homeZ) <= 1 &&
+    Math.hypot(p.pos.x - access.x, p.pos.y - access.y) <= PICKUP_REACH;
+}
+
 export function nearestKitchenItem(arena: ArenaMap, items: KitchenItem[], p: PlayerState) {
   let best: KitchenItem | null = null;
-  let reach = 72;
+  let reach = PICKUP_REACH;
   for (const item of items) {
     if (item.state !== 'ready' || Math.abs(item.z - p.z) > 60) continue;
-    const distance = Math.hypot(item.pos.x - p.pos.x, item.pos.y - p.pos.y);
+    // One position reaches every slot. The rack cannot be looted from the floor.
+    if (item.rackAccess && !atPlateRack(item, p)) continue;
+    const point = item.rackAccess ?? item.pos;
+    const distance = Math.hypot(point.x - p.pos.x, point.y - p.pos.y);
     if (distance > reach || arena.obstacles.some(o =>
-      !o.jumpable && segmentIntersectsRect(p.pos, item.pos, o))) continue;
+      !o.jumpable && segmentIntersectsRect(p.pos, point, o))) continue;
     best = item;
     reach = distance;
   }
@@ -106,11 +136,11 @@ function launchItem(item: KitchenItem, p: PlayerState, aim: DishAim | null) {
 
 export function shardFraction(arena: ArenaMap, item: KitchenItem, cat: PlayerState): number {
   const distance = Math.hypot(cat.pos.x - item.pos.x, cat.pos.y - item.pos.y);
-  if (distance > SHARD_RADIUS || Math.abs(cat.z - item.z) > 18 || cat.hp <= 0) return 0;
+  if (distance >= SHARD_RADIUS || Math.abs(cat.z - item.z) > 18 || cat.hp <= 0) return 0;
   // Fragments stay low. Solid walls and raised furniture provide cover.
   if (arena.obstacles.some(o => (!o.jumpable || (o.surfaceHeight ?? 0) > item.z + 18) &&
       segmentIntersectsRect(item.pos, cat.pos, o))) return 0;
-  return 0.30 - 0.20 * distance / SHARD_RADIUS;
+  return 1 - distance / SHARD_RADIUS;
 }
 
 // Substep fast dishes so a thin wall or a passing cat cannot be skipped.

@@ -516,18 +516,31 @@ export class CatAiBrain {
 
     // Use the same Paw pickup and ranged throw as a human. Never spend a
     // dish turn trying to swipe, or drop the pan to fire an unavailable spring.
-    if (engine.kitchenItems.length && !me.skillActive && me.jumpPhase === 'grounded' &&
+    if (engine.kitchenItems.length && !me.skillActive && (me.jumpPhase === 'grounded' || me.jumpPhase === 'land') &&
         me.meleePhase === 'idle' && me.hitstunTimer <= 0 && me.dashTimer <= 0) {
-      if (!me.kitchenItem && me.itemFollowThrough <= 0 && nearestKitchenItem(engine.arena, engine.kitchenItems, me)) {
+      const nearby = me.kitchenItem ? null : nearestKitchenItem(engine.arena, engine.kitchenItems, me);
+      if (nearby && me.itemFollowThrough <= 0) {
         return { ...this.emptyFrame(), meleePressed: true };
       }
       const dish = heldDish(me);
-      if (dish && dish.age > 0.36 && bestDist < engine.config.dartRange * DISH_RANGE_MULT &&
-          hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {
+      const range = engine.config.dartRange * DISH_RANGE_MULT;
+      // Stay on the ledge through pickup, windup and recovery while a shot is available.
+      if ((dish || me.kitchenItem?.rackAccess || nearby?.rackAccess) &&
+          bestDist < range && hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {
         return this.applyHissteriaAdaptation(me, prof, {
           ...this.emptyFrame(), aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y),
-          dartPressed: true,
+          dartPressed: !!dish && dish.age > 0.36,
         });
+      }
+      // Contest a stocked rack from the nearby aisle, without abandoning a close fight.
+      if (this.difficulty === 'smart' && !me.kitchenItem && !me.isEating && !me.isHealing &&
+          me.skillMeter < SKILL_METER_MAX && bestDist > engine.config.meleeRange + 40) {
+        const access = engine.kitchenItems.find(item => item.rackAccess && item.state === 'ready')?.rackAccess;
+        if (access && dist(me.pos, access) < 300 && dist(opp.pos, access) < range &&
+            hasClearCombatLOS(engine.arena, access, opp.pos)) {
+          return this.applyHissteriaAdaptation(me, prof,
+            this.moveTowardGoal(engine, me, opp, access, dt, { allowFurniture: true }));
+        }
       }
     }
 

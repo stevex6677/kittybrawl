@@ -1,3 +1,4 @@
+import { plateRack, RACK_CAPACITY, RACK_PITCH } from '../kitchenItems';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { KITCHEN_WALL_FRACTION, RUNOFF, WALL_THICKNESS } from '../arena';
@@ -446,50 +447,78 @@ class KitchenFurniture {
     }
   }
 
+  private dryingRack(o: RectObstacle) {
+    const { x, y, width } = plateRack(o);
+    const top = o.surfaceHeight!;
+    // Recessed drip tray, two slatted oak rails and brass end hoops.
+    this.soft(teal, x, top + 2, y, width, 4, 46);
+    this.soft(mint, x, top + 4, y, width - 5, 2, 41);
+    for (const side of [-1, 1]) {
+      const end = x + side * (width / 2 - 4);
+      this.soft(walnut, end, top + 7, y, 7, 7, 44);
+      this.round(brass, end, top + 24, y, 3, 38, 3).x = Math.PI / 2;
+      for (const dz of [-18, 18]) this.round(brass, end, top + 16, y + dz, 3, 17, 3);
+      this.soft(oak, x, top + 8, y + side * 14, width - 6, 6, 6);
+      for (let i = 0; i <= RACK_CAPACITY; i++) {
+        const px = x + (i - RACK_CAPACITY / 2) * RACK_PITCH - side * 4;
+        this.round(honey, px, top + 16, y + side * 14, 3, 18, 3);
+        this.ball(walnut, px, top + 25, y + side * 14, 3.2, 3.2, 3.2);
+      }
+    }
+    this.box(brass, x, top + 7, y + 18, width - 10, 2, 2);
+  }
+
   private worktop(o: RectObstacle, x: number, z: number) {
-    this.cabinet(o, x, z, 68, sage);
+    const top = o.surfaceHeight!;
+    this.cabinet(o, x, z, top, sage);
+    const rear = o.y + 28;
+    const front = o.y + o.h;
     if (o.prop === 'sink') {
-      this.soft(cream, x, 68, z + 8, 125, 12, 68);
-      this.soft(steel, x, 74, z + 8, 109, 2, 54);
-      this.soft(teal, x, 75, z + 8, 96, 2, 45);
-      this.round(steel, x, 85, z - 30, 7, 34, 7);
-      this.part('arch', steel, x, 102, z - 14, 32, 36, 40).y = Math.PI / 2;
-      this.box(oak, x, 165, 48, 174, 7, 36);
-      for (const dx of [-54, 0, 54]) {
-        this.part('bowl', 0xb75c34, x + dx, 124, 48, 40, 12, 40).x = Math.PI / 2;
-        this.box(coal, x + dx, 150, 48, 5, 27, 6);
+      const basin = x - 48;
+      // A flush sink with the tap against the backsplash frees the front edge.
+      this.soft(cream, basin, top, rear + 7, 122, 4, 58);
+      this.soft(steel, basin, top + 2, rear + 7, 109, 2, 50);
+      this.soft(teal, basin, top + 3, rear + 7, 96, 2, 41);
+      this.round(steel, basin, top + 17, rear - 22, 7, 34, 7);
+      this.part('arch', steel, basin, top + 34, rear - 6, 32, 36, 40).y = Math.PI / 2;
+      this.box(oak, basin, 165, 46, 146, 7, 32);
+      for (const dx of [-46, 0, 46]) {
+        this.part('bowl', 0xb75c34, basin + dx, 124, 44, 37, 12, 37).x = Math.PI / 2;
+        this.box(coal, basin + dx, 150, 44, 5, 27, 6);
       }
+      this.dryingRack(o);
     } else {
-      this.soft(coal, x, 70, z, 138, 6, 80);
-      this.soft(cream, x, 33, z + 46, 140, 65, 9);
-      this.soft(coal, x, 29, z + 52, 114, 38, 3);
-      this.box(steel, x, 44, z + 55, 99, 5, 5);
-      for (const dx of [-48, -16, 16, 48]) this.ball(coal, x + dx, 57, z + 52, 9, 9, 8);
-      for (const dx of [-35, 35]) for (const dz of [-19, 19]) {
-        this.round(steel, x + dx, 74, z + dz, 34, 3, 34);
-        this.round(coal, x + dx, 76, z + dz, 28, 2, 28);
+      this.soft(coal, x, top, rear + 11, 138, 4, 75);
+      this.soft(cream, x, 33, front, 140, 65, 9);
+      this.soft(coal, x, 29, front + 6, 114, 38, 3);
+      this.box(steel, x, 44, front + 9, 99, 5, 5);
+      for (const dx of [-48, -16, 16, 48]) this.ball(coal, x + dx, 57, front + 6, 9, 9, 8);
+      for (const dx of [-35, 35]) for (const dz of [-17, 17]) {
+        this.round(steel, x + dx, top + 2, rear + 11 + dz, 32, 2, 32);
+        this.round(coal, x + dx, top + 3, rear + 11 + dz, 25, 2, 25);
       }
-      this.round(tomato, x - 35, 90, z + 10, 49, 27, 49);
-      this.box(coal, x - 35, 98, z + 10, 69, 6, 8);
-      this.ball(coral, x - 35, 104, z + 10, 53, 10, 53);
-      this.round(coal, x - 35, 112, z + 10, 12, 7, 12);
-      this.box(cream, x, 191, 52, 78, 66, 48);
-      this.soft(cream, x, 164, 62, 165, 18, 68);
-      this.box(brass, x, 155, 62, 166, 4, 69);
+      this.round(tomato, x - 35, 85, rear - 3, 44, 27, 44);
+      this.box(coal, x - 35, 93, rear - 3, 64, 6, 8);
+      this.ball(coral, x - 35, 99, rear - 3, 48, 10, 48);
+      this.round(coal, x - 35, 107, rear - 3, 12, 7, 12);
+      this.box(cream, x, 191, 48, 78, 66, 40);
+      this.soft(cream, x, 164, 51, 165, 18, 46);
+      this.box(brass, x, 155, 51, 166, 4, 48);
     }
     for (const s of [-1, 1]) {
-      const px = x + s * (o.w / 4 + 38);
-      const width = o.w / 2 - 85;
-      this.box(teal, px, 175, 48, width, 80, 42);
+      const offset = o.prop === 'sink' ? -48 : 0;
+      const width = o.w / 2 - 85 - s * offset;
+      const px = x + s * (o.w / 4 + 38) + offset / 2;
+      this.box(teal, px, 175, 43, width, 80, 32);
       for (const dx of [-1, 1]) {
-        this.soft(sage, px + dx * width / 4, 175, 70, width / 2 - 2, 78, 8);
-        this.ball(brass, px + dx * 10, 153, 76, 7, 7, 7);
+        this.soft(sage, px + dx * width / 4, 175, 60, width / 2 - 2, 78, 8);
+        this.ball(brass, px + dx * 9, 153, 65, 7, 7, 6);
       }
-      if (s < 0) this.plant(px, 68, z);
-      else for (let i = -1; i <= 1; i++) {
+      if (s < 0) this.plant(px, top, rear);
+      else if (o.prop === 'range') for (let i = -1; i <= 1; i++) {
         const height = 28 - i * 6;
-        this.round(cream, px + i * 30, 68 + height / 2, z, 26, height, 26);
-        this.round(walnut, px + i * 30, 69 + height, z, 28, 5, 28);
+        this.round(cream, px + i * 29, top + height / 2, rear, 25, height, 25);
+        this.round(walnut, px + i * 29, top + height, rear, 27, 5, 27);
       }
     }
   }
