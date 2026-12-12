@@ -694,7 +694,9 @@ export class InputManager {
       }
     }
 
-    if (devicesEqual(prevSelf, enriched)) {
+    // An explicit keyboard choice must pin even a matching default preset.
+    const needsPin = enriched.kind === 'keyboard' && !this.bundle.players[playerId].keyboardPinned;
+    if (devicesEqual(prevSelf, enriched) && !needsPin) {
       if (enriched.kind === 'gamepad' && options?.rumble !== false) {
         this.buzzGamepad(enriched.gamepadIndex);
       }

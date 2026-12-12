@@ -33,6 +33,8 @@ import {
   shouldJumpAlongDirection,
 } from './nav';
 
+type Footwork = 'probe' | 'circle' | 'press' | 'recover';
+
 type AiMode =
   | 'fight'
   | 'retreat'
@@ -215,6 +217,9 @@ export class CatAiBrain {
   private breatherCheckTimer = 1.4;
   private breatherTimer = 0;
   private inMeleeRangeTime = 0;
+  private opponent: PlayerState | null = null;
+  private footwork: Footwork = 'recover';
+  private footworkTimer = 0;
 
   // Latched per-projectile dodge decision so Easy AI doesn't flicker frame-to-frame
   private dartDodgeDecisions = new Map<number, boolean>();
@@ -251,8 +256,7 @@ export class CatAiBrain {
   public setDifficulty(difficulty: AiDifficulty): void {
     if (this.difficulty === difficulty) return;
     this.difficulty = difficulty;
-    this.dartDodgeDecisions.clear();
-    this.breatherTimer = 0;
+    this.reset();
   }
 
   public getDifficulty(): AiDifficulty {
@@ -261,6 +265,8 @@ export class CatAiBrain {
 
   public reset(): void {
     const prof = AI_PROFILES[this.difficulty];
+    this.opponent = null;
+    this.footworkTimer = 0;
     this.path = [];
     this.pathGoal = null;
     this.pathRefreshTimer = 0;
@@ -327,6 +333,20 @@ export class CatAiBrain {
     if (!opp) {
       return this.emptyFrame();
     }
+    if (this.opponent !== opp) {
+      this.opponent = opp;
+      this.footwork = 'recover';
+      this.inMeleeRangeTime = 0;
+      this.footworkTimer = 0;
+    }
+    // Share the reaction delay with attacks made while chasing pickups or retreating.
+    const reach = me.skillActive === 'scratcher-rampage'
+      ? Math.max(engine.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
+      : engine.config.meleeRange;
+    const inReach = bestDist <= reach + opp.radius - 6 &&
+      Math.abs(opp.z - me.z) <= 52 && hasClearCombatLOS(engine.arena, me.pos, opp.pos);
+    this.inMeleeRangeTime = inReach ? this.inMeleeRangeTime + dt : 0;
+
     // Hooked on the red dot: the body chases on its own, so just mash to break free
     if (me.laserHookedBy !== null) {
       return this.mashFreeOfLaser(prof, dt);
@@ -352,6 +372,7 @@ export class CatAiBrain {
     }
 
     // Update timers
+    this.footworkTimer = Math.max(0, this.footworkTimer - dt);
     this.pathRefreshTimer = Math.max(0, this.pathRefreshTimer - dt);
     this.attackPauseTimer = Math.max(0, this.attackPauseTimer - dt);
     this.springHesitationTimer = Math.max(0, this.springHesitationTimer - dt);
@@ -490,6 +511,7 @@ export class CatAiBrain {
 
     // Choose / update tactical mode
     const plan = this.chooseTacticalPlan(engine, me, opp, prof);
+
 
     // Build action frame from the chosen tactical plan
     const rawFrame = this.executePlan(engine, me, opp, plan, prof, dt);
@@ -1337,6 +1359,81 @@ export class CatAiBrain {
     return this.executeFight(engine, me, opp, prof, dt);
   }
 
+  private setFootwork(next: Footwork, duration: number): void {
+    this.footwork = next;
+    this.footworkTimer = duration;
+    this.pathRefreshTimer = 0;
+  }
+
+  /** Commit to a short exchange rather than changing direction on every frame. */
+  private engagementGoal(
+    engine: GameEngine, me: PlayerState, opp: PlayerState,
+    forward: Vec2, distance: number, reach: number
+  ): Vec2 {
+    const smart = this.difficulty === 'smart';
+    const vulnerable = me.hp < me.maxHp * 0.35 || me.energy < me.maxEnergy * 0.3;
+    const canPunish = smart && distance < reach + 85 && me.meleeCooldownTimer <= 0.1 &&
+      opp.invulnTimer <= 0 && opp.meleePhase === 'idle' &&
+      (opp.meleeCooldownTimer > 0.23 || opp.hitstunTimer > 0.06);
+
+    // Close real gaps first. Start the exchange when a sidestep can matter.
+    if (distance > reach + 225) {
+      this.footworkTimer = 0;
+      return opp.pos;
+    }
+    if (canPunish && (this.footwork !== 'press' || !this.footworkTimer)) {
+      this.setFootwork('press', 0.55);
+    } else if (this.footworkTimer <= 0) {
+      const shooting = me.springs > 0 && me.dartCooldownTimer < 0.5;
+      const ally = smart && engine.players.find((p) =>
+        p !== me && p.hp > 0 && !engine.areEnemyIds(me.id, p.id) && dist(p.pos, opp.pos) < reach + 80
+      );
+      // Approach from the side opposite a nearby teammate.
+      if (ally) {
+        const cross = forward.x * (ally.pos.y - me.pos.y) - forward.y * (ally.pos.x - me.pos.x);
+        this.strafeSign = cross > 0 ? -1 : 1;
+      }
+      if (distance <= reach && me.meleeCooldownTimer <= 0 && this.attackPauseTimer <= 0) {
+        this.setFootwork('press', 0.48);
+      } else if (this.footwork === 'probe' || this.footwork === 'circle') {
+        // Bound time spent at range, including when both bots are trying to bait a swing.
+        this.setFootwork('press', smart ? 1.15 : 1.55);
+      } else if (ally || shooting || (smart && vulnerable) || Math.random() < 0.42) {
+        this.setFootwork('circle', smart ? randRange(0.65, 1.12) : randRange(0.55, 0.9));
+      } else {
+        this.setFootwork('probe', smart ? 0.46 : 0.72);
+      }
+    }
+
+    if (this.footwork === 'press') {
+      // Cut across a moving opponent's path, but don't overshoot a close swing.
+      const lead = smart ? Math.min(0.24, Math.max(0, distance - reach) / 500) : 0;
+      return clampToArena(engine.arena, {
+        x: opp.pos.x + opp.vel.x * lead,
+        y: opp.pos.y + opp.vel.y * lead,
+      });
+    }
+
+    const recovering = this.footwork === 'recover';
+    const gap = recovering ? 62 : this.footwork === 'probe' ? 22 : smart && vulnerable ? 128 : 84;
+    const radial = Math.max(-1.2, Math.min(1, (distance - reach - gap) / 62));
+    const lateral = recovering ? 0.62 : 1;
+    const step = (sign: number) => normalize(
+      forward.x * radial - forward.y * sign * lateral,
+      forward.y * radial + forward.x * sign * lateral
+    ) ?? forward;
+    let direction = step(this.strafeSign);
+    const other = step(-this.strafeSign);
+    if (this.scoreDodgeDir(engine, me, other) > this.scoreDodgeDir(engine, me, direction) + 3) {
+      this.strafeSign = this.strafeSign === 1 ? -1 : 1;
+      direction = other;
+    }
+    return clampToArena(engine.arena, {
+      x: me.pos.x + direction.x * 108,
+      y: me.pos.y + direction.y * 108,
+    });
+  }
+
   private executeFight(
     engine: GameEngine,
     me: PlayerState,
@@ -1404,7 +1501,10 @@ export class CatAiBrain {
       opp.hp <= myMeleeDmg * 1.1;
 
     let moveGoal: Vec2;
-    if (wantWarmth && friendlyHeater) {
+    if (me.meleePhase !== 'idle') {
+      // The hit cone follows facing through windup. Finish the swipe before disengaging.
+      moveGoal = opp.pos;
+    } else if (wantWarmth && friendlyHeater) {
       // Classic Devon Rex: stay cozy inside the Space Heater ring while facing/fighting the intruder
       const dx = opp.pos.x - friendlyHeater.pos.x;
       const dy = opp.pos.y - friendlyHeater.pos.y;
@@ -1416,21 +1516,8 @@ export class CatAiBrain {
       });
     } else if (rushOpponent || !clearLOS) {
       moveGoal = opp.pos;
-    } else if (dOpp > 155) {
-      const tang = { x: -dirToOpp.y * this.strafeSign, y: dirToOpp.x * this.strafeSign };
-      const flankAmt = this.difficulty === 'easy' ? 115 : 75;
-      moveGoal = clampToArena(engine.arena, {
-        x: opp.pos.x + tang.x * flankAmt,
-        y: opp.pos.y + tang.y * flankAmt,
-      });
-    } else if (dOpp < effectiveMeleeReach * 0.65 && me.meleeCooldownTimer > 0.14) {
-      const tang = { x: -dirToOpp.y * this.strafeSign, y: dirToOpp.x * this.strafeSign };
-      moveGoal = clampToArena(engine.arena, {
-        x: me.pos.x + (tang.x * 0.85 - dirToOpp.x * 0.35) * 110,
-        y: me.pos.y + (tang.y * 0.85 - dirToOpp.y * 0.35) * 110,
-      });
     } else {
-      moveGoal = opp.pos;
+      moveGoal = this.engagementGoal(engine, me, opp, dirToOpp, dOpp, effectiveMeleeReach);
     }
 
     const wantDashToClose =
@@ -1448,24 +1535,27 @@ export class CatAiBrain {
       wantDashIfFar: wantDashToClose,
     });
 
-    // 3. Melee attack when in reach + clear LOS (with difficulty-based reaction delay)
-    if (dOpp <= effectiveMeleeReach && verticalOk && clearLOS) {
-      this.inMeleeRangeTime += dt;
-    } else {
-      this.inMeleeRangeTime = 0;
+    if (me.meleePhase !== 'idle') {
+      frame.aimVector = dirToOpp;
+      return frame;
     }
 
+    // 3. Melee attack when in reach + clear LOS (with difficulty-based reaction delay)
     if (
       dOpp <= effectiveMeleeReach &&
       verticalOk &&
       clearLOS &&
       me.meleeCooldownTimer <= 0 &&
       this.attackPauseTimer <= 0 &&
+      me.hitstunTimer <= 0 &&
       this.inMeleeRangeTime >= prof.meleeReactionDelay
     ) {
       frame.aimVector = dirToOpp;
       frame.meleePressed = true;
       this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
+      if (!rushOpponent) {
+        this.setFootwork('recover', this.difficulty === 'easy' ? randRange(0.6, 0.94) : randRange(0.35, 0.56));
+      }
       return frame;
     }
 
@@ -1486,6 +1576,8 @@ export class CatAiBrain {
     const dOpp = dist(me.pos, opp.pos);
 
     if (
+      this.inMeleeRangeTime >= prof.meleeReactionDelay &&
+      me.hitstunTimer <= 0 &&
       dOpp <= engine.config.meleeRange + opp.radius - 8 &&
       Math.abs(opp.z - me.z) <= 52 &&
       me.meleeCooldownTimer <= 0 &&

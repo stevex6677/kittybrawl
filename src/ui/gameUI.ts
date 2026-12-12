@@ -56,6 +56,7 @@ export class GameUI {
 
     this.hud = new Hud(engine, input, gesture, sandbox, ai, render3d);
     this.testPanel = new TestModePanel(engine);
+    this.phoneModal = new PhonePairingModal(input);
     this.menu = new PauseMenu({
       engine,
       input,
@@ -67,6 +68,7 @@ export class GameUI {
       settings,
       openModal: (which) => this.openModal(which),
       closeModals: () => this.closeModals(),
+      isPhoneModalOpen: () => this.phoneModal.isOpen(),
       isModalOpen: () => this.openModalKind !== null,
       getModalPanel: () =>
         this.openModalKind
@@ -83,7 +85,7 @@ export class GameUI {
     });
     this.gestureLab = new GestureLab(engine, input, gesture, sandbox, settings, autosave, {
       isMenuOpen: () => this.menu.isOpen(),
-      isModalOpen: () => this.openModalKind !== null,
+      isModalOpen: () => this.openModalKind !== null || this.phoneModal.isOpen(),
       closeMenu: () => this.menu.close(),
       onHintsChanged: () => this.menu.refreshHowTo(),
     });
@@ -91,7 +93,6 @@ export class GameUI {
       this.menu.close();
       this.gestureLab.openTuning();
     });
-    this.phoneModal = new PhonePairingModal(input);
     this.controllersPanel = new ControllersPanel(
       engine,
       input,
@@ -141,7 +142,10 @@ export class GameUI {
   }
 
   public openPhoneModal(): void {
-    this.phoneModal.show();
+    this.phoneModal.show(() => {
+      if (this.menu.isOpen()) this.menu.resumeNavigation();
+      else this.frontEnd.resumeNavigation();
+    });
   }
 
   public getPhonePhase(): 'lobby' | 'playing' | 'results' | 'waiting' {
@@ -158,7 +162,8 @@ export class GameUI {
       this.phoneModal.close();
       return;
     }
-    if (this.menu.isOpen()) this.menu.close();
+    if (this.openModalKind) this.closeModals();
+    else if (this.menu.isOpen()) this.menu.close();
     else if (this.frontEnd.isActive()) this.frontEnd.onMenuButton();
     else this.menu.toggle();
   }
@@ -177,7 +182,8 @@ export class GameUI {
   updateHud(): void {
     this.frontEnd.update();
     this.hud.update();
-    this.menu.update();
+    if (this.phoneModal.isOpen()) this.phoneModal.update();
+    else this.menu.update();
     this.testPanel.update();
     this.gestureLab.update();
     const tab = this.menu.getTab();
@@ -260,6 +266,7 @@ export class GameUI {
         if (this.input.isCapturing()) return;
         if (e.code === 'Escape') {
           e.preventDefault();
+          if (e.repeat) return;
           if (this.phoneModal.isOpen()) this.phoneModal.close();
           else if (this.openModalKind) this.closeModals();
           else if (this.menu.isOpen()) this.menu.close();
@@ -267,7 +274,7 @@ export class GameUI {
           else this.menu.toggle();
           return;
         }
-        const menuActive = this.menu.isOpen() && !this.openModalKind;
+        const menuActive = this.menu.isOpen() && !this.openModalKind && !this.phoneModal.isOpen();
         if (menuActive && (e.code === 'KeyQ' || e.code === 'KeyE')) {
           e.preventDefault();
           this.menu.cycleTab(e.code === 'KeyQ' ? -1 : 1);

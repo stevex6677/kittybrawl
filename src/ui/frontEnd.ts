@@ -4,12 +4,12 @@ import { SoundEffects } from '../audio';
 import { BREED_STATS, getBreedStats } from '../breedStats';
 import { GameEngine } from '../engine';
 import { renderDeviceSvg } from '../input/gamepadProfiles';
-import { InputManager } from '../input/inputManager';
+import { InputManager, MenuPadState } from '../input/inputManager';
 import { BREED_ORDER, BREEDS, drawCatPortrait } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { BREED_SKILLS, SKILL_NAMES } from '../skills';
 import { readStorage, writeStorage } from '../storage';
-import { AiDifficulty, CatBreed, KeyboardPresetId, MAX_PLAYERS, PlayerId, TeamId } from '../types';
+import { AiDifficulty, CatBreed, InputDeviceSelection, KeyboardPresetId, MAX_PLAYERS, PlayerId, TeamId } from '../types';
 import { hintCap, HintMode, MenuNavigator } from './menuNav';
 import { createCycle, onNavActivate } from './menuWidgets';
 import { PauseMenu, saveBreeds } from './pauseMenu';
@@ -142,6 +142,7 @@ export class FrontEnd {
 
   /** Raw pad state for the title screen and the per-player fighter select cursors. */
   private padPrev = new Map<number, boolean[]>();
+  private readonly waitForNeutral = new Set<number>();
   private padRepeat = new Map<number, { dir: string; next: number }>();
   private keyQueue: KeyboardEvent[] = [];
 
@@ -246,6 +247,9 @@ export class FrontEnd {
       case 'teams':
         this.showScreen('select');
         break;
+      case 'results':
+        this.quitToMainMenu();
+        break;
       case 'stage':
         this.showScreen('teams');
         break;
@@ -280,6 +284,26 @@ export class FrontEnd {
     return entry === RANDOM ? 'Random' : BREEDS[entry].name;
   }
 
+  resumeNavigation(): void {
+    this.nav.resume();
+    this.keyQueue = [];
+    this.waitForNeutral.clear();
+    this.padRepeat.clear();
+    this.padPrev.clear();
+    for (const pad of this.deps.input.readMenuPads()) {
+      this.padPrev.set(pad.index, pad.buttons);
+      this.lobbyDirection(pad, true);
+    }
+  }
+
+  /** Ignore a held stick after changing layers without blocking confirm or back. */
+  private lobbyDirection(pad: MenuPadState, entering: boolean) {
+    const moved = Math.max(Math.abs(pad.dir.x), Math.abs(pad.dir.y)) >= 0.5;
+    if (!moved) this.waitForNeutral.delete(pad.index);
+    else if (entering) this.waitForNeutral.add(pad.index);
+    return this.waitForNeutral.has(pad.index) ? { x: 0, y: 0 } : pad.dir;
+  }
+
   /** Called every frame from the main loop (after the engine step). */
   update(now = performance.now()): void {
     const { engine } = this.deps;
@@ -311,6 +335,7 @@ export class FrontEnd {
     const prev = this.screen;
     const focused = this.nav.getFocused();
     if (prev === 'main' && focused) this.menuFocusId = focused.dataset.navId ?? null;
+    if (prev === 'boot' || prev === 'title') this.hintMode = this.defaultHintMode();
     this.screen = next;
     for (const [name, node] of this.screens) {
       node.classList.toggle('fe-show', name === next);
@@ -319,6 +344,7 @@ export class FrontEnd {
     document.body.classList.toggle('fe-active', next !== 'none' && next !== 'results');
     document.body.classList.toggle('fe-results', next === 'results');
     this.padPrev.clear();
+    this.waitForNeutral.clear();
     this.padRepeat.clear();
     this.keyQueue = [];
 
@@ -338,8 +364,13 @@ export class FrontEnd {
       if (restore) this.nav.focus(restore);
       else this.nav.focusFirstIn(this.screens.get('main')!);
     } else if (next === 'select') {
+      // AI slots belong to team selection only. Clear even a former CPU slot
+      // that a late-joining human took over before returning to this screen.
+      for (let pid = 0; pid < MAX_PLAYERS; pid++) this.deps.ai.setAi(pid, null);
+      this.slots = this.slots.filter((slot) => slot.human);
       if (prev === 'results' && this.slots.length > 0) this.reopenTeamLobby();
-      else if (prev !== 'stage' && prev !== 'teams') this.resetSelect();
+      else if (prev === 'teams' || prev === 'stage') this.reindexSlots();
+      else this.resetSelect();
       this.renderSelect();
     } else if (next === 'teams') {
       this.enterTeams(prev !== 'stage');
@@ -354,7 +385,6 @@ export class FrontEnd {
     } else if (next === 'results') {
       this.nav.focusFirstIn(this.screens.get('results')!);
     }
-    this.hintMode = this.defaultHintMode();
     this.renderHints();
   }
 
@@ -519,7 +549,7 @@ export class FrontEnd {
     };
 
     item('main-play', '⚔️', 'Play', 'Red vs Blue team brawl · 1–10 players, add AI cats to either side', () =>
-      this.startSetup()
+      this.showScreen('select')
     ).dataset.navDefault = '';
 
     item('main-phones', '📱', 'Phone Controllers', 'Scan LAN QR code to join (up to 10 players)', () =>
@@ -559,6 +589,7 @@ export class FrontEnd {
       'fe-device-chip fe-phone-chip',
       `<span>📱 ${phoneCount} Phone${phoneCount === 1 ? '' : 's'} · QR</span>`
     );
+    qrChip.dataset.navId = 'main-phone-chip';
     qrChip.type = 'button';
     qrChip.addEventListener('click', () => this.deps.openPhoneModal());
     host.appendChild(qrChip);
@@ -576,12 +607,6 @@ export class FrontEnd {
   // ---------------------------------------------------------------------------
   // Fighter select (each player drives their own cursor)
   // ---------------------------------------------------------------------------
-
-  private startSetup(): void {
-    const { ai } = this.deps;
-    for (let pid = 0; pid < MAX_PLAYERS; pid++) ai.setAi(pid, null);
-    this.showScreen('select');
-  }
 
   private isSlotOccupyingBoard(slotIdx: number): boolean {
     const slot = this.slots[slotIdx];
@@ -703,48 +728,47 @@ export class FrontEnd {
     return this.slots.filter((s) => s.human).length;
   }
 
+  private lobbyPads = new Set<number>();
+
   private resetSelect(): void {
-    this.syncingSlots = true;
-    try {
-      this.deps.input.compactConnectedGamepads();
-    } finally {
-      this.syncingSlots = false;
-    }
-    const livePads = this.deps.input.getConnectedGamepads();
     this.slots = [];
-    // Humans only: AI cats are added later, on the Choose Teams screen
-    const desiredHumans = Math.max(1, Math.min(MAX_PLAYERS, livePads.length));
-    for (let pid = 0; pid < desiredHumans; pid++) {
-      this.slots.push(this.createSlot(pid, true));
-    }
+    this.lobbyPads.clear();
     this.expandSlotsForConnectedPads();
-    this.resolveCursorCollisions();
-    this.syncSlotCount();
+    if (!this.slots.length) {
+      const device = this.deps.input.getPlayerDevice(0);
+      this.addHumanSlot(device.kind === 'keyboard' ? device : { kind: 'keyboard', preset: 'wasd' });
+    }
   }
 
-  /** Automatically adds human slots (up to 10) whenever a connected gamepad/phone owns a higher slot. */
+  // Only auto-join on connection. A removed pad can stay plugged in until it rejoins.
   private expandSlotsForConnectedPads(): void {
-    if (this.slots.every((s) => !s.locked || s.autoCpu)) {
-      this.syncingSlots = true;
-      try {
-        this.deps.input.compactConnectedGamepads();
-      } finally {
-        this.syncingSlots = false;
+    const pads = this.deps.input.getConnectedGamepads();
+    const previous = this.lobbyPads;
+    this.lobbyPads = new Set(pads.map((pad) => pad.index));
+    for (const pad of pads) {
+      if (previous.has(pad.index) || this.humanOwnerOfPad(pad.index) !== null) continue;
+      this.joinPad(pad.index, false);
+    }
+  }
+
+  private addPlayer(): void {
+    if (this.slots.length >= MAX_PLAYERS) return;
+    const { input } = this.deps;
+    const spare = input.getConnectedGamepads().find((pad) => this.humanOwnerOfPad(pad.index) === null);
+    if (spare) {
+      this.addHumanSlot({ kind: 'gamepad', gamepadIndex: spare.index });
+    } else {
+      const preset = (['wasd', 'arrows'] as const).find((preset) => {
+        const owner = input.getDeviceOwner({ kind: 'keyboard', preset });
+        return owner === null || !this.slots[owner]?.human;
+      });
+      if (!preset) {
+        this.deps.openPhoneModal();
+        return;
       }
+      this.addHumanSlot({ kind: 'keyboard', preset });
     }
-    const livePads = this.deps.input.getConnectedGamepads();
-    let maxOwned = this.slots.length - 1;
-    for (const pad of livePads) {
-      const owner = this.deps.input.getDeviceOwner({ kind: 'gamepad', gamepadIndex: pad.index });
-      if (owner !== null && owner > maxOwned && owner < MAX_PLAYERS) {
-        maxOwned = owner;
-      }
-    }
-    while (this.slots.length <= maxOwned && this.slots.length < MAX_PLAYERS) {
-      this.slots.push(this.createSlot(this.slots.length, true));
-    }
-    this.resolveCursorCollisions();
-    this.syncSlotCount();
+    this.renderSelect();
   }
 
   private reindexSlots(): void {
@@ -756,11 +780,17 @@ export class FrontEnd {
   }
 
   /** Inserts a new human slot right after existing humans (keeps P1..Ph before CPUs). */
-  private addHumanSlot(): PlayerId | null {
+  private addHumanSlot(device: InputDeviceSelection, rumble = true): PlayerId | null {
     if (this.slots.length >= MAX_PLAYERS) return null;
     const insertIdx = this.humanCount() as PlayerId;
     const next = this.createSlot(insertIdx, true);
     this.slots.splice(insertIdx, 0, next);
+    this.syncingSlots = true;
+    try {
+      this.deps.input.assignDevice(insertIdx, device, { rumble });
+    } finally {
+      this.syncingSlots = false;
+    }
     this.reindexSlots();
     return insertIdx;
   }
@@ -769,7 +799,7 @@ export class FrontEnd {
   private removeHumanSlot(): void {
     const humans = this.humanCount();
     if (humans <= 1) return;
-    const idx = humans - 1;
+    const idx = humans - 1; // Human slots always precede CPUs.
     this.slots.splice(idx, 1);
     this.reindexSlots();
     this.renderSelect();
@@ -875,7 +905,7 @@ export class FrontEnd {
       if (this.allLocked()) this.advanceFromSelect();
     });
     s.querySelector('[data-action="add-human"]')!.addEventListener('click', () => {
-      if (this.addHumanSlot() !== null) this.renderSelect();
+      this.addPlayer();
     });
     s.querySelector('[data-action="remove-human"]')!.addEventListener('click', () =>
       this.removeHumanSlot()
@@ -913,12 +943,17 @@ export class FrontEnd {
     const removeHumanBtn = s.querySelector<HTMLButtonElement>('[data-action="remove-human"]')!;
     const statsBtn = s.querySelector<HTMLButtonElement>('[data-action="toggle-stats"]')!;
     const phoneBtn = s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!;
+    const onPad = this.hintMode.kind === 'gamepad';
+    addHumanBtn.innerHTML = `${hintCap(this.hintMode, 'addCpu')} ${onPad ? '+ ' : ''}Player`;
+    removeHumanBtn.innerHTML = `${hintCap(this.hintMode, 'removeCpu')} ${onPad ? '− ' : ''}P${humanTotal}`;
+    addHumanBtn.title = 'Use a spare controller, WASD or arrows, then pair a phone';
+    removeHumanBtn.title = `Remove P${humanTotal}`;
     addHumanBtn.disabled = this.slots.length >= MAX_PLAYERS;
     removeHumanBtn.classList.toggle('hidden', humanTotal <= 1);
     statsBtn.classList.toggle('active', this.showStats);
     statsBtn.setAttribute('aria-pressed', String(this.showStats));
-    statsBtn.textContent = this.showStats ? '📊 Stats: On' : '📊 Stats';
-    phoneBtn.textContent = phoneCount > 0 ? `📱 Phones (${phoneCount}) · QR` : '📱 Connect Phones (QR)';
+    statsBtn.innerHTML = `${onPad ? hintCap(this.hintMode, 'lb') : '<kbd>Tab</kbd>'} Stats${this.showStats ? ' ✓' : ''}`;
+    phoneBtn.innerHTML = `${onPad ? hintCap(this.hintMode, 'rb') : '<kbd>P</kbd>'} Phones${phoneCount ? ` (${phoneCount})` : ''} · QR`;
     // Roster cards: clean gallery by default, or 3-row detailed view when 📊 Stats is toggled on
     const roster = s.querySelector<HTMLElement>('.fe-roster')!;
     roster.classList.toggle('show-stats', this.showStats);
@@ -998,7 +1033,9 @@ export class FrontEnd {
 
       const tokens = el('div', 'fe-card-tokens');
       cardSlots.forEach(({ slot, pid }) => {
-        const baseLabel = slot.human ? `P${pid + 1}` : `C${pid + 1}`;
+        const device = input.getPlayerDeviceSummary(pid);
+        const keys = !slot.locked && device.kind === 'keyboard' ? ` · ${device.shortLabel}` : '';
+        const baseLabel = slot.human ? `P${pid + 1}${keys}` : `C${pid + 1}`;
         const label = slot.locked
           ? cardSlots.length === 1
             ? `✓ ${baseLabel} READY${slot.randomPick ? ' 🎲' : ''}`
@@ -1171,21 +1208,25 @@ export class FrontEnd {
     }
   }
 
-  /** First human slot not on a live controller, inserts a new human, or replaces a CPU if full. */
-  private joinTarget(): PlayerId | null {
+  /** Reclaims an offline slot, inserts a new human, or replaces a CPU if full. */
+  private joinPad(gamepadIndex: number, rumble = true): PlayerId | null {
+    const device = { kind: 'gamepad', gamepadIndex } as const;
     for (let pid = 0; pid < this.slots.length; pid++) {
       if (!this.slots[pid]?.human) continue;
       const sum = this.deps.input.getPlayerDeviceSummary(pid);
-      if (sum.kind !== 'gamepad' || !sum.connected) return pid;
+      if (!sum.connected) {
+        this.deps.input.assignDevice(pid, device, { rumble });
+        return pid;
+      }
     }
     if (this.slots.length < MAX_PLAYERS) {
-      return this.addHumanSlot();
+      return this.addHumanSlot(device, rumble);
     }
     // Lobby full (10/10): replace the last CPU with the joining human player
     for (let i = this.slots.length - 1; i >= 0; i--) {
       if (!this.slots[i].human) {
         this.slots.splice(i, 1);
-        return this.addHumanSlot();
+        return this.addHumanSlot(device, rumble);
       }
     }
     return null;
@@ -1202,16 +1243,16 @@ export class FrontEnd {
     for (const pad of input.readMenuPads()) {
       const prev = this.padPrev.get(pad.index);
       this.padPrev.set(pad.index, pad.buttons);
+      const stick = this.lobbyDirection(pad, !prev);
       if (!prev) continue;
       const edge = (b: number) => Boolean(pad.buttons[b] && !prev[b]);
       const owner = this.humanOwnerOfPad(pad.index);
 
       if (owner === null) {
-        if (edge(pad.nav.confirm)) {
+        if (edge(pad.nav.confirm) || edge(pad.nav.addCpu)) {
           this.hintMode = { kind: 'gamepad', pad: pad.kind };
-          const target = this.joinTarget();
+          const target = this.joinPad(pad.index);
           if (target !== null) {
-            input.assignDevice(target, { kind: 'gamepad', gamepadIndex: pad.index });
             this.renderSelect();
           }
         } else if (edge(pad.nav.back) && this.slots.every((s) => !s.locked || s.autoCpu)) {
@@ -1222,6 +1263,7 @@ export class FrontEnd {
       }
 
       const anyInput =
+        Math.max(Math.abs(stick.x), Math.abs(stick.y)) >= 0.5 ||
         edge(pad.nav.confirm) ||
         edge(pad.nav.back) ||
         edge(pad.nav.addCpu) ||
@@ -1232,16 +1274,30 @@ export class FrontEnd {
         edge(7);
       if (anyInput && (this.hintMode.kind !== 'gamepad' || this.hintMode.pad !== pad.kind)) {
         this.hintMode = { kind: 'gamepad', pad: pad.kind };
+        this.renderSelect();
       }
 
+      if (edge(5)) {
+        this.deps.openPhoneModal();
+        return;
+      }
+      if (edge(4)) {
+        this.showStats = !this.showStats;
+        this.renderSelect();
+        continue;
+      }
+      if (edge(pad.nav.addCpu) || edge(pad.nav.removeCpu)) {
+        if (edge(pad.nav.addCpu)) this.addPlayer();
+        else this.removeHumanSlot();
+        if (this.deps.isPhoneModalOpen()) return;
+        continue;
+      }
       if (edge(pad.nav.confirm)) this.lockIn(owner);
-      else if (edge(pad.nav.back)) {
-        this.unlock(owner);
-        if (this.screen !== 'select') return;
-      }
+      else if (edge(pad.nav.back)) this.unlock(owner);
 
-      const ax = pad.dir.x;
-      const ay = pad.dir.y;
+      if (this.screen !== 'select') return;
+      const ax = stick.x;
+      const ay = stick.y;
       const dir =
         Math.max(Math.abs(ax), Math.abs(ay)) < 0.5
           ? null
@@ -1267,6 +1323,22 @@ export class FrontEnd {
     const keys = this.keyQueue;
     this.keyQueue = [];
     for (const e of keys) {
+      if (e.code === 'Tab') {
+        if (!e.repeat) {
+          this.showStats = !this.showStats;
+          this.renderSelect();
+        }
+        continue;
+      }
+      if (e.code === 'Equal' || e.code === 'NumpadAdd') {
+        if (!e.repeat) this.addPlayer();
+        if (this.deps.isPhoneModalOpen()) return;
+        continue;
+      }
+      if (e.code === 'Minus' || e.code === 'NumpadSubtract') {
+        if (!e.repeat) this.removeHumanSlot();
+        continue;
+      }
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         if (this.allLocked()) this.advanceFromSelect();
         else {
@@ -1298,6 +1370,7 @@ export class FrontEnd {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.defaultPrevented || this.deps.isPhoneModalOpen()) return;
     if (this.screen === 'title' && !this.deps.menu.isOpen()) {
       if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) || e.repeat) return;
       e.preventDefault();
@@ -1313,6 +1386,10 @@ export class FrontEnd {
       if (e.code === 'Escape') return; // GameUI routes Esc to back()
       e.preventDefault();
       this.hintMode = { kind: 'keyboard' };
+      if (e.code === 'KeyP') {
+        if (!e.repeat) this.deps.openPhoneModal();
+        return;
+      }
       this.keyQueue.push(e);
     }
   };
@@ -1327,10 +1404,9 @@ export class FrontEnd {
     this.showScreen('teams');
   }
 
-  /** Back from match results with “Change Fighters”: keep the lobby (sides, AI) but re-pick cats. */
+  /** Change Fighters keeps human teams and controllers but unlocks their picks. */
   private reopenTeamLobby(): void {
     for (const s of this.slots) {
-      if (!s.human) continue;
       s.locked = false;
       s.randomPick = false;
       s.teamReady = false;
@@ -1609,8 +1685,8 @@ export class FrontEnd {
     diffBtn.classList.toggle('is-smart', this.cpuDifficulty === 'smart');
     diffBtn.innerHTML = `${hintCap(m, 'teamDiff')}<span>🤖 AI: ${diffName}</span>`;
     const phoneCount = this.deps.input.getConnectedPhoneCount();
-    s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!.textContent =
-      phoneCount > 0 ? `📱 Phones (${phoneCount}) · QR` : '📱 Connect Phones (QR)';
+    s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!.innerHTML =
+      `<kbd>${m.kind === 'gamepad' ? '↑' : 'P'}</kbd> Phones${phoneCount ? ` (${phoneCount})` : ''} · QR`;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cols = s.querySelectorAll<HTMLElement>('.fe-team-col');
@@ -1729,11 +1805,12 @@ export class FrontEnd {
     for (const pad of input.readMenuPads()) {
       const prev = this.padPrev.get(pad.index);
       this.padPrev.set(pad.index, pad.buttons);
+      const stick = this.lobbyDirection(pad, !prev);
       if (!prev) continue;
       const edge = (b: number) => Boolean(pad.buttons[b] && !prev[b]);
       const owner = this.humanOwnerOfPad(pad.index);
       const anyEdge = pad.buttons.some((b, i) => b && !prev[i]);
-      if (anyEdge && (this.hintMode.kind !== 'gamepad' || this.hintMode.pad !== pad.kind)) {
+      if ((anyEdge || Math.max(Math.abs(stick.x), Math.abs(stick.y)) >= 0.5) && (this.hintMode.kind !== 'gamepad' || this.hintMode.pad !== pad.kind)) {
         this.hintMode = { kind: 'gamepad', pad: pad.kind };
         this.renderTeams();
       }
@@ -1742,9 +1819,8 @@ export class FrontEnd {
         // A late joiner first needs a cat: hop back to fighter select with their new slot
         if (edge(pad.nav.confirm)) {
           const humansBefore = this.humanCount();
-          const target = this.joinTarget();
+          const target = this.joinPad(pad.index);
           if (target !== null) {
-            input.assignDevice(target, { kind: 'gamepad', gamepadIndex: pad.index });
             if (this.humanCount() > humansBefore || !this.slots[target]?.locked) {
               this.showScreen('select');
               return;
@@ -1755,8 +1831,12 @@ export class FrontEnd {
         continue;
       }
 
-      if (edge(pad.nav.confirm)) this.teamConfirm(owner);
-      else if (edge(pad.nav.back)) this.teamBack(owner);
+      if (edge(pad.nav.back)) this.teamBack(owner);
+      else if (edge(pad.nav.confirm)) this.teamConfirm(owner);
+      else if (stick.y < -0.65 && Math.abs(stick.x) < 0.4) {
+        this.deps.openPhoneModal();
+        return;
+      }
       else if (edge(4)) this.addTeamAi(0);
       else if (edge(5)) this.addTeamAi(1);
       else if (edge(6)) this.removeTeamAi(0);
@@ -1766,8 +1846,8 @@ export class FrontEnd {
       if (this.screen !== 'teams') return;
 
       // Horizontal flick moves this player's card one column (no auto-repeat)
-      const ax = pad.dir.x;
-      const dir = Math.abs(ax) >= 0.5 && Math.abs(ax) > Math.abs(pad.dir.y) ? (ax > 0 ? 'right' : 'left') : null;
+      const ax = stick.x;
+      const dir = Math.abs(ax) >= 0.5 && Math.abs(ax) > Math.abs(stick.y) ? (ax > 0 ? 'right' : 'left') : null;
       const rep = this.padRepeat.get(pad.index);
       if (!dir) this.padRepeat.delete(pad.index);
       else if (!rep || rep.dir !== dir) {

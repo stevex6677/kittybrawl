@@ -123,6 +123,7 @@ export class MenuNavigator {
   private padPrev = new Map<number, boolean[]>();
   private held: { key: string; next: number } | null = null;
   private wasBlocked = true;
+  private readonly waitForNeutral = new Set<number>();
   private hintKey = '';
   private pointerMode = false;
   private active = false;
@@ -139,10 +140,28 @@ export class MenuNavigator {
   setActive(on: boolean): void {
     if (on === this.active) return;
     this.active = on;
+    this.waitForNeutral.clear();
+    this.hintKey = '';
     this.padPrev.clear();
     this.held = null;
     this.wasBlocked = true;
     if (!on) this.setFocus(null);
+  }
+
+  /** Keep focus, but consume buttons still down when an overlay gives control back. */
+  resume(): void {
+    this.padPrev.clear();
+    this.held = null;
+    this.wasBlocked = false;
+    this.hintKey = '';
+    this.waitForNeutral.clear();
+    for (const pad of this.input.readMenuPads()) {
+      this.padPrev.set(pad.index, pad.buttons);
+      if (Math.max(Math.abs(pad.dir.x), Math.abs(pad.dir.y)) >= STICK_THRESHOLD) {
+        this.waitForNeutral.add(pad.index);
+      }
+    }
+    this.showFocus();
   }
 
   getFocused(): HTMLElement | null {
@@ -204,10 +223,13 @@ export class MenuNavigator {
       const edge = (b: number) => Boolean(pad.buttons[b] && !prev[b]);
       const anyEdge = pad.buttons.some((v, i) => v && !prev[i]);
       const moved = Math.abs(pad.dir.x) >= STICK_THRESHOLD || Math.abs(pad.dir.y) >= STICK_THRESHOLD;
+      if (!moved) this.waitForNeutral.delete(pad.index);
       if (anyEdge || moved) this.setHintMode({ kind: 'gamepad', pad: pad.kind });
 
-      if (edge(pad.nav.confirm)) this.activate({ kind: 'gamepad', index: pad.index });
-      else if (edge(pad.nav.back)) this.back();
+      if (edge(pad.nav.back)) this.back();
+      else if (edge(pad.nav.confirm)) this.activate({ kind: 'gamepad', index: pad.index });
+      if (!this.active || this.host.getScope() !== scope) return;
+      if (this.waitForNeutral.has(pad.index)) continue;
       if (edge(4)) this.host.onCycleTab(-1);
       if (edge(5)) this.host.onCycleTab(1);
 
@@ -403,7 +425,7 @@ export class MenuNavigator {
     if (e.code === 'Backspace') {
       e.preventDefault();
       this.setHintMode({ kind: 'keyboard' });
-      this.back();
+      if (!e.repeat) this.back();
     }
   };
 }

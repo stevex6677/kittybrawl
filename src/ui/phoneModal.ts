@@ -1,3 +1,4 @@
+import { hintCap, HintMode, MenuNavigator } from './menuNav';
 import QRCode from 'qrcode';
 import { renderDeviceSvg } from '../input/gamepadProfiles';
 import { InputManager } from '../input/inputManager';
@@ -17,6 +18,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
  * of the dev machine's LAN IPs instead (baked in by vite.config.js at dev time only).
  */
 export class PhonePairingModal {
+  private readonly nav: MenuNavigator;
   private readonly backdrop: HTMLElement;
   private readonly qrHost: HTMLElement;
   private readonly urlInput: HTMLInputElement;
@@ -46,7 +48,7 @@ export class PhonePairingModal {
             <h3>📱 Use Your Phone as a Controller</h3>
             <p class="phone-modal-sub">Up to ${MAX_PLAYERS} players on one screen (gamepads + phones)</p>
           </div>
-          <button type="button" class="btn btn-icon phone-modal-close" aria-label="Close">✕</button>
+          <button type="button" class="btn phone-modal-close" data-nav-default aria-label="Close">Back</button>
         </header>
         <div class="phone-modal-body">
           <div class="phone-modal-qr-col">
@@ -59,7 +61,7 @@ export class PhonePairingModal {
             </div>
             <div class="phone-ip-row hidden" id="phone-ip-wrap">
               <label for="phone-ip-select">Computer IP:</label>
-              <select id="phone-ip-select" class="phone-ip-select"></select>
+              <select id="phone-ip-select" data-nav data-nav-adjust class="phone-ip-select"></select>
             </div>
             <div class="phone-modal-tip">
               Connect your phone and computer to the <strong>same Wi-Fi</strong> (or a phone hotspot), then scan with your camera — no app needed. Both devices need internet access to pair.
@@ -75,6 +77,7 @@ export class PhonePairingModal {
             <div class="phone-connected-list" id="phone-connected-list"></div>
           </div>
         </div>
+        <footer class="phone-nav-hints"></footer>
       </div>
     `;
 
@@ -88,6 +91,28 @@ export class PhonePairingModal {
     this.summaryEl = this.backdrop.querySelector('#phone-summary-bar') as HTMLElement;
     this.listEl = this.backdrop.querySelector('#phone-connected-list') as HTMLElement;
     this.statusEl = this.backdrop.querySelector('#phone-relay-status') as HTMLElement;
+
+    const panel = this.backdrop.querySelector<HTMLElement>('.phone-modal-panel')!;
+    this.nav = new MenuNavigator(input, {
+      getScope: () => this.open ? panel : null,
+      getHomeTarget: () => null,
+      getPageRoot: () => panel,
+      getScrollContainer: () => panel,
+      onBack: () => this.close(),
+      onCycleTab: () => undefined,
+      onHintModeChange: (mode) => this.renderHints(mode),
+    });
+    const cycleIp = (step: number) => {
+      const count = this.ipSelect.options.length;
+      if (count < 2) return;
+      this.ipSelect.selectedIndex = (this.ipSelect.selectedIndex + step + count) % count;
+      this.ipSelect.dispatchEvent(new Event('change'));
+    };
+    this.ipSelect.addEventListener('nav-adjust', (e) => cycleIp((e as CustomEvent<number>).detail));
+    this.ipSelect.addEventListener('nav-activate', (e) => {
+      e.preventDefault();
+      cycleIp(1);
+    });
 
     this.backdrop.querySelector('.phone-modal-close')!.addEventListener('click', () => this.close());
     this.backdrop.addEventListener('click', (e) => {
@@ -120,14 +145,30 @@ export class PhonePairingModal {
     });
   }
 
+  private renderHints(mode: HintMode): void {
+    this.backdrop.querySelector('.phone-modal-close')!.innerHTML = `${hintCap(mode, 'back')} Back`;
+    this.backdrop.querySelector('.phone-nav-hints')!.innerHTML =
+      `<span>✥ Move</span><span>${hintCap(mode, 'confirm')} Select</span><span>${hintCap(mode, 'back')} Back</span>`;
+  }
+
+  public update(): void {
+    this.nav.update();
+  }
+
   public isOpen(): boolean {
     return this.open;
   }
 
   public show(onClose?: () => void): void {
+    if (this.open) return;
     this.onCloseCb = onClose ?? null;
     this.open = true;
     this.backdrop.classList.remove('hidden');
+    const pad = this.input.readMenuPads()[0];
+    this.renderHints(pad ? { kind: 'gamepad', pad: pad.kind } : { kind: 'keyboard' });
+    this.nav.setActive(true);
+    this.nav.resume();
+    this.nav.focusFirstIn(this.backdrop);
     this.renderConnectedList();
     void this.refreshLanInfo();
   }
@@ -135,6 +176,7 @@ export class PhonePairingModal {
   public close(): void {
     if (!this.open) return;
     this.open = false;
+    this.nav.setActive(false);
     this.backdrop.classList.add('hidden');
     const cb = this.onCloseCb;
     this.onCloseCb = null;
@@ -238,6 +280,7 @@ export class PhonePairingModal {
       const actions = row.querySelector('.phone-row-actions') as HTMLElement;
       if (pad.canRumble) {
         const buzz = document.createElement('button');
+        buzz.dataset.navId = `buzz-${pad.index}`;
         buzz.type = 'button';
         buzz.className = 'ctrl-buzz-btn';
         buzz.title = 'Buzz to identify';
@@ -247,6 +290,7 @@ export class PhonePairingModal {
       }
       if (isPhone) {
         const kick = document.createElement('button');
+        kick.dataset.navId = `kick-${pad.index}`;
         kick.type = 'button';
         kick.className = 'phone-kick-btn';
         kick.title = 'Disconnect this phone';

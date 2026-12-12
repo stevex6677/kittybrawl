@@ -308,6 +308,7 @@ export class ControllersPanel {
       bar.innerHTML = `${renderDeviceSvg('phone', 22)}<span>LAN Phone Controllers (up to 10 total players · ${phoneCount} phone${phoneCount === 1 ? '' : 's'} connected)</span>`;
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.dataset.navId = 'controls-phone-qr';
       btn.className = 'btn btn-primary ctrl-phone-qr-btn';
       btn.textContent = '📱 Scan QR to Join';
       btn.addEventListener('click', () => this.onOpenPhoneModal?.());

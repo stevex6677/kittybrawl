@@ -5934,3 +5934,28 @@ body.fe-results .hud {
     width: 56px;
   }
 }
+
+.phone-modal-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.phone-nav-hints {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 12px;
+  background: #191f35;
+  border-top: 1px solid #ffffff1a;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.phone-nav-hints span {
+  white-space: nowrap;
+}

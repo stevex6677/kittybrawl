@@ -101,6 +101,7 @@ export interface PauseMenuDeps {
   openModal: (which: 'settings') => void;
   closeModals: () => void;
   isModalOpen: () => boolean;
+  isPhoneModalOpen: () => boolean;
   /** Panel of the currently open modal (navigation moves inside it). */
   getModalPanel: () => HTMLElement | null;
   onTabChange?: (tab: MenuTab) => void;
@@ -143,7 +144,7 @@ export class PauseMenu {
 
     this.nav = new MenuNavigator(input, {
       getScope: () => {
-        if (!this.open) return null;
+        if (!this.open || deps.isPhoneModalOpen()) return null;
         if (deps.isModalOpen()) return deps.getModalPanel();
         return this.root.querySelector<HTMLElement>('.gm-shell');
       },
@@ -264,6 +265,10 @@ export class PauseMenu {
   /** Re-renders the scoreboard (e.g. when AI mode changes externally). */
   refreshScoreboard(): void {
     if (this.open) this.renderScoreboard();
+  }
+
+  resumeNavigation(): void {
+    this.nav.resume();
   }
 
   /** Called every frame while open: drives controller navigation. */
