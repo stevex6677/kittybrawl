@@ -1,6 +1,7 @@
 import {
   circleIntersectsRect,
   getJumpableSurfaceAt,
+  outsideArena,
   segmentIntersectsRect,
 } from '../arena';
 import { ArenaMap, RectObstacle, Vec2 } from '../types';
@@ -48,7 +49,7 @@ export function getNavGrid(arena: ArenaMap): NavGrid {
       const pt = { x: wx, y: wy };
 
       let blocked = false;
-      if (Math.hypot(wx - feederPos.x, wy - feederPos.y) < feederBlockR) {
+      if (outsideArena(arena, pt, 12) || Math.hypot(wx - feederPos.x, wy - feederPos.y) < feederBlockR) {
         blocked = true;
       } else {
         for (const obs of arena.obstacles) {
@@ -97,6 +98,14 @@ function cellToWorld(grid: NavGrid, c: number, r: number): Vec2 {
     x: (c + 0.5) * grid.cellSize,
     y: (r + 0.5) * grid.cellSize,
   };
+}
+
+/** Pick a safe piece of floor near the opening, avoiding furniture at the ends. */
+export function boundaryReturnPoint(arena: ArenaMap, pos: Vec2): Vec2 {
+  const grid = getNavGrid(arena);
+  const { c, r } = worldToCell(grid, pos);
+  const cell = findNearestWalkable(grid, c, r, false);
+  return cell ? cellToWorld(grid, cell.c, cell.r) : { x: arena.width / 2, y: arena.height / 2 };
 }
 
 function findNearestWalkable(
@@ -169,7 +178,7 @@ export function hasClearWalkLine(
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const pt = { x: from.x + dx * t, y: from.y + dy * t };
-    if (Math.hypot(pt.x - feederPos.x, pt.y - feederPos.y) < feederR) {
+    if (outsideArena(arena, pt) || Math.hypot(pt.x - feederPos.x, pt.y - feederPos.y) < feederR) {
       return false;
     }
     for (const obs of arena.obstacles) {

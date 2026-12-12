@@ -1,6 +1,16 @@
 import {
+  CARRY_SPEED, DISH_DAMAGE_MULT, DISH_FLIGHT_TIME, DISH_RANGE_MULT, dishGuide, flyKitchenItem, heldDish,
+  kitchenItemsFor, nearestKitchenItem, PAN_DAMAGE, PAN_REACH_BONUS, touchesDish,
+  releaseKitchenItem, resetKitchenItem, shardFraction, SHARD_RADIUS, TOSS_WINDUP,
+} from './kitchenItems';
+import type { KitchenItem } from './types';
+import {
   ARENA_MAPS,
+  BOUNDARY_HP_PERCENT_PER_SECOND,
   circleIntersectsRect,
+  clampToFootprint,
+  onFootprint,
+  outsideArena,
   FurnitureSurfaceInfo,
   getArenaSpawns,
   getArenaVariants,
@@ -83,6 +93,8 @@ export interface SoundEvent {
 }
 
 export type HitCause =
+  | 'dish'
+  | 'pan'
   | 'melee'
   | 'spring'
   | 'balloon'
@@ -394,6 +406,7 @@ export class GameEngine {
   public arena: ArenaMap;
   public playerCount = 2;
   public players: PlayerState[] = [];
+  public kitchenItems: KitchenItem[] = [];
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
@@ -602,6 +615,8 @@ export class GameEngine {
       healParticleTimer: 0,
       healNoticeCooldown: 0,
       pawHoldTimer: 0,
+      kitchenItem: null,
+      itemFollowThrough: 0,
       skillMeter: 0,
       skillChargeTimer: 0,
       skillPending: false,
@@ -619,6 +634,7 @@ export class GameEngine {
       peeCooldown: 0,
       peeSoakTimer: 0,
       peeDamageTotal: 0,
+      boundaryDamageTotal: 0,
       reversedTimer: 0,
       reversedDuration: 0,
       hissedCount: 0,
@@ -989,6 +1005,7 @@ export class GameEngine {
     this.feederPourParticleTimer = 0;
     this.boxes = [];
     this.pushableProps = [];
+    this.kitchenItems = kitchenItemsFor(this.arena);
     this.tomes = [];
     this.buffPickupEvents = [];
     this.propBreakEvents = [];
@@ -1160,7 +1177,11 @@ export class GameEngine {
     this.updatePeePuddleTimers(dt);
     this.updateSpaceHeaterTimers(dt);
 
-    if (this.winnerId !== null) return;
+    if (this.winnerId !== null) {
+      // Let the final impact finish scattering its ceramic fragments.
+      for (const item of this.kitchenItems) if (item.state === 'broken') item.age += dt;
+      return;
+    }
 
     // Reset per-frame eater counters on treat sticks & automatic feeder before updating players
     for (const treat of this.treats) {
@@ -1363,6 +1384,7 @@ export class GameEngine {
 
     // 4. Update toy springs & check hits
     this.updateDarts(dt);
+    this.updateKitchenItems(dt);
 
     // 5. Update bombs & check contact explosions
     this.updateBombs(dt);
@@ -1382,12 +1404,25 @@ export class GameEngine {
     // 5e. Didi's Space Heaters restore HP & Energy to Didi and allies inside their warm circle
     this.applySpaceHeaterWarmth(dt);
 
+    // Environmental drain follows the cat centre, including during jumps.
+    // No hitstun, knockback or combat invulnerability ticks at the boundary.
+    for (const p of this.players) {
+      if (p.hp <= 0 || !outsideArena(this.arena, p.pos)) continue;
+      const loss = Math.min(p.hp, p.maxHp * (BOUNDARY_HP_PERCENT_PER_SECOND / 100) * dt);
+      p.hp -= loss;
+      p.boundaryDamageTotal += loss;
+    }
+
     // 6. Check eliminations & Last Cat Standing win condition (supports 2..10 players)
     for (const p of this.players) {
       if (p.hp <= 0) {
         p.hp = 0;
         if (!this.koAnnounced[p.id]) {
           this.koAnnounced[p.id] = true;
+          if (p.kitchenItem) {
+            resetKitchenItem(p.kitchenItem);
+            p.kitchenItem = null;
+          }
           if (p.skillActive) this.endSkill(p);
           p.meleePhase = 'idle';
           p.meleePhaseTimer = 0;
@@ -1548,7 +1583,7 @@ export class GameEngine {
       if (!stillPinned || p.hp <= 0) p.bunnyGrabbedBy = null;
     }
     const grabbed = p.bunnyGrabbedBy !== null;
-    const frame = grabbed
+    let frame = grabbed
       ? NEUTRAL_FRAME
       : chaseFrame
         ? chaseFrame
@@ -1605,6 +1640,20 @@ export class GameEngine {
     p.hairballHatTimer = Math.max(0, p.hairballHatTimer - dt);
     p.peeTimer = Math.min(99, p.peeTimer + dt);
     p.peeCooldown = Math.max(0, p.peeCooldown - dt);
+    p.rangedLabel = rawFrame.rangedLabel;
+    p.pawLabel = rawFrame.pawLabel;
+    p.itemFollowThrough = Math.max(0, p.itemFollowThrough - dt);
+    // A fresh Paw press takes the closest available item before swipe or food logic.
+    // Consume that press completely, even when both face buttons arrive together.
+    if (frame.meleePressed && !p.kitchenItem && !chaseFrame && !frame.jumpPressed &&
+        !frame.dashPressed && this.tryPickUpKitchenItem(p)) {
+      frame = { ...frame, meleePressed: false, meleeHeld: false, dartPressed: false, dartHeld: false };
+      p.springHoldTime = 0;
+      p.springAim = null;
+    } else if (p.kitchenItem && (p.kitchenItem.kind !== 'pan' || p.kitchenItem.state === 'windup')) {
+      // Both paws are occupied. Paw cannot attack or interrupt a dish aim.
+      frame = { ...frame, meleePressed: false, meleeHeld: false };
+    }
     p.pawHoldTimer = frame.meleeHeld ? p.pawHoldTimer + dt : 0;
 
     if (p.jumpPhase === 'land') {
@@ -1632,7 +1681,7 @@ export class GameEngine {
       eatingTarget = this.resolvePlayerEating(p, frame, dt);
       if (!eatingTarget) isHealing = this.resolvePlayerHealing(p, frame, dt);
     }
-    const locked = isHealing || casting || grabbed;
+    const locked = isHealing || casting || grabbed || p.kitchenItem?.state === 'windup';
     // Linear Energy drain over time when alive and not actively eating
     if (!eatingTarget && this.config.energyDrainMinutes > 0) {
       const drainPerSec = MAX_ENERGY / (this.config.energyDrainMinutes * 60);
@@ -1643,6 +1692,7 @@ export class GameEngine {
     const ridingRoomba = p.skillActive === 'roomba-ride';
     const statScale = this.getEffectiveStatScale(p);
     const slowScale =
+      (p.kitchenItem ? CARRY_SPEED : 1) *
       (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
       (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
       (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
@@ -1698,6 +1748,7 @@ export class GameEngine {
     };
     const jumpTarget =
       !casting &&
+      p.kitchenItem?.state !== 'windup' &&
       p.skillActive !== 'roomba-ride' &&
       skill.jump &&
       p.jumpCooldownTimer <= 0 &&
@@ -1713,10 +1764,11 @@ export class GameEngine {
       frame.dashPressed &&
       p.dashCooldownTimer <= 0 &&
       p.dashTimer <= 0;
-    const spring = this.springInput(p, frame, dt,
-      locked || !!eatingTarget || !!chaseFrame || p.skillActive === 'scratcher-rampage' ||
-      p.skillPending || dash || !!frame.jumpPressed || skill.jump || frame.meleePressed
-    );
+    const rangedBlocked = locked || !!eatingTarget || !!chaseFrame || p.skillActive === 'scratcher-rampage' ||
+      p.skillPending || dash || !!frame.jumpPressed || skill.jump || frame.meleePressed;
+    const pan = p.kitchenItem?.kind === 'pan';
+    const spring = this.springInput(p, frame, dt, rangedBlocked || pan);
+    if (pan && frame.dartPressed && !rangedBlocked) this.startKitchenToss(p, false);
 
     if (dash) {
       p.dashTimer = this.config.dashDuration;
@@ -2344,6 +2396,14 @@ export class GameEngine {
       this.startMeleeAttack(p);
     }
 
+    // Held items own the ranged button, including when spring ammo is empty or cooling down.
+    if (p.kitchenItem) {
+      if (heldDish(p) && (spring === 'tap' || spring === 'throw')) {
+        this.startKitchenToss(p, spring === 'throw');
+      }
+      return;
+    }
+
     // Trigger Toy Spring throw (consumes 1 carried spring; empty tap gives a quick cue)
     if (
       !locked &&
@@ -2437,10 +2497,7 @@ export class GameEngine {
               obs.jumpable &&
               obs.surfaceHeight !== undefined &&
               Math.abs(obs.surfaceHeight - p.z) <= 2 &&
-              p.pos.x >= obs.x - JUMP_SUPPORT_EDGE_PAD &&
-              p.pos.x <= obs.x + obs.w + JUMP_SUPPORT_EDGE_PAD &&
-              p.pos.y >= obs.y - JUMP_SUPPORT_EDGE_PAD &&
-              p.pos.y <= obs.y + obs.h + JUMP_SUPPORT_EDGE_PAD
+              onFootprint(p.pos, obs, JUMP_SUPPORT_EDGE_PAD)
           )
         : undefined;
 
@@ -2463,20 +2520,14 @@ export class GameEngine {
             obs.jumpable &&
             obs !== currentObs &&
             obs.surfaceHeight !== undefined &&
-            probe.x >= obs.x &&
-            probe.x <= obs.x + obs.w &&
-            probe.y >= obs.y &&
-            probe.y <= obs.y + obs.h
+            onFootprint(probe, obs)
         );
         if (hitObs && hitObs.surfaceHeight !== undefined) {
           // Step comfortably past the rim (and cleanly clear of any armrests/backrests) inside the walkable surface
           const inset = Math.min(28, hitObs.w * 0.35, hitObs.h * 0.35);
           const rawX = probe.x + cx * 34;
           const rawY = probe.y + cy * 34;
-          const landing: Vec2 = {
-            x: Math.max(hitObs.x + inset, Math.min(hitObs.x + hitObs.w - inset, rawX)),
-            y: Math.max(hitObs.y + inset, Math.min(hitObs.y + hitObs.h - inset, rawY)),
-          };
+          const landing = clampToFootprint({ x: rawX, y: rawY }, hitObs, inset);
           const zeroVel: Vec2 = { x: 0, y: 0 };
           for (let iter = 0; iter < 2; iter++) {
             for (const obs of this.arena.obstacles) {
@@ -2485,11 +2536,7 @@ export class GameEngine {
               }
             }
           }
-          const onHitObs =
-            landing.x >= hitObs.x - JUMP_SUPPORT_EDGE_PAD &&
-            landing.x <= hitObs.x + hitObs.w + JUMP_SUPPORT_EDGE_PAD &&
-            landing.y >= hitObs.y - JUMP_SUPPORT_EDGE_PAD &&
-            landing.y <= hitObs.y + hitObs.h + JUMP_SUPPORT_EDGE_PAD;
+          const onHitObs = onFootprint(landing, hitObs, JUMP_SUPPORT_EDGE_PAD);
           if (onHitObs && !isSolidBlocked(landing)) {
             const vaultH = Math.max(rayVaultH, maxVaultAlongSegment(p.pos, landing, p.radius));
             return { pos: landing, z: hitObs.surfaceHeight, vaultHeight: vaultH };
@@ -2560,12 +2607,7 @@ export class GameEngine {
     let supportZ = 0;
     for (const obs of this.arena.obstacles) {
       if (!obs.jumpable || !obs.surfaceHeight) continue;
-      if (
-        p.pos.x >= obs.x - JUMP_SUPPORT_EDGE_PAD &&
-        p.pos.x <= obs.x + obs.w + JUMP_SUPPORT_EDGE_PAD &&
-        p.pos.y >= obs.y - JUMP_SUPPORT_EDGE_PAD &&
-        p.pos.y <= obs.y + obs.h + JUMP_SUPPORT_EDGE_PAD
-      ) {
+      if (onFootprint(p.pos, obs, JUMP_SUPPORT_EDGE_PAD)) {
         if (
           p.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN &&
           obs.surfaceHeight > supportZ
@@ -2620,14 +2662,9 @@ export class GameEngine {
         for (const obs of this.arena.obstacles) {
           if (!obs.jumpable || !obs.surfaceHeight) continue;
           if (Math.abs(obs.surfaceHeight - p.z) > 6) continue;
-          const minX = obs.x + edgeInset;
-          const maxX = obs.x + obs.w - edgeInset;
-          const minY = obs.y + edgeInset;
-          const maxY = obs.y + obs.h - edgeInset;
-          const clampedX = Math.max(minX, Math.min(maxX, p.pos.x));
-          const clampedY = Math.max(minY, Math.min(maxY, p.pos.y));
-          const dx = p.pos.x - clampedX;
-          const dy = p.pos.y - clampedY;
+          const edge = clampToFootprint(p.pos, obs, edgeInset);
+          const dx = p.pos.x - edge.x;
+          const dy = p.pos.y - edge.y;
           const dSq = dx * dx + dy * dy;
           if (dSq > 1e-4 && dSq < bestDistSq && dSq <= (p.radius + 32) * (p.radius + 32)) {
             bestDistSq = dSq;
@@ -3176,16 +3213,135 @@ export class GameEngine {
     }
   }
 
+  private tryPickUpKitchenItem(p: PlayerState): boolean {
+    if (!this.kitchenItems.length || p.itemFollowThrough > 0 || p.meleePhase !== 'idle' ||
+        p.hitstunTimer > 0 || p.skillActive || p.skillPending || p.dashTimer > 0 ||
+        p.jumpPhase === 'airborne' || p.jumpPhase === 'crouch') return false;
+    const item = nearestKitchenItem(this.arena, this.kitchenItems, p);
+    if (!item) return false;
+    p.kitchenItem = item;
+    item.owner = p.id;
+    item.state = 'held';
+    item.age = 0;
+    this.sounds.onSpringPickup?.(this.soundAt(item.pos, p));
+    this.spawnBurstParticles(item.pos, '#ffe296', 6, 78, item.z + 8);
+    return true;
+  }
+
+  private startKitchenToss(p: PlayerState, precision: boolean): void {
+    const item = p.kitchenItem;
+    if (!item || item.state !== 'held' || p.meleePhase !== 'idle' || p.hitstunTimer > 0 ||
+        p.skillActive || p.dashTimer > 0 || p.jumpPhase === 'airborne' || p.jumpPhase === 'crouch') return;
+    item.state = 'windup';
+    item.angle = p.facingAngle;
+    item.precision = precision;
+    item.age = 0;
+  }
+
+  private dishAim(p: PlayerState, precision: boolean) {
+    const range = this.config.dartRange * DISH_RANGE_MULT;
+    const aim = this.springLaunchAim(p, precision, range);
+    if (aim.targetZ === null) return { angle: aim.angle, range, targetHeight: p.z, targetDistance: range };
+    const offset = p.facingAngle + aim.delta - aim.angle;
+    const along = aim.distance * Math.cos(offset);
+    const lateral = Math.abs(aim.distance * Math.sin(offset));
+    // Only shorten the arc for an enemy inside the shard corridor.
+    const near = along > 0 && along <= range && lateral < SHARD_RADIUS;
+    return {
+      angle: aim.angle, range,
+      targetDistance: near ? along : range,
+      targetHeight: near ? aim.targetZ - SPRING_CRUISE_HEIGHT : p.z,
+    };
+  }
+
+  private scatterDishShards(item: KitchenItem, owner: PlayerState, damage: number): void {
+    const hit = (cat: PlayerState, clone?: ShadowCloneState) => {
+      if (!this.areEnemies(owner, cat)) return;
+      const fraction = shardFraction(this.arena, item, cat);
+      if (fraction <= 0) return;
+      const dx = cat.pos.x - item.pos.x, dy = cat.pos.y - item.pos.y;
+      const kick = 165 * fraction / Math.max(1, Math.hypot(dx, dy));
+      if (clone) this.damageShadowClone(clone, damage * fraction, dx * kick, dy * kick, 'dish', owner);
+      else this.damagePlayer(cat, damage * fraction, dx * kick, dy * kick, 'dish', owner);
+    };
+    for (const cat of this.players) hit(cat);
+    for (const clone of this.shadowClones) if (clone.alive) hit(clone.state, clone);
+  }
+
+  private updateKitchenItems(dt: number): void {
+    for (const item of this.kitchenItems) {
+      item.age += dt;
+      if (item.state === 'broken') {
+        if (item.age >= 8) resetKitchenItem(item);
+        continue;
+      }
+      if (item.state === 'ready') {
+        const dropped = item.pos.x !== item.home.x || item.pos.y !== item.home.y;
+        if (item.kind === 'pan' && dropped && item.age >= 15) resetKitchenItem(item);
+        continue;
+      }
+      const owner = this.players[item.owner!];
+      let flightTime = dt;
+      if (item.state === 'held' || item.state === 'windup') {
+        if (owner.hp <= 0) {
+          owner.kitchenItem = null;
+          resetKitchenItem(item);
+          continue;
+        }
+        if (item.state !== 'windup' || item.age < TOSS_WINDUP) continue;
+        const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision);
+        flightTime = item.age - TOSS_WINDUP + releaseKitchenItem(item, owner, aim);
+        this.sounds.onDartThrow?.(this.soundAt(owner.pos, owner));
+      } else if (item.kind !== 'pan' && !item.precision) {
+        this.steerQuickThrow(item, owner, item.speed * Math.max(0, DISH_FLIGHT_TIME - item.age), dt);
+      }
+      const damage = this.getPlayerStats(owner).springDamage * DISH_DAMAGE_MULT * this.getEffectiveStatScale(owner);
+      const impact = flyKitchenItem(this.arena, item, flightTime, (pos, z) => {
+        const dx = Math.cos(item.angle) * 165, dy = Math.sin(item.angle) * 165;
+        for (const clone of this.shadowClones) {
+          if (!clone.alive || !this.areEnemyIds(owner.id, clone.ownerId) || !touchesDish(clone.state, pos, z)) continue;
+          this.damageShadowClone(clone, damage, dx, dy, 'dish', owner);
+          return true;
+        }
+        for (const target of this.players) {
+          if (target === owner || !touchesDish(target, pos, z)) continue;
+          if (this.areEnemies(owner, target)) this.damagePlayer(target, damage, dx, dy, 'dish', owner);
+          return true;
+        }
+        return false;
+      });
+      if (!impact) continue;
+      item.age = 0;
+      item.owner = null;
+      if (item.kind === 'pan') {
+        item.state = 'ready';
+        item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
+        if (outsideArena(this.arena, item.pos)) resetKitchenItem(item);
+        this.sounds.onSpringBounce?.(this.soundAt(item.pos));
+      } else {
+        item.state = 'broken';
+        item.groundBurst = impact === 'surface';
+        if (item.groundBurst) this.scatterDishShards(item, owner, damage);
+        this.sounds.onPropBreak?.(this.soundAt(item.pos), 'coffee-mug');
+        this.spawnBurstParticles(item.pos, '#f3fcff', 8, 120, item.z + 5);
+      }
+    }
+  }
+
   /** A giant Mocha swinging the cardboard scratcher (instead of a claw swipe) */
   private isScratcherSwinger(p: PlayerState): boolean {
     return p.skillActive === 'scratcher-rampage' && !isPlantedNow(p);
   }
 
+  private swingsPan(p: PlayerState): boolean {
+    return p.kitchenItem?.kind === 'pan' && p.kitchenItem.state === 'held' && !p.skillActive;
+  }
+
   /** Melee reach (px): the scratcher reaches much further than claws */
-  private meleeRangeOf(p: PlayerState): number {
+  public meleeRangeOf(p: PlayerState): number {
     return this.isScratcherSwinger(p)
       ? Math.max(this.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
-      : this.config.meleeRange;
+      : this.config.meleeRange + (this.swingsPan(p) ? PAN_REACH_BONUS : 0);
   }
 
   /** Full melee arc (radians) */
@@ -3201,7 +3357,7 @@ export class GameEngine {
     attacker.meleeCooldownTimer =
       this.config.meleeCooldown * (scratcher ? SCRATCHER_RAMPAGE.swingCooldownScale : 1);
     attacker.meleePhase = 'windup';
-    attacker.meleePhaseTimer = MELEE_STARTUP_DURATION;
+    attacker.meleePhaseTimer = this.swingsPan(attacker) ? 0.11 : MELEE_STARTUP_DURATION;
     attacker.meleeHitDealt = false;
     attacker.meleeHitTargets = [];
     const arcRad = this.meleeArcOf(attacker);
@@ -3271,10 +3427,11 @@ export class GameEngine {
     const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
     const baseDmg = scratcher
       ? this.config.rampageSwingDamage
-      : this.getPlayerStats(attacker).meleeDamage;
+      : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : 1);
     const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
     const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
-    this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, scratcher ? 'scratcher' : 'melee', attacker);
+    const cause = scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : 'melee';
+    this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, cause, attacker);
     if (scratcher) {
       // BONK: cardboard shreds fly off the scratcher
       target.bonkedCount += 1;
@@ -3446,8 +3603,8 @@ export class GameEngine {
       if (attacker.meleePhase !== 'active' || attacker.hp <= 0) continue;
       const scratcher = this.isScratcherSwinger(attacker);
       const baseDmg = scratcher
-      ? this.config.rampageSwingDamage
-      : this.getPlayerStats(attacker).meleeDamage;
+        ? this.config.rampageSwingDamage
+        : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : 1);
       const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
       const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
       for (const clone of this.shadowClones) {
@@ -3465,7 +3622,7 @@ export class GameEngine {
           meleeDmg,
           nx * kb,
           ny * kb,
-          scratcher ? 'scratcher' : 'melee',
+          scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : 'melee',
           attacker
         );
       }
@@ -3540,9 +3697,11 @@ export class GameEngine {
     if (hitY || !hitX) velocity.y *= -1;
   }
 
-  /** Show the unassisted stick direction and its first ricochet. */
-  public springGuide(p: PlayerState): Vec2[] {
+  /** Dishes arc and shatter. Springs show their first ricochet. */
+  public springGuide(p: PlayerState): (Vec2 & { z?: number; groundBurst?: boolean })[] {
     if (!p.springAim || p.hp <= 0) return [];
+    const dish = heldDish(p);
+    if (dish) return dishGuide(this.arena, dish, p, this.players, this.dishAim(p, true));
     const angle = Math.atan2(p.springAim.y, p.springAim.x);
     const dir = { x: Math.cos(angle), y: Math.sin(angle) };
     const offset = p.radius + 8;
@@ -3578,7 +3737,7 @@ export class GameEngine {
     if (blocked || (!frame.dartPressed && !held)) return null;
 
     const grounded = p.jumpPhase === 'grounded' || p.jumpPhase === 'land';
-    if (!grounded || p.dashTimer > 0 || p.skillActive === 'roomba-ride' || !p.springs) {
+    if (!grounded || p.dashTimer > 0 || p.skillActive === 'roomba-ride' || (!p.springs && !heldDish(p))) {
       // Preserve quick shots during movement states where planting the paws is impossible.
       return frame.dartPressed ? 'tap' : null;
     }
@@ -3596,7 +3755,7 @@ export class GameEngine {
   }
 
   /** Sample targets only at launch, leaving the player's facing angle untouched. */
-  private springLaunchAim(attacker: PlayerState, precision: boolean) {
+  private springLaunchAim(attacker: PlayerState, precision: boolean, range = this.config.dartRange) {
     const degrees = precision ? this.config.dartPrecisionAssistAngle : this.config.dartAimAssistAngle;
     const cone = Math.max(0, degrees) * Math.PI / 180;
     // Elevation still works for manual shots at cats on furniture when assist is disabled.
@@ -3604,8 +3763,9 @@ export class GameEngine {
     let distance = Infinity;
     let delta = 0;
     let targetZ: number | null = null;
-    const maxDistance = precision ? this.config.dartRange + attacker.radius + 8 : this.config.dartRange * 1.15;
-    const candidates = precision && this.shadowClones.length
+    const dish = attacker.kitchenItem !== null && attacker.kitchenItem.kind !== 'pan';
+    const maxDistance = dish ? range + attacker.radius + 10 : precision ? range + attacker.radius + 8 : range * 1.15;
+    const candidates = (precision || dish) && this.shadowClones.length
       ? [...this.players, ...this.shadowClones.filter(c => c.alive).map(c => c.state)]
       : this.players;
     for (const candidate of candidates) {
@@ -3634,7 +3794,7 @@ export class GameEngine {
         : delta;
       angle = normalizeAngle(angle + correction);
     }
-    return { angle, targetZ, distance, cone };
+    return { angle, targetZ, distance, cone, delta };
   }
 
   private performDartAttack(attacker: PlayerState, precision: boolean): void {
@@ -3827,6 +3987,7 @@ export class GameEngine {
       p.skillChargeTimer = 0;
       return idle;
     }
+    if (p.kitchenItem && p.kitchenItem.kind !== 'pan') return idle;
     if (frame.jumpPressed && frame.jumpHeld && p.skillMeter >= SKILL_METER_MAX) {
       p.skillPending = true;
       p.skillChargeTimer = 0;
@@ -4464,6 +4625,7 @@ export class GameEngine {
     for (let s = 0; s < SHADOW_CLONES.cloneCount; s++) {
       const slotPos = slots[s + 1];
       const fakeState: PlayerState = structuredClone(owner);
+      fakeState.kitchenItem = null;
       fakeState.pos = { x: slotPos.pos.x, y: slotPos.pos.y };
       fakeState.vel = { x: 0, y: 0 };
       fakeState.selfVel = { x: 0, y: 0 };
@@ -5020,14 +5182,7 @@ export class GameEngine {
 
   /** Height of whatever the red dot is shining on (sofa seat, coffee table, or the floor). */
   private laserSurfaceZ(pt: Vec2): number {
-    let z = 0;
-    for (const obs of this.arena.obstacles) {
-      if (!obs.jumpable || obs.surfaceHeight === undefined) continue;
-      if (pt.x >= obs.x && pt.x <= obs.x + obs.w && pt.y >= obs.y && pt.y <= obs.y + obs.h) {
-        z = Math.max(z, obs.surfaceHeight);
-      }
-    }
-    return z;
+    return getJumpableSurfaceAt(this.arena, pt, 0);
   }
 
   /** Whether the dot is up on a wall / solid furniture face, where no cat can actually reach it */
@@ -6205,10 +6360,38 @@ export class GameEngine {
     }
   }
 
-  private updateDarts(dt: number): void {
-    const homingRateRad =
-      (Math.max(0, this.config.dartHomingTurnRate) * Math.PI) / 180;
+  /** Springs and dishes share the same capped steering. Manual aim never curves in flight. */
+  private steerQuickThrow(
+    shot: Pick<DartProjectile, 'angle' | 'pos' | 'z' | 'homingTurnedRad'>,
+    owner: PlayerState | undefined, range: number, dt: number
+  ): boolean {
+    const rate = Math.max(0, this.config.dartHomingTurnRate) * Math.PI / 180;
+    const remaining = SPRING_HOMING_MAX_BEND_RAD - shot.homingTurnedRad;
+    if (!rate || remaining <= 0 || range <= 0) return false;
 
+    let turn = Infinity;
+    const consider = (cat: PlayerState) => {
+      if (cat.hp <= 0 || (owner && !this.areEnemies(owner, cat))) return;
+      if (cat.jumpPhase === 'airborne' && cat.z + CAT_AIRBORNE_PAW_TUCK > shot.z + SPRING_VERTICAL_HALF_HEIGHT + 4) return;
+      const dx = cat.pos.x - shot.pos.x, dy = cat.pos.y - shot.pos.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance <= 14 || distance > range) return;
+      const diff = normalizeAngle(Math.atan2(dy, dx) - shot.angle);
+      if (Math.abs(diff) <= SPRING_HOMING_CONE_RAD && Math.abs(diff) < Math.abs(turn) &&
+          this.hasClearSpringLOS(shot.pos, cat.pos)) turn = diff;
+    };
+    for (const cat of this.players) consider(cat);
+    for (const clone of this.shadowClones) if (clone.alive) consider(clone.state);
+    if (!Number.isFinite(turn) || turn === 0) return false;
+
+    const limit = Math.min(rate * dt, remaining);
+    const delta = Math.max(-limit, Math.min(limit, turn));
+    shot.angle = normalizeAngle(shot.angle + delta);
+    shot.homingTurnedRad += Math.abs(delta);
+    return true;
+  }
+
+  private updateDarts(dt: number): void {
     for (const dart of this.darts) {
       if (!dart.alive) continue;
       dart.sinceBounce += dt;
@@ -6290,51 +6473,9 @@ export class GameEngine {
         const owner = this.players[dart.ownerId];
         const dartSpd = Math.hypot(dart.vel.x, dart.vel.y) || 1;
 
-        // Gentle mid-flight horizontal tracking (narrow forward cone, capped total curve,
-        // disabled after wall bounces or if the opponent leaps cleanly above the spring).
-        // Picks the nearest valid living enemy (real opponent OR Shadow Clone) so homing never gives away fakes!
-        if (
-          !dart.precision &&
-          !dart.hasBounced &&
-          homingRateRad > 0 &&
-          dart.homingTurnedRad < SPRING_HOMING_MAX_BEND_RAD
-        ) {
-          const homingTargets: PlayerState[] = [];
-          for (const cand of this.players) {
-            if (cand.hp > 0 && (!owner || this.areEnemies(owner, cand))) {
-              homingTargets.push(cand);
-            }
-          }
-          for (const clone of this.shadowClones) {
-            if (clone.alive && this.areEnemyIds(clone.ownerId, dart.ownerId)) homingTargets.push(clone.state);
-          }
-          let bestTarget: PlayerState | null = null;
-          let bestAng = Infinity;
-          for (const cand of homingTargets) {
-            const cDx = cand.pos.x - dart.pos.x;
-            const cDy = cand.pos.y - dart.pos.y;
-            const cDist = Math.hypot(cDx, cDy);
-            const jumpedOver =
-              cand.jumpPhase === 'airborne' &&
-              cand.z + CAT_AIRBORNE_PAW_TUCK > dart.z + SPRING_VERTICAL_HALF_HEIGHT + 4;
-            if (cDist <= 14 || cDist > dart.maxRange || jumpedOver) continue;
-            const cAng = Math.abs(normalizeAngle(Math.atan2(cDy, cDx) - dart.angle));
-            if (cAng <= SPRING_HOMING_CONE_RAD && cAng < bestAng && this.hasClearSpringLOS(dart.pos, cand.pos)) {
-              bestAng = cAng;
-              bestTarget = cand;
-            }
-          }
-          if (bestTarget) {
-            const toOppAngle = Math.atan2(bestTarget.pos.y - dart.pos.y, bestTarget.pos.x - dart.pos.x);
-            const angDiff = normalizeAngle(toOppAngle - dart.angle);
-            const remainingBudget = SPRING_HOMING_MAX_BEND_RAD - dart.homingTurnedRad;
-            const maxStep = Math.min(homingRateRad * subDt, remainingBudget);
-            const delta = Math.max(-maxStep, Math.min(maxStep, angDiff));
-            dart.angle = normalizeAngle(dart.angle + delta);
-            dart.vel.x = Math.cos(dart.angle) * dartSpd;
-            dart.vel.y = Math.sin(dart.angle) * dartSpd;
-            dart.homingTurnedRad += Math.abs(delta);
-          }
+        if (!dart.precision && !dart.hasBounced && this.steerQuickThrow(dart, owner, dart.maxRange, subDt)) {
+          dart.vel.x = Math.cos(dart.angle) * dartSpd;
+          dart.vel.y = Math.sin(dart.angle) * dartSpd;
         }
 
         const prevX = dart.pos.x;
@@ -6518,6 +6659,7 @@ export class GameEngine {
         x: pad + Math.random() * (this.arena.width - pad * 2),
         y: pad + Math.random() * (this.arena.height - pad * 2),
       };
+      if (outsideArena(this.arena, candidate, 36)) continue;
       if (this.arena.obstacles.some((obs) => circleIntersectsRect(candidate, DART_RADIUS + 20, obs))) {
         continue;
       }
@@ -6691,6 +6833,7 @@ export class GameEngine {
         x: pad + Math.random() * (this.arena.width - pad * 2),
         y: pad + Math.random() * (this.arena.height - pad * 2),
       };
+      if (outsideArena(this.arena, candidate, 36)) continue;
 
       // Avoid obstacles
       const hitsObstacle = this.arena.obstacles.some((obs) =>
@@ -6862,6 +7005,7 @@ export class GameEngine {
         x: pad + Math.random() * (this.arena.width - pad * 2),
         y: pad + Math.random() * (this.arena.height - pad * 2),
       };
+      if (outsideArena(this.arena, candidate, 36)) continue;
 
       // Leave comfortable licking room around obstacles
       const hitsObstacle = this.arena.obstacles.some((obs) =>
@@ -6942,6 +7086,7 @@ export class GameEngine {
         x: pad + Math.random() * (this.arena.width - pad * 2),
         y: pad + Math.random() * (this.arena.height - pad * 2),
       };
+      if (outsideArena(this.arena, candidate, 36)) continue;
 
       const hitsObstacle = this.arena.obstacles.some((obs) =>
         circleIntersectsRect(candidate, BOX_RADIUS + 26, obs)
@@ -7126,7 +7271,10 @@ export class GameEngine {
         // Check if prop crossed an OPEN drop edge -> launch into tumble fall to floor!
         let dropDirX = 0;
         let dropDirY = 0;
-        if (surf.openNorth && prop.pos.y < surf.obs.y - 2) dropDirY = -1;
+        if (surf.obs.shape === 'ellipse' && !onFootprint(prop.pos, surf.obs, 2)) {
+          dropDirX = edgeInfo.dir.x;
+          dropDirY = edgeInfo.dir.y;
+        } else if (surf.openNorth && prop.pos.y < surf.obs.y - 2) dropDirY = -1;
         else if (surf.openSouth && prop.pos.y > surf.obs.y + surf.obs.h + 2) dropDirY = 1;
         else if (surf.openWest && prop.pos.x < surf.obs.x - 2) dropDirX = -1;
         else if (surf.openEast && prop.pos.x > surf.obs.x + surf.obs.w + 2) dropDirX = 1;
@@ -7192,18 +7340,21 @@ export class GameEngine {
     surfaceCounts.sort((a, b) => {
       if (a.count !== b.count) return a.count - b.count;
       const rank = (prop?: string) =>
-        prop === 'coffee-table' ? 0 : prop === 'sofa-main' ? 1 : 2;
+        prop === 'coffee-table' || prop === 'dining-table' ? 0 : prop === 'sofa-main' ? 1 : 2;
       return rank(a.surf.obs.prop) - rank(b.surf.obs.prop) + (Math.random() - 0.5) * 0.4;
     });
 
     // Pick a kind that keeps good visual variety (water cup, remote, coffee mug)
+    const kinds = this.arena.id === 'kitchen'
+      ? PUSHABLE_PROP_KINDS.filter(kind => kind !== 'remote')
+      : PUSHABLE_PROP_KINDS;
     const kindCounts = new Map<PushablePropKind, number>();
-    for (const k of PUSHABLE_PROP_KINDS) kindCounts.set(k, 0);
+    for (const k of kinds) kindCounts.set(k, 0);
     for (const p of this.pushableProps) {
       kindCounts.set(p.kind, (kindCounts.get(p.kind) ?? 0) + 1);
     }
     const minKindCount = Math.min(...kindCounts.values());
-    const candidateKinds = PUSHABLE_PROP_KINDS.filter(
+    const candidateKinds = kinds.filter(
       (k) => (kindCounts.get(k) ?? 0) === minKindCount
     );
     const kind = candidateKinds[Math.floor(Math.random() * candidateKinds.length)];
@@ -7215,6 +7366,8 @@ export class GameEngine {
           y: surf.spawnMinY + Math.random() * (surf.spawnMaxY - surf.spawnMinY),
         };
 
+        if (surf.obs.shape === 'ellipse' && !onFootprint(candidate, surf.obs, -PUSHABLE_PROP_RADIUS)) continue;
+        if (this.kitchenItems.some(item => Math.hypot(item.home.x - candidate.x, item.home.y - candidate.y) < 58)) continue;
         const nearProp = this.pushableProps.some(
           (p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 58
         );
@@ -7263,10 +7416,7 @@ export class GameEngine {
     const obs = surf.obs;
     return (
       cat.z >= surf.surfaceHeight - 4 &&
-      cat.pos.x >= obs.x - JUMP_SUPPORT_EDGE_PAD &&
-      cat.pos.x <= obs.x + obs.w + JUMP_SUPPORT_EDGE_PAD &&
-      cat.pos.y >= obs.y - JUMP_SUPPORT_EDGE_PAD &&
-      cat.pos.y <= obs.y + obs.h + JUMP_SUPPORT_EDGE_PAD
+      onFootprint(cat.pos, obs, JUMP_SUPPORT_EDGE_PAD)
     );
   }
 

@@ -4652,7 +4652,7 @@ body.fe-results .hud {
 /* Stage select ----------------------------------------------------------- */
 .fe-stage-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -5012,9 +5012,6 @@ body.fe-results .hud {
   .fe-roster {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     row-gap: 14px;
-  }
-  .fe-stage-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

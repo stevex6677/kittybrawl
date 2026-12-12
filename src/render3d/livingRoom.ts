@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { ARENA_WIDTH } from '../arena';
-import { hashString, mulberry32, obstacleRole } from '../render/view';
+import { ARENA_WIDTH, LIVING_OPENING, WALL_THICKNESS } from '../arena';
+import { hashString, mulberry32 } from '../render/view';
 import { ArenaMap, RectObstacle } from '../types';
 import {
   AmbientKind3D,
@@ -815,16 +815,16 @@ export class LivingRoomScene3D implements IArenaScene3D {
     const marginMap = hw.map.clone();
     marginMap.wrapS = THREE.RepeatWrapping;
     marginMap.wrapT = THREE.RepeatWrapping;
-    marginMap.repeat.set(1.6 * scale, 1.6 * scale);
+    marginMap.repeat.set((arena.width + 1840) / ARENA_WIDTH, (arena.height + 680) / 900);
     marginMap.needsUpdate = true;
     this.track(marginMap);
 
     const marginMesh = new THREE.Mesh(
-      this.track(new THREE.PlaneGeometry(arena.width + 920, arena.height + 680)),
+      this.track(new THREE.PlaneGeometry(arena.width + 1840, arena.height + 680)),
       this.track(
         new THREE.MeshStandardMaterial({
           map: marginMap,
-          color: '#5a3922',
+          color: '#e3c095',
           roughness: 0.76,
           metalness: 0.02,
           envMapIntensity: 0.3,
@@ -892,7 +892,8 @@ export class LivingRoomScene3D implements IArenaScene3D {
         })
       )
     );
-    rugBase.position.set(rugCx, 0.71, rugCz);
+    // Leave enough depth separation for oblique views of the woven top.
+    rugBase.position.set(rugCx, 0.31, rugCz);
     rugBase.receiveShadow = true;
     this.root.add(rugBase);
 
@@ -1006,7 +1007,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     const W = arena.width;
     const scale = W / ARENA_WIDTH;
     const D = arena.height;
-    const wallT = 28;
+    const wallT = WALL_THICKNESS;
     const ceilingY = 264; // Tall realistic living-room ceiling proportional to plush cats
     const chairRailY = 98; // Realistic wainscot chair rail
     const baseH = 16; // Realistic architectural baseboard
@@ -1117,12 +1118,9 @@ export class LivingRoomScene3D implements IArenaScene3D {
     nPanels.receiveShadow = true;
     this.root.add(nPanels);
 
-    // --- B. Architectural Stepped Cutaway Left & Right Side Walls ---
-    // Back Zone (z = 0..490): full 8-ft wall height (Y = 244) forming real 3D room corners!
-    // Mid Step (z = 490..650): chair-rail wainscot height (Y = 90)
-    // Front Step (z = 650..872): low baseboard cutaway (Y = 22)
-    this.buildCutawaySideWall(0, wallT, D, ceilingY, chairRailY, baseH, upperWallMat, wainscotMat, trimWhiteMat, cutawayCapMat, true);
-    this.buildCutawaySideWall(W - wallT, wallT, D, ceilingY, chairRailY, baseH, upperWallMat, wainscotMat, trimWhiteMat, cutawayCapMat, false);
+    this.buildPassages(W, D, upperWallMat, trimWhiteMat);
+    this.buildCutawaySideWall(0, wallT, ceilingY, chairRailY, baseH, upperWallMat, wainscotMat, trimWhiteMat, cutawayCapMat, true);
+    this.buildCutawaySideWall(W - wallT, wallT, ceilingY, chairRailY, baseH, upperWallMat, wainscotMat, trimWhiteMat, cutawayCapMat, false);
 
     // --- C. Low Front South Cutaway Sill (z = 872..900, H = 13) ---
     const southH = 13;
@@ -1193,10 +1191,99 @@ export class LivingRoomScene3D implements IArenaScene3D {
     this.buildWallArtAndFixtures(wallT, W, trimWhiteMat);
   }
 
+  /** A gallery corridor to the west and a glimpse of the tiled kitchen to the east. */
+  private buildPassages(w: number, d: number, plaster: THREE.Material, trim: THREE.Material) {
+    const mat = (color: number) => this.track(new THREE.MeshStandardMaterial({ color }));
+    const box = (x: number, y: number, z: number, width: number, height: number, depth: number,
+      material: THREE.Material) => {
+      const mesh = new THREE.Mesh(this.track(new THREE.BoxGeometry(width, height, depth)), material);
+      mesh.position.set(x, y, z);
+      mesh.receiveShadow = true;
+      this.root.add(mesh);
+    };
+    const green = mat(0x78ae98);
+    const linen = mat(0xffebc4);
+    const end = d - WALL_THICKNESS;
+    const length = end - LIVING_OPENING;
+    const middle = LIVING_OPENING + length / 2;
+    const dash = this.track(new THREE.BoxGeometry(4, 0.6, 22));
+    const gold = this.track(new THREE.MeshBasicMaterial({ color: 0xffdd86 }));
+    for (const side of [-1, 1]) {
+      const edge = side < 0 ? 0 : w;
+      // The back walls and skirting continue across the adjoining rooms.
+      box(edge + side * 460, 121, 14, 920, 242, 28, plaster);
+      box(edge + side * 460, 12, 29, 920, 24, 5, trim);
+      box(edge + side * 460, 243, 14, 920, 6, 30, this.walnutMat);
+      const x = edge - side * WALL_THICKNESS;
+      box(x, 0.35, middle, 9, 0.7, length, this.darkWalnutMat);
+      for (let z = LIVING_OPENING + 14; z < end - 10; z += 34) {
+        const mark = new THREE.Mesh(dash, gold);
+        mark.position.set(x, 1, z);
+        this.root.add(mark);
+      }
+    }
+
+    // Long runner, framed prints and a floor plant in the hall.
+    const rust = mat(0xa95138);
+    box(-114, 0.6, d / 2, 148, 2, d - 136, rust);
+    for (const dx of [-62, -54, 54, 62]) box(-114 + dx, 2, d / 2, 3, 1, d - 152, linen);
+    for (let z = 118; z < d - 88; z += 90) {
+      const diamond = new THREE.Mesh(this.track(new THREE.BoxGeometry(41, 1, 41)), linen);
+      diamond.position.set(-114, 1.9, z);
+      diamond.rotation.y = Math.PI / 4;
+      this.root.add(diamond);
+    }
+    this.addFramedArtwork(-98, 142, 30, 110, 132, 0, 'landscape');
+    this.addFramedArtwork(-242, 142, 30, 110, 132, 0, 'botanical');
+    this.addLushHouseplant(this.root, -107, 0, 146, '#cc7651', 5, false);
+
+    // Tiled floor extends up to the threshold. The cabinets and cart sit
+    // beyond the walkable strip, leaving a clear path back into the room.
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#b6a891';
+    g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      g.fillStyle = (i + j) % 2 ? '#f1e4c7' : '#abcbba';
+      g.fillRect(i * 64, j * 64, 63, 63);
+    }
+    const tiles = this.track(new THREE.CanvasTexture(c));
+    tiles.colorSpace = THREE.SRGBColorSpace;
+    tiles.wrapS = tiles.wrapT = THREE.RepeatWrapping;
+    tiles.repeat.set(3, d / 300);
+    const floor = new THREE.Mesh(this.track(new THREE.PlaneGeometry(900, d)),
+      this.track(new THREE.MeshStandardMaterial({ map: tiles })));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(w + 450, 0, d / 2);
+    floor.receiveShadow = true;
+    this.root.add(floor);
+    box(w + 215, 34, 76, 424, 68, 94, green);
+    box(w + 215, 71, 76, 428, 8, 98, this.whiteOakMat);
+    for (let i = 0; i < 5; i++) {
+      const x = w + 46 + i * 84;
+      box(x, 38, 124, 78, 55, 5, green);
+      box(x, 53, 129, 22, 4, 5, this.brassMat);
+      box(x, 183, 57, 81, 83, 54, green);
+      box(x, 159, 86, 16, 4, 5, this.brassMat);
+    }
+    this.addLushHouseplant(this.root, w + 62, 76, 76, '#ce693b', 1.9, false);
+    for (let i = 0; i < 3; i++) {
+      const h = 38 - i * 5;
+      const jar = new THREE.Mesh(this.track(new THREE.CylinderGeometry(13, 13, h, 20)), linen);
+      jar.position.set(w + 120 + i * 32, 75 + h / 2, 77);
+      this.root.add(jar);
+      box(jar.position.x, 76 + h, 77, 25, 4, 25, this.walnutMat);
+    }
+    box(w + 139, 32, 330, 100, 64, 178, green);
+    box(w + 139, 67, 330, 106, 8, 186, this.whiteOakMat);
+    this.addLushHouseplant(this.root, w + 132, 71, 274, '#ffedc7', 2, false);
+    box(w + 138, 72, 368, 74, 3, 59, this.walnutMat);
+  }
+
   private buildCutawaySideWall(
     x: number,
     wallT: number,
-    D: number,
     ceilingY: number,
     chairRailY: number,
     baseH: number,
@@ -1212,7 +1299,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
 
     // Segment 1: Full height room corner wall (z = 28..490)
     const s1Z0 = wallT;
-    const s1Len = 462; // z = 28..490
+    const s1Len = LIVING_OPENING - wallT;
     const s1Cz = s1Z0 + s1Len / 2;
 
     const s1Lower = new THREE.Mesh(
@@ -1242,68 +1329,27 @@ export class LivingRoomScene3D implements IArenaScene3D {
     );
     s1Cap.position.set(cx, ceilingY + 1.2, (s1Len + wallT) / 2);
     const s1EndCapV = new THREE.Mesh(
-      this.track(new THREE.BoxGeometry(wallT + 1, ceilingY - chairRailY, 2.4)),
+      this.track(new THREE.BoxGeometry(wallT + 1, ceilingY, 2.4)),
       cutawayCapMat
     );
-    s1EndCapV.position.set(cx, chairRailY + s1UpperH / 2, s1Z0 + s1Len);
+    s1EndCapV.position.set(cx, ceilingY / 2, s1Z0 + s1Len);
 
     this.root.add(s1Lower, s1Upper, s1Crown, s1Cap, s1EndCapV);
 
-    // Segment 2: Mid-room wainscot cutaway step (z = 490..650, H = 90)
-    const s2Z0 = 490;
-    const s2Len = 160;
-    const s2Cz = s2Z0 + s2Len / 2;
-    const s2Wall = new THREE.Mesh(
-      this.track(new THREE.BoxGeometry(wallT, chairRailY, s2Len)),
-      wainscotMat
-    );
-    s2Wall.position.set(cx, chairRailY / 2, s2Cz);
-    s2Wall.receiveShadow = true;
-    const s2Cap = new THREE.Mesh(
-      this.track(new THREE.BoxGeometry(wallT + 1.5, 2.4, s2Len + 2)),
-      cutawayCapMat
-    );
-    s2Cap.position.set(cx, chairRailY + 1.2, s2Cz);
-    const s2EndCapV = new THREE.Mesh(
-      this.track(new THREE.BoxGeometry(wallT + 1, chairRailY - 22, 2.4)),
-      cutawayCapMat
-    );
-    s2EndCapV.position.set(cx, 22 + (chairRailY - 22) / 2, s2Z0 + s2Len);
-    this.root.add(s2Wall, s2Cap, s2EndCapV);
-
-    // Chair rail spanning z = 28..650
     const sideChair = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(4.2, 4.6, 622, 2, 1.2)),
+      this.track(new RoundedBoxGeometry(4.2, 4.6, s1Len, 2, 1.2)),
       trimWhiteMat
     );
-    sideChair.position.set(innerX + dir * 1.1, chairRailY + 0.4, 28 + 311);
+    sideChair.position.set(innerX + dir * 1.1, chairRailY + 0.4, s1Cz);
     this.root.add(sideChair);
-
-    // Segment 3: Front low cutaway curb (z = 650..872, H = 22)
-    const s3Z0 = 650;
-    const s3Len = D - wallT - s3Z0; // 222
-    const s3Cz = s3Z0 + s3Len / 2;
-    const s3H = 22;
-    const s3Wall = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(wallT, s3H, s3Len, 2, 1.5)),
-      wainscotMat
-    );
-    s3Wall.position.set(cx, s3H / 2, s3Cz);
-    s3Wall.receiveShadow = true;
-    const s3Cap = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(wallT + 1, 2.2, s3Len + 2, 1, 0.6)),
-      cutawayCapMat
-    );
-    s3Cap.position.set(cx, s3H + 0.8, s3Cz);
-    this.root.add(s3Wall, s3Cap);
 
     // Continuous 15-cm white baseboard along inner face (skipping door opening z=292..388 on right wall)
     if (isLeft) {
       const base = new THREE.Mesh(
-        this.track(new RoundedBoxGeometry(3.0, baseH, D - wallT * 2, 2, 0.7)),
+        this.track(new RoundedBoxGeometry(3.0, baseH, s1Len, 2, 0.7)),
         trimWhiteMat
       );
-      base.position.set(innerX + dir * 0.8, baseH / 2, D / 2);
+      base.position.set(innerX + dir * 0.8, baseH / 2, s1Cz);
       this.root.add(base);
     } else {
       const b1Len = 292 - wallT;
@@ -1313,7 +1359,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
       );
       b1.position.set(innerX + dir * 0.8, baseH / 2, wallT + b1Len / 2);
       const b2Start = 388;
-      const b2Len = D - wallT - b2Start;
+      const b2Len = LIVING_OPENING - b2Start;
       const b2 = new THREE.Mesh(
         this.track(new RoundedBoxGeometry(3.0, baseH, b2Len, 2, 0.7)),
         trimWhiteMat
@@ -1322,9 +1368,9 @@ export class LivingRoomScene3D implements IArenaScene3D {
       this.root.add(b1, b2);
     }
 
-    // Shaker wainscot panel moldings on inner side walls (z = 60..630)
+    // Shaker wainscot panel moldings on inner side walls
     const pGeo = this.track(new RoundedBoxGeometry(2.2, 52, 56, 2, 0.7));
-    for (let pz = 78; pz <= 606; pz += 74) {
+    for (let pz = 78; pz <= LIVING_OPENING - 28; pz += 74) {
       if (!isLeft && pz > 255 && pz < 425) continue; // skip doorway on right wall
       const panel = new THREE.Mesh(pGeo, trimWhiteMat);
       panel.position.set(innerX + dir * 0.6, baseH + 35.5, pz);
@@ -1882,8 +1928,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     );
 
     for (const obs of arena.obstacles) {
-      const role = obstacleRole(obs, arena);
-      if (role !== 'inner') continue; // Perimeter handled by buildRoomArchitecture
+      if (!obs.prop) continue; // Perimeter handled by buildRoomArchitecture
       if (
         obs.prop === 'sofa-back-collider' ||
         obs.prop === 'sofa-arm-collider' ||

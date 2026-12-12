@@ -1,3 +1,4 @@
+import { KitchenItems3D } from './kitchenItems3d';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine } from '../engine';
@@ -481,6 +482,7 @@ export class PropsAndVfx3D {
   private readonly balloonSlots: BalloonSlot[] = [];
   private readonly treatSlots: TreatSlot[] = [];
   private readonly boxSlots: BoxSlot[] = [];
+  private readonly kitchen = new KitchenItems3D();
   private readonly pushablePropSlots: PushablePropSlot[] = [];
   private readonly tomeSlots: TomeSlot[] = [];
   private readonly scratchRigs: ClawScratchRig[] = [];
@@ -716,6 +718,7 @@ export class PropsAndVfx3D {
       p.mat.dispose();
     }
     this.puddles.length = 0;
+    this.kitchen.dispose();
     this.feeder3d.clearTransient();
   }
 
@@ -738,6 +741,7 @@ export class PropsAndVfx3D {
       time
     );
     this.updateBreakableBoxes(engine.boxes, time);
+    this.kitchen.update(engine, this.root);
     this.updatePushableProps(engine.pushableProps, time);
     this.updateTomes(engine.tomes, time);
     this.detectAndSpawnSplashes(engine, onBalloonSplashCat);
