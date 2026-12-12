@@ -172,7 +172,9 @@ Always check the filmstrips. Use `--close` for leg close-ups. Look for:
 
 ## 8. Making the scripts cat-agnostic
 
-Still hard-coded to Milky; parameterize these (e.g. a `--cat <slug>` flag plus a per-cat config in `kb_skeleton.py`) when doing the second cat:
+Still hard-coded to Milky; parameterize these (e.g. a `--cat <slug>` flag plus a per-cat config in `kb_skeleton.py`):
+
+> **Pico (second cat, 2026-12-12)** was done by copying the folder and renaming instead (`sed` of `'Milky'`/`MilkyRig`/`milky_v8`/`milky-anim`), then scaling the hard-coded distances. Two scale factors cover it: `K = new ear-tip height / 0.92` in `v8_01_rest_pose.py` (rump band, head-straightening armature, render framing), and `LS = new leg length / Milky leg length` in `05_clips.py` (gait sweeps and lifts, bobs, IK pole offsets, sit placement, swat wrist keys). See `references/cats/pico/blender/scripts` and [cat-3d-modeling.md §9b](cat-3d-modeling.md#9b-pico-v8--standard-skeleton--keyframed-clips-current-in-game-model).
 
 - **`kb_common.py`:** `ROOT` is the script folder's parent, so copying the folder is enough.
 - **Object names:** `'Milky'` / `'MilkyRig'` in `v8_01_rest_pose.py`, `02_build_rig.py`, `03_weights.py`, `05_clips.py`, `06_export.py`.
