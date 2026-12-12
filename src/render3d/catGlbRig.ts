@@ -12,6 +12,7 @@ import {
   yowlBeats,
 } from '../skills';
 import { BunnyKickPhase } from '../types';
+import { BoneClipLayer } from './clipLayer';
 import { ScratcherProp } from './scratcherProp';
 
 export type LegKey = 'FL' | 'FR' | 'HL' | 'HR';
@@ -92,6 +93,23 @@ export interface QuadrupedVomitSit {
    * -0.2, negative is nose down).
    */
   headPitch?: number;
+}
+
+/**
+ * Keyframed clips baked into the GLB (see `clipLayer.ts`), layered over the procedural pose:
+ * a seated idle loop, distance-locked locomotion loops and a paw swat per side.
+ */
+export interface QuadrupedClipSet {
+  /** Looping seated idle, blended in by the sit amount. */
+  sit?: string;
+  /**
+   * Locomotion loops in ascending speed. `stride` is the ground distance one cycle covers and `speed`
+   * the speed it was authored at (model units, model units / s). Playback advances by distance
+   * travelled / stride, so planted paws never skate.
+   */
+  gaits?: readonly { name: string; stride: number; speed: number }[];
+  /** Paw swats (cat's left = -Z / right = +Z front paw), scrubbed by the 0.36 s scratch progress. */
+  swat?: { left: string; right: string };
 }
 
 export interface QuadrupedBoneMap {
@@ -220,6 +238,8 @@ export interface QuadrupedGlbProfile {
   backAnchorX?: number;
   /** Optional model-space offset from `bones.nose` to the interior muzzle/mouth anchor. */
   noseOffset?: readonly [number, number, number];
+  /** Optional keyframed clips in the GLB that take over sitting, locomotion and the claw swipe. */
+  clips?: QuadrupedClipSet;
   bones: QuadrupedBoneMap;
   legDefs: readonly QuadrupedLegDef[];
 }
@@ -246,6 +266,26 @@ function gaitFrequency(v: number, wTrot: number, wGallop: number): number {
   const fTrot = 1.7 + 0.7 * v;
   const fGallop = 2.3 + 0.48 * v;
   return THREE.MathUtils.lerp(THREE.MathUtils.lerp(fWalk, fTrot, wTrot), fGallop, wGallop);
+}
+
+/**
+ * Relative weights of speed-sorted gait clips at model speed `v`: each pair cross-fades over the stretch
+ * from 15% to 55% of the way between their authored speeds.
+ */
+function gaitClipWeights(gaits: readonly { speed: number }[], v: number): number[] {
+  const w = gaits.map(() => 0);
+  let i = 0;
+  while (i < gaits.length - 1 && v > gaits[i].speed + 0.55 * (gaits[i + 1].speed - gaits[i].speed)) i++;
+  if (i === gaits.length - 1) {
+    w[i] = 1;
+    return w;
+  }
+  const a = gaits[i].speed;
+  const b = gaits[i + 1].speed;
+  const k = smoothstep(a + 0.15 * (b - a), a + 0.55 * (b - a), v);
+  w[i] = 1 - k;
+  w[i + 1] = k;
+  return w;
 }
 
 function blend3(v: readonly [number, number, number], wTrot: number, wGallop: number): number {
@@ -713,6 +753,8 @@ export interface RampagePoseInputs {
 
 export interface QuadrupedGlbTemplate {
   scene: THREE.Group;
+  /** Clips baked into the GLB (empty for the procedurally animated models). */
+  animations?: THREE.AnimationClip[];
 }
 
 const templateCache = new Map<string, Promise<QuadrupedGlbTemplate>>();
@@ -736,7 +778,7 @@ export function loadQuadrupedTemplate(
       const loader = new GLTFLoader();
       loader.setMeshoptDecoder(MeshoptDecoder);
       const gltf = await loader.loadAsync(url);
-      return { scene: gltf.scene };
+      return { scene: gltf.scene, animations: gltf.animations };
     })();
     templateCache.set(url, promise);
   }
@@ -750,10 +792,12 @@ export async function parseQuadrupedTemplateFromBuffer(
   await MeshoptDecoder.ready;
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
-  const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-    loader.parse(arrayBuffer, '', resolve as (g: unknown) => void, reject);
-  });
-  return { scene: gltf.scene };
+  const gltf = await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>(
+    (resolve, reject) => {
+      loader.parse(arrayBuffer, '', resolve as (g: unknown) => void, reject);
+    }
+  );
+  return { scene: gltf.scene, animations: gltf.animations };
 }
 
 export interface QuadrupedPoseInputs {
@@ -925,6 +969,11 @@ export class QuadrupedGlbRig {
   private legs: LegRig[] = [];
   private singleBoneLegs: { def: QuadrupedLegDef; hip: THREE.Bone }[] = [];
 
+  /** Keyframed clips layered over the procedural pose (profiles with `clips` only). */
+  private clipLayer: BoneClipLayer | null = null;
+  /** Shared normalized phase of the locomotion clips (advanced by distance / stride). */
+  private clipGaitPhase = 0;
+
   // Gait state
   private gaitPhase = 0;
   private vSmooth = 0;
@@ -1086,6 +1135,9 @@ export class QuadrupedGlbRig {
         meshes.push(obj as THREE.Mesh);
       }
     });
+    if (this.profile.clips && tpl.animations?.length) {
+      this.clipLayer = new BoneClipLayer(this.bones, tpl.animations);
+    }
 
     // Capture rest-pose data in aligned model space (+X forward, +Y up, +Z right)
     // before attaching to modelPivot (whose scale is localScale).
@@ -1563,6 +1615,7 @@ export class QuadrupedGlbRig {
 
   public resetTransient(): void {
     this.gaitPhase = 0;
+    this.clipGaitPhase = 0;
     this.vSmooth = 0;
     this.gaitAmp = 0;
     this.jumpRiseLatched = 0;
@@ -1802,6 +1855,7 @@ export class QuadrupedGlbRig {
     if (!this.ready || !this.clonedScene) return;
 
     // 1. Reset all bones to the symmetric standing bind pose
+    this.clipLayer?.resetPositions();
     for (const [bone, restQ] of this.restQuats.entries()) {
       bone.quaternion.copy(restQ);
     }
@@ -2868,12 +2922,74 @@ export class QuadrupedGlbRig {
     this.updateLaserGrip(lHold);
 
     // -------------------------------------------------------------------------
+    // E2. Keyframed clips (profiles with `clips`): seated idle, locomotion, paw swat
+    // -------------------------------------------------------------------------
+    let swatByClip = false;
+    const layer = this.clipLayer;
+    const cs = this.profile.clips;
+    if (layer && cs) {
+      // Locomotion: phase-synced gait loops blended by speed, played back by distance travelled
+      const gaits = cs.gaits ?? [];
+      if (gaits.length) {
+        const ws = gaitClipWeights(gaits, v);
+        let stride = 0;
+        for (let i = 0; i < gaits.length; i++) stride += ws[i] * gaits[i].stride;
+        this.clipGaitPhase = fract(this.clipGaitPhase + (dt * v) / Math.max(0.05, stride));
+        const wLoco = amp * (1 - rStand) * (1 - lHold);
+        if (wLoco > 1e-3) {
+          const entries = gaits.map((g, i) => ({
+            name: g.name,
+            t: this.clipGaitPhase * layer.duration(g.name),
+            w: ws[i],
+            loop: true,
+          }));
+          layer.apply(entries, wLoco);
+          // Keep the turn lean and steering glance on top of the clip
+          this.rotModel(this.rootBone, 0, 0, inp.turnLean * 0.1 * wLoco);
+          this.rot(B.neck, 0, headYaw * 0.45 * wLoco, 0);
+          this.rot(B.head, 0, headYaw * 0.55 * wLoco, 0);
+        }
+      }
+      // Seated idle loop
+      const wSit =
+        sit * (1 - amp) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - pSquat) * (1 - hPuff) *
+        (1 - yPuff) * (1 - lSit) * (1 - rStand) * (1 - hStalk);
+      if (cs.sit && wSit > 1e-3) {
+        layer.apply([{ name: cs.sit, t: inp.time + inp.playerId * 1.7, w: 1, loop: true }], wSit);
+      }
+      // Paw swat: the striking leg fully, the body mostly, the other legs only when standing still
+      const swat = cs.swat;
+      if (swat && scratchU !== null && !(rp && rStand > 0.05) && lHold <= 0.05) {
+        const clipName = inp.scratchSide > 0 ? swat.right : swat.left;
+        if (layer.has(clipName)) {
+          swatByClip = true;
+          const env = smoothstep(0, 0.08, scratchU) * (1 - smoothstep(0.84, 1, scratchU));
+          const legTag = inp.scratchSide > 0 ? '_R' : '_L';
+          const still = 1 - amp;
+          layer.apply(
+            [{ name: clipName, t: scratchU * layer.duration(clipName), w: 1, loop: false }],
+            env,
+            (n) =>
+              n.startsWith('front_')
+                ? n.endsWith(legTag)
+                  ? 1
+                  : still
+                : n.startsWith('hind_')
+                  ? still
+                  : 0.85 - 0.45 * amp
+          );
+        }
+      }
+      this.alignedRoot.updateMatrixWorld(true);
+    }
+
+    // -------------------------------------------------------------------------
     // F. Claw Swipe (0.36s), Spring Pitch (0.34s), or Self-Licking Grooming
     // -------------------------------------------------------------------------
     if ((rp && rStand > 0.05) || lHold > 0.05) {
       // Front legs are busy with the scratcher / laser pointer
     } else if (scratchU !== null) {
-      this.applySwipe(scratchU, inp.scratchSide);
+      if (!swatByClip) this.applySwipe(scratchU, inp.scratchSide);
     } else if (throwU !== null) {
       this.applyThrow(throwU, inp.throwSide);
     } else if (heal > 0.02) {
