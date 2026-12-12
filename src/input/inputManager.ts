@@ -1232,6 +1232,8 @@ export class InputManager {
     let jumpHeld = false;
     let meleePressed = false;
     let meleeHeld = false;
+    let rangedLabel: string | undefined;
+    let pawLabel: string | undefined;
     let dartPressed = false;
     let dartHeld = false;
 
@@ -1250,6 +1252,8 @@ export class InputManager {
       jumpHeld = this.heldKeys.has(kb.jump);
       meleePressed = (this.keyTapCounts.get(kb.melee) ?? 0) > 0;
       meleeHeld = this.heldKeys.has(kb.melee);
+      rangedLabel = formatKeyCode(kb.dart);
+      pawLabel = formatKeyCode(kb.melee);
       dartPressed = (this.keyTapCounts.get(kb.dart) ?? 0) > 0;
       dartHeld = this.heldKeys.has(kb.dart);
     } else if (device.kind === 'gamepad') {
@@ -1282,6 +1286,8 @@ export class InputManager {
         ) {
           meleeHeld = true;
         }
+        rangedLabel = formatButtonForKind(gpBind.dart, profile.kind).short;
+        pawLabel = formatButtonForKind(gpBind.melee, profile.kind).short;
         if (justPressed(gpBind.dart)) dartPressed = true;
         if (
           gpBind.dart >= 0 &&
@@ -1308,6 +1314,7 @@ export class InputManager {
         jumpHeld,
         meleePressed,
         meleeHeld,
+        rangedLabel, pawLabel,
         dartPressed,
         dartHeld,
       };
@@ -1328,6 +1335,7 @@ export class InputManager {
       jumpHeld: jumpHeld || gestureFrame.jumpHeld,
       meleePressed: meleePressed || gestureFrame.meleePressed,
       meleeHeld: meleeHeld || Boolean(gestureFrame.meleeHeld),
+      rangedLabel, pawLabel,
       dartPressed: dartPressed || gestureFrame.dartPressed,
       dartHeld: dartHeld || Boolean(gestureFrame.dartHeld),
     };

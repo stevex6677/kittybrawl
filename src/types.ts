@@ -25,6 +25,8 @@ export interface Vec2 {
 }
 
 export interface RectObstacle {
+  /** Optional footprint inscribed in the bounding rectangle. */
+  shape?: 'ellipse';
   x: number;
   y: number;
   w: number;
@@ -60,6 +62,8 @@ export interface ArenaMap {
   spawns: Vec2[];
   facing: number[];
   feeder: FeederPlacement;
+  /** Southwest area outside the painted L-shaped kitchen boundary. */
+  lounge?: RectObstacle;
   obstacles: RectObstacle[];
 }
 
@@ -284,6 +288,8 @@ export interface PlayerControlFrame {
   /** Rising-edge Jump press (keyboard/controller) */
   jumpPressed?: boolean;
   jumpHeld?: boolean;
+  rangedLabel?: string;
+  pawLabel?: string;
   /** Rising-edge Melee attack press */
   meleePressed: boolean;
   /** Continuous Melee button hold (licks an opened treat stick when nearby) */
@@ -370,7 +376,30 @@ export interface InputSettingsBundle {
   players: PlayerBindings[];
 }
 
+export type KitchenKind = 'pan' | 'plate' | 'bowl';
+
+export interface KitchenItem {
+  kind: KitchenKind;
+  home: Vec2;
+  homeZ: number;
+  pos: Vec2;
+  z: number;
+  state: 'ready' | 'held' | 'windup' | 'air' | 'broken';
+  precision: boolean;
+  homingTurnedRad: number;
+  groundBurst: boolean;
+  speed: number;
+  age: number;
+  owner: PlayerId | null;
+  angle: number;
+  vz: number;
+}
+
 export interface PlayerState {
+  kitchenItem: KitchenItem | null;
+  itemFollowThrough: number;
+  rangedLabel?: string;
+  pawLabel?: string;
   id: PlayerId;
   name: string;
   isAi: boolean;
@@ -544,6 +573,8 @@ export interface PlayerState {
   peeSoakTimer: number;
   /** Cumulative pee damage taken this round (overlay shows it apart from normal hits) */
   peeDamageTotal: number;
+  /** Cumulative environmental loss, excluded from combat hit feedback. */
+  boundaryDamageTotal: number;
 
   // Maodie's Hissteria
   /** > 0 while this cat's directional controls are reversed (seconds left) */

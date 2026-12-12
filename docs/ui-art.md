@@ -3,13 +3,14 @@
 Generated with Nano Banana via the Antigravity CLI (`agy`, `image-generator` subagent), using the
 cat portraits in `public/models/*-portrait.png` as references so every cat matches its 3D model.
 Masters were 1344×756 PNGs; shipped files are resized WebP.
+Both stage cards are 960×540 renders of the small game arenas, showing the adjoining rooms.
 
 | File | Used on | Notes |
 | --- | --- | --- |
 | `title-keyart.webp` | Title screen | All 7 cats mid pillow-fight in the living room; upper-centre kept calm for the logo |
 | `menu-bg.webp` | Main menu | Same room after the brawl, cats napping on the right; left 40% kept empty for the menu |
 | `logo.webp` | Boot, title, main menu | Generated on flat #00FF00, chroma-keyed (soft edge + despill), trimmed |
-| `arena-<id>.webp` | Stage select | One isometric diorama per arena id in `src/arena.ts` |
+| `arena-<id>.webp` | Stage select | One scene render per arena id in `src/arena.ts` |
 
 ## Regenerating
 

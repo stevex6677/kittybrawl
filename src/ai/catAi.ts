@@ -1,4 +1,5 @@
-import { getJumpableSurfaceAt } from '../arena';
+import { DISH_RANGE_MULT, heldDish, nearestKitchenItem } from '../kitchenItems';
+import { getJumpableSurfaceAt, outsideArena } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
 import {
   BUNNY_KICK,
@@ -27,6 +28,7 @@ import {
   Vec2,
 } from '../types';
 import {
+  boundaryReturnPoint,
   clampToArena,
   findArenaPath,
   hasClearCombatLOS,
@@ -336,9 +338,7 @@ export class CatAiBrain {
       this.footworkTimer = 0;
     }
     // Share the reaction delay with attacks made while chasing pickups or retreating.
-    const reach = me.skillActive === 'scratcher-rampage'
-      ? Math.max(engine.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
-      : engine.config.meleeRange;
+    const reach = engine.meleeRangeOf(me);
     const inReach = bestDist <= reach + opp.radius - 6 &&
       Math.abs(opp.z - me.z) <= 52 && hasClearCombatLOS(engine.arena, me.pos, opp.pos);
     this.inMeleeRangeTime = inReach ? this.inMeleeRangeTime + dt : 0;
@@ -358,6 +358,15 @@ export class CatAiBrain {
       this.reverseElapsed += dt;
     } else {
       this.reverseElapsed = 0;
+    }
+
+    if (outsideArena(engine.arena, me.pos)) {
+      const to = boundaryReturnPoint(engine.arena, me.pos);
+      const dir = normalize(to.x - me.pos.x, to.y - me.pos.y);
+      this.path.length = 0;
+      return this.applyHissteriaAdaptation(me, prof, {
+        ...this.emptyFrame(), directMoveVector: dir, aimVector: dir,
+      });
     }
 
     // Track how long skill meter has been full (for Easy AI cast delay)
@@ -503,6 +512,23 @@ export class CatAiBrain {
         ...this.emptyFrame(),
         aimVector: faceOpp,
       });
+    }
+
+    // Use the same Paw pickup and ranged throw as a human. Never spend a
+    // dish turn trying to swipe, or drop the pan to fire an unavailable spring.
+    if (engine.kitchenItems.length && !me.skillActive && me.jumpPhase === 'grounded' &&
+        me.meleePhase === 'idle' && me.hitstunTimer <= 0 && me.dashTimer <= 0) {
+      if (!me.kitchenItem && me.itemFollowThrough <= 0 && nearestKitchenItem(engine.arena, engine.kitchenItems, me)) {
+        return { ...this.emptyFrame(), meleePressed: true };
+      }
+      const dish = heldDish(me);
+      if (dish && dish.age > 0.36 && bestDist < engine.config.dartRange * DISH_RANGE_MULT &&
+          hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {
+        return this.applyHissteriaAdaptation(me, prof, {
+          ...this.emptyFrame(), aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y),
+          dartPressed: true,
+        });
+      }
     }
 
     // Choose / update tactical mode
@@ -799,7 +825,7 @@ export class CatAiBrain {
     const edgeX = Math.min(probe.x, engine.arena.width - probe.x);
     const edgeY = Math.min(probe.y, engine.arena.height - probe.y);
     score += Math.min(edgeX, edgeY) * 0.015;
-    if (probe.x < 48 || probe.x > engine.arena.width - 48 || probe.y < 48 || probe.y > engine.arena.height - 48) {
+    if (outsideArena(engine.arena, probe, 20)) {
       score -= 8;
     }
     for (const b of engine.bombs) {
@@ -1440,9 +1466,7 @@ export class CatAiBrain {
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
     const oppDistracted = opp.laserHookedBy !== null || opp.laserLostTimer > 0;
     const isRidingRoomba = me.skillActive === 'roomba-ride';
-    const meleeRange = isGiantMocha
-      ? Math.max(engine.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
-      : engine.config.meleeRange;
+    const meleeRange = engine.meleeRangeOf(me);
     const effectiveMeleeReach = meleeRange + opp.radius - 6;
 
     const clearLOS = hasClearCombatLOS(engine.arena, me.pos, opp.pos);
@@ -1545,7 +1569,7 @@ export class CatAiBrain {
     if (
       this.inMeleeRangeTime >= prof.meleeReactionDelay &&
       me.hitstunTimer <= 0 &&
-      dOpp <= engine.config.meleeRange + opp.radius - 8 &&
+      dOpp <= engine.meleeRangeOf(me) + opp.radius - 8 &&
       Math.abs(opp.z - me.z) <= 52 &&
       me.meleeCooldownTimer <= 0 &&
       hasClearCombatLOS(engine.arena, me.pos, opp.pos)
@@ -1555,6 +1579,8 @@ export class CatAiBrain {
       this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
       return frame;
     }
+
+    if (me.kitchenItem) return frame;
 
     if (me.springs <= 0 || me.dartCooldownTimer > 0 || this.springHesitationTimer > 0) return frame;
 

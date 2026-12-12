@@ -35,10 +35,6 @@ export function getArenaSurfaceY(arena: ArenaMap, x: number, y: number): number 
     const cornerDist = Math.hypot(qx, qy);
     return 1.45 * clamp01((20 - cornerDist) / 5);
   }
-  if (arena.id === 'pillars') {
-    const d = Math.hypot(x - 600, y - 450) / 308;
-    return 1.35 * clamp01((1.02 - d) / 0.04);
-  }
   return 0;
 }
 

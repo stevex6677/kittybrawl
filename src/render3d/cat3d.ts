@@ -1,3 +1,4 @@
+import { TOSS_RECOVERY, TOSS_WINDUP } from '../kitchenItems';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine, JUMP_CROUCH_DURATION, JUMP_LAND_DURATION, SPRING_AIM_DELAY } from '../engine';
@@ -1718,9 +1719,14 @@ export class PlushCat3D {
     }
 
     // Hold the wind-up just before the paw swings forward.
-    const aimPose = alive && !this.scratchActive && p.springHoldTime >= SPRING_AIM_DELAY
+    const aimPose = alive && !p.kitchenItem && !this.scratchActive && p.springHoldTime >= SPRING_AIM_DELAY
       ? clamp01((p.springHoldTime - SPRING_AIM_DELAY) / 0.09) : 0;
-    const throwU = aimPose > 0 ? aimPose * 0.15 :
+    const finishingToss = alive && p.itemFollowThrough > 0 && !p.skillActive &&
+      !this.scratchActive && !this.throwActive && aimPose === 0 && !p.isEating && !p.isHealing &&
+      p.bunnyGrabbedBy === null && p.laserHookedBy === null;
+    const throwU = finishingToss
+      ? 0.48 + 0.52 * (1 - p.itemFollowThrough / TOSS_RECOVERY)
+      : aimPose > 0 ? aimPose * 0.15 :
       this.throwActive && !this.scratchActive ? clamp01(this.throwTimer / THROW_DURATION) : null;
 
     // Smoothly blend into/out of treat-licking crouch pose and Healing Pack self-grooming pose
@@ -1769,6 +1775,12 @@ export class PlushCat3D {
 
     // Scratcher Rampage: standing up, growing huge, holding / swinging / slamming the scratcher
     const rampaging = alive && p.skillActive === 'scratcher-rampage';
+    const carried = alive && !p.skillActive && p.bunnyGrabbedBy === null && p.laserHookedBy === null &&
+      !p.isHealing && !p.isEating && throwU === null && (p.kitchenItem?.kind === 'pan' || scratchU === null)
+      ? p.kitchenItem : null;
+    const carryRise = finishingToss
+      ? THREE.MathUtils.smoothstep(p.itemFollowThrough, 0, TOSS_RECOVERY)
+      : carried?.state === 'held' ? THREE.MathUtils.smoothstep(carried.age, 0, 0.16) : 1;
     const rb = rampageBeats(rampaging ? p.skillTimer : -1, p.skillDuration);
     const giant = 1 + (SCRATCHER_RAMPAGE.growScale - 1) * rb.grow;
 
@@ -1811,7 +1823,7 @@ export class PlushCat3D {
       this.idleSettleTimer = 1;
     } else if (
       isMoving || loaf > 0.15 || eat > 0.08 || isJumping || (vomit > 0.05 && !vomitSeated) || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
-      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05
+      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || carried || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -1832,7 +1844,7 @@ export class PlushCat3D {
           hissT < 0 &&
           yowlT < 0 &&
           heaterPlaceT < 0 &&
-          !rampaging &&
+          !rampaging && !carried &&
           !lasering &&
           huntAmt <= 0.05 &&
           !bunnyActive &&
@@ -3074,7 +3086,7 @@ export class PlushCat3D {
           activeGlbRig.group.position.set(0, 0, 0);
           activeGlbRig.group.rotation.set(0, 0, 0);
         }
-        const rigSit = ridingRoomba ? rmb.mounted * 0.92 : sit;
+        const rigSit = ridingRoomba ? rmb.mounted * 0.92 : carried ? 0 : sit;
         activeGlbRig.update({
           alive: true,
           koProgress: 0,
@@ -3113,7 +3125,16 @@ export class PlushCat3D {
                 swingU: scratchU,
                 swingSide: this.scratchSide,
               }
-            : null,
+            : carried || finishingToss ? {
+                kitchen: carried?.kind,
+                stand: carryRise, hold: carried ? carryRise : 0,
+                draw: 0, raise: 0, slam: 0, sinceSlam: 0, broken: false, roar: 0,
+                swingU: carried?.kind === 'pan' ? scratchU : null,
+                swingSide: this.scratchSide,
+                toss: finishingToss ? 1 : carried?.state === 'windup'
+                  ? clamp01(carried.age / TOSS_WINDUP)
+                  : 0.26 * THREE.MathUtils.smoothstep(p.springHoldTime, SPRING_AIM_DELAY, SPRING_AIM_DELAY + 0.12),
+              } : null,
           laser: lasering ? { sit: lb.sit, hold: lb.hold, click: lb.click, lookDown: laserLookDown } : null,
           hunt:
             huntAmt > 0.001

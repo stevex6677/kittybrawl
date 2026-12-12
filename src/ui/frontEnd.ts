@@ -1,5 +1,5 @@
 import { AiManager } from '../ai';
-import { ARENA_MAPS, getArenaVariants } from '../arena';
+import { ARENA_MAPS, getArenaVariants, KITCHEN_WALL_FRACTION, LIVING_OPENING, WALL_THICKNESS } from '../arena';
 import { SoundEffects } from '../audio';
 import { BREED_STATS, getBreedStats } from '../breedStats';
 import { GameEngine } from '../engine';
@@ -2011,15 +2011,30 @@ export class FrontEnd {
       if (arena === this.deps.engine.arena) card.dataset.navDefault = '';
       const area = arena.width * arena.height / (base.width * base.height);
       // Draw solid armrests over the jumpable seats they overlap.
-      const obstacles = [...arena.obstacles]
+      const cutout = arena.lounge;
+      const edge = WALL_THICKNESS;
+      const opening = cutout ? arena.height * KITCHEN_WALL_FRACTION : LIVING_OPENING;
+      const bottom = arena.height - edge;
+      const right = arena.width - edge;
+      const perimeter = cutout
+        ? `M${edge} ${opening} V${cutout.y} H${cutout.w} V${bottom} H${right} V${opening}`
+        : `M${edge} ${opening} V${bottom} M${right} ${opening} V${bottom}`;
+      const floor = `
+        <path d="M${edge} ${edge} H${right} V${bottom} ${cutout ? `H${cutout.w} V${cutout.y}` : ''} H${edge} Z" fill="#ffdaaa"/>
+        <path d="M${edge} ${opening} V${edge} H${right} V${opening} ${cutout ? '' : `M${edge} ${bottom} H${right}`}"
+          fill="none" stroke="#654667" stroke-width="18"/>
+        <path d="${perimeter}" fill="none" stroke="#ffbf55" stroke-width="10" stroke-dasharray="22 12"/>`;
+      const obstacles = arena.obstacles
+        .filter(o => o.prop)
         .sort((a, b) => Number(!!b.jumpable) - Number(!!a.jumpable))
-        .map(o =>
-          `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="8" fill="${o.jumpable ? '#52c6bd' : '#654667'}"/>`
+        .map(o => o.shape === 'ellipse'
+          ? `<ellipse cx="${o.x + o.w / 2}" cy="${o.y + o.h / 2}" rx="${o.w / 2}" ry="${o.h / 2}" fill="#52c6bd"/>`
+          : `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="8" fill="${o.jumpable ? '#52c6bd' : '#654667'}"/>`
         ).join('');
       card.innerHTML = `
         <svg aria-hidden="true" viewBox="0 0 ${maxWidth} ${maxHeight}">
           <g transform="translate(${(maxWidth - arena.width) / 2} ${(maxHeight - arena.height) / 2})">
-            <rect width="${arena.width}" height="${arena.height}" fill="#ffdaaa"/>
+            ${floor}
             ${obstacles}
             <circle cx="${arena.feeder.pos.x}" cy="${arena.feeder.pos.y}" r="24" fill="#db7841"/>
           </g>

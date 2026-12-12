@@ -2,27 +2,37 @@ import { ArenaMap, RectObstacle, Vec2 } from './types';
 
 export const ARENA_WIDTH = 1200;
 export const ARENA_HEIGHT = 900;
-const WALL_THICKNESS = 28;
+export const WALL_THICKNESS = 28;
 
-function outerWalls(width = ARENA_WIDTH, height = ARENA_HEIGHT): RectObstacle[] {
+// Leave a walkable strip beyond the painted line. Solid stops farther out
+// keep a launched cat in camera range, even when there is no visible wall.
+export const RUNOFF = 94;
+export const LIVING_OPENING = 490;
+export const KITCHEN_WALL_FRACTION = 0.24;
+export const BOUNDARY_HP_PERCENT_PER_SECOND = 5;
+
+function outerWalls(width = ARENA_WIDTH, height = ARENA_HEIGHT, kitchen = false): RectObstacle[] {
+  const inset = WALL_THICKNESS;
+  const outer = inset - RUNOFF;
+  const opening = kitchen ? height * KITCHEN_WALL_FRACTION : LIVING_OPENING;
+  const end = height - inset + (kitchen ? RUNOFF : 0);
+  const span = width - 2 * outer;
   return [
-    { x: 0, y: 0, w: width, h: WALL_THICKNESS, kind: 'wall' },
-    {
-      x: 0,
-      y: height - WALL_THICKNESS,
-      w: width,
-      h: WALL_THICKNESS,
-      kind: 'wall',
-    },
-    { x: 0, y: 0, w: WALL_THICKNESS, h: height, kind: 'wall' },
-    {
-      x: width - WALL_THICKNESS,
-      y: 0,
-      w: WALL_THICKNESS,
-      h: height,
-      kind: 'wall',
-    },
+    { x: outer, y: 0, w: span, h: inset, kind: 'wall' },
+    { x: outer, y: end, w: span, h: 140, kind: 'wall' },
+    { x: outer - 140, y: 0, w: 140, h: end + 140, kind: 'wall' },
+    { x: width - outer, y: 0, w: 140, h: end + 140, kind: 'wall' },
+    // Only the sections behind the openings remain solid at the painted line.
+    { x: outer, y: 0, w: RUNOFF, h: opening, kind: 'wall' },
+    { x: width - inset, y: 0, w: RUNOFF, h: opening, kind: 'wall' },
   ];
+}
+
+export function outsideArena(arena: ArenaMap, p: Vec2, margin = 0): boolean {
+  const edge = WALL_THICKNESS + margin;
+  const lounge = arena.lounge;
+  return p.x < edge || p.x > arena.width - edge || p.y < edge || p.y > arena.height - edge ||
+    !!(lounge && p.x < lounge.w + margin && p.y > lounge.y - margin);
 }
 
 export const ARENA_MAPS: ArenaMap[] = [
@@ -119,167 +129,77 @@ export const ARENA_MAPS: ArenaMap[] = [
       { x: 416, y: 724, w: 368, h: 32, kind: 'wall', prop: 'sofa-back-collider', jumpable: false },
     ],
   },
-  {
-    id: 'crossroads',
-    name: 'Kitchen Crossroads',
-    size: 'small',
-    width: ARENA_WIDTH,
-    height: ARENA_HEIGHT,
-    spawns: [
-      { x: 150, y: 180 },
-      { x: 1050, y: 720 },
-    ],
-    facing: [0, Math.PI],
-    // Flush against the North kitchen wall, balanced between both corner spawns
-    feeder: { pos: { x: 880, y: 54 }, facingAngle: Math.PI / 2 },
-    obstacles: [
-      ...outerWalls(),
-      // Central fridge
-      { x: 550, y: 400, w: 100, h: 100, kind: 'pillar' },
-      // Counter dividers with drift gaps
-      { x: 582, y: 114, w: 36, h: 156, kind: 'wall' },
-      { x: 582, y: 630, w: 36, h: 156, kind: 'wall' },
-      // Side cover boxes
-      { x: 300, y: 295, w: 72, h: 72, kind: 'crate' },
-      { x: 828, y: 533, w: 72, h: 72, kind: 'crate' },
-      { x: 300, y: 568, w: 120, h: 40, kind: 'wall' },
-      { x: 780, y: 292, w: 120, h: 40, kind: 'wall' },
-    ],
-  },
-  {
-    id: 'pillars',
-    name: 'Moonlit Bedroom',
-    size: 'small',
-    width: ARENA_WIDTH,
-    height: ARENA_HEIGHT,
-    spawns: [
-      { x: 160, y: 450 },
-      { x: 1040, y: 450 },
-    ],
-    facing: [0, Math.PI],
-    // Flush against the center North bedroom wall, clear of the north-center pillar
-    feeder: { pos: { x: 600, y: 54 }, facingAngle: Math.PI / 2 },
-    obstacles: [
-      ...outerWalls(),
-      { x: 340, y: 229, w: 68, h: 68, kind: 'pillar' },
-      { x: 340, y: 603, w: 68, h: 68, kind: 'pillar' },
-      { x: 566, y: 416, w: 68, h: 68, kind: 'crate' },
-      { x: 566, y: 168, w: 68, h: 56, kind: 'pillar' },
-      { x: 566, y: 676, w: 68, h: 56, kind: 'pillar' },
-      { x: 792, y: 229, w: 68, h: 68, kind: 'pillar' },
-      { x: 792, y: 603, w: 68, h: 68, kind: 'pillar' },
-    ],
-  },
-  {
-    // Point-symmetric zig-zag cover: players start in opposite corners and
-    // must weave through staggered picket fences around a central fence.
-    id: 'frost',
-    name: 'Snowy Backyard',
-    size: 'small',
-    width: ARENA_WIDTH,
-    height: ARENA_HEIGHT,
-    spawns: [
-      { x: 150, y: 720 },
-      { x: 1050, y: 180 },
-    ],
-    facing: [0, Math.PI],
-    // Flush against the North backyard wall, clear of picket fences and snowmen
-    feeder: { pos: { x: 440, y: 54 }, facingAngle: Math.PI / 2 },
-    obstacles: [
-      ...outerWalls(),
-      // Central fence
-      { x: 530, y: 432, w: 140, h: 36, kind: 'wall' },
-      // Snowmen flanking the middle
-      { x: 420, y: 246, w: 60, h: 60, kind: 'pillar' },
-      { x: 720, y: 594, w: 60, h: 60, kind: 'pillar' },
-      // Staggered picket fences
-      { x: 250, y: 132, w: 36, h: 180, kind: 'wall' },
-      { x: 914, y: 588, w: 36, h: 180, kind: 'wall' },
-      { x: 110, y: 364, w: 140, h: 36, kind: 'wall' },
-      { x: 950, y: 500, w: 140, h: 36, kind: 'wall' },
-      // Wrapped gifts
-      { x: 330, y: 630, w: 56, h: 56, kind: 'crate' },
-      { x: 814, y: 214, w: 56, h: 56, kind: 'crate' },
-      { x: 640, y: 162, w: 56, h: 56, kind: 'crate' },
-      { x: 504, y: 682, w: 56, h: 56, kind: 'crate' },
-    ],
-  },
-  {
-    // Mirror-symmetric laundry room: a big central washer ringed by four
-    // smaller ones, with cabinet brackets guarding each corner.
-    id: 'forge',
-    name: 'Bubbly Laundry Room',
-    size: 'small',
-    width: ARENA_WIDTH,
-    height: ARENA_HEIGHT,
-    spawns: [
-      { x: 140, y: 450 },
-      { x: 1060, y: 450 },
-    ],
-    facing: [0, Math.PI],
-    // Flush against the center North laundry wall, clear of the top washer
-    feeder: { pos: { x: 600, y: 54 }, facingAngle: Math.PI / 2 },
-    obstacles: [
-      ...outerWalls(),
-      // Central washer
-      { x: 560, y: 410, w: 80, h: 80, kind: 'pillar' },
-      // Washer diamond
-      { x: 575, y: 209, w: 50, h: 50, kind: 'pillar' },
-      { x: 575, y: 641, w: 50, h: 50, kind: 'pillar' },
-      { x: 400, y: 425, w: 50, h: 50, kind: 'pillar' },
-      { x: 750, y: 425, w: 50, h: 50, kind: 'pillar' },
-      // Corner cabinet brackets
-      { x: 180, y: 159, w: 150, h: 32, kind: 'wall' },
-      { x: 180, y: 194, w: 32, h: 108, kind: 'wall' },
-      { x: 870, y: 159, w: 150, h: 32, kind: 'wall' },
-      { x: 988, y: 194, w: 32, h: 108, kind: 'wall' },
-      { x: 180, y: 709, w: 150, h: 32, kind: 'wall' },
-      { x: 180, y: 598, w: 32, h: 108, kind: 'wall' },
-      { x: 870, y: 709, w: 150, h: 32, kind: 'wall' },
-      { x: 988, y: 598, w: 32, h: 108, kind: 'wall' },
-      // Laundry baskets
-      { x: 430, y: 137, w: 52, h: 52, kind: 'crate' },
-      { x: 718, y: 137, w: 52, h: 52, kind: 'crate' },
-      { x: 430, y: 711, w: 52, h: 52, kind: 'crate' },
-      { x: 718, y: 711, w: 52, h: 52, kind: 'crate' },
-    ],
-  },
-  {
-    // Long piers split the arena into three lanes with a crossing in the
-    // middle — great for toy spring duels down the lanes.
-    id: 'docks',
-    name: 'Sunset Fish Pier',
-    size: 'small',
-    width: ARENA_WIDTH,
-    height: ARENA_HEIGHT,
-    spawns: [
-      { x: 130, y: 450 },
-      { x: 1070, y: 450 },
-    ],
-    facing: [0, Math.PI],
-    // Flush against the North pier wall, clear of fish crates and railings
-    feeder: { pos: { x: 390, y: 54 }, facingAngle: Math.PI / 2 },
-    obstacles: [
-      ...outerWalls(),
-      // Pier railings
-      { x: 260, y: 243, w: 280, h: 30, kind: 'wall' },
-      { x: 660, y: 243, w: 280, h: 30, kind: 'wall' },
-      { x: 260, y: 627, w: 280, h: 30, kind: 'wall' },
-      { x: 660, y: 627, w: 280, h: 30, kind: 'wall' },
-      // Mooring posts
-      { x: 400, y: 425, w: 44, h: 50, kind: 'pillar' },
-      { x: 756, y: 425, w: 44, h: 50, kind: 'pillar' },
-      // Fish crates
-      { x: 570, y: 420, w: 60, h: 60, kind: 'crate' },
-      { x: 575, y: 113, w: 50, h: 50, kind: 'crate' },
-      { x: 575, y: 737, w: 50, h: 50, kind: 'crate' },
-      { x: 150, y: 138, w: 56, h: 56, kind: 'crate' },
-      { x: 994, y: 138, w: 56, h: 56, kind: 'crate' },
-      { x: 150, y: 706, w: 56, h: 56, kind: 'crate' },
-      { x: 994, y: 706, w: 56, h: 56, kind: 'crate' },
-    ],
-  },
+  kitchen('small'),
 ];
+
+function kitchen(size: ArenaMap['size']): ArenaMap {
+  const medium = size === 'medium';
+  const scale = medium ? Math.SQRT2 : 1;
+  const width = ARENA_WIDTH * scale;
+  const height = ARENA_HEIGHT * scale;
+  const cx = width / 2;
+  const obstacles = outerWalls(width, height, true);
+
+  // Place furniture by centre. Only clear, flat tops are landing surfaces.
+  function place(prop: string, x: number, y: number, w: number, h: number, top?: number) {
+    obstacles.push({
+      prop, shape: prop === 'dining-table' || prop === 'stool' ? 'ellipse' : undefined,
+      x: x - w / 2, y: y - h / 2, w, h,
+      kind: top ? 'crate' : 'wall', jumpable: top !== undefined, surfaceHeight: top,
+    });
+  }
+
+  const lounge: RectObstacle = {
+    x: 0, y: height * 0.57, w: width * 0.27, h: height * 0.43, kind: 'wall',
+  };
+  // Continue the penalty strip around both edges of the adjacent sitting area.
+  obstacles.push({
+    x: -RUNOFF, y: lounge.y + RUNOFF, w: lounge.w, h: lounge.h + RUNOFF, kind: 'wall',
+  });
+  place('pantry', 86, 82, 116, 108);
+  place('fridge', width - 86, 82, 116, 108);
+  place('sink', (cx + 40) / 2, 74, cx - 248, 92);
+  place('range', width - (cx + 40) / 2, 74, cx - 248, 92);
+
+  // Prep zone along the cabinet run, with a clear aisle to the feeder.
+  place('island', medium ? 790 : 554, medium ? 408 : 310,
+    medium ? 414 : 350, medium ? 158 : 144, 54);
+  place('produce', medium ? 262 : 196, medium ? 350 : 296, 146, 72);
+  place('baking', medium ? 1300 : 960, medium ? 404 : 308, 94, 136);
+
+  // Dining zone offset into the wider leg of the L. Leave an 80-unit aisle
+  // between each seat and the stone top so cats can both walk and leap across.
+  const tableX = medium ? 1060 : 748;
+  const tableY = medium ? 800 : 556;
+  const tableWidth = medium ? 488 : 416;
+  const tableDepth = medium ? 184 : 164;
+  const stoolOffset = tableWidth / 2 + 80 + 36;
+  place('dining-table', tableX, tableY, tableWidth, tableDepth, 58);
+  place('bench', tableX, tableY + tableDepth / 2 + 80 + 38, 252, 76, 34);
+  for (const side of [-1, 1]) {
+    place('stool', tableX + side * stoolOffset, tableY, 72, 72, 36);
+  }
+
+  if (medium) {
+    // Bar seats bridge the extra depth between the two zones.
+    for (const x of [694, 886]) place('stool', x, 603, 72, 72, 36);
+    place('baking', 298, 570, 94, 136);
+    place('produce', 1460, 596, 146, 72);
+    place('crate', 564, 904, 94, 84, 30);
+    place('crate', 1458, 1070, 94, 84, 30);
+  }
+
+  // Mirrored team starts stay in the shared section of the floor plan.
+  const spawns = (medium
+    ? [[108, 524], [246, 210], [495, 358], [536, 636], [624, 1140]]
+    : [[118, 421], [204, 196], [324, 296], [436, 428], [514, 680]]
+  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+  return {
+    id: 'kitchen', name: 'Sunny Kitchen', lounge, size, width, height, obstacles, spawns,
+    facing: spawns.map(p => p.x < cx ? 0 : Math.PI),
+    feeder: { pos: { x: cx, y: 54 }, facingAngle: Math.PI / 2 },
+  };
+}
 
 // Offset each furniture group as a unit. Seats, backs and arms must stay
 // aligned with the fixed-size 3D models and keep their original jump heights.
@@ -355,8 +275,9 @@ function mediumLivingRoom(base: ArenaMap): ArenaMap {
   };
 }
 
-const livingRoom = ARENA_MAPS.find(m => m.id === 'courtyard')!;
+const [livingRoom, smallKitchen] = ARENA_MAPS;
 const variants = new Map<string, ArenaMap[]>([
+  [smallKitchen.id, [smallKitchen, kitchen('medium')]],
   [livingRoom.id, [livingRoom, mediumLivingRoom(livingRoom)]],
 ]);
 
@@ -364,11 +285,44 @@ export function getArenaVariants(base: ArenaMap): readonly ArenaMap[] {
   return variants.get(base.id) ?? [base];
 }
 
+// The same padded footprint is used for landing, support and walking around the rim.
+function ellipseDistanceSq(p: Vec2, o: RectObstacle, pad: number) {
+  const dx = (p.x - o.x - o.w / 2) / (o.w / 2 + pad);
+  const dy = (p.y - o.y - o.h / 2) / (o.h / 2 + pad);
+  return dx * dx + dy * dy;
+}
+
+export function onFootprint(p: Vec2, o: RectObstacle, pad = 0): boolean {
+  if (o.shape === 'ellipse') return ellipseDistanceSq(p, o, pad) <= 1;
+  return p.x >= o.x - pad && p.x <= o.x + o.w + pad &&
+    p.y >= o.y - pad && p.y <= o.y + o.h + pad;
+}
+
+export function clampToFootprint(p: Vec2, o: RectObstacle, inset: number): Vec2 {
+  if (o.shape === 'ellipse') {
+    const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+    const scale = Math.max(1, Math.sqrt(ellipseDistanceSq(p, o, -inset)));
+    return { x: cx + (p.x - cx) / scale, y: cy + (p.y - cy) / scale };
+  }
+  return {
+    x: Math.max(o.x + inset, Math.min(o.x + o.w - inset, p.x)),
+    y: Math.max(o.y + inset, Math.min(o.y + o.h - inset, p.y)),
+  };
+}
+
+function ellipseNormal(p: Vec2, o: RectObstacle, pad: number): Vec2 {
+  const x = (p.x - o.x - o.w / 2) / (o.w / 2 + pad) ** 2;
+  const y = (p.y - o.y - o.h / 2) / (o.h / 2 + pad) ** 2;
+  const length = Math.hypot(x, y);
+  return length > 0 ? { x: x / length, y: y / length } : { x: 0, y: -1 };
+}
+
 export function circleIntersectsRect(
   pos: Vec2,
   radius: number,
   rect: RectObstacle
 ): boolean {
+  if (rect.shape === 'ellipse') return ellipseDistanceSq(pos, rect, radius) < 1;
   const closestX = Math.max(rect.x, Math.min(pos.x, rect.x + rect.w));
   const closestY = Math.max(rect.y, Math.min(pos.y, rect.y + rect.h));
   const dx = pos.x - closestX;
@@ -389,12 +343,7 @@ export function getJumpableSurfaceAt(
   let maxH = 0;
   for (const obs of arena.obstacles) {
     if (!obs.jumpable || !obs.surfaceHeight) continue;
-    if (
-      pos.x >= obs.x - edgePad &&
-      pos.x <= obs.x + obs.w + edgePad &&
-      pos.y >= obs.y - edgePad &&
-      pos.y <= obs.y + obs.h + edgePad
-    ) {
+    if (onFootprint(pos, obs, edgePad)) {
       if (obs.surfaceHeight > maxH) maxH = obs.surfaceHeight;
     }
   }
@@ -402,7 +351,7 @@ export function getJumpableSurfaceAt(
 }
 
 /**
- * Pushes a moving circle out of an AABB obstacle and removes inward velocity.
+ * Pushes a moving circle out of an obstacle and removes inward velocity.
  */
 export function resolveCircleRectCollision(
   pos: Vec2,
@@ -410,6 +359,23 @@ export function resolveCircleRectCollision(
   radius: number,
   rect: RectObstacle
 ): boolean {
+  if (rect.shape === 'ellipse') {
+    if (!circleIntersectsRect(pos, radius, rect)) return false;
+    // Exit along the gradient of the expanded ellipse, preserving tangential motion.
+    const n = ellipseNormal(pos, rect, radius);
+    const a = rect.w / 2 + radius, b = rect.h / 2 + radius;
+    const dx = (pos.x - rect.x - rect.w / 2) / a;
+    const dy = (pos.y - rect.y - rect.h / 2) / b;
+    const A = (n.x / a) ** 2 + (n.y / b) ** 2;
+    const B = dx * n.x / a + dy * n.y / b;
+    const distance = (Math.sqrt(B * B + A * (1 - dx * dx - dy * dy)) - B) / A;
+    pos.x += n.x * distance;
+    pos.y += n.y * distance;
+    const inward = Math.min(0, vel.x * n.x + vel.y * n.y);
+    vel.x -= inward * n.x;
+    vel.y -= inward * n.y;
+    return true;
+  }
   const closestX = Math.max(rect.x, Math.min(pos.x, rect.x + rect.w));
   const closestY = Math.max(rect.y, Math.min(pos.y, rect.y + rect.h));
   const dx = pos.x - closestX;
@@ -458,7 +424,7 @@ export function resolveCircleRectCollision(
 }
 
 /**
- * Resolves a quadruped cat's body circle AND optional forward head/snout circle against an AABB.
+ * Resolves a quadruped cat's body circle AND optional forward head/snout circle against a furniture footprint.
  * Keeping lateral width at `radius` preserves smooth navigation through corridors while the forward
  * head circle prevents noses from clipping into sofa armrests, backrests, furniture rims, and walls.
  */
@@ -642,6 +608,13 @@ export function getNearestOpenEdgeDir(
   surf: FurnitureSurfaceInfo,
   pos: Vec2
 ): { dir: Vec2; dist: number } {
+  if (surf.obs.shape === 'ellipse') {
+    const o = surf.obs;
+    const dir = ellipseNormal(pos, o, 0);
+    const x = pos.x - o.x - o.w / 2, y = pos.y - o.y - o.h / 2;
+    const extent = Math.hypot(dir.x * o.w / 2, dir.y * o.h / 2);
+    return { dir, dist: Math.max(0, extent - x * dir.x - y * dir.y) };
+  }
   let bestDist = Infinity;
   let bestDir: Vec2 = { x: 0, y: -1 };
 
@@ -678,7 +651,7 @@ export function getNearestOpenEdgeDir(
 }
 
 /**
- * Liang-Barsky line-segment vs AABB intersection for melee line-of-sight checks.
+ * Line-of-sight test, using Liang-Barsky for rectangles.
  */
 export function segmentIntersectsRect(
   p0: Vec2,
@@ -687,6 +660,14 @@ export function segmentIntersectsRect(
 ): boolean {
   const dx = p1.x - p0.x;
   const dy = p1.y - p0.y;
+  if (rect.shape === 'ellipse') {
+    // Scale to a unit circle and test the closest point on the segment.
+    const x = (p0.x - rect.x) * 2 / rect.w - 1;
+    const y = (p0.y - rect.y) * 2 / rect.h - 1;
+    const vx = dx * 2 / rect.w, vy = dy * 2 / rect.h;
+    const t = Math.max(0, Math.min(1, -(x * vx + y * vy) / (vx * vx + vy * vy || 1)));
+    return (x + vx * t) ** 2 + (y + vy * t) ** 2 <= 1;
+  }
   let t0 = 0;
   let t1 = 1;
 
@@ -753,6 +734,7 @@ export function getArenaSpawns(
     ) {
       return false;
     }
+    if (outsideArena(arena, p, clearance)) return false;
     const fdx = p.x - arena.feeder.pos.x;
     const fdy = p.y - arena.feeder.pos.y;
     if (fdx * fdx + fdy * fdy < feederClearance * feederClearance) return false;

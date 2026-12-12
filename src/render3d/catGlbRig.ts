@@ -1,3 +1,4 @@
+import { KitchenModel } from './kitchenItems3d';
 import * as THREE from 'three';
 import { createRaisedFur } from './raisedFur';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -698,6 +699,8 @@ const AIR_HIND = {
 
 /** Mocha's Scratcher Rampage pose drivers (see `rampageBeats` in skills.ts) */
 export interface RampagePoseInputs {
+  kitchen?: KitchenModel['kind'];
+  toss?: number;
   stand: number;
   draw: number;
   hold: number;
@@ -944,6 +947,7 @@ export class QuadrupedGlbRig {
   /** Two big upper fangs + two small lower ones, shown in the hissing mouth */
   private readonly hissFangs = new THREE.Group();
   /** Scratcher Rampage club (created on first use) */
+  private carried: KitchenModel | null = null;
   private scratcher: ScratcherProp | null = null;
   /** Model-space grip point and scratcher axis for this frame */
   private readonly gripModel = new THREE.Vector3();
@@ -3056,6 +3060,7 @@ export class QuadrupedGlbRig {
     // Rest: shouldered over the right shoulder, paws at the chest
     const grip = this.gripModel.copy(S).add(this.vX.set(0.13, -0.17, 0.05));
     const dir = this.gripDir.set(-0.45, 1, 0.38).normalize();
+    if (rp.kitchen === 'pan') dir.set(0.35, 0.72, 1).normalize();
     // Face hints: shouldered/overhead/slam show the face forward/down; swings lead with the face
     const face = this.gripFace.crossVectors(dir, this.zAxis);
 
@@ -3087,6 +3092,19 @@ export class QuadrupedGlbRig {
       grip.lerp(this.vB, w);
       this.vC.crossVectors(this.vUp, dir);
       if (this.vC.lengthSq() > 1e-6) face.lerp(this.vC.normalize(), w);
+    }
+    if (rp.toss !== undefined && rp.swingU === null) {
+      const t = rp.toss;
+      const coil = Math.sin(Math.PI * t);
+      const reach = smoothstep(0.45, 1, t);
+      grip.copy(S).add(this.vX.set(0.19 - 0.1 * coil + 0.19 * reach, -0.15 + 0.1 * coil, 0.09 * coil));
+      if (rp.kitchen === 'pan') {
+        dir.lerp(this.vA.set(1, 0.08, 0), reach).normalize();
+        face.lerp(this.vB.set(0, 1, 0), reach);
+      } else {
+        dir.set(1, 0.1 + 0.38 * coil, 0).normalize();
+        face.set(0, 1, 0);
+      }
     }
     if (rp.raise > 0.001) {
       this.vA.set(-0.5, 1, 0).normalize();
@@ -3152,23 +3170,14 @@ export class QuadrupedGlbRig {
   }
 
   private hideScratcher(): void {
+    if (this.carried) this.carried.group.visible = false;
     const sp = this.scratcher;
     if (!sp) return;
     if (sp.group.visible || this.debris.some((d) => d.launched)) this.reassembleScratcher(sp);
     sp.group.visible = false;
   }
 
-  /** Scratcher in the paws, and the two snapped halves tumbling to the floor after the slam. */
-  private updateScratcher(rp: RampagePoseInputs | null, dt: number): void {
-    if (!rp || (rp.hold <= 0 && !rp.broken)) {
-      this.hideScratcher();
-      return;
-    }
-    const sp = this.ensureScratcher();
-    if (!rp.broken && this.debris.some((d) => d.launched)) this.reassembleScratcher(sp);
-    sp.group.visible = true;
-    sp.setBroken(rp.broken);
-
+  private positionGrip(group: THREE.Group): void {
     // Grip: midway between the two front paws
     const fl = this.frontLeg(-1);
     const fr = this.frontLeg(1);
@@ -3177,7 +3186,7 @@ export class QuadrupedGlbRig {
       fr.tip.getWorldPosition(this.vB);
       this.vA.add(this.vB).multiplyScalar(0.5);
       this.group.worldToLocal(this.vA);
-      sp.group.position.copy(this.vA);
+      group.position.copy(this.vA);
     }
     // Orientation: +Y along the scratcher, +Z = the wide face's normal
     const y = this.gripDir;
@@ -3186,9 +3195,36 @@ export class QuadrupedGlbRig {
     z.normalize();
     const x = this.vX.crossVectors(y, z).normalize();
     this.mBasis.makeBasis(x, y, z);
-    sp.group.quaternion.setFromRotationMatrix(this.mBasis);
-    sp.group.updateMatrixWorld(true);
+    group.quaternion.setFromRotationMatrix(this.mBasis);
+    group.updateMatrixWorld(true);
+  }
 
+  /** Scratcher in the paws, and the two snapped halves tumbling to the floor after the slam. */
+  private updateScratcher(rp: RampagePoseInputs | null, dt: number): void {
+    if (!rp || (rp.hold <= 0 && !rp.broken)) {
+      this.hideScratcher();
+      return;
+    }
+    if (rp.kitchen) {
+      this.hideScratcher();
+      if (this.carried?.kind !== rp.kitchen) {
+        this.carried?.dispose();
+        this.carried = new KitchenModel(rp.kitchen);
+        this.group.add(this.carried.group);
+      }
+      const model = this.carried.group;
+      model.visible = true;
+      model.scale.setScalar(0.88 * rp.hold);
+      this.positionGrip(model);
+      return;
+    }
+    if (this.carried) this.carried.group.visible = false;
+    const sp = this.ensureScratcher();
+    if (!rp.broken && this.debris.some((d) => d.launched)) this.reassembleScratcher(sp);
+    sp.group.visible = true;
+    sp.setBroken(rp.broken);
+
+    this.positionGrip(sp.group);
     if (!rp.broken) return;
     const t = rp.sinceSlam;
     const fade = 1 - smoothstep(0.6, 0.92, t);
@@ -3381,6 +3417,12 @@ export class QuadrupedGlbRig {
     side: -1 | 1,
     outTips: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3]
   ): boolean {
+    if (this.carried?.kind === 'pan' && this.carried.group.visible) {
+      for (let i = 0; i < 4; i++) {
+        this.carried.group.localToWorld(outTips[i].set(0, 22 + 6 * i, 0));
+      }
+      return true;
+    }
     // Holding the scratcher: the swoosh trails come off its far end instead of the claws
     const sp = this.scratcher;
     if (sp && sp.group.visible && !this.debris.some((d) => d.launched)) {
@@ -3487,6 +3529,8 @@ export class QuadrupedGlbRig {
       d.dispose();
     }
     this.lickTongueDisposables.length = 0;
+    this.carried?.dispose();
+    this.carried = null;
     this.scratcher?.dispose();
     this.scratcher = null;
     this.bones.clear();

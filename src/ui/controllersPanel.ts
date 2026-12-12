@@ -23,8 +23,8 @@ type GamepadActionKey = 'jump' | 'melee' | 'dart' | 'dash' | 'brake';
 
 const ACTION_ROWS: { label: string; key: GamepadActionKey & keyof KeyboardBindings }[] = [
   { label: 'Jump · hold for skill', key: 'jump' },
-  { label: 'Paw · tap swipe, hold lick / heal', key: 'melee' },
-  { label: 'Spring · hold to aim', key: 'dart' },
+  { label: 'Paw · swipe / pick up, hold to lick', key: 'melee' },
+  { label: 'Spring · throw / drop pan, hold to aim', key: 'dart' },
   { label: 'Dash', key: 'dash' },
   { label: 'Brake', key: 'brake' },
 ];

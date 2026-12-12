@@ -1,3 +1,4 @@
+import { RUNOFF } from '../arena';
 import * as THREE from 'three';
 import { computeView, View } from '../render/view';
 import { ArenaMap, GameConfig, PlayerState } from '../types';
@@ -33,8 +34,8 @@ const LOOK_CENTER_Y = 10;
 const MARGIN_TOP = 0.985;
 const MARGIN_BOT = 0.975;
 const MARGIN_SIDE = 0.985;
-const SIDE_OUTER_PAD = 12;
-const SOUTH_OUTER_PAD = 6;
+const SIDE_OUTER_PAD = RUNOFF + 20;
+
 const MAX_LOOK_AHEAD_UNITS = 55;
 const ZOOM_IN_HOLD_SEC = 0.2;
 
@@ -130,12 +131,13 @@ export class ObliqueOrthoCameraRig {
     const kSide = MARGIN_SIDE * tanHalfH;
 
     // --- 1. Full-arena reference framing (area_max, matches fixed camera exactly) ---
+    const southPad = arena.lounge ? RUNOFF : 6;
     const fullCenterX = arena.width * 0.5;
     const centerY = LOOK_CENTER_Y;
     const fullCenterZ = arena.height * 0.485;
 
-    const topBackdropY = arena.id === 'courtyard' ? 232 : 108;
-    const topBackdropZ = arena.id === 'courtyard' ? 28 : 0;
+    const topBackdropY = 232;
+    const topBackdropZ = 28;
     const dYTopFull = topBackdropY - centerY;
     const dZTopFull = topBackdropZ - fullCenterZ;
     const vyTopFull = dYTopFull * cosP - dZTopFull * sinP;
@@ -143,7 +145,7 @@ export class ObliqueOrthoCameraRig {
     const distTopFull = vyTopFull / kTop + depthOffTopFull;
 
     const dYBotFull = -centerY;
-    const dZBotFull = arena.height + SOUTH_OUTER_PAD - fullCenterZ;
+    const dZBotFull = arena.height + southPad - fullCenterZ;
     const vyBotFull = Math.abs(dYBotFull * cosP - dZBotFull * sinP);
     const depthOffBotFull = dYBotFull * sinP + dZBotFull * cosP;
     const distBotFull = vyBotFull / kBot + depthOffBotFull;
@@ -154,9 +156,7 @@ export class ObliqueOrthoCameraRig {
     const maxCamDist = Math.max(distTopFull, distBotFull, distWidthFull);
 
     // Effective top-of-frame elevation at Z = topBackdropZ for the full-arena camera.
-    // Matches topBackdropY when top-bound (courtyard) and matches the fixed camera's
-    // actual north horizon on shorter-backdrop arenas so zooming in never exposes more
-    // sky than the fixed view while still letting the camera pan cleanly to north cats.
+    // Keep the north horizon in the fixed view while panning to cats along the wall.
     const effectiveTopY = Math.max(
       topBackdropY,
       centerY +
@@ -187,10 +187,10 @@ export class ObliqueOrthoCameraRig {
         fullCenterX + maxPanX
       );
 
-      // South Z limit: keep south floor edge inside arena.height + SOUTH_OUTER_PAD
+      // South Z limit: keep south floor edge inside arena.height + southPad
       const maxTargetZ = Math.max(
         fullCenterZ,
-        arena.height + SOUTH_OUTER_PAD - dZBotVis
+        arena.height + southPad - dZBotVis
       );
 
       // North Z limit: never expose more sky above the north wall than the full-arena view
@@ -288,8 +288,8 @@ export class ObliqueOrthoCameraRig {
               MAX_LOOK_AHEAD_UNITS
             )
           : 0;
-        const px = THREE.MathUtils.clamp(p.pos.x + leadX, 0, arena.width);
-        const pz = THREE.MathUtils.clamp(p.pos.y + leadZ, 0, arena.height);
+        const px = THREE.MathUtils.clamp(p.pos.x + leadX, -RUNOFF, arena.width + RUNOFF);
+        const pz = THREE.MathUtils.clamp(p.pos.y + leadZ, 0, arena.height + southPad);
 
         if (px < rawMinX) rawMinX = px;
         if (px > rawMaxX) rawMaxX = px;
@@ -335,7 +335,7 @@ export class ObliqueOrthoCameraRig {
       const fitMinX = Math.max(-SIDE_OUTER_PAD, rawMinX - pad);
       const fitMaxX = Math.min(arena.width + SIDE_OUTER_PAD, rawMaxX + pad);
       const fitMinZ = Math.max(0, rawMinZ - padNorth);
-      const fitMaxZ = Math.min(arena.height + SOUTH_OUTER_PAD, rawMaxZ + padSouth);
+      const fitMaxZ = Math.min(arena.height + southPad, rawMaxZ + padSouth);
 
       // Center on the padded character box
       const boxCenterX = 0.5 * (fitMinX + fitMaxX);
