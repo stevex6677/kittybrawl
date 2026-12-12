@@ -599,14 +599,14 @@ Momo uses Milky's standard Blender skeleton with independent joint placement and
 
 - `sit_down` tracks sit progress in both directions. The front paws step back in sequence and the tail curves around the left haunch. The five-second `sit_idle` loop takes over near the end.
 - `walk`, `trot` and `gallop` cover 0.3125, 0.5 and 0.9333 model units per cycle. Keep the gait metadata in `momoGlb.ts` synchronized with the Blender bake.
-- `swat_L` and `swat_R` use the same attack timing as Milky. The selection card still uses the original static portrait.
+- `swat_L` and `swat_R` use the same attack timing as Milky. The selection card uses the static portrait below, re-rendered from this remodel.
 
 The ignored source folder is `references/cats/momo/blender/` in the worktree and `references/cats/momo/blender-v2/` in the main checkout, where the first pass remains archived separately. Run `npm ci --prefix tools` there, then `bash rebuild.sh all` to rebuild from the decoded mesh and photo. Run `bash rebuild.sh` to rebake only the animations and export. The scripts use Blender 5.3 on macOS.
 
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/momo/momo_ref.jpg`
 - **Stylized concept & cutout:** `references/cats/momo/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/momo/preprocessed/momo_v1_padded.png`, `1020×1020`).
-- **Portrait:** `public/models/momo-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `milky-portrait.png`, `coco-portrait.png`, and `pico-portrait.png`).
+- **Portrait:** `public/models/momo-portrait.png` (`700×600` Retina transparent WebGL render of the remodeled model, `dev-harness/portrait.ts` playing `sit_idle` at `t = 3.2`, sitting straight upright and matching `milky-portrait.png`, `coco-portrait.png` and `pico-portrait.png`; framing `dist = 210`, `ty = 33`, `elev = 8`, `exp = 0.95`). The first pass shipped a `350×300` portrait of the original Tripo model; it was replaced when the remodel landed.
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
