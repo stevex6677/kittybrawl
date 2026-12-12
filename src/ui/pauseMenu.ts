@@ -48,7 +48,7 @@ const AUDIO_SLIDERS: [keyof AudioVolumes, string][] = [
 
 /** Gameplay switches surfaced on the Options page (the rest live in Advanced → All Game Settings). */
 const GAMEPLAY_TOGGLES: { key: GameBooleanKey; label: string; sub: string }[] = [
-  { key: 'skillsEnabled', label: 'Cat Skills', sub: 'Hold Special to unleash each cat’s signature move' },
+  { key: 'skillsEnabled', label: 'Cat Skills', sub: 'Hold Jump to unleash each cat’s signature move' },
   { key: 'dashEnabled', label: 'Dash', sub: 'Quick burst of speed (costs energy)' },
   { key: 'brakeEnabled', label: 'Brake Button', sub: 'Extra button to skid to a stop' },
   { key: 'cameraDynamicEnabled', label: 'Dynamic Camera', sub: 'Zoom & pan to keep every cat in frame' },

@@ -77,14 +77,14 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     springMult: 19 / 15,
     speedMult: 265 / 260,
   },
-  // Mocha — Maine Coon gentle giant · highest HP & hardest paw swipe, slowest gait
-  // Defaults: HP 125, Energy 110, Melee 27, Spring 13, Speed 225
+  // Mocha — Maine Coon gentle giant · highest HP, heavy paw swipe and slowest gait
+  // Defaults: HP 120, Energy 110, Melee 25, Spring 13, Speed 225
   mocha: {
     badgeIcon: '🛡',
     archetype: 'Heavy Giant',
-    hpMult: 1.25,
+    hpMult: 1.2,
     energyMult: 1.1,
-    meleeMult: 27 / 22,
+    meleeMult: 25 / 22,
     springMult: 13 / 15,
     speedMult: 225 / 260,
   },

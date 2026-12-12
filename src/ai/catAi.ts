@@ -1,4 +1,5 @@
-import { getJumpableSurfaceAt } from '../arena';
+import { DISH_RANGE_MULT, heldDish, nearestKitchenItem } from '../kitchenItems';
+import { getJumpableSurfaceAt, outsideArena } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
 import {
   BUNNY_KICK,
@@ -27,6 +28,7 @@ import {
   Vec2,
 } from '../types';
 import {
+  boundaryReturnPoint,
   clampToArena,
   findArenaPath,
   hasClearCombatLOS,
@@ -79,8 +81,6 @@ interface AiProfile {
   closeDashAllowed: boolean;
   /** Whether Milky cancels Hairball Storm when pressured at low HP */
   cancelHairballStorm: boolean;
-  /** Whether Mocha triggers an early finale slam when opponent is in range */
-  mochaEarlySlam: boolean;
   /** Extra wait after skill meter hits 100 before unleashing (seconds) */
   skillCastDelay: number;
   /** Max distance to chase dropped Meowgic Tomes */
@@ -124,7 +124,6 @@ const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
     trickBombEnabled: false,
     closeDashAllowed: false,
     cancelHairballStorm: false,
-    mochaEarlySlam: false,
     skillCastDelay: 2.2,
     tomeMaxDist: 230,
     healHpThreshold: 0.34,
@@ -155,7 +154,6 @@ const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
     trickBombEnabled: true,
     closeDashAllowed: true,
     cancelHairballStorm: true,
-    mochaEarlySlam: true,
     skillCastDelay: 0,
     tomeMaxDist: 420,
     healHpThreshold: 0.64,
@@ -340,9 +338,7 @@ export class CatAiBrain {
       this.footworkTimer = 0;
     }
     // Share the reaction delay with attacks made while chasing pickups or retreating.
-    const reach = me.skillActive === 'scratcher-rampage'
-      ? Math.max(engine.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
-      : engine.config.meleeRange;
+    const reach = engine.meleeRangeOf(me);
     const inReach = bestDist <= reach + opp.radius - 6 &&
       Math.abs(opp.z - me.z) <= 52 && hasClearCombatLOS(engine.arena, me.pos, opp.pos);
     this.inMeleeRangeTime = inReach ? this.inMeleeRangeTime + dt : 0;
@@ -362,6 +358,15 @@ export class CatAiBrain {
       this.reverseElapsed += dt;
     } else {
       this.reverseElapsed = 0;
+    }
+
+    if (outsideArena(engine.arena, me.pos)) {
+      const to = boundaryReturnPoint(engine.arena, me.pos);
+      const dir = normalize(to.x - me.pos.x, to.y - me.pos.y);
+      this.path.length = 0;
+      return this.applyHissteriaAdaptation(me, prof, {
+        ...this.emptyFrame(), directMoveVector: dir, aimVector: dir,
+      });
     }
 
     // Track how long skill meter has been full (for Easy AI cast delay)
@@ -424,15 +429,15 @@ export class CatAiBrain {
       }
       return {
         ...this.emptyFrame(),
-        dartPressed: cancelSkill,
+        jumpPressed: cancelSkill,
       };
     }
 
     // Check immediate threats (incoming springs, falling hairballs, Mocha slam, Hana's red dot)
     const dodge = this.evaluateImmediateDodge(engine, me, opp, prof);
 
-    // If actively charging a skill (`specialPending`), finish holding unless a lethal dodge interrupts
-    if (me.specialPending && !me.skillActive) {
+    // If actively charging a skill (`skillPending`), finish holding unless a lethal dodge interrupts
+    if (me.skillPending && !me.skillActive) {
       if (dodge.urgent && dodge.urgency >= 2) {
         return this.applyHissteriaAdaptation(me, prof, {
           aimVector: dodge.moveDir,
@@ -458,7 +463,7 @@ export class CatAiBrain {
         meleePressed: false,
         meleeHeld: false,
         dartPressed: false,
-        dartHeld: true,
+        jumpHeld: true,
       });
     }
 
@@ -509,6 +514,36 @@ export class CatAiBrain {
       });
     }
 
+    // Use the same Paw pickup and ranged throw as a human. Never spend a
+    // dish turn trying to swipe, or drop the pan to fire an unavailable spring.
+    if (engine.kitchenItems.length && !me.skillActive && (me.jumpPhase === 'grounded' || me.jumpPhase === 'land') &&
+        me.meleePhase === 'idle' && me.hitstunTimer <= 0 && me.dashTimer <= 0) {
+      const nearby = me.kitchenItem ? null : nearestKitchenItem(engine.arena, engine.kitchenItems, me);
+      if (nearby && me.itemFollowThrough <= 0) {
+        return { ...this.emptyFrame(), meleePressed: true };
+      }
+      const dish = heldDish(me);
+      const range = engine.config.dartRange * DISH_RANGE_MULT;
+      // Stay on the ledge through pickup, windup and recovery while a shot is available.
+      if ((dish || me.kitchenItem?.rackAccess || nearby?.rackAccess) &&
+          bestDist < range && hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {
+        return this.applyHissteriaAdaptation(me, prof, {
+          ...this.emptyFrame(), aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y),
+          dartPressed: !!dish && dish.age > 0.36,
+        });
+      }
+      // Contest a stocked rack from the nearby aisle, without abandoning a close fight.
+      if (this.difficulty === 'smart' && !me.kitchenItem && !me.isEating && !me.isHealing &&
+          me.skillMeter < SKILL_METER_MAX && bestDist > engine.config.meleeRange + 40) {
+        const access = engine.kitchenItems.find(item => item.rackAccess && item.state === 'ready')?.rackAccess;
+        if (access && dist(me.pos, access) < 300 && dist(opp.pos, access) < range &&
+            hasClearCombatLOS(engine.arena, access, opp.pos)) {
+          return this.applyHissteriaAdaptation(me, prof,
+            this.moveTowardGoal(engine, me, opp, access, dt, { allowFurniture: true }));
+        }
+      }
+    }
+
     // Choose / update tactical mode
     const plan = this.chooseTacticalPlan(engine, me, opp, prof);
 
@@ -549,8 +584,6 @@ export class CatAiBrain {
     const grounded =
       (me.jumpPhase === 'grounded' || me.jumpPhase === 'land') &&
       Math.abs(me.z - me.groundZ) <= 6;
-    const isGiantMocha = me.skillActive === 'scratcher-rampage';
-
     // 1. Mocha's finale ground slam: jump right before impact (check ALL living enemies!)
     if (prof.dodgeSlamEnabled) {
       for (const enemy of engine.players) {
@@ -565,7 +598,6 @@ export class CatAiBrain {
           const away = normalize(me.pos.x - enemy.pos.x, me.pos.y - enemy.pos.y) ?? { x: 1, y: 0 };
           const timeToSlam = SCRATCHER_RAMPAGE.slamAt - finaleElapsed;
           const canJumpOver =
-            !isGiantMocha &&
             grounded &&
             me.jumpCooldownTimer <= 0 &&
             timeToSlam <= 0.34 &&
@@ -617,7 +649,6 @@ export class CatAiBrain {
           wantDash: canDash,
           wantJump:
             !canDash &&
-            !isGiantMocha &&
             grounded &&
             me.jumpCooldownTimer <= 0 &&
             engine.canCatJumpToward(me, side),
@@ -720,7 +751,6 @@ export class CatAiBrain {
           : null;
       const canJumpOver =
         !deflectable &&
-        !isGiantMocha &&
         grounded &&
         me.jumpCooldownTimer <= 0 &&
         closestThreat.dart.z < me.z + 24 &&
@@ -808,7 +838,7 @@ export class CatAiBrain {
     const edgeX = Math.min(probe.x, engine.arena.width - probe.x);
     const edgeY = Math.min(probe.y, engine.arena.height - probe.y);
     score += Math.min(edgeX, edgeY) * 0.015;
-    if (probe.x < 48 || probe.x > engine.arena.width - 48 || probe.y < 48 || probe.y > engine.arena.height - 48) {
+    if (outsideArena(engine.arena, probe, 20)) {
       score -= 8;
     }
     for (const b of engine.bombs) {
@@ -1023,7 +1053,7 @@ export class CatAiBrain {
         );
       case 'zoomies-yowl':
         // Cast at safe breathing room when not already riding a long Zoomies Fury buff
-        return !(me.activeBuff === 'zoomies' && me.buffTimer > 3) && dOpp > 105;
+        return me.zoomiesTimer <= 3 && dOpp > 105;
       case 'space-heater':
         // Place Space Heater when missing HP/Energy or with comfortable space and no active heater
         return (
@@ -1177,11 +1207,11 @@ export class CatAiBrain {
         moveTaps: 0,
         brakeTaps: 0,
         dashPressed: false,
-        jumpPressed: false,
+        jumpPressed: true,
         meleePressed: false,
         meleeHeld: false,
-        dartPressed: true,
-        dartHeld: true,
+        dartPressed: false,
+        jumpHeld: true,
       };
     }
 
@@ -1449,39 +1479,13 @@ export class CatAiBrain {
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
     const oppDistracted = opp.laserHookedBy !== null || opp.laserLostTimer > 0;
     const isRidingRoomba = me.skillActive === 'roomba-ride';
-    const meleeRange = isGiantMocha
-      ? Math.max(engine.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
-      : engine.config.meleeRange;
+    const meleeRange = engine.meleeRangeOf(me);
     const effectiveMeleeReach = meleeRange + opp.radius - 6;
 
     const clearLOS = hasClearCombatLOS(engine.arena, me.pos, opp.pos);
     const verticalOk = Math.abs(opp.z - me.z) <= 52;
 
-    // 1. Mocha's early finale slam when opponent is right inside slam radius and nearly finished
-    if (prof.mochaEarlySlam && isGiantMocha) {
-      const finaleAt = me.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
-      const slamReady = me.skillTimer >= SCRATCHER_RAMPAGE.riseEnd && me.skillTimer < finaleAt;
-      if (
-        slamReady &&
-        dOpp <= engine.config.rampageSlamRadius * 0.78 &&
-        (opp.hp <= engine.config.rampageSlamDamage + 6 || finaleAt - me.skillTimer < 1.2)
-      ) {
-        return {
-          aimVector: dirToOpp,
-          directMoveVector: null,
-          moveTaps: 0,
-          brakeTaps: 0,
-          dashPressed: false,
-          jumpPressed: false,
-          meleePressed: false,
-          meleeHeld: false,
-          dartPressed: true,
-          dartHeld: false,
-        };
-      }
-    }
-
-    // 2. Desired positioning goal
+    // 1. Desired positioning goal
     const myMeleeDmg = engine.getPlayerStats(me).meleeDamage;
     const friendlyHeater = engine.spaceHeaters.find((h) => h.ownerId === me.id);
     const wantWarmth =
@@ -1492,7 +1496,7 @@ export class CatAiBrain {
     const rushOpponent =
       isGiantMocha ||
       isRidingRoomba ||
-      me.activeBuff === 'zoomies' ||
+      me.zoomiesTimer > 0 ||
       oppDistracted ||
       opp.isEating ||
       opp.isHealing ||
@@ -1531,7 +1535,7 @@ export class CatAiBrain {
       (opp.isEating || opp.isHealing || oppDistracted || (rushOpponent && me.meleeCooldownTimer <= 0.1));
 
     const frame = this.moveTowardGoal(engine, me, opp, moveGoal, dt, {
-      allowFurniture: !isGiantMocha && (opp.z > 15 || !clearLOS),
+      allowFurniture: opp.z > 15 || !clearLOS,
       wantDashIfFar: wantDashToClose,
     });
 
@@ -1540,7 +1544,7 @@ export class CatAiBrain {
       return frame;
     }
 
-    // 3. Melee attack when in reach + clear LOS (with difficulty-based reaction delay)
+    // 2. Melee attack when in reach + clear LOS (with difficulty-based reaction delay)
     if (
       dOpp <= effectiveMeleeReach &&
       verticalOk &&
@@ -1559,7 +1563,7 @@ export class CatAiBrain {
       return frame;
     }
 
-    // 4. Ranged Toy Spring
+    // 3. Ranged Toy Spring
     return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
   }
 
@@ -1578,7 +1582,7 @@ export class CatAiBrain {
     if (
       this.inMeleeRangeTime >= prof.meleeReactionDelay &&
       me.hitstunTimer <= 0 &&
-      dOpp <= engine.config.meleeRange + opp.radius - 8 &&
+      dOpp <= engine.meleeRangeOf(me) + opp.radius - 8 &&
       Math.abs(opp.z - me.z) <= 52 &&
       me.meleeCooldownTimer <= 0 &&
       hasClearCombatLOS(engine.arena, me.pos, opp.pos)
@@ -1588,6 +1592,8 @@ export class CatAiBrain {
       this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
       return frame;
     }
+
+    if (me.kitchenItem) return frame;
 
     if (me.springs <= 0 || me.dartCooldownTimer > 0 || this.springHesitationTimer > 0) return frame;
 
@@ -1681,7 +1687,7 @@ export class CatAiBrain {
     const goalMoved = !this.pathGoal || dist(this.pathGoal, goal) > 48;
     if (this.pathRefreshTimer <= 0 || goalMoved || this.path.length === 0) {
       this.path = findArenaPath(engine.arena, me.pos, goal, {
-        allowFurniture: allowFurniture && !isGiantMocha,
+        allowFurniture,
         avoidPoints: hazards,
       });
       this.pathGoal = { ...goal };
@@ -1728,14 +1734,13 @@ export class CatAiBrain {
     let jumpPressed = false;
     if (this.unstuckTimer > 0) {
       moveDir = this.unstuckDir;
-      if (!isGiantMocha && me.jumpCooldownTimer <= 0 && shouldJumpAlongDirection(engine.arena, me.pos, me.z, moveDir)) {
+      if (me.jumpCooldownTimer <= 0 && shouldJumpAlongDirection(engine.arena, me.pos, me.z, moveDir)) {
         jumpPressed = true;
       }
     }
 
     if (
       !jumpPressed &&
-      !isGiantMocha &&
       moveDir &&
       me.jumpCooldownTimer <= 0 &&
       me.jumpPhase === 'grounded' &&
@@ -1811,7 +1816,7 @@ export class CatAiBrain {
     this.laserMashAcc += prof.laserMashRate * dt * (0.75 + Math.random() * 0.5);
     if (this.laserMashAcc < 1) return frame;
     this.laserMashAcc -= 1;
-    // Alternate buttons (a fresh press every time), never Special so nothing fires on release
+    // Alternate buttons (a fresh press every time), never Spring so nothing fires on release
     this.laserMashButton = (this.laserMashButton + 1) % 3;
     if (this.laserMashButton === 0) frame.dashPressed = true;
     else if (this.laserMashButton === 1) frame.jumpPressed = true;

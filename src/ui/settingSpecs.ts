@@ -242,8 +242,16 @@ export const SETTING_SECTIONS: SettingSection[] = [
         step: 1,
       },
       {
+        key: 'dartPrecisionAssistAngle',
+        label: 'Aimed Throw · Release Assist Cone',
+        min: 0,
+        max: 20,
+        step: 1,
+        unit: '°',
+      },
+      {
         key: 'dartAimAssistAngle',
-        label: 'Aim Assist Cone (launch snap toward target)',
+        label: 'Quick Throw · Aim Assist Cone',
         min: 0,
         max: 45,
         step: 1,
@@ -251,7 +259,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       },
       {
         key: 'dartHomingTurnRate',
-        label: 'Mid-Flight Tracking (gentle curve toward target)',
+        label: 'Quick Throw · Mid-Flight Tracking',
         min: 0,
         max: 240,
         step: 5,
@@ -261,10 +269,11 @@ export const SETTING_SECTIONS: SettingSection[] = [
   },
   {
     title: 'Cat Skills (Milky: Hairball Storm · Maki: Scaredy Pee · Maodie: Hissteria · Mocha: Scratcher Rampage · Hana: Laser Pointer · Coco: Bunny Kick · Pico: Zoomies Yowl · Didi: Space Heater · Yolo: Shadow Clones · Momo: Roomba Ride)',
-    toggle: { key: 'skillsEnabled', label: 'Enable Cat Skills (hold Special)', dims: 'all' },
+    toggle: { key: 'skillsEnabled', label: 'Enable Cat Skills (hold Jump)', dims: 'all' },
     items: [
-      { key: 'skillMeterPassiveRate', label: 'Meter Gain per Second', min: 0, max: 20, step: 0.5, unit: '/s' },
-      { key: 'skillHoldTime', label: 'Hold Special to Unleash', min: 0.1, max: 1.5, step: 0.05, unit: ' s' },
+      { key: 'dashSkillGainPerEnergy', label: 'Skill Meter per Energy Spent on Dash', min: 0, max: 2, step: 0.025 },
+      { key: 'skillMeterPassiveRate', label: 'Passive Meter Gain per Second', min: 0, max: 20, step: 0.5, unit: '/s' },
+      { key: 'skillHoldTime', label: 'Hold Jump to Unleash', min: 0.1, max: 1.5, step: 0.05, unit: ' s' },
       { key: 'hairballDamage', label: 'Hairball Damage', min: 1, max: 30, step: 1 },
       { key: 'hairballMegaDamage', label: 'Mega Hairball Damage', min: 1, max: 50, step: 1 },
       { key: 'hairballDamageCap', label: 'Max Storm Damage per Opponent', min: 5, max: 100, step: 5 },
@@ -324,7 +333,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       },
       {
         key: 'maxTreats',
-        label: 'Initial Treat Sticks per Round (No Respawn)',
+        label: 'Base Treat Stick Limit (1–2 Players)',
         min: 0,
         max: 8,
         step: 1,
@@ -354,7 +363,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       },
       {
         key: 'feederPortionAmount',
-        label: 'Auto Feeder Food per Release',
+        label: 'Base Food per Release (+10 per Player Above 2)',
         min: 10,
         max: 120,
         step: 5,

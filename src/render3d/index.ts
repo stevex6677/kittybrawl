@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ARENA_HEIGHT, ARENA_WIDTH } from '../arena';
 import { GameEngine } from '../engine';
 import { ArenaMap } from '../types';
 import { createArenaScene3D } from './arenas3d';
@@ -179,6 +180,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private applyArenaEnvironment(arenaScene: IArenaScene3D): void {
     (this.scene.background as THREE.Color).set(arenaScene.backgroundHex);
     this.scene.environmentIntensity = arenaScene.envIntensity;
+    const { width, height } = arenaScene.arena;
+    this.ambientMotes.points.scale.set(width / ARENA_WIDTH, 1, height / ARENA_HEIGHT);
     this.ambientMotes.setStyle(
       arenaScene.ambientKind,
       arenaScene.ambientColorHex
@@ -186,7 +189,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   }
 
   private ensureActiveArena(arena: ArenaMap, engine: GameEngine): void {
-    if (this.activeArenaScene.arenaId === arena.id) return;
+    if (this.activeArenaScene.arena === arena) return;
 
     this.scene.remove(this.activeArenaScene.root);
     this.activeArenaScene.dispose();

@@ -1,6 +1,7 @@
+import { TOSS_RECOVERY, TOSS_WINDUP } from '../kitchenItems';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
-import { GameEngine, JUMP_CROUCH_DURATION, JUMP_LAND_DURATION } from '../engine';
+import { GameEngine, JUMP_CROUCH_DURATION, JUMP_LAND_DURATION, SPRING_AIM_DELAY } from '../engine';
 import { BREEDS, BreedLook } from '../render/cat';
 import { CatBreed, DartProjectile, PlayerState, SlashEffect } from '../types';
 import {
@@ -26,6 +27,7 @@ import { CocoGlbRig } from './cocoGlb';
 import { DidiGlbRig } from './didiGlb';
 import { HanaGlbRig } from './hanaGlb';
 import { HealPackProp } from './healPackProp';
+import { ShieldVestProp } from './shieldVestProp';
 import { MakiGlbRig } from './makiGlb';
 import { MaodieGlbRig } from './maodieGlb';
 import { MilkyGlbRig } from './milkyGlb';
@@ -34,6 +36,7 @@ import { MomoGlbRig } from './momoGlb';
 import { PicoGlbRig } from './picoGlb';
 import { RoombaProp } from './roombaProp';
 import { YoloGlbRig } from './yoloGlb';
+import { getSideColor } from '../ui/players';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 const MAX_SHELLS = 24;
@@ -370,33 +373,13 @@ export class PlushCat3D {
   private readonly bellPivot = new THREE.Group();
   private readonly koHaloGroup = new THREE.Group();
   private readonly buffAuraGroup = new THREE.Group();
-  private readonly buffTimerArcMesh: THREE.Mesh;
-  private readonly buffTimerArcMat: THREE.MeshBasicMaterial;
-  private lastBuffArcFrac = -1;
-  private readonly zoomiesGroup = new THREE.Group();
-  private readonly zoomiesGroundRing: THREE.Group;
-  private readonly zoomiesRingA: THREE.Mesh;
-  private readonly zoomiesRingB: THREE.Mesh;
-  private readonly zoomiesShards: THREE.Group;
-  private readonly zoomiesHeadFlame: THREE.Group;
-  private readonly zoomiesFlameTongues: THREE.Mesh[] = [];
-  private readonly zoomiesFlameEmbers: THREE.Group;
-  private readonly zoomiesMats: THREE.MeshBasicMaterial[] = [];
-  private readonly shieldGroup = new THREE.Group();
-  private readonly shieldBubble: THREE.Mesh;
-  private readonly shieldBubbleMat: THREE.MeshPhysicalMaterial;
-  private readonly shieldRingA: THREE.Mesh;
-  private readonly shieldRingB: THREE.Mesh;
-  private readonly shieldHeadHalo: THREE.Group;
-  private readonly shieldGems: THREE.Group;
-  private readonly shieldBasicMats: THREE.MeshBasicMaterial[] = [];
-
-  // Dedicated 3D Healing Pack backpack (classic white + red cross worn on the cat's back)
-  // & self-licking healing aura (coexists cleanly with Zoomies / Shield!)
+  private readonly zoomiesArc: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  private readonly shieldArc: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  private readonly raisedFur = new Spring1D();
+  private readonly backMount = new THREE.Group();
+  private readonly shieldVest = new ShieldVestProp();
   private readonly healPack = new HealPackProp();
   private readonly roombaProp = new RoombaProp();
-  private readonly backAnchorPosScratch = new THREE.Vector3();
-  private readonly backAnchorQuatScratch = new THREE.Quaternion();
   private readonly packWorldPosScratch = new THREE.Vector3();
   private readonly packLocalAuraScratch = new THREE.Vector3();
   private readonly plushBackAnchor = new THREE.Object3D();
@@ -523,13 +506,14 @@ export class PlushCat3D {
     this.groundGroup.add(this.contactShadow);
 
     const ringR = initialPlayer.radius + 6;
+    const sideColor = getSideColor(initialPlayer);
     this.teamRingFill = new THREE.Mesh(
       this.track(new THREE.CircleGeometry(ringR, 40)),
       this.track(
         new THREE.MeshBasicMaterial({
-          color: initialPlayer.color,
+          color: sideColor,
           transparent: true,
-          opacity: 0.14,
+          opacity: 0.2,
           depthWrite: false,
         })
       )
@@ -539,12 +523,11 @@ export class PlushCat3D {
     this.groundGroup.add(this.teamRingFill);
 
     this.teamRingStroke = new THREE.Mesh(
-      this.track(new THREE.RingGeometry(ringR - 1.5, ringR + 1.3, 44)),
+      this.track(new THREE.RingGeometry(ringR - 3, ringR + 3, 64)),
       this.track(
         new THREE.MeshBasicMaterial({
-          color: initialPlayer.color,
-          transparent: true,
-          opacity: 0.82,
+          color: sideColor,
+          toneMapped: false,
           depthWrite: false,
           side: THREE.DoubleSide,
         })
@@ -555,7 +538,7 @@ export class PlushCat3D {
     this.groundGroup.add(this.teamRingStroke);
 
     this.speedArcMesh = new THREE.Mesh(
-      new THREE.RingGeometry(ringR - 2.2, ringR + 2.2, 32, 1, -0.1, 0.2),
+      new THREE.RingGeometry(ringR - 5.5, ringR - 3.1, 32, 1, -0.1, 0.2),
       this.track(
         new THREE.MeshBasicMaterial({
           color: initialPlayer.accentColor,
@@ -583,7 +566,8 @@ export class PlushCat3D {
       chevGeo,
       this.track(
         new THREE.MeshBasicMaterial({
-          color: initialPlayer.accentColor,
+          color: sideColor,
+          toneMapped: false,
           side: THREE.DoubleSide,
           depthWrite: false,
         })
@@ -608,340 +592,25 @@ export class PlushCat3D {
     this.root.add(this.groundGroup);
 
     // -------------------------------------------------------------------------
-    // 1b. Unique 3D Buff Status Visuals (No text — Fire Crown vs Shield Halo/Dome)
+    // 1b. Buff timers stay outside the solid team ring, even during jumps.
     // -------------------------------------------------------------------------
-    this.root.add(this.buffAuraGroup);
+    this.groundGroup.add(this.buffAuraGroup);
 
-    // Sweeping 3D ground duration ring that visibly drains over the 20s buff
-    this.buffTimerArcMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#ff9f1c',
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
-    );
-    this.buffTimerArcMesh = new THREE.Mesh(
-      new THREE.RingGeometry(33.5, 37.0, 48, 1, 0, Math.PI * 2),
-      this.buffTimerArcMat
-    );
-    this.buffTimerArcMesh.rotation.x = -Math.PI / 2;
-    this.buffTimerArcMesh.position.y = 0.62;
-    this.buffAuraGroup.add(this.buffTimerArcMesh);
-
-    // (A) ZOOMIES FURY — Blazing 3D Fire atop the cat's head + spinning fiery ring & sparks
-    this.zoomiesGroundRing = new THREE.Group();
-    const zGroundMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#ff9f1c',
-        transparent: true,
-        opacity: 0.72,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
-    );
-    this.zoomiesMats.push(zGroundMat);
-    const zBaseRing = new THREE.Mesh(
-      this.track(new THREE.RingGeometry(28, 32.5, 40)),
-      zGroundMat
-    );
-    zBaseRing.rotation.x = -Math.PI / 2;
-    zBaseRing.position.y = 0.5;
-    this.zoomiesGroundRing.add(zBaseRing);
-
-    const zSpikeMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#ffe066',
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
-    );
-    this.zoomiesMats.push(zSpikeMat);
-    const spikeShape = new THREE.Shape();
-    spikeShape.moveTo(41, 0);
-    spikeShape.lineTo(31, -4.5);
-    spikeShape.lineTo(33.5, 0);
-    spikeShape.lineTo(31, 4.5);
-    spikeShape.closePath();
-    const spikeGeo = this.track(new THREE.ShapeGeometry(spikeShape));
-    spikeGeo.rotateX(Math.PI / 2);
-    for (let k = 0; k < 6; k++) {
-      const sp = new THREE.Mesh(spikeGeo, zSpikeMat);
-      sp.position.y = 0.55;
-      sp.rotation.y = (k / 6) * Math.PI * 2;
-      this.zoomiesGroundRing.add(sp);
-    }
-    this.zoomiesGroup.add(this.zoomiesGroundRing);
-
-    const zArcMatA = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#ff6b35',
-        transparent: true,
-        opacity: 0.68,
-        depthWrite: false,
-      })
-    );
-    const zArcMatB = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#ffd166',
-        transparent: true,
-        opacity: 0.78,
-        depthWrite: false,
-      })
-    );
-    this.zoomiesMats.push(zArcMatA, zArcMatB);
-
-    this.zoomiesRingA = new THREE.Mesh(
-      this.track(new THREE.TorusGeometry(28, 1.35, 8, 36)),
-      zArcMatA
-    );
-    this.zoomiesRingA.position.y = 20;
-    this.zoomiesRingA.rotation.x = Math.PI / 2 + 0.36;
-
-    this.zoomiesRingB = new THREE.Mesh(
-      this.track(new THREE.TorusGeometry(25, 1.05, 8, 36)),
-      zArcMatB
-    );
-    this.zoomiesRingB.position.y = 23;
-    this.zoomiesRingB.rotation.x = Math.PI / 2 - 0.38;
-    this.zoomiesGroup.add(this.zoomiesRingA, this.zoomiesRingB);
-
-    this.zoomiesShards = new THREE.Group();
-    const shardGeo = this.track(new THREE.OctahedronGeometry(2.8, 0));
-    for (let k = 0; k < 6; k++) {
-      const ang = (k / 6) * Math.PI * 2;
-      const sh = new THREE.Mesh(shardGeo, k % 2 === 0 ? zArcMatB : zArcMatA);
-      sh.scale.set(0.75, 1.9, 0.75);
-      sh.position.set(
-        Math.cos(ang) * 30,
-        14 + (k % 3) * 8.5,
-        Math.sin(ang) * 30
+    // Separate rings let a team rally and a shield expire independently.
+    const durationArc = (radius: number, width: number, color: string) => {
+      const arc = new THREE.Mesh(
+        this.track(new THREE.RingGeometry(radius, radius + width, 96, 1, Math.PI / 2)),
+        this.track(new THREE.MeshBasicMaterial({
+          color, toneMapped: false, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide,
+        }))
       );
-      sh.rotation.z = 0.45;
-      this.zoomiesShards.add(sh);
-    }
-    this.zoomiesGroup.add(this.zoomiesShards);
-
-    // Sculpted blazing 3D flame crown hovering directly atop the cat's head!
-    this.zoomiesHeadFlame = new THREE.Group();
-    const flameOuterMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#ff3d1f',
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-      })
-    );
-    const flameMidMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#ff9500',
-        transparent: true,
-        opacity: 0.94,
-        depthWrite: false,
-      })
-    );
-    const flameCoreMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#fff275',
-        transparent: true,
-        opacity: 0.98,
-        depthWrite: false,
-      })
-    );
-    this.zoomiesMats.push(flameOuterMat, flameMidMat, flameCoreMat);
-
-    // Tapered teardrop flame cone geometry (base at y = 0, tip upward)
-    const buildFlameGeo = (r: number, h: number): THREE.BufferGeometry => {
-      const g = new THREE.ConeGeometry(r, h, 10, 6);
-      g.translate(0, h * 0.5, 0);
-      const pos = g.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        const y = pos.getY(i);
-        const z = pos.getZ(i);
-        const t = clamp01(y / h);
-        const bulge = Math.sin(Math.pow(t, 0.55) * Math.PI);
-        const scale = 0.42 + 0.78 * bulge;
-        pos.setXYZ(i, x * scale, y, z * scale);
-      }
-      g.computeVertexNormals();
-      return this.track(g);
+      arc.rotation.x = -Math.PI / 2;
+      arc.position.y = 0.62;
+      this.buffAuraGroup.add(arc);
+      return arc;
     };
-
-    const outerFlameGeo = buildFlameGeo(6.8, 18.5);
-    const sideFlameGeo = buildFlameGeo(4.6, 13.5);
-    const midFlameGeo = buildFlameGeo(5.0, 14.5);
-    const coreFlameGeo = buildFlameGeo(3.0, 9.8);
-
-    const centerOuter = new THREE.Mesh(outerFlameGeo, flameOuterMat);
-    const sideL = new THREE.Mesh(sideFlameGeo, flameOuterMat);
-    sideL.position.set(-4.2, 0.5, 2.2);
-    sideL.rotation.z = 0.28;
-    const sideR = new THREE.Mesh(sideFlameGeo, flameOuterMat);
-    sideR.position.set(4.2, 0.5, -2.0);
-    sideR.rotation.z = -0.26;
-    const sideBack = new THREE.Mesh(sideFlameGeo, flameOuterMat);
-    sideBack.position.set(0, 0.5, -4.0);
-    sideBack.rotation.x = -0.24;
-
-    const midFlame = new THREE.Mesh(midFlameGeo, flameMidMat);
-    midFlame.position.set(0, 1.0, 0);
-    const coreFlame = new THREE.Mesh(coreFlameGeo, flameCoreMat);
-    coreFlame.position.set(0, 1.5, 0);
-
-    this.zoomiesFlameTongues.push(
-      centerOuter,
-      sideL,
-      sideR,
-      sideBack,
-      midFlame,
-      coreFlame
-    );
-    this.zoomiesHeadFlame.add(
-      centerOuter,
-      sideL,
-      sideR,
-      sideBack,
-      midFlame,
-      coreFlame
-    );
-
-    // Rising embers floating off the top of the flame crown
-    this.zoomiesFlameEmbers = new THREE.Group();
-    const emberGeo = this.track(new THREE.OctahedronGeometry(1.6, 0));
-    for (let k = 0; k < 4; k++) {
-      const em = new THREE.Mesh(emberGeo, k % 2 === 0 ? flameCoreMat : flameMidMat);
-      this.zoomiesFlameEmbers.add(em);
-    }
-    this.zoomiesHeadFlame.add(this.zoomiesFlameEmbers);
-    this.zoomiesGroup.add(this.zoomiesHeadFlame);
-
-    this.zoomiesGroup.visible = false;
-    this.buffAuraGroup.add(this.zoomiesGroup);
-
-    // (B) NINE LIVES SHIELD — Radiant translucent cyan protective bubble + orbiting star gems
-    this.shieldBubbleMat = this.track(
-      new THREE.MeshPhysicalMaterial({
-        color: '#7ce8ff',
-        emissive: '#0ea5e9',
-        emissiveIntensity: 0.45,
-        roughness: 0.08,
-        metalness: 0.05,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
-        transparent: true,
-        opacity: 0.28,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
-    );
-    this.shieldBubble = new THREE.Mesh(
-      this.track(new THREE.SphereGeometry(32.5, 28, 20)),
-      this.shieldBubbleMat
-    );
-    this.shieldBubble.position.y = 23;
-    this.shieldBubble.scale.set(1.06, 0.94, 1.06);
-    this.shieldBubble.renderOrder = 6;
-    this.shieldGroup.add(this.shieldBubble);
-
-    const sRingMatA = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#64dfdf',
-        transparent: true,
-        opacity: 0.72,
-        depthWrite: false,
-      })
-    );
-    const sRingMatB = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#e0f7ff',
-        transparent: true,
-        opacity: 0.65,
-        depthWrite: false,
-      })
-    );
-    const sGroundMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#64dfdf',
-        transparent: true,
-        opacity: 0.55,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
-    );
-    this.shieldBasicMats.push(sRingMatA, sRingMatB, sGroundMat);
-
-    const sGroundHalo = new THREE.Mesh(
-      this.track(new THREE.RingGeometry(28.5, 33.5, 42)),
-      sGroundMat
-    );
-    sGroundHalo.rotation.x = -Math.PI / 2;
-    sGroundHalo.position.y = 0.5;
-    this.shieldGroup.add(sGroundHalo);
-
-    this.shieldRingA = new THREE.Mesh(
-      this.track(new THREE.TorusGeometry(33.5, 1.15, 8, 40)),
-      sRingMatA
-    );
-    this.shieldRingA.position.y = 23;
-    this.shieldRingA.rotation.x = Math.PI / 2 + 0.18;
-
-    this.shieldRingB = new THREE.Mesh(
-      this.track(new THREE.TorusGeometry(31.5, 0.85, 8, 36)),
-      sRingMatB
-    );
-    this.shieldRingB.position.y = 23;
-    this.shieldRingB.rotation.x = Math.PI / 2 - 0.34;
-    this.shieldGroup.add(this.shieldRingA, this.shieldRingB);
-
-    this.shieldGems = new THREE.Group();
-    const gemMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#fff3b0',
-        transparent: true,
-        opacity: 0.92,
-        depthWrite: false,
-      })
-    );
-    this.shieldBasicMats.push(gemMat);
-    const gemGeo = this.track(new THREE.OctahedronGeometry(3.2, 0));
-    for (let k = 0; k < 4; k++) {
-      const ang = (k / 4) * Math.PI * 2;
-      const gem = new THREE.Mesh(gemGeo, gemMat);
-      gem.position.set(Math.cos(ang) * 34.5, 23 + (k % 2 === 0 ? 5 : -5), Math.sin(ang) * 34.5);
-      this.shieldGems.add(gem);
-    }
-    this.shieldGroup.add(this.shieldGems);
-
-    // Serene radiant celestial halo hovering above the cat's head (contrasts with Zoomies fire crown)
-    this.shieldHeadHalo = new THREE.Group();
-    const haloMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#b8f4ff',
-        transparent: true,
-        opacity: 0.92,
-        depthWrite: false,
-      })
-    );
-    this.shieldBasicMats.push(haloMat);
-    const haloTorus = new THREE.Mesh(
-      this.track(new THREE.TorusGeometry(10.5, 1.35, 10, 32)),
-      haloMat
-    );
-    haloTorus.rotation.x = Math.PI / 2;
-    const haloInner = new THREE.Mesh(
-      this.track(new THREE.TorusGeometry(7.8, 0.65, 8, 28)),
-      gemMat
-    );
-    haloInner.rotation.x = Math.PI / 2;
-    this.shieldHeadHalo.add(haloTorus, haloInner);
-    this.shieldGroup.add(this.shieldHeadHalo);
-
-    this.shieldGroup.visible = false;
-    this.buffAuraGroup.add(this.shieldGroup);
+    this.zoomiesArc = durationArc(ringR + 6, 4, '#ffa312');
+    this.shieldArc = durationArc(ringR + 12, 3, '#64dfdf');
 
     // 1c. Soothing Emerald Self-Licking Healing Aura (ground ring + rising "+" crosses)
     this.healGroundRingMat = this.track(
@@ -987,7 +656,8 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     this.root.add(this.poseRoot);
     this.poseRoot.add(this.plushGroup);
-    this.poseRoot.add(this.healPack.group);
+    this.poseRoot.add(this.backMount);
+    this.backMount.add(this.shieldVest.mesh, this.healPack.group);
     this.poseRoot.add(this.roombaProp.root);
     this.getOrCreateGlbRig(this.currentBreed);
     this.plushGroup.add(this.bodyGroup);
@@ -1772,6 +1442,8 @@ export class PlushCat3D {
     this.headPitchSpring.reset();
     this.bellSpring.reset();
     this.healPack.reset();
+    this.shieldVest.mesh.visible = false;
+    this.healPack.group.position.y = 0;
     this.roombaProp.root.visible = false;
     for (const rig of Object.values(this.glbRigs)) {
       if (rig) {
@@ -1834,7 +1506,7 @@ export class PlushCat3D {
     const look = this.syncBreedIfChanged(p.breed);
     const cfg = engine.config;
 
-    const floorSurfaceY = getArenaSurfaceY(engine.arena.id, p.pos.x, p.pos.y);
+    const floorSurfaceY = getArenaSurfaceY(engine.arena, p.pos.x, p.pos.y);
     const furnBelowY = getJumpableSurfaceAt(engine.arena, p.pos, -6);
     const shadowSurfaceY =
       p.groundZ > 0
@@ -1861,13 +1533,18 @@ export class PlushCat3D {
     this.jumpAirSmooth +=
       (airTarget - this.jumpAirSmooth) * (1 - Math.exp(-simDt * 45));
 
-    this.collarMat.color.set(p.color);
-    this.collarMat.emissive.set(p.color);
-    (this.teamRingFill.material as THREE.MeshBasicMaterial).color.set(p.color);
-    (this.teamRingStroke.material as THREE.MeshBasicMaterial).color.set(p.color);
-    (this.speedArcMesh.material as THREE.MeshBasicMaterial).color.set(p.accentColor);
-    (this.facingChevron.material as THREE.MeshBasicMaterial).color.set(p.accentColor);
     const alive = p.hp > 0;
+    const sideColor = getSideColor(p);
+    this.collarMat.color.set(sideColor);
+    this.collarMat.emissive.set(sideColor);
+    (this.teamRingFill.material as THREE.MeshBasicMaterial).color.set(sideColor);
+    (this.teamRingStroke.material as THREE.MeshBasicMaterial).color.set(sideColor);
+    (this.speedArcMesh.material as THREE.MeshBasicMaterial).color.set(p.accentColor);
+    (this.facingChevron.material as THREE.MeshBasicMaterial).color.set(sideColor);
+    // Keep the direction marker clear of the outermost active timer.
+    const markerOffset = p.shieldTimer > 0 ? 13 : p.zoomiesTimer > 0 ? 8 : 0;
+    this.facingChevron.position.x = Math.cos(p.facingAngle) * markerOffset;
+    this.facingChevron.position.z = Math.sin(p.facingAngle) * markerOffset;
     this.teamRingFill.visible = alive;
     this.teamRingStroke.visible = alive;
     this.facingChevron.visible = alive;
@@ -1890,8 +1567,8 @@ export class PlushCat3D {
           const ringR = p.radius + 6;
           this.speedArcMesh.geometry.dispose();
           this.speedArcMesh.geometry = new THREE.RingGeometry(
-            ringR - 2.1,
-            ringR + 2.1,
+            ringR - 5.5,
+            ringR - 3.1,
             28,
             1,
             -Math.PI * quant,
@@ -2015,15 +1692,18 @@ export class PlushCat3D {
         const fx = Math.cos(p.facingAngle);
         const rightDepth = fy * 6.2 + fx * 5.2;
         const leftDepth = fy * 6.2 - fx * 5.2;
-        if (!this.throwActive && Math.abs(rightDepth - leftDepth) > 4.5) {
-          this.throwSide = rightDepth >= leftDepth ? 1 : -1;
-        } else {
-          this.throwSide = this.throwSide === 1 ? -1 : 1;
+        // Precision throws keep the same cocked paw as the aiming pose.
+        if (!freshDart.precision) {
+          if (!this.throwActive && Math.abs(rightDepth - leftDepth) > 4.5) {
+            this.throwSide = rightDepth >= leftDepth ? 1 : -1;
+          } else {
+            this.throwSide = this.throwSide === 1 ? -1 : 1;
+          }
         }
         this.throwActive = true;
         const elapsedEst =
           freshDart.distanceTraveled / Math.max(120, cfg.dartSpeed);
-        this.throwTimer = Math.min(THROW_DURATION * 0.45, elapsedEst);
+        this.throwTimer = Math.min(THROW_DURATION * 0.45, elapsedEst + (freshDart.precision ? THROW_DURATION * 0.15 : 0));
       }
     }
 
@@ -2038,10 +1718,16 @@ export class PlushCat3D {
       this.throwTimer = 0;
     }
 
-    const throwU =
-      this.throwActive && !this.scratchActive
-        ? clamp01(this.throwTimer / THROW_DURATION)
-        : null;
+    // Hold the wind-up just before the paw swings forward.
+    const aimPose = alive && !p.kitchenItem && !this.scratchActive && p.springHoldTime >= SPRING_AIM_DELAY
+      ? clamp01((p.springHoldTime - SPRING_AIM_DELAY) / 0.09) : 0;
+    const finishingToss = alive && p.itemFollowThrough > 0 && !p.skillActive &&
+      !this.scratchActive && !this.throwActive && aimPose === 0 && !p.isEating && !p.isHealing &&
+      p.bunnyGrabbedBy === null && p.laserHookedBy === null;
+    const throwU = finishingToss
+      ? 0.48 + 0.52 * (1 - p.itemFollowThrough / TOSS_RECOVERY)
+      : aimPose > 0 ? aimPose * 0.15 :
+      this.throwActive && !this.scratchActive ? clamp01(this.throwTimer / THROW_DURATION) : null;
 
     // Smoothly blend into/out of treat-licking crouch pose and Healing Pack self-grooming pose
     const rawEat = alive && p.isEating ? 1 : 0;
@@ -2089,6 +1775,12 @@ export class PlushCat3D {
 
     // Scratcher Rampage: standing up, growing huge, holding / swinging / slamming the scratcher
     const rampaging = alive && p.skillActive === 'scratcher-rampage';
+    const carried = alive && !p.skillActive && p.bunnyGrabbedBy === null && p.laserHookedBy === null &&
+      !p.isHealing && !p.isEating && throwU === null && (p.kitchenItem?.kind === 'pan' || scratchU === null)
+      ? p.kitchenItem : null;
+    const carryRise = finishingToss
+      ? THREE.MathUtils.smoothstep(p.itemFollowThrough, 0, TOSS_RECOVERY)
+      : carried?.state === 'held' ? THREE.MathUtils.smoothstep(carried.age, 0, 0.16) : 1;
     const rb = rampageBeats(rampaging ? p.skillTimer : -1, p.skillDuration);
     const giant = 1 + (SCRATCHER_RAMPAGE.growScale - 1) * rb.grow;
 
@@ -2131,7 +1823,7 @@ export class PlushCat3D {
       this.idleSettleTimer = 1;
     } else if (
       isMoving || loaf > 0.15 || eat > 0.08 || isJumping || (vomit > 0.05 && !vomitSeated) || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
-      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05
+      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || carried || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -2152,7 +1844,7 @@ export class PlushCat3D {
           hissT < 0 &&
           yowlT < 0 &&
           heaterPlaceT < 0 &&
-          !rampaging &&
+          !rampaging && !carried &&
           !lasering &&
           huntAmt <= 0.05 &&
           !bunnyActive &&
@@ -2362,7 +2054,7 @@ export class PlushCat3D {
       const jumpCrouchAmt =
         p.jumpPhase === 'crouch'
           ? Math.sin(Math.min(1, jumpCrouchU * 1.45) * Math.PI * 0.5)
-          : 0;
+          : 0.32 * aimPose;
       // Authentic feline haunch-load butt-wiggle while coiling to spring!
       const crouchWiggle =
         p.jumpPhase === 'crouch'
@@ -3379,7 +3071,8 @@ export class PlushCat3D {
       if (activeGlbRig) {
         if (ridingRoomba) {
           const deckLift = rmb.mounted * ROOMBA_RIDE.deckHeightLocal + rmb.hopArc * 13.5;
-          const deckShiftX = rmb.mounted * -2.8;
+          // Center the seated Momo rig (haunches behind the root, paws just ahead) on the deck.
+          const deckShiftX = rmb.mounted * 7.4;
           const bumpJolt =
             p.roombaBumpAge >= 0 && p.roombaBumpAge < 0.25
               ? Math.sin((p.roombaBumpAge / 0.25) * Math.PI) * 0.09
@@ -3394,7 +3087,7 @@ export class PlushCat3D {
           activeGlbRig.group.position.set(0, 0, 0);
           activeGlbRig.group.rotation.set(0, 0, 0);
         }
-        const rigSit = ridingRoomba ? rmb.mounted * 0.92 : sit;
+        const rigSit = ridingRoomba ? rmb.mounted : carried ? 0 : sit;
         activeGlbRig.update({
           alive: true,
           koProgress: 0,
@@ -3433,7 +3126,16 @@ export class PlushCat3D {
                 swingU: scratchU,
                 swingSide: this.scratchSide,
               }
-            : null,
+            : carried || finishingToss ? {
+                kitchen: carried?.kind,
+                stand: carryRise, hold: carried ? carryRise : 0,
+                draw: 0, raise: 0, slam: 0, sinceSlam: 0, broken: false, roar: 0,
+                swingU: carried?.kind === 'pan' ? scratchU : null,
+                swingSide: this.scratchSide,
+                toss: finishingToss ? 1 : carried?.state === 'windup'
+                  ? clamp01(carried.age / TOSS_WINDUP)
+                  : 0.26 * THREE.MathUtils.smoothstep(p.springHoldTime, SPRING_AIM_DELAY, SPRING_AIM_DELAY + 0.12),
+              } : null,
           laser: lasering ? { sit: lb.sit, hold: lb.hold, click: lb.click, lookDown: laserLookDown } : null,
           hunt:
             huntAmt > 0.001
@@ -3469,35 +3171,26 @@ export class PlushCat3D {
       }
     }
 
-    // Mount & animate the classic white + red-cross Healing Pack backpack on the cat's back
-    // (automatically vanishes cleanly on KO so the sleeping cat curls up without a bag!)
+    // A single spine anchor carries the fitted vest and the backpack on top of it.
+    const mount = this.backMount;
     let torsoHalfWidth = 10.6;
-    if (
-      activeGlbRig &&
-      activeGlbRig.populateBackAnchorLocal(
-        this.backAnchorPosScratch,
-        this.backAnchorQuatScratch
-      )
-    ) {
+    if (activeGlbRig?.populateBackAnchorLocal(mount.position, mount.quaternion)) {
       if (ridingRoomba) {
-        this.backAnchorPosScratch
-          .applyQuaternion(activeGlbRig.group.quaternion)
-          .add(activeGlbRig.group.position);
-        this.backAnchorQuatScratch.premultiply(activeGlbRig.group.quaternion);
+        mount.position.applyQuaternion(activeGlbRig.group.quaternion).add(activeGlbRig.group.position);
+        mount.quaternion.premultiply(activeGlbRig.group.quaternion);
       }
-      this.healPack.group.position.copy(this.backAnchorPosScratch);
-      this.healPack.group.quaternion.copy(this.backAnchorQuatScratch);
       torsoHalfWidth = activeGlbRig.getTorsoHalfWidthLocal();
     } else {
       this.poseRoot.updateMatrixWorld(true);
-      this.plushBackAnchor.getWorldPosition(this.backAnchorPosScratch);
-      this.poseRoot.worldToLocal(this.backAnchorPosScratch);
-      this.plushBackAnchor.getWorldQuaternion(this.backAnchorQuatScratch);
+      this.plushBackAnchor.getWorldPosition(mount.position);
+      this.poseRoot.worldToLocal(mount.position);
+      this.plushBackAnchor.getWorldQuaternion(mount.quaternion);
       this.poseRoot.getWorldQuaternion(this.worldQuatScratch).invert();
-      this.backAnchorQuatScratch.premultiply(this.worldQuatScratch);
-      this.healPack.group.position.copy(this.backAnchorPosScratch);
-      this.healPack.group.quaternion.copy(this.backAnchorQuatScratch);
+      mount.quaternion.premultiply(this.worldQuatScratch);
     }
+    this.healPack.group.position.y = this.shieldVest.update(
+      alive && p.shieldTimer > 0, torsoHalfWidth, clamp01(p.shieldBlockTimer / 0.28)
+    );
 
     const packCap = Math.max(1, p.healPackMax || cfg.tomeHealPackAmount);
     const hasHealPack = alive && p.healPackRemaining > 0.01;
@@ -3523,8 +3216,14 @@ export class PlushCat3D {
       time,
     });
 
-    // Update matrices so backpack/claw-tip/throw-paw world positions and fur gravity droop are 100% current
-    this.updateBuffAuras(p, catWorldY, alive, time);
+    const boosted = alive && p.zoomiesTimer > 0;
+    if (!alive) this.raisedFur.reset(0);
+    const fluff = Math.max(0, this.raisedFur.step(boosted ? 1 : 0, dt, 28, 0.65));
+    activeGlbRig?.setRaisedFur(fluff, speedRatio, p.shieldTimer > 0 || hasHealPack);
+    this.tailFur.handle.uniforms.uTailRadius.value = look.tailRadius * (1 + fluff);
+    this.updateBuffAuras(p, alive, time);
+
+    // Refresh claw, paw and backpack anchors before reading world positions.
     this.root.updateMatrixWorld(true);
     this.updateHealAura(heal, catWorldY, alive, time);
 
@@ -3588,144 +3287,22 @@ export class PlushCat3D {
     }
   }
 
-  private updateBuffAuras(
-    p: PlayerState,
-    catWorldY: number,
-    alive: boolean,
-    time: number
-  ): void {
-    const active = alive && p.activeBuff !== null && p.buffTimer > 0;
-    this.buffAuraGroup.visible = active;
-    if (!active) {
-      this.zoomiesGroup.visible = false;
-      this.shieldGroup.visible = false;
-      return;
+  private updateBuffAuras(p: PlayerState, alive: boolean, time: number): void {
+    this.zoomiesArc.visible = alive && p.zoomiesTimer > 0;
+    this.shieldArc.visible = alive && p.shieldTimer > 0;
+    this.buffAuraGroup.visible = this.zoomiesArc.visible || this.shieldArc.visible;
+    if (!this.buffAuraGroup.visible) return;
+    const expiryPulse = 0.42 + 0.58 * Math.abs(Math.sin(time * 12));
+    if (this.zoomiesArc.visible) {
+      const buffFrac = clamp01(p.zoomiesTimer / p.zoomiesDuration);
+      this.zoomiesArc.geometry.setDrawRange(0, Math.ceil(buffFrac * 96) * 6);
+      this.zoomiesArc.material.opacity = p.zoomiesTimer <= 3.5 ? expiryPulse : 1;
     }
-
-    this.buffAuraGroup.position.set(0, catWorldY, 0);
-
-    // Visual 3D duration ring around the cat's paws (sweeps smoothly from 100% -> 0% over 20s)
-    const buffFrac = clamp01(
-      p.buffTimer / Math.max(0.01, p.buffMaxDuration || 20)
-    );
-    const quantFrac = Math.round(buffFrac * 96) / 96;
-    if (Math.abs(quantFrac - this.lastBuffArcFrac) > 0.005) {
-      this.lastBuffArcFrac = quantFrac;
-      this.buffTimerArcMesh.geometry.dispose();
-      const arcAngle = Math.max(0.06, quantFrac * Math.PI * 2);
-      this.buffTimerArcMesh.geometry = new THREE.RingGeometry(
-        33.5,
-        37.2,
-        48,
-        1,
-        Math.PI / 2,
-        arcAngle
-      );
-    }
-
-    // Head-top world offset so the Fire Crown / Shield Halo tracks sitting vs standing & GLB cat heights!
-    const sit = this.currentSitAmount;
-    const isGlbCat =
-      p.breed === 'milky' ||
-      p.breed === 'maki' ||
-      p.breed === 'maodie' ||
-      p.breed === 'hana' ||
-      p.breed === 'mocha' ||
-      p.breed === 'coco' ||
-      p.breed === 'pico' ||
-      p.breed === 'didi' ||
-      p.breed === 'yolo' ||
-      p.breed === 'momo';
-    const breedScale = BREEDS[p.breed].scale;
-    const headFwd = isGlbCat ? 6 : 12 * (1 - sit * 0.45);
-    const headTopY = isGlbCat ? 55 * breedScale : 46 + sit * 10;
-    const hx = Math.cos(p.facingAngle) * headFwd;
-    const hz = Math.sin(p.facingAngle) * headFwd;
-
-    // Gentle rapid pulse warning in the final 3.5 seconds so both players anticipate expiry
-    const expiring = p.buffTimer <= 3.5;
-    const blink = expiring ? 0.42 + 0.58 * Math.abs(Math.sin(time * 12)) : 1.0;
-
-    if (p.activeBuff === 'zoomies') {
-      this.zoomiesGroup.visible = true;
-      this.shieldGroup.visible = false;
-
-      this.buffTimerArcMat.color.set('#ff9f1c');
-      this.buffTimerArcMat.opacity = 0.88 * blink;
-
-      // Animated blazing fire crown nestled right atop the cat's head!
-      this.zoomiesHeadFlame.position.set(hx, headTopY - 2, hz);
-      this.zoomiesHeadFlame.rotation.y = time * 1.6;
-      const flameIntensity = 0.82 + 0.18 * buffFrac;
-      this.zoomiesFlameTongues.forEach((tongue, idx) => {
-        const f = time * (13 + idx * 2.1) + idx * 1.37;
-        const stretchY = (0.86 + 0.24 * Math.sin(f)) * flameIntensity;
-        const swayXZ = 0.92 + 0.14 * Math.cos(f * 1.2);
-        tongue.scale.set(swayXZ, stretchY, swayXZ);
-      });
-      this.zoomiesFlameEmbers.children.forEach((em, idx) => {
-        const cycle = (time * 1.85 + idx * 0.25) % 1;
-        const ang = time * 3.5 + idx * 1.57;
-        const rad = 2.2 + Math.sin(cycle * Math.PI) * 4.5;
-        em.position.set(Math.cos(ang) * rad, 6 + cycle * 15, Math.sin(ang) * rad);
-        em.scale.setScalar((1 - cycle) * 1.05);
-      });
-
-      this.zoomiesGroundRing.rotation.y = time * 4.8;
-      const pulse = 1 + Math.sin(time * 11) * 0.06;
-      this.zoomiesGroundRing.scale.setScalar(pulse);
-
-      this.zoomiesRingA.rotation.z = time * 5.2;
-      this.zoomiesRingB.rotation.z = -time * 6.4;
-      this.zoomiesShards.rotation.y = time * 6.0;
-      this.zoomiesShards.children.forEach((child, idx) => {
-        child.position.y = 13 + (idx % 3) * 8 + Math.sin(time * 9 + idx * 1.4) * 3.5;
-        child.rotation.y = time * 7;
-      });
-
-      const baseOpacities = [0.72, 0.85, 0.68, 0.78, 0.9, 0.94, 0.98];
-      for (let i = 0; i < this.zoomiesMats.length; i++) {
-        this.zoomiesMats[i].opacity = (baseOpacities[i] ?? 0.75) * blink;
-      }
-    } else if (p.activeBuff === 'nine-lives') {
-      this.zoomiesGroup.visible = false;
-      this.shieldGroup.visible = true;
-
-      this.buffTimerArcMat.color.set('#64dfdf');
-      this.buffTimerArcMat.opacity = 0.9 * blink;
-
-      // Floating serene halo ring snugly above the cat's ears
-      this.shieldHeadHalo.position.set(
-        hx,
-        headTopY + 4 + Math.sin(time * 4.0) * 1.8,
-        hz
-      );
-      this.shieldHeadHalo.rotation.y = time * 2.2;
-      this.shieldHeadHalo.rotation.z = Math.sin(time * 2.6) * 0.12;
-
-      const blockFlash = clamp01(p.shieldBlockTimer / 0.28);
-      const breathe = 1 + Math.sin(time * 3.4) * 0.035 + blockFlash * 0.14;
-      this.shieldBubble.scale.set(1.06 * breathe, 0.94 * breathe, 1.06 * breathe);
-
-      this.shieldBubbleMat.color.set(blockFlash > 0.1 ? '#ffffff' : '#7ce8ff');
-      this.shieldBubbleMat.emissive.set(blockFlash > 0.1 ? '#ffe566' : '#0ea5e9');
-      this.shieldBubbleMat.emissiveIntensity = 0.45 + blockFlash * 1.35;
-      this.shieldBubbleMat.opacity = (0.28 + blockFlash * 0.34) * blink;
-
-      this.shieldRingA.rotation.z = time * 1.9;
-      this.shieldRingB.rotation.z = -time * 2.5;
-      this.shieldGems.rotation.y = time * 2.4;
-      this.shieldGems.children.forEach((gem, idx) => {
-        gem.position.y = 22 + Math.sin(time * 3.6 + idx * 1.57) * 6.5;
-        gem.rotation.y = time * 3.2;
-        gem.rotation.x = time * 2.1;
-      });
-
-      const baseOpacities = [0.72, 0.65, 0.55, 0.92, 0.92];
-      for (let i = 0; i < this.shieldBasicMats.length; i++) {
-        this.shieldBasicMats[i].opacity =
-          Math.min(1, (baseOpacities[i] ?? 0.7) + blockFlash * 0.28) * blink;
-      }
+    if (this.shieldArc.visible) {
+      const buffFrac = clamp01(p.shieldTimer / p.shieldDuration);
+      const blink = p.shieldTimer <= 3.5 ? expiryPulse : 1;
+      this.shieldArc.geometry.setDrawRange(0, Math.ceil(buffFrac * 96) * 6);
+      this.shieldArc.material.opacity = 0.9 * blink;
     }
   }
 
@@ -3779,7 +3356,7 @@ export class PlushCat3D {
   }
 
   public dispose(): void {
-    this.buffTimerArcMesh.geometry.dispose();
+    this.shieldVest.dispose();
     this.healPack.dispose();
     this.roombaProp.dispose();
     for (const rig of Object.values(this.glbRigs)) {

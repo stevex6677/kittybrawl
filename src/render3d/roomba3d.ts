@@ -134,7 +134,7 @@ export class Roomba3D {
 
   public update(engine: GameEngine, dt: number): void {
     for (const p of engine.players) {
-      const floorY = getArenaSurfaceY(engine.arena.id, p.pos.x, p.pos.y) + p.z + 1.5;
+      const floorY = getArenaSurfaceY(engine.arena, p.pos.x, p.pos.y) + p.z + 1.5;
 
       // Detect fresh bumper ram
       if (p.roombaBumpCount > this.lastBumpCount[p.id]) {

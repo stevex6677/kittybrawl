@@ -262,7 +262,7 @@ export class LaserPointer3D {
       }
     }
     if (!solid) {
-      const floorY = Math.max(p.laserDotZ, getArenaSurfaceY(engine.arena.id, d.x, d.y));
+      const floorY = Math.max(p.laserDotZ, getArenaSurfaceY(engine.arena, d.x, d.y));
       // Clear of rugs (the living-room rug top sits ~1.5 above the boards)
       outPos.set(d.x, floorY + 2.4, d.y);
       outNormal.set(0, 1, 0);
@@ -409,7 +409,7 @@ export class LaserPointer3D {
       // Hook radius ring on the floor around the dot
       rig.ring.visible = b.live;
       if (b.live) {
-        const floorY = getArenaSurfaceY(engine.arena.id, p.laserDot.x, p.laserDot.y);
+        const floorY = getArenaSurfaceY(engine.arena, p.laserDot.x, p.laserDot.y);
         rig.ring.position.set(p.laserDot.x, floorY + 1.9, p.laserDot.y);
         rig.ring.scale.setScalar(hookR);
         rig.ring.material.uniforms.uTime.value = time;

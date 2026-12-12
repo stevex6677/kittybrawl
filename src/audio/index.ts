@@ -31,11 +31,7 @@ const DEFAULT_VOLUMES: AudioVolumes = { master: 0.9, music: 0.55, sfx: 0.8, voic
 /** Per-arena floor surface, music track and ambience loop */
 const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: string }> = {
   courtyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
-  crossroads: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
-  pillars: { surface: 'wood', music: 'bedroom', ambience: 'bedroom' },
-  frost: { surface: 'snow', music: 'snowy-backyard', ambience: 'snowy-backyard' },
-  forge: { surface: 'wet-tile', music: 'laundry', ambience: 'laundry' },
-  docks: { surface: 'planks', music: 'fish-pier', ambience: 'fish-pier' },
+  kitchen: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
 };
 const FALLBACK_MUSIC = 'living-room';
 
@@ -380,6 +376,11 @@ export class SoundEffects implements SoundHooks {
       this.playOr('sfx/combat/scratch-hit', { x: ev.x }, synth.hit);
       this.play('sfx/combat/thump', { x: ev.x, volume: 0.55 });
       this.duck(4, 0.25);
+    } else if (cause === 'pan') {
+      this.playOr('sfx/combat/thump', { x: ev.x, rate: 0.84 }, synth.hit);
+      this.onSpringBounce(ev);
+    } else if (cause === 'dish') {
+      // The ceramic break is played once by the item's impact.
     } else if (cause === 'spring') {
       this.playOr('sfx/combat/spring-hit', { x: ev.x }, synth.hit);
     } else if (cause === 'hiss') {

@@ -1,5 +1,5 @@
 /**
- * Cat skills: one signature move per cat, unleashed by holding Special with a full skill meter.
+ * Cat skills: one signature move per cat, unleashed by holding Jump with a full skill meter.
  * Two styles: "planted" skills (Hairball Storm) root the caster for a few seconds; aura skills
  * (Scaredy Pee) run in the background for a while and the cat keeps fighting as usual.
  * Shared timeline data lives here so the engine (gameplay), the 3D rig (body animation) and the
@@ -41,7 +41,7 @@ export function skillWantsFullRoomCamera(kind: CatSkillKind | null): boolean {
   return kind === 'hairball-storm';
 }
 
-/** Planted skills lock the caster in place (no moving, no knockback, Special cancels them). */
+/** Planted skills lock the caster in place (no moving, no knockback, Jump cancels them). */
 export function isPlantedSkill(kind: CatSkillKind | null): boolean {
   return (
     kind === 'hairball-storm' ||
@@ -220,9 +220,9 @@ export function hissBeats(t: number): { puff: number; open: number; thrust: numb
 /**
  * Mocha's Scratcher Rampage: the gentle giant stands up on his hind legs, grows huge and pulls a
  * cardboard scratcher out from behind his back. While giant he waddles around upright and every
- * Paw swipe is a big two-handed scratcher swing (longer reach, wider arc, huge knockback); he is
- * too heavy to jump and barely gets pushed around. It ends with an overhead ground slam that
- * snaps the scratcher in half (press Special to slam early), then he shrinks back down.
+ * Paw swipe is a big two-handed scratcher swing (longer reach, wider arc, huge knockback).
+ * He can jump between surfaces and barely gets pushed around. The automatic finale waits for
+ * touchdown, snaps the scratcher in half on impact, then shrinks him back down.
  *
  * Timeline (seconds since the cast, `skillTimer`; the finale is relative to `skillDuration`):
  * 0.00–0.45  rear up onto the hind legs (planted)
@@ -239,13 +239,14 @@ export const SCRATCHER_RAMPAGE = {
   riseEnd: 0.95,
   finaleLen: 1.35,
   slamAt: 0.42,
+  slamWindup: 0.05,
   roarAt: 0.35,
   /** Visual size multiplier at full giant */
   growScale: 1.55,
   /** Hitbox radius multiplier at full giant */
   radiusScale: 1.3,
   /** Scratcher swing vs. normal claw swipe */
-  swingRange: 155,
+  swingRange: 145,
   swingAngle: 160,
   swingKnockback: 640,
   swingHitstun: 0.3,
@@ -325,7 +326,7 @@ export function rampageBeats(t: number, duration: number): RampageBeats {
   if (f >= 0) {
     roar = Math.max(roar, sm(R.slamAt - 0.12, R.slamAt, f) * (1 - sm(R.slamAt + 0.2, R.slamAt + 0.35, f)));
     raise = sm(0, 0.38, f) * (1 - sm(R.slamAt - 0.04, R.slamAt, f));
-    slam = sm(R.slamAt - 0.05, R.slamAt, f) * (1 - sm(0.72, 0.95, f));
+    slam = sm(R.slamAt - R.slamWindup, R.slamAt, f) * (1 - sm(0.72, 0.95, f));
     sinceSlam = f - R.slamAt;
     broken = f >= R.slamAt;
     const down = sm(0.8, 1.2, f);
@@ -346,12 +347,12 @@ export function rampageBeats(t: number, duration: number): RampageBeats {
  *   normal run). Hits from anyone do NOT snap them out of it.
  * - Slamming into a wall / solid furniture side after a proper run-up = CRASH: damage + a short
  *   daze (stars), and the run-up resets, so she has to lead them out and back in for the next one.
- * - Break free by mashing any button (Paw / Special / Dash / Jump). Freed cats ignore the dot
+ * - Break free by mashing any button (Paw / Spring / Dash / Jump). Freed cats ignore the dot
  *   for a couple of seconds.
- * - When it ends (time up, Special pressed, or Hana KO'd) still-hooked cats stand around for a
+ * - When it ends (time up, Jump pressed, or Hana KO'd) still-hooked cats stand around for a
  *   moment going "where'd it go?" — a free opening for her.
  * - Paw = flick: the dot darts ahead in a quick zip (great for yanking a cat into a wall).
- * - Hana is planted the whole time (takes damage, no knockback); Special ends it early.
+ * - Hana is planted the whole time (takes damage, no knockback); Jump ends it early.
  *
  * Timeline (seconds since the cast, `skillTimer`):
  * 0.00–0.50  sits up, pulls out the pointer and clicks it on (the dot zips out of the tip)

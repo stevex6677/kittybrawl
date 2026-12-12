@@ -1,8 +1,10 @@
+import { KitchenItems3D } from './kitchenItems3d';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine } from '../engine';
 import { BREEDS } from '../render/cat';
 import {
+  ArenaMap,
   BombEntity,
   BreakableBoxEntity,
   DartProjectile,
@@ -480,6 +482,7 @@ export class PropsAndVfx3D {
   private readonly balloonSlots: BalloonSlot[] = [];
   private readonly treatSlots: TreatSlot[] = [];
   private readonly boxSlots: BoxSlot[] = [];
+  private readonly kitchen = new KitchenItems3D();
   private readonly pushablePropSlots: PushablePropSlot[] = [];
   private readonly tomeSlots: TomeSlot[] = [];
   private readonly scratchRigs: ClawScratchRig[] = [];
@@ -498,10 +501,10 @@ export class PropsAndVfx3D {
   private readonly seenSlashes = new WeakSet<SlashEffect>();
   private readonly seenThrownDarts = new WeakSet<DartProjectile>();
   private prevPlayerHp: number[] = Array.from({ length: MAX_PLAYERS }, () => 100);
-  private currentArenaId = 'courtyard';
+  private arena!: ArenaMap;
 
   private surfaceY(x: number, y: number): number {
-    return getArenaSurfaceY(this.currentArenaId, x, y);
+    return getArenaSurfaceY(this.arena, x, y);
   }
 
   private readonly splashDomes: {
@@ -715,6 +718,7 @@ export class PropsAndVfx3D {
       p.mat.dispose();
     }
     this.puddles.length = 0;
+    this.kitchen.dispose();
     this.feeder3d.clearTransient();
   }
 
@@ -726,7 +730,7 @@ export class PropsAndVfx3D {
     throwInfos: ActiveCatThrowInfo[],
     onBalloonSplashCat?: (playerId: PlayerId) => void
   ): void {
-    this.currentArenaId = engine.arena.id;
+    this.arena = engine.arena;
     this.updateSprings(engine, simDt, time, throwInfos);
     this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
     this.updateTreatSticks(engine.treats, time);
@@ -737,6 +741,7 @@ export class PropsAndVfx3D {
       time
     );
     this.updateBreakableBoxes(engine.boxes, time);
+    this.kitchen.update(engine, this.root);
     this.updatePushableProps(engine.pushableProps, time);
     this.updateTomes(engine.tomes, time);
     this.detectAndSpawnSplashes(engine, onBalloonSplashCat);

@@ -184,7 +184,7 @@
                         <button id="btn-telemetry" class="gm-switch" type="button" role="switch" aria-checked="false"></button>
                       </div>
                       <div class="opt-row">
-                        <div class="opt-label">Test Mode<small>Sandbox panel to switch cats, set HP, energy &amp; tomes</small></div>
+                        <div class="opt-label">Test Mode<small>Switch maps, add players or AI, and adjust cats, HP &amp; energy</small></div>
                         <button id="btn-test-mode" class="gm-switch" type="button" role="switch" aria-checked="false"></button>
                       </div>
                       <div class="opt-row opt-row-buttons">
@@ -212,18 +212,32 @@
             <div class="test-panel-header">
               <div class="test-panel-title">
                 <span class="test-badge">TEST</span>
-                <div class="test-player-tabs">
-                  <button type="button" class="test-tab active" id="test-tab-p1" data-pid="0">P1</button>
-                  <button type="button" class="test-tab" id="test-tab-p2" data-pid="1">P2</button>
-                </div>
+                <span id="test-summary"></span>
               </div>
               <div class="test-panel-actions">
+                <button type="button" class="test-icon-btn" id="btn-test-dock" title="Move panel to the other side">↔</button>
                 <button type="button" class="test-icon-btn" id="btn-test-collapse" title="Collapse / Expand">▾</button>
                 <button type="button" class="test-icon-btn" id="btn-test-close" title="Disable Test Mode">✕</button>
               </div>
             </div>
 
             <div class="test-panel-body" id="test-panel-body">
+              <div class="test-row">
+                <label class="test-label" for="test-arena">Map</label>
+                <select id="test-arena" class="test-select"></select>
+                <button type="button" class="test-chip" id="test-restart">↻ Restart</button>
+              </div>
+              <div class="test-row test-roster">
+                <span class="test-label">Players</span>
+                <button type="button" class="test-chip" id="test-add-human">+ Human</button>
+                <button type="button" class="test-chip" id="test-add-ai">+ AI</button>
+                <button type="button" class="test-chip" id="test-remove">Remove</button>
+              </div>
+              <div class="test-player-tabs" role="group" aria-label="Select a player"></div>
+              <div class="test-row">
+                <label id="test-control-label" class="test-label" for="test-control">Control</label>
+                <select id="test-control" class="test-select"></select>
+              </div>
               <div class="test-row test-cats-row">
                 <span class="test-label">Cat</span>
                 <div class="test-cat-grid" id="test-cat-grid" role="group" aria-label="Switch cat breed"></div>
@@ -260,7 +274,7 @@
                   <button type="button" class="test-tome-btn healing-pack" data-test-tome="healing-pack">✚ Healing Pack</button>
                   <button type="button" class="test-tome-btn spawn" id="btn-test-spawn-tome" title="Drop a Meowgic Tome in front of the selected cat">📖 Drop</button>
                   <button type="button" class="test-tome-btn clear" id="btn-test-clear-buffs" title="Clear active buff &amp; Healing Pack">✕ Clear</button>
-                  <button type="button" class="test-tome-btn skill" id="btn-test-fill-skill" title="Fill the selected cat's skill meter (then hold Special)">🌀 Fill Skill</button>
+                  <button type="button" class="test-tome-btn skill" id="btn-test-fill-skill" title="Fill the selected cat's skill meter (then hold Jump)">🌀 Fill Skill</button>
                   <button type="button" class="test-tome-btn feeder" id="btn-test-trigger-feeder" title="Trigger the Automatic Feeder dispense sequence now">🥣 Feeder</button>
                 </div>
               </div>

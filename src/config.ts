@@ -23,12 +23,12 @@ export const GESTURE_CONTROL_ENABLED = false;
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
   energyDrainMinutes: 1.5,
-  energyMinPct: 60,
+  energyMinPct: 75,
 
-  // Cat Treat Sticks (one-time per round, non-respawnable) & Automatic Feeder
+  // Cat Treat Sticks & Automatic Feeder
   maxTreats: 2,
   treatEnergyAmount: 60,
-  treatEatRate: 10,
+  treatEatRate: 20,
   feederInterval: 30,
   feederPortionAmount: 60,
   feederMaxFood: 240,
@@ -47,6 +47,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   dashDuration: 0.14,
   dashCooldown: 1.1,
   dashEnergyCost: 8,
+  dashSkillGainPerEnergy: 0.625, // 8 Energy per full Dash grants 5 skill meter points.
 
   // Jump
   jumpVelocity: 430,
@@ -69,6 +70,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   dartCount: 1,
   dartBounces: 1,
   dartAimAssistAngle: 22,
+  dartPrecisionAssistAngle: 12,
   dartHomingTurnRate: 75,
 
   // Cat Skills
@@ -89,7 +91,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   hissDamage: 15,
   hissReverseDuration: 6,
   rampageDuration: 10,
-  rampageSwingDamage: 36,
+  rampageSwingDamage: 32,
   rampageSlamRadius: 170,
   rampageSlamDamage: 22,
   laserDuration: 6,
@@ -119,7 +121,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   maxBombs: 3,
 
   // Meowgic Tomes, Breakable Floor Boxes & Pushable Furniture Props
-  tomeBuffDuration: 20,
+  tomeBuffDuration: 10,
   tomeZoomiesBonusPct: 30,
   tomeHealPackAmount: 50,
   tomeHealRate: 5,
@@ -179,8 +181,8 @@ function createDefaultGamepadBindings(): PlayerBindings['gamepad'] {
     brake: 6, // ZL / LT (disabled by default)
     dash: 0, // B (Bottom / South)
     melee: 1, // A (Right / East): tap = swipe, hold = lick (eat / groom-heal)
-    dart: 2, // Y (Left / West): tap = toy spring, hold = cat skill
-    jump: 3, // X (Top / North)
+    dart: 2, // Y (Left / West): tap = toy spring, hold = precision aim
+    jump: 3, // X (Top / North): tap = jump, hold = cat skill
   };
 }
 
@@ -353,7 +355,7 @@ export function loadInputBundle(): InputSettingsBundle {
     }
 
     // Migrate from v4: keep player device assignment, stick rotation & keyboard presets,
-    // and upgrade legacy default face buttons (dash:0, jump:1, melee:2, dart:3) to the new defaults (A=melee, B=dash, Y=special, X=jump).
+    // and upgrade legacy default face buttons (dash:0, jump:1, melee:2, dart:3) to the new defaults (A=melee, B=dash, Y=spring, X=jump).
     const v4Raw = localStorage.getItem(LEGACY_BINDINGS_V4_KEY);
     if (v4Raw) {
       const parsed = JSON.parse(v4Raw) as Partial<InputSettingsBundle>;

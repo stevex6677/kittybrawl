@@ -118,7 +118,7 @@ export class Hissteria3D {
       // Fast out of the mouth, easing as it reaches the edge
       const sweep = 1 - Math.pow(1 - u, 2.2);
       const fade = 1 - Math.max(0, (w.timer - HISSTERIA.waveTime) / Math.max(0.01, w.duration - HISSTERIA.waveTime));
-      const y = Math.max(w.z, getArenaSurfaceY(engine.arena.id, w.pos.x, w.pos.y)) + 1.2;
+      const y = Math.max(w.z, getArenaSurfaceY(engine.arena, w.pos.x, w.pos.y)) + 1.2;
       mesh.visible = true;
       mesh.position.set(w.pos.x, y, w.pos.y);
       // Floor y maps to world +Z; turn the plane's +X onto the facing direction
