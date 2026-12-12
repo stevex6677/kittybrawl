@@ -153,7 +153,7 @@ Each clip is posed every frame with the IK rig, and each deform bone's local tra
 
 ### Runtime (`src/render3d/clipLayer.ts`, `catGlbRig.ts`)
 
-`QuadrupedGlbProfile.clips` opts a rig into keyframed clips. `MILKY_PROFILE` is currently the only user. The procedural pose is computed first; then `BoneClipLayer` samples the clips' track interpolants (no `AnimationMixer`) and slerps them onto the bones:
+`QuadrupedGlbProfile.clips` opts a rig into keyframed clips. `MILKY_PROFILE` and `DIDI_PROFILE` (§10b) use it. The procedural pose is computed first; then `BoneClipLayer` samples the clips' track interpolants (no `AnimationMixer`) and slerps them onto the bones:
 
 - **Locomotion.** The walk/trot/gallop loops share one phase. Each neighbouring pair cross-fades between 15% and 55% of the way from one authored speed to the next. The phase advances by `distance / blended stride`, so planted paws don't skate. The weight is the procedural gait amplitude, which already fades out for jumps, eating, sitting, the Hairball Storm and so on. The turn lean and steering glance are re-applied on top of the clip.
 - **Sitting.** `sit_idle` is weighted by the sit amount, except while moving, eating, grooming, vomiting, airborne or in other skill poses. The procedural upright sit is still used during the 0.27 s sit-down blend and for the seated Hairball Storm.
@@ -466,14 +466,14 @@ As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input
 
 ---
 
-## 10. Didi (Eighth Stylized Real-Life Cat — Bicolor Devon Rex)
+## 10. Didi (Eighth Real-Life Cat — Bicolor Devon Rex; v1 Stylized, Replaced In-Game by v8, See §10b)
 
-**Didi** (德文猫 / 德文卷毛猫) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/didiGlb.ts`), preserving the owner photo's oversized bat-like Devon Rex ears, large round slate-blue-grey eyes, crisp white inverted-V muzzle blaze, baby-pink nose, wavy espresso-black rex coat, white chest bib, and four plump white mittens.
+**Didi v1** (德文猫 / 德文卷毛猫) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/didiGlb.ts`), preserving the owner photo's oversized bat-like Devon Rex ears, large round slate-blue-grey eyes, crisp white inverted-V muzzle blaze, baby-pink nose, wavy espresso-black rex coat, white chest bib, and four plump white mittens.
 
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/didi/didi_ref.jpg`
 - **Stylized concept & cutout:** `references/cats/didi/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/didi/preprocessed/didi_v1_padded.png`, `1018×1018`).
-- **Portrait:** `public/models/didi-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `milky-portrait.png`, `coco-portrait.png`, and `pico-portrait.png`).
+- **Portrait (v1, replaced):** the original `350×300` plush render; `didi-portrait.png` is now the v8 render (§10b).
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
@@ -481,7 +481,7 @@ As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input
 | **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25f20-87d9-7671-89f3-e370ad09854c` | **Rigged Model ID:** `01a25f21-140c-7677-aca1-9943275700f7` |
 | **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "didi"` | `01a25f21-4a64-7950-a38a-cb514b5e679c` | **Export ID:** `01a25f21-6667-7eab-b15e-64b3539a6596` (Meshopt `.glb`, downloaded to `public/models/didi.glb`) |
 
-### Asset & Rig Specifications (`public/models/didi.glb`, `src/render3d/didiGlb.ts`)
+### v1 Asset & Rig Specifications (`public/models/didi.glb`, kept in the repo but no longer loaded)
 - **File & Geometry:** `2.0 MB` (`2,143,324` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25f21-4a64-7950-a38a-cb514b5e679c`), `23,959` vertices, `26,124` triangles, `42` bones, no baked clips.
 - **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.756]` (Devon Rex ear tips `0.732`, tail tip `0.756`), `Z ∈ [-0.212, +0.212]` (ear/cheek half-width `0.212`, sleek torso `0.149`); already faces **`+X`** (`rotY = 0`).
 - **Scale & Shading Tuning:** `DIDI_LOCAL_SCALE = 59` (with `BREEDS.didi.scale = 1.0`, matching sleek Milky's height with a slimmer Devon Rex build), `DIDI_KO_LIFT = 0.162 * 59`, `sitFrontReach = 0.19`, `sitDrop = 0.24`, `bodyPivotY = 0.38`, `koPivotDrop = 0.32`, dielectric roughness `0.82`, warm linear albedo lift `RGB(1.36, 1.32, 1.28)` so her dark wavy espresso-black coat stays readable without blowing out the snow-white blaze, chest bib, or four mittens, `disableMipmaps: true`. The head is plump and spherical in side profile (`depth/width = 0.824`), so no `faceRound` override is required.
@@ -491,6 +491,43 @@ As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input
   - Front legs (`bone_20..23` FL `-Z`, `bone_24..27` FR `+Z`) are 4-bone `[scapula, shoulder, elbow, wrist]` chains omitting a terminal toe bone (mitten vertices are skinned to `bone_23` / `bone_27` at `y = 0.0522`), resolved via `virtualTipOffset: [0.05, -0.0522, ±0.002]`.
   - Hind legs (`tripo1_Left_Limb_0..3` HL `-Z`, `tripo0_Right_Limb_0..3` HR `+Z`) are complete symmetric 4-bone chains.
   - Tail (`tripoTail_0..4`) is a clean 5-bone chain parented to `tripoRoot`. Its unused child `bone_41` accidentally received stray skin weights on 117 left-ear vertices (`~0.81` model units away), so `DIDI_PROFILE.stripRemoteBoneWeights` strips `bone_41` influence beyond `0.35` model units and renormalizes the remaining ear weights on template load.
+
+---
+
+## 10b. Didi v8 — Photoreal Mesh + Standard Skeleton + Keyframed Clips (Current In-Game Model)
+
+Since 2026-12, in-game Didi loads **`public/models/didi-anim.glb`**, built with the Milky v8 pipeline (§3b, [cat-keyframe-rig-playbook.md](cat-keyframe-rig-playbook.md)). The v1 plush `didi.glb` stays in the repo unused. `didi-portrait.png` was re-rendered from the v8 model (still a static PNG on the Choose Your Cats card). Work folder: `references/cats/didi/blender/` (gitignored).
+
+### Mesh
+1. **Concept** (Nano Banana via agy, prompt in `references/cats/didi/concepts/v8/prompt.txt`): Didi standing in the neutral rig pose (legs apart, tail straight out, head forward), no collar, no whiskers. Inputs: `didi_ref.jpg` for identity, Milky's `milky_v8a_front25.png` for pose/camera only. Three angles were made; `didi_v8a_front25.png` was used.
+2. **Tripo HD v3.5** image-to-model (`face_limit` 50,000, 4K PBR, `delight`), task `01a2687e-d88b-7ce5-afb7-beca76f6b59e`, model `01a26880-0445-7255-8e91-0be0093d26c5`, export `01a26881-dc84-7b0e-97bc-83156d11588a`.
+3. **Rest pose** (`scripts/v8_01_rest_pose.py`, ear tips at `z = 0.92`): welded 28,653 → 24,980 verts, torso yaw −19.9°, head straightened 49.4° → 0.2°.
+4. **Whiskers** (`scripts/v8_01b_dewhisker.py`): HD v3.5 sculpted muzzle and brow whiskers again. Same shape-diameter scan as Maodie/Mocha (thin `< 0.012`, ≥ 2 thin verts per face), done in Blender on the rest mesh before rigging, with two extra rules because Didi's eyelid rims and big ear sheets are thin too:
+   - a patch is removed only if it **protrudes** more than 0.015 from the nearest non-thin vertex (whisker tips do, eyelids don't);
+   - large patches centred above `z = 0.775` (the brow tufts, which lie flatter) are removed too; the ear region above `z = 0.84` is not scanned.
+   - 1,824 faces removed, then `scripts/v8_01d_islands.py` deleted 13 small loose fragments (171 verts). Short white brow stubs remain; they read like her real white eyebrow whiskers.
+5. **Forequarter straightening** (`scripts/v8_01c_unbend.py`): the concept cat turned her chest toward the camera, so from the mid-back forward the body (chest, head and both front paws) drifted 6 cm to her right. A lateral shear `y += 0.06 · smoothstep(−0.06, 0.20, x)` puts the midline within ±5 mm along the whole body and keeps the legs vertical.
+6. **Left/right symmetry** (`scripts/v8_01e_symmetrize.py`): the concept only shows Didi's right side, so Tripo invented her left. The halves came out clearly different: the white bib was wide on her right and a thin strip on her left, the face halves differed, the front right leg stood 9 cm behind the left, and the tail curved right. The script:
+   - measures the centre line per 2 cm slice (body: middle of the extent above `z = 0.45`; tail: cross-section centroid), smooths it, and shears it onto `y = 0`;
+   - snaps vertices within 3 mm of the plane onto it (otherwise the cut slices faces into ~430 slivers along the belly, which stretched 100×+ in the stress poses);
+   - runs `bmesh.ops.symmetrize`, keeping the right half (`--keep R`, the side the concept showed). Mirrored faces keep their loop UVs, so the texture mirrors with the geometry and nothing is re-baked;
+   - merges doubles and dissolves degenerate faces (0.6 mm), collapses midline edges shorter than 0.3 × the median edge, and recalculates normals. **Without this clean-up, Blender's bone heat fails** ("failed to find solution for one or more bones", every vertex group empty).
+   - The pre-symmetry mesh is kept as `src/v8/didi_v8_rest_asym.blend`; rerun with `--src v8/didi_v8_rest_asym.blend --out v8/didi_v8_rest.blend`. Result: 24,463 verts, 48,541 faces.
+
+### Rig, weights, clips
+- **Joints:** `didi_v8_joints()` / `tail_points_didi_v8()` in `kb_skeleton.py`. Didi's proportions came out almost the same as Milky v8 (torso top ~0.75, belly ~0.31, rump −0.57, nose x 0.62, shoulder→wrist 0.39 vs 0.40), so Milky's placement rules carried over directly. After the symmetry step the joints are mirrored too (R side written out, L = `mirror()`); both front paws are at `x ≈ 0.20`.
+- **Ears:** the default ear capsule (0.03 / 0.05) left the outer half of each big Devon Rex ear on the head bone, so `03_weights.py` now takes `--ear-cap`, default `0.075,0.11`.
+- **Stress test** (`edges_over_2.5x`, Didi / Milky v8): sit 178 / 406, swat 1,304 / 1,493, stand 385 / 872, head turn 19 / 141, tail 1 / 0. The clips' worst frames: swat_L 770 vs swat_R 771 (symmetric).
+- **Clips:** Milky's `05_clips.py` with `FRONT_X = 0.22`, `HIND_X = −0.41`, `BODY_PIVOT = (−0.13, 0, 0.61)`; gait timings, sweeps, sit and swat keys unchanged. Strides/speeds therefore equal Milky's (`walk 0.3438 / 0.4911`, `trot 0.5435 / 1.3043`, `gallop 1.0 / 3.3333`).
+- **Export:** `3.9 MB` (meshopt + quantized), ~27k vertices, 48,541 triangles, 4096² base colour + normal, 6 clips.
+
+### Profile (`src/render3d/didiGlb.ts`)
+`DIDI_LOCAL_SCALE = 47` (ear tips 0.92 × 47 = 43.2 local units, the same in-game height as v1's 0.732 × 59), `koLift 0.19 × 47`, albedo lift `(0.94, 0.92, 0.94)` (keeps the coat dark espresso instead of chestnut), roughness 0.86, `normalScale` 0.9, and Milky's v8 sit / KO / nose / clip settings. No `rotY` / `headRestYaw` / `stripRemoteBoneWeights`.
+
+### Verified
+- Engine contact sheets (`dev-harness/anim-shot.mjs`, `cat=didi`): stand, sit, sit-down, walk/trot/gallop, swat L/R standing and running, eat (tongue at the mouth), groom, jump, KO.
+- Real match (`dev-harness/game-shot.mjs`, `PORT=…`): Didi vs AI, movement, swats and the Space Heater placement (reach down, click on, bask sitting in the ring), no console errors.
+- Portrait framing: `dist = 188`, `ty = 39.3`, `elev = 8`, `exp = 0.95` (ear tips `y = 52`, paws `y = 574`). Didi sits taller than Milky because of her ears, so Milky's framing crops her.
 
 ---
 
