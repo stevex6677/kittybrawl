@@ -412,7 +412,7 @@ As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input
 
 ## 8. Coco (Sixth Stylized Real-Life Cat — Seal Bicolor Ragdoll)
 
-**Coco** replaces the procedural `ragdoll` slot using the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/cocoGlb.ts`). Saved player selections referencing `'ragdoll'` transparently migrate to `'coco'` in `src/ui/pauseMenu.ts`, and `GameEngine.breeds` defaults to `['milky', 'coco']`.
+**Coco** replaces the procedural `ragdoll` slot using the shared `QuadrupedGlbRig` base (`src/render3d/cocoGlb.ts`). Saved player selections referencing `'ragdoll'` transparently migrate to `'coco'` in `src/ui/pauseMenu.ts`, and `GameEngine.breeds` defaults to `['milky', 'coco']`.
 
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/coco/coco_ref.jpg`
@@ -521,9 +521,19 @@ As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input
 
 ---
 
-## 12. Momo (Tenth Stylized Real-Life Cat — Classic Silver Tabby American Shorthair)
+## 12. Momo (Classic Silver Tabby American Shorthair)
 
-**Momo** replaces the procedural `american-shorthair` slot using the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/momoGlb.ts`). Saved player selections referencing `'american-shorthair'` transparently migrate to `'momo'` in `src/ui/pauseMenu.ts`, while `src/audio/index.ts` retains `'american-shorthair'` as the string key for `VOICE_FALLBACK_BREED` so existing voice clips in `public/audio/cats/american-shorthair/` continue working for all breeds.
+**Momo** replaces the procedural `american-shorthair` slot using the shared `QuadrupedGlbRig` base (`src/render3d/momoGlb.ts`). Saved player selections referencing `'american-shorthair'` transparently migrate to `'momo'` in `src/ui/pauseMenu.ts`, while `src/audio/index.ts` retains `'american-shorthair'` as the string key for `VOICE_FALLBACK_BREED` so existing voice clips in `public/audio/cats/american-shorthair/` continue working for all breeds.
+
+### In-game model (`public/models/momo-anim.glb`)
+
+Momo uses Milky's standard Blender skeleton with independent joint placement and weights. Both profiles use `src/render3d/standardCatSkeleton.ts`. The separate legs on the original Momo mesh allowed us to retain its flank markings. The rebuild reshapes the head, chest, limbs and tail, projects facial landmarks from the seated photo onto the original UVs and adds tapered whiskers. The second pass uses the generated standing reference in `references/cats/momo/concepts/v2/momo-standing.png` for proportions and flank texture. The single real photo only shows a seated front view. Side markings and tail length are inferred. The model faces +X at local scale 46. Its seven tail bones span 0.634 model units, down from 0.880 in the first pass. Match the resting pitch offsets in `momoGlb.ts` to the start of the Blender `sit_down` clip.
+
+- `sit_down` tracks sit progress in both directions. The front paws step back in sequence and the tail curves around the left haunch. The five-second `sit_idle` loop takes over near the end.
+- `walk`, `trot` and `gallop` cover 0.3125, 0.5 and 0.9333 model units per cycle. Keep the gait metadata in `momoGlb.ts` synchronized with the Blender bake.
+- `swat_L` and `swat_R` use the same attack timing as Milky. The selection card still uses the original static portrait.
+
+The ignored source folder is `references/cats/momo/blender/` in the worktree and `references/cats/momo/blender-v2/` in the main checkout, where the first pass remains archived separately. Run `npm ci --prefix tools` there, then `bash rebuild.sh all` to rebuild from the decoded mesh and photo. Run `bash rebuild.sh` to rebake only the animations and export. The scripts use Blender 5.3 on macOS.
 
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/momo/momo_ref.jpg`
@@ -536,7 +546,7 @@ As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input
 | **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a25f21-80c2-7a35-add4-b6ebf07f3d1f` | **Rigged Model ID:** `01a25f21-c94f-7c80-b170-d3168c885964` |
 | **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "momo"` | `01a25f22-2fc3-7d82-a6f1-50fe95d18d88` | **Export ID:** `01a25f22-4fe3-72b2-8a67-35048d2b84c3` (Meshopt `.glb`, downloaded to `public/models/momo.glb`) |
 
-### Asset & Rig Specifications (`public/models/momo.glb`, `src/render3d/momoGlb.ts`)
+### Original mesh and retired auto-rig (`public/models/momo.glb`)
 - **File & Geometry:** `2.6 MB` (`2,729,540` bytes), `KHR_mesh_quantization` + `EXT_meshopt_compression`, 1 skinned mesh (`tripo_node_01a25f22-2fc3-7d82-a6f1-50fe95d18d88`), `23,883` vertices, `25,198` triangles, `52` bones, no baked clips.
 - **Rest Bounding Box & Orientation:** `X ∈ [-0.500, +0.500]` (len `1.000`), `Y ∈ [0, 0.807]` (ear tips `0.710`, tail tip `0.807`), `Z ∈ [-0.188, +0.188]` (chubby cheek half-width `0.188`, torso `0.146`); already faces **`+X`** (`rotY = 0`).
 - **Scale & Shading Tuning:** `MOMO_LOCAL_SCALE = 60` (with `BREEDS.momo.scale = 1.02`, matching Milky's agile stature with classic American Shorthair plush cheeks), `MOMO_KO_LIFT = 0.178 * 60`, `sitFrontReach = 0.20`, `sitDrop = 0.25`, `bodyPivotY = 0.36`, `koPivotDrop = 0.33`, dielectric roughness `0.82`, linear albedo lift `RGB(1.12, 1.12, 1.12)` (keeps the frosty silver-white chest and paws crisp while keeping the high-contrast charcoal classic bull's-eye flank swirls bold under ACES Filmic), `disableMipmaps: true`. The generated head is already plump and spherical (`depth/width = 1.005`), so no `faceRound` override is needed.

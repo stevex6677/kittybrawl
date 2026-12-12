@@ -104,6 +104,8 @@ export interface QuadrupedVomitSit {
 export interface QuadrupedClipSet {
   /** Looping seated idle, blended in by the sit amount. */
   sit?: string;
+  /** Optional stand-to-sit clip, scrubbed in either direction by the sit amount. */
+  sitDown?: string;
   /**
    * Locomotion loops in ascending speed. `stride` is the ground distance one cycle covers and `speed`
    * the speed it was authored at (model units, model units / s). Playback advances by distance
@@ -218,6 +220,8 @@ export interface QuadrupedGlbProfile {
    * when the shoulders end up higher than the front legs can reach and the front paws float.
    */
   sitPitch?: number;
+  /** Resting pitch offsets in radians, from tail base to tip in bones.tail order. */
+  idleTailPitch?: readonly number[];
   /**
    * Optional lift (model units, default 0) of the hind paw targets while sitting. A sitting cat's
    * hind feet lie flat, so raise this when the foot/heel mesh sinks into the floor (or use a
@@ -2767,6 +2771,14 @@ export class QuadrupedGlbRig {
       0
     );
 
+    const idlePitch = this.profile.idleTailPitch;
+    if (idlePitch) {
+      const relaxed = 1 - Math.max(amp, air, sit, crouch, eat, vomit, scared, tailUp);
+      for (let i = 0; i < idlePitch.length; i++) {
+        this.rot(B.tail[i], relaxed * idlePitch[i], 0, 0);
+      }
+    }
+
     // -------------------------------------------------------------------------
     // E. Leg IK: planted stance, arcing swing, posture & airborne tucks
     // -------------------------------------------------------------------------
@@ -2965,11 +2977,20 @@ export class QuadrupedGlbRig {
         }
       }
       // Seated idle loop
-      const wSit =
-        sit * (1 - amp) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - pSquat) * (1 - hPuff) *
+      const sitWeight =
+        (1 - amp) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - pSquat) * (1 - hPuff) *
         (1 - yPuff) * (1 - lSit) * (1 - rStand) * (1 - hStalk);
-      if (cs.sit && wSit > 1e-3) {
-        layer.apply([{ name: cs.sit, t: inp.time + inp.playerId * 1.7, w: 1, loop: true }], wSit);
+      if (cs.sit && sitWeight * sit > 1e-3) {
+        const idle = { name: cs.sit, t: inp.time + inp.playerId * 1.7, w: 1, loop: true };
+        if (cs.sitDown && sit < 1 && layer.has(cs.sitDown)) {
+          // The transition already contains the full pelvis drop and foot placement.
+          // Fade in from standing, then let the idle glance take over as the cat settles.
+          idle.w = smoothstep(0.76, 1, sit);
+          const down = { name: cs.sitDown, t: sit * layer.duration(cs.sitDown), w: 1 - idle.w, loop: false };
+          layer.apply([down, idle], smoothstep(0, 0.12, sit) * sitWeight);
+        } else {
+          layer.apply([idle], sit * sitWeight);
+        }
       }
       // Paw swat: the striking leg fully, the body mostly, the other legs only when standing still
       const swat = cs.swat;
