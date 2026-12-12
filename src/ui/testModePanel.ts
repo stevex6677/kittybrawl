@@ -1,23 +1,48 @@
+import { AiManager } from '../ai';
+import { ARENA_MAPS, getArenaVariants } from '../arena';
+import { InputManager } from '../input/inputManager';
 import { GameEngine, MAX_ENERGY } from '../engine';
 import { BREED_ORDER, BREEDS } from '../render/cat';
 import { BREED_SKILLS, SKILL_NAMES } from '../skills';
 import { readStorage, writeStorage } from '../storage';
-import { CatBreed, CatBuffKind, PlayerId } from '../types';
+import { AiDifficulty, CatBreed, CatBuffKind, InputDeviceSelection, MAX_PLAYERS, PlayerId } from '../types';
 import { byId, setSwitch } from './dom';
-import { getPlayerColor } from './players';
+import { getSideColor } from './players';
 
 const TEST_MODE_STORAGE_KEY = 'kitty_brawl_test_mode';
 
-/**
- * Floating sandbox bar for playtesting: switch cats, set a player's HP/energy, grant tomes.
- * Enabled from the pause menu (persisted) or with the `?test=1` URL param.
- */
+interface TestSlot {
+  breed: CatBreed;
+  ai: AiDifficulty | null;
+  device: InputDeviceSelection;
+  keyboardPinned?: boolean;
+}
+
+export function isTestModeUrl(url: URL): boolean {
+  const shortcut = /^test(?:%20|[ +_-])?mode$/i;
+  const path = url.pathname.replace(/\/+$/, '').split('/').pop() ?? '';
+  return shortcut.test(path) || shortcut.test(url.hash.slice(1)) ||
+    url.searchParams.get('test') === '1' ||
+    Array.from(url.searchParams).some(([key, value]) =>
+      shortcut.test(key) && ['', '1', 'true'].includes(value));
+}
+
 export class TestModePanel {
   private readonly panel = byId('test-mode-panel');
   private readonly menuSwitch = byId<HTMLButtonElement>('btn-test-mode');
   private readonly tabsHost = document.querySelector('#test-mode-panel .test-player-tabs') as HTMLElement;
   private tabs: HTMLButtonElement[] = [];
-  private lastPlayerCount = 0;
+  readonly directEntry = isTestModeUrl(new URL(window.location.href));
+  private readonly maps = ARENA_MAPS.flatMap(getArenaVariants);
+  private readonly mapSelect = byId<HTMLSelectElement>('test-arena');
+  private readonly control = byId<HTMLSelectElement>('test-control');
+  private readonly addHuman = byId<HTMLButtonElement>('test-add-human');
+  private readonly addAi = byId<HTMLButtonElement>('test-add-ai');
+  private readonly remove = byId<HTMLButtonElement>('test-remove');
+  private readonly summary = byId('test-summary');
+  private controlDevices: InputDeviceSelection[] = [];
+  private rosterDirty = true;
+  private lastMap?: GameEngine['arena'];
   private readonly btnCollapse = byId<HTMLButtonElement>('btn-test-collapse');
   private readonly btnClose = byId<HTMLButtonElement>('btn-test-close');
   private readonly catGrid = byId('test-cat-grid');
@@ -29,6 +54,7 @@ export class TestModePanel {
   private readonly energyVal = byId('test-energy-val');
 
   private enabled: boolean;
+  private inArena = false;
   private collapsed = false;
   private selectedPid: PlayerId = 0;
   private lastSyncedPid: PlayerId = -1;
@@ -36,9 +62,13 @@ export class TestModePanel {
   private draggingHp = false;
   private draggingEnergy = false;
 
-  constructor(private readonly engine: GameEngine) {
-    const urlTest = new URLSearchParams(window.location.search).get('test');
-    this.enabled = urlTest === '1' || readStorage(TEST_MODE_STORAGE_KEY) === '1';
+  constructor(
+    private readonly engine: GameEngine,
+    private readonly input: InputManager,
+    private readonly ai: AiManager
+  ) {
+    this.enabled = this.directEntry || readStorage(TEST_MODE_STORAGE_KEY) === '1';
+    this.bindSandbox();
 
     this.menuSwitch.addEventListener('click', () => {
       this.setEnabled(!this.enabled);
@@ -53,11 +83,190 @@ export class TestModePanel {
       this.applyVisibility();
       this.btnCollapse.blur();
     });
-    this.rebuildTabs();
     this.buildCatGrid();
     this.bindSliders();
     this.bindQuickActions();
     this.applyVisibility();
+  }
+
+  public isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  public startSolo(): void {
+    // Apply the initial map before the roster resets the round.
+    this.engine.arena = this.maps.find(m => m.id === 'courtyard' && m.size === 'medium')!;
+    this.applyRoster([{
+      breed: this.engine.players[0].breed,
+      ai: null,
+      device: { kind: 'unassigned' },
+    }], 0);
+  }
+
+  private roster(): TestSlot[] {
+    return this.engine.players.map(p => ({
+      breed: p.breed,
+      ai: this.ai.getDifficulty(p.id),
+      device: this.input.getPlayerDevice(p.id),
+      keyboardPinned: this.input.getBindings()[p.id].keyboardPinned,
+    }));
+  }
+
+  private applyRoster(slots: TestSlot[], selected: number): void {
+    // Rebuild the round so removed IDs never remain in projectile owners, grabs or AI targets.
+    // Mirror team play in the sandbox, keeping the first slot on Red.
+    this.engine.setTeams(slots.length > 1 ? slots.map((_, id) => id % 2 === 0 ? 0 : 1) : null);
+    slots.forEach((slot, id) => this.engine.setBreed(id, slot.breed));
+    this.engine.setPlayerCount(slots.length);
+    this.input.setActiveSlotCount(slots.length);
+    slots.forEach((slot, id) => this.assign(id, slot.device, !!slot.keyboardPinned));
+    this.ai.setTestRoster(slots.map(slot => slot.ai));
+    this.setInArena(true);
+    this.selectedPid = selected;
+    this.update();
+  }
+
+  public setInArena(active: boolean): void {
+    this.inArena = active;
+    this.syncGamepadRouter();
+  }
+
+  private syncGamepadRouter(): void {
+    this.input.setGamepadRouter(this.inArena && this.enabled ? this.routeDevices : null);
+  }
+
+  private assign(id: PlayerId, device: InputDeviceSelection, pinKeyboard = true): void {
+    this.input.assignDevice(id, device, { rumble: false, persist: false, pinKeyboard });
+  }
+
+  // Keep live controllers and explicit keyboard choices. AI and unused slots don't reserve devices.
+  private routeDevices = (): void => {
+    const devices = this.devices();
+    const humans = this.engine.players.filter(p => !this.ai.isAi(p.id));
+    const available = (device: InputDeviceSelection) => {
+      const owner = this.input.getDeviceOwner(device);
+      return !humans.some(p => p.id === owner);
+    };
+    for (const { id } of humans) {
+      const { device, keyboardPinned } = this.input.getBindings()[id];
+      if (device.kind === 'keyboard' && keyboardPinned) continue;
+      if (device.kind === 'gamepad' && devices.some(d =>
+        d.kind === 'gamepad' && d.gamepadIndex === device.gamepadIndex)) continue;
+      const pad = devices.find(d => d.kind === 'gamepad' && available(d));
+      if (!pad && device.kind === 'keyboard') continue;
+      const next = pad ?? devices.find(d => d.kind === 'keyboard' && available(d));
+      this.assign(id, next ?? { kind: 'unassigned' }, false);
+    }
+  };
+
+  private devices(): InputDeviceSelection[] {
+    return [
+      { kind: 'keyboard', preset: 'wasd' },
+      { kind: 'keyboard', preset: 'arrows' },
+      ...this.input.getConnectedGamepads().map(pad => ({
+        kind: 'gamepad' as const, gamepadIndex: pad.index, preferredName: pad.displayName,
+      })),
+    ];
+  }
+
+  private addPlayer(bot: boolean): void {
+    const slots = this.roster();
+    const breed = BREED_ORDER.find(b => !slots.some(slot => slot.breed === b));
+    if (!breed || slots.length >= MAX_PLAYERS) return;
+    slots.push({ breed, ai: bot ? 'smart' : null, device: { kind: 'unassigned' } });
+    this.applyRoster(slots, slots.length - 1);
+  }
+
+  private bindSandbox(): void {
+    for (const [i, map] of this.maps.entries()) {
+      const size = map.size === 'medium' ? 'Medium' : 'Small';
+      this.mapSelect.add(new Option(`${map.name} · ${size}`, String(i)));
+    }
+    this.mapSelect.addEventListener('change', () => {
+      const map = this.maps[this.mapSelect.selectedIndex];
+      this.engine.setArena(map.id, map.size, true);
+      this.mapSelect.blur();
+      this.update();
+    });
+    this.control.addEventListener('change', () => {
+      const value = this.control.value;
+      const modes = this.engine.players.map(p => this.ai.getDifficulty(p.id));
+      const id = this.selectedPid;
+      if (value === 'smart' || value === 'easy') {
+        modes[id] = value;
+        this.assign(id, { kind: 'unassigned' });
+      } else {
+        const device = this.controlDevices[Number(value)];
+        if (!device) return;
+        // Taking over a bot hands its AI to the former keyboard/controller owner.
+        const owner = this.input.getDeviceOwner(device);
+        if (owner !== null && owner !== id && modes[id] && modes[owner] === null) {
+          modes[owner] = modes[id];
+        }
+        modes[id] = null;
+        this.assign(id, device);
+      }
+      this.ai.setTestRoster(modes);
+      this.control.blur();
+      this.update();
+    });
+    this.input.onChange(() => { this.rosterDirty = true; });
+    this.ai.onChange(() => { this.rosterDirty = true; });
+    this.panel.addEventListener('click', e => {
+      if (e.target instanceof HTMLButtonElement) e.target.blur();
+    });
+    byId('btn-test-dock').addEventListener('click', () => this.panel.classList.toggle('dock-left'));
+    byId('test-restart').addEventListener('click', () => this.engine.resetRound(true));
+    this.addHuman.addEventListener('click', () => this.addPlayer(false));
+    this.addAi.addEventListener('click', () => this.addPlayer(true));
+    this.remove.addEventListener('click', () => {
+      const slots = this.roster();
+      const target = this.removalTarget();
+      if (!target) return;
+      slots.splice(target.id, 1);
+      const next = this.selectedPid - (target.id < this.selectedPid ? 1 : 0);
+      this.applyRoster(slots, Math.min(next, slots.length - 1));
+    });
+  }
+
+  // Keep the last human. From their tab, one click removes the newest bot.
+  private removalTarget() {
+    const players = this.engine.players;
+    const selected = players[this.selectedPid];
+    if (selected.isAi || players.some(p => p !== selected && !p.isAi)) return selected;
+    return [...players].reverse().find(p => p.isAi);
+  }
+
+  private refreshControls(): void {
+    const players = this.engine.players;
+    const p = players[this.selectedPid];
+    this.lastMap = this.engine.arena;
+    this.mapSelect.selectedIndex = this.maps.indexOf(this.lastMap);
+    this.summary.textContent = `P${p.id + 1} · ${BREEDS[p.breed].name} · ${players.length}/${MAX_PLAYERS}`;
+    this.addHuman.disabled = this.addAi.disabled = players.length >= MAX_PLAYERS;
+    const target = this.removalTarget();
+    this.remove.disabled = !target;
+    this.remove.textContent = target ? `Remove ${target.isAi ? 'AI ' : ''}P${target.id + 1}` : 'Remove AI';
+    this.remove.title = target ? `Remove P${target.id + 1} and restart` : 'Keep at least one human player';
+    const lastHuman = !p.isAi && target !== p;
+    this.controlDevices = this.devices();
+    this.control.replaceChildren();
+    for (const [i, device] of this.controlDevices.entries()) {
+      const owner = this.input.getDeviceOwner(device);
+      const name = device.kind === 'gamepad' ? device.preferredName :
+        device.kind === 'keyboard' && device.preset === 'wasd' ? 'Keyboard · WASD' : 'Keyboard · Arrows';
+      const used = owner !== null && owner !== p.id && players[owner] && !players[owner].isAi;
+      this.control.add(new Option(used ? `${name} · swap with P${owner + 1}` : name, String(i)));
+    }
+    if (!lastHuman) {
+      this.control.add(new Option('AI · Easy', 'easy'));
+      this.control.add(new Option('AI · Smart', 'smart'));
+    }
+    const current = this.controlDevices.findIndex(d => this.input.getDeviceOwner(d) === p.id);
+    if (!p.isAi && current < 0) {
+      this.control.add(new Option('No device · choose one to take control', '-1'));
+    }
+    this.control.value = p.aiDifficulty ?? String(current);
   }
 
   private buildCatGrid(): void {
@@ -107,8 +316,10 @@ export class TestModePanel {
 
   private rebuildTabs(): void {
     const count = this.engine.players.length;
-    if (count === this.lastPlayerCount && this.tabs.length === count) return;
-    this.lastPlayerCount = count;
+    if (!this.rosterDirty && this.tabs.length === count &&
+        this.lastMap === this.engine.arena) return;
+    this.rosterDirty = false;
+    this.lastSyncedPid = -1;
     if (this.selectedPid >= count) this.selectedPid = 0;
     this.tabsHost.innerHTML = '';
     this.tabs = [];
@@ -117,8 +328,9 @@ export class TestModePanel {
       btn.type = 'button';
       btn.className = 'test-tab' + (id === this.selectedPid ? ' active' : '');
       btn.dataset.pid = String(id);
-      btn.style.setProperty('--pc', getPlayerColor(id));
-      btn.textContent = `P${id + 1}`;
+      btn.setAttribute('aria-pressed', String(id === this.selectedPid));
+      btn.style.setProperty('--pc', getSideColor(this.engine.players[id]));
+      btn.textContent = `P${id + 1} · ${this.ai.isAi(id) ? 'AI' : 'Human'}`;
       btn.addEventListener('click', () => {
         this.selectPlayer(id);
         btn.blur();
@@ -137,12 +349,14 @@ export class TestModePanel {
 
   private setEnabled(enabled: boolean): void {
     this.enabled = enabled;
+    this.syncGamepadRouter();
     writeStorage(TEST_MODE_STORAGE_KEY, enabled ? '1' : '0');
     this.applyVisibility();
   }
 
   private applyVisibility(): void {
     setSwitch(this.menuSwitch, this.enabled);
+    this.rebuildTabs();
     this.panel.classList.toggle('hidden', !this.enabled);
     this.panel.classList.toggle('collapsed', this.collapsed);
     this.btnCollapse.textContent = this.collapsed ? '▴' : '▾';
@@ -151,7 +365,10 @@ export class TestModePanel {
 
   private selectPlayer(pid: PlayerId): void {
     this.selectedPid = pid;
-    this.tabs.forEach((tab, id) => tab.classList.toggle('active', id === pid));
+    this.tabs.forEach((tab, id) => {
+      tab.classList.toggle('active', id === pid);
+      tab.setAttribute('aria-pressed', String(id === pid));
+    });
     this.sync(true);
   }
 
@@ -248,9 +465,10 @@ export class TestModePanel {
 
     const breedsSig = this.engine.players.map((pl) => pl.breed).join(',');
     if (force || breedsSig !== this.lastSyncedBreedsSig || this.selectedPid !== this.lastSyncedPid) {
+      this.refreshControls();
       this.lastSyncedBreedsSig = breedsSig;
       this.lastSyncedPid = this.selectedPid;
-      this.catGrid.style.setProperty('--pc', getPlayerColor(this.selectedPid));
+      this.catGrid.style.setProperty('--pc', getSideColor(p));
 
       const takenBy = new Map<CatBreed, PlayerId>();
       for (const pl of this.engine.players) {
@@ -265,11 +483,9 @@ export class TestModePanel {
         const skill = BREED_SKILLS[breed];
 
         btn.classList.toggle('active', active);
-        btn.classList.toggle('taken', taken);
-        btn.disabled = taken;
         btn.setAttribute('aria-pressed', active ? 'true' : 'false');
         btn.title = taken
-          ? `${look.name} — Taken by P${owner + 1}`
+          ? `${look.name} — Swap with P${owner + 1}`
           : skill
             ? `${look.name} — ✦ ${SKILL_NAMES[skill]}`
             : look.name;
@@ -279,7 +495,7 @@ export class TestModePanel {
           badge.classList.toggle('hidden', !taken);
           if (taken) {
             badge.textContent = `P${owner + 1}`;
-            badge.style.setProperty('--owner-pc', getPlayerColor(owner));
+            badge.style.setProperty('--owner-pc', getSideColor(this.engine.players[owner]));
           }
         }
       });

@@ -303,7 +303,7 @@ export const synth = {
     );
   },
 
-  /** Radiant crystalline ping when Nine Lives Shield blocks damage */
+  /** Radiant crystalline ping when Nine Lives Shield reduces damage */
   shieldBlock(ctx: AudioContext, out: Out): void {
     tone(ctx, out, 'sine', 1380, 1960, 0.14, 0.12);
     tone(ctx, out, 'triangle', 920, 1240, 0.16, 0.09, 0.015);

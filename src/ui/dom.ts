@@ -15,7 +15,7 @@ export function setSwitch(btn: HTMLButtonElement, on: boolean): void {
 /** Formats a slider value with as many decimals as its step needs. */
 export function formatStepValue(v: number, step: number, unit = ''): string {
   if (Number.isInteger(step)) return `${Math.round(v)}${unit}`;
-  const decimals = step >= 0.1 ? 1 : 2;
+  const decimals = String(step).split('.')[1]?.length ?? 0;
   return `${v.toFixed(decimals)}${unit}`;
 }
 

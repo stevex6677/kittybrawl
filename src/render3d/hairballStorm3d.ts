@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GameEngine } from '../engine';
 import { HAIRBALL_STORM } from '../skills';
-import { HairballEntity, PlayerState } from '../types';
+import { ArenaMap, HairballEntity, PlayerState } from '../types';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 /**
@@ -246,7 +246,7 @@ export class HairballStorm3D {
 
   private launches: LaunchBall[] = [];
   private lastHeaveCount: number[] = Array.from({ length: 10 }, () => 0);
-  private arenaId = '';
+  private arena!: ArenaMap;
 
   private readonly dummy = new THREE.Object3D();
   private readonly q = new THREE.Quaternion();
@@ -333,11 +333,11 @@ export class HairballStorm3D {
   }
 
   private surfaceY(x: number, y: number, landZ: number): number {
-    return Math.max(landZ, getArenaSurfaceY(this.arenaId, x, y));
+    return Math.max(landZ, getArenaSurfaceY(this.arena, x, y));
   }
 
   public update(engine: GameEngine, simDt: number, time: number): void {
-    this.arenaId = engine.arena.id;
+    this.arena = engine.arena;
     this.telegraphMat.uniforms.uTime.value = time;
 
     this.updateLaunches(engine, simDt);

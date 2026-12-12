@@ -12,8 +12,8 @@ import type { PeerOptions } from 'peerjs';
  * pads plug directly into InputManager, MenuNavigator, and GamepadProfiles:
  *   0 = Dash / B (Back)
  *   1 = Melee / A (Confirm, hold = lick/eat/heal)
- *   2 = Special / Y (Toy Spring tap, hold = Cat Skill)
- *   3 = Jump / X
+ *   2 = Toy Spring / Y (hold to aim)
+ *   3 = Jump / X (hold for Cat Skill)
  *   9 = Menu / Pause (+)
  */
 

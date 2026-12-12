@@ -1,4 +1,4 @@
-import { MAX_PLAYERS, PlayerId } from '../types';
+import { MAX_PLAYERS, PlayerId, PlayerState } from '../types';
 
 export { MAX_PLAYERS };
 
@@ -62,9 +62,14 @@ export const TEAM_NAMES = ['Red', 'Blue'] as const;
 /** Main team colors (UI panels, HUD score, VS splash, results). */
 export const TEAM_COLORS: readonly string[] = ['#ff4d5e', '#3b8bff'];
 
+/** Stable hue for in-match identification even when teammates have different accents. */
+export function getSideColor(player: Pick<PlayerState, 'team' | 'color'>): string {
+  return player.team === null ? player.color : TEAM_COLORS[player.team];
+}
+
 /**
  * Per-member shades so teammates share a team hue but stay distinguishable
- * (collar, floor ring, name tag). Index = member order within the team.
+ * (lobby slots and individual effects). Index = member order within the team.
  */
 const TEAM_SHADES: readonly (readonly string[])[] = [
   ['#ff4d5e', '#ff8a3d', '#e11d74', '#ff8fa3', '#d9480f'],

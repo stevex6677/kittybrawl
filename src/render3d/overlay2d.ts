@@ -1,5 +1,6 @@
-import { GameEngine, SPRING_MAX_CARRY } from '../engine';
+import { GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
 import { BREEDS } from '../render/cat';
+import { getSideColor } from '../ui/players';
 import { View } from '../render/view';
 import {
   BuffPickupEvent,
@@ -47,7 +48,6 @@ const WARM_WORDS = ['TOASTY~', 'SO WARM~', 'COZY~', 'SUNNY~'];
 const CRUNCH_WORDS = ['CRONCH!', 'NOM NOM!', 'MUNCH!', 'YUM!'];
 const FEEDER_DROP_WORDS = ['DINNER TIME!', 'KIBBLE DROP!', 'DING! FOOD!'];
 const CLASH_WORDS = ['CLASH!', 'PARRY!', 'CLANG!'];
-const SHIELD_WORDS = ['IMMUNE!', 'BLOCKED!', 'NOPE!', 'NINE LIVES!'];
 const SCARED_WORDS = ['EEK!', 'YIKES!', 'MEEP!', 'AAAH!', 'NOT AGAIN!', 'OOPS...'];
 const PEE_WORDS = ['PSSSHH~', 'TINKLE~', 'SPRITZ!', 'DRIP DRIP'];
 const EW_WORDS = ['EW!', 'GROSS!', 'ICK!', 'MY PAWS!', 'IT\u2019S WARM?!', 'STINKY!'];
@@ -100,7 +100,7 @@ export class Overlay2DHud {
   private healWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private warmWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private healAccum: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
-  private buffBarLift: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private readonly buffBarLift = new Float32Array(MAX_PLAYERS);
   /** Smooth 0..1 visibility for the contextual Energy bar (shown only when < 60% or eating) */
   private energyBarVis: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private lastSimTime = 0;
@@ -188,7 +188,7 @@ export class Overlay2DHud {
     this.healWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.warmWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.healAccum = Array.from({ length: MAX_PLAYERS }, () => 0);
-    this.buffBarLift = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.buffBarLift.fill(0);
     this.energyBarVis = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.prevHp = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.hp ?? 100);
     this.syncPeeState(engine);
@@ -336,6 +336,11 @@ export class Overlay2DHud {
     ctx.restore();
   }
 
+  private statusHeight(p: PlayerState, sit: number): number {
+    const base = p.hp <= 0 ? 52 : (84 + 10 * sit) * BREEDS[p.breed].scale;
+    return p.z + base * overheadHeightScale(p) + this.buffBarLift[p.id];
+  }
+
   /**
    * Over every hooked cat: huge dilated hunting eyes tracking the dot (with a red glint), a
    * "MASH!" struggle meter, and orbiting stars while dazed after a crash.
@@ -354,9 +359,7 @@ export class Overlay2DHud {
       if (p.hp <= 0 || p.laserHookedBy === null) continue;
       const hunter = engine.players[p.laserHookedBy];
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi', 'yolo', 'momo'].includes(p.breed);
-      const over =
-        p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
+      const over = this.statusHeight(p, sit);
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       const dz = cameraRig.projectWorldToScreen(hunter.laserDot.x, hunter.laserDotZ, hunter.laserDot.y, cw, ch);
       let lx = dz.x - b.x;
@@ -718,15 +721,10 @@ export class Overlay2DHud {
     }
 
     for (const p of engine.players) {
-      // Smoothly lift overhead HP/Energy bar above the cat's 3D Fire Crown / Shield Halo so they never overlap
-      const targetLift =
-        p.hp > 0 && p.activeBuff && p.buffTimer > 0
-          ? p.activeBuff === 'zoomies'
-            ? 24
-            : 20
-          : 0;
-      this.buffBarLift[p.id] +=
-        (targetLift - this.buffBarLift[p.id]) * Math.min(1, dt * 14);
+      // The puffed tail projects highest when running toward the camera.
+      const tailLift = 24 + 20 * Math.max(0, Math.sin(p.facingAngle));
+      const targetLift = p.hp > 0 && p.zoomiesTimer > 0 ? tailLift : 0;
+      this.buffBarLift[p.id] += (targetLift - this.buffBarLift[p.id]) * Math.min(1, dt * 14);
 
       const wantEnergyBar =
         p.hp > 0 &&
@@ -992,7 +990,7 @@ export class Overlay2DHud {
       this.seenBuffPickups.add(ev);
       this.flash = Math.max(this.flash, 0.14);
       const buffMeta: Record<typeof ev.buff, { text: string; color: string }> = {
-        zoomies: { text: '🔥 ZOOMIES!', color: '#ff9f1c' },
+        zoomies: { text: '⚡ ZOOMIES!', color: '#ff9f1c' },
         'nine-lives': { text: '🛡️ NINE LIVES!', color: '#38bdf8' },
         'healing-pack': { text: '✚ HEAL PACK!', color: '#34d399' },
       };
@@ -1033,7 +1031,7 @@ export class Overlay2DHud {
           worldY: w.z + 52,
           worldZ: w.pos.y,
           vx: 0,
-          text: '🔥 TEAM ZOOMIES!',
+          text: '⚡ TEAM ZOOMIES!',
           color: '#ffbe0b',
           life: 0,
           max: 1.2,
@@ -1071,16 +1069,16 @@ export class Overlay2DHud {
       });
     }
 
-    // Pop crisp immunity callout when Nine Lives Shield blocks an incoming hit
+    // Show mitigation alongside the actual HP loss.
     for (const ev of engine.shieldBlockEvents) {
       if (this.seenShieldBlocks.has(ev)) continue;
       this.seenShieldBlocks.add(ev);
       this.texts.push({
         worldX: ev.pos.x + (Math.random() - 0.5) * 14,
-        worldY: ev.z + 64,
+        worldY: ev.z + 88,
         worldZ: ev.pos.y,
         vx: (Math.random() - 0.5) * 20,
-        text: SHIELD_WORDS[Math.floor(Math.random() * SHIELD_WORDS.length)],
+        text: '½ DMG',
         color: '#0284c7',
         life: 0,
         max: 0.85,
@@ -1113,6 +1111,40 @@ export class Overlay2DHud {
     this.texts = this.texts.filter((t) => t.life < t.max);
   }
 
+  private drawSpringGuide(
+    engine: GameEngine, p: PlayerState, camera: ObliqueOrthoCameraRig, scale: number
+  ): void {
+    const ctx = this.ctx;
+    const path = engine.springGuide(p);
+    if (!path.length) return;
+    const points = path.map(pt => camera.projectWorldToScreen(
+      pt.x, p.z + SPRING_CRUISE_HEIGHT, pt.y, this.canvas.width, this.canvas.height
+    ));
+    ctx.save();
+    const unit = Math.max(0.75, scale);
+    ctx.lineCap = 'round';
+    ctx.setLineDash([7 * unit, 7 * unit]);
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
+    ctx.strokeStyle = 'rgba(14, 20, 35, 0.7)';
+    ctx.lineWidth = 5 * unit;
+    ctx.stroke();
+    ctx.strokeStyle = p.dartCooldownTimer > 0 ? '#94a3b8' : '#fff4ad';
+    ctx.lineWidth = 2.5 * unit;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (let i = 1; i < points.length; i++) {
+      const end = i === points.length - 1;
+      ctx.beginPath();
+      ctx.arc(points[i].x, points[i].y, (end ? 7 : 4) * unit, 0, Math.PI * 2);
+      ctx.fillStyle = end ? 'rgba(14,20,35,0.55)' : p.color;
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   public draw(
     engine: GameEngine,
     cameraRig: ObliqueOrthoCameraRig,
@@ -1135,6 +1167,10 @@ export class Overlay2DHud {
     // Shadow Clones: dim the entire room
     this.drawShadowDim(ctx, cw, ch, shadowDim);
 
+    for (const p of engine.players) {
+      if (p.springAim) this.drawSpringGuide(engine, p, cameraRig, s);
+    }
+
     // 1. Minimal, contextual overhead character status:
     //    - Always visible: Player tag + HP bar + 3 Toy Spring pips
     //    - Contextual (only when actionable): Energy bar (< 60% or eating),
@@ -1156,21 +1192,7 @@ export class Overlay2DHud {
       });
     }
     for (const { p, sit } of statusEntries) {
-      const isGlbCat =
-        p.breed === 'milky' ||
-        p.breed === 'maki' ||
-        p.breed === 'maodie' ||
-        p.breed === 'hana' ||
-        p.breed === 'mocha' ||
-        p.breed === 'coco' ||
-        p.breed === 'pico' ||
-        p.breed === 'didi' ||
-        p.breed === 'yolo' ||
-        p.breed === 'momo';
-      const breedScale = BREEDS[p.breed].scale;
-      const baseOverhead =
-        p.hp <= 0 ? 52 : isGlbCat ? (84 + 10 * sit) * breedScale : 64 + 10 * sit;
-      const overheadHeight = p.z + baseOverhead * overheadHeightScale(p) + this.buffBarLift[p.id];
+      const overheadHeight = this.statusHeight(p, sit);
       const screen = cameraRig.projectWorldToScreen(
         p.pos.x,
         overheadHeight,
@@ -1296,7 +1318,7 @@ export class Overlay2DHud {
         }
       }
 
-      // Player tag on the left (keeps per-player color to identify P1 vs P2)
+      // A solid team tab stays visible during jumps and when several floor rings overlap.
       ctx.font = '800 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
@@ -1307,9 +1329,21 @@ export class Overlay2DHud {
         : p.isAi
           ? `P${p.id + 1} AI`
           : `P${p.id + 1}`;
-      ctx.strokeText(tag, -barW / 2 - 4, barsH / 2);
-      ctx.fillStyle = p.color;
-      ctx.fillText(tag, -barW / 2 - 4, barsH / 2);
+      const tagY = barsH / 2;
+      const tagX = -barW / 2 - 6;
+      if (p.team !== null) {
+        const width = ctx.measureText(tag).width + 8;
+        ctx.lineWidth = 2.4;
+        ctx.fillStyle = getSideColor(p);
+        ctx.beginPath();
+        ctx.roundRect(tagX + 3 - width, tagY - 7, width, 14, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.lineWidth = 1.6;
+      }
+      ctx.strokeText(tag, tagX, tagY);
+      ctx.fillStyle = p.team === null ? p.color : '#ffffff';
+      ctx.fillText(tag, tagX, tagY);
 
       // Right side:
       // - Skill Orb: fills clockwise over time (violet -> glowing gold when ready -> magenta/orange active)
@@ -1843,10 +1877,8 @@ export class Overlay2DHud {
       }
 
       // Badge: swapped arrows with a draining ring and seconds left
-      const isGlb = ['milky', 'maki', 'maodie', 'hana', 'mocha', 'coco', 'pico', 'didi', 'yolo', 'momo'].includes(p.breed);
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const over =
-        p.z + (isGlb ? (84 + 10 * sit) * BREEDS[p.breed].scale : 64 + 10 * sit) * overheadHeightScale(p) + this.buffBarLift[p.id];
+      const over = this.statusHeight(p, sit);
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       ctx.globalAlpha = vis;
       ctx.translate(b.x, b.y - 20 * s);

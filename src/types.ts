@@ -49,7 +49,10 @@ export interface FeederPlacement {
   facingAngle: number;
 }
 
+export type ArenaSize = 'small' | 'medium';
+
 export interface ArenaMap {
+  size: ArenaSize;
   id: string;
   name: string;
   width: number;
@@ -68,8 +71,8 @@ export interface GameConfig {
   /** Speed & attack percentage (10..100) when Energy reaches 0 */
   energyMinPct: number;
 
-  // Cat Treat Sticks (one-time per round, non-respawnable) & Automatic Feeder
-  /** Number of treat sticks spawned at the start of each round (never respawn) */
+  // Cat Treat Sticks & Automatic Feeder
+  /** Base treat stick limit before scaling for additional players */
   maxTreats: number;
   /** Total Energy restored by eating a full treat stick */
   treatEnergyAmount: number;
@@ -77,7 +80,7 @@ export interface GameConfig {
   treatEatRate: number;
   /** Seconds between automatic feeder food releases */
   feederInterval: number;
-  /** Food (1:1 Energy) added to the bowl per automatic feeder release */
+  /** Base food per release before scaling for additional players (1:1 Energy) */
   feederPortionAmount: number;
   /** Maximum accumulated food capacity of the feeder bowl (1:1 Energy) */
   feederMaxFood: number;
@@ -97,6 +100,8 @@ export interface GameConfig {
   dashCooldown: number;
   /** Energy consumed on each Dash (0 disables) */
   dashEnergyCost: number;
+  /** Skill meter points gained for each unit of Energy actually spent on a Dash. */
+  dashSkillGainPerEnergy: number;
 
   // Jump
   jumpVelocity: number;
@@ -119,16 +124,17 @@ export interface GameConfig {
   dartCount: number;
   /** How many times a toy spring ricochets off walls before it flops to the floor */
   dartBounces: number;
-  /** Launch-time aim magnetism cone half-angle in degrees (0 disables) */
+  /** Launch assist half-angles for quick and aimed throws in degrees (0 disables). */
   dartAimAssistAngle: number;
+  dartPrecisionAssistAngle: number;
   /** Gentle mid-flight steering rate toward the opponent in deg/s (0 disables) */
   dartHomingTurnRate: number;
 
-  // Cat Skills (hold Special with a full skill meter)
+  // Cat Skills (hold Jump with a full skill meter)
   skillsEnabled: boolean;
-  /** Skill meter gained per second over time (reaches 100 purely by elapsed time) */
+  /** Passive skill meter gain per second */
   skillMeterPassiveRate: number;
-  /** Seconds Special must be held (with a full meter) to unleash the skill */
+  /** Seconds Jump must be held (with a full meter) to unleash the skill */
   skillHoldTime: number;
   /** Milky's Hairball Storm: damage per regular hairball */
   hairballDamage: number;
@@ -277,13 +283,14 @@ export interface PlayerControlFrame {
   dashPressed?: boolean;
   /** Rising-edge Jump press (keyboard/controller) */
   jumpPressed?: boolean;
+  jumpHeld?: boolean;
   /** Rising-edge Melee attack press */
   meleePressed: boolean;
   /** Continuous Melee button hold (licks an opened treat stick when nearby) */
   meleeHeld?: boolean;
-  /** Rising-edge Special press (tap = toy spring; during a skill = cancel it) */
+  /** Rising-edge Toy Spring press */
   dartPressed: boolean;
-  /** Continuous Special hold (held with a full skill meter = unleash the cat skill) */
+  /** Hold to aim, release with direction to throw */
   dartHeld?: boolean;
 }
 
@@ -465,19 +472,24 @@ export interface PlayerState {
   /** Brief stagger after taking a melee hit (cancels un-active melee windup) */
   hitstunTimer: number;
   dartCooldownTimer: number;
+  /** Time since pressing Spring. Zero after throwing or cancelling. */
+  springHoldTime: number;
+  /** Current non-neutral stick direction during precision aim. */
+  springAim: Vec2 | null;
   /** Carried Toy Springs (starts at 2 per round, max 3; picked up off the floor on touch) */
   springs: number;
-  /** Brief flash timer on the overhead spring pips when pressing Special with 0 springs */
+  /** Brief flash timer on the overhead spring pips when pressing Spring with 0 springs */
   emptySpringFlashTimer: number;
   emptySpringNoticeCooldown: number;
   hurtFlashTimer: number;
   invulnTimer: number;
 
-  // Active Meowgic Tome buff status
-  activeBuff: CatBuffKind | null;
-  buffTimer: number;
-  buffMaxDuration: number;
-  /** Brief flash timer when Nine Lives Shield negates an incoming hit */
+  // Independent timers let Pico's team rally and Nine Lives coexist.
+  zoomiesTimer: number;
+  zoomiesDuration: number;
+  shieldTimer: number;
+  shieldDuration: number;
+  /** Brief flash timer when Nine Lives Shield reduces an incoming hit */
   shieldBlockTimer: number;
 
   // Persistent Meowgic Tome: Healing Pack reserve (never expires until fully used)
@@ -495,13 +507,13 @@ export interface PlayerState {
   /** How long the Paw button has been held (drives hold-to-groom) */
   pawHoldTimer: number;
 
-  // Cat skill (meter fills over the round; hold Special when full)
+  // Cat skill (meter fills over the round; hold Jump when full)
   /** 0..100; resets every round */
   skillMeter: number;
-  /** How long Special has been held with a full meter (charges the skill) */
+  /** How long Jump has been held with a full meter (charges the skill) */
   skillChargeTimer: number;
-  /** Special was pressed with a full meter: tap (release) = spring, hold = skill */
-  specialPending: boolean;
+  /** Jump was pressed at full meter: release early to jump, hold to cast */
+  skillPending: boolean;
   /** Active skill, or null */
   skillActive: CatSkillKind | null;
   /** Seconds elapsed since the active skill started */
@@ -512,7 +524,7 @@ export interface PlayerState {
   skillHeaveCount: number;
   /** Seconds since the most recent heave (drives the heave body pulse) */
   skillHeaveAge: number;
-  /** Skill damage dealt to each opponent during the current cast (index = PlayerId) */
+  /** Per-opponent damage this cast. Hairball Storm counts pre-shield damage toward its cap. */
   skillDamageDealt: number[];
   /** Brief immunity after being hit by a hairball (prevents overlapping double hits) */
   hairballImmuneTimer: number;
@@ -671,7 +683,7 @@ export interface ShadowCloneState {
   aiPauseTimer: number;
   /**
    * Full PlayerState-compatible mirror for 3D rendering (`PlushCat3D`) and overhead HUD (`Overlay2DHud`).
-   * Its `hp`, `energy`, `springs`, `activeBuff`, `skillActive`, etc. mirror the owner every tick so
+   * Its `hp`, `energy`, `springs`, timed buffs, `skillActive`, etc. mirror the owner every tick so
    * opponents cannot tell real Yolo from a clone by inspecting the status bar or 3D accessories.
    */
   state: PlayerState;
@@ -805,6 +817,7 @@ export interface DartProjectile {
   angle: number;
   /** Cumulative mid-flight homing angle applied so far (radians) */
   homingTurnedRad: number;
+  precision: boolean;
   distanceTraveled: number;
   maxRange: number;
   damage: number;

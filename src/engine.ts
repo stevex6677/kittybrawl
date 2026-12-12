@@ -3,6 +3,7 @@ import {
   circleIntersectsRect,
   FurnitureSurfaceInfo,
   getArenaSpawns,
+  getArenaVariants,
   getFurnitureSurfaces,
   getJumpableSurfaceAt,
   getNearestOpenEdgeDir,
@@ -14,6 +15,7 @@ import { BREED_STATS, getBreedStats, ResolvedBreedStats } from './breedStats';
 import {
   AiDifficulty,
   ArenaMap,
+  ArenaSize,
   AutomaticFeederEntity,
   BombEntity,
   BreakableBoxEntity,
@@ -232,6 +234,8 @@ const BOX_RADIUS = 19;
 const PUSHABLE_PROP_RADIUS = 13;
 const TOME_RADIUS = 16;
 const PUSHABLE_PROP_KINDS: PushablePropKind[] = ['water-cup', 'remote', 'coffee-mug'];
+const TREAT_REFILL_INTERVAL = 30;
+const FEEDER_EXTRA_PER_PLAYER = 10;
 const TREAT_TIP_OFFSET = 14;
 const TREAT_EAT_EXTRA_REACH = 40;
 const TREAT_FLAVORS: TreatFlavor[] = ['salmon', 'tuna', 'chicken'];
@@ -254,11 +258,14 @@ const SPRING_SPAWN_INTERVAL = 7;
 const SPRING_SPAWN_CHANCE = 0.65;
 const MAX_FLOOR_SPRINGS = 3;
 const MAX_TOTAL_SPRINGS_IN_ARENA = 6;
+export const SPRING_AIM_DELAY = 0.16;
+/** Maximum one-time deviation from the manual guide when releasing a held throw. */
+const SPRING_RELEASE_MAX_TURN = (6 * Math.PI) / 180;
 const DART_RADIUS = 7;
 /** Generous extra horizontal hit radius against cats ("favor the shooter") while wall collision stays tight */
 const DART_CAT_HIT_EXTRA = 4;
 /** Nominal cruising height of a toy spring above the floor or furniture surface */
-const SPRING_CRUISE_HEIGHT = 16;
+export const SPRING_CRUISE_HEIGHT = 16;
 /** Vertical half-thickness of a flying spring for 3D cat hit detection */
 const SPRING_VERTICAL_HALF_HEIGHT = 5;
 /** Vertical height of a cat's body hurtbox above p.z (matches JUMP_OVER_CAT_CLEARANCE) */
@@ -443,6 +450,7 @@ export class GameEngine {
   private boxSpawnTimer = 0;
   private propSpawnTimer = 0;
   private springSpawnTimer = 0;
+  private treatRefillTimer = TREAT_REFILL_INTERVAL;
   private feederPourParticleTimer = 0;
   private furnitureSurfaces: FurnitureSurfaceInfo[] = [];
   private nextEntityId = 1;
@@ -573,14 +581,17 @@ export class GameEngine {
       meleeHitTargets: [],
       hitstunTimer: 0,
       dartCooldownTimer: 0,
+      springHoldTime: 0,
+      springAim: null,
       springs: SPRING_START_COUNT,
       emptySpringFlashTimer: 0,
       emptySpringNoticeCooldown: 0,
       hurtFlashTimer: 0,
       invulnTimer: 0,
-      activeBuff: null,
-      buffTimer: 0,
-      buffMaxDuration: 0,
+      zoomiesTimer: 0,
+      zoomiesDuration: 0,
+      shieldTimer: 0,
+      shieldDuration: 0,
       shieldBlockTimer: 0,
       healPackRemaining: 0,
       healPackMax: this.config.tomeHealPackAmount,
@@ -593,7 +604,7 @@ export class GameEngine {
       pawHoldTimer: 0,
       skillMeter: 0,
       skillChargeTimer: 0,
-      specialPending: false,
+      skillPending: false,
       skillActive: null,
       skillTimer: 0,
       skillDuration: 0,
@@ -668,17 +679,19 @@ export class GameEngine {
   }
 
   public setPlayerCount(count: number, resetScores = true): void {
-    const clamped = Math.max(2, Math.min(MAX_PLAYERS, Math.round(count)));
+    // The test sandbox can run solo. The match lobby still requires two players.
+    const clamped = Math.max(1, Math.min(MAX_PLAYERS, Math.round(count)));
     if (this.playerCount === clamped && this.players.length === clamped && !resetScores) return;
     this.playerCount = clamped;
     this.resetRound(resetScores);
   }
 
-  public setArena(mapId: string): void {
-    const found = ARENA_MAPS.find((m) => m.id === mapId);
+  public setArena(mapId: string, size: ArenaSize = 'small', resetScores = false): void {
+    const base = ARENA_MAPS.find((m) => m.id === mapId);
+    const found = base && getArenaVariants(base).find(m => m.size === size);
     if (found) {
       this.arena = found;
-      this.resetRound(false);
+      this.resetRound(resetScores);
     }
   }
 
@@ -697,7 +710,9 @@ export class GameEngine {
       if (p.breed !== breed) {
         if (p.skillActive) this.endSkill(p, true);
         p.skillChargeTimer = 0;
-        p.specialPending = false;
+        p.skillPending = false;
+        p.springHoldTime = 0;
+        p.springAim = null;
         p.peeTimer = 99;
         p.peeCooldown = 0;
         if (!skillForBreed(breed)) p.skillMeter = 0;
@@ -729,12 +744,11 @@ export class GameEngine {
   }
 
   /** Test Mode helper: switches a player's cat breed live mid-round with a brief sparkle burst.
-   *  Returns false if another active player already owns that cat. */
+   *  When the breed is already taken, trade cats with its current owner. */
   public swapPlayerBreed(id: PlayerId, breed: CatBreed): boolean {
     if (id < 0 || id >= this.players.length) return false;
-    if (this.players.some((other) => other.id !== id && other.breed === breed)) {
-      return false;
-    }
+    const owner = this.players.find(other => other.id !== id && other.breed === breed);
+    if (owner) this.setBreed(owner.id, this.players[id].breed);
     const p = this.players[id];
     const changed = this.breeds[id] !== breed || (p !== undefined && p.breed !== breed);
     this.setBreed(id, breed);
@@ -789,15 +803,13 @@ export class GameEngine {
       p.healPackRemaining = packCap;
     } else {
       const duration = Math.max(1, opts?.durationOverride ?? this.config.tomeBuffDuration);
-      if (p.activeBuff === buff && p.buffTimer > duration) {
-        // Never shorten an existing longer buff of the same kind (e.g. a 20 s Meowgic Tome)
-        p.buffMaxDuration = Math.max(p.buffMaxDuration, p.buffTimer);
-      } else {
-        p.activeBuff = buff;
-        p.buffTimer = duration;
-        p.buffMaxDuration = duration;
+      // Refresh the same effect without shortening a longer team rally or stacking bonuses.
+      if (buff === 'zoomies') {
+        if (duration >= p.zoomiesTimer) p.zoomiesTimer = p.zoomiesDuration = duration;
+      } else if (duration >= p.shieldTimer) {
+        p.shieldTimer = p.shieldDuration = duration;
+        p.shieldBlockTimer = 0;
       }
-      p.shieldBlockTimer = 0;
     }
 
     if (!opts?.silent) {
@@ -832,9 +844,8 @@ export class GameEngine {
   public clearPlayerBuffs(id: PlayerId): void {
     const p = this.players[id];
     if (!p) return;
-    p.activeBuff = null;
-    p.buffTimer = 0;
-    p.buffMaxDuration = 0;
+    p.zoomiesTimer = p.zoomiesDuration = 0;
+    p.shieldTimer = p.shieldDuration = 0;
     p.shieldBlockTimer = 0;
     p.healPackRemaining = 0;
     p.isHealing = false;
@@ -844,7 +855,7 @@ export class GameEngine {
   public fillSkillMeter(id: PlayerId): void {
     const p = this.players[id];
     if (!p || p.skillActive) return;
-    this.addSkillMeter(p, SKILL_METER_MAX);
+    this.addSkillMeter(p, SKILL_METER_MAX, true);
   }
 
   /** Test Mode helper: spawns a physical Meowgic Tome in front of the selected player. */
@@ -859,12 +870,16 @@ export class GameEngine {
     this.spawnTomeAt(target, p.groundZ);
   }
 
-  /** Test Mode helper: immediately activates the Automatic Feeder dispense sequence (2s motor + kibble pour). */
+  /** Food scales with surviving players, including bots but excluding decoys. */
+  private extraFoodPlayers(): number {
+    return Math.max(0, this.players.filter(p => p.hp > 0).length - 2);
+  }
+
+  /** Test Mode can also start a release while the bowl is full or already dispensing. */
   public triggerFeederDispense(): void {
     const f = this.feeder;
-    if (!f) return;
-    const portion = Math.max(1, this.config.feederPortionAmount);
-    const interval = Math.max(2, this.config.feederInterval);
+    if (!f || this.config.feederPortionAmount <= 0) return;
+    const portion = this.config.feederPortionAmount + this.extraFoodPlayers() * FEEDER_EXTRA_PER_PLAYER;
     if (f.dispensePendingFood > 0) {
       f.amount = Math.min(f.maxAmount, f.amount + f.dispensePendingFood);
       f.dispensePendingFood = 0;
@@ -873,7 +888,7 @@ export class GameEngine {
       f.amount = Math.max(0, f.maxAmount - portion);
     }
     f.isFull = false;
-    f.timer = interval;
+    f.timer = Math.max(2, this.config.feederInterval);
     f.dispenseDuration = FEEDER_DISPENSE_DURATION;
     f.dispenseTimer = FEEDER_DISPENSE_DURATION;
     f.dispensePendingFood = portion;
@@ -1031,12 +1046,8 @@ export class GameEngine {
     for (let i = 0; i < initialCount; i++) {
       this.trySpawnBomb();
     }
-    // Spawn one-time cat treat sticks for this round (scales gently with player count)
-    const extraTreats = Math.floor(Math.max(0, this.players.length - 2) / 2);
-    const initialTreats = Math.max(0, Math.round(this.config.maxTreats) + extraTreats);
-    for (let i = 0; i < initialTreats; i++) {
-      this.trySpawnTreat();
-    }
+    this.treatRefillTimer = TREAT_REFILL_INTERVAL;
+    this.restockTreats(true);
     // Spawn initial breakable floor boxes & pushable furniture props
     const initialBoxCount = Math.min(
       this.furnitureSurfaces.length > 0 ? 1 : 2,
@@ -1056,7 +1067,7 @@ export class GameEngine {
 
   /**
    * Linear speed & attack multiplier driven by the cat's Energy (0..100).
-   * At 100 Energy => 1.0 (100%). At 0 Energy => energyMinPct / 100 (default 0.5).
+   * At 100 Energy => 1.0 (100%). At 0 Energy => energyMinPct / 100 (default 0.75).
    */
   public getEnergyStatScale(p: PlayerState): number {
     const minScale = Math.max(0.1, Math.min(1, this.config.energyMinPct / 100));
@@ -1066,7 +1077,7 @@ export class GameEngine {
 
   /** Speed & attack multiplier bonus from Zoomies Fury (+30% by default). */
   public getZoomiesMultiplier(p: PlayerState): number {
-    if (p.activeBuff === 'zoomies' && p.buffTimer > 0) {
+    if (p.zoomiesTimer > 0) {
       return 1 + Math.max(0, this.config.tomeZoomiesBonusPct) / 100;
     }
     return 1;
@@ -1077,9 +1088,9 @@ export class GameEngine {
     return this.getEnergyStatScale(p) * this.getZoomiesMultiplier(p);
   }
 
-  /** True when the cat currently ignores all damage via Nine Lives Shield. */
-  public hasDamageImmunity(p: PlayerState): boolean {
-    return p.activeBuff === 'nine-lives' && p.buffTimer > 0;
+  /** Nine Lives mitigates damage only. Knockback, grabs and other control still apply. */
+  private incomingDamage(p: PlayerState, damage: number): number {
+    return p.shieldTimer > 0 ? damage * 0.5 : damage;
   }
 
   /** World-space position of a treat stick's tear-open puree tip. */
@@ -1356,7 +1367,7 @@ export class GameEngine {
     // 5. Update bombs & check contact explosions
     this.updateBombs(dt);
 
-    // 5b. Update cat treat sticks (non-respawnable animations & cleanup) & automatic feeder
+    // 5b. Update cat treat sticks and automatic feeder
     this.updateTreats(dt);
     this.updateFeeder(dt);
 
@@ -1418,6 +1429,7 @@ export class GameEngine {
       }
       return;
     }
+    if (alivePlayers.length === 1 && this.playerCount === 1) return;
     if (alivePlayers.length <= 1) {
       for (const p of this.players) {
         if (p.skillActive) this.endSkill(p);
@@ -1505,6 +1517,10 @@ export class GameEngine {
   ): void {
     // Eliminated cats stay downed mid-round in multi-player brawls without moving or attacking
     if (p.hp <= 0) {
+      p.springHoldTime = 0;
+      p.springAim = null;
+      p.skillChargeTimer = 0;
+      p.skillPending = false;
       p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
       p.vel.x *= Math.exp(-10 * dt);
       p.vel.y *= Math.exp(-10 * dt);
@@ -1571,13 +1587,8 @@ export class GameEngine {
     p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
     p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     p.shieldBlockTimer = Math.max(0, p.shieldBlockTimer - dt);
-    if (p.buffTimer > 0) {
-      p.buffTimer = Math.max(0, p.buffTimer - dt);
-      if (p.buffTimer <= 0) {
-        p.activeBuff = null;
-        p.buffMaxDuration = 0;
-      }
-    }
+    p.zoomiesTimer = Math.max(0, p.zoomiesTimer - dt);
+    p.shieldTimer = Math.max(0, p.shieldTimer - dt);
     p.gestureBrakeAudioCooldown = Math.max(0, p.gestureBrakeAudioCooldown - dt);
     p.gestureStepDustTimer = Math.max(0, p.gestureStepDustTimer - dt);
     p.directStepAudioTimer = Math.max(0, p.directStepAudioTimer - dt);
@@ -1622,7 +1633,6 @@ export class GameEngine {
       if (!eatingTarget) isHealing = this.resolvePlayerHealing(p, frame, dt);
     }
     const locked = isHealing || casting || grabbed;
-
     // Linear Energy drain over time when alive and not actively eating
     if (!eatingTarget && this.config.energyDrainMinutes > 0) {
       const drainPerSec = MAX_ENERGY / (this.config.energyDrainMinutes * 60);
@@ -1678,28 +1688,6 @@ export class GameEngine {
       p.currentTurnRate = 0;
     }
 
-    // Trigger Dash (keyboard/controller; when dashEnabled is true)
-    if (
-      !locked &&
-      !eatingTarget &&
-      this.config.dashEnabled &&
-      frame.dashPressed &&
-      p.dashCooldownTimer <= 0 &&
-      p.dashTimer <= 0
-    ) {
-      p.dashTimer = this.config.dashDuration;
-      p.dashCooldownTimer = this.config.dashCooldown;
-      if (this.config.dashEnergyCost > 0) {
-        p.energy = Math.max(0, p.energy - this.config.dashEnergyCost);
-      }
-      p.dashDir = {
-        x: Math.cos(p.facingAngle),
-        y: Math.sin(p.facingAngle),
-      };
-      this.sounds.onDash?.(this.soundAt(p.pos, p));
-      this.spawnBurstParticles(p.pos, p.accentColor, 10, 180, p.z);
-    }
-
     // Trigger Jump: REAL CAT SEQUENCE
     // 1) Stop immediately & plant paws
     // 2) Crouch low, coil haunches, lock eyes on the exact target landing spot (0.20s)
@@ -1713,11 +1701,41 @@ export class GameEngine {
       // A giant Mocha is far too heavy to jump; Roombas stay grounded
       p.skillActive !== 'scratcher-rampage' &&
       p.skillActive !== 'roomba-ride' &&
-      frame.jumpPressed &&
+      skill.jump &&
       p.jumpCooldownTimer <= 0 &&
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
         ? this.computeCatJumpTarget(p, jumpAimDir.x, jumpAimDir.y)
         : null;
+    // A valid jump takes priority. Only a committed Dash can cancel a spring hold.
+    const dash =
+      !jumpTarget &&
+      !locked &&
+      !eatingTarget &&
+      this.config.dashEnabled &&
+      frame.dashPressed &&
+      p.dashCooldownTimer <= 0 &&
+      p.dashTimer <= 0;
+    const spring = this.springInput(p, frame, dt,
+      locked || !!eatingTarget || !!chaseFrame || p.skillActive === 'scratcher-rampage' ||
+      p.skillPending || dash || !!frame.jumpPressed || skill.jump || frame.meleePressed
+    );
+
+    if (dash) {
+      p.dashTimer = this.config.dashDuration;
+      p.dashCooldownTimer = this.config.dashCooldown;
+      if (this.config.dashEnergyCost > 0) {
+        const spent = Math.min(p.energy, this.config.dashEnergyCost);
+        p.energy -= spent;
+        this.addSkillMeter(p, spent * this.config.dashSkillGainPerEnergy);
+      }
+      p.dashDir = {
+        x: Math.cos(p.facingAngle),
+        y: Math.sin(p.facingAngle),
+      };
+      this.sounds.onDash?.(this.soundAt(p.pos, p));
+      this.spawnBurstParticles(p.pos, p.accentColor, 10, 180, p.z);
+    }
+
     // Jumps only fire when there is furniture to leap onto (or a ledge to hop down from)
     if (jumpTarget) {
       p.jumpPhase = 'crouch';
@@ -1877,8 +1895,8 @@ export class GameEngine {
       p.dashTimer = 0;
       p.vel.x = 0;
       p.vel.y = 0;
-    } else if (isHealing) {
-      // Sit calmly in place while licking paws & grooming to restore HP (knockback still decays cleanly)
+    } else if (isHealing || spring === 'aim' || spring === 'throw') {
+      // Aim and grooming stop voluntary movement, never external knockback.
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
       p.selfVel.x = 0;
@@ -2293,8 +2311,7 @@ export class GameEngine {
 
     // Fiery amber speed trail embers while moving with Zoomies Fury
     if (
-      p.activeBuff === 'zoomies' &&
-      p.buffTimer > 0 &&
+      p.zoomiesTimer > 0 &&
       Math.hypot(p.vel.x, p.vel.y) > 85 &&
       Math.random() < Math.min(0.65, dt * 26)
     ) {
@@ -2332,11 +2349,11 @@ export class GameEngine {
     if (
       !locked &&
       !eatingTarget &&
-      ((frame.dartPressed && !skill.consumedSpecial) || skill.releaseSpring) &&
+      (spring === 'tap' || spring === 'throw') &&
       p.dartCooldownTimer <= 0
     ) {
       if (p.springs > 0) {
-        this.performDartAttack(p);
+        this.performDartAttack(p, spring === 'throw');
       } else {
         p.emptySpringFlashTimer = 0.42;
         if (p.emptySpringNoticeCooldown <= 0) {
@@ -3238,18 +3255,15 @@ export class GameEngine {
     }
     const scratcher = this.isScratcherSwinger(attacker);
 
-    const immune = this.hasDamageImmunity(target);
-    if (!immune) {
-      // Clean hit interrupts an opponent's un-active melee windup with brief stagger
-      if (target.meleePhase === 'windup') {
-        target.meleePhase = 'idle';
-        target.meleePhaseTimer = 0;
-      }
-      target.hitstunTimer = Math.max(
-        target.hitstunTimer,
-        scratcher ? SCRATCHER_RAMPAGE.swingHitstun : MELEE_HITSTUN_DURATION
-      );
+    // A clean hit interrupts the opponent’s melee windup.
+    if (target.meleePhase === 'windup') {
+      target.meleePhase = 'idle';
+      target.meleePhaseTimer = 0;
     }
+    target.hitstunTimer = Math.max(
+      target.hitstunTimer,
+      scratcher ? SCRATCHER_RAMPAGE.swingHitstun : MELEE_HITSTUN_DURATION
+    );
 
     const dx = target.pos.x - attacker.pos.x;
     const dy = target.pos.y - attacker.pos.y;
@@ -3264,7 +3278,7 @@ export class GameEngine {
     this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, scratcher ? 'scratcher' : 'melee', attacker);
     if (scratcher) {
       // BONK: cardboard shreds fly off the scratcher
-      if (!immune) target.bonkedCount += 1;
+      target.bonkedCount += 1;
       const hz = target.z + 26;
       this.spawnBurstParticles(target.pos, '#c8955a', 12, 240, hz);
       this.spawnBurstParticles(target.pos, '#e9c99a', 8, 200, hz);
@@ -3272,7 +3286,7 @@ export class GameEngine {
     }
     this.hitstopTimer = Math.max(
       this.hitstopTimer,
-      (immune ? 0.5 : 1) * (scratcher ? MELEE_HITSTOP_HIT * 2.2 : MELEE_HITSTOP_HIT)
+      scratcher ? MELEE_HITSTOP_HIT * 2.2 : MELEE_HITSTOP_HIT
     );
   }
 
@@ -3519,61 +3533,133 @@ export class GameEngine {
     );
   }
 
-  private performDartAttack(attacker: PlayerState): void {
+  /** Same axis tests for the guide and live physics, including diagonal corner hits. */
+  private reflectSpring(pos: Vec2, dx: number, dy: number, radius: number, velocity: Vec2): void {
+    const hitX = this.collidesWithSolidObstacle({ x: pos.x + dx, y: pos.y }, radius);
+    const hitY = this.collidesWithSolidObstacle({ x: pos.x, y: pos.y + dy }, radius);
+    if (hitX || !hitY) velocity.x *= -1;
+    if (hitY || !hitX) velocity.y *= -1;
+  }
+
+  /** Show the unassisted stick direction and its first ricochet. */
+  public springGuide(p: PlayerState): Vec2[] {
+    if (!p.springAim || p.hp <= 0) return [];
+    const angle = Math.atan2(p.springAim.y, p.springAim.x);
+    const dir = { x: Math.cos(angle), y: Math.sin(angle) };
+    const offset = p.radius + 8;
+    const pos = { x: p.pos.x + dir.x * offset, y: p.pos.y + dir.y * offset };
+    const path = [{ ...pos }];
+    const radius = DART_RADIUS * 0.7;
+    const step = Math.max(1, Math.min(5, this.config.dartSpeed / 180));
+    let bounce = Math.round(this.config.dartBounces) > 0;
+    for (let left = this.config.dartRange; left > 0; left -= step) {
+      const dx = dir.x * Math.min(step, left);
+      const dy = dir.y * Math.min(step, left);
+      if (this.collidesWithSolidObstacle({ x: pos.x + dx, y: pos.y + dy }, radius)) {
+        if (!bounce) break;
+        path.push({ ...pos });
+        this.reflectSpring(pos, dx, dy, radius, dir);
+        bounce = false;
+      } else {
+        pos.x += dx;
+        pos.y += dy;
+      }
+    }
+    path.push(pos);
+    return path;
+  }
+
+  /** Only a fresh press can start aiming. After a cancel, holding cannot re-arm the throw. */
+  private springInput(
+    p: PlayerState, frame: PlayerControlFrame, dt: number, blocked: boolean
+  ): 'tap' | 'aim' | 'throw' | null {
+    const held = p.springHoldTime;
+    p.springHoldTime = 0;
+    p.springAim = null;
+    if (blocked || (!frame.dartPressed && !held)) return null;
+
+    const grounded = p.jumpPhase === 'grounded' || p.jumpPhase === 'land';
+    if (!grounded || p.dashTimer > 0 || p.skillActive === 'roomba-ride' || !p.springs) {
+      // Preserve quick shots during movement states where planting the paws is impossible.
+      return frame.dartPressed ? 'tap' : null;
+    }
+    const aim = frame.aimVector;
+    const directed = aim && Math.hypot(aim.x, aim.y) > 0.01;
+    if (!frame.dartHeld) {
+      if (held < SPRING_AIM_DELAY) return 'tap';
+      // Use the current stick, never the last facing angle. Neutral release cancels.
+      return directed ? 'throw' : null;
+    }
+    p.springHoldTime = held + dt;
+    if (p.springHoldTime < SPRING_AIM_DELAY) return null;
+    p.springAim = directed ? aim : null;
+    return 'aim';
+  }
+
+  /** Sample targets only at launch, leaving the player's facing angle untouched. */
+  private springLaunchAim(attacker: PlayerState, precision: boolean) {
+    const degrees = precision ? this.config.dartPrecisionAssistAngle : this.config.dartAimAssistAngle;
+    const cone = Math.max(0, degrees) * Math.PI / 180;
+    // Elevation still works for manual shots at cats on furniture when assist is disabled.
+    let bestDiff = Math.max(cone, 0.45);
+    let distance = Infinity;
+    let delta = 0;
+    let targetZ: number | null = null;
+    const maxDistance = precision ? this.config.dartRange + attacker.radius + 8 : this.config.dartRange * 1.15;
+    const candidates = precision && this.shadowClones.length
+      ? [...this.players, ...this.shadowClones.filter(c => c.alive).map(c => c.state)]
+      : this.players;
+    for (const candidate of candidates) {
+      if (!this.areEnemies(attacker, candidate) || candidate.hp <= 0) continue;
+      const dx = candidate.pos.x - attacker.pos.x;
+      const dy = candidate.pos.y - attacker.pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= 4 || dist > maxDistance) continue;
+      const turn = normalizeAngle(Math.atan2(dy, dx) - attacker.facingAngle);
+      const diff = Math.abs(turn);
+      // Prefer the closest alignment. Quick throws retain their wider tie tolerance.
+      const tolerance = precision ? 0 : 0.05;
+      if (diff > bestDiff || (diff >= bestDiff - tolerance && dist >= distance)) continue;
+      if (!this.hasClearSpringLOS(attacker.pos, candidate.pos)) continue;
+      bestDiff = diff;
+      distance = dist;
+      delta = turn;
+      targetZ = candidate.z + SPRING_CRUISE_HEIGHT;
+    }
+
+    let angle = attacker.facingAngle;
+    if (cone > 0 && bestDiff <= cone) {
+      // Limit the deviation from the guide and taper it off near the edge of the cone.
+      const correction = precision
+        ? Math.sign(delta) * Math.min(bestDiff, SPRING_RELEASE_MAX_TURN) * Math.min(1, 4 * (1 - bestDiff / cone))
+        : delta;
+      angle = normalizeAngle(angle + correction);
+    }
+    return { angle, targetZ, distance, cone };
+  }
+
+  private performDartAttack(attacker: PlayerState, precision: boolean): void {
     attacker.springs = Math.max(0, attacker.springs - 1);
     attacker.dartCooldownTimer = this.config.dartCooldown;
     const count = Math.max(1, Math.round(this.config.dartCount));
     const spreadRad = (this.config.dartSpreadAngle * Math.PI) / 180;
-    const assistConeRad =
-      (Math.max(0, this.config.dartAimAssistAngle) * Math.PI) / 180;
     const spawnOffset = attacker.radius + 8;
-
-    let aimBaseAngle = attacker.facingAngle;
+    const aim = this.springLaunchAim(attacker, precision);
+    let aimBaseAngle = aim.angle;
     const startZ = attacker.z + SPRING_CRUISE_HEIGHT;
-    let lockedTargetZ = SPRING_CRUISE_HEIGHT;
-    let elevationDist = Math.min(260, this.config.dartRange);
-    let hasLockedTarget = false;
+    let lockedTargetZ = aim.targetZ ?? SPRING_CRUISE_HEIGHT;
+    let hasLockedTarget = aim.targetZ !== null;
+    let elevationDist = hasLockedTarget
+      ? Math.max(24, aim.distance - spawnOffset)
+      : Math.min(260, this.config.dartRange);
 
-    // 1. Launch-time aim magnetism & elevation lock toward the best-aligned living opponent
-    let bestAimOpp: PlayerState | null = null;
-    let bestAimDiff = Math.max(assistConeRad, 0.45);
-    let bestAimDist = Infinity;
-    let bestAimAngle = attacker.facingAngle;
-    for (const candidate of this.players) {
-      if (!this.areEnemies(attacker, candidate) || candidate.hp <= 0) continue;
-      const cdx = candidate.pos.x - attacker.pos.x;
-      const cdy = candidate.pos.y - attacker.pos.y;
-      const cdist = Math.hypot(cdx, cdy);
-      if (cdist <= 4 || cdist > this.config.dartRange * 1.15) continue;
-      if (!this.hasClearSpringLOS(attacker.pos, candidate.pos)) continue;
-      const toCand = Math.atan2(cdy, cdx);
-      const diff = Math.abs(normalizeAngle(toCand - attacker.facingAngle));
-      if (diff <= bestAimDiff && (diff < bestAimDiff - 0.05 || cdist < bestAimDist)) {
-        bestAimOpp = candidate;
-        bestAimDiff = diff;
-        bestAimDist = cdist;
-        bestAimAngle = toCand;
-      }
-    }
-    if (bestAimOpp) {
-      if (assistConeRad > 0 && bestAimDiff <= assistConeRad) {
-        aimBaseAngle = bestAimAngle;
-      }
-      const finalOppDiff = Math.abs(normalizeAngle(bestAimAngle - aimBaseAngle));
-      if (finalOppDiff <= Math.max(assistConeRad, 0.45)) {
-        lockedTargetZ = bestAimOpp.z + SPRING_CRUISE_HEIGHT;
-        elevationDist = Math.max(24, bestAimDist - spawnOffset);
-        hasLockedTarget = true;
-      }
-    }
-
-    // 2. Subtle secondary magnetism toward a floor water balloon or breakable box if not aiming near the opponent
+    // Only quick throws can snap to a water balloon or breakable box.
     if (
-      !hasLockedTarget &&
-      assistConeRad > 0 &&
+      !precision && !hasLockedTarget &&
+      aim.cone > 0 &&
       (this.bombs.length > 0 || this.boxes.length > 0)
     ) {
-      const secondaryCone = Math.min(assistConeRad, (14 * Math.PI) / 180);
+      const secondaryCone = Math.min(aim.cone, (14 * Math.PI) / 180);
       let bestTargetPos: Vec2 | null = null;
       let bestAng = secondaryCone;
       let bestDist = Infinity;
@@ -3613,7 +3699,7 @@ export class GameEngine {
     for (let i = 0; i < count; i++) {
       let angleOffset = 0;
       if (count === 1) {
-        if (spreadRad > 0) {
+        if (!precision && spreadRad > 0) {
           angleOffset = (Math.random() - 0.5) * spreadRad;
         }
       } else {
@@ -3641,6 +3727,7 @@ export class GameEngine {
           y: dirY * this.config.dartSpeed,
         },
         angle,
+        precision,
         homingTurnedRad: 0,
         distanceTraveled: 0,
         maxRange: this.config.dartRange,
@@ -3667,9 +3754,11 @@ export class GameEngine {
   // ---------------------------------------------------------------------------
 
   /** Adds to a cat's skill meter (only cats that have a skill, and not while it's running). */
-  private addSkillMeter(p: PlayerState, amount: number): void {
+  private addSkillMeter(p: PlayerState, amount: number, ignoreHeater = false): void {
     if (amount <= 0 || p.skillActive || !this.config.skillsEnabled) return;
     if (!skillForBreed(p.breed)) return;
+    // Pause both passive and Dash charge while Didi's heater is active. Test Mode can still fill it.
+    if (!ignoreHeater && this.spaceHeaters.some(h => h.ownerId === p.id)) return;
     const wasFull = p.skillMeter >= SKILL_METER_MAX;
     p.skillMeter = Math.min(SKILL_METER_MAX, p.skillMeter + amount);
     if (!wasFull && p.skillMeter >= SKILL_METER_MAX) {
@@ -3677,19 +3766,14 @@ export class GameEngine {
     }
   }
 
-  /**
-   * Fills the meter, charges the skill while Special is held with a full meter, and runs the
-   * active skill. A new Special press during the skill cancels it (and doesn't throw a spring).
-   *
-   * Tap vs hold: with a full meter the spring waits for the release, so holding Special unleashes
-   * the skill without throwing a spring first. Otherwise the spring fires on press as usual.
-   */
+  /** Only defer a Jump press when it can actually begin a full-meter skill. */
   private updateSkill(
     p: PlayerState,
     frame: PlayerControlFrame,
     dt: number
-  ): { casting: boolean; consumedSpecial: boolean; releaseSpring: boolean } {
-    const idle = { casting: false, consumedSpecial: false, releaseSpring: false };
+  ): { casting: boolean; jump: boolean } {
+    const idle = { casting: false, jump: !!frame.jumpPressed };
+    const consumed = { casting: false, jump: false };
     if (p.skillActive) {
       if (p.hp <= 0) {
         this.endSkill(p);
@@ -3699,33 +3783,27 @@ export class GameEngine {
       const bunny = p.skillActive === 'bunny-kick';
       const yowl = p.skillActive === 'zoomies-yowl';
       const heater = p.skillActive === 'space-heater';
-      // Scratcher Rampage: Special never cancels it; mid-rampage it brings the finale slam forward
-      let consumedSpecial = false;
-      if (rampage && frame.dartPressed) {
-        consumedSpecial = true;
+      // Scratcher Rampage: Jump never cancels it; mid-rampage it brings the finale slam forward
+      if (rampage && frame.jumpPressed) {
         const finaleAt = p.skillDuration - SCRATCHER_RAMPAGE.finaleLen;
         if (p.skillTimer >= SCRATCHER_RAMPAGE.riseEnd && p.skillTimer < finaleAt) {
           p.skillDuration = p.skillTimer + SCRATCHER_RAMPAGE.finaleLen;
         }
       }
-      // Bunny Kick: Special during the kick flurry jumps straight into the launch finisher early
-      if (bunny && frame.dartPressed) {
-        consumedSpecial = true;
+      // Bunny Kick: Jump during the kick flurry jumps straight into the launch finisher early
+      if (bunny && frame.jumpPressed) {
         if (p.bunnyKickPhase === 'kick') {
           p.bunnyKickPhase = 'launch';
           p.bunnyKickPhaseTimer = 0;
           p.skillDuration = p.skillTimer + BUNNY_KICK.launchTotalDur + BUNNY_KICK.recoverDur;
         }
       }
-      // Zoomies Yowl: short committed battle cry; Special does not accidentally abort before the team buff fires
-      if (yowl && frame.dartPressed) {
-        consumedSpecial = true;
-      }
-      // Special cancels a planted skill; during an aura it's just the toy spring again
-      if (!rampage && !bunny && !yowl && isPlantedSkill(p.skillActive) && frame.dartPressed) {
+      // Jump ends cancellable casts. Aura skills still permit normal jumps.
+      if (!yowl && (isPlantedSkill(p.skillActive) || p.skillActive === 'laser-pointer') && frame.jumpPressed) {
         this.endSkill(p);
-        return { ...idle, consumedSpecial: true };
+        return consumed;
       }
+      const jump = !rampage && !bunny && !yowl && !!frame.jumpPressed;
       p.skillTimer += dt;
       p.skillHeaveAge += dt;
       if (p.skillActive === 'hairball-storm') this.updateHairballStorm(p, dt);
@@ -3738,54 +3816,39 @@ export class GameEngine {
       if (p.skillActive === 'roomba-ride') this.updateRoombaRide(p, dt);
       if (p.skillActive && p.skillTimer >= p.skillDuration) {
         this.endSkill(p);
-        return { ...idle, consumedSpecial };
+        return { casting: false, jump };
       }
-      return { ...idle, casting: isPlantedNow(p), consumedSpecial };
+      return { casting: isPlantedNow(p), jump };
     }
 
     if (!this.config.skillsEnabled || !skillForBreed(p.breed) || p.hp <= 0) {
       p.skillChargeTimer = 0;
-      p.specialPending = false;
+      p.skillPending = false;
       return idle;
     }
-    // Pause passive skill meter gain while Didi already has an active Space Heater on the arena
-    const hasOwnHeater = this.spaceHeaters.some((h) => h.ownerId === p.id);
-    if (!hasOwnHeater) {
-      this.addSkillMeter(p, Math.max(0, this.config.skillMeterPassiveRate) * dt);
-    }
-
-    // A press with a full meter is held back: tap = spring on release, hold = skill
-    let consumedSpecial = false;
-    if (frame.dartPressed && p.skillMeter >= SKILL_METER_MAX) {
-      p.specialPending = true;
-      p.skillChargeTimer = 0;
-      consumedSpecial = true;
-    }
-    if (!p.specialPending) {
-      p.skillChargeTimer = 0;
-      return idle;
-    }
-    if (!frame.dartHeld) {
-      // Released before the skill charged: it was a tap, so throw the spring now
-      p.specialPending = false;
-      p.skillChargeTimer = 0;
-      return { ...idle, consumedSpecial, releaseSpring: true };
-    }
+    this.addSkillMeter(p, Math.max(0, this.config.skillMeterPassiveRate) * dt);
 
     const grounded =
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land') && Math.abs(p.z - p.groundZ) <= 6;
-    const canCharge = grounded && p.hitstunTimer <= 0 && p.dashTimer <= 0;
-    if (!canCharge) {
-      // Keep the press pending (release still throws a spring), but restart the charge
+    if (frame.dashPressed || p.hitstunTimer > 0 || p.dashTimer > 0 || !grounded) {
+      p.skillPending = false;
       p.skillChargeTimer = 0;
-      return { ...idle, consumedSpecial };
+      return idle;
+    }
+    if (frame.jumpPressed && frame.jumpHeld && p.skillMeter >= SKILL_METER_MAX) {
+      p.skillPending = true;
+      p.skillChargeTimer = 0;
+    }
+    if (!p.skillPending) return idle;
+    if (!frame.jumpHeld) {
+      p.skillPending = false;
+      p.skillChargeTimer = 0;
+      return { casting: false, jump: true };
     }
     p.skillChargeTimer += dt;
-    if (p.skillChargeTimer < Math.max(0.05, this.config.skillHoldTime)) {
-      return { ...idle, consumedSpecial };
-    }
+    if (p.skillChargeTimer < Math.max(0.05, this.config.skillHoldTime)) return consumed;
     this.startSkill(p);
-    return { ...idle, casting: isPlantedNow(p), consumedSpecial: true };
+    return { casting: isPlantedNow(p), jump: false };
   }
 
   private startSkill(p: PlayerState): void {
@@ -3839,7 +3902,7 @@ export class GameEngine {
     p.skillDamageDealt = this.players.map(() => 0);
     p.skillMeter = 0;
     p.skillChargeTimer = 0;
-    p.specialPending = false;
+    p.skillPending = false;
     p.isHealing = false;
     p.isEating = false;
     p.eatingTreatId = null;
@@ -4108,16 +4171,17 @@ export class GameEngine {
         if (remaining <= 0.01) continue;
         const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle + Math.PI);
         const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle + Math.PI);
-        const hpBefore = p.hp;
+        // Count raw damage toward the cap so later hits cannot undo shield mitigation.
+        const rawDamage = Math.min(hb.damage, remaining);
         this.damagePlayer(
           p,
-          Math.min(hb.damage, remaining),
+          rawDamage,
           dirX * hb.knockback,
           dirY * hb.knockback,
           'hairball',
           owner
         );
-        owner.skillDamageDealt[p.id] = alreadyDealt + (hpBefore - p.hp);
+        owner.skillDamageDealt[p.id] = alreadyDealt + rawDamage;
         p.hairballImmuneTimer = H.immuneTime;
         p.hairballSlowTimer = H.slowTime;
         p.hairballHatTimer = hb.mega ? H.megaHatTime : H.hatTime;
@@ -4173,9 +4237,7 @@ export class GameEngine {
       hit = true;
       const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle);
       const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
-      const immune = this.hasDamageImmunity(o);
       this.damagePlayer(o, this.config.hissDamage, dirX * H.knockback, dirY * H.knockback, 'hiss', p);
-      if (immune) continue;
       // Startled stiff, then scrambled: the reversal always runs its full length (re-hits refresh it)
       o.hitstunTimer = Math.max(o.hitstunTimer, H.flinch);
       if (o.meleePhase === 'windup') {
@@ -4479,7 +4541,7 @@ export class GameEngine {
   ): void {
     if (!clone.alive) return;
     const cs = clone.state;
-    clone.realHp = Math.max(0, clone.realHp - Math.max(0, damage));
+    clone.realHp = Math.max(0, clone.realHp - this.incomingDamage(cs, Math.max(0, damage)));
     cs.hurtFlashTimer = 0.16;
     cs.hitstunTimer = Math.max(cs.hitstunTimer, 0.16);
     if (cs.meleePhase === 'windup') {
@@ -4531,9 +4593,10 @@ export class GameEngine {
       cs.hp = owner.hp;
       cs.energy = owner.energy;
       cs.springs = owner.springs;
-      cs.activeBuff = owner.activeBuff;
-      cs.buffTimer = owner.buffTimer;
-      cs.buffMaxDuration = owner.buffMaxDuration;
+      cs.zoomiesTimer = owner.zoomiesTimer;
+      cs.zoomiesDuration = owner.zoomiesDuration;
+      cs.shieldTimer = owner.shieldTimer;
+      cs.shieldDuration = owner.shieldDuration;
       cs.healPackRemaining = owner.healPackRemaining;
       cs.skillMeter = owner.skillMeter;
       cs.skillActive = owner.skillActive;
@@ -4758,9 +4821,7 @@ export class GameEngine {
         const kbY = dist > 1 ? dy / dist : Math.sin(cs.facingAngle);
         const dmg = Math.max(0, this.config.shadowCloneDamage) * effScale;
         const kb = this.config.meleeKnockback * SHADOW_CLONES.cloneKnockbackScale;
-        if (!this.hasDamageImmunity(opp)) {
-          opp.hitstunTimer = Math.max(opp.hitstunTimer, SHADOW_CLONES.cloneHitstun);
-        }
+        opp.hitstunTimer = Math.max(opp.hitstunTimer, SHADOW_CLONES.cloneHitstun);
         this.damagePlayer(opp, dmg, kbX * kb, kbY * kb, 'shadow-clone', owner);
         this.hitstopTimer = Math.max(this.hitstopTimer, MELEE_HITSTOP_HIT * 0.65);
       }
@@ -5116,8 +5177,7 @@ export class GameEngine {
         o.laserHookedBy !== null ||
         o.laserImmuneTimer > 0 ||
         o.skillActive !== null ||
-        o.bunnyGrabbedBy !== null ||
-        this.hasDamageImmunity(o)
+        o.bunnyGrabbedBy !== null
       ) {
         continue;
       }
@@ -5140,7 +5200,7 @@ export class GameEngine {
     o.laserPounceRest = 0;
     o.laserLostTimer = 0;
     o.laserHookCount += 1;
-    // Drop whatever it was doing (a held Special must not fire a spring on "release")
+    // Drop pending inputs so losing control never counts as a release.
     if (o.meleePhase === 'windup') {
       o.meleePhase = 'idle';
       o.meleePhaseTimer = 0;
@@ -5150,7 +5210,9 @@ export class GameEngine {
     o.eatingTreatId = null;
     o.eatingFeeder = false;
     o.isHealing = false;
-    o.specialPending = false;
+    o.springHoldTime = 0;
+    o.springAim = null;
+    o.skillPending = false;
     o.skillChargeTimer = 0;
     this.spawnBurstParticles(o.pos, '#ff4d5e', 8, 120, o.z + 40);
     this.sounds.onLaserHooked?.(this.soundAt(o.pos, o));
@@ -5513,12 +5575,6 @@ export class GameEngine {
         }
 
         if (caught) {
-          // Nine Lives Shield bounces the grab away cleanly!
-          if (this.hasDamageImmunity(caught)) {
-            this.damagePlayer(caught, 0, 0, 0, 'bunny-kick', p);
-            this.enterBunnyWhiff(p, st);
-            return;
-          }
           // Latch on! Interrupt the victim and pull both snugly belly-to-belly on the victim's surface
           if (caught.laserHookedBy !== null) this.unhookLaser(caught, false);
           if (caught.meleePhase === 'windup') {
@@ -5530,7 +5586,9 @@ export class GameEngine {
           caught.eatingTreatId = null;
           caught.eatingFeeder = false;
           caught.isHealing = false;
-          caught.specialPending = false;
+          caught.springHoldTime = 0;
+          caught.springAim = null;
+          caught.skillPending = false;
           caught.skillChargeTimer = 0;
           caught.jumpPhase = 'grounded';
           caught.vz = 0;
@@ -5752,10 +5810,8 @@ export class GameEngine {
       const dirY = dist > 1 ? dy / dist : fy;
       // Strongest near the impact
       const falloff = 1 - 0.45 * Math.min(1, dist / radius);
-      const immune = this.hasDamageImmunity(o);
       const kb = R.slamKnockback * falloff;
       this.damagePlayer(o, this.config.rampageSlamDamage, dirX * kb, dirY * kb, 'slam', p);
-      if (immune) continue;
       o.bonkedCount += 1;
       o.hitstunTimer = Math.max(o.hitstunTimer, R.slamStun);
       if (o.meleePhase === 'windup') {
@@ -5887,10 +5943,9 @@ export class GameEngine {
         continue;
       }
       p.peeSoakTimer = 0.25;
-      if (this.hasDamageImmunity(p)) continue;
 
       const hpBefore = p.hp;
-      p.hp = Math.max(0, p.hp - Math.max(0, this.config.scarePeeDps) * dt);
+      p.hp = Math.max(0, p.hp - this.incomingDamage(p, Math.max(0, this.config.scarePeeDps) * dt));
       p.peeDamageTotal += hpBefore - p.hp;
 
       // A visible "ew, gross" pulse: flash, soggy splashes, squelch, and grooming stops
@@ -5955,18 +6010,12 @@ export class GameEngine {
       knockbackX *= ROOMBA_RIDE.knockbackTaken;
       knockbackY *= ROOMBA_RIDE.knockbackTaken;
     }
-    // Scaredy Pee: any hit (even one the shield blocks) scares Maki into peeing on the spot
+    // Scaredy Pee: any hit scares Maki into peeing on the spot
     if (target.skillActive === 'scare-pee' && target.hp > 0) {
       this.scarePee(target);
     }
-    // Nine Lives Shield completely ignores all damage!
-    if (this.hasDamageImmunity(target)) {
+    if (target.shieldTimer > 0 && damage > 0) {
       target.shieldBlockTimer = 0.28;
-      // Mild damped knockback preserves physical feel without hurting or staggering
-      target.vel.x += knockbackX * 0.28;
-      target.vel.y += knockbackY * 0.28;
-      target.knockbackVel.x += knockbackX * 0.28;
-      target.knockbackVel.y += knockbackY * 0.28;
       this.shieldBlockEvents.push({
         id: this.nextEntityId++,
         playerId: target.id,
@@ -5978,10 +6027,9 @@ export class GameEngine {
       this.sounds.onShieldBlock?.(this.soundAt(target.pos, target));
       this.spawnBurstParticles(target.pos, '#7ce8ff', 10, 210, target.z + 18);
       this.spawnBurstParticles(target.pos, '#fff3b0', 6, 170, target.z + 18);
-      return;
     }
 
-    target.hp = Math.max(0, target.hp - damage);
+    target.hp = Math.max(0, target.hp - this.incomingDamage(target, damage));
     target.isHealing = false;
     target.pawHoldTimer = 0;
     target.hurtFlashTimer = 0.16;
@@ -6090,7 +6138,7 @@ export class GameEngine {
 
             const dmg = Math.max(0, this.config.roombaBumpDamage);
             const kb = ROOMBA_RIDE.bumpKnockback;
-            if (!isPlantedNow(opp) && !this.hasDamageImmunity(opp)) {
+            if (!isPlantedNow(opp)) {
               opp.hitstunTimer = Math.max(opp.hitstunTimer, ROOMBA_RIDE.bumpStun);
             }
             this.damagePlayer(opp, dmg, dirX * kb, dirY * kb, 'roomba', rider);
@@ -6250,6 +6298,7 @@ export class GameEngine {
         // disabled after wall bounces or if the opponent leaps cleanly above the spring).
         // Picks the nearest valid living enemy (real opponent OR Shadow Clone) so homing never gives away fakes!
         if (
+          !dart.precision &&
           !dart.hasBounced &&
           homingRateRad > 0 &&
           dart.homingTurnedRad < SPRING_HOMING_MAX_BEND_RAD
@@ -6346,13 +6395,9 @@ export class GameEngine {
         const hitR = dart.radius * 0.7;
         if (this.collidesWithSolidObstacle(dart.pos, hitR)) {
           if (dart.bouncesLeft > 0) {
-            // Find which axis caused the hit by retrying each half of the step on its own
-            const hitX = this.collidesWithSolidObstacle({ x: prevX + stepX, y: prevY }, hitR);
-            const hitY = this.collidesWithSolidObstacle({ x: prevX, y: prevY + stepY }, hitR);
-            if (hitX || !hitY) dart.vel.x = -dart.vel.x;
-            if (hitY || !hitX) dart.vel.y = -dart.vel.y;
             dart.pos.x = prevX;
             dart.pos.y = prevY;
+            this.reflectSpring(dart.pos, stepX, stepY, hitR, dart.vel);
             dart.angle = Math.atan2(dart.vel.y, dart.vel.x);
             dart.bouncesLeft -= 1;
             dart.hasBounced = true;
@@ -6502,6 +6547,7 @@ export class GameEngine {
         elevationDist: 0,
         vel: { x: 0, y: 0 },
         angle: Math.random() * Math.PI * 2,
+        precision: false,
         homingTurnedRad: 0,
         distanceTraveled: 0,
         maxRange: this.config.dartRange,
@@ -6698,8 +6744,17 @@ export class GameEngine {
     return distBowl < this.feeder.bowlRadius + extraPad;
   }
 
+  private restockTreats(initial: boolean): void {
+    const base = Math.round(this.config.maxTreats);
+    if (base <= 0) return;
+    const refill = Math.floor(this.extraFoodPlayers() / 2);
+    const limit = base + refill;
+    // When players are knocked out, leave existing sticks alone until eaten.
+    const count = initial ? limit : Math.min(refill, limit - this.treats.length);
+    for (let i = 0; i < count; i++) this.trySpawnTreat();
+  }
+
   private updateTreats(dt: number): void {
-    // Cat treat sticks are one-time per round (non-respawnable)
     for (const treat of this.treats) {
       treat.spawnAnimTimer = Math.max(0, treat.spawnAnimTimer - dt);
       treat.openAnimTimer = Math.max(0, treat.openAnimTimer - dt);
@@ -6708,6 +6763,11 @@ export class GameEngine {
 
     // Remove completely eaten treat sticks
     this.treats = this.treats.filter((t) => t.amount > 0.01);
+    this.treatRefillTimer -= dt;
+    if (this.treatRefillTimer <= 1e-9) {
+      this.treatRefillTimer += TREAT_REFILL_INTERVAL;
+      this.restockTreats(false);
+    }
   }
 
   private updateFeeder(dt: number): void {
@@ -6733,12 +6793,9 @@ export class GameEngine {
       const overlapStart = Math.max(prevElapsed, FEEDER_POUR_START);
       const overlapEnd = Math.min(nextElapsed, FEEDER_POUR_END);
       if (overlapEnd > overlapStart && f.dispensePendingFood > 0) {
-        const pourSpan = Math.max(0.1, FEEDER_POUR_END - FEEDER_POUR_START);
-        const portion = Math.max(1, this.config.feederPortionAmount);
-        const addNow = Math.min(
-          f.dispensePendingFood,
-          portion * ((overlapEnd - overlapStart) / pourSpan)
-        );
+        // Keep the portion fixed at motor start even if the player count changes mid-pour.
+        const pourFraction = (overlapEnd - overlapStart) / (FEEDER_POUR_END - overlapStart);
+        const addNow = f.dispensePendingFood * pourFraction;
         f.dispensePendingFood = Math.max(0, f.dispensePendingFood - addNow);
         f.amount = Math.min(f.maxAmount, f.amount + addNow);
 
@@ -6783,8 +6840,7 @@ export class GameEngine {
     // 2. Countdown to next food release (pauses cleanly when bowl is at max capacity)
     const interval = Math.max(2, this.config.feederInterval);
     f.interval = interval;
-    const portion = Math.max(0, this.config.feederPortionAmount);
-    if (portion <= 0) return;
+    if (this.config.feederPortionAmount <= 0) return;
 
     if (f.amount >= f.maxAmount - 0.01) {
       f.amount = f.maxAmount;
@@ -6800,15 +6856,7 @@ export class GameEngine {
     }
 
     f.timer -= dt;
-    if (f.timer <= 0) {
-      f.timer = interval;
-      f.dispenseDuration = FEEDER_DISPENSE_DURATION;
-      f.dispenseTimer = FEEDER_DISPENSE_DURATION;
-      f.dispensePendingFood = portion;
-      f.dispenseCount += 1;
-      this.feederPourParticleTimer = 0;
-      this.sounds.onFeederMotor?.(this.soundAt(f.bowlPos));
-    }
+    if (f.timer <= 1e-9) this.triggerFeederDispense();
   }
 
   private trySpawnTreat(): TreatStickEntity | null {

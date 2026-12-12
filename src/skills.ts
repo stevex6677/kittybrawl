@@ -1,5 +1,5 @@
 /**
- * Cat skills: one signature move per cat, unleashed by holding Special with a full skill meter.
+ * Cat skills: one signature move per cat, unleashed by holding Jump with a full skill meter.
  * Two styles: "planted" skills (Hairball Storm) root the caster for a few seconds; aura skills
  * (Scaredy Pee) run in the background for a while and the cat keeps fighting as usual.
  * Shared timeline data lives here so the engine (gameplay), the 3D rig (body animation) and the
@@ -41,7 +41,7 @@ export function skillWantsFullRoomCamera(kind: CatSkillKind | null): boolean {
   return kind === 'hairball-storm';
 }
 
-/** Planted skills lock the caster in place (no moving, no knockback, Special cancels them). */
+/** Planted skills lock the caster in place (no moving, no knockback, Jump cancels them). */
 export function isPlantedSkill(kind: CatSkillKind | null): boolean {
   return (
     kind === 'hairball-storm' ||
@@ -222,7 +222,7 @@ export function hissBeats(t: number): { puff: number; open: number; thrust: numb
  * cardboard scratcher out from behind his back. While giant he waddles around upright and every
  * Paw swipe is a big two-handed scratcher swing (longer reach, wider arc, huge knockback); he is
  * too heavy to jump and barely gets pushed around. It ends with an overhead ground slam that
- * snaps the scratcher in half (press Special to slam early), then he shrinks back down.
+ * snaps the scratcher in half (press Jump to slam early), then he shrinks back down.
  *
  * Timeline (seconds since the cast, `skillTimer`; the finale is relative to `skillDuration`):
  * 0.00–0.45  rear up onto the hind legs (planted)
@@ -245,7 +245,7 @@ export const SCRATCHER_RAMPAGE = {
   /** Hitbox radius multiplier at full giant */
   radiusScale: 1.3,
   /** Scratcher swing vs. normal claw swipe */
-  swingRange: 155,
+  swingRange: 145,
   swingAngle: 160,
   swingKnockback: 640,
   swingHitstun: 0.3,
@@ -346,12 +346,12 @@ export function rampageBeats(t: number, duration: number): RampageBeats {
  *   normal run). Hits from anyone do NOT snap them out of it.
  * - Slamming into a wall / solid furniture side after a proper run-up = CRASH: damage + a short
  *   daze (stars), and the run-up resets, so she has to lead them out and back in for the next one.
- * - Break free by mashing any button (Paw / Special / Dash / Jump). Freed cats ignore the dot
+ * - Break free by mashing any button (Paw / Spring / Dash / Jump). Freed cats ignore the dot
  *   for a couple of seconds.
- * - When it ends (time up, Special pressed, or Hana KO'd) still-hooked cats stand around for a
+ * - When it ends (time up, Jump pressed, or Hana KO'd) still-hooked cats stand around for a
  *   moment going "where'd it go?" — a free opening for her.
  * - Paw = flick: the dot darts ahead in a quick zip (great for yanking a cat into a wall).
- * - Hana is planted the whole time (takes damage, no knockback); Special ends it early.
+ * - Hana is planted the whole time (takes damage, no knockback); Jump ends it early.
  *
  * Timeline (seconds since the cast, `skillTimer`):
  * 0.00–0.50  sits up, pulls out the pointer and clicks it on (the dot zips out of the tip)

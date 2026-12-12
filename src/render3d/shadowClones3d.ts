@@ -189,7 +189,7 @@ export class ShadowClones3D {
       const vis = this.getOrCreatePoof(i);
       const u = Math.min(1, Math.max(0, ev.timer / Math.max(0.05, ev.duration)));
       const easeOut = 1 - (1 - u) * (1 - u);
-      const floorY = Math.max(ev.z, getArenaSurfaceY(engine.arena.id, ev.pos.x, ev.pos.y));
+      const floorY = Math.max(ev.z, getArenaSurfaceY(engine.arena, ev.pos.x, ev.pos.y));
 
       vis.group.visible = true;
       vis.group.position.set(ev.pos.x, floorY + 2, ev.pos.y);

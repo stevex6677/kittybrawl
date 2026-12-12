@@ -1,3 +1,5 @@
+import { ARENA_WIDTH } from '../arena';
+import { ArenaMap } from '../types';
 import * as THREE from 'three';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -5,7 +7,7 @@ const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 export type AmbientKind3D = 'dust' | 'sparkles' | 'snow' | 'bubbles';
 
 export interface IArenaScene3D {
-  readonly arenaId: string;
+  readonly arena: ArenaMap;
   readonly root: THREE.Group;
   readonly backgroundHex: string;
   readonly envIntensity: number;
@@ -16,19 +18,24 @@ export interface IArenaScene3D {
   dispose(): void;
 }
 
+export function livingRoomRug(arena: ArenaMap) {
+  const scale = arena.width / ARENA_WIDTH;
+  return { width: 800 * scale, depth: 520 * scale, x: arena.width / 2, z: 515 * scale };
+}
+
 /**
  * Returns the floor/rug elevation Y at world floor coordinates (x, y) for each 3D arena.
  * Ensures cats, contact shadows, puddles, toy springs, and water balloons rest flush on surfaces.
  */
-export function getArenaSurfaceY(arenaId: string, x: number, y: number): number {
-  if (arenaId === 'courtyard') {
-    // Rectangular 800 x 520 woven wool area rug centered at (600, 515) with 18-unit rounded corners
-    const qx = Math.max(0, Math.abs(x - 600) - (400 - 18));
-    const qy = Math.max(0, Math.abs(y - 515) - (260 - 18));
+export function getArenaSurfaceY(arena: ArenaMap, x: number, y: number): number {
+  if (arena.id === 'courtyard') {
+    const rug = livingRoomRug(arena);
+    const qx = Math.max(0, Math.abs(x - rug.x) - (rug.width / 2 - 18));
+    const qy = Math.max(0, Math.abs(y - rug.z) - (rug.depth / 2 - 18));
     const cornerDist = Math.hypot(qx, qy);
     return 1.45 * clamp01((20 - cornerDist) / 5);
   }
-  if (arenaId === 'pillars') {
+  if (arena.id === 'pillars') {
     const d = Math.hypot(x - 600, y - 450) / 308;
     return 1.35 * clamp01((1.02 - d) / 0.04);
   }
