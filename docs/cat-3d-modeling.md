@@ -153,7 +153,7 @@ Each clip is posed every frame with the IK rig, and each deform bone's local tra
 
 ### Runtime (`src/render3d/clipLayer.ts`, `catGlbRig.ts`)
 
-`QuadrupedGlbProfile.clips` opts a rig into keyframed clips. `MILKY_PROFILE` is currently the only user. The procedural pose is computed first; then `BoneClipLayer` samples the clips' track interpolants (no `AnimationMixer`) and slerps them onto the bones:
+`QuadrupedGlbProfile.clips` opts a rig into keyframed clips. Users: `MILKY_PROFILE` and `PICO_PROFILE` (see §9b). The procedural pose is computed first; then `BoneClipLayer` samples the clips' track interpolants (no `AnimationMixer`) and slerps them onto the bones:
 
 - **Locomotion.** The walk/trot/gallop loops share one phase. Each neighbouring pair cross-fades between 15% and 55% of the way from one authored speed to the next. The phase advances by `distance / blended stride`, so planted paws don't skate. The weight is the procedural gait amplitude, which already fades out for jumps, eating, sitting, the Hairball Storm and so on. The turn lean and steering glance are re-applied on top of the clip.
 - **Sitting.** `sit_idle` is weighted by the sit amount, except while moving, eating, grooming, vomiting, airborne or in other skill poses. The procedural upright sit is still used during the 0.27 s sit-down blend and for the seated Hairball Storm.
@@ -438,7 +438,21 @@ As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input
 
 ---
 
-## 9. Pico (Seventh Stylized Real-Life Cat — British Shorthair / British Blue)
+## 9b. Pico v8 — Standard Skeleton + Keyframed Clips (Current In-Game Model)
+
+Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built with the Milky v8 pipeline ([playbook](cat-keyframe-rig-playbook.md)). `pico.glb` (the stylized v1 below) stays in the repo, and the **Choose Your Cats** card still uses the static `pico-portrait.png` (still the plush look).
+
+- **Concept** (agy / Nano Banana): `references/cats/pico/concepts/v8/` (`prompt.txt`; `pico_ref.jpg` for identity, `milky_v8a_front25.png` for pose and camera only). British Blue standing in the neutral rig pose, legs apart, tail out behind, no whiskers.
+- **Tripo HD v3.5** image-to-model from `pico_v8a_front25.png` (`face_limit` 50,000, 4K PBR, `delight`): task `01a26883-534c-751a-9196-7882f6eb1446`, model `01a26884-573f-72a8-b0ca-c6c79607b0f5`, export `01a26886-5682-7931-8839-24aff1b4eff3`.
+- **Rest pose** (`scripts/v8_01_rest_pose.py`): seams welded (29,113 → 23,521 vertices), torso yaw −0.75°, head straightened 40.2° → 0.6°, ear tips scaled to `z = 0.752` (same as `pico.glb`, so `localScale` stays 58). The script's Milky-tuned distances are multiplied by `K = 0.752 / 0.92`.
+- **Joints** (`kb_skeleton.py` → `pico_v8_joints()`): torso top ~0.61, belly ~0.22, rump x −0.44, nose (0.469, 0, 0.563). The right front leg stands ~0.05 behind the left in the mesh; each side keeps its own joints. `scripts/check_inside.py` reports bones that leave the mesh (only the thin ear tips, the nose tip and toe tips touch the skin, the same as Milky).
+- **Stress test** (`edges_over_2.5x`, Milky v8 in brackets): sit 303 (406), swat 1,242 (1,493), stand 752 (872), head turn 107 (141), tail 1 (0).
+- **Clips** (`scripts/05_clips.py`): Milky's choreography with every distance multiplied by `LS = 0.78` (Pico's shoulder→wrist 0.33 and hip→hock 0.39, against Milky's 0.43 and 0.49). `FRONT_X = 0.24`, `HIND_X = −0.32`, `CZ = 0.030`, `BODY_PIVOT = (−0.13, 0, 0.485)`. Gaits: walk stride 0.2681 / speed 0.383, trot 0.4239 / 1.0174, gallop 0.78 / 2.6. They are in model units, so with Pico's larger `localScale` the switch between gaits happens at about the same in-game speed as for Milky. Every clip stretches the skin less than Milky's does.
+- **Export:** 5.46 MB, 29,112 vertices, 47,246 triangles, 4096² base colour + normal.
+- **Profile** (`src/render3d/picoGlb.ts`): no `rotY` and no `disableMipmaps`. `bodyPivotY 0.485`, `sitDrop 0.245`, `sitUpright` (Milky's values × 0.8), `koLift 0.165 × 58`, `koPivotDrop 0.37`, `noseOffset [−0.022, 0.029, 0]`, `albedoLift [0.9, 0.92, 0.98]`, `roughness 0.86`, `normalScale 0.9`.
+- **Checked** in `dev-harness/anim` (stand, sit, sit-down, walk/trot/gallop, both swats, swat while running, eat, groom, jump, KO, plus a new `yowl` row for Zoomies Yowl: the "O" mouth sits on the muzzle) and in a real match against an AI cat.
+
+## 9. Pico v1 (Seventh Stylized Real-Life Cat — British Shorthair / British Blue)
 
 **Pico** (蓝猫 / 英短蓝猫) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/picoGlb.ts`), preserving the reference photo's chubby British Shorthair jowls, glowing copper-amber eyes, dark charcoal-slate nose, solid cool blue-grey coat, and blunt-tipped upright tail.
 
