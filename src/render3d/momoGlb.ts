@@ -1,3 +1,4 @@
+import { STANDARD_CAT_SKELETON } from './standardCatSkeleton';
 import {
   loadQuadrupedTemplate,
   parseQuadrupedTemplateFromBuffer,
@@ -7,128 +8,47 @@ import {
   QuadrupedPoseInputs,
 } from './catGlbRig';
 
-/**
- * Scale of momo.glb inside PlushCat3D.poseRoot (which itself scales by CAT_SCALE = 1.31
- * and BREEDS.momo.scale = 1.02). Momo spans 1.000 model units nose-to-tail-tip along +X,
- * 0.710 units to the ear tips, and 0.807 units to the tail tip (matching Milky's proportions
- * with classic American Shorthair plush cheeks and sturdy chest).
- */
-export const MOMO_LOCAL_SCALE = 60;
+// Keep the shoulder height and paw spacing calibrated to the gait clips.
+export const MOMO_LOCAL_SCALE = 46;
+export const MOMO_KO_LIFT = 0.19 * MOMO_LOCAL_SCALE;
 
-/**
- * poseRoot lift (poseRoot-local units, multiplied by baseS in PlushCat3D) that rests
- * Momo's flank cleanly on the floor once the KO roll turns him 90 degrees onto his side.
- */
-export const MOMO_KO_LIFT = 0.178 * MOMO_LOCAL_SCALE;
-
-/**
- * Bone names in momo.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates:
- * - `tripoRoot` sits at floor origin `(0, 0.035, 0)` and directly parents the lumbar spine
- *   (`tripoSpine_0`), both hind legs (`tripo1_Left/Right_Limb_0`), and the tail (`tripoTail_0`).
- * - Spine: `tripoSpine_0` (-0.088 lumbar) -> `tripoSpine_1` (+0.029 mid-back) -> `tripoSpine_2`
- *   (+0.146 chest bridge carrying both front legs and the neck). Mapping `spine0 = tripoSpine_0`
- *   and `spine1 = tripoSpine_1` yields a clean S-curve decoupled from the hind legs and tail.
- * - Neck / Head / Nose hang from `tripoSpine_2`:
- *   - `tripoHead_0` (+0.256, 0.359 neck) -> `tripoHead_1` (+0.255, 0.358) -> `tripoHead_2`
- *     (+0.295, 0.499 skull pivot carrying all facial & ear bones) -> `bone_18` (+0.478, 0.491, +0.014
- *     nose-bridge anchor for the licking tongue).
- *   - Individual ears: `earL = bone_22` (-0.100 Z), `earR = tripoHead_3` (+0.080 Z).
- * - Front legs hang symmetrically from `tripoSpine_2` (complete 5-bone chains):
- *   - FL (`-Z`): `tripoSpine_3` (scapula) -> `tripo0_Left_Limb_0..3` [shoulder, elbow, wrist, toe]
- *   - FR (`+Z`): `bone_33` (scapula) -> `tripo0_Right_Limb_0..3` [shoulder, elbow, wrist, toe]
- * - Hind legs hang symmetrically from `tripoRoot` (complete 4-bone chains):
- *   - HL (`-Z`): `tripo1_Left_Limb_0..3` [hip, knee, hock, paw]
- *   - HR (`+Z`): `tripo1_Right_Limb_0..3` [hip, knee, hock, paw]
- * - Tail hangs directly from `tripoRoot` (complete 6-bone chain from rump base to tip):
- *   - `tripoTail_0..4` -> `bone_51` (tip `-0.342, 0.726`).
- */
 export const MOMO_PROFILE: QuadrupedGlbProfile = {
   id: 'momo',
-  modelFile: 'models/momo.glb',
+  modelFile: 'models/momo-anim.glb',
   localScale: MOMO_LOCAL_SCALE,
   koLift: MOMO_KO_LIFT,
-  rotY: 0,
-  // Crisp silver-white American Shorthair coat with bold charcoal classic tabby swirls:
-  // gentle albedo lift keeps the frosty silver chest & white paws bright under ACES Filmic
-  // without washing out the high-contrast charcoal bull's-eye markings or sage-green eyes.
-  albedoLift: [1.12, 1.12, 1.12],
-  disableMipmaps: true,
-  bodyPivotY: 0.36,
-  sitFrontReach: 0.2,
-  sitDrop: 0.25,
-  koPivotDrop: 0.33,
-  // Pull mouth/tongue anchor inside the snout (0.430, 0.476, 0.000) matching Milky/Pico
-  noseOffset: [-0.048, -0.015, -0.014],
-  bones: {
-    root: 'tripoRoot',
-    spine0: 'tripoSpine_0',
-    spine1: 'tripoSpine_1',
-    neck: 'tripoHead_0',
-    head: 'tripoHead_2',
-    nose: 'bone_18',
-    earL: 'bone_22',
-    earR: 'tripoHead_3',
-    tail: [
-      'tripoTail_0',
-      'tripoTail_1',
-      'tripoTail_2',
-      'tripoTail_3',
-      'tripoTail_4',
-      'bone_51',
-    ],
+  albedoLift: [1.1, 1.11, 1.13],
+  roughness: 0.86,
+  normalScale: 0.9,
+  bodyPivotY: 0.55,
+  idleTailPitch: [0.44, 0.21, 0.11, -0.35, -0.58],
+  sitPitch: 0.98,
+  sitDrop: 0.29,
+  sitHindLift: 0.01,
+  sitUpright: {
+    frontPawHalfGap: 0.068,
+    frontPawAhead: 0.035,
+    spineCurl: 0.3,
+    headDown: 0.2,
+    hindForward: 0.12,
+    tailRadius: 0.25,
+    tailFloorY: 0.05,
+    tailCenterX: 0.1,
+    tailStartDeg: 50,
   },
-  legDefs: [
-    {
-      key: 'FL',
-      front: true,
-      side: -1,
-      chain: [
-        'tripoSpine_3',
-        'tripo0_Left_Limb_0',
-        'tripo0_Left_Limb_1',
-        'tripo0_Left_Limb_2',
-        'tripo0_Left_Limb_3',
-      ],
-      offsets: [0, 0, 0],
-    },
-    {
-      key: 'FR',
-      front: true,
-      side: 1,
-      chain: [
-        'bone_33',
-        'tripo0_Right_Limb_0',
-        'tripo0_Right_Limb_1',
-        'tripo0_Right_Limb_2',
-        'tripo0_Right_Limb_3',
-      ],
-      offsets: [0.5, 0.5, 0.1],
-    },
-    {
-      key: 'HL',
-      front: false,
-      side: -1,
-      chain: [
-        'tripo1_Left_Limb_0',
-        'tripo1_Left_Limb_1',
-        'tripo1_Left_Limb_2',
-        'tripo1_Left_Limb_3',
-      ],
-      offsets: [0.75, 0.5, 0.5],
-    },
-    {
-      key: 'HR',
-      front: false,
-      side: 1,
-      chain: [
-        'tripo1_Right_Limb_0',
-        'tripo1_Right_Limb_1',
-        'tripo1_Right_Limb_2',
-        'tripo1_Right_Limb_3',
-      ],
-      offsets: [0.25, 0, -0.4],
-    },
-  ],
+  koPivotDrop: 0.42,
+  noseOffset: [-0.018, 0.025, 0],
+  clips: {
+    sit: 'sit_idle',
+    sitDown: 'sit_down',
+    gaits: [
+      { name: 'walk', stride: 0.3125, speed: 0.4464 },
+      { name: 'trot', stride: 0.5, speed: 1.2 },
+      { name: 'gallop', stride: 0.9333, speed: 3.1111 },
+    ],
+    swat: { left: 'swat_L', right: 'swat_R' },
+  },
+  ...STANDARD_CAT_SKELETON,
 };
 
 export type MomoPoseInputs = QuadrupedPoseInputs;

@@ -3071,7 +3071,8 @@ export class PlushCat3D {
       if (activeGlbRig) {
         if (ridingRoomba) {
           const deckLift = rmb.mounted * ROOMBA_RIDE.deckHeightLocal + rmb.hopArc * 13.5;
-          const deckShiftX = rmb.mounted * -2.8;
+          // Center the seated Momo rig (haunches behind the root, paws just ahead) on the deck.
+          const deckShiftX = rmb.mounted * 7.4;
           const bumpJolt =
             p.roombaBumpAge >= 0 && p.roombaBumpAge < 0.25
               ? Math.sin((p.roombaBumpAge / 0.25) * Math.PI) * 0.09
@@ -3086,7 +3087,7 @@ export class PlushCat3D {
           activeGlbRig.group.position.set(0, 0, 0);
           activeGlbRig.group.rotation.set(0, 0, 0);
         }
-        const rigSit = ridingRoomba ? rmb.mounted * 0.92 : carried ? 0 : sit;
+        const rigSit = ridingRoomba ? rmb.mounted : carried ? 0 : sit;
         activeGlbRig.update({
           alive: true,
           koProgress: 0,
