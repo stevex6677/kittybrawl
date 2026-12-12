@@ -30,7 +30,7 @@ Rough effort for a realistic HD cat:
 | Verifying in the engine | 1 h |
 | Scripts | minutes each |
 
-Short, round stylized cats (Coco, Pico, Didi, Yolo, Momo) need smaller strides, and probably their own motion style.
+Short, round stylized cats (Pico, Didi, Yolo, Momo) need smaller strides, and probably their own motion style. Coco was done second (see cat-3d-modeling.md §8b); her lessons are in §10.
 
 ---
 
@@ -172,13 +172,13 @@ Always check the filmstrips. Use `--close` for leg close-ups. Look for:
 
 ## 8. Making the scripts cat-agnostic
 
-Still hard-coded to Milky; parameterize these (e.g. a `--cat <slug>` flag plus a per-cat config in `kb_skeleton.py`) when doing the second cat:
+Done for Coco (`references/cats/coco/blender/scripts`); start new cats from that copy, not Milky's:
 
-- **`kb_common.py`:** `ROOT` is the script folder's parent, so copying the folder is enough.
-- **Object names:** `'Milky'` / `'MilkyRig'` in `v8_01_rest_pose.py`, `02_build_rig.py`, `03_weights.py`, `05_clips.py`, `06_export.py`.
-- **`src/v8/milky_v8_*` paths:** in `v8_01_rest_pose.py`, `05_clips.py`, `06_export.py`.
-- **Output names:** `out/milky_v8_clips.json` and `out/milky-anim-raw.glb`.
-- **Constants in `05_clips.py`:** `FRONT_X`, `HIND_X`, `BODY_PIVOT` and the sit pitch.
+- **`kb_common.py`** derives `CAT` from the folder (`references/cats/<slug>/blender`), `NAME = CAT.capitalize()` (mesh object) and `RIG = NAME + 'Rig'`. All scripts use these and `src/v8/<slug>_v8_*`, `out/<slug>_v8_clips.json`, `out/<slug>-anim-raw.glb`.
+- **`kb_skeleton.py`**: add `<slug>_v8_joints()` / `tail_points_<slug>_v8()` and point `VARIANTS['v8']` at them (the copy only carries its own cat's variant).
+- **`05_clips.py` per-cat constants:** `FRONT_X`, `HIND_X`, `BODY_PIVOT`, `TAIL_LIFT`, `SIT_PITCH` / `SIT_FLEX` / `SIT_SCAP` / `SIT_SINK` / `SIT_TAIL_Z` / `SIT_TAIL_GAP` / `SIT_TAIL_END` / `SIT_PAW_AHEAD` / `SIT_PAW_GAP` (each also a `--sit-*` flag for sweeps), swat `keysW`. Coco’s sit staggers the front paw targets slightly along X while keeping both wrists level.
+- **New flags:** `--sheet <clip>:<t,...>` (5-view stills), `--reach-only` (print target vs. reached wrists and the lowest vertex, no renders), `--dry` (don't write the JSON).
+- **New helpers:** `whisker_diag.py` (thickness histogram + red highlight), `tail_line.py` (tail centre line with no z cut-off, for drooping tails).
 
 ## 9. Verify
 
@@ -218,3 +218,13 @@ window.__kittyBrawl.engine.players.forEach(p => p.hp = p.maxHp)
 - **A cat's attack is a paw swat** (cock by the chin, slap ahead of the face, rake down), never a boxing punch.
 - **Known limit:** the upper arm sits inside the chest, so full reach (swat) stretches the chest/armpit skin. A shoulder corrective or helper bone shared by all cats is the planned fix.
 - **Export details:** NLA strips must start at the action's first frame. The roughness/metal texture can be dropped (the game overrides it). Mipmaps can stay on for a clean v3.5 atlas.
+
+### Lessons from Coco
+
+- **Check colour collisions with the roster first.** Her photo's white bib + white legs looked like Maki on the select page; a colour-only image edit of the rig-pose concept fixed it without changing the pose.
+- **Preserve natural asymmetry.** Centre the torso and adjust displaced paws locally. Whole-body mirroring duplicates the fur pattern, muzzle and eye highlights. Compare front renders at the same camera angle before and after rigging.
+- **Check seated paw reach** with `--reach-only`. A downward scapula swing brings the wrists closer to the ground while keeping the chest upright. Coco v9 uses 35° with 58° pelvis pitch and 18° spine flex.
+- **Drooping tails:** use `tail_line.py` for joints and `TAIL_LIFT` in the clips; the rump finder in the rest-pose script must ignore the tail.
+- **Whiskers:** HD v3.5 sculpts them anyway; the rest-pose script now strips them (exclude the ears, which are just as thin).
+- **Procedural skills tuned on the old model** use model-unit offsets about the body pivot; re-check them (Coco needed `bunnyRollDrop`).
+- **Vite caches the `public/` file list at startup:** restart the dev server after adding a new GLB, or it serves `index.html` for it.

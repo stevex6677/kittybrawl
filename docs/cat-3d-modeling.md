@@ -153,7 +153,7 @@ Each clip is posed every frame with the IK rig, and each deform bone's local tra
 
 ### Runtime (`src/render3d/clipLayer.ts`, `catGlbRig.ts`)
 
-`QuadrupedGlbProfile.clips` opts a rig into keyframed clips. `MILKY_PROFILE` is currently the only user. The procedural pose is computed first; then `BoneClipLayer` samples the clips' track interpolants (no `AnimationMixer`) and slerps them onto the bones:
+`QuadrupedGlbProfile.clips` opts a rig into keyframed clips. `MILKY_PROFILE` and `COCO_PROFILE` (§8b) use it. The procedural pose is computed first; then `BoneClipLayer` samples the clips' track interpolants (no `AnimationMixer`) and slerps them onto the bones:
 
 - **Locomotion.** The walk/trot/gallop loops share one phase. Each neighbouring pair cross-fades between 15% and 55% of the way from one authored speed to the next. The phase advances by `distance / blended stride`, so planted paws don't skate. The weight is the procedural gait amplitude, which already fades out for jumps, eating, sitting, the Hairball Storm and so on. The turn lean and steering glance are re-applied on top of the clip.
 - **Sitting.** `sit_idle` is weighted by the sit amount, except while moving, eating, grooming, vomiting, airborne or in other skill poses. The procedural upright sit is still used during the 0.27 s sit-down blend and for the seated Hairball Storm.
@@ -435,6 +435,23 @@ As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input
   - Hind legs hang symmetrically from `tripoSpine_0`: HL (`-Z`) = `tripo0_Left_Limb_0..3`, HR (`+Z`) = `tripo1_Right_Limb_0..3` (both complete 4-bone chains).
   - Neck / Head / Nose map to `tripoHead_0` / `tripoHead_1` / `bone_19` (interior muzzle anchor so the licking tongue emerges cleanly from the mouth).
   - Tail (`tripoTail_0..2`, **`tripo1_Left_Limb_0`**) has its tip mislabeled as a hind limb just like Milky.
+
+> The stylized v1 above is no longer loaded in game (`coco.glb` stays in the repo); see §8b.
+
+### 8b. Coco v9 — Fawn-Chest Ragdoll (Current In-Game Model)
+
+Coco uses `public/models/coco-anim.glb` and the [Milky v8 animation pipeline](cat-keyframe-rig-playbook.md). Her fawn ruff, seal mask, white blaze and blue eyes distinguish her from Maki on the selection screen.
+
+**Source and alignment.** The multiview Tripo model uses the v9 concept set in `references/cats/coco/concepts/v9/`. Keep the original left and right UVs. Mirroring the left half duplicated eye highlights, cheek markings and every tuft in the ruff. In the local `references/cats/coco/blender/` workspace, `zsh build.sh` starts from `src/v8/coco_v9_rest_raw.blend` and the baked clip JSON. The v8 working filenames are retained for script compatibility.
+
+- `scripts/center.py` recentres the head and chest by cross-section. The right forepaw and hind paw move forward by 0.072 and 0.117 model units respectively, fading to zero above the lower legs. The tail keeps its original lift.
+- `v8_01c_cleanup.py --ear-r 0.094 --thin 0.014` protects the ear rims during strand removal. The export script fills small openings and validates the resulting triangles.
+- `coco_v9_joints()` and `tail_points_coco_v9()` define the 41-bone rig. The final mesh has 45,721 triangles. The compressed GLB is 4.31 MB.
+- `05_clips.py` uses front and hind X positions of 0.42 and −0.12, a body pivot of (0.08, 0, 0.58) and zero additional tail lift. The five-second `sit_idle` loop uses 58° pelvis pitch, 18° spine flex, 35° scapula swing and 0.08 fur compression. The left forepaw sits 0.036 units ahead of the right at equal wrist height. A 2° lateral spine bend, 3.5° head turn, −2° head tilt and a slightly relaxed right ear soften the resting pose. The tail wraps around the right haunch. The other clips are `walk`, `trot`, `gallop`, `swat_L` and `swat_R`.
+
+**Runtime.** `src/render3d/cocoGlb.ts` sets local scale 46.4 to preserve the earlier ear height. The procedural Bunny Kick rotates around a higher pivot than the original model. Coco uses `bunnyRollDrop: 0.3` during the roll and recovery. The shared default remains 0.09. The nose anchor is calibrated for eating and grooming.
+
+**Portrait.** Render the 700×600 transparent sitting portrait with `node dev-harness/shoot.mjs public/models/coco-portrait.png "cat=coco&yaw=0&elev=8&dist=182&ty=27" 5231` against the local Vite server.
 
 ---
 
