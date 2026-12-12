@@ -1,3 +1,4 @@
+import { STANDARD_CAT_SKELETON } from './standardCatSkeleton';
 import {
   loadQuadrupedTemplate,
   parseQuadrupedTemplateFromBuffer,
@@ -8,119 +9,71 @@ import {
 } from './catGlbRig';
 
 /**
- * Scale of coco.glb inside PlushCat3D.poseRoot (which itself scales by CAT_SCALE = 1.31
- * and BREEDS.coco.scale = 1.08). Coco spans 1.000 model units nose-to-tail-tip along +X,
- * 0.723 units to the ear tips, and 0.819 units to the tail tip (sitting smoothly between
- * Hana's 0.712 ear / 0.788 tail at scale 60 and Maki's 0.751 ear / 0.847 tail at scale 57).
+ * Scale of coco-anim.glb inside PlushCat3D.poseRoot (which itself scales by CAT_SCALE = 1.31 and
+ * BREEDS.coco.scale = 1.08). The v9 mesh is modeled with its ear tips at 0.92 model units (like
+ * Milky v8), so 46.4 keeps the in-game height of the earlier coco.glb (ear tips 0.723 x 59).
  */
-export const COCO_LOCAL_SCALE = 59;
+export const COCO_LOCAL_SCALE = 46.4;
 
 /**
  * poseRoot lift (poseRoot-local units, multiplied by baseS in PlushCat3D) that rests
  * Coco's flank on the floor once the KO roll has turned her 90 degrees onto her side.
  */
-export const COCO_KO_LIFT = 0.18 * COCO_LOCAL_SCALE;
+export const COCO_KO_LIFT = 0.21 * COCO_LOCAL_SCALE;
 
 /**
- * Bone names in coco.glb (Three.js strips the `tripo::` colons), verified by 3D rest coordinates:
- * - `tripoRoot` sits at floor origin `(0, 0.013, 0)` and parents `tripoSpine_0` `(0.010, 0.384, -0.002)`,
- *   which is the central pelvis/hub carrying `tripoSpine_1`, HL, HR, and the tail.
- * - Spine: `tripoSpine_1` (+0.119 mid-spine) -> `tripo0_Right_Limb_0` (+0.240 chest bridge carrying
- *   both front legs and neck). Using `tripoSpine_1` as `spine0` keeps hind hips/tail decoupled from
- *   mid-spine flex.
- * - Neck / Head / Nose hang from `tripo0_Right_Limb_0`:
- *   - `bone_4` (+0.267, 0.415) -> `tripoHead_0` (+0.307, 0.454 neck) -> `tripoHead_1` (+0.334, 0.490
- *     skull base, parent of all facial/ear bones) -> `tripoHead_2` (+0.482, 0.470 muzzle/mouth anchor).
- * - Front legs hang symmetrically from `tripo0_Right_Limb_0`:
- *   - FL (`-Z`): `bone_35..39` [scapula, shoulder, elbow, wrist, toe]
- *   - FR (`+Z`): `bone_40..44` [scapula, shoulder, elbow, wrist, toe]
- * - Hind legs hang symmetrically from `tripoSpine_0`:
- *   - HL (`-Z`): `tripo0_Left_Limb_0..3` [hip, knee, hock, toe]
- *   - HR (`+Z`): `tripo1_Right_Limb_0..3` [hip, knee, hock, toe]
- * - Tail hangs from `tripoSpine_0`:
- *   - `tripoTail_0` (-0.193, 0.435) -> `tripoTail_1` (-0.322, 0.501) -> `tripoTail_2` (-0.291, 0.689)
- *     -> `tripo1_Left_Limb_0` (-0.416, 0.763 tail tip mislabeled as a hind limb).
+ * Coco v9 (`models/coco-anim.glb`, built in references/cats/coco/blender with the Milky v8 pipeline,
+ * see docs/cat-3d-modeling.md §8b): a Tripo HD v3.5 seal-bicolor Ragdoll with a warm fawn chest ruff
+ * (not a white bib, so she reads differently from Maki), generated standing with all four legs
+ * apart, on the hand-built standard cat skeleton with keyframed clips. The GLB is already aligned:
+ * +X forward, +Y up, +Z = cat's right, head straight, floor at y = 0.
+ *
+ * - `root` (floor origin) -> `pelvis` -> `spine_01..05` -> `neck_01` -> `neck_02` -> `head`
+ *   (`jaw`, `nose`, `ear_01_L/R` -> `ear_02_L/R`); tail `tail_01..07` on the pelvis.
+ * - Front legs `front_scapula / upperarm / forearm / paw / toe` on `spine_05`; hind legs
+ *   `hind_thigh / shin / foot / toe` on the pelvis. `_L` = cat's left (-Z).
+ * - Clips: `sit_idle` (5 s loop), `walk` / `trot` / `gallop` (in-place loops, played back by
+ *   distance), `swat_L` / `swat_R` (0.4 s, scrubbed by the scratch progress).
+ * - The plume lifts in the rest pose and curls around the right haunch in sit_idle.
  */
 export const COCO_PROFILE: QuadrupedGlbProfile = {
   id: 'coco',
-  modelFile: 'models/coco.glb',
+  modelFile: 'models/coco-anim.glb',
   localScale: COCO_LOCAL_SCALE,
   koLift: COCO_KO_LIFT,
-  rotY: 0,
-  // Balanced lift so Coco's snow-white chest ruff, blaze & legs stay bright without highlight blowout
-  // while keeping her seal-brown points rich and sapphire-blue eyes luminous
-  albedoLift: [1.16, 1.16, 1.16],
-  disableMipmaps: true,
-  faceRound: {
-    centerX: 0.355,
-    centerY: 0.55,
-    neckYBack: 0.48,
-    neckYFront: 0.405,
-    earFadeY0: 0.625,
-    earFadeY1: 0.695,
-    headScaleX: 1.2,
-    headScaleZ: 0.94,
-    radiusY: 0.145,
-    radiusZ: 0.195,
-    domeForward: 0.06,
-    cheekPullback: 0.028,
-    muzzleY: 0.484,
-    muzzleOffset: -0.042,
-    muzzleRadius: 0.065,
+  albedoLift: [1.0, 1.0, 1.0],
+  roughness: 0.86,
+  normalScale: 0.9,
+  bodyPivotY: 0.6,
+  // Procedural upright sit, still used while blending into the keyframed `sit_idle` loop
+  sitPitch: 0.84,
+  sitDrop: 0.3,
+  sitHindLift: 0.01,
+  sitUpright: {
+    frontPawHalfGap: 0.05,
+    frontPawAhead: 0.04,
+    spineCurl: 0.45,
+    headDown: 0.2,
+    hindForward: 0.12,
+    tailRadius: 0.25,
+    tailFloorY: 0.035,
+    tailCenterX: 0.1,
+    tailStartDeg: 50,
   },
-  bodyPivotY: 0.39,
-  sitFrontReach: 0.19,
-  sitDrop: 0.225,
-  koPivotDrop: 0.34,
-  bones: {
-    root: 'tripoRoot',
-    spine0: 'tripoSpine_1',
-    spine1: 'tripo0_Right_Limb_0',
-    neck: 'tripoHead_0',
-    head: 'tripoHead_1',
-    nose: 'bone_19',
-    tail: ['tripoTail_0', 'tripoTail_1', 'tripoTail_2', 'tripo1_Left_Limb_0'],
+  koPivotDrop: 0.45,
+  // Bunny Kick rolls her about the high body pivot; drop the rolled torso onto the floor
+  bunnyRollDrop: 0.3,
+  noseOffset: [-0.076, -0.009, 0.0],
+  clips: {
+    sit: 'sit_idle',
+    gaits: [
+      { name: 'walk', stride: 0.3438, speed: 0.4911 },
+      { name: 'trot', stride: 0.5435, speed: 1.3043 },
+      { name: 'gallop', stride: 1.0, speed: 3.3333 },
+    ],
+    swat: { left: 'swat_L', right: 'swat_R' },
   },
-  legDefs: [
-    {
-      key: 'FL',
-      front: true,
-      side: -1,
-      chain: ['bone_35', 'bone_36', 'bone_37', 'bone_38', 'bone_39'],
-      offsets: [0, 0, 0],
-    },
-    {
-      key: 'FR',
-      front: true,
-      side: 1,
-      chain: ['bone_40', 'bone_41', 'bone_42', 'bone_43', 'bone_44'],
-      offsets: [0.5, 0.5, 0.1],
-    },
-    {
-      key: 'HL',
-      front: false,
-      side: -1,
-      chain: [
-        'tripo0_Left_Limb_0',
-        'tripo0_Left_Limb_1',
-        'tripo0_Left_Limb_2',
-        'tripo0_Left_Limb_3',
-      ],
-      offsets: [0.75, 0.5, 0.5],
-    },
-    {
-      key: 'HR',
-      front: false,
-      side: 1,
-      chain: [
-        'tripo1_Right_Limb_0',
-        'tripo1_Right_Limb_1',
-        'tripo1_Right_Limb_2',
-        'tripo1_Right_Limb_3',
-      ],
-      offsets: [0.25, 0, -0.4],
-    },
-  ],
+  ...STANDARD_CAT_SKELETON,
 };
 
 export type CocoPoseInputs = QuadrupedPoseInputs;

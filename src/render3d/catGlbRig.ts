@@ -238,6 +238,11 @@ export interface QuadrupedGlbProfile {
   vomitSit?: QuadrupedVomitSit;
   /** Optional model-space Y of the locomotion rocking pivot (default 0.34). */
   bodyPivotY?: number;
+  /**
+   * Optional body drop (model units, default 0.09) while Coco's Bunny Kick has her rolled onto her
+   * side/back, so the rolled torso rests on the floor. Larger for rigs with a high `bodyPivotY`.
+   */
+  bunnyRollDrop?: number;
   /** Optional KO torso-center drop in model units (default 0.3). */
   koPivotDrop?: number;
   /** Optional model-space X for the dorsal back accessory anchor (e.g. Healing Pack). */
@@ -2115,6 +2120,7 @@ export class QuadrupedGlbRig {
       const coilU = isLaunch && !postShove ? smoothstep(0, BUNNY_KICK.launchCoilDur, t) : 0;
 
       const kickFreq = phase === 'whiff' ? 13.5 : 12.0;
+      const rollDrop = this.profile.bunnyRollDrop ?? 0.09;
       const jiggle = isLaunch ? 0 : Math.sin(t * Math.PI * 2 * kickFreq) * 0.025 * rollIn;
 
       // Roll onto her left side/back (~102 deg, bodyRoll = -1.78) so her belly, snow-white
@@ -2124,7 +2130,7 @@ export class QuadrupedGlbRig {
       const bodyYaw = (isLaunch ? 0 : Math.sin(t * 17) * 0.06) * rollIn;
       this.bodyOffset.set(
         (0.02 - 0.08 * shoveU) * rollIn,
-        -0.09 * rollIn + jiggle * 0.35,
+        -rollDrop * rollIn + jiggle * 0.35,
         0
       );
       this.applyBodyTransform(this.bodyPivot, bodyPitch, bodyRoll, bodyYaw, this.bodyOffset);
@@ -2200,7 +2206,7 @@ export class QuadrupedGlbRig {
     const unroll = 1 - smoothstep(0, 0.62, u);
     const shakeEnv = u > 0.42 ? Math.sin(THREE.MathUtils.clamp((u - 0.42) / 0.58, 0, 1) * Math.PI) : 0;
     const shake = Math.sin(u * 38) * 0.22 * shakeEnv;
-    this.bodyOffset.set(0, -0.09 * unroll, 0);
+    this.bodyOffset.set(0, -(this.profile.bunnyRollDrop ?? 0.09) * unroll, 0);
     this.applyBodyTransform(this.bodyPivot, 0.16 * unroll, -1.78 * unroll + shake, 0, this.bodyOffset);
     this.rotB(B.neck, 0, 0, shake * 1.2);
     this.rotB(B.head, 0.08 * (1 - unroll), 0, shake * 1.5);

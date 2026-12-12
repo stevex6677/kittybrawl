@@ -8,7 +8,7 @@ How to give another cat what Milky v8 has (see [cat-3d-modeling.md §3b](cat-3d-
 
 Everything else (jumps, KO, skills, eating, grooming) stays procedural.
 
-The runtime side is already generic: any profile with `clips` gets the layer. Most of the work is in Blender, and the scripts are still Milky-specific in a few places (see [§8](#8-making-the-scripts-cat-agnostic)).
+The runtime side is already generic: any profile with `clips` gets the layer. Most of the work is in Blender. Done so far: Milky (the pilot), Pico ([cat-3d-modeling.md §9b](cat-3d-modeling.md#9b-pico-v8--standard-skeleton--keyframed-clips-current-in-game-model)) and Didi ([cat-3d-modeling.md §10b](cat-3d-modeling.md#10b-didi-v8--photoreal-mesh--standard-skeleton--keyframed-clips-current-in-game-model)). **Copy the scripts from `references/cats/didi/blender/scripts`**: that copy is cat-agnostic (see [§8](#8-making-the-scripts-cat-agnostic)) and has the whisker and straightening steps.
 
 ---
 
@@ -30,7 +30,7 @@ Rough effort for a realistic HD cat:
 | Verifying in the engine | 1 h |
 | Scripts | minutes each |
 
-Short, round stylized cats (Coco, Pico, Didi, Yolo, Momo) need smaller strides, and probably their own motion style.
+Short, round stylized cats (Pico, Yolo, Momo) need smaller strides, and probably their own motion style. Didi's regenerated photoreal mesh turned out to have Milky's proportions, so Milky's clip settings worked almost unchanged. See §10 for Coco’s seated pose and paw alignment.
 
 ---
 
@@ -38,7 +38,7 @@ Short, round stylized cats (Coco, Pico, Didi, Yolo, Momo) need smaller strides, 
 
 ```
 references/cats/<slug>/blender/            # gitignored, like all of /references/
-  scripts/   (copy from references/cats/milky/blender/scripts)
+  scripts/   (copy from references/cats/didi/blender/scripts)
   tools/     (npm i @gltf-transform/cli @gltf-transform/core @gltf-transform/extensions meshoptimizer)
   src/ out/ renders/
 ```
@@ -172,13 +172,29 @@ Always check the filmstrips. Use `--close` for leg close-ups. Look for:
 
 ## 8. Making the scripts cat-agnostic
 
-Still hard-coded to Milky; parameterize these (e.g. a `--cat <slug>` flag plus a per-cat config in `kb_skeleton.py`) when doing the second cat:
+Milky's own folder is still hard-coded to Milky. The following variants adapt it for other cats.
 
-- **`kb_common.py`:** `ROOT` is the script folder's parent, so copying the folder is enough.
-- **Object names:** `'Milky'` / `'MilkyRig'` in `v8_01_rest_pose.py`, `02_build_rig.py`, `03_weights.py`, `05_clips.py`, `06_export.py`.
-- **`src/v8/milky_v8_*` paths:** in `v8_01_rest_pose.py`, `05_clips.py`, `06_export.py`.
-- **Output names:** `out/milky_v8_clips.json` and `out/milky-anim-raw.glb`.
-- **Constants in `05_clips.py`:** `FRONT_X`, `HIND_X`, `BODY_PIVOT` and the sit pitch.
+> **Pico (second cat, 2026-12-12)** was done by copying the folder and renaming instead (`sed` of `'Milky'`/`MilkyRig`/`milky_v8`/`milky-anim`), then scaling the hard-coded distances. Two scale factors cover it: `K = new ear-tip height / 0.92` in `v8_01_rest_pose.py` (rump band, head-straightening armature, render framing), and `LS = new leg length / Milky leg length` in `05_clips.py` (gait sweeps and lifts, bobs, IK pole offsets, sit placement, swat wrist keys). See `references/cats/pico/blender/scripts` and [cat-3d-modeling.md §9b](cat-3d-modeling.md#9b-pico-v8--standard-skeleton--keyframed-clips-current-in-game-model).
+
+> **Didi (2026-12-12)** went further and made the scripts cat-agnostic. **Prefer copying Didi's folder** (`references/cats/didi/blender/scripts`):
+
+- **`kb_common.py`** takes the cat from the folder name (`references/cats/<slug>/blender`): `kb.CAT`, mesh object `kb.OBJ` (`'Didi'`), armature `kb.RIGOBJ` (`'DidiRig'`), and the paths `kb.V8_REST` / `kb.V8_RIG` / `kb.V8_WEIGHTED` (`src/v8/<slug>_v8_*.blend`), `kb.CLIPS_JSON`, `kb.EXPORT_RAW`. Every script uses these, so copying the folder is enough.
+- **`kb_skeleton.py`:** the `v8` variant is the folder's cat; add `<slug>_joints()` / `tail_points_<slug>()` and point `VARIANTS['v8']` at them (Milky's are kept as `milky_v8`). `02_build_rig.py` / `03_weights.py` default to `--variant v8`, and `04_stress_poses.py` to `--rigs v8`.
+- **Per-cat constants still to edit by hand:** `EAR_TIP_Z` in `v8_01_rest_pose.py`; `FRONT_X`, `HIND_X`, `BODY_PIVOT` and the sit pitch in `05_clips.py`; `--ear-cap` in `03_weights.py` (wide for big ears).
+- **Mesh clean-up steps** (run after `v8_01_rest_pose.py`, all on the rest blend, before rigging), each with tunables at the top:
+  - `v8_01b_dewhisker.py [--preview] [--apply]`: remove sculpted whiskers (renders the selection in red first).
+  - `v8_01c_unbend.py`: shear a sideways-drifting forequarter back onto the midline (measure first; Didi needed 6 cm).
+  - `v8_01d_islands.py [--apply]`: delete small loose fragments.
+  - `v8_01e_symmetrize.py [--keep R|L] [--src/--out …]`: mirror the side the concept showed onto the other side (geometry and texture, through the shared UVs). Tripo invents the unseen side, so markings like a white bib come out lopsided. Keep its midline snap and clean-up: raw `symmetrize` slivers make bone heat fail. Afterwards, write the joints symmetric (L = `mirror()` of R).
+  - `v8_render_rest.py`: re-render `renders/v8_rest_sheet.png` after any of them.
+
+**Coco v9** uses a separate folder-based setup in `references/cats/coco/blender/scripts`. It preserves each side’s fur markings.
+
+- **`kb_common.py`** derives `CAT` from the folder (`references/cats/<slug>/blender`), `NAME = CAT.capitalize()` (mesh object) and `RIG = NAME + 'Rig'`. All scripts use these and `src/v8/<slug>_v8_*`, `out/<slug>_v8_clips.json`, `out/<slug>-anim-raw.glb`.
+- **`kb_skeleton.py`**: add `<slug>_v8_joints()` / `tail_points_<slug>_v8()` and point `VARIANTS['v8']` at them (the copy only carries its own cat's variant).
+- **`05_clips.py` per-cat constants:** `FRONT_X`, `HIND_X`, `BODY_PIVOT`, `TAIL_LIFT`, `SIT_PITCH` / `SIT_FLEX` / `SIT_SCAP` / `SIT_SINK` / `SIT_TAIL_Z` / `SIT_TAIL_GAP` / `SIT_TAIL_END` / `SIT_PAW_AHEAD` / `SIT_PAW_GAP` (each also a `--sit-*` flag for sweeps), swat `keysW`. Coco’s sit staggers the front paw targets slightly along X while keeping both wrists level.
+- **New flags:** `--sheet <clip>:<t,...>` (5-view stills), `--reach-only` (print target vs. reached wrists and the lowest vertex, no renders), `--dry` (don't write the JSON).
+- **New helpers:** `whisker_diag.py` (thickness histogram + red highlight), `tail_line.py` (tail centre line with no z cut-off, for drooping tails).
 
 ## 9. Verify
 
@@ -218,3 +234,13 @@ window.__kittyBrawl.engine.players.forEach(p => p.hp = p.maxHp)
 - **A cat's attack is a paw swat** (cock by the chin, slap ahead of the face, rake down), never a boxing punch.
 - **Known limit:** the upper arm sits inside the chest, so full reach (swat) stretches the chest/armpit skin. A shoulder corrective or helper bone shared by all cats is the planned fix.
 - **Export details:** NLA strips must start at the action's first frame. The roughness/metal texture can be dropped (the game overrides it). Mipmaps can stay on for a clean v3.5 atlas.
+
+### Lessons from Coco
+
+- **Check colour collisions with the roster first.** Her photo's white bib + white legs looked like Maki on the select page; a colour-only image edit of the rig-pose concept fixed it without changing the pose.
+- **Preserve natural asymmetry.** Centre the torso and adjust displaced paws locally. Whole-body mirroring duplicates the fur pattern, muzzle and eye highlights. Compare front renders at the same camera angle before and after rigging.
+- **Check seated paw reach** with `--reach-only`. A downward scapula swing brings the wrists closer to the ground while keeping the chest upright. Coco v9 uses 35° with 58° pelvis pitch and 18° spine flex.
+- **Drooping tails:** use `tail_line.py` for joints and `TAIL_LIFT` in the clips; the rump finder in the rest-pose script must ignore the tail.
+- **Whiskers:** HD v3.5 sculpts them anyway; the rest-pose script now strips them (exclude the ears, which are just as thin).
+- **Procedural skills tuned on the old model** use model-unit offsets about the body pivot; re-check them (Coco needed `bunnyRollDrop`).
+- **Vite caches the `public/` file list at startup:** restart the dev server after adding a new GLB, or it serves `index.html` for it.
