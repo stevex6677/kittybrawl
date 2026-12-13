@@ -457,7 +457,7 @@ Coco uses `public/models/coco-anim.glb` and the [Milky v8 animation pipeline](ca
 
 ## 9b. Pico v8 — Standard Skeleton + Keyframed Clips (Current In-Game Model)
 
-Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built with the Milky v8 pipeline ([playbook](cat-keyframe-rig-playbook.md)). `pico.glb` (the stylized v1 below) stays in the repo, and the **Choose Your Cats** card still uses the static `pico-portrait.png` (still the plush look).
+Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built with the Milky v8 pipeline ([playbook](cat-keyframe-rig-playbook.md)). `pico.glb` (the stylized v1 below) stays in the repo, and `public/models/pico-portrait.png` was re-rendered from the v8 model (`700×600` Retina transparent WebGL render of the upright sit, `dist = 193`, `ty = 31.8`, `elev = 8`, `exp = 0.95`; ear tips `y = 51`, paws `y = 576`).
 
 - **Concept** (agy / Nano Banana): `references/cats/pico/concepts/v8/` (`prompt.txt`; `pico_ref.jpg` for identity, `milky_v8a_front25.png` for pose and camera only). British Blue standing in the neutral rig pose, legs apart, tail out behind, no whiskers.
 - **Tripo HD v3.5** image-to-model from `pico_v8a_front25.png` (`face_limit` 50,000, 4K PBR, `delight`): task `01a26883-534c-751a-9196-7882f6eb1446`, model `01a26884-573f-72a8-b0ca-c6c79607b0f5`, export `01a26886-5682-7931-8839-24aff1b4eff3`.
@@ -476,7 +476,7 @@ Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built wi
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/pico/pico_ref.jpg`
 - **Stylized concept & cutout:** `references/cats/pico/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/pico/preprocessed/pico_v1_padded.png`, `1020×1020`).
-- **Portrait:** `public/models/pico-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `milky-portrait.png` and `coco-portrait.png`).
+- **Portrait (v1, replaced):** the original `350×300` plush render; `pico-portrait.png` is now the v8 render (§9b).
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
