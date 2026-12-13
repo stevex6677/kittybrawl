@@ -545,7 +545,7 @@ Since 2026-12, in-game Didi loads **`public/models/didi-anim.glb`**, built with 
 
 ---
 
-## 11. Yolo (Ninth Stylized Real-Life Cat — Velvet Black Shorthair)
+## 11. Yolo v1 (Historical Stylized Black Shorthair, Replaced by §11b)
 
 **Yolo** was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/yoloGlb.ts`), preserving the reference photo's chubby plush black cheeks, bright pale golden-yellow wide eyes, charcoal-black nose, dark muted inner ears, and solid deep obsidian-velvet coat.
 
@@ -569,6 +569,17 @@ Since 2026-12, in-game Didi loads **`public/models/didi-anim.glb`**, built with 
   - `tripoSpine_2` is the chest bridge carrying both front legs and the neck (`tripoHead_0`). Tripo auto-rig labeled the Front Right scapula `tripoSpine_3` (`+0.2362, 0.4807, +0.0527`), symmetrically mirroring Front Left's `bone_44` (`+0.2362, 0.4807, -0.0527`), giving two complete symmetric 5-bone front chains (`FL`: `bone_44`, `tripo0_Left_Limb_0..3`; `FR`: `tripoSpine_3`, `tripo0_Right_Limb_0..3`).
   - Neck / Head / Nose map to `tripoHead_0` / `tripoHead_2` / `tripoHead_7`, with symmetric individual ear chains `earL = bone_28` and `earR = bone_7`.
   - Hind legs (`tripo1_Left_Limb_0..3`, `tripo1_Right_Limb_0..3`) and tail (`bone_62`, `tripoTail_0..4`, `bone_68`) are complete symmetric chains.
+
+---
+
+## 11b. Yolo v9 — Independent HD Black Shorthair (Current In-Game Model)
+
+The game loads `public/models/yolo-anim.glb`. The 700×600 transparent selection portrait comes from this same rig. The original stylized `yolo.glb` is retained for provenance.
+
+- **Source.** Yolo’s owner photograph (`references/cats/yolo/yolo_ref.jpg`) guided a new three-quarter standing reference (`references/cats/yolo/v9/src/yolo.png`). A single Tripo HD v3.5 (`v3.5-20261108`) generation used standard geometry, 50,000 target triangles, detailed 4K texture, PBR and delight. The mesh and textures were generated for Yolo. The shared Blender workflow supplies the rigging and motion algorithms.
+- **Tripo IDs.** Image-to-model task `01a26bec-fbe5-70bd-8209-51120d2de9f4`, model `01a26bee-089e-7b77-bced-cc29cc69d0f0`, export `01a26bee-a3a4-72e2-8ddf-efc22ed48317`. Original GLB in `references/cats/yolo/v9/src/yolo_tripo.glb`.
+- **Geometry and coat.** 32,423 exported vertices and 48,962 triangles. Blender straightens the head and tail, aligns the paws and softens creases around the elbows and lower jaw. The face uses Yolo’s photographed eyes. The coat retains the Tripo fur pattern and original 4096×4096 normal map. The game uses fixed roughness 0.86 and normal scale 0.9.
+- **Rig and animation.** 41 joints fitted to the new mesh. All seven clips were baked on Yolo, including a 0.45 s sit transition, 5 s seated loop, walk, trot, gallop and left/right swats. Local scale 48 preserves ear height (44.16 local units, formerly 44.08). Shadow Clones use the same profile.
 
 ---
 
