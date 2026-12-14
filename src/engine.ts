@@ -263,6 +263,8 @@ const FEEDER_DISPENSE_DURATION = 3.8;
 const FEEDER_POUR_START = 2.0;
 const FEEDER_POUR_END = 3.5;
 export const MAX_ENERGY = 100;
+/** Energy fraction below which low-energy stat penalties, passive skill slowdown, and the overhead energy bar kick in. */
+export const ENERGY_PENALTY_START_FRAC = 0.7;
 /** Toy Springs each cat starts a round carrying */
 export const SPRING_START_COUNT = 2;
 /** Maximum Toy Springs a cat can carry at once */
@@ -1099,13 +1101,27 @@ export class GameEngine {
   }
 
   /**
-   * Linear speed & attack multiplier driven by the cat's Energy (0..100).
-   * At 100 Energy => 1.0 (100%). At 0 Energy => energyMinPct / 100 (default 0.75).
+   * Piecewise-linear speed & attack multiplier driven by the cat's Energy (0..maxEnergy).
+   * At or above 70% Energy => 1.0 (100%, full feel). Below 70% => drops linearly down to
+   * energyMinPct / 100 (default 0.40) at 0 Energy, synced with the overhead energy bar reveal.
    */
   public getEnergyStatScale(p: PlayerState): number {
     const minScale = Math.max(0.1, Math.min(1, this.config.energyMinPct / 100));
     const energyFrac = Math.max(0, Math.min(1, p.energy / Math.max(1, p.maxEnergy)));
-    return minScale + (1 - minScale) * energyFrac;
+    if (energyFrac >= ENERGY_PENALTY_START_FRAC) return 1;
+    return minScale + (1 - minScale) * (energyFrac / ENERGY_PENALTY_START_FRAC);
+  }
+
+  /** Passive skill-meter rate factor: 1.0 at >= 70% Energy, scaling linearly to 0 at 0 Energy. */
+  public getEnergyPassiveSkillScale(p: PlayerState): number {
+    const energyFrac = Math.max(0, Math.min(1, p.energy / Math.max(1, p.maxEnergy)));
+    if (energyFrac >= ENERGY_PENALTY_START_FRAC) return 1;
+    return energyFrac / ENERGY_PENALTY_START_FRAC;
+  }
+
+  /** Whether the cat has enough Energy to trigger a Dash. */
+  public canAffordDash(p: PlayerState): boolean {
+    return this.config.dashEnergyCost <= 0 || p.energy >= this.config.dashEnergyCost;
   }
 
   /** Speed & attack multiplier bonus from Zoomies Fury (+30% by default). */
@@ -1784,7 +1800,8 @@ export class GameEngine {
       this.config.dashEnabled &&
       frame.dashPressed &&
       p.dashCooldownTimer <= 0 &&
-      p.dashTimer <= 0;
+      p.dashTimer <= 0 &&
+      this.canAffordDash(p);
     const rangedBlocked = locked || !!eatingTarget || !!chaseFrame || p.skillActive === 'scratcher-rampage' ||
       p.skillPending || dash || !!frame.jumpPressed || skill.jump || frame.meleePressed;
     const pan = p.kitchenItem?.kind === 'pan';
@@ -4191,11 +4208,14 @@ export class GameEngine {
       p.skillPending = false;
       return idle;
     }
-    this.addSkillMeter(p, Math.max(0, this.config.skillMeterPassiveRate) * dt);
+    this.addSkillMeter(
+      p,
+      Math.max(0, this.config.skillMeterPassiveRate) * this.getEnergyPassiveSkillScale(p) * dt
+    );
 
     const grounded =
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land') && Math.abs(p.z - p.groundZ) <= 6;
-    if (frame.dashPressed || p.hitstunTimer > 0 || p.dashTimer > 0 || !grounded) {
+    if ((frame.dashPressed && this.canAffordDash(p)) || p.hitstunTimer > 0 || p.dashTimer > 0 || !grounded) {
       p.skillPending = false;
       p.skillChargeTimer = 0;
       return idle;
