@@ -2022,8 +2022,20 @@ export class FrontEnd {
         : openSouth
           ? `M${edge} ${opening} V${bottom} H${right} V${opening}`
           : `M${edge} ${opening} V${bottom} M${right} ${opening} V${bottom}`;
+      const floorFill = arena.bath ? '#b5ede8' : arena.backyard ? '#94d36e' : '#ffdaaa';
+      const backyardDeck = arena.backyard
+        ? `<rect x="${edge}" y="${edge}" width="${right - edge}" height="${arena.backyard.deckDepth - edge}" fill="#d89d60"/>` +
+          arena.backyard.sprinklers
+            .map(
+              (sp) =>
+                `<circle cx="${sp.pos.x}" cy="${sp.pos.y}" r="${sp.range}" fill="#32dfff28" stroke="#32dfff" stroke-width="6" stroke-dasharray="18 12"/>` +
+                `<circle cx="${sp.pos.x}" cy="${sp.pos.y}" r="18" fill="#1aa7c8"/>`
+            )
+            .join('')
+        : '';
       const floor = `
-        <path d="M${edge} ${edge} H${right} V${bottom} ${cutout ? `H${cutout.w} V${cutout.y}` : ''} H${edge} Z" fill="${arena.bath ? '#b5ede8' : '#ffdaaa'}"/>
+        <path d="M${edge} ${edge} H${right} V${bottom} ${cutout ? `H${cutout.w} V${cutout.y}` : ''} H${edge} Z" fill="${floorFill}"/>
+        ${backyardDeck}
         ${arena.bath?.mats.map(m=>`<rect x="${m.x-m.w/2}" y="${m.y-m.h/2}" width="${m.w}" height="${m.h}" rx="20" fill="#ffc18b"/>`).join('') ?? ''}
         <path d="M${edge} ${opening} V${edge} H${right} V${opening} ${openSouth ? '' : `M${edge} ${bottom} H${right}`}"
           fill="none" stroke="#654667" stroke-width="18"/>

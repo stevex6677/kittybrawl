@@ -1,6 +1,7 @@
 import { BATH, slippery, windBlocked, waterCharge } from '../bathroom';
+import { BACKYARD, isNearBbqGrill } from '../backyard';
 import { heldDish, itemRangeMult, nearestKitchenItem, nearestOpenedCan, pickupTarget } from '../kitchenItems';
-import { getElevationRangeMult, getJumpableSurfaceAt, outsideArena } from '../arena';
+import { getElevationRangeMult, getJumpableSurfaceAt, outsideArena, segmentIntersectsRect } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
 import {
   BUNNY_KICK,
@@ -481,6 +482,96 @@ export class CatAiBrain {
       if (me.springs === 0 || (me.springs === 1 && bestDist > BATH.windRange)) me.bath.seekingWater = true;
       if (me.springs >= BATH.capacity || (me.springs > 0 && bestDist < reach)) me.bath.seekingWater = false;
       if (me.bath.seekingWater) return approach(nearest(engine.arena.bath.sources), BATH.refillRadius * 0.7);
+    }
+
+    if (me.backyard && engine.arena.backyard && !me.skillActive && !me.skillPending) {
+      const by = engine.arena.backyard;
+      const grillGoal = by.grillDryPos;
+
+      // 1. Soaked cats sprint to the warm BBQ grill on the north deck to dry off!
+      if (me.backyard.wet >= BACKYARD.aiDryThreshold) {
+        if (isNearBbqGrill(engine.arena, me.pos) && me.z < 50) {
+          if (bestDist > reach + 42) {
+            const aim = normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
+            return this.applyHissteriaAdaptation(me, prof, {
+              ...this.emptyFrame(),
+              aimVector: aim,
+            });
+          }
+        } else {
+          return this.applyHissteriaAdaptation(
+            me,
+            prof,
+            this.moveTowardGoal(engine, me, opp, grillGoal, dt, { allowFurniture: false })
+          );
+        }
+      }
+
+      // 2. When a lawn sprinkler warns or sprays around a dry cat, step outside its ring or run ahead of the sweeping arc!
+      if (me.backyard.wet === 0) {
+        const threat = engine.sprinklers.find(
+          (sp) =>
+            sp.phase !== 'idle' &&
+            Math.hypot(me.pos.x - sp.pos.x, me.pos.y - sp.pos.y) <= sp.range + 16
+        );
+        if (threat) {
+          const dx = me.pos.x - threat.pos.x;
+          const dy = me.pos.y - threat.pos.y;
+          const d = Math.hypot(dx, dy) || 1;
+          // Blend radial exit (step outside the circle) with tangential motion along the spin direction!
+          const rx = dx / d;
+          const ry = dy / d;
+          const tx = -ry * threat.dir;
+          const ty = rx * threat.dir;
+          const escapeGoal: Vec2 =
+            d > threat.range * 0.52
+              ? {
+                  x: threat.pos.x + rx * (threat.range + 58),
+                  y: Math.max(76, Math.min(engine.arena.height - 64, threat.pos.y + ry * (threat.range + 58))),
+                }
+              : {
+                  x: me.pos.x + (rx * 0.55 + tx * 0.85) * 160,
+                  y: Math.max(76, Math.min(engine.arena.height - 64, me.pos.y + (ry * 0.55 + ty * 0.85) * 160)),
+                };
+          return this.applyHissteriaAdaptation(
+            me,
+            prof,
+            this.moveTowardGoal(engine, me, opp, escapeGoal, dt, { allowFurniture: false })
+          );
+        }
+      }
+
+      // 3. Smart AI opportunistically swats or snipes an idle sprinkler when an enemy is inside its spray ring!
+      if (this.difficulty === 'smart') {
+        for (const sp of engine.sprinklers) {
+          if (sp.phase !== 'idle' || sp.hitCooldown > 0) continue;
+          const oppInRange = dist(opp.pos, sp.pos) <= sp.range - 20;
+          if (!oppInRange) continue;
+          const dSp = dist(me.pos, sp.pos);
+          const dirToSp = normalize(sp.pos.x - me.pos.x, sp.pos.y - me.pos.y);
+          if (dSp <= reach + BACKYARD.sprinkler.turretRadius + 10) {
+            return this.applyHissteriaAdaptation(me, prof, {
+              ...this.emptyFrame(),
+              aimVector: dirToSp,
+              meleePressed: true,
+            });
+          }
+          if (
+            me.springs > 0 &&
+            me.dartCooldownTimer <= 0 &&
+            dSp > 90 &&
+            dSp < 420 &&
+            dist(me.pos, sp.pos) > sp.range * 0.85 &&
+            !engine.arena.obstacles.some((o) => !o.jumpable && segmentIntersectsRect(me.pos, sp.pos, o))
+          ) {
+            return this.applyHissteriaAdaptation(me, prof, {
+              ...this.emptyFrame(),
+              aimVector: dirToSp,
+              dartPressed: true,
+            });
+          }
+        }
+      }
     }
 
     // Check immediate threats (incoming springs, falling hairballs, Mocha slam, Hana's red dot)

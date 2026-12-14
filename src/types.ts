@@ -94,6 +94,7 @@ export type ArenaSize = 'small' | 'medium';
 
 export interface ArenaMap {
   bath?: { mats: (Vec2 & {w:number; h:number})[]; sources: Vec2[]; dryers: Vec2[] };
+  backyard?: import('./backyard').BackyardArenaConfig;
   size: ArenaSize;
   id: string;
   name: string;
@@ -466,6 +467,7 @@ export interface PlayerTunnelState {
 
 export interface PlayerState {
   bath?: ReturnType<typeof import('./bathroom').bathState>;
+  backyard?: import('./backyard').BackyardWetState;
   kitchenItem: KitchenItem | null;
   itemFollowThrough: number;
   rangedLabel?: string;

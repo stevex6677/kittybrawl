@@ -1299,7 +1299,8 @@ export class Overlay2DHud {
       ctx.translate(screen.x, screen.y);
       ctx.scale(s, s);
 
-      const wetLift = p.hp > 0 && p.bath && p.bath.wet > 0 ? 13 : 0;
+      const wetDrops = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0);
+      const wetLift = p.hp > 0 && wetDrops > 0 ? 13 : 0;
       if (p.hp > 0 && outsideArena(engine.arena, p.pos)) {
         ctx.save();
         ctx.fillStyle = '#a91c37';
@@ -1380,10 +1381,31 @@ export class Overlay2DHud {
       // Universal per-stat colors (identical across all players, clearly distinct from each other):
       // HP = Crimson Red, Energy = Amber Gold,
       // Toy Springs = Sky Blue, Skill = Gold (ready) / Magenta (active).
-      const HP_TOP = '#ff5c72';
-      const HP_BOT = '#dc2626';
+      const wetDrainPulse =
+        p.hp > 0 && wetDrops > 0
+          ? 0.5 + 0.5 * Math.sin(nowSec * (wetDrops >= 3 ? 13 : 8.5))
+          : 0;
+      const HP_TOP = wetDrops > 0 && p.hp > 0
+        ? (wetDrainPulse > 0.5 ? '#ff2a46' : '#ff7b8a')
+        : '#ff5c72';
+      const HP_BOT = wetDrops > 0 && p.hp > 0
+        ? (wetDrainPulse > 0.5 ? '#b91c1c' : '#ef4444')
+        : '#dc2626';
       const ENERGY_COLOR = p.isEating ? '#fef08a' : energyRatio > 0.25 ? '#fbbf24' : '#f97316';
       const SPRING_COLOR = '#38bdf8';
+
+      // Pulsing red danger halo around the HP bar while taking continuous wetness drain!
+      if (p.hp > 0 && wetDrops > 0) {
+        const warnStrength = wetDrops >= 3 ? 1.0 : wetDrops === 2 ? 0.72 : 0.45;
+        ctx.save();
+        ctx.shadowColor = `rgba(255, 36, 56, ${(0.55 + 0.4 * wetDrainPulse) * warnStrength})`;
+        ctx.shadowBlur = 7 + 5 * wetDrainPulse;
+        ctx.fillStyle = `rgba(220, 28, 48, ${(0.24 + 0.34 * wetDrainPulse) * warnStrength})`;
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2 - 3.2, -3.2, barW + 6.4, barH + 6.4, 5.2);
+        ctx.fill();
+        ctx.restore();
+      }
 
       // Dark pill backdrop for HP (+ contextual Energy bar)
       ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
@@ -1392,7 +1414,9 @@ export class Overlay2DHud {
       ctx.fill();
 
       // HP bar (top, universal crimson red for all players)
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+      ctx.fillStyle = wetDrops > 0 && p.hp > 0
+        ? `rgba(255, 56, 72, ${0.16 + 0.22 * wetDrainPulse})`
+        : 'rgba(255, 255, 255, 0.1)';
       ctx.beginPath();
       ctx.roundRect(-barW / 2, 0, barW, barH, 2);
       ctx.fill();
@@ -1407,6 +1431,18 @@ export class Overlay2DHud {
         ctx.fill();
         ctx.fillStyle = 'rgba(255,255,255,0.32)';
         ctx.fillRect(-barW / 2 + 1, 0.6, Math.max(0, barW * ratio - 2), 1);
+      }
+
+      // Crisp pulsing red warning outline directly around the HP bar while wet
+      if (p.hp > 0 && wetDrops > 0) {
+        const warnStrength = wetDrops >= 3 ? 1.0 : wetDrops === 2 ? 0.72 : 0.45;
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 58, 74, ${(0.55 + 0.45 * wetDrainPulse) * warnStrength})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2 - 1.2, -1.2, barW + 2.4, barH + 2.4, 3.2);
+        ctx.stroke();
+        ctx.restore();
       }
 
       // Contextual Energy bar (same thickness as HP; fades in only when < 60% or eating)
@@ -1537,6 +1573,22 @@ export class Overlay2DHud {
             ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
             ctx.stroke();
           }
+        }
+        if (p.backyard && p.backyard.wet > 0) {
+          ctx.save();
+          for (let i = 0; i < p.backyard.wet; i++) {
+            const x = (i - (p.backyard.wet - 1) / 2) * 11;
+            const y = -8;
+            ctx.beginPath();
+            ctx.moveTo(x, y - 7);
+            ctx.bezierCurveTo(x + 14, y + 8, x - 14, y + 8, x, y - 7);
+            ctx.fillStyle = '#068fff';
+            ctx.strokeStyle = '#e4ffff';
+            ctx.lineWidth = 1.6;
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.restore();
         }
       }
 
@@ -2103,7 +2155,7 @@ export class Overlay2DHud {
       const over = this.statusHeight(engine, p, sit);
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       ctx.globalAlpha = vis;
-      const wetShift = p.bath && p.bath.wet > 0 ? 13 : 0;
+      const wetShift = ((p.bath?.wet ?? 0) > 0 || (p.backyard?.wet ?? 0) > 0) ? 13 : 0;
       ctx.translate(b.x, b.y - (20 + wetShift) * s);
       ctx.scale(s, s);
       const wob = Math.sin(now * 9) * 0.12;
