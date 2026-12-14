@@ -1,3 +1,4 @@
+import { BackyardEffects3D } from './backyardEffects';
 import { BathEffects } from './bathEffects';
 import { KitchenItems3D } from './kitchenItems3d';
 import * as THREE from 'three';
@@ -484,6 +485,7 @@ export class PropsAndVfx3D {
   private readonly treatSlots: TreatSlot[] = [];
   private readonly boxSlots: BoxSlot[] = [];
   private bath?: BathEffects;
+  private backyard?: BackyardEffects3D;
   private readonly kitchen = new KitchenItems3D();
   private readonly pushablePropSlots: PushablePropSlot[] = [];
   private readonly tomeSlots: TomeSlot[] = [];
@@ -722,6 +724,8 @@ export class PropsAndVfx3D {
     this.puddles.length = 0;
     this.bath?.dispose();
     this.bath = undefined;
+    this.backyard?.dispose();
+    this.backyard = undefined;
     this.kitchen.dispose();
     this.feeder3d.clearTransient();
   }
@@ -744,13 +748,29 @@ export class PropsAndVfx3D {
       this.updateSprings(engine, simDt, time, throwInfos);
     }
     this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
-    this.updateTreatSticks(engine.treats, time);
-    this.feeder3d.update(
-      engine.feeder,
-      this.surfaceY(engine.feeder.pos.x, engine.feeder.pos.y),
-      simDt,
-      time
-    );
+    if (engine.arena.backyard) {
+      // Backyard replaces Treat Sticks with swaying 3D Cat Grass and Auto Feeder with the BBQ Grill!
+      for (const slot of this.treatSlots) slot.group.visible = false;
+      this.feeder3d.root.visible = false;
+      if (!this.backyard) {
+        this.backyard = new BackyardEffects3D(this.shadowTex);
+        this.root.add(this.backyard.root);
+      }
+      this.backyard.update(engine, time);
+    } else {
+      if (this.backyard) {
+        this.backyard.dispose();
+        this.backyard = undefined;
+      }
+      this.feeder3d.root.visible = true;
+      this.updateTreatSticks(engine.treats, time);
+      this.feeder3d.update(
+        engine.feeder,
+        this.surfaceY(engine.feeder.pos.x, engine.feeder.pos.y),
+        simDt,
+        time
+      );
+    }
     this.updateBreakableBoxes(engine.boxes, time);
     this.kitchen.update(engine, this.root);
     this.updatePushableProps(engine.pushableProps, time);

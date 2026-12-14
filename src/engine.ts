@@ -1,5 +1,13 @@
 import { BATH, bathState, updateBath, slippery, slideOnTile, dropDryer, waterCharge } from './bathroom';
 import {
+  BACKYARD,
+  backyardWetState,
+  createSprinklersForArena,
+  triggerSprinklerHit,
+  updateBackyard,
+  type SprinklerEntity,
+} from './backyard';
+import {
   canMeleeItem, CARRY_SPEED, DISH_DAMAGE_MULT, DISH_REFILL_TIME, dishGuide, flyKitchenItem, heldDish,
   itemFlightTime, itemImpactRadius, itemRangeMult, kitchenItemsFor, nearestKitchenItem, PAN_DAMAGE, PAN_REACH_BONUS,
   PILLOW_ARC_BONUS_DEG, PILLOW_CARRY_SPEED, PILLOW_IMPACT_RADIUS, PILLOW_MELEE_DAMAGE, PILLOW_MELEE_KNOCKBACK_MULT,
@@ -203,6 +211,16 @@ export interface SoundHooks {
   onSpaceHeaterPlace?: (ev: SoundEvent) => void;
   /** Gentle warm recovery chime while basking inside a friendly Space Heater circle */
   onSpaceHeaterPulse?: (ev: SoundEvent) => void;
+  /** Backyard lawn sprinkler warning telegraph click */
+  onSprinklerWarn?: (ev: SoundEvent) => void;
+  /** Backyard lawn sprinkler starts spraying */
+  onSprinklerStart?: (ev: SoundEvent) => void;
+  /** Backyard lawn sprinkler struck by paw or toy spring (activated or reversed) */
+  onSprinklerHit?: (ev: SoundEvent, outcome: 'activated' | 'reversed') => void;
+  /** Cat soaked to max wetness by the lawn sprinkler */
+  onSprinklerSoak?: (ev: SoundEvent) => void;
+  /** Wet cat finishes drying off by the BBQ grill (fluff!) */
+  onBbqDryFinish?: (ev: SoundEvent) => void;
   /** Yolo's Shadow Clones: lights dim and black cat splits into 3 in dark smoke */
   onShadowClonesStart?: (ev: SoundEvent) => void;
   /** A Shadow Clone shatters/pops into dark smoke when struck */
@@ -422,6 +440,7 @@ export class GameEngine {
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
   public feeder!: AutomaticFeederEntity;
+  public sprinklers: SprinklerEntity[] = [];
   public boxes: BreakableBoxEntity[] = [];
   public pushableProps: PushablePropEntity[] = [];
   public tomes: MagicTomeEntity[] = [];
@@ -612,6 +631,7 @@ export class GameEngine {
       throwMoveLockTimer: 0,
       throwMoveLockDir: null,
       bath: this.arena.bath ? bathState() : undefined,
+      backyard: this.arena.backyard ? backyardWetState() : undefined,
       springs: this.arena.bath ? BATH.capacity : SPRING_START_COUNT,
       emptySpringFlashTimer: 0,
       emptySpringNoticeCooldown: 0,
@@ -809,6 +829,10 @@ export class GameEngine {
     if (p.bath && p.hp <= 0 && clamped > 0) {
       p.bath = bathState();
       p.springs = BATH.capacity;
+      this.koAnnounced[id] = false;
+    }
+    if (p.backyard && p.hp <= 0 && clamped > 0) {
+      p.backyard = backyardWetState();
       this.koAnnounced[id] = false;
     }
     p.hp = clamped;
@@ -1024,6 +1048,7 @@ export class GameEngine {
     this.bombs = [];
     this.treats = [];
     this.feeder = this.createFeeder();
+    this.sprinklers = createSprinklersForArena(this.arena);
     this.feederPourParticleTimer = 0;
     this.boxes = [];
     this.pushableProps = [];
@@ -1225,7 +1250,9 @@ export class GameEngine {
       updateBath(this.arena, this.players, dt, isPlantedNow, (victim, source, amount) => {
         if (source && this.areEnemies(source, victim)) {
           // Continuous damage uses Nine Lives mitigation without triggering a new impact each frame.
+          const before = victim.hp;
           victim.hp = Math.max(0, victim.hp - this.incomingDamage(victim, amount));
+          victim.boundaryDamageTotal += Math.max(0, before - victim.hp);
           if (!victim.hp) victim.bath!.killedBy = source.id;
         }
       });
@@ -1238,6 +1265,37 @@ export class GameEngine {
           this.sounds.onWaterReady?.(this.soundAt(p.pos, p));
         }
       }
+    }
+
+    if (this.arena.backyard) {
+      updateBackyard(this.arena, this.sprinklers, this.players, dt, {
+        onSprinklerWarn: (sp) => {
+          this.sounds.onSprinklerWarn?.(this.soundAt(sp.pos));
+        },
+        onSprinklerStart: (sp) => {
+          this.sounds.onSprinklerStart?.(this.soundAt(sp.pos));
+          this.spawnBurstParticles(sp.pos, '#6ee7ff', 14, 180, 18);
+        },
+        onCatSoaked: (cat) => {
+          this.sounds.onSprinklerSoak?.(this.soundAt(cat.pos, cat));
+          this.spawnBurstParticles(cat.pos, '#38bdf8', 8, 175, cat.z + 20);
+        },
+        onCatDriedStep: (cat, finished) => {
+          if (finished) {
+            this.sounds.onBbqDryFinish?.(this.soundAt(cat.pos, cat));
+            this.spawnBurstParticles(cat.pos, '#ffe699', 8, 145, cat.z + 22);
+          }
+        },
+        damageWet: (victim, source, amount) => {
+          const before = victim.hp;
+          victim.hp = Math.max(0, victim.hp - this.incomingDamage(victim, amount));
+          // Record continuous wet DoT as environmental drain so it never spams per-frame combat hit text/bubbles.
+          victim.boundaryDamageTotal += Math.max(0, before - victim.hp);
+          if (!victim.hp && source && this.areEnemies(source, victim)) {
+            victim.backyard!.killedBy = source.id;
+          }
+        },
+      });
     }
 
     // 2. Player vs Player body collision
@@ -1366,6 +1424,29 @@ export class GameEngine {
           p.pos.y += headPush.dy;
         }
       }
+      // Solid hub collision with Backyard Lawn Sprinkler turrets (jumping clears the low hub cleanly)
+      if (this.sprinklers.length > 0 && p.z < BACKYARD.sprinkler.turretHeight) {
+        const spRad = BACKYARD.sprinkler.turretRadius;
+        for (const sp of this.sprinklers) {
+          const sdx = p.pos.x - sp.pos.x;
+          const sdy = p.pos.y - sp.pos.y;
+          const minDist = p.radius + spRad;
+          const distSq = sdx * sdx + sdy * sdy;
+          if (distSq > 1e-6 && distSq < minDist * minDist) {
+            const dist = Math.sqrt(distSq);
+            const nx = sdx / dist;
+            const ny = sdy / dist;
+            const overlap = minDist - dist;
+            p.pos.x += nx * overlap;
+            p.pos.y += ny * overlap;
+            const vn = p.vel.x * nx + p.vel.y * ny;
+            if (vn < 0) {
+              p.vel.x -= vn * nx;
+              p.vel.y -= vn * ny;
+            }
+          }
+        }
+      }
       // Soft low rim collision with the feeder's food bowl so grounded cats stand around the bowl instead of inside the kibble
       if (p.z < 12) {
         const bdx = p.pos.x - this.feeder.bowlPos.x;
@@ -1465,8 +1546,9 @@ export class GameEngine {
         p.hp = 0;
         if (!this.koAnnounced[p.id]) {
           this.koAnnounced[p.id] = true;
-          const wetKO = p.bath?.killedBy;
+          const wetKO = p.bath?.killedBy ?? p.backyard?.killedBy;
           if (p.bath) p.bath = bathState();
+          if (p.backyard) p.backyard = backyardWetState();
           if (p.kitchenItem?.kind === 'dryer') dropDryer(this.arena,p,p.kitchenItem);
           if (p.kitchenItem) {
             resetKitchenItem(p.kitchenItem);
@@ -3771,6 +3853,42 @@ export class GameEngine {
         }
       }
 
+      // Swat Backyard Lawn Sprinklers to immediately activate or reverse spin direction!
+      if (this.sprinklers.length > 0 && attacker.z < 48) {
+        for (const sp of this.sprinklers) {
+          if (sp.hitCooldown > 0) continue;
+          const sdx = sp.pos.x - attacker.pos.x;
+          const sdy = sp.pos.y - attacker.pos.y;
+          const sdist = Math.hypot(sdx, sdy);
+          if (sdist - BACKYARD.sprinkler.turretRadius <= range + BACKYARD.sprinkler.meleeHitPad) {
+            const angToSp = Math.atan2(sdy, sdx);
+            const spSlack =
+              sdist > 1
+                ? Math.asin(Math.min(1, (BACKYARD.sprinkler.turretRadius + 8) / sdist))
+                : Math.PI;
+            if (Math.abs(normalizeAngle(angToSp - attacker.facingAngle)) <= arcRad * 0.5 + spSlack) {
+              const blocked = this.arena.obstacles.some(
+                (obs) => !obs.jumpable && segmentIntersectsRect(attacker.pos, sp.pos, obs)
+              );
+              if (!blocked) {
+                const outcome = triggerSprinklerHit(
+                  this.arena,
+                  sp,
+                  attacker.id,
+                  Math.cos(attacker.facingAngle),
+                  Math.sin(attacker.facingAngle)
+                );
+                if (outcome) {
+                  this.sounds.onSprinklerHit?.(this.soundAt(sp.pos, attacker), outcome);
+                  this.spawnBurstParticles(sp.pos, '#ffe66d', 10, 175, 18);
+                  this.spawnBurstParticles(sp.pos, '#6ef7ff', 12, 200, 18);
+                }
+              }
+            }
+          }
+        }
+      }
+
       // Break floor mystery boxes on melee swipe
       const brokenBoxes: BreakableBoxEntity[] = [];
       for (const box of this.boxes) {
@@ -5074,6 +5192,7 @@ export class GameEngine {
       cs.energy = owner.energy;
       cs.springs = owner.springs;
       if (cs.bath && owner.bath) Object.assign(cs.bath,owner.bath);
+      if (cs.backyard && owner.backyard) Object.assign(cs.backyard, owner.backyard);
       cs.zoomiesTimer = owner.zoomiesTimer;
       cs.zoomiesDuration = owner.zoomiesDuration;
       cs.shieldTimer = owner.shieldTimer;
@@ -6862,6 +6981,27 @@ export class GameEngine {
           dart.vz = (dart.z - prevZ) / Math.max(1e-4, subDt);
         }
 
+        // Hit a Backyard Lawn Sprinkler turret? Activate or reverse its spin and bounce the spring!
+        if (this.sprinklers.length > 0 && dart.z < 52) {
+          let hitSp = false;
+          for (const sp of this.sprinklers) {
+            const sdist = Math.hypot(sp.pos.x - dart.pos.x, sp.pos.y - dart.pos.y);
+            if (sdist <= BACKYARD.sprinkler.turretRadius + dart.radius + BACKYARD.sprinkler.springHitPad) {
+              const outcome = triggerSprinklerHit(this.arena, sp, dart.ownerId, dart.vel.x, dart.vel.y);
+              if (outcome) {
+                this.sounds.onSprinklerHit?.(this.soundAt(sp.pos), outcome);
+                this.spawnBurstParticles(sp.pos, '#ffe66d', 10, 185, 18);
+                this.spawnBurstParticles(sp.pos, '#6ef7ff', 12, 210, 18);
+              }
+              const backAng = Math.atan2(dart.pos.y - sp.pos.y, dart.pos.x - sp.pos.x);
+              this.dropSpringToFloor(dart, backAng, 130);
+              hitSp = true;
+              break;
+            }
+          }
+          if (hitSp) break;
+        }
+
         // Hit a tall/solid obstacle? Ricochet while bounces remain, otherwise flop to the surface
         const hitR = dart.radius * 0.7;
         if (this.collidesWithSolidObstacle(dart.pos, hitR)) {
@@ -7380,6 +7520,17 @@ export class GameEngine {
       );
       if (nearBox) continue;
       if (this.isNearFeeder(candidate, TREAT_RADIUS + 46)) continue;
+      if (this.arena.backyard) {
+        // Cat grass sprouts naturally on the sunny lawn (below the wooden deck & clear of sprinkler bases)
+        if (candidate.y < this.arena.backyard.deckDepth + 24) continue;
+        if (
+          this.sprinklers.some(
+            (sp) => Math.hypot(sp.pos.x - candidate.x, sp.pos.y - candidate.y) < 62
+          )
+        ) {
+          continue;
+        }
+      }
 
       const foodCapacity = Math.max(1, this.config.treatEnergyAmount);
       const treat: TreatStickEntity = {
@@ -7388,7 +7539,7 @@ export class GameEngine {
         angle: Math.random() * Math.PI * 2,
         radius: TREAT_RADIUS,
         flavor: TREAT_FLAVORS[Math.floor(Math.random() * TREAT_FLAVORS.length)],
-        opened: false,
+        opened: Boolean(this.arena.backyard),
         amount: foodCapacity,
         maxAmount: foodCapacity,
         spawnAnimTimer: 0.28,
@@ -7685,12 +7836,16 @@ export class GameEngine {
     surfaceCounts.sort((a, b) => {
       if (a.count !== b.count) return a.count - b.count;
       const rank = (prop?: string) =>
-        prop === 'coffee-table' || prop === 'dining-table' ? 0 : prop === 'sofa-main' ? 1 : 2;
+        prop === 'coffee-table' || prop === 'dining-table' || prop === 'picnic-table'
+          ? 0
+          : prop === 'sofa-main'
+            ? 1
+            : 2;
       return rank(a.surf.obs.prop) - rank(b.surf.obs.prop) + (Math.random() - 0.5) * 0.4;
     });
 
     // Pick a kind that keeps good visual variety (water cup, remote, coffee mug)
-    const kinds = (this.arena.id === 'kitchen' || this.arena.bath)
+    const kinds = (this.arena.id === 'kitchen' || this.arena.bath || this.arena.backyard)
       ? PUSHABLE_PROP_KINDS.filter(kind => kind !== 'remote')
       : PUSHABLE_PROP_KINDS;
     const kindCounts = new Map<PushablePropKind, number>();

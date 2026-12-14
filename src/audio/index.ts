@@ -34,6 +34,7 @@ const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: st
   bathroom: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
   kitchen: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
   bedroom: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
+  backyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
 };
 const FALLBACK_MUSIC = 'living-room';
 
@@ -806,7 +807,73 @@ export class SoundEffects implements SoundHooks {
   // Per-frame state: music choice, intensity, ambience
   // ---------------------------------------------------------------------------
 
+  public onSprinklerWarn = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/backyard/sprinkler-warn', { x: ev.x, volume: 0.8 }, synth.sprinklerWarn);
+  };
+
+  public onSprinklerStart = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/backyard/sprinkler-start', { x: ev.x, volume: 0.85 }, synth.sprinklerStart);
+  };
+
+  public onSprinklerHit = (ev: SoundEvent, outcome: 'activated' | 'reversed'): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/backyard/sprinkler-hit', { x: ev.x, volume: 0.9 }, (c, o) =>
+      synth.sprinklerHit(c, o, outcome === 'activated')
+    );
+  };
+
+  public onSprinklerSoak = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/backyard/sprinkler-soak', { x: ev.x, volume: 0.88 }, synth.splash);
+  };
+
+  public onBbqDryFinish = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/backyard/bbq-dry', { x: ev.x, volume: 0.85 }, synth.bbqDryFinish);
+  };
+
   private dryerStop?: () => void;
+  private sprinklerLoopStop?: () => void;
+
+  private updateSprinklerLoop(ctx: AudioContext, running: boolean) {
+    if (!running) {
+      this.sprinklerLoopStop?.();
+      this.sprinklerLoopStop = undefined;
+      return;
+    }
+    if (this.sprinklerLoopStop) return;
+    const noise = ctx.createBufferSource();
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    noise.buffer = buffer;
+    noise.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 2600;
+    filter.Q.value = 0.85;
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.frequency.value = 2.6;
+    lfoGain.gain.value = 650;
+    lfo.connect(lfoGain).connect(filter.frequency);
+    const gain = ctx.createGain();
+    noise.connect(filter).connect(gain).connect(this.groups.sfx);
+    const t = ctx.currentTime;
+    gain.gain.setValueAtTime(0, t).linearRampToValueAtTime(0.085, t + 0.14);
+    noise.start();
+    lfo.start();
+    this.sprinklerLoopStop = () => {
+      const now = ctx.currentTime;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(gain.gain.value, now);
+      gain.gain.linearRampToValueAtTime(0, now + 0.22);
+      noise.stop(now + 0.25);
+      lfo.stop(now + 0.25);
+    };
+  }
 
   private updateDryer(ctx: AudioContext, running: boolean) {
     if (!running) {
@@ -860,6 +927,13 @@ export class SoundEffects implements SoundHooks {
     this.arenaId = engine.arena.id;
     this.updateDryer(this.ctx,!!engine.arena.bath && !engine.paused && engine.winnerId===null &&
       engine.players.some(p=>p.kitchenItem?.blow));
+    this.updateSprinklerLoop(
+      this.ctx,
+      !!engine.arena.backyard &&
+        !engine.paused &&
+        engine.winnerId === null &&
+        engine.sprinklers.some((sp) => sp.phase === 'active')
+    );
     const arena = ARENA_AUDIO[this.arenaId];
 
     // Music: menu theme while paused, arena battle track during a round, silence after a KO

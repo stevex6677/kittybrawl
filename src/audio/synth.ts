@@ -593,4 +593,34 @@ export const synth = {
     tone(ctx, out, 'sine', 523.25, 490, 0.16, 0.09, 0.16);
     tone(ctx, out, 'triangle', 320, 110, 0.26, 0.05, 0.04);
   },
+
+  /** Backyard sprinkler telegraph: rhythmic brass impulse clicks rising in pitch */
+  sprinklerWarn(ctx: AudioContext, out: Out): void {
+    for (let i = 0; i < 4; i++) {
+      const f = 920 + i * 140;
+      tone(ctx, out, 'triangle', f, f * 0.72, 0.045, 0.085, i * 0.16);
+      noiseBurst(ctx, out, 0.04, 'highpass', 2400, 1400, 0.05, 1.4, i * 0.16);
+    }
+  },
+
+  /** Backyard sprinkler burst-open pressurized water whoosh */
+  sprinklerStart(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.34, 'bandpass', 1800, 3400, 0.18, 0.9);
+    tone(ctx, out, 'sine', 340, 620, 0.16, 0.07);
+  },
+
+  /** Crisp metallic brass clink + pressurized spray kick when a cat strikes the sprinkler */
+  sprinklerHit(ctx: AudioContext, out: Out, activated: boolean): void {
+    tone(ctx, out, 'triangle', activated ? 1320 : 1080, activated ? 1760 : 840, 0.12, 0.13);
+    tone(ctx, out, 'sine', 2140, 1680, 0.09, 0.07, 0.015);
+    noiseBurst(ctx, out, 0.14, 'bandpass', 2200, 1200, 0.14, 1.3, 0.02);
+  },
+
+  /** Warm cozy sparkle chime when a wet cat finishes drying off by the BBQ grill */
+  bbqDryFinish(ctx: AudioContext, out: Out): void {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+      tone(ctx, out, 'sine', f, f * 1.02, 0.18, 0.065, i * 0.04)
+    );
+    noiseBurst(ctx, out, 0.16, 'highpass', 2600, 1800, 0.06, 1.1);
+  },
 };

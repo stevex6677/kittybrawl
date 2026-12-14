@@ -10,6 +10,7 @@ export const RUNOFF = 94;
 export const LIVING_OPENING = 490;
 export const KITCHEN_WALL_FRACTION = 0.24;
 export const BEDROOM_WALL_FRACTION = 0.48;
+export const BACKYARD_WALL_FRACTION = 0.44;
 export const BOUNDARY_HP_PERCENT_PER_SECOND = 5;
 
 function outerWalls(
@@ -138,6 +139,7 @@ export const ARENA_MAPS: ArenaMap[] = [
   kitchen('small'),
   bathroom('small'),
   bedroom('small'),
+  backyard('small'),
 ];
 
 function bathroom(size: ArenaMap['size']): ArenaMap {
@@ -438,6 +440,147 @@ function bedroom(size: ArenaMap['size']): ArenaMap {
   };
 }
 
+function backyard(size: ArenaMap['size']): ArenaMap {
+  const medium = size === 'medium';
+  const scale = medium ? Math.SQRT2 : 1;
+  const width = ARENA_WIDTH * scale;
+  const height = ARENA_HEIGHT * scale;
+  const cx = width / 2;
+  const obstacles = outerWalls(width, height, true, BACKYARD_WALL_FRACTION);
+
+  function placeRect(
+    prop: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    kind: RectObstacle['kind'],
+    top?: number
+  ) {
+    obstacles.push({
+      prop,
+      x,
+      y,
+      w,
+      h,
+      kind,
+      jumpable: top !== undefined,
+      surfaceHeight: top,
+    });
+  }
+
+  function placeEllipse(
+    prop: string,
+    cxPos: number,
+    cyPos: number,
+    w: number,
+    h: number,
+    top: number
+  ) {
+    obstacles.push({
+      prop,
+      shape: 'ellipse',
+      x: cxPos - w / 2,
+      y: cyPos - h / 2,
+      w,
+      h,
+      kind: 'crate',
+      jumpable: true,
+      surfaceHeight: top,
+    });
+  }
+
+  // --- NORTH WOODEN DECK (DRY SANCTUARY + BBQ GRILL) ---
+  const treeSize = medium ? 114 : 96;
+  placeRect('yard-tree', 34, 32, treeSize, treeSize, 'pillar');
+  const cabW = medium ? 136 : 112;
+  const cabH = medium ? 96 : 86;
+  placeRect('garden-cabinet', width - 34 - cabW, 32, cabW, cabH, 'wall');
+
+  // Compact timber benches on the left & right wings of the deck (outside sprinkler zone)
+  const deckBenchW = medium ? 168 : 136;
+  const deckBenchH = medium ? 64 : 58;
+  const deckBenchX = medium ? 250 : 204;
+  placeRect('deck-bench', deckBenchX, 40, deckBenchW, deckBenchH, 'crate', 34);
+  placeRect('deck-bench', width - deckBenchX - deckBenchW, 40, deckBenchW, deckBenchH, 'crate', 34);
+
+  if (!medium) {
+    // --- SMALL BACKYARD (1 CENTRAL LAWN SPRINKLER + SCARCE CONTESTED HIGH GROUND) ---
+    // Slim tall cedar garden trellises inside spray range -> unmistakable vertical hard cover (dry shadows & ricochets)
+    placeRect('garden-hedge', 362, 344, 92, 28, 'wall');
+    placeRect('garden-hedge', width - 362 - 92, 344, 92, 28, 'wall');
+
+    // Compact tall terracotta topiary urns at lower flanks inside spray rim
+    placeRect('shrub-pillar', 296, 608, 60, 60, 'pillar');
+    placeRect('shrub-pillar', width - 296 - 60, 608, 60, 60, 'pillar');
+
+    // Scarce contested high ground inside sprinkler zone: 1 compact picnic table + 2 single-cat stumps
+    placeRect('picnic-table', cx - 108, 646, 216, 108, 'crate', 42);
+    placeEllipse('tree-stump', 326, 514, 84, 84, 32);
+    placeEllipse('tree-stump', width - 326, 514, 84, 84, 32);
+
+    // Flank raised garden beds just outside central spray rim
+    placeRect('garden-bed', 84, 396, 78, 146, 'crate', 36);
+    placeRect('garden-bed', width - 84 - 78, 396, 78, 146, 'crate', 36);
+  } else {
+    // --- MEDIUM BACKYARD (2 STAGGERED LAWN SPRINKLERS + CENTER BIRDBATH SHADOW PILLAR) ---
+    // Upper slim tall garden trellises blocking sprinklers' north arcs
+    placeRect('garden-hedge', cx - 450, 328, 112, 30, 'wall');
+    placeRect('garden-hedge', cx + 450 - 112, 328, 112, 30, 'wall');
+
+    // Central stone birdbath pillar between the two sprinklers -> blocks both inner beams!
+    placeRect('birdbath-pillar', cx - 34, 564, 68, 68, 'pillar');
+
+    // Lower slim trellises & compact tall topiary urns for ricochets & dry shadows
+    placeRect('garden-hedge', 258, 836, 104, 30, 'wall');
+    placeRect('garden-hedge', width - 258 - 104, 836, 104, 30, 'wall');
+    placeRect('shrub-pillar', 356, 1050, 62, 62, 'pillar');
+    placeRect('shrub-pillar', width - 356 - 62, 1050, 62, 62, 'pillar');
+
+    // Contested high ground: 1 central picnic table + 4 tight tree stumps + 2 flank raised garden beds
+    placeRect('picnic-table', cx - 132, 856, 264, 116, 'crate', 42);
+    placeEllipse('tree-stump', cx - 486, 488, 86, 86, 32);
+    placeEllipse('tree-stump', cx + 486, 488, 86, 86, 32);
+    placeEllipse('tree-stump', cx - 314, 932, 86, 86, 32);
+    placeEllipse('tree-stump', cx + 314, 932, 86, 86, 32);
+
+    placeRect('garden-bed', 92, 566, 84, 176, 'crate', 36);
+    placeRect('garden-bed', width - 92 - 84, 566, 84, 176, 'crate', 36);
+  }
+
+  const spawns = (medium
+    ? [[210, 480], [270, 224], [610, 430], [218, 990], [640, 1084]]
+    : [[168, 616], [238, 256], [442, 516], [184, 764], [412, 720]]
+  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+
+  const deckDepth = medium ? 236 : 196;
+  const feederPos = { x: cx, y: medium ? 78 : 74 };
+
+  return {
+    id: 'backyard',
+    name: 'Sunny Backyard',
+    openSouth: true,
+    wallFraction: BACKYARD_WALL_FRACTION,
+    size,
+    width,
+    height,
+    obstacles,
+    spawns,
+    facing: spawns.map(p => (p.x < cx ? 0 : Math.PI)),
+    feeder: { pos: feederPos, facingAngle: Math.PI / 2 },
+    backyard: {
+      deckDepth,
+      grillDryPos: { x: feederPos.x, y: feederPos.y + 38 },
+      sprinklers: medium
+        ? [
+            { pos: { x: cx - 324, y: 656 }, range: 365, phaseOffset: 0 },
+            { pos: { x: cx + 324, y: 656 }, range: 365, phaseOffset: 0.48 },
+          ]
+        : [{ pos: { x: cx, y: 526 }, range: 310, phaseOffset: 0 }],
+    },
+  };
+}
+
 // Offset each furniture group as a unit. Seats, backs and arms must stay
 // aligned with the fixed-size 3D models and keep their original jump heights.
 function mediumLivingRoom(base: ArenaMap): ArenaMap {
@@ -512,12 +655,13 @@ function mediumLivingRoom(base: ArenaMap): ArenaMap {
   };
 }
 
-const [livingRoom, smallKitchen, smallBath, smallBedroom] = ARENA_MAPS;
+const [livingRoom, smallKitchen, smallBath, smallBedroom, smallBackyard] = ARENA_MAPS;
 const variants = new Map<string, ArenaMap[]>([
   [smallBath.id, [smallBath, bathroom('medium')]],
   [smallKitchen.id, [smallKitchen, kitchen('medium')]],
   [livingRoom.id, [livingRoom, mediumLivingRoom(livingRoom)]],
   [smallBedroom.id, [smallBedroom, bedroom('medium')]],
+  [smallBackyard.id, [smallBackyard, backyard('medium')]],
 ]);
 
 export function getArenaVariants(base: ArenaMap): readonly ArenaMap[] {

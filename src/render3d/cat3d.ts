@@ -1618,7 +1618,8 @@ export class PlushCat3D {
     }
 
     const hurt = p.hurtFlashTimer > 0 ? clamp01(p.hurtFlashTimer / 0.16) : 0;
-    const wet = clamp01(Math.max(this.wetTimer / 1.4, (p.bath?.wet ?? 0)/3));
+    const wetLevel = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0);
+    const wet = clamp01(Math.max(this.wetTimer / 1.4, wetLevel / 3));
 
     // Braking "loaf" pose (only when actively braking out of movement)
     const rawLoaf =
@@ -3259,7 +3260,7 @@ export class PlushCat3D {
 
     const boosted = alive && p.zoomiesTimer > 0;
     if (!alive) this.raisedFur.reset(0);
-    const fluff = Math.max(0, this.raisedFur.step(boosted || p.bath?.fluff ? 1 : p.bath?.wind ? .45+.24*Math.sin(time*37) : 0, dt, 28, 0.65));
+    const fluff = Math.max(0, this.raisedFur.step(boosted || p.bath?.fluff || p.backyard?.fluff ? 1 : p.bath?.wind ? .45+.24*Math.sin(time*37) : 0, dt, 28, 0.65));
     activeGlbRig?.setRaisedFur(fluff, speedRatio, p.shieldTimer > 0 || hasHealPack);
     this.tailFur.handle.uniforms.uTailRadius.value = look.tailRadius * (1 + fluff);
     this.updateBuffAuras(p, alive, time);

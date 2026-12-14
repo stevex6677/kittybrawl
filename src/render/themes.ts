@@ -175,11 +175,29 @@ const BEDROOM: ArenaTheme = {
   furnitureAccent: '#84b59f',
 };
 
+const BACKYARD_THEME: ArenaTheme = {
+  ...LIVING_ROOM,
+  skyTop: '#d7f3ff',
+  skyBottom: '#b8e8c8',
+  floorBase: '#78b856',
+  floorAlt: '#6aa94a',
+  floorGrout: '#4d7f36',
+  floorAccent: '#e28858',
+  floorDetail: '#fff2b2',
+  furnitureMain: '#c9884c',
+  furnitureDark: '#8b572c',
+  furnitureAccent: '#63b86b',
+  ambientColors: ['#ffffff', '#fff7cc', '#eaffd0'],
+  sunRgb: '255,244,205',
+  sunStrength: 0.22,
+};
+
 const THEMES: Record<string, ArenaTheme> = {
   courtyard: LIVING_ROOM,
   kitchen: KITCHEN,
   bathroom: KITCHEN,
   bedroom: BEDROOM,
+  backyard: BACKYARD_THEME,
 };
 
 export function themeForArena(arenaId: string): ArenaTheme {
