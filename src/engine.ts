@@ -1,10 +1,12 @@
 import { BATH, bathState, updateBath, slippery, slideOnTile, dropDryer, waterCharge } from './bathroom';
 import {
-  CARRY_SPEED, DISH_DAMAGE_MULT, DISH_FLIGHT_TIME, DISH_RANGE_MULT, DISH_REFILL_TIME, dishGuide, flyKitchenItem, heldDish,
-  kitchenItemsFor, nearestKitchenItem, PAN_DAMAGE, PAN_REACH_BONUS, touchesDish,
-  releaseKitchenItem, resetKitchenItem, shardFraction, SHARD_RADIUS, TOSS_WINDUP,
+  canMeleeItem, CARRY_SPEED, DISH_DAMAGE_MULT, DISH_REFILL_TIME, dishGuide, flyKitchenItem, heldDish,
+  itemFlightTime, itemImpactRadius, itemRangeMult, kitchenItemsFor, nearestKitchenItem, PAN_DAMAGE, PAN_REACH_BONUS,
+  PILLOW_ARC_BONUS_DEG, PILLOW_CARRY_SPEED, PILLOW_IMPACT_RADIUS, PILLOW_MELEE_DAMAGE, PILLOW_MELEE_KNOCKBACK_MULT,
+  PILLOW_REACH_BONUS, PILLOW_RETURN_TIME, PILLOW_THROW_DAMAGE_MULT, PILLOW_THROW_KNOCKBACK,
+  releaseKitchenItem, resetKitchenItem, shardFraction, TOSS_WINDUP, touchesDish,
 } from './kitchenItems';
-import type { KitchenItem } from './types';
+import type { KitchenItem, KitchenKind } from './types';
 import {
   ARENA_MAPS,
   BOUNDARY_HP_PERCENT_PER_SECOND,
@@ -96,6 +98,7 @@ export interface SoundEvent {
 export type HitCause =
   | 'dish'
   | 'pan'
+  | 'pillow'
   | 'melee'
   | 'spring'
   | 'balloon'
@@ -1199,8 +1202,11 @@ export class GameEngine {
     this.updateSpaceHeaterTimers(dt);
 
     if (this.winnerId !== null) {
-      // Let the final impact finish scattering its ceramic fragments.
-      for (const item of this.kitchenItems) if (item.state === 'broken') item.age += dt;
+      // Let the final impact finish scattering ceramic fragments or pillow feathers.
+      for (const item of this.kitchenItems) {
+        if (item.state === 'broken') item.age += dt;
+        if (item.puffAge !== undefined) item.puffAge += dt;
+      }
       return;
     }
 
@@ -1716,7 +1722,7 @@ export class GameEngine {
         frame = { ...frame, directMoveVector: null, aimVector: null, dashPressed: false, angularVelocity: 0 };
       }
       frame = { ...frame, meleePressed: false, meleeHeld: false, dartPressed: false, dartHeld: false };
-    } else if (p.kitchenItem && (p.kitchenItem.kind !== 'pan' || p.kitchenItem.state === 'windup')) {
+    } else if (p.kitchenItem && (!canMeleeItem(p.kitchenItem.kind) || p.kitchenItem.state === 'windup')) {
       // Both paws are occupied. Paw cannot attack or interrupt a dish aim.
       frame = { ...frame, meleePressed: false, meleeHeld: false };
     }
@@ -1758,7 +1764,7 @@ export class GameEngine {
     const ridingRoomba = p.skillActive === 'roomba-ride';
     const statScale = this.getEffectiveStatScale(p);
     const slowScale =
-      (p.kitchenItem ? CARRY_SPEED : 1) *
+      (p.kitchenItem ? (p.kitchenItem.kind === 'pillow' ? PILLOW_CARRY_SPEED : CARRY_SPEED) : 1) *
       (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
       (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
       (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
@@ -3349,15 +3355,16 @@ export class GameEngine {
     item.age = 0;
   }
 
-  private dishAim(p: PlayerState, precision: boolean, baseAngle = p.facingAngle) {
-    const range = this.config.dartRange * DISH_RANGE_MULT;
+  private dishAim(p: PlayerState, precision: boolean, baseAngle = p.facingAngle, kind: KitchenKind = p.kitchenItem?.kind ?? 'plate') {
+    const range = this.config.dartRange * itemRangeMult(kind);
+    const impactRadius = itemImpactRadius(kind);
     const aim = this.springLaunchAim(p, precision, range, baseAngle);
     if (aim.targetZ === null) return { angle: aim.angle, range, targetHeight: p.z, targetDistance: range };
     const offset = baseAngle + aim.delta - aim.angle;
     const along = aim.distance * Math.cos(offset);
     const lateral = Math.abs(aim.distance * Math.sin(offset));
-    // Only shorten the arc for an enemy inside the shard corridor.
-    const near = along > 0 && along <= range && lateral < SHARD_RADIUS;
+    // Only shorten the arc for an enemy inside the impact corridor.
+    const near = along > 0 && along <= range && lateral < impactRadius;
     return {
       angle: aim.angle, range,
       targetDistance: near ? along : range,
@@ -3379,16 +3386,77 @@ export class GameEngine {
     for (const clone of this.shadowClones) if (clone.alive) hit(clone.state, clone);
   }
 
+  private spawnFeatherBurst(pos: Vec2, z: number, count = 12): void {
+    this.spawnBurstParticles(pos, '#fffdf7', count, 185, z + 18);
+    this.spawnBurstParticles(pos, '#ffe7c7', Math.ceil(count * 0.6), 140, z + 14);
+  }
+
+  /** Wide fluffy pillow impact: low damage, huge knockback across PILLOW_IMPACT_RADIUS. */
+  private pillowWhump(
+    item: KitchenItem,
+    owner: PlayerState,
+    damage: number,
+    alreadyHitIds: Set<number>,
+    alreadyHitCloneIds: Set<number>
+  ): void {
+    const fwdX = Math.cos(item.angle);
+    const fwdY = Math.sin(item.angle);
+    const applySplash = (cat: PlayerState, clone?: ShadowCloneState) => {
+      if (!this.areEnemies(owner, cat)) return;
+      if (clone ? alreadyHitCloneIds.has(clone.id) : alreadyHitIds.has(cat.id)) return;
+      const fraction = shardFraction(this.arena, item, cat);
+      if (fraction <= 0) return;
+      const dx = cat.pos.x - item.pos.x;
+      const dy = cat.pos.y - item.pos.y;
+      const d = Math.hypot(dx, dy);
+      // Blend throw momentum with outward push so wide-area hits still send foes flying back!
+      const rx = d > 1 ? dx / d : fwdX;
+      const ry = d > 1 ? dy / d : fwdY;
+      const bx = fwdX * 0.65 + rx * 0.35;
+      const by = fwdY * 0.65 + ry * 0.35;
+      const bLen = Math.hypot(bx, by) || 1;
+      const kb = PILLOW_THROW_KNOCKBACK * fraction;
+      if (clone) {
+        this.damageShadowClone(clone, damage * fraction, (bx / bLen) * kb, (by / bLen) * kb, 'pillow', owner);
+      } else {
+        this.damagePlayer(cat, damage * fraction, (bx / bLen) * kb, (by / bLen) * kb, 'pillow', owner);
+      }
+    };
+    for (const cat of this.players) applySplash(cat);
+    for (const clone of this.shadowClones) if (clone.alive) applySplash(clone.state, clone);
+
+    // Thrown pillows also pop mystery boxes and trigger water balloons inside their wide whump area.
+    if (item.z <= 58) {
+      const hitBoxes = this.boxes.filter(
+        b => Math.hypot(b.pos.x - item.pos.x, b.pos.y - item.pos.y) <= PILLOW_IMPACT_RADIUS + b.radius * 0.5
+      );
+      for (const box of hitBoxes) this.breakBox(box, owner);
+      const hitBombs = this.bombs
+        .filter(b => Math.hypot(b.pos.x - item.pos.x, b.pos.y - item.pos.y) <= PILLOW_IMPACT_RADIUS + b.radius * 0.5)
+        .map(b => b.id);
+      for (const id of hitBombs) this.detonateBombById(id);
+    }
+  }
+
   private updateKitchenItems(dt: number): void {
     for (const item of this.kitchenItems) {
       item.age += dt;
+      if (item.puffAge !== undefined) {
+        item.puffAge += dt;
+        if (item.puffAge > 1.0) item.puffAge = undefined;
+      }
       if (item.state === 'broken') {
         if (item.age >= (item.kind === 'dryer' ? BATH.respawn : DISH_REFILL_TIME)) resetKitchenItem(item);
         continue;
       }
       if (item.state === 'ready') {
         const dropped = item.pos.x !== item.home.x || item.pos.y !== item.home.y;
-        if (item.kind === 'pan' && dropped && item.age >= 15) resetKitchenItem(item);
+        const returnAfter = item.kind === 'pillow' ? PILLOW_RETURN_TIME : 15;
+        if ((item.kind === 'pan' || item.kind === 'pillow') && dropped && item.age >= returnAfter) {
+          if (item.kind === 'pillow') this.spawnFeatherBurst(item.pos, item.z, 7);
+          resetKitchenItem(item);
+          if (item.kind === 'pillow') this.spawnFeatherBurst(item.pos, item.z, 6);
+        }
         continue;
       }
       // Held dryers resolve battery drain in updateBath and drop during KO cleanup.
@@ -3403,24 +3471,35 @@ export class GameEngine {
         }
         if (item.state !== 'windup' || item.age < TOSS_WINDUP) continue;
         // The direction was fixed the moment Spring was released; the windup cannot be re-aimed.
-        const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision, item.angle);
+        const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision, item.angle, item.kind);
         flightTime = item.age - TOSS_WINDUP + releaseKitchenItem(item, owner, aim);
         if (item.kind !== 'pan') this.armThrowMoveLock(owner, item.angle);
         this.sounds.onDartThrow?.(this.soundAt(owner.pos, owner));
       } else if (item.kind !== 'pan' && !item.precision) {
-        this.steerQuickThrow(item, owner, item.speed * Math.max(0, DISH_FLIGHT_TIME - item.age), dt);
+        this.steerQuickThrow(item, owner, item.speed * Math.max(0, itemFlightTime(item.kind) - item.age), dt);
       }
-      const damage = this.getPlayerStats(owner).springDamage * DISH_DAMAGE_MULT * this.getEffectiveStatScale(owner);
+      const pillow = item.kind === 'pillow';
+      const damage = this.getPlayerStats(owner).springDamage *
+        (pillow ? PILLOW_THROW_DAMAGE_MULT : DISH_DAMAGE_MULT) *
+        this.getEffectiveStatScale(owner);
+      const directHitPlayers = new Set<number>();
+      const directHitClones = new Set<number>();
       const impact = flyKitchenItem(this.arena, item, flightTime, (pos, z) => {
-        const dx = Math.cos(item.angle) * 165, dy = Math.sin(item.angle) * 165;
+        const kb = pillow ? PILLOW_THROW_KNOCKBACK : 165;
+        const dx = Math.cos(item.angle) * kb, dy = Math.sin(item.angle) * kb;
+        const cause: HitCause = pillow ? 'pillow' : 'dish';
         for (const clone of this.shadowClones) {
-          if (!clone.alive || !this.areEnemyIds(owner.id, clone.ownerId) || !touchesDish(clone.state, pos, z)) continue;
-          this.damageShadowClone(clone, damage, dx, dy, 'dish', owner);
+          if (!clone.alive || !this.areEnemyIds(owner.id, clone.ownerId) || !touchesDish(clone.state, pos, z, item.kind)) continue;
+          directHitClones.add(clone.id);
+          this.damageShadowClone(clone, damage, dx, dy, cause, owner);
           return true;
         }
         for (const target of this.players) {
-          if (target === owner || !touchesDish(target, pos, z)) continue;
-          if (this.areEnemies(owner, target)) this.damagePlayer(target, damage, dx, dy, 'dish', owner);
+          if (target === owner || !touchesDish(target, pos, z, item.kind)) continue;
+          if (this.areEnemies(owner, target)) {
+            directHitPlayers.add(target.id);
+            this.damagePlayer(target, damage, dx, dy, cause, owner);
+          }
           return true;
         }
         return false;
@@ -3433,6 +3512,26 @@ export class GameEngine {
         item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
         if (outsideArena(this.arena, item.pos)) resetKitchenItem(item);
         this.sounds.onSpringBounce?.(this.soundAt(item.pos));
+      } else if (pillow) {
+        // Option A: pillow bursts feathers + wide knockback whump, then stays where it landed for anyone to grab!
+        item.puffPos = { ...item.pos };
+        item.puffZ = item.z;
+        item.puffAge = 0;
+        this.pillowWhump(item, owner, damage, directHitPlayers, directHitClones);
+        this.spawnFeatherBurst(item.pos, item.z, impact === 'cat' ? 16 : 11);
+        if (directHitPlayers.size === 0 && directHitClones.size === 0) {
+          this.sounds.onLand?.(this.soundAt(item.pos), item.z > 0);
+        }
+        if (impact === 'wall') {
+          item.pos.x -= Math.cos(item.angle) * 20;
+          item.pos.y -= Math.sin(item.angle) * 20;
+        }
+        item.state = 'ready';
+        item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
+        if (outsideArena(this.arena, item.pos)) {
+          resetKitchenItem(item);
+          this.spawnFeatherBurst(item.pos, item.z, 8);
+        }
       } else {
         item.state = 'broken';
         item.groundBurst = impact === 'surface';
@@ -3452,18 +3551,22 @@ export class GameEngine {
     return p.kitchenItem?.kind === 'pan' && p.kitchenItem.state === 'held' && !p.skillActive;
   }
 
+  private swingsPillow(p: PlayerState): boolean {
+    return p.kitchenItem?.kind === 'pillow' && p.kitchenItem.state === 'held' && !p.skillActive;
+  }
+
   /** Melee reach (px): the scratcher reaches much further than claws */
   public meleeRangeOf(p: PlayerState): number {
     return this.isScratcherSwinger(p)
       ? Math.max(this.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
-      : this.config.meleeRange + (this.swingsPan(p) ? PAN_REACH_BONUS : 0);
+      : this.config.meleeRange + (this.swingsPan(p) ? PAN_REACH_BONUS : this.swingsPillow(p) ? PILLOW_REACH_BONUS : 0);
   }
 
   /** Full melee arc (radians) */
   private meleeArcOf(p: PlayerState): number {
     const deg = this.isScratcherSwinger(p)
       ? Math.max(this.config.meleeAngle, SCRATCHER_RAMPAGE.swingAngle)
-      : this.config.meleeAngle;
+      : this.config.meleeAngle + (this.swingsPillow(p) ? PILLOW_ARC_BONUS_DEG : 0);
     return (deg * Math.PI) / 180;
   }
 
@@ -3472,14 +3575,16 @@ export class GameEngine {
     attacker.meleeCooldownTimer =
       this.config.meleeCooldown * (scratcher ? SCRATCHER_RAMPAGE.swingCooldownScale : 1);
     attacker.meleePhase = 'windup';
-    attacker.meleePhaseTimer = this.swingsPan(attacker) ? 0.11 : MELEE_STARTUP_DURATION;
+    attacker.meleePhaseTimer = this.swingsPan(attacker) || this.swingsPillow(attacker) ? 0.11 : MELEE_STARTUP_DURATION;
     attacker.meleeHitDealt = false;
     attacker.meleeHitTargets = [];
     const arcRad = this.meleeArcOf(attacker);
     const range = this.meleeRangeOf(attacker);
 
+    const pillow = this.swingsPillow(attacker);
     this.slashes.push({
       ownerId: attacker.id,
+      kind: pillow ? 'pillow' : 'claw',
       pos: { x: attacker.pos.x, y: attacker.pos.y },
       z: attacker.z,
       angle: attacker.facingAngle,
@@ -3489,6 +3594,11 @@ export class GameEngine {
       timer: 0,
       duration: 0.18,
     });
+    if (pillow) {
+      const fx = attacker.pos.x + Math.cos(attacker.facingAngle) * 28;
+      const fy = attacker.pos.y + Math.sin(attacker.facingAngle) * 28;
+      this.spawnFeatherBurst({ x: fx, y: fy }, attacker.z + 6, 4);
+    }
     if (scratcher) this.sounds.onScratcherSwing?.(this.soundAt(attacker.pos, attacker));
     else this.sounds.onMelee?.(this.soundAt(attacker.pos, attacker));
   }
@@ -3540,13 +3650,19 @@ export class GameEngine {
     const dist = Math.hypot(dx, dy);
     const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
     const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
+    const pillow = this.swingsPillow(attacker);
     const baseDmg = scratcher
       ? this.config.rampageSwingDamage
-      : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : 1);
+      : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : pillow ? PILLOW_MELEE_DAMAGE : 1);
     const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
-    const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
-    const cause = scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : 'melee';
+    const kb = scratcher
+      ? SCRATCHER_RAMPAGE.swingKnockback
+      : this.config.meleeKnockback * (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : 1);
+    const cause: HitCause = scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : pillow ? 'pillow' : 'melee';
     this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, cause, attacker);
+    if (pillow) {
+      this.spawnFeatherBurst(target.pos, target.z, 12);
+    }
     if (scratcher) {
       // BONK: cardboard shreds fly off the scratcher
       target.bonkedCount += 1;
@@ -3717,11 +3833,14 @@ export class GameEngine {
     for (const attacker of this.players) {
       if (attacker.meleePhase !== 'active' || attacker.hp <= 0) continue;
       const scratcher = this.isScratcherSwinger(attacker);
+      const pillow = this.swingsPillow(attacker);
       const baseDmg = scratcher
         ? this.config.rampageSwingDamage
-        : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : 1);
+        : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : pillow ? PILLOW_MELEE_DAMAGE : 1);
       const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
-      const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
+      const kb = scratcher
+        ? SCRATCHER_RAMPAGE.swingKnockback
+        : this.config.meleeKnockback * (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : 1);
       for (const clone of this.shadowClones) {
         if (!clone.alive || !this.areEnemyIds(clone.ownerId, attacker.id)) continue;
         // Prevent a single 0.065s active melee window from multi-hitting the same clone across frames
@@ -3737,9 +3856,10 @@ export class GameEngine {
           meleeDmg,
           nx * kb,
           ny * kb,
-          scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : 'melee',
+          scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : pillow ? 'pillow' : 'melee',
           attacker
         );
+        if (pillow) this.spawnFeatherBurst(clone.state.pos, clone.state.z, 10);
       }
     }
 
@@ -3816,7 +3936,7 @@ export class GameEngine {
   public springGuide(p: PlayerState): (Vec2 & { z?: number; groundBurst?: boolean })[] {
     if (!p.springAim || p.hp <= 0) return [];
     const dish = heldDish(p);
-    if (dish) return dishGuide(this.arena, dish, p, this.players, this.dishAim(p, true));
+    if (dish) return dishGuide(this.arena, dish, p, this.players, this.dishAim(p, true, p.facingAngle, dish.kind));
     const charge = waterCharge(p);
     const range = this.config.dartRange * (1 + charge * (BATH.power.range - 1));
     const heading = Math.atan2(p.springAim.y, p.springAim.x);
@@ -4193,7 +4313,7 @@ export class GameEngine {
       p.skillChargeTimer = 0;
       return idle;
     }
-    if (p.kitchenItem && p.kitchenItem.kind !== 'pan') return idle;
+    if (p.kitchenItem && !canMeleeItem(p.kitchenItem.kind)) return idle;
     if (frame.jumpPressed && frame.jumpHeld && p.skillMeter >= SKILL_METER_MAX) {
       p.skillPending = true;
       p.skillChargeTimer = 0;

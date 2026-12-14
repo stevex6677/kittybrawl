@@ -1,5 +1,5 @@
 import { BATH, waterCharge } from '../bathroom';
-import { atPlateRack, DISH_REFILL_TIME, heldDish, nearestKitchenItem, RACK_CAPACITY, SHARD_RADIUS } from '../kitchenItems';
+import { atPlateRack, DISH_REFILL_TIME, heldDish, itemImpactRadius, nearestKitchenItem, RACK_CAPACITY } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, outsideArena } from '../arena';
 import { GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
 import { BREEDS } from '../render/cat';
@@ -1202,23 +1202,26 @@ export class Overlay2DHud {
     ctx.stroke();
     const landing = path[path.length - 1];
     if (landing.groundBurst) {
+      const held = heldDish(p);
+      const radius = itemImpactRadius(held?.kind ?? 'plate');
+      const isPillow = held?.kind === 'pillow';
       // Project a floor circle so the preview follows the camera and table height.
       ctx.beginPath();
       for (let i = 0; i < 48; i++) {
         const a = Math.PI * 2 * i / 48;
-        const pt = camera.projectWorldToScreen(landing.x + SHARD_RADIUS * Math.cos(a),
-          landing.z ?? 0, landing.y + SHARD_RADIUS * Math.sin(a), this.canvas.width, this.canvas.height);
+        const pt = camera.projectWorldToScreen(landing.x + radius * Math.cos(a),
+          landing.z ?? 0, landing.y + radius * Math.sin(a), this.canvas.width, this.canvas.height);
         if (i === 0) ctx.moveTo(pt.x, pt.y);
         else ctx.lineTo(pt.x, pt.y);
       }
       ctx.closePath();
-      ctx.fillStyle = 'rgba(255, 171, 65, 0.14)';
+      ctx.fillStyle = isPillow ? 'rgba(255, 245, 224, 0.22)' : 'rgba(255, 171, 65, 0.14)';
       ctx.fill();
       ctx.lineWidth = 4 * unit;
-      ctx.strokeStyle = 'rgba(66, 36, 23, 0.55)';
+      ctx.strokeStyle = isPillow ? 'rgba(92, 52, 46, 0.55)' : 'rgba(66, 36, 23, 0.55)';
       ctx.stroke();
       ctx.lineWidth = 2 * unit;
-      ctx.strokeStyle = '#ffe790';
+      ctx.strokeStyle = isPillow ? '#fff6dd' : '#ffe790';
       ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -1320,6 +1323,7 @@ export class Overlay2DHud {
           hint = !p.kitchenItem ? `${p.pawLabel}  PICK UP ${item.kind.toUpperCase()}`
             : item.kind === 'dryer' ? `HOLD ${p.pawLabel ?? 'PAW'}  ${item.blow === 'out' ? 'BLOW' : 'DRY / STEER'}  ·  ${p.rangedLabel ?? 'SPRING'} DROP`
             : item.kind === 'pan' ? `${p.pawLabel ?? 'PAW'}  SWING   ·   ${p.rangedLabel}  DROP`
+            : item.kind === 'pillow' ? `${p.pawLabel ?? 'PAW'}  WHACK   ·   ${p.rangedLabel}  THROW`
             : `${p.rangedLabel}  THROW  ·  HOLD TO AIM`;
         }
         if (hint && p.itemFollowThrough <= 0) {

@@ -1,10 +1,13 @@
 import { BathroomScene3D } from './bathroom';
 import type { ArenaMap } from '../types';
+import { BedroomScene3D } from './bedroom';
 import { KitchenScene3D } from './kitchen';
 import { LivingRoomScene3D } from './livingRoom';
 import type { IArenaScene3D } from './sceneBase3d';
 
 export function createArenaScene3D(arena: ArenaMap): IArenaScene3D {
   if (arena.bath) return new BathroomScene3D(arena);
-  return arena.id === 'kitchen' ? new KitchenScene3D(arena) : new LivingRoomScene3D(arena);
+  if (arena.id === 'kitchen') return new KitchenScene3D(arena);
+  if (arena.id === 'bedroom') return new BedroomScene3D(arena);
+  return new LivingRoomScene3D(arena);
 }

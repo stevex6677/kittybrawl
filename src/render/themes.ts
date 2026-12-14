@@ -163,10 +163,23 @@ const KITCHEN: ArenaTheme = {
   night: false,
 };
 
+const BEDROOM: ArenaTheme = {
+  ...LIVING_ROOM,
+  skyTop: '#f8dfd0',
+  skyBottom: '#ebd0bf',
+  floorBase: '#d69f6b',
+  floorAlt: '#c9905c',
+  floorAccent: '#d47c71',
+  furnitureMain: '#e4968c',
+  furnitureDark: '#c96552',
+  furnitureAccent: '#84b59f',
+};
+
 const THEMES: Record<string, ArenaTheme> = {
   courtyard: LIVING_ROOM,
   kitchen: KITCHEN,
   bathroom: KITCHEN,
+  bedroom: BEDROOM,
 };
 
 export function themeForArena(arenaId: string): ArenaTheme {

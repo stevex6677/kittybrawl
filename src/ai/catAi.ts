@@ -1,5 +1,5 @@
 import { BATH, slippery, windBlocked, waterCharge } from '../bathroom';
-import { DISH_RANGE_MULT, heldDish, nearestKitchenItem, pickupTarget } from '../kitchenItems';
+import { heldDish, itemRangeMult, nearestKitchenItem, pickupTarget } from '../kitchenItems';
 import { getJumpableSurfaceAt, outsideArena } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
 import {
@@ -582,10 +582,13 @@ export class CatAiBrain {
       const pickup = this.faceAndPickUp(engine, me, prof);
       if (pickup) return pickup;
       const dish = heldDish(me);
-      const range = engine.config.dartRange * DISH_RANGE_MULT;
+      const isPillow = dish?.kind === 'pillow';
+      const range = engine.config.dartRange * itemRangeMult(dish?.kind ?? 'plate');
       // Stay on the ledge through pickup, windup and recovery while a shot is available.
-      if ((dish || me.kitchenItem?.rackAccess) &&
-          bestDist < range && hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {
+      // For pillows, throw at mid/long range and let normal close-range melee whack foes up close!
+      const wantPillowThrow = isPillow && bestDist > engine.meleeRangeOf(me) + 32 && bestDist < range;
+      const wantDishThrow = !isPillow && (!!dish || !!me.kitchenItem?.rackAccess) && bestDist < range;
+      if ((wantPillowThrow || wantDishThrow) && hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {
         return this.applyHissteriaAdaptation(me, prof, {
           ...this.emptyFrame(), aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y),
           dartPressed: !!dish && dish.age > 0.36,

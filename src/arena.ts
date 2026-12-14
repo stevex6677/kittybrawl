@@ -9,13 +9,19 @@ export const WALL_THICKNESS = 28;
 export const RUNOFF = 94;
 export const LIVING_OPENING = 490;
 export const KITCHEN_WALL_FRACTION = 0.24;
+export const BEDROOM_WALL_FRACTION = 0.48;
 export const BOUNDARY_HP_PERCENT_PER_SECOND = 5;
 
-function outerWalls(width = ARENA_WIDTH, height = ARENA_HEIGHT, kitchen = false): RectObstacle[] {
+function outerWalls(
+  width = ARENA_WIDTH,
+  height = ARENA_HEIGHT,
+  openSouth = false,
+  wallFraction?: number
+): RectObstacle[] {
   const inset = WALL_THICKNESS;
   const outer = inset - RUNOFF;
-  const opening = kitchen ? height * KITCHEN_WALL_FRACTION : LIVING_OPENING;
-  const end = height - inset + (kitchen ? RUNOFF : 0);
+  const opening = wallFraction !== undefined ? height * wallFraction : LIVING_OPENING;
+  const end = height - inset + (openSouth ? RUNOFF : 0);
   const span = width - 2 * outer;
   return [
     { x: outer, y: 0, w: span, h: inset, kind: 'wall' },
@@ -131,6 +137,7 @@ export const ARENA_MAPS: ArenaMap[] = [
   },
   kitchen('small'),
   bathroom('small'),
+  bedroom('small'),
 ];
 
 function bathroom(size: ArenaMap['size']): ArenaMap {
@@ -208,7 +215,7 @@ function kitchen(size: ArenaMap['size']): ArenaMap {
   const width = ARENA_WIDTH * scale;
   const height = ARENA_HEIGHT * scale;
   const cx = width / 2;
-  const obstacles = outerWalls(width, height, true);
+  const obstacles = outerWalls(width, height, true, KITCHEN_WALL_FRACTION);
 
   // Place furniture by centre. Only clear, flat tops are landing surfaces.
   function place(prop: string, x: number, y: number, w: number, h: number, top?: number) {
@@ -268,9 +275,166 @@ function kitchen(size: ArenaMap['size']): ArenaMap {
     : [[118, 421], [204, 196], [324, 296], [436, 428], [514, 680]]
   ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
   return {
-    id: 'kitchen', name: 'Sunny Kitchen', lounge, size, width, height, obstacles, spawns,
+    id: 'kitchen', name: 'Sunny Kitchen', lounge, openSouth: true, wallFraction: KITCHEN_WALL_FRACTION,
+    size, width, height, obstacles, spawns,
     facing: spawns.map(p => p.x < cx ? 0 : Math.PI),
     feeder: { pos: { x: cx, y: 54 }, facingAngle: Math.PI / 2 },
+  };
+}
+
+function bedroom(size: ArenaMap['size']): ArenaMap {
+  const medium = size === 'medium';
+  const scale = medium ? Math.SQRT2 : 1;
+  const width = ARENA_WIDTH * scale;
+  const height = ARENA_HEIGHT * scale;
+  const cx = width / 2;
+  const obstacles = outerWalls(width, height, true, BEDROOM_WALL_FRACTION);
+
+  function placeRect(
+    prop: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    kind: RectObstacle['kind'],
+    top?: number
+  ) {
+    obstacles.push({
+      prop,
+      x,
+      y,
+      w,
+      h,
+      kind,
+      jumpable: top !== undefined,
+      surfaceHeight: top,
+    });
+  }
+
+  function placeEllipse(
+    prop: string,
+    cxPos: number,
+    cyPos: number,
+    w: number,
+    h: number,
+    top: number
+  ) {
+    obstacles.push({
+      prop,
+      shape: 'ellipse',
+      x: cxPos - w / 2,
+      y: cyPos - h / 2,
+      w,
+      h,
+      kind: 'crate',
+      jumpable: true,
+      surfaceHeight: top,
+    });
+  }
+
+  // --- NORTH WALL HERO: KING-SIZE BED + MATCHING NIGHTSTANDS ---
+  const bedW = medium ? 436 : 368;
+  const bedH = medium ? 316 : 274;
+  const headH = medium ? 46 : 42;
+  const bedX = cx - bedW / 2;
+  const bedY = WALL_THICKNESS + headH;
+  placeRect('bed-headboard', bedX, WALL_THICKNESS, bedW, headH, 'wall');
+  placeRect('bed-main', bedX, bedY, bedW, bedH, 'crate', 46);
+  const nsW = medium ? 88 : 80;
+  const nsH = medium ? 84 : 78;
+  placeRect('nightstand-left', bedX - nsW, WALL_THICKNESS, nsW, nsH, 'pillar');
+  placeRect('nightstand-right', bedX + bedW, WALL_THICKNESS, nsW, nsH, 'pillar');
+
+  // --- NORTH CORNERS: TALL WARDROBE (NW) & VANITY DESK + STOOL (NE) ---
+  const wardrobeW = medium ? 184 : 156;
+  const wardrobeH = medium ? 104 : 92;
+  placeRect('wardrobe', 32, WALL_THICKNESS, wardrobeW, wardrobeH, 'wall');
+
+  const vanityW = medium ? 216 : 188;
+  const vanityH = medium ? 96 : 86;
+  const vanityX = width - 32 - vanityW;
+  placeRect('vanity', vanityX, WALL_THICKNESS, vanityW, vanityH, 'wall');
+  placeEllipse('vanity-stool', vanityX + vanityW / 2, WALL_THICKNESS + vanityH + 96, 72, 72, 34);
+
+  // --- UPPER SIDE WALLS: LOW DRESSER (W) & FIDDLE-LEAF PLANT STAND (E) ---
+  const dresserH = medium ? 220 : 184;
+  const dresserY = medium ? 268 : 224;
+  placeRect('dresser', WALL_THICKNESS, dresserY, 82, dresserH, 'crate', 54);
+  placeRect(
+    'bedroom-plant',
+    width - WALL_THICKNESS - 76,
+    medium ? 372 : 318,
+    74,
+    74,
+    'pillar'
+  );
+
+  // --- MIDFIELD HARD COVER: TWIN RATTAN PRIVACY SCREENS ---
+  const screenW = 44;
+  const screenH = medium ? 140 : 120;
+  const screenOffset = medium ? 448 : 334;
+  const screenY = medium ? 370 : 300;
+  placeRect('privacy-screen', cx - screenOffset - screenW / 2, screenY, screenW, screenH, 'wall');
+  placeRect('privacy-screen', cx + screenOffset - screenW / 2, screenY, screenW, screenH, 'wall');
+
+  // --- CENTER-SOUTH: BED-END BENCH & BLANKET TRUNK ---
+  const benchW = medium ? 316 : 256;
+  const benchY = bedY + bedH + (medium ? 94 : 88);
+  placeRect('bed-bench', cx - benchW / 2, benchY, benchW, 72, 'crate', 36);
+
+  const trunkW = medium ? 264 : 216;
+  const trunkY = medium ? 944 : 660;
+  placeRect('blanket-trunk', cx - trunkW / 2, trunkY, trunkW, 76, 'crate', 40);
+
+  // --- LOWER FLANK COZY JUMPABLE SEATS: CAT LOUNGER (W) & QUILTED OTTOMAN (E) ---
+  const seatOffset = medium ? 488 : 354;
+  const seatY = medium ? 780 : 594;
+  placeEllipse('cat-lounger', cx - seatOffset, seatY, medium ? 128 : 112, medium ? 128 : 112, 30);
+  placeEllipse('ottoman', cx + seatOffset, seatY, medium ? 128 : 112, medium ? 128 : 112, 30);
+
+  if (medium) {
+    // Rich multi-zone bedroom layout tuned for 4-8 player brawls:
+    // 1) Central sitting nook on the rug (oval tea table + flanking quilted floor cushions)
+    placeEllipse('bedroom-coffee-table', cx, 748, 224, 132, 40);
+    placeRect('floor-cushion', cx - 266 - 54, 692, 108, 112, 'crate', 32);
+    placeRect('floor-cushion', cx + 266 - 54, 692, 108, 112, 'crate', 32);
+
+    // 2) Lower-half hard cover for spring ricochets, flanking & safe treat/heal spots
+    placeRect('bedroom-cat-tower', 428, 928, 78, 78, 'pillar');
+    placeRect('bedroom-cat-tower', width - 428 - 78, 928, 78, 78, 'pillar');
+    placeRect('bedroom-bookcase', 344, 1104, 152, 46, 'wall');
+    placeRect('bedroom-bookcase', width - 344 - 152, 1104, 152, 46, 'wall');
+
+    // 3) Upper-wing window seats, stepping-stone poufs & lower side benches
+    placeRect('window-seat', 330, WALL_THICKNESS + 4, 174, 72, 'crate', 42);
+    placeRect('window-seat', width - 330 - 174, WALL_THICKNESS + 4, 174, 72, 'crate', 42);
+    placeEllipse('pouf-stool', 388, 228, 76, 76, 30);
+    placeEllipse('pouf-stool', width - 388, 228, 76, 76, 30);
+    placeEllipse('pouf-stool', 210, 1020, 86, 86, 30);
+    placeEllipse('pouf-stool', width - 210, 1020, 86, 86, 30);
+    placeRect('bed-side-bench', 120, 624, 74, 168, 'crate', 36);
+    placeRect('bed-side-bench', width - 120 - 74, 624, 74, 168, 'crate', 36);
+  }
+
+  // Mirrored team starts for 1v1 up to 5v5, all well clear of furniture, feeder & dashed lines.
+  const spawns = (medium
+    ? [[214, 530], [524, 244], [526, 594], [240, 886], [612, 1112]]
+    : [[154, 500], [362, 232], [372, 474], [150, 738], [384, 756]]
+  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+
+  return {
+    id: 'bedroom',
+    name: 'Cozy Bedroom',
+    openSouth: true,
+    wallFraction: BEDROOM_WALL_FRACTION,
+    size,
+    width,
+    height,
+    obstacles,
+    spawns,
+    facing: spawns.map(p => (p.x < cx ? 0 : Math.PI)),
+    // Nestled cleanly along the North wall between the Wardrobe and left Nightstand
+    feeder: { pos: { x: medium ? 264 : 262, y: 56 }, facingAngle: Math.PI / 2 },
   };
 }
 
@@ -348,11 +512,12 @@ function mediumLivingRoom(base: ArenaMap): ArenaMap {
   };
 }
 
-const [livingRoom, smallKitchen, smallBath] = ARENA_MAPS;
+const [livingRoom, smallKitchen, smallBath, smallBedroom] = ARENA_MAPS;
 const variants = new Map<string, ArenaMap[]>([
   [smallBath.id, [smallBath, bathroom('medium')]],
   [smallKitchen.id, [smallKitchen, kitchen('medium')]],
   [livingRoom.id, [livingRoom, mediumLivingRoom(livingRoom)]],
+  [smallBedroom.id, [smallBedroom, bedroom('medium')]],
 ]);
 
 export function getArenaVariants(base: ArenaMap): readonly ArenaMap[] {
