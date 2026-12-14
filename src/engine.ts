@@ -1,6 +1,8 @@
 import {
+  CAN_DAMAGE_MULT, CAN_EAT_DURATION, CAN_EAT_ENERGY, CAN_EAT_HP, CAN_FLIGHT_TIME,
+  CAN_KNOCKBACK, CAN_OPENED_LIFETIME, CAN_RANGE_MULT, CAN_REFILL_TIME,
   CARRY_SPEED, DISH_DAMAGE_MULT, DISH_FLIGHT_TIME, DISH_RANGE_MULT, DISH_REFILL_TIME, dishGuide, flyKitchenItem, heldDish,
-  kitchenItemsFor, nearestKitchenItem, PAN_DAMAGE, PAN_REACH_BONUS, touchesDish,
+  kitchenItemsFor, nearestKitchenItem, nearestOpenedCan, PAN_DAMAGE, PAN_REACH_BONUS, touchesDish,
   releaseKitchenItem, resetKitchenItem, shardFraction, SHARD_RADIUS, TOSS_WINDUP,
 } from './kitchenItems';
 import type { KitchenItem } from './types';
@@ -9,6 +11,10 @@ import {
   BOUNDARY_HP_PERCENT_PER_SECOND,
   circleIntersectsRect,
   clampToFootprint,
+  evalTunnelPos,
+  evalTunnelTangent,
+  evalTunnelZ,
+  getElevationRangeMult,
   onFootprint,
   outsideArena,
   FurnitureSurfaceInfo,
@@ -93,6 +99,7 @@ export interface SoundEvent {
 }
 
 export type HitCause =
+  | 'can'
   | 'dish'
   | 'pan'
   | 'melee'
@@ -208,6 +215,16 @@ export interface SoundHooks {
   onRoombaBump?: (ev: SoundEvent, hitCat: boolean) => void;
   /** Momo's Roomba powers down normally (`zapped = false`) or short-circuits from a water balloon (`zapped = true`) */
   onRoombaEnd?: (ev: SoundEvent, zapped: boolean) => void;
+  /** A cat bounced high off a playground hammock / trampoline */
+  onTrampolineBounce?: (ev: SoundEvent) => void;
+  /** A cat zipped into a plush playground tunnel */
+  onTunnelEnter?: (ev: SoundEvent) => void;
+  /** A cat popped out the far end of a plush playground tunnel */
+  onTunnelExit?: (ev: SoundEvent) => void;
+  /** Heavy metallic bonk when a thrown cat can strikes an enemy */
+  onCanBonk?: (ev: SoundEvent) => void;
+  /** A missed cat can popped its lid open on the floor for anyone to eat */
+  onCanPopOpen?: (ev: SoundEvent) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -413,6 +430,8 @@ export class GameEngine {
   public playerCount = 2;
   public players: PlayerState[] = [];
   public kitchenItems: KitchenItem[] = [];
+  /** Seconds elapsed since each playground trampoline's last bounce (drives elastic 3D rebound). */
+  public trampolineBounceAge = new Map<string, number>();
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
@@ -573,6 +592,11 @@ export class GameEngine {
       isEating: false,
       eatingTreatId: null,
       eatingFeeder: false,
+      eatingCan: false,
+      tunnelState: null,
+      tunnelCooldown: 0,
+      tunnelBoostTimer: 0,
+      trampolineCooldown: 0,
       eatPhase: 0,
       eatHoldGraceTimer: 0,
       eatLickSoundTimer: 0,
@@ -1017,6 +1041,7 @@ export class GameEngine {
     this.boxes = [];
     this.pushableProps = [];
     this.kitchenItems = kitchenItemsFor(this.arena);
+    this.trampolineBounceAge.clear();
     this.tomes = [];
     this.buffPickupEvents = [];
     this.propBreakEvents = [];
@@ -1062,9 +1087,9 @@ export class GameEngine {
       dart: false,
     }));
     this.simTime = 0;
-    // Reserve the back counter for fixed appliances and the playable plate rack.
+    // Reserve back counters, high corner crowns and sky sniper towers for clean lookout play.
     this.furnitureSurfaces = getFurnitureSurfaces(this.arena).filter(({ obs }) =>
-      !['sink', 'range', 'pantry', 'fridge'].includes(obs.prop ?? ''));
+      !['sink', 'range', 'pantry', 'fridge', 'cat-tree-top', 'sky-perch', 'loft-deck'].includes(obs.prop ?? ''));
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
     this.boxSpawnTimer = this.config.boxSpawnInterval * 0.7;
     this.propSpawnTimer = this.config.propSpawnInterval * 0.75;
@@ -1183,6 +1208,11 @@ export class GameEngine {
 
     this.simTime += dt;
 
+    // Advance playground trampoline rebound timers (kept running even after KO so animations finish)
+    for (const [id, age] of this.trampolineBounceAge) {
+      this.trampolineBounceAge.set(id, age + dt);
+    }
+
     // Keep visual effects animating even after KO
     this.updateVisualEffects(dt);
     // Hairballs already in the air still land after a KO (they just can't hurt anyone)
@@ -1213,6 +1243,10 @@ export class GameEngine {
     // 3. Player vs Arena Obstacle collisions (height-aware for jumpable furniture)
     for (const p of this.players) {
       if (p.hp <= 0) continue;
+      if (p.tunnelState) {
+        // Cats zipping inside a plush playground tunnel follow the tube curve smoothly
+        continue;
+      }
       this.wallBumpCooldown[p.id] = Math.max(0, this.wallBumpCooldown[p.id] - dt);
       const vx = p.vel.x;
       const vy = p.vel.y;
@@ -1298,6 +1332,9 @@ export class GameEngine {
 
       // Resolve vertical landing / drop-off after horizontal movement & wall clamping
       this.resolvePlayerVerticalSupport(p, dt);
+
+      // Playground signature terrains: Plush Cat Tunnels & Bouncy Hammocks
+      this.resolvePlaygroundTerrains(p);
 
       // Solid collision with Automatic Feeder tower body (cats walk around it; high jumps clear it)
       if (p.z < 60) {
@@ -1433,9 +1470,20 @@ export class GameEngine {
         if (!this.koAnnounced[p.id]) {
           this.koAnnounced[p.id] = true;
           if (p.kitchenItem) {
-            resetKitchenItem(p.kitchenItem);
+            if (p.kitchenItem.kind === 'can' && p.kitchenItem.foodAmount > 0.12 && !outsideArena(this.arena, p.pos)) {
+              const can = p.kitchenItem;
+              can.owner = null;
+              can.state = 'opened';
+              can.pos = { x: p.pos.x, y: p.pos.y };
+              can.z = getJumpableSurfaceAt(this.arena, can.pos, 0);
+              can.age = 0;
+            } else {
+              resetKitchenItem(p.kitchenItem);
+            }
             p.kitchenItem = null;
           }
+          p.tunnelState = null;
+          p.eatingCan = false;
           if (p.skillActive) this.endSkill(p);
           p.meleePhase = 'idle';
           p.meleePhaseTimer = 0;
@@ -1614,6 +1662,15 @@ export class GameEngine {
     p.dartCooldownTimer = Math.max(0, p.dartCooldownTimer - dt);
     p.emptySpringFlashTimer = Math.max(0, p.emptySpringFlashTimer - dt);
     p.emptySpringNoticeCooldown = Math.max(0, p.emptySpringNoticeCooldown - dt);
+    p.tunnelCooldown = Math.max(0, p.tunnelCooldown - dt);
+    p.tunnelBoostTimer = Math.max(0, p.tunnelBoostTimer - dt);
+    p.trampolineCooldown = Math.max(0, p.trampolineCooldown - dt);
+
+    // Active plush cat-tunnel transit: zip smoothly along the curve, hidden from projectiles
+    if (p.tunnelState) {
+      this.advancePlayerTunnel(p, dt);
+      return;
+    }
 
     // Advance melee strike lifecycle (windup -> active -> idle)
     if (p.meleePhase === 'windup') {
@@ -1665,6 +1722,9 @@ export class GameEngine {
       p.springHoldTime = 0;
       p.springAim = null;
       this.clearAimState(p);
+    } else if (p.kitchenItem && p.kitchenItem.kind === 'can' && p.kitchenItem.state === 'held') {
+      // Holding a Cat Can: keep meleeHeld alive so Hold Paw eats the can, while blocking claw swipes.
+      frame = { ...frame, meleePressed: false };
     } else if (p.kitchenItem && (p.kitchenItem.kind !== 'pan' || p.kitchenItem.state === 'windup')) {
       // Both paws are occupied. Paw cannot attack or interrupt a dish aim.
       frame = { ...frame, meleePressed: false, meleeHeld: false };
@@ -1707,7 +1767,8 @@ export class GameEngine {
     const ridingRoomba = p.skillActive === 'roomba-ride';
     const statScale = this.getEffectiveStatScale(p);
     const slowScale =
-      (p.kitchenItem ? CARRY_SPEED : 1) *
+      (p.kitchenItem ? (p.kitchenItem.kind === 'can' ? 0.8 : CARRY_SPEED) : 1) *
+      (p.tunnelBoostTimer > 0 ? 1.36 : 1) *
       (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
       (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
       (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
@@ -1726,9 +1787,25 @@ export class GameEngine {
       ? this.config.tapImpulse * breedSpeedMult * roombaMult
       : this.config.tapImpulse * breedSpeedMult * statScale;
 
+    // Holding/pressing Spring with 0 springs (and no held item) plants the paws so directional
+    // aim keys never accidentally walk the cat off a high ledge — Jump, Dash, or Paw still break free.
+    const emptySpringHold =
+      !p.springs &&
+      !p.kitchenItem &&
+      Boolean(frame.dartPressed || frame.dartHeld) &&
+      !locked &&
+      !eatingTarget &&
+      !chaseFrame &&
+      p.skillActive !== 'scratcher-rampage' &&
+      p.skillActive !== 'roomba-ride' &&
+      !p.skillPending &&
+      !frame.jumpPressed &&
+      !frame.dashPressed &&
+      !frame.meleePressed;
+
     // Facing direction changes from eating focus, stick/arrow input, OR gesture angular velocity
     // (locked onto the jump target during pre-jump crouch & ballistic flight so the cat aims realistically!)
-    if (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne' || locked) {
+    if (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne' || locked || emptySpringHold) {
       p.currentTurnRate = 0;
     } else if (eatingTarget) {
       const targetAngle = Math.atan2(
@@ -1770,6 +1847,43 @@ export class GameEngine {
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land')
         ? this.computeCatJumpTarget(p, jumpAimDir.x, jumpAimDir.y)
         : null;
+    // If a human player tried to jump straight onto a tall tier or sky tower, tell them clearly!
+    if (
+      !jumpTarget &&
+      !p.isAi &&
+      !casting &&
+      skill.jump &&
+      p.jumpCooldownTimer <= 0 &&
+      (p.jumpPhase === 'grounded' || p.jumpPhase === 'land') &&
+      p.emptyNoticeCooldown <= 0
+    ) {
+      const ang = Math.atan2(jumpAimDir.y, jumpAimDir.x);
+      let tooHighObs: typeof this.arena.obstacles[number] | undefined;
+      for (let d = 24; d <= 104 && !tooHighObs; d += 16) {
+        const probe = { x: p.pos.x + Math.cos(ang) * d, y: p.pos.y + Math.sin(ang) * d };
+        tooHighObs = this.arena.obstacles.find(
+          (obs) =>
+            obs.jumpable &&
+            obs.surfaceHeight !== undefined &&
+            (obs.trampolineOnly || (this.arena.id === 'playground' && obs.surfaceHeight - p.z > 68)) &&
+            onFootprint(probe, obs, 6)
+        );
+      }
+      if (tooHighObs) {
+        p.emptyNoticeCooldown = 0.85;
+        this.sounds.onSpringEmpty?.(this.soundAt(p.pos, p));
+        this.foodNoticeEvents.push({
+          id: this.nextEntityId++,
+          playerId: p.id,
+          pos: { x: p.pos.x, y: p.pos.y },
+          z: p.z,
+          text: tooHighObs.trampolineOnly ? 'USE TRAMPOLINE!' : 'TOO HIGH · USE STEP',
+          kind: 'empty',
+          timer: 0,
+          duration: 0.9,
+        });
+      }
+    }
     // A valid jump takes priority. Only a committed Dash can cancel a spring hold.
     const dash =
       !jumpTarget &&
@@ -1952,8 +2066,16 @@ export class GameEngine {
     // Plant the paws immediately so aiming from a narrow counter cannot walk the cat off it.
     const throwingDish = !pan && (p.kitchenItem?.state === 'windup' ||
       (heldDish(p) && (p.springHoldTime > 0 || spring === 'tap')));
+    // Keep late-release ledge protection armed if a direction key is held during empty Spring press,
+    // so releasing Spring a split second before the direction key won't walk the cat off a ledge.
+    if (emptySpringHold && frame.directMoveVector) {
+      this.armThrowMoveLock(
+        p,
+        Math.atan2(frame.directMoveVector.y, frame.directMoveVector.x)
+      );
+    }
     // A throw just happened and the stick is still held along it: stay put for a moment.
-    const throwLocked = this.throwMoveLocked(p, frame, dt);
+    const throwLocked = !emptySpringHold && this.throwMoveLocked(p, frame, dt);
     if (casting || grabbed) {
       // The finale locks new inputs, but a leap committed during Rampage must reach its target.
       const finishLeap = !grabbed && p.skillActive === 'scratcher-rampage' && p.jumpPhase === 'airborne';
@@ -1966,7 +2088,7 @@ export class GameEngine {
       p.dashTimer = 0;
       p.vel.x = finishLeap ? p.jumpAirVel.x : 0;
       p.vel.y = finishLeap ? p.jumpAirVel.y : 0;
-    } else if (isHealing || throwingDish || throwLocked || spring === 'aim' || spring === 'throw') {
+    } else if (isHealing || throwingDish || throwLocked || emptySpringHold || spring === 'aim' || spring === 'throw') {
       // Aim, grooming and the post-throw grace stop voluntary movement, never external knockback.
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
@@ -2539,8 +2661,10 @@ export class GameEngine {
         const hitObs = this.arena.obstacles.find(
           (obs) =>
             obs.jumpable &&
+            !obs.trampolineOnly &&
             obs !== currentObs &&
             obs.surfaceHeight !== undefined &&
+            (this.arena.id !== 'playground' || obs.surfaceHeight - p.z <= 68) &&
             onFootprint(probe, obs)
         );
         if (hitObs && hitObs.surfaceHeight !== undefined) {
@@ -2610,6 +2734,34 @@ export class GameEngine {
               const vaultH = Math.max(rayVaultH, maxVaultAlongSegment(p.pos, probe, p.radius));
               return { pos: probe, z: 0, vaultHeight: vaultH };
             }
+          }
+        }
+      }
+    }
+
+    // 2b. Allow grounded cats to vault cleanly over a long Cat Tunnel midsection!
+    if (p.z <= 2 && this.arena.tunnels && this.arena.tunnels.length > 0) {
+      const cx = Math.cos(baseAng);
+      const cy = Math.sin(baseAng);
+      for (const tn of this.arena.tunnels) {
+        let hitTubeDist = -1;
+        for (let d = 20; d <= 72; d += 12) {
+          const probe = { x: p.pos.x + cx * d, y: p.pos.y + cy * d };
+          for (let k = 1; k <= 11; k++) {
+            const pt = evalTunnelPos(tn, k / 12);
+            const tz = evalTunnelZ(tn, k / 12);
+            if (tz < 30 && Math.hypot(probe.x - pt.x, probe.y - pt.y) <= tn.radius + 14) {
+              hitTubeDist = d;
+              break;
+            }
+          }
+          if (hitTubeDist > 0) break;
+        }
+        if (hitTubeDist > 0) {
+          const landDist = hitTubeDist + tn.radius * 2 + 34;
+          const landing = { x: p.pos.x + cx * landDist, y: p.pos.y + cy * landDist };
+          if (!isSolidBlocked(landing) && getJumpableSurfaceAt(this.arena, landing, p.radius) === 0) {
+            return { pos: landing, z: 0, vaultHeight: tn.radius * 2.15 };
           }
         }
       }
@@ -2732,6 +2884,279 @@ export class GameEngine {
         p.vz = 0;
       } else {
         p.z = supportZ;
+      }
+    }
+  }
+
+  /**
+   * Advances a cat zipping through a plush playground tunnel along its quadratic Bezier curve.
+   * On exit, pops the cat out the far mouth with a brief pounce speed boost.
+   */
+  private advancePlayerTunnel(p: PlayerState, dt: number): void {
+    const ts = p.tunnelState;
+    if (!ts) return;
+    const tunnel = this.arena.tunnels?.find((t) => t.id === ts.tunnelId);
+    if (!tunnel) {
+      p.tunnelState = null;
+      return;
+    }
+
+    ts.progress += dt / Math.max(0.15, ts.duration);
+    const t = ts.fromEnd === 'a' ? Math.min(1, ts.progress) : Math.max(0, 1 - ts.progress);
+    const pos = evalTunnelPos(tunnel, t);
+    const curZ = evalTunnelZ(tunnel, t);
+    const rawTan = evalTunnelTangent(tunnel, t);
+    const dirX = ts.fromEnd === 'a' ? rawTan.x : -rawTan.x;
+    const dirY = ts.fromEnd === 'a' ? rawTan.y : -rawTan.y;
+
+    p.pos.x = pos.x;
+    p.pos.y = pos.y;
+    p.z = curZ;
+    p.vz = 0;
+    p.groundZ = curZ;
+    p.vel.x = 0;
+    p.vel.y = 0;
+    p.selfVel.x = 0;
+    p.selfVel.y = 0;
+    p.knockbackVel.x = 0;
+    p.knockbackVel.y = 0;
+    p.facingAngle = Math.atan2(dirY, dirX);
+    p.isEating = false;
+    p.isHealing = false;
+
+    if (ts.progress >= 1) {
+      const exitMouth = ts.fromEnd === 'a' ? tunnel.b : tunnel.a;
+      const exitZ = ts.fromEnd === 'a' ? (tunnel.bZ ?? 0) : (tunnel.aZ ?? 0);
+      const exitPush = exitZ > 10 ? 28 : tunnel.radius * 0.72;
+      p.pos.x = exitMouth.x + dirX * exitPush;
+      p.pos.y = exitMouth.y + dirY * exitPush;
+      // Keep an elevated loft exit neatly centered on its 2nd-tier deck so the cat sticks the landing!
+      if (exitZ > 10) {
+        const loft = this.arena.obstacles.find(
+          (obs) =>
+            obs.jumpable &&
+            obs.surfaceHeight !== undefined &&
+            Math.abs(obs.surfaceHeight - exitZ) <= 6 &&
+            onFootprint(exitMouth, obs, 24)
+        );
+        if (loft) {
+          const clamped = clampToFootprint(p.pos, loft, 22);
+          p.pos.x = clamped.x;
+          p.pos.y = clamped.y;
+        }
+      }
+      const surfZ = getJumpableSurfaceAt(this.arena, p.pos, 6);
+      p.z = Math.max(exitZ, surfZ);
+      p.groundZ = surfZ;
+      p.tunnelState = null;
+      p.tunnelCooldown = 0.78;
+      p.tunnelBoostTimer = 0.95;
+      const exitSpeed = exitZ > 10 ? 130 : 250;
+      p.selfVel.x = dirX * exitSpeed;
+      p.selfVel.y = dirY * exitSpeed;
+      p.vel.x = p.selfVel.x;
+      p.vel.y = p.selfVel.y;
+      this.sounds.onTunnelExit?.(this.soundAt(p.pos, p));
+      this.spawnBurstParticles(exitMouth, '#ffe896', 10, 155, exitZ + 10);
+      this.spawnBurstParticles(exitMouth, '#ffffff', 6, 110, exitZ + 8);
+    }
+  }
+
+  /**
+   * Resolves Purr Playground's two signature terrains for an active player:
+   * 1) Plush Cat Tunnels: soft side walls prevent sideways clipping; entering either mouth zips through.
+   * 2) Bouncy Hammocks (Trampolines): stepping, jumping, or getting knocked onto a hammock launches
+   *    the cat in a dramatic high arc (with smart assist onto nearby elevated cat tree perches!).
+   */
+  private resolvePlaygroundTerrains(p: PlayerState): void {
+    if (p.hp <= 0 || p.tunnelState) return;
+
+    // 1. Plush 3D Rising Cat Tunnels (Ground <-> 2nd-Tier Loft!)
+    if (this.arena.tunnels && this.arena.tunnels.length > 0) {
+      const canEnterTunnel =
+        p.tunnelCooldown <= 0 &&
+        p.jumpPhase !== 'airborne' &&
+        !p.skillActive &&
+        p.bunnyGrabbedBy === null &&
+        !p.isEating &&
+        !p.isHealing;
+
+      for (const tunnel of this.arena.tunnels) {
+        const aZ = tunnel.aZ ?? 0;
+        const bZ = tunnel.bZ ?? 0;
+        if (canEnterTunnel) {
+          const speed = Math.hypot(p.vel.x, p.vel.y);
+          const moveX = speed > 18 ? p.vel.x / speed : Math.cos(p.facingAngle);
+          const moveY = speed > 18 ? p.vel.y / speed : Math.sin(p.facingAngle);
+
+          // Express cross-arena speed: zips all the way across in ~0.74s (Small) / ~0.85s (Medium)!
+          const transitDuration = this.arena.size === 'medium' ? 0.85 : 0.74;
+
+          // Check mouth A (matches mouth elevation aZ)
+          const dA = Math.hypot(p.pos.x - tunnel.a.x, p.pos.y - tunnel.a.y);
+          if (Math.abs(p.z - aZ) <= 22 && dA <= tunnel.radius + 16) {
+            const tanA = evalTunnelTangent(tunnel, 0);
+            if (moveX * tanA.x + moveY * tanA.y > 0.05) {
+              p.tunnelState = { tunnelId: tunnel.id, fromEnd: 'a', progress: 0, duration: transitDuration };
+              p.dashTimer = 0;
+              p.springHoldTime = 0;
+              p.springAim = null;
+              this.clearAimState(p);
+              this.sounds.onTunnelEnter?.(this.soundAt(tunnel.a, p));
+              this.spawnBurstParticles(tunnel.a, '#fff2d0', 8, 125, aZ + 8);
+              return;
+            }
+          }
+
+          // Check mouth B (matches mouth elevation bZ — e.g. elevated 2nd-tier loft!)
+          const dB = Math.hypot(p.pos.x - tunnel.b.x, p.pos.y - tunnel.b.y);
+          const reachB = bZ > 10 ? tunnel.radius + 24 : tunnel.radius + 16;
+          if (Math.abs(p.z - bZ) <= 22 && dB <= reachB) {
+            const tanB = evalTunnelTangent(tunnel, 1);
+            if (moveX * -tanB.x + moveY * -tanB.y > 0.05) {
+              p.tunnelState = { tunnelId: tunnel.id, fromEnd: 'b', progress: 0, duration: transitDuration };
+              p.dashTimer = 0;
+              p.springHoldTime = 0;
+              p.springAim = null;
+              this.clearAimState(p);
+              this.sounds.onTunnelEnter?.(this.soundAt(tunnel.b, p));
+              this.spawnBurstParticles(tunnel.b, '#fff2d0', 8, 125, bZ + 8);
+              return;
+            }
+          }
+        }
+
+        // Height-aware soft side push along the rising curved midsection:
+        // grounded cats can walk right UNDER the high elevated portion where tz >= 36!
+        const minDist = p.radius + tunnel.radius * 0.76;
+        for (let k = 1; k <= 13; k++) {
+          const t = 0.08 + (k / 14) * 0.84;
+          const tz = evalTunnelZ(tunnel, t);
+          if (p.z >= tz + 34 || p.z + 32 <= tz) continue;
+          const pt = evalTunnelPos(tunnel, t);
+          const dx = p.pos.x - pt.x;
+          const dy = p.pos.y - pt.y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq > 1e-5 && dSq < minDist * minDist) {
+            const d = Math.sqrt(dSq);
+            const nx = dx / d;
+            const ny = dy / d;
+            const push = minDist - d;
+            p.pos.x += nx * push;
+            p.pos.y += ny * push;
+            const vn = p.vel.x * nx + p.vel.y * ny;
+            if (vn < 0) {
+              p.vel.x -= vn * nx;
+              p.vel.y -= vn * ny;
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Bouncy Hammocks (Cat Trampolines)
+    if (
+      this.arena.trampolines &&
+      this.arena.trampolines.length > 0 &&
+      p.trampolineCooldown <= 0 &&
+      !p.skillActive &&
+      p.bunnyGrabbedBy === null
+    ) {
+      for (const tr of this.arena.trampolines) {
+        const dist = Math.hypot(p.pos.x - tr.pos.x, p.pos.y - tr.pos.y);
+        if (dist <= tr.radius * 0.88 && p.z <= tr.surfaceHeight + 16 && p.vz <= 40) {
+          // Determine bounce heading: knockback > movement > facing
+          const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
+          const selfSpeed = Math.hypot(p.selfVel.x, p.selfVel.y);
+          let dirX = Math.cos(p.facingAngle);
+          let dirY = Math.sin(p.facingAngle);
+          if (kbSpeed > 85) {
+            dirX = p.knockbackVel.x / kbSpeed;
+            dirY = p.knockbackVel.y / kbSpeed;
+          } else if (selfSpeed > 30) {
+            dirX = p.selfVel.x / selfSpeed;
+            dirY = p.selfVel.y / selfSpeed;
+          }
+
+          const g = Math.max(1000, this.config.jumpGravity);
+          const startZ = Math.max(p.z, tr.surfaceHeight + 2);
+          let launchVz = tr.launchVz;
+          let airVx = dirX * (kbSpeed > 85 ? Math.max(tr.launchSpeed, kbSpeed * 1.1) : tr.launchSpeed);
+          let airVy = dirY * (kbSpeed > 85 ? Math.max(tr.launchSpeed, kbSpeed * 1.1) : tr.launchSpeed);
+          let targetZ = 0;
+          let airDuration = (launchVz + Math.sqrt(launchVz * launchVz + 2 * g * startZ)) / g;
+
+          // Smart perch assist: strongly favors Trampoline-Only Sky Sniper Perches (h=136)
+          // and elevated castles/trees along the bounce cone!
+          if (kbSpeed <= 85) {
+            const baseAng = Math.atan2(dirY, dirX);
+            let bestLanding: { pos: Vec2; z: number; priority: number } | null = null;
+            for (const angOff of [0, -0.22, 0.22, -0.42, 0.42, -0.58, 0.58]) {
+              const cx = Math.cos(baseAng + angOff);
+              const cy = Math.sin(baseAng + angOff);
+              for (let d = 90; d <= 440; d += 18) {
+                const probe = { x: tr.pos.x + cx * d, y: tr.pos.y + cy * d };
+                const hitObs = this.arena.obstacles.find(
+                  (obs) =>
+                    obs.jumpable &&
+                    obs.surfaceHeight !== undefined &&
+                    obs.surfaceHeight >= 30 &&
+                    onFootprint(probe, obs)
+                );
+                if (hitObs && hitObs.surfaceHeight !== undefined) {
+                  const inset = Math.min(26, hitObs.w * 0.34, hitObs.h * 0.34);
+                  const landing = clampToFootprint(
+                    { x: probe.x + cx * 24, y: probe.y + cy * 24 },
+                    hitObs,
+                    inset
+                  );
+                  const prio = (hitObs.trampolineOnly ? 300 : hitObs.surfaceHeight) - Math.abs(angOff) * 80;
+                  if (!bestLanding || prio > bestLanding.priority) {
+                    bestLanding = { pos: landing, z: hitObs.surfaceHeight, priority: prio };
+                  }
+                  break;
+                }
+              }
+            }
+            if (bestLanding) {
+              const apex = Math.max(startZ, bestLanding.z) + 86;
+              launchVz = Math.sqrt(2 * g * (apex - startZ));
+              const tUp = launchVz / g;
+              const tDown = Math.sqrt(2 * Math.max(4, apex - bestLanding.z) / g);
+              airDuration = Math.max(0.28, tUp + tDown);
+              airVx = (bestLanding.pos.x - p.pos.x) / airDuration;
+              airVy = (bestLanding.pos.y - p.pos.y) / airDuration;
+              targetZ = bestLanding.z;
+            }
+          }
+
+          p.z = startZ;
+          p.vz = launchVz;
+          p.jumpPhase = 'airborne';
+          p.jumpCrouchTimer = 0;
+          p.jumpLandTimer = 0;
+          p.jumpAirGravity = g;
+          p.jumpAirDuration = airDuration;
+          p.jumpAirElapsed = 0;
+          p.jumpTargetZ = targetZ;
+          p.jumpVaultHeight = 0;
+          p.jumpAirVel = { x: airVx, y: airVy };
+          p.selfVel.x = airVx;
+          p.selfVel.y = airVy;
+          p.vel.x = airVx;
+          p.vel.y = airVy;
+          p.dashTimer = 0;
+          p.isEating = false;
+          p.isHealing = false;
+          p.trampolineCooldown = 0.4;
+          p.facingAngle = Math.atan2(airVy, airVx);
+
+          this.trampolineBounceAge.set(tr.id, 0);
+          this.sounds.onTrampolineBounce?.(this.soundAt(tr.pos, p));
+          this.spawnBurstParticles(tr.pos, '#ffe66d', 12, 175, tr.surfaceHeight + 6);
+          this.spawnBurstParticles(tr.pos, '#ffffff', 8, 125, tr.surfaceHeight + 8);
+          break;
+        }
       }
     }
   }
@@ -2898,23 +3323,24 @@ export class GameEngine {
     p: PlayerState,
     frame: PlayerControlFrame,
     dt: number
-  ): { targetPos: Vec2; idealDist: number; kind: 'treat' | 'feeder' } | null {
+  ): { targetPos: Vec2; idealDist: number; kind: 'treat' | 'feeder' | 'can' } | null {
     const stopEating = (): null => {
       p.isEating = false;
       p.eatingTreatId = null;
       p.eatingFeeder = false;
+      p.eatingCan = false;
       return null;
     };
 
     if (
       p.hp <= 0 ||
-      p.z > 16 ||
       p.jumpPhase === 'crouch' ||
       p.jumpPhase === 'airborne' ||
       frame.jumpPressed ||
       p.dashTimer > 0 ||
       frame.dashPressed ||
       frame.dartPressed ||
+      frame.dartHeld ||
       p.hurtFlashTimer > 0.04
     ) {
       p.eatHoldGraceTimer = 0;
@@ -2923,6 +3349,156 @@ export class GameEngine {
 
     const meleeInputActive = Boolean(frame.meleeHeld || frame.meleePressed);
     if (!meleeInputActive && !(p.isEating && p.eatHoldGraceTimer > 0)) {
+      return stopEating();
+    }
+
+    // 0a. Eat a held Cat Can (Hold Paw for >= 0.14s while holding a can)
+    const heldCan =
+      p.kitchenItem?.kind === 'can' && p.kitchenItem.state === 'held' ? p.kitchenItem : null;
+    if (heldCan) {
+      const movingAway =
+        Boolean(frame.directMoveVector) ||
+        frame.moveTaps > 0 ||
+        (frame.gestureMoveSpeed !== undefined && frame.gestureMoveSpeed > 24);
+      if (movingAway || (!p.eatingCan && p.pawHoldTimer < 0.14)) {
+        return stopEating();
+      }
+      const needsFood = p.hp < p.maxHp - 0.1 || p.energy < p.maxEnergy - 0.1;
+      if (!needsFood) {
+        if (p.fullNoticeCooldown <= 0) {
+          p.fullNoticeCooldown = 1.2;
+          this.foodNoticeEvents.push({
+            id: this.nextEntityId++,
+            playerId: p.id,
+            pos: { x: p.pos.x, y: p.pos.y },
+            z: p.z,
+            text: 'FULL!',
+            kind: 'empty',
+            timer: 0,
+            duration: 0.9,
+          });
+        }
+        return stopEating();
+      }
+      if (meleeInputActive) p.eatHoldGraceTimer = 0.16;
+      p.isEating = true;
+      p.eatingCan = true;
+      p.eatingTreatId = null;
+      p.eatingFeeder = false;
+      p.eatPhase += dt * 4.4;
+
+      const frac = Math.min(heldCan.foodAmount, dt / CAN_EAT_DURATION);
+      heldCan.foodAmount = Math.max(0, heldCan.foodAmount - frac);
+      p.hp = Math.min(p.maxHp, p.hp + frac * CAN_EAT_HP);
+      p.energy = Math.min(p.maxEnergy, p.energy + frac * CAN_EAT_ENERGY);
+
+      const eatPt = {
+        x: p.pos.x + Math.cos(p.facingAngle) * (p.radius + 14),
+        y: p.pos.y + Math.sin(p.facingAngle) * (p.radius + 14),
+      };
+      if (p.eatLickSoundTimer <= 0) {
+        p.eatLickSoundTimer = 0.24;
+        this.sounds.onTreatLick?.(this.soundAt(eatPt, p));
+      }
+      if (p.eatLickParticleTimer <= 0) {
+        p.eatLickParticleTimer = 0.18;
+        this.particles.push({
+          pos: { x: eatPt.x + (Math.random() - 0.5) * 12, y: eatPt.y + (Math.random() - 0.5) * 12 },
+          z: p.z + 10,
+          vel: { x: (Math.random() - 0.5) * 44, y: (Math.random() - 0.5) * 44 },
+          radius: 2.8 + Math.random() * 1.8,
+          color: Math.random() < 0.5 ? '#ff9f89' : '#7ef2a6',
+          alpha: 0.88,
+          timer: 0,
+          duration: 0.3,
+        });
+      }
+      if (heldCan.foodAmount <= 0.01) {
+        heldCan.foodAmount = 0;
+        heldCan.state = 'broken';
+        heldCan.age = 0;
+        heldCan.owner = null;
+        p.kitchenItem = null;
+        this.sounds.onTreatFinish?.(this.soundAt(p.pos, p));
+        this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
+        this.spawnBurstParticles(p.pos, '#7ef2a6', 10, 145, p.z + 10);
+        this.spawnBurstParticles(p.pos, '#ffd166', 8, 120, p.z + 12);
+        this.foodNoticeEvents.push({
+          id: this.nextEntityId++,
+          playerId: p.id,
+          pos: { x: p.pos.x, y: p.pos.y },
+          z: p.z,
+          text: 'YUM! +HP',
+          kind: 'finished',
+          timer: 0,
+          duration: 1.0,
+        });
+        p.eatHoldGraceTimer = 0;
+        return stopEating();
+      }
+      return { targetPos: eatPt, idealDist: p.radius + 14, kind: 'can' };
+    }
+
+    // 0b. Eat a popped-open Cat Can lying on the floor or furniture (available to ALL cats!)
+    const openCan = nearestOpenedCan(this.arena, this.kitchenItems, p);
+    if (openCan) {
+      const toCanX = openCan.pos.x - p.pos.x;
+      const toCanY = openCan.pos.y - p.pos.y;
+      const toCanDist = Math.hypot(toCanX, toCanY) || 1;
+      const steerAway =
+        frame.directMoveVector &&
+        (frame.directMoveVector.x * toCanX + frame.directMoveVector.y * toCanY) / toCanDist < 0.25;
+      const needsFood = p.hp < p.maxHp - 0.1 || p.energy < p.maxEnergy - 0.1;
+      if (!steerAway && needsFood) {
+        if (meleeInputActive) p.eatHoldGraceTimer = 0.2;
+        p.isEating = true;
+        p.eatingCan = true;
+        p.eatingTreatId = null;
+        p.eatingFeeder = false;
+        p.eatPhase += dt * 4.4;
+
+        const frac = Math.min(openCan.foodAmount, dt / CAN_EAT_DURATION);
+        openCan.foodAmount = Math.max(0, openCan.foodAmount - frac);
+        openCan.age = Math.max(0, openCan.age - dt * 0.6); // stays fresh while being eaten
+        p.hp = Math.min(p.maxHp, p.hp + frac * CAN_EAT_HP);
+        p.energy = Math.min(p.maxEnergy, p.energy + frac * CAN_EAT_ENERGY);
+
+        if (p.eatLickSoundTimer <= 0) {
+          p.eatLickSoundTimer = 0.24;
+          this.sounds.onTreatLick?.(this.soundAt(openCan.pos, p));
+        }
+        if (p.eatLickParticleTimer <= 0) {
+          p.eatLickParticleTimer = 0.18;
+          this.particles.push({
+            pos: {
+              x: openCan.pos.x + (Math.random() - 0.5) * 12,
+              y: openCan.pos.y + (Math.random() - 0.5) * 12,
+            },
+            z: openCan.z + 8,
+            vel: { x: (Math.random() - 0.5) * 44, y: (Math.random() - 0.5) * 44 },
+            radius: 2.7 + Math.random() * 1.6,
+            color: Math.random() < 0.5 ? '#ff9f89' : '#7ef2a6',
+            alpha: 0.88,
+            timer: 0,
+            duration: 0.28,
+          });
+        }
+        if (openCan.foodAmount <= 0.01) {
+          openCan.foodAmount = 0;
+          openCan.state = 'broken';
+          openCan.age = 0;
+          this.sounds.onTreatFinish?.(this.soundAt(openCan.pos, p));
+          this.spawnBurstParticles(openCan.pos, '#7ef2a6', 10, 145, openCan.z + 8);
+          this.spawnBurstParticles(openCan.pos, '#ffd166', 8, 120, openCan.z + 10);
+          p.eatHoldGraceTimer = 0;
+          return stopEating();
+        }
+        return { targetPos: openCan.pos, idealDist: p.radius + 18, kind: 'can' };
+      }
+    }
+
+    if (p.z > 16) {
+      p.eatHoldGraceTimer = 0;
       return stopEating();
     }
 
@@ -3262,14 +3838,18 @@ export class GameEngine {
   }
 
   private dishAim(p: PlayerState, precision: boolean, baseAngle = p.facingAngle) {
-    const range = this.config.dartRange * DISH_RANGE_MULT;
+    const isCan = p.kitchenItem?.kind === 'can';
+    const range =
+      this.config.dartRange *
+      (isCan ? CAN_RANGE_MULT : DISH_RANGE_MULT) *
+      getElevationRangeMult(p.z);
     const aim = this.springLaunchAim(p, precision, range, baseAngle);
     if (aim.targetZ === null) return { angle: aim.angle, range, targetHeight: p.z, targetDistance: range };
     const offset = baseAngle + aim.delta - aim.angle;
     const along = aim.distance * Math.cos(offset);
     const lateral = Math.abs(aim.distance * Math.sin(offset));
-    // Only shorten the arc for an enemy inside the shard corridor.
-    const near = along > 0 && along <= range && lateral < SHARD_RADIUS;
+    // Only shorten the arc for an enemy inside the shard/impact corridor.
+    const near = along > 0 && along <= range && lateral < (isCan ? 48 : SHARD_RADIUS);
     return {
       angle: aim.angle, range,
       targetDistance: near ? along : range,
@@ -3295,7 +3875,15 @@ export class GameEngine {
     for (const item of this.kitchenItems) {
       item.age += dt;
       if (item.state === 'broken') {
-        if (item.age >= DISH_REFILL_TIME) resetKitchenItem(item);
+        const refill = item.kind === 'can' ? CAN_REFILL_TIME : DISH_REFILL_TIME;
+        if (item.age >= refill) resetKitchenItem(item);
+        continue;
+      }
+      if (item.state === 'opened') {
+        if (item.foodAmount <= 0.01 || item.age >= CAN_OPENED_LIFETIME) {
+          item.state = 'broken';
+          item.age = 0;
+        }
         continue;
       }
       if (item.state === 'ready') {
@@ -3318,19 +3906,31 @@ export class GameEngine {
         if (item.kind !== 'pan') this.armThrowMoveLock(owner, item.angle);
         this.sounds.onDartThrow?.(this.soundAt(owner.pos, owner));
       } else if (item.kind !== 'pan' && !item.precision) {
-        this.steerQuickThrow(item, owner, item.speed * Math.max(0, DISH_FLIGHT_TIME - item.age), dt);
+        const totalFlight = item.kind === 'can' ? CAN_FLIGHT_TIME : DISH_FLIGHT_TIME;
+        this.steerQuickThrow(item, owner, item.speed * Math.max(0, totalFlight - item.age), dt);
       }
-      const damage = this.getPlayerStats(owner).springDamage * DISH_DAMAGE_MULT * this.getEffectiveStatScale(owner);
+      const isCan = item.kind === 'can';
+      const damage =
+        this.getPlayerStats(owner).springDamage *
+        (isCan ? CAN_DAMAGE_MULT : DISH_DAMAGE_MULT) *
+        this.getEffectiveStatScale(owner);
+      const knock = isCan ? CAN_KNOCKBACK : 165;
+      const cause: HitCause = isCan ? 'can' : 'dish';
       const impact = flyKitchenItem(this.arena, item, flightTime, (pos, z) => {
-        const dx = Math.cos(item.angle) * 165, dy = Math.sin(item.angle) * 165;
+        const dx = Math.cos(item.angle) * knock, dy = Math.sin(item.angle) * knock;
         for (const clone of this.shadowClones) {
           if (!clone.alive || !this.areEnemyIds(owner.id, clone.ownerId) || !touchesDish(clone.state, pos, z)) continue;
-          this.damageShadowClone(clone, damage, dx, dy, 'dish', owner);
+          this.damageShadowClone(clone, damage, dx, dy, cause, owner);
           return true;
         }
         for (const target of this.players) {
-          if (target === owner || !touchesDish(target, pos, z)) continue;
-          if (this.areEnemies(owner, target)) this.damagePlayer(target, damage, dx, dy, 'dish', owner);
+          if (target === owner || target.tunnelState || !touchesDish(target, pos, z)) continue;
+          if (this.areEnemies(owner, target)) {
+            this.damagePlayer(target, damage, dx, dy, cause, owner);
+            if (isCan) {
+              target.hitstunTimer = Math.max(target.hitstunTimer, 0.34);
+            }
+          }
           return true;
         }
         return false;
@@ -3343,6 +3943,31 @@ export class GameEngine {
         item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
         if (outsideArena(this.arena, item.pos)) resetKitchenItem(item);
         this.sounds.onSpringBounce?.(this.soundAt(item.pos));
+      } else if (isCan) {
+        if (impact === 'cat') {
+          item.state = 'broken';
+          item.groundBurst = false;
+          this.sounds.onCanBonk?.(this.soundAt(item.pos));
+          this.spawnBurstParticles(item.pos, '#ffd166', 14, 175, item.z + 10);
+          this.spawnBurstParticles(item.pos, '#ff7b6b', 8, 130, item.z + 12);
+        } else {
+          // Missed throw! Pop the lid open on the ground/furniture so ANY cat can eat it!
+          if (impact === 'wall') {
+            item.pos.x -= Math.cos(item.angle) * 14;
+            item.pos.y -= Math.sin(item.angle) * 14;
+          }
+          item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
+          if (!outsideArena(this.arena, item.pos) && item.foodAmount > 0.12) {
+            item.state = 'opened';
+            item.groundBurst = false;
+            this.sounds.onCanPopOpen?.(this.soundAt(item.pos));
+            this.spawnBurstParticles(item.pos, '#ffad96', 9, 105, item.z + 6);
+            this.spawnBurstParticles(item.pos, '#ffe680', 6, 85, item.z + 8);
+          } else {
+            item.state = 'broken';
+            this.sounds.onSpringBounce?.(this.soundAt(item.pos));
+          }
+        }
       } else {
         item.state = 'broken';
         item.groundBurst = impact === 'surface';
@@ -3735,7 +4360,8 @@ export class GameEngine {
     const radius = DART_RADIUS * 0.7;
     const step = Math.max(1, Math.min(5, this.config.dartSpeed / 180));
     let bounce = Math.round(this.config.dartBounces) > 0;
-    for (let left = this.config.dartRange; left > 0; left -= step) {
+    const effectiveRange = this.config.dartRange * getElevationRangeMult(p.z);
+    for (let left = effectiveRange; left > 0; left -= step) {
       const dx = dir.x * Math.min(step, left);
       const dy = dir.y * Math.min(step, left);
       if (this.collidesWithSolidObstacle({ x: pos.x + dx, y: pos.y + dy }, radius)) {
@@ -3896,14 +4522,15 @@ export class GameEngine {
     const count = Math.max(1, Math.round(this.config.dartCount));
     const spreadRad = (this.config.dartSpreadAngle * Math.PI) / 180;
     const spawnOffset = attacker.radius + 8;
-    const aim = this.springLaunchAim(attacker, precision);
+    const effectiveRange = this.config.dartRange * getElevationRangeMult(attacker.z);
+    const aim = this.springLaunchAim(attacker, precision, effectiveRange);
     let aimBaseAngle = aim.angle;
     const startZ = attacker.z + SPRING_CRUISE_HEIGHT;
     let lockedTargetZ = aim.targetZ ?? SPRING_CRUISE_HEIGHT;
     let hasLockedTarget = aim.targetZ !== null;
     let elevationDist = hasLockedTarget
       ? Math.max(24, aim.distance - spawnOffset)
-      : Math.min(260, this.config.dartRange);
+      : Math.min(260, effectiveRange);
 
     // Only quick throws can snap to a water balloon or breakable box.
     if (
@@ -3919,7 +4546,7 @@ export class GameEngine {
         const bdx = item.pos.x - attacker.pos.x;
         const bdy = item.pos.y - attacker.pos.y;
         const bDist = Math.hypot(bdx, bdy);
-        if (bDist <= 8 || bDist > this.config.dartRange) continue;
+        if (bDist <= 8 || bDist > effectiveRange) continue;
         if (!this.hasClearSpringLOS(attacker.pos, item.pos)) continue;
         const bAng = Math.atan2(bdy, bdx);
         const diff = Math.abs(normalizeAngle(bAng - attacker.facingAngle));
@@ -3982,7 +4609,7 @@ export class GameEngine {
         precision,
         homingTurnedRad: 0,
         distanceTraveled: 0,
-        maxRange: this.config.dartRange,
+        maxRange: effectiveRange,
         damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker),
         radius: DART_RADIUS,
         bouncesLeft: Math.max(0, Math.round(this.config.dartBounces)),
@@ -6233,6 +6860,8 @@ export class GameEngine {
     cause: HitCause,
     _attacker?: PlayerState
   ): void {
+    // Cats zipped safely inside a plush cat tunnel dodge incoming hits!
+    if (target.tunnelState) return;
     // Water balloon splash breaks Coco out of a Bunny Kick grapple or short-circuits Momo's Roomba!
     if (target.skillActive === 'bunny-kick' && cause === 'balloon' && target.hp > 0) {
       this.endSkill(target);
@@ -6311,10 +6940,10 @@ export class GameEngine {
     const n = this.players.length;
     for (let i = 0; i < n; i++) {
       const p0 = this.players[i];
-      if (p0.hp <= 0) continue;
+      if (p0.hp <= 0 || p0.tunnelState) continue;
       for (let j = i + 1; j < n; j++) {
         const p1 = this.players[j];
-        if (p1.hp <= 0) continue;
+        if (p1.hp <= 0 || p1.tunnelState) continue;
         // Cats locked in Coco's Bunny Kick grapple stay belly-to-belly without bouncing apart
         if (p0.bunnyGrabbedBy === p1.id || p1.bunnyGrabbedBy === p0.id) continue;
         // Cats separated vertically (e.g. jumping cleanly over each other) pass without colliding
@@ -6651,6 +7280,7 @@ export class GameEngine {
         const victim = this.players.find(
           (p) =>
             p.hp > 0 &&
+            !p.tunnelState &&
             (p.id === dart.ownerId ? dart.hasBounced : this.areEnemyIds(dart.ownerId, p.id)) &&
             Math.hypot(p.pos.x - dart.pos.x, p.pos.y - dart.pos.y) <=
               p.radius + dart.radius + DART_CAT_HIT_EXTRA &&
@@ -6971,11 +7601,27 @@ export class GameEngine {
   }
 
   private isNearFeeder(pt: Vec2, extraPad: number): boolean {
-    if (!this.feeder) return false;
-    const distBody = Math.hypot(pt.x - this.feeder.pos.x, pt.y - this.feeder.pos.y);
-    if (distBody < this.feeder.bodyRadius + extraPad) return true;
-    const distBowl = Math.hypot(pt.x - this.feeder.bowlPos.x, pt.y - this.feeder.bowlPos.y);
-    return distBowl < this.feeder.bowlRadius + extraPad;
+    if (this.feeder) {
+      const distBody = Math.hypot(pt.x - this.feeder.pos.x, pt.y - this.feeder.pos.y);
+      if (distBody < this.feeder.bodyRadius + extraPad) return true;
+      const distBowl = Math.hypot(pt.x - this.feeder.bowlPos.x, pt.y - this.feeder.bowlPos.y);
+      if (distBowl < this.feeder.bowlRadius + extraPad) return true;
+    }
+    // Keep floor boxes, treats, bombs and springs cleanly off playground hammocks & tunnels.
+    if (this.arena.trampolines) {
+      for (const tr of this.arena.trampolines) {
+        if (Math.hypot(pt.x - tr.pos.x, pt.y - tr.pos.y) < tr.radius + extraPad) return true;
+      }
+    }
+    if (this.arena.tunnels) {
+      for (const tn of this.arena.tunnels) {
+        for (let k = 0; k <= 14; k++) {
+          const sample = evalTunnelPos(tn, k / 14);
+          if (Math.hypot(pt.x - sample.x, pt.y - sample.y) < tn.radius + extraPad) return true;
+        }
+      }
+    }
+    return false;
   }
 
   private restockTreats(initial: boolean): void {
@@ -7440,7 +8086,7 @@ export class GameEngine {
     });
 
     // Pick a kind that keeps good visual variety (water cup, remote, coffee mug)
-    const kinds = this.arena.id === 'kitchen'
+    const kinds = this.arena.id === 'kitchen' || this.arena.id === 'playground'
       ? PUSHABLE_PROP_KINDS.filter(kind => kind !== 'remote')
       : PUSHABLE_PROP_KINDS;
     const kindCounts = new Map<PushablePropKind, number>();

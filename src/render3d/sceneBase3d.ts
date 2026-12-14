@@ -1,4 +1,5 @@
 import { ARENA_WIDTH } from '../arena';
+import type { GameEngine } from '../engine';
 import { ArenaMap } from '../types';
 import * as THREE from 'three';
 
@@ -14,7 +15,7 @@ export interface IArenaScene3D {
   readonly ambientKind: AmbientKind3D;
   readonly ambientColorHex: string;
   setShadows(enabled: boolean, mapSize: number): void;
-  update(time: number): void;
+  update(time: number, engine?: GameEngine): void;
   dispose(): void;
 }
 

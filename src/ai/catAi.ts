@@ -1,5 +1,5 @@
-import { DISH_RANGE_MULT, heldDish, nearestKitchenItem } from '../kitchenItems';
-import { getJumpableSurfaceAt, outsideArena } from '../arena';
+import { CAN_RANGE_MULT, DISH_RANGE_MULT, heldDish, nearestKitchenItem, nearestOpenedCan } from '../kitchenItems';
+import { getElevationRangeMult, getJumpableSurfaceAt, outsideArena } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
 import {
   BUNNY_KICK,
@@ -522,8 +522,22 @@ export class CatAiBrain {
       if (nearby && me.itemFollowThrough <= 0) {
         return { ...this.emptyFrame(), meleePressed: true };
       }
+      // Eat a held Cat Can when hurt or hungry and safely out of claw range!
+      if (me.kitchenItem?.kind === 'can' && me.kitchenItem.state === 'held' &&
+          (me.hp / Math.max(1, me.maxHp) < 0.72 || me.energy / Math.max(1, me.maxEnergy) < 0.5) &&
+          bestDist > 135) {
+        return { ...this.emptyFrame(), meleeHeld: true };
+      }
+      // Or lick a popped-open Cat Can on the floor/furniture when nearby and needing recovery.
+      if (!me.kitchenItem && (me.hp / Math.max(1, me.maxHp) < 0.8 || me.energy / Math.max(1, me.maxEnergy) < 0.6) &&
+          bestDist > 125 && nearestOpenedCan(engine.arena, engine.kitchenItems, me)) {
+        return { ...this.emptyFrame(), meleeHeld: true };
+      }
       const dish = heldDish(me);
-      const range = engine.config.dartRange * DISH_RANGE_MULT;
+      const range =
+        engine.config.dartRange *
+        (dish?.kind === 'can' ? CAN_RANGE_MULT : DISH_RANGE_MULT) *
+        getElevationRangeMult(me.z);
       // Stay on the ledge through pickup, windup and recovery while a shot is available.
       if ((dish || me.kitchenItem?.rackAccess || nearby?.rackAccess) &&
           bestDist < range && hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {

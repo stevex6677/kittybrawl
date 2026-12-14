@@ -32,6 +32,7 @@ const DEFAULT_VOLUMES: AudioVolumes = { master: 0.9, music: 0.55, sfx: 0.8, voic
 const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: string }> = {
   courtyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   kitchen: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
+  playground: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
 };
 const FALLBACK_MUSIC = 'living-room';
 
@@ -379,8 +380,8 @@ export class SoundEffects implements SoundHooks {
     } else if (cause === 'pan') {
       this.playOr('sfx/combat/thump', { x: ev.x, rate: 0.84 }, synth.hit);
       this.onSpringBounce(ev);
-    } else if (cause === 'dish') {
-      // The ceramic break is played once by the item's impact.
+    } else if (cause === 'dish' || cause === 'can') {
+      // Impact sound (ceramic break or metallic can bonk) is played once by the item's impact.
     } else if (cause === 'spring') {
       this.playOr('sfx/combat/spring-hit', { x: ev.x }, synth.hit);
     } else if (cause === 'hiss') {
@@ -401,6 +402,32 @@ export class SoundEffects implements SoundHooks {
     }
     // The KO sound replaces the hurt voice on the final hit
     if (hpFrac > 0) this.catVoice(ev, 'hurt', 0.45, 0.05);
+  };
+
+  public onTrampolineBounce = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/playground/trampoline-bounce', { x: ev.x }, synth.trampolineBounce);
+  };
+
+  public onTunnelEnter = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/playground/tunnel-enter', { x: ev.x }, synth.tunnelEnter);
+  };
+
+  public onTunnelExit = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/playground/tunnel-exit', { x: ev.x }, synth.tunnelExit);
+  };
+
+  public onCanBonk = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/playground/can-bonk', { x: ev.x }, synth.canBonk);
+    this.duck(4, 0.28);
+  };
+
+  public onCanPopOpen = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/playground/can-pop', { x: ev.x }, synth.canPopOpen);
   };
 
   public onBombSpawn = (ev: SoundEvent): void => {

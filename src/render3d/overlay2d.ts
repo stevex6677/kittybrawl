@@ -1,5 +1,5 @@
-import { atPlateRack, DISH_REFILL_TIME, heldDish, nearestKitchenItem, RACK_CAPACITY, SHARD_RADIUS } from '../kitchenItems';
-import { BOUNDARY_HP_PERCENT_PER_SECOND, outsideArena } from '../arena';
+import { atPlateRack, DISH_REFILL_TIME, heldDish, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY, SHARD_RADIUS } from '../kitchenItems';
+import { BOUNDARY_HP_PERCENT_PER_SECOND, getElevationRangeMult, outsideArena } from '../arena';
 import { GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
 import { BREEDS } from '../render/cat';
 import { getSideColor } from '../ui/players';
@@ -1144,11 +1144,14 @@ export class Overlay2DHud {
     ctx.strokeStyle = 'rgba(14, 20, 35, 0.7)';
     ctx.lineWidth = 5 * unit;
     ctx.stroke();
-    ctx.strokeStyle = !heldDish(p) && p.dartCooldownTimer > 0 ? '#94a3b8' : '#fff4ad';
+    const rangeMult = getElevationRangeMult(p.z);
+    ctx.strokeStyle = !heldDish(p) && p.dartCooldownTimer > 0
+      ? '#94a3b8'
+      : rangeMult >= 1.32 ? '#67e8f9' : rangeMult > 1.06 ? '#b8f7c8' : '#fff4ad';
     ctx.lineWidth = 2.5 * unit;
     ctx.stroke();
     const landing = path[path.length - 1];
-    if (landing.groundBurst) {
+    if (landing.groundBurst && p.kitchenItem?.kind !== 'can') {
       // Project a floor circle so the preview follows the camera and table height.
       ctx.beginPath();
       for (let i = 0; i < 48; i++) {
@@ -1253,19 +1256,25 @@ export class Overlay2DHud {
         ctx.fillText(`OUT  −${BOUNDARY_HP_PERCENT_PER_SECOND}%/s`, 0, -13);
         ctx.restore();
       } else if (p.hp > 0 && p.rangedLabel && !p.isAi && !p.skillActive && !p.isHealing && !p.isEating &&
-                 p.jumpPhase === 'grounded' && engine.players[p.id] === p && engine.kitchenItems.length) {
-        const item = p.kitchenItem ?? nearestKitchenItem(engine.arena, engine.kitchenItems, p);
+                 p.jumpPhase === 'grounded' && engine.players[p.id] === p) {
         let hint = '';
-        if (!p.kitchenItem && (item?.rackAccess || (!item && engine.kitchenItems.some(i => atPlateRack(i, p))))) {
-          const rack = engine.kitchenItems.filter(i => i.rackAccess);
-          const stock = rack.filter(i => i.state === 'ready').length;
-          const next = Math.min(...rack.filter(i => i.state === 'broken').map(i => DISH_REFILL_TIME - i.age));
-          hint = stock ? `${p.pawLabel}  TAKE PLATE  ·  ${stock}/${RACK_CAPACITY}`
-            : Number.isFinite(next) ? `NEXT PLATE  ·  ${Math.ceil(next)}s` : 'RACK EMPTY';
-        } else if (item && item.state !== 'windup') {
-          hint = !p.kitchenItem ? `${p.pawLabel}  PICK UP ${item.kind.toUpperCase()}`
-            : item.kind === 'pan' ? `${p.pawLabel ?? 'PAW'}  SWING   ·   ${p.rangedLabel}  DROP`
-            : `${p.rangedLabel}  THROW  ·  HOLD TO AIM`;
+        if (engine.kitchenItems.length) {
+          const item = p.kitchenItem ?? nearestKitchenItem(engine.arena, engine.kitchenItems, p);
+          const openedCan = !p.kitchenItem && !item ? nearestOpenedCan(engine.arena, engine.kitchenItems, p) : null;
+          if (!p.kitchenItem && (item?.rackAccess || (!item && engine.kitchenItems.some(i => atPlateRack(i, p))))) {
+            const rack = engine.kitchenItems.filter(i => i.rackAccess);
+            const stock = rack.filter(i => i.state === 'ready').length;
+            const next = Math.min(...rack.filter(i => i.state === 'broken').map(i => DISH_REFILL_TIME - i.age));
+            hint = stock ? `${p.pawLabel}  TAKE PLATE  ·  ${stock}/${RACK_CAPACITY}`
+              : Number.isFinite(next) ? `NEXT PLATE  ·  ${Math.ceil(next)}s` : 'RACK EMPTY';
+          } else if (openedCan) {
+            hint = `HOLD ${p.pawLabel ?? 'PAW'}  EAT CAN (+HP)`;
+          } else if (item && item.state !== 'windup') {
+            hint = !p.kitchenItem ? `${p.pawLabel}  PICK UP ${item.kind.toUpperCase()}`
+              : item.kind === 'pan' ? `${p.pawLabel ?? 'PAW'}  SWING   ·   ${p.rangedLabel}  DROP`
+              : item.kind === 'can' ? `HOLD ${p.pawLabel ?? 'PAW'} EAT   ·   ${p.rangedLabel} THROW`
+              : `${p.rangedLabel}  THROW  ·  HOLD TO AIM`;
+          }
         }
         if (hint && p.itemFollowThrough <= 0) {
           ctx.save();
@@ -1280,6 +1289,23 @@ export class Overlay2DHud {
           ctx.textBaseline = 'middle';
           ctx.fillText(hint, 0, -13);
           ctx.restore();
+        } else if (p.z >= 20 && (p.springHoldTime > 0.04 || p.z >= 90)) {
+          const pct = Math.round((getElevationRangeMult(p.z) - 1) * 100);
+          if (pct >= 8) {
+            const badge = `HIGH GROUND  +${pct}% RANGE`;
+            ctx.save();
+            ctx.font = '900 10px system-ui';
+            const width = ctx.measureText(badge).width + 16;
+            ctx.fillStyle = p.z >= 90 ? '#38bdf8' : '#86efac';
+            ctx.beginPath();
+            ctx.roundRect(-width / 2, -22, width, 17, 6);
+            ctx.fill();
+            ctx.fillStyle = '#082032';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(badge, 0, -13);
+            ctx.restore();
+          }
         }
       }
       const barW = 50;

@@ -13,6 +13,19 @@ export const SHARD_RADIUS = 110;
 export const DISH_FLIGHT_TIME = 0.6;
 const DISH_GRAVITY = 460;
 
+// Cat Can (Purr Playground): heavy single-target throw OR hold Paw to eat (HP + Energy).
+// A missed throw pops the lid open on the floor/furniture so any cat can eat it!
+export const CAN_RANGE_MULT = 1.12;
+export const CAN_DAMAGE_MULT = 2.75;
+export const CAN_KNOCKBACK = 290;
+export const CAN_FLIGHT_TIME = 0.52;
+const CAN_GRAVITY = 590;
+export const CAN_REFILL_TIME = 18;
+export const CAN_OPENED_LIFETIME = 16;
+export const CAN_EAT_HP = 42;
+export const CAN_EAT_ENERGY = 55;
+export const CAN_EAT_DURATION = 2.0;
+
 const PICKUP_REACH = 72;
 export const RACK_CAPACITY = 8;
 export const RACK_PITCH = 14;
@@ -28,19 +41,33 @@ export function plateRack(sink: RectObstacle) {
 }
 
 export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
-  if (arena.id !== 'kitchen') return [];
   const items: KitchenItem[] = [];
   function add(kind: KitchenKind, home: Vec2, homeZ: number, rackAccess?: Vec2) {
     items.push({
       kind, home, homeZ, rackAccess, pos: { ...home }, z: homeZ, state: 'ready',
       precision: false, homingTurnedRad: 0, groundBurst: false,
-      speed: 0, age: 0, owner: null, angle: 0, vz: 0,
+      speed: 0, age: 0, owner: null, angle: 0, vz: 0, foodAmount: 1,
     });
   }
   function place(kind: KitchenKind, surface: string, dx: number, dy: number) {
     const o = arena.obstacles.find(o => o.prop === surface)!;
     add(kind, { x: o.x + o.w / 2 + dx, y: o.y + o.h / 2 + dy }, o.surfaceHeight!);
   }
+
+  if (arena.id === 'playground') {
+    place('can', 'play-tower', 0, 0);
+    if (arena.size === 'medium') {
+      const mids = arena.obstacles.filter(o => o.prop === 'cat-tree-mid');
+      for (const m of mids) {
+        add('can', { x: m.x + m.w / 2, y: m.y + m.h / 2 }, m.surfaceHeight!);
+      }
+    } else {
+      place('can', 'plush-bed', 0, 0);
+    }
+    return items;
+  }
+
+  if (arena.id !== 'kitchen') return [];
   place('pan', 'island', 5, 45);
   const front = arena.size === 'medium' ? 51 : 41;
   place('plate', 'dining-table', -104, front);
@@ -81,6 +108,21 @@ export function nearestKitchenItem(arena: ArenaMap, items: KitchenItem[], p: Pla
   return best;
 }
 
+export function nearestOpenedCan(arena: ArenaMap, items: KitchenItem[], p: PlayerState) {
+  let best: KitchenItem | null = null;
+  let reach = PICKUP_REACH + 16;
+  for (const item of items) {
+    if (item.kind !== 'can' || item.state !== 'opened' || item.foodAmount <= 0.01) continue;
+    if (Math.abs(item.z - p.z) > 28) continue;
+    const distance = Math.hypot(item.pos.x - p.pos.x, item.pos.y - p.pos.y);
+    if (distance > reach || arena.obstacles.some(o =>
+      !o.jumpable && segmentIntersectsRect(p.pos, item.pos, o))) continue;
+    best = item;
+    reach = distance;
+  }
+  return best;
+}
+
 export function resetKitchenItem(item: KitchenItem) {
   item.state = 'ready';
   item.owner = null;
@@ -88,6 +130,7 @@ export function resetKitchenItem(item: KitchenItem) {
   item.z = item.homeZ;
   item.precision = item.groundBurst = false;
   item.age = item.angle = item.vz = item.speed = item.homingTurnedRad = 0;
+  item.foodAmount = 1;
 }
 
 export function heldDish(p: PlayerState) {
@@ -119,17 +162,20 @@ function launchItem(item: KitchenItem, p: PlayerState, aim: DishAim | null) {
     return 12 / item.speed;
   }
 
+  const isCan = item.kind === 'can';
+  const flightTime = isCan ? CAN_FLIGHT_TIME : DISH_FLIGHT_TIME;
+  const gravity = isCan ? CAN_GRAVITY : DISH_GRAVITY;
   item.angle = aim.angle;
-  item.speed = aim.range / DISH_FLIGHT_TIME;
+  item.speed = aim.range / flightTime;
   if (Math.abs(aim.targetHeight - p.z) >= 10) {
-    // Keep a clear arc up to, or down from, a countertop.
+    // Keep a clear arc up to, or down from, a countertop / cat tree perch.
     const t = Math.max(0.025, aim.targetDistance / item.speed);
-    item.vz = (aim.targetHeight + 27 - item.z) / t + DISH_GRAVITY * t / 2;
+    item.vz = (aim.targetHeight + 27 - item.z) / t + gravity * t / 2;
   } else {
     // A dodge should leave a break just beyond the original target, even at
-    // mid-range. With no target the dish travels its full distance.
-    const t = Math.max(0.065, Math.min(DISH_FLIGHT_TIME, (aim.targetDistance + 24) / item.speed));
-    item.vz = DISH_GRAVITY * t / 2 - 33 / t;
+    // mid-range. With no target the item travels its full distance.
+    const t = Math.max(0.065, Math.min(flightTime, (aim.targetDistance + 24) / item.speed));
+    item.vz = gravity * t / 2 - 33 / t;
   }
   return 28 / item.speed;
 }
@@ -148,7 +194,7 @@ export function flyKitchenItem(arena: ArenaMap, item: KitchenItem, dt: number,
   hitCat: (pos: Vec2, z: number) => boolean): 'wall' | 'surface' | 'cat' | null {
   const pan = item.kind === 'pan';
   const speed = item.speed;
-  const gravity = pan ? 760 : DISH_GRAVITY;
+  const gravity = pan ? 760 : item.kind === 'can' ? CAN_GRAVITY : DISH_GRAVITY;
   const steps = Math.max(1, Math.ceil(speed * dt / 8));
   const t = dt / steps;
   for (let i = 0; i < steps; i++) {
@@ -158,7 +204,9 @@ export function flyKitchenItem(arena: ArenaMap, item: KitchenItem, dt: number,
     const wall = arena.obstacles.some(o => !o.jumpable && circleIntersectsRect(next, 9, o));
     if (wall || (pan && outsideArena(arena, next, 10))) return 'wall';
     const nextZ = item.z + item.vz * t - gravity * t * t / 2;
-    if (nextZ <= ground + 3) {
+    // Allow downward throws from wide elevated platforms (e.g. Cat Castle) to clear the thrower's lip cleanly.
+    const clearingLaunchLedge = item.kind === 'can' && item.age < 0.16 && ground > 0 && item.vz < 0;
+    if (!clearingLaunchLedge && nextZ <= ground + 3) {
       // A collision with the side of a counter is not a landing on top.
       if (item.z < ground - 3) return 'wall';
       // Interpolate contact so the preview and the shot agree at the edge of

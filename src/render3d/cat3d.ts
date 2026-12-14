@@ -1518,6 +1518,9 @@ export class PlushCat3D {
     const airHeight = Math.max(0, catWorldY - shadowSurfaceY);
 
     this.root.position.set(p.pos.x, 0, p.pos.y);
+    const inTunnel = p.tunnelState !== null;
+    this.root.visible = !inTunnel;
+    if (inTunnel) return;
     this.groundGroup.position.set(0, shadowSurfaceY, 0);
 
     // Fire natural vestibular head/ear/bell impulse on touchdown!
