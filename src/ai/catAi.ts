@@ -668,6 +668,7 @@ export class CatAiBrain {
             prof.dodgeDashAllowed &&
             engine.config.dashEnabled &&
             me.dashCooldownTimer <= 0 &&
+            engine.canAffordDash(me) &&
             !canJumpOver;
           return {
             urgent: true,
@@ -702,7 +703,8 @@ export class CatAiBrain {
         const p1 = { x: -toMe.y, y: toMe.x };
         const p2 = { x: toMe.y, y: -toMe.x };
         const side = this.scoreDodgeDir(engine, me, p1) >= this.scoreDodgeDir(engine, me, p2) ? p1 : p2;
-        const canDash = engine.config.dashEnabled && me.dashCooldownTimer <= 0;
+        const canDash =
+          engine.config.dashEnabled && me.dashCooldownTimer <= 0 && engine.canAffordDash(me);
         return {
           urgent: true,
           urgency: 3,
@@ -746,6 +748,7 @@ export class CatAiBrain {
         prof.dodgeDashAllowed &&
         engine.config.dashEnabled &&
         me.dashCooldownTimer <= 0 &&
+        engine.canAffordDash(me) &&
         (worstHairball.mega || timeLeft < 0.28);
       return {
         urgent: true,
@@ -826,6 +829,7 @@ export class CatAiBrain {
         !canJumpOver &&
         engine.config.dashEnabled &&
         me.dashCooldownTimer <= 0 &&
+        engine.canAffordDash(me) &&
         closestThreat.ttc < 0.22;
 
       return {
@@ -858,6 +862,7 @@ export class CatAiBrain {
             prof.dodgeDashAllowed &&
             engine.config.dashEnabled &&
             me.dashCooldownTimer <= 0 &&
+            engine.canAffordDash(me) &&
             dDot < hookR + 15;
           return {
             urgent: true,
@@ -1591,6 +1596,7 @@ export class CatAiBrain {
       !isGiantMocha &&
       engine.config.dashEnabled &&
       me.dashCooldownTimer <= 0 &&
+      engine.canAffordDash(me) &&
       clearLOS &&
       dOpp > effectiveMeleeReach + 45 &&
       dOpp < 250 &&
@@ -1826,6 +1832,7 @@ export class CatAiBrain {
       !isGiantMocha &&
       engine.config.dashEnabled &&
       me.dashCooldownTimer <= 0 &&
+      engine.canAffordDash(me) &&
       moveDir !== null &&
       hasClearCombatLOS(engine.arena, me.pos, {
         x: me.pos.x + moveDir.x * 110,

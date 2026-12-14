@@ -1,7 +1,7 @@
 import { BATH, waterCharge } from '../bathroom';
 import { atPlateRack, DISH_REFILL_TIME, heldDish, itemImpactRadius, nearestKitchenItem, RACK_CAPACITY } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, outsideArena } from '../arena';
-import { GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
+import { ENERGY_PENALTY_START_FRAC, GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
 import { BREEDS } from '../render/cat';
 import { getSideColor } from '../ui/players';
 import { View } from '../render/view';
@@ -744,7 +744,7 @@ export class Overlay2DHud {
 
       const wantEnergyBar =
         p.hp > 0 &&
-        (p.energy < p.maxEnergy * 0.7 ||
+        (p.energy < p.maxEnergy * ENERGY_PENALTY_START_FRAC ||
           p.isEating ||
           (p.heaterWarmTimer > 0 && p.energy < p.maxEnergy - 0.5));
       this.energyBarVis[p.id] +=
