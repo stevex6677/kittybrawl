@@ -32,6 +32,7 @@ const DEFAULT_VOLUMES: AudioVolumes = { master: 0.9, music: 0.55, sfx: 0.8, voic
 const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: string }> = {
   courtyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   kitchen: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
+  bedroom: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
 };
 const FALLBACK_MUSIC = 'living-room';
 
@@ -379,6 +380,11 @@ export class SoundEffects implements SoundHooks {
     } else if (cause === 'pan') {
       this.playOr('sfx/combat/thump', { x: ev.x, rate: 0.84 }, synth.hit);
       this.onSpringBounce(ev);
+    } else if (cause === 'pillow') {
+      // Soft, deep plush pillow WHUMP!
+      this.playOr('sfx/combat/thump', { x: ev.x, volume: 0.85, rate: 0.68 }, synth.hit);
+      this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.35, rate: 1.25 });
+      this.duck(3, 0.2);
     } else if (cause === 'dish') {
       // The ceramic break is played once by the item's impact.
     } else if (cause === 'spring') {

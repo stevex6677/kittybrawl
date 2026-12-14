@@ -4,14 +4,28 @@ import type { ArenaMap, KitchenItem, KitchenKind, PlayerState, RectObstacle, Vec
 export const TOSS_WINDUP = 0.15;
 export const TOSS_RECOVERY = 0.22;
 export const CARRY_SPEED = 0.72;
+export const PILLOW_CARRY_SPEED = 0.85;
 export const PAN_DAMAGE = 1.6;
 export const PAN_REACH_BONUS = 12;
+// Pillows deal light damage with huge knockback and a much wider hit & impact area than springs.
+export const PILLOW_MELEE_DAMAGE = 0.35;
+export const PILLOW_MELEE_KNOCKBACK_MULT = 2.4;
+export const PILLOW_REACH_BONUS = 16;
+export const PILLOW_ARC_BONUS_DEG = 26;
+export const PILLOW_RANGE_MULT = 1.15;
+export const PILLOW_FLIGHT_TIME = 0.56;
+export const PILLOW_THROW_DAMAGE_MULT = 0.4;
+export const PILLOW_THROW_KNOCKBACK = 560;
+export const PILLOW_HIT_RADIUS = 30;
+export const PILLOW_IMPACT_RADIUS = 92;
+export const PILLOW_RETURN_TIME = 15;
 // Bowls and plates differ only in appearance. Scale both with spring settings.
 export const DISH_RANGE_MULT = 1.35;
 export const DISH_DAMAGE_MULT = 2;
 export const SHARD_RADIUS = 110;
 export const DISH_FLIGHT_TIME = 0.6;
 const DISH_GRAVITY = 460;
+const PILLOW_GRAVITY = 380;
 
 const PICKUP_REACH = 72;
 export const RACK_CAPACITY = 8;
@@ -28,18 +42,32 @@ export function plateRack(sink: RectObstacle) {
 }
 
 export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
-  if (arena.id !== 'kitchen') return [];
+  if (arena.id !== 'kitchen' && arena.id !== 'bedroom') return [];
   const items: KitchenItem[] = [];
-  function add(kind: KitchenKind, home: Vec2, homeZ: number, rackAccess?: Vec2) {
+  function add(kind: KitchenKind, home: Vec2, homeZ: number, rackAccess?: Vec2, variant?: number) {
     items.push({
-      kind, home, homeZ, rackAccess, pos: { ...home }, z: homeZ, state: 'ready',
+      kind, home, homeZ, rackAccess, variant, pos: { ...home }, z: homeZ, state: 'ready',
       precision: false, homingTurnedRad: 0, groundBurst: false,
       speed: 0, age: 0, owner: null, angle: 0, vz: 0,
     });
   }
-  function place(kind: KitchenKind, surface: string, dx: number, dy: number) {
+  function place(kind: KitchenKind, surface: string, dx: number, dy: number, variant?: number) {
     const o = arena.obstacles.find(o => o.prop === surface)!;
-    add(kind, { x: o.x + o.w / 2 + dx, y: o.y + o.h / 2 + dy }, o.surfaceHeight!);
+    add(kind, { x: o.x + o.w / 2 + dx, y: o.y + o.h / 2 + dy }, o.surfaceHeight!, undefined, variant);
+  }
+  if (arena.id === 'bedroom') {
+    const bedSpread = arena.size === 'medium' ? 106 : 88;
+    const bedHeadOffset = arena.size === 'medium' ? -72 : -58;
+    place('pillow', 'bed-main', -bedSpread, bedHeadOffset, 0);
+    place('pillow', 'bed-main', bedSpread, bedHeadOffset, 1);
+    if (arena.size === 'medium') {
+      place('pillow', 'bedroom-coffee-table', 0, 0, 2);
+      place('pillow', 'cat-lounger', 0, 0, 1);
+      place('pillow', 'ottoman', 0, 0, 0);
+    } else {
+      place('pillow', 'blanket-trunk', 0, 0, 2);
+    }
+    return items;
   }
   place('pan', 'island', 5, 45);
   const front = arena.size === 'medium' ? 51 : 41;
@@ -95,6 +123,22 @@ export function heldDish(p: PlayerState) {
     ? p.kitchenItem : null;
 }
 
+export function canMeleeItem(kind: KitchenKind): boolean {
+  return kind === 'pan' || kind === 'pillow';
+}
+
+export function itemRangeMult(kind: KitchenKind): number {
+  return kind === 'pillow' ? PILLOW_RANGE_MULT : DISH_RANGE_MULT;
+}
+
+export function itemFlightTime(kind: KitchenKind): number {
+  return kind === 'pillow' ? PILLOW_FLIGHT_TIME : DISH_FLIGHT_TIME;
+}
+
+export function itemImpactRadius(kind: KitchenKind): number {
+  return kind === 'pillow' ? PILLOW_IMPACT_RADIUS : SHARD_RADIUS;
+}
+
 export interface DishAim {
   angle: number;
   range: number;
@@ -119,50 +163,59 @@ function launchItem(item: KitchenItem, p: PlayerState, aim: DishAim | null) {
     return 12 / item.speed;
   }
 
+  const flightTime = itemFlightTime(item.kind);
+  const gravity = item.kind === 'pillow' ? PILLOW_GRAVITY : DISH_GRAVITY;
   item.angle = aim.angle;
-  item.speed = aim.range / DISH_FLIGHT_TIME;
+  item.speed = aim.range / flightTime;
   if (Math.abs(aim.targetHeight - p.z) >= 10) {
-    // Keep a clear arc up to, or down from, a countertop.
+    // Keep a clear arc up to, or down from, a countertop or bed.
     const t = Math.max(0.025, aim.targetDistance / item.speed);
-    item.vz = (aim.targetHeight + 27 - item.z) / t + DISH_GRAVITY * t / 2;
+    item.vz = (aim.targetHeight + 27 - item.z) / t + gravity * t / 2;
   } else {
-    // A dodge should leave a break just beyond the original target, even at
-    // mid-range. With no target the dish travels its full distance.
-    const t = Math.max(0.065, Math.min(DISH_FLIGHT_TIME, (aim.targetDistance + 24) / item.speed));
-    item.vz = DISH_GRAVITY * t / 2 - 33 / t;
+    // A dodge should leave a break/whump just beyond the original target, even at
+    // mid-range. With no target the item travels its full distance.
+    const t = Math.max(0.065, Math.min(flightTime, (aim.targetDistance + 24) / item.speed));
+    item.vz = gravity * t / 2 - 33 / t;
   }
   return 28 / item.speed;
 }
 
 export function shardFraction(arena: ArenaMap, item: KitchenItem, cat: PlayerState): number {
+  const radius = itemImpactRadius(item.kind);
   const distance = Math.hypot(cat.pos.x - item.pos.x, cat.pos.y - item.pos.y);
-  if (distance >= SHARD_RADIUS || Math.abs(cat.z - item.z) > 18 || cat.hp <= 0) return 0;
-  // Fragments stay low. Solid walls and raised furniture provide cover.
-  if (arena.obstacles.some(o => (!o.jumpable || (o.surfaceHeight ?? 0) > item.z + 18) &&
+  const verticalSlack = item.kind === 'pillow' ? 44 : 18;
+  if (distance >= radius || Math.abs(cat.z - item.z) > verticalSlack || cat.hp <= 0) return 0;
+  // Fragments stay low; pillows also puff generously across the bed/floor, blocked by solid walls.
+  if (arena.obstacles.some(o => (!o.jumpable || (o.surfaceHeight ?? 0) > item.z + verticalSlack) &&
       segmentIntersectsRect(item.pos, cat.pos, o))) return 0;
-  return 1 - distance / SHARD_RADIUS;
+  // Pillows retain strong impact force across their wide fluffy body.
+  return item.kind === 'pillow'
+    ? 0.55 + 0.45 * (1 - distance / radius)
+    : 1 - distance / radius;
 }
 
-// Substep fast dishes so a thin wall or a passing cat cannot be skipped.
+// Substep fast thrown items so a thin wall or a passing cat cannot be skipped.
 export function flyKitchenItem(arena: ArenaMap, item: KitchenItem, dt: number,
   hitCat: (pos: Vec2, z: number) => boolean): 'wall' | 'surface' | 'cat' | null {
   const pan = item.kind === 'pan';
+  const pillow = item.kind === 'pillow';
   const speed = item.speed;
-  const gravity = pan ? 760 : DISH_GRAVITY;
+  const gravity = pan ? 760 : pillow ? PILLOW_GRAVITY : DISH_GRAVITY;
+  const wallRadius = pillow ? 16 : 9;
   const steps = Math.max(1, Math.ceil(speed * dt / 8));
   const t = dt / steps;
   for (let i = 0; i < steps; i++) {
     const next = { x: item.pos.x + Math.cos(item.angle) * speed * t,
       y: item.pos.y + Math.sin(item.angle) * speed * t };
     const ground = getJumpableSurfaceAt(arena, next, 0);
-    const wall = arena.obstacles.some(o => !o.jumpable && circleIntersectsRect(next, 9, o));
+    const wall = arena.obstacles.some(o => !o.jumpable && circleIntersectsRect(next, wallRadius, o));
     if (wall || (pan && outsideArena(arena, next, 10))) return 'wall';
     const nextZ = item.z + item.vz * t - gravity * t * t / 2;
     if (nextZ <= ground + 3) {
-      // A collision with the side of a counter is not a landing on top.
+      // A collision with the side of a counter or bed frame is not a landing on top.
       if (item.z < ground - 3) return 'wall';
       // Interpolate contact so the preview and the shot agree at the edge of
-      // the shard circle even at different frame rates.
+      // the impact circle even at different frame rates.
       const fraction = item.z > ground + 3 ? (item.z - ground - 3) / (item.z - nextZ) : 1;
       item.pos.x += (next.x - item.pos.x) * fraction;
       item.pos.y += (next.y - item.pos.y) * fraction;
@@ -177,21 +230,29 @@ export function flyKitchenItem(arena: ArenaMap, item: KitchenItem, dt: number,
   return null;
 }
 
-// Sample the same ballistic arc as the actual throw. Dishes never ricochet.
+// Sample the same ballistic arc as the actual throw. Dishes & pillows never ricochet.
 export function dishGuide(arena: ArenaMap, dish: KitchenItem, p: PlayerState, players: PlayerState[], aim: DishAim) {
   const preview = { ...dish };
   launchItem(preview, p, aim);
   const path = [];
+  const pillow = dish.kind === 'pillow';
   for (let i = 0; i < 30; i++) {
     const hit = flyKitchenItem(arena, preview, 0.04, (pos, z) =>
-      players.some(cat => cat !== p && touchesDish(cat, pos, z)));
-    path.push({ ...preview.pos, z: preview.z, groundBurst: hit === 'surface' });
+      players.some(cat => cat !== p && touchesDish(cat, pos, z, dish.kind)));
+    path.push({
+      ...preview.pos,
+      z: preview.z,
+      groundBurst: pillow ? !!hit : hit === 'surface',
+    });
     if (hit) break;
   }
   return path;
 }
 
-export function touchesDish(cat: PlayerState, pos: Vec2, z: number) {
-  return cat.hp > 0 && z >= cat.z - 6 && z <= cat.z + 49 &&
-    Math.hypot(pos.x - cat.pos.x, pos.y - cat.pos.y) < cat.radius + 10;
+export function touchesDish(cat: PlayerState, pos: Vec2, z: number, kind: KitchenKind = 'plate') {
+  const hitRadius = kind === 'pillow' ? PILLOW_HIT_RADIUS : 10;
+  const lowZ = kind === 'pillow' ? -12 : -6;
+  const highZ = kind === 'pillow' ? 58 : 49;
+  return cat.hp > 0 && z >= cat.z + lowZ && z <= cat.z + highZ &&
+    Math.hypot(pos.x - cat.pos.x, pos.y - cat.pos.y) < cat.radius + hitRadius;
 }

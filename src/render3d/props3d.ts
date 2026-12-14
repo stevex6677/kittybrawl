@@ -2522,7 +2522,7 @@ export class PropsAndVfx3D {
     for (const sl of engine.slashes) {
       if (!this.seenSlashes.has(sl)) {
         this.seenSlashes.add(sl);
-        if (sl.cloneId !== undefined) continue;
+        if (sl.cloneId !== undefined || sl.kind === 'pillow') continue;
         const rig = this.ensureScratchRig(sl.ownerId);
         const info = scratchInfos[sl.ownerId];
         rig.active = true;
@@ -2555,7 +2555,7 @@ export class PropsAndVfx3D {
           const otherScratching =
             Boolean(otherInfo?.active) ||
             Boolean(otherRig?.active) ||
-            engine.slashes.some((s) => s.ownerId === other.id);
+            engine.slashes.some((s) => s.ownerId === other.id && s.kind !== 'pillow');
           if (!otherScratching) continue;
           const dist = Math.hypot(p.pos.x - other.pos.x, p.pos.y - other.pos.y);
           if (dist <= bestDist) {

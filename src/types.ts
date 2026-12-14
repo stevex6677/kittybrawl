@@ -64,6 +64,10 @@ export interface ArenaMap {
   feeder: FeederPlacement;
   /** Southwest area outside the painted L-shaped kitchen boundary. */
   lounge?: RectObstacle;
+  /** True when the south edge opens onto a dashed runoff strip (Kitchen, Bedroom). */
+  openSouth?: boolean;
+  /** Fraction of height covered by solid upper side walls before opening to dashed strips. */
+  wallFraction?: number;
   obstacles: RectObstacle[];
 }
 
@@ -376,7 +380,7 @@ export interface InputSettingsBundle {
   players: PlayerBindings[];
 }
 
-export type KitchenKind = 'pan' | 'plate' | 'bowl';
+export type KitchenKind = 'pan' | 'plate' | 'bowl' | 'pillow';
 
 export interface KitchenItem {
   kind: KitchenKind;
@@ -384,6 +388,12 @@ export interface KitchenItem {
   homeZ: number;
   /** Shared pickup point on the clear front edge of the counter. */
   rackAccess?: Vec2;
+  /** Optional pillow colour accent index (0..2) so bedroom pillows have cozy variety. */
+  variant?: number;
+  /** Last pillow impact burst position & timer (plays 3D feather cloud even while state returns to 'ready'). */
+  puffPos?: Vec2;
+  puffZ?: number;
+  puffAge?: number;
   pos: Vec2;
   z: number;
   state: 'ready' | 'held' | 'windup' | 'air' | 'broken';
@@ -965,6 +975,8 @@ export interface SlashEffect {
   ownerId: PlayerId;
   /** Optional Shadow Clone ID when a clone swings instead of the real player */
   cloneId?: number;
+  /** 'pillow' suppresses claw slash marks & claw trails while keeping the swing animation */
+  kind?: 'claw' | 'pillow';
   pos: Vec2;
   z: number;
   angle: number;
