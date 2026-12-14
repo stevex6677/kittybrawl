@@ -1,6 +1,6 @@
+import { Furniture } from './furniture';
 import { plateRack, RACK_CAPACITY, RACK_PITCH } from '../kitchenItems';
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { KITCHEN_WALL_FRACTION, RUNOFF, WALL_THICKNESS } from '../arena';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
@@ -12,7 +12,7 @@ const coal = 0x293340, steel = 0xb8ccd2, tomato = 0xe34c33, coral = 0xf57953;
 
 // One repeating texture keeps the adjoining floor continuous right through
 // the openings, without drawing hundreds of boards underneath the tiles.
-function oakFloor(w: number, h: number) {
+export function oakFloor(w: number, h: number) {
   const canvas = document.createElement('canvas');
   canvas.width = 1040;
   canvas.height = 672;
@@ -197,35 +197,7 @@ function diningTable(o: RectObstacle, root: THREE.Group) {
 
 // Collect repeated shapes by geometry, tinting individual instances. All coordinates
 // below are world units, with y up and z increasing towards the camera.
-class KitchenFurniture {
-  private readonly shapes = {
-    box: new THREE.BoxGeometry(),
-    soft: new RoundedBoxGeometry(1, 1, 1, 2, 0.07),
-    round: new THREE.CylinderGeometry(0.5, 0.5, 1, 24),
-    bowl: new THREE.CylinderGeometry(0.5, 0.32, 1, 24),
-    ball: new THREE.SphereGeometry(0.5, 16, 10),
-    arch: new THREE.TorusGeometry(0.5, 0.07, 8, 24, Math.PI),
-  };
-  private readonly batches = new Map<THREE.BufferGeometry, THREE.Mesh[]>();
-
-  private part(shape: keyof typeof this.shapes, color: number, x: number, y: number, z: number,
-    w: number, h: number, d: number) {
-    const geometry = this.shapes[shape];
-    const piece = new THREE.Mesh(geometry, this.material);
-    piece.position.set(x, y, z);
-    piece.scale.set(w, h, d);
-    piece.userData.color = color;
-    if (!this.batches.has(geometry)) this.batches.set(geometry, []);
-    this.batches.get(geometry)!.push(piece);
-    return piece.rotation;
-  }
-
-  private readonly material = new THREE.MeshStandardMaterial({ roughness: 0.55 });
-  private box = this.part.bind(this, 'box');
-  private soft = this.part.bind(this, 'soft');
-  private ball = this.part.bind(this, 'ball');
-  private round = this.part.bind(this, 'round');
-
+class KitchenFurniture extends Furniture {
   build(arena: ArenaMap, root: THREE.Group, lounge: RectObstacle) {
     this.adjoiningRooms(arena.width, arena.height, lounge);
     this.room(arena.width);
@@ -259,17 +231,7 @@ class KitchenFurniture {
         case 'baking': this.cart(o, x, z); break;
       }
     }
-    for (const [geo, items] of this.batches) {
-      const mesh = new THREE.InstancedMesh(geo, this.material, items.length);
-      items.forEach((p, i) => {
-        p.updateMatrix();
-        mesh.setMatrixAt(i, p.matrix);
-        mesh.setColorAt(i, new THREE.Color(p.userData.color));
-      });
-      mesh.castShadow = mesh.receiveShadow = true;
-      root.add(mesh);
-    }
-    this.batches.clear();
+    this.finish(root);
   }
 
   // The kitchen is a tiled inset in a larger continuous oak floor. Furniture
@@ -394,14 +356,6 @@ class KitchenFurniture {
     this.soft(oak, cx, 82, 44, 252, 10, 36);
     this.plant(cx - 84, 87, 48);
     this.plant(cx + 84, 87, 48);
-  }
-
-  private plant(x: number, y: number, z: number) {
-    this.part('bowl', coral, x, y + 10, z, 30, 20, 30);
-    this.round(walnut, x, y + 20, z, 26, 2, 26);
-    for (let i = -2; i <= 2; i++) {
-      this.ball(i % 2 ? 0x55974a : 0x8bbb42, x + i * 7, y + 34 - i * i * 2, z + i % 2 * 6, 13, 35, 11).z = -i * 0.54;
-    }
   }
 
   private tallCabinet(x: number, z: number, fridge: boolean) {

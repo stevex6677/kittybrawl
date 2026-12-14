@@ -54,6 +54,7 @@ export interface FeederPlacement {
 export type ArenaSize = 'small' | 'medium';
 
 export interface ArenaMap {
+  bath?: { mats: (Vec2 & {w:number; h:number})[]; sources: Vec2[]; dryers: Vec2[] };
   size: ArenaSize;
   id: string;
   name: string;
@@ -376,9 +377,12 @@ export interface InputSettingsBundle {
   players: PlayerBindings[];
 }
 
-export type KitchenKind = 'pan' | 'plate' | 'bowl';
+export type KitchenKind = 'dryer' | 'pan' | 'plate' | 'bowl';
 
 export interface KitchenItem {
+  charge?: number;
+  blow?: 'self' | 'out';
+  waitForRelease?: boolean;
   kind: KitchenKind;
   home: Vec2;
   homeZ: number;
@@ -398,6 +402,7 @@ export interface KitchenItem {
 }
 
 export interface PlayerState {
+  bath?: ReturnType<typeof import('./bathroom').bathState>;
   kitchenItem: KitchenItem | null;
   itemFollowThrough: number;
   rangedLabel?: string;
@@ -859,6 +864,7 @@ export interface DartProjectile {
   /** Cumulative mid-flight homing angle applied so far (radians) */
   homingTurnedRad: number;
   precision: boolean;
+  powerShot?: boolean;
   distanceTraveled: number;
   maxRange: number;
   damage: number;

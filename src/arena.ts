@@ -130,7 +130,77 @@ export const ARENA_MAPS: ArenaMap[] = [
     ],
   },
   kitchen('small'),
+  bathroom('small'),
 ];
+
+function bathroom(size: ArenaMap['size']): ArenaMap {
+  const s = size === 'small' ? 1 : Math.SQRT2;
+  const width = ARENA_WIDTH * s,
+    height = ARENA_HEIGHT * s;
+  const obstacles = outerWalls(width, height);
+  function place(prop: string, x: number, y: number, w: number, h: number, top?: number) {
+    obstacles.push({
+      prop,
+      x: x - w / 2,
+      y: y - h / 2,
+      w,
+      h,
+      kind: top ? 'crate' : 'wall',
+      jumpable: !!top,
+      surfaceHeight: top,
+    });
+  }
+  place('shower', 135, 140, 210, 220);
+  place('washer', 315, 100, 126, 134, 96);
+  place('linen', 433, 90, 96, 118);
+  place('vanity', width - 283, 100, 388, 136, 78);
+  place('bath', 130, 486 * s, 172, 312, 56);
+  place('toilet', width - 108, 403 * s, 130, 165, 49);
+  place('hamper', 760 * s, 535 * s, 105, 96, 64);
+  place('bench', 433 * s, 428 * s, 172, 90, 45);
+  const spawns = [
+    [295, 350],
+    [420, 230],
+    [532, 610],
+    [182, 741],
+    [464, 785],
+  ].flatMap(([x, y]) => [
+    { x: x * s, y: y * s },
+    { x: width - x * s, y: y * s },
+  ]);
+  // Fixed-size fixtures take up a larger fraction of Small. Size mats against
+  // the remaining floor so both layouts have about 30% dry floor space.
+  const matScale = s * (size === 'small' ? 0.9 : 0.98);
+  const mats = [
+    [384, 562, 304, 154],
+    [1200 - 309 / s, 72 + 176 / s, 391, 144],
+    [898, 713, 422, 195],
+    [300, 255, 320, 136],
+    [491, 760, 310, 147],
+  ].map(([x, y, w, h]) => ({ x: x * s, y: y * s, w: w * matScale, h: h * matScale }));
+  return {
+    id: 'bathroom',
+    name: 'Bubble Bathroom',
+    size,
+    width,
+    height,
+    obstacles,
+    spawns,
+    facing: spawns.map((p) => (p.x < width / 2 ? 0 : Math.PI)),
+    feeder: { pos: { x: width / 2, y: 54 }, facingAngle: Math.PI / 2 },
+    bath: {
+      mats,
+      sources: [
+        { x: 266, y: 487 * s },
+        { x: width - 283, y: 224 },
+      ],
+      dryers: [
+        { x: 356 * s, y: 703 * s },
+        { x: 847 * s, y: 365 * s },
+      ],
+    },
+  };
+}
 
 function kitchen(size: ArenaMap['size']): ArenaMap {
   const medium = size === 'medium';
@@ -278,8 +348,9 @@ function mediumLivingRoom(base: ArenaMap): ArenaMap {
   };
 }
 
-const [livingRoom, smallKitchen] = ARENA_MAPS;
+const [livingRoom, smallKitchen, smallBath] = ARENA_MAPS;
 const variants = new Map<string, ArenaMap[]>([
+  [smallBath.id, [smallBath, bathroom('medium')]],
   [smallKitchen.id, [smallKitchen, kitchen('medium')]],
   [livingRoom.id, [livingRoom, mediumLivingRoom(livingRoom)]],
 ]);

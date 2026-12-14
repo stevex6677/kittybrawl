@@ -166,6 +166,7 @@ const KITCHEN: ArenaTheme = {
 const THEMES: Record<string, ArenaTheme> = {
   courtyard: LIVING_ROOM,
   kitchen: KITCHEN,
+  bathroom: KITCHEN,
 };
 
 export function themeForArena(arenaId: string): ArenaTheme {

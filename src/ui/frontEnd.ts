@@ -2020,7 +2020,8 @@ export class FrontEnd {
         ? `M${edge} ${opening} V${cutout.y} H${cutout.w} V${bottom} H${right} V${opening}`
         : `M${edge} ${opening} V${bottom} M${right} ${opening} V${bottom}`;
       const floor = `
-        <path d="M${edge} ${edge} H${right} V${bottom} ${cutout ? `H${cutout.w} V${cutout.y}` : ''} H${edge} Z" fill="#ffdaaa"/>
+        <path d="M${edge} ${edge} H${right} V${bottom} ${cutout ? `H${cutout.w} V${cutout.y}` : ''} H${edge} Z" fill="${arena.bath ? '#b5ede8' : '#ffdaaa'}"/>
+        ${arena.bath?.mats.map(m=>`<rect x="${m.x-m.w/2}" y="${m.y-m.h/2}" width="${m.w}" height="${m.h}" rx="20" fill="#ffc18b"/>`).join('') ?? ''}
         <path d="M${edge} ${opening} V${edge} H${right} V${opening} ${cutout ? '' : `M${edge} ${bottom} H${right}`}"
           fill="none" stroke="#654667" stroke-width="18"/>
         <path d="${perimeter}" fill="none" stroke="#ffbf55" stroke-width="10" stroke-dasharray="22 12"/>`;

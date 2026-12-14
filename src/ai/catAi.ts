@@ -1,4 +1,5 @@
-import { DISH_RANGE_MULT, heldDish, nearestKitchenItem } from '../kitchenItems';
+import { BATH, slippery, windBlocked, waterCharge } from '../bathroom';
+import { DISH_RANGE_MULT, heldDish, nearestKitchenItem, pickupTarget } from '../kitchenItems';
 import { getJumpableSurfaceAt, outsideArena } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
 import {
@@ -433,6 +434,55 @@ export class CatAiBrain {
       };
     }
 
+    if (me.bath && engine.arena.bath && !me.skillActive && !me.skillPending) {
+      const canPush =
+        bestDist < BATH.aiPushRange &&
+        Math.abs(me.z - opp.z) < BATH.windHeight &&
+        !windBlocked(engine.arena, me, opp.pos, opp.z);
+      const dryer = me.kitchenItem;
+      if (dryer?.kind === 'dryer') {
+        if (dryer.waitForRelease) return this.emptyFrame();
+        if (me.bath.wet) return { ...this.emptyFrame(), meleeHeld: true };
+        if (canPush) {
+          const dir = normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
+          return this.applyHissteriaAdaptation(me, prof, {
+            ...this.emptyFrame(),
+            directMoveVector: dir,
+            aimVector: dir,
+            meleeHeld: true,
+          });
+        }
+        return { ...this.emptyFrame(), dartPressed: true };
+      }
+      const nearest = (points: Vec2[]) => [...points].sort((a, b) => dist(me.pos, a) - dist(me.pos, b))[0];
+      const ready = engine.kitchenItems.filter((d) => d.state === 'ready');
+      const goal = nearest(ready.map((d) => d.pos));
+      const approach = (point: Vec2, radius: number) => {
+        const lead = slippery(engine.arena, me) ? BATH.aiStopLead : 0;
+        if (Math.hypot(point.x - me.pos.x - lead * me.selfVel.x, point.y - me.pos.y - lead * me.selfVel.y) < radius)
+          return this.emptyFrame();
+        return this.applyHissteriaAdaptation(
+          me,
+          prof,
+          this.moveTowardGoal(engine, me, opp, point, dt, {
+            allowFurniture: !!ready.find((d) => d.pos === point && d.z > 0),
+          })
+        );
+      };
+      if (
+        goal &&
+        ((me.bath.wet >= BATH.aiDryThreshold && dist(me.pos, goal) < BATH.aiSeekRange) ||
+          (canPush && dist(me.pos, goal) < BATH.aiGrabRange))
+      ) {
+        const pickup = this.faceAndPickUp(engine, me, prof);
+        if (pickup) return pickup;
+        return approach(goal, 30);
+      }
+      if (me.springs === 0 || (me.springs === 1 && bestDist > BATH.windRange)) me.bath.seekingWater = true;
+      if (me.springs >= BATH.capacity || (me.springs > 0 && bestDist < reach)) me.bath.seekingWater = false;
+      if (me.bath.seekingWater) return approach(nearest(engine.arena.bath.sources), BATH.refillRadius * 0.7);
+    }
+
     // Check immediate threats (incoming springs, falling hairballs, Mocha slam, Hana's red dot)
     const dodge = this.evaluateImmediateDodge(engine, me, opp, prof);
 
@@ -499,6 +549,17 @@ export class CatAiBrain {
       });
     }
 
+    // Track the opponent during a long shot. Urgent dodges still take priority.
+    if (me.bath && me.springHoldTime > 0 && !me.kitchenItem) {
+      const hold = me.springs >= BATH.power.cost && waterCharge(me) < 1 && !inReach;
+      if (!hold) this.springHesitationTimer = randRange(prof.springPauseMin, prof.springPauseMax);
+      return this.applyHissteriaAdaptation(me, prof, {
+        ...this.emptyFrame(),
+        aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y),
+        dartHeld: hold,
+      });
+    }
+
     // Easy AI brief casual breather when not in melee range or eating/healing
     if (
       this.breatherTimer > 0 &&
@@ -516,16 +577,14 @@ export class CatAiBrain {
 
     // Use the same Paw pickup and ranged throw as a human. Never spend a
     // dish turn trying to swipe, or drop the pan to fire an unavailable spring.
-    if (engine.kitchenItems.length && !me.skillActive && (me.jumpPhase === 'grounded' || me.jumpPhase === 'land') &&
+    if (!me.bath && engine.kitchenItems.length && !me.skillActive && (me.jumpPhase === 'grounded' || me.jumpPhase === 'land') &&
         me.meleePhase === 'idle' && me.hitstunTimer <= 0 && me.dashTimer <= 0) {
-      const nearby = me.kitchenItem ? null : nearestKitchenItem(engine.arena, engine.kitchenItems, me);
-      if (nearby && me.itemFollowThrough <= 0) {
-        return { ...this.emptyFrame(), meleePressed: true };
-      }
+      const pickup = this.faceAndPickUp(engine, me, prof);
+      if (pickup) return pickup;
       const dish = heldDish(me);
       const range = engine.config.dartRange * DISH_RANGE_MULT;
       // Stay on the ledge through pickup, windup and recovery while a shot is available.
-      if ((dish || me.kitchenItem?.rackAccess || nearby?.rackAccess) &&
+      if ((dish || me.kitchenItem?.rackAccess) &&
           bestDist < range && hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {
         return this.applyHissteriaAdaptation(me, prof, {
           ...this.emptyFrame(), aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y),
@@ -1613,7 +1672,10 @@ export class CatAiBrain {
     }
 
     // B. Lead-aimed Toy Spring shot at opponent (Smart AI saves its last spring for cleaner shots)
-    const maxSpringDist =
+    const charge = me.bath && this.difficulty === 'smart' && me.springs >= BATH.power.cost &&
+      dOpp > engine.config.dartRange * BATH.power.aiMinRange && me.jumpPhase === 'grounded' &&
+      !me.skillActive && !frame.dashPressed && !frame.jumpPressed;
+    const maxSpringDist = charge ? engine.config.dartRange * BATH.power.range :
       this.difficulty === 'smart' && me.springs === 1 && !opp.isEating && !opp.isHealing
         ? engine.config.dartRange * 0.76
         : engine.config.dartRange * 0.94;
@@ -1622,7 +1684,7 @@ export class CatAiBrain {
       dOpp <= maxSpringDist &&
       hasClearCombatLOS(engine.arena, me.pos, opp.pos)
     ) {
-      const travelTime = dOpp / Math.max(150, engine.config.dartSpeed);
+      const travelTime = dOpp / Math.max(150, engine.config.dartSpeed * (me.bath ? BATH.jetSpeedScale : 1));
       const lead = Math.min(0.45, travelTime * prof.leadFactor);
       const predPos = {
         x: opp.pos.x + opp.vel.x * lead,
@@ -1632,8 +1694,9 @@ export class CatAiBrain {
       if (rawAim) {
         frame.aimVector = rotateVec(rawAim, this.aimNoiseAngle);
         frame.dartPressed = true;
-        frame.dartHeld = false;
-        this.springHesitationTimer = randRange(prof.springPauseMin, prof.springPauseMax);
+        frame.dartHeld = !!charge;
+        if (charge) frame.directMoveVector = null;
+        else this.springHesitationTimer = randRange(prof.springPauseMin, prof.springPauseMax);
       }
     }
 
@@ -1785,6 +1848,20 @@ export class CatAiBrain {
       dartPressed: false,
       dartHeld: false,
     };
+  }
+
+  private faceAndPickUp(engine: GameEngine, me: PlayerState, prof: AiProfile): PlayerControlFrame | null {
+    if (me.kitchenItem || me.itemFollowThrough > 0) return null;
+    if (nearestKitchenItem(engine.arena, engine.kitchenItems, me)) {
+      return { ...this.emptyFrame(), meleePressed: true };
+    }
+    const nearby = nearestKitchenItem(engine.arena, engine.kitchenItems, me, null);
+    if (!nearby) return null;
+    const target = pickupTarget(nearby);
+    return this.applyHissteriaAdaptation(me, prof, {
+      ...this.emptyFrame(),
+      aimVector: normalize(target.x - me.pos.x, target.y - me.pos.y),
+    });
   }
 
   private applyHissteriaAdaptation(
