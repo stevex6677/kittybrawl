@@ -1,5 +1,7 @@
+import { BATH } from '../bathroom';
 import { RUNOFF } from '../arena';
 import * as THREE from 'three';
+import { BREEDS } from '../render/cat';
 import { computeView, View } from '../render/view';
 import { ArenaMap, GameConfig, PlayerState } from '../types';
 import { skillWantsFullRoomCamera } from '../skills';
@@ -310,7 +312,7 @@ export class ObliqueOrthoCameraRig {
           p.breed === 'didi' ||
           p.breed === 'yolo' ||
           p.breed === 'momo';
-        const baseOverhead = alive ? (isGlbCat ? 98 : 88) : 52;
+        const baseOverhead = p.bath ? BATH.statusHeight * BREEDS[p.breed].scale : alive ? (isGlbCat ? 98 : 88) : 52;
         const baseTopH = p.groundZ + baseOverhead;
         const fullTopH = p.z + baseOverhead;
         if (baseTopH > maxBaseTopHeight) maxBaseTopHeight = baseTopH;

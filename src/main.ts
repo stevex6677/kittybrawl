@@ -2,6 +2,7 @@ import './style.css';
 import './storageMigration'; // must stay first: renames legacy localStorage keys before anything reads them
 import { AiManager } from './ai';
 import { SoundEffects } from './audio';
+import { waterCharge } from './bathroom';
 import { GESTURE_CONTROL_ENABLED, loadConfig } from './config';
 import { GameEngine } from './engine';
 import { GestureController, PracticeSandbox } from './input/gesture';
@@ -84,7 +85,11 @@ function syncPhoneFeedback(): void {
       hp,
       maxHp,
       skillMeter,
-      skillReady,
+      skillReady: skillReady && p?.kitchenItem?.kind !== 'dryer',
+      water: phase === 'playing' && p?.bath ? p.springs : undefined,
+      waterReady: phase === 'playing' && !!p && waterCharge(p) === 1,
+      dryerSeconds: phase === 'playing' && p?.kitchenItem?.kind === 'dryer'
+        ? Math.ceil(p.kitchenItem.charge!) : undefined,
       alive,
       phase,
     });

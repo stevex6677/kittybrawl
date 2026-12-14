@@ -31,6 +31,7 @@ const DEFAULT_VOLUMES: AudioVolumes = { master: 0.9, music: 0.55, sfx: 0.8, voic
 /** Per-arena floor surface, music track and ambience loop */
 const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: string }> = {
   courtyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
+  bathroom: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
   kitchen: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
   bedroom: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
 };
@@ -346,8 +347,14 @@ export class SoundEffects implements SoundHooks {
     this.duck(3, 0.18);
   };
 
-  public onDartThrow = (ev: SoundEvent): void => {
+  public onWaterReady = (): void => {
+    if (this.ensureContext() && this.ctx) synth.waterReady(this.ctx, this.groups.sfx);
+  };
+
+  public onDartThrow = (ev: SoundEvent, powerShot = false): void => {
     if (!this.ensureContext()) return;
+    if (powerShot && this.ctx) return synth.powerSplash(this.ctx, this.groups.sfx);
+    if (this.arenaId === 'bathroom' && this.ctx) return synth.splash(this.ctx,this.groups.sfx);
     this.playOr('sfx/combat/spring-throw', { x: ev.x, volume: 0.7 }, synth.springThrow);
   };
 
@@ -387,6 +394,8 @@ export class SoundEffects implements SoundHooks {
       this.duck(3, 0.2);
     } else if (cause === 'dish') {
       // The ceramic break is played once by the item's impact.
+    } else if (cause === 'spring' && this.arenaId === 'bathroom') {
+      this.playOr('sfx/combat/balloon-burst', {x:ev.x, volume:.48,rate:1.45},synth.splash);
     } else if (cause === 'spring') {
       this.playOr('sfx/combat/spring-hit', { x: ev.x }, synth.hit);
     } else if (cause === 'hiss') {
@@ -797,6 +806,49 @@ export class SoundEffects implements SoundHooks {
   // Per-frame state: music choice, intensity, ambience
   // ---------------------------------------------------------------------------
 
+  private dryerStop?: () => void;
+
+  private updateDryer(ctx: AudioContext, running: boolean) {
+    if (!running) {
+      this.dryerStop?.();
+      this.dryerStop = undefined;
+      return;
+    }
+    if (this.dryerStop) return;
+    const fan = ctx.createOscillator(),
+      noise = ctx.createBufferSource();
+    const buffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    noise.buffer = buffer;
+    noise.loop = true;
+    const filter = ctx.createBiquadFilter(),
+      gain = ctx.createGain(),
+      motor = ctx.createGain();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1350;
+    motor.gain.value = 0.12;
+    fan.connect(motor).connect(gain);
+    noise.connect(filter).connect(gain);
+    gain.connect(this.groups.sfx);
+    const t = ctx.currentTime;
+    gain.gain.setValueAtTime(0, t).linearRampToValueAtTime(0.16, t + 0.09);
+    fan.frequency.setValueAtTime(95, t).exponentialRampToValueAtTime(310, t + 0.15);
+    noise.start();
+    fan.start();
+    this.dryerStop = () => {
+      const t = ctx.currentTime;
+      gain.gain.cancelScheduledValues(t);
+      gain.gain.setValueAtTime(gain.gain.value, t);
+      gain.gain.linearRampToValueAtTime(0, t + 0.18);
+      fan.frequency.cancelScheduledValues(t);
+      fan.frequency.setValueAtTime(fan.frequency.value, t);
+      fan.frequency.exponentialRampToValueAtTime(80, t + 0.18);
+      noise.stop(t + 0.2);
+      fan.stop(t + 0.2);
+    };
+  }
+
   private lastWinner: GameEngine['winnerId'] = null;
 
   public update(engine: GameEngine): void {
@@ -806,6 +858,8 @@ export class SoundEffects implements SoundHooks {
     }
     if (!this.ctx || !this.lib?.isReady) return;
     this.arenaId = engine.arena.id;
+    this.updateDryer(this.ctx,!!engine.arena.bath && !engine.paused && engine.winnerId===null &&
+      engine.players.some(p=>p.kitchenItem?.blow));
     const arena = ARENA_AUDIO[this.arenaId];
 
     // Music: menu theme while paused, arena battle track during a round, silence after a KO

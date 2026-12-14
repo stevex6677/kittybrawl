@@ -178,6 +178,7 @@ const BEDROOM: ArenaTheme = {
 const THEMES: Record<string, ArenaTheme> = {
   courtyard: LIVING_ROOM,
   kitchen: KITCHEN,
+  bathroom: KITCHEN,
   bedroom: BEDROOM,
 };
 

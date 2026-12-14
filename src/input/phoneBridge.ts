@@ -179,6 +179,9 @@ export class PhoneControllerBridge {
       feedback.skillReady ? 1 : 0,
       feedback.alive ? 1 : 0,
       feedback.phase,
+      feedback.water,
+      feedback.waterReady,
+      feedback.dryerSeconds,
     ].join('|');
     if (key === entry.lastFeedbackKey) return;
 
