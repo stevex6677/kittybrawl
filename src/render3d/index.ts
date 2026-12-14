@@ -419,7 +419,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     );
 
     // Update active 3D arena props, zero-CPU GPU ambient motes, Plush Cats, and 3D Props/VFX!
-    this.activeArenaScene.update(this.time);
+    this.activeArenaScene.update(this.time, engine);
     this.ambientMotes.update(this.time, dpr);
 
     const count = engine.players.length;

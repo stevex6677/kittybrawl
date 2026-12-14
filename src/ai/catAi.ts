@@ -1,6 +1,6 @@
 import { BATH, slippery, windBlocked, waterCharge } from '../bathroom';
-import { heldDish, itemRangeMult, nearestKitchenItem, pickupTarget } from '../kitchenItems';
-import { getJumpableSurfaceAt, outsideArena } from '../arena';
+import { heldDish, itemRangeMult, nearestKitchenItem, nearestOpenedCan, pickupTarget } from '../kitchenItems';
+import { getElevationRangeMult, getJumpableSurfaceAt, outsideArena } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
 import {
   BUNNY_KICK,
@@ -581,9 +581,23 @@ export class CatAiBrain {
         me.meleePhase === 'idle' && me.hitstunTimer <= 0 && me.dashTimer <= 0) {
       const pickup = this.faceAndPickUp(engine, me, prof);
       if (pickup) return pickup;
+      // Eat a held Cat Can when hurt or hungry and safely out of claw range!
+      if (me.kitchenItem?.kind === 'can' && me.kitchenItem.state === 'held' &&
+          (me.hp / Math.max(1, me.maxHp) < 0.72 || me.energy / Math.max(1, me.maxEnergy) < 0.5) &&
+          bestDist > 135) {
+        return { ...this.emptyFrame(), meleeHeld: true };
+      }
+      // Or lick a popped-open Cat Can on the floor/furniture when nearby and needing recovery.
+      if (!me.kitchenItem && (me.hp / Math.max(1, me.maxHp) < 0.8 || me.energy / Math.max(1, me.maxEnergy) < 0.6) &&
+          bestDist > 125 && nearestOpenedCan(engine.arena, engine.kitchenItems, me)) {
+        return { ...this.emptyFrame(), meleeHeld: true };
+      }
       const dish = heldDish(me);
       const isPillow = dish?.kind === 'pillow';
-      const range = engine.config.dartRange * itemRangeMult(dish?.kind ?? 'plate');
+      const range =
+        engine.config.dartRange *
+        itemRangeMult(dish?.kind ?? 'plate') *
+        getElevationRangeMult(me.z);
       // Stay on the ledge through pickup, windup and recovery while a shot is available.
       // For pillows, throw at mid/long range and let normal close-range melee whack foes up close!
       const wantPillowThrow = isPillow && bestDist > engine.meleeRangeOf(me) + 32 && bestDist < range;

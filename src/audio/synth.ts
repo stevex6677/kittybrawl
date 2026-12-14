@@ -593,4 +593,57 @@ export const synth = {
     tone(ctx, out, 'sine', 523.25, 490, 0.16, 0.09, 0.16);
     tone(ctx, out, 'triangle', 320, 110, 0.26, 0.05, 0.04);
   },
+
+  /** Juicy elastic hammock trampoline launch "BOIIING!" */
+  trampolineBounce(ctx: AudioContext, out: Out): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const wobble = ctx.createOscillator();
+    const wobbleDepth = ctx.createGain();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(380, now + 0.34);
+    wobble.frequency.setValueAtTime(22, now);
+    wobbleDepth.gain.setValueAtTime(55, now);
+    wobbleDepth.gain.exponentialRampToValueAtTime(4, now + 0.32);
+    wobble.connect(wobbleDepth);
+    wobbleDepth.connect(osc.frequency);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    wobble.start(now);
+    osc.stop(now + 0.36);
+    wobble.stop(now + 0.36);
+    noiseBurst(ctx, out, 0.12, 'bandpass', 520, 1450, 0.08);
+  },
+
+  /** Plush fabric rustle + zip when diving into a Cat Tunnel */
+  tunnelEnter(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.16, 'bandpass', 420, 1300, 0.14, 1.3);
+    tone(ctx, out, 'sine', 260, 480, 0.12, 0.07);
+  },
+
+  /** Playful cartoon pop + whoosh when bursting out of a Cat Tunnel */
+  tunnelExit(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 310, 740, 0.11, 0.11);
+    noiseBurst(ctx, out, 0.14, 'bandpass', 720, 1950, 0.11, 1.4, 0.02);
+  },
+
+  /** Heavy metallic tin-can bonk when a thrown Cat Can strikes an enemy */
+  canBonk(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'triangle', 420, 155, 0.16, 0.22);
+    tone(ctx, out, 'sine', 920, 560, 0.13, 0.12, 0.01);
+    noiseBurst(ctx, out, 0.09, 'bandpass', 1200, 380, 0.16, 1.1);
+  },
+
+  /** Crisp metal pull-tab pop when a missed Cat Can lands and opens on the floor */
+  canPopOpen(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 680, 1120, 0.07, 0.11);
+    tone(ctx, out, 'triangle', 320, 180, 0.1, 0.09, 0.03);
+    noiseBurst(ctx, out, 0.08, 'highpass', 1600, 900, 0.08, 1.4, 0.02);
+  },
 };

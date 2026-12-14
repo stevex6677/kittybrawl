@@ -1,5 +1,5 @@
-/** Cosmetic theme defaults for the living room and kitchen. */
-export type BackdropStyle = 'livingroom' | 'kitchen';
+/** Cosmetic theme defaults for the living room, kitchen, and playground. */
+export type BackdropStyle = 'livingroom' | 'kitchen' | 'playground';
 export type FloorStyle = 'hardwood' | 'checker';
 /** Look of the arena's outer boundary walls */
 export type PerimeterStyle = 'wainscot' | 'cabinet';
@@ -163,6 +163,55 @@ const KITCHEN: ArenaTheme = {
   night: false,
 };
 
+const PLAYGROUND: ArenaTheme = {
+  backdrop: 'playground',
+  skyTop: '#fce4c0',
+  skyBottom: '#f2cfa0',
+
+  floorStyle: 'hardwood',
+  floorBase: '#e8ca9c',
+  floorAlt: '#edd1a8',
+  floorGrout: '#c59d6d',
+  floorAccent: '#f27d65',
+  floorDetail: '#6ac6b6',
+
+  perimeterStyle: 'wainscot',
+  furnitureStyle: 'sofa',
+  wallTop: '#fff8ec',
+  wallTopDark: '#f0dec2',
+  wallFront: '#fcf1df',
+  wallFrontDark: '#e8c494',
+  wallTrim: '#ffffff',
+  furnitureMain: '#f27d65',
+  furnitureDark: '#d25f49',
+  furnitureAccent: '#f7cf65',
+
+  pillarStyle: 'cattree',
+  pillarTop: '#fff6e5',
+  pillarFront: '#e3c89a',
+  pillarFrontDark: '#c2935e',
+  pillarBand: '#6ac6b6',
+  pillarGlow: false,
+  glowColor: '#fff4d4',
+  glowRgb: '255,240,196',
+
+  crateStyle: 'box',
+  crateTop: '#d7a670',
+  crateFront: '#c69058',
+  crateDark: '#87583b',
+  crateMetal: '#f6e6c4',
+
+  castShadow: 'rgba(84, 52, 34, 0.28)',
+  ambient: 'dust',
+  ambientColors: ['#fff4d4', '#ffe49e', '#ffffff'],
+  sunRgb: '255,236,192',
+  sunStrength: 0.24,
+  vignette: 0.26,
+  mistRgb: '220,244,255',
+  night: false,
+  lightShafts: true,
+};
+
 const BEDROOM: ArenaTheme = {
   ...LIVING_ROOM,
   skyTop: '#f8dfd0',
@@ -178,6 +227,7 @@ const BEDROOM: ArenaTheme = {
 const THEMES: Record<string, ArenaTheme> = {
   courtyard: LIVING_ROOM,
   kitchen: KITCHEN,
+  playground: PLAYGROUND,
   bathroom: KITCHEN,
   bedroom: BEDROOM,
 };
