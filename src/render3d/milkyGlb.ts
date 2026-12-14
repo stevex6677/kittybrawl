@@ -31,8 +31,9 @@ export const MILKY_KO_LIFT = 0.2 * MILKY_LOCAL_SCALE;
  *   (`jaw`, `nose`, `ear_01_L/R` -> `ear_02_L/R`); tail `tail_01..07` on the pelvis.
  * - Front legs `front_scapula / upperarm / forearm / paw / toe` on `spine_05`; hind legs
  *   `hind_thigh / shin / foot / toe` on the pelvis. `_L` = cat's left (-Z).
- * - Clips: `sit_idle` (5 s loop), `walk` / `trot` / `gallop` (in-place loops, played back by
- *   distance), `swat_L` / `swat_R` (0.4 s, scrubbed by the scratch progress).
+ * - Clips: `sit_down` (0.45 s, scrubbed in both directions), `sit_idle` (5 s loop),
+ *   `walk` / `trot` / `gallop` (in-place loops, played back by distance),
+ *   `swat_L` / `swat_R` (0.4 s, scrubbed by the scratch progress).
  */
 export const MILKY_PROFILE: QuadrupedGlbProfile = {
   id: 'milky',
@@ -42,19 +43,20 @@ export const MILKY_PROFILE: QuadrupedGlbProfile = {
   // Rich dark charcoal-slate grey mackerel tabby coat matching Milky's real photos
   albedoLift: [0.88, 0.9, 0.94],
   roughness: 0.86,
-  normalScale: 0.9,
+  useRoughnessMap: true,
+  normalScale: 0.8,
   bodyPivotY: 0.6,
-  // Procedural upright sit, still used for the seated Hairball Storm and while blending into the
-  // keyframed `sit_idle` loop (which takes over once she has sat down)
+  // Keep the procedural Hairball Storm and grooming poses close to the baked sit
+  // (0.383 pelvis drop, wrists 0.06 either side of center).
   sitPitch: 0.98,
-  sitDrop: 0.3,
+  sitDrop: 0.38,
   sitHindLift: 0.01,
   sitUpright: {
-    frontPawHalfGap: 0.05,
+    frontPawHalfGap: 0.06,
     frontPawAhead: 0.04,
     spineCurl: 0.3,
     headDown: 0.2,
-    hindForward: 0.12,
+    hindForward: 0.105,
     tailRadius: 0.25,
     tailFloorY: 0.035,
     tailCenterX: 0.1,
@@ -67,6 +69,7 @@ export const MILKY_PROFILE: QuadrupedGlbProfile = {
   noseOffset: [-0.01, 0.035, 0.0],
   clips: {
     sit: 'sit_idle',
+    sitDown: 'sit_down',
     gaits: [
       { name: 'walk', stride: 0.3438, speed: 0.4911 },
       { name: 'trot', stride: 0.5435, speed: 1.3043 },

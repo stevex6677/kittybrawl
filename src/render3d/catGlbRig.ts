@@ -193,6 +193,8 @@ export interface QuadrupedGlbProfile {
   albedoLift?: readonly [number, number, number];
   /** Optional roughness override (default 0.82). */
   roughness?: number;
+  /** Retain authored roughness differences between matte fur and glossy eyes. */
+  useRoughnessMap?: boolean;
   /** Optional normalScale override (default 0.55). */
   normalScale?: number;
   /**
@@ -945,6 +947,7 @@ export class QuadrupedGlbRig {
   private disposed = false;
 
   private clonedScene: THREE.Object3D | null = null;
+  private readonly poseMorphs: THREE.Mesh[] = [];
   private readonly raisedFur: THREE.SkinnedMesh[] = [];
   private materials: {
     mat: THREE.MeshStandardMaterial;
@@ -1187,6 +1190,10 @@ export class QuadrupedGlbRig {
     }
 
     for (const mesh of meshes) {
+      const targets = mesh.morphTargetDictionary;
+      if (targets && (targets.Blink !== undefined || targets.SitRelax !== undefined)) {
+        this.poseMorphs.push(mesh);
+      }
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
@@ -1216,8 +1223,7 @@ export class QuadrupedGlbRig {
         // Plush fur is fully dielectric (glTF omits metallicFactor -> defaults to 1, which darkens it)
         cm.metalness = 0.0;
         cm.metalnessMap = null;
-        // Soft matte felt: ignore the baked roughness variation and keep a gentle sheen
-        cm.roughnessMap = null;
+        if (!this.profile.useRoughnessMap) cm.roughnessMap = null;
         cm.roughness = roughness;
         cm.color.setRGB(lr, lg, lb);
         cm.envMapIntensity = 1.0;
@@ -1910,6 +1916,22 @@ export class QuadrupedGlbRig {
       this.updateKo(inp);
     } else {
       this.updateAlive(inp);
+    }
+
+    // Optional authored shape keys. Three applies them in bind space before skinning.
+    for (const mesh of this.poseMorphs) {
+      const { Blink, SitRelax } = mesh.morphTargetDictionary!;
+      const weights = mesh.morphTargetInfluences!;
+      if (SitRelax !== undefined) {
+        weights[SitRelax] = inp.alive ? smoothstep(0.35, 1, inp.sit) : 0;
+      }
+      if (Blink !== undefined) {
+        // Short closing phase, slower reopening. Offset each cat's blink from the others.
+        const t = (inp.time + inp.playerId * 1.7) % 5;
+        weights[Blink] = inp.alive
+          ? smoothstep(2.62, 2.71, t) * (1 - smoothstep(2.75, 2.93, t))
+          : 1;
+      }
     }
 
     // PBR Hurt Flash, Cozy Space Heater Glow & Wet Fur Sheen
@@ -3664,6 +3686,7 @@ export class QuadrupedGlbRig {
     this.disposed = true;
     for (const fur of this.raisedFur) fur.geometry.dispose();
     this.raisedFur.length = 0;
+    this.poseMorphs.length = 0;
     for (const entry of this.materials) {
       entry.mat.dispose();
     }

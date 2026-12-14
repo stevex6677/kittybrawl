@@ -103,7 +103,7 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ## 3b. Milky v8 — Standard Skeleton + Keyframed Clips (Current In-Game Model)
 
-Since 2026-12, in-game Milky loads **`public/models/milky-anim.glb`** instead of `milky.glb`. The v3 model (§2–3) and its files are kept unchanged: `milky.glb` stays in the repo, and the **Choose Your Cats** card still uses the static `milky-portrait.png`. v8 replaces Tripo's auto-rig with a hand-built cat skeleton and plays **keyframed clips** for sitting, walking/running and the claw swipe. All other states (jump, KO, Hairball Storm, eating, grooming, getting hit…) stay procedural.
+Since 2026-12, in-game Milky loads **`public/models/milky-anim.glb`** instead of `milky.glb`. The v3 model (§2–3) remains in the repo. The **Choose Your Fighter** card uses a 1400×1200 transparent render of v8's seated idle (`milky-portrait.png`, framing in §5). v8 replaces Tripo's auto-rig with a hand-built cat skeleton and plays **keyframed clips** for sitting, walking/running and the claw swipe. All other states (jump, KO, Hairball Storm, eating, grooming, getting hit…) stay procedural.
 
 ### Why a new mesh and skeleton
 
@@ -112,6 +112,16 @@ Stress poses (sit, paw at head height, standing on the hind legs, 60° head turn
 1. **Concept** (Nano Banana via agy): Milky standing in a neutral rig pose with all four legs apart, front-3/4 view. Kept in `references/cats/milky/concepts/v8/`.
 2. **Tripo HD v3.5** image-to-model (`face_limit` 50,000, 4K PBR), task `01a26774-36b5-79fb-ab4b-9cce5075d999`, model `01a26775-3035-7111-95d5-c8c4cbd897b1`.
 3. **Rest pose** (`scripts/v8_01_rest_pose.py`): faces +X, seams welded (27,640 → 24,032 vertices), torso fitted level, ear tips scaled to `z = 0.92` (same height as v3, so `localScale` stays 47), and the head straightened iteratively (42.6° → 0.09°). The GLB therefore needs no `rotY` / `offsetZ` / `headRestYaw`.
+
+### Surface and face refinement
+
+The first v8 mesh had raised strips under the chin and on the chest, visible even with a plain material. The refined mesh uses a 0.006-unit voxel remesh, smoothing and reduction to 68,000 body triangles. The coat was baked onto new UVs. The facial landmarks from `concepts/ref_photo_face.jpg` were aligned to the seated model to preserve Milky’s eye shape, color and muzzle. The cheek and neck contours are centered under the eyes. The seated correction also centers the shoulders above the front paws. The latest pass adds local subdivisions around the eyelids, corneal bulges, nose and muzzle pads. Eighteen tapered whiskers follow the head.
+
+**Coat and eyes.** Generate the strand directions in model space and transform them to the new UV layout. Integrate noise along those directions and use the resulting height field for guard-hair variation and a tangent-space normal map. Keep the iris, pupil and nose free of fur. The 1024² roughness mask lets the eye reflect light while keeping the tabby coat matte. Only profiles with `useRoughnessMap` retain this map at runtime.
+
+**Selection portrait.** The local `references/cats/milky/blender/src/v8/milky_studio.blend` contains the posed mesh, lighting, camera and 900,000 Cycles hair curves. The hair colour comes from the root UV. Short hairs follow the muzzle and brow, with longer guard hairs around the neck. Keep the groom in the offline scene only. Use the separate rig file below for game exports.
+
+The rig uses two optional shape keys. `SitRelax` rounds the shoulders and folded thighs as the pelvis settles. `Blink` closes the eyes after the first glance in the five-second cycle, then opens them more slowly. Both run before skeletal deformation in Three.js.
 
 ### Skeleton (`scripts/02_build_rig.py`, `kb_skeleton.py`)
 
@@ -140,7 +150,8 @@ Each clip is posed every frame with the IK rig, and each deform bone's local tra
 
 | Clip | Length | What it does |
 |---|---|---|
-| `sit_idle` | 5.0 s loop @30 | Upright sit: paws together, tail wrapped on the floor toward the front paws. Two breaths, a long glance left, a short look down-right, a head tilt, one twitch per ear, tail-tip flicks. |
+| `sit_down` | 0.45 s @60 | Fold the hind legs, lower the pelvis by 0.383 units, and step the left and right front paws inward in succession. Rotate the scapulae by −23° (L) and −16° (R) to accommodate the different leg lengths. |
+| `sit_idle` | 5.0 s loop @30 | Upright sit: paws together, tail wrapped on the floor toward the front paws. Two breaths, a long glance left, a short look down-right with the eyes kept level, one twitch per ear, tail-tip flicks. |
 | `walk` | 0.70 s loop @60 | Lateral-sequence walk (HL, FL, HR, FR):<br>• duty 0.64<br>• stride 0.344 model units<br>• heel peel and paw fold-back<br>• scapula swing<br>• hip roll/yaw<br>• tail up with a lagging sway |
 | `trot` | 25/60 s loop @60 | Diagonal trot, duty 0.46, stride 0.544. |
 | `gallop` | 0.30 s loop @60 | Transverse gallop:<br>• duty 0.30, stride 1.0<br>• spine ±7.5° gather/extend<br>• two flight phases<br>• ears back |
@@ -148,15 +159,15 @@ Each clip is posed every frame with the IK rig, and each deform bone's local tra
 
 ### Export (`scripts/06_export.py` + glTF-Transform)
 
-- **Blender export:** IK/pole bones and constraints are removed. Each clip becomes one NLA track and is exported as one glTF animation (sampled at 60 fps). The roughness/metallic map is dropped, since the game overrides roughness and metalness.
-- **Optimize:** `gltf-transform resample` then `meshopt --level medium`. Result: `5.4 MB` (`EXT_meshopt_compression` + `KHR_mesh_quantization`), 27,639 vertices, 48,172 triangles, 4096² base colour + normal.
+- **Blender export:** IK/pole bones and constraints are removed. Each clip becomes one NLA track and is exported as one glTF animation (sampled at 60 fps). Export the two named position morphs with their default weights at zero. Export the roughness mask alongside base colour and normals. The game sets metalness to zero.
+- **Optimize:** `gltf-transform resample --tolerance 0.0000001` then `meshopt --level medium`. The default tolerance removes the small breathing rotations on the five spine bones, making the front paws slide. Result: `8.48 MB` (`EXT_meshopt_compression` + `KHR_mesh_quantization`), 41,969 vertices, 74,412 triangles including whiskers, 4096² base colour and normals.
 
 ### Runtime (`src/render3d/clipLayer.ts`, `catGlbRig.ts`)
 
 `QuadrupedGlbProfile.clips` opts a rig into keyframed clips. The profiles that use it are `MILKY_PROFILE`, `COCO_PROFILE` (§8b), `PICO_PROFILE` (see §9b), `DIDI_PROFILE` (see §10b) and `MOMO_PROFILE` (see §12). All five share one bone list, `STANDARD_CAT_SKELETON` in `src/render3d/standardCatSkeleton.ts` (bone names and procedural leg phases); joint positions, weights and clips are still per cat. The procedural pose is computed first; then `BoneClipLayer` samples the clips' track interpolants (no `AnimationMixer`) and slerps them onto the bones:
 
 - **Locomotion.** The walk/trot/gallop loops share one phase. Each neighbouring pair cross-fades between 15% and 55% of the way from one authored speed to the next. The phase advances by `distance / blended stride`, so planted paws don't skate. The weight is the procedural gait amplitude, which already fades out for jumps, eating, sitting, the Hairball Storm and so on. The turn lean and steering glance are re-applied on top of the clip.
-- **Sitting.** `sit_idle` is weighted by the sit amount, except while moving, eating, grooming, vomiting, airborne or in other skill poses. The procedural upright sit is still used during the 0.27 s sit-down blend and for the seated Hairball Storm.
+- **Sitting.** Scrub `sit_down` by the sit amount in either direction, blending into `sit_idle` from 76% to 100%. Both clips use a 57° pelvis pitch and 18° spine curl. In Blender, plant the wrists at (0.018, ±0.060, 0.085) and solve the legs again for each breath. Grooming and Hairball Storm use the procedural sit with a matching 0.38 drop.
 - **Claw swipe.** `swat_R` / `swat_L` are scrubbed by the 0.36 s scratch progress, with an envelope over the first 8% and last 16%.
   - The striking leg is driven fully.
   - The spine, head and tail are mostly driven, less while running.
@@ -170,7 +181,7 @@ Each clip is posed every frame with the IK rig, and each deform bone's local tra
 
 - **`dev-harness/anim.{html,ts}` + `anim-shot.mjs`** (local): contact sheets of the in-game rig. Rows are states (`stand`, `sit`, `sitdown`, `walk`, `trot`, `gallop`, `swat`, `swatL`, `swatrun`, `vomit`, `eat`, `heal`, `jump`, `ko`); columns are time samples; views are `side` / `q34` / `front` / `game`. The floor grid scrolls with the distance travelled, so foot skating shows up.
 - **Renders:** `references/cats/milky/blender/renders/clip_*.png` (Blender filmstrips) and `renders/game/sheet_*.png` (engine).
-- **Rebuild everything:** `05_clips.py` → `06_export.py` → `gltf-transform resample` + `meshopt` → copy to `public/models/milky-anim.glb`. Gait strides/speeds are printed by `05_clips.py` (`out/milky_v8_clips.json` → `gaits`) and must match `MILKY_PROFILE.clips.gaits`.
+- **Re-export:** Use the local `references/cats/milky/blender/src/v8/milky_v8_refined.blend` with its seven NLA tracks and packed textures, then optimize as above. The original `05_clips.py` and `06_export.py` predate the remesh, new sit clips and shape keys. Gait strides/speeds are printed by `05_clips.py` (`out/milky_v8_clips.json` → `gaits`) and must match `MILKY_PROFILE.clips.gaits`.
 
 ---
 
@@ -253,13 +264,13 @@ HD v3.5 sculpted thick white whisker and eyebrow-whisker strands even though the
 
 > **Avoid glossy fur.** A first pass used the Principled Hair BSDF (roughness `0.35`, coat `0.2`), about 900k 9 mm strands, sheen `0.35`, and full-strength rim lights. Every strand caught a highlight, so the coat read as oily or wet. Real short cat fur is matte. Rejected variants are kept in `references/cats/maodie/blender/variants_vs_maki.png`.
 
-The WebGL harness (`dev-harness/portrait.{html,ts}`) renders the other portraits (exposure `0.95`, `elev = 8`).
+The WebGL harness (`dev-harness/portrait.{html,ts}`) renders the portraits other than Milky and Maodie (exposure `0.95`, `elev = 8`).
 
 **Upright-sit re-render:** all three portraits were re-rendered in the upright sit pose (§5b), with paws at about `y = 0.96` and ear tips at about `y = 0.08` of the frame. The new sit is lower than the old one, and the old framing (`dist = 200`, `ty = 39.5`) cropped the paws.
 
 | Portrait | Renderer | Framing |
 |---|---|---|
-| Milky | WebGL | `dist = 172`, `ty = 28.3` |
+| Milky v8 | Cycles | `DIST = 2.965`, `TY = 0.5165`, `elev = 8`, `FOV = 22`, `t = 0.4` in `sit_idle`, AgX exposure −0.85, 256 samples |
 | Maki | WebGL | `dist = 201`, `ty = 34` |
 | Maodie | Cycles | `DIST = 2.71`, `TY = 0.40`; pose re-exported with `export-pose.mjs`, other settings as in the README |
 
