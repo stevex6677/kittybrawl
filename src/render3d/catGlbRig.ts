@@ -751,6 +751,7 @@ const AIR_HIND = {
 /** Mocha's Scratcher Rampage pose drivers (see `rampageBeats` in skills.ts) */
 export interface RampagePoseInputs {
   kitchen?: KitchenModel['kind'];
+  kitchenVariant?: number;
   toss?: number;
   stand: number;
   draw: number;
@@ -3226,6 +3227,7 @@ export class QuadrupedGlbRig {
     const grip = this.gripModel.copy(S).add(this.vX.set(0.13, -0.17, 0.05));
     const dir = this.gripDir.set(-0.45, 1, 0.38).normalize();
     if (rp.kitchen === 'pan') dir.set(0.35, 0.72, 1).normalize();
+    else if (rp.kitchen === 'pillow') dir.set(0.18, 0.9, 0.42).normalize();
     // Face hints: shouldered/overhead/slam show the face forward/down; swings lead with the face
     const face = this.gripFace.crossVectors(dir, this.zAxis);
 
@@ -3372,14 +3374,16 @@ export class QuadrupedGlbRig {
     }
     if (rp.kitchen) {
       this.hideScratcher();
-      if (this.carried?.kind !== rp.kitchen) {
+      const variant = rp.kitchenVariant ?? 0;
+      if (this.carried?.kind !== rp.kitchen || this.carried.group.userData.variant !== variant) {
         this.carried?.dispose();
-        this.carried = new KitchenModel(rp.kitchen);
+        this.carried = new KitchenModel(rp.kitchen, variant);
+        this.carried.group.userData.variant = variant;
         this.group.add(this.carried.group);
       }
       const model = this.carried.group;
       model.visible = true;
-      model.scale.setScalar(0.88 * rp.hold);
+      model.scale.setScalar((rp.kitchen === 'pillow' ? 0.96 : 0.88) * rp.hold);
       this.positionGrip(model);
       return;
     }

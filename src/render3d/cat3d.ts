@@ -1,4 +1,4 @@
-import { TOSS_RECOVERY, TOSS_WINDUP } from '../kitchenItems';
+import { canMeleeItem, TOSS_RECOVERY, TOSS_WINDUP } from '../kitchenItems';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine, JUMP_CROUCH_DURATION, JUMP_LAND_DURATION, SPRING_AIM_DELAY } from '../engine';
@@ -441,6 +441,7 @@ export class PlushCat3D {
 
   private seenSlashes = new WeakSet<SlashEffect>();
   private scratchActive = false;
+  private scratchIsPillow = false;
   private scratchTimer = 0;
   private scratchSide: -1 | 1 = 1;
   private readonly scratchInfo: ActiveCatScratchInfo = {
@@ -1431,6 +1432,7 @@ export class PlushCat3D {
     this.prevJumpPhase = 'grounded';
     this.jumpAirSmooth = 0;
     this.scratchActive = false;
+    this.scratchIsPillow = false;
     this.scratchTimer = 0;
     this.scratchInfo.active = false;
     this.scratchInfo.emittingClaws = false;
@@ -1651,6 +1653,7 @@ export class PlushCat3D {
         this.scratchSide = this.scratchSide === 1 ? -1 : 1;
       }
       this.scratchActive = true;
+      this.scratchIsPillow = slash.kind === 'pillow';
       // Scratch overrides any finishing throw follow-through
       this.throwActive = false;
       this.throwTimer = 0;
@@ -1663,16 +1666,19 @@ export class PlushCat3D {
       this.scratchTimer += animSimDt;
       if (this.scratchTimer >= SCRATCH_DURATION) {
         this.scratchActive = false;
+        this.scratchIsPillow = false;
         this.scratchTimer = 0;
       }
     } else if (!alive) {
       this.scratchActive = false;
+      this.scratchIsPillow = false;
       this.scratchTimer = 0;
     }
 
     const scratchU = this.scratchActive
       ? clamp01(this.scratchTimer / SCRATCH_DURATION)
       : null;
+    const clawScratchU = this.scratchIsPillow ? null : scratchU;
 
     // -------------------------------------------------------------------------
     // Trigger & Advance Articulated Toy-Spring Throw Action (0.34s, pitcher fling!)
@@ -1776,7 +1782,7 @@ export class PlushCat3D {
     // Scratcher Rampage: standing up, growing huge, holding / swinging / slamming the scratcher
     const rampaging = alive && p.skillActive === 'scratcher-rampage';
     const carried = alive && !p.skillActive && p.bunnyGrabbedBy === null && p.laserHookedBy === null &&
-      !p.isHealing && !p.isEating && throwU === null && (p.kitchenItem?.kind === 'pan' || scratchU === null)
+      !p.isHealing && !p.isEating && throwU === null && ((p.kitchenItem && canMeleeItem(p.kitchenItem.kind)) || scratchU === null)
       ? p.kitchenItem : null;
     const carryRise = finishingToss
       ? THREE.MathUtils.smoothstep(p.itemFollowThrough, 0, TOSS_RECOVERY)
@@ -1861,7 +1867,7 @@ export class PlushCat3D {
     }
     const rawSit = alive ? clamp01(this.sitSpring.pos) : 0;
 
-    const isScratching = scratchU !== null;
+    const isScratching = clawScratchU !== null;
     const isThrowing = throwU !== null;
     const angry = alive && (isScratching || hurt > 0.05);
 
@@ -2137,19 +2143,19 @@ export class PlushCat3D {
       const sSide = this.scratchSide; // +1 = Right paw (+Z), -1 = Left paw (-Z)
       const tSide = this.throwSide;
 
-      if (scratchU !== null) {
-        if (scratchU < 0.14) {
+      if (clawScratchU !== null) {
+        if (clawScratchU < 0.14) {
           // Phase 1: Snappy wind-up / Coil back & rear up on hind paws
-          const w = scratchU / 0.14;
+          const w = clawScratchU / 0.14;
           const easeW = 1 - (1 - w) * (1 - w);
           actionTwistY = -sSide * 0.44 * easeW;
           actionRollX = -sSide * 0.18 * easeW;
           actionPitchZ = 0.25 * easeW;
           lungeForward = -2.4 * easeW;
           strikeIntensity = easeW * 0.55;
-        } else if (scratchU < 0.62) {
+        } else if (clawScratchU < 0.62) {
           // Phase 2: Explosive forward lunge + violent shoulder whip & claw rake!
-          const r = (scratchU - 0.14) / 0.48;
+          const r = (clawScratchU - 0.14) / 0.48;
           const whip = 1 - Math.pow(1 - r, 2.6);
           actionTwistY = THREE.MathUtils.lerp(-sSide * 0.44, sSide * 0.56, whip);
           actionRollX = THREE.MathUtils.lerp(-sSide * 0.18, sSide * 0.22, whip);
@@ -2158,7 +2164,7 @@ export class PlushCat3D {
           strikeIntensity = 1.0;
         } else {
           // Phase 3: Follow-through & smooth recovery
-          const rec = (scratchU - 0.62) / 0.38;
+          const rec = (clawScratchU - 0.62) / 0.38;
           const easeOut = 1 - rec * rec;
           actionTwistY = sSide * 0.56 * easeOut;
           actionRollX = sSide * 0.22 * easeOut;
@@ -2516,7 +2522,7 @@ export class PlushCat3D {
       // -----------------------------------------------------------------------
       let hiddenStubbyLeg: LegRig | null = null;
 
-      if (scratchU !== null) {
+      if (clawScratchU !== null) {
         // Hide the stubby walking leg on the striking side while unfolded arm is active
         hiddenStubbyLeg = sSide > 0 ? this.legs[1] : this.legs[0];
         this.strikeArm.shoulderPivot.visible = true;
@@ -2536,8 +2542,8 @@ export class PlushCat3D {
         let pawEmphasis = 1.0;
         let clawScale = 1.0;
 
-        if (scratchU < 0.14) {
-          const w = scratchU / 0.14;
+        if (clawScratchU < 0.14) {
+          const w = clawScratchU / 0.14;
           const e = 1 - (1 - w) * (1 - w);
           shYaw = -sSide * (0.38 + 0.72 * e);
           shPitch = 0.64 * e;
@@ -2547,8 +2553,8 @@ export class PlushCat3D {
           wristRoll = sSide * 0.64 * e;
           pawEmphasis = 1.0 + 0.26 * e;
           clawScale = 0.55 + 0.7 * e;
-        } else if (scratchU < 0.68) {
-          const r = (scratchU - 0.14) / 0.54;
+        } else if (clawScratchU < 0.68) {
+          const r = (clawScratchU - 0.14) / 0.54;
           const sweep = r < 0.5 ? 2 * r * r : 1 - Math.pow(-2 * r + 2, 2) / 2;
 
           shYaw = THREE.MathUtils.lerp(-sSide * 1.08, sSide * 0.84, sweep);
@@ -2563,7 +2569,7 @@ export class PlushCat3D {
           pawEmphasis = 1.18 + 0.22 * extCurve;
           clawScale = 1.22 + 0.18 * extCurve;
         } else {
-          const rec = (scratchU - 0.68) / 0.32;
+          const rec = (clawScratchU - 0.68) / 0.32;
           const e = rec * rec;
           shYaw = THREE.MathUtils.lerp(sSide * 0.84, sSide * 0.2, e);
           shPitch = THREE.MathUtils.lerp(-0.22, -0.85, e);
@@ -2578,7 +2584,7 @@ export class PlushCat3D {
         this.strikeArm.shoulderPivot.rotation.set(shRoll, shYaw, shPitch);
         this.strikeArm.elbowPivot.rotation.set(0, elbowYaw, 0);
         const sweepProgress =
-          scratchU < 0.14 ? 0 : scratchU > 0.68 ? 1 : (scratchU - 0.14) / 0.54;
+          clawScratchU < 0.14 ? 0 : clawScratchU > 0.68 ? 1 : (clawScratchU - 0.14) / 0.54;
         this.strikeArm.wristPivot.rotation.set(
           wristRoll * (1 - 0.55 * sweepProgress),
           wristYaw,
@@ -3008,7 +3014,7 @@ export class PlushCat3D {
       }
 
       this.blepMesh.visible = false;
-      const showHiss = isScratching && scratchU < 0.72 && hurt <= 0.06;
+      const showHiss = isScratching && clawScratchU !== null && clawScratchU < 0.72 && hurt <= 0.06;
       const showChirp =
         !showHiss && isThrowing && throwU < 0.65 && hurt <= 0.06;
       const showEatLick = !showHiss && !showChirp && eat > 0.25 && hurt <= 0.06;
@@ -3128,9 +3134,10 @@ export class PlushCat3D {
               }
             : carried || finishingToss ? {
                 kitchen: carried?.kind,
+                kitchenVariant: carried?.variant ?? 0,
                 stand: carryRise, hold: carried ? carryRise : 0,
                 draw: 0, raise: 0, slam: 0, sinceSlam: 0, broken: false, roar: 0,
-                swingU: carried?.kind === 'pan' ? scratchU : null,
+                swingU: carried && canMeleeItem(carried.kind) ? scratchU : null,
                 swingSide: this.scratchSide,
                 toss: finishingToss ? 1 : carried?.state === 'windup'
                   ? clamp01(carried.age / TOSS_WINDUP)
@@ -3152,7 +3159,7 @@ export class PlushCat3D {
           wet,
           turnLean,
           actionTwistY,
-          scratchU,
+          scratchU: clawScratchU,
           scratchSide: this.scratchSide,
           throwU,
           throwSide: this.throwSide,
@@ -3228,11 +3235,12 @@ export class PlushCat3D {
     this.updateHealAura(heal, catWorldY, alive, time);
 
     // Populate live 3D world-space claw-tip positions for 4-claw scratch trail emitters!
-    if (scratchU !== null && alive) {
+    // Pillow swings suppress claw ribbons so only the swung pillow & soft feathers appear.
+    if (clawScratchU !== null && alive && carried?.kind !== 'pillow') {
       this.scratchInfo.active = true;
       this.scratchInfo.side = this.scratchSide;
-      this.scratchInfo.progress = scratchU;
-      this.scratchInfo.emittingClaws = scratchU >= 0.14 && scratchU <= 0.62;
+      this.scratchInfo.progress = clawScratchU;
+      this.scratchInfo.emittingClaws = clawScratchU >= 0.14 && clawScratchU <= 0.62;
       if (
         !activeGlbRig ||
         !activeGlbRig.populateClawTipsWorld(
