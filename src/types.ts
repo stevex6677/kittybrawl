@@ -43,12 +43,51 @@ export interface RectObstacle {
    * Grounded cats still collide with it, but jumping cats can leap cleanly up and over it.
    */
   vaultHeight?: number;
+  /** True when a high lookout perch can only be reached via a Bouncy Hammock / trampoline. */
+  trampolineOnly?: boolean;
 }
 
 export interface FeederPlacement {
   pos: Vec2;
   /** Direction the dispenser chute & bowl face (radians; Math.PI / 2 = South toward camera) */
   facingAngle: number;
+}
+
+export interface CatTunnel {
+  id: string;
+  /** World-space entry/exit mouth A */
+  a: Vec2;
+  /** World-space entry/exit mouth B */
+  b: Vec2;
+  /** Quadratic Bezier control point for the tunnel curve */
+  ctrl: Vec2;
+  /** Optional elevation (world units) at mouth A (defaults to 0 = floor) */
+  aZ?: number;
+  /** Optional elevation (world units) at mouth B (defaults to 0 = floor) */
+  bZ?: number;
+  /** Optional elevation at the Bezier control point (defaults to midpoint of aZ & bZ) */
+  ctrlZ?: number;
+  /** Outer tube radius (world units) */
+  radius: number;
+  /** Primary plush fabric hex color */
+  color: number;
+  /** Stripe / trim accent hex color */
+  accentColor: number;
+}
+
+export interface CatTrampoline {
+  id: string;
+  pos: Vec2;
+  /** Bounce pad radius (world units) */
+  radius: number;
+  /** Elevation of the stretched hammock canvas above the floor */
+  surfaceHeight: number;
+  /** Vertical launch impulse (world units/sec) */
+  launchVz: number;
+  /** Horizontal launch speed when bouncing with directional velocity */
+  launchSpeed: number;
+  /** Canvas mat accent hex color */
+  color: number;
 }
 
 export type ArenaSize = 'small' | 'medium';
@@ -66,6 +105,10 @@ export interface ArenaMap {
   feeder: FeederPlacement;
   /** Southwest area outside the painted L-shaped kitchen boundary. */
   lounge?: RectObstacle;
+  /** Optional plush cat tunnels players can zip through. */
+  tunnels?: CatTunnel[];
+  /** Optional elastic cat hammocks / trampolines that launch cats high into the air. */
+  trampolines?: CatTrampoline[];
   /** True when the south edge opens onto a dashed runoff strip (Kitchen, Bedroom). */
   openSouth?: boolean;
   /** Fraction of height covered by solid upper side walls before opening to dashed strips. */
@@ -382,7 +425,7 @@ export interface InputSettingsBundle {
   players: PlayerBindings[];
 }
 
-export type KitchenKind = 'dryer' | 'pan' | 'plate' | 'bowl' | 'pillow';
+export type KitchenKind = 'dryer' | 'pan' | 'plate' | 'bowl' | 'pillow' | 'can';
 
 export interface KitchenItem {
   charge?: number;
@@ -401,7 +444,7 @@ export interface KitchenItem {
   puffAge?: number;
   pos: Vec2;
   z: number;
-  state: 'ready' | 'held' | 'windup' | 'air' | 'broken';
+  state: 'ready' | 'held' | 'windup' | 'air' | 'broken' | 'opened';
   precision: boolean;
   homingTurnedRad: number;
   groundBurst: boolean;
@@ -410,6 +453,16 @@ export interface KitchenItem {
   owner: PlayerId | null;
   angle: number;
   vz: number;
+  /** Remaining food fraction [0..1] for edible items like cat cans. */
+  foodAmount: number;
+}
+
+export interface PlayerTunnelState {
+  tunnelId: string;
+  fromEnd: 'a' | 'b';
+  /** Normalized transit progress [0..1] along the tunnel curve */
+  progress: number;
+  duration: number;
 }
 
 export interface PlayerState {
@@ -485,6 +538,16 @@ export interface PlayerState {
   eatingTreatId: number | null;
   /** True when actively munching kibble from the automatic feeder bowl */
   eatingFeeder: boolean;
+  /** True when actively eating from a cat can (held or opened on ground) */
+  eatingCan: boolean;
+  /** Active plush cat-tunnel transit state (null when outside tunnels) */
+  tunnelState: PlayerTunnelState | null;
+  /** Remaining cooldown (s) before the cat can re-enter a cat tunnel */
+  tunnelCooldown: number;
+  /** Remaining post-tunnel pounce speed boost (s) */
+  tunnelBoostTimer: number;
+  /** Remaining cooldown (s) before triggering a bouncy hammock again */
+  trampolineCooldown: number;
   /** Advances at ~4 cycles/sec while eating to drive tongue & head animation */
   eatPhase: number;
   /** Grace timer so both holding and rapid-tapping melee feel smooth while eating */

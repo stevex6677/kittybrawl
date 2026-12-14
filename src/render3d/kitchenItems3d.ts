@@ -9,20 +9,302 @@ import type { GameEngine } from '../engine';
 const enamel = 0xfff7e0;
 const cobalt = 0x2264b4;
 const paprika = 0xeb5431;
+const tinSilver = 0xdbe3e8;
+const salmonMeat = 0xf27d62;
+const salmonLight = 0xffb39b;
+const salmonGravy = 0xd85d44;
 const pillowTrim = [0xdd7a70, 0x62a896, 0xe8ab48];
+
+let cachedCanLabelTex: THREE.CanvasTexture | null = null;
+function getCanLabelTexture(): THREE.CanvasTexture {
+  if (cachedCanLabelTex) return cachedCanLabelTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  const bg = g.createLinearGradient(0, 0, 0, 128);
+  bg.addColorStop(0, '#f87d60');
+  bg.addColorStop(0.5, '#ef684e');
+  bg.addColorStop(1, '#d9543e');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 256, 128);
+  g.fillStyle = '#ffe599';
+  g.fillRect(0, 8, 256, 12);
+  g.fillRect(0, 108, 256, 12);
+  g.fillStyle = '#6cc6b6';
+  g.fillRect(0, 22, 256, 6);
+  g.fillRect(0, 100, 256, 6);
+  for (const cx of [64, 192]) {
+    g.save();
+    g.translate(cx, 64);
+    g.fillStyle = '#fff9ec';
+    g.beginPath();
+    g.ellipse(-5, 0, 26, 15, 0, 0, Math.PI * 2);
+    g.fill();
+    g.beginPath();
+    g.moveTo(16, 0);
+    g.lineTo(34, -14);
+    g.lineTo(30, 0);
+    g.lineTo(34, 14);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#2d3a46';
+    g.beginPath();
+    g.arc(-16, -3, 3.4, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#ff9d82';
+    g.beginPath();
+    g.arc(-10, 4, 3, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  cachedCanLabelTex = tex;
+  return tex;
+}
+
+let cachedSpillPuddleTex: THREE.CanvasTexture | null = null;
+/**
+ * Organic scalloped spilled salmon-gravy puddle texture with a crisp luminous interactive rim!
+ * Makes missed/dropped Cat Cans immediately visible from across the arena.
+ */
+function getSpillPuddleTexture(): THREE.CanvasTexture {
+  if (cachedSpillPuddleTex) return cachedSpillPuddleTex;
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, S, S);
+
+  const traceBlob = (cx: number, cy: number, rBase: number, scale = 1) => {
+    g.beginPath();
+    const pts = 64;
+    for (let i = 0; i <= pts; i++) {
+      const a = (i / pts) * Math.PI * 2;
+      const wobble =
+        1 +
+        0.13 * Math.sin(a * 3 + 0.4) +
+        0.09 * Math.cos(a * 5 - 0.8) +
+        0.05 * Math.sin(a * 7 + 1.5);
+      const r = rBase * wobble * scale;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) g.moveTo(px, py);
+      else g.lineTo(px, py);
+    }
+    g.closePath();
+  };
+
+  // Bright luminous mint-gold interactive outer rim glow around the spilled puddle
+  g.save();
+  g.shadowColor = '#7cf7ae';
+  g.shadowBlur = 16;
+  traceBlob(132, 128, 92, 1.07);
+  g.fillStyle = 'rgba(126, 245, 174, 0.55)';
+  g.fill();
+  g.restore();
+
+  // Crisp glowing rim outline
+  traceBlob(132, 128, 92, 1.03);
+  g.fillStyle = '#fff19c';
+  g.fill();
+
+  // Glossy rich salmon-gravy main spill puddle
+  const grad = g.createRadialGradient(136, 124, 14, 132, 128, 96);
+  grad.addColorStop(0, '#ffa98d');
+  grad.addColorStop(0.55, '#ef7858');
+  grad.addColorStop(0.88, '#cf573e');
+  grad.addColorStop(1, '#a8402d');
+  traceBlob(132, 128, 90, 1);
+  g.fillStyle = grad;
+  g.fill();
+
+  // Flaky salmon texture flecks & glossy broth specular highlights inside the puddle
+  for (const [fx, fy, rx, ry, rot, col] of [
+    [118, 114, 24, 14, 0.3, '#ffbca6'],
+    [152, 136, 22, 13, -0.5, '#ffaa8e'],
+    [136, 98, 16, 10, 0.7, '#ffd2bf'],
+    [104, 142, 18, 11, -0.2, '#ffb59b'],
+    [164, 110, 14, 9, 0.4, '#ffc6b0'],
+    [130, 152, 20, 11, 0.1, '#ff9d82'],
+  ] as const) {
+    g.save();
+    g.translate(fx, fy);
+    g.rotate(rot);
+    g.fillStyle = col;
+    g.beginPath();
+    g.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+
+  // Glossy wet sheen highlights
+  g.fillStyle = 'rgba(255, 250, 238, 0.46)';
+  g.beginPath();
+  g.ellipse(112, 104, 16, 7, -0.45, 0, Math.PI * 2);
+  g.fill();
+  g.beginPath();
+  g.ellipse(158, 144, 10, 5, 0.35, 0, Math.PI * 2);
+  g.fill();
+
+  // Satellite gravy droplets splashed around the edge
+  for (const [dx, dy, dr] of [
+    [226, 114, 9],
+    [214, 182, 7.5],
+    [52, 178, 8],
+    [76, 54, 6.5],
+    [194, 56, 7],
+  ]) {
+    g.fillStyle = '#fff19c';
+    g.beginPath();
+    g.arc(dx, dy, dr + 2, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#e86e50';
+    g.beginPath();
+    g.arc(dx, dy, dr, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  cachedSpillPuddleTex = tex;
+  return tex;
+}
 
 // Origin at the middle of the grip. +Y points out of the paws, +Z out of the dish/pillow face.
 export class KitchenModel {
   readonly group = new THREE.Group();
   readonly updateCharge?: ReturnType<typeof buildWaterGun>;
+  private lidPivot: THREE.Group | null = null;
+  private meatGroup: THREE.Group | null = null;
+  private glowMats: THREE.MeshStandardMaterial[] = [];
+
   constructor(readonly kind: KitchenKind | 'gun', variant = 0) {
+    if (kind === 'can') {
+      const center = 11;
+      const radius = 12.2;
+      const height = 14.5;
+      const metalMat = () => {
+        const m = new THREE.MeshStandardMaterial({
+          color: tinSilver,
+          roughness: 0.28,
+          metalness: 0.62,
+          emissive: 0xffc864,
+          emissiveIntensity: 0,
+        });
+        this.glowMats.push(m);
+        return m;
+      };
+      const labelMat = new THREE.MeshStandardMaterial({
+        map: getCanLabelTexture(),
+        roughness: 0.34,
+        metalness: 0.08,
+        emissive: 0xffb354,
+        emissiveIntensity: 0,
+      });
+      this.glowMats.push(labelMat);
+
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius, height, 28, 1, true),
+        labelMat
+      );
+      body.rotation.x = Math.PI / 2;
+      body.position.set(0, center, height / 2);
+      body.castShadow = body.receiveShadow = true;
+      this.group.add(body);
+
+      const bottomCap = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), metalMat());
+      bottomCap.rotation.x = Math.PI;
+      bottomCap.position.set(0, center, 0.2);
+      this.group.add(bottomCap);
+
+      for (const zRim of [0.6, height - 0.4]) {
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, 1.05, 8, 28), metalMat());
+        rim.position.set(0, center, zRim);
+        rim.castShadow = true;
+        this.group.add(rim);
+      }
+
+      const interior = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius - 0.8, radius - 0.8, height - 2, 22),
+        new THREE.MeshStandardMaterial({ color: 0x6f7a82, roughness: 0.45, metalness: 0.5 })
+      );
+      interior.rotation.x = Math.PI / 2;
+      interior.position.set(0, center, height / 2 - 0.8);
+      this.group.add(interior);
+
+      // Inside-can salmon bits (visible peeking out of the open mouth!)
+      const meat = new THREE.Group();
+      meat.position.set(0, center, height - 2.6);
+      const meatBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius - 1.4, radius - 1.8, 3.6, 20),
+        new THREE.MeshStandardMaterial({ color: salmonMeat, roughness: 0.48 })
+      );
+      meatBase.rotation.x = Math.PI / 2;
+      meat.add(meatBase);
+      for (const [mx, my, mz, r, c] of [
+        [-4.2, -2.5, 1.8, 4.2, salmonLight],
+        [4.0, -1.8, 2.0, 3.8, salmonMeat],
+        [0.4, 3.8, 1.9, 4.0, salmonLight],
+      ] as const) {
+        const chunk = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(r, 0),
+          new THREE.MeshStandardMaterial({ color: c, roughness: 0.42 })
+        );
+        chunk.position.set(mx, my, mz);
+        chunk.scale.set(1.15, 0.92, 0.68);
+        chunk.castShadow = true;
+        meat.add(chunk);
+      }
+      meat.visible = false;
+      this.meatGroup = meat;
+      this.group.add(meat);
+
+      // Hinged metallic top lid with cute silver pull-tab ring
+      const lidPivot = new THREE.Group();
+      lidPivot.position.set(0, center + radius - 1.2, height - 0.3);
+      const lidDisc = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius - 0.7, radius - 0.7, 1.0, 26),
+        metalMat()
+      );
+      lidDisc.rotation.x = Math.PI / 2;
+      lidDisc.position.set(0, -(radius - 1.2), 0);
+      lidDisc.castShadow = true;
+      lidPivot.add(lidDisc);
+      const lidRing = new THREE.Mesh(
+        new THREE.TorusGeometry(radius * 0.62, 0.45, 6, 24),
+        new THREE.MeshStandardMaterial({ color: 0xb8c5ce, roughness: 0.35, metalness: 0.7 })
+      );
+      lidRing.position.set(0, -(radius - 1.2), 0.55);
+      lidPivot.add(lidRing);
+      const pullTab = new THREE.Mesh(
+        new THREE.TorusGeometry(3.2, 0.72, 6, 16),
+        new THREE.MeshStandardMaterial({ color: 0xf4f8fa, roughness: 0.22, metalness: 0.8 })
+      );
+      pullTab.position.set(0, -(radius - 1.2) - 4.2, 1.0);
+      pullTab.scale.set(0.85, 1.2, 1);
+      lidPivot.add(pullTab);
+      this.lidPivot = lidPivot;
+      this.group.add(lidPivot);
+      return;
+    }
+
     if (kind === 'pillow') {
       const trim = pillowTrim[variant % pillowTrim.length];
       const addMesh = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
-        const mesh = new THREE.Mesh(
-          geo,
-          new THREE.MeshStandardMaterial({ color, roughness: 0.88, metalness: 0 })
-        );
+        const m = new THREE.MeshStandardMaterial({
+          color,
+          roughness: 0.88,
+          metalness: 0,
+          emissive: 0xffcf6e,
+          emissiveIntensity: 0,
+        });
+        this.glowMats.push(m);
+        const mesh = new THREE.Mesh(geo, m);
         mesh.position.set(x, y, z);
         mesh.scale.set(sx, sy, sz);
         mesh.castShadow = mesh.receiveShadow = true;
@@ -59,9 +341,15 @@ export class KitchenModel {
     const height = pan ? 5 : bowl ? 11 : 3;
     const accent = pan ? paprika : bowl ? 0x13a294 : cobalt;
     const add = (geo: THREE.BufferGeometry, color: number, y: number, z: number) => {
-      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-        color, roughness: pan ? 0.4 : 0.26, metalness: pan ? 0.25 : 0,
-      }));
+      const m = new THREE.MeshStandardMaterial({
+        color,
+        roughness: pan ? 0.4 : 0.26,
+        metalness: pan ? 0.25 : 0,
+        emissive: 0xffcf6e,
+        emissiveIntensity: 0,
+      });
+      this.glowMats.push(m);
+      const mesh = new THREE.Mesh(geo, m);
       mesh.position.set(0, y, z);
       mesh.castShadow = mesh.receiveShadow = true;
       this.group.add(mesh);
@@ -87,10 +375,20 @@ export class KitchenModel {
       barrel(4, 4, 1, 21, 0x183466);
       return;
     }
-    const profile = [[0, 0], [radius * 0.62, 0], [radius, height],
-      [radius - 1.3, height], [radius * 0.58, 1.4], [0, 1.4]];
-    add(new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), 32),
-      pan ? 0x283241 : enamel, center, 0).rotation.x = Math.PI / 2;
+    const profile = [
+      [0, 0],
+      [radius * 0.62, 0],
+      [radius, height],
+      [radius - 1.3, height],
+      [radius * 0.58, 1.4],
+      [0, 1.4],
+    ];
+    add(
+      new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), 32),
+      pan ? 0x283241 : enamel,
+      center,
+      0
+    ).rotation.x = Math.PI / 2;
     add(new THREE.TorusGeometry(radius - 0.5, 1, 8, 36), accent, center, height);
     if (pan) {
       add(new THREE.CylinderGeometry(2.1, 2.5, 25, 12), 0x342831, 6, 2);
@@ -99,7 +397,12 @@ export class KitchenModel {
       add(new THREE.CylinderGeometry(4, 4, 0.6, 18), paprika, center, 1.6).rotation.x = Math.PI / 2;
     } else {
       add(new THREE.TorusGeometry(radius * 0.51, 0.65, 6, 28), accent, center, 1.6);
-      for (const [x, y, r] of [[0, -1, 2.5], [-3, 2, 1], [0, 3, 1], [3, 2, 1]]) {
+      for (const [x, y, r] of [
+        [0, -1, 2.5],
+        [-3, 2, 1],
+        [0, 3, 1],
+        [3, 2, 1],
+      ]) {
         const pad = add(new THREE.CylinderGeometry(r, r, 0.6, 10), accent, center + y, 1.6);
         pad.rotation.x = Math.PI / 2;
         pad.position.x = x;
@@ -107,9 +410,29 @@ export class KitchenModel {
     }
   }
 
+  /** Pulses a warm interactive highlight glow when resting on the map to invite pickup/eating. */
+  setInteractiveGlow(intensity: number, colorHex = 0xffc458) {
+    for (const m of this.glowMats) {
+      m.emissive.setHex(colorHex);
+      m.emissiveIntensity = intensity;
+    }
+  }
+
+  /** Shows curled-back tin lid and salmon chunks scaled to remaining food when opened. */
+  setCanOpened(opened: boolean, foodFraction = 1) {
+    if (this.lidPivot) {
+      this.lidPivot.rotation.x = opened ? 1.95 : 0;
+    }
+    if (this.meatGroup) {
+      this.meatGroup.visible = opened && foodFraction > 0.02;
+      const s = Math.max(0.25, foodFraction);
+      this.meatGroup.scale.set(1, 1, s);
+    }
+  }
+
   dispose() {
     this.group.removeFromParent();
-    this.group.traverse(o => {
+    this.group.traverse((o) => {
       if (o instanceof THREE.InstancedMesh) o.dispose();
       if (o instanceof THREE.Mesh) {
         o.geometry.dispose();
@@ -124,12 +447,26 @@ class KitchenSlot {
   readonly puffRoot = new THREE.Group();
   private readonly model: KitchenModel;
   private readonly pivot = new THREE.Group();
-  private readonly ring = new THREE.Mesh(new THREE.RingGeometry(22, 25, 48),
-    new THREE.MeshBasicMaterial({ color: 0xffc545, transparent: true, depthWrite: false }));
-  private readonly puffRing = new THREE.Mesh(new THREE.RingGeometry(21, 25, 48),
-    new THREE.MeshBasicMaterial({ color: 0xfff8e4, transparent: true, depthWrite: false }));
+  private readonly ring = new THREE.Mesh(
+    new THREE.RingGeometry(21, 25.5, 48),
+    new THREE.MeshBasicMaterial({ color: 0xffc545, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  );
+  private readonly outerRing = new THREE.Mesh(
+    new THREE.RingGeometry(27, 31, 48),
+    new THREE.MeshBasicMaterial({ color: 0xffe992, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  );
+  private readonly puffRing = new THREE.Mesh(
+    new THREE.RingGeometry(21, 25, 48),
+    new THREE.MeshBasicMaterial({ color: 0xfff8e4, transparent: true, depthWrite: false })
+  );
   private readonly shards: THREE.InstancedMesh;
   private readonly shard = new THREE.Object3D();
+
+  // Spilled salmon puddle + 3D chunks + rising appetizing sparkles (for thrown/opened Cat Cans!)
+  private readonly spillGroup: THREE.Group | null = null;
+  private readonly spillChunks: THREE.Mesh[] = [];
+  private readonly spillSparkles: THREE.Mesh[] = [];
+  private readonly spillChunkMats: THREE.MeshStandardMaterial[] = [];
 
   constructor(readonly kind: KitchenKind, variant = 0) {
     const pillow = kind === 'pillow';
@@ -137,6 +474,7 @@ class KitchenSlot {
     this.model.group.position.y = kind === 'dryer' ? 0 : kind === 'pan' ? -16 : pillow ? -18 : -10;
     this.pivot.add(this.model.group);
     this.ring.rotation.x = -Math.PI / 2;
+    this.outerRing.rotation.x = -Math.PI / 2;
     this.puffRing.rotation.x = -Math.PI / 2;
     const shardGeo = pillow ? new THREE.SphereGeometry(1, 8, 6) : new THREE.TetrahedronGeometry(1);
     this.shards = new THREE.InstancedMesh(
@@ -151,72 +489,215 @@ class KitchenSlot {
         : (i % 3 ? enamel : kind === 'plate' ? cobalt : 0x13a294);
       this.shards.setColorAt(i, new THREE.Color(c));
     }
-    this.root.add(this.pivot, this.ring);
+    this.root.add(this.pivot, this.ring, this.outerRing);
     if (pillow) {
       this.puffRoot.add(this.puffRing, this.shards);
     } else {
       this.root.add(this.shards);
+    }
+
+    if (kind === 'can') {
+      const sg = new THREE.Group();
+      sg.visible = false;
+      // Wide glossy scalloped salmon-gravy puddle on the floor/platform
+      const puddle = new THREE.Mesh(
+        new THREE.PlaneGeometry(66, 66),
+        new THREE.MeshBasicMaterial({
+          map: getSpillPuddleTexture(),
+          transparent: true,
+          depthWrite: false,
+        })
+      );
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.position.set(4, 1.0, 0);
+      sg.add(puddle);
+
+      // 7 sculpted 3D flaky salmon morsels mounded across the spilled puddle
+      for (const [cx, cz, r, col] of [
+        [2, -2, 6.2, salmonMeat],
+        [12, 5, 5.4, salmonLight],
+        [-2, 9, 5.2, salmonMeat],
+        [10, -9, 4.8, salmonLight],
+        [18, -1, 4.4, salmonGravy],
+        [5, 13, 4.2, salmonLight],
+        [-7, -7, 4.5, salmonMeat],
+      ] as const) {
+        const mat = new THREE.MeshStandardMaterial({
+          color: col,
+          roughness: 0.36,
+          emissive: 0xffaa70,
+          emissiveIntensity: 0.22,
+        });
+        this.spillChunkMats.push(mat);
+        const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), mat);
+        chunk.position.set(cx, 3.0, cz);
+        chunk.scale.set(1.25, 0.56, 1.05);
+        chunk.rotation.set(0.3, cx * 0.4, cz * 0.2);
+        chunk.castShadow = true;
+        chunk.receiveShadow = true;
+        sg.add(chunk);
+        this.spillChunks.push(chunk);
+      }
+
+      // 4 tiny floating appetizing sparkle motes rising gently above the spilled salmon
+      for (let i = 0; i < 4; i++) {
+        const sp = new THREE.Mesh(
+          new THREE.OctahedronGeometry(2.6, 0),
+          new THREE.MeshBasicMaterial({
+            color: i % 2 ? 0x7ef7b2 : 0xfff08a,
+            transparent: true,
+            opacity: 0.85,
+          })
+        );
+        sg.add(sp);
+        this.spillSparkles.push(sp);
+      }
+
+      this.spillGroup = sg;
+      this.root.add(sg);
     }
   }
 
   update(item: KitchenItem, engine: GameEngine) {
     const { state, age, pos, z } = item;
     const pillow = item.kind === 'pillow';
-    this.root.visible = state === 'ready' || state === 'air' || (item.kind !== 'dryer' && state === 'broken' && age < 0.86);
+    this.root.visible =
+      state === 'ready' ||
+      state === 'opened' ||
+      state === 'air' ||
+      (item.kind !== 'dryer' && item.kind !== 'can' && state === 'broken' && age < 0.86);
     if (this.root.visible) {
       this.root.position.set(pos.x, z, pos.y);
       this.pivot.visible = state !== 'broken';
-      this.ring.visible = state === 'ready';
-      if (!pillow) this.shards.visible = state === 'broken';
+      this.ring.visible = state === 'ready' || state === 'opened';
+      this.outerRing.visible = state === 'ready' || state === 'opened';
+      if (!pillow) this.shards.visible = state === 'broken' && item.kind !== 'can' && item.kind !== 'dryer';
+      if (this.spillGroup) this.spillGroup.visible = state === 'opened';
+      if (item.kind === 'can') {
+        this.model.setCanOpened(state === 'opened', item.foodAmount);
+      }
+
+      const t = engine.simTime;
       if (state === 'ready' && item.rackAccess) {
         // Stand the plates in their actual slots, slightly tilted toward the player.
         this.ring.visible = false;
+        this.outerRing.visible = false;
+        this.model.setInteractiveGlow(0);
         const rise = THREE.MathUtils.smoothstep(age, 0, 0.18);
         this.pivot.position.y = 25 - 12 * (1 - rise);
         this.pivot.rotation.set(-0.12, 1.14, -0.08, 'YXZ');
         this.pivot.scale.setScalar(1.22 * rise);
+      } else if (state === 'opened') {
+        // Spilled Cat Can! Tipped-over metallic tin + BIG glowing salmon-gravy puddle on the floor!
+        const pulse = 0.5 + 0.5 * Math.sin(t * 5.2);
+        const foodScale = 0.45 + 0.55 * Math.max(0.05, item.foodAmount);
+        // Tip the open tin onto its side beside the spilled puddle, mouth facing into the spill
+        this.pivot.position.set(-19, 12.2, -3);
+        this.pivot.rotation.set(0.18, Math.PI * 0.45, -0.08, 'YXZ');
+        this.pivot.scale.setScalar(1.08);
+        this.model.setInteractiveGlow(0.2 + 0.18 * pulse, 0x7ef7b2);
+
+        if (this.spillGroup) {
+          this.spillGroup.scale.set(foodScale, foodScale, foodScale);
+          for (const m of this.spillChunkMats) {
+            m.emissiveIntensity = 0.16 + 0.18 * pulse;
+          }
+          // Animate gentle rising appetizing sparkles
+          this.spillSparkles.forEach((sp, i) => {
+            const cycle = (t * 0.85 + i * 0.25) % 1;
+            const ang = i * 1.65 + t * 1.1;
+            const rad = 10 + (i % 2) * 10;
+            sp.position.set(4 + Math.cos(ang) * rad, 6 + cycle * 26, Math.sin(ang) * rad);
+            sp.rotation.set(t * 3, t * 2, 0);
+            const s = Math.sin(cycle * Math.PI);
+            sp.scale.setScalar(s * 1.15);
+            (sp.material as THREE.MeshBasicMaterial).opacity = 0.9 * s;
+          });
+        }
+
+        // Bright pulsing double interactive rim halo around the spilled puddle!
+        const ringScale = (1.28 + 0.1 * pulse) * Math.max(0.7, foodScale);
+        this.ring.material.color.setHex(0x6cf5a5);
+        this.ring.position.set(2, 1.5, 0);
+        this.ring.scale.setScalar(ringScale);
+        this.ring.material.opacity = 0.72 + 0.26 * pulse;
+
+        this.outerRing.material.color.setHex(0xfff08a);
+        this.outerRing.position.set(2, 1.3, 0);
+        this.outerRing.scale.setScalar(ringScale * (1.08 + 0.08 * pulse));
+        this.outerRing.material.opacity = 0.42 + 0.28 * (1 - pulse);
       } else if (state === 'ready') {
-        const pulse = Math.sin(engine.simTime * 4);
-        this.pivot.position.y = (item.kind === 'dryer' ? 13 : pillow ? 9 : 3) + pulse * (pillow ? 1.4 : 1.2);
-        if (item.kind === 'dryer') this.pivot.rotation.set(0, -0.6, -Math.PI / 2);
-        else this.pivot.rotation.set(-Math.PI / 2, 0, pillow ? (item.variant ?? 0) * 0.35 - 0.25 : -0.9);
-        this.pivot.scale.setScalar(1);
-        this.ring.material.color.setHex(0xffc545);
-        this.ring.position.y = 1.8;
-        this.ring.scale.setScalar((pillow ? 1.32 : 1) * (1 + 0.08 * pulse));
-        this.ring.material.opacity = 0.78 + 0.19 * pulse;
+        // Sealed interactive item with crisp pulsing emissive rim glow + double base halo
+        const pulse = 0.5 + 0.5 * Math.sin(t * 4.2);
+        const baseY = item.kind === 'dryer' ? 13 : pillow ? 9 : 3.2;
+        this.pivot.position.set(0, baseY + (pulse - 0.5) * (pillow ? 2.8 : 2.4), 0);
+        if (item.kind === 'dryer') {
+          this.pivot.rotation.set(0, -0.6, -Math.PI / 2);
+        } else {
+          this.pivot.rotation.set(
+            -Math.PI / 2,
+            0,
+            item.kind === 'can' ? t * 0.85 : pillow ? (item.variant ?? 0) * 0.35 - 0.25 : -0.9
+          );
+        }
+        this.pivot.scale.setScalar(item.kind === 'can' ? 1.16 : 1);
+        this.model.setInteractiveGlow(
+          (pillow ? 0.1 : 0.18) + (pillow ? 0.12 : 0.22) * pulse,
+          item.kind === 'can' ? 0xffbe55 : 0xffcf6e
+        );
+
+        const baseRing = pillow ? 1.32 : 1.0;
+        this.ring.material.color.setHex(item.kind === 'can' ? 0xffb84d : 0xffc545);
+        this.ring.position.set(0, 1.8, 0);
+        this.ring.scale.setScalar(baseRing * (1.0 + 0.1 * pulse));
+        this.ring.material.opacity = 0.78 + 0.2 * pulse;
+
+        this.outerRing.material.color.setHex(0xfff2a6);
+        this.outerRing.position.set(0, 1.5, 0);
+        this.outerRing.scale.setScalar(baseRing * (1.12 + 0.14 * pulse));
+        this.outerRing.material.opacity = 0.35 + 0.25 * (1 - pulse);
       } else if (state === 'air') {
-        this.pivot.scale.setScalar(pillow ? 1.12 : 1);
-        this.pivot.position.y = 0;
+        this.model.setInteractiveGlow(0.12, 0xffc458);
+        this.pivot.scale.setScalar(item.kind === 'can' ? 1.15 : pillow ? 1.12 : 1);
+        this.pivot.position.set(0, 0, 0);
         this.pivot.rotation.set(
           -Math.PI / 2 + (item.kind === 'plate' ? 0.22 : pillow ? age * 9 : age * 13),
           -item.angle,
           age * (pillow ? 12 : 18),
           'YXZ'
         );
-      } else if (!pillow) {
+      } else if (!pillow && item.kind !== 'can' && item.kind !== 'dryer') {
+        this.model.setInteractiveGlow(0);
         if (item.groundBurst && age < 0.32) {
           this.ring.visible = true;
           const u = age / 0.32;
-          this.ring.position.y = 1.8;
-          this.ring.scale.setScalar(SHARD_RADIUS / 25 * (1 - (1 - u) ** 4));
+          this.ring.position.set(0, 1.8, 0);
+          this.ring.scale.setScalar((SHARD_RADIUS / 25) * (1 - (1 - u) ** 4));
           this.ring.material.color.setHex(0xffe790);
           this.ring.material.opacity = 0.8 * (1 - u);
         }
         // Fragments fan out, tumble, bounce once and shrink away.
         for (let i = 0; i < this.shards.count; i++) {
           const a = i * 2.4;
-          const reach = item.groundBurst ? SHARD_RADIUS * (0.45 + 0.55 * i / (this.shards.count - 1)) : 28 + i * 2;
+          const reach = item.groundBurst
+            ? SHARD_RADIUS * (0.45 + (0.55 * i) / (this.shards.count - 1))
+            : 28 + i * 2;
           const length = reach * (1 - Math.exp(-7 * age));
-          const x = length * Math.cos(a), y = length * Math.sin(a);
+          const x = length * Math.cos(a),
+            y = length * Math.sin(a);
           const surface = getJumpableSurfaceAt(engine.arena, { x: pos.x + x, y: pos.y + y }, 0);
-          const speed = 104 + (i * 41) % 106;
+          const speed = 104 + ((i * 41) % 106);
           const land = (speed + Math.sqrt(speed ** 2 + 1600 * Math.max(0, z - surface))) / 800;
-          const t = age - land;
-          const h = t < 0 ? z + speed * age - 400 * age ** 2 : surface + Math.max(0, 65 * t - 400 * t * t);
+          const tt = age - land;
+          const h =
+            tt < 0
+              ? z + speed * age - 400 * age ** 2
+              : surface + Math.max(0, 65 * tt - 400 * tt * tt);
           this.shard.position.set(x, Math.max(surface, h) + 2 - z, y);
           this.shard.rotation.set(age * 9 + a, a, age * 16);
-          this.shard.scale.set(5, 2, 4).multiplyScalar(THREE.MathUtils.clamp((0.86 - age) * 4, 0, 1));
+          this.shard.scale
+            .set(5, 2, 4)
+            .multiplyScalar(THREE.MathUtils.clamp((0.86 - age) * 4, 0, 1));
           this.shard.updateMatrix();
           this.shards.setMatrixAt(i, this.shard.matrix);
         }
@@ -268,11 +749,19 @@ class KitchenSlot {
     this.puffRoot.removeFromParent();
     this.model.dispose();
     this.shards.dispose();
-    for (const o of [this.shards, this.ring, this.puffRing]) {
+    for (const o of [this.shards, this.ring, this.outerRing, this.puffRing]) {
       o.geometry.dispose();
       const mat = o.material;
       if (Array.isArray(mat)) mat.forEach(m => m.dispose());
       else mat.dispose();
+    }
+    if (this.spillGroup) {
+      this.spillGroup.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.geometry.dispose();
+          if (o.material instanceof THREE.Material) o.material.dispose();
+        }
+      });
     }
   }
 }
@@ -286,7 +775,7 @@ export class KitchenItems3D {
     if (sig !== this.signature) {
       this.dispose();
       this.signature = sig;
-      this.slots = items.map(item => new KitchenSlot(item.kind, item.variant ?? 0));
+      this.slots = items.map((item) => new KitchenSlot(item.kind, item.variant ?? 0));
       for (const slot of this.slots) {
         root.add(slot.root);
         if (slot.kind === 'pillow') root.add(slot.puffRoot);

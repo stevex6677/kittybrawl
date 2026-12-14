@@ -1,4 +1,4 @@
-import { ArenaMap, RectObstacle, Vec2 } from './types';
+import { ArenaMap, CatTrampoline, CatTunnel, RectObstacle, Vec2 } from './types';
 
 export const ARENA_WIDTH = 1200;
 export const ARENA_HEIGHT = 900;
@@ -139,8 +139,285 @@ export const ARENA_MAPS: ArenaMap[] = [
   kitchen('small'),
   bathroom('small'),
   bedroom('small'),
+  playground('small'),
   backyard('small'),
 ];
+
+/** Evaluates a point along a quadratic-Bezier cat tunnel for t in [0..1]. */
+export function evalTunnelPos(tunnel: CatTunnel, t: number): Vec2 {
+  const u = 1 - t;
+  return {
+    x: u * u * tunnel.a.x + 2 * u * t * tunnel.ctrl.x + t * t * tunnel.b.x,
+    y: u * u * tunnel.a.y + 2 * u * t * tunnel.ctrl.y + t * t * tunnel.b.y,
+  };
+}
+
+/** Evaluates the 3D floor-relative elevation along a cat tunnel for t in [0..1]. */
+export function evalTunnelZ(tunnel: CatTunnel, t: number): number {
+  const az = tunnel.aZ ?? 0;
+  const bz = tunnel.bZ ?? 0;
+  const cz = tunnel.ctrlZ ?? (az + bz) * 0.5;
+  const u = 1 - t;
+  return u * u * az + 2 * u * t * cz + t * t * bz;
+}
+
+/**
+ * Universal high-ground physics bonus across ALL arenas: standing on higher furniture
+ * progressively extends Toy Spring & Cat Can throw range with a balanced +55% cap.
+ *   Floor (z = 0)             : 1.00x (480px)
+ *   Coffee Table / Tier 1 (46): ~1.13x (+13%, 545px)
+ *   Kitchen Counters (68)     : ~1.20x (+20%, 576px)
+ *   Tier 2 Castle / Loft (94) : ~1.28x (+28%, 612px)
+ *   Tier 3 Cat Tree Top (140) : ~1.41x (+41%, 677px)
+ *   Sky Tower / Fridge (192)  :  1.55x (+55%, 744px)
+ */
+export function getElevationRangeMult(z: number): number {
+  if (z <= 5) return 1;
+  return 1 + Math.min(0.55, (z / 188) * 0.55);
+}
+
+/** Evaluates the unit forward tangent (from mouth A toward mouth B) at t in [0..1]. */
+export function evalTunnelTangent(tunnel: CatTunnel, t: number): Vec2 {
+  const dx = 2 * (1 - t) * (tunnel.ctrl.x - tunnel.a.x) + 2 * t * (tunnel.b.x - tunnel.ctrl.x);
+  const dy = 2 * (1 - t) * (tunnel.ctrl.y - tunnel.a.y) + 2 * t * (tunnel.b.y - tunnel.ctrl.y);
+  const len = Math.hypot(dx, dy) || 1;
+  return { x: dx / len, y: dy / len };
+}
+
+function playground(size: ArenaMap['size']): ArenaMap {
+  const medium = size === 'medium';
+  const scale = medium ? Math.SQRT2 : 1;
+  const width = ARENA_WIDTH * scale;
+  const height = ARENA_HEIGHT * scale;
+  const cx = width / 2;
+  const obstacles = outerWalls(width, height, false);
+
+  function addMirror(o: RectObstacle) {
+    obstacles.push(o, { ...o, x: width - o.x - o.w });
+  }
+
+  // --- MULTI-TIER STEPPED CAT TREES (NW & NE corners: 0 -> 46 -> 94 -> 140!) ---
+  addMirror({
+    x: 40, y: 38, w: 106, h: 100,
+    kind: 'pillar', prop: 'cat-tree-top', jumpable: true, surfaceHeight: 140,
+  });
+  addMirror({
+    x: 146, y: 66, w: 96, h: 90,
+    kind: 'crate', prop: 'cat-tree-mid', jumpable: true, surfaceHeight: 94,
+  });
+  addMirror({
+    x: 48, y: 144, w: 88, h: 72,
+    kind: 'crate', prop: 'cat-tree-step', jumpable: true, surfaceHeight: 46,
+  });
+
+  // --- TRAMPOLINE-ONLY ULTRA-HIGH SKY SNIPER TOWERS (h = 192, placed cleanly along the north wall so they occlude NOTHING behind them!) ---
+  addMirror({
+    x: medium ? 488 : 344, y: medium ? 62 : 56, w: 96, h: 86,
+    kind: 'pillar', prop: 'sky-perch', jumpable: true, surfaceHeight: 192, trampolineOnly: true,
+  });
+
+  // --- CENTER STEPPED CARDBOARD CAT CASTLE (0 -> 46 -> 94, Cat Can #1 on top!) ---
+  const castleW = medium ? 220 : 180;
+  const castleH = medium ? 152 : 130;
+  const castleY = medium ? height * 0.46 - castleH / 2 : 378;
+  obstacles.push({
+    x: cx - castleW / 2, y: castleY, w: castleW, h: castleH,
+    kind: 'crate', prop: 'play-tower', jumpable: true, surfaceHeight: 94,
+  });
+  // Flanking step blocks on left & right of Center Castle so cats climb step-by-step (0 -> 46 -> 94)!
+  addMirror({
+    x: cx - castleW / 2 - 64, y: castleY + castleH * 0.5 - 38, w: 64, h: 76,
+    kind: 'crate', prop: 'castle-step', jumpable: true, surfaceHeight: 46,
+  });
+
+  // --- ELEVATED 2ND-TIER TUNNEL LOFTS (Point-symmetric! Step 46 -> Loft 94, well clear of corner cat trees!) ---
+  // East Upper Loft (docks North Rising Express Tunnel at z = 94!)
+  const eastLoftX = medium ? width - 294 : 974;
+  const eastLoftY = medium ? 378 : 318;
+  obstacles.push(
+    {
+      x: eastLoftX, y: eastLoftY, w: 112, h: 88,
+      kind: 'crate', prop: 'loft-deck', jumpable: true, surfaceHeight: 94,
+    },
+    {
+      x: eastLoftX + 112, y: eastLoftY + 8, w: 66, h: 72,
+      kind: 'crate', prop: 'loft-step', jumpable: true, surfaceHeight: 46,
+    }
+  );
+  // West South Loft (docks South Rising Express Tunnel at z = 94!)
+  const westLoftX = medium ? 182 : 116;
+  const westLoftY = medium ? 1068 : 710;
+  obstacles.push(
+    {
+      x: westLoftX, y: westLoftY, w: 112, h: 88,
+      kind: 'crate', prop: 'loft-deck', jumpable: true, surfaceHeight: 94,
+    },
+    {
+      x: westLoftX - 66, y: westLoftY + 8, w: 66, h: 72,
+      kind: 'crate', prop: 'loft-step', jumpable: true, surfaceHeight: 46,
+    }
+  );
+
+  // --- SOUTH PLUSH LOUNGE BED (centered, Tier 1 height 44, Cat Can #2 on Small!) ---
+  const bedW = medium ? 256 : 204;
+  const bedH = medium ? 114 : 96;
+  const bedY = medium ? 956 : 622;
+  obstacles.push({
+    x: cx - bedW / 2, y: bedY, w: bedW, h: bedH,
+    kind: 'crate', prop: 'plush-bed', jumpable: true, surfaceHeight: 44,
+  });
+
+  // Extra stepped cat-lofts for Medium (0 -> 46 -> 94)
+  if (medium) {
+    addMirror({
+      x: 244, y: 556, w: 84, h: 84,
+      shape: 'ellipse', kind: 'crate', prop: 'paw-cushion', jumpable: true, surfaceHeight: 44,
+    });
+    addMirror({
+      x: 258, y: 794, w: 96, h: 78,
+      kind: 'crate', prop: 'play-box', jumpable: true, surfaceHeight: 46,
+    });
+    addMirror({
+      x: 354, y: 794, w: 92, h: 78,
+      kind: 'crate', prop: 'cat-tree-mid', jumpable: true, surfaceHeight: 94,
+    });
+  }
+
+  // --- SIGNATURE TERRAIN #1: 3D RISING CROSS-ARENA EXPRESS CAT TUNNELS (Ground z=0 <-> 2nd-Tier Loft z=94!) ---
+  const tunnels: CatTunnel[] = medium
+    ? [
+        {
+          id: 'tunnel-north',
+          a: { x: 158, y: 416 },
+          b: { x: eastLoftX + 24, y: eastLoftY + 44 },
+          ctrl: { x: cx - 30, y: 318 },
+          aZ: 0,
+          bZ: 94,
+          ctrlZ: 54,
+          radius: 28,
+          color: 0xf49a5d,
+          accentColor: 0xfff3d6,
+        },
+        {
+          id: 'tunnel-south',
+          a: { x: width - 158, y: 1120 },
+          b: { x: westLoftX + 88, y: westLoftY + 44 },
+          ctrl: { x: cx + 30, y: 1208 },
+          aZ: 0,
+          bZ: 94,
+          ctrlZ: 54,
+          radius: 28,
+          color: 0x67c2b4,
+          accentColor: 0xfff3d6,
+        },
+      ]
+    : [
+        {
+          id: 'tunnel-north',
+          a: { x: 132, y: 342 },
+          b: { x: eastLoftX + 24, y: eastLoftY + 44 },
+          ctrl: { x: cx - 24, y: 276 },
+          aZ: 0,
+          bZ: 94,
+          ctrlZ: 54,
+          radius: 25,
+          color: 0xf49a5d,
+          accentColor: 0xfff3d6,
+        },
+        {
+          id: 'tunnel-south',
+          a: { x: width - 132, y: 762 },
+          b: { x: westLoftX + 88, y: westLoftY + 44 },
+          ctrl: { x: cx + 24, y: 842 },
+          aZ: 0,
+          bZ: 94,
+          ctrlZ: 54,
+          radius: 25,
+          color: 0x67c2b4,
+          accentColor: 0xfff3d6,
+        },
+      ];
+
+  // --- SIGNATURE TERRAIN #2: BOUNCY CAT HAMMOCKS (Launch straight up onto h=192 Sky Sniper Towers!) ---
+  const trampolines: CatTrampoline[] = medium
+    ? [
+        {
+          id: 'hammock-nw',
+          pos: { x: 504, y: 492 },
+          radius: 50,
+          surfaceHeight: 18,
+          launchVz: 890,
+          launchSpeed: 420,
+          color: 0xf27d65,
+        },
+        {
+          id: 'hammock-ne',
+          pos: { x: width - 504, y: 492 },
+          radius: 50,
+          surfaceHeight: 18,
+          launchVz: 890,
+          launchSpeed: 420,
+          color: 0x5ec5b4,
+        },
+        {
+          id: 'hammock-sw',
+          pos: { x: 560, y: 896 },
+          radius: 48,
+          surfaceHeight: 18,
+          launchVz: 780,
+          launchSpeed: 390,
+          color: 0xf6c34f,
+        },
+        {
+          id: 'hammock-se',
+          pos: { x: width - 560, y: 896 },
+          radius: 48,
+          surfaceHeight: 18,
+          launchVz: 780,
+          launchSpeed: 390,
+          color: 0xb188e8,
+        },
+      ]
+    : [
+        {
+          id: 'hammock-west',
+          pos: { x: 340, y: 444 },
+          radius: 48,
+          surfaceHeight: 18,
+          launchVz: 890,
+          launchSpeed: 410,
+          color: 0xf27d65,
+        },
+        {
+          id: 'hammock-east',
+          pos: { x: width - 340, y: 444 },
+          radius: 48,
+          surfaceHeight: 18,
+          launchVz: 890,
+          launchSpeed: 410,
+          color: 0x5ec5b4,
+        },
+      ];
+
+  const spawns = (medium
+    ? [[118, 636], [286, 224], [620, 210], [640, 740], [340, 1020]]
+    : [[112, 536], [250, 214], [500, 174], [430, 580], [340, 686]]
+  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+
+  return {
+    id: 'playground',
+    name: 'Purr Playground',
+    size,
+    width,
+    height,
+    spawns,
+    facing: spawns.map(p => (p.x < cx ? 0 : Math.PI)),
+    feeder: { pos: { x: cx, y: 54 }, facingAngle: Math.PI / 2 },
+    tunnels,
+    trampolines,
+    obstacles,
+  };
+}
 
 function bathroom(size: ArenaMap['size']): ArenaMap {
   const s = size === 'small' ? 1 : Math.SQRT2;
@@ -655,12 +932,13 @@ function mediumLivingRoom(base: ArenaMap): ArenaMap {
   };
 }
 
-const [livingRoom, smallKitchen, smallBath, smallBedroom, smallBackyard] = ARENA_MAPS;
+const [livingRoom, smallKitchen, smallBath, smallBedroom, smallPlayground, smallBackyard] = ARENA_MAPS;
 const variants = new Map<string, ArenaMap[]>([
   [smallBath.id, [smallBath, bathroom('medium')]],
   [smallKitchen.id, [smallKitchen, kitchen('medium')]],
   [livingRoom.id, [livingRoom, mediumLivingRoom(livingRoom)]],
   [smallBedroom.id, [smallBedroom, bedroom('medium')]],
+  [smallPlayground.id, [smallPlayground, playground('medium')]],
   [smallBackyard.id, [smallBackyard, backyard('medium')]],
 ]);
 
@@ -1123,6 +1401,19 @@ export function getArenaSpawns(
     if (fdx * fdx + fdy * fdy < feederClearance * feederClearance) return false;
     for (const obs of arena.obstacles) {
       if (circleIntersectsRect(p, clearance, obs)) return false;
+    }
+    if (arena.trampolines) {
+      for (const tr of arena.trampolines) {
+        if (Math.hypot(p.x - tr.pos.x, p.y - tr.pos.y) < tr.radius + clearance + 10) return false;
+      }
+    }
+    if (arena.tunnels) {
+      for (const tn of arena.tunnels) {
+        for (let k = 0; k <= 14; k++) {
+          const pt = evalTunnelPos(tn, k / 14);
+          if (Math.hypot(p.x - pt.x, p.y - pt.y) < tn.radius + clearance + 8) return false;
+        }
+      }
     }
     return true;
   };
