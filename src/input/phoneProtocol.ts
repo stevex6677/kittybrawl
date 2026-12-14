@@ -83,6 +83,9 @@ export interface PhoneFeedbackPayload {
   maxHp: number;
   skillMeter: number;
   skillReady: boolean;
+  water?: number;
+  waterReady?: boolean;
+  dryerSeconds?: number;
   alive: boolean;
   phase: 'lobby' | 'playing' | 'results' | 'waiting';
 }

@@ -1,3 +1,4 @@
+import { BATH } from './bathroom';
 import { circleIntersectsRect, getJumpableSurfaceAt, outsideArena, segmentIntersectsRect } from './arena';
 import type { ArenaMap, KitchenItem, KitchenKind, PlayerState, RectObstacle, Vec2 } from './types';
 
@@ -28,6 +29,7 @@ const DISH_GRAVITY = 460;
 const PILLOW_GRAVITY = 380;
 
 const PICKUP_REACH = 72;
+const PICKUP_MIN_DOT = Math.cos(Math.PI / 4); // 45° either side of the nose.
 export const RACK_CAPACITY = 8;
 export const RACK_PITCH = 14;
 export const DISH_REFILL_TIME = 8;
@@ -42,7 +44,7 @@ export function plateRack(sink: RectObstacle) {
 }
 
 export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
-  if (arena.id !== 'kitchen' && arena.id !== 'bedroom') return [];
+  if (!arena.bath && arena.id !== 'kitchen' && arena.id !== 'bedroom') return [];
   const items: KitchenItem[] = [];
   function add(kind: KitchenKind, home: Vec2, homeZ: number, rackAccess?: Vec2, variant?: number) {
     items.push({
@@ -69,6 +71,11 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
     }
     return items;
   }
+  if (arena.bath) {
+    for (const home of arena.bath.dryers) add('dryer',home,0);
+    for (const item of items) item.charge = BATH.charge;
+    return items;
+  }
   place('pan', 'island', 5, 45);
   const front = arena.size === 'medium' ? 51 : 41;
   place('plate', 'dining-table', -104, front);
@@ -92,17 +99,32 @@ export function atPlateRack(item: KitchenItem, p: PlayerState) {
     Math.hypot(p.pos.x - access.x, p.pos.y - access.y) <= PICKUP_REACH;
 }
 
-export function nearestKitchenItem(arena: ArenaMap, items: KitchenItem[], p: PlayerState) {
+// Face the visible rack, even when standing exactly on its walkable access point.
+export function pickupTarget(item: KitchenItem): Vec2 {
+  return item.rackAccess ? { x: item.rackAccess.x, y: item.home.y } : item.pos;
+}
+
+/** AI may pass null to locate a target to turn toward before pressing Paw. */
+export function nearestKitchenItem(
+  arena: ArenaMap, items: KitchenItem[], p: PlayerState, facing: number | null = p.facingAngle
+) {
   let best: KitchenItem | null = null;
   let reach = PICKUP_REACH;
+  const fx = Math.cos(facing ?? 0);
+  const fy = Math.sin(facing ?? 0);
   for (const item of items) {
     if (item.state !== 'ready' || Math.abs(item.z - p.z) > 60) continue;
     // One position reaches every slot. The rack cannot be looted from the floor.
     if (item.rackAccess && !atPlateRack(item, p)) continue;
     const point = item.rackAccess ?? item.pos;
     const distance = Math.hypot(point.x - p.pos.x, point.y - p.pos.y);
-    if (distance > reach || arena.obstacles.some(o =>
-      !o.jumpable && segmentIntersectsRect(p.pos, point, o))) continue;
+    if (distance > reach) continue;
+    if (facing !== null) {
+      const target = pickupTarget(item);
+      const dx = target.x - p.pos.x, dy = target.y - p.pos.y;
+      if (fx * dx + fy * dy + 1e-8 < PICKUP_MIN_DOT * Math.hypot(dx, dy)) continue;
+    }
+    if (arena.obstacles.some(o => !o.jumpable && segmentIntersectsRect(p.pos, point, o))) continue;
     best = item;
     reach = distance;
   }
@@ -110,6 +132,10 @@ export function nearestKitchenItem(arena: ArenaMap, items: KitchenItem[], p: Pla
 }
 
 export function resetKitchenItem(item: KitchenItem) {
+  if (item.kind === 'dryer') {
+    item.charge = BATH.charge;
+    item.blow = undefined;
+  }
   item.state = 'ready';
   item.owner = null;
   item.pos = { ...item.home };
@@ -119,7 +145,7 @@ export function resetKitchenItem(item: KitchenItem) {
 }
 
 export function heldDish(p: PlayerState) {
-  return p.kitchenItem?.state === 'held' && p.kitchenItem.kind !== 'pan'
+  return p.kitchenItem?.state === 'held' && p.kitchenItem.kind !== 'dryer' && p.kitchenItem.kind !== 'pan'
     ? p.kitchenItem : null;
 }
 

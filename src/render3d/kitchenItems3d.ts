@@ -1,3 +1,4 @@
+import { buildWaterGun } from './waterGun';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { KitchenItem, KitchenKind } from '../types';
@@ -13,7 +14,8 @@ const pillowTrim = [0xdd7a70, 0x62a896, 0xe8ab48];
 // Origin at the middle of the grip. +Y points out of the paws, +Z out of the dish/pillow face.
 export class KitchenModel {
   readonly group = new THREE.Group();
-  constructor(readonly kind: KitchenKind, variant = 0) {
+  readonly updateCharge?: ReturnType<typeof buildWaterGun>;
+  constructor(readonly kind: KitchenKind | 'gun', variant = 0) {
     if (kind === 'pillow') {
       const trim = pillowTrim[variant % pillowTrim.length];
       const addMesh = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
@@ -65,6 +67,26 @@ export class KitchenModel {
       this.group.add(mesh);
       return mesh;
     };
+    if (kind === 'gun') {
+      this.updateCharge = buildWaterGun(this.group);
+      return;
+    }
+    if (kind === 'dryer') {
+      const paint = 0xf45b74, trim = 0xffd38b;
+      add(new RoundedBoxGeometry(9, 20, 10, 3, 3), paint, 0, 0);
+      add(new RoundedBoxGeometry(10, 5, 11, 2, 2), trim, -7, 0);
+      add(new RoundedBoxGeometry(5, 5, 4, 2, 1), enamel, 2, 6);
+      const barrel = (a: number, b: number, len: number, z: number, col: number) => {
+        add(new THREE.CylinderGeometry(a, b, len, 24), col, 12, z).rotation.x = Math.PI / 2;
+      };
+      barrel(7, 10, 19, 2, paint);
+      barrel(10.5, 10.5, 4, -8, trim);
+      barrel(9, 9, 2, -11, 0x303458);
+      for (let j = -2; j <= 2; j++) add(new THREE.BoxGeometry(15 - Math.abs(j) * 2, 1, 1), enamel, 12 + j * 3, -12);
+      barrel(5, 7, 9, 16, trim);
+      barrel(4, 4, 1, 21, 0x183466);
+      return;
+    }
     const profile = [[0, 0], [radius * 0.62, 0], [radius, height],
       [radius - 1.3, height], [radius * 0.58, 1.4], [0, 1.4]];
     add(new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), 32),
@@ -88,6 +110,7 @@ export class KitchenModel {
   dispose() {
     this.group.removeFromParent();
     this.group.traverse(o => {
+      if (o instanceof THREE.InstancedMesh) o.dispose();
       if (o instanceof THREE.Mesh) {
         o.geometry.dispose();
         o.material.dispose();
@@ -111,7 +134,7 @@ class KitchenSlot {
   constructor(readonly kind: KitchenKind, variant = 0) {
     const pillow = kind === 'pillow';
     this.model = new KitchenModel(kind, variant);
-    this.model.group.position.y = kind === 'pan' ? -16 : pillow ? -18 : -10;
+    this.model.group.position.y = kind === 'dryer' ? 0 : kind === 'pan' ? -16 : pillow ? -18 : -10;
     this.pivot.add(this.model.group);
     this.ring.rotation.x = -Math.PI / 2;
     this.puffRing.rotation.x = -Math.PI / 2;
@@ -139,7 +162,7 @@ class KitchenSlot {
   update(item: KitchenItem, engine: GameEngine) {
     const { state, age, pos, z } = item;
     const pillow = item.kind === 'pillow';
-    this.root.visible = state === 'ready' || state === 'air' || (state === 'broken' && age < 0.86);
+    this.root.visible = state === 'ready' || state === 'air' || (item.kind !== 'dryer' && state === 'broken' && age < 0.86);
     if (this.root.visible) {
       this.root.position.set(pos.x, z, pos.y);
       this.pivot.visible = state !== 'broken';
@@ -154,8 +177,9 @@ class KitchenSlot {
         this.pivot.scale.setScalar(1.22 * rise);
       } else if (state === 'ready') {
         const pulse = Math.sin(engine.simTime * 4);
-        this.pivot.position.y = (pillow ? 9 : 3) + pulse * 1.4;
-        this.pivot.rotation.set(-Math.PI / 2, 0, pillow ? (item.variant ?? 0) * 0.35 - 0.25 : -0.9);
+        this.pivot.position.y = (item.kind === 'dryer' ? 13 : pillow ? 9 : 3) + pulse * (pillow ? 1.4 : 1.2);
+        if (item.kind === 'dryer') this.pivot.rotation.set(0, -0.6, -Math.PI / 2);
+        else this.pivot.rotation.set(-Math.PI / 2, 0, pillow ? (item.variant ?? 0) * 0.35 - 0.25 : -0.9);
         this.pivot.scale.setScalar(1);
         this.ring.material.color.setHex(0xffc545);
         this.ring.position.y = 1.8;
