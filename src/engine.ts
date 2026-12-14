@@ -1,11 +1,14 @@
+import { BATH, bathState, updateBath, slippery, slideOnTile, dropDryer, waterCharge } from './bathroom';
 import {
-  CAN_DAMAGE_MULT, CAN_EAT_DURATION, CAN_EAT_ENERGY, CAN_EAT_HP, CAN_FLIGHT_TIME,
-  CAN_KNOCKBACK, CAN_OPENED_LIFETIME, CAN_RANGE_MULT, CAN_REFILL_TIME,
-  CARRY_SPEED, DISH_DAMAGE_MULT, DISH_FLIGHT_TIME, DISH_RANGE_MULT, DISH_REFILL_TIME, dishGuide, flyKitchenItem, heldDish,
-  kitchenItemsFor, nearestKitchenItem, nearestOpenedCan, PAN_DAMAGE, PAN_REACH_BONUS, touchesDish,
-  releaseKitchenItem, resetKitchenItem, shardFraction, SHARD_RADIUS, TOSS_WINDUP,
+  CAN_DAMAGE_MULT, CAN_EAT_DURATION, CAN_EAT_ENERGY, CAN_EAT_HP,
+  CAN_KNOCKBACK, CAN_OPENED_LIFETIME, CAN_REFILL_TIME,
+  canMeleeItem, CARRY_SPEED, DISH_DAMAGE_MULT, DISH_REFILL_TIME, dishGuide, flyKitchenItem, heldDish,
+  itemFlightTime, itemImpactRadius, itemRangeMult, kitchenItemsFor, nearestKitchenItem, nearestOpenedCan, PAN_DAMAGE, PAN_REACH_BONUS,
+  PILLOW_ARC_BONUS_DEG, PILLOW_CARRY_SPEED, PILLOW_IMPACT_RADIUS, PILLOW_MELEE_DAMAGE, PILLOW_MELEE_KNOCKBACK_MULT,
+  PILLOW_REACH_BONUS, PILLOW_RETURN_TIME, PILLOW_THROW_DAMAGE_MULT, PILLOW_THROW_KNOCKBACK,
+  releaseKitchenItem, resetKitchenItem, shardFraction, TOSS_WINDUP, touchesDish,
 } from './kitchenItems';
-import type { KitchenItem } from './types';
+import type { KitchenItem, KitchenKind } from './types';
 import {
   ARENA_MAPS,
   BOUNDARY_HP_PERCENT_PER_SECOND,
@@ -102,6 +105,7 @@ export type HitCause =
   | 'can'
   | 'dish'
   | 'pan'
+  | 'pillow'
   | 'melee'
   | 'spring'
   | 'balloon'
@@ -122,7 +126,8 @@ export interface SoundHooks {
   onLand?: (ev: SoundEvent, onFurniture: boolean) => void;
   onMelee?: (ev: SoundEvent) => void;
   onMeleeClash?: (ev: SoundEvent) => void;
-  onDartThrow?: (ev: SoundEvent) => void;
+  onDartThrow?: (ev: SoundEvent, powerShot?: boolean) => void;
+  onWaterReady?: (ev: SoundEvent) => void;
   onSpringBounce?: (ev: SoundEvent) => void;
   /** A spent spring drops to the floor */
   onSpringFlop?: (ev: SoundEvent) => void;
@@ -228,7 +233,7 @@ export interface SoundHooks {
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
-  onKO?: (ev: SoundEvent) => void;
+  onKO?: (ev: SoundEvent, attackerId?: PlayerId) => void;
   onRoundStart?: () => void;
   onRoundOver?: (winner: PlayerId | 'draw') => void;
 }
@@ -277,6 +282,8 @@ const FEEDER_DISPENSE_DURATION = 3.8;
 const FEEDER_POUR_START = 2.0;
 const FEEDER_POUR_END = 3.5;
 export const MAX_ENERGY = 100;
+/** Energy fraction below which low-energy stat penalties, passive skill slowdown, and the overhead energy bar kick in. */
+export const ENERGY_PENALTY_START_FRAC = 0.7;
 /** Toy Springs each cat starts a round carrying */
 export const SPRING_START_COUNT = 2;
 /** Maximum Toy Springs a cat can carry at once */
@@ -630,7 +637,8 @@ export class GameEngine {
       aimMemoryTimer: 0,
       throwMoveLockTimer: 0,
       throwMoveLockDir: null,
-      springs: SPRING_START_COUNT,
+      bath: this.arena.bath ? bathState() : undefined,
+      springs: this.arena.bath ? BATH.capacity : SPRING_START_COUNT,
       emptySpringFlashTimer: 0,
       emptySpringNoticeCooldown: 0,
       hurtFlashTimer: 0,
@@ -824,6 +832,11 @@ export class GameEngine {
     const p = this.players[id];
     if (!p) return;
     const clamped = Math.max(0, Math.min(p.maxHp, hp));
+    if (p.bath && p.hp <= 0 && clamped > 0) {
+      p.bath = bathState();
+      p.springs = BATH.capacity;
+      this.koAnnounced[id] = false;
+    }
     p.hp = clamped;
     if (clamped <= 0 || clamped >= p.maxHp) {
       p.isHealing = false;
@@ -1121,13 +1134,27 @@ export class GameEngine {
   }
 
   /**
-   * Linear speed & attack multiplier driven by the cat's Energy (0..100).
-   * At 100 Energy => 1.0 (100%). At 0 Energy => energyMinPct / 100 (default 0.75).
+   * Piecewise-linear speed & attack multiplier driven by the cat's Energy (0..maxEnergy).
+   * At or above 70% Energy => 1.0 (100%, full feel). Below 70% => drops linearly down to
+   * energyMinPct / 100 (default 0.40) at 0 Energy, synced with the overhead energy bar reveal.
    */
   public getEnergyStatScale(p: PlayerState): number {
     const minScale = Math.max(0.1, Math.min(1, this.config.energyMinPct / 100));
     const energyFrac = Math.max(0, Math.min(1, p.energy / Math.max(1, p.maxEnergy)));
-    return minScale + (1 - minScale) * energyFrac;
+    if (energyFrac >= ENERGY_PENALTY_START_FRAC) return 1;
+    return minScale + (1 - minScale) * (energyFrac / ENERGY_PENALTY_START_FRAC);
+  }
+
+  /** Passive skill-meter rate factor: 1.0 at >= 70% Energy, scaling linearly to 0 at 0 Energy. */
+  public getEnergyPassiveSkillScale(p: PlayerState): number {
+    const energyFrac = Math.max(0, Math.min(1, p.energy / Math.max(1, p.maxEnergy)));
+    if (energyFrac >= ENERGY_PENALTY_START_FRAC) return 1;
+    return energyFrac / ENERGY_PENALTY_START_FRAC;
+  }
+
+  /** Whether the cat has enough Energy to trigger a Dash. */
+  public canAffordDash(p: PlayerState): boolean {
+    return this.config.dashEnergyCost <= 0 || p.energy >= this.config.dashEnergyCost;
   }
 
   /** Speed & attack multiplier bonus from Zoomies Fury (+30% by default). */
@@ -1221,8 +1248,11 @@ export class GameEngine {
     this.updateSpaceHeaterTimers(dt);
 
     if (this.winnerId !== null) {
-      // Let the final impact finish scattering its ceramic fragments.
-      for (const item of this.kitchenItems) if (item.state === 'broken') item.age += dt;
+      // Let the final impact finish scattering ceramic fragments or pillow feathers.
+      for (const item of this.kitchenItems) {
+        if (item.state === 'broken') item.age += dt;
+        if (item.puffAge !== undefined) item.puffAge += dt;
+      }
       return;
     }
 
@@ -1235,6 +1265,25 @@ export class GameEngine {
     // 1. Update players (input, physics, eating, attack windups & spring throws)
     for (let pid = 0; pid < count; pid++) {
       this.updatePlayer(this.players[pid], effectiveFrames[pid], dt);
+    }
+
+    if (this.arena.bath) {
+      updateBath(this.arena, this.players, dt, isPlantedNow, (victim, source, amount) => {
+        if (source && this.areEnemies(source, victim)) {
+          // Continuous damage uses Nine Lives mitigation without triggering a new impact each frame.
+          victim.hp = Math.max(0, victim.hp - this.incomingDamage(victim, amount));
+          if (!victim.hp) victim.bath!.killedBy = source.id;
+        }
+      });
+      // Refilling the second cell while already aiming can also complete a charge.
+      for (const p of this.players) {
+        const bath = p.bath!;
+        if (p.hp <= 0 || waterCharge(p) < 1) bath.powerReadyAt = null;
+        else if (bath.powerReadyAt === null) {
+          bath.powerReadyAt = this.simTime;
+          this.sounds.onWaterReady?.(this.soundAt(p.pos, p));
+        }
+      }
     }
 
     // 2. Player vs Player body collision
@@ -1469,6 +1518,9 @@ export class GameEngine {
         p.hp = 0;
         if (!this.koAnnounced[p.id]) {
           this.koAnnounced[p.id] = true;
+          const wetKO = p.bath?.killedBy;
+          if (p.bath) p.bath = bathState();
+          if (p.kitchenItem?.kind === 'dryer') dropDryer(this.arena,p,p.kitchenItem);
           if (p.kitchenItem) {
             if (p.kitchenItem.kind === 'can' && p.kitchenItem.foodAmount > 0.12 && !outsideArena(this.arena, p.pos)) {
               const can = p.kitchenItem;
@@ -1497,7 +1549,7 @@ export class GameEngine {
           p.selfVel.y = 0;
           p.knockbackVel.x = 0;
           p.knockbackVel.y = 0;
-          this.sounds.onKO?.(this.soundAt(p.pos, p));
+          this.sounds.onKO?.(this.soundAt(p.pos, p),wetKO);
         }
       }
     }
@@ -1714,10 +1766,17 @@ export class GameEngine {
     p.rangedLabel = rawFrame.rangedLabel;
     p.pawLabel = rawFrame.pawLabel;
     p.itemFollowThrough = Math.max(0, p.itemFollowThrough - dt);
-    // A fresh Paw press takes the closest available item before swipe or food logic.
+    // Pickup precedes movement. Use the same turn as this frame's facing update,
+    // even when the cat is still sliding in the opposite direction.
+    const inputFacing = frame.aimVector
+      ? Math.atan2(frame.aimVector.y, frame.aimVector.x)
+      : frame.angularVelocity !== undefined && Math.abs(frame.angularVelocity) > 1e-4
+        ? normalizeAngle(p.facingAngle + frame.angularVelocity * dt)
+        : p.facingAngle;
+    // A fresh Paw press takes the closest item in front before swipe or food logic.
     // Consume that press completely, even when both face buttons arrive together.
     if (frame.meleePressed && !p.kitchenItem && !chaseFrame && !frame.jumpPressed &&
-        !frame.dashPressed && this.tryPickUpKitchenItem(p)) {
+        !frame.dashPressed && this.tryPickUpKitchenItem(p, !!frame.meleeHeld, inputFacing)) {
       frame = { ...frame, meleePressed: false, meleeHeld: false, dartPressed: false, dartHeld: false };
       p.springHoldTime = 0;
       p.springAim = null;
@@ -1725,7 +1784,21 @@ export class GameEngine {
     } else if (p.kitchenItem && p.kitchenItem.kind === 'can' && p.kitchenItem.state === 'held') {
       // Holding a Cat Can: keep meleeHeld alive so Hold Paw eats the can, while blocking claw swipes.
       frame = { ...frame, meleePressed: false };
-    } else if (p.kitchenItem && (p.kitchenItem.kind !== 'pan' || p.kitchenItem.state === 'windup')) {
+    } else if (p.kitchenItem?.kind === 'dryer') {
+      const dryer = p.kitchenItem;
+      dryer.blow = undefined;
+      if (!rawFrame.meleeHeld) dryer.waitForRelease = false;
+      if (frame.dartPressed && !chaseFrame) {
+        dropDryer(this.arena, p, dryer);
+      } else if (!dryer.waitForRelease && frame.meleeHeld && !chaseFrame && p.hitstunTimer <= 0) {
+        const dir = frame.directMoveVector ?? frame.aimVector;
+        const outward = dir && Math.hypot(dir.x, dir.y) >= BATH.deadzone;
+        dryer.blow = outward ? 'out' : 'self';
+        if (outward) p.facingAngle = Math.atan2(dir.y, dir.x);
+        frame = { ...frame, directMoveVector: null, aimVector: null, dashPressed: false, angularVelocity: 0 };
+      }
+      frame = { ...frame, meleePressed: false, meleeHeld: false, dartPressed: false, dartHeld: false };
+    } else if (p.kitchenItem && (!canMeleeItem(p.kitchenItem.kind) || p.kitchenItem.state === 'windup')) {
       // Both paws are occupied. Paw cannot attack or interrupt a dish aim.
       frame = { ...frame, meleePressed: false, meleeHeld: false };
     }
@@ -1767,7 +1840,7 @@ export class GameEngine {
     const ridingRoomba = p.skillActive === 'roomba-ride';
     const statScale = this.getEffectiveStatScale(p);
     const slowScale =
-      (p.kitchenItem ? (p.kitchenItem.kind === 'can' ? 0.8 : CARRY_SPEED) : 1) *
+      (p.kitchenItem ? (p.kitchenItem.kind === 'pillow' ? PILLOW_CARRY_SPEED : p.kitchenItem.kind === 'can' ? 0.8 : CARRY_SPEED) : 1) *
       (p.tunnelBoostTimer > 0 ? 1.36 : 1) *
       (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
       (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
@@ -1777,7 +1850,7 @@ export class GameEngine {
     const breedStats = this.getPlayerStats(p);
     const breedSpeedMult = BREED_STATS[p.breed].speedMult;
     const roombaMult = Math.max(0.5, this.config.roombaSpeedMult);
-    const effectiveMaxSpeed = ridingRoomba
+    const baseMoveSpeed = ridingRoomba
       ? breedStats.maxSpeed * roombaMult
       : breedStats.maxSpeed * statScale * slowScale;
     const effectiveDashSpeed = ridingRoomba
@@ -1818,13 +1891,13 @@ export class GameEngine {
       );
       p.currentTurnRate = 0;
     } else if (frame.aimVector) {
-      p.facingAngle = Math.atan2(frame.aimVector.y, frame.aimVector.x);
+      p.facingAngle = inputFacing;
       p.currentTurnRate = 0;
     } else if (
       frame.angularVelocity !== undefined &&
       Math.abs(frame.angularVelocity) > 1e-4
     ) {
-      p.facingAngle = normalizeAngle(p.facingAngle + frame.angularVelocity * dt);
+      p.facingAngle = inputFacing;
       p.currentTurnRate = frame.angularVelocity;
     } else {
       p.currentTurnRate = 0;
@@ -1892,11 +1965,18 @@ export class GameEngine {
       this.config.dashEnabled &&
       frame.dashPressed &&
       p.dashCooldownTimer <= 0 &&
-      p.dashTimer <= 0;
+      p.dashTimer <= 0 &&
+      this.canAffordDash(p);
     const rangedBlocked = locked || !!eatingTarget || !!chaseFrame || p.skillActive === 'scratcher-rampage' ||
       p.skillPending || dash || !!frame.jumpPressed || skill.jump || frame.meleePressed;
     const pan = p.kitchenItem?.kind === 'pan';
-    const spring = this.springInput(p, frame, dt, rangedBlocked || pan);
+    // springInput consumes the hold on release. Only a valid aimed throw can spend it.
+    const charged = waterCharge(p) === 1;
+    const spring = this.springInput(p, frame, dt, rangedBlocked || pan || p.kitchenItem?.kind === 'dryer');
+    // A fresh action always wins over a buffered tap, including a new aim or a dash.
+    if (p.bath && (rangedBlocked || p.kitchenItem || frame.dartPressed || p.springHoldTime > 0)) {
+      p.bath.queuedTap = null;
+    }
     if (pan && frame.dartPressed && !rangedBlocked) this.startKitchenToss(p, false);
 
     if (dash) {
@@ -1988,7 +2068,7 @@ export class GameEngine {
 
         // Cap horizontal leap speed to authentic feline athleticism (~1.45x running speed)
         // so long sofa-to-table leaps always have readable, realistic airtime rather than teleporting.
-        const maxHorizLeapSpeed = Math.max(340, effectiveMaxSpeed * 1.45);
+        const maxHorizLeapSpeed = Math.max(340, baseMoveSpeed * 1.45);
         const minHorizFlightT = dist > 1 ? dist / maxHorizLeapSpeed : 0;
         const minBaseFlightT = dist > 36 ? 0.28 : 0.22;
         const flightT = Math.max(minBaseFlightT, naturalFlightT, minHorizFlightT);
@@ -2029,6 +2109,9 @@ export class GameEngine {
       ? this.computeTapFrequency(p.brakeTapTimestamps, this.simTime)
       : 0;
 
+    // Tile speed only affects running. Jump trajectories and dash exit speed stay unchanged.
+    const slick = slippery(this.arena, p) && !ridingRoomba;
+    const effectiveMaxSpeed = slick ? baseMoveSpeed * BATH.tileSpeedScale : baseMoveSpeed;
     const gestureTargetSpeed =
       frame.gestureMoveSpeed !== undefined
         ? Math.min(Math.max(0, frame.gestureMoveSpeed) * statScale, effectiveMaxSpeed)
@@ -2061,6 +2144,7 @@ export class GameEngine {
 
     const fx = Math.cos(p.facingAngle);
     const fy = Math.sin(p.facingAngle);
+    if (p.bath) p.bath.sliding = false;
     const friction = Math.max(0.05, this.config.friction);
 
     // Plant the paws immediately so aiming from a narrow counter cannot walk the cat off it.
@@ -2097,7 +2181,7 @@ export class GameEngine {
 
       const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
       if (kbSpeed > 0) {
-        const kbDrag = Math.max(4.5, friction * 2.4);
+        const kbDrag = slick ? BATH.knockDrag : Math.max(4.5, friction * 2.4);
         const nextKb = Math.max(
           0,
           (kbSpeed + DRY_FRICTION_SPEED) * Math.exp(-kbDrag * dt) - DRY_FRICTION_SPEED
@@ -2115,7 +2199,7 @@ export class GameEngine {
 
       const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
       if (kbSpeed > 0) {
-        const kbDrag = Math.max(4.5, friction * 2.4);
+        const kbDrag = slick ? BATH.knockDrag : Math.max(4.5, friction * 2.4);
         const nextKb = Math.max(
           0,
           (kbSpeed + DRY_FRICTION_SPEED) * Math.exp(-kbDrag * dt) - DRY_FRICTION_SPEED
@@ -2163,21 +2247,21 @@ export class GameEngine {
       });
 
       if (p.dashTimer <= 0) {
-        const momentum = Math.max(0, Math.min(0.98, this.config.controlMomentum));
+        const momentum = slick ? BATH.dashMomentum : Math.max(0, Math.min(0.98, this.config.controlMomentum));
         if (frame.directMoveVector !== undefined) {
           if (momentum <= 0.001) {
             p.selfVel.x = 0;
             p.selfVel.y = 0;
           } else {
             const exitSpeed =
-              Math.min(effectiveMaxSpeed * 0.75, effectiveDashSpeed * 0.45) *
+              Math.min(baseMoveSpeed * 0.75, effectiveDashSpeed * 0.45) *
               momentum;
             p.selfVel.x = p.dashDir.x * exitSpeed;
             p.selfVel.y = p.dashDir.y * exitSpeed;
           }
         } else {
           const exitSpeed = Math.min(
-            effectiveMaxSpeed * 0.75,
+            baseMoveSpeed * 0.75,
             effectiveDashSpeed * 0.45
           );
           p.vel.x = p.dashDir.x * exitSpeed;
@@ -2187,7 +2271,7 @@ export class GameEngine {
     } else if (frame.directMoveVector !== undefined) {
       // -----------------------------------------------------------------------
       // Direct Directional Movement (Keyboard & Controller)
-      // Direction input immediately faces and moves at effectiveMaxSpeed (supports
+      // On dry ground, input immediately faces and moves at effectiveMaxSpeed (supports
       // 8-way diagonals on keyboard and 360° stick / 8-way D-pad on controller).
       // controlMomentum = 0 -> instant stop & instant direction change.
       // -----------------------------------------------------------------------
@@ -2197,7 +2281,7 @@ export class GameEngine {
       // Decay external knockback independently so melee/bomb hits still push cats
       const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
       if (kbSpeed > 0) {
-        const kbDrag = Math.max(4.5, friction * 2.4);
+        const kbDrag = slick ? BATH.knockDrag : Math.max(4.5, friction * 2.4);
         const nextKb = Math.max(
           0,
           (kbSpeed + DRY_FRICTION_SPEED) * Math.exp(-kbDrag * dt) - DRY_FRICTION_SPEED
@@ -2227,6 +2311,11 @@ export class GameEngine {
         // Brief padded paw-impact settle so the cat sticks its landing cleanly on the furniture!
         p.selfVel.x = 0;
         p.selfVel.y = 0;
+      } else if (slick) {
+        slideOnTile(p.selfVel, dir, effectiveMaxSpeed, dt);
+        const speed = Math.hypot(p.selfVel.x, p.selfVel.y);
+        const forward = dir && p.selfVel.x * dir.x + p.selfVel.y * dir.y > speed * 0.92;
+        p.bath!.sliding = !forward && speed > 50;
       } else if (momentum <= 0.001) {
         p.selfVel.x = targetVx;
         p.selfVel.y = targetVy;
@@ -2315,7 +2404,9 @@ export class GameEngine {
       if (speed > 0) {
         const nextSpeed = Math.max(
           0,
-          (speed + DRY_FRICTION_SPEED) * Math.exp(-friction * dt) - DRY_FRICTION_SPEED
+          slick
+            ? speed - effectiveMaxSpeed * BATH.tileFriction * dt
+            : (speed + DRY_FRICTION_SPEED) * Math.exp(-friction * dt) - DRY_FRICTION_SPEED
         );
         const scale = nextSpeed / speed;
         p.vel.x *= scale;
@@ -2367,8 +2458,9 @@ export class GameEngine {
         // min(move_gain * step_frequency, effectiveMaxSpeed) without 2-Hz step lurch/stutter,
         // while turning or stopping still obeys pure directional momentum & ground friction.
         activelyPushing = true;
-        const walkDeltaV =
-          (gestureTargetSpeed + DRY_FRICTION_SPEED) * (1 - Math.exp(-friction * dt));
+        const walkDeltaV = slick
+          ? effectiveMaxSpeed * (BATH.tileFriction + (BATH.tileThrust - BATH.tileFriction) * gestureSpeedRatio) * dt
+          : (gestureTargetSpeed + DRY_FRICTION_SPEED) * (1 - Math.exp(-friction * dt));
         this.applyMoveDeltaVel(p, fx * walkDeltaV, fy * walkDeltaV, effectiveMaxSpeed);
 
         if (p.gestureStepDustTimer <= 0) {
@@ -2498,6 +2590,16 @@ export class GameEngine {
       p.jumpVaultHeight = 0;
     }
 
+    // Passive motion (including dryer recoil) has no walking stride. Keep the
+    // actual velocity for collisions, the camera, and water trails.
+    if (p.bath) {
+      const move = frame.directMoveVector;
+      const speed = Math.hypot(p.vel.x, p.vel.y);
+      p.bath.coasting = slick && p.jumpPhase === 'grounded' && p.dashTimer <= 0 &&
+        (!move || Math.hypot(move.x, move.y) < 0.01) && speed > 1;
+      if (p.bath.coasting && speed > 50) p.bath.sliding = true;
+    }
+
     // Integrate horizontal position
     p.pos.x += p.vel.x * dt;
     p.pos.y += p.vel.y * dt;
@@ -2546,22 +2648,30 @@ export class GameEngine {
       return;
     }
 
+    // Keep one near-ready tap, with its original heading. Never auto-repeat a held aim.
+    if (p.bath && spring === 'tap' && p.springs && p.dartCooldownTimer > 0 &&
+        p.dartCooldownTimer <= BATH.tapBuffer) {
+      p.bath.queuedTap = p.facingAngle;
+    }
+    const queued = p.bath?.queuedTap;
     // Trigger Toy Spring throw (consumes 1 carried spring; empty tap gives a quick cue)
     if (
       !locked &&
       !eatingTarget &&
-      (spring === 'tap' || spring === 'throw') &&
-      p.dartCooldownTimer <= 0
+      (spring === 'tap' || spring === 'throw' || queued != null) &&
+      p.dartCooldownTimer <= (p.bath ? 1e-7 : 0)
     ) {
       if (p.springs > 0) {
-        this.performDartAttack(p, spring === 'throw');
-        this.armThrowMoveLock(p, p.facingAngle);
+        if (p.bath) p.bath.queuedTap = null;
+        this.performDartAttack(p, spring === 'throw', queued ?? p.facingAngle, charged && spring === 'throw');
+        if (!p.bath || spring === 'throw') this.armThrowMoveLock(p, p.facingAngle);
       } else {
-        p.emptySpringFlashTimer = 0.42;
+        p.emptySpringFlashTimer = p.bath ? BATH.emptyFlashTime : 0.42;
         if (p.emptySpringNoticeCooldown <= 0) {
           p.emptySpringNoticeCooldown = 0.75;
           this.sounds.onSpringEmpty?.(this.soundAt(p.pos, p));
-          this.foodNoticeEvents.push({
+          // The bathroom uses the empty meter and a pulse at the water sources.
+          if (!p.bath) this.foodNoticeEvents.push({
             id: this.nextEntityId++,
             playerId: p.id,
             pos: { x: p.pos.x, y: p.pos.y },
@@ -3810,14 +3920,15 @@ export class GameEngine {
     }
   }
 
-  private tryPickUpKitchenItem(p: PlayerState): boolean {
+  private tryPickUpKitchenItem(p: PlayerState, held: boolean, facing: number): boolean {
     if (!this.kitchenItems.length || p.itemFollowThrough > 0 || p.meleePhase !== 'idle' ||
         p.hitstunTimer > 0 || p.skillActive || p.skillPending || p.dashTimer > 0 ||
         p.jumpPhase === 'airborne' || p.jumpPhase === 'crouch') return false;
-    const item = nearestKitchenItem(this.arena, this.kitchenItems, p);
+    const item = nearestKitchenItem(this.arena, this.kitchenItems, p, facing);
     if (!item) return false;
     // After a northward jump, face back into the kitchen for a tap throw.
     if (item.rackAccess && Math.sin(p.facingAngle) < -0.5) p.facingAngle = Math.PI / 2;
+    if (item.kind === 'dryer') item.waitForRelease = held;
     p.kitchenItem = item;
     item.owner = p.id;
     item.state = 'held';
@@ -3837,19 +3948,16 @@ export class GameEngine {
     item.age = 0;
   }
 
-  private dishAim(p: PlayerState, precision: boolean, baseAngle = p.facingAngle) {
-    const isCan = p.kitchenItem?.kind === 'can';
-    const range =
-      this.config.dartRange *
-      (isCan ? CAN_RANGE_MULT : DISH_RANGE_MULT) *
-      getElevationRangeMult(p.z);
+  private dishAim(p: PlayerState, precision: boolean, baseAngle = p.facingAngle, kind: KitchenKind = p.kitchenItem?.kind ?? 'plate') {
+    const range = this.config.dartRange * itemRangeMult(kind) * getElevationRangeMult(p.z);
+    const impactRadius = kind === 'can' ? 48 : itemImpactRadius(kind);
     const aim = this.springLaunchAim(p, precision, range, baseAngle);
     if (aim.targetZ === null) return { angle: aim.angle, range, targetHeight: p.z, targetDistance: range };
     const offset = baseAngle + aim.delta - aim.angle;
     const along = aim.distance * Math.cos(offset);
     const lateral = Math.abs(aim.distance * Math.sin(offset));
-    // Only shorten the arc for an enemy inside the shard/impact corridor.
-    const near = along > 0 && along <= range && lateral < (isCan ? 48 : SHARD_RADIUS);
+    // Only shorten the arc for an enemy inside the impact corridor.
+    const near = along > 0 && along <= range && lateral < impactRadius;
     return {
       angle: aim.angle, range,
       targetDistance: near ? along : range,
@@ -3871,11 +3979,67 @@ export class GameEngine {
     for (const clone of this.shadowClones) if (clone.alive) hit(clone.state, clone);
   }
 
+  private spawnFeatherBurst(pos: Vec2, z: number, count = 12): void {
+    this.spawnBurstParticles(pos, '#fffdf7', count, 185, z + 18);
+    this.spawnBurstParticles(pos, '#ffe7c7', Math.ceil(count * 0.6), 140, z + 14);
+  }
+
+  /** Wide fluffy pillow impact: low damage, huge knockback across PILLOW_IMPACT_RADIUS. */
+  private pillowWhump(
+    item: KitchenItem,
+    owner: PlayerState,
+    damage: number,
+    alreadyHitIds: Set<number>,
+    alreadyHitCloneIds: Set<number>
+  ): void {
+    const fwdX = Math.cos(item.angle);
+    const fwdY = Math.sin(item.angle);
+    const applySplash = (cat: PlayerState, clone?: ShadowCloneState) => {
+      if (!this.areEnemies(owner, cat)) return;
+      if (clone ? alreadyHitCloneIds.has(clone.id) : alreadyHitIds.has(cat.id)) return;
+      const fraction = shardFraction(this.arena, item, cat);
+      if (fraction <= 0) return;
+      const dx = cat.pos.x - item.pos.x;
+      const dy = cat.pos.y - item.pos.y;
+      const d = Math.hypot(dx, dy);
+      // Blend throw momentum with outward push so wide-area hits still send foes flying back!
+      const rx = d > 1 ? dx / d : fwdX;
+      const ry = d > 1 ? dy / d : fwdY;
+      const bx = fwdX * 0.65 + rx * 0.35;
+      const by = fwdY * 0.65 + ry * 0.35;
+      const bLen = Math.hypot(bx, by) || 1;
+      const kb = PILLOW_THROW_KNOCKBACK * fraction;
+      if (clone) {
+        this.damageShadowClone(clone, damage * fraction, (bx / bLen) * kb, (by / bLen) * kb, 'pillow', owner);
+      } else {
+        this.damagePlayer(cat, damage * fraction, (bx / bLen) * kb, (by / bLen) * kb, 'pillow', owner);
+      }
+    };
+    for (const cat of this.players) applySplash(cat);
+    for (const clone of this.shadowClones) if (clone.alive) applySplash(clone.state, clone);
+
+    // Thrown pillows also pop mystery boxes and trigger water balloons inside their wide whump area.
+    if (item.z <= 58) {
+      const hitBoxes = this.boxes.filter(
+        b => Math.hypot(b.pos.x - item.pos.x, b.pos.y - item.pos.y) <= PILLOW_IMPACT_RADIUS + b.radius * 0.5
+      );
+      for (const box of hitBoxes) this.breakBox(box, owner);
+      const hitBombs = this.bombs
+        .filter(b => Math.hypot(b.pos.x - item.pos.x, b.pos.y - item.pos.y) <= PILLOW_IMPACT_RADIUS + b.radius * 0.5)
+        .map(b => b.id);
+      for (const id of hitBombs) this.detonateBombById(id);
+    }
+  }
+
   private updateKitchenItems(dt: number): void {
     for (const item of this.kitchenItems) {
       item.age += dt;
+      if (item.puffAge !== undefined) {
+        item.puffAge += dt;
+        if (item.puffAge > 1.0) item.puffAge = undefined;
+      }
       if (item.state === 'broken') {
-        const refill = item.kind === 'can' ? CAN_REFILL_TIME : DISH_REFILL_TIME;
+        const refill = item.kind === 'dryer' ? BATH.respawn : item.kind === 'can' ? CAN_REFILL_TIME : DISH_REFILL_TIME;
         if (item.age >= refill) resetKitchenItem(item);
         continue;
       }
@@ -3888,9 +4052,16 @@ export class GameEngine {
       }
       if (item.state === 'ready') {
         const dropped = item.pos.x !== item.home.x || item.pos.y !== item.home.y;
-        if (item.kind === 'pan' && dropped && item.age >= 15) resetKitchenItem(item);
+        const returnAfter = item.kind === 'pillow' ? PILLOW_RETURN_TIME : 15;
+        if ((item.kind === 'pan' || item.kind === 'pillow') && dropped && item.age >= returnAfter) {
+          if (item.kind === 'pillow') this.spawnFeatherBurst(item.pos, item.z, 7);
+          resetKitchenItem(item);
+          if (item.kind === 'pillow') this.spawnFeatherBurst(item.pos, item.z, 6);
+        }
         continue;
       }
+      // Held dryers resolve battery drain in updateBath and drop during KO cleanup.
+      if (item.kind === 'dryer') continue;
       const owner = this.players[item.owner!];
       let flightTime = dt;
       if (item.state === 'held' || item.state === 'windup') {
@@ -3901,31 +4072,35 @@ export class GameEngine {
         }
         if (item.state !== 'windup' || item.age < TOSS_WINDUP) continue;
         // The direction was fixed the moment Spring was released; the windup cannot be re-aimed.
-        const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision, item.angle);
+        const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision, item.angle, item.kind);
         flightTime = item.age - TOSS_WINDUP + releaseKitchenItem(item, owner, aim);
         if (item.kind !== 'pan') this.armThrowMoveLock(owner, item.angle);
         this.sounds.onDartThrow?.(this.soundAt(owner.pos, owner));
       } else if (item.kind !== 'pan' && !item.precision) {
-        const totalFlight = item.kind === 'can' ? CAN_FLIGHT_TIME : DISH_FLIGHT_TIME;
-        this.steerQuickThrow(item, owner, item.speed * Math.max(0, totalFlight - item.age), dt);
+        this.steerQuickThrow(item, owner, item.speed * Math.max(0, itemFlightTime(item.kind) - item.age), dt);
       }
+      const pillow = item.kind === 'pillow';
       const isCan = item.kind === 'can';
       const damage =
         this.getPlayerStats(owner).springDamage *
-        (isCan ? CAN_DAMAGE_MULT : DISH_DAMAGE_MULT) *
+        (pillow ? PILLOW_THROW_DAMAGE_MULT : isCan ? CAN_DAMAGE_MULT : DISH_DAMAGE_MULT) *
         this.getEffectiveStatScale(owner);
-      const knock = isCan ? CAN_KNOCKBACK : 165;
-      const cause: HitCause = isCan ? 'can' : 'dish';
+      const directHitPlayers = new Set<number>();
+      const directHitClones = new Set<number>();
       const impact = flyKitchenItem(this.arena, item, flightTime, (pos, z) => {
-        const dx = Math.cos(item.angle) * knock, dy = Math.sin(item.angle) * knock;
+        const kb = pillow ? PILLOW_THROW_KNOCKBACK : isCan ? CAN_KNOCKBACK : 165;
+        const dx = Math.cos(item.angle) * kb, dy = Math.sin(item.angle) * kb;
+        const cause: HitCause = pillow ? 'pillow' : isCan ? 'can' : 'dish';
         for (const clone of this.shadowClones) {
-          if (!clone.alive || !this.areEnemyIds(owner.id, clone.ownerId) || !touchesDish(clone.state, pos, z)) continue;
+          if (!clone.alive || !this.areEnemyIds(owner.id, clone.ownerId) || !touchesDish(clone.state, pos, z, item.kind)) continue;
+          directHitClones.add(clone.id);
           this.damageShadowClone(clone, damage, dx, dy, cause, owner);
           return true;
         }
         for (const target of this.players) {
-          if (target === owner || target.tunnelState || !touchesDish(target, pos, z)) continue;
+          if (target === owner || target.tunnelState || !touchesDish(target, pos, z, item.kind)) continue;
           if (this.areEnemies(owner, target)) {
+            directHitPlayers.add(target.id);
             this.damagePlayer(target, damage, dx, dy, cause, owner);
             if (isCan) {
               target.hitstunTimer = Math.max(target.hitstunTimer, 0.34);
@@ -3968,6 +4143,26 @@ export class GameEngine {
             this.sounds.onSpringBounce?.(this.soundAt(item.pos));
           }
         }
+      } else if (pillow) {
+        // Option A: pillow bursts feathers + wide knockback whump, then stays where it landed for anyone to grab!
+        item.puffPos = { ...item.pos };
+        item.puffZ = item.z;
+        item.puffAge = 0;
+        this.pillowWhump(item, owner, damage, directHitPlayers, directHitClones);
+        this.spawnFeatherBurst(item.pos, item.z, impact === 'cat' ? 16 : 11);
+        if (directHitPlayers.size === 0 && directHitClones.size === 0) {
+          this.sounds.onLand?.(this.soundAt(item.pos), item.z > 0);
+        }
+        if (impact === 'wall') {
+          item.pos.x -= Math.cos(item.angle) * 20;
+          item.pos.y -= Math.sin(item.angle) * 20;
+        }
+        item.state = 'ready';
+        item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
+        if (outsideArena(this.arena, item.pos)) {
+          resetKitchenItem(item);
+          this.spawnFeatherBurst(item.pos, item.z, 8);
+        }
       } else {
         item.state = 'broken';
         item.groundBurst = impact === 'surface';
@@ -3987,18 +4182,22 @@ export class GameEngine {
     return p.kitchenItem?.kind === 'pan' && p.kitchenItem.state === 'held' && !p.skillActive;
   }
 
+  private swingsPillow(p: PlayerState): boolean {
+    return p.kitchenItem?.kind === 'pillow' && p.kitchenItem.state === 'held' && !p.skillActive;
+  }
+
   /** Melee reach (px): the scratcher reaches much further than claws */
   public meleeRangeOf(p: PlayerState): number {
     return this.isScratcherSwinger(p)
       ? Math.max(this.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
-      : this.config.meleeRange + (this.swingsPan(p) ? PAN_REACH_BONUS : 0);
+      : this.config.meleeRange + (this.swingsPan(p) ? PAN_REACH_BONUS : this.swingsPillow(p) ? PILLOW_REACH_BONUS : 0);
   }
 
   /** Full melee arc (radians) */
   private meleeArcOf(p: PlayerState): number {
     const deg = this.isScratcherSwinger(p)
       ? Math.max(this.config.meleeAngle, SCRATCHER_RAMPAGE.swingAngle)
-      : this.config.meleeAngle;
+      : this.config.meleeAngle + (this.swingsPillow(p) ? PILLOW_ARC_BONUS_DEG : 0);
     return (deg * Math.PI) / 180;
   }
 
@@ -4007,14 +4206,16 @@ export class GameEngine {
     attacker.meleeCooldownTimer =
       this.config.meleeCooldown * (scratcher ? SCRATCHER_RAMPAGE.swingCooldownScale : 1);
     attacker.meleePhase = 'windup';
-    attacker.meleePhaseTimer = this.swingsPan(attacker) ? 0.11 : MELEE_STARTUP_DURATION;
+    attacker.meleePhaseTimer = this.swingsPan(attacker) || this.swingsPillow(attacker) ? 0.11 : MELEE_STARTUP_DURATION;
     attacker.meleeHitDealt = false;
     attacker.meleeHitTargets = [];
     const arcRad = this.meleeArcOf(attacker);
     const range = this.meleeRangeOf(attacker);
 
+    const pillow = this.swingsPillow(attacker);
     this.slashes.push({
       ownerId: attacker.id,
+      kind: pillow ? 'pillow' : 'claw',
       pos: { x: attacker.pos.x, y: attacker.pos.y },
       z: attacker.z,
       angle: attacker.facingAngle,
@@ -4024,6 +4225,11 @@ export class GameEngine {
       timer: 0,
       duration: 0.18,
     });
+    if (pillow) {
+      const fx = attacker.pos.x + Math.cos(attacker.facingAngle) * 28;
+      const fy = attacker.pos.y + Math.sin(attacker.facingAngle) * 28;
+      this.spawnFeatherBurst({ x: fx, y: fy }, attacker.z + 6, 4);
+    }
     if (scratcher) this.sounds.onScratcherSwing?.(this.soundAt(attacker.pos, attacker));
     else this.sounds.onMelee?.(this.soundAt(attacker.pos, attacker));
   }
@@ -4075,13 +4281,19 @@ export class GameEngine {
     const dist = Math.hypot(dx, dy);
     const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
     const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
+    const pillow = this.swingsPillow(attacker);
     const baseDmg = scratcher
       ? this.config.rampageSwingDamage
-      : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : 1);
+      : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : pillow ? PILLOW_MELEE_DAMAGE : 1);
     const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
-    const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
-    const cause = scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : 'melee';
+    const kb = scratcher
+      ? SCRATCHER_RAMPAGE.swingKnockback
+      : this.config.meleeKnockback * (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : 1);
+    const cause: HitCause = scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : pillow ? 'pillow' : 'melee';
     this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, cause, attacker);
+    if (pillow) {
+      this.spawnFeatherBurst(target.pos, target.z, 12);
+    }
     if (scratcher) {
       // BONK: cardboard shreds fly off the scratcher
       target.bonkedCount += 1;
@@ -4252,11 +4464,14 @@ export class GameEngine {
     for (const attacker of this.players) {
       if (attacker.meleePhase !== 'active' || attacker.hp <= 0) continue;
       const scratcher = this.isScratcherSwinger(attacker);
+      const pillow = this.swingsPillow(attacker);
       const baseDmg = scratcher
         ? this.config.rampageSwingDamage
-        : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : 1);
+        : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : pillow ? PILLOW_MELEE_DAMAGE : 1);
       const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
-      const kb = scratcher ? SCRATCHER_RAMPAGE.swingKnockback : this.config.meleeKnockback;
+      const kb = scratcher
+        ? SCRATCHER_RAMPAGE.swingKnockback
+        : this.config.meleeKnockback * (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : 1);
       for (const clone of this.shadowClones) {
         if (!clone.alive || !this.areEnemyIds(clone.ownerId, attacker.id)) continue;
         // Prevent a single 0.065s active melee window from multi-hitting the same clone across frames
@@ -4272,9 +4487,10 @@ export class GameEngine {
           meleeDmg,
           nx * kb,
           ny * kb,
-          scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : 'melee',
+          scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : pillow ? 'pillow' : 'melee',
           attacker
         );
+        if (pillow) this.spawnFeatherBurst(clone.state.pos, clone.state.z, 10);
       }
     }
 
@@ -4351,20 +4567,24 @@ export class GameEngine {
   public springGuide(p: PlayerState): (Vec2 & { z?: number; groundBurst?: boolean })[] {
     if (!p.springAim || p.hp <= 0) return [];
     const dish = heldDish(p);
-    if (dish) return dishGuide(this.arena, dish, p, this.players, this.dishAim(p, true));
-    const angle = Math.atan2(p.springAim.y, p.springAim.x);
+    if (dish) return dishGuide(this.arena, dish, p, this.players, this.dishAim(p, true, p.facingAngle, dish.kind));
+    const charge = waterCharge(p);
+    const range = this.config.dartRange * (1 + charge * (BATH.power.range - 1)) * getElevationRangeMult(p.z);
+    const heading = Math.atan2(p.springAim.y, p.springAim.x);
+    const angle = charge === 1 ? this.springLaunchAim(p, true, range, heading, true).angle : heading;
     const dir = { x: Math.cos(angle), y: Math.sin(angle) };
     const offset = p.radius + 8;
     const pos = { x: p.pos.x + dir.x * offset, y: p.pos.y + dir.y * offset };
     const path = [{ ...pos }];
-    const radius = DART_RADIUS * 0.7;
+    const radius = DART_RADIUS * 0.7 * (1 + charge * (BATH.power.width - 1));
     const step = Math.max(1, Math.min(5, this.config.dartSpeed / 180));
-    let bounce = Math.round(this.config.dartBounces) > 0;
-    const effectiveRange = this.config.dartRange * getElevationRangeMult(p.z);
-    for (let left = effectiveRange; left > 0; left -= step) {
+    let bounce = !p.bath && Math.round(this.config.dartBounces) > 0;
+    for (let left = range; left > 0; left -= step) {
       const dx = dir.x * Math.min(step, left);
       const dy = dir.y * Math.min(step, left);
-      if (this.collidesWithSolidObstacle({ x: pos.x + dx, y: pos.y + dy }, radius)) {
+      const next = {x:pos.x+dx,y:pos.y+dy};
+      if (p.bath && getJumpableSurfaceAt(this.arena,next,4) >= p.z+SPRING_CRUISE_HEIGHT) break;
+      if (this.collidesWithSolidObstacle(next, radius)) {
         if (!bounce) break;
         path.push({ ...pos });
         this.reflectSpring(pos, dx, dy, radius, dir);
@@ -4391,7 +4611,7 @@ export class GameEngine {
    * would undo the throw. Ignore that stick until it centres, turns, or the grace time runs out.
    */
   private armThrowMoveLock(p: PlayerState, angle: number): void {
-    p.throwMoveLockTimer = THROW_MOVE_LOCK_TIME;
+    p.throwMoveLockTimer = p.bath ? BATH.aimedMoveLock : THROW_MOVE_LOCK_TIME;
     p.throwMoveLockDir = { x: Math.cos(angle), y: Math.sin(angle) };
   }
 
@@ -4473,10 +4693,10 @@ export class GameEngine {
   /** Sample targets only at launch, leaving the player's facing angle untouched. */
   private springLaunchAim(
     attacker: PlayerState, precision: boolean, range = this.config.dartRange,
-    baseAngle = attacker.facingAngle
+    baseAngle = attacker.facingAngle, powerShot = false
   ) {
     const degrees = precision ? this.config.dartPrecisionAssistAngle : this.config.dartAimAssistAngle;
-    const cone = Math.max(0, degrees) * Math.PI / 180;
+    const cone = Math.max(0, degrees) * Math.PI / 180 * (powerShot ? BATH.power.assist : 1);
     // Elevation still works for manual shots at cats on furniture when assist is disabled.
     let bestDiff = Math.max(cone, 0.45);
     let distance = Infinity;
@@ -4508,29 +4728,38 @@ export class GameEngine {
     let angle = baseAngle;
     if (cone > 0 && bestDiff <= cone) {
       // Limit the deviation from the guide and taper it off near the edge of the cone.
+      const maxTurn = powerShot ? BATH.power.maxTurn : SPRING_RELEASE_MAX_TURN;
       const correction = precision
-        ? Math.sign(delta) * Math.min(bestDiff, SPRING_RELEASE_MAX_TURN) * Math.min(1, 4 * (1 - bestDiff / cone))
+        ? Math.sign(delta) * Math.min(bestDiff, maxTurn) * Math.min(1, 4 * (1 - bestDiff / cone))
         : delta;
       angle = normalizeAngle(angle + correction);
     }
     return { angle, targetZ, distance, cone, delta };
   }
 
-  private performDartAttack(attacker: PlayerState, precision: boolean): void {
-    attacker.springs = Math.max(0, attacker.springs - 1);
-    attacker.dartCooldownTimer = this.config.dartCooldown;
-    const count = Math.max(1, Math.round(this.config.dartCount));
+  private performDartAttack(attacker: PlayerState, precision: boolean, heading: number, powerShot: boolean): void {
+    attacker.springs -= powerShot ? BATH.power.cost : 1;
+    const water = attacker.bath;
+    const range = this.config.dartRange * (powerShot ? BATH.power.range : 1) * getElevationRangeMult(attacker.z);
+    const damageScale = water ? BATH.damageScale * (powerShot ? BATH.power.damage : 1) : 1;
+    attacker.dartCooldownTimer = this.config.dartCooldown * (water ? BATH.shotCooldownScale : 1);
+    const speed = this.config.dartSpeed * (water ? BATH.jetSpeedScale : 1);
+    if (water) water.recoil = powerShot ? BATH.power.recoilTime : BATH.recoilTime;
+    const count = water ? 1 : Math.max(1, Math.round(this.config.dartCount));
     const spreadRad = (this.config.dartSpreadAngle * Math.PI) / 180;
     const spawnOffset = attacker.radius + 8;
-    const effectiveRange = this.config.dartRange * getElevationRangeMult(attacker.z);
-    const aim = this.springLaunchAim(attacker, precision, effectiveRange);
+    const aim = this.springLaunchAim(attacker, precision, range, heading, powerShot);
+    if (powerShot && attacker.jumpPhase === 'grounded' && slippery(this.arena, attacker)) {
+      attacker.knockbackVel.x -= Math.cos(aim.angle) * BATH.power.recoil;
+      attacker.knockbackVel.y -= Math.sin(aim.angle) * BATH.power.recoil;
+    }
     let aimBaseAngle = aim.angle;
     const startZ = attacker.z + SPRING_CRUISE_HEIGHT;
     let lockedTargetZ = aim.targetZ ?? SPRING_CRUISE_HEIGHT;
     let hasLockedTarget = aim.targetZ !== null;
     let elevationDist = hasLockedTarget
       ? Math.max(24, aim.distance - spawnOffset)
-      : Math.min(260, effectiveRange);
+      : Math.min(260, range);
 
     // Only quick throws can snap to a water balloon or breakable box.
     if (
@@ -4546,10 +4775,10 @@ export class GameEngine {
         const bdx = item.pos.x - attacker.pos.x;
         const bdy = item.pos.y - attacker.pos.y;
         const bDist = Math.hypot(bdx, bdy);
-        if (bDist <= 8 || bDist > effectiveRange) continue;
+        if (bDist <= 8 || bDist > range) continue;
         if (!this.hasClearSpringLOS(attacker.pos, item.pos)) continue;
         const bAng = Math.atan2(bdy, bdx);
-        const diff = Math.abs(normalizeAngle(bAng - attacker.facingAngle));
+        const diff = Math.abs(normalizeAngle(bAng - heading));
         if (diff <= bestAng && (diff < bestAng - 0.02 || bDist < bestDist)) {
           bestAng = diff;
           bestDist = bDist;
@@ -4569,7 +4798,7 @@ export class GameEngine {
 
     const estTime = Math.max(
       0.06,
-      elevationDist / Math.max(120, this.config.dartSpeed)
+      elevationDist / Math.max(120, speed)
     );
     const initialVz = hasLockedTarget
       ? Math.max(-460, Math.min(460, (lockedTargetZ - startZ) / estTime))
@@ -4589,35 +4818,43 @@ export class GameEngine {
       const dirX = Math.cos(angle);
       const dirY = Math.sin(angle);
 
+      const muzzle = {
+        x: attacker.pos.x + dirX * spawnOffset,
+        y: attacker.pos.y + dirY * spawnOffset,
+      };
+      // Starting at the nozzle must not let a close shot skip the side of a cabinet.
+      if (water && this.arena.obstacles.some(o =>
+        (!o.jumpable || o.surfaceHeight! >= startZ) && segmentIntersectsRect(attacker.pos, muzzle, o))) {
+        this.spawnBurstParticles(muzzle, '#49caff', 12, 130, startZ);
+        continue;
+      }
       this.darts.push({
         id: this.nextEntityId++,
         ownerId: attacker.id,
-        color: attacker.color,
-        pos: {
-          x: attacker.pos.x + dirX * spawnOffset,
-          y: attacker.pos.y + dirY * spawnOffset,
-        },
+        color: water ? '#49caff' : attacker.color,
+        pos: muzzle,
         z: startZ,
         vz: initialVz,
         targetZ: lockedTargetZ,
         elevationDist,
         vel: {
-          x: dirX * this.config.dartSpeed,
-          y: dirY * this.config.dartSpeed,
+          x: dirX * speed,
+          y: dirY * speed,
         },
         angle,
         precision,
         homingTurnedRad: 0,
         distanceTraveled: 0,
-        maxRange: effectiveRange,
-        damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker),
-        radius: DART_RADIUS,
-        bouncesLeft: Math.max(0, Math.round(this.config.dartBounces)),
+        powerShot,
+        maxRange: range,
+        damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker) * damageScale,
+        radius: DART_RADIUS * (powerShot ? BATH.power.width : 1),
+        bouncesLeft: water ? 0 : Math.max(0, Math.round(this.config.dartBounces)),
         hasBounced: false,
         sinceBounce: 99,
         stuckTimer: 0,
         grounded: false,
-        collectible: i === 0,
+        collectible: !water && i === 0,
         pickupDelay: 0,
         groundAge: 0,
         scatterVel: { x: 0, y: 0 },
@@ -4625,7 +4862,7 @@ export class GameEngine {
       });
     }
 
-    this.sounds.onDartThrow?.(this.soundAt(attacker.pos, attacker));
+    this.sounds.onDartThrow?.(this.soundAt(attacker.pos, attacker), powerShot);
   }
 
   // ---------------------------------------------------------------------------
@@ -4698,16 +4935,19 @@ export class GameEngine {
       p.skillPending = false;
       return idle;
     }
-    this.addSkillMeter(p, Math.max(0, this.config.skillMeterPassiveRate) * dt);
+    this.addSkillMeter(
+      p,
+      Math.max(0, this.config.skillMeterPassiveRate) * this.getEnergyPassiveSkillScale(p) * dt
+    );
 
     const grounded =
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land') && Math.abs(p.z - p.groundZ) <= 6;
-    if (frame.dashPressed || p.hitstunTimer > 0 || p.dashTimer > 0 || !grounded) {
+    if ((frame.dashPressed && this.canAffordDash(p)) || p.hitstunTimer > 0 || p.dashTimer > 0 || !grounded) {
       p.skillPending = false;
       p.skillChargeTimer = 0;
       return idle;
     }
-    if (p.kitchenItem && p.kitchenItem.kind !== 'pan') return idle;
+    if (p.kitchenItem && !canMeleeItem(p.kitchenItem.kind)) return idle;
     if (frame.jumpPressed && frame.jumpHeld && p.skillMeter >= SKILL_METER_MAX) {
       p.skillPending = true;
       p.skillChargeTimer = 0;
@@ -5467,6 +5707,7 @@ export class GameEngine {
       cs.hp = owner.hp;
       cs.energy = owner.energy;
       cs.springs = owner.springs;
+      if (cs.bath && owner.bath) Object.assign(cs.bath,owner.bath);
       cs.zoomiesTimer = owner.zoomiesTimer;
       cs.zoomiesDuration = owner.zoomiesDuration;
       cs.shieldTimer = owner.shieldTimer;
@@ -7220,6 +7461,11 @@ export class GameEngine {
         // Smooth 3D elevation: follow launch-locked target height (floor <-> sofa/table),
         // clear jumpable furniture along the way, and NEVER chase a cat who jumps after launch!
         const surfaceHere = getJumpableSurfaceAt(this.arena, dart.pos, 4);
+        if (this.arena.bath && surfaceHere >= dart.z) {
+          dart.alive = false;
+          this.spawnBurstParticles(dart.pos,dart.color,12,130,dart.z);
+          break;
+        }
         const minClearZ = surfaceHere + SPRING_CRUISE_HEIGHT;
         const remainingElevDist = dart.elevationDist - dart.distanceTraveled;
 
@@ -7291,14 +7537,24 @@ export class GameEngine {
           const speed = Math.hypot(dart.vel.x, dart.vel.y) || 1;
           const hitVx = dart.vel.x / speed;
           const hitVy = dart.vel.y / speed;
+          const impact = victim.bath ? BATH.impact * (dart.powerShot ? BATH.power.impact : 1) : 210;
+          if (victim.bath) {
+            victim.bath.source = dart.ownerId;
+            const layers = dart.powerShot ? BATH.power.wet : 1;
+            victim.bath.wet = Math.min(BATH.wetDamage.length - 1, victim.bath.wet + layers);
+            victim.bath.remaining = BATH.wetDuration;
+            this.spawnBurstParticles(dart.pos, dart.color, dart.powerShot ? 32 : 18, dart.powerShot ? 295 : 210, dart.z);
+            if (dart.powerShot) this.spawnBurstParticles(dart.pos, '#ddffff', 12, 205, dart.z);
+          }
           this.damagePlayer(
             victim,
             dart.damage,
-            hitVx * 210,
-            hitVy * 210,
+            hitVx * impact,
+            hitVy * impact,
             'spring',
             this.players[dart.ownerId]
           );
+          if (victim.bath && !victim.hp) victim.bath.killedBy = dart.ownerId;
           break;
         }
 
@@ -7359,6 +7615,7 @@ export class GameEngine {
     this.darts = this.darts.filter((d) => d.alive);
 
     // Periodic probabilistic floor Toy Spring spawner so missed/consumed springs stay replenished
+    if (this.arena.bath) return;
     this.springSpawnTimer -= dt;
     if (this.springSpawnTimer <= 0) {
       this.springSpawnTimer = SPRING_SPAWN_INTERVAL;
@@ -8086,7 +8343,7 @@ export class GameEngine {
     });
 
     // Pick a kind that keeps good visual variety (water cup, remote, coffee mug)
-    const kinds = this.arena.id === 'kitchen' || this.arena.id === 'playground'
+    const kinds = (this.arena.id === 'kitchen' || this.arena.id === 'playground' || this.arena.bath)
       ? PUSHABLE_PROP_KINDS.filter(kind => kind !== 'remote')
       : PUSHABLE_PROP_KINDS;
     const kindCounts = new Map<PushablePropKind, number>();

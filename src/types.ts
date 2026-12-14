@@ -93,6 +93,7 @@ export interface CatTrampoline {
 export type ArenaSize = 'small' | 'medium';
 
 export interface ArenaMap {
+  bath?: { mats: (Vec2 & {w:number; h:number})[]; sources: Vec2[]; dryers: Vec2[] };
   size: ArenaSize;
   id: string;
   name: string;
@@ -107,6 +108,10 @@ export interface ArenaMap {
   tunnels?: CatTunnel[];
   /** Optional elastic cat hammocks / trampolines that launch cats high into the air. */
   trampolines?: CatTrampoline[];
+  /** True when the south edge opens onto a dashed runoff strip (Kitchen, Bedroom). */
+  openSouth?: boolean;
+  /** Fraction of height covered by solid upper side walls before opening to dashed strips. */
+  wallFraction?: number;
   obstacles: RectObstacle[];
 }
 
@@ -419,14 +424,23 @@ export interface InputSettingsBundle {
   players: PlayerBindings[];
 }
 
-export type KitchenKind = 'pan' | 'plate' | 'bowl' | 'can';
+export type KitchenKind = 'dryer' | 'pan' | 'plate' | 'bowl' | 'pillow' | 'can';
 
 export interface KitchenItem {
+  charge?: number;
+  blow?: 'self' | 'out';
+  waitForRelease?: boolean;
   kind: KitchenKind;
   home: Vec2;
   homeZ: number;
   /** Shared pickup point on the clear front edge of the counter. */
   rackAccess?: Vec2;
+  /** Optional pillow colour accent index (0..2) so bedroom pillows have cozy variety. */
+  variant?: number;
+  /** Last pillow impact burst position & timer (plays 3D feather cloud even while state returns to 'ready'). */
+  puffPos?: Vec2;
+  puffZ?: number;
+  puffAge?: number;
   pos: Vec2;
   z: number;
   state: 'ready' | 'held' | 'windup' | 'air' | 'broken' | 'opened';
@@ -451,6 +465,7 @@ export interface PlayerTunnelState {
 }
 
 export interface PlayerState {
+  bath?: ReturnType<typeof import('./bathroom').bathState>;
   kitchenItem: KitchenItem | null;
   itemFollowThrough: number;
   rangedLabel?: string;
@@ -922,6 +937,7 @@ export interface DartProjectile {
   /** Cumulative mid-flight homing angle applied so far (radians) */
   homingTurnedRad: number;
   precision: boolean;
+  powerShot?: boolean;
   distanceTraveled: number;
   maxRange: number;
   damage: number;
@@ -1028,6 +1044,8 @@ export interface SlashEffect {
   ownerId: PlayerId;
   /** Optional Shadow Clone ID when a clone swings instead of the real player */
   cloneId?: number;
+  /** 'pillow' suppresses claw slash marks & claw trails while keeping the swing animation */
+  kind?: 'claw' | 'pillow';
   pos: Vec2;
   z: number;
   angle: number;

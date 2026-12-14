@@ -751,6 +751,12 @@ const AIR_HIND = {
 /** Mocha's Scratcher Rampage pose drivers (see `rampageBeats` in skills.ts) */
 export interface RampagePoseInputs {
   kitchen?: KitchenModel['kind'];
+  kitchenVariant?: number;
+  selfDry?: boolean;
+  recoil?: number;
+  waterCharge?: number;
+  waterHold?: number;
+  readyShake?: number;
   toss?: number;
   stand: number;
   draw: number;
@@ -818,7 +824,9 @@ export async function parseQuadrupedTemplateFromBuffer(
 export interface QuadrupedPoseInputs {
   alive: boolean;
   koProgress: number;
-  /** Planar speed in world units / s (drives stride-locked gait). */
+  /** Plant all four paws while the body still travels across wet tile. */
+  coasting?: boolean;
+  /** Walking speed in world units / s (drives stride-locked gait). */
   speed: number;
   /** PlushCat3D.poseRoot scale (baseS) so world speed converts to model units. */
   worldScale: number;
@@ -872,6 +880,7 @@ export interface QuadrupedPoseInputs {
   /** Grabbed victim state when pinned by Coco's Bunny Kick */
   bunnyGrabbed?: { hitAge: number } | null;
   hurt: number;
+  wind?: boolean;
   wet: number;
   turnLean: number;
   actionTwistY: number;
@@ -1928,7 +1937,7 @@ export class QuadrupedGlbRig {
       if (Blink !== undefined) {
         // Short closing phase, slower reopening. Offset each cat's blink from the others.
         const t = (inp.time + inp.playerId * 1.7) % 5;
-        weights[Blink] = inp.alive
+        weights[Blink] = inp.alive && !inp.rampage?.selfDry
           ? smoothstep(2.62, 2.71, t) * (1 - smoothstep(2.75, 2.93, t))
           : 1;
       }
@@ -2414,7 +2423,8 @@ export class QuadrupedGlbRig {
     // -------------------------------------------------------------------------
     const unitsPerModel = this.profile.localScale * Math.max(0.05, inp.worldScale);
     const vModel = Math.max(0, inp.speed) / unitsPerModel;
-    this.vSmooth += (vModel - this.vSmooth) * (1 - Math.exp(-dt * 12));
+    if (inp.coasting) this.vSmooth = 0;
+    else this.vSmooth += (vModel - this.vSmooth) * (1 - Math.exp(-dt * 12));
     const v = this.vSmooth;
 
     // Upright he can only waddle (no trot or gallop on two legs)
@@ -2430,9 +2440,10 @@ export class QuadrupedGlbRig {
       (1 - sit) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - crouch * 0.85) *
       (1 - pSquat) * (1 - 0.7 * pStartle) * (1 - hPuff) * (1 - yPuff) * (1 - Math.max(hLeap, hSlap));
     const ampTarget = smoothstep(0.015, 0.16, v) * gaitGate;
-    this.gaitAmp += (ampTarget - this.gaitAmp) * (1 - Math.exp(-dt * 14));
+    if (inp.coasting) this.gaitAmp = 0;
+    else this.gaitAmp += (ampTarget - this.gaitAmp) * (1 - Math.exp(-dt * 14));
     const amp = this.gaitAmp;
-    this.gaitPhase = fract(this.gaitPhase + freq * dt);
+    if (!inp.coasting) this.gaitPhase = fract(this.gaitPhase + freq * dt);
     const ph = this.gaitPhase;
     const TAU = Math.PI * 2;
 
@@ -2715,7 +2726,7 @@ export class QuadrupedGlbRig {
     this.rot(B.neck, neckPitch, headYaw * 0.45, 0);
     this.rot(B.head, headPitch, headYaw * 0.55, idleTilt + 0.2 * vb.shake * vomit);
     // Expressive airplane ears ("飞机耳") during yowl / hiss / startle when individual ear bones exist
-    const earFlat = Math.min(1, Math.max(yEar, hPuff * 0.85, pStartle * 0.7));
+    const earFlat = Math.min(1, Math.max(inp.wind ? .9 : 0, yEar, hPuff * 0.85, pStartle * 0.7));
     if (earFlat > 0.01) {
       this.rot(B.earL, 0.36 * earFlat, 0.24 * earFlat, -0.82 * earFlat);
       this.rot(B.earR, 0.36 * earFlat, -0.24 * earFlat, 0.82 * earFlat);
@@ -3226,9 +3237,18 @@ export class QuadrupedGlbRig {
     const grip = this.gripModel.copy(S).add(this.vX.set(0.13, -0.17, 0.05));
     const dir = this.gripDir.set(-0.45, 1, 0.38).normalize();
     if (rp.kitchen === 'pan') dir.set(0.35, 0.72, 1).normalize();
+    else if (rp.kitchen === 'pillow') dir.set(0.18, 0.9, 0.42).normalize();
     // Face hints: shouldered/overhead/slam show the face forward/down; swings lead with the face
     const face = this.gripFace.crossVectors(dir, this.zAxis);
 
+    if (rp.kitchen === 'dryer' || rp.kitchen === 'gun') {
+      grip.copy(S).add(this.vX.set(0.33 - (rp.recoil ?? 0) * 0.4, -0.12, 0));
+      if (rp.waterCharge === 1) grip.y += (rp.readyShake ?? 0) * 0.035;
+      dir.set(0, 1, 0);
+      face.set(rp.selfDry ? -1 : 1, rp.selfDry ? 0.55 : 0, 0);
+      if (rp.selfDry) dir.set(0.48, 1, 0).normalize();
+      return;
+    }
     if (rp.swingU !== null) {
       const u = THREE.MathUtils.clamp(rp.swingU, 0, 1);
       const s = rp.swingSide;
@@ -3372,14 +3392,18 @@ export class QuadrupedGlbRig {
     }
     if (rp.kitchen) {
       this.hideScratcher();
-      if (this.carried?.kind !== rp.kitchen) {
+      const variant = rp.kitchenVariant ?? 0;
+      if (this.carried?.kind !== rp.kitchen || this.carried.group.userData.variant !== variant) {
         this.carried?.dispose();
-        this.carried = new KitchenModel(rp.kitchen);
+        this.carried = new KitchenModel(rp.kitchen, variant);
+        this.carried.group.userData.variant = variant;
         this.group.add(this.carried.group);
       }
       const model = this.carried.group;
       model.visible = true;
-      model.scale.setScalar(0.88 * rp.hold);
+      const heldScale = rp.kitchen === 'gun' ? 0.68 : rp.kitchen === 'dryer' ? 1.06 : rp.kitchen === 'pillow' ? 0.96 : 0.88;
+      model.scale.setScalar(heldScale * rp.hold);
+      this.carried.updateCharge?.(rp.waterCharge ?? 0, rp.waterHold ?? 0);
       this.positionGrip(model);
       return;
     }

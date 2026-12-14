@@ -62,6 +62,8 @@ const stickBaseEl = document.getElementById('stick-base') as HTMLElement;
 const stickKnobEl = document.getElementById('stick-knob') as HTMLElement;
 const btnMenuEl = document.getElementById('btn-menu') as HTMLButtonElement;
 const btnFullEl = document.getElementById('btn-full') as HTMLButtonElement;
+const rangedLabel = document.querySelector<HTMLElement>('#btn-dart .btn-label')!;
+const pawLabel = document.querySelector<HTMLElement>('#btn-melee .btn-label')!;
 const btnJumpEl = document.getElementById('btn-jump') as HTMLButtonElement;
 const btnJumpLabelEl = document.getElementById('btn-jump-label') as HTMLElement;
 
@@ -264,6 +266,10 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
     appEl.classList.remove('eliminated');
   }
 
+  const dryer = fb.dryerSeconds;
+  rangedLabel.textContent = dryer !== undefined ? 'Drop'
+    : fb.water !== undefined ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}` : 'Spring / Aim';
+  pawLabel.textContent = dryer !== undefined ? `Blow · ${dryer}s` : 'Swipe / OK';
   btnJumpEl.classList.toggle('skill-ready', Boolean(fb.skillReady && fb.alive));
   btnJumpLabelEl.textContent = fb.skillReady ? 'Hold: Skill' : 'Jump';
 }

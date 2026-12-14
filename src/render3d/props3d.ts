@@ -1,3 +1,4 @@
+import { BathEffects } from './bathEffects';
 import { KitchenItems3D } from './kitchenItems3d';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
@@ -482,6 +483,7 @@ export class PropsAndVfx3D {
   private readonly balloonSlots: BalloonSlot[] = [];
   private readonly treatSlots: TreatSlot[] = [];
   private readonly boxSlots: BoxSlot[] = [];
+  private bath?: BathEffects;
   private readonly kitchen = new KitchenItems3D();
   private readonly pushablePropSlots: PushablePropSlot[] = [];
   private readonly tomeSlots: TomeSlot[] = [];
@@ -718,6 +720,8 @@ export class PropsAndVfx3D {
       p.mat.dispose();
     }
     this.puddles.length = 0;
+    this.bath?.dispose();
+    this.bath = undefined;
     this.kitchen.dispose();
     this.feeder3d.clearTransient();
   }
@@ -731,7 +735,14 @@ export class PropsAndVfx3D {
     onBalloonSplashCat?: (playerId: PlayerId) => void
   ): void {
     this.arena = engine.arena;
-    this.updateSprings(engine, simDt, time, throwInfos);
+    if (engine.arena.bath) {
+      for (const slot of this.springSlots) slot.group.visible = false;
+      (this.bath ??= new BathEffects(this.root)).update(engine);
+    } else {
+      this.bath?.dispose();
+      this.bath = undefined;
+      this.updateSprings(engine, simDt, time, throwInfos);
+    }
     this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
     this.updateTreatSticks(engine.treats, time);
     this.feeder3d.update(
@@ -2522,7 +2533,7 @@ export class PropsAndVfx3D {
     for (const sl of engine.slashes) {
       if (!this.seenSlashes.has(sl)) {
         this.seenSlashes.add(sl);
-        if (sl.cloneId !== undefined) continue;
+        if (sl.cloneId !== undefined || sl.kind === 'pillow') continue;
         const rig = this.ensureScratchRig(sl.ownerId);
         const info = scratchInfos[sl.ownerId];
         rig.active = true;
@@ -2555,7 +2566,7 @@ export class PropsAndVfx3D {
           const otherScratching =
             Boolean(otherInfo?.active) ||
             Boolean(otherRig?.active) ||
-            engine.slashes.some((s) => s.ownerId === other.id);
+            engine.slashes.some((s) => s.ownerId === other.id && s.kind !== 'pillow');
           if (!otherScratching) continue;
           const dist = Math.hypot(p.pos.x - other.pos.x, p.pos.y - other.pos.y);
           if (dist <= bestDist) {

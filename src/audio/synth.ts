@@ -143,6 +143,17 @@ export const synth = {
     noiseBurst(ctx, out, 0.3, 'lowpass', 850, 140, 0.26, 1.5);
   },
 
+  waterReady(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 680, 1040, 0.09, 0.09);
+    tone(ctx, out, 'sine', 1240, 1380, 0.15, 0.07, 0.055);
+  },
+
+  powerSplash(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 190, 45, 0.28, 0.32);
+    noiseBurst(ctx, out, 0.38, 'bandpass', 2300, 455, 0.32);
+    noiseBurst(ctx, out, 0.21, 'lowpass', 1600, 240, 0.21, 1.2, 0.06);
+  },
+
   jingle(ctx: AudioContext, out: Out): void {
     [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(ctx, out, 'triangle', f, f, 0.25, 0.12, i * 0.085));
   },

@@ -22,13 +22,13 @@ export const GESTURE_CONTROL_ENABLED = false;
 
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
-  energyDrainMinutes: 1.5,
-  energyMinPct: 75,
+  energyDrainMinutes: 2,
+  energyMinPct: 40,
 
   // Cat Treat Sticks & Automatic Feeder
   maxTreats: 2,
   treatEnergyAmount: 60,
-  treatEatRate: 20,
+  treatEatRate: 25,
   feederInterval: 30,
   feederPortionAmount: 60,
   feederMaxFood: 240,

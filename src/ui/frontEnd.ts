@@ -1,5 +1,5 @@
 import { AiManager } from '../ai';
-import { ARENA_MAPS, getArenaVariants, KITCHEN_WALL_FRACTION, LIVING_OPENING, WALL_THICKNESS } from '../arena';
+import { ARENA_MAPS, getArenaVariants, LIVING_OPENING, WALL_THICKNESS } from '../arena';
 import { SoundEffects } from '../audio';
 import { BREED_STATS, getBreedStats } from '../breedStats';
 import { GameEngine } from '../engine';
@@ -2012,16 +2012,20 @@ export class FrontEnd {
       const area = arena.width * arena.height / (base.width * base.height);
       // Draw solid armrests over the jumpable seats they overlap.
       const cutout = arena.lounge;
+      const openSouth = !!(arena.openSouth || cutout);
       const edge = WALL_THICKNESS;
-      const opening = cutout ? arena.height * KITCHEN_WALL_FRACTION : LIVING_OPENING;
+      const opening = arena.wallFraction !== undefined ? arena.height * arena.wallFraction : LIVING_OPENING;
       const bottom = arena.height - edge;
       const right = arena.width - edge;
       const perimeter = cutout
         ? `M${edge} ${opening} V${cutout.y} H${cutout.w} V${bottom} H${right} V${opening}`
-        : `M${edge} ${opening} V${bottom} M${right} ${opening} V${bottom}`;
+        : openSouth
+          ? `M${edge} ${opening} V${bottom} H${right} V${opening}`
+          : `M${edge} ${opening} V${bottom} M${right} ${opening} V${bottom}`;
       const floor = `
-        <path d="M${edge} ${edge} H${right} V${bottom} ${cutout ? `H${cutout.w} V${cutout.y}` : ''} H${edge} Z" fill="#ffdaaa"/>
-        <path d="M${edge} ${opening} V${edge} H${right} V${opening} ${cutout ? '' : `M${edge} ${bottom} H${right}`}"
+        <path d="M${edge} ${edge} H${right} V${bottom} ${cutout ? `H${cutout.w} V${cutout.y}` : ''} H${edge} Z" fill="${arena.bath ? '#b5ede8' : '#ffdaaa'}"/>
+        ${arena.bath?.mats.map(m=>`<rect x="${m.x-m.w/2}" y="${m.y-m.h/2}" width="${m.w}" height="${m.h}" rx="20" fill="#ffc18b"/>`).join('') ?? ''}
+        <path d="M${edge} ${opening} V${edge} H${right} V${opening} ${openSouth ? '' : `M${edge} ${bottom} H${right}`}"
           fill="none" stroke="#654667" stroke-width="18"/>
         <path d="${perimeter}" fill="none" stroke="#ffbf55" stroke-width="10" stroke-dasharray="22 12"/>`;
       const obstacles = arena.obstacles

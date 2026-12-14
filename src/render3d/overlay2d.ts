@@ -1,6 +1,7 @@
-import { atPlateRack, DISH_REFILL_TIME, heldDish, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY, SHARD_RADIUS } from '../kitchenItems';
+import { BATH, waterCharge } from '../bathroom';
+import { atPlateRack, DISH_REFILL_TIME, heldDish, itemImpactRadius, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, getElevationRangeMult, outsideArena } from '../arena';
-import { GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
+import { ENERGY_PENALTY_START_FRAC, GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
 import { BREEDS } from '../render/cat';
 import { getSideColor } from '../ui/players';
 import { View } from '../render/view';
@@ -342,7 +343,10 @@ export class Overlay2DHud {
   }
 
   private statusHeight(engine: GameEngine, p: PlayerState, sit: number): number {
-    const base = p.hp <= 0 ? 52 : (84 + 10 * sit + (p.kitchenItem && !p.skillActive ? 20 : 0)) * BREEDS[p.breed].scale;
+    // Anchor the whole bathroom HUD to the feet (scaled by breed), independent of pose, equipment and buffs.
+    if (p.bath) return p.z + BATH.statusHeight * BREEDS[p.breed].scale;
+    const extra = p.kitchenItem && !p.skillActive ? 20 : 0;
+    const base = p.hp <= 0 ? 52 : (84 + 10 * sit + extra) * BREEDS[p.breed].scale;
     // Keep the health bar above the plates as the cat approaches the rack.
     const rack = engine.kitchenItems.find(item => item.rackAccess);
     const access = rack?.rackAccess;
@@ -740,7 +744,7 @@ export class Overlay2DHud {
 
       const wantEnergyBar =
         p.hp > 0 &&
-        (p.energy < p.maxEnergy * 0.7 ||
+        (p.energy < p.maxEnergy * ENERGY_PENALTY_START_FRAC ||
           p.isEating ||
           (p.heaterWarmTimer > 0 && p.energy < p.maxEnergy - 0.5));
       this.energyBarVis[p.id] +=
@@ -1137,6 +1141,55 @@ export class Overlay2DHud {
     ctx.save();
     const unit = Math.max(0.75, scale);
     ctx.lineCap = 'round';
+    if (p.bath) {
+      const charge = waterCharge(p);
+      const full = charge === 1;
+      const [base, end] = points;
+      const start = camera.projectWorldToScreen(path[0].x, p.z + SPRING_CRUISE_HEIGHT + BATH.jetLift,
+        path[0].y, this.canvas.width, this.canvas.height);
+      const length = Math.hypot(path[1].x - path[0].x, path[1].y - path[0].y);
+      const settle = Math.min(1, BATH.jetSettleDistance / Math.max(1, length));
+      const bendX = base.x + settle * (end.x - base.x);
+      const bendY = base.y + settle * (end.y - base.y);
+      // The faint extension previews the extra reach. The reticle stays at
+      // the actual reachable distance until the two-cell shot is ready.
+      const reach = full ? 1 : Math.min(1, engine.config.dartRange / Math.max(1, length));
+      const x = base.x + reach * (end.x - base.x);
+      const y = base.y + reach * (end.y - base.y);
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(bendX, bendY);
+      ctx.lineTo(end.x, end.y);
+      ctx.lineWidth = (9 + charge * 8) * unit;
+      ctx.strokeStyle = full ? '#00cfff73' : '#009bda38';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      if (settle < reach) ctx.lineTo(bendX, bendY);
+      ctx.lineTo(x, y);
+      ctx.setLineDash([8 * unit, 6 * unit]);
+      ctx.lineWidth = (4 + charge * 2) * unit;
+      ctx.strokeStyle = '#075d90cc';
+      ctx.stroke();
+      ctx.lineWidth = (1.8 + charge) * unit;
+      ctx.strokeStyle = full ? '#ffffff' : '#99faff';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(x, y, 9 * unit, 0, Math.PI * 2);
+      ctx.fillStyle = full ? '#00bdfc' : '#143754aa';
+      ctx.fill();
+      ctx.strokeStyle = '#055783';
+      ctx.stroke();
+      if (charge > 0) {
+        ctx.beginPath();
+        ctx.arc(x, y, 9 * unit, -Math.PI / 2, Math.PI * (2 * charge - 0.5));
+        ctx.strokeStyle = full ? '#ffffff' : '#66fff5';
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
     ctx.setLineDash([7 * unit, 7 * unit]);
     ctx.beginPath();
     ctx.moveTo(points[0].x, points[0].y);
@@ -1152,23 +1205,26 @@ export class Overlay2DHud {
     ctx.stroke();
     const landing = path[path.length - 1];
     if (landing.groundBurst && p.kitchenItem?.kind !== 'can') {
+      const held = heldDish(p);
+      const radius = itemImpactRadius(held?.kind ?? 'plate');
+      const isPillow = held?.kind === 'pillow';
       // Project a floor circle so the preview follows the camera and table height.
       ctx.beginPath();
       for (let i = 0; i < 48; i++) {
         const a = Math.PI * 2 * i / 48;
-        const pt = camera.projectWorldToScreen(landing.x + SHARD_RADIUS * Math.cos(a),
-          landing.z ?? 0, landing.y + SHARD_RADIUS * Math.sin(a), this.canvas.width, this.canvas.height);
+        const pt = camera.projectWorldToScreen(landing.x + radius * Math.cos(a),
+          landing.z ?? 0, landing.y + radius * Math.sin(a), this.canvas.width, this.canvas.height);
         if (i === 0) ctx.moveTo(pt.x, pt.y);
         else ctx.lineTo(pt.x, pt.y);
       }
       ctx.closePath();
-      ctx.fillStyle = 'rgba(255, 171, 65, 0.14)';
+      ctx.fillStyle = isPillow ? 'rgba(255, 245, 224, 0.22)' : 'rgba(255, 171, 65, 0.14)';
       ctx.fill();
       ctx.lineWidth = 4 * unit;
-      ctx.strokeStyle = 'rgba(66, 36, 23, 0.55)';
+      ctx.strokeStyle = isPillow ? 'rgba(92, 52, 46, 0.55)' : 'rgba(66, 36, 23, 0.55)';
       ctx.stroke();
       ctx.lineWidth = 2 * unit;
-      ctx.strokeStyle = '#ffe790';
+      ctx.strokeStyle = isPillow ? '#fff6dd' : '#ffe790';
       ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -1243,17 +1299,18 @@ export class Overlay2DHud {
       ctx.translate(screen.x, screen.y);
       ctx.scale(s, s);
 
+      const wetLift = p.hp > 0 && p.bath && p.bath.wet > 0 ? 13 : 0;
       if (p.hp > 0 && outsideArena(engine.arena, p.pos)) {
         ctx.save();
         ctx.fillStyle = '#a91c37';
         ctx.beginPath();
-        ctx.roundRect(-40, -22, 80, 17, 6);
+        ctx.roundRect(-40, -22 - wetLift, 80, 17, 6);
         ctx.fill();
         ctx.fillStyle = '#fff8e7';
         ctx.font = '900 10px system-ui';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`OUT  −${BOUNDARY_HP_PERCENT_PER_SECOND}%/s`, 0, -13);
+        ctx.fillText(`OUT  −${BOUNDARY_HP_PERCENT_PER_SECOND}%/s`, 0, -13 - wetLift);
         ctx.restore();
       } else if (p.hp > 0 && p.rangedLabel && !p.isAi && !p.skillActive && !p.isHealing && !p.isEating &&
                  p.jumpPhase === 'grounded' && engine.players[p.id] === p) {
@@ -1265,13 +1322,15 @@ export class Overlay2DHud {
             const rack = engine.kitchenItems.filter(i => i.rackAccess);
             const stock = rack.filter(i => i.state === 'ready').length;
             const next = Math.min(...rack.filter(i => i.state === 'broken').map(i => DISH_REFILL_TIME - i.age));
-            hint = stock ? `${p.pawLabel}  TAKE PLATE  ·  ${stock}/${RACK_CAPACITY}`
-              : Number.isFinite(next) ? `NEXT PLATE  ·  ${Math.ceil(next)}s` : 'RACK EMPTY';
+            if (item?.rackAccess) hint = `${p.pawLabel}  TAKE PLATE  ·  ${stock}/${RACK_CAPACITY}`;
+            else if (!stock) hint = Number.isFinite(next) ? `NEXT PLATE  ·  ${Math.ceil(next)}s` : 'RACK EMPTY';
           } else if (openedCan) {
             hint = `HOLD ${p.pawLabel ?? 'PAW'}  EAT CAN (+HP)`;
           } else if (item && item.state !== 'windup') {
             hint = !p.kitchenItem ? `${p.pawLabel}  PICK UP ${item.kind.toUpperCase()}`
+              : item.kind === 'dryer' ? `HOLD ${p.pawLabel ?? 'PAW'}  ${item.blow === 'out' ? 'BLOW' : 'DRY / STEER'}  ·  ${p.rangedLabel ?? 'SPRING'} DROP`
               : item.kind === 'pan' ? `${p.pawLabel ?? 'PAW'}  SWING   ·   ${p.rangedLabel}  DROP`
+              : item.kind === 'pillow' ? `${p.pawLabel ?? 'PAW'}  WHACK   ·   ${p.rangedLabel}  THROW`
               : item.kind === 'can' ? `HOLD ${p.pawLabel ?? 'PAW'} EAT   ·   ${p.rangedLabel} THROW`
               : `${p.rangedLabel}  THROW  ·  HOLD TO AIM`;
           }
@@ -1282,12 +1341,12 @@ export class Overlay2DHud {
           const width = ctx.measureText(hint).width + 16;
           ctx.fillStyle = '#ffda74';
           ctx.beginPath();
-          ctx.roundRect(-width / 2, -22, width, 17, 6);
+          ctx.roundRect(-width / 2, -22 - wetLift, width, 17, 6);
           ctx.fill();
           ctx.fillStyle = '#35243a';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(hint, 0, -13);
+          ctx.fillText(hint, 0, -13 - wetLift);
           ctx.restore();
         } else if (p.z >= 20 && (p.springHoldTime > 0.04 || p.z >= 90)) {
           const pct = Math.round((getElevationRangeMult(p.z) - 1) * 100);
@@ -1298,12 +1357,12 @@ export class Overlay2DHud {
             const width = ctx.measureText(badge).width + 16;
             ctx.fillStyle = p.z >= 90 ? '#38bdf8' : '#86efac';
             ctx.beginPath();
-            ctx.roundRect(-width / 2, -22, width, 17, 6);
+            ctx.roundRect(-width / 2, -22 - wetLift, width, 17, 6);
             ctx.fill();
             ctx.fillStyle = '#082032';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(badge, 0, -13);
+            ctx.fillText(badge, 0, -13 - wetLift);
             ctx.restore();
           }
         }
@@ -1311,7 +1370,7 @@ export class Overlay2DHud {
       const barW = 50;
       const barH = 4.2;
       const barGap = 1.6;
-      const enVis = this.energyBarVis[p.id];
+      const enVis = p.bath ? 1 : this.energyBarVis[p.id];
       const showEnergy = enVis > 0.04;
       const enSlotH = showEnergy ? (barGap + barH) * enVis : 0;
       const barsH = barH + enSlotH;
@@ -1379,7 +1438,67 @@ export class Overlay2DHud {
       const dotY = barsH + 5.6;
       const pipY = dotY - dotR;
       const pipH = dotR * 2;
-      if (p.hp > 0) {
+      if (p.hp > 0 && p.bath) {
+        ctx.save();
+        const dryer = p.kitchenItem?.kind === 'dryer' ? p.kitchenItem : null;
+        if (dryer) {
+          ctx.fillStyle = '#102239ed';
+          ctx.beginPath();
+          ctx.roundRect(-26, barsH + 2, 52, 11, 4);
+          ctx.fill();
+          ctx.fillStyle = '#ffe582';
+          ctx.fillRect(-15, barsH + 5, (37 * dryer.charge!) / BATH.charge, 5);
+          ctx.font = '9px system-ui';
+          ctx.textAlign = 'center';
+          ctx.fillText('⚡', -20, barsH + 11);
+        } else {
+          // Small rounded water cells on a shared rim. Clip only the cell being refilled.
+          const width = 36, height = 7, gap = 1.5;
+          const top = barsH + 3;
+          const pitch = (width - gap) / BATH.capacity;
+          const water = ctx.createLinearGradient(0, top + gap, 0, top + height - gap);
+          water.addColorStop(0, '#c4fff4');
+          water.addColorStop(0.45, '#75e5e6');
+          water.addColorStop(1, '#50a9ec');
+          ctx.fillStyle = 'rgba(22, 37, 60, 0.9)';
+          ctx.beginPath();
+          ctx.roundRect(-width / 2, top, width, height, height / 2);
+          ctx.fill();
+          for (let i = 0; i < BATH.capacity; i++) {
+            const x = -width / 2 + gap + i * pitch;
+            const w = pitch - gap;
+            ctx.beginPath();
+            ctx.roundRect(x, top + gap, w, height - 2 * gap, 2);
+            if (i < p.springs) {
+              ctx.fillStyle = water;
+              ctx.fill();
+            } else {
+              ctx.fillStyle = p.emptySpringFlashTimer > 0 ? '#ff9689' : '#51647d';
+              ctx.fill();
+              if (i === p.springs && p.bath.refill > 0) {
+                ctx.save();
+                ctx.clip();
+                ctx.fillStyle = water;
+                ctx.fillRect(x, top + gap, w * p.bath.refill, height - 2 * gap);
+                ctx.restore();
+              }
+            }
+          }
+        }
+        for (let i = 0; i < p.bath.wet; i++) {
+          const x = (i - (p.bath.wet - 1) / 2) * 11,
+            y = -8;
+          ctx.beginPath();
+          ctx.moveTo(x, y - 7);
+          ctx.bezierCurveTo(x + 14, y + 8, x - 14, y + 8, x, y - 7);
+          ctx.fillStyle = '#068fff';
+          ctx.strokeStyle = '#e4ffff';
+          ctx.lineWidth = 1.6;
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (p.hp > 0) {
         const dotSpacing = 9.5;
         const startX = -((SPRING_MAX_CARRY - 1) * dotSpacing) / 2;
         const emptyFlash = p.emptySpringFlashTimer > 0 && p.springs === 0;
@@ -1984,7 +2103,8 @@ export class Overlay2DHud {
       const over = this.statusHeight(engine, p, sit);
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       ctx.globalAlpha = vis;
-      ctx.translate(b.x, b.y - 20 * s);
+      const wetShift = p.bath && p.bath.wet > 0 ? 13 : 0;
+      ctx.translate(b.x, b.y - (20 + wetShift) * s);
       ctx.scale(s, s);
       const wob = Math.sin(now * 9) * 0.12;
       ctx.rotate(wob);

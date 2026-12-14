@@ -1,4 +1,5 @@
-import { TOSS_RECOVERY, TOSS_WINDUP } from '../kitchenItems';
+import { waterCharge } from '../bathroom';
+import { canMeleeItem, TOSS_RECOVERY, TOSS_WINDUP } from '../kitchenItems';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine, JUMP_CROUCH_DURATION, JUMP_LAND_DURATION, SPRING_AIM_DELAY } from '../engine';
@@ -425,6 +426,7 @@ export class PlushCat3D {
   private scaredSmooth = 0;
   private confusedSmooth = 0;
   private huntSmooth = 0;
+  private gunBlend = 0;
   private activeGlbRig: QuadrupedGlbRig | null = null;
   private idleSettleTimer = 0.2;
   private currentSitAmount = 1;
@@ -441,6 +443,7 @@ export class PlushCat3D {
 
   private seenSlashes = new WeakSet<SlashEffect>();
   private scratchActive = false;
+  private scratchIsPillow = false;
   private scratchTimer = 0;
   private scratchSide: -1 | 1 = 1;
   private readonly scratchInfo: ActiveCatScratchInfo = {
@@ -1422,6 +1425,7 @@ export class PlushCat3D {
     this.scaredSmooth = 0;
     this.confusedSmooth = 0;
     this.huntSmooth = 0;
+    this.gunBlend = 0;
     this.idleSettleTimer = 0.2;
     this.sitSpring.reset(1);
     this.koProgress = 0;
@@ -1431,6 +1435,7 @@ export class PlushCat3D {
     this.prevJumpPhase = 'grounded';
     this.jumpAirSmooth = 0;
     this.scratchActive = false;
+    this.scratchIsPillow = false;
     this.scratchTimer = 0;
     this.scratchInfo.active = false;
     this.scratchInfo.emittingClaws = false;
@@ -1553,18 +1558,21 @@ export class PlushCat3D {
     this.facingChevron.visible = alive;
     this.meleeArcLine.visible = alive;
 
-    const speed = Math.hypot(p.vel.x, p.vel.y);
+    const travelSpeed = Math.hypot(p.vel.x, p.vel.y);
+    const coasting = !!p.bath?.coasting;
+    const speed = coasting ? 0 : travelSpeed;
     const catMaxSpeed = Math.max(1, engine.getPlayerStats(p).maxSpeed);
-    const speedRatio = clamp01(speed / catMaxSpeed);
+    const travelRatio = clamp01(travelSpeed / catMaxSpeed);
+    const speedRatio = coasting ? 0 : travelRatio;
 
     if (alive) {
       this.facingChevron.rotation.y = -p.facingAngle;
       this.meleeArcLine.rotation.y = -p.facingAngle;
       this.updateMeleePreviewArc(cfg.meleeRange, cfg.meleeAngle);
 
-      if (speedRatio > 0.03) {
+      if (travelRatio > 0.03) {
         this.speedArcMesh.visible = true;
-        const quant = Math.round(speedRatio * 36) / 36;
+        const quant = Math.round(travelRatio * 36) / 36;
         if (quant !== this.lastSpeedArcRatio) {
           this.lastSpeedArcRatio = quant;
           const ringR = p.radius + 6;
@@ -1605,7 +1613,7 @@ export class PlushCat3D {
       this.hitWobbleTimer = Math.max(0, this.hitWobbleTimer - dt);
     }
 
-    this.walkPhase += animSimDt * (4.3 + speed * 0.044);
+    if (!coasting) this.walkPhase += animSimDt * (4.3 + speed * 0.044);
     this.wetTimer = Math.max(0, this.wetTimer - simDt);
     this.blinkTimer -= dt;
     if (this.blinkTimer < -0.13) {
@@ -1613,7 +1621,7 @@ export class PlushCat3D {
     }
 
     const hurt = p.hurtFlashTimer > 0 ? clamp01(p.hurtFlashTimer / 0.16) : 0;
-    const wet = clamp01(this.wetTimer / 1.4);
+    const wet = clamp01(Math.max(this.wetTimer / 1.4, (p.bath?.wet ?? 0)/3));
 
     // Braking "loaf" pose (only when actively braking out of movement)
     const rawLoaf =
@@ -1654,6 +1662,7 @@ export class PlushCat3D {
         this.scratchSide = this.scratchSide === 1 ? -1 : 1;
       }
       this.scratchActive = true;
+      this.scratchIsPillow = slash.kind === 'pillow';
       // Scratch overrides any finishing throw follow-through
       this.throwActive = false;
       this.throwTimer = 0;
@@ -1666,16 +1675,19 @@ export class PlushCat3D {
       this.scratchTimer += animSimDt;
       if (this.scratchTimer >= SCRATCH_DURATION) {
         this.scratchActive = false;
+        this.scratchIsPillow = false;
         this.scratchTimer = 0;
       }
     } else if (!alive) {
       this.scratchActive = false;
+      this.scratchIsPillow = false;
       this.scratchTimer = 0;
     }
 
     const scratchU = this.scratchActive
       ? clamp01(this.scratchTimer / SCRATCH_DURATION)
       : null;
+    const clawScratchU = this.scratchIsPillow ? null : scratchU;
 
     // -------------------------------------------------------------------------
     // Trigger & Advance Articulated Toy-Spring Throw Action (0.34s, pitcher fling!)
@@ -1690,7 +1702,7 @@ export class PlushCat3D {
           }
         }
       }
-      if (freshDart && !this.scratchActive) {
+      if (!p.bath && freshDart && !this.scratchActive) {
         const fy = Math.sin(p.facingAngle);
         const fx = Math.cos(p.facingAngle);
         const rightDepth = fy * 6.2 + fx * 5.2;
@@ -1722,7 +1734,7 @@ export class PlushCat3D {
     }
 
     // Hold the wind-up just before the paw swings forward.
-    const aimPose = alive && !p.kitchenItem && !this.scratchActive && p.springHoldTime >= SPRING_AIM_DELAY
+    const aimPose = alive && !p.bath && !p.kitchenItem && !this.scratchActive && p.springHoldTime >= SPRING_AIM_DELAY
       ? clamp01((p.springHoldTime - SPRING_AIM_DELAY) / 0.09) : 0;
     const finishingToss = alive && p.itemFollowThrough > 0 && !p.skillActive &&
       !this.scratchActive && !this.throwActive && aimPose === 0 && !p.isEating && !p.isHealing &&
@@ -1778,12 +1790,32 @@ export class PlushCat3D {
 
     // Scratcher Rampage: standing up, growing huge, holding / swinging / slamming the scratcher
     const rampaging = alive && p.skillActive === 'scratcher-rampage';
-    const carried = alive && !p.skillActive && p.bunnyGrabbedBy === null && p.laserHookedBy === null &&
-      !p.isHealing && !p.isEating && throwU === null && (p.kitchenItem?.kind === 'pan' || scratchU === null)
-      ? p.kitchenItem : null;
+    const canCarry = alive && !p.skillActive && p.bunnyGrabbedBy === null && p.laserHookedBy === null &&
+      !p.isHealing && !p.isEating && throwU === null;
+    const gunRequested = canCarry && !p.kitchenItem && scratchU === null &&
+      !!p.bath && (p.springHoldTime > 0 || p.bath.recoil > 0);
+    if (!alive || p.skillActive || p.bunnyGrabbedBy !== null || p.laserHookedBy !== null || p.kitchenItem) {
+      this.gunBlend = 0;
+    } else if (gunRequested) {
+      this.gunBlend = Math.min(1, this.gunBlend + animSimDt / 0.14);
+    } else {
+      const lowerDur = scratchU !== null || p.isHealing || p.isEating ? 0.08 : 0.22;
+      this.gunBlend = Math.max(0, this.gunBlend - animSimDt / lowerDur);
+    }
+    const gunStand = THREE.MathUtils.smoothstep(this.gunBlend, 0, 1);
+    const gunHold = THREE.MathUtils.smoothstep(this.gunBlend, 0.15, 0.85);
+    const gun = gunStand > 0.001
+      ? {kind:'gun' as const, state:'held' as const, age:1, blow:undefined, variant:undefined} : null;
+    const readyAge = p.bath?.powerReadyAt == null ? 0 : engine.simTime - p.bath.powerReadyAt;
+    const carried = canCarry && ((p.kitchenItem && canMeleeItem(p.kitchenItem.kind)) || scratchU === null)
+      ? p.kitchenItem ?? gun
+      : gun;
+    const carryActive = Boolean(p.kitchenItem) || gunRequested;
     const carryRise = finishingToss
       ? THREE.MathUtils.smoothstep(p.itemFollowThrough, 0, TOSS_RECOVERY)
+      : carried?.kind === 'gun' ? gunStand
       : carried?.state === 'held' ? THREE.MathUtils.smoothstep(carried.age, 0, 0.16) : 1;
+    const carryHold = carried?.kind === 'gun' ? gunHold : carried ? carryRise : 0;
     const rb = rampageBeats(rampaging ? p.skillTimer : -1, p.skillDuration);
     const giant = 1 + (SCRATCHER_RAMPAGE.growScale - 1) * rb.grow;
 
@@ -1820,13 +1852,13 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     // Smooth Sit <-> Move Posture State Machine & Spring-Damper Transition
     // -------------------------------------------------------------------------
-    const isMoving = speed > 14 || p.currentMoveFreq > 0.3;
+    const isMoving = coasting || speed > 14 || p.currentMoveFreq > 0.3;
     const isJumping = p.jumpPhase !== 'grounded';
     if (p.isHealing) {
       this.idleSettleTimer = 1;
     } else if (
       isMoving || loaf > 0.15 || eat > 0.08 || isJumping || (vomit > 0.05 && !vomitSeated) || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
-      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || carried || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05
+      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || carryActive || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -1847,7 +1879,7 @@ export class PlushCat3D {
           hissT < 0 &&
           yowlT < 0 &&
           heaterPlaceT < 0 &&
-          !rampaging && !carried &&
+          !rampaging && !carryActive &&
           !lasering &&
           huntAmt <= 0.05 &&
           !bunnyActive &&
@@ -1864,7 +1896,7 @@ export class PlushCat3D {
     }
     const rawSit = alive ? clamp01(this.sitSpring.pos) : 0;
 
-    const isScratching = scratchU !== null;
+    const isScratching = clawScratchU !== null;
     const isThrowing = throwU !== null;
     const angry = alive && (isScratching || hurt > 0.05);
 
@@ -1940,6 +1972,7 @@ export class PlushCat3D {
           healPhase: 0,
           healSide: p.healGroomSide,
           hurt,
+          wind: p.bath?.wind,
           wet,
           turnLean: 0,
           actionTwistY: 0,
@@ -2140,19 +2173,19 @@ export class PlushCat3D {
       const sSide = this.scratchSide; // +1 = Right paw (+Z), -1 = Left paw (-Z)
       const tSide = this.throwSide;
 
-      if (scratchU !== null) {
-        if (scratchU < 0.14) {
+      if (clawScratchU !== null) {
+        if (clawScratchU < 0.14) {
           // Phase 1: Snappy wind-up / Coil back & rear up on hind paws
-          const w = scratchU / 0.14;
+          const w = clawScratchU / 0.14;
           const easeW = 1 - (1 - w) * (1 - w);
           actionTwistY = -sSide * 0.44 * easeW;
           actionRollX = -sSide * 0.18 * easeW;
           actionPitchZ = 0.25 * easeW;
           lungeForward = -2.4 * easeW;
           strikeIntensity = easeW * 0.55;
-        } else if (scratchU < 0.62) {
+        } else if (clawScratchU < 0.62) {
           // Phase 2: Explosive forward lunge + violent shoulder whip & claw rake!
-          const r = (scratchU - 0.14) / 0.48;
+          const r = (clawScratchU - 0.14) / 0.48;
           const whip = 1 - Math.pow(1 - r, 2.6);
           actionTwistY = THREE.MathUtils.lerp(-sSide * 0.44, sSide * 0.56, whip);
           actionRollX = THREE.MathUtils.lerp(-sSide * 0.18, sSide * 0.22, whip);
@@ -2161,7 +2194,7 @@ export class PlushCat3D {
           strikeIntensity = 1.0;
         } else {
           // Phase 3: Follow-through & smooth recovery
-          const rec = (scratchU - 0.62) / 0.38;
+          const rec = (clawScratchU - 0.62) / 0.38;
           const easeOut = 1 - rec * rec;
           actionTwistY = sSide * 0.56 * easeOut;
           actionRollX = sSide * 0.22 * easeOut;
@@ -2467,7 +2500,7 @@ export class PlushCat3D {
 
       // Floppy ear springs: airplane ears during scratch, alert perked ears during jump prep / throw / treat licking,
       // and cozy ear brush fold on the groomed side during Healing Pack face-wash!
-      const flatAmt = angry ? 1.0 : tired * (1 - eat) * (1 - heal) * 0.35;
+      const flatAmt = angry || p.bath?.wind ? 1.0 : tired * (1 - eat) * (1 - heal) * 0.35;
       const perkAmt = !angry
         ? Math.max(
             isThrowing ? throwBlend * 0.45 : 0,
@@ -2519,7 +2552,7 @@ export class PlushCat3D {
       // -----------------------------------------------------------------------
       let hiddenStubbyLeg: LegRig | null = null;
 
-      if (scratchU !== null) {
+      if (clawScratchU !== null) {
         // Hide the stubby walking leg on the striking side while unfolded arm is active
         hiddenStubbyLeg = sSide > 0 ? this.legs[1] : this.legs[0];
         this.strikeArm.shoulderPivot.visible = true;
@@ -2539,8 +2572,8 @@ export class PlushCat3D {
         let pawEmphasis = 1.0;
         let clawScale = 1.0;
 
-        if (scratchU < 0.14) {
-          const w = scratchU / 0.14;
+        if (clawScratchU < 0.14) {
+          const w = clawScratchU / 0.14;
           const e = 1 - (1 - w) * (1 - w);
           shYaw = -sSide * (0.38 + 0.72 * e);
           shPitch = 0.64 * e;
@@ -2550,8 +2583,8 @@ export class PlushCat3D {
           wristRoll = sSide * 0.64 * e;
           pawEmphasis = 1.0 + 0.26 * e;
           clawScale = 0.55 + 0.7 * e;
-        } else if (scratchU < 0.68) {
-          const r = (scratchU - 0.14) / 0.54;
+        } else if (clawScratchU < 0.68) {
+          const r = (clawScratchU - 0.14) / 0.54;
           const sweep = r < 0.5 ? 2 * r * r : 1 - Math.pow(-2 * r + 2, 2) / 2;
 
           shYaw = THREE.MathUtils.lerp(-sSide * 1.08, sSide * 0.84, sweep);
@@ -2566,7 +2599,7 @@ export class PlushCat3D {
           pawEmphasis = 1.18 + 0.22 * extCurve;
           clawScale = 1.22 + 0.18 * extCurve;
         } else {
-          const rec = (scratchU - 0.68) / 0.32;
+          const rec = (clawScratchU - 0.68) / 0.32;
           const e = rec * rec;
           shYaw = THREE.MathUtils.lerp(sSide * 0.84, sSide * 0.2, e);
           shPitch = THREE.MathUtils.lerp(-0.22, -0.85, e);
@@ -2581,7 +2614,7 @@ export class PlushCat3D {
         this.strikeArm.shoulderPivot.rotation.set(shRoll, shYaw, shPitch);
         this.strikeArm.elbowPivot.rotation.set(0, elbowYaw, 0);
         const sweepProgress =
-          scratchU < 0.14 ? 0 : scratchU > 0.68 ? 1 : (scratchU - 0.14) / 0.54;
+          clawScratchU < 0.14 ? 0 : clawScratchU > 0.68 ? 1 : (clawScratchU - 0.14) / 0.54;
         this.strikeArm.wristPivot.rotation.set(
           wristRoll * (1 - 0.55 * sweepProgress),
           wristYaw,
@@ -2978,7 +3011,7 @@ export class PlushCat3D {
       // - Eating or Self-Licking Heal: blissful happy closed ^ ^ eyes & animated wet-pink scooping tongue!
       // - Scratching: fierce slit pupils, furrowed brows, open hiss mouth with fangs
       // - Throwing toy spring: bright wide pupils, playful fang-free "o" chirp mouth!
-      const happyClosedEyes = (eat > 0.35 || heal > 0.22) && hurt <= 0.06 && !angry;
+      const happyClosedEyes = p.kitchenItem?.blow === 'self' || (eat > 0.35 || heal > 0.22) && hurt <= 0.06 && !angry;
       const blinking =
         (this.blinkTimer < 0 || happyClosedEyes) &&
         !angry &&
@@ -3011,7 +3044,7 @@ export class PlushCat3D {
       }
 
       this.blepMesh.visible = false;
-      const showHiss = isScratching && scratchU < 0.72 && hurt <= 0.06;
+      const showHiss = isScratching && clawScratchU !== null && clawScratchU < 0.72 && hurt <= 0.06;
       const showChirp =
         !showHiss && isThrowing && throwU < 0.65 && hurt <= 0.06;
       const showEatLick = !showHiss && !showChirp && eat > 0.25 && hurt <= 0.06;
@@ -3090,10 +3123,11 @@ export class PlushCat3D {
           activeGlbRig.group.position.set(0, 0, 0);
           activeGlbRig.group.rotation.set(0, 0, 0);
         }
-        const rigSit = ridingRoomba ? rmb.mounted : carried ? 0 : sit;
+        const rigSit = ridingRoomba ? rmb.mounted : carried || finishingToss ? sit * (1 - carryRise) : sit;
         activeGlbRig.update({
           alive: true,
           koProgress: 0,
+          coasting,
           speed: ridingRoomba ? 0 : speed,
           worldScale: look.scale * CAT_SCALE * giant,
           speedRatio: ridingRoomba ? 0 : speedRatio,
@@ -3131,9 +3165,15 @@ export class PlushCat3D {
               }
             : carried || finishingToss ? {
                 kitchen: carried?.kind,
-                stand: carryRise, hold: carried ? carryRise : 0,
+                kitchenVariant: carried?.variant ?? 0,
+                selfDry: carried?.blow === 'self',
+                recoil: p.bath?.recoil,
+                waterCharge: waterCharge(p),
+                waterHold: p.springHoldTime,
+                readyShake: Math.sin(readyAge * 95) * Math.exp(-16 * readyAge),
+                stand: carryRise, hold: carryHold,
                 draw: 0, raise: 0, slam: 0, sinceSlam: 0, broken: false, roar: 0,
-                swingU: carried?.kind === 'pan' ? scratchU : null,
+                swingU: carried && carried.kind !== 'gun' && canMeleeItem(carried.kind) ? scratchU : null,
                 swingSide: this.scratchSide,
                 toss: finishingToss ? 1 : carried?.state === 'windup'
                   ? clamp01(carried.age / TOSS_WINDUP)
@@ -3152,10 +3192,11 @@ export class PlushCat3D {
           bunnyKick: bunnyActive ? { phase: p.bunnyKickPhase, t: p.bunnyKickPhaseTimer } : null,
           bunnyGrabbed: bunnyGrabbed ? { hitAge: p.bunnyKickHitAge } : null,
           hurt,
+          wind: p.bath?.wind,
           wet,
           turnLean,
           actionTwistY,
-          scratchU,
+          scratchU: clawScratchU,
           scratchSide: this.scratchSide,
           throwU,
           throwSide: this.throwSide,
@@ -3221,7 +3262,7 @@ export class PlushCat3D {
 
     const boosted = alive && p.zoomiesTimer > 0;
     if (!alive) this.raisedFur.reset(0);
-    const fluff = Math.max(0, this.raisedFur.step(boosted ? 1 : 0, dt, 28, 0.65));
+    const fluff = Math.max(0, this.raisedFur.step(boosted || p.bath?.fluff ? 1 : p.bath?.wind ? .45+.24*Math.sin(time*37) : 0, dt, 28, 0.65));
     activeGlbRig?.setRaisedFur(fluff, speedRatio, p.shieldTimer > 0 || hasHealPack);
     this.tailFur.handle.uniforms.uTailRadius.value = look.tailRadius * (1 + fluff);
     this.updateBuffAuras(p, alive, time);
@@ -3231,11 +3272,12 @@ export class PlushCat3D {
     this.updateHealAura(heal, catWorldY, alive, time);
 
     // Populate live 3D world-space claw-tip positions for 4-claw scratch trail emitters!
-    if (scratchU !== null && alive) {
+    // Pillow swings suppress claw ribbons so only the swung pillow & soft feathers appear.
+    if (clawScratchU !== null && alive && carried?.kind !== 'pillow') {
       this.scratchInfo.active = true;
       this.scratchInfo.side = this.scratchSide;
-      this.scratchInfo.progress = scratchU;
-      this.scratchInfo.emittingClaws = scratchU >= 0.14 && scratchU <= 0.62;
+      this.scratchInfo.progress = clawScratchU;
+      this.scratchInfo.emittingClaws = clawScratchU >= 0.14 && clawScratchU <= 0.62;
       if (
         !activeGlbRig ||
         !activeGlbRig.populateClawTipsWorld(
