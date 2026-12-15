@@ -73,7 +73,11 @@ function syncPhoneFeedback(): void {
     const maxHp = p ? p.maxHp : engine.config.maxHp;
     const skillMeter = p ? p.skillMeter : 0;
     const skillReady = Boolean(
-      p && engine.config.skillsEnabled && !p.skillActive && p.skillMeter >= SKILL_METER_MAX - 0.1
+      p &&
+        !engine.arena.waterpark &&
+        engine.config.skillsEnabled &&
+        !p.skillActive &&
+        p.skillMeter >= SKILL_METER_MAX - 0.1
     );
     const alive = p ? p.hp > 0 : true;
 

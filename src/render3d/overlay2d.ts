@@ -1,5 +1,6 @@
 import { BATH, waterCharge } from '../bathroom';
 import { SNOW_BACKYARD } from '../snowBackyard';
+import { WATERPARK } from '../waterpark';
 import { sampleSeesawArc } from '../treehouse';
 import { atPlateRack, DISH_REFILL_TIME, heldDish, itemImpactRadius, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, getElevationRangeMult, outsideArena } from '../arena';
@@ -107,8 +108,10 @@ export class Overlay2DHud {
   private warmWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private healAccum: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private readonly buffBarLift = new Float32Array(MAX_PLAYERS);
-  /** Smooth 0..1 visibility for the contextual Energy bar (shown only when < 60% or eating) */
+  /** Smooth 0..1 visibility for the contextual Energy bar (shown when < 60%, eating, or actively recovering energy) */
   private energyBarVis: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private prevEnergy: number[] = Array.from({ length: MAX_PLAYERS }, () => 100);
+  private energyGainTimer: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private lastSimTime = 0;
   /** Pee damage is shown separately: small yellow numbers in batches, no shake */
   private prevPeeDamage: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
@@ -156,6 +159,8 @@ export class Overlay2DHud {
 
   public syncFromEngine(engine: GameEngine): void {
     this.prevHp = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.hp ?? 100);
+    this.prevEnergy = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.energy ?? 100);
+    this.energyGainTimer = Array.from({ length: MAX_PLAYERS }, () => 0);
     for (const p of engine.players) this.prevBoundaryDamage[p.id] = p.boundaryDamageTotal;
     this.syncPeeState(engine);
     this.lastSimTime = engine.simTime;
@@ -198,6 +203,8 @@ export class Overlay2DHud {
     this.buffBarLift.fill(0);
     this.energyBarVis = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.prevHp = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.hp ?? 100);
+    this.prevEnergy = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.energy ?? 100);
+    this.energyGainTimer = Array.from({ length: MAX_PLAYERS }, () => 0);
     for (const p of engine.players) this.prevBoundaryDamage[p.id] = p.boundaryDamageTotal;
     this.syncPeeState(engine);
     this.peeDamageAccum = Array.from({ length: MAX_PLAYERS }, () => 0);
@@ -744,10 +751,20 @@ export class Overlay2DHud {
       const targetLift = p.hp > 0 && p.zoomiesTimer > 0 ? tailLift : 0;
       this.buffBarLift[p.id] += (targetLift - this.buffBarLift[p.id]) * Math.min(1, dt * 14);
 
+      const energyDelta = p.energy - this.prevEnergy[p.id];
+      this.prevEnergy[p.id] = p.energy;
+      if (p.hp > 0 && energyDelta > 0.01) {
+        this.energyGainTimer[p.id] = 0.7;
+      } else {
+        this.energyGainTimer[p.id] = Math.max(0, this.energyGainTimer[p.id] - dt);
+      }
+
       const wantEnergyBar =
         p.hp > 0 &&
         (p.energy < p.maxEnergy * ENERGY_PENALTY_START_FRAC ||
           p.isEating ||
+          Boolean(p.waterpark?.eatingFish) ||
+          this.energyGainTimer[p.id] > 0 ||
           (p.heaterWarmTimer > 0 && p.energy < p.maxEnergy - 0.5));
       this.energyBarVis[p.id] +=
         ((wantEnergyBar ? 1 : 0) - this.energyBarVis[p.id]) * Math.min(1, dt * 12);
@@ -1138,6 +1155,66 @@ export class Overlay2DHud {
     engine: GameEngine, p: PlayerState, camera: ObliqueOrthoCameraRig, scale: number
   ): void {
     const ctx = this.ctx;
+    if (engine.arena.waterpark) {
+      const g = engine.waterParkGunGuide(p);
+      if (!g) return;
+      const z = p.z + 14;
+      const start = camera.projectWorldToScreen(g.origin.x, z, g.origin.y, this.canvas.width, this.canvas.height);
+      const end = camera.projectWorldToScreen(g.end.x, z, g.end.y, this.canvas.width, this.canvas.height);
+      const unit = Math.max(0.75, scale);
+      const full = g.charge >= 1;
+      const locked = g.locked;
+      ctx.save();
+      ctx.lineCap = 'round';
+      // Soft outer hydro glow
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.lineWidth = (8.5 + g.charge * 8) * unit;
+      ctx.strokeStyle = full
+        ? '#00d4ff73'
+        : locked
+          ? '#ffd16648'
+          : '#009bda36';
+      ctx.stroke();
+
+      // High-contrast navy under-stroke + crisp dashed sightline (always readable over turquoise water!)
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.setLineDash([9 * unit, 6 * unit]);
+      ctx.lineWidth = (4.2 + g.charge * 2.0) * unit;
+      ctx.strokeStyle = locked ? '#7a2e0acc' : '#075d90cc';
+      ctx.stroke();
+      ctx.lineWidth = (2.0 + g.charge * 1.3) * unit;
+      ctx.strokeStyle = full ? '#ffffff' : locked ? '#ffe680' : '#b8fbff';
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Target reticle at exact impact point (highlights golden-coral when lined up on an enemy boat/mine!)
+      const retR = (8.5 + g.charge * 2.5) * unit;
+      ctx.beginPath();
+      ctx.arc(end.x, end.y, retR, 0, Math.PI * 2);
+      ctx.fillStyle = full ? '#00c6ffaa' : locked ? '#ff9f1c88' : '#0b355488';
+      ctx.fill();
+      ctx.strokeStyle = locked ? '#fff3b0' : '#046194';
+      ctx.lineWidth = 1.8 * unit;
+      ctx.stroke();
+      // Center dot / crosshair
+      ctx.beginPath();
+      ctx.arc(end.x, end.y, 2.2 * unit, 0, Math.PI * 2);
+      ctx.fillStyle = locked ? '#ffffff' : '#99faff';
+      ctx.fill();
+      if (g.charge > 0) {
+        ctx.beginPath();
+        ctx.arc(end.x, end.y, retR, -Math.PI / 2, Math.PI * (2 * g.charge - 0.5));
+        ctx.strokeStyle = full ? '#ffffff' : '#66fff5';
+        ctx.lineWidth = 2.6 * unit;
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
     const path = engine.springGuide(p);
     if (!path.length) return;
     const points = path.map(pt => camera.projectWorldToScreen(
@@ -1267,7 +1344,16 @@ export class Overlay2DHud {
     this.drawShadowDim(ctx, cw, ch, shadowDim);
 
     for (const p of engine.players) {
-      if (p.springAim) this.drawSpringGuide(engine, p, cameraRig, s);
+      if (
+        p.springAim ||
+        (engine.arena.waterpark &&
+          p.hp > 0 &&
+          p.waterpark?.kayakId !== null &&
+          p.waterpark?.seat === 'gunner' &&
+          p.waterpark?.aimingGun)
+      ) {
+        this.drawSpringGuide(engine, p, cameraRig, s);
+      }
     }
 
     // 1. Minimal, contextual overhead character status:
@@ -1300,11 +1386,16 @@ export class Overlay2DHud {
         ch
       );
 
+      // On Water Park, hide overhead HUD once a KO'd cat has splashed & sunk into the lake
+      if (p.hp <= 0 && p.waterpark?.fellInWater && p.waterpark.fallSplashed && p.waterpark.fallTimer > 1.1) {
+        continue;
+      }
+
       ctx.save();
       ctx.translate(screen.x, screen.y);
       ctx.scale(s, s);
 
-      const wetDrops = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0);
+      const wetDrops = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0, p.waterpark?.wet ?? 0);
       const isCold = Boolean(p.snowBackyard?.chilled);
       const wetLift = p.hp > 0 && (wetDrops > 0 || isCold) ? 13 : 0;
       if (p.hp > 0 && outsideArena(engine.arena, p.pos)) {
@@ -1322,7 +1413,7 @@ export class Overlay2DHud {
       } else if (p.hp > 0 && p.rangedLabel && !p.isAi && !p.skillActive && !p.isHealing && !p.isEating &&
                  p.jumpPhase === 'grounded' && engine.players[p.id] === p) {
         let hint = '';
-        if (engine.kitchenItems.length) {
+        if (!engine.arena.waterpark && engine.kitchenItems.length) {
           const item = p.kitchenItem ?? nearestKitchenItem(engine.arena, engine.kitchenItems, p);
           const openedCan = !p.kitchenItem && !item ? nearestOpenedCan(engine.arena, engine.kitchenItems, p) : null;
           if (!p.kitchenItem && (item?.rackAccess || (!item && engine.kitchenItems.some(i => atPlateRack(i, p))))) {
@@ -1402,7 +1493,12 @@ export class Overlay2DHud {
       const HP_BOT = wetDrops > 0 && p.hp > 0
         ? (wetDrainPulse > 0.5 ? '#b91c1c' : '#ef4444')
         : '#dc2626';
-      const ENERGY_COLOR = p.isEating ? '#fef08a' : energyRatio > 0.25 ? '#fbbf24' : '#f97316';
+      const ENERGY_COLOR =
+        p.isEating || p.waterpark?.eatingFish || this.energyGainTimer[p.id] > 0
+          ? '#fef08a'
+          : energyRatio > 0.25
+            ? '#fbbf24'
+            : '#f97316';
       const SPRING_COLOR = '#38bdf8';
 
       // Pulsing red danger halo around the HP bar while taking continuous wetness drain!
@@ -1635,6 +1731,65 @@ export class Overlay2DHud {
           ctx.fill();
           ctx.restore();
         }
+      } else if (p.hp > 0 && p.waterpark) {
+        // Water Park: show 5-cell pressurized aqua water tank under Gunner's HP bar + soak water drops!
+        if (p.waterpark.kayakId !== null && p.waterpark.seat === 'gunner') {
+          const boat = engine.kayaks.find((k) => k.id === p.waterpark!.kayakId);
+          if (boat) {
+            ctx.save();
+            const cap = WATERPARK.gun.capacity;
+            const width = 38;
+            const height = 7;
+            const gap = 1.5;
+            const top = barsH + 3;
+            const pitch = (width - gap) / cap;
+            const water = ctx.createLinearGradient(0, top + gap, 0, top + height - gap);
+            water.addColorStop(0, '#c4fff4');
+            water.addColorStop(0.45, '#75e5e6');
+            water.addColorStop(1, '#50a9ec');
+            ctx.fillStyle = 'rgba(22, 37, 60, 0.9)';
+            ctx.beginPath();
+            ctx.roundRect(-width / 2, top, width, height, height / 2);
+            ctx.fill();
+            for (let i = 0; i < cap; i++) {
+              const x = -width / 2 + gap + i * pitch;
+              const w = pitch - gap;
+              ctx.beginPath();
+              ctx.roundRect(x, top + gap, w, height - 2 * gap, 2);
+              if (i < boat.gunWater) {
+                ctx.fillStyle = water;
+                ctx.fill();
+              } else {
+                ctx.fillStyle = p.emptySpringFlashTimer > 0 ? '#ff9689' : '#51647d';
+                ctx.fill();
+                if (i === boat.gunWater && boat.gunWaterRefill > 0) {
+                  ctx.save();
+                  ctx.clip();
+                  ctx.fillStyle = water;
+                  ctx.fillRect(x, top + gap, w * boat.gunWaterRefill, height - 2 * gap);
+                  ctx.restore();
+                }
+              }
+            }
+            ctx.restore();
+          }
+        }
+        if (p.waterpark.wet > 0) {
+          ctx.save();
+          for (let i = 0; i < p.waterpark.wet; i++) {
+            const x = (i - (p.waterpark.wet - 1) / 2) * 11;
+            const y = -8;
+            ctx.beginPath();
+            ctx.moveTo(x, y - 7);
+            ctx.bezierCurveTo(x + 14, y + 8, x - 14, y + 8, x, y - 7);
+            ctx.fillStyle = '#068fff';
+            ctx.strokeStyle = '#e4ffff';
+            ctx.lineWidth = 1.6;
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
       } else if (p.hp > 0) {
         const dotSpacing = 9.5;
         const startX = -((SPRING_MAX_CARRY - 1) * dotSpacing) / 2;
@@ -1721,8 +1876,8 @@ export class Overlay2DHud {
       ctx.fillText(tag, tagX, tagY);
 
       // Right side:
-      // - Skill Orb: fills clockwise over time (violet -> glowing gold when ready -> magenta/orange active)
-      if (p.hp > 0 && cfg.skillsEnabled && skillForBreed(p.breed) !== null) {
+      // - Skill Orb: fills clockwise over time (hidden on Water Park since skills are disabled!)
+      if (p.hp > 0 && !engine.arena.waterpark && cfg.skillsEnabled && skillForBreed(p.breed) !== null) {
         const ownHeater = engine.spaceHeaters.find((h) => h.ownerId === p.id);
         const heaterRemain = ownHeater
           ? 1 - clamp01(ownHeater.timer / Math.max(0.01, ownHeater.duration))
@@ -1818,6 +1973,30 @@ export class Overlay2DHud {
       ctx.restore();
     }
 
+    // 1b-i. Water Park Surface Fish remaining-energy progress bars (matching Treat Stick bars!)
+    for (const fish of engine.waterFish) {
+      if (fish.amount <= 0.01) continue;
+      const screen = cameraRig.projectWorldToScreen(fish.pos.x, 2, fish.pos.y, cw, ch);
+      ctx.save();
+      ctx.translate(screen.x, screen.y);
+      ctx.scale(s, s);
+      const fw = 28;
+      const fh = 4.0;
+      const barY = 17;
+      const amt = clamp01(fish.amount / Math.max(1, fish.maxAmount));
+      ctx.fillStyle = 'rgba(14, 16, 26, 0.84)';
+      ctx.beginPath();
+      ctx.roundRect(-fw / 2 - 1.2, barY - 1.2, fw + 2.4, fh + 2.4, 3);
+      ctx.fill();
+      if (amt > 0) {
+        ctx.fillStyle = fish.activeEaters > 0 ? '#a9f5bb' : '#ffd166';
+        ctx.beginPath();
+        ctx.roundRect(-fw / 2, barY, fw * amt, fh, 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // 1b-ii. Automatic Feeder top countdown timer pill + illustrated bowl-fill image indicator
     this.drawFeederOverlay(ctx, engine, cameraRig, cw, ch, s);
 
@@ -1860,9 +2039,10 @@ export class Overlay2DHud {
           ctx.textBaseline = 'top';
           ctx.lineWidth = 2.6;
           ctx.strokeStyle = 'rgba(14,16,26,0.92)';
-          ctx.strokeText('ATTACK TO BREAK', 0, 18);
+          const crateHint = engine.arena.waterpark ? 'SHOOT OR RAM' : 'ATTACK TO BREAK';
+          ctx.strokeText(crateHint, 0, 18);
           ctx.fillStyle = '#ffe566';
-          ctx.fillText('ATTACK TO BREAK', 0, 18);
+          ctx.fillText(crateHint, 0, 18);
           ctx.restore();
         }
       }
@@ -2108,6 +2288,54 @@ export class Overlay2DHud {
     ch: number,
     s: number
   ): void {
+    if (engine.arena.waterpark) {
+      const school = engine.fishSchool;
+      if (!school || school.phase === 'cooldown') return;
+      if (school.phase === 'warning') {
+        const topScreen = cameraRig.projectWorldToScreen(school.pos.x, 42, school.pos.y, cw, ch);
+        ctx.save();
+        ctx.translate(topScreen.x, topScreen.y);
+        ctx.scale(s, s);
+        const label = `FISH ${Math.max(1, Math.ceil(school.timer))}s`;
+        const pillW = 60;
+        const pillH = 16;
+        ctx.fillStyle = 'rgba(10, 26, 40, 0.88)';
+        ctx.strokeStyle = '#67e8f9';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(-pillW / 2, -pillH / 2, pillW, pillH, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#cffafe';
+        ctx.fillText(label, 0, 0.4);
+        ctx.restore();
+      } else if (school.amount > 0.01) {
+        // Active Fish School: clean progress bar matching Surface Fish (no numeric percentage!)
+        const screen = cameraRig.projectWorldToScreen(school.pos.x, 2, school.pos.y, cw, ch);
+        ctx.save();
+        ctx.translate(screen.x, screen.y);
+        ctx.scale(s, s);
+        const sw = 54;
+        const sh = 5.2;
+        const barY = 34;
+        const amt = clamp01(school.amount / Math.max(1, school.maxAmount));
+        ctx.fillStyle = 'rgba(14, 16, 26, 0.86)';
+        ctx.beginPath();
+        ctx.roundRect(-sw / 2 - 1.5, barY - 1.5, sw + 3.0, sh + 3.0, 3.6);
+        ctx.fill();
+        if (amt > 0) {
+          ctx.fillStyle = school.activeEaters > 0 ? '#a9f5bb' : '#ffd166';
+          ctx.beginPath();
+          ctx.roundRect(-sw / 2, barY, sw * amt, sh, 2.4);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      return;
+    }
     const f = engine.feeder;
     if (!f) return;
 
@@ -2367,7 +2595,7 @@ export class Overlay2DHud {
       const over = this.statusHeight(engine, p, sit);
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       ctx.globalAlpha = vis;
-      const wetShift = ((p.bath?.wet ?? 0) > 0 || (p.backyard?.wet ?? 0) > 0 || p.snowBackyard?.chilled) ? 13 : 0;
+      const wetShift = ((p.bath?.wet ?? 0) > 0 || (p.backyard?.wet ?? 0) > 0 || (p.waterpark?.wet ?? 0) > 0 || p.snowBackyard?.chilled) ? 13 : 0;
       ctx.translate(b.x, b.y - (20 + wetShift) * s);
       ctx.scale(s, s);
       const wob = Math.sin(now * 9) * 0.12;

@@ -14,6 +14,7 @@ import {
   yowlBeats,
 } from '../skills';
 import { BunnyKickPhase } from '../types';
+import type { PaddleMode } from '../waterpark';
 import { BoneClipLayer } from './clipLayer';
 import { ScratcherProp } from './scratcherProp';
 
@@ -879,6 +880,10 @@ export interface QuadrupedPoseInputs {
   bunnyKick?: { phase: BunnyKickPhase; t: number } | null;
   /** Grabbed victim state when pinned by Coco's Bunny Kick */
   bunnyGrabbed?: { hitAge: number } | null;
+  /** Water Park kayak driver: seated upright gripping & stroking the double-bladed paddle with both front paws */
+  kayakPaddle?: { active: number; mode: PaddleMode; phase: number } | null;
+  /** Water Park kayak gunner: seated upright gripping the bow high-pressure water gun */
+  kayakGunner?: { active: number; recoil: number; charge: number } | null;
   hurt: number;
   wind?: boolean;
   wet: number;
@@ -1023,6 +1028,21 @@ export class QuadrupedGlbRig {
   private readonly gripModel = new THREE.Vector3();
   private readonly laserGripWorld = new THREE.Vector3();
   private laserGripValid = false;
+  /** Smoothed biomechanical state for seated kayak hand-paddling & gunner water-gun grip */
+  private paddleGripValid = false;
+  private gunGripValid = false;
+  private paddleWasActive = false;
+  private paddleTiltSmooth = 0;
+  private paddleSweepSmooth = 0;
+  private paddleShiftX = 0;
+  private paddleShiftY = 0;
+  private paddleShiftZ = 0;
+  private paddleTorsoYaw = 0;
+  private paddleTorsoRoll = 0;
+  private paddleTorsoPitch = 0;
+  private paddleHeadLook = 0;
+  private readonly paddleShaftAxis = new THREE.Vector3(0, 0, 1);
+  private readonly paddleCenterModel = new THREE.Vector3();
   private readonly gripDir = new THREE.Vector3(0, 1, 0);
   private readonly gripFace = new THREE.Vector3(0, 0, 1);
   /** Snapped pieces tumbling to the floor after the slam (group-local units) */
@@ -1802,17 +1822,18 @@ export class QuadrupedGlbRig {
   }
 
   /** Solve one leg: scapula swing, 2-bone IK onto the wrist/hock target, then aim the paw. */
-  private solveLeg(leg: LegRig, sit = 0): void {
+  private solveLeg(leg: LegRig, sit = 0, armGrip = 0): void {
+    const effSit = leg.def.front ? sit * (1 - armGrip) : sit;
     // Scapula follows the reach so the shoulder joint travels with the stride;
     // when sitting upright, counter-rotate the scapula downward and gently lengthen the
     // front upper/lower arm segments so straight vertical front legs stay planted on y = 0.
     if (leg.scap) {
-      const strideSwing = THREE.MathUtils.clamp(leg.dx * 2.8, -0.5, 0.5) * (1 - sit);
-      this.rotModel(leg.scap, strideSwing - 0.72 * sit, 0, 0);
+      const strideSwing = THREE.MathUtils.clamp(leg.dx * 2.8, -0.5, 0.5) * (1 - effSit);
+      this.rotModel(leg.scap, strideSwing - 0.72 * effSit, 0, 0);
     }
-    const straightFront = Boolean(this.profile.sitUpright) && leg.def.front;
-    if (leg.def.front && sit > 0.001 && !straightFront) {
-      const reachScale = 1 + (this.profile.sitFrontReach ?? 0.17) * sit;
+    const straightFront = Boolean(this.profile.sitUpright) && leg.def.front && armGrip < 0.05;
+    if (leg.def.front && effSit > 0.001 && !straightFront) {
+      const reachScale = 1 + (this.profile.sitFrontReach ?? 0.17) * effSit;
       leg.b.position.copy(leg.restBPos).multiplyScalar(reachScale);
       leg.c.position.copy(leg.restCPos).multiplyScalar(reachScale);
       leg.a.updateMatrixWorld(true);
@@ -1831,17 +1852,18 @@ export class QuadrupedGlbRig {
     leg.c.getWorldPosition(this.vTmp2);
     let la = this.vA.distanceTo(this.vB);
     let lb = this.vB.distanceTo(this.vTmp2);
-    // Sitting: if a front paw still can't reach the floor (auto-rigged left/right legs often
-    // differ in length), stretch that arm just enough to plant it instead of leaving it floating
-    if (leg.def.front && sit > 0.001) {
+    // Sitting / kayaking: if a front paw still can't quite reach the floor or paddle shaft
+    // (short-legged breeds), extend that arm gently so the paw stays locked onto the grip.
+    if (leg.def.front && (effSit > 0.001 || armGrip > 0.001)) {
       const need = this.vA.distanceTo(midTargetW) / ((la + lb) * 0.999);
       // Upright sit: fit the arm length to the shoulder-to-paw distance so the front leg stands
       // dead straight (a longer arm would have to bend at the elbow, a shorter one can't reach)
       const fit = straightFront
-        ? THREE.MathUtils.lerp(1, THREE.MathUtils.clamp(need, 0.85, 1.3), sit)
+        ? THREE.MathUtils.lerp(1, THREE.MathUtils.clamp(need, 0.85, 1.3), effSit)
         : 0;
       if (straightFront || need > 1) {
-        const k = straightFront ? fit : Math.min(need, 1 + SIT_FRONT_REACH_TOPUP * sit);
+        const maxTopup = Math.max(SIT_FRONT_REACH_TOPUP * effSit, 0.34 * armGrip);
+        const k = straightFront ? fit : Math.min(need, 1 + maxTopup);
         leg.b.position.multiplyScalar(k);
         leg.c.position.multiplyScalar(k);
         leg.a.updateMatrixWorld(true);
@@ -1856,6 +1878,11 @@ export class QuadrupedGlbRig {
     this.vDir.subVectors(this.vTmp2, this.vA).normalize();
     this.vPole.subVectors(this.vB, this.vA);
     this.vPole.addScaledVector(this.vDir, -this.vPole.dot(this.vDir));
+    if (leg.def.front && armGrip > 0.01) {
+      // Natural kayaking / gun-grip elbow flare: bent slightly downward, backward & outward
+      this.vX.set(-0.55, -0.45, leg.def.side * 0.65).transformDirection(this.mSceneWorld);
+      this.vPole.lerp(this.vX, armGrip * 0.65);
+    }
 
     this.vDir.subVectors(midTargetW, this.vA);
     let d = this.vDir.length();
@@ -1921,6 +1948,8 @@ export class QuadrupedGlbRig {
     this.alignedRoot.getWorldQuaternion(this.qSceneInv).invert();
 
     this.laserGripValid = false;
+    this.paddleGripValid = false;
+    this.gunGripValid = false;
     if (!inp.alive) {
       this.updateKo(inp);
     } else {
@@ -2397,6 +2426,81 @@ export class QuadrupedGlbRig {
     const hWiggle = hu ? THREE.MathUtils.clamp(hu.wiggle, 0, 1) : 0;
     const hLeap = hu ? THREE.MathUtils.clamp(hu.leap, 0, 1) : 0;
     const hSlap = hu ? THREE.MathUtils.clamp(hu.slap, 0, 1) : 0;
+    // Water Park kayak driver & gunner seated poses
+    const kpInp = inp.kayakPaddle ?? null;
+    const kp = kpInp ? THREE.MathUtils.clamp(kpInp.active, 0, 1) : 0;
+    const kgInp = inp.kayakGunner ?? null;
+    const kg = kgInp ? THREE.MathUtils.clamp(kgInp.active, 0, 1) : 0;
+    if (kpInp && kp > 0.001) {
+      const pph = kpInp.phase;
+      let tTilt = Math.sin(inp.time * 2.0 + inp.playerId) * 0.045;
+      let tSweep = Math.sin(inp.time * 1.3 + inp.playerId) * 0.03;
+      let tShiftX = 0;
+      let tShiftY = Math.sin(inp.time * 2.4 + inp.playerId) * 0.012;
+      let tShiftZ = 0;
+      let tTorsoYaw = 0;
+      let tTorsoRoll = Math.sin(inp.time * 2.0 + inp.playerId) * 0.03;
+      let tTorsoPitch = 0;
+      let tHeadLook = 0;
+      if (kpInp.mode === 'forward' || kpInp.mode === 'reverse') {
+        // Real figure-8 alternating kayak stroke:
+        // sin(pph) > 0 -> RIGHT (+Z) blade dips deep into water (tilt < 0: right paw low pulling back, left paw high punching forward!)
+        // sin(pph) < 0 -> LEFT  (-Z) blade dips deep into water (tilt > 0: left paw low pulling back, right paw high punching forward!)
+        const s = Math.sin(pph);
+        const c = Math.cos(pph);
+        const catchPulse = Math.sin(pph * 2); // +1 at right & left catch, -1 at finish pull
+        tTilt = -s * 0.74;
+        tSweep = c * 0.72;
+        tShiftX = catchPulse * 0.052;
+        tShiftY = -Math.abs(s) * 0.024 + 0.018;
+        tShiftZ = s * 0.068;
+        // Strong athletic core rotation: positive yaw brings right (+Z) shoulder forward at right catch (c > 0)
+        tTorsoYaw = c * 0.44;
+        tTorsoRoll = s * 0.2;
+        tTorsoPitch = catchPulse * 0.13;
+      } else if (kpInp.mode === 'turn-left') {
+        // Turn LEFT -> ONLY right (+Z) blade dips & sweeps! Left (-Z) blade stays raised high & dry!
+        const dip = Math.sin(pph);
+        const c = Math.cos(pph);
+        const sub = Math.max(0, dip);
+        tTilt = -(0.52 + 0.26 * dip); // always negative -> right paw lower, left paw high levering!
+        tSweep = c * 0.74;
+        tShiftX = c * 0.056;
+        tShiftY = -sub * 0.025 + 0.015;
+        tShiftZ = 0.075 + sub * 0.036;
+        tTorsoYaw = c * 0.38 - 0.12;
+        tTorsoRoll = 0.13 + sub * 0.11;
+        tTorsoPitch = c * 0.11;
+        tHeadLook = 0.24; // glance left into the turn
+      } else if (kpInp.mode === 'turn-right') {
+        // Turn RIGHT -> ONLY left (-Z) blade dips & sweeps! Right (+Z) blade stays raised high & dry!
+        const dip = Math.sin(pph);
+        const c = Math.cos(pph);
+        const sub = Math.max(0, dip);
+        tTilt = 0.52 + 0.26 * dip; // always positive -> left paw lower, right paw high levering!
+        tSweep = -c * 0.74;
+        tShiftX = c * 0.056;
+        tShiftY = -sub * 0.025 + 0.015;
+        tShiftZ = -(0.075 + sub * 0.036);
+        tTorsoYaw = -c * 0.38 + 0.12;
+        tTorsoRoll = -(0.13 + sub * 0.11);
+        tTorsoPitch = c * 0.11;
+        tHeadLook = -0.24; // glance right into the turn
+      }
+      const alpha = !this.paddleWasActive || dt <= 1e-4 ? 1 : 1 - Math.exp(-dt * 20);
+      this.paddleTiltSmooth += (tTilt - this.paddleTiltSmooth) * alpha;
+      this.paddleSweepSmooth += (tSweep - this.paddleSweepSmooth) * alpha;
+      this.paddleShiftX += (tShiftX - this.paddleShiftX) * alpha;
+      this.paddleShiftY += (tShiftY - this.paddleShiftY) * alpha;
+      this.paddleShiftZ += (tShiftZ - this.paddleShiftZ) * alpha;
+      this.paddleTorsoYaw += (tTorsoYaw - this.paddleTorsoYaw) * alpha;
+      this.paddleTorsoRoll += (tTorsoRoll - this.paddleTorsoRoll) * alpha;
+      this.paddleTorsoPitch += (tTorsoPitch - this.paddleTorsoPitch) * alpha;
+      this.paddleHeadLook += (tHeadLook - this.paddleHeadLook) * alpha;
+      this.paddleWasActive = true;
+    } else {
+      this.paddleWasActive = false;
+    }
     // Fast little rump shimmy (a real cat's pre-pounce wiggle)
     const wigOsc = Math.sin(inp.time * 26 + inp.playerId) * hWiggle;
     const rRaise = rp ? rp.raise : 0;
@@ -2502,16 +2606,22 @@ export class QuadrupedGlbRig {
     // Laser: sits up taller than a normal sit; hunt: nose low, rump up for the wiggle, nose up
     // through the leap, and down onto the dot for the slap
     const laserPitch = 0.32 * lSit;
+    const kgRecoil = kgInp ? kgInp.recoil : 0;
+    const kgCharge = kgInp ? kgInp.charge : 0;
+    const kayakPitch =
+      (0.28 - this.paddleTorsoPitch) * kp +
+      (0.26 - 0.08 * kgCharge + 0.17 * kgRecoil) * kg;
     const huntPitch = -0.07 * hStalk * (1 - hWiggle) - 0.16 * hWiggle + 0.3 * hLeap - 0.2 * hSlap;
     const bodyPitch =
       sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch +
-      standPitch + laserPitch + huntPitch - 0.16 * hReach + 0.11 * hPerk;
+      standPitch + laserPitch + kayakPitch + huntPitch - 0.16 * hReach + 0.11 * hPerk;
     // Upright waddle: big side-to-side rock with every step
     const waddle = 0.1 * Math.sin(TAU * ph) * amp * rStand;
     const bodyRoll =
       inp.turnLean * 0.1 * (1 - sit) * (1 - rStand) + walkSway + 0.012 * vShudder + 0.02 * pQuiver + 0.012 * tremble +
       0.018 * hRage + 0.024 * yWarble + 0.06 * yHeadYaw + 0.07 * dazeRoll + waddle + 0.05 * wigOsc +
-      Math.sin(inp.time * 62 + inp.playerId) * 0.075 * hShiver;
+      Math.sin(inp.time * 62 + inp.playerId) * 0.075 * hShiver +
+      this.paddleTorsoRoll * 0.42 * kp;
     // Yowl: slight side-on intimidation stance ("侧身炸毛威慑") so the arched silhouette reads huge
     // Hunt wiggle: the rump swings side to side
     const bodyYaw = 0.22 * yPuff * (inp.playerId === 0 ? 1 : -1) + 0.07 * wigOsc;
@@ -2539,7 +2649,9 @@ export class QuadrupedGlbRig {
         0.12 * Math.max(crouch, launchCoil) -
         0.075 * land -
         (0.03 + 0.05 * rSlam) * rStand +
-        0.035 * lSit -
+        0.035 * lSit +
+        0.042 * kp +
+        0.028 * kg -
         0.06 * hStalk * (1 - hLeap) -
         0.03 * hWiggle +
         0.07 * hLeap -
@@ -2564,8 +2676,20 @@ export class QuadrupedGlbRig {
       0.42 * hPuff - 0.62 * yArch;
     // Rampage: chest thrown back while heaving overhead, curled over the slam
     const rSpine = (0.16 * rRaise - 0.22 * rSlam) * rStand;
-    this.rot(B.spine0, spineFlex0 + rSpine * 0.5, -inp.turnLean * 0.18, 0);
-    this.rot(B.spine1, spineFlex1 + rSpine, -inp.turnLean * 0.14, 0);
+    // Kayaking core rotation + gunner brace/recoil absorption!
+    const gunnerSpinePitch = (0.14 * kgRecoil - 0.06 * kgCharge) * kg;
+    this.rot(
+      B.spine0,
+      spineFlex0 + rSpine * 0.5 - this.paddleTorsoPitch * 0.32 * kp + gunnerSpinePitch * 0.5,
+      -inp.turnLean * 0.18 + this.paddleTorsoYaw * 0.55 * kp - 0.14 * kg,
+      this.paddleTorsoRoll * 0.55 * kp
+    );
+    this.rot(
+      B.spine1,
+      spineFlex1 + rSpine - this.paddleTorsoPitch * 0.42 * kp + gunnerSpinePitch,
+      -inp.turnLean * 0.14 + this.paddleTorsoYaw * 0.45 * kp - 0.12 * kg,
+      this.paddleTorsoRoll * 0.45 * kp
+    );
 
     // Realistic cat-licking cadence (~4 laps/sec for treats, 4-beat paw-lick + face-wash for Healing Pack)
     const lickU = ((inp.eatPhase % 1) + 1) % 1;
@@ -2632,7 +2756,7 @@ export class QuadrupedGlbRig {
     }
 
     const idleTilt =
-      Math.sin(inp.time * 1.45 + inp.playerId * 2.1) * 0.075 * sit * (1 - heal) * (1 - vomit) +
+      Math.sin(inp.time * 1.45 + inp.playerId * 2.1) * 0.075 * sit * (1 - heal) * (1 - vomit) * (1 - kp) +
       Math.sin(inp.eatPhase * Math.PI) * 0.06 * eat +
       healHeadRoll * heal +
       0.32 * dazeRoll +
@@ -2640,9 +2764,10 @@ export class QuadrupedGlbRig {
       0.16 * lHold * Math.sin(inp.time * 1.3 + 0.6) +
       // Yowl: menacing tilted-cheek standoff roll + throat vibrato quiver
       0.22 * yHeadYaw +
-      0.055 * yWarble;
+      0.055 * yWarble -
+      this.paddleTorsoRoll * 0.65 * kp;
     const idleLookYaw =
-      Math.sin(inp.time * 0.95 + inp.playerId * 1.7) * 0.12 * sit * (1 - heal) * (1 - vomit);
+      Math.sin(inp.time * 0.95 + inp.playerId * 1.7) * 0.12 * sit * (1 - heal) * (1 - vomit) * (1 - kp) * (1 - kg);
     // Keep the gaze level while the body rocks, pitches into a sit or bows to a treat
     const stabilize = -(bodyPitch - eatPitch) * 0.85 - (spineFlex0 + spineFlex1) * 0.75;
     // Hairball: neck stretched low and forward, thrusting down with each heave; gulps in the warning
@@ -2713,7 +2838,12 @@ export class QuadrupedGlbRig {
       0.35 * dazeYaw +
       // Yowl: sweeping side-to-side cat-fight stare + slight counter-turn against the side-on body
       0.38 * yHeadYaw -
-      0.18 * yPuff * (inp.playerId === 0 ? 1 : -1);
+      0.18 * yPuff * (inp.playerId === 0 ? 1 : -1) -
+      // Kayak driver: keep eyes stabilized ahead while torso twists, glancing smoothly into turns;
+      // Kayak gunner: counter the shooting stance shoulder angle so eyes sight straight down the barrel!
+      this.paddleTorsoYaw * 0.82 * kp +
+      this.paddleHeadLook * kp +
+      0.24 * kg;
     // Seated heave: the neck root tips down and forward, then the neck stretches so the head
     // reaches out (a little further on every thrust)
     if (this.headReach && vSit > 0.001) {
@@ -2725,8 +2855,8 @@ export class QuadrupedGlbRig {
     }
     this.rot(B.neck, neckPitch, headYaw * 0.45, 0);
     this.rot(B.head, headPitch, headYaw * 0.55, idleTilt + 0.2 * vb.shake * vomit);
-    // Expressive airplane ears ("飞机耳") during yowl / hiss / startle when individual ear bones exist
-    const earFlat = Math.min(1, Math.max(inp.wind ? .9 : 0, yEar, hPuff * 0.85, pStartle * 0.7));
+    // Expressive airplane ears ("飞机耳") during yowl / hiss / startle / high-pressure water gun blast
+    const earFlat = Math.min(1, Math.max(inp.wind ? .9 : 0, yEar, hPuff * 0.85, pStartle * 0.7, kgRecoil * 0.52 * kg));
     if (earFlat > 0.01) {
       this.rot(B.earL, 0.36 * earFlat, 0.24 * earFlat, -0.82 * earFlat);
       this.rot(B.earR, 0.36 * earFlat, -0.24 * earFlat, 0.82 * earFlat);
@@ -2828,7 +2958,18 @@ export class QuadrupedGlbRig {
     const liftHind = blend3(GAIT_LIFT_HIND, wTrot, wGallop) * amp * (1 + 1.3 * rStand);
     const stepSweep = sweep * amp;
     if (rp && rStand > 0.001) this.computeGrip(rp);
-    if (lz && lHold > 0.001) this.shoulderMidModel(this.gripModel);
+    if ((lz && lHold > 0.001) || kp > 0.001 || kg > 0.001) this.shoulderMidModel(this.gripModel);
+    if (kp > 0.001) {
+      const ct = Math.cos(this.paddleTiltSmooth);
+      const st = Math.sin(this.paddleTiltSmooth);
+      const cs = Math.cos(this.paddleSweepSmooth);
+      const ss = Math.sin(this.paddleSweepSmooth);
+      // Rigid double-bladed paddle shaft unit vector pointing from LEFT paw (-Z) to RIGHT paw (+Z)
+      this.paddleShaftAxis.set(ct * ss, st, ct * cs).normalize();
+      this.paddleCenterModel
+        .copy(this.gripModel)
+        .add(this.vX.set(0.245 + this.paddleShiftX, -0.055 + this.paddleShiftY, this.paddleShiftZ));
+    }
 
     for (const leg of this.legs) {
       const def = leg.def;
@@ -2959,11 +3100,37 @@ export class QuadrupedGlbRig {
         leg.target.lerp(this.vTmp, lHold);
         flex = THREE.MathUtils.lerp(flex, -1.05, lHold);
         dx *= 1 - lHold;
+      } else if (def.front && kp > 0.001) {
+        // Kayak Driver: both front paws firmly gripping the rigid double-bladed paddle shaft!
+        // Top hand pushes high & forward across the chest while bottom hand pulls low & back near the hip!
+        const halfSpan = 0.175;
+        this.vTmp
+          .copy(this.paddleCenterModel)
+          .addScaledVector(this.paddleShaftAxis, def.side * halfSpan);
+        leg.target.lerp(this.vTmp, kp);
+        flex = THREE.MathUtils.lerp(flex, -0.92 - 0.14 * def.side * this.paddleShaftAxis.y, kp);
+        dx = THREE.MathUtils.lerp(dx, (this.vTmp.x - this.gripModel.x - 0.16) * 0.85, kp);
+      } else if (def.front && kg > 0.001) {
+        // Kayak Gunner: realistic asymmetric two-handed water-gun hold!
+        // Right paw (+1) grips the rear trigger handle; Left paw (-1) reaches forward onto the front pump!
+        // Charging pumps the foregrip & trembles under pressure; firing kicks BOTH paws back & up with hydro recoil!
+        const rec = kgRecoil;
+        const chg = kgCharge;
+        const jitter = chg > 0.85 ? Math.sin(inp.time * 58 + inp.playerId) * 0.011 : 0;
+        const isFrontPumpPaw = def.side < 0;
+        const pumpSlide = isFrontPumpPaw && chg > 0.05 ? Math.sin(chg * Math.PI * 2) * 0.035 : 0;
+        const fwdReach = (isFrontPumpPaw ? 0.315 + pumpSlide : 0.215) - rec * 0.115;
+        const gripY = (isFrontPumpPaw ? -0.052 : -0.095) + rec * 0.042 + jitter;
+        const gripZ = def.side * (isFrontPumpPaw ? 0.048 : 0.042);
+        this.vTmp.copy(this.gripModel).add(this.vX.set(fwdReach, gripY, gripZ));
+        leg.target.lerp(this.vTmp, kg);
+        flex = THREE.MathUtils.lerp(flex, isFrontPumpPaw ? -0.78 : -1.02, kg);
+        dx = THREE.MathUtils.lerp(dx, (fwdReach - 0.18) * 0.75, kg);
       }
       leg.dx = dx;
       leg.flex = flex;
       leg.toeFlat = toeFlat;
-      this.solveLeg(leg, sit);
+      this.solveLeg(leg, sit, Math.max(kp, kg));
     }
     for (const { def, hip } of this.singleBoneLegs) {
       const off = blend3(def.offsets, wTrot, wGallop);
@@ -2985,6 +3152,8 @@ export class QuadrupedGlbRig {
     }
     this.updateScratcher(rp, dt);
     this.updateLaserGrip(lHold);
+    this.paddleGripValid = kp > 0.25 && !!this.frontLeg(-1) && !!this.frontLeg(1);
+    this.gunGripValid = kg > 0.25 && !!this.frontLeg(-1) && !!this.frontLeg(1);
 
     // -------------------------------------------------------------------------
     // E2. Keyframed clips (profiles with `clips`): seated idle, locomotion, paw swat
@@ -3018,7 +3187,7 @@ export class QuadrupedGlbRig {
       // Seated idle loop
       const sitWeight =
         (1 - amp) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - pSquat) * (1 - hPuff) *
-        (1 - yPuff) * (1 - lSit) * (1 - rStand) * (1 - hStalk);
+        (1 - yPuff) * (1 - lSit) * (1 - rStand) * (1 - hStalk) * (1 - kp) * (1 - kg);
       if (cs.sit && sitWeight * sit > 1e-3) {
         const idle = { name: cs.sit, t: inp.time + inp.playerId * 1.7, w: 1, loop: true };
         if (cs.sitDown && sit < 1 && layer.has(cs.sitDown)) {
@@ -3060,8 +3229,8 @@ export class QuadrupedGlbRig {
     // -------------------------------------------------------------------------
     // F. Claw Swipe (0.36s), Spring Pitch (0.34s), or Self-Licking Grooming
     // -------------------------------------------------------------------------
-    if ((rp && rStand > 0.05) || lHold > 0.05) {
-      // Front legs are busy with the scratcher / laser pointer
+    if ((rp && rStand > 0.05) || lHold > 0.05 || kp > 0.05 || kg > 0.05) {
+      // Front legs are busy with the scratcher / laser pointer / kayak paddle / bow water gun
     } else if (scratchU !== null) {
       if (!swatByClip) this.applySwipe(scratchU, inp.scratchSide);
     } else if (throwU !== null) {
@@ -3320,6 +3489,45 @@ export class QuadrupedGlbRig {
   public getLaserGripWorld(out: THREE.Vector3): THREE.Vector3 | null {
     if (!this.laserGripValid || !this.group.visible) return null;
     return out.copy(this.laserGripWorld);
+  }
+
+  /**
+   * World-space left & right front paw grip points (centered on each paw pad between wrist & toe)
+   * while the cat is actively gripping a Water Park kayak paddle. Call AFTER `root.updateMatrixWorld(true)`.
+   */
+  public getPaddleGripWorld(outLeft: THREE.Vector3, outRight: THREE.Vector3): boolean {
+    if (!this.paddleGripValid || !this.group.visible) return false;
+    const fl = this.frontLeg(-1);
+    const fr = this.frontLeg(1);
+    if (!fl || !fr) return false;
+    fl.c.getWorldPosition(this.vA);
+    fl.tip.getWorldPosition(this.vB);
+    outLeft.lerpVectors(this.vA, this.vB, 0.62);
+    fr.c.getWorldPosition(this.vA);
+    fr.tip.getWorldPosition(this.vB);
+    outRight.lerpVectors(this.vA, this.vB, 0.62);
+    return true;
+  }
+
+  /**
+   * World-space anchor where the Gunner cat's rear trigger paw & front pump paw clutch the
+   * bow high-pressure water gun. Call AFTER `root.updateMatrixWorld(true)`.
+   */
+  public getGunGripWorld(outGrip: THREE.Vector3): boolean {
+    if (!this.gunGripValid || !this.group.visible) return false;
+    const fl = this.frontLeg(-1);
+    const fr = this.frontLeg(1);
+    if (!fl || !fr) return false;
+    // Rear trigger paw (FR) grips the water gun's chunky handle (origin of buildWaterGun!)
+    fr.c.getWorldPosition(this.vA);
+    fr.tip.getWorldPosition(this.vB);
+    this.vC.lerpVectors(this.vA, this.vB, 0.65);
+    fl.c.getWorldPosition(this.vA);
+    fl.tip.getWorldPosition(this.vB);
+    this.vA.lerpVectors(this.vA, this.vB, 0.65);
+    // Anchor slightly toward rear trigger paw so the rear handle sits in FR and the pump sits right in FL!
+    outGrip.lerpVectors(this.vC, this.vA, 0.28);
+    return true;
   }
 
   /** Model-space midpoint of the two front shoulders (call after the body transform). */

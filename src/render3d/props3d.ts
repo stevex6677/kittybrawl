@@ -3,6 +3,7 @@ import { SnowBackyardEffects3D } from './snowBackyardEffects';
 import { TreehouseEffects3D } from './treehouseEffects';
 import { BathEffects } from './bathEffects';
 import { KitchenItems3D } from './kitchenItems3d';
+import { WaterParkEffects3D, type KayakPaddleGripWorld } from './waterparkEffects';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine } from '../engine';
@@ -492,6 +493,7 @@ export class PropsAndVfx3D {
   private bath?: BathEffects;
   private backyard?: BackyardEffects3D;
   private snowBackyard?: SnowBackyardEffects3D;
+  private waterpark?: WaterParkEffects3D;
   private treehouse?: TreehouseEffects3D;
   private readonly kitchen = new KitchenItems3D();
   private readonly pushablePropSlots: PushablePropSlot[] = [];
@@ -756,6 +758,8 @@ export class PropsAndVfx3D {
     this.backyard = undefined;
     this.snowBackyard?.dispose();
     this.snowBackyard = undefined;
+    this.waterpark?.dispose();
+    this.waterpark = undefined;
     this.treehouse?.dispose();
     this.treehouse = undefined;
     this.kitchen.dispose();
@@ -768,97 +772,123 @@ export class PropsAndVfx3D {
     time: number,
     scratchInfos: ActiveCatScratchInfo[],
     throwInfos: ActiveCatThrowInfo[],
-    onBalloonSplashCat?: (playerId: PlayerId) => void
+    onBalloonSplashCat?: (playerId: PlayerId) => void,
+    paddleGrips?: readonly KayakPaddleGripWorld[]
   ): void {
     this.arena = engine.arena;
-    if (engine.arena.bath) {
+    if (engine.arena.waterpark) {
       for (const slot of this.springSlots) slot.group.visible = false;
-      (this.bath ??= new BathEffects(this.root)).update(engine);
-    } else {
+      for (const slot of this.balloonSlots) slot.group.visible = false;
+      for (const slot of this.treatSlots) slot.group.visible = false;
+      for (const slot of this.boxSlots) slot.group.visible = false;
+      this.feeder3d.root.visible = false;
       this.bath?.dispose();
       this.bath = undefined;
-      this.updateSprings(engine, simDt, time, throwInfos);
-    }
-    this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
-    if (engine.arena.backyard) {
-      // Backyard replaces Treat Sticks with swaying 3D Cat Grass and Auto Feeder with the BBQ Grill!
-      for (const slot of this.treatSlots) slot.group.visible = false;
-      this.feeder3d.root.visible = false;
-      if (this.snowBackyard) {
-        this.snowBackyard.dispose();
-        this.snowBackyard = undefined;
+      this.backyard?.dispose();
+      this.backyard = undefined;
+      this.snowBackyard?.dispose();
+      this.snowBackyard = undefined;
+      this.treehouse?.dispose();
+      this.treehouse = undefined;
+      if (!this.waterpark) {
+        this.waterpark = new WaterParkEffects3D();
+        this.root.add(this.waterpark.root);
       }
-      if (this.treehouse) {
-        this.treehouse.dispose();
-        this.treehouse = undefined;
-      }
-      if (!this.backyard) {
-        this.backyard = new BackyardEffects3D(this.shadowTex);
-        this.root.add(this.backyard.root);
-      }
-      this.backyard.update(engine, time);
-    } else if (engine.arena.snowBackyard) {
-      // Snowy Backyard keeps standard Treat Sticks and replaces the Auto Feeder with the outdoor BBQ Grill!
-      this.feeder3d.root.visible = false;
-      if (this.backyard) {
-        this.backyard.dispose();
-        this.backyard = undefined;
-      }
-      if (this.treehouse) {
-        this.treehouse.dispose();
-        this.treehouse = undefined;
-      }
-      this.updateTreatSticks(engine.treats, time);
-      if (!this.snowBackyard) {
-        this.snowBackyard = new SnowBackyardEffects3D(this.shadowTex);
-        this.root.add(this.snowBackyard.root);
-      }
-      this.snowBackyard.update(engine, time);
-    } else if (engine.arena.treehouse) {
-      // Treehouse Park omits the Auto Feeder and replaces Treat Sticks with swaying 3D Cat Grass,
-      // plus renders animated Giant Seesaws, swaying Rope Bridges & drifting leaves!
-      for (const slot of this.treatSlots) slot.group.visible = false;
-      this.feeder3d.root.visible = false;
-      if (this.backyard) {
-        this.backyard.dispose();
-        this.backyard = undefined;
-      }
-      if (this.snowBackyard) {
-        this.snowBackyard.dispose();
-        this.snowBackyard = undefined;
-      }
-      if (!this.treehouse) {
-        this.treehouse = new TreehouseEffects3D(this.shadowTex);
-        this.root.add(this.treehouse.root);
-      }
-      this.treehouse.update(engine, time);
+      this.waterpark.update(engine, time, paddleGrips);
     } else {
-      if (this.backyard) {
-        this.backyard.dispose();
-        this.backyard = undefined;
+      if (this.waterpark) {
+        this.waterpark.dispose();
+        this.waterpark = undefined;
       }
-      if (this.snowBackyard) {
-        this.snowBackyard.dispose();
-        this.snowBackyard = undefined;
-      }
-      if (this.treehouse) {
-        this.treehouse.dispose();
-        this.treehouse = undefined;
-      }
-      this.updateTreatSticks(engine.treats, time);
-      if (engine.feeder) {
-        this.feeder3d.root.visible = true;
-        this.feeder3d.update(
-          engine.feeder,
-          this.surfaceY(engine.feeder.pos.x, engine.feeder.pos.y),
-          simDt,
-          time
-        );
+      if (engine.arena.bath) {
+        for (const slot of this.springSlots) slot.group.visible = false;
+        (this.bath ??= new BathEffects(this.root)).update(engine);
       } else {
-        this.feeder3d.root.visible = false;
+        this.bath?.dispose();
+        this.bath = undefined;
+        this.updateSprings(engine, simDt, time, throwInfos);
       }
+      this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
+      if (engine.arena.backyard) {
+        // Backyard replaces Treat Sticks with swaying 3D Cat Grass and Auto Feeder with the BBQ Grill!
+        for (const slot of this.treatSlots) slot.group.visible = false;
+        this.feeder3d.root.visible = false;
+        if (this.snowBackyard) {
+          this.snowBackyard.dispose();
+          this.snowBackyard = undefined;
+        }
+        if (this.treehouse) {
+          this.treehouse.dispose();
+          this.treehouse = undefined;
+        }
+        if (!this.backyard) {
+          this.backyard = new BackyardEffects3D(this.shadowTex);
+          this.root.add(this.backyard.root);
+        }
+        this.backyard.update(engine, time);
+      } else if (engine.arena.snowBackyard) {
+        // Snowy Backyard keeps standard Treat Sticks and replaces the Auto Feeder with the outdoor BBQ Grill!
+        this.feeder3d.root.visible = false;
+        if (this.backyard) {
+          this.backyard.dispose();
+          this.backyard = undefined;
+        }
+        if (this.treehouse) {
+          this.treehouse.dispose();
+          this.treehouse = undefined;
+        }
+        this.updateTreatSticks(engine.treats, time);
+        if (!this.snowBackyard) {
+          this.snowBackyard = new SnowBackyardEffects3D(this.shadowTex);
+          this.root.add(this.snowBackyard.root);
+        }
+        this.snowBackyard.update(engine, time);
+      } else if (engine.arena.treehouse) {
+        // Treehouse Park omits the Auto Feeder and replaces Treat Sticks with swaying 3D Cat Grass,
+        // plus renders animated Giant Seesaws, swaying Rope Bridges & drifting leaves!
+        for (const slot of this.treatSlots) slot.group.visible = false;
+        this.feeder3d.root.visible = false;
+        if (this.backyard) {
+          this.backyard.dispose();
+          this.backyard = undefined;
+        }
+        if (this.snowBackyard) {
+          this.snowBackyard.dispose();
+          this.snowBackyard = undefined;
+        }
+        if (!this.treehouse) {
+          this.treehouse = new TreehouseEffects3D(this.shadowTex);
+          this.root.add(this.treehouse.root);
+        }
+        this.treehouse.update(engine, time);
+      } else {
+        if (this.backyard) {
+          this.backyard.dispose();
+          this.backyard = undefined;
+        }
+        if (this.snowBackyard) {
+          this.snowBackyard.dispose();
+          this.snowBackyard = undefined;
+        }
+        if (this.treehouse) {
+          this.treehouse.dispose();
+          this.treehouse = undefined;
+        }
+        this.updateTreatSticks(engine.treats, time);
+        if (engine.feeder) {
+          this.feeder3d.root.visible = true;
+          this.feeder3d.update(
+            engine.feeder,
+            this.surfaceY(engine.feeder.pos.x, engine.feeder.pos.y),
+            simDt,
+            time
+          );
+        } else {
+          this.feeder3d.root.visible = false;
+        }
+      }
+      this.updateBreakableBoxes(engine.boxes, time);
     }
-    this.updateBreakableBoxes(engine.boxes, time);
     this.kitchen.update(engine, this.root);
     this.updatePushableProps(engine.pushableProps, time);
     this.updateTomes(engine.tomes, time);

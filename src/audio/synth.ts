@@ -728,4 +728,46 @@ export const synth = {
     noiseBurst(ctx, out, 0.14, 'bandpass', 1900, 750, 0.16, 0.85);
     noiseBurst(ctx, out, 0.09, 'highpass', 3200, 1800, 0.085, 1.1, 0.01);
   },
+
+  /** Soft rhythmic kayak paddle blade dipping & pulling through lake water */
+  paddleStroke(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.14, 'bandpass', 680, 1450, 0.09, 1.0);
+    tone(ctx, out, 'sine', 240, 155, 0.09, 0.045);
+  },
+
+  /** Hollow kayak hull / wooden dock thump + crisp water ripple on boarding or disembarking */
+  boatBoard(ctx: AudioContext, out: Out, disembark: boolean): void {
+    tone(ctx, out, 'triangle', disembark ? 210 : 175, disembark ? 140 : 115, 0.11, 0.14);
+    tone(ctx, out, 'sine', disembark ? 480 : 390, disembark ? 660 : 540, 0.09, 0.08, 0.03);
+    noiseBurst(ctx, out, 0.15, 'bandpass', 1100, 620, 0.1, 1.1, 0.02);
+  },
+
+  /** Quick playful springy hop when single/tandem crew switches seats on a kayak */
+  boatSwap(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 420, 740, 0.085, 0.09);
+    tone(ctx, out, 'triangle', 580, 880, 0.08, 0.07, 0.055);
+  },
+
+  /** Water splash on hull impact, KO splashdown, or sea mine geyser */
+  waterParkSplash(ctx: AudioContext, out: Out, big: boolean): void {
+    noiseBurst(ctx, out, big ? 0.42 : 0.2, 'bandpass', big ? 1600 : 2100, big ? 420 : 880, big ? 0.24 : 0.14, 0.85);
+    tone(ctx, out, 'sine', big ? 280 : 380, big ? 95 : 190, big ? 0.24 : 0.12, big ? 0.12 : 0.07);
+    if (big) {
+      noiseBurst(ctx, out, 0.34, 'highpass', 2400, 1200, 0.12, 1.0, 0.06);
+    }
+  },
+
+  /** Happy splashy crunch when a cat chomps fish from a kayak */
+  fishEat(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'triangle', 520, 780, 0.065, 0.085);
+    noiseBurst(ctx, out, 0.09, 'bandpass', 1750, 950, 0.075, 1.5, 0.015);
+  },
+
+  /** Bubbly upward arpeggio + splashes as an Automatic Fish School leaps up */
+  fishSchoolSpawn(ctx: AudioContext, out: Out): void {
+    [440, 554.37, 659.25, 880].forEach((f, i) =>
+      tone(ctx, out, 'sine', f, f * 1.08, 0.14, 0.07, i * 0.055)
+    );
+    noiseBurst(ctx, out, 0.28, 'bandpass', 1500, 2600, 0.12, 1.0, 0.04);
+  },
 };
