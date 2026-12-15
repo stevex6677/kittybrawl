@@ -1240,7 +1240,6 @@ export class CatAiBrain {
     useFeeder?: boolean;
     box?: BreakableBoxEntity;
     prop?: PushablePropEntity;
-    healAlly?: PlayerState;
   } {
     const dOpp = dist(me.pos, opp.pos);
     const maxHp = me.maxHp;
@@ -1271,7 +1270,7 @@ export class CatAiBrain {
       return { mode: 'cast-skill' };
     }
 
-    // 2. Continue active healing (self-groom or teammate-lick) if safe and not full yet
+    // 2. Continue active healing if safe and not full yet (never walks after teammates)
     if (me.isHealing) {
       const safeDist = dOpp > 190 || !hasClearCombatLOS(engine.arena, me.pos, opp.pos);
       if (me.healTargetId !== null) {
@@ -1283,7 +1282,7 @@ export class CatAiBrain {
           me.healPackRemaining > 1 &&
           safeDist
         ) {
-          return { mode: 'heal', healAlly: ally };
+          return { mode: 'heal' };
         }
       } else if (me.hp < maxHp * 0.92 && me.healPackRemaining > 1 && safeDist) {
         return { mode: 'heal' };
@@ -1315,38 +1314,13 @@ export class CatAiBrain {
       return { mode: 'tome', tome: bestTome };
     }
 
-    // 5. Start healing if we have a Healing Pack, low HP (self or nearby teammate), and breathing room
+    // 5. Start self-healing if we have a Healing Pack, low HP, and breathing room
     if (
       me.healPackRemaining >= 8 &&
       hpFrac < prof.healHpThreshold &&
       (dOpp > 265 || (dOpp > 195 && !hasClearCombatLOS(engine.arena, me.pos, opp.pos)))
     ) {
       return { mode: 'heal' };
-    }
-    if (
-      this.difficulty === 'smart' &&
-      me.healPackRemaining >= 8 &&
-      (dOpp > 240 || (dOpp > 180 && !hasClearCombatLOS(engine.arena, me.pos, opp.pos)))
-    ) {
-      let bestAlly: PlayerState | null = null;
-      let bestScore = Infinity;
-      for (const ally of engine.players) {
-        if (ally.id === me.id || engine.areEnemies(me, ally)) continue;
-        if (ally.hp <= 0 || ally.tunnelState || ally.bunnyGrabbedBy !== null) continue;
-        const allyFrac = ally.hp / Math.max(1, ally.maxHp);
-        if (allyFrac >= prof.healHpThreshold) continue;
-        if (Math.abs(ally.z - me.z) > 36) continue;
-        const dAlly = dist(me.pos, ally.pos);
-        if (dAlly > 200 || !hasClearCombatLOS(engine.arena, me.pos, ally.pos)) continue;
-        const score = dAlly + allyFrac * 140;
-        if (score < bestScore) {
-          bestScore = score;
-          bestAlly = ally;
-        }
-      }
-      if (bestAlly) {
-        return { mode: 'heal', healAlly: bestAlly };
-      }
     }
 
     // 6. Seek food (Opened Cat Can, Treat Stick / Cat Grass, or Automatic Feeder) when Energy is low
@@ -1628,31 +1602,8 @@ export class CatAiBrain {
       };
     }
 
-    // --- HEAL (Healing Pack: self-groom or lick an injured teammate) ---
+    // --- SELF HEAL (Healing Pack) ---
     if (plan.mode === 'heal') {
-      if (plan.healAlly) {
-        const ally = plan.healAlly;
-        const dAlly = dist(me.pos, ally.pos);
-        if (
-          dAlly <= 84 &&
-          Math.abs(ally.z - me.z) <= 36 &&
-          hasClearCombatLOS(engine.arena, me.pos, ally.pos)
-        ) {
-          return {
-            aimVector: normalize(ally.pos.x - me.pos.x, ally.pos.y - me.pos.y) ?? dirToOpp,
-            directMoveVector: null,
-            moveTaps: 0,
-            brakeTaps: 0,
-            dashPressed: false,
-            jumpPressed: false,
-            meleePressed: false,
-            meleeHeld: true,
-            dartPressed: false,
-            dartHeld: false,
-          };
-        }
-        return this.moveTowardGoal(engine, me, opp, ally.pos, dt, { allowFurniture: ally.z > 10 });
-      }
       return {
         aimVector: dirToOpp,
         directMoveVector: null,
