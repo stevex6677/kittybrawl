@@ -94,6 +94,10 @@ export class SoundEffects implements SoundHooks {
   private musicWanted: string | null = null;
   private musicGen = 0;
   private musicHoldUntil = 0;
+  private musicLoadingCount = 0;
+  private musicIdleWaiters: (() => void)[] = [];
+  private lastFailedMusic: string | null = null;
+  private musicRetryAt = 0;
   private ambience: MusicLoop | null = null;
   private ambienceWanted: string | null = null;
   private ambienceGen = 0;
@@ -102,14 +106,11 @@ export class SoundEffects implements SoundHooks {
 
   constructor() {
     this.volumes = this.loadVolumes();
-    // Browsers only allow audio after a user gesture; set everything up on the first one
-    const unlock = () => {
-      this.unlocked = true;
-      const ctx = this.ensureContext();
-      if (ctx && ctx.state === 'suspended') void ctx.resume();
-    };
-    for (const ev of ['pointerdown', 'keydown', 'touchstart']) {
-      window.addEventListener(ev, unlock, { capture: true });
+    // Browsers only allow audio after a user gesture; listen broadly (including click/touchend/
+    // mousedown for Safari/WebKit) so the first interaction reliably starts Web Audio.
+    const onGesture = () => this.unlock();
+    for (const ev of ['pointerdown', 'mousedown', 'click', 'keydown', 'touchstart', 'touchend']) {
+      window.addEventListener(ev, onGesture, { capture: true });
     }
     // Interface click on any button, plus crisp toggle feedback on checkboxes
     document.addEventListener(
@@ -166,14 +167,48 @@ export class SoundEffects implements SoundHooks {
 
     const lib = new AudioLibrary(ctx);
     this.lib = lib;
-    // Load all short effects and voices up front; music/ambience load when first needed
+    // Let update() / switchMusic() grab the network & decoder for the active BGM first,
+    // then background-preload short SFX/voices in small batches so BGM never waits behind ~195 files.
     void lib.ready.then(() => {
-      for (const key of [...lib.keys('sfx/'), ...lib.keys('cats/')]) {
-        if (!key.startsWith('sfx/ambience/')) void lib.load(key);
-      }
-      for (const key of lib.keys('music/stinger-')) void lib.load(key);
+      window.setTimeout(() => void this.preloadShortClips(lib), 50);
     });
     return ctx;
+  }
+
+  private beginMusicLoad(): void {
+    this.musicLoadingCount++;
+  }
+
+  private endMusicLoad(): void {
+    this.musicLoadingCount = Math.max(0, this.musicLoadingCount - 1);
+    if (this.musicLoadingCount === 0 && this.musicIdleWaiters.length > 0) {
+      const waiters = this.musicIdleWaiters;
+      this.musicIdleWaiters = [];
+      for (const resolve of waiters) resolve();
+    }
+  }
+
+  private waitForMusicIdle(): Promise<void> {
+    if (this.musicLoadingCount === 0) return Promise.resolve();
+    return new Promise((resolve) => this.musicIdleWaiters.push(resolve));
+  }
+
+  private async preloadShortClips(lib: AudioLibrary): Promise<void> {
+    const keys = [
+      ...lib.keys('music/stinger-'),
+      ...lib.keys('sfx/').filter((k) => !k.startsWith('sfx/ambience/')),
+      ...lib.keys('cats/'),
+    ];
+    let cursor = 0;
+    const workers = Array.from({ length: 4 }, async () => {
+      while (cursor < keys.length) {
+        await this.waitForMusicIdle();
+        if (this.lib !== lib) return;
+        const key = keys[cursor++];
+        if (key) await lib.load(key);
+      }
+    });
+    await Promise.all(workers);
   }
 
   private loadVolumes(): AudioVolumes {
@@ -386,9 +421,20 @@ export class SoundEffects implements SoundHooks {
     return s;
   }
 
-  /** False until the first click / key press lets the browser start audio. */
+  /** Unlock / resume Web Audio (called on DOM user gestures and gamepad/phone navigation). */
+  unlock(): void {
+    this.unlocked = true;
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state !== 'running') {
+      void ctx.resume().catch(() => {
+        /* Browser autoplay policy still requires a click or key press */
+      });
+    }
+  }
+
+  /** True once Web Audio is actually running (not blocked or suspended by autoplay policy). */
   isUnlocked(): boolean {
-    return this.unlocked;
+    return Boolean(this.ctx && this.ctx.state === 'running');
   }
 
   /** Front-end jingles (title confirm, match victory). */
@@ -1259,7 +1305,12 @@ export class SoundEffects implements SoundHooks {
     } else {
       wanted = arena && this.lib.has(`music/${arena.music}`) ? arena.music : FALLBACK_MUSIC;
     }
-    if (wanted !== this.musicWanted) this.switchMusic(wanted);
+    if (
+      wanted !== this.musicWanted &&
+      (wanted === null || wanted !== this.lastFailedMusic || performance.now() >= this.musicRetryAt)
+    ) {
+      this.switchMusic(wanted);
+    }
 
     if (this.music && wanted !== 'menu' && wanted !== null) {
       const low = engine.players.some((p) => p.hp / Math.max(1, p.maxHp) < LOW_HP_FRAC);
@@ -1275,6 +1326,10 @@ export class SoundEffects implements SoundHooks {
   private switchMusic(name: string | null): void {
     const gen = ++this.musicGen;
     this.musicWanted = name;
+    if (name !== this.lastFailedMusic) {
+      this.lastFailedMusic = null;
+      this.musicRetryAt = 0;
+    }
     const old = this.music;
     this.music = null;
     old?.stop(name === null ? 0.8 : 1.2);
@@ -1283,13 +1338,27 @@ export class SoundEffects implements SoundHooks {
     const intenseKey = `music/${name}-intense`;
     const lib = this.lib;
     const ctx = this.ctx;
+    this.beginMusicLoad();
     const loads = [lib.load(baseKey), lib.has(intenseKey) ? lib.load(intenseKey) : Promise.resolve([])];
-    void Promise.all(loads).then(([base, intense]) => {
-      // Ignore stale loads even if the user switched A -> B -> A while A was still decoding
-      if (gen !== this.musicGen || this.musicWanted !== name || !base[0]) return;
-      this.music?.stop(0.2);
-      this.music = new MusicLoop(ctx, baseKey, base[0], intense[0] ?? null, this.musicDuck, 1.5);
-    });
+    void Promise.all(loads)
+      .then(([base, intense]) => {
+        // Ignore stale loads even if the user switched A -> B -> A while A was still decoding
+        if (gen !== this.musicGen || this.musicWanted !== name) return;
+        if (!base[0]) {
+          // Transient load failure: back off briefly and allow update() to retry
+          this.musicWanted = null;
+          this.lastFailedMusic = name;
+          this.musicRetryAt = performance.now() + 2000;
+          return;
+        }
+        this.lastFailedMusic = null;
+        this.musicRetryAt = 0;
+        this.music?.stop(0.2);
+        this.music = new MusicLoop(ctx, baseKey, base[0], intense[0] ?? null, this.musicDuck, 1.5);
+      })
+      .finally(() => {
+        this.endMusicLoad();
+      });
   }
 
   private switchAmbience(key: string | null): void {

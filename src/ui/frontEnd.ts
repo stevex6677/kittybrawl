@@ -163,6 +163,8 @@ export class FrontEnd {
   private showStats = false;
   /** Team lobby: transient hint (“Red team is full”, “Pick a side first”…). */
   private toastTimer = 0;
+  /** Floating unlock pill shown outside title/boot if browser autoplay still blocks Web Audio (e.g. gamepad entry). */
+  private soundPill: HTMLButtonElement;
 
   constructor(private readonly deps: FrontEndDeps) {
     this.root = document.getElementById('fe-root') as HTMLElement;
@@ -194,6 +196,11 @@ export class FrontEnd {
     this.buildStage();
     this.buildVs();
     this.buildResults();
+
+    this.soundPill = el('button', 'fe-sound-pill hidden', '🔈 Click or press a key to turn on sound');
+    this.soundPill.type = 'button';
+    this.soundPill.addEventListener('click', () => this.deps.audio.unlock());
+    document.body.appendChild(this.soundPill);
 
     window.addEventListener('keydown', this.onKeyDown, true);
     deps.input.onChange(() => {
@@ -238,6 +245,7 @@ export class FrontEnd {
 
   /** Controller + / Start while a front-end screen is showing. */
   onMenuButton(): void {
+    this.deps.audio.unlock();
     if (this.screen === 'title') this.advanceFromTitle();
     else if (this.screen === 'select' && this.allLocked()) this.advanceFromSelect();
     else if (this.screen === 'teams' && this.teamsReady()) this.showScreen('stage');
@@ -329,6 +337,10 @@ export class FrontEnd {
   /** Called every frame from the main loop (after the engine step). */
   update(now = performance.now()): void {
     const { engine } = this.deps;
+    this.soundPill.classList.toggle(
+      'hidden',
+      this.deps.audio.isUnlocked() || this.screen === 'boot' || this.screen === 'title'
+    );
 
     if (this.screen === 'none') {
       if (this.deps.testPanel.isEnabled()) {
@@ -551,6 +563,7 @@ export class FrontEnd {
   private advanceFromTitle(): void {
     if (this.screen !== 'title' || this.leavingTitle || performance.now() < this.titleReadyAt) return;
     this.leavingTitle = true;
+    this.deps.audio.unlock();
     this.deps.audio.playStinger('round-start');
     this.screens.get('title')!.classList.add('fe-title-go');
     window.setTimeout(() => {

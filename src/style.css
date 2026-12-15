@@ -4208,6 +4208,33 @@ body.fe-results .hud {
   display: none;
 }
 
+.fe-sound-pill {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: 6px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+.fe-sound-pill:hover {
+  background: rgba(30, 41, 59, 0.95);
+  border-color: rgba(255, 209, 102, 0.65);
+}
+
+.fe-sound-pill.hidden {
+  display: none;
+}
+
 .fe-title-foot {
   position: absolute;
   inset: auto 28px 18px 28px;
@@ -4547,12 +4574,12 @@ body.fe-results .hud {
   display: grid;
   /* Staggered 4-3-4 stage grid (8 half-columns; row 2 centered half-card offset for bigger cats) */
   grid-template-columns: repeat(8, minmax(0, 1fr));
-  grid-auto-rows: clamp(180px, 28.5vh, 360px);
+  grid-auto-rows: clamp(155px, 25.5vh, 320px);
   row-gap: 0px;
   column-gap: 10px;
   width: min(100%, 172vh);
   margin: auto;
-  padding: 4px 0 0;
+  padding: 18px 0 0;
 }
 
 .fe-roster > .fe-card {
@@ -4577,7 +4604,7 @@ body.fe-results .hud {
 }
 
 .fe-roster.show-stats {
-  grid-auto-rows: clamp(168px, 27vh, 310px);
+  grid-auto-rows: clamp(152px, 24.8vh, 295px);
   row-gap: 8px;
 }
 
@@ -4623,7 +4650,7 @@ body.fe-results .hud {
 }
 
 .fe-card:hover:not(.ready) .fe-card-art canvas {
-  transform: translateY(-5px) scale(1.06);
+  transform: translateY(-2px) scale(1.05);
 }
 
 /* Gallery mode: borderless stage-spotlight highlight (never cuts across neighboring cats!) */
@@ -4641,14 +4668,14 @@ body.fe-results .hud {
 }
 
 .fe-roster:not(.show-stats) .fe-card.hovered .fe-card-art canvas {
-  transform: translateY(-6px) scale(1.07);
+  transform: translateY(-2px) scale(1.06);
   filter:
     drop-shadow(0 0 18px color-mix(in srgb, var(--pc) 55%, transparent))
     drop-shadow(0 10px 16px rgba(8, 4, 22, 0.56));
 }
 
 .fe-roster:not(.show-stats) .fe-card.ready .fe-card-art canvas {
-  transform: translateY(-6px) scale(1.08);
+  transform: translateY(-2px) scale(1.07);
   filter:
     drop-shadow(0 0 24px color-mix(in srgb, var(--pc) 82%, transparent))
     drop-shadow(0 10px 18px rgba(8, 4, 22, 0.62));
@@ -4863,6 +4890,7 @@ body.fe-results .hud {
   width: auto;
   aspect-ratio: 150 / 128;
   object-fit: contain;
+  transform-origin: 50% 82%;
   filter: drop-shadow(0 8px 14px rgba(8, 4, 22, 0.58));
   transition: transform 0.18s cubic-bezier(0.2, 1.35, 0.4, 1);
 }
@@ -4963,7 +4991,7 @@ body.fe-results .hud {
 
 .fe-card-tokens {
   position: absolute;
-  top: 2px;
+  top: -22px;
   left: 50%;
   display: flex;
   flex-wrap: wrap;
