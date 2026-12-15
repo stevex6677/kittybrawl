@@ -326,6 +326,15 @@ export interface PlayerControlFrame {
    * Undefined when driven purely by gesture / practice bot (keeps impulse + friction physics).
    */
   directMoveVector?: Vec2 | null;
+  /**
+   * Un-normalized directional input from keyboard (-1..1 per axis) or analog gamepad stick
+   * (post-rotation & radial deadzone, magnitude in 0..1), preserving proportional horizontal steering.
+   */
+  rawMoveVector?: Vec2 | null;
+  /** Explicit kayak driver throttle [-1..1] supplied by AI controllers. */
+  kayakThrottle?: number;
+  /** Explicit kayak driver steering [-1..1] supplied by AI controllers. */
+  kayakSteer?: number;
   /** Optional continuous angular turn velocity in rad/s (- = Counterclockwise, + = Clockwise). */
   angularVelocity?: number;
   /** Number of discrete Move button presses since last frame */

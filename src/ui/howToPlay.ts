@@ -10,7 +10,7 @@ import { GamepadBindings, KeyboardBindings } from '../types';
 import { PLAYER_COLORS } from './players';
 
 const RULES =
-  `<b>Water Park</b> · Pure tandem-kayak naval combat (cat skills disabled)! Both teams start on disconnected wooden docks on opposite sides of an open lagoon ringed by floating orange-and-white boundary buoys (crossing the buoy line drains ${BOUNDARY_HP_PERCENT_PER_SECOND}% HP/s). Press <b>Jump</b> (or <b>Paw</b>) at a dock to board a <b>2-seat Kayak</b> (empty boats can be hijacked by either team and drift back to their home dock if left unmanned), and <b>Hold Paw + Press Dash</b> near a dock if you ever want to disembark. Aboard a kayak, press <b>Jump</b> to switch seats solo (<b>Driver ↔ Gunner</b>) or swap seats with your teammate, and press <b>Dash</b> anytime for a <b>Kayak Sprint Surge</b> (Driver) or <b>Hydro-Jet Recoil Dash</b> (Gunner)! The <b>Driver</b> uses boat-relative controls (Up/Down paddles forward/reverse along the bow; Left/Right turns with smooth water glide and realistic single-blade steering). The <b>Gunner</b> aims the bow-mounted <b>High-Pressure Water Gun</b> inside a <b>forward cone</b> (hold direction keys to show the aim guide; 5-cell tank auto-pumps water from the lake) — tap <b>Spring</b> for pressurized jets (1 water) or hold for a <b>Power Hydro Blast</b> (2 water) that pushes and spins enemy hulls by impact point (blasting a bow shoves their heading; blasting a stern triggers a fishtail!). Glide near or hold <b>Paw</b> by leaping <b>Fish Schools</b> and random <b>Surface Fish</b> right from your boat to restore <b>Energy only</b> (equally shared across the whole kayak, with overflow topping up your teammate!). Dodge or snipe sparse floating <b>Sea Mines</b>, and shoot or ram floating <b>Supply Crates</b> to share Zoomies, Nine Lives Shield, or Healing Packs across your entire boat! ` +
+  `<b>Water Park</b> · Pure tandem-kayak naval combat (cat skills disabled)! Both teams start on disconnected wooden docks on opposite sides of an open lagoon ringed by floating orange-and-white boundary buoys (crossing the buoy line drains ${BOUNDARY_HP_PERCENT_PER_SECOND}% HP/s). Press <b>Jump</b> (or <b>Paw</b>) at a dock to board a <b>2-seat Kayak</b> (empty boats can be hijacked by either team and drift back to their home dock if left unmanned), and <b>Hold Jump</b> near a dock if you ever want to disembark. Aboard a kayak, tap <b>Jump</b> to switch seats solo (<b>Driver ↔ Gunner</b>) or swap seats with your teammate, and press <b>Dash</b> anytime for a <b>Kayak Sprint Surge</b> (Driver — hold <b>Spring</b> + <b>Dash</b> to surge backward) or <b>Hydro-Jet Recoil Dash</b> (Gunner)! The <b>Driver</b> steers <b>Left/Right</b> with the stick or movement keys (Up/Down unused) and paddles with <b>Paw</b> (hold for forward) and <b>Spring</b> (hold for reverse) for crisp, independent steering and throttle. The <b>Gunner</b> aims the bow-mounted <b>High-Pressure Water Gun</b> inside a <b>forward cone</b> (hold direction keys to show the aim guide; 5-cell tank auto-pumps water from the lake) — tap <b>Spring</b> for pressurized jets (1 water) or hold for a <b>Power Hydro Blast</b> (2 water) that pushes and spins enemy hulls by impact point (blasting a bow shoves their heading; blasting a stern triggers a fishtail!). Glide near leaping <b>Fish Schools</b> and random <b>Surface Fish</b> right from your boat to automatically restore <b>Energy only</b> (equally shared across the whole kayak, with overflow topping up your teammate — Gunner can hold <b>Paw</b> for extra reach and speed!). Dodge or snipe sparse floating <b>Sea Mines</b>, and shoot or ram floating <b>Supply Crates</b> to share Zoomies, Nine Lives Shield, or <b>Healing Packs</b> across your entire boat (pause paddling as Driver, or pause aiming &amp; firing as Gunner, to automatically groom and restore HP!). ` +
   `<b>Treehouse Park</b> · A team-focused woodland arena with <b>no Auto Feeder</b> and swaying lawn <b>Cat Grass</b> (Energy only) instead of treat sticks — the real prize is the stash of rich <b>Cat Cans</b> high up along a full 360&deg; <b>Perimeter Treetop Canopy Ring</b> framing the open sunlit meadow (North Grand Treehouse, South Sunlit Terrace, and twin West &amp; East Lookouts, unreachable by regular jumps)! To fly up, one cat steps onto the glowing mint <b>Launch End</b> of a <b>Giant Seesaw</b> while a teammate climbs the adjacent stepped tree stumps and leaps down onto the raised orange <b>Hammer End</b> to catapult them onto the canopy lookout (walking past or jumping from flat ground won&rsquo;t trigger it — you must drop from the high stump!). Race all the way around the perimeter <b>Tree-to-Tree Sky Bridges</b> (hemp suspension bridges along the north &amp; upper sides and arched vine skywalks along the south &amp; lower sides — ground cats walk freely underneath!) to contest Cat Cans, then press/hold <b>Spring</b> to lob a can down to teammates below or carry it down and press <b>Paw</b> to pop it open on the ground so everyone can gather around and share its rich <b>Energy</b> meal! ` +
   `<b>Purr Playground</b> · Tap <b>Paw</b> near a glowing <b>Cat Can</b> to scoop it up: press <b>Paw</b> to set it down and pop it open on the ground so <i>any</i> cat (you, teammates, or rivals!) can <b>Hold Paw</b> to share its <b>Energy</b> (keep holding Paw to start eating seamlessly!), or press/hold <b>Spring</b> to throw it for heavy bonk damage and big knockback (it always pops open on impact or landing so anyone can still eat it!). Climb stepped cat trees, castle steps, and elevated lofts tier by tier, or dive into a striped <b>3D Express Cat Tunnel</b> to rocket from ground level straight onto the opposite side&rsquo;s 2nd-tier loft in under a second! Bounce off a <b>Bouncy Hammock</b> to reach the ultra-high <b>Sky Sniper Towers</b> (unreachable by normal jumps). ` +
   `<b>High-Ground Throw</b> · Across <i>every</i> arena, standing on higher furniture progressively increases your Toy Spring &amp; Cat Can throw range (from +13% on sofas/steps up to +55% on ultra-high towers and fridges)! ` +
@@ -53,16 +53,33 @@ function keyboardCard(
   color: string,
   kb: KeyboardBindings,
   dashEnabled: boolean,
-  brakeEnabled: boolean
+  brakeEnabled: boolean,
+  isWaterPark: boolean
 ): string {
+  const moveLabel = isWaterPark ? 'Steer (Driver: L/R) · Aim (Gunner)' : 'Move (8-way)';
+  const moveKeys = isWaterPark
+    ? `${kbd(kb.left)}${kbd(kb.right)} / ${kbd(kb.up)}${kbd(kb.down)}`
+    : `${kbd(kb.up)}${kbd(kb.left)}${kbd(kb.down)}${kbd(kb.right)}`;
+  const jumpLabel = isWaterPark
+    ? 'Jump · tap: swap seat / board · hold at dock: exit'
+    : 'Jump: tap to jump · hold for skill';
+  const pawLabel = isWaterPark
+    ? 'Paw · Driver: hold forward · Dock: board'
+    : 'Paw · swipe / pick up · hold to lick or heal';
+  const springLabel = isWaterPark
+    ? 'Spring · Driver: hold reverse · Gunner: water gun'
+    : 'Spring · throw / drop pan · hold to aim';
+  const dashLabel = isWaterPark
+    ? 'Dash · kayak surge (hold reverse for back surge)'
+    : 'Dash';
   return `
       <div class="cheat-player ${cls}" style="--pc:${color}">
         <h4><span style="color:${color}">${label}</span><span class="cheat-device-tag">${deviceTag}</span></h4>
-        <div class="cheat-row"><span>Move (8-way)</span><span>${kbd(kb.up)}${kbd(kb.left)}${kbd(kb.down)}${kbd(kb.right)}</span></div>
-        <div class="cheat-row"><span>Jump: tap to jump · hold for skill</span><span>${kbd(kb.jump)}</span></div>
-        <div class="cheat-row"><span>Paw · swipe / pick up · hold to lick or heal</span><span>${kbd(kb.melee)}</span></div>
-        <div class="cheat-row"><span>Spring · throw / drop pan · hold to aim</span><span>${kbd(kb.dart)}</span></div>
-        <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? kbd(kb.dash) : 'OFF'}</span></div>
+        <div class="cheat-row"><span>${moveLabel}</span><span>${moveKeys}</span></div>
+        <div class="cheat-row"><span>${jumpLabel}</span><span>${kbd(kb.jump)}</span></div>
+        <div class="cheat-row"><span>${pawLabel}</span><span>${kbd(kb.melee)}</span></div>
+        <div class="cheat-row"><span>${springLabel}</span><span>${kbd(kb.dart)}</span></div>
+        <div class="cheat-row"><span>${dashLabel}</span><span>${dashEnabled ? kbd(kb.dash) : 'OFF'}</span></div>
         ${brakeEnabled ? `<div class="cheat-row"><span>Brake (tap)</span><span>${kbd(kb.brake)}</span></div>` : ''}
       </div>`;
 }
@@ -75,19 +92,33 @@ function gamepadCard(
   gp: GamepadBindings,
   kind: GamepadKind,
   dashEnabled: boolean,
-  brakeEnabled: boolean
+  brakeEnabled: boolean,
+  isWaterPark: boolean
 ): string {
   const isSingleJoyCon = kind === 'joycon-l' || kind === 'joycon-r';
   const moveText = kind === 'phone' ? 'Virtual Stick' : isSingleJoyCon ? 'Analog Stick' : 'L-Stick / D-Pad';
   const pauseBtn = kind === 'phone' ? '+' : kind === 'joycon-l' ? '−' : kind === 'xbox' ? 'Menu' : kind === 'playstation' ? 'Opt' : '+';
+  const moveLabel = isWaterPark ? 'Steer (Driver: L/R) · Aim (Gunner)' : 'Move (8-way)';
+  const jumpLabel = isWaterPark
+    ? 'Jump · tap: swap seat / board · hold at dock: exit'
+    : 'Jump: tap to jump · hold for skill';
+  const pawLabel = isWaterPark
+    ? 'Paw · Driver: hold forward · Dock: board'
+    : 'Paw · swipe / pick up · hold to lick or heal';
+  const springLabel = isWaterPark
+    ? 'Spring · Driver: hold reverse · Gunner: water gun'
+    : 'Spring · throw / drop pan · hold to aim';
+  const dashLabel = isWaterPark
+    ? 'Dash · kayak surge (hold reverse for back surge)'
+    : 'Dash';
   return `
       <div class="cheat-player ${cls}" style="--pc:${color}">
         <h4><span style="color:${color}">${label}</span><span class="cheat-device-tag pad">${deviceTag}</span></h4>
-        <div class="cheat-row"><span>Move (8-way)</span><span>${moveText}</span></div>
-        <div class="cheat-row"><span>Jump: tap to jump · hold for skill</span><span>${gpCap(gp.jump, kind)}</span></div>
-        <div class="cheat-row"><span>Paw · swipe / pick up · hold to lick or heal</span><span>${gpCap(gp.melee, kind)}</span></div>
-        <div class="cheat-row"><span>Spring · throw / drop pan · hold to aim</span><span>${gpCap(gp.dart, kind)}</span></div>
-        <div class="cheat-row"><span>Dash</span><span>${dashEnabled ? gpCap(gp.dash, kind) : 'OFF'}</span></div>
+        <div class="cheat-row"><span>${moveLabel}</span><span>${moveText}</span></div>
+        <div class="cheat-row"><span>${jumpLabel}</span><span>${gpCap(gp.jump, kind)}</span></div>
+        <div class="cheat-row"><span>${pawLabel}</span><span>${gpCap(gp.melee, kind)}</span></div>
+        <div class="cheat-row"><span>${springLabel}</span><span>${gpCap(gp.dart, kind)}</span></div>
+        <div class="cheat-row"><span>${dashLabel}</span><span>${dashEnabled ? gpCap(gp.dash, kind) : 'OFF'}</span></div>
         ${brakeEnabled ? `<div class="cheat-row"><span>Brake (tap)</span><span>${gpCap(gp.brake, kind)}</span></div>` : ''}
         <div class="cheat-row"><span>Pause Menu</span><span><span class="gp-cap system">${pauseBtn}</span></span></div>
       </div>`;
@@ -102,6 +133,7 @@ export function renderHowToPlay(
 ): void {
   const bindings = input.getBindings();
   const { dashEnabled, brakeEnabled } = engine.config;
+  const isWaterPark = Boolean(engine.arena.waterpark);
   host.innerHTML =
     gestureCard(gesture) +
     engine.players
@@ -122,7 +154,8 @@ export function renderHowToPlay(
             bindings[id].gamepad,
             summary.gamepadKind ?? 'switch-pro',
             dashEnabled,
-            brakeEnabled
+            brakeEnabled,
+            isWaterPark
           );
         }
         return keyboardCard(
@@ -132,7 +165,8 @@ export function renderHowToPlay(
           color,
           input.getEffectiveKeyboardBindings(id),
           dashEnabled,
-          brakeEnabled
+          brakeEnabled,
+          isWaterPark
         );
       })
       .join('') +

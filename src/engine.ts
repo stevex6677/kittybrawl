@@ -20,6 +20,7 @@ import {
   createInitialFishSchool,
   createKayaksForArena,
   distributeBoatEnergy,
+  extractKayakSteer,
   getDockDisembarkPos,
   getDockForPos,
   getNearestBoardableKayak,
@@ -1908,6 +1909,9 @@ export class GameEngine {
             wp.gunReadyAt = null;
             wp.eatingFish = false;
             wp.aimingGun = false;
+            wp.disembarkHoldTimer = 0;
+            wp.jumpHoldStartedNearDock = false;
+            wp.idleGroomTimer = 0;
             if (wp.kayakId !== null) {
               const boat = this.kayaks.find((k) => k.id === wp.kayakId);
               if (boat) {
@@ -9832,6 +9836,9 @@ export class GameEngine {
     wp.gunHoldTime = 0;
     wp.gunReadyAt = null;
     wp.seatHopTimer = 0;
+    wp.disembarkHoldTimer = 0;
+    wp.jumpHoldStartedNearDock = false;
+    wp.idleGroomTimer = 0;
 
     const seatPos = kayakSeatWorldPos(kayak, seat);
     p.pos.x = seatPos.x;
@@ -9875,6 +9882,10 @@ export class GameEngine {
     wp.gunReadyAt = null;
     wp.eatingFish = false;
     wp.aimingGun = false;
+    wp.disembarkHoldTimer = 0;
+    wp.jumpHoldStartedNearDock = false;
+    wp.idleGroomTimer = 0;
+    this.stopHealing(p);
 
     const landPos = getDockDisembarkPos(dock, kayak.pos);
     p.pos.x = landPos.x;
@@ -9917,6 +9928,9 @@ export class GameEngine {
         prevDriver.waterpark.seatHopTimer = WATERPARK.kayak.seatHopDuration;
         prevDriver.waterpark.gunHoldTime = 0;
         prevDriver.waterpark.gunReadyAt = null;
+        prevDriver.waterpark.disembarkHoldTimer = 0;
+        prevDriver.waterpark.jumpHoldStartedNearDock = false;
+        prevDriver.waterpark.idleGroomTimer = 0;
       }
       if (prevGunner.waterpark) {
         prevGunner.waterpark.seat = 'driver';
@@ -9925,7 +9939,12 @@ export class GameEngine {
         prevGunner.waterpark.seatHopTimer = WATERPARK.kayak.seatHopDuration;
         prevGunner.waterpark.gunHoldTime = 0;
         prevGunner.waterpark.gunReadyAt = null;
+        prevGunner.waterpark.disembarkHoldTimer = 0;
+        prevGunner.waterpark.jumpHoldStartedNearDock = false;
+        prevGunner.waterpark.idleGroomTimer = 0;
       }
+      this.stopHealing(prevDriver);
+      this.stopHealing(prevGunner);
     } else {
       // Solo cat switches Driver <-> Gunner
       const fromSeat = wp.seat ?? 'driver';
@@ -9944,6 +9963,10 @@ export class GameEngine {
       wp.seatHopTimer = WATERPARK.kayak.seatHopDuration;
       wp.gunHoldTime = 0;
       wp.gunReadyAt = null;
+      wp.disembarkHoldTimer = 0;
+      wp.jumpHoldStartedNearDock = false;
+      wp.idleGroomTimer = 0;
+      this.stopHealing(initiator);
     }
 
     kayak.pitchVel += (wp.seat === 'gunner' ? -1.1 : 1.1);
@@ -10162,16 +10185,21 @@ export class GameEngine {
     p.pawLabel = frame.pawLabel;
 
     const dirInput = frame.directMoveVector ?? frame.aimVector;
+    const rawMoveInput = frame.rawMoveVector ?? dirInput;
+    const isAiDriver = frame.kayakThrottle !== undefined || frame.kayakSteer !== undefined;
     const rawThrottlePreview =
-      wp.seat === 'driver' && dirInput ? Math.max(-1, Math.min(1, -dirInput.y * 1.25)) : 0;
+      wp.seat === 'driver'
+        ? isAiDriver
+          ? Math.max(-1, Math.min(1, frame.kayakThrottle ?? 0))
+          : frame.meleeHeld && !frame.dartHeld
+            ? 1
+            : frame.dartHeld && !frame.meleeHeld
+              ? -1
+              : 0
+        : 0;
 
-    // 1. Deliberate Disembark combo: Hold Paw + Press Dash near a wooden dock!
-    //    (Normal Dash alone NEVER accidentally disembarks — it always triggers Kayak Dash!)
+    // 1. Kayak Dash (always triggers dash; disembarking is handled via Hold Jump near a dock)
     if (frame.dashPressed) {
-      const deliberateDisembark = Boolean(frame.meleeHeld) && wp.boardCooldown <= 0;
-      if (deliberateDisembark && this.disembarkKayak(p, kayak)) {
-        return;
-      }
       if (
         this.config.dashEnabled &&
         p.dashCooldownTimer <= 0 &&
@@ -10223,9 +10251,42 @@ export class GameEngine {
       }
     }
 
-    // 2. Seat Switch (solo) / Tandem Seat Swap (2 cats) with Jump!
-    if (frame.jumpPressed && kayak.swapCooldown <= 0) {
-      this.swapKayakSeats(p, kayak);
+    // 2. Seat Switch / Swap (Tap Jump) & Dock Disembark (Hold Jump near a wooden dock)
+    const nearDock = wp.boardCooldown <= 0 ? getNearestDockForKayak(this.arena, kayak) : null;
+    if (nearDock) {
+      if (frame.jumpPressed) {
+        wp.jumpHoldStartedNearDock = true;
+        wp.disembarkHoldTimer = 0;
+      }
+      if (wp.jumpHoldStartedNearDock) {
+        if (frame.jumpHeld) {
+          wp.disembarkHoldTimer += dt;
+          if (wp.disembarkHoldTimer >= WATERPARK.kayak.disembarkHoldSec) {
+            wp.disembarkHoldTimer = 0;
+            wp.jumpHoldStartedNearDock = false;
+            if (this.disembarkKayak(p, kayak)) {
+              return;
+            }
+          }
+        } else {
+          wp.disembarkHoldTimer = 0;
+          wp.jumpHoldStartedNearDock = false;
+          if (kayak.swapCooldown <= 0) {
+            this.swapKayakSeats(p, kayak);
+          }
+        }
+      }
+    } else {
+      if (wp.jumpHoldStartedNearDock) {
+        const quickRelease = !frame.jumpHeld && wp.disembarkHoldTimer < 0.25;
+        wp.disembarkHoldTimer = 0;
+        wp.jumpHoldStartedNearDock = false;
+        if (quickRelease && kayak.swapCooldown <= 0) {
+          this.swapKayakSeats(p, kayak);
+        }
+      } else if (frame.jumpPressed && kayak.swapCooldown <= 0) {
+        this.swapKayakSeats(p, kayak);
+      }
     }
 
     // 3. Linear energy drain while alive (eating fish restores shared boat energy)
@@ -10234,51 +10295,32 @@ export class GameEngine {
       p.energy = Math.max(0, p.energy - drainPerSec * dt);
     }
 
-    // 4. Healing Pack self-grooming while seated in boat (Hold Paw away from fish when injured)
-    const hasStick = Boolean(dirInput && Math.hypot(dirInput.x, dirInput.y) > 0.14);
-    if (
-      frame.meleeHeld &&
-      p.pawHoldTimer >= PAW_GROOM_HOLD_TIME &&
-      !wp.eatingFish &&
-      wp.fishEatTimer <= 0 &&
-      !hasStick &&
-      !frame.dartHeld &&
-      p.healPackRemaining > 0.01 &&
-      p.hp < p.maxHp - 0.05
-    ) {
-      p.isHealing = true;
-      p.healTargetId = null;
-      p.healPhase += dt * 3.2;
-      const healGain = Math.min(this.config.tomeHealRate * dt, p.healPackRemaining, p.maxHp - p.hp);
-      p.hp = Math.min(p.maxHp, p.hp + healGain);
-      p.healPackRemaining = Math.max(0, p.healPackRemaining - healGain);
-      if (p.healSoundTimer <= 0) {
-        p.healSoundTimer = 0.28;
-        this.sounds.onHealLick?.(this.soundAt(p.pos, p));
-      }
-      if (p.healParticleTimer <= 0) {
-        p.healParticleTimer = 0.2;
-        this.spawnBurstParticles(p.pos, '#34d399', 3, 60, p.z + 18);
-      }
-    } else {
-      this.stopHealing(p);
-    }
-
-    // 5. Role-specific controls: Driver (boat-relative) vs Gunner (forward-cone water cannon)
+    // 4. Role-specific controls: Driver (split L/R steer + Paw fwd / Spring rev) vs Gunner (forward-cone water cannon)
+    let seatIdle = false;
     if (wp.seat === 'driver') {
       let throttle = 0;
       let steer = 0;
-      if (dirInput) {
-        // Scale diagonal keyboard vectors slightly so W+A gives crisp simultaneous forward + turn!
-        steer = Math.max(-1, Math.min(1, dirInput.x * 1.25));
-        throttle = Math.max(-1, Math.min(1, -dirInput.y * 1.25));
-      } else if (frame.angularVelocity !== undefined && Math.abs(frame.angularVelocity) > 1e-3) {
-        steer = Math.max(-1, Math.min(1, frame.angularVelocity / 2.2));
+      if (isAiDriver) {
+        throttle = Math.max(-1, Math.min(1, frame.kayakThrottle ?? 0));
+        steer = Math.max(-1, Math.min(1, frame.kayakSteer ?? 0));
+      } else {
+        throttle =
+          frame.meleeHeld && !frame.dartHeld
+            ? 1
+            : frame.dartHeld && !frame.meleeHeld
+              ? -1
+              : 0;
+        if (rawMoveInput) {
+          steer = extractKayakSteer(rawMoveInput);
+        } else if (frame.angularVelocity !== undefined && Math.abs(frame.angularVelocity) > 1e-3) {
+          steer = Math.max(-1, Math.min(1, frame.angularVelocity / 2.2));
+        }
       }
       this.kayakDriverInput.set(kayak.id, { throttle, steer });
       wp.gunHoldTime = 0;
       wp.gunReadyAt = null;
       wp.aimingGun = false;
+      seatIdle = Math.abs(throttle) < 0.05 && Math.abs(steer) < 0.05;
     } else if (wp.seat === 'gunner') {
       // Turret aim clamped strictly within the bow's ±56° forward firing cone!
       // Only display the aiming guide line while the player is actively holding a direction key!
@@ -10323,6 +10365,54 @@ export class GameEngine {
       } else {
         kayak.gunCharge = 0;
       }
+
+      seatIdle =
+        !pressingDir &&
+        !frame.dartHeld &&
+        !frame.dartPressed &&
+        wp.gunHoldTime <= 0 &&
+        kayak.gunRecoil <= 0.05;
+    }
+
+    // 5. Healing Pack automatic idle self-grooming aboard kayak (both Driver & Gunner pause to groom)
+    const canIdleGroom =
+      seatIdle &&
+      !wp.eatingFish &&
+      wp.fishEatTimer <= 0 &&
+      p.dashTimer <= 0 &&
+      !frame.dashPressed &&
+      !wp.jumpHoldStartedNearDock &&
+      wp.seatHopTimer <= 0 &&
+      p.hurtFlashTimer <= 0.04;
+    if (canIdleGroom) {
+      wp.idleGroomTimer += dt;
+    } else {
+      wp.idleGroomTimer = 0;
+    }
+    const gunnerPawShortcut =
+      wp.seat === 'gunner' && Boolean(frame.meleeHeld) && p.pawHoldTimer >= PAW_GROOM_HOLD_TIME;
+    if (
+      canIdleGroom &&
+      (wp.idleGroomTimer >= WATERPARK.kayak.idleGroomDelay || gunnerPawShortcut) &&
+      p.healPackRemaining > 0.01 &&
+      p.hp < p.maxHp - 0.05
+    ) {
+      p.isHealing = true;
+      p.healTargetId = null;
+      p.healPhase += dt * 3.2;
+      const healGain = Math.min(this.config.tomeHealRate * dt, p.healPackRemaining, p.maxHp - p.hp);
+      p.hp = Math.min(p.maxHp, p.hp + healGain);
+      p.healPackRemaining = Math.max(0, p.healPackRemaining - healGain);
+      if (p.healSoundTimer <= 0) {
+        p.healSoundTimer = 0.28;
+        this.sounds.onHealLick?.(this.soundAt(p.pos, p));
+      }
+      if (p.healParticleTimer <= 0) {
+        p.healParticleTimer = 0.2;
+        this.spawnBurstParticles(p.pos, '#34d399', 3, 60, p.z + 18);
+      }
+    } else {
+      this.stopHealing(p);
     }
   }
 
@@ -10750,7 +10840,8 @@ export class GameEngine {
         if (c.waterpark) c.waterpark.eatingFish = false;
       }
 
-      const driverPaw = Boolean(driver && frames[driver.id]?.meleeHeld);
+      // Driver's Paw button is forward throttle, so only the Gunner's Paw grants manual fish-eating boost.
+      const driverPaw = false;
       const gunnerPaw = Boolean(gunner && frames[gunner.id]?.meleeHeld);
 
       const isSourceInReach = (srcPos: Vec2, baseReach: number): boolean => {

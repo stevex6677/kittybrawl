@@ -181,7 +181,11 @@ export class PhoneControllerBridge {
       feedback.phase,
       feedback.water,
       feedback.waterReady,
+      feedback.snowballs,
+      feedback.snowPack ? 1 : 0,
       feedback.dryerSeconds,
+      feedback.waterParkSeat ?? '',
+      feedback.canDisembark ? 1 : 0,
     ].join('|');
     if (key === entry.lastFeedbackKey) return;
 

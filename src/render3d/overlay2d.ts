@@ -1797,6 +1797,30 @@ export class Overlay2DHud {
           }
           ctx.restore();
         }
+        if (p.waterpark.disembarkHoldTimer > 0.04) {
+          const frac = clamp01(p.waterpark.disembarkHoldTimer / WATERPARK.kayak.disembarkHoldSec);
+          ctx.save();
+          const pillW = 46;
+          const pillH = 12;
+          const py = p.waterpark.wet > 0 ? -28 : -18;
+          ctx.fillStyle = 'rgba(12, 22, 36, 0.88)';
+          ctx.strokeStyle = '#ffd166';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(-pillW / 2, py, pillW, pillH, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(255, 209, 102, 0.38)';
+          ctx.beginPath();
+          ctx.roundRect(-pillW / 2 + 1.5, py + 1.5, (pillW - 3) * frac, pillH - 3, 4.5);
+          ctx.fill();
+          ctx.font = '800 7.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#fff8dc';
+          ctx.fillText('EXIT', 0, py + pillH * 0.52);
+          ctx.restore();
+        }
       } else if (p.hp > 0) {
         const dotSpacing = 9.5;
         const startX = -((SPRING_MAX_CARRY - 1) * dotSpacing) / 2;

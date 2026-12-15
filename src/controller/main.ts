@@ -267,16 +267,37 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
   }
 
   const dryer = fb.dryerSeconds;
-  rangedLabel.textContent = dryer !== undefined ? 'Drop'
-    : fb.water !== undefined ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}`
-    : fb.snowballs !== undefined
-      ? fb.snowballs === 0 && fb.snowPack
-        ? 'Hold: Pack'
-        : `Snow · ${fb.snowballs}`
-      : 'Spring / Aim';
-  pawLabel.textContent = dryer !== undefined ? `Blow · ${dryer}s` : 'Swipe / OK';
-  btnJumpEl.classList.toggle('skill-ready', Boolean(fb.skillReady && fb.alive));
-  btnJumpLabelEl.textContent = fb.skillReady ? 'Hold: Skill' : 'Jump';
+  const wpSeat = fb.phase === 'playing' ? fb.waterParkSeat : undefined;
+  if (wpSeat === 'driver') {
+    pawLabel.textContent = 'Forward';
+    rangedLabel.textContent = 'Reverse';
+    btnJumpEl.classList.remove('skill-ready');
+    btnJumpLabelEl.textContent = fb.canDisembark ? 'Swap · Hold Exit' : 'Swap Seat';
+  } else if (wpSeat === 'gunner') {
+    pawLabel.textContent = 'Lick / Fish';
+    rangedLabel.textContent =
+      fb.water !== undefined
+        ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}`
+        : 'Water Gun';
+    btnJumpEl.classList.remove('skill-ready');
+    btnJumpLabelEl.textContent = fb.canDisembark ? 'Swap · Hold Exit' : 'Swap Seat';
+  } else if (wpSeat === 'dock') {
+    pawLabel.textContent = 'Board Boat';
+    rangedLabel.textContent = '—';
+    btnJumpEl.classList.remove('skill-ready');
+    btnJumpLabelEl.textContent = 'Board Boat';
+  } else {
+    rangedLabel.textContent = dryer !== undefined ? 'Drop'
+      : fb.water !== undefined ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}`
+      : fb.snowballs !== undefined
+        ? fb.snowballs === 0 && fb.snowPack
+          ? 'Hold: Pack'
+          : `Snow · ${fb.snowballs}`
+        : 'Spring / Aim';
+    pawLabel.textContent = dryer !== undefined ? `Blow · ${dryer}s` : 'Swipe / OK';
+    btnJumpEl.classList.toggle('skill-ready', Boolean(fb.skillReady && fb.alive));
+    btnJumpLabelEl.textContent = fb.skillReady ? 'Hold: Skill' : 'Jump';
+  }
 }
 
 function handleHostMessage(msg: Record<string, unknown>): void {

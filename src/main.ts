@@ -14,6 +14,7 @@ import { SKILL_METER_MAX } from './skills';
 import { MAX_PLAYERS } from './types';
 import { GameUI } from './ui/gameUI';
 import { getPlayerColor } from './ui/players';
+import { getNearestDockForKayak, WATERPARK, waterParkGunCharge } from './waterpark';
 
 const stage = document.querySelector('.stage-wrap') as HTMLElement;
 
@@ -81,6 +82,27 @@ function syncPhoneFeedback(): void {
     );
     const alive = p ? p.hp > 0 : true;
 
+    const wpBoat =
+      phase === 'playing' && engine.arena.waterpark && p?.waterpark && p.waterpark.kayakId !== null
+        ? engine.kayaks.find((k) => k.id === p.waterpark!.kayakId) ?? null
+        : null;
+    const waterParkSeat =
+      phase === 'playing' && engine.arena.waterpark && p?.waterpark
+        ? wpBoat
+          ? (p.waterpark.seat ?? 'driver')
+          : 'dock'
+        : undefined;
+    const canDisembark = Boolean(wpBoat && getNearestDockForKayak(engine.arena, wpBoat));
+    const wpGunWater = wpBoat && waterParkSeat === 'gunner' ? wpBoat.gunWater : undefined;
+    const wpGunReady =
+      Boolean(
+        wpBoat &&
+          waterParkSeat === 'gunner' &&
+          p &&
+          wpBoat.gunWater >= WATERPARK.gun.power.cost &&
+          waterParkGunCharge(p) >= 1
+      );
+
     bridge.sendFeedback(pad.index, {
       playerId: owner,
       playerLabel: `P${owner + 1}`,
@@ -90,12 +112,18 @@ function syncPhoneFeedback(): void {
       maxHp,
       skillMeter,
       skillReady: skillReady && p?.kitchenItem?.kind !== 'dryer',
-      water: phase === 'playing' && p?.bath ? p.springs : undefined,
-      waterReady: phase === 'playing' && !!p && waterCharge(p) === 1,
+      water:
+        phase === 'playing' && p?.bath
+          ? p.springs
+          : wpGunWater,
+      waterReady:
+        (phase === 'playing' && !!p && waterCharge(p) === 1) || wpGunReady,
       snowballs: phase === 'playing' && p?.snowBackyard ? p.springs : undefined,
       snowPack: phase === 'playing' && Boolean(p?.snowBackyard?.onSnow && p.springs < 5),
       dryerSeconds: phase === 'playing' && p?.kitchenItem?.kind === 'dryer'
         ? Math.ceil(p.kitchenItem.charge!) : undefined,
+      waterParkSeat,
+      canDisembark,
       alive,
       phase,
     });
