@@ -1250,7 +1250,7 @@ export class BackyardEffects3D {
     this.smokeMesh.count = 0;
 
     // 1. Update BBQ Grill
-    this.updateBbqGrill(engine.feeder, engine, time);
+    if (engine.feeder) this.updateBbqGrill(engine.feeder, engine, time);
 
     // 2. Update Lawn Sprinklers + Coriolis Stream Ribbons + Ballistic Emission
     const sprinklers = engine.sprinklers;

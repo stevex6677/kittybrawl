@@ -36,6 +36,7 @@ const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: st
   playground: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   bedroom: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   backyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
+  treehouse: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
 };
 const FALLBACK_MUSIC = 'living-room';
 
@@ -859,6 +860,15 @@ export class SoundEffects implements SoundHooks {
   public onBbqDryFinish = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/backyard/bbq-dry', { x: ev.x, volume: 0.85 }, synth.bbqDryFinish);
+  };
+
+  public onSeesawSlam = (ev: SoundEvent, highPower: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      highPower ? 'sfx/treehouse/seesaw-launch' : 'sfx/treehouse/seesaw-tap',
+      { x: ev.x, volume: highPower ? 0.94 : 0.72 },
+      (c, o) => synth.seesawSlam(c, o, highPower)
+    );
   };
 
   private dryerStop?: () => void;

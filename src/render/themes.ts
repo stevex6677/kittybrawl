@@ -241,6 +241,23 @@ const BACKYARD_THEME: ArenaTheme = {
   sunStrength: 0.22,
 };
 
+const TREEHOUSE_THEME: ArenaTheme = {
+  ...BACKYARD_THEME,
+  skyTop: '#d4f2e2',
+  skyBottom: '#a7dba8',
+  floorBase: '#6fae4d',
+  floorAlt: '#5f9c41',
+  floorGrout: '#436e2d',
+  floorAccent: '#cf8e52',
+  floorDetail: '#ffe885',
+  furnitureMain: '#b87a42',
+  furnitureDark: '#754621',
+  furnitureAccent: '#7ef287',
+  ambientColors: ['#fff6cc', '#d4f5a8', '#ffe296'],
+  sunRgb: '255,238,196',
+  sunStrength: 0.24,
+};
+
 const THEMES: Record<string, ArenaTheme> = {
   courtyard: LIVING_ROOM,
   kitchen: KITCHEN,
@@ -248,6 +265,7 @@ const THEMES: Record<string, ArenaTheme> = {
   bathroom: KITCHEN,
   bedroom: BEDROOM,
   backyard: BACKYARD_THEME,
+  treehouse: TREEHOUSE_THEME,
 };
 
 export function themeForArena(arenaId: string): ArenaTheme {

@@ -28,8 +28,9 @@ export const DISH_FLIGHT_TIME = 0.6;
 const DISH_GRAVITY = 460;
 const PILLOW_GRAVITY = 380;
 
-// Cat Can (Purr Playground): heavy single-target throw OR hold Paw to eat (HP + Energy).
-// A missed throw pops the lid open on the floor/furniture so any cat can eat it!
+// Cat Can (Purr Playground & Treehouse Park): press Paw to place & pop open on the ground/platform
+// so ANY cat (you, teammates, or rivals) can hold Paw to share its rich Energy meal,
+// OR press/hold Spring to throw for heavy single-target bonk (a missed throw pops open on landing!).
 export const CAN_RANGE_MULT = 1.12;
 export const CAN_DAMAGE_MULT = 2.75;
 export const CAN_KNOCKBACK = 290;
@@ -37,9 +38,8 @@ export const CAN_FLIGHT_TIME = 0.52;
 const CAN_GRAVITY = 590;
 export const CAN_REFILL_TIME = 18;
 export const CAN_OPENED_LIFETIME = 16;
-export const CAN_EAT_HP = 42;
-export const CAN_EAT_ENERGY = 55;
-export const CAN_EAT_DURATION = 2.0;
+export const CAN_EAT_ENERGY = 90;
+export const CAN_EAT_DURATION = 2.4;
 
 const PICKUP_REACH = 72;
 const PICKUP_MIN_DOT = Math.cos(Math.PI / 4); // 45° either side of the nose.
@@ -57,7 +57,15 @@ export function plateRack(sink: RectObstacle) {
 }
 
 export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
-  if (!arena.bath && arena.id !== 'kitchen' && arena.id !== 'bedroom' && arena.id !== 'playground') return [];
+  if (
+    !arena.bath &&
+    arena.id !== 'kitchen' &&
+    arena.id !== 'bedroom' &&
+    arena.id !== 'playground' &&
+    arena.id !== 'treehouse'
+  ) {
+    return [];
+  }
   const items: KitchenItem[] = [];
   function add(kind: KitchenKind, home: Vec2, homeZ: number, rackAccess?: Vec2, variant?: number) {
     items.push({
@@ -99,6 +107,20 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
       }
     } else {
       place('can', 'plush-bed', 0, 0);
+    }
+    return items;
+  }
+
+  if (arena.id === 'treehouse') {
+    // High-altitude Diamond Canopy Loop Cat Cans (unreachable by normal jumps — use the Giant Seesaws & 4 Sky Bridges!)
+    place('can', 'treehouse-west', -10, 0);
+    place('can', 'treehouse-east', 10, 0);
+    place('can', 'treehouse-south', 0, 0);
+    if (arena.size === 'medium') {
+      place('can', 'treehouse-north', -76, 8);
+      place('can', 'treehouse-north', 76, 8);
+    } else {
+      place('can', 'treehouse-north', 0, 8);
     }
     return items;
   }
@@ -172,6 +194,64 @@ export function nearestOpenedCan(arena: ArenaMap, items: KitchenItem[], p: Playe
     reach = distance;
   }
   return best;
+}
+
+/**
+ * Sets a held Cat Can down right in front of `p` on the current floor or furniture/treehouse surface
+ * and pops the lid open (`state = 'opened'`, `owner = null`, `p.kitchenItem = null`) so any cat can share it.
+ * Never places the can inside a solid wall/obstacle or out of bounds.
+ */
+export function placeAndOpenCatCan(arena: ArenaMap, can: KitchenItem, p: PlayerState): void {
+  const canRad = 12;
+  const isClear = (pt: Vec2): boolean =>
+    !outsideArena(arena, pt, 8) &&
+    !arena.obstacles.some((o) => !o.jumpable && circleIntersectsRect(pt, canRad, o));
+
+  const trySpot = (dist: number, angOff: number, requireSameLevel: boolean): { pos: Vec2; z: number } | null => {
+    const ang = p.facingAngle + angOff;
+    const pt = { x: p.pos.x + Math.cos(ang) * dist, y: p.pos.y + Math.sin(ang) * dist };
+    if (!isClear(pt)) return null;
+    const surfZ = getJumpableSurfaceAt(arena, pt, 2, p.z + 12);
+    if (requireSameLevel && Math.abs(surfZ - p.groundZ) > 8) return null;
+    // Never place onto a higher obstacle than the cat is standing on
+    if (surfZ > p.groundZ + 8) return null;
+    return { pos: pt, z: surfZ };
+  };
+
+  let chosen: { pos: Vec2; z: number } | null = null;
+  // 1. Prefer directly in front of the cat on the same elevation
+  for (const d of [p.radius + 14, p.radius + 6, p.radius - 2, 10]) {
+    chosen = trySpot(d, 0, true);
+    if (chosen) break;
+  }
+  // 2. Try slight side angles on the same elevation (e.g. near a ledge corner or wall)
+  if (!chosen) {
+    for (const angOff of [-0.45, 0.45, -0.9, 0.9]) {
+      chosen = trySpot(p.radius + 8, angOff, true);
+      if (chosen) break;
+    }
+  }
+  // 3. Fallback: drop slightly forward onto a lower floor/step if standing right at a ledge edge
+  if (!chosen) {
+    for (const d of [p.radius + 12, p.radius + 4]) {
+      chosen = trySpot(d, 0, false);
+      if (chosen) break;
+    }
+  }
+  // 4. Ultimate guaranteed valid fallback: right at the cat's own feet
+  if (!chosen) {
+    const fallbackZ = getJumpableSurfaceAt(arena, p.pos, 4, p.z + 12);
+    chosen = { pos: { x: p.pos.x, y: p.pos.y }, z: Math.min(p.groundZ, fallbackZ) };
+  }
+
+  can.owner = null;
+  can.state = 'opened';
+  can.pos = chosen.pos;
+  can.z = chosen.z;
+  can.age = 0;
+  can.groundBurst = false;
+  can.waitForRelease = false;
+  p.kitchenItem = null;
 }
 
 export function resetKitchenItem(item: KitchenItem) {
@@ -281,7 +361,7 @@ export function flyKitchenItem(arena: ArenaMap, item: KitchenItem, dt: number,
   for (let i = 0; i < steps; i++) {
     const next = { x: item.pos.x + Math.cos(item.angle) * speed * t,
       y: item.pos.y + Math.sin(item.angle) * speed * t };
-    const ground = getJumpableSurfaceAt(arena, next, 0);
+    const ground = getJumpableSurfaceAt(arena, next, 0, item.z + 6);
     const wall = arena.obstacles.some(o => !o.jumpable && circleIntersectsRect(next, wallRadius, o));
     if (wall || (pan && outsideArena(arena, next, 10))) return 'wall';
     const nextZ = item.z + item.vz * t - gravity * t * t / 2;

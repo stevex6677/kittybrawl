@@ -43,8 +43,12 @@ export interface RectObstacle {
    * Grounded cats still collide with it, but jumping cats can leap cleanly up and over it.
    */
   vaultHeight?: number;
-  /** True when a high lookout perch can only be reached via a Bouncy Hammock / trampoline. */
+  /** True when a high lookout perch can only be reached via a Bouncy Hammock / trampoline or Giant Seesaw. */
   trampolineOnly?: boolean;
+  /** True for elevated sky bridges or cantilevered terraces where grounded cats can walk freely underneath without colliding. */
+  passUnder?: boolean;
+  /** Optional clockwise rotation angle (radians) around the rect center (used for diagonal Treehouse Park sky bridges). */
+  angle?: number;
 }
 
 export interface FeederPlacement {
@@ -95,6 +99,7 @@ export type ArenaSize = 'small' | 'medium';
 export interface ArenaMap {
   bath?: { mats: (Vec2 & {w:number; h:number})[]; sources: Vec2[]; dryers: Vec2[] };
   backyard?: import('./backyard').BackyardArenaConfig;
+  treehouse?: import('./treehouse').TreehouseArenaConfig;
   size: ArenaSize;
   id: string;
   name: string;
@@ -102,7 +107,8 @@ export interface ArenaMap {
   height: number;
   spawns: Vec2[];
   facing: number[];
-  feeder: FeederPlacement;
+  /** Optional Automatic Feeder placement (omitted on Treehouse Park where Seesaw Cat Cans + Cat Grass shine). */
+  feeder?: FeederPlacement;
   /** Southwest area outside the painted L-shaped kitchen boundary. */
   lounge?: RectObstacle;
   /** Optional plush cat tunnels players can zip through. */
@@ -468,6 +474,7 @@ export interface PlayerTunnelState {
 export interface PlayerState {
   bath?: ReturnType<typeof import('./bathroom').bathState>;
   backyard?: import('./backyard').BackyardWetState;
+  treehouse?: import('./treehouse').PlayerTreehouseState;
   kitchenItem: KitchenItem | null;
   itemFollowThrough: number;
   rangedLabel?: string;
