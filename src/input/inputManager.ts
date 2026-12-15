@@ -1302,11 +1302,14 @@ export class InputManager {
     const aimMag = Math.hypot(aimX, aimY);
     const kbGpAim: Vec2 | null =
       aimMag > 0.01 ? { x: aimX / aimMag, y: aimY / aimMag } : null;
+    const kbGpRawMove: Vec2 | null =
+      aimMag > 0.01 ? { x: aimX, y: aimY } : null;
 
     if (!gestureFrame) {
       return {
         aimVector: kbGpAim,
         directMoveVector: kbGpAim,
+        rawMoveVector: kbGpRawMove,
         moveTaps,
         brakeTaps,
         dashPressed,
@@ -1323,6 +1326,7 @@ export class InputManager {
     return {
       aimVector: kbGpAim ?? gestureFrame.aimVector,
       directMoveVector: kbGpAim ?? undefined,
+      rawMoveVector: kbGpRawMove ?? undefined,
       angularVelocity: kbGpAim ? undefined : gestureFrame.angularVelocity,
       moveTaps: moveTaps + gestureFrame.moveTaps,
       gestureMoveSpeed: gestureFrame.gestureMoveSpeed,
@@ -1345,6 +1349,7 @@ export class InputManager {
     return {
       aimVector: null,
       directMoveVector: null,
+      rawMoveVector: null,
       moveTaps: 0,
       brakeTaps: 0,
       dashPressed: false,

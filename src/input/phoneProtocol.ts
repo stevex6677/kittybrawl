@@ -88,6 +88,8 @@ export interface PhoneFeedbackPayload {
   snowballs?: number;
   snowPack?: boolean;
   dryerSeconds?: number;
+  waterParkSeat?: 'driver' | 'gunner' | 'dock';
+  canDisembark?: boolean;
   alive: boolean;
   phase: 'lobby' | 'playing' | 'results' | 'waiting';
 }

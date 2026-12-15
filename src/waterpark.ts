@@ -156,6 +156,12 @@ export interface WaterParkPlayerState {
   fishSatiated: boolean;
   /** True while the Gunner is actively pressing a directional/aim input (shows water-gun aim guide). */
   aimingGun: boolean;
+  /** Hold timer (s) while holding Jump near a dock to disembark. */
+  disembarkHoldTimer: number;
+  /** True when the current Jump hold began while near a dock (tap swaps seats, hold disembarks). */
+  jumpHoldStartedNearDock: boolean;
+  /** Continuous idle timer (s) aboard a kayak used to trigger automatic Healing Pack grooming. */
+  idleGroomTimer: number;
 }
 
 export const WATERPARK = {
@@ -192,6 +198,10 @@ export const WATERPARK = {
     /** Boarding & disembarking reach from docks (scaled for longer hull mooring). */
     boardReach: 168,
     dockExitReach: 148,
+    /** Hold Jump duration (s) near a dock to disembark cleanly without accidental swaps. */
+    disembarkHoldSec: 0.4,
+    /** Idle duration (s) aboard a kayak before automatic Healing Pack grooming starts. */
+    idleGroomDelay: 0.35,
     /** Seat swap cooldowns & hop animation. */
     swapCooldownSolo: 0.25,
     swapCooldownTandem: 0.65,
@@ -288,7 +298,24 @@ export function waterParkPlayerState(): WaterParkPlayerState {
     eatingFish: false,
     fishSatiated: false,
     aimingGun: false,
+    disembarkHoldTimer: 0,
+    jumpHoldStartedNearDock: false,
+    idleGroomTimer: 0,
   };
+}
+
+/**
+ * Extracts horizontal kayak steering [-1..1] from raw directional input, ignoring
+ * vertical (up/down) pushes so analog stick drift never wiggles the bow.
+ */
+export function extractKayakSteer(vec: Vec2 | null | undefined): number {
+  if (!vec) return 0;
+  const ax = Math.abs(vec.x);
+  const ay = Math.abs(vec.y);
+  // Ignore pushes inside a steep vertical cone (up/down tilts) and tiny center noise.
+  if (ax <= 0.08 || ay > ax * 1.8) return 0;
+  const mag = Math.min(1, (ax - 0.08) / 0.92);
+  return Math.sign(vec.x) * mag;
 }
 
 export function waterParkGunCharge(p: PlayerState): number {
