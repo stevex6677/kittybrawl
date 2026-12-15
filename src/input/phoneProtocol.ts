@@ -85,6 +85,8 @@ export interface PhoneFeedbackPayload {
   skillReady: boolean;
   water?: number;
   waterReady?: boolean;
+  snowballs?: number;
+  snowPack?: boolean;
   dryerSeconds?: number;
   alive: boolean;
   phase: 'lobby' | 'playing' | 'results' | 'waiting';

@@ -1,4 +1,5 @@
 import { BackyardEffects3D } from './backyardEffects';
+import { SnowBackyardEffects3D } from './snowBackyardEffects';
 import { TreehouseEffects3D } from './treehouseEffects';
 import { BathEffects } from './bathEffects';
 import { KitchenItems3D } from './kitchenItems3d';
@@ -372,6 +373,7 @@ interface SpringSlot {
   group: THREE.Group;
   bodyGroup: THREE.Group;
   coil: THREE.Mesh;
+  snowball: THREE.Mesh;
   trail: THREE.Mesh;
   pickupRing: THREE.Mesh;
   pickupRingMat: THREE.MeshBasicMaterial;
@@ -472,6 +474,8 @@ export class PropsAndVfx3D {
   public readonly root = new THREE.Group();
 
   private readonly helixGeo: THREE.BufferGeometry;
+  private readonly snowballGeo: THREE.BufferGeometry;
+  private readonly snowballMat: THREE.MeshStandardMaterial;
   private readonly balloonGeo: THREE.BufferGeometry;
   private readonly treatTubeGeo: THREE.BufferGeometry;
   private readonly puddleGeo: THREE.BufferGeometry;
@@ -488,6 +492,7 @@ export class PropsAndVfx3D {
   private readonly boxSlots: BoxSlot[] = [];
   private bath?: BathEffects;
   private backyard?: BackyardEffects3D;
+  private snowBackyard?: SnowBackyardEffects3D;
   private waterpark?: WaterParkEffects3D;
   private treehouse?: TreehouseEffects3D;
   private readonly kitchen = new KitchenItems3D();
@@ -538,6 +543,27 @@ export class PropsAndVfx3D {
   constructor(shadowTexture: THREE.Texture) {
     this.shadowTex = shadowTexture;
     this.helixGeo = this.track(buildHelixGeometry('#ffffff', '#fff5cc'));
+    this.snowballGeo = this.track(new THREE.IcosahedronGeometry(7.8, 1));
+    {
+      const pos = this.snowballGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const bump = 1 + Math.sin(x * 0.65) * Math.cos(y * 0.58) * Math.sin(z * 0.72) * 0.14;
+        pos.setXYZ(i, x * bump, y * bump, z * bump);
+      }
+      this.snowballGeo.computeVertexNormals();
+    }
+    this.snowballMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xf4faff,
+        emissive: 0xbae6fd,
+        emissiveIntensity: 0.14,
+        roughness: 0.78,
+        metalness: 0.02,
+      })
+    );
     this.balloonGeo = this.track(buildBalloonTeardropGeometry());
     this.treatTubeGeo = this.track(buildTreatTubeGeometry());
     this.puddleGeo = this.track(new THREE.CircleGeometry(1, 24));
@@ -730,6 +756,8 @@ export class PropsAndVfx3D {
     this.bath = undefined;
     this.backyard?.dispose();
     this.backyard = undefined;
+    this.snowBackyard?.dispose();
+    this.snowBackyard = undefined;
     this.waterpark?.dispose();
     this.waterpark = undefined;
     this.treehouse?.dispose();
@@ -758,6 +786,8 @@ export class PropsAndVfx3D {
       this.bath = undefined;
       this.backyard?.dispose();
       this.backyard = undefined;
+      this.snowBackyard?.dispose();
+      this.snowBackyard = undefined;
       this.treehouse?.dispose();
       this.treehouse = undefined;
       if (!this.waterpark) {
@@ -783,6 +813,10 @@ export class PropsAndVfx3D {
         // Backyard replaces Treat Sticks with swaying 3D Cat Grass and Auto Feeder with the BBQ Grill!
         for (const slot of this.treatSlots) slot.group.visible = false;
         this.feeder3d.root.visible = false;
+        if (this.snowBackyard) {
+          this.snowBackyard.dispose();
+          this.snowBackyard = undefined;
+        }
         if (this.treehouse) {
           this.treehouse.dispose();
           this.treehouse = undefined;
@@ -792,6 +826,23 @@ export class PropsAndVfx3D {
           this.root.add(this.backyard.root);
         }
         this.backyard.update(engine, time);
+      } else if (engine.arena.snowBackyard) {
+        // Snowy Backyard keeps standard Treat Sticks and replaces the Auto Feeder with the outdoor BBQ Grill!
+        this.feeder3d.root.visible = false;
+        if (this.backyard) {
+          this.backyard.dispose();
+          this.backyard = undefined;
+        }
+        if (this.treehouse) {
+          this.treehouse.dispose();
+          this.treehouse = undefined;
+        }
+        this.updateTreatSticks(engine.treats, time);
+        if (!this.snowBackyard) {
+          this.snowBackyard = new SnowBackyardEffects3D(this.shadowTex);
+          this.root.add(this.snowBackyard.root);
+        }
+        this.snowBackyard.update(engine, time);
       } else if (engine.arena.treehouse) {
         // Treehouse Park omits the Auto Feeder and replaces Treat Sticks with swaying 3D Cat Grass,
         // plus renders animated Giant Seesaws, swaying Rope Bridges & drifting leaves!
@@ -800,6 +851,10 @@ export class PropsAndVfx3D {
         if (this.backyard) {
           this.backyard.dispose();
           this.backyard = undefined;
+        }
+        if (this.snowBackyard) {
+          this.snowBackyard.dispose();
+          this.snowBackyard = undefined;
         }
         if (!this.treehouse) {
           this.treehouse = new TreehouseEffects3D(this.shadowTex);
@@ -810,6 +865,10 @@ export class PropsAndVfx3D {
         if (this.backyard) {
           this.backyard.dispose();
           this.backyard = undefined;
+        }
+        if (this.snowBackyard) {
+          this.snowBackyard.dispose();
+          this.snowBackyard = undefined;
         }
         if (this.treehouse) {
           this.treehouse.dispose();
@@ -864,6 +923,11 @@ export class PropsAndVfx3D {
       coil.castShadow = true;
       bodyGroup.add(coil);
 
+      const snowball = new THREE.Mesh(this.snowballGeo, this.snowballMat);
+      snowball.castShadow = true;
+      snowball.visible = false;
+      bodyGroup.add(snowball);
+
       const trailGeo = this.track(new THREE.PlaneGeometry(44, 13));
       trailGeo.rotateX(-Math.PI / 2);
       trailGeo.translate(-27, 0, 0);
@@ -917,6 +981,7 @@ export class PropsAndVfx3D {
         group,
         bodyGroup,
         coil,
+        snowball,
         trail,
         pickupRing,
         pickupRingMat,
@@ -1006,25 +1071,41 @@ export class PropsAndVfx3D {
           : Math.max(-0.55, Math.min(0.55, Math.atan2(d.vz, horizSpeed)));
       slot.bodyGroup.rotation.z = pitch;
 
-      slot.mat.color.set(d.color);
-      const activeCoil = slot.coil;
+      const isSnowball = Boolean(d.snowball);
+      slot.coil.visible = !isSnowball;
+      slot.snowball.visible = isSnowball;
 
-      const boing =
-        Math.sin(d.sinceBounce * 40) * Math.exp(-d.sinceBounce * 7) * 0.54;
-      const flight = grounded
-        ? Math.sin(time * 30) * 0.2 * clamp01(d.stuckTimer / 0.55)
-        : Math.sin(time * 22 + d.id) * 0.1;
-      const axial = Math.max(0.42, 1 + boing + flight + launchStretch);
-      const radial = 1 / Math.sqrt(axial);
+      if (isSnowball) {
+        const stretch = 1 + launchStretch * 0.45;
+        const squash = 1 / Math.sqrt(stretch);
+        slot.snowball.scale.set(stretch, squash, squash);
+        slot.snowball.rotation.set(time * 12 + d.id, time * 9, time * 14);
+        slot.trail.visible = !grounded && trailScale > 0.12;
+        if (!grounded) {
+          slot.trail.scale.set(trailScale * 0.85, 1, 0.85);
+          slot.trailMat.color.set('#dff3ff');
+        }
+      } else {
+        slot.mat.color.set(d.color);
+        const activeCoil = slot.coil;
 
-      activeCoil.scale.set(axial, radial, radial);
-      activeCoil.rotation.x = grounded ? d.id * 1.3 + time * 1.2 : time * 15 + d.id;
+        const boing =
+          Math.sin(d.sinceBounce * 40) * Math.exp(-d.sinceBounce * 7) * 0.54;
+        const flight = grounded
+          ? Math.sin(time * 30) * 0.2 * clamp01(d.stuckTimer / 0.55)
+          : Math.sin(time * 22 + d.id) * 0.1;
+        const axial = Math.max(0.42, 1 + boing + flight + launchStretch);
+        const radial = 1 / Math.sqrt(axial);
 
-      slot.mat.opacity = 1;
-      slot.trail.visible = !grounded && trailScale > 0.12;
-      if (!grounded) {
-        slot.trail.scale.set(trailScale, 1, 1);
-        slot.trailMat.color.set(d.color);
+        activeCoil.scale.set(axial, radial, radial);
+        activeCoil.rotation.x = grounded ? d.id * 1.3 + time * 1.2 : time * 15 + d.id;
+
+        slot.mat.opacity = 1;
+        slot.trail.visible = !grounded && trailScale > 0.12;
+        if (!grounded) {
+          slot.trail.scale.set(trailScale, 1, 1);
+          slot.trailMat.color.set(d.color);
+        }
       }
 
       const renderFloorY = this.surfaceY(renderX, renderZ);

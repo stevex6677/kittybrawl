@@ -92,6 +92,8 @@ function syncPhoneFeedback(): void {
       skillReady: skillReady && p?.kitchenItem?.kind !== 'dryer',
       water: phase === 'playing' && p?.bath ? p.springs : undefined,
       waterReady: phase === 'playing' && !!p && waterCharge(p) === 1,
+      snowballs: phase === 'playing' && p?.snowBackyard ? p.springs : undefined,
+      snowPack: phase === 'playing' && Boolean(p?.snowBackyard?.onSnow && p.springs < 5),
       dryerSeconds: phase === 'playing' && p?.kitchenItem?.kind === 'dryer'
         ? Math.ceil(p.kitchenItem.charge!) : undefined,
       alive,

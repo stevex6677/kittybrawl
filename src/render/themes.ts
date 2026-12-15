@@ -275,6 +275,23 @@ const TREEHOUSE_THEME: ArenaTheme = {
   sunStrength: 0.24,
 };
 
+const SNOW_BACKYARD_THEME: ArenaTheme = {
+  ...BACKYARD_THEME,
+  skyTop: '#d7ebfc',
+  skyBottom: '#b8d4ee',
+  floorBase: '#eef5fc',
+  floorAlt: '#e0ecf8',
+  floorGrout: '#b4cce4',
+  floorAccent: '#c48148',
+  floorDetail: '#ffcf72',
+  furnitureMain: '#b87642',
+  furnitureDark: '#754621',
+  furnitureAccent: '#6bc4f5',
+  ambientColors: ['#ffffff', '#e8f5ff', '#cfe8ff'],
+  sunRgb: '255,232,194',
+  sunStrength: 0.2,
+};
+
 const THEMES: Record<string, ArenaTheme> = {
   courtyard: LIVING_ROOM,
   kitchen: KITCHEN,
@@ -282,6 +299,7 @@ const THEMES: Record<string, ArenaTheme> = {
   bathroom: KITCHEN,
   bedroom: BEDROOM,
   backyard: BACKYARD_THEME,
+  'snow-backyard': SNOW_BACKYARD_THEME,
   waterpark: WATERPARK_THEME,
   treehouse: TREEHOUSE_THEME,
 };

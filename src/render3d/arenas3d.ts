@@ -6,6 +6,7 @@ import { KitchenScene3D } from './kitchen';
 import { LivingRoomScene3D } from './livingRoom';
 import { PlaygroundScene3D } from './playground';
 import type { IArenaScene3D } from './sceneBase3d';
+import { SnowBackyardScene3D } from './snowBackyard';
 import { WaterParkScene3D } from './waterpark';
 import { TreehouseScene3D } from './treehouse';
 
@@ -13,6 +14,7 @@ export function createArenaScene3D(arena: ArenaMap): IArenaScene3D {
   if (arena.waterpark) return new WaterParkScene3D(arena);
   if (arena.bath) return new BathroomScene3D(arena);
   if (arena.backyard) return new BackyardScene3D(arena);
+  if (arena.snowBackyard) return new SnowBackyardScene3D(arena);
   if (arena.treehouse) return new TreehouseScene3D(arena);
   if (arena.id === 'kitchen') return new KitchenScene3D(arena);
   if (arena.id === 'bedroom') return new BedroomScene3D(arena);

@@ -1665,9 +1665,11 @@ export class PlushCat3D {
     const wetLevel = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0, p.waterpark?.wet ?? 0);
     const wet = clamp01(Math.max(this.wetTimer / 1.4, wetLevel / 3));
 
-    // Braking "loaf" pose (only when actively braking out of movement)
-    const rawLoaf =
-      alive && p.currentBrakeFreq > 0.45 && speed > 14
+    // Braking "loaf" pose (or low snow-packing crouch on Snowy Backyard)
+    const packingSnow = alive && Boolean(p.snowBackyard?.packing);
+    const rawLoaf = packingSnow
+      ? 0.54
+      : alive && p.currentBrakeFreq > 0.45 && speed > 14
         ? clamp01((p.currentBrakeFreq - 0.35) / 3.2) *
           (speed < catMaxSpeed * 0.55 ? 1.0 : 0.65)
         : 0;
@@ -3203,6 +3205,18 @@ export class PlushCat3D {
             0,
             bumpJolt
           );
+        } else if (packingSnow && p.snowBackyard) {
+          const ph = p.snowBackyard.packPhase;
+          activeGlbRig.group.position.set(0, -1.4 + Math.abs(Math.sin(ph)) * 1.2, 0);
+          activeGlbRig.group.rotation.set(
+            Math.sin(ph * 0.5) * 0.07,
+            0,
+            -0.12 + Math.sin(ph) * 0.075
+          );
+        } else if (p.snowBackyard?.chilled) {
+          // Subtle chilly shiver when taking snow cold damage
+          activeGlbRig.group.position.set(0, 0, Math.sin(time * 48 + p.id * 2.1) * 0.65);
+          activeGlbRig.group.rotation.set(0, 0, Math.sin(time * 38 + p.id) * 0.025);
         } else if (inKayak && kayak) {
           // Sit upright cleanly inside the kayak cockpit so shoulders, arms & paws gripping the paddle
           // rise clearly above the cockpit coaming rim; driver sits snugly back for wide arm room,

@@ -1,6 +1,12 @@
 import { BATH, slippery, windBlocked, waterCharge } from '../bathroom';
 import { BACKYARD, isNearBbqGrill } from '../backyard';
 import {
+  SNOW_BACKYARD,
+  isCatOnSnow,
+  isSnowFloorAt,
+  nearestSnowSafeSpot,
+} from '../snowBackyard';
+import {
   canCatBoardKayak,
   getDockForPos,
   getNearestBoardableKayak,
@@ -238,6 +244,8 @@ export class CatAiBrain {
 
   // Latched per-projectile dodge decision so Easy AI doesn't flicker frame-to-frame
   private dartDodgeDecisions = new Map<number, boolean>();
+  // Tracks whether AI is already holding Spring to pack snowballs on Snowy Backyard
+  private snowPackingHold = false;
 
   // Stuck detection & recovery
   private lastCheckPos: Vec2 = { x: 0, y: 0 };
@@ -592,6 +600,101 @@ export class CatAiBrain {
           }
         }
       }
+    }
+
+    // Snowy Backyard: stay warm near the central BBQ hearth / dry decks & step onto snow to pack snowballs!
+    if (
+      me.snowBackyard &&
+      engine.arena.snowBackyard &&
+      !me.skillActive &&
+      !me.skillPending &&
+      me.jumpPhase !== 'airborne'
+    ) {
+      const sb = me.snowBackyard;
+      const arenaSb = engine.arena.snowBackyard;
+      const hpFrac = me.hp / Math.max(1, me.maxHp);
+      const targetBalls =
+        this.difficulty === 'easy'
+          ? 2
+          : bestDist > 340
+            ? 4
+            : SNOW_BACKYARD.aiTargetSnowballs;
+
+      // 1. Retreat to the warm BBQ hearth or dry wooden deck when chilled and HP is getting low
+      const lethalFinish = bestDist < reach + 24 && opp.hp <= 28;
+      if (
+        sb.chilled &&
+        !lethalFinish &&
+        (hpFrac < SNOW_BACKYARD.aiWarmupHpFrac || sb.coldExposure > 2.2)
+      ) {
+        this.snowPackingHold = false;
+        const safe = nearestSnowSafeSpot(engine.arena, me.pos);
+        return this.applyHissteriaAdaptation(
+          me,
+          prof,
+          this.moveTowardGoal(engine, me, opp, safe, dt, { allowFurniture: false })
+        );
+      }
+
+      // 2. Continue packing snowballs if already mid-pack and safe
+      if (
+        sb.packing &&
+        me.springs < targetBalls &&
+        bestDist > 118 &&
+        hpFrac > 0.34
+      ) {
+        this.snowPackingHold = true;
+        return this.applyHissteriaAdaptation(me, prof, {
+          ...this.emptyFrame(),
+          dartPressed: false,
+          dartHeld: true,
+        });
+      }
+
+      // 3. Proactively step onto nearby snow to manually pack snowballs when empty / low on ammo
+      const wantsSnowballs =
+        me.springs === 0 || (this.difficulty === 'smart' && me.springs < 2 && bestDist > 210);
+      if (
+        wantsSnowballs &&
+        bestDist > 145 &&
+        hpFrac > 0.42 &&
+        !sb.chilled &&
+        !me.kitchenItem
+      ) {
+        if (isCatOnSnow(engine.arena, me)) {
+          const fresh = !this.snowPackingHold;
+          this.snowPackingHold = true;
+          return this.applyHissteriaAdaptation(me, prof, {
+            ...this.emptyFrame(),
+            dartPressed: fresh,
+            dartHeld: true,
+          });
+        }
+        // Step just off the dry deck or BBQ hearth into the nearest snow patch away from the opponent
+        this.snowPackingHold = false;
+        const snowCandidates: Vec2[] = [
+          { x: arenaSb.grillHeatPos.x - arenaSb.heatRadius - 42, y: arenaSb.grillHeatPos.y },
+          { x: arenaSb.grillHeatPos.x + arenaSb.heatRadius + 42, y: arenaSb.grillHeatPos.y },
+          { x: engine.arena.width * 0.34, y: arenaSb.deckDepth + 44 },
+          { x: engine.arena.width * 0.66, y: arenaSb.deckDepth + 44 },
+          { x: arenaSb.grillHeatPos.x, y: arenaSb.deckDepth + 54 },
+        ].filter((pt) => isSnowFloorAt(engine.arena, pt) && !outsideArena(engine.arena, pt, 24));
+        if (snowCandidates.length > 0) {
+          snowCandidates.sort(
+            (a, b) =>
+              (dist(me.pos, a) - dist(opp.pos, a) * 0.25) -
+              (dist(me.pos, b) - dist(opp.pos, b) * 0.25)
+          );
+          return this.applyHissteriaAdaptation(
+            me,
+            prof,
+            this.moveTowardGoal(engine, me, opp, snowCandidates[0], dt, { allowFurniture: false })
+          );
+        }
+      }
+      this.snowPackingHold = false;
+    } else {
+      this.snowPackingHold = false;
     }
 
     // Treehouse Park teamwork: high-canopy Cat Can runner, Seesaw Hammer helper & Seesaw Rider!
