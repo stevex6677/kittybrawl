@@ -35,6 +35,7 @@ import {
   CatSkillKind,
   DartProjectile,
   HairballEntity,
+  KitchenItem,
   MagicTomeEntity,
   PlayerControlFrame,
   PlayerId,
@@ -593,6 +594,20 @@ export class CatAiBrain {
       }
     }
 
+    // Treehouse Park teamwork: high-canopy Cat Can runner, Seesaw Hammer helper & Seesaw Rider!
+    if (
+      engine.arena.treehouse &&
+      engine.seesaws.length > 0 &&
+      !me.skillActive &&
+      !me.skillPending &&
+      me.jumpPhase !== 'airborne'
+    ) {
+      const thFrame = this.evaluateTreehouseTeamwork(engine, me, opp, bestDist, prof, dt);
+      if (thFrame) {
+        return this.applyHissteriaAdaptation(me, prof, thFrame);
+      }
+    }
+
     // Check immediate threats (incoming springs, falling hairballs, Mocha slam, Hana's red dot)
     const dodge = this.evaluateImmediateDodge(engine, me, opp, prof);
 
@@ -691,15 +706,54 @@ export class CatAiBrain {
         me.meleePhase === 'idle' && me.hitstunTimer <= 0 && me.dashTimer <= 0) {
       const pickup = this.faceAndPickUp(engine, me, prof);
       if (pickup) return pickup;
-      // Eat a held Cat Can when hurt or hungry and safely out of claw range!
-      if (me.kitchenItem?.kind === 'can' && me.kitchenItem.state === 'held' &&
-          (me.hp / Math.max(1, me.maxHp) < 0.72 || me.energy / Math.max(1, me.maxEnergy) < 0.5) &&
-          bestDist > 135) {
-        return { ...this.emptyFrame(), meleeHeld: true };
+      // Held Cat Can: either toss down to a hungry teammate from high ground, OR place & pop open on the ground to eat/share!
+      if (me.kitchenItem?.kind === 'can' && me.kitchenItem.state === 'held') {
+        const can = me.kitchenItem;
+        const canRange = engine.config.dartRange * itemRangeMult('can') * getElevationRangeMult(me.z);
+        // On high ground (e.g. Treehouse canopy), toss the Cat Can near a hungry teammate below!
+        if (me.z >= 110 && me.team !== null) {
+          const needyAlly = engine.players
+            .filter(
+              (a) =>
+                a.id !== me.id &&
+                a.hp > 0 &&
+                a.team === me.team &&
+                a.z < 50 &&
+                a.energy / Math.max(1, a.maxEnergy) < 0.72 &&
+                dist(me.pos, a.pos) <= canRange * 0.92
+            )
+            .sort((a, b) => a.energy / Math.max(1, a.maxEnergy) - b.energy / Math.max(1, b.maxEnergy))[0];
+          if (needyAlly) {
+            // Aim slightly beside the teammate so the can lands near their paws and pops open as a feast!
+            const dropPt = { x: needyAlly.pos.x, y: Math.min(engine.arena.height - 64, needyAlly.pos.y + 34) };
+            const aimAlly = normalize(dropPt.x - me.pos.x, dropPt.y - me.pos.y);
+            return this.applyHissteriaAdaptation(me, prof, {
+              ...this.emptyFrame(),
+              aimVector: aimAlly,
+              dartPressed: can.age > 0.32,
+            });
+          }
+        }
+        const iNeedFood = me.energy / Math.max(1, me.maxEnergy) < 0.62;
+        const nearbyNeedyAlly =
+          me.team !== null &&
+          engine.players.some(
+            (a) =>
+              a.id !== me.id &&
+              a.hp > 0 &&
+              a.team === me.team &&
+              Math.abs(a.z - me.z) <= 26 &&
+              dist(me.pos, a.pos) < 170 &&
+              a.energy / Math.max(1, a.maxEnergy) < 0.68
+          );
+        if ((iNeedFood || nearbyNeedyAlly) && bestDist > 125) {
+          // Press Paw to drop & pop open on the ground, then hold Paw seamlessly to eat!
+          return { ...this.emptyFrame(), meleePressed: true, meleeHeld: iNeedFood };
+        }
       }
-      // Or lick a popped-open Cat Can on the floor/furniture when nearby and needing recovery.
-      if (!me.kitchenItem && (me.hp / Math.max(1, me.maxHp) < 0.8 || me.energy / Math.max(1, me.maxEnergy) < 0.6) &&
-          bestDist > 125 && nearestOpenedCan(engine.arena, engine.kitchenItems, me)) {
+      // Eat a popped-open Cat Can on the floor/surface when nearby and needing Energy.
+      if (!me.kitchenItem && me.energy / Math.max(1, me.maxEnergy) < 0.72 &&
+          bestDist > 120 && nearestOpenedCan(engine.arena, engine.kitchenItems, me)) {
         return { ...this.emptyFrame(), meleeHeld: true };
       }
       const dish = heldDish(me);
@@ -1079,6 +1133,7 @@ export class CatAiBrain {
     tome?: MagicTomeEntity;
     spring?: DartProjectile;
     treat?: TreatStickEntity;
+    openedCan?: KitchenItem;
     useFeeder?: boolean;
     box?: BreakableBoxEntity;
     prop?: PushablePropEntity;
@@ -1125,7 +1180,13 @@ export class CatAiBrain {
 
     // 3. Continue active eating if energy isn't full and opponent isn't rushing us
     if (me.isEating && me.energy < me.maxEnergy * 0.92 && dOpp > 155) {
-      if (me.eatingFeeder && engine.feeder.amount > 1) {
+      if (me.eatingCan) {
+        const curCan = nearestOpenedCan(engine.arena, engine.kitchenItems, me);
+        if (curCan) {
+          return { mode: 'eat', openedCan: curCan };
+        }
+      }
+      if (me.eatingFeeder && engine.feeder && engine.feeder.amount > 1) {
         return { mode: 'eat', useFeeder: true };
       }
       if (me.eatingTreatId !== null) {
@@ -1151,15 +1212,19 @@ export class CatAiBrain {
       return { mode: 'heal' };
     }
 
-    // 6. Seek food (Treat Stick or Automatic Feeder) when Energy is low
+    // 6. Seek food (Opened Cat Can, Treat Stick / Cat Grass, or Automatic Feeder) when Energy is low
     const energyPct = (me.energy / Math.max(1, me.maxEnergy)) * 100;
     const hungry =
       energyPct < prof.eatEnergyThreshold ||
       (this.difficulty === 'smart' && energyPct < 68 && dOpp > 320);
-    if (hungry && (oppHpFrac > 0.22 || dOpp > 190)) {
-      const food = this.findBestFood(engine, me, opp);
+    const wantsCan =
+      !me.kitchenItem &&
+      energyPct < 70 &&
+      (oppHpFrac > 0.2 || dOpp > 160);
+    if ((hungry || wantsCan) && (oppHpFrac > 0.22 || dOpp > 175)) {
+      const food = this.findBestFood(engine, me, opp, wantsCan, hungry);
       if (food) {
-        return { mode: 'eat', treat: food.treat, useFeeder: food.useFeeder };
+        return { mode: 'eat', treat: food.treat, openedCan: food.openedCan, useFeeder: food.useFeeder };
       }
     }
 
@@ -1284,30 +1349,50 @@ export class CatAiBrain {
   private findBestFood(
     engine: GameEngine,
     me: PlayerState,
-    opp: PlayerState
-  ): { treat?: TreatStickEntity; useFeeder?: boolean } | null {
+    opp: PlayerState,
+    includeOpenedCan = true,
+    includeEnergyFood = true
+  ): { treat?: TreatStickEntity; openedCan?: KitchenItem; useFeeder?: boolean } | null {
     let bestScore = Infinity;
-    let result: { treat?: TreatStickEntity; useFeeder?: boolean } | null = null;
+    let result: { treat?: TreatStickEntity; openedCan?: KitchenItem; useFeeder?: boolean } | null = null;
 
-    for (const treat of engine.treats) {
-      if (treat.amount < 8) continue;
-      const d = dist(me.pos, treat.pos);
-      const dOppToTreat = dist(opp.pos, treat.pos);
-      const score = d + (treat.opened ? -65 : 20) + (dOppToTreat < 140 ? 150 : 0);
-      if (score < bestScore) {
-        bestScore = score;
-        result = { treat };
+    if (includeOpenedCan) {
+      for (const item of engine.kitchenItems) {
+        if (item.kind !== 'can' || item.state !== 'opened' || item.foodAmount < 0.06) continue;
+        if (Math.abs(item.z - me.z) > 28) continue;
+        const d = dist(me.pos, item.pos);
+        if (d > 460) continue;
+        const dOppToCan = dist(opp.pos, item.pos);
+        // Strongly prioritize opened Cat Cans since they restore BOTH HP and Energy!
+        const score = d - 135 + (dOppToCan < 120 ? 130 : 0);
+        if (score < bestScore) {
+          bestScore = score;
+          result = { openedCan: item };
+        }
       }
     }
 
-    if (engine.feeder.amount >= 15) {
-      const bowl = engine.feeder.bowlPos;
-      const d = dist(me.pos, bowl);
-      const dOppToBowl = dist(opp.pos, bowl);
-      const score = d - 40 + (dOppToBowl < 140 ? 150 : 0);
-      if (score < bestScore) {
-        bestScore = score;
-        result = { useFeeder: true };
+    if (includeEnergyFood) {
+      for (const treat of engine.treats) {
+        if (treat.amount < 8) continue;
+        const d = dist(me.pos, treat.pos);
+        const dOppToTreat = dist(opp.pos, treat.pos);
+        const score = d + (treat.opened ? -65 : 20) + (dOppToTreat < 140 ? 150 : 0);
+        if (score < bestScore) {
+          bestScore = score;
+          result = { treat };
+        }
+      }
+
+      if (engine.feeder && engine.feeder.amount >= 15) {
+        const bowl = engine.feeder.bowlPos;
+        const d = dist(me.pos, bowl);
+        const dOppToBowl = dist(opp.pos, bowl);
+        const score = d - 40 + (dOppToBowl < 140 ? 150 : 0);
+        if (score < bestScore) {
+          bestScore = score;
+          result = { useFeeder: true };
+        }
       }
     }
 
@@ -1422,9 +1507,30 @@ export class CatAiBrain {
       };
     }
 
-    // --- EAT (Treat Stick or Automatic Feeder) ---
+    // --- EAT (Opened Cat Can, Treat Stick / Cat Grass, or Automatic Feeder) ---
     if (plan.mode === 'eat') {
-      if (plan.useFeeder) {
+      if (plan.openedCan) {
+        const can = plan.openedCan;
+        const dCan = dist(me.pos, can.pos);
+        const eatReach = 74;
+        if (dCan <= eatReach && Math.abs(can.z - me.z) <= 28 && hasClearCombatLOS(engine.arena, me.pos, can.pos)) {
+          return {
+            aimVector: normalize(can.pos.x - me.pos.x, can.pos.y - me.pos.y),
+            directMoveVector: null,
+            moveTaps: 0,
+            brakeTaps: 0,
+            dashPressed: false,
+            jumpPressed: false,
+            meleePressed: false,
+            meleeHeld: true,
+            dartPressed: false,
+            dartHeld: false,
+          };
+        }
+        return this.moveTowardGoal(engine, me, opp, can.pos, dt, { allowFurniture: can.z > 10 });
+      }
+
+      if (plan.useFeeder && engine.feeder) {
         const bowl = engine.feeder.bowlPos;
         const dBowl = dist(me.pos, bowl);
         const eatReach = me.radius + engine.feeder.bowlRadius + 28;
@@ -1942,8 +2048,8 @@ export class CatAiBrain {
       me.jumpPhase === 'grounded' &&
       allowFurniture
     ) {
-      const nextH = getJumpableSurfaceAt(engine.arena, waypoint, 4);
-      const goalH = getJumpableSurfaceAt(engine.arena, goal, 4);
+      const nextH = getJumpableSurfaceAt(engine.arena, waypoint, 4, me.z + 10);
+      const goalH = getJumpableSurfaceAt(engine.arena, goal, 4, me.z + 10);
       const wantsFurniture = nextH > 0 || goalH > 0 || me.z > 6;
       if (wantsFurniture && shouldJumpAlongDirection(engine.arena, me.pos, me.z, moveDir)) {
         jumpPressed = true;
@@ -1982,6 +2088,232 @@ export class CatAiBrain {
       dartPressed: false,
       dartHeld: false,
     };
+  }
+
+  /**
+   * Treehouse Park cooperative AI:
+   * 1) High-canopy runner (z >= 120): walks across treehouses & narrow rope bridges to grab Cat Cans,
+   *    throws cans down to hurt/hungry teammates (or hops back down to share).
+   * 2) Seesaw Hammer helper: if a teammate stands waiting on a Giant Seesaw's low Launch End,
+   *    climbs Step-1 Stump -> Tier-2 Slam Stump -> jumps onto the Hammer End to launch them!
+   * 3) Seesaw Launch Rider: when team needs recovery (or smart AI contests canopy cans) and a teammate
+   *    is available to slam, steps onto our side's Launch End and waits for liftoff.
+   */
+  private evaluateTreehouseTeamwork(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    bestDist: number,
+    prof: AiProfile,
+    dt: number
+  ): PlayerControlFrame | null {
+    const th = engine.arena.treehouse;
+    if (!th) return null;
+
+    const canopyThreshold = th.canopyZ - 32;
+    const readyCanopyCans = engine.kitchenItems.filter(
+      (i) => i.kind === 'can' && i.state === 'ready' && i.z >= canopyThreshold
+    );
+
+    // 1. Up on the Tier-3 Treehouse Canopy / Rope Bridges!
+    if (me.z >= canopyThreshold) {
+      // Holding a can: let the standard Cat Can logic toss to teammate/enemy or drop-open to eat;
+      // if nothing in range to throw at and we are healthy, drop south off the deck to bring it to teammates!
+      if (me.kitchenItem?.kind === 'can' && me.kitchenItem.state === 'held') {
+        const canRange = engine.config.dartRange * itemRangeMult('can') * getElevationRangeMult(me.z);
+        const iNeed = me.energy < me.maxEnergy * 0.62;
+        const enemyInThrow = bestDist < canRange && hasClearCombatLOS(engine.arena, me.pos, opp.pos);
+        const allyInThrow =
+          me.team !== null &&
+          engine.players.some(
+            (a) =>
+              a.id !== me.id &&
+              a.hp > 0 &&
+              a.team === me.team &&
+              a.z < 50 &&
+              a.energy < a.maxEnergy * 0.72 &&
+              dist(me.pos, a.pos) <= canRange * 0.92
+          );
+        if (iNeed || enemyInThrow || allyInThrow) return null; // handled cleanly by kitchenItem block
+        // Carry the can down safely toward the open central meadow from whichever canopy deck we're on
+        const toCenter = normalize(engine.arena.width * 0.5 - me.pos.x, engine.arena.height * 0.5 - me.pos.y);
+        return {
+          ...this.emptyFrame(),
+          aimVector: toCenter,
+          directMoveVector: toCenter,
+        };
+      }
+
+      // Not holding a can: traverse the 360-degree Perimeter Canopy Ring to scoop the closest ready Cat Can!
+      if (!me.kitchenItem && readyCanopyCans.length > 0) {
+        const pickup = this.faceAndPickUp(engine, me, prof);
+        if (pickup) return pickup;
+
+        const targetCan = readyCanopyCans.reduce((a, b) =>
+          dist(me.pos, a.pos) <= dist(me.pos, b.pos) ? a : b
+        );
+        let steerGoal: Vec2 = targetCan.pos;
+        const ringOrder = [
+          'treehouse-west',
+          'treehouse-corner-nw',
+          'treehouse-north',
+          'treehouse-corner-ne',
+          'treehouse-east',
+          'treehouse-corner-se',
+          'treehouse-south',
+          'treehouse-corner-sw',
+        ];
+        const ringPts: Vec2[] = [];
+        for (const propName of ringOrder) {
+          const o = engine.arena.obstacles.find((obs) => obs.prop === propName);
+          if (o) ringPts.push({ x: o.x + o.w * 0.5, y: o.y + o.h * 0.5 });
+        }
+        if (ringPts.length === 8 && dist(me.pos, targetCan.pos) > 135) {
+          let myIdx = 0;
+          let myBest = Infinity;
+          let tgtIdx = 0;
+          let tgtBest = Infinity;
+          for (let i = 0; i < ringPts.length; i++) {
+            const dm = dist(me.pos, ringPts[i]);
+            if (dm < myBest) {
+              myBest = dm;
+              myIdx = i;
+            }
+            const dtg = dist(targetCan.pos, ringPts[i]);
+            if (dtg < tgtBest) {
+              tgtBest = dtg;
+              tgtIdx = i;
+            }
+          }
+          if (myIdx !== tgtIdx) {
+            const cw = (tgtIdx - myIdx + 8) % 8;
+            const ccw = (myIdx - tgtIdx + 8) % 8;
+            const nextIdx = cw <= ccw ? (myIdx + 1) % 8 : (myIdx + 7) % 8;
+            // Align cleanly onto current corner/platform centerline before turning 90 degrees onto the next perimeter bridge!
+            const curPt = ringPts[myIdx];
+            const nextPt = ringPts[nextIdx];
+            const horiz = Math.abs(nextPt.x - curPt.x) >= Math.abs(nextPt.y - curPt.y);
+            const offAxis = horiz ? Math.abs(me.pos.y - curPt.y) : Math.abs(me.pos.x - curPt.x);
+            steerGoal = offAxis > 20 ? curPt : nextPt;
+          }
+        }
+        const dir = normalize(steerGoal.x - me.pos.x, steerGoal.y - me.pos.y);
+        return {
+          ...this.emptyFrame(),
+          aimVector: dir,
+          directMoveVector: dir,
+        };
+      }
+
+      // If no canopy cans left and enemy is down on the ground out of range, drop inward toward central meadow
+      if (opp.z < canopyThreshold && bestDist > 420 && me.springs === 0) {
+        const toCenter = normalize(engine.arena.width * 0.5 - me.pos.x, engine.arena.height * 0.5 - me.pos.y);
+        return {
+          ...this.emptyFrame(),
+          aimVector: toCenter,
+          directMoveVector: toCenter,
+        };
+      }
+      return null;
+    }
+
+    // 2. Ground / Stump Teamwork (requires a team with at least 1 living teammate!)
+    if (me.team === null) return null;
+    const allies = engine.players.filter((a) => a.id !== me.id && a.hp > 0 && a.team === me.team);
+    if (allies.length === 0) return null;
+
+    // 2a. Priority 1: If a teammate is waiting on ANY seesaw Launch End, climb the adjacent stump & SLAM them up!
+    if (bestDist > 105) {
+      for (const s of engine.seesaws) {
+        const waitingAlly = s.waitingRiderIds.some((rid) =>
+          allies.some((a) => a.id === rid)
+        );
+        if (!waitingAlly || s.cooldown > 0.25) continue;
+
+        const plat = s.config.slamPlatformPos;
+        const stepPos = s.config.stepStumpPos;
+
+        // Already atop the Tier-2 Slam Platform -> JUMP onto the Hammer End!
+        if (me.z >= 68 && dist(me.pos, plat) <= 72) {
+          const toHammer = normalize(s.hammerPos.x - me.pos.x, s.hammerPos.y - me.pos.y);
+          return {
+            ...this.emptyFrame(),
+            aimVector: toHammer,
+            directMoveVector: toHammer,
+            jumpPressed: me.jumpCooldownTimer <= 0 && me.jumpPhase === 'grounded',
+          };
+        }
+
+        // Standing on Tier-1 Stepping Stump -> JUMP north onto the Tier-2 Slam Platform!
+        if (me.z >= 30 && dist(me.pos, stepPos) <= 68) {
+          const toPlat = normalize(plat.x - me.pos.x, plat.y - me.pos.y);
+          return {
+            ...this.emptyFrame(),
+            aimVector: toPlat,
+            directMoveVector: toPlat,
+            jumpPressed: me.jumpCooldownTimer <= 0 && me.jumpPhase === 'grounded',
+          };
+        }
+
+        // On ground: approach the south side of the Tier-1 Stepping Stump and hop up!
+        const dStep = dist(me.pos, stepPos);
+        if (dStep <= 76) {
+          const toStep = normalize(stepPos.x - me.pos.x, stepPos.y - me.pos.y);
+          return {
+            ...this.emptyFrame(),
+            aimVector: toStep,
+            directMoveVector: toStep,
+            jumpPressed: me.jumpCooldownTimer <= 0 && me.jumpPhase === 'grounded',
+          };
+        }
+        const approachPt = { x: stepPos.x, y: stepPos.y + 58 };
+        return this.moveTowardGoal(engine, me, opp, approachPt, dt, { allowFurniture: false });
+      }
+    }
+
+    // 2b. Priority 2: If canopy has ready Cat Cans and no ally is already up there or waiting,
+    //     step onto our team's Launch End when team needs HP/Energy (or smart AI proactively grabs cans)!
+    if (readyCanopyCans.length === 0 || me.kitchenItem || bestDist < 165) return null;
+    const anyAllyOnCanopy = allies.some((a) => a.z >= canopyThreshold);
+    const anyAllyWaiting = engine.seesaws.some((s) =>
+      s.waitingRiderIds.some((rid) => allies.some((a) => a.id === rid))
+    );
+    if (anyAllyOnCanopy || anyAllyWaiting) return null;
+
+    const groundAllies = allies.filter((a) => a.z < canopyThreshold && a.hitstunTimer <= 0);
+    if (groundAllies.length === 0) return null;
+
+    const teamAll = [me, ...allies];
+    const minEnergyFrac = Math.min(...teamAll.map((a) => a.energy / Math.max(1, a.maxEnergy)));
+    const teamWantsCan =
+      minEnergyFrac < 0.7 ||
+      (this.difficulty === 'smart' && bestDist > 260 && engine.simTime > 4);
+    if (!teamWantsCan) return null;
+
+    // Pick preferred seesaw (team side first, then nearest)
+    const preferredSeesaw =
+      engine.seesaws.find((s) => (me.team === 0 ? s.config.pivot.x < engine.arena.width * 0.5 : s.config.pivot.x >= engine.arena.width * 0.5)) ??
+      engine.seesaws[0];
+    if (!preferredSeesaw || preferredSeesaw.cooldown > 0.3) return null;
+
+    // Deterministic role tie-breaker: closest teammate to launch pad rides; others slam!
+    const myLaunchD = dist(me.pos, preferredSeesaw.launchPos);
+    const betterRiderExists = groundAllies.some((a) => {
+      const ad = dist(a.pos, preferredSeesaw.launchPos);
+      return ad < myLaunchD - 14 || (Math.abs(ad - myLaunchD) <= 14 && a.id < me.id);
+    });
+    if (betterRiderExists) return null;
+
+    if (myLaunchD <= 24) {
+      // Stand poised on the Launch End waiting for our teammate to drop-slam the Hammer End!
+      return {
+        ...this.emptyFrame(),
+        aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y),
+      };
+    }
+    return this.moveTowardGoal(engine, me, opp, preferredSeesaw.launchPos, dt, {
+      allowFurniture: false,
+    });
   }
 
   private faceAndPickUp(engine: GameEngine, me: PlayerState, prof: AiProfile): PlayerControlFrame | null {

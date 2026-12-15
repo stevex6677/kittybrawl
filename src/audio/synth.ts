@@ -670,11 +670,39 @@ export const synth = {
     noiseBurst(ctx, out, 0.09, 'bandpass', 1200, 380, 0.16, 1.1);
   },
 
-  /** Crisp metal pull-tab pop when a missed Cat Can lands and opens on the floor */
+  /** Crisp metal pull-tab "kacha!" pop when a Cat Can lands or is placed open on the ground */
   canPopOpen(ctx: AudioContext, out: Out): void {
-    tone(ctx, out, 'sine', 680, 1120, 0.07, 0.11);
-    tone(ctx, out, 'triangle', 320, 180, 0.1, 0.09, 0.03);
-    noiseBurst(ctx, out, 0.08, 'highpass', 1600, 900, 0.08, 1.4, 0.02);
+    // Initial metal pull-tab snap-click ("ka-")
+    noiseBurst(ctx, out, 0.045, 'highpass', 2400, 1600, 0.14, 1.8, 0.0);
+    tone(ctx, out, 'triangle', 1240, 780, 0.04, 0.12, 0.0);
+    // Lid rim pop + satisfying tin resonance ("-cha!")
+    tone(ctx, out, 'sine', 660, 1180, 0.075, 0.13, 0.032);
+    tone(ctx, out, 'triangle', 340, 175, 0.11, 0.1, 0.036);
+    noiseBurst(ctx, out, 0.08, 'bandpass', 1900, 950, 0.09, 1.4, 0.03);
+  },
+
+  /**
+   * Giant Seesaw slam SFX:
+   * - highPower (dropped from Tier-2 stump): heavy hollow timber "DONK!" + wood creak + airy catapult "WHOOSH!"
+   * - lowPower (ground-level tap): lighter wooden "clack-boing" short bounce cue
+   */
+  seesawSlam(ctx: AudioContext, out: Out, highPower: boolean): void {
+    if (highPower) {
+      // Heavy resonant timber impact ("DONK!")
+      tone(ctx, out, 'sine', 155, 52, 0.19, 0.28, 0.0);
+      tone(ctx, out, 'triangle', 260, 95, 0.13, 0.18, 0.0);
+      noiseBurst(ctx, out, 0.1, 'lowpass', 720, 210, 0.2, 0.9, 0.0);
+      // Lever wood creak ("zhi-ya")
+      tone(ctx, out, 'sawtooth', 240, 390, 0.11, 0.06, 0.025);
+      // Upward wind/leaf catapult sweep ("WHOOSH!")
+      noiseBurst(ctx, out, 0.28, 'bandpass', 380, 2150, 0.18, 1.3, 0.045);
+      tone(ctx, out, 'sine', 280, 740, 0.24, 0.12, 0.05);
+      return;
+    }
+    // Lighter ground-level tap ("clack-boing")
+    tone(ctx, out, 'triangle', 240, 145, 0.09, 0.14, 0.0);
+    noiseBurst(ctx, out, 0.06, 'bandpass', 880, 420, 0.1, 1.1, 0.0);
+    tone(ctx, out, 'sine', 290, 430, 0.12, 0.08, 0.035);
   },
 
   /** Soft rhythmic kayak paddle blade dipping & pulling through lake water */

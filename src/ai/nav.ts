@@ -38,7 +38,7 @@ export function getNavGrid(arena: ArenaMap): NavGrid {
   const cells = new Uint8Array(cols * rows);
   const surfaceHeight = new Float32Array(cols * rows);
 
-  const feederPos = arena.feeder.pos;
+  const feederPos = arena.feeder?.pos ?? null;
   const feederBlockR = FEEDER_SOLID_RADIUS + CAT_NAV_RADIUS - 2;
 
   for (let r = 0; r < rows; r++) {
@@ -49,11 +49,17 @@ export function getNavGrid(arena: ArenaMap): NavGrid {
       const pt = { x: wx, y: wy };
 
       let blocked = false;
-      if (outsideArena(arena, pt, 12) || Math.hypot(wx - feederPos.x, wy - feederPos.y) < feederBlockR) {
+      if (
+        outsideArena(arena, pt, 12) ||
+        (feederPos !== null && Math.hypot(wx - feederPos.x, wy - feederPos.y) < feederBlockR)
+      ) {
         blocked = true;
       } else {
         for (const obs of arena.obstacles) {
-          if (isSolidObstacle(obs) && circleIntersectsRect(pt, CAT_NAV_RADIUS, obs)) {
+          if (
+            (isSolidObstacle(obs) || (obs.trampolineOnly && !obs.passUnder)) &&
+            circleIntersectsRect(pt, CAT_NAV_RADIUS, obs)
+          ) {
             blocked = true;
             break;
           }
@@ -65,7 +71,7 @@ export function getNavGrid(arena: ArenaMap): NavGrid {
         continue;
       }
 
-      const h = getJumpableSurfaceAt(arena, pt, 2);
+      const h = getJumpableSurfaceAt(arena, pt, 2, 10);
       if (h > 0) {
         cells[idx] = 1;
         surfaceHeight[idx] = h;
@@ -172,17 +178,21 @@ export function hasClearWalkLine(
   if (dist < 4) return true;
 
   const steps = Math.max(2, Math.ceil(dist / 22));
-  const feederPos = arena.feeder.pos;
+  const feederPos = arena.feeder?.pos ?? null;
   const feederR = FEEDER_SOLID_RADIUS + 20;
 
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const pt = { x: from.x + dx * t, y: from.y + dy * t };
-    if (outsideArena(arena, pt) || Math.hypot(pt.x - feederPos.x, pt.y - feederPos.y) < feederR) {
+    if (
+      outsideArena(arena, pt) ||
+      (feederPos !== null && Math.hypot(pt.x - feederPos.x, pt.y - feederPos.y) < feederR)
+    ) {
       return false;
     }
     for (const obs of arena.obstacles) {
-      if (obs.jumpable) {
+      if (obs.passUnder) continue;
+      if (obs.jumpable && !obs.trampolineOnly) {
         if (avoidFurniture && circleIntersectsRect(pt, 20, obs)) return false;
       } else if (circleIntersectsRect(pt, 21, obs)) {
         return false;
@@ -394,8 +404,8 @@ export function findArenaPath(
     for (let j = maxLook; j > i; j--) {
       const cand = rawPoints[j];
       // Do not smooth across elevation transitions or near hazards
-      const aH = getJumpableSurfaceAt(arena, anchor, 2);
-      const cH = getJumpableSurfaceAt(arena, cand, 2);
+      const aH = getJumpableSurfaceAt(arena, anchor, 2, 10);
+      const cH = getJumpableSurfaceAt(arena, cand, 2, 10);
       if (Math.abs(aH - cH) > 4) continue;
       if (!hasClearWalkLine(arena, anchor, cand, aH === 0)) continue;
       let nearHazard = false;
@@ -447,7 +457,17 @@ export function shouldJumpAlongDirection(
           circleIntersectsRect(probe, 16, obs)
       );
       if (hardBlocked) return false;
-      if (getJumpableSurfaceAt(arena, probe, 0) > 10) {
+      const canClimb = arena.obstacles.some(
+        (obs) =>
+          obs.jumpable &&
+          !obs.trampolineOnly &&
+          !obs.passUnder &&
+          obs.surfaceHeight !== undefined &&
+          obs.surfaceHeight > 10 &&
+          obs.surfaceHeight - z <= 68 &&
+          circleIntersectsRect(probe, 6, obs)
+      );
+      if (canClimb) {
         return true;
       }
     }

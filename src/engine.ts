@@ -36,13 +36,21 @@ import {
   type WaterSplashEvent,
 } from './waterpark';
 import {
-  CAN_DAMAGE_MULT, CAN_EAT_DURATION, CAN_EAT_ENERGY, CAN_EAT_HP,
+  TREEHOUSE,
+  createSeesawsForArena,
+  getSeesawSupportZ,
+  playerTreehouseState,
+  updateTreehouseSeesaws,
+  type SeesawEntity,
+} from './treehouse';
+import {
+  CAN_DAMAGE_MULT, CAN_EAT_DURATION, CAN_EAT_ENERGY,
   CAN_KNOCKBACK, CAN_OPENED_LIFETIME, CAN_REFILL_TIME,
   canMeleeItem, CARRY_SPEED, DISH_DAMAGE_MULT, DISH_REFILL_TIME, dishGuide, flyKitchenItem, heldDish,
   itemFlightTime, itemImpactRadius, itemRangeMult, kitchenItemsFor, nearestKitchenItem, nearestOpenedCan, PAN_DAMAGE, PAN_REACH_BONUS,
   PILLOW_ARC_BONUS_DEG, PILLOW_CARRY_SPEED, PILLOW_IMPACT_RADIUS, PILLOW_MELEE_DAMAGE, PILLOW_MELEE_KNOCKBACK_MULT,
   PILLOW_REACH_BONUS, PILLOW_RETURN_TIME, PILLOW_THROW_DAMAGE_MULT, PILLOW_THROW_KNOCKBACK,
-  releaseKitchenItem, resetKitchenItem, shardFraction, TOSS_WINDUP, touchesDish,
+  placeAndOpenCatCan, releaseKitchenItem, resetKitchenItem, shardFraction, TOSS_WINDUP, touchesDish,
 } from './kitchenItems';
 import type { KitchenItem, KitchenKind } from './types';
 import {
@@ -288,6 +296,8 @@ export interface SoundHooks {
   onCanBonk?: (ev: SoundEvent) => void;
   /** A missed cat can popped its lid open on the floor for anyone to eat */
   onCanPopOpen?: (ev: SoundEvent) => void;
+  /** Treehouse Park giant seesaw slammed (`highPower` = full Tier-2 stump drop catapult) */
+  onSeesawSlam?: (ev: SoundEvent, highPower: boolean) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
@@ -500,12 +510,13 @@ export class GameEngine {
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
-  public feeder!: AutomaticFeederEntity;
+  public feeder: AutomaticFeederEntity | null = null;
   public sprinklers: SprinklerEntity[] = [];
   public kayaks: KayakEntity[] = [];
   public waterFish: WaterFishEntity[] = [];
   public fishSchool: FishSchoolEntity | null = null;
   public waterSplashes: WaterSplashEvent[] = [];
+  public seesaws: SeesawEntity[] = [];
   public boxes: BreakableBoxEntity[] = [];
   public pushableProps: PushablePropEntity[] = [];
   public tomes: MagicTomeEntity[] = [];
@@ -705,6 +716,7 @@ export class GameEngine {
       bath: this.arena.bath ? bathState() : undefined,
       backyard: this.arena.backyard ? backyardWetState() : undefined,
       waterpark: this.arena.waterpark ? waterParkPlayerState() : undefined,
+      treehouse: this.arena.treehouse ? playerTreehouseState() : undefined,
       springs: this.arena.bath ? BATH.capacity : this.arena.waterpark ? 0 : SPRING_START_COUNT,
       emptySpringFlashTimer: 0,
       emptySpringNoticeCooldown: 0,
@@ -1096,7 +1108,8 @@ export class GameEngine {
     }
   }
 
-  private createFeeder(): AutomaticFeederEntity {
+  private createFeeder(): AutomaticFeederEntity | null {
+    if (!this.arena.feeder) return null;
     const { pos, facingAngle } = this.arena.feeder;
     const interval = Math.max(2, this.config.feederInterval);
     const maxAmount = Math.max(10, this.config.feederMaxFood);
@@ -1150,6 +1163,7 @@ export class GameEngine {
         )
       : null;
     this.waterFishRefillTimer = WATERPARK.fish.surfaceRefillInterval;
+    this.seesaws = createSeesawsForArena(this.arena);
     this.feederPourParticleTimer = 0;
     this.boxes = [];
     this.pushableProps = [];
@@ -1200,9 +1214,15 @@ export class GameEngine {
       dart: false,
     }));
     this.simTime = 0;
-    // Reserve back counters, high corner crowns and sky sniper towers for clean lookout play.
+    // Reserve back counters, high corner crowns, sky sniper towers and treehouse canopy/seesaw-step surfaces for clean play.
     this.furnitureSurfaces = getFurnitureSurfaces(this.arena).filter(({ obs }) =>
-      !['sink', 'range', 'pantry', 'fridge', 'cat-tree-top', 'sky-perch', 'loft-deck'].includes(obs.prop ?? ''));
+      ![
+        'sink', 'range', 'pantry', 'fridge', 'cat-tree-top', 'sky-perch', 'loft-deck',
+        'treehouse-west', 'treehouse-north', 'treehouse-south', 'treehouse-east',
+        'treehouse-corner-nw', 'treehouse-corner-ne', 'treehouse-corner-sw', 'treehouse-corner-se',
+        'rope-bridge', 'stump-tier1', 'stump-tier2',
+      ].includes(obs.prop ?? '')
+    );
     this.bombSpawnTimer = this.config.bombSpawnInterval * 0.55;
     this.boxSpawnTimer = this.config.boxSpawnInterval * 0.7;
     this.propSpawnTimer = this.config.propSpawnInterval * 0.75;
@@ -1383,7 +1403,7 @@ export class GameEngine {
     for (const treat of this.treats) {
       treat.activeEaters = 0;
     }
-    this.feeder.activeEaters = 0;
+    if (this.feeder) this.feeder.activeEaters = 0;
     if (this.arena.waterpark) {
       this.kayakDriverInput.clear();
     }
@@ -1455,8 +1475,8 @@ export class GameEngine {
     // 3. Player vs Arena Obstacle collisions (height-aware for jumpable furniture)
     for (const p of this.players) {
       if (p.hp <= 0) continue;
-      if (p.tunnelState) {
-        // Cats zipping inside a plush playground tunnel follow the tube curve smoothly
+      if (p.tunnelState || p.treehouse?.onSeesawSwing) {
+        // Cats zipping inside a plush tunnel or riding a seesaw lever swing are driven directly by the mechanism
         continue;
       }
       if (this.arena.waterpark && p.waterpark) {
@@ -1500,9 +1520,14 @@ export class GameEngine {
             p.jumpPhase === 'airborne' &&
             p.jumpAirDuration > 0 &&
             p.jumpVaultHeight >= obs.vaultHeight;
+          const underPassBridge =
+            Boolean(obs.passUnder) &&
+            obs.surfaceHeight !== undefined &&
+            p.z < obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN;
           if (
             vaultingOntoJumpable ||
             clearingVaultBarrier ||
+            underPassBridge ||
             (obs.jumpable &&
               obs.surfaceHeight !== undefined &&
               p.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN)
@@ -1558,6 +1583,30 @@ export class GameEngine {
         }
       }
 
+      // Solid fulcrum log collision for Treehouse Park Giant Seesaws (cats walk around the central axle instead of clipping through it!)
+      if (this.seesaws.length > 0 && p.z < TREEHOUSE.seesawPivotY + 8 && !p.treehouse?.onSeesawSwing) {
+        const fulcR = TREEHOUSE.seesawFulcrumRadius;
+        for (const s of this.seesaws) {
+          const fdx = p.pos.x - s.config.pivot.x;
+          const fdy = p.pos.y - s.config.pivot.y;
+          const minDist = p.radius + fulcR;
+          const distSq = fdx * fdx + fdy * fdy;
+          if (distSq > 1e-6 && distSq < minDist * minDist) {
+            const dist = Math.sqrt(distSq);
+            const nx = fdx / dist;
+            const ny = fdy / dist;
+            const overlap = minDist - dist;
+            p.pos.x += nx * overlap;
+            p.pos.y += ny * overlap;
+            const vn = p.vel.x * nx + p.vel.y * ny;
+            if (vn < 0) {
+              p.vel.x -= vn * nx;
+              p.vel.y -= vn * ny;
+            }
+          }
+        }
+      }
+
       // Resolve vertical landing / drop-off after horizontal movement & wall clamping
       this.resolvePlayerVerticalSupport(p, dt);
 
@@ -1565,11 +1614,12 @@ export class GameEngine {
       this.resolvePlaygroundTerrains(p);
 
       // Solid collision with Automatic Feeder tower body (cats walk around it; high jumps clear it)
-      if (p.z < 60) {
+      if (this.feeder && p.z < 60) {
+        const feeder = this.feeder;
         const resolveFeederCircle = (cx: number, cy: number, r: number): { dx: number; dy: number } => {
-          const fdx = cx - this.feeder.pos.x;
-          const fdy = cy - this.feeder.pos.y;
-          const minFDist = r + this.feeder.bodyRadius;
+          const fdx = cx - feeder.pos.x;
+          const fdy = cy - feeder.pos.y;
+          const minFDist = r + feeder.bodyRadius;
           const fDistSq = fdx * fdx + fdy * fdy;
           if (fDistSq > 1e-6 && fDistSq < minFDist * minFDist) {
             const dist = Math.sqrt(fDistSq);
@@ -1622,7 +1672,7 @@ export class GameEngine {
         }
       }
       // Soft low rim collision with the feeder's food bowl so grounded cats stand around the bowl instead of inside the kibble
-      if (p.z < 12) {
+      if (this.feeder && p.z < 12) {
         const bdx = p.pos.x - this.feeder.bowlPos.x;
         const bdy = p.pos.y - this.feeder.bowlPos.y;
         const minBDist = p.radius + FEEDER_BOWL_SOFT_RADIUS;
@@ -1675,6 +1725,42 @@ export class GameEngine {
           }
         }
       }
+    }
+
+    // 3a. Treehouse Park Giant Seesaws (teamwork catapult physics!)
+    if (this.arena.treehouse && this.seesaws.length > 0) {
+      updateTreehouseSeesaws(this.arena, this.seesaws, this.players, dt, {
+        jumpGravity: this.config.jumpGravity,
+        onSeesawSlam: (seesaw, slammer, riders, highPower) => {
+          this.sounds.onSeesawSlam?.(this.soundAt(seesaw.config.pivot, slammer), highPower);
+          if (highPower) {
+            this.spawnBurstParticles(seesaw.hammerPos, '#d8a463', 10, 155, 8);
+            this.spawnBurstParticles(seesaw.launchPos, '#a7e86b', 14, 195, 16);
+            this.spawnBurstParticles(seesaw.launchPos, '#ffe885', 10, 160, 20);
+            for (const r of riders) {
+              this.spawnBurstParticles(r.pos, '#fff7cc', 8, 140, 16);
+            }
+          } else {
+            this.spawnBurstParticles(seesaw.hammerPos, '#d8a463', 5, 95, 8);
+            this.spawnBurstParticles(seesaw.launchPos, '#bce88b', 6, 105, 10);
+          }
+        },
+        onLowSlamHint: (slammer) => {
+          if (!slammer.isAi && slammer.emptyNoticeCooldown <= 0) {
+            slammer.emptyNoticeCooldown = 1.1;
+            this.foodNoticeEvents.push({
+              id: this.nextEntityId++,
+              playerId: slammer.id,
+              pos: { x: slammer.pos.x, y: slammer.pos.y },
+              z: slammer.z,
+              text: 'DROP FROM STUMP!',
+              kind: 'empty',
+              timer: 0,
+              duration: 1.05,
+            });
+          }
+        },
+      });
     }
 
     // 3b. Update Yolo's Shadow Clones (flanking AI, attacks, physics & collision)
@@ -1769,7 +1855,7 @@ export class GameEngine {
               can.owner = null;
               can.state = 'opened';
               can.pos = { x: p.pos.x, y: p.pos.y };
-              can.z = getJumpableSurfaceAt(this.arena, can.pos, 0);
+              can.z = getJumpableSurfaceAt(this.arena, can.pos, 0, p.z + 10);
               can.age = 0;
             } else {
               resetKitchenItem(p.kitchenItem);
@@ -1996,6 +2082,10 @@ export class GameEngine {
       this.advancePlayerTunnel(p, dt);
       return;
     }
+    // Active Giant Seesaw lever swing (~0.17s): plank carries the slammer down & flings riders up smoothly
+    if (p.treehouse?.onSeesawSwing) {
+      return;
+    }
 
     // Advance melee strike lifecycle (windup -> active -> idle)
     if (p.meleePhase === 'windup') {
@@ -2055,8 +2145,33 @@ export class GameEngine {
       p.springAim = null;
       this.clearAimState(p);
     } else if (p.kitchenItem && p.kitchenItem.kind === 'can' && p.kitchenItem.state === 'held') {
-      // Holding a Cat Can: keep meleeHeld alive so Hold Paw eats the can, while blocking claw swipes.
-      frame = { ...frame, meleePressed: false };
+      // Holding a Cat Can: press or hold Paw to place & pop it open on the floor/surface for EVERYONE to share!
+      // Holding Paw seamlessly flows into branch 0b eating on the exact same frame with zero pause.
+      const can = p.kitchenItem;
+      if (!rawFrame.meleeHeld) can.waitForRelease = false;
+      const groundedCan =
+        (p.jumpPhase === 'grounded' || p.jumpPhase === 'land') &&
+        Math.abs(p.z - p.groundZ) <= 8;
+      const wantsOpen = frame.meleePressed || (!can.waitForRelease && frame.meleeHeld);
+      if (
+        wantsOpen &&
+        groundedCan &&
+        !chaseFrame &&
+        p.hitstunTimer <= 0 &&
+        p.dashTimer <= 0 &&
+        !p.skillActive &&
+        !frame.jumpPressed &&
+        !frame.dashPressed
+      ) {
+        placeAndOpenCatCan(this.arena, can, p);
+        this.sounds.onCanPopOpen?.(this.soundAt(can.pos, p));
+        this.spawnBurstParticles(can.pos, '#ffad96', 10, 115, can.z + 8);
+        this.spawnBurstParticles(can.pos, '#ffe680', 7, 90, can.z + 10);
+        // Consume meleePressed so no claw swipe triggers, while keeping meleeHeld active for seamless eating!
+        frame = { ...frame, meleePressed: false };
+      } else {
+        frame = { ...frame, meleePressed: false, meleeHeld: false };
+      }
     } else if (p.kitchenItem?.kind === 'dryer') {
       const dryer = p.kitchenItem;
       dryer.blow = undefined;
@@ -2211,7 +2326,9 @@ export class GameEngine {
           (obs) =>
             obs.jumpable &&
             obs.surfaceHeight !== undefined &&
-            (obs.trampolineOnly || (this.arena.id === 'playground' && obs.surfaceHeight - p.z > 68)) &&
+            (obs.trampolineOnly ||
+              ((this.arena.id === 'playground' || this.arena.id === 'treehouse') &&
+                obs.surfaceHeight - p.z > 68)) &&
             onFootprint(probe, obs, 6)
         );
       }
@@ -2223,7 +2340,11 @@ export class GameEngine {
           playerId: p.id,
           pos: { x: p.pos.x, y: p.pos.y },
           z: p.z,
-          text: tooHighObs.trampolineOnly ? 'USE TRAMPOLINE!' : 'TOO HIGH · USE STEP',
+          text: tooHighObs.trampolineOnly
+            ? this.arena.treehouse
+              ? 'USE SEESAW!'
+              : 'USE TRAMPOLINE!'
+            : 'TOO HIGH · USE STEP',
           kind: 'empty',
           timer: 0,
           duration: 0.9,
@@ -2671,21 +2792,28 @@ export class GameEngine {
       p.knockbackVel.x = 0;
       p.knockbackVel.y = 0;
 
-      // 1. Continuous Ground Friction (always opposes current velocity vector)
-      // Exact analytical step of dv/dt = -friction * (v + DRY_FRICTION_SPEED)
-      let speed = Math.hypot(p.vel.x, p.vel.y);
-      if (speed > 0) {
-        const nextSpeed = Math.max(
-          0,
-          slick
-            ? speed - effectiveMaxSpeed * BATH.tileFriction * dt
-            : (speed + DRY_FRICTION_SPEED) * Math.exp(-friction * dt) - DRY_FRICTION_SPEED
-        );
-        const scale = nextSpeed / speed;
-        p.vel.x *= scale;
-        p.vel.y *= scale;
-        speed = nextSpeed;
+      if (p.jumpPhase === 'airborne' && p.jumpAirDuration > 0) {
+        p.vel.x = p.jumpAirVel.x;
+        p.vel.y = p.jumpAirVel.y;
+      } else {
+        // 1. Continuous Ground Friction (always opposes current velocity vector)
+        // Exact analytical step of dv/dt = -friction * (v + DRY_FRICTION_SPEED)
+        let speed = Math.hypot(p.vel.x, p.vel.y);
+        if (speed > 0) {
+          const nextSpeed = Math.max(
+            0,
+            slick
+              ? speed - effectiveMaxSpeed * BATH.tileFriction * dt
+              : (speed + DRY_FRICTION_SPEED) * Math.exp(-friction * dt) - DRY_FRICTION_SPEED
+          );
+          const scale = nextSpeed / speed;
+          p.vel.x *= scale;
+          p.vel.y *= scale;
+          speed = nextSpeed;
+        }
       }
+
+      let speed = Math.hypot(p.vel.x, p.vel.y);
 
       let activelyPushing = false;
 
@@ -3047,7 +3175,8 @@ export class GameEngine {
             !obs.trampolineOnly &&
             obs !== currentObs &&
             obs.surfaceHeight !== undefined &&
-            (this.arena.id !== 'playground' || obs.surfaceHeight - p.z <= 68) &&
+            ((this.arena.id !== 'playground' && this.arena.id !== 'treehouse') ||
+              obs.surfaceHeight - p.z <= 68) &&
             onFootprint(probe, obs)
         );
         if (hitObs && hitObs.surfaceHeight !== undefined) {
@@ -3073,6 +3202,21 @@ export class GameEngine {
       }
     }
 
+    // 1b. Treehouse Park: smart seesaw Hammer End targeting!
+    // ONLY from an elevated Tier-2 Slam Stump aiming toward the raised Hammer End -> lock cleanly onto the Hammer bullseye!
+    // (Walking past or pressing Jump on flat ground never hops onto or triggers the seesaw.)
+    if (this.arena.treehouse && this.seesaws.length > 0 && p.z >= TREEHOUSE.highSlamMinStartZ) {
+      for (const s of this.seesaws) {
+        const dxH = s.hammerPos.x - p.pos.x;
+        const dyH = s.hammerPos.y - p.pos.y;
+        const distH = Math.hypot(dxH, dyH);
+        const angDiff = Math.abs(normalizeAngle(Math.atan2(dyH, dxH) - baseAng));
+        if (distH >= 32 && distH <= 148 && angDiff <= 0.96) {
+          return { pos: { x: s.hammerPos.x, y: s.hammerPos.y }, z: 0, vaultHeight: 0 };
+        }
+      }
+    }
+
     // 2. If currently ON furniture and aiming off a nearby edge (or vaulting over a nearby sofa/armchair armrest).
     // Scans a forgiving fan so cats tucked near a backrest/armrest corner still leap smoothly over the armrest,
     // while aiming straight into a tall backrest remains strictly blocked on every ray.
@@ -3093,7 +3237,7 @@ export class GameEngine {
             continue;
           }
 
-          const surfHere = getJumpableSurfaceAt(this.arena, probe, 2);
+          const surfHere = getJumpableSurfaceAt(this.arena, probe, 2, p.z);
           if (surfHere === 0) {
             // Land comfortably past the furniture rim / armrest on the open floor so body & head never clip the edge
             const clearSteps = rayVaultH > 0 ? [32, 24, 16] : [38, 28];
@@ -3107,13 +3251,13 @@ export class GameEngine {
               }
               if (
                 !isSolidBlocked(floorSpot) &&
-                getJumpableSurfaceAt(this.arena, floorSpot, p.radius) === 0
+                getJumpableSurfaceAt(this.arena, floorSpot, p.radius, 12) === 0
               ) {
                 const vaultH = Math.max(rayVaultH, maxVaultAlongSegment(p.pos, floorSpot, p.radius));
                 return { pos: floorSpot, z: 0, vaultHeight: vaultH };
               }
             }
-            if (!isSolidBlocked(probe) && getJumpableSurfaceAt(this.arena, probe, p.radius) === 0) {
+            if (!isSolidBlocked(probe) && getJumpableSurfaceAt(this.arena, probe, p.radius, 12) === 0) {
               const vaultH = Math.max(rayVaultH, maxVaultAlongSegment(p.pos, probe, p.radius));
               return { pos: probe, z: 0, vaultHeight: vaultH };
             }
@@ -3159,19 +3303,27 @@ export class GameEngine {
    * smooth gravity drop-off when walking or getting knocked off a furniture edge.
    */
   private resolvePlayerVerticalSupport(p: PlayerState, dt: number): void {
+    // During an active Treehouse seesaw lever swing, updateTreehouseSeesaws drives p.z directly
+    if (p.treehouse?.onSeesawSwing) return;
+
     // Find highest jumpable surface underneath the cat's center that the cat is above (or nearly above)
-    let supportZ = this.arena.waterpark && getDockForPos(this.arena, p.pos, 8) ? WATERPARK.dockHeight : 0;
+    let obsSupportZ = this.arena.waterpark && getDockForPos(this.arena, p.pos, 8) ? WATERPARK.dockHeight : 0;
     for (const obs of this.arena.obstacles) {
       if (!obs.jumpable || !obs.surfaceHeight) continue;
       if (onFootprint(p.pos, obs, JUMP_SUPPORT_EDGE_PAD)) {
         if (
           p.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN &&
-          obs.surfaceHeight > supportZ
+          obs.surfaceHeight > obsSupportZ
         ) {
-          supportZ = obs.surfaceHeight;
+          obsSupportZ = obs.surfaceHeight;
         }
       }
     }
+
+    // Treehouse Park: cats standing on the low grounded end of a seesaw plank ride cleanly ON TOP of the wood!
+    const seesawZ =
+      this.seesaws.length > 0 ? getSeesawSupportZ(this.seesaws, p.pos, p.z) : 0;
+    const supportZ = Math.max(obsSupportZ, seesawZ);
 
     p.groundZ = supportZ;
 
@@ -3201,7 +3353,21 @@ export class GameEngine {
       }
     } else if (p.jumpPhase !== 'crouch') {
       // Grounded or finishing land: check if cat stepped/slid off a furniture edge!
-      if (p.z > supportZ + 0.5) {
+      const smoothSeesawStep =
+        this.seesaws.length > 0 &&
+        obsSupportZ === 0 &&
+        p.z - supportZ <= 30 &&
+        (seesawZ > 0 ||
+          (p.z <= 30 &&
+            !this.arena.obstacles.some(
+              (o) =>
+                o.jumpable &&
+                o.surfaceHeight !== undefined &&
+                Math.abs(o.surfaceHeight - p.z) <= 6 &&
+                onFootprint(p.pos, o, p.radius + 32)
+            )));
+
+      if (p.z > supportZ + 0.5 && !smoothSeesawStep) {
         p.jumpPhase = 'airborne';
         p.jumpAirDuration = 0;
         p.jumpAirElapsed = 0;
@@ -3735,94 +3901,8 @@ export class GameEngine {
       return stopEating();
     }
 
-    // 0a. Eat a held Cat Can (Hold Paw for >= 0.14s while holding a can)
-    const heldCan =
-      p.kitchenItem?.kind === 'can' && p.kitchenItem.state === 'held' ? p.kitchenItem : null;
-    if (heldCan) {
-      const movingAway =
-        Boolean(frame.directMoveVector) ||
-        frame.moveTaps > 0 ||
-        (frame.gestureMoveSpeed !== undefined && frame.gestureMoveSpeed > 24);
-      if (movingAway || (!p.eatingCan && p.pawHoldTimer < 0.14)) {
-        return stopEating();
-      }
-      const needsFood = p.hp < p.maxHp - 0.1 || p.energy < p.maxEnergy - 0.1;
-      if (!needsFood) {
-        if (p.fullNoticeCooldown <= 0) {
-          p.fullNoticeCooldown = 1.2;
-          this.foodNoticeEvents.push({
-            id: this.nextEntityId++,
-            playerId: p.id,
-            pos: { x: p.pos.x, y: p.pos.y },
-            z: p.z,
-            text: 'FULL!',
-            kind: 'empty',
-            timer: 0,
-            duration: 0.9,
-          });
-        }
-        return stopEating();
-      }
-      if (meleeInputActive) p.eatHoldGraceTimer = 0.16;
-      p.isEating = true;
-      p.eatingCan = true;
-      p.eatingTreatId = null;
-      p.eatingFeeder = false;
-      p.eatPhase += dt * 4.4;
-
-      const frac = Math.min(heldCan.foodAmount, dt / CAN_EAT_DURATION);
-      heldCan.foodAmount = Math.max(0, heldCan.foodAmount - frac);
-      p.hp = Math.min(p.maxHp, p.hp + frac * CAN_EAT_HP);
-      p.energy = Math.min(p.maxEnergy, p.energy + frac * CAN_EAT_ENERGY);
-
-      const eatPt = {
-        x: p.pos.x + Math.cos(p.facingAngle) * (p.radius + 14),
-        y: p.pos.y + Math.sin(p.facingAngle) * (p.radius + 14),
-      };
-      if (p.eatLickSoundTimer <= 0) {
-        p.eatLickSoundTimer = 0.24;
-        this.sounds.onTreatLick?.(this.soundAt(eatPt, p));
-      }
-      if (p.eatLickParticleTimer <= 0) {
-        p.eatLickParticleTimer = 0.18;
-        this.particles.push({
-          pos: { x: eatPt.x + (Math.random() - 0.5) * 12, y: eatPt.y + (Math.random() - 0.5) * 12 },
-          z: p.z + 10,
-          vel: { x: (Math.random() - 0.5) * 44, y: (Math.random() - 0.5) * 44 },
-          radius: 2.8 + Math.random() * 1.8,
-          color: Math.random() < 0.5 ? '#ff9f89' : '#7ef2a6',
-          alpha: 0.88,
-          timer: 0,
-          duration: 0.3,
-        });
-      }
-      if (heldCan.foodAmount <= 0.01) {
-        heldCan.foodAmount = 0;
-        heldCan.state = 'broken';
-        heldCan.age = 0;
-        heldCan.owner = null;
-        p.kitchenItem = null;
-        this.sounds.onTreatFinish?.(this.soundAt(p.pos, p));
-        this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
-        this.spawnBurstParticles(p.pos, '#7ef2a6', 10, 145, p.z + 10);
-        this.spawnBurstParticles(p.pos, '#ffd166', 8, 120, p.z + 12);
-        this.foodNoticeEvents.push({
-          id: this.nextEntityId++,
-          playerId: p.id,
-          pos: { x: p.pos.x, y: p.pos.y },
-          z: p.z,
-          text: 'YUM! +HP',
-          kind: 'finished',
-          timer: 0,
-          duration: 1.0,
-        });
-        p.eatHoldGraceTimer = 0;
-        return stopEating();
-      }
-      return { targetPos: eatPt, idealDist: p.radius + 14, kind: 'can' };
-    }
-
-    // 0b. Eat a popped-open Cat Can lying on the floor or furniture (available to ALL cats!)
+    // 0. Eat a popped-open Cat Can lying on the floor or elevated surface (shared by ALL cats!).
+    // Held Cat Cans can NEVER be eaten solo in-hand — pressing Paw drops & opens them into 'opened' first.
     const openCan = nearestOpenedCan(this.arena, this.kitchenItems, p);
     if (openCan) {
       const toCanX = openCan.pos.x - p.pos.x;
@@ -3831,7 +3911,7 @@ export class GameEngine {
       const steerAway =
         frame.directMoveVector &&
         (frame.directMoveVector.x * toCanX + frame.directMoveVector.y * toCanY) / toCanDist < 0.25;
-      const needsFood = p.hp < p.maxHp - 0.1 || p.energy < p.maxEnergy - 0.1;
+      const needsFood = p.energy < p.maxEnergy - 0.1;
       if (!steerAway && needsFood) {
         if (meleeInputActive) p.eatHoldGraceTimer = 0.2;
         p.isEating = true;
@@ -3840,11 +3920,13 @@ export class GameEngine {
         p.eatingFeeder = false;
         p.eatPhase += dt * 4.4;
 
-        const frac = Math.min(openCan.foodAmount, dt / CAN_EAT_DURATION);
+        const canScale = this.arena.treehouse ? TREEHOUSE.canFoodScale : 1;
+        const totalEnergy = CAN_EAT_ENERGY * canScale;
+        const energyRoomFrac = Math.max(0, p.maxEnergy - p.energy) / Math.max(1, totalEnergy);
+        const frac = Math.min(openCan.foodAmount, dt / (CAN_EAT_DURATION * canScale), energyRoomFrac);
         openCan.foodAmount = Math.max(0, openCan.foodAmount - frac);
         openCan.age = Math.max(0, openCan.age - dt * 0.6); // stays fresh while being eaten
-        p.hp = Math.min(p.maxHp, p.hp + frac * CAN_EAT_HP);
-        p.energy = Math.min(p.maxEnergy, p.energy + frac * CAN_EAT_ENERGY);
+        p.energy = Math.min(p.maxEnergy, p.energy + frac * totalEnergy);
 
         if (p.eatLickSoundTimer <= 0) {
           p.eatLickSoundTimer = 0.24;
@@ -3860,7 +3942,7 @@ export class GameEngine {
             z: openCan.z + 8,
             vel: { x: (Math.random() - 0.5) * 44, y: (Math.random() - 0.5) * 44 },
             radius: 2.7 + Math.random() * 1.6,
-            color: Math.random() < 0.5 ? '#ff9f89' : '#7ef2a6',
+            color: Math.random() < 0.5 ? '#ff9f89' : '#ffe082',
             alpha: 0.88,
             timer: 0,
             duration: 0.28,
@@ -3871,8 +3953,18 @@ export class GameEngine {
           openCan.state = 'broken';
           openCan.age = 0;
           this.sounds.onTreatFinish?.(this.soundAt(openCan.pos, p));
-          this.spawnBurstParticles(openCan.pos, '#7ef2a6', 10, 145, openCan.z + 8);
+          this.spawnBurstParticles(openCan.pos, '#ffad96', 10, 145, openCan.z + 8);
           this.spawnBurstParticles(openCan.pos, '#ffd166', 8, 120, openCan.z + 10);
+          this.foodNoticeEvents.push({
+            id: this.nextEntityId++,
+            playerId: p.id,
+            pos: { x: openCan.pos.x, y: openCan.pos.y },
+            z: openCan.z,
+            text: 'YUM!',
+            kind: 'finished',
+            timer: 0,
+            duration: 1.0,
+          });
           p.eatHoldGraceTimer = 0;
           return stopEating();
         }
@@ -3915,7 +4007,7 @@ export class GameEngine {
 
     // 2. Evaluate the Automatic Feeder bowl when it has accumulated kibble
     let pickFeeder = false;
-    if (this.feeder.amount > 0.01) {
+    if (this.feeder && this.feeder.amount > 0.01) {
       const bowl = this.feeder.bowlPos;
       const maxBowlDist = p.radius + this.feeder.bowlRadius + FEEDER_EAT_EXTRA_REACH;
       const distBowl = Math.hypot(bowl.x - p.pos.x, bowl.y - p.pos.y);
@@ -3937,7 +4029,7 @@ export class GameEngine {
 
     if (!bestTreat && !pickFeeder) {
       // If the cat pressed/held Melee right next to the empty feeder bowl, clearly indicate there is no food!
-      if (meleeInputActive && this.feeder.amount <= 0.01 && p.emptyNoticeCooldown <= 0) {
+      if (this.feeder && meleeInputActive && this.feeder.amount <= 0.01 && p.emptyNoticeCooldown <= 0) {
         const bowl = this.feeder.bowlPos;
         const maxBowlDist = p.radius + this.feeder.bowlRadius + FEEDER_EAT_EXTRA_REACH;
         const distBowl = Math.hypot(bowl.x - p.pos.x, bowl.y - p.pos.y);
@@ -3980,7 +4072,7 @@ export class GameEngine {
       return stopEating();
     }
 
-    const targetPos = pickFeeder
+    const targetPos = pickFeeder && this.feeder
       ? this.feeder.bowlPos
       : this.getTreatTipPos(bestTreat!);
     const toFoodX = targetPos.x - p.pos.x;
@@ -4045,7 +4137,7 @@ export class GameEngine {
     // Advance licking/munching cycle (~4 laps per second)
     p.eatPhase += dt * 4.0;
 
-    if (pickFeeder) {
+    if (pickFeeder && this.feeder) {
       p.eatingTreatId = null;
       p.eatingFeeder = true;
       this.feeder.activeEaters += 1;
@@ -4201,7 +4293,7 @@ export class GameEngine {
     if (!item) return false;
     // After a northward jump, face back into the kitchen for a tap throw.
     if (item.rackAccess && Math.sin(p.facingAngle) < -0.5) p.facingAngle = Math.PI / 2;
-    if (item.kind === 'dryer') item.waitForRelease = held;
+    if (item.kind === 'dryer' || item.kind === 'can') item.waitForRelease = held;
     p.kitchenItem = item;
     item.owner = p.id;
     item.state = 'held';
@@ -4317,7 +4409,8 @@ export class GameEngine {
         continue;
       }
       if (item.state === 'opened') {
-        if (item.foodAmount <= 0.01 || item.age >= CAN_OPENED_LIFETIME) {
+        const openLife = this.arena.treehouse ? TREEHOUSE.canOpenedLifetime : CAN_OPENED_LIFETIME;
+        if (item.foodAmount <= 0.01 || item.age >= openLife) {
           item.state = 'broken';
           item.age = 0;
         }
@@ -4392,29 +4485,33 @@ export class GameEngine {
         if (outsideArena(this.arena, item.pos)) resetKitchenItem(item);
         this.sounds.onSpringBounce?.(this.soundAt(item.pos));
       } else if (isCan) {
-        if (impact === 'cat') {
-          item.state = 'broken';
-          item.groundBurst = false;
+        const bonkedEnemy = impact === 'cat' && (directHitPlayers.size > 0 || directHitClones.size > 0);
+        if (bonkedEnemy) {
           this.sounds.onCanBonk?.(this.soundAt(item.pos));
           this.spawnBurstParticles(item.pos, '#ffd166', 14, 175, item.z + 10);
           this.spawnBurstParticles(item.pos, '#ff7b6b', 8, 130, item.z + 12);
-        } else {
-          // Missed throw! Pop the lid open on the ground/furniture so ANY cat can eat it!
-          if (impact === 'wall') {
-            item.pos.x -= Math.cos(item.angle) * 14;
-            item.pos.y -= Math.sin(item.angle) * 14;
-          }
-          item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
-          if (!outsideArena(this.arena, item.pos) && item.foodAmount > 0.12) {
-            item.state = 'opened';
-            item.groundBurst = false;
+        }
+        if (impact === 'wall') {
+          item.pos.x -= Math.cos(item.angle) * 14;
+          item.pos.y -= Math.sin(item.angle) * 14;
+        }
+        // Keep the popped can cleanly outside solid walls so every cat can walk up and eat it!
+        const zeroVel: Vec2 = { x: 0, y: 0 };
+        for (const obs of this.arena.obstacles) {
+          if (!obs.jumpable) resolveCircleRectCollision(item.pos, zeroVel, 14, obs);
+        }
+        item.z = getJumpableSurfaceAt(this.arena, item.pos, 0, item.z + 12);
+        if (!outsideArena(this.arena, item.pos) && item.foodAmount > 0.12) {
+          item.state = 'opened';
+          item.groundBurst = false;
+          if (!bonkedEnemy) {
             this.sounds.onCanPopOpen?.(this.soundAt(item.pos));
-            this.spawnBurstParticles(item.pos, '#ffad96', 9, 105, item.z + 6);
-            this.spawnBurstParticles(item.pos, '#ffe680', 6, 85, item.z + 8);
-          } else {
-            item.state = 'broken';
-            this.sounds.onSpringBounce?.(this.soundAt(item.pos));
           }
+          this.spawnBurstParticles(item.pos, '#ffad96', 9, 105, item.z + 6);
+          this.spawnBurstParticles(item.pos, '#ffe680', 6, 85, item.z + 8);
+        } else {
+          item.state = 'broken';
+          this.sounds.onSpringBounce?.(this.soundAt(item.pos));
         }
       } else if (pillow) {
         // Option A: pillow bursts feathers + wide knockback whump, then stays where it landed for anyone to grab!
@@ -7620,7 +7717,7 @@ export class GameEngine {
     dart.groundAge = 0;
     dart.vel.x = 0;
     dart.vel.y = 0;
-    const surfZ = getJumpableSurfaceAt(this.arena, dart.pos, 0);
+    const surfZ = getJumpableSurfaceAt(this.arena, dart.pos, 0, dart.z + 10);
     if (scatterSpeed > 0) {
       const ang = scatterAngle ?? dart.angle + Math.PI;
       dart.scatterVel.x = Math.cos(ang) * scatterSpeed;
@@ -7704,7 +7801,7 @@ export class GameEngine {
         }
 
         // Settle vertically onto floor or furniture surface
-        const surfZ = getJumpableSurfaceAt(this.arena, dart.pos, 0);
+        const surfZ = getJumpableSurfaceAt(this.arena, dart.pos, 0, dart.z + 10);
         if (dart.z > surfZ || dart.vz > 0) {
           dart.vz -= 980 * dt;
           dart.z += dart.vz * dt;
@@ -7773,7 +7870,7 @@ export class GameEngine {
 
         // Smooth 3D elevation: follow launch-locked target height (floor <-> sofa/table),
         // clear jumpable furniture along the way, and NEVER chase a cat who jumps after launch!
-        const surfaceHere = getJumpableSurfaceAt(this.arena, dart.pos, 4);
+        const surfaceHere = getJumpableSurfaceAt(this.arena, dart.pos, 4, dart.z + 10);
         if (this.arena.bath && surfaceHere >= dart.z) {
           dart.alive = false;
           this.spawnBurstParticles(dart.pos,dart.color,12,130,dart.z);
@@ -8378,6 +8475,16 @@ export class GameEngine {
         }
       }
     }
+    if (this.seesaws.length > 0) {
+      for (const s of this.seesaws) {
+        if (
+          Math.hypot(pt.x - s.config.pivot.x, pt.y - s.config.pivot.y) <
+          s.config.armLength + s.config.padRadius + extraPad
+        ) {
+          return true;
+        }
+      }
+    }
     return false;
   }
 
@@ -8552,7 +8659,7 @@ export class GameEngine {
         angle: Math.random() * Math.PI * 2,
         radius: TREAT_RADIUS,
         flavor: TREAT_FLAVORS[Math.floor(Math.random() * TREAT_FLAVORS.length)],
-        opened: Boolean(this.arena.backyard),
+        opened: Boolean(this.arena.backyard || this.arena.treehouse),
         amount: foodCapacity,
         maxAmount: foodCapacity,
         spawnAnimTimer: 0.28,
@@ -8869,7 +8976,7 @@ export class GameEngine {
     });
 
     // Pick a kind that keeps good visual variety (water cup, remote, coffee mug)
-    const kinds = (this.arena.id === 'kitchen' || this.arena.id === 'playground' || this.arena.bath || this.arena.backyard)
+    const kinds = (this.arena.id === 'kitchen' || this.arena.id === 'playground' || this.arena.bath || this.arena.backyard || this.arena.treehouse)
       ? PUSHABLE_PROP_KINDS.filter(kind => kind !== 'remote')
       : PUSHABLE_PROP_KINDS;
     const kindCounts = new Map<PushablePropKind, number>();

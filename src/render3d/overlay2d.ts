@@ -1,5 +1,6 @@
 import { BATH, waterCharge } from '../bathroom';
 import { WATERPARK } from '../waterpark';
+import { sampleSeesawArc } from '../treehouse';
 import { atPlateRack, DISH_REFILL_TIME, heldDish, itemImpactRadius, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, getElevationRangeMult, outsideArena } from '../arena';
 import { ENERGY_PENALTY_START_FRAC, GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
@@ -186,7 +187,7 @@ export class Overlay2DHud {
     for (const h of engine.spaceHeaters) {
       this.seenSpaceHeaters.add(h);
     }
-    this.lastFeederDispenseCount = engine.feeder.dispenseCount;
+    this.lastFeederDispenseCount = engine.feeder?.dispenseCount ?? 0;
   }
 
   public clearTransient(engine: GameEngine): void {
@@ -208,7 +209,7 @@ export class Overlay2DHud {
     this.peeDamageAccum = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.ewCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.confusedWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
-    this.lastFeederDispenseCount = engine.feeder.dispenseCount;
+    this.lastFeederDispenseCount = engine.feeder?.dispenseCount ?? 0;
     this.feederHintTimer = 0;
   }
 
@@ -901,7 +902,7 @@ export class Overlay2DHud {
 
     // Pop a joyful dinner-bell callout whenever the Automatic Feeder starts dispensing food
     this.feederHintTimer = Math.max(0, this.feederHintTimer - simDt);
-    if (engine.feeder.dispenseCount !== this.lastFeederDispenseCount) {
+    if (engine.feeder && engine.feeder.dispenseCount !== this.lastFeederDispenseCount) {
       const increased = engine.feeder.dispenseCount > this.lastFeederDispenseCount;
       this.lastFeederDispenseCount = engine.feeder.dispenseCount;
       if (increased) {
@@ -958,21 +959,24 @@ export class Overlay2DHud {
     }
 
     // Pop a crisp "RIP!" / "OPEN!" bubble when a cat tears open a sealed treat stick
+    // (Skip ready-to-nibble Cat Grass on Backyard & Treehouse Park.)
     for (const treat of engine.treats) {
       if (treat.opened && !this.seenOpenedTreats.has(treat)) {
         this.seenOpenedTreats.add(treat);
-        this.hasOpenedTreatOnce = true;
-        this.texts.push({
-          worldX: treat.pos.x,
-          worldY: 34,
-          worldZ: treat.pos.y,
-          vx: 0,
-          text: 'RIP! YUM!',
-          color: '#ff924c',
-          life: 0,
-          max: 0.9,
-          comic: true,
-        });
+        if (!engine.arena.backyard && !engine.arena.treehouse) {
+          this.hasOpenedTreatOnce = true;
+          this.texts.push({
+            worldX: treat.pos.x,
+            worldY: 34,
+            worldZ: treat.pos.y,
+            vx: 0,
+            text: 'RIP! YUM!',
+            color: '#ff924c',
+            life: 0,
+            max: 0.9,
+            comic: true,
+          });
+        }
       }
     }
 
@@ -1417,13 +1421,13 @@ export class Overlay2DHud {
             if (item?.rackAccess) hint = `${p.pawLabel}  TAKE PLATE  ·  ${stock}/${RACK_CAPACITY}`;
             else if (!stock) hint = Number.isFinite(next) ? `NEXT PLATE  ·  ${Math.ceil(next)}s` : 'RACK EMPTY';
           } else if (openedCan) {
-            hint = `HOLD ${p.pawLabel ?? 'PAW'}  EAT CAN (+HP)`;
+            hint = `HOLD ${p.pawLabel ?? 'PAW'}  EAT CAN`;
           } else if (item && item.state !== 'windup') {
             hint = !p.kitchenItem ? `${p.pawLabel}  PICK UP ${item.kind.toUpperCase()}`
               : item.kind === 'dryer' ? `HOLD ${p.pawLabel ?? 'PAW'}  ${item.blow === 'out' ? 'BLOW' : 'DRY / STEER'}  ·  ${p.rangedLabel ?? 'SPRING'} DROP`
               : item.kind === 'pan' ? `${p.pawLabel ?? 'PAW'}  SWING   ·   ${p.rangedLabel}  DROP`
               : item.kind === 'pillow' ? `${p.pawLabel ?? 'PAW'}  WHACK   ·   ${p.rangedLabel}  THROW`
-              : item.kind === 'can' ? `HOLD ${p.pawLabel ?? 'PAW'} EAT   ·   ${p.rangedLabel} THROW`
+              : item.kind === 'can' ? `${p.pawLabel ?? 'PAW'} OPEN & SHARE   ·   ${p.rangedLabel} THROW`
               : `${p.rangedLabel}  THROW  ·  HOLD TO AIM`;
           }
         }
@@ -1899,6 +1903,31 @@ export class Overlay2DHud {
     // 1b-ii. Automatic Feeder top countdown timer pill + illustrated bowl-fill image indicator
     this.drawFeederOverlay(ctx, engine, cameraRig, cw, ch, s);
 
+    // 1b-iii. Opened Cat Can remaining-food bars (shows shared HP+Energy remaining to all cats!)
+    for (const item of engine.kitchenItems) {
+      if (item.kind !== 'can' || item.state !== 'opened' || item.foodAmount <= 0.01) continue;
+      const screen = cameraRig.projectWorldToScreen(item.pos.x, item.z, item.pos.y, cw, ch);
+      ctx.save();
+      ctx.translate(screen.x, screen.y);
+      ctx.scale(s, s);
+      const cwBar = 32;
+      const chBar = 4.4;
+      const barY = 17;
+      const amt = clamp01(item.foodAmount);
+      ctx.fillStyle = 'rgba(14, 16, 26, 0.84)';
+      ctx.beginPath();
+      ctx.roundRect(-cwBar / 2 - 1.4, barY - 1.4, cwBar + 2.8, chBar + 2.8, 3);
+      ctx.fill();
+      ctx.fillStyle = '#7ef2a6';
+      ctx.beginPath();
+      ctx.roundRect(-cwBar / 2, barY, cwBar * amt, chBar, 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 1b-iv. Treehouse Park Giant Seesaw teamwork trajectory arc & Hammer End slam invite cue
+    this.drawTreehouseSeesawGuides(ctx, engine, cameraRig, cw, ch, s);
+
     // 1c. Opening-only hints (first 5 seconds) for Breakable Mystery Boxes & Pushable Table/Sofa Props
     if (hintAlpha > 0) {
       if (!this.hasBrokenBoxOnce) {
@@ -2067,6 +2096,89 @@ export class Overlay2DHud {
       ctx.strokeText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
+      ctx.restore();
+    }
+  }
+
+  private drawTreehouseSeesawGuides(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number,
+    s: number
+  ): void {
+    if (!engine.arena.treehouse || engine.seesaws.length === 0) return;
+
+    for (const seesaw of engine.seesaws) {
+      if (seesaw.waitingRiderIds.length === 0 || seesaw.tilt < 0.25) continue;
+
+      const arcPts = sampleSeesawArc(seesaw, 18);
+      const pulse = 0.5 + 0.5 * Math.sin(engine.simTime * 7.5);
+
+      // 1. Soft dashed parabolic trajectory preview from Launch Pad -> Tier-3 Treehouse Deck!
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = `rgba(255, 240, 148, ${0.42 + 0.28 * pulse})`;
+      ctx.lineWidth = Math.max(2, 2.8 * s);
+      ctx.setLineDash([7 * s, 6 * s]);
+      ctx.lineDashOffset = -engine.simTime * 42 * s;
+      ctx.beginPath();
+      arcPts.forEach((pt, idx) => {
+        const sc = cameraRig.projectWorldToScreen(pt.x, pt.z, pt.y, cw, ch);
+        if (idx === 0) ctx.moveTo(sc.x, sc.y);
+        else ctx.lineTo(sc.x, sc.y);
+      });
+      ctx.stroke();
+
+      // Subtle glowing landing bullseye at the Treehouse deck touchdown point
+      const endPt = arcPts[arcPts.length - 1];
+      const endSc = cameraRig.projectWorldToScreen(endPt.x, endPt.z + 2, endPt.y, cw, ch);
+      ctx.setLineDash([]);
+      ctx.strokeStyle = `rgba(126, 245, 168, ${0.58 + 0.32 * pulse})`;
+      ctx.lineWidth = Math.max(1.8, 2.2 * s);
+      ctx.beginPath();
+      ctx.ellipse(endSc.x, endSc.y, (13 + 3 * pulse) * s, (8.5 + 2 * pulse) * s, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // 2. Crisp floating "SLAM!" invite pill hovering gently above the raised Hammer End!
+      const bob = Math.sin(engine.simTime * 8.5) * 4;
+      const hammerSc = cameraRig.projectWorldToScreen(
+        seesaw.hammerPos.x,
+        66 + bob,
+        seesaw.hammerPos.y,
+        cw,
+        ch
+      );
+      ctx.save();
+      ctx.translate(hammerSc.x, hammerSc.y);
+      ctx.scale(s, s);
+      const pillW = 68;
+      const pillH = 16;
+      ctx.fillStyle = 'rgba(20, 16, 12, 0.86)';
+      ctx.strokeStyle = '#ff9f43';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(-pillW / 2, -pillH / 2, pillW, pillH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      // Downward pointer triangle below pill
+      ctx.fillStyle = '#ff9f43';
+      ctx.beginPath();
+      ctx.moveTo(-4.5, pillH / 2 + 1);
+      ctx.lineTo(4.5, pillH / 2 + 1);
+      ctx.lineTo(0, pillH / 2 + 6);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.font = '900 8.8px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffe588';
+      ctx.fillText('▼ SLAM!', 0, 0.4);
       ctx.restore();
     }
   }

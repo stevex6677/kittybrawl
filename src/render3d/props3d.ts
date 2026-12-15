@@ -1,4 +1,5 @@
 import { BackyardEffects3D } from './backyardEffects';
+import { TreehouseEffects3D } from './treehouseEffects';
 import { BathEffects } from './bathEffects';
 import { KitchenItems3D } from './kitchenItems3d';
 import { WaterParkEffects3D, type KayakPaddleGripWorld } from './waterparkEffects';
@@ -488,6 +489,7 @@ export class PropsAndVfx3D {
   private bath?: BathEffects;
   private backyard?: BackyardEffects3D;
   private waterpark?: WaterParkEffects3D;
+  private treehouse?: TreehouseEffects3D;
   private readonly kitchen = new KitchenItems3D();
   private readonly pushablePropSlots: PushablePropSlot[] = [];
   private readonly tomeSlots: TomeSlot[] = [];
@@ -697,7 +699,7 @@ export class PropsAndVfx3D {
 
   public syncFromEngine(engine: GameEngine): void {
     this.prevPlayerHp = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.hp ?? 100);
-    this.feeder3d.syncFromEngine(engine.feeder);
+    if (engine.feeder) this.feeder3d.syncFromEngine(engine.feeder);
   }
 
   public clearTransient(): void {
@@ -730,6 +732,8 @@ export class PropsAndVfx3D {
     this.backyard = undefined;
     this.waterpark?.dispose();
     this.waterpark = undefined;
+    this.treehouse?.dispose();
+    this.treehouse = undefined;
     this.kitchen.dispose();
     this.feeder3d.clearTransient();
   }
@@ -754,6 +758,8 @@ export class PropsAndVfx3D {
       this.bath = undefined;
       this.backyard?.dispose();
       this.backyard = undefined;
+      this.treehouse?.dispose();
+      this.treehouse = undefined;
       if (!this.waterpark) {
         this.waterpark = new WaterParkEffects3D();
         this.root.add(this.waterpark.root);
@@ -777,24 +783,50 @@ export class PropsAndVfx3D {
         // Backyard replaces Treat Sticks with swaying 3D Cat Grass and Auto Feeder with the BBQ Grill!
         for (const slot of this.treatSlots) slot.group.visible = false;
         this.feeder3d.root.visible = false;
+        if (this.treehouse) {
+          this.treehouse.dispose();
+          this.treehouse = undefined;
+        }
         if (!this.backyard) {
           this.backyard = new BackyardEffects3D(this.shadowTex);
           this.root.add(this.backyard.root);
         }
         this.backyard.update(engine, time);
+      } else if (engine.arena.treehouse) {
+        // Treehouse Park omits the Auto Feeder and replaces Treat Sticks with swaying 3D Cat Grass,
+        // plus renders animated Giant Seesaws, swaying Rope Bridges & drifting leaves!
+        for (const slot of this.treatSlots) slot.group.visible = false;
+        this.feeder3d.root.visible = false;
+        if (this.backyard) {
+          this.backyard.dispose();
+          this.backyard = undefined;
+        }
+        if (!this.treehouse) {
+          this.treehouse = new TreehouseEffects3D(this.shadowTex);
+          this.root.add(this.treehouse.root);
+        }
+        this.treehouse.update(engine, time);
       } else {
         if (this.backyard) {
           this.backyard.dispose();
           this.backyard = undefined;
         }
-        this.feeder3d.root.visible = true;
+        if (this.treehouse) {
+          this.treehouse.dispose();
+          this.treehouse = undefined;
+        }
         this.updateTreatSticks(engine.treats, time);
-        this.feeder3d.update(
-          engine.feeder,
-          this.surfaceY(engine.feeder.pos.x, engine.feeder.pos.y),
-          simDt,
-          time
-        );
+        if (engine.feeder) {
+          this.feeder3d.root.visible = true;
+          this.feeder3d.update(
+            engine.feeder,
+            this.surfaceY(engine.feeder.pos.x, engine.feeder.pos.y),
+            simDt,
+            time
+          );
+        } else {
+          this.feeder3d.root.visible = false;
+        }
       }
       this.updateBreakableBoxes(engine.boxes, time);
     }
@@ -911,7 +943,7 @@ export class PropsAndVfx3D {
 
       const grounded = d.grounded;
       const floorSurfY = this.surfaceY(d.pos.x, d.pos.y);
-      const furnSurfY = getJumpableSurfaceAt(engine.arena, d.pos, 0);
+      const furnSurfY = getJumpableSurfaceAt(engine.arena, d.pos, 0, d.z + 10);
       const surfY = Math.max(floorSurfY, furnSurfY);
       const idleBob = grounded && d.vz === 0 ? 1.2 + Math.sin(time * 4.5 + d.id * 1.7) * 1.1 : 0;
       const baseHeight = grounded
@@ -999,7 +1031,8 @@ export class PropsAndVfx3D {
       const renderFurnY = getJumpableSurfaceAt(
         engine.arena,
         { x: renderX, y: renderZ },
-        0
+        0,
+        renderY + 10
       );
       const renderSurfY = Math.max(
         renderFloorY,
