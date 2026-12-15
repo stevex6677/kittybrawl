@@ -99,7 +99,8 @@ export class GameUI {
       ai,
       settings,
       () => undefined,
-      () => !this.menu.isPanelMode()
+      () => !this.menu.isPanelMode(),
+      (label, current, apply) => this.menu.chooseKey(label, current, apply)
     );
 
     ai.onChange(() => {
@@ -156,6 +157,10 @@ export class GameUI {
 
   /** Controller Start/+ (or − on single Joy-Con L), polled by the main loop. */
   toggleMenu(): void {
+    if (this.input.isCapturing()) {
+      this.controllersPanel.cancelCapture();
+      return;
+    }
     if (this.phoneModal.isOpen()) {
       this.phoneModal.close();
       return;

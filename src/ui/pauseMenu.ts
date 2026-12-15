@@ -2,8 +2,8 @@ import { AiManager } from '../ai';
 import { AudioVolumes, SoundEffects } from '../audio';
 import { GameEngine } from '../engine';
 import { GestureController } from '../input/gesture';
-import { InputManager } from '../input/inputManager';
-import { BREED_ORDER, BREEDS } from '../render/cat';
+import { formatKeyCode, InputManager } from '../input/inputManager';
+import { BREED_ORDER, BREEDS, drawCatPortrait } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { QualityPreset } from '../render3d/prefs';
 import { readStorage, readStorageJson, writeStorage, writeStorageJson } from '../storage';
@@ -24,21 +24,21 @@ import {
   createSliderRow,
   createToggleRow,
 } from './menuWidgets';
-import { PLAYER_COLORS, PLAYER_IDS } from './players';
 import { GameBooleanKey } from './settingSpecs';
 
 const BREEDS_STORAGE_KEY = 'kitty_brawl_breeds_v1';
 const TELEMETRY_STORAGE_KEY = 'kitty_brawl_show_telemetry';
-const MENU_TAB_STORAGE_KEY = 'kitty_brawl_menu_tab';
 
 /**
  * Pause-menu sections, in nav order (L / R, LB / RB, SL / SR or Q / E cycle through these).
  * Fighters, arena and Human / CPU are chosen before the match (front end), never mid-match.
  */
 export const MENU_TABS = ['options', 'controls', 'advanced'] as const;
-const MATCH_MENU_TABS: readonly MenuTab[] = ['options', 'controls'];
-export type MenuTab = (typeof MENU_TABS)[number];
+const MATCH_MENU_TABS = ['match', 'gameplay', 'options', 'controls'] as const;
+export type MenuTab = (typeof MENU_TABS)[number] | (typeof MATCH_MENU_TABS)[number];
 const MENU_TAB_TITLES: Record<MenuTab, string> = {
+  match: 'Match',
+  gameplay: 'Gameplay',
   controls: 'Controls',
   options: 'Options',
   advanced: 'Advanced',
@@ -88,12 +88,6 @@ export function saveBreeds(engine: GameEngine): void {
   writeStorageJson(BREEDS_STORAGE_KEY, engine.breeds);
 }
 
-function loadTab(): MenuTab | null {
-  const saved = readStorage(MENU_TAB_STORAGE_KEY);
-  if (saved === 'controllers') return 'controls';
-  return saved && (MENU_TABS as readonly string[]).includes(saved) ? (saved as MenuTab) : null;
-}
-
 export interface PauseMenuDeps {
   engine: GameEngine;
   input: InputManager;
@@ -122,7 +116,9 @@ export interface PauseMenuDeps {
  */
 export class PauseMenu {
   private readonly root = byId('pause-menu');
-  private readonly pageTitle = byId('gm-page-title');
+  private readonly tabs = byId('gm-tabs');
+  private readonly prompt = byId('gm-prompt');
+  private returnFocus: HTMLElement | null = null;
   private readonly tabPrevHint = byId('gm-tab-prev');
   private readonly tabNextHint = byId('gm-tab-next');
   private readonly hints = byId('gm-hints');
@@ -135,6 +131,7 @@ export class PauseMenu {
   private open = false;
   private tab: MenuTab = 'options';
   private hintMode: HintMode = { kind: 'keyboard' };
+  private capturing = false;
   private modalWasOpen = false;
   private focusBeforeModal: HTMLElement | null = null;
   /** Set while opened from the main menu: no match to resume or restart. */
@@ -149,30 +146,26 @@ export class PauseMenu {
     this.nav = new MenuNavigator(input, {
       getScope: () => {
         if (!this.open || deps.isPhoneModalOpen()) return null;
+        if (this.promptOpen()) return this.prompt;
         if (deps.isModalOpen()) return deps.getModalPanel();
         return this.root.querySelector<HTMLElement>('.gm-shell');
       },
-      getHomeTarget: () => (deps.isModalOpen() ? null : this.root.querySelector('.gm-side')),
+      getHomeTarget: () => null,
       getPageRoot: () =>
-        deps.isModalOpen() ? deps.getModalPanel() : this.activePage(),
-      getScrollContainer: () =>
-        deps.isModalOpen()
-          ? (deps.getModalPanel()?.querySelector<HTMLElement>('.modal-body') ?? null)
-          : this.pages,
+        this.promptOpen() ? this.prompt : deps.isModalOpen() ? deps.getModalPanel() : this.activePage(),
+      getScrollContainer: () => {
+        if (this.promptOpen()) return this.prompt.querySelector('div');
+        if (deps.isModalOpen()) return deps.getModalPanel()?.querySelector<HTMLElement>('.modal-body') ?? null;
+        return this.pages;
+      },
       onBack: () => {
-        if (deps.isModalOpen()) deps.closeModals();
+        if (this.promptOpen()) this.dismissPrompt();
+        else if (deps.isModalOpen()) deps.closeModals();
+        else if (!this.panelOnClose && this.tab !== 'match') this.enterTab('match');
         else this.close();
       },
-      onCycleTab: (dir) => {
-        if (deps.isModalOpen()) return;
-        this.cycleTab(dir);
-      },
-      onFocusChange: (el, viaPointer) => {
-        if (!viaPointer && el?.dataset.menuTab) {
-          const t = el.dataset.menuTab as MenuTab;
-          if (t !== this.tab) this.setTab(t);
-        }
-      },
+      onCycleTab: (dir) => this.cycleTab(dir),
+      onFocusChange: () => this.renderHints(),
       onHintModeChange: (mode) => {
         this.hintMode = mode;
         this.renderHints();
@@ -188,16 +181,19 @@ export class PauseMenu {
       if (e.target === this.root) this.close();
     });
     byId('btn-restart').addEventListener('click', () => {
-      engine.resetRound(false);
-      this.close();
+      this.confirm('Restart round?', 'Current round progress will be lost. Scores stay the same.', 'Restart', () => {
+        engine.resetRound(false);
+        this.close();
+      });
     });
-    byId('btn-quit-main').addEventListener('click', () => deps.onQuitToMainMenu?.());
+    byId('btn-quit-main').addEventListener('click', () => {
+      this.confirm('Quit to main menu?', 'This match and its scores will be lost.', 'Quit', () => deps.onQuitToMainMenu?.());
+    });
 
     settings.onChange((change) => {
       if (change === 'layout' && this.open) this.renderOptions();
     });
 
-    this.initTabs();
     this.initAdvanced();
     this.renderOptions();
     this.renderHints();
@@ -216,29 +212,24 @@ export class PauseMenu {
     return this.tab;
   }
 
-  openToTab(tab: MenuTab): void {
-    this.setTab(tab);
-    if (!this.open) this.openMenu();
-  }
-
   toggle(): void {
     if (this.open) this.close();
     else this.openMenu();
   }
 
   /**
-   * Opens Options / Controls / How to Play from the main menu: same pages, but no
+   * Opens Options / Controls from the main menu: same pages, but no
    * Resume / Restart / Quit, and closing returns to the caller.
    */
-  openAsPanel(tab: MenuTab, onClose: () => void): void {
+  openAsPanel(tab: (typeof MENU_TABS)[number], onClose: () => void): void {
     this.panelOnClose = onClose;
-    this.root.classList.add('panel-mode');
-    this.setTab(tab);
-    this.openMenu();
+    this.openMenu(tab);
   }
 
   close(): void {
     if (this.deps.isModalOpen()) this.deps.closeModals();
+    this.prompt.classList.add('hidden');
+    this.returnFocus = null;
     this.open = false;
     this.nav.setActive(false);
     this.root.classList.add('hidden');
@@ -247,7 +238,6 @@ export class PauseMenu {
     const panelClose = this.panelOnClose;
     if (panelClose) {
       this.panelOnClose = null;
-      this.root.classList.remove('panel-mode');
       panelClose();
       return;
     }
@@ -257,15 +247,71 @@ export class PauseMenu {
 
   /** Q/E keys from the global key handler, and L/R on controllers. */
   cycleTab(dir: 1 | -1): void {
-    const tabs = this.panelOnClose ? MENU_TABS : MATCH_MENU_TABS;
-    const i = Math.max(0, tabs.indexOf(this.tab));
-    this.setTab(tabs[(i + dir + tabs.length) % tabs.length]);
-    this.nav.focusFirstIn(this.activePage());
+    if (this.promptOpen() || this.deps.isModalOpen() || this.deps.input.isCapturing()) return;
+    const tabs: readonly MenuTab[] = this.panelOnClose ? MENU_TABS : MATCH_MENU_TABS;
+    this.enterTab(tabs[(tabs.indexOf(this.tab) + dir + tabs.length) % tabs.length]);
+  }
+
+  private promptOpen(): boolean {
+    return !this.prompt.classList.contains('hidden');
+  }
+
+  private dismissPrompt(): void {
+    this.prompt.classList.add('hidden');
+    this.nav.resume();
+    if (this.returnFocus?.isConnected) this.nav.focus(this.returnFocus);
+    else this.nav.focusFirstIn(this.activePage());
+    this.returnFocus = null;
+  }
+
+  private showPrompt(title: string, detail: string, buttons: HTMLButtonElement[], grid = false): void {
+    this.returnFocus = this.nav.getFocused();
+    byId('gm-question').textContent = title;
+    byId('gm-detail').textContent = detail;
+    const choices = byId('gm-choices');
+    choices.classList.toggle('key-grid', grid);
+    choices.replaceChildren(...buttons);
+    this.prompt.classList.remove('hidden');
+    this.prompt.querySelector('div')!.scrollTop = 0;
+    this.nav.resume();
+    this.nav.focusFirstIn(this.prompt);
+  }
+
+  private confirm(title: string, detail: string, label: string, action: () => void): void {
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    cancel.onclick = () => this.dismissPrompt();
+    const accept = document.createElement('button');
+    accept.textContent = label;
+    accept.onclick = action;
+    this.showPrompt(title, detail, [cancel, accept]);
+  }
+
+  /** Gamepad users can edit keyboard layouts without reaching for a keyboard. */
+  chooseKey(label: string, current: string, apply: (code: string) => void): void {
+    const keys = [
+      ...Array.from('QWERTYUIOPASDFGHJKLZXCVBNM', c => 'Key' + c),
+      'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
+      ...Array.from('1234567890', c => 'Digit' + c),
+      'Space', 'Enter', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
+      'Comma', 'Period', 'Slash', 'Semicolon', 'Quote', 'BracketLeft', 'BracketRight', 'Minus', 'Equal',
+    ];
+    const buttons = keys.map(code => {
+      const btn = document.createElement('button');
+      btn.textContent = formatKeyCode(code);
+      if (code === current) btn.dataset.navDefault = '';
+      btn.onclick = () => {
+        this.dismissPrompt();
+        apply(code);
+      };
+      return btn;
+    });
+    this.showPrompt(label, 'Choose a keyboard key', buttons, true);
   }
 
   /** Re-renders the scoreboard (e.g. when AI mode changes externally). */
   refreshScoreboard(): void {
-    if (this.open) this.renderScoreboard();
+    if (this.open && this.tab === 'match') this.renderScoreboard();
   }
 
   resumeNavigation(): void {
@@ -290,43 +336,39 @@ export class PauseMenu {
     }
 
     this.nav.update();
+    const capturing = this.deps.input.isCapturing();
+    if (this.capturing !== capturing) {
+      this.capturing = capturing;
+      if (capturing) this.nav.getFocused()?.scrollIntoView({ block: 'nearest' });
+      this.renderHints();
+    }
   }
 
   private activePage(): HTMLElement | null {
     return this.root.querySelector<HTMLElement>(`[data-menu-page="${this.tab}"]`);
   }
 
-  private openMenu(): void {
+  private openMenu(tab: MenuTab = 'match'): void {
     const { engine, input } = this.deps;
     this.open = true;
     engine.paused = true;
     input.inputBlocked = true;
     this.modalWasOpen = false;
-    // In-match pause hides Advanced; ensure an allowed tab is active
-    if (!this.panelOnClose && !MATCH_MENU_TABS.includes(this.tab)) {
-      this.setTab('options');
-    }
     this.renderOptions();
-    this.renderScoreboard();
+    this.renderTabs();
     this.hintMode = this.defaultHintMode();
-    this.renderHints();
-    this.deps.onTabChange?.(this.tab);
     this.root.classList.remove('hidden');
     this.menuTip.classList.add('faded');
     this.nav.setActive(true);
-    if (this.panelOnClose) {
-      this.nav.focusFirstIn(this.activePage());
-    } else {
-      // Controller-first pause: start focus on Resume in the sidebar so Resume / Restart / Quit are immediate
-      this.nav.focus(byId('btn-resume'));
-    }
+    this.enterTab(tab);
   }
 
   /** Controller glyphs if a human player is on a controller, else keyboard. */
   private defaultHintMode(): HintMode {
-    const { input } = this.deps;
-    for (const pid of PLAYER_IDS) {
-      const s = input.getPlayerDeviceSummary(pid);
+    const { input, engine } = this.deps;
+    for (const player of engine.players) {
+      if (player.isAi) continue;
+      const s = input.getPlayerDeviceSummary(player.id);
       if (s.kind === 'gamepad' && s.connected && s.gamepadKind) {
         return { kind: 'gamepad', pad: s.gamepadKind };
       }
@@ -337,50 +379,57 @@ export class PauseMenu {
 
   private renderHints(): void {
     const m = this.hintMode;
-    const pad = m.kind === 'gamepad';
-    const closeLabel = this.panelOnClose ? 'Close' : 'Resume';
-    const move = pad ? '<span class="gp-cap default">✥</span>' : '<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd>';
-    this.hints.innerHTML = `
-      <span>${hintCap(m, 'prevTab')}${hintCap(m, 'nextTab')} Tabs</span>
-      <span>${move} Move / Change</span>
-      <span>${hintCap(m, 'confirm')} Select</span>
-      <span>${hintCap(m, 'back')} Back</span>
-      <span>${hintCap(m, 'menu')} ${closeLabel}</span>
-    `;
+    const el = this.nav.getFocused();
+    const prompt = this.promptOpen();
+    const edit = el?.hasAttribute('data-nav-adjust');
+    const slider = el?.classList.contains('nav-slider-row');
+    const bind = el?.matches('.ctrl-bind-btn, .ctrl-key-cap');
+    const claim = el?.matches('.device-cycle') && m.kind === 'gamepad';
+    const action = claim ? 'Use this pad' : bind ? 'Remap' : el?.querySelector('.gm-switch') ? 'Toggle' : 'Select';
+    const home = this.tab === 'match';
+    const movement = el?.closest('.ctrl-dir-keys, .key-grid') ? '✥' : prompt ? '← →' : '↑ ↓';
+    const back = prompt ? 'Cancel' : home ? 'Resume' : this.panelOnClose ? 'Close' : 'Back to Match';
+    this.hints.innerHTML = this.deps.input.isCapturing()
+      ? `<span>${hintCap(m, 'menu')} Cancel binding</span>`
+      : `
+        <span>${movement} Move</span>
+        ${edit ? '<span>← → Change</span>' : ''}
+        ${slider ? '' : `<span>${hintCap(m, 'confirm')} ${action}</span>`}
+        <span>${hintCap(m, 'back')}${home && !prompt ? hintCap(m, 'menu') : ''} ${back}</span>
+        ${prompt || this.panelOnClose || home ? '' : `<span>${hintCap(m, 'menu')} Resume</span>`}
+      `;
     this.tabPrevHint.innerHTML = hintCap(m, 'prevTab');
     this.tabNextHint.innerHTML = hintCap(m, 'nextTab');
   }
 
-  // ---------------------------------------------------------------------------
-  // Tabs
-  // ---------------------------------------------------------------------------
-
-  private initTabs(): void {
-    this.tab = loadTab() ?? this.tab;
-    this.root.querySelectorAll<HTMLButtonElement>('[data-menu-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.setTab(btn.dataset.menuTab as MenuTab);
-        this.nav.focusFirstIn(this.activePage());
-        btn.blur();
-      });
-    });
-    this.setTab(this.tab);
+  private renderTabs(): void {
+    const tabs = this.panelOnClose ? MENU_TABS : MATCH_MENU_TABS;
+    this.tabs.replaceChildren(...tabs.map(tab => {
+      const btn = document.createElement('button');
+      btn.dataset.menuTab = tab;
+      btn.setAttribute('role', 'tab');
+      btn.textContent = !this.panelOnClose && tab === 'options' ? 'Audio & Video' : MENU_TAB_TITLES[tab];
+      btn.onclick = () => this.enterTab(tab);
+      return btn;
+    }));
+    this.tabPrevHint.onclick = () => this.cycleTab(-1);
+    this.tabNextHint.onclick = () => this.cycleTab(1);
   }
 
-  setTab(tab: MenuTab): void {
+  private enterTab(tab: MenuTab): void {
     this.tab = tab;
-    this.root.querySelectorAll<HTMLElement>('[data-menu-tab]').forEach((btn) => {
-      const on = btn.dataset.menuTab === tab;
-      btn.classList.toggle('active', on);
-      btn.setAttribute('aria-selected', String(on));
-    });
-    this.root.querySelectorAll<HTMLElement>('[data-menu-page]').forEach((page) => {
+    for (const btn of this.tabs.children) {
+      btn.setAttribute('aria-selected', String(btn.getAttribute('data-menu-tab') === tab));
+    }
+    this.root.querySelectorAll<HTMLElement>('[data-menu-page]').forEach(page => {
       page.classList.toggle('active', page.dataset.menuPage === tab);
     });
-    this.pageTitle.textContent = MENU_TAB_TITLES[tab];
-    this.pages.scrollTop = 0;
-    writeStorage(MENU_TAB_STORAGE_KEY, tab);
+    if (tab === 'match') this.renderScoreboard();
     this.deps.onTabChange?.(tab);
+    this.nav.resume();
+    this.nav.focusFirstIn(this.activePage());
+    this.pages.scrollTop = 0;
+    this.renderHints();
   }
 
   // ---------------------------------------------------------------------------
@@ -427,10 +476,15 @@ export class PauseMenu {
         createToggleRow({
           navId: 'opt-fullscreen',
           label: 'Fullscreen',
-          sub: 'Fill the entire display (F11 or Alt+Enter)',
+          sub: 'Fill the entire display',
           value: isFullscreen(),
           onChange: (on) => {
-            void setFullscreen(on);
+            void setFullscreen(on).then(() => {
+              if (on && !isFullscreen()) {
+                const hint = host.querySelector('[data-nav-id="opt-fullscreen"] small');
+                if (hint) hint.textContent = 'Browser blocked fullscreen. Click here or press F11.';
+              }
+            });
           },
         })
       );
@@ -454,7 +508,7 @@ export class PauseMenu {
       })
     );
 
-    const play = createGroup('Gameplay', 'Fine-tuning lives in Advanced');
+    const play = createGroup('Gameplay');
     const aiPlayers = engine.players.filter((p) => p.isAi);
     if (aiPlayers.length > 0) {
       const currentAiDiff: AiDifficulty = aiPlayers[0].aiDifficulty ?? 'smart';
@@ -501,7 +555,10 @@ export class PauseMenu {
       })
     );
 
-    host.append(sound, gfx, play);
+    host.append(sound, gfx);
+    const gameplay = this.root.querySelector<HTMLElement>('[data-menu-page="gameplay"]')!;
+    if (this.panelOnClose) host.append(play);
+    else gameplay.replaceChildren(play);
   }
 
   // ---------------------------------------------------------------------------
@@ -546,20 +603,24 @@ export class PauseMenu {
 
   private renderScoreboard(): void {
     const { engine } = this.deps;
-    this.scoreboard.innerHTML = '';
-    engine.players.forEach((p, i) => {
-      const chip = document.createElement('div');
-      chip.className = 'gm-score-chip';
-      chip.style.setProperty('--pc', PLAYER_COLORS[i]);
-      chip.title = `${BREEDS[engine.breeds[i]].name}${p.isAi ? ' (AI)' : ''} — ${p.wins} round win${p.wins === 1 ? '' : 's'}`;
-      const tag = document.createElement('span');
-      tag.className = 'gm-score-tag';
-      tag.textContent = p.isAi ? `P${i + 1} AI` : `P${i + 1}`;
-      const wins = document.createElement('span');
-      wins.className = 'gm-score-wins';
-      wins.textContent = String(p.wins);
-      chip.append(tag, wins);
-      this.scoreboard.appendChild(chip);
-    });
+    this.scoreboard.classList.toggle('compact', engine.players.length > 2);
+    this.scoreboard.replaceChildren(...engine.players.map(p => {
+      const card = document.createElement('article');
+      card.style.setProperty('--pc', p.color);
+      const wins = p.team === null ? p.wins : engine.teamWins[p.team];
+      const team = p.team === null ? '' : p.team === 0 ? 'Red · ' : 'Blue · ';
+      const breed = engine.breeds[p.id];
+      card.innerHTML = `
+        <canvas width="360" height="300"></canvas>
+        <div class="gm-fighter">
+          <small>${team}P${p.id + 1}${p.isAi ? ' · CPU' : ''}</small>
+          <strong>${BREEDS[breed].name}</strong>
+          <progress max="${p.maxHp}" value="${Math.max(0, p.hp)}"></progress>
+          <span>${Math.max(0, Math.ceil(p.hp))} / ${Math.round(p.maxHp)} HP</span>
+        </div>
+        <div class="gm-wins">${wins}<small>${p.team === null ? 'Wins' : 'Team wins'}</small></div>`;
+      drawCatPortrait(card.querySelector('canvas')!, breed, p.color, p.accentColor, p.id);
+      return card;
+    }));
   }
 }

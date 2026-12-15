@@ -919,6 +919,8 @@ export class InputManager {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    // Enter / Space may have just started rebinding in the menu's capture phase.
+    if (e.defaultPrevented || (this.isCapturing() && e.repeat)) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&

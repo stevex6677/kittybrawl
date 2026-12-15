@@ -52,7 +52,11 @@ export function createDeviceCycle(opts: {
 
   const step = (dir: 1 | -1) => {
     const choices = deviceChoices(input);
-    const cur = choices.findIndex((c) => input.getDeviceOwner(c.device) === pid);
+    // Unassigned has no owner, but is still a real stop in either direction.
+    const current = input.getPlayerDevice(pid);
+    const cur = choices.findIndex(({ device }) =>
+      device.kind === 'unassigned' ? current.kind === 'unassigned' : input.getDeviceOwner(device) === pid
+    );
     const next = cur < 0 ? (dir > 0 ? 0 : choices.length - 1) : (cur + dir + choices.length) % choices.length;
     assign(choices[next].device);
   };
