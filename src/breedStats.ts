@@ -67,24 +67,24 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     speedMult: 265 / 260,
   },
   // Hana — Fluffy calico · precision spring sniper with softer melee
-  // Defaults: HP 95, Energy 105, Melee 19, Spring 19, Speed 265
+  // Defaults: HP 98, Energy 105, Melee 21, Spring 19, Speed 265
   hana: {
     badgeIcon: '🎯',
     archetype: 'Sniper',
-    hpMult: 0.95,
+    hpMult: 0.98,
     energyMult: 1.05,
-    meleeMult: 19 / 22,
+    meleeMult: 21 / 22,
     springMult: 19 / 15,
     speedMult: 265 / 260,
   },
   // Mocha — Maine Coon gentle giant · highest HP, heavy paw swipe and slowest gait
-  // Defaults: HP 120, Energy 110, Melee 25, Spring 13, Speed 225
+  // Defaults: HP 116, Energy 105, Melee 23, Spring 13, Speed 225
   mocha: {
     badgeIcon: '🛡',
     archetype: 'Heavy Giant',
-    hpMult: 1.2,
-    energyMult: 1.1,
-    meleeMult: 25 / 22,
+    hpMult: 1.16,
+    energyMult: 1.05,
+    meleeMult: 23 / 22,
     springMult: 13 / 15,
     speedMult: 225 / 260,
   },
@@ -110,14 +110,14 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     springMult: 14 / 15,
     speedMult: 245 / 260,
   },
-  // Didi — Slim Devon Rex pixie · fastest speedster & crafty ranged spring, lightest HP
-  // Defaults: HP 85, Energy 105, Melee 18, Spring 18, Speed 295
+  // Didi — Slim Devon Rex pixie · fastest speedster & crafty ranged spring, agile light frame
+  // Defaults: HP 92, Energy 105, Melee 20, Spring 18, Speed 295
   didi: {
     badgeIcon: '⚡',
     archetype: 'Speedster',
-    hpMult: 0.85,
+    hpMult: 0.92,
     energyMult: 1.05,
-    meleeMult: 18 / 22,
+    meleeMult: 20 / 22,
     springMult: 18 / 15,
     speedMult: 295 / 260,
   },

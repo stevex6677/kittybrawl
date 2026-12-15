@@ -295,6 +295,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'laserHookRadius', label: 'Red Dot Hook Radius', min: 80, max: 600, step: 10, unit: ' px' },
       { key: 'laserDotSpeed', label: 'Red Dot Speed', min: 200, max: 900, step: 10, unit: ' px/s' },
       { key: 'laserCrashDamage', label: 'Laser Wall-Crash Damage', min: 0, max: 40, step: 1 },
+      { key: 'laserEnergyDrainRate', label: 'Laser Chase Energy Drain', min: 0, max: 50, step: 1, unit: ' /s' },
       { key: 'laserStruggleTaps', label: 'Presses to Mash Free', min: 2, max: 30, step: 1 },
       { key: 'bunnyKickRange', label: 'Bunny Kick Pounce Range', min: 120, max: 420, step: 10, unit: ' px' },
       { key: 'bunnyKickDamage', label: 'Bunny Kick Total Damage', min: 10, max: 70, step: 2, unit: ' HP' },
@@ -309,7 +310,6 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'shadowCloneDamage', label: 'Shadow Clone Swipe Damage', min: 0, max: 30, step: 1, unit: ' HP' },
       { key: 'roombaDuration', label: 'Roomba Ride Duration', min: 4, max: 20, step: 0.5, unit: ' s' },
       { key: 'roombaSpeedMult', label: 'Roomba Fixed Speed (× Max Speed)', min: 1.0, max: 1.6, step: 0.05, unit: '×' },
-      { key: 'roombaBumpDamage', label: 'Roomba Bumper Ram Damage', min: 0, max: 25, step: 1, unit: ' HP' },
     ],
   },
   {

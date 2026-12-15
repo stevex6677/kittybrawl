@@ -239,6 +239,8 @@ export interface GameConfig {
   laserDotSpeed: number;
   /** Damage when a hooked cat crashes into a wall or solid furniture at full sprint */
   laserCrashDamage: number;
+  /** Energy drained per second from an enemy cat while chasing Hana's red dot */
+  laserEnergyDrainRate: number;
   /** Button presses needed to mash free of the dot */
   laserStruggleTaps: number;
   /** Coco's Bunny Kick: max pounce lock-on range to the closest opponent (px) */
@@ -267,8 +269,6 @@ export interface GameConfig {
   roombaDuration: number;
   /** Momo's Roomba Ride: fixed movement speed multiplier of Max Speed (ignores Energy & floor slows) */
   roombaSpeedMult: number;
-  /** Momo's Roomba Ride: bumper ram damage when colliding with an opponent at cruising speed */
-  roombaBumpDamage: number;
 
   // Map Bombs
   bombDamage: number;
@@ -625,8 +625,10 @@ export interface PlayerState {
   // Persistent Meowgic Tome: Healing Pack reserve (never expires until fully used)
   healPackRemaining: number;
   healPackMax: number;
-  /** True while the cat is sitting and licking itself to gradually heal HP */
+  /** True while the cat is grooming (itself or a teammate) to gradually heal HP */
   isHealing: boolean;
+  /** Teammate id currently being licked to heal, or null when self-grooming / not healing */
+  healTargetId: PlayerId | null;
   /** Advances continuously (~3.2 cycles/sec) while self-licking to drive grooming & face-wash animation */
   healPhase: number;
   /** Which front paw (-1 = left, +1 = right) is currently raised for self-grooming */

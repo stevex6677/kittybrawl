@@ -774,6 +774,9 @@ export class Overlay2DHud {
       const drain = Math.max(0, p.boundaryDamageTotal - this.prevBoundaryDamage[p.id]);
       this.prevBoundaryDamage[p.id] = p.boundaryDamageTotal;
       const lost = this.prevHp[p.id] - p.hp - peeLostNow - drain;
+      const beingLicked = engine.players.some(
+        (o) => o.isHealing && o.healTargetId === p.id
+      );
       if (lost > 0.01) {
         this.texts.push({
           worldX: p.pos.x,
@@ -802,7 +805,7 @@ export class Overlay2DHud {
         this.healAccum[p.id] = 0;
       } else if (lost < -0.001) {
         this.healAccum[p.id] += -lost;
-        const steadyHeal = p.isHealing || p.heaterWarmTimer > 0;
+        const steadyHeal = p.isHealing || beingLicked || p.heaterWarmTimer > 0;
         if (this.healAccum[p.id] >= 5 || (!steadyHeal && this.healAccum[p.id] >= 1)) {
           const shown = Math.round(this.healAccum[p.id]);
           this.healAccum[p.id] = Math.max(0, this.healAccum[p.id] - shown);
@@ -819,7 +822,7 @@ export class Overlay2DHud {
             });
           }
         }
-      } else if (!p.isHealing && p.heaterWarmTimer <= 0 && this.healAccum[p.id] >= 1) {
+      } else if (!p.isHealing && !beingLicked && p.heaterWarmTimer <= 0 && this.healAccum[p.id] >= 1) {
         const shown = Math.round(this.healAccum[p.id]);
         this.healAccum[p.id] = 0;
         if (shown > 0) {
@@ -854,14 +857,18 @@ export class Overlay2DHud {
         });
       }
 
-      // Cozy "PURR~" / "LICK~" bubbles while self-grooming with a Healing Pack
+      // Cozy "PURR~" / "LICK~" bubbles while grooming (self or a teammate) with a Healing Pack
       this.healWordCooldown[p.id] = Math.max(0, this.healWordCooldown[p.id] - simDt);
       if (p.isHealing && this.healWordCooldown[p.id] <= 0) {
         this.healWordCooldown[p.id] = 1.3 + Math.random() * 0.6;
+        const healTarget = p.healTargetId !== null ? engine.players[p.healTargetId] : null;
+        const bx = healTarget ? (p.pos.x + healTarget.pos.x) * 0.5 : p.pos.x;
+        const by = healTarget ? (p.pos.y + healTarget.pos.y) * 0.5 : p.pos.y;
+        const bz = healTarget ? Math.max(p.z, healTarget.z) : p.z;
         this.texts.push({
-          worldX: p.pos.x + (Math.random() - 0.5) * 18,
-          worldY: p.z + 64,
-          worldZ: p.pos.y,
+          worldX: bx + (Math.random() - 0.5) * 18,
+          worldY: bz + 64,
+          worldZ: by,
           vx: (Math.random() - 0.5) * 14,
           text: HEAL_WORDS[Math.floor(Math.random() * HEAL_WORDS.length)],
           color: '#34d399',

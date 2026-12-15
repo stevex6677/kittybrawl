@@ -165,8 +165,7 @@ export type HitCause =
   | 'slam'
   | 'bunny-kick'
   | 'laser-crash'
-  | 'shadow-clone'
-  | 'roomba';
+  | 'shadow-clone';
 
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
@@ -430,7 +429,15 @@ const IMPULSE_SMOOTH_TAU = 0.11;
  */
 const DRY_FRICTION_SPEED = 9;
 /** Hold Paw this long (with no food nearby and a Healing Pack) to start grooming */
-const PAW_GROOM_HOLD_TIME = 0.3;
+const PAW_GROOM_HOLD_TIME = 0.16;
+/** Max center-to-center distance (px) to start licking an injured teammate */
+const ALLY_GROOM_RANGE = 96;
+/** Slightly wider break distance (px) while already licking a teammate */
+const ALLY_GROOM_BREAK_RANGE = 112;
+/** Half-angle (rad) of the front facing cone for starting teammate licking (±65°) */
+const ALLY_GROOM_HALF_ANGLE = (65 * Math.PI) / 180;
+/** Max vertical elevation difference (px) allowed when licking a teammate */
+const ALLY_GROOM_MAX_Z_DIFF = 38;
 
 /** Per-cast scheduler for Milky's Hairball Storm */
 interface HairballStormState {
@@ -747,6 +754,7 @@ export class GameEngine {
       healPackRemaining: 0,
       healPackMax: this.config.tomeHealPackAmount,
       isHealing: false,
+      healTargetId: null,
       healPhase: 0,
       healGroomSide: id % 2 === 0 ? 1 : -1,
       healSoundTimer: 0,
@@ -943,8 +951,8 @@ export class GameEngine {
       this.koAnnounced[id] = false;
     }
     p.hp = clamped;
-    if (clamped <= 0 || clamped >= p.maxHp) {
-      p.isHealing = false;
+    if (clamped <= 0 || (clamped >= p.maxHp && p.healTargetId === null)) {
+      this.stopHealing(p);
     }
   }
 
@@ -1032,7 +1040,7 @@ export class GameEngine {
     p.shieldTimer = p.shieldDuration = 0;
     p.shieldBlockTimer = 0;
     p.healPackRemaining = 0;
-    p.isHealing = false;
+    this.stopHealing(p);
   }
 
   /** Test Mode helper: fills the selected cat's skill meter (if its breed has a skill). */
@@ -1328,9 +1336,12 @@ export class GameEngine {
     return this.getEnergyStatScale(p) * this.getZoomiesMultiplier(p);
   }
 
-  /** Nine Lives mitigates damage only. Knockback, grabs and other control still apply. */
+  /** Nine Lives and Milky's planted Hairball Storm brace mitigate incoming damage only (knockback/CC still apply). */
   private incomingDamage(p: PlayerState, damage: number): number {
-    return p.shieldTimer > 0 ? damage * 0.5 : damage;
+    let mult = 1;
+    if (p.shieldTimer > 0) mult *= 0.5;
+    if (p.skillActive === 'hairball-storm') mult *= HAIRBALL_STORM.damageTakenScale;
+    return damage * mult;
   }
 
   /** World-space position of a treat stick's tear-open puree tip. */
@@ -1946,7 +1957,7 @@ export class GameEngine {
           p.meleePhase = 'idle';
           p.meleePhaseTimer = 0;
           p.isEating = false;
-          p.isHealing = false;
+          this.stopHealing(p);
           p.bunnyGrabbedBy = null;
           p.laserHookedBy = null;
           p.vel.x = 0;
@@ -2285,7 +2296,7 @@ export class GameEngine {
     let isHealing = false;
     let eatingTarget: ReturnType<GameEngine['resolvePlayerEating']> = null;
     if (casting) {
-      p.isHealing = false;
+      this.stopHealing(p);
       p.isEating = false;
       p.eatingTreatId = null;
       p.eatingFeeder = false;
@@ -2657,7 +2668,7 @@ export class GameEngine {
       : 0;
 
     // Tile speed only affects running. Jump trajectories and dash exit speed stay unchanged.
-    const slick = slippery(this.arena, p) && !ridingRoomba;
+    const slick = slippery(this.arena, p);
     const effectiveMaxSpeed = slick ? baseMoveSpeed * BATH.tileSpeedScale : baseMoveSpeed;
     const gestureTargetSpeed =
       frame.gestureMoveSpeed !== undefined
@@ -3653,7 +3664,7 @@ export class GameEngine {
     p.knockbackVel.y = 0;
     p.facingAngle = Math.atan2(dirY, dirX);
     p.isEating = false;
-    p.isHealing = false;
+    this.stopHealing(p);
 
     if (ts.progress >= 1) {
       const exitMouth = ts.fromEnd === 'a' ? tunnel.b : tunnel.a;
@@ -3878,7 +3889,7 @@ export class GameEngine {
           p.vel.y = airVy;
           p.dashTimer = 0;
           p.isEating = false;
-          p.isHealing = false;
+          this.stopHealing(p);
           p.trampolineCooldown = 0.4;
           p.facingAngle = Math.atan2(airVy, airVx);
 
@@ -3892,11 +3903,68 @@ export class GameEngine {
     }
   }
 
+  /** Cleanly stops self-grooming or teammate-licking without wasting remaining pack charge. */
+  private stopHealing(p: PlayerState, resetHold = false): void {
+    p.isHealing = false;
+    p.healTargetId = null;
+    if (resetHold) p.pawHoldTimer = 0;
+  }
+
+  /** Checks whether `ally` is a valid living, injured teammate within grooming reach & LOS. */
+  private isValidHealTeammate(
+    healer: PlayerState,
+    ally: PlayerState,
+    maxRange: number,
+    checkCone: boolean
+  ): boolean {
+    if (ally.id === healer.id || this.areEnemies(healer, ally)) return false;
+    if (ally.hp <= 0 || ally.hp >= ally.maxHp - 0.01) return false;
+    if (ally.tunnelState || ally.bunnyGrabbedBy !== null) return false;
+    if (Math.abs(ally.z - healer.z) > ALLY_GROOM_MAX_Z_DIFF) return false;
+    const dx = ally.pos.x - healer.pos.x;
+    const dy = ally.pos.y - healer.pos.y;
+    const d = Math.hypot(dx, dy);
+    if (d > maxRange) return false;
+    if (checkCone && d > 8) {
+      const ang = Math.atan2(dy, dx);
+      if (Math.abs(normalizeAngle(ang - healer.facingAngle)) > ALLY_GROOM_HALF_ANGLE) {
+        return false;
+      }
+    }
+    if (
+      this.arena.obstacles.some(
+        (obs) => !obs.jumpable && segmentIntersectsRect(healer.pos, ally.pos, obs)
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  /** Finds the closest injured teammate in front of `healer` within ALLY_GROOM_RANGE & facing cone. */
+  private findHealTeammateTarget(healer: PlayerState): PlayerState | null {
+    let best: PlayerState | null = null;
+    let bestDistSq = Infinity;
+    for (const ally of this.players) {
+      if (!this.isValidHealTeammate(healer, ally, ALLY_GROOM_RANGE, true)) continue;
+      const dx = ally.pos.x - healer.pos.x;
+      const dy = ally.pos.y - healer.pos.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        best = ally;
+      }
+    }
+    return best;
+  }
+
   /**
-   * Resolves Healing Pack self-grooming & gradual HP recovery (5 HP/s by default).
-   * - Holding Paw (with no food in reach) while grounded with pack charge starts grooming.
-   * - Releasing Paw, moving, jumping, dashing, attacking, taking damage, reaching max HP,
-   *   or exhausting the pack stops grooming cleanly without wasting remaining charge.
+   * Resolves Healing Pack grooming & gradual HP recovery (7 HP/s by default).
+   * - Holding Paw (with no food in reach) while grounded with pack charge starts grooming:
+   *   if an injured teammate is within range in front of the cat, licks the teammate;
+   *   otherwise sits and grooms itself.
+   * - Releasing Paw, moving, jumping, dashing, attacking, taking damage, target leaving reach,
+   *   reaching max HP, or exhausting the pack stops grooming cleanly without wasting charge.
    */
   private resolvePlayerHealing(
     p: PlayerState,
@@ -3929,17 +3997,27 @@ export class GameEngine {
         wantsMoveOrAction ||
         p.healPackRemaining <= 0.01
       ) {
-        p.isHealing = false;
+        this.stopHealing(p, true);
         return false;
+      }
+      if (p.healTargetId !== null) {
+        const ally = this.players[p.healTargetId];
+        if (!ally || !this.isValidHealTeammate(p, ally, ALLY_GROOM_BREAK_RANGE, false)) {
+          this.stopHealing(p, true);
+          return false;
+        }
       }
     } else {
       // Holding Paw with nothing to eat: groom only if there's a Healing Pack (silently ignored otherwise)
       if (!frame.meleeHeld || p.pawHoldTimer < PAW_GROOM_HOLD_TIME) return false;
-      if (p.hp <= 0 || !grounded || p.dashTimer > 0 || p.hurtFlashTimer > 0.04) {
+      if (p.hp <= 0 || !grounded || p.dashTimer > 0 || p.hurtFlashTimer > 0.04 || wantsMoveOrAction) {
         return false;
       }
       if (p.healPackRemaining <= 0.01) return false;
-      if (p.hp >= p.maxHp - 0.01) {
+
+      // Prioritize an injured teammate in front within grooming range & cone (even if healer is full HP!)
+      const allyTarget = this.findHealTeammateTarget(p);
+      if (!allyTarget && p.hp >= p.maxHp - 0.01) {
         p.hp = p.maxHp;
         if (p.healNoticeCooldown <= 0) {
           p.healNoticeCooldown = 1.25;
@@ -3957,8 +4035,9 @@ export class GameEngine {
         return false;
       }
 
-      // Begin self-licking healing! Cancel any treat eating cleanly.
+      // Begin grooming (teammate or self)! Cancel any treat eating cleanly.
       p.isHealing = true;
+      p.healTargetId = allyTarget ? allyTarget.id : null;
       p.isEating = false;
       p.eatingTreatId = null;
       p.eatingFeeder = false;
@@ -3969,14 +4048,31 @@ export class GameEngine {
       p.healParticleTimer = 0.04;
     }
 
-    // Active self-licking HP restoration (default 5 HP/s, 1:1 from healPackRemaining)
+    const target = p.healTargetId !== null ? this.players[p.healTargetId] : p;
+    if (!target) {
+      this.stopHealing(p, true);
+      return false;
+    }
+
+    // Keep facing the teammate smoothly while licking them
+    if (target !== p) {
+      const dx = target.pos.x - p.pos.x;
+      const dy = target.pos.y - p.pos.y;
+      if (Math.hypot(dx, dy) > 1) {
+        const targetAngle = Math.atan2(dy, dx);
+        const diff = normalizeAngle(targetAngle - p.facingAngle);
+        p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, dt * 16));
+      }
+    }
+
+    // Active grooming HP restoration (default 7 HP/s, 1:1 from healer's healPackRemaining)
     const healRate = Math.max(1, this.config.tomeHealRate);
-    const roomLeft = Math.max(0, p.maxHp - p.hp);
+    const roomLeft = Math.max(0, target.maxHp - target.hp);
     const healed = Math.min(healRate * dt, roomLeft, p.healPackRemaining);
-    p.hp = Math.min(p.maxHp, p.hp + healed);
+    target.hp = Math.min(target.maxHp, target.hp + healed);
     p.healPackRemaining = Math.max(0, p.healPackRemaining - healed);
 
-    // Smooth grooming cadence (~2.8 beats/sec: 3 rhythmic paw licks + 1 face/cheek wash)
+    // Smooth grooming cadence (~2.8 beats/sec)
     p.healPhase += dt * 2.8;
 
     // Gentle rhythmic grooming lick + soothing purr chime
@@ -3985,7 +4081,7 @@ export class GameEngine {
       this.sounds.onHealLick?.(this.soundAt(p.pos, p));
     }
 
-    // Soft rising emerald-mint & warm blush healing sparkles around the cat
+    // Soft rising emerald-mint & warm blush healing sparkles around the healed cat
     if (p.healParticleTimer <= 0) {
       p.healParticleTimer = 0.15;
       const healColors = ['#34d399', '#6ee7b7', '#a7f3d0', '#fbcfe8'];
@@ -3993,10 +4089,10 @@ export class GameEngine {
       const rad = 8 + Math.random() * 14;
       this.particles.push({
         pos: {
-          x: p.pos.x + Math.cos(ang) * rad,
-          y: p.pos.y + Math.sin(ang) * rad,
+          x: target.pos.x + Math.cos(ang) * rad,
+          y: target.pos.y + Math.sin(ang) * rad,
         },
-        z: p.z + 10 + Math.random() * 18,
+        z: target.z + 10 + Math.random() * 18,
         vel: {
           x: Math.cos(ang) * 18 + (Math.random() - 0.5) * 16,
           y: Math.sin(ang) * 18 + (Math.random() - 0.5) * 16,
@@ -4007,15 +4103,35 @@ export class GameEngine {
         timer: 0,
         duration: 0.42 + Math.random() * 0.2,
       });
+      // When licking a teammate, emit an extra soft sparkle bridging healer -> teammate
+      if (target !== p) {
+        const mix = 0.35 + Math.random() * 0.35;
+        this.particles.push({
+          pos: {
+            x: p.pos.x + (target.pos.x - p.pos.x) * mix + (Math.random() - 0.5) * 8,
+            y: p.pos.y + (target.pos.y - p.pos.y) * mix + (Math.random() - 0.5) * 8,
+          },
+          z: p.z + (target.z - p.z) * mix + 14 + Math.random() * 8,
+          vel: {
+            x: (target.pos.x - p.pos.x) * 0.55 + (Math.random() - 0.5) * 14,
+            y: (target.pos.y - p.pos.y) * 0.55 + (Math.random() - 0.5) * 14,
+          },
+          radius: 2.4 + Math.random() * 1.6,
+          color: Math.random() < 0.45 ? '#fbcfe8' : '#6ee7b7',
+          alpha: 0.88,
+          timer: 0,
+          duration: 0.36 + Math.random() * 0.16,
+        });
+      }
     }
 
-    // Auto-stop without wasting remaining charge when HP hits max or pack runs out
+    // Auto-stop without wasting remaining charge when target HP hits max or pack runs out
     if (p.healPackRemaining <= 0.01) {
       p.healPackRemaining = 0;
-      p.isHealing = false;
+      this.stopHealing(p, true);
       this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
-      this.spawnBurstParticles(p.pos, '#34d399', 12, 165, p.z + 18);
-      this.spawnBurstParticles(p.pos, '#d1fae5', 8, 125, p.z + 20);
+      this.spawnBurstParticles(target.pos, '#34d399', 12, 165, target.z + 18);
+      this.spawnBurstParticles(target.pos, '#d1fae5', 8, 125, target.z + 20);
       this.foodNoticeEvents.push({
         id: this.nextEntityId++,
         playerId: p.id,
@@ -4026,16 +4142,16 @@ export class GameEngine {
         timer: 0,
         duration: 1.0,
       });
-    } else if (p.hp >= p.maxHp - 0.01) {
-      p.hp = p.maxHp;
-      p.isHealing = false;
-      this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
-      this.spawnBurstParticles(p.pos, '#6ee7b7', 10, 155, p.z + 18);
+    } else if (target.hp >= target.maxHp - 0.01) {
+      target.hp = target.maxHp;
+      this.stopHealing(p, true);
+      this.sounds.onHealFinish?.(this.soundAt(target.pos, target));
+      this.spawnBurstParticles(target.pos, '#6ee7b7', 10, 155, target.z + 18);
       this.foodNoticeEvents.push({
         id: this.nextEntityId++,
-        playerId: p.id,
-        pos: { x: p.pos.x, y: p.pos.y },
-        z: p.z,
+        playerId: target.id,
+        pos: { x: target.pos.x, y: target.pos.y },
+        z: target.z,
         text: 'FULL HP!',
         kind: 'finished',
         timer: 0,
@@ -5628,7 +5744,7 @@ export class GameEngine {
     p.skillMeter = 0;
     p.skillChargeTimer = 0;
     p.skillPending = false;
-    p.isHealing = false;
+    this.stopHealing(p);
     p.isEating = false;
     p.eatingTreatId = null;
     p.eatingFeeder = false;
@@ -5857,7 +5973,7 @@ export class GameEngine {
       id: this.nextEntityId++,
       pos: { x: hb.pos.x, y: hb.pos.y },
       z: hb.landZ,
-      radius: (hb.mega ? 48 : 24) * (0.85 + hb.seed * 0.3),
+      radius: hb.radius * 0.86 * (0.85 + hb.seed * 0.3),
       timer: 0,
       duration: H.splatDuration,
       seed: hb.seed,
@@ -6219,6 +6335,7 @@ export class GameEngine {
       fakeState.dashTimer = 0;
       fakeState.isEating = false;
       fakeState.isHealing = false;
+      fakeState.healTargetId = null;
       if (opp && opp.hp > 0) {
         fakeState.facingAngle = Math.atan2(opp.pos.y - slotPos.pos.y, opp.pos.x - slotPos.pos.x);
       }
@@ -6930,7 +7047,7 @@ export class GameEngine {
     o.isEating = false;
     o.eatingTreatId = null;
     o.eatingFeeder = false;
-    o.isHealing = false;
+    this.stopHealing(o);
     o.springHoldTime = 0;
     o.springAim = null;
     this.clearAimState(o);
@@ -6994,6 +7111,24 @@ export class GameEngine {
     if (p.laserStruggle >= 1) {
       this.unhookLaser(p, true);
       return NEUTRAL_FRAME;
+    }
+
+    // Chasing the red dot relentlessly exhausts the hooked cat's Energy
+    const drainRate = Math.max(0, this.config.laserEnergyDrainRate);
+    if (drainRate > 0 && p.energy > 0) {
+      p.energy = Math.max(0, p.energy - drainRate * dt);
+      if (Math.random() < dt * 5.5) {
+        this.particles.push({
+          pos: { x: p.pos.x + (Math.random() - 0.5) * 14, y: p.pos.y + (Math.random() - 0.5) * 14 },
+          z: p.z + 28,
+          vel: { x: (Math.random() - 0.5) * 55, y: (Math.random() - 0.5) * 55 },
+          radius: 2.2,
+          color: '#bae6fd',
+          alpha: 0.75,
+          timer: 0,
+          duration: 0.3,
+        });
+      }
     }
 
     // Seeing stars after a crash
@@ -7307,7 +7442,7 @@ export class GameEngine {
           caught.isEating = false;
           caught.eatingTreatId = null;
           caught.eatingFeeder = false;
-          caught.isHealing = false;
+          this.stopHealing(caught);
           caught.springHoldTime = 0;
           caught.springAim = null;
           this.clearAimState(caught);
@@ -7680,7 +7815,7 @@ export class GameEngine {
       if (this.peeStingTimer[p.id] <= 0) {
         this.peeStingTimer[p.id] = SCARE_PEE.stingInterval;
         p.hurtFlashTimer = Math.max(p.hurtFlashTimer, 0.07);
-        p.isHealing = false;
+        this.stopHealing(p, true);
         this.spawnBurstParticles(p.pos, '#f3d34a', 5, 110, p.z + 3);
         this.spawnBurstParticles(p.pos, '#fff2a6', 3, 80, p.z + 3);
         this.sounds.onPeeSquelch?.(this.soundAt(p.pos, p));
@@ -7768,8 +7903,21 @@ export class GameEngine {
     }
 
     target.hp = Math.max(0, target.hp - this.incomingDamage(target, damage));
-    target.isHealing = false;
-    target.pawHoldTimer = 0;
+    // Taking a hit from another cat snaps a hooked victim out of Hana's red dot trance
+    if (cause !== 'laser-crash' && target.hp > 0) {
+      if (target.laserHookedBy !== null) {
+        const hunter = this.players[target.laserHookedBy];
+        const remLaser =
+          hunter && hunter.skillActive === 'laser-pointer'
+            ? Math.max(LASER_POINTER.immuneTime, hunter.skillDuration - hunter.skillTimer + 0.1)
+            : LASER_POINTER.immuneTime;
+        this.unhookLaser(target, true);
+        target.laserImmuneTimer = Math.max(target.laserImmuneTimer, remLaser);
+      } else if (target.laserLostTimer > 0) {
+        target.laserLostTimer = 0;
+      }
+    }
+    this.stopHealing(target, true);
     target.hurtFlashTimer = 0.16;
     target.vel.x += knockbackX;
     target.vel.y += knockbackY;
@@ -7865,7 +8013,7 @@ export class GameEngine {
             p1.vel.y -= ny * impulse * w1;
           }
 
-          // Roomba Bumper Ram: colliding with an opponent while cruising deals light bump damage + knockback
+          // Roomba Bumper Bonk: colliding with an opponent while cruising pushes them aside (zero damage)
           const tryRoombaBump = (rider: PlayerState, opp: PlayerState, dirX: number, dirY: number) => {
             if (rider.skillActive !== 'roomba-ride' || isPlantedNow(rider) || opp.hp <= 0 || !this.areEnemies(rider, opp)) return;
             const speed = Math.hypot(rider.vel.x, rider.vel.y);
@@ -7876,12 +8024,19 @@ export class GameEngine {
             rider.roombaBumpCount += 1;
             rider.roombaBumpAge = 0;
 
-            const dmg = Math.max(0, this.config.roombaBumpDamage);
-            const kb = ROOMBA_RIDE.bumpKnockback;
             if (!isPlantedNow(opp)) {
-              opp.hitstunTimer = Math.max(opp.hitstunTimer, ROOMBA_RIDE.bumpStun);
+              const kbScale =
+                opp.skillActive === 'scratcher-rampage'
+                  ? SCRATCHER_RAMPAGE.knockbackTaken
+                  : opp.skillActive === 'roomba-ride'
+                    ? ROOMBA_RIDE.knockbackTaken
+                    : 1;
+              const kb = ROOMBA_RIDE.bumpKnockback * kbScale;
+              opp.vel.x += dirX * kb;
+              opp.vel.y += dirY * kb;
+              opp.knockbackVel.x += dirX * kb;
+              opp.knockbackVel.y += dirY * kb;
             }
-            this.damagePlayer(opp, dmg, dirX * kb, dirY * kb, 'roomba', rider);
             const mid = { x: (rider.pos.x + opp.pos.x) * 0.5, y: (rider.pos.y + opp.pos.y) * 0.5 };
             this.sounds.onRoombaBump?.(this.soundAt(mid, rider), true);
             this.spawnBurstParticles(mid, '#38f2d8', 9, 220, rider.z + 10);
@@ -10092,6 +10247,7 @@ export class GameEngine {
       p.hp < p.maxHp - 0.05
     ) {
       p.isHealing = true;
+      p.healTargetId = null;
       p.healPhase += dt * 3.2;
       const healGain = Math.min(this.config.tomeHealRate * dt, p.healPackRemaining, p.maxHp - p.hp);
       p.hp = Math.min(p.maxHp, p.hp + healGain);
@@ -10105,7 +10261,7 @@ export class GameEngine {
         this.spawnBurstParticles(p.pos, '#34d399', 3, 60, p.z + 18);
       }
     } else {
-      p.isHealing = false;
+      this.stopHealing(p);
     }
 
     // 5. Role-specific controls: Driver (boat-relative) vs Gunner (forward-cone water cannon)
