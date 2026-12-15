@@ -1,0 +1,60 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] crisp winter jazz caper with sparkling glockenspiel, light sleigh bells and bouncy upright bass",
+        "durationMs": 15000,
+        "styles": [
+          "sleigh bells",
+          "glockenspiel",
+          "winter jazz",
+          "bouncy",
+          "mischievous"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet skips through a cheeky snowy caper melody with shimmering glockenspiel and brushed drums",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet melody",
+          "playful winter swing",
+          "crisp"
+        ]
+      },
+      {
+        "text": "[Theme B] pizzicato strings and glockenspiel trade quick snowy chase phrases over steady sleigh bell rhythm",
+        "durationMs": 25000,
+        "styles": [
+          "call and response",
+          "snowball chase",
+          "playful"
+        ]
+      },
+      {
+        "text": "[Breakdown and return] bouncy walking bass and frosty sleigh bells break leading seamlessly back to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "bass break",
+          "sleigh bells",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 9642
+  },
+  "generatedAt": "2026-12-15T07:50:56.624Z"
+}

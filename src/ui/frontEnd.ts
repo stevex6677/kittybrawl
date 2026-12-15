@@ -284,9 +284,9 @@ export class FrontEnd {
     const { engine, input, menu } = this.deps;
     if (menu.isOpen()) menu.close();
     this.resultsAt = 0;
+    engine.paused = true;
     engine.setRandomArenaRotation(null);
     engine.resetRound(true);
-    engine.paused = true;
     input.inputBlocked = true;
     this.showScreen('main');
   }
@@ -2316,8 +2316,8 @@ export class FrontEnd {
   }
 
   private startMatch(): void {
-    this.deps.engine.resetRound(true);
     this.enterArena();
+    this.deps.engine.resetRound(true);
   }
 
   private enterArena(): void {
@@ -2430,8 +2430,8 @@ export class FrontEnd {
 
   private rematch(): void {
     const { engine, input } = this.deps;
-    engine.nextRound(true);
     engine.paused = false;
+    engine.nextRound(true);
     input.inputBlocked = false;
     this.resultsAt = 0;
     this.showScreen('none');

@@ -1,0 +1,61 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] midnight pillow-fight frenzy: sparkling celesta, urgent pizzicato strings, full drums and punchy muted brass",
+        "durationMs": 15000,
+        "styles": [
+          "celesta",
+          "full drum kit",
+          "muted brass stabs",
+          "urgent",
+          "mischievous",
+          "midnight chase"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet and muted trumpet play the sneaky midnight melody over driving swing drums and shimmering celesta",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet and muted trumpet",
+          "driving swing",
+          "intense"
+        ]
+      },
+      {
+        "text": "[Theme B] fast playful duel between brass stabs, celesta runs and brisk tom fills, cartoon pillow fight chaos",
+        "durationMs": 25000,
+        "styles": [
+          "frantic chase",
+          "brass hits",
+          "tom fills"
+        ]
+      },
+      {
+        "text": "[Climax and return] snappy brushed-to-stick drum break with brass punches returning seamlessly to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "drum break",
+          "climax",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 7429
+  },
+  "generatedAt": "2026-12-15T07:50:32.247Z"
+}

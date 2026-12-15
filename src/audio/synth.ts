@@ -164,6 +164,112 @@ export const synth = {
     noiseBurst(ctx, out, 0.02, 'highpass', 3000, 2000, 0.03);
   },
 
+  /** Crisp bright UI confirm fanfare (also fallback for Title Screen before stingers load) */
+  uiConfirm(ctx: AudioContext, out: Out): void {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+      tone(ctx, out, 'triangle', f, f * 1.02, 0.22, 0.09, i * 0.055)
+    );
+  },
+
+  /** Soft toggle flip for checkboxes / switches */
+  uiToggle(ctx: AudioContext, out: Out, on: boolean): void {
+    tone(ctx, out, 'sine', on ? 620 : 880, on ? 980 : 540, 0.055, 0.07);
+  },
+
+  /** Metallic pan or soft plush pillow melee swing */
+  itemMelee(ctx: AudioContext, out: Out, kind: 'pan' | 'pillow'): void {
+    if (kind === 'pan') {
+      noiseBurst(ctx, out, 0.16, 'bandpass', 720, 320, 0.2, 1.0);
+      tone(ctx, out, 'triangle', 420, 260, 0.12, 0.09);
+    } else {
+      noiseBurst(ctx, out, 0.19, 'lowpass', 680, 210, 0.22, 0.8);
+      tone(ctx, out, 'sine', 220, 110, 0.12, 0.08);
+    }
+  },
+
+  /** Picking up a kitchen / bedroom / bath / playground prop */
+  itemPickup(ctx: AudioContext, out: Out, kind: string): void {
+    if (kind === 'pillow') {
+      noiseBurst(ctx, out, 0.09, 'lowpass', 750, 300, 0.12, 1.0);
+      tone(ctx, out, 'sine', 240, 360, 0.07, 0.06);
+    } else if (kind === 'pan' || kind === 'can') {
+      tone(ctx, out, 'triangle', 760, 1080, 0.08, 0.09);
+      tone(ctx, out, 'sine', 1320, 1180, 0.06, 0.05, 0.015);
+    } else if (kind === 'dryer') {
+      noiseBurst(ctx, out, 0.04, 'highpass', 2200, 1400, 0.1, 1.4);
+      tone(ctx, out, 'triangle', 480, 680, 0.07, 0.08);
+    } else {
+      // Ceramic plate / bowl clink
+      tone(ctx, out, 'sine', 1560, 1840, 0.075, 0.08);
+      tone(ctx, out, 'triangle', 980, 1120, 0.06, 0.05, 0.01);
+    }
+  },
+
+  /** Throwing a kitchen / bedroom / playground prop */
+  itemThrow(ctx: AudioContext, out: Out, kind: string): void {
+    if (kind === 'pillow') {
+      noiseBurst(ctx, out, 0.16, 'lowpass', 900, 280, 0.18, 0.9);
+      tone(ctx, out, 'sine', 280, 150, 0.11, 0.07);
+    } else if (kind === 'pan' || kind === 'can') {
+      noiseBurst(ctx, out, 0.14, 'bandpass', 1100, 480, 0.16, 1.1);
+      tone(ctx, out, 'triangle', 560, 290, 0.1, 0.08);
+    } else {
+      // Ceramic dish frisbee whoosh
+      noiseBurst(ctx, out, 0.13, 'bandpass', 1800, 700, 0.16, 1.2);
+      tone(ctx, out, 'sine', 740, 420, 0.08, 0.06);
+    }
+  },
+
+  /** Water gun refill bubble pop at a bathroom water source */
+  waterRefill(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 420, 860, 0.085, 0.09);
+    noiseBurst(ctx, out, 0.06, 'bandpass', 1400, 2600, 0.06, 1.5, 0.01);
+  },
+
+  /** Fluffy poof chime when a bathroom hair dryer finishes drying a wet cat */
+  dryerFluff(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.16, 'bandpass', 1200, 2400, 0.1, 1.0);
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+      tone(ctx, out, 'sine', f, f * 1.03, 0.16, 0.065, i * 0.035)
+    );
+  },
+
+  /** Dropping or running out of battery on a bathroom hair dryer */
+  dryerDrop(ctx: AudioContext, out: Out, depleted: boolean): void {
+    if (depleted) {
+      tone(ctx, out, 'triangle', 420, 120, 0.24, 0.1);
+      noiseBurst(ctx, out, 0.14, 'bandpass', 1400, 400, 0.09, 1.2);
+    } else {
+      tone(ctx, out, 'triangle', 320, 160, 0.09, 0.1);
+      noiseBurst(ctx, out, 0.06, 'lowpass', 1100, 380, 0.08, 1.2);
+    }
+  },
+
+  /** Soft icy shiver tinkle in Snowy Backyard */
+  snowChill(ctx: AudioContext, out: Out): void {
+    [1760, 2093, 2349].forEach((f, i) =>
+      tone(ctx, out, 'sine', f, f * 0.96, 0.11, 0.035, i * 0.04)
+    );
+  },
+
+  /** Gentle cozy warmth steam sigh in Snowy Backyard */
+  snowWarm(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.2, 'bandpass', 900, 1600, 0.045, 1.2);
+    tone(ctx, out, 'sine', 440, 554.37, 0.15, 0.035, 0.02);
+  },
+
+  /** Hollow plastic kayak hull bump against another boat or reef/dock */
+  kayakBump(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'triangle', 190, 82, 0.13, 0.18);
+    noiseBurst(ctx, out, 0.11, 'bandpass', 850, 320, 0.14, 1.0);
+  },
+
+  /** Soft wooden knock hint when trying to slam a Treehouse seesaw from ground level */
+  seesawHint(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'triangle', 260, 180, 0.08, 0.1);
+    tone(ctx, out, 'triangle', 210, 140, 0.09, 0.08, 0.07);
+  },
+
   /** Soft gentle drop/sparkle when a cat treat stick spawns on the floor */
   treatSpawn(ctx: AudioContext, out: Out): void {
     tone(ctx, out, 'sine', 540, 820, 0.09, 0.06);

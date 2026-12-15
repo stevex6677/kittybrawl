@@ -1,0 +1,61 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] high-energy nautical swing big band kicks in with driving accordion, ukulele, full drum kit and brass stabs",
+        "durationMs": 15000,
+        "styles": [
+          "nautical big band swing",
+          "accordion",
+          "ukulele",
+          "full drum kit",
+          "brass stabs",
+          "urgent"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet, accordion and muted trumpet charge through the sea-shanty melody over driving swing",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet and muted trumpet",
+          "driving swing",
+          "intense"
+        ]
+      },
+      {
+        "text": "[Theme B] frantic splashy call and response between brass hits, rapid accordion runs and rolling tom fills",
+        "durationMs": 25000,
+        "styles": [
+          "frantic chase",
+          "brass hits",
+          "tom fills"
+        ]
+      },
+      {
+        "text": "[Climax and return] punchy drum break with bold brass shouts snapping cleanly back to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "drum break",
+          "climax",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 2186
+  },
+  "generatedAt": "2026-12-15T07:51:34.386Z"
+}

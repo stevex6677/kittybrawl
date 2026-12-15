@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "A sudden drenching splash of cold garden hose water soaking a startled cat, close-up, dry studio recording, no background noise, no music",
+  "durationSeconds": 0.7,
+  "generatedAt": "2026-12-15T07:47:44.887Z"
+}

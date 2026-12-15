@@ -182,8 +182,8 @@ export class PauseMenu {
     });
     byId('btn-restart').addEventListener('click', () => {
       this.confirm('Restart round?', 'Current round progress will be lost. Scores stay the same.', 'Restart', () => {
-        engine.resetRound(false);
         this.close();
+        engine.resetRound(false);
       });
     });
     byId('btn-quit-main').addEventListener('click', () => {

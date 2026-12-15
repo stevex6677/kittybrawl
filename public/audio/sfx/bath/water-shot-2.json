@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "A toy water blaster shooting a snappy burst of water spray, crisp wet squirt, close-up, dry studio recording, no background noise, no music",
+  "durationSeconds": 0.5,
+  "generatedAt": "2026-12-15T07:47:37.166Z"
+}

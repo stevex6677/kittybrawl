@@ -1,0 +1,60 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] sneaky nighttime celesta and music-box motif over tiptoeing pizzicato strings and soft walking bass",
+        "durationMs": 15000,
+        "styles": [
+          "celesta",
+          "sneaky lullaby",
+          "pizzicato strings",
+          "tiptoeing",
+          "mischievous"
+        ]
+      },
+      {
+        "text": "[Theme A] hushed playful clarinet plays a midnight mischief melody with sparkling celesta and soft brushes",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet melody",
+          "cozy night jazz",
+          "whimsical"
+        ]
+      },
+      {
+        "text": "[Theme B] pizzicato strings and celesta chase each other playfully like cats sneaking across pillows at midnight",
+        "durationMs": 25000,
+        "styles": [
+          "call and response",
+          "playful chase",
+          "celesta"
+        ]
+      },
+      {
+        "text": "[Breakdown and return] gentle tiptoeing bass and music-box turnaround returning seamlessly to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "bass break",
+          "tiptoeing",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 7429
+  },
+  "generatedAt": "2026-12-15T07:50:24.478Z"
+}

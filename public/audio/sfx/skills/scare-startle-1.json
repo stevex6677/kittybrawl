@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "A cartoon startled cat leaping straight up in fright with a springy boing and tiny squeaky yelp, close-up, dry studio recording, no background noise, no music",
+  "durationSeconds": 0.6,
+  "generatedAt": "2026-12-15T07:48:05.997Z"
+}

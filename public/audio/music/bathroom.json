@@ -1,0 +1,60 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] bubbly playful funk groove with bouncy staccato bass, quirky clavinet and light splashy hi-hats",
+        "durationMs": 15000,
+        "styles": [
+          "bubbly funk",
+          "clavinet",
+          "bouncy bass",
+          "quirky",
+          "mischievous"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet dances a sneaky slippery funk melody over groovy clavinet comping and crisp rimshots",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet melody",
+          "playful funk",
+          "slippery groove"
+        ]
+      },
+      {
+        "text": "[Theme B] pizzicato strings and bouncy wah-clavinet trade bubbly cartoon chase motifs",
+        "durationMs": 25000,
+        "styles": [
+          "call and response",
+          "bubbly",
+          "playful chase"
+        ]
+      },
+      {
+        "text": "[Breakdown and return] funky bass bounce and light finger-snap percussion leading seamlessly back to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "funky bass",
+          "build",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 6314
+  },
+  "generatedAt": "2026-12-15T07:50:10.510Z"
+}

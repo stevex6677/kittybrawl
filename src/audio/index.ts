@@ -8,7 +8,7 @@
  * loading falls back to a code-made sound from ./synth, so the game is never silent.
  */
 import type { GameEngine, HitCause, SoundEvent, SoundHooks } from '../engine';
-import type { CatBuffKind, PlayerId, PushablePropKind } from '../types';
+import type { CatBuffKind, KitchenKind, PlayerId, PushablePropKind } from '../types';
 import { AudioLibrary } from './library';
 import { MusicLoop } from './music';
 import { synth } from './synth';
@@ -31,14 +31,14 @@ const DEFAULT_VOLUMES: AudioVolumes = { master: 0.9, music: 0.55, sfx: 0.8, voic
 /** Per-arena floor surface, music track and ambience loop */
 const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: string }> = {
   courtyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
-  bathroom: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
+  bathroom: { surface: 'wet-tile', music: 'bathroom', ambience: 'bathroom' },
   kitchen: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
-  playground: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
-  bedroom: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
-  backyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
-  'snow-backyard': { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
-  waterpark: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
-  treehouse: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
+  playground: { surface: 'carpet', music: 'playground', ambience: 'playground' },
+  bedroom: { surface: 'wood', music: 'bedroom', ambience: 'bedroom' },
+  backyard: { surface: 'grass', music: 'backyard', ambience: 'backyard' },
+  'snow-backyard': { surface: 'snow', music: 'snow-backyard', ambience: 'snow-backyard' },
+  waterpark: { surface: 'planks', music: 'waterpark', ambience: 'waterpark' },
+  treehouse: { surface: 'planks', music: 'treehouse', ambience: 'treehouse' },
 };
 const FALLBACK_MUSIC = 'living-room';
 
@@ -85,11 +85,18 @@ export class SoundEffects implements SoundHooks {
 
   private active = new Map<string, AudioBufferSourceNode[]>();
   private voiceCooldown = new Map<string, number>();
+  private sfxCooldown = new Map<string, number>();
+
+  private activeStingers: { src: AudioBufferSourceNode; gain: GainNode }[] = [];
+  private stingerTimers: number[] = [];
 
   private music: MusicLoop | null = null;
   private musicWanted: string | null = null;
+  private musicGen = 0;
+  private musicHoldUntil = 0;
   private ambience: MusicLoop | null = null;
   private ambienceWanted: string | null = null;
+  private ambienceGen = 0;
   private arenaId = '';
   private roundLive = false;
 
@@ -104,11 +111,19 @@ export class SoundEffects implements SoundHooks {
     for (const ev of ['pointerdown', 'keydown', 'touchstart']) {
       window.addEventListener(ev, unlock, { capture: true });
     }
-    // Interface click on any button
+    // Interface click on any button, plus crisp toggle feedback on checkboxes
     document.addEventListener(
       'click',
       (e) => {
         if ((e.target as HTMLElement | null)?.closest?.('button')) this.uiClick();
+      },
+      { capture: true }
+    );
+    document.addEventListener(
+      'change',
+      (e) => {
+        const el = e.target as HTMLInputElement | null;
+        if (el?.tagName === 'INPUT' && el.type === 'checkbox') this.uiToggle(el.checked);
       },
       { capture: true }
     );
@@ -138,13 +153,15 @@ export class SoundEffects implements SoundHooks {
 
     this.master = ctx.createGain();
     this.master.connect(limiter);
-    this.musicDuck = ctx.createGain();
-    this.musicDuck.connect(this.master);
     for (const g of ['music', 'sfx', 'voice', 'ambience', 'ui'] as AudioGroup[]) {
       const node = ctx.createGain();
-      node.connect(g === 'music' ? this.musicDuck : this.master);
+      node.connect(this.master);
       this.groups[g] = node;
     }
+    // BGM loops route through musicDuck -> groups.music, while stingers connect straight to
+    // groups.music so ducking lowers the looping BGM underneath stingers without ducking stingers.
+    this.musicDuck = ctx.createGain();
+    this.musicDuck.connect(this.groups.music);
     this.applyVolumes();
 
     const lib = new AudioLibrary(ctx);
@@ -243,11 +260,93 @@ export class SoundEffects implements SoundHooks {
     return true;
   }
 
-  /** Play a sample, or run the code-made fallback if the sample isn't available. */
+  /** Play a sample, or run the code-made fallback (with stereo panning & volume) if unavailable. */
   private playOr(key: string, opts: PlayOptions, fallback: (ctx: AudioContext, out: AudioNode) => void): void {
     if (this.play(key, opts)) return;
     const ctx = this.ctx;
-    if (ctx && !this._muted) fallback(ctx, this.groups[opts.group ?? 'sfx']);
+    if (!ctx || this._muted) return;
+    const dest = this.groups[opts.group ?? 'sfx'];
+    const vol = opts.volume ?? 1;
+    if (opts.x === undefined && vol === 1) {
+      fallback(ctx, dest);
+      return;
+    }
+    const gain = ctx.createGain();
+    gain.gain.value = vol;
+    let tail: AudioNode = gain;
+    if (opts.x !== undefined) {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = Math.max(-0.7, Math.min(0.7, (opts.x - 0.5) * 1.4));
+      gain.connect(pan);
+      tail = pan;
+    }
+    tail.connect(dest);
+    fallback(ctx, gain);
+    window.setTimeout(() => {
+      try {
+        tail.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    }, 3500);
+  }
+
+  /** Simple per-key cooldown gate for continuous arena cues */
+  private allowCooldown(key: string, seconds: number): boolean {
+    if (!this.ctx) return false;
+    const now = this.ctx.currentTime;
+    if ((this.sfxCooldown.get(key) ?? 0) > now) return false;
+    this.sfxCooldown.set(key, now + seconds);
+    return true;
+  }
+
+  /** Cancel any playing or queued music stingers so they never stack across state transitions. */
+  private cancelStingers(fade = false): void {
+    for (const id of this.stingerTimers) window.clearTimeout(id);
+    this.stingerTimers = [];
+    const ctx = this.ctx;
+    const list = this.activeStingers;
+    this.activeStingers = [];
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const fadeSec = fade ? 0.22 : 0.03;
+    for (const entry of list) {
+      try {
+        entry.gain.gain.cancelScheduledValues(now);
+        entry.gain.gain.setValueAtTime(entry.gain.gain.value, now);
+        entry.gain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+        entry.src.stop(now + fadeSec + 0.02);
+      } catch {
+        /* already stopped */
+      }
+    }
+  }
+
+  /** Play a tracked music stinger directly into groups.music (bypassing musicDuck) and duck BGM. */
+  private playStingerClip(key: string, delay = 0, duckDb = 0): number {
+    const ctx = this.ctx;
+    const clip = this.lib?.pick(key);
+    if (!ctx || !clip || this._muted) return 0;
+    const when = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = clip.buffer;
+    const gain = ctx.createGain();
+    gain.gain.value = clip.gain;
+    src.connect(gain);
+    gain.connect(this.groups.music);
+    const entry = { src, gain };
+    this.activeStingers.push(entry);
+    src.onended = () => {
+      this.activeStingers = this.activeStingers.filter((e) => e !== entry);
+      try {
+        gain.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    };
+    src.start(when);
+    if (duckDb > 0) this.duck(duckDb, Math.min(clip.buffer.duration + delay, 5));
+    return clip.buffer.duration;
   }
 
   /** Briefly lower the music under a big moment */
@@ -282,7 +381,9 @@ export class SoundEffects implements SoundHooks {
   }
 
   private surface(): string {
-    return ARENA_AUDIO[this.arenaId]?.surface ?? 'carpet';
+    const s = ARENA_AUDIO[this.arenaId]?.surface ?? 'carpet';
+    if (this.lib?.isReady && !this.lib.has(`sfx/steps/${s}`)) return 'carpet';
+    return s;
   }
 
   /** False until the first click / key press lets the browser start audio. */
@@ -292,13 +393,36 @@ export class SoundEffects implements SoundHooks {
 
   /** Front-end jingles (title confirm, match victory). */
   playStinger(kind: 'match-win' | 'round-start'): void {
-    if (!this.ensureContext()) return;
-    this.play(`music/stinger-${kind}`, { group: 'music', jitter: 0 });
+    const ctx = this.ensureContext();
+    if (!ctx || this._muted) return;
+    this.cancelStingers(true);
+    if (kind === 'match-win') {
+      // Stop any running BGM and hold menu music until the victory fanfare nearly finishes
+      this.switchMusic(null);
+      const dur = this.playStingerClip('music/stinger-match-win', 0, 0);
+      if (dur > 0) {
+        this.musicHoldUntil = ctx.currentTime + Math.max(1.5, dur - 1.2);
+      } else {
+        synth.jingle(ctx, this.groups.music);
+        this.musicHoldUntil = ctx.currentTime + 1.2;
+      }
+      return;
+    }
+    const dur = this.playStingerClip(`music/stinger-${kind}`, 0, 6);
+    if (dur === 0) {
+      // Title screen first-click happens before index.json finishes fetching; play a crisp chime
+      synth.uiConfirm(ctx, this.groups.ui);
+    }
   }
 
   private uiClick(): void {
     const ctx = this.ensureContext();
     if (ctx && !this._muted) synth.click(ctx, this.groups.ui);
+  }
+
+  private uiToggle(on: boolean): void {
+    const ctx = this.ensureContext();
+    if (ctx && !this._muted) synth.uiToggle(ctx, this.groups.ui, on);
   }
 
   // ---------------------------------------------------------------------------
@@ -347,22 +471,82 @@ export class SoundEffects implements SoundHooks {
 
   public onMeleeClash = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    if (this.ctx) synth.clash(this.ctx, this.groups.sfx);
+    this.playOr('sfx/combat/clash', { x: ev.x, volume: 0.85 }, synth.clash);
     this.play('sfx/combat/thump', { x: ev.x, volume: 0.35, rate: 1.35 });
     this.duck(3, 0.18);
   };
 
-  public onWaterReady = (): void => {
-    if (this.ensureContext() && this.ctx) synth.waterReady(this.ctx, this.groups.sfx);
+  public onItemMelee = (ev: SoundEvent, kind: 'pan' | 'pillow'): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      kind === 'pan' ? 'sfx/combat/pan-swing' : 'sfx/combat/pillow-swing',
+      { x: ev.x, volume: 0.82 },
+      (c, o) => synth.itemMelee(c, o, kind)
+    );
+  };
+
+  public onItemPickup = (ev: SoundEvent, kind: KitchenKind): void => {
+    if (!this.ensureContext()) return;
+    const key =
+      kind === 'pillow'
+        ? 'sfx/combat/pillow-pickup'
+        : kind === 'dryer'
+          ? 'sfx/bath/dryer-pickup'
+          : kind === 'pan' || kind === 'can'
+            ? 'sfx/combat/metal-pickup'
+            : 'sfx/combat/dish-pickup';
+    this.playOr(key, { x: ev.x, volume: 0.65 }, (c, o) => synth.itemPickup(c, o, kind));
+  };
+
+  public onItemThrow = (ev: SoundEvent, kind: KitchenKind): void => {
+    if (!this.ensureContext()) return;
+    const key =
+      kind === 'pillow'
+        ? 'sfx/combat/pillow-throw'
+        : kind === 'pan' || kind === 'can'
+          ? 'sfx/combat/metal-throw'
+          : 'sfx/combat/dish-throw';
+    this.playOr(key, { x: ev.x, volume: 0.72 }, (c, o) => synth.itemThrow(c, o, kind));
+  };
+
+  public onWaterReady = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/bath/water-ready', { x: ev.x, volume: 0.72 }, synth.waterReady);
+  };
+
+  public onWaterRefill = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/bath/water-refill', { x: ev.x, volume: 0.65 }, synth.waterRefill);
+  };
+
+  public onDryerFluff = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/bath/dryer-fluff', { x: ev.x, volume: 0.82 }, synth.dryerFluff);
+  };
+
+  public onDryerDrop = (ev: SoundEvent, depleted: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      depleted ? 'sfx/bath/dryer-depleted' : 'sfx/bath/dryer-drop',
+      { x: ev.x, volume: 0.72 },
+      (c, o) => synth.dryerDrop(c, o, depleted)
+    );
   };
 
   public onDartThrow = (ev: SoundEvent, powerShot = false): void => {
     if (!this.ensureContext()) return;
-    if (powerShot && this.ctx) return synth.powerSplash(this.ctx, this.groups.sfx);
-    if ((this.arenaId === 'bathroom' || this.arenaId === 'waterpark') && this.ctx) {
-      return synth.splash(this.ctx, this.groups.sfx);
+    if (powerShot) {
+      this.playOr('sfx/bath/water-power', { x: ev.x, volume: 0.88 }, synth.powerSplash);
+      return;
     }
-    if (this.arenaId === 'snow-backyard' && this.ctx) return synth.snowballThrow(this.ctx, this.groups.sfx);
+    if (this.arenaId === 'bathroom' || this.arenaId === 'waterpark') {
+      this.playOr('sfx/bath/water-shot', { x: ev.x, volume: 0.78 }, synth.splash);
+      return;
+    }
+    if (this.arenaId === 'snow-backyard') {
+      this.playOr('sfx/snow/throw', { x: ev.x, volume: 0.72 }, synth.snowballThrow);
+      return;
+    }
     this.playOr('sfx/combat/spring-throw', { x: ev.x, volume: 0.7 }, synth.springThrow);
   };
 
@@ -402,10 +586,10 @@ export class SoundEffects implements SoundHooks {
       this.duck(3, 0.2);
     } else if (cause === 'dish' || cause === 'can') {
       // Impact sound (ceramic break or metallic can bonk) is played once by the item's impact.
-    } else if (cause === 'spring' && this.arenaId === 'bathroom') {
-      this.playOr('sfx/combat/balloon-burst', {x:ev.x, volume:.48,rate:1.45},synth.splash);
+    } else if (cause === 'spring' && (this.arenaId === 'bathroom' || this.arenaId === 'waterpark')) {
+      this.playOr('sfx/combat/balloon-burst', { x: ev.x, volume: 0.48, rate: 1.45 }, synth.splash);
     } else if (cause === 'spring' && this.arenaId === 'snow-backyard') {
-      if (this.ctx) synth.snowballSplat(this.ctx, this.groups.sfx);
+      this.playOr('sfx/snow/splat', { x: ev.x, volume: 0.78 }, synth.snowballSplat);
     } else if (cause === 'spring') {
       this.playOr('sfx/combat/spring-hit', { x: ev.x }, synth.hit);
     } else if (cause === 'hiss') {
@@ -413,8 +597,8 @@ export class SoundEffects implements SoundHooks {
     } else if (cause === 'scratcher') {
       this.playOr('sfx/skills/scratcher-bonk', { x: ev.x, volume: 0.8 }, synth.scratcherBonk);
       this.duck(4, 0.25);
-    } else if (cause === 'slam' || cause === 'laser-crash') {
-      // The boom plays in onRampageSlam / the crash in onLaserCrash
+    } else if (cause === 'slam' || cause === 'laser-crash' || cause === 'bunny-kick') {
+      // Impact cues play in onRampageSlam / onLaserCrash / onBunnyKickHit & onBunnyLaunch
     } else if (cause === 'hairball') {
       // The plop plays in onHairballLand; the cat shakes the hairball "hat" off a moment later
       this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.5, delay: 1.0, rate: 1.1 });
@@ -804,29 +988,42 @@ export class SoundEffects implements SoundHooks {
     this.play('sfx/combat/wall-bump', { x: ev.x, volume });
   };
 
-  public onKO = (ev: SoundEvent): void => {
+  public onKO = (ev: SoundEvent, _attackerId?: PlayerId, wetKO = false): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/ko-impact', { x: ev.x }, synth.hit);
+    if (wetKO) {
+      this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.55, delay: 0.15 });
+    }
     this.catVoice(ev, 'ko', 0, 0.3);
   };
 
   public onRoundStart = (): void => {
     this.roundLive = true;
+    this.musicHoldUntil = 0;
+    this.cancelStingers(true);
     this.music?.setIntensity(0, 0.5);
     if (!this.ensureContext()) return;
     this.play('sfx/round/bell', { group: 'sfx', volume: 0.7 });
-    this.play('music/stinger-round-start', { group: 'music', jitter: 0, delay: 0.15 });
+    this.playStingerClip('music/stinger-round-start', 0.15, 6);
   };
 
   public onRoundOver = (winner: PlayerId | 'draw'): void => {
     this.roundLive = false;
     if (!this.ensureContext()) return;
-    // Battle music fades out (handled in update); stingers carry the moment
-    this.play('music/stinger-ko', { group: 'music', jitter: 0, delay: 0.2 });
+    this.cancelStingers(true);
+    // Battle music fades out (handled in update); stingers carry the moment cleanly in sequence.
+    this.playStingerClip('music/stinger-ko', 0.15, 0);
     const resultKey = winner === 'draw' ? 'music/stinger-draw' : 'music/stinger-round-win';
-    if (!this.play(resultKey, { group: 'music', jitter: 0, delay: 2.4 }) && this.ctx) {
-      synth.jingle(this.ctx, this.groups.sfx);
-    }
+    // Schedule after RESULTS_DELAY_MS (2600ms) so match-ending KOs cleanly cancel this for match-win!
+    const timerId = window.setTimeout(() => {
+      this.stingerTimers = this.stingerTimers.filter((id) => id !== timerId);
+      if (this.roundLive) return;
+      this.cancelStingers(true);
+      if (this.playStingerClip(resultKey, 0, 0) === 0 && this.ctx && !this._muted) {
+        synth.jingle(this.ctx, this.groups.sfx);
+      }
+    }, 2700);
+    this.stingerTimers.push(timerId);
   };
 
   /** Called by the game when a round winner should celebrate (after the KO beat). */
@@ -867,14 +1064,30 @@ export class SoundEffects implements SoundHooks {
     this.playOr('sfx/backyard/bbq-dry', { x: ev.x, volume: 0.85 }, synth.bbqDryFinish);
   };
 
-  public onSnowballPack = (_ev: SoundEvent, completed: boolean): void => {
-    if (!this.ensureContext() || !this.ctx) return;
-    synth.snowballPack(this.ctx, this.groups.sfx, completed);
+  public onSnowballPack = (ev: SoundEvent, completed: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      completed ? 'sfx/snow/pack-done' : 'sfx/snow/pack',
+      { x: ev.x, volume: completed ? 0.78 : 0.62 },
+      (c, o) => synth.snowballPack(c, o, completed)
+    );
   };
 
-  public onSnowballSplat = (_ev: SoundEvent): void => {
-    if (!this.ensureContext() || !this.ctx) return;
-    synth.snowballSplat(this.ctx, this.groups.sfx);
+  public onSnowballSplat = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/snow/splat', { x: ev.x, volume: 0.76 }, synth.snowballSplat);
+  };
+
+  public onSnowChill = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    if (!this.allowCooldown(`snow-chill:${ev.playerId ?? 'g'}`, 1.4)) return;
+    this.playOr('sfx/snow/chill', { x: ev.x, volume: 0.45 }, synth.snowChill);
+  };
+
+  public onSnowWarm = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    if (!this.allowCooldown(`snow-warm:${ev.playerId ?? 'g'}`, 1.6)) return;
+    this.playOr('sfx/snow/warm', { x: ev.x, volume: 0.48 }, synth.snowWarm);
   };
 
   public onPaddleStroke = (ev: SoundEvent): void => {
@@ -892,6 +1105,13 @@ export class SoundEffects implements SoundHooks {
   public onBoatSwap = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/waterpark/swap', { x: ev.x, volume: 0.8 }, synth.boatSwap);
+  };
+
+  public onKayakBump = (ev: SoundEvent, impactSpeed: number): void => {
+    if (!this.ensureContext()) return;
+    if (!this.allowCooldown('kayak-bump', 0.16)) return;
+    const volume = Math.min(0.95, 0.35 + (impactSpeed - 75) / 260);
+    this.playOr('sfx/waterpark/bump', { x: ev.x, volume }, synth.kayakBump);
   };
 
   public onWaterSplash = (ev: SoundEvent, big: boolean): void => {
@@ -918,6 +1138,11 @@ export class SoundEffects implements SoundHooks {
       { x: ev.x, volume: highPower ? 0.94 : 0.72 },
       (c, o) => synth.seesawSlam(c, o, highPower)
     );
+  };
+
+  public onSeesawHint = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/treehouse/seesaw-tap', { x: ev.x, volume: 0.55, rate: 0.85 }, synth.seesawHint);
   };
   private dryerStop?: () => void;
   private sprinklerLoopStop?: () => void;
@@ -1021,11 +1246,19 @@ export class SoundEffects implements SoundHooks {
     );
     const arena = ARENA_AUDIO[this.arenaId];
 
-    // Music: menu theme while paused, arena battle track during a round, silence after a KO
+    // Music: menu theme while paused (after any victory fanfare finishes), arena battle track
+    // during a round, silence after a KO.
+    if (!engine.paused && engine.winnerId === null) {
+      this.musicHoldUntil = 0;
+    }
     let wanted: string | null;
-    if (engine.paused) wanted = 'menu';
-    else if (engine.winnerId !== null) wanted = null;
-    else wanted = arena && this.lib.has(`music/${arena.music}`) ? arena.music : FALLBACK_MUSIC;
+    if (engine.paused) {
+      wanted = this.ctx.currentTime < this.musicHoldUntil ? null : 'menu';
+    } else if (engine.winnerId !== null) {
+      wanted = null;
+    } else {
+      wanted = arena && this.lib.has(`music/${arena.music}`) ? arena.music : FALLBACK_MUSIC;
+    }
     if (wanted !== this.musicWanted) this.switchMusic(wanted);
 
     if (this.music && wanted !== 'menu' && wanted !== null) {
@@ -1040,6 +1273,7 @@ export class SoundEffects implements SoundHooks {
   }
 
   private switchMusic(name: string | null): void {
+    const gen = ++this.musicGen;
     this.musicWanted = name;
     const old = this.music;
     this.music = null;
@@ -1051,13 +1285,15 @@ export class SoundEffects implements SoundHooks {
     const ctx = this.ctx;
     const loads = [lib.load(baseKey), lib.has(intenseKey) ? lib.load(intenseKey) : Promise.resolve([])];
     void Promise.all(loads).then(([base, intense]) => {
-      // Ignore if the wanted track changed while loading
-      if (this.musicWanted !== name || !base[0]) return;
-      this.music = new MusicLoop(ctx, baseKey, base[0], intense[0] ?? null, this.groups.music, 1.5);
+      // Ignore stale loads even if the user switched A -> B -> A while A was still decoding
+      if (gen !== this.musicGen || this.musicWanted !== name || !base[0]) return;
+      this.music?.stop(0.2);
+      this.music = new MusicLoop(ctx, baseKey, base[0], intense[0] ?? null, this.musicDuck, 1.5);
     });
   }
 
   private switchAmbience(key: string | null): void {
+    const gen = ++this.ambienceGen;
     this.ambienceWanted = key;
     const old = this.ambience;
     this.ambience = null;
@@ -1065,7 +1301,8 @@ export class SoundEffects implements SoundHooks {
     if (!key || !this.lib || !this.ctx) return;
     const ctx = this.ctx;
     void this.lib.load(key).then((clips) => {
-      if (this.ambienceWanted !== key || !clips[0]) return;
+      if (gen !== this.ambienceGen || this.ambienceWanted !== key || !clips[0]) return;
+      this.ambience?.stop(0.2);
       this.ambience = new MusicLoop(ctx, key, clips[0], null, this.groups.ambience, 2.5);
     });
   }

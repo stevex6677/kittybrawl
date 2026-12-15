@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "A soft gentle warm bell shimmer pulse representing cozy healing warmth, close-up, dry studio recording, no background noise, no music",
+  "durationSeconds": 0.6,
+  "generatedAt": "2026-12-15T07:48:25.028Z"
+}

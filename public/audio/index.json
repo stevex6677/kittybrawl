@@ -19,6 +19,30 @@
     "cats/american-shorthair/win-2.mp3",
     "cats/american-shorthair/win-3.mp3"
   ],
+  "music/backyard-intense": [
+    "music/backyard-intense.mp3"
+  ],
+  "music/backyard": [
+    "music/backyard.mp3"
+  ],
+  "music/bathroom-intense": [
+    "music/bathroom-intense.mp3"
+  ],
+  "music/bathroom": [
+    "music/bathroom.mp3"
+  ],
+  "music/bedroom-intense": [
+    "music/bedroom-intense.mp3"
+  ],
+  "music/bedroom": [
+    "music/bedroom.mp3"
+  ],
+  "music/kitchen-intense": [
+    "music/kitchen-intense.mp3"
+  ],
+  "music/kitchen": [
+    "music/kitchen.mp3"
+  ],
   "music/living-room-intense": [
     "music/living-room-intense.mp3"
   ],
@@ -27,6 +51,18 @@
   ],
   "music/menu": [
     "music/menu.mp3"
+  ],
+  "music/playground-intense": [
+    "music/playground-intense.mp3"
+  ],
+  "music/playground": [
+    "music/playground.mp3"
+  ],
+  "music/snow-backyard-intense": [
+    "music/snow-backyard-intense.mp3"
+  ],
+  "music/snow-backyard": [
+    "music/snow-backyard.mp3"
   ],
   "music/stinger-draw": [
     "music/stinger-draw.mp3"
@@ -43,8 +79,84 @@
   "music/stinger-round-win": [
     "music/stinger-round-win.mp3"
   ],
+  "music/treehouse-intense": [
+    "music/treehouse-intense.mp3"
+  ],
+  "music/treehouse": [
+    "music/treehouse.mp3"
+  ],
+  "music/waterpark-intense": [
+    "music/waterpark-intense.mp3"
+  ],
+  "music/waterpark": [
+    "music/waterpark.mp3"
+  ],
+  "sfx/ambience/backyard": [
+    "sfx/ambience/backyard-1.mp3"
+  ],
+  "sfx/ambience/bathroom": [
+    "sfx/ambience/bathroom-1.mp3"
+  ],
+  "sfx/ambience/bedroom": [
+    "sfx/ambience/bedroom-1.mp3"
+  ],
+  "sfx/ambience/kitchen": [
+    "sfx/ambience/kitchen-1.mp3"
+  ],
   "sfx/ambience/living-room": [
     "sfx/ambience/living-room-1.mp3"
+  ],
+  "sfx/ambience/playground": [
+    "sfx/ambience/playground-1.mp3"
+  ],
+  "sfx/ambience/snow-backyard": [
+    "sfx/ambience/snow-backyard-1.mp3"
+  ],
+  "sfx/ambience/treehouse": [
+    "sfx/ambience/treehouse-1.mp3"
+  ],
+  "sfx/ambience/waterpark": [
+    "sfx/ambience/waterpark-1.mp3"
+  ],
+  "sfx/backyard/bbq-dry": [
+    "sfx/backyard/bbq-dry-1.mp3"
+  ],
+  "sfx/backyard/sprinkler-hit": [
+    "sfx/backyard/sprinkler-hit-1.mp3"
+  ],
+  "sfx/backyard/sprinkler-soak": [
+    "sfx/backyard/sprinkler-soak-1.mp3"
+  ],
+  "sfx/backyard/sprinkler-start": [
+    "sfx/backyard/sprinkler-start-1.mp3"
+  ],
+  "sfx/backyard/sprinkler-warn": [
+    "sfx/backyard/sprinkler-warn-1.mp3"
+  ],
+  "sfx/bath/dryer-depleted": [
+    "sfx/bath/dryer-depleted-1.mp3"
+  ],
+  "sfx/bath/dryer-drop": [
+    "sfx/bath/dryer-drop-1.mp3"
+  ],
+  "sfx/bath/dryer-fluff": [
+    "sfx/bath/dryer-fluff-1.mp3"
+  ],
+  "sfx/bath/dryer-pickup": [
+    "sfx/bath/dryer-pickup-1.mp3"
+  ],
+  "sfx/bath/water-power": [
+    "sfx/bath/water-power-1.mp3"
+  ],
+  "sfx/bath/water-ready": [
+    "sfx/bath/water-ready-1.mp3"
+  ],
+  "sfx/bath/water-refill": [
+    "sfx/bath/water-refill-1.mp3"
+  ],
+  "sfx/bath/water-shot": [
+    "sfx/bath/water-shot-1.mp3",
+    "sfx/bath/water-shot-2.mp3"
   ],
   "sfx/combat/balloon-burst": [
     "sfx/combat/balloon-burst-1.mp3",
@@ -58,6 +170,27 @@
   "sfx/combat/balloon-warn": [
     "sfx/combat/balloon-warn-1.mp3"
   ],
+  "sfx/combat/box-break": [
+    "sfx/combat/box-break-1.mp3",
+    "sfx/combat/box-break-2.mp3"
+  ],
+  "sfx/combat/clash": [
+    "sfx/combat/clash-1.mp3",
+    "sfx/combat/clash-2.mp3"
+  ],
+  "sfx/combat/dish-pickup": [
+    "sfx/combat/dish-pickup-1.mp3"
+  ],
+  "sfx/combat/dish-throw": [
+    "sfx/combat/dish-throw-1.mp3"
+  ],
+  "sfx/combat/feeder-crunch": [
+    "sfx/combat/feeder-crunch-1.mp3",
+    "sfx/combat/feeder-crunch-2.mp3"
+  ],
+  "sfx/combat/feeder-empty": [
+    "sfx/combat/feeder-empty-1.mp3"
+  ],
   "sfx/combat/feeder-kibble": [
     "sfx/combat/feeder-kibble-1.mp3",
     "sfx/combat/feeder-kibble-2.mp3"
@@ -66,9 +199,39 @@
     "sfx/combat/feeder-motor-1.mp3",
     "sfx/combat/feeder-motor-2.mp3"
   ],
+  "sfx/combat/heal-finish": [
+    "sfx/combat/heal-finish-1.mp3"
+  ],
+  "sfx/combat/heal-lick": [
+    "sfx/combat/heal-lick-1.mp3"
+  ],
   "sfx/combat/ko-impact": [
     "sfx/combat/ko-impact-1.mp3",
     "sfx/combat/ko-impact-2.mp3"
+  ],
+  "sfx/combat/metal-pickup": [
+    "sfx/combat/metal-pickup-1.mp3"
+  ],
+  "sfx/combat/metal-throw": [
+    "sfx/combat/metal-throw-1.mp3"
+  ],
+  "sfx/combat/pan-swing": [
+    "sfx/combat/pan-swing-1.mp3"
+  ],
+  "sfx/combat/pillow-pickup": [
+    "sfx/combat/pillow-pickup-1.mp3"
+  ],
+  "sfx/combat/pillow-swing": [
+    "sfx/combat/pillow-swing-1.mp3"
+  ],
+  "sfx/combat/pillow-throw": [
+    "sfx/combat/pillow-throw-1.mp3"
+  ],
+  "sfx/combat/prop-break": [
+    "sfx/combat/prop-break-1.mp3"
+  ],
+  "sfx/combat/prop-push": [
+    "sfx/combat/prop-push-1.mp3"
   ],
   "sfx/combat/scratch-hit": [
     "sfx/combat/scratch-hit-1.mp3",
@@ -78,6 +241,9 @@
   "sfx/combat/shake-off": [
     "sfx/combat/shake-off-1.mp3",
     "sfx/combat/shake-off-2.mp3"
+  ],
+  "sfx/combat/shield-block": [
+    "sfx/combat/shield-block-1.mp3"
   ],
   "sfx/combat/spring-hit": [
     "sfx/combat/spring-hit-1.mp3",
@@ -109,9 +275,36 @@
     "sfx/combat/thump-2.mp3",
     "sfx/combat/thump-3.mp3"
   ],
+  "sfx/combat/tome-pickup": [
+    "sfx/combat/tome-pickup-1.mp3"
+  ],
+  "sfx/combat/tome-spawn": [
+    "sfx/combat/tome-spawn-1.mp3"
+  ],
+  "sfx/combat/treat-finish": [
+    "sfx/combat/treat-finish-1.mp3"
+  ],
+  "sfx/combat/treat-lick": [
+    "sfx/combat/treat-lick-1.mp3",
+    "sfx/combat/treat-lick-2.mp3"
+  ],
+  "sfx/combat/treat-open": [
+    "sfx/combat/treat-open-1.mp3"
+  ],
+  "sfx/combat/treat-spawn": [
+    "sfx/combat/treat-spawn-1.mp3"
+  ],
   "sfx/combat/wall-bump": [
     "sfx/combat/wall-bump-1.mp3",
     "sfx/combat/wall-bump-2.mp3"
+  ],
+  "sfx/movement/dash": [
+    "sfx/movement/dash-1.mp3",
+    "sfx/movement/dash-2.mp3"
+  ],
+  "sfx/movement/jump": [
+    "sfx/movement/jump-1.mp3",
+    "sfx/movement/jump-2.mp3"
   ],
   "sfx/movement/skid": [
     "sfx/movement/skid-1.mp3",
@@ -121,8 +314,132 @@
     "sfx/movement/skid-snow-1.mp3",
     "sfx/movement/skid-snow-2.mp3"
   ],
+  "sfx/playground/can-bonk": [
+    "sfx/playground/can-bonk-1.mp3"
+  ],
+  "sfx/playground/can-pop": [
+    "sfx/playground/can-pop-1.mp3"
+  ],
+  "sfx/playground/trampoline-bounce": [
+    "sfx/playground/trampoline-bounce-1.mp3"
+  ],
+  "sfx/playground/tunnel-enter": [
+    "sfx/playground/tunnel-enter-1.mp3"
+  ],
+  "sfx/playground/tunnel-exit": [
+    "sfx/playground/tunnel-exit-1.mp3"
+  ],
   "sfx/round/bell": [
     "sfx/round/bell-1.mp3"
+  ],
+  "sfx/skills/bunny-grab": [
+    "sfx/skills/bunny-grab-1.mp3"
+  ],
+  "sfx/skills/bunny-kick": [
+    "sfx/skills/bunny-kick-1.mp3",
+    "sfx/skills/bunny-kick-2.mp3"
+  ],
+  "sfx/skills/bunny-launch": [
+    "sfx/skills/bunny-launch-1.mp3"
+  ],
+  "sfx/skills/bunny-pounce": [
+    "sfx/skills/bunny-pounce-1.mp3"
+  ],
+  "sfx/skills/bunny-whiff": [
+    "sfx/skills/bunny-whiff-1.mp3"
+  ],
+  "sfx/skills/bunny-wiggle": [
+    "sfx/skills/bunny-wiggle-1.mp3"
+  ],
+  "sfx/skills/confused": [
+    "sfx/skills/confused-1.mp3"
+  ],
+  "sfx/skills/hairball-heave": [
+    "sfx/skills/hairball-heave-1.mp3"
+  ],
+  "sfx/skills/hairball-hurk": [
+    "sfx/skills/hairball-hurk-1.mp3"
+  ],
+  "sfx/skills/hairball-mega-land": [
+    "sfx/skills/hairball-mega-land-1.mp3"
+  ],
+  "sfx/skills/hairball-plop": [
+    "sfx/skills/hairball-plop-1.mp3"
+  ],
+  "sfx/skills/hiss-blast": [
+    "sfx/skills/hiss-blast-1.mp3"
+  ],
+  "sfx/skills/laser-chatter": [
+    "sfx/skills/laser-chatter-1.mp3"
+  ],
+  "sfx/skills/laser-crash": [
+    "sfx/skills/laser-crash-1.mp3"
+  ],
+  "sfx/skills/laser-flick": [
+    "sfx/skills/laser-flick-1.mp3"
+  ],
+  "sfx/skills/laser-free": [
+    "sfx/skills/laser-free-1.mp3"
+  ],
+  "sfx/skills/laser-off": [
+    "sfx/skills/laser-off-1.mp3"
+  ],
+  "sfx/skills/laser-on": [
+    "sfx/skills/laser-on-1.mp3"
+  ],
+  "sfx/skills/laser-pounce": [
+    "sfx/skills/laser-pounce-1.mp3"
+  ],
+  "sfx/skills/pee-squelch": [
+    "sfx/skills/pee-squelch-1.mp3"
+  ],
+  "sfx/skills/pee-stream": [
+    "sfx/skills/pee-stream-1.mp3"
+  ],
+  "sfx/skills/rampage-roar": [
+    "sfx/skills/rampage-roar-1.mp3"
+  ],
+  "sfx/skills/rampage-slam": [
+    "sfx/skills/rampage-slam-1.mp3"
+  ],
+  "sfx/skills/roomba-bump": [
+    "sfx/skills/roomba-bump-1.mp3"
+  ],
+  "sfx/skills/roomba-end": [
+    "sfx/skills/roomba-end-1.mp3"
+  ],
+  "sfx/skills/roomba-start": [
+    "sfx/skills/roomba-start-1.mp3"
+  ],
+  "sfx/skills/roomba-zap": [
+    "sfx/skills/roomba-zap-1.mp3"
+  ],
+  "sfx/skills/scare-startle": [
+    "sfx/skills/scare-startle-1.mp3"
+  ],
+  "sfx/skills/scratcher-bonk": [
+    "sfx/skills/scratcher-bonk-1.mp3"
+  ],
+  "sfx/skills/scratcher-swing": [
+    "sfx/skills/scratcher-swing-1.mp3"
+  ],
+  "sfx/skills/shadow-clone-pop": [
+    "sfx/skills/shadow-clone-pop-1.mp3"
+  ],
+  "sfx/skills/shadow-clones-start": [
+    "sfx/skills/shadow-clones-start-1.mp3"
+  ],
+  "sfx/skills/skill-ready": [
+    "sfx/skills/skill-ready-1.mp3"
+  ],
+  "sfx/skills/skill-start": [
+    "sfx/skills/skill-start-1.mp3"
+  ],
+  "sfx/skills/space-heater-place": [
+    "sfx/skills/space-heater-place-1.mp3"
+  ],
+  "sfx/skills/space-heater-pulse": [
+    "sfx/skills/space-heater-pulse-1.mp3"
   ],
   "sfx/skills/zoomies-rally": [
     "sfx/skills/zoomies-rally-1.mp3",
@@ -136,11 +453,34 @@
     "sfx/skills/zoomies-yowl-climax-1.mp3",
     "sfx/skills/zoomies-yowl-climax-2.mp3"
   ],
+  "sfx/snow/chill": [
+    "sfx/snow/chill-1.mp3"
+  ],
+  "sfx/snow/pack": [
+    "sfx/snow/pack-1.mp3"
+  ],
+  "sfx/snow/pack-done": [
+    "sfx/snow/pack-done-1.mp3"
+  ],
+  "sfx/snow/splat": [
+    "sfx/snow/splat-1.mp3"
+  ],
+  "sfx/snow/throw": [
+    "sfx/snow/throw-1.mp3"
+  ],
+  "sfx/snow/warm": [
+    "sfx/snow/warm-1.mp3"
+  ],
   "sfx/steps/carpet": [
     "sfx/steps/carpet-1.mp3",
     "sfx/steps/carpet-2.mp3",
     "sfx/steps/carpet-3.mp3",
     "sfx/steps/carpet-4.mp3"
+  ],
+  "sfx/steps/grass": [
+    "sfx/steps/grass-1.mp3",
+    "sfx/steps/grass-2.mp3",
+    "sfx/steps/grass-3.mp3"
   ],
   "sfx/steps/planks": [
     "sfx/steps/planks-1.mp3",
@@ -171,5 +511,33 @@
     "sfx/steps/wood-2.mp3",
     "sfx/steps/wood-3.mp3",
     "sfx/steps/wood-4.mp3"
+  ],
+  "sfx/treehouse/seesaw-launch": [
+    "sfx/treehouse/seesaw-launch-1.mp3"
+  ],
+  "sfx/treehouse/seesaw-tap": [
+    "sfx/treehouse/seesaw-tap-1.mp3"
+  ],
+  "sfx/waterpark/board": [
+    "sfx/waterpark/board-1.mp3"
+  ],
+  "sfx/waterpark/bump": [
+    "sfx/waterpark/bump-1.mp3"
+  ],
+  "sfx/waterpark/fish-eat": [
+    "sfx/waterpark/fish-eat-1.mp3"
+  ],
+  "sfx/waterpark/fish-school": [
+    "sfx/waterpark/fish-school-1.mp3"
+  ],
+  "sfx/waterpark/paddle": [
+    "sfx/waterpark/paddle-1.mp3",
+    "sfx/waterpark/paddle-2.mp3"
+  ],
+  "sfx/waterpark/splash": [
+    "sfx/waterpark/splash-1.mp3"
+  ],
+  "sfx/waterpark/swap": [
+    "sfx/waterpark/swap-1.mp3"
   ]
 }
