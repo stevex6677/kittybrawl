@@ -241,6 +241,23 @@ const BACKYARD_THEME: ArenaTheme = {
   sunStrength: 0.22,
 };
 
+const WATERPARK_THEME: ArenaTheme = {
+  ...KITCHEN,
+  skyTop: '#8de2f7',
+  skyBottom: '#34b7dc',
+  floorBase: '#22a8cc',
+  floorAlt: '#1b93b8',
+  floorGrout: '#127394',
+  floorAccent: '#ff8a4c',
+  floorDetail: '#fff2b2',
+  furnitureMain: '#d99a5b',
+  furnitureDark: '#9e6734',
+  furnitureAccent: '#ff7058',
+  ambientColors: ['#ffffff', '#d8fbff', '#fff7d4'],
+  sunRgb: '255,248,225',
+  sunStrength: 0.22,
+};
+
 const TREEHOUSE_THEME: ArenaTheme = {
   ...BACKYARD_THEME,
   skyTop: '#d4f2e2',
@@ -258,6 +275,23 @@ const TREEHOUSE_THEME: ArenaTheme = {
   sunStrength: 0.24,
 };
 
+const SNOW_BACKYARD_THEME: ArenaTheme = {
+  ...BACKYARD_THEME,
+  skyTop: '#d7ebfc',
+  skyBottom: '#b8d4ee',
+  floorBase: '#eef5fc',
+  floorAlt: '#e0ecf8',
+  floorGrout: '#b4cce4',
+  floorAccent: '#c48148',
+  floorDetail: '#ffcf72',
+  furnitureMain: '#b87642',
+  furnitureDark: '#754621',
+  furnitureAccent: '#6bc4f5',
+  ambientColors: ['#ffffff', '#e8f5ff', '#cfe8ff'],
+  sunRgb: '255,232,194',
+  sunStrength: 0.2,
+};
+
 const THEMES: Record<string, ArenaTheme> = {
   courtyard: LIVING_ROOM,
   kitchen: KITCHEN,
@@ -265,6 +299,8 @@ const THEMES: Record<string, ArenaTheme> = {
   bathroom: KITCHEN,
   bedroom: BEDROOM,
   backyard: BACKYARD_THEME,
+  'snow-backyard': SNOW_BACKYARD_THEME,
+  waterpark: WATERPARK_THEME,
   treehouse: TREEHOUSE_THEME,
 };
 

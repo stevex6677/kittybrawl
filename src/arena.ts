@@ -11,6 +11,7 @@ export const LIVING_OPENING = 490;
 export const KITCHEN_WALL_FRACTION = 0.24;
 export const BEDROOM_WALL_FRACTION = 0.48;
 export const BACKYARD_WALL_FRACTION = 0.44;
+export const SNOW_BACKYARD_WALL_FRACTION = 0.5;
 export const TREEHOUSE_WALL_FRACTION = 0.36;
 export const BOUNDARY_HP_PERCENT_PER_SECOND = 5;
 
@@ -142,6 +143,8 @@ export const ARENA_MAPS: ArenaMap[] = [
   bedroom('small'),
   playground('small'),
   backyard('small'),
+  snowBackyard('small'),
+  waterpark('small'),
   treehouse('small'),
 ];
 
@@ -860,6 +863,315 @@ function backyard(size: ArenaMap['size']): ArenaMap {
   };
 }
 
+function snowBackyard(size: ArenaMap['size']): ArenaMap {
+  const medium = size === 'medium';
+  const scale = medium ? Math.SQRT2 : 1;
+  const width = ARENA_WIDTH * scale;
+  const height = ARENA_HEIGHT * scale;
+  const cx = width / 2;
+  const obstacles = outerWalls(width, height, true, SNOW_BACKYARD_WALL_FRACTION);
+
+  function placeRect(
+    prop: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    kind: RectObstacle['kind'],
+    top?: number
+  ) {
+    obstacles.push({
+      prop,
+      x,
+      y,
+      w,
+      h,
+      kind,
+      jumpable: top !== undefined,
+      surfaceHeight: top,
+    });
+  }
+
+  function placeEllipse(
+    prop: string,
+    cxPos: number,
+    cyPos: number,
+    w: number,
+    h: number,
+    top: number
+  ) {
+    obstacles.push({
+      prop,
+      shape: 'ellipse',
+      x: cxPos - w / 2,
+      y: cyPos - h / 2,
+      w,
+      h,
+      kind: 'crate',
+      jumpable: true,
+      surfaceHeight: top,
+    });
+  }
+
+  // --- NORTH COVERED CEDAR PORCH (DRY SAFE ZONE) ---
+  // NW snow-dusted blue spruce pine & NE timber garden potting shed
+  const pineW = medium ? 112 : 92;
+  const pineH = medium ? 108 : 90;
+  placeRect('snow-pine', 34, 32, pineW, pineH, 'pillar');
+  const shedW = medium ? 132 : 104;
+  const shedH = medium ? 98 : 84;
+  placeRect('winter-shed', width - 34 - shedW, 32, shedW, shedH, 'wall');
+
+  // Symmetrical dry cedar porch benches flanking the glowing French patio doors
+  const benchW = medium ? 168 : 132;
+  const benchH = medium ? 62 : 52;
+  const benchX = medium ? 266 : 224;
+  placeRect('porch-bench', benchX, 38, benchW, benchH, 'crate', 34);
+  placeRect('porch-bench', width - benchX - benchW, 38, benchW, benchH, 'crate', 34);
+
+  if (!medium) {
+    // --- SMALL SNOWY BACKYARD (1200 x 900) ---
+    // Mid-north frosted cedar privacy screens creating tactical lanes to the central BBQ hearth
+    placeRect('snow-trellis', 318, 274, 98, 28, 'wall');
+    placeRect('snow-trellis', width - 318 - 98, 274, 98, 28, 'wall');
+
+    // Lower-flank snow-capped stone garden lantern pillars (hard cover & warm accents)
+    placeRect('frost-pillar', 266, 626, 58, 58, 'pillar');
+    placeRect('frost-pillar', width - 266 - 58, 626, 58, 58, 'pillar');
+
+    // Compact swept dry wooden perches in the snowfield (paws off snow = safe, no snowball packing!)
+    placeEllipse('snow-stump', 292, 502, 84, 84, 32);
+    placeEllipse('snow-stump', width - 292, 502, 84, 84, 32);
+    placeRect('snow-picnic-table', cx - 108, 718, 216, 102, 'crate', 42);
+  } else {
+    // --- MEDIUM SNOWY BACKYARD (~1697 x 1273) ---
+    // Mid-north frosted cedar screens
+    placeRect('snow-trellis', 422, 356, 116, 30, 'wall');
+    placeRect('snow-trellis', width - 422 - 116, 356, 116, 30, 'wall');
+
+    // Lower snowfield hard cover: warm-lantern stone pillars & lower timber screens
+    placeRect('frost-pillar', 334, 868, 64, 64, 'pillar');
+    placeRect('frost-pillar', width - 334 - 64, 868, 64, 64, 'pillar');
+    placeRect('snow-trellis', 248, 1066, 108, 30, 'wall');
+    placeRect('snow-trellis', width - 248 - 108, 1066, 108, 30, 'wall');
+
+    // Compact swept dry wooden perches & south picnic table
+    placeEllipse('snow-stump', 404, 574, 88, 88, 32);
+    placeEllipse('snow-stump', width - 404, 574, 88, 88, 32);
+    placeEllipse('snow-stump', 494, 962, 88, 88, 32);
+    placeEllipse('snow-stump', width - 494, 962, 88, 88, 32);
+    placeRect('snow-picnic-table', cx - 134, 974, 268, 114, 'crate', 42);
+    placeRect('snow-log-bench', 102, 760, 76, 160, 'crate', 34);
+    placeRect('snow-log-bench', width - 102 - 76, 760, 76, 160, 'crate', 34);
+  }
+
+  const deckDepth = medium ? 224 : 182;
+  const sideDeckWidth = medium ? 208 : 158;
+  const sideDeckBottom = height * SNOW_BACKYARD_WALL_FRACTION;
+  const feederPos = { x: cx, y: medium ? 656 : 472 };
+  const grillHeatPos = { x: cx, y: feederPos.y + 18 };
+  const heatRadius = medium ? 210 : 165;
+
+  // All 10 symmetrical spawns sit cleanly on the dry West/East side terraces & North porch.
+  // Sorted outermost-first so 1v1 duels face directly across the snowfield & central BBQ!
+  const spawns = (medium
+    ? [[124, 548], [132, 390], [140, 250], [330, 168], [568, 168]]
+    : [[108, 396], [116, 232], [214, 136], [354, 138], [484, 138]]
+  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+
+  return {
+    id: 'snow-backyard',
+    name: 'Snowy Backyard',
+    openSouth: true,
+    wallFraction: SNOW_BACKYARD_WALL_FRACTION,
+    size,
+    width,
+    height,
+    obstacles,
+    spawns,
+    facing: spawns.map(p => (p.x < cx ? 0 : Math.PI)),
+    feeder: { pos: feederPos, facingAngle: Math.PI / 2 },
+    snowBackyard: {
+      deckDepth,
+      sideDeckWidth,
+      sideDeckBottom,
+      grillHeatPos,
+      heatRadius,
+    },
+  };
+}
+
+function waterpark(size: ArenaMap['size']): ArenaMap {
+  const medium = size === 'medium';
+  // Water Park uses expanded open-sea dimensions for sleek tandem kayaks:
+  // - Small area == other arenas' Medium area (2x base -> linear scale sqrt(2))
+  // - Medium area == 1.5x other arenas' Medium area (3x base -> linear scale sqrt(3))
+  const scale = medium ? Math.sqrt(3) : Math.SQRT2;
+  const width = ARENA_WIDTH * scale;
+  const height = ARENA_HEIGHT * scale;
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  const inset = WALL_THICKNESS;
+  const outer = inset - RUNOFF;
+  const span = width - 2 * outer;
+
+  // Four-sided open-water buoy perimeter: hard invisible stops sit outside the buoy rope
+  // so boats can visibly cross the floating buoy line and suffer out-of-bounds HP drain.
+  const obstacles: RectObstacle[] = [
+    { x: outer, y: -RUNOFF - 80, w: span, h: 120, kind: 'wall' },
+    { x: outer, y: height - inset + RUNOFF, w: span, h: 140, kind: 'wall' },
+    { x: outer - 140, y: -RUNOFF - 80, w: 140, h: height + RUNOFF * 2 + 220, kind: 'wall' },
+    { x: width - outer, y: -RUNOFF - 80, w: 140, h: height + RUNOFF * 2 + 220, kind: 'wall' },
+  ];
+
+  function placeRound(prop: string, x: number, y: number, r: number) {
+    obstacles.push({
+      prop,
+      shape: 'ellipse',
+      x: x - r,
+      y: y - r,
+      w: r * 2,
+      h: r * 2,
+      kind: 'pillar',
+      jumpable: false,
+    });
+  }
+
+  function placeWall(x: number, y: number, w: number, h: number) {
+    obstacles.push({
+      prop: 'sea-wall',
+      x,
+      y,
+      w,
+      h,
+      kind: 'wall',
+      jumpable: false,
+    });
+  }
+
+  // Long coastal stone breakwater walls + channel buoys (NO landable islands; every lane >= 200px!):
+  // - Small: Central vertical breakwater spine (62x280) + 4 long horizontal wing breakwaters (240x56) + 2 approach buoys
+  // - Medium: 3-tier harbor depth — central spine (64x340) + 2 mid-wing baffles (58x210) + 4 long horizontal walls (300x60) + 2 strait buoys
+  if (!medium) {
+    // Centerpiece vertical reef breakwater wall (splits mid-lane for peek/kite depth!)
+    placeWall(cx - 31, cy - 140, 62, 280);
+    // Four long horizontal wing breakwaters (create north/south outer flank trenches & sheltered firing corridors!)
+    placeWall(430, 255, 240, 56);
+    placeWall(width - 670, 255, 240, 56);
+    placeWall(430, height - 311, 240, 56);
+    placeWall(width - 670, height - 311, 240, 56);
+    // Two maritime channel buoys framing dock approaches
+    placeRound('sea-buoy', 485, cy, 32);
+    placeRound('sea-buoy', width - 485, cy, 32);
+  } else {
+    // Centerpiece long vertical reef breakwater wall
+    placeWall(cx - 32, cy - 170, 64, 340);
+    // Mid-wing vertical baffle walls (true multi-layer left-to-right naval depth!)
+    placeWall(531, cy - 105, 58, 210);
+    placeWall(width - 589, cy - 105, 58, 210);
+    // Four long horizontal wing breakwaters (300px long!)
+    placeWall(475, 280, 300, 60);
+    placeWall(width - 775, 280, 300, 60);
+    placeWall(475, height - 340, 300, 60);
+    placeWall(width - 775, height - 340, 300, 60);
+    // Two central strait bell buoys
+    placeRound('sea-buoy', cx, 310, 34);
+    placeRound('sea-buoy', cx, height - 310, 34);
+  }
+
+  // Left & Right disconnected starting wooden docks (the ONLY walkable land on the map!)
+  const dockW = medium ? 160 : 148;
+  const dockH = medium ? 660 : 560;
+  const dockY = cy - dockH * 0.5;
+  const leftDockX = inset + 6;
+  const rightDockX = width - inset - 6 - dockW;
+
+  const docks: [
+    import('./waterpark').DockZone,
+    import('./waterpark').DockZone,
+  ] = [
+    {
+      side: 0,
+      x: leftDockX,
+      y: dockY,
+      w: dockW,
+      h: dockH,
+      surfaceHeight: 16,
+      waterEdgeX: leftDockX + dockW,
+      outAngle: 0,
+    },
+    {
+      side: 1,
+      x: rightDockX,
+      y: dockY,
+      w: dockW,
+      h: dockH,
+      surfaceHeight: 16,
+      waterEdgeX: rightDockX,
+      outAngle: Math.PI,
+    },
+  ];
+
+  // Stagger X slightly (by 2px) so getRoundSpawns()'s X-sort picks the centered slots first in 1v1/2v2/3v3!
+  const leftSlots: [number, number][] = medium
+    ? [
+        [leftDockX + 74, cy],
+        [leftDockX + 76, cy - 122],
+        [leftDockX + 78, cy + 122],
+        [leftDockX + 80, cy - 244],
+        [leftDockX + 82, cy + 244],
+      ]
+    : [
+        [leftDockX + 68, cy],
+        [leftDockX + 70, cy - 104],
+        [leftDockX + 72, cy + 104],
+        [leftDockX + 74, cy - 208],
+        [leftDockX + 76, cy + 208],
+      ];
+
+  const spawns = leftSlots.flatMap(([x, y]) => [
+    { x, y },
+    { x: width - x, y },
+  ]);
+
+  // Contested open-water pockets framed by the breakwater walls (clear of every wall!)
+  const schoolSpots: Vec2[] = medium
+    ? [
+        { x: cx, y: 455 },
+        { x: cx, y: height - 455 },
+        { x: cx - 235, y: cy },
+        { x: cx + 235, y: cy },
+        { x: cx, y: 155 },
+        { x: cx, y: height - 155 },
+      ]
+    : [
+        { x: cx, y: 315 },
+        { x: cx, y: height - 315 },
+        { x: cx - 180, y: cy },
+        { x: cx + 180, y: cy },
+      ];
+
+  return {
+    id: 'waterpark',
+    name: 'Water Park',
+    openSouth: true,
+    wallFraction: 0,
+    size,
+    width,
+    height,
+    obstacles,
+    spawns,
+    facing: spawns.map((p) => (p.x < cx ? 0 : Math.PI)),
+    // Feeder is replaced by the Automatic Fish School on Water Park (placed off-dock center for fallback refs).
+    feeder: { pos: { x: cx, y: cy }, facingAngle: Math.PI / 2 },
+    waterpark: {
+      docks,
+      schoolSpots,
+      buoyInset: inset,
+    },
+  };
+}
+
 function treehouse(size: ArenaMap['size']): ArenaMap {
   const medium = size === 'medium';
   const scale = medium ? Math.SQRT2 : 1;
@@ -1219,6 +1531,8 @@ const [
   smallBedroom,
   smallPlayground,
   smallBackyard,
+  smallSnowBackyard,
+  smallWaterpark,
   smallTreehouse,
 ] = ARENA_MAPS;
 const variants = new Map<string, ArenaMap[]>([
@@ -1228,6 +1542,8 @@ const variants = new Map<string, ArenaMap[]>([
   [smallBedroom.id, [smallBedroom, bedroom('medium')]],
   [smallPlayground.id, [smallPlayground, playground('medium')]],
   [smallBackyard.id, [smallBackyard, backyard('medium')]],
+  [smallSnowBackyard.id, [smallSnowBackyard, snowBackyard('medium')]],
+  [smallWaterpark.id, [smallWaterpark, waterpark('medium')]],
   [smallTreehouse.id, [smallTreehouse, treehouse('medium')]],
 ]);
 

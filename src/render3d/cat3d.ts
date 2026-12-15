@@ -479,6 +479,8 @@ export class PlushCat3D {
 
   private readonly worldQuatScratch = new THREE.Quaternion();
   private readonly droopVecScratch = new THREE.Vector3();
+  private plushPaddleActive = false;
+  private plushGunnerActive = false;
   private readonly disposables: { dispose: () => void }[] = [];
 
   constructor(
@@ -1309,6 +1311,28 @@ export class PlushCat3D {
     return this.activeGlbRig ? this.activeGlbRig.getLaserGripWorld(out) : null;
   }
 
+  /** World-space left & right front paw grip points while paddling a Water Park kayak. */
+  public getPaddleGripWorld(outLeft: THREE.Vector3, outRight: THREE.Vector3): boolean {
+    if (this.activeGlbRig && this.activeGlbRig.group.visible) {
+      return this.activeGlbRig.getPaddleGripWorld(outLeft, outRight);
+    }
+    if (!this.plushPaddleActive || this.legs.length < 2) return false;
+    // Procedural plush cat fallback: legs[0] is front-left (-Z), legs[1] is front-right (+Z)
+    this.legs[0].pivot.localToWorld(outLeft.set(0, -10.5, 0));
+    this.legs[1].pivot.localToWorld(outRight.set(0, -10.5, 0));
+    return true;
+  }
+
+  /** World-space paw grip point while holding & firing the Water Park bow water gun. */
+  public getGunGripWorld(outGrip: THREE.Vector3): boolean {
+    if (this.activeGlbRig && this.activeGlbRig.group.visible) {
+      return this.activeGlbRig.getGunGripWorld(outGrip);
+    }
+    if (!this.plushGunnerActive || this.legs.length < 2) return false;
+    this.legs[1].pivot.localToWorld(outGrip.set(0, -10.0, 0));
+    return true;
+  }
+
   public getScratchInfo(): ActiveCatScratchInfo {
     return this.scratchInfo;
   }
@@ -1520,13 +1544,29 @@ export class PlushCat3D {
         : furnBelowY > 0 && p.z >= furnBelowY - 11
           ? furnBelowY
           : floorSurfaceY;
-    const catWorldY = Math.max(floorSurfaceY, p.z);
-    const airHeight = Math.max(0, catWorldY - shadowSurfaceY);
+    const wp = p.waterpark;
+    const inKayak = p.hp > 0 && wp != null && wp.kayakId !== null;
+    const kayak = inKayak ? engine.kayaks.find((k) => k.id === wp!.kayakId) ?? null : null;
+    const isKayakDriver = inKayak && kayak !== null && wp!.seat === 'driver';
+    const isKayakGunner = inKayak && kayak !== null && wp!.seat === 'gunner';
+    this.plushPaddleActive = isKayakDriver;
+    this.plushGunnerActive = isKayakGunner;
+    const kayakBob = kayak ? Math.sin(time * 2.4 + kayak.id * 1.9) * 1.6 : 0;
+    const koWaterSink =
+      p.hp <= 0 && wp?.fellInWater && wp.fallSplashed
+        ? Math.min(34, Math.max(0, wp.fallTimer - 0.35) * 20)
+        : 0;
+    const catWorldY =
+      p.hp <= 0 && wp?.fellInWater
+        ? p.z - koWaterSink
+        : Math.max(floorSurfaceY, p.z) + kayakBob;
+    const airHeight = inKayak ? 0 : Math.max(0, catWorldY - shadowSurfaceY);
 
     this.root.position.set(p.pos.x, 0, p.pos.y);
     const inTunnel = p.tunnelState !== null;
-    this.root.visible = !inTunnel;
-    if (inTunnel) return;
+    const sunkGone = koWaterSink >= 32;
+    this.root.visible = !inTunnel && !sunkGone;
+    if (inTunnel || sunkGone) return;
     this.groundGroup.position.set(0, shadowSurfaceY, 0);
 
     // Fire natural vestibular head/ear/bell impulse on touchdown!
@@ -1554,19 +1594,20 @@ export class PlushCat3D {
     const markerOffset = p.shieldTimer > 0 ? 13 : p.zoomiesTimer > 0 ? 8 : 0;
     this.facingChevron.position.x = Math.cos(p.facingAngle) * markerOffset;
     this.facingChevron.position.z = Math.sin(p.facingAngle) * markerOffset;
-    this.teamRingFill.visible = alive;
-    this.teamRingStroke.visible = alive;
-    this.facingChevron.visible = alive;
-    this.meleeArcLine.visible = alive;
+    const showGroundRing = alive && !inKayak;
+    this.teamRingFill.visible = showGroundRing;
+    this.teamRingStroke.visible = showGroundRing;
+    this.facingChevron.visible = showGroundRing;
+    this.meleeArcLine.visible = showGroundRing && !engine.arena.waterpark;
 
-    const travelSpeed = Math.hypot(p.vel.x, p.vel.y);
+    const travelSpeed = inKayak ? 0 : Math.hypot(p.vel.x, p.vel.y);
     const coasting = !!p.bath?.coasting;
     const speed = coasting ? 0 : travelSpeed;
     const catMaxSpeed = Math.max(1, engine.getPlayerStats(p).maxSpeed);
     const travelRatio = clamp01(travelSpeed / catMaxSpeed);
     const speedRatio = coasting ? 0 : travelRatio;
 
-    if (alive) {
+    if (showGroundRing) {
       this.facingChevron.rotation.y = -p.facingAngle;
       this.meleeArcLine.rotation.y = -p.facingAngle;
       this.updateMeleePreviewArc(cfg.meleeRange, cfg.meleeAngle);
@@ -1622,12 +1663,14 @@ export class PlushCat3D {
     }
 
     const hurt = p.hurtFlashTimer > 0 ? clamp01(p.hurtFlashTimer / 0.16) : 0;
-    const wetLevel = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0);
+    const wetLevel = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0, p.waterpark?.wet ?? 0);
     const wet = clamp01(Math.max(this.wetTimer / 1.4, wetLevel / 3));
 
-    // Braking "loaf" pose (only when actively braking out of movement)
-    const rawLoaf =
-      alive && p.currentBrakeFreq > 0.45 && speed > 14
+    // Braking "loaf" pose (or low snow-packing crouch on Snowy Backyard)
+    const packingSnow = alive && Boolean(p.snowBackyard?.packing);
+    const rawLoaf = packingSnow
+      ? 0.54
+      : alive && p.currentBrakeFreq > 0.45 && speed > 14
         ? clamp01((p.currentBrakeFreq - 0.35) / 3.2) *
           (speed < catMaxSpeed * 0.55 ? 1.0 : 0.65)
         : 0;
@@ -1704,7 +1747,7 @@ export class PlushCat3D {
           }
         }
       }
-      if (!p.bath && freshDart && !this.scratchActive) {
+      if (!p.bath && !inKayak && freshDart && !this.scratchActive) {
         const fy = Math.sin(p.facingAngle);
         const fx = Math.cos(p.facingAngle);
         const rightDepth = fy * 6.2 + fx * 5.2;
@@ -1724,21 +1767,21 @@ export class PlushCat3D {
       }
     }
 
-    if (this.throwActive && alive && !this.scratchActive) {
+    if (this.throwActive && alive && !this.scratchActive && !inKayak) {
       this.throwTimer += animSimDt;
       if (this.throwTimer >= THROW_DURATION) {
         this.throwActive = false;
         this.throwTimer = 0;
       }
-    } else if (!alive || this.scratchActive) {
+    } else if (!alive || this.scratchActive || inKayak) {
       this.throwActive = false;
       this.throwTimer = 0;
     }
 
     // Hold the wind-up just before the paw swings forward.
-    const aimPose = alive && !p.bath && !p.kitchenItem && !this.scratchActive && p.springHoldTime >= SPRING_AIM_DELAY
+    const aimPose = alive && !p.bath && !inKayak && !p.kitchenItem && !this.scratchActive && p.springHoldTime >= SPRING_AIM_DELAY
       ? clamp01((p.springHoldTime - SPRING_AIM_DELAY) / 0.09) : 0;
-    const finishingToss = alive && p.itemFollowThrough > 0 && !p.skillActive &&
+    const finishingToss = alive && !inKayak && p.itemFollowThrough > 0 && !p.skillActive &&
       !this.scratchActive && !this.throwActive && aimPose === 0 && !p.isEating && !p.isHealing &&
       p.bunnyGrabbedBy === null && p.laserHookedBy === null;
     const throwU = finishingToss
@@ -1747,8 +1790,8 @@ export class PlushCat3D {
       this.throwActive && !this.scratchActive ? clamp01(this.throwTimer / THROW_DURATION) : null;
 
     // Smoothly blend into/out of treat-licking crouch pose and Healing Pack self-grooming pose
-    const rawEat = alive && p.isEating ? 1 : 0;
-    const eatRate = rawEat > this.eatSmooth ? 15 : 11;
+    const rawEat = alive && (p.isEating || (inKayak && Boolean(wp?.eatingFish))) ? 1 : 0;
+    const eatRate = rawEat > this.eatSmooth ? 15 : 14;
     this.eatSmooth +=
       (rawEat - this.eatSmooth) * (1 - Math.exp(-animSimDt * eatRate));
     const eat = alive ? clamp01(this.eatSmooth) : 0;
@@ -1873,7 +1916,8 @@ export class PlushCat3D {
     }
     const wantsToSit =
       alive &&
-      ((p.isHealing && !healingAlly) ||
+      (inKayak ||
+        (p.isHealing && !healingAlly) ||
         vomitSeated ||
         (lasering && lb.sit > 0.05) ||
         (!isMoving &&
@@ -1953,7 +1997,9 @@ export class PlushCat3D {
       const breathAmt = (sleepBreath * 0.5 + 0.5) * ease;
 
       this.poseRoot.position.set(jitterX, catWorldY, jitterZ);
-      this.poseRoot.rotation.set(0, -p.facingAngle, 0);
+      const koWaterRoll =
+        wp?.fellInWater && !wp.fallSplashed ? Math.min(Math.PI * 0.85, wp.fallTimer * 4.5) : 0;
+      this.poseRoot.rotation.set(koWaterRoll, -p.facingAngle, koWaterRoll * 0.4);
       this.poseRoot.scale.set(
         baseS * squashXZ,
         baseS * squashY,
@@ -2062,8 +2108,8 @@ export class PlushCat3D {
       this.lickMouthGroup.visible = false;
       this.blepMesh.visible = false;
 
-      // Gently drifting pastel "Z z z" bubbles rising above the sleeping cat
-      this.koHaloGroup.visible = ease > 0.25;
+      // Gently drifting pastel "Z z z" bubbles rising above the sleeping cat (hidden once splashed underwater)
+      this.koHaloGroup.visible = ease > 0.25 && !wp?.fellInWater;
       this.koHaloGroup.position.set(0, catWorldY + 23 * baseS, 0);
       for (let i = 0; i < this.koSleepSprites.length; i++) {
         const entry = this.koSleepSprites[i];
@@ -2078,9 +2124,9 @@ export class PlushCat3D {
         entry.mat.opacity = env * 0.95 * ease;
       }
 
-      // Cozy round contact shadow beneath the curled sleeping circle
+      // Cozy round contact shadow beneath the curled sleeping circle (hidden over water)
       this.contactShadow.scale.set(1.12 * look.scale, 1.12 * look.scale, 1);
-      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.9;
+      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = wp?.fellInWater ? 0 : 0.9;
     } else {
       this.koProgress = 0;
       this.koHaloGroup.visible = false;
@@ -2861,6 +2907,44 @@ export class PlushCat3D {
         const walkY = standBodyY - 2.6 + lift * 0.4;
 
         if (leg.front) {
+          if (isKayakDriver && kayak) {
+            // Procedural plush fallback: raise both front paws forward gripping the double-bladed paddle!
+            const pph = kayak.paddlePhase;
+            let pTilt = Math.sin(time * 2.0 + p.id) * 0.05;
+            let pSweep = 0;
+            if (kayak.paddleMode === 'forward' || kayak.paddleMode === 'reverse') {
+              pTilt = -Math.sin(pph) * 0.65;
+              pSweep = Math.cos(pph) * 0.55;
+            } else if (kayak.paddleMode === 'turn-left') {
+              pTilt = -(0.48 + 0.24 * Math.sin(pph));
+              pSweep = Math.cos(pph) * 0.55;
+            } else if (kayak.paddleMode === 'turn-right') {
+              pTilt = 0.48 + 0.24 * Math.sin(pph);
+              pSweep = -Math.cos(pph) * 0.55;
+            }
+            const halfSpan = 8.4;
+            const pawX = 13.5 + side * halfSpan * Math.cos(pTilt) * Math.sin(pSweep);
+            const pawY = 17.5 + side * halfSpan * Math.sin(pTilt);
+            const pawZ = side * halfSpan * Math.cos(pTilt) * Math.cos(pSweep);
+            leg.pivot.position.set(pawX - 5.5, pawY + 6.5, pawZ * 0.85);
+            leg.pivot.rotation.set(0, 0, -1.05 + side * pTilt * 0.45);
+            leg.pivot.scale.set(1, 1.15, 1);
+            continue;
+          }
+          if (isKayakGunner && kayak) {
+            // Procedural plush fallback: hold bow water gun with both front paws (rear trigger + front pump)!
+            const rec = clamp01(kayak.gunRecoil / 0.24);
+            const kick = rec * rec;
+            const isFront = side < 0;
+            leg.pivot.position.set(
+              (isFront ? 13.5 : 9.5) - kick * 4.2,
+              (isFront ? 22.0 : 20.5) + kick * 1.4,
+              side * 3.5
+            );
+            leg.pivot.rotation.set(0, 0, -1.18 + kick * 0.24);
+            leg.pivot.scale.set(1, 1.18, 1);
+            continue;
+          }
           // Sitting front paws + realistic airborne feline front-paw tuck (ascent) -> landing reach (descent)!
           const transStep =
             midSitTrans * (side > 0 ? 1.5 : 0.65) +
@@ -3132,8 +3216,9 @@ export class PlushCat3D {
         (1.0 + 0.1 * loaf + 0.06 * sit) * look.scale * giant * airShadowScale,
         1
       );
-      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity =
-        airShadowOpacity;
+      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = inKayak
+        ? 0
+        : airShadowOpacity;
 
       // Update Momo's 3D Roomba prop & elevate/seat the cat cleanly on its plush top deck
       this.roombaProp.update({
@@ -3164,23 +3249,49 @@ export class PlushCat3D {
             0,
             bumpJolt
           );
+        } else if (packingSnow && p.snowBackyard) {
+          const ph = p.snowBackyard.packPhase;
+          activeGlbRig.group.position.set(0, -1.4 + Math.abs(Math.sin(ph)) * 1.2, 0);
+          activeGlbRig.group.rotation.set(
+            Math.sin(ph * 0.5) * 0.07,
+            0,
+            -0.12 + Math.sin(ph) * 0.075
+          );
+        } else if (p.snowBackyard?.chilled) {
+          // Subtle chilly shiver when taking snow cold damage
+          activeGlbRig.group.position.set(0, 0, Math.sin(time * 48 + p.id * 2.1) * 0.65);
+          activeGlbRig.group.rotation.set(0, 0, Math.sin(time * 38 + p.id) * 0.025);
+        } else if (inKayak && kayak) {
+          // Sit upright cleanly inside the kayak cockpit so shoulders, arms & paws gripping the paddle
+          // rise clearly above the cockpit coaming rim; driver sits snugly back for wide arm room,
+          // gunner leans forward right behind the bow water gun!
+          const seatShiftX = wp!.seat === 'driver' ? 1.4 : 5.2;
+          activeGlbRig.group.position.set(seatShiftX, 1.0, 0);
+          activeGlbRig.group.rotation.set(kayak.roll * 0.72, 0, kayak.pitch * 0.72);
         } else {
           activeGlbRig.group.position.set(0, 0, 0);
           activeGlbRig.group.rotation.set(0, 0, 0);
         }
-        const rigSit = ridingRoomba ? rmb.mounted : carried || finishingToss ? sit * (1 - carryRise) : sit;
+        const rigSit = ridingRoomba
+          ? rmb.mounted
+          : inKayak
+            ? 1
+            : carried || finishingToss
+              ? sit * (1 - carryRise)
+              : sit;
+        const boatEating = inKayak ? eat * 0.65 : eat;
         activeGlbRig.update({
           alive: true,
           koProgress: 0,
           coasting,
-          speed: ridingRoomba ? 0 : speed,
+          speed: ridingRoomba || inKayak ? 0 : speed,
           worldScale: look.scale * CAT_SCALE * giant,
-          speedRatio: ridingRoomba ? 0 : speedRatio,
+          speedRatio: ridingRoomba || inKayak ? 0 : speedRatio,
           sit: rigSit,
           midSitTrans: ridingRoomba ? rmb.hopArc : midSitTrans,
           sitBreath,
-          loaf: ridingRoomba ? 0 : loaf,
-          eat,
+          loaf: ridingRoomba || inKayak ? 0 : loaf,
+          eat: boatEating,
           eatPhase: p.eatPhase,
           heal,
           healPhase: p.healPhase,
@@ -3237,6 +3348,18 @@ export class PlushCat3D {
               : null,
           bunnyKick: bunnyActive ? { phase: p.bunnyKickPhase, t: p.bunnyKickPhaseTimer } : null,
           bunnyGrabbed: bunnyGrabbed ? { hitAge: p.bunnyKickHitAge } : null,
+          kayakPaddle:
+            isKayakDriver && kayak
+              ? { active: 1, mode: kayak.paddleMode, phase: kayak.paddlePhase }
+              : null,
+          kayakGunner:
+            isKayakGunner && kayak
+              ? {
+                  active: 1,
+                  recoil: Math.pow(clamp01(kayak.gunRecoil / 0.24), 1.5),
+                  charge: kayak.gunCharge,
+                }
+              : null,
           hurt,
           wind: p.bath?.wind,
           wet,
@@ -3265,7 +3388,7 @@ export class PlushCat3D {
     const mount = this.backMount;
     let torsoHalfWidth = 10.6;
     if (activeGlbRig?.populateBackAnchorLocal(mount.position, mount.quaternion)) {
-      if (ridingRoomba) {
+      if (ridingRoomba || inKayak) {
         mount.position.applyQuaternion(activeGlbRig.group.quaternion).add(activeGlbRig.group.position);
         mount.quaternion.premultiply(activeGlbRig.group.quaternion);
       }

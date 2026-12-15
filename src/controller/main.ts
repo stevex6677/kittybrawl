@@ -268,7 +268,12 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
 
   const dryer = fb.dryerSeconds;
   rangedLabel.textContent = dryer !== undefined ? 'Drop'
-    : fb.water !== undefined ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}` : 'Spring / Aim';
+    : fb.water !== undefined ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}`
+    : fb.snowballs !== undefined
+      ? fb.snowballs === 0 && fb.snowPack
+        ? 'Hold: Pack'
+        : `Snow · ${fb.snowballs}`
+      : 'Spring / Aim';
   pawLabel.textContent = dryer !== undefined ? `Blow · ${dryer}s` : 'Swipe / OK';
   btnJumpEl.classList.toggle('skill-ready', Boolean(fb.skillReady && fb.alive));
   btnJumpLabelEl.textContent = fb.skillReady ? 'Hold: Skill' : 'Jump';

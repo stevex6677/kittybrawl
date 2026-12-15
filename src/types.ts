@@ -99,6 +99,8 @@ export type ArenaSize = 'small' | 'medium';
 export interface ArenaMap {
   bath?: { mats: (Vec2 & {w:number; h:number})[]; sources: Vec2[]; dryers: Vec2[] };
   backyard?: import('./backyard').BackyardArenaConfig;
+  snowBackyard?: import('./snowBackyard').SnowBackyardArenaConfig;
+  waterpark?: import('./waterpark').WaterParkArenaConfig;
   treehouse?: import('./treehouse').TreehouseArenaConfig;
   size: ArenaSize;
   id: string;
@@ -474,6 +476,8 @@ export interface PlayerTunnelState {
 export interface PlayerState {
   bath?: ReturnType<typeof import('./bathroom').bathState>;
   backyard?: import('./backyard').BackyardWetState;
+  snowBackyard?: import('./snowBackyard').SnowBackyardPlayerState;
+  waterpark?: import('./waterpark').WaterParkPlayerState;
   treehouse?: import('./treehouse').PlayerTreehouseState;
   kitchenItem: KitchenItem | null;
   itemFollowThrough: number;
@@ -949,6 +953,12 @@ export interface DartProjectile {
   homingTurnedRad: number;
   precision: boolean;
   powerShot?: boolean;
+  /** True for hand-packed Snowy Backyard snowballs (no bounce, splat into snow particles). */
+  snowball?: boolean;
+  /** True for Water Park kayak-mounted high-pressure water gun jets. */
+  waterParkJet?: boolean;
+  /** Linear & torque impulse magnitude applied to a struck kayak hull. */
+  kayakImpulse?: number;
   distanceTraveled: number;
   maxRange: number;
   damage: number;

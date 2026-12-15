@@ -36,6 +36,8 @@ const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: st
   playground: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   bedroom: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   backyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
+  'snow-backyard': { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
+  waterpark: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
   treehouse: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
 };
 const FALLBACK_MUSIC = 'living-room';
@@ -357,7 +359,10 @@ export class SoundEffects implements SoundHooks {
   public onDartThrow = (ev: SoundEvent, powerShot = false): void => {
     if (!this.ensureContext()) return;
     if (powerShot && this.ctx) return synth.powerSplash(this.ctx, this.groups.sfx);
-    if (this.arenaId === 'bathroom' && this.ctx) return synth.splash(this.ctx,this.groups.sfx);
+    if ((this.arenaId === 'bathroom' || this.arenaId === 'waterpark') && this.ctx) {
+      return synth.splash(this.ctx, this.groups.sfx);
+    }
+    if (this.arenaId === 'snow-backyard' && this.ctx) return synth.snowballThrow(this.ctx, this.groups.sfx);
     this.playOr('sfx/combat/spring-throw', { x: ev.x, volume: 0.7 }, synth.springThrow);
   };
 
@@ -399,6 +404,8 @@ export class SoundEffects implements SoundHooks {
       // Impact sound (ceramic break or metallic can bonk) is played once by the item's impact.
     } else if (cause === 'spring' && this.arenaId === 'bathroom') {
       this.playOr('sfx/combat/balloon-burst', {x:ev.x, volume:.48,rate:1.45},synth.splash);
+    } else if (cause === 'spring' && this.arenaId === 'snow-backyard') {
+      if (this.ctx) synth.snowballSplat(this.ctx, this.groups.sfx);
     } else if (cause === 'spring') {
       this.playOr('sfx/combat/spring-hit', { x: ev.x }, synth.hit);
     } else if (cause === 'hiss') {
@@ -860,6 +867,50 @@ export class SoundEffects implements SoundHooks {
     this.playOr('sfx/backyard/bbq-dry', { x: ev.x, volume: 0.85 }, synth.bbqDryFinish);
   };
 
+  public onSnowballPack = (_ev: SoundEvent, completed: boolean): void => {
+    if (!this.ensureContext() || !this.ctx) return;
+    synth.snowballPack(this.ctx, this.groups.sfx, completed);
+  };
+
+  public onSnowballSplat = (_ev: SoundEvent): void => {
+    if (!this.ensureContext() || !this.ctx) return;
+    synth.snowballSplat(this.ctx, this.groups.sfx);
+  };
+
+  public onPaddleStroke = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/paddle', { x: ev.x, volume: 0.72 }, synth.paddleStroke);
+  };
+
+  public onBoatBoard = (ev: SoundEvent, disembark: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/board', { x: ev.x, volume: 0.85 }, (c, o) =>
+      synth.boatBoard(c, o, disembark)
+    );
+  };
+
+  public onBoatSwap = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/swap', { x: ev.x, volume: 0.8 }, synth.boatSwap);
+  };
+
+  public onWaterSplash = (ev: SoundEvent, big: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/splash', { x: ev.x, volume: big ? 0.92 : 0.78 }, (c, o) =>
+      synth.waterParkSplash(c, o, big)
+    );
+  };
+
+  public onFishEat = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/fish-eat', { x: ev.x, volume: 0.8 }, synth.fishEat);
+  };
+
+  public onFishSchoolSpawn = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/fish-school', { x: ev.x, volume: 0.88 }, synth.fishSchoolSpawn);
+  };
+
   public onSeesawSlam = (ev: SoundEvent, highPower: boolean): void => {
     if (!this.ensureContext()) return;
     this.playOr(
@@ -868,7 +919,6 @@ export class SoundEffects implements SoundHooks {
       (c, o) => synth.seesawSlam(c, o, highPower)
     );
   };
-
   private dryerStop?: () => void;
   private sprinklerLoopStop?: () => void;
 

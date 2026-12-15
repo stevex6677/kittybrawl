@@ -2017,18 +2017,32 @@ export class FrontEnd {
       const opening = arena.wallFraction !== undefined ? arena.height * arena.wallFraction : LIVING_OPENING;
       const bottom = arena.height - edge;
       const right = arena.width - edge;
-      const perimeter = cutout
-        ? `M${edge} ${opening} V${cutout.y} H${cutout.w} V${bottom} H${right} V${opening}`
-        : openSouth
-          ? `M${edge} ${opening} V${bottom} H${right} V${opening}`
-          : `M${edge} ${opening} V${bottom} M${right} ${opening} V${bottom}`;
-      const floorFill = arena.bath
-        ? '#b5ede8'
-        : arena.treehouse
-          ? '#82be5a'
-          : arena.backyard
-            ? '#94d36e'
-            : '#ffdaaa';
+      const perimeter = arena.waterpark
+        ? `M${edge} ${edge} H${right} V${bottom} H${edge} Z`
+        : cutout
+          ? `M${edge} ${opening} V${cutout.y} H${cutout.w} V${bottom} H${right} V${opening}`
+          : openSouth
+            ? `M${edge} ${opening} V${bottom} H${right} V${opening}`
+            : `M${edge} ${opening} V${bottom} M${right} ${opening} V${bottom}`;
+      const floorFill = arena.waterpark
+        ? '#45c5de'
+        : arena.bath
+          ? '#b5ede8'
+          : arena.treehouse
+            ? '#82be5a'
+            : arena.snowBackyard
+              ? '#eaf4fd'
+              : arena.backyard
+                ? '#94d36e'
+                : '#ffdaaa';
+      const waterparkDocks = arena.waterpark
+        ? arena.waterpark.docks
+            .map(
+              (d) =>
+                `<rect x="${d.x}" y="${d.y}" width="${d.w}" height="${d.h}" rx="12" fill="#d89d60" stroke="${d.side === 0 ? '#ef5350' : '#3490ef'}" stroke-width="10"/>`
+            )
+            .join('')
+        : '';
       const backyardDeck = arena.backyard
         ? `<rect x="${edge}" y="${edge}" width="${right - edge}" height="${arena.backyard.deckDepth - edge}" fill="#d89d60"/>` +
           arena.backyard.sprinklers
@@ -2038,7 +2052,16 @@ export class FrontEnd {
                 `<circle cx="${sp.pos.x}" cy="${sp.pos.y}" r="18" fill="#1aa7c8"/>`
             )
             .join('')
-        : '';
+        : arena.snowBackyard
+          ? `<rect x="${edge}" y="${edge}" width="${right - edge}" height="${arena.snowBackyard.deckDepth - edge}" fill="#c8894e"/>` +
+            `<rect x="${edge}" y="${arena.snowBackyard.deckDepth}" width="${arena.snowBackyard.sideDeckWidth}" height="${arena.snowBackyard.sideDeckBottom - arena.snowBackyard.deckDepth}" fill="#c8894e"/>` +
+            `<rect x="${right - arena.snowBackyard.sideDeckWidth}" y="${arena.snowBackyard.deckDepth}" width="${arena.snowBackyard.sideDeckWidth}" height="${arena.snowBackyard.sideDeckBottom - arena.snowBackyard.deckDepth}" fill="#c8894e"/>` +
+            `<circle cx="${arena.snowBackyard.grillHeatPos.x}" cy="${arena.snowBackyard.grillHeatPos.y}" r="${arena.snowBackyard.heatRadius}" fill="#6e655f" stroke="#ffb347" stroke-width="7" stroke-dasharray="18 12"/>`
+          : '';
+      const solidWallPath = arena.waterpark
+        ? ''
+        : `<path d="M${edge} ${opening} V${edge} H${right} V${opening} ${openSouth ? '' : `M${edge} ${bottom} H${right}`}"
+            fill="none" stroke="#654667" stroke-width="18"/>`;
       const treehouseExtra = arena.treehouse
         ? arena.treehouse.seesaws
             .map((ss) => {
@@ -2054,30 +2077,34 @@ export class FrontEnd {
         : '';
       const floor = `
         <path d="M${edge} ${edge} H${right} V${bottom} ${cutout ? `H${cutout.w} V${cutout.y}` : ''} H${edge} Z" fill="${floorFill}"/>
+        ${waterparkDocks}
         ${backyardDeck}
         ${arena.bath?.mats.map(m=>`<rect x="${m.x-m.w/2}" y="${m.y-m.h/2}" width="${m.w}" height="${m.h}" rx="20" fill="#ffc18b"/>`).join('') ?? ''}
-        <path d="M${edge} ${opening} V${edge} H${right} V${opening} ${openSouth ? '' : `M${edge} ${bottom} H${right}`}"
-          fill="none" stroke="#654667" stroke-width="18"/>
-        <path d="${perimeter}" fill="none" stroke="#ffbf55" stroke-width="10" stroke-dasharray="22 12"/>`;
+        ${solidWallPath}
+        <path d="${perimeter}" fill="none" stroke="${arena.waterpark ? '#ff7038' : '#ffbf55'}" stroke-width="${arena.waterpark ? 12 : 10}" stroke-dasharray="22 14"/>`;
       const obstacles = arena.obstacles
         .filter(o => o.prop)
         .sort((a, b) => Number(!!b.jumpable) - Number(!!a.jumpable))
         .map(o => {
-          const fill = o.passUnder
-            ? '#d9a466'
-            : o.trampolineOnly
-              ? '#c97e42'
-              : o.jumpable
-                ? '#52c6bd'
-                : '#654667';
+          const fill = o.prop === 'sea-buoy'
+            ? '#e85245'
+            : o.prop === 'sea-reef' || o.prop === 'sea-wall'
+              ? '#8c8376'
+              : o.passUnder
+                ? '#d9a466'
+                : o.trampolineOnly
+                  ? '#c97e42'
+                  : o.jumpable
+                    ? '#52c6bd'
+                    : '#654667';
           const rot = o.angle
             ? ` transform="rotate(${((o.angle * 180) / Math.PI).toFixed(2)} ${(o.x + o.w / 2).toFixed(1)} ${(o.y + o.h / 2).toFixed(1)})"`
             : '';
           return o.shape === 'ellipse'
             ? `<ellipse cx="${o.x + o.w / 2}" cy="${o.y + o.h / 2}" rx="${o.w / 2}" ry="${o.h / 2}" fill="${fill}"/>`
-            : `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="8" fill="${fill}"${rot}/>`;
+            : `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="${o.prop === 'sea-wall' ? 18 : 8}" fill="${fill}"${rot}/>`;
         }).join('');
-      const feederDot = arena.feeder
+      const feederDot = arena.feeder && !arena.waterpark
         ? `<circle cx="${arena.feeder.pos.x}" cy="${arena.feeder.pos.y}" r="24" fill="#db7841"/>`
         : '';
       card.innerHTML = `
