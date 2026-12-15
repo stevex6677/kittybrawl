@@ -1,0 +1,634 @@
+import { clampToFootprint, onFootprint } from './arena';
+import type { ArenaMap, PlayerState, Vec2 } from './types';
+
+export interface SeesawConfig {
+  id: string;
+  /** World-space center of the fulcrum log */
+  pivot: Vec2;
+  /** Unit direction angle (radians) pointing from Hammer End -> Launch End */
+  angle: number;
+  /** Distance from pivot center to each end pad center */
+  armLength: number;
+  /** Half-width of the timber seesaw plank */
+  plankHalfWidth: number;
+  /** Interactive detection radius of the Launch End & Hammer End pads */
+  padRadius: number;
+  /** Target Tier-3 treehouse deck landing coordinates for a full high-drop slam */
+  launchTarget: Vec2;
+  /** Target elevation (Tier-3 surfaceHeight) */
+  launchTargetZ: number;
+  /** Center of the adjacent Tier-2 slam platform (for jump-assist & AI guidance) */
+  slamPlatformPos: Vec2;
+  /** Elevation of the adjacent Tier-2 slam platform */
+  slamPlatformZ: number;
+  /** Center of the adjacent Tier-1 stepping stump leading up to the Tier-2 platform */
+  stepStumpPos: Vec2;
+}
+
+export interface TreehouseBridgeConfig {
+  id: string;
+  /** World-space start anchor of the bridge centerline */
+  start: Vec2;
+  /** World-space end anchor of the bridge centerline */
+  end: Vec2;
+  /** Midpoint world X (matches RectObstacle center X) */
+  cx: number;
+  /** Midpoint world Y (matches RectObstacle center Y) */
+  cy: number;
+  /** Total span length along the bridge centerline */
+  length: number;
+  /** Walkable plank width perpendicular to the bridge centerline */
+  width: number;
+  /** Orientation angle (radians) from `start` -> `end` */
+  angle: number;
+  /** Walkable deck elevation */
+  z: number;
+  /** Architectural bridge craft style ('rope' = classic catenary hemp suspension; 'vine' = arched timber truss + trailing ivy) */
+  style: 'rope' | 'vine';
+}
+
+export interface TreehouseArenaConfig {
+  seesaws: SeesawConfig[];
+  bridges: TreehouseBridgeConfig[];
+  /** Elevation of the Tier-3 treehouse decks and rope bridges */
+  canopyZ: number;
+}
+
+export interface SeesawActiveSwing {
+  highPower: boolean;
+  elapsed: number;
+  duration: number;
+  startTilt: number;
+  targetTilt: number;
+  slammerId: number;
+  slammerStartPos: Vec2;
+  slammerStartZ: number;
+  riders: Array<{
+    id: number;
+    startPos: Vec2;
+    startZ: number;
+  }>;
+}
+
+export interface SeesawEntity {
+  id: string;
+  config: SeesawConfig;
+  /** World-space center of the low Launch End (起飞端) */
+  launchPos: Vec2;
+  /** World-space center of the raised Hammer End (重锤端) */
+  hammerPos: Vec2;
+  /**
+   * Normalized plank tilt in [-1.15 .. +1.15]:
+   *  +1 = resting cocked position (Launch End LOW near ground, Hammer End HIGH up)
+   *  -1 = slammed down (Hammer End DOWN, Launch End FLUNG UP!)
+   */
+  tilt: number;
+  /** Tilt angular velocity (drives spring-damper rebound animation) */
+  tiltVel: number;
+  /** Active continuous lever-swing phase while the slammer drives the plank down and flings riders up */
+  activeSwing: SeesawActiveSwing | null;
+  /** Cooldown (s) before the seesaw can be slammed again */
+  cooldown: number;
+  /** Seconds elapsed since the last slam impact (for dust/ring/creak visual feedback) */
+  lastSlamAge: number;
+  /** Strength of the most recent slam */
+  lastSlamKind: 'none' | 'low' | 'high';
+  /** Player IDs currently standing ready on the low Launch End */
+  waitingRiderIds: number[];
+  /** Continuous phase for subtle launch-ready pulsing cues */
+  waitPulse: number;
+}
+
+export interface PlayerTreehouseState {
+  /** Elevation from which the cat's current airborne arc started */
+  airborneFromZ: number;
+  /** Highest elevation reached during the current airborne arc */
+  peakZ: number;
+  /** True on the previous tick if the cat was airborne */
+  wasAirborne: boolean;
+  /** Cooldown (s) before this cat can trigger a ground-level low bounce again */
+  lowBounceCooldown: number;
+  /** Brief timer (s) after being catapulted by a seesaw (for landing dust/feel) */
+  catapultTimer: number;
+  /** True during the ~0.16s continuous lever-swing while riding a seesaw plank down or up */
+  onSeesawSwing: boolean;
+}
+
+export const TREEHOUSE = {
+  /** Fulcrum axle world height & plank half-thickness (shared with 3D renderer so paws rest flush on the plank!) */
+  seesawPivotY: 32,
+  /** Drop from pivotY to the outer plank tip (armLength + 24) at tilt = ±1; keeps tip cleanly above grass & raised end above walking cats! */
+  seesawTipDrop: 28,
+  seesawPlankHalfThick: 3.5,
+  /** Solid fulcrum center collision radius so grounded cats walk around the log pivot instead of clipping through it */
+  seesawFulcrumRadius: 19,
+  /** Continuous lever-swing duration (s) so the downward crush & upward fling read smoothly */
+  highSwingDuration: 0.24,
+  /** Brief bottom-out dwell (s) after impact before the plank springs back up */
+  slamDwellDuration: 0.22,
+  /** Max extra time (s) a cat standing on the downed Hammer End holds the plank down before spring-back nudges them off */
+  hammerHoldMaxAge: 1.5,
+  /** Minimum takeoff height required to trigger the seesaw (must drop from the Tier-2 high stump platform!) */
+  highSlamMinStartZ: 52,
+  /** Cooldown after impact */
+  highSlamCooldown: 0.92,
+  /** Catapult trajectory clearance */
+  highApexClearance: 96,
+  /** Richer shared Cat Can multiplier on Treehouse Park (encourages team sharing!) */
+  canFoodScale: 1.32,
+  /** Opened Cat Cans stay fresh slightly longer so teammates can gather and share */
+  canOpenedLifetime: 20,
+} as const;
+
+/** Exact tilt angle (radians) at tilt = ±1 so the outer plank tip kisses grass cleanly without sinking underground. */
+export function seesawMaxTiltRad(armLength: number): number {
+  const plankHalfLen = armLength + 24;
+  return Math.asin(Math.min(0.4, TREEHOUSE.seesawTipDrop / Math.max(60, plankHalfLen)));
+}
+
+/** World elevation of the top surface (including uphill paw clearance) of either end of the seesaw plank at a given `tilt`. */
+export function seesawEndSurfaceZ(armLength: number, tilt: number, end: 'launch' | 'hammer'): number {
+  const theta = tilt * seesawMaxTiltRad(armLength);
+  const sinT = Math.sin(theta);
+  const cosT = Math.cos(theta);
+  const deltaY = armLength * sinT;
+  const base = end === 'launch' ? TREEHOUSE.seesawPivotY - deltaY : TREEHOUSE.seesawPivotY + deltaY;
+  return Math.max(
+    0,
+    base + TREEHOUSE.seesawPlankHalfThick / Math.max(0.7, cosT) + Math.abs(sinT) * 7.5
+  );
+}
+
+/**
+ * Returns the exact walkable top-surface elevation of a seesaw plank beneath `pos`
+ * when the plank at that spot is grounded/low (preventing cats standing on the low Launch End
+ * or freshly-slammed Hammer End from clipping through the wooden board), while returning 0
+ * underneath the raised end so ground cats walk right under it cleanly.
+ */
+export function getSeesawSupportZ(seesaws: SeesawEntity[], pos: Vec2, curZ: number): number {
+  let maxH = 0;
+  for (const s of seesaws) {
+    if (s.activeSwing) continue;
+    const sc = s.config;
+    const dx = pos.x - sc.pivot.x;
+    const dy = pos.y - sc.pivot.y;
+    const ca = Math.cos(sc.angle);
+    const sa = Math.sin(sc.angle);
+    const along = dx * ca + dy * sa;
+    const across = -dx * sa + dy * ca;
+    const plankHalfLen = sc.armLength + 24;
+    if (Math.abs(along) > plankHalfLen + 10 || Math.abs(across) > sc.plankHalfWidth + 12) {
+      continue;
+    }
+    const theta = s.tilt * seesawMaxTiltRad(sc.armLength);
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    const clampedAlong = Math.max(-plankHalfLen, Math.min(plankHalfLen, along));
+    const topY =
+      TREEHOUSE.seesawPivotY -
+      clampedAlong * sinT +
+      TREEHOUSE.seesawPlankHalfThick / Math.max(0.7, cosT) +
+      Math.abs(sinT) * 7.5;
+    // Support cats on the low/grounded section of the plank (topY <= 28),
+    // never snapping a ground cat up onto the raised high end (bottomY ~ 50)!
+    if (topY > 0 && (topY <= 28 || (curZ >= topY - 12 && topY <= 34))) {
+      if (topY > maxH) maxH = topY;
+    }
+  }
+  return maxH;
+}
+
+export function playerTreehouseState(): PlayerTreehouseState {
+  return {
+    airborneFromZ: 0,
+    peakZ: 0,
+    wasAirborne: false,
+    lowBounceCooldown: 0,
+    catapultTimer: 0,
+    onSeesawSwing: false,
+  };
+}
+
+export function createSeesawsForArena(arena: ArenaMap): SeesawEntity[] {
+  const cfg = arena.treehouse;
+  if (!cfg) return [];
+  return cfg.seesaws.map((sc) => {
+    const dx = Math.cos(sc.angle) * sc.armLength;
+    const dy = Math.sin(sc.angle) * sc.armLength;
+    return {
+      id: sc.id,
+      config: sc,
+      launchPos: { x: sc.pivot.x + dx, y: sc.pivot.y + dy },
+      hammerPos: { x: sc.pivot.x - dx, y: sc.pivot.y - dy },
+      tilt: 1,
+      tiltVel: 0,
+      activeSwing: null,
+      cooldown: 0,
+      lastSlamAge: 99,
+      lastSlamKind: 'none',
+      waitingRiderIds: [],
+      waitPulse: 0,
+    };
+  });
+}
+
+/** Evaluates a point along the full high-power parabolic arc for 2D preview overlay. */
+export function sampleSeesawArc(
+  seesaw: SeesawEntity,
+  steps = 18
+): Array<{ x: number; y: number; z: number }> {
+  const start = seesaw.launchPos;
+  const end = seesaw.config.launchTarget;
+  const z0 = 14;
+  const z1 = seesaw.config.launchTargetZ;
+  const zPeak = Math.max(z0, z1) + TREEHOUSE.highApexClearance;
+  const hUp = Math.max(4, zPeak - z0);
+  const hDown = Math.max(4, zPeak - z1);
+  const sUp = Math.sqrt(hUp);
+  const sDown = Math.sqrt(hDown);
+  const tPeakFrac = sUp / (sUp + sDown);
+  const pts: Array<{ x: number; y: number; z: number }> = [];
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    const x = start.x + (end.x - start.x) * u;
+    const y = start.y + (end.y - start.y) * u;
+    let z: number;
+    if (u <= tPeakFrac) {
+      const k = 1 - u / Math.max(1e-4, tPeakFrac);
+      z = zPeak - hUp * k * k;
+    } else {
+      const k = (u - tPeakFrac) / Math.max(1e-4, 1 - tPeakFrac);
+      z = zPeak - hDown * k * k;
+    }
+    pts.push({ x, y, z });
+  }
+  return pts;
+}
+
+export interface TreehouseStepCallbacks {
+  jumpGravity: number;
+  onSeesawSlam?: (seesaw: SeesawEntity, slammer: PlayerState, riders: PlayerState[], highPower: boolean) => void;
+  onLowSlamHint?: (slammer: PlayerState) => void;
+}
+
+/** Smooth punchy lever-swing easing: accelerates quickly under the slammer's fall into a crisp impact! */
+function swingEase(u: number): number {
+  // Smooth S-curve with slightly heavier downward snap (continuous velocity from contact to release)
+  return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) * 0.5;
+}
+
+/**
+ * Advances all Treehouse Park Giant Seesaws with continuous 3-phase animation:
+ * 1) Active Swing (~0.17s): slammer rides the Hammer End smoothly down as the plank pivots,
+ *    lifting & accelerating waiting rider(s) continuously up the Launch End to release height.
+ * 2) Impact & Launch: Hammer End smacks the grass, riders release smoothly from the raised
+ *    Launch End tip along an exact parabola onto the Tier-3 Treehouse Deck (or low hop on flat tap).
+ * 3) Dwell + Elastic Spring-Back: plank holds briefly at bottom-out then smoothly rebounds to resting tilt.
+ */
+export function updateTreehouseSeesaws(
+  arena: ArenaMap,
+  seesaws: SeesawEntity[],
+  players: PlayerState[],
+  dt: number,
+  cb: TreehouseStepCallbacks
+): void {
+  if (!arena.treehouse || seesaws.length === 0) return;
+
+  // 1. Update per-player fall-height tracking
+  for (const p of players) {
+    if (!p.treehouse) p.treehouse = playerTreehouseState();
+    const th = p.treehouse;
+    th.lowBounceCooldown = Math.max(0, th.lowBounceCooldown - dt);
+    th.catapultTimer = Math.max(0, th.catapultTimer - dt);
+    th.onSeesawSwing = false;
+
+    if (p.hp <= 0) {
+      th.wasAirborne = false;
+      th.airborneFromZ = 0;
+      th.peakZ = 0;
+      continue;
+    }
+
+    const isAir = p.jumpPhase === 'airborne';
+    if (isAir) {
+      if (!th.wasAirborne) {
+        th.airborneFromZ = Math.max(p.groundZ, p.z);
+        th.peakZ = p.z;
+      } else if (p.z > th.peakZ) {
+        th.peakZ = p.z;
+      }
+    }
+  }
+
+  const g = Math.max(1100, cb.jumpGravity);
+
+  // 2. Evaluate each Giant Seesaw
+  for (const s of seesaws) {
+    s.cooldown = Math.max(0, s.cooldown - dt);
+    s.lastSlamAge = Math.min(99, s.lastSlamAge + dt);
+    s.waitPulse += dt * 4.5;
+
+    // -------------------------------------------------------------------------
+    // Phase A: Active Continuous Lever Swing (Hammer crushing down, Launch lifting up!)
+    // -------------------------------------------------------------------------
+    if (s.activeSwing) {
+      const sw = s.activeSwing;
+      sw.elapsed += dt;
+      const uRaw = Math.min(1, sw.elapsed / Math.max(0.05, sw.duration));
+      const u = swingEase(uRaw);
+      const prevTilt = s.tilt;
+      s.tilt = sw.startTilt + (sw.targetTilt - sw.startTilt) * u;
+      s.tiltVel = dt > 1e-5 ? (s.tilt - prevTilt) / dt : 0;
+
+      const hammerZNow = seesawEndSurfaceZ(s.config.armLength, s.tilt, 'hammer');
+      const launchZNow = seesawEndSurfaceZ(s.config.armLength, s.tilt, 'launch');
+      const hammerTargetZ = seesawEndSurfaceZ(s.config.armLength, sw.targetTilt, 'hammer');
+      const launchTargetZ = seesawEndSurfaceZ(s.config.armLength, sw.targetTilt, 'launch');
+
+      // Keep the slammer smoothly glued onto the descending Hammer End!
+      const slammer = players[sw.slammerId];
+      if (slammer && slammer.hp > 0) {
+        slammer.treehouse!.onSeesawSwing = true;
+        slammer.pos.x = sw.slammerStartPos.x + (s.hammerPos.x - sw.slammerStartPos.x) * u;
+        slammer.pos.y = sw.slammerStartPos.y + (s.hammerPos.y - sw.slammerStartPos.y) * u;
+        slammer.z = sw.slammerStartZ + (hammerTargetZ - sw.slammerStartZ) * u;
+        slammer.groundZ = hammerZNow;
+        slammer.vz = 0;
+        slammer.vel.x = 0;
+        slammer.vel.y = 0;
+        slammer.selfVel.x = 0;
+        slammer.selfVel.y = 0;
+        slammer.knockbackVel.x = 0;
+        slammer.knockbackVel.y = 0;
+      }
+
+      // Smoothly lift every rider cat upward on the rising Launch End plank!
+      const liveRiders: PlayerState[] = [];
+      for (const rInfo of sw.riders) {
+        const rider = players[rInfo.id];
+        if (!rider || rider.hp <= 0) continue;
+        liveRiders.push(rider);
+        rider.treehouse!.onSeesawSwing = true;
+        rider.pos.x = rInfo.startPos.x + (s.launchPos.x - rInfo.startPos.x) * (u * 0.45);
+        rider.pos.y = rInfo.startPos.y + (s.launchPos.y - rInfo.startPos.y) * (u * 0.45);
+        rider.z = rInfo.startZ + (launchTargetZ - rInfo.startZ) * u;
+        rider.groundZ = launchZNow;
+        rider.vz = 0;
+        rider.vel.x = 0;
+        rider.vel.y = 0;
+        rider.selfVel.x = 0;
+        rider.selfVel.y = 0;
+        rider.knockbackVel.x = 0;
+        rider.knockbackVel.y = 0;
+        rider.isEating = false;
+        rider.isHealing = false;
+      }
+      s.waitingRiderIds = liveRiders.map((r) => r.id);
+
+      // Swing completed -> IMPACT & SEAMLESS BALLISTIC RELEASE!
+      if (uRaw >= 1) {
+        s.activeSwing = null;
+        s.tilt = sw.targetTilt;
+        s.tiltVel = -5.5; // slight bottom-out cushion recoil
+        s.cooldown = TREEHOUSE.highSlamCooldown;
+        s.lastSlamAge = 0;
+        s.lastSlamKind = 'high';
+        s.waitingRiderIds = [];
+
+        // Settle slammer cleanly ON TOP of the grounded Hammer End plank (zero paw clipping!)
+        if (slammer && slammer.hp > 0) {
+          const settledZ = seesawEndSurfaceZ(s.config.armLength, s.tilt, 'hammer');
+          slammer.treehouse!.onSeesawSwing = false;
+          slammer.z = settledZ;
+          slammer.vz = 0;
+          slammer.groundZ = settledZ;
+          slammer.jumpPhase = 'land';
+          slammer.jumpLandTimer = 0.14;
+          slammer.jumpAirVel.x = 0;
+          slammer.jumpAirVel.y = 0;
+          slammer.jumpAirDuration = 0;
+          slammer.jumpAirElapsed = 0;
+          slammer.jumpAirGravity = 0;
+          slammer.jumpVaultHeight = 0;
+          slammer.treehouse!.wasAirborne = false;
+          slammer.treehouse!.airborneFromZ = settledZ;
+          slammer.treehouse!.peakZ = settledZ;
+        }
+
+        // Launch all lifted riders cleanly from their current raised plank height (ZERO vertical pop!)
+        const launched: PlayerState[] = [];
+        if (liveRiders.length > 0) {
+          const targetObs = arena.obstacles.find(
+            (o) =>
+              o.jumpable &&
+              o.surfaceHeight !== undefined &&
+              Math.abs(o.surfaceHeight - s.config.launchTargetZ) <= 6 &&
+              onFootprint(s.config.launchTarget, o, 8)
+          );
+
+          const perpX = -Math.sin(s.config.angle);
+          const perpY = Math.cos(s.config.angle);
+
+          liveRiders.forEach((rider, idx) => {
+            rider.treehouse!.onSeesawSwing = false;
+            const startZ = Math.max(rider.z, launchTargetZ);
+            const spread = (idx - (liveRiders.length - 1) * 0.5) * 34;
+            const rawTarget = {
+              x: s.config.launchTarget.x + perpX * spread,
+              y: s.config.launchTarget.y + perpY * spread,
+            };
+            const targetPos = targetObs ? clampToFootprint(rawTarget, targetObs, 26) : rawTarget;
+            const targetZ = s.config.launchTargetZ;
+            const apexZ = Math.max(startZ + 28, targetZ + TREEHOUSE.highApexClearance);
+
+            const launchVz = Math.sqrt(2 * g * Math.max(4, apexZ - startZ));
+            const tUp = launchVz / g;
+            const tDown = Math.sqrt((2 * Math.max(4, apexZ - targetZ)) / g);
+            const airDuration = Math.max(0.26, tUp + tDown);
+            const airVx = (targetPos.x - rider.pos.x) / airDuration;
+            const airVy = (targetPos.y - rider.pos.y) / airDuration;
+
+            rider.z = startZ;
+            rider.vz = launchVz;
+            rider.groundZ = 0;
+            rider.jumpPhase = 'airborne';
+            rider.jumpCrouchTimer = 0;
+            rider.jumpLandTimer = 0;
+            rider.jumpAirGravity = g;
+            rider.jumpAirDuration = airDuration;
+            rider.jumpAirElapsed = 0;
+            rider.jumpTargetPos = targetPos;
+            rider.jumpTargetZ = targetZ;
+            rider.jumpVaultHeight = 0;
+            rider.jumpAirVel = { x: airVx, y: airVy };
+            rider.selfVel.x = airVx;
+            rider.selfVel.y = airVy;
+            rider.knockbackVel.x = 0;
+            rider.knockbackVel.y = 0;
+            rider.vel.x = airVx;
+            rider.vel.y = airVy;
+            rider.dashTimer = 0;
+            rider.isEating = false;
+            rider.isHealing = false;
+            rider.facingAngle = Math.atan2(airVy, airVx);
+            rider.treehouse!.catapultTimer = airDuration + 0.25;
+            rider.treehouse!.wasAirborne = true;
+            rider.treehouse!.airborneFromZ = startZ;
+            rider.treehouse!.peakZ = startZ;
+            launched.push(rider);
+          });
+        }
+
+        if (slammer) {
+          cb.onSeesawSlam?.(s, slammer, launched, true);
+        }
+      }
+      continue;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase B: Cocked & Waiting — Detect Riders + High-Platform Drop Slammer ONLY!
+    // Walking past or jumping from flat ground NEVER triggers the seesaw.
+    // -------------------------------------------------------------------------
+    const launchReach = s.config.padRadius + 14;
+    const riders: PlayerState[] = [];
+    for (const p of players) {
+      if (
+        p.hp <= 0 ||
+        p.tunnelState !== null ||
+        p.skillActive !== null ||
+        p.bunnyGrabbedBy !== null ||
+        p.jumpPhase === 'airborne' ||
+        p.z > 30
+      ) {
+        continue;
+      }
+      if (Math.hypot(p.pos.x - s.launchPos.x, p.pos.y - s.launchPos.y) <= launchReach) {
+        riders.push(p);
+      }
+    }
+    s.waitingRiderIds = riders.map((r) => r.id);
+
+    if (s.cooldown <= 0 && s.tilt > 0.38) {
+      const hammerReach = s.config.padRadius + 18;
+      const hammerTopZ = seesawEndSurfaceZ(s.config.armLength, s.tilt, 'hammer');
+      let highSlammer: PlayerState | null = null;
+
+      for (const p of players) {
+        if (
+          p.hp <= 0 ||
+          p.tunnelState !== null ||
+          p.bunnyGrabbedBy !== null ||
+          riders.includes(p)
+        ) {
+          continue;
+        }
+        const th = p.treehouse!;
+        const dHammer = Math.hypot(p.pos.x - s.hammerPos.x, p.pos.y - s.hammerPos.y);
+        if (dHammer > hammerReach) continue;
+
+        // STRICTLY require dropping from the adjacent Tier-2 high stump platform (airborneFromZ >= 52)!
+        const fromHighDrop =
+          (th.wasAirborne || p.jumpPhase === 'airborne') &&
+          th.airborneFromZ >= TREEHOUSE.highSlamMinStartZ;
+
+        const hittingHigh =
+          fromHighDrop &&
+          ((p.jumpPhase === 'airborne' && p.vz <= 30 && p.z <= hammerTopZ + 8) ||
+            (th.wasAirborne && p.jumpPhase !== 'airborne' && p.z <= 28));
+
+        if (hittingHigh) {
+          highSlammer = p;
+          break;
+        }
+      }
+
+      if (highSlammer) {
+        // Start continuous smooth lever swing as the slammer crushes the raised Hammer End down!
+        s.activeSwing = {
+          highPower: true,
+          elapsed: 0,
+          duration: TREEHOUSE.highSwingDuration,
+          startTilt: s.tilt,
+          targetTilt: -1.02,
+          slammerId: highSlammer.id,
+          slammerStartPos: { x: highSlammer.pos.x, y: highSlammer.pos.y },
+          slammerStartZ: Math.max(highSlammer.z, hammerTopZ),
+          riders: riders.map((r) => ({
+            id: r.id,
+            startPos: { x: r.pos.x, y: r.pos.y },
+            startZ: Math.max(r.z, seesawEndSurfaceZ(s.config.armLength, s.tilt, 'launch')),
+          })),
+        };
+        highSlammer.treehouse!.onSeesawSwing = true;
+        for (const r of riders) r.treehouse!.onSeesawSwing = true;
+        continue;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase C: Post-Impact Dwell + Continuous Elastic Spring-Back Return!
+    // While a cat remains standing on the downed Hammer End (up to hammerHoldMaxAge),
+    // keep the plank realistically weighted down so it never clips through their paws.
+    // -------------------------------------------------------------------------
+    const hammerSitters: PlayerState[] = [];
+    if (s.tilt < 0.05) {
+      const hammerHoldReach = s.config.padRadius + 16;
+      for (const p of players) {
+        if (p.hp <= 0 || p.jumpPhase === 'airborne' || p.z > 30) continue;
+        if (Math.hypot(p.pos.x - s.hammerPos.x, p.pos.y - s.hammerPos.y) <= hammerHoldReach) {
+          hammerSitters.push(p);
+        }
+      }
+    }
+
+    const heldDownByCat = hammerSitters.length > 0 && s.lastSlamAge < TREEHOUSE.hammerHoldMaxAge;
+    if (s.lastSlamAge > TREEHOUSE.slamDwellDuration && !heldDownByCat) {
+      // If an idle cat is still standing on the Hammer End when spring-back begins,
+      // gently hop them off the side of the plank so the rising wood never clips through them!
+      if (hammerSitters.length > 0 && s.tilt < -0.15) {
+        const perpX = -Math.sin(s.config.angle);
+        const perpY = Math.cos(s.config.angle);
+        for (const p of hammerSitters) {
+          const across = (p.pos.x - s.config.pivot.x) * perpX + (p.pos.y - s.config.pivot.y) * perpY;
+          const side = across >= 0 ? 1 : -1;
+          p.jumpPhase = 'airborne';
+          p.vz = 175;
+          p.jumpAirDuration = 0;
+          p.jumpAirElapsed = 0;
+          p.jumpAirGravity = 0;
+          p.jumpVaultHeight = 0;
+          p.jumpAirVel = { x: perpX * side * 190, y: perpY * side * 190 };
+        }
+      }
+      const kSpring = 24;
+      const kDamp = 5.4;
+      const accel = (1 - s.tilt) * kSpring - s.tiltVel * kDamp;
+      s.tiltVel += accel * dt;
+      s.tilt += s.tiltVel * dt;
+      s.tilt = Math.max(-1.14, Math.min(1.14, s.tilt));
+      if (Math.abs(1 - s.tilt) < 0.004 && Math.abs(s.tiltVel) < 0.02) {
+        s.tilt = 1;
+        s.tiltVel = 0;
+      }
+    } else {
+      // Smooth elastic settle on the grass while dwelling or weighted down
+      s.tiltVel *= Math.exp(-14 * dt);
+      s.tilt = Math.max(-1.1, Math.min(1.1, s.tilt + s.tiltVel * dt * 0.25));
+    }
+  }
+
+  // 3. Finalize per-player airborne history for next frame
+  for (const p of players) {
+    const th = p.treehouse;
+    if (!th || th.onSeesawSwing) continue;
+    const isAir = p.hp > 0 && p.jumpPhase === 'airborne';
+    if (!isAir) {
+      th.wasAirborne = false;
+      th.airborneFromZ = p.groundZ;
+      th.peakZ = p.z;
+    } else {
+      th.wasAirborne = true;
+    }
+  }
+}

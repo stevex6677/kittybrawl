@@ -2022,7 +2022,13 @@ export class FrontEnd {
         : openSouth
           ? `M${edge} ${opening} V${bottom} H${right} V${opening}`
           : `M${edge} ${opening} V${bottom} M${right} ${opening} V${bottom}`;
-      const floorFill = arena.bath ? '#b5ede8' : arena.backyard ? '#94d36e' : '#ffdaaa';
+      const floorFill = arena.bath
+        ? '#b5ede8'
+        : arena.treehouse
+          ? '#82be5a'
+          : arena.backyard
+            ? '#94d36e'
+            : '#ffdaaa';
       const backyardDeck = arena.backyard
         ? `<rect x="${edge}" y="${edge}" width="${right - edge}" height="${arena.backyard.deckDepth - edge}" fill="#d89d60"/>` +
           arena.backyard.sprinklers
@@ -2031,6 +2037,19 @@ export class FrontEnd {
                 `<circle cx="${sp.pos.x}" cy="${sp.pos.y}" r="${sp.range}" fill="#32dfff28" stroke="#32dfff" stroke-width="6" stroke-dasharray="18 12"/>` +
                 `<circle cx="${sp.pos.x}" cy="${sp.pos.y}" r="18" fill="#1aa7c8"/>`
             )
+            .join('')
+        : '';
+      const treehouseExtra = arena.treehouse
+        ? arena.treehouse.seesaws
+            .map((ss) => {
+              const dx = Math.cos(ss.angle) * ss.armLength;
+              const dy = Math.sin(ss.angle) * ss.armLength;
+              return (
+                `<line x1="${ss.pivot.x - dx}" y1="${ss.pivot.y - dy}" x2="${ss.pivot.x + dx}" y2="${ss.pivot.y + dy}" stroke="#b87638" stroke-width="26" stroke-linecap="round"/>` +
+                `<circle cx="${ss.pivot.x - dx}" cy="${ss.pivot.y - dy}" r="18" fill="#ff7847"/>` +
+                `<circle cx="${ss.pivot.x + dx}" cy="${ss.pivot.y + dy}" r="18" fill="#79f0a4"/>`
+              );
+            })
             .join('')
         : '';
       const floor = `
@@ -2043,16 +2062,31 @@ export class FrontEnd {
       const obstacles = arena.obstacles
         .filter(o => o.prop)
         .sort((a, b) => Number(!!b.jumpable) - Number(!!a.jumpable))
-        .map(o => o.shape === 'ellipse'
-          ? `<ellipse cx="${o.x + o.w / 2}" cy="${o.y + o.h / 2}" rx="${o.w / 2}" ry="${o.h / 2}" fill="#52c6bd"/>`
-          : `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="8" fill="${o.jumpable ? '#52c6bd' : '#654667'}"/>`
-        ).join('');
+        .map(o => {
+          const fill = o.passUnder
+            ? '#d9a466'
+            : o.trampolineOnly
+              ? '#c97e42'
+              : o.jumpable
+                ? '#52c6bd'
+                : '#654667';
+          const rot = o.angle
+            ? ` transform="rotate(${((o.angle * 180) / Math.PI).toFixed(2)} ${(o.x + o.w / 2).toFixed(1)} ${(o.y + o.h / 2).toFixed(1)})"`
+            : '';
+          return o.shape === 'ellipse'
+            ? `<ellipse cx="${o.x + o.w / 2}" cy="${o.y + o.h / 2}" rx="${o.w / 2}" ry="${o.h / 2}" fill="${fill}"/>`
+            : `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="8" fill="${fill}"${rot}/>`;
+        }).join('');
+      const feederDot = arena.feeder
+        ? `<circle cx="${arena.feeder.pos.x}" cy="${arena.feeder.pos.y}" r="24" fill="#db7841"/>`
+        : '';
       card.innerHTML = `
         <svg aria-hidden="true" viewBox="0 0 ${maxWidth} ${maxHeight}">
           <g transform="translate(${(maxWidth - arena.width) / 2} ${(maxHeight - arena.height) / 2})">
             ${floor}
             ${obstacles}
-            <circle cx="${arena.feeder.pos.x}" cy="${arena.feeder.pos.y}" r="24" fill="#db7841"/>
+            ${treehouseExtra}
+            ${feederDot}
           </g>
         </svg>
         <div class="fe-stage-name">${SIZE_LABELS[arena.size]} <span>${Number(area.toFixed(2))}× area</span></div>`;
