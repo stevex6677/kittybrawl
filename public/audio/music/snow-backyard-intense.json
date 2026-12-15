@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] frantic snowy jazz big band kicks in with jingling sleigh bells, sparkling glockenspiel, full drums and brass stabs",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "winter swing big band",
           "sleigh bells",
@@ -18,7 +18,7 @@
       },
       {
         "text": "[Theme A] clarinet and muted trumpet dash through the icy caper melody over driving drums and sleigh bells",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet and muted trumpet",
           "driving winter swing",
@@ -27,7 +27,7 @@
       },
       {
         "text": "[Theme B] fast snowball-fight call and response between brass punches, glockenspiel runs and crisp tom fills",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "frantic chase",
           "brass hits",
@@ -36,7 +36,7 @@
       },
       {
         "text": "[Climax and return] energetic drum and sleigh-bell break with brass shouts snapping cleanly back to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "drum break",
           "climax",
@@ -46,6 +46,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -57,5 +58,5 @@
     ],
     "seed": 9642
   },
-  "generatedAt": "2026-12-15T07:51:04.768Z"
+  "generatedAt": "2026-12-15T08:24:23.064Z"
 }

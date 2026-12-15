@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] energetic Latin mambo big band kicks in hard with driving timbales, pot-and-pan percussion and muted brass stabs",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "Latin mambo big band",
           "timbales",
@@ -18,7 +18,7 @@
       },
       {
         "text": "[Theme A] clarinet and muted trumpet blaze through the sneaky mambo melody over fiery piano montuno and full percussion",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet and muted trumpet",
           "fiery Latin jazz",
@@ -27,7 +27,7 @@
       },
       {
         "text": "[Theme B] frantic call and response between brass hits, marimba and timbale fills, playful kitchen chaos",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "frantic chase",
           "brass hits",
@@ -36,7 +36,7 @@
       },
       {
         "text": "[Climax and return] driving drum and cowbell break with brass shouts, snapping cleanly back to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "drum break",
           "climax",
@@ -46,6 +46,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -57,5 +58,5 @@
     ],
     "seed": 5201
   },
-  "generatedAt": "2026-12-15T07:49:53.580Z"
+  "generatedAt": "2026-12-15T08:23:22.229Z"
 }

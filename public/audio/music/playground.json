@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] bouncy cartoon toy-shop jazz with cheeky xylophone, bright vibraphone and hopping upright bass",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "xylophone",
           "vibraphone",
@@ -17,7 +17,7 @@
       },
       {
         "text": "[Theme A] clarinet bounces through a whimsical playground caper melody over nimble piano and brushed drums",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet melody",
           "cartoon swing",
@@ -26,7 +26,7 @@
       },
       {
         "text": "[Theme B] xylophone, pizzicato strings and clarinet play leapfrog in a cheerful trampoline chase",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "call and response",
           "xylophone",
@@ -35,7 +35,7 @@
       },
       {
         "text": "[Breakdown and return] bouncy bass and playful woodblock turnaround returning seamlessly to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "bass break",
           "woodblock",
@@ -45,6 +45,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -56,5 +57,5 @@
     ],
     "seed": 1075
   },
-  "generatedAt": "2026-12-15T07:51:11.643Z"
+  "generatedAt": "2026-12-15T08:24:30.286Z"
 }

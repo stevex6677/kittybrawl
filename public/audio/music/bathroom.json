@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] bubbly playful funk groove with bouncy staccato bass, quirky clavinet and light splashy hi-hats",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "bubbly funk",
           "clavinet",
@@ -17,7 +17,7 @@
       },
       {
         "text": "[Theme A] clarinet dances a sneaky slippery funk melody over groovy clavinet comping and crisp rimshots",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet melody",
           "playful funk",
@@ -26,7 +26,7 @@
       },
       {
         "text": "[Theme B] pizzicato strings and bouncy wah-clavinet trade bubbly cartoon chase motifs",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "call and response",
           "bubbly",
@@ -35,7 +35,7 @@
       },
       {
         "text": "[Breakdown and return] funky bass bounce and light finger-snap percussion leading seamlessly back to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "funky bass",
           "build",
@@ -45,6 +45,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -56,5 +57,5 @@
     ],
     "seed": 6314
   },
-  "generatedAt": "2026-12-15T07:50:10.510Z"
+  "generatedAt": "2026-12-15T08:23:29.254Z"
 }
