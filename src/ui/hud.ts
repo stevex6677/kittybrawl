@@ -2,14 +2,20 @@ import { AiManager } from '../ai';
 import { GameEngine } from '../engine';
 import { GestureController, PracticeSandbox } from '../input/gesture';
 import { InputManager } from '../input/inputManager';
-import { BREEDS } from '../render/cat';
+import { BREEDS, drawCatPortrait } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { PlayerId } from '../types';
 import { byId } from './dom';
+import { bindFullscreenButton } from './fullscreen';
 import { PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
 
 type GestureStatus = ReturnType<GestureController['getStatus']>;
 type GestureSnapshots = ReturnType<GestureController['getSnapshots']>;
+
+/** Let the KO blow & knockback breathe before sweeping in the round-over banner (s). */
+export const ROUND_BANNER_DELAY_SEC = 0.85;
+/** Total anti-misclick grace period from KO until Next Round accepts confirm presses (s). */
+export const ROUND_CONFIRM_UNLOCK_SEC = 2.2;
 
 /**
  * In-game DOM overlay: compact top-center round score (2–10 players) and the round-over banner.
@@ -19,9 +25,16 @@ type GestureSnapshots = ReturnType<GestureController['getSnapshots']>;
 export class Hud {
   private readonly scoreHost = document.querySelector('#hud .hud-score') as HTMLElement;
   private readonly roundOverlay = byId('round-overlay');
+  private readonly roundCard = byId('round-card');
+  private readonly roundKicker = byId('round-kicker');
+  private readonly roundPortraits = byId('round-portraits');
   private readonly winnerTitle = byId('winner-title');
   private readonly winnerSubtitle = byId('winner-subtitle');
+  private readonly btnNextRound = byId<HTMLButtonElement>('btn-next-round');
+  private readonly roundNextFill = byId('round-next-fill');
   private lastWinnerShown: PlayerId | 'draw' | null = null;
+  private roundBannerPopulated = false;
+  private roundConfirmUnlocked = false;
   private lastScoreSig = '';
 
   constructor(
@@ -32,8 +45,12 @@ export class Hud {
     private readonly ai: AiManager,
     private readonly render3d: Render3DController
   ) {
-    byId('btn-next-round').addEventListener('click', () => this.engine.resetRound(false));
-    byId('btn-reset-match').addEventListener('click', () => this.engine.resetRound(true));
+    this.btnNextRound.addEventListener('click', () => {
+      if (!this.roundConfirmUnlocked) return;
+      this.btnNextRound.blur();
+      this.engine.nextRound(false);
+    });
+    bindFullscreenButton(byId<HTMLButtonElement>('btn-fullscreen'), { compact: true });
   }
 
   setTelemetryVisible(visible: boolean): void {
@@ -72,9 +89,9 @@ export class Hud {
     return `⌨ ${summary.shortLabel}`;
   }
 
-  update(): void {
+  update(roundOverElapsedSec = 0, roundsToWin = 5): void {
     this.updateScoreBar();
-    this.updateRoundOverlay();
+    this.updateRoundOverlay(roundOverElapsedSec, roundsToWin);
   }
 
   private updateScoreBar(): void {
@@ -141,50 +158,136 @@ export class Hud {
     );
   }
 
-  private updateRoundOverlay(): void {
+  private updateRoundOverlay(roundOverElapsedSec: number, roundsToWin: number): void {
     const winner = this.engine.winnerId;
-    if (winner === this.lastWinnerShown) return;
-    this.lastWinnerShown = winner;
     if (winner === null) {
-      this.roundOverlay.classList.add('hidden');
+      if (this.lastWinnerShown !== null || this.roundBannerPopulated) {
+        this.lastWinnerShown = null;
+        this.roundBannerPopulated = false;
+        this.roundConfirmUnlocked = false;
+        this.roundOverlay.classList.add('hidden');
+        this.btnNextRound.disabled = true;
+        this.btnNextRound.classList.add('locked');
+        this.btnNextRound.classList.remove('ready');
+        this.roundNextFill.style.transform = 'scaleX(0)';
+      }
       return;
     }
+
+    if (winner !== this.lastWinnerShown) {
+      this.lastWinnerShown = winner;
+      this.roundBannerPopulated = false;
+      this.roundConfirmUnlocked = false;
+      this.roundOverlay.classList.add('hidden');
+    }
+
+    // Let the dramatic KO moment play out before revealing the banner
+    if (roundOverElapsedSec < ROUND_BANNER_DELAY_SEC) return;
+
+    if (!this.roundBannerPopulated) {
+      this.roundBannerPopulated = true;
+      this.populateRoundCard(winner, roundsToWin);
+      this.roundOverlay.classList.remove('hidden');
+    }
+
+    // Smoothly fill the anti-misclick unlock bar across [ROUND_BANNER_DELAY_SEC .. ROUND_CONFIRM_UNLOCK_SEC]
+    const lockSpan = Math.max(0.05, ROUND_CONFIRM_UNLOCK_SEC - ROUND_BANNER_DELAY_SEC);
+    const progress = Math.max(0, Math.min(1, (roundOverElapsedSec - ROUND_BANNER_DELAY_SEC) / lockSpan));
+    this.roundNextFill.style.transform = `scaleX(${progress.toFixed(4)})`;
+
+    const unlocked = roundOverElapsedSec >= ROUND_CONFIRM_UNLOCK_SEC;
+    if (unlocked !== this.roundConfirmUnlocked) {
+      this.roundConfirmUnlocked = unlocked;
+      this.btnNextRound.disabled = !unlocked;
+      this.btnNextRound.classList.toggle('locked', !unlocked);
+      this.btnNextRound.classList.toggle('ready', unlocked);
+    }
+  }
+
+  private populateRoundCard(winner: PlayerId | 'draw', roundsToWin: number): void {
     const players = this.engine.players;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.roundPortraits.replaceChildren();
+
+    const renderPips = (wins: number, target: number, color: string, newest: boolean) => {
+      if (target <= 1) return '';
+      const count = Math.max(target, wins);
+      return `<span class="round-pips">${Array.from({ length: count }, (_, i) => {
+        const lit = i < wins;
+        const fresh = newest && i === wins - 1;
+        return `<i class="round-pip${lit ? ' lit' : ''}${fresh ? ' fresh' : ''}" style="--pc:${color}"></i>`;
+      }).join('')}</span>`;
+    };
+
     if (this.engine.isTeamMode()) {
       const [red, blue] = this.engine.teamWins;
       if (winner === 'draw') {
-        this.winnerTitle.textContent = 'Both Teams Down — Draw!';
-        this.winnerTitle.style.color = 'var(--accent)';
+        this.roundCard.style.setProperty('--win-color', '#ffd166');
+        this.roundKicker.textContent = '⚡ DOUBLE K.O. ⚡';
+        this.winnerTitle.textContent = 'Draw Round!';
       } else {
         const team = this.engine.winnerTeam ?? 0;
-        this.winnerTitle.textContent = `${TEAM_NAMES[team]} Team Wins the Round!`;
-        this.winnerTitle.style.color = TEAM_COLORS[team];
+        const teamColor = TEAM_COLORS[team];
+        this.roundCard.style.setProperty('--win-color', teamColor);
+        this.roundKicker.textContent = '★ K.O. ★';
+        this.winnerTitle.textContent = `${TEAM_NAMES[team]} Team Wins!`;
+
+        const teamMembers = players.filter((p) => p.team === team);
+        const dense = teamMembers.length > 3;
+        this.roundPortraits.classList.toggle('dense', dense);
+        for (const m of teamMembers) {
+          const cv = document.createElement('canvas');
+          const cw = dense ? 96 : 124;
+          const ch = dense ? 82 : 106;
+          cv.width = Math.round(cw * dpr);
+          cv.height = Math.round(ch * dpr);
+          drawCatPortrait(cv, m.breed, m.color, m.accentColor, m.id);
+          if (m.hp <= 0) cv.classList.add('ko');
+          this.roundPortraits.appendChild(cv);
+        }
       }
-      this.winnerSubtitle.textContent = `RED ${red} – ${blue} BLUE`;
-      this.roundOverlay.classList.remove('hidden');
+
+      const wonTeam = winner === 'draw' ? null : (this.engine.winnerTeam ?? 0);
+      this.winnerSubtitle.innerHTML = `
+        <div class="round-team-side red">
+          <span class="round-team-badge" style="--pc:${TEAM_COLORS[0]}">RED</span>
+          ${renderPips(red, roundsToWin, TEAM_COLORS[0], wonTeam === 0)}
+          <strong class="round-team-num" style="color:${TEAM_COLORS[0]}">${red}</strong>
+        </div>
+        <span class="round-score-dash">–</span>
+        <div class="round-team-side blue">
+          <strong class="round-team-num" style="color:${TEAM_COLORS[1]}">${blue}</strong>
+          ${renderPips(blue, roundsToWin, TEAM_COLORS[1], wonTeam === 1)}
+          <span class="round-team-badge" style="--pc:${TEAM_COLORS[1]}">BLUE</span>
+        </div>`;
       return;
     }
+
     if (winner === 'draw') {
-      this.winnerTitle.textContent = players.length > 2 ? 'All Cats Down — Draw!' : 'Double KO — Draw!';
-      this.winnerTitle.style.color = 'var(--accent)';
+      this.roundCard.style.setProperty('--win-color', '#ffd166');
+      this.roundKicker.textContent = '⚡ DOUBLE K.O. ⚡';
+      this.winnerTitle.textContent = players.length > 2 ? 'All Cats Down — Draw!' : 'Draw Round!';
     } else {
       const p = players[winner];
       const diff = p.aiDifficulty;
       const aiSuffix = diff ? (diff === 'easy' ? ' (Easy AI)' : ' (Smart AI)') : '';
+      this.roundCard.style.setProperty('--win-color', PLAYER_COLORS[winner]);
+      this.roundKicker.textContent = '★ K.O. ★';
       this.winnerTitle.textContent = `P${winner + 1}${aiSuffix} ${BREEDS[p.breed].name} Wins!`;
-      this.winnerTitle.style.color = PLAYER_COLORS[winner];
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(140 * dpr);
+      cv.height = Math.round(120 * dpr);
+      drawCatPortrait(cv, p.breed, p.color, p.accentColor, p.id);
+      this.roundPortraits.classList.remove('dense');
+      this.roundPortraits.appendChild(cv);
     }
 
-    if (players.length === 2) {
-      const p1Tag = players[0].isAi ? 'P1 AI' : 'P1';
-      const p2Tag = players[1].isAi ? 'P2 AI' : 'P2';
-      this.winnerSubtitle.textContent = `${p1Tag} ${players[0].wins} – ${players[1].wins} ${p2Tag}`;
-    } else {
-      const ranked = [...players].sort((a, b) => b.wins - a.wins || a.id - b.id);
-      this.winnerSubtitle.textContent = ranked
-        .map((p) => `${p.isAi ? `P${p.id + 1} AI` : `P${p.id + 1}`} ${p.wins}`)
-        .join('  ·  ');
-    }
-    this.roundOverlay.classList.remove('hidden');
+    const ranked = [...players].sort((a, b) => b.wins - a.wins || a.id - b.id);
+    this.winnerSubtitle.innerHTML = ranked
+      .map(
+        (p) =>
+          `<span class="round-ffa-chip" style="--pc:${PLAYER_COLORS[p.id]}"><b>${p.isAi ? `P${p.id + 1} AI` : `P${p.id + 1}`}</b><em>${p.wins}</em></span>`
+      )
+      .join('');
   }
 }

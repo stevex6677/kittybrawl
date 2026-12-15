@@ -56,7 +56,7 @@ export class ControllersPanel {
     private readonly ai: AiManager,
     settings: GameSettings,
     private readonly onChanged: () => void,
-    private readonly onOpenPhoneModal?: () => void
+    private readonly isInMatch?: () => boolean
   ) {
     settings.onChange((change) => {
       if (change === 'layout') this.render();
@@ -300,35 +300,26 @@ export class ControllersPanel {
   private renderPlayerDecks(pads: ConnectedGamepadInfo[]): void {
     this.decksHost.innerHTML = '';
     const bindings = this.input.getBindings();
-
-    if (this.onOpenPhoneModal) {
-      const phoneCount = this.input.getConnectedPhoneCount();
-      const bar = document.createElement('div');
-      bar.className = 'ctrl-no-pad-tip ctrl-phone-bar';
-      bar.innerHTML = `${renderDeviceSvg('phone', 22)}<span>LAN Phone Controllers (up to 10 total players · ${phoneCount} phone${phoneCount === 1 ? '' : 's'} connected)</span>`;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.dataset.navId = 'controls-phone-qr';
-      btn.className = 'btn btn-primary ctrl-phone-qr-btn';
-      btn.textContent = '📱 Scan QR to Join';
-      btn.addEventListener('click', () => this.onOpenPhoneModal?.());
-      bar.appendChild(btn);
-      this.decksHost.appendChild(bar);
-    }
+    const inMatch = Boolean(this.isInMatch?.());
 
     if (pads.length === 0) {
       const tip = document.createElement('div');
       tip.className = 'ctrl-no-pad-tip';
-      tip.innerHTML = `${renderDeviceSvg('switch-pro', 22)}<span>No controller detected — press any button on a controller to wake it, or scan the QR code above with phones.</span>`;
+      tip.innerHTML = `${renderDeviceSvg('switch-pro', 22)}<span>No controller detected — press any button on a controller to wake it.</span>`;
       this.decksHost.appendChild(tip);
     }
 
+    let shownDecks = 0;
     for (const player of this.engine.players) {
       const pid = player.id;
       const dev = bindings[pid].device;
       const summary = this.input.getPlayerDeviceSummary(pid);
       const aiDiff = this.ai.getDifficulty(pid);
       const breed = this.engine.breeds[pid];
+
+      // Mid-match Controls stays focused on human players (AI Difficulty lives in Options)
+      if (inMatch && aiDiff) continue;
+      shownDecks++;
 
       const deck = document.createElement('section');
       deck.className = 'ctrl-deck' + (aiDiff ? ' is-ai' : '');
@@ -415,6 +406,7 @@ export class ControllersPanel {
 
       this.decksHost.appendChild(deck);
     }
+    this.decksHost.classList.toggle('single-deck', shownDecks === 1);
   }
 
   private visibleActions(): typeof ACTION_ROWS {

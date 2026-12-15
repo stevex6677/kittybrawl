@@ -1,5 +1,6 @@
 import { formatButtonForKind, GamepadKind, getMenuNavButtons } from '../input/gamepadProfiles';
 import { InputManager, MenuPadState } from '../input/inputManager';
+import { isFullscreenShortcut } from './fullscreen';
 
 /**
  * Controller-first focus navigation for menus.
@@ -317,6 +318,11 @@ export class MenuNavigator {
     const next = findInDirection(cur.getBoundingClientRect(), candidates, dir);
     if (next) {
       this.setFocus(next);
+    } else if ((dir === 'up' || dir === 'down') && zone?.hasAttribute('data-nav-wrap')) {
+      const zoneItems = this.collect(scope).filter((e) => e.closest('[data-nav-zone]') === zone);
+      if (zoneItems.length > 1) {
+        this.setFocus(dir === 'up' ? zoneItems[zoneItems.length - 1] : zoneItems[0]);
+      }
     } else if (dir === 'up' || dir === 'down') {
       // Nothing further: scroll long pages (How to Play) instead
       this.host.getScrollContainer()?.scrollBy({ top: dir === 'down' ? 120 : -120, behavior: 'smooth' });
@@ -399,7 +405,7 @@ export class MenuNavigator {
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.active || this.input.isCapturing() || e.defaultPrevented) return;
+    if (!this.active || this.input.isCapturing() || e.defaultPrevented || isFullscreenShortcut(e)) return;
     if (!this.host.getScope()) return;
     const map: Record<string, NavDir> = {
       ArrowUp: 'up',

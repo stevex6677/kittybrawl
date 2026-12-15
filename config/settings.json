@@ -1,7 +1,7 @@
 {
   "game": {
     "maxHp": 100,
-    "energyDrainMinutes": 2,
+    "energyDrainMinutes": 1.5,
     "energyMinPct": 40,
     "maxTreats": 2,
     "treatEnergyAmount": 60,
@@ -18,7 +18,7 @@
     "dashEnabled": true,
     "dashSpeed": 800,
     "dashDuration": 0.14,
-    "dashCooldown": 1.1,
+    "dashCooldown": 0,
     "dashEnergyCost": 8,
     "dashSkillGainPerEnergy": 0.625,
     "jumpVelocity": 430,

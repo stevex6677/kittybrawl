@@ -470,12 +470,6 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.roombaVfx.update(engine, simDt);
     this.shadowClones.update(engine, simDt, dt, this.time);
 
-    // Yolo's Shadow Clones: smoothly dim the entire room's lighting & exposure
-    const shadowDim = this.shadowClones.getDimAmount();
-    this.renderer.toneMappingExposure = 0.95 - 0.44 * shadowDim;
-    this.scene.environmentIntensity =
-      this.activeArenaScene.envIntensity * (1 - 0.65 * shadowDim);
-
     // Render 3D pass
     this.renderer.info.reset();
     if (this.composer && QUALITY_SPECS[this.quality].postFx) {
@@ -491,8 +485,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       this.cameraRig,
       view,
       sitAmounts,
-      this.shadowClones.getSitAmounts(),
-      shadowDim
+      this.shadowClones.getSitAmounts()
     );
 
     window.__kittyBrawl3dStats = this.getStats();

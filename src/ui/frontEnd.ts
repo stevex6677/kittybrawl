@@ -10,8 +10,8 @@ import { Render3DController } from '../render3d/controller';
 import { BREED_SKILLS, SKILL_NAMES } from '../skills';
 import { readStorage, writeStorage } from '../storage';
 import { AiDifficulty, ArenaMap, ArenaSize, CatBreed, InputDeviceSelection, KeyboardPresetId, MAX_PLAYERS, PlayerId, TeamId } from '../types';
+import { bindFullscreenButton, isFullscreenShortcut } from './fullscreen';
 import { hintCap, HintMode, MenuNavigator } from './menuNav';
-import { createCycle, onNavActivate } from './menuWidgets';
 import type { TestModePanel } from './testModePanel';
 import { PauseMenu, saveBreeds } from './pauseMenu';
 import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
@@ -30,15 +30,15 @@ import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './pl
  */
 
 type Screen = 'boot' | 'title' | 'main' | 'select' | 'teams' | 'stage' | 'vs' | 'results' | 'none';
+type MatchMode = 'random-ft5' | 'specific-single';
+type StageStep = 'mode' | 'random-size' | 'specific-map' | 'specific-size';
 
 /** Max cats per side in Team Battle (5 v 5). */
 const TEAM_MAX = Math.floor(MAX_PLAYERS / 2);
 const TOAST_MS = 1800;
 
-const ROUNDS_STORAGE_KEY = 'kitty_brawl_rounds_to_win';
 const CPU_DIFF_STORAGE_KEY = 'kitty_brawl_cpu_difficulty';
 const SIZE_LABELS: Record<ArenaSize, string> = { small: 'Small', medium: 'Medium' };
-const ROUND_OPTIONS = [1, 2, 3, 5];
 const RANDOM = 'random' as const;
 type RosterEntry = CatBreed | typeof RANDOM;
 const ROSTER: RosterEntry[] = [...BREED_ORDER, RANDOM];
@@ -140,7 +140,9 @@ export class FrontEnd {
   private hintMode: HintMode = { kind: 'keyboard' };
 
   private cpuDifficulty: AiDifficulty;
-  private roundsToWin: number;
+  private matchMode: MatchMode = 'random-ft5';
+  private roundsToWin = 5;
+  private stageStep: StageStep = 'mode';
   private sizePickerFor: string | null = null;
   private slots: SlotState[] = [];
 
@@ -165,8 +167,6 @@ export class FrontEnd {
   constructor(private readonly deps: FrontEndDeps) {
     this.root = document.getElementById('fe-root') as HTMLElement;
     this.cpuDifficulty = readStorage(CPU_DIFF_STORAGE_KEY) === 'easy' ? 'easy' : 'smart';
-    const savedRounds = Number(readStorage(ROUNDS_STORAGE_KEY));
-    this.roundsToWin = ROUND_OPTIONS.includes(savedRounds) ? savedRounds : 3;
 
     this.nav = new MenuNavigator(deps.input, {
       getScope: () =>
@@ -226,6 +226,11 @@ export class FrontEnd {
     return ['boot', 'title', 'main', 'select', 'teams', 'stage'].includes(this.screen);
   }
 
+  /** Target wins for the current match (5 in Random Map, 1 in Specific Map). */
+  getRoundsToWin(): number {
+    return this.roundsToWin;
+  }
+
   /** The match is decided: the KO screen must not start another round. */
   blocksRoundConfirm(): boolean {
     return this.screen === 'results' || this.resultsAt > 0;
@@ -254,10 +259,16 @@ export class FrontEnd {
         this.quitToMainMenu();
         break;
       case 'stage':
-        if (this.sizePickerFor) {
+        if (this.stageStep === 'specific-size' && this.sizePickerFor) {
           const id = this.sizePickerFor;
-          this.renderStage();
+          this.renderSpecificMapPicker();
           this.nav.focus(this.screens.get('stage')!.querySelector(`[data-nav-id="stage-${id}"]`));
+        } else if (this.stageStep === 'specific-map') {
+          this.renderModeSelect();
+          this.nav.focus(this.screens.get('stage')!.querySelector('[data-nav-id="mode-specific"]'));
+        } else if (this.stageStep === 'random-size') {
+          this.renderModeSelect();
+          this.nav.focus(this.screens.get('stage')!.querySelector('[data-nav-id="mode-random"]'));
         } else {
           this.showScreen('teams');
         }
@@ -273,6 +284,7 @@ export class FrontEnd {
     const { engine, input, menu } = this.deps;
     if (menu.isOpen()) menu.close();
     this.resultsAt = 0;
+    engine.setRandomArenaRotation(null);
     engine.resetRound(true);
     engine.paused = true;
     input.inputBlocked = true;
@@ -392,10 +404,11 @@ export class FrontEnd {
     } else if (next === 'teams') {
       this.enterTeams(prev !== 'stage');
     } else if (next === 'stage') {
-      this.renderStage();
+      this.renderModeSelect();
+      const targetId = this.matchMode === 'specific-single' ? 'mode-specific' : 'mode-random';
       const current = this.screens
         .get('stage')!
-        .querySelector<HTMLElement>(`[data-nav-id="stage-${this.deps.engine.arena.id}"]`);
+        .querySelector<HTMLElement>(`[data-nav-id="${targetId}"]`);
       this.nav.focus(current);
     } else if (next === 'title') {
       this.titleReadyAt = performance.now() + 350;
@@ -510,6 +523,11 @@ export class FrontEnd {
       <div class="fe-press">Press any button</div>
       <div class="fe-sound-hint hidden">🔈 Click or press a key to turn on sound</div>
       <div class="fe-title-foot"><span>Couch party brawler for 2–10 players</span><span>v0.2.0</span></div>`;
+    const fsBtn = el('button', 'fe-fullscreen-btn');
+    fsBtn.type = 'button';
+    fsBtn.dataset.navSkip = '';
+    bindFullscreenButton(fsBtn, { stopPointerDown: true });
+    s.appendChild(fsBtn);
     s.addEventListener('pointerdown', () => this.advanceFromTitle());
     this.root.appendChild(s);
     this.screens.set('title', s);
@@ -575,16 +593,18 @@ export class FrontEnd {
       this.showScreen('select')
     ).dataset.navDefault = '';
 
-    item('main-phones', '📱', 'Phone Controllers', 'Scan LAN QR code to join (up to 10 players)', () =>
-      this.deps.openPhoneModal()
-    );
     item('main-options', '⚙️', 'Options', 'Controls, audio, graphics & gameplay', () =>
       this.openMenuPanel('options')
     );
     item('main-controls', '🎮', 'Controls', 'Assign controllers & remap buttons', () =>
       this.openMenuPanel('controls')
     );
-    item('main-howto', '📖', 'How to Play', 'Moves, skills & items', () => this.openMenuPanel('howto'));
+
+    const fsBtn = el('button', 'fe-fullscreen-btn');
+    fsBtn.type = 'button';
+    fsBtn.dataset.navSkip = '';
+    bindFullscreenButton(fsBtn);
+    s.appendChild(fsBtn);
 
     this.root.appendChild(s);
     this.screens.set('main', s);
@@ -618,7 +638,7 @@ export class FrontEnd {
     host.appendChild(qrChip);
   }
 
-  private openMenuPanel(tab: 'options' | 'controls' | 'howto'): void {
+  private openMenuPanel(tab: 'options' | 'controls'): void {
     this.menuFocusId = this.nav.getFocused()?.dataset.navId ?? null;
     this.nav.setActive(false);
     this.deps.menu.openAsPanel(tab, () => {
@@ -909,7 +929,7 @@ export class FrontEnd {
       <div class="fe-select-bg"></div>
       <header class="fe-select-head">
         <div class="fe-select-head-left">
-          <h2>Choose Your Fighter</h2>
+          <h2>Choose Your Kitty</h2>
           <span class="fe-select-mode"></span>
         </div>
         <div class="fe-select-tools">
@@ -953,7 +973,7 @@ export class FrontEnd {
     const humanTotal = this.humanCount();
     const cpuTotal = this.slots.length - humanTotal;
     s.querySelector('.fe-select-mode')!.textContent =
-      `Red vs Blue · Step 1 of 2: pick your cat · First to ${this.roundsToWin}`;
+      'Red vs Blue · Step 1 of 3: pick your kitty';
     s.querySelector('.fe-slot-counter')!.textContent =
       cpuTotal > 0 ? `${humanTotal}P + ${cpuTotal} CPU` : `${humanTotal}P`;
     const readyCounter = s.querySelector<HTMLElement>('.fe-ready-counter')!;
@@ -989,20 +1009,28 @@ export class FrontEnd {
       mult >= 1.06 ? ' high' : mult <= 0.94 ? ' low' : '';
 
     ROSTER.forEach((entry, idx) => {
+      const cardSlots: { slot: SlotState; pid: PlayerId }[] = [];
+      this.slots.forEach((slot, pid) => {
+        const picking = !slot.locked && this.activeSlotFor(slot.pickedBy) === pid;
+        if (slot.cursor !== idx || (!picking && !slot.locked)) return;
+        cardSlots.push({ slot, pid });
+      });
+      const ringColor = cardSlots.length > 0 ? PLAYER_COLORS[cardSlots[0].pid] : '#ffd166';
+
       const card = el('button', 'fe-card' + (entry === RANDOM ? ' random' : ''));
       card.type = 'button';
       if (entry === RANDOM) {
         card.innerHTML =
           '<div class="fe-card-top random-top"><div class="fe-card-random"><span>?</span></div><div class="fe-card-skill">✦ Surprise Cat</div></div>' +
-          '<div class="fe-card-foot"><span class="fe-card-name">Random</span><span class="fe-card-tag">🎲 Mystery</span></div>';
+          '<div class="fe-card-foot"><span class="fe-card-name">Random</span></div>';
       } else {
         const profile = BREED_STATS[entry];
         const skill = BREED_SKILLS[entry] ? SKILL_NAMES[BREED_SKILLS[entry]!] : null;
         const art = el('div', 'fe-card-art');
         const cv = el('canvas');
-        cv.width = Math.round(220 * dpr);
-        cv.height = Math.round(188 * dpr);
-        drawCatPortrait(cv, entry, '#ffd166', '#ffffff', idx * 0.7);
+        cv.width = Math.round(320 * dpr);
+        cv.height = Math.round(274 * dpr);
+        drawCatPortrait(cv, entry, ringColor, '#ffffff', idx * 0.7);
         art.appendChild(cv);
 
         const top = el('div', 'fe-card-top' + (this.showStats ? ' with-stats' : ''));
@@ -1040,19 +1068,9 @@ export class FrontEnd {
         }
 
         const foot = el('div', 'fe-card-foot');
-        foot.append(
-          el('span', 'fe-card-name', BREEDS[entry].name),
-          el('span', 'fe-card-tag', `${profile.badgeIcon} ${profile.archetype}`)
-        );
+        foot.append(el('span', 'fe-card-name', BREEDS[entry].name));
         card.append(top, foot);
       }
-
-      const cardSlots: { slot: SlotState; pid: PlayerId }[] = [];
-      this.slots.forEach((slot, pid) => {
-        const picking = !slot.locked && this.activeSlotFor(slot.pickedBy) === pid;
-        if (slot.cursor !== idx || (!picking && !slot.locked)) return;
-        cardSlots.push({ slot, pid });
-      });
 
       const tokens = el('div', 'fe-card-tokens');
       cardSlots.forEach(({ slot, pid }) => {
@@ -1097,15 +1115,13 @@ export class FrontEnd {
     const bar = s.querySelector<HTMLElement>('.fe-ready-bar')!;
     bar.classList.toggle('hidden', !ready);
     bar.querySelector('em')!.innerHTML = `Press ${hintCap(this.hintMode, 'confirm')} to choose teams`;
-    s.querySelector('.fe-select-help')!.innerHTML = `Choose fighter · ${hintCap(this.hintMode, 'confirm')} lock in · ${hintCap(this.hintMode, 'back')} undo / back · AI cats are added on the next screen · New pad/phone? Press <b>A / ✕</b> to join`;
+    s.querySelector('.fe-select-help')!.innerHTML = `Choose kitty · ${hintCap(this.hintMode, 'confirm')} lock in · ${hintCap(this.hintMode, 'back')} undo / back · AI cats are added on the next screen · New pad/phone? Press <b>A / ✕</b> to join`;
   }
 
   private moveCursor(pid: PlayerId, dir: 'left' | 'right' | 'up' | 'down'): void {
     const slotIdx = this.activeSlotFor(pid);
     if (slotIdx === null) return;
     const slot = this.slots[slotIdx];
-    const cols = this.rosterColumns();
-    const n = ROSTER.length;
     let next = slot.cursor;
 
     if (dir === 'left') {
@@ -1113,21 +1129,16 @@ export class FrontEnd {
     } else if (dir === 'right') {
       next = this.nextAvailableCursor(slot.cursor, 1, slotIdx);
     } else if (dir === 'up' || dir === 'down') {
-      const targetRow = Math.floor(slot.cursor / cols) + (dir === 'down' ? 1 : -1);
-      const rowStart = targetRow * cols;
-      if (rowStart >= 0 && rowStart < n) {
-        const rowEnd = Math.min(n - 1, rowStart + cols - 1);
-        const preferred = Math.min(rowEnd, rowStart + (slot.cursor % cols));
-        for (let d = 0; d < cols; d++) {
-          const candidates = d === 0 ? [preferred] : [preferred - d, preferred + d];
-          const found = candidates.find(
-            (c) => c >= rowStart && c <= rowEnd && !this.isEntryTaken(c, slotIdx)
-          );
-          if (found !== undefined) {
-            next = found;
-            break;
-          }
-        }
+      const rows = this.rosterVisualRows();
+      const curRowIdx = rows.findIndex((r) => r.some((c) => c.idx === slot.cursor));
+      const targetRowIdx = curRowIdx + (dir === 'down' ? 1 : -1);
+      if (curRowIdx >= 0 && targetRowIdx >= 0 && targetRowIdx < rows.length) {
+        const curCard = rows[curRowIdx].find((c) => c.idx === slot.cursor)!;
+        const ranked = [...rows[targetRowIdx]].sort(
+          (a, b) => Math.abs(a.cx - curCard.cx) - Math.abs(b.cx - curCard.cx) || a.idx - b.idx
+        );
+        const found = ranked.find((c) => !this.isEntryTaken(c.idx, slotIdx));
+        if (found) next = found.idx;
       }
     }
 
@@ -1136,16 +1147,21 @@ export class FrontEnd {
     this.renderSelect();
   }
 
-  private rosterColumns(): number {
-    const cards = this.screens.get('select')!.querySelectorAll<HTMLElement>('.fe-card');
-    if (cards.length < 2) return 1;
-    const top = cards[0].offsetTop;
-    let cols = 0;
-    for (const c of cards) {
-      if (c.offsetTop !== top) break;
-      cols++;
-    }
-    return Math.max(1, cols);
+  /** Groups rendered roster cards into visual rows with horizontal centers (supports staggered 4-3-4). */
+  private rosterVisualRows(): { idx: number; cx: number }[][] {
+    const cards = Array.from(
+      this.screens.get('select')!.querySelectorAll<HTMLElement>('.fe-card')
+    );
+    const rows: { top: number; items: { idx: number; cx: number }[] }[] = [];
+    cards.forEach((card, idx) => {
+      const top = card.offsetTop;
+      const cx = card.offsetLeft + card.offsetWidth * 0.5;
+      const row = rows.find((r) => Math.abs(r.top - top) < 16);
+      if (row) row.items.push({ idx, cx });
+      else rows.push({ top, items: [{ idx, cx }] });
+    });
+    rows.sort((a, b) => a.top - b.top);
+    return rows.map((r) => r.items);
   }
 
   private lockIn(pid: PlayerId): void {
@@ -1393,7 +1409,7 @@ export class FrontEnd {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (e.defaultPrevented || this.deps.isPhoneModalOpen()) return;
+    if (e.defaultPrevented || this.deps.isPhoneModalOpen() || isFullscreenShortcut(e)) return;
     if (this.screen === 'title' && !this.deps.menu.isOpen()) {
       if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) || e.repeat) return;
       e.preventDefault();
@@ -1693,7 +1709,7 @@ export class FrontEnd {
     const diffName = this.cpuDifficulty === 'easy' ? 'Easy' : 'Smart';
 
     s.querySelector('.fe-select-mode')!.textContent =
-      `Red vs Blue · Step 2 of 2: pick a side · ${red} v ${blue} · First to ${this.roundsToWin}`;
+      `Red vs Blue · Step 2 of 3: pick a side · ${red} v ${blue}`;
     const counter = s.querySelector<HTMLElement>('.fe-ready-counter')!;
     counter.textContent = `${ready ? '✓ ' : ''}${readyHumans} / ${humans.length} Ready`;
     counter.classList.toggle('all-ready', ready);
@@ -1807,7 +1823,7 @@ export class FrontEnd {
     bar.classList.toggle('hidden', !ready);
     const uneven = red !== blue ? ` · ⚠ uneven teams` : '';
     bar.querySelector('span')!.textContent = `Red ${red} vs ${blue} Blue`;
-    bar.querySelector('em')!.innerHTML = `Press ${hintCap(m, 'confirm')} to choose a stage${uneven}`;
+    bar.querySelector('em')!.innerHTML = `Press ${hintCap(m, 'confirm')} to choose game mode${uneven}`;
 
     const kb = m.kind === 'keyboard';
     s.querySelector('.fe-select-help')!.innerHTML = [
@@ -1917,14 +1933,14 @@ export class FrontEnd {
   }
 
   // ---------------------------------------------------------------------------
-  // Stage select
+  // Game Mode & Stage select
   // ---------------------------------------------------------------------------
 
   private buildStage(): void {
     const s = el('section', 'fe-screen fe-stage');
     s.innerHTML = `
       <div class="fe-select-bg"></div>
-      <header class="fe-select-head"><h2>Choose a Stage</h2><span class="fe-select-mode"></span></header>
+      <header class="fe-select-head"><h2>Choose Game Mode</h2><span class="fe-select-mode"></span></header>
       <div class="fe-stage-grid"></div>
       <div class="fe-stage-opts"></div>
       <footer class="fe-select-foot"><div class="fe-hints" data-auto></div></footer>`;
@@ -1932,11 +1948,143 @@ export class FrontEnd {
     this.screens.set('stage', s);
   }
 
-  private renderStage(): void {
+  private teamMatchupSummary(): string {
+    const side = (team: TeamId) =>
+      this.slots
+        .map((slot, pid) => ({ slot, pid }))
+        .filter(({ slot }) => slot.team === team)
+        .map(({ slot, pid }) => `${slot.human ? `P${pid + 1}` : 'CPU'} ${BREEDS[slot.breed].name}`)
+        .join(', ');
+    return `RED: ${side(0)}   vs   BLUE: ${side(1)}`;
+  }
+
+  private renderModeSelect(): void {
+    this.stageStep = 'mode';
     this.sizePickerFor = null;
     const s = this.screens.get('stage')!;
+    s.classList.add('choosing-mode');
     s.classList.remove('choosing-size');
+    s.querySelector('h2')!.textContent = 'Choose Game Mode';
+    s.querySelector('.fe-select-mode')!.textContent = this.teamMatchupSummary();
+
+    const grid = s.querySelector<HTMLElement>('.fe-stage-grid')!;
+    grid.replaceChildren();
+
+    const randomCard = el('button', 'fe-stage-card fe-mode-card fe-mode-random');
+    randomCard.type = 'button';
+    randomCard.dataset.navId = 'mode-random';
+    randomCard.dataset.navDefault = '';
+    randomCard.innerHTML = `
+      <div class="fe-mode-art">
+        <span class="fe-mode-icon" aria-hidden="true">🎲</span>
+        <div class="fe-mode-pills">
+          <span class="fe-mode-pill gold">🏆 First to 5 Wins</span>
+          <span class="fe-mode-pill">🔀 New Map Every Round</span>
+        </div>
+      </div>
+      <div class="fe-mode-body">
+        <div class="fe-mode-title">Random Map</div>
+        <p class="fe-mode-desc">Battle across random stages each round until one team reaches 5 wins. Pick Small or Medium map size next.</p>
+      </div>`;
+    randomCard.addEventListener('click', () => {
+      this.matchMode = 'random-ft5';
+      this.roundsToWin = 5;
+      this.renderRandomSizePicker();
+    });
+
+    const specificCard = el('button', 'fe-stage-card fe-mode-card fe-mode-specific');
+    specificCard.type = 'button';
+    specificCard.dataset.navId = 'mode-specific';
+    specificCard.innerHTML = `
+      <div class="fe-mode-art">
+        <span class="fe-mode-icon" aria-hidden="true">🗺️</span>
+        <div class="fe-mode-pills">
+          <span class="fe-mode-pill sky">⚡ Single Game</span>
+          <span class="fe-mode-pill">🎯 Choose Your Arena</span>
+        </div>
+      </div>
+      <div class="fe-mode-body">
+        <div class="fe-mode-title">Specific Map</div>
+        <p class="fe-mode-desc">Pick a specific arena and choose Small or Medium size for a quick single-round showdown.</p>
+      </div>`;
+    specificCard.addEventListener('click', () => {
+      this.matchMode = 'specific-single';
+      this.roundsToWin = 1;
+      this.renderSpecificMapPicker();
+    });
+
+    grid.append(randomCard, specificCard);
+    s.querySelector('.fe-stage-opts')!.replaceChildren();
+  }
+
+  private renderRandomSizePicker(): void {
+    this.stageStep = 'random-size';
+    this.sizePickerFor = null;
+    const s = this.screens.get('stage')!;
+    s.classList.remove('choosing-mode');
+    s.classList.add('choosing-size');
+    s.querySelector('h2')!.textContent = 'Choose Map Size';
+    s.querySelector('.fe-select-mode')!.textContent = 'Random Map · First to 5 Wins';
+
+    const grid = s.querySelector<HTMLElement>('.fe-stage-grid')!;
+    grid.replaceChildren();
+
+    const preferredSize: ArenaSize = this.slots.length >= 5 ? 'medium' : 'small';
+    const sizes: { size: ArenaSize; tag: string; desc: string; boxW: number; boxH: number }[] = [
+      {
+        size: 'small',
+        tag: '1× area',
+        desc: 'Compact & fast-paced · great for 2–4 cats',
+        boxW: 164,
+        boxH: 102,
+      },
+      {
+        size: 'medium',
+        tag: '~1.8× area',
+        desc: 'Spacious arena · great for big team brawls',
+        boxW: 224,
+        boxH: 140,
+      },
+    ];
+
+    for (const opt of sizes) {
+      const card = el('button', 'fe-stage-card fe-size-card fe-rsize-card');
+      card.type = 'button';
+      card.dataset.navId = `rsize-${opt.size}`;
+      if (opt.size === preferredSize) card.dataset.navDefault = '';
+      const bx = (260 - opt.boxW) / 2;
+      const by = (176 - opt.boxH) / 2;
+      card.innerHTML = `
+        <svg aria-hidden="true" viewBox="0 0 260 176">
+          <rect x="${bx}" y="${by}" width="${opt.boxW}" height="${opt.boxH}" rx="14"
+            fill="rgba(255, 209, 102, 0.16)" stroke="#ffd166" stroke-width="4" stroke-dasharray="10 7"/>
+          <text x="130" y="96" text-anchor="middle" font-size="38">🎲</text>
+        </svg>
+        <div class="fe-stage-name">${SIZE_LABELS[opt.size]} <span>${opt.tag}</span></div>
+        <div class="fe-rsize-desc">${opt.desc}</div>`;
+      card.addEventListener('click', () => {
+        this.deps.engine.setRandomArenaRotation(opt.size);
+        const firstArena = this.deps.engine.pickNextRandomArena(opt.size);
+        this.showVs(firstArena);
+      });
+      grid.appendChild(card);
+    }
+
+    const back = el('button', 'fe-stage-card fe-size-back', '← Change mode');
+    back.type = 'button';
+    back.addEventListener('click', () => this.back());
+    s.querySelector('.fe-stage-opts')!.replaceChildren(back);
+    this.nav.focus(grid.querySelector<HTMLElement>(`[data-nav-id="rsize-${preferredSize}"]`) ?? grid.firstElementChild as HTMLElement);
+  }
+
+  private renderSpecificMapPicker(): void {
+    this.stageStep = 'specific-map';
+    this.sizePickerFor = null;
+    const s = this.screens.get('stage')!;
+    s.classList.remove('choosing-mode', 'choosing-size');
     s.querySelector('h2')!.textContent = 'Choose a Stage';
+    s.querySelector('.fe-select-mode')!.textContent = 'Specific Map · Single Game';
+
     const grid = s.querySelector<HTMLElement>('.fe-stage-grid')!;
     grid.innerHTML = '';
     for (const m of ARENA_MAPS) {
@@ -1952,52 +2100,29 @@ export class FrontEnd {
       card.addEventListener('click', () => this.chooseStage(m));
       grid.appendChild(card);
     }
-    const random = el('button', 'fe-stage-card random');
-    random.type = 'button';
-    random.dataset.navId = 'stage-random';
-    random.innerHTML = '<div class="fe-stage-art fe-stage-random">🎲</div><div class="fe-stage-name">Random Stage</div>';
-    random.addEventListener('click', () => {
-      this.chooseStage(ARENA_MAPS[Math.floor(Math.random() * ARENA_MAPS.length)]);
-    });
-    grid.appendChild(random);
 
-    const opts = s.querySelector<HTMLElement>('.fe-stage-opts')!;
-    opts.innerHTML = '';
-    const label = el('span', 'fe-stage-opt-label', 'Match length');
-    const cycle = createCycle({
-      navId: 'stage-rounds',
-      className: 'fe-rounds',
-      valueHtml: `First to <b>${this.roundsToWin}</b> win${this.roundsToWin === 1 ? '' : 's'}`,
-      onStep: (dir) => {
-        const i = ROUND_OPTIONS.indexOf(this.roundsToWin);
-        this.roundsToWin = ROUND_OPTIONS[Math.max(0, Math.min(ROUND_OPTIONS.length - 1, i + dir))];
-        writeStorage(ROUNDS_STORAGE_KEY, String(this.roundsToWin));
-        this.renderStage();
-      },
-    });
-    onNavActivate(cycle, () => {
-      // A on the match-length row does nothing surprising; ◀ ▶ changes it
-      return true;
-    });
-    opts.append(label, cycle);
-    const side = (team: TeamId) =>
-      this.slots
-        .map((slot, pid) => ({ slot, pid }))
-        .filter(({ slot }) => slot.team === team)
-        .map(({ slot, pid }) => `${slot.human ? `P${pid + 1}` : 'CPU'} ${BREEDS[slot.breed].name}`)
-        .join(', ');
-    s.querySelector('.fe-select-mode')!.textContent = `RED: ${side(0)}   vs   BLUE: ${side(1)}`;
+    const back = el('button', 'fe-stage-card fe-size-back', '← Change mode');
+    back.type = 'button';
+    back.addEventListener('click', () => this.back());
+    s.querySelector('.fe-stage-opts')!.replaceChildren(back);
+    const current = grid.querySelector<HTMLElement>(`[data-nav-id="stage-${this.deps.engine.arena.id}"]`);
+    this.nav.focus(current ?? (grid.firstElementChild as HTMLElement));
   }
 
   private chooseStage(base: ArenaMap): void {
     const variants = getArenaVariants(base);
-    if (variants.length === 1) return this.showVs(base);
+    if (variants.length === 1) {
+      this.deps.engine.setRandomArenaRotation(null);
+      return this.showVs(base);
+    }
 
+    this.stageStep = 'specific-size';
     this.sizePickerFor = base.id;
     const s = this.screens.get('stage')!;
+    s.classList.remove('choosing-mode');
     s.classList.add('choosing-size');
-    s.querySelector('h2')!.textContent = 'Choose a Size';
-    s.querySelector('.fe-select-mode')!.textContent = base.name;
+    s.querySelector('h2')!.textContent = 'Choose Map Size';
+    s.querySelector('.fe-select-mode')!.textContent = `${base.name} · Single Game`;
     const grid = s.querySelector<HTMLElement>('.fe-stage-grid')!;
     grid.replaceChildren();
 
@@ -2117,7 +2242,10 @@ export class FrontEnd {
           </g>
         </svg>
         <div class="fe-stage-name">${SIZE_LABELS[arena.size]} <span>${Number(area.toFixed(2))}× area</span></div>`;
-      card.addEventListener('click', () => this.showVs(arena));
+      card.addEventListener('click', () => {
+        this.deps.engine.setRandomArenaRotation(null);
+        this.showVs(arena);
+      });
       grid.appendChild(card);
     }
 
@@ -2180,7 +2308,9 @@ export class FrontEnd {
       });
     }
     s.querySelector('.fe-vs-stage')!.textContent =
-      `${arena.name} · ${SIZE_LABELS[arena.size]} · First to ${this.roundsToWin}`;
+      this.matchMode === 'random-ft5'
+        ? `Random Map · ${arena.name} (${SIZE_LABELS[arena.size]}) · First to 5`
+        : `${arena.name} · ${SIZE_LABELS[arena.size]} · Single Game`;
     this.vsTimer = performance.now() + VS_DURATION_MS;
     this.showScreen('vs');
   }
@@ -2300,7 +2430,7 @@ export class FrontEnd {
 
   private rematch(): void {
     const { engine, input } = this.deps;
-    engine.resetRound(true);
+    engine.nextRound(true);
     engine.paused = false;
     input.inputBlocked = false;
     this.resultsAt = 0;

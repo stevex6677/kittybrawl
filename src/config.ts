@@ -22,7 +22,7 @@ export const GESTURE_CONTROL_ENABLED = false;
 
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 100,
-  energyDrainMinutes: 2,
+  energyDrainMinutes: 1.5,
   energyMinPct: 40,
 
   // Cat Treat Sticks & Automatic Feeder
@@ -45,7 +45,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   dashEnabled: true,
   dashSpeed: 800,
   dashDuration: 0.14,
-  dashCooldown: 1.1,
+  dashCooldown: 0,
   dashEnergyCost: 8,
   dashSkillGainPerEnergy: 0.625, // 8 Energy per full Dash grants 5 skill meter points.
 

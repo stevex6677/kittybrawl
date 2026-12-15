@@ -592,6 +592,8 @@ export class GameEngine {
   private feederPourParticleTimer = 0;
   private furnitureSurfaces: FurnitureSurfaceInfo[] = [];
   private nextEntityId = 1;
+  private randomArenaSize: ArenaSize | null = null;
+  private randomArenaBag: string[] = [];
   private sounds: SoundHooks;
   private wallBumpCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private stormState: (HairballStormState | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
@@ -855,6 +857,41 @@ export class GameEngine {
       this.arena = found;
       this.resetRound(resetScores);
     }
+  }
+
+  /** Enables or disables rolling a fresh random arena of the chosen size on every nextRound(). */
+  public setRandomArenaRotation(size: ArenaSize | null): void {
+    this.randomArenaSize = size;
+    this.randomArenaBag = [];
+  }
+
+  /** Draws the next non-repeating random arena of the requested size from a shuffled bag. */
+  public pickNextRandomArena(size: ArenaSize): ArenaMap {
+    if (this.randomArenaBag.length === 0) {
+      const ids = ARENA_MAPS.map((m) => m.id);
+      for (let i = ids.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+      }
+      // Avoid playing the exact same map back-to-back across bag refills
+      if (ids.length > 1 && ids[ids.length - 1] === this.arena.id) {
+        [ids[0], ids[ids.length - 1]] = [ids[ids.length - 1], ids[0]];
+      }
+      this.randomArenaBag = ids;
+    }
+    const nextId = this.randomArenaBag.pop() ?? ARENA_MAPS[0].id;
+    const base = ARENA_MAPS.find((m) => m.id === nextId) ?? ARENA_MAPS[0];
+    return getArenaVariants(base).find((m) => m.size === size) ?? base;
+  }
+
+  /** Starts the next round, rotating to a new random arena when Random Map mode is active. */
+  public nextRound(resetScores = false): void {
+    if (this.randomArenaSize !== null) {
+      const next = this.pickNextRandomArena(this.randomArenaSize);
+      this.setArena(next.id, next.size, resetScores);
+      return;
+    }
+    this.resetRound(resetScores);
   }
 
   /** Resolved combat/movement stats for a player or breed under the current GameConfig. */
@@ -2330,9 +2367,10 @@ export class GameEngine {
     const baseMoveSpeed = ridingRoomba
       ? breedStats.maxSpeed * roombaMult
       : breedStats.maxSpeed * statScale * slowScale;
+    const zoomiesScale = this.getZoomiesMultiplier(p);
     const effectiveDashSpeed = ridingRoomba
       ? this.config.dashSpeed * breedSpeedMult * roombaMult
-      : this.config.dashSpeed * breedSpeedMult * statScale * slowScale;
+      : this.config.dashSpeed * breedSpeedMult * zoomiesScale * slowScale;
     const effectiveTapImpulse = ridingRoomba
       ? this.config.tapImpulse * breedSpeedMult * roombaMult
       : this.config.tapImpulse * breedSpeedMult * statScale;
@@ -10178,7 +10216,7 @@ export class GameEngine {
         p.dashTimer <= 0 &&
         this.canAffordDash(p)
       ) {
-        const statScale = this.getEffectiveStatScale(p);
+        const dashZoomies = this.getZoomiesMultiplier(p);
         p.dashTimer = WATERPARK.kayak.dashDuration;
         p.dashCooldownTimer = this.config.dashCooldown;
         if (this.config.dashEnergyCost > 0) {
@@ -10188,7 +10226,7 @@ export class GameEngine {
           const dirSign: -1 | 1 = rawThrottlePreview < -0.35 ? -1 : 1;
           const fx = Math.cos(kayak.angle);
           const fy = Math.sin(kayak.angle);
-          const surge = WATERPARK.kayak.dashImpulse * statScale;
+          const surge = WATERPARK.kayak.dashImpulse * dashZoomies;
           kayak.vel.x += fx * dirSign * surge;
           kayak.vel.y += fy * dirSign * surge;
           kayak.dashTimer = WATERPARK.kayak.dashDuration;
@@ -10208,7 +10246,7 @@ export class GameEngine {
           const gunAngle = normalizeAngle(kayak.angle + kayak.gunRelAngle);
           const gx = Math.cos(gunAngle);
           const gy = Math.sin(gunAngle);
-          const surge = WATERPARK.kayak.gunnerDashImpulse * statScale;
+          const surge = WATERPARK.kayak.gunnerDashImpulse * dashZoomies;
           kayak.vel.x -= gx * surge;
           kayak.vel.y -= gy * surge;
           kayak.dashTimer = 0.24;
@@ -10390,7 +10428,7 @@ export class GameEngine {
             : input.throttle * WATERPARK.kayak.revAccel * statScale;
         const dashThrust =
           k.dashTimer > 0 && k.dashDirSign !== 0
-            ? k.dashDirSign * WATERPARK.kayak.dashAccel * statScale
+            ? k.dashDirSign * WATERPARK.kayak.dashAccel * this.getZoomiesMultiplier(driver)
             : 0;
         k.vel.x += fx * (accel + dashThrust) * dt;
         k.vel.y += fy * (accel + dashThrust) * dt;
