@@ -2026,9 +2026,11 @@ export class FrontEnd {
         ? '#b5ede8'
         : arena.treehouse
           ? '#82be5a'
-          : arena.backyard
-            ? '#94d36e'
-            : '#ffdaaa';
+          : arena.snowBackyard
+            ? '#eaf4fd'
+            : arena.backyard
+              ? '#94d36e'
+              : '#ffdaaa';
       const backyardDeck = arena.backyard
         ? `<rect x="${edge}" y="${edge}" width="${right - edge}" height="${arena.backyard.deckDepth - edge}" fill="#d89d60"/>` +
           arena.backyard.sprinklers
@@ -2038,7 +2040,12 @@ export class FrontEnd {
                 `<circle cx="${sp.pos.x}" cy="${sp.pos.y}" r="18" fill="#1aa7c8"/>`
             )
             .join('')
-        : '';
+        : arena.snowBackyard
+          ? `<rect x="${edge}" y="${edge}" width="${right - edge}" height="${arena.snowBackyard.deckDepth - edge}" fill="#c8894e"/>` +
+            `<rect x="${edge}" y="${arena.snowBackyard.deckDepth}" width="${arena.snowBackyard.sideDeckWidth}" height="${arena.snowBackyard.sideDeckBottom - arena.snowBackyard.deckDepth}" fill="#c8894e"/>` +
+            `<rect x="${right - arena.snowBackyard.sideDeckWidth}" y="${arena.snowBackyard.deckDepth}" width="${arena.snowBackyard.sideDeckWidth}" height="${arena.snowBackyard.sideDeckBottom - arena.snowBackyard.deckDepth}" fill="#c8894e"/>` +
+            `<circle cx="${arena.snowBackyard.grillHeatPos.x}" cy="${arena.snowBackyard.grillHeatPos.y}" r="${arena.snowBackyard.heatRadius}" fill="#6e655f" stroke="#ffb347" stroke-width="7" stroke-dasharray="18 12"/>`
+          : '';
       const treehouseExtra = arena.treehouse
         ? arena.treehouse.seesaws
             .map((ss) => {

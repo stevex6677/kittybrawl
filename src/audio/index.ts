@@ -36,6 +36,7 @@ const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: st
   playground: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   bedroom: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   backyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
+  'snow-backyard': { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   treehouse: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
 };
 const FALLBACK_MUSIC = 'living-room';
@@ -358,6 +359,7 @@ export class SoundEffects implements SoundHooks {
     if (!this.ensureContext()) return;
     if (powerShot && this.ctx) return synth.powerSplash(this.ctx, this.groups.sfx);
     if (this.arenaId === 'bathroom' && this.ctx) return synth.splash(this.ctx,this.groups.sfx);
+    if (this.arenaId === 'snow-backyard' && this.ctx) return synth.snowballThrow(this.ctx, this.groups.sfx);
     this.playOr('sfx/combat/spring-throw', { x: ev.x, volume: 0.7 }, synth.springThrow);
   };
 
@@ -399,6 +401,8 @@ export class SoundEffects implements SoundHooks {
       // Impact sound (ceramic break or metallic can bonk) is played once by the item's impact.
     } else if (cause === 'spring' && this.arenaId === 'bathroom') {
       this.playOr('sfx/combat/balloon-burst', {x:ev.x, volume:.48,rate:1.45},synth.splash);
+    } else if (cause === 'spring' && this.arenaId === 'snow-backyard') {
+      if (this.ctx) synth.snowballSplat(this.ctx, this.groups.sfx);
     } else if (cause === 'spring') {
       this.playOr('sfx/combat/spring-hit', { x: ev.x }, synth.hit);
     } else if (cause === 'hiss') {
@@ -860,6 +864,16 @@ export class SoundEffects implements SoundHooks {
   public onBbqDryFinish = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/backyard/bbq-dry', { x: ev.x, volume: 0.85 }, synth.bbqDryFinish);
+  };
+
+  public onSnowballPack = (_ev: SoundEvent, completed: boolean): void => {
+    if (!this.ensureContext() || !this.ctx) return;
+    synth.snowballPack(this.ctx, this.groups.sfx, completed);
+  };
+
+  public onSnowballSplat = (_ev: SoundEvent): void => {
+    if (!this.ensureContext() || !this.ctx) return;
+    synth.snowballSplat(this.ctx, this.groups.sfx);
   };
 
   public onSeesawSlam = (ev: SoundEvent, highPower: boolean): void => {

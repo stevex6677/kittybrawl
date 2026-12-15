@@ -1,4 +1,5 @@
 import { BATH, waterCharge } from '../bathroom';
+import { SNOW_BACKYARD } from '../snowBackyard';
 import { sampleSeesawArc } from '../treehouse';
 import { atPlateRack, DISH_REFILL_TIME, heldDish, itemImpactRadius, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, getElevationRangeMult, outsideArena } from '../arena';
@@ -1304,7 +1305,8 @@ export class Overlay2DHud {
       ctx.scale(s, s);
 
       const wetDrops = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0);
-      const wetLift = p.hp > 0 && wetDrops > 0 ? 13 : 0;
+      const isCold = Boolean(p.snowBackyard?.chilled);
+      const wetLift = p.hp > 0 && (wetDrops > 0 || isCold) ? 13 : 0;
       if (p.hp > 0 && outsideArena(engine.arena, p.pos)) {
         ctx.save();
         ctx.fillStyle = '#a91c37';
@@ -1339,6 +1341,9 @@ export class Overlay2DHud {
               : item.kind === 'can' ? `${p.pawLabel ?? 'PAW'} OPEN & SHARE   ·   ${p.rangedLabel} THROW`
               : `${p.rangedLabel}  THROW  ·  HOLD TO AIM`;
           }
+        }
+        if (!hint && p.snowBackyard?.onSnow && p.springs === 0 && !p.snowBackyard.packing) {
+          hint = `HOLD ${p.rangedLabel}  PACK SNOWBALL`;
         }
         if (hint && p.itemFollowThrough <= 0) {
           ctx.save();
@@ -1386,12 +1391,14 @@ export class Overlay2DHud {
       // HP = Crimson Red, Energy = Amber Gold,
       // Toy Springs = Sky Blue, Skill = Gold (ready) / Magenta (active).
       const wetDrainPulse =
-        p.hp > 0 && wetDrops > 0
-          ? 0.5 + 0.5 * Math.sin(nowSec * (wetDrops >= 3 ? 13 : 8.5))
+        p.hp > 0 && (wetDrops > 0 || isCold)
+          ? 0.5 + 0.5 * Math.sin(nowSec * (wetDrops >= 3 || isCold ? 13 : 8.5))
           : 0;
-      const HP_TOP = wetDrops > 0 && p.hp > 0
-        ? (wetDrainPulse > 0.5 ? '#ff2a46' : '#ff7b8a')
-        : '#ff5c72';
+      const HP_TOP = isCold && p.hp > 0
+        ? (wetDrainPulse > 0.5 ? '#5fd4ff' : '#ff6b81')
+        : wetDrops > 0 && p.hp > 0
+          ? (wetDrainPulse > 0.5 ? '#ff2a46' : '#ff7b8a')
+          : '#ff5c72';
       const HP_BOT = wetDrops > 0 && p.hp > 0
         ? (wetDrainPulse > 0.5 ? '#b91c1c' : '#ef4444')
         : '#dc2626';
@@ -1538,6 +1545,96 @@ export class Overlay2DHud {
           ctx.stroke();
         }
         ctx.restore();
+      } else if (p.hp > 0 && p.snowBackyard) {
+        // Snowy Backyard: 5 crisp white-ice snowball pips with live fill on the currently-packing pip!
+        const maxBalls = SNOW_BACKYARD.snowballMax;
+        const sb = p.snowBackyard;
+        const dotSpacing = 8.4;
+        const ballR = 2.65;
+        const startX = -((maxBalls - 1) * dotSpacing) / 2;
+        const emptyFlash = p.emptySpringFlashTimer > 0 && p.springs === 0;
+        const flashAlpha = emptyFlash ? 0.55 + 0.45 * Math.sin(nowSec * 36) : 0;
+
+        for (let i = 0; i < maxBalls; i++) {
+          const cx = startX + i * dotSpacing;
+          const filled = i < p.springs;
+          const packingThis = i === p.springs && sb.packing && sb.packProgress > 0;
+
+          ctx.fillStyle = 'rgba(14, 24, 42, 0.88)';
+          ctx.beginPath();
+          ctx.arc(cx, dotY, ballR + 1.1, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (filled) {
+            ctx.fillStyle = '#f0f9ff';
+            ctx.beginPath();
+            ctx.arc(cx, dotY, ballR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#7dd3fc';
+            ctx.lineWidth = 0.7;
+            ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(cx - 0.75, dotY - 0.75, 0.85, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = emptyFlash
+              ? `rgba(255, 107, 107, ${0.45 * flashAlpha})`
+              : 'rgba(219, 234, 254, 0.14)';
+            ctx.beginPath();
+            ctx.arc(cx, dotY, ballR, 0, Math.PI * 2);
+            ctx.fill();
+            if (packingThis) {
+              ctx.fillStyle = '#7dd3fc';
+              ctx.beginPath();
+              ctx.moveTo(cx, dotY);
+              ctx.arc(cx, dotY, ballR, -Math.PI / 2, -Math.PI / 2 + sb.packProgress * Math.PI * 2);
+              ctx.closePath();
+              ctx.fill();
+            }
+            ctx.strokeStyle = emptyFlash
+              ? `rgba(255, 107, 107, ${0.95 * flashAlpha})`
+              : packingThis
+                ? '#e0f2fe'
+                : 'rgba(186, 230, 253, 0.42)';
+            ctx.lineWidth = packingThis ? 1.0 : 0.75;
+            ctx.beginPath();
+            ctx.arc(cx, dotY, ballR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+
+        // Crisp frost snowflake badge when chilled and taking snow cold damage
+        if (sb.chilled) {
+          ctx.save();
+          const pulse = 0.82 + 0.18 * Math.sin(nowSec * 12);
+          ctx.translate(0, -9);
+          ctx.scale(pulse, pulse);
+          ctx.strokeStyle = '#0c4a6e';
+          ctx.lineWidth = 3.2;
+          ctx.lineCap = 'round';
+          for (let a = 0; a < 3; a++) {
+            const rad = (a * Math.PI) / 3;
+            ctx.beginPath();
+            ctx.moveTo(-Math.cos(rad) * 5.2, -Math.sin(rad) * 5.2);
+            ctx.lineTo(Math.cos(rad) * 5.2, Math.sin(rad) * 5.2);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = '#bae6fd';
+          ctx.lineWidth = 1.6;
+          for (let a = 0; a < 3; a++) {
+            const rad = (a * Math.PI) / 3;
+            ctx.beginPath();
+            ctx.moveTo(-Math.cos(rad) * 5.2, -Math.sin(rad) * 5.2);
+            ctx.lineTo(Math.cos(rad) * 5.2, Math.sin(rad) * 5.2);
+            ctx.stroke();
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(0, 0, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
       } else if (p.hp > 0) {
         const dotSpacing = 9.5;
         const startX = -((SPRING_MAX_CARRY - 1) * dotSpacing) / 2;
@@ -2031,8 +2128,11 @@ export class Overlay2DHud {
         : urgent
           ? '#ff9f1c'
           : '#4cc9f0';
+    const isGrill = Boolean(engine.arena.backyard || engine.arena.snowBackyard);
     const label = dispensing
-      ? 'POUR!'
+      ? isGrill
+        ? 'GRILL!'
+        : 'POUR!'
       : isFull
         ? 'FULL'
         : `${Math.max(0, Math.ceil(f.timer))}s`;
@@ -2267,7 +2367,7 @@ export class Overlay2DHud {
       const over = this.statusHeight(engine, p, sit);
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       ctx.globalAlpha = vis;
-      const wetShift = ((p.bath?.wet ?? 0) > 0 || (p.backyard?.wet ?? 0) > 0) ? 13 : 0;
+      const wetShift = ((p.bath?.wet ?? 0) > 0 || (p.backyard?.wet ?? 0) > 0 || p.snowBackyard?.chilled) ? 13 : 0;
       ctx.translate(b.x, b.y - (20 + wetShift) * s);
       ctx.scale(s, s);
       const wob = Math.sin(now * 9) * 0.12;

@@ -99,6 +99,7 @@ export type ArenaSize = 'small' | 'medium';
 export interface ArenaMap {
   bath?: { mats: (Vec2 & {w:number; h:number})[]; sources: Vec2[]; dryers: Vec2[] };
   backyard?: import('./backyard').BackyardArenaConfig;
+  snowBackyard?: import('./snowBackyard').SnowBackyardArenaConfig;
   treehouse?: import('./treehouse').TreehouseArenaConfig;
   size: ArenaSize;
   id: string;
@@ -474,6 +475,7 @@ export interface PlayerTunnelState {
 export interface PlayerState {
   bath?: ReturnType<typeof import('./bathroom').bathState>;
   backyard?: import('./backyard').BackyardWetState;
+  snowBackyard?: import('./snowBackyard').SnowBackyardPlayerState;
   treehouse?: import('./treehouse').PlayerTreehouseState;
   kitchenItem: KitchenItem | null;
   itemFollowThrough: number;
@@ -947,6 +949,8 @@ export interface DartProjectile {
   homingTurnedRad: number;
   precision: boolean;
   powerShot?: boolean;
+  /** True for hand-packed Snowy Backyard snowballs (no bounce, splat into snow particles). */
+  snowball?: boolean;
   distanceTraveled: number;
   maxRange: number;
   damage: number;

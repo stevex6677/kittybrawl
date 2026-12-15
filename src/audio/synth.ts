@@ -704,4 +704,28 @@ export const synth = {
     noiseBurst(ctx, out, 0.06, 'bandpass', 880, 420, 0.1, 1.1, 0.0);
     tone(ctx, out, 'sine', 290, 430, 0.12, 0.08, 0.035);
   },
+
+  /** Crisp crunchy snow-scoop while packing a snowball, plus a bright frosty pop on +1 completion */
+  snowballPack(ctx: AudioContext, out: Out, completed: boolean): void {
+    const jitter = 0.92 + Math.random() * 0.16;
+    noiseBurst(ctx, out, 0.095, 'bandpass', 1800 * jitter, 3100 * jitter, 0.11, 1.4);
+    noiseBurst(ctx, out, 0.075, 'highpass', 3600 * jitter, 2400 * jitter, 0.055, 1.1, 0.015);
+    if (completed) {
+      tone(ctx, out, 'sine', 520, 880, 0.09, 0.095, 0.01);
+      tone(ctx, out, 'triangle', 780, 1120, 0.08, 0.055, 0.035);
+    }
+  },
+
+  /** Soft airy whoosh when pitching a hand-packed snowball */
+  snowballThrow(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.13, 'bandpass', 950, 2200, 0.12, 1.2);
+    tone(ctx, out, 'sine', 340, 190, 0.09, 0.06);
+  },
+
+  /** Powdery snow-burst splat when a snowball hits a wall, box, or cat */
+  snowballSplat(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 195, 78, 0.09, 0.14);
+    noiseBurst(ctx, out, 0.14, 'bandpass', 1900, 750, 0.16, 0.85);
+    noiseBurst(ctx, out, 0.09, 'highpass', 3200, 1800, 0.085, 1.1, 0.01);
+  },
 };

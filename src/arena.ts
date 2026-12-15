@@ -11,6 +11,7 @@ export const LIVING_OPENING = 490;
 export const KITCHEN_WALL_FRACTION = 0.24;
 export const BEDROOM_WALL_FRACTION = 0.48;
 export const BACKYARD_WALL_FRACTION = 0.44;
+export const SNOW_BACKYARD_WALL_FRACTION = 0.5;
 export const TREEHOUSE_WALL_FRACTION = 0.36;
 export const BOUNDARY_HP_PERCENT_PER_SECOND = 5;
 
@@ -142,6 +143,7 @@ export const ARENA_MAPS: ArenaMap[] = [
   bedroom('small'),
   playground('small'),
   backyard('small'),
+  snowBackyard('small'),
   treehouse('small'),
 ];
 
@@ -860,6 +862,144 @@ function backyard(size: ArenaMap['size']): ArenaMap {
   };
 }
 
+function snowBackyard(size: ArenaMap['size']): ArenaMap {
+  const medium = size === 'medium';
+  const scale = medium ? Math.SQRT2 : 1;
+  const width = ARENA_WIDTH * scale;
+  const height = ARENA_HEIGHT * scale;
+  const cx = width / 2;
+  const obstacles = outerWalls(width, height, true, SNOW_BACKYARD_WALL_FRACTION);
+
+  function placeRect(
+    prop: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    kind: RectObstacle['kind'],
+    top?: number
+  ) {
+    obstacles.push({
+      prop,
+      x,
+      y,
+      w,
+      h,
+      kind,
+      jumpable: top !== undefined,
+      surfaceHeight: top,
+    });
+  }
+
+  function placeEllipse(
+    prop: string,
+    cxPos: number,
+    cyPos: number,
+    w: number,
+    h: number,
+    top: number
+  ) {
+    obstacles.push({
+      prop,
+      shape: 'ellipse',
+      x: cxPos - w / 2,
+      y: cyPos - h / 2,
+      w,
+      h,
+      kind: 'crate',
+      jumpable: true,
+      surfaceHeight: top,
+    });
+  }
+
+  // --- NORTH COVERED CEDAR PORCH (DRY SAFE ZONE) ---
+  // NW snow-dusted blue spruce pine & NE timber garden potting shed
+  const pineW = medium ? 112 : 92;
+  const pineH = medium ? 108 : 90;
+  placeRect('snow-pine', 34, 32, pineW, pineH, 'pillar');
+  const shedW = medium ? 132 : 104;
+  const shedH = medium ? 98 : 84;
+  placeRect('winter-shed', width - 34 - shedW, 32, shedW, shedH, 'wall');
+
+  // Symmetrical dry cedar porch benches flanking the glowing French patio doors
+  const benchW = medium ? 168 : 132;
+  const benchH = medium ? 62 : 52;
+  const benchX = medium ? 266 : 224;
+  placeRect('porch-bench', benchX, 38, benchW, benchH, 'crate', 34);
+  placeRect('porch-bench', width - benchX - benchW, 38, benchW, benchH, 'crate', 34);
+
+  if (!medium) {
+    // --- SMALL SNOWY BACKYARD (1200 x 900) ---
+    // Mid-north frosted cedar privacy screens creating tactical lanes to the central BBQ hearth
+    placeRect('snow-trellis', 318, 274, 98, 28, 'wall');
+    placeRect('snow-trellis', width - 318 - 98, 274, 98, 28, 'wall');
+
+    // Lower-flank snow-capped stone garden lantern pillars (hard cover & warm accents)
+    placeRect('frost-pillar', 266, 626, 58, 58, 'pillar');
+    placeRect('frost-pillar', width - 266 - 58, 626, 58, 58, 'pillar');
+
+    // Compact swept dry wooden perches in the snowfield (paws off snow = safe, no snowball packing!)
+    placeEllipse('snow-stump', 292, 502, 84, 84, 32);
+    placeEllipse('snow-stump', width - 292, 502, 84, 84, 32);
+    placeRect('snow-picnic-table', cx - 108, 718, 216, 102, 'crate', 42);
+  } else {
+    // --- MEDIUM SNOWY BACKYARD (~1697 x 1273) ---
+    // Mid-north frosted cedar screens
+    placeRect('snow-trellis', 422, 356, 116, 30, 'wall');
+    placeRect('snow-trellis', width - 422 - 116, 356, 116, 30, 'wall');
+
+    // Lower snowfield hard cover: warm-lantern stone pillars & lower timber screens
+    placeRect('frost-pillar', 334, 868, 64, 64, 'pillar');
+    placeRect('frost-pillar', width - 334 - 64, 868, 64, 64, 'pillar');
+    placeRect('snow-trellis', 248, 1066, 108, 30, 'wall');
+    placeRect('snow-trellis', width - 248 - 108, 1066, 108, 30, 'wall');
+
+    // Compact swept dry wooden perches & south picnic table
+    placeEllipse('snow-stump', 404, 574, 88, 88, 32);
+    placeEllipse('snow-stump', width - 404, 574, 88, 88, 32);
+    placeEllipse('snow-stump', 494, 962, 88, 88, 32);
+    placeEllipse('snow-stump', width - 494, 962, 88, 88, 32);
+    placeRect('snow-picnic-table', cx - 134, 974, 268, 114, 'crate', 42);
+    placeRect('snow-log-bench', 102, 760, 76, 160, 'crate', 34);
+    placeRect('snow-log-bench', width - 102 - 76, 760, 76, 160, 'crate', 34);
+  }
+
+  const deckDepth = medium ? 224 : 182;
+  const sideDeckWidth = medium ? 208 : 158;
+  const sideDeckBottom = height * SNOW_BACKYARD_WALL_FRACTION;
+  const feederPos = { x: cx, y: medium ? 656 : 472 };
+  const grillHeatPos = { x: cx, y: feederPos.y + 18 };
+  const heatRadius = medium ? 210 : 165;
+
+  // All 10 symmetrical spawns sit cleanly on the dry West/East side terraces & North porch.
+  // Sorted outermost-first so 1v1 duels face directly across the snowfield & central BBQ!
+  const spawns = (medium
+    ? [[124, 548], [132, 390], [140, 250], [330, 168], [568, 168]]
+    : [[108, 396], [116, 232], [214, 136], [354, 138], [484, 138]]
+  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+
+  return {
+    id: 'snow-backyard',
+    name: 'Snowy Backyard',
+    openSouth: true,
+    wallFraction: SNOW_BACKYARD_WALL_FRACTION,
+    size,
+    width,
+    height,
+    obstacles,
+    spawns,
+    facing: spawns.map(p => (p.x < cx ? 0 : Math.PI)),
+    feeder: { pos: feederPos, facingAngle: Math.PI / 2 },
+    snowBackyard: {
+      deckDepth,
+      sideDeckWidth,
+      sideDeckBottom,
+      grillHeatPos,
+      heatRadius,
+    },
+  };
+}
+
 function treehouse(size: ArenaMap['size']): ArenaMap {
   const medium = size === 'medium';
   const scale = medium ? Math.SQRT2 : 1;
@@ -1219,6 +1359,7 @@ const [
   smallBedroom,
   smallPlayground,
   smallBackyard,
+  smallSnowBackyard,
   smallTreehouse,
 ] = ARENA_MAPS;
 const variants = new Map<string, ArenaMap[]>([
@@ -1228,6 +1369,7 @@ const variants = new Map<string, ArenaMap[]>([
   [smallBedroom.id, [smallBedroom, bedroom('medium')]],
   [smallPlayground.id, [smallPlayground, playground('medium')]],
   [smallBackyard.id, [smallBackyard, backyard('medium')]],
+  [smallSnowBackyard.id, [smallSnowBackyard, snowBackyard('medium')]],
   [smallTreehouse.id, [smallTreehouse, treehouse('medium')]],
 ]);
 

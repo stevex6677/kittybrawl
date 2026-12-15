@@ -8,6 +8,12 @@ import {
   type SprinklerEntity,
 } from './backyard';
 import {
+  SNOW_BACKYARD,
+  isCatOnSnow,
+  snowBackyardState,
+  updateSnowBackyard,
+} from './snowBackyard';
+import {
   TREEHOUSE,
   createSeesawsForArena,
   getSeesawSupportZ,
@@ -236,6 +242,10 @@ export interface SoundHooks {
   onSprinklerSoak?: (ev: SoundEvent) => void;
   /** Wet cat finishes drying off by the BBQ grill (fluff!) */
   onBbqDryFinish?: (ev: SoundEvent) => void;
+  /** Cat scoops snow to pack a snowball (completed = true when +1 snowball finishes) */
+  onSnowballPack?: (ev: SoundEvent, completed: boolean) => void;
+  /** Packed snowball shatters/splats into snow powder on impact or end of range */
+  onSnowballSplat?: (ev: SoundEvent) => void;
   /** Yolo's Shadow Clones: lights dim and black cat splits into 3 in dark smoke */
   onShadowClonesStart?: (ev: SoundEvent) => void;
   /** A Shadow Clone shatters/pops into dark smoke when struck */
@@ -669,8 +679,13 @@ export class GameEngine {
       throwMoveLockDir: null,
       bath: this.arena.bath ? bathState() : undefined,
       backyard: this.arena.backyard ? backyardWetState() : undefined,
+      snowBackyard: this.arena.snowBackyard ? snowBackyardState() : undefined,
       treehouse: this.arena.treehouse ? playerTreehouseState() : undefined,
-      springs: this.arena.bath ? BATH.capacity : SPRING_START_COUNT,
+      springs: this.arena.bath
+        ? BATH.capacity
+        : this.arena.snowBackyard
+          ? SNOW_BACKYARD.snowballStart
+          : SPRING_START_COUNT,
       emptySpringFlashTimer: 0,
       emptySpringNoticeCooldown: 0,
       hurtFlashTimer: 0,
@@ -871,6 +886,11 @@ export class GameEngine {
     }
     if (p.backyard && p.hp <= 0 && clamped > 0) {
       p.backyard = backyardWetState();
+      this.koAnnounced[id] = false;
+    }
+    if (p.snowBackyard && p.hp <= 0 && clamped > 0) {
+      p.snowBackyard = snowBackyardState();
+      p.springs = SNOW_BACKYARD.snowballStart;
       this.koAnnounced[id] = false;
     }
     p.hp = clamped;
@@ -1364,6 +1384,57 @@ export class GameEngine {
       });
     }
 
+    if (this.arena.snowBackyard) {
+      updateSnowBackyard(this.arena, this.players, this.spaceHeaters, dt, {
+        damageCold: (victim, source, amount) => {
+          const before = victim.hp;
+          victim.hp = Math.max(0, victim.hp - this.incomingDamage(victim, amount));
+          victim.boundaryDamageTotal += Math.max(0, before - victim.hp);
+          if (!victim.hp && source && this.areEnemies(source, victim)) {
+            victim.snowBackyard!.killedBy = source.id;
+          }
+        },
+        onColdParticle: (cat) => {
+          this.particles.push({
+            pos: {
+              x: cat.pos.x + (Math.random() - 0.5) * 26,
+              y: cat.pos.y + (Math.random() - 0.5) * 26,
+            },
+            z: cat.z + 10 + Math.random() * 14,
+            vel: {
+              x: (Math.random() - 0.5) * 24,
+              y: (Math.random() - 0.5) * 24,
+            },
+            radius: 2.2 + Math.random() * 1.6,
+            color: Math.random() < 0.55 ? '#bae6fd' : '#ffffff',
+            alpha: 0.78,
+            timer: 0,
+            duration: 0.36,
+          });
+        },
+        onWarmSteam: (cat) => {
+          for (let i = 0; i < 3; i++) {
+            this.particles.push({
+              pos: {
+                x: cat.pos.x + (Math.random() - 0.5) * 20,
+                y: cat.pos.y + (Math.random() - 0.5) * 20,
+              },
+              z: cat.z + 16 + Math.random() * 10,
+              vel: {
+                x: (Math.random() - 0.5) * 16,
+                y: (Math.random() - 0.5) * 16,
+              },
+              radius: 3.4 + Math.random() * 2.0,
+              color: '#fff6e5',
+              alpha: 0.52,
+              timer: 0,
+              duration: 0.45,
+            });
+          }
+        },
+      });
+    }
+
     // 2. Player vs Player body collision
     this.resolvePlayerPlayerCollision();
 
@@ -1685,9 +1756,10 @@ export class GameEngine {
         p.hp = 0;
         if (!this.koAnnounced[p.id]) {
           this.koAnnounced[p.id] = true;
-          const wetKO = p.bath?.killedBy ?? p.backyard?.killedBy;
+          const wetKO = p.bath?.killedBy ?? p.backyard?.killedBy ?? p.snowBackyard?.killedBy;
           if (p.bath) p.bath = bathState();
           if (p.backyard) p.backyard = backyardWetState();
+          if (p.snowBackyard) p.snowBackyard = snowBackyardState();
           if (p.kitchenItem?.kind === 'dryer') dropDryer(this.arena,p,p.kitchenItem);
           if (p.kitchenItem) {
             if (p.kitchenItem.kind === 'can' && p.kitchenItem.foodAmount > 0.12 && !outsideArena(this.arena, p.pos)) {
@@ -2176,6 +2248,81 @@ export class GameEngine {
     // springInput consumes the hold on release. Only a valid aimed throw can spend it.
     const charged = waterCharge(p) === 1;
     const spring = this.springInput(p, frame, dt, rangedBlocked || pan || p.kitchenItem?.kind === 'dryer');
+    // Manual snowball packing in Snowy Backyard: holding Spring with neutral stick on snow packs +1 every 0.55s up to 5!
+    if (p.snowBackyard) {
+      const sb = p.snowBackyard;
+      if (spring === 'pack' && p.hitstunTimer <= 0 && p.springs < SNOW_BACKYARD.snowballMax) {
+        const justStarted = !sb.packing;
+        sb.packing = true;
+        sb.packPhase += dt * 11.5;
+        sb.packProgress += dt / SNOW_BACKYARD.packInterval;
+        if (justStarted) {
+          sb.packSoundTimer = 0.04;
+          sb.packParticleTimer = 0.04;
+        }
+        sb.packSoundTimer -= dt;
+        if (sb.packSoundTimer <= 0) {
+          sb.packSoundTimer = 0.27;
+          this.sounds.onSnowballPack?.(this.soundAt(p.pos, p), false);
+        }
+        sb.packParticleTimer -= dt;
+        if (sb.packParticleTimer <= 0) {
+          sb.packParticleTimer = 0.13;
+          const pFx = Math.cos(p.facingAngle);
+          const pFy = Math.sin(p.facingAngle);
+          this.particles.push({
+            pos: {
+              x: p.pos.x + pFx * 16 + (Math.random() - 0.5) * 14,
+              y: p.pos.y + pFy * 16 + (Math.random() - 0.5) * 14,
+            },
+            z: p.z + 5 + Math.random() * 8,
+            vel: {
+              x: (Math.random() - 0.5) * 75,
+              y: (Math.random() - 0.5) * 75,
+            },
+            radius: 2.5 + Math.random() * 1.8,
+            color: Math.random() < 0.7 ? '#ffffff' : '#dbeafe',
+            alpha: 0.85,
+            timer: 0,
+            duration: 0.26,
+          });
+        }
+        if (sb.packProgress >= 1 - 1e-6) {
+          sb.packProgress = Math.max(0, sb.packProgress - 1);
+          p.springs = Math.min(SNOW_BACKYARD.snowballMax, p.springs + 1);
+          p.emptySpringFlashTimer = 0;
+          this.sounds.onSnowballPack?.(this.soundAt(p.pos, p), true);
+          const pFx = Math.cos(p.facingAngle);
+          const pFy = Math.sin(p.facingAngle);
+          this.spawnBurstParticles(
+            { x: p.pos.x + pFx * 15, y: p.pos.y + pFy * 15 },
+            '#ffffff',
+            8,
+            135,
+            p.z + 10
+          );
+          if (p.springs >= SNOW_BACKYARD.snowballMax) {
+            sb.packing = false;
+            sb.packProgress = 0;
+            this.foodNoticeEvents.push({
+              id: this.nextEntityId++,
+              playerId: p.id,
+              pos: { x: p.pos.x, y: p.pos.y },
+              z: p.z,
+              text: `MAX ${SNOW_BACKYARD.snowballMax}!`,
+              kind: 'finished',
+              timer: 0,
+              duration: 0.8,
+            });
+          }
+        }
+      } else {
+        sb.packing = false;
+        sb.packProgress = 0;
+        sb.packSoundTimer = 0;
+        sb.packParticleTimer = 0;
+      }
+    }
     // A fresh action always wins over a buffered tap, including a new aim or a dash.
     if (p.bath && (rangedBlocked || p.kitchenItem || frame.dartPressed || p.springHoldTime > 0)) {
       p.bath.queuedTap = null;
@@ -2375,7 +2522,7 @@ export class GameEngine {
       p.dashTimer = 0;
       p.vel.x = finishLeap ? p.jumpAirVel.x : 0;
       p.vel.y = finishLeap ? p.jumpAirVel.y : 0;
-    } else if (isHealing || throwingDish || throwLocked || emptySpringHold || spring === 'aim' || spring === 'throw') {
+    } else if (isHealing || throwingDish || throwLocked || emptySpringHold || spring === 'aim' || spring === 'throw' || spring === 'pack') {
       // Aim, grooming and the post-throw grace stop voluntary movement, never external knockback.
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
@@ -2838,6 +2985,31 @@ export class GameEngine {
       });
     }
 
+    // Subtle powdery snow kicks beneath running paws on Snowy Backyard
+    if (
+      p.snowBackyard?.onSnow &&
+      p.jumpPhase === 'grounded' &&
+      Math.hypot(p.vel.x, p.vel.y) > 95 &&
+      Math.random() < Math.min(0.45, dt * 16)
+    ) {
+      this.particles.push({
+        pos: {
+          x: p.pos.x - fx * p.radius * 0.65 + (Math.random() - 0.5) * 14,
+          y: p.pos.y - fy * p.radius * 0.65 + (Math.random() - 0.5) * 14,
+        },
+        z: p.z + 3 + Math.random() * 6,
+        vel: {
+          x: -p.vel.x * 0.14 + (Math.random() - 0.5) * 32,
+          y: -p.vel.y * 0.14 + (Math.random() - 0.5) * 32,
+        },
+        radius: 2.2 + Math.random() * 1.8,
+        color: Math.random() < 0.72 ? '#ffffff' : '#dbeafe',
+        alpha: 0.72,
+        timer: 0,
+        duration: 0.24,
+      });
+    }
+
     // Trigger Melee Attack windup (skipped while eating, self-healing, or staggered by hitstun)
     if (
       !locked &&
@@ -2886,10 +3058,14 @@ export class GameEngine {
             playerId: p.id,
             pos: { x: p.pos.x, y: p.pos.y },
             z: p.z,
-            text: 'NO SPRINGS',
+            text: p.snowBackyard
+              ? isCatOnSnow(this.arena, p)
+                ? `HOLD ${p.rangedLabel ?? 'SPRING'} TO PACK`
+                : 'STEP IN SNOW'
+              : 'NO SPRINGS',
             kind: 'empty',
             timer: 0,
-            duration: 0.7,
+            duration: 0.85,
           });
         }
       }
@@ -4547,7 +4723,11 @@ export class GameEngine {
         if (dist <= range + dart.radius) {
           const ang = Math.atan2(dy, dx);
           if (Math.abs(normalizeAngle(ang - attacker.facingAngle)) <= arcRad * 0.5 + 0.15) {
-            this.spawnBurstParticles(dart.pos, '#ffffff', 8, 160, dart.z);
+            this.spawnBurstParticles(dart.pos, '#ffffff', dart.snowball ? 12 : 8, 160, dart.z);
+            if (dart.snowball) {
+              this.spawnBurstParticles(dart.pos, '#bae6fd', 6, 130, dart.z);
+              this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
+            }
             this.dropSpringToFloor(dart, attacker.facingAngle + (Math.random() - 0.5) * 0.5, 145);
           }
         }
@@ -4793,7 +4973,7 @@ export class GameEngine {
     const path = [{ ...pos }];
     const radius = DART_RADIUS * 0.7 * (1 + charge * (BATH.power.width - 1));
     const step = Math.max(1, Math.min(5, this.config.dartSpeed / 180));
-    let bounce = !p.bath && Math.round(this.config.dartBounces) > 0;
+    let bounce = !p.bath && !p.snowBackyard && Math.round(this.config.dartBounces) > 0;
     for (let left = range; left > 0; left -= step) {
       const dx = dir.x * Math.min(step, left);
       const dy = dir.y * Math.min(step, left);
@@ -4857,7 +5037,7 @@ export class GameEngine {
   /** Only a fresh press can start aiming. After a cancel, holding cannot re-arm the throw. */
   private springInput(
     p: PlayerState, frame: PlayerControlFrame, dt: number, blocked: boolean
-  ): 'tap' | 'aim' | 'throw' | null {
+  ): 'tap' | 'aim' | 'throw' | 'pack' | null {
     const held = p.springHoldTime;
     p.springHoldTime = 0;
     p.springAim = null;
@@ -4868,7 +5048,21 @@ export class GameEngine {
     }
 
     const grounded = p.jumpPhase === 'grounded' || p.jumpPhase === 'land';
-    if (!grounded || p.dashTimer > 0 || p.skillActive === 'roomba-ride' || (!p.springs && !heldDish(p))) {
+    const canPackSnow = Boolean(
+      p.snowBackyard &&
+        grounded &&
+        p.dashTimer <= 0 &&
+        p.skillActive !== 'roomba-ride' &&
+        !p.kitchenItem &&
+        p.springs < SNOW_BACKYARD.snowballMax &&
+        isCatOnSnow(this.arena, p)
+    );
+    if (
+      !grounded ||
+      p.dashTimer > 0 ||
+      p.skillActive === 'roomba-ride' ||
+      (!p.springs && !heldDish(p) && !canPackSnow)
+    ) {
       // Preserve quick shots during movement states where planting the paws is impossible.
       p.aimMemory = null;
       return frame.dartPressed ? 'tap' : null;
@@ -4881,27 +5075,30 @@ export class GameEngine {
       p.aimMemory = null;
       p.aimMemoryTimer = 0;
       if (held < SPRING_AIM_DELAY) return 'tap';
-      if (!dir) return null;
+      if (!dir || (!p.springs && !heldDish(p))) return null;
       p.facingAngle = Math.atan2(dir.y, dir.x);
       return 'throw';
     }
     // While Spring is held the stick always aims; it never moves the cat.
     p.springHoldTime = held + dt;
     if (p.springHoldTime < SPRING_AIM_DELAY) return null;
-    if (directed) {
+    if (directed && (p.springs > 0 || heldDish(p))) {
       p.aimMemory = aim;
       p.aimMemoryTimer = AIM_MEMORY_TIME;
       p.springAim = aim;
       return 'aim';
     }
-    if (p.aimMemory && p.aimMemoryTimer > 0) {
+    if (p.aimMemory && p.aimMemoryTimer > 0 && (p.springs > 0 || heldDish(p))) {
       // Stick let go, button still held: keep aiming along the remembered direction.
       p.springAim = p.aimMemory;
       return 'aim';
     }
-    // Stick neutral for too long: no guide, but the button is still down, so the cat stays
-    // planted and pushing the stick again simply resumes aiming.
+    // Stick neutral for too long: on Snowy Backyard snow ground, crouch and pack snowballs!
+    // Otherwise stay planted so pushing the stick resumes aiming.
     p.aimMemory = null;
+    if (canPackSnow && !directed) {
+      return 'pack';
+    }
     return 'aim';
   }
 
@@ -4955,6 +5152,7 @@ export class GameEngine {
   private performDartAttack(attacker: PlayerState, precision: boolean, heading: number, powerShot: boolean): void {
     attacker.springs -= powerShot ? BATH.power.cost : 1;
     const water = attacker.bath;
+    const snow = Boolean(attacker.snowBackyard);
     const range = this.config.dartRange * (powerShot ? BATH.power.range : 1) * getElevationRangeMult(attacker.z);
     const damageScale = water ? BATH.damageScale * (powerShot ? BATH.power.damage : 1) : 1;
     attacker.dartCooldownTimer = this.config.dartCooldown * (water ? BATH.shotCooldownScale : 1);
@@ -5046,7 +5244,7 @@ export class GameEngine {
       this.darts.push({
         id: this.nextEntityId++,
         ownerId: attacker.id,
-        color: water ? '#49caff' : attacker.color,
+        color: water ? '#49caff' : snow ? '#eef7ff' : attacker.color,
         pos: muzzle,
         z: startZ,
         vz: initialVz,
@@ -5061,15 +5259,16 @@ export class GameEngine {
         homingTurnedRad: 0,
         distanceTraveled: 0,
         powerShot,
+        snowball: snow || undefined,
         maxRange: range,
         damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker) * damageScale,
-        radius: DART_RADIUS * (powerShot ? BATH.power.width : 1),
-        bouncesLeft: water ? 0 : Math.max(0, Math.round(this.config.dartBounces)),
+        radius: DART_RADIUS * (powerShot ? BATH.power.width : snow ? 1.15 : 1),
+        bouncesLeft: water || snow ? 0 : Math.max(0, Math.round(this.config.dartBounces)),
         hasBounced: false,
         sinceBounce: 99,
         stuckTimer: 0,
         grounded: false,
-        collectible: !water && i === 0,
+        collectible: !water && !snow && i === 0,
         pickupDelay: 0,
         groundAge: 0,
         scatterVel: { x: 0, y: 0 },
@@ -7319,6 +7518,15 @@ export class GameEngine {
   ): void {
     // Cats zipped safely inside a plush cat tunnel dodge incoming hits!
     if (target.tunnelState) return;
+    // Attribute snow-cold KOs to recent enemy attackers & interrupt active snowball packing on hit.
+    if (target.snowBackyard) {
+      target.snowBackyard.packing = false;
+      target.snowBackyard.packProgress = 0;
+      if (_attacker && this.areEnemies(_attacker, target)) {
+        target.snowBackyard.lastAttackerId = _attacker.id;
+        target.snowBackyard.lastAttackerTimer = SNOW_BACKYARD.hitCreditWindow;
+      }
+    }
     // Water balloon splash breaks Coco out of a Bunny Kick grapple or short-circuits Momo's Roomba!
     if (target.skillActive === 'bunny-kick' && cause === 'balloon' && target.hp > 0) {
       this.endSkill(target);
@@ -7670,7 +7878,13 @@ export class GameEngine {
 
         if (dart.distanceTraveled >= dart.maxRange) {
           this.dropSpringToFloor(dart);
-          this.spawnBurstParticles(dart.pos, dart.color, 4, 60, dart.z);
+          if (dart.snowball) {
+            this.spawnBurstParticles(dart.pos, '#ffffff', 9, 110, dart.z);
+            this.spawnBurstParticles(dart.pos, '#bae6fd', 4, 85, dart.z);
+            this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
+          } else {
+            this.spawnBurstParticles(dart.pos, dart.color, 4, 60, dart.z);
+          }
           break;
         }
 
@@ -7753,7 +7967,13 @@ export class GameEngine {
             dart.pos.x = prevX;
             dart.pos.y = prevY;
             this.dropSpringToFloor(dart);
-            this.spawnBurstParticles(dart.pos, '#f8f9fa', 5, 90, dart.z);
+            if (dart.snowball) {
+              this.spawnBurstParticles(dart.pos, '#ffffff', 12, 145, dart.z);
+              this.spawnBurstParticles(dart.pos, '#bae6fd', 6, 115, dart.z);
+              this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
+            } else {
+              this.spawnBurstParticles(dart.pos, '#f8f9fa', 5, 90, dart.z);
+            }
           }
           break;
         }
@@ -7782,6 +8002,10 @@ export class GameEngine {
             victim.bath.remaining = BATH.wetDuration;
             this.spawnBurstParticles(dart.pos, dart.color, dart.powerShot ? 32 : 18, dart.powerShot ? 295 : 210, dart.z);
             if (dart.powerShot) this.spawnBurstParticles(dart.pos, '#ddffff', 12, 205, dart.z);
+          } else if (dart.snowball) {
+            this.spawnBurstParticles(dart.pos, '#ffffff', 16, 215, dart.z);
+            this.spawnBurstParticles(dart.pos, '#bae6fd', 8, 165, dart.z);
+            this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
           }
           this.damagePlayer(
             victim,
@@ -7842,6 +8066,10 @@ export class GameEngine {
           if (hitBox) {
             const bounceAng = dart.angle + Math.PI + (Math.random() - 0.5) * 0.9;
             this.dropSpringToFloor(dart, bounceAng, 135);
+            if (dart.snowball) {
+              this.spawnBurstParticles(dart.pos, '#ffffff', 11, 145, dart.z);
+              this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
+            }
             this.breakBox(hitBox, this.players[dart.ownerId]);
             break;
           }
@@ -7852,7 +8080,7 @@ export class GameEngine {
     this.darts = this.darts.filter((d) => d.alive);
 
     // Periodic probabilistic floor Toy Spring spawner so missed/consumed springs stay replenished
-    if (this.arena.bath) return;
+    if (this.arena.bath || this.arena.snowBackyard) return;
     this.springSpawnTimer -= dt;
     if (this.springSpawnTimer <= 0) {
       this.springSpawnTimer = SPRING_SPAWN_INTERVAL;
