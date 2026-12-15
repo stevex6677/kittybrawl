@@ -59,8 +59,10 @@ export const BACKYARD = {
   wetDuration: 7.5,
   /** Warm drying aura radius around the BBQ grill. */
   dryRadius: 158,
-  /** Reuses Bubble Bathroom's drying cadence (0.5s per wetness level -> 1.5s full dry + fluff). */
-  dryInterval: BATH.dryInterval,
+  /** Max-HP fraction lost per second at 0..3 wetness (independent of the bathroom's tuning). */
+  wetDamage: [0, 0.005, 0.01, 0.02] as readonly number[],
+  /** Drying cadence at the grill: 0.5s per wetness level -> 1.5s full dry + fluff. */
+  dryInterval: 0.5,
   fluffTime: BATH.fluffTime,
   sprinkler: {
     turretRadius: 20,
@@ -375,8 +377,7 @@ export function updateBackyard(
 
     if (bw.wet <= 0) continue;
 
-    // Exact Bubble Bathroom wet damage rate: BATH.wetDamage[wet] * maxHp per second
-    const rate = BATH.wetDamage[Math.min(BATH.wetDamage.length - 1, bw.wet)];
+    const rate = BACKYARD.wetDamage[Math.min(BACKYARD.wetDamage.length - 1, bw.wet)];
     const sourcePlayer = bw.source >= 0 ? players[bw.source] : undefined;
     cb.damageWet(p, sourcePlayer, p.maxHp * rate * Math.min(dt, bw.remaining));
 

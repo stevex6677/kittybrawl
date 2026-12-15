@@ -195,9 +195,6 @@ export const synth = {
     } else if (kind === 'pan' || kind === 'can') {
       tone(ctx, out, 'triangle', 760, 1080, 0.08, 0.09);
       tone(ctx, out, 'sine', 1320, 1180, 0.06, 0.05, 0.015);
-    } else if (kind === 'dryer') {
-      noiseBurst(ctx, out, 0.04, 'highpass', 2200, 1400, 0.1, 1.4);
-      tone(ctx, out, 'triangle', 480, 680, 0.07, 0.08);
     } else {
       // Ceramic plate / bowl clink
       tone(ctx, out, 'sine', 1560, 1840, 0.075, 0.08);
@@ -226,23 +223,12 @@ export const synth = {
     noiseBurst(ctx, out, 0.06, 'bandpass', 1400, 2600, 0.06, 1.5, 0.01);
   },
 
-  /** Fluffy poof chime when a bathroom hair dryer finishes drying a wet cat */
+  /** Fluffy poof chime when a fixed bathroom dryer stand finishes drying a wet cat */
   dryerFluff(ctx: AudioContext, out: Out): void {
     noiseBurst(ctx, out, 0.16, 'bandpass', 1200, 2400, 0.1, 1.0);
     [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
       tone(ctx, out, 'sine', f, f * 1.03, 0.16, 0.065, i * 0.035)
     );
-  },
-
-  /** Dropping or running out of battery on a bathroom hair dryer */
-  dryerDrop(ctx: AudioContext, out: Out, depleted: boolean): void {
-    if (depleted) {
-      tone(ctx, out, 'triangle', 420, 120, 0.24, 0.1);
-      noiseBurst(ctx, out, 0.14, 'bandpass', 1400, 400, 0.09, 1.2);
-    } else {
-      tone(ctx, out, 'triangle', 320, 160, 0.09, 0.1);
-      noiseBurst(ctx, out, 0.06, 'lowpass', 1100, 380, 0.08, 1.2);
-    }
   },
 
   /** Soft icy shiver tinkle in Snowy Backyard */

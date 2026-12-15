@@ -1,4 +1,3 @@
-import { BATH } from './bathroom';
 import { circleIntersectsRect, getJumpableSurfaceAt, outsideArena, segmentIntersectsRect } from './arena';
 import type { ArenaMap, KitchenItem, KitchenKind, PlayerState, RectObstacle, Vec2 } from './types';
 
@@ -11,18 +10,21 @@ export const PAN_REACH_BONUS = 12;
 // Pillows deal light damage with huge knockback and a much wider hit & impact area than springs.
 export const PILLOW_MELEE_DAMAGE = 0.35;
 export const PILLOW_MELEE_KNOCKBACK_MULT = 2.4;
-export const PILLOW_REACH_BONUS = 16;
+/** The pillow is an oversized prop: its model is drawn this much larger than its base size. */
+export const PILLOW_VISUAL_SCALE = 1.4;
+// The big pillow reaches well past a paw swipe (80 + 44 px) and sweeps a wider arc.
+export const PILLOW_REACH_BONUS = 44;
 export const PILLOW_ARC_BONUS_DEG = 26;
 export const PILLOW_RANGE_MULT = 1.15;
 export const PILLOW_FLIGHT_TIME = 0.56;
 export const PILLOW_THROW_DAMAGE_MULT = 0.4;
 export const PILLOW_THROW_KNOCKBACK = 560;
-export const PILLOW_HIT_RADIUS = 30;
+export const PILLOW_HIT_RADIUS = 38;
 export const PILLOW_IMPACT_RADIUS = 92;
 export const PILLOW_RETURN_TIME = 15;
 // Bowls and plates differ only in appearance. Scale both with spring settings.
 export const DISH_RANGE_MULT = 1.35;
-export const DISH_DAMAGE_MULT = 2;
+export const DISH_DAMAGE_MULT = 1.5;
 export const SHARD_RADIUS = 110;
 export const DISH_FLIGHT_TIME = 0.6;
 const DISH_GRAVITY = 460;
@@ -32,7 +34,7 @@ const PILLOW_GRAVITY = 380;
 // so ANY cat (you, teammates, or rivals) can hold Paw to share its rich Energy meal,
 // OR press/hold Spring to throw for heavy single-target bonk (a missed throw pops open on landing!).
 export const CAN_RANGE_MULT = 1.12;
-export const CAN_DAMAGE_MULT = 2.75;
+export const CAN_DAMAGE_MULT = 2;
 export const CAN_KNOCKBACK = 290;
 export const CAN_FLIGHT_TIME = 0.52;
 const CAN_GRAVITY = 590;
@@ -45,7 +47,10 @@ const PICKUP_REACH = 72;
 const PICKUP_MIN_DOT = Math.cos(Math.PI / 4); // 45° either side of the nose.
 export const RACK_CAPACITY = 8;
 export const RACK_PITCH = 14;
+/** Respawn time for the loose table/island dishes. */
 export const DISH_REFILL_TIME = 8;
+/** The sink rack only restocks once every plate is gone, then refills one plate per interval. */
+export const RACK_RESTOCK_INTERVAL = 4;
 
 /** The rack sits between the sink and window, behind the walkable strip. */
 export function plateRack(sink: RectObstacle) {
@@ -58,7 +63,6 @@ export function plateRack(sink: RectObstacle) {
 
 export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
   if (
-    !arena.bath &&
     arena.id !== 'kitchen' &&
     arena.id !== 'bedroom' &&
     arena.id !== 'playground' &&
@@ -92,12 +96,6 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
     }
     return items;
   }
-  if (arena.bath) {
-    for (const home of arena.bath.dryers) add('dryer',home,0);
-    for (const item of items) item.charge = BATH.charge;
-    return items;
-  }
-
   if (arena.id === 'playground') {
     place('can', 'play-tower', 0, 0);
     if (arena.size === 'medium') {
@@ -255,10 +253,6 @@ export function placeAndOpenCatCan(arena: ArenaMap, can: KitchenItem, p: PlayerS
 }
 
 export function resetKitchenItem(item: KitchenItem) {
-  if (item.kind === 'dryer') {
-    item.charge = BATH.charge;
-    item.blow = undefined;
-  }
   item.state = 'ready';
   item.owner = null;
   item.pos = { ...item.home };
@@ -269,7 +263,7 @@ export function resetKitchenItem(item: KitchenItem) {
 }
 
 export function heldDish(p: PlayerState) {
-  return p.kitchenItem?.state === 'held' && p.kitchenItem.kind !== 'dryer' && p.kitchenItem.kind !== 'pan'
+  return p.kitchenItem?.state === 'held' && p.kitchenItem.kind !== 'pan'
     ? p.kitchenItem : null;
 }
 

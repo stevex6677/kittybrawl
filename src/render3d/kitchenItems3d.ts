@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { KitchenItem, KitchenKind } from '../types';
 import { getJumpableSurfaceAt } from '../arena';
-import { PILLOW_IMPACT_RADIUS, SHARD_RADIUS } from '../kitchenItems';
+import { PILLOW_IMPACT_RADIUS, PILLOW_VISUAL_SCALE, SHARD_RADIUS } from '../kitchenItems';
 import type { GameEngine } from '../engine';
 
 const enamel = 0xfff7e0;
@@ -295,6 +295,10 @@ export class KitchenModel {
 
     if (kind === 'pillow') {
       const trim = pillowTrim[variant % pillowTrim.length];
+      // Scale about the grip so the bigger pillow reaches further out of the paws.
+      const body = new THREE.Group();
+      body.scale.setScalar(PILLOW_VISUAL_SCALE);
+      this.group.add(body);
       const addMesh = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
         const m = new THREE.MeshStandardMaterial({
           color,
@@ -308,7 +312,7 @@ export class KitchenModel {
         mesh.position.set(x, y, z);
         mesh.scale.set(sx, sy, sz);
         mesh.castShadow = mesh.receiveShadow = true;
-        this.group.add(mesh);
+        body.add(mesh);
         return mesh;
       };
       // Plump, oversized fluffy pillow body (noticeably larger than a toy spring!)
@@ -357,22 +361,6 @@ export class KitchenModel {
     };
     if (kind === 'gun') {
       this.updateCharge = buildWaterGun(this.group);
-      return;
-    }
-    if (kind === 'dryer') {
-      const paint = 0xf45b74, trim = 0xffd38b;
-      add(new RoundedBoxGeometry(9, 20, 10, 3, 3), paint, 0, 0);
-      add(new RoundedBoxGeometry(10, 5, 11, 2, 2), trim, -7, 0);
-      add(new RoundedBoxGeometry(5, 5, 4, 2, 1), enamel, 2, 6);
-      const barrel = (a: number, b: number, len: number, z: number, col: number) => {
-        add(new THREE.CylinderGeometry(a, b, len, 24), col, 12, z).rotation.x = Math.PI / 2;
-      };
-      barrel(7, 10, 19, 2, paint);
-      barrel(10.5, 10.5, 4, -8, trim);
-      barrel(9, 9, 2, -11, 0x303458);
-      for (let j = -2; j <= 2; j++) add(new THREE.BoxGeometry(15 - Math.abs(j) * 2, 1, 1), enamel, 12 + j * 3, -12);
-      barrel(5, 7, 9, 16, trim);
-      barrel(4, 4, 1, 21, 0x183466);
       return;
     }
     const profile = [
@@ -471,7 +459,7 @@ class KitchenSlot {
   constructor(readonly kind: KitchenKind, variant = 0) {
     const pillow = kind === 'pillow';
     this.model = new KitchenModel(kind, variant);
-    this.model.group.position.y = kind === 'dryer' ? 0 : kind === 'pan' ? -16 : pillow ? -18 : -10;
+    this.model.group.position.y = kind === 'pan' ? -16 : pillow ? -18 * PILLOW_VISUAL_SCALE : -10;
     this.pivot.add(this.model.group);
     this.ring.rotation.x = -Math.PI / 2;
     this.outerRing.rotation.x = -Math.PI / 2;
@@ -565,13 +553,13 @@ class KitchenSlot {
       state === 'ready' ||
       state === 'opened' ||
       state === 'air' ||
-      (item.kind !== 'dryer' && item.kind !== 'can' && state === 'broken' && age < 0.86);
+      (item.kind !== 'can' && state === 'broken' && age < 0.86);
     if (this.root.visible) {
       this.root.position.set(pos.x, z, pos.y);
       this.pivot.visible = state !== 'broken';
       this.ring.visible = state === 'ready' || state === 'opened';
       this.outerRing.visible = state === 'ready' || state === 'opened';
-      if (!pillow) this.shards.visible = state === 'broken' && item.kind !== 'can' && item.kind !== 'dryer';
+      if (!pillow) this.shards.visible = state === 'broken' && item.kind !== 'can';
       if (this.spillGroup) this.spillGroup.visible = state === 'opened';
       if (item.kind === 'can') {
         this.model.setCanOpened(state === 'opened', item.foodAmount);
@@ -629,24 +617,20 @@ class KitchenSlot {
       } else if (state === 'ready') {
         // Sealed interactive item with crisp pulsing emissive rim glow + double base halo
         const pulse = 0.5 + 0.5 * Math.sin(t * 4.2);
-        const baseY = item.kind === 'dryer' ? 13 : pillow ? 9 : 3.2;
+        const baseY = pillow ? 9 * PILLOW_VISUAL_SCALE : 3.2;
         this.pivot.position.set(0, baseY + (pulse - 0.5) * (pillow ? 2.8 : 2.4), 0);
-        if (item.kind === 'dryer') {
-          this.pivot.rotation.set(0, -0.6, -Math.PI / 2);
-        } else {
-          this.pivot.rotation.set(
-            -Math.PI / 2,
-            0,
-            item.kind === 'can' ? t * 0.85 : pillow ? (item.variant ?? 0) * 0.35 - 0.25 : -0.9
-          );
-        }
+        this.pivot.rotation.set(
+          -Math.PI / 2,
+          0,
+          item.kind === 'can' ? t * 0.85 : pillow ? (item.variant ?? 0) * 0.35 - 0.25 : -0.9
+        );
         this.pivot.scale.setScalar(item.kind === 'can' ? 1.16 : 1);
         this.model.setInteractiveGlow(
           (pillow ? 0.1 : 0.18) + (pillow ? 0.12 : 0.22) * pulse,
           item.kind === 'can' ? 0xffbe55 : 0xffcf6e
         );
 
-        const baseRing = pillow ? 1.32 : 1.0;
+        const baseRing = pillow ? 1.32 * PILLOW_VISUAL_SCALE : 1.0;
         this.ring.material.color.setHex(item.kind === 'can' ? 0xffb84d : 0xffc545);
         this.ring.position.set(0, 1.8, 0);
         this.ring.scale.setScalar(baseRing * (1.0 + 0.1 * pulse));
@@ -666,7 +650,7 @@ class KitchenSlot {
           age * (pillow ? 12 : 18),
           'YXZ'
         );
-      } else if (!pillow && item.kind !== 'can' && item.kind !== 'dryer') {
+      } else if (!pillow && item.kind !== 'can') {
         this.model.setInteractiveGlow(0);
         if (item.groundBurst && age < 0.32) {
           this.ring.visible = true;

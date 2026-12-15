@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BATH, inRefillRange, windBlocked } from '../bathroom';
+import { BATH, inRefillRange } from '../bathroom';
 import type { GameEngine } from '../engine';
 
 // A glossy drop with a white keyline stays legible on both the mint tiles and the dark rug.
@@ -44,7 +44,11 @@ function waterDrop() {
   return texture;
 }
 
-// One transparent batch for water, refill bubbles, falling drops and wind streaks.
+/** Hood of the fixed dryer stand: horizontal reach from the pole and height (matches render3d/bathroom). */
+export const DRYER_HOOD_REACH = 24;
+export const DRYER_HOOD_HEIGHT = 72;
+
+// One transparent batch for water, refill bubbles, falling drops and warm dryer air.
 export class BathEffects {
   private drop = new THREE.SpriteMaterial({ map: waterDrop(), depthWrite: false, toneMapped: false });
   private wave = new THREE.RingGeometry(0.94, 1, 64).rotateX(-Math.PI / 2);
@@ -206,16 +210,33 @@ export class BathEffects {
             i % 2 ? 0x00bcff : 0xffffff
           );
         }
-      const mode = p.kitchenItem?.blow;
-      if (!mode) continue;
-      for (let i = 0; i < 60; i++) {
-        const u = (t * 2 + i * 0.217) % 1;
-        const a = p.facingAngle + (((i % 9) - 4) * BATH.halfAngle) / 4;
-        const r = mode === 'self' ? 42 - u * 38 : 36 + (BATH.windRange - 36) * u;
-        const to = { x: x + Math.cos(a) * r, y: y + Math.sin(a) * r };
-        if (mode === 'out' && windBlocked(e.arena, p, to, p.z)) continue;
-        const z = p.z + 57 - (mode === 'out' ? 25 * u : 0) + Math.sin(i * 15 + u * 5) * (mode === 'self' ? 13 : 9);
-        this.add(to.x, z, to.y, mode === 'self' ? 6 : i % 3 ? 4 : 26, 2.1, 2.1, i % 3 ? 0x9bebff : 0xffffff, a);
+      if (p.hp <= 0 || !p.bath!.nearDryer || wet <= 0) continue;
+      // Warm air pours from the nearest stand's hood down over the drying cat.
+      let d = e.arena.bath!.dryers[0];
+      for (const c of e.arena.bath!.dryers) {
+        if (Math.hypot(c.x - x, c.y - y) < Math.hypot(d.x - x, d.y - y)) d = c;
+      }
+      const a = Math.atan2(y - d.y, x - d.x);
+      const span = Math.max(1, Math.hypot(x - d.x, y - d.y) - DRYER_HOOD_REACH);
+      const hx = d.x + Math.cos(a) * DRYER_HOOD_REACH,
+        hy = d.y + Math.sin(a) * DRYER_HOOD_REACH;
+      const drop = DRYER_HOOD_HEIGHT - (p.z + 30);
+      for (let i = 0; i < 24; i++) {
+        const u = (t * 1.8 + i * 0.137) % 1;
+        const side = Math.sin(i * 5.3) * (6 + 16 * u);
+        const sx = hx + Math.cos(a) * span * u - Math.sin(a) * side,
+          sy = hy + Math.sin(a) * span * u + Math.cos(a) * side;
+        const z = DRYER_HOOD_HEIGHT - drop * u + Math.sin(i * 11 + t * 9) * 4;
+        this.add(sx, z, sy, i % 3 ? 7 : 12, 1.8, 1.8, i % 3 ? 0xffb35c : 0xfff1d6, a, -Math.atan2(drop, span) * 0.8);
+      }
+    }
+    // A slow shimmer under every stand so the warm spot reads even when idle.
+    for (const d of e.arena.bath!.dryers) {
+      for (let i = 0; i < 8; i++) {
+        const u = (t * 0.6 + i / 8) % 1;
+        const ang = i * 2.4 + t * 0.4;
+        const r = 26 + 40 * ((i * 0.37) % 1);
+        this.add(d.x + Math.cos(ang) * r, 6 + u * 34, d.y + Math.sin(ang) * r, 2, 2, 2, i % 2 ? 0xffc078 : 0xffe4b8);
       }
     }
     this.mesh.instanceMatrix.needsUpdate = true;

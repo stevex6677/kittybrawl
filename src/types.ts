@@ -442,11 +442,9 @@ export interface InputSettingsBundle {
   players: PlayerBindings[];
 }
 
-export type KitchenKind = 'dryer' | 'pan' | 'plate' | 'bowl' | 'pillow' | 'can';
+export type KitchenKind = 'pan' | 'plate' | 'bowl' | 'pillow' | 'can';
 
 export interface KitchenItem {
-  charge?: number;
-  blow?: 'self' | 'out';
   waitForRelease?: boolean;
   kind: KitchenKind;
   home: Vec2;

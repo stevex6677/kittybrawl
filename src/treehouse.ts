@@ -47,9 +47,31 @@ export interface TreehouseBridgeConfig {
   style: 'rope' | 'vine';
 }
 
+/** A slow, solo route up to the canopy: a vine ladder hanging off a deck's front lip. */
+export interface VineLadderConfig {
+  id: string;
+  /** Ground point at the foot of the ladder. Pressing Jump within reach starts the climb. */
+  base: Vec2;
+  /** Where the climbing cat hangs, just outside the deck's front lip. */
+  hang: Vec2;
+  /** Landing spot on top of the canopy deck. */
+  top: Vec2;
+  topZ: number;
+  /** Facing angle while climbing (toward the deck). */
+  faceAngle: number;
+}
+
+export interface LadderClimbState {
+  ladderId: string;
+  /** Climb progress [0..1]. */
+  progress: number;
+  startPos: Vec2;
+}
+
 export interface TreehouseArenaConfig {
   seesaws: SeesawConfig[];
   bridges: TreehouseBridgeConfig[];
+  ladders: VineLadderConfig[];
   /** Elevation of the Tier-3 treehouse decks and rope bridges */
   canopyZ: number;
 }
@@ -112,6 +134,8 @@ export interface PlayerTreehouseState {
   catapultTimer: number;
   /** True during the ~0.16s continuous lever-swing while riding a seesaw plank down or up */
   onSeesawSwing: boolean;
+  /** Active vine-ladder climb (null when not climbing). */
+  climb: LadderClimbState | null;
 }
 
 export const TREEHOUSE = {
@@ -138,7 +162,29 @@ export const TREEHOUSE = {
   canFoodScale: 1.32,
   /** Opened Cat Cans stay fresh slightly longer so teammates can gather and share */
   canOpenedLifetime: 20,
+  /** Seconds to climb a vine ladder from the ground to the canopy (deliberately slow). */
+  ladderClimbTime: 3.2,
+  /** Fraction of the climb spent stepping from where Jump was pressed onto the vine. */
+  ladderMountFrac: 0.1,
+  /** How close to the ladder foot a grounded cat must be to start climbing. */
+  ladderReach: 48,
+  /** Push (px/s) away from the ladder when a climber lets go or is knocked off. */
+  ladderDropPush: 70,
 } as const;
+
+/** The vine ladder whose foot is within reach of a grounded cat at `pos`, if any. */
+export function ladderNear(arena: ArenaMap, pos: Vec2): VineLadderConfig | null {
+  for (const l of arena.treehouse?.ladders ?? []) {
+    if (Math.hypot(pos.x - l.base.x, pos.y - l.base.y) <= TREEHOUSE.ladderReach) return l;
+  }
+  return null;
+}
+
+/** Height of a climbing cat at climb progress `u` (flat while stepping onto the vine). */
+export function ladderClimbZ(ladder: VineLadderConfig, u: number): number {
+  const m = TREEHOUSE.ladderMountFrac;
+  return u <= m ? 0 : ladder.topZ * Math.min(1, (u - m) / (1 - m));
+}
 
 /** Exact tilt angle (radians) at tilt = ±1 so the outer plank tip kisses grass cleanly without sinking underground. */
 export function seesawMaxTiltRad(armLength: number): number {
@@ -206,6 +252,7 @@ export function playerTreehouseState(): PlayerTreehouseState {
     lowBounceCooldown: 0,
     catapultTimer: 0,
     onSeesawSwing: false,
+    climb: null,
   };
 }
 

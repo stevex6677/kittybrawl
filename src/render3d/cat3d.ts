@@ -1610,7 +1610,7 @@ export class PlushCat3D {
     if (showGroundRing) {
       this.facingChevron.rotation.y = -p.facingAngle;
       this.meleeArcLine.rotation.y = -p.facingAngle;
-      this.updateMeleePreviewArc(cfg.meleeRange, cfg.meleeAngle);
+      this.updateMeleePreviewArc(engine.meleeRangeOf(p), (engine.meleeArcOf(p) * 180) / Math.PI);
 
       if (travelRatio > 0.03) {
         this.speedArcMesh.visible = true;
@@ -1665,9 +1665,12 @@ export class PlushCat3D {
     const hurt = p.hurtFlashTimer > 0 ? clamp01(p.hurtFlashTimer / 0.16) : 0;
     const wetLevel = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0, p.waterpark?.wet ?? 0);
     const wet = clamp01(Math.max(this.wetTimer / 1.4, wetLevel / 3));
+    // Standing under a bathroom dryer stand while still damp: ears flatten, fur ruffles, eyes close.
+    const drying = !!p.bath?.nearDryer && (p.bath?.wet ?? 0) > 0 && p.hp > 0;
 
     // Braking "loaf" pose (or low snow-packing crouch on Snowy Backyard)
     const packingSnow = alive && Boolean(p.snowBackyard?.packing);
+    const climbingVine = alive && Boolean(p.treehouse?.climb);
     const rawLoaf = packingSnow
       ? 0.54
       : alive && p.currentBrakeFreq > 0.45 && speed > 14
@@ -1855,7 +1858,7 @@ export class PlushCat3D {
     const gunStand = THREE.MathUtils.smoothstep(this.gunBlend, 0, 1);
     const gunHold = THREE.MathUtils.smoothstep(this.gunBlend, 0.15, 0.85);
     const gun = gunStand > 0.001
-      ? {kind:'gun' as const, state:'held' as const, age:1, blow:undefined, variant:undefined} : null;
+      ? {kind:'gun' as const, state:'held' as const, age:1, variant:undefined} : null;
     const readyAge = p.bath?.powerReadyAt == null ? 0 : engine.simTime - p.bath.powerReadyAt;
     const carried = canCarry && ((p.kitchenItem && canMeleeItem(p.kitchenItem.kind)) || scratchU === null)
       ? p.kitchenItem ?? gun
@@ -2027,7 +2030,7 @@ export class PlushCat3D {
           healSide: p.healGroomSide,
           healAlly: false,
           hurt,
-          wind: p.bath?.wind,
+          wind: drying,
           wet,
           turnLean: 0,
           actionTwistY: 0,
@@ -2586,7 +2589,7 @@ export class PlushCat3D {
 
       // Floppy ear springs: airplane ears during scratch, alert perked ears during jump prep / throw / treat licking,
       // and cozy ear brush fold on the groomed side during Healing Pack face-wash!
-      const flatAmt = angry || p.bath?.wind ? 1.0 : tired * (1 - eat) * (1 - heal) * 0.35;
+      const flatAmt = angry || drying ? 1.0 : tired * (1 - eat) * (1 - heal) * 0.35;
       const perkAmt = !angry
         ? Math.max(
             isThrowing ? throwBlend * 0.45 : 0,
@@ -3135,7 +3138,7 @@ export class PlushCat3D {
       // - Eating or Self-Licking Heal: blissful happy closed ^ ^ eyes & animated wet-pink scooping tongue!
       // - Scratching: fierce slit pupils, furrowed brows, open hiss mouth with fangs
       // - Throwing toy spring: bright wide pupils, playful fang-free "o" chirp mouth!
-      const happyClosedEyes = p.kitchenItem?.blow === 'self' || (eat > 0.35 || heal > 0.22) && hurt <= 0.06 && !angry;
+      const happyClosedEyes = drying || (eat > 0.35 || heal > 0.22) && hurt <= 0.06 && !angry;
       const blinking =
         (this.blinkTimer < 0 || happyClosedEyes) &&
         !angry &&
@@ -3249,6 +3252,11 @@ export class PlushCat3D {
             0,
             bumpJolt
           );
+        } else if (climbingVine) {
+          // Nose-up climbing pose on the vine ladder, paws pulling hand over hand
+          const ph = time * 9 + p.id;
+          activeGlbRig.group.position.set(-6, 4 + Math.abs(Math.sin(ph)) * 1.5, 0);
+          activeGlbRig.group.rotation.set(Math.sin(ph) * 0.05, 0, 1.15);
         } else if (packingSnow && p.snowBackyard) {
           const ph = p.snowBackyard.packPhase;
           activeGlbRig.group.position.set(0, -1.4 + Math.abs(Math.sin(ph)) * 1.2, 0);
@@ -3284,9 +3292,9 @@ export class PlushCat3D {
           alive: true,
           koProgress: 0,
           coasting,
-          speed: ridingRoomba || inKayak ? 0 : speed,
+          speed: ridingRoomba || inKayak ? 0 : climbingVine ? 120 : speed,
           worldScale: look.scale * CAT_SCALE * giant,
-          speedRatio: ridingRoomba || inKayak ? 0 : speedRatio,
+          speedRatio: ridingRoomba || inKayak ? 0 : climbingVine ? 0.45 : speedRatio,
           sit: rigSit,
           midSitTrans: ridingRoomba ? rmb.hopArc : midSitTrans,
           sitBreath,
@@ -3323,7 +3331,6 @@ export class PlushCat3D {
             : carried || finishingToss ? {
                 kitchen: carried?.kind,
                 kitchenVariant: carried?.variant ?? 0,
-                selfDry: carried?.blow === 'self',
                 recoil: p.bath?.recoil,
                 waterCharge: waterCharge(p),
                 waterHold: p.springHoldTime,
@@ -3361,7 +3368,7 @@ export class PlushCat3D {
                 }
               : null,
           hurt,
-          wind: p.bath?.wind,
+          wind: drying,
           wet,
           turnLean,
           actionTwistY,
@@ -3431,7 +3438,7 @@ export class PlushCat3D {
 
     const boosted = alive && p.zoomiesTimer > 0;
     if (!alive) this.raisedFur.reset(0);
-    const fluff = Math.max(0, this.raisedFur.step(boosted || p.bath?.fluff || p.backyard?.fluff ? 1 : p.bath?.wind ? .45+.24*Math.sin(time*37) : 0, dt, 28, 0.65));
+    const fluff = Math.max(0, this.raisedFur.step(boosted || p.bath?.fluff || p.backyard?.fluff ? 1 : drying ? .45+.24*Math.sin(time*37) : 0, dt, 28, 0.65));
     activeGlbRig?.setRaisedFur(fluff, speedRatio, p.shieldTimer > 0 || hasHealPack);
     this.tailFur.handle.uniforms.uTailRadius.value = look.tailRadius * (1 + fluff);
     this.updateBuffAuras(p, alive, time);

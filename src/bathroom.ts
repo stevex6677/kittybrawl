@@ -1,5 +1,4 @@
-import type { ArenaMap, KitchenItem, PlayerState, Vec2 } from './types';
-import { getJumpableSurfaceAt, segmentIntersectsRect } from './arena';
+import type { ArenaMap, PlayerState, Vec2 } from './types';
 
 export const BATH = {
   capacity: 5,
@@ -29,19 +28,19 @@ export const BATH = {
   jetSettleDistance: 210,
   tapBuffer: 0.09,
   aimedMoveLock: 0.1,
-  wetDuration: 4,
-  wetDamage: [0, 0.005, 0.01, 0.02],
-  charge: 6,
-  respawn: 10,
+  /** Each drop of wetness lasts this long before drying off on its own (3 drops ≈ 15 s). */
+  wetLayerTime: 5,
+  /** Max-HP fraction lost per second at 0..3 drops. */
+  wetDamage: [0, 0.003, 0.006, 0.012],
+  /** A fixed dryer removes one drop per interval while the cat stands in its warm circle. */
   dryInterval: 0.5,
-  windRange: 278,
-  halfAngle: 0.52,
-  windForce: 1450,
-  dryerRecoil: 280,
+  /** Warm-air circle around each fixed dryer stand (measured to the cat's centre). */
+  dryerRadius: 80,
+  /** Cats perched higher than this (e.g. on the tub or a counter) are out of the warm air. */
+  dryerMaxZ: 40,
+  /** Square footprint of a dryer stand's solid pole base. */
+  dryerStandSize: 34,
   statusHeight: 120,
-  windHeight: 54,
-  nozzleHeight: 24,
-  deadzone: 0.2,
   fluffTime: 0.65,
   tileSpeedScale: 1.15,
   // Fractions of top speed gained/lost per second. Full throttle from rest
@@ -51,10 +50,10 @@ export const BATH = {
   knockDrag: 1.55,
   dashMomentum: 1.28,
   aiDryThreshold: 2,
-  aiGrabRange: 65,
+  /** With one shot left, the AI goes to refill unless an enemy is closer than this. */
+  aiLastShotRange: 278,
   aiStopLead: 0.36,
-  aiPushRange: 175,
-  aiSeekRange: 380,
+  aiSeekRange: 420,
 };
 
 /** Shared by the release check, the projected guide, and the tank animation. */
@@ -73,7 +72,8 @@ export function bathState() {
     drying: 0,
     sliding: false,
     coasting: false,
-    wind: false,
+    /** True while standing in a fixed dryer's warm circle. */
+    nearDryer: false,
     fluff: 0,
     recoil: 0,
     powerReadyAt: null as number | null,
@@ -110,88 +110,43 @@ export function inRefillRange(source: Vec2, pos: Vec2) {
   return Math.hypot(source.x - pos.x, source.y - pos.y) <= BATH.refillRadius;
 }
 
-export function dropDryer(arena: ArenaMap, p: PlayerState, item: KitchenItem) {
-  item.state = 'ready';
-  item.owner = null;
-  item.age = 0;
-  item.blow = undefined;
-  item.pos = { ...p.pos };
-  item.z = getJumpableSurfaceAt(arena, p.pos, 0);
-  p.kitchenItem = null;
-}
-
-export function windBlocked(arena: ArenaMap, from: PlayerState, to: Vec2, z: number) {
-  return arena.obstacles.some(
-    (o) =>
-      (!o.jumpable || o.surfaceHeight! > Math.min(from.z, z) + BATH.nozzleHeight) &&
-      segmentIntersectsRect(from.pos, to, o)
+/** True if `pos` (at height `z`) is inside the warm-air circle of a fixed dryer stand. */
+export function inDryerRange(arena: ArenaMap, pos: Vec2, z: number) {
+  return (
+    z <= BATH.dryerMaxZ &&
+    !!arena.bath?.dryers.some((d) => Math.hypot(d.x - pos.x, d.y - pos.y) <= BATH.dryerRadius)
   );
 }
 
 export interface BathCallbacks {
   onRefill?: (p: PlayerState) => void;
+  /** A fixed dryer blew off the cat's last drop. */
   onFluff?: (p: PlayerState) => void;
-  onDryerDepleted?: (p: PlayerState) => void;
 }
 
-// Resolve after all inputs so every target gets the same wind exposure regardless of slot order.
+/** Adds `layers` drops of wetness from `source` and restarts the current drop's timer. */
+export function soakBath(p: PlayerState, layers: number, sourceId: number) {
+  const b = p.bath!;
+  b.wet = Math.min(BATH.wetDamage.length - 1, b.wet + layers);
+  b.remaining = BATH.wetLayerTime;
+  b.source = sourceId;
+}
+
+/**
+ * Water refills, wet damage over time, drops drying off one at a time, and fixed dryers.
+ * Each drop lasts `wetLayerTime`; standing at a dryer removes one drop per `dryInterval`.
+ */
 export function updateBath(
   arena: ArenaMap,
   players: PlayerState[],
   dt: number,
-  planted: (p: PlayerState) => boolean,
   damage: (p: PlayerState, owner: PlayerState, amount: number) => void,
   cb?: BathCallbacks
 ) {
-  const exposure = new Map<PlayerState, number>();
-  for (const p of players) {
-    const d = p.kitchenItem;
-    if (p.hp <= 0 || d?.kind !== 'dryer' || !d.blow) continue;
-    const t = Math.min(dt, d.charge!);
-    const fx = Math.cos(p.facingAngle),
-      fy = Math.sin(p.facingAngle);
-    // React to the air leaving the dryer once, even if the stream misses or hits several cats.
-    if (d.blow === 'out' && p.jumpPhase === 'grounded' && slippery(arena, p)) {
-      p.knockbackVel.x -= fx * BATH.dryerRecoil * t;
-      p.knockbackVel.y -= fy * BATH.dryerRecoil * t;
-    }
-    for (const q of players) {
-      if (q.hp <= 0) continue;
-      if (p === q) {
-        if (d.blow !== 'self') continue;
-      } else {
-        if (d.blow !== 'out' || Math.abs(q.z - p.z) > BATH.windHeight) continue;
-        const x = q.pos.x - p.pos.x,
-          y = q.pos.y - p.pos.y;
-        const r = Math.hypot(x, y);
-        if (
-          !r ||
-          r > BATH.windRange ||
-          x * fx + y * fy < r * Math.cos(BATH.halfAngle) ||
-          windBlocked(arena, p, q.pos, q.z)
-        )
-          continue;
-        if ((p.team === null || p.team !== q.team) && !planted(q)) {
-          q.knockbackVel.x += (x / r) * BATH.windForce * t;
-          q.knockbackVel.y += (y / r) * BATH.windForce * t;
-        }
-      }
-      exposure.set(q, Math.max(t, exposure.get(q) ?? 0));
-    }
-    d.charge! -= t;
-    if (d.charge! < 1e-7) {
-      d.state = 'broken';
-      d.owner = null;
-      d.blow = undefined;
-      d.age = 0;
-      p.kitchenItem = null;
-      cb?.onDryerDepleted?.(p);
-    }
-  }
   for (const p of players) {
     if (p.hp <= 0) continue;
     const b = p.bath!;
-    b.wind = exposure.has(p);
+    b.nearDryer = inDryerRange(arena, p.pos, p.z);
     b.fluff = Math.max(0, b.fluff - dt);
     b.recoil = Math.max(0, b.recoil - dt);
     if (
@@ -206,21 +161,26 @@ export function updateBath(
         cb?.onRefill?.(p);
       }
     } else b.refill = 0;
-    if (!b.wet) continue;
-    damage(p, players[b.source], p.maxHp * BATH.wetDamage[b.wet] * Math.min(dt, b.remaining));
+    if (!b.wet) {
+      b.drying = 0;
+      continue;
+    }
+    if (b.source >= 0) damage(p, players[b.source], p.maxHp * BATH.wetDamage[b.wet] * dt);
     b.remaining -= dt;
-    b.drying = b.wind ? b.drying + exposure.get(p)! : 0;
+    if (b.remaining <= 1e-7) {
+      b.wet--;
+      b.remaining = b.wet ? BATH.wetLayerTime : 0;
+    }
+    b.drying = b.nearDryer && b.wet ? b.drying + dt : 0;
     if (b.drying >= BATH.dryInterval - 1e-7) {
       b.drying = 0;
       b.wet--;
-      if (!b.wet) {
-        b.fluff = BATH.fluffTime;
-        cb?.onFluff?.(p);
-      }
+      if (!b.wet) cb?.onFluff?.(p);
     }
-    if (!b.wet || b.remaining <= 1e-7) {
-      b.remaining = b.wet = b.drying = 0;
+    if (!b.wet) {
+      b.remaining = b.drying = 0;
       b.source = -1;
+      b.fluff = BATH.fluffTime;
     }
   }
 }

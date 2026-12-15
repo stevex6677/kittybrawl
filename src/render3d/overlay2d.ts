@@ -1,8 +1,8 @@
 import { BATH, waterCharge } from '../bathroom';
 import { SNOW_BACKYARD } from '../snowBackyard';
 import { WATERPARK } from '../waterpark';
-import { sampleSeesawArc } from '../treehouse';
-import { atPlateRack, DISH_REFILL_TIME, heldDish, itemImpactRadius, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY } from '../kitchenItems';
+import { ladderNear, sampleSeesawArc } from '../treehouse';
+import { atPlateRack, heldDish, itemImpactRadius, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, getElevationRangeMult, outsideArena } from '../arena';
 import { ENERGY_PENALTY_START_FRAC, GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
 import { BREEDS } from '../render/cat';
@@ -110,6 +110,9 @@ export class Overlay2DHud {
   private readonly buffBarLift = new Float32Array(MAX_PLAYERS);
   /** Smooth 0..1 visibility for the contextual Energy bar (shown when < 60%, eating, or actively recovering energy) */
   private energyBarVis: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  /** Player slots currently on a vine ladder / that have already climbed one (session-wide, survives rounds). */
+  private ladderClimbing = new Set<number>();
+  private ladderTaught = new Set<number>();
   private prevEnergy: number[] = Array.from({ length: MAX_PLAYERS }, () => 100);
   private energyGainTimer: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private lastSimTime = 0;
@@ -1418,18 +1421,27 @@ export class Overlay2DHud {
           if (!p.kitchenItem && (item?.rackAccess || (!item && engine.kitchenItems.some(i => atPlateRack(i, p))))) {
             const rack = engine.kitchenItems.filter(i => i.rackAccess);
             const stock = rack.filter(i => i.state === 'ready').length;
-            const next = Math.min(...rack.filter(i => i.state === 'broken').map(i => DISH_REFILL_TIME - i.age));
+            const next = engine.rackRestockTimer;
             if (item?.rackAccess) hint = `${p.pawLabel}  TAKE PLATE  ·  ${stock}/${RACK_CAPACITY}`;
-            else if (!stock) hint = Number.isFinite(next) ? `NEXT PLATE  ·  ${Math.ceil(next)}s` : 'RACK EMPTY';
+            else if (!stock) hint = next !== null ? `NEXT PLATE  ·  ${Math.ceil(next)}s` : 'RACK EMPTY';
           } else if (openedCan) {
             hint = `HOLD ${p.pawLabel ?? 'PAW'}  EAT CAN`;
           } else if (item && item.state !== 'windup') {
             hint = !p.kitchenItem ? `${p.pawLabel}  PICK UP ${item.kind.toUpperCase()}`
-              : item.kind === 'dryer' ? `HOLD ${p.pawLabel ?? 'PAW'}  ${item.blow === 'out' ? 'BLOW' : 'DRY / STEER'}  ·  ${p.rangedLabel ?? 'SPRING'} DROP`
               : item.kind === 'pan' ? `${p.pawLabel ?? 'PAW'}  SWING   ·   ${p.rangedLabel}  DROP`
               : item.kind === 'pillow' ? `${p.pawLabel ?? 'PAW'}  WHACK   ·   ${p.rangedLabel}  THROW`
               : item.kind === 'can' ? `${p.pawLabel ?? 'PAW'} OPEN & SHARE   ·   ${p.rangedLabel} THROW`
               : `${p.rangedLabel}  THROW  ·  HOLD TO AIM`;
+          }
+        }
+        if (!hint && p.bath?.nearDryer && p.bath.wet > 0) hint = 'DRYING OFF…';
+        if (engine.arena.treehouse) {
+          // Teach the vine ladder once per player slot: hints stop after their first finished climb.
+          if (p.treehouse?.climb) this.ladderClimbing.add(p.id);
+          else if (this.ladderClimbing.delete(p.id)) this.ladderTaught.add(p.id);
+          if (!hint && !this.ladderTaught.has(p.id)) {
+            if (p.treehouse?.climb) hint = 'DASH  LET GO';
+            else if (p.z <= 6 && ladderNear(engine.arena, p.pos)) hint = 'JUMP  CLIMB VINE LADDER';
           }
         }
         if (!hint && p.snowBackyard?.onSnow && p.springs === 0 && !p.snowBackyard.packing) {
@@ -1448,23 +1460,6 @@ export class Overlay2DHud {
           ctx.textBaseline = 'middle';
           ctx.fillText(hint, 0, -13 - wetLift);
           ctx.restore();
-        } else if (p.z >= 20 && (p.springHoldTime > 0.04 || p.z >= 90)) {
-          const pct = Math.round((getElevationRangeMult(p.z) - 1) * 100);
-          if (pct >= 8) {
-            const badge = `HIGH GROUND  +${pct}% RANGE`;
-            ctx.save();
-            ctx.font = '900 10px system-ui';
-            const width = ctx.measureText(badge).width + 16;
-            ctx.fillStyle = p.z >= 90 ? '#38bdf8' : '#86efac';
-            ctx.beginPath();
-            ctx.roundRect(-width / 2, -22 - wetLift, width, 17, 6);
-            ctx.fill();
-            ctx.fillStyle = '#082032';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(badge, 0, -13 - wetLift);
-            ctx.restore();
-          }
         }
       }
       const barW = 50;
@@ -1582,48 +1577,35 @@ export class Overlay2DHud {
       const pipH = dotR * 2;
       if (p.hp > 0 && p.bath) {
         ctx.save();
-        const dryer = p.kitchenItem?.kind === 'dryer' ? p.kitchenItem : null;
-        if (dryer) {
-          ctx.fillStyle = '#102239ed';
+        // Small rounded water cells on a shared rim. Clip only the cell being refilled.
+        const width = 36, height = 7, gap = 1.5;
+        const top = barsH + 3;
+        const pitch = (width - gap) / BATH.capacity;
+        const water = ctx.createLinearGradient(0, top + gap, 0, top + height - gap);
+        water.addColorStop(0, '#c4fff4');
+        water.addColorStop(0.45, '#75e5e6');
+        water.addColorStop(1, '#50a9ec');
+        ctx.fillStyle = 'rgba(22, 37, 60, 0.9)';
+        ctx.beginPath();
+        ctx.roundRect(-width / 2, top, width, height, height / 2);
+        ctx.fill();
+        for (let i = 0; i < BATH.capacity; i++) {
+          const x = -width / 2 + gap + i * pitch;
+          const w = pitch - gap;
           ctx.beginPath();
-          ctx.roundRect(-26, barsH + 2, 52, 11, 4);
-          ctx.fill();
-          ctx.fillStyle = '#ffe582';
-          ctx.fillRect(-15, barsH + 5, (37 * dryer.charge!) / BATH.charge, 5);
-          ctx.font = '9px system-ui';
-          ctx.textAlign = 'center';
-          ctx.fillText('⚡', -20, barsH + 11);
-        } else {
-          // Small rounded water cells on a shared rim. Clip only the cell being refilled.
-          const width = 36, height = 7, gap = 1.5;
-          const top = barsH + 3;
-          const pitch = (width - gap) / BATH.capacity;
-          const water = ctx.createLinearGradient(0, top + gap, 0, top + height - gap);
-          water.addColorStop(0, '#c4fff4');
-          water.addColorStop(0.45, '#75e5e6');
-          water.addColorStop(1, '#50a9ec');
-          ctx.fillStyle = 'rgba(22, 37, 60, 0.9)';
-          ctx.beginPath();
-          ctx.roundRect(-width / 2, top, width, height, height / 2);
-          ctx.fill();
-          for (let i = 0; i < BATH.capacity; i++) {
-            const x = -width / 2 + gap + i * pitch;
-            const w = pitch - gap;
-            ctx.beginPath();
-            ctx.roundRect(x, top + gap, w, height - 2 * gap, 2);
-            if (i < p.springs) {
+          ctx.roundRect(x, top + gap, w, height - 2 * gap, 2);
+          if (i < p.springs) {
+            ctx.fillStyle = water;
+            ctx.fill();
+          } else {
+            ctx.fillStyle = p.emptySpringFlashTimer > 0 ? '#ff9689' : '#51647d';
+            ctx.fill();
+            if (i === p.springs && p.bath.refill > 0) {
+              ctx.save();
+              ctx.clip();
               ctx.fillStyle = water;
-              ctx.fill();
-            } else {
-              ctx.fillStyle = p.emptySpringFlashTimer > 0 ? '#ff9689' : '#51647d';
-              ctx.fill();
-              if (i === p.springs && p.bath.refill > 0) {
-                ctx.save();
-                ctx.clip();
-                ctx.fillStyle = water;
-                ctx.fillRect(x, top + gap, w * p.bath.refill, height - 2 * gap);
-                ctx.restore();
-              }
+              ctx.fillRect(x, top + gap, w * p.bath.refill, height - 2 * gap);
+              ctx.restore();
             }
           }
         }

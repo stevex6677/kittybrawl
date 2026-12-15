@@ -536,11 +536,9 @@ export class SoundEffects implements SoundHooks {
     const key =
       kind === 'pillow'
         ? 'sfx/combat/pillow-pickup'
-        : kind === 'dryer'
-          ? 'sfx/bath/dryer-pickup'
-          : kind === 'pan' || kind === 'can'
-            ? 'sfx/combat/metal-pickup'
-            : 'sfx/combat/dish-pickup';
+        : kind === 'pan' || kind === 'can'
+          ? 'sfx/combat/metal-pickup'
+          : 'sfx/combat/dish-pickup';
     this.playOr(key, { x: ev.x, volume: 0.65 }, (c, o) => synth.itemPickup(c, o, kind));
   };
 
@@ -568,15 +566,6 @@ export class SoundEffects implements SoundHooks {
   public onDryerFluff = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/bath/dryer-fluff', { x: ev.x, volume: 0.82 }, synth.dryerFluff);
-  };
-
-  public onDryerDrop = (ev: SoundEvent, depleted: boolean): void => {
-    if (!this.ensureContext()) return;
-    this.playOr(
-      depleted ? 'sfx/bath/dryer-depleted' : 'sfx/bath/dryer-drop',
-      { x: ev.x, volume: 0.72 },
-      (c, o) => synth.dryerDrop(c, o, depleted)
-    );
   };
 
   public onDartThrow = (ev: SoundEvent, powerShot = false): void => {
@@ -1282,7 +1271,8 @@ export class SoundEffects implements SoundHooks {
     if (!this.ctx || !this.lib?.isReady) return;
     this.arenaId = engine.arena.id;
     this.updateDryer(this.ctx,!!engine.arena.bath && !engine.paused && engine.winnerId===null &&
-      engine.players.some(p=>p.kitchenItem?.blow));
+      // Fixed dryer stands hum while drying a wet cat.
+      engine.players.some((p) => p.hp > 0 && !!p.bath?.nearDryer && p.bath.wet > 0));
     this.updateSprinklerLoop(
       this.ctx,
       !!engine.arena.backyard &&

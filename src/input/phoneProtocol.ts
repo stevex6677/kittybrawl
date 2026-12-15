@@ -87,7 +87,6 @@ export interface PhoneFeedbackPayload {
   waterReady?: boolean;
   snowballs?: number;
   snowPack?: boolean;
-  dryerSeconds?: number;
   waterParkSeat?: 'driver' | 'gunner' | 'dock';
   canDisembark?: boolean;
   alive: boolean;

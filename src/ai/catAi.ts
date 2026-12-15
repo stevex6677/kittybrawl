@@ -1,4 +1,4 @@
-import { BATH, slippery, windBlocked, waterCharge } from '../bathroom';
+import { BATH, slippery, waterCharge } from '../bathroom';
 import { BACKYARD, isNearBbqGrill } from '../backyard';
 import {
   SNOW_BACKYARD,
@@ -21,6 +21,7 @@ import {
   waterParkShotBlocked,
 } from '../waterpark';
 import { heldDish, itemRangeMult, nearestKitchenItem, nearestOpenedCan, pickupTarget } from '../kitchenItems';
+import { TREEHOUSE } from '../treehouse';
 import { getElevationRangeMult, getJumpableSurfaceAt, outsideArena, segmentIntersectsRect } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
 import {
@@ -332,8 +333,8 @@ export class CatAiBrain {
     if (!me) return this.emptyFrame();
     this.dashPaceTimer = me.dashTimer > 0 ? Math.max(this.dashPaceTimer, 1.0) : Math.max(0, this.dashPaceTimer - dt);
 
-    // Dead or round over: idle
-    if (engine.winnerId !== null || me.hp <= 0) {
+    // Dead or round over: idle. Climbing a vine ladder: hold on (Dash would let go).
+    if (engine.winnerId !== null || me.hp <= 0 || me.treehouse?.climb) {
       return this.emptyFrame();
     }
 
@@ -468,28 +469,7 @@ export class CatAiBrain {
     }
 
     if (me.bath && engine.arena.bath && !me.skillActive && !me.skillPending) {
-      const canPush =
-        bestDist < BATH.aiPushRange &&
-        Math.abs(me.z - opp.z) < BATH.windHeight &&
-        !windBlocked(engine.arena, me, opp.pos, opp.z);
-      const dryer = me.kitchenItem;
-      if (dryer?.kind === 'dryer') {
-        if (dryer.waitForRelease) return this.emptyFrame();
-        if (me.bath.wet) return { ...this.emptyFrame(), meleeHeld: true };
-        if (canPush) {
-          const dir = normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
-          return this.applyHissteriaAdaptation(me, prof, {
-            ...this.emptyFrame(),
-            directMoveVector: dir,
-            aimVector: dir,
-            meleeHeld: true,
-          });
-        }
-        return { ...this.emptyFrame(), dartPressed: true };
-      }
       const nearest = (points: Vec2[]) => [...points].sort((a, b) => dist(me.pos, a) - dist(me.pos, b))[0];
-      const ready = engine.kitchenItems.filter((d) => d.state === 'ready');
-      const goal = nearest(ready.map((d) => d.pos));
       const approach = (point: Vec2, radius: number) => {
         const lead = slippery(engine.arena, me) ? BATH.aiStopLead : 0;
         if (Math.hypot(point.x - me.pos.x - lead * me.selfVel.x, point.y - me.pos.y - lead * me.selfVel.y) < radius)
@@ -497,21 +477,21 @@ export class CatAiBrain {
         return this.applyHissteriaAdaptation(
           me,
           prof,
-          this.moveTowardGoal(engine, me, opp, point, dt, {
-            allowFurniture: !!ready.find((d) => d.pos === point && d.z > 0),
-          })
+          this.moveTowardGoal(engine, me, opp, point, dt, { allowFurniture: false })
         );
       };
-      if (
-        goal &&
-        ((me.bath.wet >= BATH.aiDryThreshold && dist(me.pos, goal) < BATH.aiSeekRange) ||
-          (canPush && dist(me.pos, goal) < BATH.aiGrabRange))
-      ) {
-        const pickup = this.faceAndPickUp(engine, me, prof);
-        if (pickup) return pickup;
-        return approach(goal, 30);
+      // Soaked: dry off at the nearest fixed dryer stand (stay in its warm circle until dry).
+      const dryer = nearest(engine.arena.bath.dryers);
+      if (dryer && me.bath.wet > 0 && (me.bath.nearDryer || me.bath.wet >= BATH.aiDryThreshold) &&
+          dist(me.pos, dryer) < BATH.aiSeekRange) {
+        if (me.bath.nearDryer) {
+          // Already drying: keep shooting back if someone is close, otherwise wait it out.
+          if (bestDist > reach) return { ...this.emptyFrame(), aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y) };
+        } else {
+          return approach(dryer, BATH.dryerRadius * 0.6);
+        }
       }
-      if (me.springs === 0 || (me.springs === 1 && bestDist > BATH.windRange)) me.bath.seekingWater = true;
+      if (me.springs === 0 || (me.springs === 1 && bestDist > BATH.aiLastShotRange)) me.bath.seekingWater = true;
       if (me.springs >= BATH.capacity || (me.springs > 0 && bestDist < reach)) me.bath.seekingWater = false;
       if (me.bath.seekingWater) return approach(nearest(engine.arena.bath.sources), BATH.refillRadius * 0.7);
     }
@@ -2350,9 +2330,11 @@ export class CatAiBrain {
     }
 
     // 2. Ground / Stump Teamwork (requires a team with at least 1 living teammate!)
-    if (me.team === null) return null;
-    const allies = engine.players.filter((a) => a.id !== me.id && a.hp > 0 && a.team === me.team);
-    if (allies.length === 0) return null;
+    const allies = me.team === null
+      ? []
+      : engine.players.filter((a) => a.id !== me.id && a.hp > 0 && a.team === me.team);
+    // 1b. No teammate to work a seesaw: take the slow vine ladder up when the enemy is far away.
+    if (allies.length === 0) return this.evaluateVineLadder(engine, me, opp, bestDist, readyCanopyCans.length, dt);
 
     // 2a. Priority 1: If a teammate is waiting on ANY seesaw Launch End, climb the adjacent stump & SLAM them up!
     if (bestDist > 105) {
@@ -2446,6 +2428,38 @@ export class CatAiBrain {
     return this.moveTowardGoal(engine, me, opp, preferredSeesaw.launchPos, dt, {
       allowFurniture: false,
     });
+  }
+
+  /** Solo canopy route: walk to a free vine ladder foot and press Jump to climb (3+ s, so only when safe). */
+  private evaluateVineLadder(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    bestDist: number,
+    readyCans: number,
+    dt: number
+  ): PlayerControlFrame | null {
+    const ladders = engine.arena.treehouse?.ladders ?? [];
+    if (readyCans === 0 || ladders.length === 0 || me.kitchenItem || me.z > 6) return null;
+    const wantsCan =
+      me.energy < me.maxEnergy * 0.7 || (this.difficulty === 'smart' && engine.simTime > 4);
+    if (!wantsCan || bestDist < 300) return null;
+    const free = ladders.filter(
+      (l) => !engine.players.some((o) => o.hp > 0 && o.treehouse?.climb?.ladderId === l.id)
+    );
+    if (free.length === 0) return null;
+    const ladder = free.reduce((a, b) => (dist(me.pos, a.base) <= dist(me.pos, b.base) ? a : b));
+    // Too far to make the trip safely before the enemy closes in.
+    if (dist(me.pos, ladder.base) > bestDist * 0.8) return null;
+    if (dist(me.pos, ladder.base) <= TREEHOUSE.ladderReach - 8) {
+      const toHang = normalize(ladder.hang.x - me.pos.x, ladder.hang.y - me.pos.y);
+      return {
+        ...this.emptyFrame(),
+        aimVector: toHang,
+        jumpPressed: me.jumpCooldownTimer <= 0 && me.jumpPhase === 'grounded',
+      };
+    }
+    return this.moveTowardGoal(engine, me, opp, ladder.base, dt, { allowFurniture: false });
   }
 
   private faceAndPickUp(engine: GameEngine, me: PlayerState, prof: AiProfile): PlayerControlFrame | null {

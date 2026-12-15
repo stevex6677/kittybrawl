@@ -753,7 +753,6 @@ const AIR_HIND = {
 export interface RampagePoseInputs {
   kitchen?: KitchenModel['kind'];
   kitchenVariant?: number;
-  selfDry?: boolean;
   recoil?: number;
   waterCharge?: number;
   waterHold?: number;
@@ -1968,7 +1967,7 @@ export class QuadrupedGlbRig {
       if (Blink !== undefined) {
         // Short closing phase, slower reopening. Offset each cat's blink from the others.
         const t = (inp.time + inp.playerId * 1.7) % 5;
-        weights[Blink] = inp.alive && !inp.rampage?.selfDry
+        weights[Blink] = inp.alive
           ? smoothstep(2.62, 2.71, t) * (1 - smoothstep(2.75, 2.93, t))
           : 1;
       }
@@ -3448,12 +3447,11 @@ export class QuadrupedGlbRig {
     // Face hints: shouldered/overhead/slam show the face forward/down; swings lead with the face
     const face = this.gripFace.crossVectors(dir, this.zAxis);
 
-    if (rp.kitchen === 'dryer' || rp.kitchen === 'gun') {
+    if (rp.kitchen === 'gun') {
       grip.copy(S).add(this.vX.set(0.33 - (rp.recoil ?? 0) * 0.4, -0.12, 0));
       if (rp.waterCharge === 1) grip.y += (rp.readyShake ?? 0) * 0.035;
       dir.set(0, 1, 0);
-      face.set(rp.selfDry ? -1 : 1, rp.selfDry ? 0.55 : 0, 0);
-      if (rp.selfDry) dir.set(0.48, 1, 0).normalize();
+      face.set(1, 0, 0);
       return;
     }
     if (rp.swingU !== null) {
@@ -3647,7 +3645,7 @@ export class QuadrupedGlbRig {
       }
       const model = this.carried.group;
       model.visible = true;
-      const heldScale = rp.kitchen === 'gun' ? 0.68 : rp.kitchen === 'dryer' ? 1.06 : rp.kitchen === 'pillow' ? 0.96 : 0.88;
+      const heldScale = rp.kitchen === 'gun' ? 0.68 : rp.kitchen === 'pillow' ? 0.96 : 0.88;
       model.scale.setScalar(heldScale * rp.hold);
       this.carried.updateCharge?.(rp.waterCharge ?? 0, rp.waterHold ?? 0);
       this.positionGrip(model);

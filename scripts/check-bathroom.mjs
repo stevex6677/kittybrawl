@@ -199,8 +199,8 @@ try {
     q.shieldTimer = 2;
     const hp = q.hp;
     step(60);
-    close(hp - q.hp, q.maxHp * 0.01);
-    step(181);
+    close(hp - q.hp, (q.maxHp * BATH.wetDamage[3]) / 2);
+    step(60 * 3 * BATH.wetLayerTime);
     assert.equal(q.bath.wet, 0);
     assert.equal(e.darts.length, 0);
     p.springs = 0;
@@ -225,75 +225,63 @@ try {
   }
   {
     const [p, q, ally] = start();
-    const item = e.kitchenItems[0];
-    p.pos = { ...item.home };
-    step(1, { ...paw, meleePressed: true });
-    step(12, paw);
-    assert.equal(p.kitchenItem, item);
-    close(item.charge, 6);
-    step(1);
+    assert.equal(e.kitchenItems.length, 0, 'No handheld dryer in the bathroom');
+    const [left, rightStand] = e.arena.bath.dryers;
+    close(left.y, rightStand.y);
+    close(left.x + rightStand.x, e.arena.width);
+    const stands = e.arena.obstacles.filter((o) => o.prop === 'dryer-stand');
+    assert.equal(stands.length, 2);
+    assert.ok(!e.arena.bath.sources.some((s) =>
+      Math.hypot(s.x - left.x, s.y - left.y) < BATH.dryerRadius + BATH.refillRadius), 'Dryers sit apart from refill rings');
+    // Wet drops decay one at a time; a new hit restarts only the current drop's timer.
     p.pos = { x: 520, y: 320 };
-    Object.assign(p.bath, { wet: 3, remaining: 4, source: 1 });
-    step(30, { ...paw, directMoveVector: { x: 0.05, y: 0 } });
-    assert.equal(item.blow, 'self');
-    close(p.pos.x, 520);
+    q.pos = { x: 1020, y: 680 };
+    ally.pos = { x: 450, y: 650 };
+    Object.assign(p.bath, { wet: 3, remaining: BATH.wetLayerTime, source: 1 });
+    let hp = p.hp;
+    step(60);
+    close(hp - p.hp, p.maxHp * BATH.wetDamage[3]);
+    step(60 * (BATH.wetLayerTime - 1) - 2);
+    assert.equal(p.bath.wet, 3);
+    step(3);
     assert.equal(p.bath.wet, 2);
-    p.team = ally.team = 0;
-    q.team = 1;
-    q.pos = { x: 610, y: 320 };
-    ally.pos = { x: 664, y: 268 };
-    for (const cat of [q, ally]) Object.assign(cat.bath, { wet: 2, remaining: 4, source: 0 });
-    step(30, { ...paw, directMoveVector: right });
-    assert.equal(item.blow, 'out');
-    assert.ok(p.pos.x < 500, 'Outward wind pushes the holder backward on tile');
-    assert.equal(p.bath.coasting, true);
-    const recoilSpeed = p.vel.x;
-    assert.ok(q.pos.x > 690);
-    close(ally.pos.x, 664);
-    assert.equal(ally.bath.wet, 1);
-    assert.equal(q.bath.wet, 1);
-    step(30, paw);
+    hp = p.hp;
+    step(60);
+    close(hp - p.hp, p.maxHp * BATH.wetDamage[2]);
+    step(60 * (BATH.wetLayerTime - 1));
     assert.equal(p.bath.wet, 1);
-    assert.ok(recoilSpeed < p.vel.x && p.vel.x < 0, 'Self-drying stops thrust but preserves momentum');
-    step(20);
-    close(item.charge, 4.5);
-    step(1, { dartPressed: true });
-    assert.equal(p.kitchenItem, null);
-    assert.equal(item.state, 'ready');
-    assert.equal(p.springs, 5);
-    step(1, { meleePressed: true });
-    step(1);
-    p.pos = { x: 313, y: 424 };
-    q.pos = { x: 567, y: 424 };
-    q.knockbackVel = { x: 0, y: 0 };
-    step(10, { ...paw, directMoveVector: right });
-    close(q.pos.x, 567);
-    step(260, paw);
-    assert.equal(item.state, 'broken');
-    assert.equal(p.kitchenItem, null);
-    step(601);
-    assert.equal(item.state, 'ready');
-    close(item.charge, 6);
-    assert.deepEqual(item.pos, item.home);
-  }
-  {
-    const [p] = start();
-    p.pos = { ...e.kitchenItems[0].home };
-    step(1, { meleePressed: true });
-    step(1);
-    const mat = e.arena.bath.mats[0];
-    p.pos = { x: mat.x, y: mat.y };
-    step(45, { ...paw, directMoveVector: right });
-    close(p.pos.x, mat.x);
-    close(p.knockbackVel.x, 0);
-    p.pos = { x: 605, y: 390 };
-    step(1, { ...paw, directMoveVector: right });
-    close(p.knockbackVel.x, -BATH.dryerRecoil / 60);
-    step(1, { ...paw, directMoveVector: { x: 0, y: 1 } });
-    close(p.knockbackVel.y, -BATH.dryerRecoil / 60);
-    const before = p.knockbackVel.y;
-    step(1);
-    assert.ok(p.knockbackVel.y > before && p.knockbackVel.y < 0);
+    step(60 * BATH.wetLayerTime);
+    assert.equal(p.bath.wet, 0);
+    assert.equal(p.bath.source, -1);
+    // Standing in the warm circle dries one drop per interval without pushing anyone.
+    const spot = { x: left.x + BATH.dryerRadius - 4, y: left.y };
+    p.pos = { ...spot };
+    Object.assign(p.bath, { wet: 3, remaining: BATH.wetLayerTime, source: 1 });
+    step(Math.round(60 * BATH.dryInterval) - 2);
+    assert.equal(p.bath.wet, 3);
+    assert.equal(p.bath.nearDryer, true);
+    step(3);
+    assert.equal(p.bath.wet, 2);
+    step(Math.round(60 * 2 * BATH.dryInterval));
+    assert.equal(p.bath.wet, 0);
+    close(p.pos.x, spot.x);
+    close(p.pos.y, spot.y);
+    // Just outside the rim: no drying, only the normal decay.
+    p.pos = { x: left.x + BATH.dryerRadius + 2, y: left.y };
+    Object.assign(p.bath, { wet: 2, remaining: BATH.wetLayerTime, source: 1 });
+    step(60);
+    assert.equal(p.bath.nearDryer, false);
+    assert.equal(p.bath.wet, 2);
+    // The stands are neutral: either team dries at either stand.
+    q.pos = { x: rightStand.x - BATH.dryerRadius + 4, y: rightStand.y };
+    Object.assign(q.bath, { wet: 1, remaining: BATH.wetLayerTime, source: 0 });
+    step(Math.round(60 * BATH.dryInterval) + 1);
+    assert.equal(q.bath.wet, 0);
+    // The stand itself is solid.
+    p.pos = { x: left.x - 60, y: left.y };
+    step(60, { directMoveVector: right });
+    assert.ok(p.pos.x < left.x - BATH.dryerStandSize / 2, 'Cats cannot walk through the stand');
+    console.log('Fixed dryers:', BATH.dryInterval, 's per drop; drops last', BATH.wetLayerTime, 's');
   }
   {
     const [p] = start();
@@ -355,26 +343,6 @@ try {
     assert.equal(q.bath.wet, 0);
     assert.equal(q.hp, q.maxHp);
     assert.equal(e.darts.length, 0, 'Water must stop at the bench');
-  }
-  {
-    const [p, q] = start();
-    const dryer = e.kitchenItems[0];
-    p.pos = { ...dryer.home };
-    step(1, { meleePressed: true });
-    step(60, paw);
-    step(1, { dartPressed: true });
-    q.pos = { ...dryer.pos };
-    p.pos = { x: 555, y: 400 };
-    e.step(1 / 60, [idle, { ...idle, meleePressed: true }]);
-    assert.equal(q.kitchenItem, dryer);
-    close(dryer.charge, 5);
-    q.hp = 0;
-    step(1);
-    assert.equal(dryer.state, 'ready');
-    close(dryer.charge, 5);
-    e.resetRound();
-    assert.equal(e.kitchenItems.length, 2);
-    close(e.kitchenItems[0].charge, 6);
   }
   {
     const [p, q] = start();
@@ -465,8 +433,13 @@ try {
     assert.equal(p.springs, 3, 'Dash cancels pending tap');
   }
   {
-    const [p] = start();
-    const [front, behind] = e.kitchenItems;
+    e.setArena('kitchen');
+    e.paused = false;
+    const [p] = e.players;
+    p.pos = { x: 520, y: 640 };
+    p.z = p.groundZ = 0;
+    const [front, behind] = e.kitchenItems.filter((i) => !i.rackAccess);
+    for (const item of [front, behind]) item.z = item.homeZ = 0;
     front.pos = { x: p.pos.x + 60, y: p.pos.y };
     behind.pos = { x: p.pos.x - 12, y: p.pos.y };
     for (const sign of [-1, 1]) {
@@ -481,25 +454,34 @@ try {
     assert.equal(p.kitchenItem, front, 'Face the new direction even when sliding backward');
   }
   {
-    const [p] = start();
-    e.kitchenItems[0].pos = { x: p.pos.x + 35, y: p.pos.y };
+    e.setArena('kitchen');
+    e.paused = false;
+    const [p] = e.players;
+    p.pos = { x: 520, y: 640 };
+    p.z = p.groundZ = 0;
+    const item = e.kitchenItems.find((i) => !i.rackAccess);
+    item.z = item.homeZ = 0;
+    item.pos = { x: p.pos.x + 35, y: p.pos.y };
     p.facingAngle = 0;
     step(1, { meleePressed: true, aimVector: { x: -1, y: 0 } });
     assert.equal(p.kitchenItem, null);
     assert.equal(p.meleePhase, 'windup', 'Turning away leaves Paw available for a swipe');
   }
   {
-    const [p] = start();
+    const [p, q] = start();
     const ai = new CatAiBrain(0);
-    const dryer = e.kitchenItems[0];
-    dryer.pos = { x: p.pos.x - 42, y: p.pos.y };
-    p.facingAngle = 0;
-    Object.assign(p.bath, { wet: 2, remaining: 4, source: 1 });
-    e.step(1 / 60, [ai.buildFrame(e, 1 / 60)]);
-    assert.equal(p.kitchenItem, null);
-    assert.ok(Math.cos(p.facingAngle) < -0.99);
-    e.step(1 / 60, [ai.buildFrame(e, 1 / 60)]);
-    assert.equal(p.kitchenItem, dryer);
+    const stand = e.arena.bath.dryers[0];
+    p.pos = { x: stand.x + 200, y: stand.y - 120 };
+    q.pos = { x: e.arena.width - 120, y: 330 };
+    Object.assign(p.bath, { wet: 3, remaining: BATH.wetLayerTime, source: 1 });
+    let frames = 0;
+    while (p.bath.wet > 0 && frames < 60 * 3 * BATH.wetLayerTime) {
+      e.step(1 / 60, [ai.buildFrame(e, 1 / 60)]);
+      frames++;
+    }
+    assert.equal(p.bath.wet, 0);
+    assert.ok(frames < 60 * 2 * BATH.wetLayerTime, `AI should dry at the stand (took ${frames} frames)`);
+    console.log('AI dried off at stand in', (frames / 60).toFixed(2), 's');
   }
   for (const size of ['small', 'medium']) {
     e.setArena('kitchen', size);
@@ -529,10 +511,7 @@ try {
       e.paused = false;
       assert.equal(e.arena.size, size);
       assert.equal(e.players[0].springs, id === 'bathroom' ? 5 : 2);
-      assert.equal(
-        e.kitchenItems.some((i) => i.kind === 'dryer'),
-        id === 'bathroom'
-      );
+      assert.equal(e.arena.bath?.dryers.length ?? 0, id === 'bathroom' ? 2 : 0);
       if (id !== 'bathroom') {
         step(1, { dartPressed: true });
         close(e.players[0].dartCooldownTimer, DEFAULT_CONFIG.dartCooldown);

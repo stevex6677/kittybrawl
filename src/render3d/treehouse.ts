@@ -4,6 +4,7 @@ import { TREEHOUSE_WALL_FRACTION, WALL_THICKNESS } from '../arena';
 import type { GameEngine } from '../engine';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
+import { TREEHOUSE, type VineLadderConfig } from '../treehouse';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
 
 // -----------------------------------------------------------------------------
@@ -808,6 +809,8 @@ export class TreehouseScene3D implements IArenaScene3D {
       }
     }
 
+    for (const ladder of arena.treehouse?.ladders ?? []) this.buildVineLadder(ladder);
+
     // 6. Decorative Woodland Accents (mushrooms, ferns, flowers) outside playable colliders
     this.buildParkGroundAccents(w, h);
 
@@ -1029,25 +1032,73 @@ export class TreehouseScene3D implements IArenaScene3D {
       this.addBox(g, 4, 3.5, obs.h - 20, this.darkTimberMat, obs.x + obs.w - 9, topY + railH * 0.5, oz, 1);
     }
 
-    // Decorative rope-ladder dangling neatly along the North Grand Treehouse trunk
-    if (side === 'north') {
-      const ladX = ox - trunkR - 10;
-      const ladZ = obs.y + obs.h - 22;
-      const ropeMat = this.track(new THREE.MeshStandardMaterial({ color: 0xc9a56b, roughness: 0.9 }));
-      for (const rx of [-9, 9]) {
-        this.addMesh(
-          g,
-          this.track(new THREE.CylinderGeometry(1.4, 1.4, topY - 20, 6)),
-          ropeMat,
-          ladX + rx,
-          topY * 0.5 - 2,
-          ladZ
-        );
+    this.root.add(g);
+  }
+
+  /**
+   * Climbable vine ladder hanging off a canopy deck's front lip: two twisted vines, branch rungs,
+   * leaf clusters and a soft mint ring at its foot so players spot where to press Jump.
+   */
+  private buildVineLadder(ladder: VineLadderConfig): void {
+    const g = new THREE.Group();
+    const x = ladder.hang.x;
+    const z = ladder.hang.y - 6;
+    const topY = ladder.topZ;
+    const vineMat = this.track(new THREE.MeshStandardMaterial({ color: 0x5f7a2e, roughness: 0.9 }));
+    const rungMat = this.track(new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.85 }));
+    const leafMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x7cc04e, roughness: 0.8, side: THREE.DoubleSide })
+    );
+
+    // Two gently wavy vines from the deck lip down to the meadow
+    const halfW = 15;
+    for (const sx of [-1, 1]) {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 12; i++) {
+        const t = i / 12;
+        pts.push(new THREE.Vector3(x + sx * halfW + Math.sin(t * 9 + sx) * 1.6, topY - 4 - t * (topY - 2), z + Math.cos(t * 7) * 1.2));
       }
-      for (let r = 1; r <= 7; r++) {
-        this.addBox(g, 21, 3.4, 5, this.cedarDeckMat, ladX, 18 + r * ((topY - 38) / 7), ladZ, 1);
-      }
+      const geo = this.track(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 2.1, 7, false));
+      const vine = new THREE.Mesh(geo, vineMat);
+      vine.castShadow = true;
+      g.add(vine);
     }
+
+    // Branch rungs
+    const rungGeo = this.track(new THREE.CylinderGeometry(1.8, 2.1, halfW * 2 + 6, 7));
+    const rungs = 9;
+    for (let r = 0; r < rungs; r++) {
+      const y = 14 + (r * (topY - 30)) / (rungs - 1);
+      const rung = this.addMesh(g, rungGeo, rungMat, x, y, z + 0.5);
+      rung.rotation.z = Math.PI / 2 + Math.sin(r * 2.3) * 0.06;
+    }
+
+    // Leaf clusters along the vines
+    const leafGeo = this.track(new THREE.CircleGeometry(4.2, 6));
+    for (let i = 0; i < 18; i++) {
+      const sx = i % 2 === 0 ? -1 : 1;
+      const leaf = this.addMesh(
+        g,
+        leafGeo,
+        leafMat,
+        x + sx * (halfW + 3 + (i % 3)),
+        10 + ((i * 37) % Math.max(20, topY - 20)),
+        z + 2 + (i % 4)
+      );
+      leaf.rotation.set(-0.4 + (i % 5) * 0.2, sx * 0.7, (i * 1.3) % Math.PI);
+      leaf.scale.set(1, 1.6, 1);
+    }
+
+    // Soft mint ring at the ladder foot (where cats press Jump)
+    const ringMat = this.track(
+      new THREE.MeshBasicMaterial({ color: 0x8ff5c0, transparent: true, opacity: 0.45, depthWrite: false })
+    );
+    const ring = new THREE.Mesh(
+      this.track(new THREE.RingGeometry(TREEHOUSE.ladderReach - 14, TREEHOUSE.ladderReach - 6, 32).rotateX(-Math.PI / 2)),
+      ringMat
+    );
+    ring.position.set(ladder.base.x, 0.6, ladder.base.y);
+    g.add(ring);
 
     this.root.add(g);
   }
