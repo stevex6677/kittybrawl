@@ -241,6 +241,23 @@ const BACKYARD_THEME: ArenaTheme = {
   sunStrength: 0.22,
 };
 
+const WATERPARK_THEME: ArenaTheme = {
+  ...KITCHEN,
+  skyTop: '#8de2f7',
+  skyBottom: '#34b7dc',
+  floorBase: '#22a8cc',
+  floorAlt: '#1b93b8',
+  floorGrout: '#127394',
+  floorAccent: '#ff8a4c',
+  floorDetail: '#fff2b2',
+  furnitureMain: '#d99a5b',
+  furnitureDark: '#9e6734',
+  furnitureAccent: '#ff7058',
+  ambientColors: ['#ffffff', '#d8fbff', '#fff7d4'],
+  sunRgb: '255,248,225',
+  sunStrength: 0.22,
+};
+
 const THEMES: Record<string, ArenaTheme> = {
   courtyard: LIVING_ROOM,
   kitchen: KITCHEN,
@@ -248,6 +265,7 @@ const THEMES: Record<string, ArenaTheme> = {
   bathroom: KITCHEN,
   bedroom: BEDROOM,
   backyard: BACKYARD_THEME,
+  waterpark: WATERPARK_THEME,
 };
 
 export function themeForArena(arenaId: string): ArenaTheme {

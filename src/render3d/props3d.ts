@@ -1,6 +1,7 @@
 import { BackyardEffects3D } from './backyardEffects';
 import { BathEffects } from './bathEffects';
 import { KitchenItems3D } from './kitchenItems3d';
+import { WaterParkEffects3D, type KayakPaddleGripWorld } from './waterparkEffects';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
 import { GameEngine } from '../engine';
@@ -486,6 +487,7 @@ export class PropsAndVfx3D {
   private readonly boxSlots: BoxSlot[] = [];
   private bath?: BathEffects;
   private backyard?: BackyardEffects3D;
+  private waterpark?: WaterParkEffects3D;
   private readonly kitchen = new KitchenItems3D();
   private readonly pushablePropSlots: PushablePropSlot[] = [];
   private readonly tomeSlots: TomeSlot[] = [];
@@ -726,6 +728,8 @@ export class PropsAndVfx3D {
     this.bath = undefined;
     this.backyard?.dispose();
     this.backyard = undefined;
+    this.waterpark?.dispose();
+    this.waterpark = undefined;
     this.kitchen.dispose();
     this.feeder3d.clearTransient();
   }
@@ -736,42 +740,64 @@ export class PropsAndVfx3D {
     time: number,
     scratchInfos: ActiveCatScratchInfo[],
     throwInfos: ActiveCatThrowInfo[],
-    onBalloonSplashCat?: (playerId: PlayerId) => void
+    onBalloonSplashCat?: (playerId: PlayerId) => void,
+    paddleGrips?: readonly KayakPaddleGripWorld[]
   ): void {
     this.arena = engine.arena;
-    if (engine.arena.bath) {
+    if (engine.arena.waterpark) {
       for (const slot of this.springSlots) slot.group.visible = false;
-      (this.bath ??= new BathEffects(this.root)).update(engine);
-    } else {
+      for (const slot of this.balloonSlots) slot.group.visible = false;
+      for (const slot of this.treatSlots) slot.group.visible = false;
+      for (const slot of this.boxSlots) slot.group.visible = false;
+      this.feeder3d.root.visible = false;
       this.bath?.dispose();
       this.bath = undefined;
-      this.updateSprings(engine, simDt, time, throwInfos);
-    }
-    this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
-    if (engine.arena.backyard) {
-      // Backyard replaces Treat Sticks with swaying 3D Cat Grass and Auto Feeder with the BBQ Grill!
-      for (const slot of this.treatSlots) slot.group.visible = false;
-      this.feeder3d.root.visible = false;
-      if (!this.backyard) {
-        this.backyard = new BackyardEffects3D(this.shadowTex);
-        this.root.add(this.backyard.root);
+      this.backyard?.dispose();
+      this.backyard = undefined;
+      if (!this.waterpark) {
+        this.waterpark = new WaterParkEffects3D();
+        this.root.add(this.waterpark.root);
       }
-      this.backyard.update(engine, time);
+      this.waterpark.update(engine, time, paddleGrips);
     } else {
-      if (this.backyard) {
-        this.backyard.dispose();
-        this.backyard = undefined;
+      if (this.waterpark) {
+        this.waterpark.dispose();
+        this.waterpark = undefined;
       }
-      this.feeder3d.root.visible = true;
-      this.updateTreatSticks(engine.treats, time);
-      this.feeder3d.update(
-        engine.feeder,
-        this.surfaceY(engine.feeder.pos.x, engine.feeder.pos.y),
-        simDt,
-        time
-      );
+      if (engine.arena.bath) {
+        for (const slot of this.springSlots) slot.group.visible = false;
+        (this.bath ??= new BathEffects(this.root)).update(engine);
+      } else {
+        this.bath?.dispose();
+        this.bath = undefined;
+        this.updateSprings(engine, simDt, time, throwInfos);
+      }
+      this.updateBalloons(engine.bombs, engine.config.bombBlastRadius, time);
+      if (engine.arena.backyard) {
+        // Backyard replaces Treat Sticks with swaying 3D Cat Grass and Auto Feeder with the BBQ Grill!
+        for (const slot of this.treatSlots) slot.group.visible = false;
+        this.feeder3d.root.visible = false;
+        if (!this.backyard) {
+          this.backyard = new BackyardEffects3D(this.shadowTex);
+          this.root.add(this.backyard.root);
+        }
+        this.backyard.update(engine, time);
+      } else {
+        if (this.backyard) {
+          this.backyard.dispose();
+          this.backyard = undefined;
+        }
+        this.feeder3d.root.visible = true;
+        this.updateTreatSticks(engine.treats, time);
+        this.feeder3d.update(
+          engine.feeder,
+          this.surfaceY(engine.feeder.pos.x, engine.feeder.pos.y),
+          simDt,
+          time
+        );
+      }
+      this.updateBreakableBoxes(engine.boxes, time);
     }
-    this.updateBreakableBoxes(engine.boxes, time);
     this.kitchen.update(engine, this.root);
     this.updatePushableProps(engine.pushableProps, time);
     this.updateTomes(engine.tomes, time);

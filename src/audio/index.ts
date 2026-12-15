@@ -36,6 +36,7 @@ const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: st
   playground: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   bedroom: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   backyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
+  waterpark: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
 };
 const FALLBACK_MUSIC = 'living-room';
 
@@ -356,7 +357,9 @@ export class SoundEffects implements SoundHooks {
   public onDartThrow = (ev: SoundEvent, powerShot = false): void => {
     if (!this.ensureContext()) return;
     if (powerShot && this.ctx) return synth.powerSplash(this.ctx, this.groups.sfx);
-    if (this.arenaId === 'bathroom' && this.ctx) return synth.splash(this.ctx,this.groups.sfx);
+    if ((this.arenaId === 'bathroom' || this.arenaId === 'waterpark') && this.ctx) {
+      return synth.splash(this.ctx, this.groups.sfx);
+    }
     this.playOr('sfx/combat/spring-throw', { x: ev.x, volume: 0.7 }, synth.springThrow);
   };
 
@@ -859,6 +862,40 @@ export class SoundEffects implements SoundHooks {
   public onBbqDryFinish = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/backyard/bbq-dry', { x: ev.x, volume: 0.85 }, synth.bbqDryFinish);
+  };
+
+  public onPaddleStroke = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/paddle', { x: ev.x, volume: 0.72 }, synth.paddleStroke);
+  };
+
+  public onBoatBoard = (ev: SoundEvent, disembark: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/board', { x: ev.x, volume: 0.85 }, (c, o) =>
+      synth.boatBoard(c, o, disembark)
+    );
+  };
+
+  public onBoatSwap = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/swap', { x: ev.x, volume: 0.8 }, synth.boatSwap);
+  };
+
+  public onWaterSplash = (ev: SoundEvent, big: boolean): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/splash', { x: ev.x, volume: big ? 0.92 : 0.78 }, (c, o) =>
+      synth.waterParkSplash(c, o, big)
+    );
+  };
+
+  public onFishEat = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/fish-eat', { x: ev.x, volume: 0.8 }, synth.fishEat);
+  };
+
+  public onFishSchoolSpawn = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/waterpark/fish-school', { x: ev.x, volume: 0.88 }, synth.fishSchoolSpawn);
   };
 
   private dryerStop?: () => void;
