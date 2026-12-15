@@ -2762,7 +2762,7 @@ export class CatAiBrain {
         );
       if (dockMateWaiting && this.dockWaitTimer < 2.2) {
         this.dockWaitTimer += dt;
-        return { ...frame, meleeHeld: nearFish };
+        return { ...frame, kayakThrottle: 0, kayakSteer: 0 };
       }
 
       const oobNow = outsideArena(engine.arena, kayak.pos, 26);
@@ -2931,8 +2931,8 @@ export class CatAiBrain {
       }
 
       const sp = prof.moveSpeedScale;
-      const steerIn = (rawSteer * sp) / 1.25;
-      const throttleIn = (rawThrottle * sp) / 1.25;
+      const steerIn = Math.max(-1, Math.min(1, rawSteer * sp));
+      const throttleIn = Math.max(-1, Math.min(1, rawThrottle * sp));
       const shouldDash =
         me.dashCooldownTimer <= 0 &&
         this.dashPaceTimer <= 0 &&
@@ -2943,8 +2943,8 @@ export class CatAiBrain {
         Math.hypot(repX, repY) < 0.35;
       return {
         ...frame,
-        directMoveVector: { x: steerIn, y: -throttleIn },
-        meleeHeld: nearFish,
+        kayakThrottle: throttleIn,
+        kayakSteer: steerIn,
         dashPressed: shouldDash,
       };
     }

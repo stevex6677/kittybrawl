@@ -147,6 +147,7 @@ export class MenuNavigator {
     this.held = null;
     this.wasBlocked = true;
     if (!on) this.setFocus(null);
+    else this.showFocus();
   }
 
   /** Keep focus, but consume buttons still down when an overlay gives control back. */
@@ -217,22 +218,32 @@ export class MenuNavigator {
     let dirKey: NavDir | null = null;
     let dirSource: MenuPadState | null = null;
     let scroll = 0;
+    // Consume every pad's edges, but only act once per frame, even if two players confirm together.
+    let handled = false;
     for (const pad of pads) {
       const prev = this.padPrev.get(pad.index);
       this.padPrev.set(pad.index, pad.buttons);
-      if (!prev) continue;
+      if (!prev || handled) continue;
       const edge = (b: number) => Boolean(pad.buttons[b] && !prev[b]);
       const anyEdge = pad.buttons.some((v, i) => v && !prev[i]);
       const moved = Math.abs(pad.dir.x) >= STICK_THRESHOLD || Math.abs(pad.dir.y) >= STICK_THRESHOLD;
       if (!moved) this.waitForNeutral.delete(pad.index);
       if (anyEdge || moved) this.setHintMode({ kind: 'gamepad', pad: pad.kind });
 
-      if (edge(pad.nav.back)) this.back();
-      else if (edge(pad.nav.confirm)) this.activate({ kind: 'gamepad', index: pad.index });
-      if (!this.active || this.host.getScope() !== scope) return;
+      if (edge(pad.nav.back) || edge(pad.nav.confirm)) {
+        if (edge(pad.nav.back)) this.back();
+        else this.activate({ kind: 'gamepad', index: pad.index });
+        if (!this.active || this.host.getScope() !== scope) return;
+        handled = true;
+        continue;
+      }
+      if (edge(4) || edge(5)) {
+        this.showFocus();
+        this.host.onCycleTab(edge(4) ? -1 : 1);
+        handled = true;
+        continue;
+      }
       if (this.waitForNeutral.has(pad.index)) continue;
-      if (edge(4)) this.host.onCycleTab(-1);
-      if (edge(5)) this.host.onCycleTab(1);
 
       if (!dirKey && moved) {
         dirSource = pad;
@@ -247,6 +258,8 @@ export class MenuNavigator {
       }
       if (pad.scroll !== 0) scroll = pad.scroll;
     }
+
+    if (handled) return;
 
     // Stick / D-pad auto-repeat
     if (dirKey && dirSource) {
@@ -364,6 +377,7 @@ export class MenuNavigator {
       cancelable: true,
     });
     if (el.dispatchEvent(ev)) el.click();
+    if (this.input.isCapturing()) this.wasBlocked = true;
   }
 
   private back(): void {
