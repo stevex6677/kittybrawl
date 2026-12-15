@@ -38,14 +38,19 @@ interface FloatText3D {
   worldY: number; // height
   worldZ: number; // floor y
   vx: number;
+  vy?: number;
   text: string;
   color: string;
   life: number;
   max: number;
   comic?: boolean;
+  playerId?: number;
+  highPriority?: boolean;
 }
 
-const HIT_WORDS = ['HISS!', 'MRRP?!', 'BONK!', 'MEOW!', 'MROW!', 'PFFT!', 'NYA!'];
+const MAX_ACTIVE_COMIC_TEXTS = 6;
+const COMIC_COOLDOWN_SEC = 1.1;
+
 const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
 const LICK_WORDS = ['MLEM!', 'NOM~', 'YUM!', 'PURR~'];
 const HEAL_WORDS = ['PURR~', 'LICK~', 'GROOM~', 'COZY!'];
@@ -58,7 +63,7 @@ const PEE_WORDS = ['PSSSHH~', 'TINKLE~', 'SPRITZ!', 'DRIP DRIP'];
 const EW_WORDS = ['EW!', 'GROSS!', 'ICK!', 'MY PAWS!', 'IT\u2019S WARM?!', 'STINKY!'];
 const HISSED_WORDS = ['WHA?!', 'HUH?!', 'RUDE!', '@#$%!', 'MY EARS!', 'SO MEAN!'];
 const CONFUSED_WORDS = ['WRONG WAY!', 'WHICH WAY?!', 'UP IS DOWN?!', 'HUH??', 'LEFT IS RIGHT?!', 'WHEEE?'];
-const CONFUSED_COLOR = '#8b5cf6';
+const CONFUSED_COLOR = '#c4b5fd';
 const BONK_WORDS = ['BONK!', 'THWACK!', 'WHAP!', 'CARDBOARD?!', 'SMACK!', 'OOF!'];
 const BUNNY_KICK_WORDS = ['THUMP!', 'KICK!', 'MY BELLY!', 'STOP!!', 'BUNNY FEET!', 'OW OW OW!'];
 const BUNNY_WHIFF_WORDS = ['AIR KICK?!', 'GREEBLES?!', 'WHIFF!'];
@@ -68,7 +73,7 @@ const LASER_CRASH_WORDS = ['BONK!', 'WALL?!', 'SPLAT!', 'OOF!', 'WORTH IT!', 'WH
 const LASER_LOST_WORDS = ['WHERE\u2019D IT GO?!', '???', 'IT WAS RIGHT THERE!', 'HUH?!'];
 const LASER_POUNCE_WORDS = ['GOTCHA!', '\u2026MISSED?!', 'POUNCE!', 'GOT IT! \u2026NOPE.'];
 
-const PEE_TEXT_COLOR = '#c99700';
+const PEE_TEXT_COLOR = '#fde047';
 const PEE_NUMBER_COLOR = '#f7d038';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -136,6 +141,8 @@ export class Overlay2DHud {
   private lastRoombaZapCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private seenSlamWaves = new Set<number>();
   private confusedWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private comicWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private comicSideSign = 1;
 
   public shake = 0;
   private flash = 0;
@@ -214,6 +221,7 @@ export class Overlay2DHud {
     this.peeDamageAccum = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.ewCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.confusedWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.comicWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.lastFeederDispenseCount = engine.feeder?.dispenseCount ?? 0;
     this.feederHintTimer = 0;
   }
@@ -237,6 +245,64 @@ export class Overlay2DHud {
     this.lastRoombaZapCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.roombaZapCount ?? 0);
   }
 
+  /**
+   * Spawns a lightweight outlined comic callout shifted off to the side of the cat so it
+   * never obscures the overhead HP bar, with per-cat throttling and a global active cap.
+   */
+  private pushComicText(opts: {
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+    vx?: number;
+    text: string;
+    color: string;
+    max: number;
+    playerId?: number;
+    highPriority?: boolean;
+    offsetSide?: boolean;
+  }): void {
+    const pid = opts.playerId;
+    const high = Boolean(opts.highPriority);
+    if (pid !== undefined && pid >= 0 && pid < MAX_PLAYERS) {
+      if (!high && this.comicWordCooldown[pid] > 0) return;
+      // Keep at most one active comic callout per cat so rapid triggers never stack up
+      this.texts = this.texts.filter((t) => !(t.comic && t.playerId === pid));
+      if (!high) {
+        this.comicWordCooldown[pid] = COMIC_COOLDOWN_SEC;
+      }
+    }
+
+    // Soft cap total active comic callouts during chaotic multi-cat brawls
+    const activeComics = this.texts.filter((t) => t.comic);
+    if (activeComics.length >= MAX_ACTIVE_COMIC_TEXTS) {
+      const victim = activeComics.find((t) => !t.highPriority) ?? activeComics[0];
+      const idx = this.texts.indexOf(victim);
+      if (idx >= 0) this.texts.splice(idx, 1);
+    }
+
+    const offsetSide = opts.offsetSide ?? pid !== undefined;
+    let side = 0;
+    if (offsetSide) {
+      side = this.comicSideSign;
+      this.comicSideSign = -this.comicSideSign;
+    }
+
+    this.texts.push({
+      worldX: opts.worldX + side * 26,
+      worldY: opts.worldY,
+      worldZ: opts.worldZ,
+      vx: opts.vx !== undefined ? opts.vx : side * 22,
+      vy: 36,
+      text: opts.text,
+      color: opts.color,
+      life: 0,
+      max: high ? Math.min(opts.max, 0.95) : Math.min(opts.max, 0.78),
+      comic: true,
+      playerId: pid,
+      highPriority: high,
+    });
+  }
+
   /** Momo's Roomba Ride comic callouts on bumper rams and water-balloon short-circuits. */
   private updateRoombaEvents(engine: GameEngine): void {
     const bumpWords = ['BEEP-BOOP!', 'BONK!', 'HONK!', 'SWEEP!'];
@@ -244,31 +310,28 @@ export class Overlay2DHud {
       if (p.roombaBumpCount > this.lastRoombaBumpCount[p.id]) {
         this.lastRoombaBumpCount[p.id] = p.roombaBumpCount;
         this.shake = Math.max(this.shake, 4.5);
-        this.texts.push({
+        this.pushComicText({
           worldX: p.pos.x + Math.cos(p.facingAngle) * 24,
           worldY: p.z + 64,
           worldZ: p.pos.y + Math.sin(p.facingAngle) * 24,
-          vx: (Math.random() - 0.5) * 20,
           text: this.pick(bumpWords),
           color: '#6ef7e4',
-          life: 0,
-          max: 0.85,
-          comic: true,
+          max: 0.78,
+          playerId: p.id,
         });
       }
       if (p.roombaZapCount > this.lastRoombaZapCount[p.id]) {
         this.lastRoombaZapCount[p.id] = p.roombaZapCount;
         this.shake = Math.max(this.shake, 7.5);
-        this.texts.push({
+        this.pushComicText({
           worldX: p.pos.x,
           worldY: p.z + 78,
           worldZ: p.pos.y,
-          vx: 0,
           text: 'SHORT CIRCUIT!',
           color: '#fde047',
-          life: 0,
-          max: 1.15,
-          comic: true,
+          max: 0.95,
+          playerId: p.id,
+          highPriority: true,
         });
       }
     }
@@ -282,7 +345,7 @@ export class Overlay2DHud {
         words = { list: LASER_CRASH_WORDS, color: '#ffe066', big: true };
         this.shake = Math.max(this.shake, 6);
       } else if (p.laserHookCount > this.lastLaserHook[p.id]) {
-        words = { list: HOOKED_WORDS, color: '#ff5a6a' };
+        words = { list: HOOKED_WORDS, color: '#ff6b7d' };
       } else if (p.laserFreeCount > this.lastLaserFree[p.id]) {
         words = { list: LASER_FREE_WORDS, color: '#ffffff' };
       } else if (p.laserLostTimer > 0 && !this.wasLaserLost[p.id]) {
@@ -296,16 +359,15 @@ export class Overlay2DHud {
       this.lastLaserPounce[p.id] = p.laserPounceCount;
       this.wasLaserLost[p.id] = p.laserLostTimer > 0;
       if (!words || p.hp <= 0) continue;
-      this.texts.push({
-        worldX: p.pos.x + (Math.random() - 0.5) * 12,
+      this.pushComicText({
+        worldX: p.pos.x,
         worldY: p.z + 76,
         worldZ: p.pos.y,
-        vx: (Math.random() - 0.5) * 16,
         text: this.pick(words.list),
         color: words.color,
-        life: 0,
-        max: words.big ? 1.1 : 0.95,
-        comic: true,
+        max: words.big ? 0.9 : 0.78,
+        playerId: p.id,
+        highPriority: words.big,
       });
     }
   }
@@ -471,16 +533,14 @@ export class Overlay2DHud {
         const at = victim ?? p;
         // Pop comic callout on every other rapid kick so the screen stays punchy and readable
         if (p.bunnyKickCount % 2 === 1) {
-          this.texts.push({
-            worldX: at.pos.x + (Math.random() - 0.5) * 26,
-            worldY: at.z + 64 + Math.random() * 14,
+          this.pushComicText({
+            worldX: at.pos.x,
+            worldY: at.z + 64 + Math.random() * 10,
             worldZ: at.pos.y,
-            vx: (Math.random() - 0.5) * 42,
             text: this.pick(BUNNY_KICK_WORDS),
             color: '#7dd3fc',
-            life: 0,
-            max: 0.78,
-            comic: true,
+            max: 0.72,
+            playerId: at.id,
           });
         }
       }
@@ -489,31 +549,30 @@ export class Overlay2DHud {
       if (p.bunnyKickLaunchCount > this.lastBunnyLaunchCount[p.id]) {
         const fx = Math.cos(p.facingAngle);
         const fy = Math.sin(p.facingAngle);
-        this.texts.push({
+        this.pushComicText({
           worldX: p.pos.x + fx * 30,
           worldY: p.z + 72,
           worldZ: p.pos.y + fy * 30,
           vx: fx * 55,
           text: 'YEET!',
           color: '#38bdf8',
-          life: 0,
-          max: 1.05,
-          comic: true,
+          max: 0.9,
+          playerId: p.id,
+          highPriority: true,
+          offsetSide: false,
         });
       }
       this.lastBunnyLaunchCount[p.id] = p.bunnyKickLaunchCount;
 
       if (p.bunnyKickWhiffCount > this.lastBunnyWhiffCount[p.id]) {
-        this.texts.push({
+        this.pushComicText({
           worldX: p.pos.x,
           worldY: p.z + 68,
           worldZ: p.pos.y,
-          vx: (Math.random() - 0.5) * 22,
           text: this.pick(BUNNY_WHIFF_WORDS),
-          color: '#cbd5e1',
-          life: 0,
-          max: 0.95,
-          comic: true,
+          color: '#e2e8f0',
+          max: 0.78,
+          playerId: p.id,
         });
       }
       this.lastBunnyWhiffCount[p.id] = p.bunnyKickWhiffCount;
@@ -524,16 +583,14 @@ export class Overlay2DHud {
   private updateBonkEvents(engine: GameEngine): void {
     for (const p of engine.players) {
       if (p.bonkedCount > this.lastBonkedCount[p.id]) {
-        this.texts.push({
-          worldX: p.pos.x + (Math.random() - 0.5) * 14,
+        this.pushComicText({
+          worldX: p.pos.x,
           worldY: p.z + 70,
           worldZ: p.pos.y,
-          vx: (Math.random() - 0.5) * 30,
           text: this.pick(BONK_WORDS),
-          color: '#e9b872',
-          life: 0,
-          max: 0.9,
-          comic: true,
+          color: '#f6c87a',
+          max: 0.78,
+          playerId: p.id,
         });
       }
       this.lastBonkedCount[p.id] = p.bonkedCount;
@@ -541,16 +598,16 @@ export class Overlay2DHud {
     for (const w of engine.slamWaves) {
       if (this.seenSlamWaves.has(w.id)) continue;
       this.seenSlamWaves.add(w.id);
-      this.texts.push({
+      this.pushComicText({
         worldX: w.pos.x,
         worldY: w.z + 40,
         worldZ: w.pos.y,
         vx: 0,
         text: 'KA-THOOM!',
         color: '#ffcf70',
-        life: 0,
-        max: 1.2,
-        comic: true,
+        max: 0.95,
+        highPriority: true,
+        offsetSide: false,
       });
     }
   }
@@ -559,16 +616,15 @@ export class Overlay2DHud {
   private updateHissEvents(engine: GameEngine, simDt: number): void {
     for (const p of engine.players) {
       if (p.hissedCount > this.lastHissedCount[p.id]) {
-        this.texts.push({
-          worldX: p.pos.x + (Math.random() - 0.5) * 12,
+        this.pushComicText({
+          worldX: p.pos.x,
           worldY: p.z + 78,
           worldZ: p.pos.y,
-          vx: (Math.random() - 0.5) * 20,
           text: this.pick(HISSED_WORDS),
           color: '#ffffff',
-          life: 0,
-          max: 1.0,
-          comic: true,
+          max: 0.82,
+          playerId: p.id,
+          highPriority: true,
         });
         this.confusedWordCooldown[p.id] = 1.4;
       }
@@ -578,16 +634,14 @@ export class Overlay2DHud {
       const moving = Math.hypot(p.vel.x, p.vel.y) > 40;
       if (p.reversedTimer > 0.4 && p.hp > 0 && moving && this.confusedWordCooldown[p.id] <= 0) {
         this.confusedWordCooldown[p.id] = 1.7 + Math.random() * 0.9;
-        this.texts.push({
-          worldX: p.pos.x + (Math.random() - 0.5) * 16,
+        this.pushComicText({
+          worldX: p.pos.x,
           worldY: p.z + 74,
           worldZ: p.pos.y,
-          vx: (Math.random() - 0.5) * 18,
           text: this.pick(CONFUSED_WORDS),
           color: CONFUSED_COLOR,
-          life: 0,
-          max: 0.95,
-          comic: true,
+          max: 0.78,
+          playerId: p.id,
         });
       }
     }
@@ -602,31 +656,28 @@ export class Overlay2DHud {
     for (const p of engine.players) {
       const scared = p.skillActive === 'scare-pee';
       if (scared && !this.wasScared[p.id]) {
-        this.texts.push({
+        this.pushComicText({
           worldX: p.pos.x,
           worldY: p.z + 78,
           worldZ: p.pos.y,
-          vx: 0,
           text: '!!',
           color: PEE_TEXT_COLOR,
-          life: 0,
-          max: 0.9,
-          comic: true,
+          max: 0.78,
+          playerId: p.id,
+          highPriority: true,
         });
       }
       this.wasScared[p.id] = scared;
 
       if (p.peeCount > this.lastPeeCount[p.id]) {
-        this.texts.push({
-          worldX: p.pos.x + (Math.random() - 0.5) * 12,
+        this.pushComicText({
+          worldX: p.pos.x,
           worldY: p.z + 76,
           worldZ: p.pos.y,
-          vx: (Math.random() - 0.5) * 20,
           text: this.pick(SCARED_WORDS),
           color: '#ffffff',
-          life: 0,
-          max: 1.0,
-          comic: true,
+          max: 0.78,
+          playerId: p.id,
         });
         const pd = engine.peePuddles.reduce<(typeof engine.peePuddles)[number] | null>(
           (best, cur) => (cur.ownerId === p.id && (!best || cur.timer < best.timer) ? cur : best),
@@ -637,16 +688,15 @@ export class Overlay2DHud {
           const dx = pd.pos.x - p.pos.x;
           const dy = pd.pos.y - p.pos.y;
           const len = Math.max(1, Math.hypot(dx, dy));
-          this.texts.push({
+          this.pushComicText({
             worldX: pd.pos.x + (dx / len) * 26,
             worldY: pd.z + 8,
             worldZ: pd.pos.y + (dy / len) * 26,
             vx: (Math.random() - 0.5) * 16,
             text: this.pick(PEE_WORDS),
             color: PEE_TEXT_COLOR,
-            life: 0,
-            max: 1.1,
-            comic: true,
+            max: 0.85,
+            offsetSide: false,
           });
         }
       }
@@ -661,29 +711,27 @@ export class Overlay2DHud {
         const shown = Math.max(1, Math.round(this.peeDamageAccum[p.id]));
         this.peeDamageAccum[p.id] = 0;
         this.texts.push({
-          worldX: p.pos.x + (Math.random() - 0.5) * 14,
+          worldX: p.pos.x + (Math.random() - 0.5) * 18,
           worldY: p.z + 52,
           worldZ: p.pos.y,
           vx: (Math.random() - 0.5) * 24,
           text: `-${shown}`,
           color: PEE_NUMBER_COLOR,
           life: 0,
-          max: 0.8,
+          max: 0.75,
         });
       }
       this.ewCooldown[p.id] = Math.max(0, this.ewCooldown[p.id] - simDt);
       if (soaking && p.hp > 0 && this.ewCooldown[p.id] <= 0) {
         this.ewCooldown[p.id] = 1.6 + Math.random() * 0.8;
-        this.texts.push({
-          worldX: p.pos.x + (Math.random() - 0.5) * 16,
+        this.pushComicText({
+          worldX: p.pos.x,
           worldY: p.z + 70,
           worldZ: p.pos.y,
-          vx: (Math.random() - 0.5) * 18,
           text: this.pick(EW_WORDS),
-          color: '#5d8a1c',
-          life: 0,
-          max: 0.95,
-          comic: true,
+          color: '#a3e635',
+          max: 0.78,
+          playerId: p.id,
         });
       }
     }
@@ -702,6 +750,10 @@ export class Overlay2DHud {
     }
     this.lastSimTime = engine.simTime;
 
+    for (let i = 0; i < MAX_PLAYERS; i++) {
+      this.comicWordCooldown[i] = Math.max(0, this.comicWordCooldown[i] - simDt);
+    }
+
     for (const ex of engine.explosions) {
       if (this.seenExplosions.has(ex)) continue;
       this.seenExplosions.add(ex);
@@ -713,16 +765,14 @@ export class Overlay2DHud {
           p.z <= 76 &&
           Math.hypot(p.pos.x - ex.pos.x, p.pos.y - ex.pos.y) <= ex.radius + p.radius
         ) {
-          this.texts.push({
+          this.pushComicText({
             worldX: p.pos.x,
             worldY: p.z + 76,
             worldZ: p.pos.y,
-            vx: 0,
             text: SPLASH_WORDS[Math.floor(Math.random() * SPLASH_WORDS.length)],
             color: '#7fd4ff',
-            life: 0,
-            max: 1.2,
-            comic: true,
+            max: 0.82,
+            playerId: p.id,
           });
         }
       }
@@ -761,29 +811,18 @@ export class Overlay2DHud {
         (o) => o.isHealing && o.healTargetId === p.id
       );
       if (lost > 0.01) {
+        const dmgSide = Math.random() < 0.5 ? -1 : 1;
         this.texts.push({
-          worldX: p.pos.x,
-          worldY: p.z + 58,
+          worldX: p.pos.x + dmgSide * (14 + Math.random() * 10),
+          worldY: p.z + 52,
           worldZ: p.pos.y,
-          vx: (Math.random() - 0.5) * 40,
+          vx: dmgSide * (18 + Math.random() * 18),
+          vy: 38,
           text: `-${Math.round(lost)}`,
           color: lost >= 20 ? '#ffd166' : '#ffffff',
           life: 0,
-          max: 0.95,
+          max: 0.8,
         });
-        if (Math.random() < 0.5 && p.hp > 0) {
-          this.texts.push({
-            worldX: p.pos.x + (Math.random() - 0.5) * 20,
-            worldY: p.z + 70,
-            worldZ: p.pos.y,
-            vx: (Math.random() - 0.5) * 30,
-            text: HIT_WORDS[Math.floor(Math.random() * HIT_WORDS.length)],
-            color: '#ffffff',
-            life: 0,
-            max: 0.9,
-            comic: true,
-          });
-        }
         this.shake = Math.max(this.shake, 4 + Math.min(6, lost * 0.18));
         this.healAccum[p.id] = 0;
         this.healPopTimer[p.id] = 0;
@@ -838,24 +877,22 @@ export class Overlay2DHud {
       }
       this.prevHp[p.id] = p.hp;
 
-      // Cozy "TOASTY~" / "SO WARM~" bubbles while basking inside Didi's Space Heater circle
+      // Cozy "TOASTY~" / "SO WARM~" callouts while basking inside Didi's Space Heater circle
       this.warmWordCooldown[p.id] = Math.max(0, this.warmWordCooldown[p.id] - simDt);
       if (p.heaterWarmTimer > 0 && p.hp > 0 && this.warmWordCooldown[p.id] <= 0) {
         this.warmWordCooldown[p.id] = 2.1 + Math.random() * 0.9;
-        this.texts.push({
-          worldX: p.pos.x + (Math.random() - 0.5) * 18,
+        this.pushComicText({
+          worldX: p.pos.x,
           worldY: p.z + 66,
           worldZ: p.pos.y,
-          vx: (Math.random() - 0.5) * 14,
           text: WARM_WORDS[Math.floor(Math.random() * WARM_WORDS.length)],
-          color: '#ff9248',
-          life: 0,
-          max: 0.95,
-          comic: true,
+          color: '#ff9f5a',
+          max: 0.78,
+          playerId: p.id,
         });
       }
 
-      // Cozy "PURR~" / "LICK~" bubbles while grooming (self or a teammate) with a Healing Pack
+      // Cozy "PURR~" / "LICK~" callouts while grooming (self or a teammate) with a Healing Pack
       this.healWordCooldown[p.id] = Math.max(0, this.healWordCooldown[p.id] - simDt);
       if (p.isHealing && this.healWordCooldown[p.id] <= 0) {
         this.healWordCooldown[p.id] = 1.3 + Math.random() * 0.6;
@@ -863,20 +900,18 @@ export class Overlay2DHud {
         const bx = healTarget ? (p.pos.x + healTarget.pos.x) * 0.5 : p.pos.x;
         const by = healTarget ? (p.pos.y + healTarget.pos.y) * 0.5 : p.pos.y;
         const bz = healTarget ? Math.max(p.z, healTarget.z) : p.z;
-        this.texts.push({
-          worldX: bx + (Math.random() - 0.5) * 18,
+        this.pushComicText({
+          worldX: bx,
           worldY: bz + 64,
           worldZ: by,
-          vx: (Math.random() - 0.5) * 14,
           text: HEAL_WORDS[Math.floor(Math.random() * HEAL_WORDS.length)],
-          color: '#34d399',
-          life: 0,
-          max: 0.9,
-          comic: true,
+          color: '#6ee7b7',
+          max: 0.78,
+          playerId: p.id,
         });
       }
 
-      // Occasional cute "MLEM!" / "CRONCH!" bubble while eating a treat stick or feeder bowl
+      // Occasional cute "MLEM!" / "CRONCH!" callout while eating a treat stick or feeder bowl
       this.lickWordCooldown[p.id] = Math.max(0, this.lickWordCooldown[p.id] - simDt);
       if (p.isEating) {
         if (p.eatingFeeder) this.hasEatenFeederOnce = true;
@@ -885,16 +920,14 @@ export class Overlay2DHud {
       if (p.isEating && this.lickWordCooldown[p.id] <= 0) {
         this.lickWordCooldown[p.id] = 1.15 + Math.random() * 0.65;
         const words = p.eatingFeeder ? CRUNCH_WORDS : LICK_WORDS;
-        this.texts.push({
-          worldX: p.pos.x + (Math.random() - 0.5) * 16,
+        this.pushComicText({
+          worldX: p.pos.x,
           worldY: 56,
           worldZ: p.pos.y,
-          vx: (Math.random() - 0.5) * 18,
           text: words[Math.floor(Math.random() * words.length)],
-          color: p.eatingFeeder ? '#f5b74c' : '#2eb872',
-          life: 0,
-          max: 0.85,
-          comic: true,
+          color: p.eatingFeeder ? '#f5b74c' : '#6ee7b7',
+          max: 0.75,
+          playerId: p.id,
         });
       }
     }
@@ -915,16 +948,16 @@ export class Overlay2DHud {
         if (!this.hasEatenFeederOnce) {
           this.feederHintTimer = 5.0;
         }
-        this.texts.push({
+        this.pushComicText({
           worldX: engine.feeder.pos.x,
           worldY: 84,
           worldZ: engine.feeder.pos.y,
           vx: 0,
           text: FEEDER_DROP_WORDS[engine.feeder.dispenseCount % FEEDER_DROP_WORDS.length],
           color: '#ffd166',
-          life: 0,
-          max: 1.25,
-          comic: true,
+          max: 0.95,
+          highPriority: true,
+          offsetSide: false,
         });
       }
     }
@@ -933,16 +966,15 @@ export class Overlay2DHud {
     for (const ev of engine.foodNoticeEvents) {
       if (this.seenFoodNotices.has(ev)) continue;
       this.seenFoodNotices.add(ev);
-      this.texts.push({
+      this.pushComicText({
         worldX: ev.pos.x,
         worldY: (ev.z ?? 0) + 42,
         worldZ: ev.pos.y,
-        vx: (Math.random() - 0.5) * 14,
         text: ev.text,
         color: ev.kind === 'empty' ? '#ff7b89' : '#ffd166',
-        life: 0,
-        max: 1.05,
-        comic: true,
+        max: 0.9,
+        playerId: ev.playerId,
+        highPriority: true,
       });
     }
 
@@ -951,36 +983,35 @@ export class Overlay2DHud {
       this.seenClashes.add(cl);
       this.shake = Math.max(this.shake, 5.5);
       this.flash = Math.max(this.flash, 0.06);
-      this.texts.push({
+      this.pushComicText({
         worldX: cl.pos.x,
         worldY: cl.z + 44,
         worldZ: cl.pos.y,
         vx: 0,
         text: CLASH_WORDS[Math.floor(Math.random() * CLASH_WORDS.length)],
         color: '#ffe066',
-        life: 0,
-        max: 0.95,
-        comic: true,
+        max: 0.85,
+        highPriority: true,
+        offsetSide: false,
       });
     }
 
-    // Pop a crisp "RIP!" / "OPEN!" bubble when a cat tears open a sealed treat stick
+    // Pop a crisp "RIP!" / "OPEN!" callout when a cat tears open a sealed treat stick
     // (Skip ready-to-nibble Cat Grass on Backyard & Treehouse Park.)
     for (const treat of engine.treats) {
       if (treat.opened && !this.seenOpenedTreats.has(treat)) {
         this.seenOpenedTreats.add(treat);
         if (!engine.arena.backyard && !engine.arena.treehouse) {
           this.hasOpenedTreatOnce = true;
-          this.texts.push({
+          this.pushComicText({
             worldX: treat.pos.x,
             worldY: 34,
             worldZ: treat.pos.y,
             vx: 0,
             text: 'RIP! YUM!',
             color: '#ff924c',
-            life: 0,
-            max: 0.9,
-            comic: true,
+            max: 0.78,
+            offsetSide: false,
           });
         }
       }
@@ -1015,16 +1046,15 @@ export class Overlay2DHud {
       if (!ev.grantedBuff) {
         const quips = ev.kind === 'box' ? UNLUCKY_BOX_QUIPS : UNLUCKY_PROP_QUIPS;
         const text = quips[ev.id % quips.length];
-        this.texts.push({
+        this.pushComicText({
           worldX: ev.pos.x,
           worldY: ev.z + 40,
           worldZ: ev.pos.y,
           vx: 0,
           text,
-          color: '#cbd5e1',
-          life: 0,
-          max: 1.15,
-          comic: true,
+          color: '#e2e8f0',
+          max: 0.85,
+          offsetSide: false,
         });
       }
     }
@@ -1040,16 +1070,15 @@ export class Overlay2DHud {
         'healing-pack': { text: '✚ HEAL PACK!', color: '#34d399' },
       };
       const meta = buffMeta[ev.buff];
-      this.texts.push({
+      this.pushComicText({
         worldX: ev.pos.x,
         worldY: ev.z + 64,
         worldZ: ev.pos.y,
-        vx: 0,
         text: meta.text,
         color: meta.color,
-        life: 0,
-        max: 1.2,
-        comic: true,
+        max: 0.95,
+        playerId: ev.playerId,
+        highPriority: true,
       });
     }
 
@@ -1060,39 +1089,38 @@ export class Overlay2DHud {
       if (w.rally) {
         this.flash = Math.max(this.flash, 0.22);
         this.shake = Math.max(this.shake, 8.5);
-        this.texts.push({
+        this.pushComicText({
           worldX: w.pos.x,
           worldY: w.z + 78,
           worldZ: w.pos.y,
           vx: 0,
           text: '老吴——!!',
-          color: '#ff6b00',
-          life: 0,
-          max: 1.05,
-          comic: true,
+          color: '#ff9f1c',
+          max: 0.95,
+          highPriority: true,
+          offsetSide: false,
         });
-        this.texts.push({
+        this.pushComicText({
           worldX: w.pos.x,
           worldY: w.z + 52,
           worldZ: w.pos.y,
           vx: 0,
           text: '⚡ TEAM ZOOMIES!',
-          color: '#ffbe0b',
-          life: 0,
-          max: 1.2,
-          comic: true,
+          color: '#ffe066',
+          max: 0.95,
+          highPriority: true,
+          offsetSide: false,
         });
       } else {
-        this.texts.push({
-          worldX: w.pos.x + (Math.random() - 0.5) * 10,
+        this.pushComicText({
+          worldX: w.pos.x,
           worldY: w.z + 68,
           worldZ: w.pos.y,
-          vx: (Math.random() - 0.5) * 14,
           text: '老吴~!',
           color: '#ff9f1c',
-          life: 0,
           max: 0.72,
-          comic: true,
+          playerId: w.ownerId,
+          highPriority: true,
         });
       }
     }
@@ -1101,16 +1129,16 @@ export class Overlay2DHud {
     for (const h of engine.spaceHeaters) {
       if (this.seenSpaceHeaters.has(h)) continue;
       this.seenSpaceHeaters.add(h);
-      this.texts.push({
+      this.pushComicText({
         worldX: h.pos.x,
         worldY: h.z + 44,
         worldZ: h.pos.y,
         vx: 0,
         text: 'CLICK! ☀️',
-        color: '#ff7b3a',
-        life: 0,
-        max: 1.05,
-        comic: true,
+        color: '#ff9f5a',
+        max: 0.85,
+        highPriority: true,
+        offsetSide: false,
       });
     }
 
@@ -1118,16 +1146,14 @@ export class Overlay2DHud {
     for (const ev of engine.shieldBlockEvents) {
       if (this.seenShieldBlocks.has(ev)) continue;
       this.seenShieldBlocks.add(ev);
-      this.texts.push({
-        worldX: ev.pos.x + (Math.random() - 0.5) * 14,
-        worldY: ev.z + 88,
+      this.pushComicText({
+        worldX: ev.pos.x,
+        worldY: ev.z + 76,
         worldZ: ev.pos.y,
-        vx: (Math.random() - 0.5) * 20,
         text: '½ DMG',
-        color: '#0284c7',
-        life: 0,
-        max: 0.85,
-        comic: true,
+        color: '#38bdf8',
+        max: 0.75,
+        playerId: ev.playerId,
       });
     }
 
@@ -1150,7 +1176,7 @@ export class Overlay2DHud {
 
     for (const t of this.texts) {
       t.life += simDt;
-      t.worldY += simDt * 46;
+      t.worldY += simDt * (t.vy ?? 44);
       t.worldX += t.vx * simDt;
     }
     this.texts = this.texts.filter((t) => t.life < t.max);
@@ -1357,6 +1383,13 @@ export class Overlay2DHud {
         this.drawSpringGuide(engine, p, cameraRig, s);
       }
     }
+
+    // 0b. World-space VFX & floating combat numbers / outlined comic callouts
+    //     Drawn BEFORE overhead player status bars so HP bars, tags, and skill dials
+    //     always stay crisp on top and are never obstructed mid-fight.
+    if (engine.peePuddles.length > 0) this.drawPeeStink(ctx, engine, cameraRig, cw, ch, s);
+    if (engine.hissWaves.length > 0) this.drawHissLetters(ctx, engine, cameraRig, cw, ch, s);
+    this.drawFloatingTexts(ctx, cameraRig, cw, ch, s);
 
     // 1. Minimal, contextual overhead character status:
     //    - Always visible: Player tag + HP bar + 3 Toy Spring pips
@@ -2079,70 +2112,9 @@ export class Overlay2DHud {
       }
     }
 
-    // 1a. Hissteria: shouted letters flying out of the cone, and dazed cats' "?" orbit + countdown
-    if (engine.hissWaves.length > 0) this.drawHissLetters(ctx, engine, cameraRig, cw, ch, s);
+    // 1a. Dazed/hooked overhead status badges (aligned directly above the HP bar)
     this.drawConfusion(ctx, engine, cameraRig, cw, ch, s, sitAmounts);
     this.drawLaserHooked(ctx, engine, cameraRig, cw, ch, s, sitAmounts);
-
-    // 1b. Stink lines and buzzing flies over Maki's pee puddles
-    if (engine.peePuddles.length > 0) this.drawPeeStink(ctx, engine, cameraRig, cw, ch, s);
-
-    // 2. Floating damage numbers & comic hit speech bubbles projected from 3D
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (const t of this.texts) {
-      const screen = cameraRig.projectWorldToScreen(
-        t.worldX,
-        t.worldY,
-        t.worldZ,
-        cw,
-        ch
-      );
-      const k = t.life / t.max;
-      const pop =
-        k < 0.15
-          ? 0.6 + (k / 0.15) * 0.6
-          : 1.2 - Math.min(0.2, (k - 0.15) * 0.4);
-
-      ctx.save();
-      ctx.globalAlpha = 1 - Math.max(0, (k - 0.6) / 0.4);
-      ctx.translate(screen.x, screen.y);
-      ctx.scale(s * pop, s * pop);
-
-      if (t.comic) {
-        ctx.rotate(Math.sin(t.worldX) * 0.12);
-        ctx.font =
-          '900 11px "Comic Sans MS", "Chalkboard SE", -apple-system, sans-serif';
-        const w = ctx.measureText(t.text).width + 12;
-        ctx.fillStyle = '#ffffff';
-        ctx.strokeStyle = 'rgba(30, 20, 40, 0.9)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.roundRect(-w / 2, -9, w, 18, 9);
-        ctx.moveTo(-4, 8.5);
-        ctx.lineTo(-8, 15);
-        ctx.lineTo(2, 8.5);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle =
-          t.color === '#ffffff'
-            ? '#ff4d6d'
-            : t.color === '#7fd4ff'
-              ? '#1f8fe0'
-              : t.color;
-        ctx.fillText(t.text, 0, 0.5);
-        ctx.restore();
-        continue;
-      }
-
-      ctx.font = '900 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(20,10,20,0.9)';
-      ctx.strokeText(t.text, 0, 0);
-      ctx.fillStyle = t.color;
-      ctx.fillText(t.text, 0, 0);
-      ctx.restore();
-    }
 
     // 3. Soft vignette, splash flash, and round-start "FIGHT!" banner
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -2199,6 +2171,72 @@ export class Overlay2DHud {
       ctx.fillText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
       ctx.restore();
     }
+  }
+
+  /**
+   * Renders floating damage/heal numbers and lightweight outlined comic callouts (no opaque
+   * speech bubble box) projected from 3D world space. Called before overhead status bars.
+   */
+  private drawFloatingTexts(
+    ctx: CanvasRenderingContext2D,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number,
+    s: number
+  ): void {
+    if (this.texts.length === 0) return;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const t of this.texts) {
+      const screen = cameraRig.projectWorldToScreen(
+        t.worldX,
+        t.worldY,
+        t.worldZ,
+        cw,
+        ch
+      );
+      const k = clamp01(t.life / Math.max(0.01, t.max));
+
+      ctx.save();
+      ctx.translate(screen.x, screen.y);
+
+      if (t.comic) {
+        const pop =
+          k < 0.14
+            ? 0.72 + (k / 0.14) * 0.36
+            : 1.08 - Math.min(0.12, (k - 0.14) * 0.25);
+        const fade = 1 - Math.max(0, (k - 0.45) / 0.55);
+        ctx.globalAlpha = 0.92 * fade;
+        ctx.scale(s * pop, s * pop);
+        ctx.rotate(Math.sin(t.worldX) * 0.08);
+        ctx.font =
+          '900 italic 11.5px "Comic Sans MS", "Chalkboard SE", -apple-system, sans-serif';
+        ctx.lineWidth = 3.4;
+        ctx.strokeStyle = 'rgba(20, 12, 28, 0.88)';
+        ctx.strokeText(t.text, 0, 0);
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, 0, 0);
+        ctx.restore();
+        continue;
+      }
+
+      const pop =
+        k < 0.15
+          ? 0.65 + (k / 0.15) * 0.5
+          : 1.15 - Math.min(0.18, (k - 0.15) * 0.35);
+      ctx.globalAlpha = 1 - Math.max(0, (k - 0.55) / 0.45);
+      ctx.scale(s * pop, s * pop);
+      ctx.font = '900 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.lineWidth = 3.8;
+      ctx.strokeStyle = 'rgba(20,10,20,0.9)';
+      ctx.strokeText(t.text, 0, 0);
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   private drawTreehouseSeesawGuides(
