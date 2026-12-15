@@ -266,7 +266,6 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
     appEl.classList.remove('eliminated');
   }
 
-  const dryer = fb.dryerSeconds;
   const wpSeat = fb.phase === 'playing' ? fb.waterParkSeat : undefined;
   if (wpSeat === 'driver') {
     pawLabel.textContent = 'Forward';
@@ -287,14 +286,13 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
     btnJumpEl.classList.remove('skill-ready');
     btnJumpLabelEl.textContent = 'Board Boat';
   } else {
-    rangedLabel.textContent = dryer !== undefined ? 'Drop'
-      : fb.water !== undefined ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}`
+    rangedLabel.textContent = fb.water !== undefined ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}`
       : fb.snowballs !== undefined
         ? fb.snowballs === 0 && fb.snowPack
           ? 'Hold: Pack'
           : `Snow · ${fb.snowballs}`
         : 'Spring / Aim';
-    pawLabel.textContent = dryer !== undefined ? `Blow · ${dryer}s` : 'Swipe / OK';
+    pawLabel.textContent = 'Swipe / OK';
     btnJumpEl.classList.toggle('skill-ready', Boolean(fb.skillReady && fb.alive));
     btnJumpLabelEl.textContent = fb.skillReady ? 'Hold: Skill' : 'Jump';
   }

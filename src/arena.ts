@@ -1,4 +1,5 @@
 import { ArenaMap, CatTrampoline, CatTunnel, RectObstacle, Vec2 } from './types';
+import { BATH } from './bathroom';
 
 export const ARENA_WIDTH = 1200;
 export const ARENA_HEIGHT = 900;
@@ -449,6 +450,12 @@ function bathroom(size: ArenaMap['size']): ArenaMap {
   place('toilet', width - 108, 403 * s, 130, 165, 49);
   place('hamper', 760 * s, 535 * s, 105, 96, 64);
   place('bench', 433 * s, 428 * s, 172, 90, 45);
+  // Two fixed hair-dryer stands, mirrored so each team has one on its side.
+  const dryers = [
+    { x: 356 * s, y: 703 * s },
+    { x: width - 356 * s, y: 703 * s },
+  ];
+  for (const d of dryers) place('dryer-stand', d.x, d.y, BATH.dryerStandSize, BATH.dryerStandSize);
   const spawns = [
     [295, 350],
     [420, 230],
@@ -485,10 +492,7 @@ function bathroom(size: ArenaMap['size']): ArenaMap {
         { x: 266, y: 487 * s },
         { x: width - 283, y: 224 },
       ],
-      dryers: [
-        { x: 356 * s, y: 703 * s },
-        { x: 847 * s, y: 365 * s },
-      ],
+      dryers,
     },
   };
 }
@@ -1426,6 +1430,20 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
         },
       ];
 
+  // Slow solo route to the canopy: one centered vine ladder on the North Grand Treehouse's front lip.
+  const northDeck = obstacles.find((o) => o.prop === 'treehouse-north')!;
+  const deckFront = northDeck.y + northDeck.h;
+  const ladders: NonNullable<ArenaMap['treehouse']>['ladders'] = [
+    {
+      id: 'vine-ladder-north',
+      base: { x: cx, y: deckFront + 34 },
+      hang: { x: cx, y: deckFront + 12 },
+      top: { x: cx, y: deckFront - 36 },
+      topZ: canopyZ,
+      faceAngle: -Math.PI / 2,
+    },
+  ];
+
   const spawns = (medium
     ? [[296, 780], [486, 774], [292, 474], [558, 412], [628, 998]]
     : [[220, 560], [378, 566], [216, 336], [452, 278], [418, 704]]
@@ -1445,6 +1463,7 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     treehouse: {
       seesaws,
       bridges,
+      ladders,
       canopyZ,
     },
   };

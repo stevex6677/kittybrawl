@@ -1,4 +1,4 @@
-import { BATH, bathState, updateBath, slippery, slideOnTile, dropDryer, waterCharge } from './bathroom';
+import { BATH, bathState, updateBath, slippery, slideOnTile, soakBath, waterCharge } from './bathroom';
 import {
   BACKYARD,
   backyardWetState,
@@ -46,6 +46,8 @@ import {
   TREEHOUSE,
   createSeesawsForArena,
   getSeesawSupportZ,
+  ladderClimbZ,
+  ladderNear,
   playerTreehouseState,
   updateTreehouseSeesaws,
   type SeesawEntity,
@@ -53,7 +55,7 @@ import {
 import {
   CAN_DAMAGE_MULT, CAN_EAT_DURATION, CAN_EAT_ENERGY,
   CAN_KNOCKBACK, CAN_OPENED_LIFETIME, CAN_REFILL_TIME,
-  canMeleeItem, CARRY_SPEED, DISH_DAMAGE_MULT, DISH_REFILL_TIME, dishGuide, flyKitchenItem, heldDish,
+  canMeleeItem, CARRY_SPEED, DISH_DAMAGE_MULT, DISH_REFILL_TIME, RACK_RESTOCK_INTERVAL, dishGuide, flyKitchenItem, heldDish,
   itemFlightTime, itemImpactRadius, itemRangeMult, kitchenItemsFor, nearestKitchenItem, nearestOpenedCan, PAN_DAMAGE, PAN_REACH_BONUS,
   PILLOW_ARC_BONUS_DEG, PILLOW_CARRY_SPEED, PILLOW_IMPACT_RADIUS, PILLOW_MELEE_DAMAGE, PILLOW_MELEE_KNOCKBACK_MULT,
   PILLOW_REACH_BONUS, PILLOW_RETURN_TIME, PILLOW_THROW_DAMAGE_MULT, PILLOW_THROW_KNOCKBACK,
@@ -183,7 +185,6 @@ export interface SoundHooks {
   onWaterReady?: (ev: SoundEvent) => void;
   onWaterRefill?: (ev: SoundEvent) => void;
   onDryerFluff?: (ev: SoundEvent) => void;
-  onDryerDrop?: (ev: SoundEvent, depleted: boolean) => void;
   onSpringBounce?: (ev: SoundEvent) => void;
   /** A spent spring drops to the floor */
   onSpringFlop?: (ev: SoundEvent) => void;
@@ -539,6 +540,10 @@ export class GameEngine {
   public kitchenItems: KitchenItem[] = [];
   /** Seconds elapsed since each playground trampoline's last bounce (drives elastic 3D rebound). */
   public trampolineBounceAge = new Map<string, number>();
+  /** Seconds until the next sink-rack plate restocks (null when the rack isn't restocking). */
+  public rackRestockTimer: number | null = null;
+  /** Plates still to restock in the current batch. */
+  private rackRestockLeft = 0;
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
@@ -1250,6 +1255,8 @@ export class GameEngine {
     this.boxes = [];
     this.pushableProps = [];
     this.kitchenItems = kitchenItemsFor(this.arena);
+    this.rackRestockLeft = 0;
+    this.rackRestockTimer = null;
     this.trampolineBounceAge.clear();
     this.tomes = [];
     this.buffPickupEvents = [];
@@ -1509,7 +1516,6 @@ export class GameEngine {
         this.arena,
         this.players,
         dt,
-        isPlantedNow,
         (victim, source, amount) => {
           if (source && this.areEnemies(source, victim)) {
             // Continuous damage uses Nine Lives mitigation without triggering a new impact each frame.
@@ -1522,7 +1528,6 @@ export class GameEngine {
         {
           onRefill: (p) => this.sounds.onWaterRefill?.(this.soundAt(p.pos, p)),
           onFluff: (p) => this.sounds.onDryerFluff?.(this.soundAt(p.pos, p)),
-          onDryerDepleted: (p) => this.sounds.onDryerDrop?.(this.soundAt(p.pos, p), true),
         }
       );
       // Refilling the second cell while already aiming can also complete a charge.
@@ -1626,8 +1631,8 @@ export class GameEngine {
     // 3. Player vs Arena Obstacle collisions (height-aware for jumpable furniture)
     for (const p of this.players) {
       if (p.hp <= 0) continue;
-      if (p.tunnelState || p.treehouse?.onSeesawSwing) {
-        // Cats zipping inside a plush tunnel or riding a seesaw lever swing are driven directly by the mechanism
+      if (p.tunnelState || p.treehouse?.onSeesawSwing || p.treehouse?.climb) {
+        // Cats zipping inside a plush tunnel, riding a seesaw lever swing or climbing a vine ladder are driven directly by the mechanism
         continue;
       }
       if (this.arena.waterpark && p.waterpark) {
@@ -2008,7 +2013,6 @@ export class GameEngine {
               wp.seat = null;
             }
           }
-          if (p.kitchenItem?.kind === 'dryer') dropDryer(this.arena,p,p.kitchenItem);
           if (p.kitchenItem) {
             if (p.kitchenItem.kind === 'can' && p.kitchenItem.foodAmount > 0.12 && !outsideArena(this.arena, p.pos)) {
               const can = p.kitchenItem;
@@ -2246,6 +2250,11 @@ export class GameEngine {
     if (p.treehouse?.onSeesawSwing) {
       return;
     }
+    // Slow vine-ladder climb up to the canopy (Dash lets go)
+    if (p.treehouse?.climb) {
+      this.advanceLadderClimb(p, frame, dt);
+      return;
+    }
 
     // Advance melee strike lifecycle (windup -> active -> idle)
     if (p.meleePhase === 'windup') {
@@ -2332,21 +2341,6 @@ export class GameEngine {
       } else {
         frame = { ...frame, meleePressed: false, meleeHeld: false };
       }
-    } else if (p.kitchenItem?.kind === 'dryer') {
-      const dryer = p.kitchenItem;
-      dryer.blow = undefined;
-      if (!rawFrame.meleeHeld) dryer.waitForRelease = false;
-      if (frame.dartPressed && !chaseFrame) {
-        dropDryer(this.arena, p, dryer);
-        this.sounds.onDryerDrop?.(this.soundAt(p.pos, p), false);
-      } else if (!dryer.waitForRelease && frame.meleeHeld && !chaseFrame && p.hitstunTimer <= 0) {
-        const dir = frame.directMoveVector ?? frame.aimVector;
-        const outward = dir && Math.hypot(dir.x, dir.y) >= BATH.deadzone;
-        dryer.blow = outward ? 'out' : 'self';
-        if (outward) p.facingAngle = Math.atan2(dir.y, dir.x);
-        frame = { ...frame, directMoveVector: null, aimVector: null, dashPressed: false, angularVelocity: 0 };
-      }
-      frame = { ...frame, meleePressed: false, meleeHeld: false, dartPressed: false, dartHeld: false };
     } else if (p.kitchenItem && (!canMeleeItem(p.kitchenItem.kind) || p.kitchenItem.state === 'windup')) {
       // Both paws are occupied. Paw cannot attack or interrupt a dish aim.
       frame = { ...frame, meleePressed: false, meleeHeld: false };
@@ -2461,6 +2455,21 @@ export class GameEngine {
       x: Math.cos(p.facingAngle),
       y: Math.sin(p.facingAngle),
     };
+    // Treehouse Park: Jump at the foot of a vine ladder starts the slow climb to the canopy.
+    if (
+      this.arena.treehouse &&
+      skill.jump &&
+      !casting &&
+      !p.skillActive &&
+      p.kitchenItem?.state !== 'windup' &&
+      p.bunnyGrabbedBy === null &&
+      p.jumpCooldownTimer <= 0 &&
+      (p.jumpPhase === 'grounded' || p.jumpPhase === 'land') &&
+      p.z <= 6 &&
+      this.tryStartLadderClimb(p, jumpAimDir)
+    ) {
+      return;
+    }
     const jumpTarget =
       !casting &&
       p.kitchenItem?.state !== 'windup' &&
@@ -2528,7 +2537,7 @@ export class GameEngine {
     const pan = p.kitchenItem?.kind === 'pan';
     // springInput consumes the hold on release. Only a valid aimed throw can spend it.
     const charged = waterCharge(p) === 1;
-    const spring = this.springInput(p, frame, dt, rangedBlocked || pan || p.kitchenItem?.kind === 'dryer');
+    const spring = this.springInput(p, frame, dt, rangedBlocked || pan);
     // Manual snowball packing in Snowy Backyard: holding Spring with neutral stick on snow packs +1 every 0.55s up to 5!
     if (p.snowBackyard) {
       const sb = p.snowBackyard;
@@ -3228,7 +3237,7 @@ export class GameEngine {
       p.jumpVaultHeight = 0;
     }
 
-    // Passive motion (including dryer recoil) has no walking stride. Keep the
+    // Passive motion (sliding on wet tiles) has no walking stride. Keep the
     // actual velocity for collisions, the camera, and water trails.
     if (p.bath) {
       const move = frame.directMoveVector;
@@ -3775,6 +3784,100 @@ export class GameEngine {
       this.spawnBurstParticles(exitMouth, '#ffe896', 10, 155, exitZ + 10);
       this.spawnBurstParticles(exitMouth, '#ffffff', 6, 110, exitZ + 8);
     }
+  }
+
+  /** Starts a vine-ladder climb if `p` stands at a free ladder foot and isn't aiming away from it. */
+  private tryStartLadderClimb(p: PlayerState, aim: Vec2): boolean {
+    const ladder = ladderNear(this.arena, p.pos);
+    if (!ladder || !p.treehouse) return false;
+    if (this.players.some((o) => o !== p && o.hp > 0 && o.treehouse?.climb?.ladderId === ladder.id)) return false;
+    const tx = ladder.hang.x - p.pos.x;
+    const ty = ladder.hang.y - p.pos.y;
+    const td = Math.hypot(tx, ty);
+    const ad = Math.hypot(aim.x, aim.y);
+    if (td > 1 && ad > 1e-3 && (aim.x * tx + aim.y * ty) / (td * ad) < -0.3) return false;
+
+    p.treehouse.climb = { ladderId: ladder.id, progress: 0, startPos: { x: p.pos.x, y: p.pos.y } };
+    p.jumpCooldownTimer = this.config.jumpCooldown;
+    p.dashTimer = 0;
+    p.springHoldTime = 0;
+    p.springAim = null;
+    p.isEating = false;
+    p.eatingCan = false;
+    this.stopHealing(p);
+    this.clearAimState(p);
+    this.sounds.onJump?.(this.soundAt(p.pos, p));
+    return true;
+  }
+
+  /** Advances a slow vine-ladder climb; Dash lets go, finishing steps the cat onto the canopy deck. */
+  private advanceLadderClimb(p: PlayerState, frame: PlayerControlFrame, dt: number): void {
+    const th = p.treehouse!;
+    const climb = th.climb!;
+    const ladder = this.arena.treehouse?.ladders.find((l) => l.id === climb.ladderId);
+    if (!ladder) {
+      th.climb = null;
+      return;
+    }
+    if (frame.dashPressed) {
+      this.dropOffLadder(p);
+      return;
+    }
+    climb.progress = Math.min(1, climb.progress + dt / TREEHOUSE.ladderClimbTime);
+    const mount = Math.min(1, climb.progress / TREEHOUSE.ladderMountFrac);
+    p.pos.x = climb.startPos.x + (ladder.hang.x - climb.startPos.x) * mount;
+    p.pos.y = climb.startPos.y + (ladder.hang.y - climb.startPos.y) * mount;
+    p.z = ladderClimbZ(ladder, climb.progress);
+    p.groundZ = p.z;
+    p.vz = 0;
+    p.jumpPhase = 'grounded';
+    p.vel.x = p.vel.y = 0;
+    p.selfVel.x = p.selfVel.y = 0;
+    p.knockbackVel.x = p.knockbackVel.y = 0;
+    p.facingAngle = ladder.faceAngle;
+    p.isEating = false;
+    this.stopHealing(p);
+
+    if (climb.progress >= 1) {
+      th.climb = null;
+      p.pos.x = ladder.top.x;
+      p.pos.y = ladder.top.y;
+      p.z = ladder.topZ;
+      p.groundZ = ladder.topZ;
+      p.jumpPhase = 'land';
+      p.jumpLandTimer = JUMP_LAND_DURATION;
+      th.wasAirborne = false;
+      th.airborneFromZ = ladder.topZ;
+      th.peakZ = ladder.topZ;
+      this.sounds.onLand?.(this.soundAt(p.pos, p), true);
+      this.spawnBurstParticles(p.pos, '#b7e48a', 8, 120, ladder.topZ + 6);
+    }
+  }
+
+  /** Lets go of (or gets knocked off) a vine ladder: the cat drops back to the meadow below. */
+  private dropOffLadder(p: PlayerState): void {
+    const th = p.treehouse;
+    const climb = th?.climb;
+    if (!th || !climb) return;
+    const ladder = this.arena.treehouse?.ladders.find((l) => l.id === climb.ladderId);
+    th.climb = null;
+    const away = (ladder?.faceAngle ?? p.facingAngle) + Math.PI;
+    const push = TREEHOUSE.ladderDropPush;
+    p.jumpPhase = 'airborne';
+    p.vz = 0;
+    p.groundZ = 0;
+    p.jumpAirDuration = 0;
+    p.jumpAirElapsed = 0;
+    p.jumpAirGravity = 0;
+    p.jumpVaultHeight = 0;
+    p.jumpAirVel = { x: 0, y: 0 };
+    p.selfVel.x = Math.cos(away) * push;
+    p.selfVel.y = Math.sin(away) * push;
+    p.vel.x = p.selfVel.x;
+    p.vel.y = p.selfVel.y;
+    th.wasAirborne = true;
+    th.airborneFromZ = 0;
+    th.peakZ = p.z;
   }
 
   /**
@@ -4664,7 +4767,7 @@ export class GameEngine {
     if (!item) return false;
     // After a northward jump, face back into the kitchen for a tap throw.
     if (item.rackAccess && Math.sin(p.facingAngle) < -0.5) p.facingAngle = Math.PI / 2;
-    if (item.kind === 'dryer' || item.kind === 'can') item.waitForRelease = held;
+    if (item.kind === 'can') item.waitForRelease = held;
     p.kitchenItem = item;
     item.owner = p.id;
     item.state = 'held';
@@ -4767,7 +4870,31 @@ export class GameEngine {
     }
   }
 
+  /**
+   * The sink rack waits until all of its plates are gone, then restocks one plate every
+   * RACK_RESTOCK_INTERVAL seconds until a full rack's worth has come back.
+   */
+  private updatePlateRack(dt: number): void {
+    const rack = this.kitchenItems.filter((i) => i.rackAccess);
+    if (rack.length === 0) return;
+    if (this.rackRestockLeft <= 0) {
+      if (!rack.every((i) => i.state === 'broken')) {
+        this.rackRestockTimer = null;
+        return;
+      }
+      this.rackRestockLeft = rack.length;
+      this.rackRestockTimer = RACK_RESTOCK_INTERVAL;
+    }
+    this.rackRestockTimer = (this.rackRestockTimer ?? RACK_RESTOCK_INTERVAL) - dt;
+    if (this.rackRestockTimer > 0) return;
+    const slot = rack.find((i) => i.state === 'broken');
+    if (slot) resetKitchenItem(slot);
+    this.rackRestockLeft--;
+    this.rackRestockTimer = this.rackRestockLeft > 0 ? RACK_RESTOCK_INTERVAL : null;
+  }
+
   private updateKitchenItems(dt: number): void {
+    this.updatePlateRack(dt);
     for (const item of this.kitchenItems) {
       item.age += dt;
       if (item.puffAge !== undefined) {
@@ -4775,7 +4902,9 @@ export class GameEngine {
         if (item.puffAge > 1.0) item.puffAge = undefined;
       }
       if (item.state === 'broken') {
-        const refill = item.kind === 'dryer' ? BATH.respawn : item.kind === 'can' ? CAN_REFILL_TIME : DISH_REFILL_TIME;
+        // Sink-rack plates restock as a batch in updatePlateRack.
+        if (item.rackAccess) continue;
+        const refill = item.kind === 'can' ? CAN_REFILL_TIME : DISH_REFILL_TIME;
         if (item.age >= refill) resetKitchenItem(item);
         continue;
       }
@@ -4797,8 +4926,6 @@ export class GameEngine {
         }
         continue;
       }
-      // Held dryers resolve battery drain in updateBath and drop during KO cleanup.
-      if (item.kind === 'dryer') continue;
       const owner = this.players[item.owner!];
       let flightTime = dt;
       if (item.state === 'held' || item.state === 'windup') {
@@ -4935,7 +5062,7 @@ export class GameEngine {
   }
 
   /** Full melee arc (radians) */
-  private meleeArcOf(p: PlayerState): number {
+  public meleeArcOf(p: PlayerState): number {
     const deg = this.isScratcherSwinger(p)
       ? Math.max(this.config.meleeAngle, SCRATCHER_RAMPAGE.swingAngle)
       : this.config.meleeAngle + (this.swingsPillow(p) ? PILLOW_ARC_BONUS_DEG : 0);
@@ -7926,6 +8053,8 @@ export class GameEngine {
   ): void {
     // Cats zipped safely inside a plush cat tunnel dodge incoming hits!
     if (target.tunnelState) return;
+    // Any real hit knocks a climbing cat off its vine ladder.
+    if (target.treehouse?.climb && damage > 0) this.dropOffLadder(target);
     // Attribute snow-cold KOs to recent enemy attackers & interrupt active snowball packing on hit.
     if (target.snowBackyard) {
       target.snowBackyard.packing = false;
@@ -8512,10 +8641,7 @@ export class GameEngine {
               ? 145
               : 210;
           if (victim.bath) {
-            victim.bath.source = dart.ownerId;
-            const layers = dart.powerShot ? BATH.power.wet : 1;
-            victim.bath.wet = Math.min(BATH.wetDamage.length - 1, victim.bath.wet + layers);
-            victim.bath.remaining = BATH.wetDuration;
+            soakBath(victim, dart.powerShot ? BATH.power.wet : 1, dart.ownerId);
             this.spawnBurstParticles(dart.pos, dart.color, dart.powerShot ? 32 : 18, dart.powerShot ? 295 : 210, dart.z);
             if (dart.powerShot) this.spawnBurstParticles(dart.pos, '#ddffff', 12, 205, dart.z);
           } else if (dart.snowball) {

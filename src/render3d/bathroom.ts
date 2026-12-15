@@ -95,6 +95,26 @@ function tiles(arena: ArenaMap) {
     g.strokeStyle = '#efffff';
     g.stroke();
   }
+  // Warm-air circle under each fixed dryer stand: dashed amber rim so it reads apart from the blue refill rings.
+  for (const { x, y } of arena.bath!.dryers) {
+    const r = BATH.dryerRadius;
+    const warm = g.createRadialGradient(x, y, 0, x, y, r);
+    warm.addColorStop(0, '#ffb45a99');
+    warm.addColorStop(0.6, '#ffc98055');
+    warm.addColorStop(1, '#ff9a3d88');
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fillStyle = warm;
+    g.fill();
+    g.lineWidth = 6;
+    g.strokeStyle = '#d9652a';
+    g.setLineDash([18, 10]);
+    g.stroke();
+    g.lineWidth = 2.5;
+    g.strokeStyle = '#fff3dc';
+    g.stroke();
+    g.setLineDash([]);
+  }
   const edge = WALL_THICKNESS;
   for (const x of [edge, w - edge]) {
     rect('#25616a', x - 5, LIVING_OPENING, 10, h - LIVING_OPENING - edge);
@@ -302,6 +322,20 @@ class BathFurniture extends Furniture {
           for (let i = -1; i <= 1; i++)
             this.soft([mint, coral, cream][i + 1], x + i * 26, 64, z, 31, 13, 69).y = i * 0.3;
           break;
+        case 'dryer-stand': {
+          // Salon-style hood dryer on a chrome pole; warm air pours down around it.
+          this.round(cream, x, 3, z, 46, 6, 46);
+          this.round(coral, x, 7, z, 34, 3, 34);
+          finish(chrome, x, 40, z, 6, 66, 6);
+          this.round(cream, x, 72, z, 60, 4, 60);
+          this.round(ink, x, 70.5, z, 46, 1, 46);
+          this.part('bowl', coral, x, 84, z, 58, 22, 58).x = Math.PI;
+          this.ball(coral, x, 95, z, 34, 12, 34);
+          this.round(lemon, x, 101, z, 10, 4, 10);
+          for (const a of [0, Math.PI / 2, Math.PI, -Math.PI / 2])
+            this.soft(lemon, x + Math.cos(a) * 29, 80, z + Math.sin(a) * 29, 5, 6, 5);
+          break;
+        }
         case 'bench':
           for (const dx of [-65, 65]) this.soft(honey, x + dx, 20, z, 18, 40, 78);
           for (const dz of [-32, -11, 11, 32]) this.soft(0xf4bb77, x, 40, z + dz, 172, 10, 20);

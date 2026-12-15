@@ -155,7 +155,7 @@ try {
     p.backyard.remaining = BACKYARD.wetDuration;
     const hpAtStart = p.hp;
     step(60);
-    const expectedDmg = p.maxHp * BATH.wetDamage[3] * 1.0;
+    const expectedDmg = p.maxHp * BACKYARD.wetDamage[3] * 1.0;
     assert.ok(
       Math.abs((hpAtStart - p.hp) - expectedDmg) < 0.25,
       `Wetness DoT matches Bathroom rate (${(hpAtStart - p.hp).toFixed(2)} vs ${expectedDmg.toFixed(2)})`
