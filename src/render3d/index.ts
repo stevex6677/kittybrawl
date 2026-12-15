@@ -28,6 +28,7 @@ import {
   Render3DStats,
 } from './prefs';
 import { PropsAndVfx3D } from './props3d';
+import type { KayakPaddleGripWorld } from './waterparkEffects';
 import { GpuAmbientMotes3D, IArenaScene3D } from './sceneBase3d';
 import { createFurNoiseTexture, createSoftShadowTexture } from './textures';
 
@@ -56,6 +57,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly rampageSlam: RampageSlam3D;
   private readonly laserPointer: LaserPointer3D;
   private readonly gripScratch: THREE.Vector3[] = [];
+  private readonly paddleGripScratch: KayakPaddleGripWorld[] = [];
   private readonly bunnyKick: BunnyKick3D;
   private readonly zoomiesYowl: ZoomiesYowl3D;
   private readonly spaceHeaters: SpaceHeater3D;
@@ -356,6 +358,13 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       cat.setShellCount(spec.shells, useAlphaToCov);
       this.cats.push(cat);
       this.gripScratch.push(new THREE.Vector3());
+      this.paddleGripScratch.push({
+        left: new THREE.Vector3(),
+        right: new THREE.Vector3(),
+        valid: false,
+        gunPos: new THREE.Vector3(),
+        gunValid: false,
+      });
       this.scene.add(cat.root);
     }
     for (let i = 0; i < this.cats.length; i++) {
@@ -433,6 +442,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       scratchInfos.push(cat.getScratchInfo());
       throwInfos.push(cat.getThrowInfo());
       grips.push(cat.getLaserGripWorld(this.gripScratch[i]));
+      const pg = this.paddleGripScratch[i];
+      pg.valid = cat.getPaddleGripWorld(pg.left, pg.right);
+      pg.gunValid = cat.getGunGripWorld(pg.gunPos);
       sitAmounts.push(cat.getSitAmount());
     }
 
@@ -444,7 +456,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       throwInfos,
       (soakedPlayerId) => {
         this.cats[soakedPlayerId]?.markSoaked(2.2);
-      }
+      },
+      this.paddleGripScratch
     );
     this.hairballStorm.update(engine, simDt, this.time);
     this.scarePee.update(engine, simDt, this.time);

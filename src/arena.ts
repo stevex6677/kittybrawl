@@ -142,6 +142,7 @@ export const ARENA_MAPS: ArenaMap[] = [
   bedroom('small'),
   playground('small'),
   backyard('small'),
+  waterpark('small'),
   treehouse('small'),
 ];
 
@@ -860,6 +861,177 @@ function backyard(size: ArenaMap['size']): ArenaMap {
   };
 }
 
+function waterpark(size: ArenaMap['size']): ArenaMap {
+  const medium = size === 'medium';
+  // Water Park uses expanded open-sea dimensions for sleek tandem kayaks:
+  // - Small area == other arenas' Medium area (2x base -> linear scale sqrt(2))
+  // - Medium area == 1.5x other arenas' Medium area (3x base -> linear scale sqrt(3))
+  const scale = medium ? Math.sqrt(3) : Math.SQRT2;
+  const width = ARENA_WIDTH * scale;
+  const height = ARENA_HEIGHT * scale;
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  const inset = WALL_THICKNESS;
+  const outer = inset - RUNOFF;
+  const span = width - 2 * outer;
+
+  // Four-sided open-water buoy perimeter: hard invisible stops sit outside the buoy rope
+  // so boats can visibly cross the floating buoy line and suffer out-of-bounds HP drain.
+  const obstacles: RectObstacle[] = [
+    { x: outer, y: -RUNOFF - 80, w: span, h: 120, kind: 'wall' },
+    { x: outer, y: height - inset + RUNOFF, w: span, h: 140, kind: 'wall' },
+    { x: outer - 140, y: -RUNOFF - 80, w: 140, h: height + RUNOFF * 2 + 220, kind: 'wall' },
+    { x: width - outer, y: -RUNOFF - 80, w: 140, h: height + RUNOFF * 2 + 220, kind: 'wall' },
+  ];
+
+  function placeRound(prop: string, x: number, y: number, r: number) {
+    obstacles.push({
+      prop,
+      shape: 'ellipse',
+      x: x - r,
+      y: y - r,
+      w: r * 2,
+      h: r * 2,
+      kind: 'pillar',
+      jumpable: false,
+    });
+  }
+
+  function placeWall(x: number, y: number, w: number, h: number) {
+    obstacles.push({
+      prop: 'sea-wall',
+      x,
+      y,
+      w,
+      h,
+      kind: 'wall',
+      jumpable: false,
+    });
+  }
+
+  // Long coastal stone breakwater walls + channel buoys (NO landable islands; every lane >= 200px!):
+  // - Small: Central vertical breakwater spine (62x280) + 4 long horizontal wing breakwaters (240x56) + 2 approach buoys
+  // - Medium: 3-tier harbor depth — central spine (64x340) + 2 mid-wing baffles (58x210) + 4 long horizontal walls (300x60) + 2 strait buoys
+  if (!medium) {
+    // Centerpiece vertical reef breakwater wall (splits mid-lane for peek/kite depth!)
+    placeWall(cx - 31, cy - 140, 62, 280);
+    // Four long horizontal wing breakwaters (create north/south outer flank trenches & sheltered firing corridors!)
+    placeWall(430, 255, 240, 56);
+    placeWall(width - 670, 255, 240, 56);
+    placeWall(430, height - 311, 240, 56);
+    placeWall(width - 670, height - 311, 240, 56);
+    // Two maritime channel buoys framing dock approaches
+    placeRound('sea-buoy', 485, cy, 32);
+    placeRound('sea-buoy', width - 485, cy, 32);
+  } else {
+    // Centerpiece long vertical reef breakwater wall
+    placeWall(cx - 32, cy - 170, 64, 340);
+    // Mid-wing vertical baffle walls (true multi-layer left-to-right naval depth!)
+    placeWall(531, cy - 105, 58, 210);
+    placeWall(width - 589, cy - 105, 58, 210);
+    // Four long horizontal wing breakwaters (300px long!)
+    placeWall(475, 280, 300, 60);
+    placeWall(width - 775, 280, 300, 60);
+    placeWall(475, height - 340, 300, 60);
+    placeWall(width - 775, height - 340, 300, 60);
+    // Two central strait bell buoys
+    placeRound('sea-buoy', cx, 310, 34);
+    placeRound('sea-buoy', cx, height - 310, 34);
+  }
+
+  // Left & Right disconnected starting wooden docks (the ONLY walkable land on the map!)
+  const dockW = medium ? 160 : 148;
+  const dockH = medium ? 660 : 560;
+  const dockY = cy - dockH * 0.5;
+  const leftDockX = inset + 6;
+  const rightDockX = width - inset - 6 - dockW;
+
+  const docks: [
+    import('./waterpark').DockZone,
+    import('./waterpark').DockZone,
+  ] = [
+    {
+      side: 0,
+      x: leftDockX,
+      y: dockY,
+      w: dockW,
+      h: dockH,
+      surfaceHeight: 16,
+      waterEdgeX: leftDockX + dockW,
+      outAngle: 0,
+    },
+    {
+      side: 1,
+      x: rightDockX,
+      y: dockY,
+      w: dockW,
+      h: dockH,
+      surfaceHeight: 16,
+      waterEdgeX: rightDockX,
+      outAngle: Math.PI,
+    },
+  ];
+
+  // Stagger X slightly (by 2px) so getRoundSpawns()'s X-sort picks the centered slots first in 1v1/2v2/3v3!
+  const leftSlots: [number, number][] = medium
+    ? [
+        [leftDockX + 74, cy],
+        [leftDockX + 76, cy - 122],
+        [leftDockX + 78, cy + 122],
+        [leftDockX + 80, cy - 244],
+        [leftDockX + 82, cy + 244],
+      ]
+    : [
+        [leftDockX + 68, cy],
+        [leftDockX + 70, cy - 104],
+        [leftDockX + 72, cy + 104],
+        [leftDockX + 74, cy - 208],
+        [leftDockX + 76, cy + 208],
+      ];
+
+  const spawns = leftSlots.flatMap(([x, y]) => [
+    { x, y },
+    { x: width - x, y },
+  ]);
+
+  // Contested open-water pockets framed by the breakwater walls (clear of every wall!)
+  const schoolSpots: Vec2[] = medium
+    ? [
+        { x: cx, y: 455 },
+        { x: cx, y: height - 455 },
+        { x: cx - 235, y: cy },
+        { x: cx + 235, y: cy },
+        { x: cx, y: 155 },
+        { x: cx, y: height - 155 },
+      ]
+    : [
+        { x: cx, y: 315 },
+        { x: cx, y: height - 315 },
+        { x: cx - 180, y: cy },
+        { x: cx + 180, y: cy },
+      ];
+
+  return {
+    id: 'waterpark',
+    name: 'Water Park',
+    openSouth: true,
+    wallFraction: 0,
+    size,
+    width,
+    height,
+    obstacles,
+    spawns,
+    facing: spawns.map((p) => (p.x < cx ? 0 : Math.PI)),
+    // Feeder is replaced by the Automatic Fish School on Water Park (placed off-dock center for fallback refs).
+    feeder: { pos: { x: cx, y: cy }, facingAngle: Math.PI / 2 },
+    waterpark: {
+      docks,
+      schoolSpots,
+      buoyInset: inset,
+    },
+  };
+}
+
 function treehouse(size: ArenaMap['size']): ArenaMap {
   const medium = size === 'medium';
   const scale = medium ? Math.SQRT2 : 1;
@@ -1219,6 +1391,7 @@ const [
   smallBedroom,
   smallPlayground,
   smallBackyard,
+  smallWaterpark,
   smallTreehouse,
 ] = ARENA_MAPS;
 const variants = new Map<string, ArenaMap[]>([
@@ -1228,6 +1401,7 @@ const variants = new Map<string, ArenaMap[]>([
   [smallBedroom.id, [smallBedroom, bedroom('medium')]],
   [smallPlayground.id, [smallPlayground, playground('medium')]],
   [smallBackyard.id, [smallBackyard, backyard('medium')]],
+  [smallWaterpark.id, [smallWaterpark, waterpark('medium')]],
   [smallTreehouse.id, [smallTreehouse, treehouse('medium')]],
 ]);
 
