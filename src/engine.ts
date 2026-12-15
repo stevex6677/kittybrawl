@@ -401,6 +401,8 @@ const DART_RADIUS = 7;
 const DART_CAT_HIT_EXTRA = 4;
 /** Nominal cruising height of a toy spring above the floor or furniture surface */
 export const SPRING_CRUISE_HEIGHT = 16;
+/** Generous vertical speed ceiling so high-ground shots can dive steeply into close enemies */
+const MAX_SPRING_VZ = 8000;
 /** Vertical half-thickness of a flying spring for 3D cat hit detection */
 const SPRING_VERTICAL_HALF_HEIGHT = 5;
 /** Vertical height of a cat's body hurtbox above p.z (matches JUMP_OVER_CAT_CLEARANCE) */
@@ -5629,6 +5631,10 @@ export class GameEngine {
     let distance = Infinity;
     let delta = 0;
     let targetZ: number | null = null;
+    // Close targets directly under/along the shot ray can subtend > 0.45 rad even when the
+    // shot passes straight over their hitbox; lock their height without bending horizontal aim.
+    let rayDistance = Infinity;
+    let rayTargetZ: number | null = null;
     const dish = attacker.kitchenItem !== null && attacker.kitchenItem.kind !== 'pan';
     const maxDistance = dish ? range + attacker.radius + 10 : precision ? range + attacker.radius + 8 : range * 1.15;
     const candidates = (precision || dish) && this.shadowClones.length
@@ -5639,13 +5645,24 @@ export class GameEngine {
       const dx = candidate.pos.x - attacker.pos.x;
       const dy = candidate.pos.y - attacker.pos.y;
       const dist = Math.hypot(dx, dy);
-      if (dist <= 4 || dist > maxDistance) continue;
-      const turn = normalizeAngle(Math.atan2(dy, dx) - baseAngle);
+      if (dist > maxDistance) continue;
+      const directlyUnder = dist <= 4 && Math.abs(candidate.z - attacker.z) > 10;
+      if (dist <= 4 && !directlyUnder) continue;
+      const turn = directlyUnder ? 0 : normalizeAngle(Math.atan2(dy, dx) - baseAngle);
       const diff = Math.abs(turn);
+      const clearLos = directlyUnder || this.hasClearSpringLOS(attacker.pos, candidate.pos);
+      if (!clearLos) continue;
+      const hitWidth = candidate.radius + DART_RADIUS + DART_CAT_HIT_EXTRA;
+      if (
+        (directlyUnder || (diff < Math.PI * 0.5 && dist * Math.sin(diff) <= hitWidth)) &&
+        dist < rayDistance
+      ) {
+        rayDistance = dist;
+        rayTargetZ = candidate.z + SPRING_CRUISE_HEIGHT;
+      }
       // Prefer the closest alignment. Quick throws retain their wider tie tolerance.
       const tolerance = precision ? 0 : 0.05;
       if (diff > bestDiff || (diff >= bestDiff - tolerance && dist >= distance)) continue;
-      if (!this.hasClearSpringLOS(attacker.pos, candidate.pos)) continue;
       bestDiff = diff;
       distance = dist;
       delta = turn;
@@ -5660,6 +5677,10 @@ export class GameEngine {
         ? Math.sign(delta) * Math.min(bestDiff, maxTurn) * Math.min(1, 4 * (1 - bestDiff / cone))
         : delta;
       angle = normalizeAngle(angle + correction);
+    }
+    if (targetZ === null && rayTargetZ !== null) {
+      targetZ = rayTargetZ;
+      distance = rayDistance;
     }
     return { angle, targetZ, distance, cone, delta };
   }
@@ -5685,9 +5706,15 @@ export class GameEngine {
     const startZ = attacker.z + SPRING_CRUISE_HEIGHT;
     let lockedTargetZ = aim.targetZ ?? SPRING_CRUISE_HEIGHT;
     let hasLockedTarget = aim.targetZ !== null;
+    // When throwing sharply up/down at a close rival hugging our ledge, spawn closer to the
+    // thrower so the spring doesn't materialize past their center before it can dive.
+    const effectiveSpawnOffset =
+      hasLockedTarget && Math.abs(lockedTargetZ - startZ) > 16 && aim.distance < spawnOffset + 12
+        ? Math.min(spawnOffset, Math.max(8, aim.distance * 0.45))
+        : spawnOffset;
     let elevationDist = hasLockedTarget
-      ? Math.max(24, aim.distance - spawnOffset)
-      : Math.min(260, range);
+      ? Math.max(8, aim.distance - effectiveSpawnOffset)
+      : Math.min(180, range);
 
     // Only quick throws can snap to a water balloon or breakable box.
     if (
@@ -5725,11 +5752,11 @@ export class GameEngine {
     }
 
     const estTime = Math.max(
-      0.06,
+      0.015,
       elevationDist / Math.max(120, speed)
     );
     const initialVz = hasLockedTarget
-      ? Math.max(-460, Math.min(460, (lockedTargetZ - startZ) / estTime))
+      ? Math.max(-MAX_SPRING_VZ, Math.min(MAX_SPRING_VZ, (lockedTargetZ - startZ) / estTime))
       : 0;
 
     for (let i = 0; i < count; i++) {
@@ -5747,8 +5774,8 @@ export class GameEngine {
       const dirY = Math.sin(angle);
 
       const muzzle = {
-        x: attacker.pos.x + dirX * spawnOffset,
-        y: attacker.pos.y + dirY * spawnOffset,
+        x: attacker.pos.x + dirX * effectiveSpawnOffset,
+        y: attacker.pos.y + dirY * effectiveSpawnOffset,
       };
       // Starting at the nozzle must not let a close shot skip the side of a cabinet.
       if (water && this.arena.obstacles.some(o =>
@@ -5872,17 +5899,25 @@ export class GameEngine {
 
     const grounded =
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land') && Math.abs(p.z - p.groundZ) <= 6;
-    if ((frame.dashPressed && this.canAffordDash(p)) || p.hitstunTimer > 0 || p.dashTimer > 0 || !grounded) {
+    // Allow voluntary Dash to cancel a hold, but never let incoming attacks/hitstun or knockback
+    // interrupt an ult charge once started.
+    if (frame.dashPressed && this.canAffordDash(p)) {
       p.skillPending = false;
       p.skillChargeTimer = 0;
       return idle;
     }
-    if (p.kitchenItem && !canMeleeItem(p.kitchenItem.kind)) return idle;
-    if (frame.jumpPressed && frame.jumpHeld && p.skillMeter >= SKILL_METER_MAX) {
-      p.skillPending = true;
-      p.skillChargeTimer = 0;
+    if (!p.skillPending) {
+      if (!grounded) {
+        p.skillChargeTimer = 0;
+        return idle;
+      }
+      if (p.kitchenItem && !canMeleeItem(p.kitchenItem.kind)) return idle;
+      if (frame.jumpPressed && frame.jumpHeld && p.skillMeter >= SKILL_METER_MAX) {
+        p.skillPending = true;
+        p.skillChargeTimer = 0;
+      }
+      if (!p.skillPending) return idle;
     }
-    if (!p.skillPending) return idle;
     if (!frame.jumpHeld) {
       p.skillPending = false;
       p.skillChargeTimer = 0;
@@ -5946,6 +5981,7 @@ export class GameEngine {
     p.skillMeter = 0;
     p.skillChargeTimer = 0;
     p.skillPending = false;
+    p.hitstunTimer = 0;
     this.stopHealing(p);
     p.isEating = false;
     p.eatingTreatId = null;
@@ -7217,6 +7253,7 @@ export class GameEngine {
         o.laserHookedBy !== null ||
         o.laserImmuneTimer > 0 ||
         o.skillActive !== null ||
+        o.skillPending ||
         o.bunnyGrabbedBy !== null
       ) {
         continue;
@@ -7614,7 +7651,7 @@ export class GameEngine {
       // Check grab once near the target (after 55% flight) or on landing
       if (u >= 0.55) {
         let caught: PlayerState | null = null;
-        if (target && target.hp > 0 && target.bunnyGrabbedBy === null) {
+        if (target && target.hp > 0 && target.bunnyGrabbedBy === null && !target.skillPending) {
           const d = Math.hypot(target.pos.x - p.pos.x, target.pos.y - p.pos.y);
           if (d <= B.grabDist + target.radius * 0.45 && Math.abs(target.z - p.z) <= B.grabVerticalTol) {
             caught = target;
@@ -7623,7 +7660,7 @@ export class GameEngine {
         // Also allow opportunistic grab of any enemy right at the landing spot
         if (!caught && u >= 0.9) {
           for (const o of this.players) {
-            if (o === p || !this.areEnemies(p, o) || o.hp <= 0 || o.bunnyGrabbedBy !== null) continue;
+            if (o === p || !this.areEnemies(p, o) || o.hp <= 0 || o.bunnyGrabbedBy !== null || o.skillPending) continue;
             if (o.skillActive === 'bunny-kick' && (o.bunnyKickPhase === 'kick' || o.bunnyKickPhase === 'launch')) continue;
             const d = Math.hypot(o.pos.x - p.pos.x, o.pos.y - p.pos.y);
             if (d <= B.grabDist && Math.abs(o.z - p.z) <= B.grabVerticalTol) {
@@ -8312,12 +8349,13 @@ export class GameEngine {
   private steerQuickThrow(
     shot: Pick<DartProjectile, 'angle' | 'pos' | 'z' | 'homingTurnedRad'>,
     owner: PlayerState | undefined, range: number, dt: number
-  ): boolean {
+  ): PlayerState | null {
     const rate = Math.max(0, this.config.dartHomingTurnRate) * Math.PI / 180;
     const remaining = SPRING_HOMING_MAX_BEND_RAD - shot.homingTurnedRad;
-    if (!rate || remaining <= 0 || range <= 0) return false;
+    if (!rate || remaining <= 0 || range <= 0) return null;
 
     let turn = Infinity;
+    let bestCat: PlayerState | null = null;
     const consider = (cat: PlayerState) => {
       if (cat.hp <= 0 || (owner && !this.areEnemies(owner, cat))) return;
       if (cat.jumpPhase === 'airborne' && cat.z + CAT_AIRBORNE_PAW_TUCK > shot.z + SPRING_VERTICAL_HALF_HEIGHT + 4) return;
@@ -8326,17 +8364,20 @@ export class GameEngine {
       if (distance <= 14 || distance > range) return;
       const diff = normalizeAngle(Math.atan2(dy, dx) - shot.angle);
       if (Math.abs(diff) <= SPRING_HOMING_CONE_RAD && Math.abs(diff) < Math.abs(turn) &&
-          this.hasClearSpringLOS(shot.pos, cat.pos)) turn = diff;
+          this.hasClearSpringLOS(shot.pos, cat.pos)) {
+        turn = diff;
+        bestCat = cat;
+      }
     };
     for (const cat of this.players) consider(cat);
     for (const clone of this.shadowClones) if (clone.alive) consider(clone.state);
-    if (!Number.isFinite(turn) || turn === 0) return false;
+    if (!bestCat || !Number.isFinite(turn) || turn === 0) return null;
 
     const limit = Math.min(rate * dt, remaining);
     const delta = Math.max(-limit, Math.min(limit, turn));
     shot.angle = normalizeAngle(shot.angle + delta);
     shot.homingTurnedRad += Math.abs(delta);
-    return true;
+    return bestCat;
   }
 
   private updateDarts(dt: number): void {
@@ -8421,9 +8462,18 @@ export class GameEngine {
         const owner = this.players[dart.ownerId];
         const dartSpd = Math.hypot(dart.vel.x, dart.vel.y) || 1;
 
-        if (!dart.waterParkJet && !dart.precision && !dart.hasBounced && this.steerQuickThrow(dart, owner, dart.maxRange, subDt)) {
+        const steeredCat =
+          !dart.waterParkJet && !dart.precision && !dart.hasBounced
+            ? this.steerQuickThrow(dart, owner, dart.maxRange, subDt)
+            : null;
+        if (steeredCat) {
           dart.vel.x = Math.cos(dart.angle) * dartSpd;
           dart.vel.y = Math.sin(dart.angle) * dartSpd;
+          if (steeredCat.jumpPhase !== 'airborne') {
+            const dToCat = Math.hypot(steeredCat.pos.x - dart.pos.x, steeredCat.pos.y - dart.pos.y);
+            dart.targetZ = steeredCat.z + SPRING_CRUISE_HEIGHT;
+            dart.elevationDist = Math.min(dart.elevationDist, dart.distanceTraveled + Math.max(8, dToCat));
+          }
         }
 
         const prevX = dart.pos.x;
@@ -8447,22 +8497,41 @@ export class GameEngine {
           break;
         }
 
-        // Smooth 3D elevation: follow launch-locked target height (floor <-> sofa/table),
+        // Smooth 3D elevation: follow launch-locked target height (floor <-> sofa/table/high perch),
         // clear jumpable furniture along the way, and NEVER chase a cat who jumps after launch!
-        const surfaceHere = getJumpableSurfaceAt(this.arena, dart.pos, 4, dart.z + 10);
+        const descending = !dart.hasBounced && dart.targetZ < dart.z - 2;
+        const surfaceHere = getJumpableSurfaceAt(
+          this.arena,
+          dart.pos,
+          this.arena.bath ? 4 : descending ? 0 : 4,
+          dart.z + 10
+        );
         if (this.arena.bath && surfaceHere >= dart.z) {
           dart.alive = false;
           this.spawnBurstParticles(dart.pos,dart.color,12,130,dart.z);
           break;
         }
-        const minClearZ = surfaceHere + SPRING_CRUISE_HEIGHT;
+        const minClearZ = surfaceHere + (descending && surfaceHere > 0 ? 6 : SPRING_CRUISE_HEIGHT);
         const remainingElevDist = dart.elevationDist - dart.distanceTraveled;
 
-        if (!dart.hasBounced && remainingElevDist > 10) {
+        if (!dart.hasBounced && dart.distanceTraveled <= dart.elevationDist + 24) {
           const desiredZ = Math.max(minClearZ, dart.targetZ);
-          const remTime = remainingElevDist / Math.max(120, dartSpd);
-          const reqVz = Math.max(-460, Math.min(460, (desiredZ - dart.z) / remTime));
-          dart.vz += (reqVz - dart.vz) * Math.min(1, subDt * 24);
+          const effRemDist =
+            remainingElevDist > 0
+              ? Math.max(4, remainingElevDist)
+              : Math.max(4, dart.elevationDist + 16 - dart.distanceTraveled);
+          const remTime = Math.max(subDt, effRemDist / Math.max(120, dartSpd));
+          const reqVz = Math.max(
+            -MAX_SPRING_VZ,
+            Math.min(MAX_SPRING_VZ, (desiredZ - dart.z) / remTime)
+          );
+          if (Math.abs(reqVz) > 460 || remainingElevDist <= 10) {
+            // Steep high-to-low / low-to-high shots need immediate vertical response so springs
+            // clearing a high ledge dive cleanly into close enemies instead of sailing overhead.
+            dart.vz = reqVz;
+          } else {
+            dart.vz += (reqVz - dart.vz) * Math.min(1, subDt * 24);
+          }
           dart.z += dart.vz * subDt;
           // Prevent overshooting desiredZ and always lift smoothly over furniture tops
           if (

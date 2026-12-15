@@ -1046,8 +1046,10 @@ export class PropsAndVfx3D {
       let launchStretch = 0;
       let trailScale = 1;
 
-      if (!grounded && !d.hasBounced && d.distanceTraveled < 54 && tInfo?.active) {
-        const u = clamp01(d.distanceTraveled / 54);
+      const blendDist =
+        d.elevationDist > 0 ? Math.min(54, Math.max(16, d.elevationDist * 0.65)) : 54;
+      if (!grounded && !d.hasBounced && d.distanceTraveled < blendDist && tInfo?.active) {
+        const u = clamp01(d.distanceTraveled / blendDist);
         const smooth = u * u * (3 - 2 * u);
         renderX = THREE.MathUtils.lerp(tInfo.pawWorld.x, d.pos.x, smooth);
         renderY = THREE.MathUtils.lerp(
@@ -1068,7 +1070,7 @@ export class PropsAndVfx3D {
           ? grounded
             ? Math.sin(time * 3.5 + d.id) * 0.1
             : 0
-          : Math.max(-0.55, Math.min(0.55, Math.atan2(d.vz, horizSpeed)));
+          : Math.max(-1.15, Math.min(1.15, Math.atan2(d.vz, horizSpeed)));
       slot.bodyGroup.rotation.z = pitch;
 
       const isSnowball = Boolean(d.snowball);
