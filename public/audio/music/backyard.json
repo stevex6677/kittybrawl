@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] sunny breezy gypsy-jazz acoustic guitar strumming with cheeky clarinet pickup and walking upright bass",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "gypsy jazz",
           "acoustic guitar",
@@ -17,7 +17,7 @@
       },
       {
         "text": "[Theme A] clarinet swings a cheerful playful backyard caper melody over acoustic guitar la pompe and brushed snare",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet melody",
           "gypsy swing",
@@ -26,7 +26,7 @@
       },
       {
         "text": "[Theme B] acoustic guitar and pizzicato violin trade brisk playful garden chase licks",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "call and response",
           "acoustic guitar solo",
@@ -35,7 +35,7 @@
       },
       {
         "text": "[Breakdown and return] breezy upright bass walk and guitar chop turnaround leading seamlessly back to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "bass solo",
           "build",
@@ -45,6 +45,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -56,5 +57,5 @@
     ],
     "seed": 8531
   },
-  "generatedAt": "2026-12-15T07:50:40.198Z"
+  "generatedAt": "2026-12-15T08:23:59.605Z"
 }
