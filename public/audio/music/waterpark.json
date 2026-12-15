@@ -1,0 +1,60 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] sunny playful sea-shanty swing with bouncy ukulele strums, cheerful accordion riff and walking bass",
+        "durationMs": 15000,
+        "styles": [
+          "accordion",
+          "ukulele",
+          "sea-shanty swing",
+          "sunny",
+          "mischievous"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet and accordion trade a lively nautical caper melody over bouncy ukulele and light brushes",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet and accordion",
+          "playful nautical jazz",
+          "upbeat"
+        ]
+      },
+      {
+        "text": "[Theme B] ukulele, marimba and pizzicato strings dance in a splashy kayak chase rhythm",
+        "durationMs": 25000,
+        "styles": [
+          "call and response",
+          "marimba",
+          "playful chase"
+        ]
+      },
+      {
+        "text": "[Breakdown and return] bouncy bass and accordion vamp leading seamlessly back to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "bass break",
+          "accordion",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 2186
+  },
+  "generatedAt": "2026-12-15T07:51:26.440Z"
+}

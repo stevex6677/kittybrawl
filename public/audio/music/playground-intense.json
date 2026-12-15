@@ -1,0 +1,61 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] wild cartoon playground big band kicks in with rapid xylophone, full drum kit and punchy brass stabs",
+        "durationMs": 15000,
+        "styles": [
+          "cartoon swing big band",
+          "xylophone",
+          "full drum kit",
+          "brass stabs",
+          "urgent",
+          "exciting"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet and muted trumpet race through the whimsical melody over driving drums and bouncy bass",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet and muted trumpet",
+          "driving swing",
+          "intense"
+        ]
+      },
+      {
+        "text": "[Theme B] frantic playful call and response between brass stabs, xylophone flurries and energetic drum fills",
+        "durationMs": 25000,
+        "styles": [
+          "frantic chase",
+          "brass hits",
+          "drum fills"
+        ]
+      },
+      {
+        "text": "[Climax and return] snappy drum break with triumphant brass hits returning cleanly to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "drum break",
+          "climax",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 1075
+  },
+  "generatedAt": "2026-12-15T07:51:19.447Z"
+}

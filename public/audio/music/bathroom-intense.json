@@ -1,0 +1,61 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] high-energy bubbly funk kicks in with punchy drum kit, slapping bass, clavinet and crisp brass stabs",
+        "durationMs": 15000,
+        "styles": [
+          "high-energy funk",
+          "full drum kit",
+          "brass stabs",
+          "clavinet",
+          "urgent",
+          "mischievous"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet and muted trumpet rip through the slippery funk melody over driving groove and horn punches",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet and muted trumpet",
+          "driving funk",
+          "intense"
+        ]
+      },
+      {
+        "text": "[Theme B] frantic funky call and response between brass hits, clavinet riffs and splashy drum fills",
+        "durationMs": 25000,
+        "styles": [
+          "frantic chase",
+          "horn hits",
+          "drum fills"
+        ]
+      },
+      {
+        "text": "[Climax and return] tight funk drum break with brass shouts leading cleanly back to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "drum break",
+          "climax",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 6314
+  },
+  "generatedAt": "2026-12-15T07:50:17.564Z"
+}

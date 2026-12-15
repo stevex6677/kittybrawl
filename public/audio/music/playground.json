@@ -1,0 +1,60 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] bouncy cartoon toy-shop jazz with cheeky xylophone, bright vibraphone and hopping upright bass",
+        "durationMs": 15000,
+        "styles": [
+          "xylophone",
+          "vibraphone",
+          "playful ragtime swing",
+          "bouncy",
+          "mischievous"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet bounces through a whimsical playground caper melody over nimble piano and brushed drums",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet melody",
+          "cartoon swing",
+          "joyful"
+        ]
+      },
+      {
+        "text": "[Theme B] xylophone, pizzicato strings and clarinet play leapfrog in a cheerful trampoline chase",
+        "durationMs": 25000,
+        "styles": [
+          "call and response",
+          "xylophone",
+          "playful chase"
+        ]
+      },
+      {
+        "text": "[Breakdown and return] bouncy bass and playful woodblock turnaround returning seamlessly to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "bass break",
+          "woodblock",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 1075
+  },
+  "generatedAt": "2026-12-15T07:51:11.643Z"
+}

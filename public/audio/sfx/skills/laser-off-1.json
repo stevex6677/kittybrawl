@@ -1,0 +1,7 @@
+{
+  "source": "ElevenLabs Sound Effects (AI-generated)",
+  "model": "eleven_text_to_sound_v3",
+  "prompt": "A tiny plastic click of a laser pointer turning off with a faint soft electronic power-down blip, close-up, dry studio recording, no background noise, no music",
+  "durationSeconds": 0.5,
+  "generatedAt": "2026-12-15T07:48:13.930Z"
+}

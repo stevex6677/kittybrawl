@@ -128,13 +128,20 @@ export function windBlocked(arena: ArenaMap, from: PlayerState, to: Vec2, z: num
   );
 }
 
+export interface BathCallbacks {
+  onRefill?: (p: PlayerState) => void;
+  onFluff?: (p: PlayerState) => void;
+  onDryerDepleted?: (p: PlayerState) => void;
+}
+
 // Resolve after all inputs so every target gets the same wind exposure regardless of slot order.
 export function updateBath(
   arena: ArenaMap,
   players: PlayerState[],
   dt: number,
   planted: (p: PlayerState) => boolean,
-  damage: (p: PlayerState, owner: PlayerState, amount: number) => void
+  damage: (p: PlayerState, owner: PlayerState, amount: number) => void,
+  cb?: BathCallbacks
 ) {
   const exposure = new Map<PlayerState, number>();
   for (const p of players) {
@@ -178,6 +185,7 @@ export function updateBath(
       d.blow = undefined;
       d.age = 0;
       p.kitchenItem = null;
+      cb?.onDryerDepleted?.(p);
     }
   }
   for (const p of players) {
@@ -195,6 +203,7 @@ export function updateBath(
         p.springs++;
         b.refill = Math.max(0, b.refill - 1);
         p.emptySpringFlashTimer = 0;
+        cb?.onRefill?.(p);
       }
     } else b.refill = 0;
     if (!b.wet) continue;
@@ -204,7 +213,10 @@ export function updateBath(
     if (b.drying >= BATH.dryInterval - 1e-7) {
       b.drying = 0;
       b.wet--;
-      if (!b.wet) b.fluff = BATH.fluffTime;
+      if (!b.wet) {
+        b.fluff = BATH.fluffTime;
+        cb?.onFluff?.(p);
+      }
     }
     if (!b.wet || b.remaining <= 1e-7) {
       b.remaining = b.wet = b.drying = 0;

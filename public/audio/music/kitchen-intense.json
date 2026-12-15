@@ -1,0 +1,61 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] energetic Latin mambo big band kicks in hard with driving timbales, pot-and-pan percussion and muted brass stabs",
+        "durationMs": 15000,
+        "styles": [
+          "Latin mambo big band",
+          "timbales",
+          "brass stabs",
+          "urgent",
+          "exciting",
+          "mischievous"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet and muted trumpet blaze through the sneaky mambo melody over fiery piano montuno and full percussion",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet and muted trumpet",
+          "fiery Latin jazz",
+          "intense"
+        ]
+      },
+      {
+        "text": "[Theme B] frantic call and response between brass hits, marimba and timbale fills, playful kitchen chaos",
+        "durationMs": 25000,
+        "styles": [
+          "frantic chase",
+          "brass hits",
+          "percussion fills"
+        ]
+      },
+      {
+        "text": "[Climax and return] driving drum and cowbell break with brass shouts, snapping cleanly back to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "drum break",
+          "climax",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 5201
+  },
+  "generatedAt": "2026-12-15T07:49:53.580Z"
+}

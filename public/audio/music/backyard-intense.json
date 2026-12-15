@@ -1,0 +1,61 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] fiery upbeat gypsy-jazz swing kicks in hard with fast acoustic guitar, full drum kit and punchy brass stabs",
+        "durationMs": 15000,
+        "styles": [
+          "hot gypsy jazz",
+          "acoustic guitar",
+          "full drum kit",
+          "brass stabs",
+          "urgent",
+          "exciting"
+        ]
+      },
+      {
+        "text": "[Theme A] clarinet and muted trumpet fly through the sunny chase melody over driving rhythm guitar and swinging drums",
+        "durationMs": 25000,
+        "styles": [
+          "clarinet and muted trumpet",
+          "driving swing",
+          "intense"
+        ]
+      },
+      {
+        "text": "[Theme B] frantic cartoon garden showdown between brisk brass hits, acoustic guitar runs and snare fills",
+        "durationMs": 25000,
+        "styles": [
+          "frantic chase",
+          "brass hits",
+          "drum fills"
+        ]
+      },
+      {
+        "text": "[Climax and return] lively drum break with joyous brass shouts returning seamlessly to the intro groove",
+        "durationMs": 25000,
+        "styles": [
+          "drum break",
+          "climax",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 8531
+  },
+  "generatedAt": "2026-12-15T07:50:48.948Z"
+}

@@ -43,29 +43,36 @@ class LoopLane {
 
   private iterate(when: number, fadeIn: number): void {
     if (this.stopped) return;
+    const now = this.ctx.currentTime;
+    // Guard against tab-backgrounding / OS sleep where `when` falls behind currentTime
+    const startAt = when < now ? now + 0.02 : when;
     const { buffer, gain: clipGain } = this.clip;
     const dur = buffer.duration;
     const xfade = Math.min(LOOP_XFADE, dur / 4);
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, when);
-    g.gain.linearRampToValueAtTime(clipGain, when + Math.max(0.01, fadeIn));
-    const end = when + dur;
+    g.gain.setValueAtTime(0.0001, startAt);
+    g.gain.linearRampToValueAtTime(clipGain, startAt + Math.max(0.01, fadeIn));
+    const end = startAt + dur;
     g.gain.setValueAtTime(clipGain, end - xfade);
     g.gain.linearRampToValueAtTime(0.0001, end);
     src.connect(g);
     g.connect(this.out);
-    src.start(when);
+    src.start(startAt);
     src.stop(end + 0.05);
     const voice: Voice = { src, gain: g, end };
     this.voices.push(voice);
     src.onended = () => {
       this.voices = this.voices.filter((v) => v !== voice);
-      g.disconnect();
+      try {
+        g.disconnect();
+      } catch {
+        /* already disconnected */
+      }
     };
     const next = end - xfade;
-    const delayMs = Math.max(0, (next - this.ctx.currentTime - LOOKAHEAD) * 1000);
+    const delayMs = Math.max(50, (next - this.ctx.currentTime - LOOKAHEAD) * 1000);
     this.timer = window.setTimeout(() => this.iterate(next, xfade), delayMs);
   }
 
@@ -73,14 +80,23 @@ class LoopLane {
     const now = this.ctx.currentTime;
     this.out.gain.cancelScheduledValues(now);
     this.out.gain.setValueAtTime(this.out.gain.value, now);
-    this.out.gain.linearRampToValueAtTime(level, now + seconds);
+    if (seconds <= 0.005) {
+      this.out.gain.setValueAtTime(level, now);
+    } else {
+      this.out.gain.linearRampToValueAtTime(level, now + seconds);
+    }
   }
 
   stop(fadeOut: number): void {
+    if (this.stopped) return;
     this.stopped = true;
-    if (this.timer !== null) window.clearTimeout(this.timer);
-    this.setLevel(0, fadeOut);
-    const stopAt = this.ctx.currentTime + fadeOut + 0.05;
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+    const fade = Math.max(0.02, fadeOut);
+    this.setLevel(0, fade);
+    const stopAt = this.ctx.currentTime + fade + 0.05;
     for (const v of this.voices) {
       try {
         v.src.stop(stopAt);
@@ -88,7 +104,13 @@ class LoopLane {
         /* already stopped */
       }
     }
-    window.setTimeout(() => this.out.disconnect(), (fadeOut + 0.2) * 1000);
+    window.setTimeout(() => {
+      try {
+        this.out.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    }, (fade + 0.2) * 1000);
   }
 }
 

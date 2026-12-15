@@ -188,8 +188,8 @@ export class PauseMenu {
       if (e.target === this.root) this.close();
     });
     byId('btn-restart').addEventListener('click', () => {
-      engine.resetRound(false);
       this.close();
+      engine.resetRound(false);
     });
     byId('btn-quit-main').addEventListener('click', () => deps.onQuitToMainMenu?.());
 

@@ -690,7 +690,11 @@ export function dockAsRect(dock: DockZone): RectObstacle {
  * Testing bow, midship, and stern circles produces natural glancing yaw turns off reefs and docks
  * instead of snagging!
  */
-export function resolveKayakEnvironmentCollisions(arena: ArenaMap, kayak: KayakEntity): void {
+export function resolveKayakEnvironmentCollisions(
+  arena: ArenaMap,
+  kayak: KayakEntity,
+  onBump?: (pos: Vec2, impactSpeed: number) => void
+): void {
   const wp = arena.waterpark;
   if (!wp) return;
 
@@ -703,6 +707,8 @@ export function resolveKayakEnvironmentCollisions(arena: ArenaMap, kayak: KayakE
   const spineHalf = WATERPARK.kayak.spineHalf;
   // 5 overlapping circles along the elongated spine (spacing 32.5 < 2*21 = 42) -> 100% solid capsule!
   const sampleOffsets = [0, spineHalf * 0.5, -spineHalf * 0.5, spineHalf, -spineHalf];
+  let maxImpact = 0;
+  let impactPt: Vec2 | null = null;
 
   for (let pass = 0; pass < 3; pass++) {
     let anyHit = false;
@@ -791,6 +797,10 @@ export function resolveKayakEnvironmentCollisions(arena: ArenaMap, kayak: KayakE
         const vpy = kayak.vel.y + kayak.angVel * rx;
         const vn = vpx * nx + vpy * ny;
         if (vn < 0) {
+          if (-vn > maxImpact) {
+            maxImpact = -vn;
+            impactPt = { x: sx, y: sy };
+          }
           // Gentle elastic bounce + glancing yaw torque when bow/stern grazes a reef!
           const restitution = 0.22;
           const jn = -(1 + restitution) * vn;
@@ -810,13 +820,19 @@ export function resolveKayakEnvironmentCollisions(arena: ArenaMap, kayak: KayakE
     }
     if (!anyHit) break;
   }
+  if (impactPt && maxImpact > 85) {
+    onBump?.(impactPt, maxImpact);
+  }
 }
 
 /**
  * Resolves hull-to-hull collisions between pairs of kayaks using capsule closest points
  * and applies realistic linear bounce + angular spin torque!
  */
-export function resolveKayakKayakCollisions(kayaks: KayakEntity[]): void {
+export function resolveKayakKayakCollisions(
+  kayaks: KayakEntity[],
+  onBump?: (pos: Vec2, impactSpeed: number) => void
+): void {
   const r = WATERPARK.kayak.hullRadius;
   const minDist = r * 2;
   const half = WATERPARK.kayak.spineHalf;
@@ -892,6 +908,9 @@ export function resolveKayakKayakCollisions(kayaks: KayakEntity[]): void {
         const imp = -0.62 * vn;
         applyKayakImpulseAtPoint(a, { x: pax, y: pay }, -nx * imp, -ny * imp);
         applyKayakImpulseAtPoint(b, { x: pbx, y: pby }, nx * imp, ny * imp);
+        if (-vn > 75) {
+          onBump?.({ x: (pax + pbx) * 0.5, y: (pay + pby) * 0.5 }, -vn);
+        }
       }
     }
   }

@@ -442,6 +442,592 @@
       "text": "Realistic close-up recording of dry cat food kibble pellets tumbling and scattering piece by piece into a metal stainless steel cat bowl, crisp metallic ping and dry crunchy clatter tapering off at the end, dry indoor studio recording, no background noise, no music",
       "durationSeconds": 1.8,
       "promptInfluence": 0.7
+    },
+    {
+      "id": "sfx/steps/grass-1",
+      "text": "A single soft cat paw step on fresh lawn grass, light leafy pat, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/grass-2",
+      "text": "A single light cat paw step stepping gently on short green backyard grass, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/steps/grass-3",
+      "text": "A single padded cat paw stepping on soft garden grass blades, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/movement/dash-1",
+      "text": "A quick playful cartoon zip whoosh of a small agile cat dashing forward, snappy air burst, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/movement/dash-2",
+      "text": "A fast breezy furry sprint whoosh of a cat darting sideways, light cartoon dash, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/movement/jump-1",
+      "text": "A light springy cartoon hop whoosh of a house cat leaping onto a sofa, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/movement/jump-2",
+      "text": "A nimble soft upward pounce boing-whoosh of a small cat jumping up, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/clash-1",
+      "text": "A crisp bright cartoon parry clink and spark snap when two swiping claws collide, playful metallic ping, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/clash-2",
+      "text": "A sharp snappy cartoon weapon clash ding with a quick electric spark pop, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/pan-swing-1",
+      "text": "A heavy kitchen frying pan swinging swiftly through the air with a subtle metallic hum whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/pillow-swing-1",
+      "text": "A big fluffy bed pillow swinging through the air, soft fabric whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/pillow-pickup-1",
+      "text": "Grabbing a soft puffy cotton pillow off a bed, quick plush fabric rustle and squeeze, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/pillow-throw-1",
+      "text": "Tossing a fluffy plush pillow forward through the air, soft airy poof whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/dish-pickup-1",
+      "text": "Picking up a ceramic dinner plate from a kitchen counter, crisp light porcelain clink, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/dish-throw-1",
+      "text": "Frisbee-tossing a ceramic plate swiftly through the air, crisp spinning whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/metal-pickup-1",
+      "text": "Grabbing a metal frying pan or tin can with a short bright metallic clink, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/metal-throw-1",
+      "text": "Tossing a heavy tin can or kitchen pan through the air, chunky spinning whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/box-break-1",
+      "text": "A corrugated cardboard shipping box smashing and tearing open with a crisp hollow pop, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/combat/box-break-2",
+      "text": "Paws punching through a cardboard box, satisfying crump and cardboard rip, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/combat/prop-push-1",
+      "text": "A ceramic coffee mug sliding and clacking swiftly across a wooden tabletop, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/prop-break-1",
+      "text": "A ceramic mug shattering cleanly onto a hard floor, crisp porcelain crash and tinkling shards, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/combat/tome-spawn-1",
+      "text": "A playful magical sparkle chime arpeggio as a glowing power-up spellbook pops into existence, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9
+    },
+    {
+      "id": "sfx/combat/tome-pickup-1",
+      "text": "A bright celebratory cartoon arcade power-up fanfare chime with magical shimmer burst, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1
+    },
+    {
+      "id": "sfx/combat/treat-spawn-1",
+      "text": "A cute light foil pouch plopping softly onto the floor with a tiny sparkle chime, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/treat-open-1",
+      "text": "Tearing open a small shiny foil cat treat pouch with a crisp crinkle pop, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/treat-lick-1",
+      "text": "A cute small house cat happily licking creamy puree, soft wet tongue lap mlem sound, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/treat-lick-2",
+      "text": "A cat lapping up a wet snack with a gentle quick tongue lick sound, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/treat-finish-1",
+      "text": "A cheerful tiny three-note xylophone sparkle chime when finishing a tasty snack, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/combat/feeder-crunch-1",
+      "text": "A house cat crunching dry crunchy kibble pellets loudly, crisp cute munch, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/feeder-crunch-2",
+      "text": "A cat chewing hard dry pet food kibbles with snappy crunching bites, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/combat/feeder-empty-1",
+      "text": "A cat paw tapping a hollow empty stainless steel pet food bowl, sad metallic clink, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/heal-lick-1",
+      "text": "A cozy cat grooming its paw with a soft gentle purr and delicate warm sparkle, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/combat/heal-finish-1",
+      "text": "A warm uplifting emerald harp and chime chord when healing completes, soothing cartoon game sound, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9
+    },
+    {
+      "id": "sfx/combat/shield-block-1",
+      "text": "A radiant crystalline magic shield deflecting an impact with a bright glassy ping and shimmer, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/bath/water-shot-1",
+      "text": "A squirt gun firing a sharp pressurized jet of water, punchy watery squirt splash, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/bath/water-shot-2",
+      "text": "A toy water blaster shooting a snappy burst of water spray, crisp wet squirt, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/bath/water-power-1",
+      "text": "A supercharged high-pressure water cannon blasting a huge soaking stream, big forceful splash burst, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/bath/water-ready-1",
+      "text": "A bright watery bubble pop and rising two-tone chime signaling a water blaster is fully charged, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/bath/water-refill-1",
+      "text": "Quick bubbly glug-pop of a small toy water gun tank refilling with water, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/bath/dryer-pickup-1",
+      "text": "Picking up a lightweight plastic hair dryer with a snappy plastic clack, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/bath/dryer-drop-1",
+      "text": "Setting a plastic hair dryer down onto bathroom tiles, hollow plastic clatter, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/bath/dryer-depleted-1",
+      "text": "A small electric hair dryer motor winding down and sputtering off as its battery dies, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/bath/dryer-fluff-1",
+      "text": "A cute puffy cartoon poof and bright cozy chime as a wet cat fluffs up completely dry, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/backyard/sprinkler-warn-1",
+      "text": "A brass lawn sprinkler head clicking rhythmically four times as water pressure builds up, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9
+    },
+    {
+      "id": "sfx/backyard/sprinkler-start-1",
+      "text": "A garden lawn sprinkler bursting open with a crisp pressurized water spray whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/backyard/sprinkler-hit-1",
+      "text": "A crisp metallic brass clink and water spray kick when smacking a garden sprinkler head, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/backyard/sprinkler-soak-1",
+      "text": "A sudden drenching splash of cold garden hose water soaking a startled cat, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/backyard/bbq-dry-1",
+      "text": "A warm gentle sizzle poof followed by a cheerful sparkle chime as fur dries cozy by a warm grill, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/snow/pack-1",
+      "text": "Scooping and patting fresh powdery snow together into a snowball, crisp crunchy snow compress, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/snow/pack-done-1",
+      "text": "A crisp snow crunch finished with a bright frosty ice chime pop when a snowball is ready, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/snow/throw-1",
+      "text": "Pitching a soft packed snowball swiftly through chilly air, light crisp whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/snow/splat-1",
+      "text": "A packed snowball bursting into powdery snow on impact, soft crunchy poof-splat, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/snow/chill-1",
+      "text": "A delicate frosty ice crystal tinkle and tiny chilly breeze shiver cue, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/snow/warm-1",
+      "text": "A soft cozy warm steam exhale and gentle fireplace glow chime, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/playground/trampoline-bounce-1",
+      "text": "A juicy stretchy cartoon hammock trampoline launching a cat sky-high, big elastic boiiing whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/playground/tunnel-enter-1",
+      "text": "A cat zipping quickly into a plush crinkly fabric play tunnel, soft cloth rustle whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/playground/tunnel-exit-1",
+      "text": "A playful cartoon cork-pop and fabric whoosh as a cat bursts out of a plush tunnel, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/playground/can-bonk-1",
+      "text": "A comedic heavy tin cat-food can bonking solidly off a soft target, resonant hollow metallic bonk, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/playground/can-pop-1",
+      "text": "A crisp metal pull-tab snapping and popping open a small tin cat food can, satisfying metallic kacha pop, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/treehouse/seesaw-launch-1",
+      "text": "A heavy wooden seesaw slamming down with a resonant hollow timber donk, wood creak, and big catapult whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9
+    },
+    {
+      "id": "sfx/treehouse/seesaw-tap-1",
+      "text": "A light wooden plank clack-boing when tapping a wooden seesaw gently, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/waterpark/paddle-1",
+      "text": "A single kayak paddle blade dipping and pulling cleanly through calm lake water, soft splashy stroke, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/waterpark/paddle-2",
+      "text": "A kayak oar dipping into lake water with a crisp rhythmic watery swish, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/waterpark/board-1",
+      "text": "Hopping onto a hollow plastic kayak floating in water, hollow hull thump and lively water splash, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/waterpark/swap-1",
+      "text": "A quick playful springy hop and light plastic boat creak when switching seats on a kayak, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/waterpark/bump-1",
+      "text": "Two hollow plastic kayaks bumping together on water, resonant rubbery hollow thud and splash, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/waterpark/splash-1",
+      "text": "A lively dramatic water splash and geyser spray on a sunny lake, crisp splashdown, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/waterpark/fish-eat-1",
+      "text": "A happy splashy chomp and crisp munch of a cat grabbing a fresh fish from water, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/waterpark/fish-school-1",
+      "text": "A joyful bubbling water splash and sparkling upward chime as a school of fish leaps above the lake, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9
+    },
+    {
+      "id": "sfx/skills/skill-start-1",
+      "text": "A punchy playful cartoon super-move activation whoosh with rising magical chime energy burst, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/skills/skill-ready-1",
+      "text": "A bright sparkling three-note bell chime signaling an ultimate ability meter is fully charged, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/skills/hairball-heave-1",
+      "text": "A comedic cartoon house cat making a short throaty dry cough-heave hack sound, playful not gross, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/hairball-hurk-1",
+      "text": "A big dramatic comedic cartoon cat gag-heave launching a giant furball, funny exaggerated hurk-ptooey, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/skills/hairball-plop-1",
+      "text": "A small wet furry hairball landing with a soft squishy cartoon plop, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/hairball-mega-land-1",
+      "text": "A giant cartoon furball splatting onto the floor with a big heavy squishy plop-thud, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/skills/scare-startle-1",
+      "text": "A cartoon startled cat leaping straight up in fright with a springy boing and tiny squeaky yelp, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/skills/pee-stream-1",
+      "text": "A playful cartoon liquid spray stream pattering onto a floor with light trickling droplets, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1
+    },
+    {
+      "id": "sfx/skills/pee-squelch-1",
+      "text": "A soggy cat paw stepping in a small wet puddle, quick squishy cartoon squelch, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/hiss-blast-1",
+      "text": "A fierce cartoon supersonic cat hiss blast wave with sharp airy spit-hiss and punchy sonic whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9
+    },
+    {
+      "id": "sfx/skills/confused-1",
+      "text": "A comedic cartoon dizzy status sound, short descending trombone wah-wah-wah followed by wobbly warble, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.3
+    },
+    {
+      "id": "sfx/skills/rampage-roar-1",
+      "text": "A playful giant cartoon cat growing huge with a comical elastic stretch-boing and big goofy feline rawr, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1
+    },
+    {
+      "id": "sfx/skills/scratcher-swing-1",
+      "text": "Swinging a giant heavy cardboard cat scratcher board through the air, deep chunky whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/scratcher-bonk-1",
+      "text": "A big comedic hollow corrugated cardboard bonk impact, chunky cartoon whack, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/rampage-slam-1",
+      "text": "A massive cartoon ground-slam shockwave boom followed by thick corrugated cardboard snapping cleanly in half, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.2
+    },
+    {
+      "id": "sfx/skills/laser-on-1",
+      "text": "A tiny crisp plastic click of a laser pointer switch turning on with a faint bright sci-fi beep up, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/laser-off-1",
+      "text": "A tiny plastic click of a laser pointer turning off with a faint soft electronic power-down blip, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/laser-flick-1",
+      "text": "A quick bright zippy cartoon laser dot darting swiftly across a room, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/laser-chatter-1",
+      "text": "A house cat making excited hunting prey-chatter ek-ek-ek-ek chirps at a red laser dot, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/skills/laser-free-1",
+      "text": "A snappy cartoon pop and rising shake-free sound as a dazed cat snaps out of a trance, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/laser-crash-1",
+      "text": "A comedic cartoon bonk crashing face-first into a wall with a bouncy boing and twinkling dizzy stars, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9
+    },
+    {
+      "id": "sfx/skills/laser-pounce-1",
+      "text": "Two soft furry cat paws slapping eagerly onto the floor to catch a dot, quick pat-pat, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/bunny-wiggle-1",
+      "text": "Cute rapid cat paws scuffing and wiggling playfully on carpet right before pouncing, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/bunny-pounce-1",
+      "text": "A snappy predatory cat spring pounce whoosh soaring forward through the air, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/bunny-grab-1",
+      "text": "A chunky plush grapple tackle thud when a cat latches onto another fluffy cat, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/bunny-kick-1",
+      "text": "A rapid comedic soft plush belly-kick thump, punchy padded cartoon bop, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/bunny-kick-2",
+      "text": "A fast bouncy furry hind-leg rabbit kick smack on a plush cushion, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5
+    },
+    {
+      "id": "sfx/skills/bunny-launch-1",
+      "text": "A big comedic double-leg springboard boing-boom launching a plush toy flying across the room, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/skills/bunny-whiff-1",
+      "text": "A funny cartoon missed-pounce flop followed by frantic fluttering air-kicks, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/skills/space-heater-place-1",
+      "text": "A crisp tactile rotary plastic switch clack turning on a small space heater with a warm cozy electric glow chime, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/skills/space-heater-pulse-1",
+      "text": "A soft gentle warm bell shimmer pulse representing cozy healing warmth, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/skills/shadow-clones-start-1",
+      "text": "A dramatic playful ninja lights-out sub-drop with billowing smoke poof whoosh and mysterious chime, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9
+    },
+    {
+      "id": "sfx/skills/shadow-clone-pop-1",
+      "text": "A crisp cartoonish ninja decoy smoke-bomb poof pop with sparkling shimmer, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/skills/roomba-start-1",
+      "text": "A cheerful four-note robot vacuum startup chime followed by a smooth small electric vacuum motor spinning up, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1
+    },
+    {
+      "id": "sfx/skills/roomba-bump-1",
+      "text": "A spring-loaded plastic robot vacuum bumper thocking into something with a cute two-tone beep-boop alert, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.6
+    },
+    {
+      "id": "sfx/skills/roomba-end-1",
+      "text": "A friendly descending three-note robot vacuum power-down chime as its small motor spins down, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.8
+    },
+    {
+      "id": "sfx/skills/roomba-zap-1",
+      "text": "A comedic cartoon electric short-circuit fizz-zap and sputtering robot power-off sound, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.9
+    },
+    {
+      "id": "sfx/ambience/kitchen-1",
+      "text": "Quiet sunny home kitchen room tone ambience: soft refrigerator hum, occasional gentle faucet drip, faint warm kettle whisper, clean loopable background, no music, no voices",
+      "durationSeconds": 15,
+      "loop": true,
+      "promptInfluence": 0.5
+    },
+    {
+      "id": "sfx/ambience/bathroom-1",
+      "text": "Cozy tiled bubble bathroom ambience: gentle soapy bubble pops, soft tiled water drips, faint warm steam vent hum, clean loopable background, no music, no voices",
+      "durationSeconds": 15,
+      "loop": true,
+      "promptInfluence": 0.5
+    },
+    {
+      "id": "sfx/ambience/bedroom-1",
+      "text": "Peaceful moonlit bedroom ambience: very soft nighttime breeze through window, distant gentle summer crickets outside, quiet cozy indoor stillness, clean loopable background, no music, no voices",
+      "durationSeconds": 15,
+      "loop": true,
+      "promptInfluence": 0.5
+    },
+    {
+      "id": "sfx/ambience/backyard-1",
+      "text": "Sunny suburban backyard afternoon ambience: cheerful distant songbirds chirping, gentle breeze rustling garden leaves, warm outdoor air, clean loopable background, no music, no voices",
+      "durationSeconds": 15,
+      "loop": true,
+      "promptInfluence": 0.5
+    },
+    {
+      "id": "sfx/ambience/snow-backyard-1",
+      "text": "Crisp snowy winter backyard ambience: gentle chilly winter wind softly blowing, muffled snowy quiet, occasional delicate distant wind chime, clean loopable background, no music, no voices",
+      "durationSeconds": 15,
+      "loop": true,
+      "promptInfluence": 0.5
+    },
+    {
+      "id": "sfx/ambience/playground-1",
+      "text": "Cozy sunlit indoor cat playroom ambience: gentle airy room tone, soft occasional cat toy jingle bell in the distance, light playful warmth, clean loopable background, no music, no voices",
+      "durationSeconds": 15,
+      "loop": true,
+      "promptInfluence": 0.5
+    },
+    {
+      "id": "sfx/ambience/waterpark-1",
+      "text": "Sunny lakeside water park ambience: gentle rhythmic lake water lapping against a wooden dock, occasional distant seagulls, light summer breeze, clean loopable background, no music, no voices",
+      "durationSeconds": 15,
+      "loop": true,
+      "promptInfluence": 0.5
+    },
+    {
+      "id": "sfx/ambience/treehouse-1",
+      "text": "High forest canopy treehouse ambience: warm breeze rustling leafy treetops, cheerful woodland birds, subtle gentle wooden branch creak, clean loopable background, no music, no voices",
+      "durationSeconds": 15,
+      "loop": true,
+      "promptInfluence": 0.5
     }
   ]
 }

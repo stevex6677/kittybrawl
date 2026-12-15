@@ -175,8 +175,14 @@ export interface SoundHooks {
   onLand?: (ev: SoundEvent, onFurniture: boolean) => void;
   onMelee?: (ev: SoundEvent) => void;
   onMeleeClash?: (ev: SoundEvent) => void;
+  onItemMelee?: (ev: SoundEvent, kind: 'pan' | 'pillow') => void;
+  onItemPickup?: (ev: SoundEvent, kind: KitchenKind) => void;
+  onItemThrow?: (ev: SoundEvent, kind: KitchenKind) => void;
   onDartThrow?: (ev: SoundEvent, powerShot?: boolean) => void;
   onWaterReady?: (ev: SoundEvent) => void;
+  onWaterRefill?: (ev: SoundEvent) => void;
+  onDryerFluff?: (ev: SoundEvent) => void;
+  onDryerDrop?: (ev: SoundEvent, depleted: boolean) => void;
   onSpringBounce?: (ev: SoundEvent) => void;
   /** A spent spring drops to the floor */
   onSpringFlop?: (ev: SoundEvent) => void;
@@ -273,12 +279,18 @@ export interface SoundHooks {
   onSnowballPack?: (ev: SoundEvent, completed: boolean) => void;
   /** Packed snowball shatters/splats into snow powder on impact or end of range */
   onSnowballSplat?: (ev: SoundEvent) => void;
+  /** Cat shivers from prolonged snow cold exposure */
+  onSnowChill?: (ev: SoundEvent) => void;
+  /** Chilled cat warms up near the BBQ grill, deck, or Didi's space heater */
+  onSnowWarm?: (ev: SoundEvent) => void;
   /** Water Park kayak paddle blade dipping into the lake */
   onPaddleStroke?: (ev: SoundEvent) => void;
   /** Cat hopping onto or off a Water Park kayak at a dock */
   onBoatBoard?: (ev: SoundEvent, disembark: boolean) => void;
   /** Single or tandem seat swap on a Water Park kayak */
   onBoatSwap?: (ev: SoundEvent) => void;
+  /** Water Park kayak hull bump against another boat, reef, or dock */
+  onKayakBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** Water splash from water-jet hull impact or KO splashdown */
   onWaterSplash?: (ev: SoundEvent, big: boolean) => void;
   /** Eating a fish or fish school directly from a Water Park kayak */
@@ -307,10 +319,12 @@ export interface SoundHooks {
   onCanPopOpen?: (ev: SoundEvent) => void;
   /** Treehouse Park giant seesaw slammed (`highPower` = full Tier-2 stump drop catapult) */
   onSeesawSlam?: (ev: SoundEvent, highPower: boolean) => void;
+  /** Treehouse Park ground-level seesaw tap hint ("drop from stump") */
+  onSeesawHint?: (ev: SoundEvent) => void;
   /** A cat slammed into furniture fast; `impactSpeed` in px/s */
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
-  onKO?: (ev: SoundEvent, attackerId?: PlayerId) => void;
+  onKO?: (ev: SoundEvent, attackerId?: PlayerId, wetKO?: boolean) => void;
   onRoundStart?: () => void;
   onRoundOver?: (winner: PlayerId | 'draw') => void;
 }
@@ -638,7 +652,7 @@ export class GameEngine {
     this.sounds = sounds;
     this.arena = ARENA_MAPS[0];
     this.playerCount = Math.max(2, Math.min(MAX_PLAYERS, Math.round(initialPlayerCount)));
-    this.resetRound(true);
+    this.resetRound(true, true);
   }
 
   private createPlayer(
@@ -1204,7 +1218,7 @@ export class GameEngine {
     };
   }
 
-  public resetRound(resetScores = false): void {
+  public resetRound(resetScores = false, silent = false): void {
     this.ensureUniqueActiveBreeds();
     const prevWins = this.players.map((p) => (resetScores ? 0 : p.wins));
     if (resetScores) this.teamWins = [0, 0];
@@ -1333,7 +1347,9 @@ export class GameEngine {
         this.trySpawnPushableProp();
       }
     }
-    this.sounds.onRoundStart?.();
+    if (!silent && !this.paused) {
+      this.sounds.onRoundStart?.();
+    }
   }
 
   /**
@@ -1488,15 +1504,26 @@ export class GameEngine {
     }
 
     if (this.arena.bath) {
-      updateBath(this.arena, this.players, dt, isPlantedNow, (victim, source, amount) => {
-        if (source && this.areEnemies(source, victim)) {
-          // Continuous damage uses Nine Lives mitigation without triggering a new impact each frame.
-          const before = victim.hp;
-          victim.hp = Math.max(0, victim.hp - this.incomingDamage(victim, amount));
-          victim.boundaryDamageTotal += Math.max(0, before - victim.hp);
-          if (!victim.hp) victim.bath!.killedBy = source.id;
+      updateBath(
+        this.arena,
+        this.players,
+        dt,
+        isPlantedNow,
+        (victim, source, amount) => {
+          if (source && this.areEnemies(source, victim)) {
+            // Continuous damage uses Nine Lives mitigation without triggering a new impact each frame.
+            const before = victim.hp;
+            victim.hp = Math.max(0, victim.hp - this.incomingDamage(victim, amount));
+            victim.boundaryDamageTotal += Math.max(0, before - victim.hp);
+            if (!victim.hp) victim.bath!.killedBy = source.id;
+          }
+        },
+        {
+          onRefill: (p) => this.sounds.onWaterRefill?.(this.soundAt(p.pos, p)),
+          onFluff: (p) => this.sounds.onDryerFluff?.(this.soundAt(p.pos, p)),
+          onDryerDepleted: (p) => this.sounds.onDryerDrop?.(this.soundAt(p.pos, p), true),
         }
-      });
+      );
       // Refilling the second cell while already aiming can also complete a charge.
       for (const p of this.players) {
         const bath = p.bath!;
@@ -1550,6 +1577,7 @@ export class GameEngine {
           }
         },
         onColdParticle: (cat) => {
+          this.sounds.onSnowChill?.(this.soundAt(cat.pos, cat));
           this.particles.push({
             pos: {
               x: cat.pos.x + (Math.random() - 0.5) * 26,
@@ -1568,6 +1596,7 @@ export class GameEngine {
           });
         },
         onWarmSteam: (cat) => {
+          this.sounds.onSnowWarm?.(this.soundAt(cat.pos, cat));
           for (let i = 0; i < 3; i++) {
             this.particles.push({
               pos: {
@@ -1869,6 +1898,7 @@ export class GameEngine {
         onLowSlamHint: (slammer) => {
           if (!slammer.isAi && slammer.emptyNoticeCooldown <= 0) {
             slammer.emptyNoticeCooldown = 1.1;
+            this.sounds.onSeesawHint?.(this.soundAt(slammer.pos, slammer));
             this.foodNoticeEvents.push({
               id: this.nextEntityId++,
               playerId: slammer.id,
@@ -2003,7 +2033,7 @@ export class GameEngine {
           p.selfVel.y = 0;
           p.knockbackVel.x = 0;
           p.knockbackVel.y = 0;
-          this.sounds.onKO?.(this.soundAt(p.pos, p),wetKO);
+          this.sounds.onKO?.(this.soundAt(p.pos, p), wetKO, wetKO !== undefined);
         }
       }
     }
@@ -2304,6 +2334,7 @@ export class GameEngine {
       if (!rawFrame.meleeHeld) dryer.waitForRelease = false;
       if (frame.dartPressed && !chaseFrame) {
         dropDryer(this.arena, p, dryer);
+        this.sounds.onDryerDrop?.(this.soundAt(p.pos, p), false);
       } else if (!dryer.waitForRelease && frame.meleeHeld && !chaseFrame && p.hitstunTimer <= 0) {
         const dir = frame.directMoveVector ?? frame.aimVector;
         const outward = dir && Math.hypot(dir.x, dir.y) >= BATH.deadzone;
@@ -4634,7 +4665,7 @@ export class GameEngine {
     item.owner = p.id;
     item.state = 'held';
     item.age = 0;
-    this.sounds.onSpringPickup?.(this.soundAt(item.pos, p));
+    this.sounds.onItemPickup?.(this.soundAt(item.pos, p), item.kind);
     this.spawnBurstParticles(item.pos, '#ffe296', 6, 78, item.z + 8);
     return true;
   }
@@ -4777,7 +4808,7 @@ export class GameEngine {
         const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision, item.angle, item.kind);
         flightTime = item.age - TOSS_WINDUP + releaseKitchenItem(item, owner, aim);
         if (item.kind !== 'pan') this.armThrowMoveLock(owner, item.angle);
-        this.sounds.onDartThrow?.(this.soundAt(owner.pos, owner));
+        this.sounds.onItemThrow?.(this.soundAt(owner.pos, owner), item.kind);
       } else if (item.kind !== 'pan' && !item.precision) {
         this.steerQuickThrow(item, owner, item.speed * Math.max(0, itemFlightTime(item.kind) - item.age), dt);
       }
@@ -4937,6 +4968,8 @@ export class GameEngine {
       this.spawnFeatherBurst({ x: fx, y: fy }, attacker.z + 6, 4);
     }
     if (scratcher) this.sounds.onScratcherSwing?.(this.soundAt(attacker.pos, attacker));
+    else if (pillow) this.sounds.onItemMelee?.(this.soundAt(attacker.pos, attacker), 'pillow');
+    else if (this.swingsPan(attacker)) this.sounds.onItemMelee?.(this.soundAt(attacker.pos, attacker), 'pan');
     else this.sounds.onMelee?.(this.soundAt(attacker.pos, attacker));
   }
 
@@ -8922,7 +8955,10 @@ export class GameEngine {
     const limit = base + refill;
     // When players are knocked out, leave existing sticks alone until eaten.
     const count = initial ? limit : Math.min(refill, limit - this.treats.length);
-    for (let i = 0; i < count; i++) this.trySpawnTreat();
+    for (let i = 0; i < count; i++) {
+      const treat = this.trySpawnTreat();
+      if (treat && !initial) this.sounds.onTreatSpawn?.(this.soundAt(treat.pos));
+    }
   }
 
   private updateTreats(dt: number): void {
@@ -10580,9 +10616,13 @@ export class GameEngine {
 
     // Resolve hull collisions against reefs, channel buoys, wooden docks, and outer bounds
     for (const k of this.kayaks) {
-      resolveKayakEnvironmentCollisions(this.arena, k);
+      resolveKayakEnvironmentCollisions(this.arena, k, (pos, spd) => {
+        this.sounds.onKayakBump?.(this.soundAt(pos), spd);
+      });
     }
-    resolveKayakKayakCollisions(this.kayaks);
+    resolveKayakKayakCollisions(this.kayaks, (pos, spd) => {
+      this.sounds.onKayakBump?.(this.soundAt(pos), spd);
+    });
 
     // Sync seated cats' world coordinates, Z, velocity & facing to their kayak cockpits,
     // and let kayak hulls smash floating supply crates!
