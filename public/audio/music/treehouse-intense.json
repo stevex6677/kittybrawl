@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] exciting treetop big band swing kicks in with brisk flute, wooden marimba, full drums and punchy brass stabs",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "woodland swing big band",
           "flute",
@@ -18,7 +18,7 @@
       },
       {
         "text": "[Theme A] clarinet, flute and muted trumpet soar through the treetop chase melody over driving swing drums",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet and muted trumpet",
           "driving swing",
@@ -27,7 +27,7 @@
       },
       {
         "text": "[Theme B] frantic agile call and response between brass stabs, rapid marimba runs and lively tom fills",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "frantic chase",
           "brass hits",
@@ -36,7 +36,7 @@
       },
       {
         "text": "[Climax and return] spirited drum break with bright brass shouts returning cleanly to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "drum break",
           "climax",
@@ -46,6 +46,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -57,5 +58,5 @@
     ],
     "seed": 3297
   },
-  "generatedAt": "2026-12-15T07:51:49.907Z"
+  "generatedAt": "2026-12-15T08:25:05.651Z"
 }

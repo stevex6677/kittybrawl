@@ -50,14 +50,25 @@ const client = new ElevenLabsClient();
 
 function planFor(t) {
   return {
-    chunks: t.chunks.map((c, i) => ({
-      text: c.text,
-      durationMs: c.durationMs,
-      // The first chunk's styles set the overall tone, so it carries the full theme
-      positiveStyles: i === 0 ? [...m.themeStyles, ...c.styles, 'great production quality'] : c.styles,
-      negativeStyles: m.negativeStyles,
-      contextAdherence: 'high',
-    })),
+    chunks: t.chunks.map((c, i) => {
+      // Never pass bare prose in `text` for instrumental tracks — ElevenLabs music_v2_5
+      // sings any plain text outside [Section] / {direction} brackets as lyrics!
+      const raw = (c.text ?? '').trim();
+      const bracketMatch = raw.match(/^\[([^\]]+)\]\s*(.*)$/);
+      const sectionTag = bracketMatch ? `[Instrumental ${bracketMatch[1].replace(/^Instrumental\s+/i, '')}]` : '[Instrumental]';
+      const direction = bracketMatch ? bracketMatch[2].trim() : '';
+      const baseStyles = i === 0
+        ? [...m.themeStyles, ...c.styles, 'great production quality']
+        : ['instrumental', 'no vocals', ...c.styles];
+      if (direction) baseStyles.push(direction);
+      return {
+        text: sectionTag,
+        durationMs: c.durationMs,
+        positiveStyles: [...new Set(baseStyles)],
+        negativeStyles: m.negativeStyles,
+        contextAdherence: 'high',
+      };
+    }),
   };
 }
 

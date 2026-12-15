@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] whimsical woodland adventure jazz caper with airy flute trills, warm wooden marimba and walking upright bass",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "flute",
           "wooden marimba",
@@ -17,7 +17,7 @@
       },
       {
         "text": "[Theme A] clarinet and flute duet a sneaky treetop melody over acoustic pizzicato strings and light swing brushes",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet and flute",
           "playful swing",
@@ -26,7 +26,7 @@
       },
       {
         "text": "[Theme B] wooden marimba and pizzicato strings bounce back and forth in an agile canopy chase",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "call and response",
           "marimba",
@@ -35,7 +35,7 @@
       },
       {
         "text": "[Breakdown and return] warm upright bass walk and light woodblock rhythm leading seamlessly back to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "bass break",
           "build",
@@ -45,6 +45,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -56,5 +57,5 @@
     ],
     "seed": 3297
   },
-  "generatedAt": "2026-12-15T07:51:42.131Z"
+  "generatedAt": "2026-12-15T08:24:59.287Z"
 }

@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] high-energy bubbly funk kicks in with punchy drum kit, slapping bass, clavinet and crisp brass stabs",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "high-energy funk",
           "full drum kit",
@@ -18,7 +18,7 @@
       },
       {
         "text": "[Theme A] clarinet and muted trumpet rip through the slippery funk melody over driving groove and horn punches",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet and muted trumpet",
           "driving funk",
@@ -27,7 +27,7 @@
       },
       {
         "text": "[Theme B] frantic funky call and response between brass hits, clavinet riffs and splashy drum fills",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "frantic chase",
           "horn hits",
@@ -36,7 +36,7 @@
       },
       {
         "text": "[Climax and return] tight funk drum break with brass shouts leading cleanly back to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "drum break",
           "climax",
@@ -46,6 +46,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -57,5 +58,5 @@
     ],
     "seed": 6314
   },
-  "generatedAt": "2026-12-15T07:50:17.564Z"
+  "generatedAt": "2026-12-15T08:23:35.876Z"
 }

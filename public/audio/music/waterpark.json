@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] sunny playful sea-shanty swing with bouncy ukulele strums, cheerful accordion riff and walking bass",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "accordion",
           "ukulele",
@@ -17,7 +17,7 @@
       },
       {
         "text": "[Theme A] clarinet and accordion trade a lively nautical caper melody over bouncy ukulele and light brushes",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet and accordion",
           "playful nautical jazz",
@@ -26,7 +26,7 @@
       },
       {
         "text": "[Theme B] ukulele, marimba and pizzicato strings dance in a splashy kayak chase rhythm",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "call and response",
           "marimba",
@@ -35,7 +35,7 @@
       },
       {
         "text": "[Breakdown and return] bouncy bass and accordion vamp leading seamlessly back to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "bass break",
           "accordion",
@@ -45,6 +45,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -56,5 +57,5 @@
     ],
     "seed": 2186
   },
-  "generatedAt": "2026-12-15T07:51:26.440Z"
+  "generatedAt": "2026-12-15T08:24:44.768Z"
 }

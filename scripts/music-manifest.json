@@ -6,6 +6,7 @@
   },
   "themeStyles": [
     "instrumental",
+    "no vocals",
     "playful jazz caper",
     "sneaky cartoon heist",
     "128 BPM",
@@ -20,6 +21,12 @@
     "singing",
     "lyrics",
     "spoken words",
+    "voice",
+    "choir",
+    "humming",
+    "chanting",
+    "female vocals",
+    "male vocals",
     "dark",
     "horror",
     "aggressive metal"
@@ -73,7 +80,7 @@
       "chunks": [
         {
           "text": "[Intro] swing jazz trio kicks in with a cheeky piano riff",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "swing jazz trio",
             "piano",
@@ -84,7 +91,7 @@
         },
         {
           "text": "[Theme A] clarinet states the playful caper melody over swinging trio",
-          "durationMs": 35000,
+          "durationMs": 15000,
           "styles": [
             "clarinet melody",
             "swing"
@@ -92,7 +99,7 @@
         },
         {
           "text": "[Theme B] piano and pizzicato strings trade quick sneaky phrases, playful chase feeling",
-          "durationMs": 35000,
+          "durationMs": 15000,
           "styles": [
             "call and response",
             "chase",
@@ -101,7 +108,7 @@
         },
         {
           "text": "[Breakdown and return] short bass and brushes break, then the full trio returns to the intro groove",
-          "durationMs": 35000,
+          "durationMs": 10000,
           "styles": [
             "bass solo",
             "build",
@@ -117,7 +124,7 @@
       "chunks": [
         {
           "text": "[Intro] swing jazz trio kicks in hard with a cheeky piano riff, full drum kit and muted brass stabs",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "swing big band",
             "piano",
@@ -130,7 +137,7 @@
         },
         {
           "text": "[Theme A] clarinet and muted trumpet state the playful caper melody over driving swing",
-          "durationMs": 35000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and muted trumpet",
             "driving swing",
@@ -139,7 +146,7 @@
         },
         {
           "text": "[Theme B] fast call and response between brass and piano, frantic cartoon chase",
-          "durationMs": 35000,
+          "durationMs": 15000,
           "styles": [
             "frantic chase",
             "brass hits",
@@ -148,7 +155,7 @@
         },
         {
           "text": "[Climax and return] drum break with brass shouts, then back to the intro groove",
-          "durationMs": 35000,
+          "durationMs": 10000,
           "styles": [
             "drum break",
             "climax",
@@ -189,7 +196,7 @@
       "chunks": [
         {
           "text": "[Intro] playful Latin mambo groove with cheeky marimba and light pot-and-pan clinks over upright bass",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "Latin mambo",
             "marimba",
@@ -200,7 +207,7 @@
         },
         {
           "text": "[Theme A] clarinet plays a sneaky syncopated mambo melody over light congas and piano montuno",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet melody",
             "Latin jazz",
@@ -210,7 +217,7 @@
         },
         {
           "text": "[Theme B] pizzicato strings and marimba trade cheeky kitchen chase phrases with light cowbell and wooden spoons",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "call and response",
             "playful chase",
@@ -220,7 +227,7 @@
         },
         {
           "text": "[Breakdown and return] bouncy upright bass and brushed percussion break leading seamlessly back to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "bass break",
             "build",
@@ -236,7 +243,7 @@
       "chunks": [
         {
           "text": "[Intro] energetic Latin mambo big band kicks in hard with driving timbales, pot-and-pan percussion and muted brass stabs",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "Latin mambo big band",
             "timbales",
@@ -248,7 +255,7 @@
         },
         {
           "text": "[Theme A] clarinet and muted trumpet blaze through the sneaky mambo melody over fiery piano montuno and full percussion",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and muted trumpet",
             "fiery Latin jazz",
@@ -257,7 +264,7 @@
         },
         {
           "text": "[Theme B] frantic call and response between brass hits, marimba and timbale fills, playful kitchen chaos",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "frantic chase",
             "brass hits",
@@ -266,7 +273,7 @@
         },
         {
           "text": "[Climax and return] driving drum and cowbell break with brass shouts, snapping cleanly back to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "drum break",
             "climax",
@@ -282,7 +289,7 @@
       "chunks": [
         {
           "text": "[Intro] bubbly playful funk groove with bouncy staccato bass, quirky clavinet and light splashy hi-hats",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "bubbly funk",
             "clavinet",
@@ -293,7 +300,7 @@
         },
         {
           "text": "[Theme A] clarinet dances a sneaky slippery funk melody over groovy clavinet comping and crisp rimshots",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet melody",
             "playful funk",
@@ -302,7 +309,7 @@
         },
         {
           "text": "[Theme B] pizzicato strings and bouncy wah-clavinet trade bubbly cartoon chase motifs",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "call and response",
             "bubbly",
@@ -311,7 +318,7 @@
         },
         {
           "text": "[Breakdown and return] funky bass bounce and light finger-snap percussion leading seamlessly back to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "funky bass",
             "build",
@@ -327,7 +334,7 @@
       "chunks": [
         {
           "text": "[Intro] high-energy bubbly funk kicks in with punchy drum kit, slapping bass, clavinet and crisp brass stabs",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "high-energy funk",
             "full drum kit",
@@ -339,7 +346,7 @@
         },
         {
           "text": "[Theme A] clarinet and muted trumpet rip through the slippery funk melody over driving groove and horn punches",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and muted trumpet",
             "driving funk",
@@ -348,7 +355,7 @@
         },
         {
           "text": "[Theme B] frantic funky call and response between brass hits, clavinet riffs and splashy drum fills",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "frantic chase",
             "horn hits",
@@ -357,7 +364,7 @@
         },
         {
           "text": "[Climax and return] tight funk drum break with brass shouts leading cleanly back to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "drum break",
             "climax",
@@ -373,7 +380,7 @@
       "chunks": [
         {
           "text": "[Intro] sneaky nighttime celesta and music-box motif over tiptoeing pizzicato strings and soft walking bass",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "celesta",
             "sneaky lullaby",
@@ -384,7 +391,7 @@
         },
         {
           "text": "[Theme A] hushed playful clarinet plays a midnight mischief melody with sparkling celesta and soft brushes",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet melody",
             "cozy night jazz",
@@ -393,7 +400,7 @@
         },
         {
           "text": "[Theme B] pizzicato strings and celesta chase each other playfully like cats sneaking across pillows at midnight",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "call and response",
             "playful chase",
@@ -402,7 +409,7 @@
         },
         {
           "text": "[Breakdown and return] gentle tiptoeing bass and music-box turnaround returning seamlessly to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "bass break",
             "tiptoeing",
@@ -418,7 +425,7 @@
       "chunks": [
         {
           "text": "[Intro] midnight pillow-fight frenzy: sparkling celesta, urgent pizzicato strings, full drums and punchy muted brass",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "celesta",
             "full drum kit",
@@ -430,7 +437,7 @@
         },
         {
           "text": "[Theme A] clarinet and muted trumpet play the sneaky midnight melody over driving swing drums and shimmering celesta",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and muted trumpet",
             "driving swing",
@@ -439,7 +446,7 @@
         },
         {
           "text": "[Theme B] fast playful duel between brass stabs, celesta runs and brisk tom fills, cartoon pillow fight chaos",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "frantic chase",
             "brass hits",
@@ -448,7 +455,7 @@
         },
         {
           "text": "[Climax and return] snappy brushed-to-stick drum break with brass punches returning seamlessly to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "drum break",
             "climax",
@@ -464,7 +471,7 @@
       "chunks": [
         {
           "text": "[Intro] sunny breezy gypsy-jazz acoustic guitar strumming with cheeky clarinet pickup and walking upright bass",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "gypsy jazz",
             "acoustic guitar",
@@ -475,7 +482,7 @@
         },
         {
           "text": "[Theme A] clarinet swings a cheerful playful backyard caper melody over acoustic guitar la pompe and brushed snare",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet melody",
             "gypsy swing",
@@ -484,7 +491,7 @@
         },
         {
           "text": "[Theme B] acoustic guitar and pizzicato violin trade brisk playful garden chase licks",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "call and response",
             "acoustic guitar solo",
@@ -493,7 +500,7 @@
         },
         {
           "text": "[Breakdown and return] breezy upright bass walk and guitar chop turnaround leading seamlessly back to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "bass solo",
             "build",
@@ -509,7 +516,7 @@
       "chunks": [
         {
           "text": "[Intro] fiery upbeat gypsy-jazz swing kicks in hard with fast acoustic guitar, full drum kit and punchy brass stabs",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "hot gypsy jazz",
             "acoustic guitar",
@@ -521,7 +528,7 @@
         },
         {
           "text": "[Theme A] clarinet and muted trumpet fly through the sunny chase melody over driving rhythm guitar and swinging drums",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and muted trumpet",
             "driving swing",
@@ -530,7 +537,7 @@
         },
         {
           "text": "[Theme B] frantic cartoon garden showdown between brisk brass hits, acoustic guitar runs and snare fills",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "frantic chase",
             "brass hits",
@@ -539,7 +546,7 @@
         },
         {
           "text": "[Climax and return] lively drum break with joyous brass shouts returning seamlessly to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "drum break",
             "climax",
@@ -555,7 +562,7 @@
       "chunks": [
         {
           "text": "[Intro] crisp winter jazz caper with sparkling glockenspiel, light sleigh bells and bouncy upright bass",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "sleigh bells",
             "glockenspiel",
@@ -566,7 +573,7 @@
         },
         {
           "text": "[Theme A] clarinet skips through a cheeky snowy caper melody with shimmering glockenspiel and brushed drums",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet melody",
             "playful winter swing",
@@ -575,7 +582,7 @@
         },
         {
           "text": "[Theme B] pizzicato strings and glockenspiel trade quick snowy chase phrases over steady sleigh bell rhythm",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "call and response",
             "snowball chase",
@@ -584,7 +591,7 @@
         },
         {
           "text": "[Breakdown and return] bouncy walking bass and frosty sleigh bells break leading seamlessly back to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "bass break",
             "sleigh bells",
@@ -600,7 +607,7 @@
       "chunks": [
         {
           "text": "[Intro] frantic snowy jazz big band kicks in with jingling sleigh bells, sparkling glockenspiel, full drums and brass stabs",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "winter swing big band",
             "sleigh bells",
@@ -612,7 +619,7 @@
         },
         {
           "text": "[Theme A] clarinet and muted trumpet dash through the icy caper melody over driving drums and sleigh bells",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and muted trumpet",
             "driving winter swing",
@@ -621,7 +628,7 @@
         },
         {
           "text": "[Theme B] fast snowball-fight call and response between brass punches, glockenspiel runs and crisp tom fills",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "frantic chase",
             "brass hits",
@@ -630,7 +637,7 @@
         },
         {
           "text": "[Climax and return] energetic drum and sleigh-bell break with brass shouts snapping cleanly back to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "drum break",
             "climax",
@@ -646,7 +653,7 @@
       "chunks": [
         {
           "text": "[Intro] bouncy cartoon toy-shop jazz with cheeky xylophone, bright vibraphone and hopping upright bass",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "xylophone",
             "vibraphone",
@@ -657,7 +664,7 @@
         },
         {
           "text": "[Theme A] clarinet bounces through a whimsical playground caper melody over nimble piano and brushed drums",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet melody",
             "cartoon swing",
@@ -666,7 +673,7 @@
         },
         {
           "text": "[Theme B] xylophone, pizzicato strings and clarinet play leapfrog in a cheerful trampoline chase",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "call and response",
             "xylophone",
@@ -675,7 +682,7 @@
         },
         {
           "text": "[Breakdown and return] bouncy bass and playful woodblock turnaround returning seamlessly to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "bass break",
             "woodblock",
@@ -691,7 +698,7 @@
       "chunks": [
         {
           "text": "[Intro] wild cartoon playground big band kicks in with rapid xylophone, full drum kit and punchy brass stabs",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "cartoon swing big band",
             "xylophone",
@@ -703,7 +710,7 @@
         },
         {
           "text": "[Theme A] clarinet and muted trumpet race through the whimsical melody over driving drums and bouncy bass",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and muted trumpet",
             "driving swing",
@@ -712,7 +719,7 @@
         },
         {
           "text": "[Theme B] frantic playful call and response between brass stabs, xylophone flurries and energetic drum fills",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "frantic chase",
             "brass hits",
@@ -721,7 +728,7 @@
         },
         {
           "text": "[Climax and return] snappy drum break with triumphant brass hits returning cleanly to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "drum break",
             "climax",
@@ -737,7 +744,7 @@
       "chunks": [
         {
           "text": "[Intro] sunny playful sea-shanty swing with bouncy ukulele strums, cheerful accordion riff and walking bass",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "accordion",
             "ukulele",
@@ -748,7 +755,7 @@
         },
         {
           "text": "[Theme A] clarinet and accordion trade a lively nautical caper melody over bouncy ukulele and light brushes",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and accordion",
             "playful nautical jazz",
@@ -757,7 +764,7 @@
         },
         {
           "text": "[Theme B] ukulele, marimba and pizzicato strings dance in a splashy kayak chase rhythm",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "call and response",
             "marimba",
@@ -766,7 +773,7 @@
         },
         {
           "text": "[Breakdown and return] bouncy bass and accordion vamp leading seamlessly back to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "bass break",
             "accordion",
@@ -782,7 +789,7 @@
       "chunks": [
         {
           "text": "[Intro] high-energy nautical swing big band kicks in with driving accordion, ukulele, full drum kit and brass stabs",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "nautical big band swing",
             "accordion",
@@ -794,7 +801,7 @@
         },
         {
           "text": "[Theme A] clarinet, accordion and muted trumpet charge through the sea-shanty melody over driving swing",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and muted trumpet",
             "driving swing",
@@ -803,7 +810,7 @@
         },
         {
           "text": "[Theme B] frantic splashy call and response between brass hits, rapid accordion runs and rolling tom fills",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "frantic chase",
             "brass hits",
@@ -812,7 +819,7 @@
         },
         {
           "text": "[Climax and return] punchy drum break with bold brass shouts snapping cleanly back to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "drum break",
             "climax",
@@ -828,7 +835,7 @@
       "chunks": [
         {
           "text": "[Intro] whimsical woodland adventure jazz caper with airy flute trills, warm wooden marimba and walking upright bass",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "flute",
             "wooden marimba",
@@ -839,7 +846,7 @@
         },
         {
           "text": "[Theme A] clarinet and flute duet a sneaky treetop melody over acoustic pizzicato strings and light swing brushes",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and flute",
             "playful swing",
@@ -848,7 +855,7 @@
         },
         {
           "text": "[Theme B] wooden marimba and pizzicato strings bounce back and forth in an agile canopy chase",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "call and response",
             "marimba",
@@ -857,7 +864,7 @@
         },
         {
           "text": "[Breakdown and return] warm upright bass walk and light woodblock rhythm leading seamlessly back to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "bass break",
             "build",
@@ -873,7 +880,7 @@
       "chunks": [
         {
           "text": "[Intro] exciting treetop big band swing kicks in with brisk flute, wooden marimba, full drums and punchy brass stabs",
-          "durationMs": 15000,
+          "durationMs": 10000,
           "styles": [
             "woodland swing big band",
             "flute",
@@ -885,7 +892,7 @@
         },
         {
           "text": "[Theme A] clarinet, flute and muted trumpet soar through the treetop chase melody over driving swing drums",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "clarinet and muted trumpet",
             "driving swing",
@@ -894,7 +901,7 @@
         },
         {
           "text": "[Theme B] frantic agile call and response between brass stabs, rapid marimba runs and lively tom fills",
-          "durationMs": 25000,
+          "durationMs": 15000,
           "styles": [
             "frantic chase",
             "brass hits",
@@ -903,7 +910,7 @@
         },
         {
           "text": "[Climax and return] spirited drum break with bright brass shouts returning cleanly to the intro groove",
-          "durationMs": 25000,
+          "durationMs": 10000,
           "styles": [
             "drum break",
             "climax",

@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] midnight pillow-fight frenzy: sparkling celesta, urgent pizzicato strings, full drums and punchy muted brass",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "celesta",
           "full drum kit",
@@ -18,7 +18,7 @@
       },
       {
         "text": "[Theme A] clarinet and muted trumpet play the sneaky midnight melody over driving swing drums and shimmering celesta",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet and muted trumpet",
           "driving swing",
@@ -27,7 +27,7 @@
       },
       {
         "text": "[Theme B] fast playful duel between brass stabs, celesta runs and brisk tom fills, cartoon pillow fight chaos",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "frantic chase",
           "brass hits",
@@ -36,7 +36,7 @@
       },
       {
         "text": "[Climax and return] snappy brushed-to-stick drum break with brass punches returning seamlessly to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "drum break",
           "climax",
@@ -46,6 +46,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -57,5 +58,5 @@
     ],
     "seed": 7429
   },
-  "generatedAt": "2026-12-15T07:50:32.247Z"
+  "generatedAt": "2026-12-15T08:23:50.309Z"
 }

@@ -6,7 +6,7 @@
     "chunks": [
       {
         "text": "[Intro] sneaky nighttime celesta and music-box motif over tiptoeing pizzicato strings and soft walking bass",
-        "durationMs": 15000,
+        "durationMs": 10000,
         "styles": [
           "celesta",
           "sneaky lullaby",
@@ -17,7 +17,7 @@
       },
       {
         "text": "[Theme A] hushed playful clarinet plays a midnight mischief melody with sparkling celesta and soft brushes",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "clarinet melody",
           "cozy night jazz",
@@ -26,7 +26,7 @@
       },
       {
         "text": "[Theme B] pizzicato strings and celesta chase each other playfully like cats sneaking across pillows at midnight",
-        "durationMs": 25000,
+        "durationMs": 15000,
         "styles": [
           "call and response",
           "playful chase",
@@ -35,7 +35,7 @@
       },
       {
         "text": "[Breakdown and return] gentle tiptoeing bass and music-box turnaround returning seamlessly to the intro groove",
-        "durationMs": 25000,
+        "durationMs": 10000,
         "styles": [
           "bass break",
           "tiptoeing",
@@ -45,6 +45,7 @@
     ],
     "themeStyles": [
       "instrumental",
+      "no vocals",
       "playful jazz caper",
       "sneaky cartoon heist",
       "128 BPM",
@@ -56,5 +57,5 @@
     ],
     "seed": 7429
   },
-  "generatedAt": "2026-12-15T07:50:24.478Z"
+  "generatedAt": "2026-12-15T08:23:44.033Z"
 }
