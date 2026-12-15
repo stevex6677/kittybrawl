@@ -1118,6 +1118,7 @@ export class CatAiBrain {
     useFeeder?: boolean;
     box?: BreakableBoxEntity;
     prop?: PushablePropEntity;
+    healAlly?: PlayerState;
   } {
     const dOpp = dist(me.pos, opp.pos);
     const maxHp = me.maxHp;
@@ -1148,13 +1149,21 @@ export class CatAiBrain {
       return { mode: 'cast-skill' };
     }
 
-    // 2. Continue active self-healing if safe and not full yet
+    // 2. Continue active healing (self-groom or teammate-lick) if safe and not full yet
     if (me.isHealing) {
-      const safeToKeepHealing =
-        me.hp < maxHp * 0.92 &&
-        me.healPackRemaining > 1 &&
-        (dOpp > 190 || !hasClearCombatLOS(engine.arena, me.pos, opp.pos));
-      if (safeToKeepHealing) {
+      const safeDist = dOpp > 190 || !hasClearCombatLOS(engine.arena, me.pos, opp.pos);
+      if (me.healTargetId !== null) {
+        const ally = engine.players[me.healTargetId];
+        if (
+          ally &&
+          ally.hp > 0 &&
+          ally.hp < ally.maxHp * 0.94 &&
+          me.healPackRemaining > 1 &&
+          safeDist
+        ) {
+          return { mode: 'heal', healAlly: ally };
+        }
+      } else if (me.hp < maxHp * 0.92 && me.healPackRemaining > 1 && safeDist) {
         return { mode: 'heal' };
       }
     }
@@ -1184,13 +1193,38 @@ export class CatAiBrain {
       return { mode: 'tome', tome: bestTome };
     }
 
-    // 5. Start self-healing if we have a Healing Pack, low HP, and breathing room
+    // 5. Start healing if we have a Healing Pack, low HP (self or nearby teammate), and breathing room
     if (
       me.healPackRemaining >= 8 &&
       hpFrac < prof.healHpThreshold &&
       (dOpp > 265 || (dOpp > 195 && !hasClearCombatLOS(engine.arena, me.pos, opp.pos)))
     ) {
       return { mode: 'heal' };
+    }
+    if (
+      this.difficulty === 'smart' &&
+      me.healPackRemaining >= 8 &&
+      (dOpp > 240 || (dOpp > 180 && !hasClearCombatLOS(engine.arena, me.pos, opp.pos)))
+    ) {
+      let bestAlly: PlayerState | null = null;
+      let bestScore = Infinity;
+      for (const ally of engine.players) {
+        if (ally.id === me.id || engine.areEnemies(me, ally)) continue;
+        if (ally.hp <= 0 || ally.tunnelState || ally.bunnyGrabbedBy !== null) continue;
+        const allyFrac = ally.hp / Math.max(1, ally.maxHp);
+        if (allyFrac >= prof.healHpThreshold) continue;
+        if (Math.abs(ally.z - me.z) > 36) continue;
+        const dAlly = dist(me.pos, ally.pos);
+        if (dAlly > 200 || !hasClearCombatLOS(engine.arena, me.pos, ally.pos)) continue;
+        const score = dAlly + allyFrac * 140;
+        if (score < bestScore) {
+          bestScore = score;
+          bestAlly = ally;
+        }
+      }
+      if (bestAlly) {
+        return { mode: 'heal', healAlly: bestAlly };
+      }
     }
 
     // 6. Seek food (Opened Cat Can, Treat Stick / Cat Grass, or Automatic Feeder) when Energy is low
@@ -1472,8 +1506,31 @@ export class CatAiBrain {
       };
     }
 
-    // --- SELF HEAL (Healing Pack) ---
+    // --- HEAL (Healing Pack: self-groom or lick an injured teammate) ---
     if (plan.mode === 'heal') {
+      if (plan.healAlly) {
+        const ally = plan.healAlly;
+        const dAlly = dist(me.pos, ally.pos);
+        if (
+          dAlly <= 84 &&
+          Math.abs(ally.z - me.z) <= 36 &&
+          hasClearCombatLOS(engine.arena, me.pos, ally.pos)
+        ) {
+          return {
+            aimVector: normalize(ally.pos.x - me.pos.x, ally.pos.y - me.pos.y) ?? dirToOpp,
+            directMoveVector: null,
+            moveTaps: 0,
+            brakeTaps: 0,
+            dashPressed: false,
+            jumpPressed: false,
+            meleePressed: false,
+            meleeHeld: true,
+            dartPressed: false,
+            dartHeld: false,
+          };
+        }
+        return this.moveTowardGoal(engine, me, opp, ally.pos, dt, { allowFurniture: ally.z > 10 });
+      }
       return {
         aimVector: dirToOpp,
         directMoveVector: null,
@@ -1765,10 +1822,25 @@ export class CatAiBrain {
 
     // 1. Desired positioning goal
     const myMeleeDmg = engine.getPlayerStats(me).meleeDamage;
-    const friendlyHeater = engine.spaceHeaters.find((h) => h.ownerId === me.id);
+    let friendlyHeater: (typeof engine.spaceHeaters)[number] | null = null;
+    let bestHeaterDist = Infinity;
+    for (const h of engine.spaceHeaters) {
+      const isOwn = h.ownerId === me.id;
+      if (!isOwn && engine.areEnemyIds(h.ownerId, me.id)) continue;
+      if (!isOwn && Math.abs(h.z - me.z) > 64) continue;
+      const dh = dist(me.pos, h.pos);
+      if (!isOwn && dh > 420) continue;
+      if (dh < bestHeaterDist) {
+        bestHeaterDist = dh;
+        friendlyHeater = h;
+      }
+    }
+    const isOwnHeater = friendlyHeater?.ownerId === me.id;
     const wantWarmth =
       !!friendlyHeater &&
-      (me.hp < me.maxHp * 0.92 || me.energy < me.maxEnergy * 0.82) &&
+      (isOwnHeater
+        ? me.hp < me.maxHp * 0.92 || me.energy < me.maxEnergy * 0.82
+        : me.hp < me.maxHp * 0.85 || me.energy < me.maxEnergy * 0.7) &&
       opp.hp > myMeleeDmg * 1.1;
 
     const rushOpponent =
@@ -2355,6 +2427,28 @@ export class CatAiBrain {
   private steerLaser(engine: GameEngine, me: PlayerState, opp: PlayerState, dt: number): PlayerControlFrame {
     const frame = this.emptyFrame();
     if (!laserBeats(me.skillTimer, me.skillDuration).live) return frame;
+
+    // Smart AI: if every living enemy is currently immune / unhookable, click off early to rejoin the fight
+    if (this.difficulty !== 'easy' && me.skillTimer >= 0.7) {
+      const enemies = engine.players.filter((o) => o.hp > 0 && engine.areEnemies(me, o));
+      const anyHookableOrHooked = enemies.some(
+        (o) =>
+          o.laserHookedBy === me.id ||
+          (o.laserImmuneTimer <= 0.45 && o.skillActive === null && o.bunnyGrabbedBy === null)
+      );
+      if (enemies.length > 0 && !anyHookableOrHooked) {
+        return { ...frame, jumpPressed: true };
+      }
+      // Prefer steering toward an actively hooked or hookable enemy instead of an immune one
+      const hookedEnemy = enemies.find((o) => o.laserHookedBy === me.id);
+      const hookableEnemy =
+        hookedEnemy ??
+        enemies
+          .filter((o) => o.laserImmuneTimer <= 0.45 && o.skillActive === null && o.bunnyGrabbedBy === null)
+          .sort((a, b) => dist(me.laserDot, a.pos) - dist(me.laserDot, b.pos))[0];
+      if (hookableEnemy) opp = hookableEnemy;
+    }
+
     const dot = me.laserDot;
     const hooked = opp.laserHookedBy === me.id;
     let target: Vec2;

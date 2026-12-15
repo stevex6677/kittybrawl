@@ -411,8 +411,6 @@ export class SoundEffects implements SoundHooks {
     } else if (cause === 'hairball') {
       // The plop plays in onHairballLand; the cat shakes the hairball "hat" off a moment later
       this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.5, delay: 1.0, rate: 1.1 });
-    } else if (cause === 'roomba') {
-      // Bumper thock & beep-boop play in onRoombaBump
     } else {
       // The burst itself plays in onBombExplode; the soaked cat shakes off afterwards
       this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.6, delay: 0.45 });

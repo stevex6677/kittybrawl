@@ -422,6 +422,7 @@ export class PlushCat3D {
   private loafSmooth = 0;
   private eatSmooth = 0;
   private healSmooth = 0;
+  private lastHealWasAlly = false;
   private vomitSmooth = 0;
   private scaredSmooth = 0;
   private confusedSmooth = 0;
@@ -1752,11 +1753,16 @@ export class PlushCat3D {
       (rawEat - this.eatSmooth) * (1 - Math.exp(-animSimDt * eatRate));
     const eat = alive ? clamp01(this.eatSmooth) : 0;
 
+    const healingAlly = alive && p.isHealing && p.healTargetId !== null;
+    if (p.isHealing) this.lastHealWasAlly = p.healTargetId !== null;
     const rawHeal = alive && p.isHealing ? 1 : 0;
     const healRate = rawHeal > this.healSmooth ? 12 : 16;
     this.healSmooth +=
       (rawHeal - this.healSmooth) * (1 - Math.exp(-animSimDt * healRate));
     const heal = alive ? clamp01(this.healSmooth) : 0;
+    const healAlly = this.lastHealWasAlly;
+    const allyHeal = healAlly ? heal : 0;
+    const selfHeal = healAlly ? 0 : heal;
 
     // Hairball Storm (vomiting) pose blend
     const casting = alive && p.skillActive === 'hairball-storm';
@@ -1855,10 +1861,10 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     const isMoving = coasting || speed > 14 || p.currentMoveFreq > 0.3;
     const isJumping = p.jumpPhase !== 'grounded';
-    if (p.isHealing) {
+    if (p.isHealing && !healingAlly) {
       this.idleSettleTimer = 1;
     } else if (
-      isMoving || loaf > 0.15 || eat > 0.08 || isJumping || (vomit > 0.05 && !vomitSeated) || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
+      healingAlly || isMoving || loaf > 0.15 || eat > 0.08 || isJumping || (vomit > 0.05 && !vomitSeated) || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
       yowlT >= 0 || heaterPlaceT >= 0 || rampaging || carryActive || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05
     ) {
       this.idleSettleTimer = 0;
@@ -1867,10 +1873,11 @@ export class PlushCat3D {
     }
     const wantsToSit =
       alive &&
-      (p.isHealing ||
+      ((p.isHealing && !healingAlly) ||
         vomitSeated ||
         (lasering && lb.sit > 0.05) ||
         (!isMoving &&
+          !healingAlly &&
           !isJumping &&
           loaf <= 0.15 &&
           eat <= 0.08 &&
@@ -1972,6 +1979,7 @@ export class PlushCat3D {
           heal: 0,
           healPhase: 0,
           healSide: p.healGroomSide,
+          healAlly: false,
           hurt,
           wind: p.bath?.wind,
           wet,
@@ -2289,45 +2297,76 @@ export class PlushCat3D {
           lickHeadFwd = -0.35 * (1 - s);
         }
       } else if (heal > 0.01) {
-        const cycle4 = ((p.healPhase % 4) + 4) % 4;
-        if (cycle4 < 3.0) {
-          // Beats 0, 1, 2: rhythmic paw-licking laps!
-          const u = cycle4 % 1;
+        if (healAlly) {
+          // Affectionate teammate-licking laps: leans forward on all four paws and strokes upward
+          const u = ((p.healPhase % 1) + 1) % 1;
           healLickActive = true;
-          healHeadYawOff = -gSide * 0.2;
-          healHeadRollOff = gSide * 0.14;
+          healHeadYawOff = 0;
+          healHeadRollOff = Math.sin(p.healPhase * Math.PI * 0.5) * 0.13;
           if (u < 0.46) {
             const e = Math.sin((u / 0.46) * Math.PI * 0.5);
             tongueExt = e;
-            tongueTipCurl = -0.26 * e;
-            healHeadPitchOff = 0.28 + 0.14 * e;
-            healHeadDropY = -1.8 - 0.95 * e;
-            healHeadFwdX = 1.1 + 0.85 * e;
-          } else if (u < 0.82) {
-            const r = (u - 0.46) / 0.36;
+            tongueTipCurl = -0.22 * e;
+            healHeadPitchOff = 0.14 + 0.18 * e;
+            healHeadDropY = -1.6 - 1.1 * e;
+            healHeadFwdX = 1.6 + 1.4 * e;
+          } else if (u < 0.84) {
+            const r = (u - 0.46) / 0.38;
             const scoop = Math.sin(r * Math.PI);
             tongueExt = Math.max(0, 1 - r * 1.15);
             tongueTipCurl =
-              THREE.MathUtils.lerp(-0.26, 0.88, Math.min(1, r * 1.3)) + 0.22 * scoop;
-            healHeadPitchOff = THREE.MathUtils.lerp(0.42, 0.15, r);
-            healHeadDropY = THREE.MathUtils.lerp(-2.75, -1.0, r);
-            healHeadFwdX = THREE.MathUtils.lerp(1.95, 0.7, r);
+              THREE.MathUtils.lerp(-0.22, 0.85, Math.min(1, r * 1.3)) + 0.2 * scoop;
+            healHeadPitchOff = THREE.MathUtils.lerp(0.32, -0.06, r);
+            healHeadDropY = THREE.MathUtils.lerp(-2.7, 0.35, r);
+            healHeadFwdX = THREE.MathUtils.lerp(3.0, 0.9, r);
           } else {
-            const s = (u - 0.82) / 0.18;
+            const s = (u - 0.84) / 0.16;
             tongueTipCurl = 0.12 * (1 - s);
-            healHeadPitchOff = THREE.MathUtils.lerp(0.15, 0.28, s);
-            healHeadDropY = THREE.MathUtils.lerp(-1.0, -1.8, s);
-            healHeadFwdX = THREE.MathUtils.lerp(0.7, 1.1, s);
+            healHeadPitchOff = THREE.MathUtils.lerp(-0.06, 0.14, s);
+            healHeadDropY = THREE.MathUtils.lerp(0.35, -1.6, s);
+            healHeadFwdX = THREE.MathUtils.lerp(0.9, 1.6, s);
           }
         } else {
-          // Beat 3: affectionate cheek & ear face-wash swipe!
-          const washU = cycle4 - 3.0;
-          healWashSnuggle = Math.sin(washU * Math.PI);
-          healHeadYawOff = -gSide * (0.18 + 0.16 * healWashSnuggle);
-          healHeadRollOff = gSide * (0.14 + 0.32 * healWashSnuggle);
-          healHeadPitchOff = 0.22 - 0.18 * Math.sin(washU * Math.PI * 1.15);
-          healHeadDropY = -1.3 + 0.55 * healWashSnuggle;
-          healHeadFwdX = 0.7;
+          const cycle4 = ((p.healPhase % 4) + 4) % 4;
+          if (cycle4 < 3.0) {
+            // Beats 0, 1, 2: rhythmic paw-licking laps!
+            const u = cycle4 % 1;
+            healLickActive = true;
+            healHeadYawOff = -gSide * 0.2;
+            healHeadRollOff = gSide * 0.14;
+            if (u < 0.46) {
+              const e = Math.sin((u / 0.46) * Math.PI * 0.5);
+              tongueExt = e;
+              tongueTipCurl = -0.26 * e;
+              healHeadPitchOff = 0.28 + 0.14 * e;
+              healHeadDropY = -1.8 - 0.95 * e;
+              healHeadFwdX = 1.1 + 0.85 * e;
+            } else if (u < 0.82) {
+              const r = (u - 0.46) / 0.36;
+              const scoop = Math.sin(r * Math.PI);
+              tongueExt = Math.max(0, 1 - r * 1.15);
+              tongueTipCurl =
+                THREE.MathUtils.lerp(-0.26, 0.88, Math.min(1, r * 1.3)) + 0.22 * scoop;
+              healHeadPitchOff = THREE.MathUtils.lerp(0.42, 0.15, r);
+              healHeadDropY = THREE.MathUtils.lerp(-2.75, -1.0, r);
+              healHeadFwdX = THREE.MathUtils.lerp(1.95, 0.7, r);
+            } else {
+              const s = (u - 0.82) / 0.18;
+              tongueTipCurl = 0.12 * (1 - s);
+              healHeadPitchOff = THREE.MathUtils.lerp(0.15, 0.28, s);
+              healHeadDropY = THREE.MathUtils.lerp(-1.0, -1.8, s);
+              healHeadFwdX = THREE.MathUtils.lerp(0.7, 1.1, s);
+            }
+          } else {
+            // Beat 3: affectionate cheek & ear face-wash swipe!
+            const washU = cycle4 - 3.0;
+            healWashSnuggle = Math.sin(washU * Math.PI);
+            healHeadYawOff = -gSide * (0.18 + 0.16 * healWashSnuggle);
+            healHeadRollOff = gSide * (0.14 + 0.32 * healWashSnuggle);
+            healHeadPitchOff = 0.22 - 0.18 * Math.sin(washU * Math.PI * 1.15);
+            healHeadDropY = -1.3 + 0.55 * healWashSnuggle;
+            healHeadFwdX = 0.7;
+          }
         }
       }
       const eatHeadSway = Math.sin(p.eatPhase * Math.PI) * 0.08 * eat;
@@ -2367,9 +2406,9 @@ export class PlushCat3D {
       const bodyY =
         THREE.MathUtils.lerp(standBodyY, sitBodyY, sit) - 1.9 * midSitTrans;
       const bodyX =
-        THREE.MathUtils.lerp(-1.0 + 1.4 * eat, -2.2, sit) - 2.6 * jumpCrouchAmt;
+        THREE.MathUtils.lerp(-1.0 + 1.4 * eat + 1.5 * allyHeal, -2.2, sit) - 2.6 * jumpCrouchAmt;
       const sitSpinePitch = 0.8 * sit - 0.11 * midSitTrans;
-      const eatSpinePitch = -0.26 * eat + lickHeadDip * 0.025 * eat;
+      const eatSpinePitch = -0.26 * eat + lickHeadDip * 0.025 * eat - 0.11 * allyHeal;
 
       this.bodyGroup.position.set(bodyX, bodyY, crouchWiggle * 1.25);
       // Procedural plush cat (e.g. American Shorthair) pinned by Coco's Bunny Kick:
@@ -2467,11 +2506,11 @@ export class PlushCat3D {
       );
 
       const standHeadX =
-        11.4 + 2.6 * strikeIntensity + 2.1 * throwBlend - 2.2 * loaf + eat * (3.4 + lickHeadFwd);
+        11.4 + 2.6 * strikeIntensity + 2.1 * throwBlend - 2.2 * loaf + eat * (3.4 + lickHeadFwd) + allyHeal * (2.6 + healHeadFwdX);
       const headX =
-        THREE.MathUtils.lerp(standHeadX, 5.8 + heal * healHeadFwdX, sit) + 0.8 * midSitTrans;
-      const standHeadY = 23.8 + headBob - eat * (10.4 - lickHeadDip);
-      const sitHeadY = 28.8 + sitBreath * 0.45 + hurt * 1.5 + heal * healHeadDropY;
+        THREE.MathUtils.lerp(standHeadX, 5.8 + selfHeal * healHeadFwdX, sit) + 0.8 * midSitTrans;
+      const standHeadY = 23.8 + headBob - eat * (10.4 - lickHeadDip) + allyHeal * healHeadDropY;
+      const sitHeadY = 28.8 + sitBreath * 0.45 + hurt * 1.5 + selfHeal * healHeadDropY;
       const headY =
         THREE.MathUtils.lerp(standHeadY, sitHeadY, sit) - 1.5 * midSitTrans;
       this.headPivot.position.set(headX, headY, 0);
@@ -2696,7 +2735,7 @@ export class PlushCat3D {
         this.strikeArm.elbowPivot.rotation.set(0, elbowYaw, 0);
         this.strikeArm.wristPivot.rotation.set(wristRoll, wristYaw, wristPitch);
         this.strikeArm.wristPivot.scale.setScalar(pawEmphasis);
-      } else if (heal > 0.08) {
+      } else if (selfHeal > 0.08) {
         // Cozy Self-Licking Grooming Forelimb (soft mitten paw, claws retracted!):
         // Beats 0..2: hold paw neatly at muzzle height while bobbing subtly with each tongue lap
         // Beat 3: lift paw up beside ear & wipe smoothly down across the cheek!
@@ -3064,11 +3103,16 @@ export class PlushCat3D {
 
       if (showLick) {
         const ext = tongueExt * (showEatLick ? eat : heal);
-        if (showHealLick) {
+        if (showHealLick && !healAlly) {
           this.lickTongueBase.position.set(10.0 + ext * 2.5, -3.35 - ext * 0.25, gSide * (0.4 + ext * 0.7));
           this.lickTongueBase.rotation.set(0, -gSide * 0.22, -0.14 - ext * 0.24);
           const tongueScaleX = 0.34 + ext * 0.84;
           this.lickTongueBase.scale.set(tongueScaleX, 0.9, 0.88 + ext * 0.14);
+        } else if (showHealLick) {
+          this.lickTongueBase.position.set(10.2 + ext * 3.0, -3.15 - ext * 0.2, 0);
+          this.lickTongueBase.rotation.set(0, 0, -0.08 - ext * 0.22);
+          const tongueScaleX = 0.35 + ext * 0.95;
+          this.lickTongueBase.scale.set(tongueScaleX, 0.92, 0.9 + ext * 0.16);
         } else {
           this.lickTongueBase.position.set(10.1 + ext * 3.1, -3.45 - ext * 0.55, 0);
           this.lickTongueBase.rotation.set(0, 0, -0.22 - ext * 0.34);
@@ -3141,6 +3185,7 @@ export class PlushCat3D {
           heal,
           healPhase: p.healPhase,
           healSide: p.healGroomSide,
+          healAlly,
           vomit,
           vomitT: p.skillTimer,
           peeT,

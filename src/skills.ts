@@ -85,8 +85,10 @@ export const HAIRBALL_STORM = {
   /** Aimed drops start/stop (per opponent) */
   aimedStart: 0.9,
   aimedEnd: 4.2,
-  normalRadius: 28,
-  megaRadius: 55,
+  normalRadius: 38,
+  megaRadius: 70,
+  /** Incoming damage multiplier while Milky is planted casting Hairball Storm */
+  damageTakenScale: 0.6,
   normalKnockback: 90,
   megaKnockback: 260,
   /** Mega hairball falls this much longer than a regular one */
@@ -344,7 +346,8 @@ export function rampageBeats(t: number, duration: number): RampageBeats {
  * butt-wiggling and pouncing wherever she drives it — into walls, furniture and puddles.
  *
  * - Hooked cats can't attack, eat, groom, dash or throw; they just chase (a bit faster than a
- *   normal run). Hits from anyone do NOT snap them out of it.
+ *   normal run), rapidly draining their Energy as they exhaust themselves chasing the dot.
+ *   Taking a hit from another cat snaps them out of the trance for the rest of the cast.
  * - Slamming into a wall / solid furniture side after a proper run-up = CRASH: damage + a short
  *   daze (stars), and the run-up resets, so she has to lead them out and back in for the next one.
  * - Break free by mashing any button (Paw / Spring / Dash / Jump). Freed cats ignore the dot
@@ -497,28 +500,28 @@ export const BUNNY_KICK = {
  * Pico and all living teammates into Zoomies Fury (+30% speed & attack).
  *
  * Timeline (seconds since the cast, `skillTimer`):
- * 0.00–0.16  puff & brace: Halloween-cat arch, fur puffs up, airplane ears pin flat, tail bristles
- * 0.16–0.56  yowl beat 1 ("老——吴~~"): chin dips low ("老—") then lifts & swings with feline throat
- *            vibrato ("—吴~~"), mouth warbles open; sonic ring #1 fires at 0.22 s
- * 0.56–0.68  deep inhale gulp: mouth shuts, shoulders coil down for the big second cry
- * 0.68–1.18  yowl beat 2 ("老——吴~~~~!!"): bigger arch, head thrown up & shaking with intense
- *            vibrato; at 0.86 s the 360° fiery rally shockwave erupts and grants Zoomies Fury
+ * 0.00–0.10  puff & brace: Halloween-cat arch, fur puffs up, airplane ears pin flat, tail bristles
+ * 0.10–0.38  yowl beat 1 ("老——吴~~"): chin dips low ("老—") then lifts & swings with feline throat
+ *            vibrato ("—吴~~"), mouth warbles open; sonic ring #1 fires at 0.14 s
+ * 0.38–0.46  deep inhale gulp: mouth shuts, shoulders coil down for the big second cry
+ * 0.46–0.80  yowl beat 2 ("老——吴~~~~!!"): bigger arch, head thrown up & shaking with intense
+ *            vibrato; at 0.56 s the 360° fiery rally shockwave erupts and grants Zoomies Fury
  *            to Pico and every living teammate
- * 1.18–1.38  battle-ready drop back onto all fours to charge straight into the fight
+ * 0.80–0.94  battle-ready drop back onto all fours to charge straight into the fight
  */
 export const ZOOMIES_YOWL = {
-  duration: 1.38,
+  duration: 0.94,
   /** When beat 1 ("老吴~!") sonic ring & callout pop */
-  yowl1At: 0.22,
+  yowl1At: 0.14,
   /** When beat 2 ("老吴——!!") rally burst & team Zoomies Fury buff fire */
-  rallyAt: 0.86,
+  rallyAt: 0.56,
   /** Visual expansion radius (px) of the beat 1 vocal ring */
   wave1Radius: 155,
   /** Visual expansion radius (px) of the beat 2 team-rally shockwave */
   rallyWaveRadius: 310,
   /** Duration of beat 1 / beat 2 visual waves (s) */
-  wave1Dur: 0.44,
-  rallyWaveDur: 0.65,
+  wave1Dur: 0.38,
+  rallyWaveDur: 0.6,
 } as const;
 
 export interface YowlBeats {
@@ -553,22 +556,22 @@ export function yowlBeats(t: number): YowlBeats {
     return u * u * (3 - 2 * u);
   };
 
-  const out = 1 - sm(1.18, Z.duration, t);
-  const puff = sm(0, 0.14, t) * out;
-  const earFlat = sm(0.02, 0.14, t) * (1 - sm(1.16, Z.duration, t));
+  const out = 1 - sm(0.80, Z.duration, t);
+  const puff = sm(0, 0.09, t) * out;
+  const earFlat = sm(0.01, 0.09, t) * (1 - sm(0.79, Z.duration, t));
 
-  // Syllable 1 ("老—吴~~"): 0.16..0.56
-  const s1 = sm(0.16, 0.22, t) * (1 - sm(0.49, 0.57, t));
-  const s1u = Math.min(1, Math.max(0, (t - 0.16) / 0.40));
-  // Syllable 2 ("老——吴~~~~!!"): 0.68..1.18
-  const s2 = sm(0.68, 0.75, t) * (1 - sm(1.10, 1.20, t));
-  const s2u = Math.min(1, Math.max(0, (t - 0.68) / 0.50));
-  // Inhale coil between the two syllables (0.55..0.69)
-  const inhale = sm(0.54, 0.61, t) * (1 - sm(0.64, 0.70, t));
+  // Syllable 1 ("老—吴~~"): 0.10..0.38
+  const s1 = sm(0.10, 0.14, t) * (1 - sm(0.33, 0.39, t));
+  const s1u = Math.min(1, Math.max(0, (t - 0.10) / 0.28));
+  // Syllable 2 ("老——吴~~~~!!"): 0.46..0.80
+  const s2 = sm(0.46, 0.51, t) * (1 - sm(0.74, 0.81, t));
+  const s2u = Math.min(1, Math.max(0, (t - 0.46) / 0.34));
+  // Inhale coil between the two syllables (0.37..0.47)
+  const inhale = sm(0.36, 0.41, t) * (1 - sm(0.43, 0.47, t));
 
   // Classic "Lao-Wu" mouth modulation: opens on "Lao", rounds & warbles on sustained "Wuuu~"
-  const vib1 = Math.sin((t - 0.16) * 42) * s1;
-  const vib2 = Math.sin((t - 0.68) * 52) * s2;
+  const vib1 = Math.sin((t - 0.10) * 52) * s1;
+  const vib2 = Math.sin((t - 0.46) * 62) * s2;
   const warble = vib1 * 0.7 + vib2;
   const open = Math.min(
     1,
@@ -590,8 +593,8 @@ export function yowlBeats(t: number): YowlBeats {
     s2 * 0.85 * Math.sin(s2u * Math.PI * 1.6);
 
   const rallyBurst =
-    t >= Z.rallyAt ? Math.exp(-(t - Z.rallyAt) * 7.5) * sm(Z.rallyAt, Z.rallyAt + 0.03, t) : 0;
-  const recover = sm(1.16, 1.24, t) * (1 - sm(1.30, Z.duration, t));
+    t >= Z.rallyAt ? Math.exp(-(t - Z.rallyAt) * 9.0) * sm(Z.rallyAt, Z.rallyAt + 0.025, t) : 0;
+  const recover = sm(0.79, 0.85, t) * (1 - sm(0.89, Z.duration, t));
 
   return { puff, arch, earFlat, open, warble, headLift, headYaw, rallyBurst, recover };
 }
@@ -707,16 +710,17 @@ export function spaceHeaterWarmth(timer: number, duration: number): number {
  * completely unaffected by Energy drain or sticky floor slows (pee puddles / hairballs).
  *
  * Extra details:
- * - Bumper Ram: colliding with an opponent while cruising deals light bump damage + knockback
- *   (with a brief per-target cooldown so it never stunlocks) and physically recoils the front bumper.
+ * - Bumper Bonk: colliding with an opponent while cruising pushes them aside with knockback
+ *   (zero damage, with a brief per-target cooldown) and physically recoils the front bumper.
  * - Auto-Vacuum Cleanup: driving over Maki's pee puddles or hairball splats vacuums them away,
  *   sucks up nearby floor Toy Springs from an expanded radius, and bumps breakable boxes open!
- * - Heavy Motorized Chassis: takes 45% reduced incoming knockback, cannot jump onto furniture.
+ * - Heavy Motorized Chassis: takes 45% reduced incoming knockback, cannot jump onto furniture,
+ *   and slides normally on wet bathroom tiles just like every other cat.
  * - Counterplay: a Water Balloon splash short-circuits the Roomba and ejects Momo early!
  *
  * Timeline (seconds since the cast, `skillTimer`):
  * 0.00–0.42  summon & mount (planted): dock ring blooms, Roomba rises/powers on, Momo hops onto deck
- * 0.42–end-0.36  cruising: fixed speed 1.2× maxSpeed (ignores Energy), bumper rams, vacuum suction
+ * 0.42–end-0.36  cruising: fixed speed 1.2× maxSpeed (ignores Energy), bumper bonks, vacuum suction
  * last 0.36  power-down & hop-off: Momo hops back to the floor as the Roomba shrinks into its dock
  */
 export const ROOMBA_RIDE = {
@@ -728,13 +732,11 @@ export const ROOMBA_RIDE = {
   chassisRadiusLocal: 26.5,
   /** Fraction of incoming knockback Momo still takes while anchored on the Roomba */
   knockbackTaken: 0.55,
-  /** Minimum cruising speed (px/s) needed for a bumper ram hit */
+  /** Minimum cruising speed (px/s) needed for a bumper bonk */
   bumpMinSpeed: 120,
-  /** Horizontal knockback dealt by a Roomba bumper ram */
+  /** Horizontal knockback dealt by a Roomba bumper bonk (zero damage) */
   bumpKnockback: 390,
-  /** Brief stagger applied to a bumper-rammed opponent */
-  bumpStun: 0.22,
-  /** Cooldown between bumper rams on the same opponent (s) */
+  /** Cooldown between bumper bonks on the same opponent (s) */
   bumpCooldown: 0.85,
   /** Extra suction reach (px) when scooping up grounded Toy Springs */
   springSuctionBonus: 26,

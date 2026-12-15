@@ -382,6 +382,7 @@ export function updateTreehouseSeesaws(
         rider.knockbackVel.y = 0;
         rider.isEating = false;
         rider.isHealing = false;
+        rider.healTargetId = null;
       }
       s.waitingRiderIds = liveRiders.map((r) => r.id);
 
@@ -470,6 +471,7 @@ export function updateTreehouseSeesaws(
             rider.dashTimer = 0;
             rider.isEating = false;
             rider.isHealing = false;
+            rider.healTargetId = null;
             rider.facingAngle = Math.atan2(airVy, airVx);
             rider.treehouse!.catapultTimer = airDuration + 0.25;
             rider.treehouse!.wasAirborne = true;

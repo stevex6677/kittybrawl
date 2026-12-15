@@ -841,8 +841,10 @@ export interface QuadrupedPoseInputs {
   heal?: number;
   /** Continuous grooming phase (~2.8 beats/sec: 3 paw licks + 1 cheek/ear wash) */
   healPhase?: number;
-  /** Which front paw (-1 = left, +1 = right) is raised for grooming */
+  /** Which front paw (-1 = left, +1 = right) is raised for self-grooming */
   healSide?: -1 | 1;
+  /** True when licking a teammate (stays on all fours leaning forward instead of sitting/paw-washing) */
+  healAlly?: boolean;
   /** 0..1 smoothed Hairball Storm (vomiting) blend */
   vomit?: number;
   /** Seconds since the Hairball Storm started (drives heave beats) */
@@ -2328,6 +2330,8 @@ export class QuadrupedGlbRig {
     const heal = THREE.MathUtils.clamp(inp.heal ?? 0, 0, 1);
     const healPhase = inp.healPhase ?? 0;
     const gSide: -1 | 1 = inp.healSide ?? 1;
+    const healAlly = Boolean(inp.healAlly);
+    const allyHeal = healAlly ? heal : 0;
     const vomit = THREE.MathUtils.clamp(inp.vomit ?? 0, 0, 1);
     const vb = vomitBeats(inp.vomitT ?? 0);
     const vArch = vb.arch * vomit;
@@ -2466,6 +2470,7 @@ export class QuadrupedGlbRig {
     // -------------------------------------------------------------------------
     const sitPitch = (this.profile.sitPitch ?? 0.86) * sit - 0.06 * inp.midSitTrans;
     const eatPitch = -0.2 * eat;
+    const allyHealPitch = -0.1 * allyHeal;
     // Jump: hold the height change from the coil through the flight (target z resets on landing)
     if (air < 0.05) this.jumpRiseLatched = THREE.MathUtils.clamp(inp.jumpRise, -1, 1);
     const rise = this.jumpRiseLatched;
@@ -2504,7 +2509,7 @@ export class QuadrupedGlbRig {
     const laserPitch = 0.32 * lSit;
     const huntPitch = -0.07 * hStalk * (1 - hWiggle) - 0.16 * hWiggle + 0.3 * hLeap - 0.2 * hSlap;
     const bodyPitch =
-      sitPitch + eatPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch +
+      sitPitch + eatPitch + allyHealPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch +
       standPitch + laserPitch + huntPitch - 0.16 * hReach + 0.11 * hPerk;
     // Upright waddle: big side-to-side rock with every step
     const waddle = 0.1 * Math.sin(TAU * ph) * amp * rStand;
@@ -2597,37 +2602,62 @@ export class QuadrupedGlbRig {
         lickHeadPitch = 0.12 * (1 - s);
       }
     } else if (heal > 0.01) {
-      const cycle4 = ((healPhase % 4) + 4) % 4;
-      if (cycle4 < 3.0) {
-        // Beats 0, 1, 2: rhythmic paw-licking laps
-        const u = cycle4 % 1;
+      if (healAlly) {
+        // Affectionate teammate-licking laps: leans forward on all fours with gentle upward licks
+        const u = ((healPhase % 1) + 1) % 1;
         healLickActive = true;
-        healHeadYaw = -gSide * 0.22;
-        healHeadRoll = gSide * 0.14;
+        healHeadYaw = 0;
+        healHeadRoll = Math.sin(healPhase * Math.PI * 0.5) * 0.12;
         if (u < 0.46) {
           const e = Math.sin((u / 0.46) * Math.PI * 0.5);
           tongueExt = e;
-          tongueTipCurl = -0.28 * e;
-          healHeadPitch = -0.28 - 0.14 * e;
-        } else if (u < 0.82) {
-          const r = (u - 0.46) / 0.36;
+          tongueTipCurl = -0.22 * e;
+          healHeadPitch = -0.18 - 0.14 * e;
+        } else if (u < 0.84) {
+          const r = (u - 0.46) / 0.38;
           const scoop = Math.sin(r * Math.PI);
           tongueExt = Math.max(0, 1 - r * 1.15);
           tongueTipCurl =
-            THREE.MathUtils.lerp(-0.28, 0.86, Math.min(1, r * 1.3)) + 0.22 * scoop;
-          healHeadPitch = THREE.MathUtils.lerp(-0.42, -0.14, r);
+            THREE.MathUtils.lerp(-0.22, 0.86, Math.min(1, r * 1.3)) + 0.2 * scoop;
+          healHeadPitch = THREE.MathUtils.lerp(-0.32, 0.1, r);
         } else {
-          const s = (u - 0.82) / 0.18;
+          const s = (u - 0.84) / 0.16;
           tongueTipCurl = 0.12 * (1 - s);
-          healHeadPitch = THREE.MathUtils.lerp(-0.14, -0.28, s);
+          healHeadPitch = THREE.MathUtils.lerp(0.1, -0.18, s);
         }
       } else {
-        // Beat 3: affectionate cheek & ear face-wash swipe!
-        const washU = cycle4 - 3.0;
-        const snuggle = Math.sin(washU * Math.PI);
-        healHeadYaw = -gSide * (0.22 + 0.16 * snuggle);
-        healHeadRoll = gSide * (0.14 + 0.28 * snuggle);
-        healHeadPitch = -0.24 + 0.2 * Math.sin(washU * Math.PI * 1.2);
+        const cycle4 = ((healPhase % 4) + 4) % 4;
+        if (cycle4 < 3.0) {
+          // Beats 0, 1, 2: rhythmic paw-licking laps
+          const u = cycle4 % 1;
+          healLickActive = true;
+          healHeadYaw = -gSide * 0.22;
+          healHeadRoll = gSide * 0.14;
+          if (u < 0.46) {
+            const e = Math.sin((u / 0.46) * Math.PI * 0.5);
+            tongueExt = e;
+            tongueTipCurl = -0.28 * e;
+            healHeadPitch = -0.28 - 0.14 * e;
+          } else if (u < 0.82) {
+            const r = (u - 0.46) / 0.36;
+            const scoop = Math.sin(r * Math.PI);
+            tongueExt = Math.max(0, 1 - r * 1.15);
+            tongueTipCurl =
+              THREE.MathUtils.lerp(-0.28, 0.86, Math.min(1, r * 1.3)) + 0.22 * scoop;
+            healHeadPitch = THREE.MathUtils.lerp(-0.42, -0.14, r);
+          } else {
+            const s = (u - 0.82) / 0.18;
+            tongueTipCurl = 0.12 * (1 - s);
+            healHeadPitch = THREE.MathUtils.lerp(-0.14, -0.28, s);
+          }
+        } else {
+          // Beat 3: affectionate cheek & ear face-wash swipe!
+          const washU = cycle4 - 3.0;
+          const snuggle = Math.sin(washU * Math.PI);
+          healHeadYaw = -gSide * (0.22 + 0.16 * snuggle);
+          healHeadRoll = gSide * (0.14 + 0.28 * snuggle);
+          healHeadPitch = -0.24 + 0.2 * Math.sin(washU * Math.PI * 1.2);
+        }
       }
     }
 
@@ -2643,8 +2673,8 @@ export class QuadrupedGlbRig {
       0.055 * yWarble;
     const idleLookYaw =
       Math.sin(inp.time * 0.95 + inp.playerId * 1.7) * 0.12 * sit * (1 - heal) * (1 - vomit);
-    // Keep the gaze level while the body rocks, pitches into a sit or bows to a treat
-    const stabilize = -(bodyPitch - eatPitch) * 0.85 - (spineFlex0 + spineFlex1) * 0.75;
+    // Keep the gaze level while the body rocks, pitches into a sit or bows to a treat / teammate
+    const stabilize = -(bodyPitch - eatPitch - allyHealPitch) * 0.85 - (spineFlex0 + spineFlex1) * 0.75;
     // Hairball: neck stretched low and forward, thrusting down with each heave; gulps in the warning
     const vomitNeck =
       -0.75 * vStand - 0.4 * vThrustStand + 0.15 * vArchStand - 0.16 * vGulp - 0.42 * hThrust + 0.04 * hRage +
@@ -3066,7 +3096,7 @@ export class QuadrupedGlbRig {
       if (!swatByClip) this.applySwipe(scratchU, inp.scratchSide);
     } else if (throwU !== null) {
       this.applyThrow(throwU, inp.throwSide);
-    } else if (heal > 0.02) {
+    } else if (heal > 0.02 && !healAlly) {
       this.applyGroom(heal, healPhase, gSide);
     }
 
@@ -3094,7 +3124,7 @@ export class QuadrupedGlbRig {
       const ext = tongueExt * (showEatLick ? eat : heal);
       nose.getWorldPosition(this.vTmp);
       this.group.worldToLocal(this.vTmp);
-      if (showHealLick) {
+      if (showHealLick && !healAlly) {
         this.lickTongueGroup.position.set(
           this.vTmp.x + 0.5 + ext * 2.1,
           this.vTmp.y - 2.1 - ext * 0.7,
@@ -3102,6 +3132,14 @@ export class QuadrupedGlbRig {
         );
         this.lickTongueGroup.rotation.set(0, -gSide * 0.25, -0.32 - ext * 0.2);
         this.lickTongueGroup.scale.set(0.24 + ext * 0.55, 0.82, 0.82 + ext * 0.14);
+      } else if (showHealLick) {
+        this.lickTongueGroup.position.set(
+          this.vTmp.x + 0.7 + ext * 2.8,
+          this.vTmp.y - 1.7 - ext * 0.45,
+          this.vTmp.z
+        );
+        this.lickTongueGroup.rotation.set(0, 0, -0.18 - ext * 0.22);
+        this.lickTongueGroup.scale.set(0.26 + ext * 0.62, 0.86, 0.86 + ext * 0.16);
       } else {
         this.lickTongueGroup.position.set(
           this.vTmp.x + 0.6 + ext * 2.6,

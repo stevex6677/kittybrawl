@@ -56,7 +56,7 @@ const TIPS = [
   'Missed Toy Springs land on the floor — anyone can scoop them back up.',
   'Energy spent on <b>Dash</b> charges your skill. Eat treats or kibble to refuel.',
   'Jump onto sofas and tables to dodge — cats at different heights can still hit each other.',
-  'Hold <b>Paw</b> away from food to groom yourself back to health with a Healing Pack.',
+  'Hold <b>Paw</b> away from food to groom yourself — or face a nearby injured teammate to lick them back to health — with a Healing Pack.',
   'Nine Lives halves incoming damage. You can have both a shield and Zoomies Fury.',
   'Springs can bonk their own thrower after a wall bounce. Aim with care!',
 ];
