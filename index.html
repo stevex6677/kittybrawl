@@ -88,50 +88,13 @@
             </section>
           </div>
 
-          <!-- Pause menu: controller-first tabbed menu (side nav + pages). Every control is reachable with
-               stick / D-pad + A / B and L / R; mouse-oriented extras live under Advanced. -->
           <div id="pause-menu" class="pause-menu hidden" data-nav-root>
             <div class="gm-shell" role="dialog" aria-modal="true" aria-label="Pause menu">
-              <aside class="gm-side" data-nav-zone data-nav-wrap>
-                <div class="gm-logo" aria-label="Kitty Brawl">
-                  <span class="gm-logo-top">KITTY</span>
-                  <span class="gm-logo-bottom">BRAWL</span>
-                </div>
-                <div class="gm-paused-tag"><span class="gm-paused-dot"></span>Paused</div>
-
-                <nav class="gm-nav" role="tablist" aria-label="Menu sections">
-                  <button id="btn-resume" class="gm-nav-btn gm-resume gm-match-action" type="button" data-nav-id="nav-resume">
-                    <span class="gm-nav-icon">▶</span><span class="gm-nav-label">Resume</span>
-                  </button>
-                  <button id="btn-restart" class="gm-nav-btn gm-match-action" type="button" data-nav-id="nav-restart">
-                    <span class="gm-nav-icon">↻</span><span class="gm-nav-label">Restart Round</span>
-                  </button>
-                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="options" data-nav-home data-nav-id="tab-options">
-                    <span class="gm-nav-icon">⚙</span><span class="gm-nav-label">Options</span>
-                  </button>
-                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="controls" data-nav-home data-nav-id="tab-controls">
-                    <span class="gm-nav-icon">🎮</span><span class="gm-nav-label">Controls</span>
-                  </button>
-                  <button class="gm-nav-btn gm-nav-minor" type="button" role="tab" data-menu-tab="advanced" data-nav-home data-nav-id="tab-advanced">
-                    <span class="gm-nav-icon">🛠</span><span class="gm-nav-label">Advanced</span>
-                  </button>
-                </nav>
-
-                <div class="gm-side-foot">
-                  <button id="btn-quit-main" class="gm-nav-btn gm-quit gm-match-action" type="button" data-nav-id="nav-quit">
-                    <span class="gm-nav-icon">⌂</span><span class="gm-nav-label">Quit to Main Menu</span>
-                  </button>
-                </div>
-              </aside>
-
               <main class="gm-main" data-nav-zone>
                 <header class="gm-topbar">
-                  <div class="gm-title-wrap">
-                    <span class="gm-tab-hint" id="gm-tab-prev"></span>
-                    <h2 class="gm-page-title" id="gm-page-title">Controls</h2>
-                    <span class="gm-tab-hint" id="gm-tab-next"></span>
-                  </div>
-                  <div class="gm-scoreboard" id="menu-score" aria-label="Match score"></div>
+                  <span class="gm-tab-hint" id="gm-tab-prev"></span>
+                  <nav id="gm-tabs" role="tablist" aria-label="Menu sections" data-nav-skip></nav>
+                  <span class="gm-tab-hint" id="gm-tab-next"></span>
                 </header>
 
                 <div id="ctrl-capture-banner" class="ctrl-capture-banner hidden">
@@ -142,7 +105,17 @@
                 </div>
 
                 <div class="gm-pages" id="gm-pages">
+                  <section class="gm-page" data-menu-page="match">
+                    <div class="gm-actions" data-nav-zone data-nav-wrap>
+                      <h2>Paused</h2>
+                      <button id="btn-resume" type="button"><span>▶</span>Resume</button>
+                      <button id="btn-restart" type="button"><span>↻</span>Restart Round</button>
+                      <button id="btn-quit-main" type="button"><span>⌂</span>Quit to Main Menu</button>
+                    </div>
+                    <div id="menu-score" aria-label="Match score"></div>
+                  </section>
 
+                  <section class="gm-page" data-menu-page="gameplay"></section>
 
                   <section class="gm-page" data-menu-page="controls">
                     <div class="ctrl-player-decks" id="ctrl-player-decks"></div>
@@ -199,6 +172,13 @@
                   </section>
                 </div>
 
+                <div id="gm-prompt" class="hidden" role="dialog" aria-modal="true" aria-labelledby="gm-question">
+                  <div>
+                    <h3 id="gm-question"></h3>
+                    <p id="gm-detail"></p>
+                    <div id="gm-choices"></div>
+                  </div>
+                </div>
                 <footer class="gm-footer" id="gm-hints"></footer>
               </main>
             </div>

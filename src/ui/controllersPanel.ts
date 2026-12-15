@@ -16,7 +16,7 @@ import { PHONE_VIRTUAL_INDEX_BASE } from '../input/phoneProtocol';
 import { createDeviceCycle } from './deviceChoices';
 import { byId } from './dom';
 import { GameSettings } from './gameSettings';
-import { createChoiceRow } from './menuWidgets';
+import { createChoiceRow, createCycle, onNavActivate } from './menuWidgets';
 import { PLAYER_COLORS } from './players';
 
 type GamepadActionKey = 'jump' | 'melee' | 'dart' | 'dash' | 'brake';
@@ -43,6 +43,7 @@ export class ControllersPanel {
   private readonly captureText = byId('ctrl-capture-text');
   private readonly decksHost = byId('ctrl-player-decks');
 
+  private selectedPlayer: PlayerId = 0;
   /** Cached signature of connected pads so DOM only rebuilds when hardware changes. */
   private lastHardwareSig = '';
   /** Live references for per-frame telemetry without DOM churn (stick radar dots & pressed buttons). */
@@ -56,7 +57,8 @@ export class ControllersPanel {
     private readonly ai: AiManager,
     settings: GameSettings,
     private readonly onChanged: () => void,
-    private readonly isInMatch?: () => boolean
+    private readonly isInMatch: () => boolean,
+    private readonly chooseKey: (label: string, current: string, apply: (code: string) => void) => void
   ) {
     settings.onChange((change) => {
       if (change === 'layout') this.render();
@@ -150,7 +152,7 @@ export class ControllersPanel {
             .join(' + ');
           readout.classList.add('active');
         } else {
-          readout.textContent = pad ? 'Press buttons to test' : dev.kind === 'gamepad' ? 'Offline' : '';
+          readout.textContent = pad ? 'Connected' : dev.kind === 'gamepad' ? 'Offline' : '';
           readout.classList.remove('active');
         }
       }
@@ -299,9 +301,33 @@ export class ControllersPanel {
 
   private renderPlayerDecks(pads: ConnectedGamepadInfo[]): void {
     this.decksHost.innerHTML = '';
-    const bindings = this.input.getBindings();
-    const inMatch = Boolean(this.isInMatch?.());
+    const players = this.engine.players.filter(p => !this.isInMatch() || !this.ai.getDifficulty(p.id));
+    const index = Math.max(0, players.findIndex(p => p.id === this.selectedPlayer));
+    const player = players[index];
+    if (!player) {
+      this.decksHost.textContent = 'No human players in this match.';
+      return;
+    }
+    this.selectedPlayer = player.id;
+    if (players.length > 1) {
+      const selector = createCycle({
+        navId: 'ctrl-player',
+        className: 'ctrl-player-select',
+        valueHtml: players.map(p =>
+          `<span style="--pc:${PLAYER_COLORS[p.id]}" class="${p === player ? 'selected' : ''}">P${p.id + 1}</span>`
+        ).join(''),
+        onStep: dir => {
+          this.selectedPlayer = players[(index + dir + players.length) % players.length].id;
+          this.render();
+        },
+      });
+      this.decksHost.appendChild(selector);
+    }
+    this.renderDeck(player.id, pads);
+  }
 
+  private renderDeck(pid: PlayerId, pads: ConnectedGamepadInfo[]): void {
+    const dev = this.input.getPlayerDevice(pid);
     if (pads.length === 0) {
       const tip = document.createElement('div');
       tip.className = 'ctrl-no-pad-tip';
@@ -309,104 +335,94 @@ export class ControllersPanel {
       this.decksHost.appendChild(tip);
     }
 
-    let shownDecks = 0;
-    for (const player of this.engine.players) {
-      const pid = player.id;
-      const dev = bindings[pid].device;
-      const summary = this.input.getPlayerDeviceSummary(pid);
-      const aiDiff = this.ai.getDifficulty(pid);
-      const breed = this.engine.breeds[pid];
+    const summary = this.input.getPlayerDeviceSummary(pid);
+    const aiDiff = this.ai.getDifficulty(pid);
+    const breed = this.engine.breeds[pid];
 
-      // Mid-match Controls stays focused on human players (AI Difficulty lives in Options)
-      if (inMatch && aiDiff) continue;
-      shownDecks++;
+    const deck = document.createElement('section');
+    deck.className = 'ctrl-deck' + (aiDiff ? ' is-ai' : '');
+    deck.style.setProperty('--pc', PLAYER_COLORS[pid]);
 
-      const deck = document.createElement('section');
-      deck.className = 'ctrl-deck' + (aiDiff ? ' is-ai' : '');
-      deck.style.setProperty('--pc', PLAYER_COLORS[pid]);
+    const head = document.createElement('div');
+    head.className = 'ctrl-deck-head';
+    head.innerHTML = `
+      <div class="ctrl-deck-who">
+        <span class="ctrl-player-badge">P${pid + 1}</span>
+        <div class="ctrl-deck-title"><strong>Player ${pid + 1}</strong><small>${BREEDS[breed].name}${aiDiff ? ` · 🤖 ${aiDiff === 'easy' ? 'Easy' : 'Smart'} AI` : ''}</small></div>
+      </div>`;
+    const readout = document.createElement('span');
+    readout.className = 'ctrl-live-btn-readout';
+    head.appendChild(readout);
+    if (dev.kind === 'gamepad') this.liveBtnReadouts.set(pid, readout);
+    deck.appendChild(head);
 
-      const head = document.createElement('div');
-      head.className = 'ctrl-deck-head';
-      head.innerHTML = `
-        <div class="ctrl-deck-who">
-          <span class="ctrl-player-badge">P${pid + 1}</span>
-          <div class="ctrl-deck-title"><strong>Player ${pid + 1}</strong><small>${BREEDS[breed].name}${aiDiff ? ` · 🤖 ${aiDiff === 'easy' ? 'Easy' : 'Smart'} AI` : ''}</small></div>
-        </div>`;
-      const readout = document.createElement('span');
-      readout.className = 'ctrl-live-btn-readout';
-      head.appendChild(readout);
-      if (dev.kind === 'gamepad') this.liveBtnReadouts.set(pid, readout);
-      deck.appendChild(head);
-
-      if (aiDiff) {
-        deck.append(
-          createChoiceRow<AiDifficulty>({
-            navId: `ctrl-${pid}-ai-diff`,
-            label: 'AI Difficulty',
-            sub: 'Computer-controlled for this match',
-            options: [
-              { value: 'easy', label: 'Easy' },
-              { value: 'smart', label: 'Smart' },
-            ],
-            value: aiDiff,
-            onChange: (next) => {
-              this.ai.setAi(pid, next);
-              this.render();
-            },
-          })
-        );
-        this.decksHost.appendChild(deck);
-        continue;
-      }
-
-      // Input device: ◀ ▶ cycles, A on a controller takes that controller
-      const devRow = document.createElement('div');
-      devRow.className = 'ctrl-bind-row ctrl-device-row';
-      const devLabel = document.createElement('span');
-      devLabel.className = 'ctrl-bind-action';
-      devLabel.innerHTML = 'Input device<small>◀ ▶ to change, or press A / ✕ on the pad you want</small>';
-      devRow.append(
-        devLabel,
-        createDeviceCycle({ input: this.input, ai: this.ai, pid, navId: `ctrl-${pid}-device` })
+    if (aiDiff) {
+      deck.append(
+        createChoiceRow<AiDifficulty>({
+          navId: `ctrl-${pid}-ai-diff`,
+          label: 'AI Difficulty',
+          sub: 'Computer-controlled for this match',
+          options: [
+            { value: 'easy', label: 'Easy' },
+            { value: 'smart', label: 'Smart' },
+          ],
+          value: aiDiff,
+          onChange: (next) => {
+            this.ai.setAi(pid, next);
+            this.render();
+          },
+        })
       );
-      deck.appendChild(devRow);
-
-      if (dev.kind === 'unassigned') {
-        const note = document.createElement('div');
-        note.className = 'ctrl-ai-note';
-        note.textContent = 'No controller assigned yet — connect a phone/gamepad or use ◀ ▶ above.';
-        deck.appendChild(note);
-        this.decksHost.appendChild(deck);
-        continue;
-      }
-
-      const label = document.createElement('div');
-      label.className = 'ctrl-section-label';
-      label.innerHTML =
-        dev.kind === 'gamepad'
-          ? '<span>Button Map</span><small>Select an action, then press the new button</small>'
-          : '<span>Key Map</span><small>Select an action, then press the new key</small>';
-      deck.appendChild(label);
-
-      if (dev.kind === 'gamepad') {
-        deck.appendChild(this.buildGamepadBindList(pid, summary.gamepadKind ?? 'switch-pro'));
-        const livePad = pads.find((p) => p.index === dev.gamepadIndex);
-        if (livePad?.canRumble) {
-          const buzz = document.createElement('button');
-          buzz.type = 'button';
-          buzz.className = 'ctrl-row-btn';
-          buzz.dataset.navId = `ctrl-${pid}-buzz`;
-          buzz.textContent = '〰 Identify (rumble)';
-          buzz.addEventListener('click', () => this.input.buzzGamepad(livePad.index));
-          deck.appendChild(buzz);
-        }
-      } else {
-        deck.appendChild(this.buildKeyboardBindList(pid, dev.preset, this.input.getKeyboardPreset(dev.preset)));
-      }
-
       this.decksHost.appendChild(deck);
+      return;
     }
-    this.decksHost.classList.toggle('single-deck', shownDecks === 1);
+
+    // Input device: ◀ ▶ cycles, A on a controller takes that controller
+    const devRow = document.createElement('div');
+    devRow.className = 'ctrl-bind-row ctrl-device-row';
+    const devLabel = document.createElement('span');
+    devLabel.className = 'ctrl-bind-action';
+    devLabel.innerHTML = 'Input device<small>Use left / right or confirm with your controller</small>';
+    devRow.append(
+      devLabel,
+      createDeviceCycle({ input: this.input, ai: this.ai, pid, navId: `ctrl-${pid}-device` })
+    );
+    deck.appendChild(devRow);
+
+    if (dev.kind === 'unassigned') {
+      const note = document.createElement('div');
+      note.className = 'ctrl-ai-note';
+      note.textContent = 'No controller assigned yet — connect a phone/gamepad or use ◀ ▶ above.';
+      deck.appendChild(note);
+      this.decksHost.appendChild(deck);
+      return;
+    }
+
+    const label = document.createElement('div');
+    label.className = 'ctrl-section-label';
+    label.innerHTML =
+      dev.kind === 'gamepad'
+        ? '<span>Button Map</span><small>Select an action, then press the new button</small>'
+        : '<span>Key Map</span><small>Select an action to change its key</small>';
+    deck.appendChild(label);
+
+    if (dev.kind === 'gamepad') {
+      deck.appendChild(this.buildGamepadBindList(pid, summary.gamepadKind ?? 'switch-pro'));
+      const livePad = pads.find((p) => p.index === dev.gamepadIndex);
+      if (livePad?.canRumble) {
+        const buzz = document.createElement('button');
+        buzz.type = 'button';
+        buzz.className = 'ctrl-row-btn';
+        buzz.dataset.navId = `ctrl-${pid}-buzz`;
+        buzz.textContent = '〰 Identify (rumble)';
+        buzz.addEventListener('click', () => this.input.buzzGamepad(livePad.index));
+        deck.appendChild(buzz);
+      }
+    } else {
+      deck.appendChild(this.buildKeyboardBindList(pid, dev.preset, this.input.getKeyboardPreset(dev.preset)));
+    }
+
+    this.decksHost.appendChild(deck);
   }
 
   private visibleActions(): typeof ACTION_ROWS {
@@ -438,7 +454,7 @@ export class ControllersPanel {
         <span class="ctrl-rebind-btn"><span class="gp-cap ${fmt.badgeStyle}">${fmt.short}</span><span class="ctrl-rebind-desc">${fmt.label}</span></span>`;
       btn.querySelector('.ctrl-bind-action')!.textContent = row.label;
       btn.addEventListener('click', () => {
-        this.showCaptureBanner(`Player ${pid + 1} · ${row.label}: press the new controller button (Esc to cancel)`);
+        this.showCaptureBanner(`Player ${pid + 1} · ${row.label}: press the new controller button`);
         btn.classList.add('capturing');
         this.input.startCapture(
           (cap) => {
@@ -505,6 +521,11 @@ export class ControllersPanel {
       kBtn.addEventListener('click', () =>
         this.startKeyCapture(kBtn, `Player ${pid + 1} · Move ${d}: press a keyboard key (Esc to cancel)`, preset, d)
       );
+      onNavActivate(kBtn, ({ source }) => {
+        if (source.kind !== 'gamepad') return false;
+        this.chooseKey(`Move ${d}`, kb[d], code => this.input.rebindKeyboardPreset(preset, d, code));
+        return true;
+      });
       dirWrap.appendChild(kBtn);
     }
     moveRow.append(moveLabel, dirWrap);
@@ -521,6 +542,11 @@ export class ControllersPanel {
       btn.addEventListener('click', () =>
         this.startKeyCapture(btn, `Player ${pid + 1} · ${row.label}: press a keyboard key (Esc to cancel)`, preset, row.key)
       );
+      onNavActivate(btn, ({ source }) => {
+        if (source.kind !== 'gamepad') return false;
+        this.chooseKey(row.label, kb[row.key], code => this.input.rebindKeyboardPreset(preset, row.key, code));
+        return true;
+      });
       list.appendChild(btn);
     }
     return list;
