@@ -81,6 +81,7 @@ export class AudioLibrary {
         Promise.all(
           (this.index[key] ?? []).map(async (file) => {
             const res = await fetch(BASE + file);
+            if (!res.ok) throw new Error(`HTTP ${res.status} for ${file}`);
             const buffer = await this.ctx.decodeAudioData(await res.arrayBuffer());
             return { buffer, gain: measureGain(buffer, byRms) };
           })
@@ -92,6 +93,7 @@ export class AudioLibrary {
       })
       .catch((err) => {
         console.warn(`[audio] failed to load ${key}`, err);
+        this.loading.delete(key);
         return [];
       });
     this.loading.set(key, p);
