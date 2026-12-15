@@ -4090,15 +4090,43 @@ body.fe-results .hud {
 }
 
 .fe-title-art {
-  animation: fe-kenburns 26s ease-in-out infinite alternate;
+  inset: 0;
+  --art-width: min(116vw, clamp(154vh, 100vw, 196vh));
+  background-size: var(--art-width) auto;
+  background-repeat: no-repeat;
+  background-color: #22131a;
+  animation: title-zoom 26s ease-in-out infinite alternate;
 }
 
-@keyframes fe-kenburns {
-  from {
-    transform: scale(1.02) translate(0, 0);
+@keyframes title-zoom {
+  to { transform: scale(1.035); }
+}
+
+/* Keep the outer four cats on screen even when the viewport is narrow. */
+@media (max-aspect-ratio: 16/9) {
+  .fe-title-art {
+    --half-height: calc(var(--art-width) * 0.281);
+    mask-image: linear-gradient(
+      transparent calc(50% - var(--half-height)),
+      black calc(50% - var(--half-height) * 0.69),
+      black calc(50% + var(--half-height) * 0.76),
+      transparent calc(50% + var(--half-height))
+    );
   }
-  to {
-    transform: scale(1.1) translate(-1.5%, 1%);
+  .fe-title { background: linear-gradient(#492917, #100c18); }
+}
+
+@media (min-aspect-ratio: 196/100) {
+  .fe-title-art {
+    mask-image: linear-gradient(90deg, transparent calc(50% - 98vh), black calc(50% - 85vh) calc(50% + 85vh), transparent calc(50% + 98vh));
+  }
+  .fe-title { background: #22131a; }
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .fe-title .fe-title-logo {
+    width: min(76vw, 40vh);
+    margin-top: max(6vh, calc(50vh - 67vw));
   }
 }
 
@@ -4112,8 +4140,8 @@ body.fe-results .hud {
 
 .fe-title-logo {
   position: relative;
-  width: min(560px, 46vw);
-  margin-top: 3.5vh;
+  width: min(560px, 29vw, 43vh);
+  margin-top: 1.8vh;
   filter: drop-shadow(0 14px 30px rgba(0, 0, 0, 0.55));
   animation: fe-logo-drop 0.9s cubic-bezier(0.2, 1.4, 0.4, 1) both, fe-logo-float 4s ease-in-out 1s infinite alternate;
 }
@@ -4274,7 +4302,10 @@ body.fe-results .hud {
 
 /* Main menu -------------------------------------------------------------- */
 .fe-main-art {
-  animation: fe-kenburns 30s ease-in-out infinite alternate;
+  inset: 0;
+  background-position: 91% center;
+  transform-origin: 74% 46%;
+  animation: title-zoom 30s ease-in-out infinite alternate;
 }
 
 .fe-main-shade {
@@ -4422,6 +4453,34 @@ body.fe-results .hud {
 .fe-device-chip.offline {
   border-style: dashed;
   color: #fcd34d;
+}
+
+/* On portrait screens put the menu below the cats, clear of their faces. */
+@media (max-aspect-ratio: 1/1) {
+  .fe-main { background: #130d20; }
+  .fe-main-art {
+    bottom: 44%;
+    background-position: 95% 44%;
+  }
+  .fe-main-shade {
+    background: linear-gradient(transparent 35%, #130d20 56%);
+  }
+  .fe-main-col {
+    width: 100%;
+    padding: 0 7vw;
+    justify-content: flex-end;
+    bottom: 13%;
+  }
+  .fe-main-logo { position: absolute; top: 15vh; width: min(31vw, 21vh); }
+  .fe-main-list { gap: 1vh; }
+  .fe-main-item { padding: 1vh 14px; gap: 10px; }
+  .fe-main-text b { font-size: min(19px, 2.6vh); }
+  .fe-main-text small { font-size: min(12px, 1.55vh); }
+  .fe-main-item.nav-focus { transform: scale(1.03); }
+  .fe-main-foot { inset: auto 0 2vh; flex-direction: column; gap: 1vh; }
+  .fe-main-foot .fe-devices, .fe-main-foot .fe-hints { gap: 5px; }
+  .fe-main-foot .fe-device-chip { padding: 4px; gap: 3px; font-size: 10px; }
+  .fe-main-foot .fe-hints { font-size: 10px; }
 }
 
 /* Shared select-screen chrome ------------------------------------------- */
