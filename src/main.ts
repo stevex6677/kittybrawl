@@ -13,6 +13,7 @@ import { Render3DController } from './render3d/controller';
 import { SKILL_METER_MAX } from './skills';
 import { MAX_PLAYERS } from './types';
 import { GameUI } from './ui/gameUI';
+import { ROUND_CONFIRM_UNLOCK_SEC } from './ui/hud';
 import { getPlayerColor } from './ui/players';
 
 const stage = document.querySelector('.stage-wrap') as HTMLElement;
@@ -143,12 +144,12 @@ function loop(now: number): void {
     ui.toggleMenu();
   }
 
-  // Allow starting next round via controller button / Space / Enter / Slash gesture when KO overlay is visible
+  // Allow starting next round via controller button / Space / Enter / Slash gesture after the anti-misclick grace period
   if (engine.winnerId !== null && !engine.paused && !ui.blocksRoundConfirm()) {
     roundOverElapsedSec += dt;
-    if (input.pollAnyConfirmPressed()) {
+    if (roundOverElapsedSec >= ROUND_CONFIRM_UNLOCK_SEC && input.pollAnyConfirmPressed()) {
       roundOverElapsedSec = 0;
-      engine.resetRound(false);
+      engine.nextRound(false);
     }
   } else {
     roundOverElapsedSec = 0;
@@ -174,7 +175,7 @@ function loop(now: number): void {
   audio.update(engine);
   // Title / menus fully cover the arena; skip drawing it underneath
   if (!ui.isFrontEndOpaque()) render3d.render(engine);
-  ui.updateHud();
+  ui.updateHud(roundOverElapsedSec);
   syncPhoneFeedback();
 
   requestAnimationFrame(loop);

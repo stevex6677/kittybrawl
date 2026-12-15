@@ -11,6 +11,7 @@ import { AutosavePill } from './autosavePill';
 import { ControllersPanel } from './controllersPanel';
 import { FrontEnd } from './frontEnd';
 import { byId } from './dom';
+import { isFullscreenShortcut, toggleFullscreen } from './fullscreen';
 import { GameSettings } from './gameSettings';
 import { GestureLab } from './gestureLab';
 import { Hud } from './hud';
@@ -86,7 +87,7 @@ export class GameUI {
       isMenuOpen: () => this.menu.isOpen(),
       isModalOpen: () => this.openModalKind !== null || this.phoneModal.isOpen(),
       closeMenu: () => this.menu.close(),
-      onHintsChanged: () => this.menu.refreshHowTo(),
+      onHintsChanged: () => undefined,
     });
     this.settingsPanel = new SettingsPanel(byId('settings-body'), engine, settings, () => {
       this.menu.close();
@@ -97,17 +98,13 @@ export class GameUI {
       input,
       ai,
       settings,
-      () => {
-        this.menu.refreshHowTo();
-      },
-      () => this.openPhoneModal()
+      () => undefined,
+      () => !this.menu.isPanelMode()
     );
 
-    settings.onChange(() => this.menu.refreshHowTo());
     ai.onChange(() => {
       this.hud.update();
       this.menu.refreshScoreboard();
-      this.menu.refreshHowTo();
     });
     input.onHardwareEvent((ev) => this.showHardwareToast(ev));
 
@@ -180,9 +177,9 @@ export class GameUI {
   }
 
   /** Called once per frame after the engine steps. */
-  updateHud(): void {
+  updateHud(roundOverElapsedSec = 0): void {
     this.frontEnd.update();
-    this.hud.update();
+    this.hud.update(roundOverElapsedSec, this.frontEnd.getRoundsToWin());
     if (this.phoneModal.isOpen()) this.phoneModal.update();
     else this.menu.update();
     this.testPanel.update();
@@ -265,6 +262,12 @@ export class GameUI {
       'keydown',
       (e) => {
         if (this.input.isCapturing()) return;
+        if (isFullscreenShortcut(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) void toggleFullscreen();
+          return;
+        }
         if (e.code === 'Escape') {
           e.preventDefault();
           if (e.repeat) return;

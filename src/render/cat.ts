@@ -221,7 +221,7 @@ export const BREEDS: Record<CatBreed, BreedLook> = {
   didi: {
     name: 'Didi',
     blurb: 'Bicolor Devon Rex pixie. Giant bat ears, wavy espresso-black coat, four white mittens.',
-    scale: 1.0,
+    scale: 0.9,
     fluff: 0.14,
     furLight: '#f8f6f2',
     furMid: '#3a302c',
@@ -1331,12 +1331,72 @@ const PHOTO_PORTRAIT_FILES: Partial<Record<CatBreed, string>> = {
   momo: 'models/momo-portrait.png',
 };
 
+const MAX_BREED_SCALE = Math.max(...BREED_ORDER.map((b) => BREEDS[b].scale));
+
+interface PortraitBounds {
+  topFrac: number;
+  botFrac: number;
+  visHeightFrac: number;
+  visWidthFrac: number;
+  centerXFrac: number;
+}
+
+const DEFAULT_PORTRAIT_BOUNDS: PortraitBounds = {
+  topFrac: 0.08,
+  botFrac: 0.96,
+  visHeightFrac: 0.88,
+  visWidthFrac: 0.36,
+  centerXFrac: 0.5,
+};
+
 const portraitImages = new Map<CatBreed, HTMLImageElement>();
 const portraitLoaded = new Set<CatBreed>();
+const portraitBounds = new Map<CatBreed, PortraitBounds>();
 const pendingPortraitCanvases = new Map<
   CatBreed,
   Map<HTMLCanvasElement, { color: string; accent: string; time: number }>
 >();
+
+function measurePortraitBounds(img: HTMLImageElement): PortraitBounds {
+  if (typeof document === 'undefined' || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    return DEFAULT_PORTRAIT_BOUNDS;
+  }
+  try {
+    const sampleH = Math.min(120, img.naturalHeight);
+    const sampleW = Math.max(1, Math.round((img.naturalWidth / img.naturalHeight) * sampleH));
+    const probe = document.createElement('canvas');
+    probe.width = sampleW;
+    probe.height = sampleH;
+    const pctx = probe.getContext('2d', { willReadFrequently: true });
+    if (!pctx) return DEFAULT_PORTRAIT_BOUNDS;
+    pctx.drawImage(img, 0, 0, sampleW, sampleH);
+    const data = pctx.getImageData(0, 0, sampleW, sampleH).data;
+    let minX = sampleW;
+    let minY = sampleH;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < sampleH; y++) {
+      for (let x = 0; x < sampleW; x++) {
+        if (data[(y * sampleW + x) * 4 + 3] > 10) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) return DEFAULT_PORTRAIT_BOUNDS;
+    return {
+      topFrac: minY / sampleH,
+      botFrac: (maxY + 1) / sampleH,
+      visHeightFrac: (maxY - minY + 1) / sampleH,
+      visWidthFrac: (maxX - minX + 1) / sampleW,
+      centerXFrac: (minX + maxX + 1) / (2 * sampleW),
+    };
+  } catch {
+    return DEFAULT_PORTRAIT_BOUNDS;
+  }
+}
 
 function ensureBreedPortraitImage(breed: CatBreed): HTMLImageElement | null {
   const file = PHOTO_PORTRAIT_FILES[breed];
@@ -1350,6 +1410,7 @@ function ensureBreedPortraitImage(breed: CatBreed): HTMLImageElement | null {
     img.src = `${base}${file}`;
     img.onload = () => {
       portraitLoaded.add(breed);
+      portraitBounds.set(breed, measurePortraitBounds(img!));
       const pending = pendingPortraitCanvases.get(breed);
       if (pending) {
         for (const [cv, args] of pending.entries()) {
@@ -1366,7 +1427,8 @@ function ensureBreedPortraitImage(breed: CatBreed): HTMLImageElement | null {
 }
 
 /**
- * Renders a breed portrait (3/4 view, idle) for the cat picker.
+ * Renders a breed portrait (3/4 view, idle) for the cat picker,
+ * scaled proportionally to each breed's in-game size (`BREEDS[breed].scale`).
  */
 export function drawCatPortrait(
   canvas: HTMLCanvasElement,
@@ -1385,7 +1447,10 @@ export function drawCatPortrait(
     if (photo && photo.naturalWidth > 0) {
       const cw = canvas.width;
       const ch = canvas.height;
-      // Team-colored floor ring + soft ground shadow matching the 3D arena
+      const sizeRatio = BREEDS[breed].scale / MAX_BREED_SCALE;
+      const bounds = portraitBounds.get(breed) ?? DEFAULT_PORTRAIT_BOUNDS;
+
+      // Team-colored floor ring (constant arena-radius reference) + breed-scaled ground shadow
       ctx.save();
       ctx.translate(cw * 0.5, ch * 0.86);
       ctx.fillStyle = rgba(color, 0.18);
@@ -1397,21 +1462,21 @@ export function drawCatPortrait(
       ctx.stroke();
       ctx.fillStyle = 'rgba(0,0,0,0.22)';
       ctx.beginPath();
-      ctx.ellipse(0, 0, cw * 0.27, ch * 0.07, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, cw * 0.27 * sizeRatio, ch * 0.07 * sizeRatio, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      const pad = ch * 0.04;
-      const availW = cw - pad * 2;
-      const availH = ch * 0.92 - pad;
-      const scale = Math.min(
-        availW / photo.naturalWidth,
-        availH / photo.naturalHeight
-      );
+      // Anchor paws on the same floor baseline and scale visible cat height by BREEDS[breed].scale
+      const groundY = ch * 0.885;
+      const maxVisH = ch * 0.84;
+      const targetVisH = maxVisH * sizeRatio;
+      const scaleByH = targetVisH / (photo.naturalHeight * bounds.visHeightFrac);
+      const maxScaleByW = (cw * 0.92) / (photo.naturalWidth * bounds.visWidthFrac);
+      const scale = Math.min(scaleByH, maxScaleByW);
       const dw = photo.naturalWidth * scale;
       const dh = photo.naturalHeight * scale;
-      const dx = (cw - dw) * 0.5;
-      const dy = ch * 0.92 - dh;
+      const dx = cw * 0.5 - dw * bounds.centerXFrac;
+      const dy = groundY - dh * bounds.botFrac;
       ctx.drawImage(photo, dx, dy, dw, dh);
       return;
     } else {

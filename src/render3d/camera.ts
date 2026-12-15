@@ -312,7 +312,7 @@ export class ObliqueOrthoCameraRig {
           p.breed === 'didi' ||
           p.breed === 'yolo' ||
           p.breed === 'momo';
-        const baseOverhead = p.bath ? BATH.statusHeight * BREEDS[p.breed].scale : alive ? (isGlbCat ? 98 : 88) : 52;
+        const baseOverhead = p.bath ? BATH.statusHeight * BREEDS[p.breed].scale : alive ? (isGlbCat ? 118 : 108) : 62;
         const baseTopH = p.groundZ + baseOverhead;
         const fullTopH = p.z + baseOverhead;
         if (baseTopH > maxBaseTopHeight) maxBaseTopHeight = baseTopH;

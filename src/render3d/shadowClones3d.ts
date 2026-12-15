@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { GameEngine } from '../engine';
-import { shadowDimEnvelope } from '../skills';
 import { PlayerState } from '../types';
 import { PlushCat3D, SharedCatGeometries } from './cat3d';
 import { getArenaSurfaceY } from './sceneBase3d';
@@ -23,8 +22,6 @@ interface PoofVisual {
  * - Pools real `PlushCat3D` instances for active decoys so clones are 100% visually identical
  *   to real Yolo (same `YoloGlbRig`, walk/gallop IK, claw swipes, hurt flash, team ring, buffs).
  * - Renders 3D dark obsidian-violet smoke + golden spark poofs when Yolo splits or a clone pops.
- * - Tracks a smooth 0..1 room-dimming factor so lighting fades in and back up cleanly even if
- *   both clones are popped early.
  */
 export class ShadowClones3D {
   public readonly root = new THREE.Group();
@@ -34,7 +31,6 @@ export class ShadowClones3D {
   private readonly poofPool: PoofVisual[] = [];
   private readonly puffGeo: THREE.SphereGeometry;
   private readonly ringGeo: THREE.RingGeometry;
-  private smoothDim = 0;
   private shells = 16;
   private useAlphaToCov = true;
 
@@ -70,11 +66,6 @@ export class ShadowClones3D {
       p.group.visible = false;
     }
     this.sitAmounts.clear();
-    this.smoothDim = 0;
-  }
-
-  public getDimAmount(): number {
-    return this.smoothDim;
   }
 
   public getSitAmounts(): ReadonlyMap<number, number> {
@@ -143,18 +134,7 @@ export class ShadowClones3D {
   }
 
   public update(engine: GameEngine, simDt: number, dt: number, time: number): void {
-    // 1. Smoothly track room dimming envelope (fades cleanly even on early endSkill)
-    let targetDim = 0;
-    for (const p of engine.players) {
-      if (p.skillActive === 'shadow-clones' && p.hp > 0) {
-        targetDim = Math.max(targetDim, shadowDimEnvelope(p.skillTimer, p.skillDuration));
-      }
-    }
-    const rate = targetDim > this.smoothDim ? 7.5 : 4.2;
-    this.smoothDim += (targetDim - this.smoothDim) * Math.min(1, dt * rate);
-    if (this.smoothDim < 0.002 && targetDim === 0) this.smoothDim = 0;
-
-    // 2. Match active clones to pooled PlushCat3D instances by stable clone.id
+    // 1. Match active clones to pooled PlushCat3D instances by stable clone.id
     const activeClones = engine.shadowClones.filter((c) => c.alive);
     const activeIds = new Set(activeClones.map((c) => c.id));
     for (let i = 0; i < this.slotCloneId.length; i++) {

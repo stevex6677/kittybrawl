@@ -9,8 +9,13 @@ import { QualityPreset } from '../render3d/prefs';
 import { readStorage, readStorageJson, writeStorage, writeStorageJson } from '../storage';
 import { AiDifficulty, CatBreed, PlayerId } from '../types';
 import { byId, setSwitch } from './dom';
+import {
+  isFullscreen,
+  isFullscreenSupported,
+  onFullscreenChange,
+  setFullscreen,
+} from './fullscreen';
 import { GameSettings } from './gameSettings';
-import { renderHowToPlay } from './howToPlay';
 import { Hud } from './hud';
 import { hintCap, HintMode, MenuNavigator } from './menuNav';
 import {
@@ -30,12 +35,12 @@ const MENU_TAB_STORAGE_KEY = 'kitty_brawl_menu_tab';
  * Pause-menu sections, in nav order (L / R, LB / RB, SL / SR or Q / E cycle through these).
  * Fighters, arena and Human / CPU are chosen before the match (front end), never mid-match.
  */
-export const MENU_TABS = ['controls', 'options', 'howto', 'advanced'] as const;
+export const MENU_TABS = ['options', 'controls', 'advanced'] as const;
+const MATCH_MENU_TABS: readonly MenuTab[] = ['options', 'controls'];
 export type MenuTab = (typeof MENU_TABS)[number];
 const MENU_TAB_TITLES: Record<MenuTab, string> = {
   controls: 'Controls',
   options: 'Options',
-  howto: 'How to Play',
   advanced: 'Advanced',
 };
 
@@ -124,12 +129,11 @@ export class PauseMenu {
   private readonly pages = byId('gm-pages');
   private readonly scoreboard = byId('menu-score');
   private readonly optionsBody = byId('options-body');
-  private readonly howTo = byId('controls-hint-bar');
   private readonly menuTip = byId('menu-tip');
   private readonly nav: MenuNavigator;
 
   private open = false;
-  private tab: MenuTab = 'controls';
+  private tab: MenuTab = 'options';
   private hintMode: HintMode = { kind: 'keyboard' };
   private modalWasOpen = false;
   private focusBeforeModal: HTMLElement | null = null;
@@ -148,7 +152,7 @@ export class PauseMenu {
         if (deps.isModalOpen()) return deps.getModalPanel();
         return this.root.querySelector<HTMLElement>('.gm-shell');
       },
-      getHomeTarget: () => (deps.isModalOpen() ? null : this.root.querySelector('.gm-nav')),
+      getHomeTarget: () => (deps.isModalOpen() ? null : this.root.querySelector('.gm-side')),
       getPageRoot: () =>
         deps.isModalOpen() ? deps.getModalPanel() : this.activePage(),
       getScrollContainer: () =>
@@ -162,6 +166,12 @@ export class PauseMenu {
       onCycleTab: (dir) => {
         if (deps.isModalOpen()) return;
         this.cycleTab(dir);
+      },
+      onFocusChange: (el, viaPointer) => {
+        if (!viaPointer && el?.dataset.menuTab) {
+          const t = el.dataset.menuTab as MenuTab;
+          if (t !== this.tab) this.setTab(t);
+        }
       },
       onHintModeChange: (mode) => {
         this.hintMode = mode;
@@ -181,15 +191,8 @@ export class PauseMenu {
       engine.resetRound(false);
       this.close();
     });
-    byId('btn-reset-match-menu').addEventListener('click', () => {
-      engine.resetRound(true);
-      this.close();
-    });
     byId('btn-quit-main').addEventListener('click', () => deps.onQuitToMainMenu?.());
 
-    input.onChange(() => {
-      if (this.open) this.refreshHowTo();
-    });
     settings.onChange((change) => {
       if (change === 'layout' && this.open) this.renderOptions();
     });
@@ -197,13 +200,16 @@ export class PauseMenu {
     this.initTabs();
     this.initAdvanced();
     this.renderOptions();
-    this.refreshHowTo();
     this.renderHints();
     window.setTimeout(() => this.menuTip.classList.add('faded'), 4500);
   }
 
   isOpen(): boolean {
     return this.open;
+  }
+
+  isPanelMode(): boolean {
+    return this.panelOnClose !== null;
   }
 
   getTab(): MenuTab {
@@ -251,15 +257,10 @@ export class PauseMenu {
 
   /** Q/E keys from the global key handler, and L/R on controllers. */
   cycleTab(dir: 1 | -1): void {
-    const i = Math.max(0, MENU_TABS.indexOf(this.tab));
-    this.setTab(MENU_TABS[(i + dir + MENU_TABS.length) % MENU_TABS.length]);
+    const tabs = this.panelOnClose ? MENU_TABS : MATCH_MENU_TABS;
+    const i = Math.max(0, tabs.indexOf(this.tab));
+    this.setTab(tabs[(i + dir + tabs.length) % tabs.length]);
     this.nav.focusFirstIn(this.activePage());
-  }
-
-  /** Re-renders the How to Play page (bindings, settings or gesture mode changed). */
-  refreshHowTo(): void {
-    const { engine, input, gesture } = this.deps;
-    renderHowToPlay(this.howTo, engine, input, gesture);
   }
 
   /** Re-renders the scoreboard (e.g. when AI mode changes externally). */
@@ -301,8 +302,11 @@ export class PauseMenu {
     engine.paused = true;
     input.inputBlocked = true;
     this.modalWasOpen = false;
+    // In-match pause hides Advanced; ensure an allowed tab is active
+    if (!this.panelOnClose && !MATCH_MENU_TABS.includes(this.tab)) {
+      this.setTab('options');
+    }
     this.renderOptions();
-    this.refreshHowTo();
     this.renderScoreboard();
     this.hintMode = this.defaultHintMode();
     this.renderHints();
@@ -310,7 +314,12 @@ export class PauseMenu {
     this.root.classList.remove('hidden');
     this.menuTip.classList.add('faded');
     this.nav.setActive(true);
-    this.nav.focusFirstIn(this.activePage());
+    if (this.panelOnClose) {
+      this.nav.focusFirstIn(this.activePage());
+    } else {
+      // Controller-first pause: start focus on Resume in the sidebar so Resume / Restart / Quit are immediate
+      this.nav.focus(byId('btn-resume'));
+    }
   }
 
   /** Controller glyphs if a human player is on a controller, else keyboard. */
@@ -351,6 +360,7 @@ export class PauseMenu {
     this.root.querySelectorAll<HTMLButtonElement>('[data-menu-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.setTab(btn.dataset.menuTab as MenuTab);
+        this.nav.focusFirstIn(this.activePage());
         btn.blur();
       });
     });
@@ -412,6 +422,19 @@ export class PauseMenu {
     }
 
     const gfx = createGroup('Graphics');
+    if (isFullscreenSupported()) {
+      gfx.append(
+        createToggleRow({
+          navId: 'opt-fullscreen',
+          label: 'Fullscreen',
+          sub: 'Fill the entire display (F11 or Alt+Enter)',
+          value: isFullscreen(),
+          onChange: (on) => {
+            void setFullscreen(on);
+          },
+        })
+      );
+    }
     gfx.append(
       createChoiceRow<QualityPreset>({
         navId: 'opt-quality',
@@ -504,11 +527,17 @@ export class PauseMenu {
     render3d.onChange(() => {
       if (this.open && this.tab === 'options') this.renderOptions();
     });
-    byId('btn-settings').addEventListener('click', () => openModal('settings'));
-    byId('btn-controls-howto').addEventListener('click', () => {
-      this.setTab('controls');
-      this.nav.focusFirstIn(this.activePage());
+    onFullscreenChange(() => {
+      if (this.open && this.tab === 'options') {
+        const focusedId = this.nav.getFocused()?.dataset.navId ?? null;
+        this.renderOptions();
+        if (focusedId) {
+          const el = this.optionsBody.querySelector<HTMLElement>(`[data-nav-id="${focusedId}"]`);
+          if (el) this.nav.focus(el);
+        }
+      }
     });
+    byId('btn-settings').addEventListener('click', () => openModal('settings'));
   }
 
   // ---------------------------------------------------------------------------

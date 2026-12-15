@@ -28,7 +28,6 @@ import {
   SKILL_METER_MAX,
   laserBeats,
   overheadHeightScale,
-  SKILL_NAMES,
   skillForBreed,
 } from '../skills';
 import { HairballEntity } from '../types';
@@ -107,6 +106,7 @@ export class Overlay2DHud {
   private healWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private warmWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private healAccum: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private healPopTimer: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private readonly buffBarLift = new Float32Array(MAX_PLAYERS);
   /** Smooth 0..1 visibility for the contextual Energy bar (shown when < 60%, eating, or actively recovering energy) */
   private energyBarVis: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
@@ -200,6 +200,7 @@ export class Overlay2DHud {
     this.healWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.warmWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.healAccum = Array.from({ length: MAX_PLAYERS }, () => 0);
+    this.healPopTimer = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.buffBarLift.fill(0);
     this.energyBarVis = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.prevHp = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.hp ?? 100);
@@ -330,32 +331,11 @@ export class Overlay2DHud {
     ctx.restore();
   }
 
-  /** Yolo's Shadow Clones: smoothly dims the entire room into midnight shadow. */
-  private drawShadowDim(
-    ctx: CanvasRenderingContext2D,
-    cw: number,
-    ch: number,
-    shadowDim: number
-  ): void {
-    if (shadowDim <= 0.005) return;
-    const cx = cw * 0.5;
-    const cy = ch * 0.5;
-    const outerR = Math.hypot(cx, cy) * 1.05;
-    const g = ctx.createRadialGradient(cx, cy, outerR * 0.22, cx, cy, outerR);
-    g.addColorStop(0, `rgba(6, 8, 22, ${0.36 * shadowDim})`);
-    g.addColorStop(0.65, `rgba(5, 7, 20, ${0.52 * shadowDim})`);
-    g.addColorStop(1, `rgba(3, 4, 14, ${0.68 * shadowDim})`);
-    ctx.save();
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, cw, ch);
-    ctx.restore();
-  }
-
   private statusHeight(engine: GameEngine, p: PlayerState, sit: number): number {
     // Anchor the whole bathroom HUD to the feet (scaled by breed), independent of pose, equipment and buffs.
     if (p.bath) return p.z + BATH.statusHeight * BREEDS[p.breed].scale;
     const extra = p.kitchenItem && !p.skillActive ? 20 : 0;
-    const base = p.hp <= 0 ? 52 : (84 + 10 * sit + extra) * BREEDS[p.breed].scale;
+    const base = p.hp <= 0 ? 62 : (104 + 10 * sit + extra) * BREEDS[p.breed].scale;
     // Keep the health bar above the plates as the cat approaches the rack.
     const rack = engine.kitchenItems.find(item => item.rackAccess);
     const access = rack?.rackAccess;
@@ -803,12 +783,24 @@ export class Overlay2DHud {
         }
         this.shake = Math.max(this.shake, 4 + Math.min(6, lost * 0.18));
         this.healAccum[p.id] = 0;
+        this.healPopTimer[p.id] = 0;
       } else if (lost < -0.001) {
         this.healAccum[p.id] += -lost;
         const steadyHeal = p.isHealing || beingLicked || p.heaterWarmTimer > 0;
-        if (this.healAccum[p.id] >= 5 || (!steadyHeal && this.healAccum[p.id] >= 1)) {
+        if (steadyHeal) {
+          this.healPopTimer[p.id] += simDt;
+        }
+        const popReady = steadyHeal
+          ? this.healPopTimer[p.id] >= 1.0 && this.healAccum[p.id] >= 1
+          : this.healAccum[p.id] >= 1;
+        if (popReady) {
           const shown = Math.round(this.healAccum[p.id]);
           this.healAccum[p.id] = Math.max(0, this.healAccum[p.id] - shown);
+          if (steadyHeal) {
+            this.healPopTimer[p.id] = Math.max(0, this.healPopTimer[p.id] - 1.0);
+          } else {
+            this.healPopTimer[p.id] = 0;
+          }
           if (shown > 0) {
             this.texts.push({
               worldX: p.pos.x + (Math.random() - 0.5) * 18,
@@ -822,21 +814,24 @@ export class Overlay2DHud {
             });
           }
         }
-      } else if (!p.isHealing && !beingLicked && p.heaterWarmTimer <= 0 && this.healAccum[p.id] >= 1) {
-        const shown = Math.round(this.healAccum[p.id]);
-        this.healAccum[p.id] = 0;
-        if (shown > 0) {
-          this.texts.push({
-            worldX: p.pos.x + (Math.random() - 0.5) * 16,
-            worldY: p.z + 58,
-            worldZ: p.pos.y,
-            vx: (Math.random() - 0.5) * 14,
-            text: `+${shown}`,
-            color: '#34d399',
-            life: 0,
-            max: 0.9,
-          });
+      } else if (!p.isHealing && !beingLicked && p.heaterWarmTimer <= 0 || p.hp >= p.maxHp - 0.05) {
+        if (this.healAccum[p.id] >= 1) {
+          const shown = Math.round(this.healAccum[p.id]);
+          if (shown > 0) {
+            this.texts.push({
+              worldX: p.pos.x + (Math.random() - 0.5) * 16,
+              worldY: p.z + 58,
+              worldZ: p.pos.y,
+              vx: (Math.random() - 0.5) * 14,
+              text: `+${shown}`,
+              color: '#34d399',
+              life: 0,
+              max: 0.9,
+            });
+          }
         }
+        this.healAccum[p.id] = 0;
+        this.healPopTimer[p.id] = 0;
       }
       this.prevHp[p.id] = p.hp;
 
@@ -1333,8 +1328,7 @@ export class Overlay2DHud {
     cameraRig: ObliqueOrthoCameraRig,
     view: View,
     sitAmounts?: number[],
-    cloneSitAmounts?: ReadonlyMap<number, number>,
-    shadowDim = 0
+    cloneSitAmounts?: ReadonlyMap<number, number>
   ): void {
     const ctx = this.ctx;
     const cw = this.canvas.width;
@@ -1347,8 +1341,6 @@ export class Overlay2DHud {
 
     // 0. Laser Pointer: dim the room so the red dot pops
     this.drawLaserDim(ctx, engine, cameraRig, cw, ch);
-    // Shadow Clones: dim the entire room
-    this.drawShadowDim(ctx, cw, ch, shadowDim);
 
     for (const p of engine.players) {
       if (
@@ -2163,7 +2155,6 @@ export class Overlay2DHud {
     ctx.fillRect(0, 0, cw, ch);
 
     if (this.stormBlend > 0) this.drawStormSky(ctx, cw, ch, s);
-    this.drawSkillBanner(ctx, engine, cw, ch, s);
 
     if (this.flash > 0) {
       ctx.globalCompositeOperation = 'lighter';
@@ -2722,169 +2713,6 @@ export class Overlay2DHud {
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
       }
-    }
-    ctx.restore();
-  }
-
-  /** "HAIRBALL STORM!" banner when a cat unleashes its skill (same style as "FIGHT!"). */
-  private drawSkillBanner(
-    ctx: CanvasRenderingContext2D,
-    engine: GameEngine,
-    cw: number,
-    ch: number,
-    s: number
-  ): void {
-    const caster = engine.players.find((p) => p.lastSkillCast && p.skillCastAge < 1.5 && p.hp > 0);
-    if (!caster || !caster.lastSkillCast) return;
-    const kind = caster.lastSkillCast;
-    const t = caster.skillCastAge;
-    const scale = t < 0.18 ? 2.4 - (t / 0.18) * 1.4 : 1 + 0.03 * Math.sin(t * 18) * Math.max(0, 1 - t);
-    const alpha = t > 1.05 ? 1 - (t - 1.05) / 0.45 : Math.min(1, t / 0.08 + 0.2);
-    const size = Math.round(s * 58);
-    const title = `${SKILL_NAMES[kind].toUpperCase()}!`;
-    ctx.save();
-    ctx.globalAlpha = clamp01(alpha);
-    ctx.translate(cw / 2, ch * 0.3);
-    ctx.rotate(-0.04);
-    ctx.scale(scale, scale);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = size * 0.16;
-    ctx.strokeStyle = 'rgba(20, 12, 24, 0.88)';
-    ctx.strokeText(title, 0, 0);
-    const pee = kind === 'scare-pee';
-    const hiss = kind === 'hissteria';
-    const club = kind === 'scratcher-rampage';
-    const laser = kind === 'laser-pointer';
-    const bunny = kind === 'bunny-kick';
-    const yowl = kind === 'zoomies-yowl';
-    const heater = kind === 'space-heater';
-    const shadow = kind === 'shadow-clones';
-    const roomba = kind === 'roomba-ride';
-    const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
-    g.addColorStop(
-      0,
-      pee
-        ? '#fffbe0'
-        : hiss
-          ? '#fff1e0'
-          : club
-            ? '#fff4e2'
-            : laser
-              ? '#fff0f0'
-              : bunny
-                ? '#f0f9ff'
-                : yowl
-                  ? '#fff9db'
-                  : heater
-                    ? '#fff5e6'
-                    : shadow
-                      ? '#fef9c3'
-                      : roomba
-                        ? '#e8fffb'
-                    : '#ffffff'
-    );
-    g.addColorStop(
-      0.45,
-      pee
-        ? '#ffe066'
-        : hiss
-          ? '#ffb066'
-          : club
-            ? '#e2b47a'
-            : laser
-              ? '#ff6b78'
-              : bunny
-                ? '#7dd3fc'
-                : yowl
-                  ? '#ffb703'
-                  : heater
-                    ? '#ff7a3d'
-                    : shadow
-                      ? '#facc15'
-                      : roomba
-                        ? '#38f2d8'
-                    : '#d9d0c4'
-    );
-    g.addColorStop(
-      1,
-      pee
-        ? '#e0a800'
-        : hiss
-          ? '#e0552a'
-          : club
-            ? '#94602c'
-            : laser
-              ? '#c81d2f'
-              : bunny
-                ? '#0284c7'
-                : yowl
-                  ? '#e85d04'
-                  : heater
-                    ? '#d62828'
-                    : shadow
-                      ? '#7c3aed'
-                      : roomba
-                        ? '#0b8f8c'
-                    : '#8b857e'
-    );
-    ctx.fillStyle = g;
-    ctx.fillText(title, 0, 0);
-    const sub = `P${caster.id + 1} ${BREEDS[caster.breed].name.toUpperCase()}`;
-    ctx.font = `800 ${Math.round(size * 0.3)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-    ctx.lineWidth = size * 0.08;
-    ctx.strokeText(sub, 0, -size * 0.74);
-    ctx.fillStyle = caster.color;
-    ctx.fillText(sub, 0, -size * 0.74);
-    {
-      ctx.font = `800 ${Math.round(size * 0.24)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-      ctx.lineWidth = size * 0.07;
-      let hint = pee
-        ? 'HIT HIM\u2026 IF YOU DARE!'
-        : club
-          ? 'HE GOT BIG. RUN!'
-          : laser
-            ? 'DON\u2019T CHASE THE DOT!'
-            : bunny
-              ? 'RABBIT FEET ENGAGED!'
-              : yowl
-                ? '老吴~ 老吴~! TEAM ZOOMIES!'
-                : heater
-                  ? 'SO WARM~ STAY IN THE RING!'
-                  : roomba
-                    ? '1.2× CRUISE CONTROL! HONK HONK!'
-                  : 'WATCH THE SHADOWS!';
-      if (hiss) {
-        const caught = engine.players.some((o) => o.id !== caster.id && o.reversedTimer > 0);
-        hint = t < HISSTERIA.blastAt + 0.05 ? '' : caught ? 'CONTROLS REVERSED!' : '\u2026WHIFF.';
-      }
-      if (laser && engine.players.some((o) => o.laserHookedBy === caster.id)) {
-        hint = 'HOOKED! MASH TO SNAP OUT OF IT!';
-      }
-      if (bunny && caster.bunnyKickPhase === 'whiff') {
-        hint = '\u2026KICKING EMPTY AIR?!';
-      }
-      ctx.strokeText(hint, 0, size * 0.68);
-      ctx.fillStyle = pee
-        ? '#fff3b0'
-        : hiss
-          ? '#ffd2b0'
-          : club
-            ? '#f3d9b5'
-            : laser
-              ? '#ffc4ca'
-              : bunny
-                ? '#bae6fd'
-                : yowl
-                  ? '#ffe08a'
-                  : heater
-                    ? '#ffd4a3'
-                    : roomba
-                      ? '#a7fff2'
-                    : '#ffe7b3';
-      ctx.fillText(hint, 0, size * 0.68);
     }
     ctx.restore();
   }

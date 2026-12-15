@@ -97,7 +97,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       {
         key: 'dashCooldown',
         label: 'Dash Cooldown',
-        min: 0.2,
+        min: 0,
         max: 4.0,
         step: 0.1,
         unit: ' s',

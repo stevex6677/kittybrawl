@@ -40,6 +40,14 @@
                   <span class="hud-menu-icon">&#9776;</span> Menu <kbd>Esc</kbd>
                 </button>
                 <button
+                  class="hud-menu-btn hud-fullscreen-btn"
+                  id="btn-fullscreen"
+                  type="button"
+                  title="Fullscreen (F11 or Alt+Enter)"
+                >
+                  Fullscreen
+                </button>
+                <button
                   class="hud-menu-btn hud-gesture-btn hidden"
                   id="btn-gesture"
                   title="Toggle Webcam Full-Body Gesture Control"
@@ -52,15 +60,18 @@
 
           <!-- Round Over banner -->
           <div id="round-overlay" class="round-overlay hidden">
-            <div class="round-card">
-              <div class="round-kicker">K.O.</div>
-              <h2 id="winner-title">Player 1 Wins!</h2>
-              <p id="winner-subtitle">P1 1 – 0 P2</p>
+            <div class="round-card" id="round-card">
+              <div class="round-kicker" id="round-kicker">★ K.O. ★</div>
+              <div class="round-portraits" id="round-portraits"></div>
+              <h2 id="winner-title">Blue Team Wins!</h2>
+              <div class="round-scoreboard" id="winner-subtitle"></div>
               <div class="round-actions">
-                <button id="btn-next-round" class="btn btn-primary btn-lg">
-                  Next Round <kbd>Space</kbd>
+                <button id="btn-next-round" class="round-next-btn locked" type="button" disabled>
+                  <span class="round-next-fill" id="round-next-fill"></span>
+                  <span class="round-next-label">
+                    Next Round <kbd>Space</kbd> <span class="round-next-pad">A</span>
+                  </span>
                 </button>
-                <button id="btn-reset-match" class="btn">Reset Score</button>
               </div>
             </div>
           </div>
@@ -81,7 +92,7 @@
                stick / D-pad + A / B and L / R; mouse-oriented extras live under Advanced. -->
           <div id="pause-menu" class="pause-menu hidden" data-nav-root>
             <div class="gm-shell" role="dialog" aria-modal="true" aria-label="Pause menu">
-              <aside class="gm-side" data-nav-zone>
+              <aside class="gm-side" data-nav-zone data-nav-wrap>
                 <div class="gm-logo" aria-label="Kitty Brawl">
                   <span class="gm-logo-top">KITTY</span>
                   <span class="gm-logo-bottom">BRAWL</span>
@@ -89,17 +100,17 @@
                 <div class="gm-paused-tag"><span class="gm-paused-dot"></span>Paused</div>
 
                 <nav class="gm-nav" role="tablist" aria-label="Menu sections">
-                  <button id="btn-resume" class="gm-nav-btn gm-resume" type="button" data-nav-id="nav-resume">
+                  <button id="btn-resume" class="gm-nav-btn gm-resume gm-match-action" type="button" data-nav-id="nav-resume">
                     <span class="gm-nav-icon">▶</span><span class="gm-nav-label">Resume</span>
                   </button>
-                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="controls" data-nav-home data-nav-id="tab-controls">
-                    <span class="gm-nav-icon">🎮</span><span class="gm-nav-label">Controls</span>
+                  <button id="btn-restart" class="gm-nav-btn gm-match-action" type="button" data-nav-id="nav-restart">
+                    <span class="gm-nav-icon">↻</span><span class="gm-nav-label">Restart Round</span>
                   </button>
                   <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="options" data-nav-home data-nav-id="tab-options">
                     <span class="gm-nav-icon">⚙</span><span class="gm-nav-label">Options</span>
                   </button>
-                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="howto" data-nav-home data-nav-id="tab-howto">
-                    <span class="gm-nav-icon">📖</span><span class="gm-nav-label">How to Play</span>
+                  <button class="gm-nav-btn" type="button" role="tab" data-menu-tab="controls" data-nav-home data-nav-id="tab-controls">
+                    <span class="gm-nav-icon">🎮</span><span class="gm-nav-label">Controls</span>
                   </button>
                   <button class="gm-nav-btn gm-nav-minor" type="button" role="tab" data-menu-tab="advanced" data-nav-home data-nav-id="tab-advanced">
                     <span class="gm-nav-icon">🛠</span><span class="gm-nav-label">Advanced</span>
@@ -107,9 +118,9 @@
                 </nav>
 
                 <div class="gm-side-foot">
-                  <button id="btn-restart" class="gm-side-btn" type="button" data-nav-id="nav-restart">↻ Restart Round</button>
-                  <button id="btn-reset-match-menu" class="gm-side-btn danger" type="button" data-nav-id="nav-reset-score">✕ Reset Score</button>
-                  <button id="btn-quit-main" class="gm-side-btn" type="button" data-nav-id="nav-quit">⌂ Quit to Main Menu</button>
+                  <button id="btn-quit-main" class="gm-nav-btn gm-quit gm-match-action" type="button" data-nav-id="nav-quit">
+                    <span class="gm-nav-icon">⌂</span><span class="gm-nav-label">Quit to Main Menu</span>
+                  </button>
                 </div>
               </aside>
 
@@ -139,13 +150,6 @@
 
                   <section class="gm-page" data-menu-page="options">
                     <div id="options-body"></div>
-                  </section>
-
-                  <section class="gm-page" data-menu-page="howto">
-                    <div class="cheatsheet" id="controls-hint-bar"></div>
-                    <div class="gm-howto-actions">
-                      <button id="btn-controls-howto" class="gm-btn" type="button">Customize Controls</button>
-                    </div>
                   </section>
 
                   <!-- Advanced: rarely changed, mouse / keyboard friendly -->

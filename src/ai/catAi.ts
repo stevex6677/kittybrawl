@@ -269,6 +269,8 @@ export class CatAiBrain {
   // Track round resets so brain resets cleanly
   private lastSimTime = -1;
   private dockWaitTimer = 0;
+  // Keeps AI from burning its entire energy bar on back-to-back routine dashes when dashCooldown is 0
+  private dashPaceTimer = 0;
 
   constructor(id: PlayerId, difficulty: AiDifficulty = 'smart') {
     this.id = id;
@@ -314,6 +316,7 @@ export class CatAiBrain {
     this.laserPhaseTimer = 0;
     this.laserSlamTarget = null;
     this.laserLureTarget = null;
+    this.dashPaceTimer = 0;
   }
 
   public buildFrame(engine: GameEngine, dt: number): PlayerControlFrame {
@@ -327,6 +330,7 @@ export class CatAiBrain {
     const prof = AI_PROFILES[this.difficulty];
     const me = engine.players[this.id];
     if (!me) return this.emptyFrame();
+    this.dashPaceTimer = me.dashTimer > 0 ? Math.max(this.dashPaceTimer, 1.0) : Math.max(0, this.dashPaceTimer - dt);
 
     // Dead or round over: idle
     if (engine.winnerId !== null || me.hp <= 0) {
@@ -1952,6 +1956,7 @@ export class CatAiBrain {
       !isGiantMocha &&
       engine.config.dashEnabled &&
       me.dashCooldownTimer <= 0 &&
+      this.dashPaceTimer <= 0 &&
       engine.canAffordDash(me) &&
       clearLOS &&
       dOpp > effectiveMeleeReach + 45 &&
@@ -2188,6 +2193,7 @@ export class CatAiBrain {
       !isGiantMocha &&
       engine.config.dashEnabled &&
       me.dashCooldownTimer <= 0 &&
+      this.dashPaceTimer <= 0 &&
       engine.canAffordDash(me) &&
       moveDir !== null &&
       hasClearCombatLOS(engine.arena, me.pos, {
@@ -2929,6 +2935,7 @@ export class CatAiBrain {
       const throttleIn = (rawThrottle * sp) / 1.25;
       const shouldDash =
         me.dashCooldownTimer <= 0 &&
+        this.dashPaceTimer <= 0 &&
         me.energy > 58 &&
         Math.abs(angErr) < 0.34 &&
         rawThrottle > 0.65 &&
