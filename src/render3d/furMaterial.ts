@@ -33,6 +33,8 @@ export interface PlushFurUniforms {
 
   uHurt: { value: number };
   uWet: { value: number };
+  uTeamRimColor: { value: THREE.Color };
+  uTeamRimStrength: { value: number };
   uAlphaToCov: { value: number };
 
   uTailP0: { value: THREE.Vector3 };
@@ -126,6 +128,8 @@ export function createPlushFurMaterial(
 
     uHurt: { value: 0 },
     uWet: { value: 0 },
+    uTeamRimColor: { value: new THREE.Color(0x000000) },
+    uTeamRimStrength: { value: 0 },
     uAlphaToCov: { value: 1 },
 
     uTailP0: { value: new THREE.Vector3(-13, 12, 0) },
@@ -211,7 +215,7 @@ export function createPlushFurMaterial(
     }
   `;
 
-  material.customProgramCacheKey = () => 'plush-cat-shell-fur-vivid-v2';
+  material.customProgramCacheKey = () => 'plush-cat-shell-fur-vivid-v3';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -276,6 +280,8 @@ export function createPlushFurMaterial(
         uniform float uHasMitts;
         uniform float uHurt;
         uniform float uWet;
+        uniform vec3 uTeamRimColor;
+        uniform float uTeamRimStrength;
         uniform float uAlphaToCov;
 
         varying float vShellH;
@@ -439,6 +445,12 @@ export function createPlushFurMaterial(
         float tipScatter = smoothstep(0.05, 0.92, vShellH);
         vec3 fuzzGlow = mix(rawBreedCol, vec3(1.0, 0.95, 0.86), 0.38) * (furRim * (0.14 + 0.34 * tipScatter));
         outgoingLight += fuzzGlow;
+
+        if (uTeamRimStrength > 0.001) {
+          float teamRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 2.35);
+          float teamRimMask = smoothstep(0.14, 0.94, teamRim);
+          outgoingLight += uTeamRimColor * (teamRimMask * uTeamRimStrength);
+        }
 
         gl_FragColor = vec4( outgoingLight, diffuseColor.a );
         `

@@ -1522,21 +1522,34 @@ export class Overlay2DHud {
       const ratio = clamp01(p.hp / Math.max(1, p.maxHp));
       const energyRatio = clamp01(p.energy / Math.max(1, p.maxEnergy));
 
-      // Universal per-stat colors (identical across all players, clearly distinct from each other):
-      // HP = Crimson Red, Energy = Amber Gold,
-      // Toy Springs = Sky Blue, Skill = Gold (ready) / Magenta (active).
+      // Per-stat colors:
+      // HP = Team-colored in Team Battle (Red = crimson, Blue = royal cobalt) or universal crimson in FFA,
+      // Energy = Amber Gold, Toy Springs = Sky Blue, Skill = Gold (ready) / Magenta (active).
+      const isBlueTeam = p.team === 1;
       const wetDrainPulse =
         p.hp > 0 && (wetDrops > 0 || isCold)
           ? 0.5 + 0.5 * Math.sin(nowSec * (wetDrops >= 3 || isCold ? 13 : 8.5))
           : 0;
-      const HP_TOP = isCold && p.hp > 0
-        ? (wetDrainPulse > 0.5 ? '#5fd4ff' : '#ff6b81')
+      const HP_TOP = isBlueTeam
+        ? isCold && p.hp > 0
+          ? (wetDrainPulse > 0.5 ? '#bae6fd' : '#60a5fa')
+          : wetDrops > 0 && p.hp > 0
+            ? (wetDrainPulse > 0.5 ? '#93c5fd' : '#3b82f6')
+            : '#60a5fa'
+        : isCold && p.hp > 0
+          ? (wetDrainPulse > 0.5 ? '#5fd4ff' : '#ff6b81')
+          : wetDrops > 0 && p.hp > 0
+            ? (wetDrainPulse > 0.5 ? '#ff2a46' : '#ff7b8a')
+            : '#ff5c72';
+      const HP_BOT = isBlueTeam
+        ? isCold && p.hp > 0
+          ? (wetDrainPulse > 0.5 ? '#38bdf8' : '#2563eb')
+          : wetDrops > 0 && p.hp > 0
+            ? (wetDrainPulse > 0.5 ? '#1d4ed8' : '#1e40af')
+            : '#2563eb'
         : wetDrops > 0 && p.hp > 0
-          ? (wetDrainPulse > 0.5 ? '#ff2a46' : '#ff7b8a')
-          : '#ff5c72';
-      const HP_BOT = wetDrops > 0 && p.hp > 0
-        ? (wetDrainPulse > 0.5 ? '#b91c1c' : '#ef4444')
-        : '#dc2626';
+          ? (wetDrainPulse > 0.5 ? '#b91c1c' : '#ef4444')
+          : '#dc2626';
       const ENERGY_COLOR =
         p.isEating || p.waterpark?.eatingFish || this.energyGainTimer[p.id] > 0
           ? '#fef08a'
@@ -1559,15 +1572,22 @@ export class Overlay2DHud {
       }
 
       // Dark pill backdrop for HP (+ contextual Energy bar)
-      ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
+      ctx.fillStyle = 'rgba(14, 16, 26, 0.88)';
       ctx.beginPath();
       ctx.roundRect(-barW / 2 - 1.5, -1.5, barW + 3, barsH + 3, 4);
       ctx.fill();
+      if (p.team !== null && !(p.hp > 0 && wetDrops > 0)) {
+        ctx.strokeStyle = isBlueTeam ? 'rgba(96, 165, 250, 0.55)' : 'rgba(255, 92, 114, 0.55)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+      }
 
-      // HP bar (top, universal crimson red for all players)
+      // HP bar track (subtle team tint in Team Battle so even low-HP bars read clearly)
       ctx.fillStyle = wetDrops > 0 && p.hp > 0
         ? `rgba(255, 56, 72, ${0.16 + 0.22 * wetDrainPulse})`
-        : 'rgba(255, 255, 255, 0.1)';
+        : p.team !== null
+          ? (isBlueTeam ? 'rgba(59, 139, 255, 0.22)' : 'rgba(255, 77, 94, 0.2)')
+          : 'rgba(255, 255, 255, 0.1)';
       ctx.beginPath();
       ctx.roundRect(-barW / 2, 0, barW, barH, 2);
       ctx.fill();
@@ -1909,11 +1929,7 @@ export class Overlay2DHud {
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(14,16,26,0.9)';
-      const tag = p.aiDifficulty === 'easy'
-        ? `P${p.id + 1} EASY`
-        : p.isAi
-          ? `P${p.id + 1} AI`
-          : `P${p.id + 1}`;
+      const tag = `P${p.id + 1}`;
       const tagY = barsH / 2;
       const tagX = -barW / 2 - 6;
       if (p.team !== null) {
