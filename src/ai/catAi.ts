@@ -46,6 +46,7 @@ import {
   MagicTomeEntity,
   PlayerControlFrame,
   PlayerId,
+  parseAiDifficulty,
   PlayerState,
   PushablePropEntity,
   TreatStickEntity,
@@ -59,11 +60,18 @@ import {
   shouldJumpAlongDirection,
 } from './nav';
 
-type Footwork = 'probe' | 'circle' | 'press' | 'recover';
+/**
+ * Footwork during an exchange:
+ * - `probe`: step to the edge of reach; `circle`: strafe at mid range; `press`: close in and swing;
+ * - `recover`: back off after a swing; `bait` (Difficult): hover just outside the enemy's reach to
+ *   draw a whiff, then punish it during their cooldown.
+ */
+type Footwork = 'probe' | 'circle' | 'press' | 'recover' | 'bait';
 
 type AiMode =
   | 'fight'
   | 'retreat'
+  | 'regroup'
   | 'eat'
   | 'heal'
   | 'revive'
@@ -73,6 +81,25 @@ type AiMode =
   | 'prop'
   | 'cast-skill';
 
+/**
+ * Per-tier tuning. The three tiers play different strategies, not just different reaction speeds:
+ *
+ * Easy — a playful house cat. 1v1: walks slower, pauses between swipes, takes short breathers,
+ * sometimes swipes from just out of reach, rarely dodges, sits on a full skill meter. Team fights:
+ * tunnel-visions on the first cat it picked, never regroups or protects teammates, and only revives
+ * when nobody is around.
+ *
+ * Medium — a solid sparring partner. 1v1: trades swipes, circles while it has springs, punishes
+ * obvious whiffs, dodges about half of the springs, uses map items. Team fights: prefers nearby
+ * wounded enemies, helps a teammate who is being mauled, flanks from the far side of a teammate,
+ * and falls back to a teammate only when it is low on HP and outnumbered.
+ *
+ * Difficult — plays to win. 1v1: hovers just outside the enemy's reach to bait a swipe, then dashes
+ * in during their cooldown; reads every spring, saves its last one for clean shots, heals early,
+ * cancels a doomed Hairball Storm, uses trick shots and map hazards. Team fights: focus-fires
+ * weakened, busy or isolated enemies, peels for hurt and reviving teammates, regroups whenever it
+ * is outnumbered, revives under cover, and holds area skills for a two-for-one.
+ */
 interface AiProfile {
   /** Full angular jitter window for Toy Spring aim (radians) */
   aimSpreadRad: number;
@@ -126,9 +153,40 @@ interface AiProfile {
   moveSpeedScale: number;
   /** Reaction delay after entering melee range before swinging (seconds) */
   meleeReactionDelay: number;
+
+  // --- 1v1 craft ---
+  /** Bait swipes from just outside the enemy's reach, then dash in to punish the whiff */
+  spacingGame: boolean;
+  /** Enemy swipe cooldown (s) above which the AI steps in to punish (Infinity = never) */
+  punishWindow: number;
+  /** Chance to swipe early from just outside reach (a readable mistake for beginners) */
+  whiffChance: number;
+
+  // --- Team fights ---
+  /** Seconds the AI stays on its chosen target before it may switch */
+  targetCommitSec: number;
+  /** A new target must score this many px better than the current one to take focus */
+  targetSwitchMargin: number;
+  /** Distance discount (px) for an enemy at 0% HP, scaled by missing HP: focus fire */
+  focusLowHpWeight: number;
+  /** Distance discount (px) for a busy enemy (eating, healing, reviving, planted, hooked, stunned) */
+  focusOpportunityWeight: number;
+  /** Distance discount (px) for an enemy pressuring a hurt, healing or reviving teammate: peel */
+  peelWeight: number;
+  /** Distance discount (px) for an enemy already trading with a teammate: gang up */
+  gangUpWeight: number;
+  /** Distance discount (px) for an enemy with no teammate near it: pick off stragglers */
+  isolationWeight: number;
+  /** Fall back to a teammate when outnumbered at or below this HP fraction (0 = never) */
+  regroupHpFrac: number;
+  /** Nearest enemy must be at least this far before walking over to revive a teammate */
+  reviveSafeDist: number;
+  /** Seconds a full meter may wait to catch 2+ enemies with an area skill in team fights */
+  aoeSkillPatience: number;
 }
 
-const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
+/** Exported so `scripts/sim-ai.mjs` can A/B tuning variants. */
+export const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
   easy: {
     aimSpreadRad: 0.72, // ~±20°
     leadFactor: 0.1,
@@ -157,14 +215,69 @@ const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
     breatherChance: 0.55,
     moveSpeedScale: 0.74,
     meleeReactionDelay: 0.24,
+    spacingGame: false,
+    punishWindow: Infinity,
+    whiffChance: 0.3,
+    targetCommitSec: 3.5,
+    targetSwitchMargin: 220,
+    focusLowHpWeight: 0,
+    focusOpportunityWeight: 0,
+    peelWeight: 0,
+    gangUpWeight: 0,
+    isolationWeight: 0,
+    regroupHpFrac: 0,
+    reviveSafeDist: 330,
+    aoeSkillPatience: 0,
   },
-  smart: {
-    aimSpreadRad: 0.19, // ~±5.5°
-    leadFactor: 0.5,
-    meleePauseMin: 0.08,
-    meleePauseMax: 0.18,
-    springPauseMin: 0.45,
-    springPauseMax: 0.85,
+  medium: {
+    aimSpreadRad: 0.4, // ~±11°
+    leadFactor: 0.32,
+    meleePauseMin: 0.3,
+    meleePauseMax: 0.55,
+    springPauseMin: 0.8,
+    springPauseMax: 1.35,
+    dodgeSpringChance: 0.55,
+    dodgeJumpChance: 0.18,
+    dodgeDashAllowed: true,
+    dodgeSlamEnabled: true,
+    dodgeLaserEnabled: true,
+    laserMashRate: 5.8,
+    laserMashDelay: 0.45,
+    trickBombEnabled: false,
+    closeDashAllowed: true,
+    cancelHairballStorm: false,
+    skillCastDelay: 0.8,
+    tomeMaxDist: 330,
+    healHpThreshold: 0.48,
+    eatEnergyThreshold: 40,
+    seekBoxesAndProps: true,
+    kiteGiantMocha: true,
+    hissteriaAdaptSec: 2.4,
+    hissteriaWobble: 0.38,
+    breatherChance: 0.12,
+    moveSpeedScale: 0.9,
+    meleeReactionDelay: 0.1,
+    spacingGame: false,
+    punishWindow: 0.3,
+    whiffChance: 0.06,
+    targetCommitSec: 1.4,
+    targetSwitchMargin: 70,
+    focusLowHpWeight: 90,
+    focusOpportunityWeight: 60,
+    peelWeight: 70,
+    gangUpWeight: 25,
+    isolationWeight: 0,
+    regroupHpFrac: 0.35,
+    reviveSafeDist: 210,
+    aoeSkillPatience: 0,
+  },
+  difficult: {
+    aimSpreadRad: 0.17, // ~±5°
+    leadFactor: 0.55,
+    meleePauseMin: 0.06,
+    meleePauseMax: 0.14,
+    springPauseMin: 0.4,
+    springPauseMax: 0.75,
     dodgeSpringChance: 1.0,
     dodgeJumpChance: 0.35,
     dodgeDashAllowed: true,
@@ -186,8 +299,24 @@ const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
     breatherChance: 0,
     moveSpeedScale: 1.0,
     meleeReactionDelay: 0,
+    spacingGame: true,
+    punishWindow: 0.18,
+    whiffChance: 0,
+    targetCommitSec: 0.6,
+    targetSwitchMargin: 35,
+    focusLowHpWeight: 220,
+    focusOpportunityWeight: 160,
+    peelWeight: 180,
+    gangUpWeight: 60,
+    isolationWeight: 80,
+    regroupHpFrac: 0.5,
+    reviveSafeDist: 230,
+    aoeSkillPatience: 2.5,
   },
 };
+
+/** 0 = Easy, 1 = Medium, 2 = Difficult (for "Medium and up" style checks). */
+export const TIER_RANK: Record<AiDifficulty, number> = { easy: 0, medium: 1, difficult: 2 };
 
 function normalize(x: number, y: number): Vec2 | null {
   const m = Math.hypot(x, y);
@@ -209,8 +338,19 @@ function randRange(min: number, max: number): number {
   return min + Math.random() * (max - min);
 }
 
+/** What an AI cat knows about the fight around it this frame. */
+interface Battlefield {
+  /** Living enemies, including enemy Yolo shadow clones (the AI can't see through decoys) */
+  enemies: PlayerState[];
+  /** Living teammates (never includes `me`; empty in free-for-all) */
+  allies: PlayerState[];
+  /** Closest enemy: used for safety checks ("can I eat / heal / revive here?") */
+  threat: PlayerState;
+  threatDist: number;
+}
+
 /**
- * Cat AI brain supporting `'easy'` and `'smart'` skill profiles.
+ * Cat AI brain with `'easy'`, `'medium'` and `'difficult'` strategy profiles (see `AiProfile`).
  * Produces standard `PlayerControlFrame` inputs — obeys the exact same physics,
  * cooldowns, Hissteria confusion, and Laser Pointer rules as a human player.
  */
@@ -236,9 +376,18 @@ export class CatAiBrain {
   private breatherCheckTimer = 1.4;
   private breatherTimer = 0;
   private inMeleeRangeTime = 0;
+  // Enemies currently inside swipe reach, and how long anyone has been there (reaction delay)
+  private swipeTargets: PlayerState[] = [];
+  private anyInReachTime = 0;
   private opponent: PlayerState | null = null;
+  private targetCommitTimer = 0;
   private footwork: Footwork = 'recover';
   private footworkTimer = 0;
+  // Difficult AI reads each opponent: how often do their swipes whiff? (decays toward recent habits)
+  private readonly swingReads = new Map<PlayerId, { swings: number; whiffs: number; lastPhase: string }>();
+  // Easy AI: occasionally swipes from just outside reach (re-rolled on a timer)
+  private whiffRollTimer = 0;
+  private whiffArmed = false;
 
   // Latched per-projectile dodge decision so Easy AI doesn't flicker frame-to-frame
   private dartDodgeDecisions = new Map<number, boolean>();
@@ -270,14 +419,16 @@ export class CatAiBrain {
   // Keeps AI from burning its entire energy bar on back-to-back routine dashes when dashCooldown is 0
   private dashPaceTimer = 0;
 
-  constructor(id: PlayerId, difficulty: AiDifficulty = 'smart') {
+  constructor(id: PlayerId, difficulty: AiDifficulty = 'medium') {
     this.id = id;
-    this.difficulty = difficulty;
+    // Tolerate legacy values (e.g. `'smart'`) from old saves or scripts
+    this.difficulty = parseAiDifficulty(difficulty) ?? 'medium';
     this.strafeSign = id % 2 === 0 ? 1 : -1;
     this.strafeFlipTimer = 1.2 + Math.random() * 1.4;
   }
 
-  public setDifficulty(difficulty: AiDifficulty): void {
+  public setDifficulty(raw: AiDifficulty): void {
+    const difficulty = parseAiDifficulty(raw) ?? 'medium';
     if (this.difficulty === difficulty) return;
     this.difficulty = difficulty;
     this.reset();
@@ -287,9 +438,17 @@ export class CatAiBrain {
     return this.difficulty;
   }
 
+  /** 0 = Easy, 1 = Medium, 2 = Difficult */
+  private get tier(): number {
+    return TIER_RANK[this.difficulty];
+  }
+
   public reset(): void {
     const prof = AI_PROFILES[this.difficulty];
     this.opponent = null;
+    this.targetCommitTimer = 0;
+    this.whiffRollTimer = 0;
+    this.whiffArmed = false;
     this.footworkTimer = 0;
     this.path = [];
     this.pathGoal = null;
@@ -304,6 +463,8 @@ export class CatAiBrain {
     this.breatherCheckTimer = 1.2 + Math.random() * 1.1;
     this.breatherTimer = 0;
     this.inMeleeRangeTime = 0;
+    this.swipeTargets = [];
+    this.anyInReachTime = 0;
     this.dartDodgeDecisions.clear();
     this.stuckCheckTimer = 0;
     this.unstuckTimer = 0;
@@ -335,41 +496,22 @@ export class CatAiBrain {
       return this.emptyFrame();
     }
 
-    // Pick nearest living enemy player (or enemy Yolo shadow clone — AI cannot see through decoys!)
-    let opp: PlayerState | null = null;
-    let bestDist = Infinity;
-    for (const candidate of engine.players) {
-      if (!engine.areEnemyIds(this.id, candidate.id) || candidate.hp <= 0) continue;
-      const d = dist(me.pos, candidate.pos);
-      if (d < bestDist) {
-        bestDist = d;
-        opp = candidate;
-      }
-    }
-    if (engine.shadowClones.length > 0) {
-      for (const cl of engine.shadowClones) {
-        if (!cl.alive || !engine.areEnemyIds(this.id, cl.ownerId)) continue;
-        const cd = dist(me.pos, cl.state.pos);
-        if (cd < bestDist) {
-          bestDist = cd;
-          opp = cl.state;
-        }
-      }
-    }
-    if (!opp) {
+    const field = this.surveyBattlefield(engine, me);
+    if (!field) {
       return this.emptyFrame();
     }
-    if (this.opponent !== opp) {
-      this.opponent = opp;
-      this.footwork = 'recover';
-      this.inMeleeRangeTime = 0;
-      this.footworkTimer = 0;
-    }
+    const { threat, threatDist } = field;
+    const opp = this.selectTarget(engine, me, field, prof, dt);
+    const bestDist = dist(me.pos, opp.pos);
+    if (prof.spacingGame) this.readOpponentSwings(engine, me, field);
     // Share the reaction delay with attacks made while chasing pickups or retreating.
     const reach = engine.meleeRangeOf(me);
     const inReach = bestDist <= reach + opp.radius - 6 &&
       Math.abs(opp.z - me.z) <= 52 && hasClearCombatLOS(engine.arena, me.pos, opp.pos);
     this.inMeleeRangeTime = inReach ? this.inMeleeRangeTime + dt : 0;
+    // Any enemy in reach (not just the target): Medium+ swipe whoever is in their face in a brawl
+    this.swipeTargets = this.tier >= 1 ? this.enemiesInSwipeReach(engine, me, field) : [];
+    this.anyInReachTime = this.swipeTargets.length > 0 ? this.anyInReachTime + dt : 0;
 
     // Hooked on the red dot: the body chases on its own, so just mash to break free
     if (me.laserHookedBy !== null) {
@@ -411,6 +553,7 @@ export class CatAiBrain {
     this.springHesitationTimer = Math.max(0, this.springHesitationTimer - dt);
     this.unstuckTimer = Math.max(0, this.unstuckTimer - dt);
     this.breatherTimer = Math.max(0, this.breatherTimer - dt);
+    this.whiffRollTimer = Math.max(0, this.whiffRollTimer - dt);
 
     if (prof.breatherChance > 0) {
       this.breatherCheckTimer -= dt;
@@ -483,7 +626,7 @@ export class CatAiBrain {
           dist(me.pos, dryer) < BATH.aiSeekRange) {
         if (me.bath.nearDryer) {
           // Already drying: keep shooting back if someone is close, otherwise wait it out.
-          if (bestDist > reach) return { ...this.emptyFrame(), aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y) };
+          if (threatDist > reach) return { ...this.emptyFrame(), aimVector: normalize(threat.pos.x - me.pos.x, threat.pos.y - me.pos.y) };
         } else {
           return approach(dryer, BATH.dryerRadius * 0.6);
         }
@@ -492,7 +635,7 @@ export class CatAiBrain {
         me.bath.seekingWater = false;
       } else {
         if (me.springs === 0 || (me.springs === 1 && bestDist > BATH.aiLastShotRange)) me.bath.seekingWater = true;
-        if (me.springs >= BATH.capacity || (me.springs > 0 && bestDist < reach)) me.bath.seekingWater = false;
+        if (me.springs >= BATH.capacity || (me.springs > 0 && threatDist < reach)) me.bath.seekingWater = false;
       }
       if (me.bath.seekingWater) return approach(nearest(engine.arena.bath.sources), BATH.refillRadius * 0.7);
     }
@@ -504,8 +647,8 @@ export class CatAiBrain {
       // 1. Soaked cats sprint to the warm BBQ grill on the north deck to dry off!
       if (me.backyard.wet >= BACKYARD.aiDryThreshold) {
         if (isNearBbqGrill(engine.arena, me.pos) && me.z < 50) {
-          if (bestDist > reach + 42) {
-            const aim = normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
+          if (threatDist > reach + 42) {
+            const aim = normalize(threat.pos.x - me.pos.x, threat.pos.y - me.pos.y);
             return this.applyHissteriaAdaptation(me, prof, {
               ...this.emptyFrame(),
               aimVector: aim,
@@ -554,8 +697,8 @@ export class CatAiBrain {
         }
       }
 
-      // 3. Smart AI opportunistically swats or snipes an idle sprinkler when an enemy is inside its spray ring!
-      if (this.difficulty === 'smart') {
+      // 3. Difficult AI opportunistically swats or snipes an idle sprinkler when an enemy is inside its spray ring!
+      if (this.tier >= 2) {
         for (const sp of engine.sprinklers) {
           if (sp.phase !== 'idle' || sp.hitCooldown > 0) continue;
           const oppInRange = dist(opp.pos, sp.pos) <= sp.range - 20;
@@ -601,7 +744,7 @@ export class CatAiBrain {
       const targetBalls =
         this.difficulty === 'easy'
           ? 2
-          : bestDist > 340
+          : threatDist > 340
             ? 4
             : SNOW_BACKYARD.aiTargetSnowballs;
 
@@ -625,7 +768,7 @@ export class CatAiBrain {
       if (
         sb.packing &&
         me.springs < targetBalls &&
-        bestDist > 118 &&
+        threatDist > 118 &&
         hpFrac > 0.34
       ) {
         this.snowPackingHold = true;
@@ -639,10 +782,10 @@ export class CatAiBrain {
       // 3. Proactively step onto nearby snow to manually pack snowballs when empty / low on ammo
       const wantsSnowballs =
         me.megaShotCharges <= 0 &&
-        (me.springs === 0 || (this.difficulty === 'smart' && me.springs < 2 && bestDist > 210));
+        (me.springs === 0 || (this.tier >= 1 && me.springs < 2 && threatDist > 210));
       if (
         wantsSnowballs &&
-        bestDist > 145 &&
+        threatDist > 145 &&
         hpFrac > 0.42 &&
         !sb.chilled &&
         !me.kitchenItem
@@ -691,7 +834,7 @@ export class CatAiBrain {
       !me.skillPending &&
       me.jumpPhase !== 'airborne'
     ) {
-      const thFrame = this.evaluateTreehouseTeamwork(engine, me, opp, bestDist, prof, dt);
+      const thFrame = this.evaluateTreehouseTeamwork(engine, me, opp, threatDist, prof, dt);
       if (thFrame) {
         return this.applyHissteriaAdaptation(me, prof, thFrame);
       }
@@ -821,14 +964,14 @@ export class CatAiBrain {
               dist(me.pos, a.pos) < 170 &&
               a.energy / Math.max(1, a.maxEnergy) < 0.68
           );
-        if ((iNeedFood || nearbyNeedyAlly) && bestDist > 125) {
+        if ((iNeedFood || nearbyNeedyAlly) && threatDist > 125) {
           // Press Paw to drop & pop open on the ground, then hold Paw seamlessly to eat!
           return { ...this.emptyFrame(), meleePressed: true, meleeHeld: iNeedFood };
         }
       }
       // Eat a popped-open Cat Can on the floor/surface when nearby and needing Energy.
       if (!me.kitchenItem && me.energy / Math.max(1, me.maxEnergy) < 0.72 &&
-          bestDist > 120 && nearestOpenedCan(engine.arena, engine.kitchenItems, me)) {
+          threatDist > 120 && nearestOpenedCan(engine.arena, engine.kitchenItems, me)) {
         return { ...this.emptyFrame(), meleeHeld: true };
       }
       const dish = heldDish(me);
@@ -848,9 +991,9 @@ export class CatAiBrain {
         });
       }
       // Contest the nearest stocked rack from the nearby aisle, without abandoning a close fight.
-      if (this.difficulty === 'smart' && !me.kitchenItem && !me.isEating && !me.isHealing &&
+      if (this.tier >= 1 && !me.kitchenItem && !me.isEating && !me.isHealing &&
           me.reviveTargetId === null &&
-          me.skillMeter < SKILL_METER_MAX && bestDist > engine.config.meleeRange + 40) {
+          me.skillMeter < SKILL_METER_MAX && threatDist > engine.config.meleeRange + 40) {
         let access: Vec2 | undefined;
         let bestRackDist = Infinity;
         for (const item of engine.kitchenItems) {
@@ -870,11 +1013,10 @@ export class CatAiBrain {
     }
 
     // Choose / update tactical mode
-    const plan = this.chooseTacticalPlan(engine, me, opp, prof);
-
+    const plan = this.chooseTacticalPlan(engine, me, opp, field, prof);
 
     // Build action frame from the chosen tactical plan
-    const rawFrame = this.executePlan(engine, me, opp, plan, prof, dt);
+    const rawFrame = this.executePlan(engine, me, opp, field, plan, prof, dt);
     return this.applyHissteriaAdaptation(me, prof, rawFrame);
   }
 
@@ -1195,6 +1337,7 @@ export class CatAiBrain {
     engine: GameEngine,
     me: PlayerState,
     opp: PlayerState,
+    field: Battlefield,
     prof: AiProfile
   ): {
     mode: AiMode;
@@ -1207,7 +1350,11 @@ export class CatAiBrain {
     box?: BreakableBoxEntity;
     prop?: PushablePropEntity;
   } {
+    // `opp` is who we want to hit; `threat` is whoever is closest to us. Safety checks
+    // ("is it calm enough to eat / heal / revive?") look at the threat, not the target.
+    const { threat, threatDist: dThreat } = field;
     const dOpp = dist(me.pos, opp.pos);
+    const threatLOS = hasClearCombatLOS(engine.arena, me.pos, threat.pos);
     const maxHp = me.maxHp;
     const hpFrac = me.hp / Math.max(1, maxHp);
     const oppHpFrac = opp.hp / Math.max(1, opp.maxHp);
@@ -1231,7 +1378,7 @@ export class CatAiBrain {
       !me.skillActive &&
       me.skillMeter >= SKILL_METER_MAX &&
       this.skillReadyElapsed >= prof.skillCastDelay &&
-      this.shouldCastSkillNow(engine, me, opp, skillKind, dOpp)
+      this.shouldCastSkillNow(engine, me, opp, skillKind, dOpp, field, prof)
     ) {
       return { mode: 'cast-skill' };
     }
@@ -1242,7 +1389,7 @@ export class CatAiBrain {
       if (
         ally &&
         ally.hp <= 0 &&
-        (dOpp > 155 || !hasClearCombatLOS(engine.arena, me.pos, opp.pos) || ally.reviveProgress > 0.82)
+        (dThreat > 155 || !threatLOS || ally.reviveProgress > 0.82)
       ) {
         return { mode: 'revive', ally };
       }
@@ -1250,7 +1397,7 @@ export class CatAiBrain {
 
     // 2. Continue active healing if safe and not full yet (never walks after teammates)
     if (me.isHealing) {
-      const safeDist = dOpp > 190 || !hasClearCombatLOS(engine.arena, me.pos, opp.pos);
+      const safeDist = dThreat > 190 || !threatLOS;
       if (me.healTargetId !== null) {
         const ally = engine.players[me.healTargetId];
         if (
@@ -1268,7 +1415,7 @@ export class CatAiBrain {
     }
 
     // 3. Continue active eating if energy isn't full and opponent isn't rushing us
-    if (me.isEating && me.energy < me.maxEnergy * 0.92 && dOpp > 155) {
+    if (me.isEating && me.energy < me.maxEnergy * 0.92 && dThreat > 155) {
       if (me.eatingCan) {
         const curCan = nearestOpenedCan(engine.arena, engine.kitchenItems, me);
         if (curCan) {
@@ -1286,9 +1433,15 @@ export class CatAiBrain {
       }
     }
 
+    // 3b. Team fight: outnumbered and hurt? Fall back onto the nearest teammate so it's a fair fight.
+    const regroupAlly = this.findRegroupAlly(engine, me, opp, field, prof, hpFrac, myMeleeDmg);
+    if (regroupAlly) {
+      return { mode: 'regroup', ally: regroupAlly };
+    }
+
     // 4. Grab a dropped Meowgic Tome
-    const bestTome = this.findBestTome(engine, me, opp, prof.tomeMaxDist);
-    if (bestTome && (dOpp > 110 || dist(me.pos, bestTome.pos) < 130)) {
+    const bestTome = this.findBestTome(engine, me, threat, prof.tomeMaxDist);
+    if (bestTome && (dThreat > 110 || dist(me.pos, bestTome.pos) < 130)) {
       return { mode: 'tome', tome: bestTome };
     }
 
@@ -1299,7 +1452,7 @@ export class CatAiBrain {
       me.reviveCooldownTimer <= 0 &&
       !me.kitchenItem &&
       !(me.waterpark && me.waterpark.kayakId !== null) &&
-      (dOpp > 210 || !hasClearCombatLOS(engine.arena, me.pos, opp.pos))
+      (dThreat > prof.reviveSafeDist || !threatLOS)
     ) {
       const downedAlly = engine.players
         .filter(
@@ -1313,8 +1466,12 @@ export class CatAiBrain {
         .sort((a, b) => dist(me.pos, a.pos) - dist(me.pos, b.pos))[0];
       if (downedAlly) {
         const dAlly = dist(me.pos, downedAlly.pos);
-        const oppToAlly = dist(opp.pos, downedAlly.pos);
-        if (oppToAlly > 160 || dAlly < oppToAlly * 0.75) {
+        // Closest enemy to the downed teammate decides whether the lick would get interrupted
+        const enemyToAlly = Math.min(...field.enemies.map((e) => dist(e.pos, downedAlly.pos)));
+        // Easy only bothers when the teammate is close by; Difficult trusts its team to cover it
+        const inReach = this.tier > 0 || dAlly < 260;
+        const coverBonus = this.tier >= 2 ? this.alliesNear(field, downedAlly.pos, 220) * 60 : 0;
+        if (inReach && (enemyToAlly > 160 - coverBonus || dAlly < enemyToAlly * 0.75)) {
           return { mode: 'revive', ally: downedAlly };
         }
       }
@@ -1324,7 +1481,7 @@ export class CatAiBrain {
     if (
       me.healPackRemaining >= 8 &&
       hpFrac < prof.healHpThreshold &&
-      (dOpp > 265 || (dOpp > 195 && !hasClearCombatLOS(engine.arena, me.pos, opp.pos)))
+      (dThreat > 265 || (dThreat > 195 && !threatLOS))
     ) {
       return { mode: 'heal' };
     }
@@ -1333,13 +1490,13 @@ export class CatAiBrain {
     const energyPct = (me.energy / Math.max(1, me.maxEnergy)) * 100;
     const hungry =
       energyPct < prof.eatEnergyThreshold ||
-      (this.difficulty === 'smart' && energyPct < 68 && dOpp > 320);
+      (this.tier >= 1 && energyPct < 68 && dThreat > 320);
     const wantsCan =
       !me.kitchenItem &&
       energyPct < 70 &&
-      (oppHpFrac > 0.2 || dOpp > 160);
-    if ((hungry || wantsCan) && (oppHpFrac > 0.22 || dOpp > 175)) {
-      const food = this.findBestFood(engine, me, opp, wantsCan, hungry);
+      (oppHpFrac > 0.2 || dThreat > 160);
+    if ((hungry || wantsCan) && (oppHpFrac > 0.22 || dThreat > 175)) {
+      const food = this.findBestFood(engine, me, threat, wantsCan, hungry);
       if (food) {
         return { mode: 'eat', treat: food.treat, openedCan: food.openedCan, useFeeder: food.useFeeder };
       }
@@ -1348,16 +1505,16 @@ export class CatAiBrain {
     // 7. Kite / retreat from Giant Mocha unless Mocha is near KO
     if (
       prof.kiteGiantMocha &&
-      opp.skillActive === 'scratcher-rampage' &&
-      opp.hp > myMeleeDmg * 1.2
+      threat.skillActive === 'scratcher-rampage' &&
+      threat.hp > myMeleeDmg * 1.2
     ) {
       return { mode: 'retreat' };
     }
 
     // 7b. Scoop up nearby landed Toy Springs on the floor when carrying fewer than max (3)
-    if (me.springs < SPRING_MAX_CARRY && dOpp > 125) {
+    if (me.springs < SPRING_MAX_CARRY && dThreat > 125) {
       const springRadius =
-        this.difficulty === 'easy'
+        this.tier === 0
           ? me.springs === 0
             ? 165
             : 0
@@ -1365,7 +1522,7 @@ export class CatAiBrain {
             ? 320
             : 155;
       if (springRadius > 0) {
-        const floorSpring = this.findNearbyFloorSpring(engine, me, opp, springRadius);
+        const floorSpring = this.findNearbyFloorSpring(engine, me, threat, springRadius);
         if (floorSpring) {
           return { mode: 'spring', spring: floorSpring };
         }
@@ -1373,7 +1530,7 @@ export class CatAiBrain {
     }
 
     // 8. Opportunistically break a nearby floor mystery box or swat a furniture prop for a Tome
-    if (prof.seekBoxesAndProps && dOpp > 210 && oppHpFrac > 0.25) {
+    if (prof.seekBoxesAndProps && dThreat > 210 && oppHpFrac > 0.25) {
       const nearBox = this.findNearbyBox(engine, me, 240);
       if (nearBox) {
         return { mode: 'box', box: nearBox };
@@ -1392,12 +1549,23 @@ export class CatAiBrain {
     me: PlayerState,
     opp: PlayerState,
     kind: CatSkillKind,
-    dOpp: number
+    dOpp: number,
+    field: Battlefield,
+    prof: AiProfile
   ): boolean {
     const grounded =
       (me.jumpPhase === 'grounded' || me.jumpPhase === 'land') &&
       Math.abs(me.z - me.groundZ) <= 6;
     if (!grounded || me.dashTimer > 0 || me.hitstunTimer > 0) return false;
+
+    // Team fights: hold an area skill a moment longer when a second enemy is about to walk into it
+    const aoeRadius =
+      kind === 'hissteria' ? engine.config.hissRadius * 0.92 : kind === 'scratcher-rampage' ? 310 : 0;
+    if (aoeRadius > 0 && this.skillReadyElapsed < prof.aoeSkillPatience && field.enemies.length >= 2) {
+      const caught = this.enemiesNear(field, me.pos, aoeRadius);
+      const comingIn = this.enemiesNear(field, me.pos, aoeRadius + 160);
+      if (caught < 2 && comingIn >= 2 && me.hp > me.maxHp * 0.4) return false;
+    }
 
     switch (kind) {
       case 'scare-pee':
@@ -1426,12 +1594,12 @@ export class CatAiBrain {
         );
       case 'zoomies-yowl':
         // Cast at safe breathing room when not already riding a long Zoomies Fury buff
-        return me.zoomiesTimer <= 3 && dOpp > 105;
+        return me.zoomiesTimer <= 3 && field.threatDist > 105;
       case 'space-heater':
         // Place Space Heater when missing HP/Energy or with comfortable space and no active heater
         return (
           !engine.spaceHeaters.some((h) => h.ownerId === me.id) &&
-          (me.hp < me.maxHp * 0.9 || me.energy < me.maxEnergy * 0.8 || dOpp > 120)
+          (me.hp < me.maxHp * 0.9 || me.energy < me.maxEnergy * 0.8 || field.threatDist > 120)
         );
       case 'shadow-clones':
         // Split into 3 identical Yolos once within mid-range combat distance
@@ -1440,6 +1608,256 @@ export class CatAiBrain {
         // Great anytime on the floor, especially when Energy is low or chasing down an opponent
         return me.energy < me.maxEnergy * 0.7 || dOpp > 90;
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Battlefield Awareness & Target Selection
+  // ---------------------------------------------------------------------------
+
+  /** Living enemies (plus enemy decoys), living teammates, and the closest enemy. */
+  private surveyBattlefield(engine: GameEngine, me: PlayerState): Battlefield | null {
+    const enemies: PlayerState[] = [];
+    const allies: PlayerState[] = [];
+    let threat: PlayerState | null = null;
+    let threatDist = Infinity;
+    const consider = (p: PlayerState) => {
+      enemies.push(p);
+      const d = dist(me.pos, p.pos);
+      if (d < threatDist) {
+        threatDist = d;
+        threat = p;
+      }
+    };
+    for (const p of engine.players) {
+      if (p.id === me.id || p.hp <= 0) continue;
+      if (engine.areEnemyIds(this.id, p.id)) consider(p);
+      else allies.push(p);
+    }
+    for (const cl of engine.shadowClones) {
+      if (cl.alive && engine.areEnemyIds(this.id, cl.ownerId)) consider(cl.state);
+    }
+    if (!threat) return null;
+    return { enemies, allies, threat, threatDist };
+  }
+
+  private enemiesNear(field: Battlefield, pos: Vec2, radius: number): number {
+    let n = 0;
+    for (const e of field.enemies) if (dist(e.pos, pos) <= radius) n++;
+    return n;
+  }
+
+  private alliesNear(field: Battlefield, pos: Vec2, radius: number): number {
+    let n = 0;
+    for (const a of field.allies) if (dist(a.pos, pos) <= radius) n++;
+    return n;
+  }
+
+  /**
+   * Lower is better. Easy scores by distance alone; Medium and Difficult discount wounded,
+   * busy, isolated enemies and enemies pressuring a teammate, so a team converges on one cat.
+   */
+  private scoreTarget(
+    engine: GameEngine,
+    me: PlayerState,
+    cand: PlayerState,
+    field: Battlefield,
+    prof: AiProfile
+  ): number {
+    let score = dist(me.pos, cand.pos) + Math.abs(cand.z - me.z) * 0.6;
+    if (this.tier === 0) return score;
+    if (!hasClearCombatLOS(engine.arena, me.pos, cand.pos)) score += 70;
+
+    const hpFrac = Math.max(0, cand.hp) / Math.max(1, cand.maxHp);
+    score -= prof.focusLowHpWeight * (1 - hpFrac);
+
+    const busy =
+      cand.isEating ||
+      cand.isHealing ||
+      cand.reviveTargetId !== null ||
+      cand.laserHookedBy !== null ||
+      isPlantedNow(cand);
+    if (busy) score -= prof.focusOpportunityWeight;
+    // Don't waste swipes on a cat that can't be hurt right now
+    if (this.tier >= 2 && (cand.invulnTimer > 0.3 || cand.shieldTimer > 0.3)) score += 90;
+
+    if (field.allies.length > 0) {
+      let peel = 0;
+      let gang = 0;
+      for (const ally of field.allies) {
+        const d = dist(ally.pos, cand.pos);
+        if (d > 150) continue;
+        gang = prof.gangUpWeight;
+        const allyHp = ally.hp / Math.max(1, ally.maxHp);
+        const helpless = ally.reviveTargetId !== null || ally.isHealing || ally.isEating;
+        if (helpless) peel = Math.max(peel, prof.peelWeight);
+        else if (allyHp < 0.55) peel = Math.max(peel, prof.peelWeight * (1.2 - allyHp));
+      }
+      score -= peel + gang;
+      if (prof.isolationWeight > 0) {
+        const friends = field.enemies.filter((e) => e !== cand && dist(e.pos, cand.pos) < 260).length;
+        if (friends === 0) score -= prof.isolationWeight;
+      }
+    }
+    return score;
+  }
+
+  /** Picks who to fight, with per-tier commitment so the AI doesn't flicker between targets. */
+  private selectTarget(
+    engine: GameEngine,
+    me: PlayerState,
+    field: Battlefield,
+    prof: AiProfile,
+    dt: number
+  ): PlayerState {
+    this.targetCommitTimer = Math.max(0, this.targetCommitTimer - dt);
+    let best = field.threat;
+    let bestScore = Infinity;
+    let current: PlayerState | null = null;
+    let currentScore = Infinity;
+    for (const cand of field.enemies) {
+      const score = this.scoreTarget(engine, me, cand, field, prof);
+      if (score < bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+      if (cand === this.opponent) {
+        current = cand;
+        currentScore = score;
+      }
+    }
+    let next = best;
+    if (current && current !== best) {
+      const committed = this.targetCommitTimer > 0;
+      if (committed || currentScore - bestScore < prof.targetSwitchMargin) next = current;
+    }
+    // Self-defense: never chase a far-off target while another cat is swiping at us
+    if (
+      next !== field.threat &&
+      field.threatDist < engine.meleeRangeOf(field.threat) + me.radius + 20 &&
+      dist(me.pos, next.pos) > 240
+    ) {
+      next = field.threat;
+    }
+    if (next !== this.opponent) {
+      this.opponent = next;
+      this.targetCommitTimer = prof.targetCommitSec;
+      this.footwork = 'recover';
+      this.inMeleeRangeTime = 0;
+      this.footworkTimer = 0;
+    }
+    return next;
+  }
+
+  /**
+   * Watches every enemy swipe aimed our way and remembers how often it whiffs (we were outside its
+   * reach). Players who mash swipes get baited; disciplined ones get pressed.
+   */
+  private readOpponentSwings(engine: GameEngine, me: PlayerState, field: Battlefield): void {
+    for (const e of field.enemies) {
+      let read = this.swingReads.get(e.id);
+      if (!read) {
+        read = { swings: 0, whiffs: 0, lastPhase: e.meleePhase };
+        this.swingReads.set(e.id, read);
+      }
+      const started = read.lastPhase === 'idle' && e.meleePhase === 'windup';
+      read.lastPhase = e.meleePhase;
+      if (!started) continue;
+      const d = dist(me.pos, e.pos);
+      // Only swipes thrown in our direction from nearby count
+      if (d > 220) continue;
+      const facing = { x: Math.cos(e.facingAngle), y: Math.sin(e.facingAngle) };
+      const toMe = normalize(me.pos.x - e.pos.x, me.pos.y - e.pos.y);
+      if (!toMe || facing.x * toMe.x + facing.y * toMe.y < 0.5) continue;
+      read.swings = read.swings * 0.9 + 1;
+      if (d > engine.meleeRangeOf(e) + me.radius) read.whiffs = read.whiffs * 0.9 + 1;
+      else read.whiffs *= 0.9;
+    }
+  }
+
+  private enemiesInSwipeReach(engine: GameEngine, me: PlayerState, field: Battlefield): PlayerState[] {
+    const reach = engine.meleeRangeOf(me);
+    return field.enemies.filter(
+      (e) =>
+        dist(me.pos, e.pos) <= reach + e.radius - 8 &&
+        Math.abs(e.z - me.z) <= 52 &&
+        e.invulnTimer <= 0 &&
+        hasClearCombatLOS(engine.arena, me.pos, e.pos)
+    );
+  }
+
+  /**
+   * Swipe direction for the enemies in reach. Medium swipes the closest one; Difficult picks the
+   * angle whose arc catches the most cats (counting `primary` extra), preferring wounded ones.
+   */
+  private swipeAim(engine: GameEngine, me: PlayerState, primary: PlayerState | null): Vec2 | null {
+    const targets = this.swipeTargets;
+    if (targets.length === 0) return null;
+    const dirTo = (e: PlayerState) => normalize(e.pos.x - me.pos.x, e.pos.y - me.pos.y);
+    if (this.tier < 2 || targets.length === 1) {
+      if (primary && targets.includes(primary)) return dirTo(primary);
+      const nearest = targets.reduce((a, b) => (dist(me.pos, a.pos) <= dist(me.pos, b.pos) ? a : b));
+      return dirTo(nearest);
+    }
+    const halfArc = engine.meleeArcOf(me) * 0.5 * 0.85;
+    let best: Vec2 | null = null;
+    let bestScore = -Infinity;
+    for (const c of targets) {
+      const dir = dirTo(c);
+      if (!dir) continue;
+      let score = 0;
+      for (const e of targets) {
+        const d = dirTo(e);
+        if (!d || Math.acos(Math.max(-1, Math.min(1, d.x * dir.x + d.y * dir.y))) > halfArc) continue;
+        score += 1 + (e === primary ? 0.5 : 0) + (1 - e.hp / Math.max(1, e.maxHp)) * 0.3;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = dir;
+      }
+    }
+    return best;
+  }
+
+  /** 0..1 estimate that this enemy throws swipes from out of range (prior: 1 in 3). */
+  private whiffTendency(opp: PlayerState): number {
+    const read = this.swingReads.get(opp.id);
+    return ((read?.whiffs ?? 0) + 1) / ((read?.swings ?? 0) + 3);
+  }
+
+  /**
+   * Team fights: when more enemies than friends are around us (and we're hurt enough for that to
+   * matter), pick a teammate to fall back to. Never abandons a kill that's one swipe away.
+   */
+  private findRegroupAlly(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    field: Battlefield,
+    prof: AiProfile,
+    hpFrac: number,
+    myMeleeDmg: number
+  ): PlayerState | null {
+    if (prof.regroupHpFrac <= 0 || hpFrac > prof.regroupHpFrac || field.allies.length === 0) return null;
+    if (me.zoomiesTimer > 0 || me.shieldTimer > 0) return null;
+    const radius = 300;
+    const enemiesHere = this.enemiesNear(field, me.pos, radius);
+    const friendsHere = 1 + this.alliesNear(field, me.pos, radius);
+    if (enemiesHere < 2 || enemiesHere <= friendsHere) return null;
+    const finishing =
+      opp.hp <= myMeleeDmg * 1.1 && dist(me.pos, opp.pos) <= engine.meleeRangeOf(me) + opp.radius + 30;
+    if (finishing) return null;
+    // Nearest teammate who isn't themselves buried under the same pile
+    let best: PlayerState | null = null;
+    let bestD = Infinity;
+    for (const ally of field.allies) {
+      const d = dist(me.pos, ally.pos);
+      if (d < 140) return null; // already together: fight it out
+      if (d < bestD) {
+        bestD = d;
+        best = ally;
+      }
+    }
+    return best;
   }
 
   private findBestTome(
@@ -1583,6 +2001,7 @@ export class CatAiBrain {
     engine: GameEngine,
     me: PlayerState,
     opp: PlayerState,
+    field: Battlefield,
     plan: ReturnType<CatAiBrain['chooseTacticalPlan']>,
     prof: AiProfile,
     dt: number
@@ -1811,16 +2230,33 @@ export class CatAiBrain {
 
     // --- RETREAT / KITE (e.g. away from Giant Mocha) ---
     if (plan.mode === 'retreat') {
-      const away = this.pickSafeEscapeDir(engine, me, opp.pos);
+      const { threat, threatDist } = field;
+      const away = this.pickSafeEscapeDir(engine, me, threat.pos);
       const kiteGoal = clampToArena(engine.arena, {
         x: me.pos.x + away.x * 260,
         y: me.pos.y + away.y * 260,
       });
-      const frame = this.moveTowardGoal(engine, me, opp, kiteGoal, dt, {
+      const frame = this.moveTowardGoal(engine, me, threat, kiteGoal, dt, {
         allowFurniture: true,
-        wantDashIfFar: prof.dodgeDashAllowed && dOpp < 185,
+        wantDashIfFar: prof.dodgeDashAllowed && threatDist < 185,
       });
-      return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
+      return this.augmentWithOpportunisticCombat(engine, me, threat, prof, frame);
+    }
+
+    // --- REGROUP (outnumbered: fall back to the far side of a teammate, swatting whoever follows) ---
+    if (plan.mode === 'regroup' && plan.ally) {
+      const { threat, threatDist } = field;
+      const ally = plan.ally;
+      const behind = normalize(ally.pos.x - threat.pos.x, ally.pos.y - threat.pos.y) ?? { x: 0, y: 0 };
+      const goal = clampToArena(engine.arena, {
+        x: ally.pos.x + behind.x * 48,
+        y: ally.pos.y + behind.y * 48,
+      });
+      const frame = this.moveTowardGoal(engine, me, threat, goal, dt, {
+        allowFurniture: true,
+        wantDashIfFar: prof.dodgeDashAllowed && threatDist < 150,
+      });
+      return this.augmentWithOpportunisticCombat(engine, me, threat, prof, frame);
     }
 
     // --- FIGHT (Main Combat Mode) ---
@@ -1833,16 +2269,24 @@ export class CatAiBrain {
     this.pathRefreshTimer = 0;
   }
 
-  /** Commit to a short exchange rather than changing direction on every frame. */
+  /**
+   * Commit to a short exchange rather than changing direction on every frame.
+   * - Easy walks in fairly straight and lingers after each swipe.
+   * - Medium mixes probing and circling, flanks with a teammate, and punishes obvious whiffs.
+   * - Difficult plays the spacing game: it hovers just outside the enemy's reach while their swipe
+   *   is ready (`bait`), and steps in the moment they whiff or get stunned.
+   */
   private engagementGoal(
     engine: GameEngine, me: PlayerState, opp: PlayerState,
-    forward: Vec2, distance: number, reach: number
+    forward: Vec2, distance: number, reach: number, prof: AiProfile
   ): Vec2 {
-    const smart = this.difficulty === 'smart';
+    const tier = this.tier;
     const vulnerable = me.hp < me.maxHp * 0.35 || me.energy < me.maxEnergy * 0.3;
-    const canPunish = smart && distance < reach + 85 && me.meleeCooldownTimer <= 0.1 &&
+    const oppReach = engine.meleeRangeOf(opp) + me.radius - 6;
+    const oppSwingReady = opp.meleePhase === 'idle' && opp.meleeCooldownTimer <= 0.08 && opp.hitstunTimer <= 0;
+    const canPunish = distance < reach + 85 && me.meleeCooldownTimer <= 0.1 &&
       opp.invulnTimer <= 0 && opp.meleePhase === 'idle' &&
-      (opp.meleeCooldownTimer > 0.23 || opp.hitstunTimer > 0.06);
+      (opp.meleeCooldownTimer > prof.punishWindow || (tier >= 1 && opp.hitstunTimer > 0.06));
 
     // Close real gaps first. Start the exchange when a sidestep can matter.
     if (distance > reach + 225) {
@@ -1853,7 +2297,7 @@ export class CatAiBrain {
       this.setFootwork('press', 0.55);
     } else if (this.footworkTimer <= 0) {
       const shooting = (me.springs > 0 || me.megaShotCharges > 0) && me.dartCooldownTimer < 0.5;
-      const ally = smart && engine.players.find((p) =>
+      const ally = tier >= 1 && engine.players.find((p) =>
         p !== me && p.hp > 0 && !engine.areEnemyIds(me.id, p.id) && dist(p.pos, opp.pos) < reach + 80
       );
       // Approach from the side opposite a nearby teammate.
@@ -1863,19 +2307,25 @@ export class CatAiBrain {
       }
       if (distance <= reach && me.meleeCooldownTimer <= 0 && this.attackPauseTimer <= 0) {
         this.setFootwork('press', 0.48);
-      } else if (this.footwork === 'probe' || this.footwork === 'circle') {
+      } else if (
+        prof.spacingGame && oppSwingReady && !ally && this.footwork !== 'bait' &&
+        Math.random() < Math.min(0.9, this.whiffTendency(opp) * 1.6)
+      ) {
+        // Dance at the edge of their reach and make them commit first
+        this.setFootwork('bait', randRange(0.8, 1.4));
+      } else if (this.footwork === 'probe' || this.footwork === 'circle' || this.footwork === 'bait') {
         // Bound time spent at range, including when both bots are trying to bait a swing.
-        this.setFootwork('press', smart ? 1.15 : 1.55);
-      } else if (ally || shooting || (smart && vulnerable) || Math.random() < 0.42) {
-        this.setFootwork('circle', smart ? randRange(0.65, 1.12) : randRange(0.55, 0.9));
+        this.setFootwork('press', tier >= 1 ? 1.15 : 1.55);
+      } else if (ally || shooting || (tier >= 1 && vulnerable) || Math.random() < 0.42) {
+        this.setFootwork('circle', tier >= 1 ? randRange(0.65, 1.12) : randRange(0.55, 0.9));
       } else {
-        this.setFootwork('probe', smart ? 0.46 : 0.72);
+        this.setFootwork('probe', tier >= 1 ? 0.46 : 0.72);
       }
     }
 
     if (this.footwork === 'press') {
       // Cut across a moving opponent's path, but don't overshoot a close swing.
-      const lead = smart ? Math.min(0.24, Math.max(0, distance - reach) / 500) : 0;
+      const lead = tier >= 1 ? Math.min(0.24, Math.max(0, distance - reach) / 500) : 0;
       return clampToArena(engine.arena, {
         x: opp.pos.x + opp.vel.x * lead,
         y: opp.pos.y + opp.vel.y * lead,
@@ -1883,9 +2333,16 @@ export class CatAiBrain {
     }
 
     const recovering = this.footwork === 'recover';
-    const gap = recovering ? 62 : this.footwork === 'probe' ? 22 : smart && vulnerable ? 128 : 84;
-    const radial = Math.max(-1.2, Math.min(1, (distance - reach - gap) / 62));
-    const lateral = recovering ? 0.62 : 1;
+    let holdDist: number;
+    if (this.footwork === 'bait') {
+      // Just outside their swipe; strafe so a lunge whiffs sideways
+      holdDist = Math.max(reach, oppReach) + 16;
+    } else {
+      const gap = recovering ? 62 : this.footwork === 'probe' ? 22 : tier >= 1 && vulnerable ? 128 : 84;
+      holdDist = reach + gap;
+    }
+    const radial = Math.max(-1.2, Math.min(1, (distance - holdDist) / 62));
+    const lateral = recovering ? 0.62 : this.footwork === 'bait' ? 0.8 : 1;
     const step = (sign: number) => normalize(
       forward.x * radial - forward.y * sign * lateral,
       forward.y * radial + forward.x * sign * lateral
@@ -1975,8 +2432,21 @@ export class CatAiBrain {
     } else if (rushOpponent || !clearLOS) {
       moveGoal = opp.pos;
     } else {
-      moveGoal = this.engagementGoal(engine, me, opp, dirToOpp, dOpp, effectiveMeleeReach);
+      moveGoal = this.engagementGoal(engine, me, opp, dirToOpp, dOpp, effectiveMeleeReach, prof);
     }
+
+    // Difficult: they just whiffed from close range → dash in and swipe during their cooldown
+    const whiffPunish =
+      prof.spacingGame &&
+      opp.meleePhase === 'idle' &&
+      opp.meleeCooldownTimer > 0.2 &&
+      opp.invulnTimer <= 0 &&
+      me.meleeCooldownTimer <= 0.05 &&
+      me.meleePhase === 'idle' &&
+      verticalOk &&
+      dOpp > effectiveMeleeReach - 4 &&
+      dOpp < effectiveMeleeReach + 105;
+    if (whiffPunish && clearLOS) moveGoal = opp.pos;
 
     const wantDashToClose =
       prof.closeDashAllowed &&
@@ -1986,9 +2456,11 @@ export class CatAiBrain {
       this.dashPaceTimer <= 0 &&
       engine.canAffordDash(me) &&
       clearLOS &&
-      dOpp > effectiveMeleeReach + 45 &&
-      dOpp < 250 &&
-      (opp.isEating || opp.isHealing || opp.reviveTargetId !== null || oppDistracted || (rushOpponent && me.meleeCooldownTimer <= 0.1));
+      (whiffPunish ||
+        (dOpp > effectiveMeleeReach + 45 &&
+          dOpp < 250 &&
+          (opp.isEating || opp.isHealing || opp.reviveTargetId !== null || oppDistracted ||
+            (rushOpponent && me.meleeCooldownTimer <= 0.1))));
 
     const frame = this.moveTowardGoal(engine, me, opp, moveGoal, dt, {
       allowFurniture: opp.z > 15 || !clearLOS,
@@ -2010,13 +2482,46 @@ export class CatAiBrain {
       me.hitstunTimer <= 0 &&
       this.inMeleeRangeTime >= prof.meleeReactionDelay
     ) {
-      frame.aimVector = dirToOpp;
+      frame.aimVector = this.swipeAim(engine, me, opp) ?? dirToOpp;
       frame.meleePressed = true;
       this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
       if (!rushOpponent) {
-        this.setFootwork('recover', this.difficulty === 'easy' ? randRange(0.6, 0.94) : randRange(0.35, 0.56));
+        this.setFootwork('recover', this.tier === 0 ? randRange(0.6, 0.94) : randRange(0.35, 0.56));
       }
       return frame;
+    }
+
+    // 2a. Target is out of reach but another enemy is right here: don't let it swipe for free
+    if (
+      this.swipeTargets.length > 0 &&
+      me.meleeCooldownTimer <= 0 &&
+      this.attackPauseTimer <= 0 &&
+      me.hitstunTimer <= 0 &&
+      this.anyInReachTime >= prof.meleeReactionDelay
+    ) {
+      const aim = this.swipeAim(engine, me, null);
+      if (aim) {
+        frame.aimVector = aim;
+        frame.meleePressed = true;
+        this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
+        return frame;
+      }
+    }
+
+    // 2b. Easy: now and then swipe a step too early, from just outside reach (a readable opening)
+    if (prof.whiffChance > 0 && me.meleeCooldownTimer <= 0 && this.attackPauseTimer <= 0 && clearLOS && verticalOk) {
+      if (this.whiffRollTimer <= 0) {
+        this.whiffRollTimer = 0.7;
+        this.whiffArmed = Math.random() < prof.whiffChance;
+      }
+      if (this.whiffArmed && dOpp > effectiveMeleeReach && dOpp < effectiveMeleeReach + 38) {
+        this.whiffArmed = false;
+        frame.aimVector = dirToOpp;
+        frame.meleePressed = true;
+        this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
+        this.setFootwork('recover', randRange(0.6, 0.94));
+        return frame;
+      }
     }
 
     // 3. Ranged Toy Spring
@@ -2053,7 +2558,7 @@ export class CatAiBrain {
 
     if ((me.springs <= 0 && me.megaShotCharges <= 0) || me.dartCooldownTimer > 0 || this.springHesitationTimer > 0) return frame;
 
-    // A. Smart trick shot: detonate a water balloon right next to the opponent
+    // A. Difficult trick shot: detonate a water balloon right next to the opponent
     if (prof.trickBombEnabled) {
       const trickBomb = this.findBombNearOpponent(engine, me, opp);
       if (trickBomb) {
@@ -2068,12 +2573,12 @@ export class CatAiBrain {
       }
     }
 
-    // B. Lead-aimed Toy Spring shot at opponent (Smart AI saves its last spring for cleaner shots)
-    const charge = me.bath && this.difficulty === 'smart' && (me.springs >= BATH.power.cost || me.megaShotCharges > 0) &&
+    // B. Lead-aimed Toy Spring shot at opponent (Difficult AI saves its last spring for cleaner shots)
+    const charge = me.bath && this.tier >= 1 && (me.springs >= BATH.power.cost || me.megaShotCharges > 0) &&
       dOpp > engine.config.dartRange * BATH.power.aiMinRange && me.jumpPhase === 'grounded' &&
       !me.skillActive && !frame.dashPressed && !frame.jumpPressed;
     const maxSpringDist = charge ? engine.config.dartRange * BATH.power.range :
-      this.difficulty === 'smart' && me.springs === 1 && me.megaShotCharges <= 0 && !opp.isEating && !opp.isHealing && opp.reviveTargetId === null
+      this.tier >= 2 && me.springs === 1 && me.megaShotCharges <= 0 && !opp.isEating && !opp.isHealing && opp.reviveTargetId === null
         ? engine.config.dartRange * 0.76
         : engine.config.dartRange * 0.94;
     if (
@@ -2151,7 +2656,7 @@ export class CatAiBrain {
         avoidPoints: hazards,
       });
       this.pathGoal = { ...goal };
-      this.pathRefreshTimer = (this.difficulty === 'easy' ? 0.34 : 0.24) + Math.random() * 0.08;
+      this.pathRefreshTimer = (this.tier === 0 ? 0.34 : 0.24) + Math.random() * 0.08;
     }
 
     while (this.path.length > 1 && dist(me.pos, this.path[0]) < 28) {
@@ -2255,7 +2760,7 @@ export class CatAiBrain {
    *    throws cans down to hurt/hungry teammates (or hops back down to share).
    * 2) Seesaw Hammer helper: if a teammate stands waiting on a Giant Seesaw's low Launch End,
    *    climbs Step-1 Stump -> Tier-2 Slam Stump -> jumps onto the Hammer End to launch them!
-   * 3) Seesaw Launch Rider: when team needs recovery (or smart AI contests canopy cans) and a teammate
+   * 3) Seesaw Launch Rider: when team needs recovery (or Medium+ AI contests canopy cans) and a teammate
    *    is available to slam, steps onto our side's Launch End and waits for liftoff.
    */
   private evaluateTreehouseTeamwork(
@@ -2433,7 +2938,7 @@ export class CatAiBrain {
     }
 
     // 2b. Priority 2: If canopy has ready Cat Cans and no ally is already up there or waiting,
-    //     step onto our team's Launch End when team needs HP/Energy (or smart AI proactively grabs cans)!
+    //     step onto our team's Launch End when team needs HP/Energy (or Medium+ AI proactively grabs cans)!
     if (readyCanopyCans.length === 0 || me.kitchenItem || bestDist < 165) return null;
     const anyAllyOnCanopy = allies.some((a) => a.z >= canopyThreshold);
     const anyAllyWaiting = engine.seesaws.some((s) =>
@@ -2448,7 +2953,7 @@ export class CatAiBrain {
     const minEnergyFrac = Math.min(...teamAll.map((a) => a.energy / Math.max(1, a.maxEnergy)));
     const teamWantsCan =
       minEnergyFrac < 0.7 ||
-      (this.difficulty === 'smart' && bestDist > 260 && engine.simTime > 4);
+      (this.tier >= 1 && bestDist > 260 && engine.simTime > 4);
     if (!teamWantsCan) return null;
 
     // Pick preferred seesaw (team side first, then nearest)
@@ -2489,7 +2994,7 @@ export class CatAiBrain {
     const ladders = engine.arena.treehouse?.ladders ?? [];
     if (readyCans === 0 || ladders.length === 0 || me.kitchenItem || me.z > 6) return null;
     const wantsCan =
-      me.energy < me.maxEnergy * 0.7 || (this.difficulty === 'smart' && engine.simTime > 4);
+      me.energy < me.maxEnergy * 0.7 || (this.tier >= 1 && engine.simTime > 4);
     if (!wantsCan || bestDist < 300) return null;
     const free = ladders.filter(
       (l) => !engine.players.some((o) => o.hp > 0 && o.treehouse?.climb?.ladderId === l.id)
@@ -2568,7 +3073,7 @@ export class CatAiBrain {
     const frame = this.emptyFrame();
     if (!laserBeats(me.skillTimer, me.skillDuration).live) return frame;
 
-    // Smart AI: if every living enemy is currently immune / unhookable, click off early to rejoin the fight
+    // Medium+ AI: if every living enemy is currently immune / unhookable, click off early to rejoin the fight
     if (this.difficulty !== 'easy' && me.skillTimer >= 0.7) {
       const enemies = engine.players.filter((o) => o.hp > 0 && engine.areEnemies(me, o));
       const anyHookableOrHooked = enemies.some(
@@ -3024,7 +3529,7 @@ export class CatAiBrain {
     let targetDist = Infinity;
     let isEnemyTarget = false;
 
-    // 3a. Smart AI trick-shot: detonate a Sea Mine right next to an enemy kayak!
+    // 3a. Difficult AI trick-shot: detonate a Sea Mine right next to an enemy kayak!
     if (prof.trickBombEnabled) {
       for (const b of engine.bombs) {
         const dMine = dist(muzzle, b.pos);
@@ -3047,7 +3552,7 @@ export class CatAiBrain {
       }
     }
 
-    // 3b. Best living enemy inside forward sector (Smart AI aims slightly off-center toward enemy bow/stern to induce torque spin!)
+    // 3b. Best living enemy inside forward sector (Medium+ AI aims slightly off-center toward enemy bow/stern to induce torque spin!)
     if (!aimTargetPos) {
       let bestScore = Infinity;
       for (const cand of engine.players) {

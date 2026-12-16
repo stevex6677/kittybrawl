@@ -1,16 +1,16 @@
 import { GameEngine } from '../engine';
 import { readStorageJson, writeStorageJson } from '../storage';
-import { AiDifficulty, MAX_PLAYERS, PlayerControlFrame, PlayerId } from '../types';
+import {
+  AiDifficulty,
+  DEFAULT_AI_DIFFICULTY,
+  MAX_PLAYERS,
+  parseAiDifficulty,
+  PlayerControlFrame,
+  PlayerId,
+} from '../types';
 import { CatAiBrain } from './catAi';
 
 const AI_PLAYERS_STORAGE_KEY = 'kitty_brawl_ai_players_v1';
-
-function parseSlotDifficulty(raw: unknown): AiDifficulty | null {
-  if (raw === 'easy' || raw === 'smart') return raw;
-  // Backward compatibility with earlier boolean format
-  if (raw === true) return 'smart';
-  return null;
-}
 
 function loadAiModes(): (AiDifficulty | null)[] {
   const parsed = readStorageJson(AI_PLAYERS_STORAGE_KEY);
@@ -18,7 +18,7 @@ function loadAiModes(): (AiDifficulty | null)[] {
   if (Array.isArray(parsed)) {
     const len = Math.min(parsed.length, MAX_PLAYERS);
     for (let i = 0; i < len; i++) {
-      modes[i] = parseSlotDifficulty(parsed[i]);
+      modes[i] = parseAiDifficulty(parsed[i]);
     }
   }
   return modes;
@@ -26,7 +26,7 @@ function loadAiModes(): (AiDifficulty | null)[] {
 
 /**
  * Manages which player slots (P1..P10) are AI-controlled and at which difficulty
- * (`'easy'` or `'smart'`), persists the selection, and drives each AI slot's `CatAiBrain`.
+ * (`'easy'`, `'medium'` or `'difficult'`), persists the selection, and drives each AI slot's `CatAiBrain`.
  */
 export class AiManager {
   private modes: (AiDifficulty | null)[];
@@ -36,7 +36,7 @@ export class AiManager {
 
   constructor(private readonly engine: GameEngine) {
     this.modes = loadAiModes();
-    this.lastDifficulty = this.modes.map((m) => m ?? 'smart');
+    this.lastDifficulty = this.modes.map((m) => m ?? DEFAULT_AI_DIFFICULTY);
     this.brains = Array.from(
       { length: MAX_PLAYERS },
       (_, id) => new CatAiBrain(id, this.lastDifficulty[id])
@@ -53,7 +53,7 @@ export class AiManager {
   }
 
   public getLastDifficulty(id: PlayerId): AiDifficulty {
-    return this.lastDifficulty[id] ?? 'smart';
+    return this.lastDifficulty[id] ?? DEFAULT_AI_DIFFICULTY;
   }
 
   public setAi(id: PlayerId, difficulty: AiDifficulty | null): void {

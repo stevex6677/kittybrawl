@@ -5,7 +5,18 @@ import { GameEngine, MAX_ENERGY } from '../engine';
 import { BREED_ORDER, BREEDS } from '../render/cat';
 import { BREED_SKILLS, SKILL_NAMES } from '../skills';
 import { readStorage, writeStorage } from '../storage';
-import { AiDifficulty, CatBreed, CatBuffKind, InputDeviceSelection, MAX_PLAYERS, PlayerId } from '../types';
+import {
+  AI_DIFFICULTIES,
+  AI_DIFFICULTY_LABELS,
+  AiDifficulty,
+  CatBreed,
+  CatBuffKind,
+  DEFAULT_AI_DIFFICULTY,
+  InputDeviceSelection,
+  MAX_PLAYERS,
+  parseAiDifficulty,
+  PlayerId,
+} from '../types';
 import { byId, setSwitch } from './dom';
 import { getSideColor } from './players';
 
@@ -185,7 +196,7 @@ export class TestModePanel {
     const slots = this.roster();
     const breed = BREED_ORDER.find(b => !slots.some(slot => slot.breed === b));
     if (!breed || slots.length >= MAX_PLAYERS) return;
-    slots.push({ breed, ai: bot ? 'smart' : null, device: { kind: 'unassigned' } });
+    slots.push({ breed, ai: bot ? DEFAULT_AI_DIFFICULTY : null, device: { kind: 'unassigned' } });
     this.applyRoster(slots, slots.length - 1);
   }
 
@@ -204,8 +215,9 @@ export class TestModePanel {
       const value = this.control.value;
       const modes = this.engine.players.map(p => this.ai.getDifficulty(p.id));
       const id = this.selectedPid;
-      if (value === 'smart' || value === 'easy') {
-        modes[id] = value;
+      const tier = parseAiDifficulty(value);
+      if (tier) {
+        modes[id] = tier;
         this.assign(id, { kind: 'unassigned' });
       } else {
         const device = this.controlDevices[Number(value)];
@@ -274,8 +286,7 @@ export class TestModePanel {
       this.control.add(new Option(used ? `${name} · swap with P${owner + 1}` : name, String(i)));
     }
     if (!lastHuman) {
-      this.control.add(new Option('AI · Easy', 'easy'));
-      this.control.add(new Option('AI · Smart', 'smart'));
+      for (const tier of AI_DIFFICULTIES) this.control.add(new Option(`AI · ${AI_DIFFICULTY_LABELS[tier]}`, tier));
     }
     const current = this.controlDevices.findIndex(d => this.input.getDeviceOwner(d) === p.id);
     if (!p.isAi && current < 0) {
