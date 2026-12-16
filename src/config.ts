@@ -63,7 +63,7 @@ export const DEFAULT_CONFIG: GameConfig = {
 
   // Toy Spring Attack
   dartDamage: 15,
-  dartCooldown: 0.6,
+  dartCooldown: 0,
   dartSpeed: 768,
   dartRange: 480,
   dartSpreadAngle: 0,

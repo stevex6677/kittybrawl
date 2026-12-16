@@ -4,6 +4,8 @@ import { BEDROOM_WALL_FRACTION, RUNOFF, WALL_THICKNESS } from '../arena';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
+import { OcclusionFader } from './occlusionFade';
+import type { GameEngine } from '../engine';
 
 const cream = 0xfff3de;
 const plaster = 0xf6e6cf;
@@ -253,7 +255,30 @@ class BedroomFurniture {
   private ball = (c: number, x: number, y: number, z: number, sx: number, sy: number, sz: number) =>
     this.part('ball', c, x, y, z, sx, sy, sz);
 
-  build(arena: ArenaMap, root: THREE.Group) {
+  private isolate(root: THREE.Group, buildFn: () => void): THREE.Group {
+    const saved = new Map(this.batches);
+    this.batches.clear();
+    buildFn();
+    const group = new THREE.Group();
+    for (const [geo, items] of this.batches) {
+      const mat = this.material.clone();
+      mat.userData.fadeOwned = true;
+      const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+      items.forEach((p, i) => {
+        p.updateMatrix();
+        mesh.setMatrixAt(i, p.matrix);
+        mesh.setColorAt(i, new THREE.Color(p.userData.color));
+      });
+      mesh.castShadow = mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    this.batches.clear();
+    for (const [k, v] of saved) this.batches.set(k, v);
+    root.add(group);
+    return group;
+  }
+
+  build(arena: ArenaMap, root: THREE.Group, fader: OcclusionFader) {
     this.wallsAndWindows(arena.width, arena.height);
     this.adjoiningSpaces(arena.width, arena.height);
 
@@ -286,12 +311,16 @@ class BedroomFurniture {
         case 'dresser':
           this.dresser(o, x, z);
           break;
-        case 'bedroom-plant':
-          this.tallPlantAndLamp(x, z);
+        case 'bedroom-plant': {
+          const g = this.isolate(root, () => this.tallPlantAndLamp(x, z));
+          fader.addBox(g, o, 112);
           break;
-        case 'privacy-screen':
-          this.privacyScreen(o, x);
+        }
+        case 'privacy-screen': {
+          const g = this.isolate(root, () => this.privacyScreen(o, x));
+          fader.addBox(g, o, 116);
           break;
+        }
         case 'bed-bench':
           this.bedBench(o, x, z);
           break;
@@ -319,12 +348,16 @@ class BedroomFurniture {
         case 'floor-cushion':
           this.floorCushion(o, x, z, x < arena.width / 2);
           break;
-        case 'bedroom-cat-tower':
-          this.catTower(o, x, z);
+        case 'bedroom-cat-tower': {
+          const g = this.isolate(root, () => this.catTower(o, x, z));
+          fader.addBox(g, o, 142);
           break;
-        case 'bedroom-bookcase':
-          this.lowBookcase(o, x, z);
+        }
+        case 'bedroom-bookcase': {
+          const g = this.isolate(root, () => this.lowBookcase(o, x, z));
+          fader.addBox(g, o, 108);
           break;
+        }
       }
     }
 
@@ -781,6 +814,7 @@ export class BedroomScene3D implements IArenaScene3D {
   readonly ambientKind = 'dust';
   readonly ambientColorHex = '#ffefc8';
   private readonly sun = new THREE.DirectionalLight(0xffe7c2, 1.9);
+  private readonly occlusionFader = new OcclusionFader();
 
   constructor(readonly arena: ArenaMap) {
     const { width, height } = arena;
@@ -818,7 +852,7 @@ export class BedroomScene3D implements IArenaScene3D {
     rim.position.set(3, 4, -5);
     this.root.add(sun, sun.target, rim, new THREE.HemisphereLight(0xfff1dc, 0xa86b4a, 0.7));
 
-    new BedroomFurniture().build(arena, this.root);
+    new BedroomFurniture().build(arena, this.root, this.occlusionFader);
     freezeStaticHierarchy(this.root);
   }
 
@@ -832,11 +866,12 @@ export class BedroomScene3D implements IArenaScene3D {
     }
   }
 
-  update() {
-    /* Static furniture. Warm sunlit dust motes are animated by the shared renderer. */
+  update(_time: number, engine?: GameEngine) {
+    this.occlusionFader.update(engine);
   }
 
   dispose() {
+    this.occlusionFader.dispose();
     this.sun.shadow.dispose();
     const materials = new Set<THREE.Material>();
     this.root.traverse(node => {

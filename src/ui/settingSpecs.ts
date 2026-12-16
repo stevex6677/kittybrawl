@@ -198,7 +198,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       {
         key: 'dartCooldown',
         label: 'Spring Cooldown',
-        min: 0.1,
+        min: 0,
         max: 3.0,
         step: 0.05,
         unit: ' s',

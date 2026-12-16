@@ -47,6 +47,8 @@ import {
   createSeesawsForArena,
   getSeesawSupportZ,
   ladderClimbZ,
+  bridgeAssistMove,
+  canopyEdgeAssistMove,
   ladderNear,
   playerTreehouseState,
   updateTreehouseSeesaws,
@@ -70,6 +72,7 @@ import {
   evalTunnelPos,
   evalTunnelTangent,
   evalTunnelZ,
+  getElevationDamageMult,
   getElevationRangeMult,
   onFootprint,
   outsideArena,
@@ -355,6 +358,11 @@ export interface DramaticFinishState {
   groomingWinnerIds: PlayerId[];
   /** Subset of `groomingWinnerIds` currently arrived beside the sleeping cat and actively licking */
   activelyGroomingIds: PlayerId[];
+  /**
+   * Where each grooming winner settles to lick: behind / beside the sleeping cat (never in front),
+   * so the curled-up sleeper's face toward the camera stays in view.
+   */
+  groomSpots: Partial<Record<PlayerId, Vec2>>;
   /** Unscaled real-time seconds from KO until the Match Results screen opens */
   resultsDelaySec: number;
   spotlightFired: boolean;
@@ -396,6 +404,8 @@ const CAT_HEAD_COLLISION_RADIUS = 17;
 const BOMB_RADIUS = 20;
 const TREAT_RADIUS = 17;
 const BOX_RADIUS = 19;
+/** Chance (per bathroom box spawn) to place the box inside the walk-in shower stall. */
+const SHOWER_BOX_CHANCE = 0.4;
 const PUSHABLE_PROP_RADIUS = 13;
 const TOME_RADIUS = 16;
 const PUSHABLE_PROP_KINDS: PushablePropKind[] = ['water-cup', 'remote', 'coffee-mug'];
@@ -416,10 +426,12 @@ export const MAX_ENERGY = 100;
 /** Energy fraction below which low-energy stat penalties, passive skill slowdown, and the overhead energy bar kick in. */
 export const ENERGY_PENALTY_START_FRAC = 0.7;
 /** Toy Springs each cat starts a round carrying */
-export const SPRING_START_COUNT = 2;
+export const SPRING_START_COUNT = 3;
 /** Maximum Toy Springs a cat can carry at once */
 export const SPRING_MAX_CARRY = 3;
 const SPRING_PICKUP_EXTRA_REACH = 14;
+/** A Cat Can thrown from at least this much higher up auto-targets teammates below (to share it). */
+const LOB_TO_ALLY_MIN_DROP = 40;
 const SPRING_PICKUP_MAX_VERTICAL_DIFF = 34;
 const SPRING_SPAWN_INTERVAL = 7;
 const SPRING_SPAWN_CHANCE = 0.65;
@@ -620,10 +632,14 @@ export class GameEngine {
   public kitchenItems: KitchenItem[] = [];
   /** Seconds elapsed since each playground trampoline's last bounce (drives elastic 3D rebound). */
   public trampolineBounceAge = new Map<string, number>();
-  /** Seconds until the next sink-rack plate restocks (null when the rack isn't restocking). */
-  public rackRestockTimer: number | null = null;
-  /** Plates still to restock in the current batch. */
-  private rackRestockLeft = 0;
+  /** Seconds until the next plate restocks on each counter rack (keyed by rackId). */
+  public rackRestockTimers = new Map<string, number>();
+  /** Plates still to restock in the current batch for each rack. */
+  private rackRestockLeftById = new Map<string, number>();
+
+  public rackRestockTimerOf(rackId: string): number | null {
+    return this.rackRestockTimers.get(rackId) ?? null;
+  }
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
@@ -1453,8 +1469,8 @@ export class GameEngine {
     this.boxes = [];
     this.pushableProps = [];
     this.kitchenItems = kitchenItemsFor(this.arena);
-    this.rackRestockLeft = 0;
-    this.rackRestockTimer = null;
+    this.rackRestockLeftById.clear();
+    this.rackRestockTimers.clear();
     this.trampolineBounceAge.clear();
     this.tomes = [];
     this.buffPickupEvents = [];
@@ -1753,6 +1769,8 @@ export class GameEngine {
       const victim = df ? this.players[df.victimId] : undefined;
       if (df) df.activelyGroomingIds = [];
       for (const p of this.players) {
+        // Let the final blow's red hurt flash fade so the sleeping cat looks just like any other KO
+        p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - simDt);
         if (p.hp <= 0) {
           if (this.arena.waterpark && p.waterpark?.fellInWater) {
             this.advanceWaterParkKoFall(p, simDt);
@@ -1775,25 +1793,27 @@ export class GameEngine {
             }
           }
 
-          // Nearby winning cat(s): during celebration, walk right beside the sleeping defeated cat, lie down & lick it!
-          if (df && df.phase === 'celebrate' && victim && df.groomingWinnerIds.includes(p.id)) {
-            const dx = victim.pos.x - p.pos.x;
-            const dy = victim.pos.y - p.pos.y;
-            const dist = Math.hypot(dx, dy);
-            if (dist > 1) {
-              const targetAngle = Math.atan2(dy, dx);
-              const diff = normalizeAngle(targetAngle - p.facingAngle);
+          // Nearby winning cat(s): during celebration, pad over beside the sleeping defeated cat & lick it!
+          const groomSpot = df?.groomSpots[p.id];
+          if (df && df.phase === 'celebrate' && victim && groomSpot && df.groomingWinnerIds.includes(p.id)) {
+            const sx = groomSpot.x - p.pos.x;
+            const sy = groomSpot.y - p.pos.y;
+            const spotDist = Math.hypot(sx, sy);
+            const walking = spotDist > 5;
+            // Head where it's walking, then turn to face the sleeping cat once beside it
+            const lookX = walking ? sx : victim.pos.x - p.pos.x;
+            const lookY = walking ? sy : victim.pos.y - p.pos.y;
+            if (Math.hypot(lookX, lookY) > 1) {
+              const diff = normalizeAngle(Math.atan2(lookY, lookX) - p.facingAngle);
               p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, simDt * 12));
             }
-            const cozyDist = 52;
-            if (dist > cozyDist + 6) {
-              const stepSpeed = Math.min(185, (dist - cozyDist) * 4.5);
-              const nx = dx / Math.max(1, dist);
-              const ny = dy / Math.max(1, dist);
-              p.vel.x = nx * stepSpeed;
-              p.vel.y = ny * stepSpeed;
-              p.pos.x += p.vel.x * simDt;
-              p.pos.y += p.vel.y * simDt;
+            if (walking) {
+              const stepSpeed = Math.min(185, 60 + spotDist * 4.5);
+              const step = Math.min(spotDist, stepSpeed * simDt);
+              p.vel.x = (sx / spotDist) * stepSpeed;
+              p.vel.y = (sy / spotDist) * stepSpeed;
+              p.pos.x += (sx / spotDist) * step;
+              p.pos.y += (sy / spotDist) * step;
             } else {
               p.vel.x = 0;
               p.vel.y = 0;
@@ -2595,22 +2615,62 @@ export class GameEngine {
       }
     }
 
-    // Find winning cat(s) close beside the defeated cat so they lie down and lick it during celebration
+    // Find winning cat(s) close beside the defeated cat so they pad over and lick it during celebration.
+    // The sleeper curls up with its face toward the camera (screen-down, +y), so groomers take spots
+    // behind or beside it and never block that face.
     const groomingWinnerIds: PlayerId[] = [];
+    const groomSpots: Partial<Record<PlayerId, Vec2>> = {};
     if (victim && !victim.waterpark?.fellInWater && this.winnerId !== 'draw') {
       const GROOM_NEAR_RANGE = 175;
-      for (const p of this.players) {
-        if (p.hp <= 0) continue;
-        const onWinningSide = this.isTeamMode()
-          ? p.team === this.winnerTeam
-          : p.id === this.winnerId;
-        if (!onWinningSide) continue;
-        if (p.waterpark && p.waterpark.kayakId !== null) continue;
-        if (Math.abs(p.z - victim.z) > 55) continue;
-        const dist = Math.hypot(p.pos.x - victim.pos.x, p.pos.y - victim.pos.y);
-        if (dist <= GROOM_NEAR_RANGE) {
-          groomingWinnerIds.push(p.id);
+      const GROOM_DIST = 46;
+      const candidates = this.players
+        .filter((p) => {
+          if (p.hp <= 0) return false;
+          const onWinningSide = this.isTeamMode()
+            ? p.team === this.winnerTeam
+            : p.id === this.winnerId;
+          if (!onWinningSide) return false;
+          if (p.waterpark && p.waterpark.kayakId !== null) return false;
+          if (Math.abs(p.z - victim.z) > 55) return false;
+          return Math.hypot(p.pos.x - victim.pos.x, p.pos.y - victim.pos.y) <= GROOM_NEAR_RANGE;
+        })
+        .sort(
+          (a, b) =>
+            Math.hypot(a.pos.x - victim.pos.x, a.pos.y - victim.pos.y) -
+            Math.hypot(b.pos.x - victim.pos.x, b.pos.y - victim.pos.y)
+        );
+      // Behind-left, behind-right, straight behind, then the two flanks (screen-up is -y)
+      const slotDirs: Vec2[] = [
+        { x: -0.8, y: -0.6 },
+        { x: 0.8, y: -0.6 },
+        { x: 0, y: -1 },
+        { x: -1, y: 0.1 },
+        { x: 1, y: 0.1 },
+      ];
+      const pad = WALL_THICKNESS + PLAYER_RADIUS + 4;
+      const free = slotDirs
+        .map((d) => ({ x: victim.pos.x + d.x * GROOM_DIST, y: victim.pos.y + d.y * GROOM_DIST }))
+        .filter(
+          (spot) =>
+            spot.x > pad &&
+            spot.x < this.arena.width - pad &&
+            spot.y > pad &&
+            spot.y < this.arena.height - pad &&
+            !this.collidesWithSolidObstacle(spot, PLAYER_RADIUS)
+        );
+      for (const p of candidates) {
+        if (free.length === 0) break;
+        let best = 0;
+        for (let i = 1; i < free.length; i++) {
+          if (
+            Math.hypot(free[i].x - p.pos.x, free[i].y - p.pos.y) <
+            Math.hypot(free[best].x - p.pos.x, free[best].y - p.pos.y)
+          ) {
+            best = i;
+          }
         }
+        groomSpots[p.id] = free.splice(best, 1)[0];
+        groomingWinnerIds.push(p.id);
       }
     }
 
@@ -2628,7 +2688,9 @@ export class GameEngine {
       winnerTeam: this.winnerTeam,
       groomingWinnerIds,
       activelyGroomingIds: [],
-      resultsDelaySec: 3.95,
+      groomSpots,
+      // Linger a little longer when a winner pads over to lick the sleeper, so the moment reads
+      resultsDelaySec: groomingWinnerIds.length > 0 ? 5.4 : 3.95,
       spotlightFired: false,
     };
 
@@ -2805,6 +2867,19 @@ export class GameEngine {
     if (p.treehouse?.climb) {
       this.advanceLadderClimb(p, frame, dt);
       return;
+    }
+    // Treehouse canopy: keep walking along sky bridges and slide along deck edges unless the stick
+    // clearly points off the side (then the cat hops down on purpose)
+    if (
+      this.arena.treehouse &&
+      !p.isAi &&
+      frame.directMoveVector &&
+      p.jumpPhase !== 'airborne' &&
+      Math.abs(p.z - p.groundZ) <= 2
+    ) {
+      const onBridge = bridgeAssistMove(this.arena, p.pos, p.z, frame.directMoveVector);
+      const assisted = canopyEdgeAssistMove(this.arena, p.pos, p.z, onBridge ?? null, JUMP_SUPPORT_EDGE_PAD);
+      if (assisted !== frame.directMoveVector) frame = { ...frame, directMoveVector: assisted };
     }
 
     // Advance melee strike lifecycle (windup -> active -> idle)
@@ -5378,18 +5453,34 @@ export class GameEngine {
     const chargeMult = precision ? throwChargeRangeMult(charge) : 1;
     const range = this.config.dartRange * itemRangeMult(kind) * chargeMult * getElevationRangeMult(p.z);
     const impactRadius = kind === 'can' ? 48 : itemImpactRadius(kind);
-    const aim = this.springLaunchAim(p, precision, range, baseAngle);
-    if (aim.targetZ === null) return { angle: aim.angle, range, targetHeight: p.z, targetDistance: range };
-    const offset = baseAngle + aim.delta - aim.angle;
-    const along = aim.distance * Math.cos(offset);
-    const lateral = Math.abs(aim.distance * Math.sin(offset));
-    // Only shorten the arc for an enemy inside the impact corridor.
-    const near = along > 0 && along <= range && lateral < impactRadius;
-    return {
-      angle: aim.angle, range,
-      targetDistance: near ? along : range,
-      targetHeight: near ? aim.targetZ - SPRING_CRUISE_HEIGHT : p.z,
-    };
+    const aim = this.springLaunchAim(p, precision, range, baseAngle, false, 0, false, kind === 'can');
+    if (aim.targetZ !== null) {
+      const offset = baseAngle + aim.delta - aim.angle;
+      const along = aim.distance * Math.cos(offset);
+      const lateral = Math.abs(aim.distance * Math.sin(offset));
+      // Only shorten the arc for a cat inside the impact corridor.
+      if (along > 0 && along <= range && lateral < impactRadius) {
+        return { angle: aim.angle, range, targetDistance: along, targetHeight: aim.targetZ - SPRING_CRUISE_HEIGHT };
+      }
+    }
+    // No target: anything lobbed from a high perch (can, plate, bowl, pillow) arcs down onto whatever
+    // is below the end of the throw (and stays inside the arena) instead of sailing flat at perch
+    // height and then falling far past its range.
+    let targetDistance = range;
+    let targetHeight = p.z;
+    if (p.z > 20) {
+      const dirX = Math.cos(aim.angle);
+      const dirY = Math.sin(aim.angle);
+      const margin = WALL_THICKNESS + 30;
+      const edgeX = dirX > 1e-6 ? (this.arena.width - margin - p.pos.x) / dirX : dirX < -1e-6 ? (margin - p.pos.x) / dirX : Infinity;
+      const edgeY = dirY > 1e-6 ? (this.arena.height - margin - p.pos.y) / dirY : dirY < -1e-6 ? (margin - p.pos.y) / dirY : Infinity;
+      targetDistance = Math.max(40, Math.min(range, edgeX, edgeY));
+      const landing = { x: p.pos.x + dirX * targetDistance, y: p.pos.y + dirY * targetDistance };
+      const ground = getJumpableSurfaceAt(this.arena, landing, 0, p.z + 6);
+      // launchItem aims 27 above targetHeight (cat-body height); with no cat there, aim at the floor itself.
+      if (ground < p.z - 10) targetHeight = ground - 20;
+    }
+    return { angle: aim.angle, range, targetHeight, targetDistance };
   }
 
   private scatterDishShards(item: KitchenItem, owner: PlayerState, damage: number): void {
@@ -5459,26 +5550,44 @@ export class GameEngine {
   }
 
   /**
-   * The sink rack waits until all of its plates are gone, then restocks one plate every
-   * RACK_RESTOCK_INTERVAL seconds until a full rack's worth has come back.
+   * Each counter plate rack independently waits until all of its plates are gone, then
+   * restocks one plate every RACK_RESTOCK_INTERVAL seconds until a full rack is back.
    */
   private updatePlateRack(dt: number): void {
-    const rack = this.kitchenItems.filter((i) => i.rackAccess);
-    if (rack.length === 0) return;
-    if (this.rackRestockLeft <= 0) {
-      if (!rack.every((i) => i.state === 'broken')) {
-        this.rackRestockTimer = null;
-        return;
+    const racks = new Map<string, KitchenItem[]>();
+    for (const item of this.kitchenItems) {
+      if (!item.rackAccess) continue;
+      const id = item.rackId ?? 'sink';
+      let list = racks.get(id);
+      if (!list) {
+        list = [];
+        racks.set(id, list);
       }
-      this.rackRestockLeft = rack.length;
-      this.rackRestockTimer = RACK_RESTOCK_INTERVAL;
+      list.push(item);
     }
-    this.rackRestockTimer = (this.rackRestockTimer ?? RACK_RESTOCK_INTERVAL) - dt;
-    if (this.rackRestockTimer > 0) return;
-    const slot = rack.find((i) => i.state === 'broken');
-    if (slot) resetKitchenItem(slot);
-    this.rackRestockLeft--;
-    this.rackRestockTimer = this.rackRestockLeft > 0 ? RACK_RESTOCK_INTERVAL : null;
+    for (const [id, rack] of racks) {
+      let left = this.rackRestockLeftById.get(id) ?? 0;
+      if (left <= 0) {
+        if (!rack.every((i) => i.state === 'broken')) {
+          this.rackRestockTimers.delete(id);
+          continue;
+        }
+        left = rack.length;
+        this.rackRestockLeftById.set(id, left);
+        this.rackRestockTimers.set(id, RACK_RESTOCK_INTERVAL);
+      }
+      const nextTimer = (this.rackRestockTimers.get(id) ?? RACK_RESTOCK_INTERVAL) - dt;
+      if (nextTimer > 0) {
+        this.rackRestockTimers.set(id, nextTimer);
+        continue;
+      }
+      const slot = rack.find((i) => i.state === 'broken');
+      if (slot) resetKitchenItem(slot);
+      left--;
+      this.rackRestockLeftById.set(id, left);
+      if (left > 0) this.rackRestockTimers.set(id, RACK_RESTOCK_INTERVAL);
+      else this.rackRestockTimers.delete(id);
+    }
   }
 
   private updateKitchenItems(dt: number): void {
@@ -5539,7 +5648,8 @@ export class GameEngine {
       const damage =
         this.getPlayerStats(owner).springDamage *
         (pillow ? PILLOW_THROW_DAMAGE_MULT : isCan ? CAN_DAMAGE_MULT : DISH_DAMAGE_MULT) *
-        this.getEffectiveStatScale(owner);
+        this.getEffectiveStatScale(owner) *
+        getElevationDamageMult(item.launchZ ?? 0);
       const directHitPlayers = new Set<number>();
       const directHitClones = new Set<number>();
       const impact = flyKitchenItem(this.arena, item, flightTime, (pos, z) => {
@@ -6021,9 +6131,13 @@ export class GameEngine {
     }
   }
 
-  private hasClearSpringLOS(from: Vec2, to: Vec2): boolean {
+  /** `fromZ`: a thrower up on a high perch sees (and lobs) over short solids like park boulders. */
+  private hasClearSpringLOS(from: Vec2, to: Vec2, fromZ = 0): boolean {
     return !this.arena.obstacles.some(
-      (obs) => !obs.jumpable && segmentIntersectsRect(from, to, obs)
+      (obs) =>
+        !obs.jumpable &&
+        !(obs.solidHeight !== undefined && fromZ > obs.solidHeight) &&
+        segmentIntersectsRect(from, to, obs)
     );
   }
 
@@ -6193,7 +6307,9 @@ export class GameEngine {
   /** Sample targets only at launch, leaving the player's facing angle untouched. */
   private springLaunchAim(
     attacker: PlayerState, precision: boolean, range = this.config.dartRange,
-    baseAngle = attacker.facingAngle, powerShot = false, charge = 0, isSpring = false
+    baseAngle = attacker.facingAngle, powerShot = false, charge = 0, isSpring = false,
+    /** Cat Cans lobbed down from a high perch also home in on teammates waiting below to share it */
+    lobToLowerAllies = false
   ) {
     const degrees = precision ? this.config.dartPrecisionAssistAngle : this.config.dartAimAssistAngle;
     const springChargeCone = precision && isSpring && !powerShot ? 1 + 0.4 * charge : 1;
@@ -6213,7 +6329,14 @@ export class GameEngine {
       ? [...this.players, ...this.shadowClones.filter(c => c.alive).map(c => c.state)]
       : this.players;
     for (const candidate of candidates) {
-      if (!this.areEnemies(attacker, candidate) || candidate.hp <= 0) continue;
+      if (candidate.hp <= 0 || candidate === attacker) continue;
+      if (!this.areEnemies(attacker, candidate)) {
+        const lowerTeammate =
+          lobToLowerAllies &&
+          this.players.includes(candidate) &&
+          attacker.z - candidate.z > LOB_TO_ALLY_MIN_DROP;
+        if (!lowerTeammate) continue;
+      }
       const dx = candidate.pos.x - attacker.pos.x;
       const dy = candidate.pos.y - attacker.pos.y;
       const dist = Math.hypot(dx, dy);
@@ -6222,7 +6345,7 @@ export class GameEngine {
       if (dist <= 4 && !directlyUnder) continue;
       const turn = directlyUnder ? 0 : normalizeAngle(Math.atan2(dy, dx) - baseAngle);
       const diff = Math.abs(turn);
-      const clearLos = directlyUnder || this.hasClearSpringLOS(attacker.pos, candidate.pos);
+      const clearLos = directlyUnder || this.hasClearSpringLOS(attacker.pos, candidate.pos, attacker.z);
       if (!clearLos) continue;
       const hitWidth = candidate.radius + DART_RADIUS + DART_CAT_HIT_EXTRA;
       if (
@@ -6285,6 +6408,7 @@ export class GameEngine {
     const damageScale =
       (water ? BATH.damageScale * (powerShot ? BATH.power.damage : 1) : 1) *
       (useMega ? MEGA_SHOT_DAMAGE_MULT : 1);
+    // Ammo is limited (springs, water, snowballs), so shots have no cooldown by default
     attacker.dartCooldownTimer = this.config.dartCooldown * (water ? BATH.shotCooldownScale : 1);
     const speed =
       this.config.dartSpeed *
@@ -6403,7 +6527,8 @@ export class GameEngine {
         waterJet: water ? true : undefined,
         snowball: snow || undefined,
         maxRange: range,
-        damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker) * damageScale,
+        damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker) * damageScale *
+          getElevationDamageMult(attacker.z),
         radius: DART_RADIUS * (powerShot ? BATH.power.width : snow ? 1.15 : 1) * (useMega ? MEGA_SHOT_RADIUS_MULT : 1),
         bouncesLeft: useMega || water || snow ? 0 : Math.max(0, Math.round(this.config.dartBounces)),
         hasBounced: false,
@@ -8906,10 +9031,13 @@ export class GameEngine {
   }
 
   /** Checks collision only against tall/solid unjumpable obstacles (springs fly over tables/sofas/beds). */
-  private collidesWithSolidObstacle(pos: Vec2, radius: number): boolean {
+  private collidesWithSolidObstacle(pos: Vec2, radius: number, z = 0): boolean {
     if (
       this.arena.obstacles.some(
-        (obs) => !obs.jumpable && circleIntersectsRect(pos, radius, obs)
+        (obs) =>
+          !obs.jumpable &&
+          !(obs.solidHeight !== undefined && z > obs.solidHeight) &&
+          circleIntersectsRect(pos, radius, obs)
       )
     ) {
       return true;
@@ -9450,7 +9578,7 @@ export class GameEngine {
             break;
           }
           if (hitBoat) break;
-        } else if (this.collidesWithSolidObstacle(dart.pos, hitR)) {
+        } else if (this.collidesWithSolidObstacle(dart.pos, hitR, dart.z)) {
           if (dart.megaShot) {
             dart.pos.x = prevX;
             dart.pos.y = prevY;
@@ -10176,11 +10304,26 @@ export class GameEngine {
 
   private trySpawnBreakableBox(): BreakableBoxEntity | null {
     const pad = 82;
+    // Bathroom: the walk-in shower is a gamble spot — sometimes a mystery box spawns inside the glass stall.
+    const shower = this.arena.bath?.shower;
+    const showerClear = BOX_RADIUS + 26 + 6;
+    const tryShower =
+      !!shower &&
+      Math.random() < SHOWER_BOX_CHANCE &&
+      !this.boxes.some(
+        (bx) => bx.pos.x < shower.x + shower.w && bx.pos.y < shower.y + shower.h
+      );
     for (let attempt = 0; attempt < 50; attempt++) {
-      const candidate: Vec2 = {
-        x: pad + Math.random() * (this.arena.width - pad * 2),
-        y: pad + Math.random() * (this.arena.height - pad * 2),
-      };
+      const candidate: Vec2 =
+        tryShower && shower && attempt < 20
+          ? {
+              x: shower.x + showerClear + Math.random() * Math.max(0, shower.w - showerClear * 2),
+              y: shower.y + showerClear + Math.random() * Math.max(0, shower.h - showerClear * 2),
+            }
+          : {
+              x: pad + Math.random() * (this.arena.width - pad * 2),
+              y: pad + Math.random() * (this.arena.height - pad * 2),
+            };
       if (outsideArena(this.arena, candidate, 36)) continue;
 
       const hitsObstacle = this.arena.obstacles.some((obs) =>

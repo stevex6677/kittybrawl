@@ -45,19 +45,19 @@ export const CAN_EAT_DURATION = 2.4;
 
 const PICKUP_REACH = 72;
 const PICKUP_MIN_DOT = Math.cos(Math.PI / 4); // 45° either side of the nose.
-export const RACK_CAPACITY = 8;
+export const RACK_CAPACITY = 5;
 export const RACK_PITCH = 14;
 /** Respawn time for the loose table/island dishes. */
 export const DISH_REFILL_TIME = 8;
-/** The sink rack only restocks once every plate is gone, then refills one plate per interval. */
+/** Each counter rack only restocks once every plate on it is gone, then refills one plate per interval. */
 export const RACK_RESTOCK_INTERVAL = 4;
 
-/** The rack sits between the sink and window, behind the walkable strip. */
-export function plateRack(sink: RectObstacle) {
-  const x = sink.x + sink.w - 78;
+/** Each rack sits on the outer end of its north counter (near the pantry/fridge), behind the walkable strip. */
+export function plateRack(counter: RectObstacle) {
+  const x = counter.prop === 'range' ? counter.x + counter.w - 78 : counter.x + 78;
   return {
-    x, y: sink.y + 26, width: RACK_PITCH * RACK_CAPACITY + 16,
-    access: { x, y: sink.y + sink.h - 30 },
+    x, y: counter.y + 26, width: RACK_PITCH * RACK_CAPACITY + 16,
+    access: { x, y: counter.y + counter.h - 30 },
   };
 }
 
@@ -71,9 +71,9 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
     return [];
   }
   const items: KitchenItem[] = [];
-  function add(kind: KitchenKind, home: Vec2, homeZ: number, rackAccess?: Vec2, variant?: number) {
+  function add(kind: KitchenKind, home: Vec2, homeZ: number, rackAccess?: Vec2, variant?: number, rackId?: string) {
     items.push({
-      kind, home, homeZ, rackAccess, variant, pos: { ...home }, z: homeZ, state: 'ready',
+      kind, home, homeZ, rackAccess, rackId, variant, pos: { ...home }, z: homeZ, state: 'ready',
       precision: false, homingTurnedRad: 0, groundBurst: false,
       speed: 0, age: 0, owner: null, angle: 0, vz: 0, foodAmount: 1,
     });
@@ -125,18 +125,24 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
 
   if (arena.id !== 'kitchen') return [];
   place('pan', 'island', 5, 45);
-  const front = arena.size === 'medium' ? 51 : 41;
-  place('plate', 'dining-table', -104, front);
-  place('bowl', 'dining-table', 104, front);
-  if (arena.size === 'medium') {
+  const medium = arena.size === 'medium';
+  place('pan', 'dining-table', 0, medium ? 16 : -18);
+  const spread = medium ? 120 : 108;
+  const front = medium ? 48 : 40;
+  place('plate', 'dining-table', -spread, front);
+  place('bowl', 'dining-table', spread, front);
+  if (medium) {
     place('plate', 'dining-table', 0, -62);
     place('bowl', 'island', -60, -55);
   }
-  const sink = arena.obstacles.find(o => o.prop === 'sink')!;
-  const rack = plateRack(sink);
-  for (let i = 0; i < RACK_CAPACITY; i++) {
-    const slotX = rack.x + (i - (RACK_CAPACITY - 1) / 2) * RACK_PITCH;
-    add('plate', { x: slotX, y: rack.y }, sink.surfaceHeight!, rack.access);
+  for (const prop of ['sink', 'range'] as const) {
+    const counter = arena.obstacles.find(o => o.prop === prop);
+    if (!counter) continue;
+    const rack = plateRack(counter);
+    for (let i = 0; i < RACK_CAPACITY; i++) {
+      const slotX = rack.x + (i - (RACK_CAPACITY - 1) / 2) * RACK_PITCH;
+      add('plate', { x: slotX, y: rack.y }, counter.surfaceHeight!, rack.access, undefined, prop);
+    }
   }
   return items;
 }
@@ -304,6 +310,7 @@ function launchItem(item: KitchenItem, p: PlayerState, aim: DishAim | null) {
   item.state = 'air';
   item.age = item.homingTurnedRad = 0;
   item.pos = { ...p.pos };
+  item.launchZ = p.z;
   item.z = p.z + 36;
   if (!aim) {
     item.speed = 205;
@@ -356,7 +363,8 @@ export function flyKitchenItem(arena: ArenaMap, item: KitchenItem, dt: number,
     const next = { x: item.pos.x + Math.cos(item.angle) * speed * t,
       y: item.pos.y + Math.sin(item.angle) * speed * t };
     const ground = getJumpableSurfaceAt(arena, next, 0, item.z + 6);
-    const wall = arena.obstacles.some(o => !o.jumpable && circleIntersectsRect(next, wallRadius, o));
+    const wall = arena.obstacles.some(o => !o.jumpable && !(o.solidHeight !== undefined && item.z > o.solidHeight) &&
+      circleIntersectsRect(next, wallRadius, o));
     if (wall || (pan && outsideArena(arena, next, 10))) return 'wall';
     const nextZ = item.z + item.vz * t - gravity * t * t / 2;
     // Allow downward throws from wide elevated platforms (e.g. Cat Castle) to clear the thrower's lip cleanly.

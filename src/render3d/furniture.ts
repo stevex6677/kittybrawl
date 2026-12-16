@@ -47,6 +47,33 @@ export class Furniture {
     }
   }
 
+  /**
+   * Builds a single prop into its own standalone THREE.Group with cloned materials
+   * (instead of merging into the room-wide InstancedMesh), allowing per-prop occlusion fade.
+   */
+  protected isolate(root: THREE.Group, buildFn: () => void): THREE.Group {
+    const saved = new Map(this.batches);
+    this.batches.clear();
+    buildFn();
+    const group = new THREE.Group();
+    for (const [geo, items] of this.batches) {
+      const mat = this.material.clone();
+      mat.userData.fadeOwned = true;
+      const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+      items.forEach((p, i) => {
+        p.updateMatrix();
+        mesh.setMatrixAt(i, p.matrix);
+        mesh.setColorAt(i, new THREE.Color(p.userData.color));
+      });
+      mesh.castShadow = mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    this.batches.clear();
+    for (const [k, v] of saved) this.batches.set(k, v);
+    root.add(group);
+    return group;
+  }
+
   protected finish(root: THREE.Group) {
     for (const [geo, items] of this.batches) {
       const mesh = new THREE.InstancedMesh(geo, this.material, items.length);

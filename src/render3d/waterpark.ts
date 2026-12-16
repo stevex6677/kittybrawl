@@ -4,6 +4,8 @@ import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
 import { getWaterParkBuoyBounds } from '../waterpark';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
+import { OcclusionFader } from './occlusionFade';
+import type { GameEngine } from '../engine';
 
 // -----------------------------------------------------------------------------
 // Procedural Textures for Sunny Tropical Water Park Diorama
@@ -456,6 +458,7 @@ export class WaterParkScene3D implements IArenaScene3D {
   private readonly sunLight: THREE.DirectionalLight;
   private readonly waterMat: THREE.ShaderMaterial;
   private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly occlusionFader = new OcclusionFader();
   private readonly bobbingBuoys: BobbingBuoy[] = [];
   private readonly laneFloats: { mesh: THREE.InstancedMesh; coords: Array<{ x: number; z: number; phase: number; vertical: boolean }> }[] = [];
   private readonly flagMeshes: Array<{ mesh: THREE.Mesh; phase: number; baseRotY: number }> = [];
@@ -977,6 +980,7 @@ export class WaterParkScene3D implements IArenaScene3D {
         roughness: 0.2,
       })
     );
+    beaconMat.userData.fadeOwned = true;
 
     // Wide buoyant nautical hull drum + dark weathered waterline algae collar + bolted rim
     const algaeMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x355b4e, roughness: 0.78 }));
@@ -1048,6 +1052,7 @@ export class WaterParkScene3D implements IArenaScene3D {
     group.add(cap, lantern, roof);
 
     this.bobbingBuoys.push({ group, baseY: 2, phase: cx * 0.013 + cz * 0.017, beacon: beaconMat });
+    this.occlusionFader.addBox(group, obs, 68);
   }
 
   /**
@@ -1452,7 +1457,7 @@ export class WaterParkScene3D implements IArenaScene3D {
     }
   }
 
-  public update(time: number): void {
+  public update(time: number, engine?: GameEngine): void {
     this.waterMat.uniforms.uTime.value = time;
 
     // Gentle wave bobbing on corner buoys, channel bell buoys & side resort rafts
@@ -1500,9 +1505,12 @@ export class WaterParkScene3D implements IArenaScene3D {
       sp.mesh.scale.setScalar(0.65 + cyc * 1.1);
       (sp.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - cyc) * 0.65;
     }
+
+    this.occlusionFader.update(engine);
   }
 
   public dispose(): void {
+    this.occlusionFader.dispose();
     for (const d of this.disposables) {
       d.dispose();
     }

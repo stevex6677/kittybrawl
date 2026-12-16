@@ -4,6 +4,8 @@ import { SNOW_BACKYARD_WALL_FRACTION, WALL_THICKNESS } from '../arena';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
+import { OcclusionFader } from './occlusionFade';
+import type { GameEngine } from '../engine';
 
 // -----------------------------------------------------------------------------
 // Procedural Realistic Winter PBR Textures
@@ -1144,6 +1146,7 @@ export class SnowBackyardScene3D implements IArenaScene3D {
   private readonly sunLight: THREE.DirectionalLight;
   private readonly grillLight: THREE.PointLight;
   private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly occlusionFader = new OcclusionFader();
   private readonly swayNodes: SwayNode[] = [];
   private readonly bulbMats: THREE.MeshStandardMaterial[] = [];
   private readonly lanternMats: THREE.MeshStandardMaterial[] = [];
@@ -1880,6 +1883,7 @@ export class SnowBackyardScene3D implements IArenaScene3D {
     }
 
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, h + 10);
   }
 
   /** Sculpted cut-stone winter lantern pillar with glowing warm amber lamp & peaked snow cap. */
@@ -1907,6 +1911,7 @@ export class SnowBackyardScene3D implements IArenaScene3D {
         roughness: 0.18,
       })
     );
+    lanternGlow.userData.fadeOwned = true;
     this.lanternMats.push(lanternGlow);
     this.addBox(g, w * 0.56, 4, w * 0.56, this.darkIronMat, 0, 74, 0, 0.4, 1);
     this.addBox(g, w * 0.48, 26, w * 0.48, lanternGlow, 0, 88, 0, 0.2, 2);
@@ -1924,6 +1929,7 @@ export class SnowBackyardScene3D implements IArenaScene3D {
     snowCap.rotation.y = Math.PI / 4;
 
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, 121);
   }
 
   /** Sculpted oak tree stump with clean SWEPT DRY top flush at `surfaceHeight` & fluffy snow collar around roots. */
@@ -2200,7 +2206,7 @@ export class SnowBackyardScene3D implements IArenaScene3D {
     }
   }
 
-  public update(time: number): void {
+  public update(time: number, engine?: GameEngine): void {
     for (const n of this.swayNodes) {
       n.obj.rotation.x = n.baseRotX + Math.sin(time * n.speed + n.phase) * n.amp;
       n.obj.rotation.z = n.baseRotZ + Math.cos(time * (n.speed * 0.82) + n.phase) * n.amp * 0.85;
@@ -2213,9 +2219,11 @@ export class SnowBackyardScene3D implements IArenaScene3D {
     }
     // Gentle organic charcoal hearth fire flicker
     this.grillLight.intensity = 1.58 + Math.sin(time * 7.5) * 0.16 + Math.sin(time * 13.1) * 0.08;
+    this.occlusionFader.update(engine);
   }
 
   public dispose(): void {
+    this.occlusionFader.dispose();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
   }

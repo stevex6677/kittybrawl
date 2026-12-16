@@ -47,6 +47,11 @@ export interface RectObstacle {
   trampolineOnly?: boolean;
   /** True for elevated sky bridges or cantilevered terraces where grounded cats can walk freely underneath without colliding. */
   passUnder?: boolean;
+  /**
+   * Top height (world units) of a short solid obstacle such as a park boulder. Cats still walk into
+   * it, but thrown items and line-of-sight from high perches pass cleanly over it. Unset = full height.
+   */
+  solidHeight?: number;
   /** Optional clockwise rotation angle (radians) around the rect center (used for diagonal Treehouse Park sky bridges). */
   angle?: number;
 }
@@ -97,7 +102,13 @@ export interface CatTrampoline {
 export type ArenaSize = 'small' | 'medium';
 
 export interface ArenaMap {
-  bath?: { mats: (Vec2 & {w:number; h:number})[]; sources: Vec2[]; dryers: Vec2[] };
+  bath?: {
+    mats: (Vec2 & {w:number; h:number})[];
+    sources: Vec2[];
+    dryers: Vec2[];
+    /** Walk-in glass shower stall (top-left): solid glass on two sides, open doorway from `doorX0` to `doorX1` along the front. */
+    shower: { x: number; y: number; w: number; h: number; doorX0: number; doorX1: number };
+  };
   backyard?: import('./backyard').BackyardArenaConfig;
   snowBackyard?: import('./snowBackyard').SnowBackyardArenaConfig;
   waterpark?: import('./waterpark').WaterParkArenaConfig;
@@ -111,8 +122,6 @@ export interface ArenaMap {
   facing: number[];
   /** Optional Automatic Feeder placement (omitted on Treehouse Park where Seesaw Cat Cans + Cat Grass shine). */
   feeder?: FeederPlacement;
-  /** Southwest area outside the painted L-shaped kitchen boundary. */
-  lounge?: RectObstacle;
   /** Optional plush cat tunnels players can zip through. */
   tunnels?: CatTunnel[];
   /** Optional elastic cat hammocks / trampolines that launch cats high into the air. */
@@ -453,6 +462,8 @@ export interface KitchenItem {
   homeZ: number;
   /** Shared pickup point on the clear front edge of the counter. */
   rackAccess?: Vec2;
+  /** Identifies which plate rack this dish belongs to (e.g. 'sink' or 'range') for independent restocking. */
+  rackId?: string;
   /** Optional pillow colour accent index (0..2) so bedroom pillows have cozy variety. */
   variant?: number;
   /** Last pillow impact burst position & timer (plays 3D feather cloud even while state returns to 'ready'). */
@@ -465,6 +476,8 @@ export interface KitchenItem {
   precision: boolean;
   /** 0..1 throw charge level for held tosses (extends throw range). */
   charge?: number;
+  /** Thrower's height at release; drives the high-ground damage bonus. */
+  launchZ?: number;
   homingTurnedRad: number;
   groundBurst: boolean;
   speed: number;

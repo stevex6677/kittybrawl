@@ -170,7 +170,124 @@ export const TREEHOUSE = {
   ladderReach: 48,
   /** Push (px/s) away from the ladder when a climber lets go or is knocked off. */
   ladderDropPush: 70,
+  /**
+   * Sky-bridge walking assist: stick/keys within this many degrees of the bridge's length
+   * walk along the planks. Only a push this far off the bridge line (nearly sideways)
+   * means the player wants to hop off, so the cat walks off the side.
+   */
+  bridgeLeaveAngleDeg: 70,
+  /**
+   * Canopy deck / bridge edge assist: walking into an edge slides the cat along it. Only input
+   * within this many degrees of straight off the edge counts as a deliberate hop down.
+   */
+  edgeLeaveAngleDeg: 20,
+  /** How far ahead (world units) to look for the canopy edge while walking. */
+  edgeLookAhead: 16,
+  /** Gentle pull back toward the plank centerline (fraction of move input) while bridge-assisted. */
+  bridgeCenterPull: 0.45,
 } as const;
+
+/** True if a cat center at `pos` would still be standing on a canopy-height surface (deck or bridge). */
+function onCanopyAt(arena: ArenaMap, pos: Vec2, z: number, supportPad: number): boolean {
+  return arena.obstacles.some(
+    (o) =>
+      o.jumpable &&
+      o.surfaceHeight !== undefined &&
+      Math.abs(o.surfaceHeight - z) <= 6 &&
+      onFootprint(pos, o, supportPad)
+  );
+}
+
+/**
+ * Keyboard / controller move input for a cat walking toward the edge of a high Treehouse canopy
+ * deck or bridge: slides it along the edge instead of stepping off, unless the player clearly
+ * pushes straight off the edge (within `edgeLeaveAngleDeg` of the outward direction).
+ * `supportPad` must match the engine's standing-support footprint pad.
+ */
+export function canopyEdgeAssistMove(
+  arena: ArenaMap,
+  pos: Vec2,
+  z: number,
+  dir: Vec2 | null,
+  supportPad: number
+): Vec2 | null {
+  const th = arena.treehouse;
+  if (!th || !dir || th.bridges.length === 0 || Math.abs(z - th.bridges[0].z) > 6) return dir;
+  const mag = Math.hypot(dir.x, dir.y);
+  if (mag < 0.05) return dir;
+  const ux = dir.x / mag;
+  const uy = dir.y / mag;
+  const look = TREEHOUSE.edgeLookAhead;
+  const supported = (dx: number, dy: number) =>
+    onCanopyAt(arena, { x: pos.x + dx * look, y: pos.y + dy * look }, z, supportPad);
+  if (supported(ux, uy)) return dir;
+  // Every canopy deck and bridge is axis-aligned, so test the edge on each axis separately.
+  const sx = Math.sign(ux);
+  const sy = Math.sign(uy);
+  const offX = sx !== 0 && !supported(sx, 0);
+  const offY = sy !== 0 && !supported(0, sy);
+  // Pushing (almost) straight off an edge: the player wants to hop down
+  const leaveCos = Math.cos((TREEHOUSE.edgeLeaveAngleDeg * Math.PI) / 180);
+  if ((offX && Math.abs(ux) >= leaveCos) || (offY && Math.abs(uy) >= leaveCos)) return dir;
+  if (!offX && !offY) {
+    // Only the diagonal step leaves (a corner notch): keep the stronger axis
+    return Math.abs(ux) >= Math.abs(uy) ? { x: sx * mag, y: 0 } : { x: 0, y: sy * mag };
+  }
+  // Slide along the edge at full speed; stop at a corner where both ways lead off
+  if (!offX && Math.abs(ux) > 0.1) return { x: sx * mag, y: 0 };
+  if (!offY && Math.abs(uy) > 0.1) return { x: 0, y: sy * mag };
+  return { x: 0, y: 0 };
+}
+
+/**
+ * Keyboard / controller move input for a cat standing on a Treehouse sky bridge, bent so it walks
+ * along the bridge unless the player clearly pushes sideways to hop off. Returns `dir` unchanged
+ * when the cat isn't on a bridge (or is on a deck the bridge connects to), when there's no input,
+ * or when the input is a deliberate jump-off.
+ */
+export function bridgeAssistMove(arena: ArenaMap, pos: Vec2, z: number, dir: Vec2 | null): Vec2 | null {
+  const th = arena.treehouse;
+  if (!th || !dir) return dir;
+  const mag = Math.hypot(dir.x, dir.y);
+  if (mag < 0.05) return dir;
+  for (const b of th.bridges) {
+    if (Math.abs(z - b.z) > 6) continue;
+    const ax = Math.cos(b.angle);
+    const ay = Math.sin(b.angle);
+    const rx = pos.x - b.cx;
+    const ry = pos.y - b.cy;
+    const along = rx * ax + ry * ay;
+    const lat = -rx * ay + ry * ax;
+    const halfW = b.width * 0.5;
+    if (Math.abs(along) > b.length * 0.5 || Math.abs(lat) > halfW + 8) continue;
+    // On the deck at either end of the bridge: move freely there
+    const onDeck = arena.obstacles.some(
+      (o) =>
+        o.prop !== 'rope-bridge' &&
+        o.jumpable &&
+        o.surfaceHeight !== undefined &&
+        Math.abs(o.surfaceHeight - b.z) <= 6 &&
+        onFootprint(pos, o)
+    );
+    if (onDeck) return dir;
+    const inAlong = dir.x * ax + dir.y * ay;
+    const inLat = -dir.x * ay + dir.y * ax;
+    const offAxisDeg = (Math.atan2(Math.abs(inLat), Math.abs(inAlong)) * 180) / Math.PI;
+    // Clearly pushing off the side: let the cat hop down
+    if (offAxisDeg > TREEHOUSE.bridgeLeaveAngleDeg) return dir;
+    // Walk along the planks at the input's full speed, easing back toward the centerline
+    const sign = inAlong >= 0 ? 1 : -1;
+    const drift = Math.abs(lat) > halfW * 0.25 ? -Math.sign(lat) * Math.min(1, Math.abs(lat) / halfW) : 0;
+    const pull = drift * TREEHOUSE.bridgeCenterPull;
+    let vx = sign * ax - pull * ay;
+    let vy = sign * ay + pull * ax;
+    const len = Math.hypot(vx, vy);
+    vx = (vx / len) * mag;
+    vy = (vy / len) * mag;
+    return { x: vx, y: vy };
+  }
+  return dir;
+}
 
 /** The vine ladder whose foot is within reach of a grounded cat at `pos`, if any. */
 export function ladderNear(arena: ArenaMap, pos: Vec2): VineLadderConfig | null {

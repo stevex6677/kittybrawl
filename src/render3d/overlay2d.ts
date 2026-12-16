@@ -428,13 +428,16 @@ export class Overlay2DHud {
     if (p.bath) return p.z + BATH.statusHeight * BREEDS[p.breed].scale;
     const extra = p.kitchenItem && !p.skillActive ? 20 : 0;
     const base = p.hp <= 0 ? 62 : (104 + 10 * sit + extra) * BREEDS[p.breed].scale;
-    // Keep the health bar above the plates as the cat approaches the rack.
-    const rack = engine.kitchenItems.find(item => item.rackAccess);
-    const access = rack?.rackAccess;
-    const lift = rack && access
-      ? Math.max(0, Math.min(56, 2 * (115 - Math.hypot(p.pos.x - access.x, p.pos.y - access.y)))) *
-        Math.min(1, p.z / rack.homeZ)
-      : 0;
+    // Keep the health bar above the plates as the cat approaches either counter rack.
+    let lift = 0;
+    for (const rack of engine.kitchenItems) {
+      const access = rack.rackAccess;
+      if (!access) continue;
+      const cand =
+        Math.max(0, Math.min(56, 2 * (115 - Math.hypot(p.pos.x - access.x, p.pos.y - access.y)))) *
+        Math.min(1, p.z / rack.homeZ);
+      if (cand > lift) lift = cand;
+    }
     return p.z + base * overheadHeightScale(p) + this.buffBarLift[p.id] + lift;
   }
 
@@ -1645,9 +1648,10 @@ export class Overlay2DHud {
           const item = p.kitchenItem ?? nearestKitchenItem(engine.arena, engine.kitchenItems, p);
           const openedCan = !p.kitchenItem && !item ? nearestOpenedCan(engine.arena, engine.kitchenItems, p) : null;
           if (!p.kitchenItem && (item?.rackAccess || (!item && engine.kitchenItems.some(i => atPlateRack(i, p))))) {
-            const rack = engine.kitchenItems.filter(i => i.rackAccess);
+            const rackId = item?.rackId ?? engine.kitchenItems.find(i => atPlateRack(i, p))?.rackId ?? 'sink';
+            const rack = engine.kitchenItems.filter(i => i.rackAccess && (i.rackId ?? 'sink') === rackId);
             const stock = rack.filter(i => i.state === 'ready').length;
-            const next = engine.rackRestockTimer;
+            const next = engine.rackRestockTimerOf(rackId);
             if (item?.rackAccess) hint = `${p.pawLabel}  TAKE PLATE  ·  ${stock}/${RACK_CAPACITY}`;
             else if (!stock) hint = next !== null ? `NEXT PLATE  ·  ${Math.ceil(next)}s` : 'RACK EMPTY';
           } else if (openedCan) {

@@ -845,11 +845,20 @@ export class CatAiBrain {
           dartPressed: !!dish && dish.age > 0.36,
         });
       }
-      // Contest a stocked rack from the nearby aisle, without abandoning a close fight.
+      // Contest the nearest stocked rack from the nearby aisle, without abandoning a close fight.
       if (this.difficulty === 'smart' && !me.kitchenItem && !me.isEating && !me.isHealing &&
           me.skillMeter < SKILL_METER_MAX && bestDist > engine.config.meleeRange + 40) {
-        const access = engine.kitchenItems.find(item => item.rackAccess && item.state === 'ready')?.rackAccess;
-        if (access && dist(me.pos, access) < 300 && dist(opp.pos, access) < range &&
+        let access: Vec2 | undefined;
+        let bestRackDist = Infinity;
+        for (const item of engine.kitchenItems) {
+          if (!item.rackAccess || item.state !== 'ready') continue;
+          const d = dist(me.pos, item.rackAccess);
+          if (d < bestRackDist) {
+            bestRackDist = d;
+            access = item.rackAccess;
+          }
+        }
+        if (access && bestRackDist < 300 && dist(opp.pos, access) < range &&
             hasClearCombatLOS(engine.arena, access, opp.pos)) {
           return this.applyHissteriaAdaptation(me, prof,
             this.moveTowardGoal(engine, me, opp, access, dt, { allowFurniture: true }));

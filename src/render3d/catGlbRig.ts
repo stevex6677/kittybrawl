@@ -845,6 +845,11 @@ export interface QuadrupedPoseInputs {
   healSide?: -1 | 1;
   /** True when licking a teammate (stays on all fours leaning forward instead of sitting/paw-washing) */
   healAlly?: boolean;
+  /**
+   * 0..1: bow the ally-licking pose right down to floor level (victory grooming of a curled-up
+   * sleeping cat) instead of licking a standing teammate's head.
+   */
+  healAllyLow?: number;
   /** 0..1 smoothed Hairball Storm (vomiting) blend */
   vomit?: number;
   /** Seconds since the Hairball Storm started (drives heave beats) */
@@ -999,6 +1004,13 @@ export class QuadrupedGlbRig {
   private readonly koTailBaseM = new THREE.Vector3();
   private readonly koMidBackM = new THREE.Vector3();
   private readonly koHeadM = new THREE.Vector3();
+  private readonly koSkullM = new THREE.Vector3();
+  /**
+   * Model-space heading (yaw, +X = 0, +yaw turns toward -Z) the sleeping cat's face points in
+   * once curled up, measured live from the posed skull -> nose. Lets the renderer turn the whole
+   * curled circle so the sleeping face looks out toward the camera.
+   */
+  private koFaceYaw: number | null = null;
   /** Rest chest midline (Z) between the shoulders, for `sitUpright` paw gathering. */
   private frontMidZ = 0;
   /** Head bone and its rest offset from the neck root, for the seated-vomit neck stretch */
@@ -1844,6 +1856,11 @@ export class QuadrupedGlbRig {
     this.rotModel(bones[bones.length - 1], 0, tipSway * w, 0);
   }
 
+  /** Model-space yaw the curled KO sleeper's face points toward (null until measured). */
+  public getKoFaceYaw(): number | null {
+    return this.koFaceYaw;
+  }
+
   public isReady(): boolean {
     return this.ready;
   }
@@ -2370,7 +2387,7 @@ export class QuadrupedGlbRig {
     const neckN = this.koNeckChain.length;
     if (neckN > 0) {
       const totalNeckYaw = 0.92 * e; // ~53°
-      const totalNeckPitch = -0.44 * e; // lowers head gently toward tucked paws/floor
+      const totalNeckPitch = -0.3 * e; // lowers the head gently toward the tucked paws
       const totalNeckRoll = -0.18 * e;
       for (let i = 0; i < neckN; i++) {
         const share = 1 / neckN;
@@ -2384,21 +2401,23 @@ export class QuadrupedGlbRig {
         );
         accYaw += stepYaw;
       }
+      // Head rests on the curl with the sleepy face turned up & out (the renderer then turns the
+      // whole circle so this face looks toward the camera) instead of burying the nose underneath
       rotCurved(
         headBone,
         accYaw,
-        -0.24 * e + 0.025 * breathAmt,
-        0.65 * e, // ~37° tuck snugly toward rump/tail
-        -0.26 * e // cozy cheek rest
+        0.2 * e + 0.025 * breathAmt,
+        -0.15 * e,
+        0.5 * e // cheek rolled up so the face (not the crown) shows
       );
     } else if (headBone) {
       // Single-bone neck+head rigs: combine cleanly without over-twisting
       rotCurved(
         headBone,
         accYaw,
-        -0.62 * e + 0.025 * breathAmt,
-        1.25 * e,
-        -0.32 * e
+        -0.3 * e + 0.025 * breathAmt,
+        0.6 * e,
+        0.4 * e
       );
     }
 
@@ -2424,8 +2443,20 @@ export class QuadrupedGlbRig {
       ? headRef.getWorldPosition(this.koHeadM).applyMatrix4(this.mInv)
       : this.koHeadM.set(-0.02, 0.12, -0.16);
 
-    const cx = (tailBaseM.x + midBackM.x + headM.x) / 3;
-    const cz = (tailBaseM.z + midBackM.z + headM.z) / 3;
+    // Circle center from the rump, mid-back and skull (not the nose, so lifting the sleeping
+    // face toward the camera doesn't drag the paws and tail wrap off-center)
+    const skullM = headBone
+      ? headBone.getWorldPosition(this.koSkullM).applyMatrix4(this.mInv)
+      : this.koSkullM.copy(headM);
+    const cx = (tailBaseM.x + midBackM.x + skullM.x) / 3;
+    const cz = (tailBaseM.z + midBackM.z + skullM.z) / 3;
+
+    // Record which way the sleeping face points (skull -> nose) so the renderer can turn it to camera
+    if (this.noseAnchor && headBone) {
+      const fdx = headM.x - skullM.x;
+      const fdz = headM.z - skullM.z;
+      if (fdx * fdx + fdz * fdz > 1e-8) this.koFaceYaw = Math.atan2(-fdz, fdx);
+    }
 
     // 4. Tuck all four paws cleanly INSIDE the curled circle via 2-bone IK (works identically on
     //    both Standard Blender rigs and Tripo rigs, so zero legs ever poke outside the circle!)
@@ -2471,13 +2502,13 @@ export class QuadrupedGlbRig {
 
     const baseDist = Math.hypot(tailBaseM.x - cx, tailBaseM.z - cz);
     // Keep the wrapped tail right along the visible outer perimeter of the curled body
-    const radius = THREE.MathUtils.clamp(Math.max(baseDist * 1.24, 0.24), 0.23, 0.33);
+    const radius = THREE.MathUtils.clamp(Math.max(baseDist, 0.2), 0.2, 0.28);
     const floorY = Math.max(0.05, this.profile.sitUpright?.tailFloorY ?? 0.05);
 
     const th0 = Math.atan2(tailBaseM.z - cz, tailBaseM.x - cx);
     // Spine curls clockwise in (X, Z) from rump -> +X -> head (-Z), so sweeping +angle
     // in (X, Z) carries the tail straight across the open gap along the outer rim past the nose!
-    const sweep = 3.2; // ~183° full outer wrap hugging around the face
+    const sweep = 4.2; // ~240° wrap hugging the body and tucking in under the sleepy face
     const path = this.tailPath;
     const n = path.length;
     bones[0].getWorldPosition(path[0]);
@@ -2783,6 +2814,7 @@ export class QuadrupedGlbRig {
     const gSide: -1 | 1 = inp.healSide ?? 1;
     const healAlly = Boolean(inp.healAlly);
     const allyHeal = healAlly ? heal : 0;
+    const allyLow = allyHeal * THREE.MathUtils.clamp(inp.healAllyLow ?? 0, 0, 1);
     const vomit = THREE.MathUtils.clamp(inp.vomit ?? 0, 0, 1);
     const vb = vomitBeats(inp.vomitT ?? 0);
     const vArch = vb.arch * vomit;
@@ -2996,7 +3028,7 @@ export class QuadrupedGlbRig {
     // -------------------------------------------------------------------------
     const sitPitch = (this.profile.sitPitch ?? 0.86) * sit - 0.06 * inp.midSitTrans;
     const eatPitch = -0.2 * eat;
-    const allyHealPitch = -0.1 * allyHeal;
+    const allyHealPitch = -0.1 * allyHeal - 0.2 * allyLow;
     // Jump: hold the height change from the coil through the flight (target z resets on landing)
     if (air < 0.05) this.jumpRiseLatched = THREE.MathUtils.clamp(inp.jumpRise, -1, 1);
     const rise = this.jumpRiseLatched;
@@ -3065,9 +3097,10 @@ export class QuadrupedGlbRig {
     this.vTmp.copy(this.bodyPivot).lerp(this.hipPivot, hipW);
     const sitDrop = this.profile.sitDrop ?? 0.255;
     this.bodyOffset.set(
-      0.03 * eat - 0.025 * Math.max(crouch, launchCoil) + 0.03 * vThrust - 0.012 * vArch + 0.06 * hLeap,
+      0.03 * eat + 0.03 * allyLow - 0.025 * Math.max(crouch, launchCoil) + 0.03 * vThrust - 0.012 * vArch + 0.06 * hLeap,
       gaitBob -
         runCrouch -
+        0.03 * allyLow -
         sitDrop * sit -
         0.02 * inp.midSitTrans -
         0.07 * loaf -
@@ -3241,7 +3274,8 @@ export class QuadrupedGlbRig {
       stabilize -
       0.5 * eat +
       lickHeadPitch * 0.4 * eat +
-      healHeadPitch * 0.45 * heal +
+      healHeadPitch * 0.45 * heal -
+      0.55 * allyLow +
       vomitNeck;
     // Chin-up toward the high gameplay camera while idle/sitting so the face stays readable
     const idleChinUp =
@@ -3257,7 +3291,8 @@ export class QuadrupedGlbRig {
       (isScratching ? -0.1 : isThrowing ? -0.06 : 0) -
       0.3 * eat +
       lickHeadPitch * 0.8 * eat +
-      healHeadPitch * 0.75 * heal +
+      healHeadPitch * 0.75 * heal -
+      0.3 * allyLow +
       // Nose kept pointing forward so the open mouth faces the floor ahead (seated: the head
       // undoes the neck-root tip, so `headPitch` is the nose's own tilt)
       (0.26 * vStand + ((vs?.headPitch ?? -0.2) - (vs?.neckPitch ?? -1.4)) * vSit + 0.12 * vThrust + 0.1 * vGulp + 0.05 * vShudder) +
