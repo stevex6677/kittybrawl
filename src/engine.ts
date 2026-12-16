@@ -388,8 +388,14 @@ const SPRING_SPAWN_CHANCE = 0.65;
 const MAX_FLOOR_SPRINGS = 3;
 const MAX_TOTAL_SPRINGS_IN_ARENA = 6;
 export const SPRING_AIM_DELAY = 0.16;
-/** How long a released stick keeps the last aim direction alive for a held throw. */
-export const AIM_MEMORY_TIME = 0.25;
+/** Seconds after entering aim mode to reach full throw charge (springs, snowballs, dishes, pillows & cans). */
+export const THROW_CHARGE_SECONDS = 0.65;
+/** Immediate range bonus as soon as a held/aimed throw begins (vs 1.0x quick tap). */
+export const THROW_AIM_MIN_RANGE_MULT = 1.12;
+/** Full-charge range multiplier for held throws (+45% reach over a quick tap). */
+export const THROW_CHARGE_MAX_RANGE_MULT = 1.45;
+/** Brief simultaneous-release grace so releasing stick and button together still throws (trajectory hides immediately). */
+export const AIM_MEMORY_TIME = 0.06;
 /** How long the still-held stick stays ignored after a throw. */
 export const THROW_MOVE_LOCK_TIME = 0.4;
 /** Stick deflection (rad) that counts as a deliberate direction change after a throw. */
@@ -409,10 +415,26 @@ const SPRING_VERTICAL_HALF_HEIGHT = 5;
 const CAT_BODY_HEIGHT = 34;
 /** Airborne cats tuck their paws slightly so well-timed jumps cleanly clear floor-level springs */
 const CAT_AIRBORNE_PAW_TUCK = 4;
-/** Mid-flight homing only tracks an opponent inside this forward half-cone */
-const SPRING_HOMING_CONE_RAD = (28 * Math.PI) / 180;
-/** Cap total mid-flight curve so springs feel playful & dodgeable rather than heat-seeking */
-const SPRING_HOMING_MAX_BEND_RAD = (20 * Math.PI) / 180;
+/** Mid-flight homing forward half-cone for Toy Springs */
+const SPRING_HOMING_CONE_RAD = (34 * Math.PI) / 180;
+/** Cap total mid-flight curve for Toy Springs */
+const SPRING_HOMING_MAX_BEND_RAD = (32 * Math.PI) / 180;
+/** Lighter homing envelope for quick-thrown snowballs, water jets & kitchen items */
+const SECONDARY_HOMING_CONE_RAD = (28 * Math.PI) / 180;
+const SECONDARY_HOMING_MAX_BEND_RAD = (20 * Math.PI) / 180;
+const SECONDARY_HOMING_RATE_SCALE = 0.625;
+
+/** 0..1 throw charge level for non-bathroom held throws (0 before aim delay, 1 at full charge). */
+export function throwCharge(p: PlayerState): number {
+  if (p.bath || p.springHoldTime < SPRING_AIM_DELAY) return 0;
+  return Math.min(1, (p.springHoldTime - SPRING_AIM_DELAY) / THROW_CHARGE_SECONDS);
+}
+
+/** Range multiplier for a held/charged throw (1.12x right on aim -> 1.45x at full charge). */
+export function throwChargeRangeMult(charge: number): number {
+  const c = Math.max(0, Math.min(1, charge));
+  return THROW_AIM_MIN_RANGE_MULT + (THROW_CHARGE_MAX_RANGE_MULT - THROW_AIM_MIN_RANGE_MULT) * c;
+}
 /** Spent springs lie on the floor wobbling for this long before vanishing */
 const SPRING_FLOP_TIME = 0.55;
 /** Brief paw-cock windup before melee hitbox becomes active (aligns with 3D scratch animation) */
@@ -2539,6 +2561,7 @@ export class GameEngine {
     const pan = p.kitchenItem?.kind === 'pan';
     // springInput consumes the hold on release. Only a valid aimed throw can spend it.
     const charged = waterCharge(p) === 1;
+    const heldThrowCharge = throwCharge(p);
     const spring = this.springInput(p, frame, dt, rangedBlocked || pan);
     // Manual snowball packing in Snowy Backyard: holding Spring with neutral stick on snow packs +1 every 0.55s up to 5!
     if (p.snowBackyard) {
@@ -3317,7 +3340,7 @@ export class GameEngine {
     // Held items own the ranged button, including when spring ammo is empty or cooling down.
     if (p.kitchenItem) {
       if (heldDish(p) && (spring === 'tap' || spring === 'throw')) {
-        this.startKitchenToss(p, spring === 'throw');
+        this.startKitchenToss(p, spring === 'throw', heldThrowCharge);
       }
       return;
     }
@@ -3337,7 +3360,13 @@ export class GameEngine {
     ) {
       if (p.springs > 0) {
         if (p.bath) p.bath.queuedTap = null;
-        this.performDartAttack(p, spring === 'throw', queued ?? p.facingAngle, charged && spring === 'throw');
+        this.performDartAttack(
+          p,
+          spring === 'throw',
+          queued ?? p.facingAngle,
+          charged && spring === 'throw',
+          spring === 'throw' ? heldThrowCharge : 0
+        );
         if (!p.bath || spring === 'throw') this.armThrowMoveLock(p, p.facingAngle);
       } else {
         p.emptySpringFlashTimer = p.bath ? BATH.emptyFlashTime : 0.42;
@@ -4779,18 +4808,23 @@ export class GameEngine {
     return true;
   }
 
-  private startKitchenToss(p: PlayerState, precision: boolean): void {
+  private startKitchenToss(p: PlayerState, precision: boolean, charge = 0): void {
     const item = p.kitchenItem;
     if (!item || item.state !== 'held' || p.meleePhase !== 'idle' || p.hitstunTimer > 0 ||
         p.skillActive || p.dashTimer > 0 || p.jumpPhase === 'airborne' || p.jumpPhase === 'crouch') return;
     item.state = 'windup';
     item.angle = p.facingAngle;
     item.precision = precision;
+    item.charge = precision ? charge : 0;
     item.age = 0;
   }
 
-  private dishAim(p: PlayerState, precision: boolean, baseAngle = p.facingAngle, kind: KitchenKind = p.kitchenItem?.kind ?? 'plate') {
-    const range = this.config.dartRange * itemRangeMult(kind) * getElevationRangeMult(p.z);
+  private dishAim(
+    p: PlayerState, precision: boolean, baseAngle = p.facingAngle,
+    kind: KitchenKind = p.kitchenItem?.kind ?? 'plate', charge = 0
+  ) {
+    const chargeMult = precision ? throwChargeRangeMult(charge) : 1;
+    const range = this.config.dartRange * itemRangeMult(kind) * chargeMult * getElevationRangeMult(p.z);
     const impactRadius = kind === 'can' ? 48 : itemImpactRadius(kind);
     const aim = this.springLaunchAim(p, precision, range, baseAngle);
     if (aim.targetZ === null) return { angle: aim.angle, range, targetHeight: p.z, targetDistance: range };
@@ -4938,12 +4972,15 @@ export class GameEngine {
         }
         if (item.state !== 'windup' || item.age < TOSS_WINDUP) continue;
         // The direction was fixed the moment Spring was released; the windup cannot be re-aimed.
-        const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision, item.angle, item.kind);
+        const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision, item.angle, item.kind, item.charge ?? 0);
         flightTime = item.age - TOSS_WINDUP + releaseKitchenItem(item, owner, aim);
         if (item.kind !== 'pan') this.armThrowMoveLock(owner, item.angle);
         this.sounds.onItemThrow?.(this.soundAt(owner.pos, owner), item.kind);
       } else if (item.kind !== 'pan' && !item.precision) {
-        this.steerQuickThrow(item, owner, item.speed * Math.max(0, itemFlightTime(item.kind) - item.age), dt);
+        this.steerQuickThrow(
+          item, owner, item.speed * Math.max(0, itemFlightTime(item.kind) - item.age), dt,
+          SECONDARY_HOMING_RATE_SCALE, SECONDARY_HOMING_CONE_RAD, SECONDARY_HOMING_MAX_BEND_RAD
+        );
       }
       const pillow = item.kind === 'pillow';
       const isCan = item.kind === 'can';
@@ -5479,9 +5516,13 @@ export class GameEngine {
   public springGuide(p: PlayerState): (Vec2 & { z?: number; groundBurst?: boolean })[] {
     if (!p.springAim || p.hp <= 0) return [];
     const dish = heldDish(p);
-    if (dish) return dishGuide(this.arena, dish, p, this.players, this.dishAim(p, true, p.facingAngle, dish.kind));
+    if (dish) return dishGuide(this.arena, dish, p, this.players, this.dishAim(p, true, p.facingAngle, dish.kind, throwCharge(p)));
     const charge = waterCharge(p);
-    const range = this.config.dartRange * (1 + charge * (BATH.power.range - 1)) * getElevationRangeMult(p.z);
+    const nonBathCharge = throwCharge(p);
+    const rangeMult = p.bath
+      ? 1 + charge * (BATH.power.range - 1)
+      : throwChargeRangeMult(nonBathCharge);
+    const range = this.config.dartRange * rangeMult * getElevationRangeMult(p.z);
     const heading = Math.atan2(p.springAim.y, p.springAim.x);
     const angle = charge === 1 ? this.springLaunchAim(p, true, range, heading, true).angle : heading;
     const dir = { x: Math.cos(angle), y: Math.sin(angle) };
@@ -5605,14 +5646,9 @@ export class GameEngine {
       p.springAim = aim;
       return 'aim';
     }
-    if (p.aimMemory && p.aimMemoryTimer > 0 && (p.springs > 0 || heldDish(p))) {
-      // Stick let go, button still held: keep aiming along the remembered direction.
-      p.springAim = p.aimMemory;
-      return 'aim';
-    }
-    // Stick neutral for too long: on Snowy Backyard snow ground, crouch and pack snowballs!
-    // Otherwise stay planted so pushing the stick resumes aiming.
-    p.aimMemory = null;
+    // Stick released: hide the aim trajectory immediately (zero visual linger delay),
+    // keeping only a brief simultaneous-release grace in `aimMemoryTimer`.
+    if (p.aimMemoryTimer <= 0) p.aimMemory = null;
     if (canPackSnow && !directed) {
       return 'pack';
     }
@@ -5622,10 +5658,11 @@ export class GameEngine {
   /** Sample targets only at launch, leaving the player's facing angle untouched. */
   private springLaunchAim(
     attacker: PlayerState, precision: boolean, range = this.config.dartRange,
-    baseAngle = attacker.facingAngle, powerShot = false
+    baseAngle = attacker.facingAngle, powerShot = false, charge = 0, isSpring = false
   ) {
     const degrees = precision ? this.config.dartPrecisionAssistAngle : this.config.dartAimAssistAngle;
-    const cone = Math.max(0, degrees) * Math.PI / 180 * (powerShot ? BATH.power.assist : 1);
+    const springChargeCone = precision && isSpring && !powerShot ? 1 + 0.4 * charge : 1;
+    const cone = Math.max(0, degrees) * Math.PI / 180 * (powerShot ? BATH.power.assist : springChargeCone);
     // Elevation still works for manual shots at cats on furniture when assist is disabled.
     let bestDiff = Math.max(cone, 0.45);
     let distance = Infinity;
@@ -5672,7 +5709,11 @@ export class GameEngine {
     let angle = baseAngle;
     if (cone > 0 && bestDiff <= cone) {
       // Limit the deviation from the guide and taper it off near the edge of the cone.
-      const maxTurn = powerShot ? BATH.power.maxTurn : SPRING_RELEASE_MAX_TURN;
+      const maxTurn = powerShot
+        ? BATH.power.maxTurn
+        : isSpring
+          ? SPRING_RELEASE_MAX_TURN * (1 + charge)
+          : SPRING_RELEASE_MAX_TURN;
       const correction = precision
         ? Math.sign(delta) * Math.min(bestDiff, maxTurn) * Math.min(1, 4 * (1 - bestDiff / cone))
         : delta;
@@ -5685,11 +5726,19 @@ export class GameEngine {
     return { angle, targetZ, distance, cone, delta };
   }
 
-  private performDartAttack(attacker: PlayerState, precision: boolean, heading: number, powerShot: boolean): void {
+  private performDartAttack(
+    attacker: PlayerState, precision: boolean, heading: number, powerShot: boolean, charge = 0
+  ): void {
     attacker.springs -= powerShot ? BATH.power.cost : 1;
     const water = attacker.bath;
     const snow = Boolean(attacker.snowBackyard);
-    const range = this.config.dartRange * (powerShot ? BATH.power.range : 1) * getElevationRangeMult(attacker.z);
+    const usesSpringTracking = !water;
+    const rangeMult = powerShot
+      ? BATH.power.range
+      : !water && precision
+        ? throwChargeRangeMult(charge)
+        : 1;
+    const range = this.config.dartRange * rangeMult * getElevationRangeMult(attacker.z);
     const damageScale = water ? BATH.damageScale * (powerShot ? BATH.power.damage : 1) : 1;
     attacker.dartCooldownTimer = this.config.dartCooldown * (water ? BATH.shotCooldownScale : 1);
     const speed = this.config.dartSpeed * (water ? BATH.jetSpeedScale : 1);
@@ -5697,7 +5746,7 @@ export class GameEngine {
     const count = water ? 1 : Math.max(1, Math.round(this.config.dartCount));
     const spreadRad = (this.config.dartSpreadAngle * Math.PI) / 180;
     const spawnOffset = attacker.radius + 8;
-    const aim = this.springLaunchAim(attacker, precision, range, heading, powerShot);
+    const aim = this.springLaunchAim(attacker, precision, range, heading, powerShot, charge, usesSpringTracking);
     if (powerShot && attacker.jumpPhase === 'grounded' && slippery(this.arena, attacker)) {
       attacker.knockbackVel.x -= Math.cos(aim.angle) * BATH.power.recoil;
       attacker.knockbackVel.y -= Math.sin(aim.angle) * BATH.power.recoil;
@@ -5798,9 +5847,11 @@ export class GameEngine {
         },
         angle,
         precision,
+        charge: !water && precision ? charge : 0,
         homingTurnedRad: 0,
         distanceTraveled: 0,
         powerShot,
+        waterJet: water ? true : undefined,
         snowball: snow || undefined,
         maxRange: range,
         damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker) * damageScale,
@@ -6005,6 +6056,9 @@ export class GameEngine {
       this.initLaserPointer(p);
     } else if (kind === 'shadow-clones') {
       this.initShadowClones(p);
+    } else if (kind === 'scare-pee') {
+      p.peeCooldown = 0;
+      this.scarePee(p);
     } else {
       p.peeCooldown = 0;
     }
@@ -7982,19 +8036,13 @@ export class GameEngine {
     p.peeTimer = 0;
     p.peeCount += 1;
 
-    // Puddle lands just behind him, on whatever surface is under him
+    // Puddle centers right beneath Maki (or rearOffset behind him), on whatever surface is under him
     const fx = Math.cos(p.facingAngle);
     const fy = Math.sin(p.facingAngle);
     let pos = { x: p.pos.x - fx * SCARE_PEE.rearOffset, y: p.pos.y - fy * SCARE_PEE.rearOffset };
-    if (!this.isOpenFloor(pos)) pos = { x: p.pos.x, y: p.pos.y };
+    if (SCARE_PEE.rearOffset !== 0 && !this.isOpenFloor(pos)) pos = { x: p.pos.x, y: p.pos.y };
     const z = getJumpableSurfaceAt(this.arena, pos, 0);
 
-    // Too many puddles: the oldest one starts drying right away
-    const own = this.peePuddles.filter((pd) => pd.ownerId === p.id && pd.duration - pd.timer > SCARE_PEE.dryTime);
-    if (own.length >= SCARE_PEE.maxPuddles) {
-      const oldest = own.reduce((a, b) => (a.timer > b.timer ? a : b));
-      oldest.duration = oldest.timer + SCARE_PEE.dryTime;
-    }
     this.peePuddles.push({
       id: this.nextEntityId++,
       ownerId: p.id,
@@ -8345,13 +8393,16 @@ export class GameEngine {
     }
   }
 
-  /** Springs and dishes share the same capped steering. Manual aim never curves in flight. */
+  /** Capped mid-flight tracking for springs, snowballs, water jets, and quick-thrown items. */
   private steerQuickThrow(
     shot: Pick<DartProjectile, 'angle' | 'pos' | 'z' | 'homingTurnedRad'>,
-    owner: PlayerState | undefined, range: number, dt: number
+    owner: PlayerState | undefined, range: number, dt: number,
+    rateScale = 1,
+    coneRad = SPRING_HOMING_CONE_RAD,
+    maxBendRad = SPRING_HOMING_MAX_BEND_RAD
   ): PlayerState | null {
-    const rate = Math.max(0, this.config.dartHomingTurnRate) * Math.PI / 180;
-    const remaining = SPRING_HOMING_MAX_BEND_RAD - shot.homingTurnedRad;
+    const rate = Math.max(0, this.config.dartHomingTurnRate) * rateScale * Math.PI / 180;
+    const remaining = maxBendRad - shot.homingTurnedRad;
     if (!rate || remaining <= 0 || range <= 0) return null;
 
     let turn = Infinity;
@@ -8363,7 +8414,7 @@ export class GameEngine {
       const distance = Math.hypot(dx, dy);
       if (distance <= 14 || distance > range) return;
       const diff = normalizeAngle(Math.atan2(dy, dx) - shot.angle);
-      if (Math.abs(diff) <= SPRING_HOMING_CONE_RAD && Math.abs(diff) < Math.abs(turn) &&
+      if (Math.abs(diff) <= coneRad && Math.abs(diff) < Math.abs(turn) &&
           this.hasClearSpringLOS(shot.pos, cat.pos)) {
         turn = diff;
         bestCat = cat;
@@ -8462,10 +8513,27 @@ export class GameEngine {
         const owner = this.players[dart.ownerId];
         const dartSpd = Math.hypot(dart.vel.x, dart.vel.y) || 1;
 
-        const steeredCat =
-          !dart.waterParkJet && !dart.precision && !dart.hasBounced
-            ? this.steerQuickThrow(dart, owner, dart.maxRange, subDt)
-            : null;
+        const usesSpringTracking = !dart.waterParkJet && !dart.waterJet;
+        let steeredCat: PlayerState | null = null;
+        if (!dart.waterParkJet && !dart.hasBounced) {
+          if (usesSpringTracking) {
+            // Toy Springs and Snowballs share the exact same tracking on both quick and charged throws!
+            const c = dart.precision ? Math.max(0, Math.min(1, dart.charge ?? 0)) : 0;
+            steeredCat = this.steerQuickThrow(
+              dart, owner, dart.maxRange, subDt,
+              1 + 0.4 * c,
+              SPRING_HOMING_CONE_RAD * (1 + 0.2 * c),
+              SPRING_HOMING_MAX_BEND_RAD * (1 + 0.35 * c)
+            );
+          } else if (!dart.precision) {
+            steeredCat = this.steerQuickThrow(
+              dart, owner, dart.maxRange, subDt,
+              SECONDARY_HOMING_RATE_SCALE,
+              SECONDARY_HOMING_CONE_RAD,
+              SECONDARY_HOMING_MAX_BEND_RAD
+            );
+          }
+        }
         if (steeredCat) {
           dart.vel.x = Math.cos(dart.angle) * dartSpd;
           dart.vel.y = Math.sin(dart.angle) * dartSpd;

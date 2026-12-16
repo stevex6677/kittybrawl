@@ -64,14 +64,14 @@ export const DEFAULT_CONFIG: GameConfig = {
   // Toy Spring Attack
   dartDamage: 15,
   dartCooldown: 0.6,
-  dartSpeed: 640,
+  dartSpeed: 768,
   dartRange: 480,
   dartSpreadAngle: 0,
   dartCount: 1,
   dartBounces: 1,
   dartAimAssistAngle: 22,
   dartPrecisionAssistAngle: 12,
-  dartHomingTurnRate: 75,
+  dartHomingTurnRate: 120,
 
   // Cat Skills
   skillsEnabled: true,
@@ -84,9 +84,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   hairballAimedInterval: 0.6,
   hairballWarnTime: 0.55,
   scarePeeAuraDuration: 30,
-  scarePeeRadius: 50,
+  scarePeeRadius: 80,
   scarePeeDps: 6,
-  scarePeePuddleDuration: 10,
+  scarePeePuddleDuration: 12,
   hissRadius: 180,
   hissDamage: 15,
   hissReverseDuration: 6,

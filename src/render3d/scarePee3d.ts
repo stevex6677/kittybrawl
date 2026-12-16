@@ -16,7 +16,7 @@ import { getArenaSurfaceY } from './sceneBase3d';
  * Everything is instanced; the whole effect is five draw calls at most.
  */
 
-const MAX_PUDDLES = 32;
+const MAX_PUDDLES = 128;
 const STREAM_SEGMENTS = 22;
 const MAX_STREAMS = 10;
 const SPLASHES_PER_STREAM = 7;
@@ -374,10 +374,11 @@ export class ScarePee3D {
         Math.max(p.z, this.surfaceY(p.pos.x, p.pos.y, p.groundZ)) + REAR_UP,
         p.pos.y - fy * REAR_BACK
       );
-      // ...in a little fountain arc to a spot that wanders around the puddle center
+      // ...in a little fountain arc to a spot inside the puddle behind his rear
       const wander = 6;
-      const ex = pd.pos.x + Math.sin(time * 7.3 + pd.seed * 10) * wander - fx * 22;
-      const ez = pd.pos.y + Math.cos(time * 5.9 + pd.seed * 7) * wander - fy * 22;
+      const streamBack = Math.min(38, pd.radius * 0.65);
+      const ex = pd.pos.x + Math.sin(time * 7.3 + pd.seed * 10) * wander - fx * streamBack;
+      const ez = pd.pos.y + Math.cos(time * 5.9 + pd.seed * 7) * wander - fy * streamBack;
       this.vB.set(ex, this.surfaceY(ex, ez, pd.z) + 0.6, ez);
       const dist = Math.hypot(this.vB.x - this.vA.x, this.vB.z - this.vA.z);
       this.vC.set(

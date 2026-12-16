@@ -1014,6 +1014,22 @@ export class QuadrupedGlbRig {
   private jumpRiseLatched = 0;
   private airULatched = 1;
 
+  // Universal action-to-action pose crossfade buffers (zero per-frame allocation)
+  private allBones: THREE.Bone[] = [];
+  private posePrevQ: THREE.Quaternion[] = [];
+  private posePrevP: THREE.Vector3[] = [];
+  private poseFromQ: THREE.Quaternion[] = [];
+  private poseFromP: THREE.Vector3[] = [];
+  private readonly posePrevPivotPos = new THREE.Vector3();
+  private readonly posePrevPivotQuat = new THREE.Quaternion();
+  private readonly poseFromPivotPos = new THREE.Vector3();
+  private readonly poseFromPivotQuat = new THREE.Quaternion();
+  private readonly qBlend = new THREE.Quaternion();
+  private hasPrevPose = false;
+  private lastActionKey = '';
+  private crossfadeTimer = 0;
+  private crossfadeDur = 0;
+
   // Glossy wet-pink licking tongue placed in poseRoot space at the cat's muzzle when eating treats
   private readonly lickTongueGroup = new THREE.Group();
   private readonly lickTongueTipPivot = new THREE.Group();
@@ -1186,6 +1202,11 @@ export class QuadrupedGlbRig {
     if (this.profile.clips && tpl.animations?.length) {
       this.clipLayer = new BoneClipLayer(this.bones, tpl.animations);
     }
+    this.allBones = [...this.restQuats.keys()];
+    this.posePrevQ = this.allBones.map((b) => b.quaternion.clone());
+    this.posePrevP = this.allBones.map((b) => b.position.clone());
+    this.poseFromQ = this.allBones.map((b) => b.quaternion.clone());
+    this.poseFromP = this.allBones.map((b) => b.position.clone());
 
     // Capture rest-pose data in aligned model space (+X forward, +Y up, +Z right)
     // before attaching to modelPivot (whose scale is localScale).
@@ -1679,6 +1700,109 @@ export class QuadrupedGlbRig {
     this.gaitAmp = 0;
     this.jumpRiseLatched = 0;
     this.airULatched = 1;
+    this.hasPrevPose = false;
+    this.lastActionKey = '';
+    this.crossfadeTimer = 0;
+    this.crossfadeDur = 0;
+  }
+
+  /** Discrete action key used to trigger smooth pose crossfades across every action transition. */
+  private computeActionKey(inp: QuadrupedPoseInputs): string {
+    if (!inp.alive) return 'ko';
+    if (inp.bunnyGrabbed) return 'bunny-grabbed';
+    if (inp.bunnyKick) return `bunny-${inp.bunnyKick.phase}`;
+    if (inp.kayakPaddle) return 'kayak-paddle';
+    if (inp.kayakGunner) return 'kayak-gunner';
+    if (inp.rampage) {
+      const kind = inp.rampage.kitchen ? `carry-${inp.rampage.kitchen}` : 'rampage';
+      if (inp.rampage.swingU !== null) return `${kind}-swing`;
+      if (inp.rampage.slam > 0.05) return `${kind}-slam`;
+      return kind;
+    }
+    if (inp.laser) return 'laser';
+    if ((inp.vomit ?? 0) > 0.05) return 'vomit';
+    if ((inp.hissT ?? -1) >= 0) return 'hiss';
+    if ((inp.yowlT ?? -1) >= 0) return 'yowl';
+    if ((inp.heaterPlaceT ?? -1) >= 0) return 'heater';
+    if ((inp.peeT ?? 99) < SCARE_PEE.poseDuration) return 'pee';
+    if (inp.scratchU !== null) return `scratch-${inp.scratchSide}`;
+    if (inp.throwU !== null) return `throw-${inp.throwSide}`;
+    if (inp.jumpAirU > 0 || inp.airborne > 0.15) return 'air';
+    if (inp.jumpCrouch > 0.15) return 'crouch';
+    if (inp.eat > 0.08) return 'eat';
+    if ((inp.heal ?? 0) > 0.08) return inp.healAlly ? 'heal-ally' : 'heal-self';
+    if (inp.hunt && inp.hunt.stalk > 0.08) return 'hunt';
+    if (inp.loaf > 0.15) return 'loaf';
+    return 'loco';
+  }
+
+  private crossfadeDurationFor(fromKey: string, toKey: string): number {
+    // Fast, responsive blend into attacks, jump takeoffs, and bunny-kick phase hops
+    if (
+      toKey.startsWith('scratch-') ||
+      toKey.startsWith('throw-') ||
+      toKey.endsWith('-swing') ||
+      toKey.endsWith('-slam')
+    ) {
+      return 0.09;
+    }
+    if (toKey === 'crouch' || toKey === 'air') return 0.08;
+    if (fromKey.startsWith('bunny-') && toKey.startsWith('bunny-')) return 0.1;
+    // Graceful settle back to idle/sit/move or KO
+    if (toKey === 'loco' || toKey === 'ko' || fromKey === 'ko') return 0.18;
+    return 0.15;
+  }
+
+  private applyActionCrossfade(inp: QuadrupedPoseInputs): void {
+    const n = this.allBones.length;
+    if (n === 0) return;
+
+    const actionKey = this.computeActionKey(inp);
+    if (this.hasPrevPose && actionKey !== this.lastActionKey) {
+      for (let i = 0; i < n; i++) {
+        this.poseFromQ[i].copy(this.posePrevQ[i]);
+        this.poseFromP[i].copy(this.posePrevP[i]);
+      }
+      this.poseFromPivotPos.copy(this.posePrevPivotPos);
+      this.poseFromPivotQuat.copy(this.posePrevPivotQuat);
+      this.crossfadeTimer = 0;
+      this.crossfadeDur = this.crossfadeDurationFor(this.lastActionKey, actionKey);
+    }
+    this.lastActionKey = actionKey;
+
+    if (this.crossfadeDur > 0) {
+      const dt = Math.min(Math.max(inp.animSimDt, 0), 0.05);
+      this.crossfadeTimer += dt;
+      const u = THREE.MathUtils.clamp(this.crossfadeTimer / this.crossfadeDur, 0, 1);
+      const alpha = u * u * (3 - 2 * u);
+      if (alpha < 0.9999) {
+        for (let i = 0; i < n; i++) {
+          const bone = this.allBones[i];
+          this.qBlend.copy(this.poseFromQ[i]).slerp(bone.quaternion, alpha);
+          bone.quaternion.copy(this.qBlend);
+          bone.position.lerpVectors(this.poseFromP[i], bone.position, alpha);
+        }
+        this.modelPivot.position.lerpVectors(
+          this.poseFromPivotPos,
+          this.modelPivot.position,
+          alpha
+        );
+        this.qBlend.copy(this.poseFromPivotQuat).slerp(this.modelPivot.quaternion, alpha);
+        this.modelPivot.quaternion.copy(this.qBlend);
+        this.alignedRoot.updateMatrixWorld(true);
+      } else {
+        this.crossfadeDur = 0;
+      }
+    }
+
+    for (let i = 0; i < n; i++) {
+      const bone = this.allBones[i];
+      this.posePrevQ[i].copy(bone.quaternion);
+      this.posePrevP[i].copy(bone.position);
+    }
+    this.posePrevPivotPos.copy(this.modelPivot.position);
+    this.posePrevPivotQuat.copy(this.modelPivot.quaternion);
+    this.hasPrevPose = true;
   }
 
   // ---------------------------------------------------------------------------
@@ -1956,6 +2080,7 @@ export class QuadrupedGlbRig {
     } else {
       this.updateAlive(inp);
     }
+    this.applyActionCrossfade(inp);
 
     // Optional authored shape keys. Three applies them in bind space before skinning.
     for (const mesh of this.poseMorphs) {
@@ -2591,7 +2716,15 @@ export class QuadrupedGlbRig {
       -0.17 - 0.14 * riseDown + 0.04 * riseUp,
     ]);
     const jumpPitch = coilPitch + flightPitch * air - 0.1 * land;
-    const actionPitch = (isScratching || isThrowing ? 0.05 : 0) * (1 - sit);
+    const scratchPitchEnv =
+      scratchU !== null
+        ? smoothstep(0, 0.14, scratchU) * (1 - smoothstep(0.62, 1, scratchU))
+        : 0;
+    const throwPitchEnv =
+      throwU !== null
+        ? smoothstep(0, 0.15, throwU) * (1 - smoothstep(0.56, 1, throwU))
+        : 0;
+    const actionPitch = 0.05 * Math.max(scratchPitchEnv, throwPitchEnv) * (1 - sit);
     // Hairball heave: chest dips toward the floor, lurching forward with every thrust
     // Seated: the whole sitting body leans forward over the front paws
     const vomitPitch =
@@ -3773,10 +3906,10 @@ export class QuadrupedGlbRig {
     } else {
       const rec = (throwU - 0.56) / 0.44;
       const easeOut = 1 - rec * rec;
-      liftRx = 1.15 * easeOut;
+      liftRx = 1.3 * easeOut;
       sweepRy = s * 0.18 * easeOut;
-      elbowRx = 0.15 * easeOut;
-      wristRx = 0.3 * easeOut;
+      elbowRx = 0.2 * easeOut;
+      wristRx = 0.45 * easeOut;
     }
 
     this.rotModel(leg.a, liftRx, sweepRy, flareRz);

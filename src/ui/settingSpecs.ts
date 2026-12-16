@@ -231,7 +231,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
         label: 'Spring Flight Speed',
         min: 300,
         max: 1100,
-        step: 20,
+        step: 4,
         unit: ' px/s',
       },
       {
@@ -259,7 +259,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       },
       {
         key: 'dartHomingTurnRate',
-        label: 'Quick Throw · Mid-Flight Tracking',
+        label: 'Spring Mid-Flight Tracking',
         min: 0,
         max: 240,
         step: 5,
@@ -281,7 +281,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'hairballAimedInterval', label: 'Aimed Drop Every', min: 0.2, max: 2, step: 0.05, unit: ' s' },
       { key: 'hairballWarnTime', label: 'Shadow Warning Before Impact', min: 0.3, max: 1.6, step: 0.05, unit: ' s' },
       { key: 'scarePeeAuraDuration', label: 'Scaredy Pee Aura Duration', min: 5, max: 60, step: 1, unit: ' s' },
-      { key: 'scarePeeRadius', label: 'Pee Puddle Radius', min: 20, max: 120, step: 2, unit: ' px' },
+      { key: 'scarePeeRadius', label: 'Pee Puddle Radius', min: 20, max: 160, step: 2, unit: ' px' },
       { key: 'scarePeeDps', label: 'Pee Puddle Damage', min: 0, max: 30, step: 0.5, unit: '/s' },
       { key: 'scarePeePuddleDuration', label: 'Pee Puddle Dries After', min: 2, max: 30, step: 0.5, unit: ' s' },
       { key: 'hissRadius', label: 'Hiss Cone Reach', min: 60, max: 400, step: 10, unit: ' px' },
