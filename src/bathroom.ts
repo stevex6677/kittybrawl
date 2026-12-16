@@ -58,7 +58,7 @@ export const BATH = {
 
 /** Shared by the release check, the projected guide, and the tank animation. */
 export function waterCharge(p: PlayerState) {
-  if (!p.bath || p.springs < BATH.power.cost || p.springHoldTime <= 0) return 0;
+  if (!p.bath || (p.springs < BATH.power.cost && p.megaShotCharges <= 0) || p.springHoldTime <= 0) return 0;
   return Math.min(1, (p.springHoldTime + 1e-7) / BATH.power.seconds);
 }
 

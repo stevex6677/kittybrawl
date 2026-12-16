@@ -85,8 +85,6 @@ interface AiProfile {
   springPauseMax: number;
   /** Probability of reacting to dodge an incoming Toy Spring (latched per projectile) */
   dodgeSpringChance: number;
-  /** Probability of melee-deflecting a close incoming Toy Spring */
-  deflectChance: number;
   /** Probability of jumping over a floor-level incoming Toy Spring */
   dodgeJumpChance: number;
   /** Whether the AI dashes defensively out of projectiles / hairballs / the red dot */
@@ -138,7 +136,6 @@ const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
     springPauseMin: 1.4,
     springPauseMax: 2.3,
     dodgeSpringChance: 0.22,
-    deflectChance: 0,
     dodgeJumpChance: 0.08,
     dodgeDashAllowed: false,
     dodgeSlamEnabled: false,
@@ -168,7 +165,6 @@ const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
     springPauseMin: 0.45,
     springPauseMax: 0.85,
     dodgeSpringChance: 1.0,
-    deflectChance: 0.72,
     dodgeJumpChance: 0.35,
     dodgeDashAllowed: true,
     dodgeSlamEnabled: true,
@@ -491,8 +487,12 @@ export class CatAiBrain {
           return approach(dryer, BATH.dryerRadius * 0.6);
         }
       }
-      if (me.springs === 0 || (me.springs === 1 && bestDist > BATH.aiLastShotRange)) me.bath.seekingWater = true;
-      if (me.springs >= BATH.capacity || (me.springs > 0 && bestDist < reach)) me.bath.seekingWater = false;
+      if (me.megaShotCharges > 0) {
+        me.bath.seekingWater = false;
+      } else {
+        if (me.springs === 0 || (me.springs === 1 && bestDist > BATH.aiLastShotRange)) me.bath.seekingWater = true;
+        if (me.springs >= BATH.capacity || (me.springs > 0 && bestDist < reach)) me.bath.seekingWater = false;
+      }
       if (me.bath.seekingWater) return approach(nearest(engine.arena.bath.sources), BATH.refillRadius * 0.7);
     }
 
@@ -637,7 +637,8 @@ export class CatAiBrain {
 
       // 3. Proactively step onto nearby snow to manually pack snowballs when empty / low on ammo
       const wantsSnowballs =
-        me.springs === 0 || (this.difficulty === 'smart' && me.springs < 2 && bestDist > 210);
+        me.megaShotCharges <= 0 &&
+        (me.springs === 0 || (this.difficulty === 'smart' && me.springs < 2 && bestDist > 210));
       if (
         wantsSnowballs &&
         bestDist > 145 &&
@@ -731,22 +732,7 @@ export class CatAiBrain {
 
     // If dodging a high-priority projectile/hairball/slam, execute dodge right away
     if (dodge.urgent) {
-      let meleePressed = false;
-      let aimVec = dodge.aimOverride ?? dodge.moveDir;
-      if (
-        prof.deflectChance > 0 &&
-        dodge.deflectableDart &&
-        me.meleeCooldownTimer <= 0 &&
-        this.attackPauseTimer <= 0 &&
-        Math.random() < prof.deflectChance
-      ) {
-        aimVec = normalize(
-          dodge.deflectableDart.pos.x - me.pos.x,
-          dodge.deflectableDart.pos.y - me.pos.y
-        );
-        meleePressed = true;
-        this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
-      }
+      const aimVec = dodge.aimOverride ?? dodge.moveDir;
       return this.applyHissteriaAdaptation(me, prof, {
         aimVector: aimVec,
         directMoveVector: dodge.moveDir,
@@ -754,7 +740,7 @@ export class CatAiBrain {
         brakeTaps: 0,
         dashPressed: dodge.wantDash,
         jumpPressed: dodge.wantJump,
-        meleePressed,
+        meleePressed: false,
         meleeHeld: false,
         dartPressed: false,
         dartHeld: false,
@@ -905,7 +891,6 @@ export class CatAiBrain {
     aimOverride: Vec2 | null;
     wantDash: boolean;
     wantJump: boolean;
-    deflectableDart: DartProjectile | null;
   } {
     const none = {
       urgent: false,
@@ -914,7 +899,6 @@ export class CatAiBrain {
       aimOverride: null,
       wantDash: false,
       wantJump: false,
-      deflectableDart: null,
     };
 
     const grounded =
@@ -951,7 +935,6 @@ export class CatAiBrain {
             aimOverride: away,
             wantDash: canDashOut,
             wantJump: canJumpOver,
-            deflectableDart: null,
           };
         }
       }
@@ -990,7 +973,6 @@ export class CatAiBrain {
             grounded &&
             me.jumpCooldownTimer <= 0 &&
             engine.canCatJumpToward(me, side),
-          deflectableDart: null,
         };
       }
     }
@@ -1031,7 +1013,6 @@ export class CatAiBrain {
         aimOverride: away,
         wantDash,
         wantJump: false,
-        deflectableDart: null,
       };
     }
 
@@ -1081,15 +1062,7 @@ export class CatAiBrain {
     }
 
     if (closestThreat) {
-      const deflectable =
-        prof.deflectChance > 0 &&
-        closestThreat.distNow <= engine.config.meleeRange + 14 &&
-        closestThreat.ttc <= 0.16 &&
-        me.meleeCooldownTimer <= 0
-          ? closestThreat.dart
-          : null;
       const canJumpOver =
-        !deflectable &&
         grounded &&
         me.jumpCooldownTimer <= 0 &&
         closestThreat.dart.z < me.z + 24 &&
@@ -1099,7 +1072,6 @@ export class CatAiBrain {
         engine.canCatJumpToward(me, closestThreat.perp);
       const wantDash =
         prof.dodgeDashAllowed &&
-        !deflectable &&
         !canJumpOver &&
         engine.config.dashEnabled &&
         me.dashCooldownTimer <= 0 &&
@@ -1113,7 +1085,6 @@ export class CatAiBrain {
         aimOverride: closestThreat.perp,
         wantDash,
         wantJump: canJumpOver,
-        deflectableDart: deflectable,
       };
     }
 
@@ -1145,7 +1116,6 @@ export class CatAiBrain {
             aimOverride: away,
             wantDash,
             wantJump: false,
-            deflectableDart: null,
           };
         }
       }
@@ -1165,7 +1135,6 @@ export class CatAiBrain {
           aimOverride: null,
           wantDash: false,
           wantJump: false,
-          deflectableDart: null,
         };
       }
     }
@@ -1815,7 +1784,7 @@ export class CatAiBrain {
     if (canPunish && (this.footwork !== 'press' || !this.footworkTimer)) {
       this.setFootwork('press', 0.55);
     } else if (this.footworkTimer <= 0) {
-      const shooting = me.springs > 0 && me.dartCooldownTimer < 0.5;
+      const shooting = (me.springs > 0 || me.megaShotCharges > 0) && me.dartCooldownTimer < 0.5;
       const ally = smart && engine.players.find((p) =>
         p !== me && p.hp > 0 && !engine.areEnemyIds(me.id, p.id) && dist(p.pos, opp.pos) < reach + 80
       );
@@ -2013,7 +1982,7 @@ export class CatAiBrain {
 
     if (me.kitchenItem) return frame;
 
-    if (me.springs <= 0 || me.dartCooldownTimer > 0 || this.springHesitationTimer > 0) return frame;
+    if ((me.springs <= 0 && me.megaShotCharges <= 0) || me.dartCooldownTimer > 0 || this.springHesitationTimer > 0) return frame;
 
     // A. Smart trick shot: detonate a water balloon right next to the opponent
     if (prof.trickBombEnabled) {
@@ -2031,11 +2000,11 @@ export class CatAiBrain {
     }
 
     // B. Lead-aimed Toy Spring shot at opponent (Smart AI saves its last spring for cleaner shots)
-    const charge = me.bath && this.difficulty === 'smart' && me.springs >= BATH.power.cost &&
+    const charge = me.bath && this.difficulty === 'smart' && (me.springs >= BATH.power.cost || me.megaShotCharges > 0) &&
       dOpp > engine.config.dartRange * BATH.power.aiMinRange && me.jumpPhase === 'grounded' &&
       !me.skillActive && !frame.dashPressed && !frame.jumpPressed;
     const maxSpringDist = charge ? engine.config.dartRange * BATH.power.range :
-      this.difficulty === 'smart' && me.springs === 1 && !opp.isEating && !opp.isHealing
+      this.difficulty === 'smart' && me.springs === 1 && me.megaShotCharges <= 0 && !opp.isEating && !opp.isHealing
         ? engine.config.dartRange * 0.76
         : engine.config.dartRange * 0.94;
     if (
@@ -3094,10 +3063,10 @@ export class CatAiBrain {
     );
     const aligned = relGunErr < 0.24;
 
-    // Power Blast when enemy is at mid/long range or already charging (requires >= 2 water cells)
+    // Power Blast when enemy is at mid/long range or already charging (requires >= 2 water cells or Triple Shot)
     const wantsPower =
       isEnemyTarget &&
-      kayak.gunWater >= WATERPARK.gun.power.cost &&
+      (kayak.gunWater >= WATERPARK.gun.power.cost || me.megaShotCharges > 0) &&
       (wp.gunHoldTime > 0 ||
         (targetDist > 260 &&
           aligned &&
@@ -3114,7 +3083,7 @@ export class CatAiBrain {
     }
 
     const fireNow =
-      aligned && kayak.gunWater >= 1 && this.springHesitationTimer <= 0;
+      aligned && (kayak.gunWater >= 1 || me.megaShotCharges > 0) && this.springHesitationTimer <= 0;
     if (fireNow) {
       this.springHesitationTimer = randRange(prof.springPauseMin * 0.45, prof.springPauseMax * 0.55);
     }

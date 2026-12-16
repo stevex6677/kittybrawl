@@ -294,6 +294,8 @@ export interface GameConfig {
   tomeHealPackAmount: number;
   /** HP restored per second while the cat licks itself using a Healing Pack (default 5) */
   tomeHealRate: number;
+  /** Number of free oversized explosive Mega Shots granted by a Mega Shot pickup (default 3) */
+  tomeMegaShotCharges: number;
   /** Percentage chance (0..100) that a broken box or knocked-off prop drops a Meowgic Tome */
   tomeDropChancePct: number;
   /** Max simultaneous breakable mystery boxes on the floor */
@@ -647,6 +649,13 @@ export interface PlayerState {
   // Persistent Meowgic Tome: Healing Pack reserve (never expires until fully used)
   healPackRemaining: number;
   healPackMax: number;
+  // Persistent Meowgic Tome: Mega Shot explosive charges (never expires until fully spent)
+  megaShotCharges: number;
+  megaShotMax: number;
+  /** Brief flash timer (s) after spending a Mega Shot charge for HUD pop feedback */
+  megaShotSpendTimer: number;
+  /** Slot index (0..megaShotMax-1) of the most recently spent Mega Shot charge */
+  megaShotSpendSlot: number;
   /** True while the cat is grooming (itself or a teammate) to gradually heal HP */
   isHealing: boolean;
   /** Teammate id currently being licked to heal, or null when self-grooming / not healing */
@@ -977,6 +986,8 @@ export interface DartProjectile {
   /** 0..1 throw charge level for held throws (extends range & boosts Toy Spring homing). */
   charge?: number;
   powerShot?: boolean;
+  /** True for oversized explosive projectiles launched by a Mega Shot pickup. */
+  megaShot?: boolean;
   /** True for Bubble Bathroom water gun jets. */
   waterJet?: boolean;
   /** True for hand-packed Snowy Backyard snowballs (no bounce, splat into snow particles). */
@@ -1004,7 +1015,7 @@ export interface DartProjectile {
   pickupDelay: number;
   /** Seconds spent resting on the floor (drives gentle idle rock & pickup halo) */
   groundAge: number;
-  /** Short bounce/scatter velocity when popped off a hit cat, bomb, box, or melee deflect */
+  /** Short bounce/scatter velocity when popped off a hit cat, bomb, or box */
   scatterVel: Vec2;
   alive: boolean;
 }
@@ -1112,12 +1123,16 @@ export interface ClashEffect {
 
 export interface ExplosionEffect {
   pos: Vec2;
+  /** Optional elevation (world units) for elevated Mega Shot shockwaves */
+  z?: number;
   radius: number;
   timer: number;
   duration: number;
+  /** 'water' (default) for water balloon splashes; 'mega' for fiery Mega Shot AOE shockwaves */
+  kind?: 'water' | 'mega';
 }
 
-export type CatBuffKind = 'zoomies' | 'nine-lives' | 'healing-pack';
+export type CatBuffKind = 'zoomies' | 'nine-lives' | 'healing-pack' | 'mega-shot';
 
 export interface BreakableBoxEntity {
   id: number;

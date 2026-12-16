@@ -982,17 +982,18 @@ export class WaterParkEffects3D {
       if (!d.alive || !d.waterParkJet) continue;
       const a = d.angle;
       const isPower = Boolean(d.powerShot);
-      const w = isPower ? WATERPARK.gun.power.widthMult : 1.05;
-      const len = Math.min(isPower ? 64 : 44, Math.max(14, d.distanceTraveled * 0.55));
+      const isMega = Boolean(d.megaShot);
+      const w = (isPower ? WATERPARK.gun.power.widthMult : 1.05) * (isMega ? 1.52 : 1);
+      const len = Math.min((isPower ? 64 : 44) * (isMega ? 1.3 : 1), Math.max(14, d.distanceTraveled * 0.55));
       const cx = d.pos.x - Math.cos(a) * len;
       const cz = d.pos.y - Math.sin(a) * len;
       const cy = d.z;
-      this.addBlob(cx, cy, cz, len, 6.4 * w, 6.4 * w, isPower ? 0x0077ff : 0x0ea5e9, a);
-      this.addBlob(cx, cy + 2.8 * w, cz, len * 0.94, 2.6 * w, 2.6 * w, isPower ? 0x67f5ff : 0xd8ffff, a);
-      if (isPower) {
-        this.addBlob(cx, cy + 5.2, cz, len * 0.8, 1.8, 1.8, 0xffffff, a);
+      this.addBlob(cx, cy, cz, len, 6.4 * w, 6.4 * w, isMega ? 0xff7a33 : isPower ? 0x0077ff : 0x0ea5e9, a);
+      this.addBlob(cx, cy + 2.8 * w, cz, len * 0.94, 2.8 * w, 2.8 * w, isMega ? 0xffe066 : isPower ? 0x67f5ff : 0xd8ffff, a);
+      if (isPower || isMega) {
+        this.addBlob(cx, cy + 5.2, cz, len * 0.8, 2.0, 2.0, 0xffffff, a);
       }
-      const dropCount = isPower ? 14 : 7;
+      const dropCount = isMega ? 18 : isPower ? 14 : 7;
       for (let i = 0; i < dropCount; i++) {
         const r = (i * len * 2) / dropCount;
         const side = Math.cos(i * 6.3 + time * 18) * 7.5 * w;
@@ -1000,10 +1001,10 @@ export class WaterParkEffects3D {
           d.pos.x - Math.cos(a) * r - Math.sin(a) * side,
           cy + Math.sin(i * 3.7 + time * 24) * 6.5 * w,
           d.pos.y - Math.sin(a) * r + Math.cos(a) * side,
-          4.2,
-          2.2,
-          2.2,
-          isPower && i % 2 === 0 ? 0x38bdf8 : 0xbef8ff,
+          isMega ? 5.2 : 4.2,
+          isMega ? 2.8 : 2.2,
+          isMega ? 2.8 : 2.2,
+          isMega ? (i % 2 === 0 ? 0xffd166 : 0x67f5ff) : isPower && i % 2 === 0 ? 0x38bdf8 : 0xbef8ff,
           a
         );
       }
