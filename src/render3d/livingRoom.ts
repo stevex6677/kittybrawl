@@ -861,7 +861,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     this.root.add(floorMesh);
 
     // Realistic brushed-brass HVAC floor register vent set flush into the oak floor near windows
-    const ventZ = arena.size === 'medium' ? 148 : 62;
+    const ventZ = arena.size === 'large' ? 148 : 62;
     this.buildFloorRegisterVent(284 * scale, ventZ);
     this.buildFloorRegisterVent(916 * scale, ventZ);
 

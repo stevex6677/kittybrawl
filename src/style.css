@@ -1052,6 +1052,12 @@ kbd {
   color: #fef08a;
 }
 
+.test-tome-btn.intro-preview {
+  background: rgba(14, 165, 233, 0.28);
+  border-color: rgba(56, 189, 248, 0.75);
+  color: #e0f2fe;
+}
+
 .test-tome-btn.match-point {
   background: rgba(234, 88, 12, 0.28);
   border-color: rgba(251, 146, 60, 0.72);

@@ -4,7 +4,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ARENA_HEIGHT, ARENA_WIDTH } from '../arena';
-import { GameEngine } from '../engine';
+import { GameEngine, RoundIntroState } from '../engine';
 import { ArenaMap } from '../types';
 import { createArenaScene3D } from './arenas3d';
 import { CameraDramaticFocus, ObliqueOrthoCameraRig } from './camera';
@@ -81,6 +81,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private time = 0;
   private lastNow = performance.now();
   private lastSimTime = 0;
+  private lastRoundIntro: RoundIntroState | null = null;
 
   // Smoothed FPS & frame-time tracking
   private smoothFrameMs = 16.67;
@@ -181,6 +182,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     this.applyQualityPreset(this.quality);
     this.syncFromEngine(initialEngine);
+    this.spaceHeaters.prewarm(this.renderer, this.cameraRig.camera, this.scene);
     this.setVisible(true);
   }
 
@@ -207,6 +209,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     const spec = QUALITY_SPECS[this.quality];
     this.activeArenaScene.setShadows(spec.shadows, spec.shadowMapSize);
+    this.spaceHeaters.prewarm(this.renderer, this.cameraRig.camera, this.scene);
 
     for (const cat of this.cats) {
       cat.resetTransient();
@@ -408,6 +411,10 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       this.overlay.clearTransient(engine);
       this.cameraRig.reset();
     }
+    if (engine.roundIntro && engine.roundIntro !== this.lastRoundIntro) {
+      this.cameraRig.reset();
+    }
+    this.lastRoundIntro = engine.roundIntro;
     this.lastSimTime = engine.simTime;
 
     const { cw, ch, dpr } = this.ensureSizeAndPostFx();
@@ -503,6 +510,77 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   }
 
   private computeDramaticFocus(engine: GameEngine): CameraDramaticFocus | null {
+    const intro = engine.roundIntro;
+    if (intro && intro.phase !== 'go') {
+      const smootherstep = (t: number): number => {
+        const u = THREE.MathUtils.clamp(t, 0, 1);
+        return u * u * u * (u * (u * 6 - 15) + 10);
+      };
+      // Calm panoramic spotlight framing: keep almost the entire arena visible (0.88x) and only
+      // lean gently (28%) toward the spotlighted cat so the camera never whips or disorients.
+      const gentleZoom = 0.88;
+      const leanFrac = 0.28;
+      const fullX = engine.arena.width * 0.5;
+      const fullZ = engine.arena.height * 0.485;
+      const leanPos = (p: { pos: { x: number; y: number } }) => ({
+        x: THREE.MathUtils.lerp(fullX, p.pos.x, leanFrac),
+        z: THREE.MathUtils.lerp(fullZ, p.pos.y, leanFrac),
+      });
+
+      if (intro.phase === 'spotlight' && intro.focusPlayerIds.length > 0) {
+        const idx = Math.max(0, Math.min(intro.focusPlayerIds.length - 1, intro.currentIndex));
+        const curr = engine.players[intro.focusPlayerIds[idx]];
+        if (curr) {
+          const slotT = THREE.MathUtils.clamp(
+            (intro.elapsed - idx * intro.perPlayerSec) / Math.max(0.1, intro.perPlayerSec),
+            0,
+            1
+          );
+          const to = leanPos(curr);
+          if (idx === 0) {
+            // Softly ease in from exact full panorama (1.0x) to a gentle 0.88x lean toward P1
+            const e = smootherstep(slotT / 0.55);
+            return {
+              x: THREE.MathUtils.lerp(fullX, to.x, e),
+              z: THREE.MathUtils.lerp(fullZ, to.z, e),
+              zoomFrac: THREE.MathUtils.lerp(1.0, gentleZoom, e),
+              direct: true,
+            };
+          }
+
+          // Smooth, unhurried crane drift between players at rock-steady 0.88x zoom (no zoom wobble)
+          const prev = engine.players[intro.focusPlayerIds[idx - 1]];
+          if (prev) {
+            const from = leanPos(prev);
+            const e = smootherstep(slotT / 0.55);
+            return {
+              x: THREE.MathUtils.lerp(from.x, to.x, e),
+              z: THREE.MathUtils.lerp(from.z, to.z, e),
+              zoomFrac: gentleZoom,
+              direct: true,
+            };
+          }
+          return { x: to.x, z: to.z, zoomFrac: gentleZoom, direct: true };
+        }
+      }
+
+      // Countdown phase (3-2-1): gently float back from 0.88x lean to dead-center 1.0x full panorama
+      const spotlightTotal = intro.focusPlayerIds.length * intro.perPlayerSec;
+      const cdElapsed = Math.max(0, intro.elapsed - spotlightTotal);
+      const pullE = smootherstep(cdElapsed / Math.max(0.5, intro.countdownSec - 0.6));
+      const lastPid = intro.focusPlayerIds[intro.focusPlayerIds.length - 1];
+      const lastPlayer = lastPid !== undefined ? engine.players[lastPid] : undefined;
+      const start = lastPlayer ? leanPos(lastPlayer) : { x: fullX, z: fullZ };
+      const startZoom = lastPlayer ? gentleZoom : 1.0;
+
+      return {
+        x: THREE.MathUtils.lerp(start.x, fullX, pullE),
+        z: THREE.MathUtils.lerp(start.z, fullZ, pullE),
+        zoomFrac: THREE.MathUtils.lerp(startZoom, 1.0, pullE),
+        direct: true,
+      };
+    }
+
     if (engine.preKoSlowMo?.active) {
       return {
         x: engine.preKoSlowMo.focusPos.x,

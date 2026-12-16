@@ -347,8 +347,32 @@ export interface SoundHooks {
   onDramaticFinish?: (ev: SoundEvent, isMatchWin: boolean) => void;
   /** Winner spotlight beat (confetti pop + victory cheer) after a match-winning slow-mo */
   onVictorySpotlight?: (ev: SoundEvent) => void;
+  /** Pre-round camera spotlight locking onto a human player (P1, P2, ...) */
+  onIntroSpotlight?: (ev: SoundEvent, index: number, total: number) => void;
+  /** Pre-round countdown beat: 3, 2, 1, or 0 for GO! */
+  onIntroCountdown?: (num: number) => void;
   onRoundStart?: () => void;
   onRoundOver?: (winner: PlayerId | 'draw', isMatchWin?: boolean) => void;
+}
+
+export interface RoundIntroState {
+  /** Ordered player IDs to spotlight one-by-one before the countdown (human players). */
+  focusPlayerIds: PlayerId[];
+  /** Real-time seconds spent focusing each player (1.0s). */
+  perPlayerSec: number;
+  /** Real-time seconds spent pulling out to full arena with 3-2-1 countdown (3.0s). */
+  countdownSec: number;
+  /** Real-time seconds the "GO!" flash remains visible once combat unlocks (0.75s). */
+  goBannerSec: number;
+  /** Unscaled real-time seconds elapsed since the intro started. */
+  elapsed: number;
+  phase: 'spotlight' | 'countdown' | 'go';
+  /** Index into `focusPlayerIds` currently being spotlighted (-1 during countdown/go). */
+  currentIndex: number;
+  /** Active countdown numeral (3, 2, 1) during 'countdown', or 0 otherwise. */
+  countdownNumber: number;
+  lastSpotlightSoundIdx: number;
+  lastCountdownSoundNum: number;
 }
 
 export interface DramaticFinishState {
@@ -727,6 +751,12 @@ export class GameEngine {
   public timeScale = 1;
   /** Active post-KO dramatic finish sequence (match wins get full cinematic slow-mo + winner spotlight) */
   public dramaticFinish: DramaticFinishState | null = null;
+  /** Active pre-round player spotlight roll-call + 3-2-1 panoramic pull-out intro */
+  public roundIntro: RoundIntroState | null = null;
+  /** True if the current round ran (or is running) the pre-round spotlight + 3-2-1 intro. */
+  public roundIntroPlayed = false;
+  /** When true, unpaused non-silent round resets play the spotlight & 3-2-1 intro (disabled in Test Mode / scripts). */
+  public roundIntroEnabled = false;
   /** Active pre-impact slow-mo right before a match-point lethal blow connects */
   public preKoSlowMo: PreKoSlowMoState | null = null;
   private preKoSlowMoCooldown = 0;
@@ -1559,6 +1589,8 @@ export class GameEngine {
     this.hitstopTimer = 0;
     this.timeScale = 1;
     this.dramaticFinish = null;
+    this.roundIntro = null;
+    this.roundIntroPlayed = false;
     this.preKoSlowMo = null;
     this.preKoSlowMoCooldown = 0;
     this.lastHitBy = Array.from({ length: MAX_PLAYERS }, () => null);
@@ -1588,7 +1620,7 @@ export class GameEngine {
     const maxMines = this.arena.waterpark
       ? Math.min(
           this.config.maxBombs,
-          this.arena.size === 'medium' ? WATERPARK.mines.maxMedium : WATERPARK.mines.maxSmall
+          this.arena.size === 'large' ? WATERPARK.mines.maxLarge : WATERPARK.mines.maxSmall
         )
       : this.config.maxBombs;
     const initialCount = Math.min(1, maxMines);
@@ -1605,7 +1637,7 @@ export class GameEngine {
     const maxBoxesCap = this.arena.waterpark
       ? Math.min(
           this.config.maxBreakableBoxes,
-          this.arena.size === 'medium' ? WATERPARK.crates.maxMedium : WATERPARK.crates.maxSmall
+          this.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall
         )
       : this.config.maxBreakableBoxes;
     const initialBoxCount = Math.min(
@@ -1622,8 +1654,124 @@ export class GameEngine {
       }
     }
     if (!silent && !this.paused) {
-      this.sounds.onRoundStart?.();
+      if (this.roundIntroEnabled) {
+        this.startRoundIntro();
+      } else {
+        this.sounds.onRoundStart?.();
+      }
     }
+  }
+
+  /** Starts the pre-round player spotlight roll-call (1s per human player) followed by a 3-2-1 pull-out countdown. */
+  public startRoundIntro(): void {
+    const humans = this.players.filter((p) => !p.isAi).map((p) => p.id);
+    const hasSpotlights = humans.length > 0;
+    const intro: RoundIntroState = {
+      focusPlayerIds: humans,
+      perPlayerSec: 1.2,
+      countdownSec: 3.0,
+      goBannerSec: 0.75,
+      elapsed: 0,
+      phase: hasSpotlights ? 'spotlight' : 'countdown',
+      currentIndex: hasSpotlights ? 0 : -1,
+      countdownNumber: hasSpotlights ? 0 : 3,
+      lastSpotlightSoundIdx: -1,
+      lastCountdownSoundNum: 4,
+    };
+    this.roundIntro = intro;
+    this.roundIntroPlayed = true;
+    if (hasSpotlights) {
+      this.triggerIntroSpotlightCue(intro, 0);
+    } else {
+      intro.lastCountdownSoundNum = 3;
+      this.sounds.onIntroCountdown?.(3);
+    }
+  }
+
+  /** Cancels any active pre-round intro so gameplay resumes immediately (used by Test Mode). */
+  public cancelRoundIntro(): void {
+    this.roundIntro = null;
+  }
+
+  /** True while the pre-round spotlight or 3-2-1 countdown is freezing combat inputs & timers. */
+  public isRoundIntroBlocking(): boolean {
+    return this.roundIntro !== null && this.roundIntro.phase !== 'go';
+  }
+
+  private triggerIntroSpotlightCue(intro: RoundIntroState, idx: number): void {
+    intro.lastSpotlightSoundIdx = idx;
+    const pid = intro.focusPlayerIds[idx];
+    const p = this.players[pid];
+    if (!p) return;
+    const burstColor = p.team === 0 ? '#ff6b72' : p.team === 1 ? '#57b3ff' : p.color;
+    this.spawnBurstParticles(p.pos, burstColor, 10, 125, p.z + 18);
+    this.spawnBurstParticles(p.pos, '#fff3b0', 6, 95, p.z + 24);
+    this.sounds.onIntroSpotlight?.(this.soundAt(p.pos, p), idx, intro.focusPlayerIds.length);
+  }
+
+  private stepIntroParticles(dt: number): void {
+    for (const pt of this.particles) {
+      pt.timer += dt;
+      pt.pos.x += pt.vel.x * dt;
+      pt.pos.y += pt.vel.y * dt;
+      pt.vel.x *= 0.92;
+      pt.vel.y *= 0.92;
+    }
+    this.particles = this.particles.filter((pt) => pt.timer < pt.duration);
+  }
+
+  /** Advances the pre-round intro; returns true while gameplay physics/AI should remain frozen. */
+  private updateRoundIntro(dt: number): boolean {
+    const intro = this.roundIntro;
+    if (!intro) return false;
+
+    intro.elapsed += dt;
+    const spotlightTotal = intro.focusPlayerIds.length * intro.perPlayerSec;
+
+    if (intro.elapsed < spotlightTotal) {
+      intro.phase = 'spotlight';
+      const idx = Math.min(
+        intro.focusPlayerIds.length - 1,
+        Math.floor(intro.elapsed / intro.perPlayerSec)
+      );
+      intro.currentIndex = idx;
+      intro.countdownNumber = 0;
+      if (idx !== intro.lastSpotlightSoundIdx) {
+        this.triggerIntroSpotlightCue(intro, idx);
+      }
+      this.stepIntroParticles(dt);
+      return true;
+    }
+
+    const cdElapsed = intro.elapsed - spotlightTotal;
+    if (cdElapsed < intro.countdownSec) {
+      intro.phase = 'countdown';
+      intro.currentIndex = -1;
+      const num = Math.max(1, 3 - Math.floor(cdElapsed));
+      intro.countdownNumber = num;
+      if (num !== intro.lastCountdownSoundNum) {
+        intro.lastCountdownSoundNum = num;
+        this.sounds.onIntroCountdown?.(num);
+      }
+      this.stepIntroParticles(dt);
+      return true;
+    }
+
+    const goElapsed = cdElapsed - intro.countdownSec;
+    if (goElapsed < intro.goBannerSec) {
+      if (intro.phase !== 'go') {
+        intro.phase = 'go';
+        intro.currentIndex = -1;
+        intro.countdownNumber = 0;
+        intro.lastCountdownSoundNum = 0;
+        this.sounds.onIntroCountdown?.(0);
+        this.sounds.onRoundStart?.();
+      }
+      return false;
+    }
+
+    this.roundIntro = null;
+    return false;
   }
 
   /**
@@ -1690,6 +1838,8 @@ export class GameEngine {
 
   public step(dt: number, frames: PlayerControlFrame[]): void {
     if (this.paused) return;
+
+    if (this.updateRoundIntro(dt)) return;
 
     const count = this.players.length;
 
@@ -4648,8 +4798,8 @@ export class GameEngine {
           const moveX = speed > 18 ? p.vel.x / speed : Math.cos(p.facingAngle);
           const moveY = speed > 18 ? p.vel.y / speed : Math.sin(p.facingAngle);
 
-          // Express cross-arena speed: zips all the way across in ~0.74s (Small) / ~0.85s (Medium)!
-          const transitDuration = this.arena.size === 'medium' ? 0.85 : 0.74;
+          // Express cross-arena speed: zips all the way across in ~0.74s (Small) / ~0.85s (Large)!
+          const transitDuration = this.arena.size === 'large' ? 0.85 : 0.74;
 
           // Check mouth A (matches mouth elevation aZ)
           const dA = Math.hypot(p.pos.x - tunnel.a.x, p.pos.y - tunnel.a.y);
@@ -10284,7 +10434,7 @@ export class GameEngine {
     const maxAllowed = this.arena.waterpark
       ? Math.min(
           this.config.maxBombs,
-          this.arena.size === 'medium' ? WATERPARK.mines.maxMedium : WATERPARK.mines.maxSmall
+          this.arena.size === 'large' ? WATERPARK.mines.maxLarge : WATERPARK.mines.maxSmall
         )
       : this.config.maxBombs;
     const spawnInterval = this.arena.waterpark
@@ -10746,7 +10896,7 @@ export class GameEngine {
   private updateBreakableBoxes(dt: number): void {
     const rawMax = Math.max(0, Math.round(this.config.maxBreakableBoxes));
     const maxBoxes = this.arena.waterpark
-      ? Math.min(rawMax, this.arena.size === 'medium' ? WATERPARK.crates.maxMedium : WATERPARK.crates.maxSmall)
+      ? Math.min(rawMax, this.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall)
       : rawMax;
     if (maxBoxes > 0) {
       this.boxSpawnTimer -= dt;

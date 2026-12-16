@@ -961,4 +961,26 @@ export const synth = {
       tone(ctx, out, 'triangle', f, f * 1.005, 0.32, 0.075, 0.04 + i * 0.048)
     );
   },
+
+  /** Crisp rising chime as the pre-round camera spotlights each human player (P1, P2, ...) */
+  introSpotlight(ctx: AudioContext, out: Out, index: number): void {
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 987.77, 1046.5, 1174.66];
+    const root = scale[index % scale.length];
+    tone(ctx, out, 'triangle', root * 0.75, root, 0.14, 0.095);
+    tone(ctx, out, 'sine', root * 1.5, root * 1.52, 0.18, 0.055, 0.045);
+  },
+
+  /** Classic fighting-game 3-2-1 countdown pip and bright GO! chord */
+  introCountdown(ctx: AudioContext, out: Out, num: number): void {
+    if (num <= 0) {
+      // Bright triumphant GO! chord
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+        tone(ctx, out, 'triangle', f, f * 1.01, 0.36, 0.085, i * 0.018)
+      );
+      return;
+    }
+    const freq = num === 3 ? 440 : num === 2 ? 523.25 : 659.25;
+    tone(ctx, out, 'triangle', freq, freq * 0.99, 0.18, 0.13);
+    tone(ctx, out, 'sine', freq * 2, freq * 1.98, 0.12, 0.045, 0.01);
+  },
 };

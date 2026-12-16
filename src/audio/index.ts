@@ -1125,6 +1125,19 @@ export class SoundEffects implements SoundHooks {
     this.catVoice(ev, 'win', 0, 0.12);
   };
 
+  public onIntroSpotlight = (ev: SoundEvent, index: number): void => {
+    const ctx = this.ensureContext();
+    if (!ctx || this._muted) return;
+    synth.introSpotlight(ctx, this.groups.ui, index);
+    this.catVoice(ev, 'win', 0, 0.04);
+  };
+
+  public onIntroCountdown = (num: number): void => {
+    const ctx = this.ensureContext();
+    if (!ctx || this._muted) return;
+    synth.introCountdown(ctx, this.groups.ui, num);
+  };
+
   public onRoundStart = (): void => {
     this.roundLive = true;
     this.resultsMusicActive = false;

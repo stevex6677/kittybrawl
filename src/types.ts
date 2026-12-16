@@ -99,7 +99,7 @@ export interface CatTrampoline {
   color: number;
 }
 
-export type ArenaSize = 'small' | 'medium';
+export type ArenaSize = 'small' | 'large';
 
 export interface ArenaMap {
   bath?: {

@@ -1734,7 +1734,7 @@ export class BackyardScene3D implements IArenaScene3D {
     this.occlusionFader.addBox(g, obs, 100);
   }
 
-  /** Sculpted LatheGeometry classical stone garden birdbath with sparkling rippled basin water (Medium map). */
+  /** Sculpted LatheGeometry classical stone garden birdbath with sparkling rippled basin water (Large map). */
   private buildBirdbathPillar(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;

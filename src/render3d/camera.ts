@@ -58,10 +58,12 @@ const ZOOM_IN_HOLD_SEC = 0.2;
 export interface CameraDramaticFocus {
   x: number;
   z: number;
-  /** Fraction of full-arena distance (e.g. 0.44 = tight dramatic close-up) */
+  /** Fraction of full-arena distance (e.g. 0.44 = tight dramatic close-up, 1.0 = full panorama) */
   zoomFrac: number;
   /** Smoothing speed multiplier so camera snaps into dramatic shots swiftly */
   smoothBoost?: number;
+  /** When true, applies the pre-eased (x, z, zoomFrac) directly without extra exponential damping lag */
+  direct?: boolean;
 }
 
 export class ObliqueOrthoCameraRig {
@@ -89,7 +91,7 @@ export class ObliqueOrthoCameraRig {
   };
 
   constructor() {
-    this.camera = new THREE.PerspectiveCamera(FOV_DEG, 16 / 10, 80, 5200);
+    this.camera = new THREE.PerspectiveCamera(FOV_DEG, 16 / 10, 80, 7500);
     this.camera.up.set(0, 1, 0);
   }
 
@@ -268,7 +270,7 @@ export class ObliqueOrthoCameraRig {
       minFrac < 0.995;
 
     if (dramaticFocus) {
-      const targetDist = maxCamDist * THREE.MathUtils.clamp(dramaticFocus.zoomFrac, 0.34, 0.95);
+      const targetDist = maxCamDist * THREE.MathUtils.clamp(dramaticFocus.zoomFrac, 0.22, 1.0);
       const clamped = clampCenterForDist(dramaticFocus.x, dramaticFocus.z, targetDist);
       desiredDist = targetDist;
       desiredX = clamped.x;
@@ -418,7 +420,7 @@ export class ObliqueOrthoCameraRig {
     }
 
     // --- 3. Framerate-independent asymmetric smoothing ---
-    if (!this.initialized) {
+    if (!this.initialized || dramaticFocus?.direct) {
       this.smoothX = desiredX;
       this.smoothZ = desiredZ;
       this.smoothDist = desiredDist;

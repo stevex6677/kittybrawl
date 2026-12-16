@@ -24,9 +24,9 @@ try {
   const baseArena = ARENA_MAPS.find((a) => a.id === 'snow-backyard');
   assert.ok(baseArena, 'Snowy Backyard exists in ARENA_MAPS');
   const variants = getArenaVariants(baseArena);
-  assert.equal(variants.length, 2, 'Snowy Backyard has small and medium variants');
+  assert.equal(variants.length, 2, 'Snowy Backyard has small and large variants');
 
-  // 1. Validate Small & Medium geometry, dry spawns, central outdoor BBQ, and clearances
+  // 1. Validate Small & Large geometry, dry spawns, central outdoor BBQ, and clearances
   for (const arena of variants) {
     assert.ok(arena.snowBackyard, `${arena.size} snowBackyard config present`);
     assert.ok(arena.feeder, `${arena.size} BBQ grill feeder present`);

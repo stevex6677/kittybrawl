@@ -338,7 +338,7 @@ export class TreehouseEffects3D {
         })
       )
     );
-    const count = engine.arena.size === 'medium' ? 42 : 30;
+    const count = engine.arena.size === 'large' ? 42 : 30;
     for (let i = 0; i < count; i++) {
       const m = new THREE.Mesh(leafGeo, leafMats[i % leafMats.length]);
       m.castShadow = false;

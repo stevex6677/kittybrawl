@@ -483,7 +483,7 @@ try {
     assert.ok(frames < 60 * 2 * BATH.wetLayerTime, `AI should dry at the stand (took ${frames} frames)`);
     console.log('AI dried off at stand in', (frames / 60).toFixed(2), 's');
   }
-  for (const size of ['small', 'medium']) {
+  for (const size of ['small', 'large']) {
     e.setArena('kitchen', size);
     e.paused = false;
     const [p] = e.players;
@@ -506,7 +506,7 @@ try {
     assert.ok(p.kitchenItem?.rackAccess);
   }
   for (const id of ['bathroom', 'courtyard', 'kitchen'])
-    for (const size of ['small', 'medium']) {
+    for (const size of ['small', 'large']) {
       e.setArena(id, size);
       e.paused = false;
       assert.equal(e.arena.size, size);
@@ -556,7 +556,7 @@ try {
     const skills = new Set();
     e.setPlayerCount(10);
     for (let i = 0; i < 10; i++) {
-      e.setArena('bathroom', i % 2 ? 'medium' : 'small');
+      e.setArena('bathroom', i % 2 ? 'large' : 'small');
       e.paused = false;
       const cat = e.players[i];
       const height = (sit) => Overlay2DHud.prototype.statusHeight(e, cat, sit) - cat.z;

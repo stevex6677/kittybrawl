@@ -83,11 +83,11 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
     add(kind, { x: o.x + o.w / 2 + dx, y: o.y + o.h / 2 + dy }, o.surfaceHeight!, undefined, variant);
   }
   if (arena.id === 'bedroom') {
-    const bedSpread = arena.size === 'medium' ? 106 : 88;
-    const bedHeadOffset = arena.size === 'medium' ? -72 : -58;
+    const bedSpread = arena.size === 'large' ? 106 : 88;
+    const bedHeadOffset = arena.size === 'large' ? -72 : -58;
     place('pillow', 'bed-main', -bedSpread, bedHeadOffset, 0);
     place('pillow', 'bed-main', bedSpread, bedHeadOffset, 1);
-    if (arena.size === 'medium') {
+    if (arena.size === 'large') {
       place('pillow', 'bedroom-coffee-table', 0, 0, 2);
       place('pillow', 'cat-lounger', 0, 0, 1);
       place('pillow', 'ottoman', 0, 0, 0);
@@ -98,7 +98,7 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
   }
   if (arena.id === 'playground') {
     place('can', 'play-tower', 0, 0);
-    if (arena.size === 'medium') {
+    if (arena.size === 'large') {
       const mids = arena.obstacles.filter(o => o.prop === 'cat-tree-mid');
       for (const m of mids) {
         add('can', { x: m.x + m.w / 2, y: m.y + m.h / 2 }, m.surfaceHeight!);
@@ -114,7 +114,7 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
     place('can', 'treehouse-west', -10, 0);
     place('can', 'treehouse-east', 10, 0);
     place('can', 'treehouse-south', 0, 0);
-    if (arena.size === 'medium') {
+    if (arena.size === 'large') {
       place('can', 'treehouse-north', -76, 8);
       place('can', 'treehouse-north', 76, 8);
     } else {
@@ -125,13 +125,13 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
 
   if (arena.id !== 'kitchen') return [];
   place('pan', 'island', 5, 45);
-  const medium = arena.size === 'medium';
-  place('pan', 'dining-table', 0, medium ? 16 : -18);
-  const spread = medium ? 120 : 108;
-  const front = medium ? 48 : 40;
+  const large = arena.size === 'large';
+  place('pan', 'dining-table', 0, large ? 16 : -18);
+  const spread = large ? 120 : 108;
+  const front = large ? 48 : 40;
   place('plate', 'dining-table', -spread, front);
   place('bowl', 'dining-table', spread, front);
-  if (medium) {
+  if (large) {
     place('plate', 'dining-table', 0, -62);
     place('bowl', 'island', -60, -55);
   }
