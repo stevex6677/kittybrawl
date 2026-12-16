@@ -99,17 +99,22 @@ export class Hud {
     const teamMode = this.engine.isTeamMode();
     const sig =
       (teamMode ? `T${this.engine.teamWins.join(':')}|` : '') +
-      players.map((p) => `${p.id}:${p.wins}:${p.hp > 0 ? 1 : 0}`).join('|');
+      players
+        .map((p) => `${p.id}:${p.wins}:${p.hp > 0 ? 1 : p.revivedById !== null ? 2 : 0}`)
+        .join('|');
     if (sig === this.lastScoreSig) return;
     this.lastScoreSig = sig;
 
     if (teamMode) {
-      // Team Battle: RED n : n BLUE with a pip per cat (dimmed when KO'd)
+      // Team Battle: RED n : n BLUE with a pip per cat (dimmed when KO'd, pulsing gold while being revived)
       this.scoreHost.classList.remove('multi');
       const pips = (team: 0 | 1) =>
         players
           .filter((p) => p.team === team)
-          .map((p) => `<i class="hud-team-pip${p.hp > 0 ? '' : ' ko'}" style="--pc:${p.color}"></i>`)
+          .map((p) => {
+            const cls = p.hp > 0 ? '' : p.revivedById !== null ? ' ko reviving' : ' ko';
+            return `<i class="hud-team-pip${cls}" style="--pc:${p.color}"></i>`;
+          })
           .join('');
       const [red, blue] = this.engine.teamWins;
       this.scoreHost.innerHTML = `

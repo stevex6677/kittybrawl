@@ -300,12 +300,17 @@ export class SoundEffects implements SoundHooks {
   /** Play a sample, or run the code-made fallback (with stereo panning & volume) if unavailable. */
   private playOr(key: string, opts: PlayOptions, fallback: (ctx: AudioContext, out: AudioNode) => void): void {
     if (this.play(key, opts)) return;
+    this.playSynth(opts, fallback);
+  }
+
+  /** Run a synthesized SFX with stereo panning & volume routing. */
+  private playSynth(opts: PlayOptions, fn: (ctx: AudioContext, out: AudioNode) => void): void {
     const ctx = this.ctx;
     if (!ctx || this._muted) return;
     const dest = this.groups[opts.group ?? 'sfx'];
     const vol = opts.volume ?? 1;
     if (opts.x === undefined && vol === 1) {
-      fallback(ctx, dest);
+      fn(ctx, dest);
       return;
     }
     const gain = ctx.createGain();
@@ -318,7 +323,7 @@ export class SoundEffects implements SoundHooks {
       tail = pan;
     }
     tail.connect(dest);
-    fallback(ctx, gain);
+    fn(ctx, gain);
     window.setTimeout(() => {
       try {
         tail.disconnect();
@@ -793,6 +798,36 @@ export class SoundEffects implements SoundHooks {
   public onHealFinish = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/heal-finish', { x: ev.x, volume: 0.78 }, synth.healFinish);
+  };
+
+  public onReviveStart = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playSynth({ x: ev.x, volume: 0.78 }, synth.reviveStart);
+  };
+
+  public onReviveTick = (ev: SoundEvent, progress: number): void => {
+    if (!this.ensureContext()) return;
+    const playedSample = this.play('sfx/combat/heal-lick', {
+      x: ev.x,
+      volume: 0.4,
+      rate: 0.94 + progress * 0.16,
+      jitter: 0.04,
+    });
+    this.playSynth({ x: ev.x, volume: 0.76 }, (c, o) =>
+      synth.reviveTick(c, o, progress, !playedSample)
+    );
+  };
+
+  public onReviveInterrupt = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playSynth({ x: ev.x, volume: 0.85 }, synth.reviveInterrupt);
+  };
+
+  public onReviveComplete = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playSynth({ x: ev.x, volume: 0.92 }, synth.reviveComplete);
+    this.catVoice(ev, 'win', 0.4, 0.08);
+    this.duck(3.5, 0.45);
   };
 
   public onSkillStart = (ev: SoundEvent): void => {

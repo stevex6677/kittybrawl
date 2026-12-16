@@ -285,9 +285,9 @@ export class ObliqueOrthoCameraRig {
       let maxBaseTopHeight = 96;
       let maxFullTopHeight = 96;
 
-      // In 3+ player brawls, exclude eliminated cats from framing bounds so surviving cats stay centered
+      // In 3+ player brawls, exclude eliminated cats from framing bounds (unless being revived) so active cats stay centered
       const livingPlayers =
-        players.length > 2 ? players.filter((p) => p.hp > 0) : players;
+        players.length > 2 ? players.filter((p) => p.hp > 0 || p.revivedById !== null) : players;
       const framingPlayers = livingPlayers.length > 0 ? livingPlayers : players;
       const trackedCats: readonly PlayerState[] =
         extraCats && extraCats.length > 0 ? [...framingPlayers, ...extraCats] : framingPlayers;

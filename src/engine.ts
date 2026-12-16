@@ -217,6 +217,14 @@ export interface SoundHooks {
   onMegaBlast?: (ev: SoundEvent) => void;
   onHealLick?: (ev: SoundEvent) => void;
   onHealFinish?: (ev: SoundEvent) => void;
+  /** Teammate began licking a downed ally to revive them */
+  onReviveStart?: (ev: SoundEvent) => void;
+  /** Rhythmic lick + rising harmonic chime while reviving (`progress` in 0..1) */
+  onReviveTick?: (ev: SoundEvent, progress: number) => void;
+  /** An enemy attack interrupted an active teammate revive */
+  onReviveInterrupt?: (ev: SoundEvent) => void;
+  /** Downed teammate finished reviving and hopped back into the fight */
+  onReviveComplete?: (ev: SoundEvent) => void;
   onShieldBlock?: (ev: SoundEvent) => void;
   /** A cat unleashed its skill */
   onSkillStart?: (ev: SoundEvent) => void;
@@ -546,6 +554,26 @@ const ALLY_GROOM_BREAK_RANGE = 112;
 const ALLY_GROOM_HALF_ANGLE = (65 * Math.PI) / 180;
 /** Max vertical elevation difference (px) allowed when licking a teammate */
 const ALLY_GROOM_MAX_Z_DIFF = 38;
+/** Seconds of uninterrupted licking required to revive a downed teammate in 2v2 (team size <= 2) */
+export const REVIVE_DURATION_2V2 = 6;
+/** Seconds of uninterrupted licking required to revive a downed teammate in 3v3+ (team size >= 3) */
+export const REVIVE_DURATION_LARGE = 8;
+/** Max center-to-center distance (px) to auto-start licking a downed teammate */
+export const REVIVE_TRIGGER_RANGE = 82;
+/** Slightly wider break distance (px) while already reviving a downed teammate */
+const REVIVE_BREAK_RANGE = 106;
+/** Ideal cozy side-by-side licking distance (px) from the downed teammate */
+const REVIVE_SPOT_DIST = 46;
+/** Max vertical elevation difference (px) allowed when reviving a downed teammate */
+const REVIVE_MAX_Z_DIFF = 38;
+/** Entry grace (s) so residual approach stick input doesn't immediately cancel revive */
+const REVIVE_ENTRY_GRACE = 0.35;
+/** Lockout (s) after being interrupted by an attack before auto-revive can re-engage */
+const REVIVE_INTERRUPT_COOLDOWN = 0.85;
+/** Short lockout (s) after voluntarily walking away from a downed teammate */
+const REVIVE_CANCEL_COOLDOWN = 0.45;
+/** HP & Energy fraction restored upon completing a teammate revive */
+export const REVIVE_RESTORE_FRAC = 0.5;
 
 /** Per-cast scheduler for Milky's Hairball Storm */
 interface HairballStormState {
@@ -893,6 +921,18 @@ export class GameEngine {
       healParticleTimer: 0,
       healNoticeCooldown: 0,
       pawHoldTimer: 0,
+      reviveTargetId: null,
+      reviveProgress: 0,
+      revivedById: null,
+      revivePhase: 0,
+      reviveGraceTimer: 0,
+      reviveCooldownTimer: 0,
+      reviveSoundTimer: 0,
+      reviveParticleTimer: 0,
+      reviveInterruptFlashTimer: 0,
+      reviveCompleteFlashTimer: 0,
+      reviveInterruptCount: 0,
+      reviveCompleteCount: 0,
       kitchenItem: null,
       itemFollowThrough: 0,
       skillMeter: 0,
@@ -1118,6 +1158,13 @@ export class GameEngine {
       this.koAnnounced[id] = false;
     }
     p.hp = clamped;
+    if (clamped > 0) {
+      this.koAnnounced[id] = false;
+      this.clearReviveOnDowned(p);
+    }
+    if (clamped <= 0) {
+      this.interruptRevive(p, false);
+    }
     if (clamped <= 0 || (clamped >= p.maxHp && p.healTargetId === null)) {
       this.stopHealing(p);
     }
@@ -2395,6 +2442,8 @@ export class GameEngine {
           p.meleePhaseTimer = 0;
           p.isEating = false;
           this.stopHealing(p);
+          this.interruptRevive(p, true);
+          this.clearReviveOnDowned(p);
           p.bunnyGrabbedBy = null;
           p.laserHookedBy = null;
           p.vel.x = 0;
@@ -2415,6 +2464,8 @@ export class GameEngine {
       if (aliveTeams.size <= 1) {
         for (const p of this.players) {
           if (p.skillActive) this.endSkill(p);
+          if (p.reviveTargetId !== null) this.interruptRevive(p, false);
+          this.clearReviveOnDowned(p);
         }
         if (alivePlayers.length > 0) {
           const team = alivePlayers[0].team as TeamId;
@@ -2776,6 +2827,21 @@ export class GameEngine {
       p.skillChargeTimer = 0;
       p.skillPending = false;
       p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
+      p.reviveInterruptFlashTimer = Math.max(0, p.reviveInterruptFlashTimer - dt);
+      p.reviveCompleteFlashTimer = Math.max(0, p.reviveCompleteFlashTimer - dt);
+      p.reviveCooldownTimer = Math.max(0, p.reviveCooldownTimer - dt);
+      if (p.reviveTargetId !== null) {
+        this.interruptRevive(p, false);
+      }
+      if (p.revivedById !== null) {
+        const reviver = this.players[p.revivedById];
+        if (!reviver || reviver.hp <= 0 || reviver.reviveTargetId !== p.id || this.winnerId !== null) {
+          p.revivedById = null;
+          p.reviveProgress = 0;
+        }
+      } else if (p.reviveProgress > 0) {
+        p.reviveProgress = 0;
+      }
       if (this.arena.waterpark && p.waterpark?.fellInWater) {
         this.advanceWaterParkKoFall(p, dt);
         return;
@@ -2917,6 +2983,12 @@ export class GameEngine {
     p.healSoundTimer = Math.max(0, p.healSoundTimer - dt);
     p.healParticleTimer = Math.max(0, p.healParticleTimer - dt);
     p.healNoticeCooldown = Math.max(0, p.healNoticeCooldown - dt);
+    p.reviveGraceTimer = Math.max(0, p.reviveGraceTimer - dt);
+    p.reviveCooldownTimer = Math.max(0, p.reviveCooldownTimer - dt);
+    p.reviveSoundTimer = Math.max(0, p.reviveSoundTimer - dt);
+    p.reviveParticleTimer = Math.max(0, p.reviveParticleTimer - dt);
+    p.reviveInterruptFlashTimer = Math.max(0, p.reviveInterruptFlashTimer - dt);
+    p.reviveCompleteFlashTimer = Math.max(0, p.reviveCompleteFlashTimer - dt);
     p.hairballImmuneTimer = Math.max(0, p.hairballImmuneTimer - dt);
     p.hairballSlowTimer = Math.max(0, p.hairballSlowTimer - dt);
     p.hairballHatTimer = Math.max(0, p.hairballHatTimer - dt);
@@ -2985,21 +3057,31 @@ export class GameEngine {
     const skill = this.updateSkill(p, frame, dt);
     const casting = skill.casting;
 
-    // Hold Paw = lick: eat a nearby treat / feeder bowl, otherwise groom-heal with a Healing Pack
+    // Hold Paw = lick: eat a nearby treat / feeder bowl, otherwise groom-heal with a Healing Pack.
+    // Walking near a downed teammate automatically licks to revive them over 10 seconds!
     let isHealing = false;
+    let isReviving = false;
     let eatingTarget: ReturnType<GameEngine['resolvePlayerEating']> = null;
-    if (casting) {
+    if (casting || grabbed) {
       this.stopHealing(p);
+      if (p.reviveTargetId !== null) this.interruptRevive(p, grabbed);
       p.isEating = false;
       p.eatingTreatId = null;
       p.eatingFeeder = false;
+    } else if (p.reviveTargetId !== null) {
+      isReviving = this.resolvePlayerRevive(p, frame, dt);
+      if (!isReviving) {
+        eatingTarget = this.resolvePlayerEating(p, frame, dt);
+        if (!eatingTarget) isHealing = this.resolvePlayerHealing(p, frame, dt);
+      }
     } else if (p.isHealing) {
       isHealing = this.resolvePlayerHealing(p, frame, dt);
     } else {
       eatingTarget = this.resolvePlayerEating(p, frame, dt);
       if (!eatingTarget) isHealing = this.resolvePlayerHealing(p, frame, dt);
+      if (!eatingTarget && !isHealing) isReviving = this.resolvePlayerRevive(p, frame, dt);
     }
-    const locked = isHealing || casting || grabbed || p.kitchenItem?.state === 'windup';
+    const locked = isHealing || isReviving || casting || grabbed || p.kitchenItem?.state === 'windup';
     // Linear Energy drain over time when alive and not actively eating
     if (!eatingTarget && this.config.energyDrainMinutes > 0) {
       const drainPerSec = MAX_ENERGY / (this.config.energyDrainMinutes * 60);
@@ -3441,7 +3523,7 @@ export class GameEngine {
       p.dashTimer = 0;
       p.vel.x = finishLeap ? p.jumpAirVel.x : 0;
       p.vel.y = finishLeap ? p.jumpAirVel.y : 0;
-    } else if (isHealing || throwingDish || throwLocked || emptySpringHold || spring === 'aim' || spring === 'throw' || spring === 'pack') {
+    } else if (isHealing || isReviving || throwingDish || throwLocked || emptySpringHold || spring === 'aim' || spring === 'throw' || spring === 'pack') {
       // Aim, grooming and the post-throw grace stop voluntary movement, never external knockback.
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
@@ -4555,7 +4637,8 @@ export class GameEngine {
         !p.skillActive &&
         p.bunnyGrabbedBy === null &&
         !p.isEating &&
-        !p.isHealing;
+        !p.isHealing &&
+        p.reviveTargetId === null;
 
       for (const tunnel of this.arena.tunnels) {
         const aZ = tunnel.aZ ?? 0;
@@ -4994,6 +5077,380 @@ export class GameEngine {
     }
 
     return p.isHealing;
+  }
+
+  /** Clears revive-target bookkeeping on a downed cat without firing an interrupt event. */
+  private clearReviveOnDowned(ally: PlayerState): void {
+    if (ally.revivedById !== null) {
+      const reviver = this.players[ally.revivedById];
+      if (reviver && reviver.reviveTargetId === ally.id) {
+        reviver.reviveTargetId = null;
+        reviver.reviveGraceTimer = 0;
+      }
+    }
+    ally.revivedById = null;
+    ally.reviveProgress = 0;
+  }
+
+  /**
+   * Stops an active teammate revive.
+   * When `attacked` is true (enemy hit/bump/pee/grab/hook), resets progress to 0, plays
+   * interrupt audio + shattered-aura flash, and enforces a short lockout before re-engaging.
+   */
+  private interruptRevive(reviver: PlayerState, attacked: boolean): void {
+    if (reviver.reviveTargetId === null) return;
+    const ally = this.players[reviver.reviveTargetId];
+    const hadProgress = Boolean(ally && ally.reviveProgress > 0.01);
+    if (ally) {
+      if (ally.revivedById === reviver.id) {
+        ally.revivedById = null;
+      }
+      ally.reviveProgress = 0;
+      if (attacked && hadProgress) {
+        ally.reviveInterruptFlashTimer = 0.65;
+        ally.reviveInterruptCount += 1;
+      }
+    }
+    reviver.reviveTargetId = null;
+    reviver.reviveGraceTimer = 0;
+    reviver.reviveCooldownTimer = Math.max(
+      reviver.reviveCooldownTimer,
+      attacked ? REVIVE_INTERRUPT_COOLDOWN : REVIVE_CANCEL_COOLDOWN
+    );
+    if (attacked && hadProgress) {
+      reviver.reviveInterruptCount += 1;
+      const fxPos = ally ? ally.pos : reviver.pos;
+      const fxZ = ally ? ally.z : reviver.z;
+      this.sounds.onReviveInterrupt?.(this.soundAt(fxPos, reviver));
+      this.spawnBurstParticles(fxPos, '#ff6b6b', 12, 180, fxZ + 14);
+      this.spawnBurstParticles(fxPos, '#ffd166', 8, 130, fxZ + 16);
+    }
+  }
+
+  /** Checks whether `ally` is a downed teammate that `reviver` can lick to revive. */
+  private isValidReviveTarget(
+    reviver: PlayerState,
+    ally: PlayerState,
+    maxRange: number
+  ): boolean {
+    if (!this.isTeamMode() || this.winnerId !== null) return false;
+    if (ally.id === reviver.id || this.areEnemies(reviver, ally)) return false;
+    if (ally.hp > 0) return false;
+    if (ally.waterpark?.fellInWater) return false;
+    if (ally.revivedById !== null && ally.revivedById !== reviver.id) {
+      const other = this.players[ally.revivedById];
+      if (other && other.hp > 0 && other.reviveTargetId === ally.id) return false;
+    }
+    if (Math.abs(ally.z - reviver.z) > REVIVE_MAX_Z_DIFF) return false;
+    const d = Math.hypot(ally.pos.x - reviver.pos.x, ally.pos.y - reviver.pos.y);
+    if (d > maxRange) return false;
+    if (
+      this.arena.obstacles.some(
+        (obs) => !obs.jumpable && segmentIntersectsRect(reviver.pos, ally.pos, obs)
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  /** Finds the closest revivable downed teammate within `REVIVE_TRIGGER_RANGE`. */
+  private findReviveTarget(reviver: PlayerState): PlayerState | null {
+    if (!this.isTeamMode() || this.winnerId !== null) return null;
+    let best: PlayerState | null = null;
+    let bestDistSq = Infinity;
+    for (const ally of this.players) {
+      if (!this.isValidReviveTarget(reviver, ally, REVIVE_TRIGGER_RANGE)) continue;
+      const dx = ally.pos.x - reviver.pos.x;
+      const dy = ally.pos.y - reviver.pos.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        best = ally;
+      }
+    }
+    return best;
+  }
+
+  /** Returns the revive channel duration (s): 6s for 2v2 (team size <= 2), 8s for 3v3+ (team size >= 3). */
+  public reviveDurationFor(ally: PlayerState): number {
+    if (ally.team === null) return REVIVE_DURATION_2V2;
+    let teamSize = 0;
+    for (const m of this.players) {
+      if (m.team === ally.team) teamSize++;
+    }
+    return teamSize <= 2 ? REVIVE_DURATION_2V2 : REVIVE_DURATION_LARGE;
+  }
+
+  /** Finishes a revive: restores downed teammate at 50% HP & 50% Energy! */
+  private completeTeammateRevive(reviver: PlayerState, ally: PlayerState): void {
+    ally.hp = ally.maxHp * REVIVE_RESTORE_FRAC;
+    ally.energy = ally.maxEnergy * REVIVE_RESTORE_FRAC;
+    this.koAnnounced[ally.id] = false;
+
+    if (ally.bath) ally.bath = bathState();
+    if (ally.backyard) ally.backyard = backyardWetState();
+    if (ally.snowBackyard) ally.snowBackyard = snowBackyardState();
+    if (ally.waterpark) {
+      ally.waterpark.wet = 0;
+      ally.waterpark.wetRemaining = 0;
+      ally.waterpark.killedBy = undefined;
+    }
+
+    ally.revivedById = null;
+    ally.reviveProgress = 0;
+    ally.reviveCompleteFlashTimer = 1.45;
+    ally.reviveCompleteCount += 1;
+    ally.invulnTimer = Math.max(ally.invulnTimer, 0.75);
+    ally.hurtFlashTimer = 0;
+    ally.hitstunTimer = 0;
+    ally.meleePhase = 'idle';
+    ally.meleePhaseTimer = 0;
+    ally.jumpPhase = 'grounded';
+    ally.vz = 0;
+    ally.z = ally.groundZ;
+    ally.vel.x = 0;
+    ally.vel.y = 0;
+    ally.selfVel.x = 0;
+    ally.selfVel.y = 0;
+    ally.knockbackVel.x = 0;
+    ally.knockbackVel.y = 0;
+    ally.reversedTimer = 0;
+    ally.hairballSlowTimer = 0;
+    ally.peeSoakTimer = 0;
+    ally.laserDazeTimer = 0;
+    ally.laserHookedBy = null;
+    ally.bunnyGrabbedBy = null;
+
+    reviver.reviveTargetId = null;
+    reviver.reviveGraceTimer = 0;
+    reviver.reviveSoundTimer = 0;
+    reviver.reviveParticleTimer = 0;
+
+    this.sounds.onReviveComplete?.(this.soundAt(ally.pos, ally));
+    this.spawnBurstParticles(ally.pos, '#fde047', 16, 210, ally.z + 18);
+    this.spawnBurstParticles(ally.pos, '#6ee7b7', 14, 175, ally.z + 20);
+    this.spawnBurstParticles(ally.pos, '#ffffff', 10, 145, ally.z + 24);
+  }
+
+  /**
+   * Resolves automatic teammate revival:
+   * - Walking near a downed teammate automatically triggers affectionate licking (no button hold needed).
+   * - Continuous licking (6s in 2v2, 8s in 3v3+) revives the teammate with 50% HP and 50% Energy.
+   * - Any attack on the reviving cat immediately interrupts the revive and resets progress.
+   * - Deliberately moving away or pressing an action button (Jump/Dash/Attack) lets the player abort freely.
+   */
+  private resolvePlayerRevive(
+    p: PlayerState,
+    frame: PlayerControlFrame,
+    dt: number
+  ): boolean {
+    if (!this.isTeamMode() || this.winnerId !== null) {
+      if (p.reviveTargetId !== null) this.interruptRevive(p, false);
+      return false;
+    }
+
+    const grounded =
+      p.jumpPhase !== 'crouch' &&
+      p.jumpPhase !== 'airborne' &&
+      Math.abs(p.z - p.groundZ) <= 6;
+
+    const wantsAction =
+      Boolean(frame.jumpPressed) ||
+      Boolean(frame.dashPressed) ||
+      p.dashTimer > 0 ||
+      frame.meleePressed ||
+      frame.dartPressed ||
+      p.meleePhase !== 'idle' ||
+      p.springHoldTime > 0 ||
+      p.kitchenItem?.state === 'windup';
+
+    const moveVec = frame.directMoveVector ?? null;
+    const hasMoveInput =
+      Boolean(moveVec) ||
+      frame.moveTaps > 0 ||
+      (frame.gestureMoveSpeed !== undefined && frame.gestureMoveSpeed > 20) ||
+      (frame.gestureSpeedRatio !== undefined && frame.gestureSpeedRatio > 0.12);
+
+    if (p.reviveTargetId !== null) {
+      const ally = this.players[p.reviveTargetId];
+      // Taking any damage / hitstun interrupts the revive!
+      if (p.hp <= 0 || p.hurtFlashTimer > 0.04 || p.hitstunTimer > 0) {
+        this.interruptRevive(p, true);
+        return false;
+      }
+      if (
+        !grounded ||
+        wantsAction ||
+        !ally ||
+        !this.isValidReviveTarget(p, ally, REVIVE_BREAK_RANGE)
+      ) {
+        this.interruptRevive(p, false);
+        return false;
+      }
+
+      // Allow deliberate movement away from the teammate after the brief entry grace
+      if (p.reviveGraceTimer <= 0 && hasMoveInput) {
+        let pushingTowardAlly = false;
+        if (moveVec && frame.moveTaps === 0) {
+          const dx = ally.pos.x - p.pos.x;
+          const dy = ally.pos.y - p.pos.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 1) {
+            const dot = (moveVec.x * dx + moveVec.y * dy) / d;
+            pushingTowardAlly = dot > 0.35;
+          } else {
+            pushingTowardAlly = true;
+          }
+        }
+        if (!pushingTowardAlly) {
+          this.interruptRevive(p, false);
+          return false;
+        }
+      }
+    } else {
+      if (
+        p.hp <= 0 ||
+        !grounded ||
+        wantsAction ||
+        p.reviveCooldownTimer > 0 ||
+        p.hurtFlashTimer > 0.04 ||
+        p.hitstunTimer > 0 ||
+        p.waterpark?.kayakId !== null && p.waterpark !== undefined
+      ) {
+        return false;
+      }
+
+      const ally = this.findReviveTarget(p);
+      if (!ally) return false;
+
+      const dx = ally.pos.x - p.pos.x;
+      const dy = ally.pos.y - p.pos.y;
+      const d = Math.hypot(dx, dy);
+
+      // Auto-trigger when stopped near the downed teammate, OR walking right up toward them (<= 62px)
+      let shouldEngage = !hasMoveInput;
+      if (!shouldEngage && moveVec && d <= 62) {
+        const dot = d > 1 ? (moveVec.x * dx + moveVec.y * dy) / d : 1;
+        shouldEngage = dot > 0.2;
+      }
+      if (!shouldEngage) return false;
+
+      // Begin automatic teammate revival!
+      p.reviveTargetId = ally.id;
+      ally.revivedById = p.id;
+      ally.reviveProgress = Math.max(0, ally.reviveProgress);
+      p.reviveGraceTimer = REVIVE_ENTRY_GRACE;
+      p.revivePhase = 0;
+      p.reviveSoundTimer = 0.24;
+      p.reviveParticleTimer = 0.05;
+      p.isEating = false;
+      p.eatingTreatId = null;
+      p.eatingFeeder = false;
+      p.eatingCan = false;
+      this.stopHealing(p);
+      this.sounds.onReviveStart?.(this.soundAt(ally.pos, p));
+    }
+
+    const ally = p.reviveTargetId !== null ? this.players[p.reviveTargetId] : null;
+    if (!ally) {
+      this.interruptRevive(p, false);
+      return false;
+    }
+
+    // Smoothly turn toward the sleeping teammate and settle at a cozy side-by-side licking distance
+    const dx = ally.pos.x - p.pos.x;
+    const dy = ally.pos.y - p.pos.y;
+    const distToAlly = Math.hypot(dx, dy);
+    if (distToAlly > 1) {
+      const targetAngle = Math.atan2(dy, dx);
+      const diff = normalizeAngle(targetAngle - p.facingAngle);
+      p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, dt * 16));
+    }
+    if (distToAlly < 34 || distToAlly > 54) {
+      const dirX = distToAlly > 0.5 ? dx / distToAlly : Math.cos(p.facingAngle);
+      const dirY = distToAlly > 0.5 ? dy / distToAlly : Math.sin(p.facingAngle);
+      const desiredX = ally.pos.x - dirX * REVIVE_SPOT_DIST;
+      const desiredY = ally.pos.y - dirY * REVIVE_SPOT_DIST;
+      const pull = Math.min(1, dt * 8.5);
+      const candX = p.pos.x + (desiredX - p.pos.x) * pull;
+      const candY = p.pos.y + (desiredY - p.pos.y) * pull;
+      if (
+        !outsideArena(this.arena, { x: candX, y: candY }) &&
+        !this.collidesWithSolidObstacle({ x: candX, y: candY }, p.radius, p.z)
+      ) {
+        p.pos.x = candX;
+        p.pos.y = candY;
+      }
+    }
+
+    // Advance revive progress (6s in 2v2, 8s in 3v3+) & cozy licking cadence (~2.7 licks/sec)
+    const reviveDuration = this.reviveDurationFor(ally);
+    ally.revivedById = p.id;
+    ally.reviveProgress = Math.min(1, ally.reviveProgress + dt / reviveDuration);
+    p.revivePhase += dt * 2.7;
+
+    // Rhythmic soothing lick + ascending harmonic chime audio cue
+    if (p.reviveSoundTimer <= 0) {
+      // Gently accelerates slightly from 0.52s -> 0.36s as revival nears completion!
+      p.reviveSoundTimer = 0.52 - ally.reviveProgress * 0.16;
+      this.sounds.onReviveTick?.(this.soundAt(ally.pos, p), ally.reviveProgress);
+    }
+
+    // Soft rising mint-to-golden life sparkles flowing from reviver to downed teammate
+    if (p.reviveParticleTimer <= 0) {
+      p.reviveParticleTimer = 0.14 - ally.reviveProgress * 0.05;
+      const prog = ally.reviveProgress;
+      const palette =
+        prog < 0.4
+          ? ['#6ee7b7', '#a7f3d0', '#fbcfe8']
+          : prog < 0.8
+            ? ['#fde047', '#fbbf24', '#6ee7b7']
+            : ['#ffffff', '#fef08a', '#fde047'];
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 12 + Math.random() * 20;
+      this.particles.push({
+        pos: {
+          x: ally.pos.x + Math.cos(ang) * rad,
+          y: ally.pos.y + Math.sin(ang) * rad,
+        },
+        z: ally.z + 8 + Math.random() * (14 + prog * 18),
+        vel: {
+          x: Math.cos(ang) * 14 + (Math.random() - 0.5) * 14,
+          y: Math.sin(ang) * 14 + (Math.random() - 0.5) * 14,
+        },
+        radius: 2.3 + Math.random() * (1.8 + prog * 1.1),
+        color: palette[Math.floor(Math.random() * palette.length)],
+        alpha: 0.92,
+        timer: 0,
+        duration: 0.45 + Math.random() * 0.25,
+      });
+      // Soft bridging sparkle between the licking cat and the sleeping teammate
+      const mix = 0.3 + Math.random() * 0.45;
+      this.particles.push({
+        pos: {
+          x: p.pos.x + (ally.pos.x - p.pos.x) * mix + (Math.random() - 0.5) * 8,
+          y: p.pos.y + (ally.pos.y - p.pos.y) * mix + (Math.random() - 0.5) * 8,
+        },
+        z: p.z + (ally.z - p.z) * mix + 12 + Math.random() * 8,
+        vel: {
+          x: (ally.pos.x - p.pos.x) * 0.55 + (Math.random() - 0.5) * 12,
+          y: (ally.pos.y - p.pos.y) * 0.55 + (Math.random() - 0.5) * 12,
+        },
+        radius: 2.2 + Math.random() * 1.4,
+        color: prog > 0.5 ? '#fef08a' : '#fbcfe8',
+        alpha: 0.88,
+        timer: 0,
+        duration: 0.34 + Math.random() * 0.16,
+      });
+    }
+
+    if (ally.reviveProgress >= 1) {
+      this.completeTeammateRevive(p, ally);
+      return false;
+    }
+
+    return true;
   }
 
   /**
@@ -7313,6 +7770,9 @@ export class GameEngine {
       fakeState.isEating = false;
       fakeState.isHealing = false;
       fakeState.healTargetId = null;
+      fakeState.reviveTargetId = null;
+      fakeState.revivedById = null;
+      fakeState.reviveProgress = 0;
       if (opp && opp.hp > 0) {
         fakeState.facingAngle = Math.atan2(opp.pos.y - slotPos.pos.y, opp.pos.x - slotPos.pos.x);
       }
@@ -8020,6 +8480,7 @@ export class GameEngine {
     o.laserPounceRest = 0;
     o.laserLostTimer = 0;
     o.laserHookCount += 1;
+    this.interruptRevive(o, true);
     // Drop pending inputs so losing control never counts as a release.
     if (o.meleePhase === 'windup') {
       o.meleePhase = 'idle';
@@ -8441,6 +8902,7 @@ export class GameEngine {
           caught.knockbackVel.y = 0;
           caught.bunnyGrabbedBy = p.id;
           caught.bunnyKickHitAge = 99;
+          this.interruptRevive(caught, true);
 
           const gdx = caught.pos.x - p.pos.x;
           const gdy = caught.pos.y - p.pos.y;
@@ -8792,6 +9254,7 @@ export class GameEngine {
         this.peeStingTimer[p.id] = SCARE_PEE.stingInterval;
         p.hurtFlashTimer = Math.max(p.hurtFlashTimer, 0.07);
         this.stopHealing(p, true);
+        this.interruptRevive(p, true);
         this.spawnBurstParticles(p.pos, '#f3d34a', 5, 110, p.z + 3);
         this.spawnBurstParticles(p.pos, '#fff2a6', 3, 80, p.z + 3);
         this.sounds.onPeeSquelch?.(this.soundAt(p.pos, p));
@@ -8899,6 +9362,7 @@ export class GameEngine {
       }
     }
     this.stopHealing(target, true);
+    this.interruptRevive(target, true);
     target.hurtFlashTimer = 0.16;
     target.vel.x += knockbackX;
     target.vel.y += knockbackY;
@@ -9004,6 +9468,7 @@ export class GameEngine {
             this.roombaBumpCooldown[rider.id][opp.id] = ROOMBA_RIDE.bumpCooldown;
             rider.roombaBumpCount += 1;
             rider.roombaBumpAge = 0;
+            this.interruptRevive(opp, true);
 
             if (!isPlantedNow(opp)) {
               const kbScale =
@@ -11410,6 +11875,12 @@ export class GameEngine {
     p.healSoundTimer = Math.max(0, p.healSoundTimer - dt);
     p.healParticleTimer = Math.max(0, p.healParticleTimer - dt);
     p.healNoticeCooldown = Math.max(0, p.healNoticeCooldown - dt);
+    p.reviveGraceTimer = Math.max(0, p.reviveGraceTimer - dt);
+    p.reviveCooldownTimer = Math.max(0, p.reviveCooldownTimer - dt);
+    p.reviveSoundTimer = Math.max(0, p.reviveSoundTimer - dt);
+    p.reviveParticleTimer = Math.max(0, p.reviveParticleTimer - dt);
+    p.reviveInterruptFlashTimer = Math.max(0, p.reviveInterruptFlashTimer - dt);
+    p.reviveCompleteFlashTimer = Math.max(0, p.reviveCompleteFlashTimer - dt);
     p.fullNoticeCooldown = Math.max(0, p.fullNoticeCooldown - dt);
     p.emptyNoticeCooldown = Math.max(0, p.emptyNoticeCooldown - dt);
     p.pawHoldTimer = frame.meleeHeld ? p.pawHoldTimer + dt : 0;

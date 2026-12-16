@@ -6620,6 +6620,24 @@ body.fe-results .hud {
   box-shadow: none;
 }
 
+.hud-team-pip.ko.reviving {
+  opacity: 0.92;
+  background: #fde047;
+  box-shadow: 0 0 8px #fde047, 0 0 14px rgba(110, 231, 183, 0.85);
+  animation: hud-revive-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes hud-revive-pulse {
+  0%, 100% {
+    transform: scale(0.92);
+    box-shadow: 0 0 6px #6ee7b7;
+  }
+  50% {
+    transform: scale(1.22);
+    box-shadow: 0 0 12px #fde047, 0 0 18px rgba(253, 224, 71, 0.7);
+  }
+}
+
 @media (max-width: 1100px) {
   .fe-teams-board {
     gap: 10px;
