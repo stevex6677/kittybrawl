@@ -135,7 +135,7 @@ import {
   hairballRainEnvelope,
   HISSTERIA,
   isPlantedNow,
-  isPlantedSkill,
+  isSkillImmuneToLaser,
   peePuddleSize,
   ROOMBA_RIDE,
   SCARE_PEE,
@@ -1778,8 +1778,10 @@ export class GameEngine {
    * Piecewise-linear speed & attack multiplier driven by the cat's Energy (0..maxEnergy).
    * At or above 70% Energy => 1.0 (100%, full feel). Below 70% => drops linearly down to
    * energyMinPct / 100 (default 0.40) at 0 Energy, synced with the overhead energy bar reveal.
+   * Momo's Roomba Ride ignores low-Energy penalties for both movement and attack damage.
    */
   public getEnergyStatScale(p: PlayerState): number {
+    if (p.skillActive === 'roomba-ride') return 1;
     const minScale = Math.max(0.1, Math.min(1, this.config.energyMinPct / 100));
     const energyFrac = Math.max(0, Math.min(1, p.energy / Math.max(1, p.maxEnergy)));
     if (energyFrac >= ENERGY_PENALTY_START_FRAC) return 1;
@@ -7207,12 +7209,17 @@ export class GameEngine {
           p.skillDuration = p.skillTimer + BUNNY_KICK.launchTotalDur + BUNNY_KICK.recoverDur;
         }
       }
-      // Jump ends cancellable casts. Aura skills still permit normal jumps.
-      if (!yowl && (isPlantedSkill(p.skillActive) || p.skillActive === 'laser-pointer') && frame.jumpPressed) {
+      // Jump ends long channel casts (Hairball Storm / Laser Pointer) early.
+      // Short planted bursts (Hissteria / Space Heater / Zoomies Yowl) commit to their full animation.
+      const canJumpCancel =
+        p.skillActive === 'hairball-storm' || p.skillActive === 'laser-pointer';
+      if (canJumpCancel && frame.jumpPressed) {
+        const wasStorm = p.skillActive === 'hairball-storm';
         this.endSkill(p);
+        if (wasStorm) p.hitstunTimer = Math.max(p.hitstunTimer, 0.25);
         return consumed;
       }
-      const jump = !bunny && !yowl && !!frame.jumpPressed;
+      const jump = !bunny && !yowl && !isPlantedNow(p) && !!frame.jumpPressed;
       p.skillTimer += dt;
       p.skillHeaveAge += dt;
       if (p.skillActive === 'hairball-storm') this.updateHairballStorm(p, dt);
@@ -7436,7 +7443,7 @@ export class GameEngine {
       st.heaveIdx += 1;
     }
 
-    const opponents = this.players.filter((o) => o.id !== p.id && o.hp > 0);
+    const opponents = this.players.filter((o) => this.areEnemies(p, o) && o.hp > 0);
     if (!st.megaDone && t >= H.megaHeave) {
       st.megaDone = true;
       heave(true, H.megaHeave);
@@ -8605,7 +8612,7 @@ export class GameEngine {
         o.hp <= 0 ||
         o.laserHookedBy !== null ||
         o.laserImmuneTimer > 0 ||
-        o.skillActive !== null ||
+        isSkillImmuneToLaser(o) ||
         o.skillPending ||
         o.bunnyGrabbedBy !== null
       ) {
@@ -8677,11 +8684,19 @@ export class GameEngine {
 
   /**
    * A hooked cat's controls this frame (null = not hooked, use the player's own input):
-   * mash-to-escape, post-crash daze, sprint at the dot, hop furniture after it, wiggle & pounce.
+   * unbreakable red-dot trance, post-crash daze (then wakes up free), sprint at the dot,
+   * hop furniture after it, wiggle & pounce.
    */
-  private updateLaserVictim(p: PlayerState, raw: PlayerControlFrame, dt: number): PlayerControlFrame | null {
+  private updateLaserVictim(p: PlayerState, _raw: PlayerControlFrame, dt: number): PlayerControlFrame | null {
     const L = LASER_POINTER;
     p.laserImmuneTimer = Math.max(0, p.laserImmuneTimer - dt);
+    // Seeing stars after a wall crash (keeps the cat briefly dazed even after snapping out of the trance)
+    if (p.laserDazeTimer > 0) {
+      p.laserDazeTimer = Math.max(0, p.laserDazeTimer - dt);
+      p.laserRunUp = 0;
+      if (p.hp <= 0) return null;
+      return NEUTRAL_FRAME;
+    }
     if (p.laserHookedBy === null) {
       if (p.laserLostTimer <= 0) return null;
       p.laserLostTimer = Math.max(0, p.laserLostTimer - dt);
@@ -8694,16 +8709,6 @@ export class GameEngine {
     if (!hunter || hunter.hp <= 0 || hunter.skillActive !== 'laser-pointer' || p.hp <= 0) {
       this.unhookLaser(p, false);
       return null;
-    }
-
-    // Mash any button to fight it
-    const presses =
-      (raw.dashPressed ? 1 : 0) + (raw.jumpPressed ? 1 : 0) + (raw.meleePressed ? 1 : 0) + (raw.dartPressed ? 1 : 0);
-    p.laserStruggle =
-      Math.max(0, p.laserStruggle - L.struggleDecay * dt) + presses / Math.max(1, this.config.laserStruggleTaps);
-    if (p.laserStruggle >= 1) {
-      this.unhookLaser(p, true);
-      return NEUTRAL_FRAME;
     }
 
     // Chasing the red dot relentlessly exhausts the hooked cat's Energy
@@ -8722,13 +8727,6 @@ export class GameEngine {
           duration: 0.3,
         });
       }
-    }
-
-    // Seeing stars after a crash
-    if (p.laserDazeTimer > 0) {
-      p.laserDazeTimer = Math.max(0, p.laserDazeTimer - dt);
-      p.laserRunUp = 0;
-      return NEUTRAL_FRAME;
     }
 
     const dot = hunter.laserDot;
@@ -8771,6 +8769,11 @@ export class GameEngine {
 
     // Dot up on a wall / solid furniture: no slowing down, just charge straight at it
     if (this.laserDotOnSolid(dot)) return chaseFrame(dir);
+    // Cruising Roomba can't jump or quadruped-pounce; it just drives straight after the dot
+    if (p.skillActive === 'roomba-ride') {
+      const mag = d < L.pounceRange ? Math.max(0, Math.min(1, d / L.pounceRange)) : 1;
+      return chaseFrame({ x: dir.x * mag, y: dir.y * mag }, false);
+    }
     const grounded = p.jumpPhase === 'grounded' || p.jumpPhase === 'land';
     const sameLevel = Math.abs(p.z - hunter.laserDotZ) < 14;
     if (d < L.pounceRange && sameLevel && grounded && p.laserPounceRest <= 0) {
@@ -8800,6 +8803,14 @@ export class GameEngine {
     p.laserPounceT = -1;
     p.laserCrashCount += 1;
     p.hitstunTimer = Math.max(p.hitstunTimer, L.crashDaze);
+    // One solid wall-crash snaps the victim out of the trance once the brief daze ends
+    const remLaser =
+      hunter && hunter.skillActive === 'laser-pointer'
+        ? Math.max(L.immuneTime, hunter.skillDuration - hunter.skillTimer + 0.1)
+        : L.immuneTime;
+    p.laserHookedBy = null;
+    p.laserStruggle = 0;
+    p.laserImmuneTimer = Math.max(p.laserImmuneTimer, remLaser);
     const hpBefore = p.hp;
     this.damagePlayer(
       p,
@@ -8973,8 +8984,8 @@ export class GameEngine {
     if (p.bunnyKickPhase === 'pounce') {
       const u = Math.min(1, pt / B.pounceDur);
       const target = p.bunnyKickTarget !== null ? this.players[p.bunnyKickTarget] : null;
-      // Track live target during the first 70% of the pounce, then commit so a sharp Dash/Jump can dodge
-      if (target && target.hp > 0 && u < 0.7) {
+      // Track live target only during early liftoff (first 20%), then commit ballistically so a Dash can dodge
+      if (target && target.hp > 0 && u < 0.2) {
         const blocked = this.arena.obstacles.some(
           (obs) => !obs.jumpable && segmentIntersectsRect(st.startPos, target.pos, obs)
         );
@@ -8985,7 +8996,8 @@ export class GameEngine {
         }
       }
 
-      const ease = 1 - (1 - u) * (1 - u) * 0.35;
+      // Smooth ease-out from 0 -> 1 across the pounce (avoids an instant frame-1 snap)
+      const ease = 1 - (1 - u) * (1 - u);
       const nextPos = this.clampOutsideSolid(
         {
           x: st.startPos.x + (st.aimPos.x - st.startPos.x) * ease,
@@ -9002,8 +9014,8 @@ export class GameEngine {
       const baseZ = st.startZ + (st.aimZ - st.startZ) * u;
       p.z = baseZ + 4 * u * (1 - u) * (peakZ - Math.max(st.startZ, st.aimZ) * 0.5 - baseZ * 0.5);
 
-      // Check grab once near the target (after 55% flight) or on landing
-      if (u >= 0.55) {
+      // Check grab upon arrival (u >= 0.85) so a well-timed Dash after liftoff cleanly evades
+      if (u >= 0.85) {
         let caught: PlayerState | null = null;
         if (target && target.hp > 0 && target.bunnyGrabbedBy === null && !target.skillPending) {
           const d = Math.hypot(target.pos.x - p.pos.x, target.pos.y - p.pos.y);

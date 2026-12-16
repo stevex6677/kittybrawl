@@ -296,7 +296,6 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'laserDotSpeed', label: 'Red Dot Speed', min: 200, max: 900, step: 10, unit: ' px/s' },
       { key: 'laserCrashDamage', label: 'Laser Wall-Crash Damage', min: 0, max: 40, step: 1 },
       { key: 'laserEnergyDrainRate', label: 'Laser Chase Energy Drain', min: 0, max: 50, step: 1, unit: ' /s' },
-      { key: 'laserStruggleTaps', label: 'Presses to Mash Free', min: 2, max: 30, step: 1 },
       { key: 'bunnyKickRange', label: 'Bunny Kick Pounce Range', min: 120, max: 420, step: 10, unit: ' px' },
       { key: 'bunnyKickDamage', label: 'Bunny Kick Total Damage', min: 10, max: 70, step: 2, unit: ' HP' },
       { key: 'bunnyKickDuration', label: 'Bunny Kick Flurry Duration', min: 0.6, max: 2.5, step: 0.05, unit: ' s' },
