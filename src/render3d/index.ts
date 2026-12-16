@@ -521,7 +521,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       const gentleZoom = 0.88;
       const leanFrac = 0.28;
       const fullX = engine.arena.width * 0.5;
-      const fullZ = engine.arena.height * 0.485;
+      const fullZ = engine.arena.height * 0.525;
       const leanPos = (p: { pos: { x: number; y: number } }) => ({
         x: THREE.MathUtils.lerp(fullX, p.pos.x, leanFrac),
         z: THREE.MathUtils.lerp(fullZ, p.pos.y, leanFrac),

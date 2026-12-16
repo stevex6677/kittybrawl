@@ -34,9 +34,9 @@ const FOV_DEG = 26;
 const PITCH_DEG = 46.5;
 const LOOK_CENTER_Y = 10;
 const MARGIN_TOP = 0.985;
-const MARGIN_BOT = 0.975;
+const MARGIN_BOT = 0.98;
 const MARGIN_SIDE = 0.985;
-const SIDE_OUTER_PAD = RUNOFF + 20;
+const SIDE_OUTER_PAD = 28;
 
 const MAX_LOOK_AHEAD_UNITS = 55;
 const ZOOM_IN_HOLD_SEC = 0.2;
@@ -144,14 +144,26 @@ export class ObliqueOrthoCameraRig {
     const kBot = MARGIN_BOT * tanHalfV;
     const kSide = MARGIN_SIDE * tanHalfH;
 
-    // --- 1. Full-arena reference framing (area_max, matches fixed camera exactly) ---
-    const southPad = arena.id === 'kitchen' ? RUNOFF : 6;
+    // --- 1. Full-arena reference framing (area_max, tightly frames the playable field) ---
+    const southPad = arena.id === 'kitchen' ? 36 : 4;
     const fullCenterX = arena.width * 0.5;
     const centerY = LOOK_CENTER_Y;
-    const fullCenterZ = arena.height * 0.485;
 
-    const topBackdropY = 232;
+    const topBackdropY = 212;
     const topBackdropZ = 28;
+    const botFloorZ = arena.height + southPad;
+    // Analytically balance fullCenterZ so the north backdrop and south edge reach the viewport
+    // bounds simultaneously, minimizing wasted top/bottom margin on every map size.
+    const aTop =
+      ((topBackdropY - centerY) * cosP - topBackdropZ * sinP) / kTop +
+      (topBackdropY - centerY) * sinP +
+      topBackdropZ * cosP;
+    const aBot =
+      (centerY * cosP + botFloorZ * sinP) / kBot -
+      centerY * sinP +
+      botFloorZ * cosP;
+    const fullCenterZ = (aBot - aTop) / (sinP / kTop + sinP / kBot);
+
     const dYTopFull = topBackdropY - centerY;
     const dZTopFull = topBackdropZ - fullCenterZ;
     const vyTopFull = dYTopFull * cosP - dZTopFull * sinP;
@@ -159,7 +171,7 @@ export class ObliqueOrthoCameraRig {
     const distTopFull = vyTopFull / kTop + depthOffTopFull;
 
     const dYBotFull = -centerY;
-    const dZBotFull = arena.height + southPad - fullCenterZ;
+    const dZBotFull = botFloorZ - fullCenterZ;
     const vyBotFull = Math.abs(dYBotFull * cosP - dZBotFull * sinP);
     const depthOffBotFull = dYBotFull * sinP + dZBotFull * cosP;
     const distBotFull = vyBotFull / kBot + depthOffBotFull;
