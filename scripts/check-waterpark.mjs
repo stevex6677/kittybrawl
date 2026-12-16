@@ -23,19 +23,19 @@ try {
   const baseWp = ARENA_MAPS.find((a) => a.id === 'waterpark');
   assert.ok(baseWp, 'Water Park arena registered in ARENA_MAPS');
   const variants = getArenaVariants(baseWp);
-  assert.equal(variants.length, 2, 'Water Park has small and medium variants');
+  assert.equal(variants.length, 2, 'Water Park has small and large variants');
 
   // Verify expanded open-sea areas:
-  // Small area == other arenas' Medium area (2x base); Medium area == 1.5x other arenas' Medium (3x base)
+  // Small area == other arenas' Large area (2x scaled base); Large area == 1.5x other arenas' Large (3x scaled base)
   const refArena = ARENA_MAPS.find((a) => a.id === 'bathroom');
-  const refMed = getArenaVariants(refArena).find((a) => a.size === 'medium');
-  const refMedArea = refMed.width * refMed.height;
+  const refLarge = getArenaVariants(refArena).find((a) => a.size === 'large');
+  const refLargeArea = refLarge.width * refLarge.height;
   const wpSmallArea = variants[0].width * variants[0].height;
-  const wpMedArea = variants[1].width * variants[1].height;
-  assert.ok(Math.abs(wpSmallArea / refMedArea - 1.0) < 0.01, `Water Park small area == other medium area (ratio=${(wpSmallArea / refMedArea).toFixed(3)})`);
-  assert.ok(Math.abs(wpMedArea / refMedArea - 1.5) < 0.01, `Water Park medium area == 1.5x other medium area (ratio=${(wpMedArea / refMedArea).toFixed(3)})`);
+  const wpLargeArea = variants[1].width * variants[1].height;
+  assert.ok(Math.abs(wpSmallArea / refLargeArea - 1.0) < 0.01, `Water Park small area == other large area (ratio=${(wpSmallArea / refLargeArea).toFixed(3)})`);
+  assert.ok(Math.abs(wpLargeArea / refLargeArea - 1.5) < 0.01, `Water Park large area == 1.5x other large area (ratio=${(wpLargeArea / refLargeArea).toFixed(3)})`);
 
-  // 1. Validate terrain & channel widths on Small & Medium
+  // 1. Validate terrain & channel widths on Small & Large
   for (const arena of variants) {
     assert.ok(arena.waterpark, `${arena.size} waterpark config exists`);
     const [d0, d1] = arena.waterpark.docks;
@@ -604,7 +604,7 @@ try {
     eng.setArena('courtyard', 'small');
     assert.equal(eng.kayaks.length, 0);
     assert.equal(eng.players[0].waterpark, undefined);
-    eng.setArena('waterpark', 'medium');
+    eng.setArena('waterpark', 'large');
     assert.equal(eng.kayaks.length, 2);
     assert.ok(eng.players[0].waterpark);
     console.log(`2v2 AI naval battle & stage switching verified (traveled=${cumulativeDist.toFixed(0)}px, shots=${shotsFired})`);

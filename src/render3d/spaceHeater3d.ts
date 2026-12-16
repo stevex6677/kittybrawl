@@ -17,6 +17,10 @@ import { getArenaSurfaceY } from './sceneBase3d';
 
 const MAX_HEATERS = 4;
 const MOTES_PER_HEATER = 12;
+const DISH_TILT_X = -0.34;
+// Local offset (0, 4, 16) in dishTilt space rotated by DISH_TILT_X around X
+const LIGHT_LOCAL_Y = 4 * Math.cos(DISH_TILT_X) - 16 * Math.sin(DISH_TILT_X);
+const LIGHT_LOCAL_Z = 4 * Math.sin(DISH_TILT_X) + 16 * Math.cos(DISH_TILT_X);
 
 function createWarmthZoneMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -318,7 +322,7 @@ export class SpaceHeater3D {
       headPivot.position.set(0, 18.8, 0.2);
 
       const dishTilt = new THREE.Group();
-      dishTilt.rotation.x = -0.34;
+      dishTilt.rotation.x = DISH_TILT_X;
       headPivot.add(dishTilt);
 
       const outerDish = new THREE.Mesh(outerDishGeo, creamMat);
@@ -373,10 +377,12 @@ export class SpaceHeater3D {
       heatCone.frustumCulled = false;
       dishTilt.add(heatCone);
 
-      // Real warm PointLight casting red-orange light onto Didi, allies & living room floor
+      // Real warm PointLight casting red-orange light onto Didi, allies & living room floor.
+      // Attached directly to `this.root` (always visible, intensity=0 when inactive) instead of
+      // the hidden `container`, so toggling a heater never changes Three.js's NUM_POINT_LIGHTS
+      // define and never triggers a full-scene shader recompilation hitch on cast/expiry.
       const pointLight = new THREE.PointLight('#ff5a20', 0, 230, 1.6);
-      pointLight.position.set(0, 4, 16);
-      dishTilt.add(pointLight);
+      this.root.add(pointLight);
 
       propGroup.add(headPivot);
       container.add(propGroup);
@@ -442,10 +448,12 @@ export class SpaceHeater3D {
 
       rig.propGroup.scale.setScalar(scale);
       // Base faces toward the camera/arena along Didi's placement facing angle (Three.js +Z = +Y 2D)
-      rig.propGroup.rotation.y = Math.PI / 2 - h.facingAngle;
+      const baseYaw = Math.PI / 2 - h.facingAngle;
+      rig.propGroup.rotation.y = baseYaw;
 
       // Gentle oscillating sweep just like a real "小太阳" dish space heater!
-      rig.headPivot.rotation.y = Math.sin(h.timer * 1.45) * 0.48 * warmth;
+      const headYaw = Math.sin(h.timer * 1.45) * 0.48 * warmth;
+      rig.headPivot.rotation.y = headYaw;
 
       // Molten cherry-red coil & reflector thermal glow with subtle living pulse
       const pulse = 0.9 + 0.1 * Math.sin(time * 6.5 + h.id);
@@ -453,6 +461,12 @@ export class SpaceHeater3D {
       rig.reflectorMat.emissiveIntensity = 0.65 * warmth * pulse;
       rig.ledMat.emissiveIntensity = 2.4 * warmth;
       // Gentle warm cherry-orange point light: illuminates the floor & fur rim without washing out dark coats
+      const totalYaw = baseYaw + headYaw;
+      rig.pointLight.position.set(
+        h.pos.x + (Math.sin(baseYaw) * 0.2 + Math.sin(totalYaw) * LIGHT_LOCAL_Z) * scale,
+        surfY + (18.8 + LIGHT_LOCAL_Y) * scale,
+        h.pos.y + (Math.cos(baseYaw) * 0.2 + Math.cos(totalYaw) * LIGHT_LOCAL_Z) * scale
+      );
       rig.pointLight.intensity = 65 * warmth * pulse;
       rig.pointLight.distance = Math.max(115, h.radius * 1.35);
 
@@ -487,6 +501,20 @@ export class SpaceHeater3D {
         mote.material.opacity = env * warmth * 0.72;
       }
     }
+  }
+
+  /** Pre-compiles custom heater shaders so the first cast never hitches WebGL. */
+  public prewarm(
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    scene: THREE.Scene
+  ): void {
+    const rig = this.rigs[0];
+    if (!rig) return;
+    const prevVisible = rig.container.visible;
+    rig.container.visible = true;
+    renderer.compile(rig.container, camera, scene);
+    rig.container.visible = prevVisible;
   }
 
   public dispose(): void {

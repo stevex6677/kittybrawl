@@ -7,7 +7,7 @@ import { OcclusionFader } from './occlusionFade';
 import type { GameEngine } from '../engine';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap } from '../types';
-import { LIVING_OPENING, WALL_THICKNESS } from '../arena';
+import { ARENA_LINEAR_SCALE, LIVING_OPENING, WALL_THICKNESS } from '../arena';
 import { BATH } from '../bathroom';
 
 const cream = 0xfff6dc,
@@ -337,7 +337,7 @@ class BathFurniture extends Furniture {
           break;
         }
         case 'bench': {
-          // Sized from the collider (Medium uses a bigger bench)
+          // Sized from the collider (Large uses a bigger bench)
           const sx = o.w / 172,
             sz = o.h / 90;
           for (const dx of [-65, 65]) this.soft(honey, x + dx * sx, 20, z, 18, 40, 78 * sz);
@@ -414,8 +414,8 @@ class BathFurniture extends Furniture {
       bottle(x - 77, 69, z - 68, sky);
       bottle(x - 55, 69, z - 68, lemon, 35);
     }
-    if (arena.size === 'medium') {
-      for (const x of [614, w - 560]) {
+    if (arena.size === 'large') {
+      for (const x of [Math.round(614 * ARENA_LINEAR_SCALE), w - Math.round(560 * ARENA_LINEAR_SCALE)]) {
         this.soft(honey, x, 126, 44, 185, 12, 42);
         this.plant(x - 52, 132, 47);
         bottle(x + 19, 132, 49, coral, 38);

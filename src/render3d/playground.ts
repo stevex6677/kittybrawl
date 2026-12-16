@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {
+  ARENA_LINEAR_SCALE,
   evalTunnelPos,
   evalTunnelTangent,
   evalTunnelZ,
@@ -168,15 +169,16 @@ function makePlayroomFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
   }
 
   // Centered interlocking pastel EVA foam play-mat (richer saturated hues!)
-  const matPadX = arena.size === 'medium' ? 240 : 156;
-  const matTop = arena.size === 'medium' ? 204 : 148;
-  const matBottom = arena.size === 'medium' ? h - 180 : h - 130;
+  const large = arena.size === 'large';
+  const matPadX = Math.round((large ? 240 : 156) * ARENA_LINEAR_SCALE);
+  const matTop = Math.round((large ? 204 : 148) * ARENA_LINEAR_SCALE);
+  const matBottom = h - Math.round((large ? 180 : 130) * ARENA_LINEAR_SCALE);
   const matX = matPadX;
   const matY = matTop;
   const matW = w - matPadX * 2;
   const matH = matBottom - matTop;
-  const cols = arena.size === 'medium' ? 10 : 8;
-  const rows = arena.size === 'medium' ? 7 : 5;
+  const cols = large ? 10 : 8;
+  const rows = large ? 7 : 5;
   const tileW = matW / cols;
   const tileH = matH / rows;
 
@@ -984,7 +986,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
 
     // Festive colorful bunting pennant garland strung across upper north wall!
     const buntingColors = [CORAL, BUTTER, MINT, LAVENDER, BERRY];
-    const flagCount = this.arena.size === 'medium' ? 18 : 14;
+    const flagCount = this.arena.size === 'large' ? 18 : 14;
     const spanStart = 170;
     const spanEnd = w - 170;
     for (let i = 0; i < flagCount; i++) {
@@ -1004,7 +1006,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
     }
 
     // West upper north wall: 3 clustered Wooden Hexagon Wall Cat Cubbies (cleanly placed in the open bay between West Cat Tree & West Sky Tower!)
-    const hexBaseX = this.arena.size === 'medium' ? 290 : 212;
+    const hexBaseX = Math.round((this.arena.size === 'large' ? 290 : 212) * ARENA_LINEAR_SCALE);
     const hexPositions: [number, number, number][] = [
       [hexBaseX, 152, BUTTER],
       [hexBaseX + 64, 126, CORAL],
@@ -1030,7 +1032,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
     }
 
     // East upper north wall: Birch Pegboard Toy Wall cleanly framed in the open bay!
-    const pegX = this.arena.size === 'medium' ? w - 340 : w - 238;
+    const pegX = w - Math.round((this.arena.size === 'large' ? 340 : 238) * ARENA_LINEAR_SCALE);
     this.addMesh(new RoundedBoxGeometry(156, 94, 8, 2, 3), this.matStandard(BIRCH_LIGHT), pegX, 146, 33);
     for (let r = 0; r < 3; r++) {
       for (let c = 0; c < 5; c++) {

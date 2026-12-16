@@ -19,9 +19,9 @@ try {
   const baseBackyard = ARENA_MAPS.find((a) => a.id === 'backyard');
   assert.ok(baseBackyard, 'Backyard arena exists in ARENA_MAPS');
   const variants = getArenaVariants(baseBackyard);
-  assert.equal(variants.length, 2, 'Backyard has small and medium variants');
+  assert.equal(variants.length, 2, 'Backyard has small and large variants');
 
-  // 1. Validate Small & Medium arena geometry, spawns, feeder & sprinkler clearance
+  // 1. Validate Small & Large arena geometry, spawns, feeder & sprinkler clearance
   for (const arena of variants) {
     assert.ok(arena.backyard, `${arena.size} backyard config present`);
     assert.equal(arena.backyard.sprinklers.length, arena.size === 'small' ? 1 : 2);
@@ -260,7 +260,7 @@ try {
     engine.setArena('courtyard', 'small');
     assert.equal(engine.sprinklers.length, 0);
     assert.equal(engine.players[0].backyard, undefined);
-    engine.setArena('backyard', 'medium');
+    engine.setArena('backyard', 'large');
     assert.equal(engine.sprinklers.length, 2);
     assert.ok(engine.players[0].backyard);
     console.log('AI drying navigation & stage switching verified');

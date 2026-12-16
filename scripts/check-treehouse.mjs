@@ -24,9 +24,9 @@ try {
   assert.ok(baseTreehouse, 'Treehouse Park exists in ARENA_MAPS');
   assert.equal(baseTreehouse.name, 'Treehouse Park');
   const variants = getArenaVariants(baseTreehouse);
-  assert.equal(variants.length, 2, 'Treehouse Park has small and medium variants');
+  assert.equal(variants.length, 2, 'Treehouse Park has small and large variants');
 
-  // 1. Validate Small & Medium geometry, spawns, no-feeder, seesaws, bridges
+  // 1. Validate Small & Large geometry, spawns, no-feeder, seesaws, bridges
   for (const arena of variants) {
     assert.ok(arena.treehouse, `${arena.size} treehouse config present`);
     assert.equal(arena.feeder, undefined, `${arena.size} treehouse omits Automatic Feeder`);
@@ -474,19 +474,19 @@ try {
     console.log('Smart AI seesaw teamwork launch verified');
   }
 
-  // 7. Stage switching cleanliness (Treehouse -> Living Room -> Treehouse Medium)
+  // 7. Stage switching cleanliness (Treehouse -> Living Room -> Treehouse Large)
   {
     engine.setArena('courtyard', 'small');
     assert.equal(engine.seesaws.length, 0);
     assert.equal(engine.players[0].treehouse, undefined);
     assert.ok(engine.feeder, 'Living Room restores Automatic Feeder');
 
-    engine.setArena('treehouse', 'medium');
+    engine.setArena('treehouse', 'large');
     assert.equal(engine.seesaws.length, 2);
     assert.equal(engine.feeder, null);
-    assert.equal(engine.kitchenItems.filter((i) => i.kind === 'can').length, 5, 'Medium Treehouse spawns 5 Cat Cans');
+    assert.equal(engine.kitchenItems.filter((i) => i.kind === 'can').length, 5, 'Large Treehouse spawns 5 Cat Cans');
     assert.ok(engine.players[0].treehouse);
-    console.log('Stage switching & Medium Treehouse 5-Can setup verified');
+    console.log('Stage switching & Large Treehouse 5-Can setup verified');
   }
 
   console.log('All Treehouse Park & Cat Can sharing tests passed!');

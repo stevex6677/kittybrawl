@@ -258,14 +258,14 @@ export const WATERPARK = {
   },
   mines: {
     maxSmall: 3,
-    maxMedium: 4,
+    maxLarge: 4,
     spawnInterval: 9.0,
     blastImpulse: 390,
     blastRadiusPad: 22,
   },
   crates: {
     maxSmall: 3,
-    maxMedium: 4,
+    maxLarge: 4,
     spawnInterval: 13,
   },
 };

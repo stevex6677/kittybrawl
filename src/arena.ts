@@ -3,6 +3,8 @@ import { BATH } from './bathroom';
 
 export const ARENA_WIDTH = 1200;
 export const ARENA_HEIGHT = 900;
+export const ARENA_AREA_SCALE = 1.2;
+export const ARENA_LINEAR_SCALE = Math.sqrt(ARENA_AREA_SCALE);
 export const WALL_THICKNESS = 28;
 
 // Leave a walkable strip beyond the painted line. Solid stops farther out
@@ -43,100 +45,87 @@ export function outsideArena(arena: ArenaMap, p: Vec2, margin = 0): boolean {
   return p.x < edge || p.x > arena.width - edge || p.y < edge || p.y > arena.height - edge;
 }
 
-export const ARENA_MAPS: ArenaMap[] = [
+const LIVING_ROOM_BASE_OBSTACLES: RectObstacle[] = [
+  // --- UNJUMPABLE PERIMETER & ACCENT FURNITURE ---
+  // North wall focal media console & 75" widescreen TV (centered, flush with north wall, facing south)
+  { x: 416, y: 28, w: 368, h: 74, kind: 'wall', prop: 'media-cabinet', jumpable: false },
+  // North corners: tall multi-story cat condo tower (NW by window) & tall bookcase + monstera (NE by window)
+  { x: 32, y: 32, w: 120, h: 108, kind: 'pillar', prop: 'cat-tree', jumpable: false },
+  { x: 1048, y: 32, w: 120, h: 108, kind: 'pillar', prop: 'bookcase-cabinet', jumpable: false },
+  // Left wall cane-webbing vinyl record sideboard flush beneath the gallery art & brass sconce (facing east)
+  { x: 28, y: 226, w: 74, h: 176, kind: 'wall', prop: 'sideboard-left', jumpable: false },
+  // Matching walnut end tables with glowing ceramic table lamps tucked flush beside the main sofa arms
+  { x: 344, y: 678, w: 72, h: 72, kind: 'pillar', prop: 'side-table-left', jumpable: false },
+  { x: 784, y: 678, w: 72, h: 72, kind: 'pillar', prop: 'side-table-right', jumpable: false },
+  // Foreground corner cat-friendly accents: open corrugated cat box (SW) & woven pouf + toy basket (SE)
+  { x: 44, y: 782, w: 82, h: 68, kind: 'crate', prop: 'cardboard-box', jumpable: false },
+  { x: 1074, y: 782, w: 82, h: 68, kind: 'crate', prop: 'pouf-basket', jumpable: false },
+
+  // --- MIDFIELD HARD COVER (non-jumpable walls & pillar for footsies, flanking & wall ricochets) ---
+  // Symmetric walnut slatted room dividers with planter troughs framing the north-midfield lanes
+  { x: 248, y: 196, w: 132, h: 42, kind: 'wall', prop: 'room-divider', jumpable: false },
+  { x: 820, y: 196, w: 132, h: 42, kind: 'wall', prop: 'room-divider', jumpable: false },
+  // Central freestanding sisal scratching column & botanical planter pillar between TV console and coffee table
+  { x: 564, y: 200, w: 72, h: 64, kind: 'pillar', prop: 'mid-pillar', jumpable: false },
+
+  // --- JUMPABLE CONVERSATION-GROUP FURNITURE (classic U-shaped living room facing the TV) ---
+  // Central solid white-oak & tempered-glass coffee table on the woven kilim area rug
   {
-    id: 'courtyard',
-    name: 'Cozy Living Room',
-    size: 'small',
-    width: ARENA_WIDTH,
-    height: ARENA_HEIGHT,
-    spawns: [
-      { x: 140, y: 566 },
-      { x: 1060, y: 566 },
-    ],
-    facing: [0, Math.PI],
-    // Flush against the North wall under the sunlit window right beside the cat tree
-    feeder: { pos: { x: 234, y: 54 }, facingAngle: Math.PI / 2 },
-    obstacles: [
-      ...outerWalls(),
-      // --- UNJUMPABLE PERIMETER & ACCENT FURNITURE ---
-      // North wall focal media console & 75" widescreen TV (centered, flush with north wall, facing south)
-      { x: 416, y: 28, w: 368, h: 74, kind: 'wall', prop: 'media-cabinet', jumpable: false },
-      // North corners: tall multi-story cat condo tower (NW by window) & tall bookcase + monstera (NE by window)
-      { x: 32, y: 32, w: 120, h: 108, kind: 'pillar', prop: 'cat-tree', jumpable: false },
-      { x: 1048, y: 32, w: 120, h: 108, kind: 'pillar', prop: 'bookcase-cabinet', jumpable: false },
-      // Left wall cane-webbing vinyl record sideboard flush beneath the gallery art & brass sconce (facing east)
-      { x: 28, y: 226, w: 74, h: 176, kind: 'wall', prop: 'sideboard-left', jumpable: false },
-      // Matching walnut end tables with glowing ceramic table lamps tucked flush beside the main sofa arms
-      { x: 344, y: 678, w: 72, h: 72, kind: 'pillar', prop: 'side-table-left', jumpable: false },
-      { x: 784, y: 678, w: 72, h: 72, kind: 'pillar', prop: 'side-table-right', jumpable: false },
-      // Foreground corner cat-friendly accents: open corrugated cat box (SW) & woven pouf + toy basket (SE)
-      { x: 44, y: 782, w: 82, h: 68, kind: 'crate', prop: 'cardboard-box', jumpable: false },
-      { x: 1074, y: 782, w: 82, h: 68, kind: 'crate', prop: 'pouf-basket', jumpable: false },
-
-      // --- MIDFIELD HARD COVER (non-jumpable walls & pillar for footsies, flanking & wall ricochets) ---
-      // Symmetric walnut slatted room dividers with planter troughs framing the north-midfield lanes
-      { x: 248, y: 196, w: 132, h: 42, kind: 'wall', prop: 'room-divider', jumpable: false },
-      { x: 820, y: 196, w: 132, h: 42, kind: 'wall', prop: 'room-divider', jumpable: false },
-      // Central freestanding sisal scratching column & botanical planter pillar between TV console and coffee table
-      { x: 564, y: 200, w: 72, h: 64, kind: 'pillar', prop: 'mid-pillar', jumpable: false },
-
-      // --- JUMPABLE CONVERSATION-GROUP FURNITURE (classic U-shaped living room facing the TV) ---
-      // Central solid white-oak & tempered-glass coffee table on the woven kilim area rug
-      {
-        x: 456,
-        y: 374,
-        w: 288,
-        h: 144,
-        kind: 'crate',
-        prop: 'coffee-table',
-        jumpable: true,
-        surfaceHeight: 42,
-      },
-      // West mid-century lounge armchair facing east toward the coffee table (tall unjumpable backrest + vaultable armrests + jumpable seat)
-      { x: 224, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false },
-      { x: 256, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
-      { x: 256, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
-      {
-        x: 256,
-        y: 368,
-        w: 108,
-        h: 156,
-        kind: 'wall',
-        prop: 'armchair-left',
-        jumpable: true,
-        surfaceHeight: 46,
-      },
-      // East mid-century lounge armchair facing west toward the coffee table (jumpable seat + vaultable armrests + tall unjumpable backrest)
-      {
-        x: 836,
-        y: 368,
-        w: 108,
-        h: 156,
-        kind: 'wall',
-        prop: 'armchair-right',
-        jumpable: true,
-        surfaceHeight: 46,
-      },
-      { x: 836, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
-      { x: 836, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
-      { x: 944, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false },
-      // Hero 3-seater plush teal sofa facing NORTH directly at the coffee table & TV (jumpable seat + vaultable armrests + tall unjumpable backrest)
-      {
-        x: 416,
-        y: 612,
-        w: 368,
-        h: 112,
-        kind: 'wall',
-        prop: 'sofa-main',
-        jumpable: true,
-        surfaceHeight: 48,
-      },
-      { x: 416, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false, vaultHeight: 62 },
-      { x: 764, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false, vaultHeight: 62 },
-      { x: 416, y: 724, w: 368, h: 32, kind: 'wall', prop: 'sofa-back-collider', jumpable: false },
-    ],
+    x: 456,
+    y: 374,
+    w: 288,
+    h: 144,
+    kind: 'crate',
+    prop: 'coffee-table',
+    jumpable: true,
+    surfaceHeight: 42,
   },
+  // West mid-century lounge armchair facing east toward the coffee table (tall unjumpable backrest + vaultable armrests + jumpable seat)
+  { x: 224, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false },
+  { x: 256, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
+  { x: 256, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
+  {
+    x: 256,
+    y: 368,
+    w: 108,
+    h: 156,
+    kind: 'wall',
+    prop: 'armchair-left',
+    jumpable: true,
+    surfaceHeight: 46,
+  },
+  // East mid-century lounge armchair facing west toward the coffee table (jumpable seat + vaultable armrests + tall unjumpable backrest)
+  {
+    x: 836,
+    y: 368,
+    w: 108,
+    h: 156,
+    kind: 'wall',
+    prop: 'armchair-right',
+    jumpable: true,
+    surfaceHeight: 46,
+  },
+  { x: 836, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
+  { x: 836, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
+  { x: 944, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false },
+  // Hero 3-seater plush teal sofa facing NORTH directly at the coffee table & TV (jumpable seat + vaultable armrests + tall unjumpable backrest)
+  {
+    x: 416,
+    y: 612,
+    w: 368,
+    h: 112,
+    kind: 'wall',
+    prop: 'sofa-main',
+    jumpable: true,
+    surfaceHeight: 48,
+  },
+  { x: 416, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false, vaultHeight: 62 },
+  { x: 764, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false, vaultHeight: 62 },
+  { x: 416, y: 724, w: 368, h: 32, kind: 'wall', prop: 'sofa-back-collider', jumpable: false },
+];
+
+export const ARENA_MAPS: ArenaMap[] = [
+  livingRoom('small'),
   kitchen('small'),
   bathroom('small'),
   bedroom('small'),
@@ -203,8 +192,9 @@ export function evalTunnelTangent(tunnel: CatTunnel, t: number): Vec2 {
 }
 
 function playground(size: ArenaMap['size']): ArenaMap {
-  const medium = size === 'medium';
-  const scale = medium ? Math.SQRT2 : 1;
+  const large = size === 'large';
+  const k = ARENA_LINEAR_SCALE;
+  const scale = (large ? Math.SQRT2 : 1) * k;
   const width = ARENA_WIDTH * scale;
   const height = ARENA_HEIGHT * scale;
   const cx = width / 2;
@@ -230,14 +220,14 @@ function playground(size: ArenaMap['size']): ArenaMap {
 
   // --- TRAMPOLINE-ONLY ULTRA-HIGH SKY SNIPER TOWERS (h = 192, placed cleanly along the north wall so they occlude NOTHING behind them!) ---
   addMirror({
-    x: medium ? 488 : 344, y: medium ? 62 : 56, w: 96, h: 86,
+    x: Math.round((large ? 488 : 344) * k), y: large ? 62 : 56, w: 96, h: 86,
     kind: 'pillar', prop: 'sky-perch', jumpable: true, surfaceHeight: 192, trampolineOnly: true,
   });
 
   // --- CENTER STEPPED CARDBOARD CAT CASTLE (0 -> 46 -> 94, Cat Can #1 on top!) ---
-  const castleW = medium ? 220 : 180;
-  const castleH = medium ? 152 : 130;
-  const castleY = medium ? height * 0.46 - castleH / 2 : 378;
+  const castleW = large ? 220 : 180;
+  const castleH = large ? 152 : 130;
+  const castleY = large ? height * 0.46 - castleH / 2 : Math.round(378 * k);
   obstacles.push({
     x: cx - castleW / 2, y: castleY, w: castleW, h: castleH,
     kind: 'crate', prop: 'play-tower', jumpable: true, surfaceHeight: 94,
@@ -250,8 +240,8 @@ function playground(size: ArenaMap['size']): ArenaMap {
 
   // --- ELEVATED 2ND-TIER TUNNEL LOFTS (Point-symmetric! Step 46 -> Loft 94, well clear of corner cat trees!) ---
   // East Upper Loft (docks North Rising Express Tunnel at z = 94!)
-  const eastLoftX = medium ? width - 294 : 974;
-  const eastLoftY = medium ? 378 : 318;
+  const eastLoftX = width - Math.round((large ? 294 : 226) * k);
+  const eastLoftY = Math.round((large ? 378 : 318) * k);
   obstacles.push(
     {
       x: eastLoftX, y: eastLoftY, w: 112, h: 88,
@@ -263,8 +253,8 @@ function playground(size: ArenaMap['size']): ArenaMap {
     }
   );
   // West South Loft (docks South Rising Express Tunnel at z = 94!)
-  const westLoftX = medium ? 182 : 116;
-  const westLoftY = medium ? 1068 : 710;
+  const westLoftX = Math.round((large ? 182 : 116) * k);
+  const westLoftY = Math.round((large ? 1068 : 710) * k);
   obstacles.push(
     {
       x: westLoftX, y: westLoftY, w: 112, h: 88,
@@ -277,38 +267,40 @@ function playground(size: ArenaMap['size']): ArenaMap {
   );
 
   // --- SOUTH PLUSH LOUNGE BED (centered, Tier 1 height 44, Cat Can #2 on Small!) ---
-  const bedW = medium ? 256 : 204;
-  const bedH = medium ? 114 : 96;
-  const bedY = medium ? 956 : 622;
+  const bedW = large ? 256 : 204;
+  const bedH = large ? 114 : 96;
+  const bedY = Math.round((large ? 956 : 622) * k);
   obstacles.push({
     x: cx - bedW / 2, y: bedY, w: bedW, h: bedH,
     kind: 'crate', prop: 'plush-bed', jumpable: true, surfaceHeight: 44,
   });
 
-  // Extra stepped cat-lofts for Medium (0 -> 46 -> 94)
-  if (medium) {
+  // Extra stepped cat-lofts for Large (0 -> 46 -> 94)
+  if (large) {
     addMirror({
-      x: 244, y: 556, w: 84, h: 84,
+      x: Math.round(244 * k), y: Math.round(556 * k), w: 84, h: 84,
       shape: 'ellipse', kind: 'crate', prop: 'paw-cushion', jumpable: true, surfaceHeight: 44,
     });
+    const playBoxX = Math.round(258 * k);
+    const playBoxY = Math.round(794 * k);
     addMirror({
-      x: 258, y: 794, w: 96, h: 78,
+      x: playBoxX, y: playBoxY, w: 96, h: 78,
       kind: 'crate', prop: 'play-box', jumpable: true, surfaceHeight: 46,
     });
     addMirror({
-      x: 354, y: 794, w: 92, h: 78,
+      x: playBoxX + 96, y: playBoxY, w: 92, h: 78,
       kind: 'crate', prop: 'cat-tree-mid', jumpable: true, surfaceHeight: 94,
     });
   }
 
   // --- SIGNATURE TERRAIN #1: 3D RISING CROSS-ARENA EXPRESS CAT TUNNELS (Ground z=0 <-> 2nd-Tier Loft z=94!) ---
-  const tunnels: CatTunnel[] = medium
+  const tunnels: CatTunnel[] = large
     ? [
         {
           id: 'tunnel-north',
-          a: { x: 158, y: 416 },
+          a: { x: Math.round(158 * k), y: Math.round(416 * k) },
           b: { x: eastLoftX + 24, y: eastLoftY + 44 },
-          ctrl: { x: cx - 30, y: 318 },
+          ctrl: { x: cx - 30, y: Math.round(318 * k) },
           aZ: 0,
           bZ: 94,
           ctrlZ: 54,
@@ -318,9 +310,9 @@ function playground(size: ArenaMap['size']): ArenaMap {
         },
         {
           id: 'tunnel-south',
-          a: { x: width - 158, y: 1120 },
+          a: { x: width - Math.round(158 * k), y: Math.round(1120 * k) },
           b: { x: westLoftX + 88, y: westLoftY + 44 },
-          ctrl: { x: cx + 30, y: 1208 },
+          ctrl: { x: cx + 30, y: Math.round(1208 * k) },
           aZ: 0,
           bZ: 94,
           ctrlZ: 54,
@@ -332,9 +324,9 @@ function playground(size: ArenaMap['size']): ArenaMap {
     : [
         {
           id: 'tunnel-north',
-          a: { x: 132, y: 342 },
+          a: { x: Math.round(132 * k), y: Math.round(342 * k) },
           b: { x: eastLoftX + 24, y: eastLoftY + 44 },
-          ctrl: { x: cx - 24, y: 276 },
+          ctrl: { x: cx - 24, y: Math.round(276 * k) },
           aZ: 0,
           bZ: 94,
           ctrlZ: 54,
@@ -344,9 +336,9 @@ function playground(size: ArenaMap['size']): ArenaMap {
         },
         {
           id: 'tunnel-south',
-          a: { x: width - 132, y: 762 },
+          a: { x: width - Math.round(132 * k), y: Math.round(762 * k) },
           b: { x: westLoftX + 88, y: westLoftY + 44 },
-          ctrl: { x: cx + 24, y: 842 },
+          ctrl: { x: cx + 24, y: Math.round(842 * k) },
           aZ: 0,
           bZ: 94,
           ctrlZ: 54,
@@ -357,11 +349,11 @@ function playground(size: ArenaMap['size']): ArenaMap {
       ];
 
   // --- SIGNATURE TERRAIN #2: BOUNCY CAT HAMMOCKS (Launch straight up onto h=192 Sky Sniper Towers!) ---
-  const trampolines: CatTrampoline[] = medium
+  const trampolines: CatTrampoline[] = large
     ? [
         {
           id: 'hammock-nw',
-          pos: { x: 504, y: 492 },
+          pos: { x: Math.round(504 * k), y: Math.round(492 * k) },
           radius: 50,
           surfaceHeight: 18,
           launchVz: 890,
@@ -370,7 +362,7 @@ function playground(size: ArenaMap['size']): ArenaMap {
         },
         {
           id: 'hammock-ne',
-          pos: { x: width - 504, y: 492 },
+          pos: { x: width - Math.round(504 * k), y: Math.round(492 * k) },
           radius: 50,
           surfaceHeight: 18,
           launchVz: 890,
@@ -379,7 +371,7 @@ function playground(size: ArenaMap['size']): ArenaMap {
         },
         {
           id: 'hammock-sw',
-          pos: { x: 560, y: 896 },
+          pos: { x: Math.round(560 * k), y: Math.round(896 * k) },
           radius: 48,
           surfaceHeight: 18,
           launchVz: 780,
@@ -388,7 +380,7 @@ function playground(size: ArenaMap['size']): ArenaMap {
         },
         {
           id: 'hammock-se',
-          pos: { x: width - 560, y: 896 },
+          pos: { x: width - Math.round(560 * k), y: Math.round(896 * k) },
           radius: 48,
           surfaceHeight: 18,
           launchVz: 780,
@@ -399,7 +391,7 @@ function playground(size: ArenaMap['size']): ArenaMap {
     : [
         {
           id: 'hammock-west',
-          pos: { x: 340, y: 444 },
+          pos: { x: Math.round(340 * k), y: Math.round(444 * k) },
           radius: 48,
           surfaceHeight: 18,
           launchVz: 890,
@@ -408,7 +400,7 @@ function playground(size: ArenaMap['size']): ArenaMap {
         },
         {
           id: 'hammock-east',
-          pos: { x: width - 340, y: 444 },
+          pos: { x: width - Math.round(340 * k), y: Math.round(444 * k) },
           radius: 48,
           surfaceHeight: 18,
           launchVz: 890,
@@ -417,10 +409,13 @@ function playground(size: ArenaMap['size']): ArenaMap {
         },
       ];
 
-  const spawns = (medium
+  const spawns = (large
     ? [[118, 636], [286, 224], [620, 210], [640, 740], [340, 1020]]
     : [[112, 536], [250, 214], [500, 174], [430, 580], [340, 686]]
-  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+  ).flatMap(([x, y]) => [
+    { x: Math.round(x * k), y: Math.round(y * k) },
+    { x: width - Math.round(x * k), y: Math.round(y * k) },
+  ]);
 
   return {
     id: 'playground',
@@ -438,7 +433,8 @@ function playground(size: ArenaMap['size']): ArenaMap {
 }
 
 function bathroom(size: ArenaMap['size']): ArenaMap {
-  const s = size === 'small' ? 1 : Math.SQRT2;
+  const k = ARENA_LINEAR_SCALE;
+  const s = (size === 'small' ? 1 : Math.SQRT2) * k;
   const width = ARENA_WIDTH * s,
     height = ARENA_HEIGHT * s;
   const obstacles = outerWalls(width, height);
@@ -472,18 +468,18 @@ function bathroom(size: ArenaMap['size']): ArenaMap {
   place('toilet-tank', width - 108, toiletY - 61, 118, 50);
   place('toilet', width - 108, toiletY + 24.5, 130, 116, 49);
   place('hamper', 760 * s, 535 * s, 105, 96, 64);
-  if (size === 'medium') {
-    // Medium is a lot more floor: bigger benches, a central towel shelf to hide behind, bath
+  if (size === 'large') {
+    // Large is a lot more floor: bigger benches, a central towel shelf to hide behind, bath
     // stools to hop on and potted plants to break up the long open lanes.
     const cx = width / 2;
     place('bench', 433 * s, 428 * s, 210, 112, 45);
-    place('bench', width - 317, 800, 210, 112, 45);
-    place('towel-shelf', cx, 560, 150, 56);
-    place('stool', cx - 88, 330, 70, 70, 34);
-    place('stool', cx + 88, 330, 70, 70, 34);
-    place('stool', cx, 1010, 70, 70, 34);
-    place('plant-pot', 180, 940, 64, 64);
-    place('plant-pot', width - 180, 940, 64, 64);
+    place('bench', width - 317, Math.round(800 * k), 210, 112, 45);
+    place('towel-shelf', cx, Math.round(560 * k), 150, 56);
+    place('stool', cx - 88, Math.round(330 * k), 70, 70, 34);
+    place('stool', cx + 88, Math.round(330 * k), 70, 70, 34);
+    place('stool', cx, Math.round(1010 * k), 70, 70, 34);
+    place('plant-pot', 180, Math.round(940 * k), 64, 64);
+    place('plant-pot', width - 180, Math.round(940 * k), 64, 64);
   } else {
     place('bench', 433 * s, 428 * s, 172, 90, 45);
   }
@@ -505,7 +501,7 @@ function bathroom(size: ArenaMap['size']): ArenaMap {
   ]);
   // Fixed-size fixtures take up a larger fraction of Small. Size mats against
   // the remaining floor so both layouts have about 30% dry floor space.
-  const matScale = s * (size === 'small' ? 0.9 : 0.98);
+  const matScale = s * (size === 'small' ? 0.95 : 1.0);
   const mats = [
     [384, 562, 304, 154],
     [1200 - 309 / s, 72 + 176 / s, 391, 144],
@@ -536,8 +532,9 @@ function bathroom(size: ArenaMap['size']): ArenaMap {
 }
 
 function kitchen(size: ArenaMap['size']): ArenaMap {
-  const medium = size === 'medium';
-  const scale = medium ? Math.SQRT2 : 1;
+  const large = size === 'large';
+  const k = ARENA_LINEAR_SCALE;
+  const scale = (large ? Math.SQRT2 : 1) * k;
   const width = ARENA_WIDTH * scale;
   const height = ARENA_HEIGHT * scale;
   const cx = width / 2;
@@ -561,16 +558,16 @@ function kitchen(size: ArenaMap['size']): ArenaMap {
   }
 
   // Centered prep zone along the cabinet run, with a clear aisle to the feeder.
-  place('island', cx, medium ? 396 : 310,
-    medium ? 414 : 350, medium ? 158 : 144, 54);
-  place('produce', medium ? 296 : 196, medium ? 360 : 304, 146, 72);
-  place('baking', medium ? width - 296 : width - 196, medium ? 368 : 308, 94, 136);
+  place('island', cx, Math.round((large ? 396 : 310) * k),
+    large ? 414 : 350, large ? 158 : 144, 54);
+  place('produce', Math.round((large ? 296 : 196) * k), Math.round((large ? 360 : 304) * k), 146, 72);
+  place('baking', width - Math.round((large ? 296 : 196) * k), Math.round((large ? 368 : 308) * k), 94, 136);
 
   // Centered dining zone spanning the full rectangular floor. Leave an 80-unit aisle
   // between each seat and the stone top so cats can both walk and leap across.
-  const tableY = medium ? 840 : 562;
-  const tableWidth = medium ? 488 : 416;
-  const tableDepth = medium ? 184 : 164;
+  const tableY = Math.round((large ? 840 : 562) * k);
+  const tableWidth = large ? 488 : 416;
+  const tableDepth = large ? 184 : 164;
   const stoolOffset = tableWidth / 2 + 80 + 36;
   place('dining-table', cx, tableY, tableWidth, tableDepth, 58);
   place('bench', cx, tableY + tableDepth / 2 + 80 + 38, 252, 76, 34);
@@ -579,23 +576,26 @@ function kitchen(size: ArenaMap['size']): ArenaMap {
   }
 
   // Symmetric lower-corner supply crates anchor the southwest and southeast lanes.
-  const crateInset = medium ? 310 : 190;
-  const crateY = medium ? 1010 : 742;
+  const crateInset = Math.round((large ? 310 : 190) * k);
+  const crateY = Math.round((large ? 1010 : 742) * k);
   place('crate', crateInset, crateY, 94, 84, 30);
   place('crate', width - crateInset, crateY, 94, 84, 30);
 
-  if (medium) {
+  if (large) {
     // Bar seats bridge the extra depth between the prep island and dining table.
-    for (const side of [-1, 1]) place('stool', cx + side * 110, 608, 72, 72, 36);
-    place('baking', 234, 650, 94, 136);
-    place('produce', width - 234, 650, 146, 72);
+    for (const side of [-1, 1]) place('stool', cx + side * 110, Math.round(608 * k), 72, 72, 36);
+    place('baking', Math.round(234 * k), Math.round(650 * k), 94, 136);
+    place('produce', width - Math.round(234 * k), Math.round(650 * k), 146, 72);
   }
 
   // Mirrored team starts across the full rectangular floor plan (1v1 up to 5v5).
-  const spawns = (medium
+  const spawns = (large
     ? [[280, 840], [480, 224], [488, 560], [540, 1080], [118, 490]]
     : [[138, 562], [340, 192], [346, 428], [356, 742], [126, 436]]
-  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+  ).flatMap(([x, y]) => [
+    { x: Math.round(x * k), y: Math.round(y * k) },
+    { x: width - Math.round(x * k), y: Math.round(y * k) },
+  ]);
   return {
     id: 'kitchen', name: 'Sunny Kitchen', openSouth: true, wallFraction: KITCHEN_WALL_FRACTION,
     size, width, height, obstacles, spawns,
@@ -605,8 +605,9 @@ function kitchen(size: ArenaMap['size']): ArenaMap {
 }
 
 function bedroom(size: ArenaMap['size']): ArenaMap {
-  const medium = size === 'medium';
-  const scale = medium ? Math.SQRT2 : 1;
+  const large = size === 'large';
+  const k = ARENA_LINEAR_SCALE;
+  const scale = (large ? Math.SQRT2 : 1) * k;
   const width = ARENA_WIDTH * scale;
   const height = ARENA_HEIGHT * scale;
   const cx = width / 2;
@@ -655,37 +656,37 @@ function bedroom(size: ArenaMap['size']): ArenaMap {
   }
 
   // --- NORTH WALL HERO: KING-SIZE BED + MATCHING NIGHTSTANDS ---
-  const bedW = medium ? 436 : 368;
-  const bedH = medium ? 316 : 274;
-  const headH = medium ? 46 : 42;
+  const bedW = large ? 436 : 368;
+  const bedH = large ? 316 : 274;
+  const headH = large ? 46 : 42;
   const bedX = cx - bedW / 2;
   const bedY = WALL_THICKNESS + headH;
   placeRect('bed-headboard', bedX, WALL_THICKNESS, bedW, headH, 'wall');
   placeRect('bed-main', bedX, bedY, bedW, bedH, 'crate', 46);
-  const nsW = medium ? 88 : 80;
-  const nsH = medium ? 84 : 78;
+  const nsW = large ? 88 : 80;
+  const nsH = large ? 84 : 78;
   placeRect('nightstand-left', bedX - nsW, WALL_THICKNESS, nsW, nsH, 'pillar');
   placeRect('nightstand-right', bedX + bedW, WALL_THICKNESS, nsW, nsH, 'pillar');
 
   // --- NORTH CORNERS: TALL WARDROBE (NW) & VANITY DESK + STOOL (NE) ---
-  const wardrobeW = medium ? 184 : 156;
-  const wardrobeH = medium ? 104 : 92;
+  const wardrobeW = large ? 184 : 156;
+  const wardrobeH = large ? 104 : 92;
   placeRect('wardrobe', 32, WALL_THICKNESS, wardrobeW, wardrobeH, 'wall');
 
-  const vanityW = medium ? 216 : 188;
-  const vanityH = medium ? 96 : 86;
+  const vanityW = large ? 216 : 188;
+  const vanityH = large ? 96 : 86;
   const vanityX = width - 32 - vanityW;
   placeRect('vanity', vanityX, WALL_THICKNESS, vanityW, vanityH, 'wall');
   placeEllipse('vanity-stool', vanityX + vanityW / 2, WALL_THICKNESS + vanityH + 96, 72, 72, 34);
 
   // --- UPPER SIDE WALLS: LOW DRESSER (W) & FIDDLE-LEAF PLANT STAND (E) ---
-  const dresserH = medium ? 220 : 184;
-  const dresserY = medium ? 268 : 224;
+  const dresserH = large ? 220 : 184;
+  const dresserY = Math.round((large ? 268 : 224) * k);
   placeRect('dresser', WALL_THICKNESS, dresserY, 82, dresserH, 'crate', 54);
   placeRect(
     'bedroom-plant',
     width - WALL_THICKNESS - 76,
-    medium ? 372 : 318,
+    Math.round((large ? 372 : 318) * k),
     74,
     74,
     'pillar'
@@ -693,56 +694,66 @@ function bedroom(size: ArenaMap['size']): ArenaMap {
 
   // --- MIDFIELD HARD COVER: TWIN RATTAN PRIVACY SCREENS ---
   const screenW = 44;
-  const screenH = medium ? 140 : 120;
-  const screenOffset = medium ? 448 : 334;
-  const screenY = medium ? 370 : 300;
+  const screenH = large ? 140 : 120;
+  const screenOffset = Math.round((large ? 448 : 334) * k);
+  const screenY = Math.round((large ? 370 : 300) * k);
   placeRect('privacy-screen', cx - screenOffset - screenW / 2, screenY, screenW, screenH, 'wall');
   placeRect('privacy-screen', cx + screenOffset - screenW / 2, screenY, screenW, screenH, 'wall');
 
   // --- CENTER-SOUTH: BED-END BENCH & BLANKET TRUNK ---
-  const benchW = medium ? 316 : 256;
-  const benchY = bedY + bedH + (medium ? 94 : 88);
+  const benchW = large ? 316 : 256;
+  const benchY = bedY + bedH + Math.round((large ? 94 : 88) * k);
   placeRect('bed-bench', cx - benchW / 2, benchY, benchW, 72, 'crate', 36);
 
-  const trunkW = medium ? 264 : 216;
-  const trunkY = medium ? 944 : 660;
+  const trunkW = large ? 264 : 216;
+  const trunkY = Math.round((large ? 944 : 660) * k);
   placeRect('blanket-trunk', cx - trunkW / 2, trunkY, trunkW, 76, 'crate', 40);
 
   // --- LOWER FLANK COZY JUMPABLE SEATS: CAT LOUNGER (W) & QUILTED OTTOMAN (E) ---
-  const seatOffset = medium ? 488 : 354;
-  const seatY = medium ? 780 : 594;
-  placeEllipse('cat-lounger', cx - seatOffset, seatY, medium ? 128 : 112, medium ? 128 : 112, 30);
-  placeEllipse('ottoman', cx + seatOffset, seatY, medium ? 128 : 112, medium ? 128 : 112, 30);
+  const seatOffset = Math.round((large ? 488 : 354) * k);
+  const seatY = Math.round((large ? 780 : 594) * k);
+  placeEllipse('cat-lounger', cx - seatOffset, seatY, large ? 128 : 112, large ? 128 : 112, 30);
+  placeEllipse('ottoman', cx + seatOffset, seatY, large ? 128 : 112, large ? 128 : 112, 30);
 
-  if (medium) {
+  if (large) {
     // Rich multi-zone bedroom layout tuned for 4-8 player brawls:
     // 1) Central sitting nook on the rug (oval tea table + flanking quilted floor cushions)
-    placeEllipse('bedroom-coffee-table', cx, 748, 224, 132, 40);
-    placeRect('floor-cushion', cx - 266 - 54, 692, 108, 112, 'crate', 32);
-    placeRect('floor-cushion', cx + 266 - 54, 692, 108, 112, 'crate', 32);
+    placeEllipse('bedroom-coffee-table', cx, Math.round(748 * k), 224, 132, 40);
+    const cushionOff = Math.round(266 * k);
+    placeRect('floor-cushion', cx - cushionOff - 54, Math.round(692 * k), 108, 112, 'crate', 32);
+    placeRect('floor-cushion', cx + cushionOff - 54, Math.round(692 * k), 108, 112, 'crate', 32);
 
     // 2) Lower-half hard cover for spring ricochets, flanking & safe treat/heal spots
-    placeRect('bedroom-cat-tower', 428, 928, 78, 78, 'pillar');
-    placeRect('bedroom-cat-tower', width - 428 - 78, 928, 78, 78, 'pillar');
-    placeRect('bedroom-bookcase', 344, 1104, 152, 46, 'wall');
-    placeRect('bedroom-bookcase', width - 344 - 152, 1104, 152, 46, 'wall');
+    const towerX = Math.round(428 * k);
+    placeRect('bedroom-cat-tower', towerX, Math.round(928 * k), 78, 78, 'pillar');
+    placeRect('bedroom-cat-tower', width - towerX - 78, Math.round(928 * k), 78, 78, 'pillar');
+    const bookcaseX = Math.round(344 * k);
+    placeRect('bedroom-bookcase', bookcaseX, Math.round(1104 * k), 152, 46, 'wall');
+    placeRect('bedroom-bookcase', width - bookcaseX - 152, Math.round(1104 * k), 152, 46, 'wall');
 
     // 3) Upper-wing window seats, stepping-stone poufs & lower side benches
-    placeRect('window-seat', 330, WALL_THICKNESS + 4, 174, 72, 'crate', 42);
-    placeRect('window-seat', width - 330 - 174, WALL_THICKNESS + 4, 174, 72, 'crate', 42);
-    placeEllipse('pouf-stool', 388, 228, 76, 76, 30);
-    placeEllipse('pouf-stool', width - 388, 228, 76, 76, 30);
-    placeEllipse('pouf-stool', 210, 1020, 86, 86, 30);
-    placeEllipse('pouf-stool', width - 210, 1020, 86, 86, 30);
-    placeRect('bed-side-bench', 120, 624, 74, 168, 'crate', 36);
-    placeRect('bed-side-bench', width - 120 - 74, 624, 74, 168, 'crate', 36);
+    const winSeatX = Math.round(330 * k);
+    placeRect('window-seat', winSeatX, WALL_THICKNESS + 4, 174, 72, 'crate', 42);
+    placeRect('window-seat', width - winSeatX - 174, WALL_THICKNESS + 4, 174, 72, 'crate', 42);
+    const upperPoufX = Math.round(388 * k);
+    placeEllipse('pouf-stool', upperPoufX, Math.round(228 * k), 76, 76, 30);
+    placeEllipse('pouf-stool', width - upperPoufX, Math.round(228 * k), 76, 76, 30);
+    const lowerPoufX = Math.round(210 * k);
+    placeEllipse('pouf-stool', lowerPoufX, Math.round(1020 * k), 86, 86, 30);
+    placeEllipse('pouf-stool', width - lowerPoufX, Math.round(1020 * k), 86, 86, 30);
+    const sideBenchX = Math.round(120 * k);
+    placeRect('bed-side-bench', sideBenchX, Math.round(624 * k), 74, 168, 'crate', 36);
+    placeRect('bed-side-bench', width - sideBenchX - 74, Math.round(624 * k), 74, 168, 'crate', 36);
   }
 
   // Mirrored team starts for 1v1 up to 5v5, all well clear of furniture, feeder & dashed lines.
-  const spawns = (medium
+  const spawns = (large
     ? [[214, 530], [524, 244], [526, 594], [240, 886], [612, 1112]]
     : [[154, 500], [362, 232], [372, 474], [150, 738], [384, 756]]
-  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+  ).flatMap(([x, y]) => [
+    { x: Math.round(x * k), y: Math.round(y * k) },
+    { x: width - Math.round(x * k), y: Math.round(y * k) },
+  ]);
 
   return {
     id: 'bedroom',
@@ -756,13 +767,14 @@ function bedroom(size: ArenaMap['size']): ArenaMap {
     spawns,
     facing: spawns.map(p => (p.x < cx ? 0 : Math.PI)),
     // Nestled cleanly along the North wall between the Wardrobe and left Nightstand
-    feeder: { pos: { x: medium ? 264 : 262, y: 56 }, facingAngle: Math.PI / 2 },
+    feeder: { pos: { x: large ? 288 : 290, y: 56 }, facingAngle: Math.PI / 2 },
   };
 }
 
 function backyard(size: ArenaMap['size']): ArenaMap {
-  const medium = size === 'medium';
-  const scale = medium ? Math.SQRT2 : 1;
+  const large = size === 'large';
+  const k = ARENA_LINEAR_SCALE;
+  const scale = (large ? Math.SQRT2 : 1) * k;
   const width = ARENA_WIDTH * scale;
   const height = ARENA_HEIGHT * scale;
   const cx = width / 2;
@@ -811,70 +823,83 @@ function backyard(size: ArenaMap['size']): ArenaMap {
   }
 
   // --- NORTH WOODEN DECK (DRY SANCTUARY + BBQ GRILL) ---
-  const treeSize = medium ? 114 : 96;
+  const treeSize = large ? 114 : 96;
   placeRect('yard-tree', 34, 32, treeSize, treeSize, 'pillar');
-  const cabW = medium ? 136 : 112;
-  const cabH = medium ? 96 : 86;
+  const cabW = large ? 136 : 112;
+  const cabH = large ? 96 : 86;
   placeRect('garden-cabinet', width - 34 - cabW, 32, cabW, cabH, 'wall');
 
   // Compact timber benches on the left & right wings of the deck (outside sprinkler zone)
-  const deckBenchW = medium ? 168 : 136;
-  const deckBenchH = medium ? 64 : 58;
-  const deckBenchX = medium ? 250 : 204;
+  const deckBenchW = large ? 168 : 136;
+  const deckBenchH = large ? 64 : 58;
+  const deckBenchX = Math.round((large ? 250 : 204) * k);
   placeRect('deck-bench', deckBenchX, 40, deckBenchW, deckBenchH, 'crate', 34);
   placeRect('deck-bench', width - deckBenchX - deckBenchW, 40, deckBenchW, deckBenchH, 'crate', 34);
 
-  if (!medium) {
+  if (!large) {
     // --- SMALL BACKYARD (1 CENTRAL LAWN SPRINKLER + SCARCE CONTESTED HIGH GROUND) ---
     // Slim tall cedar garden trellises inside spray range -> unmistakable vertical hard cover (dry shadows & ricochets)
-    placeRect('garden-hedge', 362, 344, 92, 28, 'wall');
-    placeRect('garden-hedge', width - 362 - 92, 344, 92, 28, 'wall');
+    const hedgeX = Math.round(362 * k);
+    placeRect('garden-hedge', hedgeX, Math.round(344 * k), 92, 28, 'wall');
+    placeRect('garden-hedge', width - hedgeX - 92, Math.round(344 * k), 92, 28, 'wall');
 
     // Compact tall terracotta topiary urns at lower flanks inside spray rim
-    placeRect('shrub-pillar', 296, 608, 60, 60, 'pillar');
-    placeRect('shrub-pillar', width - 296 - 60, 608, 60, 60, 'pillar');
+    const shrubX = Math.round(296 * k);
+    placeRect('shrub-pillar', shrubX, Math.round(608 * k), 60, 60, 'pillar');
+    placeRect('shrub-pillar', width - shrubX - 60, Math.round(608 * k), 60, 60, 'pillar');
 
     // Scarce contested high ground inside sprinkler zone: 1 compact picnic table + 2 single-cat stumps
-    placeRect('picnic-table', cx - 108, 646, 216, 108, 'crate', 42);
-    placeEllipse('tree-stump', 326, 514, 84, 84, 32);
-    placeEllipse('tree-stump', width - 326, 514, 84, 84, 32);
+    placeRect('picnic-table', cx - 108, Math.round(646 * k), 216, 108, 'crate', 42);
+    const stumpX = Math.round(326 * k);
+    placeEllipse('tree-stump', stumpX, Math.round(514 * k), 84, 84, 32);
+    placeEllipse('tree-stump', width - stumpX, Math.round(514 * k), 84, 84, 32);
 
     // Flank raised garden beds just outside central spray rim
-    placeRect('garden-bed', 84, 396, 78, 146, 'crate', 36);
-    placeRect('garden-bed', width - 84 - 78, 396, 78, 146, 'crate', 36);
+    const bedX = Math.round(84 * k);
+    placeRect('garden-bed', bedX, Math.round(396 * k), 78, 146, 'crate', 36);
+    placeRect('garden-bed', width - bedX - 78, Math.round(396 * k), 78, 146, 'crate', 36);
   } else {
-    // --- MEDIUM BACKYARD (2 STAGGERED LAWN SPRINKLERS + CENTER BIRDBATH SHADOW PILLAR) ---
+    // --- LARGE BACKYARD (2 STAGGERED LAWN SPRINKLERS + CENTER BIRDBATH SHADOW PILLAR) ---
     // Upper slim tall garden trellises blocking sprinklers' north arcs
-    placeRect('garden-hedge', cx - 450, 328, 112, 30, 'wall');
-    placeRect('garden-hedge', cx + 450 - 112, 328, 112, 30, 'wall');
+    const upperHedgeOff = Math.round(450 * k);
+    placeRect('garden-hedge', cx - upperHedgeOff, Math.round(328 * k), 112, 30, 'wall');
+    placeRect('garden-hedge', cx + upperHedgeOff - 112, Math.round(328 * k), 112, 30, 'wall');
 
     // Central stone birdbath pillar between the two sprinklers -> blocks both inner beams!
-    placeRect('birdbath-pillar', cx - 34, 564, 68, 68, 'pillar');
+    placeRect('birdbath-pillar', cx - 34, Math.round(564 * k), 68, 68, 'pillar');
 
     // Lower slim trellises & compact tall topiary urns for ricochets & dry shadows
-    placeRect('garden-hedge', 258, 836, 104, 30, 'wall');
-    placeRect('garden-hedge', width - 258 - 104, 836, 104, 30, 'wall');
-    placeRect('shrub-pillar', 356, 1050, 62, 62, 'pillar');
-    placeRect('shrub-pillar', width - 356 - 62, 1050, 62, 62, 'pillar');
+    const lowerHedgeX = Math.round(258 * k);
+    placeRect('garden-hedge', lowerHedgeX, Math.round(836 * k), 104, 30, 'wall');
+    placeRect('garden-hedge', width - lowerHedgeX - 104, Math.round(836 * k), 104, 30, 'wall');
+    const shrubX = Math.round(356 * k);
+    placeRect('shrub-pillar', shrubX, Math.round(1050 * k), 62, 62, 'pillar');
+    placeRect('shrub-pillar', width - shrubX - 62, Math.round(1050 * k), 62, 62, 'pillar');
 
     // Contested high ground: 1 central picnic table + 4 tight tree stumps + 2 flank raised garden beds
-    placeRect('picnic-table', cx - 132, 856, 264, 116, 'crate', 42);
-    placeEllipse('tree-stump', cx - 486, 488, 86, 86, 32);
-    placeEllipse('tree-stump', cx + 486, 488, 86, 86, 32);
-    placeEllipse('tree-stump', cx - 314, 932, 86, 86, 32);
-    placeEllipse('tree-stump', cx + 314, 932, 86, 86, 32);
+    placeRect('picnic-table', cx - 132, Math.round(856 * k), 264, 116, 'crate', 42);
+    const upperStumpOff = Math.round(486 * k);
+    placeEllipse('tree-stump', cx - upperStumpOff, Math.round(488 * k), 86, 86, 32);
+    placeEllipse('tree-stump', cx + upperStumpOff, Math.round(488 * k), 86, 86, 32);
+    const lowerStumpOff = Math.round(314 * k);
+    placeEllipse('tree-stump', cx - lowerStumpOff, Math.round(932 * k), 86, 86, 32);
+    placeEllipse('tree-stump', cx + lowerStumpOff, Math.round(932 * k), 86, 86, 32);
 
-    placeRect('garden-bed', 92, 566, 84, 176, 'crate', 36);
-    placeRect('garden-bed', width - 92 - 84, 566, 84, 176, 'crate', 36);
+    const bedX = Math.round(92 * k);
+    placeRect('garden-bed', bedX, Math.round(566 * k), 84, 176, 'crate', 36);
+    placeRect('garden-bed', width - bedX - 84, Math.round(566 * k), 84, 176, 'crate', 36);
   }
 
-  const spawns = (medium
+  const spawns = (large
     ? [[210, 480], [270, 224], [610, 430], [218, 990], [640, 1084]]
     : [[168, 616], [238, 256], [442, 516], [184, 764], [412, 720]]
-  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+  ).flatMap(([x, y]) => [
+    { x: Math.round(x * k), y: Math.round(y * k) },
+    { x: width - Math.round(x * k), y: Math.round(y * k) },
+  ]);
 
-  const deckDepth = medium ? 236 : 196;
-  const feederPos = { x: cx, y: medium ? 78 : 74 };
+  const deckDepth = Math.round((large ? 236 : 196) * k);
+  const feederPos = { x: cx, y: large ? 78 : 74 };
 
   return {
     id: 'backyard',
@@ -891,19 +916,20 @@ function backyard(size: ArenaMap['size']): ArenaMap {
     backyard: {
       deckDepth,
       grillDryPos: { x: feederPos.x, y: feederPos.y + 38 },
-      sprinklers: medium
+      sprinklers: large
         ? [
-            { pos: { x: cx - 324, y: 656 }, range: 365, phaseOffset: 0 },
-            { pos: { x: cx + 324, y: 656 }, range: 365, phaseOffset: 0.48 },
+            { pos: { x: cx - Math.round(324 * k), y: Math.round(656 * k) }, range: Math.round(365 * k), phaseOffset: 0 },
+            { pos: { x: cx + Math.round(324 * k), y: Math.round(656 * k) }, range: Math.round(365 * k), phaseOffset: 0.48 },
           ]
-        : [{ pos: { x: cx, y: 526 }, range: 310, phaseOffset: 0 }],
+        : [{ pos: { x: cx, y: Math.round(526 * k) }, range: Math.round(310 * k), phaseOffset: 0 }],
     },
   };
 }
 
 function snowBackyard(size: ArenaMap['size']): ArenaMap {
-  const medium = size === 'medium';
-  const scale = medium ? Math.SQRT2 : 1;
+  const large = size === 'large';
+  const k = ARENA_LINEAR_SCALE;
+  const scale = (large ? Math.SQRT2 : 1) * k;
   const width = ARENA_WIDTH * scale;
   const height = ARENA_HEIGHT * scale;
   const cx = width / 2;
@@ -953,69 +979,81 @@ function snowBackyard(size: ArenaMap['size']): ArenaMap {
 
   // --- NORTH COVERED CEDAR PORCH (DRY SAFE ZONE) ---
   // NW snow-dusted blue spruce pine & NE timber garden potting shed
-  const pineW = medium ? 112 : 92;
-  const pineH = medium ? 108 : 90;
+  const pineW = large ? 112 : 92;
+  const pineH = large ? 108 : 90;
   placeRect('snow-pine', 34, 32, pineW, pineH, 'pillar');
-  const shedW = medium ? 132 : 104;
-  const shedH = medium ? 98 : 84;
+  const shedW = large ? 132 : 104;
+  const shedH = large ? 98 : 84;
   placeRect('winter-shed', width - 34 - shedW, 32, shedW, shedH, 'wall');
 
   // Symmetrical dry cedar porch benches flanking the glowing French patio doors
-  const benchW = medium ? 168 : 132;
-  const benchH = medium ? 62 : 52;
-  const benchX = medium ? 266 : 224;
+  const benchW = large ? 168 : 132;
+  const benchH = large ? 62 : 52;
+  const benchX = Math.round((large ? 266 : 224) * k);
   placeRect('porch-bench', benchX, 38, benchW, benchH, 'crate', 34);
   placeRect('porch-bench', width - benchX - benchW, 38, benchW, benchH, 'crate', 34);
 
-  if (!medium) {
-    // --- SMALL SNOWY BACKYARD (1200 x 900) ---
+  if (!large) {
+    // --- SMALL SNOWY BACKYARD (~1315 x 986) ---
     // Mid-north frosted cedar privacy screens creating tactical lanes to the central BBQ hearth
-    placeRect('snow-trellis', 318, 274, 98, 28, 'wall');
-    placeRect('snow-trellis', width - 318 - 98, 274, 98, 28, 'wall');
+    const trellisX = Math.round(318 * k);
+    placeRect('snow-trellis', trellisX, Math.round(274 * k), 98, 28, 'wall');
+    placeRect('snow-trellis', width - trellisX - 98, Math.round(274 * k), 98, 28, 'wall');
 
     // Lower-flank snow-capped stone garden lantern pillars (hard cover & warm accents)
-    placeRect('frost-pillar', 266, 626, 58, 58, 'pillar');
-    placeRect('frost-pillar', width - 266 - 58, 626, 58, 58, 'pillar');
+    const pillarX = Math.round(266 * k);
+    placeRect('frost-pillar', pillarX, Math.round(626 * k), 58, 58, 'pillar');
+    placeRect('frost-pillar', width - pillarX - 58, Math.round(626 * k), 58, 58, 'pillar');
 
     // Compact swept dry wooden perches in the snowfield (paws off snow = safe, no snowball packing!)
-    placeEllipse('snow-stump', 292, 502, 84, 84, 32);
-    placeEllipse('snow-stump', width - 292, 502, 84, 84, 32);
-    placeRect('snow-picnic-table', cx - 108, 718, 216, 102, 'crate', 42);
+    const stumpX = Math.round(292 * k);
+    placeEllipse('snow-stump', stumpX, Math.round(502 * k), 84, 84, 32);
+    placeEllipse('snow-stump', width - stumpX, Math.round(502 * k), 84, 84, 32);
+    placeRect('snow-picnic-table', cx - 108, Math.round(718 * k), 216, 102, 'crate', 42);
   } else {
-    // --- MEDIUM SNOWY BACKYARD (~1697 x 1273) ---
+    // --- LARGE SNOWY BACKYARD (~1859 x 1394) ---
     // Mid-north frosted cedar screens
-    placeRect('snow-trellis', 422, 356, 116, 30, 'wall');
-    placeRect('snow-trellis', width - 422 - 116, 356, 116, 30, 'wall');
+    const upperTrellisX = Math.round(422 * k);
+    placeRect('snow-trellis', upperTrellisX, Math.round(356 * k), 116, 30, 'wall');
+    placeRect('snow-trellis', width - upperTrellisX - 116, Math.round(356 * k), 116, 30, 'wall');
 
     // Lower snowfield hard cover: warm-lantern stone pillars & lower timber screens
-    placeRect('frost-pillar', 334, 868, 64, 64, 'pillar');
-    placeRect('frost-pillar', width - 334 - 64, 868, 64, 64, 'pillar');
-    placeRect('snow-trellis', 248, 1066, 108, 30, 'wall');
-    placeRect('snow-trellis', width - 248 - 108, 1066, 108, 30, 'wall');
+    const pillarX = Math.round(334 * k);
+    placeRect('frost-pillar', pillarX, Math.round(868 * k), 64, 64, 'pillar');
+    placeRect('frost-pillar', width - pillarX - 64, Math.round(868 * k), 64, 64, 'pillar');
+    const lowerTrellisX = Math.round(248 * k);
+    placeRect('snow-trellis', lowerTrellisX, Math.round(1066 * k), 108, 30, 'wall');
+    placeRect('snow-trellis', width - lowerTrellisX - 108, Math.round(1066 * k), 108, 30, 'wall');
 
     // Compact swept dry wooden perches & south picnic table
-    placeEllipse('snow-stump', 404, 574, 88, 88, 32);
-    placeEllipse('snow-stump', width - 404, 574, 88, 88, 32);
-    placeEllipse('snow-stump', 494, 962, 88, 88, 32);
-    placeEllipse('snow-stump', width - 494, 962, 88, 88, 32);
-    placeRect('snow-picnic-table', cx - 134, 974, 268, 114, 'crate', 42);
-    placeRect('snow-log-bench', 102, 760, 76, 160, 'crate', 34);
-    placeRect('snow-log-bench', width - 102 - 76, 760, 76, 160, 'crate', 34);
+    const upperStumpX = Math.round(404 * k);
+    placeEllipse('snow-stump', upperStumpX, Math.round(574 * k), 88, 88, 32);
+    placeEllipse('snow-stump', width - upperStumpX, Math.round(574 * k), 88, 88, 32);
+    const lowerStumpX = Math.round(494 * k);
+    placeEllipse('snow-stump', lowerStumpX, Math.round(962 * k), 88, 88, 32);
+    placeEllipse('snow-stump', width - lowerStumpX, Math.round(962 * k), 88, 88, 32);
+    placeRect('snow-picnic-table', cx - 134, Math.round(974 * k), 268, 114, 'crate', 42);
+    const logBenchX = Math.round(102 * k);
+    placeRect('snow-log-bench', logBenchX, Math.round(760 * k), 76, 160, 'crate', 34);
+    placeRect('snow-log-bench', width - logBenchX - 76, Math.round(760 * k), 76, 160, 'crate', 34);
   }
 
-  const deckDepth = medium ? 224 : 182;
-  const sideDeckWidth = medium ? 208 : 158;
+  const deckDepth = Math.round((large ? 224 : 182) * k);
+  const sideDeckWidth = Math.round((large ? 208 : 158) * k);
   const sideDeckBottom = height * SNOW_BACKYARD_WALL_FRACTION;
-  const feederPos = { x: cx, y: medium ? 656 : 472 };
+  const feederPos = { x: cx, y: Math.round((large ? 656 : 472) * k) };
   const grillHeatPos = { x: cx, y: feederPos.y + 18 };
-  const heatRadius = medium ? 210 : 165;
+  const heatRadius = Math.round((large ? 210 : 165) * k);
 
   // All 10 symmetrical spawns sit cleanly on the dry West/East side terraces & North porch.
   // Sorted outermost-first so 1v1 duels face directly across the snowfield & central BBQ!
-  const spawns = (medium
+  const spawns = (large
     ? [[124, 548], [132, 390], [140, 250], [330, 168], [568, 168]]
     : [[108, 396], [116, 232], [214, 136], [354, 138], [484, 138]]
-  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+  ).flatMap(([x, y]) => [
+    { x: Math.round(x * k), y: Math.round(y * k) },
+    { x: width - Math.round(x * k), y: Math.round(y * k) },
+  ]);
 
   return {
     id: 'snow-backyard',
@@ -1040,11 +1078,12 @@ function snowBackyard(size: ArenaMap['size']): ArenaMap {
 }
 
 function waterpark(size: ArenaMap['size']): ArenaMap {
-  const medium = size === 'medium';
+  const large = size === 'large';
+  const k = ARENA_LINEAR_SCALE;
   // Water Park uses expanded open-sea dimensions for sleek tandem kayaks:
-  // - Small area == other arenas' Medium area (2x base -> linear scale sqrt(2))
-  // - Medium area == 1.5x other arenas' Medium area (3x base -> linear scale sqrt(3))
-  const scale = medium ? Math.sqrt(3) : Math.SQRT2;
+  // - Small area == other arenas' Large area (2x scaled base -> linear scale sqrt(2) * k)
+  // - Large area == 1.5x other arenas' Large area (3x scaled base -> linear scale sqrt(3) * k)
+  const scale = (large ? Math.sqrt(3) : Math.SQRT2) * k;
   const width = ARENA_WIDTH * scale;
   const height = ARENA_HEIGHT * scale;
   const cx = width * 0.5;
@@ -1089,37 +1128,44 @@ function waterpark(size: ArenaMap['size']): ArenaMap {
 
   // Long coastal stone breakwater walls + channel buoys (NO landable islands; every lane >= 200px!):
   // - Small: Central vertical breakwater spine (62x280) + 4 long horizontal wing breakwaters (240x56) + 2 approach buoys
-  // - Medium: 3-tier harbor depth — central spine (64x340) + 2 mid-wing baffles (58x210) + 4 long horizontal walls (300x60) + 2 strait buoys
-  if (!medium) {
+  // - Large: 3-tier harbor depth — central spine (64x340) + 2 mid-wing baffles (58x210) + 4 long horizontal walls (300x60) + 2 strait buoys
+  if (!large) {
     // Centerpiece vertical reef breakwater wall (splits mid-lane for peek/kite depth!)
     placeWall(cx - 31, cy - 140, 62, 280);
     // Four long horizontal wing breakwaters (create north/south outer flank trenches & sheltered firing corridors!)
-    placeWall(430, 255, 240, 56);
-    placeWall(width - 670, 255, 240, 56);
-    placeWall(430, height - 311, 240, 56);
-    placeWall(width - 670, height - 311, 240, 56);
+    const wingX = Math.round(430 * k);
+    const wingY = Math.round(255 * k);
+    placeWall(wingX, wingY, 240, 56);
+    placeWall(width - wingX - 240, wingY, 240, 56);
+    placeWall(wingX, height - wingY - 56, 240, 56);
+    placeWall(width - wingX - 240, height - wingY - 56, 240, 56);
     // Two maritime channel buoys framing dock approaches
-    placeRound('sea-buoy', 485, cy, 32);
-    placeRound('sea-buoy', width - 485, cy, 32);
+    const buoyX = Math.round(485 * k);
+    placeRound('sea-buoy', buoyX, cy, 32);
+    placeRound('sea-buoy', width - buoyX, cy, 32);
   } else {
     // Centerpiece long vertical reef breakwater wall
     placeWall(cx - 32, cy - 170, 64, 340);
     // Mid-wing vertical baffle walls (true multi-layer left-to-right naval depth!)
-    placeWall(531, cy - 105, 58, 210);
-    placeWall(width - 589, cy - 105, 58, 210);
+    const baffleX = Math.round(531 * k);
+    placeWall(baffleX, cy - 105, 58, 210);
+    placeWall(width - baffleX - 58, cy - 105, 58, 210);
     // Four long horizontal wing breakwaters (300px long!)
-    placeWall(475, 280, 300, 60);
-    placeWall(width - 775, 280, 300, 60);
-    placeWall(475, height - 340, 300, 60);
-    placeWall(width - 775, height - 340, 300, 60);
+    const wingX = Math.round(475 * k);
+    const wingY = Math.round(280 * k);
+    placeWall(wingX, wingY, 300, 60);
+    placeWall(width - wingX - 300, wingY, 300, 60);
+    placeWall(wingX, height - wingY - 60, 300, 60);
+    placeWall(width - wingX - 300, height - wingY - 60, 300, 60);
     // Two central strait bell buoys
-    placeRound('sea-buoy', cx, 310, 34);
-    placeRound('sea-buoy', cx, height - 310, 34);
+    const buoyY = Math.round(310 * k);
+    placeRound('sea-buoy', cx, buoyY, 34);
+    placeRound('sea-buoy', cx, height - buoyY, 34);
   }
 
   // Left & Right disconnected starting wooden docks (the ONLY walkable land on the map!)
-  const dockW = medium ? 160 : 148;
-  const dockH = medium ? 660 : 560;
+  const dockW = large ? 160 : 148;
+  const dockH = Math.round((large ? 660 : 560) * k);
   const dockY = cy - dockH * 0.5;
   const leftDockX = inset + 6;
   const rightDockX = width - inset - 6 - dockW;
@@ -1151,21 +1197,16 @@ function waterpark(size: ArenaMap['size']): ArenaMap {
   ];
 
   // Stagger X slightly (by 2px) so getRoundSpawns()'s X-sort picks the centered slots first in 1v1/2v2/3v3!
-  const leftSlots: [number, number][] = medium
-    ? [
-        [leftDockX + 74, cy],
-        [leftDockX + 76, cy - 122],
-        [leftDockX + 78, cy + 122],
-        [leftDockX + 80, cy - 244],
-        [leftDockX + 82, cy + 244],
-      ]
-    : [
-        [leftDockX + 68, cy],
-        [leftDockX + 70, cy - 104],
-        [leftDockX + 72, cy + 104],
-        [leftDockX + 74, cy - 208],
-        [leftDockX + 76, cy + 208],
-      ];
+  const step1 = Math.round((large ? 122 : 104) * k);
+  const step2 = Math.round((large ? 244 : 208) * k);
+  const baseDockOff = large ? 74 : 68;
+  const leftSlots: [number, number][] = [
+    [leftDockX + baseDockOff, cy],
+    [leftDockX + baseDockOff + 2, cy - step1],
+    [leftDockX + baseDockOff + 4, cy + step1],
+    [leftDockX + baseDockOff + 6, cy - step2],
+    [leftDockX + baseDockOff + 8, cy + step2],
+  ];
 
   const spawns = leftSlots.flatMap(([x, y]) => [
     { x, y },
@@ -1173,20 +1214,20 @@ function waterpark(size: ArenaMap['size']): ArenaMap {
   ]);
 
   // Contested open-water pockets framed by the breakwater walls (clear of every wall!)
-  const schoolSpots: Vec2[] = medium
+  const schoolSpots: Vec2[] = large
     ? [
-        { x: cx, y: 455 },
-        { x: cx, y: height - 455 },
-        { x: cx - 235, y: cy },
-        { x: cx + 235, y: cy },
-        { x: cx, y: 155 },
-        { x: cx, y: height - 155 },
+        { x: cx, y: Math.round(455 * k) },
+        { x: cx, y: height - Math.round(455 * k) },
+        { x: cx - Math.round(235 * k), y: cy },
+        { x: cx + Math.round(235 * k), y: cy },
+        { x: cx, y: Math.round(155 * k) },
+        { x: cx, y: height - Math.round(155 * k) },
       ]
     : [
-        { x: cx, y: 315 },
-        { x: cx, y: height - 315 },
-        { x: cx - 180, y: cy },
-        { x: cx + 180, y: cy },
+        { x: cx, y: Math.round(315 * k) },
+        { x: cx, y: height - Math.round(315 * k) },
+        { x: cx - Math.round(180 * k), y: cy },
+        { x: cx + Math.round(180 * k), y: cy },
       ];
 
   return {
@@ -1211,13 +1252,14 @@ function waterpark(size: ArenaMap['size']): ArenaMap {
 }
 
 function treehouse(size: ArenaMap['size']): ArenaMap {
-  const medium = size === 'medium';
-  const scale = medium ? Math.SQRT2 : 1;
+  const large = size === 'large';
+  const k = ARENA_LINEAR_SCALE;
+  const scale = (large ? Math.SQRT2 : 1) * k;
   const width = ARENA_WIDTH * scale;
   const height = ARENA_HEIGHT * scale;
   const cx = width / 2;
   const obstacles = outerWalls(width, height, true, TREEHOUSE_WALL_FRACTION);
-  const canopyZ = medium ? 166 : 162;
+  const canopyZ = large ? 166 : 162;
   // Mossy park boulders are only ~50 tall (the lantern post on top is a thin prop): cans & springs
   // lobbed down from the canopy fly over them instead of bonking an invisible wall
   const BOULDER_LANTERN_TOP = 56;
@@ -1303,18 +1345,23 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     });
   }
 
-  if (!medium) {
-    // --- SMALL TREEHOUSE PARK (1200 x 900) — Perimeter Treetop Canopy Ring (100% Open Central Meadow!) ---
+  const midY = Math.round((large ? 632 : 450) * k);
+  const pivotX = Math.round((large ? 422 : 318) * k);
+  const slamX = pivotX + (large ? 189 : 169);
+  const stepStumpY = midY + (large ? 118 : 100);
+
+  if (!large) {
+    // --- SMALL TREEHOUSE PARK (~1315 x 986) — Perimeter Treetop Canopy Ring (100% Open Central Meadow!) ---
     // 1. North Grand Treehouse (storybook cabin backdrop + spacious sunlit deck)
-    placeRect('treehouse-cabin-north', 472, WALL_THICKNESS, 256, 52, 'wall');
-    placeRect('treehouse-north', 472, 76, 256, 108, 'crate', canopyZ, { trampolineOnly: true });
+    placeRect('treehouse-cabin-north', cx - 128, WALL_THICKNESS, 256, 52, 'wall');
+    placeRect('treehouse-north', cx - 128, 76, 256, 108, 'crate', canopyZ, { trampolineOnly: true });
 
     // 2. Twin West & East Canopy Lookouts (seesaw landing platforms hugging outer flanks)
-    placeRect('treehouse-west', 34, 374, 130, 152, 'crate', canopyZ, { trampolineOnly: true });
-    placeRect('treehouse-east', width - 34 - 130, 374, 130, 152, 'crate', canopyZ, { trampolineOnly: true });
+    placeRect('treehouse-west', 34, midY - 76, 130, 152, 'crate', canopyZ, { trampolineOnly: true });
+    placeRect('treehouse-east', width - 34 - 130, midY - 76, 130, 152, 'crate', canopyZ, { trampolineOnly: true });
 
     // 3. South Sunlit Canopy Terrace (open-air cantilevered terrace hugging the south edge, pass-under!)
-    placeRect('treehouse-south', 486, 774, 228, 94, 'crate', canopyZ, {
+    placeRect('treehouse-south', cx - 114, height - 126, 228, 94, 'crate', canopyZ, {
       trampolineOnly: true,
       passUnder: true,
     });
@@ -1322,47 +1369,49 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     // 4. Four Outer Corner Canopy Perches (clean orthogonal tree-to-tree bridge anchors!)
     placeRect('treehouse-corner-nw', 34, 76, 94, 94, 'crate', canopyZ, { trampolineOnly: true });
     placeRect('treehouse-corner-ne', width - 34 - 94, 76, 94, 94, 'crate', canopyZ, { trampolineOnly: true });
-    placeRect('treehouse-corner-sw', 34, 778, 92, 90, 'crate', canopyZ, {
+    placeRect('treehouse-corner-sw', 34, height - 122, 92, 90, 'crate', canopyZ, {
       trampolineOnly: true,
       passUnder: true,
     });
-    placeRect('treehouse-corner-se', width - 34 - 92, 778, 92, 90, 'crate', canopyZ, {
+    placeRect('treehouse-corner-se', width - 34 - 92, height - 122, 92, 90, 'crate', canopyZ, {
       trampolineOnly: true,
       passUnder: true,
     });
 
     // 5. Eight Perimeter Edge Sky Bridges hugging the outer border (zero obstruction over central meadow!)
-    placeBridge('bridge-n-west', { x: 120, y: 122 }, { x: 480, y: 122 }, 80, 'rope');
-    placeBridge('bridge-n-east', { x: width - 480, y: 122 }, { x: width - 120, y: 122 }, 80, 'rope');
-    placeBridge('bridge-w-north', { x: 80, y: 162 }, { x: 80, y: 382 }, 80, 'rope');
-    placeBridge('bridge-e-north', { x: width - 80, y: 162 }, { x: width - 80, y: 382 }, 80, 'rope');
-    placeBridge('bridge-w-south', { x: 80, y: 518 }, { x: 80, y: 786 }, 80, 'vine');
-    placeBridge('bridge-e-south', { x: width - 80, y: 518 }, { x: width - 80, y: 786 }, 80, 'vine');
-    placeBridge('bridge-s-west', { x: 118, y: 824 }, { x: 494, y: 824 }, 78, 'vine');
-    placeBridge('bridge-s-east', { x: width - 494, y: 824 }, { x: width - 118, y: 824 }, 78, 'vine');
+    placeBridge('bridge-n-west', { x: 120, y: 122 }, { x: cx - 120, y: 122 }, 80, 'rope');
+    placeBridge('bridge-n-east', { x: cx + 120, y: 122 }, { x: width - 120, y: 122 }, 80, 'rope');
+    placeBridge('bridge-w-north', { x: 80, y: 162 }, { x: 80, y: midY - 68 }, 80, 'rope');
+    placeBridge('bridge-e-north', { x: width - 80, y: 162 }, { x: width - 80, y: midY - 68 }, 80, 'rope');
+    placeBridge('bridge-w-south', { x: 80, y: midY + 68 }, { x: 80, y: height - 114 }, 80, 'vine');
+    placeBridge('bridge-e-south', { x: width - 80, y: midY + 68 }, { x: width - 80, y: height - 114 }, 80, 'vine');
+    placeBridge('bridge-s-west', { x: 118, y: height - 76 }, { x: cx - 106, y: height - 76 }, 78, 'vine');
+    placeBridge('bridge-s-east', { x: cx + 106, y: height - 76 }, { x: width - 118, y: height - 76 }, 78, 'vine');
 
     // 6. Tier-2 Seesaw Slam Stumps + Tier-1 Stepping Stumps in the wide-open central meadow
-    placeRect('stump-tier2', 444, 404, 86, 92, 'crate', 84);
-    placeEllipse('stump-tier1', 487, 550, 78, 78, 42);
-    placeRect('stump-tier2', width - 444 - 86, 404, 86, 92, 'crate', 84);
-    placeEllipse('stump-tier1', width - 487, 550, 78, 78, 42);
+    placeRect('stump-tier2', slamX - 43, midY - 46, 86, 92, 'crate', 84);
+    placeEllipse('stump-tier1', slamX, stepStumpY, 78, 78, 42);
+    placeRect('stump-tier2', width - slamX - 43, midY - 46, 86, 92, 'crate', 84);
+    placeEllipse('stump-tier1', width - slamX, stepStumpY, 78, 78, 42);
 
     // 7. Sunlit Open-Meadow Landmarks (low cover & trail lanterns)
-    placeRect('fallen-log', cx - 80, 632, 160, 58, 'crate', 36);
-    placeEllipse('moss-stump', 318, 276, 74, 74, 36);
-    placeEllipse('moss-stump', width - 318, 276, 74, 74, 36);
-    placeRect('park-boulder', cx - 31, 266, 62, 56, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
-    placeRect('park-boulder', 254, 622, 60, 56, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
-    placeRect('park-boulder', width - 254 - 60, 622, 60, 56, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    placeRect('fallen-log', cx - 80, Math.round(632 * k), 160, 58, 'crate', 36);
+    const mossX = Math.round(318 * k);
+    placeEllipse('moss-stump', mossX, Math.round(276 * k), 74, 74, 36);
+    placeEllipse('moss-stump', width - mossX, Math.round(276 * k), 74, 74, 36);
+    placeRect('park-boulder', cx - 31, Math.round(266 * k), 62, 56, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    const boulderX = Math.round(254 * k);
+    placeRect('park-boulder', boulderX, Math.round(622 * k), 60, 56, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    placeRect('park-boulder', width - boulderX - 60, Math.round(622 * k), 60, 56, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
   } else {
-    // --- MEDIUM TREEHOUSE PARK (~1697 x 1273) — Grand Perimeter Treetop Canopy Ring! ---
+    // --- LARGE TREEHOUSE PARK (~1859 x 1394) — Grand Perimeter Treetop Canopy Ring! ---
     // 1. North Grand Treehouse
     placeRect('treehouse-cabin-north', cx - 178, WALL_THICKNESS, 356, 68, 'wall');
     placeRect('treehouse-north', cx - 178, 92, 356, 140, 'crate', canopyZ, { trampolineOnly: true });
 
     // 2. Twin West & East Canopy Lookouts
-    placeRect('treehouse-west', 38, 526, 166, 212, 'crate', canopyZ, { trampolineOnly: true });
-    placeRect('treehouse-east', width - 38 - 166, 526, 166, 212, 'crate', canopyZ, { trampolineOnly: true });
+    placeRect('treehouse-west', 38, midY - 106, 166, 212, 'crate', canopyZ, { trampolineOnly: true });
+    placeRect('treehouse-east', width - 38 - 166, midY - 106, 166, 212, 'crate', canopyZ, { trampolineOnly: true });
 
     // 3. South Sunlit Canopy Terrace (cantilevered pass-under hugging the south edge!)
     placeRect('treehouse-south', cx - 160, height - 146, 320, 112, 'crate', canopyZ, {
@@ -1385,86 +1434,90 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     // 5. Eight Perimeter Edge Sky Bridges
     placeBridge('bridge-n-west', { x: 142, y: 150 }, { x: cx - 170, y: 150 }, 88, 'rope');
     placeBridge('bridge-n-east', { x: cx + 170, y: 150 }, { x: width - 142, y: 150 }, 88, 'rope');
-    placeBridge('bridge-w-north', { x: 94, y: 196 }, { x: 94, y: 534 }, 88, 'rope');
-    placeBridge('bridge-e-north', { x: width - 94, y: 196 }, { x: width - 94, y: 534 }, 88, 'rope');
-    placeBridge('bridge-w-south', { x: 94, y: 730 }, { x: 94, y: height - 134 }, 88, 'vine');
-    placeBridge('bridge-e-south', { x: width - 94, y: 730 }, { x: width - 94, y: height - 134 }, 88, 'vine');
+    placeBridge('bridge-w-north', { x: 94, y: 196 }, { x: 94, y: midY - 98 }, 88, 'rope');
+    placeBridge('bridge-e-north', { x: width - 94, y: 196 }, { x: width - 94, y: midY - 98 }, 88, 'rope');
+    placeBridge('bridge-w-south', { x: 94, y: midY + 98 }, { x: 94, y: height - 134 }, 88, 'vine');
+    placeBridge('bridge-e-south', { x: width - 94, y: midY + 98 }, { x: width - 94, y: height - 134 }, 88, 'vine');
     placeBridge('bridge-s-west', { x: 140, y: height - 88 }, { x: cx - 152, y: height - 88 }, 84, 'vine');
     placeBridge('bridge-s-east', { x: cx + 152, y: height - 88 }, { x: width - 140, y: height - 88 }, 84, 'vine');
 
     // 6. Tier-2 Seesaw Slam Stumps + Tier-1 Stepping Stumps
-    placeRect('stump-tier2', 562, 580, 98, 104, 'crate', 86);
-    placeEllipse('stump-tier1', 611, 750, 90, 90, 44);
-    placeRect('stump-tier2', width - 562 - 98, 580, 98, 104, 'crate', 86);
-    placeEllipse('stump-tier1', width - 611, 750, 90, 90, 44);
+    placeRect('stump-tier2', slamX - 49, midY - 52, 98, 104, 'crate', 86);
+    placeEllipse('stump-tier1', slamX, stepStumpY, 90, 90, 44);
+    placeRect('stump-tier2', width - slamX - 49, midY - 52, 98, 104, 'crate', 86);
+    placeEllipse('stump-tier1', width - slamX, stepStumpY, 90, 90, 44);
 
     // 7. Sunlit Open-Meadow Landmarks
-    placeRect('fallen-log', cx - 112, 882, 224, 68, 'crate', 40);
-    placeEllipse('moss-stump', 422, 396, 84, 84, 38);
-    placeEllipse('moss-stump', width - 422, 396, 84, 84, 38);
-    placeEllipse('moss-stump', 316, 912, 84, 84, 38);
-    placeEllipse('moss-stump', width - 316, 912, 84, 84, 38);
-    placeRect('park-boulder', cx - 229, 360, 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
-    placeRect('park-boulder', cx + 163, 360, 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
-    placeRect('park-boulder', 476, 956, 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
-    placeRect('park-boulder', width - 476 - 66, 956, 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    placeRect('fallen-log', cx - 112, Math.round(882 * k), 224, 68, 'crate', 40);
+    const upperMossX = Math.round(422 * k);
+    placeEllipse('moss-stump', upperMossX, Math.round(396 * k), 84, 84, 38);
+    placeEllipse('moss-stump', width - upperMossX, Math.round(396 * k), 84, 84, 38);
+    const lowerMossX = Math.round(316 * k);
+    placeEllipse('moss-stump', lowerMossX, Math.round(912 * k), 84, 84, 38);
+    placeEllipse('moss-stump', width - lowerMossX, Math.round(912 * k), 84, 84, 38);
+    const upperBoulderOff = Math.round(196 * k);
+    placeRect('park-boulder', cx - upperBoulderOff - 33, Math.round(360 * k), 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    placeRect('park-boulder', cx + upperBoulderOff - 33, Math.round(360 * k), 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    const lowerBoulderX = Math.round(476 * k);
+    placeRect('park-boulder', lowerBoulderX, Math.round(956 * k), 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    placeRect('park-boulder', width - lowerBoulderX - 66, Math.round(956 * k), 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
   }
 
-  const seesaws: NonNullable<ArenaMap['treehouse']>['seesaws'] = !medium
+  const seesaws: NonNullable<ArenaMap['treehouse']>['seesaws'] = !large
     ? [
         {
           id: 'seesaw-west',
-          pivot: { x: 318, y: 450 },
+          pivot: { x: pivotX, y: midY },
           angle: Math.PI,
           armLength: 82,
           plankHalfWidth: 25,
           padRadius: 42,
-          launchTarget: { x: 99, y: 450 },
+          launchTarget: { x: 99, y: midY },
           launchTargetZ: canopyZ,
-          slamPlatformPos: { x: 487, y: 450 },
+          slamPlatformPos: { x: slamX, y: midY },
           slamPlatformZ: 84,
-          stepStumpPos: { x: 487, y: 550 },
+          stepStumpPos: { x: slamX, y: stepStumpY },
         },
         {
           id: 'seesaw-east',
-          pivot: { x: width - 318, y: 450 },
+          pivot: { x: width - pivotX, y: midY },
           angle: 0,
           armLength: 82,
           plankHalfWidth: 25,
           padRadius: 42,
-          launchTarget: { x: width - 99, y: 450 },
+          launchTarget: { x: width - 99, y: midY },
           launchTargetZ: canopyZ,
-          slamPlatformPos: { x: width - 487, y: 450 },
+          slamPlatformPos: { x: width - slamX, y: midY },
           slamPlatformZ: 84,
-          stepStumpPos: { x: width - 487, y: 550 },
+          stepStumpPos: { x: width - slamX, y: stepStumpY },
         },
       ]
     : [
         {
           id: 'seesaw-west',
-          pivot: { x: 422, y: 632 },
+          pivot: { x: pivotX, y: midY },
           angle: Math.PI,
           armLength: 92,
           plankHalfWidth: 28,
           padRadius: 46,
-          launchTarget: { x: 121, y: 632 },
+          launchTarget: { x: 121, y: midY },
           launchTargetZ: canopyZ,
-          slamPlatformPos: { x: 611, y: 632 },
+          slamPlatformPos: { x: slamX, y: midY },
           slamPlatformZ: 86,
-          stepStumpPos: { x: 611, y: 750 },
+          stepStumpPos: { x: slamX, y: stepStumpY },
         },
         {
           id: 'seesaw-east',
-          pivot: { x: width - 422, y: 632 },
+          pivot: { x: width - pivotX, y: midY },
           angle: 0,
           armLength: 92,
           plankHalfWidth: 28,
           padRadius: 46,
-          launchTarget: { x: width - 121, y: 632 },
+          launchTarget: { x: width - 121, y: midY },
           launchTargetZ: canopyZ,
-          slamPlatformPos: { x: width - 611, y: 632 },
+          slamPlatformPos: { x: width - slamX, y: midY },
           slamPlatformZ: 86,
-          stepStumpPos: { x: width - 611, y: 750 },
+          stepStumpPos: { x: width - slamX, y: stepStumpY },
         },
       ];
 
@@ -1482,10 +1535,13 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     },
   ];
 
-  const spawns = (medium
+  const spawns = (large
     ? [[296, 780], [486, 774], [292, 474], [558, 412], [628, 998]]
     : [[220, 560], [378, 566], [216, 336], [452, 278], [418, 704]]
-  ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
+  ).flatMap(([x, y]) => [
+    { x: Math.round(x * k), y: Math.round(y * k) },
+    { x: width - Math.round(x * k), y: Math.round(y * k) },
+  ]);
 
   return {
     id: 'treehouse',
@@ -1509,14 +1565,17 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
 
 // Offset each furniture group as a unit. Seats, backs and arms must stay
 // aligned with the fixed-size 3D models and keep their original jump heights.
-function mediumLivingRoom(base: ArenaMap): ArenaMap {
-  const width = base.width * Math.SQRT2;
-  const height = base.height * Math.SQRT2;
-  const dx = width - base.width;
-  const dy = height - base.height;
-  const furniture = base.obstacles.filter(o => o.prop).map(o => {
+function livingRoom(size: ArenaMap['size']): ArenaMap {
+  const large = size === 'large';
+  const k = ARENA_LINEAR_SCALE;
+  const scale = (large ? Math.SQRT2 : 1) * k;
+  const width = ARENA_WIDTH * scale;
+  const height = ARENA_HEIGHT * scale;
+  const dx = width - ARENA_WIDTH;
+  const dy = height - ARENA_HEIGHT;
+  const furniture = LIVING_ROOM_BASE_OBSTACLES.map(o => {
     const move = (fx: number, fy: number) => ({ ...o, x: o.x + dx * fx, y: o.y + dy * fy });
-    const left = o.x < base.width / 2;
+    const left = o.x < ARENA_WIDTH / 2;
     switch (o.prop) {
       case 'cat-tree': return move(0, 0);
       case 'bookcase-cabinet': return move(1, 0);
@@ -1541,48 +1600,57 @@ function mediumLivingRoom(base: ArenaMap): ArenaMap {
       default: return move(0.5, 0.5);
     }
   });
-  // Furnish the new side lanes in pairs, with open routes around the solid pieces.
-  const additions: RectObstacle[] = [
-    { x: 294, y: 44, w: 182, h: 72, kind: 'crate', prop: 'window-seat', jumpable: true, surfaceHeight: 42 },
-    { x: 148, y: 500, w: 80, h: 180, kind: 'wall', prop: 'low-bookshelf' },
-    // A stepping stone between the armchair and table, with a walking lane either side.
-    { x: 560, y: 590, w: 72, h: 84, kind: 'crate', prop: 'footstool', jumpable: true, surfaceHeight: 32 },
-    { x: 140, y: 928, w: 76, h: 76, kind: 'pillar', prop: 'floor-plant' },
-    { x: 324, y: 906, w: 156, h: 96, kind: 'crate', prop: 'cat-bed', jumpable: true, surfaceHeight: 24 },
-    { x: 502, y: 1108, w: 158, h: 42, kind: 'wall', prop: 'room-divider' },
-  ];
-  for (const item of additions) {
-    furniture.push(item, { ...item, x: width - item.x - item.w });
+
+  if (large) {
+    // Furnish the new side lanes in pairs, with open routes around the solid pieces.
+    const additions: RectObstacle[] = [
+      { x: Math.round(294 * k), y: 44, w: 182, h: 72, kind: 'crate', prop: 'window-seat', jumpable: true, surfaceHeight: 42 },
+      { x: Math.round(148 * k), y: Math.round(500 * k), w: 80, h: 180, kind: 'wall', prop: 'low-bookshelf' },
+      // A stepping stone between the armchair and table, with a walking lane either side.
+      { x: Math.round(560 * k), y: Math.round(590 * k), w: 72, h: 84, kind: 'crate', prop: 'footstool', jumpable: true, surfaceHeight: 32 },
+      { x: Math.round(140 * k), y: Math.round(928 * k), w: 76, h: 76, kind: 'pillar', prop: 'floor-plant' },
+      { x: Math.round(324 * k), y: Math.round(906 * k), w: 156, h: 96, kind: 'crate', prop: 'cat-bed', jumpable: true, surfaceHeight: 24 },
+      { x: Math.round(502 * k), y: Math.round(1108 * k), w: 158, h: 42, kind: 'wall', prop: 'room-divider' },
+    ];
+    for (const item of additions) {
+      furniture.push(item, { ...item, x: width - item.x - item.w });
+    }
   }
 
   // Mirrored pairs keep both teams in their own lanes, even in 5v5.
   // The original duel pair remains the outermost pair for team selection.
-  const spawns = [
-    base.spawns[0],
-    { x: 175, y: 150 },
-    { x: 218, y: 760 },
-    { x: 394, y: 306 },
-    { x: 382, y: 580 },
-  ].flatMap(({ x, y }) => [
-    { x: x * Math.SQRT2, y: y * Math.SQRT2 },
-    { x: width - x * Math.SQRT2, y: y * Math.SQRT2 },
-  ]);
+  const spawns = large
+    ? [
+        { x: 140, y: 566 },
+        { x: 175, y: 150 },
+        { x: 218, y: 760 },
+        { x: 394, y: 306 },
+        { x: 382, y: 580 },
+      ].flatMap(({ x, y }) => [
+        { x: x * scale, y: y * scale },
+        { x: width - x * scale, y: y * scale },
+      ])
+    : [
+        { x: 140 * k, y: 566 * k },
+        { x: width - 140 * k, y: 566 * k },
+      ];
 
   return {
-    ...base,
-    size: 'medium',
+    id: 'courtyard',
+    name: 'Cozy Living Room',
+    size,
     width,
     height,
     spawns,
-    facing: spawns.map(p => p.x < width / 2 ? 0 : Math.PI),
-    // Keep the dispenser in the gap between the cat tower and the new window seat.
-    feeder: base.feeder ? { ...base.feeder, pos: { x: 223, y: base.feeder.pos.y } } : undefined,
+    facing: spawns.map(p => (p.x < width / 2 ? 0 : Math.PI)),
+    // Flush against the North wall under the sunlit window right beside the cat tree
+    feeder: { pos: { x: 234, y: 54 }, facingAngle: Math.PI / 2 },
     obstacles: [...outerWalls(width, height), ...furniture],
   };
 }
 
 const [
-  livingRoom,
+  smallLivingRoom,
   smallKitchen,
   smallBath,
   smallBedroom,
@@ -1593,15 +1661,15 @@ const [
   smallTreehouse,
 ] = ARENA_MAPS;
 const variants = new Map<string, ArenaMap[]>([
-  [smallBath.id, [smallBath, bathroom('medium')]],
-  [smallKitchen.id, [smallKitchen, kitchen('medium')]],
-  [livingRoom.id, [livingRoom, mediumLivingRoom(livingRoom)]],
-  [smallBedroom.id, [smallBedroom, bedroom('medium')]],
-  [smallPlayground.id, [smallPlayground, playground('medium')]],
-  [smallBackyard.id, [smallBackyard, backyard('medium')]],
-  [smallSnowBackyard.id, [smallSnowBackyard, snowBackyard('medium')]],
-  [smallWaterpark.id, [smallWaterpark, waterpark('medium')]],
-  [smallTreehouse.id, [smallTreehouse, treehouse('medium')]],
+  [smallBath.id, [smallBath, bathroom('large')]],
+  [smallKitchen.id, [smallKitchen, kitchen('large')]],
+  [smallLivingRoom.id, [smallLivingRoom, livingRoom('large')]],
+  [smallBedroom.id, [smallBedroom, bedroom('large')]],
+  [smallPlayground.id, [smallPlayground, playground('large')]],
+  [smallBackyard.id, [smallBackyard, backyard('large')]],
+  [smallSnowBackyard.id, [smallSnowBackyard, snowBackyard('large')]],
+  [smallWaterpark.id, [smallWaterpark, waterpark('large')]],
+  [smallTreehouse.id, [smallTreehouse, treehouse('large')]],
 ]);
 
 export function getArenaVariants(base: ArenaMap): readonly ArenaMap[] {

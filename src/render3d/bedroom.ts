@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { BEDROOM_WALL_FRACTION, RUNOFF, WALL_THICKNESS } from '../arena';
+import { ARENA_LINEAR_SCALE, BEDROOM_WALL_FRACTION, RUNOFF, WALL_THICKNESS } from '../arena';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
@@ -101,11 +101,11 @@ function bedroomFloorTexture(arena: ArenaMap) {
   }
 
   // Large woven bedroom area rug beneath the bed, bench, and center fighting zone
-  const medium = arena.size === 'medium';
-  const rugW = medium ? 1040 : 740;
-  const rugH = medium ? 790 : 545;
+  const large = arena.size === 'large';
+  const rugW = Math.round((large ? 1040 : 740) * ARENA_LINEAR_SCALE);
+  const rugH = Math.round((large ? 790 : 545) * ARENA_LINEAR_SCALE);
   const rugX = w / 2 - rugW / 2;
-  const rugY = medium ? 248 : 175;
+  const rugY = Math.round((large ? 248 : 175) * ARENA_LINEAR_SCALE);
 
   // Soft drop edge under the rug
   g.fillStyle = 'rgba(84, 46, 26, 0.22)';

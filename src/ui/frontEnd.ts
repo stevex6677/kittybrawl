@@ -38,7 +38,7 @@ const TEAM_MAX = Math.floor(MAX_PLAYERS / 2);
 const TOAST_MS = 1800;
 
 const CPU_DIFF_STORAGE_KEY = 'kitty_brawl_cpu_difficulty';
-const SIZE_LABELS: Record<ArenaSize, string> = { small: 'Small', medium: 'Medium' };
+const SIZE_LABELS: Record<ArenaSize, string> = { small: 'Small', large: 'Large' };
 const RANDOM = 'random' as const;
 type RosterEntry = CatBreed | typeof RANDOM;
 const ROSTER: RosterEntry[] = [...BREED_ORDER, RANDOM];
@@ -2006,7 +2006,7 @@ export class FrontEnd {
       </div>
       <div class="fe-mode-body">
         <div class="fe-mode-title">Random Map</div>
-        <p class="fe-mode-desc">Battle across random stages each round until one team reaches 5 wins. Pick Small or Medium map size next.</p>
+        <p class="fe-mode-desc">Battle across random stages each round until one team reaches 5 wins. Pick Small or Large map size next.</p>
       </div>`;
     randomCard.addEventListener('click', () => {
       this.matchMode = 'random-ft5';
@@ -2027,7 +2027,7 @@ export class FrontEnd {
       </div>
       <div class="fe-mode-body">
         <div class="fe-mode-title">Specific Map</div>
-        <p class="fe-mode-desc">Pick a specific arena and choose Small or Medium size for a quick single-round showdown.</p>
+        <p class="fe-mode-desc">Pick a specific arena and choose Small or Large size for a quick single-round showdown.</p>
       </div>`;
     specificCard.addEventListener('click', () => {
       this.matchMode = 'specific-single';
@@ -2051,7 +2051,7 @@ export class FrontEnd {
     const grid = s.querySelector<HTMLElement>('.fe-stage-grid')!;
     grid.replaceChildren();
 
-    const preferredSize: ArenaSize = this.slots.length >= 5 ? 'medium' : 'small';
+    const preferredSize: ArenaSize = this.slots.length >= 5 ? 'large' : 'small';
     const sizes: { size: ArenaSize; tag: string; desc: string; boxW: number; boxH: number }[] = [
       {
         size: 'small',
@@ -2061,7 +2061,7 @@ export class FrontEnd {
         boxH: 102,
       },
       {
-        size: 'medium',
+        size: 'large',
         tag: '~1.8× area',
         desc: 'Spacious arena · great for big team brawls',
         boxW: 224,
@@ -2343,7 +2343,9 @@ export class FrontEnd {
 
   private enterArena(): void {
     this.deps.testPanel.setInArena(true);
-    this.deps.engine.roundsToWin = this.deps.testPanel.isEnabled() ? 0 : this.roundsToWin;
+    const isTest = this.deps.testPanel.isEnabled();
+    this.deps.engine.roundsToWin = isTest ? 0 : this.roundsToWin;
+    this.deps.engine.roundIntroEnabled = !isTest;
     this.deps.engine.paused = false;
     this.deps.input.inputBlocked = false;
     this.resultsAt = 0;
@@ -2490,7 +2492,9 @@ export class FrontEnd {
     const { engine, input, audio } = this.deps;
     audio.setResultsMusic(false);
     this.deps.testPanel.clearMatchFinishPreview();
-    engine.roundsToWin = this.deps.testPanel.isEnabled() ? 0 : this.roundsToWin;
+    const isTest = this.deps.testPanel.isEnabled();
+    engine.roundsToWin = isTest ? 0 : this.roundsToWin;
+    engine.roundIntroEnabled = !isTest;
     engine.paused = false;
     engine.nextRound(true);
     input.inputBlocked = false;

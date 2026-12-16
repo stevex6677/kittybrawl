@@ -2294,7 +2294,7 @@ export class Overlay2DHud {
     }
 
     const t = engine.simTime;
-    if (engine.winnerId === null && t < 1.4) {
+    if (!engine.roundIntro && !engine.roundIntroPlayed && engine.winnerId === null && t < 1.4) {
       const scale = t < 0.22 ? 2.2 - (t / 0.22) * 1.2 : 1;
       const alpha =
         t > 0.95 ? 1 - (t - 0.95) / 0.45 : Math.min(1, t / 0.1 + 0.2);
@@ -2324,8 +2324,368 @@ export class Overlay2DHud {
       ctx.restore();
     }
 
+    // 3b. Pre-round Player Spotlight Roll-Call & 3-2-1-GO! Countdown Overlay
+    if (engine.roundIntro) {
+      this.drawRoundIntroOverlay(ctx, engine, cameraRig, cw, ch, s);
+    }
+
     // 4. Dramatic Pre-KO Slow-Mo & Match-Win Finish Cinematics (speedlines, letterbox, stamp, confetti)
     this.drawDramaticCinematics(ctx, engine, cameraRig, cw, ch, s);
+  }
+
+  private drawRoundIntroOverlay(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number,
+    s: number
+  ): void {
+    const intro = engine.roundIntro;
+    if (!intro) return;
+
+    const spotlightTotal = intro.focusPlayerIds.length * intro.perPlayerSec;
+    const smootherstep = (t: number): number => {
+      const u = clamp01(t);
+      return u * u * u * (u * (u * 6 - 15) + 10);
+    };
+
+    const drawStageSpotlight = (
+      worldX: number,
+      worldY: number,
+      worldZ: number,
+      sideColor: string,
+      veilStrength: number
+    ): { x: number; y: number } => {
+      const pt = cameraRig.projectWorldToScreen(worldX, worldZ + 18, worldY, cw, ch);
+      const spotR = Math.max(52, 68 * s);
+      const featherR = spotR * 2.05;
+
+      ctx.save();
+      // 1. Soft theatrical stage dimming with a bright circular follow-spot pool right on the cat
+      const maxDim = Math.hypot(cw, ch);
+      const veil = ctx.createRadialGradient(pt.x, pt.y, spotR * 0.65, pt.x, pt.y, Math.max(featherR, maxDim * 0.75));
+      const featherStop = clamp01((featherR - spotR * 0.65) / Math.max(1, maxDim * 0.75 - spotR * 0.65));
+      veil.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      veil.addColorStop(Math.min(0.95, featherStop), `rgba(10, 8, 22, ${0.46 * veilStrength})`);
+      veil.addColorStop(1, `rgba(10, 8, 22, ${0.52 * veilStrength})`);
+      ctx.fillStyle = veil;
+      ctx.fillRect(0, 0, cw, ch);
+
+      // 2. Subtle volumetric follow-spot light beam descending from above onto the pool
+      const lampX = cw * 0.5 + (pt.x - cw * 0.5) * 0.45;
+      const lampY = -40 * s;
+      const beamGrad = ctx.createLinearGradient(lampX, lampY, pt.x, pt.y + spotR * 0.4);
+      beamGrad.addColorStop(0, `rgba(255, 248, 220, ${0.18 * veilStrength})`);
+      beamGrad.addColorStop(0.75, `rgba(255, 244, 200, ${0.09 * veilStrength})`);
+      beamGrad.addColorStop(1, 'rgba(255, 244, 200, 0)');
+      ctx.fillStyle = beamGrad;
+      ctx.beginPath();
+      ctx.moveTo(lampX - 18 * s, lampY);
+      ctx.lineTo(lampX + 18 * s, lampY);
+      ctx.lineTo(pt.x + spotR * 1.15, pt.y + spotR * 0.25);
+      ctx.lineTo(pt.x - spotR * 1.15, pt.y + spotR * 0.25);
+      ctx.closePath();
+      ctx.fill();
+
+      // 3. Soft warm rim glow around the lit floor pool
+      ctx.beginPath();
+      ctx.ellipse(pt.x, pt.y + 8 * s, spotR * 1.05, spotR * 0.72, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = sideColor;
+      ctx.globalAlpha = 0.55 * veilStrength;
+      ctx.lineWidth = Math.max(2, 3 * s);
+      ctx.stroke();
+      ctx.restore();
+      return pt;
+    };
+
+    if (intro.phase === 'spotlight' && intro.focusPlayerIds.length > 0) {
+      const idx = Math.max(0, Math.min(intro.focusPlayerIds.length - 1, intro.currentIndex));
+      const pid = intro.focusPlayerIds[idx];
+      const p = engine.players[pid];
+      if (!p) return;
+
+      const slotT = clamp01((intro.elapsed - idx * intro.perPlayerSec) / Math.max(0.1, intro.perPlayerSec));
+      const sideColor = getSideColor(p);
+      const veilIn = clamp01(intro.elapsed / 0.28);
+
+      // Smoothly sweep the stage spotlight beam from the previous cat to the current cat
+      let spotWorldX = p.pos.x;
+      let spotWorldY = p.pos.y;
+      let spotWorldZ = p.z;
+      const sweepFrac = 0.32;
+      if (idx > 0 && slotT < sweepFrac) {
+        const prev = engine.players[intro.focusPlayerIds[idx - 1]];
+        if (prev) {
+          const e = smootherstep(slotT / sweepFrac);
+          spotWorldX = prev.pos.x + (p.pos.x - prev.pos.x) * e;
+          spotWorldY = prev.pos.y + (p.pos.y - prev.pos.y) * e;
+          spotWorldZ = prev.z + (p.z - prev.z) * e;
+        }
+      }
+
+      const pt = drawStageSpotlight(spotWorldX, spotWorldY, spotWorldZ, sideColor, veilIn);
+
+      // Pulsing expanding target ring + bouncing pointer once the beam locks onto the cat
+      const lockT = idx === 0 ? slotT : clamp01((slotT - sweepFrac * 0.6) / (1 - sweepFrac * 0.6));
+      if (lockT > 0) {
+        const catPt = cameraRig.projectWorldToScreen(p.pos.x, p.z + 24, p.pos.y, cw, ch);
+        ctx.save();
+        const ringAlpha = (1 - lockT * 0.72) * clamp01(lockT / 0.16);
+        const ringR = (38 + lockT * 46) * s;
+        ctx.beginPath();
+        ctx.arc(catPt.x, catPt.y, ringR, 0, Math.PI * 2);
+        ctx.strokeStyle = sideColor;
+        ctx.globalAlpha = ringAlpha * 0.9;
+        ctx.lineWidth = Math.max(2.5, 3.8 * s);
+        ctx.stroke();
+
+        // Bouncing downward spotlight pointer arrow above the cat
+        const bounce = Math.sin(lockT * Math.PI * 3.5) * 5 * s;
+        const arrowY = catPt.y - 72 * s + bounce;
+        const arrowSize = 10.5 * s;
+        ctx.globalAlpha = clamp01(lockT / 0.15) * clamp01((1 - slotT) / 0.14 + 0.2);
+        ctx.beginPath();
+        ctx.moveTo(catPt.x, arrowY + arrowSize);
+        ctx.lineTo(catPt.x - arrowSize * 0.9, arrowY - arrowSize * 0.55);
+        ctx.lineTo(catPt.x + arrowSize * 0.9, arrowY - arrowSize * 0.55);
+        ctx.closePath();
+        ctx.fillStyle = sideColor;
+        ctx.fill();
+        ctx.lineWidth = Math.max(1.5, 2.2 * s);
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.restore();
+      }
+      void pt;
+
+      // Crisp lower-third player callout banner + roll-call progress dots
+      const enter = clamp01(slotT / 0.2);
+      const enterEase = 1 - Math.pow(1 - enter, 3);
+      const exit = slotT > 0.88 ? clamp01((1 - slotT) / 0.12) : 1;
+      const alpha = enterEase * exit;
+      const playerLabel = `P${p.id + 1}`;
+      const breedName = BREEDS[p.breed].name.toUpperCase();
+      const teamLabel = engine.isTeamMode() ? (p.team === 0 ? 'RED TEAM' : 'BLUE TEAM') : 'READY';
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const cardY = ch * 0.84 + (1 - enterEase) * 14 * s;
+      const badgeFontSize = Math.round(26 * s);
+      const nameFontSize = Math.round(26 * s);
+      const subFontSize = Math.round(13 * s);
+
+      ctx.font = `900 italic ${nameFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      const nameW = ctx.measureText(breedName).width;
+      ctx.font = `900 ${badgeFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      const badgeTextW = ctx.measureText(playerLabel).width;
+
+      const badgePadX = 14 * s;
+      const badgeW = badgeTextW + badgePadX * 2;
+      const badgeH = 36 * s;
+      const gap = 14 * s;
+      const pillPadX = 20 * s;
+      const pillW = badgeW + gap + nameW + pillPadX * 2;
+      const pillH = 54 * s;
+      const pillX = cw * 0.5 - pillW * 0.5;
+      const pillY = cardY - pillH * 0.5;
+
+      // Translucent dark rounded card with team-colored accent border
+      ctx.fillStyle = 'rgba(16, 12, 28, 0.86)';
+      ctx.strokeStyle = sideColor;
+      ctx.lineWidth = Math.max(2, 3 * s);
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 16 * s);
+      ctx.fill();
+      ctx.stroke();
+
+      // Player number badge pill (P1, P2, ...)
+      const bx = pillX + pillPadX;
+      const by = cardY - badgeH * 0.5;
+      ctx.fillStyle = sideColor;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, badgeW, badgeH, 10 * s);
+      ctx.fill();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `900 ${badgeFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.fillText(playerLabel, bx + badgeW * 0.5, cardY + 1 * s);
+
+      // Breed name
+      ctx.textAlign = 'left';
+      ctx.font = `900 italic ${nameFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.fillStyle = '#fff9eb';
+      ctx.fillText(breedName, bx + badgeW + gap, cardY + 1 * s);
+
+      // Small team kicker pill right above the card
+      ctx.textAlign = 'center';
+      ctx.font = `800 ${subFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.lineWidth = Math.max(2, 3.5 * s);
+      ctx.strokeStyle = 'rgba(16, 10, 26, 0.9)';
+      ctx.strokeText(`${engine.arena.name.toUpperCase()}  ·  ${teamLabel}`, cw * 0.5, pillY - 12 * s);
+      ctx.fillStyle = '#ffe9b8';
+      ctx.fillText(`${engine.arena.name.toUpperCase()}  ·  ${teamLabel}`, cw * 0.5, pillY - 12 * s);
+      ctx.restore();
+
+      // Roll-call progress dots underneath (always visible while stepping through players)
+      if (intro.focusPlayerIds.length > 1) {
+        const dotCount = intro.focusPlayerIds.length;
+        const dotSpacing = 18 * s;
+        const startX = cw * 0.5 - ((dotCount - 1) * dotSpacing) * 0.5;
+        const dotY = ch * 0.84 + 40 * s;
+        ctx.save();
+        for (let i = 0; i < dotCount; i++) {
+          const dp = engine.players[intro.focusPlayerIds[i]];
+          const dotColor = dp ? getSideColor(dp) : '#ffd166';
+          const isCur = i === idx;
+          const isDone = i < idx;
+          const r = (isCur ? 6.2 : 4.2) * s;
+          ctx.beginPath();
+          ctx.arc(startX + i * dotSpacing, dotY, r, 0, Math.PI * 2);
+          ctx.fillStyle = isCur || isDone ? dotColor : 'rgba(255, 255, 255, 0.35)';
+          ctx.globalAlpha = isCur ? 1 : isDone ? 0.72 : 0.45;
+          ctx.fill();
+          if (isCur) {
+            ctx.lineWidth = Math.max(1.5, 2 * s);
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+      return;
+    }
+
+    if (intro.phase === 'countdown') {
+      const cdElapsed = Math.max(0, intro.elapsed - spotlightTotal);
+      // Smoothly bring the stage lights back up as the 3-2-1 countdown begins
+      if (cdElapsed < 0.55 && intro.focusPlayerIds.length > 0) {
+        const lastPid = intro.focusPlayerIds[intro.focusPlayerIds.length - 1];
+        const lp = engine.players[lastPid];
+        if (lp) {
+          drawStageSpotlight(
+            lp.pos.x,
+            lp.pos.y,
+            lp.z,
+            getSideColor(lp),
+            1 - smootherstep(cdElapsed / 0.55)
+          );
+        }
+      }
+      const num = Math.max(1, Math.min(3, intro.countdownNumber || 3 - Math.floor(cdElapsed)));
+      const beatT = clamp01(cdElapsed - Math.floor(cdElapsed));
+
+      const slam =
+        beatT < 0.16
+          ? 1.9 - (beatT / 0.16) * 0.9
+          : 1 + Math.sin(Math.min(1, (beatT - 0.16) * 4.5) * Math.PI) * 0.06;
+      const alpha =
+        beatT > 0.82 ? clamp01((1 - beatT) / 0.18) : clamp01(beatT / 0.08 + 0.25);
+
+      const cx = cw * 0.5;
+      const cy = ch * 0.48;
+      const size = Math.round(s * 116);
+
+      // Expanding shockwave ring behind the numeral on each count beat
+      ctx.save();
+      const ringR = (38 + beatT * 110) * s;
+      const ringColor = num === 3 ? '#ffd166' : num === 2 ? '#ff9f1c' : '#ff4d6d';
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+      ctx.strokeStyle = ringColor;
+      ctx.globalAlpha = (1 - beatT) * 0.65;
+      ctx.lineWidth = Math.max(2, (7 - beatT * 5) * s);
+      ctx.stroke();
+      ctx.restore();
+
+      // Big stylized center 3 / 2 / 1 numeral
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(cx, cy);
+      ctx.scale(slam, slam);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.lineWidth = size * 0.14;
+      ctx.strokeStyle = 'rgba(20, 10, 30, 0.9)';
+      ctx.strokeText(String(num), 0, 0);
+
+      const grad = ctx.createLinearGradient(0, -size * 0.5, 0, size * 0.5);
+      if (num === 3) {
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.5, '#ffe699');
+        grad.addColorStop(1, '#f59e0b');
+      } else if (num === 2) {
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.45, '#ffd166');
+        grad.addColorStop(1, '#fb5607');
+      } else {
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.42, '#ffb703');
+        grad.addColorStop(1, '#ff2e55');
+      }
+      ctx.fillStyle = grad;
+      ctx.fillText(String(num), 0, 0);
+      ctx.restore();
+
+      // Crisp kicker label above countdown
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      const kickerSize = Math.round(s * 20);
+      ctx.font = `900 ${kickerSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.lineWidth = Math.max(2.5, kickerSize * 0.22);
+      ctx.strokeStyle = 'rgba(20, 10, 30, 0.9)';
+      const kickerY = cy - size * 0.68;
+      ctx.strokeText(engine.arena.name.toUpperCase(), cx, kickerY);
+      ctx.fillStyle = '#fff6d8';
+      ctx.fillText(engine.arena.name.toUpperCase(), cx, kickerY);
+      ctx.restore();
+      return;
+    }
+
+    if (intro.phase === 'go') {
+      const goElapsed = Math.max(0, intro.elapsed - spotlightTotal - intro.countdownSec);
+      const u = clamp01(goElapsed / Math.max(0.1, intro.goBannerSec));
+      const scale = u < 0.2 ? 1.85 - (u / 0.2) * 0.85 : 1 + (u - 0.2) * 0.18;
+      const alpha = u > 0.62 ? clamp01((1 - u) / 0.38) : 1;
+      const cx = cw * 0.5;
+      const cy = ch * 0.46;
+      const size = Math.round(s * 92);
+
+      // Bright celebratory ring burst
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, (48 + u * 165) * s, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ffd166';
+      ctx.globalAlpha = (1 - u) * 0.75;
+      ctx.lineWidth = Math.max(2, (9 - u * 7) * s);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(cx, cy);
+      ctx.scale(scale, scale);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.lineWidth = size * 0.15;
+      ctx.strokeStyle = 'rgba(18, 10, 28, 0.92)';
+      ctx.strokeText('GO!', 0, 0);
+      const grad = ctx.createLinearGradient(0, -size * 0.5, 0, size * 0.5);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.45, '#ffe57f');
+      grad.addColorStop(1, '#ff7b39');
+      ctx.fillStyle = grad;
+      ctx.fillText('GO!', 0, 0);
+      ctx.restore();
+    }
   }
 
   private drawDramaticCinematics(

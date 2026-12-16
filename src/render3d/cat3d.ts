@@ -1671,12 +1671,6 @@ export class PlushCat3D {
 
     const alive = p.hp > 0;
     const sideColor = getSideColor(p);
-    const hasTeamRim = alive && p.team !== null;
-    const teamRimColor = hasTeamRim ? sideColor : null;
-    // Slightly stronger for blue (lower perceptual luminance than red) and when airborne/in kayak
-    const teamRimStrength = hasTeamRim
-      ? (p.team === 1 ? 0.88 : 0.76) + this.jumpAirSmooth * 0.18 + (inKayak ? 0.14 : 0)
-      : 0;
     this.collarMat.color.set(sideColor);
     this.collarMat.emissive.set(sideColor);
     this.teamHaloMat.uniforms.uColor.value.set(sideColor);
@@ -2185,8 +2179,6 @@ export class PlushCat3D {
           hurt,
           wind: drying,
           wet,
-          teamRimColor: null,
-          teamRimStrength: 0,
           turnLean: 0,
           actionTwistY: 0,
           scratchU: null,
@@ -3588,8 +3580,6 @@ export class PlushCat3D {
           hurt,
           wind: drying,
           wet,
-          teamRimColor,
-          teamRimStrength,
           turnLean,
           actionTwistY,
           scratchU: clawScratchU,
@@ -3716,13 +3706,9 @@ export class PlushCat3D {
     const dragX = -p.vel.x * 0.0032;
     const dragZ = -p.vel.y * 0.0032;
 
-    // Keep plush fallback rim slightly softer than GLB since fur shell already adds peach-fuzz scatter
-    const plushRimStrength = teamRimStrength * 0.72 * (1 - hurt * 0.65);
     for (const fp of this.furParts) {
       fp.handle.uniforms.uHurt.value = hurt;
       fp.handle.uniforms.uWet.value = wet;
-      if (teamRimColor) fp.handle.uniforms.uTeamRimColor.value.set(teamRimColor);
-      fp.handle.uniforms.uTeamRimStrength.value = plushRimStrength;
 
       fp.mesh.getWorldQuaternion(this.worldQuatScratch);
       this.worldQuatScratch.invert();

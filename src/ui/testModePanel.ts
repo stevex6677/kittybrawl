@@ -104,8 +104,10 @@ export class TestModePanel {
   }
 
   public startSolo(): void {
+    this.engine.roundIntroEnabled = false;
+    this.engine.cancelRoundIntro();
     // Apply the initial map before the roster resets the round.
-    this.engine.arena = this.maps.find(m => m.id === 'courtyard' && m.size === 'medium')!;
+    this.engine.arena = this.maps.find(m => m.id === 'courtyard' && m.size === 'large')!;
     this.applyRoster([{
       breed: this.engine.players[0].breed,
       ai: null,
@@ -189,7 +191,7 @@ export class TestModePanel {
 
   private bindSandbox(): void {
     for (const [i, map] of this.maps.entries()) {
-      const size = map.size === 'medium' ? 'Medium' : 'Small';
+      const size = map.size === 'large' ? 'Large' : 'Small';
       this.mapSelect.add(new Option(`${map.name} · ${size}`, String(i)));
     }
     this.mapSelect.addEventListener('change', () => {
@@ -362,6 +364,8 @@ export class TestModePanel {
 
   private setEnabled(enabled: boolean): void {
     this.enabled = enabled;
+    this.engine.roundIntroEnabled = !enabled;
+    if (enabled) this.engine.cancelRoundIntro();
     this.syncGamepadRouter();
     writeStorage(TEST_MODE_STORAGE_KEY, enabled ? '1' : '0');
     this.applyVisibility();
@@ -471,7 +475,14 @@ export class TestModePanel {
     onClick('#btn-test-fill-skill', () => this.engine.fillSkillMeter(this.selectedPid));
     onClick('#btn-test-trigger-feeder', () => this.engine.triggerFeederDispense());
 
-    // Quick-test helpers for 5-round Match Point slow-mo & Victory Results animation/music
+    // Quick-test helpers for pre-round Intro spotlight/countdown & 5-round Victory Results preview
+    onClick('#btn-test-intro', () => {
+      this.matchFinishPreview = false;
+      this.engine.paused = false;
+      this.engine.resetRound(false, true);
+      this.engine.startRoundIntro();
+      this.sync(true);
+    });
     onClick('#btn-test-match-point', () => {
       this.ensureOpponentForFinishTest();
       this.matchFinishPreview = true;

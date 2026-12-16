@@ -553,7 +553,7 @@ function snowBackyardFloorTextures(arena: ArenaMap): {
   g.fillRect(0, deckY, w, h - deckY);
 
   // 1b. Sweeping wind-carved snowdrifts & directional sastrugi ridges (paired albedo + 3D bump!)
-  const driftCount = arena.size === 'medium' ? 110 : 72;
+  const driftCount = arena.size === 'large' ? 110 : 72;
   for (let i = 0; i < driftCount; i++) {
     const sx = side + rand() * (w - side * 2);
     const sy = deckY + 12 + rand() * (h - deckY - 24);
@@ -599,7 +599,7 @@ function snowBackyardFloorTextures(arena: ArenaMap): {
   }
 
   // Crisp wind-swept snow ripple arcs (delicate shadow lines carving natural powder waves!)
-  const rippleCount = arena.size === 'medium' ? 46 : 30;
+  const rippleCount = arena.size === 'large' ? 46 : 30;
   for (let i = 0; i < rippleCount; i++) {
     const rx = side + 40 + rand() * (w - side * 2 - 80);
     const ry = deckY + 26 + rand() * (h - deckY - side - 52);
@@ -651,8 +651,8 @@ function snowBackyardFloorTextures(arena: ArenaMap): {
     { x: cx - 18, y: gp.y + hr + 30, rx: 31, ry: 18, rot: 0.12, snowDust: 0.46 },
     { x: cx + 24, y: gp.y + hr + 56, rx: 28, ry: 17, rot: -0.16, snowDust: 0.52 },
   ];
-  // On Medium, add a few extra stepping stones branching subtly toward the side terraces
-  if (arena.size === 'medium') {
+  // On Large, add a few extra stepping stones branching subtly toward the side terraces
+  if (arena.size === 'large') {
     steppingStones.push(
       { x: cx - hr - 54, y: gp.y - 12, rx: 28, ry: 19, rot: 0.12, snowDust: 0.5 },
       { x: cx - hr - 118, y: gp.y - 38, rx: 26, ry: 17, rot: -0.18, snowDust: 0.56 },
@@ -723,7 +723,7 @@ function snowBackyardFloorTextures(arena: ArenaMap): {
   }
 
   // 1d. Thin-snow winter garden micro-details: dormant golden grass blades, fallen pine needles & twigs!
-  const tuftSpots = arena.size === 'medium' ? 88 : 56;
+  const tuftSpots = arena.size === 'large' ? 88 : 56;
   for (let i = 0; i < tuftSpots; i++) {
     const fx = side + 22 + rand() * (w - 2 * side - 44);
     const fy = deckY + 18 + rand() * (h - deckY - side - 32);
@@ -799,7 +799,7 @@ function snowBackyardFloorTextures(arena: ArenaMap): {
   }
 
   // 1f. Granular snow powder micro-grain & sparkling ice crystals (albedo + shiny specular specks in roughnessMap!)
-  const crystalCount = arena.size === 'medium' ? 4200 : 2800;
+  const crystalCount = arena.size === 'large' ? 4200 : 2800;
   for (let i = 0; i < crystalCount; i++) {
     const gx = rand() * w;
     const gy = deckY + rand() * (h - deckY);
@@ -2013,7 +2013,7 @@ export class SnowBackyardScene3D implements IArenaScene3D {
     this.root.add(g);
   }
 
-  /** Medium-map dry firewood storage bench with stacked split birch/oak logs underneath & swept cedar top. */
+  /** Large-map dry firewood storage bench with stacked split birch/oak logs underneath & swept cedar top. */
   private buildSnowLogBench(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;
