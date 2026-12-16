@@ -888,6 +888,10 @@ export interface QuadrupedPoseInputs {
   hurt: number;
   wind?: boolean;
   wet: number;
+  /** Subtle team silhouette rim color (hex/CSS string) in Team Battle; null/omitted in FFA. */
+  teamRimColor?: string | null;
+  /** 0..1 team silhouette rim intensity (0 disables). */
+  teamRimStrength?: number;
   turnLean: number;
   actionTwistY: number;
   scratchU: number | null;
@@ -968,6 +972,10 @@ export class QuadrupedGlbRig {
     mat: THREE.MeshStandardMaterial;
     baseRoughness: number;
   }[] = [];
+  private readonly teamRimUniforms = {
+    uTeamRimColor: { value: new THREE.Color(0x000000) },
+    uTeamRimStrength: { value: 0 },
+  };
 
   private readonly bones = new Map<string, THREE.Bone>();
   private readonly restQuats = new Map<THREE.Bone, THREE.Quaternion>();
@@ -1281,6 +1289,32 @@ export class QuadrupedGlbRig {
         if (cm.normalScale) {
           cm.normalScale.set(normalScale, normalScale);
         }
+        cm.customProgramCacheKey = () => 'cat-glb-team-rim-v1';
+        cm.onBeforeCompile = (shader) => {
+          shader.uniforms.uTeamRimColor = this.teamRimUniforms.uTeamRimColor;
+          shader.uniforms.uTeamRimStrength = this.teamRimUniforms.uTeamRimStrength;
+          shader.fragmentShader = shader.fragmentShader
+            .replace(
+              '#include <common>',
+              /* glsl */ `
+              #include <common>
+              uniform vec3 uTeamRimColor;
+              uniform float uTeamRimStrength;
+              `
+            )
+            .replace(
+              '#include <opaque_fragment>',
+              /* glsl */ `
+              if (uTeamRimStrength > 0.001) {
+                float teamNdotV = clamp(dot(normalize(geometryNormal), normalize(geometryViewDir)), 0.0, 1.0);
+                float teamRim = pow(1.0 - teamNdotV, 2.05);
+                float teamRimMask = smoothstep(0.12, 0.88, teamRim);
+                outgoingLight += uTeamRimColor * (teamRimMask * uTeamRimStrength);
+              }
+              #include <opaque_fragment>
+              `
+            );
+        };
         this.materials.push({ mat: cm, baseRoughness: roughness });
         return cm;
       });
@@ -2096,6 +2130,16 @@ export class QuadrupedGlbRig {
           ? smoothstep(2.62, 2.71, t) * (1 - smoothstep(2.75, 2.93, t))
           : 1;
       }
+    }
+
+    // Subtle team silhouette Fresnel rim light (Team Battle only, fades cleanly on KO / hurt flash)
+    const rawTeamRim = inp.alive && inp.teamRimColor ? (inp.teamRimStrength ?? 0) : 0;
+    if (rawTeamRim > 0.001 && inp.teamRimColor) {
+      this.teamRimUniforms.uTeamRimColor.value.set(inp.teamRimColor);
+      this.teamRimUniforms.uTeamRimStrength.value =
+        rawTeamRim * (1 - THREE.MathUtils.clamp(inp.hurt, 0, 1) * 0.65);
+    } else {
+      this.teamRimUniforms.uTeamRimStrength.value = 0;
     }
 
     // PBR Hurt Flash, Cozy Space Heater Glow & Wet Fur Sheen

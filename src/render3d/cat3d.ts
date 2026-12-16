@@ -359,8 +359,8 @@ export class PlushCat3D {
 
   private readonly groundGroup = new THREE.Group();
   private readonly contactShadow: THREE.Mesh;
-  private readonly teamRingFill: THREE.Mesh;
-  private readonly teamRingStroke: THREE.Mesh;
+  private readonly teamHaloMesh: THREE.Mesh;
+  private readonly teamHaloMat: THREE.ShaderMaterial;
   private readonly facingChevron: THREE.Mesh;
   private readonly speedArcMesh: THREE.Mesh;
   private readonly meleeArcLine: THREE.Line;
@@ -521,37 +521,102 @@ export class PlushCat3D {
     this.contactShadow.position.set(2.5, 0.1, 3.5);
     this.groundGroup.add(this.contactShadow);
 
-    const ringR = initialPlayer.radius + 6;
+    const ringR = initialPlayer.radius + 7;
+    const haloOuterR = ringR + 22;
     const sideColor = getSideColor(initialPlayer);
-    this.teamRingFill = new THREE.Mesh(
-      this.track(new THREE.CircleGeometry(ringR, 40)),
-      this.track(
-        new THREE.MeshBasicMaterial({
-          color: sideColor,
-          transparent: true,
-          opacity: 0.2,
-          depthWrite: false,
-        })
-      )
-    );
-    this.teamRingFill.rotation.x = -Math.PI / 2;
-    this.teamRingFill.position.y = 0.14;
-    this.groundGroup.add(this.teamRingFill);
+    this.teamHaloMat = this.track(
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+        uniforms: {
+          uColor: { value: new THREE.Color(sideColor) },
+          uRingR: { value: ringR },
+          uOuterR: { value: haloOuterR },
+          uIsTeam: { value: initialPlayer.team !== null ? 1 : 0 },
+          uTime: { value: 0 },
+          uPhase: { value: initialPlayer.id * 1.37 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vLocalPos;
+          void main() {
+            vLocalPos = position.xy;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          uniform float uRingR;
+          uniform float uOuterR;
+          uniform float uIsTeam;
+          uniform float uTime;
+          uniform float uPhase;
+          varying vec2 vLocalPos;
 
-    this.teamRingStroke = new THREE.Mesh(
-      this.track(new THREE.RingGeometry(ringR - 3, ringR + 3, 64)),
-      this.track(
-        new THREE.MeshBasicMaterial({
-          color: sideColor,
-          toneMapped: false,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        })
-      )
+          void main() {
+            float d = length(vLocalPos);
+            if (d > uOuterR) discard;
+
+            float pulse = 0.5 + 0.5 * sin(uTime * 3.2 + uPhase);
+
+            // 1. Soft luminous inner pool + outward glowing halo aura
+            float innerT = clamp(d / max(1.0, uRingR), 0.0, 1.0);
+            float innerMask = smoothstep(uRingR + 1.0, uRingR - 2.0, d);
+            float innerFill = innerMask * mix(0.14, 0.34, pow(innerT, 1.6)) * mix(0.68, 1.0, uIsTeam);
+
+            float outDist = max(0.0, d - uRingR);
+            float glowSpan = mix(9.5, 17.5, uIsTeam);
+            float outNorm = clamp(outDist / glowSpan, 0.0, 1.0);
+            float outerGlow = pow(1.0 - outNorm, 2.25)
+              * smoothstep(uRingR - 2.5, uRingR + 0.5, d)
+              * mix(0.28, 0.60 + 0.10 * pulse, uIsTeam);
+            // Smoothly fade to zero before the quad boundary
+            outerGlow *= 1.0 - smoothstep(uOuterR - 3.0, uOuterR, d);
+
+            vec3 col = uColor * 1.12;
+            float a = clamp(innerFill + outerGlow, 0.0, 0.85);
+
+            // 2. Crisp dark contrast backing lip around the main ring (readable on snow, wood, water)
+            float rimShadow = smoothstep(5.0, 3.3, abs(d - uRingR)) * 0.62;
+            vec3 darkCol = vec3(0.012, 0.018, 0.042);
+            {
+              float outA = rimShadow + a * (1.0 - rimShadow);
+              if (outA > 0.0001) {
+                col = (darkCol * rimShadow + col * a * (1.0 - rimShadow)) / outA;
+              }
+              a = outA;
+            }
+
+            // 3. Vivid main team ring with gently breathing bright luminous core
+            float ringA = smoothstep(3.35, 2.0, abs(d - uRingR));
+            float hotCore = smoothstep(1.4, 0.0, abs(d - uRingR)) * (0.40 + 0.14 * pulse);
+            vec3 ringCol = mix(uColor, vec3(1.0), hotCore * 0.62);
+            {
+              float outA = ringA + a * (1.0 - ringA);
+              if (outA > 0.0001) {
+                col = (ringCol * ringA + col * a * (1.0 - ringA)) / outA;
+              }
+              a = outA;
+            }
+
+            if (a < 0.004) discard;
+            gl_FragColor = vec4(col, a);
+            #include <colorspace_fragment>
+          }
+        `,
+      })
     );
-    this.teamRingStroke.rotation.x = -Math.PI / 2;
-    this.teamRingStroke.position.y = 0.18;
-    this.groundGroup.add(this.teamRingStroke);
+    this.teamHaloMesh = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(haloOuterR * 2, haloOuterR * 2)),
+      this.teamHaloMat
+    );
+    this.teamHaloMesh.rotation.x = -Math.PI / 2;
+    this.teamHaloMesh.position.y = 0.16;
+    this.groundGroup.add(this.teamHaloMesh);
 
     this.speedArcMesh = new THREE.Mesh(
       new THREE.RingGeometry(ringR - 5.5, ringR - 3.1, 32, 1, -0.1, 0.2),
@@ -1604,19 +1669,27 @@ export class PlushCat3D {
 
     const alive = p.hp > 0;
     const sideColor = getSideColor(p);
+    const hasTeamRim = alive && p.team !== null;
+    const teamRimColor = hasTeamRim ? sideColor : null;
+    // Slightly stronger for blue (lower perceptual luminance than red) and when airborne/in kayak
+    const teamRimStrength = hasTeamRim
+      ? (p.team === 1 ? 0.88 : 0.76) + this.jumpAirSmooth * 0.18 + (inKayak ? 0.14 : 0)
+      : 0;
     this.collarMat.color.set(sideColor);
     this.collarMat.emissive.set(sideColor);
-    (this.teamRingFill.material as THREE.MeshBasicMaterial).color.set(sideColor);
-    (this.teamRingStroke.material as THREE.MeshBasicMaterial).color.set(sideColor);
+    this.teamHaloMat.uniforms.uColor.value.set(sideColor);
+    this.teamHaloMat.uniforms.uRingR.value = p.radius + 7;
+    this.teamHaloMat.uniforms.uIsTeam.value = p.team !== null ? 1 : 0;
+    this.teamHaloMat.uniforms.uTime.value = time;
     (this.speedArcMesh.material as THREE.MeshBasicMaterial).color.set(p.accentColor);
     (this.facingChevron.material as THREE.MeshBasicMaterial).color.set(sideColor);
+    (this.meleeArcLine.material as THREE.LineBasicMaterial).color.set(sideColor);
     // Keep the direction marker clear of the outermost active timer.
     const markerOffset = p.shieldTimer > 0 ? 13 : p.zoomiesTimer > 0 ? 8 : 0;
     this.facingChevron.position.x = Math.cos(p.facingAngle) * markerOffset;
     this.facingChevron.position.z = Math.sin(p.facingAngle) * markerOffset;
     const showGroundRing = alive && !inKayak;
-    this.teamRingFill.visible = showGroundRing;
-    this.teamRingStroke.visible = showGroundRing;
+    this.teamHaloMesh.visible = showGroundRing;
     this.facingChevron.visible = showGroundRing;
     this.meleeArcLine.visible = showGroundRing && !engine.arena.waterpark;
 
@@ -1637,7 +1710,7 @@ export class PlushCat3D {
         const quant = Math.round(travelRatio * 36) / 36;
         if (quant !== this.lastSpeedArcRatio) {
           this.lastSpeedArcRatio = quant;
-          const ringR = p.radius + 6;
+          const ringR = p.radius + 7;
           this.speedArcMesh.geometry.dispose();
           this.speedArcMesh.geometry = new THREE.RingGeometry(
             ringR - 5.5,
@@ -2073,6 +2146,8 @@ export class PlushCat3D {
           hurt,
           wind: drying,
           wet,
+          teamRimColor: null,
+          teamRimStrength: 0,
           turnLean: 0,
           actionTwistY: 0,
           scratchU: null,
@@ -3446,6 +3521,8 @@ export class PlushCat3D {
           hurt,
           wind: drying,
           wet,
+          teamRimColor,
+          teamRimStrength,
           turnLean,
           actionTwistY,
           scratchU: clawScratchU,
@@ -3570,9 +3647,13 @@ export class PlushCat3D {
     const dragX = -p.vel.x * 0.0032;
     const dragZ = -p.vel.y * 0.0032;
 
+    // Keep plush fallback rim slightly softer than GLB since fur shell already adds peach-fuzz scatter
+    const plushRimStrength = teamRimStrength * 0.72 * (1 - hurt * 0.65);
     for (const fp of this.furParts) {
       fp.handle.uniforms.uHurt.value = hurt;
       fp.handle.uniforms.uWet.value = wet;
+      if (teamRimColor) fp.handle.uniforms.uTeamRimColor.value.set(teamRimColor);
+      fp.handle.uniforms.uTeamRimStrength.value = plushRimStrength;
 
       fp.mesh.getWorldQuaternion(this.worldQuatScratch);
       this.worldQuatScratch.invert();
