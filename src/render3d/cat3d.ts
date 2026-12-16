@@ -44,6 +44,8 @@ const MAX_SHELLS = 24;
 const CAT_SCALE = 1.31;
 const SCRATCH_DURATION = 0.36;
 const THROW_DURATION = 0.34;
+/** Model-space yaw of the procedural plush cat's tucked sleeping face (its curled headPivot yaw). */
+const PLUSH_KO_FACE_YAW = 1.48;
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
 class Spring1D {
@@ -2130,7 +2132,20 @@ export class PlushCat3D {
       this.poseRoot.position.set(jitterX, catWorldY, jitterZ);
       const koWaterRoll =
         wp?.fellInWater && !wp.fallSplashed ? Math.min(Math.PI * 0.85, wp.fallTimer * 4.5) : 0;
-      this.poseRoot.rotation.set(koWaterRoll, -p.facingAngle, koWaterRoll * 0.4);
+      // Turn the whole curled circle so the sleeping face looks out toward the camera (+Z),
+      // easing over from wherever the cat was facing as it curls up.
+      let koYaw = -p.facingAngle;
+      if (!wp?.fellInWater) {
+        const faceYaw = activeGlbRig ? activeGlbRig.getKoFaceYaw() : PLUSH_KO_FACE_YAW;
+        if (faceYaw !== null) {
+          const toCamYaw = -Math.PI / 2 - faceYaw;
+          let dYaw = (toCamYaw - koYaw) % (Math.PI * 2);
+          if (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          else if (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          koYaw += dYaw * ease;
+        }
+      }
+      this.poseRoot.rotation.set(koWaterRoll, koYaw, koWaterRoll * 0.4);
       this.poseRoot.scale.set(
         baseS * squashXZ,
         baseS * squashY,
@@ -3507,6 +3522,7 @@ export class PlushCat3D {
           healPhase: p.healPhase,
           healSide: p.healGroomSide,
           healAlly,
+          healAllyLow: victoryGrooming ? 1 : 0,
           vomit,
           vomitT: p.skillTimer,
           peeT,
