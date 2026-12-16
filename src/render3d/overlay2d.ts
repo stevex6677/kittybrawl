@@ -1626,7 +1626,7 @@ export class Overlay2DHud {
       const barW = 50;
       const barH = 4.2;
       const barGap = 1.6;
-      const enVis = p.bath ? 1 : this.energyBarVis[p.id];
+      const enVis = p.hp > 0 ? (p.bath ? 1 : this.energyBarVis[p.id]) : 0;
       const showEnergy = enVis > 0.04;
       const enSlotH = showEnergy ? (barGap + barH) * enVis : 0;
       const barsH = barH + enSlotH;
@@ -1669,86 +1669,88 @@ export class Overlay2DHud {
             : '#f97316';
       const SPRING_COLOR = '#38bdf8';
 
-      // Pulsing red danger halo around the HP bar while taking continuous wetness drain!
-      if (p.hp > 0 && wetDrops > 0) {
-        const warnStrength = wetDrops >= 3 ? 1.0 : wetDrops === 2 ? 0.72 : 0.45;
-        ctx.save();
-        ctx.shadowColor = `rgba(255, 36, 56, ${(0.55 + 0.4 * wetDrainPulse) * warnStrength})`;
-        ctx.shadowBlur = 7 + 5 * wetDrainPulse;
-        ctx.fillStyle = `rgba(220, 28, 48, ${(0.24 + 0.34 * wetDrainPulse) * warnStrength})`;
-        ctx.beginPath();
-        ctx.roundRect(-barW / 2 - 3.2, -3.2, barW + 6.4, barH + 6.4, 5.2);
-        ctx.fill();
-        ctx.restore();
-      }
-
-      // Dark pill backdrop for HP (+ contextual Energy bar)
-      ctx.fillStyle = 'rgba(14, 16, 26, 0.88)';
-      ctx.beginPath();
-      ctx.roundRect(-barW / 2 - 1.5, -1.5, barW + 3, barsH + 3, 4);
-      ctx.fill();
-      if (p.team !== null && !(p.hp > 0 && wetDrops > 0)) {
-        ctx.strokeStyle = isBlueTeam ? 'rgba(96, 165, 250, 0.55)' : 'rgba(255, 92, 114, 0.55)';
-        ctx.lineWidth = 0.9;
-        ctx.stroke();
-      }
-
-      // HP bar track (subtle team tint in Team Battle so even low-HP bars read clearly)
-      ctx.fillStyle = wetDrops > 0 && p.hp > 0
-        ? `rgba(255, 56, 72, ${0.16 + 0.22 * wetDrainPulse})`
-        : p.team !== null
-          ? (isBlueTeam ? 'rgba(59, 139, 255, 0.22)' : 'rgba(255, 77, 94, 0.2)')
-          : 'rgba(255, 255, 255, 0.1)';
-      ctx.beginPath();
-      ctx.roundRect(-barW / 2, 0, barW, barH, 2);
-      ctx.fill();
-
-      if (ratio > 0) {
-        const g = ctx.createLinearGradient(0, 0, 0, barH);
-        g.addColorStop(0, HP_TOP);
-        g.addColorStop(1, HP_BOT);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.roundRect(-barW / 2, 0, barW * ratio, barH, 2);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,0.32)';
-        ctx.fillRect(-barW / 2 + 1, 0.6, Math.max(0, barW * ratio - 2), 1);
-      }
-
-      // Crisp pulsing red warning outline directly around the HP bar while wet
-      if (p.hp > 0 && wetDrops > 0) {
-        const warnStrength = wetDrops >= 3 ? 1.0 : wetDrops === 2 ? 0.72 : 0.45;
-        ctx.save();
-        ctx.strokeStyle = `rgba(255, 58, 74, ${(0.55 + 0.45 * wetDrainPulse) * warnStrength})`;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.roundRect(-barW / 2 - 1.2, -1.2, barW + 2.4, barH + 2.4, 3.2);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Contextual Energy bar (same thickness as HP; fades in only when < 60% or eating)
-      if (showEnergy) {
-        const enY = barH + barGap * enVis;
-        const curEnH = barH * enVis;
-        ctx.save();
-        ctx.globalAlpha = clamp01(enVis);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-        ctx.beginPath();
-        ctx.roundRect(-barW / 2, enY, barW, curEnH, 2);
-        ctx.fill();
-
-        if (energyRatio > 0) {
-          ctx.fillStyle = ENERGY_COLOR;
+      if (p.hp > 0) {
+        // Pulsing red danger halo around the HP bar while taking continuous wetness drain!
+        if (wetDrops > 0) {
+          const warnStrength = wetDrops >= 3 ? 1.0 : wetDrops === 2 ? 0.72 : 0.45;
+          ctx.save();
+          ctx.shadowColor = `rgba(255, 36, 56, ${(0.55 + 0.4 * wetDrainPulse) * warnStrength})`;
+          ctx.shadowBlur = 7 + 5 * wetDrainPulse;
+          ctx.fillStyle = `rgba(220, 28, 48, ${(0.24 + 0.34 * wetDrainPulse) * warnStrength})`;
           ctx.beginPath();
-          ctx.roundRect(-barW / 2, enY, barW * energyRatio, curEnH, 2);
+          ctx.roundRect(-barW / 2 - 3.2, -3.2, barW + 6.4, barH + 6.4, 5.2);
           ctx.fill();
-          if (curEnH > 2.2) {
-            ctx.fillStyle = 'rgba(255,255,255,0.28)';
-            ctx.fillRect(-barW / 2 + 1, enY + 0.6, Math.max(0, barW * energyRatio - 2), 1);
-          }
+          ctx.restore();
         }
-        ctx.restore();
+
+        // Dark pill backdrop for HP (+ contextual Energy bar)
+        ctx.fillStyle = 'rgba(14, 16, 26, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2 - 1.5, -1.5, barW + 3, barsH + 3, 4);
+        ctx.fill();
+        if (p.team !== null && !(wetDrops > 0)) {
+          ctx.strokeStyle = isBlueTeam ? 'rgba(96, 165, 250, 0.55)' : 'rgba(255, 92, 114, 0.55)';
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+        }
+
+        // HP bar track (subtle team tint in Team Battle so even low-HP bars read clearly)
+        ctx.fillStyle = wetDrops > 0
+          ? `rgba(255, 56, 72, ${0.16 + 0.22 * wetDrainPulse})`
+          : p.team !== null
+            ? (isBlueTeam ? 'rgba(59, 139, 255, 0.22)' : 'rgba(255, 77, 94, 0.2)')
+            : 'rgba(255, 255, 255, 0.1)';
+        ctx.beginPath();
+        ctx.roundRect(-barW / 2, 0, barW, barH, 2);
+        ctx.fill();
+
+        if (ratio > 0) {
+          const g = ctx.createLinearGradient(0, 0, 0, barH);
+          g.addColorStop(0, HP_TOP);
+          g.addColorStop(1, HP_BOT);
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.roundRect(-barW / 2, 0, barW * ratio, barH, 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.32)';
+          ctx.fillRect(-barW / 2 + 1, 0.6, Math.max(0, barW * ratio - 2), 1);
+        }
+
+        // Crisp pulsing red warning outline directly around the HP bar while wet
+        if (wetDrops > 0) {
+          const warnStrength = wetDrops >= 3 ? 1.0 : wetDrops === 2 ? 0.72 : 0.45;
+          ctx.save();
+          ctx.strokeStyle = `rgba(255, 58, 74, ${(0.55 + 0.45 * wetDrainPulse) * warnStrength})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.roundRect(-barW / 2 - 1.2, -1.2, barW + 2.4, barH + 2.4, 3.2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Contextual Energy bar (same thickness as HP; fades in only when < 60% or eating)
+        if (showEnergy) {
+          const enY = barH + barGap * enVis;
+          const curEnH = barH * enVis;
+          ctx.save();
+          ctx.globalAlpha = clamp01(enVis);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+          ctx.beginPath();
+          ctx.roundRect(-barW / 2, enY, barW, curEnH, 2);
+          ctx.fill();
+
+          if (energyRatio > 0) {
+            ctx.fillStyle = ENERGY_COLOR;
+            ctx.beginPath();
+            ctx.roundRect(-barW / 2, enY, barW * energyRatio, curEnH, 2);
+            ctx.fill();
+            if (curEnH > 2.2) {
+              ctx.fillStyle = 'rgba(255,255,255,0.28)';
+              ctx.fillRect(-barW / 2 + 1, enY + 0.6, Math.max(0, barW * energyRatio - 2), 1);
+            }
+          }
+          ctx.restore();
+        }
       }
 
       // 3 Toy Spring ammo dots directly beneath the bar block (universal sky blue, no CD sweep)
@@ -2035,20 +2037,22 @@ export class Overlay2DHud {
       }
 
       // A solid team tab stays visible during jumps and when several floor rings overlap.
+      // When KO'd (hp <= 0), hide the HP bar and center the compact P# tag above the sleeping cat.
       ctx.font = '800 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.textAlign = 'right';
+      const koOnlyTag = p.hp <= 0;
+      ctx.textAlign = koOnlyTag ? 'center' : 'right';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(14,16,26,0.9)';
       const tag = `P${p.id + 1}`;
       const tagY = barsH / 2;
-      const tagX = -barW / 2 - 6;
+      const tagX = koOnlyTag ? 0 : -barW / 2 - 6;
       if (p.team !== null) {
         const width = ctx.measureText(tag).width + 8;
         ctx.lineWidth = 2.4;
         ctx.fillStyle = getSideColor(p);
         ctx.beginPath();
-        ctx.roundRect(tagX + 3 - width, tagY - 7, width, 14, 4);
+        ctx.roundRect(koOnlyTag ? -width / 2 : tagX + 3 - width, tagY - 7, width, 14, 4);
         ctx.fill();
         ctx.stroke();
         ctx.lineWidth = 1.6;

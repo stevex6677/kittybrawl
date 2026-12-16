@@ -992,6 +992,13 @@ export class QuadrupedGlbRig {
   private readonly hipPivot = new THREE.Vector3(-0.2, 0.35, 0);
   /** `torsoStretch` spine bones with their modeled and stretched local rest positions. */
   private torsoBones: { bone: THREE.Bone; compact: THREE.Vector3; long: THREE.Vector3; dx: number }[] = [];
+  /** Full spine, neck, and tail bone chains discovered from the skeleton for smooth circular KO curls. */
+  private koTorsoSpine: THREE.Bone[] = [];
+  private koNeckChain: THREE.Bone[] = [];
+  private koTailChain: THREE.Bone[] = [];
+  private readonly koTailBaseM = new THREE.Vector3();
+  private readonly koMidBackM = new THREE.Vector3();
+  private readonly koHeadM = new THREE.Vector3();
   /** Rest chest midline (Z) between the shoulders, for `sitUpright` paw gathering. */
   private frontMidZ = 0;
   /** Head bone and its rest offset from the neck root, for the seated-vomit neck stretch */
@@ -1561,7 +1568,8 @@ export class QuadrupedGlbRig {
       this.frontMidZ =
         0.5 * (frontLegs[0].a.getWorldPosition(this.vA).z + frontLegs[1].a.getWorldPosition(this.vB).z);
     }
-    this.tailTip = this.profile.sitUpright ? this.buildTailTip(meshes) : null;
+    this.initKoChains();
+    this.tailTip = this.buildTailTip(meshes);
     this.initTorsoStretch();
     const headBone = this.profile.vomitSit ? this.bones.get(this.profile.bones.head) : undefined;
     if (headBone) this.headReach = { bone: headBone, rest: headBone.position.clone() };
@@ -1618,12 +1626,116 @@ export class QuadrupedGlbRig {
   }
 
   /**
+   * Discover every intermediate spine, neck, and tail bone on this skeleton so the KO sleeping
+   * curl ("盘成一个圆圈睡觉") bends smoothly across the entire back and tail with zero kinks.
+   */
+  private initKoChains(): void {
+    const B = this.profile.bones;
+    const headBone = this.bones.get(B.head) ?? null;
+    const neckBone = this.bones.get(B.neck) ?? null;
+    const spine0Bone = this.bones.get(B.spine0) ?? null;
+    const spine1Bone = this.bones.get(B.spine1) ?? null;
+    const tail0Bone = B.tail.length > 0 ? (this.bones.get(B.tail[0]) ?? null) : null;
+
+    // Collect ancestors from head back to root
+    const headAncestors: THREE.Bone[] = [];
+    if (headBone) {
+      let cur: THREE.Object3D | null = headBone;
+      while (cur) {
+        if (cur instanceof THREE.Bone) headAncestors.push(cur);
+        if (cur === this.rootBone) break;
+        cur = cur.parent;
+      }
+      headAncestors.reverse();
+    }
+
+    const hindParents = new Set<THREE.Object3D>();
+    for (const leg of this.legs) {
+      if (!leg.def.front && leg.a.parent) hindParents.add(leg.a.parent);
+    }
+    if (tail0Bone?.parent) hindParents.add(tail0Bone.parent);
+
+    this.koTorsoSpine = [];
+    this.koNeckChain = [];
+    const s0Idx = spine0Bone ? headAncestors.indexOf(spine0Bone) : -1;
+    const neckIdx = neckBone && neckBone !== headBone ? headAncestors.indexOf(neckBone) : -1;
+    const headIdx = headBone ? headAncestors.indexOf(headBone) : -1;
+
+    if (s0Idx >= 0 && headIdx > s0Idx) {
+      // Include one lumbar parent before spine0 (e.g. spine_01) if it is pure spine (not pelvis/root)
+      let startIdx = s0Idx;
+      if (startIdx > 0) {
+        const prev = headAncestors[startIdx - 1];
+        if (
+          prev !== this.rootBone &&
+          !hindParents.has(prev) &&
+          !/pelvis|hip|root/i.test(prev.name)
+        ) {
+          startIdx -= 1;
+        }
+      }
+      const torsoEnd = neckIdx > startIdx ? neckIdx : headIdx;
+      for (let i = startIdx; i < torsoEnd; i++) {
+        this.koTorsoSpine.push(headAncestors[i]);
+      }
+      if (neckIdx >= torsoEnd && headIdx > neckIdx) {
+        for (let i = neckIdx; i < headIdx; i++) {
+          this.koNeckChain.push(headAncestors[i]);
+        }
+      }
+    } else {
+      if (spine0Bone) this.koTorsoSpine.push(spine0Bone);
+      if (spine1Bone && spine1Bone !== spine0Bone) this.koTorsoSpine.push(spine1Bone);
+      if (neckBone && neckBone !== headBone) this.koNeckChain.push(neckBone);
+    }
+
+    // Collect full tail bone chain (recovering any unmapped intermediate bones like tail_04, tail_06)
+    this.koTailChain = [];
+    if (tail0Bone) {
+      const lastProfileTail = this.bones.get(B.tail[B.tail.length - 1]) ?? tail0Bone;
+      const tailWalk: THREE.Bone[] = [];
+      let cur: THREE.Object3D | null = lastProfileTail;
+      let hitStart = false;
+      while (cur) {
+        if (cur instanceof THREE.Bone) tailWalk.push(cur);
+        if (cur === tail0Bone) {
+          hitStart = true;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (hitStart) {
+        tailWalk.reverse();
+        this.koTailChain.push(...tailWalk);
+      } else {
+        for (const n of B.tail) {
+          const tb = this.bones.get(n);
+          if (tb && !this.koTailChain.includes(tb)) this.koTailChain.push(tb);
+        }
+      }
+      // Also append any trailing single-child tail bones past the last mapped bone
+      let tip = this.koTailChain[this.koTailChain.length - 1];
+      while (tip) {
+        const childBones = tip.children.filter((c): c is THREE.Bone => c instanceof THREE.Bone);
+        if (childBones.length === 1 && !this.koTailChain.includes(childBones[0])) {
+          this.koTailChain.push(childBones[0]);
+          tip = childBones[0];
+        } else {
+          break;
+        }
+      }
+    }
+  }
+
+  /**
    * Marker at the tip of the last tail bone: the farthest rest-pose vertex it mainly drives,
    * so the floor-wrap solver knows that segment's length.
    */
   private buildTailTip(meshes: THREE.Mesh[]): THREE.Object3D | null {
     const tail = this.profile.bones.tail;
-    const last = this.bones.get(tail[tail.length - 1]);
+    const last =
+      this.koTailChain[this.koTailChain.length - 1] ??
+      this.bones.get(tail[tail.length - 1]);
     if (!last) return null;
     const origin = last.getWorldPosition(new THREE.Vector3());
     const best = new THREE.Vector3();
@@ -2178,12 +2290,10 @@ export class QuadrupedGlbRig {
   }
 
   /**
-   * Cozy curled-up sleeping donut pose ("盘成一圈睡觉") matching the reference British Shorthair:
-   * - Belly & chest rest low on the floor while the spine & neck curl tightly (~112°) into a round ball
-   * - Both front paws sit flat under the curled chin (computed from the actual curved shoulder positions)
-   * - Hind legs fold flat & tight into the curled haunches
-   * - Head rests warmly on top of the front paws with a soft cheek tilt & closed eyes (face clearly visible)
-   * - Fluffy tail wraps snugly all the way around the outside of the circle to meet the front paws
+   * Curled-up sleeping cat KO pose ("盘成一个圆圈睡觉"):
+   * Settles snugly onto the floor, bends every spine, neck, and head bone smoothly into a
+   * closed donut/croissant circle (nose tucked back toward the haunch), folds all four paws
+   * inside the curl, and wraps the full tail tightly around the outer floor rim to close the ring.
    */
   private updateKo(inp: QuadrupedPoseInputs): void {
     const B = this.profile.bones;
@@ -2197,109 +2307,142 @@ export class QuadrupedGlbRig {
     const breath = Math.sin(inp.time * 1.9 + inp.playerId * 1.9);
     const breathAmt = (breath * 0.5 + 0.5) * e;
 
-    // 1. Settle belly & chest low on the floor, centered under the curled donut
-    const bodyPitch = -0.02 * e;
-    const bodyRoll = -0.14 * e;
+    // 1. Settle torso low onto the floor with a cozy inward snuggle roll (-Z is curl center),
+    //    shifting +Z slightly so the finished sleeping circle stays centered under the player tag.
+    const bodyPitch = 0.08 * e;
+    const bodyRoll = -0.34 * e;
     this.bodyOffset.set(
-      -0.03 * e,
-      -this.sleepDropY * e + 0.009 * breathAmt,
-      0.045 * e
+      0.02 * e,
+      -this.sleepDropY * 1.06 * e + 0.008 * breathAmt,
+      0.13 * e
     );
     this.applyBodyTransform(this.bodyPivot, bodyPitch, bodyRoll, 0, this.bodyOffset);
 
-    // 2. Strong round donut curl along spine (~70°), neck (~26°), and head (~16°) -> ~112° total C-circle!
-    // Single-spine rigs (Maki, Hana where spine1 === '') carry more curl on spine0 so every breed curls into a full circle.
-    const hasSpine1 = Boolean(B.spine1 && this.bones.has(B.spine1));
-    const spineYaw0 = (hasSpine1 ? 0.58 : 0.92) * e;
-    const spineYaw1 = hasSpine1 ? 0.64 * e : 0;
-    this.rotB(B.spine0, (hasSpine1 ? 0.17 : 0.24) * e + 0.025 * breathAmt, spineYaw0, -0.05 * e);
-    if (hasSpine1) {
-      this.rotB(B.spine1, 0.14 * e + 0.024 * breathAmt, spineYaw1, -0.05 * e);
-    }
-
-    // Apply nose-down chin rest around the spine's ALREADY-yawed right axis
-    // `right = (sin(accYaw), 0, cos(accYaw))` so the chin settles straight down onto the front paws.
-    const tuckHeadBone = (
-      boneName: string,
+    // Helper: apply local pitch (nose up/down) and roll around a bone's ALREADY-yawed frame
+    // so bending stays cleanly aligned with the floor at every point around the 240° circle.
+    const rotCurved = (
+      bone: THREE.Bone | undefined | null,
       accYaw: number,
       pitchRad: number,
       yawRad: number,
       rollRad: number
     ): void => {
+      if (!bone) return;
       const ca = Math.cos(accYaw);
       const sa = Math.sin(accYaw);
       const bPitch = pitchRad * ca + rollRad * sa;
       const bRoll = -pitchRad * sa + rollRad * ca;
-      this.rotB(boneName, bPitch, yawRad, bRoll);
+      this.rotBody(bone, bPitch, yawRad, bRoll);
     };
 
-    const accAfterSpine = spineYaw0 + spineYaw1;
-    if (B.neck !== B.head) {
-      const neckYaw = 0.46 * e;
-      tuckHeadBone(B.neck, accAfterSpine, -0.26 * e, neckYaw, -0.08 * e);
-      tuckHeadBone(
-        B.head,
-        accAfterSpine + neckYaw,
-        -0.08 * e + 0.02 * breathAmt,
-        0.28 * e,
-        -0.15 * e
+    // 2. Smoothly distribute a ~150° back curl across EVERY torso spine bone (zero kinks!)
+    let accYaw = 0;
+    const spineN = this.koTorsoSpine.length;
+    if (spineN > 0) {
+      const totalSpineYaw = 2.62 * e; // ~150° smooth round curl across the back
+      const totalSpinePitch = -0.10 * e + 0.03 * breathAmt;
+      const totalSpineRoll = -0.16 * e;
+      // Weight slightly fuller across mid-back so the circle rounds evenly without pinching chest
+      let wSum = 0;
+      const weights: number[] = [];
+      for (let i = 0; i < spineN; i++) {
+        const u = spineN > 1 ? i / (spineN - 1) : 0.5;
+        const w = 0.85 + 0.3 * Math.sin(u * Math.PI);
+        weights.push(w);
+        wSum += w;
+      }
+      for (let i = 0; i < spineN; i++) {
+        const share = weights[i] / wSum;
+        const stepYaw = totalSpineYaw * share;
+        rotCurved(
+          this.koTorsoSpine[i],
+          accYaw,
+          totalSpinePitch * share,
+          stepYaw,
+          totalSpineRoll * share
+        );
+        accYaw += stepYaw;
+      }
+    }
+
+    // 3. Continue curling neck & head right back toward the haunch/tail (~240° total!)
+    const headBone = this.bones.get(B.head);
+    const neckN = this.koNeckChain.length;
+    if (neckN > 0) {
+      const totalNeckYaw = 0.92 * e; // ~53°
+      const totalNeckPitch = -0.44 * e; // lowers head gently toward tucked paws/floor
+      const totalNeckRoll = -0.18 * e;
+      for (let i = 0; i < neckN; i++) {
+        const share = 1 / neckN;
+        const stepYaw = totalNeckYaw * share;
+        rotCurved(
+          this.koNeckChain[i],
+          accYaw,
+          totalNeckPitch * share,
+          stepYaw,
+          totalNeckRoll * share
+        );
+        accYaw += stepYaw;
+      }
+      rotCurved(
+        headBone,
+        accYaw,
+        -0.24 * e + 0.025 * breathAmt,
+        0.65 * e, // ~37° tuck snugly toward rump/tail
+        -0.26 * e // cozy cheek rest
       );
-    } else {
-      // Single neck/head bone rigs (e.g. Maodie)
-      tuckHeadBone(
-        B.head,
-        accAfterSpine,
-        -0.32 * e + 0.02 * breathAmt,
-        0.68 * e,
-        -0.18 * e
+    } else if (headBone) {
+      // Single-bone neck+head rigs: combine cleanly without over-twisting
+      rotCurved(
+        headBone,
+        accYaw,
+        -0.62 * e + 0.025 * breathAmt,
+        1.25 * e,
+        -0.32 * e
       );
     }
 
-    // Softly relaxed sleeping ears
-    if (B.earL) this.rotB(B.earL, -0.05 * e, 0, -0.16 * e);
-    if (B.earR) this.rotB(B.earR, -0.05 * e, 0, 0.16 * e);
+    // Relaxed sleeping ears
+    if (B.earL) this.rotB(B.earL, -0.06 * e, 0, -0.24 * e);
+    if (B.earR) this.rotB(B.earR, -0.06 * e, 0, 0.24 * e);
 
-    // Update skeleton matrices so we can read the ACTUAL curved shoulder positions for IK paws & tail
+    // Measure live curled circle center in aligned model space so legs & tail fit EVERY breed
     this.alignedRoot.updateMatrixWorld(true);
     this.mSceneWorld.copy(this.alignedRoot.matrixWorld);
     this.mInv.copy(this.mSceneWorld).invert();
 
-    // 3. Place front paws directly underneath the curled chin along the curved chest heading,
-    //    and fold hind legs flat & tight into the curled haunches
-    const chestFwdX = Math.cos(accAfterSpine);
-    const chestFwdZ = -Math.sin(accAfterSpine);
-    const chestRightX = Math.sin(accAfterSpine);
-    const chestRightZ = Math.cos(accAfterSpine);
+    const tail0 = this.koTailChain[0];
+    const tailBaseM = tail0
+      ? tail0.getWorldPosition(this.koTailBaseM).applyMatrix4(this.mInv)
+      : this.koTailBaseM.set(-0.22, 0.18, 0.12);
+    const midSpine = this.koTorsoSpine[Math.floor(this.koTorsoSpine.length * 0.5)];
+    const midBackM = midSpine
+      ? midSpine.getWorldPosition(this.koMidBackM).applyMatrix4(this.mInv)
+      : this.koMidBackM.set(0.14, 0.18, 0.02);
+    const headRef = this.noseAnchor ?? headBone;
+    const headM = headRef
+      ? headRef.getWorldPosition(this.koHeadM).applyMatrix4(this.mInv)
+      : this.koHeadM.set(-0.02, 0.12, -0.16);
+
+    const cx = (tailBaseM.x + midBackM.x + headM.x) / 3;
+    const cz = (tailBaseM.z + midBackM.z + headM.z) / 3;
+
+    // 4. Tuck all four paws cleanly INSIDE the curled circle via 2-bone IK (works identically on
+    //    both Standard Blender rigs and Tripo rigs, so zero legs ever poke outside the circle!)
     for (const leg of this.legs) {
       const s = leg.def.side;
-      if (leg.def.front) {
-        // Compute paw target relative to this leg's actual curled shoulder so paws always sit right under the chin!
-        leg.a.getWorldPosition(this.vTmp).applyMatrix4(this.mInv);
-        const reachFwd = 0.125;
-        const gatherSide = -s * 0.032;
-        const goalX = this.vTmp.x + reachFwd * chestFwdX + gatherSide * chestRightX;
-        const goalZ = this.vTmp.z + reachFwd * chestFwdZ + gatherSide * chestRightZ;
-        const goalY = leg.restTip.y + 0.008;
-        leg.target.set(
-          THREE.MathUtils.lerp(leg.restTip.x, goalX, e),
-          THREE.MathUtils.lerp(leg.restTip.y, goalY, e),
-          THREE.MathUtils.lerp(leg.restTip.z, goalZ, e)
-        );
-        leg.dx = 0.08 * e;
-        leg.flex = 0.34 * e;
-        leg.toeFlat = 0;
-      } else {
-        // Fold hind hocks flat against the floor & tucked snugly inside the curled haunch
-        const flatFlex = 1.25 * e * (leg.def.sitFlexScale ?? 1);
-        leg.target.copy(leg.restTip);
-        leg.target.x += 0.095 * e;
-        leg.target.z = leg.restTip.z * (1 - 0.25 * e) - 0.02 * e;
-        leg.target.y = leg.restTip.y + (this.profile.sitHindLift ?? 0) * e;
-        leg.dx = 0.09 * e;
-        leg.flex = flatFlex;
-        leg.toeFlat = flatFlex;
-      }
-      this.solveLeg(leg, 0, 0);
+      leg.dx = 0;
+      leg.flex = 0;
+      // Aim every paw right into the cozy hollow center under the curled belly & chin
+      const tx = cx + (leg.def.front ? 0.02 : -0.04) + s * 0.015;
+      const ty = 0.045;
+      const tz = cz + (leg.def.front ? -0.02 : 0.02) + s * 0.015;
+      leg.target.set(
+        THREE.MathUtils.lerp(leg.restTip.x, tx, e),
+        THREE.MathUtils.lerp(leg.restTip.y, ty, e),
+        THREE.MathUtils.lerp(leg.restTip.z, tz, e)
+      );
+      this.solveLeg(leg, 0);
     }
 
     // Tuck single-bone hind legs (when present) snugly into the haunch
@@ -2308,18 +2451,77 @@ export class QuadrupedGlbRig {
       hip.scale.setScalar(1 - 0.2 * e);
     }
 
-    // 4. Wrap fluffy tail tightly along the floor around the curled flank (-Z) to close the sleeping circle
-    if (this.tailTip && B.tail.length > 0) {
-      const sleepTailSu = {
-        tailRadius: this.backHalfWidth + 0.095,
-        tailFloorY: 0.052,
-        tailCenterX: 0.03,
-        tailStartDeg: 26,
-        tailEndDeg: 185,
-      };
-      const tipBreath = 0.024 * Math.sin(inp.time * 1.4 + inp.playerId * 1.3);
-      this.wrapTailOnFloor(sleepTailSu, -1, e, tipBreath);
+    // 5. Wrap the entire tail snugly along the OUTER floor rim to visibly close the circle!
+    this.wrapKoTailCircle(e, breath, cx, cz, tailBaseM);
+  }
+
+  /**
+   * Lay the sleeping cat's tail softly on the floor and sweep it around the open (-X / -Z) side
+   * of the curled body along the visible outer rim right up to the tucked nose, completing a circle.
+   */
+  private wrapKoTailCircle(
+    e: number,
+    breath: number,
+    cx: number,
+    cz: number,
+    tailBaseM: THREE.Vector3
+  ): void {
+    const bones = this.koTailChain;
+    if (bones.length === 0 || e < 0.001) return;
+
+    const baseDist = Math.hypot(tailBaseM.x - cx, tailBaseM.z - cz);
+    // Keep the wrapped tail right along the visible outer perimeter of the curled body
+    const radius = THREE.MathUtils.clamp(Math.max(baseDist * 1.24, 0.24), 0.23, 0.33);
+    const floorY = Math.max(0.05, this.profile.sitUpright?.tailFloorY ?? 0.05);
+
+    const th0 = Math.atan2(tailBaseM.z - cz, tailBaseM.x - cx);
+    // Spine curls clockwise in (X, Z) from rump -> +X -> head (-Z), so sweeping +angle
+    // in (X, Z) carries the tail straight across the open gap along the outer rim past the nose!
+    const sweep = 3.2; // ~183° full outer wrap hugging around the face
+    const path = this.tailPath;
+    const n = path.length;
+    bones[0].getWorldPosition(path[0]);
+    for (let i = 1; i < n; i++) {
+      const s = i / (n - 1);
+      const th = th0 + s * sweep;
+      const r = THREE.MathUtils.lerp(baseDist, radius, smoothstep(0, 0.25, s));
+      const y = THREE.MathUtils.lerp(tailBaseM.y, floorY, smoothstep(0, 0.26, s));
+      path[i]
+        .set(cx + Math.cos(th) * r, y, cz + Math.sin(th) * r)
+        .applyMatrix4(this.mSceneWorld);
     }
+
+    let seg = 0;
+    const joint = this.vA.copy(path[0]);
+    for (let b = 0; b < bones.length; b++) {
+      const bone = bones[b];
+      const child = b + 1 < bones.length ? bones[b + 1] : this.tailTip;
+      if (!child) break;
+      child.getWorldPosition(this.vB);
+      const len = joint.distanceTo(this.vB);
+      if (len < 1e-4) continue;
+      while (seg < n - 2 && path[seg + 1].distanceTo(joint) < len) seg++;
+      const p0 = path[seg];
+      const p1 = path[seg + 1];
+      this.vDir.subVectors(p1, p0);
+      this.vPerp.subVectors(p0, joint);
+      const qa = this.vDir.lengthSq();
+      const qb = 2 * this.vPerp.dot(this.vDir);
+      const qc = this.vPerp.lengthSq() - len * len;
+      const disc = Math.max(0, qb * qb - 4 * qa * qc);
+      const tMax = seg === n - 2 ? Infinity : 1;
+      const t = qa > 1e-12 ? THREE.MathUtils.clamp((-qb + Math.sqrt(disc)) / (2 * qa), 0, tMax) : 0;
+      this.vC.copy(p0).addScaledVector(this.vDir, t);
+      this.qTailFrom.copy(bone.quaternion);
+      this.aimBone(bone, this.vB, this.vC);
+      if (e < 0.999) bone.quaternion.slerp(this.qTailFrom, 1 - e);
+      bone.updateMatrixWorld(true);
+      child.getWorldPosition(joint);
+    }
+
+    // Gentle sleepy tail-tip breath sway
+    const tipBone = bones[bones.length - 1];
+    if (tipBone) this.rotModel(tipBone, 0, 0.04 * breath * e, 0);
   }
 
   /**
