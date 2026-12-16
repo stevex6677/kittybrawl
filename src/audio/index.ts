@@ -785,6 +785,11 @@ export class SoundEffects implements SoundHooks {
     this.duck(4, 0.3);
   };
 
+  public onMegaBlast = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr('sfx/combat/mega-blast', { x: ev.x, volume: 0.92 }, synth.megaBlast);
+  };
+
   public onHealLick = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr('sfx/combat/heal-lick', { x: ev.x, volume: 0.72 }, synth.healLick);

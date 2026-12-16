@@ -4,7 +4,14 @@ import { WATERPARK } from '../waterpark';
 import { ladderNear, sampleSeesawArc } from '../treehouse';
 import { atPlateRack, heldDish, itemImpactRadius, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, getElevationRangeMult, outsideArena } from '../arena';
-import { ENERGY_PENALTY_START_FRAC, GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY, throwCharge } from '../engine';
+import {
+  ENERGY_PENALTY_START_FRAC,
+  GameEngine,
+  MEGA_SHOT_BLAST_RADIUS,
+  SPRING_CRUISE_HEIGHT,
+  SPRING_MAX_CARRY,
+  throwCharge,
+} from '../engine';
 import { BREEDS } from '../render/cat';
 import { getSideColor } from '../ui/players';
 import { View } from '../render/view';
@@ -790,11 +797,13 @@ export class Overlay2DHud {
       this.comicWordCooldown[i] = Math.max(0, this.comicWordCooldown[i] - simDt);
     }
 
+    const MEGA_BLAST_WORDS = ['BOOM!', 'KA-POW!', 'BLAM!', 'MEGA!'];
     for (const ex of engine.explosions) {
       if (this.seenExplosions.has(ex)) continue;
       this.seenExplosions.add(ex);
-      this.shake = Math.max(this.shake, 6);
-      this.flash = Math.max(this.flash, 0.08);
+      const isMega = ex.kind === 'mega';
+      this.shake = Math.max(this.shake, isMega ? 7.5 : 6);
+      this.flash = Math.max(this.flash, isMega ? 0.11 : 0.08);
 
       for (const p of engine.players) {
         if (
@@ -805,9 +814,11 @@ export class Overlay2DHud {
             worldX: p.pos.x,
             worldY: p.z + 76,
             worldZ: p.pos.y,
-            text: SPLASH_WORDS[Math.floor(Math.random() * SPLASH_WORDS.length)],
-            color: '#7fd4ff',
-            max: 0.82,
+            text: isMega
+              ? MEGA_BLAST_WORDS[Math.floor(Math.random() * MEGA_BLAST_WORDS.length)]
+              : SPLASH_WORDS[Math.floor(Math.random() * SPLASH_WORDS.length)],
+            color: isMega ? '#ffd166' : '#7fd4ff',
+            max: 0.85,
             playerId: p.id,
           });
         }
@@ -1160,6 +1171,7 @@ export class Overlay2DHud {
         zoomies: { text: '⚡ ZOOMIES!', color: '#ff9f1c' },
         'nine-lives': { text: '🛡️ NINE LIVES!', color: '#38bdf8' },
         'healing-pack': { text: '✚ HEAL PACK!', color: '#34d399' },
+        'mega-shot': { text: '💥 MEGA SHOT!', color: '#ff7a33' },
       };
       const meta = buffMeta[ev.buff];
       this.pushComicText({
@@ -1365,6 +1377,42 @@ export class Overlay2DHud {
     }
   }
 
+  private drawMegaBlastPreview(
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    camera: ObliqueOrthoCameraRig,
+    unit: number
+  ): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < 48; i++) {
+      const a = (Math.PI * 2 * i) / 48;
+      const pt = camera.projectWorldToScreen(
+        worldX + MEGA_SHOT_BLAST_RADIUS * Math.cos(a),
+        worldZ,
+        worldY + MEGA_SHOT_BLAST_RADIUS * Math.sin(a),
+        this.canvas.width,
+        this.canvas.height
+      );
+      if (i === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 115, 45, 0.16)';
+    ctx.fill();
+    ctx.setLineDash([7 * unit, 5 * unit]);
+    ctx.lineWidth = 3.8 * unit;
+    ctx.strokeStyle = 'rgba(72, 22, 10, 0.58)';
+    ctx.stroke();
+    ctx.lineWidth = 2.0 * unit;
+    ctx.strokeStyle = '#ffd166';
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   private drawSpringGuide(
     engine: GameEngine, p: PlayerState, camera: ObliqueOrthoCameraRig, scale: number
   ): void {
@@ -1380,16 +1428,23 @@ export class Overlay2DHud {
       const locked = g.locked;
       ctx.save();
       ctx.lineCap = 'round';
+
+      if (g.mega) {
+        this.drawMegaBlastPreview(g.end.x, g.end.y, 4, camera, unit);
+      }
+
       // Soft outer hydro glow
       ctx.beginPath();
       ctx.moveTo(start.x, start.y);
       ctx.lineTo(end.x, end.y);
-      ctx.lineWidth = (8.5 + g.charge * 8) * unit;
-      ctx.strokeStyle = full
-        ? '#00d4ff73'
-        : locked
-          ? '#ffd16648'
-          : '#009bda36';
+      ctx.lineWidth = (g.mega ? 12 : 8.5 + g.charge * 8) * unit;
+      ctx.strokeStyle = g.mega
+        ? '#ff7a3366'
+        : full
+          ? '#00d4ff73'
+          : locked
+            ? '#ffd16648'
+            : '#009bda36';
       ctx.stroke();
 
       // High-contrast navy under-stroke + crisp dashed sightline (always readable over turquoise water!)
@@ -1440,6 +1495,7 @@ export class Overlay2DHud {
     if (p.bath) {
       const charge = waterCharge(p);
       const full = charge === 1;
+      const isMega = p.megaShotCharges > 0;
       const [base, end] = points;
       const start = camera.projectWorldToScreen(path[0].x, p.z + SPRING_CRUISE_HEIGHT + BATH.jetLift,
         path[0].y, this.canvas.width, this.canvas.height);
@@ -1447,62 +1503,71 @@ export class Overlay2DHud {
       const settle = Math.min(1, BATH.jetSettleDistance / Math.max(1, length));
       const bendX = base.x + settle * (end.x - base.x);
       const bendY = base.y + settle * (end.y - base.y);
-      // The faint extension previews the extra reach. The reticle stays at
-      // the actual reachable distance until the two-cell shot is ready.
-      const reach = full ? 1 : Math.min(1, engine.config.dartRange / Math.max(1, length));
+      const maxNoPowerRange = engine.config.dartRange * (isMega ? 1.15 : 1);
+      const reach = full ? 1 : Math.min(1, maxNoPowerRange / Math.max(1, length));
       const x = base.x + reach * (end.x - base.x);
       const y = base.y + reach * (end.y - base.y);
+      if (isMega) {
+        const hitWorldX = path[0].x + reach * (path[1].x - path[0].x);
+        const hitWorldY = path[0].y + reach * (path[1].y - path[0].y);
+        this.drawMegaBlastPreview(hitWorldX, hitWorldY, p.z + 2, camera, unit);
+      }
       ctx.beginPath();
       ctx.moveTo(start.x, start.y);
       ctx.lineTo(bendX, bendY);
       ctx.lineTo(end.x, end.y);
-      ctx.lineWidth = (9 + charge * 8) * unit;
-      ctx.strokeStyle = full ? '#00cfff73' : '#009bda38';
+      ctx.lineWidth = ((isMega ? 13 : 9) + charge * 8) * unit;
+      ctx.strokeStyle = isMega ? '#ff7a3366' : full ? '#00cfff73' : '#009bda38';
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(start.x, start.y);
       if (settle < reach) ctx.lineTo(bendX, bendY);
       ctx.lineTo(x, y);
       ctx.setLineDash([8 * unit, 6 * unit]);
-      ctx.lineWidth = (4 + charge * 2) * unit;
-      ctx.strokeStyle = '#075d90cc';
+      ctx.lineWidth = ((isMega ? 5 : 4) + charge * 2) * unit;
+      ctx.strokeStyle = isMega ? '#7a2e0acc' : '#075d90cc';
       ctx.stroke();
-      ctx.lineWidth = (1.8 + charge) * unit;
-      ctx.strokeStyle = full ? '#ffffff' : '#99faff';
+      ctx.lineWidth = ((isMega ? 2.4 : 1.8) + charge) * unit;
+      ctx.strokeStyle = isMega ? '#ffe066' : full ? '#ffffff' : '#99faff';
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.arc(x, y, 9 * unit, 0, Math.PI * 2);
-      ctx.fillStyle = full ? '#00bdfc' : '#143754aa';
+      ctx.arc(x, y, (isMega ? 10 : 9) * unit, 0, Math.PI * 2);
+      ctx.fillStyle = isMega ? '#ff7a33cc' : full ? '#00bdfc' : '#143754aa';
       ctx.fill();
-      ctx.strokeStyle = '#055783';
+      ctx.strokeStyle = isMega ? '#ffd166' : '#055783';
       ctx.stroke();
       if (charge > 0) {
         ctx.beginPath();
-        ctx.arc(x, y, 9 * unit, -Math.PI / 2, Math.PI * (2 * charge - 0.5));
+        ctx.arc(x, y, (isMega ? 10 : 9) * unit, -Math.PI / 2, Math.PI * (2 * charge - 0.5));
         ctx.strokeStyle = full ? '#ffffff' : '#66fff5';
         ctx.stroke();
       }
       ctx.restore();
       return;
     }
+    const isMegaAim = !heldDish(p) && p.megaShotCharges > 0;
+    const landing = path[path.length - 1];
+    if (isMegaAim) {
+      this.drawMegaBlastPreview(landing.x, landing.y, landing.z ?? Math.max(2, p.z), camera, unit);
+    }
     ctx.setLineDash([7 * unit, 7 * unit]);
     ctx.beginPath();
     ctx.moveTo(points[0].x, points[0].y);
     for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
-    ctx.strokeStyle = 'rgba(14, 20, 35, 0.7)';
-    ctx.lineWidth = 5 * unit;
+    ctx.strokeStyle = isMegaAim ? 'rgba(64, 20, 10, 0.78)' : 'rgba(14, 20, 35, 0.7)';
+    ctx.lineWidth = (isMegaAim ? 6.4 : 5) * unit;
     ctx.stroke();
     const rangeMult = getElevationRangeMult(p.z);
     const charge = throwCharge(p);
     const fullCharge = charge >= 0.99;
     ctx.strokeStyle = !heldDish(p) && p.dartCooldownTimer > 0
       ? '#94a3b8'
+      : isMegaAim ? (fullCharge ? '#ff6b35' : '#ffd166')
       : fullCharge ? '#ffbe3b'
       : rangeMult >= 1.32 ? '#67e8f9' : rangeMult > 1.06 ? '#b8f7c8' : '#fff4ad';
-    ctx.lineWidth = (2.5 + charge * 1.1) * unit;
+    ctx.lineWidth = ((isMegaAim ? 3.3 : 2.5) + charge * 1.1) * unit;
     ctx.stroke();
-    const landing = path[path.length - 1];
     if (landing.groundBurst && p.kitchenItem?.kind !== 'can') {
       const held = heldDish(p);
       const radius = itemImpactRadius(held?.kind ?? 'plate');
@@ -1672,7 +1737,7 @@ export class Overlay2DHud {
             else if (p.z <= 6 && ladderNear(engine.arena, p.pos)) hint = 'JUMP  CLIMB VINE LADDER';
           }
         }
-        if (!hint && p.snowBackyard?.onSnow && p.springs === 0 && !p.snowBackyard.packing) {
+        if (!hint && p.snowBackyard?.onSnow && p.springs === 0 && p.megaShotCharges <= 0 && !p.snowBackyard.packing) {
           hint = `HOLD ${p.rangedLabel}  PACK SNOWBALL`;
         }
         if (hint && p.itemFollowThrough <= 0) {
@@ -1820,42 +1885,48 @@ export class Overlay2DHud {
         }
       }
 
-      // 3 Toy Spring ammo dots directly beneath the bar block (universal sky blue, no CD sweep)
+      // 3 Toy Spring ammo dots directly beneath the bar block (or Mega Shot explosive orb tray when loaded!)
       const dotR = 2.4;
       const dotY = barsH + 5.6;
-      const pipY = dotY - dotR;
-      const pipH = dotR * 2;
+      const hasMegaShot = p.hp > 0 && p.megaShotCharges > 0;
+      const pipY = hasMegaShot ? barsH + 2.4 : dotY - dotR;
+      const pipH = hasMegaShot ? 10.6 : dotR * 2;
+      if (hasMegaShot) {
+        this.drawMegaShotPips(ctx, p, barsH, nowSec);
+      }
       if (p.hp > 0 && p.bath) {
         ctx.save();
-        // Small rounded water cells on a shared rim. Clip only the cell being refilled.
-        const width = 36, height = 7, gap = 1.5;
-        const top = barsH + 3;
-        const pitch = (width - gap) / BATH.capacity;
-        const water = ctx.createLinearGradient(0, top + gap, 0, top + height - gap);
-        water.addColorStop(0, '#c4fff4');
-        water.addColorStop(0.45, '#75e5e6');
-        water.addColorStop(1, '#50a9ec');
-        ctx.fillStyle = 'rgba(22, 37, 60, 0.9)';
-        ctx.beginPath();
-        ctx.roundRect(-width / 2, top, width, height, height / 2);
-        ctx.fill();
-        for (let i = 0; i < BATH.capacity; i++) {
-          const x = -width / 2 + gap + i * pitch;
-          const w = pitch - gap;
+        if (!hasMegaShot) {
+          // Small rounded water cells on a shared rim. Clip only the cell being refilled.
+          const width = 36, height = 7, gap = 1.5;
+          const top = barsH + 3;
+          const pitch = (width - gap) / BATH.capacity;
+          const water = ctx.createLinearGradient(0, top + gap, 0, top + height - gap);
+          water.addColorStop(0, '#c4fff4');
+          water.addColorStop(0.45, '#75e5e6');
+          water.addColorStop(1, '#50a9ec');
+          ctx.fillStyle = 'rgba(22, 37, 60, 0.9)';
           ctx.beginPath();
-          ctx.roundRect(x, top + gap, w, height - 2 * gap, 2);
-          if (i < p.springs) {
-            ctx.fillStyle = water;
-            ctx.fill();
-          } else {
-            ctx.fillStyle = p.emptySpringFlashTimer > 0 ? '#ff9689' : '#51647d';
-            ctx.fill();
-            if (i === p.springs && p.bath.refill > 0) {
-              ctx.save();
-              ctx.clip();
+          ctx.roundRect(-width / 2, top, width, height, height / 2);
+          ctx.fill();
+          for (let i = 0; i < BATH.capacity; i++) {
+            const x = -width / 2 + gap + i * pitch;
+            const w = pitch - gap;
+            ctx.beginPath();
+            ctx.roundRect(x, top + gap, w, height - 2 * gap, 2);
+            if (i < p.springs) {
               ctx.fillStyle = water;
-              ctx.fillRect(x, top + gap, w * p.bath.refill, height - 2 * gap);
-              ctx.restore();
+              ctx.fill();
+            } else {
+              ctx.fillStyle = p.emptySpringFlashTimer > 0 ? '#ff9689' : '#51647d';
+              ctx.fill();
+              if (i === p.springs && p.bath.refill > 0) {
+                ctx.save();
+                ctx.clip();
+                ctx.fillStyle = water;
+                ctx.fillRect(x, top + gap, w * p.bath.refill, height - 2 * gap);
+                ctx.restore();
+              }
             }
           }
         }
@@ -1874,60 +1945,62 @@ export class Overlay2DHud {
         ctx.restore();
       } else if (p.hp > 0 && p.snowBackyard) {
         // Snowy Backyard: 5 crisp white-ice snowball pips with live fill on the currently-packing pip!
-        const maxBalls = SNOW_BACKYARD.snowballMax;
         const sb = p.snowBackyard;
-        const dotSpacing = 8.4;
-        const ballR = 2.65;
-        const startX = -((maxBalls - 1) * dotSpacing) / 2;
-        const emptyFlash = p.emptySpringFlashTimer > 0 && p.springs === 0;
-        const flashAlpha = emptyFlash ? 0.55 + 0.45 * Math.sin(nowSec * 36) : 0;
+        if (!hasMegaShot) {
+          const maxBalls = SNOW_BACKYARD.snowballMax;
+          const dotSpacing = 8.4;
+          const ballR = 2.65;
+          const startX = -((maxBalls - 1) * dotSpacing) / 2;
+          const emptyFlash = p.emptySpringFlashTimer > 0 && p.springs === 0;
+          const flashAlpha = emptyFlash ? 0.55 + 0.45 * Math.sin(nowSec * 36) : 0;
 
-        for (let i = 0; i < maxBalls; i++) {
-          const cx = startX + i * dotSpacing;
-          const filled = i < p.springs;
-          const packingThis = i === p.springs && sb.packing && sb.packProgress > 0;
+          for (let i = 0; i < maxBalls; i++) {
+            const cx = startX + i * dotSpacing;
+            const filled = i < p.springs;
+            const packingThis = i === p.springs && sb.packing && sb.packProgress > 0;
 
-          ctx.fillStyle = 'rgba(14, 24, 42, 0.88)';
-          ctx.beginPath();
-          ctx.arc(cx, dotY, ballR + 1.1, 0, Math.PI * 2);
-          ctx.fill();
+            ctx.fillStyle = 'rgba(14, 24, 42, 0.88)';
+            ctx.beginPath();
+            ctx.arc(cx, dotY, ballR + 1.1, 0, Math.PI * 2);
+            ctx.fill();
 
-          if (filled) {
-            ctx.fillStyle = '#f0f9ff';
-            ctx.beginPath();
-            ctx.arc(cx, dotY, ballR, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#7dd3fc';
-            ctx.lineWidth = 0.7;
-            ctx.stroke();
-            ctx.fillStyle = '#ffffff';
-            ctx.beginPath();
-            ctx.arc(cx - 0.75, dotY - 0.75, 0.85, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            ctx.fillStyle = emptyFlash
-              ? `rgba(255, 107, 107, ${0.45 * flashAlpha})`
-              : 'rgba(219, 234, 254, 0.14)';
-            ctx.beginPath();
-            ctx.arc(cx, dotY, ballR, 0, Math.PI * 2);
-            ctx.fill();
-            if (packingThis) {
-              ctx.fillStyle = '#7dd3fc';
+            if (filled) {
+              ctx.fillStyle = '#f0f9ff';
               ctx.beginPath();
-              ctx.moveTo(cx, dotY);
-              ctx.arc(cx, dotY, ballR, -Math.PI / 2, -Math.PI / 2 + sb.packProgress * Math.PI * 2);
-              ctx.closePath();
+              ctx.arc(cx, dotY, ballR, 0, Math.PI * 2);
               ctx.fill();
+              ctx.strokeStyle = '#7dd3fc';
+              ctx.lineWidth = 0.7;
+              ctx.stroke();
+              ctx.fillStyle = '#ffffff';
+              ctx.beginPath();
+              ctx.arc(cx - 0.75, dotY - 0.75, 0.85, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              ctx.fillStyle = emptyFlash
+                ? `rgba(255, 107, 107, ${0.45 * flashAlpha})`
+                : 'rgba(219, 234, 254, 0.14)';
+              ctx.beginPath();
+              ctx.arc(cx, dotY, ballR, 0, Math.PI * 2);
+              ctx.fill();
+              if (packingThis) {
+                ctx.fillStyle = '#7dd3fc';
+                ctx.beginPath();
+                ctx.moveTo(cx, dotY);
+                ctx.arc(cx, dotY, ballR, -Math.PI / 2, -Math.PI / 2 + sb.packProgress * Math.PI * 2);
+                ctx.closePath();
+                ctx.fill();
+              }
+              ctx.strokeStyle = emptyFlash
+                ? `rgba(255, 107, 107, ${0.95 * flashAlpha})`
+                : packingThis
+                  ? '#e0f2fe'
+                  : 'rgba(186, 230, 253, 0.42)';
+              ctx.lineWidth = packingThis ? 1.0 : 0.75;
+              ctx.beginPath();
+              ctx.arc(cx, dotY, ballR, 0, Math.PI * 2);
+              ctx.stroke();
             }
-            ctx.strokeStyle = emptyFlash
-              ? `rgba(255, 107, 107, ${0.95 * flashAlpha})`
-              : packingThis
-                ? '#e0f2fe'
-                : 'rgba(186, 230, 253, 0.42)';
-            ctx.lineWidth = packingThis ? 1.0 : 0.75;
-            ctx.beginPath();
-            ctx.arc(cx, dotY, ballR, 0, Math.PI * 2);
-            ctx.stroke();
           }
         }
 
@@ -1964,7 +2037,7 @@ export class Overlay2DHud {
         }
       } else if (p.hp > 0 && p.waterpark) {
         // Water Park: show 5-cell pressurized aqua water tank under Gunner's HP bar + soak water drops!
-        if (p.waterpark.kayakId !== null && p.waterpark.seat === 'gunner') {
+        if (!hasMegaShot && p.waterpark.kayakId !== null && p.waterpark.seat === 'gunner') {
           const boat = engine.kayaks.find((k) => k.id === p.waterpark!.kayakId);
           if (boat) {
             ctx.save();
@@ -2046,43 +2119,45 @@ export class Overlay2DHud {
           ctx.restore();
         }
       } else if (p.hp > 0) {
-        const dotSpacing = 9.5;
-        const startX = -((SPRING_MAX_CARRY - 1) * dotSpacing) / 2;
-        const emptyFlash = p.emptySpringFlashTimer > 0 && p.springs === 0;
-        const flashAlpha = emptyFlash ? 0.55 + 0.45 * Math.sin(nowSec * 36) : 0;
+        if (!hasMegaShot) {
+          const dotSpacing = 9.5;
+          const startX = -((SPRING_MAX_CARRY - 1) * dotSpacing) / 2;
+          const emptyFlash = p.emptySpringFlashTimer > 0 && p.springs === 0;
+          const flashAlpha = emptyFlash ? 0.55 + 0.45 * Math.sin(nowSec * 36) : 0;
 
-        for (let i = 0; i < SPRING_MAX_CARRY; i++) {
-          const cx = startX + i * dotSpacing;
-          const filled = i < p.springs;
+          for (let i = 0; i < SPRING_MAX_CARRY; i++) {
+            const cx = startX + i * dotSpacing;
+            const filled = i < p.springs;
 
-          ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
-          ctx.beginPath();
-          ctx.arc(cx, dotY, dotR + 1.1, 0, Math.PI * 2);
-          ctx.fill();
+            ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
+            ctx.beginPath();
+            ctx.arc(cx, dotY, dotR + 1.1, 0, Math.PI * 2);
+            ctx.fill();
 
-          if (filled) {
-            ctx.fillStyle = SPRING_COLOR;
-            ctx.beginPath();
-            ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-            ctx.beginPath();
-            ctx.arc(cx - 0.7, dotY - 0.7, 0.75, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            ctx.fillStyle = emptyFlash
-              ? `rgba(255, 107, 107, ${0.45 * flashAlpha})`
-              : 'rgba(255, 255, 255, 0.1)';
-            ctx.beginPath();
-            ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = emptyFlash
-              ? `rgba(255, 107, 107, ${0.95 * flashAlpha})`
-              : 'rgba(255, 255, 255, 0.28)';
-            ctx.lineWidth = 0.75;
-            ctx.beginPath();
-            ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
-            ctx.stroke();
+            if (filled) {
+              ctx.fillStyle = SPRING_COLOR;
+              ctx.beginPath();
+              ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+              ctx.beginPath();
+              ctx.arc(cx - 0.7, dotY - 0.7, 0.75, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              ctx.fillStyle = emptyFlash
+                ? `rgba(255, 107, 107, ${0.45 * flashAlpha})`
+                : 'rgba(255, 255, 255, 0.1)';
+              ctx.beginPath();
+              ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = emptyFlash
+                ? `rgba(255, 107, 107, ${0.95 * flashAlpha})`
+                : 'rgba(255, 255, 255, 0.28)';
+              ctx.lineWidth = 0.75;
+              ctx.beginPath();
+              ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
+              ctx.stroke();
+            }
           }
         }
         if (p.backyard && p.backyard.wet > 0) {
@@ -2995,6 +3070,147 @@ export class Overlay2DHud {
     }
     ctx.fill();
     ctx.restore();
+
+    ctx.restore();
+  }
+
+  /**
+   * Overhead Mega Shot charge tray replacing the regular ammo pips beneath the HP bar.
+   * Renders oversized fiery glowing orbs (with crisp starburst sparks) inside a warm capsule
+   * so both the owner and rivals immediately recognize loaded explosive Mega Shots!
+   */
+  private drawMegaShotPips(
+    ctx: CanvasRenderingContext2D,
+    p: PlayerState,
+    barsH: number,
+    nowSec: number
+  ): void {
+    const maxCharges = Math.max(1, p.megaShotMax || 3);
+    const charges = Math.max(0, Math.min(maxCharges, p.megaShotCharges));
+    const slotPitch = maxCharges <= 3 ? 12.2 : Math.max(8.8, 38 / maxCharges);
+    const pillW = Math.max(40, maxCharges * slotPitch + 8.5);
+    const pillH = 10.6;
+    const pillTop = barsH + 2.4;
+    const cy = pillTop + pillH * 0.5;
+    const lastShot = charges === 1;
+    const pulse = 0.5 + 0.5 * Math.sin(nowSec * (lastShot ? 11.5 : 5.5));
+
+    const isWaterMap = Boolean(p.bath || p.waterpark);
+    const isSnowMap = Boolean(p.snowBackyard);
+    const orbR = maxCharges <= 3 ? 3.2 : 2.65;
+
+    ctx.save();
+
+    // Glowing dark capsule tray
+    ctx.save();
+    ctx.shadowColor = isWaterMap
+      ? `rgba(255, 165, 72, ${0.42 + 0.3 * pulse})`
+      : `rgba(255, 110, 42, ${0.46 + 0.3 * pulse})`;
+    ctx.shadowBlur = 5 + 2.2 * pulse;
+    ctx.fillStyle = 'rgba(20, 14, 24, 0.93)';
+    ctx.beginPath();
+    ctx.roundRect(-pillW / 2, pillTop, pillW, pillH, pillH / 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Inner top sheen
+    ctx.fillStyle = 'rgba(255, 244, 210, 0.13)';
+    ctx.beginPath();
+    ctx.roundRect(-pillW / 2 + 2.2, pillTop + 1.1, pillW - 4.4, pillH * 0.34, 2);
+    ctx.fill();
+
+    // Fiery golden-coral rim stroke
+    const rim = ctx.createLinearGradient(-pillW / 2, pillTop, pillW / 2, pillTop + pillH);
+    rim.addColorStop(0, '#ffe066');
+    rim.addColorStop(0.55, '#ff7a33');
+    rim.addColorStop(1, isWaterMap ? '#7dd3fc' : '#ff4d4d');
+    ctx.strokeStyle = rim;
+    ctx.globalAlpha = 0.82 + 0.18 * pulse;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-pillW / 2, pillTop, pillW, pillH, pillH / 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    const startX = -((maxCharges - 1) * slotPitch) / 2;
+
+    for (let i = 0; i < maxCharges; i++) {
+      const cx = startX + i * slotPitch;
+      const filled = i < charges;
+      const justSpent = !filled && i === p.megaShotSpendSlot && p.megaShotSpendTimer > 0;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (filled && lastShot && i === 0) {
+        const beat = 1 + 0.14 * Math.sin(nowSec * 14);
+        ctx.scale(beat, beat);
+      }
+
+      if (filled) {
+        // Warm outer halo behind the explosive orb
+        ctx.fillStyle = `rgba(255, 130, 50, ${0.28 + 0.16 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, orbR + 1.35, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Radial fiery orb fill (white-hot center -> gold -> coral-red rim)
+        const grad = ctx.createRadialGradient(-orbR * 0.28, -orbR * 0.28, orbR * 0.15, 0, 0, orbR);
+        grad.addColorStop(0, '#fffdf0');
+        grad.addColorStop(0.45, isSnowMap ? '#ffe999' : '#ffd166');
+        grad.addColorStop(1, isWaterMap ? '#ff7a33' : '#ff4d1a');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, orbR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp bright rim accent
+        ctx.strokeStyle = isWaterMap ? '#bae6fd' : '#fff3c4';
+        ctx.lineWidth = 0.65;
+        ctx.stroke();
+
+        // Miniature 4-point spark star on top-right so it reads as "explosive!"
+        const sx = orbR * 0.58;
+        const sy = -orbR * 0.58;
+        const sr = 1.45 + 0.35 * pulse;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - sr);
+        ctx.lineTo(sx + sr * 0.34, sy - sr * 0.34);
+        ctx.lineTo(sx + sr, sy);
+        ctx.lineTo(sx + sr * 0.34, sy + sr * 0.34);
+        ctx.lineTo(sx, sy + sr);
+        ctx.lineTo(sx - sr * 0.34, sy + sr * 0.34);
+        ctx.lineTo(sx - sr, sy);
+        ctx.lineTo(sx - sr * 0.34, sy - sr * 0.34);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        // Recessed empty socket
+        ctx.fillStyle = 'rgba(255, 200, 150, 0.12)';
+        ctx.beginPath();
+        ctx.arc(0, 0, orbR * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 200, 150, 0.28)';
+        ctx.lineWidth = 0.65;
+        ctx.stroke();
+
+        // Brief expanding fiery shockwave pop when just fired
+        if (justSpent) {
+          const frac = clamp01(p.megaShotSpendTimer / 0.28);
+          const expand = 1 + (1 - frac) * 1.1;
+          ctx.strokeStyle = `rgba(255, 209, 102, ${frac * 0.95})`;
+          ctx.lineWidth = 1.3 * frac + 0.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, orbR * expand, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = `rgba(255, 245, 210, ${frac * 0.75})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, orbR * 0.85 * frac, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
 
     ctx.restore();
   }

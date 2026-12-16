@@ -1017,11 +1017,12 @@ export class PropsAndVfx3D {
 
       // Spawn a crisp 3D wrist-flick release ring when a fresh toy spring is pitched!
       const tInfo = throwInfos[d.ownerId];
+      const isMega = Boolean(d.megaShot);
       if (!this.seenThrownDarts.has(d)) {
         this.seenThrownDarts.add(d);
         if (!grounded && !d.hasBounced && d.distanceTraveled < 64) {
           const ringMat = new THREE.MeshBasicMaterial({
-            color: getPlayerAccentColor(d.ownerId),
+            color: isMega ? '#ffd166' : getPlayerAccentColor(d.ownerId),
             transparent: true,
             opacity: 0.9,
             depthWrite: false,
@@ -1033,9 +1034,9 @@ export class PropsAndVfx3D {
           const ry = tInfo?.active ? Math.max(17, tInfo.pawWorld.y) : 20.5;
           ringMesh.position.set(rx, ry, rz);
           ringMesh.rotation.y = -d.angle + Math.PI / 2;
-          ringMesh.scale.setScalar(5.5);
+          ringMesh.scale.setScalar(isMega ? 9.0 : 5.5);
           this.root.add(ringMesh);
-          this.throwRings.push({ mesh: ringMesh, mat: ringMat, life: 0, max: 0.2 });
+          this.throwRings.push({ mesh: ringMesh, mat: ringMat, life: 0, max: isMega ? 0.26 : 0.2 });
         }
       }
 
@@ -1074,21 +1075,24 @@ export class PropsAndVfx3D {
       slot.bodyGroup.rotation.z = pitch;
 
       const isSnowball = Boolean(d.snowball);
+      const megaScale = isMega ? 1.72 : 1;
       slot.coil.visible = !isSnowball;
       slot.snowball.visible = isSnowball;
 
       if (isSnowball) {
         const stretch = 1 + launchStretch * 0.45;
         const squash = 1 / Math.sqrt(stretch);
-        slot.snowball.scale.set(stretch, squash, squash);
+        slot.snowball.scale.set(stretch * megaScale, squash * megaScale, squash * megaScale);
         slot.snowball.rotation.set(time * 12 + d.id, time * 9, time * 14);
         slot.trail.visible = !grounded && trailScale > 0.12;
         if (!grounded) {
-          slot.trail.scale.set(trailScale * 0.85, 1, 0.85);
-          slot.trailMat.color.set('#dff3ff');
+          slot.trail.scale.set(trailScale * (isMega ? 1.55 : 0.85), 1, isMega ? 1.65 : 0.85);
+          slot.trailMat.color.set(isMega ? '#ffd166' : '#dff3ff');
         }
       } else {
-        slot.mat.color.set(d.color);
+        slot.mat.color.set(isMega ? '#ff8533' : d.color);
+        slot.mat.emissive.set(isMega ? '#ff5400' : '#000000');
+        slot.mat.emissiveIntensity = isMega ? 0.55 + 0.2 * Math.sin(time * 24) : 0;
         const activeCoil = slot.coil;
 
         const boing =
@@ -1099,14 +1103,14 @@ export class PropsAndVfx3D {
         const axial = Math.max(0.42, 1 + boing + flight + launchStretch);
         const radial = 1 / Math.sqrt(axial);
 
-        activeCoil.scale.set(axial, radial, radial);
+        activeCoil.scale.set(axial * megaScale, radial * megaScale, radial * megaScale);
         activeCoil.rotation.x = grounded ? d.id * 1.3 + time * 1.2 : time * 15 + d.id;
 
         slot.mat.opacity = 1;
         slot.trail.visible = !grounded && trailScale > 0.12;
         if (!grounded) {
-          slot.trail.scale.set(trailScale, 1, 1);
-          slot.trailMat.color.set(d.color);
+          slot.trail.scale.set(trailScale * (isMega ? 1.6 : 1), 1, isMega ? 1.75 : 1);
+          slot.trailMat.color.set(isMega ? '#ff9f43' : d.color);
         }
       }
 
@@ -1125,7 +1129,7 @@ export class PropsAndVfx3D {
       slot.shadow.visible = true;
       slot.shadow.position.set(grounded ? 0 : 2.5, -renderY + renderSurfY + 0.14, grounded ? 0 : 3.0);
       slot.shadow.scale.setScalar(
-        grounded ? 0.85 : Math.max(0.55, 1.0 - heightAboveSurf * 0.0045)
+        (grounded ? 0.85 : Math.max(0.55, 1.0 - heightAboveSurf * 0.0045)) * (isMega ? 1.48 : 1)
       );
       slot.shadowMat.opacity = grounded
         ? 0.42
@@ -2322,6 +2326,7 @@ export class PropsAndVfx3D {
     for (const ex of engine.explosions) {
       if (this.seenExplosions.has(ex)) continue;
       this.seenExplosions.add(ex);
+      if (ex.kind === 'mega') continue;
 
       for (const p of engine.players) {
         if (
@@ -2440,24 +2445,38 @@ export class PropsAndVfx3D {
     for (let i = 0; i < engine.explosions.length; i++) {
       const ex = engine.explosions[i];
       const slot = this.ensureSplashDome(i);
+      const isMega = ex.kind === 'mega';
       slot.group.visible = true;
+      const baseSurfY = this.surfaceY(ex.pos.x, ex.pos.y);
       slot.group.position.set(
         ex.pos.x,
-        this.surfaceY(ex.pos.x, ex.pos.y),
+        isMega ? Math.max(baseSurfY + 0.3, (ex.z ?? 0) * 0.45) : baseSurfY,
         ex.pos.y
       );
 
+      if (isMega) {
+        slot.domeMat.color.set('#ff8c38');
+        slot.domeMat.emissive.set('#ff4500');
+        slot.domeMat.emissiveIntensity = 0.72;
+        slot.rippleMat.color.set('#ffe066');
+      } else {
+        slot.domeMat.color.set('#9ee0ff');
+        slot.domeMat.emissive.set('#3898e8');
+        slot.domeMat.emissiveIntensity = 0.35;
+        slot.rippleMat.color.set('#e6f8ff');
+      }
+
       const t = clamp01(ex.timer / Math.max(0.01, ex.duration));
       const fade = 1 - t;
-      const rad = ex.radius * (0.28 + 0.65 * Math.sqrt(t));
-      const domeH = ex.radius * (0.35 + 0.35 * Math.sin(t * Math.PI));
+      const rad = ex.radius * (0.28 + (isMega ? 0.72 : 0.65) * Math.sqrt(t));
+      const domeH = ex.radius * (isMega ? 0.42 : 0.35 + 0.35 * Math.sin(t * Math.PI)) * (isMega ? 0.75 + 0.45 * Math.sin(t * Math.PI) : 1);
 
       slot.dome.scale.set(rad, domeH, rad);
-      slot.domeMat.opacity = 0.62 * fade;
+      slot.domeMat.opacity = (isMega ? 0.68 : 0.62) * fade;
 
-      const ripR = ex.radius * (0.25 + 0.95 * (1 - Math.pow(1 - t, 3)));
+      const ripR = ex.radius * (0.25 + (isMega ? 0.98 : 0.95) * (1 - Math.pow(1 - t, 3)));
       slot.ripple.scale.setScalar(ripR);
-      slot.rippleMat.opacity = 0.85 * fade;
+      slot.rippleMat.opacity = (isMega ? 0.95 : 0.85) * fade;
     }
     for (let i = engine.explosions.length; i < this.splashDomes.length; i++) {
       this.splashDomes[i].group.visible = false;

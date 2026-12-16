@@ -213,6 +213,8 @@ export interface SoundHooks {
   onPropBreak?: (ev: SoundEvent, kind: PushablePropKind) => void;
   onTomeSpawn?: (ev: SoundEvent) => void;
   onTomePickup?: (ev: SoundEvent, buff: CatBuffKind) => void;
+  /** Punchy shockwave boom when a Mega Shot projectile detonates */
+  onMegaBlast?: (ev: SoundEvent) => void;
   onHealLick?: (ev: SoundEvent) => void;
   onHealFinish?: (ev: SoundEvent) => void;
   /** Teammate began licking a downed ally to revive them */
@@ -473,6 +475,24 @@ const CAT_BODY_HEIGHT = 34;
 const CAT_AIRBORNE_PAW_TUCK = 4;
 /** Mid-flight homing forward half-cone for Toy Springs */
 const SPRING_HOMING_CONE_RAD = (34 * Math.PI) / 180;
+/** AOE shockwave radius (px) when an oversized Mega Shot projectile detonates. */
+export const MEGA_SHOT_BLAST_RADIUS = 108;
+/** Projectile speed multiplier for Mega Shot cannon blasts. */
+const MEGA_SHOT_SPEED_MULT = 1.18;
+/** Range multiplier for Mega Shot cannon blasts. */
+const MEGA_SHOT_RANGE_MULT = 1.15;
+/** Direct-hit damage multiplier for Mega Shot projectiles. */
+const MEGA_SHOT_DAMAGE_MULT = 1.45;
+/** Hitbox & visual radius multiplier for Mega Shot projectiles. */
+const MEGA_SHOT_RADIUS_MULT = 1.75;
+/** Direct-hit knockback / kayak impulse multiplier for Mega Shot projectiles. */
+const MEGA_SHOT_KNOCKBACK_MULT = 1.45;
+/** Splash damage fraction (of direct damage) at the blast center for nearby enemies. */
+const MEGA_SHOT_SPLASH_DAMAGE_FRAC = 0.72;
+/** Outward radial knockback applied by the Mega Shot AOE shockwave. */
+const MEGA_SHOT_SPLASH_KNOCKBACK = 340;
+/** Duration (s) of the HUD "spent slot" flash after firing a Mega Shot charge. */
+const MEGA_SHOT_SPEND_FLASH_SEC = 0.28;
 /** Cap total mid-flight curve for Toy Springs */
 const SPRING_HOMING_MAX_BEND_RAD = (32 * Math.PI) / 180;
 /** Lighter homing envelope for quick-thrown snowballs, water jets & kitchen items */
@@ -495,7 +515,7 @@ export function throwChargeRangeMult(charge: number): number {
 const SPRING_FLOP_TIME = 0.55;
 /** Brief paw-cock windup before melee hitbox becomes active (aligns with 3D scratch animation) */
 const MELEE_STARTUP_DURATION = 0.045;
-/** Active swipe window during which melee hits opponent, deflects springs, and opens treats */
+/** Active swipe window during which melee hits opponents, opens treats, and swats props/boxes */
 const MELEE_ACTIVE_DURATION = 0.065;
 /** If opponent's counter-swing is within this much time of becoming active, trigger a Claw Clash */
 const MELEE_CLASH_WINDUP_GRACE = 0.035;
@@ -889,6 +909,10 @@ export class GameEngine {
       shieldBlockTimer: 0,
       healPackRemaining: 0,
       healPackMax: this.config.tomeHealPackAmount,
+      megaShotCharges: 0,
+      megaShotMax: Math.max(1, Math.round(this.config.tomeMegaShotCharges)),
+      megaShotSpendTimer: 0,
+      megaShotSpendSlot: -1,
       isHealing: false,
       healTargetId: null,
       healPhase: 0,
@@ -1168,6 +1192,14 @@ export class GameEngine {
       const packCap = Math.max(1, this.config.tomeHealPackAmount);
       p.healPackMax = packCap;
       p.healPackRemaining = packCap;
+    } else if (buff === 'mega-shot') {
+      // Persistent free explosive cannon charges (default 3); never expires until fully spent.
+      const cap = Math.max(1, Math.round(this.config.tomeMegaShotCharges));
+      p.megaShotMax = cap;
+      p.megaShotCharges = cap;
+      p.megaShotSpendTimer = 0;
+      p.megaShotSpendSlot = -1;
+      p.emptySpringFlashTimer = 0;
     } else {
       const duration = Math.max(1, opts?.durationOverride ?? this.config.tomeBuffDuration);
       // Refresh the same effect without shortening a longer team rally or stacking bonuses.
@@ -1189,6 +1221,10 @@ export class GameEngine {
     } else if (buff === 'nine-lives') {
       this.spawnBurstParticles(p.pos, '#64dfdf', 18, 240, p.z + 18);
       this.spawnBurstParticles(p.pos, '#ffffff', 12, 200, p.z + 20);
+    } else if (buff === 'mega-shot') {
+      this.spawnBurstParticles(p.pos, '#ff6b35', 18, 265, p.z + 18);
+      this.spawnBurstParticles(p.pos, '#ffd166', 16, 235, p.z + 20);
+      this.spawnBurstParticles(p.pos, '#fff3c4', 10, 195, p.z + 22);
     } else {
       this.spawnBurstParticles(p.pos, '#34d399', 18, 235, p.z + 18);
       this.spawnBurstParticles(p.pos, '#d1fae5', 14, 195, p.z + 20);
@@ -1230,6 +1266,9 @@ export class GameEngine {
     p.shieldTimer = p.shieldDuration = 0;
     p.shieldBlockTimer = 0;
     p.healPackRemaining = 0;
+    p.megaShotCharges = 0;
+    p.megaShotSpendTimer = 0;
+    p.megaShotSpendSlot = -1;
     this.stopHealing(p);
   }
 
@@ -1376,12 +1415,17 @@ export class GameEngine {
       p.maxEnergy = nextStats.maxEnergy;
       p.energy = Math.min(nextStats.maxEnergy, p.energy);
     }
-    // Keep Healing Pack capacity in sync if changed mid-round
+    // Keep Healing Pack & Mega Shot capacities in sync if changed mid-round
     const nextPackCap = Math.max(1, next.tomeHealPackAmount);
+    const nextMegaCap = Math.max(1, Math.round(next.tomeMegaShotCharges));
     for (const p of this.players) {
       p.healPackMax = nextPackCap;
       if (p.healPackRemaining > nextPackCap) {
         p.healPackRemaining = nextPackCap;
+      }
+      p.megaShotMax = nextMegaCap;
+      if (p.megaShotCharges > nextMegaCap) {
+        p.megaShotCharges = nextMegaCap;
       }
     }
     // Update untouched treat sticks to the newly configured 1:1 food amount
@@ -2927,6 +2971,7 @@ export class GameEngine {
     p.shieldBlockTimer = Math.max(0, p.shieldBlockTimer - dt);
     p.zoomiesTimer = Math.max(0, p.zoomiesTimer - dt);
     p.shieldTimer = Math.max(0, p.shieldTimer - dt);
+    p.megaShotSpendTimer = Math.max(0, p.megaShotSpendTimer - dt);
     p.gestureBrakeAudioCooldown = Math.max(0, p.gestureBrakeAudioCooldown - dt);
     p.gestureStepDustTimer = Math.max(0, p.gestureStepDustTimer - dt);
     p.directStepAudioTimer = Math.max(0, p.directStepAudioTimer - dt);
@@ -3072,6 +3117,7 @@ export class GameEngine {
     // aim keys never accidentally walk the cat off a high ledge — Jump, Dash, or Paw still break free.
     const emptySpringHold =
       !p.springs &&
+      p.megaShotCharges <= 0 &&
       !p.kitchenItem &&
       Boolean(frame.dartPressed || frame.dartHeld) &&
       !locked &&
@@ -3985,20 +4031,43 @@ export class GameEngine {
       return;
     }
 
+    // Subtle golden-coral paw sparks while aiming a Mega Shot blast!
+    if (p.megaShotCharges > 0 && p.springAim && !p.kitchenItem && Math.random() < dt * 11) {
+      const fx = Math.cos(p.facingAngle);
+      const fy = Math.sin(p.facingAngle);
+      this.particles.push({
+        pos: {
+          x: p.pos.x + fx * (p.radius + 5) + (Math.random() - 0.5) * 10,
+          y: p.pos.y + fy * (p.radius + 5) + (Math.random() - 0.5) * 10,
+        },
+        z: p.z + 15 + Math.random() * 8,
+        vel: {
+          x: fx * (25 + Math.random() * 35) + (Math.random() - 0.5) * 40,
+          y: fy * (25 + Math.random() * 35) + (Math.random() - 0.5) * 40,
+        },
+        radius: 2.3 + Math.random() * 1.5,
+        color: Math.random() < 0.55 ? '#ffd166' : '#ff6b35',
+        alpha: 0.92,
+        timer: 0,
+        duration: 0.25,
+      });
+    }
+
     // Keep one near-ready tap, with its original heading. Never auto-repeat a held aim.
-    if (p.bath && spring === 'tap' && p.springs && p.dartCooldownTimer > 0 &&
+    const hasAmmo = p.springs > 0 || p.megaShotCharges > 0;
+    if (p.bath && spring === 'tap' && hasAmmo && p.dartCooldownTimer > 0 &&
         p.dartCooldownTimer <= BATH.tapBuffer) {
       p.bath.queuedTap = p.facingAngle;
     }
     const queued = p.bath?.queuedTap;
-    // Trigger Toy Spring throw (consumes 1 carried spring; empty tap gives a quick cue)
+    // Trigger Toy Spring throw (uses Mega Shot explosive charge first, else consumes 1 carried spring)
     if (
       !locked &&
       !eatingTarget &&
       (spring === 'tap' || spring === 'throw' || queued != null) &&
       p.dartCooldownTimer <= (p.bath ? 1e-7 : 0)
     ) {
-      if (p.springs > 0) {
+      if (hasAmmo) {
         if (p.bath) p.bath.queuedTap = null;
         this.performDartAttack(
           p,
@@ -6312,30 +6381,11 @@ export class GameEngine {
   }
 
   private resolveMeleeCombat(): void {
-    // 1. Active swipes deflect enemy flying toy springs & tear open sealed treat sticks
+    // 1. Active swipes tear open sealed treat sticks, swat sprinklers, and smash boxes/props
     for (const attacker of this.players) {
       if (attacker.meleePhase !== 'active') continue;
       const arcRad = this.meleeArcOf(attacker);
       const range = this.meleeRangeOf(attacker);
-
-      for (const dart of this.darts) {
-        if (!dart.alive || dart.grounded || dart.stuckTimer > 0 || !this.areEnemyIds(dart.ownerId, attacker.id)) continue;
-        if (Math.abs(dart.z - (attacker.z + SPRING_CRUISE_HEIGHT)) > 36) continue;
-        const dx = dart.pos.x - attacker.pos.x;
-        const dy = dart.pos.y - attacker.pos.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist <= range + dart.radius) {
-          const ang = Math.atan2(dy, dx);
-          if (Math.abs(normalizeAngle(ang - attacker.facingAngle)) <= arcRad * 0.5 + 0.15) {
-            this.spawnBurstParticles(dart.pos, '#ffffff', dart.snowball ? 12 : 8, 160, dart.z);
-            if (dart.snowball) {
-              this.spawnBurstParticles(dart.pos, '#bae6fd', 6, 130, dart.z);
-              this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
-            }
-            this.dropSpringToFloor(dart, attacker.facingAngle + (Math.random() - 0.5) * 0.5, 145);
-          }
-        }
-      }
 
       for (const treat of this.treats) {
         if (treat.opened) continue;
@@ -6566,16 +6616,17 @@ export class GameEngine {
     if (hitY || !hitX) velocity.y *= -1;
   }
 
-  /** Dishes arc and shatter. Springs show their first ricochet. */
+  /** Dishes arc and shatter. Springs show their first ricochet (Mega Shots detonate straight on impact). */
   public springGuide(p: PlayerState): (Vec2 & { z?: number; groundBurst?: boolean })[] {
     if (!p.springAim || p.hp <= 0) return [];
     const dish = heldDish(p);
     if (dish) return dishGuide(this.arena, dish, p, this.players, this.dishAim(p, true, p.facingAngle, dish.kind, throwCharge(p)));
+    const isMega = p.megaShotCharges > 0;
     const charge = waterCharge(p);
     const nonBathCharge = throwCharge(p);
-    const rangeMult = p.bath
+    const rangeMult = (p.bath
       ? 1 + charge * (BATH.power.range - 1)
-      : throwChargeRangeMult(nonBathCharge);
+      : throwChargeRangeMult(nonBathCharge)) * (isMega ? MEGA_SHOT_RANGE_MULT : 1);
     const range = this.config.dartRange * rangeMult * getElevationRangeMult(p.z);
     const heading = Math.atan2(p.springAim.y, p.springAim.x);
     const angle = charge === 1 ? this.springLaunchAim(p, true, range, heading, true).angle : heading;
@@ -6583,9 +6634,9 @@ export class GameEngine {
     const offset = p.radius + 8;
     const pos = { x: p.pos.x + dir.x * offset, y: p.pos.y + dir.y * offset };
     const path = [{ ...pos }];
-    const radius = DART_RADIUS * 0.7 * (1 + charge * (BATH.power.width - 1));
+    const radius = DART_RADIUS * 0.7 * (1 + charge * (BATH.power.width - 1)) * (isMega ? MEGA_SHOT_RADIUS_MULT : 1);
     const step = Math.max(1, Math.min(5, this.config.dartSpeed / 180));
-    let bounce = !p.bath && !p.snowBackyard && Math.round(this.config.dartBounces) > 0;
+    let bounce = !isMega && !p.bath && !p.snowBackyard && Math.round(this.config.dartBounces) > 0;
     for (let left = range; left > 0; left -= step) {
       const dx = dir.x * Math.min(step, left);
       const dy = dir.y * Math.min(step, left);
@@ -6669,11 +6720,12 @@ export class GameEngine {
         p.springs < SNOW_BACKYARD.snowballMax &&
         isCatOnSnow(this.arena, p)
     );
+    const hasRangedAmmo = p.springs > 0 || p.megaShotCharges > 0;
     if (
       !grounded ||
       p.dashTimer > 0 ||
       p.skillActive === 'roomba-ride' ||
-      (!p.springs && !heldDish(p) && !canPackSnow)
+      (!hasRangedAmmo && !heldDish(p) && !canPackSnow)
     ) {
       // Preserve quick shots during movement states where planting the paws is impossible.
       p.aimMemory = null;
@@ -6687,14 +6739,14 @@ export class GameEngine {
       p.aimMemory = null;
       p.aimMemoryTimer = 0;
       if (held < SPRING_AIM_DELAY) return 'tap';
-      if (!dir || (!p.springs && !heldDish(p))) return null;
+      if (!dir || (!hasRangedAmmo && !heldDish(p))) return null;
       p.facingAngle = Math.atan2(dir.y, dir.x);
       return 'throw';
     }
     // While Spring is held the stick always aims; it never moves the cat.
     p.springHoldTime = held + dt;
     if (p.springHoldTime < SPRING_AIM_DELAY) return null;
-    if (directed && (p.springs > 0 || heldDish(p))) {
+    if (directed && (hasRangedAmmo || heldDish(p))) {
       p.aimMemory = aim;
       p.aimMemoryTimer = AIM_MEMORY_TIME;
       p.springAim = aim;
@@ -6792,23 +6844,36 @@ export class GameEngine {
   private performDartAttack(
     attacker: PlayerState, precision: boolean, heading: number, powerShot: boolean, charge = 0
   ): void {
-    attacker.springs -= powerShot ? BATH.power.cost : 1;
+    const useMega = attacker.megaShotCharges > 0;
+    if (useMega) {
+      attacker.megaShotCharges = Math.max(0, attacker.megaShotCharges - 1);
+      attacker.megaShotSpendSlot = attacker.megaShotCharges;
+      attacker.megaShotSpendTimer = MEGA_SHOT_SPEND_FLASH_SEC;
+    } else {
+      attacker.springs -= powerShot ? BATH.power.cost : 1;
+    }
     const water = attacker.bath;
     const snow = Boolean(attacker.snowBackyard);
     const usesSpringTracking = !water;
-    const rangeMult = powerShot
-      ? BATH.power.range
-      : !water && precision
-        ? throwChargeRangeMult(charge)
-        : 1;
+    const rangeMult =
+      (powerShot
+        ? BATH.power.range
+        : !water && precision
+          ? throwChargeRangeMult(charge)
+          : 1) * (useMega ? MEGA_SHOT_RANGE_MULT : 1);
     const range = this.config.dartRange * rangeMult * getElevationRangeMult(attacker.z);
-    const damageScale = water ? BATH.damageScale * (powerShot ? BATH.power.damage : 1) : 1;
+    const damageScale =
+      (water ? BATH.damageScale * (powerShot ? BATH.power.damage : 1) : 1) *
+      (useMega ? MEGA_SHOT_DAMAGE_MULT : 1);
     // Ammo is limited (springs, water, snowballs), so shots have no cooldown by default
     attacker.dartCooldownTimer = this.config.dartCooldown * (water ? BATH.shotCooldownScale : 1);
-    const speed = this.config.dartSpeed * (water ? BATH.jetSpeedScale : 1);
+    const speed =
+      this.config.dartSpeed *
+      (water ? BATH.jetSpeedScale : 1) *
+      (useMega ? MEGA_SHOT_SPEED_MULT : 1);
     if (water) water.recoil = powerShot ? BATH.power.recoilTime : BATH.recoilTime;
-    const count = water ? 1 : Math.max(1, Math.round(this.config.dartCount));
-    const spreadRad = (this.config.dartSpreadAngle * Math.PI) / 180;
+    const count = useMega || water ? 1 : Math.max(1, Math.round(this.config.dartCount));
+    const spreadRad = useMega ? 0 : (this.config.dartSpreadAngle * Math.PI) / 180;
     const spawnOffset = attacker.radius + 8;
     const aim = this.springLaunchAim(attacker, precision, range, heading, powerShot, charge, usesSpringTracking);
     if (powerShot && attacker.jumpPhase === 'grounded' && slippery(this.arena, attacker)) {
@@ -6915,18 +6980,19 @@ export class GameEngine {
         homingTurnedRad: 0,
         distanceTraveled: 0,
         powerShot,
+        megaShot: useMega || undefined,
         waterJet: water ? true : undefined,
         snowball: snow || undefined,
         maxRange: range,
         damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker) * damageScale *
           getElevationDamageMult(attacker.z),
-        radius: DART_RADIUS * (powerShot ? BATH.power.width : snow ? 1.15 : 1),
-        bouncesLeft: water || snow ? 0 : Math.max(0, Math.round(this.config.dartBounces)),
+        radius: DART_RADIUS * (powerShot ? BATH.power.width : snow ? 1.15 : 1) * (useMega ? MEGA_SHOT_RADIUS_MULT : 1),
+        bouncesLeft: useMega || water || snow ? 0 : Math.max(0, Math.round(this.config.dartBounces)),
         hasBounced: false,
         sinceBounce: 99,
         stuckTimer: 0,
         grounded: false,
-        collectible: !water && !snow && i === 0,
+        collectible: !useMega && !water && !snow && i === 0,
         pickupDelay: 0,
         groundAge: 0,
         scatterVel: { x: 0, y: 0 },
@@ -6934,7 +7000,18 @@ export class GameEngine {
       });
     }
 
-    this.sounds.onDartThrow?.(this.soundAt(attacker.pos, attacker), powerShot);
+    if (useMega) {
+      const fx = Math.cos(aimBaseAngle);
+      const fy = Math.sin(aimBaseAngle);
+      const burstPos = {
+        x: attacker.pos.x + fx * effectiveSpawnOffset,
+        y: attacker.pos.y + fy * effectiveSpawnOffset,
+      };
+      this.spawnBurstParticles(burstPos, '#ffd166', 12, 200, startZ);
+      this.spawnBurstParticles(burstPos, '#ff6b35', 8, 175, startZ);
+    }
+
+    this.sounds.onDartThrow?.(this.soundAt(attacker.pos, attacker), powerShot || useMega);
   }
 
   // ---------------------------------------------------------------------------
@@ -7803,6 +7880,10 @@ export class GameEngine {
       cs.shieldTimer = owner.shieldTimer;
       cs.shieldDuration = owner.shieldDuration;
       cs.healPackRemaining = owner.healPackRemaining;
+      cs.megaShotCharges = owner.megaShotCharges;
+      cs.megaShotMax = owner.megaShotMax;
+      cs.megaShotSpendTimer = owner.megaShotSpendTimer;
+      cs.megaShotSpendSlot = owner.megaShotSpendSlot;
       cs.skillMeter = owner.skillMeter;
       cs.skillActive = owner.skillActive;
       cs.skillTimer = owner.skillTimer;
@@ -9510,6 +9591,143 @@ export class GameEngine {
     return bestCat;
   }
 
+  /** Detonates an oversized Mega Shot projectile in an AOE shockwave (damaging/knocking back nearby enemies, clones, kayaks, boxes & bombs). */
+  private detonateMegaShot(
+    dart: DartProjectile,
+    excludePlayerId: PlayerId | null = null,
+    excludeBoatId: number | null = null
+  ): void {
+    const owner = this.players[dart.ownerId];
+    const r = MEGA_SHOT_BLAST_RADIUS;
+    const blastPos = { x: dart.pos.x, y: dart.pos.y };
+
+    this.explosions.push({
+      pos: blastPos,
+      z: dart.z,
+      radius: r,
+      timer: 0,
+      duration: 0.42,
+      kind: 'mega',
+    });
+    this.sounds.onMegaBlast?.(this.soundAt(blastPos, owner));
+    this.spawnBurstParticles(blastPos, '#ff6b35', 22, 310, dart.z);
+    this.spawnBurstParticles(blastPos, '#ffd166', 18, 260, dart.z + 4);
+    this.spawnBurstParticles(blastPos, '#fff3c4', 10, 200, dart.z + 6);
+    if (dart.waterParkJet) {
+      this.spawnWaterSplash(blastPos, 54, 'jet-hit');
+    }
+
+    const handledInBoat = new Set<PlayerId>();
+    if (excludePlayerId !== null) handledInBoat.add(excludePlayerId);
+
+    // Water Park: push & splash nearby enemy kayaks inside the blast radius
+    if (this.arena.waterpark) {
+      const shooterBoatId = owner?.waterpark?.kayakId ?? null;
+      for (const k of this.kayaks) {
+        if (k.id === shooterBoatId || k.id === excludeBoatId) continue;
+        const occIds = [k.driverId, k.gunnerId].filter((id): id is number => id !== null);
+        const enemyCrew = occIds
+          .map((id) => this.players[id])
+          .filter((q): q is PlayerState => Boolean(q && q.hp > 0 && this.areEnemyIds(dart.ownerId, q.id)));
+        if (enemyCrew.length === 0) continue;
+        const closest = kayakHullClosestPoint(k, blastPos);
+        const dx = closest.point.x - blastPos.x;
+        const dy = closest.point.y - blastPos.y;
+        const dist = closest.dist;
+        if (dist > r) continue;
+        const falloff = 0.5 + 0.5 * (1 - dist / r);
+        const nd = dist > 1e-3 ? dist : 1;
+        const pushMag = (dart.kayakImpulse ?? WATERPARK.gun.impulse) * 0.85 * falloff;
+        applyKayakImpulseAtPoint(k, closest.point, (dx / nd) * pushMag, (dy / nd) * pushMag);
+        for (const member of enemyCrew) {
+          handledInBoat.add(member.id);
+          if (member.waterpark) {
+            member.waterpark.wetSource = dart.ownerId;
+            member.waterpark.wet = Math.min(WATERPARK.gun.wetDamage.length - 1, member.waterpark.wet + 1);
+            member.waterpark.wetRemaining = WATERPARK.gun.wetDuration;
+          }
+          this.damagePlayer(
+            member,
+            dart.damage * MEGA_SHOT_SPLASH_DAMAGE_FRAC * falloff,
+            0,
+            0,
+            'spring',
+            owner
+          );
+          if (member.waterpark && member.hp <= 0) member.waterpark.killedBy = dart.ownerId;
+        }
+      }
+    }
+
+    // Splash enemy cats inside the AOE shockwave (no self-damage or friendly fire!)
+    for (const p of this.players) {
+      if (p.hp <= 0 || p.tunnelState || handledInBoat.has(p.id)) continue;
+      if (!this.areEnemyIds(dart.ownerId, p.id)) continue;
+      if (this.arena.waterpark && p.waterpark && p.waterpark.kayakId !== null) continue;
+      if (Math.abs(p.z - dart.z) > 68) continue;
+      const dx = p.pos.x - blastPos.x;
+      const dy = p.pos.y - blastPos.y;
+      const dist = Math.hypot(dx, dy);
+      const maxReach = r + p.radius;
+      if (dist > maxReach) continue;
+      const falloff = 0.5 + 0.5 * (1 - dist / maxReach);
+      const nd = dist > 1e-3 ? dist : 1;
+      const kb = MEGA_SHOT_SPLASH_KNOCKBACK * falloff;
+      if (p.bath) {
+        soakBath(p, 1, dart.ownerId);
+      } else if (dart.waterParkJet && p.waterpark) {
+        p.waterpark.wetSource = dart.ownerId;
+        p.waterpark.wet = Math.min(WATERPARK.gun.wetDamage.length - 1, p.waterpark.wet + 1);
+        p.waterpark.wetRemaining = WATERPARK.gun.wetDuration;
+      }
+      this.damagePlayer(
+        p,
+        dart.damage * MEGA_SHOT_SPLASH_DAMAGE_FRAC * falloff,
+        (dx / nd) * kb,
+        (dy / nd) * kb,
+        'spring',
+        owner
+      );
+      if (p.bath && !p.hp) p.bath.killedBy = dart.ownerId;
+      if (p.waterpark && !p.hp) p.waterpark.killedBy = dart.ownerId;
+    }
+
+    // Pop nearby enemy Shadow Clones
+    for (const cl of this.shadowClones) {
+      if (!cl.alive || !this.areEnemyIds(dart.ownerId, cl.ownerId)) continue;
+      if (Math.abs(cl.state.z - dart.z) > 68) continue;
+      const dx = cl.state.pos.x - blastPos.x;
+      const dy = cl.state.pos.y - blastPos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > r + cl.state.radius) continue;
+      const nd = dist > 1e-3 ? dist : 1;
+      this.damageShadowClone(
+        cl,
+        dart.damage * MEGA_SHOT_SPLASH_DAMAGE_FRAC,
+        (dx / nd) * MEGA_SHOT_SPLASH_KNOCKBACK,
+        (dy / nd) * MEGA_SHOT_SPLASH_KNOCKBACK,
+        'spring',
+        owner
+      );
+    }
+
+    // Chain-detonate nearby water balloons & smash nearby floor mystery boxes!
+    if (dart.z <= 58) {
+      const blastBombs = this.bombs.filter(
+        (b) => Math.hypot(b.pos.x - blastPos.x, b.pos.y - blastPos.y) <= r + b.radius
+      );
+      for (const b of blastBombs) {
+        this.detonateBombById(b.id);
+      }
+      const blastBoxes = this.boxes.filter(
+        (box) => Math.hypot(box.pos.x - blastPos.x, box.pos.y - blastPos.y) <= r + box.radius
+      );
+      for (const box of blastBoxes) {
+        this.breakBox(box, owner);
+      }
+    }
+  }
+
   private updateDarts(dt: number): void {
     for (const dart of this.darts) {
       if (!dart.alive) continue;
@@ -9633,13 +9851,18 @@ export class GameEngine {
         dart.distanceTraveled += Math.hypot(stepX, stepY);
 
         if (dart.distanceTraveled >= dart.maxRange) {
-          this.dropSpringToFloor(dart);
-          if (dart.snowball) {
-            this.spawnBurstParticles(dart.pos, '#ffffff', 9, 110, dart.z);
-            this.spawnBurstParticles(dart.pos, '#bae6fd', 4, 85, dart.z);
-            this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
+          if (dart.megaShot) {
+            dart.alive = false;
+            this.detonateMegaShot(dart);
           } else {
-            this.spawnBurstParticles(dart.pos, dart.color, 4, 60, dart.z);
+            this.dropSpringToFloor(dart);
+            if (dart.snowball) {
+              this.spawnBurstParticles(dart.pos, '#ffffff', 9, 110, dart.z);
+              this.spawnBurstParticles(dart.pos, '#bae6fd', 4, 85, dart.z);
+              this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
+            } else {
+              this.spawnBurstParticles(dart.pos, dart.color, 4, 60, dart.z);
+            }
           }
           break;
         }
@@ -9655,7 +9878,11 @@ export class GameEngine {
         );
         if (this.arena.bath && surfaceHere >= dart.z) {
           dart.alive = false;
-          this.spawnBurstParticles(dart.pos,dart.color,12,130,dart.z);
+          if (dart.megaShot) {
+            this.detonateMegaShot(dart);
+          } else {
+            this.spawnBurstParticles(dart.pos,dart.color,12,130,dart.z);
+          }
           break;
         }
         const minClearZ = surfaceHere + (descending && surfaceHere > 0 ? 6 : SPRING_CRUISE_HEIGHT);
@@ -9730,8 +9957,12 @@ export class GameEngine {
           // High-pressure kayak water jets burst cleanly against reefs/buoys (and outer stops)
           if (this.collidesWithSolidObstacle(dart.pos, hitR)) {
             dart.alive = false;
-            this.spawnBurstParticles(dart.pos, '#6ce6ff', dart.powerShot ? 16 : 10, 180, dart.z);
-            this.spawnBurstParticles(dart.pos, '#ffffff', 6, 120, dart.z);
+            if (dart.megaShot) {
+              this.detonateMegaShot(dart);
+            } else {
+              this.spawnBurstParticles(dart.pos, '#6ce6ff', dart.powerShot ? 16 : 10, 180, dart.z);
+              this.spawnBurstParticles(dart.pos, '#ffffff', 6, 120, dart.z);
+            }
             break;
           }
 
@@ -9760,11 +9991,12 @@ export class GameEngine {
             const impMag = dart.kayakImpulse ?? (dart.powerShot ? WATERPARK.gun.power.impulse : WATERPARK.gun.impulse);
             applyKayakImpulseAtPoint(k, dart.pos, dirX * impMag, dirY * impMag);
 
-            this.spawnWaterSplash(dart.pos, dart.powerShot ? 44 : 28, 'jet-hit');
-            this.sounds.onWaterSplash?.(this.soundAt(dart.pos), Boolean(dart.powerShot));
+            this.spawnWaterSplash(dart.pos, dart.powerShot || dart.megaShot ? 48 : 28, 'jet-hit');
+            this.sounds.onWaterSplash?.(this.soundAt(dart.pos), Boolean(dart.powerShot || dart.megaShot));
             this.spawnBurstParticles(dart.pos, '#38d9ff', dart.powerShot ? 28 : 16, dart.powerShot ? 280 : 210, dart.z);
             this.spawnBurstParticles(dart.pos, '#ffffff', dart.powerShot ? 16 : 10, 210, dart.z);
 
+            let primaryId: PlayerId | null = null;
             if (hasEnemy) {
               const enemyCrew = occIds
                 .map((id) => this.players[id])
@@ -9777,6 +10009,7 @@ export class GameEngine {
               );
               const primary = enemyCrew[0];
               if (primary) {
+                primaryId = primary.id;
                 if (primary.waterpark) {
                   primary.waterpark.wetSource = dart.ownerId;
                   const wetAdd = dart.powerShot ? WATERPARK.gun.power.wet : WATERPARK.gun.wet;
@@ -9786,7 +10019,7 @@ export class GameEngine {
                 this.damagePlayer(primary, dart.damage, 0, 0, 'spring', this.players[dart.ownerId]);
                 if (primary.waterpark && primary.hp <= 0) primary.waterpark.killedBy = dart.ownerId;
               }
-              if (dart.powerShot && enemyCrew.length > 1) {
+              if ((dart.powerShot || dart.megaShot) && enemyCrew.length > 1) {
                 const secondary = enemyCrew[1];
                 if (secondary.waterpark) {
                   secondary.waterpark.wetSource = dart.ownerId;
@@ -9795,7 +10028,7 @@ export class GameEngine {
                 }
                 this.damagePlayer(
                   secondary,
-                  dart.damage * WATERPARK.gun.power.splashFrac,
+                  dart.damage * (dart.megaShot ? MEGA_SHOT_SPLASH_DAMAGE_FRAC : WATERPARK.gun.power.splashFrac),
                   0,
                   0,
                   'spring',
@@ -9804,11 +10037,19 @@ export class GameEngine {
                 if (secondary.waterpark && secondary.hp <= 0) secondary.waterpark.killedBy = dart.ownerId;
               }
             }
+            if (dart.megaShot) {
+              this.detonateMegaShot(dart, primaryId, k.id);
+            }
             break;
           }
           if (hitBoat) break;
         } else if (this.collidesWithSolidObstacle(dart.pos, hitR, dart.z)) {
-          if (dart.bouncesLeft > 0) {
+          if (dart.megaShot) {
+            dart.pos.x = prevX;
+            dart.pos.y = prevY;
+            dart.alive = false;
+            this.detonateMegaShot(dart);
+          } else if (dart.bouncesLeft > 0) {
             dart.pos.x = prevX;
             dart.pos.y = prevY;
             this.reflectSpring(dart.pos, stepX, stepY, hitR, dart.vel);
@@ -9851,13 +10092,14 @@ export class GameEngine {
           const speed = Math.hypot(dart.vel.x, dart.vel.y) || 1;
           const hitVx = dart.vel.x / speed;
           const hitVy = dart.vel.y / speed;
-          const impact = victim.bath
-            ? BATH.impact * (dart.powerShot ? BATH.power.impact : 1)
-            : dart.waterParkJet
-              ? 145
-              : 210;
+          const impact =
+            (victim.bath
+              ? BATH.impact * (dart.powerShot ? BATH.power.impact : 1)
+              : dart.waterParkJet
+                ? 145
+                : 210) * (dart.megaShot ? MEGA_SHOT_KNOCKBACK_MULT : 1);
           if (victim.bath) {
-            soakBath(victim, dart.powerShot ? BATH.power.wet : 1, dart.ownerId);
+            soakBath(victim, dart.powerShot || dart.megaShot ? BATH.power.wet : 1, dart.ownerId);
             this.spawnBurstParticles(dart.pos, dart.color, dart.powerShot ? 32 : 18, dart.powerShot ? 295 : 210, dart.z);
             if (dart.powerShot) this.spawnBurstParticles(dart.pos, '#ddffff', 12, 205, dart.z);
           } else if (dart.snowball) {
@@ -9866,7 +10108,7 @@ export class GameEngine {
             this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
           } else if (dart.waterParkJet && victim.waterpark) {
             victim.waterpark.wetSource = dart.ownerId;
-            const layers = dart.powerShot ? WATERPARK.gun.power.wet : WATERPARK.gun.wet;
+            const layers = dart.powerShot || dart.megaShot ? WATERPARK.gun.power.wet : WATERPARK.gun.wet;
             victim.waterpark.wet = Math.min(WATERPARK.gun.wetDamage.length - 1, victim.waterpark.wet + layers);
             victim.waterpark.wetRemaining = WATERPARK.gun.wetDuration;
             this.spawnBurstParticles(dart.pos, '#38d9ff', dart.powerShot ? 24 : 14, 210, dart.z);
@@ -9881,6 +10123,9 @@ export class GameEngine {
           );
           if (victim.bath && !victim.hp) victim.bath.killedBy = dart.ownerId;
           if (victim.waterpark && !victim.hp) victim.waterpark.killedBy = dart.ownerId;
+          if (dart.megaShot) {
+            this.detonateMegaShot(dart, victim.id);
+          }
           break;
         }
 
@@ -9906,6 +10151,9 @@ export class GameEngine {
             'spring',
             this.players[dart.ownerId]
           );
+          if (dart.megaShot) {
+            this.detonateMegaShot(dart);
+          }
           break;
         }
 
@@ -9919,6 +10167,9 @@ export class GameEngine {
           if (hitBomb) {
             dart.alive = false;
             this.detonateBombById(hitBomb.id);
+            if (dart.megaShot) {
+              this.detonateMegaShot(dart);
+            }
             break;
           }
 
@@ -9929,13 +10180,19 @@ export class GameEngine {
               box.radius + dart.radius + 4
           );
           if (hitBox) {
-            const bounceAng = dart.angle + Math.PI + (Math.random() - 0.5) * 0.9;
-            this.dropSpringToFloor(dart, bounceAng, 135);
-            if (dart.snowball) {
-              this.spawnBurstParticles(dart.pos, '#ffffff', 11, 145, dart.z);
-              this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
+            if (dart.megaShot) {
+              dart.alive = false;
+              this.breakBox(hitBox, this.players[dart.ownerId]);
+              this.detonateMegaShot(dart);
+            } else {
+              const bounceAng = dart.angle + Math.PI + (Math.random() - 0.5) * 0.9;
+              this.dropSpringToFloor(dart, bounceAng, 135);
+              if (dart.snowball) {
+                this.spawnBurstParticles(dart.pos, '#ffffff', 11, 145, dart.z);
+                this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
+              }
+              this.breakBox(hitBox, this.players[dart.ownerId]);
             }
-            this.breakBox(hitBox, this.players[dart.ownerId]);
             break;
           }
         }
@@ -10585,8 +10842,8 @@ export class GameEngine {
   }
 
   private rollRandomBuff(): CatBuffKind {
-    const roll = Math.random();
-    return roll < 1 / 3 ? 'zoomies' : roll < 2 / 3 ? 'nine-lives' : 'healing-pack';
+    const buffs: readonly CatBuffKind[] = ['zoomies', 'nine-lives', 'healing-pack', 'mega-shot'];
+    return buffs[Math.floor(Math.random() * buffs.length)];
   }
 
   /**
@@ -11081,13 +11338,7 @@ export class GameEngine {
         if (Math.abs(p.z - tome.z) > 46) continue;
         const dist = Math.hypot(p.pos.x - tome.pos.x, p.pos.y - tome.pos.y);
         if (dist <= p.radius + tome.radius + 4) {
-          const roll = Math.random();
-          const buff: CatBuffKind =
-            roll < 1 / 3
-              ? 'zoomies'
-              : roll < 2 / 3
-                ? 'nine-lives'
-                : 'healing-pack';
+          const buff = this.rollRandomBuff();
 
           pickedIds.add(tome.id);
           this.grantTomeBuff(p.id, buff);
@@ -11408,25 +11659,32 @@ export class GameEngine {
   private fireWaterParkJet(gunner: PlayerState, kayak: KayakEntity, powerShot: boolean): void {
     const cfg = WATERPARK.gun;
     const pwr = cfg.power;
-    // Enforce pressurized bow water tank (auto-pumped from the lake!):
-    // Power Blast requires 2 cells; if only 1 cell remains, gracefully fire a regular jet; if 0, flash empty!
-    if (kayak.gunWater <= 0) {
+    const useMega = gunner.megaShotCharges > 0;
+    // Enforce pressurized bow water tank unless firing a free Mega Shot:
+    // Power Blast requires 2 cells (or a free Mega Shot charge); if 0 water & no Mega Shot, flash empty!
+    if (!useMega && kayak.gunWater <= 0) {
       gunner.emptySpringFlashTimer = cfg.emptyFlashTime;
       return;
     }
-    const usePower = powerShot && kayak.gunWater >= pwr.cost;
-    const waterCost = usePower ? pwr.cost : 1;
-    kayak.gunWater = Math.max(0, kayak.gunWater - waterCost);
-    kayak.gunWaterRefill = 0;
-    kayak.gunRefillDelay = cfg.refillPause;
+    const usePower = powerShot && (useMega || kayak.gunWater >= pwr.cost);
+    if (useMega) {
+      gunner.megaShotCharges = Math.max(0, gunner.megaShotCharges - 1);
+      gunner.megaShotSpendSlot = gunner.megaShotCharges;
+      gunner.megaShotSpendTimer = MEGA_SHOT_SPEND_FLASH_SEC;
+    } else {
+      const waterCost = usePower ? pwr.cost : 1;
+      kayak.gunWater = Math.max(0, kayak.gunWater - waterCost);
+      kayak.gunWaterRefill = 0;
+      kayak.gunRefillDelay = cfg.refillPause;
+    }
 
-    const speed = usePower ? pwr.speed : cfg.speed;
-    const range = usePower ? pwr.range : cfg.range;
-    const baseDamage = usePower ? pwr.damage : cfg.damage;
-    const impulse = usePower ? pwr.impulse : cfg.impulse;
-    const radius = cfg.radius * (usePower ? pwr.widthMult : 1);
+    const speed = (usePower ? pwr.speed : cfg.speed) * (useMega ? 1.15 : 1);
+    const range = (usePower ? pwr.range : cfg.range) * (useMega ? MEGA_SHOT_RANGE_MULT : 1);
+    const baseDamage = (usePower ? pwr.damage : cfg.damage) * (useMega ? 1.4 : 1);
+    const impulse = (usePower ? pwr.impulse : cfg.impulse) * (useMega ? MEGA_SHOT_KNOCKBACK_MULT : 1);
+    const radius = cfg.radius * (usePower ? pwr.widthMult : 1) * (useMega ? 1.65 : 1);
 
-    kayak.gunRecoil = usePower ? cfg.powerRecoilTime : cfg.recoilTime;
+    kayak.gunRecoil = usePower || useMega ? cfg.powerRecoilTime : cfg.recoilTime;
 
     const muzzle = kayakGunMuzzleWorldPos(kayak);
     let shotAngle = normalizeAngle(kayak.angle + kayak.gunRelAngle);
@@ -11457,7 +11715,7 @@ export class GameEngine {
     const dirY = Math.sin(shotAngle);
 
     // Power Hydro Blast pushes own kayak slightly backward (Newton's 3rd law recoil!)
-    if (usePower) {
+    if (usePower || useMega) {
       applyKayakImpulseAtPoint(kayak, muzzle, -dirX * pwr.recoil, -dirY * pwr.recoil);
     }
 
@@ -11465,7 +11723,7 @@ export class GameEngine {
     this.darts.push({
       id: this.nextEntityId++,
       ownerId: gunner.id,
-      color: usePower ? '#0095ff' : '#38d9ff',
+      color: useMega ? '#ff8552' : usePower ? '#0095ff' : '#38d9ff',
       pos: { x: muzzle.x, y: muzzle.y },
       z: WATERPARK.kayak.seatZ + 14,
       vz: 0,
@@ -11475,6 +11733,7 @@ export class GameEngine {
       angle: shotAngle,
       precision: usePower,
       powerShot: usePower,
+      megaShot: useMega || undefined,
       waterParkJet: true,
       kayakImpulse: impulse,
       homingTurnedRad: 0,
@@ -11494,8 +11753,12 @@ export class GameEngine {
       alive: true,
     });
 
-    this.spawnBurstParticles(muzzle, '#d8fbff', usePower ? 14 : 7, 175, WATERPARK.kayak.seatZ + 14);
-    this.sounds.onDartThrow?.(this.soundAt(muzzle, gunner), usePower);
+    this.spawnBurstParticles(muzzle, '#d8fbff', usePower || useMega ? 14 : 7, 175, WATERPARK.kayak.seatZ + 14);
+    if (useMega) {
+      this.spawnBurstParticles(muzzle, '#ffd166', 12, 195, WATERPARK.kayak.seatZ + 14);
+      this.spawnBurstParticles(muzzle, '#ff6b35', 8, 175, WATERPARK.kayak.seatZ + 14);
+    }
+    this.sounds.onDartThrow?.(this.soundAt(muzzle, gunner), usePower || useMega);
   }
 
   /** Returns the forward aim guide polyline for a seated Water Park Gunner (used by Overlay2DHud). */
@@ -11508,6 +11771,7 @@ export class GameEngine {
     range: number;
     charge: number;
     locked: boolean;
+    mega: boolean;
   } | null {
     const wp = p.waterpark;
     if (
@@ -11522,24 +11786,25 @@ export class GameEngine {
     }
     const kayak = this.kayaks.find((k) => k.id === wp.kayakId);
     if (!kayak) return null;
-    const charge = kayak.gunWater >= WATERPARK.gun.power.cost ? waterParkGunCharge(p) : 0;
+    const mega = p.megaShotCharges > 0;
+    const canPower = mega || kayak.gunWater >= WATERPARK.gun.power.cost;
+    const charge = canPower ? waterParkGunCharge(p) : 0;
     const range =
-      WATERPARK.gun.range + charge * (WATERPARK.gun.power.range - WATERPARK.gun.range);
+      (WATERPARK.gun.range + charge * (WATERPARK.gun.power.range - WATERPARK.gun.range)) *
+      (mega ? MEGA_SHOT_RANGE_MULT : 1);
     const origin = kayakGunMuzzleWorldPos(kayak);
     const gunAngle = normalizeAngle(kayak.angle + kayak.gunRelAngle);
-    const dx = Math.cos(gunAngle);
-    const dy = Math.sin(gunAngle);
-    // Clip visual ray against reefs/buoys, enemy kayak hulls, sea mines & floating crates!
+    const rdx = Math.cos(gunAngle);
+    const rdy = Math.sin(gunAngle);
     let len = range;
     let locked = false;
     const step = 10;
     for (let d = step; d <= range; d += step) {
-      const probe = { x: origin.x + dx * d, y: origin.y + dy * d };
+      const probe = { x: origin.x + rdx * d, y: origin.y + rdy * d };
       if (this.collidesWithSolidObstacle(probe, 6)) {
         len = d;
         break;
       }
-      // Enemy kayak hull hit preview (shows exact bow/midship/stern torque aim point!)
       let hitSomething = false;
       for (const other of this.kayaks) {
         if (other.id === kayak.id) continue;
@@ -11553,7 +11818,6 @@ export class GameEngine {
         }
       }
       if (hitSomething) break;
-      // Sea Mine or Floating Crate target preview
       for (const b of this.bombs) {
         if (Math.hypot(probe.x - b.pos.x, probe.y - b.pos.y) <= b.radius + 8) {
           len = d;
@@ -11575,13 +11839,14 @@ export class GameEngine {
     }
     return {
       origin,
-      end: { x: origin.x + dx * len, y: origin.y + dy * len },
+      end: { x: origin.x + rdx * len, y: origin.y + rdy * len },
       kayakAngle: kayak.angle,
       gunAngle,
       halfArc: WATERPARK.gun.halfArc,
       range,
       charge,
       locked,
+      mega,
     };
   }
 
@@ -11604,6 +11869,7 @@ export class GameEngine {
     p.shieldBlockTimer = Math.max(0, p.shieldBlockTimer - dt);
     p.zoomiesTimer = Math.max(0, p.zoomiesTimer - dt);
     p.shieldTimer = Math.max(0, p.shieldTimer - dt);
+    p.megaShotSpendTimer = Math.max(0, p.megaShotSpendTimer - dt);
     p.eatLickSoundTimer = Math.max(0, p.eatLickSoundTimer - dt);
     p.eatLickParticleTimer = Math.max(0, p.eatLickParticleTimer - dt);
     p.healSoundTimer = Math.max(0, p.healSoundTimer - dt);
@@ -11773,10 +12039,11 @@ export class GameEngine {
         kayak.gunRelAngle + Math.max(-maxStep, Math.min(maxStep, diff))
       );
 
-      // Tap Spring = rapid pressurized water jet (1 cell); Hold Spring >= 0.55s & release = Power Hydro Blast (2 cells)!
+      // Tap Spring = rapid pressurized water jet (1 cell); Hold Spring >= 0.55s & release = Power Hydro Blast (2 cells or free Mega Shot)!
       const wasHeld = wp.gunHoldTime;
+      const canChargePower = p.megaShotCharges > 0 || kayak.gunWater >= WATERPARK.gun.power.cost;
       if (frame.dartHeld) {
-        if (kayak.gunWater >= WATERPARK.gun.power.cost) {
+        if (canChargePower) {
           wp.gunHoldTime += dt;
           const charge = waterParkGunCharge(p);
           kayak.gunCharge = charge;
@@ -11791,7 +12058,7 @@ export class GameEngine {
         }
       } else if (wasHeld > 0) {
         const isPower =
-          kayak.gunWater >= WATERPARK.gun.power.cost &&
+          canChargePower &&
           wasHeld >= WATERPARK.gun.power.chargeSeconds - 1e-4;
         wp.gunHoldTime = 0;
         wp.gunReadyAt = null;
