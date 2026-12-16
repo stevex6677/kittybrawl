@@ -94,6 +94,7 @@ export class SoundEffects implements SoundHooks {
   private musicWanted: string | null = null;
   private musicGen = 0;
   private musicHoldUntil = 0;
+  private resultsMusicActive = false;
   private musicLoadingCount = 0;
   private musicIdleWaiters: (() => void)[] = [];
   private lastFailedMusic: string | null = null;
@@ -196,6 +197,7 @@ export class SoundEffects implements SoundHooks {
   private async preloadShortClips(lib: AudioLibrary): Promise<void> {
     const keys = [
       ...lib.keys('music/stinger-'),
+      ...(lib.has('music/victory') ? ['music/victory'] : []),
       ...lib.keys('sfx/').filter((k) => !k.startsWith('sfx/ambience/')),
       ...lib.keys('cats/'),
     ];
@@ -435,6 +437,28 @@ export class SoundEffects implements SoundHooks {
   /** True once Web Audio is actually running (not blocked or suspended by autoplay policy). */
   isUnlocked(): boolean {
     return Boolean(this.ctx && this.ctx.state === 'running');
+  }
+
+  /** Enter or leave the dedicated looping victory results BGM on the Match Results screen. */
+  setResultsMusic(active: boolean): void {
+    this.resultsMusicActive = active;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (active) {
+      this.musicHoldUntil = 0;
+      this.cancelStingers(true);
+      if (this.lib?.has('music/victory')) {
+        this.switchMusic('victory', 0.2, 0.18);
+      } else {
+        this.playStinger('match-win');
+      }
+    }
+  }
+
+  /** Warm up victory results BGM in memory so it launches with zero delay on match end. */
+  preloadVictoryMusic(): void {
+    if (!this.lib?.isReady || !this.lib.has('music/victory')) return;
+    void this.lib.load('music/victory');
   }
 
   /** Front-end jingles (title confirm, match victory). */
@@ -1032,8 +1056,38 @@ export class SoundEffects implements SoundHooks {
     this.catVoice(ev, 'ko', 0, 0.3);
   };
 
+  public onDramaticPreSlowMo = (ev: SoundEvent): void => {
+    const ctx = this.ensureContext();
+    if (!ctx || this._muted) return;
+    this.duck(9, 0.55);
+    synth.dramaticSlowMoWhoosh(ctx, this.groups.sfx);
+    void ev;
+  };
+
+  public onDramaticFinish = (ev: SoundEvent, isMatchWin: boolean): void => {
+    const ctx = this.ensureContext();
+    if (!ctx || this._muted) return;
+    if (isMatchWin) {
+      this.cancelStingers(false);
+      this.switchMusic(null, 0.22);
+      this.preloadVictoryMusic();
+    } else {
+      this.duck(8, 0.65);
+    }
+    synth.dramaticKoBoom(ctx, this.groups.sfx, isMatchWin);
+    this.play('sfx/combat/ko-impact', { x: ev.x, volume: isMatchWin ? 1.0 : 0.85, rate: isMatchWin ? 0.88 : 1.0 });
+  };
+
+  public onVictorySpotlight = (ev: SoundEvent): void => {
+    const ctx = this.ensureContext();
+    if (!ctx || this._muted) return;
+    synth.confettiPop(ctx, this.groups.sfx);
+    this.catVoice(ev, 'win', 0, 0.12);
+  };
+
   public onRoundStart = (): void => {
     this.roundLive = true;
+    this.resultsMusicActive = false;
     this.musicHoldUntil = 0;
     this.cancelStingers(true);
     this.music?.setIntensity(0, 0.5);
@@ -1042,17 +1096,22 @@ export class SoundEffects implements SoundHooks {
     this.playStingerClip('music/stinger-round-start', 0.15, 6);
   };
 
-  public onRoundOver = (winner: PlayerId | 'draw'): void => {
+  public onRoundOver = (winner: PlayerId | 'draw', isMatchWin = false): void => {
     this.roundLive = false;
     if (!this.ensureContext()) return;
     this.cancelStingers(true);
+    // Match-winning dramatic finishes are scored by onDramaticFinish -> onVictorySpotlight -> victory BGM.
+    if (isMatchWin) {
+      this.switchMusic(null, 0.25);
+      return;
+    }
     // Battle music fades out (handled in update); stingers carry the moment cleanly in sequence.
     this.playStingerClip('music/stinger-ko', 0.15, 0);
     const resultKey = winner === 'draw' ? 'music/stinger-draw' : 'music/stinger-round-win';
     // Schedule after RESULTS_DELAY_MS (2600ms) so match-ending KOs cleanly cancel this for match-win!
     const timerId = window.setTimeout(() => {
       this.stingerTimers = this.stingerTimers.filter((id) => id !== timerId);
-      if (this.roundLive) return;
+      if (this.roundLive || this.resultsMusicActive) return;
       this.cancelStingers(true);
       if (this.playStingerClip(resultKey, 0, 0) === 0 && this.ctx && !this._muted) {
         synth.jingle(this.ctx, this.groups.sfx);
@@ -1064,6 +1123,8 @@ export class SoundEffects implements SoundHooks {
   /** Called by the game when a round winner should celebrate (after the KO beat). */
   private celebrate(engine: GameEngine): void {
     if (engine.winnerId === null || engine.winnerId === 'draw') return;
+    // Match-winning finishes trigger the winner's voice during the dedicated Victory Spotlight beat.
+    if (engine.dramaticFinish?.isMatchWin) return;
     const p = engine.players[engine.winnerId];
     this.catVoice({ x: p.pos.x / engine.arena.width, playerId: p.id, breed: p.breed }, 'win', 0, 2.6);
   }
@@ -1282,13 +1343,15 @@ export class SoundEffects implements SoundHooks {
     );
     const arena = ARENA_AUDIO[this.arenaId];
 
-    // Music: menu theme while paused (after any victory fanfare finishes), arena battle track
-    // during a round, silence after a KO.
+    // Music: dedicated victory theme on match results, menu theme while paused,
+    // arena battle track during a round, silence during the post-KO beat.
     if (!engine.paused && engine.winnerId === null) {
       this.musicHoldUntil = 0;
     }
     let wanted: string | null;
-    if (engine.paused) {
+    if (this.resultsMusicActive) {
+      wanted = this.lib.has('music/victory') ? 'victory' : 'menu';
+    } else if (engine.paused) {
       wanted = this.ctx.currentTime < this.musicHoldUntil ? null : 'menu';
     } else if (engine.winnerId !== null) {
       wanted = null;
@@ -1299,10 +1362,10 @@ export class SoundEffects implements SoundHooks {
       wanted !== this.musicWanted &&
       (wanted === null || wanted !== this.lastFailedMusic || performance.now() >= this.musicRetryAt)
     ) {
-      this.switchMusic(wanted);
+      this.switchMusic(wanted, undefined, wanted === 'victory' ? 0.18 : undefined);
     }
 
-    if (this.music && wanted !== 'menu' && wanted !== null) {
+    if (this.music && wanted !== 'menu' && wanted !== 'victory' && wanted !== null) {
       const low = engine.players.some((p) => p.hp / Math.max(1, p.maxHp) < LOW_HP_FRAC);
       this.music.setIntensity(low && this.roundLive ? 1 : 0);
     }
@@ -1313,7 +1376,7 @@ export class SoundEffects implements SoundHooks {
     if (ambWanted !== this.ambienceWanted) this.switchAmbience(ambWanted);
   }
 
-  private switchMusic(name: string | null): void {
+  private switchMusic(name: string | null, fadeOutSec?: number, fadeInSec?: number): void {
     const gen = ++this.musicGen;
     this.musicWanted = name;
     if (name !== this.lastFailedMusic) {
@@ -1322,7 +1385,7 @@ export class SoundEffects implements SoundHooks {
     }
     const old = this.music;
     this.music = null;
-    old?.stop(name === null ? 0.8 : 1.2);
+    old?.stop(fadeOutSec ?? (name === null ? 0.8 : 1.2));
     if (!name || !this.lib || !this.ctx) return;
     const baseKey = `music/${name}`;
     const intenseKey = `music/${name}-intense`;
@@ -1344,7 +1407,7 @@ export class SoundEffects implements SoundHooks {
         this.lastFailedMusic = null;
         this.musicRetryAt = 0;
         this.music?.stop(0.2);
-        this.music = new MusicLoop(ctx, baseKey, base[0], intense[0] ?? null, this.musicDuck, 1.5);
+        this.music = new MusicLoop(ctx, baseKey, base[0], intense[0] ?? null, this.musicDuck, fadeInSec ?? 1.5);
       })
       .finally(() => {
         this.endMusicLoad();

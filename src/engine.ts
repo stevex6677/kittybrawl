@@ -78,6 +78,7 @@ import {
   getArenaVariants,
   getFurnitureSurfaces,
   getJumpableSurfaceAt,
+  WALL_THICKNESS,
   getNearestOpenEdgeDir,
   resolveCatRectCollision,
   resolveCircleRectCollision,
@@ -327,8 +328,43 @@ export interface SoundHooks {
   onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
   /** A cat's HP hit 0 */
   onKO?: (ev: SoundEvent, attackerId?: PlayerId, wetKO?: boolean) => void;
+  /** Brief dramatic slow-mo right before a match-point finishing blow lands */
+  onDramaticPreSlowMo?: (ev: SoundEvent) => void;
+  /** Heavy dramatic impact boom on a round-ending or match-winning KO */
+  onDramaticFinish?: (ev: SoundEvent, isMatchWin: boolean) => void;
+  /** Winner spotlight beat (confetti pop + victory cheer) after a match-winning slow-mo */
+  onVictorySpotlight?: (ev: SoundEvent) => void;
   onRoundStart?: () => void;
-  onRoundOver?: (winner: PlayerId | 'draw') => void;
+  onRoundOver?: (winner: PlayerId | 'draw', isMatchWin?: boolean) => void;
+}
+
+export interface DramaticFinishState {
+  isMatchWin: boolean;
+  /** Unscaled real-time seconds elapsed since the decisive KO */
+  elapsed: number;
+  phase: 'hitstop' | 'slowmo' | 'celebrate';
+  impactPos: Vec2;
+  impactZ: number;
+  victimId: PlayerId;
+  killerId: PlayerId | null;
+  winnerId: PlayerId | 'draw';
+  winnerTeam: TeamId | null;
+  /** Winning cat(s) close enough to the defeated sleeping cat to lie down beside it and lick it */
+  groomingWinnerIds: PlayerId[];
+  /** Subset of `groomingWinnerIds` currently arrived beside the sleeping cat and actively licking */
+  activelyGroomingIds: PlayerId[];
+  /** Unscaled real-time seconds from KO until the Match Results screen opens */
+  resultsDelaySec: number;
+  spotlightFired: boolean;
+}
+
+export interface PreKoSlowMoState {
+  active: boolean;
+  /** Remaining unscaled real-time seconds for this pre-impact slow-mo window */
+  timer: number;
+  focusPos: Vec2;
+  victimId: PlayerId;
+  attackerId: PlayerId;
 }
 
 /** Only bumps faster than this (px/s into the wall) make a sound */
@@ -621,6 +657,16 @@ export class GameEngine {
   public winnerTeam: TeamId | null = null;
   /** Remaining combat impact freeze-frame time (s); freezes simulation & 3D pose briefly on hits/clashes */
   public hitstopTimer = 0;
+  /** Target round wins to clinch the match (synced by FrontEnd; 0 disables match-win cinematics e.g. Test Mode) */
+  public roundsToWin = 5;
+  /** Simulation & 3D animation time-scale (1.0 normal, < 1.0 during dramatic slow-motion) */
+  public timeScale = 1;
+  /** Active post-KO dramatic finish sequence (match wins get full cinematic slow-mo + winner spotlight) */
+  public dramaticFinish: DramaticFinishState | null = null;
+  /** Active pre-impact slow-mo right before a match-point lethal blow connects */
+  public preKoSlowMo: PreKoSlowMoState | null = null;
+  private preKoSlowMoCooldown = 0;
+  private lastHitBy: (PlayerId | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
   /** Cosmetic cat breed per player slot (P1..P10); survives round resets */
   public breeds: CatBreed[] = [...DEFAULT_PLAYER_BREEDS];
   /** AI difficulty per player slot (null = human); survives round resets */
@@ -1124,6 +1170,90 @@ export class GameEngine {
     this.stopHealing(p);
   }
 
+  /** Test Mode helper: sets score to match point (4-4) and drops enemies to 1-hit HP so the player can test Pre-KO slow-mo & finish live. */
+  public setupMatchPointTest(winnerPid: PlayerId, targetWins = 5): void {
+    if (this.players.length < 2) return;
+    if (this.winnerId !== null) this.resetRound(false);
+    this.roundsToWin = targetWins;
+    this.preKoSlowMo = null;
+    this.preKoSlowMoCooldown = 0;
+    const preWins = Math.max(0, targetWins - 1);
+    if (this.isTeamMode()) {
+      this.teamWins = [preWins, preWins];
+      for (const p of this.players) p.wins = preWins;
+    } else {
+      for (const p of this.players) p.wins = preWins;
+    }
+    const champ = this.players[winnerPid] ?? this.players[0];
+    for (const p of this.players) {
+      if (this.areEnemies(champ, p)) {
+        p.hp = Math.min(p.maxHp, 5);
+      } else {
+        p.hp = p.maxHp;
+      }
+    }
+  }
+
+  /** Test Mode helper: immediately launches a real 5th-round championship-winning melee attack so windup, contact, slow-mo launch, spotlight, and victory music play in true sequence. */
+  public triggerMatchFinishTest(winnerPid: PlayerId, targetWins = 5): void {
+    if (this.players.length < 2) return;
+    this.setupMatchPointTest(winnerPid, targetWins);
+    const champ = this.players[winnerPid] ?? this.players[0];
+    const enemies = this.players.filter((p) => this.areEnemies(champ, p) && p.hp > 0);
+    if (enemies.length === 0) return;
+    const victim = enemies[enemies.length - 1];
+    // Eliminate any extra enemies silently first so `victim` is the decisive final KO
+    for (let i = 0; i < enemies.length - 1; i++) {
+      enemies[i].hp = 0;
+      this.koAnnounced[enemies[i].id] = true;
+    }
+    // Clear defensive invulnerabilities on the dummy target so the real melee blow is guaranteed lethal
+    victim.tunnelState = null;
+    victim.shieldTimer = 0;
+    victim.vel.x = 0;
+    victim.vel.y = 0;
+    victim.selfVel.x = 0;
+    victim.selfVel.y = 0;
+    victim.knockbackVel.x = 0;
+    victim.knockbackVel.y = 0;
+    // Position winner cleanly inside melee striking distance facing the victim (biasing toward arena center so no wall blocks LOS)
+    const cx = this.arena.width * 0.5;
+    const cy = this.arena.height * 0.5;
+    const toVictimX = victim.pos.x - champ.pos.x;
+    const toVictimY = victim.pos.y - champ.pos.y;
+    const toCenterX = cx - victim.pos.x;
+    const toCenterY = cy - victim.pos.y;
+    const strikeDist = Math.min(54, Math.max(38, this.meleeRangeOf(champ) * 0.68));
+    const margin = WALL_THICKNESS + champ.radius + 70;
+    victim.pos.x = Math.max(margin, Math.min(this.arena.width - margin, victim.pos.x));
+    victim.pos.y = Math.max(margin, Math.min(this.arena.height - margin, victim.pos.y));
+    const dirLen = Math.hypot(toVictimX, toVictimY);
+    const cenLen = Math.hypot(toCenterX, toCenterY);
+    // Stand on the arena-center side of victim when close to an edge, otherwise keep current approach angle
+    const useCenterDir =
+      cenLen > 1 &&
+      (dirLen <= 1 ||
+        victim.pos.x < margin + 40 ||
+        victim.pos.x > this.arena.width - margin - 40 ||
+        victim.pos.y < margin + 40 ||
+        victim.pos.y > this.arena.height - margin - 40);
+    const nx = useCenterDir ? -toCenterX / cenLen : toVictimX / dirLen;
+    const ny = useCenterDir ? -toCenterY / cenLen : toVictimY / dirLen;
+    champ.pos.x = victim.pos.x - nx * strikeDist;
+    champ.pos.y = victim.pos.y - ny * strikeDist;
+    champ.z = victim.z;
+    champ.groundZ = victim.groundZ;
+    champ.vel.x = 0;
+    champ.vel.y = 0;
+    champ.selfVel.x = 0;
+    champ.selfVel.y = 0;
+    champ.facingAngle = Math.atan2(victim.pos.y - champ.pos.y, victim.pos.x - champ.pos.x);
+    champ.meleeCooldownTimer = 0;
+    champ.meleePhase = 'idle';
+    champ.meleePhaseTimer = 0;
+    this.startMeleeAttack(champ);
+  }
+
   /** Test Mode helper: fills the selected cat's skill meter (if its breed has a skill). */
   public fillSkillMeter(id: PlayerId): void {
     if (this.arena.waterpark) return;
@@ -1320,6 +1450,11 @@ export class GameEngine {
     this.koAnnounced = Array.from({ length: MAX_PLAYERS }, () => false);
     this.winnerId = null;
     this.hitstopTimer = 0;
+    this.timeScale = 1;
+    this.dramaticFinish = null;
+    this.preKoSlowMo = null;
+    this.preKoSlowMoCooldown = 0;
+    this.lastHitBy = Array.from({ length: MAX_PLAYERS }, () => null);
     this.hitstopInputBuffer = Array.from({ length: MAX_PLAYERS }, () => ({
       dash: false,
       jump: false,
@@ -1463,8 +1598,71 @@ export class GameEngine {
         if (f.dartPressed) buf.dart = true;
       }
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      if (this.dramaticFinish) {
+        this.dramaticFinish.elapsed += dt;
+        this.timeScale = 0;
+      }
       return;
     }
+
+    // Update dramatic slow-mo / finish timeline (only active on match-winning KOs, driven by real-time `dt`)
+    if (this.winnerId !== null) {
+      this.preKoSlowMo = null;
+      if (this.dramaticFinish?.isMatchWin) {
+        const df = this.dramaticFinish;
+        df.elapsed += dt;
+        if (df.elapsed < 0.18) {
+          df.phase = 'hitstop';
+          this.timeScale = 0.08;
+        } else if (df.elapsed < 1.25) {
+          df.phase = 'slowmo';
+          if (df.elapsed < 0.85) {
+            this.timeScale = 0.18;
+          } else {
+            const t = (df.elapsed - 0.85) / (1.25 - 0.85);
+            this.timeScale = 0.18 + t * t * 0.82;
+          }
+        } else {
+          df.phase = 'celebrate';
+          this.timeScale = 1;
+          if (!df.spotlightFired) {
+            df.spotlightFired = true;
+            const spotPlayer =
+              df.winnerId !== 'draw' ? this.players[df.winnerId] : undefined;
+            if (spotPlayer) {
+              this.sounds.onVictorySpotlight?.(this.soundAt(spotPlayer.pos, spotPlayer));
+            }
+          }
+        }
+      } else {
+        this.timeScale = 1;
+      }
+    } else {
+      this.preKoSlowMoCooldown = Math.max(0, this.preKoSlowMoCooldown - dt);
+      if (this.preKoSlowMo?.active) {
+        this.preKoSlowMo.timer -= dt;
+        const victim = this.players[this.preKoSlowMo.victimId];
+        const attacker = this.players[this.preKoSlowMo.attackerId];
+        if (!victim || victim.hp <= 0 || !attacker || attacker.hp <= 0 || this.preKoSlowMo.timer <= 0) {
+          this.preKoSlowMo = null;
+          this.preKoSlowMoCooldown = 5.5;
+        } else {
+          this.preKoSlowMo.focusPos = {
+            x: (victim.pos.x + attacker.pos.x) * 0.5,
+            y: (victim.pos.y + attacker.pos.y) * 0.5,
+          };
+          this.timeScale = 0.22;
+        }
+      } else {
+        if (this.preKoSlowMoCooldown <= 0 && this.tryTriggerPreKoSlowMo()) {
+          this.timeScale = 0.22;
+        } else {
+          this.timeScale = Math.min(1, this.timeScale + dt * 6.0);
+        }
+      }
+    }
+
+    const simDt = dt * this.timeScale;
 
     // Merge any inputs buffered during hitstop into this frame
     const effectiveFrames: PlayerControlFrame[] = Array.from({ length: count }, (_, pid) => {
@@ -1487,35 +1685,109 @@ export class GameEngine {
       return f;
     });
 
-    this.simTime += dt;
+    this.simTime += simDt;
 
     // Advance playground trampoline rebound timers (kept running even after KO so animations finish)
     for (const [id, age] of this.trampolineBounceAge) {
-      this.trampolineBounceAge.set(id, age + dt);
+      this.trampolineBounceAge.set(id, age + simDt);
     }
 
     // Keep visual effects animating even after KO
-    this.updateVisualEffects(dt);
+    this.updateVisualEffects(simDt);
     // Hairballs already in the air still land after a KO (they just can't hurt anyone)
-    this.updateHairballs(dt);
-    this.updatePeePuddleTimers(dt);
-    this.updateSpaceHeaterTimers(dt);
+    this.updateHairballs(simDt);
+    this.updatePeePuddleTimers(simDt);
+    this.updateSpaceHeaterTimers(simDt);
 
     if (this.winnerId !== null) {
       // Let the final impact finish scattering ceramic fragments, pillow feathers, or KO water splashes.
       for (const item of this.kitchenItems) {
-        if (item.state === 'broken') item.age += dt;
-        if (item.puffAge !== undefined) item.puffAge += dt;
+        if (item.state === 'broken') item.age += simDt;
+        if (item.puffAge !== undefined) item.puffAge += simDt;
       }
-      if (this.arena.waterpark) {
-        for (const p of this.players) {
-          if (p.hp <= 0 && p.waterpark?.fellInWater) {
-            this.advanceWaterParkKoFall(p, dt);
+      const df = this.dramaticFinish?.isMatchWin ? this.dramaticFinish : null;
+      const victim = df ? this.players[df.victimId] : undefined;
+      if (df) df.activelyGroomingIds = [];
+      for (const p of this.players) {
+        if (p.hp <= 0) {
+          if (this.arena.waterpark && p.waterpark?.fellInWater) {
+            this.advanceWaterParkKoFall(p, simDt);
+          } else if (p.z > p.groundZ || p.vz > 0) {
+            // Settle gently onto the floor so the KO'd cat curls right up asleep on the spot
+            p.vz -= 980 * simDt;
+            p.z += p.vz * simDt;
+            if (p.z <= p.groundZ) {
+              p.z = p.groundZ;
+              p.vz = 0;
+            }
+          }
+        } else {
+          // Let the victorious cat smoothly finish its follow-through swing
+          if (p.meleePhase === 'windup' || p.meleePhase === 'active') {
+            p.meleePhaseTimer -= simDt;
+            if (p.meleePhaseTimer <= 0) {
+              p.meleePhase = 'idle';
+              p.meleePhaseTimer = 0;
+            }
+          }
+
+          // Nearby winning cat(s): during celebration, walk right beside the sleeping defeated cat, lie down & lick it!
+          if (df && df.phase === 'celebrate' && victim && df.groomingWinnerIds.includes(p.id)) {
+            const dx = victim.pos.x - p.pos.x;
+            const dy = victim.pos.y - p.pos.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 1) {
+              const targetAngle = Math.atan2(dy, dx);
+              const diff = normalizeAngle(targetAngle - p.facingAngle);
+              p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, simDt * 12));
+            }
+            const cozyDist = 52;
+            if (dist > cozyDist + 6) {
+              const stepSpeed = Math.min(185, (dist - cozyDist) * 4.5);
+              const nx = dx / Math.max(1, dist);
+              const ny = dy / Math.max(1, dist);
+              p.vel.x = nx * stepSpeed;
+              p.vel.y = ny * stepSpeed;
+              p.pos.x += p.vel.x * simDt;
+              p.pos.y += p.vel.y * simDt;
+            } else {
+              p.vel.x = 0;
+              p.vel.y = 0;
+              p.selfVel.x = 0;
+              p.selfVel.y = 0;
+              p.knockbackVel.x = 0;
+              p.knockbackVel.y = 0;
+              const prevBeat = Math.floor(p.healPhase);
+              p.healPhase += simDt * 2.4;
+              if (Math.floor(p.healPhase) > prevBeat) {
+                this.sounds.onHealLick?.(this.soundAt(p.pos, p));
+              }
+              df.activelyGroomingIds.push(p.id);
+            }
+          } else {
+            const damp = Math.exp(-7.5 * simDt);
+            p.vel.x *= damp;
+            p.vel.y *= damp;
+            p.selfVel.x *= damp;
+            p.selfVel.y *= damp;
+            p.knockbackVel.x *= damp;
+            p.knockbackVel.y *= damp;
+          }
+
+          if (p.z > p.groundZ || p.vz > 0) {
+            p.vz -= 980 * simDt;
+            p.z += p.vz * simDt;
+            if (p.z <= p.groundZ) {
+              p.z = p.groundZ;
+              p.vz = 0;
+            }
           }
         }
       }
       return;
     }
+
+    dt = simDt;
 
     // Reset per-frame eater counters on treat sticks & automatic feeder before updating players
     for (const treat of this.treats) {
@@ -1986,11 +2258,13 @@ export class GameEngine {
     }
 
     // 6. Check eliminations & Last Cat Standing win condition (supports 2..10 players)
+    const newlyKoIds: PlayerId[] = [];
     for (const p of this.players) {
       if (p.hp <= 0) {
         p.hp = 0;
         if (!this.koAnnounced[p.id]) {
           this.koAnnounced[p.id] = true;
+          newlyKoIds.push(p.id);
           const wetKO =
             p.bath?.killedBy ??
             p.backyard?.killedBy ??
@@ -2089,7 +2363,17 @@ export class GameEngine {
           this.winnerTeam = null;
           this.winnerId = 'draw';
         }
-        this.sounds.onRoundOver?.(this.winnerId);
+        const isMatchWin =
+          this.roundsToWin > 0 &&
+          this.winnerId !== 'draw' &&
+          this.winnerTeam !== null &&
+          this.teamWins[this.winnerTeam] >= this.roundsToWin;
+        if (isMatchWin) {
+          this.beginDramaticFinish(newlyKoIds);
+        } else {
+          this.clearNonMatchFinishState();
+        }
+        this.sounds.onRoundOver?.(this.winnerId, isMatchWin);
       }
       return;
     }
@@ -2104,8 +2388,207 @@ export class GameEngine {
       } else {
         this.winnerId = 'draw';
       }
-      this.sounds.onRoundOver?.(this.winnerId);
+      const isMatchWin =
+        this.roundsToWin > 0 &&
+        this.winnerId !== 'draw' &&
+        this.players[this.winnerId].wins >= this.roundsToWin;
+      if (isMatchWin) {
+        this.beginDramaticFinish(newlyKoIds);
+      } else {
+        this.clearNonMatchFinishState();
+      }
+      this.sounds.onRoundOver?.(this.winnerId, isMatchWin);
     }
+  }
+
+  /** Normal round KOs stay snappy with no slow-mo or camera zoom. */
+  private clearNonMatchFinishState(): void {
+    this.preKoSlowMo = null;
+    this.dramaticFinish = null;
+    this.timeScale = 1;
+  }
+
+  /** Checks whether `attacker`'s side is one round away from winning the whole match. */
+  private isOnMatchPoint(attacker: PlayerState): boolean {
+    if (this.roundsToWin <= 0) return false;
+    if (this.isTeamMode()) {
+      const team = attacker.team;
+      return team !== null && this.teamWins[team] >= this.roundsToWin - 1;
+    }
+    return attacker.wins >= this.roundsToWin - 1;
+  }
+
+  /**
+   * Tekken/Smash-style pre-impact slow-motion right before a match-point finishing blow lands.
+   * Only triggers when a match-point side is about to eliminate the LAST surviving opponent.
+   */
+  private tryTriggerPreKoSlowMo(): boolean {
+    if (this.roundsToWin <= 0 || this.winnerId !== null) return false;
+    const alive = this.players.filter((p) => p.hp > 0);
+    if (alive.length < 2) return false;
+
+    const isLastLivingEnemy = (attacker: PlayerState, victim: PlayerState): boolean => {
+      if (!this.areEnemies(attacker, victim) || victim.hp <= 0) return false;
+      for (const other of alive) {
+        if (other.id !== victim.id && this.areEnemies(attacker, other)) return false;
+      }
+      return true;
+    };
+
+    // 1. Imminent lethal melee windup from a match-point cat against the final opponent
+    for (const attacker of alive) {
+      if (!this.isOnMatchPoint(attacker)) continue;
+      if (attacker.meleePhase !== 'windup' || attacker.meleePhaseTimer <= 0.012) continue;
+      const scratcher = this.isScratcherSwinger(attacker);
+      const baseDmg = scratcher
+        ? this.config.rampageSwingDamage
+        : this.getPlayerStats(attacker).meleeDamage *
+          (this.swingsPan(attacker) ? PAN_DAMAGE : this.swingsPillow(attacker) ? PILLOW_MELEE_DAMAGE : 1);
+      const approxDmg = baseDmg * this.getEffectiveStatScale(attacker);
+      const range = this.meleeRangeOf(attacker) + 48;
+      const halfArc = this.meleeArcOf(attacker) * 0.55;
+
+      for (const victim of alive) {
+        if (!isLastLivingEnemy(attacker, victim)) continue;
+        if (victim.tunnelState) continue;
+        const effDmg = this.incomingDamage(victim, approxDmg);
+        if (victim.hp > effDmg * 1.18) continue;
+        if (Math.abs(victim.z - attacker.z) > MELEE_MAX_VERTICAL_DIFF + 14) continue;
+        const dx = victim.pos.x - attacker.pos.x;
+        const dy = victim.pos.y - attacker.pos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist - victim.radius > range) continue;
+        const angDiff = Math.abs(normalizeAngle(Math.atan2(dy, dx) - attacker.facingAngle));
+        const slack = dist > 1 ? Math.asin(Math.min(1, victim.radius / dist)) : Math.PI;
+        if (angDiff > halfArc + slack) continue;
+
+        const focusPos = {
+          x: (attacker.pos.x + victim.pos.x) * 0.5,
+          y: (attacker.pos.y + victim.pos.y) * 0.5,
+        };
+        this.preKoSlowMo = {
+          active: true,
+          timer: 0.42,
+          focusPos,
+          victimId: victim.id,
+          attackerId: attacker.id,
+        };
+        this.sounds.onDramaticPreSlowMo?.(this.soundAt(focusPos, attacker));
+        return true;
+      }
+    }
+
+    // 2. Incoming lethal Toy Spring / Water Shot / Snowball right about to strike the final opponent
+    for (const dart of this.darts) {
+      const attacker = this.players[dart.ownerId];
+      if (!attacker || !this.isOnMatchPoint(attacker)) continue;
+      const speed = Math.hypot(dart.vel.x, dart.vel.y);
+      if (speed < 180) continue;
+      const dirX = dart.vel.x / speed;
+      const dirY = dart.vel.y / speed;
+      const estDmg = dart.powerShot ? BATH.power.damage : this.config.dartDamage;
+
+      for (const victim of alive) {
+        if (!isLastLivingEnemy(attacker, victim)) continue;
+        if (victim.tunnelState) continue;
+        if (victim.hp > this.incomingDamage(victim, estDmg) * 1.2) continue;
+        const rx = victim.pos.x - dart.pos.x;
+        const ry = victim.pos.y - dart.pos.y;
+        const along = rx * dirX + ry * dirY;
+        if (along < 12 || along > 145) continue;
+        const perp = Math.abs(rx * -dirY + ry * dirX);
+        if (perp > victim.radius + dart.radius + 22) continue;
+
+        const focusPos = {
+          x: (dart.pos.x + victim.pos.x) * 0.5,
+          y: (dart.pos.y + victim.pos.y) * 0.5,
+        };
+        this.preKoSlowMo = {
+          active: true,
+          timer: 0.38,
+          focusPos,
+          victimId: victim.id,
+          attackerId: attacker.id,
+        };
+        this.sounds.onDramaticPreSlowMo?.(this.soundAt(focusPos, attacker));
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /** Kicks off the post-KO dramatic finish (slow-mo impact + cozy sleeping KO & winner licking spotlight for match wins). */
+  private beginDramaticFinish(newlyKoIds: PlayerId[]): void {
+    this.preKoSlowMo = null;
+    if (this.winnerId === null) return;
+    const victimId =
+      newlyKoIds[newlyKoIds.length - 1] ??
+      this.players.find((p) => p.hp <= 0)?.id ??
+      0;
+    const victim = this.players[victimId];
+    const killerId =
+      this.lastHitBy[victimId] ??
+      (this.winnerId !== 'draw' ? this.winnerId : null);
+    const impactPos = victim
+      ? { x: victim.pos.x, y: victim.pos.y }
+      : { x: this.arena.width * 0.5, y: this.arena.height * 0.5 };
+    const impactZ = victim ? victim.z + 20 : 20;
+
+    // Defeated cat stays put and curls right up into a sleeping circle (no launching/flying!)
+    if (victim && !victim.waterpark?.fellInWater) {
+      victim.vel.x = 0;
+      victim.vel.y = 0;
+      victim.selfVel.x = 0;
+      victim.selfVel.y = 0;
+      victim.knockbackVel.x = 0;
+      victim.knockbackVel.y = 0;
+      // Celebratory gold + winner-colored impact spark burst!
+      this.spawnBurstParticles(impactPos, '#ffd166', 22, 300, impactZ);
+      this.spawnBurstParticles(impactPos, '#ffffff', 14, 240, impactZ + 6);
+      if (killerId !== null && this.players[killerId]) {
+        this.spawnBurstParticles(impactPos, this.players[killerId].color, 16, 260, impactZ);
+      }
+    }
+
+    // Find winning cat(s) close beside the defeated cat so they lie down and lick it during celebration
+    const groomingWinnerIds: PlayerId[] = [];
+    if (victim && !victim.waterpark?.fellInWater && this.winnerId !== 'draw') {
+      const GROOM_NEAR_RANGE = 175;
+      for (const p of this.players) {
+        if (p.hp <= 0) continue;
+        const onWinningSide = this.isTeamMode()
+          ? p.team === this.winnerTeam
+          : p.id === this.winnerId;
+        if (!onWinningSide) continue;
+        if (p.waterpark && p.waterpark.kayakId !== null) continue;
+        if (Math.abs(p.z - victim.z) > 55) continue;
+        const dist = Math.hypot(p.pos.x - victim.pos.x, p.pos.y - victim.pos.y);
+        if (dist <= GROOM_NEAR_RANGE) {
+          groomingWinnerIds.push(p.id);
+        }
+      }
+    }
+
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.18);
+    this.timeScale = 0;
+    this.dramaticFinish = {
+      isMatchWin: true,
+      elapsed: 0,
+      phase: 'hitstop',
+      impactPos,
+      impactZ,
+      victimId,
+      killerId,
+      winnerId: this.winnerId,
+      winnerTeam: this.winnerTeam,
+      groomingWinnerIds,
+      activelyGroomingIds: [],
+      resultsDelaySec: 3.95,
+      spotlightFired: false,
+    };
+
+    this.sounds.onDramaticFinish?.(this.soundAt(impactPos, victim), true);
   }
 
   /**
@@ -8192,6 +8675,9 @@ export class GameEngine {
     }
 
     target.hp = Math.max(0, target.hp - this.incomingDamage(target, damage));
+    if (_attacker && this.areEnemies(_attacker, target)) {
+      this.lastHitBy[target.id] = _attacker.id;
+    }
     // Taking a hit from another cat snaps a hooked victim out of Hana's red dot trance
     if (cause !== 'laser-crash' && target.hp > 0) {
       if (target.laserHookedBy !== null) {

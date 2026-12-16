@@ -7,7 +7,7 @@ import { ARENA_HEIGHT, ARENA_WIDTH } from '../arena';
 import { GameEngine } from '../engine';
 import { ArenaMap } from '../types';
 import { createArenaScene3D } from './arenas3d';
-import { ObliqueOrthoCameraRig } from './camera';
+import { CameraDramaticFocus, ObliqueOrthoCameraRig } from './camera';
 import { createSharedCatGeometries, PlushCat3D, SharedCatGeometries } from './cat3d';
 import { createLivingRoomEnvironment } from './environment';
 import { HairballStorm3D } from './hairballStorm3d';
@@ -386,8 +386,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     }
 
     const dt = Math.min(0.05, Math.max(0, rawMs / 1000));
-    this.time += dt;
-    const simDt = engine.paused || engine.hitstopTimer > 0 ? 0 : dt;
+    const timeScale = engine.paused || engine.hitstopTimer > 0 ? 0 : engine.timeScale;
+    this.time += dt * Math.max(0.15, timeScale);
+    const simDt = dt * timeScale;
 
     if (engine.simTime + 1e-6 < this.lastSimTime) {
       for (const cat of this.cats) {
@@ -406,8 +407,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     this.overlay.updateEventsAndTimers(engine, simDt, dt);
 
-    // Freeze camera smoothing during impact hitstop, but allow live preview when tuning sliders in Settings
-    const camDt = engine.hitstopTimer > 0 ? 0 : dt;
+    // Keep camera smoothing alive during dramatic finish hitstop so the close-up snap begins right on impact
+    const dramaticFocus = this.computeDramaticFocus(engine);
+    const camDt = engine.hitstopTimer > 0 && !dramaticFocus ? 0 : dt;
     const shakeMag = this.overlay.shake;
     const shakeWorldX = shakeMag > 0.05 ? (Math.random() * 2 - 1) * shakeMag : 0;
     const shakeWorldY = shakeMag > 0.05 ? (Math.random() * 2 - 1) * shakeMag : 0;
@@ -424,7 +426,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       camDt,
       shakeWorldX,
       shakeWorldY,
-      activeCloneStates
+      activeCloneStates,
+      dramaticFocus
     );
 
     // Update active 3D arena props, zero-CPU GPU ambient motes, Plush Cats, and 3D Props/VFX!
@@ -489,6 +492,87 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     );
 
     window.__kittyBrawl3dStats = this.getStats();
+  }
+
+  private computeDramaticFocus(engine: GameEngine): CameraDramaticFocus | null {
+    if (engine.preKoSlowMo?.active) {
+      return {
+        x: engine.preKoSlowMo.focusPos.x,
+        z: engine.preKoSlowMo.focusPos.y,
+        zoomFrac: 0.56,
+        smoothBoost: 1.65,
+      };
+    }
+    const df = engine.dramaticFinish;
+    if (!df || !df.isMatchWin) return null;
+
+    if (df.phase === 'hitstop' || df.phase === 'slowmo') {
+      const victim = engine.players[df.victimId];
+      const killer = df.killerId !== null ? engine.players[df.killerId] : null;
+      if (victim && killer && Math.hypot(victim.pos.x - killer.pos.x, victim.pos.y - killer.pos.y) < 360) {
+        return {
+          x: victim.pos.x * 0.62 + killer.pos.x * 0.38,
+          z: victim.pos.y * 0.62 + killer.pos.y * 0.38,
+          zoomFrac: 0.44,
+          smoothBoost: 2.35,
+        };
+      }
+      return {
+        x: victim ? victim.pos.x : df.impactPos.x,
+        z: victim ? victim.pos.y : df.impactPos.y,
+        zoomFrac: 0.43,
+        smoothBoost: 2.35,
+      };
+    }
+
+    // Winner spotlight phase: if a winning cat is lying beside the sleeping defeated cat licking it,
+    // frame that cozy pair in an intimate close-up; otherwise frame the cheering winning cat(s)!
+    const victim = engine.players[df.victimId];
+    if (victim && df.groomingWinnerIds.length > 0) {
+      let sx = victim.pos.x;
+      let sz = victim.pos.y;
+      let count = 1;
+      for (const gid of df.groomingWinnerIds) {
+        const gp = engine.players[gid];
+        if (!gp || gp.hp <= 0) continue;
+        sx += gp.pos.x;
+        sz += gp.pos.y;
+        count++;
+      }
+      return {
+        x: sx / count,
+        z: sz / count,
+        zoomFrac: 0.42,
+        smoothBoost: 1.9,
+      };
+    }
+
+    const winners = engine.players.filter((p) => {
+      if (p.hp <= 0) return false;
+      if (engine.isTeamMode()) return p.team === df.winnerTeam;
+      return p.id === df.winnerId;
+    });
+    if (winners.length === 0) return null;
+    let sx = 0;
+    let sz = 0;
+    for (const w of winners) {
+      sx += w.pos.x;
+      sz += w.pos.y;
+    }
+    const spread =
+      winners.length > 1
+        ? Math.max(
+            ...winners.map((w) =>
+              Math.hypot(w.pos.x - sx / winners.length, w.pos.y - sz / winners.length)
+            )
+          )
+        : 0;
+    return {
+      x: sx / winners.length,
+      z: sz / winners.length,
+      zoomFrac: THREE.MathUtils.clamp(0.45 + spread / 950, 0.45, 0.72),
+      smoothBoost: 1.8,
+    };
   }
 
   public getStats(): Render3DStats {

@@ -918,6 +918,73 @@
           ]
         }
       ]
+    },
+    {
+      "id": "victory",
+      "loop": true,
+      "seed": 7777,
+      "themeStyles": [
+        "instrumental",
+        "no vocals",
+        "triumphant video game victory results theme",
+        "joyful celebratory big band swing",
+        "136 BPM",
+        "F major",
+        "bright trumpets and brass fanfare",
+        "playful clarinet",
+        "walking upright bass",
+        "energetic jazz drum kit",
+        "sparkling glockenspiel",
+        "exciting",
+        "jubilant",
+        "festive championship awards ceremony"
+      ],
+      "chunks": [
+        {
+          "text": "[Intro] explosive celebratory brass fanfare and crisp snare roll bursting immediately into an exhilarating swinging victory groove with soaring trumpets and sparkling glockenspiel",
+          "durationMs": 10000,
+          "styles": [
+            "grand victory fanfare",
+            "confetti celebration",
+            "brass punches",
+            "glockenspiel",
+            "high energy",
+            "jubilant"
+          ]
+        },
+        {
+          "text": "[Theme A] uplifting triumphant main victory melody carried by bright trumpets and joyful clarinet over driving swing drums, walking bass, and punchy piano chords",
+          "durationMs": 15000,
+          "styles": [
+            "triumphant brass melody",
+            "clarinet flourishes",
+            "driving celebratory swing",
+            "upbeat",
+            "exciting"
+          ]
+        },
+        {
+          "text": "[Theme B] festive playful call and response between jubilant brass hits, sparkling vibraphone and lively piano riffs with cheerful drum fills, pure party podium joy",
+          "durationMs": 15000,
+          "styles": [
+            "festive call and response",
+            "vibraphone",
+            "piano",
+            "playful celebration",
+            "party energy"
+          ]
+        },
+        {
+          "text": "[Shout chorus and turnaround] soaring big band brass shout chorus with exciting snare fills resolving warmly back into the triumphant celebration groove",
+          "durationMs": 10000,
+          "styles": [
+            "big band shout chorus",
+            "drum fills",
+            "triumphant",
+            "seamless loop"
+          ]
+        }
+      ]
     }
   ]
 }

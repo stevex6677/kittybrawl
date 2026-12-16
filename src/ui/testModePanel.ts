@@ -56,6 +56,7 @@ export class TestModePanel {
   private enabled: boolean;
   private inArena = false;
   private collapsed = false;
+  private matchFinishPreview = false;
   private selectedPid: PlayerId = 0;
   private lastSyncedPid: PlayerId = -1;
   private lastSyncedBreedsSig = '';
@@ -91,6 +92,15 @@ export class TestModePanel {
 
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  /** True when the user triggered Match Point / Test Finish from Test Mode and wants the full match victory & results screen to run. */
+  public isMatchFinishPreviewActive(): boolean {
+    return this.enabled && this.matchFinishPreview;
+  }
+
+  public clearMatchFinishPreview(): void {
+    this.matchFinishPreview = false;
   }
 
   public startSolo(): void {
@@ -216,7 +226,10 @@ export class TestModePanel {
       if (e.target instanceof HTMLButtonElement) e.target.blur();
     });
     byId('btn-test-dock').addEventListener('click', () => this.panel.classList.toggle('dock-left'));
-    byId('test-restart').addEventListener('click', () => this.engine.resetRound(true));
+    byId('test-restart').addEventListener('click', () => {
+      this.matchFinishPreview = false;
+      this.engine.resetRound(true);
+    });
     this.addHuman.addEventListener('click', () => this.addPlayer(false));
     this.addAi.addEventListener('click', () => this.addPlayer(true));
     this.remove.addEventListener('click', () => {
@@ -457,6 +470,35 @@ export class TestModePanel {
     onClick('#btn-test-clear-buffs', () => this.engine.clearPlayerBuffs(this.selectedPid));
     onClick('#btn-test-fill-skill', () => this.engine.fillSkillMeter(this.selectedPid));
     onClick('#btn-test-trigger-feeder', () => this.engine.triggerFeederDispense());
+
+    // Quick-test helpers for 5-round Match Point slow-mo & Victory Results animation/music
+    onClick('#btn-test-match-point', () => {
+      this.ensureOpponentForFinishTest();
+      this.matchFinishPreview = true;
+      this.engine.setupMatchPointTest(this.selectedPid, 5);
+      this.sync(true);
+    });
+    onClick('#btn-test-instant-finish', () => {
+      this.ensureOpponentForFinishTest();
+      this.matchFinishPreview = true;
+      this.engine.triggerMatchFinishTest(this.selectedPid, 5);
+      this.sync(true);
+    });
+  }
+
+  /** If currently solo in Test Mode, automatically add an Easy AI opponent so match finish can play immediately. */
+  private ensureOpponentForFinishTest(): void {
+    const keepSelected = this.selectedPid;
+    const champ = this.engine.players[keepSelected];
+    const hasEnemy =
+      champ && this.engine.players.some((p) => p.id !== champ.id && this.engine.areEnemies(champ, p));
+    if (hasEnemy) return;
+    const slots = this.roster();
+    const breed = BREED_ORDER.find((b) => !slots.some((slot) => slot.breed === b)) ?? BREED_ORDER[1];
+    if (slots.length < MAX_PLAYERS) {
+      slots.push({ breed, ai: 'easy', device: { kind: 'unassigned' } });
+      this.applyRoster(slots, keepSelected);
+    }
   }
 
   private sync(force: boolean): void {

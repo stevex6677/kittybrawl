@@ -1046,6 +1046,18 @@ kbd {
   color: #fef08a;
 }
 
+.test-tome-btn.match-point {
+  background: rgba(234, 88, 12, 0.28);
+  border-color: rgba(251, 146, 60, 0.72);
+  color: #ffedd5;
+}
+
+.test-tome-btn.victory-preview {
+  background: linear-gradient(180deg, rgba(250, 204, 21, 0.36), rgba(217, 119, 6, 0.34));
+  border-color: rgba(253, 224, 71, 0.82);
+  color: #fef9c3;
+}
+
 /* Round over banner ------------------------------------------------------ */
 .round-overlay {
   position: absolute;
@@ -3985,6 +3997,8 @@ body.fe-active .hud,
 body.fe-active #menu-tip,
 body.fe-active #round-overlay,
 body.fe-active #test-mode-panel,
+body.fe-match-point #test-mode-panel,
+body.fe-results #test-mode-panel,
 body.fe-results #round-overlay,
 body.fe-match-point #round-overlay,
 body.fe-results .hud {
@@ -5444,11 +5458,55 @@ body.fe-results .hud {
 .fe-results {
   align-items: center;
   justify-content: center;
-  background: radial-gradient(ellipse at 50% 40%, rgba(40, 20, 70, 0.55), rgba(6, 4, 12, 0.88) 75%);
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 40%, rgba(54, 28, 92, 0.52), rgba(6, 4, 12, 0.86) 75%);
   backdrop-filter: blur(6px);
 }
 
+.fe-results-confetti {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.fe-confetti-piece {
+  position: absolute;
+  top: -18px;
+  left: var(--cx, 50%);
+  width: 11px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--cc, #ffd166);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--cc, #ffd166) 55%, transparent);
+  opacity: 0.92;
+  transform: scale(var(--cs, 1)) rotate(var(--cr, 0deg));
+  animation: fe-confetti-fall var(--ct, 3.6s) linear var(--cd, 0s) infinite;
+}
+
+@keyframes fe-confetti-fall {
+  0% {
+    transform: translate3d(0, -24px, 0) scale(var(--cs, 1)) rotate(var(--cr, 0deg));
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.95;
+  }
+  50% {
+    transform: translate3d(26px, 52vh, 0) scale(var(--cs, 1)) rotate(calc(var(--cr, 0deg) + 220deg));
+  }
+  92% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(-22px, 108vh, 0) scale(var(--cs, 1)) rotate(calc(var(--cr, 0deg) + 460deg));
+    opacity: 0;
+  }
+}
+
 .fe-results-card {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -5456,9 +5514,30 @@ body.fe-results .hud {
   padding: 28px 40px 22px;
   border-radius: 26px;
   border: 3px solid var(--pc);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--pc) 30%, #1a1030), #120b22);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), 0 0 60px color-mix(in srgb, var(--pc) 35%, transparent);
-  animation: menu-pop 0.4s cubic-bezier(0.2, 1.25, 0.4, 1);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--pc) 32%, #1a1030), #120b22);
+  box-shadow:
+    0 30px 80px rgba(0, 0, 0, 0.65),
+    0 0 70px color-mix(in srgb, var(--pc) 42%, transparent),
+    0 0 120px rgba(255, 209, 102, 0.16);
+  animation: menu-pop 0.45s cubic-bezier(0.2, 1.25, 0.4, 1);
+}
+
+.fe-results-crown {
+  font-size: 38px;
+  line-height: 1;
+  margin-bottom: -4px;
+  filter: drop-shadow(0 4px 12px rgba(255, 209, 102, 0.65));
+  animation: fe-crown-bob 1.8s ease-in-out infinite;
+}
+
+@keyframes fe-crown-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-4deg) scale(1);
+  }
+  50% {
+    transform: translateY(-6px) rotate(4deg) scale(1.08);
+  }
 }
 
 .fe-results-kicker {

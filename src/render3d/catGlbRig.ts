@@ -896,6 +896,8 @@ export interface QuadrupedPoseInputs {
   actionTwistY: number;
   scratchU: number | null;
   scratchSide: -1 | 1;
+  /** Immediately finish any bone crossfade (used on dramatic KO impact frames so the strike pose lands crisply on contact). */
+  snapCrossfade?: boolean;
   throwU: number | null;
   throwSide: -1 | 1;
   /** 0..1 smoothed airborne blend (jump flight). */
@@ -1783,7 +1785,14 @@ export class QuadrupedGlbRig {
    * point of the path one segment length further on, blended in by `w`. A tail longer than the
    * path keeps going straight along the floor.
    */
-  private wrapTailOnFloor(su: QuadrupedSitUpright, side: number, w: number, tipSway: number): void {
+  private wrapTailOnFloor(
+    su: Pick<QuadrupedSitUpright, 'tailRadius' | 'tailFloorY' | 'tailCenterX' | 'tailStartDeg'> & {
+      tailEndDeg?: number;
+    },
+    side: number,
+    w: number,
+    tipSway: number
+  ): void {
     const names = this.profile.bones.tail;
     const bones = names.map((n) => this.bones.get(n)).filter((b): b is THREE.Bone => Boolean(b));
     if (bones.length === 0 || !this.tailTip) return;
@@ -1796,7 +1805,7 @@ export class QuadrupedGlbRig {
     const reachFront = pawX + 0.03 - cx;
     bones[0].getWorldPosition(path[0]);
     const th0 = THREE.MathUtils.degToRad(su.tailStartDeg ?? 40);
-    const th1 = THREE.MathUtils.degToRad(165);
+    const th1 = THREE.MathUtils.degToRad(su.tailEndDeg ?? 165);
     for (let i = 1; i < n; i++) {
       const th = th0 + ((i - 1) / (n - 2)) * (th1 - th0);
       const c = Math.cos(th);
@@ -1915,6 +1924,11 @@ export class QuadrupedGlbRig {
       this.crossfadeDur = this.crossfadeDurationFor(this.lastActionKey, actionKey);
     }
     this.lastActionKey = actionKey;
+
+    if (inp.snapCrossfade) {
+      this.crossfadeDur = 0;
+      this.crossfadeTimer = 0;
+    }
 
     if (this.crossfadeDur > 0) {
       const dt = Math.min(Math.max(inp.animSimDt, 0), 0.05);
@@ -2290,7 +2304,7 @@ export class QuadrupedGlbRig {
 
     const k = THREE.MathUtils.clamp(inp.koProgress, 0, 1);
     const e = smoothstep(0, 1, k);
-    const breath = Math.sin(inp.time * 2.0 + inp.playerId * 1.9);
+    const breath = Math.sin(inp.time * 1.9 + inp.playerId * 1.9);
     const breathAmt = (breath * 0.5 + 0.5) * e;
 
     // 1. Settle torso low onto the floor with a cozy inward snuggle roll (-Z is curl center),
@@ -2429,6 +2443,12 @@ export class QuadrupedGlbRig {
         THREE.MathUtils.lerp(leg.restTip.z, tz, e)
       );
       this.solveLeg(leg, 0);
+    }
+
+    // Tuck single-bone hind legs (when present) snugly into the haunch
+    for (const { hip } of this.singleBoneLegs) {
+      this.rot(hip.name, -1.05 * e, 0, 0);
+      hip.scale.setScalar(1 - 0.2 * e);
     }
 
     // 5. Wrap the entire tail snugly along the OUTER floor rim to visibly close the circle!

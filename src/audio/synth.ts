@@ -862,4 +862,39 @@ export const synth = {
     );
     noiseBurst(ctx, out, 0.28, 'bandpass', 1500, 2600, 0.12, 1.0, 0.04);
   },
+
+  /** Tense slow-motion time-dilation swell right before a decisive final blow */
+  dramaticSlowMoWhoosh(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 155, 48, 0.42, 0.22);
+    tone(ctx, out, 'triangle', 320, 110, 0.34, 0.08, 0.02);
+    noiseBurst(ctx, out, 0.38, 'lowpass', 1400, 220, 0.16, 0.9);
+  },
+
+  /** Heavy Smash-style dramatic impact boom + bright shimmer on a match-winning KO */
+  dramaticKoBoom(ctx: AudioContext, out: Out, grand: boolean): void {
+    // Deep sub-bass punch
+    tone(ctx, out, 'sine', grand ? 170 : 140, grand ? 32 : 44, grand ? 0.72 : 0.38, grand ? 0.36 : 0.22);
+    tone(ctx, out, 'triangle', grand ? 240 : 200, 52, grand ? 0.38 : 0.22, grand ? 0.18 : 0.11);
+    // Crisp impact crack + air burst
+    noiseBurst(ctx, out, grand ? 0.42 : 0.22, 'bandpass', 1600, 240, grand ? 0.26 : 0.16, 1.1);
+    if (grand) {
+      // Dramatic brassy flash shimmer
+      noiseBurst(ctx, out, 0.55, 'highpass', 2800, 1100, 0.11, 1.3, 0.02);
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+        tone(ctx, out, 'triangle', f, f * 1.01, 0.48, 0.055, 0.03 + i * 0.022)
+      );
+    }
+  },
+
+  /** Festive party-popper burst + sparkling major-chord chime for the winner spotlight */
+  confettiPop(ctx: AudioContext, out: Out): void {
+    // Crisp pop
+    tone(ctx, out, 'sine', 290, 95, 0.07, 0.2);
+    noiseBurst(ctx, out, 0.18, 'bandpass', 2600, 900, 0.22, 1.4);
+    noiseBurst(ctx, out, 0.24, 'highpass', 3800, 1900, 0.1, 1.2, 0.02);
+    // Celebratory F-major sparkling arpeggio leading naturally into the F-major victory theme
+    [349.23, 440.0, 523.25, 698.46, 880.0, 1046.5].forEach((f, i) =>
+      tone(ctx, out, 'triangle', f, f * 1.005, 0.32, 0.075, 0.04 + i * 0.048)
+    );
+  },
 };
