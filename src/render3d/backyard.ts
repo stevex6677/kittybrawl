@@ -5,6 +5,8 @@ import { BACKYARD } from '../backyard';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
+import { OcclusionFader } from './occlusionFade';
+import type { GameEngine } from '../engine';
 
 // -----------------------------------------------------------------------------
 // Procedural High-Detail PBR Textures (Wood Grain, Bark, Foliage, Soil, Fabric, Stone)
@@ -723,6 +725,7 @@ export class BackyardScene3D implements IArenaScene3D {
 
   private readonly sunLight: THREE.DirectionalLight;
   private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly occlusionFader = new OcclusionFader();
   private readonly swayNodes: SwayNode[] = [];
   private readonly bulbMats: THREE.MeshStandardMaterial[] = [];
   private readonly waterRipples: THREE.Mesh[] = [];
@@ -1673,6 +1676,7 @@ export class BackyardScene3D implements IArenaScene3D {
     g.add(vineGroup);
     this.swayNodes.push({ obj: vineGroup, baseRotX: 0, baseRotZ: 0, amp: 0.014, speed: 1.9, phase: cx * 0.015 });
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, totalH + 6);
   }
 
   /** Compact tall sculpted terracotta topiary spire (height ~98u) — unmistakably a tall garden column, not a seat! */
@@ -1727,6 +1731,7 @@ export class BackyardScene3D implements IArenaScene3D {
     g.add(spire);
     this.swayNodes.push({ obj: spire, baseRotX: 0, baseRotZ: 0, amp: 0.022, speed: 2.0, phase: cx * 0.02 });
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, 100);
   }
 
   /** Sculpted LatheGeometry classical stone garden birdbath with sparkling rippled basin water (Medium map). */
@@ -1796,6 +1801,7 @@ export class BackyardScene3D implements IArenaScene3D {
     this.waterRipples.push(ripple);
 
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, 75);
   }
 
   public setShadows(enabled: boolean, mapSize: number): void {
@@ -1807,7 +1813,7 @@ export class BackyardScene3D implements IArenaScene3D {
     }
   }
 
-  public update(time: number): void {
+  public update(time: number, engine?: GameEngine): void {
     for (const s of this.swayNodes) {
       s.obj.rotation.z = s.baseRotZ + Math.sin(time * s.speed + s.phase) * s.amp;
       s.obj.rotation.x = s.baseRotX + Math.cos(time * (s.speed * 0.78) + s.phase) * s.amp * 0.6;
@@ -1822,9 +1828,12 @@ export class BackyardScene3D implements IArenaScene3D {
       r.scale.setScalar(0.45 + u * 2.2);
       (r.material as THREE.MeshBasicMaterial).opacity = Math.sin(u * Math.PI) * 0.65;
     }
+
+    this.occlusionFader.update(engine);
   }
 
   public dispose(): void {
+    this.occlusionFader.dispose();
     for (const d of this.disposables) {
       d.dispose();
     }

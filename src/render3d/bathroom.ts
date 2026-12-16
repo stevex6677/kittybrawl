@@ -3,6 +3,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { oakFloor } from './kitchen';
 import { Furniture } from './furniture';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
+import { OcclusionFader } from './occlusionFade';
+import type { GameEngine } from '../engine';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap } from '../types';
 import { LIVING_OPENING, WALL_THICKNESS } from '../arena';
@@ -127,7 +129,7 @@ function tiles(arena: ArenaMap) {
 }
 
 class BathFurniture extends Furniture {
-  build(arena: ArenaMap, root: THREE.Group) {
+  build(arena: ArenaMap, root: THREE.Group, fader: OcclusionFader) {
     const { width: w, height: h } = arena;
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(w, h),
@@ -303,37 +305,48 @@ class BathFurniture extends Furniture {
           }
           this.plant(x, 182, z);
           break;
-        case 'toilet':
-          this.soft(cream, x, 55, z - 61, 109, 110, 43);
-          this.soft(porcelain, x, 110, z - 61, 115, 8, 49);
-          this.round(teal, x, 115, z - 61, 16, 4, 16);
-          this.ball(cream, x, 23, z + 16, 110, 65, 134);
-          this.ball(mint, x, 46, z + 16, 118, 13, 143);
-          this.ball(porcelain, x, 50, z + 16, 105, 10, 130);
-          for (const dx of [-27, 0, 27]) {
-            this.round(porcelain, x + dx, 128, z - 65, 26, 27, 26);
-            this.round(honey, x + dx, 142, z - 65, 10, 2, 10);
-          }
+        case 'toilet': {
+          const g = this.isolate(root, () => {
+            this.soft(cream, x, 55, z - 61, 109, 110, 43);
+            this.soft(porcelain, x, 110, z - 61, 115, 8, 49);
+            this.round(teal, x, 115, z - 61, 16, 4, 16);
+            this.ball(cream, x, 23, z + 16, 110, 65, 134);
+            this.ball(mint, x, 46, z + 16, 118, 13, 143);
+            this.ball(porcelain, x, 50, z + 16, 105, 10, 130);
+            for (const dx of [-27, 0, 27]) {
+              this.round(porcelain, x + dx, 128, z - 65, 26, 27, 26);
+              this.round(honey, x + dx, 142, z - 65, 10, 2, 10);
+            }
+          });
+          fader.addBox(g, o, 143);
           break;
-        case 'hamper':
-          this.part('bowl', honey, x, 30, z, 105, 60, 96);
-          for (let i = 0; i < 7; i++) this.round(0xf8c586, x, 8 + i * 8, z, 75 + i * 5, 4, 69 + i * 5);
-          this.round(cream, x, 61, z, 107, 6, 99);
-          for (let i = -1; i <= 1; i++)
-            this.soft([mint, coral, cream][i + 1], x + i * 26, 64, z, 31, 13, 69).y = i * 0.3;
+        }
+        case 'hamper': {
+          const g = this.isolate(root, () => {
+            this.part('bowl', honey, x, 30, z, 105, 60, 96);
+            for (let i = 0; i < 7; i++) this.round(0xf8c586, x, 8 + i * 8, z, 75 + i * 5, 4, 69 + i * 5);
+            this.round(cream, x, 61, z, 107, 6, 99);
+            for (let i = -1; i <= 1; i++)
+              this.soft([mint, coral, cream][i + 1], x + i * 26, 64, z, 31, 13, 69).y = i * 0.3;
+          });
+          fader.addBox(g, o, 72);
           break;
+        }
         case 'dryer-stand': {
           // Salon-style hood dryer on a chrome pole; warm air pours down around it.
-          this.round(cream, x, 3, z, 46, 6, 46);
-          this.round(coral, x, 7, z, 34, 3, 34);
-          finish(chrome, x, 40, z, 6, 66, 6);
-          this.round(cream, x, 72, z, 60, 4, 60);
-          this.round(ink, x, 70.5, z, 46, 1, 46);
-          this.part('bowl', coral, x, 84, z, 58, 22, 58).x = Math.PI;
-          this.ball(coral, x, 95, z, 34, 12, 34);
-          this.round(lemon, x, 101, z, 10, 4, 10);
-          for (const a of [0, Math.PI / 2, Math.PI, -Math.PI / 2])
-            this.soft(lemon, x + Math.cos(a) * 29, 80, z + Math.sin(a) * 29, 5, 6, 5);
+          const g = this.isolate(root, () => {
+            this.round(cream, x, 3, z, 46, 6, 46);
+            this.round(coral, x, 7, z, 34, 3, 34);
+            this.round(cream, x, 72, z, 60, 4, 60);
+            this.round(ink, x, 70.5, z, 46, 1, 46);
+            this.part('bowl', coral, x, 84, z, 58, 22, 58).x = Math.PI;
+            this.ball(coral, x, 95, z, 34, 12, 34);
+            this.round(lemon, x, 101, z, 10, 4, 10);
+            for (const a of [0, Math.PI / 2, Math.PI, -Math.PI / 2])
+              this.soft(lemon, x + Math.cos(a) * 29, 80, z + Math.sin(a) * 29, 5, 6, 5);
+          });
+          const pole = finish(chrome, x, 40, z, 6, 66, 6);
+          fader.addBox([g, pole], o, 103, { padX: 24 });
           break;
         }
         case 'bench':
@@ -368,11 +381,12 @@ export class BathroomScene3D implements IArenaScene3D {
   readonly ambientKind = 'bubbles';
   readonly ambientColorHex = '#b5faff';
   private readonly sun = new THREE.DirectionalLight(0xffeccf, 1.95);
+  private readonly occlusionFader = new OcclusionFader();
 
   constructor(readonly arena: ArenaMap) {
     const { width, height } = arena;
 
-    new BathFurniture().build(arena, this.root);
+    new BathFurniture().build(arena, this.root, this.occlusionFader);
     const sun = this.sun;
     sun.target.position.set(width / 2, 0, height / 2);
     sun.position.copy(sun.target.position).add(new THREE.Vector3(-540, 1120, 410));
@@ -405,11 +419,12 @@ export class BathroomScene3D implements IArenaScene3D {
     }
   }
 
-  update() {
-    /* Static furniture. Bubbles is animated by the shared renderer. */
+  update(_time: number, engine?: GameEngine) {
+    this.occlusionFader.update(engine);
   }
 
   dispose() {
+    this.occlusionFader.dispose();
     this.sun.shadow.dispose();
 
     const materials = new Set<THREE.Material>();

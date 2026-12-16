@@ -143,7 +143,7 @@ export class ObliqueOrthoCameraRig {
     const kSide = MARGIN_SIDE * tanHalfH;
 
     // --- 1. Full-arena reference framing (area_max, matches fixed camera exactly) ---
-    const southPad = arena.lounge ? RUNOFF : 6;
+    const southPad = arena.id === 'kitchen' ? RUNOFF : 6;
     const fullCenterX = arena.width * 0.5;
     const centerY = LOOK_CENTER_Y;
     const fullCenterZ = arena.height * 0.485;

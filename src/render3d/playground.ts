@@ -11,6 +11,7 @@ import type { GameEngine } from '../engine';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, CatTrampoline, CatTunnel, RectObstacle } from '../types';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
+import { OcclusionFader, type CurveSlice } from './occlusionFade';
 import {
   createCardboardTextures,
   createFurnitureWoodTextures,
@@ -657,6 +658,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
   private readonly tunnels: TunnelRig[] = [];
   private readonly hammocks: HammockRig[] = [];
   private readonly ownedTextures: THREE.Texture[] = [];
+  private readonly occlusionFader = new OcclusionFader();
 
   private readonly sisalTex = createSisalTextures();
   private readonly plushBump = createUpholsteryBumpTexture();
@@ -775,7 +777,8 @@ export class PlaygroundScene3D implements IArenaScene3D {
     stringLen: number,
     ballColor: number,
     seed: number,
-    amp = 0.2
+    amp = 0.2,
+    parent: THREE.Object3D = this.root
   ) {
     const pivot = new THREE.Group();
     pivot.position.set(anchorX, anchorY, anchorZ);
@@ -791,8 +794,9 @@ export class PlaygroundScene3D implements IArenaScene3D {
     ball.position.y = -stringLen;
     ball.castShadow = true;
     pivot.add(string, ball);
-    this.root.add(pivot);
+    parent.add(pivot);
     this.sways.push({ pivot, seed, amp });
+    return pivot;
   }
 
   private buildPottedCatGrass(x: number, y: number, z: number, potColor = CORAL, scale = 1) {
@@ -1172,6 +1176,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
 
       case 'loft-deck': {
         // Elevated 2nd-Tier Tunnel Docking Loft (h = 94 — clearly open-air stilt loft towering above its h=46 step!)
+        const g = new THREE.Group();
         const loftAccent = z < this.arena.height / 2 ? CORAL : MINT;
         for (const [dx, dz] of [
           [-o.w * 0.4, -o.h * 0.38],
@@ -1179,13 +1184,15 @@ export class PlaygroundScene3D implements IArenaScene3D {
           [-o.w * 0.4, o.h * 0.38],
           [o.w * 0.4, o.h * 0.38],
         ]) {
-          this.addMesh(new THREE.CylinderGeometry(5.2, 6.2, top - 8, 12), birchMat, x + dx, (top - 8) / 2, z + dz);
+          this.addMesh(new THREE.CylinderGeometry(5.2, 6.2, top - 8, 12), birchMat, x + dx, (top - 8) / 2, z + dz, g);
         }
         // Mid-height open wooden bracing frame so the tall 94-unit stilt elevation reads instantly
-        this.addMesh(new RoundedBoxGeometry(o.w - 10, 5, o.h - 12, 2, 2), birchMat, x, top * 0.45, z);
-        this.addMesh(new RoundedBoxGeometry(o.w, 10, o.h, 3, 3.5), birchMat, x, top - 5, z);
-        this.addMesh(new RoundedBoxGeometry(o.w + 2, 5, o.h + 2, 2, 1.5), plushMat(loftAccent), x, top - 9.5, z);
-        this.addMesh(new RoundedBoxGeometry(o.w - 10, 4, o.h - 10, 3, 2), plushMat(CREAM), x, top - 1, z);
+        this.addMesh(new RoundedBoxGeometry(o.w - 10, 5, o.h - 12, 2, 2), birchMat, x, top * 0.45, z, g);
+        this.addMesh(new RoundedBoxGeometry(o.w, 10, o.h, 3, 3.5), birchMat, x, top - 5, z, g);
+        this.addMesh(new RoundedBoxGeometry(o.w + 2, 5, o.h + 2, 2, 1.5), plushMat(loftAccent), x, top - 9.5, z, g);
+        this.addMesh(new RoundedBoxGeometry(o.w - 10, 4, o.h - 10, 3, 2), plushMat(CREAM), x, top - 1, z, g);
+        this.root.add(g);
+        this.occlusionFader.addBox(g, o, top, { minAlpha: 0.28 });
         break;
       }
 
@@ -1258,12 +1265,15 @@ export class PlaygroundScene3D implements IArenaScene3D {
       }
 
       case 'cat-tree-mid': {
-        this.addMesh(new RoundedBoxGeometry(o.w, 8, o.h, 2, 3), birchMat, x, 4, z);
-        this.addMesh(new THREE.CylinderGeometry(16, 17, top - 12, 20), sisalMat, x, (top - 8) / 2 + 4, z);
-        this.addMesh(new RoundedBoxGeometry(o.w, 11, o.h, 3, 4), birchMat, x, top - 5.5, z);
-        this.addMesh(new RoundedBoxGeometry(o.w - 10, 4.5, o.h - 10, 3, 2), plushMat(CREAM), x, top - 1.2, z);
-        this.addMesh(new RoundedBoxGeometry(o.w + 2, 4.5, o.h + 2, 2, 1.5), plushMat(BUTTER), x, top - 10, z);
-        this.addSwayingPomPom(x, top - 11, z + o.h / 2 - 8, 22, accent, x * 0.05 + 1.4, 0.24);
+        const g = new THREE.Group();
+        this.addMesh(new RoundedBoxGeometry(o.w, 8, o.h, 2, 3), birchMat, x, 4, z, g);
+        this.addMesh(new THREE.CylinderGeometry(16, 17, top - 12, 20), sisalMat, x, (top - 8) / 2 + 4, z, g);
+        this.addMesh(new RoundedBoxGeometry(o.w, 11, o.h, 3, 4), birchMat, x, top - 5.5, z, g);
+        this.addMesh(new RoundedBoxGeometry(o.w - 10, 4.5, o.h - 10, 3, 2), plushMat(CREAM), x, top - 1.2, z, g);
+        this.addMesh(new RoundedBoxGeometry(o.w + 2, 4.5, o.h + 2, 2, 1.5), plushMat(BUTTER), x, top - 10, z, g);
+        this.addSwayingPomPom(x, top - 11, z + o.h / 2 - 8, 22, accent, x * 0.05 + 1.4, 0.24, g);
+        this.root.add(g);
+        this.occlusionFader.addBox(g, o, top, { minAlpha: 0.28 });
         break;
       }
 
@@ -1279,6 +1289,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
 
       case 'play-tower': {
         // Center Hero: Tall 2-Story Corrugated Cardboard Cat Castle (h = 94 — clearly 2x taller than its h=46 steps!)
+        const g = new THREE.Group();
         const cardMat = this.matStandard(0xc88f56, {
           map: this.cardboardTex.sideMap,
           roughness: 0.86,
@@ -1286,7 +1297,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
         const frontTex = makeCastleFrontTexture();
         this.ownedTextures.push(frontTex);
         const bodyH = top - 8;
-        this.addMesh(new RoundedBoxGeometry(o.w, bodyH, o.h, 2, 4), cardMat, x, bodyH / 2, z);
+        this.addMesh(new RoundedBoxGeometry(o.w, bodyH, o.h, 2, 4), cardMat, x, bodyH / 2, z, g);
         // Ground-floor castle facade (doorway + windows)
         this.addMesh(
           new THREE.PlaneGeometry(o.w - 8, 52),
@@ -1294,30 +1305,33 @@ export class PlaygroundScene3D implements IArenaScene3D {
           x,
           26,
           z + o.h / 2 + 0.5,
-          this.root,
+          g,
           false
         );
         // 2nd-story horizontal birch floor divider + upper castle windows so the 2-story height is unmistakable!
-        this.addMesh(new RoundedBoxGeometry(o.w + 5, 5.5, o.h + 5, 2, 2), birchMat, x, 50, z);
+        this.addMesh(new RoundedBoxGeometry(o.w + 5, 5.5, o.h + 5, 2, 2), birchMat, x, 50, z, g);
         for (const wx of [-46, 0, 46]) {
           this.addMesh(
             new THREE.CylinderGeometry(10.5, 10.5, 3, 16),
             this.matStandard(CHARCOAL, { roughness: 0.95 }),
             x + wx,
             68,
-            z + o.h / 2
+            z + o.h / 2,
+            g
           ).rotation.x = Math.PI / 2;
         }
         const merlonCount = 5;
         for (let i = 0; i < merlonCount; i++) {
           const mx = o.x + 18 + (i / (merlonCount - 1)) * (o.w - 36);
-          this.addMesh(new THREE.BoxGeometry(20, 8, 6), cardMat, mx, top - 7, z + o.h / 2 + 1);
-          this.addMesh(new THREE.BoxGeometry(20, 8, 6), cardMat, mx, top - 7, z - o.h / 2 - 1);
+          this.addMesh(new THREE.BoxGeometry(20, 8, 6), cardMat, mx, top - 7, z + o.h / 2 + 1, g);
+          this.addMesh(new THREE.BoxGeometry(20, 8, 6), cardMat, mx, top - 7, z - o.h / 2 - 1, g);
         }
         // Honey-birch roof rim + rich mint-teal quilted rooftop landing pad
-        this.addMesh(new RoundedBoxGeometry(o.w + 4, 8, o.h + 4, 2, 3), birchMat, x, top - 4, z);
-        this.addMesh(new RoundedBoxGeometry(o.w - 12, 4.5, o.h - 12, 3, 2.2), plushMat(CREAM), x, top - 1, z);
-        this.addMesh(new RoundedBoxGeometry(o.w - 26, 2, o.h - 26, 2, 1), plushMat(SAGE), x, top + 0.4, z, this.root, false);
+        this.addMesh(new RoundedBoxGeometry(o.w + 4, 8, o.h + 4, 2, 3), birchMat, x, top - 4, z, g);
+        this.addMesh(new RoundedBoxGeometry(o.w - 12, 4.5, o.h - 12, 3, 2.2), plushMat(CREAM), x, top - 1, z, g);
+        this.addMesh(new RoundedBoxGeometry(o.w - 26, 2, o.h - 26, 2, 1), plushMat(SAGE), x, top + 0.4, z, g, false);
+        this.root.add(g);
+        this.occlusionFader.addBox(g, o, top, { minAlpha: 0.28 });
         break;
       }
 
@@ -1491,6 +1505,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.root.add(mesh);
+    const fadeParts: THREE.Object3D[] = [mesh];
 
     // Cute birch wooden support stilts holding up the elevated portion of the 3D rising tunnel!
     const stiltMat = this.matStandard(BIRCH, {
@@ -1529,6 +1544,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
         stilt
       );
       this.root.add(stilt);
+      fadeParts.push(stilt);
     }
 
     const chevronTex = makeChevronTexture(tunnel.color);
@@ -1561,8 +1577,9 @@ export class PlaygroundScene3D implements IArenaScene3D {
       hole.position.z = 7;
       mouth.add(hole);
       this.root.add(mouth);
+      fadeParts.push(mouth);
 
-      this.addSwayingPomPom(
+      const pom = this.addSwayingPomPom(
         pt.x - inX * 4,
         endZ + r * 1.78,
         pt.y - inY * 4,
@@ -1571,6 +1588,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
         pt.x * 0.02 + pt.y * 0.01,
         0.26
       );
+      fadeParts.push(pom);
 
       const chevMat = new THREE.MeshBasicMaterial({
         map: chevronTex,
@@ -1585,6 +1603,19 @@ export class PlaygroundScene3D implements IArenaScene3D {
       chev.position.set(pt.x - inX * (r + 16), endZ + 1.4, pt.y - inY * (r + 16));
       this.root.add(chev);
     }
+
+    // Sample centerline slices so any cat occluded behind/under this tunnel turns it translucent
+    const slices: CurveSlice[] = [];
+    const sampleCount = 20;
+    const samplePt = new THREE.Vector3();
+    for (let i = 0; i <= sampleCount; i++) {
+      curve.getPointAt(i / sampleCount, samplePt);
+      slices.push({ x: samplePt.x, y: samplePt.y, z: samplePt.z, r });
+    }
+    this.occlusionFader.addCurve(fadeParts, slices, {
+      ignoreTunnelId: tunnel.id,
+      minAlpha: 0.25,
+    });
 
     this.tunnels.push({
       tunnel,
@@ -1793,9 +1824,11 @@ export class PlaygroundScene3D implements IArenaScene3D {
         h.shockRing.visible = false;
       }
     }
+    this.occlusionFader.update(engine);
   }
 
   dispose() {
+    this.occlusionFader.dispose();
     this.sun.shadow.dispose();
     const materials = new Set<THREE.Material>();
     this.root.traverse((node) => {

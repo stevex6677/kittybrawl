@@ -6,6 +6,7 @@ import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
 import { TREEHOUSE, type VineLadderConfig } from '../treehouse';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
+import { OcclusionFader } from './occlusionFade';
 
 // -----------------------------------------------------------------------------
 // Procedural High-Craft PBR Textures for Treehouse Park
@@ -650,6 +651,7 @@ export class TreehouseScene3D implements IArenaScene3D {
 
   private readonly sunLight: THREE.DirectionalLight;
   private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly occlusionFader = new OcclusionFader();
   private readonly swayNodes: SwayNode[] = [];
   private readonly bulbMats: THREE.MeshStandardMaterial[] = [];
   private readonly fadeGroups: Array<{ obs: RectObstacle; mats: THREE.Material[]; alpha: number }> = [];
@@ -1033,6 +1035,9 @@ export class TreehouseScene3D implements IArenaScene3D {
     }
 
     this.root.add(g);
+    if (side === 'west' || side === 'east') {
+      this.occlusionFader.addBox(g, obs, topY + railH + 14, { minAlpha: 0.34 });
+    }
   }
 
   /**
@@ -1156,6 +1161,7 @@ export class TreehouseScene3D implements IArenaScene3D {
         roughness: 0.2,
       })
     );
+    bulbMat.userData.fadeOwned = true;
     this.bulbMats.push(bulbMat);
     this.addBox(g, 10, 12, 10, bulbMat, outerX - sign * 13, topY + archH - 13, oz, 2);
     this.addMesh(g, this.track(new THREE.ConeGeometry(8.5, 6, 4)), this.ironMat, outerX - sign * 13, topY + archH - 5.5, oz, false, false);
@@ -1198,6 +1204,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     });
 
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, topY + archH + 18, { minAlpha: 0.34 });
   }
 
   /**
@@ -1845,6 +1852,7 @@ export class TreehouseScene3D implements IArenaScene3D {
 
     this.addMushroomCluster(g, ox - towardSeesaw * (obs.w * 0.48), oz + obs.h * 0.36, 1.05);
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, h);
   }
 
   /** Horizontal mossy fallen cedar log with a flat hewn walkable top deck. */
@@ -1937,6 +1945,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     this.addBox(g, 14, 2.5, 14, this.ironMat, ox + 15, postH - 15, oz);
 
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, postH + 14);
   }
 
   /** Rustic split-rail woodland timber fencing along the North & upper side perimeters. */
@@ -2198,9 +2207,12 @@ export class TreehouseScene3D implements IArenaScene3D {
         }
       }
     }
+
+    this.occlusionFader.update(engine);
   }
 
   public dispose(): void {
+    this.occlusionFader.dispose();
     this.root.removeFromParent();
     for (const d of this.disposables) {
       d.dispose();

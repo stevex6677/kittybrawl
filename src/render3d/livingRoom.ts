@@ -10,6 +10,8 @@ import {
   livingRoomRug,
   IArenaScene3D,
 } from './sceneBase3d';
+import { OcclusionFader } from './occlusionFade';
+import type { GameEngine } from '../engine';
 import {
   createCaneWebbingTextures,
   createCardboardTextures,
@@ -639,6 +641,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
   private turntableDisc: THREE.Object3D | null = null;
   private readonly haloTex: THREE.CanvasTexture;
   private readonly disposables: { dispose: () => void }[] = [];
+  private readonly occlusionFader = new OcclusionFader();
 
   // Shared wood & brass materials across room furniture
   private readonly walnutMat: THREE.MeshStandardMaterial;
@@ -771,7 +774,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     }
   }
 
-  public update(time: number): void {
+  public update(time: number, engine?: GameEngine): void {
     for (const p of this.pomPoms) {
       p.pivot.rotation.z = Math.sin(time * 2.05 + p.seed) * 0.28;
       p.pivot.rotation.x = Math.cos(time * 1.55 + p.seed * 1.7) * 0.18;
@@ -787,6 +790,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     if (this.turntableDisc) {
       this.turntableDisc.rotation.y = -time * 1.8;
     }
+    this.occlusionFader.update(engine);
   }
 
   private track<T extends { dispose: () => void }>(item: T): T {
@@ -2005,9 +2009,13 @@ export class LivingRoomScene3D implements IArenaScene3D {
         case 'low-bookshelf':
           this.buildLowBookshelf(obs, surfY);
           break;
-        case 'floor-plant':
-          this.addLushHouseplant(this.root, cx, surfY, cz, '#c97755', obs.w / 16, false);
+        case 'floor-plant': {
+          const pg = new THREE.Group();
+          this.addLushHouseplant(pg, cx, surfY, cz, '#c97755', obs.w / 16, false);
+          this.root.add(pg);
+          this.occlusionFader.addBox(pg, obs, 108);
           break;
+        }
         case 'coffee-table':
           this.buildCoffeeTable(obs, surfY);
           break;
@@ -2146,6 +2154,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
       g.add(book);
     }
     this.addLushHouseplant(g, -46, 62, 0, '#faf0de', 2.5, true);
+    this.occlusionFader.addBox(g, obs, 112);
   }
 
   private addTaperedLegs(
@@ -2258,7 +2267,10 @@ export class LivingRoomScene3D implements IArenaScene3D {
     g.add(deck);
 
     // 3. Tall Mid-Century High-Back Panel along local -Z (World South edge; top Y ≈ 99)
-    // Clearly taller than the 62px vaultable armrests so the "jump armrests, blocked by tall backrest" mechanic reads immediately!
+    // Put tall backrest + rear cushions + throw blanket in a dedicated sub-group so only the
+    // high south backrest fades translucent when a cat sits on the sofa or passes behind it.
+    const backGroup = new THREE.Group();
+    g.add(backGroup);
     const backFrameT = 18;
     const backFrameH = 84;
     const backFrame = new THREE.Mesh(
@@ -2268,7 +2280,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     backFrame.position.set(0, legH + 2 + backFrameH / 2, -d / 2 + backFrameT / 2);
     backFrame.castShadow = true;
     backFrame.receiveShadow = true;
-    g.add(backFrame);
+    backGroup.add(backFrame);
 
     // Tailored rear upholstery panel seams & exposed walnut top/lower trim visible from camera (local -Z face)
     const rearWalnutTrim = new THREE.Mesh(
@@ -2276,7 +2288,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
       this.walnutMat
     );
     rearWalnutTrim.position.set(0, legH + 5.2, -d / 2 - 0.3);
-    g.add(rearWalnutTrim);
+    backGroup.add(rearWalnutTrim);
 
     for (const sx of [-w / 6, w / 6]) {
       const seam = new THREE.Mesh(
@@ -2284,7 +2296,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
         pipingMat
       );
       seam.position.set(sx, legH + 2 + backFrameH / 2, -d / 2 - 0.15);
-      g.add(seam);
+      backGroup.add(seam);
     }
 
     // 4. Sleek Low-Profile Track Armrests on Left & Right (w = 20, top Y ≈ 64)
@@ -2343,13 +2355,13 @@ export class LivingRoomScene3D implements IArenaScene3D {
       backCush.rotation.x = -0.09;
       backCush.castShadow = true;
       backCush.receiveShadow = true;
-      g.add(backCush);
+      backGroup.add(backCush);
 
       for (const tx of [-19, 19]) {
         const btn = new THREE.Mesh(tuftBtnGeo, pipingMat);
         btn.scale.set(1, 1, 0.45);
         btn.position.set(cxOff + tx, seatTopY + 25.5, -d / 2 + backFrameT + 11.4);
-        g.add(btn);
+        backGroup.add(btn);
       }
     }
 
@@ -2423,7 +2435,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
       throwMat
     );
     throwInnerFall.position.set(blanketX, legH + 2 + backFrameH - 10, -d / 2 + backFrameT + 1.2);
-    g.add(throwBackCrown, throwRearFall, throwInnerFall);
+    backGroup.add(throwBackCrown, throwRearFall, throwInnerFall);
 
     const tasselGeo = this.track(new THREE.CapsuleGeometry(0.95, 5.4, 3, 6));
     const tasselMat = this.track(
@@ -2433,10 +2445,16 @@ export class LivingRoomScene3D implements IArenaScene3D {
       const tassel = new THREE.Mesh(tasselGeo, tasselMat);
       tassel.position.set(blanketX + t * 5.8, legH + 2 + backFrameH - 52.5, -d / 2 - 2.0);
       tassel.rotation.x = 0.08;
-      g.add(tassel);
+      backGroup.add(tassel);
     }
 
     this.root.add(g);
+    this.occlusionFader.addBox(
+      backGroup,
+      { x: obs.x, y: obs.y + obs.h, w: obs.w, h: backExtra },
+      100,
+      { minY: 42, minAlpha: 0.28 }
+    );
   }
 
   // --- A2. Mid-Century Danish Walnut & Oatmeal-Bouclé Accent Lounge Armchairs (156 x 140, Seat Y = 46) ---
@@ -2653,6 +2671,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     }
 
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, side === 'right' ? 166 : 96, { minY: 46, minAlpha: 0.3 });
   }
 
   // --- B. Giant Solid Oak & Tempered-Glass Coffee Table (312 x 158, Exact Top Y = 50) ---
@@ -3091,6 +3110,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
 
     g.add(lampBase, lampNeck, lampShade, lampHalo, coaster, glass);
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, 92);
   }
 
   // --- E. Left-Wall Cane-Webbing Vinyl Record Sideboard (Flush at X = 28, Facing East +X, H = 66) ---
@@ -4087,6 +4107,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     }
 
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, topRailY + 4);
   }
 
   // --- L. Midfield Sisal Scratching & Botanical Planter Pillar (72 x 64, H = 102; hard cover) ---
@@ -4258,9 +4279,11 @@ export class LivingRoomScene3D implements IArenaScene3D {
     });
 
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, 102);
   }
 
   public dispose(): void {
+    this.occlusionFader.dispose();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
   }

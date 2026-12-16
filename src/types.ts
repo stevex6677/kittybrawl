@@ -111,8 +111,6 @@ export interface ArenaMap {
   facing: number[];
   /** Optional Automatic Feeder placement (omitted on Treehouse Park where Seesaw Cat Cans + Cat Grass shine). */
   feeder?: FeederPlacement;
-  /** Southwest area outside the painted L-shaped kitchen boundary. */
-  lounge?: RectObstacle;
   /** Optional plush cat tunnels players can zip through. */
   tunnels?: CatTunnel[];
   /** Optional elastic cat hammocks / trampolines that launch cats high into the air. */
@@ -451,6 +449,8 @@ export interface KitchenItem {
   homeZ: number;
   /** Shared pickup point on the clear front edge of the counter. */
   rackAccess?: Vec2;
+  /** Identifies which plate rack this dish belongs to (e.g. 'sink' or 'range') for independent restocking. */
+  rackId?: string;
   /** Optional pillow colour accent index (0..2) so bedroom pillows have cozy variety. */
   variant?: number;
   /** Last pillow impact burst position & timer (plays 3D feather cloud even while state returns to 'ready'). */

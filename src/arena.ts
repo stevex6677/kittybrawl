@@ -40,9 +40,7 @@ function outerWalls(
 
 export function outsideArena(arena: ArenaMap, p: Vec2, margin = 0): boolean {
   const edge = WALL_THICKNESS + margin;
-  const lounge = arena.lounge;
-  return p.x < edge || p.x > arena.width - edge || p.y < edge || p.y > arena.height - edge ||
-    !!(lounge && p.x < lounge.w + margin && p.y > lounge.y - margin);
+  return p.x < edge || p.x > arena.width - edge || p.y < edge || p.y > arena.height - edge;
 }
 
 export const ARENA_MAPS: ArenaMap[] = [
@@ -514,13 +512,6 @@ function kitchen(size: ArenaMap['size']): ArenaMap {
     });
   }
 
-  const lounge: RectObstacle = {
-    x: 0, y: height * 0.57, w: width * 0.27, h: height * 0.43, kind: 'wall',
-  };
-  // Continue the penalty strip around both edges of the adjacent sitting area.
-  obstacles.push({
-    x: -RUNOFF, y: lounge.y + RUNOFF, w: lounge.w, h: lounge.h + RUNOFF, kind: 'wall',
-  });
   place('pantry', 86, 82, 116, 108, 187);
   place('fridge', width - 86, 82, 116, 108, 183);
   // Keep the rear fixtures solid and leave a clear runway along both counter fronts.
@@ -529,41 +520,44 @@ function kitchen(size: ArenaMap['size']): ArenaMap {
     place('backsplash', x, 52, cx - 248, 48);
   }
 
-  // Prep zone along the cabinet run, with a clear aisle to the feeder.
-  place('island', medium ? 790 : 554, medium ? 408 : 310,
+  // Centered prep zone along the cabinet run, with a clear aisle to the feeder.
+  place('island', cx, medium ? 396 : 310,
     medium ? 414 : 350, medium ? 158 : 144, 54);
-  place('produce', medium ? 262 : 196, medium ? 350 : 296, 146, 72);
-  place('baking', medium ? 1300 : 960, medium ? 404 : 308, 94, 136);
+  place('produce', medium ? 296 : 196, medium ? 360 : 304, 146, 72);
+  place('baking', medium ? width - 296 : width - 196, medium ? 368 : 308, 94, 136);
 
-  // Dining zone offset into the wider leg of the L. Leave an 80-unit aisle
+  // Centered dining zone spanning the full rectangular floor. Leave an 80-unit aisle
   // between each seat and the stone top so cats can both walk and leap across.
-  const tableX = medium ? 1060 : 748;
-  const tableY = medium ? 800 : 556;
+  const tableY = medium ? 840 : 562;
   const tableWidth = medium ? 488 : 416;
   const tableDepth = medium ? 184 : 164;
   const stoolOffset = tableWidth / 2 + 80 + 36;
-  place('dining-table', tableX, tableY, tableWidth, tableDepth, 58);
-  place('bench', tableX, tableY + tableDepth / 2 + 80 + 38, 252, 76, 34);
+  place('dining-table', cx, tableY, tableWidth, tableDepth, 58);
+  place('bench', cx, tableY + tableDepth / 2 + 80 + 38, 252, 76, 34);
   for (const side of [-1, 1]) {
-    place('stool', tableX + side * stoolOffset, tableY, 72, 72, 36);
+    place('stool', cx + side * stoolOffset, tableY, 72, 72, 36);
   }
+
+  // Symmetric lower-corner supply crates anchor the southwest and southeast lanes.
+  const crateInset = medium ? 310 : 190;
+  const crateY = medium ? 1010 : 742;
+  place('crate', crateInset, crateY, 94, 84, 30);
+  place('crate', width - crateInset, crateY, 94, 84, 30);
 
   if (medium) {
-    // Bar seats bridge the extra depth between the two zones.
-    for (const x of [694, 886]) place('stool', x, 603, 72, 72, 36);
-    place('baking', 298, 570, 94, 136);
-    place('produce', 1460, 596, 146, 72);
-    place('crate', 564, 904, 94, 84, 30);
-    place('crate', 1458, 1070, 94, 84, 30);
+    // Bar seats bridge the extra depth between the prep island and dining table.
+    for (const side of [-1, 1]) place('stool', cx + side * 110, 608, 72, 72, 36);
+    place('baking', 234, 650, 94, 136);
+    place('produce', width - 234, 650, 146, 72);
   }
 
-  // Mirrored team starts stay in the shared section of the floor plan.
+  // Mirrored team starts across the full rectangular floor plan (1v1 up to 5v5).
   const spawns = (medium
-    ? [[108, 524], [246, 210], [495, 358], [536, 636], [624, 1140]]
-    : [[118, 421], [204, 196], [324, 296], [436, 428], [514, 680]]
+    ? [[280, 840], [480, 224], [488, 560], [540, 1080], [118, 490]]
+    : [[138, 562], [340, 192], [346, 428], [356, 742], [126, 436]]
   ).flatMap(([x, y]) => [{ x, y }, { x: width - x, y }]);
   return {
-    id: 'kitchen', name: 'Sunny Kitchen', lounge, openSouth: true, wallFraction: KITCHEN_WALL_FRACTION,
+    id: 'kitchen', name: 'Sunny Kitchen', openSouth: true, wallFraction: KITCHEN_WALL_FRACTION,
     size, width, height, obstacles, spawns,
     facing: spawns.map(p => p.x < cx ? 0 : Math.PI),
     feeder: { pos: { x: cx, y: 54 }, facingAngle: Math.PI / 2 },

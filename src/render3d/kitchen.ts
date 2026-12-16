@@ -5,6 +5,8 @@ import { KITCHEN_WALL_FRACTION, RUNOFF, WALL_THICKNESS } from '../arena';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
+import { OcclusionFader } from './occlusionFade';
+import type { GameEngine } from '../engine';
 
 const cream = 0xffedc7, sage = 0x79b6a0, teal = 0x306762, mint = 0xb3d8b2;
 const oak = 0xd48a48, honey = 0xffbd68, walnut = 0x864532, brass = 0xf3ae45;
@@ -44,21 +46,19 @@ export function oakFloor(w: number, h: number) {
 }
 
 // Bake floor detail and contact shading into a single texture, including on low quality.
-function tileFloor(arena: ArenaMap, lounge: RectObstacle) {
+function tileFloor(arena: ArenaMap) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(arena.width * 1.5);
   canvas.height = Math.round(arena.height * 1.5);
   const g = canvas.getContext('2d')!;
   g.scale(canvas.width / arena.width, canvas.height / arena.height);
   const { width: w, height: h } = arena;
-  // Clip the tile and its inlay to the actual playable edge, leaving the
-  // adjacent rooms visible through the unused part of the floor plane.
+  // Clip the tile and its inlay to the full rectangular playable edge, leaving the
+  // adjacent rooms visible through the surrounding oak floor plane.
   const side = WALL_THICKNESS;
   const boundary = new Path2D();
   boundary.moveTo(side, h * KITCHEN_WALL_FRACTION);
-  boundary.lineTo(side, lounge.y);
-  boundary.lineTo(lounge.w, lounge.y);
-  boundary.lineTo(lounge.w, h - side);
+  boundary.lineTo(side, h - side);
   boundary.lineTo(w - side, h - side);
   boundary.lineTo(w - side, h * KITCHEN_WALL_FRACTION);
   const floor = new Path2D(boundary);
@@ -97,7 +97,7 @@ function tileFloor(arena: ArenaMap, lounge: RectObstacle) {
     g.fillStyle = '#ffe29e';
     for (const dx of [7, 14, 194, 201]) g.fillRect(x + dx, 130, 3, 66);
   }
-  const light = g.createRadialGradient(w * 0.43, h * 0.36, h * 0.16, w / 2, h / 2, w * 0.63);
+  const light = g.createRadialGradient(w * 0.5, h * 0.38, h * 0.16, w / 2, h / 2, w * 0.63);
   light.addColorStop(0, 'rgba(255,244,187,0.12)');
   light.addColorStop(0.48, 'rgba(147,103,69,0.05)');
   light.addColorStop(1, 'rgba(64,35,30,0.42)');
@@ -198,8 +198,8 @@ function diningTable(o: RectObstacle, root: THREE.Group) {
 // Collect repeated shapes by geometry, tinting individual instances. All coordinates
 // below are world units, with y up and z increasing towards the camera.
 class KitchenFurniture extends Furniture {
-  build(arena: ArenaMap, root: THREE.Group, lounge: RectObstacle) {
-    this.adjoiningRooms(arena.width, arena.height, lounge);
+  build(arena: ArenaMap, root: THREE.Group, fader: OcclusionFader) {
+    this.adjoiningRooms(arena.width, arena.height);
     this.room(arena.width);
     for (const o of arena.obstacles) {
       if (!o.prop) continue;
@@ -228,7 +228,11 @@ class KitchenFurniture extends Furniture {
         case 'stool': this.seat(o, x, z); break;
         case 'crate': this.crate(o, x, z); break;
         case 'produce':
-        case 'baking': this.cart(o, x, z); break;
+        case 'baking': {
+          const g = this.isolate(root, () => this.cart(o, x, z));
+          fader.addBox(g, o, o.prop === 'baking' ? 126 : 92);
+          break;
+        }
       }
     }
     this.finish(root);
@@ -236,7 +240,7 @@ class KitchenFurniture extends Furniture {
 
   // The kitchen is a tiled inset in a larger continuous oak floor. Furniture
   // beyond the inlay is scenery only, so the open thresholds stay unobstructed.
-  private adjoiningRooms(w: number, h: number, lounge: RectObstacle) {
+  private adjoiningRooms(w: number, h: number) {
     // Hallway and gallery continue on both sides of the kitchen window.
     for (const side of [-1, 1]) {
       const edge = side < 0 ? 0 : w;
@@ -274,7 +278,7 @@ class KitchenFurniture extends Furniture {
         124 + 29 * Math.cos(a), 38, 105, 24).set(0.65 * Math.cos(a), 0, -0.65 * Math.sin(a));
     }
     this.console(hallX);
-    this.livingArea(lounge);
+    this.livingArea(h);
   }
 
   private console(x: number) {
@@ -287,11 +291,12 @@ class KitchenFurniture extends Furniture {
     }
   }
 
-  private livingArea(lounge: RectObstacle) {
-    // Sitting area with a sofa, cushions, a reading lamp and a low coffee table.
-    const x = lounge.w - RUNOFF - 208, z = lounge.y + RUNOFF + 74;
-    const depth = lounge.h - 42;
-    const rugZ = lounge.y + lounge.h / 2 + 32;
+  private livingArea(h: number) {
+    // Sitting area tucked cleanly west of the kitchen's walkable runoff strip.
+    const x = -RUNOFF - 220;
+    const z = h * 0.54;
+    const depth = h * 0.43 - 42;
+    const rugZ = z + depth * 0.32;
     this.soft(0x77402f, x, 1, rugZ, 406, 3, depth);
     this.soft(0xe0a264, x, 2.4, rugZ, 392, 2, depth - 14);
     this.soft(0xffd69a, x, 3.4, rugZ, 374, 1, depth - 32);
@@ -428,8 +433,8 @@ class KitchenFurniture extends Furniture {
     const rear = o.y + 28;
     const front = o.y + o.h;
     if (o.prop === 'sink') {
-      const basin = x - 48;
-      // A flush sink with the tap against the backsplash frees the front edge.
+      const basin = x + 48;
+      // A flush sink shifted toward the window leaves the outer end free for the left plate rack.
       this.soft(cream, basin, top, rear + 7, 122, 4, 58);
       this.soft(steel, basin, top + 2, rear + 7, 109, 2, 50);
       this.soft(teal, basin, top + 3, rear + 7, 96, 2, 41);
@@ -442,25 +447,27 @@ class KitchenFurniture extends Furniture {
       }
       this.dryingRack(o);
     } else {
-      this.soft(coal, x, top, rear + 11, 138, 4, 75);
-      this.soft(cream, x, 33, front, 140, 65, 9);
-      this.soft(coal, x, 29, front + 6, 114, 38, 3);
-      this.box(steel, x, 44, front + 9, 99, 5, 5);
-      for (const dx of [-48, -16, 16, 48]) this.ball(coal, x + dx, 57, front + 6, 9, 9, 8);
+      const stove = x - 48;
+      this.soft(coal, stove, top, rear + 11, 138, 4, 75);
+      this.soft(cream, stove, 33, front, 140, 65, 9);
+      this.soft(coal, stove, 29, front + 6, 114, 38, 3);
+      this.box(steel, stove, 44, front + 9, 99, 5, 5);
+      for (const dx of [-48, -16, 16, 48]) this.ball(coal, stove + dx, 57, front + 6, 9, 9, 8);
       for (const dx of [-35, 35]) for (const dz of [-17, 17]) {
-        this.round(steel, x + dx, top + 2, rear + 11 + dz, 32, 2, 32);
-        this.round(coal, x + dx, top + 3, rear + 11 + dz, 25, 2, 25);
+        this.round(steel, stove + dx, top + 2, rear + 11 + dz, 32, 2, 32);
+        this.round(coal, stove + dx, top + 3, rear + 11 + dz, 25, 2, 25);
       }
-      this.round(tomato, x - 35, 85, rear - 3, 44, 27, 44);
-      this.box(coal, x - 35, 93, rear - 3, 64, 6, 8);
-      this.ball(coral, x - 35, 99, rear - 3, 48, 10, 48);
-      this.round(coal, x - 35, 107, rear - 3, 12, 7, 12);
-      this.box(cream, x, 191, 48, 78, 66, 40);
-      this.soft(cream, x, 164, 51, 165, 18, 46);
-      this.box(brass, x, 155, 51, 166, 4, 48);
+      this.round(tomato, stove - 35, 85, rear - 3, 44, 27, 44);
+      this.box(coal, stove - 35, 93, rear - 3, 64, 6, 8);
+      this.ball(coral, stove - 35, 99, rear - 3, 48, 10, 48);
+      this.round(coal, stove - 35, 107, rear - 3, 12, 7, 12);
+      this.box(cream, stove, 191, 48, 78, 66, 40);
+      this.soft(cream, stove, 164, 51, 165, 18, 46);
+      this.box(brass, stove, 155, 51, 166, 4, 48);
+      this.dryingRack(o);
     }
     for (const s of [-1, 1]) {
-      const offset = o.prop === 'sink' ? -48 : 0;
+      const offset = o.prop === 'sink' ? 48 : -48;
       const width = o.w / 2 - 85 - s * offset;
       const px = x + s * (o.w / 4 + 38) + offset / 2;
       this.box(teal, px, 175, 43, width, 80, 32);
@@ -468,11 +475,8 @@ class KitchenFurniture extends Furniture {
         this.soft(sage, px + dx * width / 4, 175, 60, width / 2 - 2, 78, 8);
         this.ball(brass, px + dx * 9, 153, 65, 7, 7, 6);
       }
-      if (s < 0) this.plant(px, top, rear);
-      else if (o.prop === 'range') for (let i = -1; i <= 1; i++) {
-        const height = 28 - i * 6;
-        this.round(cream, px + i * 29, top + height / 2, rear, 25, height, 25);
-        this.round(walnut, px + i * 29, top + height, rear, 27, 5, 27);
+      if ((o.prop === 'sink' && s > 0) || (o.prop === 'range' && s < 0)) {
+        this.plant(px, top, rear);
       }
     }
   }
@@ -556,13 +560,13 @@ export class KitchenScene3D implements IArenaScene3D {
   readonly ambientKind = 'dust';
   readonly ambientColorHex = '#fff2ce';
   private readonly sun = new THREE.DirectionalLight(0xffeccf, 1.95);
+  private readonly occlusionFader = new OcclusionFader();
 
   constructor(readonly arena: ArenaMap) {
     const { width, height } = arena;
 
-    const lounge = arena.lounge!;
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(width, height),
-      new THREE.MeshStandardMaterial({ map: tileFloor(arena, lounge), alphaTest: 0.5, roughness: 0.58 }));
+      new THREE.MeshStandardMaterial({ map: tileFloor(arena), alphaTest: 0.5, roughness: 0.58 }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(width / 2, 0, height / 2);
     floor.receiveShadow = true;
@@ -581,7 +585,7 @@ export class KitchenScene3D implements IArenaScene3D {
     const rim = new THREE.DirectionalLight(0xfff4da, 0.85);
     rim.position.set(3, 4, -5);
     this.root.add(sun, sun.target, rim, new THREE.HemisphereLight(0xe9f8ff, 0xb7784b, 0.67));
-    new KitchenFurniture().build(arena, this.root, lounge);
+    new KitchenFurniture().build(arena, this.root, this.occlusionFader);
     freezeStaticHierarchy(this.root);
   }
 
@@ -595,9 +599,12 @@ export class KitchenScene3D implements IArenaScene3D {
     }
   }
 
-  update() { /* Static furniture. Sunlit dust is animated by the shared renderer. */ }
+  update(_time: number, engine?: GameEngine) {
+    this.occlusionFader.update(engine);
+  }
 
   dispose() {
+    this.occlusionFader.dispose();
     this.sun.shadow.dispose();
 
     const materials = new Set<THREE.Material>();

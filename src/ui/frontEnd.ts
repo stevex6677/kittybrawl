@@ -2158,19 +2158,16 @@ export class FrontEnd {
       if (arena === this.deps.engine.arena) card.dataset.navDefault = '';
       const area = arena.width * arena.height / (base.width * base.height);
       // Draw solid armrests over the jumpable seats they overlap.
-      const cutout = arena.lounge;
-      const openSouth = !!(arena.openSouth || cutout);
+      const openSouth = !!arena.openSouth;
       const edge = WALL_THICKNESS;
       const opening = arena.wallFraction !== undefined ? arena.height * arena.wallFraction : LIVING_OPENING;
       const bottom = arena.height - edge;
       const right = arena.width - edge;
       const perimeter = arena.waterpark
         ? `M${edge} ${edge} H${right} V${bottom} H${edge} Z`
-        : cutout
-          ? `M${edge} ${opening} V${cutout.y} H${cutout.w} V${bottom} H${right} V${opening}`
-          : openSouth
-            ? `M${edge} ${opening} V${bottom} H${right} V${opening}`
-            : `M${edge} ${opening} V${bottom} M${right} ${opening} V${bottom}`;
+        : openSouth
+          ? `M${edge} ${opening} V${bottom} H${right} V${opening}`
+          : `M${edge} ${opening} V${bottom} M${right} ${opening} V${bottom}`;
       const floorFill = arena.waterpark
         ? '#45c5de'
         : arena.bath
@@ -2223,7 +2220,7 @@ export class FrontEnd {
             .join('')
         : '';
       const floor = `
-        <path d="M${edge} ${edge} H${right} V${bottom} ${cutout ? `H${cutout.w} V${cutout.y}` : ''} H${edge} Z" fill="${floorFill}"/>
+        <path d="M${edge} ${edge} H${right} V${bottom} H${edge} Z" fill="${floorFill}"/>
         ${waterparkDocks}
         ${backyardDeck}
         ${arena.bath?.mats.map(m=>`<rect x="${m.x-m.w/2}" y="${m.y-m.h/2}" width="${m.w}" height="${m.h}" rx="20" fill="#ffc18b"/>`).join('') ?? ''}

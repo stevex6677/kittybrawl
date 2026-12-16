@@ -600,10 +600,14 @@ export class GameEngine {
   public kitchenItems: KitchenItem[] = [];
   /** Seconds elapsed since each playground trampoline's last bounce (drives elastic 3D rebound). */
   public trampolineBounceAge = new Map<string, number>();
-  /** Seconds until the next sink-rack plate restocks (null when the rack isn't restocking). */
-  public rackRestockTimer: number | null = null;
-  /** Plates still to restock in the current batch. */
-  private rackRestockLeft = 0;
+  /** Seconds until the next plate restocks on each counter rack (keyed by rackId). */
+  public rackRestockTimers = new Map<string, number>();
+  /** Plates still to restock in the current batch for each rack. */
+  private rackRestockLeftById = new Map<string, number>();
+
+  public rackRestockTimerOf(rackId: string): number | null {
+    return this.rackRestockTimers.get(rackId) ?? null;
+  }
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
   public treats: TreatStickEntity[] = [];
@@ -1409,8 +1413,8 @@ export class GameEngine {
     this.boxes = [];
     this.pushableProps = [];
     this.kitchenItems = kitchenItemsFor(this.arena);
-    this.rackRestockLeft = 0;
-    this.rackRestockTimer = null;
+    this.rackRestockLeftById.clear();
+    this.rackRestockTimers.clear();
     this.trampolineBounceAge.clear();
     this.tomes = [];
     this.buffPickupEvents = [];
@@ -5390,26 +5394,44 @@ export class GameEngine {
   }
 
   /**
-   * The sink rack waits until all of its plates are gone, then restocks one plate every
-   * RACK_RESTOCK_INTERVAL seconds until a full rack's worth has come back.
+   * Each counter plate rack independently waits until all of its plates are gone, then
+   * restocks one plate every RACK_RESTOCK_INTERVAL seconds until a full rack is back.
    */
   private updatePlateRack(dt: number): void {
-    const rack = this.kitchenItems.filter((i) => i.rackAccess);
-    if (rack.length === 0) return;
-    if (this.rackRestockLeft <= 0) {
-      if (!rack.every((i) => i.state === 'broken')) {
-        this.rackRestockTimer = null;
-        return;
+    const racks = new Map<string, KitchenItem[]>();
+    for (const item of this.kitchenItems) {
+      if (!item.rackAccess) continue;
+      const id = item.rackId ?? 'sink';
+      let list = racks.get(id);
+      if (!list) {
+        list = [];
+        racks.set(id, list);
       }
-      this.rackRestockLeft = rack.length;
-      this.rackRestockTimer = RACK_RESTOCK_INTERVAL;
+      list.push(item);
     }
-    this.rackRestockTimer = (this.rackRestockTimer ?? RACK_RESTOCK_INTERVAL) - dt;
-    if (this.rackRestockTimer > 0) return;
-    const slot = rack.find((i) => i.state === 'broken');
-    if (slot) resetKitchenItem(slot);
-    this.rackRestockLeft--;
-    this.rackRestockTimer = this.rackRestockLeft > 0 ? RACK_RESTOCK_INTERVAL : null;
+    for (const [id, rack] of racks) {
+      let left = this.rackRestockLeftById.get(id) ?? 0;
+      if (left <= 0) {
+        if (!rack.every((i) => i.state === 'broken')) {
+          this.rackRestockTimers.delete(id);
+          continue;
+        }
+        left = rack.length;
+        this.rackRestockLeftById.set(id, left);
+        this.rackRestockTimers.set(id, RACK_RESTOCK_INTERVAL);
+      }
+      const nextTimer = (this.rackRestockTimers.get(id) ?? RACK_RESTOCK_INTERVAL) - dt;
+      if (nextTimer > 0) {
+        this.rackRestockTimers.set(id, nextTimer);
+        continue;
+      }
+      const slot = rack.find((i) => i.state === 'broken');
+      if (slot) resetKitchenItem(slot);
+      left--;
+      this.rackRestockLeftById.set(id, left);
+      if (left > 0) this.rackRestockTimers.set(id, RACK_RESTOCK_INTERVAL);
+      else this.rackRestockTimers.delete(id);
+    }
   }
 
   private updateKitchenItems(dt: number): void {
