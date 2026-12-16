@@ -28,6 +28,7 @@ import {
   BUNNY_KICK,
   HISSTERIA,
   isPlantedNow,
+  isSkillImmuneToLaser,
   laserBeats,
   peePuddleSize,
   SCARE_PEE,
@@ -254,10 +255,7 @@ export class CatAiBrain {
   // Fair Hissteria adaptation (confused briefly before clumsily compensating)
   private reverseElapsed = 0;
 
-  // Laser Pointer: mashing free as a victim, and steering the dot as Hana
-  private laserHookedElapsed = 0;
-  private laserMashAcc = 0;
-  private laserMashButton = 0;
+  // Laser Pointer: steering the dot as Hana
   private laserPhase: 'lure' | 'slam' = 'lure';
   private laserPhaseTimer = 0;
   private laserSlamTarget: Vec2 | null = null;
@@ -308,8 +306,6 @@ export class CatAiBrain {
     this.stuckCheckTimer = 0;
     this.unstuckTimer = 0;
     this.reverseElapsed = 0;
-    this.laserHookedElapsed = 0;
-    this.laserMashAcc = 0;
     this.laserPhase = 'lure';
     this.laserPhaseTimer = 0;
     this.laserSlamTarget = null;
@@ -371,11 +367,10 @@ export class CatAiBrain {
       Math.abs(opp.z - me.z) <= 52 && hasClearCombatLOS(engine.arena, me.pos, opp.pos);
     this.inMeleeRangeTime = inReach ? this.inMeleeRangeTime + dt : 0;
 
-    // Hooked on the red dot: the body chases on its own, so just mash to break free
+    // Hooked on the red dot: the trance is unbreakable until a wall crash, another cat's hit, or the light turns off
     if (me.laserHookedBy !== null) {
-      return this.mashFreeOfLaser(prof, dt);
+      return this.emptyFrame();
     }
-    this.laserHookedElapsed = 0;
     // Hana: steer the red dot
     if (me.skillActive === 'laser-pointer') {
       return this.steerLaser(engine, me, opp, dt);
@@ -1415,7 +1410,7 @@ export class CatAiBrain {
       case 'laser-pointer':
         return (
           opp.laserImmuneTimer <= 0.3 &&
-          opp.skillActive === null &&
+          !isSkillImmuneToLaser(opp) &&
           dOpp <= engine.config.laserHookRadius + 180
         );
       case 'bunny-kick':
@@ -2544,22 +2539,6 @@ export class CatAiBrain {
     };
   }
 
-  /** Hooked on the dot: after a beat of "ooh, red dot", mash buttons to snap out of it. */
-  private mashFreeOfLaser(prof: AiProfile, dt: number): PlayerControlFrame {
-    this.laserHookedElapsed += dt;
-    const frame = this.emptyFrame();
-    if (this.laserHookedElapsed < prof.laserMashDelay) return frame;
-    this.laserMashAcc += prof.laserMashRate * dt * (0.75 + Math.random() * 0.5);
-    if (this.laserMashAcc < 1) return frame;
-    this.laserMashAcc -= 1;
-    // Alternate buttons (a fresh press every time), never Spring so nothing fires on release
-    this.laserMashButton = (this.laserMashButton + 1) % 3;
-    if (this.laserMashButton === 0) frame.dashPressed = true;
-    else if (this.laserMashButton === 1) frame.jumpPressed = true;
-    else frame.meleePressed = true;
-    return frame;
-  }
-
   /**
    * Hana steering her red dot: hook the opponent, lead them out into open floor for a run-up,
    * then whip the dot onto the nearest wall / solid furniture face in front of them (crash!).
@@ -2574,7 +2553,7 @@ export class CatAiBrain {
       const anyHookableOrHooked = enemies.some(
         (o) =>
           o.laserHookedBy === me.id ||
-          (o.laserImmuneTimer <= 0.45 && o.skillActive === null && o.bunnyGrabbedBy === null)
+          (o.laserImmuneTimer <= 0.45 && !isSkillImmuneToLaser(o) && o.bunnyGrabbedBy === null)
       );
       if (enemies.length > 0 && !anyHookableOrHooked) {
         return { ...frame, jumpPressed: true };
@@ -2584,7 +2563,7 @@ export class CatAiBrain {
       const hookableEnemy =
         hookedEnemy ??
         enemies
-          .filter((o) => o.laserImmuneTimer <= 0.45 && o.skillActive === null && o.bunnyGrabbedBy === null)
+          .filter((o) => o.laserImmuneTimer <= 0.45 && !isSkillImmuneToLaser(o) && o.bunnyGrabbedBy === null)
           .sort((a, b) => dist(me.laserDot, a.pos) - dist(me.laserDot, b.pos))[0];
       if (hookableEnemy) opp = hookableEnemy;
     }

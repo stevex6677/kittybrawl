@@ -41,7 +41,7 @@ export function skillWantsFullRoomCamera(kind: CatSkillKind | null): boolean {
   return kind === 'hairball-storm';
 }
 
-/** Planted skills lock the caster in place (no moving, no knockback, Jump cancels them). */
+/** Planted skills lock the caster in place (no moving, no knockback; long channels like Hairball Storm can be Jump-cancelled). */
 export function isPlantedSkill(kind: CatSkillKind | null): boolean {
   return (
     kind === 'hairball-storm' ||
@@ -63,6 +63,21 @@ export function isPlantedNow(p: { skillActive: CatSkillKind | null; skillTimer: 
   if (p.skillActive === 'bunny-kick') return true;
   if (p.skillActive === 'roomba-ride') return p.skillTimer < ROOMBA_RIDE.mountEnd;
   return isPlantedSkill(p.skillActive);
+}
+
+/**
+ * Whether an active skill makes a cat immune to Hana's Laser Pointer.
+ * Planted/committed action casts and Mocha's giant Scratcher Rampage stay immune;
+ * long passive/aura/mobile states (Maki's 30s Scaredy Pee, Yolo's Shadow Clones,
+ * Momo's cruising Roomba Ride) can still be hooked by the red dot.
+ */
+export function isSkillImmuneToLaser(p: {
+  skillActive: CatSkillKind | null;
+  skillTimer: number;
+  skillDuration: number;
+}): boolean {
+  if (!p.skillActive) return false;
+  return isPlantedNow(p) || p.skillActive === 'scratcher-rampage';
 }
 
 export function skillForBreed(breed: CatBreed): CatSkillKind | null {
@@ -181,13 +196,13 @@ export function peePuddleSize(t: number, duration: number): number {
  * Timeline (seconds since the cast, `skillTimer`):
  * 0.00–0.07  puff: fur explodes, back arches, mouth snaps open
  * 0.07       BLAST: the hit lands, the sound wave leaves his mouth
- * 0.07–0.75  the long hiss: head thrust forward, fangs out, trembling with rage
- * 0.75–1.05  unimpressed recovery: mouth shuts, a slow blink, tail flick
+ * 0.07–0.28  the furious hiss: head thrust forward, fangs out, trembling with rage
+ * 0.28–0.40  snappy recovery: mouth shuts, tail flick, straight back into combat
  */
 export const HISSTERIA = {
-  duration: 1.05,
+  duration: 0.4,
   blastAt: 0.07,
-  hissEnd: 0.75,
+  hissEnd: 0.28,
   /** Full cone width (degrees) */
   coneDeg: 120,
   /** How long the sound wave takes to sweep out to full radius (visual) */
@@ -209,11 +224,11 @@ export function hissBeats(t: number): { puff: number; open: number; thrust: numb
   };
   const off = 1 - sm(H.hissEnd, H.duration, t);
   const puff = sm(0, H.blastAt, t) * off;
-  const open = sm(0.02, H.blastAt, t) * (1 - sm(H.hissEnd - 0.05, H.hissEnd + 0.12, t));
+  const open = sm(0.02, H.blastAt, t) * (1 - sm(H.hissEnd - 0.03, H.hissEnd + 0.06, t));
   // Thrust snaps forward on the blast, then holds a little lower
-  const thrust = sm(H.blastAt - 0.03, H.blastAt + 0.05, t) * (0.75 + 0.25 * Math.exp(-(t - H.blastAt) * 8)) *
-    (1 - sm(H.hissEnd - 0.05, H.hissEnd + 0.15, t));
-  const recover = sm(H.hissEnd, H.hissEnd + 0.1, t) * (1 - sm(H.duration - 0.12, H.duration, t));
+  const thrust = sm(H.blastAt - 0.03, H.blastAt + 0.04, t) * (0.75 + 0.25 * Math.exp(-(t - H.blastAt) * 12)) *
+    (1 - sm(H.hissEnd - 0.03, H.hissEnd + 0.07, t));
+  const recover = sm(H.hissEnd, H.hissEnd + 0.05, t) * (1 - sm(H.duration - 0.05, H.duration, t));
   return { puff, open, thrust, recover };
 }
 
@@ -347,9 +362,10 @@ export function rampageBeats(t: number, duration: number): RampageBeats {
  *   normal run), rapidly draining their Energy as they exhaust themselves chasing the dot.
  *   Taking a hit from another cat snaps them out of the trance for the rest of the cast.
  * - Slamming into a wall / solid furniture side after a proper run-up = CRASH: damage + a short
- *   daze (stars), and the run-up resets, so she has to lead them out and back in for the next one.
- * - Break free by mashing any button (Paw / Spring / Dash / Jump). Freed cats ignore the dot
- *   for a couple of seconds.
+ *   daze (stars), which snaps them out of the trance once the daze wears off (immune for the rest
+ *   of this cast).
+ * - Hooked cats cannot mash free — only a wall crash, taking a hit from another cat, or the
+ *   pointer clicking off breaks the trance.
  * - When it ends (time up, Jump pressed, or Hana KO'd) still-hooked cats stand around for a
  *   moment going "where'd it go?" — a free opening for her.
  * - Paw = flick: the dot darts ahead in a quick zip (great for yanking a cat into a wall).
@@ -462,13 +478,13 @@ export function pounceBeats(u: number): { wiggle: number; leap: number; slap: nu
  */
 export const BUNNY_KICK = {
   wiggleDur: 0.24,
-  pounceDur: 0.24,
+  pounceDur: 0.28,
   launchCoilDur: 0.08,
   launchTotalDur: 0.16,
   whiffDur: 0.58,
   recoverDur: 0.34,
   /** Horizontal grab radius on arrival / late pounce (px) */
-  grabDist: 68,
+  grabDist: 52,
   /** Vertical tolerance for latching onto an enemy on furniture or mid-hop (px) */
   grabVerticalTol: 64,
   /** Belly-to-belly spacing between Coco and a normal-sized victim during the grapple (px) */
@@ -604,8 +620,8 @@ export function yowlBeats(t: number): YowlBeats {
  *
  * Each decoy mirrors real Yolo's exact overhead status bar (tag, HP, energy, toy springs, active
  * skill ring) and 3D appearance, prowls independently with flanking AI, and swipes with claws—yet
- * secretly holds only fragile `shadowCloneHp` (default 15 HP, popping in 1 normal hit into dark
- * smoke and golden sparks).
+ * secretly holds only fragile `shadowCloneHp` (default 30 HP, popping into dark smoke and golden
+ * sparks after a couple of hits).
  */
 export const SHADOW_CLONES = {
   /** Number of AI decoy clones spawned (total Yolos on screen = 1 + count = 3) */
@@ -705,7 +721,8 @@ export function spaceHeaterWarmth(timer: number, duration: number): number {
 /**
  * Momo's Roomba Ride (扫地机器人骑士): summons a sleek designer robot vacuum and hops regally
  * onto its top deck. While riding, Momo cruises at a fixed multiple of Max Speed (default 1.2×),
- * completely unaffected by Energy drain or sticky floor slows (pee puddles / hairballs).
+ * completely unaffected by low-Energy penalties (for both speed and attack damage) or sticky
+ * floor slows (pee puddles / hairballs).
  *
  * Extra details:
  * - Bumper Bonk: colliding with an opponent while cruising pushes them aside with knockback

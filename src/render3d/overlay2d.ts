@@ -449,8 +449,8 @@ export class Overlay2DHud {
   }
 
   /**
-   * Over every hooked cat: huge dilated hunting eyes tracking the dot (with a red glint), a
-   * "MASH!" struggle meter, and orbiting stars while dazed after a crash.
+   * Over every hooked cat: huge dilated hunting eyes tracking the dot (with a red glint).
+   * After a wall crash, orbiting stars stay visible while dazed even after snapping out of the trance.
    */
   private drawLaserHooked(
     ctx: CanvasRenderingContext2D,
@@ -463,19 +463,10 @@ export class Overlay2DHud {
   ): void {
     const now = performance.now() / 1000;
     for (const p of engine.players) {
-      if (p.hp <= 0 || p.laserHookedBy === null) continue;
-      const hunter = engine.players[p.laserHookedBy];
+      if (p.hp <= 0) continue;
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
-      const over = this.statusHeight(engine, p, sit);
-      const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
-      const dz = cameraRig.projectWorldToScreen(hunter.laserDot.x, hunter.laserDotZ, hunter.laserDot.y, cw, ch);
-      let lx = dz.x - b.x;
-      let ly = dz.y - b.y;
-      const ll = Math.hypot(lx, ly) || 1;
-      lx /= ll;
-      ly /= ll;
 
-      // Dazed: stars circling the head
+      // Dazed after a wall crash: stars circling the head (even after waking from the trance)
       if (p.laserDazeTimer > 0) {
         const headY = p.z + 40 * BREEDS[p.breed].scale + 6 * sit;
         ctx.save();
@@ -502,6 +493,17 @@ export class Overlay2DHud {
         }
         ctx.restore();
       }
+
+      if (p.laserHookedBy === null) continue;
+      const hunter = engine.players[p.laserHookedBy];
+      const over = this.statusHeight(engine, p, sit);
+      const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
+      const dz = cameraRig.projectWorldToScreen(hunter.laserDot.x, hunter.laserDotZ, hunter.laserDot.y, cw, ch);
+      let lx = dz.x - b.x;
+      let ly = dz.y - b.y;
+      const ll = Math.hypot(lx, ly) || 1;
+      lx /= ll;
+      ly /= ll;
 
       ctx.save();
       ctx.translate(b.x, b.y - 22 * s);
@@ -535,29 +537,6 @@ export class Overlay2DHud {
         ctx.fill();
         ctx.restore();
       }
-      // MASH! struggle meter
-      const w = 34;
-      const y = 12;
-      const shake = Math.sin(now * 40) * 0.8 * p.laserStruggle;
-      ctx.translate(shake, 0);
-      ctx.fillStyle = 'rgba(30, 8, 12, 0.85)';
-      ctx.beginPath();
-      ctx.roundRect(-w / 2 - 1.5, y - 1.5, w + 3, 7, 3.5);
-      ctx.fill();
-      ctx.fillStyle = p.laserStruggle > 0.7 ? '#ffffff' : '#ff6b78';
-      ctx.beginPath();
-      ctx.roundRect(-w / 2, y, w * clamp01(p.laserStruggle), 4, 2);
-      ctx.fill();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const blink = 0.75 + 0.25 * Math.sin(now * 14);
-      ctx.font = '900 8px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(30, 8, 12, 0.9)';
-      ctx.strokeText('MASH!', 0, y + 12);
-      ctx.globalAlpha = blink;
-      ctx.fillStyle = '#ffd1d6';
-      ctx.fillText('MASH!', 0, y + 12);
       ctx.restore();
     }
   }
