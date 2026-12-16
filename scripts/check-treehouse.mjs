@@ -441,14 +441,14 @@ try {
     console.log('Full 360-degree Perimeter Canopy Ring (8 edge bridges) + underpasses verified');
   }
 
-  // 6. AI teamwork: Smart AI climbs Tier-1 -> Tier-2 -> slams Hammer End to launch waiting teammate!
+  // 6. AI teamwork: Difficult AI climbs Tier-1 -> Tier-2 -> slams Hammer End to launch waiting teammate!
   {
     const [p0, p1, p2, p3] = setupTreehouse('small');
     const westSeesaw = engine.seesaws[0];
     const westDeck = engine.arena.obstacles.find((o) => o.prop === 'treehouse-west');
-    const brain2 = new CatAiBrain(2, 'smart');
+    const brain2 = new CatAiBrain(2, 'difficult');
 
-    // p0 (Red) waits on West Seesaw Launch End; p2 (Red Smart AI) starts on ground nearby; enemies far away
+    // p0 (Red) waits on West Seesaw Launch End; p2 (Red Difficult AI) starts on ground nearby; enemies far away
     p0.pos = { ...westSeesaw.launchPos };
     p0.z = 0;
     p0.groundZ = 0;
@@ -469,9 +469,9 @@ try {
     }
     assert.ok(
       launchedToTreehouse,
-      `Smart AI teammate autonomously climbed stumps & slammed seesaw to launch p0 onto Treehouse (p0 z=${p0.z.toFixed(1)}, p2 pos=${p2.pos.x.toFixed(0)},${p2.pos.y.toFixed(0)} z=${p2.z.toFixed(0)})`
+      `Difficult AI teammate autonomously climbed stumps & slammed seesaw to launch p0 onto Treehouse (p0 z=${p0.z.toFixed(1)}, p2 pos=${p2.pos.x.toFixed(0)},${p2.pos.y.toFixed(0)} z=${p2.z.toFixed(0)})`
     );
-    console.log('Smart AI seesaw teamwork launch verified');
+    console.log('Difficult AI seesaw teamwork launch verified');
   }
 
   // 7. Stage switching cleanliness (Treehouse -> Living Room -> Treehouse Large)

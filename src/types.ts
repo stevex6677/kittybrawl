@@ -2,7 +2,31 @@ export const MAX_PLAYERS = 10;
 export type PlayerId = number;
 
 /** AI skill level for an AI-controlled player slot. */
-export type AiDifficulty = 'easy' | 'smart';
+export type AiDifficulty = 'easy' | 'medium' | 'difficult';
+/** Difficulty tiers in ascending order (menus cycle through them in this order). */
+export const AI_DIFFICULTIES: readonly AiDifficulty[] = ['easy', 'medium', 'difficult'];
+export const AI_DIFFICULTY_LABELS: Record<AiDifficulty, string> = {
+  easy: 'Easy',
+  medium: 'Medium',
+  difficult: 'Difficult',
+};
+/** Default tier for newly added CPU cats. */
+export const DEFAULT_AI_DIFFICULTY: AiDifficulty = 'medium';
+
+/**
+ * Reads a stored difficulty value. The old top tier `'smart'` (and the original boolean `true`)
+ * maps to `'difficult'`; anything unrecognized returns `null`.
+ */
+export function parseAiDifficulty(raw: unknown): AiDifficulty | null {
+  if (raw === 'easy' || raw === 'medium' || raw === 'difficult') return raw;
+  if (raw === 'smart' || raw === true) return 'difficult';
+  return null;
+}
+
+/** Next tier in the Easy → Medium → Difficult → Easy cycle. */
+export function nextAiDifficulty(d: AiDifficulty): AiDifficulty {
+  return AI_DIFFICULTIES[(AI_DIFFICULTIES.indexOf(d) + 1) % AI_DIFFICULTIES.length];
+}
 /** Team Battle side: 0 = Red (left), 1 = Blue (right). `null` = free-for-all. */
 export type TeamId = 0 | 1;
 

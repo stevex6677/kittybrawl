@@ -11,7 +11,7 @@ import {
   InputManager,
 } from '../input/inputManager';
 import { BREEDS } from '../render/cat';
-import { AiDifficulty, KeyboardBindings, PlayerId } from '../types';
+import { AI_DIFFICULTIES, AI_DIFFICULTY_LABELS, AiDifficulty, KeyboardBindings, PlayerId } from '../types';
 import { PHONE_VIRTUAL_INDEX_BASE } from '../input/phoneProtocol';
 import { createDeviceCycle } from './deviceChoices';
 import { byId } from './dom';
@@ -348,7 +348,7 @@ export class ControllersPanel {
     head.innerHTML = `
       <div class="ctrl-deck-who">
         <span class="ctrl-player-badge">P${pid + 1}</span>
-        <div class="ctrl-deck-title"><strong>Player ${pid + 1}</strong><small>${BREEDS[breed].name}${aiDiff ? ` · 🤖 ${aiDiff === 'easy' ? 'Easy' : 'Smart'} AI` : ''}</small></div>
+        <div class="ctrl-deck-title"><strong>Player ${pid + 1}</strong><small>${BREEDS[breed].name}${aiDiff ? ` · 🤖 ${AI_DIFFICULTY_LABELS[aiDiff]} AI` : ''}</small></div>
       </div>`;
     const readout = document.createElement('span');
     readout.className = 'ctrl-live-btn-readout';
@@ -362,10 +362,7 @@ export class ControllersPanel {
           navId: `ctrl-${pid}-ai-diff`,
           label: 'AI Difficulty',
           sub: 'Computer-controlled for this match',
-          options: [
-            { value: 'easy', label: 'Easy' },
-            { value: 'smart', label: 'Smart' },
-          ],
+          options: AI_DIFFICULTIES.map((value) => ({ value, label: AI_DIFFICULTY_LABELS[value] })),
           value: aiDiff,
           onChange: (next) => {
             this.ai.setAi(pid, next);

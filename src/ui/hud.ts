@@ -4,7 +4,7 @@ import { GestureController, PracticeSandbox } from '../input/gesture';
 import { InputManager } from '../input/inputManager';
 import { BREEDS, drawCatPortrait } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
-import { PlayerId } from '../types';
+import { AI_DIFFICULTY_LABELS, PlayerId } from '../types';
 import { byId } from './dom';
 import { bindFullscreenButton } from './fullscreen';
 import { PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
@@ -65,7 +65,7 @@ export class Hud {
 
     const aiDiff = this.ai.getDifficulty(id);
     if (aiDiff !== null) {
-      return aiDiff === 'easy' ? '🤖 Easy' : '🤖 Smart';
+      return `🤖 ${AI_DIFFICULTY_LABELS[aiDiff]}`;
     }
 
     const status = this.gesture.getStatus();
@@ -275,7 +275,7 @@ export class Hud {
     } else {
       const p = players[winner];
       const diff = p.aiDifficulty;
-      const aiSuffix = diff ? (diff === 'easy' ? ' (Easy AI)' : ' (Smart AI)') : '';
+      const aiSuffix = diff ? ` (${AI_DIFFICULTY_LABELS[diff]} AI)` : '';
       this.roundCard.style.setProperty('--win-color', PLAYER_COLORS[winner]);
       this.roundKicker.textContent = '★ K.O. ★';
       this.winnerTitle.textContent = `P${winner + 1}${aiSuffix} ${BREEDS[p.breed].name} Wins!`;
