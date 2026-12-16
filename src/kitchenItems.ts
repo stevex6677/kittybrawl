@@ -310,6 +310,7 @@ function launchItem(item: KitchenItem, p: PlayerState, aim: DishAim | null) {
   item.state = 'air';
   item.age = item.homingTurnedRad = 0;
   item.pos = { ...p.pos };
+  item.launchZ = p.z;
   item.z = p.z + 36;
   if (!aim) {
     item.speed = 205;
@@ -362,7 +363,8 @@ export function flyKitchenItem(arena: ArenaMap, item: KitchenItem, dt: number,
     const next = { x: item.pos.x + Math.cos(item.angle) * speed * t,
       y: item.pos.y + Math.sin(item.angle) * speed * t };
     const ground = getJumpableSurfaceAt(arena, next, 0, item.z + 6);
-    const wall = arena.obstacles.some(o => !o.jumpable && circleIntersectsRect(next, wallRadius, o));
+    const wall = arena.obstacles.some(o => !o.jumpable && !(o.solidHeight !== undefined && item.z > o.solidHeight) &&
+      circleIntersectsRect(next, wallRadius, o));
     if (wall || (pan && outsideArena(arena, next, 10))) return 'wall';
     const nextZ = item.z + item.vz * t - gravity * t * t / 2;
     // Allow downward throws from wide elevated platforms (e.g. Cat Castle) to clear the thrower's lip cleanly.

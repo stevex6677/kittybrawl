@@ -153,9 +153,9 @@ class BathFurniture extends Furniture {
     }
     const chrome = new THREE.MeshStandardMaterial({ color: 0xdaf7ff, metalness: 0.87, roughness: 0.21 });
     const glass = new THREE.MeshStandardMaterial({
-      color: 0x83dcf3,
+      color: 0x6fcbe6,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.5,
       depthWrite: false,
       roughness: 0.08,
     });
@@ -233,21 +233,6 @@ class BathFurniture extends Furniture {
           bottle(x - 174, 78, z - 28, coral);
           this.plant(x + 168, 78, z - 32);
           break;
-        case 'shower':
-          this.soft(porcelain, x, 10, z, 210, 20, 220);
-          this.soft(teal, x, 20, z, 184, 3, 194);
-          finish(glass, x + 102, 121, z, 5, 212, 218);
-          finish(glass, x - 42, 121, z + 107, 122, 212, 6);
-          for (const dx of [-102, 19, 102]) finish(chrome, x + dx, 120, z + 108, 6, 216, 6);
-          finish(chrome, x, 228, z + 108, 212, 6, 6);
-          finish(chrome, x, 129, z - 82, 7, 188, 7);
-          finish(chrome, x, 220, z - 52, 7, 7, 68);
-          this.round(teal, x, 215, z - 19, 56, 9, 56);
-          this.round(cream, x, 210, z - 19, 46, 3, 46);
-          this.soft(cream, x - 59, 66, z - 68, 78, 6, 44);
-          bottle(x - 77, 69, z - 68, sky);
-          bottle(x - 55, 69, z - 68, lemon, 35);
-          break;
         case 'bath':
           for (const [y, a, b, c] of [
             [27, 164, 298, porcelain],
@@ -306,19 +291,21 @@ class BathFurniture extends Furniture {
           this.plant(x, 182, z);
           break;
         case 'toilet': {
+          // `z` is the jumpable seat/bowl collider; the solid cistern ('toilet-tank') sits behind it
+          const tz = z - 85.5;
           const g = this.isolate(root, () => {
-            this.soft(cream, x, 55, z - 61, 109, 110, 43);
-            this.soft(porcelain, x, 110, z - 61, 115, 8, 49);
-            this.round(teal, x, 115, z - 61, 16, 4, 16);
-            this.ball(cream, x, 23, z + 16, 110, 65, 134);
-            this.ball(mint, x, 46, z + 16, 118, 13, 143);
-            this.ball(porcelain, x, 50, z + 16, 105, 10, 130);
+            this.soft(cream, x, 55, tz, 109, 110, 43);
+            this.soft(porcelain, x, 110, tz, 115, 8, 49);
+            this.round(teal, x, 115, tz, 16, 4, 16);
+            this.ball(cream, x, 23, z - 8.5, 110, 65, 134);
+            this.ball(mint, x, 46, z - 8.5, 118, 13, 143);
+            this.ball(porcelain, x, 50, z - 8.5, 105, 10, 130);
             for (const dx of [-27, 0, 27]) {
-              this.round(porcelain, x + dx, 128, z - 65, 26, 27, 26);
-              this.round(honey, x + dx, 142, z - 65, 10, 2, 10);
+              this.round(porcelain, x + dx, 128, tz - 4, 26, 27, 26);
+              this.round(honey, x + dx, 142, tz - 4, 10, 2, 10);
             }
           });
-          fader.addBox(g, o, 143);
+          fader.addBox(g, { x: o.x, y: tz - 25, w: o.w, h: o.y + o.h - (tz - 25) }, 143);
           break;
         }
         case 'hamper': {
@@ -349,12 +336,83 @@ class BathFurniture extends Furniture {
           fader.addBox([g, pole], o, 103, { padX: 24 });
           break;
         }
-        case 'bench':
-          for (const dx of [-65, 65]) this.soft(honey, x + dx, 20, z, 18, 40, 78);
-          for (const dz of [-32, -11, 11, 32]) this.soft(0xf4bb77, x, 40, z + dz, 172, 10, 20);
-          duck(x - 53, 45, z);
-          for (let i = 0; i < 3; i++) this.soft([mint, cream, coral][i], x + 43, 49 + i * 8, z, 63, 9, 47);
+        case 'bench': {
+          // Sized from the collider (Medium uses a bigger bench)
+          const sx = o.w / 172,
+            sz = o.h / 90;
+          for (const dx of [-65, 65]) this.soft(honey, x + dx * sx, 20, z, 18, 40, 78 * sz);
+          for (const dz of [-32, -11, 11, 32]) this.soft(0xf4bb77, x, 40, z + dz * sz, o.w, 10, 20 * sz);
+          duck(x - 53 * sx, 45, z);
+          for (let i = 0; i < 3; i++) this.soft([mint, cream, coral][i], x + 43 * sx, 49 + i * 8, z, 63, 9, 47);
+          break;
+        }
+        case 'towel-shelf': {
+          // Open wooden shelf piled with rolled towels: tall cover in the middle of the room
+          const g = this.isolate(root, () => {
+            for (const dx of [-1, 1]) this.soft(honey, x + dx * (o.w / 2 - 6), 60, z, 12, 120, o.h);
+            for (const y of [8, 46, 84, 120]) this.soft(0xf4bb77, x, y, z, o.w, 7, o.h);
+            for (let row = 0; row < 3; row++)
+              for (let i = 0; i < 4; i++)
+                this.round([mint, cream, coral, sky][(i + row) % 4], x - 48 + i * 32, 25 + row * 38, z, 28, o.h - 14, 28).x =
+                  Math.PI / 2;
+            this.plant(x + 40, 124, z);
+            bottle(x - 44, 124, z, lemon, 24);
+          });
+          fader.addBox(g, o, 156);
+          break;
+        }
+        case 'stool':
+          // Round wooden bath stool with a little soap dish on top
+          for (const a of [0.8, 2.4, 3.9, 5.5]) this.soft(honey, x + Math.cos(a) * 22, 15, z + Math.sin(a) * 22, 8, 30, 8);
+          this.round(0xf4bb77, x, 31, z, o.w, 6, o.h);
+          this.round(honey, x, 34, z, o.w - 14, 1, o.h - 14);
+          this.ball(coral, x + 10, 38, z - 6, 22, 8, 15);
+          break;
+        case 'plant-pot': {
+          // Big leafy floor plant: solid cover cats must go around
+          const g = this.isolate(root, () => {
+            this.part('bowl', coral, x, 24, z, o.w, 48, o.h);
+            this.round(cream, x, 48, z, o.w + 4, 5, o.h + 4);
+            this.round(0x864532, x, 50, z, o.w - 8, 2, o.h - 8);
+            for (let i = 0; i < 9; i++) {
+              const a = (i / 9) * Math.PI * 2;
+              this.ball(i % 2 ? 0x55974a : 0x8bbb42, x + Math.cos(a) * 16, 92 - (i % 3) * 10, z + Math.sin(a) * 16, 22, 78, 18).z =
+                Math.cos(a) * 0.5;
+            }
+          });
+          fader.addBox(g, o, 132);
+          break;
+        }
       }
+    }
+
+    // Walk-in shower stall (top-left): glass on the right side and front-left, doorway front-right
+    const sh = arena.bath?.shower;
+    if (sh) {
+      const x = sh.x + sh.w / 2,
+        z = sh.y + sh.h / 2;
+      const right = sh.x + sh.w,
+        front = sh.y + sh.h;
+      // Low tiled shower tray flush with the floor so cats can walk right in
+      this.soft(porcelain, x, 1.5, z, sh.w, 3, sh.h);
+      this.soft(teal, x, 3.2, z, sh.w - 26, 0.6, sh.h - 26);
+      this.round(0xdaf7ff, x + 20, 3.6, z + 10, 18, 0.6, 18);
+      finish(glass, right - 4, 121, z, 5, 212, sh.h - 2);
+      const panelW = sh.doorX0 - sh.x;
+      finish(glass, sh.x + panelW / 2, 121, front - 4, panelW, 212, 6);
+      for (const px of [sh.x + 3, sh.doorX0, right - 4]) finish(chrome, px, 120, front - 3, 6, 216, 6);
+      finish(chrome, right - 4, 120, sh.y + 6, 6, 216, 6);
+      finish(chrome, x, 228, front - 3, sh.w, 6, 6);
+      finish(chrome, right - 4, 228, z, 6, 6, sh.h);
+      // Rain shower head on the back wall
+      finish(chrome, x, 129, z - 82, 7, 188, 7);
+      finish(chrome, x, 220, z - 52, 7, 7, 68);
+      this.round(teal, x, 215, z - 19, 56, 9, 56);
+      this.round(cream, x, 210, z - 19, 46, 3, 46);
+      // Wall shelf with bottles
+      this.soft(cream, x - 59, 66, z - 68, 78, 6, 44);
+      bottle(x - 77, 69, z - 68, sky);
+      bottle(x - 55, 69, z - 68, lemon, 35);
     }
     if (arena.size === 'medium') {
       for (const x of [614, w - 560]) {

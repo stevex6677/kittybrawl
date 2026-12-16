@@ -165,19 +165,33 @@ export function evalTunnelZ(tunnel: CatTunnel, t: number): number {
   return u * u * az + 2 * u * t * cz + t * t * bz;
 }
 
+const ELEVATION_FULL_BONUS_Z = 160;
+const ELEVATION_RANGE_BONUS_MAX = 0.3;
+const ELEVATION_DAMAGE_BONUS_MAX = 0.2;
+
+/** 0 on the floor -> 1 at the treehouse canopy (z 160+). */
+function elevationBonusFrac(z: number): number {
+  return z <= 5 ? 0 : Math.min(1, z / ELEVATION_FULL_BONUS_Z);
+}
+
 /**
  * Universal high-ground physics bonus across ALL arenas: standing on higher furniture
- * progressively extends Toy Spring & Cat Can throw range with a balanced +55% cap.
+ * extends Toy Spring / water / snowball / thrown-item range, capped at +30% so a perch is an
+ * edge, not a map-wide sniper nest.
  *   Floor (z = 0)             : 1.00x (480px)
- *   Coffee Table / Tier 1 (46): ~1.13x (+13%, 545px)
- *   Kitchen Counters (68)     : ~1.20x (+20%, 576px)
- *   Tier 2 Castle / Loft (94) : ~1.28x (+28%, 612px)
- *   Tier 3 Cat Tree Top (140) : ~1.41x (+41%, 677px)
- *   Sky Tower / Fridge (192)  :  1.55x (+55%, 744px)
+ *   Bed / Coffee Table (46)   : ~1.09x
+ *   Dining Table (58)         : ~1.11x
+ *   Cat Tree Mid / Loft (94)  : ~1.18x
+ *   Cat Tree Top (140)        : ~1.26x
+ *   Treehouse Canopy (160+)   :  1.30x (624px)
  */
 export function getElevationRangeMult(z: number): number {
-  if (z <= 5) return 1;
-  return 1 + Math.min(0.55, (z / 188) * 0.55);
+  return 1 + ELEVATION_RANGE_BONUS_MAX * elevationBonusFrac(z);
+}
+
+/** High-ground damage bonus for shots and throws released from a perch (same ramp, capped at +20%). */
+export function getElevationDamageMult(z: number): number {
+  return 1 + ELEVATION_DAMAGE_BONUS_MAX * elevationBonusFrac(z);
 }
 
 /** Evaluates the unit forward tangent (from mouth A toward mouth B) at t in [0..1]. */
@@ -440,14 +454,39 @@ function bathroom(size: ArenaMap['size']): ArenaMap {
       surfaceHeight: top,
     });
   }
-  place('shower', 135, 140, 210, 220);
+  // Walk-in shower stall in the top-left corner: the back & left are the room walls, a glass wall
+  // closes the right side and a glass panel the front-left, leaving a doorway at the front-right.
+  // Cats can duck inside; the glass blocks springs & water jets, so it's a contested hideout.
+  const shower = { x: WALL_THICKNESS + 2, y: WALL_THICKNESS + 2, w: 210, h: 220, doorX0: 157, doorX1: 233 };
+  const GLASS = 8;
+  const showerRight = shower.x + shower.w;
+  const showerFront = shower.y + shower.h;
+  place('shower-glass', showerRight - GLASS / 2, shower.y + shower.h / 2, GLASS, shower.h);
+  place('shower-glass', (WALL_THICKNESS + shower.doorX0) / 2, showerFront - GLASS / 2, shower.doorX0 - WALL_THICKNESS, GLASS);
   place('washer', 315, 100, 126, 134, 96);
   place('linen', 433, 90, 96, 118);
   place('vanity', width - 283, 100, 388, 136, 78);
   place('bath', 130, 486 * s, 172, 312, 56);
-  place('toilet', width - 108, 403 * s, 130, 165, 49);
+  // Toilet: the tall cistern behind the seat is solid; only the lid/bowl in front is jumpable.
+  const toiletY = 403 * s;
+  place('toilet-tank', width - 108, toiletY - 61, 118, 50);
+  place('toilet', width - 108, toiletY + 24.5, 130, 116, 49);
   place('hamper', 760 * s, 535 * s, 105, 96, 64);
-  place('bench', 433 * s, 428 * s, 172, 90, 45);
+  if (size === 'medium') {
+    // Medium is a lot more floor: bigger benches, a central towel shelf to hide behind, bath
+    // stools to hop on and potted plants to break up the long open lanes.
+    const cx = width / 2;
+    place('bench', 433 * s, 428 * s, 210, 112, 45);
+    place('bench', width - 317, 800, 210, 112, 45);
+    place('towel-shelf', cx, 560, 150, 56);
+    place('stool', cx - 88, 330, 70, 70, 34);
+    place('stool', cx + 88, 330, 70, 70, 34);
+    place('stool', cx, 1010, 70, 70, 34);
+    place('plant-pot', 180, 940, 64, 64);
+    place('plant-pot', width - 180, 940, 64, 64);
+  } else {
+    place('bench', 433 * s, 428 * s, 172, 90, 45);
+  }
   // Two fixed hair-dryer stands, mirrored so each team has one on its side.
   const dryers = [
     { x: 356 * s, y: 703 * s },
@@ -471,7 +510,7 @@ function bathroom(size: ArenaMap['size']): ArenaMap {
     [384, 562, 304, 154],
     [1200 - 309 / s, 72 + 176 / s, 391, 144],
     [898, 713, 422, 195],
-    [300, 255, 320, 136],
+    [300, 290, 320, 136],
     [491, 760, 310, 147],
   ].map(([x, y, w, h]) => ({ x: x * s, y: y * s, w: w * matScale, h: h * matScale }));
   return {
@@ -491,6 +530,7 @@ function bathroom(size: ArenaMap['size']): ArenaMap {
         { x: width - 283, y: 224 },
       ],
       dryers,
+      shower,
     },
   };
 }
@@ -1178,6 +1218,9 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
   const cx = width / 2;
   const obstacles = outerWalls(width, height, true, TREEHOUSE_WALL_FRACTION);
   const canopyZ = medium ? 166 : 162;
+  // Mossy park boulders are only ~50 tall (the lantern post on top is a thin prop): cans & springs
+  // lobbed down from the canopy fly over them instead of bonking an invisible wall
+  const BOULDER_LANTERN_TOP = 56;
 
   function placeRect(
     prop: string,
@@ -1187,7 +1230,7 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     h: number,
     kind: RectObstacle['kind'],
     top?: number,
-    opts?: { trampolineOnly?: boolean; passUnder?: boolean; angle?: number }
+    opts?: { trampolineOnly?: boolean; passUnder?: boolean; angle?: number; solidHeight?: number }
   ) {
     obstacles.push({
       prop,
@@ -1201,6 +1244,7 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
       trampolineOnly: opts?.trampolineOnly,
       passUnder: opts?.passUnder,
       angle: opts?.angle,
+      solidHeight: opts?.solidHeight,
     });
   }
 
@@ -1288,14 +1332,14 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     });
 
     // 5. Eight Perimeter Edge Sky Bridges hugging the outer border (zero obstruction over central meadow!)
-    placeBridge('bridge-n-west', { x: 120, y: 122 }, { x: 480, y: 122 }, 56, 'rope');
-    placeBridge('bridge-n-east', { x: width - 480, y: 122 }, { x: width - 120, y: 122 }, 56, 'rope');
-    placeBridge('bridge-w-north', { x: 80, y: 162 }, { x: 80, y: 382 }, 56, 'rope');
-    placeBridge('bridge-e-north', { x: width - 80, y: 162 }, { x: width - 80, y: 382 }, 56, 'rope');
-    placeBridge('bridge-w-south', { x: 80, y: 518 }, { x: 80, y: 786 }, 56, 'vine');
-    placeBridge('bridge-e-south', { x: width - 80, y: 518 }, { x: width - 80, y: 786 }, 56, 'vine');
-    placeBridge('bridge-s-west', { x: 118, y: 824 }, { x: 494, y: 824 }, 54, 'vine');
-    placeBridge('bridge-s-east', { x: width - 494, y: 824 }, { x: width - 118, y: 824 }, 54, 'vine');
+    placeBridge('bridge-n-west', { x: 120, y: 122 }, { x: 480, y: 122 }, 80, 'rope');
+    placeBridge('bridge-n-east', { x: width - 480, y: 122 }, { x: width - 120, y: 122 }, 80, 'rope');
+    placeBridge('bridge-w-north', { x: 80, y: 162 }, { x: 80, y: 382 }, 80, 'rope');
+    placeBridge('bridge-e-north', { x: width - 80, y: 162 }, { x: width - 80, y: 382 }, 80, 'rope');
+    placeBridge('bridge-w-south', { x: 80, y: 518 }, { x: 80, y: 786 }, 80, 'vine');
+    placeBridge('bridge-e-south', { x: width - 80, y: 518 }, { x: width - 80, y: 786 }, 80, 'vine');
+    placeBridge('bridge-s-west', { x: 118, y: 824 }, { x: 494, y: 824 }, 78, 'vine');
+    placeBridge('bridge-s-east', { x: width - 494, y: 824 }, { x: width - 118, y: 824 }, 78, 'vine');
 
     // 6. Tier-2 Seesaw Slam Stumps + Tier-1 Stepping Stumps in the wide-open central meadow
     placeRect('stump-tier2', 444, 404, 86, 92, 'crate', 84);
@@ -1307,9 +1351,9 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     placeRect('fallen-log', cx - 80, 632, 160, 58, 'crate', 36);
     placeEllipse('moss-stump', 318, 276, 74, 74, 36);
     placeEllipse('moss-stump', width - 318, 276, 74, 74, 36);
-    placeRect('park-boulder', cx - 31, 266, 62, 56, 'pillar');
-    placeRect('park-boulder', 254, 622, 60, 56, 'pillar');
-    placeRect('park-boulder', width - 254 - 60, 622, 60, 56, 'pillar');
+    placeRect('park-boulder', cx - 31, 266, 62, 56, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    placeRect('park-boulder', 254, 622, 60, 56, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    placeRect('park-boulder', width - 254 - 60, 622, 60, 56, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
   } else {
     // --- MEDIUM TREEHOUSE PARK (~1697 x 1273) — Grand Perimeter Treetop Canopy Ring! ---
     // 1. North Grand Treehouse
@@ -1339,14 +1383,14 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     });
 
     // 5. Eight Perimeter Edge Sky Bridges
-    placeBridge('bridge-n-west', { x: 142, y: 150 }, { x: cx - 170, y: 150 }, 64, 'rope');
-    placeBridge('bridge-n-east', { x: cx + 170, y: 150 }, { x: width - 142, y: 150 }, 64, 'rope');
-    placeBridge('bridge-w-north', { x: 94, y: 196 }, { x: 94, y: 534 }, 64, 'rope');
-    placeBridge('bridge-e-north', { x: width - 94, y: 196 }, { x: width - 94, y: 534 }, 64, 'rope');
-    placeBridge('bridge-w-south', { x: 94, y: 730 }, { x: 94, y: height - 134 }, 64, 'vine');
-    placeBridge('bridge-e-south', { x: width - 94, y: 730 }, { x: width - 94, y: height - 134 }, 64, 'vine');
-    placeBridge('bridge-s-west', { x: 140, y: height - 88 }, { x: cx - 152, y: height - 88 }, 60, 'vine');
-    placeBridge('bridge-s-east', { x: cx + 152, y: height - 88 }, { x: width - 140, y: height - 88 }, 60, 'vine');
+    placeBridge('bridge-n-west', { x: 142, y: 150 }, { x: cx - 170, y: 150 }, 88, 'rope');
+    placeBridge('bridge-n-east', { x: cx + 170, y: 150 }, { x: width - 142, y: 150 }, 88, 'rope');
+    placeBridge('bridge-w-north', { x: 94, y: 196 }, { x: 94, y: 534 }, 88, 'rope');
+    placeBridge('bridge-e-north', { x: width - 94, y: 196 }, { x: width - 94, y: 534 }, 88, 'rope');
+    placeBridge('bridge-w-south', { x: 94, y: 730 }, { x: 94, y: height - 134 }, 88, 'vine');
+    placeBridge('bridge-e-south', { x: width - 94, y: 730 }, { x: width - 94, y: height - 134 }, 88, 'vine');
+    placeBridge('bridge-s-west', { x: 140, y: height - 88 }, { x: cx - 152, y: height - 88 }, 84, 'vine');
+    placeBridge('bridge-s-east', { x: cx + 152, y: height - 88 }, { x: width - 140, y: height - 88 }, 84, 'vine');
 
     // 6. Tier-2 Seesaw Slam Stumps + Tier-1 Stepping Stumps
     placeRect('stump-tier2', 562, 580, 98, 104, 'crate', 86);
@@ -1360,10 +1404,10 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     placeEllipse('moss-stump', width - 422, 396, 84, 84, 38);
     placeEllipse('moss-stump', 316, 912, 84, 84, 38);
     placeEllipse('moss-stump', width - 316, 912, 84, 84, 38);
-    placeRect('park-boulder', cx - 229, 360, 66, 62, 'pillar');
-    placeRect('park-boulder', cx + 163, 360, 66, 62, 'pillar');
-    placeRect('park-boulder', 476, 956, 66, 62, 'pillar');
-    placeRect('park-boulder', width - 476 - 66, 956, 66, 62, 'pillar');
+    placeRect('park-boulder', cx - 229, 360, 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    placeRect('park-boulder', cx + 163, 360, 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    placeRect('park-boulder', 476, 956, 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
+    placeRect('park-boulder', width - 476 - 66, 956, 66, 62, 'pillar', undefined, { solidHeight: BOULDER_LANTERN_TOP });
   }
 
   const seesaws: NonNullable<ArenaMap['treehouse']>['seesaws'] = !medium
