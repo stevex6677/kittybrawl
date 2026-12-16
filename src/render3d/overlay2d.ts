@@ -4,7 +4,7 @@ import { WATERPARK } from '../waterpark';
 import { ladderNear, sampleSeesawArc } from '../treehouse';
 import { atPlateRack, heldDish, itemImpactRadius, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, getElevationRangeMult, outsideArena } from '../arena';
-import { ENERGY_PENALTY_START_FRAC, GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY } from '../engine';
+import { ENERGY_PENALTY_START_FRAC, GameEngine, SPRING_CRUISE_HEIGHT, SPRING_MAX_CARRY, throwCharge } from '../engine';
 import { BREEDS } from '../render/cat';
 import { getSideColor } from '../ui/players';
 import { View } from '../render/view';
@@ -684,14 +684,16 @@ export class Overlay2DHud {
           null
         );
         if (pd) {
-          // Off to the far side of the puddle so it doesn't cover Maki
+          // Off to the side/rear of the puddle so it doesn't cover Maki
           const dx = pd.pos.x - p.pos.x;
           const dy = pd.pos.y - p.pos.y;
-          const len = Math.max(1, Math.hypot(dx, dy));
+          const dist = Math.hypot(dx, dy);
+          const dirX = dist >= 1 ? dx / dist : -Math.cos(p.facingAngle);
+          const dirY = dist >= 1 ? dy / dist : -Math.sin(p.facingAngle);
           this.pushComicText({
-            worldX: pd.pos.x + (dx / len) * 26,
+            worldX: pd.pos.x + dirX * 26,
             worldY: pd.z + 8,
-            worldZ: pd.pos.y + (dy / len) * 26,
+            worldZ: pd.pos.y + dirY * 26,
             vx: (Math.random() - 0.5) * 16,
             text: this.pick(PEE_WORDS),
             color: PEE_TEXT_COLOR,
@@ -702,14 +704,18 @@ export class Overlay2DHud {
       }
       this.lastPeeCount[p.id] = p.peeCount;
 
-      // Pee damage, batched into readable chunks
+      // Pee damage, batched into readable per-second chunks (matches scarePeeDps, e.g. -6/s)
       const peeLost = Math.max(0, p.peeDamageTotal - this.prevPeeDamage[p.id]);
       this.prevPeeDamage[p.id] = p.peeDamageTotal;
       this.peeDamageAccum[p.id] += peeLost;
-      const soaking = p.peeSoakTimer > 0;
-      if (this.peeDamageAccum[p.id] >= 3 || (!soaking && this.peeDamageAccum[p.id] >= 0.5)) {
+      const soaking = p.peeSoakTimer > 0 && p.hp > 0;
+      const peeChunk = Math.max(1, engine.config.scarePeeDps);
+      const hitChunk = this.peeDamageAccum[p.id] >= peeChunk - 1e-4;
+      if (hitChunk || (!soaking && this.peeDamageAccum[p.id] >= 0.5)) {
         const shown = Math.max(1, Math.round(this.peeDamageAccum[p.id]));
-        this.peeDamageAccum[p.id] = 0;
+        this.peeDamageAccum[p.id] = hitChunk
+          ? Math.max(0, this.peeDamageAccum[p.id] - shown)
+          : 0;
         this.texts.push({
           worldX: p.pos.x + (Math.random() - 0.5) * 18,
           worldY: p.z + 52,
@@ -1311,10 +1317,13 @@ export class Overlay2DHud {
     ctx.lineWidth = 5 * unit;
     ctx.stroke();
     const rangeMult = getElevationRangeMult(p.z);
+    const charge = throwCharge(p);
+    const fullCharge = charge >= 0.99;
     ctx.strokeStyle = !heldDish(p) && p.dartCooldownTimer > 0
       ? '#94a3b8'
+      : fullCharge ? '#ffbe3b'
       : rangeMult >= 1.32 ? '#67e8f9' : rangeMult > 1.06 ? '#b8f7c8' : '#fff4ad';
-    ctx.lineWidth = 2.5 * unit;
+    ctx.lineWidth = (2.5 + charge * 1.1) * unit;
     ctx.stroke();
     const landing = path[path.length - 1];
     if (landing.groundBurst && p.kitchenItem?.kind !== 'can') {
@@ -1343,11 +1352,19 @@ export class Overlay2DHud {
     ctx.setLineDash([]);
     for (let i = heldDish(p) ? points.length - 1 : 1; i < points.length; i++) {
       const end = i === points.length - 1;
+      const r = (end ? 7 + charge * 2 : 4) * unit;
       ctx.beginPath();
-      ctx.arc(points[i].x, points[i].y, (end ? 7 : 4) * unit, 0, Math.PI * 2);
+      ctx.arc(points[i].x, points[i].y, r, 0, Math.PI * 2);
       ctx.fillStyle = end ? 'rgba(14,20,35,0.55)' : p.color;
       ctx.fill();
       ctx.stroke();
+      if (end && charge > 0) {
+        ctx.beginPath();
+        ctx.arc(points[i].x, points[i].y, r + 2.5 * unit, -Math.PI / 2, Math.PI * (2 * charge - 0.5));
+        ctx.strokeStyle = fullCharge ? '#ffffff' : '#ffbe3b';
+        ctx.lineWidth = 2.4 * unit;
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }

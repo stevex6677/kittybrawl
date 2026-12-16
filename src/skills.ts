@@ -148,19 +148,17 @@ export const SCARE_PEE = {
   /** Puddle grows from nothing to full size over the stream */
   puddleGrowTime: 0.6,
   /** Puddle shrinks away over its last seconds */
-  dryTime: 2.2,
+  dryTime: 2,
   /** Bladder refill: minimum gap between two pees (multi-hit attacks make one puddle) */
   refillTime: 0.7,
-  /** Oldest puddle dries early beyond this many per cat */
-  maxPuddles: 6,
-  /** Puddle center lands this far behind Maki (px) */
-  rearOffset: 20,
+  /** Puddle center offset behind Maki (px); 0 = centered directly beneath Maki */
+  rearOffset: 0,
   /** Opponent counts as "in" a puddle if its center is within radius + this fraction of its body */
   bodyOverlap: 0.5,
   /** Height band (px) above the puddle surface where paws still touch it */
   heightTolerance: 14,
-  /** Movement speed multiplier while standing in pee (slippery, soggy paws) */
-  soakSlow: 0.85,
+  /** Movement speed multiplier while standing in pee (30% slow: slippery, soggy paws) */
+  soakSlow: 0.7,
   /** Visible "ow, gross" pulse (flash + droplets) every this many seconds in a puddle */
   stingInterval: 0.5,
   /** Activation startle on cast (seconds of the big jump) */

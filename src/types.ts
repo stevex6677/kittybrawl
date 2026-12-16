@@ -461,6 +461,8 @@ export interface KitchenItem {
   z: number;
   state: 'ready' | 'held' | 'windup' | 'air' | 'broken' | 'opened';
   precision: boolean;
+  /** 0..1 throw charge level for held tosses (extends throw range). */
+  charge?: number;
   homingTurnedRad: number;
   groundBurst: boolean;
   speed: number;
@@ -959,7 +961,11 @@ export interface DartProjectile {
   /** Cumulative mid-flight homing angle applied so far (radians) */
   homingTurnedRad: number;
   precision: boolean;
+  /** 0..1 throw charge level for held throws (extends range & boosts Toy Spring homing). */
+  charge?: number;
   powerShot?: boolean;
+  /** True for Bubble Bathroom water gun jets. */
+  waterJet?: boolean;
   /** True for hand-packed Snowy Backyard snowballs (no bounce, splat into snow particles). */
   snowball?: boolean;
   /** True for Water Park kayak-mounted high-pressure water gun jets. */

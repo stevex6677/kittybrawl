@@ -23,7 +23,7 @@ export const BATH = {
   },
   recoilTime: 0.24,
   shotCooldownScale: 0.5,
-  jetSpeedScale: 1.35,
+  jetSpeedScale: 1.125,
   jetLift: 55,
   jetSettleDistance: 210,
   tapBuffer: 0.09,

@@ -428,6 +428,16 @@ export class PlushCat3D {
   private confusedSmooth = 0;
   private huntSmooth = 0;
   private gunBlend = 0;
+  private aimSmooth = 0;
+  private actionTwistSmooth = 0;
+  private actionRollSmooth = 0;
+  private actionPitchSmooth = 0;
+  private lungeSmooth = 0;
+  private strikeSmooth = 0;
+  private throwBlendSmooth = 0;
+  private readonly rigGroupPos = new THREE.Vector3();
+  private readonly rigGroupRot = new THREE.Vector3();
+  private rigGroupInited = false;
   private activeGlbRig: QuadrupedGlbRig | null = null;
   private idleSettleTimer = 0.2;
   private currentSitAmount = 1;
@@ -1451,6 +1461,16 @@ export class PlushCat3D {
     this.confusedSmooth = 0;
     this.huntSmooth = 0;
     this.gunBlend = 0;
+    this.aimSmooth = 0;
+    this.actionTwistSmooth = 0;
+    this.actionRollSmooth = 0;
+    this.actionPitchSmooth = 0;
+    this.lungeSmooth = 0;
+    this.strikeSmooth = 0;
+    this.throwBlendSmooth = 0;
+    this.rigGroupPos.set(0, 0, 0);
+    this.rigGroupRot.set(0, 0, 0);
+    this.rigGroupInited = false;
     this.idleSettleTimer = 0.2;
     this.sitSpring.reset(1);
     this.koProgress = 0;
@@ -1781,15 +1801,23 @@ export class PlushCat3D {
       this.throwTimer = 0;
     }
 
-    // Hold the wind-up just before the paw swings forward.
-    const aimPose = alive && !p.bath && !inKayak && !p.kitchenItem && !this.scratchActive && p.springHoldTime >= SPRING_AIM_DELAY
+    // Hold the wind-up just before the paw swings forward; decay smoothly if aim is cancelled.
+    const rawAimPose = alive && !p.bath && !inKayak && !p.kitchenItem && !this.scratchActive && !this.throwActive && p.springHoldTime >= SPRING_AIM_DELAY && Boolean(p.springAim)
       ? clamp01((p.springHoldTime - SPRING_AIM_DELAY) / 0.09) : 0;
+    if (!alive || this.scratchActive || this.throwActive || inKayak || p.bath || p.kitchenItem) {
+      this.aimSmooth = 0;
+    } else if (rawAimPose === 0 && this.aimSmooth > 0) {
+      this.aimSmooth = Math.max(0, this.aimSmooth - animSimDt / 0.12);
+    } else {
+      this.aimSmooth = rawAimPose;
+    }
+    const aimPose = this.aimSmooth;
     const finishingToss = alive && !inKayak && p.itemFollowThrough > 0 && !p.skillActive &&
-      !this.scratchActive && !this.throwActive && aimPose === 0 && !p.isEating && !p.isHealing &&
+      !this.scratchActive && !this.throwActive && aimPose <= 0.005 && !p.isEating && !p.isHealing &&
       p.bunnyGrabbedBy === null && p.laserHookedBy === null;
     const throwU = finishingToss
       ? 0.48 + 0.52 * (1 - p.itemFollowThrough / TOSS_RECOVERY)
-      : aimPose > 0 ? aimPose * 0.15 :
+      : aimPose > 0.005 ? aimPose * 0.15 :
       this.throwActive && !this.scratchActive ? clamp01(this.throwTimer / THROW_DURATION) : null;
 
     // Smoothly blend into/out of treat-licking crouch pose and Healing Pack self-grooming pose
@@ -1826,7 +1854,7 @@ export class PlushCat3D {
     const peeT = alive ? p.peeTimer : 99;
     const castT = p.skillActive === 'scare-pee' ? p.skillTimer : 99;
     const scareJolt =
-      castT < SCARE_PEE.castStartle
+      castT < SCARE_PEE.castStartle && peeT >= SCARE_PEE.poseDuration
         ? Math.sin((castT / SCARE_PEE.castStartle) * Math.PI)
         : 0;
     const pb = peeBeats(peeT);
@@ -1911,7 +1939,8 @@ export class PlushCat3D {
       this.idleSettleTimer = 1;
     } else if (
       healingAlly || isMoving || loaf > 0.15 || eat > 0.08 || isJumping || (vomit > 0.05 && !vomitSeated) || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
-      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || carryActive || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05
+      yowlT >= 0 || heaterPlaceT >= 0 || rampaging || carryActive || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05 ||
+      this.scratchActive || this.throwActive || aimPose > 0.05 || finishingToss
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -1941,7 +1970,9 @@ export class PlushCat3D {
           !bunnyGrabbed &&
           this.idleSettleTimer >= 0.06)) &&
       !this.scratchActive &&
-      !this.throwActive;
+      !this.throwActive &&
+      aimPose <= 0.05 &&
+      !finishingToss;
 
     // Snappy push-off when starting to move (~0.17s); cozy plush haunch settle when sitting (~0.27s)
     if (wantsToSit) {
@@ -2009,10 +2040,20 @@ export class PlushCat3D {
         baseS * squashXZ
       );
 
+      const koDecay = 1 - Math.exp(-animSimDt * 14);
+      this.actionTwistSmooth *= 1 - koDecay;
+      this.actionRollSmooth *= 1 - koDecay;
+      this.actionPitchSmooth *= 1 - koDecay;
+      this.lungeSmooth *= 1 - koDecay;
+      this.strikeSmooth *= 1 - koDecay;
+      this.throwBlendSmooth *= 1 - koDecay;
+      this.rigGroupPos.multiplyScalar(1 - koDecay);
+      this.rigGroupRot.multiplyScalar(1 - koDecay);
+
       if (activeGlbRig) {
         this.roombaProp.root.visible = false;
-        activeGlbRig.group.position.set(0, 0, 0);
-        activeGlbRig.group.rotation.set(0, 0, 0);
+        activeGlbRig.group.position.copy(this.rigGroupPos);
+        activeGlbRig.group.rotation.set(this.rigGroupRot.x, this.rigGroupRot.y, this.rigGroupRot.z);
         activeGlbRig.update({
           alive: false,
           koProgress: k,
@@ -2221,12 +2262,12 @@ export class PlushCat3D {
       // -----------------------------------------------------------------------
       // Biomechanical Cat-Scratch & Toy-Spring Pitcher Throw Torso Dynamics
       // -----------------------------------------------------------------------
-      let actionTwistY = 0;
-      let actionRollX = 0;
-      let actionPitchZ = 0;
-      let lungeForward = 0;
-      let strikeIntensity = 0;
-      let throwBlend = 0;
+      let targetActionTwistY = 0;
+      let targetActionRollX = 0;
+      let targetActionPitchZ = 0;
+      let targetLungeForward = 0;
+      let targetStrikeIntensity = 0;
+      let targetThrowBlend = 0;
 
       const sSide = this.scratchSide; // +1 = Right paw (+Z), -1 = Left paw (-Z)
       const tSide = this.throwSide;
@@ -2236,29 +2277,30 @@ export class PlushCat3D {
           // Phase 1: Snappy wind-up / Coil back & rear up on hind paws
           const w = clawScratchU / 0.14;
           const easeW = 1 - (1 - w) * (1 - w);
-          actionTwistY = -sSide * 0.44 * easeW;
-          actionRollX = -sSide * 0.18 * easeW;
-          actionPitchZ = 0.25 * easeW;
-          lungeForward = -2.4 * easeW;
-          strikeIntensity = easeW * 0.55;
+          targetActionTwistY = -sSide * 0.44 * easeW;
+          targetActionRollX = -sSide * 0.18 * easeW;
+          targetActionPitchZ = 0.25 * easeW;
+          targetLungeForward = -2.4 * easeW;
+          targetStrikeIntensity = easeW * 0.55;
         } else if (clawScratchU < 0.62) {
           // Phase 2: Explosive forward lunge + violent shoulder whip & claw rake!
           const r = (clawScratchU - 0.14) / 0.48;
           const whip = 1 - Math.pow(1 - r, 2.6);
-          actionTwistY = THREE.MathUtils.lerp(-sSide * 0.44, sSide * 0.56, whip);
-          actionRollX = THREE.MathUtils.lerp(-sSide * 0.18, sSide * 0.22, whip);
-          actionPitchZ = THREE.MathUtils.lerp(0.25, -0.18, whip);
-          lungeForward = THREE.MathUtils.lerp(-2.4, 7.4, Math.sin(r * Math.PI * 0.82));
-          strikeIntensity = 1.0;
+          targetActionTwistY = THREE.MathUtils.lerp(-sSide * 0.44, sSide * 0.56, whip);
+          targetActionRollX = THREE.MathUtils.lerp(-sSide * 0.18, sSide * 0.22, whip);
+          targetActionPitchZ = THREE.MathUtils.lerp(0.25, -0.18, whip);
+          targetLungeForward = THREE.MathUtils.lerp(-2.4, 7.4, Math.sin(r * Math.PI * 0.82));
+          targetStrikeIntensity = 1.0;
         } else {
           // Phase 3: Follow-through & smooth recovery
           const rec = (clawScratchU - 0.62) / 0.38;
           const easeOut = 1 - rec * rec;
-          actionTwistY = sSide * 0.56 * easeOut;
-          actionRollX = sSide * 0.22 * easeOut;
-          actionPitchZ = -0.18 * easeOut;
-          lungeForward = 4.2 * easeOut;
-          strikeIntensity = easeOut;
+          const phase2EndLunge = THREE.MathUtils.lerp(-2.4, 7.4, Math.sin(Math.PI * 0.82));
+          targetActionTwistY = sSide * 0.56 * easeOut;
+          targetActionRollX = sSide * 0.22 * easeOut;
+          targetActionPitchZ = -0.18 * easeOut;
+          targetLungeForward = phase2EndLunge * easeOut;
+          targetStrikeIntensity = easeOut;
         }
       } else if (throwU !== null) {
         // Athletic 3-phase pitcher throw for the coiled Toy Spring!
@@ -2266,31 +2308,49 @@ export class PlushCat3D {
           // Phase 1: Quick pitcher wind-up coil
           const w = throwU / 0.15;
           const easeW = Math.sin(w * Math.PI * 0.5);
-          actionTwistY = -tSide * 0.42 * easeW;
-          actionRollX = -tSide * 0.14 * easeW;
-          actionPitchZ = 0.22 * easeW;
-          lungeForward = -2.0 * easeW;
-          throwBlend = easeW;
+          targetActionTwistY = -tSide * 0.42 * easeW;
+          targetActionRollX = -tSide * 0.14 * easeW;
+          targetActionPitchZ = 0.22 * easeW;
+          targetLungeForward = -2.0 * easeW;
+          targetThrowBlend = easeW;
         } else if (throwU < 0.56) {
           // Phase 2: Forward chest drive & overhand/three-quarter spring fling!
           const r = (throwU - 0.15) / 0.41;
           const whip = 1 - Math.pow(1 - r, 2.8);
-          actionTwistY = THREE.MathUtils.lerp(-tSide * 0.42, tSide * 0.48, whip);
-          actionRollX = THREE.MathUtils.lerp(-tSide * 0.14, tSide * 0.18, whip);
-          actionPitchZ = THREE.MathUtils.lerp(0.22, -0.17, whip);
-          lungeForward = THREE.MathUtils.lerp(-2.0, 6.2, Math.sin(r * Math.PI * 0.84));
-          throwBlend = 1.0;
+          targetActionTwistY = THREE.MathUtils.lerp(-tSide * 0.42, tSide * 0.48, whip);
+          targetActionRollX = THREE.MathUtils.lerp(-tSide * 0.14, tSide * 0.18, whip);
+          targetActionPitchZ = THREE.MathUtils.lerp(0.22, -0.17, whip);
+          targetLungeForward = THREE.MathUtils.lerp(-2.0, 6.2, Math.sin(r * Math.PI * 0.84));
+          targetThrowBlend = 1.0;
         } else {
           // Phase 3: Pitcher follow-through & smooth settle back to walk or sit
           const rec = (throwU - 0.56) / 0.44;
           const easeOut = Math.cos(rec * Math.PI * 0.5);
-          actionTwistY = tSide * 0.48 * easeOut;
-          actionRollX = tSide * 0.18 * easeOut;
-          actionPitchZ = -0.17 * easeOut;
-          lungeForward = 3.8 * easeOut;
-          throwBlend = easeOut;
+          const phase2EndLunge = THREE.MathUtils.lerp(-2.0, 6.2, Math.sin(Math.PI * 0.84));
+          targetActionTwistY = tSide * 0.48 * easeOut;
+          targetActionRollX = tSide * 0.18 * easeOut;
+          targetActionPitchZ = -0.17 * easeOut;
+          targetLungeForward = phase2EndLunge * easeOut;
+          targetThrowBlend = easeOut;
         }
       }
+
+      // Smooth torso dynamics so entering, cancelling, or interrupting any action never snaps poseRoot
+      const actActive = clawScratchU !== null || throwU !== null;
+      const actAlpha = 1 - Math.exp(-animSimDt * (actActive ? 26 : 16));
+      this.actionTwistSmooth += (targetActionTwistY - this.actionTwistSmooth) * actAlpha;
+      this.actionRollSmooth += (targetActionRollX - this.actionRollSmooth) * actAlpha;
+      this.actionPitchSmooth += (targetActionPitchZ - this.actionPitchSmooth) * actAlpha;
+      this.lungeSmooth += (targetLungeForward - this.lungeSmooth) * actAlpha;
+      this.strikeSmooth += (targetStrikeIntensity - this.strikeSmooth) * actAlpha;
+      this.throwBlendSmooth += (targetThrowBlend - this.throwBlendSmooth) * actAlpha;
+
+      const actionTwistY = this.actionTwistSmooth;
+      const actionRollX = this.actionRollSmooth;
+      const actionPitchZ = this.actionPitchSmooth;
+      const lungeForward = this.lungeSmooth;
+      const strikeIntensity = this.strikeSmooth;
+      const throwBlend = this.throwBlendSmooth;
 
       // Smoothly lean out of the upright sit when lunging to scratch, pitching a spring, licking a treat, or jumping
       const sit =
@@ -3238,6 +3298,12 @@ export class PlushCat3D {
       }
 
       if (activeGlbRig) {
+        let rigTx = 0;
+        let rigTy = 0;
+        let rigTz = 0;
+        let rigRx = 0;
+        let rigRy = 0;
+        let rigRz = 0;
         if (ridingRoomba) {
           const deckLift = rmb.mounted * ROOMBA_RIDE.deckHeightLocal + rmb.hopArc * 13.5;
           // Center the seated Momo rig (haunches behind the root, paws just ahead) on the deck.
@@ -3246,40 +3312,50 @@ export class PlushCat3D {
             p.roombaBumpAge >= 0 && p.roombaBumpAge < 0.25
               ? Math.sin((p.roombaBumpAge / 0.25) * Math.PI) * 0.09
               : 0;
-          activeGlbRig.group.position.set(deckShiftX, deckLift, 0);
-          activeGlbRig.group.rotation.set(
-            THREE.MathUtils.clamp(turnLean, -1, 1) * 0.065 * rmb.mounted,
-            0,
-            bumpJolt
-          );
+          rigTx = deckShiftX;
+          rigTy = deckLift;
+          rigRx = THREE.MathUtils.clamp(turnLean, -1, 1) * 0.065 * rmb.mounted;
+          rigRz = bumpJolt;
         } else if (climbingVine) {
           // Nose-up climbing pose on the vine ladder, paws pulling hand over hand
           const ph = time * 9 + p.id;
-          activeGlbRig.group.position.set(-6, 4 + Math.abs(Math.sin(ph)) * 1.5, 0);
-          activeGlbRig.group.rotation.set(Math.sin(ph) * 0.05, 0, 1.15);
+          rigTx = -6;
+          rigTy = 4 + Math.abs(Math.sin(ph)) * 1.5;
+          rigRx = Math.sin(ph) * 0.05;
+          rigRz = 1.15;
         } else if (packingSnow && p.snowBackyard) {
           const ph = p.snowBackyard.packPhase;
-          activeGlbRig.group.position.set(0, -1.4 + Math.abs(Math.sin(ph)) * 1.2, 0);
-          activeGlbRig.group.rotation.set(
-            Math.sin(ph * 0.5) * 0.07,
-            0,
-            -0.12 + Math.sin(ph) * 0.075
-          );
+          rigTy = -1.4 + Math.abs(Math.sin(ph)) * 1.2;
+          rigRx = Math.sin(ph * 0.5) * 0.07;
+          rigRz = -0.12 + Math.sin(ph) * 0.075;
         } else if (p.snowBackyard?.chilled) {
           // Subtle chilly shiver when taking snow cold damage
-          activeGlbRig.group.position.set(0, 0, Math.sin(time * 48 + p.id * 2.1) * 0.65);
-          activeGlbRig.group.rotation.set(0, 0, Math.sin(time * 38 + p.id) * 0.025);
+          rigTz = Math.sin(time * 48 + p.id * 2.1) * 0.65;
+          rigRz = Math.sin(time * 38 + p.id) * 0.025;
         } else if (inKayak && kayak) {
           // Sit upright cleanly inside the kayak cockpit so shoulders, arms & paws gripping the paddle
           // rise clearly above the cockpit coaming rim; driver sits snugly back for wide arm room,
           // gunner leans forward right behind the bow water gun!
-          const seatShiftX = wp!.seat === 'driver' ? 1.4 : 5.2;
-          activeGlbRig.group.position.set(seatShiftX, 1.0, 0);
-          activeGlbRig.group.rotation.set(kayak.roll * 0.72, 0, kayak.pitch * 0.72);
-        } else {
-          activeGlbRig.group.position.set(0, 0, 0);
-          activeGlbRig.group.rotation.set(0, 0, 0);
+          rigTx = wp!.seat === 'driver' ? 1.4 : 5.2;
+          rigTy = 1.0;
+          rigRx = kayak.roll * 0.72;
+          rigRz = kayak.pitch * 0.72;
         }
+        if (!this.rigGroupInited) {
+          this.rigGroupPos.set(rigTx, rigTy, rigTz);
+          this.rigGroupRot.set(rigRx, rigRy, rigRz);
+          this.rigGroupInited = true;
+        } else {
+          const rigAlpha = 1 - Math.exp(-animSimDt * 18);
+          this.rigGroupPos.x += (rigTx - this.rigGroupPos.x) * rigAlpha;
+          this.rigGroupPos.y += (rigTy - this.rigGroupPos.y) * rigAlpha;
+          this.rigGroupPos.z += (rigTz - this.rigGroupPos.z) * rigAlpha;
+          this.rigGroupRot.x += (rigRx - this.rigGroupRot.x) * rigAlpha;
+          this.rigGroupRot.y += (rigRy - this.rigGroupRot.y) * rigAlpha;
+          this.rigGroupRot.z += (rigRz - this.rigGroupRot.z) * rigAlpha;
+        }
+        activeGlbRig.group.position.copy(this.rigGroupPos);
+        activeGlbRig.group.rotation.set(this.rigGroupRot.x, this.rigGroupRot.y, this.rigGroupRot.z);
         const rigSit = ridingRoomba
           ? rmb.mounted
           : inKayak
