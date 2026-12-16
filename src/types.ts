@@ -474,6 +474,8 @@ export interface KitchenItem {
   precision: boolean;
   /** 0..1 throw charge level for held tosses (extends throw range). */
   charge?: number;
+  /** Thrower's height at release; drives the high-ground damage bonus. */
+  launchZ?: number;
   homingTurnedRad: number;
   groundBurst: boolean;
   speed: number;

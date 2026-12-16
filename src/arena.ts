@@ -167,19 +167,33 @@ export function evalTunnelZ(tunnel: CatTunnel, t: number): number {
   return u * u * az + 2 * u * t * cz + t * t * bz;
 }
 
+const ELEVATION_FULL_BONUS_Z = 160;
+const ELEVATION_RANGE_BONUS_MAX = 0.3;
+const ELEVATION_DAMAGE_BONUS_MAX = 0.2;
+
+/** 0 on the floor -> 1 at the treehouse canopy (z 160+). */
+function elevationBonusFrac(z: number): number {
+  return z <= 5 ? 0 : Math.min(1, z / ELEVATION_FULL_BONUS_Z);
+}
+
 /**
  * Universal high-ground physics bonus across ALL arenas: standing on higher furniture
- * progressively extends Toy Spring & Cat Can throw range with a balanced +55% cap.
+ * extends Toy Spring / water / snowball / thrown-item range, capped at +30% so a perch is an
+ * edge, not a map-wide sniper nest.
  *   Floor (z = 0)             : 1.00x (480px)
- *   Coffee Table / Tier 1 (46): ~1.13x (+13%, 545px)
- *   Kitchen Counters (68)     : ~1.20x (+20%, 576px)
- *   Tier 2 Castle / Loft (94) : ~1.28x (+28%, 612px)
- *   Tier 3 Cat Tree Top (140) : ~1.41x (+41%, 677px)
- *   Sky Tower / Fridge (192)  :  1.55x (+55%, 744px)
+ *   Bed / Coffee Table (46)   : ~1.09x
+ *   Dining Table (58)         : ~1.11x
+ *   Cat Tree Mid / Loft (94)  : ~1.18x
+ *   Cat Tree Top (140)        : ~1.26x
+ *   Treehouse Canopy (160+)   :  1.30x (624px)
  */
 export function getElevationRangeMult(z: number): number {
-  if (z <= 5) return 1;
-  return 1 + Math.min(0.55, (z / 188) * 0.55);
+  return 1 + ELEVATION_RANGE_BONUS_MAX * elevationBonusFrac(z);
+}
+
+/** High-ground damage bonus for shots and throws released from a perch (same ramp, capped at +20%). */
+export function getElevationDamageMult(z: number): number {
+  return 1 + ELEVATION_DAMAGE_BONUS_MAX * elevationBonusFrac(z);
 }
 
 /** Evaluates the unit forward tangent (from mouth A toward mouth B) at t in [0..1]. */

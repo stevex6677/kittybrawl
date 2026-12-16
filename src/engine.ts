@@ -72,6 +72,7 @@ import {
   evalTunnelPos,
   evalTunnelTangent,
   evalTunnelZ,
+  getElevationDamageMult,
   getElevationRangeMult,
   onFootprint,
   outsideArena,
@@ -5389,11 +5390,12 @@ export class GameEngine {
         return { angle: aim.angle, range, targetDistance: along, targetHeight: aim.targetZ - SPRING_CRUISE_HEIGHT };
       }
     }
-    // No target: a Cat Can lobbed from a high perch arcs down onto whatever is below the end of the
-    // throw (and stays inside the arena) instead of sailing flat at perch height clean out of the map.
+    // No target: anything lobbed from a high perch (can, plate, bowl, pillow) arcs down onto whatever
+    // is below the end of the throw (and stays inside the arena) instead of sailing flat at perch
+    // height and then falling far past its range.
     let targetDistance = range;
     let targetHeight = p.z;
-    if (kind === 'can' && p.z > 20) {
+    if (p.z > 20) {
       const dirX = Math.cos(aim.angle);
       const dirY = Math.sin(aim.angle);
       const margin = WALL_THICKNESS + 30;
@@ -5402,7 +5404,8 @@ export class GameEngine {
       targetDistance = Math.max(40, Math.min(range, edgeX, edgeY));
       const landing = { x: p.pos.x + dirX * targetDistance, y: p.pos.y + dirY * targetDistance };
       const ground = getJumpableSurfaceAt(this.arena, landing, 0, p.z + 6);
-      if (ground < p.z - 10) targetHeight = ground;
+      // launchItem aims 27 above targetHeight (cat-body height); with no cat there, aim at the floor itself.
+      if (ground < p.z - 10) targetHeight = ground - 20;
     }
     return { angle: aim.angle, range, targetHeight, targetDistance };
   }
@@ -5554,7 +5557,8 @@ export class GameEngine {
       const damage =
         this.getPlayerStats(owner).springDamage *
         (pillow ? PILLOW_THROW_DAMAGE_MULT : isCan ? CAN_DAMAGE_MULT : DISH_DAMAGE_MULT) *
-        this.getEffectiveStatScale(owner);
+        this.getEffectiveStatScale(owner) *
+        getElevationDamageMult(item.launchZ ?? 0);
       const directHitPlayers = new Set<number>();
       const directHitClones = new Set<number>();
       const impact = flyKitchenItem(this.arena, item, flightTime, (pos, z) => {
@@ -6435,7 +6439,8 @@ export class GameEngine {
         waterJet: water ? true : undefined,
         snowball: snow || undefined,
         maxRange: range,
-        damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker) * damageScale,
+        damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker) * damageScale *
+          getElevationDamageMult(attacker.z),
         radius: DART_RADIUS * (powerShot ? BATH.power.width : snow ? 1.15 : 1),
         bouncesLeft: water || snow ? 0 : Math.max(0, Math.round(this.config.dartBounces)),
         hasBounced: false,

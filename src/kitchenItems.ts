@@ -304,6 +304,7 @@ function launchItem(item: KitchenItem, p: PlayerState, aim: DishAim | null) {
   item.state = 'air';
   item.age = item.homingTurnedRad = 0;
   item.pos = { ...p.pos };
+  item.launchZ = p.z;
   item.z = p.z + 36;
   if (!aim) {
     item.speed = 205;
