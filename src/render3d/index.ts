@@ -20,6 +20,7 @@ import { ShadowClones3D } from './shadowClones3d';
 import { ZoomiesYowl3D } from './zoomiesYowl3d';
 import { SpaceHeater3D } from './spaceHeater3d';
 import { Roomba3D } from './roomba3d';
+import { ReviveAura3D } from './reviveAura3d';
 import { Overlay2DHud } from './overlay2d';
 import {
   IRenderer3D,
@@ -63,6 +64,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly spaceHeaters: SpaceHeater3D;
   private readonly shadowClones: ShadowClones3D;
   private readonly roombaVfx: Roomba3D;
+  private readonly reviveAuras: ReviveAura3D;
   private readonly ambientMotes: GpuAmbientMotes3D;
   private readonly overlay: Overlay2DHud;
 
@@ -175,6 +177,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.roombaVfx = new Roomba3D();
     this.scene.add(this.roombaVfx.root);
 
+    this.reviveAuras = new ReviveAura3D();
+    this.scene.add(this.reviveAuras.root);
+
     this.applyQualityPreset(this.quality);
     this.syncFromEngine(initialEngine);
     this.spaceHeaters.prewarm(this.renderer, this.cameraRig.camera, this.scene);
@@ -214,6 +219,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.scarePee.clearTransient(engine);
     this.shadowClones.clearTransient();
     this.roombaVfx.clearTransient(engine);
+    this.reviveAuras.clearTransient();
     this.overlay.clearTransient(engine);
     this.cameraRig.reset();
   }
@@ -237,6 +243,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.lastSimTime = engine.simTime;
     this.lastNow = performance.now();
     this.propsVfx.syncFromEngine(engine);
+    this.reviveAuras.clearTransient();
     this.overlay.syncFromEngine(engine);
     this.cameraRig.reset();
   }
@@ -478,6 +485,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.zoomiesYowl.update(engine, this.time);
     this.spaceHeaters.update(engine, this.time);
     this.roombaVfx.update(engine, simDt);
+    this.reviveAuras.update(engine, simDt, this.time);
     this.shadowClones.update(engine, simDt, dt, this.time);
 
     // Render 3D pass
@@ -695,6 +703,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.spaceHeaters.dispose();
     this.shadowClones.dispose();
     this.roombaVfx.dispose();
+    this.reviveAuras.dispose();
     this.furTex.dispose();
     this.shadowTex.dispose();
     this.ambientMotes.dispose();

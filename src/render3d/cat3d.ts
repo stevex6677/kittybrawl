@@ -1905,8 +1905,9 @@ export class PlushCat3D {
       this.aimSmooth = rawAimPose;
     }
     const aimPose = this.aimSmooth;
+    const revivingAlly = alive && p.reviveTargetId !== null;
     const finishingToss = alive && !inKayak && p.itemFollowThrough > 0 && !p.skillActive &&
-      !this.scratchActive && !this.throwActive && aimPose <= 0.005 && !p.isEating && !p.isHealing &&
+      !this.scratchActive && !this.throwActive && aimPose <= 0.005 && !p.isEating && !p.isHealing && !revivingAlly &&
       p.bunnyGrabbedBy === null && p.laserHookedBy === null;
     const throwU = finishingToss
       ? 0.48 + 0.52 * (1 - p.itemFollowThrough / TOSS_RECOVERY)
@@ -1920,9 +1921,12 @@ export class PlushCat3D {
       (rawEat - this.eatSmooth) * (1 - Math.exp(-animSimDt * eatRate));
     const eat = alive ? clamp01(this.eatSmooth) : 0;
 
-    const healingAlly = alive && ((p.isHealing && p.healTargetId !== null) || victoryGrooming);
-    if (p.isHealing || victoryGrooming) this.lastHealWasAlly = victoryGrooming || p.healTargetId !== null;
-    const rawHeal = alive && (p.isHealing || victoryGrooming) ? 1 : 0;
+    const healingAlly = alive && ((p.isHealing && p.healTargetId !== null) || revivingAlly || victoryGrooming);
+    if (p.isHealing || revivingAlly || victoryGrooming) {
+      this.lastHealWasAlly = victoryGrooming || revivingAlly || p.healTargetId !== null;
+    }
+    const rawHeal = alive && (p.isHealing || revivingAlly || victoryGrooming) ? 1 : 0;
+    const activeHealPhase = revivingAlly ? p.revivePhase : p.healPhase;
     const healRate = rawHeal > this.healSmooth ? 12 : 16;
     this.healSmooth +=
       (rawHeal - this.healSmooth) * (1 - Math.exp(-animSimDt * healRate));
@@ -1965,7 +1969,7 @@ export class PlushCat3D {
     // Scratcher Rampage: standing up, growing huge, holding / swinging / slamming the scratcher
     const rampaging = alive && p.skillActive === 'scratcher-rampage';
     const canCarry = alive && !p.skillActive && p.bunnyGrabbedBy === null && p.laserHookedBy === null &&
-      !p.isHealing && !p.isEating && throwU === null;
+      !p.isHealing && !revivingAlly && !p.isEating && throwU === null;
     const gunRequested = canCarry && !p.kitchenItem && scratchU === null &&
       !!p.bath && (p.springHoldTime > 0 || p.bath.recoil > 0);
     if (!alive || p.skillActive || p.bunnyGrabbedBy !== null || p.laserHookedBy !== null || p.kitchenItem) {
@@ -1973,7 +1977,7 @@ export class PlushCat3D {
     } else if (gunRequested) {
       this.gunBlend = Math.min(1, this.gunBlend + animSimDt / 0.14);
     } else {
-      const lowerDur = scratchU !== null || p.isHealing || p.isEating ? 0.08 : 0.22;
+      const lowerDur = scratchU !== null || p.isHealing || revivingAlly || p.isEating ? 0.08 : 0.22;
       this.gunBlend = Math.max(0, this.gunBlend - animSimDt / lowerDur);
     }
     const gunStand = THREE.MathUtils.smoothstep(this.gunBlend, 0, 1);
@@ -2120,8 +2124,9 @@ export class PlushCat3D {
       this.koProgress = Math.min(1, this.koProgress + simDt * 1.9);
       const k = this.koProgress;
       const ease = k * k * (3 - 2 * k);
-      const sleepBreath = Math.sin(time * 2.0 + p.id * 1.9);
-      const breathAmt = (sleepBreath * 0.5 + 0.5) * ease;
+      const wakeStir = p.reviveProgress > 0.55 ? (p.reviveProgress - 0.55) / 0.45 : 0;
+      const sleepBreath = Math.sin(time * (2.0 + wakeStir * 3.4) + p.id * 1.9);
+      const breathAmt = (sleepBreath * 0.5 + 0.5) * ease * (1 + wakeStir * 0.45);
 
       this.poseRoot.position.set(jitterX, catWorldY, jitterZ);
       const koWaterRoll =
@@ -2522,10 +2527,10 @@ export class PlushCat3D {
       } else if (heal > 0.01) {
         if (healAlly) {
           // Affectionate teammate-licking laps: leans forward on all four paws and strokes upward
-          const u = ((p.healPhase % 1) + 1) % 1;
+          const u = ((activeHealPhase % 1) + 1) % 1;
           healLickActive = true;
           healHeadYawOff = 0;
-          healHeadRollOff = Math.sin(p.healPhase * Math.PI * 0.5) * 0.13;
+          healHeadRollOff = Math.sin(activeHealPhase * Math.PI * 0.5) * 0.13;
           if (u < 0.46) {
             const e = Math.sin((u / 0.46) * Math.PI * 0.5);
             tongueExt = e;
@@ -3511,10 +3516,10 @@ export class PlushCat3D {
           eat: boatEating,
           eatPhase: p.eatPhase,
           heal,
-          healPhase: p.healPhase,
+          healPhase: activeHealPhase,
           healSide: p.healGroomSide,
           healAlly,
-          healAllyLow: victoryGrooming ? 1 : 0,
+          healAllyLow: victoryGrooming || revivingAlly ? 1 : 0,
           vomit,
           vomitT: p.skillTimer,
           peeT,

@@ -366,7 +366,7 @@ export const synth = {
   tomePickup(
     ctx: AudioContext,
     out: Out,
-    buff: 'zoomies' | 'nine-lives' | 'healing-pack'
+    buff: 'zoomies' | 'nine-lives' | 'healing-pack' | 'mega-shot'
   ): void {
     if (buff === 'zoomies') {
       // Energetic fiery rising power chord
@@ -379,6 +379,13 @@ export const synth = {
       [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
         tone(ctx, out, 'sine', f, f * 1.02, 0.28, 0.085, i * 0.045)
       );
+    } else if (buff === 'mega-shot') {
+      // Heavy cannon-charge thump + rising golden power chord for Mega Shot
+      tone(ctx, out, 'sine', 150, 72, 0.18, 0.14);
+      [392.0, 523.25, 659.25, 1046.5].forEach((f, i) => {
+        tone(ctx, out, 'triangle', f, f * 1.05, 0.16, 0.09, 0.04 + i * 0.05);
+      });
+      noiseBurst(ctx, out, 0.14, 'bandpass', 1100, 2900, 0.075, 1.1, 0.12);
     } else {
       // Warm emerald restorative harp arpeggio for Healing Pack
       [392.0, 493.88, 587.33, 739.99, 987.77].forEach((f, i) =>
@@ -386,6 +393,14 @@ export const synth = {
       );
       tone(ctx, out, 'sine', 1174.66, 1244.5, 0.26, 0.05, 0.2);
     }
+  },
+
+  /** Punchy shockwave boom when an oversized Mega Shot detonates */
+  megaBlast(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 165, 38, 0.32, 0.2);
+    tone(ctx, out, 'triangle', 260, 62, 0.22, 0.12, 0.01);
+    noiseBurst(ctx, out, 0.26, 'lowpass', 1600, 240, 0.18, 0.8);
+    noiseBurst(ctx, out, 0.12, 'bandpass', 2400, 1200, 0.09, 1.0, 0.02);
   },
 
   /** Cozy cat self-grooming paw lick + soft restorative purr shimmer */
@@ -404,6 +419,55 @@ export const synth = {
     [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
       tone(ctx, out, 'sine', f, f * 1.02, 0.2, 0.075, i * 0.05)
     );
+  },
+
+  /** Warm two-note chime + soft purr when a cat starts licking a downed teammate */
+  reviveStart(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'triangle', 112, 128, 0.22, 0.045);
+    tone(ctx, out, 'sine', 523.25, 528, 0.22, 0.065, 0.01);
+    tone(ctx, out, 'sine', 783.99, 792, 0.28, 0.075, 0.09);
+  },
+
+  /** Rhythmic affectionate lick + ascending pentatonic harmonic shimmer as revive builds (0..1) */
+  reviveTick(ctx: AudioContext, out: Out, progress: number, includeLick = true): void {
+    const p = Math.max(0, Math.min(1, progress));
+    const jitter = 0.96 + Math.random() * 0.08;
+    if (includeLick) {
+      // Soft wet tongue brush + cozy purr rumble
+      tone(ctx, out, 'sine', 235 * jitter, 445 * jitter, 0.08, 0.036);
+      noiseBurst(ctx, out, 0.058, 'bandpass', 1450 * jitter, 2350 * jitter, 0.034, 1.6);
+    }
+    // Warm rising low purr hum
+    tone(ctx, out, 'triangle', 102 + p * 26, 114 + p * 30, 0.16, 0.028 + p * 0.014, 0.01);
+
+    // Ascending pentatonic chime note reflecting revive progress (no numbers needed — you hear it build!)
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98];
+    const idx = Math.min(scale.length - 1, Math.floor(p * scale.length));
+    const freq = scale[idx];
+    tone(ctx, out, 'sine', freq, freq * 1.012, 0.22, 0.046 + p * 0.028, 0.035);
+    // Add delicate fifth harmonic shimmer once past halfway
+    if (p > 0.45) {
+      tone(ctx, out, 'sine', freq * 1.5, freq * 1.515, 0.18, 0.02 + (p - 0.45) * 0.03, 0.075);
+    }
+  },
+
+  /** Broken halo chime: descending dissonant glass drop when an attack interrupts a revive */
+  reviveInterrupt(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 190, 74, 0.16, 0.16);
+    noiseBurst(ctx, out, 0.09, 'bandpass', 1900, 620, 0.12, 1.3);
+    [783.99, 622.25, 466.16].forEach((f, i) =>
+      tone(ctx, out, 'triangle', f, f * 0.92, 0.15, 0.072, i * 0.045)
+    );
+  },
+
+  /** Triumphant radiant golden chord bloom when a downed teammate finishes reviving! */
+  reviveComplete(ctx: AudioContext, out: Out): void {
+    noiseBurst(ctx, out, 0.28, 'bandpass', 900, 3200, 0.09, 0.8);
+    const notes = [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51];
+    notes.forEach((f, i) => {
+      tone(ctx, out, 'sine', f, f * 1.015, 0.36, 0.078, i * 0.048);
+      tone(ctx, out, 'triangle', f * 0.5, f * 0.505, 0.28, 0.032, i * 0.048);
+    });
   },
 
   /** Radiant crystalline ping when Nine Lives Shield reduces damage */
