@@ -54,6 +54,7 @@ const COMIC_COOLDOWN_SEC = 1.1;
 const SPLASH_WORDS = ['SPLOOSH!', 'NOT THE WATER!', 'PLAP!', 'SO WET!'];
 const LICK_WORDS = ['MLEM!', 'NOM~', 'YUM!', 'PURR~'];
 const HEAL_WORDS = ['PURR~', 'LICK~', 'GROOM~', 'COZY!'];
+const REVIVE_LICK_WORDS = ['LICK~', 'WAKE UP~', 'PURR~', 'MLEM~'];
 const WARM_WORDS = ['TOASTY~', 'SO WARM~', 'COZY~', 'SUNNY~'];
 const CRUNCH_WORDS = ['CRONCH!', 'NOM NOM!', 'MUNCH!', 'YUM!'];
 const FEEDER_DROP_WORDS = ['DINNER TIME!', 'KIBBLE DROP!', 'DING! FOOD!'];
@@ -109,6 +110,7 @@ export class Overlay2DHud {
   private feederHintTimer = 0;
   private lickWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private healWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private reviveWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private warmWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private healAccum: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private healPopTimer: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
@@ -139,6 +141,8 @@ export class Overlay2DHud {
   private wasLaserLost: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   private lastRoombaBumpCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private lastRoombaZapCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastReviveInterruptCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastReviveCompleteCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private seenSlamWaves = new Set<number>();
   private confusedWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private comicWordCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
@@ -263,6 +267,9 @@ export class Overlay2DHud {
     this.wasLaserLost = Array.from({ length: MAX_PLAYERS }, (_, i) => (engine.players[i]?.laserLostTimer ?? 0) > 0);
     this.lastRoombaBumpCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.roombaBumpCount ?? 0);
     this.lastRoombaZapCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.roombaZapCount ?? 0);
+    this.lastReviveInterruptCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.reviveInterruptCount ?? 0);
+    this.lastReviveCompleteCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.reviveCompleteCount ?? 0);
+    this.reviveWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
   }
 
   /**
@@ -808,6 +815,42 @@ export class Overlay2DHud {
     }
 
     for (const p of engine.players) {
+      // Detect teammate revive completion & attack interruption before HP delta so a revive never pops raw "+50"
+      if (p.reviveCompleteCount > this.lastReviveCompleteCount[p.id]) {
+        this.lastReviveCompleteCount[p.id] = p.reviveCompleteCount;
+        this.prevHp[p.id] = p.hp;
+        this.prevEnergy[p.id] = p.energy;
+        this.healAccum[p.id] = 0;
+        this.healPopTimer[p.id] = 0;
+        this.flash = Math.max(this.flash, 0.05);
+        this.pushComicText({
+          worldX: p.pos.x,
+          worldY: p.z + 78,
+          worldZ: p.pos.y,
+          text: 'REVIVED!',
+          color: '#fde047',
+          max: 0.95,
+          playerId: p.id,
+          highPriority: true,
+        });
+      }
+      if (p.reviveInterruptCount > this.lastReviveInterruptCount[p.id]) {
+        this.lastReviveInterruptCount[p.id] = p.reviveInterruptCount;
+        if (p.hp <= 0) {
+          this.shake = Math.max(this.shake, 4.5);
+          this.pushComicText({
+            worldX: p.pos.x,
+            worldY: p.z + 70,
+            worldZ: p.pos.y,
+            text: 'INTERRUPTED!',
+            color: '#ff6b6b',
+            max: 0.88,
+            playerId: p.id,
+            highPriority: true,
+          });
+        }
+      }
+
       // The puffed tail projects highest when running toward the camera.
       const tailLift = 24 + 20 * Math.max(0, Math.sin(p.facingAngle));
       const targetLift = p.hp > 0 && p.zoomiesTimer > 0 ? tailLift : 0;
@@ -917,6 +960,26 @@ export class Overlay2DHud {
           text: WARM_WORDS[Math.floor(Math.random() * WARM_WORDS.length)],
           color: '#ff9f5a',
           max: 0.78,
+          playerId: p.id,
+        });
+      }
+
+      // Cozy "LICK~" / "WAKE UP~" callouts while licking a downed teammate to revive them
+      this.reviveWordCooldown[p.id] = Math.max(0, this.reviveWordCooldown[p.id] - simDt);
+      if (p.reviveTargetId !== null && this.reviveWordCooldown[p.id] <= 0) {
+        this.reviveWordCooldown[p.id] = 2.0 + Math.random() * 0.8;
+        const ally = engine.players[p.reviveTargetId];
+        const rx = ally ? (p.pos.x + ally.pos.x) * 0.5 : p.pos.x;
+        const ry = ally ? (p.pos.y + ally.pos.y) * 0.5 : p.pos.y;
+        const rz = ally ? Math.max(p.z, ally.z) : p.z;
+        const prog = ally?.reviveProgress ?? 0;
+        this.pushComicText({
+          worldX: rx,
+          worldY: rz + 64,
+          worldZ: ry,
+          text: REVIVE_LICK_WORDS[Math.floor(Math.random() * REVIVE_LICK_WORDS.length)],
+          color: prog > 0.5 ? '#fde047' : '#6ee7b7',
+          max: 0.76,
           playerId: p.id,
         });
       }
@@ -1576,7 +1639,7 @@ export class Overlay2DHud {
         ctx.textBaseline = 'middle';
         ctx.fillText(`OUT  −${BOUNDARY_HP_PERCENT_PER_SECOND}%/s`, 0, -13 - wetLift);
         ctx.restore();
-      } else if (p.hp > 0 && p.rangedLabel && !p.isAi && !p.skillActive && !p.isHealing && !p.isEating &&
+      } else if (p.hp > 0 && p.rangedLabel && !p.isAi && !p.skillActive && !p.isHealing && p.reviveTargetId === null && !p.isEating &&
                  p.jumpPhase === 'grounded' && engine.players[p.id] === p) {
         let hint = '';
         if (!engine.arena.waterpark && engine.kitchenItems.length) {
@@ -2064,6 +2127,18 @@ export class Overlay2DHud {
       ctx.strokeText(tag, tagX, tagY);
       ctx.fillStyle = p.team === null ? p.color : '#ffffff';
       ctx.fillText(tag, tagX, tagY);
+
+      // Downed teammate revival status halo badge (icon-only, ZERO numeric countdown!)
+      if (
+        koOnlyTag &&
+        engine.isTeamMode() &&
+        engine.winnerId === null &&
+        p.team !== null &&
+        !p.waterpark?.fellInWater &&
+        engine.players.some((a) => a.id !== p.id && a.team === p.team && a.hp > 0)
+      ) {
+        this.drawReviveHaloBadge(ctx, 0, tagY - 21, p, nowSec);
+      }
 
       // Right side:
       // - Skill Orb: fills clockwise over time (hidden on Water Park since skills are disabled!)
@@ -2806,6 +2881,122 @@ export class Overlay2DHud {
       ctx.fillText('HOLD PAW TO EAT', 0, 18);
       ctx.restore();
     }
+  }
+
+  /**
+   * Overhead icon-only revival halo above a downed teammate (ZERO numbers or countdown text!):
+   * - Idle downed: soft breathing translucent rescue ring + subtle heart emblem.
+   * - Actively reviving: glowing clockwise progress halo shifting mint -> warm gold -> sunlit white,
+   *   with a bright leading spark, 4 subtle quadrant ticks, and a warming inner heart/cross pulse.
+   * - Just interrupted: brief red shake flash.
+   */
+  private drawReviveHaloBadge(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    p: GameEngine['players'][number],
+    nowSec: number
+  ): void {
+    const active = p.revivedById !== null && p.reviveProgress > 0;
+    const prog = clamp01(p.reviveProgress);
+    const interruptFrac = clamp01(p.reviveInterruptFlashTimer / 0.65);
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    const r = active ? 10.5 : 8.2;
+    const pulse = active
+      ? 1 + Math.sin(nowSec * (4.5 + prog * 7.5)) * (0.04 + prog * 0.05)
+      : 0.94 + 0.06 * Math.sin(nowSec * 3.0);
+    ctx.scale(pulse, pulse);
+
+    // Soft dark disc backing so the halo reads cleanly against any arena backdrop
+    ctx.fillStyle = interruptFrac > 0.05
+      ? `rgba(120, 20, 28, ${0.58 + 0.32 * interruptFrac})`
+      : active
+        ? 'rgba(12, 18, 28, 0.86)'
+        : 'rgba(12, 18, 28, 0.56)';
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 1.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Base ring track
+    ctx.strokeStyle = interruptFrac > 0.05
+      ? `rgba(255, 107, 107, ${0.55 + 0.45 * interruptFrac})`
+      : active
+        ? 'rgba(255, 255, 255, 0.2)'
+        : p.team === 1
+          ? 'rgba(147, 197, 253, 0.55)'
+          : 'rgba(253, 164, 175, 0.55)';
+    ctx.lineWidth = active ? 2.4 : 1.5;
+    if (!active && interruptFrac <= 0.05) {
+      ctx.setLineDash([3.2, 2.8]);
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (active) {
+      // 4 subtle quadrant ticks on the ring (25 / 50 / 75 / 100%)
+      for (let q = 0; q < 4; q++) {
+        const a = -Math.PI / 2 + (q * Math.PI) / 2;
+        const lit = prog >= q * 0.25 + 0.01;
+        ctx.strokeStyle = lit ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (r - 2.3), Math.sin(a) * (r - 2.3));
+        ctx.lineTo(Math.cos(a) * (r + 1.6), Math.sin(a) * (r + 1.6));
+        ctx.stroke();
+      }
+
+      // Color evolves mint -> warm gold -> sunlit white-gold
+      const arcCol = prog < 0.42 ? '#4ade80' : prog < 0.8 ? '#fbbf24' : '#fef08a';
+      const startA = -Math.PI / 2;
+      const endA = startA + prog * Math.PI * 2;
+
+      ctx.save();
+      ctx.shadowColor = arcCol;
+      ctx.shadowBlur = 6 + prog * 6;
+      ctx.strokeStyle = arcCol;
+      ctx.lineWidth = 2.7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, startA, endA);
+      ctx.stroke();
+
+      // Bright comet spark at the leading edge of the fill arc
+      const tipX = Math.cos(endA) * r;
+      const tipY = Math.sin(endA) * r;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Center emblem: cute glowing heart (fills brighter as progress builds!)
+    const hScale = active ? 0.92 + prog * 0.2 : 0.72;
+    ctx.save();
+    ctx.scale(hScale, hScale);
+    ctx.beginPath();
+    ctx.moveTo(0, 3.6);
+    ctx.bezierCurveTo(-4.8, 0.4, -4.8, -3.6, -2.0, -3.6);
+    ctx.bezierCurveTo(-0.6, -3.6, 0, -2.2, 0, -1.6);
+    ctx.bezierCurveTo(0, -2.2, 0.6, -3.6, 2.0, -3.6);
+    ctx.bezierCurveTo(4.8, -3.6, 4.8, 0.4, 0, 3.6);
+    ctx.closePath();
+    if (interruptFrac > 0.05) {
+      ctx.fillStyle = '#ff6b6b';
+    } else if (active) {
+      ctx.fillStyle = prog < 0.42 ? '#6ee7b7' : prog < 0.8 ? '#fde047' : '#ffffff';
+    } else {
+      ctx.fillStyle = p.team === 1 ? 'rgba(147, 197, 253, 0.78)' : 'rgba(253, 164, 175, 0.78)';
+    }
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
   }
 
   /** Skill orb shown ONLY when 100% ready (pulsing gold + white hold-charge ring) or active (draining magenta). */

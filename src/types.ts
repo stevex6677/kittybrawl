@@ -661,6 +661,32 @@ export interface PlayerState {
   /** How long the Paw button has been held (drives hold-to-groom) */
   pawHoldTimer: number;
 
+  // Teammate Revive (walk near a downed teammate to auto-lick for 6s in 2v2 / 8s in 3v3+ -> revives at 50% HP & 50% Energy)
+  /** Downed teammate ID this cat is currently licking to revive, or null */
+  reviveTargetId: PlayerId | null;
+  /** Normalized revive progress [0..1] on a downed cat while being licked by a teammate */
+  reviveProgress: number;
+  /** Living teammate ID currently licking this downed cat, or null */
+  revivedById: PlayerId | null;
+  /** Advances continuously (~2.7 beats/sec) while reviving to drive ally-licking animation */
+  revivePhase: number;
+  /** Entry grace timer (s) so residual approach movement doesn't immediately cancel revive */
+  reviveGraceTimer: number;
+  /** Brief lockout (s) after interruption or manual cancel before auto-revive re-engages */
+  reviveCooldownTimer: number;
+  /** Cadence timer (s) for rhythmic revive lick + rising harmonic chime SFX */
+  reviveSoundTimer: number;
+  /** Cadence timer (s) for rising golden-mint revive sparkles */
+  reviveParticleTimer: number;
+  /** Brief red-flash timer (s) on a downed cat when its revive is interrupted by an attack */
+  reviveInterruptFlashTimer: number;
+  /** Brief golden-bloom timer (s) right after this cat finishes reviving */
+  reviveCompleteFlashTimer: number;
+  /** Monotonic counter incremented when a revive on/by this cat is interrupted by an attack */
+  reviveInterruptCount: number;
+  /** Monotonic counter incremented each time this cat completes a revive */
+  reviveCompleteCount: number;
+
   // Cat skill (meter fills over the round; hold Jump when full)
   /** 0..100; resets every round */
   skillMeter: number;

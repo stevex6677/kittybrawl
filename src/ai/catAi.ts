@@ -66,6 +66,7 @@ type AiMode =
   | 'retreat'
   | 'eat'
   | 'heal'
+  | 'revive'
   | 'tome'
   | 'spring'
   | 'box'
@@ -777,6 +778,7 @@ export class CatAiBrain {
       this.breatherTimer > 0 &&
       !me.isEating &&
       !me.isHealing &&
+      me.reviveTargetId === null &&
       !me.skillActive &&
       dist(me.pos, opp.pos) > engine.config.meleeRange + 40
     ) {
@@ -861,6 +863,7 @@ export class CatAiBrain {
       }
       // Contest the nearest stocked rack from the nearby aisle, without abandoning a close fight.
       if (this.difficulty === 'smart' && !me.kitchenItem && !me.isEating && !me.isHealing &&
+          me.reviveTargetId === null &&
           me.skillMeter < SKILL_METER_MAX && bestDist > engine.config.meleeRange + 40) {
         let access: Vec2 | undefined;
         let bestRackDist = Infinity;
@@ -1226,6 +1229,7 @@ export class CatAiBrain {
     prof: AiProfile
   ): {
     mode: AiMode;
+    ally?: PlayerState;
     tome?: MagicTomeEntity;
     spring?: DartProjectile;
     treat?: TreatStickEntity;
@@ -1261,6 +1265,18 @@ export class CatAiBrain {
       this.shouldCastSkillNow(engine, me, opp, skillKind, dOpp)
     ) {
       return { mode: 'cast-skill' };
+    }
+
+    // 1b. Continue active teammate revive unless an enemy rushes right on top of us
+    if (me.reviveTargetId !== null) {
+      const ally = engine.players[me.reviveTargetId];
+      if (
+        ally &&
+        ally.hp <= 0 &&
+        (dOpp > 155 || !hasClearCombatLOS(engine.arena, me.pos, opp.pos) || ally.reviveProgress > 0.82)
+      ) {
+        return { mode: 'revive', ally };
+      }
     }
 
     // 2. Continue active healing if safe and not full yet (never walks after teammates)
@@ -1305,6 +1321,34 @@ export class CatAiBrain {
     const bestTome = this.findBestTome(engine, me, opp, prof.tomeMaxDist);
     if (bestTome && (dOpp > 110 || dist(me.pos, bestTome.pos) < 130)) {
       return { mode: 'tome', tome: bestTome };
+    }
+
+    // 4b. In Team Battle, walk over to auto-lick & revive a downed teammate when we have breathing room
+    if (
+      engine.isTeamMode() &&
+      me.team !== null &&
+      me.reviveCooldownTimer <= 0 &&
+      !me.kitchenItem &&
+      !(me.waterpark && me.waterpark.kayakId !== null) &&
+      (dOpp > 210 || !hasClearCombatLOS(engine.arena, me.pos, opp.pos))
+    ) {
+      const downedAlly = engine.players
+        .filter(
+          (a) =>
+            a.id !== me.id &&
+            a.team === me.team &&
+            a.hp <= 0 &&
+            !a.waterpark?.fellInWater &&
+            (a.revivedById === null || a.revivedById === me.id)
+        )
+        .sort((a, b) => dist(me.pos, a.pos) - dist(me.pos, b.pos))[0];
+      if (downedAlly) {
+        const dAlly = dist(me.pos, downedAlly.pos);
+        const oppToAlly = dist(opp.pos, downedAlly.pos);
+        if (oppToAlly > 160 || dAlly < oppToAlly * 0.75) {
+          return { mode: 'revive', ally: downedAlly };
+        }
+      }
     }
 
     // 5. Start self-healing if we have a Healing Pack, low HP, and breathing room
@@ -1593,6 +1637,30 @@ export class CatAiBrain {
         dartPressed: false,
         jumpHeld: true,
       };
+    }
+
+    // --- REVIVE DOWNED TEAMMATE (walk close and stay still to auto-lick until revived) ---
+    if (plan.mode === 'revive' && plan.ally) {
+      const ally = plan.ally;
+      const dAlly = dist(me.pos, ally.pos);
+      if (
+        me.reviveTargetId === ally.id ||
+        (dAlly <= 72 && Math.abs(ally.z - me.z) <= 34 && hasClearCombatLOS(engine.arena, me.pos, ally.pos))
+      ) {
+        return {
+          aimVector: normalize(ally.pos.x - me.pos.x, ally.pos.y - me.pos.y),
+          directMoveVector: null,
+          moveTaps: 0,
+          brakeTaps: 0,
+          dashPressed: false,
+          jumpPressed: false,
+          meleePressed: false,
+          meleeHeld: false,
+          dartPressed: false,
+          dartHeld: false,
+        };
+      }
+      return this.moveTowardGoal(engine, me, opp, ally.pos, dt, { allowFurniture: ally.z > 10 });
     }
 
     // --- SELF HEAL (Healing Pack) ---
@@ -1916,6 +1984,7 @@ export class CatAiBrain {
       oppDistracted ||
       opp.isEating ||
       opp.isHealing ||
+      opp.reviveTargetId !== null ||
       opp.heaterWarmTimer > 0 ||
       isPlantedNow(opp) ||
       opp.hp <= myMeleeDmg * 1.1;
@@ -1950,7 +2019,7 @@ export class CatAiBrain {
       clearLOS &&
       dOpp > effectiveMeleeReach + 45 &&
       dOpp < 250 &&
-      (opp.isEating || opp.isHealing || oppDistracted || (rushOpponent && me.meleeCooldownTimer <= 0.1));
+      (opp.isEating || opp.isHealing || opp.reviveTargetId !== null || oppDistracted || (rushOpponent && me.meleeCooldownTimer <= 0.1));
 
     const frame = this.moveTowardGoal(engine, me, opp, moveGoal, dt, {
       allowFurniture: opp.z > 15 || !clearLOS,
@@ -2035,7 +2104,7 @@ export class CatAiBrain {
       dOpp > engine.config.dartRange * BATH.power.aiMinRange && me.jumpPhase === 'grounded' &&
       !me.skillActive && !frame.dashPressed && !frame.jumpPressed;
     const maxSpringDist = charge ? engine.config.dartRange * BATH.power.range :
-      this.difficulty === 'smart' && me.springs === 1 && !opp.isEating && !opp.isHealing
+      this.difficulty === 'smart' && me.springs === 1 && !opp.isEating && !opp.isHealing && opp.reviveTargetId === null
         ? engine.config.dartRange * 0.76
         : engine.config.dartRange * 0.94;
     if (
