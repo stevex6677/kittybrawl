@@ -125,6 +125,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   tomeZoomiesBonusPct: 30,
   tomeHealPackAmount: 50,
   tomeHealRate: 7,
+  tomeMegaShotCharges: 3,
   tomeDropChancePct: 75,
   maxBreakableBoxes: 2,
   boxSpawnInterval: 16,

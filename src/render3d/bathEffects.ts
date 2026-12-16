@@ -132,18 +132,19 @@ export class BathEffects {
     // physical height as it leaves the nozzle.
     for (const d of e.darts) {
       const a = d.angle;
-      const width = d.powerShot ? BATH.power.width : 1;
-      const len = Math.min(d.powerShot ? 56 : 39, d.distanceTraveled / 2);
+      const isMega = Boolean(d.megaShot);
+      const width = (d.powerShot ? BATH.power.width : 1) * (isMega ? 1.52 : 1);
+      const len = Math.min((d.powerShot ? 56 : 39) * (isMega ? 1.32 : 1), d.distanceTraveled / 2);
       const front = BATH.jetLift * Math.max(0, 1 - d.distanceTraveled / BATH.jetSettleDistance);
       const back = BATH.jetLift * Math.max(0, 1 - (d.distanceTraveled - 2 * len) / BATH.jetSettleDistance);
       const z = d.z + (front + back) / 2;
       const pitch = Math.atan2(front - back, 2 * len);
       const x = d.pos.x - Math.cos(a) * len,
         y = d.pos.y - Math.sin(a) * len;
-      this.add(x, z, y, len, 6 * width, 6 * width, d.powerShot ? 0x0071ff : 0x009dff, a, pitch);
-      this.add(x, z + 3 * width, y, len, 2 * width, 2 * width, d.powerShot ? 0x5bfaff : 0xcaffff, a, pitch);
-      if (d.powerShot) this.add(x, z + 8, y, len * 0.85, 1.5, 1.5, 0xffffff, a, pitch);
-      const drops = d.powerShot ? 16 : 8;
+      this.add(x, z, y, len, 6 * width, 6 * width, isMega ? 0xff7a33 : d.powerShot ? 0x0071ff : 0x009dff, a, pitch);
+      this.add(x, z + 3 * width, y, len, 2.2 * width, 2.2 * width, isMega ? 0xffe066 : d.powerShot ? 0x5bfaff : 0xcaffff, a, pitch);
+      if (d.powerShot || isMega) this.add(x, z + 8, y, len * 0.85, 1.8, 1.8, 0xffffff, a, pitch);
+      const drops = isMega ? 20 : d.powerShot ? 16 : 8;
       for (let i = 0; i < drops; i++) {
         const r = (i * len * 2) / drops;
         const side = Math.cos(i * 7) * 7 * width;
@@ -151,10 +152,10 @@ export class BathEffects {
           d.pos.x - Math.cos(a) * r - Math.sin(a) * side,
           d.z + front + (back - front) * i / drops + Math.sin(i * 3 + t * 23) * 8 * width,
           d.pos.y - Math.sin(a) * r + Math.cos(a) * side,
-          4,
-          2,
-          2,
-          d.powerShot && i % 2 ? 0x008cff : 0x71eaff,
+          isMega ? 5 : 4,
+          isMega ? 2.6 : 2,
+          isMega ? 2.6 : 2,
+          isMega ? (i % 2 ? 0xffd166 : 0x71eaff) : d.powerShot && i % 2 ? 0x008cff : 0x71eaff,
           a
         );
       }

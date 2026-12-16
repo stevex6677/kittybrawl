@@ -366,7 +366,7 @@ export const synth = {
   tomePickup(
     ctx: AudioContext,
     out: Out,
-    buff: 'zoomies' | 'nine-lives' | 'healing-pack'
+    buff: 'zoomies' | 'nine-lives' | 'healing-pack' | 'mega-shot'
   ): void {
     if (buff === 'zoomies') {
       // Energetic fiery rising power chord
@@ -379,6 +379,13 @@ export const synth = {
       [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
         tone(ctx, out, 'sine', f, f * 1.02, 0.28, 0.085, i * 0.045)
       );
+    } else if (buff === 'mega-shot') {
+      // Heavy cannon-charge thump + rising golden power chord for Mega Shot
+      tone(ctx, out, 'sine', 150, 72, 0.18, 0.14);
+      [392.0, 523.25, 659.25, 1046.5].forEach((f, i) => {
+        tone(ctx, out, 'triangle', f, f * 1.05, 0.16, 0.09, 0.04 + i * 0.05);
+      });
+      noiseBurst(ctx, out, 0.14, 'bandpass', 1100, 2900, 0.075, 1.1, 0.12);
     } else {
       // Warm emerald restorative harp arpeggio for Healing Pack
       [392.0, 493.88, 587.33, 739.99, 987.77].forEach((f, i) =>
@@ -386,6 +393,14 @@ export const synth = {
       );
       tone(ctx, out, 'sine', 1174.66, 1244.5, 0.26, 0.05, 0.2);
     }
+  },
+
+  /** Punchy shockwave boom when an oversized Mega Shot detonates */
+  megaBlast(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 165, 38, 0.32, 0.2);
+    tone(ctx, out, 'triangle', 260, 62, 0.22, 0.12, 0.01);
+    noiseBurst(ctx, out, 0.26, 'lowpass', 1600, 240, 0.18, 0.8);
+    noiseBurst(ctx, out, 0.12, 'bandpass', 2400, 1200, 0.09, 1.0, 0.02);
   },
 
   /** Cozy cat self-grooming paw lick + soft restorative purr shimmer */

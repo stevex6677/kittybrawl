@@ -457,6 +457,13 @@ export const SETTING_SECTIONS: SettingSection[] = [
         unit: ' HP/s',
       },
       {
+        key: 'tomeMegaShotCharges',
+        label: 'Mega Shot Explosive Charges',
+        min: 1,
+        max: 6,
+        step: 1,
+      },
+      {
         key: 'tomeDropChancePct',
         label: 'Mystery Box / Prop Buff Chance',
         min: 0,
