@@ -58,7 +58,7 @@ function planFor(t) {
       const sectionTag = bracketMatch ? `[Instrumental ${bracketMatch[1].replace(/^Instrumental\s+/i, '')}]` : '[Instrumental]';
       const direction = bracketMatch ? bracketMatch[2].trim() : '';
       const baseStyles = i === 0
-        ? [...m.themeStyles, ...c.styles, 'great production quality']
+        ? [...(t.themeStyles ?? m.themeStyles), ...c.styles, 'great production quality']
         : ['instrumental', 'no vocals', ...c.styles];
       if (direction) baseStyles.push(direction);
       return {

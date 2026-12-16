@@ -150,6 +150,22 @@ export class Overlay2DHud {
   private stormBlend = 0;
   private seenHairballLandings = new WeakSet<HairballEntity>();
   private seenSpaceHeaters = new WeakSet<SpaceHeaterEntity>();
+  private finishSeenRef: GameEngine['dramaticFinish'] = null;
+  private finishConfettiSpawned = false;
+  private victoryGroomPopTimer = 0;
+  private letterboxBlend = 0;
+  private finishConfetti: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    size: number;
+    color: string;
+    rot: number;
+    vrot: number;
+    wobble: number;
+    shape: 'rect' | 'star';
+  }[] = [];
 
   constructor(container: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -224,6 +240,10 @@ export class Overlay2DHud {
     this.comicWordCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.lastFeederDispenseCount = engine.feeder?.dispenseCount ?? 0;
     this.feederHintTimer = 0;
+    this.finishSeenRef = null;
+    this.finishConfettiSpawned = false;
+    this.letterboxBlend = 0;
+    this.finishConfetti = [];
   }
 
   private syncPeeState(engine: GameEngine): void {
@@ -1186,6 +1206,97 @@ export class Overlay2DHud {
       t.worldX += t.vx * simDt;
     }
     this.texts = this.texts.filter((t) => t.life < t.max);
+
+    // Dramatic Finish & Pre-KO Slow-Mo screen-space feedback (runs in unscaled real time)
+    const df = engine.dramaticFinish;
+    if (df !== this.finishSeenRef) {
+      this.finishSeenRef = df;
+      this.finishConfettiSpawned = false;
+      if (!df) {
+        this.finishConfetti = [];
+      } else if (df.isMatchWin) {
+        this.shake = Math.max(this.shake, 16);
+        this.flash = 1.0;
+      }
+    }
+
+    const wantLetterbox = df?.isMatchWin ? 1 : engine.preKoSlowMo?.active ? 0.5 : 0;
+    this.letterboxBlend +=
+      (wantLetterbox - this.letterboxBlend) * (1 - Math.exp(-dt * (wantLetterbox > 0 ? 10 : 7)));
+    if (this.letterboxBlend < 0.004) this.letterboxBlend = 0;
+
+    if (df?.isMatchWin && df.phase === 'celebrate' && !this.finishConfettiSpawned) {
+      this.finishConfettiSpawned = true;
+      this.victoryGroomPopTimer = 0.15;
+      this.spawnFinishConfetti(engine);
+    }
+
+    // Sweet floating purr/heart callouts while a nearby winning cat lies down and licks the sleeping defeated cat
+    if (df?.isMatchWin && df.phase === 'celebrate' && df.activelyGroomingIds.length > 0 && !engine.paused) {
+      this.victoryGroomPopTimer -= dt;
+      if (this.victoryGroomPopTimer <= 0) {
+        this.victoryGroomPopTimer = 0.65;
+        const gid = df.activelyGroomingIds[Math.floor(Math.random() * df.activelyGroomingIds.length)];
+        const gp = engine.players[gid];
+        const vp = engine.players[df.victimId];
+        if (gp && vp) {
+          const quips = ['LICK~ 💕', 'PURR~ 💛', 'GOOD KITTY~', 'MLEM~ 💕'];
+          this.pushComicText({
+            worldX: (gp.pos.x + vp.pos.x) * 0.5 + (Math.random() - 0.5) * 18,
+            worldY: Math.max(gp.z, vp.z) + 54,
+            worldZ: (gp.pos.y + vp.pos.y) * 0.5,
+            text: quips[Math.floor(Math.random() * quips.length)],
+            color: '#fda4af',
+            max: 0.9,
+            highPriority: true,
+            offsetSide: false,
+          });
+        }
+      }
+    }
+
+    if (this.finishConfetti.length > 0 && !engine.paused) {
+      for (const c of this.finishConfetti) {
+        c.wobble += dt * 5.2;
+        c.vy += 0.42 * dt;
+        c.vx *= Math.exp(-dt * 1.35);
+        c.x += (c.vx + Math.sin(c.wobble) * 0.045) * dt;
+        c.y += c.vy * dt;
+        c.rot += c.vrot * dt;
+      }
+      this.finishConfetti = this.finishConfetti.filter((c) => c.y < 1.18);
+    }
+  }
+
+  private spawnFinishConfetti(engine: GameEngine): void {
+    const palette = ['#ffd166', '#ff6b6b', '#4cc9f0', '#a7f3d0', '#f472b6', '#ffffff', '#fbbf24'];
+    if (engine.dramaticFinish && engine.dramaticFinish.winnerId !== 'draw') {
+      const winnerColor = getSideColor(engine.players[engine.dramaticFinish.winnerId]);
+      palette.push(winnerColor, winnerColor);
+    }
+    this.finishConfetti = [];
+    for (let i = 0; i < 95; i++) {
+      const fromSide = i < 42;
+      const side = i % 2 === 0 ? 0 : 1;
+      const x = fromSide ? (side === 0 ? -0.02 : 1.02) : 0.08 + Math.random() * 0.84;
+      const y = fromSide ? 0.65 + Math.random() * 0.25 : -0.04 - Math.random() * 0.28;
+      const vx = fromSide
+        ? (side === 0 ? 1 : -1) * (0.28 + Math.random() * 0.52)
+        : (Math.random() - 0.5) * 0.16;
+      const vy = fromSide ? -(0.52 + Math.random() * 0.55) : 0.08 + Math.random() * 0.22;
+      this.finishConfetti.push({
+        x,
+        y,
+        vx,
+        vy,
+        size: 6 + Math.random() * 8,
+        color: palette[Math.floor(Math.random() * palette.length)],
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 10,
+        wobble: Math.random() * Math.PI * 2,
+        shape: i % 5 === 0 ? 'star' : 'rect',
+      });
+    }
   }
 
   private drawSpringGuide(
@@ -2202,6 +2313,182 @@ export class Overlay2DHud {
       ctx.strokeText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
+      ctx.restore();
+    }
+
+    // 4. Dramatic Pre-KO Slow-Mo & Match-Win Finish Cinematics (speedlines, letterbox, stamp, confetti)
+    this.drawDramaticCinematics(ctx, engine, cameraRig, cw, ch, s);
+  }
+
+  private drawDramaticCinematics(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cameraRig: ObliqueOrthoCameraRig,
+    cw: number,
+    ch: number,
+    s: number
+  ): void {
+    const df = engine.dramaticFinish;
+    const preSlow = engine.preKoSlowMo?.active;
+
+    // Subtle dramatic vignette tint while time is dilated
+    if (preSlow || (df?.isMatchWin && df.phase !== 'celebrate')) {
+      const intensity = df?.isMatchWin ? 0.34 : 0.24;
+      const maxDim = Math.max(cw, ch);
+      const g = ctx.createRadialGradient(cw * 0.5, ch * 0.5, maxDim * 0.24, cw * 0.5, ch * 0.5, maxDim * 0.72);
+      g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      g.addColorStop(1, `rgba(18, 8, 32, ${intensity})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, cw, ch);
+    }
+
+    // Comic radial speedlines & impact shockwave ring on Match-Win KO
+    if (df?.isMatchWin && df.elapsed < 1.45) {
+      const imp = cameraRig.projectWorldToScreen(df.impactPos.x, df.impactZ, df.impactPos.y, cw, ch);
+      const t = df.elapsed;
+      const lineAlpha = t < 0.24 ? 0.92 : clamp01(1 - (t - 0.24) / 1.15);
+      const maxR = Math.hypot(cw, ch);
+      ctx.save();
+      ctx.translate(imp.x, imp.y);
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Expanding golden shockwave ring
+      if (t < 0.9) {
+        const rk = t / 0.9;
+        const radius = (32 + rk * maxR * 0.42);
+        ctx.strokeStyle = `rgba(255, 220, 120, ${(1 - rk) * 0.85})`;
+        ctx.lineWidth = Math.max(2, (1 - rk) * 16 * s);
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Manga/Smash-style radial impact rays around the outer frame
+      const rayCount = 28;
+      for (let i = 0; i < rayCount; i++) {
+        const ang = (i / rayCount) * Math.PI * 2 + (i % 2 ? 0.04 : -0.03);
+        const innerR = maxR * (0.18 + ((i * 37) % 10) * 0.018);
+        const widthAng = 0.018 + ((i * 19) % 5) * 0.005;
+        ctx.fillStyle =
+          i % 3 === 0
+            ? `rgba(255, 215, 102, ${lineAlpha * 0.28})`
+            : `rgba(255, 255, 255, ${lineAlpha * 0.22})`;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * innerR, Math.sin(ang) * innerR);
+        ctx.lineTo(Math.cos(ang - widthAng) * maxR, Math.sin(ang - widthAng) * maxR);
+        ctx.lineTo(Math.cos(ang + widthAng) * maxR, Math.sin(ang + widthAng) * maxR);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Celebratory in-arena confetti ribbons & stars during Winner Spotlight
+    if (this.finishConfetti.length > 0) {
+      ctx.save();
+      for (const c of this.finishConfetti) {
+        const px = c.x * cw;
+        const py = c.y * ch;
+        const sz = c.size * s;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(c.rot);
+        ctx.scale(1, 0.45 + 0.55 * Math.abs(Math.cos(c.wobble)));
+        ctx.fillStyle = c.color;
+        if (c.shape === 'star') {
+          ctx.beginPath();
+          for (let j = 0; j < 10; j++) {
+            const r = j % 2 === 0 ? sz * 0.85 : sz * 0.38;
+            const a = (j * Math.PI) / 5;
+            if (j === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+            else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+          }
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.fillRect(-sz * 0.65, -sz * 0.35, sz * 1.3, sz * 0.7);
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // Sleek cinematic letterbox bars
+    if (this.letterboxBlend > 0.004) {
+      const barH = Math.round(ch * 0.068 * this.letterboxBlend);
+      ctx.save();
+      ctx.fillStyle = `rgba(10, 6, 18, ${0.88 * this.letterboxBlend})`;
+      ctx.fillRect(0, 0, cw, barH);
+      ctx.fillRect(0, ch - barH, cw, barH);
+      if (df?.isMatchWin) {
+        ctx.fillStyle = `rgba(255, 209, 102, ${0.55 * this.letterboxBlend})`;
+        ctx.fillRect(0, barH - Math.max(1, Math.round(2 * s)), cw, Math.max(1, Math.round(2 * s)));
+        ctx.fillRect(0, ch - barH, cw, Math.max(1, Math.round(2 * s)));
+      }
+      ctx.restore();
+    }
+
+    // Big stylized "GAME SET!" stamp during the Match-Win slow-mo phase
+    if (df?.isMatchWin && df.elapsed >= 0.18 && df.elapsed < 1.38) {
+      const t = df.elapsed - 0.18;
+      const slam = t < 0.16 ? 2.25 - (t / 0.16) * 1.25 : 1 + Math.sin(Math.min(1, (t - 0.16) * 5) * Math.PI) * 0.06;
+      const fadeOut = t > 0.92 ? clamp01(1 - (t - 0.92) / 0.28) : clamp01(t / 0.08 + 0.25);
+      const size = Math.round(s * 70);
+      const mainLabel = engine.roundsToWin >= 5 ? 'GAME SET!' : 'FINISH!';
+      const subLabel = engine.roundsToWin >= 5 ? '★ CHAMPIONSHIP K.O. ★' : '★ FINAL K.O. ★';
+      ctx.save();
+      ctx.globalAlpha = fadeOut;
+      ctx.translate(cw * 0.5, ch * 0.24);
+      ctx.scale(slam, slam);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.lineWidth = size * 0.17;
+      ctx.strokeStyle = 'rgba(20, 10, 30, 0.92)';
+      ctx.strokeText(mainLabel, 0, 0);
+      const grad = ctx.createLinearGradient(0, -size * 0.5, 0, size * 0.5);
+      grad.addColorStop(0, '#fffbe6');
+      grad.addColorStop(0.45, '#ffd166');
+      grad.addColorStop(1, '#ff6b2b');
+      ctx.fillStyle = grad;
+      ctx.fillText(mainLabel, 0, 0);
+
+      ctx.font = `900 ${Math.round(size * 0.25)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.lineWidth = size * 0.075;
+      ctx.strokeStyle = 'rgba(20, 10, 30, 0.9)';
+      ctx.strokeText(subLabel, 0, -size * 0.68);
+      ctx.fillStyle = '#fff5cc';
+      ctx.fillText(subLabel, 0, -size * 0.68);
+      ctx.restore();
+    }
+
+    // Winner spotlight ribbon while the camera zooms onto the cheering champion cat(s)
+    if (df?.isMatchWin && df.phase === 'celebrate' && df.winnerId !== 'draw') {
+      const t = Math.max(0, df.elapsed - 1.25);
+      const slideIn = clamp01(t / 0.24);
+      const easeOut = 1 - Math.pow(1 - slideIn, 3);
+      const winnerColor = getSideColor(engine.players[df.winnerId]);
+      const title = engine.isTeamMode()
+        ? `👑 ${df.winnerTeam === 0 ? 'RED' : 'BLUE'} TEAM VICTORY!`
+        : `👑 ${BREEDS[engine.players[df.winnerId].breed].name.toUpperCase()} WINS!`;
+      const size = Math.round(s * 34);
+      ctx.save();
+      ctx.globalAlpha = easeOut;
+      ctx.translate(cw * 0.5, ch * 0.84 + (1 - easeOut) * 28 * s);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.lineWidth = size * 0.2;
+      ctx.strokeStyle = 'rgba(14, 8, 24, 0.92)';
+      ctx.strokeText(title, 0, 0);
+      const grad = ctx.createLinearGradient(0, -size * 0.5, 0, size * 0.5);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.55, '#ffe58f');
+      grad.addColorStop(1, winnerColor);
+      ctx.fillStyle = grad;
+      ctx.fillText(title, 0, 0);
       ctx.restore();
     }
   }

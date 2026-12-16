@@ -1761,16 +1761,26 @@ export class PlushCat3D {
     // Standing under a bathroom dryer stand while still damp: ears flatten, fur ruffles, eyes close.
     const drying = !!p.bath?.nearDryer && (p.bath?.wet ?? 0) > 0 && p.hp > 0;
 
-    // Braking "loaf" pose (or low snow-packing crouch on Snowy Backyard)
+    // Victory celebration: if this winning cat is beside the defeated sleeping cat, lie down (loaf) & lick it!
+    const victoryGrooming = Boolean(
+      alive &&
+        engine.dramaticFinish?.isMatchWin &&
+        engine.dramaticFinish.phase === 'celebrate' &&
+        engine.dramaticFinish.activelyGroomingIds.includes(p.id)
+    );
+
+    // Braking "loaf" pose (or low snow-packing crouch on Snowy Backyard, or cozy lying down while victory-licking)
     const packingSnow = alive && Boolean(p.snowBackyard?.packing);
     const climbingVine = alive && Boolean(p.treehouse?.climb);
-    const rawLoaf = packingSnow
-      ? 0.54
-      : alive && p.currentBrakeFreq > 0.45 && speed > 14
-        ? clamp01((p.currentBrakeFreq - 0.35) / 3.2) *
-          (speed < catMaxSpeed * 0.55 ? 1.0 : 0.65)
-        : 0;
-    const loafRate = rawLoaf > this.loafSmooth ? 14 : 8;
+    const rawLoaf = victoryGrooming
+      ? 1.0
+      : packingSnow
+        ? 0.54
+        : alive && p.currentBrakeFreq > 0.45 && speed > 14
+          ? clamp01((p.currentBrakeFreq - 0.35) / 3.2) *
+            (speed < catMaxSpeed * 0.55 ? 1.0 : 0.65)
+          : 0;
+    const loafRate = victoryGrooming ? 8 : rawLoaf > this.loafSmooth ? 14 : 8;
     this.loafSmooth +=
       (rawLoaf - this.loafSmooth) * (1 - Math.exp(-animSimDt * loafRate));
     const loaf = alive ? this.loafSmooth : 0;
@@ -1812,8 +1822,22 @@ export class PlushCat3D {
         (SCRATCH_DURATION * 0.54);
     }
 
+    const isDramaticStrikeHitstop = Boolean(
+      alive &&
+        this.scratchActive &&
+        engine.dramaticFinish?.isMatchWin &&
+        engine.dramaticFinish.killerId === p.id &&
+        engine.dramaticFinish.phase === 'hitstop'
+    );
+
     if (this.scratchActive && alive) {
       this.scratchTimer += animSimDt;
+      // Sync paw strike extension to actual hit contact so slow-mo never shows the enemy flying before the paw reaches them
+      if (isDramaticStrikeHitstop) {
+        this.scratchTimer = Math.max(this.scratchTimer, SCRATCH_DURATION * 0.4);
+      } else if (p.meleeHitDealt && this.scratchTimer < SCRATCH_DURATION * 0.34) {
+        this.scratchTimer = SCRATCH_DURATION * 0.34;
+      }
       if (this.scratchTimer >= SCRATCH_DURATION) {
         this.scratchActive = false;
         this.scratchIsPillow = false;
@@ -1900,9 +1924,9 @@ export class PlushCat3D {
       (rawEat - this.eatSmooth) * (1 - Math.exp(-animSimDt * eatRate));
     const eat = alive ? clamp01(this.eatSmooth) : 0;
 
-    const healingAlly = alive && p.isHealing && p.healTargetId !== null;
-    if (p.isHealing) this.lastHealWasAlly = p.healTargetId !== null;
-    const rawHeal = alive && p.isHealing ? 1 : 0;
+    const healingAlly = alive && ((p.isHealing && p.healTargetId !== null) || victoryGrooming);
+    if (p.isHealing || victoryGrooming) this.lastHealWasAlly = victoryGrooming || p.healTargetId !== null;
+    const rawHeal = alive && (p.isHealing || victoryGrooming) ? 1 : 0;
     const healRate = rawHeal > this.healSmooth ? 12 : 16;
     this.healSmooth +=
       (rawHeal - this.healSmooth) * (1 - Math.exp(-animSimDt * healRate));
@@ -2097,7 +2121,7 @@ export class PlushCat3D {
       this.currentSitAmount = 0;
 
       // Cozy curled-up sleeping circle KO ("像猫睡觉一样盘成一个圈睡觉")
-      this.koProgress = Math.min(1, this.koProgress + dt * 1.9);
+      this.koProgress = Math.min(1, this.koProgress + simDt * 1.9);
       const k = this.koProgress;
       const ease = k * k * (3 - 2 * k);
       const sleepBreath = Math.sin(time * 2.0 + p.id * 1.9);
@@ -2165,54 +2189,60 @@ export class PlushCat3D {
         });
       }
 
-      // Procedural plush cat: curled sleeping cinnamon-roll circle on the floor
-      this.bodyGroup.position.set(-1.5 * ease, 8.2 + 0.35 * breathAmt, 1.5 * ease);
-      this.bodyGroup.rotation.set(-0.14 * ease, 0.42 * ease, 0.06 * ease);
+      // Procedural plush cat: curled donut sleeping circle with chin resting on tucked front paws
+      this.bodyGroup.position.set(-1.6 * ease, 8.0 + 0.35 * breathAmt, 1.8 * ease);
+      this.bodyGroup.rotation.set(-0.12 * ease, 0.56 * ease, -0.02 * ease);
       this.bodyGroup.scale.set(
-        0.96,
+        0.94,
         0.84 + 0.045 * breathAmt,
-        1.12 + 0.03 * breathAmt
+        1.15 + 0.03 * breathAmt
       );
 
       this.headPivot.position.set(
-        THREE.MathUtils.lerp(12.2, 8.2, ease),
-        THREE.MathUtils.lerp(18.5, 7.8 + 0.25 * breathAmt, ease),
-        -8.2 * ease
+        THREE.MathUtils.lerp(12.2, 7.6, ease),
+        THREE.MathUtils.lerp(18.5, 7.6 + 0.22 * breathAmt, ease),
+        -7.8 * ease
       );
-      this.headPivot.rotation.set(-0.22 * ease, 1.58 * ease, -0.32 * ease);
+      this.headPivot.rotation.set(-0.14 * ease, 1.48 * ease, -0.18 * ease);
       this.collarGroup.position.set(
-        THREE.MathUtils.lerp(8.8, 6.2, ease),
-        THREE.MathUtils.lerp(16.0, 7.6, ease),
+        THREE.MathUtils.lerp(8.8, 5.8, ease),
+        THREE.MathUtils.lerp(16.0, 7.5, ease),
         -4.8 * ease
       );
-      this.collarGroup.rotation.set(-0.12 * ease, 1.15 * ease, 0);
+      this.collarGroup.rotation.set(-0.1 * ease, 1.08 * ease, 0);
 
-      // Tuck all four paws neatly under the curled body
+      // Front paws tucked under the curled chin; hind paws tucked snugly into the haunches
       this.legs.forEach((leg) => {
         leg.pivot.visible = true;
         const side = leg.baseZ < 0 ? -1 : 1;
-        leg.pivot.position.set(
-          leg.baseX * (1 - 0.32 * ease),
-          THREE.MathUtils.lerp(4.2, 3.0, ease),
-          leg.baseZ * (1 - 0.35 * ease)
-        );
-        leg.pivot.rotation.set(
-          -side * 0.45 * ease,
-          0,
-          (leg.front ? -1.15 : 1.15) * ease
-        );
-        leg.pivot.scale.setScalar(1 - 0.14 * ease);
+        if (leg.front) {
+          leg.pivot.position.set(
+            THREE.MathUtils.lerp(leg.baseX, 8.2 - side * 2.2, ease),
+            THREE.MathUtils.lerp(4.2, 2.5, ease),
+            THREE.MathUtils.lerp(leg.baseZ, -8.8 + side * 1.4, ease)
+          );
+          leg.pivot.rotation.set(0, 1.35 * ease, 1.28 * ease);
+          leg.pivot.scale.setScalar(1 - 0.1 * ease);
+        } else {
+          leg.pivot.position.set(
+            leg.baseX * (1 - 0.34 * ease),
+            THREE.MathUtils.lerp(4.2, 2.8, ease),
+            leg.baseZ * (1 - 0.35 * ease)
+          );
+          leg.pivot.rotation.set(-side * 0.45 * ease, 0, 1.2 * ease);
+          leg.pivot.scale.setScalar(1 - 0.16 * ease);
+        }
       });
 
-      // Wrap fluffy tail snugly around the curled side (-Z) toward the sleeping nose
+      // Wrap fluffy tail all the way around the curled donut (-Z) to meet the front paws & chin
       const tu = this.tailFur.handle.uniforms;
       tu.uTailP0.value.set(-11, 5.2, -0.8);
-      tu.uTailP1.value.set(-12.5, 3.6, -12.0 * ease);
-      tu.uTailP2.value.set(-1.5 * ease, 3.2, -16.2 * ease);
+      tu.uTailP1.value.set(-12.5, 3.2, -13.5 * ease);
+      tu.uTailP2.value.set(-1.0 * ease, 2.8, -16.5 * ease);
       tu.uTailP3.value.set(
-        9.2 * ease,
-        3.5 + 0.2 * breathAmt,
-        (-12.2 + 0.4 * sleepBreath) * ease
+        7.8 * ease,
+        3.2 + 0.2 * breathAmt,
+        (-13.2 + 0.4 * sleepBreath) * ease
       );
 
       // Peaceful closed sleeping eyes & cozy calm mouth
@@ -2412,7 +2442,9 @@ export class PlushCat3D {
 
       // Smooth torso dynamics so entering, cancelling, or interrupting any action never snaps poseRoot
       const actActive = clawScratchU !== null || throwU !== null;
-      const actAlpha = 1 - Math.exp(-animSimDt * (actActive ? 26 : 16));
+      const actAlpha = isDramaticStrikeHitstop
+        ? 1
+        : 1 - Math.exp(-animSimDt * (actActive ? 26 : 16));
       this.actionTwistSmooth += (targetActionTwistY - this.actionTwistSmooth) * actAlpha;
       this.actionRollSmooth += (targetActionRollX - this.actionRollSmooth) * actAlpha;
       this.actionPitchSmooth += (targetActionPitchZ - this.actionPitchSmooth) * actAlpha;
@@ -2559,8 +2591,27 @@ export class PlushCat3D {
       const fy = Math.sin(p.facingAngle);
       // Scaredy Pee: jump out of his fur (hop + puff), and a nervous shiver for the whole aura
       // Zoomies Yowl: puffs up like a furious furry bowling ball and pops on the rally climax
+      // Match Victory Spotlight: nearby winning cats lie down & lick the sleeping defeated cat;
+      // distant winning cats do a joyful celebratory hop & sway!
+      const isGroomingPartner = Boolean(
+        engine.dramaticFinish?.isMatchWin &&
+          engine.dramaticFinish.phase === 'celebrate' &&
+          engine.dramaticFinish.groomingWinnerIds.includes(p.id)
+      );
+      const isMatchChampionHop = Boolean(
+        !isGroomingPartner &&
+          engine.dramaticFinish?.isMatchWin &&
+          engine.dramaticFinish.phase === 'celebrate' &&
+          (engine.isTeamMode() ? p.team === engine.dramaticFinish.winnerTeam : p.id === engine.dramaticFinish.winnerId)
+      );
+      const champTime = isMatchChampionHop ? Math.max(0, engine.dramaticFinish!.elapsed - 1.25) : 0;
+      const champSin = isMatchChampionHop ? Math.sin(champTime * Math.PI * 2.85 + p.id * 0.65) : 0;
+      const champHop = isMatchChampionHop ? Math.abs(champSin) * 20 * baseS : 0;
+      const champStretch = isMatchChampionHop ? Math.abs(champSin) * 0.12 - 0.04 : 0;
+      const champRoll = isMatchChampionHop ? Math.sin(champTime * Math.PI * 2.85 + p.id * 0.65) * 0.14 : 0;
+
       const scareHop =
-        startle * startle * 9 * baseS + hb.puff * 2.5 * baseS + yb.rallyBurst * 5.5 * baseS;
+        startle * startle * 9 * baseS + hb.puff * 2.5 * baseS + yb.rallyBurst * 5.5 * baseS + champHop;
       const puff =
         1 + 0.12 * startle + 0.03 * scared + 0.14 * hb.puff + 0.14 * yb.puff + 0.09 * yb.rallyBurst;
       const shiver =
@@ -2571,11 +2622,11 @@ export class PlushCat3D {
         catWorldY + scareHop,
         jitterZ + fy * lungeForward * baseS + fx * shiver
       );
-      this.poseRoot.rotation.set(0, -p.facingAngle + actionTwistY, 0);
+      this.poseRoot.rotation.set(champRoll * 0.45, -p.facingAngle + actionTwistY, champRoll);
       this.poseRoot.scale.set(
-        baseS * squashXZ * puff,
-        baseS * squashY * (puff + 0.05 * startle),
-        baseS * squashXZ * puff
+        baseS * squashXZ * puff * (1 - champStretch * 0.45),
+        baseS * squashY * (puff + 0.05 * startle) * (1 + champStretch),
+        baseS * squashXZ * puff * (1 - champStretch * 0.45)
       );
 
       // Blend horizontal standing/running spine <-> proud ~46-deg upright sitting spine <-> treat-eating crouch + jump pitch
@@ -3527,6 +3578,7 @@ export class PlushCat3D {
           actionTwistY,
           scratchU: clawScratchU,
           scratchSide: this.scratchSide,
+          snapCrossfade: isDramaticStrikeHitstop,
           throwU,
           throwSide: this.throwSide,
           airborne: airBlend,
@@ -3598,7 +3650,8 @@ export class PlushCat3D {
 
     // Refresh claw, paw and backpack anchors before reading world positions.
     this.root.updateMatrixWorld(true);
-    this.updateHealAura(heal, catWorldY, alive, time);
+    // Only show medical green cross aura for actual Healing Pack grooming (not affectionate victory licking)
+    this.updateHealAura(p.isHealing ? heal : 0, catWorldY, alive, time);
 
     // Populate live 3D world-space claw-tip positions for 4-claw scratch trail emitters!
     // Pillow swings suppress claw ribbons so only the swung pillow & soft feathers appear.

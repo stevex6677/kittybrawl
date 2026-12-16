@@ -62,7 +62,7 @@ const TIPS = [
 ];
 
 const VS_DURATION_MS = 2600;
-const RESULTS_DELAY_MS = 2600;
+const RESULTS_DELAY_MS = 3650;
 
 interface SlotState {
   human: boolean;
@@ -288,10 +288,13 @@ export class FrontEnd {
 
   /** Leaves the match (pause menu "Quit to Main Menu", results screen). */
   quitToMainMenu(): void {
+    this.deps.testPanel.clearMatchFinishPreview();
     this.deps.testPanel.setInArena(false);
-    const { engine, input, menu } = this.deps;
+    const { engine, input, menu, audio } = this.deps;
     if (menu.isOpen()) menu.close();
+    audio.setResultsMusic(false);
     this.resultsAt = 0;
+    document.body.classList.remove('fe-match-point');
     engine.paused = true;
     engine.setRandomArenaRotation(null);
     engine.resetRound(true);
@@ -343,7 +346,10 @@ export class FrontEnd {
     );
 
     if (this.screen === 'none') {
-      if (this.deps.testPanel.isEnabled()) {
+      const testEnabled = this.deps.testPanel.isEnabled();
+      const testPreview = this.deps.testPanel.isMatchFinishPreviewActive();
+      engine.roundsToWin = testEnabled && !testPreview ? 0 : testPreview ? 5 : this.roundsToWin;
+      if (testEnabled && !testPreview) {
         if (this.resultsAt) {
           this.resultsAt = 0;
           document.body.classList.remove('fe-match-point');
@@ -374,6 +380,9 @@ export class FrontEnd {
 
   private showScreen(next: Screen): void {
     const prev = this.screen;
+    if (prev === 'results' && next !== 'results') {
+      this.deps.audio.setResultsMusic(false);
+    }
     const focused = this.nav.getFocused();
     if (prev === 'main' && focused) this.menuFocusId = focused.dataset.navId ?? null;
     if (prev === 'boot' || prev === 'title') this.hintMode = this.defaultHintMode();
@@ -2329,12 +2338,15 @@ export class FrontEnd {
   }
 
   private startMatch(): void {
+    this.deps.engine.roundsToWin = this.deps.testPanel.isEnabled() ? 0 : this.roundsToWin;
+    this.deps.audio.preloadVictoryMusic();
     this.enterArena();
     this.deps.engine.resetRound(true);
   }
 
   private enterArena(): void {
     this.deps.testPanel.setInArena(true);
+    this.deps.engine.roundsToWin = this.deps.testPanel.isEnabled() ? 0 : this.roundsToWin;
     this.deps.engine.paused = false;
     this.deps.input.inputBlocked = false;
     this.resultsAt = 0;
@@ -2348,7 +2360,9 @@ export class FrontEnd {
   private buildResults(): void {
     const s = el('section', 'fe-screen fe-results');
     s.innerHTML = `
+      <div class="fe-results-confetti" aria-hidden="true"></div>
       <div class="fe-results-card">
+        <div class="fe-results-crown" aria-hidden="true">👑</div>
         <div class="fe-results-kicker">Match Over</div>
         <div class="fe-results-art"></div>
         <h2 class="fe-results-title"></h2>
@@ -2374,6 +2388,22 @@ export class FrontEnd {
     this.screens.set('results', s);
   }
 
+  private populateResultsConfetti(container: HTMLElement, accentColor: string): void {
+    const colors = ['#ffd166', '#ff6b6b', '#4cc9f0', '#a7f3d0', '#f472b6', '#ffffff', accentColor];
+    container.replaceChildren();
+    for (let i = 0; i < 42; i++) {
+      const piece = document.createElement('i');
+      piece.className = 'fe-confetti-piece';
+      piece.style.setProperty('--cx', `${(Math.random() * 100).toFixed(1)}%`);
+      piece.style.setProperty('--cd', `${(Math.random() * 2.8).toFixed(2)}s`);
+      piece.style.setProperty('--ct', `${(2.8 + Math.random() * 2.4).toFixed(2)}s`);
+      piece.style.setProperty('--cr', `${Math.round(Math.random() * 360)}deg`);
+      piece.style.setProperty('--cc', colors[i % colors.length]);
+      piece.style.setProperty('--cs', `${(0.75 + Math.random() * 0.7).toFixed(2)}`);
+      container.appendChild(piece);
+    }
+  }
+
   private watchForMatchEnd(now: number): void {
     const { engine } = this.deps;
     const w = engine.winnerId;
@@ -2381,13 +2411,23 @@ export class FrontEnd {
       this.resultsAt = 0;
       return;
     }
-    if (engine.players[w].wins < this.roundsToWin) return;
+    const targetWins = this.deps.testPanel.isMatchFinishPreviewActive()
+      ? Math.max(1, engine.roundsToWin)
+      : this.roundsToWin;
+    if (engine.players[w].wins < targetWins) return;
     if (this.resultsAt === 0) {
-      this.resultsAt = now + RESULTS_DELAY_MS;
+      const delayMs = engine.dramaticFinish?.isMatchWin
+        ? engine.dramaticFinish.resultsDelaySec * 1000
+        : RESULTS_DELAY_MS;
+      this.resultsAt = now + delayMs;
       document.body.classList.add('fe-match-point');
+      this.deps.audio.preloadVictoryMusic();
       return;
     }
-    if (now >= this.resultsAt) this.showResults(w);
+    const ready = engine.dramaticFinish?.isMatchWin
+      ? engine.dramaticFinish.elapsed >= engine.dramaticFinish.resultsDelaySec
+      : now >= this.resultsAt;
+    if (ready) this.showResults(w);
   }
 
   private showResults(winner: PlayerId): void {
@@ -2397,6 +2437,12 @@ export class FrontEnd {
     const p = engine.players[winner];
     const art = s.querySelector<HTMLElement>('.fe-results-art')!;
     art.innerHTML = '';
+    const kicker = s.querySelector<HTMLElement>('.fe-results-kicker')!;
+    const effectiveRounds = this.deps.testPanel.isMatchFinishPreviewActive()
+      ? Math.max(1, engine.roundsToWin)
+      : this.roundsToWin;
+    kicker.textContent = effectiveRounds >= 5 ? 'Grand Champion' : 'Match Victory';
+    const confettiHost = s.querySelector<HTMLElement>('.fe-results-confetti')!;
     const team = engine.isTeamMode() ? (engine.winnerTeam ?? p.team) : null;
     art.classList.toggle('team', team !== null);
     if (team !== null) {
@@ -2413,8 +2459,9 @@ export class FrontEnd {
       const [r, b] = engine.teamWins;
       s.querySelector('.fe-results-score')!.innerHTML =
         `<span style="--pc:${TEAM_COLORS[0]}"><b>RED</b>${r}</span><i>–</i><span style="--pc:${TEAM_COLORS[1]}"><b>BLUE</b>${b}</span>`;
+      this.populateResultsConfetti(confettiHost, TEAM_COLORS[team]);
       document.body.classList.remove('fe-match-point');
-      audio.playStinger('match-win');
+      audio.setResultsMusic(true);
       engine.paused = true;
       this.deps.input.inputBlocked = true;
       this.showScreen('results');
@@ -2434,15 +2481,19 @@ export class FrontEnd {
           `<span style="--pc:${PLAYER_COLORS[i]}"><b>${pl.isAi ? 'CPU' : `P${i + 1}`}</b>${pl.wins}</span>`
       )
       .join('<i>–</i>');
+    this.populateResultsConfetti(confettiHost, PLAYER_COLORS[winner]);
     document.body.classList.remove('fe-match-point');
-    audio.playStinger('match-win');
+    audio.setResultsMusic(true);
     engine.paused = true;
     this.deps.input.inputBlocked = true;
     this.showScreen('results');
   }
 
   private rematch(): void {
-    const { engine, input } = this.deps;
+    const { engine, input, audio } = this.deps;
+    audio.setResultsMusic(false);
+    this.deps.testPanel.clearMatchFinishPreview();
+    engine.roundsToWin = this.deps.testPanel.isEnabled() ? 0 : this.roundsToWin;
     engine.paused = false;
     engine.nextRound(true);
     input.inputBlocked = false;

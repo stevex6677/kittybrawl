@@ -55,6 +55,15 @@ const ZOOM_IN_HOLD_SEC = 0.2;
  * - Asymmetric zoom smoothing (faster zoom-out than zoom-in with a brief hold)
  *   keeps fast-separating cats in frame while avoiding footsie breathing.
  */
+export interface CameraDramaticFocus {
+  x: number;
+  z: number;
+  /** Fraction of full-arena distance (e.g. 0.44 = tight dramatic close-up) */
+  zoomFrac: number;
+  /** Smoothing speed multiplier so camera snaps into dramatic shots swiftly */
+  smoothBoost?: number;
+}
+
 export class ObliqueOrthoCameraRig {
   public readonly camera: THREE.PerspectiveCamera;
   private readonly lookTarget = new THREE.Vector3();
@@ -111,7 +120,8 @@ export class ObliqueOrthoCameraRig {
     dt = 0,
     shakeWorldX = 0,
     shakeWorldY = 0,
-    extraCats?: readonly PlayerState[]
+    extraCats?: readonly PlayerState[],
+    dramaticFocus?: CameraDramaticFocus | null
   ): View {
     const safeW = Math.max(1, cw);
     const safeH = Math.max(1, ch);
@@ -257,7 +267,14 @@ export class ObliqueOrthoCameraRig {
       !players.some((p) => skillWantsFullRoomCamera(p.skillActive)) &&
       minFrac < 0.995;
 
-    if (dynamicActive) {
+    if (dramaticFocus) {
+      const targetDist = maxCamDist * THREE.MathUtils.clamp(dramaticFocus.zoomFrac, 0.34, 0.95);
+      const clamped = clampCenterForDist(dramaticFocus.x, dramaticFocus.z, targetDist);
+      desiredDist = targetDist;
+      desiredX = clamped.x;
+      desiredZ = clamped.z;
+      this.zoomInHoldTimer = 0;
+    } else if (dynamicActive) {
       const pad = Math.max(40, config.cameraCharPadding ?? 165);
       const lookAheadSec = Math.max(0, config.cameraLookAhead ?? 0.1);
 
@@ -408,9 +425,10 @@ export class ObliqueOrthoCameraRig {
       this.zoomInHoldTimer = 0;
       this.initialized = true;
     } else if (dt > 0) {
-      const zoomOutRate = Math.max(0.5, config.cameraZoomOutSmooth ?? 7.5);
-      const zoomInRate = Math.max(0.25, config.cameraZoomInSmooth ?? 2.8);
-      const panRate = Math.max(0.5, config.cameraPanSmooth ?? 5.5);
+      const boost = dramaticFocus?.smoothBoost ?? 1;
+      const zoomOutRate = Math.max(0.5, config.cameraZoomOutSmooth ?? 7.5) * boost;
+      const zoomInRate = Math.max(0.25, config.cameraZoomInSmooth ?? 2.8) * (dramaticFocus ? boost * 1.45 : 1);
+      const panRate = Math.max(0.5, config.cameraPanSmooth ?? 5.5) * boost;
 
       if (desiredDist > this.smoothDist + 3) {
         // Zooming out: fast response + brief hold before allowing zoom-in again

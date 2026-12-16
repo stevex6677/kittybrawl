@@ -1,0 +1,67 @@
+{
+  "source": "ElevenLabs Music (AI-generated)",
+  "model": "music_v2_5",
+  "loop": true,
+  "request": {
+    "chunks": [
+      {
+        "text": "[Intro] explosive celebratory brass fanfare and crisp snare roll bursting immediately into an exhilarating swinging victory groove with soaring trumpets and sparkling glockenspiel",
+        "durationMs": 10000,
+        "styles": [
+          "grand victory fanfare",
+          "confetti celebration",
+          "brass punches",
+          "glockenspiel",
+          "high energy",
+          "jubilant"
+        ]
+      },
+      {
+        "text": "[Theme A] uplifting triumphant main victory melody carried by bright trumpets and joyful clarinet over driving swing drums, walking bass, and punchy piano chords",
+        "durationMs": 15000,
+        "styles": [
+          "triumphant brass melody",
+          "clarinet flourishes",
+          "driving celebratory swing",
+          "upbeat",
+          "exciting"
+        ]
+      },
+      {
+        "text": "[Theme B] festive playful call and response between jubilant brass hits, sparkling vibraphone and lively piano riffs with cheerful drum fills, pure party podium joy",
+        "durationMs": 15000,
+        "styles": [
+          "festive call and response",
+          "vibraphone",
+          "piano",
+          "playful celebration",
+          "party energy"
+        ]
+      },
+      {
+        "text": "[Shout chorus and turnaround] soaring big band brass shout chorus with exciting snare fills resolving warmly back into the triumphant celebration groove",
+        "durationMs": 10000,
+        "styles": [
+          "big band shout chorus",
+          "drum fills",
+          "triumphant",
+          "seamless loop"
+        ]
+      }
+    ],
+    "themeStyles": [
+      "instrumental",
+      "no vocals",
+      "playful jazz caper",
+      "sneaky cartoon heist",
+      "128 BPM",
+      "D minor",
+      "pizzicato strings",
+      "upright bass",
+      "brushed drums",
+      "clarinet"
+    ],
+    "seed": 7777
+  },
+  "generatedAt": "2026-12-16T06:05:46.592Z"
+}
