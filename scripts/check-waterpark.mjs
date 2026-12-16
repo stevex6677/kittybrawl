@@ -571,7 +571,7 @@ try {
   // 9. Full 2v2 AI naval battle simulation (12 seconds) + clean arena switching!
   {
     const { eng } = makeEngine([2, 2], { maxBombs: 2, maxBreakableBoxes: 2, energyDrainMinutes: 1.5 });
-    const brains = eng.players.map((p) => new CatAiBrain(p.id, 'smart'));
+    const brains = eng.players.map((p) => new CatAiBrain(p.id, 'difficult'));
     let cumulativeDist = 0;
     let shotsFired = 0;
     const prevPos = eng.kayaks.map((k) => ({ x: k.pos.x, y: k.pos.y }));

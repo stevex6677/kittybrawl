@@ -274,8 +274,8 @@ try {
   {
     const [p, q] = setupSmall();
     p.isAi = true;
-    p.aiDifficulty = 'smart';
-    const brain = new CatAiBrain(p.id, 'smart');
+    p.aiDifficulty = 'difficult';
+    const brain = new CatAiBrain(p.id, 'difficult');
     q.pos = { x: 1080, y: 380 };
     let maxSpringsSeen = 0;
     for (let i = 0; i < 420; i++) {
@@ -283,8 +283,8 @@ try {
       engine.step(1 / 60, [f, idle]);
       if (p.springs > maxSpringsSeen) maxSpringsSeen = p.springs;
     }
-    assert.ok(maxSpringsSeen >= 2, `Smart AI autonomously stepped onto snow & packed snowballs (max=${maxSpringsSeen})`);
-    console.log(`✓ Smart AI autonomously packed snowballs (reached ${maxSpringsSeen})`);
+    assert.ok(maxSpringsSeen >= 2, `Difficult AI autonomously stepped onto snow & packed snowballs (max=${maxSpringsSeen})`);
+    console.log(`✓ Difficult AI autonomously packed snowballs (reached ${maxSpringsSeen})`);
 
     // Also verify chilled low-HP AI retreats toward warmth (BBQ or dry deck)
     p.pos = { x: 400, y: 500 };

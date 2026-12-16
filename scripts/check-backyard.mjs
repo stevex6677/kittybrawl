@@ -245,7 +245,7 @@ try {
   // 6. AI seeks BBQ Grill when soaked & stage switching cleans up state cleanly
   {
     const [p, q] = setupSmall();
-    const brain = new CatAiBrain(0, 'smart');
+    const brain = new CatAiBrain(0, 'difficult');
     p.pos = { x: 600, y: 600 };
     q.pos = { x: 980, y: 720 };
     p.backyard.wet = 3;

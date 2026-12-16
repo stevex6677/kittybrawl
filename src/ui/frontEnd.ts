@@ -9,7 +9,22 @@ import { BREED_ORDER, BREEDS, drawCatPortrait } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { BREED_SKILLS, SKILL_NAMES } from '../skills';
 import { readStorage, writeStorage } from '../storage';
-import { AiDifficulty, ArenaMap, ArenaSize, CatBreed, InputDeviceSelection, KeyboardPresetId, MAX_PLAYERS, PlayerId, TeamId } from '../types';
+import {
+  AI_DIFFICULTIES,
+  AI_DIFFICULTY_LABELS,
+  AiDifficulty,
+  ArenaMap,
+  ArenaSize,
+  CatBreed,
+  DEFAULT_AI_DIFFICULTY,
+  InputDeviceSelection,
+  KeyboardPresetId,
+  MAX_PLAYERS,
+  nextAiDifficulty,
+  parseAiDifficulty,
+  PlayerId,
+  TeamId,
+} from '../types';
 import { bindFullscreenButton, isFullscreenShortcut } from './fullscreen';
 import { hintCap, HintMode, MenuNavigator } from './menuNav';
 import type { TestModePanel } from './testModePanel';
@@ -168,7 +183,7 @@ export class FrontEnd {
 
   constructor(private readonly deps: FrontEndDeps) {
     this.root = document.getElementById('fe-root') as HTMLElement;
-    this.cpuDifficulty = readStorage(CPU_DIFF_STORAGE_KEY) === 'easy' ? 'easy' : 'smart';
+    this.cpuDifficulty = parseAiDifficulty(readStorage(CPU_DIFF_STORAGE_KEY)) ?? DEFAULT_AI_DIFFICULTY;
 
     this.nav = new MenuNavigator(deps.input, {
       getScope: () =>
@@ -779,7 +794,7 @@ export class FrontEnd {
   }
 
   private toggleCpuDifficulty(): void {
-    this.cpuDifficulty = this.cpuDifficulty === 'easy' ? 'smart' : 'easy';
+    this.cpuDifficulty = nextAiDifficulty(this.cpuDifficulty);
     writeStorage(CPU_DIFF_STORAGE_KEY, this.cpuDifficulty);
     // Update every active CPU slot's live AI difficulty
     this.slots.forEach((slot, pid) => {
@@ -1687,7 +1702,7 @@ export class FrontEnd {
         <div class="fe-select-tools">
           <span class="fe-ready-counter"></span>
           <button type="button" class="fe-tool-btn" data-action="shuffle" title="Randomly split players who haven't confirmed"></button>
-          <button type="button" class="fe-tool-btn fe-tool-diff" data-action="toggle-diff" title="Switch AI difficulty (Easy / Smart)"></button>
+          <button type="button" class="fe-tool-btn fe-tool-diff" data-action="toggle-diff" title="Switch AI difficulty (Easy / Medium / Difficult)"></button>
           <button type="button" class="fe-tool-btn fe-tool-phone" data-action="phone-qr"></button>
         </div>
       </header>
@@ -1728,7 +1743,7 @@ export class FrontEnd {
     const humans = this.slots.filter((x) => x.human);
     const readyHumans = humans.filter((x) => x.teamReady && x.team !== null).length;
     const ready = this.teamsReady();
-    const diffName = this.cpuDifficulty === 'easy' ? 'Easy' : 'Smart';
+    const diffName = AI_DIFFICULTY_LABELS[this.cpuDifficulty];
 
     s.querySelector('.fe-select-mode')!.textContent =
       `Red vs Blue · Step 2 of 3: pick a side · ${red} v ${blue}`;
@@ -1742,8 +1757,7 @@ export class FrontEnd {
     const diffBtn = s.querySelector<HTMLButtonElement>('[data-action="toggle-diff"]')!;
     // AI difficulty only matters once there is at least one AI cat
     diffBtn.classList.toggle('hidden', !hasAi);
-    diffBtn.classList.toggle('is-easy', this.cpuDifficulty === 'easy');
-    diffBtn.classList.toggle('is-smart', this.cpuDifficulty === 'smart');
+    for (const tier of AI_DIFFICULTIES) diffBtn.classList.toggle(`is-${tier}`, this.cpuDifficulty === tier);
     diffBtn.innerHTML = `${hintCap(m, 'teamDiff')}<span>🤖 AI: ${diffName}</span>`;
     const phoneCount = this.deps.input.getConnectedPhoneCount();
     s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!.innerHTML =

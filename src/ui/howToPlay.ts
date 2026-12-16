@@ -7,7 +7,7 @@ import { GameEngine } from '../engine';
 import { formatButtonForKind, GamepadKind } from '../input/gamepadProfiles';
 import { GestureController } from '../input/gesture';
 import { formatKeyCode, InputManager } from '../input/inputManager';
-import { GamepadBindings, KeyboardBindings } from '../types';
+import { AI_DIFFICULTY_LABELS, GamepadBindings, KeyboardBindings } from '../types';
 import { PLAYER_COLORS } from './players';
 
 const wetPct = (drops: number) => `${+(BATH.wetDamage[drops] * 100).toFixed(1)}%`;
@@ -144,7 +144,7 @@ export function renderHowToPlay(
         const id = p.id;
         const diff = p.aiDifficulty;
         const label = diff
-          ? `Player ${id + 1} (🤖 ${diff === 'easy' ? 'Easy AI' : 'Smart AI'})`
+          ? `Player ${id + 1} (🤖 ${AI_DIFFICULTY_LABELS[diff]} AI)`
           : `Player ${id + 1}`;
         const color = PLAYER_COLORS[id];
         const summary = input.getPlayerDeviceSummary(id);
