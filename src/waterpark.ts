@@ -15,8 +15,58 @@ export interface DockZone {
   outAngle: number;
 }
 
+/** Elevated northern upper pool whose south cliff forms a one-way plunging waterfall! */
+export interface WaterfallPoolZone {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Water surface elevation above lower lagoon (z = 0). */
+  elevation: number;
+  /** South lip Y coordinate (= y + h) where boats plunge off into the lower splash basin. */
+  dropEdgeY: number;
+  /** Gentle southward drift inside the upper pool toward the waterfall lip (px/s^2). */
+  currentAccel: number;
+}
+
+/** Anti-gravity upward rapid flume climbing smoothly from lower lagoon (0) to upper pool (topElevation). */
+export interface RapidRampZone {
+  side: 'left' | 'right';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Unit vector pointing uphill into the upper pool (+1,0 for left ramp; -1,0 for right ramp). */
+  dirX: number;
+  dirY: number;
+  topElevation: number;
+  /** Strong upward water-jet current acceleration carrying boats up to the waterfall head! */
+  accel: number;
+  /** Extra top-speed bonus while riding uphill. */
+  speedBonus: number;
+}
+
+/** Directional rapid boost lane on the lagoon surface (speeds up with flow, slows against flow). */
+export interface RapidCurrentZone {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  dirX: number;
+  dirY: number;
+  accel: number;
+  speedBonus: number;
+  elevation: number;
+}
+
 export interface WaterParkArenaConfig {
   docks: [DockZone, DockZone];
+  /** Elevated upper waterfall terrace pool on the north side. */
+  waterfallPool: WaterfallPoolZone;
+  /** Twin symmetric anti-gravity upward rapid ramps feeding the waterfall pool's west & east sides. */
+  ramps: [RapidRampZone, RapidRampZone];
+  /** High-speed express rapid current lanes across the lower lagoon. */
+  rapids: RapidCurrentZone[];
   /** Candidate open-lake centers where the Automatic Fish School can surface. */
   schoolSpots: Vec2[];
   /** Playable lake bounds inside the floating orange-and-white buoy boundary line. */
@@ -34,9 +84,21 @@ export interface KayakEntity {
   homeAngle: number;
   pos: Vec2;
   vel: Vec2;
+  /** Vertical water/air elevation (0 = lower lagoon, pool.elevation = upper terrace, >0 mid-plunge). */
+  z: number;
+  /** Vertical velocity during a waterfall plunge arc. */
+  vz: number;
+  /** Remaining duration (s) while airborne/plunging off the waterfall cliff. */
+  plungeTimer: number;
+  /** Remaining surfing speed-boost duration (s) after splashing down from the waterfall! */
+  plungeBoostTimer: number;
+  /** True while riding an upward rapid ramp or express rapid current lane (boosts speed & water refill). */
+  inRapid: boolean;
+  /** True while actively climbing one of the two anti-gravity upward rapid ramps. */
+  onRamp: boolean;
   angle: number;
   angVel: number;
-  /** Visual roll (heel) & pitch from waves, turns, paddle strokes & water-jet impacts. */
+  /** Visual roll (heel) & pitch from waves, ramps, waterfall plunge, turns & water-jet impacts. */
   roll: number;
   rollVel: number;
   pitch: number;
@@ -46,18 +108,20 @@ export interface KayakEntity {
   gunnerId: PlayerId | null;
   /** Team currently claiming this boat while occupied (null when empty). */
   team: TeamId | null;
-  /** Bow water cannon angle relative to `angle`, clamped to [-gunHalfArc, +gunHalfArc]. */
+  /** Bow water cannon angle relative to `angle`. */
   gunRelAngle: number;
-  /** Target relative aim angle requested by the gunner. */
+  /** Target relative aim angle requested by the gunner / solo captain. */
   gunTargetRelAngle: number;
   /** Recoil animation timer (s) on the bow water cannon. */
   gunRecoil: number;
-  /** Gunner charge progress [0..1] for Power Blast visuals on the turret. */
+  /** Gunner / solo charge progress [0..1] for Power Blast visuals on the turret. */
   gunCharge: number;
   /** Shared swap cooldown (s) preventing rapid double-swap glitches. */
   swapCooldown: number;
   /** Active paddle animation mode driven by driver controls. */
   paddleMode: PaddleMode;
+  /** Smooth 0..1 paddle thrust spool-up so kayaks start gradually from 0 instead of snapping! */
+  paddleSpool: number;
   /** Continuous paddle stroke phase (radians). */
   paddlePhase: number;
   /** Normalized water submersion [0..1] of left & right paddle blades (drives splashes). */
@@ -76,11 +140,13 @@ export interface KayakEntity {
   wakePhase: number;
   /** Cooldown (s) before another paddle splash sound plays. */
   paddleSoundCooldown: number;
-  /** Remaining duration (s) of an active Kayak Power-Stroke / Water-Jet Dash surge. */
+  /** Remaining duration (s) of an active Kayak Hydro-Drift Dash surge. */
   dashTimer: number;
-  /** +1 forward dash surge, -1 reverse dash surge, 0 none/gunner jet recoil. */
+  /** +1 forward/directional dash surge, -1 reverse dash surge, 0 none/gunner jet recoil. */
   dashDirSign: -1 | 0 | 1;
-  /** Pressurized bow water gun tank cells (0..WATERPARK.gun.capacity), auto-pumped from the lake! */
+  /** Brief timer (s) for Paddle Bash visual wave swing. */
+  paddleBashTimer: number;
+  /** Pressurized bow water gun tank cells (0..WATERPARK.gun.capacity), pumped faster while moving or riding rapids! */
   gunWater: number;
   /** 0..1 fractional fill progress of the next water cell being pumped from the lake. */
   gunWaterRefill: number;
@@ -119,8 +185,9 @@ export interface FishSchoolEntity {
 export interface WaterSplashEvent {
   id: number;
   pos: Vec2;
+  z?: number;
   radius: number;
-  kind: 'paddle' | 'jet-hit' | 'ko' | 'board' | 'fish' | 'mine';
+  kind: 'paddle' | 'jet-hit' | 'ko' | 'board' | 'fish' | 'mine' | 'waterfall';
   timer: number;
   duration: number;
 }
@@ -132,12 +199,8 @@ export interface WaterParkPlayerState {
   seatHopTimer: number;
   seatHopDuration: number;
   seatHopFromOffset: number;
-  /** Wetness stacks (0..3) from enemy high-pressure water guns. */
-  wet: number;
-  wetRemaining: number;
-  wetSource: number;
   killedBy?: number;
-  /** Water gun hold charge timer (s) while seated in Gunner seat. */
+  /** Water gun hold charge timer (s) while seated in Gunner seat or Solo Captain mode. */
   gunHoldTime: number;
   /** Timestamp when Power Blast finished charging (for ready chime & shake). */
   gunReadyAt: number | null;
@@ -154,11 +217,11 @@ export interface WaterParkPlayerState {
   eatingFish: boolean;
   /** True after reaching 100% Energy beside a fish so a parked full cat stays calm until leaving or dropping <= 90%. */
   fishSatiated: boolean;
-  /** True while the Gunner is actively pressing a directional/aim input (shows water-gun aim guide). */
+  /** True while actively aiming the water gun (shows water-gun aim guide). */
   aimingGun: boolean;
   /** Hold timer (s) while holding Jump near a dock to disembark. */
   disembarkHoldTimer: number;
-  /** True when the current Jump hold began while near a dock (tap swaps seats, hold disembarks). */
+  /** True when the current Jump hold began while near a dock (tap swaps seats in tandem, hold disembarks). */
   jumpHoldStartedNearDock: boolean;
   /** Continuous idle timer (s) aboard a kayak used to trigger automatic Healing Pack grooming. */
   idleGroomTimer: number;
@@ -166,107 +229,142 @@ export interface WaterParkPlayerState {
 
 export const WATERPARK = {
   dockHeight: 16,
+  waterfall: {
+    /** Full one-story elevated tropical waterfall cliff height! */
+    elevation: 115,
+    /** Forward/southward plunge launch speed when sailing over the waterfall lip. */
+    plungeLaunchSpeed: 265,
+    /** Brief exhilarating upward lip hop (vz) before gravity arcs the kayak down. */
+    plungeHopVz: 95,
+    /** Gravity during waterfall plunge arc (px/s^2). */
+    plungeGravity: 760,
+    /** Duration (s) of post-splashdown surfing speed boost. */
+    boostDuration: 1.75,
+    /** Bonus top speed while surfing the waterfall splashdown wave. */
+    boostSpeedBonus: 225,
+    /** Splashdown shockwave radius & push impulse against nearby rival kayaks / mines. */
+    splashWaveRadius: 170,
+    splashWaveImpulse: 235,
+    /** High-ground firing bonuses when shooting from the upper waterfall pool! */
+    highGroundRangeMult: 1.18,
+    highGroundImpulseMult: 1.16,
+  },
   kayak: {
-    /** Distance from kayak center to bow/stern collision sphere centers (50% longer sleek hull!). */
-    spineHalf: 65,
-    /** Capsule collision radius (total hull length = 2*(65+21) = 172, ~1.5x of 114; width = 42). */
-    hullRadius: 21,
+    /** Sleek elongated hull (+20%): distance from center to bow/stern collision sphere centers (total len = 168px). */
+    spineHalf: 64,
+    /** Capsule collision radius (width = 40px). */
+    hullRadius: 20,
     /** Cockpit seat X-offsets along kayak heading (+ = bow, - = stern). */
-    driverSeatOffset: -35,
-    gunnerSeatOffset: 26,
+    driverSeatOffset: -32,
+    gunnerSeatOffset: 24,
     seatZ: 10,
-    /** Bow-mounted water cannon swivel pivot offset from kayak center (right ahead of Gunner!). */
-    gunMountOffset: 50,
-    gunMuzzleExtra: 22,
-    /** Driver boat-relative propulsion & steering (smooth water glide + rotational inertia). */
-    fwdAccel: 465,
-    revAccel: 275,
-    fwdDrag: 1.65,
-    latDrag: 4.5,
-    turnAccel: 8.8,
-    angDrag: 3.8,
-    maxSpeed: 430,
-    /** Sprint surge speed cap, impulse & duration when Driver or Gunner activates Dash! */
-    dashImpulse: 350,
-    dashAccel: 760,
-    dashMaxSpeed: 640,
-    dashDuration: 0.34,
-    gunnerDashImpulse: 275,
-    maxAngVel: 5.8,
+    /** Bow-mounted water cannon swivel pivot offset from kayak center. */
+    gunMountOffset: 47,
+    gunMuzzleExtra: 20,
+    /** 8-way intuitive water propulsion + authentic hydrodynamic boat inertia (gradual accel & long glide decel!) */
+    fwdAccel: 270,
+    driftAssistAccel: 55,
+    /** Smooth thrust spool-up rate (0 -> 1 in ~0.45s) & decay rate for organic start-from-rest weight! */
+    spoolUpRate: 2.3,
+    spoolDownRate: 3.4,
+    fwdDrag: 0.78,
+    latDrag: 1.75,
+    turnKp: 7.2,
+    turnKd: 1.35,
+    turnAccel: 11.0,
+    angDrag: 2.6,
+    maxSpeed: 360,
+    /** Hydro-Drift Dash surge parameters (directional dodge & kiting burst!). */
+    dashImpulse: 340,
+    dashAccel: 640,
+    dashMaxSpeed: 565,
+    dashDuration: 0.32,
+    gunnerDashImpulse: 260,
+    maxAngVel: 7.4,
     /** Rotational moment of inertia for 2D rigid-body torque: Δω = (r × I) / hullInertia. */
-    hullInertia: 4250,
-    /** Boarding & disembarking reach from docks (scaled for longer hull mooring). */
-    boardReach: 168,
+    hullInertia: 3900,
+    /** Close-range Paddle Bash (Paw) radius, push impulse & cooldown. */
+    paddleBashRadius: 112,
+    paddleBashImpulse: 280,
+    paddleBashDamage: 6,
+    paddleBashCooldown: 0.55,
+    /** Boarding & disembarking reach from docks. */
+    boardReach: 162,
     dockExitReach: 148,
     /** Hold Jump duration (s) near a dock to disembark cleanly without accidental swaps. */
     disembarkHoldSec: 0.4,
     /** Idle duration (s) aboard a kayak before automatic Healing Pack grooming starts. */
     idleGroomDelay: 0.35,
-    /** Seat swap cooldowns & hop animation. */
-    swapCooldownSolo: 0.25,
-    swapCooldownTandem: 0.65,
+    /** Seat swap cooldown & hop animation (tandem 2-player swap). */
+    swapCooldownTandem: 0.6,
     seatHopDuration: 0.22,
     /** Unmanned kayak auto-drift back to home dock. */
     emptyReturnDelay: 4.5,
     emptyReturnUrgentDelay: 1.8,
-    emptyReturnSpeed: 155,
+    emptyReturnSpeed: 165,
   },
   gun: {
-    /** Forward firing half-cone (±56° = 112° total bow sector, non-360°!). */
-    halfArc: (56 * Math.PI) / 180,
-    /** Pressurized bow water tank capacity & automatic lake-intake pump refill rate (cells/sec). */
+    /** Solo captain generous firing cone (±115°), Tandem gunner full 360° cooperative turret! */
+    soloHalfArc: (115 * Math.PI) / 180,
+    tandemHalfArc: Math.PI,
+    /** Legacy alias kept for tests/UI referring to default firing arc. */
+    halfArc: (115 * Math.PI) / 180,
+    /** Pressurized bow water tank capacity & movement-coupled lake intake refill! */
     capacity: 5,
-    refillRate: 1.65,
-    refillPause: 0.38,
+    /** Slow refill when parked stationary (breaks sit-and-spam!). */
+    refillRateIdle: 0.55,
+    /** Brisk refill when cruising / carving through the lake. */
+    refillRateMoving: 2.1,
+    /** Supercharged refill when riding rapids or climbing anti-gravity ramps! */
+    refillRateRapid: 3.3,
+    refillPause: 0.4,
     emptyFlashTime: 0.42,
-    slewRate: 12.0,
-    speed: 860,
-    range: 520,
-    damage: 11,
-    impulse: 160,
-    wet: 1,
+    slewRate: 16.0,
+    speed: 800,
+    range: 500,
+    damage: 12,
+    impulse: 150,
+    /** Light shots apply gentle torque (doesn't punish kiting); Power Blast applies full rigid-body spin! */
+    lightTorqueScale: 0.28,
     radius: 8,
-    aimAssistAngle: (5 * Math.PI) / 180,
+    aimAssistAngle: (11 * Math.PI) / 180,
     power: {
-      chargeSeconds: 0.55,
+      chargeSeconds: 0.48,
       cost: 2,
-      speed: 990,
-      range: 675,
-      damage: 22,
+      speed: 890,
+      range: 645,
+      damage: 24,
       widthMult: 1.75,
-      impulse: 295,
-      wet: 2,
-      recoil: 90,
-      splashFrac: 0.35,
+      impulse: 380,
+      recoil: 105,
+      splashFrac: 0.38,
     },
-    recoilTime: 0.22,
+    recoilTime: 0.2,
     powerRecoilTime: 0.32,
-    wetDuration: 4.5,
-    wetDamage: [0, 0.004, 0.008, 0.015] as readonly number[],
   },
   fish: {
     schoolRadius: 56,
     schoolWarnSec: 3.0,
-    schoolFirstDelay: 11.0,
+    schoolFirstDelay: 10.0,
     schoolEatReach: 96,
     surfaceRadius: 24,
     surfaceEatReach: 68,
-    pawExtraReach: 30,
+    pawExtraReach: 32,
     eatRateAuto: 28,
-    eatRatePaw: 40,
-    surfaceRefillInterval: 24,
+    eatRatePaw: 42,
+    surfaceRefillInterval: 22,
   },
   mines: {
     maxSmall: 3,
     maxLarge: 4,
     spawnInterval: 9.0,
-    blastImpulse: 390,
+    blastImpulse: 410,
     blastRadiusPad: 22,
   },
   crates: {
     maxSmall: 3,
     maxLarge: 4,
-    spawnInterval: 13,
+    spawnInterval: 12.5,
   },
 };
 
@@ -283,9 +381,6 @@ export function waterParkPlayerState(): WaterParkPlayerState {
     seatHopTimer: 0,
     seatHopDuration: WATERPARK.kayak.seatHopDuration,
     seatHopFromOffset: 0,
-    wet: 0,
-    wetRemaining: 0,
-    wetSource: -1,
     killedBy: undefined,
     gunHoldTime: 0,
     gunReadyAt: null,
@@ -304,34 +399,42 @@ export function waterParkPlayerState(): WaterParkPlayerState {
   };
 }
 
-/**
- * Extracts horizontal kayak steering [-1..1] from raw directional input, ignoring
- * vertical (up/down) pushes so analog stick drift never wiggles the bow.
- */
-export function extractKayakSteer(vec: Vec2 | null | undefined): number {
-  if (!vec) return 0;
-  const ax = Math.abs(vec.x);
-  const ay = Math.abs(vec.y);
-  // Ignore pushes inside a steep vertical cone (up/down tilts) and tiny center noise.
-  if (ax <= 0.08 || ay > ax * 1.8) return 0;
-  const mag = Math.min(1, (ax - 0.08) / 0.92);
-  return Math.sign(vec.x) * mag;
+/** True when exactly ONE living occupant is aboard the kayak (Plan A: seamless solo full control!). */
+export function isSoloKayak(kayak: KayakEntity): boolean {
+  return (kayak.driverId !== null) !== (kayak.gunnerId !== null);
 }
 
-export function waterParkGunCharge(p: PlayerState): number {
+/** True when BOTH seats are manned (cooperative tandem driver + 360° turret gunner). */
+export function isTandemKayak(kayak: KayakEntity): boolean {
+  return kayak.driverId !== null && kayak.gunnerId !== null;
+}
+
+/** Returns the active firing half-arc for this kayak (360° in tandem, generous ±115° solo). */
+export function getKayakGunHalfArc(kayak: KayakEntity): number {
+  return isTandemKayak(kayak) ? WATERPARK.gun.tandemHalfArc : WATERPARK.gun.soloHalfArc;
+}
+
+export function waterParkGunCharge(p: PlayerState, kayak?: KayakEntity | null): number {
   const wp = p.waterpark;
-  if (!wp || wp.kayakId === null || wp.seat !== 'gunner' || wp.gunHoldTime <= 0) return 0;
+  if (!wp || wp.kayakId === null || wp.gunHoldTime <= 0) return 0;
+  if (kayak && !isSoloKayak(kayak) && wp.seat !== 'gunner') return 0;
   return Math.min(1, (wp.gunHoldTime + 1e-7) / WATERPARK.gun.power.chargeSeconds);
 }
 
-export function clampGunRelAngle(relAngle: number): number {
-  const maxArc = WATERPARK.gun.halfArc;
-  return Math.max(-maxArc, Math.min(maxArc, normalizeAngle(relAngle)));
+export function clampGunRelAngle(relAngle: number, halfArc = WATERPARK.gun.soloHalfArc): number {
+  if (halfArc >= Math.PI - 1e-4) return normalizeAngle(relAngle);
+  return Math.max(-halfArc, Math.min(halfArc, normalizeAngle(relAngle)));
 }
 
-export function isAngleInGunArc(kayakAngle: number, targetWorldAngle: number, margin = 0): boolean {
+export function isAngleInGunArc(
+  kayakAngle: number,
+  targetWorldAngle: number,
+  margin = 0,
+  halfArc = WATERPARK.gun.soloHalfArc
+): boolean {
+  if (halfArc >= Math.PI - 1e-4) return true;
   const diff = Math.abs(normalizeAngle(targetWorldAngle - kayakAngle));
-  return diff <= WATERPARK.gun.halfArc + margin;
+  return diff <= halfArc + margin;
 }
 
 export function isOnDock(dock: DockZone, pos: Vec2, pad = 0): boolean {
@@ -350,6 +453,133 @@ export function getDockForPos(arena: ArenaMap, pos: Vec2, pad = 0): DockZone | n
     if (isOnDock(dock, pos, pad)) return dock;
   }
   return null;
+}
+
+export function isInWaterfallPool(pool: WaterfallPoolZone, pos: Vec2, pad = 0): boolean {
+  return (
+    pos.x >= pool.x - pad &&
+    pos.x <= pool.x + pool.w + pad &&
+    pos.y >= pool.y - pad &&
+    pos.y <= pool.y + pool.h + pad
+  );
+}
+
+export function getRapidRampAt(arena: ArenaMap, pos: Vec2, pad = 0): RapidRampZone | null {
+  const wp = arena.waterpark;
+  if (!wp) return null;
+  for (const ramp of wp.ramps) {
+    if (
+      pos.x >= ramp.x - pad &&
+      pos.x <= ramp.x + ramp.w + pad &&
+      pos.y >= ramp.y - pad &&
+      pos.y <= ramp.y + ramp.h + pad
+    ) {
+      return ramp;
+    }
+  }
+  return null;
+}
+
+export function getRampElevationAt(ramp: RapidRampZone, x: number): number {
+  const u =
+    ramp.side === 'left'
+      ? (x - ramp.x) / Math.max(1, ramp.w)
+      : (ramp.x + ramp.w - x) / Math.max(1, ramp.w);
+  const clamped = Math.max(0, Math.min(1, u));
+  // Smooth S-curve profile so entry & crest feel like a sculpted water-park flume
+  const smooth = clamped * clamped * (3 - 2 * clamped);
+  return smooth * ramp.topElevation;
+}
+
+export function getRapidCurrentAt(arena: ArenaMap, pos: Vec2, z = 0): RapidCurrentZone | null {
+  const wp = arena.waterpark;
+  if (!wp) return null;
+  for (const r of wp.rapids) {
+    if (Math.abs(z - r.elevation) > 20) continue;
+    if (pos.x >= r.x && pos.x <= r.x + r.w && pos.y >= r.y && pos.y <= r.y + r.h) {
+      return r;
+    }
+  }
+  return null;
+}
+
+/**
+ * Computes the continuous water surface elevation `z` at world point `pos`:
+ * - Upper Waterfall Pool: `pool.elevation` (e.g. 54)
+ * - Left/Right Anti-Gravity Upward Rapid Ramps: smooth slope `0 -> pool.elevation`
+ * - Lower Main Lagoon: `0`
+ */
+export function getWaterElevation(arena: ArenaMap, pos: Vec2): number {
+  const wp = arena.waterpark;
+  if (!wp) return 0;
+  if (isInWaterfallPool(wp.waterfallPool, pos)) {
+    return wp.waterfallPool.elevation;
+  }
+  const ramp = getRapidRampAt(arena, pos);
+  if (ramp) {
+    return getRampElevationAt(ramp, pos.x);
+  }
+  return 0;
+}
+
+/**
+ * Samples the active water current acceleration vector `(ax, ay)` and speed cap bonus at `(pos, z)`.
+ * Covers:
+ * - Twin Anti-Gravity Upward Rapid Ramps (pushes boats smoothly uphill onto the waterfall head!)
+ * - Upper Waterfall Pool gentle southward draw toward the falls lip
+ * - Lower Lagoon Express Rapid Lanes
+ */
+export function sampleWaterCurrent(
+  arena: ArenaMap,
+  pos: Vec2,
+  z: number
+): { ax: number; ay: number; speedBonus: number; inRapid: boolean; onRamp: boolean; rampSide: 'left' | 'right' | null } {
+  const wp = arena.waterpark;
+  if (!wp) return { ax: 0, ay: 0, speedBonus: 0, inRapid: false, onRamp: false, rampSide: null };
+
+  // 1. Twin anti-gravity upward rapid ramps
+  const ramp = getRapidRampAt(arena, pos);
+  if (ramp) {
+    return {
+      ax: ramp.dirX * ramp.accel,
+      ay: ramp.dirY * ramp.accel,
+      speedBonus: ramp.speedBonus,
+      inRapid: true,
+      onRamp: true,
+      rampSide: ramp.side,
+    };
+  }
+
+  // 2. Upper Waterfall Pool gentle southward flow toward the waterfall lip
+  const pool = wp.waterfallPool;
+  if (z >= pool.elevation * 0.55 && isInWaterfallPool(pool, pos, 8)) {
+    // Stronger pull near the south lip so you can't passively camp forever right on the edge
+    const edgeFrac = Math.max(0, Math.min(1, (pos.y - pool.y) / Math.max(1, pool.h)));
+    const pull = pool.currentAccel * (0.55 + edgeFrac * 0.9);
+    return {
+      ax: 0,
+      ay: pull,
+      speedBonus: 25,
+      inRapid: false,
+      onRamp: false,
+      rampSide: null,
+    };
+  }
+
+  // 3. Lower Lagoon Express Rapid Boost Lanes
+  const rapid = getRapidCurrentAt(arena, pos, z);
+  if (rapid) {
+    return {
+      ax: rapid.dirX * rapid.accel,
+      ay: rapid.dirY * rapid.accel,
+      speedBonus: rapid.speedBonus,
+      inRapid: true,
+      onRamp: false,
+      rampSide: null,
+    };
+  }
+
+  return { ax: 0, ay: 0, speedBonus: 0, inRapid: false, onRamp: false, rampSide: null };
 }
 
 /** Clamps an on-foot cat safely onto its dock planks so cats never walk on open water. */
@@ -454,6 +684,7 @@ export function kayakDistToDock(kayak: KayakEntity, dock: DockZone): number {
 export function getNearestDockForKayak(arena: ArenaMap, kayak: KayakEntity): DockZone | null {
   const wp = arena.waterpark;
   if (!wp) return null;
+  if (kayak.z > 20) return null;
   let best: DockZone | null = null;
   let bestD = WATERPARK.kayak.dockExitReach;
   for (const dock of wp.docks) {
@@ -468,10 +699,7 @@ export function getNearestDockForKayak(arena: ArenaMap, kayak: KayakEntity): Doc
 
 export function getDockDisembarkPos(dock: DockZone, kayakPos: Vec2): Vec2 {
   const margin = 24;
-  const x =
-    dock.side === 0
-      ? dock.x + dock.w - margin
-      : dock.x + margin;
+  const x = dock.side === 0 ? dock.x + dock.w - margin : dock.x + margin;
   const y = Math.max(dock.y + margin, Math.min(dock.y + dock.h - margin, kayakPos.y));
   return { x, y };
 }
@@ -498,9 +726,9 @@ export function getNearestBoardableKayak(
   let bestScore = Infinity;
   for (const k of kayaks) {
     if (!canCatBoardKayak(cat, k, players)) continue;
+    if (k.z > 24) continue;
     const d = kayakHullClosestPoint(k, cat.pos).dist;
     if (d > WATERPARK.kayak.boardReach) continue;
-    // Slight preference for a friendly kayak that already has a teammate waiting so 2-cat crews pair up!
     const hasTeammate = k.driverId !== null || k.gunnerId !== null;
     const score = d - (hasTeammate ? 28 : 0);
     if (score < bestScore) {
@@ -512,34 +740,35 @@ export function getNearestBoardableKayak(
 }
 
 /**
- * Applies a true 2D rigid-body impulse `(impulseX, impulseY)` at world point `hitPoint` on `kayak`:
- * - Linear velocity changes by `I / M` (M = 1)
- * - Angular velocity changes by `(r × I) / hullInertia`, creating bow deflection & stern fishtail!
- * - Also excites visual hull roll & pitch for crisp water impact feedback.
+ * Applies a 2D rigid-body impulse `(impulseX, impulseY)` at world point `hitPoint` on `kayak`.
+ * `torqueScale` lets light jets push cleanly without wildly spinning kiting boats, while Power Blasts
+ * and mines apply full spin deflection!
  */
 export function applyKayakImpulseAtPoint(
   kayak: KayakEntity,
   hitPoint: Vec2,
   impulseX: number,
-  impulseY: number
+  impulseY: number,
+  torqueScale = 1.0
 ): { torque: number; deltaAngVel: number } {
   kayak.vel.x += impulseX;
   kayak.vel.y += impulseY;
 
   const rx = hitPoint.x - kayak.pos.x;
   const ry = hitPoint.y - kayak.pos.y;
-  const torque = rx * impulseY - ry * impulseX;
+  const torque = (rx * impulseY - ry * impulseX) * torqueScale;
   const deltaAngVel = torque / WATERPARK.kayak.hullInertia;
   kayak.angVel = Math.max(
     -WATERPARK.kayak.maxAngVel,
     Math.min(WATERPARK.kayak.maxAngVel, kayak.angVel + deltaAngVel)
   );
 
-  // Clamp linear velocity to sane physical peak
+  // Clamp linear velocity to sane physical peak (allowing rapid/plunge/dash spikes)
+  const cap = Math.max(WATERPARK.kayak.dashMaxSpeed, WATERPARK.kayak.maxSpeed + 360);
   const spd = Math.hypot(kayak.vel.x, kayak.vel.y);
-  if (spd > WATERPARK.kayak.maxSpeed) {
-    kayak.vel.x *= WATERPARK.kayak.maxSpeed / spd;
-    kayak.vel.y *= WATERPARK.kayak.maxSpeed / spd;
+  if (spd > cap) {
+    kayak.vel.x *= cap / spd;
+    kayak.vel.y *= cap / spd;
   }
 
   // Excite realistic hull heel (roll) & nose pitch from impact vector in boat frame
@@ -549,9 +778,9 @@ export function applyKayakImpulseAtPoint(
   const rightY = fx;
   const latImp = impulseX * rightX + impulseY * rightY;
   const fwdImp = impulseX * fx + impulseY * fy;
-  kayak.rollVel += Math.max(-4.5, Math.min(4.5, latImp * 0.015));
+  kayak.rollVel += Math.max(-4.5, Math.min(4.5, latImp * 0.014));
   kayak.pitchVel += Math.max(-3.0, Math.min(3.0, -fwdImp * 0.008));
-  kayak.hitFlash = 0.24;
+  kayak.hitFlash = 0.22;
 
   return { torque, deltaAngVel };
 }
@@ -598,6 +827,12 @@ export function createKayaksForArena(arena: ArenaMap, players: PlayerState[]): K
         homeAngle,
         pos: { x: homeX, y: homeY },
         vel: { x: 0, y: 0 },
+        z: 0,
+        vz: 0,
+        plungeTimer: 0,
+        plungeBoostTimer: 0,
+        inRapid: false,
+        onRamp: false,
         angle: homeAngle,
         angVel: 0,
         roll: 0,
@@ -613,6 +848,7 @@ export function createKayaksForArena(arena: ArenaMap, players: PlayerState[]): K
         gunCharge: 0,
         swapCooldown: 0,
         paddleMode: 'idle',
+        paddleSpool: 0,
         paddlePhase: i * 1.4,
         leftBladeDip: 0,
         rightBladeDip: 0,
@@ -625,6 +861,7 @@ export function createKayaksForArena(arena: ArenaMap, players: PlayerState[]): K
         paddleSoundCooldown: 0,
         dashTimer: 0,
         dashDirSign: 0,
+        paddleBashTimer: 0,
         gunWater: WATERPARK.gun.capacity,
         gunWaterRefill: 0,
         gunRefillDelay: 0,
@@ -654,7 +891,6 @@ export function createInitialFishSchool(arena: ArenaMap, interval: number, maxAm
 /**
  * Distributes `desiredAmount` of Energy (NEVER HP!) equally across all living crew members on `kayak`,
  * automatically overflowing any remainder from a full crewmate into their boat partner.
- * Returns the exact amount of fish food consumed.
  */
 export function distributeBoatEnergy(
   kayak: KayakEntity,
@@ -685,7 +921,6 @@ export function distributeBoatEnergy(
     return consumed;
   }
 
-  // Two crew members: split equally first, then overflow any surplus to the partner!
   const [a, b] = crew;
   const roomA = Math.max(0, a.maxEnergy - a.energy);
   const roomB = Math.max(0, b.maxEnergy - b.energy);
@@ -713,9 +948,78 @@ export function dockAsRect(dock: DockZone): RectObstacle {
 }
 
 /**
- * Resolves collisions between an elongated kayak capsule and all arena obstacles + both wooden docks.
- * Testing bow, midship, and stern circles produces natural glancing yaw turns off reefs and docks
- * instead of snagging!
+ * Builds the elevation-aware structural colliders for the Upper Waterfall Pool and Twin Rapid Ramps:
+ * - Always solid: North resort headwall behind the upper pool & ramps, plus the north/south guide
+ *   curbs of both ramp chutes (so boats enter cleanly via the wide open west/east mouths).
+ * - One-way Waterfall Cliff Face: SOLID for low boats (`z < 0.6 * elevation` and not plunging)
+ *   so lower boats CANNOT swim up the waterfall, yet OPEN for upper-pool boats to plunge right off!
+ */
+export function getWaterfallCollidersForKayak(arena: ArenaMap, kayak: KayakEntity): RectObstacle[] {
+  const wp = arena.waterpark;
+  if (!wp) return [];
+  const pool = wp.waterfallPool;
+  const [leftRamp, rightRamp] = wp.ramps;
+  const rects: RectObstacle[] = [];
+
+  // 1. North headwall backing behind the upper pool (extends north past outer bounds so no boat wedges behind!)
+  rects.push({
+    x: leftRamp.x,
+    y: -120,
+    w: rightRamp.x + rightRamp.w - leftRamp.x,
+    h: pool.y + 120,
+    kind: 'wall',
+  });
+
+  // 2. Ramp guide walls (North & South flume rails framing the climbable ramp chutes)
+  const railThick = 24;
+  for (const ramp of wp.ramps) {
+    // North guide wall (bridges pool.y down to ramp.y if ramp is slightly inset)
+    const northH = Math.max(railThick, ramp.y - pool.y + railThick);
+    rects.push({
+      x: ramp.x,
+      y: ramp.y - northH,
+      w: ramp.w,
+      h: northH,
+      kind: 'wall',
+    });
+    // South guide wall (prevents clipping out the side of the elevated ramp)
+    rects.push({
+      x: ramp.x,
+      y: ramp.y + ramp.h,
+      w: ramp.w,
+      h: railThick,
+      kind: 'wall',
+    });
+  }
+
+  // 3. Small corner waterfall stone pillars between ramp south rail and waterfall drop lip (SW & SE corners)
+  const southPierY = leftRamp.y + leftRamp.h;
+  const southPierH = Math.max(0, pool.dropEdgeY - southPierY);
+  if (southPierH > 4) {
+    rects.push({ x: pool.x - 26, y: southPierY, w: 30, h: southPierH + 8, kind: 'wall' });
+    rects.push({ x: pool.x + pool.w - 4, y: southPierY, w: 30, h: southPierH + 8, kind: 'wall' });
+  }
+
+  // 4. ONE-WAY WATERFALL CLIFF!
+  // Solid when boat is down in the lower lagoon (and not climbing a ramp or plunging down),
+  // completely passable when climbing up a ramp or sailing down off the upper pool!
+  const isHighOrPlunging = kayak.z >= pool.elevation * 0.45 || kayak.onRamp || kayak.plungeTimer > 0;
+  if (!isHighOrPlunging) {
+    rects.push({
+      x: pool.x,
+      y: pool.y,
+      w: pool.w,
+      h: pool.h,
+      kind: 'wall',
+    });
+  }
+
+  return rects;
+}
+
+/**
+ * Resolves collisions between a kayak capsule and all arena obstacles, wooden docks,
+ * and elevation-aware waterfall/ramp walls.
  */
 export function resolveKayakEnvironmentCollisions(
   arena: ArenaMap,
@@ -729,10 +1033,10 @@ export function resolveKayakEnvironmentCollisions(
     ...arena.obstacles,
     dockAsRect(wp.docks[0]),
     dockAsRect(wp.docks[1]),
+    ...getWaterfallCollidersForKayak(arena, kayak),
   ];
   const r = WATERPARK.kayak.hullRadius;
   const spineHalf = WATERPARK.kayak.spineHalf;
-  // 5 overlapping circles along the elongated spine (spacing 32.5 < 2*21 = 42) -> 100% solid capsule!
   const sampleOffsets = [0, spineHalf * 0.5, -spineHalf * 0.5, spineHalf, -spineHalf];
   let maxImpact = 0;
   let impactPt: Vec2 | null = null;
@@ -748,7 +1052,6 @@ export function resolveKayakEnvironmentCollisions(
 
       for (const obs of colliders) {
         if (!circleIntersectsRect({ x: sx, y: sy }, r, obs)) continue;
-        // Compute push-out vector for this sample circle
         let nx = 0;
         let ny = 0;
         let overlap = 0;
@@ -769,7 +1072,6 @@ export function resolveKayakEnvironmentCollisions(
             const gm = Math.hypot(gx, gy) || 1;
             nx = gx / gm;
             ny = gy / gm;
-            // Approximate separation distance along outward normal
             const scaleOut = 1 / m;
             const targetX = cx + dx * scaleOut;
             const targetY = cy + dy * scaleOut;
@@ -817,7 +1119,6 @@ export function resolveKayakEnvironmentCollisions(
         kayak.pos.x += nx * overlap;
         kayak.pos.y += ny * overlap;
 
-        // Point velocity at contact: v_pt = v + ω × r
         const rx = fx * off;
         const ry = fy * off;
         const vpx = kayak.vel.x - kayak.angVel * ry;
@@ -828,20 +1129,18 @@ export function resolveKayakEnvironmentCollisions(
             maxImpact = -vn;
             impactPt = { x: sx, y: sy };
           }
-          // Gentle elastic bounce + glancing yaw torque when bow/stern grazes a reef!
-          const restitution = 0.22;
+          const restitution = 0.2;
           const jn = -(1 + restitution) * vn;
           kayak.vel.x += nx * jn;
           kayak.vel.y += ny * jn;
           if (off !== 0) {
             const cross = rx * ny - ry * nx;
-            kayak.angVel += (cross * jn * 0.48) / WATERPARK.kayak.hullInertia;
+            kayak.angVel += (cross * jn * 0.4) / WATERPARK.kayak.hullInertia;
           }
         }
-        // Subtle positional yaw push so a bow stuck against a round reef glides smoothly around it
         if (off !== 0 && overlap > 0.2) {
           const cross = rx * ny - ry * nx;
-          kayak.angle = normalizeAngle(kayak.angle + (cross * overlap) / 4800);
+          kayak.angle = normalizeAngle(kayak.angle + (cross * overlap) / 4200);
         }
       }
     }
@@ -853,8 +1152,7 @@ export function resolveKayakEnvironmentCollisions(
 }
 
 /**
- * Resolves hull-to-hull collisions between pairs of kayaks using capsule closest points
- * and applies realistic linear bounce + angular spin torque!
+ * Resolves hull-to-hull collisions between pairs of kayaks on matching elevation levels!
  */
 export function resolveKayakKayakCollisions(
   kayaks: KayakEntity[],
@@ -868,12 +1166,14 @@ export function resolveKayakKayakCollisions(
     for (let j = i + 1; j < kayaks.length; j++) {
       const a = kayaks[i];
       const b = kayaks[j];
+      // Boats on different vertical tiers (upper waterfall pool vs lower lagoon) pass cleanly!
+      if (Math.abs(a.z - b.z) > 26) continue;
+
       const maxSpan = (half + r) * 2 + 4;
       if (Math.abs(a.pos.x - b.pos.x) > maxSpan || Math.abs(a.pos.y - b.pos.y) > maxSpan) {
         continue;
       }
 
-      // Closest points between segment A and segment B (fast 5-sample iterative refinement)
       const afx = Math.cos(a.angle);
       const afy = Math.sin(a.angle);
       const bfx = Math.cos(b.angle);
@@ -883,7 +1183,6 @@ export function resolveKayakKayakCollisions(
       let bestSa = 0;
       let bestSb = 0;
 
-      // Project endpoints and midpoints onto the other spine
       const probes = [-half, 0, half];
       for (const sa of probes) {
         const px = a.pos.x + afx * sa;
@@ -933,8 +1232,8 @@ export function resolveKayakKayakCollisions(
       const vn = rvx * nx + rvy * ny;
       if (vn < 0) {
         const imp = -0.62 * vn;
-        applyKayakImpulseAtPoint(a, { x: pax, y: pay }, -nx * imp, -ny * imp);
-        applyKayakImpulseAtPoint(b, { x: pbx, y: pby }, nx * imp, ny * imp);
+        applyKayakImpulseAtPoint(a, { x: pax, y: pay }, -nx * imp, -ny * imp, 0.7);
+        applyKayakImpulseAtPoint(b, { x: pbx, y: pby }, nx * imp, ny * imp, 0.7);
         if (-vn > 75) {
           onBump?.({ x: (pax + pbx) * 0.5, y: (pay + pby) * 0.5 }, -vn);
         }
@@ -943,23 +1242,75 @@ export function resolveKayakKayakCollisions(
   }
 }
 
-/** True if a candidate open-lake point is cleanly navigable water (off docks, off reefs, inside buoys). */
-export function isOpenLakeSpot(arena: ArenaMap, pt: Vec2, pad = 34): boolean {
+/** True if a candidate open-lake point is cleanly navigable water (off docks, off reefs/ramps/cliff edges, inside buoys). */
+export function isOpenLakeSpot(
+  arena: ArenaMap,
+  pt: Vec2,
+  pad = 34,
+  allowUpperPool = true
+): boolean {
   const wp = arena.waterpark;
   if (!wp) return false;
   if (outsideArena(arena, pt, pad)) return false;
   for (const dock of wp.docks) {
     if (isOnDock(dock, pt, pad + 32)) return false;
   }
+  // Keep spawns off the ramp chutes & ramp guide rails so items/mines don't clog the climb!
+  for (const ramp of wp.ramps) {
+    if (
+      pt.x >= ramp.x - pad - 18 &&
+      pt.x <= ramp.x + ramp.w + pad + 18 &&
+      pt.y >= ramp.y - pad - 30 &&
+      pt.y <= ramp.y + ramp.h + pad + 30
+    ) {
+      return false;
+    }
+  }
+  const pool = wp.waterfallPool;
+  // Never spawn north of the upper pool headwall
+  if (pt.y < pool.y + pad + 12 && pt.x >= wp.ramps[0].x - pad && pt.x <= wp.ramps[1].x + wp.ramps[1].w + pad) {
+    return false;
+  }
+  if (isInWaterfallPool(pool, pt, pad + 18)) {
+    if (!allowUpperPool) return false;
+    // Inside upper pool: stay comfortably away from walls and cliff lip!
+    if (
+      pt.x < pool.x + pad + 18 ||
+      pt.x > pool.x + pool.w - pad - 18 ||
+      pt.y < pool.y + pad + 18 ||
+      pt.y > pool.dropEdgeY - pad - 24
+    ) {
+      return false;
+    }
+  }
   if (arena.obstacles.some((o) => circleIntersectsRect(pt, pad, o))) return false;
   return true;
 }
 
-/** Checks if a water gun shot from `from` to `to` is blocked by a solid sea reef/buoy (ignores outer perimeter). */
-export function waterParkShotBlocked(arena: ArenaMap, from: Vec2, to: Vec2): boolean {
-  return arena.obstacles.some(
-    (obs) => obs.prop !== undefined && !obs.jumpable && segmentIntersectsRect(from, to, obs)
-  );
+/** Checks if a water gun shot from `from` to `to` is blocked by a solid sea reef/buoy (or low-to-high waterfall wall). */
+export function waterParkShotBlocked(
+  arena: ArenaMap,
+  from: Vec2,
+  to: Vec2,
+  fromZ = 14,
+  toZ = 14
+): boolean {
+  if (
+    arena.obstacles.some(
+      (obs) => obs.prop !== undefined && !obs.jumpable && segmentIntersectsRect(from, to, obs)
+    )
+  ) {
+    return true;
+  }
+  // Low shots aimed from the lower lagoon cannot pass THROUGH the solid waterfall cliff body
+  // unless they're arching up toward a target on the upper terrace.
+  const wp = arena.waterpark;
+  if (wp && fromZ < wp.waterfallPool.elevation * 0.5 && toZ < wp.waterfallPool.elevation * 0.5) {
+    const pool = wp.waterfallPool;
+    const cliffRect: RectObstacle = { x: pool.x, y: pool.y, w: pool.w, h: pool.h, kind: 'wall' };
+    if (segmentIntersectsRect(from, to, cliffRect)) return true;
+  }
+  return false;
 }
 
 /** Returns the water-park buoy perimeter rectangle `[minX, maxX, minY, maxY]`. */

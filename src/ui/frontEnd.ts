@@ -2194,12 +2194,48 @@ export class FrontEnd {
                 ? '#94d36e'
                 : '#ffdaaa';
       const waterparkDocks = arena.waterpark
-        ? arena.waterpark.docks
-            .map(
-              (d) =>
-                `<rect x="${d.x}" y="${d.y}" width="${d.w}" height="${d.h}" rx="12" fill="#d89d60" stroke="${d.side === 0 ? '#ef5350' : '#3490ef'}" stroke-width="10"/>`
-            )
-            .join('')
+        ? (() => {
+            const wp = arena.waterpark!;
+            const pool = wp.waterfallPool;
+            const docksSvg = wp.docks
+              .map(
+                (d) =>
+                  `<rect x="${d.x}" y="${d.y}" width="${d.w}" height="${d.h}" rx="12" fill="#d89d60" stroke="${d.side === 0 ? '#ef5350' : '#3490ef'}" stroke-width="10"/>`
+              )
+              .join('');
+            const rampsSvg = wp.ramps
+              .map((r) => {
+                const cy = r.y + r.h * 0.5;
+                const x1 = r.side === 'left' ? r.x + r.w * 0.28 : r.x + r.w * 0.72;
+                const x2 = r.side === 'left' ? r.x + r.w * 0.72 : r.x + r.w * 0.28;
+                const tip = r.side === 'left' ? 28 : -28;
+                return (
+                  `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="16" fill="#22d3ee" stroke="#e0faff" stroke-width="8"/>` +
+                  `<path d="M${x1} ${cy} H${x2} M${x2 - tip} ${cy - 26} L${x2} ${cy} L${x2 - tip} ${cy + 26}" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>`
+                );
+              })
+              .join('');
+            const poolSvg =
+              `<rect x="${pool.x}" y="${pool.y}" width="${pool.w}" height="${pool.h}" rx="20" fill="#18a8c7" stroke="#9b9182" stroke-width="12"/>` +
+              `<line x1="${pool.x + 14}" y1="${pool.dropEdgeY}" x2="${pool.x + pool.w - 14}" y2="${pool.dropEdgeY}" stroke="#ffffff" stroke-width="18" stroke-dasharray="28 16" stroke-linecap="round"/>`;
+            const rapidsSvg = wp.rapids
+              .map((r) => {
+                const cy = r.y + r.h * 0.5;
+                const dir = r.dirX >= 0 ? 1 : -1;
+                const cx = r.x + r.w * 0.5;
+                return (
+                  `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="24" fill="#67e8f9" fill-opacity="0.48" stroke="#cffafe" stroke-width="6"/>` +
+                  [-220, 0, 220]
+                    .map(
+                      (off) =>
+                        `<path d="M${cx + off - dir * 24} ${cy - 22} L${cx + off + dir * 20} ${cy} L${cx + off - dir * 24} ${cy + 22}" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>`
+                    )
+                    .join('')
+                );
+              })
+              .join('');
+            return docksSvg + rapidsSvg + rampsSvg + poolSvg;
+          })()
         : '';
       const backyardDeck = arena.backyard
         ? `<rect x="${edge}" y="${edge}" width="${right - edge}" height="${arena.backyard.deckDepth - edge}" fill="#d89d60"/>` +
@@ -2246,8 +2282,10 @@ export class FrontEnd {
         .map(o => {
           const fill = o.prop === 'sea-buoy'
             ? '#e85245'
-            : o.prop === 'sea-reef' || o.prop === 'sea-wall'
-              ? '#8c8376'
+            : o.prop === 'sea-float'
+              ? '#ff9f1c'
+              : o.prop === 'sea-reef' || o.prop === 'sea-wall'
+                ? '#8c8376'
               : o.passUnder
                 ? '#d9a466'
                 : o.trampolineOnly

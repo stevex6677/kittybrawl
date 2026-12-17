@@ -15,7 +15,7 @@ import { MAX_PLAYERS } from './types';
 import { GameUI } from './ui/gameUI';
 import { ROUND_CONFIRM_UNLOCK_SEC } from './ui/hud';
 import { getPlayerColor } from './ui/players';
-import { getNearestDockForKayak, WATERPARK, waterParkGunCharge } from './waterpark';
+import { getNearestDockForKayak, isSoloKayak, WATERPARK, waterParkGunCharge } from './waterpark';
 
 const stage = document.querySelector('.stage-wrap') as HTMLElement;
 
@@ -90,18 +90,21 @@ function syncPhoneFeedback(): void {
     const waterParkSeat =
       phase === 'playing' && engine.arena.waterpark && p?.waterpark
         ? wpBoat
-          ? (p.waterpark.seat ?? 'driver')
+          ? isSoloKayak(wpBoat)
+            ? 'solo'
+            : (p.waterpark.seat ?? 'driver')
           : 'dock'
         : undefined;
     const canDisembark = Boolean(wpBoat && getNearestDockForKayak(engine.arena, wpBoat));
-    const wpGunWater = wpBoat && waterParkSeat === 'gunner' ? wpBoat.gunWater : undefined;
+    const wpCanFire = Boolean(wpBoat && (waterParkSeat === 'gunner' || waterParkSeat === 'solo'));
+    const wpGunWater = wpCanFire && wpBoat ? wpBoat.gunWater : undefined;
     const wpGunReady =
       Boolean(
-        wpBoat &&
-          waterParkSeat === 'gunner' &&
+        wpCanFire &&
+          wpBoat &&
           p &&
           wpBoat.gunWater >= WATERPARK.gun.power.cost &&
-          waterParkGunCharge(p) >= 1
+          waterParkGunCharge(p, wpBoat) >= 1
       );
 
     bridge.sendFeedback(pad.index, {

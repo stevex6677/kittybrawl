@@ -20,19 +20,25 @@ import {
   createInitialFishSchool,
   createKayaksForArena,
   distributeBoatEnergy,
-  extractKayakSteer,
   getDockDisembarkPos,
   getDockForPos,
+  getKayakGunHalfArc,
   getNearestBoardableKayak,
   getNearestDockForKayak,
+  getWaterElevation,
+  isAngleInGunArc,
+  isInWaterfallPool,
   isOnDock,
   isOpenLakeSpot,
   isPointInKayakHull,
+  isSoloKayak,
+  isTandemKayak,
   kayakGunMuzzleWorldPos,
   kayakHullClosestPoint,
   kayakSeatWorldPos,
   resolveKayakEnvironmentCollisions,
   resolveKayakKayakCollisions,
+  sampleWaterCurrent,
   WATERPARK,
   waterParkGunCharge,
   waterParkPlayerState,
@@ -772,7 +778,7 @@ export class GameEngine {
   private springSpawnTimer = 0;
   private treatRefillTimer = TREAT_REFILL_INTERVAL;
   private waterFishRefillTimer = WATERPARK.fish.surfaceRefillInterval;
-  private kayakDriverInput = new Map<number, { throttle: number; steer: number }>();
+  private kayakDriverInput = new Map<number, { moveX: number; moveY: number; aimCharging: boolean }>();
   private feederPourParticleTimer = 0;
   private furnitureSurfaces: FurnitureSurfaceInfo[] = [];
   private nextEntityId = 1;
@@ -2562,6 +2568,8 @@ export class GameEngine {
                 }
                 if (boat.driverId === null && boat.gunnerId === null) {
                   boat.team = null;
+                } else {
+                  this.normalizeSoloBoatCaptain(boat);
                 }
                 const rightX = -Math.sin(boat.angle);
                 const rightY = Math.cos(boat.angle);
@@ -2573,9 +2581,9 @@ export class GameEngine {
                   x: rightX * side * 132 + boat.vel.x * 0.35,
                   y: rightY * side * 132 + boat.vel.y * 0.35,
                 };
-                p.z = Math.max(p.z, WATERPARK.kayak.seatZ + 4);
+                p.z = Math.max(p.z, boat.z + WATERPARK.kayak.seatZ + 4);
                 p.vz = 195;
-                p.groundZ = 0;
+                p.groundZ = getWaterElevation(this.arena, p.pos);
               }
               wp.kayakId = null;
               wp.seat = null;
@@ -5351,8 +5359,6 @@ export class GameEngine {
     if (ally.backyard) ally.backyard = backyardWetState();
     if (ally.snowBackyard) ally.snowBackyard = snowBackyardState();
     if (ally.waterpark) {
-      ally.waterpark.wet = 0;
-      ally.waterpark.wetRemaining = 0;
       ally.waterpark.killedBy = undefined;
     }
 
@@ -9851,7 +9857,8 @@ export class GameEngine {
     this.spawnBurstParticles(blastPos, '#ffd166', 18, 260, dart.z + 4);
     this.spawnBurstParticles(blastPos, '#fff3c4', 10, 200, dart.z + 6);
     if (dart.waterParkJet) {
-      this.spawnWaterSplash(blastPos, 54, 'jet-hit');
+      const z = this.arena.waterpark ? getWaterElevation(this.arena, blastPos) : 0;
+      this.spawnWaterSplash(blastPos, 54, 'jet-hit', z);
     }
 
     const handledInBoat = new Set<PlayerId>();
@@ -9862,6 +9869,7 @@ export class GameEngine {
       const shooterBoatId = owner?.waterpark?.kayakId ?? null;
       for (const k of this.kayaks) {
         if (k.id === shooterBoatId || k.id === excludeBoatId) continue;
+        if (Math.abs(k.z + WATERPARK.kayak.seatZ - dart.z) > 74) continue;
         const occIds = [k.driverId, k.gunnerId].filter((id): id is number => id !== null);
         const enemyCrew = occIds
           .map((id) => this.players[id])
@@ -9875,14 +9883,9 @@ export class GameEngine {
         const falloff = 0.5 + 0.5 * (1 - dist / r);
         const nd = dist > 1e-3 ? dist : 1;
         const pushMag = (dart.kayakImpulse ?? WATERPARK.gun.impulse) * 0.85 * falloff;
-        applyKayakImpulseAtPoint(k, closest.point, (dx / nd) * pushMag, (dy / nd) * pushMag);
+        applyKayakImpulseAtPoint(k, closest.point, (dx / nd) * pushMag, (dy / nd) * pushMag, 1.0);
         for (const member of enemyCrew) {
           handledInBoat.add(member.id);
-          if (member.waterpark) {
-            member.waterpark.wetSource = dart.ownerId;
-            member.waterpark.wet = Math.min(WATERPARK.gun.wetDamage.length - 1, member.waterpark.wet + 1);
-            member.waterpark.wetRemaining = WATERPARK.gun.wetDuration;
-          }
           this.damagePlayer(
             member,
             dart.damage * MEGA_SHOT_SPLASH_DAMAGE_FRAC * falloff,
@@ -9912,10 +9915,6 @@ export class GameEngine {
       const kb = MEGA_SHOT_SPLASH_KNOCKBACK * falloff;
       if (p.bath) {
         soakBath(p, 1, dart.ownerId);
-      } else if (dart.waterParkJet && p.waterpark) {
-        p.waterpark.wetSource = dart.ownerId;
-        p.waterpark.wet = Math.min(WATERPARK.gun.wetDamage.length - 1, p.waterpark.wet + 1);
-        p.waterpark.wetRemaining = WATERPARK.gun.wetDuration;
       }
       this.damagePlayer(
         p,
@@ -10191,8 +10190,15 @@ export class GameEngine {
         // Hit a tall/solid obstacle? Ricochet while bounces remain, otherwise flop to the surface
         const hitR = dart.radius * 0.7;
         if (dart.waterParkJet) {
-          // High-pressure kayak water jets burst cleanly against reefs/buoys (and outer stops)
-          if (this.collidesWithSolidObstacle(dart.pos, hitR)) {
+          // High-pressure kayak water jets burst cleanly against reefs/buoys, outer stops,
+          // and the solid rock cliff face of the elevated waterfall pool when fired from low water!
+          const wpPool = this.arena.waterpark?.waterfallPool;
+          const hitWaterfallCliff = Boolean(
+            wpPool &&
+              dart.z < wpPool.elevation * 0.56 &&
+              isInWaterfallPool(wpPool, dart.pos, hitR)
+          );
+          if (this.collidesWithSolidObstacle(dart.pos, hitR) || hitWaterfallCliff) {
             dart.alive = false;
             if (dart.megaShot) {
               this.detonateMegaShot(dart);
@@ -10204,11 +10210,12 @@ export class GameEngine {
           }
 
           // Check hit against any kayak hull (excluding shooter's own boat):
-          // Applies REAL 2D rigid-body linear impulse + (r × I) torque deflection!
+          // Power Blasts & Mega Shots apply full rigid-body spin torque; quick jets push cleanly without spinning kiters!
           const shooterBoatId = this.players[dart.ownerId]?.waterpark?.kayakId ?? null;
           let hitBoat = false;
           for (const k of this.kayaks) {
             if (k.id === shooterBoatId) continue;
+            if (Math.abs(dart.z - (k.z + WATERPARK.kayak.seatZ + 12)) > 68) continue;
             if (!isPointInKayakHull(k, dart.pos, dart.radius + 3)) continue;
             // Friendly boats without enemies aboard don't block allied fire (keeps 2v2..5v5 crisp)
             const occIds = [k.driverId, k.gunnerId].filter((id): id is number => id !== null);
@@ -10226,9 +10233,10 @@ export class GameEngine {
             const dirX = dart.vel.x / spd;
             const dirY = dart.vel.y / spd;
             const impMag = dart.kayakImpulse ?? (dart.powerShot ? WATERPARK.gun.power.impulse : WATERPARK.gun.impulse);
-            applyKayakImpulseAtPoint(k, dart.pos, dirX * impMag, dirY * impMag);
+            const torqueScale = dart.powerShot || dart.megaShot ? 1.0 : WATERPARK.gun.lightTorqueScale;
+            applyKayakImpulseAtPoint(k, dart.pos, dirX * impMag, dirY * impMag, torqueScale);
 
-            this.spawnWaterSplash(dart.pos, dart.powerShot || dart.megaShot ? 48 : 28, 'jet-hit');
+            this.spawnWaterSplash(dart.pos, dart.powerShot || dart.megaShot ? 48 : 28, 'jet-hit', k.z);
             this.sounds.onWaterSplash?.(this.soundAt(dart.pos), Boolean(dart.powerShot || dart.megaShot));
             this.spawnBurstParticles(dart.pos, '#38d9ff', dart.powerShot ? 28 : 16, dart.powerShot ? 280 : 210, dart.z);
             this.spawnBurstParticles(dart.pos, '#ffffff', dart.powerShot ? 16 : 10, 210, dart.z);
@@ -10238,7 +10246,6 @@ export class GameEngine {
               const enemyCrew = occIds
                 .map((id) => this.players[id])
                 .filter((q): q is PlayerState => Boolean(q && q.hp > 0 && this.areEnemyIds(dart.ownerId, q.id)));
-              // Primary target: crewmate closest to the exact hull impact point!
               enemyCrew.sort(
                 (a, b) =>
                   Math.hypot(a.pos.x - dart.pos.x, a.pos.y - dart.pos.y) -
@@ -10247,22 +10254,11 @@ export class GameEngine {
               const primary = enemyCrew[0];
               if (primary) {
                 primaryId = primary.id;
-                if (primary.waterpark) {
-                  primary.waterpark.wetSource = dart.ownerId;
-                  const wetAdd = dart.powerShot ? WATERPARK.gun.power.wet : WATERPARK.gun.wet;
-                  primary.waterpark.wet = Math.min(WATERPARK.gun.wetDamage.length - 1, primary.waterpark.wet + wetAdd);
-                  primary.waterpark.wetRemaining = WATERPARK.gun.wetDuration;
-                }
                 this.damagePlayer(primary, dart.damage, 0, 0, 'spring', this.players[dart.ownerId]);
                 if (primary.waterpark && primary.hp <= 0) primary.waterpark.killedBy = dart.ownerId;
               }
               if ((dart.powerShot || dart.megaShot) && enemyCrew.length > 1) {
                 const secondary = enemyCrew[1];
-                if (secondary.waterpark) {
-                  secondary.waterpark.wetSource = dart.ownerId;
-                  secondary.waterpark.wet = Math.min(WATERPARK.gun.wetDamage.length - 1, secondary.waterpark.wet + 1);
-                  secondary.waterpark.wetRemaining = WATERPARK.gun.wetDuration;
-                }
                 this.damagePlayer(
                   secondary,
                   dart.damage * (dart.megaShot ? MEGA_SHOT_SPLASH_DAMAGE_FRAC : WATERPARK.gun.power.splashFrac),
@@ -10344,10 +10340,6 @@ export class GameEngine {
             this.spawnBurstParticles(dart.pos, '#bae6fd', 8, 165, dart.z);
             this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
           } else if (dart.waterParkJet && victim.waterpark) {
-            victim.waterpark.wetSource = dart.ownerId;
-            const layers = dart.powerShot || dart.megaShot ? WATERPARK.gun.power.wet : WATERPARK.gun.wet;
-            victim.waterpark.wet = Math.min(WATERPARK.gun.wetDamage.length - 1, victim.waterpark.wet + layers);
-            victim.waterpark.wetRemaining = WATERPARK.gun.wetDuration;
             this.spawnBurstParticles(dart.pos, '#38d9ff', dart.powerShot ? 24 : 14, 210, dart.z);
           }
           this.damagePlayer(
@@ -10547,9 +10539,11 @@ export class GameEngine {
     const triggeredIds: number[] = [];
     for (const bomb of this.bombs) {
       if (this.arena.waterpark) {
+        const bombZ = getWaterElevation(this.arena, bomb.pos);
         let hit = false;
         for (const k of this.kayaks) {
           if (k.driverId === null && k.gunnerId === null) continue;
+          if (Math.abs(k.z - bombZ) > 28) continue;
           if (isPointInKayakHull(k, bomb.pos, bomb.radius - 2)) {
             triggeredIds.push(bomb.id);
             hit = true;
@@ -10594,11 +10588,13 @@ export class GameEngine {
     this.spawnBurstParticles(bomb.pos, '#ffffff', 14, 200);
 
     if (this.arena.waterpark) {
-      this.spawnWaterSplash(bomb.pos, blastRadius + 24, 'mine');
+      const bombZ = getWaterElevation(this.arena, bomb.pos);
+      this.spawnWaterSplash(bomb.pos, blastRadius + 24, 'mine', bombZ);
       this.sounds.onWaterSplash?.(this.soundAt(bomb.pos), true);
       // Apply explosive rigid-body push + torque to every kayak in blast range, and damage crew!
       const damagedIds = new Set<number>();
       for (const k of this.kayaks) {
+        if (Math.abs(k.z - bombZ) > 46) continue;
         const cp = kayakHullClosestPoint(k, bomb.pos);
         const maxKayakDist = blastRadius + WATERPARK.mines.blastRadiusPad + WATERPARK.kayak.hullRadius;
         if (cp.dist > maxKayakDist) continue;
@@ -10615,7 +10611,8 @@ export class GameEngine {
           k,
           cp.point,
           nx * WATERPARK.mines.blastImpulse * falloff,
-          ny * WATERPARK.mines.blastImpulse * falloff
+          ny * WATERPARK.mines.blastImpulse * falloff,
+          1.0
         );
         for (const occId of [k.driverId, k.gunnerId]) {
           if (occId === null || damagedIds.has(occId)) continue;
@@ -11693,13 +11690,24 @@ export class GameEngine {
   private spawnWaterSplash(
     pos: Vec2,
     radius: number,
-    kind: WaterSplashEvent['kind']
+    kind: WaterSplashEvent['kind'],
+    z?: number
   ): void {
     const duration =
-      kind === 'mine' ? 0.65 : kind === 'ko' ? 0.72 : kind === 'jet-hit' ? 0.42 : 0.36;
+      kind === 'waterfall'
+        ? 0.78
+        : kind === 'mine'
+          ? 0.65
+          : kind === 'ko'
+            ? 0.72
+            : kind === 'jet-hit'
+              ? 0.42
+              : 0.36;
+    const surfZ = z !== undefined ? z : this.arena.waterpark ? getWaterElevation(this.arena, pos) : 0;
     this.waterSplashes.push({
       id: this.nextEntityId++,
       pos: { x: pos.x, y: pos.y },
+      z: surfZ,
       radius,
       kind,
       timer: 0,
@@ -11707,23 +11715,44 @@ export class GameEngine {
     });
   }
 
+  /**
+   * Plan A seamless solo takeover: if a kayak has only ONE living occupant and they happen to be
+   * in the rear-less Gunner seat (e.g. after their Driver gets KO'd or disembarks), promote them
+   * immediately into the Driver/Captain seat so they retain full simultaneous steering & firing!
+   */
+  private normalizeSoloBoatCaptain(kayak: KayakEntity): void {
+    if (kayak.driverId !== null || kayak.gunnerId === null) return;
+    const survivor = this.players[kayak.gunnerId];
+    if (!survivor || survivor.hp <= 0 || !survivor.waterpark) {
+      kayak.gunnerId = null;
+      return;
+    }
+    kayak.driverId = survivor.id;
+    kayak.gunnerId = null;
+    survivor.waterpark.seat = 'driver';
+    survivor.waterpark.seatHopFromOffset = WATERPARK.kayak.gunnerSeatOffset;
+    survivor.waterpark.seatHopDuration = WATERPARK.kayak.seatHopDuration;
+    survivor.waterpark.seatHopTimer = WATERPARK.kayak.seatHopDuration;
+  }
+
   private advanceWaterParkKoFall(p: PlayerState, dt: number): void {
     const wp = p.waterpark;
     if (!wp || !wp.fellInWater) return;
     wp.fallTimer += dt;
+    const waterZ = this.arena.waterpark ? getWaterElevation(this.arena, p.pos) : 0;
     if (!wp.fallSplashed) {
       p.pos.x += wp.fallVel.x * dt;
       p.pos.y += wp.fallVel.y * dt;
       p.vz -= 780 * dt;
       p.z += p.vz * dt;
-      if (p.z <= 0) {
-        p.z = 0;
+      if (p.z <= waterZ) {
+        p.z = waterZ;
         p.vz = 0;
         wp.fallSplashed = true;
-        this.spawnWaterSplash(p.pos, 50, 'ko');
+        this.spawnWaterSplash(p.pos, 50, 'ko', waterZ);
         this.sounds.onWaterSplash?.(this.soundAt(p.pos, p), true);
-        this.spawnBurstParticles(p.pos, '#ffffff', 20, 230, 6);
-        this.spawnBurstParticles(p.pos, '#5eead4', 18, 195, 8);
+        this.spawnBurstParticles(p.pos, '#ffffff', 20, 230, waterZ + 6);
+        this.spawnBurstParticles(p.pos, '#5eead4', 18, 195, waterZ + 8);
       }
     } else {
       const damp = Math.exp(-5.5 * dt);
@@ -11731,7 +11760,7 @@ export class GameEngine {
       wp.fallVel.y *= damp;
       p.pos.x += wp.fallVel.x * dt;
       p.pos.y += wp.fallVel.y * dt;
-      p.z = 0;
+      p.z = waterZ;
     }
   }
 
@@ -11762,8 +11791,8 @@ export class GameEngine {
     const seatPos = kayakSeatWorldPos(kayak, seat);
     p.pos.x = seatPos.x;
     p.pos.y = seatPos.y;
-    p.z = WATERPARK.kayak.seatZ;
-    p.groundZ = WATERPARK.kayak.seatZ;
+    p.z = kayak.z + WATERPARK.kayak.seatZ;
+    p.groundZ = kayak.z + WATERPARK.kayak.seatZ;
     p.vz = 0;
     p.vel.x = kayak.vel.x;
     p.vel.y = kayak.vel.y;
@@ -11774,9 +11803,9 @@ export class GameEngine {
     p.jumpPhase = 'grounded';
     p.facingAngle = seat === 'driver' ? kayak.angle : normalizeAngle(kayak.angle + kayak.gunRelAngle);
 
-    this.spawnWaterSplash(kayak.pos, 32, 'board');
+    this.spawnWaterSplash(kayak.pos, 32, 'board', kayak.z);
     this.sounds.onBoatBoard?.(this.soundAt(kayak.pos, p), false);
-    this.spawnBurstParticles(seatPos, '#d8fbff', 10, 140, WATERPARK.kayak.seatZ);
+    this.spawnBurstParticles(seatPos, '#d8fbff', 10, 140, kayak.z + WATERPARK.kayak.seatZ);
   }
 
   private disembarkKayak(p: PlayerState, kayak: KayakEntity): boolean {
@@ -11792,6 +11821,8 @@ export class GameEngine {
     }
     if (kayak.driverId === null && kayak.gunnerId === null) {
       kayak.team = null;
+    } else {
+      this.normalizeSoloBoatCaptain(kayak);
     }
 
     wp.kayakId = null;
@@ -11821,7 +11852,7 @@ export class GameEngine {
     p.jumpPhase = 'land';
     p.jumpLandTimer = JUMP_LAND_DURATION;
 
-    this.spawnWaterSplash(kayak.pos, 26, 'board');
+    this.spawnWaterSplash(kayak.pos, 26, 'board', kayak.z);
     this.sounds.onBoatBoard?.(this.soundAt(landPos, p), true);
     this.spawnBurstParticles(landPos, '#f5ebe0', 8, 120, dock.surfaceHeight);
     return true;
@@ -11831,83 +11862,131 @@ export class GameEngine {
     const wp = initiator.waterpark;
     if (!wp || kayak.swapCooldown > 0) return;
 
-    const hasBoth = kayak.driverId !== null && kayak.gunnerId !== null;
-    if (hasBoth) {
-      const prevDriver = this.players[kayak.driverId!];
-      const prevGunner = this.players[kayak.gunnerId!];
-      kayak.driverId = prevGunner.id;
-      kayak.gunnerId = prevDriver.id;
-      kayak.swapCooldown = WATERPARK.kayak.swapCooldownTandem;
-      kayak.gunCharge = 0;
+    // Plan A: Seat swapping is ONLY for 2-player tandem crews! Solo captains have full control without switching.
+    if (!isTandemKayak(kayak)) return;
 
-      if (prevDriver.waterpark) {
-        prevDriver.waterpark.seat = 'gunner';
-        prevDriver.waterpark.seatHopFromOffset = WATERPARK.kayak.driverSeatOffset;
-        prevDriver.waterpark.seatHopDuration = WATERPARK.kayak.seatHopDuration;
-        prevDriver.waterpark.seatHopTimer = WATERPARK.kayak.seatHopDuration;
-        prevDriver.waterpark.gunHoldTime = 0;
-        prevDriver.waterpark.gunReadyAt = null;
-        prevDriver.waterpark.disembarkHoldTimer = 0;
-        prevDriver.waterpark.jumpHoldStartedNearDock = false;
-        prevDriver.waterpark.idleGroomTimer = 0;
-      }
-      if (prevGunner.waterpark) {
-        prevGunner.waterpark.seat = 'driver';
-        prevGunner.waterpark.seatHopFromOffset = WATERPARK.kayak.gunnerSeatOffset;
-        prevGunner.waterpark.seatHopDuration = WATERPARK.kayak.seatHopDuration;
-        prevGunner.waterpark.seatHopTimer = WATERPARK.kayak.seatHopDuration;
-        prevGunner.waterpark.gunHoldTime = 0;
-        prevGunner.waterpark.gunReadyAt = null;
-        prevGunner.waterpark.disembarkHoldTimer = 0;
-        prevGunner.waterpark.jumpHoldStartedNearDock = false;
-        prevGunner.waterpark.idleGroomTimer = 0;
-      }
-      this.stopHealing(prevDriver);
-      this.stopHealing(prevGunner);
-    } else {
-      // Solo cat switches Driver <-> Gunner
-      const fromSeat = wp.seat ?? 'driver';
-      const toSeat: 'driver' | 'gunner' = fromSeat === 'driver' ? 'gunner' : 'driver';
-      kayak.driverId = toSeat === 'driver' ? initiator.id : null;
-      kayak.gunnerId = toSeat === 'gunner' ? initiator.id : null;
-      kayak.swapCooldown = WATERPARK.kayak.swapCooldownSolo;
-      kayak.gunCharge = 0;
+    const prevDriver = this.players[kayak.driverId!];
+    const prevGunner = this.players[kayak.gunnerId!];
+    kayak.driverId = prevGunner.id;
+    kayak.gunnerId = prevDriver.id;
+    kayak.swapCooldown = WATERPARK.kayak.swapCooldownTandem;
+    kayak.gunCharge = 0;
 
-      wp.seat = toSeat;
-      wp.seatHopFromOffset =
-        fromSeat === 'driver'
-          ? WATERPARK.kayak.driverSeatOffset
-          : WATERPARK.kayak.gunnerSeatOffset;
-      wp.seatHopDuration = WATERPARK.kayak.seatHopDuration;
-      wp.seatHopTimer = WATERPARK.kayak.seatHopDuration;
-      wp.gunHoldTime = 0;
-      wp.gunReadyAt = null;
-      wp.disembarkHoldTimer = 0;
-      wp.jumpHoldStartedNearDock = false;
-      wp.idleGroomTimer = 0;
-      this.stopHealing(initiator);
+    if (prevDriver.waterpark) {
+      prevDriver.waterpark.seat = 'gunner';
+      prevDriver.waterpark.seatHopFromOffset = WATERPARK.kayak.driverSeatOffset;
+      prevDriver.waterpark.seatHopDuration = WATERPARK.kayak.seatHopDuration;
+      prevDriver.waterpark.seatHopTimer = WATERPARK.kayak.seatHopDuration;
+      prevDriver.waterpark.gunHoldTime = 0;
+      prevDriver.waterpark.gunReadyAt = null;
+      prevDriver.waterpark.disembarkHoldTimer = 0;
+      prevDriver.waterpark.jumpHoldStartedNearDock = false;
+      prevDriver.waterpark.idleGroomTimer = 0;
     }
+    if (prevGunner.waterpark) {
+      prevGunner.waterpark.seat = 'driver';
+      prevGunner.waterpark.seatHopFromOffset = WATERPARK.kayak.gunnerSeatOffset;
+      prevGunner.waterpark.seatHopDuration = WATERPARK.kayak.seatHopDuration;
+      prevGunner.waterpark.seatHopTimer = WATERPARK.kayak.seatHopDuration;
+      prevGunner.waterpark.gunHoldTime = 0;
+      prevGunner.waterpark.gunReadyAt = null;
+      prevGunner.waterpark.disembarkHoldTimer = 0;
+      prevGunner.waterpark.jumpHoldStartedNearDock = false;
+      prevGunner.waterpark.idleGroomTimer = 0;
+    }
+    this.stopHealing(prevDriver);
+    this.stopHealing(prevGunner);
 
-    kayak.pitchVel += (wp.seat === 'gunner' ? -1.1 : 1.1);
+    kayak.pitchVel += wp.seat === 'gunner' ? -1.1 : 1.1;
     this.sounds.onBoatSwap?.(this.soundAt(kayak.pos, initiator));
-    this.spawnBurstParticles(kayak.pos, '#fff3b0', 10, 150, WATERPARK.kayak.seatZ + 12);
+    this.spawnBurstParticles(kayak.pos, '#fff3b0', 10, 150, kayak.z + WATERPARK.kayak.seatZ + 12);
   }
 
-  private fireWaterParkJet(gunner: PlayerState, kayak: KayakEntity, powerShot: boolean): void {
+  /** Close-range Paddle Bash (Paw): sweeps a wave around the kayak, shoving nearby rival boats & batting Sea Mines away! */
+  private triggerKayakPaddleBash(p: PlayerState, kayak: KayakEntity): void {
+    const kCfg = WATERPARK.kayak;
+    if (p.meleeCooldownTimer > 0) return;
+    p.meleeCooldownTimer = kCfg.paddleBashCooldown;
+    kayak.paddleBashTimer = 0.24;
+    kayak.rollVel += (Math.random() > 0.5 ? 1 : -1) * 2.1;
+
+    const r = kCfg.paddleBashRadius;
+    this.spawnWaterSplash(kayak.pos, r * 0.65, 'paddle', kayak.z);
+    this.sounds.onPaddleStroke?.(this.soundAt(kayak.pos, p));
+    this.spawnBurstParticles(kayak.pos, '#cffafe', 12, 190, kayak.z + 12);
+
+    const statScale = this.getEffectiveStatScale(p);
+    // Push & lightly chip close-range rival kayaks!
+    for (const other of this.kayaks) {
+      if (other.id === kayak.id) continue;
+      if (Math.abs(other.z - kayak.z) > 36) continue;
+      const cp = kayakHullClosestPoint(other, kayak.pos);
+      if (cp.dist > r) continue;
+      const occIds = [other.driverId, other.gunnerId].filter((id): id is number => id !== null);
+      const enemyCrew = occIds
+        .map((id) => this.players[id])
+        .filter((q): q is PlayerState => Boolean(q && q.hp > 0 && this.areEnemyIds(p.id, q.id)));
+      const hasAllyOnly =
+        enemyCrew.length === 0 &&
+        occIds.some((id) => this.players[id]?.hp > 0 && !this.areEnemyIds(p.id, id));
+      if (hasAllyOnly) continue;
+
+      const dx = cp.point.x - kayak.pos.x;
+      const dy = cp.point.y - kayak.pos.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const nx = dx / d;
+      const ny = dy / d;
+      applyKayakImpulseAtPoint(
+        other,
+        cp.point,
+        nx * kCfg.paddleBashImpulse * statScale,
+        ny * kCfg.paddleBashImpulse * statScale,
+        0.85
+      );
+      this.spawnWaterSplash(cp.point, 34, 'jet-hit', other.z);
+      for (const foe of enemyCrew) {
+        this.damagePlayer(foe, kCfg.paddleBashDamage * statScale, 0, 0, 'melee', p);
+        if (foe.waterpark && foe.hp <= 0) foe.waterpark.killedBy = p.id;
+      }
+    }
+
+    // Bat nearby floating Sea Mines safely away along the outward wave!
+    for (const bomb of this.bombs) {
+      const bz = getWaterElevation(this.arena, bomb.pos);
+      if (Math.abs(bz - kayak.z) > 36) continue;
+      const dx = bomb.pos.x - kayak.pos.x;
+      const dy = bomb.pos.y - kayak.pos.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= r + 24 && d > 1) {
+        const push = 96;
+        const cand = { x: bomb.pos.x + (dx / d) * push, y: bomb.pos.y + (dy / d) * push };
+        if (isOpenLakeSpot(this.arena, cand, 24)) {
+          bomb.pos.x = cand.x;
+          bomb.pos.y = cand.y;
+          this.spawnBurstParticles(bomb.pos, '#ffffff', 8, 130, bz + 8);
+        }
+      }
+    }
+  }
+
+  private fireWaterParkJet(
+    shooter: PlayerState,
+    kayak: KayakEntity,
+    powerShot: boolean,
+    quickAimOverride?: Vec2 | null
+  ): void {
     const cfg = WATERPARK.gun;
     const pwr = cfg.power;
-    const useMega = gunner.megaShotCharges > 0;
-    // Enforce pressurized bow water tank unless firing a free Mega Shot:
-    // Power Blast requires 2 cells (or a free Mega Shot charge); if 0 water & no Mega Shot, flash empty!
+    const useMega = shooter.megaShotCharges > 0;
     if (!useMega && kayak.gunWater <= 0) {
-      gunner.emptySpringFlashTimer = cfg.emptyFlashTime;
+      shooter.emptySpringFlashTimer = cfg.emptyFlashTime;
       return;
     }
     const usePower = powerShot && (useMega || kayak.gunWater >= pwr.cost);
     if (useMega) {
-      gunner.megaShotCharges = Math.max(0, gunner.megaShotCharges - 1);
-      gunner.megaShotSpendSlot = gunner.megaShotCharges;
-      gunner.megaShotSpendTimer = MEGA_SHOT_SPEND_FLASH_SEC;
+      shooter.megaShotCharges = Math.max(0, shooter.megaShotCharges - 1);
+      shooter.megaShotSpendSlot = shooter.megaShotCharges;
+      shooter.megaShotSpendTimer = MEGA_SHOT_SPEND_FLASH_SEC;
     } else {
       const waterCost = usePower ? pwr.cost : 1;
       kayak.gunWater = Math.max(0, kayak.gunWater - waterCost);
@@ -11915,57 +11994,86 @@ export class GameEngine {
       kayak.gunRefillDelay = cfg.refillPause;
     }
 
+    const fromHighGround = kayak.z >= WATERPARK.waterfall.elevation * 0.55;
+    const hgRangeMult = fromHighGround ? WATERPARK.waterfall.highGroundRangeMult : 1;
+    const hgImpMult = fromHighGround ? WATERPARK.waterfall.highGroundImpulseMult : 1;
+
     const speed = (usePower ? pwr.speed : cfg.speed) * (useMega ? 1.15 : 1);
-    const range = (usePower ? pwr.range : cfg.range) * (useMega ? MEGA_SHOT_RANGE_MULT : 1);
+    const range = (usePower ? pwr.range : cfg.range) * hgRangeMult * (useMega ? MEGA_SHOT_RANGE_MULT : 1);
     const baseDamage = (usePower ? pwr.damage : cfg.damage) * (useMega ? 1.4 : 1);
-    const impulse = (usePower ? pwr.impulse : cfg.impulse) * (useMega ? MEGA_SHOT_KNOCKBACK_MULT : 1);
+    const impulse = (usePower ? pwr.impulse : cfg.impulse) * hgImpMult * (useMega ? MEGA_SHOT_KNOCKBACK_MULT : 1);
     const radius = cfg.radius * (usePower ? pwr.widthMult : 1) * (useMega ? 1.65 : 1);
+    const halfArc = getKayakGunHalfArc(kayak);
 
     kayak.gunRecoil = usePower || useMega ? cfg.powerRecoilTime : cfg.recoilTime;
 
     const muzzle = kayakGunMuzzleWorldPos(kayak);
+    const originZ = kayak.z + WATERPARK.kayak.seatZ + 14;
     let shotAngle = normalizeAngle(kayak.angle + kayak.gunRelAngle);
 
-    // Subtle aim assist strictly clamped within the kayak's ±56° forward firing sector!
-    let bestDiff = cfg.aimAssistAngle;
+    // For Solo Quick-Tap Shots while cruising, align toward stick/bow and apply crisp auto-assist inside the solo arc!
+    const isSoloQuickTap = isSoloKayak(kayak) && !usePower && !(shooter.waterpark?.aimingGun);
+    if (isSoloQuickTap && quickAimOverride && Math.hypot(quickAimOverride.x, quickAimOverride.y) > 0.15) {
+      const desired = Math.atan2(quickAimOverride.y, quickAimOverride.x);
+      const clampedRel = clampGunRelAngle(desired - kayak.angle, halfArc);
+      shotAngle = normalizeAngle(kayak.angle + clampedRel);
+    }
+
+    // Smart aim assist within the boat's active firing arc (wider for solo quick-tap while moving!)
+    let bestDiff = isSoloQuickTap ? (36 * Math.PI) / 180 : cfg.aimAssistAngle;
     let bestEnemyAngle: number | null = null;
+    let targetZ = originZ;
+    let targetDistForZ = range;
     for (const cand of this.players) {
-      if (!this.areEnemies(gunner, cand) || cand.hp <= 0) continue;
+      if (!this.areEnemies(shooter, cand) || cand.hp <= 0) continue;
       const dx = cand.pos.x - muzzle.x;
       const dy = cand.pos.y - muzzle.y;
       const dist = Math.hypot(dx, dy);
-      if (dist < 12 || dist > range * 1.05) continue;
+      if (dist < 12 || dist > range * 1.06) continue;
       const ang = Math.atan2(dy, dx);
-      if (Math.abs(normalizeAngle(ang - kayak.angle)) > cfg.halfArc) continue;
-      if (waterParkShotBlocked(this.arena, muzzle, cand.pos)) continue;
+      if (!isAngleInGunArc(kayak.angle, ang, 0, halfArc)) continue;
+      const candZ = cand.z + 10;
+      if (waterParkShotBlocked(this.arena, muzzle, cand.pos, originZ, candZ)) continue;
       const diff = Math.abs(normalizeAngle(ang - shotAngle));
       if (diff < bestDiff) {
         bestDiff = diff;
         bestEnemyAngle = ang;
+        targetZ = candZ;
+        targetDistForZ = dist;
       }
     }
     if (bestEnemyAngle !== null) {
       shotAngle = bestEnemyAngle;
+      kayak.gunRelAngle = clampGunRelAngle(shotAngle - kayak.angle, halfArc);
+      kayak.gunTargetRelAngle = kayak.gunRelAngle;
+    } else if (fromHighGround) {
+      // Shooting off the elevated waterfall terrace naturally arcs gently down toward the lower lagoon!
+      const endPt = { x: muzzle.x + Math.cos(shotAngle) * range * 0.7, y: muzzle.y + Math.sin(shotAngle) * range * 0.7 };
+      const endWaterZ = getWaterElevation(this.arena, endPt);
+      if (endWaterZ < kayak.z - 15) {
+        targetZ = endWaterZ + WATERPARK.kayak.seatZ + 12;
+        targetDistForZ = range * 0.65;
+      }
     }
 
     const dirX = Math.cos(shotAngle);
     const dirY = Math.sin(shotAngle);
 
-    // Power Hydro Blast pushes own kayak slightly backward (Newton's 3rd law recoil!)
+    // Power Hydro Blast pushes own kayak slightly backward (crisp Newton's 3rd law kiting recoil!)
     if (usePower || useMega) {
-      applyKayakImpulseAtPoint(kayak, muzzle, -dirX * pwr.recoil, -dirY * pwr.recoil);
+      applyKayakImpulseAtPoint(kayak, muzzle, -dirX * pwr.recoil, -dirY * pwr.recoil, 0.25);
     }
 
-    const statScale = this.getEffectiveStatScale(gunner);
+    const statScale = this.getEffectiveStatScale(shooter);
     this.darts.push({
       id: this.nextEntityId++,
-      ownerId: gunner.id,
+      ownerId: shooter.id,
       color: useMega ? '#ff8552' : usePower ? '#0095ff' : '#38d9ff',
       pos: { x: muzzle.x, y: muzzle.y },
-      z: WATERPARK.kayak.seatZ + 14,
+      z: originZ,
       vz: 0,
-      targetZ: WATERPARK.kayak.seatZ + 10,
-      elevationDist: range,
+      targetZ,
+      elevationDist: targetDistForZ,
       vel: { x: dirX * speed, y: dirY * speed },
       angle: shotAngle,
       precision: usePower,
@@ -11990,15 +12098,15 @@ export class GameEngine {
       alive: true,
     });
 
-    this.spawnBurstParticles(muzzle, '#d8fbff', usePower || useMega ? 14 : 7, 175, WATERPARK.kayak.seatZ + 14);
+    this.spawnBurstParticles(muzzle, '#d8fbff', usePower || useMega ? 14 : 7, 175, originZ);
     if (useMega) {
-      this.spawnBurstParticles(muzzle, '#ffd166', 12, 195, WATERPARK.kayak.seatZ + 14);
-      this.spawnBurstParticles(muzzle, '#ff6b35', 8, 175, WATERPARK.kayak.seatZ + 14);
+      this.spawnBurstParticles(muzzle, '#ffd166', 12, 195, originZ);
+      this.spawnBurstParticles(muzzle, '#ff6b35', 8, 175, originZ);
     }
-    this.sounds.onDartThrow?.(this.soundAt(muzzle, gunner), usePower || useMega);
+    this.sounds.onDartThrow?.(this.soundAt(muzzle, shooter), usePower || useMega);
   }
 
-  /** Returns the forward aim guide polyline for a seated Water Park Gunner (used by Overlay2DHud). */
+  /** Returns the aim guide polyline for a seated Water Park Gunner OR Solo Captain charging/aiming! */
   public waterParkGunGuide(p: PlayerState): {
     origin: Vec2;
     end: Vec2;
@@ -12011,34 +12119,37 @@ export class GameEngine {
     mega: boolean;
   } | null {
     const wp = p.waterpark;
-    if (
-      !this.arena.waterpark ||
-      !wp ||
-      wp.kayakId === null ||
-      wp.seat !== 'gunner' ||
-      !wp.aimingGun ||
-      p.hp <= 0
-    ) {
+    if (!this.arena.waterpark || !wp || wp.kayakId === null || p.hp <= 0) {
       return null;
     }
     const kayak = this.kayaks.find((k) => k.id === wp.kayakId);
     if (!kayak) return null;
+    const solo = isSoloKayak(kayak);
+    const canShowGuide = solo
+      ? wp.aimingGun || wp.gunHoldTime > 0.06
+      : wp.seat === 'gunner' && (wp.aimingGun || wp.gunHoldTime > 0);
+    if (!canShowGuide) return null;
+
     const mega = p.megaShotCharges > 0;
     const canPower = mega || kayak.gunWater >= WATERPARK.gun.power.cost;
-    const charge = canPower ? waterParkGunCharge(p) : 0;
+    const charge = canPower ? waterParkGunCharge(p, kayak) : 0;
+    const hgMult = kayak.z >= WATERPARK.waterfall.elevation * 0.55 ? WATERPARK.waterfall.highGroundRangeMult : 1;
     const range =
       (WATERPARK.gun.range + charge * (WATERPARK.gun.power.range - WATERPARK.gun.range)) *
+      hgMult *
       (mega ? MEGA_SHOT_RANGE_MULT : 1);
     const origin = kayakGunMuzzleWorldPos(kayak);
     const gunAngle = normalizeAngle(kayak.angle + kayak.gunRelAngle);
     const rdx = Math.cos(gunAngle);
     const rdy = Math.sin(gunAngle);
+    const wpPool = this.arena.waterpark.waterfallPool;
+    const lowShot = kayak.z < wpPool.elevation * 0.52;
     let len = range;
     let locked = false;
     const step = 10;
     for (let d = step; d <= range; d += step) {
       const probe = { x: origin.x + rdx * d, y: origin.y + rdy * d };
-      if (this.collidesWithSolidObstacle(probe, 6)) {
+      if (this.collidesWithSolidObstacle(probe, 6) || (lowShot && isInWaterfallPool(wpPool, probe, 4))) {
         len = d;
         break;
       }
@@ -12079,7 +12190,7 @@ export class GameEngine {
       end: { x: origin.x + rdx * len, y: origin.y + rdy * len },
       kayakAngle: kayak.angle,
       gunAngle,
-      halfArc: WATERPARK.gun.halfArc,
+      halfArc: getKayakGunHalfArc(kayak),
       range,
       charge,
       locked,
@@ -12124,21 +12235,17 @@ export class GameEngine {
     p.rangedLabel = frame.rangedLabel;
     p.pawLabel = frame.pawLabel;
 
-    const dirInput = frame.directMoveVector ?? frame.aimVector;
-    const rawMoveInput = frame.rawMoveVector ?? dirInput;
-    const isAiDriver = frame.kayakThrottle !== undefined || frame.kayakSteer !== undefined;
-    const rawThrottlePreview =
-      wp.seat === 'driver'
-        ? isAiDriver
-          ? Math.max(-1, Math.min(1, frame.kayakThrottle ?? 0))
-          : frame.meleeHeld && !frame.dartHeld
-            ? 1
-            : frame.dartHeld && !frame.meleeHeld
-              ? -1
-              : 0
-        : 0;
+    // Ensure solo occupant is seamlessly normalized as Captain (Driver seat with full firing!)
+    if (isSoloKayak(kayak) && kayak.driverId === null) {
+      this.normalizeSoloBoatCaptain(kayak);
+    }
 
-    // 1. Kayak Dash (always triggers dash; disembarking is handled via Hold Jump near a dock)
+    const solo = isSoloKayak(kayak);
+    const dirInput = frame.directMoveVector ?? frame.rawMoveVector ?? frame.aimVector;
+    const hasDir = Boolean(dirInput && Math.hypot(dirInput.x, dirInput.y) > 0.1);
+    const aimDirInput = frame.aimVector ?? dirInput;
+
+    // 1. Directional Hydro-Drift Dash (Driver/Solo: sharp directional dodge; Tandem Gunner: hydro recoil boost!)
     if (frame.dashPressed) {
       if (
         this.config.dashEnabled &&
@@ -12152,27 +12259,35 @@ export class GameEngine {
         if (this.config.dashEnergyCost > 0) {
           p.energy = Math.max(0, p.energy - this.config.dashEnergyCost);
         }
-        if (wp.seat === 'driver') {
-          const dirSign: -1 | 1 = rawThrottlePreview < -0.35 ? -1 : 1;
-          const fx = Math.cos(kayak.angle);
-          const fy = Math.sin(kayak.angle);
+        if (solo || wp.seat === 'driver') {
+          let dx = Math.cos(kayak.angle);
+          let dy = Math.sin(kayak.angle);
+          if (hasDir && dirInput) {
+            const len = Math.hypot(dirInput.x, dirInput.y) || 1;
+            dx = dirInput.x / len;
+            dy = dirInput.y / len;
+            // Smoothly snap heading halfway toward dodge direction for crisp water-carving feel!
+            const targetAng = Math.atan2(dy, dx);
+            kayak.angle = normalizeAngle(kayak.angle + normalizeAngle(targetAng - kayak.angle) * 0.55);
+          }
           const surge = WATERPARK.kayak.dashImpulse * dashZoomies;
-          kayak.vel.x += fx * dirSign * surge;
-          kayak.vel.y += fy * dirSign * surge;
+          // Dampen old orthogonal drift so Dash truly lets you dodge incoming Power Blasts!
+          kayak.vel.x = kayak.vel.x * 0.28 + dx * surge;
+          kayak.vel.y = kayak.vel.y * 0.28 + dy * surge;
           kayak.dashTimer = WATERPARK.kayak.dashDuration;
-          kayak.dashDirSign = dirSign;
-          kayak.pitchVel -= dirSign * 1.9;
-          p.dashDir = { x: fx * dirSign, y: fy * dirSign };
+          kayak.dashDirSign = 1;
+          kayak.pitchVel -= 1.8;
+          p.dashDir = { x: dx, y: dy };
           const sternPt = {
-            x: kayak.pos.x - fx * dirSign * (WATERPARK.kayak.spineHalf * 0.7),
-            y: kayak.pos.y - fy * dirSign * (WATERPARK.kayak.spineHalf * 0.7),
+            x: kayak.pos.x - dx * (WATERPARK.kayak.spineHalf * 0.7),
+            y: kayak.pos.y - dy * (WATERPARK.kayak.spineHalf * 0.7),
           };
-          this.spawnWaterSplash(sternPt, 30, 'paddle');
-          this.spawnBurstParticles(sternPt, '#dffbff', 12, 185, 8);
+          this.spawnWaterSplash(sternPt, 32, 'paddle', kayak.z);
+          this.spawnBurstParticles(sternPt, '#dffbff', 12, 185, kayak.z + 8);
           this.sounds.onDash?.(this.soundAt(p.pos, p));
           this.sounds.onPaddleStroke?.(this.soundAt(p.pos, p));
         } else {
-          // Gunner seat: evasive hydro-jet recoil dash opposite the water gun aim!
+          // Tandem Gunner: evasive hydro-jet recoil dash opposite water gun aim!
           const gunAngle = normalizeAngle(kayak.angle + kayak.gunRelAngle);
           const gx = Math.cos(gunAngle);
           const gy = Math.sin(gunAngle);
@@ -12184,14 +12299,14 @@ export class GameEngine {
           kayak.gunRecoil = WATERPARK.gun.recoilTime;
           p.dashDir = { x: -gx, y: -gy };
           const muzzle = kayakGunMuzzleWorldPos(kayak);
-          this.spawnWaterSplash(muzzle, 26, 'jet-hit');
-          this.spawnBurstParticles(muzzle, '#99f6ff', 14, 210, WATERPARK.kayak.seatZ + 14);
+          this.spawnWaterSplash(muzzle, 26, 'jet-hit', kayak.z);
+          this.spawnBurstParticles(muzzle, '#99f6ff', 14, 210, kayak.z + WATERPARK.kayak.seatZ + 14);
           this.sounds.onDash?.(this.soundAt(muzzle, p));
         }
       }
     }
 
-    // 2. Seat Switch / Swap (Tap Jump) & Dock Disembark (Hold Jump near a wooden dock)
+    // 2. Dock Disembark (Hold Jump near dock) & Tandem Seat Swap (Tap Jump ONLY when 2 players share the boat!)
     const nearDock = wp.boardCooldown <= 0 ? getNearestDockForKayak(this.arena, kayak) : null;
     if (nearDock) {
       if (frame.jumpPressed) {
@@ -12211,7 +12326,7 @@ export class GameEngine {
         } else {
           wp.disembarkHoldTimer = 0;
           wp.jumpHoldStartedNearDock = false;
-          if (kayak.swapCooldown <= 0) {
+          if (!solo && kayak.swapCooldown <= 0) {
             this.swapKayakSeats(p, kayak);
           }
         }
@@ -12221,10 +12336,10 @@ export class GameEngine {
         const quickRelease = !frame.jumpHeld && wp.disembarkHoldTimer < 0.25;
         wp.disembarkHoldTimer = 0;
         wp.jumpHoldStartedNearDock = false;
-        if (quickRelease && kayak.swapCooldown <= 0) {
+        if (quickRelease && !solo && kayak.swapCooldown <= 0) {
           this.swapKayakSeats(p, kayak);
         }
-      } else if (frame.jumpPressed && kayak.swapCooldown <= 0) {
+      } else if (!solo && frame.jumpPressed && kayak.swapCooldown <= 0) {
         this.swapKayakSeats(p, kayak);
       }
     }
@@ -12235,61 +12350,126 @@ export class GameEngine {
       p.energy = Math.max(0, p.energy - drainPerSec * dt);
     }
 
-    // 4. Role-specific controls: Driver (split L/R steer + Paw fwd / Spring rev) vs Gunner (forward-cone water cannon)
+    // 4. Plan A Controls:
+    //    - SOLO CAPTAIN: 8-way intuitive steering + Spring Water Gun (tap quick-fire / hold glide-aim Power Blast) + Paw Paddle Bash!
+    //    - TANDEM DRIVER: 8-way intuitive steering + Paw Paddle Bash!
+    //    - TANDEM GUNNER: Full 360° swivel turret + Spring Water Gun!
     let seatIdle = false;
-    if (wp.seat === 'driver') {
-      let throttle = 0;
-      let steer = 0;
-      if (isAiDriver) {
-        throttle = Math.max(-1, Math.min(1, frame.kayakThrottle ?? 0));
-        steer = Math.max(-1, Math.min(1, frame.kayakSteer ?? 0));
-      } else {
-        throttle =
-          frame.meleeHeld && !frame.dartHeld
-            ? 1
-            : frame.dartHeld && !frame.meleeHeld
-              ? -1
-              : 0;
-        if (rawMoveInput) {
-          steer = extractKayakSteer(rawMoveInput);
-        } else if (frame.angularVelocity !== undefined && Math.abs(frame.angularVelocity) > 1e-3) {
-          steer = Math.max(-1, Math.min(1, frame.angularVelocity / 2.2));
-        }
+    const halfArc = getKayakGunHalfArc(kayak);
+
+    if (solo) {
+      // Paw tap -> Paddle Bash (push close boats & swat mines away!)
+      if (frame.meleePressed) {
+        this.triggerKayakPaddleBash(p, kayak);
       }
-      this.kayakDriverInput.set(kayak.id, { throttle, steer });
-      wp.gunHoldTime = 0;
-      wp.gunReadyAt = null;
-      wp.aimingGun = false;
-      seatIdle = Math.abs(throttle) < 0.05 && Math.abs(steer) < 0.05;
-    } else if (wp.seat === 'gunner') {
-      // Turret aim clamped strictly within the bow's ±56° forward firing cone!
-      // Only display the aiming guide line while the player is actively holding a direction key!
-      const pressingDir = Boolean(dirInput && Math.hypot(dirInput.x, dirInput.y) > 0.12);
-      wp.aimingGun = pressingDir;
-      if (pressingDir && dirInput) {
-        const desiredWorld = Math.atan2(dirInput.y, dirInput.x);
-        kayak.gunTargetRelAngle = clampGunRelAngle(desiredWorld - kayak.angle);
+
+      // Charging Power Blast via Spring Hold: while charging (>0.08s), stick aims turret while boat glides smoothly!
+      const wasHeld = wp.gunHoldTime;
+      const canChargePower = p.megaShotCharges > 0 || kayak.gunWater >= WATERPARK.gun.power.cost;
+      const isChargingAim = Boolean(frame.dartHeld && wp.gunHoldTime >= 0.08);
+      wp.aimingGun = isChargingAim;
+
+      // Drive vector: active whenever NOT in stationary charge-aim (or when AI provides separate aimVector!)
+      const hasSeparateAim = Boolean(
+        frame.aimVector &&
+          frame.directMoveVector &&
+          (Math.abs(frame.aimVector.x - frame.directMoveVector.x) > 0.02 ||
+            Math.abs(frame.aimVector.y - frame.directMoveVector.y) > 0.02)
+      );
+      const steerVec = isChargingAim && !hasSeparateAim ? null : dirInput;
+      const moveX = steerVec ? steerVec.x : 0;
+      const moveY = steerVec ? steerVec.y : 0;
+      this.kayakDriverInput.set(kayak.id, { moveX, moveY, aimCharging: isChargingAim && !hasSeparateAim });
+
+      // Update bow turret aim angle smoothly
+      const turretInput = isChargingAim ? aimDirInput : hasSeparateAim ? frame.aimVector : dirInput;
+      if (turretInput && Math.hypot(turretInput.x, turretInput.y) > 0.12) {
+        const desiredWorld = Math.atan2(turretInput.y, turretInput.x);
+        kayak.gunTargetRelAngle = clampGunRelAngle(desiredWorld - kayak.angle, halfArc);
+      } else if (!isChargingAim) {
+        kayak.gunTargetRelAngle = 0;
       }
       const diff = normalizeAngle(kayak.gunTargetRelAngle - kayak.gunRelAngle);
       const maxStep = WATERPARK.gun.slewRate * dt;
       kayak.gunRelAngle = clampGunRelAngle(
-        kayak.gunRelAngle + Math.max(-maxStep, Math.min(maxStep, diff))
+        kayak.gunRelAngle + Math.max(-maxStep, Math.min(maxStep, diff)),
+        halfArc
       );
 
-      // Tap Spring = rapid pressurized water jet (1 cell); Hold Spring >= 0.55s & release = Power Hydro Blast (2 cells or free Mega Shot)!
-      const wasHeld = wp.gunHoldTime;
-      const canChargePower = p.megaShotCharges > 0 || kayak.gunWater >= WATERPARK.gun.power.cost;
+      // Fire logic (Tap = Quick Water Jet on the move; Hold >= 0.48s = Power Hydro Blast!)
       if (frame.dartHeld) {
         if (canChargePower) {
           wp.gunHoldTime += dt;
-          const charge = waterParkGunCharge(p);
+          const charge = waterParkGunCharge(p, kayak);
           kayak.gunCharge = charge;
           if (charge >= 1 && wp.gunReadyAt === null) {
             wp.gunReadyAt = this.simTime;
             this.sounds.onWaterReady?.(this.soundAt(p.pos, p));
           }
         } else {
-          // Only 0..1 cells left: can't charge a 2-cell Power Blast; still fire regular shot on release!
+          wp.gunHoldTime += dt;
+          kayak.gunCharge = 0;
+        }
+      } else if (wasHeld > 0) {
+        const isPower =
+          canChargePower &&
+          wasHeld >= WATERPARK.gun.power.chargeSeconds - 1e-4;
+        wp.gunHoldTime = 0;
+        wp.gunReadyAt = null;
+        kayak.gunCharge = 0;
+        this.fireWaterParkJet(p, kayak, isPower, aimDirInput);
+      } else if (frame.dartPressed) {
+        this.fireWaterParkJet(p, kayak, false, aimDirInput);
+      } else {
+        kayak.gunCharge = 0;
+      }
+
+      seatIdle =
+        !hasDir &&
+        !frame.dartHeld &&
+        !frame.dartPressed &&
+        !frame.meleePressed &&
+        wp.gunHoldTime <= 0 &&
+        kayak.gunRecoil <= 0.05;
+    } else if (wp.seat === 'driver') {
+      // Tandem Driver: 8-way intuitive steering + Paw Paddle Bash!
+      if (frame.meleePressed) {
+        this.triggerKayakPaddleBash(p, kayak);
+      }
+      const moveX = hasDir && dirInput ? dirInput.x : 0;
+      const moveY = hasDir && dirInput ? dirInput.y : 0;
+      this.kayakDriverInput.set(kayak.id, { moveX, moveY, aimCharging: false });
+      wp.gunHoldTime = 0;
+      wp.gunReadyAt = null;
+      wp.aimingGun = false;
+      seatIdle = !hasDir && !frame.meleePressed;
+    } else if (wp.seat === 'gunner') {
+      // Tandem Gunner: Full 360° swivel turret — can aim & cover flanks while Driver kites!
+      const pressingDir = Boolean(aimDirInput && Math.hypot(aimDirInput.x, aimDirInput.y) > 0.12);
+      wp.aimingGun = Boolean(pressingDir || frame.dartHeld);
+      if (pressingDir && aimDirInput) {
+        const desiredWorld = Math.atan2(aimDirInput.y, aimDirInput.x);
+        kayak.gunTargetRelAngle = clampGunRelAngle(desiredWorld - kayak.angle, halfArc);
+      }
+      const diff = normalizeAngle(kayak.gunTargetRelAngle - kayak.gunRelAngle);
+      const maxStep = WATERPARK.gun.slewRate * dt;
+      kayak.gunRelAngle = clampGunRelAngle(
+        kayak.gunRelAngle + Math.max(-maxStep, Math.min(maxStep, diff)),
+        halfArc
+      );
+
+      const wasHeld = wp.gunHoldTime;
+      const canChargePower = p.megaShotCharges > 0 || kayak.gunWater >= WATERPARK.gun.power.cost;
+      if (frame.dartHeld) {
+        if (canChargePower) {
+          wp.gunHoldTime += dt;
+          const charge = waterParkGunCharge(p, kayak);
+          kayak.gunCharge = charge;
+          if (charge >= 1 && wp.gunReadyAt === null) {
+            wp.gunReadyAt = this.simTime;
+            this.sounds.onWaterReady?.(this.soundAt(p.pos, p));
+          }
+        } else {
           wp.gunHoldTime += dt;
           kayak.gunCharge = 0;
         }
@@ -12315,7 +12495,7 @@ export class GameEngine {
         kayak.gunRecoil <= 0.05;
     }
 
-    // 5. Healing Pack automatic idle self-grooming aboard kayak (both Driver & Gunner pause to groom)
+    // 5. Healing Pack automatic idle self-grooming aboard kayak
     const canIdleGroom =
       seatIdle &&
       !wp.eatingFish &&
@@ -12330,11 +12510,11 @@ export class GameEngine {
     } else {
       wp.idleGroomTimer = 0;
     }
-    const gunnerPawShortcut =
-      wp.seat === 'gunner' && Boolean(frame.meleeHeld) && p.pawHoldTimer >= PAW_GROOM_HOLD_TIME;
+    const pawGroomShortcut =
+      (wp.seat === 'gunner' || solo) && Boolean(frame.meleeHeld) && p.pawHoldTimer >= PAW_GROOM_HOLD_TIME;
     if (
       canIdleGroom &&
-      (wp.idleGroomTimer >= WATERPARK.kayak.idleGroomDelay || gunnerPawShortcut) &&
+      (wp.idleGroomTimer >= WATERPARK.kayak.idleGroomDelay || pawGroomShortcut) &&
       p.healPackRemaining > 0.01 &&
       p.hp < p.maxHp - 0.05
     ) {
@@ -12360,6 +12540,7 @@ export class GameEngine {
   private updateWaterParkKayaks(dt: number): void {
     const wpCfg = this.arena.waterpark;
     if (!wpCfg) return;
+    const pool = wpCfg.waterfallPool;
 
     for (const k of this.kayaks) {
       k.swapCooldown = Math.max(0, k.swapCooldown - dt);
@@ -12367,26 +12548,11 @@ export class GameEngine {
       k.hitFlash = Math.max(0, k.hitFlash - dt);
       k.paddleSoundCooldown = Math.max(0, k.paddleSoundCooldown - dt);
       k.dashTimer = Math.max(0, k.dashTimer - dt);
+      k.plungeBoostTimer = Math.max(0, k.plungeBoostTimer - dt);
+      k.paddleBashTimer = Math.max(0, k.paddleBashTimer - dt);
       if (k.dashTimer <= 0) k.dashDirSign = 0;
-      // Continuous automatic lake-intake pump refills the kayak's pressurized water gun tank!
-      if (k.gunRefillDelay > 0) {
-        k.gunRefillDelay = Math.max(0, k.gunRefillDelay - dt);
-      } else if (k.gunWater < WATERPARK.gun.capacity) {
-        k.gunWaterRefill += WATERPARK.gun.refillRate * dt;
-        while (k.gunWaterRefill >= 1 && k.gunWater < WATERPARK.gun.capacity) {
-          k.gunWater++;
-          k.gunWaterRefill -= 1;
-        }
-        if (k.gunWater >= WATERPARK.gun.capacity) {
-          k.gunWaterRefill = 0;
-        }
-      } else {
-        k.gunWaterRefill = 0;
-      }
-      k.prevLeftDip = k.leftBladeDip;
-      k.prevRightDip = k.rightBladeDip;
 
-      // Validate live occupants
+      // Validate live occupants & keep Plan A solo captain normalized
       if (k.driverId !== null) {
         const d = this.players[k.driverId];
         if (!d || d.hp <= 0 || d.waterpark?.kayakId !== k.id) k.driverId = null;
@@ -12398,10 +12564,43 @@ export class GameEngine {
           k.gunCharge = 0;
         }
       }
+      if (k.driverId === null && k.gunnerId !== null) {
+        this.normalizeSoloBoatCaptain(k);
+      }
 
       const driver = k.driverId !== null ? this.players[k.driverId] : null;
       const gunner = k.gunnerId !== null ? this.players[k.gunnerId] : null;
       k.team = driver?.team ?? gunner?.team ?? null;
+
+      // Sample water current (anti-gravity upward rapid ramps, upper pool drift & south express rapids)
+      const cur = sampleWaterCurrent(this.arena, k.pos, k.z);
+      k.inRapid = cur.inRapid;
+      k.onRamp = cur.onRamp;
+
+      // Movement- & rapid-coupled hydro intake pump (discourages park-and-spam, rewards cruising & rapids!)
+      const preSpd = Math.hypot(k.vel.x, k.vel.y);
+      if (k.gunRefillDelay > 0) {
+        k.gunRefillDelay = Math.max(0, k.gunRefillDelay - dt);
+      } else if (k.gunWater < WATERPARK.gun.capacity) {
+        const moveFrac = Math.min(1, preSpd / 190);
+        const refillRate = k.inRapid
+          ? WATERPARK.gun.refillRateRapid
+          : WATERPARK.gun.refillRateIdle +
+            moveFrac * (WATERPARK.gun.refillRateMoving - WATERPARK.gun.refillRateIdle);
+        k.gunWaterRefill += refillRate * dt;
+        while (k.gunWaterRefill >= 1 && k.gunWater < WATERPARK.gun.capacity) {
+          k.gunWater++;
+          k.gunWaterRefill -= 1;
+        }
+        if (k.gunWater >= WATERPARK.gun.capacity) {
+          k.gunWaterRefill = 0;
+        }
+      } else {
+        k.gunWaterRefill = 0;
+      }
+
+      k.prevLeftDip = k.leftBladeDip;
+      k.prevRightDip = k.rightBladeDip;
 
       const fx = Math.cos(k.angle);
       const fy = Math.sin(k.angle);
@@ -12411,82 +12610,98 @@ export class GameEngine {
       if (driver) {
         k.emptyTimer = 0;
         k.returningHome = false;
-        const input = this.kayakDriverInput.get(k.id) ?? { throttle: 0, steer: 0 };
+        const input = this.kayakDriverInput.get(k.id) ?? { moveX: 0, moveY: 0, aimCharging: false };
         const statScale = this.getEffectiveStatScale(driver);
+        const moveMag = Math.min(1, Math.hypot(input.moveX, input.moveY));
 
-        // Boat-relative propulsion along bow heading (+ sustained sprint thrust during Kayak Dash!)
-        const accel =
-          input.throttle >= 0
-            ? input.throttle * WATERPARK.kayak.fwdAccel * statScale
-            : input.throttle * WATERPARK.kayak.revAccel * statScale;
-        const dashThrust =
-          k.dashTimer > 0 && k.dashDirSign !== 0
-            ? k.dashDirSign * WATERPARK.kayak.dashAccel * this.getZoomiesMultiplier(driver)
-            : 0;
-        k.vel.x += fx * (accel + dashThrust) * dt;
-        k.vel.y += fy * (accel + dashThrust) * dt;
+        if (moveMag > 0.08 && k.plungeTimer <= 0) {
+          // Gradual paddle-stroke thrust buildup from 0 -> 1 so boats accelerate smoothly from stillness!
+          k.paddleSpool = Math.min(1, k.paddleSpool + WATERPARK.kayak.spoolUpRate * dt);
+          const spoolCurve = 0.22 + 0.78 * (k.paddleSpool * k.paddleSpool * (3 - 2 * k.paddleSpool));
 
-        // Smooth rotational acceleration with water inertia (no sudden heading snaps!)
-        k.angVel += input.steer * WATERPARK.kayak.turnAccel * statScale * dt;
+          const desiredAngle = Math.atan2(input.moveY, input.moveX);
+          const angErr = normalizeAngle(desiredAngle - k.angle);
 
-        // Realistic kayaking paddle animation state:
-        // - Active Kayak Dash -> furious double-speed power-stroke paddling!
-        // - Turn Left -> ONLY right paddle strokes
-        // - Turn Right -> ONLY left paddle strokes
-        // - Straight Forward / Reverse -> alternating left & right strokes!
-        const absSteer = Math.abs(input.steer);
-        const absThrot = Math.abs(input.throttle);
-        if (k.dashTimer > 0 && k.dashDirSign !== 0) {
-          k.paddleMode = k.dashDirSign > 0 ? 'forward' : 'reverse';
-          k.paddlePhase += dt * 16.5 * k.dashDirSign * Math.max(0.75, statScale);
-          k.rightBladeDip = Math.max(0, Math.sin(k.paddlePhase));
-          k.leftBladeDip = Math.max(0, -Math.sin(k.paddlePhase));
-        } else if (input.steer < -0.22) {
-          k.paddleMode = 'turn-left';
-          k.paddlePhase += dt * (7.2 + absSteer * 3.0) * Math.max(0.65, statScale);
-          k.leftBladeDip = Math.max(0, k.leftBladeDip - dt * 6);
-          k.rightBladeDip = Math.max(0, Math.sin(k.paddlePhase));
-        } else if (input.steer > 0.22) {
-          k.paddleMode = 'turn-right';
-          k.paddlePhase += dt * (7.2 + absSteer * 3.0) * Math.max(0.65, statScale);
-          k.rightBladeDip = Math.max(0, k.rightBladeDip - dt * 6);
-          k.leftBladeDip = Math.max(0, Math.sin(k.paddlePhase));
-        } else if (input.throttle > 0.15) {
-          k.paddleMode = 'forward';
-          k.paddlePhase += dt * (6.8 + absThrot * 3.2) * Math.max(0.65, statScale);
-          k.rightBladeDip = Math.max(0, Math.sin(k.paddlePhase));
-          k.leftBladeDip = Math.max(0, -Math.sin(k.paddlePhase));
-        } else if (input.throttle < -0.15) {
-          k.paddleMode = 'reverse';
-          k.paddlePhase -= dt * (6.2 + absThrot * 2.5) * Math.max(0.65, statScale);
-          k.rightBladeDip = Math.max(0, Math.sin(k.paddlePhase));
-          k.leftBladeDip = Math.max(0, -Math.sin(k.paddlePhase));
+          // Smooth weighted heading steering with true rotational inertia
+          const desiredAngVel = Math.max(
+            -WATERPARK.kayak.maxAngVel,
+            Math.min(WATERPARK.kayak.maxAngVel, angErr * WATERPARK.kayak.turnKp * Math.max(0.75, statScale))
+          );
+          k.angVel += (desiredAngVel - k.angVel) * Math.min(1, WATERPARK.kayak.turnKd * 3.6 * dt);
+
+          // Gradual bow propulsion + subtle drift-carve assist scaled by spoolCurve
+          const align = Math.max(0.22, Math.cos(angErr));
+          const fwdAccel = WATERPARK.kayak.fwdAccel * statScale * moveMag * align * spoolCurve;
+          const nx = input.moveX / (Math.hypot(input.moveX, input.moveY) || 1);
+          const ny = input.moveY / (Math.hypot(input.moveX, input.moveY) || 1);
+          const carveAssist = WATERPARK.kayak.driftAssistAccel * statScale * moveMag * spoolCurve;
+          k.vel.x += (fx * fwdAccel + nx * carveAssist) * dt;
+          k.vel.y += (fy * fwdAccel + ny * carveAssist) * dt;
+
+          // Realistic paddling visual mode driven by turn error & forward push
+          if (k.dashTimer > 0 && k.dashDirSign !== 0) {
+            k.paddleMode = 'forward';
+            k.paddlePhase += dt * 16.5 * Math.max(0.75, statScale);
+            k.rightBladeDip = Math.max(0, Math.sin(k.paddlePhase));
+            k.leftBladeDip = Math.max(0, -Math.sin(k.paddlePhase));
+          } else if (angErr < -0.45) {
+            k.paddleMode = 'turn-left';
+            k.paddlePhase += dt * (8.5 + moveMag * 3.0) * Math.max(0.65, statScale);
+            k.leftBladeDip = Math.max(0, k.leftBladeDip - dt * 6);
+            k.rightBladeDip = Math.max(0, Math.sin(k.paddlePhase));
+          } else if (angErr > 0.45) {
+            k.paddleMode = 'turn-right';
+            k.paddlePhase += dt * (8.5 + moveMag * 3.0) * Math.max(0.65, statScale);
+            k.rightBladeDip = Math.max(0, k.rightBladeDip - dt * 6);
+            k.leftBladeDip = Math.max(0, Math.sin(k.paddlePhase));
+          } else {
+            k.paddleMode = 'forward';
+            k.paddlePhase += dt * (7.5 + moveMag * 3.4) * Math.max(0.65, statScale);
+            k.rightBladeDip = Math.max(0, Math.sin(k.paddlePhase));
+            k.leftBladeDip = Math.max(0, -Math.sin(k.paddlePhase));
+          }
         } else {
-          k.paddleMode = 'idle';
-          k.leftBladeDip = Math.max(0, k.leftBladeDip - dt * 5);
-          k.rightBladeDip = Math.max(0, k.rightBladeDip - dt * 5);
+          k.paddleSpool = Math.max(0, k.paddleSpool - WATERPARK.kayak.spoolDownRate * dt);
+          if (k.dashTimer > 0 && k.dashDirSign !== 0) {
+            k.paddleMode = 'forward';
+            k.paddlePhase += dt * 16.5;
+            k.rightBladeDip = Math.max(0, Math.sin(k.paddlePhase));
+            k.leftBladeDip = Math.max(0, -Math.sin(k.paddlePhase));
+          } else {
+            k.paddleMode = 'idle';
+            k.leftBladeDip = Math.max(0, k.leftBladeDip - dt * 5);
+            k.rightBladeDip = Math.max(0, k.rightBladeDip - dt * 5);
+          }
+        }
+
+        // Sustained Dash propulsion along current dash heading
+        if (k.dashTimer > 0 && k.dashDirSign !== 0 && k.plungeTimer <= 0) {
+          const dashThrust = WATERPARK.kayak.dashAccel * this.getZoomiesMultiplier(driver);
+          k.vel.x += driver.dashDir.x * dashThrust * dt;
+          k.vel.y += driver.dashDir.y * dashThrust * dt;
         }
 
         // Emit crisp side-specific water splashes when a blade pulls deep into the water!
         const seatPt = kayakSeatWorldPos(k, 'driver');
         const checkBladeSplash = (dip: number, prevDip: number, sideSign: -1 | 1) => {
-          if (prevDip < 0.62 && dip >= 0.62) {
+          if (prevDip < 0.62 && dip >= 0.62 && k.plungeTimer <= 0) {
             const bladePt = {
-              x: seatPt.x + rx * sideSign * 34,
-              y: seatPt.y + ry * sideSign * 34,
+              x: seatPt.x + rx * sideSign * 30,
+              y: seatPt.y + ry * sideSign * 30,
             };
-            this.spawnWaterSplash(bladePt, 18, 'paddle');
-            this.spawnBurstParticles(bladePt, '#dffbff', 5, 85, 3);
+            this.spawnWaterSplash(bladePt, 18, 'paddle', k.z);
+            this.spawnBurstParticles(bladePt, '#dffbff', 5, 85, k.z + 3);
             if (k.paddleSoundCooldown <= 0) {
               k.paddleSoundCooldown = 0.28;
               this.sounds.onPaddleStroke?.(this.soundAt(bladePt, driver));
             }
-            k.rollVel += sideSign * 0.45;
+            k.rollVel += sideSign * 0.42;
           }
         };
         checkBladeSplash(k.leftBladeDip, k.prevLeftDip, -1);
         checkBladeSplash(k.rightBladeDip, k.prevRightDip, 1);
       } else {
+        k.paddleSpool = Math.max(0, k.paddleSpool - WATERPARK.kayak.spoolDownRate * dt);
         k.paddleMode = 'idle';
         k.leftBladeDip = Math.max(0, k.leftBladeDip - dt * 5);
         k.rightBladeDip = Math.max(0, k.rightBladeDip - dt * 5);
@@ -12498,7 +12713,6 @@ export class GameEngine {
           const dyHome = k.homePos.y - k.pos.y;
           const distHome = Math.hypot(dxHome, dyHome);
           if (distHome > 26) {
-            // Check if a cat on the home dock is waiting with no moored boat -> hurry back!
             const homeDock = wpCfg.docks[k.homeSide];
             const waitingOnDock = this.players.some(
               (p) =>
@@ -12520,12 +12734,18 @@ export class GameEngine {
             k.emptyTimer += dt;
             if (k.emptyTimer >= delay) {
               k.returningHome = true;
-              const desiredAngle = Math.atan2(dyHome, dxHome);
+              // If stranded on upper waterfall terrace, head straight south off the waterfall first!
+              const goalX = k.z >= pool.elevation * 0.55 ? k.pos.x : k.homePos.x;
+              const goalY = k.z >= pool.elevation * 0.55 ? pool.dropEdgeY + 120 : k.homePos.y;
+              const gx = goalX - k.pos.x;
+              const gy = goalY - k.pos.y;
+              const gd = Math.hypot(gx, gy) || 1;
+              const desiredAngle = Math.atan2(gy, gx);
               const err = normalizeAngle(desiredAngle - k.angle);
               k.angVel += Math.max(-1, Math.min(1, err * 1.8)) * 5.2 * dt;
               const pull = Math.min(1, distHome / 80);
-              k.vel.x += (dxHome / distHome) * WATERPARK.kayak.emptyReturnSpeed * 2.1 * pull * dt;
-              k.vel.y += (dyHome / distHome) * WATERPARK.kayak.emptyReturnSpeed * 2.1 * pull * dt;
+              k.vel.x += (gx / gd) * WATERPARK.kayak.emptyReturnSpeed * 2.1 * pull * dt;
+              k.vel.y += (gy / gd) * WATERPARK.kayak.emptyReturnSpeed * 2.1 * pull * dt;
             }
           } else {
             k.emptyTimer = 0;
@@ -12538,16 +12758,32 @@ export class GameEngine {
         }
       }
 
-      // Anisotropic keel drag (low longitudinal drag = sleek glide; higher lateral drag = realistic tracking)
+      // Apply water currents (Anti-gravity upward ramps, Upper pool drift, South express rapids!)
+      if (k.plungeTimer <= 0 && (cur.ax !== 0 || cur.ay !== 0)) {
+        k.vel.x += cur.ax * dt;
+        k.vel.y += cur.ay * dt;
+      }
+
+      // Anisotropic keel drag (reduced in mid-air plunge, waterfall surfing boost, & express rapid hydroplaning!)
+      const dragScale =
+        k.plungeTimer > 0
+          ? 0.25
+          : k.plungeBoostTimer > 0
+            ? 0.72
+            : cur.inRapid && !cur.onRamp
+              ? 0.74
+              : 1.0;
       const vFwd = k.vel.x * fx + k.vel.y * fy;
       const vLat = k.vel.x * rx + k.vel.y * ry;
-      const nextFwd = vFwd * Math.exp(-WATERPARK.kayak.fwdDrag * dt);
-      const nextLat = vLat * Math.exp(-WATERPARK.kayak.latDrag * dt);
+      const nextFwd = vFwd * Math.exp(-WATERPARK.kayak.fwdDrag * dragScale * dt);
+      const nextLat = vLat * Math.exp(-WATERPARK.kayak.latDrag * dragScale * dt);
       k.vel.x = fx * nextFwd + rx * nextLat;
       k.vel.y = fy * nextFwd + ry * nextLat;
 
       const spd = Math.hypot(k.vel.x, k.vel.y);
-      const speedCap = k.dashTimer > 0 ? WATERPARK.kayak.dashMaxSpeed : WATERPARK.kayak.maxSpeed;
+      const boostBonus = k.plungeBoostTimer > 0 ? WATERPARK.waterfall.boostSpeedBonus : 0;
+      const baseCap = WATERPARK.kayak.maxSpeed + cur.speedBonus + boostBonus;
+      const speedCap = k.dashTimer > 0 ? Math.max(WATERPARK.kayak.dashMaxSpeed, baseCap + 100) : baseCap;
       if (spd > speedCap) {
         k.vel.x *= speedCap / spd;
         k.vel.y *= speedCap / spd;
@@ -12563,15 +12799,88 @@ export class GameEngine {
       k.angle = normalizeAngle(k.angle + k.angVel * dt);
       k.wakePhase += dt * (1.8 + spd * 0.032);
 
-      // Visual spring-damper hull roll & pitch (waves, turning bank, and hit shock)
-      const turnBank = Math.max(-0.22, Math.min(0.22, -k.angVel * 0.065));
+      // Waterfall Elevation, Anti-Gravity Ramp Climbing & Dramatic One-Way Plunge Arc!
+      if (k.plungeTimer > 0) {
+        k.plungeTimer = Math.max(0, k.plungeTimer - dt);
+        k.vz -= WATERPARK.waterfall.plungeGravity * dt;
+        k.z += k.vz * dt;
+        if (k.z <= 0) {
+          k.z = 0;
+          k.vz = 0;
+          k.plungeTimer = 0;
+          k.plungeBoostTimer = WATERPARK.waterfall.boostDuration;
+          // Instant full pressurized water tank refill on waterfall splashdown!
+          k.gunWater = WATERPARK.gun.capacity;
+          k.gunWaterRefill = 0;
+          k.gunRefillDelay = 0;
+          // Crisp forward surfing launch out of the splash basin!
+          k.vel.y = Math.max(k.vel.y, WATERPARK.waterfall.plungeLaunchSpeed + 105);
+          k.pitchVel = -3.4;
+          this.spawnWaterSplash(k.pos, 94, 'waterfall', 0);
+          this.sounds.onWaterSplash?.(this.soundAt(k.pos), true);
+          this.spawnBurstParticles(k.pos, '#ffffff', 30, 310, 14);
+          this.spawnBurstParticles(k.pos, '#67e8f9', 26, 260, 12);
+
+          // Radial splashdown wave pushes nearby rival boats outward!
+          for (const other of this.kayaks) {
+            if (other.id === k.id || other.z > 20) continue;
+            if (k.team !== null && other.team === k.team) continue;
+            const cp = kayakHullClosestPoint(other, k.pos);
+            if (cp.dist > WATERPARK.waterfall.splashWaveRadius) continue;
+            const dx = cp.point.x - k.pos.x;
+            const dy = cp.point.y - k.pos.y;
+            const d = Math.hypot(dx, dy) || 1;
+            const falloff = 0.5 + 0.5 * (1 - cp.dist / WATERPARK.waterfall.splashWaveRadius);
+            applyKayakImpulseAtPoint(
+              other,
+              cp.point,
+              (dx / d) * WATERPARK.waterfall.splashWaveImpulse * falloff,
+              (dy / d) * WATERPARK.waterfall.splashWaveImpulse * falloff,
+              0.6
+            );
+          }
+        }
+      } else {
+        const surfZ = getWaterElevation(this.arena, k.pos);
+        // Trigger ONE-WAY WATERFALL PLUNGE when an upper-pool kayak sails south over the waterfall lip!
+        if (
+          k.z >= pool.elevation * 0.58 &&
+          k.pos.y > pool.dropEdgeY - 4 &&
+          k.pos.x >= pool.x - 12 &&
+          k.pos.x <= pool.x + pool.w + 12
+        ) {
+          k.plungeTimer = 1.45;
+          k.vz = WATERPARK.waterfall.plungeHopVz;
+          k.vel.y = Math.max(k.vel.y + 95, WATERPARK.waterfall.plungeLaunchSpeed);
+          k.pitchVel = 3.6;
+          this.spawnWaterSplash({ x: k.pos.x, y: pool.dropEdgeY }, 46, 'waterfall', pool.elevation);
+          this.spawnBurstParticles({ x: k.pos.x, y: pool.dropEdgeY }, '#e0fbff', 16, 210, pool.elevation + 6);
+          this.sounds.onWaterSplash?.(this.soundAt(k.pos), false);
+        } else {
+          // Smoothly track ramp slope & terrace water elevation
+          k.z += (surfZ - k.z) * Math.min(1, dt * 16);
+          if (Math.abs(surfZ - k.z) < 0.25) k.z = surfZ;
+          k.vz = 0;
+        }
+      }
+
+      // Visual spring-damper hull roll & pitch (waves, turning bank, steep 1-story ramp climb & waterfall nose-dive!)
+      const turnBank = Math.max(-0.22, Math.min(0.22, -k.angVel * 0.055));
       k.rollVel += ((turnBank - k.roll) * 28 - k.rollVel * 5.2) * dt;
       k.roll = Math.max(-0.48, Math.min(0.48, k.roll + k.rollVel * dt));
-      k.pitchVel += ((0 - k.pitch) * 24 - k.pitchVel * 5.0) * dt;
-      k.pitch = Math.max(-0.32, Math.min(0.32, k.pitch + k.pitchVel * dt));
+
+      let targetPitch = 0;
+      if (k.plungeTimer > 0) {
+        targetPitch = Math.max(-0.32, Math.min(0.56, -k.vz * 0.0014));
+      } else if (cur.onRamp && cur.rampSide) {
+        const uphillDot = fx * (cur.rampSide === 'left' ? 1 : -1);
+        targetPitch = -uphillDot * 0.36;
+      }
+      k.pitchVel += ((targetPitch - k.pitch) * 24 - k.pitchVel * 5.0) * dt;
+      k.pitch = Math.max(-0.48, Math.min(0.58, k.pitch + k.pitchVel * dt));
     }
 
-    // Resolve hull collisions against reefs, channel buoys, wooden docks, and outer bounds
+    // Resolve hull collisions against breakwaters, buoys, docks, ramp curbs, and one-way waterfall cliff
     for (const k of this.kayaks) {
       resolveKayakEnvironmentCollisions(this.arena, k, (pos, spd) => {
         this.sounds.onKayakBump?.(this.soundAt(pos), spd);
@@ -12581,8 +12890,8 @@ export class GameEngine {
       this.sounds.onKayakBump?.(this.soundAt(pos), spd);
     });
 
-    // Sync seated cats' world coordinates, Z, velocity & facing to their kayak cockpits,
-    // and let kayak hulls smash floating supply crates!
+    // Sync seated cats' world coordinates, elevation Z, velocity & facing to their kayak cockpits,
+    // and let kayak hulls smash floating supply crates on matching elevation!
     for (const k of this.kayaks) {
       const crewPairs: [PlayerId | null, 'driver' | 'gunner'][] = [
         [k.driverId, 'driver'],
@@ -12602,13 +12911,13 @@ export class GameEngine {
         if (wp.seatHopTimer > 0 && wp.seatHopDuration > 0) {
           const u = 1 - Math.max(0, Math.min(1, wp.seatHopTimer / wp.seatHopDuration));
           offset = wp.seatHopFromOffset + (targetOffset - wp.seatHopFromOffset) * u;
-          hopLift = Math.sin(u * Math.PI) * 26;
+          hopLift = Math.sin(u * Math.PI) * 24;
         }
         const seatPt = kayakSeatWorldPos(k, seat, offset);
         p.pos.x = seatPt.x;
         p.pos.y = seatPt.y;
-        p.z = WATERPARK.kayak.seatZ + hopLift;
-        p.groundZ = WATERPARK.kayak.seatZ;
+        p.z = k.z + WATERPARK.kayak.seatZ + hopLift;
+        p.groundZ = k.z + WATERPARK.kayak.seatZ;
         p.vz = 0;
         p.vel.x = k.vel.x;
         p.vel.y = k.vel.y;
@@ -12628,30 +12937,13 @@ export class GameEngine {
         const breaker = this.players[primaryOccId];
         if (breaker && breaker.hp > 0) {
           for (const box of [...this.boxes]) {
+            const boxZ = getWaterElevation(this.arena, box.pos);
+            if (Math.abs(k.z - boxZ) > 30) continue;
             if (isPointInKayakHull(k, box.pos, box.radius + 5)) {
               this.breakBox(box, breaker);
             }
           }
         }
-      }
-    }
-
-    // Water Park wetness DoT (continuous gentle soak damage from enemy water gun jets)
-    for (const p of this.players) {
-      const wp = p.waterpark;
-      if (!wp || p.hp <= 0 || wp.wet <= 0) continue;
-      const rate = WATERPARK.gun.wetDamage[Math.min(WATERPARK.gun.wetDamage.length - 1, wp.wet)];
-      const before = p.hp;
-      p.hp = Math.max(0, p.hp - this.incomingDamage(p, p.maxHp * rate * Math.min(dt, wp.wetRemaining)));
-      p.boundaryDamageTotal += Math.max(0, before - p.hp);
-      if (p.hp <= 0 && wp.wetSource >= 0 && this.areEnemyIds(wp.wetSource, p.id)) {
-        wp.killedBy = wp.wetSource;
-      }
-      wp.wetRemaining -= dt;
-      if (wp.wetRemaining <= 1e-6) {
-        wp.wet = 0;
-        wp.wetRemaining = 0;
-        wp.wetSource = -1;
       }
     }
   }
@@ -12738,10 +13030,11 @@ export class GameEngine {
           school.amount = school.maxAmount;
           school.spawnCount += 1;
           school.timer = 0;
-          this.spawnWaterSplash(school.pos, school.radius, 'fish');
+          const sz = getWaterElevation(this.arena, school.pos);
+          this.spawnWaterSplash(school.pos, school.radius, 'fish', sz);
           this.sounds.onFishSchoolSpawn?.(this.soundAt(school.pos));
-          this.spawnBurstParticles(school.pos, '#ffd166', 14, 175, 14);
-          this.spawnBurstParticles(school.pos, '#a5f3fc', 14, 165, 10);
+          this.spawnBurstParticles(school.pos, '#ffd166', 14, 175, sz + 14);
+          this.spawnBurstParticles(school.pos, '#a5f3fc', 14, 165, sz + 10);
         }
       } else if (school.amount <= 0.01) {
         school.amount = 0;
@@ -12764,10 +13057,7 @@ export class GameEngine {
       this.restockWaterFish(false);
     }
 
-    // 3. Direct Boat Fish Eating (Driver OR Gunner can eat without disembarking; Energy ONLY, shared across boat!)
-    //    Any non-full cat (< 99.5% Energy) approaching a fish or fish school automatically eats smoothly to 100%,
-    //    then marks `fishSatiated = true` so staying parked at 100% stays completely calm instead of looping
-    //    on passive energy-drain ticks! Leaving the fish or dropping <= 90% clears satiety cleanly.
+    // 3. Direct Boat Fish Eating (Driver OR Gunner can hold Paw for extra reach & speed; Energy ONLY!)
     for (const p of this.players) {
       if (p.waterpark && (p.hp <= 0 || p.waterpark.kayakId === null)) {
         p.waterpark.eatingFish = false;
@@ -12785,11 +13075,13 @@ export class GameEngine {
         if (c.waterpark) c.waterpark.eatingFish = false;
       }
 
-      // Driver's Paw button is forward throttle, so only the Gunner's Paw grants manual fish-eating boost.
-      const driverPaw = false;
+      // Now that Paw is no longer throttle, BOTH Driver/Solo and Gunner can hold Paw for boosted fish scooping!
+      const driverPaw = Boolean(driver && frames[driver.id]?.meleeHeld);
       const gunnerPaw = Boolean(gunner && frames[gunner.id]?.meleeHeld);
 
       const isSourceInReach = (srcPos: Vec2, baseReach: number): boolean => {
+        const srcZ = getWaterElevation(this.arena, srcPos);
+        if (Math.abs(k.z - srcZ) > 34) return false;
         const hullDist = kayakHullClosestPoint(k, srcPos).dist;
         if (hullDist <= baseReach) return true;
         const driverReach = driverPaw ? baseReach + WATERPARK.fish.pawExtraReach : baseReach;
@@ -12851,16 +13143,15 @@ export class GameEngine {
         onFinished: () => void
       ): boolean => {
         if (available <= 0.01) return false;
+        const srcZ = getWaterElevation(this.arena, srcPos);
+        if (Math.abs(k.z - srcZ) > 34) return false;
         const hullDist = kayakHullClosestPoint(k, srcPos).dist;
         const dDist = driver ? Math.hypot(driver.pos.x - srcPos.x, driver.pos.y - srcPos.y) : Infinity;
         const gDist = gunner ? Math.hypot(gunner.pos.x - srcPos.x, gunner.pos.y - srcPos.y) : Infinity;
 
         const driverReach = driverPaw ? baseReach + WATERPARK.fish.pawExtraReach : baseReach;
         const gunnerReach = gunnerPaw ? baseReach + WATERPARK.fish.pawExtraReach : baseReach;
-        const inReach =
-          hullDist <= baseReach ||
-          dDist <= driverReach ||
-          gDist <= gunnerReach;
+        const inReach = hullDist <= baseReach || dDist <= driverReach || gDist <= gunnerReach;
         if (!inReach) return false;
 
         const boosted = (driverPaw && dDist <= driverReach) || (gunnerPaw && gDist <= gunnerReach);
@@ -12872,8 +13163,6 @@ export class GameEngine {
 
         const stillHungryAfter = crew.some((c) => c.energy < c.maxEnergy - 0.05);
 
-        // Only play eating animation on crewmates who were actually hungry (or actively holding Paw)
-        // and immediately clear + mark satiated once a cat finishes topping up to 100%!
         for (let idx = 0; idx < crew.length; idx++) {
           const c = crew[idx];
           if (!c.waterpark) continue;
@@ -12897,8 +13186,8 @@ export class GameEngine {
           }
           if (c.eatLickParticleTimer <= 0) {
             c.eatLickParticleTimer = 0.2;
-            this.spawnBurstParticles(srcPos, '#ffd166', 4, 85, 8);
-            this.spawnBurstParticles(srcPos, '#99f6e4', 3, 75, 6);
+            this.spawnBurstParticles(srcPos, '#ffd166', 4, 85, srcZ + 8);
+            this.spawnBurstParticles(srcPos, '#99f6e4', 3, 75, srcZ + 6);
           }
         }
 
@@ -12906,13 +13195,13 @@ export class GameEngine {
           onFinished();
           const lead = crew[0];
           this.sounds.onTreatFinish?.(this.soundAt(srcPos, lead));
-          this.spawnBurstParticles(srcPos, '#ffe66d', 12, 165, 10);
-          this.spawnBurstParticles(srcPos, '#67e8f9', 8, 130, 8);
+          this.spawnBurstParticles(srcPos, '#ffe66d', 12, 165, srcZ + 10);
+          this.spawnBurstParticles(srcPos, '#67e8f9', 8, 130, srcZ + 8);
           this.foodNoticeEvents.push({
             id: this.nextEntityId++,
             playerId: lead.id,
             pos: { x: srcPos.x, y: srcPos.y },
-            z: WATERPARK.kayak.seatZ + 12,
+            z: srcZ + WATERPARK.kayak.seatZ + 12,
             text: crew.length > 1 ? 'TEAM +ENERGY!' : '+ENERGY!',
             kind: 'finished',
             timer: 0,
@@ -12922,7 +13211,6 @@ export class GameEngine {
         return true;
       };
 
-      // Priority: Fish School if active and in reach, else nearest Surface Fish!
       let ate = false;
       if (school && school.phase === 'active' && school.amount > 0.01) {
         ate = tryEatSource(

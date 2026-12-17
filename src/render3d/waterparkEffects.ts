@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { GameEngine } from '../engine';
-import { WATERPARK, type KayakEntity } from '../waterpark';
+import { getWaterElevation, isSoloKayak, WATERPARK, type KayakEntity } from '../waterpark';
 import { buildWaterGun } from './waterGun';
 
 // -----------------------------------------------------------------------------
@@ -9,13 +9,13 @@ import { buildWaterGun } from './waterGun';
 // -----------------------------------------------------------------------------
 
 function createKayakHullGeometry(): THREE.BufferGeometry {
-  // Sleek 50% longer tapered 2-person kayak silhouette in XY (extruded along Z, then rotated so +X = bow, +Y = up)
+  // Sleek elongated 2-person kayak silhouette in XY (+20% length: ~170px matching 2*(spineHalf+hullRadius)!)
   const s = new THREE.Shape();
-  s.moveTo(87, 0);
-  s.bezierCurveTo(69, 13, 36, 21, 0, 21.5);
-  s.bezierCurveTo(-36, 21, -69, 13, -87, 0);
-  s.bezierCurveTo(-69, -13, -36, -21, 0, -21.5);
-  s.bezierCurveTo(36, -21, 69, -13, 87, 0);
+  s.moveTo(85, 0);
+  s.bezierCurveTo(67, 12.5, 35, 20.5, 0, 20.8);
+  s.bezierCurveTo(-35, 20.5, -67, 12.5, -85, 0);
+  s.bezierCurveTo(-67, -12.5, -35, -20.5, 0, -20.8);
+  s.bezierCurveTo(35, -20.5, 67, -12.5, 85, 0);
 
   const geo = new THREE.ExtrudeGeometry(s, {
     depth: 11,
@@ -359,29 +359,29 @@ export class WaterParkEffects3D {
 
     // Tapered twin racing deck stripes + raised center keel ridge
     const deckStripe = new THREE.Mesh(
-      new RoundedBoxGeometry(142, 3.0, 9.5, 2, 1.4),
+      new RoundedBoxGeometry(137, 3.0, 9.5, 2, 1.4),
       stripeMat
     );
     deckStripe.position.set(0, 14.2, 0);
     root.add(deckStripe);
     for (const side of [-1, 1]) {
-      const pin = new THREE.Mesh(new RoundedBoxGeometry(118, 2.6, 1.8, 1, 0.8), creamMat);
+      const pin = new THREE.Mesh(new RoundedBoxGeometry(113, 2.6, 1.8, 1, 0.8), creamMat);
       pin.position.set(0, 14.1, side * 6.8);
       root.add(pin);
     }
 
     // Pointed upturned bow & stern accents + bow/stern carry grab-loop handles!
-    const bowTip = new THREE.Mesh(new THREE.ConeGeometry(6.4, 21, 12), creamMat);
+    const bowTip = new THREE.Mesh(new THREE.ConeGeometry(6.2, 20, 12), creamMat);
     bowTip.rotation.z = -Math.PI / 2 - 0.15;
-    bowTip.position.set(86.5, 13.6, 0);
-    const sternTip = new THREE.Mesh(new THREE.ConeGeometry(5.9, 19, 12), creamMat);
+    bowTip.position.set(84, 13.6, 0);
+    const sternTip = new THREE.Mesh(new THREE.ConeGeometry(5.7, 18, 12), creamMat);
     sternTip.rotation.z = Math.PI / 2 + 0.15;
-    sternTip.position.set(-85.5, 13.6, 0);
-    const bowLoop = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.85, 6, 12), rubRailMat);
-    bowLoop.position.set(94, 14.5, 0);
+    sternTip.position.set(-83.5, 13.6, 0);
+    const bowLoop = new THREE.Mesh(new THREE.TorusGeometry(2.7, 0.85, 6, 12), rubRailMat);
+    bowLoop.position.set(91.5, 14.5, 0);
     bowLoop.rotation.y = Math.PI / 2;
-    const sternLoop = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.85, 6, 12), rubRailMat);
-    sternLoop.position.set(-92.5, 14.5, 0);
+    const sternLoop = new THREE.Mesh(new THREE.TorusGeometry(2.5, 0.85, 6, 12), rubRailMat);
+    sternLoop.position.set(-90, 14.5, 0);
     sternLoop.rotation.y = Math.PI / 2;
     root.add(bowTip, sternTip, bowLoop, sternLoop);
 
@@ -397,7 +397,6 @@ export class WaterParkEffects3D {
         cord.position.set(xCenter, 16.0, 0);
         root.add(cord);
       }
-      // 4 tiny corner deck pad-eyes
       const eyeGeo = new THREE.SphereGeometry(1.3, 6, 6);
       for (const ex of [-halfL, halfL]) {
         for (const ez of [-halfW, halfW]) {
@@ -407,8 +406,8 @@ export class WaterParkEffects3D {
         }
       }
     };
-    addDeckBungee(65, 8.5, 6.2);
-    addDeckBungee(-61, 8.5, 6.5);
+    addDeckBungee(63.5, 8.2, 6.0);
+    addDeckBungee(-60, 8.2, 6.2);
 
     // Twin detailed cockpits (Stern Driver at -35, Bow Gunner at +26):
     // molded dark rubber coaming lip, recessed well, seat pad & ergonomic contoured backrest cushion!
@@ -436,27 +435,27 @@ export class WaterParkEffects3D {
 
     // Sleek rear team pennant mast with brass finial
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.5, 29, 8), creamMat);
-    mast.position.set(-74, 25.5, 0);
+    mast.position.set(-72, 25.5, 0);
     const finial = new THREE.Mesh(new THREE.SphereGeometry(2.2, 8, 6), brassMat);
-    finial.position.set(-74, 40.5, 0);
+    finial.position.set(-72, 40.5, 0);
     const fShape = new THREE.Shape();
     fShape.moveTo(0, 0);
     fShape.lineTo(-21, -4.2);
     fShape.lineTo(0, -11.5);
     fShape.closePath();
     const flagMesh = new THREE.Mesh(new THREE.ShapeGeometry(fShape), flagMat);
-    flagMesh.position.set(-74, 39.0, 0);
+    flagMesh.position.set(-72, 39.0, 0);
     root.add(mast, finial, flagMesh);
 
-    // Subtle water halo under the elongated hull showing team ownership
+    // Subtle water halo under the hull showing team ownership
     const haloMat = new THREE.MeshBasicMaterial({
       color: baseHex,
       transparent: true,
       opacity: 0.34,
       depthWrite: false,
     });
-    const halo = new THREE.Mesh(new THREE.RingGeometry(24, 29, 32).rotateX(-Math.PI / 2), haloMat);
-    halo.scale.set(3.25, 1, 0.96);
+    const halo = new THREE.Mesh(new THREE.RingGeometry(23, 28, 32).rotateX(-Math.PI / 2), haloMat);
+    halo.scale.set(3.3, 1, 0.94);
     halo.position.y = 1.6;
     root.add(halo);
 
@@ -774,8 +773,8 @@ export class WaterParkEffects3D {
       }
       slot.root.visible = true;
 
-      const waveBob = Math.sin(time * 2.4 + k.id * 1.9) * 1.6;
-      slot.root.position.set(k.pos.x, waveBob, k.pos.y);
+      const waveBob = k.plungeTimer > 0 ? 0 : Math.sin(time * 2.4 + k.id * 1.9) * 1.6;
+      slot.root.position.set(k.pos.x, k.z + waveBob, k.pos.y);
       slot.root.rotation.order = 'YXZ';
       slot.root.rotation.set(k.roll, -k.angle, k.pitch);
       slot.root.updateMatrixWorld(true);
@@ -786,39 +785,42 @@ export class WaterParkEffects3D {
       slot.flagMat.color.setHex(k.team === null ? 0xffd166 : activeTeamHex);
       slot.haloMat.color.setHex(k.team === null ? 0xffe066 : activeTeamHex);
       slot.haloMat.opacity = k.team === null ? 0.24 + 0.1 * Math.sin(time * 4) : 0.42;
-      slot.hullMat.emissive.setHex(k.hitFlash > 0 ? 0x7ceeff : 0x000000);
-      slot.hullMat.emissiveIntensity = k.hitFlash > 0 ? k.hitFlash * 2.8 : 0;
+      slot.hullMat.emissive.setHex(
+        k.hitFlash > 0 ? 0x7ceeff : k.plungeBoostTimer > 0 || k.inRapid ? 0x16a3c7 : 0x000000
+      );
+      slot.hullMat.emissiveIntensity =
+        k.hitFlash > 0 ? k.hitFlash * 2.8 : k.plungeBoostTimer > 0 ? 0.42 : k.inRapid ? 0.22 : 0;
 
       // Flutter stern team pennant
       const speed = Math.hypot(k.vel.x, k.vel.y);
       slot.flagMesh.rotation.y = Math.sin(time * (5.5 + speed * 0.025) + k.id) * 0.26;
 
-      // Update bow high-pressure Water Gun: locked straight into the Gunner cat's front paws when manned,
-      // kicking back & tilting up in lockstep with the cat's arms on every shot!
+      // Update bow high-pressure Water Gun: held by Tandem Gunner OR swivels automatically for Solo Captain!
       slot.turretPivot.rotation.y = -k.gunRelAngle;
       const recoilNorm = Math.min(1, Math.max(0, k.gunRecoil / 0.24));
       const recoilKick = Math.pow(recoilNorm, 1.5);
-      const gunner = k.gunnerId !== null ? engine.players[k.gunnerId] : null;
+      const solo = isSoloKayak(k);
+      const shooter = k.gunnerId !== null ? engine.players[k.gunnerId] : solo && k.driverId !== null ? engine.players[k.driverId] : null;
       const gunGrip = k.gunnerId !== null ? paddleGrips?.[k.gunnerId] : undefined;
-      if (gunner && gunGrip?.gunValid) {
+      if (k.gunnerId !== null && gunGrip?.gunValid) {
         this.vGunGrip.copy(gunGrip.gunPos);
         slot.root.worldToLocal(this.vGunGrip);
         slot.gunHolder.position.copy(this.vGunGrip);
         slot.gunHolder.rotation.set(0, -k.gunRelAngle, recoilKick * 0.22, 'YXZ');
         slot.gunSlide.position.set(0, 0, 0);
       } else {
-        // Docked neatly on the bow pedestal ring when no gunner is seated
+        // Mounted cleanly on the bow swivel pedestal (swivels live for Solo Captain too!)
         slot.gunHolder.position.set(WATERPARK.kayak.gunMountOffset, 23.5, 0);
-        slot.gunHolder.rotation.set(0, -k.gunRelAngle, recoilKick * 0.14, 'YXZ');
+        slot.gunHolder.rotation.set(0, -k.gunRelAngle, recoilKick * 0.16, 'YXZ');
         slot.gunSlide.position.set(-recoilKick * 5.5, 0, 0);
       }
-      const held = gunner?.waterpark?.gunHoldTime ?? 0;
+      const held = shooter?.waterpark?.gunHoldTime ?? 0;
       slot.updateGun(k.gunCharge, held);
 
-      // Forward firing cone visual on water when Gunner is seated
-      slot.sectorMesh.visible = k.gunnerId !== null;
+      // Subtle translucent firing arc visual when actively aiming/charging (or Gunner seated)
+      slot.sectorMesh.visible = Boolean(k.gunnerId !== null || (solo && (shooter?.waterpark?.aimingGun || k.gunCharge > 0)));
       if (slot.sectorMesh.visible) {
-        slot.sectorMat.opacity = 0.12 + k.gunCharge * 0.16;
+        slot.sectorMat.opacity = 0.1 + k.gunCharge * 0.16;
         slot.sectorMat.color.setHex(k.gunCharge >= 1 ? 0x38bdf8 : 0x99f6ff);
       }
 
@@ -924,22 +926,23 @@ export class WaterParkEffects3D {
         }
       }
 
-      if (dashBoost > 0) {
+      const boostTrail = k.dashTimer > 0 || k.plungeBoostTimer > 0 || k.inRapid || k.plungeTimer > 0 ? 1 : 0;
+      if (boostTrail > 0) {
         const fx = Math.cos(k.angle);
         const fy = Math.sin(k.angle);
         const rx = -fy;
         const ry = fx;
         for (let i = 0; i < 8; i++) {
           const t = (time * 9.5 + i * 0.13 + k.id * 0.3) % 1;
-          const along = 82 - t * 170;
+          const along = 80 - t * 168;
           const side = i % 2 === 0 ? 1 : -1;
-          const spread = 16 + t * 24;
+          const spread = 15 + t * 22;
           const wx = k.pos.x + fx * along + rx * side * spread;
           const wz = k.pos.y + fy * along + ry * side * spread;
-          const sz = (1 - t * 0.62) * 6.8;
+          const sz = (1 - t * 0.62) * (k.plungeBoostTimer > 0 ? 7.6 : 6.4);
           this.addBlob(
             wx,
-            3.5 + Math.sin(t * Math.PI) * 8.5,
+            k.z + 3.5 + Math.sin(t * Math.PI) * 8.5,
             wz,
             sz * 1.45,
             sz * 0.72,
@@ -950,26 +953,26 @@ export class WaterParkEffects3D {
         }
       }
 
-      if (speed > 38) {
+      if (speed > 38 && k.plungeTimer <= 0) {
         const fx = Math.cos(k.angle);
         const fy = Math.sin(k.angle);
         const rx = -fy;
         const ry = fx;
         // Curling white bow wave moustache hugging the pointed bow tip!
         for (const side of [-1, 1]) {
-          const bpx = k.pos.x + fx * 82 + rx * side * 9;
-          const bpz = k.pos.y + fy * 82 + ry * side * 9;
-          const bw = 4.5 + speedFrac * 4.5;
-          this.addBlob(bpx, 2.2 + speedFrac * 2.4, bpz, bw * 1.9, bw * 0.55, bw * 0.9, 0xf2ffff, k.angle + side * 0.32);
+          const bpx = k.pos.x + fx * 80 + rx * side * 9;
+          const bpz = k.pos.y + fy * 80 + ry * side * 9;
+          const bw = 4.2 + speedFrac * 4.2;
+          this.addBlob(bpx, k.z + 2.2 + speedFrac * 2.4, bpz, bw * 1.9, bw * 0.55, bw * 0.9, 0xf2ffff, k.angle + side * 0.32);
         }
         // Bow spray beads & trailing foamy wake pearls along the sleek hull!
         for (let i = 0; i < 6; i++) {
           const u = (k.wakePhase * 0.42 + i * 0.166) % 1;
           const side = i % 2 === 0 ? 1 : -1;
-          const bx = k.pos.x + fx * (78 - u * 164) + rx * side * (14 + u * 26);
-          const bz = k.pos.y + fy * (78 - u * 164) + ry * side * (14 + u * 26);
-          const sz = (3.2 + speedFrac * 3.4) * (1 - u * 0.68);
-          this.addBlob(bx, 1.8 + (1 - u) * 3.8, bz, sz * 1.45, sz * 0.5, sz, i % 2 === 0 ? 0xf5ffff : 0xccf9ff, k.angle);
+          const bx = k.pos.x + fx * (76 - u * 162) + rx * side * (14 + u * 24);
+          const bz = k.pos.y + fy * (76 - u * 162) + ry * side * (14 + u * 24);
+          const sz = (3.0 + speedFrac * 3.2) * (1 - u * 0.68);
+          this.addBlob(bx, k.z + 1.8 + (1 - u) * 3.8, bz, sz * 1.45, sz * 0.5, sz, i % 2 === 0 ? 0xf5ffff : 0xccf9ff, k.angle);
         }
       }
     }
@@ -1010,29 +1013,17 @@ export class WaterParkEffects3D {
       }
     }
 
-    // 3. Dripping water beads on soaked cats & rising bubbles from KO'd submerged cats
+    // 3. Rising bubbles from KO'd submerged cats (no wetness on Water Park!)
     for (const p of engine.players) {
       const wp = p.waterpark;
       if (!wp) continue;
-      if (p.hp > 0 && wp.wet > 0) {
-        for (let i = 0; i < wp.wet * 4; i++) {
-          const u = (time * 1.7 + i * 0.37) % 1;
-          this.addBlob(
-            p.pos.x + Math.cos(i * 4.2 + p.id) * 19,
-            p.z + 32 * (1 - u * u),
-            p.pos.y + Math.sin(i * 4.2 + p.id) * 19,
-            1.9,
-            2.2 + u * 3,
-            1.9,
-            0x0ea5e9
-          );
-        }
-      } else if (p.hp <= 0 && wp.fellInWater && wp.fallSplashed && wp.fallTimer < 4.5) {
+      if (p.hp <= 0 && wp.fellInWater && wp.fallSplashed && wp.fallTimer < 4.5) {
+        const waterZ = getWaterElevation(engine.arena, p.pos);
         for (let i = 0; i < 4; i++) {
           const u = (time * 1.4 + i * 0.25 + p.id) % 1;
           this.addBlob(
             p.pos.x + Math.cos(i * 2.1 + time * 2) * (10 + u * 10),
-            2 + u * 18,
+            waterZ + 2 + u * 18,
             p.pos.y + Math.sin(i * 2.1 + time * 2) * (10 + u * 10),
             2.4 * (1 - u * 0.5),
             2.4 * (1 - u * 0.5),
@@ -1043,7 +1034,7 @@ export class WaterParkEffects3D {
       }
     }
 
-    // 4. Expanding Water Splash Rings & Mine Geyser Columns
+    // 4. Expanding Water Splash Rings, Waterfall Plunge Plumes & Mine Geyser Columns
     while (this.splashSlots.length < engine.waterSplashes.length) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xf0ffff,
@@ -1063,27 +1054,28 @@ export class WaterParkEffects3D {
         slot.mesh.visible = false;
         continue;
       }
+      const evZ = ev.z ?? getWaterElevation(engine.arena, ev.pos);
       const u = Math.max(0, Math.min(1, ev.timer / Math.max(0.01, ev.duration)));
       slot.mesh.visible = true;
-      slot.mesh.position.set(ev.pos.x, 2.2, ev.pos.y);
+      slot.mesh.position.set(ev.pos.x, evZ + 2.2, ev.pos.y);
       slot.mesh.scale.setScalar(ev.radius * (0.28 + u * 1.05));
-      slot.mat.opacity = (1 - u) * (ev.kind === 'mine' || ev.kind === 'ko' ? 0.92 : 0.72);
-      slot.mat.color.setHex(ev.kind === 'fish' ? 0xfff3b0 : 0xf0ffff);
+      slot.mat.opacity =
+        (1 - u) * (ev.kind === 'mine' || ev.kind === 'ko' || ev.kind === 'waterfall' ? 0.92 : 0.72);
+      slot.mat.color.setHex(ev.kind === 'fish' ? 0xfff3b0 : ev.kind === 'waterfall' ? 0xe0fbff : 0xf0ffff);
 
-      // Towering 3D white/aqua water geyser plumes on Sea Mine blast or KO splashdown!
-      if (ev.kind === 'mine' || ev.kind === 'ko') {
-        const plumeCount = ev.kind === 'mine' ? 22 : 12;
-        const maxH = ev.kind === 'mine' ? 95 : 52;
-        const spread = ev.kind === 'mine' ? 46 : 24;
+      if (ev.kind === 'mine' || ev.kind === 'ko' || ev.kind === 'waterfall') {
+        const plumeCount = ev.kind === 'mine' ? 22 : ev.kind === 'waterfall' ? 22 : 12;
+        const maxH = ev.kind === 'mine' ? 95 : ev.kind === 'waterfall' ? 94 : 52;
+        const spread = ev.kind === 'mine' ? 46 : ev.kind === 'waterfall' ? 68 : 24;
         for (let k = 0; k < plumeCount; k++) {
           const ang = (k / plumeCount) * Math.PI * 2 + ev.id;
           const arc = Math.sin(u * Math.PI);
           const rad = spread * u * (0.35 + ((k * 17) % 10) / 14);
           const h = maxH * arc * (0.45 + ((k * 13) % 10) / 16);
-          const sz = (ev.kind === 'mine' ? 7.5 : 5.0) * (1 - u * 0.55);
+          const sz = (ev.kind === 'mine' ? 7.5 : ev.kind === 'waterfall' ? 6.8 : 5.0) * (1 - u * 0.55);
           this.addBlob(
             ev.pos.x + Math.cos(ang) * rad,
-            Math.max(2, h),
+            evZ + Math.max(2, h),
             ev.pos.y + Math.sin(ang) * rad,
             sz,
             sz * 1.45,
@@ -1094,11 +1086,12 @@ export class WaterParkEffects3D {
       }
     }
 
-    // 5. Automatic Fish School (Telegraph Bubbles + Leaping 3D Fish Swirl!)
+    // 5. Automatic Fish School (Telegraph Bubbles + Leaping 3D Fish Swirl at true water elevation!)
     const school = engine.fishSchool;
     if (school && (school.phase === 'warning' || school.phase === 'active')) {
+      const schoolZ = getWaterElevation(engine.arena, school.pos);
       this.schoolGroup.visible = true;
-      this.schoolGroup.position.set(school.pos.x, 0, school.pos.y);
+      this.schoolGroup.position.set(school.pos.x, schoolZ, school.pos.y);
       const isWarning = school.phase === 'warning';
       const fillFrac = isWarning ? 0.45 : Math.max(0.25, school.amount / Math.max(1, school.maxAmount));
       const pulse = 1 + 0.08 * Math.sin(school.pulsePhase);
@@ -1116,7 +1109,7 @@ export class WaterParkEffects3D {
           const r = 10 + (i % 4) * 10;
           this.addBlob(
             school.pos.x + Math.cos(ang) * r,
-            2 + u * 28,
+            schoolZ + 2 + u * 28,
             school.pos.y + Math.sin(ang) * r,
             3.2 * (1 - u * 0.4),
             3.2 * (1 - u * 0.4),
@@ -1136,14 +1129,12 @@ export class WaterParkEffects3D {
         const orbitAngle = time * 1.65 + (i / this.schoolFish.length) * Math.PI * 2;
         const orbitR = 24 + (i % 3) * 10;
         const leapCycle = (time * 0.95 + i * 0.37) % 1;
-        // Graceful leaping parabolic arcs above the waves!
         const leaping = leapCycle < 0.55;
         const lu = leaping ? leapCycle / 0.55 : 0;
         const y = leaping ? -3 + Math.sin(lu * Math.PI) * 30 : -3.5 + Math.sin(time * 5 + i) * 2.5;
         const pitch = leaping ? (0.5 - lu) * 1.55 : 0;
 
         sf.pivot.position.set(Math.cos(orbitAngle) * orbitR, y, Math.sin(orbitAngle) * orbitR);
-        // Tangent along CCW/CW circle
         sf.pivot.rotation.set(0, -orbitAngle - Math.PI / 2, pitch, 'YXZ');
         sf.tail.rotation.y = Math.sin(time * 18 + i * 2) * 0.45;
       }
@@ -1151,15 +1142,16 @@ export class WaterParkEffects3D {
       this.schoolGroup.visible = false;
     }
 
-    // 6. Random Surface Fish (Replaces Treat Sticks!)
+    // 6. Random Surface Fish (Replaces Treat Sticks! Elevated cleanly on upper waterfall terrace too)
     for (let i = 0; i < engine.waterFish.length; i++) {
       const f = engine.waterFish[i];
       if (!this.fishSlots[i]) {
         this.fishSlots[i] = this.createSurfaceFishSlot(f.variant);
       }
       const slot = this.fishSlots[i];
+      const fz = getWaterElevation(engine.arena, f.pos);
       slot.group.visible = true;
-      slot.group.position.set(f.pos.x, 0, f.pos.y);
+      slot.group.position.set(f.pos.x, fz, f.pos.y);
 
       const spawnPop = f.spawnAnimTimer > 0 ? 1 - f.spawnAnimTimer / 0.35 : 1;
       const scaleFrac = (0.68 + 0.32 * (f.amount / Math.max(1, f.maxAmount))) * spawnPop;
@@ -1182,9 +1174,10 @@ export class WaterParkEffects3D {
       const b = engine.bombs[i];
       if (!this.mineSlots[i]) this.mineSlots[i] = this.createSeaMineSlot();
       const slot = this.mineSlots[i];
+      const bz = getWaterElevation(engine.arena, b.pos);
       slot.group.visible = true;
       const spawnS = b.spawnAnimTimer > 0 ? 1 - b.spawnAnimTimer / 0.25 : 1;
-      slot.group.position.set(b.pos.x, Math.sin(time * 2.8 + b.id) * 2.2, b.pos.y);
+      slot.group.position.set(b.pos.x, bz + Math.sin(time * 2.8 + b.id) * 2.2, b.pos.y);
       slot.group.rotation.set(
         Math.sin(time * 2.1 + b.id) * 0.12,
         time * 0.35 + b.id,
@@ -1205,9 +1198,10 @@ export class WaterParkEffects3D {
       const bx = engine.boxes[i];
       if (!this.crateSlots[i]) this.crateSlots[i] = this.createFloatingCrateSlot();
       const slot = this.crateSlots[i];
+      const bxz = getWaterElevation(engine.arena, bx.pos);
       slot.group.visible = true;
       const spawnS = bx.spawnAnimTimer > 0 ? 1 - bx.spawnAnimTimer / 0.3 : 1;
-      slot.group.position.set(bx.pos.x, Math.sin(time * 2.5 + bx.id) * 2.0, bx.pos.y);
+      slot.group.position.set(bx.pos.x, bxz + Math.sin(time * 2.5 + bx.id) * 2.0, bx.pos.y);
       slot.group.scale.setScalar(Math.max(0.05, spawnS));
       slot.cratePivot.rotation.set(
         Math.sin(time * 1.8 + bx.id) * 0.1,
