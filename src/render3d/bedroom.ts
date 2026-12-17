@@ -308,12 +308,14 @@ class BedroomFurniture {
         case 'vanity-stool':
           this.vanityStool(o, x, z);
           break;
-        case 'dresser':
-          this.dresser(o, x, z);
+        case 'dresser': {
+          const g = this.isolate(root, () => this.dresser(o, x, z));
+          fader.addBox(g, o, (o.surfaceHeight ?? 54) + 2);
           break;
+        }
         case 'bedroom-plant': {
           const g = this.isolate(root, () => this.tallPlantAndLamp(x, z));
-          fader.addBox(g, o, 112);
+          fader.addBox(g, o, 132);
           break;
         }
         case 'privacy-screen': {

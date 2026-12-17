@@ -12495,9 +12495,27 @@ export class GameEngine {
     let seatIdle = false;
     const halfArc = getKayakGunHalfArc(kayak);
 
+    const shouldSkipBashForFish = (): boolean => {
+      if (!this.hasEdibleFishInReach(kayak, p)) return false;
+      const bashRad = WATERPARK.kayak.paddleBashRadius;
+      for (const other of this.kayaks) {
+        if (other.id === kayak.id || Math.abs(other.z - kayak.z) > 30) continue;
+        if (kayakHullClosestPoint(kayak, other.pos).dist <= bashRad + WATERPARK.kayak.hullRadius) {
+          return false;
+        }
+      }
+      for (const b of this.bombs) {
+        const bz = getWaterElevation(this.arena, b.pos);
+        if (Math.abs(bz - kayak.z) <= 30 && kayakHullClosestPoint(kayak, b.pos).dist <= bashRad) {
+          return false;
+        }
+      }
+      return true;
+    };
+
     if (solo) {
-      // Paw tap -> Paddle Bash (push close boats & swat mines away!)
-      if (frame.meleePressed) {
+      // Paw tap -> Paddle Bash (push close boats & swat mines away; skipped if pressing to eat nearby fish with no threat)
+      if (frame.meleePressed && !shouldSkipBashForFish()) {
         this.triggerKayakPaddleBash(p, kayak);
       }
 
@@ -12571,7 +12589,7 @@ export class GameEngine {
         kayak.gunRecoil <= 0.05;
     } else if (wp.seat === 'driver') {
       // Tandem Driver: 8-way intuitive steering + Paw Paddle Bash!
-      if (frame.meleePressed) {
+      if (frame.meleePressed && !shouldSkipBashForFish()) {
         this.triggerKayakPaddleBash(p, kayak);
       }
       const moveX = hasDir && dirInput ? dirInput.x : 0;
@@ -12629,12 +12647,14 @@ export class GameEngine {
         !pressingDir &&
         !frame.dartHeld &&
         !frame.dartPressed &&
+        !frame.meleePressed &&
         wp.gunHoldTime <= 0 &&
         kayak.gunRecoil <= 0.05;
     }
 
-    // 5. Healing Pack automatic idle self-grooming aboard kayak
-    const canIdleGroom =
+    // 5. Manual Healing Pack grooming aboard kayak (Hold Paw away from edible fish, matching all other maps!)
+    wp.idleGroomTimer = 0;
+    const canManualGroom =
       seatIdle &&
       !wp.eatingFish &&
       wp.fishEatTimer <= 0 &&
@@ -12643,25 +12663,49 @@ export class GameEngine {
       !wp.jumpHoldStartedNearDock &&
       wp.seatHopTimer <= 0 &&
       p.hurtFlashTimer <= 0.04;
-    if (canIdleGroom) {
-      wp.idleGroomTimer += dt;
-    } else {
-      wp.idleGroomTimer = 0;
-    }
-    const pawGroomShortcut =
-      (wp.seat === 'gunner' || solo) && Boolean(frame.meleeHeld) && p.pawHoldTimer >= PAW_GROOM_HOLD_TIME;
-    if (
-      canIdleGroom &&
-      (wp.idleGroomTimer >= WATERPARK.kayak.idleGroomDelay || pawGroomShortcut) &&
+
+    if (p.isHealing) {
+      if (!canManualGroom || !frame.meleeHeld || p.healPackRemaining <= 0.01) {
+        this.stopHealing(p, true);
+      }
+    } else if (
+      canManualGroom &&
+      frame.meleeHeld &&
+      p.pawHoldTimer >= PAW_GROOM_HOLD_TIME &&
       p.healPackRemaining > 0.01 &&
-      p.hp < p.maxHp - 0.05
+      !this.hasEdibleFishInReach(kayak, p)
     ) {
-      p.isHealing = true;
-      p.healTargetId = null;
-      p.healPhase += dt * 3.2;
-      const healGain = Math.min(this.config.tomeHealRate * dt, p.healPackRemaining, p.maxHp - p.hp);
+      if (p.hp >= p.maxHp - 0.05) {
+        p.hp = p.maxHp;
+        if (p.healNoticeCooldown <= 0) {
+          p.healNoticeCooldown = 1.25;
+          this.foodNoticeEvents.push({
+            id: this.nextEntityId++,
+            playerId: p.id,
+            pos: { x: p.pos.x, y: p.pos.y },
+            z: p.z,
+            text: 'FULL HP!',
+            kind: 'finished',
+            timer: 0,
+            duration: 0.9,
+          });
+        }
+      } else {
+        p.isHealing = true;
+        p.healTargetId = null;
+        p.healPhase = 0;
+        p.healGroomSide = p.healGroomSide === 1 ? -1 : 1;
+        p.healSoundTimer = 0.06;
+        p.healParticleTimer = 0.04;
+      }
+    }
+
+    if (p.isHealing) {
+      const healRate = Math.max(1, this.config.tomeHealRate);
+      const healGain = Math.min(healRate * dt, p.healPackRemaining, p.maxHp - p.hp);
       p.hp = Math.min(p.maxHp, p.hp + healGain);
       p.healPackRemaining = Math.max(0, p.healPackRemaining - healGain);
+      p.healPhase += dt * 3.2;
       if (p.healSoundTimer <= 0) {
         p.healSoundTimer = 0.28;
         this.sounds.onHealLick?.(this.soundAt(p.pos, p));
@@ -12670,8 +12714,38 @@ export class GameEngine {
         p.healParticleTimer = 0.2;
         this.spawnBurstParticles(p.pos, '#34d399', 3, 60, p.z + 18);
       }
-    } else {
-      this.stopHealing(p);
+      if (p.healPackRemaining <= 0.01) {
+        p.healPackRemaining = 0;
+        this.stopHealing(p, true);
+        this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
+        this.spawnBurstParticles(p.pos, '#34d399', 12, 165, p.z + 18);
+        this.spawnBurstParticles(p.pos, '#d1fae5', 8, 125, p.z + 20);
+        this.foodNoticeEvents.push({
+          id: this.nextEntityId++,
+          playerId: p.id,
+          pos: { x: p.pos.x, y: p.pos.y },
+          z: p.z,
+          text: 'PACK USED!',
+          kind: 'finished',
+          timer: 0,
+          duration: 1.0,
+        });
+      } else if (p.hp >= p.maxHp - 0.01) {
+        p.hp = p.maxHp;
+        this.stopHealing(p, true);
+        this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
+        this.spawnBurstParticles(p.pos, '#6ee7b7', 10, 155, p.z + 18);
+        this.foodNoticeEvents.push({
+          id: this.nextEntityId++,
+          playerId: p.id,
+          pos: { x: p.pos.x, y: p.pos.y },
+          z: p.z,
+          text: 'FULL HP!',
+          kind: 'finished',
+          timer: 0,
+          duration: 0.95,
+        });
+      }
     }
   }
 
@@ -12760,6 +12834,41 @@ export class GameEngine {
         box.radius = liveTier === 3 ? BOX_RADIUS + 5 : BOX_RADIUS + 2;
       }
     }
+  }
+
+  /**
+   * True when an active Fish School or Surface Fish is within Paw-hold eating reach of `kayak`/`p`
+   * AND at least one living crew member aboard the boat has Energy room to eat.
+   */
+  private hasEdibleFishInReach(kayak: KayakEntity, p: PlayerState): boolean {
+    const driver = kayak.driverId !== null ? this.players[kayak.driverId] : null;
+    const gunner = kayak.gunnerId !== null ? this.players[kayak.gunnerId] : null;
+    const crew = [driver, gunner].filter((c): c is PlayerState => Boolean(c && c.hp > 0));
+    const totalRoom = crew.reduce((sum, c) => sum + Math.max(0, c.maxEnergy - c.energy), 0);
+    if (totalRoom < 0.1) return false;
+
+    const inReach = (srcPos: Vec2, baseReach: number): boolean => {
+      const srcZ = getWaterElevation(this.arena, srcPos, this.whirlpoolState);
+      if (Math.abs(kayak.z - srcZ) > 34) return false;
+      const reach = baseReach + WATERPARK.fish.pawExtraReach;
+      return (
+        kayakHullClosestPoint(kayak, srcPos).dist <= reach ||
+        Math.hypot(p.pos.x - srcPos.x, p.pos.y - srcPos.y) <= reach
+      );
+    };
+
+    const school = this.fishSchool;
+    if (
+      school &&
+      school.phase === 'active' &&
+      school.amount > 0.01 &&
+      inReach(school.pos, WATERPARK.fish.schoolEatReach)
+    ) {
+      return true;
+    }
+    return this.waterFish.some(
+      (fish) => fish.amount > 0.01 && inReach(fish.pos, WATERPARK.fish.surfaceEatReach)
+    );
   }
 
   private updateWaterParkKayaks(dt: number): void {
@@ -13413,7 +13522,7 @@ export class GameEngine {
       this.restockWaterFish(false);
     }
 
-    // 3. Direct Boat Fish Eating (Driver OR Gunner can hold Paw for extra reach & speed; Energy ONLY!)
+    // 3. Manual Boat Fish Eating (Driver/Solo OR Gunner must Hold Paw to scoop & eat; Energy ONLY!)
     for (const p of this.players) {
       if (p.waterpark && (p.hp <= 0 || p.waterpark.kayakId === null)) {
         p.waterpark.eatingFish = false;
@@ -13426,25 +13535,50 @@ export class GameEngine {
       const crew = [driver, gunner].filter((c): c is PlayerState => Boolean(c && c.hp > 0));
       if (crew.length === 0) continue;
 
-      const wasEating = crew.some((c) => Boolean(c.waterpark?.eatingFish));
+      const wasEatingDriver = Boolean(driver?.waterpark?.eatingFish);
+      const wasEatingGunner = Boolean(gunner?.waterpark?.eatingFish);
       for (const c of crew) {
-        if (c.waterpark) c.waterpark.eatingFish = false;
+        if (c.waterpark) {
+          c.waterpark.eatingFish = false;
+          c.waterpark.fishSatiated = false;
+        }
       }
 
-      // Now that Paw is no longer throttle, BOTH Driver/Solo and Gunner can hold Paw for boosted fish scooping!
-      const driverPaw = Boolean(driver && frames[driver.id]?.meleeHeld);
-      const gunnerPaw = Boolean(gunner && frames[gunner.id]?.meleeHeld);
+      const canHoldEat = (c: PlayerState | null, wasEating: boolean): boolean => {
+        if (!c || c.hp <= 0 || !c.waterpark) return false;
+        if (c.isHealing) return false;
+        if (c.dashTimer > 0 || c.hurtFlashTimer > 0.04) return false;
+        if (c.waterpark.jumpHoldStartedNearDock || c.waterpark.seatHopTimer > 0) return false;
+        if (c.waterpark.gunHoldTime > 0) return false;
+        const f = frames[c.id];
+        if (!f || !f.meleeHeld || f.dashPressed || f.dartPressed || f.dartHeld) return false;
+        return wasEating || c.pawHoldTimer >= PAW_GROOM_HOLD_TIME;
+      };
+
+      const driverPaw = canHoldEat(driver, wasEatingDriver);
+      const gunnerPaw = canHoldEat(gunner, wasEatingGunner);
+
+      if (!driverPaw && !gunnerPaw) {
+        for (const c of crew) {
+          if (c.waterpark) {
+            c.waterpark.fishEatTimer = 0;
+            c.waterpark.eatingFish = false;
+          }
+        }
+        continue;
+      }
 
       const isSourceInReach = (srcPos: Vec2, baseReach: number): boolean => {
         const srcZ = getWaterElevation(this.arena, srcPos, this.whirlpoolState);
         if (Math.abs(k.z - srcZ) > 34) return false;
+        const reach = baseReach + WATERPARK.fish.pawExtraReach;
         const hullDist = kayakHullClosestPoint(k, srcPos).dist;
-        if (hullDist <= baseReach) return true;
-        const driverReach = driverPaw ? baseReach + WATERPARK.fish.pawExtraReach : baseReach;
-        const gunnerReach = gunnerPaw ? baseReach + WATERPARK.fish.pawExtraReach : baseReach;
         const dDist = driver ? Math.hypot(driver.pos.x - srcPos.x, driver.pos.y - srcPos.y) : Infinity;
         const gDist = gunner ? Math.hypot(gunner.pos.x - srcPos.x, gunner.pos.y - srcPos.y) : Infinity;
-        return dDist <= driverReach || gDist <= gunnerReach;
+        return (
+          (driverPaw && (hullDist <= reach || dDist <= reach)) ||
+          (gunnerPaw && (hullDist <= reach || gDist <= reach))
+        );
       };
 
       const nearActiveSchool = Boolean(
@@ -13460,28 +13594,24 @@ export class GameEngine {
         );
       const nearAnyEdibleFish = nearActiveSchool || nearSurfaceFish;
 
-      for (const c of crew) {
-        const cwp = c.waterpark;
-        if (!cwp) continue;
-        if (!nearAnyEdibleFish) {
-          cwp.fishSatiated = false;
-        } else if (cwp.fishSatiated && c.energy <= c.maxEnergy * 0.9) {
-          cwp.fishSatiated = false;
-        } else if (!wasEating && c.energy >= c.maxEnergy - 0.5) {
-          cwp.fishSatiated = true;
-        }
-      }
-
       const totalRoom = crew.reduce((sum, c) => sum + Math.max(0, c.maxEnergy - c.energy), 0);
-      const anyHungryForAuto = crew.some(
-        (c) => !c.waterpark?.fishSatiated && c.energy < c.maxEnergy - 0.5
-      );
-      const shouldEat =
-        nearAnyEdibleFish &&
-        (wasEating
-          ? totalRoom > 0.01
-          : anyHungryForAuto || ((driverPaw || gunnerPaw) && totalRoom >= 0.5));
-      if (!shouldEat) {
+      if (!nearAnyEdibleFish || totalRoom <= 0.01) {
+        if (nearAnyEdibleFish && totalRoom <= 0.01) {
+          const holder = driverPaw ? driver : gunner;
+          if (holder && holder.fullNoticeCooldown <= 0 && holder.healPackRemaining <= 0.01) {
+            holder.fullNoticeCooldown = 1.25;
+            this.foodNoticeEvents.push({
+              id: this.nextEntityId++,
+              playerId: holder.id,
+              pos: { x: holder.pos.x, y: holder.pos.y },
+              z: holder.z,
+              text: 'FULL ENERGY!',
+              kind: 'finished',
+              timer: 0,
+              duration: 0.9,
+            });
+          }
+        }
         for (const c of crew) {
           if (c.waterpark) {
             c.waterpark.fishEatTimer = 0;
@@ -13499,19 +13629,10 @@ export class GameEngine {
         onFinished: () => void
       ): boolean => {
         if (available <= 0.01) return false;
+        if (!isSourceInReach(srcPos, baseReach)) return false;
         const srcZ = getWaterElevation(this.arena, srcPos, this.whirlpoolState);
-        if (Math.abs(k.z - srcZ) > 34) return false;
-        const hullDist = kayakHullClosestPoint(k, srcPos).dist;
-        const dDist = driver ? Math.hypot(driver.pos.x - srcPos.x, driver.pos.y - srcPos.y) : Infinity;
-        const gDist = gunner ? Math.hypot(gunner.pos.x - srcPos.x, gunner.pos.y - srcPos.y) : Infinity;
 
-        const driverReach = driverPaw ? baseReach + WATERPARK.fish.pawExtraReach : baseReach;
-        const gunnerReach = gunnerPaw ? baseReach + WATERPARK.fish.pawExtraReach : baseReach;
-        const inReach = hullDist <= baseReach || dDist <= driverReach || gDist <= gunnerReach;
-        if (!inReach) return false;
-
-        const boosted = (driverPaw && dDist <= driverReach) || (gunnerPaw && gDist <= gunnerReach);
-        const rate = boosted ? WATERPARK.fish.eatRatePaw : WATERPARK.fish.eatRateAuto;
+        const rate = WATERPARK.fish.eatRatePaw;
         const roomBefore = crew.map((c) => Math.max(0, c.maxEnergy - c.energy));
         const consumed = distributeBoatEnergy(k, this.players, rate * dt, available);
         if (consumed <= 0) return false;
@@ -13529,12 +13650,10 @@ export class GameEngine {
           if (selfStillHungry) {
             c.waterpark.fishEatTimer = 0.16;
             c.waterpark.eatingFish = true;
-            c.waterpark.fishSatiated = false;
             c.eatPhase += dt * 4.5;
           } else {
             c.waterpark.fishEatTimer = 0;
             c.waterpark.eatingFish = false;
-            c.waterpark.fishSatiated = true;
           }
           if (c.eatLickSoundTimer <= 0) {
             c.eatLickSoundTimer = 0.26;

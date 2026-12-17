@@ -1194,7 +1194,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
         this.addMesh(new RoundedBoxGeometry(o.w + 2, 5, o.h + 2, 2, 1.5), plushMat(loftAccent), x, top - 9.5, z, g);
         this.addMesh(new RoundedBoxGeometry(o.w - 10, 4, o.h - 10, 3, 2), plushMat(CREAM), x, top - 1, z, g);
         this.root.add(g);
-        this.occlusionFader.addBox(g, o, top, { minAlpha: 0.28 });
+        this.occlusionFader.addBox(g, o, top, { minAlpha: 0.42 });
         break;
       }
 
@@ -1275,7 +1275,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
         this.addMesh(new RoundedBoxGeometry(o.w + 2, 4.5, o.h + 2, 2, 1.5), plushMat(BUTTER), x, top - 10, z, g);
         this.addSwayingPomPom(x, top - 11, z + o.h / 2 - 8, 22, accent, x * 0.05 + 1.4, 0.24, g);
         this.root.add(g);
-        this.occlusionFader.addBox(g, o, top, { minAlpha: 0.28 });
+        this.occlusionFader.addBox(g, o, top, { minAlpha: 0.42 });
         break;
       }
 
@@ -1333,7 +1333,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
         this.addMesh(new RoundedBoxGeometry(o.w - 12, 4.5, o.h - 12, 3, 2.2), plushMat(CREAM), x, top - 1, z, g);
         this.addMesh(new RoundedBoxGeometry(o.w - 26, 2, o.h - 26, 2, 1), plushMat(SAGE), x, top + 0.4, z, g, false);
         this.root.add(g);
-        this.occlusionFader.addBox(g, o, top, { minAlpha: 0.28 });
+        this.occlusionFader.addBox(g, o, top, { minAlpha: 0.42 });
         break;
       }
 
@@ -1616,7 +1616,7 @@ export class PlaygroundScene3D implements IArenaScene3D {
     }
     this.occlusionFader.addCurve(fadeParts, slices, {
       ignoreTunnelId: tunnel.id,
-      minAlpha: 0.25,
+      minAlpha: 0.42,
     });
 
     this.tunnels.push({

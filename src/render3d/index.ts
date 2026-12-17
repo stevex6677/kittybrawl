@@ -21,6 +21,7 @@ import { ZoomiesYowl3D } from './zoomiesYowl3d';
 import { SpaceHeater3D } from './spaceHeater3d';
 import { Roomba3D } from './roomba3d';
 import { ReviveAura3D } from './reviveAura3d';
+import { OcclusionFader } from './occlusionFade';
 import { Overlay2DHud } from './overlay2d';
 import {
   IRenderer3D,
@@ -74,6 +75,10 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
   private quality: QualityPreset;
   private visible = false;
+  private cachedCssW = 0;
+  private cachedCssH = 0;
+  private readonly resizeObserver: ResizeObserver | null = null;
+  private needsShaderPrewarm = true;
   private lastW = 0;
   private lastH = 0;
   private lastDpr = 0;
@@ -94,6 +99,18 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   ) {
     this.container = container;
     this.quality = initialQuality;
+    const initRect = container.getBoundingClientRect();
+    this.cachedCssW = Math.floor(initRect.width);
+    this.cachedCssH = Math.floor(initRect.height);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        this.cachedCssW = Math.floor(entry.contentRect.width);
+        this.cachedCssH = Math.floor(entry.contentRect.height);
+      });
+      this.resizeObserver.observe(container);
+    }
 
     this.webglCanvas = document.createElement('canvas');
     this.webglCanvas.className = 'r3d-webgl-canvas';
@@ -182,7 +199,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     this.applyQualityPreset(this.quality);
     this.syncFromEngine(initialEngine);
-    this.spaceHeaters.prewarm(this.renderer, this.cameraRig.camera, this.scene);
+    this.needsShaderPrewarm = true;
     this.setVisible(true);
   }
 
@@ -209,7 +226,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     const spec = QUALITY_SPECS[this.quality];
     this.activeArenaScene.setShadows(spec.shadows, spec.shadowMapSize);
-    this.spaceHeaters.prewarm(this.renderer, this.cameraRig.camera, this.scene);
+    this.needsShaderPrewarm = true;
 
     for (const cat of this.cats) {
       cat.resetTransient();
@@ -278,6 +295,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     if (!spec.postFx) {
       this.disposeComposer();
     }
+    this.needsShaderPrewarm = true;
   }
 
   private disposeComposer(): void {
@@ -297,9 +315,13 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
   private ensureSizeAndPostFx(): { cw: number; ch: number; dpr: number } {
     const spec = QUALITY_SPECS[this.quality];
-    const rect = this.container.getBoundingClientRect();
-    const cssW = Math.max(320, Math.floor(rect.width));
-    const cssH = Math.max(200, Math.floor(rect.height));
+    if (this.cachedCssW <= 0 || this.cachedCssH <= 0) {
+      const rect = this.container.getBoundingClientRect();
+      this.cachedCssW = Math.floor(rect.width);
+      this.cachedCssH = Math.floor(rect.height);
+    }
+    const cssW = Math.max(320, this.cachedCssW);
+    const cssH = Math.max(200, this.cachedCssH);
     const dpr = Math.min(window.devicePixelRatio || 1, spec.maxDpr);
 
     const pixelW = Math.max(320, Math.floor(cssW * dpr));
@@ -376,6 +398,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
         gunValid: false,
       });
       this.scene.add(cat.root);
+      this.needsShaderPrewarm = true;
     }
     for (let i = 0; i < this.cats.length; i++) {
       this.cats[i].root.visible = i < engine.players.length;
@@ -445,6 +468,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     );
 
     // Update active 3D arena props, zero-CPU GPU ambient motes, Plush Cats, and 3D Props/VFX!
+    OcclusionFader.setCameraPosition(this.cameraRig.camera.position);
     this.activeArenaScene.update(this.time, engine);
     this.ambientMotes.update(this.time, dpr);
 
@@ -487,6 +511,13 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.roombaVfx.update(engine, simDt);
     this.reviveAuras.update(engine, simDt, this.time);
     this.shadowClones.update(engine, simDt, dt, this.time);
+
+    // Pre-compile all scene shaders (including hidden OcclusionFader overlays, prop pools, and
+    // skill VFX) into the exact active render target so first activation never hitches mid-match.
+    if (this.needsShaderPrewarm) {
+      this.needsShaderPrewarm = false;
+      this.prewarmAllShaders();
+    }
 
     // Render 3D pass
     this.renderer.info.reset();
@@ -685,7 +716,69 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     return this.cameraRig.projectWorldToScreen(x, z, y, rect.width, rect.height);
   }
 
+  /**
+   * Warms both WebGL shader programs AND GPU pipeline state objects (e.g. Metal PSOs on macOS)
+   * by issuing one hidden draw pass into the exact active render target (including MSAA HalfFloat
+   * when post-FX is enabled) before the first real frame clears and renders.
+   */
+  private prewarmAllShaders(): void {
+    const hiddenNodes: THREE.Object3D[] = [];
+    const hiddenLights: THREE.Light[] = [];
+    const zeroCountInsts: THREE.InstancedMesh[] = [];
+    const culledMeshes: THREE.Object3D[] = [];
+
+    const walk = (obj: THREE.Object3D, parentVisible: boolean): void => {
+      const effectiveVisible = parentVisible && obj.visible;
+      if (obj instanceof THREE.Light) {
+        // Keep inactive lights disabled so NUM_*_LIGHTS shader defines stay identical to gameplay
+        if (!effectiveVisible && obj.visible) {
+          hiddenLights.push(obj);
+          obj.visible = false;
+        }
+        return;
+      }
+      if (!obj.visible) {
+        hiddenNodes.push(obj);
+        obj.visible = true;
+      }
+      if (obj instanceof THREE.InstancedMesh && obj.count === 0) {
+        zeroCountInsts.push(obj);
+        obj.count = 1;
+      }
+      if (
+        (obj instanceof THREE.Mesh ||
+          obj instanceof THREE.Points ||
+          obj instanceof THREE.Line ||
+          obj instanceof THREE.Sprite) &&
+        obj.frustumCulled
+      ) {
+        culledMeshes.push(obj);
+        obj.frustumCulled = false;
+      }
+      for (let i = 0; i < obj.children.length; i++) {
+        walk(obj.children[i], effectiveVisible);
+      }
+    };
+
+    walk(this.scene, true);
+
+    const prevTarget = this.renderer.getRenderTarget();
+    try {
+      if (this.composer && QUALITY_SPECS[this.quality].postFx && this.msaaTarget) {
+        this.renderer.setRenderTarget(this.msaaTarget);
+      }
+      this.renderer.render(this.scene, this.cameraRig.camera);
+    } finally {
+      this.renderer.setRenderTarget(prevTarget);
+      for (const obj of culledMeshes) obj.frustumCulled = true;
+      for (const inst of zeroCountInsts) inst.count = 0;
+      for (const node of hiddenNodes) node.visible = false;
+      for (const light of hiddenLights) light.visible = true;
+    }
+  }
+
   public dispose(): void {
+    this.resizeObserver?.disconnect();
     this.disposeComposer();
     this.activeArenaScene.dispose();
     for (const cat of this.cats) {

@@ -3261,17 +3261,16 @@ export class CatAiBrain {
 
     const school = engine.fishSchool;
     const schoolActive = Boolean(school && school.phase === 'active' && school.amount > 0.5);
+    const inFishReach = (pos: Vec2, baseReach: number): boolean => {
+      if (Math.abs(kayak.z - getWaterElevation(engine.arena, pos, engine.whirlpoolState)) > 32) return false;
+      const reach = baseReach + WATERPARK.fish.pawExtraReach;
+      return kayakHullClosestPoint(kayak, pos).dist <= reach || dist(me.pos, pos) <= reach;
+    };
     const nearFish =
-      crewNeedsEnergy &&
-      ((schoolActive &&
-        school &&
-        Math.abs(kayak.z - getWaterElevation(engine.arena, school.pos, engine.whirlpoolState)) <= 32 &&
-        dist(me.pos, school.pos) <= WATERPARK.fish.schoolEatReach + WATERPARK.fish.pawExtraReach) ||
-        engine.waterFish.some(
-          (f) =>
-            Math.abs(kayak.z - getWaterElevation(engine.arena, f.pos, engine.whirlpoolState)) <= 32 &&
-            dist(me.pos, f.pos) <= WATERPARK.fish.surfaceEatReach + WATERPARK.fish.pawExtraReach
-        ));
+      (crewNeedsEnergy || wp.eatingFish) &&
+      minCrewEnergy < me.maxEnergy - 0.5 &&
+      ((schoolActive && school && inFishReach(school.pos, WATERPARK.fish.schoolEatReach)) ||
+        engine.waterFish.some((f) => f.amount > 0.01 && inFishReach(f.pos, WATERPARK.fish.surfaceEatReach)));
 
     // Pick best living enemy (preferring enemies actively out on the lake)
     let targetEnemy: PlayerState = opp;
@@ -3680,10 +3679,39 @@ export class CatAiBrain {
         (vortexEscapeUrgent || (me.energy > 55 && desLen > 210 && Math.hypot(repX, repY) < 0.4));
 
       // Close-range Paddle Bash when a rival boat or mine is hugging our hull!
+      const closeMine = engine.bombs.some(
+        (b) =>
+          Math.abs(getWaterElevation(engine.arena, b.pos) - kayak.z) <= 30 &&
+          kayakHullClosestPoint(kayak, b.pos).dist < WATERPARK.kayak.paddleBashRadius + 24
+      );
       const closeThreat =
         enemyDist < WATERPARK.kayak.paddleBashRadius - 8 ||
         engine.bombs.some((b) => kayakHullClosestPoint(kayak, b.pos).dist < WATERPARK.kayak.paddleBashRadius);
       const bashNow = me.meleeCooldownTimer <= 0 && closeThreat;
+
+      // Manual Healing Pack grooming when injured and safely clear of threats
+      const wantsManualHeal =
+        !oobNow &&
+        !kayak.onRamp &&
+        !nearFish &&
+        !closeMine &&
+        me.hurtFlashTimer <= 0.04 &&
+        me.healPackRemaining > 1 &&
+        (me.isHealing
+          ? me.hp < me.maxHp - 0.5 && enemyDist > 260
+          : me.hp < me.maxHp * 0.85 && enemyDist > 340);
+      if (wantsManualHeal) {
+        return { ...frame, meleeHeld: true };
+      }
+
+      // Manual Hold-Paw Fish Eating when in reach and no immediate danger
+      if (nearFish && !oobNow && !closeThreat) {
+        return {
+          ...frame,
+          directMoveVector: null,
+          meleeHeld: true,
+        };
+      }
 
       if (isSolo) {
         const gunAct = computeGunAction();
@@ -3695,7 +3723,7 @@ export class CatAiBrain {
           dartHeld: gunAct.dartHeld,
           dashPressed: shouldDash,
           meleePressed: bashNow,
-          meleeHeld: nearFish,
+          meleeHeld: false,
         };
       }
 
@@ -3704,18 +3732,32 @@ export class CatAiBrain {
         directMoveVector: moveVec,
         dashPressed: shouldDash,
         meleePressed: bashNow,
-        meleeHeld: nearFish,
+        meleeHeld: false,
       };
     }
 
-    // 3. TANDEM GUNNER: Full 360° swivel turret aiming, mine trick-shots & rapid/power fire!
+    // 3. TANDEM GUNNER: Manual Hold-Paw Healing / Fish Eating when safe, otherwise 360° swivel turret combat!
+    const gunnerWantsHeal =
+      !nearFish &&
+      me.hurtFlashTimer <= 0.04 &&
+      me.healPackRemaining > 1 &&
+      (me.isHealing
+        ? me.hp < me.maxHp - 0.5 && enemyDist > 240
+        : me.hp < me.maxHp * 0.85 && enemyDist > 320);
+    if (gunnerWantsHeal || nearFish) {
+      return {
+        ...frame,
+        meleeHeld: true,
+      };
+    }
+
     const gunAct = computeGunAction();
     return {
       ...frame,
       aimVector: gunAct.aimVector,
       dartPressed: gunAct.dartPressed,
       dartHeld: gunAct.dartHeld,
-      meleeHeld: nearFish,
+      meleeHeld: false,
     };
   }
 

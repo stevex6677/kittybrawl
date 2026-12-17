@@ -1540,6 +1540,8 @@ export class WaterParkScene3D implements IArenaScene3D {
       star.add(arm);
     }
     group.add(star);
+
+    this.occlusionFader.addBox(group, obs, 58);
   }
 
   private buildChannelBuoy(obs: RectObstacle, dynamicNodes: THREE.Object3D[]): void {
@@ -1923,6 +1925,8 @@ export class WaterParkScene3D implements IArenaScene3D {
       lamp.position.set(ex + endSign * 5.2, 33.5, 0);
       group.add(post, coil, lamp);
     }
+
+    this.occlusionFader.addBox(group, obs, 58);
   }
 
   private buildResortBackdrop(
