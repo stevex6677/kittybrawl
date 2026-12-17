@@ -6407,6 +6407,9 @@ export class GameEngine {
     const scratcher = this.isScratcherSwinger(attacker);
     attacker.meleeCooldownTimer =
       this.config.meleeCooldown * (scratcher ? SCRATCHER_RAMPAGE.swingCooldownScale : 1);
+    if (this.config.meleeEnergyCost > 0) {
+      attacker.energy = Math.max(0, attacker.energy - this.config.meleeEnergyCost);
+    }
     attacker.meleePhase = 'windup';
     attacker.meleePhaseTimer = this.swingsPan(attacker) || this.swingsPillow(attacker) ? 0.11 : MELEE_STARTUP_DURATION;
     attacker.meleeHitDealt = false;
@@ -12034,6 +12037,9 @@ export class GameEngine {
     const kCfg = WATERPARK.kayak;
     if (p.meleeCooldownTimer > 0) return;
     p.meleeCooldownTimer = kCfg.paddleBashCooldown;
+    if (this.config.meleeEnergyCost > 0) {
+      p.energy = Math.max(0, p.energy - this.config.meleeEnergyCost);
+    }
     kayak.paddleBashTimer = 0.24;
     kayak.rollVel += (Math.random() > 0.5 ? 1 : -1) * 2.1;
 

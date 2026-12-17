@@ -1,6 +1,6 @@
 {
   "game": {
-    "maxHp": 100,
+    "maxHp": 120,
     "energyDrainMinutes": 1.5,
     "energyMinPct": 40,
     "maxTreats": 2,
@@ -29,6 +29,7 @@
     "meleeRange": 80,
     "meleeAngle": 105,
     "meleeKnockback": 360,
+    "meleeEnergyCost": 3,
     "dartDamage": 15,
     "dartCooldown": 0.25,
     "dartSpeed": 768,

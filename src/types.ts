@@ -208,6 +208,8 @@ export interface GameConfig {
   meleeRange: number;
   meleeAngle: number; // degrees
   meleeKnockback: number;
+  /** Energy consumed on each Melee Attack swipe (0 disables; melee still works at 0 Energy) */
+  meleeEnergyCost: number;
 
   // Toy Spring Projectile Attack (config keys keep the legacy "dart" prefix so saved settings still load)
   dartDamage: number;
