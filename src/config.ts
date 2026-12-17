@@ -21,7 +21,7 @@ const LEGACY_BINDINGS_V1_KEY = 'kitty_brawl_bindings_v1';
 export const GESTURE_CONTROL_ENABLED = false;
 
 export const DEFAULT_CONFIG: GameConfig = {
-  maxHp: 100,
+  maxHp: 120,
   energyDrainMinutes: 1.5,
   energyMinPct: 40,
 
@@ -60,6 +60,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   meleeRange: 80,
   meleeAngle: 105,
   meleeKnockback: 360,
+  meleeEnergyCost: 3,
 
   // Toy Spring Attack
   dartDamage: 15,
@@ -88,7 +89,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   scarePeeDps: 8,
   scarePeePuddleDuration: 10,
   hissRadius: 195,
-  hissDamage: 18,
+  hissDamage: 22,
   hissReverseDuration: 6,
   rampageDuration: 8,
   rampageSwingDamage: 27,
