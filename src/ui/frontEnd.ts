@@ -65,7 +65,11 @@ const asset = (p: string) => `${ASSET_BASE}${p}`;
 const MODEL_BREEDS = BREED_ORDER;
 const MODEL_FILES = MODEL_BREEDS.map((b) => `models/${b}.glb`);
 
+const CONTROLLER_TIP =
+  '🎮 <b>Best with a controller!</b> No gamepad handy? Scan the <b>Phone QR</b> in the menu to turn any phone into a controller.';
+
 const TIPS = [
+  CONTROLLER_TIP,
   'Hold <b>Jump</b> when your skill meter glows to unleash your cat’s signature move.',
   'Hold <b>Spring</b> to aim. Release to throw — the stick and the button can be released in any order, and the stick never walks your cat while Spring is held.',
   'Missed Toy Springs land on the floor — anyone can scoop them back up.',
@@ -485,7 +489,10 @@ export class FrontEnd {
     const pct = boot.querySelector<HTMLElement>('.fe-boot-pct')!;
     const status = boot.querySelector<HTMLElement>('.fe-boot-status')!;
     boot.querySelector('.fe-boot-tip')?.classList.remove('hidden');
-    this.rotateTip(performance.now());
+    const hasPadAtBoot =
+      this.deps.input.getConnectedGamepads().length > 0 ||
+      this.deps.input.getConnectedPhoneCount() > 0;
+    this.rotateTip(performance.now(), !hasPadAtBoot);
 
     const tasks: { label: string; weight: number; progress: number }[] = [];
     const track = (label: string, weight: number) => {
@@ -537,11 +544,15 @@ export class FrontEnd {
     this.showScreen('title');
   }
 
-  private rotateTip(now: number): void {
+  private rotateTip(now: number, preferControllerTip = false): void {
     const tip = this.root.querySelector<HTMLElement>('.fe-boot-tip-text');
     if (!tip) return;
-    const i = Math.floor(Math.random() * TIPS.length);
-    tip.innerHTML = TIPS[i];
+    if (preferControllerTip) {
+      tip.innerHTML = CONTROLLER_TIP;
+    } else {
+      const i = Math.floor(Math.random() * TIPS.length);
+      tip.innerHTML = TIPS[i];
+    }
     this.tipTimer = now + 3200;
   }
 
@@ -557,6 +568,7 @@ export class FrontEnd {
       <div class="fe-feathers">${'<i></i>'.repeat(10)}</div>
       <img class="fe-title-logo" src="${asset('ui/logo.webp')}" alt="Kitty Brawl" />
       <div class="fe-press">Press any button</div>
+      <div class="fe-pad-hint">🎮 Best with a controller &mdash; no pad? Use your phone! 📱</div>
       <div class="fe-sound-hint hidden">🔈 Click or press a key to turn on sound</div>
       <div class="fe-title-foot"><span>Couch party brawler for 2–10 players</span><span>v0.2.0</span></div>`;
     const fsBtn = el('button', 'fe-fullscreen-btn');
@@ -609,6 +621,14 @@ export class FrontEnd {
       <div class="fe-main-col">
         <img class="fe-main-logo" src="${asset('ui/logo.webp')}" alt="Kitty Brawl" />
         <nav class="fe-main-list"></nav>
+        <button type="button" class="fe-pad-banner hidden" data-nav-id="main-pad-banner">
+          <span class="fe-pad-banner-icons" aria-hidden="true">🎮📱</span>
+          <span class="fe-pad-banner-copy">
+            <b>Best played with a controller</b>
+            <small>Plug in a gamepad, or scan a QR code to use your phone as one.</small>
+          </span>
+          <span class="fe-pad-banner-cta">Phone QR →</span>
+        </button>
       </div>
       <div class="fe-main-foot">
         <div class="fe-devices"></div>
@@ -633,9 +653,11 @@ export class FrontEnd {
     item('main-options', '⚙️', 'Options', 'Controls, audio, graphics & gameplay', () =>
       this.openMenuPanel('options')
     );
-    item('main-controls', '🎮', 'Controls', 'Assign controllers & remap buttons', () =>
+    item('main-controls', '🎮', 'Controls', 'Gamepads, phone controllers & button remapping', () =>
       this.openMenuPanel('controls')
     );
+
+    s.querySelector('.fe-pad-banner')!.addEventListener('click', () => this.deps.openPhoneModal());
 
     const fsBtn = el('button', 'fe-fullscreen-btn');
     fsBtn.type = 'button';
@@ -673,6 +695,17 @@ export class FrontEnd {
     qrChip.type = 'button';
     qrChip.addEventListener('click', () => this.deps.openPhoneModal());
     host.appendChild(qrChip);
+
+    const banner = this.screens.get('main')!.querySelector<HTMLElement>('.fe-pad-banner');
+    if (banner) {
+      const noPadOrPhone = livePads.length === 0 && phoneCount === 0;
+      const wasFocused = banner.classList.contains('nav-focus');
+      banner.classList.toggle('hidden', !noPadOrPhone);
+      if (!noPadOrPhone && wasFocused) {
+        const playBtn = this.screens.get('main')!.querySelector<HTMLElement>('[data-nav-id="main-play"]');
+        if (playBtn) this.nav.focus(playBtn);
+      }
+    }
   }
 
   private openMenuPanel(tab: 'options' | 'controls'): void {
@@ -1033,7 +1066,10 @@ export class FrontEnd {
     statsBtn.classList.toggle('active', this.showStats);
     statsBtn.setAttribute('aria-pressed', String(this.showStats));
     statsBtn.innerHTML = `${onPad ? hintCap(this.hintMode, 'lb') : '<kbd>Tab</kbd>'} Stats${this.showStats ? ' ✓' : ''}`;
+    const hasControllerOrPhone =
+      input.getConnectedGamepads().length > 0 || phoneCount > 0;
     phoneBtn.innerHTML = `${onPad ? hintCap(this.hintMode, 'rb') : '<kbd>P</kbd>'} Phones${phoneCount ? ` (${phoneCount})` : ''} · QR`;
+    phoneBtn.classList.toggle('recommend-pulse', !hasControllerOrPhone);
     // Roster cards: clean gallery by default, or 3-row detailed view when 📊 Stats is toggled on
     const roster = s.querySelector<HTMLElement>('.fe-roster')!;
     roster.classList.toggle('show-stats', this.showStats);
@@ -1152,7 +1188,14 @@ export class FrontEnd {
     const bar = s.querySelector<HTMLElement>('.fe-ready-bar')!;
     bar.classList.toggle('hidden', !ready);
     bar.querySelector('em')!.innerHTML = `Press ${hintCap(this.hintMode, 'confirm')} to choose teams`;
-    s.querySelector('.fe-select-help')!.innerHTML = `Choose kitty · ${hintCap(this.hintMode, 'confirm')} lock in · ${hintCap(this.hintMode, 'back')} undo / back · AI cats are added on the next screen · New pad/phone? Press <b>A / ✕</b> to join`;
+    const helpEl = s.querySelector<HTMLElement>('.fe-select-help')!;
+    const padNudge = !hasControllerOrPhone
+      ? `<button type="button" class="fe-help-pad-tip">🎮 Controller recommended — no pad? Scan <b>Phones · QR</b></button> · `
+      : '';
+    helpEl.innerHTML = `${padNudge}Choose kitty · ${hintCap(this.hintMode, 'confirm')} lock in · ${hintCap(this.hintMode, 'back')} undo / back · AI cats are added on the next screen · New pad/phone? Press <b>A / ✕</b> to join`;
+    helpEl.querySelector('.fe-help-pad-tip')?.addEventListener('click', () => {
+      this.deps.openPhoneModal();
+    });
   }
 
   private moveCursor(pid: PlayerId, dir: 'left' | 'right' | 'up' | 'down'): void {
