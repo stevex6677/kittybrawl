@@ -264,7 +264,7 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
   while (wallVecs.length < 8) wallVecs.push(new THREE.Vector4(-9999, -9999, -9998, -9998));
 
   const bounds = getWaterParkBuoyBounds(arena);
-  const pool = wp.waterfallPool;
+  const pool = wp.waterfallPool!;
   const rapidRects: THREE.Vector4[] = [];
   const rapidDirs: THREE.Vector2[] = [];
   for (let i = 0; i < 2; i++) {
@@ -1117,7 +1117,9 @@ export class WaterParkScene3D implements IArenaScene3D {
     }
 
     // --- 5b. Hand-Sculpted North Waterfall Cliff & Terrace, Canyon Upward Rapid Flumes & Submerged Riverbed Rapids! ---
-    this.buildWaterfallTerrace(wp.waterfallPool, wp.ramps, rockTex, dynamicNodes);
+    if (wp.waterfallPool && wp.ramps.length >= 2) {
+      this.buildWaterfallTerrace(wp.waterfallPool, [wp.ramps[0], wp.ramps[1]], rockTex, dynamicNodes);
+    }
     for (const ramp of wp.ramps) {
       this.buildRapidRamp(ramp, rockTex, dynamicNodes);
     }

@@ -184,6 +184,13 @@ interface FloatingCrateSlot {
   group: THREE.Group;
   cratePivot: THREE.Group;
   sparklePivot: THREE.Group;
+  woodMat: THREE.MeshStandardMaterial;
+  trimMat: THREE.MeshStandardMaterial;
+  corkMat: THREE.MeshStandardMaterial;
+  magicMat: THREE.MeshStandardMaterial;
+  haloRing: THREE.Mesh;
+  haloMat: THREE.MeshBasicMaterial;
+  appliedTier: number;
 }
 
 interface SplashRingSlot {
@@ -755,8 +762,32 @@ export class WaterParkEffects3D {
     }
     group.add(sparklePivot);
 
+    // Glowing water aura ring for high-stakes Tier 2 / Tier 3 Whirlpool Blind Boxes!
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0xffe066,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const haloRing = new THREE.Mesh(new THREE.RingGeometry(24, 33, 28).rotateX(-Math.PI / 2), haloMat);
+    haloRing.position.y = 2.6;
+    haloRing.visible = false;
+    group.add(haloRing);
+
     this.root.add(group);
-    return { group, cratePivot, sparklePivot };
+    return {
+      group,
+      cratePivot,
+      sparklePivot,
+      woodMat,
+      trimMat,
+      corkMat,
+      magicMat,
+      haloRing,
+      haloMat,
+      appliedTier: 1,
+    };
   }
 
   public update(engine: GameEngine, time: number, paddleGrips?: readonly KayakPaddleGripWorld[]): void {
@@ -1018,7 +1049,7 @@ export class WaterParkEffects3D {
       const wp = p.waterpark;
       if (!wp) continue;
       if (p.hp <= 0 && wp.fellInWater && wp.fallSplashed && wp.fallTimer < 4.5) {
-        const waterZ = getWaterElevation(engine.arena, p.pos);
+        const waterZ = getWaterElevation(engine.arena, p.pos, engine.whirlpoolState);
         for (let i = 0; i < 4; i++) {
           const u = (time * 1.4 + i * 0.25 + p.id) % 1;
           this.addBlob(
@@ -1054,25 +1085,33 @@ export class WaterParkEffects3D {
         slot.mesh.visible = false;
         continue;
       }
-      const evZ = ev.z ?? getWaterElevation(engine.arena, ev.pos);
+      const evZ = ev.z ?? getWaterElevation(engine.arena, ev.pos, engine.whirlpoolState);
       const u = Math.max(0, Math.min(1, ev.timer / Math.max(0.01, ev.duration)));
       slot.mesh.visible = true;
       slot.mesh.position.set(ev.pos.x, evZ + 2.2, ev.pos.y);
       slot.mesh.scale.setScalar(ev.radius * (0.28 + u * 1.05));
       slot.mat.opacity =
-        (1 - u) * (ev.kind === 'mine' || ev.kind === 'ko' || ev.kind === 'waterfall' ? 0.92 : 0.72);
-      slot.mat.color.setHex(ev.kind === 'fish' ? 0xfff3b0 : ev.kind === 'waterfall' ? 0xe0fbff : 0xf0ffff);
+        (1 - u) * (ev.kind === 'mine' || ev.kind === 'ko' || ev.kind === 'waterfall' || ev.kind === 'geyser' ? 0.94 : 0.72);
+      slot.mat.color.setHex(
+        ev.kind === 'fish'
+          ? 0xfff3b0
+          : ev.kind === 'geyser'
+            ? 0xbcf8ff
+            : ev.kind === 'waterfall'
+              ? 0xe0fbff
+              : 0xf0ffff
+      );
 
-      if (ev.kind === 'mine' || ev.kind === 'ko' || ev.kind === 'waterfall') {
-        const plumeCount = ev.kind === 'mine' ? 22 : ev.kind === 'waterfall' ? 22 : 12;
-        const maxH = ev.kind === 'mine' ? 95 : ev.kind === 'waterfall' ? 94 : 52;
-        const spread = ev.kind === 'mine' ? 46 : ev.kind === 'waterfall' ? 68 : 24;
+      if (ev.kind === 'mine' || ev.kind === 'ko' || ev.kind === 'waterfall' || ev.kind === 'geyser') {
+        const plumeCount = ev.kind === 'geyser' ? 28 : ev.kind === 'mine' ? 22 : ev.kind === 'waterfall' ? 22 : 12;
+        const maxH = ev.kind === 'geyser' ? 145 : ev.kind === 'mine' ? 95 : ev.kind === 'waterfall' ? 94 : 52;
+        const spread = ev.kind === 'geyser' ? 86 : ev.kind === 'mine' ? 46 : ev.kind === 'waterfall' ? 68 : 24;
         for (let k = 0; k < plumeCount; k++) {
           const ang = (k / plumeCount) * Math.PI * 2 + ev.id;
           const arc = Math.sin(u * Math.PI);
           const rad = spread * u * (0.35 + ((k * 17) % 10) / 14);
           const h = maxH * arc * (0.45 + ((k * 13) % 10) / 16);
-          const sz = (ev.kind === 'mine' ? 7.5 : ev.kind === 'waterfall' ? 6.8 : 5.0) * (1 - u * 0.55);
+          const sz = (ev.kind === 'geyser' ? 7.8 : ev.kind === 'mine' ? 7.5 : ev.kind === 'waterfall' ? 6.8 : 5.0) * (1 - u * 0.55);
           this.addBlob(
             ev.pos.x + Math.cos(ang) * rad,
             evZ + Math.max(2, h),
@@ -1089,7 +1128,7 @@ export class WaterParkEffects3D {
     // 5. Automatic Fish School (Telegraph Bubbles + Leaping 3D Fish Swirl at true water elevation!)
     const school = engine.fishSchool;
     if (school && (school.phase === 'warning' || school.phase === 'active')) {
-      const schoolZ = getWaterElevation(engine.arena, school.pos);
+      const schoolZ = getWaterElevation(engine.arena, school.pos, engine.whirlpoolState);
       this.schoolGroup.visible = true;
       this.schoolGroup.position.set(school.pos.x, schoolZ, school.pos.y);
       const isWarning = school.phase === 'warning';
@@ -1149,7 +1188,7 @@ export class WaterParkEffects3D {
         this.fishSlots[i] = this.createSurfaceFishSlot(f.variant);
       }
       const slot = this.fishSlots[i];
-      const fz = getWaterElevation(engine.arena, f.pos);
+      const fz = getWaterElevation(engine.arena, f.pos, engine.whirlpoolState);
       slot.group.visible = true;
       slot.group.position.set(f.pos.x, fz, f.pos.y);
 
@@ -1174,7 +1213,7 @@ export class WaterParkEffects3D {
       const b = engine.bombs[i];
       if (!this.mineSlots[i]) this.mineSlots[i] = this.createSeaMineSlot();
       const slot = this.mineSlots[i];
-      const bz = getWaterElevation(engine.arena, b.pos);
+      const bz = getWaterElevation(engine.arena, b.pos, engine.whirlpoolState);
       slot.group.visible = true;
       const spawnS = b.spawnAnimTimer > 0 ? 1 - b.spawnAnimTimer / 0.25 : 1;
       slot.group.position.set(b.pos.x, bz + Math.sin(time * 2.8 + b.id) * 2.2, b.pos.y);
@@ -1193,22 +1232,74 @@ export class WaterParkEffects3D {
       this.mineSlots[i].group.visible = false;
     }
 
-    // 8. Floating Wooden Supply Crates (Replaces Breakable Floor Boxes!)
+    // 8. Floating Wooden Supply Crates & Tiered Whirlpool Mystery Blind Boxes!
     for (let i = 0; i < engine.boxes.length; i++) {
       const bx = engine.boxes[i];
       if (!this.crateSlots[i]) this.crateSlots[i] = this.createFloatingCrateSlot();
       const slot = this.crateSlots[i];
-      const bxz = getWaterElevation(engine.arena, bx.pos);
+      const tier = bx.rewardTier ?? 1;
+      if (slot.appliedTier !== tier) {
+        slot.appliedTier = tier;
+        if (tier === 3) {
+          // Tier 3: Radiant Golden Abyss Jackpot Blind Box!
+          slot.woodMat.color.setHex(0xffd60a);
+          slot.woodMat.emissive.setHex(0x8a5200);
+          slot.woodMat.emissiveIntensity = 0.52;
+          slot.woodMat.roughness = 0.18;
+          slot.woodMat.metalness = 0.48;
+          slot.trimMat.color.setHex(0xfff9e6);
+          slot.corkMat.color.setHex(0xff9f1c);
+          slot.magicMat.color.setHex(0xffffff);
+          slot.magicMat.emissive.setHex(0xffe066);
+          slot.magicMat.emissiveIntensity = 1.9;
+          slot.haloMat.color.setHex(0xffe066);
+        } else if (tier === 2) {
+          // Tier 2: Glossy Royal Amethyst Rare Blind Box!
+          slot.woodMat.color.setHex(0x9333ea);
+          slot.woodMat.emissive.setHex(0x4c1d95);
+          slot.woodMat.emissiveIntensity = 0.42;
+          slot.woodMat.roughness = 0.24;
+          slot.woodMat.metalness = 0.28;
+          slot.trimMat.color.setHex(0xffd166);
+          slot.corkMat.color.setHex(0x38e8ff);
+          slot.magicMat.color.setHex(0x99f6ff);
+          slot.magicMat.emissive.setHex(0xc084fc);
+          slot.magicMat.emissiveIntensity = 1.45;
+          slot.haloMat.color.setHex(0xc084fc);
+        } else {
+          // Tier 1: Classic Warm Wooden Supply Crate
+          slot.woodMat.color.setHex(0xc98b4e);
+          slot.woodMat.emissive.setHex(0x000000);
+          slot.woodMat.emissiveIntensity = 0;
+          slot.woodMat.roughness = 0.72;
+          slot.woodMat.metalness = 0;
+          slot.trimMat.color.setHex(0x7c4b26);
+          slot.corkMat.color.setHex(0xff6b57);
+          slot.magicMat.color.setHex(0xffe066);
+          slot.magicMat.emissive.setHex(0xc77dff);
+          slot.magicMat.emissiveIntensity = 0.85;
+        }
+      }
+
+      const bxz = getWaterElevation(engine.arena, bx.pos, engine.whirlpoolState);
       slot.group.visible = true;
       const spawnS = bx.spawnAnimTimer > 0 ? 1 - bx.spawnAnimTimer / 0.3 : 1;
-      slot.group.position.set(bx.pos.x, bxz + Math.sin(time * 2.5 + bx.id) * 2.0, bx.pos.y);
-      slot.group.scale.setScalar(Math.max(0.05, spawnS));
+      const tierScale = tier === 3 ? 1.26 : tier === 2 ? 1.12 : 1.0;
+      const bobAmp = tier === 3 ? 3.2 : 2.0;
+      slot.group.position.set(bx.pos.x, bxz + Math.sin(time * (2.5 + tier * 0.45) + bx.id) * bobAmp, bx.pos.y);
+      slot.group.scale.setScalar(Math.max(0.05, spawnS * tierScale));
       slot.cratePivot.rotation.set(
         Math.sin(time * 1.8 + bx.id) * 0.1,
-        bx.angle + Math.sin(time * 0.7 + bx.id) * 0.25,
+        bx.angle + Math.sin(time * 0.7 + bx.id) * 0.25 + (tier === 3 ? time * 0.55 : 0),
         Math.cos(time * 1.6 + bx.id) * 0.1
       );
-      slot.sparklePivot.rotation.y = time * 1.6 + bx.id;
+      slot.sparklePivot.rotation.y = time * (1.6 + (tier - 1) * 1.1) + bx.id;
+      slot.haloRing.visible = tier >= 2;
+      if (tier >= 2) {
+        const pulse = 0.5 + 0.5 * Math.sin(time * (tier === 3 ? 5.2 : 3.6) + bx.id);
+        slot.haloRing.scale.setScalar(0.95 + pulse * 0.24);
+        slot.haloMat.opacity = (tier === 3 ? 0.52 : 0.36) + pulse * 0.32;
+      }
     }
     for (let i = engine.boxes.length; i < this.crateSlots.length; i++) {
       this.crateSlots[i].group.visible = false;
