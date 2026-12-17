@@ -76,7 +76,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   // Cat Skills
   skillsEnabled: true,
   skillMeterPassiveRate: 5,
-  skillHoldTime: 0.2,
+  skillHoldTime: 0.5,
   hairballDamage: 6,
   hairballMegaDamage: 12,
   hairballDamageCap: 35,
