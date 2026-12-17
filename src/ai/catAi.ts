@@ -1588,8 +1588,8 @@ export class CatAiBrain {
           hasClearCombatLOS(engine.arena, me.pos, opp.pos)
         );
       case 'zoomies-yowl':
-        // Cast at safe breathing room when not already riding a long Zoomies Fury buff
-        return me.zoomiesTimer <= 3 && field.threatDist > 105;
+        // Fast 0.5s cast with a close-range beat-2 knockback push — safe to fire whenever Zoomies is low
+        return me.zoomiesTimer <= 3;
       case 'space-heater':
         // Place Space Heater when missing HP/Energy or with comfortable space and no active heater
         return (

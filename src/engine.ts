@@ -604,8 +604,8 @@ interface HairballStormState {
   heaveIdx: number;
   megaDone: boolean;
   ambientAcc: number;
-  /** Next aimed drop time per opponent (index = PlayerId) */
-  nextAimedAt: number[];
+  /** Next aimed drop wave time */
+  nextAimedAt: number;
   /** Recent impact spots, so the random rain spreads out */
   recent: { x: number; y: number; t: number }[];
 }
@@ -1813,11 +1813,18 @@ export class GameEngine {
     return this.getEnergyStatScale(p) * this.getZoomiesMultiplier(p);
   }
 
-  /** Nine Lives and Milky's planted Hairball Storm brace mitigate incoming damage only (knockback/CC still apply). */
+  /** Nine Lives and planted/grapple skill braces mitigate incoming damage only (knockback/CC still apply). */
   private incomingDamage(p: PlayerState, damage: number): number {
     let mult = 1;
     if (p.shieldTimer > 0) mult *= 0.5;
     if (p.skillActive === 'hairball-storm') mult *= HAIRBALL_STORM.damageTakenScale;
+    if (p.skillActive === 'laser-pointer') mult *= LASER_POINTER.damageTakenScale;
+    if (
+      p.skillActive === 'bunny-kick' &&
+      (p.bunnyKickPhase === 'kick' || p.bunnyKickPhase === 'launch')
+    ) {
+      mult *= BUNNY_KICK.kickDamageTakenScale;
+    }
     return damage * mult;
   }
 
@@ -7346,7 +7353,7 @@ export class GameEngine {
         heaveIdx: 0,
         megaDone: false,
         ambientAcc: 0,
-        nextAimedAt: this.players.map(() => HAIRBALL_STORM.aimedStart),
+        nextAimedAt: HAIRBALL_STORM.aimedStart,
         recent: [],
       };
     } else if (kind === 'bunny-kick') {
@@ -7444,10 +7451,20 @@ export class GameEngine {
     }
 
     const opponents = this.players.filter((o) => this.areEnemies(p, o) && o.hp > 0);
+    const pickAimedTargets = (): PlayerState[] => {
+      const cap = H.maxAimedTargets;
+      if (opponents.length <= cap) return opponents;
+      const pool = [...opponents];
+      for (let i = 0; i < cap; i++) {
+        const j = i + Math.floor(Math.random() * (pool.length - i));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      return pool.slice(0, cap);
+    };
     if (!st.megaDone && t >= H.megaHeave) {
       st.megaDone = true;
       heave(true, H.megaHeave);
-      for (const o of opponents) {
+      for (const o of pickAimedTargets()) {
         const fall = this.hairballWarnTime() * H.megaFallFactor;
         this.spawnHairball(p, this.predictLanding(o, fall * 0.5, 22), true);
       }
@@ -7466,12 +7483,11 @@ export class GameEngine {
       drop(this.pickAmbientHairballSpot(st, t), false);
     }
 
-    // Aimed drops: one every few tenths of a second at each opponent's predicted position
-    if (t >= H.aimedStart && t <= H.aimedEnd) {
+    // Aimed drops: one wave every few tenths of a second, randomly targeting up to maxAimedTargets enemies
+    if (t >= H.aimedStart && t <= H.aimedEnd && t >= st.nextAimedAt) {
       const interval = Math.max(0.15, this.config.hairballAimedInterval);
-      for (const o of opponents) {
-        if (t < st.nextAimedAt[o.id]) continue;
-        st.nextAimedAt[o.id] = t + interval;
+      st.nextAimedAt = t + interval;
+      for (const o of pickAimedTargets()) {
         drop(this.predictLanding(o, this.hairballWarnTime() * 0.6, 34), false);
       }
     }
@@ -7792,6 +7808,65 @@ export class GameEngine {
         if (ally.id !== p.id && this.areEnemies(p, ally)) continue;
         // Audio deferred to TODO(audio) on onZoomiesYowl
         this.grantTomeBuff(ally.id, 'zoomies', { durationOverride: duration, silent: true });
+      }
+      // Close-range 360° light knockback on beat 2 (zero damage) to peel enemies hugging Pico
+      for (const opp of this.players) {
+        if (!this.areEnemies(p, opp) || opp.hp <= 0 || opp.tunnelState) continue;
+        if (Math.abs(opp.z - p.z) > Z.rallyPushVerticalReach) continue;
+        const dx = opp.pos.x - p.pos.x;
+        const dy = opp.pos.y - p.pos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist - opp.radius > Z.rallyPushRadius) continue;
+        if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(p.pos, opp.pos, obs))) {
+          continue;
+        }
+        if (opp.meleePhase === 'windup') {
+          opp.meleePhase = 'idle';
+          opp.meleePhaseTimer = 0;
+        }
+        opp.isEating = false;
+        opp.eatingTreatId = null;
+        opp.eatingFeeder = false;
+        this.stopHealing(opp, true);
+        this.interruptRevive(opp, true);
+        if (!isPlantedNow(opp)) {
+          const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle);
+          const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
+          const kbScale =
+            opp.skillActive === 'scratcher-rampage'
+              ? SCRATCHER_RAMPAGE.knockbackTaken
+              : opp.skillActive === 'roomba-ride'
+                ? ROOMBA_RIDE.knockbackTaken
+                : 1;
+          const falloff = 1 - 0.3 * Math.min(1, dist / Z.rallyPushRadius);
+          const kb = Z.rallyPushKnockback * falloff * kbScale;
+          opp.vel.x += dirX * kb;
+          opp.vel.y += dirY * kb;
+          opp.knockbackVel.x += dirX * kb;
+          opp.knockbackVel.y += dirY * kb;
+          opp.hitstunTimer = Math.max(opp.hitstunTimer, Z.rallyPushFlinch);
+        }
+        this.spawnBurstParticles(opp.pos, '#ffd166', 8, 190, opp.z + 20);
+      }
+      for (const clone of this.shadowClones) {
+        if (!clone.alive || !this.areEnemyIds(clone.ownerId, p.id)) continue;
+        const c = clone.state;
+        if (Math.abs(c.z - p.z) > Z.rallyPushVerticalReach) continue;
+        const dx = c.pos.x - p.pos.x;
+        const dy = c.pos.y - p.pos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist - c.radius > Z.rallyPushRadius) continue;
+        if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(p.pos, c.pos, obs))) {
+          continue;
+        }
+        const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle);
+        const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
+        const kb = Z.rallyPushKnockback * (1 - 0.3 * Math.min(1, dist / Z.rallyPushRadius));
+        c.vel.x += dirX * kb;
+        c.vel.y += dirY * kb;
+        c.knockbackVel.x += dirX * kb;
+        c.knockbackVel.y += dirY * kb;
+        c.hitstunTimer = Math.max(c.hitstunTimer, Z.rallyPushFlinch);
       }
       this.spawnBurstParticles(p.pos, '#ff7b00', 22, 300, p.z + 24);
       this.spawnBurstParticles(p.pos, '#fff3b0', 16, 230, p.z + 30);
@@ -9209,7 +9284,7 @@ export class GameEngine {
 
     if (p.bunnyKickPhase === 'whiff') {
       // Comical empty-air rabbit kicks!
-      if (st.whiffWhooshesDone < 3 && pt >= 0.1 + st.whiffWhooshesDone * 0.15) {
+      if (st.whiffWhooshesDone < 3 && pt >= 0.07 + st.whiffWhooshesDone * 0.11) {
         st.whiffWhooshesDone += 1;
         this.spawnBurstParticles(
           { x: p.pos.x + Math.cos(p.facingAngle) * 14, y: p.pos.y + Math.sin(p.facingAngle) * 14 },

@@ -55,27 +55,27 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     springMult: 13 / 15,
     speedMult: 240 / 260,
   },
-  // Maodie — Fierce folded-ear ginger tabby · ferocious melee hitter, lower stamina
-  // Defaults: HP 95, Energy 90, Melee 26, Spring 15, Speed 265
+  // Maodie — Fierce folded-ear ginger tabby · ferocious melee hitter, solid stamina
+  // Defaults: HP 98, Energy 98, Melee 26, Spring 15, Speed 265
   maodie: {
     badgeIcon: '⚔️',
     archetype: 'Brawler',
-    hpMult: 0.95,
-    energyMult: 0.9,
+    hpMult: 0.98,
+    energyMult: 0.98,
     meleeMult: 26 / 22,
     springMult: 1.0,
     speedMult: 265 / 260,
   },
   // Hana — Fluffy calico · precision spring sniper with softer melee
-  // Defaults: HP 98, Energy 105, Melee 21, Spring 19, Speed 265
+  // Defaults: HP 96, Energy 105, Melee 20, Spring 18, Speed 260
   hana: {
     badgeIcon: '🎯',
     archetype: 'Sniper',
-    hpMult: 0.98,
+    hpMult: 0.96,
     energyMult: 1.05,
-    meleeMult: 21 / 22,
-    springMult: 19 / 15,
-    speedMult: 265 / 260,
+    meleeMult: 20 / 22,
+    springMult: 18 / 15,
+    speedMult: 1.0,
   },
   // Mocha — Maine Coon gentle giant · highest HP, heavy paw swipe and slowest gait
   // Defaults: HP 116, Energy 105, Melee 23, Spring 13, Speed 225
@@ -133,15 +133,15 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     speedMult: 286 / 260,
   },
   // Momo — Classic silver American Shorthair · agile, energetic all-around skirmisher
-  // Defaults: HP 100, Energy 112, Melee 21, Spring 17, Speed 272
+  // Defaults: HP 100, Energy 105, Melee 21, Spring 16, Speed 268
   momo: {
     badgeIcon: '💨',
     archetype: 'Nimble',
     hpMult: 1.0,
-    energyMult: 1.12,
+    energyMult: 1.05,
     meleeMult: 21 / 22,
-    springMult: 17 / 15,
-    speedMult: 272 / 260,
+    springMult: 16 / 15,
+    speedMult: 268 / 260,
   },
 };
 
