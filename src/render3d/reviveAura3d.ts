@@ -215,6 +215,8 @@ function createLightPillarMaterial(): THREE.ShaderMaterial {
       uniform float uProgress;
       uniform float uIntensity;
       varying vec2 vUv;
+      varying vec3 vN;
+      varying vec3 vView;
 
       void main() {
         float prog = clamp(uProgress, 0.0, 1.0);

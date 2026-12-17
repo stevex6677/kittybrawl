@@ -965,26 +965,21 @@ export class SoundEffects implements SoundHooks {
    */
   public onZoomiesYowl = (ev: SoundEvent, phase: 'yowl1' | 'rally'): void => {
     if (!this.ensureContext()) return;
-    const rate = BREED_PITCH[ev.breed ?? 'pico'] ?? 0.94;
     if (phase === 'yowl1') {
+      // Complete two-beat angry cat standoff caterwaul ("老吴~ 老吴~~") played uninterrupted
       this.playOr(
         'sfx/skills/zoomies-yowl',
-        { group: 'voice', x: ev.x, volume: 0.9, rate, jitter: 0.04 },
-        (ctx, out) => synth.zoomiesYowl(ctx, out, false)
-      );
-      this.duck(3.5, 0.55);
-    } else {
-      this.playOr(
-        'sfx/skills/zoomies-yowl-climax',
-        { group: 'voice', x: ev.x, volume: 1.0, rate, jitter: 0.04 },
+        { group: 'voice', x: ev.x, volume: 1.0, rate: 1.0, jitter: 0.03 },
         (ctx, out) => synth.zoomiesYowl(ctx, out, true)
       );
+      this.duck(6, 1.4);
+    } else {
+      // Fiery team buff shockwave complements the second "老吴~" without stomping the voice
       this.playOr(
         'sfx/skills/zoomies-rally',
-        { group: 'sfx', x: ev.x, volume: 0.85, delay: 0.06, jitter: 0.04 },
+        { group: 'sfx', x: ev.x, volume: 0.72, delay: 0.04, jitter: 0.04 },
         synth.zoomiesRally
       );
-      this.duck(6, 0.85);
     }
   };
 

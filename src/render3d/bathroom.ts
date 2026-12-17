@@ -176,10 +176,11 @@ class BathFurniture extends Furniture {
       return o;
     }
     const tap = (x: number, y: number, z: number) => {
-      finish(chrome, x, y + 15, z, 8, 30, 8);
-      finish(chrome, x, y + 29, z + 10, 8, 7, 27);
-      finish(chrome, x, y + 24, z + 21, 7, 9, 7);
+      const m1 = finish(chrome, x, y + 15, z, 8, 30, 8);
+      const m2 = finish(chrome, x, y + 29, z + 10, 8, 7, 27);
+      const m3 = finish(chrome, x, y + 24, z + 21, 7, 9, 7);
       for (const s of [-1, 1]) this.round(s === 1 ? sky : coral, x + s * 15, y + 5, z, 10, 10, 10);
+      return [m1, m2, m3];
     };
     const bottle = (x: number, y: number, z: number, c: number, t = 26) => {
       this.soft(c, x, y + t / 2, z, 14, t, 14);
@@ -233,40 +234,47 @@ class BathFurniture extends Furniture {
           bottle(x - 174, 78, z - 28, coral);
           this.plant(x + 168, 78, z - 32);
           break;
-        case 'bath':
+        case 'bath': {
+          const bathMeshes: THREE.Object3D[] = [];
           for (const [y, a, b, c] of [
             [27, 164, 298, porcelain],
             [51, 174, 314, cream],
             [54, 151, 288, 0x6bbccf],
             [55, 144, 280, 0x57cdec],
           ]) {
-            finish(
-              new THREE.MeshStandardMaterial({ color: c, roughness: 0.2 }),
-              x,
-              y,
-              z,
-              a,
-              y === 27 ? 54 : 10,
-              b,
-              22
+            bathMeshes.push(
+              finish(
+                new THREE.MeshStandardMaterial({ color: c, roughness: 0.2 }),
+                x,
+                y,
+                z,
+                a,
+                y === 27 ? 54 : 10,
+                b,
+                22
+              )
             );
           }
-          tap(x, 55, z - 137);
-          duck(x + 21, 60, z + 49);
-          for (let i = 0; i < 33; i++)
-            this.ball(
-              i % 3 ? porcelain : 0xc9fcff,
-              x + 52 * Math.sin(i * 4),
-              60,
-              z - 95 + i * 6,
-              10 + (i % 12),
-              9 + (i % 9),
-              13
-            );
-          this.soft(honey, x, 67, z - 63, 184, 6, 46);
-          bottle(x - 51, 70, z - 64, mint);
-          bottle(x - 29, 70, z - 64, coral, 19);
+          const g = this.isolate(root, () => {
+            bathMeshes.push(...tap(x, 55, z - 137));
+            duck(x + 21, 60, z + 49);
+            for (let i = 0; i < 33; i++)
+              this.ball(
+                i % 3 ? porcelain : 0xc9fcff,
+                x + 52 * Math.sin(i * 4),
+                60,
+                z - 95 + i * 6,
+                10 + (i % 12),
+                9 + (i % 9),
+                13
+              );
+            this.soft(honey, x, 67, z - 63, 184, 6, 46);
+            bottle(x - 51, 70, z - 64, mint);
+            bottle(x - 29, 70, z - 64, coral, 19);
+          });
+          fader.addBox([...bathMeshes, g], o, 96);
           break;
+        }
         case 'washer':
           this.soft(cream, x, 48, z, 126, 96, 134);
           this.soft(mint, x, 82, z + 67, 117, 19, 4);
@@ -397,13 +405,20 @@ class BathFurniture extends Furniture {
       this.soft(porcelain, x, 1.5, z, sh.w, 3, sh.h);
       this.soft(teal, x, 3.2, z, sh.w - 26, 0.6, sh.h - 26);
       this.round(0xdaf7ff, x + 20, 3.6, z + 10, 18, 0.6, 18);
-      finish(glass, right - 4, 121, z, 5, 212, sh.h - 2);
+      const showerPanels: THREE.Object3D[] = [
+        finish(glass, right - 4, 121, z, 5, 212, sh.h - 2),
+      ];
       const panelW = sh.doorX0 - sh.x;
-      finish(glass, sh.x + panelW / 2, 121, front - 4, panelW, 212, 6);
-      for (const px of [sh.x + 3, sh.doorX0, right - 4]) finish(chrome, px, 120, front - 3, 6, 216, 6);
-      finish(chrome, right - 4, 120, sh.y + 6, 6, 216, 6);
-      finish(chrome, x, 228, front - 3, sh.w, 6, 6);
-      finish(chrome, right - 4, 228, z, 6, 6, sh.h);
+      showerPanels.push(finish(glass, sh.x + panelW / 2, 121, front - 4, panelW, 212, 6));
+      for (const px of [sh.x + 3, sh.doorX0, right - 4]) {
+        showerPanels.push(finish(chrome, px, 120, front - 3, 6, 216, 6));
+      }
+      showerPanels.push(
+        finish(chrome, right - 4, 120, sh.y + 6, 6, 216, 6),
+        finish(chrome, x, 228, front - 3, sh.w, 6, 6),
+        finish(chrome, right - 4, 228, z, 6, 6, sh.h)
+      );
+      fader.addBox(showerPanels, { x: sh.x, y: front - 12, w: sh.w, h: 16 }, 232, { minAlpha: 0.42 });
       // Rain shower head on the back wall
       finish(chrome, x, 129, z - 82, 7, 188, 7);
       finish(chrome, x, 220, z - 52, 7, 7, 68);

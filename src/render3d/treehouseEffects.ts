@@ -8,6 +8,7 @@ import {
   type TreehouseBridgeConfig,
 } from '../treehouse';
 import type { TreatStickEntity } from '../types';
+import { OcclusionFader } from './occlusionFade';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
@@ -49,8 +50,6 @@ interface BridgeRig {
   bulbs: Array<{ mesh: THREE.Mesh; u: number; baseY: number }>;
   bulbMat: THREE.MeshStandardMaterial;
   vineStrands: Array<{ mesh: THREE.Object3D; baseRotZ: number; phase: number }>;
-  fadeMats: THREE.Material[];
-  fadeAlpha: number;
 }
 
 interface CatGrassRig {
@@ -229,6 +228,7 @@ function makeFoldedGrassBladeGeometry(): THREE.BufferGeometry {
 export class TreehouseEffects3D {
   public readonly root = new THREE.Group();
   private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly occlusionFader = new OcclusionFader();
   private readonly shadowTex: THREE.Texture;
 
   private readonly seesawRigs: SeesawRig[] = [];
@@ -303,6 +303,7 @@ export class TreehouseEffects3D {
     this.builtArenaKey = key;
 
     // Clear previous arena rigs
+    this.occlusionFader.dispose();
     for (const r of this.seesawRigs) this.root.remove(r.root);
     this.seesawRigs.length = 0;
     for (const b of this.bridgeRigs) this.root.remove(b.root);
@@ -323,6 +324,7 @@ export class TreehouseEffects3D {
     for (const br of th.bridges) {
       this.bridgeRigs.push(this.buildBridgeRig(br, arenaCx));
     }
+    this.ensureCatGrassRig(0).root.visible = false;
 
     // 3. Build 34 Gently Drifting Sunlit Forest Leaves
     const leafGeo = this.track(new THREE.OctahedronGeometry(4.2, 0));
@@ -597,32 +599,20 @@ export class TreehouseEffects3D {
     const farZ = -southSign * (halfW - 3);
     const nearZ = southSign * (halfW - 3);
 
-    // Dedicated fadeable material clones for this bridge so each span fades independently when a ground cat walks behind it!
-    const fadeMats: THREE.Material[] = [];
-    const makeFade = <T extends THREE.Material>(src: T): T => {
-      const m = src.clone();
-      m.transparent = true;
-      m.opacity = 1;
-      this.track(m);
-      fadeMats.push(m);
-      return m;
-    };
-
-    const plankMats = this.bridgePlankMats.map((m) => makeFade(m));
-    const timberMat = makeFade(this.timberDarkMat);
-    const ropeMat = makeFade(this.ropeMat);
-    const ironMat = makeFade(this.ironMat);
+    // Shared opaque materials (OcclusionFader applies localized semi-transparency around occluded cats)
+    const plankMats = this.bridgePlankMats;
+    const timberMat = this.timberDarkMat;
+    const ropeMat = this.ropeMat;
+    const ironMat = this.ironMat;
     const bulbMat = this.track(
       new THREE.MeshStandardMaterial({
         color: 0xfff2bd,
         emissive: 0xffb94a,
         emissiveIntensity: 1.25,
         roughness: 0.2,
-        transparent: true,
-        opacity: 1,
       })
     );
-    fadeMats.push(bulbMat);
+    bulbMat.userData.fadeOwned = true;
 
     // 1. Individual weathered cedar bridge tread planks (inset cleanly so posts kiss deck rims with zero Z-fighting!)
     const visualLen = Math.max(36, cfg.length - 12);
@@ -751,7 +741,7 @@ export class TreehouseEffects3D {
         root.add(b);
         bulbs.push({ mesh: b, u, baseY: by });
 
-        const fMat = makeFade(
+        const fMat = this.track(
           new THREE.MeshStandardMaterial({ color: pennantColors[i % pennantColors.length], roughness: 0.72 })
         );
         const flag = new THREE.Mesh(flagGeo, fMat);
@@ -802,10 +792,10 @@ export class TreehouseEffects3D {
       }
 
       // Lush cascading emerald ivy garlands & vibrant woodland blossom buds draped along the arched skywalk!
-      const vineMat = makeFade(new THREE.MeshStandardMaterial({ color: 0x4ca638, roughness: 0.76 }));
-      const vineLightMat = makeFade(new THREE.MeshStandardMaterial({ color: 0x82d654, roughness: 0.68 }));
-      const goldBlossomMat = makeFade(new THREE.MeshStandardMaterial({ color: 0xffe478, roughness: 0.45 }));
-      const pinkBlossomMat = makeFade(new THREE.MeshStandardMaterial({ color: 0xff94ae, roughness: 0.5 }));
+      const vineMat = this.track(new THREE.MeshStandardMaterial({ color: 0x4ca638, roughness: 0.76 }));
+      const vineLightMat = this.track(new THREE.MeshStandardMaterial({ color: 0x82d654, roughness: 0.68 }));
+      const goldBlossomMat = this.track(new THREE.MeshStandardMaterial({ color: 0xffe478, roughness: 0.45 }));
+      const pinkBlossomMat = this.track(new THREE.MeshStandardMaterial({ color: 0xff94ae, roughness: 0.5 }));
       const leafGeo = this.track(new THREE.OctahedronGeometry(4.6, 0));
       const budGeo = this.track(new THREE.SphereGeometry(2.8, 7, 5));
 
@@ -852,7 +842,20 @@ export class TreehouseEffects3D {
     }
 
     this.root.add(root);
-    return { cfg, root, planks, farRail, nearRail, bulbs, bulbMat, vineStrands, fadeMats, fadeAlpha: 1 };
+    this.occlusionFader.addOrientedBox(
+      root,
+      {
+        cx: cfg.cx,
+        cy: cfg.cy,
+        length: cfg.length,
+        width: cfg.width,
+        angle: cfg.angle,
+        minY: cfg.z - 42,
+        maxY: cfg.z + 28,
+      },
+      { minAlpha: 0.44 }
+    );
+    return { cfg, root, planks, farRail, nearRail, bulbs, bulbMat, vineStrands };
   }
 
   private ensureCatGrassRig(idx: number): CatGrassRig {
@@ -993,10 +996,8 @@ export class TreehouseEffects3D {
       const sa = Math.sin(cfg.angle);
       const halfLen = cfg.length * 0.5;
       const halfW = cfg.width * 0.5;
-      const occOffset = cfg.z * 0.96;
 
       const walkers: Array<{ u: number; zNorm: number; weight: number }> = [];
-      let groundCatOccluded = false;
 
       for (const p of engine.players) {
         if (p.hp <= 0) continue;
@@ -1012,18 +1013,6 @@ export class TreehouseEffects3D {
               zNorm: clamp01((ly + halfW) / cfg.width) * 2 - 1,
               weight: p.jumpPhase === 'land' ? 1.45 : 1.0,
             });
-          }
-        } else if (p.z < 75) {
-          // 2b. Check ONLY the true 46.5° screen-projection behind this bridge (never trigger when a cat stands cleanly in front of it!)
-          for (const shiftY of [occOffset * 0.75, occOffset]) {
-            const dx = p.pos.x - cfg.cx;
-            const dy = p.pos.y + shiftY - cfg.cy;
-            const lx = dx * ca + dy * sa;
-            const ly = -dx * sa + dy * ca;
-            if (Math.abs(lx) <= halfLen + 10 && Math.abs(ly) <= halfW + 18) {
-              groundCatOccluded = true;
-              break;
-            }
           }
         }
       }
@@ -1059,15 +1048,9 @@ export class TreehouseEffects3D {
       for (const vs of br.vineStrands) {
         vs.mesh.rotation.z = vs.baseRotZ + Math.sin(time * 2.1 + vs.phase) * 0.12;
       }
-
-      // Smoothly ease overhead bridge opacity when a ground cat passes behind/underneath it
-      const targetAlpha = groundCatOccluded ? 0.38 : 1.0;
-      br.fadeAlpha += (targetAlpha - br.fadeAlpha) * 0.16;
-      for (const m of br.fadeMats) {
-        m.opacity = br.fadeAlpha;
-        m.depthWrite = br.fadeAlpha > 0.85;
-      }
     }
+
+    this.occlusionFader.update(engine);
 
     // 3. Update Swaying 3D Cat Grass Clumps
     this.updateCatGrass(engine.treats, time);
@@ -1133,6 +1116,7 @@ export class TreehouseEffects3D {
   }
 
   public dispose(): void {
+    this.occlusionFader.dispose();
     this.root.removeFromParent();
     for (const d of this.disposables) {
       d.dispose();
