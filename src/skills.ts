@@ -68,7 +68,7 @@ export function isPlantedNow(p: { skillActive: CatSkillKind | null; skillTimer: 
 /**
  * Whether an active skill makes a cat immune to Hana's Laser Pointer.
  * Planted/committed action casts and Mocha's giant Scratcher Rampage stay immune;
- * long passive/aura/mobile states (Maki's 30s Scaredy Pee, Yolo's Shadow Clones,
+ * long passive/aura/mobile states (Maki's Scaredy Pee, Yolo's Shadow Clones,
  * Momo's cruising Roomba Ride) can still be hooked by the red dot.
  */
 export function isSkillImmuneToLaser(p: {
@@ -103,7 +103,9 @@ export const HAIRBALL_STORM = {
   normalRadius: 38,
   megaRadius: 70,
   /** Incoming damage multiplier while Milky is planted casting Hairball Storm */
-  damageTakenScale: 0.6,
+  damageTakenScale: 0.7,
+  /** Maximum number of random living enemies targeted per aimed drop wave (and mega heave) */
+  maxAimedTargets: 3,
   normalKnockback: 90,
   megaKnockback: 260,
   /** Mega hairball falls this much longer than a regular one */
@@ -161,7 +163,7 @@ export const SCARE_PEE = {
   streamEnd: 0.95,
   poseDuration: 1.25,
   /** Puddle grows from nothing to full size over the stream */
-  puddleGrowTime: 0.6,
+  puddleGrowTime: 0.35,
   /** Puddle shrinks away over its last seconds */
   dryTime: 2,
   /** Bladder refill: minimum gap between two pees (multi-hit attacks make one puddle) */
@@ -415,6 +417,8 @@ export const LASER_POINTER = {
   lostTime: 0.75,
   /** How fast the caster turns to keep the pointer on the dot (smoothing rate) */
   turnRate: 9,
+  /** Incoming damage multiplier while Hana is planted steering the laser pointer */
+  damageTakenScale: 0.85,
 } as const;
 
 /** 0..1 rig beats of Hana's Laser Pointer */
@@ -481,8 +485,10 @@ export const BUNNY_KICK = {
   pounceDur: 0.28,
   launchCoilDur: 0.08,
   launchTotalDur: 0.16,
-  whiffDur: 0.58,
+  whiffDur: 0.4,
   recoverDur: 0.34,
+  /** Incoming damage multiplier while Coco is locked in the belly-kick grapple / launch */
+  kickDamageTakenScale: 0.65,
   /** Horizontal grab radius on arrival / late pounce (px) */
   grabDist: 52,
   /** Vertical tolerance for latching onto an enemy on furniture or mid-hop (px) */
@@ -524,11 +530,11 @@ export const BUNNY_KICK = {
  * 0.80–0.94  battle-ready drop back onto all fours to charge straight into the fight
  */
 export const ZOOMIES_YOWL = {
-  duration: 0.94,
+  duration: 0.5,
   /** When beat 1 ("老吴~!") sonic ring & callout pop */
-  yowl1At: 0.14,
+  yowl1At: 0.08,
   /** When beat 2 ("老吴——!!") rally burst & team Zoomies Fury buff fire */
-  rallyAt: 0.56,
+  rallyAt: 0.3,
   /** Visual expansion radius (px) of the beat 1 vocal ring */
   wave1Radius: 155,
   /** Visual expansion radius (px) of the beat 2 team-rally shockwave */
@@ -536,6 +542,14 @@ export const ZOOMIES_YOWL = {
   /** Duration of beat 1 / beat 2 visual waves (s) */
   wave1Dur: 0.38,
   rallyWaveDur: 0.6,
+  /** Close-range 360° light knockback radius on beat 2 (px) */
+  rallyPushRadius: 165,
+  /** Horizontal knockback applied to nearby enemies on beat 2 (zero damage) */
+  rallyPushKnockback: 380,
+  /** Brief stagger on enemies shoved back by the beat 2 battle cry (s) */
+  rallyPushFlinch: 0.22,
+  /** Vertical reach (px) of the beat 2 close-range shockwave */
+  rallyPushVerticalReach: 90,
 } as const;
 
 export interface YowlBeats {
@@ -565,27 +579,29 @@ export function yowlBeats(t: number): YowlBeats {
     puff: 0, arch: 0, earFlat: 0, open: 0, warble: 0, headLift: 0, headYaw: 0, rallyBurst: 0, recover: 0,
   };
   if (t < 0 || t >= Z.duration) return none;
+  // Normalize onto the original 0.94s choreography timeline so all two-syllable beats scale smoothly
+  const nt = (t / Z.duration) * 0.94;
   const sm = (a: number, b: number, x: number) => {
     const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
     return u * u * (3 - 2 * u);
   };
 
-  const out = 1 - sm(0.80, Z.duration, t);
-  const puff = sm(0, 0.09, t) * out;
-  const earFlat = sm(0.01, 0.09, t) * (1 - sm(0.79, Z.duration, t));
+  const out = 1 - sm(0.80, 0.94, nt);
+  const puff = sm(0, 0.09, nt) * out;
+  const earFlat = sm(0.01, 0.09, nt) * (1 - sm(0.79, 0.94, nt));
 
   // Syllable 1 ("老—吴~~"): 0.10..0.38
-  const s1 = sm(0.10, 0.14, t) * (1 - sm(0.33, 0.39, t));
-  const s1u = Math.min(1, Math.max(0, (t - 0.10) / 0.28));
+  const s1 = sm(0.10, 0.14, nt) * (1 - sm(0.33, 0.39, nt));
+  const s1u = Math.min(1, Math.max(0, (nt - 0.10) / 0.28));
   // Syllable 2 ("老——吴~~~~!!"): 0.46..0.80
-  const s2 = sm(0.46, 0.51, t) * (1 - sm(0.74, 0.81, t));
-  const s2u = Math.min(1, Math.max(0, (t - 0.46) / 0.34));
+  const s2 = sm(0.46, 0.51, nt) * (1 - sm(0.74, 0.81, nt));
+  const s2u = Math.min(1, Math.max(0, (nt - 0.46) / 0.34));
   // Inhale coil between the two syllables (0.37..0.47)
-  const inhale = sm(0.36, 0.41, t) * (1 - sm(0.43, 0.47, t));
+  const inhale = sm(0.36, 0.41, nt) * (1 - sm(0.43, 0.47, nt));
 
   // Classic "Lao-Wu" mouth modulation: opens on "Lao", rounds & warbles on sustained "Wuuu~"
-  const vib1 = Math.sin((t - 0.10) * 52) * s1;
-  const vib2 = Math.sin((t - 0.46) * 62) * s2;
+  const vib1 = Math.sin((nt - 0.10) * 52) * s1;
+  const vib2 = Math.sin((nt - 0.46) * 62) * s2;
   const warble = vib1 * 0.7 + vib2;
   const open = Math.min(
     1,
@@ -607,8 +623,8 @@ export function yowlBeats(t: number): YowlBeats {
     s2 * 0.85 * Math.sin(s2u * Math.PI * 1.6);
 
   const rallyBurst =
-    t >= Z.rallyAt ? Math.exp(-(t - Z.rallyAt) * 9.0) * sm(Z.rallyAt, Z.rallyAt + 0.025, t) : 0;
-  const recover = sm(0.79, 0.85, t) * (1 - sm(0.89, Z.duration, t));
+    t >= Z.rallyAt ? Math.exp(-(t - Z.rallyAt) * 14.0) * sm(Z.rallyAt, Z.rallyAt + 0.02, t) : 0;
+  const recover = sm(0.79, 0.85, nt) * (1 - sm(0.89, 0.94, nt));
 
   return { puff, arch, earFlat, open, warble, headLift, headYaw, rallyBurst, recover };
 }

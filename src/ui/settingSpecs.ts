@@ -284,7 +284,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'scarePeeRadius', label: 'Pee Puddle Radius', min: 20, max: 160, step: 2, unit: ' px' },
       { key: 'scarePeeDps', label: 'Pee Puddle Damage', min: 0, max: 30, step: 0.5, unit: '/s' },
       { key: 'scarePeePuddleDuration', label: 'Pee Puddle Dries After', min: 2, max: 30, step: 0.5, unit: ' s' },
-      { key: 'hissRadius', label: 'Hiss Cone Reach', min: 60, max: 400, step: 10, unit: ' px' },
+      { key: 'hissRadius', label: 'Hiss Cone Reach', min: 60, max: 400, step: 5, unit: ' px' },
       { key: 'hissDamage', label: 'Hiss Damage', min: 0, max: 50, step: 1 },
       { key: 'hissReverseDuration', label: 'Reversed Controls Duration', min: 1, max: 15, step: 0.5, unit: ' s' },
       { key: 'rampageDuration', label: 'Scratcher Rampage Duration', min: 4, max: 25, step: 0.5, unit: ' s' },
