@@ -1752,7 +1752,7 @@ export class PlushCat3D {
     }
 
     const hurt = p.hurtFlashTimer > 0 ? clamp01(p.hurtFlashTimer / 0.16) : 0;
-    const wetLevel = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0, p.waterpark?.wet ?? 0);
+    const wetLevel = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0);
     const wet = clamp01(Math.max(this.wetTimer / 1.4, wetLevel / 3));
     // Standing under a bathroom dryer stand while still damp: ears flatten, fur ruffles, eyes close.
     const drying = !!p.bath?.nearDryer && (p.bath?.wet ?? 0) > 0 && p.hp > 0;

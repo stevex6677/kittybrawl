@@ -1126,41 +1126,124 @@ function waterpark(size: ArenaMap['size']): ArenaMap {
     });
   }
 
-  // Long coastal stone breakwater walls + channel buoys (NO landable islands; every lane >= 200px!):
-  // - Small: Central vertical breakwater spine (62x280) + 4 long horizontal wing breakwaters (240x56) + 2 approach buoys
-  // - Large: 3-tier harbor depth — central spine (64x340) + 2 mid-wing baffles (58x210) + 4 long horizontal walls (300x60) + 2 strait buoys
+  // Elevated North Waterfall Terrace Pool + Twin Anti-Gravity Upward Rapid Ramps + South Express Rapids!
+  // Camera looks from South -> North so the wide pouring waterfall curtain directly faces the players.
+  const poolW = large ? 660 : 540;
+  const poolH = large ? 300 : 260;
+  const poolX = Math.round(cx - poolW * 0.5);
+  const poolY = inset + (large ? 22 : 20);
+  const waterfallPool: import('./waterpark').WaterfallPoolZone = {
+    x: poolX,
+    y: poolY,
+    w: poolW,
+    h: poolH,
+    elevation: 115,
+    dropEdgeY: poolY + poolH,
+    currentAccel: 95,
+  };
+
+  const rampW = large ? 345 : 275;
+  const rampH = large ? 220 : 190;
+  const rampY = poolY + (large ? 40 : 34);
+  const ramps: [
+    import('./waterpark').RapidRampZone,
+    import('./waterpark').RapidRampZone,
+  ] = [
+    {
+      side: 'left',
+      x: poolX - rampW,
+      y: rampY,
+      w: rampW,
+      h: rampH,
+      dirX: 1,
+      dirY: 0,
+      topElevation: waterfallPool.elevation,
+      accel: 460,
+      speedBonus: 215,
+    },
+    {
+      side: 'right',
+      x: poolX + poolW,
+      y: rampY,
+      w: rampW,
+      h: rampH,
+      dirX: -1,
+      dirY: 0,
+      topElevation: waterfallPool.elevation,
+      accel: 460,
+      speedBonus: 215,
+    },
+  ];
+
+  // Streamlined midfield breakwaters (leaving a huge open waterfall splash basin & fast kiting lanes!)
+  // plus two symmetrical express rapid lanes along the south half framed by twin channel bell buoys.
+  const rapidLaneW = large ? 1120 : 880;
+  const rapidLaneH = large ? 132 : 118;
+  const rapidLaneX = Math.round(cx - rapidLaneW * 0.5);
+  const rapidNorthY = Math.round((large ? 995 : 810) * k);
+  const rapidSouthY = Math.round(height - inset - (large ? 220 : 195));
+  const rapidDividerY = Math.round((rapidNorthY + rapidLaneH + rapidSouthY) * 0.5);
+
+  const rapids: import('./waterpark').RapidCurrentZone[] = [
+    {
+      x: rapidLaneX,
+      y: rapidNorthY,
+      w: rapidLaneW,
+      h: rapidLaneH,
+      dirX: 1,
+      dirY: 0,
+      accel: 740,
+      speedBonus: 340,
+      elevation: 0,
+    },
+    {
+      x: rapidLaneX,
+      y: rapidSouthY,
+      w: rapidLaneW,
+      h: rapidLaneH,
+      dirX: -1,
+      dirY: 0,
+      accel: 740,
+      speedBonus: 340,
+      elevation: 0,
+    },
+  ];
+
   if (!large) {
-    // Centerpiece vertical reef breakwater wall (splits mid-lane for peek/kite depth!)
-    placeWall(cx - 31, cy - 140, 62, 280);
-    // Four long horizontal wing breakwaters (create north/south outer flank trenches & sheltered firing corridors!)
-    const wingX = Math.round(430 * k);
-    const wingY = Math.round(255 * k);
-    placeWall(wingX, wingY, 240, 56);
-    placeWall(width - wingX - 240, wingY, 240, 56);
-    placeWall(wingX, height - wingY - 56, 240, 56);
-    placeWall(width - wingX - 240, height - wingY - 56, 240, 56);
-    // Two maritime channel buoys framing dock approaches
-    const buoyX = Math.round(485 * k);
-    placeRound('sea-buoy', buoyX, cy, 32);
-    placeRound('sea-buoy', width - buoyX, cy, 32);
+    // Centerpiece sculpted coral reef spire for classic pillar-kiting & line-of-sight breaking!
+    placeRound('sea-reef', cx, Math.round(690 * k * 0.91), 56);
+    // Twin symmetric midfield stone breakwaters framing the 3-lane lagoon
+    const wingX = 395;
+    const wingY = 680;
+    placeWall(wingX, wingY, 190, 56);
+    placeWall(width - wingX - 190, wingY, 190, 56);
+    // Twin upper splash-basin sea reefs (instant side cover right after plunging off the waterfall!)
+    placeRound('sea-reef', cx - 290, 455, 40);
+    placeRound('sea-reef', cx + 290, 455, 40);
+    // Central south rapid-divider breakwater (duck behind cover while switching between East/West rapids!)
+    placeWall(Math.round(cx - 105), rapidDividerY - 26, 210, 52);
+    // Twin vibrant floating Water Park umbrella islands framing the rapid mouths for high-speed slingshot kiting!
+    placeRound('sea-float', cx - 440, rapidDividerY, 40);
+    placeRound('sea-float', cx + 440, rapidDividerY, 40);
   } else {
-    // Centerpiece long vertical reef breakwater wall
-    placeWall(cx - 32, cy - 170, 64, 340);
-    // Mid-wing vertical baffle walls (true multi-layer left-to-right naval depth!)
-    const baffleX = Math.round(531 * k);
-    placeWall(baffleX, cy - 105, 58, 210);
-    placeWall(width - baffleX - 58, cy - 105, 58, 210);
-    // Four long horizontal wing breakwaters (300px long!)
-    const wingX = Math.round(475 * k);
-    const wingY = Math.round(280 * k);
-    placeWall(wingX, wingY, 300, 60);
-    placeWall(width - wingX - 300, wingY, 300, 60);
-    placeWall(wingX, height - wingY - 60, 300, 60);
-    placeWall(width - wingX - 300, height - wingY - 60, 300, 60);
-    // Two central strait bell buoys
-    const buoyY = Math.round(310 * k);
-    placeRound('sea-buoy', cx, buoyY, 34);
-    placeRound('sea-buoy', cx, height - buoyY, 34);
+    // Centerpiece sculpted coral reef spire in the heart of the lagoon
+    placeRound('sea-reef', cx, 835, 66);
+    // Twin wide midfield breakwaters flanking the expansive lagoon
+    const wingX = 465;
+    const wingY = 805;
+    placeWall(wingX, wingY, 240, 60);
+    placeWall(width - wingX - 240, wingY, 240, 60);
+    // Twin upper splash-basin sea reefs framing the tall waterfall drop zone
+    placeRound('sea-reef', cx - 355, 550, 48);
+    placeRound('sea-reef', cx + 355, 550, 48);
+    // Central south rapid-divider breakwater between the Eastbound & Westbound rapids
+    placeWall(Math.round(cx - 140), rapidDividerY - 29, 280, 58);
+    // Twin vibrant floating Water Park umbrella islands at the rapid mouths
+    placeRound('sea-float', cx - 535, rapidDividerY, 46);
+    placeRound('sea-float', cx + 535, rapidDividerY, 46);
+    // Twin outer maritime bell buoys giving extra cover on the dock approaches
+    placeRound('sea-buoy', 420, 1085, 34);
+    placeRound('sea-buoy', width - 420, 1085, 34);
   }
 
   // Left & Right disconnected starting wooden docks (the ONLY walkable land on the map!)
@@ -1213,22 +1296,16 @@ function waterpark(size: ArenaMap['size']): ArenaMap {
     { x: width - x, y },
   ]);
 
-  // Contested open-water pockets framed by the breakwater walls (clear of every wall!)
-  const schoolSpots: Vec2[] = large
-    ? [
-        { x: cx, y: Math.round(455 * k) },
-        { x: cx, y: height - Math.round(455 * k) },
-        { x: cx - Math.round(235 * k), y: cy },
-        { x: cx + Math.round(235 * k), y: cy },
-        { x: cx, y: Math.round(155 * k) },
-        { x: cx, y: height - Math.round(155 * k) },
-      ]
-    : [
-        { x: cx, y: Math.round(315 * k) },
-        { x: cx, y: height - Math.round(315 * k) },
-        { x: cx - Math.round(180 * k), y: cy },
-        { x: cx + Math.round(180 * k), y: cy },
-      ];
+  // Contested open-water pockets (clean of every reef/wall/float!):
+  // Waterfall splash basin, upper waterfall terrace crown, west/east mid channels & south rapid flanks!
+  const schoolSpots: Vec2[] = [
+    { x: cx, y: waterfallPool.dropEdgeY + (large ? 225 : 175) },
+    { x: cx, y: Math.round(waterfallPool.y + waterfallPool.h * 0.48) },
+    { x: cx - (large ? 235 : 195), y: large ? 715 : 595 },
+    { x: cx + (large ? 235 : 195), y: large ? 715 : 595 },
+    { x: cx - (large ? 345 : 275), y: rapidDividerY },
+    { x: cx + (large ? 345 : 275), y: rapidDividerY },
+  ];
 
   return {
     id: 'waterpark',
@@ -1245,6 +1322,9 @@ function waterpark(size: ArenaMap['size']): ArenaMap {
     feeder: { pos: { x: cx, y: cy }, facingAngle: Math.PI / 2 },
     waterpark: {
       docks,
+      waterfallPool,
+      ramps,
+      rapids,
       schoolSpots,
       buoyInset: inset,
     },

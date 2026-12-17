@@ -1,6 +1,6 @@
 import { BATH, waterCharge } from '../bathroom';
 import { SNOW_BACKYARD } from '../snowBackyard';
-import { WATERPARK } from '../waterpark';
+import { getWaterElevation, isSoloKayak, WATERPARK } from '../waterpark';
 import { ladderNear, sampleSeesawArc } from '../treehouse';
 import { atPlateRack, heldDish, itemImpactRadius, nearestKitchenItem, nearestOpenedCan, RACK_CAPACITY } from '../kitchenItems';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, getElevationRangeMult, outsideArena } from '../arena';
@@ -1614,9 +1614,9 @@ export class Overlay2DHud {
         p.springAim ||
         (engine.arena.waterpark &&
           p.hp > 0 &&
-          p.waterpark?.kayakId !== null &&
-          p.waterpark?.seat === 'gunner' &&
-          p.waterpark?.aimingGun)
+          p.waterpark &&
+          p.waterpark.kayakId !== null &&
+          (p.waterpark.aimingGun || p.waterpark.gunHoldTime > 0.06))
       ) {
         this.drawSpringGuide(engine, p, cameraRig, s);
       }
@@ -1668,7 +1668,7 @@ export class Overlay2DHud {
       ctx.translate(screen.x, screen.y);
       ctx.scale(s, s);
 
-      const wetDrops = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0, p.waterpark?.wet ?? 0);
+      const wetDrops = Math.max(p.bath?.wet ?? 0, p.backyard?.wet ?? 0);
       const isCold = Boolean(p.snowBackyard?.chilled);
       const wetLift = p.hp > 0 && (wetDrops > 0 || isCold) ? 13 : 0;
       if (p.hp > 0 && outsideArena(engine.arena, p.pos)) {
@@ -2015,10 +2015,11 @@ export class Overlay2DHud {
           ctx.restore();
         }
       } else if (p.hp > 0 && p.waterpark) {
-        // Water Park: show 5-cell pressurized aqua water tank under Gunner's HP bar + soak water drops!
-        if (!hasMegaShot && p.waterpark.kayakId !== null && p.waterpark.seat === 'gunner') {
+        // Water Park: show 5-cell pressurized aqua water tank under Solo Captain OR Tandem Gunner's HP bar!
+        if (!hasMegaShot && p.waterpark.kayakId !== null) {
           const boat = engine.kayaks.find((k) => k.id === p.waterpark!.kayakId);
-          if (boat) {
+          const canShoot = boat && (p.waterpark.seat === 'gunner' || isSoloKayak(boat));
+          if (boat && canShoot) {
             ctx.save();
             const cap = WATERPARK.gun.capacity;
             const width = 38;
@@ -2057,28 +2058,12 @@ export class Overlay2DHud {
             ctx.restore();
           }
         }
-        if (p.waterpark.wet > 0) {
-          ctx.save();
-          for (let i = 0; i < p.waterpark.wet; i++) {
-            const x = (i - (p.waterpark.wet - 1) / 2) * 11;
-            const y = -8;
-            ctx.beginPath();
-            ctx.moveTo(x, y - 7);
-            ctx.bezierCurveTo(x + 14, y + 8, x - 14, y + 8, x, y - 7);
-            ctx.fillStyle = '#068fff';
-            ctx.strokeStyle = '#e4ffff';
-            ctx.lineWidth = 1.6;
-            ctx.fill();
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
         if (p.waterpark.disembarkHoldTimer > 0.04) {
           const frac = clamp01(p.waterpark.disembarkHoldTimer / WATERPARK.kayak.disembarkHoldSec);
           ctx.save();
           const pillW = 46;
           const pillH = 12;
-          const py = p.waterpark.wet > 0 ? -28 : -18;
+          const py = -18;
           ctx.fillStyle = 'rgba(12, 22, 36, 0.88)';
           ctx.strokeStyle = '#ffd166';
           ctx.lineWidth = 1.2;
@@ -3150,8 +3135,9 @@ export class Overlay2DHud {
     if (engine.arena.waterpark) {
       const school = engine.fishSchool;
       if (!school || school.phase === 'cooldown') return;
+      const schoolZ = getWaterElevation(engine.arena, school.pos);
       if (school.phase === 'warning') {
-        const topScreen = cameraRig.projectWorldToScreen(school.pos.x, 42, school.pos.y, cw, ch);
+        const topScreen = cameraRig.projectWorldToScreen(school.pos.x, schoolZ + 42, school.pos.y, cw, ch);
         ctx.save();
         ctx.translate(topScreen.x, topScreen.y);
         ctx.scale(s, s);
@@ -3172,8 +3158,7 @@ export class Overlay2DHud {
         ctx.fillText(label, 0, 0.4);
         ctx.restore();
       } else if (school.amount > 0.01) {
-        // Active Fish School: clean progress bar matching Surface Fish (no numeric percentage!)
-        const screen = cameraRig.projectWorldToScreen(school.pos.x, 2, school.pos.y, cw, ch);
+        const screen = cameraRig.projectWorldToScreen(school.pos.x, schoolZ + 2, school.pos.y, cw, ch);
         ctx.save();
         ctx.translate(screen.x, screen.y);
         ctx.scale(s, s);
@@ -3711,7 +3696,7 @@ export class Overlay2DHud {
       const over = this.statusHeight(engine, p, sit);
       const b = cameraRig.projectWorldToScreen(p.pos.x, over, p.pos.y, cw, ch);
       ctx.globalAlpha = vis;
-      const wetShift = ((p.bath?.wet ?? 0) > 0 || (p.backyard?.wet ?? 0) > 0 || (p.waterpark?.wet ?? 0) > 0 || p.snowBackyard?.chilled) ? 13 : 0;
+      const wetShift = ((p.bath?.wet ?? 0) > 0 || (p.backyard?.wet ?? 0) > 0 || p.snowBackyard?.chilled) ? 13 : 0;
       ctx.translate(b.x, b.y - (20 + wetShift) * s);
       ctx.scale(s, s);
       const wob = Math.sin(now * 9) * 0.12;

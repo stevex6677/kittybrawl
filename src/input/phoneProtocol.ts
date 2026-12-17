@@ -87,7 +87,7 @@ export interface PhoneFeedbackPayload {
   waterReady?: boolean;
   snowballs?: number;
   snowPack?: boolean;
-  waterParkSeat?: 'driver' | 'gunner' | 'dock';
+  waterParkSeat?: 'solo' | 'driver' | 'gunner' | 'dock';
   canDisembark?: boolean;
   alive: boolean;
   phase: 'lobby' | 'playing' | 'results' | 'waiting';

@@ -267,9 +267,17 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
   }
 
   const wpSeat = fb.phase === 'playing' ? fb.waterParkSeat : undefined;
-  if (wpSeat === 'driver') {
-    pawLabel.textContent = 'Forward';
-    rangedLabel.textContent = 'Reverse';
+  if (wpSeat === 'solo') {
+    pawLabel.textContent = 'Paddle Bash';
+    rangedLabel.textContent =
+      fb.water !== undefined
+        ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}`
+        : 'Water Gun';
+    btnJumpEl.classList.remove('skill-ready');
+    btnJumpLabelEl.textContent = fb.canDisembark ? 'Hold: Exit' : '—';
+  } else if (wpSeat === 'driver') {
+    pawLabel.textContent = 'Paddle Bash';
+    rangedLabel.textContent = '—';
     btnJumpEl.classList.remove('skill-ready');
     btnJumpLabelEl.textContent = fb.canDisembark ? 'Swap · Hold Exit' : 'Swap Seat';
   } else if (wpSeat === 'gunner') {
