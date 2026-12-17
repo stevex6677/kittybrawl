@@ -2342,6 +2342,30 @@ export class Overlay2DHud {
     // 1b-iv. Treehouse Park Giant Seesaw teamwork trajectory arc & Hammer End slam invite cue
     this.drawTreehouseSeesawGuides(ctx, engine, cameraRig, cw, ch, s);
 
+    // 1b-v. Whirlpool Park tiered risk-reward mystery blind box badges (2x Rare / 3x Jackpot!)
+    if (engine.arena.waterpark?.whirlpool) {
+      for (const box of engine.boxes) {
+        const tier = box.rewardTier ?? 1;
+        if (tier < 2) continue;
+        const bz = getWaterElevation(engine.arena, box.pos, engine.whirlpoolState);
+        const screen = cameraRig.projectWorldToScreen(box.pos.x, bz + (tier === 3 ? 46 : 38), box.pos.y, cw, ch);
+        const pulse = 1 + 0.06 * Math.sin(engine.simTime * (tier === 3 ? 6 : 4) + box.id);
+        ctx.save();
+        ctx.translate(screen.x, screen.y);
+        ctx.scale(s * pulse, s * pulse);
+        ctx.font = '900 7.6px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.lineWidth = 2.8;
+        ctx.strokeStyle = 'rgba(12,16,28,0.92)';
+        const label = tier === 3 ? '★★★ 3× JACKPOT' : '★★ 2× BONUS';
+        ctx.strokeText(label, 0, 0);
+        ctx.fillStyle = tier === 3 ? '#ffe066' : '#e0aaff';
+        ctx.fillText(label, 0, 0);
+        ctx.restore();
+      }
+    }
+
     // 1c. Opening-only hints (first 5 seconds) for Breakable Mystery Boxes & Pushable Table/Sofa Props
     if (hintAlpha > 0) {
       if (!this.hasBrokenBoxOnce) {
@@ -3148,7 +3172,7 @@ export class Overlay2DHud {
     if (engine.arena.waterpark) {
       const school = engine.fishSchool;
       if (!school || school.phase === 'cooldown') return;
-      const schoolZ = getWaterElevation(engine.arena, school.pos);
+      const schoolZ = getWaterElevation(engine.arena, school.pos, engine.whirlpoolState);
       if (school.phase === 'warning') {
         const topScreen = cameraRig.projectWorldToScreen(school.pos.x, schoolZ + 42, school.pos.y, cw, ch);
         ctx.save();

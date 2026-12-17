@@ -301,6 +301,7 @@ const THEMES: Record<string, ArenaTheme> = {
   backyard: BACKYARD_THEME,
   'snow-backyard': SNOW_BACKYARD_THEME,
   waterpark: WATERPARK_THEME,
+  whirlpool: WATERPARK_THEME,
   treehouse: TREEHOUSE_THEME,
 };
 

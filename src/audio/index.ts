@@ -38,6 +38,7 @@ const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: st
   backyard: { surface: 'grass', music: 'backyard', ambience: 'backyard' },
   'snow-backyard': { surface: 'snow', music: 'snow-backyard', ambience: 'snow-backyard' },
   waterpark: { surface: 'planks', music: 'waterpark', ambience: 'waterpark' },
+  whirlpool: { surface: 'planks', music: 'waterpark', ambience: 'waterpark' },
   treehouse: { surface: 'planks', music: 'treehouse', ambience: 'treehouse' },
 };
 const FALLBACK_MUSIC = 'living-room';
@@ -603,7 +604,7 @@ export class SoundEffects implements SoundHooks {
       this.playOr('sfx/bath/water-power', { x: ev.x, volume: 0.88 }, synth.powerSplash);
       return;
     }
-    if (this.arenaId === 'bathroom' || this.arenaId === 'waterpark') {
+    if (this.arenaId === 'bathroom' || this.arenaId === 'waterpark' || this.arenaId === 'whirlpool') {
       this.playOr('sfx/bath/water-shot', { x: ev.x, volume: 0.78 }, synth.splash);
       return;
     }
@@ -650,7 +651,7 @@ export class SoundEffects implements SoundHooks {
       this.duck(3, 0.2);
     } else if (cause === 'dish' || cause === 'can') {
       // Impact sound (ceramic break or metallic can bonk) is played once by the item's impact.
-    } else if (cause === 'spring' && (this.arenaId === 'bathroom' || this.arenaId === 'waterpark')) {
+    } else if (cause === 'spring' && (this.arenaId === 'bathroom' || this.arenaId === 'waterpark' || this.arenaId === 'whirlpool')) {
       this.playOr('sfx/combat/balloon-burst', { x: ev.x, volume: 0.48, rate: 1.45 }, synth.splash);
     } else if (cause === 'spring' && this.arenaId === 'snow-backyard') {
       this.playOr('sfx/snow/splat', { x: ev.x, volume: 0.78 }, synth.snowballSplat);

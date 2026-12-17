@@ -2240,6 +2240,7 @@ export class FrontEnd {
         ? (() => {
             const wp = arena.waterpark!;
             const pool = wp.waterfallPool;
+            const wh = wp.whirlpool;
             const docksSvg = wp.docks
               .map(
                 (d) =>
@@ -2258,9 +2259,27 @@ export class FrontEnd {
                 );
               })
               .join('');
-            const poolSvg =
-              `<rect x="${pool.x}" y="${pool.y}" width="${pool.w}" height="${pool.h}" rx="20" fill="#18a8c7" stroke="#9b9182" stroke-width="12"/>` +
-              `<line x1="${pool.x + 14}" y1="${pool.dropEdgeY}" x2="${pool.x + pool.w - 14}" y2="${pool.dropEdgeY}" stroke="#ffffff" stroke-width="18" stroke-dasharray="28 16" stroke-linecap="round"/>`;
+            const poolSvg = pool
+              ? `<rect x="${pool.x}" y="${pool.y}" width="${pool.w}" height="${pool.h}" rx="20" fill="#18a8c7" stroke="#9b9182" stroke-width="12"/>` +
+                `<line x1="${pool.x + 14}" y1="${pool.dropEdgeY}" x2="${pool.x + pool.w - 14}" y2="${pool.dropEdgeY}" stroke="#ffffff" stroke-width="18" stroke-dasharray="28 16" stroke-linecap="round"/>`
+              : '';
+            const whirlpoolSvg = wh
+              ? (() => {
+                  const ducks = Array.from({ length: wh.duckCount }, (_, i) => {
+                    const a = -Math.PI * 0.5 + (i / wh.duckCount) * Math.PI * 2;
+                    const dx = wh.center.x + Math.cos(a) * wh.midRadius;
+                    const dy = wh.center.y + Math.sin(a) * wh.midRadius;
+                    return `<circle cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="${wh.duckRadius}" fill="#ffd60a" stroke="#ff6b2b" stroke-width="10"/>`;
+                  }).join('');
+                  return (
+                    `<circle cx="${wh.center.x}" cy="${wh.center.y}" r="${wh.outerRadius}" fill="#1496c2" fill-opacity="0.52" stroke="#baf7ff" stroke-width="10" stroke-dasharray="36 22"/>` +
+                    `<circle cx="${wh.center.x}" cy="${wh.center.y}" r="${wh.midRadius}" fill="#0c6da0" fill-opacity="0.45" stroke="#e0fbff" stroke-width="8" stroke-dasharray="28 24"/>` +
+                    `<circle cx="${wh.center.x}" cy="${wh.center.y}" r="${wh.innerRadius}" fill="#074473" fill-opacity="0.72" stroke="#67e8f9" stroke-width="10"/>` +
+                    `<circle cx="${wh.center.x}" cy="${wh.center.y}" r="${wh.eyeRadius}" fill="#032240" stroke="#ffffff" stroke-width="12"/>` +
+                    ducks
+                  );
+                })()
+              : '';
             const rapidsSvg = wp.rapids
               .map((r) => {
                 const cy = r.y + r.h * 0.5;
@@ -2277,7 +2296,7 @@ export class FrontEnd {
                 );
               })
               .join('');
-            return docksSvg + rapidsSvg + rampsSvg + poolSvg;
+            return docksSvg + whirlpoolSvg + rapidsSvg + rampsSvg + poolSvg;
           })()
         : '';
       const backyardDeck = arena.backyard

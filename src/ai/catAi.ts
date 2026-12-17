@@ -3262,7 +3262,7 @@ export class CatAiBrain {
     const school = engine.fishSchool;
     const schoolActive = Boolean(school && school.phase === 'active' && school.amount > 0.5);
     const inFishReach = (pos: Vec2, baseReach: number): boolean => {
-      if (Math.abs(kayak.z - getWaterElevation(engine.arena, pos)) > 32) return false;
+      if (Math.abs(kayak.z - getWaterElevation(engine.arena, pos, engine.whirlpoolState)) > 32) return false;
       const reach = baseReach + WATERPARK.fish.pawExtraReach;
       return kayakHullClosestPoint(kayak, pos).dist <= reach || dist(me.pos, pos) <= reach;
     };
@@ -3291,8 +3291,10 @@ export class CatAiBrain {
       targetEnemy.pos.x - kayak.pos.x
     );
 
-    const pool = wpCfg.waterfallPool;
-    const halfArc = getKayakGunHalfArc(kayak);
+      const pool = wpCfg.waterfallPool;
+      const whCfg = wpCfg.whirlpool;
+      const whState = engine.whirlpoolState;
+      const halfArc = getKayakGunHalfArc(kayak);
 
     // Helper: compute Water Gun aim & fire controls (used by Tandem Gunner AND Plan A Solo Captain!)
     const computeGunAction = (): {
@@ -3310,12 +3312,12 @@ export class CatAiBrain {
       // Difficult AI trick-shot: detonate a Sea Mine right next to an enemy kayak!
       if (prof.trickBombEnabled) {
         for (const b of engine.bombs) {
-          const bz = getWaterElevation(engine.arena, b.pos);
+          const bz = getWaterElevation(engine.arena, b.pos, whState);
           const dMine = dist(muzzle, b.pos);
           if (dMine > WATERPARK.gun.power.range) continue;
           const angM = Math.atan2(b.pos.y - muzzle.y, b.pos.x - muzzle.x);
           if (!isAngleInGunArc(kayak.angle, angM, -0.05, halfArc)) continue;
-          if (waterParkShotBlocked(engine.arena, muzzle, b.pos, originZ, bz + 10)) continue;
+          if (waterParkShotBlocked(engine.arena, muzzle, b.pos, originZ, bz + 10, whState?.ducks)) continue;
           const hurtsEnemy = engine.players.some(
             (e) =>
               engine.areEnemies(me, e) &&
@@ -3350,7 +3352,7 @@ export class CatAiBrain {
           if (d > WATERPARK.gun.power.range + 40) continue;
           const ang = Math.atan2(pt.y - muzzle.y, pt.x - muzzle.x);
           if (!isAngleInGunArc(kayak.angle, ang, -0.02, halfArc)) continue;
-          if (waterParkShotBlocked(engine.arena, muzzle, pt, originZ, cand.z + 10)) continue;
+          if (waterParkShotBlocked(engine.arena, muzzle, pt, originZ, cand.z + 10, whState?.ducks)) continue;
           if (d < bestScore) {
             bestScore = d;
             aimTargetPos = pt;
@@ -3363,12 +3365,12 @@ export class CatAiBrain {
 
       if (!aimTargetPos && prof.seekBoxesAndProps) {
         for (const bx of engine.boxes) {
-          const bxz = getWaterElevation(engine.arena, bx.pos);
+          const bxz = getWaterElevation(engine.arena, bx.pos, whState);
           const d = dist(muzzle, bx.pos);
           if (d > WATERPARK.gun.range) continue;
           const ang = Math.atan2(bx.pos.y - muzzle.y, bx.pos.x - muzzle.x);
           if (!isAngleInGunArc(kayak.angle, ang, -0.04, halfArc)) continue;
-          if (waterParkShotBlocked(engine.arena, muzzle, bx.pos, originZ, bxz + 10)) continue;
+          if (waterParkShotBlocked(engine.arena, muzzle, bx.pos, originZ, bxz + 10, whState?.ducks)) continue;
           aimTargetPos = bx.pos;
           targetDist = d;
           break;
@@ -3462,14 +3464,16 @@ export class CatAiBrain {
         }
       }
 
-      // Check for nearby floating Supply Crate
+      // Check for nearby floating Supply Crate (prioritizing high-stakes Tier 2 / Tier 3 Whirlpool Blind Boxes!)
       let crateGoal: Vec2 | null = null;
       if (!oobNow && !foodGoal && prof.seekBoxesAndProps && engine.boxes.length > 0) {
-        let bestCd = 310;
+        let bestCd = whCfg ? 520 : 310;
         for (const bx of engine.boxes) {
-          const d = dist(kayak.pos, bx.pos);
-          if (d < bestCd) {
-            bestCd = d;
+          const tier = bx.rewardTier ?? 1;
+          const tierBonus = tier === 3 ? (whState?.warningActive ? 280 : 190) : tier === 2 ? 110 : 0;
+          const score = dist(kayak.pos, bx.pos) - tierBonus;
+          if (score < bestCd) {
+            bestCd = score;
             crateGoal = bx.pos;
           }
         }
@@ -3483,6 +3487,15 @@ export class CatAiBrain {
         goal = foodGoal;
       } else if (crateGoal) {
         goal = crateGoal;
+      } else if (kayak.gunWater <= 1 && whCfg && whState) {
+        // Low water on Whirlpool Park: carve smoothly along the mid-ring orbit with the current to supercharge the pump!
+        const curAng = Math.atan2(kayak.pos.y - whCfg.center.y, kayak.pos.x - whCfg.center.x);
+        const leadAng = curAng + whState.direction * 0.58;
+        const orbR = whCfg.midRadius + 55;
+        goal = {
+          x: whCfg.center.x + Math.cos(leadAng) * orbR,
+          y: whCfg.center.y + Math.sin(leadAng) * orbR,
+        };
       } else if (kayak.gunWater <= 1 && kayak.z < 20 && wpCfg.rapids.length > 0) {
         // Low water: carve into the nearest express rapid to supercharge the pump!
         const nearestRapid = wpCfg.rapids[kayak.pos.y < engine.arena.height * 0.78 ? 0 : 1] ?? wpCfg.rapids[0];
@@ -3510,23 +3523,25 @@ export class CatAiBrain {
 
       // Waterfall Ramp Routing: if our goal sits on the Upper Waterfall Pool while we're in the lower lagoon,
       // route smoothly through the nearest Anti-Gravity Upward Rapid Ramp!
-      const goalZ = getWaterElevation(engine.arena, goal);
-      if (goalZ >= pool.elevation * 0.55 && kayak.z < pool.elevation * 0.52 && !kayak.onRamp) {
-        const leftRamp = wpCfg.ramps[0];
-        const rightRamp = wpCfg.ramps[1];
-        const leftEntry = { x: leftRamp.x - 40, y: leftRamp.y + leftRamp.h * 0.5 };
-        const rightEntry = { x: rightRamp.x + rightRamp.w + 40, y: rightRamp.y + rightRamp.h * 0.5 };
-        const useLeft = dist(kayak.pos, leftEntry) <= dist(kayak.pos, rightEntry);
-        const ramp = useLeft ? leftRamp : rightRamp;
-        const entry = useLeft ? leftEntry : rightEntry;
-        if (dist(kayak.pos, entry) > 75) {
-          goal = entry;
-        } else {
-          goal = { x: pool.x + pool.w * 0.5, y: ramp.y + ramp.h * 0.5 };
+      const goalZ = getWaterElevation(engine.arena, goal, whState);
+      if (pool && wpCfg.ramps.length >= 2) {
+        if (goalZ >= pool.elevation * 0.55 && kayak.z < pool.elevation * 0.52 && !kayak.onRamp) {
+          const leftRamp = wpCfg.ramps[0];
+          const rightRamp = wpCfg.ramps[1];
+          const leftEntry = { x: leftRamp.x - 40, y: leftRamp.y + leftRamp.h * 0.5 };
+          const rightEntry = { x: rightRamp.x + rightRamp.w + 40, y: rightRamp.y + rightRamp.h * 0.5 };
+          const useLeft = dist(kayak.pos, leftEntry) <= dist(kayak.pos, rightEntry);
+          const ramp = useLeft ? leftRamp : rightRamp;
+          const entry = useLeft ? leftEntry : rightEntry;
+          if (dist(kayak.pos, entry) > 75) {
+            goal = entry;
+          } else {
+            goal = { x: pool.x + pool.w * 0.5, y: ramp.y + ramp.h * 0.5 };
+          }
+        } else if (kayak.onRamp) {
+          // Already inside an anti-gravity upward rapid ramp -> steer straight up into the upper pool!
+          goal = { x: pool.x + pool.w * 0.5, y: pool.y + pool.h * 0.5 };
         }
-      } else if (kayak.onRamp) {
-        // Already inside an anti-gravity upward rapid ramp -> steer straight up into the upper pool!
-        goal = { x: pool.x + pool.w * 0.5, y: pool.y + pool.h * 0.5 };
       }
 
       let desX = goal.x - kayak.pos.x;
@@ -3535,11 +3550,12 @@ export class CatAiBrain {
       desX /= desLen;
       desY /= desLen;
 
-      // Smooth repulsion from sea mines, breakwaters, buoys, docks, one-way waterfall cliff & outer buoy lines!
+      // Smooth repulsion from sea mines, breakwaters, buoys, docks, orbiting ducks, whirlpool eye & outer buoy lines!
       let repX = 0;
       let repY = 0;
+      let vortexEscapeUrgent = false;
       for (const b of engine.bombs) {
-        if (Math.abs(getWaterElevation(engine.arena, b.pos) - kayak.z) > 30) continue;
+        if (Math.abs(getWaterElevation(engine.arena, b.pos, whState) - kayak.z) > 30) continue;
         const dx = kayak.pos.x - b.pos.x;
         const dy = kayak.pos.y - b.pos.y;
         const d = Math.hypot(dx, dy);
@@ -3581,8 +3597,45 @@ export class CatAiBrain {
           }
         }
       }
+      // Whirlpool Eye Avoidance & Orbiting Giant Rubber Duck Weaving!
+      if (whCfg && whState) {
+        const dxC = kayak.pos.x - whCfg.center.x;
+        const dyC = kayak.pos.y - whCfg.center.y;
+        const dC = Math.hypot(dxC, dyC);
+        const dangerR = whCfg.eyeRadius + 115;
+        if (dC > 1 && dC < dangerR && whState.flowStrength > 0.25) {
+          const w = ((dangerR - dC) / dangerR) * (2.8 + whState.flowStrength * 1.4);
+          const rx = dxC / dC;
+          const ry = dyC / dC;
+          // Blend outward + flow-aligned tangential peel so AI slingshots cleanly out of the throat!
+          const tx = -ry * whState.direction;
+          const ty = rx * whState.direction;
+          repX += (rx * 0.85 + tx * 0.52) * w;
+          repY += (ry * 0.85 + ty * 0.52) * w;
+          if (dC < whCfg.eyeRadius + 55 && kayak.vortexImmunityTimer <= 0) {
+            vortexEscapeUrgent = true;
+          }
+        }
+        for (const dk of whState.ducks) {
+          // Predict duck position slightly ahead along its orbital arc
+          const predAng = dk.orbitAngle + whCfg.duckAngularSpeed * whState.flowSigned * 0.35;
+          const px = whCfg.center.x + Math.cos(predAng) * dk.orbitRadius;
+          const py = whCfg.center.y + Math.sin(predAng) * dk.orbitRadius;
+          const rad = dk.radius + 88;
+          const dx = kayak.pos.x - px;
+          const dy = kayak.pos.y - py;
+          const d = Math.hypot(dx, dy);
+          if (d > 1 && d < rad) {
+            const w = ((rad - d) / rad) * 2.1;
+            const nx = dx / d;
+            const ny = dy / d;
+            repX += (nx - ny * this.strafeSign * 0.55) * w;
+            repY += (ny + nx * this.strafeSign * 0.55) * w;
+          }
+        }
+      }
       // Low boat repulsion from the one-way waterfall cliff face so AI doesn't bump head-first into the waterfall!
-      if (kayak.z < pool.elevation * 0.5 && !kayak.onRamp) {
+      if (pool && kayak.z < pool.elevation * 0.5 && !kayak.onRamp) {
         const cx = Math.max(pool.x, Math.min(kayak.pos.x, pool.x + pool.w));
         const cy = Math.max(pool.y, Math.min(kayak.pos.y, pool.dropEdgeY));
         const dx = kayak.pos.x - cx;
@@ -3622,9 +3675,8 @@ export class CatAiBrain {
       const shouldDash =
         me.dashCooldownTimer <= 0 &&
         this.dashPaceTimer <= 0 &&
-        me.energy > 55 &&
-        desLen > 210 &&
-        Math.hypot(repX, repY) < 0.4;
+        me.energy > 35 &&
+        (vortexEscapeUrgent || (me.energy > 55 && desLen > 210 && Math.hypot(repX, repY) < 0.4));
 
       // Close-range Paddle Bash when a rival boat or mine is hugging our hull!
       const closeMine = engine.bombs.some(

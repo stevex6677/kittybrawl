@@ -18,14 +18,17 @@ import {
   clampCatToDock,
   clampGunRelAngle,
   createInitialFishSchool,
+  createInitialWhirlpoolState,
   createKayaksForArena,
   distributeBoatEnergy,
+  evaluateWhirlpoolSurface,
   getDockDisembarkPos,
   getDockForPos,
   getKayakGunHalfArc,
   getNearestBoardableKayak,
   getNearestDockForKayak,
   getWaterElevation,
+  getWhirlpoolRewardTier,
   isAngleInGunArc,
   isInWaterfallPool,
   isOnDock,
@@ -36,9 +39,12 @@ import {
   kayakGunMuzzleWorldPos,
   kayakHullClosestPoint,
   kayakSeatWorldPos,
+  resolveKayakDuckCollisions,
   resolveKayakEnvironmentCollisions,
   resolveKayakKayakCollisions,
   sampleWaterCurrent,
+  stepWhirlpoolState,
+  triggerDuckSquash,
   WATERPARK,
   waterParkGunCharge,
   waterParkPlayerState,
@@ -47,6 +53,7 @@ import {
   type KayakEntity,
   type WaterFishEntity,
   type WaterSplashEvent,
+  type WhirlpoolRuntimeState,
 } from './waterpark';
 import {
   TREEHOUSE,
@@ -706,6 +713,7 @@ export class GameEngine {
   public kayaks: KayakEntity[] = [];
   public waterFish: WaterFishEntity[] = [];
   public fishSchool: FishSchoolEntity | null = null;
+  public whirlpoolState: WhirlpoolRuntimeState | null = null;
   public waterSplashes: WaterSplashEvent[] = [];
   public seesaws: SeesawEntity[] = [];
   public boxes: BreakableBoxEntity[] = [];
@@ -1546,6 +1554,7 @@ export class GameEngine {
           Math.max(40, this.config.feederMaxFood)
         )
       : null;
+    this.whirlpoolState = createInitialWhirlpoolState(this.arena);
     this.waterFishRefillTimer = WATERPARK.fish.surfaceRefillInterval;
     this.seesaws = createSeesawsForArena(this.arena);
     this.feederPourParticleTimer = 0;
@@ -1639,15 +1648,17 @@ export class GameEngine {
     } else {
       this.restockTreats(true);
     }
-    // Spawn initial breakable floor boxes (or floating supply crates on Water Park) & pushable furniture props
-    const maxBoxesCap = this.arena.waterpark
-      ? Math.min(
-          this.config.maxBreakableBoxes,
-          this.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall
-        )
-      : this.config.maxBreakableBoxes;
+    // Spawn initial breakable floor boxes (or tiered floating mystery blind boxes on Whirlpool Park!)
+    const maxBoxesCap = this.arena.waterpark?.whirlpool
+      ? Math.min(this.config.maxBreakableBoxes + 1, this.arena.size === 'large' ? 5 : 4)
+      : this.arena.waterpark
+        ? Math.min(
+            this.config.maxBreakableBoxes,
+            this.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall
+          )
+        : this.config.maxBreakableBoxes;
     const initialBoxCount = Math.min(
-      this.furnitureSurfaces.length > 0 ? 1 : 2,
+      this.arena.waterpark?.whirlpool ? 3 : this.furnitureSurfaces.length > 0 ? 1 : 2,
       maxBoxesCap
     );
     for (let i = 0; i < initialBoxCount; i++) {
@@ -2583,7 +2594,7 @@ export class GameEngine {
                 };
                 p.z = Math.max(p.z, boat.z + WATERPARK.kayak.seatZ + 4);
                 p.vz = 195;
-                p.groundZ = getWaterElevation(this.arena, p.pos);
+                p.groundZ = getWaterElevation(this.arena, p.pos, this.whirlpoolState);
               }
               wp.kayakId = null;
               wp.seat = null;
@@ -9857,7 +9868,7 @@ export class GameEngine {
     this.spawnBurstParticles(blastPos, '#ffd166', 18, 260, dart.z + 4);
     this.spawnBurstParticles(blastPos, '#fff3c4', 10, 200, dart.z + 6);
     if (dart.waterParkJet) {
-      const z = this.arena.waterpark ? getWaterElevation(this.arena, blastPos) : 0;
+      const z = this.arena.waterpark ? getWaterElevation(this.arena, blastPos, this.whirlpoolState) : 0;
       this.spawnWaterSplash(blastPos, 54, 'jet-hit', z);
     }
 
@@ -10198,8 +10209,15 @@ export class GameEngine {
               dart.z < wpPool.elevation * 0.56 &&
               isInWaterfallPool(wpPool, dart.pos, hitR)
           );
-          if (this.collidesWithSolidObstacle(dart.pos, hitR) || hitWaterfallCliff) {
+          const hitDuck = this.whirlpoolState?.ducks.find(
+            (dk) => Math.hypot(dart.pos.x - dk.pos.x, dart.pos.y - dk.pos.y) <= dk.radius + hitR
+          );
+          if (this.collidesWithSolidObstacle(dart.pos, hitR) || hitWaterfallCliff || hitDuck) {
             dart.alive = false;
+            if (hitDuck) {
+              triggerDuckSquash(hitDuck, dart.powerShot || dart.megaShot ? 1.45 : 0.72);
+              this.sounds.onKayakBump?.(this.soundAt(dart.pos), dart.powerShot || dart.megaShot ? 180 : 110);
+            }
             if (dart.megaShot) {
               this.detonateMegaShot(dart);
             } else {
@@ -10243,6 +10261,8 @@ export class GameEngine {
 
             let primaryId: PlayerId | null = null;
             if (hasEnemy) {
+              k.lastHitBy = dart.ownerId;
+              k.lastHitTime = this.simTime;
               const enemyCrew = occIds
                 .map((id) => this.players[id])
                 .filter((q): q is PlayerState => Boolean(q && q.hp > 0 && this.areEnemyIds(dart.ownerId, q.id)));
@@ -10539,7 +10559,7 @@ export class GameEngine {
     const triggeredIds: number[] = [];
     for (const bomb of this.bombs) {
       if (this.arena.waterpark) {
-        const bombZ = getWaterElevation(this.arena, bomb.pos);
+        const bombZ = getWaterElevation(this.arena, bomb.pos, this.whirlpoolState);
         let hit = false;
         for (const k of this.kayaks) {
           if (k.driverId === null && k.gunnerId === null) continue;
@@ -10588,7 +10608,7 @@ export class GameEngine {
     this.spawnBurstParticles(bomb.pos, '#ffffff', 14, 200);
 
     if (this.arena.waterpark) {
-      const bombZ = getWaterElevation(this.arena, bomb.pos);
+      const bombZ = getWaterElevation(this.arena, bomb.pos, this.whirlpoolState);
       this.spawnWaterSplash(bomb.pos, blastRadius + 24, 'mine', bombZ);
       this.sounds.onWaterSplash?.(this.soundAt(bomb.pos), true);
       // Apply explosive rigid-body push + torque to every kayak in blast range, and damage crew!
@@ -10979,15 +10999,23 @@ export class GameEngine {
 
   private updateBreakableBoxes(dt: number): void {
     const rawMax = Math.max(0, Math.round(this.config.maxBreakableBoxes));
-    const maxBoxes = this.arena.waterpark
-      ? Math.min(rawMax, this.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall)
-      : rawMax;
+    const maxBoxes = this.arena.waterpark?.whirlpool
+      ? rawMax > 0
+        ? Math.min(rawMax + 1, this.arena.size === 'large' ? 5 : 4)
+        : 0
+      : this.arena.waterpark
+        ? Math.min(rawMax, this.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall)
+        : rawMax;
     if (maxBoxes > 0) {
       this.boxSpawnTimer -= dt;
       if (this.boxSpawnTimer <= 0) {
         this.boxSpawnTimer = Math.max(
           2,
-          this.arena.waterpark ? WATERPARK.crates.spawnInterval : this.config.boxSpawnInterval
+          this.arena.waterpark?.whirlpool
+            ? 9.5
+            : this.arena.waterpark
+              ? WATERPARK.crates.spawnInterval
+              : this.config.boxSpawnInterval
         );
         if (this.boxes.length < maxBoxes) {
           this.trySpawnBreakableBox();
@@ -11012,17 +11040,58 @@ export class GameEngine {
       !this.boxes.some(
         (bx) => bx.pos.x < shower.x + shower.w && bx.pos.y < shower.y + shower.h
       );
-    for (let attempt = 0; attempt < 50; attempt++) {
-      const candidate: Vec2 =
-        tryShower && shower && attempt < 20
-          ? {
-              x: shower.x + showerClear + Math.random() * Math.max(0, shower.w - showerClear * 2),
-              y: shower.y + showerClear + Math.random() * Math.max(0, shower.h - showerClear * 2),
-            }
-          : {
-              x: pad + Math.random() * (this.arena.width - pad * 2),
-              y: pad + Math.random() * (this.arena.height - pad * 2),
-            };
+
+    // Whirlpool Park: high-stakes mystery blind boxes spawn closer to the dangerous vortex center for bigger loot!
+    const wh = this.arena.waterpark?.whirlpool;
+    let whTargetTier: 1 | 2 | 3 | null = null;
+    if (wh) {
+      const tier3Count = this.boxes.filter((b) => (b.rewardTier ?? 1) === 3).length;
+      const tier2Count = this.boxes.filter((b) => (b.rewardTier ?? 1) === 2).length;
+      if (tier3Count < 1) {
+        whTargetTier = 3;
+      } else if (tier2Count < 2) {
+        whTargetTier = 2;
+      } else {
+        const roll = Math.random();
+        whTargetTier = roll < 0.38 ? 3 : roll < 0.8 ? 2 : 1;
+      }
+    }
+
+    for (let attempt = 0; attempt < 55; attempt++) {
+      let candidate: Vec2;
+      if (tryShower && shower && attempt < 20) {
+        candidate = {
+          x: shower.x + showerClear + Math.random() * Math.max(0, shower.w - showerClear * 2),
+          y: shower.y + showerClear + Math.random() * Math.max(0, shower.h - showerClear * 2),
+        };
+      } else if (wh && whTargetTier !== null && attempt < 36) {
+        const ang = Math.random() * Math.PI * 2;
+        let minR: number;
+        let maxR: number;
+        if (whTargetTier === 3) {
+          // Dangerous steep inner throat right around the glowing vortex eye!
+          minR = wh.eyeRadius + 40;
+          maxR = Math.max(minR + 24, wh.innerRadius - 12);
+        } else if (whTargetTier === 2) {
+          // Swirling mid-funnel orbit band
+          minR = wh.innerRadius + 24;
+          maxR = Math.max(minR + 30, wh.midRadius + 22);
+        } else {
+          // Outer calm ring
+          minR = wh.midRadius + 45;
+          maxR = wh.outerRadius + 45;
+        }
+        const r = minR + Math.random() * (maxR - minR);
+        candidate = {
+          x: wh.center.x + Math.cos(ang) * r,
+          y: wh.center.y + Math.sin(ang) * r,
+        };
+      } else {
+        candidate = {
+          x: pad + Math.random() * (this.arena.width - pad * 2),
+          y: pad + Math.random() * (this.arena.height - pad * 2),
+        };
+      }
       if (outsideArena(this.arena, candidate, 36)) continue;
 
       const hitsObstacle = this.arena.obstacles.some((obs) =>
@@ -11056,18 +11125,28 @@ export class GameEngine {
       if (nearTome) continue;
       if (this.isNearFeeder(candidate, BOX_RADIUS + 46)) continue;
       if (this.arena.waterpark) {
-        if (!isOpenLakeSpot(this.arena, candidate, 48)) continue;
-        if (this.kayaks.some((k) => kayakHullClosestPoint(k, candidate).dist < 120)) continue;
+        const allowInner = Boolean(wh && whTargetTier === 3);
+        if (!isOpenLakeSpot(this.arena, candidate, 44, true, allowInner)) continue;
+        if (this.kayaks.some((k) => kayakHullClosestPoint(k, candidate).dist < 110)) continue;
         if (this.waterFish.some((f) => Math.hypot(f.pos.x - candidate.x, f.pos.y - candidate.y) < 70)) continue;
+        if (
+          this.whirlpoolState?.ducks.some(
+            (dk) => Math.hypot(dk.pos.x - candidate.x, dk.pos.y - candidate.y) < dk.radius + BOX_RADIUS + 24
+          )
+        ) {
+          continue;
+        }
       }
 
+      const rewardTier = wh ? getWhirlpoolRewardTier(this.arena, candidate) : undefined;
       const box: BreakableBoxEntity = {
         id: this.nextEntityId++,
         pos: candidate,
-        radius: BOX_RADIUS,
+        radius: rewardTier === 3 ? BOX_RADIUS + 5 : rewardTier === 2 ? BOX_RADIUS + 2 : BOX_RADIUS,
         angle: (Math.random() - 0.5) * 0.55,
         spawnAnimTimer: 0.3,
         pulsePhase: Math.random() * Math.PI * 2,
+        rewardTier,
       };
       this.boxes.push(box);
       return box;
@@ -11098,23 +11177,71 @@ export class GameEngine {
     if (idx === -1) return;
     this.boxes.splice(idx, 1);
 
-    this.sounds.onBoxBreak?.(this.soundAt(box.pos, attacker));
-    this.spawnBurstParticles(box.pos, '#d4a373', 14, 210, 12);
-    this.spawnBurstParticles(box.pos, '#ffd166', 10, 180, 14);
-    this.spawnBurstParticles(box.pos, '#c77dff', 8, 160, 14);
+    const tier = box.rewardTier ?? 1;
+    const zPos = this.arena.waterpark ? getWaterElevation(this.arena, box.pos, this.whirlpoolState) + 12 : 12;
 
-    const grantedBuff = this.tryGrantPropBuff(attacker);
+    this.sounds.onBoxBreak?.(this.soundAt(box.pos, attacker));
+    if (tier === 3) {
+      // Jackpot Golden Abyss Blind Box celebration burst!
+      this.spawnBurstParticles(box.pos, '#ffe066', 24, 290, zPos + 4);
+      this.spawnBurstParticles(box.pos, '#ffffff', 18, 240, zPos + 6);
+      this.spawnBurstParticles(box.pos, '#38e8ff', 14, 210, zPos + 2);
+      this.sounds.onWaterReady?.(this.soundAt(box.pos, attacker));
+    } else if (tier === 2) {
+      // Rare Amethyst Mid-Funnel Blind Box burst!
+      this.spawnBurstParticles(box.pos, '#c77dff', 18, 250, zPos + 4);
+      this.spawnBurstParticles(box.pos, '#67e8f9', 14, 210, zPos + 2);
+      this.spawnBurstParticles(box.pos, '#ffd166', 10, 180, zPos + 2);
+    } else {
+      this.spawnBurstParticles(box.pos, '#d4a373', 14, 210, zPos);
+      this.spawnBurstParticles(box.pos, '#ffd166', 10, 180, zPos + 2);
+      this.spawnBurstParticles(box.pos, '#c77dff', 8, 160, zPos + 2);
+    }
+
+    let grantedBuff: CatBuffKind | null = null;
+    if (tier >= 2 && attacker && attacker.hp > 0) {
+      // Higher-risk Whirlpool Blind Boxes GUARANTEE multiple distinct buffs (+ shared boat Energy & water refill)!
+      const pool: CatBuffKind[] = ['zoomies', 'nine-lives', 'healing-pack', 'mega-shot'];
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      const rewardCount = tier === 3 ? 3 : 2;
+      for (let i = 0; i < rewardCount; i++) {
+        this.grantTomeBuff(attacker.id, pool[i]);
+      }
+      grantedBuff = pool[0];
+
+      // Bonus shared Energy + instant water refill for diving deep into the whirlpool!
+      const bonusEnergy = tier === 3 ? 35 : 20;
+      const boat =
+        attacker.waterpark && attacker.waterpark.kayakId !== null
+          ? this.kayaks.find((k) => k.id === attacker.waterpark!.kayakId)
+          : null;
+      if (boat) {
+        distributeBoatEnergy(boat, this.players, bonusEnergy * 2, bonusEnergy * 2);
+        if (tier === 3) {
+          boat.gunWater = WATERPARK.gun.capacity;
+          boat.gunWaterRefill = 0;
+          boat.gunRefillDelay = 0;
+        }
+      } else {
+        attacker.energy = Math.min(attacker.maxEnergy, attacker.energy + bonusEnergy);
+      }
+    } else {
+      grantedBuff = this.tryGrantPropBuff(attacker);
+    }
 
     this.propBreakEvents.push({
       id: this.nextEntityId++,
       kind: 'box',
       pos: { x: box.pos.x, y: box.pos.y },
-      z: 14,
+      z: zPos + 2,
       droppedTome: grantedBuff !== null,
       grantedBuff,
       playerId: attacker?.id,
       timer: 0,
-      duration: 0.55,
+      duration: tier >= 2 ? 0.72 : 0.55,
     });
   }
 
@@ -11703,7 +11830,7 @@ export class GameEngine {
             : kind === 'jet-hit'
               ? 0.42
               : 0.36;
-    const surfZ = z !== undefined ? z : this.arena.waterpark ? getWaterElevation(this.arena, pos) : 0;
+    const surfZ = z !== undefined ? z : this.arena.waterpark ? getWaterElevation(this.arena, pos, this.whirlpoolState) : 0;
     this.waterSplashes.push({
       id: this.nextEntityId++,
       pos: { x: pos.x, y: pos.y },
@@ -11739,7 +11866,7 @@ export class GameEngine {
     const wp = p.waterpark;
     if (!wp || !wp.fellInWater) return;
     wp.fallTimer += dt;
-    const waterZ = this.arena.waterpark ? getWaterElevation(this.arena, p.pos) : 0;
+    const waterZ = this.arena.waterpark ? getWaterElevation(this.arena, p.pos, this.whirlpoolState) : 0;
     if (!wp.fallSplashed) {
       p.pos.x += wp.fallVel.x * dt;
       p.pos.y += wp.fallVel.y * dt;
@@ -11945,6 +12072,8 @@ export class GameEngine {
       );
       this.spawnWaterSplash(cp.point, 34, 'jet-hit', other.z);
       for (const foe of enemyCrew) {
+        other.lastHitBy = p.id;
+        other.lastHitTime = this.simTime;
         this.damagePlayer(foe, kCfg.paddleBashDamage * statScale, 0, 0, 'melee', p);
         if (foe.waterpark && foe.hp <= 0) foe.waterpark.killedBy = p.id;
       }
@@ -11952,7 +12081,7 @@ export class GameEngine {
 
     // Bat nearby floating Sea Mines safely away along the outward wave!
     for (const bomb of this.bombs) {
-      const bz = getWaterElevation(this.arena, bomb.pos);
+      const bz = getWaterElevation(this.arena, bomb.pos, this.whirlpoolState);
       if (Math.abs(bz - kayak.z) > 36) continue;
       const dx = bomb.pos.x - kayak.pos.x;
       const dy = bomb.pos.y - kayak.pos.y;
@@ -11994,7 +12123,9 @@ export class GameEngine {
       kayak.gunRefillDelay = cfg.refillPause;
     }
 
-    const fromHighGround = kayak.z >= WATERPARK.waterfall.elevation * 0.55;
+    const fromHighGround = Boolean(
+      this.arena.waterpark?.waterfallPool && kayak.z >= WATERPARK.waterfall.elevation * 0.55
+    );
     const hgRangeMult = fromHighGround ? WATERPARK.waterfall.highGroundRangeMult : 1;
     const hgImpMult = fromHighGround ? WATERPARK.waterfall.highGroundImpulseMult : 1;
 
@@ -12033,7 +12164,7 @@ export class GameEngine {
       const ang = Math.atan2(dy, dx);
       if (!isAngleInGunArc(kayak.angle, ang, 0, halfArc)) continue;
       const candZ = cand.z + 10;
-      if (waterParkShotBlocked(this.arena, muzzle, cand.pos, originZ, candZ)) continue;
+      if (waterParkShotBlocked(this.arena, muzzle, cand.pos, originZ, candZ, this.whirlpoolState?.ducks)) continue;
       const diff = Math.abs(normalizeAngle(ang - shotAngle));
       if (diff < bestDiff) {
         bestDiff = diff;
@@ -12049,7 +12180,7 @@ export class GameEngine {
     } else if (fromHighGround) {
       // Shooting off the elevated waterfall terrace naturally arcs gently down toward the lower lagoon!
       const endPt = { x: muzzle.x + Math.cos(shotAngle) * range * 0.7, y: muzzle.y + Math.sin(shotAngle) * range * 0.7 };
-      const endWaterZ = getWaterElevation(this.arena, endPt);
+      const endWaterZ = getWaterElevation(this.arena, endPt, this.whirlpoolState);
       if (endWaterZ < kayak.z - 15) {
         targetZ = endWaterZ + WATERPARK.kayak.seatZ + 12;
         targetDistForZ = range * 0.65;
@@ -12133,7 +12264,10 @@ export class GameEngine {
     const mega = p.megaShotCharges > 0;
     const canPower = mega || kayak.gunWater >= WATERPARK.gun.power.cost;
     const charge = canPower ? waterParkGunCharge(p, kayak) : 0;
-    const hgMult = kayak.z >= WATERPARK.waterfall.elevation * 0.55 ? WATERPARK.waterfall.highGroundRangeMult : 1;
+    const hgMult =
+      this.arena.waterpark.waterfallPool && kayak.z >= WATERPARK.waterfall.elevation * 0.55
+        ? WATERPARK.waterfall.highGroundRangeMult
+        : 1;
     const range =
       (WATERPARK.gun.range + charge * (WATERPARK.gun.power.range - WATERPARK.gun.range)) *
       hgMult *
@@ -12143,13 +12277,17 @@ export class GameEngine {
     const rdx = Math.cos(gunAngle);
     const rdy = Math.sin(gunAngle);
     const wpPool = this.arena.waterpark.waterfallPool;
-    const lowShot = kayak.z < wpPool.elevation * 0.52;
+    const lowShot = Boolean(wpPool && kayak.z < wpPool.elevation * 0.52);
+    const ducks = this.whirlpoolState?.ducks;
     let len = range;
     let locked = false;
     const step = 10;
     for (let d = step; d <= range; d += step) {
       const probe = { x: origin.x + rdx * d, y: origin.y + rdy * d };
-      if (this.collidesWithSolidObstacle(probe, 6) || (lowShot && isInWaterfallPool(wpPool, probe, 4))) {
+      const hitDuck = Boolean(
+        ducks && ducks.some((dk) => Math.hypot(probe.x - dk.pos.x, probe.y - dk.pos.y) <= dk.radius + 5)
+      );
+      if (this.collidesWithSolidObstacle(probe, 6) || hitDuck || (lowShot && wpPool && isInWaterfallPool(wpPool, probe, 4))) {
         len = d;
         break;
       }
@@ -12611,6 +12749,93 @@ export class GameEngine {
     }
   }
 
+  private pickSafeWhirlpoolLaunchAngle(k: KayakEntity): number {
+    const wh = this.arena.waterpark?.whirlpool;
+    if (!wh) return k.angle;
+    const baseAngle = normalizeAngle(k.vortexCaptureAngle + (this.whirlpoolState?.direction ?? 1) * 0.65);
+    const landDist = Math.min(wh.outerRadius + 40, Math.max(wh.midRadius + 95, 470));
+    let bestAngle = baseAngle;
+    let bestScore = -Infinity;
+    for (let i = 0; i < 16; i++) {
+      const ang = normalizeAngle(baseAngle + (i / 16) * Math.PI * 2);
+      const landPt = {
+        x: wh.center.x + Math.cos(ang) * landDist,
+        y: wh.center.y + Math.sin(ang) * landDist,
+      };
+      if (!isOpenLakeSpot(this.arena, landPt, 62)) continue;
+      // Prefer angles close to the kayak's swirl tangent and away from ducks
+      const alignBonus = Math.cos(normalizeAngle(ang - baseAngle)) * 40;
+      const duckClear = this.whirlpoolState
+        ? Math.min(...this.whirlpoolState.ducks.map((d) => Math.hypot(landPt.x - d.pos.x, landPt.y - d.pos.y) - d.radius))
+        : 200;
+      const score = alignBonus + Math.min(180, duckClear);
+      if (score > bestScore) {
+        bestScore = score;
+        bestAngle = ang;
+      }
+    }
+    return bestAngle;
+  }
+
+  private driftWhirlpoolItems(dt: number): void {
+    const wh = this.arena.waterpark?.whirlpool;
+    const whState = this.whirlpoolState;
+    if (!wh || !whState || whState.flowStrength < 0.04) return;
+
+    const driftEntity = (pos: Vec2, pad: number, minBandR: number, maxBandR: number, allowInner: boolean) => {
+      const dx = pos.x - wh.center.x;
+      const dy = pos.y - wh.center.y;
+      const r = Math.hypot(dx, dy);
+      if (r < wh.eyeRadius + 24 || r > wh.outerRadius + 95) return;
+      const rx = dx / r;
+      const ry = dy / r;
+      const tx = -ry * whState.flowSigned;
+      const ty = rx * whState.flowSigned;
+      // Gently keep mines & tiered blind boxes orbiting in their signature risk-reward ring!
+      let radialCorrection = -4.0 * whState.flowStrength;
+      if (r < minBandR) radialCorrection = (minBandR - r) * 0.65;
+      else if (r > maxBandR) radialCorrection = -(r - maxBandR) * 0.35;
+      const innerBoost = allowInner ? 1.42 : 1.0;
+      const spd =
+        WATERPARK.whirlpool.itemDriftSpeed *
+        innerBoost *
+        (0.45 + 0.55 * (1 - Math.max(0, r - wh.midRadius) / 420));
+      const cand = {
+        x: pos.x + (tx * spd + rx * radialCorrection) * dt,
+        y: pos.y + (ty * spd + ry * radialCorrection) * dt,
+      };
+      const blockedByDuck = whState.ducks.some(
+        (dk) => Math.hypot(cand.x - dk.pos.x, cand.y - dk.pos.y) < dk.radius + pad + 8
+      );
+      if (!blockedByDuck && isOpenLakeSpot(this.arena, cand, pad, true, allowInner)) {
+        pos.x = cand.x;
+        pos.y = cand.y;
+      }
+    };
+
+    for (const bomb of this.bombs) {
+      driftEntity(bomb.pos, 26, wh.innerRadius + 28, wh.outerRadius + 40, false);
+    }
+    for (const box of this.boxes) {
+      const tier = box.rewardTier ?? 1;
+      if (tier === 3) {
+        // Tier 3 Jackpot Blind Boxes dance right along the thrilling steep inner vortex lip!
+        driftEntity(box.pos, 22, wh.eyeRadius + 38, wh.innerRadius - 12, true);
+      } else if (tier === 2) {
+        // Tier 2 Rare Blind Boxes orbit along the swirling mid-funnel!
+        driftEntity(box.pos, 24, wh.innerRadius + 22, wh.midRadius + 24, false);
+      } else {
+        driftEntity(box.pos, 24, wh.midRadius + 35, wh.outerRadius + 45, false);
+      }
+      // If a box gets pulled even closer to the danger zone, upgrade its tier dynamically!
+      const liveTier = getWhirlpoolRewardTier(this.arena, box.pos);
+      if (liveTier > tier) {
+        box.rewardTier = liveTier;
+        box.radius = liveTier === 3 ? BOX_RADIUS + 5 : BOX_RADIUS + 2;
+      }
+    }
+  }
+
   /**
    * True when an active Fish School or Surface Fish is within Paw-hold eating reach of `kayak`/`p`
    * AND at least one living crew member aboard the boat has Energy room to eat.
@@ -12623,7 +12848,7 @@ export class GameEngine {
     if (totalRoom < 0.1) return false;
 
     const inReach = (srcPos: Vec2, baseReach: number): boolean => {
-      const srcZ = getWaterElevation(this.arena, srcPos);
+      const srcZ = getWaterElevation(this.arena, srcPos, this.whirlpoolState);
       if (Math.abs(kayak.z - srcZ) > 34) return false;
       const reach = baseReach + WATERPARK.fish.pawExtraReach;
       return (
@@ -12650,6 +12875,21 @@ export class GameEngine {
     const wpCfg = this.arena.waterpark;
     if (!wpCfg) return;
     const pool = wpCfg.waterfallPool;
+    const whCfg = wpCfg.whirlpool;
+    const whState = this.whirlpoolState;
+
+    if (whCfg && whState) {
+      const { warningStarted, reversed } = stepWhirlpoolState(this.arena, whState, dt);
+      if (warningStarted) {
+        this.sounds.onWaterReady?.(this.soundAt(whCfg.center));
+      }
+      if (reversed) {
+        const cz = getWaterElevation(this.arena, whCfg.center, whState);
+        this.spawnWaterSplash(whCfg.center, whCfg.innerRadius * 0.85, 'waterfall', cz);
+        this.sounds.onWaterSplash?.(this.soundAt(whCfg.center), false);
+      }
+      this.driftWhirlpoolItems(dt);
+    }
 
     for (const k of this.kayaks) {
       k.swapCooldown = Math.max(0, k.swapCooldown - dt);
@@ -12659,6 +12899,7 @@ export class GameEngine {
       k.dashTimer = Math.max(0, k.dashTimer - dt);
       k.plungeBoostTimer = Math.max(0, k.plungeBoostTimer - dt);
       k.paddleBashTimer = Math.max(0, k.paddleBashTimer - dt);
+      k.vortexImmunityTimer = Math.max(0, k.vortexImmunityTimer - dt);
       if (k.dashTimer <= 0) k.dashDirSign = 0;
 
       // Validate live occupants & keep Plan A solo captain normalized
@@ -12681,8 +12922,71 @@ export class GameEngine {
       const gunner = k.gunnerId !== null ? this.players[k.gunnerId] : null;
       k.team = driver?.team ?? gunner?.team ?? null;
 
-      // Sample water current (anti-gravity upward rapid ramps, upper pool drift & south express rapids)
-      const cur = sampleWaterCurrent(this.arena, k.pos, k.z);
+      // Active Whirlpool Eye Capture Swirl -> Crystal Geyser Eruption!
+      if (whCfg && whState && k.vortexCaptureTimer > 0) {
+        k.vortexCaptureTimer = Math.max(0, k.vortexCaptureTimer - dt);
+        const capDur = WATERPARK.whirlpool.captureDuration;
+        const progress = 1 - k.vortexCaptureTimer / Math.max(0.01, capDur);
+        const spinDir = whState.direction;
+        k.vortexCaptureAngle = normalizeAngle(k.vortexCaptureAngle + spinDir * (5.2 + progress * 4.5) * dt);
+        const spiralR = Math.max(8, whCfg.eyeRadius * 0.72 * (1 - progress * 0.86));
+        k.pos.x = whCfg.center.x + Math.cos(k.vortexCaptureAngle) * spiralR;
+        k.pos.y = whCfg.center.y + Math.sin(k.vortexCaptureAngle) * spiralR;
+        k.angle = normalizeAngle(k.vortexCaptureAngle + spinDir * Math.PI * 0.5);
+        k.vel.x = 0;
+        k.vel.y = 0;
+        k.angVel = spinDir * 4.8;
+        k.z = -whCfg.funnelDepth * (0.72 + progress * 0.36);
+        k.pitch = 0.42;
+        k.roll = spinDir * 0.36;
+        k.paddleMode = 'idle';
+        k.leftBladeDip = 0;
+        k.rightBladeDip = 0;
+        if (Math.random() < dt * 20) {
+          this.spawnBurstParticles(k.pos, '#e0fbff', 3, 140, k.z + 10);
+        }
+
+        if (k.vortexCaptureTimer <= 0) {
+          // GEYSER ERUPTION! Launch kayak skyward on a crystal water column!
+          whState.geyserTimer = WATERPARK.whirlpool.geyserDuration;
+          whState.geyserDuration = WATERPARK.whirlpool.geyserDuration;
+          k.vortexLaunchAngle = this.pickSafeWhirlpoolLaunchAngle(k);
+
+          const recentAttacker =
+            k.lastHitBy !== undefined && this.simTime - (k.lastHitTime ?? -99) <= 5.5
+              ? this.players[k.lastHitBy]
+              : undefined;
+          const crew = [driver, gunner].filter((c): c is PlayerState => Boolean(c && c.hp > 0));
+          for (const member of crew) {
+            const attacker =
+              recentAttacker && this.areEnemies(recentAttacker, member) ? recentAttacker : undefined;
+            this.damagePlayer(member, WATERPARK.whirlpool.geyserDamage, 0, 0, 'spring', attacker);
+            if (member.waterpark && member.hp <= 0 && attacker) {
+              member.waterpark.killedBy = attacker.id;
+            }
+          }
+
+          k.plungeTimer = 1.8;
+          k.z = -whCfg.funnelDepth * 0.35;
+          k.vz = WATERPARK.whirlpool.geyserVz;
+          k.vel.x = Math.cos(k.vortexLaunchAngle) * WATERPARK.whirlpool.geyserLaunchSpeed;
+          k.vel.y = Math.sin(k.vortexLaunchAngle) * WATERPARK.whirlpool.geyserLaunchSpeed;
+          k.angle = k.vortexLaunchAngle;
+          k.angVel = 0;
+          k.pitchVel = -3.8;
+          k.vortexImmunityTimer = WATERPARK.whirlpool.geyserImmunitySec;
+
+          this.spawnWaterSplash(whCfg.center, 118, 'geyser', -whCfg.funnelDepth * 0.4);
+          this.sounds.onWaterSplash?.(this.soundAt(whCfg.center), true);
+          this.spawnBurstParticles(whCfg.center, '#ffffff', 36, 360, 12);
+          this.spawnBurstParticles(whCfg.center, '#67e8f9', 30, 310, 18);
+          this.spawnBurstParticles(whCfg.center, '#bae6fd', 22, 260, 26);
+        }
+        continue;
+      }
+
+      // Sample water current (Whirlpool orbital vortex OR Waterfall ramps/rapids)
+      const cur = sampleWaterCurrent(this.arena, k.pos, k.z, whState);
       k.inRapid = cur.inRapid;
       k.onRamp = cur.onRamp;
 
@@ -12844,8 +13148,9 @@ export class GameEngine {
             if (k.emptyTimer >= delay) {
               k.returningHome = true;
               // If stranded on upper waterfall terrace, head straight south off the waterfall first!
-              const goalX = k.z >= pool.elevation * 0.55 ? k.pos.x : k.homePos.x;
-              const goalY = k.z >= pool.elevation * 0.55 ? pool.dropEdgeY + 120 : k.homePos.y;
+              const onHighPool = Boolean(pool && k.z >= pool.elevation * 0.55);
+              const goalX = onHighPool ? k.pos.x : k.homePos.x;
+              const goalY = onHighPool && pool ? pool.dropEdgeY + 120 : k.homePos.y;
               const gx = goalX - k.pos.x;
               const gy = goalY - k.pos.y;
               const gd = Math.hypot(gx, gy) || 1;
@@ -12867,10 +13172,24 @@ export class GameEngine {
         }
       }
 
-      // Apply water currents (Anti-gravity upward ramps, Upper pool drift, South express rapids!)
-      if (k.plungeTimer <= 0 && (cur.ax !== 0 || cur.ay !== 0)) {
-        k.vel.x += cur.ax * dt;
-        k.vel.y += cur.ay * dt;
+      const mooredAtHome =
+        !driver &&
+        !gunner &&
+        !k.returningHome &&
+        Math.hypot(k.homePos.x - k.pos.x, k.homePos.y - k.pos.y) <= 68;
+
+      // Apply water currents (skip moored dock kayaks so waiting boats are never swept away before boarding!)
+      if (k.plungeTimer <= 0 && !mooredAtHome && (cur.ax !== 0 || cur.ay !== 0)) {
+        const curScale = k.returningHome ? 0.25 : 1.0;
+        k.vel.x += cur.ax * curScale * dt;
+        k.vel.y += cur.ay * curScale * dt;
+      }
+      if (mooredAtHome && k.hitFlash <= 0) {
+        // Gentle mooring rope damping keeps unoccupied docked kayaks steady at their home slip
+        k.vel.x *= Math.exp(-5.0 * dt);
+        k.vel.y *= Math.exp(-5.0 * dt);
+        k.pos.x += (k.homePos.x - k.pos.x) * Math.min(1, dt * 3.5);
+        k.pos.y += (k.homePos.y - k.pos.y) * Math.min(1, dt * 3.5);
       }
 
       // Anisotropic keel drag (reduced in mid-air plunge, waterfall surfing boost, & express rapid hydroplaning!)
@@ -12908,56 +13227,81 @@ export class GameEngine {
       k.angle = normalizeAngle(k.angle + k.angVel * dt);
       k.wakePhase += dt * (1.8 + spd * 0.032);
 
-      // Waterfall Elevation, Anti-Gravity Ramp Climbing & Dramatic One-Way Plunge Arc!
+      // Waterfall Plunge OR Whirlpool Crystal Geyser Airborne Arc & Splashdown!
       if (k.plungeTimer > 0) {
         k.plungeTimer = Math.max(0, k.plungeTimer - dt);
-        k.vz -= WATERPARK.waterfall.plungeGravity * dt;
+        const grav = whCfg ? WATERPARK.whirlpool.geyserGravity : WATERPARK.waterfall.plungeGravity;
+        k.vz -= grav * dt;
         k.z += k.vz * dt;
-        if (k.z <= 0) {
-          k.z = 0;
+        const landSurfZ = getWaterElevation(this.arena, k.pos, whState);
+        const landed = whCfg ? k.vz < 0 && k.z <= landSurfZ : k.z <= 0;
+        if (landed) {
+          k.z = whCfg ? landSurfZ : 0;
           k.vz = 0;
           k.plungeTimer = 0;
-          k.plungeBoostTimer = WATERPARK.waterfall.boostDuration;
-          // Instant full pressurized water tank refill on waterfall splashdown!
+          k.plungeBoostTimer = whCfg
+            ? WATERPARK.whirlpool.geyserBoostDuration
+            : WATERPARK.waterfall.boostDuration;
+          // Instant full pressurized water tank refill on dramatic splashdown!
           k.gunWater = WATERPARK.gun.capacity;
           k.gunWaterRefill = 0;
           k.gunRefillDelay = 0;
-          // Crisp forward surfing launch out of the splash basin!
-          k.vel.y = Math.max(k.vel.y, WATERPARK.waterfall.plungeLaunchSpeed + 105);
+          if (!whCfg) {
+            // Waterfall: crisp southward surfing launch out of the splash basin!
+            k.vel.y = Math.max(k.vel.y, WATERPARK.waterfall.plungeLaunchSpeed + 105);
+          }
           k.pitchVel = -3.4;
-          this.spawnWaterSplash(k.pos, 94, 'waterfall', 0);
+          const waveR = whCfg ? WATERPARK.whirlpool.geyserSplashRadius : WATERPARK.waterfall.splashWaveRadius;
+          const waveImp = whCfg ? WATERPARK.whirlpool.geyserSplashImpulse : WATERPARK.waterfall.splashWaveImpulse;
+          this.spawnWaterSplash(k.pos, 96, whCfg ? 'geyser' : 'waterfall', k.z);
           this.sounds.onWaterSplash?.(this.soundAt(k.pos), true);
-          this.spawnBurstParticles(k.pos, '#ffffff', 30, 310, 14);
-          this.spawnBurstParticles(k.pos, '#67e8f9', 26, 260, 12);
+          this.spawnBurstParticles(k.pos, '#ffffff', 30, 310, k.z + 14);
+          this.spawnBurstParticles(k.pos, '#67e8f9', 26, 260, k.z + 12);
 
           // Radial splashdown wave pushes nearby rival boats outward!
           for (const other of this.kayaks) {
-            if (other.id === k.id || other.z > 20) continue;
+            if (other.id === k.id || Math.abs(other.z - k.z) > 36) continue;
             if (k.team !== null && other.team === k.team) continue;
             const cp = kayakHullClosestPoint(other, k.pos);
-            if (cp.dist > WATERPARK.waterfall.splashWaveRadius) continue;
+            if (cp.dist > waveR) continue;
             const dx = cp.point.x - k.pos.x;
             const dy = cp.point.y - k.pos.y;
             const d = Math.hypot(dx, dy) || 1;
-            const falloff = 0.5 + 0.5 * (1 - cp.dist / WATERPARK.waterfall.splashWaveRadius);
+            const falloff = 0.5 + 0.5 * (1 - cp.dist / waveR);
             applyKayakImpulseAtPoint(
               other,
               cp.point,
-              (dx / d) * WATERPARK.waterfall.splashWaveImpulse * falloff,
-              (dy / d) * WATERPARK.waterfall.splashWaveImpulse * falloff,
+              (dx / d) * waveImp * falloff,
+              (dy / d) * waveImp * falloff,
               0.6
             );
           }
         }
       } else {
-        const surfZ = getWaterElevation(this.arena, k.pos);
-        // Trigger ONE-WAY WATERFALL PLUNGE when an upper-pool kayak sails south over the waterfall lip!
+        const surfZ = getWaterElevation(this.arena, k.pos, whState);
+        // Trigger WHIRLPOOL EYE CAPTURE when a boat slips into the central vortex core during active flow!
         if (
+          whCfg &&
+          whState &&
+          k.vortexImmunityTimer <= 0 &&
+          whState.flowStrength > 0.22 &&
+          Math.hypot(k.pos.x - whCfg.center.x, k.pos.y - whCfg.center.y) < whCfg.eyeRadius
+        ) {
+          k.vortexCaptureTimer = WATERPARK.whirlpool.captureDuration;
+          k.vortexCaptureAngle = Math.atan2(k.pos.y - whCfg.center.y, k.pos.x - whCfg.center.x);
+          k.vortexLaunchAngle = this.pickSafeWhirlpoolLaunchAngle(k);
+          k.dashTimer = 0;
+          this.spawnWaterSplash(k.pos, 58, 'geyser', surfZ);
+          this.sounds.onWaterSplash?.(this.soundAt(k.pos), false);
+          this.spawnBurstParticles(k.pos, '#a5f3fc', 18, 220, surfZ + 8);
+        } else if (
+          pool &&
           k.z >= pool.elevation * 0.58 &&
           k.pos.y > pool.dropEdgeY - 4 &&
           k.pos.x >= pool.x - 12 &&
           k.pos.x <= pool.x + pool.w + 12
         ) {
+          // Trigger ONE-WAY WATERFALL PLUNGE when an upper-pool kayak sails south over the waterfall lip!
           k.plungeTimer = 1.45;
           k.vz = WATERPARK.waterfall.plungeHopVz;
           k.vel.y = Math.max(k.vel.y + 95, WATERPARK.waterfall.plungeLaunchSpeed);
@@ -12966,32 +13310,44 @@ export class GameEngine {
           this.spawnBurstParticles({ x: k.pos.x, y: pool.dropEdgeY }, '#e0fbff', 16, 210, pool.elevation + 6);
           this.sounds.onWaterSplash?.(this.soundAt(k.pos), false);
         } else {
-          // Smoothly track ramp slope & terrace water elevation
+          // Smoothly track sunken whirlpool funnel OR waterfall ramp/terrace water elevation!
           k.z += (surfZ - k.z) * Math.min(1, dt * 16);
           if (Math.abs(surfZ - k.z) < 0.25) k.z = surfZ;
           k.vz = 0;
         }
       }
 
-      // Visual spring-damper hull roll & pitch (waves, turning bank, steep 1-story ramp climb & waterfall nose-dive!)
-      const turnBank = Math.max(-0.22, Math.min(0.22, -k.angVel * 0.055));
-      k.rollVel += ((turnBank - k.roll) * 28 - k.rollVel * 5.2) * dt;
-      k.roll = Math.max(-0.48, Math.min(0.48, k.roll + k.rollVel * dt));
-
+      // Visual spring-damper hull roll & pitch (waves, turning bank, whirlpool funnel slope banking, & waterfall plunge!)
+      let targetRoll = Math.max(-0.22, Math.min(0.22, -k.angVel * 0.055));
       let targetPitch = 0;
       if (k.plungeTimer > 0) {
-        targetPitch = Math.max(-0.32, Math.min(0.56, -k.vz * 0.0014));
+        targetPitch = Math.max(-0.42, Math.min(0.56, -k.vz * 0.0011));
+      } else if (whCfg) {
+        const surf = evaluateWhirlpoolSurface(whCfg, k.pos, whState);
+        // Project funnel surface slope onto kayak axes so hulls bank gracefully into the sunken vortex bowl!
+        const slopePitch = -(surf.dzdx * fx + surf.dzdy * fy) * 1.18;
+        const slopeRoll = -(surf.dzdx * rx + surf.dzdy * ry) * 1.25;
+        targetPitch = Math.max(-0.44, Math.min(0.44, slopePitch));
+        targetRoll = Math.max(-0.45, Math.min(0.45, targetRoll + slopeRoll));
       } else if (cur.onRamp && cur.rampSide) {
         const uphillDot = fx * (cur.rampSide === 'left' ? 1 : -1);
         targetPitch = -uphillDot * 0.36;
       }
+      k.rollVel += ((targetRoll - k.roll) * 28 - k.rollVel * 5.2) * dt;
+      k.roll = Math.max(-0.52, Math.min(0.52, k.roll + k.rollVel * dt));
       k.pitchVel += ((targetPitch - k.pitch) * 24 - k.pitchVel * 5.0) * dt;
       k.pitch = Math.max(-0.48, Math.min(0.58, k.pitch + k.pitchVel * dt));
     }
 
-    // Resolve hull collisions against breakwaters, buoys, docks, ramp curbs, and one-way waterfall cliff
+    // Resolve hull collisions against breakwaters, buoys, docks, ramp curbs, one-way waterfall cliff & orbiting ducks!
     for (const k of this.kayaks) {
+      if (k.vortexCaptureTimer > 0) continue;
       resolveKayakEnvironmentCollisions(this.arena, k, (pos, spd) => {
+        this.sounds.onKayakBump?.(this.soundAt(pos), spd);
+      });
+    }
+    if (whState && whState.ducks.length > 0) {
+      resolveKayakDuckCollisions(this.kayaks, whState.ducks, (pos, spd) => {
         this.sounds.onKayakBump?.(this.soundAt(pos), spd);
       });
     }
@@ -13046,7 +13402,7 @@ export class GameEngine {
         const breaker = this.players[primaryOccId];
         if (breaker && breaker.hp > 0) {
           for (const box of [...this.boxes]) {
-            const boxZ = getWaterElevation(this.arena, box.pos);
+            const boxZ = getWaterElevation(this.arena, box.pos, this.whirlpoolState);
             if (Math.abs(k.z - boxZ) > 30) continue;
             if (isPointInKayakHull(k, box.pos, box.radius + 5)) {
               this.breakBox(box, breaker);
@@ -13139,7 +13495,7 @@ export class GameEngine {
           school.amount = school.maxAmount;
           school.spawnCount += 1;
           school.timer = 0;
-          const sz = getWaterElevation(this.arena, school.pos);
+          const sz = getWaterElevation(this.arena, school.pos, this.whirlpoolState);
           this.spawnWaterSplash(school.pos, school.radius, 'fish', sz);
           this.sounds.onFishSchoolSpawn?.(this.soundAt(school.pos));
           this.spawnBurstParticles(school.pos, '#ffd166', 14, 175, sz + 14);
@@ -13213,7 +13569,7 @@ export class GameEngine {
       }
 
       const isSourceInReach = (srcPos: Vec2, baseReach: number): boolean => {
-        const srcZ = getWaterElevation(this.arena, srcPos);
+        const srcZ = getWaterElevation(this.arena, srcPos, this.whirlpoolState);
         if (Math.abs(k.z - srcZ) > 34) return false;
         const reach = baseReach + WATERPARK.fish.pawExtraReach;
         const hullDist = kayakHullClosestPoint(k, srcPos).dist;
@@ -13274,7 +13630,7 @@ export class GameEngine {
       ): boolean => {
         if (available <= 0.01) return false;
         if (!isSourceInReach(srcPos, baseReach)) return false;
-        const srcZ = getWaterElevation(this.arena, srcPos);
+        const srcZ = getWaterElevation(this.arena, srcPos, this.whirlpoolState);
 
         const rate = WATERPARK.fish.eatRatePaw;
         const roomBefore = crew.map((c) => Math.max(0, c.maxEnergy - c.energy));

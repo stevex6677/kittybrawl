@@ -1191,6 +1191,8 @@ export interface BreakableBoxEntity {
   angle: number;
   spawnAnimTimer: number;
   pulsePhase: number;
+  /** Whirlpool risk-reward mystery box tier: 1 = outer standard, 2 = mid rare (2x buffs), 3 = inner jackpot (3x buffs)! */
+  rewardTier?: 1 | 2 | 3;
 }
 
 export type PushablePropKind = 'water-cup' | 'remote' | 'coffee-mug';
