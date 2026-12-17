@@ -12,6 +12,33 @@ import {
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
 import { OcclusionFader } from './occlusionFade';
 import type { GameEngine } from '../engine';
+import {
+  addBeachBall,
+  addCooler,
+  addKiosk,
+  addLampPost,
+  addLifebuoy,
+  addLounger,
+  addMarkerBuoy,
+  addPalmTrunk,
+  addParasol,
+  addPier,
+  addRopeCoil,
+  addSeagull,
+  addShrub,
+  addSlideTower,
+  addWaterSlide,
+  buildPalmCrown,
+  createDetailMaterials,
+  DetailKit,
+  LIMESTONE,
+  makeLaneFloatGeometry,
+  RIVIERA_PIER,
+  rockColorFn,
+  trs,
+  vnoise3,
+  type DetailMaterialSet,
+} from './waterDetail3d';
 
 // -----------------------------------------------------------------------------
 // Procedural Textures for Sunlit Mediterranean Crystal Whirlpool Water Park
@@ -351,9 +378,9 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
         float eyeR = uRadii.w;
 
         // 1. Rich Sunlit Mediterranean Crystal Turquoise -> Deep Sapphire Funnel Palette
-        vec3 shallowAqua = vec3(0.19, 0.83, 0.90);
-        vec3 midTurquoise = vec3(0.07, 0.62, 0.81);
-        vec3 deepSapphire = vec3(0.025, 0.28, 0.52);
+        vec3 shallowAqua = vec3(0.0, 0.64, 0.80);
+        vec3 midTurquoise = vec3(0.0, 0.47, 0.77);
+        vec3 deepSapphire = vec3(0.015, 0.26, 0.55);
         vec3 abyssBlue = vec3(0.012, 0.13, 0.30);
 
         vec3 col = mix(shallowAqua, midTurquoise, smoothstep(0.0, 0.48, vFunnelU));
@@ -366,7 +393,7 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
         float n1 = noise2(cUv1);
         float n2 = noise2(cUv2);
         float caustic = pow(clamp(1.0 - abs(n1 - n2) * 2.15, 0.0, 1.0), 3.4);
-        col += vec3(0.45, 0.95, 1.0) * caustic * (0.28 - 0.16 * vFunnelU);
+        col += vec3(0.30, 0.95, 1.0) * caustic * (0.21 - 0.12 * vFunnelU);
 
         // 3. Silky Multi-Arm Galaxy-Like Spiral Foam Ribbons (driven by integrated uSwirlPhase -> zero jump on reversal!)
         float logR = log(max(r, 24.0) / max(eyeR, 24.0));
@@ -425,7 +452,7 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
         vec3 H = normalize(L + V);
         float spec = pow(max(dot(N, H), 0.0), 64.0) * 0.85;
         float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-        col += vec3(0.55, 0.94, 1.0) * fresnel * (0.28 + 0.22 * vFunnelU);
+        col += vec3(0.45, 0.92, 1.0) * fresnel * (0.10 + 0.16 * vFunnelU);
         col += vec3(1.0, 0.99, 0.92) * spec;
 
         // Composite crisp luminous foam
@@ -433,12 +460,20 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
         col = mix(col, vec3(0.95, 0.995, 1.0), totalFoam);
 
         // Translucent outer pool showing mosaic tiles underneath, richer crystal depth down the funnel
-        float alpha = mix(0.74, 0.91, smoothstep(0.1, 0.85, vFunnelU));
+        float alpha = mix(0.83, 0.93, smoothstep(0.1, 0.85, vFunnelU));
         alpha = max(alpha, totalFoam * 0.95);
         // Subtle window in the very center throat so the glowing underwater turbine shines right through!
         alpha = mix(alpha, 0.68, smoothstep(eyeR * 0.85, eyeR * 0.15, r) * (1.0 - uGeyser * 0.6));
 
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+        // Gentle saturation lift so the turquoise stays jewel-like after filmic tone mapping
+        col = max(mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 1.3), 0.0);
+
+        // Colours above are authored in display (sRGB) space: convert to linear and let three
+        // re-encode for the active target, so the direct (Low/Med) and post-FX (High) paths match
+        // instead of the composer double-brightening the water into a washed-out haze.
+        gl_FragColor = sRGBTransferEOTF(vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 0.98)));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -480,7 +515,9 @@ function createGeyserColumnMaterial(): THREE.ShaderMaterial {
         baseCol = mix(baseCol, mix(vec3(1.0), prism, 0.32), smoothstep(0.55, 0.95, vUv.y) * 0.35);
         float edgeFade = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.68, vUv.y);
         float alpha = edgeFade * (0.58 + 0.38 * foam) * uIntensity;
-        gl_FragColor = vec4(baseCol, clamp(alpha, 0.0, 0.95));
+        gl_FragColor = sRGBTransferEOTF(vec4(clamp(baseCol, 0.0, 1.0), clamp(alpha, 0.0, 0.95)));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -763,12 +800,15 @@ export class WhirlpoolScene3D implements IArenaScene3D {
   private readonly colorAmber = new THREE.Color(0xffb703);
   private readonly colorWhite = new THREE.Color(0xffffff);
   private readonly colorScratch = new THREE.Color();
+  private readonly detail: DetailMaterialSet;
 
   constructor(arena: ArenaMap) {
     this.arena = arena;
     const { width: w, height: h } = arena;
     const wp = arena.waterpark!;
     this.wh = wp.whirlpool!;
+    this.detail = createDetailMaterials({ woodSeed: 819 });
+    this.disposables.push(...this.detail.disposables);
 
     // --- 1. Luminous Sunlit Mediterranean Resort Lighting ---
     const hemi = new THREE.HemisphereLight(0xdff8ff, 0x157899, 0.94);
@@ -897,6 +937,23 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     pitGroup.add(this.turbineBlades);
     dynamicNodes.push(this.turbineBlades);
 
+    // Intake grille, bolted flange and guide vanes around the turbine throat
+    const pitKit = new DetailKit();
+    const eyeR = this.wh.eyeRadius;
+    for (let k = 0; k < 36; k++) {
+      const a = (k / 36) * Math.PI * 2;
+      pitKit.add('metal', new THREE.SphereGeometry(1.6, 6, 4), trs(Math.cos(a) * eyeR * 1.06, 6.5, Math.sin(a) * eyeR * 1.06), 0x8fa6b4);
+    }
+    for (let k = 0; k < 18; k++) {
+      const a = (k / 18) * Math.PI * 2;
+      pitKit.add('metal', new THREE.BoxGeometry(eyeR * 0.5, 2.2, 3), trs(Math.cos(a) * eyeR * 0.72, 9, Math.sin(a) * eyeR * 0.72, 0, -a, 0.35), 0xc3d6e1);
+    }
+    for (const rr of [0.55, 0.8]) {
+      pitKit.add('metal', new THREE.TorusGeometry(eyeR * rr, 1.6, 6, 48), trs(0, 10.5, 0, Math.PI / 2, 0, 0), 0xa9bfcc);
+    }
+    pitKit.add('metal', new THREE.TorusGeometry(eyeR * 1.2, 3.2, 8, 56), trs(0, 0, 0, Math.PI / 2, 0, 0), 0x6f8796);
+    this.flushKit(pitKit, pitGroup, { castShadow: false });
+
     // --- 3. Sculpted 3D Sunken Funnel Water Surface ---
     const waterGeo = this.trackGeo(new THREE.PlaneGeometry(floorW, floorH, 160, 124));
     waterGeo.rotateX(-Math.PI / 2);
@@ -1019,12 +1076,12 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     // --- 7. Left & Right Sunlit Resort Docks, Buoy Perimeter & 4 Corner Umbrella Islands ---
     const plankTex = this.trackTex(makeDockPlankTexture());
     for (const dock of wp.docks) {
-      this.buildStartingDock(dock, plankTex, dynamicNodes);
+      this.buildStartingDock(dock, dynamicNodes);
     }
     this.buildBuoyPerimeter(arena, dynamicNodes);
     for (const obs of arena.obstacles) {
       if (obs.prop === 'sea-float') {
-        this.buildFloatingUmbrellaIsland(obs, plankTex, dynamicNodes);
+        this.buildFloatingUmbrellaIsland(obs, dynamicNodes);
       }
     }
 
@@ -1119,113 +1176,68 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     }
   }
 
+  private flushKit(kit: DetailKit, parent: THREE.Object3D, opts?: { castShadow?: boolean; receiveShadow?: boolean }): THREE.Mesh[] {
+    return kit.flush(parent, this.detail.mats, (g) => this.disposables.push(g), opts);
+  }
+
   private buildStartingDock(
     dock: NonNullable<ArenaMap['waterpark']>['docks'][number],
-    plankTex: THREE.CanvasTexture,
     dynamicNodes: THREE.Object3D[]
   ): void {
     const isLeft = dock.side === 0;
     const teamHex = isLeft ? 0xf25c54 : 0x3b8beb;
-    const cx = dock.x + dock.w * 0.5;
-    const cz = dock.y + dock.h * 0.5;
     const topY = dock.surfaceHeight;
+    const cz = dock.y + dock.h * 0.5;
 
     const dockGroup = new THREE.Group();
     this.root.add(dockGroup);
 
-    const deckTex = this.trackTex(plankTex.clone());
-    deckTex.needsUpdate = true;
-    deckTex.repeat.set(Math.max(1, dock.w / 110), Math.max(2, dock.h / 115));
-
-    const deckMat = this.trackMat(new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.76 }));
-    const pilingMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x734928, roughness: 0.86 }));
-    const trimMat = this.trackMat(new THREE.MeshStandardMaterial({ color: teamHex, roughness: 0.36 }));
-    const creamMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xfaf5eb, roughness: 0.44 }));
-    const brassMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.28, metalness: 0.72 }));
-
-    const deck = new THREE.Mesh(
-      this.trackGeo(new RoundedBoxGeometry(dock.w, 12, dock.h, 3, 3.2)),
-      deckMat
-    );
-    deck.position.set(cx, topY - 6, cz);
-    deck.castShadow = true;
-    deck.receiveShadow = true;
-    dockGroup.add(deck);
-
-    // Crisp colored water-facing edge bumper
-    const edgeX = isLeft ? dock.x + dock.w - 4.5 : dock.x + 4.5;
-    const bumper = new THREE.Mesh(
-      this.trackGeo(new RoundedBoxGeometry(9, 10, dock.h - 14, 2, 3)),
-      trimMat
-    );
-    bumper.position.set(edgeX, topY - 4.5, cz);
-    dockGroup.add(bumper);
-
-    // Timber pilings & white mooring bollards
-    const zSteps = 5;
-    for (let i = 0; i < zSteps; i++) {
-      const pz = dock.y + 18 + (i / (zSteps - 1)) * (dock.h - 36);
-      for (const px of [dock.x + 14, dock.x + dock.w - 14]) {
-        const post = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(8.2, 9.2, topY + 34, 12)), pilingMat);
-        post.position.set(px, topY * 0.5 - 12, pz);
-        post.castShadow = true;
-        dockGroup.add(post);
-        if (i === 0 || i === zSteps - 1) {
-          const cap = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(9.6, 9.6, 5, 12)), creamMat);
-          cap.position.set(px, topY + 7.5, pz);
-          const band = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(9.2, 9.2, 4, 12)), trimMat);
-          band.position.set(px, topY + 3.2, pz);
-          dockGroup.add(cap, band);
-        }
-      }
-      if (i > 0 && i < zSteps - 1) {
-        const cleat = new THREE.Mesh(this.trackGeo(new RoundedBoxGeometry(5, 3.5, 18, 2, 1.2)), brassMat);
-        cleat.position.set(isLeft ? dock.x + dock.w - 14 : dock.x + 14, topY + 1.8, pz);
-        dockGroup.add(cleat);
-      }
+    const kit = new DetailKit();
+    const { backX, s } = addPier(kit, dock, teamHex, RIVIERA_PIER);
+    addLifebuoy(kit, trs(backX + s * 6, topY + 13, cz, 0, Math.PI / 2, 0), { radius: 9.5, tube: 2.8, band: 0xff6b57 });
+    addCooler(kit, trs(backX + s * 26, topY, dock.y + 40, 0, isLeft ? 0.25 : -0.25, 0), 0x2ec4b6);
+    addRopeCoil(kit, backX + s * 26, topY, dock.y + dock.h - 44, { radius: 9, thick: 1.5, turns: 4, color: 0xf0e6d0 });
+    // Folded towel stack & flip-flops by the railing
+    for (let k = 0; k < 3; k++) {
+      kit.add('fabric', new RoundedBoxGeometry(14, 2.2, 10, 1, 0.9), trs(backX + s * 14, topY + 1.2 + k * 2.3, dock.y + dock.h * 0.66, 0, k * 0.12, 0), [0x4cc9f0, 0xffffff, 0xff8fab][k]);
     }
+    addSeagull(kit, trs(isLeft ? dock.x + dock.w - 7 : dock.x + 7, topY + 18.6, dock.y + dock.h - 9, 0, isLeft ? Math.PI : 0, 0), 0.9);
+    this.flushKit(kit, dockGroup);
 
-    // Team pennant flags at north & south dock ends
+    // Team pennants on slim white masts (flags flutter dynamically)
+    const poleKit = new DetailKit();
     const flagShape = new THREE.Shape();
     flagShape.moveTo(0, 0);
-    flagShape.lineTo(isLeft ? 30 : -30, -6);
-    flagShape.lineTo(0, -16);
+    flagShape.quadraticCurveTo(isLeft ? 15 : -15, -2, isLeft ? 30 : -30, -6);
+    flagShape.quadraticCurveTo(isLeft ? 15 : -15, -10, 0, -16);
     flagShape.closePath();
-    const flagGeo = this.trackGeo(new THREE.ShapeGeometry(flagShape));
-    const flagMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: teamHex, roughness: 0.42, side: THREE.DoubleSide })
-    );
-    const poleX = isLeft ? dock.x + 18 : dock.x + dock.w - 18;
-    for (const fz of [dock.y + 24, dock.y + dock.h - 24]) {
-      const pole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.0, 2.5, 62, 8)), creamMat);
-      pole.position.set(poleX, topY + 31, fz);
-      const finial = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(3.5, 10, 8)), brassMat);
-      finial.position.set(poleX, topY + 63, fz);
+    const flagGeo = this.trackGeo(new THREE.ShapeGeometry(flagShape, 8));
+    const flagMat = this.trackMat(new THREE.MeshStandardMaterial({ color: teamHex, roughness: 0.7, side: THREE.DoubleSide }));
+    for (const fz of [dock.y + 18, dock.y + dock.h - 18]) {
+      const poleX = backX + s * 8;
+      poleKit.add('metal', new THREE.CylinderGeometry(1.3, 1.8, 64, 8), trs(poleX, topY + 32, fz), 0xfbf8f2);
+      poleKit.add('metal', new THREE.CylinderGeometry(3, 3.4, 3, 10), trs(poleX, topY + 1.5, fz), 0xb9bfc3);
+      poleKit.add('metal', new THREE.SphereGeometry(2.8, 10, 8), trs(poleX, topY + 64.5, fz), 0xe6b84c);
+      poleKit.add('rope', new THREE.CylinderGeometry(0.3, 0.3, 60, 4), trs(poleX + 1.7, topY + 33, fz), 0xe8e0cc);
       const flag = new THREE.Mesh(flagGeo, flagMat);
-      flag.position.set(poleX, topY + 60, fz);
-      dockGroup.add(pole, finial, flag);
+      flag.position.set(poleX, topY + 61, fz);
+      flag.castShadow = true;
+      dockGroup.add(flag);
       dynamicNodes.push(flag);
       this.flagMeshes.push({ mesh: flag, phase: fz * 0.015 + dock.side, baseRotY: 0 });
     }
-
-    // Resort life ring mounted on outer edge
-    const ringMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: this.trackTex(makeStripeTexture('#ff6b57', '#ffffff', 8)), roughness: 0.32 })
-    );
-    const lifeRing = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(13, 4.2, 10, 22)), ringMat);
-    lifeRing.rotation.x = Math.PI / 2;
-    lifeRing.position.set(isLeft ? dock.x + 26 : dock.x + dock.w - 26, topY + 4, cz);
-    dockGroup.add(lifeRing);
+    this.flushKit(poleKit, dockGroup);
   }
 
-  private buildFloatingUmbrellaIsland(
-    obs: RectObstacle,
-    plankTex: THREE.CanvasTexture,
-    dynamicNodes: THREE.Object3D[]
-  ): void {
+  /** Round fibreglass sun-platform: white hull with rub-rail, teak deck, chrome stanchions, parasol & sunbeds. */
+  private buildFloatingUmbrellaIsland(obs: RectObstacle, dynamicNodes: THREE.Object3D[]): void {
     const cx = obs.x + obs.w * 0.5;
     const cz = obs.y + obs.h * 0.5;
     const r = obs.w * 0.5;
+    const west = cx < this.arena.width * 0.5;
+    const north = cz < this.arena.height * 0.5;
+    const accent = west ? 0xff7b54 : 0x38bdf8;
+    const rand = mulberry32(Math.round(cx * 5 + cz * 9));
 
     const g = new THREE.Group();
     g.position.set(cx, 0, cz);
@@ -1233,80 +1245,82 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     dynamicNodes.push(g);
     this.bobbingProps.push({ group: g, baseY: 0, phase: cx * 0.011 + cz * 0.013 });
 
-    const deckMat = this.trackMat(new THREE.MeshStandardMaterial({ map: plankTex, roughness: 0.72 }));
-    const rimMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xfff8ec, roughness: 0.3 }));
-    const accentMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: cx < this.arena.width * 0.5 ? 0xff7b54 : 0x38bdf8,
-        roughness: 0.28,
-      })
-    );
-
-    const hull = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(r * 0.96, r * 0.88, 15, 28)), rimMat);
-    hull.position.y = 4.5;
-    hull.castShadow = true;
-    hull.receiveShadow = true;
-    const deck = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(r * 0.84, r * 0.84, 3.2, 24)), deckMat);
-    deck.position.y = 12.2;
-    deck.receiveShadow = true;
-    const bumper = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(r * 0.96, 4.5, 10, 30)), accentMat);
-    bumper.rotation.x = Math.PI / 2;
-    bumper.position.y = 6;
-    g.add(hull, deck, bumper);
-
-    // Vibrant Resort Striped Beach Umbrella!
-    const poleMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xfdf8ef, roughness: 0.35 }));
-    const pole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.6, 3.0, 56, 10)), poleMat);
-    pole.position.y = 38;
-    pole.castShadow = true;
-
-    const stripeCol = (cx < this.arena.width * 0.5) !== (cz < this.arena.height * 0.5) ? '#ff6b6b' : '#2ec4b6';
-    const canopyTex = this.trackTex(makeStripeTexture(stripeCol, '#fffdf5', 10));
-    const canopyMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: canopyTex, roughness: 0.45, side: THREE.DoubleSide })
-    );
-    const canopy = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(r * 0.88, 22, 16, 1, true)), canopyMat);
-    canopy.position.y = 65;
-    canopy.castShadow = true;
-    const knob = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(4, 10, 8)), accentMat);
-    knob.position.y = 76.5;
-
-    g.add(pole, canopy, knob);
+    const kit = new DetailKit();
+    // Hull: lathed bowl with waterline boot stripe
+    const hull: THREE.Vector2[] = [
+      new THREE.Vector2(0.1, -4),
+      new THREE.Vector2(r * 0.8, -3.5),
+      new THREE.Vector2(r * 0.93, 1),
+      new THREE.Vector2(r * 0.97, 8),
+      new THREE.Vector2(r * 0.96, 11.5),
+      new THREE.Vector2(r * 0.9, 12),
+      new THREE.Vector2(0.1, 12),
+    ];
+    const cWhite = new THREE.Color(0xfbf8f2);
+    const cBoot = new THREE.Color(accent);
+    kit.add('gloss', new THREE.LatheGeometry(hull, 40), null, (p, _n, out) => {
+      out.copy(cWhite);
+      if (p.y > 2 && p.y < 4.2) out.copy(cBoot);
+      if (p.y < 1.2) out.lerp(new THREE.Color(0x2b4a3a), 0.6);
+    });
+    kit.add('rubber', new THREE.TorusGeometry(r * 0.975, 2.2, 8, 48), trs(0, 7, 0, Math.PI / 2, 0, 0), accent);
+    // Teak deck with caulked seams
+    const R = r * 0.86;
+    const pitch = 5.4;
+    for (let z = -R + pitch * 0.5; z < R; z += pitch) {
+      const len = 2 * Math.sqrt(Math.max(0, R * R - z * z));
+      if (len < 4) continue;
+      kit.add('wood', new THREE.BoxGeometry(len, 1.4, pitch - 0.7), trs(0, 12.6, z), [0xc78f5a, 0xbd8550, 0xcf9a66][Math.floor(rand() * 3)]);
+    }
+    kit.add('wood', new THREE.TorusGeometry(R, 1.4, 6, 40), trs(0, 13, 0, Math.PI / 2, 0, 0), 0x9a6a40);
+    // Chrome stanchions & rail
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2;
+      kit.add('metal', new THREE.CylinderGeometry(0.55, 0.55, 9, 6), trs(Math.cos(a) * r * 0.9, 17, Math.sin(a) * r * 0.9), 0xdfe6ea);
+    }
+    kit.add('metal', new THREE.TorusGeometry(r * 0.9, 0.55, 5, 48), trs(0, 21.4, 0, Math.PI / 2, 0, 0), 0xdfe6ea);
+    // Parasol with base, two padded sunbeds, side table with drinks
+    const canopyCol = west !== north ? 0xff6b6b : 0x2ec4b6;
+    addParasol(kit, trs(0, 13.3, 0), { radius: r * 0.92, height: 56, colorA: canopyCol, colorB: 0xfffdf5, panels: 10, base: true });
+    for (const side of [-1, 1]) {
+      kit.add('fabric', new RoundedBoxGeometry(12, 3.2, 30, 2, 1.4), trs(side * 12, 15.5, 3, 0, side * 0.18, 0), 0xf6f1e6);
+      kit.add('fabric', new RoundedBoxGeometry(12, 3.2, 10, 2, 1.4), trs(side * 12 - side * 2.4, 18, -13, 0.6, side * 0.18, 0), 0xf6f1e6);
+      kit.add('fabric', new THREE.BoxGeometry(9, 0.5, 20), trs(side * 12, 17.3, 5, 0, side * 0.18, 0), canopyCol);
+    }
+    kit.add('wood', new THREE.CylinderGeometry(4, 4, 1, 14), trs(0, 22, 14), 0xc78f5a);
+    kit.add('metal', new THREE.CylinderGeometry(0.6, 0.6, 8, 6), trs(0, 17.5, 14), 0xdfe6ea);
+    kit.add('glass', new THREE.CylinderGeometry(1.3, 1.0, 3.6, 8), trs(1.5, 24.3, 14), 0xffc8a2);
+    kit.add('glass', new THREE.CylinderGeometry(1.3, 1.0, 3.6, 8), trs(-1.8, 24.3, 13), 0xb5f2ea);
+    this.flushKit(kit, g);
     this.occlusionFader.addBox(g, obs, 66);
   }
 
   private buildBuoyPerimeter(arena: ArenaMap, dynamicNodes: THREE.Object3D[]): void {
     const bnd = getWaterParkBuoyBounds(arena);
-    const orangeMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xff6d38, roughness: 0.28 }));
-    const whiteMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xfafcff, roughness: 0.28 }));
-    const ropeMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf4ece0, roughness: 0.8 }));
+    const orangeMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xff6d38, roughness: 0.26 }));
+    const whiteMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xfafcff, roughness: 0.26 }));
+    const ropeMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf4ece0, roughness: 0.85 }));
 
-    const floatGeo = this.trackGeo(new THREE.CylinderGeometry(5.2, 5.2, 13, 10));
+    const floatGeo = this.trackGeo(makeLaneFloatGeometry(4.8, 7.4));
     const orangeCoords: Array<{ x: number; z: number; phase: number; vertical: boolean }> = [];
     const whiteCoords: Array<{ x: number; z: number; phase: number; vertical: boolean }> = [];
 
     const addEdge = (x1: number, z1: number, x2: number, z2: number, vertical: boolean) => {
       const len = Math.hypot(x2 - x1, z2 - z1);
-      const rope = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.5, 1.5, len, 6)), ropeMat);
+      const rope = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.4, 1.4, len, 8)), ropeMat);
       rope.position.set((x1 + x2) * 0.5, 1.5, (z1 + z2) * 0.5);
       if (vertical) rope.rotation.x = Math.PI / 2;
       else rope.rotation.z = Math.PI / 2;
+      rope.receiveShadow = true;
       this.root.add(rope);
-
-      const count = Math.max(8, Math.floor(len / 44));
+      const count = Math.max(8, Math.floor(len / 30));
       for (let i = 1; i < count; i++) {
         const t = i / count;
-        const coord = {
-          x: x1 + (x2 - x1) * t,
-          z: z1 + (z2 - z1) * t,
-          phase: i * 0.65 + (vertical ? 1.5 : 0),
-          vertical,
-        };
-        if (i % 2 === 0) orangeCoords.push(coord);
+        const coord = { x: x1 + (x2 - x1) * t, z: z1 + (z2 - z1) * t, phase: i * 0.65 + (vertical ? 1.5 : 0), vertical };
+        if (i % 3 !== 0) orangeCoords.push(coord);
         else whiteCoords.push(coord);
       }
     };
-
     addEdge(bnd.minX, bnd.minY, bnd.maxX, bnd.minY, false);
     addEdge(bnd.minX, bnd.maxY, bnd.maxX, bnd.maxY, false);
     addEdge(bnd.minX, bnd.minY, bnd.minX, bnd.maxY, true);
@@ -1318,149 +1332,200 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     ] as const) {
       const inst = new THREE.InstancedMesh(floatGeo, mat, coords.length);
       inst.castShadow = true;
+      inst.receiveShadow = true;
       this.root.add(inst);
       dynamicNodes.push(inst);
       this.laneFloats.push({ mesh: inst, coords: [...coords] });
     }
 
-    // 4 Corner Buoy Posts
-    for (const [cx, cz] of [
+    // Corner marker buoys
+    for (const [i, [cx, cz]] of [
       [bnd.minX, bnd.minY],
       [bnd.maxX, bnd.minY],
       [bnd.minX, bnd.maxY],
       [bnd.maxX, bnd.maxY],
-    ]) {
+    ].entries()) {
       const g = new THREE.Group();
       g.position.set(cx, 0, cz);
-      const base = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(12, 14, 10, 14)), orangeMat);
-      base.position.y = 4;
-      const top = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(8.5, 12, 10)), whiteMat);
-      top.position.y = 14;
-      g.add(base, top);
+      const kit = new DetailKit();
+      addMarkerBuoy(kit, { body: 0xff6d38, band: 0xfafcff, scale: 0.85, heightScale: 0.75, topMark: i % 2 ? 'cone' : 'sphere' });
+      this.flushKit(kit, g);
       this.root.add(g);
       dynamicNodes.push(g);
       this.bobbingProps.push({ group: g, baseY: 0, phase: cx * 0.01 + cz * 0.01 });
     }
   }
 
-  private buildResortBackdrop(
-    arena: ArenaMap,
-    plankTex: THREE.CanvasTexture,
-    dynamicNodes: THREE.Object3D[]
-  ): void {
+  private buildResortBackdrop(arena: ArenaMap, plankTex: THREE.CanvasTexture, dynamicNodes: THREE.Object3D[]): void {
     const { width: w, height: h } = arena;
     const promW = w + 180;
     const promH = 148;
     const promZ = -132;
+    const deckY = 20;
+    const frontZ = promZ + promH * 0.5; // south face of the promenade
+    const x0 = w * 0.5 - promW * 0.5 - 9;
+    const x1 = w * 0.5 + promW * 0.5 + 9;
+    const rand = mulberry32(6203);
 
-    // Mediterranean Cream-Stone & Sunlit Teak North Resort Boardwalk
     const deckTex = this.trackTex(plankTex.clone());
     deckTex.needsUpdate = true;
     deckTex.repeat.set(14, 1.5);
-    const deckMat = this.trackMat(new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.72 }));
-    const stoneMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.65 }));
-
-    const boardwalk = new THREE.Mesh(
-      this.trackGeo(new RoundedBoxGeometry(promW, 20, promH, 3, 5)),
-      deckMat
-    );
+    const deckMat = this.trackMat(new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.74 }));
+    const boardwalk = new THREE.Mesh(this.trackGeo(new RoundedBoxGeometry(promW, 20, promH, 3, 5)), deckMat);
     boardwalk.position.set(w * 0.5, 10, promZ);
     boardwalk.receiveShadow = true;
-    const coping = new THREE.Mesh(
-      this.trackGeo(new RoundedBoxGeometry(promW + 18, 22, 16, 2, 4)),
-      stoneMat
-    );
-    coping.position.set(w * 0.5, 11, promZ + promH * 0.5);
-    this.root.add(boardwalk, coping);
+    this.root.add(boardwalk);
 
-    // Twin Iconic Translucent Pastel Water Park Slides flanking the north promenade!
-    const buildSlide = (sx: number, mirror: number, colorHex: number) => {
-      const pts = [
-        new THREE.Vector3(sx, 148, promZ - 32),
-        new THREE.Vector3(sx + mirror * 62, 118, promZ - 14),
-        new THREE.Vector3(sx - mirror * 36, 78, promZ + 22),
-        new THREE.Vector3(sx + mirror * 28, 38, promZ + 58),
-        new THREE.Vector3(sx + mirror * 16, 8, promZ + 96),
-      ];
-      const curve = new THREE.CatmullRomCurve3(pts);
-      const tubeGeo = this.trackGeo(new THREE.TubeGeometry(curve, 36, 18, 14, false));
-      const slideMat = this.trackMat(
-        new THREE.MeshStandardMaterial({
-          color: colorHex,
-          roughness: 0.16,
-          metalness: 0.08,
-        })
+    const kit = new DetailKit();
+    // Whitewashed limestone seawall with a band of blue Mediterranean tiles
+    const lime = rockColorFn({ ...LIMESTONE, base: 0xe9e2d2, light: 0xfbf8f0, dark: 0xb9b2a2, wet: 0x8d8a7e }, { waterY: 0, seed: 4, tide: 6 });
+    for (let row = 0; row < 2; row++) {
+      const y = -6 + row * 10 + 5;
+      let x = x0 + (row % 2 ? 0 : -14);
+      while (x < x1) {
+        const bw = 30 + rand() * 14;
+        kit.add('rock', new RoundedBoxGeometry(bw - 1, 9, 8, 1, 1), trs(x + bw * 0.5, y, frontZ + 3), lime);
+        x += bw;
+      }
+    }
+    const tileCols = [0x1f5fa8, 0xf6f2e8, 0x2a87c9, 0xf6f2e8];
+    let ti = 0;
+    for (let x = x0; x < x1; x += 7.5) {
+      kit.add('gloss', new THREE.BoxGeometry(7, 7, 1.2), trs(x + 3.75, 17, frontZ + 6.6), tileCols[ti++ % tileCols.length]);
+    }
+    kit.add('rock', new RoundedBoxGeometry(x1 - x0, 4.5, 18, 1, 1.6), trs((x0 + x1) * 0.5, deckY + 2, frontZ + 1), (p, _n, out) => {
+      out.setHex(0xf5f0e6).multiplyScalar(0.94 + vnoise3(p.x * 0.06, 0, p.z * 0.06, 9) * 0.08);
+    });
+    // Balustrade: turned balusters between plinths, with a moulded handrail
+    const balZ = frontZ - 4;
+    const balusterPts = [
+      new THREE.Vector2(0.01, 0),
+      new THREE.Vector2(2.2, 0),
+      new THREE.Vector2(2.2, 1.2),
+      new THREE.Vector2(1.3, 2),
+      new THREE.Vector2(2.4, 5.5),
+      new THREE.Vector2(1.0, 9),
+      new THREE.Vector2(1.6, 10.5),
+      new THREE.Vector2(2.2, 11.5),
+      new THREE.Vector2(2.2, 12.6),
+      new THREE.Vector2(0.01, 12.6),
+    ];
+    for (let x = x0 + 6; x < x1 - 4; x += 6.5) {
+      if (Math.round((x - x0) / 6.5) % 12 === 0) {
+        kit.add('paint', new THREE.BoxGeometry(6, 15, 6), trs(x, deckY + 11.5, balZ), 0xfbf8f2);
+        continue;
+      }
+      kit.add('paint', new THREE.LatheGeometry(balusterPts, 8), trs(x, deckY + 4.2, balZ), 0xfbf8f2);
+    }
+    kit.add('paint', new RoundedBoxGeometry(x1 - x0, 2.4, 6, 1, 0.9), trs((x0 + x1) * 0.5, deckY + 18.2, balZ), 0xffffff);
+    kit.add('paint', new THREE.BoxGeometry(x1 - x0, 1.6, 5), trs((x0 + x1) * 0.5, deckY + 4.4, balZ), 0xfbf8f2);
+
+    // Twin slide complexes
+    const buildSlide = (sx: number, mirror: number, colorHex: number, stripe: number) => {
+      const tz = promZ - 40;
+      addSlideTower(kit, sx, deckY, tz, { height: 124, size: 34, canopy: colorHex, canopy2: 0xffffff });
+      addWaterSlide(
+        kit,
+        [
+          new THREE.Vector3(sx + mirror * 14, deckY + 126, tz + 8),
+          new THREE.Vector3(sx + mirror * 66, 128, promZ - 16),
+          new THREE.Vector3(sx + mirror * 18, 102, promZ + 18),
+          new THREE.Vector3(sx - mirror * 40, 82, promZ + 10),
+          new THREE.Vector3(sx - mirror * 30, 62, promZ + 40),
+          new THREE.Vector3(sx + mirror * 20, 52, promZ + 58),
+          new THREE.Vector3(sx + mirror * 24, 30, promZ + 96),
+          new THREE.Vector3(sx + mirror * 20, 6, promZ + 120),
+          new THREE.Vector3(sx + mirror * 18, 1, promZ + 132),
+        ],
+        { color: colorHex, radius: 13, groundY: deckY, stripe }
       );
-      const slide = new THREE.Mesh(tubeGeo, slideMat);
-      slide.castShadow = true;
-      this.root.add(slide);
-
-      // Tower column & parasol top
-      const towerMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xfff8ec, roughness: 0.45 }));
-      const tower = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(16, 20, 152, 14)), towerMat);
-      tower.position.set(sx, 76, promZ - 34);
-      const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(42, 24, 14)), slideMat);
-      roof.position.set(sx, 164, promZ - 34);
-      this.root.add(tower, roof);
     };
-    buildSlide(w * 0.32, 1, 0xff6b6b);
-    buildSlide(w * 0.68, -1, 0x38bdf8);
+    buildSlide(w * 0.32, 1, 0xff6b6b, 0xffffff);
+    buildSlide(w * 0.68, -1, 0x38bdf8, 0xffffff);
 
-    // Center Resort Lifeguard / Vortex Control Pavilion on the North Boardwalk
-    const pavMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xfffaf0, roughness: 0.4 }));
-    const roofMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: this.trackTex(makeStripeTexture('#2ec4b6', '#ffffff', 8)), roughness: 0.4 })
-    );
-    const pav = new THREE.Group();
-    pav.position.set(w * 0.5, 20, promZ - 6);
-    for (const [px, pz] of [
+    // Centre vortex-control pavilion: white columns, railing deck, striped hip roof, glowing console
+    const px = w * 0.5;
+    const pz = promZ - 6;
+    const py = deckY;
+    for (const [cx, cz] of [
       [-34, -22],
       [34, -22],
       [-34, 22],
       [34, 22],
     ]) {
-      const leg = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(3.2, 3.8, 52, 8)), pavMat);
-      leg.position.set(px, 26, pz);
-      pav.add(leg);
+      kit.add('paint', new THREE.CylinderGeometry(3.2, 3.6, 50, 14), trs(px + cx, py + 25, pz + cz), 0xfffaf0);
+      kit.add('paint', new THREE.BoxGeometry(8, 3, 8), trs(px + cx, py + 1.5, pz + cz), 0xf0ebe0);
+      kit.add('paint', new THREE.BoxGeometry(8.5, 3, 8.5), trs(px + cx, py + 51, pz + cz), 0xf0ebe0);
     }
-    const pavFloor = new THREE.Mesh(this.trackGeo(new RoundedBoxGeometry(78, 7, 54, 2, 2)), pavMat);
-    pavFloor.position.y = 48;
-    const pavRoof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(58, 28, 4)), roofMat);
-    pavRoof.rotation.y = Math.PI / 4;
-    pavRoof.position.y = 86;
-    pav.add(pavFloor, pavRoof);
-    this.root.add(pav);
+    kit.add('wood', new THREE.BoxGeometry(80, 4, 56), trs(px, py + 46, pz), 0xc8a57c);
+    kit.add('paint', new THREE.BoxGeometry(84, 5, 60), trs(px, py + 53, pz), 0xffffff);
+    const roofStripes = 12;
+    for (let k = 0; k < roofStripes; k++) {
+      const a = (k / roofStripes) * Math.PI * 2;
+      const tri = new THREE.ConeGeometry(60, 26, roofStripes, 1, true, a, (Math.PI * 2) / roofStripes);
+      kit.add('fabric', tri, trs(px, py + 68.5, pz, 0, 0, 0, 1, 1, 0.75), k % 2 ? 0x2ec4b6 : 0xffffff);
+    }
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2;
+      kit.add('fabric', new THREE.ConeGeometry(4, 5, 3), trs(px + Math.cos(a) * 58, py + 53, pz + Math.sin(a) * 58 * 0.75, Math.PI, -a, 0, 1, 1, 0.2), k % 2 ? 0x2ec4b6 : 0xffffff);
+    }
+    kit.add('gloss', new THREE.SphereGeometry(3.6, 12, 10), trs(px, py + 83, pz), 0xe6b84c);
+    kit.add('paint', new RoundedBoxGeometry(30, 12, 10, 2, 1.5), trs(px, py + 6, pz - 4), 0xf4f1ea);
+    kit.add('glow', new THREE.BoxGeometry(26, 6, 0.8), trs(px, py + 9, pz + 1.2, -0.3, 0, 0), 0x9ff3ff);
+    addLampPost(kit, px - 46, py, pz + 30, 44);
+    addLampPost(kit, px + 46, py, pz + 30, 44);
 
-    // Swaying Tropical Palm Trees along the North Promenade
-    const trunkMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xa47148, roughness: 0.85 }));
-    const frondMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x2eb872, roughness: 0.55, side: THREE.DoubleSide })
-    );
+    // Parasol & lounger sets, planters with bougainvillea, a gelato kiosk and beach balls
+    const sets: Array<[number, number, number]> = [
+      [w * 0.1, 0xff6b6b, 0x4cc9f0],
+      [w * 0.21, 0x2ec4b6, 0xffd166],
+      [w * 0.79, 0xff6b6b, 0x52e5a8],
+      [w * 0.9, 0x2ec4b6, 0xff8fab],
+    ];
+    for (const [sx, canopy, towel] of sets) {
+      const z = promZ + 30;
+      addParasol(kit, trs(sx, deckY, z), { radius: 30, height: 56, colorA: canopy, colorB: 0xfffdf5, panels: 10, base: true });
+      addLounger(kit, trs(sx - 16, deckY, z + 4, 0, 0.1, 0), { frame: 0xffffff, cushion: 0xf6f1e6, towel });
+      addLounger(kit, trs(sx + 16, deckY, z + 4, 0, -0.1, 0), { frame: 0xffffff, cushion: 0xf6f1e6 });
+    }
+    for (const qx of [w * 0.04, w * 0.42, w * 0.58, w * 0.96]) {
+      kit.add('paint', new THREE.CylinderGeometry(9, 7, 13, 16), trs(qx, deckY + 6.5, promZ + 50), 0xd97a4a);
+      kit.add('paint', new THREE.TorusGeometry(9, 1.2, 6, 20), trs(qx, deckY + 13, promZ + 50, Math.PI / 2, 0, 0), 0xc0683e);
+      addShrub(kit, qx, deckY + 12, promZ + 50, 11, Math.round(qx) + 3, 0x3c7d39);
+      for (let k = 0; k < 9; k++) {
+        const a = rand() * Math.PI * 2;
+        const rr = 4 + rand() * 6;
+        kit.add('gloss', new THREE.SphereGeometry(1.4 + rand(), 6, 5), trs(qx + Math.cos(a) * rr, deckY + 17 + rand() * 8, promZ + 50 + Math.sin(a) * rr), rand() > 0.3 ? 0xe83e8c : 0xffffff);
+      }
+    }
+    addKiosk(kit, w * 0.5, deckY, promZ - 60, { body: 0xfffaf0, stripeA: 0x2ec4b6, stripeB: 0xffffff });
+    addBeachBall(kit, w * 0.27, deckY, promZ + 48, 5, 3);
+    addBeachBall(kit, w * 0.74, deckY, promZ + 40, 4.5, 4);
+    for (const gx of [w * 0.15, w * 0.62, w * 0.86]) addSeagull(kit, trs(gx, deckY + 19.4, balZ, 0, rand() * 6, 0), 0.8);
+    this.flushKit(kit, this.root);
+
+    // Palms
+    const palmKit = new DetailKit();
     const palmXs = [w * 0.08, w * 0.2, w * 0.42, w * 0.58, w * 0.8, w * 0.92];
     for (let i = 0; i < palmXs.length; i++) {
-      const px = palmXs[i];
-      const trunk = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(5.5, 9.5, 92, 10)), trunkMat);
-      trunk.position.set(px, 64, promZ - 12);
-      trunk.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.08;
-      this.root.add(trunk);
-
+      const top = addPalmTrunk(palmKit, new THREE.Vector3(palmXs[i], deckY, promZ - 16 + (i % 2) * 10), {
+        height: 86 + rand() * 12,
+        lean: 12 + rand() * 10,
+        leanAngle: (i % 2 === 0 ? Math.PI : 0) + (rand() - 0.5) * 0.8,
+        seed: 610 + i,
+      });
       const crown = new THREE.Group();
-      crown.position.set(px + (i % 2 === 0 ? -7 : 7), 108, promZ - 12);
-      for (let f = 0; f < 6; f++) {
-        const fa = (f / 6) * Math.PI * 2;
-        const frond = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(1, 10, 6)), frondMat);
-        frond.scale.set(30, 3.2, 10);
-        frond.position.set(Math.cos(fa) * 20, -4, Math.sin(fa) * 20);
-        frond.rotation.y = -fa;
-        frond.rotation.z = -0.35;
-        crown.add(frond);
-      }
+      crown.position.copy(top);
+      const ck = new DetailKit();
+      buildPalmCrown(ck, 1610 + i, 1, { base: 0x2f7a35, tip: 0x8cc04e });
+      this.flushKit(ck, crown);
       this.root.add(crown);
       dynamicNodes.push(crown);
       this.palmTops.push({ group: crown, phase: i * 1.1 });
     }
+    this.flushKit(palmKit, this.root);
 
-    // Scenic pastel swim-ring rafts floating peacefully beyond the side buoy borders
+    // Pastel swim rings drifting beyond the side buoy lines
     const raftColors = [0xff70a6, 0xffd166, 0x38bdf8, 0x52e5a8];
     const sideRafts: Array<[number, number]> = [
       [-105, h * 0.24],
@@ -1472,11 +1537,9 @@ export class WhirlpoolScene3D implements IArenaScene3D {
       const [rx, rz] = sideRafts[i];
       const rg = new THREE.Group();
       rg.position.set(rx, 0, rz);
-      const ringMat = this.trackMat(new THREE.MeshStandardMaterial({ color: raftColors[i], roughness: 0.22 }));
-      const ring = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(28, 9.5, 12, 26)), ringMat);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = 4;
-      rg.add(ring);
+      const rk = new DetailKit();
+      addLifebuoy(rk, trs(0, 4, 0, Math.PI / 2, 0, 0), { radius: 27, tube: 9.5, band: raftColors[i], base: 0xffffff });
+      this.flushKit(rk, rg);
       this.root.add(rg);
       dynamicNodes.push(rg);
       this.bobbingProps.push({ group: rg, baseY: 0, phase: i * 1.9 });
