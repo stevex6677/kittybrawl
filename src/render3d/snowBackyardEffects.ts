@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { GameEngine } from '../engine';
 import type { AutomaticFeederEntity } from '../types';
+import { OcclusionFader, type BoxOccluderHandle } from './occlusionFade';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
@@ -114,6 +115,8 @@ export class SnowBackyardEffects3D {
   public readonly root = new THREE.Group();
 
   private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly occlusionFader = new OcclusionFader();
+  private grillFadeHandle: BoxOccluderHandle | null = null;
   private readonly grillRoot = new THREE.Group();
   private readonly grillLidPivot = new THREE.Group();
   private readonly emberMat: THREE.MeshStandardMaterial;
@@ -249,8 +252,14 @@ export class SnowBackyardEffects3D {
     );
     this.grillProgressRing.position.y = 1.2;
 
+    this.emberMat.userData.fadeOwned = true;
     this.buildBbqGrill();
     this.root.add(this.grillRoot);
+    this.grillFadeHandle = this.occlusionFader.addBox(
+      this.grillRoot,
+      { x: -32, y: -32, w: 64, h: 64 },
+      78
+    );
 
     // 4. Live in-paw 3D snowballs shown while cats crouch and pack snowballs!
     const packGeo = this.track(new THREE.IcosahedronGeometry(7.2, 1));
@@ -550,6 +559,13 @@ export class SnowBackyardEffects3D {
     this.platterGroup.visible = true;
     this.grillRoot.position.set(feeder.pos.x, 0, feeder.pos.y);
     this.platterGroup.position.set(feeder.bowlPos.x, 0, feeder.bowlPos.y);
+    this.grillFadeHandle?.setBounds({
+      x: feeder.pos.x - 32,
+      y: feeder.pos.y - 32,
+      w: 64,
+      h: 64,
+    });
+    this.occlusionFader.update(engine);
 
     const dispensing = feeder.dispenseTimer > 0;
     const dispFrac = dispensing
@@ -716,6 +732,7 @@ export class SnowBackyardEffects3D {
   }
 
   public dispose(): void {
+    this.occlusionFader.dispose();
     this.root.removeFromParent();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;

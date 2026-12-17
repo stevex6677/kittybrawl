@@ -995,9 +995,12 @@ export class Overlay2DHud {
 
       // Occasional cute "MLEM!" / "CRONCH!" callout while eating a treat stick or feeder bowl
       this.lickWordCooldown[p.id] = Math.max(0, this.lickWordCooldown[p.id] - simDt);
-      if (p.isEating) {
+      if (p.isEating || p.waterpark?.eatingFish) {
         if (p.eatingFeeder) this.hasEatenFeederOnce = true;
-        else this.hasEatenTreatOnce = true;
+        else if (p.waterpark?.eatingFish) {
+          this.hasEatenTreatOnce = true;
+          this.hasEatenFeederOnce = true;
+        } else this.hasEatenTreatOnce = true;
       }
       if (p.isEating && this.lickWordCooldown[p.id] <= 0) {
         this.lickWordCooldown[p.id] = 1.15 + Math.random() * 0.65;
@@ -2298,6 +2301,16 @@ export class Overlay2DHud {
         ctx.roundRect(-fw / 2, barY, fw * amt, fh, 2);
         ctx.fill();
       }
+      if (!this.hasEatenTreatOnce && fish.activeEaters === 0) {
+        ctx.font = '800 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = 'rgba(14,16,26,0.92)';
+        ctx.strokeText('HOLD PAW', 0, barY + fh + 3);
+        ctx.fillStyle = '#a9f5bb';
+        ctx.fillText('HOLD PAW', 0, barY + fh + 3);
+      }
       ctx.restore();
     }
 
@@ -3175,6 +3188,16 @@ export class Overlay2DHud {
           ctx.beginPath();
           ctx.roundRect(-sw / 2, barY, sw * amt, sh, 2.4);
           ctx.fill();
+        }
+        if (!this.hasEatenFeederOnce && school.activeEaters === 0) {
+          ctx.font = '800 8px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = 'rgba(14,16,26,0.92)';
+          ctx.strokeText('HOLD PAW TO EAT', 0, barY + sh + 4);
+          ctx.fillStyle = '#a9f5bb';
+          ctx.fillText('HOLD PAW TO EAT', 0, barY + sh + 4);
         }
         ctx.restore();
       }

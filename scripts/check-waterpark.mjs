@@ -343,6 +343,8 @@ try {
     r1.hp = 60;
     r0.energy = 50;
     r1.energy = 50;
+    r0.healPackRemaining = 50;
+    r1.healPackRemaining = 50;
     eng.waterFish = [{
       id: 999,
       pos: { x: redBoat.pos.x + 25, y: redBoat.pos.y },
@@ -356,10 +358,33 @@ try {
       hopPhase: 0,
       activeEaters: 0,
     }];
+    // Idle near fish with Healing Pack must NOT auto-eat OR auto-heal!
+    stepN(eng, 45);
+    assert.equal(r0.hp, 60, 'Driver does NOT auto-heal with Healing Pack while idle');
+    assert.equal(r1.hp, 60, 'Gunner does NOT auto-heal with Healing Pack while idle');
+    assert.equal(r0.energy, 50, 'Boat does NOT auto-eat fish without holding Paw');
+    assert.equal(r1.energy, 50, 'Boat does NOT auto-eat fish without holding Paw');
+
+    // Holding Paw near fish eats & shares Energy first (without auto-healing simultaneously)
     stepN(eng, 40, { 0: { meleeHeld: true } });
     assert.equal(r0.hp, 60);
     assert.equal(r1.hp, 60);
-    assert.ok(r0.energy > 60 && Math.abs(r0.energy - r1.energy) < 0.1, 'Fish energy shared equally across boat');
+    assert.ok(r0.energy > 60 && Math.abs(r0.energy - r1.energy) < 0.1, 'Hold-Paw fish energy shared equally across boat');
+
+    // Away from fish (clear fish), idle still must NOT auto-heal; Hold Paw manually heals both Driver & Gunner!
+    eng.waterFish = [];
+    stepN(eng, 45);
+    assert.equal(r0.hp, 60, 'Driver does NOT auto-heal away from fish while idle');
+    assert.equal(r1.hp, 60, 'Gunner does NOT auto-heal away from fish while idle');
+    stepN(eng, 45, { 0: { meleeHeld: true }, 1: { meleeHeld: true } });
+    assert.ok(r0.hp > 62 && r0.healPackRemaining < 48, 'Driver manually heals with Hold Paw');
+    assert.ok(r1.hp > 62 && r1.healPackRemaining < 48, 'Gunner manually heals with Hold Paw');
+    // Releasing Paw stops healing immediately
+    const r0HpStopped = r0.hp;
+    stepN(eng, 30);
+    assert.equal(r0.hp, r0HpStopped, 'Releasing Paw stops Healing Pack recovery immediately');
+    r0.healPackRemaining = 0;
+    r1.healPackRemaining = 0;
 
     // Supply crate ramming shares buff
     eng.boxes = [{ id: 777, pos: { x: redBoat.pos.x + 10, y: redBoat.pos.y }, radius: 19, angle: 0, spawnAnimTimer: 0, pulsePhase: 0 }];

@@ -1182,7 +1182,6 @@ export class AutomaticFeeder3D {
       // Empty steel bowl is glossy & metallic; kibble is matte warm & crunchy!
       this.bowlFoodMat.roughness = nextStage === 0 ? 0.24 : 0.76;
       this.bowlFoodMat.metalness = nextStage === 0 ? 0.72 : 0.04;
-      this.bowlFoodMat.needsUpdate = true;
     }
 
     // Gradual, realistic bowl fill height (stays neatly inside the 10.5 rim until ~65%+, only heaps above at high/full)

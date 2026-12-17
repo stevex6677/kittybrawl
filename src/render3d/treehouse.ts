@@ -654,7 +654,6 @@ export class TreehouseScene3D implements IArenaScene3D {
   private readonly occlusionFader = new OcclusionFader();
   private readonly swayNodes: SwayNode[] = [];
   private readonly bulbMats: THREE.MeshStandardMaterial[] = [];
-  private readonly fadeGroups: Array<{ obs: RectObstacle; mats: THREE.Material[]; alpha: number }> = [];
 
   // Shared PBR Materials
   private readonly cedarDeckMat: THREE.MeshStandardMaterial;
@@ -1036,7 +1035,7 @@ export class TreehouseScene3D implements IArenaScene3D {
 
     this.root.add(g);
     if (side === 'west' || side === 'east') {
-      this.occlusionFader.addBox(g, obs, topY + railH + 14, { minAlpha: 0.34 });
+      this.occlusionFader.addBox(g, obs, topY + railH + 14, { minAlpha: 0.44 });
     }
   }
 
@@ -1204,7 +1203,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     });
 
     this.root.add(g);
-    this.occlusionFader.addBox(g, obs, topY + archH + 18, { minAlpha: 0.34 });
+    this.occlusionFader.addBox(g, obs, topY + archH + 18, { minAlpha: 0.44 });
   }
 
   /**
@@ -1290,27 +1289,13 @@ export class TreehouseScene3D implements IArenaScene3D {
       });
     }
 
-    // 2. Fadeable Open-Air Octagonal-Trimmed Sunlit Cedar Terrace Deck!
-    const terraceFadeMats: THREE.Material[] = [];
-    const makeFadeMat = <T extends THREE.Material>(m: T): T => {
-      const cloned = m.clone();
-      cloned.transparent = true;
-      cloned.opacity = 1;
-      this.track(cloned);
-      terraceFadeMats.push(cloned);
-      return cloned;
-    };
-
-    const fadeCedar = makeFadeMat(this.cedarDeckMat);
-    const fadeDark = makeFadeMat(this.darkTimberMat);
-    const fadeGlow = makeFadeMat(this.windowGlowMat);
-    const fadeIron = makeFadeMat(this.ironMat);
-    const fadeVine = makeFadeMat(
-      this.track(new THREE.MeshStandardMaterial({ color: 0x5cb344, roughness: 0.78 }))
-    );
-    const fadeFlower = makeFadeMat(
-      this.track(new THREE.MeshStandardMaterial({ color: 0xffe478, roughness: 0.5 }))
-    );
+    // 2. Open-Air Octagonal-Trimmed Sunlit Cedar Terrace Deck (localized semi-transparent occlusion fade)
+    const fadeCedar = this.cedarDeckMat;
+    const fadeDark = this.darkTimberMat;
+    const fadeGlow = this.windowGlowMat;
+    const fadeIron = this.ironMat;
+    const fadeVine = this.track(new THREE.MeshStandardMaterial({ color: 0x5cb344, roughness: 0.78 }));
+    const fadeFlower = this.track(new THREE.MeshStandardMaterial({ color: 0xffe478, roughness: 0.5 }));
 
     // Main sunlit terrace deck planks + subtle recessed underside joists
     this.addBox(g, obs.w, deckThick, obs.h, fadeCedar, ox, topY - deckThick * 0.5, oz, 3.0);
@@ -1333,7 +1318,6 @@ export class TreehouseScene3D implements IArenaScene3D {
         depthWrite: false,
       })
     );
-    terraceFadeMats.push(medMat);
     const medOuter = new THREE.Mesh(this.track(new THREE.RingGeometry(28, 35, 32).rotateX(-Math.PI / 2)), medMat);
     medOuter.position.set(ox, topY + 0.55, oz);
     g.add(medOuter);
@@ -1378,8 +1362,8 @@ export class TreehouseScene3D implements IArenaScene3D {
       }
     }
 
-    this.fadeGroups.push({ obs, mats: terraceFadeMats, alpha: 1 });
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, topY + railH + 14, { minAlpha: 0.44 });
   }
 
   /**
@@ -1453,22 +1437,11 @@ export class TreehouseScene3D implements IArenaScene3D {
       }
     }
 
-    // 2. Deck & Outer Corner Lantern (fadeable for SW & SE pass-under corners!)
-    const localFadeMats: THREE.Material[] = [];
-    const getMat = <T extends THREE.Material>(m: T): T => {
-      if (!isSouth) return m;
-      const c = m.clone();
-      c.transparent = true;
-      c.opacity = 1;
-      this.track(c);
-      localFadeMats.push(c);
-      return c;
-    };
-
-    const deckMat = getMat(this.cedarDeckMat);
-    const trimMat = getMat(this.darkTimberMat);
-    const glowMat = getMat(this.windowGlowMat);
-    const capIron = getMat(this.ironMat);
+    // 2. Deck & Outer Corner Lantern (localized semi-transparent occlusion fade)
+    const deckMat = this.cedarDeckMat;
+    const trimMat = this.darkTimberMat;
+    const glowMat = this.windowGlowMat;
+    const capIron = this.ironMat;
 
     this.addBox(g, obs.w, deckThick, obs.h, deckMat, ox, topY - deckThick * 0.5, oz, 2.5);
     const rimH = 5.5;
@@ -1518,10 +1491,8 @@ export class TreehouseScene3D implements IArenaScene3D {
       phase: (isWest ? 0.8 : 2.6) + (isSouth ? 1.4 : 0),
     });
 
-    if (isSouth && localFadeMats.length > 0) {
-      this.fadeGroups.push({ obs, mats: localFadeMats, alpha: 1 });
-    }
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, topY + postH + 14, { minAlpha: 0.44 });
   }
 
   /**
@@ -2173,39 +2144,6 @@ export class TreehouseScene3D implements IArenaScene3D {
     const glow = 1.15 + 0.25 * Math.sin(time * 2.4);
     for (const bm of this.bulbMats) {
       bm.emissiveIntensity = glow;
-    }
-
-    // Independent camera-occlusion auto-fade for South Sunlit Terrace & SW/SE Corner Perches:
-    // Whenever any ground cat walks inside a platform's 46.5° screen-projection behind/under it,
-    // smoothly ease ONLY that platform translucent so ground combat stays 100% clear!
-    if (this.fadeGroups.length > 0 && engine) {
-      for (const fg of this.fadeGroups) {
-        const obs = fg.obs;
-        const occOffset = (obs.surfaceHeight ?? 158) * 0.96;
-        let groundCatBehind = false;
-        for (const p of engine.players) {
-          if (p.hp <= 0 || p.z >= 75) continue;
-          if (
-            p.pos.x >= obs.x - 28 &&
-            p.pos.x <= obs.x + obs.w + 28 &&
-            p.pos.y >= obs.y - occOffset - 18 &&
-            p.pos.y <= obs.y + obs.h + 18
-          ) {
-            groundCatBehind = true;
-            break;
-          }
-        }
-        const targetAlpha = groundCatBehind ? 0.36 : 1.0;
-        fg.alpha += (targetAlpha - fg.alpha) * 0.16;
-        for (const m of fg.mats) {
-          if (m instanceof THREE.MeshBasicMaterial) {
-            m.opacity = 0.34 * fg.alpha;
-          } else {
-            m.opacity = fg.alpha;
-            m.depthWrite = fg.alpha > 0.85;
-          }
-        }
-      }
     }
 
     this.occlusionFader.update(engine);

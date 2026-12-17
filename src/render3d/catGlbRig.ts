@@ -1552,11 +1552,24 @@ export class QuadrupedGlbRig {
     const headBone = this.profile.vomitSit ? this.bones.get(this.profile.bones.head) : undefined;
     if (headBone) this.headReach = { bone: headBone, rest: headBone.position.clone() };
 
+    restFrame.updateMatrixWorld(true);
+    const furHeadBone = this.bones.get(this.profile.bones.head);
+    const furHeadPos = furHeadBone ? furHeadBone.getWorldPosition(new THREE.Vector3()) : null;
+    const furHeadBones = [this.profile.bones.head, this.profile.bones.nose].filter(
+      (name): name is string => Boolean(name)
+    );
     for (const mesh of meshes) {
       if (mesh instanceof THREE.SkinnedMesh && mesh.geometry.attributes.uv) {
-        this.raisedFur.push(createRaisedFur(
-          mesh, this.profile.bones.tail, rawAnchorX, resolvedBackY, this.backHalfWidth
-        ));
+        this.raisedFur.push(
+          createRaisedFur(mesh, {
+            tailBones: this.profile.bones.tail,
+            headBones: furHeadBones,
+            backX: rawAnchorX,
+            backY: resolvedBackY,
+            halfWidth: this.backHalfWidth,
+            headPos: furHeadPos,
+          })
+        );
       }
     }
 

@@ -193,6 +193,7 @@ function diningTable(o: RectObstacle, root: THREE.Group) {
   slab.position.set(x, top, z);
   slab.castShadow = slab.receiveShadow = true;
   root.add(slab);
+  return slab;
 }
 
 // Collect repeated shapes by geometry, tinting individual instances. All coordinates
@@ -209,21 +210,27 @@ class KitchenFurniture extends Furniture {
         case 'fridge': this.tallCabinet(x, z, o.prop === 'fridge'); break;
         case 'sink':
         case 'range': this.worktop(o, x, z); break;
-        case 'dining-table':
-          diningTable(o, root);
-          this.pedestals(o, x, z);
+        case 'dining-table': {
+          const slab = diningTable(o, root);
+          const pedGroup = this.isolate(root, () => this.pedestals(o, x, z));
+          fader.addBox([slab, pedGroup], o, o.surfaceHeight! + 1);
           break;
-        case 'island':
-          this.cabinet(o, x, z, o.surfaceHeight!, cream);
-          // An inset chopping board and a folded striped tea towel sit flush
-          // with the butcher block, leaving the full landing surface clear.
-          this.soft(walnut, o.x + 72, o.surfaceHeight!, z - 10, 106, 2, 76);
-          this.soft(0xc68144, o.x + 72, o.surfaceHeight! + 1, z - 10, 98, 1, 68);
-          this.soft(teal, o.x + o.w - 50, o.surfaceHeight!, z + 30, 57, 2, o.h - 60);
-          for (const dx of [32, 39, 61, 68]) {
-            this.box(cream, o.x + o.w - dx, o.surfaceHeight! + 1, z + 30, 3, 1, o.h - 60);
-          }
+        }
+        case 'island': {
+          const g = this.isolate(root, () => {
+            this.cabinet(o, x, z, o.surfaceHeight!, cream);
+            // An inset chopping board and a folded striped tea towel sit flush
+            // with the butcher block, leaving the full landing surface clear.
+            this.soft(walnut, o.x + 72, o.surfaceHeight!, z - 10, 106, 2, 76);
+            this.soft(0xc68144, o.x + 72, o.surfaceHeight! + 1, z - 10, 98, 1, 68);
+            this.soft(teal, o.x + o.w - 50, o.surfaceHeight!, z + 30, 57, 2, o.h - 60);
+            for (const dx of [32, 39, 61, 68]) {
+              this.box(cream, o.x + o.w - dx, o.surfaceHeight! + 1, z + 30, 3, 1, o.h - 60);
+            }
+          });
+          fader.addBox(g, o, o.surfaceHeight! + 2);
           break;
+        }
         case 'bench':
         case 'stool': this.seat(o, x, z); break;
         case 'crate': this.crate(o, x, z); break;

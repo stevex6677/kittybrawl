@@ -1,7 +1,5 @@
 {
-  "source": "ElevenLabs Sound Effects (AI-generated)",
-  "model": "eleven_text_to_sound_v3",
-  "prompt": "A single territorial chubby tomcat making a classic dramatic cat-fight warbling yowl 'mrr-laaao-wooo' wavering in pitch during a feline standoff, close-up, dry studio recording, no background noise, no music",
-  "durationSeconds": 0.65,
-  "generatedAt": "2026-12-10T06:50:23.074Z"
+  "source": "Trimmed from user-provided YouTube video (https://www.youtube.com/watch?v=a7njJWSUZ9I)",
+  "segments": "0.02-0.98s + 1.44-2.40s",
+  "durationSeconds": 2.09
 }

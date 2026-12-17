@@ -2450,10 +2450,10 @@ export class LivingRoomScene3D implements IArenaScene3D {
 
     this.root.add(g);
     this.occlusionFader.addBox(
-      backGroup,
-      { x: obs.x, y: obs.y + obs.h, w: obs.w, h: backExtra },
+      g,
+      { x: obs.x, y: obs.y, w: obs.w, h: obs.h + backExtra },
       100,
-      { minY: 42, minAlpha: 0.28 }
+      { minAlpha: 0.42 }
     );
   }
 
@@ -2671,7 +2671,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     }
 
     this.root.add(g);
-    this.occlusionFader.addBox(g, obs, side === 'right' ? 166 : 96, { minY: 46, minAlpha: 0.3 });
+    this.occlusionFader.addBox(g, obs, side === 'right' ? 166 : 96, { minAlpha: 0.42 });
   }
 
   // --- B. Giant Solid Oak & Tempered-Glass Coffee Table (312 x 158, Exact Top Y = 50) ---
@@ -3279,6 +3279,7 @@ export class LivingRoomScene3D implements IArenaScene3D {
     g.add(celadonVessel);
 
     this.root.add(g);
+    this.occlusionFader.addBox(g, obs, 112);
   }
 
   // --- G. Deluxe Multi-Story Sherpa & Sisal Cat Condo Tower (NW Corner: 98 x 88, H = 146) ---

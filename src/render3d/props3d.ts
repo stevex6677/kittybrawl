@@ -649,6 +649,40 @@ export class PropsAndVfx3D {
       this.particleMesh.setColorAt(i, this.colorScratch.setHex(0xffffff));
     }
     this.root.add(this.particleMesh);
+    this.prewarmPools();
+  }
+
+  /**
+   * Pre-allocates 1 hidden slot of every lazy prop/VFX pool + splash puddle template so
+   * `renderer.compile(scene, camera)` compiles all prop/VFX WebGL shaders during load
+   * instead of stalling mid-match on the first spring/balloon/treat/box/tome spawn.
+   */
+  private prewarmPools(): void {
+    this.ensureSpringSlot(0).group.visible = false;
+    this.ensureBalloonSlot(0).group.visible = false;
+    this.ensureTreatSlot(0).group.visible = false;
+    this.ensureBoxSlot(0).group.visible = false;
+    this.ensurePushablePropSlot(0).group.visible = false;
+    this.ensureTomeSlot(0).group.visible = false;
+    this.ensureSplashDome(0).group.visible = false;
+
+    const puddleTemplateMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#6ecaff',
+        roughness: 0.02,
+        metalness: 0.04,
+        ior: 1.33,
+        envMapIntensity: 1.85,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.02,
+        transparent: true,
+        opacity: 0.56,
+        depthWrite: false,
+      })
+    );
+    const puddleTemplate = new THREE.Mesh(this.puddleGeo, puddleTemplateMat);
+    puddleTemplate.visible = false;
+    this.root.add(puddleTemplate);
   }
 
   private ensureScratchRig(ownerId: PlayerId): ClawScratchRig {
