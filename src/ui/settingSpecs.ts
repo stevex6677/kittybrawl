@@ -455,6 +455,14 @@ export const SETTING_SECTIONS: SettingSection[] = [
         unit: ' HP',
       },
       {
+        key: 'tomeHealPackDuration',
+        label: 'Healing Pack Duration',
+        min: 5,
+        max: 120,
+        step: 5,
+        unit: ' s',
+      },
+      {
         key: 'tomeHealRate',
         label: 'Self-Lick Healing Rate',
         min: 2,
