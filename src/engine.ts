@@ -4743,8 +4743,10 @@ export class GameEngine {
     }
     climb.progress = Math.min(1, climb.progress + dt / TREEHOUSE.ladderClimbTime);
     const mount = Math.min(1, climb.progress / TREEHOUSE.ladderMountFrac);
-    p.pos.x = climb.startPos.x + (ladder.hang.x - climb.startPos.x) * mount;
-    p.pos.y = climb.startPos.y + (ladder.hang.y - climb.startPos.y) * mount;
+    // Last stretch: front paws already on the deck, the cat hauls itself over the lip to the landing spot
+    const over = Math.max(0, (climb.progress - (1 - TREEHOUSE.ladderDismountFrac)) / TREEHOUSE.ladderDismountFrac);
+    p.pos.x = climb.startPos.x + (ladder.hang.x - climb.startPos.x) * mount + (ladder.top.x - ladder.hang.x) * over;
+    p.pos.y = climb.startPos.y + (ladder.hang.y - climb.startPos.y) * mount + (ladder.top.y - ladder.hang.y) * over;
     p.z = ladderClimbZ(ladder, climb.progress);
     p.groundZ = p.z;
     p.vz = 0;
