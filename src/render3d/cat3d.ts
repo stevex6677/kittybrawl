@@ -1870,13 +1870,24 @@ export class PlushCat3D {
         engine.dramaticFinish.phase === 'hitstop'
     );
 
+    const isWhiffHolding = Boolean(
+      alive &&
+        cloneId === undefined &&
+        p.meleePhase === 'recover' &&
+        !p.meleeHitDealt
+    );
+
     if (this.scratchActive && alive) {
+      const holdTime = SCRATCH_DURATION * 0.64;
       this.scratchTimer += animSimDt;
       // Sync paw strike extension to actual hit contact so slow-mo never shows the enemy flying before the paw reaches them
       if (isDramaticStrikeHitstop) {
         this.scratchTimer = Math.max(this.scratchTimer, SCRATCH_DURATION * 0.4);
       } else if (p.meleeHitDealt && this.scratchTimer < SCRATCH_DURATION * 0.34) {
         this.scratchTimer = SCRATCH_DURATION * 0.34;
+      } else if (isWhiffHolding && this.scratchTimer > holdTime) {
+        // Whiff recovery freeze: hold the extended end-of-swipe pose until the recovery window ends
+        this.scratchTimer = holdTime;
       }
       if (this.scratchTimer >= SCRATCH_DURATION) {
         this.scratchActive = false;
@@ -3679,6 +3690,7 @@ export class PlushCat3D {
     this.healPack.update({
       hasPack: hasHealPack,
       fillRatio: packFill,
+      expiringSoon: hasHealPack && p.healPackTimer > 0 && p.healPackTimer <= 5,
       isHealing: alive && p.isHealing,
       alive,
       speedRatio,
@@ -3708,7 +3720,7 @@ export class PlushCat3D {
       this.scratchInfo.active = true;
       this.scratchInfo.side = this.scratchSide;
       this.scratchInfo.progress = clawScratchU;
-      this.scratchInfo.emittingClaws = clawScratchU >= 0.14 && clawScratchU <= 0.62;
+      this.scratchInfo.emittingClaws = clawScratchU >= 0.14 && clawScratchU <= 0.6;
       if (
         !activeGlbRig ||
         !activeGlbRig.populateClawTipsWorld(

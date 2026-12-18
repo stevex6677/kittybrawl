@@ -16,6 +16,8 @@ export interface HealPackUpdateInput {
   hasPack: boolean;
   /** 0..1 fraction of remaining healing pool */
   fillRatio: number;
+  /** True during the final few seconds before the pack expires unused */
+  expiringSoon?: boolean;
   isHealing: boolean;
   alive: boolean;
   /** 0..1 normalized horizontal movement speed */
@@ -583,7 +585,7 @@ export class HealPackProp {
       this.gaugeFillMat.color.set(lowBlink > 0.4 ? '#fb7185' : '#9f1239');
     }
 
-    // Subtle soft glow during active grooming or refill flash
+    // Subtle soft glow during active grooming, refill flash, or final-seconds expiry warning
     const refillFlash = this.refillTimer > 0 ? Math.sin((this.refillTimer / 0.34) * Math.PI) : 0;
     if (inp.isHealing) {
       const glow = 0.18 + 0.12 * Math.sin(inp.time * 7.5);
@@ -594,6 +596,11 @@ export class HealPackProp {
       this.bagMat.emissive.set('#a7f3d0');
       this.bagMat.emissiveIntensity = refillFlash * 0.45;
       this.redCrossMat.emissiveIntensity = 0.24 + refillFlash * 0.35;
+    } else if (inp.expiringSoon) {
+      const warn = 0.5 + 0.5 * Math.sin(inp.time * 14);
+      this.bagMat.emissive.set('#fb7185');
+      this.bagMat.emissiveIntensity = warn * 0.38;
+      this.redCrossMat.emissiveIntensity = 0.24 + warn * 0.5;
     } else {
       this.bagMat.emissiveIntensity = 0;
       this.redCrossMat.emissiveIntensity = 0.24;

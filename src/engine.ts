@@ -562,16 +562,30 @@ const SPRING_FLOP_TIME = 0.55;
 const MELEE_STARTUP_DURATION = 0.045;
 /** Active swipe window during which melee hits opponents, opens treats, and swats props/boxes */
 const MELEE_ACTIVE_DURATION = 0.065;
+/** Full motionless follow-through freeze after a whiffed melee swipe (punishes careless swings) */
+const MELEE_WHIFF_RECOVERY_DURATION = 0.5;
+/** Brief follow-through pause after a melee swipe connects (enemy, clone, treat, box, or prop) */
+const MELEE_HIT_RECOVERY_DURATION = 0.14;
 /** If opponent's counter-swing is within this much time of becoming active, trigger a Claw Clash */
-const MELEE_CLASH_WINDUP_GRACE = 0.035;
-/** Brief stagger applied on a clean melee hit (interrupts opponent's late melee windup) */
-const MELEE_HITSTUN_DURATION = 0.11;
+const MELEE_CLASH_WINDUP_GRACE = 0.05;
+/** Brief stagger applied on a clean melee hit (interrupts opponent's melee windup/recovery) */
+const MELEE_HITSTUN_DURATION = 0.16;
+/** Knockback multiplier on bare-paw/pan melee hits so hits cleanly bounce opponents out of melee reach */
+const MELEE_HIT_KNOCKBACK_MULT = 1.6;
+/** Duration (s) voluntary movement is locked after a melee hit so knockback cleanly resets spacing */
+const MELEE_HIT_KNOCKBACK_LOCK = 0.24;
+/** Subtle attacker step-back recoil on a melee hit (plus corner pushback when target is against a wall) */
+const MELEE_HIT_ATTACKER_RECOIL = 110;
+/** Duration (s) voluntary movement is locked on both cats after a Claw Clash bounce */
+const MELEE_CLASH_KNOCKBACK_LOCK = 0.22;
+/** Knockback damping rate (1/s) while knockbackLockTimer is active so bounce distance reliably clears melee reach */
+const KNOCKBACK_LOCK_DRAG = 3.8;
 /** Micro freeze-frame duration on a clean melee hit (s) */
 const MELEE_HITSTOP_HIT = 0.038;
 /** Freeze-frame duration on a simultaneous Claw Clash (s) */
 const MELEE_HITSTOP_CLASH = 0.055;
 /** Symmetric recoil speed applied to both cats on a Claw Clash (px/s) */
-const MELEE_CLASH_KNOCKBACK = 260;
+const MELEE_CLASH_KNOCKBACK = 440;
 /** Max vertical gap for melee hits (allows floor <-> sofa/table while letting high leaps evade) */
 const MELEE_MAX_VERTICAL_DIFF = 56;
 const TAP_WINDOW_SEC = 1.1;
@@ -931,6 +945,7 @@ export class GameEngine {
       meleeHitDealt: false,
       meleeHitTargets: [],
       hitstunTimer: 0,
+      knockbackLockTimer: 0,
       dartCooldownTimer: 0,
       springHoldTime: 0,
       springAim: null,
@@ -961,6 +976,8 @@ export class GameEngine {
       shieldBlockTimer: 0,
       healPackRemaining: 0,
       healPackMax: this.config.tomeHealPackAmount,
+      healPackTimer: 0,
+      healPackDuration: 0,
       megaShotCharges: 0,
       megaShotMax: Math.max(1, Math.round(this.config.tomeMegaShotCharges)),
       megaShotSpendTimer: 0,
@@ -1239,11 +1256,14 @@ export class GameEngine {
     if (!p || p.hp <= 0) return;
 
     if (buff === 'healing-pack') {
-      // Persistent reserve up to tomeHealPackAmount (50); never expires until fully used,
-      // and never overwrites an active timed buff (Zoomies / Nine Lives Shield).
+      // Timed reserve up to tomeHealPackAmount (50) lasting tomeHealPackDuration (40s);
+      // refreshes both reserve and timer on pickup without overwriting Zoomies / Shield.
       const packCap = Math.max(1, this.config.tomeHealPackAmount);
+      const packDur = Math.max(1, opts?.durationOverride ?? this.config.tomeHealPackDuration);
       p.healPackMax = packCap;
       p.healPackRemaining = packCap;
+      p.healPackDuration = packDur;
+      p.healPackTimer = packDur;
     } else if (buff === 'mega-shot') {
       // Persistent free explosive cannon charges (default 3); never expires until fully spent.
       const cap = Math.max(1, Math.round(this.config.tomeMegaShotCharges));
@@ -1318,6 +1338,8 @@ export class GameEngine {
     p.shieldTimer = p.shieldDuration = 0;
     p.shieldBlockTimer = 0;
     p.healPackRemaining = 0;
+    p.healPackTimer = 0;
+    p.healPackDuration = 0;
     p.megaShotCharges = 0;
     p.megaShotSpendTimer = 0;
     p.megaShotSpendSlot = -1;
@@ -1467,13 +1489,18 @@ export class GameEngine {
       p.maxEnergy = nextStats.maxEnergy;
       p.energy = Math.min(nextStats.maxEnergy, p.energy);
     }
-    // Keep Healing Pack & Mega Shot capacities in sync if changed mid-round
+    // Keep Healing Pack & Mega Shot capacities and timers in sync if changed mid-round
     const nextPackCap = Math.max(1, next.tomeHealPackAmount);
+    const nextPackDur = Math.max(1, next.tomeHealPackDuration);
     const nextMegaCap = Math.max(1, Math.round(next.tomeMegaShotCharges));
     for (const p of this.players) {
       p.healPackMax = nextPackCap;
       if (p.healPackRemaining > nextPackCap) {
         p.healPackRemaining = nextPackCap;
+      }
+      if (p.healPackRemaining > 0.01) {
+        p.healPackDuration = nextPackDur;
+        if (p.healPackTimer > nextPackDur) p.healPackTimer = nextPackDur;
       }
       p.megaShotMax = nextMegaCap;
       if (p.megaShotCharges > nextMegaCap) {
@@ -2016,7 +2043,7 @@ export class GameEngine {
           }
         } else {
           // Let the victorious cat smoothly finish its follow-through swing
-          if (p.meleePhase === 'windup' || p.meleePhase === 'active') {
+          if (p.meleePhase === 'windup' || p.meleePhase === 'active' || p.meleePhase === 'recover') {
             p.meleePhaseTimer -= simDt;
             if (p.meleePhaseTimer <= 0) {
               p.meleePhase = 'idle';
@@ -2626,6 +2653,7 @@ export class GameEngine {
           if (p.skillActive) this.endSkill(p);
           p.meleePhase = 'idle';
           p.meleePhaseTimer = 0;
+          p.knockbackLockTimer = 0;
           p.isEating = false;
           this.stopHealing(p);
           this.interruptRevive(p, true);
@@ -3099,6 +3127,7 @@ export class GameEngine {
     p.jumpCooldownTimer = Math.max(0, p.jumpCooldownTimer - dt);
     p.meleeCooldownTimer = Math.max(0, p.meleeCooldownTimer - dt);
     p.hitstunTimer = Math.max(0, p.hitstunTimer - dt);
+    p.knockbackLockTimer = Math.max(0, p.knockbackLockTimer - dt);
     p.dartCooldownTimer = Math.max(0, p.dartCooldownTimer - dt);
     p.emptySpringFlashTimer = Math.max(0, p.emptySpringFlashTimer - dt);
     p.emptySpringNoticeCooldown = Math.max(0, p.emptySpringNoticeCooldown - dt);
@@ -3134,18 +3163,29 @@ export class GameEngine {
       if (assisted !== frame.directMoveVector) frame = { ...frame, directMoveVector: assisted };
     }
 
-    // Advance melee strike lifecycle (windup -> active -> idle)
+    // Advance melee strike lifecycle (windup -> active -> recover -> idle)
     if (p.meleePhase === 'windup') {
       p.meleePhaseTimer -= dt;
       if (p.meleePhaseTimer <= 0) {
         p.meleePhase = 'active';
-        p.meleePhaseTimer = MELEE_ACTIVE_DURATION + p.meleePhaseTimer;
-        if (p.meleePhaseTimer <= 0) {
-          p.meleePhase = 'idle';
-          p.meleePhaseTimer = 0;
-        }
+        p.meleePhaseTimer = Math.max(0.001, MELEE_ACTIVE_DURATION + p.meleePhaseTimer);
       }
     } else if (p.meleePhase === 'active') {
+      p.meleePhaseTimer -= dt;
+      if (p.meleePhaseTimer <= 0) {
+        const recDur = p.meleeHitDealt
+          ? MELEE_HIT_RECOVERY_DURATION
+          : MELEE_WHIFF_RECOVERY_DURATION;
+        p.meleePhase = 'recover';
+        p.meleePhaseTimer = recDur;
+        p.meleeCooldownTimer = Math.max(p.meleeCooldownTimer, recDur);
+        p.dashTimer = 0;
+        p.selfVel.x = 0;
+        p.selfVel.y = 0;
+        p.impulsePool.x = 0;
+        p.impulsePool.y = 0;
+      }
+    } else if (p.meleePhase === 'recover') {
       p.meleePhaseTimer -= dt;
       if (p.meleePhaseTimer <= 0) {
         p.meleePhase = 'idle';
@@ -3157,6 +3197,7 @@ export class GameEngine {
     p.shieldBlockTimer = Math.max(0, p.shieldBlockTimer - dt);
     p.zoomiesTimer = Math.max(0, p.zoomiesTimer - dt);
     p.shieldTimer = Math.max(0, p.shieldTimer - dt);
+    this.tickHealPackExpiry(p, dt);
     p.megaShotSpendTimer = Math.max(0, p.megaShotSpendTimer - dt);
     p.gestureBrakeAudioCooldown = Math.max(0, p.gestureBrakeAudioCooldown - dt);
     p.gestureStepDustTimer = Math.max(0, p.gestureStepDustTimer - dt);
@@ -3245,10 +3286,11 @@ export class GameEngine {
 
     // Hold Paw = lick: eat a nearby treat / feeder bowl, otherwise groom-heal with a Healing Pack.
     // Walking near a downed teammate automatically licks to revive them over 10 seconds!
+    const meleeRecovering = p.meleePhase === 'recover';
     let isHealing = false;
     let isReviving = false;
     let eatingTarget: ReturnType<GameEngine['resolvePlayerEating']> = null;
-    if (casting || grabbed) {
+    if (casting || grabbed || meleeRecovering) {
       this.stopHealing(p);
       if (p.reviveTargetId !== null) this.interruptRevive(p, grabbed);
       p.isEating = false;
@@ -3267,7 +3309,13 @@ export class GameEngine {
       if (!eatingTarget) isHealing = this.resolvePlayerHealing(p, frame, dt);
       if (!eatingTarget && !isHealing) isReviving = this.resolvePlayerRevive(p, frame, dt);
     }
-    const locked = isHealing || isReviving || casting || grabbed || p.kitchenItem?.state === 'windup';
+    const locked =
+      isHealing ||
+      isReviving ||
+      casting ||
+      grabbed ||
+      meleeRecovering ||
+      p.kitchenItem?.state === 'windup';
     // Linear Energy drain over time when alive and not actively eating
     if (!eatingTarget && this.config.energyDrainMinutes > 0) {
       const drainPerSec = MAX_ENERGY / (this.config.energyDrainMinutes * 60);
@@ -3368,6 +3416,7 @@ export class GameEngine {
     }
     const jumpTarget =
       !casting &&
+      !meleeRecovering &&
       p.kitchenItem?.state !== 'windup' &&
       p.skillActive !== 'roomba-ride' &&
       skill.jump &&
@@ -3697,6 +3746,8 @@ export class GameEngine {
     }
     // A throw just happened and the stick is still held along it: stay put for a moment.
     const throwLocked = !emptySpringHold && this.throwMoveLocked(p, frame, dt);
+    const groundMotionLocked =
+      p.jumpPhase !== 'airborne' && (meleeRecovering || p.knockbackLockTimer > 0);
     if (casting || grabbed) {
       // The finale locks new inputs, but a leap committed during Rampage must reach its target.
       const finishLeap = !grabbed && p.skillActive === 'scratcher-rampage' && p.jumpPhase === 'airborne';
@@ -3709,8 +3760,8 @@ export class GameEngine {
       p.dashTimer = 0;
       p.vel.x = finishLeap ? p.jumpAirVel.x : 0;
       p.vel.y = finishLeap ? p.jumpAirVel.y : 0;
-    } else if (isHealing || isReviving || throwingDish || throwLocked || emptySpringHold || spring === 'aim' || spring === 'throw' || spring === 'pack') {
-      // Aim, grooming and the post-throw grace stop voluntary movement, never external knockback.
+    } else if (isHealing || isReviving || throwingDish || throwLocked || emptySpringHold || groundMotionLocked || spring === 'aim' || spring === 'throw' || spring === 'pack') {
+      // Aim, grooming, melee recovery, knockback bounce and post-throw grace stop voluntary movement, never external knockback.
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
       p.selfVel.x = 0;
@@ -3718,7 +3769,11 @@ export class GameEngine {
 
       const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
       if (kbSpeed > 0) {
-        const kbDrag = slick ? BATH.knockDrag : Math.max(4.5, friction * 2.4);
+        const kbDrag = slick
+          ? BATH.knockDrag
+          : p.knockbackLockTimer > 0
+            ? KNOCKBACK_LOCK_DRAG
+            : Math.max(4.5, friction * 2.4);
         const nextKb = Math.max(
           0,
           (kbSpeed + DRY_FRICTION_SPEED) * Math.exp(-kbDrag * dt) - DRY_FRICTION_SPEED
@@ -5008,6 +5063,35 @@ export class GameEngine {
     }
   }
 
+  /** Expires a carried Healing Pack once its lifetime runs out before all HP is used. */
+  private tickHealPackExpiry(p: PlayerState, dt: number): void {
+    if (p.healPackRemaining <= 0.01) {
+      p.healPackTimer = 0;
+      p.healPackDuration = 0;
+      return;
+    }
+    if (p.healPackTimer <= 0) return;
+    p.healPackTimer = Math.max(0, p.healPackTimer - dt);
+    if (p.healPackTimer <= 0) {
+      p.healPackRemaining = 0;
+      p.healPackDuration = 0;
+      if (p.isHealing) {
+        this.stopHealing(p, true);
+      }
+      this.spawnBurstParticles(p.pos, '#d1fae5', 8, 120, p.z + 18);
+      this.foodNoticeEvents.push({
+        id: this.nextEntityId++,
+        playerId: p.id,
+        pos: { x: p.pos.x, y: p.pos.y },
+        z: p.z,
+        text: 'PACK EXPIRED!',
+        kind: 'empty',
+        timer: 0,
+        duration: 1.0,
+      });
+    }
+  }
+
   /** Cleanly stops self-grooming or teammate-licking without wasting remaining pack charge. */
   private stopHealing(p: PlayerState, resetHold = false): void {
     p.isHealing = false;
@@ -5233,6 +5317,8 @@ export class GameEngine {
     // Auto-stop without wasting remaining charge when target HP hits max or pack runs out
     if (p.healPackRemaining <= 0.01) {
       p.healPackRemaining = 0;
+      p.healPackTimer = 0;
+      p.healPackDuration = 0;
       this.stopHealing(p, true);
       this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
       this.spawnBurstParticles(target.pos, '#34d399', 12, 165, target.z + 18);
@@ -5390,6 +5476,7 @@ export class GameEngine {
     ally.invulnTimer = Math.max(ally.invulnTimer, 0.75);
     ally.hurtFlashTimer = 0;
     ally.hitstunTimer = 0;
+    ally.knockbackLockTimer = 0;
     ally.meleePhase = 'idle';
     ally.meleePhaseTimer = 0;
     ally.jumpPhase = 'grounded';
@@ -6476,6 +6563,64 @@ export class GameEngine {
     return !blocked;
   }
 
+  /** Fraction [0..1] of clear room behind `cat` along `(dirX, dirY)` over `dist` px (for corner pushback). */
+  private knockbackClearanceFrac(
+    cat: PlayerState,
+    dirX: number,
+    dirY: number,
+    dist: number
+  ): number {
+    const samples = 4;
+    let clear = 0;
+    for (let i = 1; i <= samples; i++) {
+      const d = (dist * i) / samples;
+      const probe: Vec2 = { x: cat.pos.x + dirX * d, y: cat.pos.y + dirY * d };
+      const blocked = this.arena.obstacles.some((obs) => {
+        if (
+          obs.passUnder &&
+          obs.surfaceHeight !== undefined &&
+          cat.z < obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN
+        ) {
+          return false;
+        }
+        if (
+          obs.jumpable &&
+          obs.surfaceHeight !== undefined &&
+          cat.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN
+        ) {
+          return false;
+        }
+        return circleIntersectsRect(probe, cat.radius * 0.92, obs);
+      });
+      if (blocked) break;
+      clear = i;
+    }
+    return clear / samples;
+  }
+
+  /** Strips velocity opposing the knockback direction so holding stick forward cannot absorb a melee bounce. */
+  private clearInwardVelocityForKnockback(cat: PlayerState, kbDirX: number, kbDirY: number): void {
+    cat.selfVel.x = 0;
+    cat.selfVel.y = 0;
+    cat.impulsePool.x = 0;
+    cat.impulsePool.y = 0;
+    cat.dashTimer = 0;
+    if (cat.jumpPhase === 'crouch') {
+      cat.jumpPhase = 'grounded';
+      cat.jumpCrouchTimer = 0;
+    }
+    const kbDot = cat.knockbackVel.x * kbDirX + cat.knockbackVel.y * kbDirY;
+    if (kbDot < 0) {
+      cat.knockbackVel.x -= kbDirX * kbDot;
+      cat.knockbackVel.y -= kbDirY * kbDot;
+    }
+    const velDot = cat.vel.x * kbDirX + cat.vel.y * kbDirY;
+    if (velDot < 0) {
+      cat.vel.x -= kbDirX * velDot;
+      cat.vel.y -= kbDirY * velDot;
+    }
+  }
+
   private applyMeleeHit(attacker: PlayerState, target: PlayerState): void {
     attacker.meleeHitDealt = true;
     if (!attacker.meleeHitTargets.includes(target.id)) {
@@ -6483,8 +6628,8 @@ export class GameEngine {
     }
     const scratcher = this.isScratcherSwinger(attacker);
 
-    // A clean hit interrupts the opponent’s melee windup.
-    if (target.meleePhase === 'windup') {
+    // A clean hit interrupts the opponent’s melee windup or whiff recovery.
+    if (target.meleePhase === 'windup' || target.meleePhase === 'recover') {
       target.meleePhase = 'idle';
       target.meleePhaseTimer = 0;
     }
@@ -6505,9 +6650,56 @@ export class GameEngine {
     const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
     const kb = scratcher
       ? SCRATCHER_RAMPAGE.swingKnockback
-      : this.config.meleeKnockback * (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : 1);
+      : this.config.meleeKnockback * (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : MELEE_HIT_KNOCKBACK_MULT);
     const cause: HitCause = scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : pillow ? 'pillow' : 'melee';
+
+    // Lock victim voluntary movement briefly so melee hits reliably bounce both cats apart
+    const targetPlanted = isPlantedNow(target);
+    const targetKbScale = targetPlanted
+      ? 0
+      : target.skillActive === 'scratcher-rampage'
+        ? SCRATCHER_RAMPAGE.knockbackTaken
+        : target.skillActive === 'roomba-ride'
+          ? ROOMBA_RIDE.knockbackTaken
+          : 1;
+    if (kb > 1 && targetKbScale > 0) {
+      this.clearInwardVelocityForKnockback(target, kbDirX, kbDirY);
+      target.knockbackLockTimer = Math.max(
+        target.knockbackLockTimer,
+        MELEE_HIT_KNOCKBACK_LOCK * Math.max(0.45, targetKbScale)
+      );
+    }
+
     this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, cause, attacker);
+
+    // Corner pushback & light attacker recoil: if the victim is backed against a wall or resists
+    // knockback, push the attacker back too so face-to-face brawls always reset spacing cleanly.
+    if (kb > 1 && !isPlantedNow(attacker)) {
+      const clearFrac = this.knockbackClearanceFrac(target, kbDirX, kbDirY, 105);
+      const blockedFrac = Math.max(1 - clearFrac, 1 - targetKbScale);
+      const recoilScale =
+        attacker.skillActive === 'scratcher-rampage'
+          ? SCRATCHER_RAMPAGE.knockbackTaken
+          : attacker.skillActive === 'roomba-ride'
+            ? ROOMBA_RIDE.knockbackTaken
+            : 1;
+      const recoilSpeed =
+        Math.min(kb, MELEE_HIT_ATTACKER_RECOIL + kb * 0.72 * blockedFrac) * recoilScale;
+      if (recoilSpeed > 1) {
+        if (blockedFrac > 0.25) {
+          this.clearInwardVelocityForKnockback(attacker, -kbDirX, -kbDirY);
+          attacker.knockbackLockTimer = Math.max(
+            attacker.knockbackLockTimer,
+            MELEE_HIT_KNOCKBACK_LOCK * 0.85 * Math.max(0.45, recoilScale)
+          );
+        }
+        attacker.vel.x -= kbDirX * recoilSpeed;
+        attacker.vel.y -= kbDirY * recoilSpeed;
+        attacker.knockbackVel.x -= kbDirX * recoilSpeed;
+        attacker.knockbackVel.y -= kbDirY * recoilSpeed;
+      }
+    }
+
     if (pillow) {
       this.spawnFeatherBurst(target.pos, target.z, 12);
     }
@@ -6526,12 +6718,12 @@ export class GameEngine {
   }
 
   private applyMeleeClash(p0: PlayerState, p1: PlayerState): void {
-    // Consume both active/clashing swings and refund a bit of cooldown to keep brawls lively
+    // Consume both active/clashing swings and bounce both cats apart to cleanly reset neutral
     for (const p of [p0, p1]) {
       p.meleeHitDealt = true;
       p.meleePhase = 'idle';
       p.meleePhaseTimer = 0;
-      p.meleeCooldownTimer = Math.min(p.meleeCooldownTimer, 0.28);
+      p.meleeCooldownTimer = Math.min(p.meleeCooldownTimer, 0.3);
     }
 
     const dx = p1.pos.x - p0.pos.x;
@@ -6540,16 +6732,25 @@ export class GameEngine {
     const nx = dist > 1 ? dx / dist : Math.cos(p0.facingAngle);
     const ny = dist > 1 ? dy / dist : Math.sin(p0.facingAngle);
 
-    // Symmetric recoil away from the clash point
-    p0.vel.x -= nx * MELEE_CLASH_KNOCKBACK;
-    p0.vel.y -= ny * MELEE_CLASH_KNOCKBACK;
-    p0.knockbackVel.x -= nx * MELEE_CLASH_KNOCKBACK;
-    p0.knockbackVel.y -= ny * MELEE_CLASH_KNOCKBACK;
+    // Transfer blocked recoil to the other cat when one side is backed against a wall
+    const clear0 = this.knockbackClearanceFrac(p0, -nx, -ny, 88);
+    const clear1 = this.knockbackClearanceFrac(p1, nx, ny, 88);
+    const kb0 = MELEE_CLASH_KNOCKBACK * (1 + (1 - clear1) * 0.55);
+    const kb1 = MELEE_CLASH_KNOCKBACK * (1 + (1 - clear0) * 0.55);
 
-    p1.vel.x += nx * MELEE_CLASH_KNOCKBACK;
-    p1.vel.y += ny * MELEE_CLASH_KNOCKBACK;
-    p1.knockbackVel.x += nx * MELEE_CLASH_KNOCKBACK;
-    p1.knockbackVel.y += ny * MELEE_CLASH_KNOCKBACK;
+    this.clearInwardVelocityForKnockback(p0, -nx, -ny);
+    p0.knockbackLockTimer = Math.max(p0.knockbackLockTimer, MELEE_CLASH_KNOCKBACK_LOCK);
+    p0.vel.x = -nx * kb0;
+    p0.vel.y = -ny * kb0;
+    p0.knockbackVel.x = -nx * kb0;
+    p0.knockbackVel.y = -ny * kb0;
+
+    this.clearInwardVelocityForKnockback(p1, nx, ny);
+    p1.knockbackLockTimer = Math.max(p1.knockbackLockTimer, MELEE_CLASH_KNOCKBACK_LOCK);
+    p1.vel.x = nx * kb1;
+    p1.vel.y = ny * kb1;
+    p1.knockbackVel.x = nx * kb1;
+    p1.knockbackVel.y = ny * kb1;
 
     const mid: Vec2 = {
       x: (p0.pos.x + p1.pos.x) * 0.5,
@@ -6593,6 +6794,7 @@ export class GameEngine {
               segmentIntersectsRect(attacker.pos, treat.pos, obs)
             );
             if (!blocked) {
+              attacker.meleeHitDealt = true;
               treat.opened = true;
               treat.openAnimTimer = 0.28;
               const tip = this.getTreatTipPos(treat);
@@ -6630,6 +6832,7 @@ export class GameEngine {
                   Math.sin(attacker.facingAngle)
                 );
                 if (outcome) {
+                  attacker.meleeHitDealt = true;
                   this.sounds.onSprinklerHit?.(this.soundAt(sp.pos, attacker), outcome);
                   this.spawnBurstParticles(sp.pos, '#ffe66d', 10, 175, 18);
                   this.spawnBurstParticles(sp.pos, '#6ef7ff', 12, 200, 18);
@@ -6665,6 +6868,7 @@ export class GameEngine {
         }
       }
       for (const box of brokenBoxes) {
+        attacker.meleeHitDealt = true;
         this.breakBox(box, attacker);
       }
 
@@ -6691,6 +6895,7 @@ export class GameEngine {
                 segmentIntersectsRect(attacker.pos, prop.pos, obs)
             );
             if (!blocked) {
+              attacker.meleeHitDealt = true;
               this.swatPushableProp(prop, attacker);
             }
           }
@@ -6720,6 +6925,7 @@ export class GameEngine {
         const dist = Math.hypot(dx, dy);
         const nx = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
         const ny = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
+        attacker.meleeHitDealt = true;
         this.damageShadowClone(
           clone,
           meleeDmg,
@@ -7256,7 +7462,7 @@ export class GameEngine {
         if (wasStorm) p.hitstunTimer = Math.max(p.hitstunTimer, 0.25);
         return consumed;
       }
-      const jump = !bunny && !yowl && !isPlantedNow(p) && !!frame.jumpPressed;
+      const jump = !bunny && !yowl && !isPlantedNow(p) && p.meleePhase !== 'recover' && !!frame.jumpPressed;
       p.skillTimer += dt;
       p.skillHeaveAge += dt;
       if (p.skillActive === 'hairball-storm') this.updateHairballStorm(p, dt);
@@ -7283,6 +7489,12 @@ export class GameEngine {
       p,
       Math.max(0, this.config.skillMeterPassiveRate) * this.getEnergyPassiveSkillScale(p) * dt
     );
+
+    if (p.meleePhase === 'recover') {
+      p.skillPending = false;
+      p.skillChargeTimer = 0;
+      return consumed;
+    }
 
     const grounded =
       (p.jumpPhase === 'grounded' || p.jumpPhase === 'land') && Math.abs(p.z - p.groundZ) <= 6;
@@ -7369,12 +7581,13 @@ export class GameEngine {
     p.skillChargeTimer = 0;
     p.skillPending = false;
     p.hitstunTimer = 0;
+    p.knockbackLockTimer = 0;
     this.stopHealing(p);
     p.isEating = false;
     p.eatingTreatId = null;
     p.eatingFeeder = false;
     p.dashTimer = 0;
-    if (p.meleePhase === 'windup') {
+    if (p.meleePhase === 'windup' || p.meleePhase === 'recover') {
       p.meleePhase = 'idle';
       p.meleePhaseTimer = 0;
     }
@@ -8029,6 +8242,7 @@ export class GameEngine {
       fakeState.meleeHitDealt = false;
       fakeState.hurtFlashTimer = 0;
       fakeState.hitstunTimer = 0;
+      fakeState.knockbackLockTimer = 0;
       fakeState.dashTimer = 0;
       fakeState.isEating = false;
       fakeState.isHealing = false;
@@ -8143,6 +8357,8 @@ export class GameEngine {
       cs.shieldTimer = owner.shieldTimer;
       cs.shieldDuration = owner.shieldDuration;
       cs.healPackRemaining = owner.healPackRemaining;
+      cs.healPackTimer = owner.healPackTimer;
+      cs.healPackDuration = owner.healPackDuration;
       cs.megaShotCharges = owner.megaShotCharges;
       cs.megaShotMax = owner.megaShotMax;
       cs.megaShotSpendTimer = owner.megaShotSpendTimer;
@@ -9628,6 +9844,10 @@ export class GameEngine {
       } else if (target.laserLostTimer > 0) {
         target.laserLostTimer = 0;
       }
+    }
+    if ((damage > 0 || Math.hypot(knockbackX, knockbackY) > 1) && target.meleePhase === 'recover') {
+      target.meleePhase = 'idle';
+      target.meleePhaseTimer = 0;
     }
     this.stopHealing(target, true);
     this.interruptRevive(target, true);
@@ -12365,6 +12585,7 @@ export class GameEngine {
     p.jumpCooldownTimer = Math.max(0, p.jumpCooldownTimer - dt);
     p.meleeCooldownTimer = Math.max(0, p.meleeCooldownTimer - dt);
     p.hitstunTimer = Math.max(0, p.hitstunTimer - dt);
+    p.knockbackLockTimer = Math.max(0, p.knockbackLockTimer - dt);
     p.dartCooldownTimer = Math.max(0, p.dartCooldownTimer - dt);
     p.emptySpringFlashTimer = Math.max(0, p.emptySpringFlashTimer - dt);
     p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
@@ -12372,6 +12593,7 @@ export class GameEngine {
     p.shieldBlockTimer = Math.max(0, p.shieldBlockTimer - dt);
     p.zoomiesTimer = Math.max(0, p.zoomiesTimer - dt);
     p.shieldTimer = Math.max(0, p.shieldTimer - dt);
+    this.tickHealPackExpiry(p, dt);
     p.megaShotSpendTimer = Math.max(0, p.megaShotSpendTimer - dt);
     p.eatLickSoundTimer = Math.max(0, p.eatLickSoundTimer - dt);
     p.eatLickParticleTimer = Math.max(0, p.eatLickParticleTimer - dt);
@@ -12733,6 +12955,8 @@ export class GameEngine {
       }
       if (p.healPackRemaining <= 0.01) {
         p.healPackRemaining = 0;
+        p.healPackTimer = 0;
+        p.healPackDuration = 0;
         this.stopHealing(p, true);
         this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
         this.spawnBurstParticles(p.pos, '#34d399', 12, 165, p.z + 18);

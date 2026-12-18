@@ -318,7 +318,9 @@ export interface GameConfig {
   tomeZoomiesBonusPct: number;
   /** Maximum total HP stored in a Healing Pack Meowgic Tome (default 50) */
   tomeHealPackAmount: number;
-  /** HP restored per second while the cat licks itself using a Healing Pack (default 5) */
+  /** Lifetime (seconds) of a carried Healing Pack before unused reserve expires (default 40) */
+  tomeHealPackDuration: number;
+  /** HP restored per second while the cat licks itself using a Healing Pack (default 9) */
   tomeHealRate: number;
   /** Number of free oversized explosive Mega Shots granted by a Mega Shot pickup (default 3) */
   tomeMegaShotCharges: number;
@@ -633,8 +635,8 @@ export interface PlayerState {
   dashCooldownTimer: number;
   dashDir: Vec2;
   meleeCooldownTimer: number;
-  /** Melee strike lifecycle: brief windup -> active hit window -> idle */
-  meleePhase: 'idle' | 'windup' | 'active';
+  /** Melee strike lifecycle: brief windup -> active hit window -> recovery freeze -> idle */
+  meleePhase: 'idle' | 'windup' | 'active' | 'recover';
   /** Remaining time (s) in the current meleePhase */
   meleePhaseTimer: number;
   /** Prevents a single active swing from dealing damage or clashing more than once */
@@ -643,6 +645,8 @@ export interface PlayerState {
   meleeHitTargets: PlayerId[];
   /** Brief stagger after taking a melee hit (cancels un-active melee windup) */
   hitstunTimer: number;
+  /** Brief voluntary-movement lock during melee hit/clash knockback so both cats cleanly separate */
+  knockbackLockTimer: number;
   dartCooldownTimer: number;
   /** Time since pressing Spring. Zero after throwing or cancelling. */
   springHoldTime: number;
@@ -672,9 +676,11 @@ export interface PlayerState {
   /** Brief flash timer when Nine Lives Shield reduces an incoming hit */
   shieldBlockTimer: number;
 
-  // Persistent Meowgic Tome: Healing Pack reserve (never expires until fully used)
+  // Timed Meowgic Tome: Healing Pack reserve (expires after tomeHealPackDuration if not used up)
   healPackRemaining: number;
   healPackMax: number;
+  healPackTimer: number;
+  healPackDuration: number;
   // Persistent Meowgic Tome: Mega Shot explosive charges (never expires until fully spent)
   megaShotCharges: number;
   megaShotMax: number;
