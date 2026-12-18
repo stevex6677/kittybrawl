@@ -1,0 +1,12 @@
+{
+  "name": "kitty-brawl-trailer-tools",
+  "private": true,
+  "description": "Filming and editing tools for the trailer. Installed outside the repo by trailer/setup.sh, so the game's own dependencies stay untouched.",
+  "dependencies": {
+    "@fontsource/lilita-one": "5.3.1",
+    "@fontsource/playfair-display": "5.3.1",
+    "@fontsource/titan-one": "5.3.1",
+    "ffmpeg-static": "5.3.0",
+    "playwright-core": "1.64.0"
+  }
+}
