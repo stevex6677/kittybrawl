@@ -166,6 +166,8 @@ export const TREEHOUSE = {
   ladderClimbTime: 3.2,
   /** Fraction of the climb spent stepping from where Jump was pressed onto the vine. */
   ladderMountFrac: 0.1,
+  /** Fraction of the climb spent clambering over the deck lip onto the landing spot. */
+  ladderDismountFrac: 0.1,
   /** How close to the ladder foot a grounded cat must be to start climbing. */
   ladderReach: 48,
   /** Push (px/s) away from the ladder when a climber lets go or is knocked off. */
@@ -297,10 +299,20 @@ export function ladderNear(arena: ArenaMap, pos: Vec2): VineLadderConfig | null 
   return null;
 }
 
-/** Height of a climbing cat at climb progress `u` (flat while stepping onto the vine). */
+/** Height of a climbing cat at climb progress `u` (flat while stepping onto the vine and over the lip). */
 export function ladderClimbZ(ladder: VineLadderConfig, u: number): number {
   const m = TREEHOUSE.ladderMountFrac;
-  return u <= m ? 0 : ladder.topZ * Math.min(1, (u - m) / (1 - m));
+  const d = TREEHOUSE.ladderDismountFrac;
+  return u <= m ? 0 : ladder.topZ * Math.min(1, (u - m) / (1 - m - d));
+}
+
+/** Forward distance from a ladder's `hang` point to its rung axis (toward the deck). */
+export const LADDER_RUNG_REACH = 5.5;
+
+/** Evenly spaced branch rungs (world heights) between the meadow and the deck lip. */
+export function ladderRungLayout(ladder: VineLadderConfig): { first: number; spacing: number; count: number } {
+  const count = 9;
+  return { first: 14, spacing: (ladder.topZ - 30) / (count - 1), count };
 }
 
 /** Exact tilt angle (radians) at tilt = ±1 so the outer plank tip kisses grass cleanly without sinking underground. */
