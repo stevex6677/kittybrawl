@@ -4,7 +4,7 @@ import { TREEHOUSE_WALL_FRACTION, WALL_THICKNESS } from '../arena';
 import type { GameEngine } from '../engine';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
-import { TREEHOUSE, type VineLadderConfig } from '../treehouse';
+import { LADDER_RUNG_REACH, TREEHOUSE, ladderRungLayout, type VineLadderConfig } from '../treehouse';
 import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
 import { OcclusionFader } from './occlusionFade';
 
@@ -1070,10 +1070,10 @@ export class TreehouseScene3D implements IArenaScene3D {
 
     // Branch rungs
     const rungGeo = this.track(new THREE.CylinderGeometry(1.8, 2.1, halfW * 2 + 6, 7));
-    const rungs = 9;
-    for (let r = 0; r < rungs; r++) {
-      const y = 14 + (r * (topY - 30)) / (rungs - 1);
-      const rung = this.addMesh(g, rungGeo, rungMat, x, y, z + 0.5);
+    const rungs = ladderRungLayout(ladder);
+    for (let r = 0; r < rungs.count; r++) {
+      const y = rungs.first + r * rungs.spacing;
+      const rung = this.addMesh(g, rungGeo, rungMat, x, y, ladder.hang.y - LADDER_RUNG_REACH);
       rung.rotation.z = Math.PI / 2 + Math.sin(r * 2.3) * 0.06;
     }
 

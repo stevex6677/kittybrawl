@@ -334,6 +334,11 @@ function rotateVec(v: Vec2, rad: number): Vec2 {
   return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
 }
 
+/** True when a cat is stuck motionless in melee whiff recovery with enough time left to punish. */
+function isWhiffFrozen(p: PlayerState, minRemaining = 0.14): boolean {
+  return p.meleePhase === 'recover' && !p.meleeHitDealt && p.meleePhaseTimer > minRemaining;
+}
+
 function dist(a: Vec2, b: Vec2): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
@@ -502,7 +507,7 @@ export class CatAiBrain {
     const { threat, threatDist } = field;
     const opp = this.selectTarget(engine, me, field, prof, dt);
     const bestDist = dist(me.pos, opp.pos);
-    if (prof.spacingGame) this.readOpponentSwings(engine, me, field);
+    if (prof.spacingGame) this.readOpponentSwings(me, field);
     // Share the reaction delay with attacks made while chasing pickups or retreating.
     const reach = engine.meleeRangeOf(me);
     const inReach = bestDist <= reach + opp.radius - 6 &&
@@ -600,6 +605,11 @@ export class CatAiBrain {
         ...this.emptyFrame(),
         jumpPressed: cancelSkill,
       };
+    }
+
+    // Motionless during melee recovery: don't burn footwork/dash/dodge timers on ignored inputs
+    if (me.meleePhase === 'recover') {
+      return this.emptyFrame();
     }
 
     if (me.waterpark && engine.arena.waterpark) {
@@ -1673,6 +1683,7 @@ export class CatAiBrain {
       cand.isHealing ||
       cand.reviveTargetId !== null ||
       cand.laserHookedBy !== null ||
+      isWhiffFrozen(cand, 0.14) ||
       isPlantedNow(cand);
     if (busy) score -= prof.focusOpportunityWeight;
     // Don't waste swipes on a cat that can't be hurt right now
@@ -1750,33 +1761,51 @@ export class CatAiBrain {
    * Watches every enemy swipe aimed our way and remembers how often it whiffs (we were outside its
    * reach). Players who mash swipes get baited; disciplined ones get pressed.
    */
-  private readOpponentSwings(engine: GameEngine, me: PlayerState, field: Battlefield): void {
+  /**
+   * Watches every enemy swipe aimed our way and remembers how often it whiffs (confirmed via
+   * real active -> recover whiff freeze or clash/hit outcome). Players who mash swipes get baited;
+   * disciplined ones get pressed.
+   */
+  private readOpponentSwings(me: PlayerState, field: Battlefield): void {
     for (const e of field.enemies) {
       let read = this.swingReads.get(e.id);
       if (!read) {
         read = { swings: 0, whiffs: 0, lastPhase: e.meleePhase };
         this.swingReads.set(e.id, read);
       }
-      const started = read.lastPhase === 'idle' && e.meleePhase === 'windup';
+      const prevPhase = read.lastPhase;
       read.lastPhase = e.meleePhase;
-      if (!started) continue;
+      const finishedActive =
+        prevPhase === 'active' && (e.meleePhase === 'recover' || e.meleePhase === 'idle');
+      if (!finishedActive) continue;
       const d = dist(me.pos, e.pos);
       // Only swipes thrown in our direction from nearby count
-      if (d > 220) continue;
+      if (d > 240) continue;
       const facing = { x: Math.cos(e.facingAngle), y: Math.sin(e.facingAngle) };
       const toMe = normalize(me.pos.x - e.pos.x, me.pos.y - e.pos.y);
-      if (!toMe || facing.x * toMe.x + facing.y * toMe.y < 0.5) continue;
+      if (!toMe || facing.x * toMe.x + facing.y * toMe.y < 0.35) continue;
+      const whiffed = e.meleePhase === 'recover' && !e.meleeHitDealt;
       read.swings = read.swings * 0.9 + 1;
-      if (d > engine.meleeRangeOf(e) + me.radius) read.whiffs = read.whiffs * 0.9 + 1;
+      if (whiffed) read.whiffs = read.whiffs * 0.9 + 1;
       else read.whiffs *= 0.9;
     }
   }
 
+  /** Effective melee reach trimmed when the target is actively retreating so Medium/Difficult avoid self-whiffing. */
+  private safeMeleeReach(engine: GameEngine, me: PlayerState, opp: PlayerState): number {
+    const base = engine.meleeRangeOf(me) + opp.radius - 6;
+    if (this.tier === 0) return base;
+    const toOpp = normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
+    if (!toOpp) return base;
+    const awaySpeed = Math.max(0, opp.vel.x * toOpp.x + opp.vel.y * toOpp.y);
+    const margin = this.tier >= 2 ? awaySpeed * 0.06 + 4 : awaySpeed * 0.04;
+    return Math.max(36, base - margin);
+  }
+
   private enemiesInSwipeReach(engine: GameEngine, me: PlayerState, field: Battlefield): PlayerState[] {
-    const reach = engine.meleeRangeOf(me);
     return field.enemies.filter(
       (e) =>
-        dist(me.pos, e.pos) <= reach + e.radius - 8 &&
+        dist(me.pos, e.pos) <= this.safeMeleeReach(engine, me, e) - 2 &&
         Math.abs(e.z - me.z) <= 52 &&
         e.invulnTimer <= 0 &&
         hasClearCombatLOS(engine.arena, me.pos, e.pos)
@@ -2281,10 +2310,13 @@ export class CatAiBrain {
     const tier = this.tier;
     const vulnerable = me.hp < me.maxHp * 0.35 || me.energy < me.maxEnergy * 0.3;
     const oppReach = engine.meleeRangeOf(opp) + me.radius - 6;
+    const oppWhiffFrozen = isWhiffFrozen(opp, 0.14);
     const oppSwingReady = opp.meleePhase === 'idle' && opp.meleeCooldownTimer <= 0.08 && opp.hitstunTimer <= 0;
-    const canPunish = distance < reach + 85 && me.meleeCooldownTimer <= 0.1 &&
-      opp.invulnTimer <= 0 && opp.meleePhase === 'idle' &&
-      (opp.meleeCooldownTimer > prof.punishWindow || (tier >= 1 && opp.hitstunTimer > 0.06));
+    const canPunish = distance < reach + 105 && me.meleeCooldownTimer <= 0.1 &&
+      opp.invulnTimer <= 0 &&
+      ((tier >= 1 && oppWhiffFrozen) ||
+        (opp.meleePhase === 'idle' &&
+          (opp.meleeCooldownTimer > prof.punishWindow || (tier >= 1 && opp.hitstunTimer > 0.06))));
 
     // Close real gaps first. Start the exchange when a sidestep can matter.
     if (distance > reach + 225) {
@@ -2372,8 +2404,7 @@ export class CatAiBrain {
     const isGiantMocha = me.skillActive === 'scratcher-rampage';
     const oppDistracted = opp.laserHookedBy !== null || opp.laserLostTimer > 0;
     const isRidingRoomba = me.skillActive === 'roomba-ride';
-    const meleeRange = engine.meleeRangeOf(me);
-    const effectiveMeleeReach = meleeRange + opp.radius - 6;
+    const effectiveMeleeReach = this.safeMeleeReach(engine, me, opp);
 
     const clearLOS = hasClearCombatLOS(engine.arena, me.pos, opp.pos);
     const verticalOk = Math.abs(opp.z - me.z) <= 52;
@@ -2410,11 +2441,12 @@ export class CatAiBrain {
       opp.isHealing ||
       opp.reviveTargetId !== null ||
       opp.heaterWarmTimer > 0 ||
+      (this.tier >= 1 && isWhiffFrozen(opp, 0.14)) ||
       isPlantedNow(opp) ||
       opp.hp <= myMeleeDmg * 1.1;
 
     let moveGoal: Vec2;
-    if (me.meleePhase !== 'idle') {
+    if (me.meleePhase === 'windup' || me.meleePhase === 'active') {
       // The hit cone follows facing through windup. Finish the swipe before disengaging.
       moveGoal = opp.pos;
     } else if (wantWarmth && friendlyHeater) {
@@ -2433,17 +2465,17 @@ export class CatAiBrain {
       moveGoal = this.engagementGoal(engine, me, opp, dirToOpp, dOpp, effectiveMeleeReach, prof);
     }
 
-    // Difficult: they just whiffed from close range → dash in and swipe during their cooldown
+    // Difficult: they just whiffed from close range → dash in and swipe during their 0.5s freeze
     const whiffPunish =
       prof.spacingGame &&
-      opp.meleePhase === 'idle' &&
-      opp.meleeCooldownTimer > 0.2 &&
+      (isWhiffFrozen(opp, 0.12) ||
+        (opp.meleePhase === 'idle' && opp.meleeCooldownTimer > 0.2)) &&
       opp.invulnTimer <= 0 &&
       me.meleeCooldownTimer <= 0.05 &&
       me.meleePhase === 'idle' &&
       verticalOk &&
       dOpp > effectiveMeleeReach - 4 &&
-      dOpp < effectiveMeleeReach + 105;
+      dOpp < effectiveMeleeReach + 135;
     if (whiffPunish && clearLOS) moveGoal = opp.pos;
 
     const wantDashToClose =
@@ -2541,7 +2573,7 @@ export class CatAiBrain {
     if (
       this.inMeleeRangeTime >= prof.meleeReactionDelay &&
       me.hitstunTimer <= 0 &&
-      dOpp <= engine.meleeRangeOf(me) + opp.radius - 8 &&
+      dOpp <= this.safeMeleeReach(engine, me, opp) - 2 &&
       Math.abs(opp.z - me.z) <= 52 &&
       me.meleeCooldownTimer <= 0 &&
       hasClearCombatLOS(engine.arena, me.pos, opp.pos)
@@ -2554,7 +2586,8 @@ export class CatAiBrain {
 
     if (me.kitchenItem) return frame;
 
-    if ((me.springs <= 0 && me.megaShotCharges <= 0) || me.dartCooldownTimer > 0 || this.springHesitationTimer > 0) return frame;
+    const oppFrozen = this.tier >= 1 && isWhiffFrozen(opp, 0.14);
+    if ((me.springs <= 0 && me.megaShotCharges <= 0) || me.dartCooldownTimer > 0 || (!oppFrozen && this.springHesitationTimer > 0)) return frame;
 
     // A. Difficult trick shot: detonate a water balloon right next to the opponent
     if (prof.trickBombEnabled) {
@@ -2571,12 +2604,13 @@ export class CatAiBrain {
       }
     }
 
-    // B. Lead-aimed Toy Spring shot at opponent (Difficult AI saves its last spring for cleaner shots)
+    // B. Lead-aimed Toy Spring shot at opponent (Difficult AI saves its last spring for cleaner shots,
+    //    and snaps an instant direct shot at a whiff-frozen stationary opponent!)
     const charge = me.bath && this.tier >= 1 && (me.springs >= BATH.power.cost || me.megaShotCharges > 0) &&
       dOpp > engine.config.dartRange * BATH.power.aiMinRange && me.jumpPhase === 'grounded' &&
       !me.skillActive && !frame.dashPressed && !frame.jumpPressed;
     const maxSpringDist = charge ? engine.config.dartRange * BATH.power.range :
-      this.tier >= 2 && me.springs === 1 && me.megaShotCharges <= 0 && !opp.isEating && !opp.isHealing && opp.reviveTargetId === null
+      this.tier >= 2 && me.springs === 1 && me.megaShotCharges <= 0 && !opp.isEating && !opp.isHealing && opp.reviveTargetId === null && !oppFrozen
         ? engine.config.dartRange * 0.76
         : engine.config.dartRange * 0.94;
     if (
@@ -2585,14 +2619,14 @@ export class CatAiBrain {
       hasClearCombatLOS(engine.arena, me.pos, opp.pos)
     ) {
       const travelTime = dOpp / Math.max(150, engine.config.dartSpeed * (me.bath ? BATH.jetSpeedScale : 1));
-      const lead = Math.min(0.45, travelTime * prof.leadFactor);
+      const lead = oppFrozen ? 0 : Math.min(0.45, travelTime * prof.leadFactor);
       const predPos = {
         x: opp.pos.x + opp.vel.x * lead,
         y: opp.pos.y + opp.vel.y * lead,
       };
       const rawAim = normalize(predPos.x - me.pos.x, predPos.y - me.pos.y);
       if (rawAim) {
-        frame.aimVector = rotateVec(rawAim, this.aimNoiseAngle);
+        frame.aimVector = rotateVec(rawAim, oppFrozen && this.tier >= 2 ? this.aimNoiseAngle * 0.35 : this.aimNoiseAngle);
         frame.dartPressed = true;
         frame.dartHeld = !!charge;
         if (charge) frame.directMoveVector = null;

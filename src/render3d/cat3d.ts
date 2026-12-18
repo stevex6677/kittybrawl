@@ -11,7 +11,7 @@ import {
   FurPartKind,
   PlushFurMaterialHandle,
 } from './furMaterial';
-import { peeBeats, QuadrupedGlbRig } from './catGlbRig';
+import { peeBeats, QuadrupedGlbRig, type ClimbPoseInputs } from './catGlbRig';
 import {
   hissBeats,
   LASER_POINTER,
@@ -39,6 +39,7 @@ import { RoombaProp } from './roombaProp';
 import { YoloGlbRig } from './yoloGlb';
 import { getSideColor } from '../ui/players';
 import { getArenaSurfaceY } from './sceneBase3d';
+import { LADDER_RUNG_REACH, ladderRungLayout, TREEHOUSE } from '../treehouse';
 
 const MAX_SHELLS = 24;
 const CAT_SCALE = 1.31;
@@ -47,6 +48,10 @@ const THROW_DURATION = 0.34;
 /** Model-space yaw of the procedural plush cat's tucked sleeping face (its curled headPivot yaw). */
 const PLUSH_KO_FACE_YAW = 1.48;
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+const smoothstep01 = (v: number): number => {
+  const t = clamp01(v);
+  return t * t * (3 - 2 * t);
+};
 
 class Spring1D {
   public pos = 0;
@@ -1767,7 +1772,46 @@ export class PlushCat3D {
 
     // Braking "loaf" pose (or low snow-packing crouch on Snowy Backyard, or cozy lying down while victory-licking)
     const packingSnow = alive && Boolean(p.snowBackyard?.packing);
-    const climbingVine = alive && Boolean(p.treehouse?.climb);
+    // Vine-ladder climb: rear up onto the rungs while stepping in, cling on the way up and hand back
+    // to the normal gait while hauling over the deck lip
+    const climbState = alive ? (p.treehouse?.climb ?? null) : null;
+    const climbLadder = climbState
+      ? (engine.arena.treehouse?.ladders.find((l) => l.id === climbState.ladderId) ?? null)
+      : null;
+    const climbingVine = climbLadder !== null;
+    let climbPose: ClimbPoseInputs | null = null;
+    let climbTravelSpeed = 0;
+    if (climbState && climbLadder) {
+      const u = climbState.progress;
+      const mountEnd = TREEHOUSE.ladderMountFrac;
+      const overStart = 1 - TREEHOUSE.ladderDismountFrac;
+      const fx = Math.cos(climbLadder.faceAngle);
+      const fy = Math.sin(climbLadder.faceAngle);
+      const rungs = ladderRungLayout(climbLadder);
+      climbPose = {
+        active:
+          smoothstep01(u / mountEnd) *
+          (1 - smoothstep01((u - overStart) / (TREEHOUSE.ladderDismountFrac * 0.6))),
+        rootY: catWorldY,
+        ladderDist:
+          (climbLadder.hang.x + fx * LADDER_RUNG_REACH - p.pos.x) * fx +
+          (climbLadder.hang.y + fy * LADDER_RUNG_REACH - p.pos.y) * fy,
+        firstRungY: rungs.first,
+        rungSpacing: rungs.spacing,
+        topY: climbLadder.topZ,
+      };
+      // Walking pace of the approach and of the final scramble onto the deck (the engine moves the
+      // cat directly, so its velocity reads zero)
+      const leg =
+        u < mountEnd
+          ? Math.hypot(climbLadder.hang.x - climbState.startPos.x, climbLadder.hang.y - climbState.startPos.y) /
+            (mountEnd * TREEHOUSE.ladderClimbTime)
+          : u > overStart
+            ? Math.hypot(climbLadder.top.x - climbLadder.hang.x, climbLadder.top.y - climbLadder.hang.y) /
+              (TREEHOUSE.ladderDismountFrac * TREEHOUSE.ladderClimbTime)
+            : 0;
+      climbTravelSpeed = leg;
+    }
     const rawLoaf = victoryGrooming
       ? 1.0
       : packingSnow
@@ -1826,13 +1870,24 @@ export class PlushCat3D {
         engine.dramaticFinish.phase === 'hitstop'
     );
 
+    const isWhiffHolding = Boolean(
+      alive &&
+        cloneId === undefined &&
+        p.meleePhase === 'recover' &&
+        !p.meleeHitDealt
+    );
+
     if (this.scratchActive && alive) {
+      const holdTime = SCRATCH_DURATION * 0.64;
       this.scratchTimer += animSimDt;
       // Sync paw strike extension to actual hit contact so slow-mo never shows the enemy flying before the paw reaches them
       if (isDramaticStrikeHitstop) {
         this.scratchTimer = Math.max(this.scratchTimer, SCRATCH_DURATION * 0.4);
       } else if (p.meleeHitDealt && this.scratchTimer < SCRATCH_DURATION * 0.34) {
         this.scratchTimer = SCRATCH_DURATION * 0.34;
+      } else if (isWhiffHolding && this.scratchTimer > holdTime) {
+        // Whiff recovery freeze: hold the extended end-of-swipe pose until the recovery window ends
+        this.scratchTimer = holdTime;
       }
       if (this.scratchTimer >= SCRATCH_DURATION) {
         this.scratchActive = false;
@@ -2030,7 +2085,7 @@ export class PlushCat3D {
     // -------------------------------------------------------------------------
     // Smooth Sit <-> Move Posture State Machine & Spring-Damper Transition
     // -------------------------------------------------------------------------
-    const isMoving = coasting || speed > 14 || p.currentMoveFreq > 0.3;
+    const isMoving = coasting || speed > 14 || p.currentMoveFreq > 0.3 || climbingVine;
     const isJumping = p.jumpPhase !== 'grounded';
     if (p.isHealing && !healingAlly) {
       this.idleSettleTimer = 1;
@@ -3454,13 +3509,6 @@ export class PlushCat3D {
           rigTy = deckLift;
           rigRx = THREE.MathUtils.clamp(turnLean, -1, 1) * 0.065 * rmb.mounted;
           rigRz = bumpJolt;
-        } else if (climbingVine) {
-          // Nose-up climbing pose on the vine ladder, paws pulling hand over hand
-          const ph = time * 9 + p.id;
-          rigTx = -6;
-          rigTy = 4 + Math.abs(Math.sin(ph)) * 1.5;
-          rigRx = Math.sin(ph) * 0.05;
-          rigRz = 1.15;
         } else if (packingSnow && p.snowBackyard) {
           const ph = p.snowBackyard.packPhase;
           rigTy = -1.4 + Math.abs(Math.sin(ph)) * 1.2;
@@ -3506,9 +3554,10 @@ export class PlushCat3D {
           alive: true,
           koProgress: 0,
           coasting,
-          speed: ridingRoomba || inKayak ? 0 : climbingVine ? 120 : speed,
+          speed: ridingRoomba || inKayak ? 0 : climbingVine ? climbTravelSpeed : speed,
           worldScale: look.scale * CAT_SCALE * giant,
-          speedRatio: ridingRoomba || inKayak ? 0 : climbingVine ? 0.45 : speedRatio,
+          speedRatio: ridingRoomba || inKayak ? 0 : climbingVine ? 0.3 : speedRatio,
+          climb: climbPose,
           sit: rigSit,
           midSitTrans: ridingRoomba ? rmb.hopArc : midSitTrans,
           sitBreath,
@@ -3641,6 +3690,7 @@ export class PlushCat3D {
     this.healPack.update({
       hasPack: hasHealPack,
       fillRatio: packFill,
+      expiringSoon: hasHealPack && p.healPackTimer > 0 && p.healPackTimer <= 5,
       isHealing: alive && p.isHealing,
       alive,
       speedRatio,
@@ -3670,7 +3720,7 @@ export class PlushCat3D {
       this.scratchInfo.active = true;
       this.scratchInfo.side = this.scratchSide;
       this.scratchInfo.progress = clawScratchU;
-      this.scratchInfo.emittingClaws = clawScratchU >= 0.14 && clawScratchU <= 0.62;
+      this.scratchInfo.emittingClaws = clawScratchU >= 0.14 && clawScratchU <= 0.6;
       if (
         !activeGlbRig ||
         !activeGlbRig.populateClawTipsWorld(

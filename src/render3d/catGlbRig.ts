@@ -274,6 +274,40 @@ const MAX_STANCE_SWEEP = 0.26;
 const TROT_BLEND: readonly [number, number] = [0.55, 1.1];
 const GALLOP_BLEND: readonly [number, number] = [1.7, 2.5];
 
+/**
+ * Vine-ladder climbing (model units). A cat goes up a ladder in a slow bound: the front paws reach
+ * up one after the other and hook over a rung two rungs higher, then the hind paws gather up
+ * together under the belly (back rounding) and push off, which drives the body up the ladder.
+ */
+const CLIMB = {
+  /** Hip -> shoulder line above horizontal (nearly upright, parallel to the ladder). */
+  bodyAngle: 1.45,
+  /** Hip pivot behind the rung axis, so the belly hugs the rungs without poking through. */
+  hug: 0.24,
+  /** Hip pivot height above the rig origin, as a fraction of the hind leg length. */
+  hipHeight: 0.85,
+  /** Body surge amplitude: lags while the front paws reach, shoots up on the hind push. */
+  surge: 0.03,
+  /** Fraction of each cycle a paw holds its rung. */
+  duty: 0.6,
+  /** Front paws' mid-hold height above the shoulders, as a fraction of the arm length. */
+  frontReach: 0.68,
+  /** Hind paws' mid-hold depth below the hips, as a fraction of the hind leg length. */
+  hindDrop: 0.6,
+  /** How far a paw swings back off the ladder to clear the rung in between. */
+  pull: 0.085,
+  /** Shoulders never rise further than this above the deck: the body tips over the lip instead. */
+  deckClear: 0.14,
+  /** Belly line kept this far above the deck's front corner while hauling over it. */
+  lipClear: 0.13,
+  /** Deck front edge beyond the rung axis (world units). */
+  lipAhead: 6.5,
+  /** Max extra limb stretch when a rung is just out of reach. */
+  reachTopup: 0.12,
+} as const;
+/** Cycle offsets (swing starts at cycle phase `duty - offset`): left reach, right reach, hind pair. */
+const CLIMB_OFFSETS: Readonly<Record<LegKey, number>> = { FL: 0.6, FR: 0.4, HL: 0.05, HR: 0 };
+
 /** Stride frequency (Hz) of each gait at model speed `v` (model units / s). */
 function gaitFrequency(v: number, wTrot: number, wGallop: number): number {
   const fWalk = 1.25 + 0.9 * v;
@@ -821,6 +855,17 @@ export async function parseQuadrupedTemplateFromBuffer(
   return { scene: gltf.scene, animations: gltf.animations };
 }
 
+export interface ClimbPoseInputs {
+  /** 0..1 blend into the climbing pose (rears up onto the ladder, hands back over the deck lip). */
+  active: number;
+  rootY: number;
+  ladderDist: number;
+  firstRungY: number;
+  rungSpacing: number;
+  /** Deck surface at the top of the ladder (paws reaching past the last rung land on it). */
+  topY: number;
+}
+
 export interface QuadrupedPoseInputs {
   alive: boolean;
   koProgress: number;
@@ -890,6 +935,11 @@ export interface QuadrupedPoseInputs {
   kayakPaddle?: { active: number; mode: PaddleMode; phase: number } | null;
   /** Water Park kayak gunner: seated upright gripping the bow high-pressure water gun */
   kayakGunner?: { active: number; recoil: number; charge: number } | null;
+  /**
+   * Treehouse vine-ladder climb. Heights are absolute world Y (the rung meshes' space): `rootY` is
+   * the rig origin's world Y and `ladderDist` the world distance straight ahead to the rung axis.
+   */
+  climb?: ClimbPoseInputs | null;
   hurt: number;
   wind?: boolean;
   wet: number;
@@ -1070,6 +1120,35 @@ export class QuadrupedGlbRig {
   private paddleGripValid = false;
   private gunGripValid = false;
   private paddleWasActive = false;
+  /** Per-frame vine-ladder climb frame (model units unless noted). */
+  private readonly climbF = {
+    /** World units per model unit. */
+    U: 1,
+    /** Rig origin world Y and the derived cycle phase (stride = two rungs). */
+    rootY: 0,
+    phase: 0,
+    /** Rung axis X, first rung / rung spacing / stride / deck (world Y). */
+    lx: 0,
+    first: 0,
+    spacing: 1,
+    stride: 1,
+    topY: 0,
+    /** Hip pivot height and the front / hind paws' mid-hold heights above the origin. */
+    hipY: 0,
+    frontMid: 0,
+    hindMid: 0,
+    /** How far the climbing body trails below the engine height. */
+    trail: 0,
+    /** 1 at the foot of the ladder, where the hanging tail would drag on the ground. */
+    nearGround: 0,
+    /** Current (deck-limited) body angle and shoulder X. */
+    angle: 0,
+    shoulderX: 0,
+  };
+  private readonly climbHip = new THREE.Vector3();
+  private climbPitch = 0;
+  private climbScapDx = 0;
+  private readonly climbRestShoulder = new THREE.Vector3();
   private paddleTiltSmooth = 0;
   private paddleSweepSmooth = 0;
   private paddleShiftX = 0;
@@ -1871,6 +1950,7 @@ export class QuadrupedGlbRig {
       return kind;
     }
     if (inp.laser) return 'laser';
+    if (inp.climb && inp.climb.active > 0.01) return 'climb';
     if ((inp.vomit ?? 0) > 0.05) return 'vomit';
     if ((inp.hissT ?? -1) >= 0) return 'hiss';
     if ((inp.yowlT ?? -1) >= 0) return 'yowl';
@@ -1897,6 +1977,8 @@ export class QuadrupedGlbRig {
     ) {
       return 0.09;
     }
+    // Letting go of (or knocked off) the ladder: swing the body round out of the upright cling
+    if (fromKey === 'climb') return 0.22;
     if (toKey === 'crouch' || toKey === 'air') return 0.08;
     if (fromKey.startsWith('bunny-') && toKey.startsWith('bunny-')) return 0.1;
     // Graceful settle back to idle/sit/move or KO
@@ -2103,7 +2185,7 @@ export class QuadrupedGlbRig {
   }
 
   /** Solve one leg: scapula swing, 2-bone IK onto the wrist/hock target, then aim the paw. */
-  private solveLeg(leg: LegRig, sit = 0, armGrip = 0): void {
+  private solveLeg(leg: LegRig, sit = 0, armGrip = 0, climbReach = 0): void {
     const effSit = leg.def.front ? sit * (1 - armGrip) : sit;
     // Scapula follows the reach so the shoulder joint travels with the stride;
     // when sitting upright, counter-rotate the scapula downward and gently lengthen the
@@ -2145,6 +2227,19 @@ export class QuadrupedGlbRig {
       if (straightFront || need > 1) {
         const maxTopup = Math.max(SIT_FRONT_REACH_TOPUP * effSit, 0.34 * armGrip);
         const k = straightFront ? fit : Math.min(need, 1 + maxTopup);
+        leg.b.position.multiplyScalar(k);
+        leg.c.position.multiplyScalar(k);
+        leg.a.updateMatrixWorld(true);
+        leg.b.getWorldPosition(this.vB);
+        leg.c.getWorldPosition(this.vTmp2);
+        la = this.vA.distanceTo(this.vB);
+        lb = this.vB.distanceTo(this.vTmp2);
+      }
+    } else if (climbReach > 0.001) {
+      // Ladder: stretch a limb a touch when its rung is just out of reach so the paw still hooks on
+      const need = this.vA.distanceTo(midTargetW) / ((la + lb) * 0.999);
+      if (need > 1) {
+        const k = Math.min(need, 1 + CLIMB.reachTopup * climbReach);
         leg.b.position.multiplyScalar(k);
         leg.c.position.multiplyScalar(k);
         leg.a.updateMatrixWorld(true);
@@ -2948,6 +3043,9 @@ export class QuadrupedGlbRig {
     const throwU = inp.throwU;
     const isScratching = scratchU !== null;
     const isThrowing = throwU !== null;
+    // Vine ladder: clinging upright to the rungs, every paw hooked onto a rung (see `climbPaw`)
+    const cl = inp.climb ?? null;
+    const climbW = cl ? THREE.MathUtils.clamp(cl.active, 0, 1) : 0;
 
     // -------------------------------------------------------------------------
     // A. Stride-locked gait clock
@@ -2969,7 +3067,8 @@ export class QuadrupedGlbRig {
 
     const gaitGate =
       (1 - sit) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - crouch * 0.85) *
-      (1 - pSquat) * (1 - 0.7 * pStartle) * (1 - hPuff) * (1 - yPuff) * (1 - Math.max(hLeap, hSlap));
+      (1 - pSquat) * (1 - 0.7 * pStartle) * (1 - hPuff) * (1 - yPuff) * (1 - Math.max(hLeap, hSlap)) *
+      (1 - climbW);
     const ampTarget = smoothstep(0.015, 0.16, v) * gaitGate;
     if (inp.coasting) this.gaitAmp = 0;
     else this.gaitAmp += (ampTarget - this.gaitAmp) * (1 - Math.exp(-dt * 14));
@@ -2991,6 +3090,10 @@ export class QuadrupedGlbRig {
     const gallopFlex = Math.cos(TAU * (ph - 0.42)) * wGallop * amp;
     const walkSway = 0.025 * Math.sin(TAU * ph) * wWalk * (1 - wGallop) * amp;
     const runCrouch = (0.012 * wTrot + 0.03 * wGallop) * amp;
+    if (cl && climbW > 0.001) this.prepareClimb(cl, unitsPerModel);
+    const cf = this.climbF;
+    // Climb rhythm: the back rounds as the hind paws gather up and stretches long on the push and reach
+    const climbArch = climbW * Math.cos(TAU * (cf.phase - 0.88));
 
     // -------------------------------------------------------------------------
     // B. Whole-body posture (root): sit, eat, crouch, jump, lean
@@ -3048,12 +3151,12 @@ export class QuadrupedGlbRig {
       (0.28 - this.paddleTorsoPitch) * kp +
       (0.26 - 0.08 * kgCharge + 0.17 * kgRecoil) * kg;
     const huntPitch = -0.07 * hStalk * (1 - hWiggle) - 0.16 * hWiggle + 0.3 * hLeap - 0.2 * hSlap;
-    const bodyPitch =
+    let bodyPitch =
       sitPitch + eatPitch + allyHealPitch + jumpPitch + gallopPitch + actionPitch + 0.02 * loaf + vomitPitch + peePitch +
       standPitch + laserPitch + kayakPitch + huntPitch - 0.16 * hReach + 0.11 * hPerk;
     // Upright waddle: big side-to-side rock with every step
     const waddle = 0.1 * Math.sin(TAU * ph) * amp * rStand;
-    const bodyRoll =
+    let bodyRoll =
       inp.turnLean * 0.1 * (1 - sit) * (1 - rStand) + walkSway + 0.012 * vShudder + 0.02 * pQuiver + 0.012 * tremble +
       0.018 * hRage + 0.024 * yWarble + 0.06 * yHeadYaw + 0.07 * dazeRoll + waddle + 0.05 * wigOsc +
       Math.sin(inp.time * 62 + inp.playerId) * 0.075 * hShiver +
@@ -3095,6 +3198,14 @@ export class QuadrupedGlbRig {
         0.03 * hSlap,
       0
     );
+    if (climbW > 0.001) {
+      // Pitched up about the hips and pressed in against the rungs; the shoulders rock toward
+      // whichever front paw is reaching
+      bodyPitch = THREE.MathUtils.lerp(bodyPitch, this.climbPitch, climbW);
+      bodyRoll += climbW * 0.07 * Math.sin(TAU * (cf.phase - 0.05));
+      this.vTmp.lerp(this.hipPivot, climbW);
+      this.bodyOffset.lerp(this.vTmp2.subVectors(this.climbHip, this.hipPivot), climbW);
+    }
     this.applyBodyTransform(this.vTmp, bodyPitch, bodyRoll, bodyYaw, this.bodyOffset);
 
     // -------------------------------------------------------------------------
@@ -3107,9 +3218,9 @@ export class QuadrupedGlbRig {
     // Hairball hunch: the back humps up between heaves and flattens on each thrust
     // Startle: the classic Halloween-cat arch
     const spineFlex0 =
-      0.11 * gallopFlex + 0.09 * airFlex + (0.06 - (this.profile.sitUpright?.spineCurl ?? 0)) * sit - (vs?.hunch ?? 0) * vSit + 0.62 * vArchStand + 0.36 * pStartle + 0.3 * hPuff + 0.44 * yArch;
+      0.2 * climbArch + 0.11 * gallopFlex + 0.09 * airFlex + (0.06 - (this.profile.sitUpright?.spineCurl ?? 0)) * sit - (vs?.hunch ?? 0) * vSit + 0.62 * vArchStand + 0.36 * pStartle + 0.3 * hPuff + 0.44 * yArch;
     const spineFlex1 =
-      -0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit - 0.88 * vArchStand - 0.52 * pStartle -
+      -0.28 * climbArch - 0.17 * gallopFlex - 0.13 * airFlex + breath - 0.08 * eat - 0.02 * sit - 0.88 * vArchStand - 0.52 * pStartle -
       0.42 * hPuff - 0.62 * yArch;
     // Rampage: chest thrown back while heaving overhead, curled over the slam
     const rSpine = (0.16 * rRaise - 0.22 * rSlam) * rStand;
@@ -3239,8 +3350,11 @@ export class QuadrupedGlbRig {
       // Hunt: head pushed low and forward toward the prey
       0.2 * hStalk -
       0.12 * hWiggle;
+    // Climbing: face tipped up toward the next rungs (less once the body tips over the deck lip)
+    const climbLook = climbW * Math.sin(cf.angle) * (0.5 + 0.08 * Math.sin(TAU * cf.phase * 2));
     const neckPitch =
-      stabilize -
+      stabilize +
+      0.6 * climbLook -
       0.5 * eat +
       lickHeadPitch * 0.4 * eat +
       healHeadPitch * 0.45 * heal -
@@ -3254,7 +3368,8 @@ export class QuadrupedGlbRig {
       (0.16 * riseUp - 0.2 * riseDown) * crouch +
       keyed(airU, AIR_KEYS, [0.16 * riseUp - 0.2 * riseDown, 0.04, -0.04, -0.16, -0.12]) * air;
     const headPitch =
-      idleChinUp -
+      idleChinUp +
+      0.4 * climbLook -
       (this.profile.sitUpright?.headDown ?? 0) * sit +
       jumpLook +
       (isScratching ? -0.1 : isThrowing ? -0.06 : 0) -
@@ -3340,13 +3455,15 @@ export class QuadrupedGlbRig {
             (1 - wGallop * 0.5) *
           (1 - 0.8 * Math.max(air, crouch));
     const wag =
-      Math.sin(inp.time * wagFreq + inp.playerId * 1.7) * wagAmp - inp.turnLean * 0.3;
+      (Math.sin(inp.time * wagFreq + inp.playerId * 1.7) * wagAmp - inp.turnLean * 0.3) * (1 - 0.8 * climbW);
+    // Climbing: tail hangs down the ladder as a counterweight, swinging against the hips
+    const climbTailSwing = climbW * 0.28 * Math.sin(TAU * (cf.phase + 0.15));
     const sitCurlSide = inp.playerId === 0 ? 1 : -1;
     const idleFlick = Math.sin(inp.time * 1.95 + inp.playerId * 2.3) * 0.12 * sit;
     // Tail: low and still in the coil, streams out behind in flight, and curls snugly around
     // the haunch just above the floor when sitting upright
     const stream = Math.max(wGallop * amp, 0.85 * air, 0.9 * crouch);
-    const tailCounter = -bodyPitch * 0.5 * (1 - sit);
+    const tailCounter = -bodyPitch * 0.5 * (1 - sit) * (1 - climbW);
     // Hairball: tail held low and stiff, only the tip twitching
     const vTailTwitch = Math.sin(inp.time * 9.5 + inp.playerId) * 0.3 * vomit;
     // Scared pee: tail shoots straight up (bottle brush) and quivers; the aura keeps it tucked low
@@ -3368,7 +3485,9 @@ export class QuadrupedGlbRig {
         0.55 * scared -
         0.45 * rStand +
         // Hunt: tail held low and level behind the stalk
-        0.35 * hStalk,
+        0.35 * hStalk -
+        climbW * (0.3 + 0.55 * cf.nearGround),
+      climbTailSwing * 0.5 +
       (wag * 0.45 + sitCurlSide * 0.72 * sit) * (1 - vomit) * tailStraight + 0.12 * pQuiver +
         yTailLash * 0.5 +
         0.25 * wigOsc,
@@ -3377,13 +3496,13 @@ export class QuadrupedGlbRig {
     this.rot(
       B.tail[1],
       (0.25 * stream + 0.24 * sit) * tailStraight - 0.1 * tailUp + 0.2 * scared,
-      (wag * 0.5 + sitCurlSide * 0.68 * sit) * tailStraight + 0.15 * pQuiver,
+      (wag * 0.5 + sitCurlSide * 0.68 * sit) * tailStraight + 0.15 * pQuiver + climbTailSwing * 0.6,
       -sitCurlSide * 0.14 * sit * tailStraight
     );
     this.rot(
       B.tail[2],
-      (-0.1 * stream + 0.06 * sit) * tailStraight,
-      (wag * 0.6 + sitCurlSide * 0.68 * sit + idleFlick) * tailStraight + 0.18 * pQuiver,
+      (-0.1 * stream + 0.06 * sit) * tailStraight + 0.18 * climbW,
+      (wag * 0.6 + sitCurlSide * 0.68 * sit + idleFlick) * tailStraight + 0.18 * pQuiver + climbTailSwing * 0.8,
       (wag * 0.3 - sitCurlSide * 0.16 * sit) * tailStraight
     );
     this.rot(
@@ -3591,10 +3710,18 @@ export class QuadrupedGlbRig {
         flex = THREE.MathUtils.lerp(flex, isFrontPumpPaw ? -0.78 : -1.02, kg);
         dx = THREE.MathUtils.lerp(dx, (fwdReach - 0.18) * 0.75, kg);
       }
+      if (climbW > 0.001) {
+        // Ladder: each paw hooked over its rung, reaching up two rungs at a time
+        const climbFlex = this.climbPaw(leg, this.vTmp);
+        leg.target.lerp(this.vTmp, climbW);
+        flex = THREE.MathUtils.lerp(flex, climbFlex, climbW);
+        dx = THREE.MathUtils.lerp(dx, this.climbScapDx, climbW);
+        toeFlat *= 1 - climbW;
+      }
       leg.dx = dx;
       leg.flex = flex;
       leg.toeFlat = toeFlat;
-      this.solveLeg(leg, sit, Math.max(kp, kg));
+      this.solveLeg(leg, sit, Math.max(kp, kg), climbW);
     }
     for (const { def, hip } of this.singleBoneLegs) {
       const off = blend3(def.offsets, wTrot, wGallop);
@@ -3651,7 +3778,7 @@ export class QuadrupedGlbRig {
       // Seated idle loop
       const sitWeight =
         (1 - amp) * (1 - eat) * (1 - heal) * (1 - vomit) * (1 - air) * (1 - pSquat) * (1 - hPuff) *
-        (1 - yPuff) * (1 - lSit) * (1 - rStand) * (1 - hStalk) * (1 - kp) * (1 - kg);
+        (1 - yPuff) * (1 - lSit) * (1 - rStand) * (1 - hStalk) * (1 - kp) * (1 - kg) * (1 - climbW);
       if (cs.sit && sitWeight * sit > 1e-3) {
         const idle = { name: cs.sit, t: inp.time + inp.playerId * 1.7, w: 1, loop: true };
         if (cs.sitDown && sit < 1 && layer.has(cs.sitDown)) {
@@ -3693,8 +3820,8 @@ export class QuadrupedGlbRig {
     // -------------------------------------------------------------------------
     // F. Claw Swipe (0.36s), Spring Pitch (0.34s), or Self-Licking Grooming
     // -------------------------------------------------------------------------
-    if ((rp && rStand > 0.05) || lHold > 0.05 || kp > 0.05 || kg > 0.05) {
-      // Front legs are busy with the scratcher / laser pointer / kayak paddle / bow water gun
+    if ((rp && rStand > 0.05) || lHold > 0.05 || kp > 0.05 || kg > 0.05 || climbW > 0.05) {
+      // Front legs are busy with the scratcher / laser pointer / kayak paddle / bow water gun / ladder
     } else if (scratchU !== null) {
       if (!swatByClip) this.applySwipe(scratchU, inp.scratchSide);
     } else if (throwU !== null) {
@@ -4129,6 +4256,126 @@ export class QuadrupedGlbRig {
       }
       obj.scale.setScalar(Math.max(0.001, fade));
     }
+  }
+
+  /** Sets up this frame's ladder geometry, body angle and hip placement (before the body transform). */
+  private prepareClimb(cl: ClimbPoseInputs, U: number): void {
+    const f = this.climbF;
+    f.U = U;
+    f.rootY = cl.rootY;
+    f.first = cl.firstRungY;
+    f.spacing = Math.max(1, cl.rungSpacing);
+    f.stride = 2 * f.spacing;
+    f.topY = cl.topY;
+    f.lx = cl.ladderDist / U;
+    // This cat's proportions, measured off the rest pose: hip -> shoulder line and limb lengths
+    this.mSceneWorld.copy(this.alignedRoot.matrixWorld);
+    this.mInv.copy(this.mSceneWorld).invert();
+    this.shoulderMidModel(this.climbRestShoulder);
+    const rx = this.climbRestShoulder.x - this.hipPivot.x;
+    const ry = this.climbRestShoulder.y - this.hipPivot.y;
+    const len = Math.max(0.1, Math.hypot(rx, ry));
+    let arm = 0;
+    let hind = 0;
+    for (const leg of this.legs) {
+      leg.a.getWorldPosition(this.vA);
+      leg.b.getWorldPosition(this.vB);
+      leg.c.getWorldPosition(this.vC);
+      const l = (this.vA.distanceTo(this.vB) + this.vB.distanceTo(this.vC)) / this.mSceneWorld.getMaxScaleOnAxis();
+      if (leg.def.front) arm = Math.max(arm, l);
+      else hind = Math.max(hind, l);
+    }
+    arm = arm || 0.4;
+    hind = hind || 0.45;
+    f.hipY = CLIMB.hipHeight * hind;
+    f.frontMid = f.hipY + len * Math.sin(CLIMB.bodyAngle) + CLIMB.frontReach * arm;
+    f.hindMid = f.hipY - CLIMB.hindDrop * hind;
+    // The engine height is where the cat stands once up; an upright cat is far taller than that,
+    // so the climbing body trails below it and its hips reach the deck as the climb finishes
+    const endY = Math.max(1, cl.topY - (f.hipY - 0.1) * U);
+    const climbY = THREE.MathUtils.clamp(cl.rootY, 0, cl.topY) * (endY / Math.max(1, cl.topY));
+    f.phase = climbY / f.stride;
+    f.nearGround = 1 - smoothstep(0, 0.7 * U, climbY);
+    f.trail = (cl.rootY - climbY) / U;
+    // Body lags while the front paws reach, then shoots up as the hind legs push off
+    const hy = f.hipY - f.trail + CLIMB.surge * Math.sin(Math.PI * 2 * (f.phase - 0.35));
+    const deckY = (cl.topY - cl.rootY) / U;
+    // Hips come forward over the deck once they rise past its lip
+    const hx = f.lx - CLIMB.hug + 0.35 * THREE.MathUtils.clamp((hy - deckY + 0.05) / 0.45, 0, 1);
+    // Cresting the top the shoulders stay just above the deck so the body tips forward over the lip,
+    // but never so flat that the belly would scrape through the deck's front corner
+    const sinMax = THREE.MathUtils.clamp((deckY + CLIMB.deckClear - hy) / len, Math.sin(0.12), 1);
+    let angle = Math.min(CLIMB.bodyAngle, Math.asin(sinMax));
+    const cornerDx = f.lx + CLIMB.lipAhead / U - hx;
+    if (cornerDx > 0.02) {
+      angle = Math.max(angle, Math.min(CLIMB.bodyAngle, Math.atan2(deckY + CLIMB.lipClear - hy, cornerDx)));
+    }
+    f.angle = angle;
+    this.climbHip.set(hx, hy, 0);
+    f.shoulderX = hx + len * Math.cos(angle);
+    this.climbPitch = angle - Math.atan2(ry, rx);
+  }
+
+  /**
+   * Model-space toe target for `leg` on the ladder; returns the paw flex. Each paw holds a rung
+   * while the body climbs past it, then swings back off the ladder, up past the next rung and hooks
+   * over the one above that. The rungs a paw uses are picked so its hold is centred on a comfortable
+   * reach; the meadow and the deck top stand in for rungs below and above the ladder.
+   */
+  private climbPaw(leg: LegRig, out: THREE.Vector3): number {
+    const f = this.climbF;
+    const front = leg.def.front;
+    const off = CLIMB_OFFSETS[leg.def.key];
+    const duty = CLIMB.duty;
+    const S = f.stride;
+    const U = f.U;
+    // Mid-hold height (model, above the origin) -> the rung grid this paw cycles through
+    // (in the trailing climb frame, see `prepareClimb`)
+    const mid = (front ? f.frontMid : f.hindMid) - f.trail;
+    const ideal = f.rootY + mid * U - f.phase * S + S * (duty / 2 - off);
+    const anchor = f.first + Math.round((ideal - f.first) / f.spacing) * f.spacing;
+    const p = f.phase + off;
+    const n = Math.floor(p);
+    const u = p - n;
+    let h = anchor + S * n;
+    let flex: number;
+    let pullBack = 0;
+    let hook = 0;
+    if (u < duty) {
+      // Holding: front paw hooked over the rung; hind heel peels up as the leg extends to push
+      const hold = u / duty;
+      flex = front ? 1.35 : THREE.MathUtils.lerp(1.15, 0.45, hold * hold);
+    } else {
+      const sw = (u - duty) / (1 - duty);
+      const e = sw * sw * sw * (sw * (sw * 6 - 15) + 10);
+      h += S * e;
+      pullBack = Math.pow(Math.sin(Math.PI * sw), 0.7);
+      // Reaches a little high, then settles down onto the rung
+      hook = bump(sw, 0.78, 0.22);
+      flex = front
+        ? keyed(sw, [0, 0.35, 0.8, 1], [1.35, 0.15, 1.7, 1.35])
+        : keyed(sw, [0, 0.5, 1], [0.45, -0.1, 1.15]);
+    }
+    let y = (h - f.rootY) / U + 0.035 * hook;
+    let x = f.lx + (front ? 0.012 : -0.004) - CLIMB.pull * pullBack;
+    // Below the bottom rung the paw stands on the meadow
+    const groundY = -f.rootY / U;
+    if (y < groundY) y = groundY;
+    if (!front) flex = THREE.MathUtils.lerp(0.3, flex, smoothstep(0, 8, h));
+    // Above the last rung the paw lands on the deck, further in from the lip the higher it reaches
+    const deckK = smoothstep(f.topY - 6, f.topY + 4, h);
+    if (deckK > 0) {
+      const deckY = (f.topY - f.rootY) / U;
+      const past = (0.45 * Math.max(0, h - f.topY)) / U;
+      const deckX = front ? Math.max(f.lx + 0.06, f.shoulderX + 0.05) + past : f.lx + 0.04 + past;
+      x = THREE.MathUtils.lerp(x, deckX, deckK);
+      y = THREE.MathUtils.lerp(Math.min(y, deckY + 0.06), deckY + 0.02 * hook, deckK);
+      flex = THREE.MathUtils.lerp(flex, front ? 0.25 + 1.1 * Math.sin(f.angle) : 0.3, deckK);
+    }
+    // Scapula swings with the reach
+    this.climbScapDx = front ? THREE.MathUtils.clamp(y + f.trail - f.frontMid, -0.2, 0.2) * 0.6 : 0;
+    out.set(x, y, leg.restTip.z * (front ? 0.92 : 1));
+    return flex;
   }
 
   private frontLeg(side: -1 | 1): LegRig | undefined {
