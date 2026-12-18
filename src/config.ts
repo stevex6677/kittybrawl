@@ -32,6 +32,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   feederInterval: 30,
   feederPortionAmount: 60,
   feederMaxFood: 240,
+  canLobToAllyEnabled: true,
 
   // Movement, Impulse & Ground Friction
   maxSpeed: 260,

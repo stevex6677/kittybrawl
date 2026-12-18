@@ -444,7 +444,9 @@ export default function createAgent(): TeamAgent {
           }
         }
 
-        const nearBox = [...obs.boxes].sort((a, b) => dist(cat.pos, a.pos) - dist(cat.pos, b.pos))[0];
+        const nearBox = obs.boxes
+          .filter((b) => Math.abs((b.z ?? 0) - cat.z) <= 48)
+          .sort((a, b) => dist(cat.pos, a.pos) - dist(cat.pos, b.pos))[0];
         if (nearBox && dist(cat.pos, nearBox.pos) < 170 && dNearestEnemy > 190) {
           const dBox = dist(cat.pos, nearBox.pos);
           const dirBox = dirTo(cat.pos, nearBox.pos);

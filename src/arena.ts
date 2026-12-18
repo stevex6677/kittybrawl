@@ -641,7 +641,8 @@ function bedroom(size: ArenaMap['size']): ArenaMap {
     cyPos: number,
     w: number,
     h: number,
-    top: number
+    top: number,
+    opts?: { trampolineOnly?: boolean; passUnder?: boolean }
   ) {
     obstacles.push({
       prop,
@@ -653,6 +654,8 @@ function bedroom(size: ArenaMap['size']): ArenaMap {
       kind: 'crate',
       jumpable: true,
       surfaceHeight: top,
+      trampolineOnly: opts?.trampolineOnly,
+      passUnder: opts?.passUnder,
     });
   }
 
@@ -808,7 +811,8 @@ function backyard(size: ArenaMap['size']): ArenaMap {
     cyPos: number,
     w: number,
     h: number,
-    top: number
+    top: number,
+    opts?: { trampolineOnly?: boolean; passUnder?: boolean }
   ) {
     obstacles.push({
       prop,
@@ -820,6 +824,8 @@ function backyard(size: ArenaMap['size']): ArenaMap {
       kind: 'crate',
       jumpable: true,
       surfaceHeight: top,
+      trampolineOnly: opts?.trampolineOnly,
+      passUnder: opts?.passUnder,
     });
   }
 
@@ -963,7 +969,8 @@ function snowBackyard(size: ArenaMap['size']): ArenaMap {
     cyPos: number,
     w: number,
     h: number,
-    top: number
+    top: number,
+    opts?: { trampolineOnly?: boolean; passUnder?: boolean }
   ) {
     obstacles.push({
       prop,
@@ -975,6 +982,8 @@ function snowBackyard(size: ArenaMap['size']): ArenaMap {
       kind: 'crate',
       jumpable: true,
       surfaceHeight: top,
+      trampolineOnly: opts?.trampolineOnly,
+      passUnder: opts?.passUnder,
     });
   }
 
@@ -1519,7 +1528,8 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     cyPos: number,
     w: number,
     h: number,
-    top: number
+    top: number,
+    opts?: { trampolineOnly?: boolean; passUnder?: boolean }
   ) {
     obstacles.push({
       prop,
@@ -1531,6 +1541,8 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
       kind: 'crate',
       jumpable: true,
       surfaceHeight: top,
+      trampolineOnly: opts?.trampolineOnly,
+      passUnder: opts?.passUnder,
     });
   }
 
@@ -1571,7 +1583,7 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
   const midY = Math.round((large ? 632 : 450) * k);
   const pivotX = Math.round((large ? 422 : 318) * k);
   const slamX = pivotX + (large ? 189 : 169);
-  const stepStumpY = midY + (large ? 118 : 100);
+  const slamStumpZ = large ? 66 : 64;
 
   if (!large) {
     // --- SMALL TREEHOUSE PARK (~1315 x 986) — Perimeter Treetop Canopy Ring (100% Open Central Meadow!) ---
@@ -1589,33 +1601,45 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
       passUnder: true,
     });
 
-    // 4. Four Outer Corner Canopy Perches (clean orthogonal tree-to-tree bridge anchors!)
-    placeRect('treehouse-corner-nw', 34, 76, 94, 94, 'crate', canopyZ, { trampolineOnly: true });
-    placeRect('treehouse-corner-ne', width - 34 - 94, 76, 94, 94, 'crate', canopyZ, { trampolineOnly: true });
-    placeRect('treehouse-corner-sw', 34, height - 122, 92, 90, 'crate', canopyZ, {
+    // 4. Four Elliptical Mid-Arc Canopy Perches (round pass-under platforms curving smoothly along an oval ring!)
+    const arcRx = Math.round((cx - 99) * 0.73);
+    const arcRyN = Math.round((midY - 130) * 0.73);
+    const arcRyS = Math.round((height - 79 - midY) * 0.73);
+    const nwArc = { x: Math.round(cx - arcRx), y: Math.round(midY - arcRyN) };
+    const neArc = { x: Math.round(cx + arcRx), y: Math.round(midY - arcRyN) };
+    const swArc = { x: Math.round(cx - arcRx), y: Math.round(midY + arcRyS) };
+    const seArc = { x: Math.round(cx + arcRx), y: Math.round(midY + arcRyS) };
+    const arcDia = 104;
+    placeEllipse('treehouse-corner-nw', nwArc.x, nwArc.y, arcDia, arcDia, canopyZ, {
       trampolineOnly: true,
       passUnder: true,
     });
-    placeRect('treehouse-corner-se', width - 34 - 92, height - 122, 92, 90, 'crate', canopyZ, {
+    placeEllipse('treehouse-corner-ne', neArc.x, neArc.y, arcDia, arcDia, canopyZ, {
+      trampolineOnly: true,
+      passUnder: true,
+    });
+    placeEllipse('treehouse-corner-sw', swArc.x, swArc.y, arcDia, arcDia, canopyZ, {
+      trampolineOnly: true,
+      passUnder: true,
+    });
+    placeEllipse('treehouse-corner-se', seArc.x, seArc.y, arcDia, arcDia, canopyZ, {
       trampolineOnly: true,
       passUnder: true,
     });
 
-    // 5. Eight Perimeter Edge Sky Bridges hugging the outer border (zero obstruction over central meadow!)
-    placeBridge('bridge-n-west', { x: 120, y: 122 }, { x: cx - 120, y: 122 }, 80, 'rope');
-    placeBridge('bridge-n-east', { x: cx + 120, y: 122 }, { x: width - 120, y: 122 }, 80, 'rope');
-    placeBridge('bridge-w-north', { x: 80, y: 162 }, { x: 80, y: midY - 68 }, 80, 'rope');
-    placeBridge('bridge-e-north', { x: width - 80, y: 162 }, { x: width - 80, y: midY - 68 }, 80, 'rope');
-    placeBridge('bridge-w-south', { x: 80, y: midY + 68 }, { x: 80, y: height - 114 }, 80, 'vine');
-    placeBridge('bridge-e-south', { x: width - 80, y: midY + 68 }, { x: width - 80, y: height - 114 }, 80, 'vine');
-    placeBridge('bridge-s-west', { x: 118, y: height - 76 }, { x: cx - 106, y: height - 76 }, 78, 'vine');
-    placeBridge('bridge-s-east', { x: cx + 106, y: height - 76 }, { x: width - 118, y: height - 76 }, 78, 'vine');
+    // 5. Eight Elliptical Arc Sky Bridges (shorter curved path between decks + brings high ground closer to meadow!)
+    placeBridge('bridge-w-north', { x: 112, y: midY - 62 }, { x: nwArc.x - 16, y: nwArc.y + 24 }, 82, 'rope');
+    placeBridge('bridge-n-west', { x: nwArc.x + 26, y: nwArc.y - 10 }, { x: cx - 112, y: 132 }, 82, 'rope');
+    placeBridge('bridge-n-east', { x: cx + 112, y: 132 }, { x: neArc.x - 26, y: neArc.y - 10 }, 82, 'rope');
+    placeBridge('bridge-e-north', { x: neArc.x + 16, y: neArc.y + 24 }, { x: width - 112, y: midY - 62 }, 82, 'rope');
+    placeBridge('bridge-e-south', { x: width - 112, y: midY + 62 }, { x: seArc.x + 16, y: seArc.y - 24 }, 82, 'vine');
+    placeBridge('bridge-s-east', { x: seArc.x - 26, y: seArc.y + 10 }, { x: cx + 100, y: height - 78 }, 80, 'vine');
+    placeBridge('bridge-s-west', { x: cx - 100, y: height - 78 }, { x: swArc.x + 26, y: swArc.y + 10 }, 80, 'vine');
+    placeBridge('bridge-w-south', { x: swArc.x - 16, y: swArc.y - 24 }, { x: 112, y: midY + 62 }, 82, 'vine');
 
-    // 6. Tier-2 Seesaw Slam Stumps + Tier-1 Stepping Stumps in the wide-open central meadow
-    placeRect('stump-tier2', slamX - 43, midY - 46, 86, 92, 'crate', 84);
-    placeEllipse('stump-tier1', slamX, stepStumpY, 78, 78, 42);
-    placeRect('stump-tier2', width - slamX - 43, midY - 46, 86, 92, 'crate', 84);
-    placeEllipse('stump-tier1', width - slamX, stepStumpY, 78, 78, 42);
+    // 6. Single-tier Seesaw Slam Stumps in the wide-open central meadow (directly jumpable from ground!)
+    placeRect('stump-tier2', slamX - 43, midY - 46, 86, 92, 'crate', slamStumpZ);
+    placeRect('stump-tier2', width - slamX - 43, midY - 46, 86, 92, 'crate', slamStumpZ);
 
     // 7. Sunlit Open-Meadow Landmarks (low cover & trail lanterns)
     placeRect('fallen-log', cx - 80, Math.round(632 * k), 160, 58, 'crate', 36);
@@ -1642,33 +1666,45 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
       passUnder: true,
     });
 
-    // 4. Four Outer Corner Canopy Perches
-    placeRect('treehouse-corner-nw', 38, 92, 112, 112, 'crate', canopyZ, { trampolineOnly: true });
-    placeRect('treehouse-corner-ne', width - 38 - 112, 92, 112, 112, 'crate', canopyZ, { trampolineOnly: true });
-    placeRect('treehouse-corner-sw', 38, height - 142, 110, 108, 'crate', canopyZ, {
+    // 4. Four Elliptical Mid-Arc Canopy Perches (round pass-under platforms curving smoothly along an oval ring!)
+    const arcRx = Math.round((cx - 121) * 0.73);
+    const arcRyN = Math.round((midY - 162) * 0.73);
+    const arcRyS = Math.round((height - 90 - midY) * 0.73);
+    const nwArc = { x: Math.round(cx - arcRx), y: Math.round(midY - arcRyN) };
+    const neArc = { x: Math.round(cx + arcRx), y: Math.round(midY - arcRyN) };
+    const swArc = { x: Math.round(cx - arcRx), y: Math.round(midY + arcRyS) };
+    const seArc = { x: Math.round(cx + arcRx), y: Math.round(midY + arcRyS) };
+    const arcDia = 120;
+    placeEllipse('treehouse-corner-nw', nwArc.x, nwArc.y, arcDia, arcDia, canopyZ, {
       trampolineOnly: true,
       passUnder: true,
     });
-    placeRect('treehouse-corner-se', width - 38 - 110, height - 142, 110, 108, 'crate', canopyZ, {
+    placeEllipse('treehouse-corner-ne', neArc.x, neArc.y, arcDia, arcDia, canopyZ, {
+      trampolineOnly: true,
+      passUnder: true,
+    });
+    placeEllipse('treehouse-corner-sw', swArc.x, swArc.y, arcDia, arcDia, canopyZ, {
+      trampolineOnly: true,
+      passUnder: true,
+    });
+    placeEllipse('treehouse-corner-se', seArc.x, seArc.y, arcDia, arcDia, canopyZ, {
       trampolineOnly: true,
       passUnder: true,
     });
 
-    // 5. Eight Perimeter Edge Sky Bridges
-    placeBridge('bridge-n-west', { x: 142, y: 150 }, { x: cx - 170, y: 150 }, 88, 'rope');
-    placeBridge('bridge-n-east', { x: cx + 170, y: 150 }, { x: width - 142, y: 150 }, 88, 'rope');
-    placeBridge('bridge-w-north', { x: 94, y: 196 }, { x: 94, y: midY - 98 }, 88, 'rope');
-    placeBridge('bridge-e-north', { x: width - 94, y: 196 }, { x: width - 94, y: midY - 98 }, 88, 'rope');
-    placeBridge('bridge-w-south', { x: 94, y: midY + 98 }, { x: 94, y: height - 134 }, 88, 'vine');
-    placeBridge('bridge-e-south', { x: width - 94, y: midY + 98 }, { x: width - 94, y: height - 134 }, 88, 'vine');
-    placeBridge('bridge-s-west', { x: 140, y: height - 88 }, { x: cx - 152, y: height - 88 }, 84, 'vine');
-    placeBridge('bridge-s-east', { x: cx + 152, y: height - 88 }, { x: width - 140, y: height - 88 }, 84, 'vine');
+    // 5. Eight Elliptical Arc Sky Bridges (shorter curved path between decks + brings high ground closer to meadow!)
+    placeBridge('bridge-w-north', { x: 136, y: midY - 88 }, { x: nwArc.x - 18, y: nwArc.y + 28 }, 90, 'rope');
+    placeBridge('bridge-n-west', { x: nwArc.x + 30, y: nwArc.y - 12 }, { x: cx - 160, y: 162 }, 90, 'rope');
+    placeBridge('bridge-n-east', { x: cx + 160, y: 162 }, { x: neArc.x - 30, y: neArc.y - 12 }, 90, 'rope');
+    placeBridge('bridge-e-north', { x: neArc.x + 18, y: neArc.y + 28 }, { x: width - 136, y: midY - 88 }, 90, 'rope');
+    placeBridge('bridge-e-south', { x: width - 136, y: midY + 88 }, { x: seArc.x + 18, y: seArc.y - 28 }, 90, 'vine');
+    placeBridge('bridge-s-east', { x: seArc.x - 30, y: seArc.y + 12 }, { x: cx + 144, y: height - 90 }, 86, 'vine');
+    placeBridge('bridge-s-west', { x: cx - 144, y: height - 90 }, { x: swArc.x + 30, y: swArc.y + 12 }, 86, 'vine');
+    placeBridge('bridge-w-south', { x: swArc.x - 18, y: swArc.y - 28 }, { x: 136, y: midY + 88 }, 90, 'vine');
 
-    // 6. Tier-2 Seesaw Slam Stumps + Tier-1 Stepping Stumps
-    placeRect('stump-tier2', slamX - 49, midY - 52, 98, 104, 'crate', 86);
-    placeEllipse('stump-tier1', slamX, stepStumpY, 90, 90, 44);
-    placeRect('stump-tier2', width - slamX - 49, midY - 52, 98, 104, 'crate', 86);
-    placeEllipse('stump-tier1', width - slamX, stepStumpY, 90, 90, 44);
+    // 6. Single-tier Seesaw Slam Stumps (directly jumpable from ground!)
+    placeRect('stump-tier2', slamX - 49, midY - 52, 98, 104, 'crate', slamStumpZ);
+    placeRect('stump-tier2', width - slamX - 49, midY - 52, 98, 104, 'crate', slamStumpZ);
 
     // 7. Sunlit Open-Meadow Landmarks
     placeRect('fallen-log', cx - 112, Math.round(882 * k), 224, 68, 'crate', 40);
@@ -1698,8 +1734,8 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
           launchTarget: { x: 99, y: midY },
           launchTargetZ: canopyZ,
           slamPlatformPos: { x: slamX, y: midY },
-          slamPlatformZ: 84,
-          stepStumpPos: { x: slamX, y: stepStumpY },
+          slamPlatformZ: slamStumpZ,
+          stepStumpPos: { x: slamX, y: midY },
         },
         {
           id: 'seesaw-east',
@@ -1711,8 +1747,8 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
           launchTarget: { x: width - 99, y: midY },
           launchTargetZ: canopyZ,
           slamPlatformPos: { x: width - slamX, y: midY },
-          slamPlatformZ: 84,
-          stepStumpPos: { x: width - slamX, y: stepStumpY },
+          slamPlatformZ: slamStumpZ,
+          stepStumpPos: { x: width - slamX, y: midY },
         },
       ]
     : [
@@ -1726,8 +1762,8 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
           launchTarget: { x: 121, y: midY },
           launchTargetZ: canopyZ,
           slamPlatformPos: { x: slamX, y: midY },
-          slamPlatformZ: 86,
-          stepStumpPos: { x: slamX, y: stepStumpY },
+          slamPlatformZ: slamStumpZ,
+          stepStumpPos: { x: slamX, y: midY },
         },
         {
           id: 'seesaw-east',
@@ -1739,8 +1775,8 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
           launchTarget: { x: width - 121, y: midY },
           launchTargetZ: canopyZ,
           slamPlatformPos: { x: width - slamX, y: midY },
-          slamPlatformZ: 86,
-          stepStumpPos: { x: width - slamX, y: stepStumpY },
+          slamPlatformZ: slamStumpZ,
+          stepStumpPos: { x: width - slamX, y: midY },
         },
       ];
 

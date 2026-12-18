@@ -1788,7 +1788,7 @@ export class PropsAndVfx3D {
       const slot = this.ensureBoxSlot(i);
       slot.group.visible = true;
 
-      const surfY = this.surfaceY(b.pos.x, b.pos.y);
+      const surfY = b.z !== undefined ? b.z : this.surfaceY(b.pos.x, b.pos.y);
       slot.group.position.set(b.pos.x, surfY, b.pos.y);
 
       const drop =

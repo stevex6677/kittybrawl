@@ -102,25 +102,49 @@ try {
     return engine.players;
   }
 
-  // 2. Verify Cat Grass & no Auto Feeder on Treehouse Park
+  // 2. Verify starting springs (1 + scattered floor springs), single-tier slam stump, Cat Can 40 HP heal, Cat Grass & no Auto Feeder on Treehouse Park
   {
     const [p0, p1, p2, p3] = setupTreehouse('small');
     assert.equal(engine.feeder, null, 'Engine feeder is null on Treehouse Park');
+    assert.equal(p0.springs, 1, 'Treehouse starts each cat with 1 Toy Spring');
+    const initFloorSprings = engine.darts.filter((d) => d.grounded && d.collectible && d.z < 20);
+    const initCanopySprings = engine.darts.filter((d) => d.grounded && d.collectible && d.z >= 140);
+    assert.equal(initFloorSprings.length, 6, 'Treehouse scatters 6 initial collectible floor springs');
+    assert.equal(initCanopySprings.length, 8, 'Treehouse stocks 8 initial collectible canopy springs (6 main decks + 2 mid-arc perches)');
+    assert.equal(
+      engine.arena.obstacles.filter((o) => o.prop === 'stump-tier1').length,
+      0,
+      'Single-tier seesaw removes stump-tier1'
+    );
+    const slamStumps = engine.arena.obstacles.filter((o) => o.prop === 'stump-tier2');
+    assert.equal(slamStumps.length, 2, 'Treehouse has 2 single-tier slam stumps');
+    assert.ok(slamStumps.every((o) => o.surfaceHeight >= 52 && o.surfaceHeight <= 68), 'Single slam stump is jumpable from ground and above highSlamMinStartZ');
     assert.equal(engine.kitchenItems.filter((i) => i.kind === 'can').length, 4, 'Small Treehouse spawns 4 Cat Cans (1 per canopy platform)');
-    assert.ok(engine.treats.length >= 1, 'Cat Grass spawns on Treehouse Park');
-    const grass = engine.treats[0];
-    assert.equal(grass.opened, true, 'Cat Grass spawns already opened (ready to nibble)');
+    assert.equal(engine.treats.length, 0, 'Treehouse removes ground Cat Grass so canopy cans are the sole food/heal prize');
 
-    p0.hp = 60;
-    p0.energy = 35;
-    p0.pos = { x: grass.pos.x - 16, y: grass.pos.y };
+    // Verify Treehouse Cat Can restores up to 40 HP (even when Energy is already full!)
+    const thCan = engine.kitchenItems.find((i) => i.kind === 'can');
+    thCan.state = 'opened';
+    thCan.owner = null;
+    thCan.foodAmount = 1;
+    thCan.pos = { x: 640, y: 520 };
+    thCan.z = 0;
+    thCan.age = 0;
+    p0.pos = { x: 616, y: 520 };
+    p0.z = 0;
+    p0.groundZ = 0;
+    p0.facingAngle = 0;
+    p0.hp = 50;
+    p0.energy = p0.maxEnergy;
     p1.pos = { x: 1050, y: 760 };
     p2.pos = { x: 120, y: 760 };
     p3.pos = { x: 980, y: 760 };
-    stepN(45, [{ meleeHeld: true }]);
-    assert.ok(p0.energy > 42, `Cat Grass restores energy (now ${p0.energy.toFixed(1)})`);
-    assert.equal(p0.hp, 60, 'Cat Grass restores Energy ONLY, never HP');
-    console.log('Cat Grass (Energy-only) & no Auto Feeder verified');
+    stepN(240, [{ meleeHeld: true }]);
+    assert.ok(
+      Math.abs(p0.hp - 90) < 1.2,
+      `Full Treehouse Cat Can heals up to 40 HP even at full Energy (50 -> ${p0.hp.toFixed(1)})`
+    );
+    console.log('Treehouse 1 starting spring, scattered springs, single-tier stump, 40 HP can heal & no ground Cat Grass verified');
   }
 
   // 3. Global Cat Can drop-to-open & multi-cat sharing logic (verified on both Playground & Treehouse!)
@@ -217,7 +241,7 @@ try {
     stepN(48);
     assert.equal(can.state, 'opened', 'Missed Spring throw pops Cat Can open on landing');
 
-    // Direct hit on enemy p1 -> deals bonk damage AND still pops open on the ground to eat!
+    // Direct hit on enemy p1 -> deals bonk damage AND bursts/destroys the can so rivals never get a free meal!
     can.state = 'held';
     can.owner = p0.id;
     can.foodAmount = 1;
@@ -231,8 +255,8 @@ try {
     stepN(1, [{ dartPressed: true, aimVector: { x: 1, y: 0 } }]);
     stepN(36);
     assert.ok(p1.hp < enemyHpBefore, 'Direct Cat Can throw still deals bonk damage to enemy');
-    assert.equal(can.state, 'opened', 'Direct Cat Can hit ALSO pops open on the ground so anyone can eat it');
-    console.log('Cat Can drop-to-open, seamless hold-eat, multi-cat sharing, wall safety & hit-to-open throw verified');
+    assert.equal(can.state, 'broken', 'Direct Cat Can hit destroys the can so enemies cannot eat it');
+    console.log('Cat Can drop-to-open, seamless hold-eat, multi-cat sharing, wall safety & hit-to-destroy throw verified');
   }
 
   // 4. Giant Seesaw teamwork: plank surface support (no clipping), ground walk/jump NEVER triggers, Tier-2 drop triggers smooth swing!
@@ -307,32 +331,43 @@ try {
       `Fulcrum log keeps grounded cats from clipping through center pivot (dist=${pivotDist.toFixed(1)})`
     );
 
-    // 4c. Tier-2 Heavy Drop Slam -> catapults BOTH p0 and p3 (multi-rider!) straight onto Tier-3 Treehouse!
+    // 4c. Tier-2 Heavy Drop Slam -> catapults BOTH p0 and p3 (multi-rider!) straight onto Tier-3 Treehouse,
+    //     unleashes knockback shockwave on nearby enemy p1, and grants grounded slammer p2 a brief shield!
     p0.pos = { x: westSeesaw.launchPos.x - 8, y: westSeesaw.launchPos.y };
     p0.z = 0;
     p0.groundZ = 0;
     p3.pos = { x: westSeesaw.launchPos.x + 10, y: westSeesaw.launchPos.y + 4 };
     p3.z = 0;
     p3.groundZ = 0;
+    p1.pos = { x: westSeesaw.hammerPos.x, y: westSeesaw.hammerPos.y + 95 };
+    p1.z = 0;
+    p1.groundZ = 0;
+    const p1StartY = p1.pos.y;
     p2.pos = { x: tier2.x + 28, y: tier2.y + tier2.h / 2 };
     p2.z = tier2.surfaceHeight;
     p2.groundZ = tier2.surfaceHeight;
     p2.facingAngle = Math.PI;
+    p2.shieldTimer = 0;
 
     const highBefore = highSlamCount;
     stepN(1, [{}, {}, { jumpPressed: true, aimVector: { x: -1, y: 0 } }]);
     const midTilts = [];
     let slammerPostImpactZ = 0;
+    let slammerShieldSeen = false;
     for (let i = 0; i < 95; i++) {
-      stepN(1);
+      // Spam dashPressed on Rider 1 once catapulted to verify mid-catapult Dash cannot overshoot the deck!
+      stepN(1, [p0.jumpPhase === 'airborne' ? { dashPressed: true } : {}]);
       if (westSeesaw.activeSwing && westSeesaw.tilt < 0.85 && westSeesaw.tilt > -0.85) {
         midTilts.push(westSeesaw.tilt);
       }
       if (highSlamCount > highBefore && slammerPostImpactZ === 0) {
         slammerPostImpactZ = p2.z;
+        if (p2.shieldTimer > 2.5) slammerShieldSeen = true;
       }
     }
-    assert.ok(highSlamCount > highBefore, 'Tier-2 stump drop triggers HIGH POWER seesaw slam');
+    assert.ok(highSlamCount > highBefore, 'Single-stump drop triggers HIGH POWER seesaw slam');
+    assert.ok(slammerShieldSeen, 'Teamwork seesaw slam grants brief Nine Lives Shield to grounded slammer');
+    assert.ok(p1.pos.y > p1StartY + 40, `Seesaw slam shockwave knocks nearby enemy back (${p1StartY.toFixed(0)} -> ${p1.pos.y.toFixed(0)})`);
     assert.ok(
       midTilts.length >= 5,
       `Seesaw animates continuously across multiple intermediate frames (got ${midTilts.length} mid-swing frames)`
@@ -371,8 +406,8 @@ try {
     const canopyZ = engine.arena.treehouse.canopyZ;
     const southWestBridge = engine.arena.treehouse.bridges.find((b) => b.id === 'bridge-s-west');
 
-    // 5a. Walk p0 in a FULL 360-degree perimeter loop across ALL 8 platforms & ALL 8 edge bridges!
-    p0.pos = { x: nw.x, y: west.y };
+    // 5a. Walk p0 in a FULL 360-degree elliptical arc loop across ALL 8 platforms & ALL 8 curved bridges!
+    p0.pos = { x: west.x, y: west.y };
     p0.z = canopyZ;
     p0.groundZ = canopyZ;
 
@@ -381,7 +416,7 @@ try {
     p1.z = 0;
     p1.groundZ = 0;
 
-    // 5c. Simultaneously walk p2 on the GROUND straight underneath the South-West Perimeter Bridge!
+    // 5c. Simultaneously walk p2 on the GROUND straight underneath the South-West Arc Bridge!
     p2.pos = { x: southWestBridge.cx, y: southWestBridge.cy - 65 };
     p2.z = 0;
     p2.groundZ = 0;
@@ -389,13 +424,13 @@ try {
 
     const waypoints = [
       { x: nw.x, y: nw.y },
-      { x: north.x, y: nw.y },
+      { x: north.x, y: north.y },
       { x: ne.x, y: ne.y },
-      { x: ne.x, y: east.y },
+      { x: east.x, y: east.y },
       { x: se.x, y: se.y },
-      { x: south.x, y: se.y },
+      { x: south.x, y: south.y },
       { x: sw.x, y: sw.y },
-      { x: sw.x, y: west.y },
+      { x: west.x, y: west.y },
     ];
     let wpIdx = 0;
     let minLoopZ = Infinity;
@@ -441,7 +476,7 @@ try {
     console.log('Full 360-degree Perimeter Canopy Ring (8 edge bridges) + underpasses verified');
   }
 
-  // 6. AI teamwork: Difficult AI climbs Tier-1 -> Tier-2 -> slams Hammer End to launch waiting teammate!
+  // 6. AI teamwork: Difficult AI hops onto single Slam Stump -> slams Hammer End to launch waiting teammate!
   {
     const [p0, p1, p2, p3] = setupTreehouse('small');
     const westSeesaw = engine.seesaws[0];
@@ -452,14 +487,14 @@ try {
     p0.pos = { ...westSeesaw.launchPos };
     p0.z = 0;
     p0.groundZ = 0;
-    p2.pos = { x: westSeesaw.config.stepStumpPos.x + 12, y: westSeesaw.config.stepStumpPos.y + 84 };
+    p2.pos = { x: westSeesaw.config.slamPlatformPos.x + 12, y: westSeesaw.config.slamPlatformPos.y + 84 };
     p2.z = 0;
     p2.groundZ = 0;
     p1.pos = { x: 1080, y: 760 };
     p3.pos = { x: 1020, y: 760 };
 
     let launchedToTreehouse = false;
-    for (let tick = 0; tick < 260; tick++) {
+    for (let tick = 0; tick < 200; tick++) {
       const f2 = brain2.buildFrame(engine, 1 / 60);
       engine.step(1 / 60, [idle, idle, f2, idle]);
       if (p0.z >= westDeck.surfaceHeight - 2 && onFootprint(p0.pos, westDeck, 8)) {
@@ -469,9 +504,9 @@ try {
     }
     assert.ok(
       launchedToTreehouse,
-      `Difficult AI teammate autonomously climbed stumps & slammed seesaw to launch p0 onto Treehouse (p0 z=${p0.z.toFixed(1)}, p2 pos=${p2.pos.x.toFixed(0)},${p2.pos.y.toFixed(0)} z=${p2.z.toFixed(0)})`
+      `Difficult AI teammate autonomously hopped single slam stump & slammed seesaw to launch p0 onto Treehouse (p0 z=${p0.z.toFixed(1)}, p2 pos=${p2.pos.x.toFixed(0)},${p2.pos.y.toFixed(0)} z=${p2.z.toFixed(0)})`
     );
-    console.log('Difficult AI seesaw teamwork launch verified');
+    console.log('Difficult AI single-stump seesaw teamwork launch verified');
   }
 
   // 7. Stage switching cleanliness (Treehouse -> Living Room -> Treehouse Large)
