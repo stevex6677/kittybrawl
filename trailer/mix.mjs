@@ -22,7 +22,7 @@ function add(dst, src, T, { inn = 0, len = 1e9, gain = 1, rate = 1, fi = 0.004, 
 }
 const M = (k) => decode(`${root}/public/audio/music/${k}.mp3`), cache = {}, S = (k) => (cache[k] ??= decode(`${root}/public/audio/${k}.mp3`));
 // Music: tea-time lounge for the documentary bits, and every map fights to its own track. The last mambo hit is the winning KO.
-const PHASE = { menu: 0.0464, 'kitchen-intense': 0.0319, 'treehouse-intense': 0.0319, 'waterpark-intense': 0.0493, 'playground-intense': 0.029 };
+const PHASE = { menu: 0.0464, 'kitchen-intense': 0.0319, backyard: 0.0319, 'treehouse-intense': 0.0319, 'waterpark-intense': 0.0493, 'playground-intense': 0.029 };
 for (const [k, from, to, tb, gain, tail] of MUSIC) {
   const pre = from === -8 ? 0 : 0.004; // catch the attack of the downbeat
   add(music, M(k), at(from) - pre, { inn: PHASE[k] + tb * BEAT - pre, len: (to - from) * BEAT + tail, gain, fi: from === -8 ? 0.3 : 0.003, fo: Math.max(0.012, tail) });

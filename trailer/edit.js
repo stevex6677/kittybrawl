@@ -136,7 +136,7 @@ async function playersCard(b, t) {
   g.save(); g.translate(960, y + th / 2); g.scale(k, k); g.translate(-960, -(y + th / 2));
   g.fillStyle = INK; g.beginPath(); g.roundRect(x - 26, y - 26, tw + 52, th + 52, 36); g.fill();
   g.fillRect(760, y + th + 20, 400, 30);
-  const f = b < b0 + 3 ? await frame('standoff', 3.5 + (b - b0) * BEAT) : await frame('snow', 1.4 + (b - b0 - 3) * BEAT);
+  const f = await frame('crew', 1.9 + (b - b0) * BEAT);
   g.save(); g.beginPath(); g.roundRect(x, y, tw, th, 14); g.clip(); g.drawImage(f, x, y, tw, th); g.restore(); g.restore();
   // Ten cats hop onto the sofa row, one after another.
   const n = clamp(Math.floor((b - b0) / STEP) + 1, 0, 10);

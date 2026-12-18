@@ -221,7 +221,8 @@ function createLightPillarMaterial(): THREE.ShaderMaterial {
       void main() {
         float prog = clamp(uProgress, 0.0, 1.0);
         // Smooth vertical fade: grounded softly at bottom, feathered cleanly at top
-        float vFade = smoothstep(0.0, 0.14, vUv.y) * pow(1.0 - vUv.y, 1.45);
+        // vUv.y can overshoot 1.0 on multisampled edges; pow() of a negative is NaN, which bloom smears over the whole view.
+        float vFade = smoothstep(0.0, 0.14, vUv.y) * pow(max(0.0, 1.0 - vUv.y), 1.45);
         // Gentle rising sacred shimmer ribbons
         float ribbons = 0.58 + 0.42 * sin(vUv.x * 37.6991 - uTime * 1.8 + vUv.y * 5.0);
         float riseWave = 0.7 + 0.3 * sin(vUv.y * 12.0 - uTime * (2.6 + prog * 2.4));

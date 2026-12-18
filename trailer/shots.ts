@@ -1,4 +1,4 @@
-import { crane, dist, type Actor, type Shot } from './director';
+import { crane, dirTo, dist, empty, type Actor, type Shot } from './director';
 import type { Vec2 } from '../src/types';
 
 const pt = (x: number, y: number): Vec2 => ({ x, y });
@@ -24,10 +24,42 @@ const follow = (zoom: (t: number) => number, lag: number): NonNullable<Shot['cam
   };
 };
 
+// One licks, one guards. Six long seconds.
+const REVIVE: Shot = {
+  id: 'revive', map: 'backyard', seed: 133, dur: 10, breeds: ['coco', 'pico', 'mocha', 'yolo', 'maodie', 'hana'],
+  setup(e, d) {
+    d.tidy({ springs: true }); d.score(3, 3);
+    e.sprinklers.forEach((sp) => { sp.phase = 'idle'; sp.timer = 60; });
+    d.place(4, 630, 300, 0); d.hp(4, 0.05); d.place(0, 440, 330, 0); d.place(2, 520, 215, 20);
+    d.place(1, 800, 262, 180); d.place(3, 1010, 240, 180); d.place(5, 1120, 900, 180);
+    e.players[1].springs = 3; e.players[2].springs = 3; e.players[3].springs = 3;
+  },
+  scripts: {
+    4: hold(10, (a) => a.cat(a.t < 3 ? 1 : 0).pos),
+    *0(a) { yield* a.wait(0.95, () => a.cat(4).pos); yield* a.go(() => a.cat(4).pos, 56, 2); while (a.t < 10) yield { ...empty(), aimVector: dirTo(a.p.pos, a.cat(4).pos) }; },
+    // Pico tries to slip past on one side, then the other; Mocha mirrors every step, then swats.
+    *1(a) {
+      yield* a.wait(0.3, () => a.cat(4).pos); yield* a.toss(() => a.cat(4).pos, 0.1); yield* a.wait(Math.max(0, 3.4 - a.t), () => a.cat(4).pos);
+      yield* a.go(pt(792, 352), 8, 1); yield* a.wait(Math.max(0, 4.12 - a.t), () => a.cat(0).pos);
+      yield* a.go(pt(792, 222), 8, 1); yield* a.wait(Math.max(0, 4.86 - a.t), () => a.cat(0).pos);
+      yield* a.go(pt(690, 262), 14, 0.9); yield* a.wait(0.5, () => a.cat(2).pos); yield* a.go(pt(1010, 200), 14, 2); yield* a.wait(9, () => a.cat(2).pos);
+    },
+    *2(a) {
+      yield* a.wait(1.1, () => a.cat(1).pos); yield* a.go(pt(728, 290), 8, 2); yield* a.wait(Math.max(0, 3.52 - a.t), () => a.cat(1).pos);
+      yield* a.go(pt(722, 340), 6, 0.6); yield* a.wait(Math.max(0, 4.24 - a.t), () => a.cat(1).pos);
+      yield* a.go(pt(722, 240), 6, 0.8); yield* a.until(() => dist(a.p.pos, a.cat(1).pos) < 74, 2, () => a.cat(1).pos);
+      yield* a.paw(a.cat(1).pos); yield* a.wait(9, () => a.cat(1).pos);
+    },
+    3: watch(10, 2), 5: hold(10),
+  },
+  cam: crane([{ t: 0, at: pt(690, 300), zoom: 0.31, h: 10 }, { t: 2.2, at: pt(675, 300), zoom: 0.24, h: 10 }, { t: 7, at: pt(675, 300), zoom: 0.22, h: 10 }], 0),
+};
+const GUARD: Shot = { ...REVIVE, id: 'guard', cam: crane([{ t: 2.8, at: pt(700, 290), zoom: 0.17, h: 10 }, { t: 5.2, at: pt(700, 285), zoom: 0.17, h: 10 }, { t: 6.6, at: pt(640, 300), zoom: 0.14, h: 10 }, { t: 8.5, at: pt(635, 300), zoom: 0.13, h: 10 }], 0) };
+
 export const SHOTS: Shot[] = [
   // ---- Cold open: serene nature-documentary cats... until the can arrives -------------------
   {
-    id: 'open', map: 'treehouse', seed: 11, dur: 8, breeds: ['yolo', 'maodie', 'milky', 'coco', 'mocha', 'momo'],
+    id: 'open', map: 'treehouse', seed: 11, dur: 8, breeds: ['yolo', 'maodie', 'coco', 'milky', 'mocha', 'maki'],
     setup(e, d) {
       d.tidy({ springs: true });
       d.place(1, 657, 590, 90); d.place(3, 578, 612, 80); d.place(5, 736, 612, 100);
@@ -97,6 +129,98 @@ export const SHOTS: Shot[] = [
       { t: 3.9, at: pt(235, 470), zoom: 0.42, h: 70 },
       { t: 4.6, at: pt(270, 440), zoom: 0.36, h: 70 },
     ], 0.04),
+  },
+
+  // ---- Mind games and teamwork: two or three cats in frame, the rest of the 3v3 waits off screen ------------
+  // The old bait-and-switch: Mocha picks a fight at the feeder so Didi can eat.
+  {
+    id: 'feeder', map: 'kitchen', seed: 131, dur: 10, breeds: ['mocha', 'maodie', 'didi', 'coco', 'momo', 'pico'],
+    setup(e, d) {
+      d.tidy({ springs: true }); d.score(1, 1);
+      d.place(1, 712, 118, 200); d.place(0, 440, 215, 0); d.place(2, 900, 225, 180);
+      d.place(4, 200, 900, 0); d.place(3, 1100, 900, 180); d.place(5, 1000, 950, 180);
+      e.players.forEach((p) => { p.energy = p.maxEnergy * 0.35; });
+      e.triggerFeederDispense();
+    },
+    scripts: {
+      *1(a) { // the guard
+        yield* a.wait(2.25, () => a.e.feeder!.bowlPos);
+        while (a.t < 4.2 && a.p.hurtFlashTimer <= 0) yield { ...empty(), aimVector: dirTo(a.p.pos, a.e.feeder!.bowlPos), meleeHeld: true };
+        yield* a.wait(0.4, () => a.cat(0).pos);
+        yield* a.go(() => a.cat(0).pos, 40, 1.5);
+        yield* a.wait(Math.max(0, 6.95 - a.t), () => a.cat(0).pos); yield* a.go(pt(600, 135), 10, 2); yield* a.wait(9, () => a.cat(2).pos);
+      },
+      *0(a) { // the decoy
+        yield* a.wait(2.35, () => a.cat(1).pos); yield* a.go(pt(612, 150), 10, 1.4);
+        yield* a.wait(Math.max(0, 3.25 - a.t), () => a.cat(1).pos); yield* a.paw(a.cat(1).pos); yield* a.wait(0.35, () => a.cat(1).pos);
+        yield* a.go(pt(500, 225), 14, 1.2); yield* a.go(pt(330, 235), 14, 2); yield* a.wait(9, () => a.cat(1).pos);
+      },
+      *2(a) { // the diner
+        yield* a.wait(4.45, () => a.e.feeder!.bowlPos); yield* a.go(pt(704, 128), 10, 2);
+        while (a.t < 10) yield { ...empty(), aimVector: dirTo(a.p.pos, a.e.feeder!.bowlPos), meleeHeld: a.e.feeder!.amount > 0.01 };
+      },
+      3: hold(10), 4: hold(10), 5: hold(10),
+    },
+    cam: crane([{ t: 0, at: pt(672, 100), zoom: 0.15, h: 12 }, { t: 2.2, at: pt(668, 105), zoom: 0.17, h: 10 }, { t: 3.1, at: pt(650, 125), zoom: 0.22, h: 10 }, { t: 4.5, at: pt(655, 125), zoom: 0.24, h: 10 }, { t: 5.8, at: pt(668, 108), zoom: 0.17, h: 12 }], 0),
+  },
+  // Round and round the coffee table: left, right, left... over.
+  {
+    id: 'feint', map: 'courtyard', seed: 132, dur: 6, breeds: ['yolo', 'maki', 'mocha', 'pico', 'didi', 'hana'],
+    setup(_e, d) {
+      d.tidy({ springs: true }); d.score(2, 2);
+      d.place(0, 657, 604, -90); d.place(1, 657, 378, 90);
+      d.place(2, 150, 700, 0); d.place(4, 160, 800, 0); d.place(3, 1150, 700, 180); d.place(5, 1160, 800, 180);
+    },
+    scripts: {
+      *0(a) {
+        const at = function* (t: number) { yield* a.wait(Math.max(0, t - a.t), () => a.cat(1).pos); };
+        yield* at(0.5); yield* a.go(pt(570, 604), 8, 0.8); yield* at(1.4375); yield* a.go(pt(744, 604), 8, 0.8); yield* at(2.375); yield* a.go(pt(600, 604), 8, 0.8);
+        yield* at(3.38); yield* a.jump(pt(690, 480)); yield* a.go(() => a.cat(1).pos, 70, 0.8); yield* a.paw(a.cat(1).pos); yield* a.wait(5, () => a.cat(1).pos);
+      },
+      *1(a) {
+        const at = function* (t: number) { yield* a.wait(Math.max(0, t - a.t), () => a.cat(0).pos); };
+        yield* at(0.6); yield* a.go(pt(744, 378), 8, 0.8); yield* at(1.54); yield* a.go(pt(570, 378), 8, 0.8); yield* at(2.475); yield* a.go(pt(714, 378), 8, 0.8); yield* a.wait(5, () => a.cat(0).pos);
+      },
+      2: hold(9), 3: hold(9), 4: hold(9), 5: hold(9),
+    },
+    cam: crane([{ t: 0, at: pt(657, 500), zoom: 0.3, h: 20 }, { t: 3.2, at: pt(657, 495), zoom: 0.29, h: 20 }, { t: 4.2, at: pt(670, 430), zoom: 0.25, h: 20 }], 0),
+  },
+  REVIVE,
+  // One boat, two jobs: Maodie steers, Coco mans the water cannon. Ducks are bulletproof.
+  {
+    id: 'crew', map: 'whirlpool', seed: 134, dur: 11, breeds: ['maodie', 'pico', 'coco', 'yolo', 'mocha', 'hana'],
+    setup(e, d) {
+      d.tidy({ springs: true }); d.score(3, 2);
+      const board = (id: number, k: number) => (e as never as { boardKayak(p: unknown, k: unknown): void }).boardKayak(e.players[id], e.kayaks[k]);
+      board(0, 0); board(2, 0); board(1, 2); board(3, 2);
+      const park = (k: number, x: number, y: number, deg: number) => { const b = e.kayaks[k]; b.pos = pt(x, y); b.angle = (deg * Math.PI) / 180; b.vel = pt(0, 0); };
+      park(0, 490, 1080, 5); park(2, 1180, 1000, 180);
+      e.whirlpoolState!.ducks.forEach((k, i) => { k.orbitAngle = ([98, 215, 335][i] * Math.PI) / 180; });
+    },
+    // A lazy current, so the boats hold their marks; it wakes up once the Power Blast lands.
+    tick(e, t) { e.whirlpoolState!.cycleTime = e.arena.waterpark!.whirlpool!.spinUpDuration * (t < 6.5 ? 0.2 : Math.min(1, 0.2 + (t - 6.5) * 2)); e.boxes = []; },
+    scripts: {
+      *0(a) {
+        const boat = () => a.e.kayaks[0].pos;
+        const sail = function* (to: Vec2, until: number) { while (a.t < until) yield dist(boat(), to) > 34 ? a.move(dirTo(boat(), to)) : empty(); };
+        yield* sail(pt(690, 1075), 3.65); yield* sail(pt(800, 1250), 5.2);
+        yield a.move(pt(1, -0.1), { dashPressed: true }); yield* sail(pt(1060, 1190), 6.7); yield* a.wait(9);
+      },
+      *2(a) {
+        const aimAt = () => dirTo(a.e.kayaks[0].pos, a.e.kayaks[2].pos);
+        const aim = function* (t: number, held = false) { while (a.t < t) yield { ...empty(), aimVector: aimAt(), dartHeld: held }; };
+        for (const t of [2.65, 3.12, 3.58]) { yield* aim(t); yield { ...empty(), aimVector: aimAt(), dartPressed: true, dartHeld: true }; }
+        yield* aim(5.3); yield { ...empty(), aimVector: aimAt(), dartPressed: true, dartHeld: true }; yield* aim(6.15, true); yield* aim(11);
+      },
+      *1(a) { const boat = () => a.e.kayaks[2].pos; while (a.t < 6.45) { const to = a.t < 3.2 ? pt(1120, 1010) : a.t < 5.4 ? pt(1066, 978) : pt(1090, 950); yield dist(boat(), to) > 12 ? a.move(dirTo(boat(), to)) : empty(); } yield* a.wait(9); },
+      *3(a) {
+        const aimAt = () => dirTo(a.e.kayaks[2].pos, a.e.kayaks[0].pos);
+        for (const t of [4.0, 4.47, 4.94]) { while (a.t < t) yield { ...empty(), aimVector: aimAt() }; yield { ...empty(), aimVector: aimAt(), dartPressed: true, dartHeld: true }; }
+        yield* a.wait(9, () => a.e.kayaks[0].pos);
+      },
+      4: hold(11), 5: hold(11),
+    },
+    cam: crane([{ t: 0, at: (e) => pt(e.kayaks[0].pos.x + 60, e.kayaks[0].pos.y), zoom: 0.19 }, { t: 1.7, at: (e) => pt(e.kayaks[0].pos.x + 90, e.kayaks[0].pos.y - 10), zoom: 0.22 }, { t: 3.0, at: pt(890, 1075), zoom: 0.35 }, { t: 5.1, at: pt(910, 1105), zoom: 0.37 }, { t: 6.1, at: pt(985, 1020), zoom: 0.44 }, { t: 7.3, at: pt(970, 955), zoom: 0.5 }, { t: 8.6, at: pt(905, 925), zoom: 0.52 }], 0.12),
   },
 
   // ---- "Cats push things off tables." / "Also, other cats." ---------------------------------------
@@ -244,84 +368,98 @@ export const SHOTS: Shot[] = [
     }])),
     cam: crane([{ t: 0.2, at: pt(657, 640), zoom: 0.56 }, { t: 3.2, at: pt(657, 640), zoom: 0.45 }, { t: 4.6, at: pt(657, 630), zoom: 0.5 }], 0),
   },
+  // Plate one: dodged. Plate two: dodged. Plate three...
   {
-    id: 'rack', map: 'kitchen', seed: 61, dur: 7, breeds: ['coco', 'momo', 'mocha', 'milky', 'yolo', 'didi'],
+    id: 'rack', map: 'kitchen', seed: 61, dur: 6, breeds: ['coco', 'momo', 'mocha', 'milky', 'yolo', 'didi'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(4, 3);
-      d.place(0, 222, 112, -90, 68); d.place(1, 470, 215, 190); d.place(3, 370, 265, 220); d.place(5, 480, 320, 210);
-      d.place(2, 900, 420, 0); d.place(4, 960, 560, -20);
+      d.place(0, 222, 112, 20, 68); d.place(1, 470, 225, 195);
+      d.place(3, 1150, 850, 180); d.place(5, 1180, 930, 180); d.place(2, 1000, 900, 0); d.place(4, 1020, 820, 0);
     },
     scripts: {
       *0(a) {
-        yield* a.wait(0.6, () => a.cat(1).pos);
+        yield* a.wait(0.5, () => a.cat(1).pos);
         // One plate every two beats of the music.
-        for (let i = 0; i < 5; i++) { yield* a.paw(pt(222, 40)); yield* a.wait(Math.max(0, 0.95 + i * 0.9375 - a.t), () => a.cat([3, 1, 5, 3, 1][i]).pos); yield* a.toss(() => a.cat([3, 1, 5, 3, 1][i]).pos, 0.14); }
+        for (let i = 0; i < 3; i++) {
+          yield* a.until(() => a.p.itemFollowThrough <= 0 && a.p.meleePhase === 'idle', 1, () => pt(222, 40)); yield* a.paw(pt(222, 40));
+          yield* a.wait(Math.max(0, 0.8 + i * 0.9375 - a.t), () => a.cat(1).pos);
+          const mark = { ...a.cat(1).pos }; // he commits to his aim; Momo does not
+          yield* a.toss(() => (i < 2 ? mark : a.cat(1).pos), 0.3);
+        }
+        yield* a.wait(4, () => a.cat(1).pos);
       },
-      1: watch(6, 0), 3: watch(6, 0), 5: watch(6, 0), 2: watch(6, 0), 4: watch(6, 0),
+      *1(a) {
+        const face = () => a.cat(0).pos;
+        yield* a.wait(0.98, face); yield* a.go(pt(440, 345), 8, 0.6); yield* a.wait(Math.max(0, 1.92 - a.t), face); yield* a.go(pt(485, 215), 8, 0.6); yield* a.wait(5, face);
+      },
+      2: hold(6), 3: hold(6), 4: hold(6), 5: hold(6),
     },
-    cam: crane([{ t: 0, at: pt(390, 230), zoom: 0.46, h: 10 }, { t: 5, at: pt(390, 240), zoom: 0.4, h: 10 }], 0),
+    cam: crane([{ t: 0, at: pt(360, 215), zoom: 0.36, h: 10 }, { t: 4, at: pt(365, 215), zoom: 0.31, h: 10 }], 0),
   },
+  // Red light, green light. With a frying pan.
   {
     id: 'pan', map: 'kitchen', seed: 62, dur: 5, breeds: ['maki', 'maodie', 'mocha', 'hana', 'yolo', 'pico'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(4, 4);
-      d.give(0, 'pan'); d.give(3, 'plate'); d.give(4, 'plate');
-      d.place(0, 560, 880, 0); d.place(1, 640, 885, 180); d.place(2, 500, 940, 0); d.place(3, 790, 900, 180); d.place(4, 420, 860, 0); d.place(5, 760, 960, 180);
+      d.give(0, 'pan');
+      d.place(0, 440, 915, 0); d.place(1, 720, 915, 0); d.place(2, 110, 300, 0); d.place(4, 110, 380, 0); d.place(3, 1200, 300, 180); d.place(5, 1200, 380, 180);
     },
     scripts: {
-      *0(a) { yield* a.wait(1.0, () => a.cat(1).pos); yield* a.paw(a.cat(1).pos); yield* a.wait(0.3, () => a.cat(1).pos); yield* a.go(() => a.cat(1).pos, 62, 1.2); yield* a.paw(a.cat(1).pos); },
-      1: watch(1.2, 0), 2: watch(1.4, 5), 3: watch(1.4, 0), 4: watch(1.4, 3), 5: watch(1.4, 2),
+      *0(a) {
+        const at = function* (t: number) { yield* a.wait(Math.max(0, t - a.t), () => a.cat(1).pos); };
+        yield* at(0.6); yield* a.go(pt(550, 915), 8, 0.7); yield* at(1.95); yield* a.go(() => a.cat(1).pos, 60, 0.9); yield* at(2.5); yield* a.paw(a.cat(1).pos); yield* a.wait(4, () => a.cat(1).pos);
+      },
+      *1(a) { yield* a.wait(1.05, () => pt(1300, 915)); yield* a.wait(0.65, () => a.cat(0).pos); yield* a.wait(5, () => pt(1300, 915)); },
+      2: hold(6), 3: hold(6), 4: hold(6), 5: hold(6),
     },
-    cam: crane([{ t: 0, at: pt(615, 890), zoom: 0.34, h: 20 }, { t: 4, at: pt(660, 890), zoom: 0.36, h: 20 }], 0),
+    cam: crane([{ t: 0, at: pt(590, 895), zoom: 0.28, h: 15 }, { t: 2.4, at: pt(650, 895), zoom: 0.25, h: 15 }, { t: 3.2, at: pt(700, 895), zoom: 0.27, h: 15 }], 0),
   },
 
   // ---- Montage: other maps ------------------------------------------------------------------------
   {
-    id: 'pillow', map: 'bedroom', seed: 81, dur: 5, breeds: ['coco', 'pico', 'maki', 'yolo', 'milky', 'maodie'],
+    id: 'pillow', map: 'bedroom', seed: 81, dur: 5, breeds: ['coco', 'maodie', 'maki', 'yolo', 'milky', 'pico'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(1, 1);
-      d.give(0, 'pillow'); d.give(1, 'pillow'); d.give(2, 'pillow');
-      d.place(0, 560, 250, 0, 46); d.place(5, 650, 245, 180, 46); d.place(1, 760, 250, 180, 46);
-      d.place(2, 470, 600, 0); d.place(3, 570, 600, 180); d.place(4, 400, 660, 0);
+      d.give(0, 'pillow'); d.give(1, 'pillow');
+      d.place(0, 535, 235, 0, 46); d.place(1, 630, 235, 180, 46);
+      d.place(2, 120, 900, 0); d.place(4, 120, 980, 0); d.place(3, 1200, 900, 180); d.place(5, 1200, 980, 180);
     },
     scripts: {
-      *0(a) { yield* a.wait(1.0, () => a.cat(5).pos); yield* a.paw(a.cat(5).pos); yield* a.wait(0.2, () => a.cat(1).pos); yield* a.toss(() => a.cat(1).pos, 0.2); },
-      *1(a) { yield* a.wait(1.5, () => a.cat(0).pos); yield* a.toss(() => a.cat(0).pos, 0.2); },
-      *2(a) { yield* a.wait(1.25, () => a.cat(3).pos); yield* a.paw(a.cat(3).pos); },
-      3: watch(1.5, 2), 4: watch(2.4, 3), 5: watch(1.3, 0),
+      *0(a) { yield* a.wait(1.0, () => a.cat(1).pos); yield* a.paw(a.cat(1).pos); yield* a.wait(4, () => a.cat(1).pos); },
+      *1(a) { yield* a.wait(1.75, () => a.cat(0).pos); yield* a.toss(() => a.cat(0).pos, 0.2); yield* a.wait(4, () => a.cat(0).pos); },
+      2: hold(6), 3: hold(6), 4: hold(6), 5: hold(6),
     },
-    cam: crane([{ t: 0, at: pt(655, 270), zoom: 0.38, h: 30 }, { t: 3, at: pt(655, 280), zoom: 0.36, h: 30 }], 0),
+    cam: crane([{ t: 0, at: pt(657, 245), zoom: 0.25, h: 30 }, { t: 3, at: pt(657, 245), zoom: 0.23, h: 30 }], 0),
   },
   {
     id: 'snow', map: 'snow-backyard', seed: 82, dur: 5, breeds: ['momo', 'hana', 'mocha', 'milky', 'maki', 'maodie'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(2, 1);
-      d.place(0, 470, 740, 0); d.place(2, 430, 850, 0); d.place(4, 480, 950, 0);
-      d.place(1, 845, 740, 180); d.place(3, 885, 850, 180); d.place(5, 835, 950, 180);
+      d.place(0, 520, 650, 0); d.place(1, 800, 650, 180);
+      d.place(2, 100, 950, 0); d.place(4, 180, 980, 0); d.place(3, 1200, 950, 180); d.place(5, 1140, 980, 180);
       e.players.forEach((p) => { p.springs = 5; });
     },
-    scripts: Object.fromEntries([0, 1, 2, 3, 4, 5].map((id) => [id, function* (a: Actor) {
-      const foe = id % 2 ? id - 1 : id + 1;
-      yield* a.wait(0.8 + (id % 3) * 0.1, () => a.cat(foe).pos);
-      for (let i = 0; i < 5; i++) yield* a.toss(() => a.cat(foe).pos, 0.12 + ((id * 7 + i * 5) % 4) * 0.05);
-    }])),
-    cam: crane([{ t: 0, at: pt(657, 845), zoom: 0.46 }, { t: 3, at: pt(657, 845), zoom: 0.42 }], 0),
+    scripts: {
+      *0(a) { yield* a.wait(0.8, () => a.cat(1).pos); yield* a.toss(() => pt(800, 640), 0.12); yield* a.wait(4, () => a.cat(1).pos); },
+      *1(a) { yield* a.wait(0.93, () => a.cat(0).pos); yield* a.dash(pt(800, 900)); yield* a.wait(Math.max(0, 1.62 - a.t), () => a.cat(0).pos); yield* a.toss(() => a.cat(0).pos, 0.1); yield* a.wait(4, () => a.cat(0).pos); },
+      2: hold(6), 3: hold(6), 4: hold(6), 5: hold(6),
+    },
+    cam: crane([{ t: 0, at: pt(660, 675), zoom: 0.33 }, { t: 3, at: pt(660, 675), zoom: 0.3 }], 0),
   },
+  // Charge, sidestep, swat.
   {
     id: 'bath', map: 'bathroom', seed: 83, dur: 5, breeds: ['didi', 'coco', 'milky', 'yolo', 'hana', 'pico'],
-    setup(e, d) {
+    setup(_e, d) {
       d.tidy({ springs: true }); d.score(0, 1);
-      d.place(0, 520, 670, 0); d.place(2, 480, 770, 0); d.place(4, 530, 870, 0);
-      d.place(1, 800, 690, 180); d.place(3, 840, 780, 180); d.place(5, 790, 870, 180);
-      e.players.forEach((p) => { p.springs = 5; });
+      d.place(0, 480, 800, 0); d.place(1, 720, 800, 180);
+      d.place(2, 300, 350, 0); d.place(4, 300, 290, 0); d.place(3, 1050, 300, 180); d.place(5, 1050, 240, 180);
     },
-    scripts: Object.fromEntries([0, 1, 2, 3, 4, 5].map((id) => [id, function* (a: Actor) {
-      const foe = id % 2 ? id - 1 : id + 1;
-      yield* a.wait(0.5 + (id % 3) * 0.12, () => a.cat(foe).pos);
-      yield* a.toss(() => a.cat(foe).pos, 0.65);
-      for (let i = 0; i < 3; i++) yield* a.toss(() => a.cat(foe).pos, i % 2 ? 0.65 : 0.1);
-    }])),
-    cam: crane([{ t: 0, at: pt(657, 775), zoom: 0.42 }, { t: 3, at: pt(657, 775), zoom: 0.38 }], 0),
+    scripts: {
+      *0(a) { yield* a.wait(0.85, () => pt(720, 800)); yield* a.dash(pt(720, 800)); yield* a.wait(0.3, () => pt(900, 800)); yield* a.wait(4, () => a.cat(1).pos); },
+      *1(a) { yield* a.wait(0.72, () => a.cat(0).pos); yield* a.go(pt(725, 700), 8, 0.6); yield* a.wait(Math.max(0, 1.3 - a.t), () => a.cat(0).pos); yield* a.go(() => a.cat(0).pos, 66, 0.5); yield* a.paw(a.cat(0).pos); yield* a.wait(4, () => a.cat(0).pos); },
+      2: hold(6), 3: hold(6), 4: hold(6), 5: hold(6),
+    },
+    cam: crane([{ t: 0, at: pt(640, 770), zoom: 0.29, h: 10 }, { t: 3, at: pt(660, 780), zoom: 0.27, h: 10 }], 0),
   },
   {
     id: 'duck', map: 'whirlpool', seed: 54, dur: 10, breeds: ['pico', 'maki', 'momo', 'yolo', 'coco', 'maodie'],
@@ -495,6 +633,9 @@ export const SHOTS: Shot[] = [
     },
     cam: (e, t) => (e.dramaticFinish ? null : { x: 600 + 45 * Math.max(0, Math.min(1, (t - 1.8) / 2)), z: 560, zoomFrac: 0.4 - Math.max(0, Math.min(1, (t - 1) / 3.5)) * 0.06, direct: true }),
   },
+
+  // The same six seconds of licking, seen from closer up.
+  GUARD,
 
   // ---- AI-only looks (scouting / background footage) ---------------------------------------------------
   ...['bedroom', 'bathroom', 'snow-backyard', 'whirlpool', 'waterpark', 'backyard', 'kitchen', 'treehouse', 'playground', 'courtyard'].map((map): Shot => ({ id: 'x-' + map, map, seed: 5, dur: 10, breeds: ['pico', 'maki', 'momo', 'yolo', 'coco', 'maodie'] })),
