@@ -1,4 +1,5 @@
-import { clampToFootprint, onFootprint } from './arena';
+import { clampToFootprint, onFootprint, outsideArena } from './arena';
+import { CAN_MAX_HP_HEAL, CAN_OPENED_LIFETIME } from './kitchenItems';
 import type { ArenaMap, PlayerState, Vec2 } from './types';
 
 export interface SeesawConfig {
@@ -168,12 +169,12 @@ export const TREEHOUSE = {
   slamShieldDuration: 3.0,
   /** Catapult trajectory clearance */
   highApexClearance: 96,
-  /** Richer shared Cat Can multiplier on Treehouse Park (encourages team sharing!) */
-  canFoodScale: 1.32,
-  /** Maximum total HP restored by a full Treehouse Cat Can (shared across eaters alongside Energy) */
-  canMaxHpHeal: 40,
-  /** Opened Cat Cans stay fresh slightly longer so teammates can gather and share */
-  canOpenedLifetime: 20,
+  /** Shared Cat Can stats now match across all arenas (re-exported here for compatibility) */
+  canFoodScale: 1,
+  /** Maximum total HP restored by a full Cat Can (shared across eaters alongside Energy) */
+  canMaxHpHeal: CAN_MAX_HP_HEAL,
+  /** Opened Cat Cans stay fresh for teammates to gather and share */
+  canOpenedLifetime: CAN_OPENED_LIFETIME,
   /** Seconds to climb a vine ladder from the ground to the canopy (deliberately slow). */
   ladderClimbTime: 3.2,
   /** Fraction of the climb spent stepping from where Jump was pressed onto the vine. */
@@ -196,7 +197,7 @@ export const TREEHOUSE = {
    */
   edgeLeaveAngleDeg: 20,
   /** How far ahead (world units) to look for the canopy edge while walking. */
-  edgeLookAhead: 16,
+  edgeLookAhead: 22,
   /** Gentle pull back toward the plank centerline (fraction of move input) while bridge-assisted. */
   bridgeCenterPull: 0.45,
 } as const;
@@ -213,10 +214,47 @@ function onCanopyAt(arena: ArenaMap, pos: Vec2, z: number, supportPad: number): 
 }
 
 /**
+ * For any canopy deck or circular corner perch on the Treehouse ring, finds the two sky bridges
+ * docking into it and returns their outgoing unit directions plus the ring's inward perpendicular
+ * normal (pointing straight toward the open central meadow).
+ */
+function canopyNodeRingAxes(
+  arena: ArenaMap,
+  node: ArenaMap['obstacles'][number]
+): { u1: Vec2; u2: Vec2; inward: Vec2 } | null {
+  const th = arena.treehouse;
+  if (!th || th.bridges.length < 2) return null;
+  const pcx = node.x + node.w * 0.5;
+  const pcy = node.y + node.h * 0.5;
+  const connected = th.bridges
+    .map((b) => {
+      const dStart = Math.hypot(b.start.x - pcx, b.start.y - pcy);
+      const dEnd = Math.hypot(b.end.x - pcx, b.end.y - pcy);
+      const fromStart = dStart <= dEnd;
+      const dist = Math.min(dStart, dEnd);
+      const sign = fromStart ? 1 : -1;
+      return {
+        dist,
+        outDir: { x: Math.cos(b.angle) * sign, y: Math.sin(b.angle) * sign },
+      };
+    })
+    .sort((a, b) => a.dist - b.dist);
+  if (connected.length < 2 || connected[1].dist > Math.max(node.w, node.h) * 0.9) return null;
+  const u1 = connected[0].outDir;
+  const u2 = connected[1].outDir;
+  const sx = u1.x + u2.x;
+  const sy = u1.y + u2.y;
+  const sl = Math.hypot(sx, sy);
+  if (sl < 1e-4) return null;
+  return { u1, u2, inward: { x: sx / sl, y: sy / sl } };
+}
+
+/**
  * Keyboard / controller move input for a cat walking toward the edge of a high Treehouse canopy
  * deck, circular mid-arc perch, or angled sky bridge: slides it smoothly along the edge tangent
- * instead of stepping off, unless the player clearly pushes straight off the edge (within
- * `edgeLeaveAngleDeg` of the outward normal).
+ * (and curves around circular corner perches onto the next bridge!) instead of stepping off,
+ * unless the player clearly pushes straight off the edge (within `edgeLeaveAngleDeg` of the
+ * true jump-off normal).
  * `supportPad` must match the engine's standing-support footprint pad.
  */
 export function canopyEdgeAssistMove(
@@ -233,14 +271,35 @@ export function canopyEdgeAssistMove(
   const ux = dir.x / mag;
   const uy = dir.y / mag;
   const look = TREEHOUSE.edgeLookAhead;
+  // Keep a 3px inward safety buffer inside `supportPad` and probe the immediate next step (5px)
+  // in addition to mid/far look-ahead so walking tangentially around a convex circular perch
+  // can never poke 0.1px past the standing rim and trigger an accidental ledge-hop!
+  const guardPad = supportPad - 3;
   const supported = (dx: number, dy: number) =>
-    onCanopyAt(arena, { x: pos.x + dx * look, y: pos.y + dy * look }, z, supportPad);
+    onCanopyAt(arena, { x: pos.x + dx * 5, y: pos.y + dy * 5 }, z, guardPad) &&
+    onCanopyAt(arena, { x: pos.x + dx * (look * 0.5), y: pos.y + dy * (look * 0.5) }, z, guardPad) &&
+    onCanopyAt(arena, { x: pos.x + dx * look, y: pos.y + dy * look }, z, guardPad);
   if (supported(ux, uy)) return dir;
 
-  // Check if the player is pushing almost straight off the edge: if both ±(90 - edgeLeaveAngleDeg)
-  // around the input are supported symmetrically while ±edgeLeaveAngleDeg is unsupported, it's a
-  // deliberate hop-down! More directly: estimate outward normal by averaging unsupported sample rays.
-  const baseAng = Math.atan2(uy, ux);
+  const leaveCos = Math.cos((TREEHOUSE.edgeLeaveAngleDeg * Math.PI) / 180);
+  const stepOffProbe = { x: pos.x + ux * (look + 16), y: pos.y + uy * (look + 16) };
+  const stepsIntoBoundary = outsideArena(arena, stepOffProbe, 28);
+
+  // On any canopy deck or circular corner perch, walking along an arriving bridge across the deck
+  // can hit the outer curved rim or outer corner head-on, which would trick a local rim-normal
+  // check into dropping the cat off! Instead, test deliberate jump-offs against the canopy RING's
+  // perpendicular normal (straight inward to the meadow, or straight outward away from both bridges)
+  // — any bridge/turning direction slides smoothly around the curve straight onto the next bridge!
+  const canopyNode = arena.obstacles.find(
+    (o) =>
+      o.jumpable &&
+      o.prop !== 'rope-bridge' &&
+      o.surfaceHeight !== undefined &&
+      Math.abs(o.surfaceHeight - z) <= 6 &&
+      onFootprint(pos, o, 4)
+  );
+  const ringAxes = canopyNode ? canopyNodeRingAxes(arena, canopyNode) : null;
+
   let outX = 0;
   let outY = 0;
   const SAMPLES = 16;
@@ -254,14 +313,28 @@ export function canopyEdgeAssistMove(
     }
   }
   const outLen = Math.hypot(outX, outY);
-  if (outLen > 0.25) {
-    const dotOut = (ux * outX + uy * outY) / outLen;
-    const leaveCos = Math.cos((TREEHOUSE.edgeLeaveAngleDeg * Math.PI) / 180);
-    if (dotOut >= leaveCos) return dir;
+
+  if (!stepsIntoBoundary) {
+    if (ringAxes) {
+      // Only allow walking off a canopy deck/perch when pushing straight perpendicular to the
+      // canopy ring (either straight into the central meadow, or straight outward away from both bridges).
+      const dotInward = ux * ringAxes.inward.x + uy * ringAxes.inward.y;
+      if (Math.abs(dotInward) >= leaveCos) return dir;
+    } else if (outLen > 0.25) {
+      const dotOut = (ux * outX + uy * outY) / outLen;
+      if (dotOut >= leaveCos) return dir;
+    }
   }
 
   // Slide smoothly along the nearest supported edge tangent (supports diagonal bridges & circular perches!)
-  for (let deg = 10; deg <= 82; deg += 8) {
+  const baseAng = Math.atan2(uy, ux);
+  const preferredBridge = ringAxes
+    ? ux * ringAxes.u1.x + uy * ringAxes.u1.y >= ux * ringAxes.u2.x + uy * ringAxes.u2.y
+      ? ringAxes.u1
+      : ringAxes.u2
+    : null;
+
+  for (let deg = 6; deg <= 114; deg += 6) {
     const rad = (deg * Math.PI) / 180;
     const aPos = baseAng + rad;
     const aNeg = baseAng - rad;
@@ -270,6 +343,12 @@ export function canopyEdgeAssistMove(
     if (okPos && !okNeg) return { x: Math.cos(aPos) * mag, y: Math.sin(aPos) * mag };
     if (okNeg && !okPos) return { x: Math.cos(aNeg) * mag, y: Math.sin(aNeg) * mag };
     if (okPos && okNeg) {
+      if (preferredBridge) {
+        const bDotPos = Math.cos(aPos) * preferredBridge.x + Math.sin(aPos) * preferredBridge.y;
+        const bDotNeg = Math.cos(aNeg) * preferredBridge.x + Math.sin(aNeg) * preferredBridge.y;
+        const best = bDotPos >= bDotNeg ? aPos : aNeg;
+        return { x: Math.cos(best) * mag, y: Math.sin(best) * mag };
+      }
       // Pick whichever branch aligns better with the inward direction
       const inDotPos = -(Math.cos(aPos) * outX + Math.sin(aPos) * outY);
       const inDotNeg = -(Math.cos(aNeg) * outX + Math.sin(aNeg) * outY);

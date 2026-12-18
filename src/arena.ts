@@ -82,8 +82,8 @@ const LIVING_ROOM_BASE_OBSTACLES: RectObstacle[] = [
   },
   // West mid-century lounge armchair facing east toward the coffee table (tall unjumpable backrest + vaultable armrests + jumpable seat)
   { x: 224, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false },
-  { x: 256, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
-  { x: 256, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
+  { x: 256, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64, solidHeight: 45 },
+  { x: 256, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64, solidHeight: 45 },
   {
     x: 256,
     y: 368,
@@ -105,8 +105,8 @@ const LIVING_ROOM_BASE_OBSTACLES: RectObstacle[] = [
     jumpable: true,
     surfaceHeight: 46,
   },
-  { x: 836, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
-  { x: 836, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64 },
+  { x: 836, y: 368, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64, solidHeight: 45 },
+  { x: 836, y: 505, w: 108, h: 19, kind: 'wall', prop: 'armchair-arm-collider', jumpable: false, vaultHeight: 64, solidHeight: 45 },
   { x: 944, y: 368, w: 32, h: 156, kind: 'wall', prop: 'armchair-back-collider', jumpable: false },
   // Hero 3-seater plush teal sofa facing NORTH directly at the coffee table & TV (jumpable seat + vaultable armrests + tall unjumpable backrest)
   {
@@ -119,8 +119,8 @@ const LIVING_ROOM_BASE_OBSTACLES: RectObstacle[] = [
     jumpable: true,
     surfaceHeight: 48,
   },
-  { x: 416, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false, vaultHeight: 62 },
-  { x: 764, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false, vaultHeight: 62 },
+  { x: 416, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false, vaultHeight: 62, solidHeight: 47 },
+  { x: 764, y: 612, w: 20, h: 112, kind: 'wall', prop: 'sofa-arm-collider', jumpable: false, vaultHeight: 62, solidHeight: 47 },
   { x: 416, y: 724, w: 368, h: 32, kind: 'wall', prop: 'sofa-back-collider', jumpable: false },
 ];
 
@@ -1561,11 +1561,23 @@ function treehouse(size: ArenaMap['size']): ArenaMap {
     const angle = Math.atan2(dy, dx);
     const midX = (start.x + end.x) * 0.5;
     const midY = (start.y + end.y) * 0.5;
-    placeRect('rope-bridge', midX - length * 0.5, midY - bridgeWidth * 0.5, length, bridgeWidth, 'crate', canopyZ, {
-      trampolineOnly: true,
-      passUnder: true,
-      angle,
-    });
+    // Extend the walkable collider 16px into the decks/perches at each end so the engine's -10px
+    // standing support pad never creates an invisible drop-off seam at bridge entrances!
+    const seamOverlap = 16;
+    placeRect(
+      'rope-bridge',
+      midX - (length + seamOverlap * 2) * 0.5,
+      midY - bridgeWidth * 0.5,
+      length + seamOverlap * 2,
+      bridgeWidth,
+      'crate',
+      canopyZ,
+      {
+        trampolineOnly: true,
+        passUnder: true,
+        angle,
+      }
+    );
     bridges.push({
       id,
       start: { ...start },
@@ -2020,12 +2032,16 @@ export function getJumpableSurfaceAt(
   arena: ArenaMap,
   pos: Vec2,
   edgePad = 6,
-  maxZ?: number
+  maxZ?: number,
+  ignorePassUnderAbove?: number
 ): number {
   let maxH = 0;
   for (const obs of arena.obstacles) {
     if (!obs.jumpable || !obs.surfaceHeight) continue;
-    if (obs.passUnder && maxZ !== undefined && obs.surfaceHeight > maxZ + 12) continue;
+    if (obs.passUnder) {
+      if (maxZ !== undefined && obs.surfaceHeight > maxZ + 12) continue;
+      if (ignorePassUnderAbove !== undefined && obs.surfaceHeight > ignorePassUnderAbove) continue;
+    }
     if (onFootprint(pos, obs, edgePad)) {
       if (obs.surfaceHeight > maxH) maxH = obs.surfaceHeight;
     }

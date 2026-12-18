@@ -28,8 +28,8 @@ export const DEFAULT_CONFIG: GameConfig = {
   // Cat Treat Sticks & Automatic Feeder
   maxTreats: 2,
   treatEnergyAmount: 60,
-  treatEatRate: 25,
-  feederInterval: 30,
+  treatEatRate: 40,
+  feederInterval: 20,
   feederPortionAmount: 60,
   feederMaxFood: 240,
   canLobToAllyEnabled: true,
@@ -61,7 +61,6 @@ export const DEFAULT_CONFIG: GameConfig = {
   meleeRange: 80,
   meleeAngle: 105,
   meleeKnockback: 360,
-  meleeEnergyCost: 3,
 
   // Toy Spring Attack
   dartDamage: 15,
@@ -127,7 +126,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   tomeZoomiesBonusPct: 30,
   tomeHealPackAmount: 50,
   tomeHealPackDuration: 40,
-  tomeHealRate: 9,
+  tomeHealRate: 15,
   tomeMegaShotCharges: 3,
   tomeDropChancePct: 75,
   maxBreakableBoxes: 2,

@@ -187,13 +187,6 @@ export const SETTING_SECTIONS: SettingSection[] = [
         max: 700,
         step: 20,
       },
-      {
-        key: 'meleeEnergyCost',
-        label: 'Swipe Energy Cost',
-        min: 0,
-        max: 20,
-        step: 1,
-      },
     ],
   },
   {

@@ -1035,7 +1035,8 @@ export class TreehouseScene3D implements IArenaScene3D {
 
     this.root.add(g);
     if (side === 'west' || side === 'east') {
-      this.occlusionFader.addBox(g, obs, topY + railH + 14, { minAlpha: 0.44 });
+      // Use walkable deck height `topY` (not railing/post tips) so cats walking on the canopy never fade it!
+      this.occlusionFader.addBox(g, obs, topY, { minAlpha: 0.44 });
     }
   }
 
@@ -1203,7 +1204,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     });
 
     this.root.add(g);
-    this.occlusionFader.addBox(g, obs, topY + archH + 18, { minAlpha: 0.44 });
+    this.occlusionFader.addBox(g, obs, topY, { minAlpha: 0.44 });
   }
 
   /**
@@ -1363,7 +1364,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     }
 
     this.root.add(g);
-    this.occlusionFader.addBox(g, obs, topY + railH + 14, { minAlpha: 0.44 });
+    this.occlusionFader.addBox(g, obs, topY, { minAlpha: 0.44 });
   }
 
   /**
@@ -1477,7 +1478,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     });
 
     this.root.add(g);
-    this.occlusionFader.addBox(g, obs, topY + postH + 14, { minAlpha: 0.44 });
+    this.occlusionFader.addBox(g, obs, topY, { minAlpha: 0.44 });
   }
 
   /**

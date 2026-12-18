@@ -463,7 +463,7 @@ export const WATERPARK = {
     pawExtraReach: 32,
     eatRateAuto: 28,
     eatRatePaw: 42,
-    surfaceRefillInterval: 22,
+    surfaceRefillInterval: 20,
   },
   mines: {
     maxSmall: 3,

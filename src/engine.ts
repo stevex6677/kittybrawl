@@ -70,7 +70,7 @@ import {
 } from './treehouse';
 import {
   CAN_DAMAGE_MULT, CAN_EAT_DURATION, CAN_EAT_ENERGY,
-  CAN_KNOCKBACK, CAN_OPENED_LIFETIME, CAN_REFILL_TIME,
+  CAN_KNOCKBACK, CAN_MAX_HP_HEAL, CAN_OPENED_LIFETIME, CAN_REFILL_TIME,
   canMeleeItem, CARRY_SPEED, DISH_DAMAGE_MULT, DISH_REFILL_TIME, RACK_RESTOCK_INTERVAL, dishGuide, flyKitchenItem, heldDish,
   itemFlightTime, itemImpactRadius, itemRangeMult, kitchenItemsFor, nearestKitchenItem, nearestOpenedCan, PAN_DAMAGE, PAN_REACH_BONUS,
   PILLOW_ARC_BONUS_DEG, PILLOW_CARRY_SPEED, PILLOW_IMPACT_RADIUS, PILLOW_MELEE_DAMAGE, PILLOW_MELEE_KNOCKBACK_MULT,
@@ -509,6 +509,8 @@ const SPRING_RELEASE_MAX_TURN = (6 * Math.PI) / 180;
 const DART_RADIUS = 7;
 /** Generous extra horizontal hit radius against cats ("favor the shooter") while wall collision stays tight */
 const DART_CAT_HIT_EXTRA = 4;
+/** Vertical top height of the Automatic Feeder / BBQ Grill body for elevated spring clearance */
+const FEEDER_SOLID_HEIGHT = 54;
 /** Nominal cruising height of a toy spring above the floor or furniture surface */
 export const SPRING_CRUISE_HEIGHT = 16;
 /** Generous vertical speed ceiling so high-ground shots can dive steeply into close enemies */
@@ -563,8 +565,14 @@ const SPRING_FLOP_TIME = 0.55;
 const MELEE_STARTUP_DURATION = 0.045;
 /** Active swipe window during which melee hits opponents, opens treats, and swats props/boxes */
 const MELEE_ACTIVE_DURATION = 0.065;
-/** Full motionless follow-through freeze after a whiffed melee swipe (punishes careless swings) */
+/** Full motionless follow-through freeze after a combat whiffed melee swipe (punishes careless swings near enemies) */
 const MELEE_WHIFF_RECOVERY_DURATION = 0.5;
+/** Light recovery when whiffing outside close combat or while interacting with nearby items/props/boxes/treats */
+const MELEE_INTERACT_WHIFF_RECOVERY_DURATION = 0.15;
+/** Enemy proximity (px) within which an open-space melee whiff incurs full combat whiff recovery */
+const MELEE_COMBAT_WHIFF_ENEMY_RANGE = 220;
+/** Distance (px) to a nearby pickup/prop/box/treat that softens a missed swipe to light interaction recovery */
+const MELEE_INTERACT_NEARBY_RANGE = 135;
 /** Brief follow-through pause after a melee swipe connects (enemy, clone, treat, box, or prop) */
 const MELEE_HIT_RECOVERY_DURATION = 0.14;
 /** If opponent's counter-swing is within this much time of becoming active, trigger a Claw Clash */
@@ -605,7 +613,7 @@ const IMPULSE_SMOOTH_TAU = 0.11;
  */
 const DRY_FRICTION_SPEED = 9;
 /** Hold Paw this long (with no food nearby and a Healing Pack) to start grooming */
-const PAW_GROOM_HOLD_TIME = 0.16;
+const PAW_GROOM_HOLD_TIME = 0.08;
 /** Max center-to-center distance (px) to start licking an injured teammate */
 const ALLY_GROOM_RANGE = 96;
 /** Slightly wider break distance (px) while already licking a teammate */
@@ -3279,7 +3287,9 @@ export class GameEngine {
       if (p.meleePhaseTimer <= 0) {
         const recDur = p.meleeHitDealt
           ? MELEE_HIT_RECOVERY_DURATION
-          : MELEE_WHIFF_RECOVERY_DURATION;
+          : this.shouldUseFullWhiffRecovery(p)
+            ? MELEE_WHIFF_RECOVERY_DURATION
+            : MELEE_INTERACT_WHIFF_RECOVERY_DURATION;
         p.meleePhase = 'recover';
         p.meleePhaseTimer = recDur;
         p.meleeCooldownTimer = Math.max(p.meleeCooldownTimer, recDur);
@@ -3391,15 +3401,30 @@ export class GameEngine {
     // Hold Paw = lick: eat a nearby treat / feeder bowl, otherwise groom-heal with a Healing Pack.
     // Walking near a downed teammate automatically licks to revive them (4s in 2v2, 6s in 3v3+)!
     const meleeRecovering = p.meleePhase === 'recover';
+    // After swiping open a treat (or hitting a non-cat object), holding Paw seamlessly cancels
+    // the hit-recovery pause straight into eating so players never stall before biting in.
+    const canEatFromObjectRecover =
+      meleeRecovering &&
+      p.meleeHitDealt &&
+      p.meleeHitTargets.length === 0 &&
+      Boolean(frame.meleeHeld);
     let isHealing = false;
     let isReviving = false;
     let eatingTarget: ReturnType<GameEngine['resolvePlayerEating']> = null;
-    if (casting || grabbed || meleeRecovering) {
+    if (casting || grabbed || (meleeRecovering && !canEatFromObjectRecover)) {
       this.stopHealing(p);
       if (p.reviveTargetId !== null) this.interruptRevive(p, grabbed);
       p.isEating = false;
       p.eatingTreatId = null;
       p.eatingFeeder = false;
+    } else if (canEatFromObjectRecover) {
+      this.stopHealing(p);
+      if (p.reviveTargetId !== null) this.interruptRevive(p, false);
+      eatingTarget = this.resolvePlayerEating(p, frame, dt);
+      if (eatingTarget) {
+        p.meleePhase = 'idle';
+        p.meleePhaseTimer = 0;
+      }
     } else if (p.reviveTargetId !== null) {
       isReviving = this.resolvePlayerRevive(p, frame, dt);
       if (!isReviving) {
@@ -3418,7 +3443,7 @@ export class GameEngine {
       isReviving ||
       casting ||
       grabbed ||
-      meleeRecovering ||
+      p.meleePhase === 'recover' ||
       p.kitchenItem?.state === 'windup';
     // Linear Energy drain over time when alive and not actively eating
     if (!eatingTarget && this.config.energyDrainMinutes > 0) {
@@ -4359,14 +4384,16 @@ export class GameEngine {
       });
     }
 
-    // Trigger Melee Attack windup (skipped while eating, self-healing, or staggered by hitstun)
+    // Trigger Melee Attack windup (skipped while eating, self-healing, staggered by hitstun,
+    // or standing still with a Healing Pack and no melee target nearby so holding Paw grooms cleanly!)
     if (
       !locked &&
       !eatingTarget &&
       frame.meleePressed &&
       p.meleeCooldownTimer <= 0 &&
       p.meleePhase === 'idle' &&
-      p.hitstunTimer <= 0
+      p.hitstunTimer <= 0 &&
+      !this.shouldDeferMeleeForHealPack(p, frame)
     ) {
       this.startMeleeAttack(p);
     }
@@ -5255,7 +5282,81 @@ export class GameEngine {
   }
 
   /**
-   * Resolves Healing Pack grooming & gradual HP recovery (7 HP/s by default).
+   * Returns true when a stationary player holding Paw with an active Healing Pack should go
+   * straight into grooming instead of triggering an empty-air melee whiff & 0.5s freeze.
+   * Any enemy, clone, sealed treat, box, prop, or sprinkler nearby still triggers instant melee.
+   */
+  private shouldDeferMeleeForHealPack(p: PlayerState, frame: PlayerControlFrame): boolean {
+    if (!frame.meleeHeld || p.healPackRemaining <= 0.01) return false;
+    if (p.kitchenItem || p.skillActive || p.dashTimer > 0 || p.hurtFlashTimer > 0.04) return false;
+    const grounded =
+      p.jumpPhase !== 'crouch' &&
+      p.jumpPhase !== 'airborne' &&
+      Math.abs(p.z - p.groundZ) <= 6;
+    if (!grounded) return false;
+    const wantsMoveOrAction =
+      Boolean(frame.directMoveVector) ||
+      frame.moveTaps > 0 ||
+      (frame.gestureMoveSpeed !== undefined && frame.gestureMoveSpeed > 20) ||
+      (frame.gestureSpeedRatio !== undefined && frame.gestureSpeedRatio > 0.12) ||
+      Boolean(frame.jumpPressed) ||
+      Boolean(frame.dashPressed) ||
+      Boolean(frame.dartPressed);
+    if (wantsMoveOrAction) return false;
+
+    const needsSelfHeal = p.hp < p.maxHp - 0.01;
+    if (!needsSelfHeal && !this.findHealTeammateTarget(p)) return false;
+
+    const reach = this.meleeRangeOf(p) + 45;
+    for (const opp of this.players) {
+      if (opp === p || opp.hp <= 0 || !this.areEnemies(p, opp)) continue;
+      if (Math.hypot(opp.pos.x - p.pos.x, opp.pos.y - p.pos.y) - opp.radius <= reach) {
+        return false;
+      }
+    }
+    for (const clone of this.shadowClones) {
+      if (!clone.alive || !this.areEnemyIds(p.id, clone.ownerId)) continue;
+      if (
+        Math.hypot(clone.state.pos.x - p.pos.x, clone.state.pos.y - p.pos.y) -
+          clone.state.radius <=
+        reach
+      ) {
+        return false;
+      }
+    }
+    for (const treat of this.treats) {
+      if (treat.opened) continue;
+      if (Math.hypot(treat.pos.x - p.pos.x, treat.pos.y - p.pos.y) - treat.radius <= reach) {
+        return false;
+      }
+    }
+    for (const box of this.boxes) {
+      if (Math.abs(p.z - (box.z ?? 0)) > 48) continue;
+      if (Math.hypot(box.pos.x - p.pos.x, box.pos.y - p.pos.y) - box.radius <= reach) {
+        return false;
+      }
+    }
+    for (const prop of this.pushableProps) {
+      if (prop.state !== 'on-surface' || !this.isCatOnPropSurface(p, prop)) continue;
+      if (Math.hypot(prop.pos.x - p.pos.x, prop.pos.y - p.pos.y) - prop.radius <= reach) {
+        return false;
+      }
+    }
+    if (this.sprinklers.length > 0 && p.z < 48) {
+      for (const sp of this.sprinklers) {
+        if (
+          Math.hypot(sp.pos.x - p.pos.x, sp.pos.y - p.pos.y) - BACKYARD.sprinkler.turretRadius <=
+          reach
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Resolves Healing Pack grooming & gradual HP recovery (15 HP/s by default).
    * - Holding Paw (with no food in reach) while grounded with pack charge starts grooming:
    *   if an injured teammate is within range in front of the cat, licks the teammate;
    *   otherwise sits and grooms itself.
@@ -5361,7 +5462,7 @@ export class GameEngine {
       }
     }
 
-    // Active grooming HP restoration (default 7 HP/s, 1:1 from healer's healPackRemaining)
+    // Active grooming HP restoration (default 15 HP/s, 1:1 from healer's healPackRemaining)
     const healRate = Math.max(1, this.config.tomeHealRate);
     const roomLeft = Math.max(0, target.maxHp - target.hp);
     const healed = Math.min(healRate * dt, roomLeft, p.healPackRemaining);
@@ -5880,9 +5981,8 @@ export class GameEngine {
       const steerAway =
         frame.directMoveVector &&
         (frame.directMoveVector.x * toCanX + frame.directMoveVector.y * toCanY) / toCanDist < 0.25;
-      const canScale = this.arena.treehouse ? TREEHOUSE.canFoodScale : 1;
-      const totalEnergy = CAN_EAT_ENERGY * canScale;
-      const totalHp = this.arena.treehouse ? TREEHOUSE.canMaxHpHeal : 0;
+      const totalEnergy = CAN_EAT_ENERGY;
+      const totalHp = CAN_MAX_HP_HEAL;
       const needsEnergy = p.energy < p.maxEnergy - 0.1;
       const needsHp = totalHp > 0 && p.hp < p.maxHp - 0.1;
       const needsFood = needsEnergy || needsHp;
@@ -5897,7 +5997,7 @@ export class GameEngine {
         const energyRoomFrac = needsEnergy ? Math.max(0, p.maxEnergy - p.energy) / Math.max(1, totalEnergy) : 0;
         const hpRoomFrac = needsHp ? Math.max(0, p.maxHp - p.hp) / Math.max(1, totalHp) : 0;
         const roomFrac = Math.max(energyRoomFrac, hpRoomFrac);
-        const frac = Math.min(openCan.foodAmount, dt / (CAN_EAT_DURATION * canScale), roomFrac);
+        const frac = Math.min(openCan.foodAmount, dt / CAN_EAT_DURATION, roomFrac);
         openCan.foodAmount = Math.max(0, openCan.foodAmount - frac);
         openCan.age = Math.max(0, openCan.age - dt * 0.6); // stays fresh while being eaten
         if (needsEnergy) {
@@ -5962,7 +6062,7 @@ export class GameEngine {
     let bestScore = Infinity;
 
     for (const treat of this.treats) {
-      if (!treat.opened || treat.amount <= 0.01 || treat.openAnimTimer > 0.08) {
+      if (!treat.opened || treat.amount <= 0.01 || treat.openAnimTimer > 0.23) {
         continue;
       }
       const tip = this.getTreatTipPos(treat);
@@ -6264,11 +6364,84 @@ export class GameEngine {
     }
   }
 
+  /**
+   * Returns true if a missed melee swipe happened in genuine close-quarters combat (full 0.5s whiff penalty),
+   * and false if the player was near an interactable object (pillow/can/cup/box/treat) or had no enemy close by
+   * (light 0.15s recovery so missed pickups & prop swats never lock the cat in place).
+   */
+  private shouldUseFullWhiffRecovery(p: PlayerState): boolean {
+    for (const item of this.kitchenItems) {
+      if (item.state !== 'ready' || Math.abs(item.z - p.z) > 65) continue;
+      const pt = item.rackAccess ?? item.pos;
+      if (Math.hypot(pt.x - p.pos.x, pt.y - p.pos.y) <= MELEE_INTERACT_NEARBY_RANGE) {
+        return false;
+      }
+    }
+    for (const prop of this.pushableProps) {
+      if (prop.state !== 'on-surface' || Math.abs(prop.z - p.z) > 65) continue;
+      if (Math.hypot(prop.pos.x - p.pos.x, prop.pos.y - p.pos.y) <= MELEE_INTERACT_NEARBY_RANGE) {
+        return false;
+      }
+    }
+    for (const box of this.boxes) {
+      if (Math.abs((box.z ?? 0) - p.z) > 65) continue;
+      if (Math.hypot(box.pos.x - p.pos.x, box.pos.y - p.pos.y) <= MELEE_INTERACT_NEARBY_RANGE) {
+        return false;
+      }
+    }
+    for (const treat of this.treats) {
+      if (treat.opened || p.z > 40) continue;
+      if (Math.hypot(treat.pos.x - p.pos.x, treat.pos.y - p.pos.y) <= MELEE_INTERACT_NEARBY_RANGE) {
+        return false;
+      }
+    }
+    for (const opp of this.players) {
+      if (opp === p || opp.hp <= 0 || !this.areEnemies(p, opp)) continue;
+      if (Math.hypot(opp.pos.x - p.pos.x, opp.pos.y - p.pos.y) <= MELEE_COMBAT_WHIFF_ENEMY_RANGE) {
+        return true;
+      }
+    }
+    for (const clone of this.shadowClones) {
+      if (!clone.alive || !this.areEnemyIds(p.id, clone.ownerId)) continue;
+      if (
+        Math.hypot(clone.state.pos.x - p.pos.x, clone.state.pos.y - p.pos.y) <=
+        MELEE_COMBAT_WHIFF_ENEMY_RANGE
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private hasEnemyInMeleeStrikeZone(p: PlayerState, facing: number): boolean {
+    const range = this.meleeRangeOf(p);
+    const halfArc = this.meleeArcOf(p) * 0.5;
+    const check = (target: PlayerState): boolean => {
+      const dx = target.pos.x - p.pos.x;
+      const dy = target.pos.y - p.pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist - target.radius > range) return false;
+      const slack = dist > 1 ? Math.asin(Math.min(1, target.radius / dist)) : Math.PI;
+      if (Math.abs(normalizeAngle(Math.atan2(dy, dx) - facing)) > halfArc + slack) return false;
+      return !this.arena.obstacles.some((o) => !o.jumpable && segmentIntersectsRect(p.pos, target.pos, o));
+    };
+    for (const opp of this.players) {
+      if (opp === p || opp.hp <= 0 || !this.areEnemies(p, opp)) continue;
+      if (check(opp)) return true;
+    }
+    for (const clone of this.shadowClones) {
+      if (!clone.alive || !this.areEnemyIds(p.id, clone.ownerId)) continue;
+      if (check(clone.state)) return true;
+    }
+    return false;
+  }
+
   private tryPickUpKitchenItem(p: PlayerState, held: boolean, facing: number): boolean {
     if (!this.kitchenItems.length || p.itemFollowThrough > 0 || p.meleePhase !== 'idle' ||
         p.hitstunTimer > 0 || p.skillActive || p.skillPending || p.dashTimer > 0 ||
         p.jumpPhase === 'airborne' || p.jumpPhase === 'crouch') return false;
-    const item = nearestKitchenItem(this.arena, this.kitchenItems, p, facing);
+    const strictCombatCone = this.hasEnemyInMeleeStrikeZone(p, facing);
+    const item = nearestKitchenItem(this.arena, this.kitchenItems, p, facing, strictCombatCone);
     if (!item) return false;
     // After a northward jump, face back into the kitchen for a tap throw.
     if (item.rackAccess && Math.sin(p.facingAngle) < -0.5) p.facingAngle = Math.PI / 2;
@@ -6466,8 +6639,7 @@ export class GameEngine {
         continue;
       }
       if (item.state === 'opened') {
-        const openLife = this.arena.treehouse ? TREEHOUSE.canOpenedLifetime : CAN_OPENED_LIFETIME;
-        if (item.foodAmount <= 0.01 || item.age >= openLife) {
+        if (item.foodAmount <= 0.01 || item.age >= CAN_OPENED_LIFETIME) {
           item.state = 'broken';
           item.age = 0;
         }
@@ -6639,9 +6811,6 @@ export class GameEngine {
     const scratcher = this.isScratcherSwinger(attacker);
     attacker.meleeCooldownTimer =
       this.config.meleeCooldown * (scratcher ? SCRATCHER_RAMPAGE.swingCooldownScale : 1);
-    if (this.config.meleeEnergyCost > 0) {
-      attacker.energy = Math.max(0, attacker.energy - this.config.meleeEnergyCost);
-    }
     attacker.meleePhase = 'windup';
     attacker.meleePhaseTimer = this.swingsPan(attacker) || this.swingsPillow(attacker) ? 0.11 : MELEE_STARTUP_DURATION;
     attacker.meleeHitDealt = false;
@@ -6918,11 +7087,13 @@ export class GameEngine {
         const tdist = Math.hypot(tdx, tdy);
         if (tdist - treat.radius <= range + 8) {
           const angToTreat = Math.atan2(tdy, tdx);
+          const underfoot = tdist <= attacker.radius + treat.radius + 12;
           const treatSlack =
             tdist > 1 ? Math.asin(Math.min(1, (treat.radius + 6) / tdist)) : Math.PI;
           if (
+            underfoot ||
             Math.abs(normalizeAngle(angToTreat - attacker.facingAngle)) <=
-            arcRad * 0.5 + treatSlack
+              arcRad * 0.5 + treatSlack
           ) {
             const blocked = this.arena.obstacles.some((obs) =>
               segmentIntersectsRect(attacker.pos, treat.pos, obs)
@@ -6987,11 +7158,13 @@ export class GameEngine {
         const bdist = Math.hypot(bdx, bdy);
         if (bdist - box.radius <= range + 10) {
           const angToBox = Math.atan2(bdy, bdx);
+          const underfoot = bdist <= attacker.radius + box.radius + 10;
           const boxSlack =
             bdist > 1 ? Math.asin(Math.min(1, (box.radius + 6) / bdist)) : Math.PI;
           if (
+            underfoot ||
             Math.abs(normalizeAngle(angToBox - attacker.facingAngle)) <=
-            arcRad * 0.5 + boxSlack
+              arcRad * 0.5 + boxSlack
           ) {
             const blocked = this.arena.obstacles.some(
               (obs) => !obs.jumpable && segmentIntersectsRect(attacker.pos, box.pos, obs)
@@ -7015,13 +7188,17 @@ export class GameEngine {
         const pdx = prop.pos.x - attacker.pos.x;
         const pdy = prop.pos.y - attacker.pos.y;
         const pdist = Math.hypot(pdx, pdy);
-        if (pdist - prop.radius <= range + 14) {
+        if (pdist - prop.radius <= range + 24) {
           const angToProp = Math.atan2(pdy, pdx);
+          // 360° hit whenever the cup/prop is directly underneath or right against the cat's body/paws!
+          const underfoot = pdist <= attacker.radius + prop.radius + 14;
+          const propHalfArc = Math.max(arcRad * 0.5, (95 * Math.PI) / 180);
           const propSlack =
             pdist > 1 ? Math.asin(Math.min(1, (prop.radius + 10) / pdist)) : Math.PI;
           if (
+            underfoot ||
             Math.abs(normalizeAngle(angToProp - attacker.facingAngle)) <=
-            arcRad * 0.5 + propSlack
+              propHalfArc + propSlack
           ) {
             const blocked = this.arena.obstacles.some(
               (obs) =>
@@ -7139,9 +7316,17 @@ export class GameEngine {
   }
 
   /** Same axis tests for the guide and live physics, including diagonal corner hits. */
-  private reflectSpring(pos: Vec2, dx: number, dy: number, radius: number, velocity: Vec2): void {
-    const hitX = this.collidesWithSolidObstacle({ x: pos.x + dx, y: pos.y }, radius);
-    const hitY = this.collidesWithSolidObstacle({ x: pos.x, y: pos.y + dy }, radius);
+  private reflectSpring(
+    pos: Vec2,
+    dx: number,
+    dy: number,
+    radius: number,
+    velocity: Vec2,
+    z = 0,
+    launchZ?: number
+  ): void {
+    const hitX = this.collidesWithSolidObstacle({ x: pos.x + dx, y: pos.y }, radius, z, launchZ);
+    const hitY = this.collidesWithSolidObstacle({ x: pos.x, y: pos.y + dy }, radius, z, launchZ);
     if (hitX || !hitY) velocity.x *= -1;
     if (hitY || !hitX) velocity.y *= -1;
   }
@@ -7166,17 +7351,22 @@ export class GameEngine {
     const path = [{ ...pos }];
     const radius = DART_RADIUS * 0.7 * (1 + charge * (BATH.power.width - 1)) * (isMega ? MEGA_SHOT_RADIUS_MULT : 1);
     const step = Math.max(1, Math.min(5, this.config.dartSpeed / 180));
+    const guideStartZ = p.z + SPRING_CRUISE_HEIGHT;
     let bounce = !isMega && !p.bath && !p.snowBackyard && Math.round(this.config.dartBounces) > 0;
+    let hasBounced = false;
     for (let left = range; left > 0; left -= step) {
       const dx = dir.x * Math.min(step, left);
       const dy = dir.y * Math.min(step, left);
       const next = {x:pos.x+dx,y:pos.y+dy};
       if (p.bath && getJumpableSurfaceAt(this.arena,next,4) >= p.z+SPRING_CRUISE_HEIGHT) break;
-      if (this.collidesWithSolidObstacle(next, radius)) {
+      const effZ = hasBounced ? SPRING_CRUISE_HEIGHT : guideStartZ;
+      const effLaunchZ = hasBounced ? undefined : p.z;
+      if (this.collidesWithSolidObstacle(next, radius, effZ, effLaunchZ)) {
         if (!bounce) break;
         path.push({ ...pos });
-        this.reflectSpring(pos, dx, dy, radius, dir);
+        this.reflectSpring(pos, dx, dy, radius, dir, effZ, effLaunchZ);
         bounce = false;
+        hasBounced = true;
       } else {
         pos.x += dx;
         pos.y += dy;
@@ -7500,6 +7690,7 @@ export class GameEngine {
         color: water ? '#49caff' : snow ? '#eef7ff' : attacker.color,
         pos: muzzle,
         z: startZ,
+        launchZ: attacker.z,
         vz: initialVz,
         targetZ: lockedTargetZ,
         elevationDist,
@@ -10121,19 +10312,29 @@ export class GameEngine {
     }
   }
 
-  /** Checks collision only against tall/solid unjumpable obstacles (springs fly over tables/sofas/beds). */
-  private collidesWithSolidObstacle(pos: Vec2, radius: number, z = 0): boolean {
+  /** Checks collision only against tall/solid unjumpable obstacles (springs fly over tables/sofas/beds and short solids when launched from higher up). */
+  private collidesWithSolidObstacle(
+    pos: Vec2,
+    radius: number,
+    z = 0,
+    launchZ?: number
+  ): boolean {
     if (
       this.arena.obstacles.some(
         (obs) =>
           !obs.jumpable &&
-          !(obs.solidHeight !== undefined && z > obs.solidHeight) &&
+          !(obs.solidHeight !== undefined && (z > obs.solidHeight || (launchZ !== undefined && launchZ > obs.solidHeight))) &&
           circleIntersectsRect(pos, radius, obs)
       )
     ) {
       return true;
     }
-    if (this.feeder && !this.arena.waterpark) {
+    if (
+      this.feeder &&
+      !this.arena.waterpark &&
+      z <= FEEDER_SOLID_HEIGHT &&
+      !(launchZ !== undefined && launchZ > FEEDER_SOLID_HEIGHT)
+    ) {
       const fdx = pos.x - this.feeder.pos.x;
       const fdy = pos.y - this.feeder.pos.y;
       const r = radius + this.feeder.bodyRadius;
@@ -10201,7 +10402,7 @@ export class GameEngine {
       if (distance <= 14 || distance > range) return;
       const diff = normalizeAngle(Math.atan2(dy, dx) - shot.angle);
       if (Math.abs(diff) <= coneRad && Math.abs(diff) < Math.abs(turn) &&
-          this.hasClearSpringLOS(shot.pos, cat.pos)) {
+          this.hasClearSpringLOS(shot.pos, cat.pos, Math.max(shot.z - SPRING_CRUISE_HEIGHT, cat.z))) {
         turn = diff;
         bestCat = cat;
       }
@@ -10489,14 +10690,40 @@ export class GameEngine {
         }
 
         // Smooth 3D elevation: follow launch-locked target height (floor <-> sofa/table/high perch),
-        // clear jumpable furniture along the way, and NEVER chase a cat who jumps after launch!
+        // clear jumpable furniture (and short solids launched over from high ground) along the way,
+        // dive cleanly below pass-under bridges/decks when targeting the ground, and NEVER chase mid-air jumps!
         const descending = !dart.hasBounced && dart.targetZ < dart.z - 2;
-        const surfaceHere = getJumpableSurfaceAt(
+        const ignorePassUnderAbove = descending ? dart.targetZ + 12 : undefined;
+        let surfaceHere = getJumpableSurfaceAt(
           this.arena,
           dart.pos,
           this.arena.bath ? 4 : descending ? 0 : 4,
-          dart.z + 10
+          dart.z + 10,
+          ignorePassUnderAbove
         );
+        if (!dart.hasBounced && dart.launchZ !== undefined) {
+          for (const obs of this.arena.obstacles) {
+            if (
+              !obs.jumpable &&
+              obs.solidHeight !== undefined &&
+              dart.launchZ > obs.solidHeight &&
+              obs.solidHeight > surfaceHere &&
+              onFootprint(dart.pos, obs, 4)
+            ) {
+              surfaceHere = obs.solidHeight;
+            }
+          }
+          if (
+            this.feeder &&
+            !this.arena.waterpark &&
+            dart.launchZ > FEEDER_SOLID_HEIGHT &&
+            FEEDER_SOLID_HEIGHT > surfaceHere &&
+            Math.hypot(dart.pos.x - this.feeder.pos.x, dart.pos.y - this.feeder.pos.y) <=
+              this.feeder.bodyRadius + 4
+          ) {
+            surfaceHere = FEEDER_SOLID_HEIGHT;
+          }
+        }
         if (this.arena.bath && surfaceHere >= dart.z) {
           dart.alive = false;
           if (dart.megaShot) {
@@ -10580,7 +10807,7 @@ export class GameEngine {
           const wpPool = this.arena.waterpark?.waterfallPool;
           const hitWaterfallCliff = Boolean(
             wpPool &&
-              dart.z < wpPool.elevation * 0.56 &&
+              (dart.launchZ ?? dart.z) < wpPool.elevation * 0.52 &&
               isInWaterfallPool(wpPool, dart.pos, hitR)
           );
           const hitDuck = this.whirlpoolState?.ducks.find(
@@ -10670,7 +10897,7 @@ export class GameEngine {
             break;
           }
           if (hitBoat) break;
-        } else if (this.collidesWithSolidObstacle(dart.pos, hitR, dart.z)) {
+        } else if (this.collidesWithSolidObstacle(dart.pos, hitR, dart.z, dart.hasBounced ? undefined : dart.launchZ)) {
           if (dart.megaShot) {
             dart.pos.x = prevX;
             dart.pos.y = prevY;
@@ -10679,7 +10906,7 @@ export class GameEngine {
           } else if (dart.bouncesLeft > 0) {
             dart.pos.x = prevX;
             dart.pos.y = prevY;
-            this.reflectSpring(dart.pos, stepX, stepY, hitR, dart.vel);
+            this.reflectSpring(dart.pos, stepX, stepY, hitR, dart.vel, dart.z, dart.hasBounced ? undefined : dart.launchZ);
             dart.angle = Math.atan2(dart.vel.y, dart.vel.x);
             dart.bouncesLeft -= 1;
             dart.hasBounced = true;
@@ -12128,9 +12355,11 @@ export class GameEngine {
     const fx = Math.cos(attacker.facingAngle);
     const fy = Math.sin(attacker.facingAngle);
 
-    // Blend attacker->prop direction with facing angle for intuitive swats
-    let dirX = (pdx / pdist) * 0.45 + fx * 0.55;
-    let dirY = (pdy / pdist) * 0.45 + fy * 0.55;
+    // When the prop sits directly beneath the cat's body, swat cleanly in the cat's facing direction
+    // instead of letting a slightly-behind vector cancel out the facing direction.
+    const underfoot = pdist < attacker.radius + prop.radius;
+    let dirX = underfoot ? fx : (pdx / pdist) * 0.45 + fx * 0.55;
+    let dirY = underfoot ? fy : (pdy / pdist) * 0.45 + fy * 0.55;
     const dirLen = Math.hypot(dirX, dirY) || 1;
     dirX /= dirLen;
     dirY /= dirLen;
@@ -12653,9 +12882,6 @@ export class GameEngine {
     const kCfg = WATERPARK.kayak;
     if (p.meleeCooldownTimer > 0) return;
     p.meleeCooldownTimer = kCfg.paddleBashCooldown;
-    if (this.config.meleeEnergyCost > 0) {
-      p.energy = Math.max(0, p.energy - this.config.meleeEnergyCost);
-    }
     kayak.paddleBashTimer = 0.24;
     kayak.rollVel += (this.rand() > 0.5 ? 1 : -1) * 2.1;
 
@@ -12824,6 +13050,7 @@ export class GameEngine {
       color: useMega ? '#ff8552' : usePower ? '#0095ff' : '#38d9ff',
       pos: { x: muzzle.x, y: muzzle.y },
       z: originZ,
+      launchZ: kayak.z,
       vz: 0,
       targetZ,
       elevationDist: targetDistForZ,

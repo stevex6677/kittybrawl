@@ -30,21 +30,26 @@ export const DISH_FLIGHT_TIME = 0.6;
 const DISH_GRAVITY = 460;
 const PILLOW_GRAVITY = 380;
 
-// Cat Can (Purr Playground & Treehouse Park): press Paw to place & pop open on the ground/platform
-// so ANY cat (you, teammates, or rivals) can hold Paw to share its rich Energy meal,
-// OR press/hold Spring to throw for heavy single-target bonk (a missed throw pops open on landing!).
+// Cat Can (unified across all arenas, e.g. Purr Playground & Treehouse Park):
+// press Paw to place & pop open on the ground/platform so ANY cat (you, teammates, or rivals)
+// can hold Paw to share its rich Energy + HP meal, OR press/hold Spring to throw for heavy
+// single-target bonk (direct enemy hits burst the can so rivals can't eat it; misses & ally lobs pop open on landing!).
 export const CAN_RANGE_MULT = 1.12;
 export const CAN_DAMAGE_MULT = 2;
 export const CAN_KNOCKBACK = 290;
 export const CAN_FLIGHT_TIME = 0.52;
 const CAN_GRAVITY = 590;
 export const CAN_REFILL_TIME = 18;
-export const CAN_OPENED_LIFETIME = 16;
-export const CAN_EAT_ENERGY = 90;
+export const CAN_FOOD_SCALE = 1.32;
+export const CAN_OPENED_LIFETIME = 20;
+export const CAN_EAT_ENERGY = 90 * CAN_FOOD_SCALE;
 export const CAN_EAT_DURATION = 2.4;
+export const CAN_MAX_HP_HEAL = 40;
 
-const PICKUP_REACH = 72;
-const PICKUP_MIN_DOT = Math.cos(Math.PI / 4); // 45° either side of the nose.
+const PICKUP_REACH = 84;
+const PICKUP_STRICT_REACH = 72;
+const PICKUP_MIN_DOT = 0; // ±90° forgiving hemisphere when no enemy is in melee strike cone
+const PICKUP_STRICT_MIN_DOT = Math.cos(Math.PI / 4); // ±45° tight cone when an enemy is in melee range
 export const RACK_CAPACITY = 5;
 export const RACK_PITCH = 14;
 /** Respawn time for the loose table/island dishes. */
@@ -160,10 +165,16 @@ export function pickupTarget(item: KitchenItem): Vec2 {
 
 /** AI may pass null to locate a target to turn toward before pressing Paw. */
 export function nearestKitchenItem(
-  arena: ArenaMap, items: KitchenItem[], p: PlayerState, facing: number | null = p.facingAngle
+  arena: ArenaMap,
+  items: KitchenItem[],
+  p: PlayerState,
+  facing: number | null = p.facingAngle,
+  strictCombatCone = false
 ) {
   let best: KitchenItem | null = null;
-  let reach = PICKUP_REACH;
+  let reach = strictCombatCone ? PICKUP_STRICT_REACH : PICKUP_REACH;
+  const minDot = strictCombatCone ? PICKUP_STRICT_MIN_DOT : PICKUP_MIN_DOT;
+  const pointBlankRadius = p.radius + 24;
   const fx = Math.cos(facing ?? 0);
   const fy = Math.sin(facing ?? 0);
   for (const item of items) {
@@ -173,10 +184,10 @@ export function nearestKitchenItem(
     const point = item.rackAccess ?? item.pos;
     const distance = Math.hypot(point.x - p.pos.x, point.y - p.pos.y);
     if (distance > reach) continue;
-    if (facing !== null) {
+    if (facing !== null && (strictCombatCone || distance > pointBlankRadius)) {
       const target = pickupTarget(item);
       const dx = target.x - p.pos.x, dy = target.y - p.pos.y;
-      if (fx * dx + fy * dy + 1e-8 < PICKUP_MIN_DOT * Math.hypot(dx, dy)) continue;
+      if (fx * dx + fy * dy + 1e-8 < minDot * Math.hypot(dx, dy)) continue;
     }
     if (arena.obstacles.some(o => !o.jumpable && segmentIntersectsRect(p.pos, point, o))) continue;
     best = item;

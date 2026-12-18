@@ -851,7 +851,8 @@ export class TreehouseEffects3D {
         width: cfg.width,
         angle: cfg.angle,
         minY: cfg.z - 42,
-        maxY: cfg.z + 28,
+        // Use deck surface height `cfg.z` so cats walking on the canopy/bridges never trigger bridge fade
+        maxY: cfg.z,
       },
       { minAlpha: 0.44 }
     );

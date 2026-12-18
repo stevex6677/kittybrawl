@@ -23,7 +23,7 @@ import {
   waterParkGunCharge,
   waterParkShotBlocked,
 } from '../waterpark';
-import { heldDish, itemRangeMult, nearestKitchenItem, nearestOpenedCan, pickupTarget } from '../kitchenItems';
+import { CAN_MAX_HP_HEAL, heldDish, itemRangeMult, nearestKitchenItem, nearestOpenedCan, pickupTarget } from '../kitchenItems';
 import { TREEHOUSE } from '../treehouse';
 import { getElevationRangeMult, getJumpableSurfaceAt, outsideArena, segmentIntersectsRect } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
@@ -936,8 +936,8 @@ export class CatAiBrain {
       if (me.kitchenItem?.kind === 'can' && me.kitchenItem.state === 'held') {
         const can = me.kitchenItem;
         const canRange = engine.config.dartRange * itemRangeMult('can') * getElevationRangeMult(me.z);
-        // On high ground (e.g. Treehouse canopy), toss the Cat Can near a SAFE hurt/hungry teammate below!
-        const canHealsHp = Boolean(engine.arena.treehouse && TREEHOUSE.canMaxHpHeal > 0);
+        // On high ground (e.g. Treehouse canopy or high Playground perch), toss the Cat Can near a SAFE hurt/hungry teammate below!
+        const canHealsHp = CAN_MAX_HP_HEAL > 0;
         if (engine.config.canLobToAllyEnabled && me.z >= 110 && me.team !== null) {
           const enemiesNow = engine.players.filter((e) => e.hp > 0 && engine.areEnemies(me, e));
           const needyAlly = engine.players
@@ -991,8 +991,8 @@ export class CatAiBrain {
           return { ...this.emptyFrame(), meleePressed: true, meleeHeld: iNeedFood };
         }
       }
-      // Eat a popped-open Cat Can on the floor/surface when nearby and needing Energy (or HP on Treehouse).
-      const canHealsHere = Boolean(engine.arena.treehouse && TREEHOUSE.canMaxHpHeal > 0);
+      // Eat a popped-open Cat Can on the floor/surface when nearby and needing Energy or HP.
+      const canHealsHere = CAN_MAX_HP_HEAL > 0;
       if (
         !me.kitchenItem &&
         (me.energy / Math.max(1, me.maxEnergy) < 0.76 ||
@@ -1454,8 +1454,8 @@ export class CatAiBrain {
       }
     }
 
-    // 3. Continue active eating if energy (or HP for Treehouse Cat Cans) isn't full and opponent isn't rushing us
-    const continueCanHeal = Boolean(me.eatingCan && engine.arena.treehouse && TREEHOUSE.canMaxHpHeal > 0 && me.hp < maxHp * 0.94);
+    // 3. Continue active eating if energy (or HP for Cat Cans) isn't full and opponent isn't rushing us
+    const continueCanHeal = Boolean(me.eatingCan && CAN_MAX_HP_HEAL > 0 && me.hp < maxHp * 0.94);
     if (me.isEating && (me.energy < me.maxEnergy * 0.92 || continueCanHeal) && dThreat > 155) {
       if (me.eatingCan) {
         const curCan = nearestOpenedCan(engine.arena, engine.kitchenItems, me);
@@ -1534,7 +1534,7 @@ export class CatAiBrain {
       (this.tier >= 1 && energyPct < 68 && dThreat > 320);
     const wantsCan =
       !me.kitchenItem &&
-      (energyPct < 70 || (Boolean(engine.arena.treehouse && TREEHOUSE.canMaxHpHeal > 0) && hpFrac < 0.82)) &&
+      (energyPct < 70 || (CAN_MAX_HP_HEAL > 0 && hpFrac < 0.82)) &&
       (oppHpFrac > 0.2 || dThreat > 160);
     if ((hungry || wantsCan) && (oppHpFrac > 0.22 || dThreat > 175)) {
       const food = this.findBestFood(engine, me, threat, wantsCan, hungry);
@@ -2848,7 +2848,7 @@ export class CatAiBrain {
 
     // 1. Up on the Tier-3 Treehouse Canopy / Rope Bridges!
     if (me.z >= canopyThreshold) {
-      const canHealsHp = TREEHOUSE.canMaxHpHeal > 0;
+      const canHealsHp = CAN_MAX_HP_HEAL > 0;
       const myHpFrac = me.hp / Math.max(1, me.maxHp);
       const myEnergyFrac = me.energy / Math.max(1, me.maxEnergy);
       const iWantHeal = myEnergyFrac < 0.72 || (canHealsHp && myHpFrac < 0.84);
