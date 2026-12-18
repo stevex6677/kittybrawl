@@ -4004,6 +4004,40 @@ kbd {
 /* ========================================================================== */
 /* Front end: boot, title, main menu, fighter / stage select, VS, results       */
 /* ========================================================================== */
+/* An opaque cover stays over both canvases until the complete frame is drawn.
+   Boot and VS already provide their own full-screen cover. */
+#arena-loading {
+  position: fixed;
+  z-index: 70;
+}
+#arena-loading[hidden],
+body.fe-active #arena-loading:not(.load-failed),
+#arena-loading.load-failed .fe-boot-bar {
+  display: none;
+}
+#arena-loading .fe-boot-bar-fill {
+  width: 38%;
+  animation: arena-loading-slide 1.1s ease-in-out infinite alternate;
+}
+@keyframes arena-loading-slide {
+  from { transform: translateX(0); }
+  to { transform: translateX(163%); }
+}
+#arena-loading button {
+  border: 0;
+  border-radius: 99px;
+  background: #ffd166;
+  color: #2a1406;
+  font: inherit;
+  font-weight: 800;
+  padding: 12px 24px;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  #arena-loading .fe-boot-logo,
+  #arena-loading .fe-boot-bar-fill { animation: none; }
+}
+
 /* Everything that belongs to a running match is hidden while a front-end screen shows */
 body.fe-active .hud,
 body.fe-active #menu-tip,

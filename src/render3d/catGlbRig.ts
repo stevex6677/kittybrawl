@@ -1016,6 +1016,7 @@ export class QuadrupedGlbRig {
   private readonly alignedRoot = new THREE.Group();
 
   private ready = false;
+  private failed = false;
   private disposed = false;
 
   private clonedScene: THREE.Object3D | null = null;
@@ -1271,6 +1272,7 @@ export class QuadrupedGlbRig {
           }
         })
         .catch((err) => {
+          this.failed = true;
           console.warn(
             `[QuadrupedGlbRig:${profile.id}] Failed to load ${profile.modelFile}:`,
             err
@@ -1917,6 +1919,10 @@ export class QuadrupedGlbRig {
   /** Model-space yaw the curled KO sleeper's face points toward (null until measured). */
   public getKoFaceYaw(): number | null {
     return this.koFaceYaw;
+  }
+
+  public get loadState() {
+    return this.failed ? 'failed' : this.ready ? 'ready' : 'loading';
   }
 
   public isReady(): boolean {

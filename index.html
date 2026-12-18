@@ -25,6 +25,12 @@
       <!-- Main Full-Screen 3D Stage + Optional Gesture Camera Tracking Dock (arena itself is never split) -->
       <div class="stage-layout">
         <main class="stage-wrap">
+          <section id="arena-loading" class="fe-boot" aria-live="polite" role="status">
+            <img class="fe-boot-logo" src="/ui/logo.webp" alt="Kitty Brawl" />
+            <div class="fe-boot-bar" aria-hidden="true"><div class="fe-boot-bar-fill"></div></div>
+            <strong>Preparing the arena…</strong>
+            <button type="button" hidden>Reload game</button>
+          </section>
           <!-- Floating in-game HUD (compact top-center score & menu; per-cat status lives right above each cat) -->
           <div class="hud" id="hud">
             <div class="hud-center">

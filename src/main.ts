@@ -163,6 +163,13 @@ function loop(now: number): void {
   // Clamp delta time so tab-switching never causes huge physics jumps
   const dt = Math.min(0.05, Math.max(0.001, rawDt));
 
+  // Never consume countdown, input, AI or replay time behind the loading page.
+  if (!ui.isFrontEndOpaque() && render3d.waitForScene(engine)) {
+    lastTimestamp = performance.now();
+    requestAnimationFrame(loop);
+    return;
+  }
+
   // In-page 3v3 AI Replay Mode drives engine deterministically from recorded control frames
   if (ui.isReplayModeActive()) {
     ui.stepReplay(dt);
