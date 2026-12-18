@@ -936,19 +936,29 @@ export class CatAiBrain {
       if (me.kitchenItem?.kind === 'can' && me.kitchenItem.state === 'held') {
         const can = me.kitchenItem;
         const canRange = engine.config.dartRange * itemRangeMult('can') * getElevationRangeMult(me.z);
-        // On high ground (e.g. Treehouse canopy), toss the Cat Can near a hungry teammate below!
-        if (me.z >= 110 && me.team !== null) {
+        // On high ground (e.g. Treehouse canopy), toss the Cat Can near a SAFE hurt/hungry teammate below!
+        const canHealsHp = Boolean(engine.arena.treehouse && TREEHOUSE.canMaxHpHeal > 0);
+        if (engine.config.canLobToAllyEnabled && me.z >= 110 && me.team !== null) {
+          const enemiesNow = engine.players.filter((e) => e.hp > 0 && engine.areEnemies(me, e));
           const needyAlly = engine.players
-            .filter(
-              (a) =>
-                a.id !== me.id &&
-                a.hp > 0 &&
-                a.team === me.team &&
-                a.z < 50 &&
-                a.energy / Math.max(1, a.maxEnergy) < 0.72 &&
-                dist(me.pos, a.pos) <= canRange * 0.92
-            )
-            .sort((a, b) => a.energy / Math.max(1, a.maxEnergy) - b.energy / Math.max(1, b.maxEnergy))[0];
+            .filter((a) => {
+              if (a.id === me.id || a.hp <= 0 || a.team !== me.team || a.z >= 50) return false;
+              const needs =
+                a.energy / Math.max(1, a.maxEnergy) < 0.72 ||
+                (canHealsHp && a.hp / Math.max(1, a.maxHp) < 0.78);
+              if (!needs || dist(me.pos, a.pos) > canRange * 0.92) return false;
+              // Never lob a healing can right into an enemy pack where rivals will steal it!
+              const nearestEnemyToAlly = enemiesNow.reduce(
+                (minD, e) => Math.min(minD, dist(e.pos, a.pos)),
+                Infinity
+              );
+              return nearestEnemyToAlly > 175;
+            })
+            .sort(
+              (a, b) =>
+                Math.min(a.energy / Math.max(1, a.maxEnergy), canHealsHp ? a.hp / Math.max(1, a.maxHp) : 1) -
+                Math.min(b.energy / Math.max(1, b.maxEnergy), canHealsHp ? b.hp / Math.max(1, b.maxHp) : 1)
+            )[0];
           if (needyAlly) {
             // Aim slightly beside the teammate so the can lands near their paws and pops open as a feast!
             const dropPt = { x: needyAlly.pos.x, y: Math.min(engine.arena.height - 64, needyAlly.pos.y + 34) };
@@ -960,7 +970,10 @@ export class CatAiBrain {
             });
           }
         }
-        const iNeedFood = me.energy / Math.max(1, me.maxEnergy) < 0.62;
+        const safeCanopySelfHeal = Boolean(engine.arena.treehouse && me.z >= 110);
+        const iNeedFood =
+          me.energy / Math.max(1, me.maxEnergy) < (safeCanopySelfHeal ? 0.72 : 0.62) ||
+          (canHealsHp && me.hp / Math.max(1, me.maxHp) < (safeCanopySelfHeal ? 0.84 : 0.76));
         const nearbyNeedyAlly =
           me.team !== null &&
           engine.players.some(
@@ -970,28 +983,47 @@ export class CatAiBrain {
               a.team === me.team &&
               Math.abs(a.z - me.z) <= 26 &&
               dist(me.pos, a.pos) < 170 &&
-              a.energy / Math.max(1, a.maxEnergy) < 0.68
+              (a.energy / Math.max(1, a.maxEnergy) < 0.68 ||
+                (canHealsHp && a.hp / Math.max(1, a.maxHp) < 0.78))
           );
-        if ((iNeedFood || nearbyNeedyAlly) && threatDist > 125) {
-          // Press Paw to drop & pop open on the ground, then hold Paw seamlessly to eat!
+        if ((iNeedFood || nearbyNeedyAlly) && (safeCanopySelfHeal || threatDist > 155)) {
+          // Press Paw to drop & pop open on the ground/canopy, then hold Paw seamlessly to eat!
           return { ...this.emptyFrame(), meleePressed: true, meleeHeld: iNeedFood };
         }
       }
-      // Eat a popped-open Cat Can on the floor/surface when nearby and needing Energy.
-      if (!me.kitchenItem && me.energy / Math.max(1, me.maxEnergy) < 0.72 &&
-          threatDist > 120 && nearestOpenedCan(engine.arena, engine.kitchenItems, me)) {
+      // Eat a popped-open Cat Can on the floor/surface when nearby and needing Energy (or HP on Treehouse).
+      const canHealsHere = Boolean(engine.arena.treehouse && TREEHOUSE.canMaxHpHeal > 0);
+      if (
+        !me.kitchenItem &&
+        (me.energy / Math.max(1, me.maxEnergy) < 0.76 ||
+          (canHealsHere && me.hp / Math.max(1, me.maxHp) < 0.88)) &&
+        (me.z >= 110 || threatDist > 120) &&
+        nearestOpenedCan(engine.arena, engine.kitchenItems, me)
+      ) {
         return { ...this.emptyFrame(), meleeHeld: true };
       }
       const dish = heldDish(me);
       const isPillow = dish?.kind === 'pillow';
+      const isCan = dish?.kind === 'can';
       const range =
         engine.config.dartRange *
         itemRangeMult(dish?.kind ?? 'plate') *
         getElevationRangeMult(me.z);
       // Stay on the ledge through pickup, windup and recovery while a shot is available.
       // For pillows, throw at mid/long range and let normal close-range melee whack foes up close!
+      // For cans, only throw at enemies when close/immobile enough for a reliable bonk-and-destroy (avoid gifting misses!).
       const wantPillowThrow = isPillow && bestDist > engine.meleeRangeOf(me) + 32 && bestDist < range;
-      const wantDishThrow = !isPillow && (!!dish || !!me.kitchenItem?.rackAccess) && bestDist < range;
+      const reliableCanBonk =
+        bestDist < range * 0.68 ||
+        opp.hitstunTimer > 0 ||
+        opp.isEating ||
+        opp.isHealing ||
+        opp.reviveTargetId !== null;
+      const wantDishThrow =
+        !isPillow &&
+        (!!dish || !!me.kitchenItem?.rackAccess) &&
+        bestDist < range &&
+        (!isCan || reliableCanBonk);
       if ((wantPillowThrow || wantDishThrow) && hasClearCombatLOS(engine.arena, me.pos, opp.pos)) {
         return this.applyHissteriaAdaptation(me, prof, {
           ...this.emptyFrame(), aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y),
@@ -1422,8 +1454,9 @@ export class CatAiBrain {
       }
     }
 
-    // 3. Continue active eating if energy isn't full and opponent isn't rushing us
-    if (me.isEating && me.energy < me.maxEnergy * 0.92 && dThreat > 155) {
+    // 3. Continue active eating if energy (or HP for Treehouse Cat Cans) isn't full and opponent isn't rushing us
+    const continueCanHeal = Boolean(me.eatingCan && engine.arena.treehouse && TREEHOUSE.canMaxHpHeal > 0 && me.hp < maxHp * 0.94);
+    if (me.isEating && (me.energy < me.maxEnergy * 0.92 || continueCanHeal) && dThreat > 155) {
       if (me.eatingCan) {
         const curCan = nearestOpenedCan(engine.arena, engine.kitchenItems, me);
         if (curCan) {
@@ -1501,7 +1534,7 @@ export class CatAiBrain {
       (this.tier >= 1 && energyPct < 68 && dThreat > 320);
     const wantsCan =
       !me.kitchenItem &&
-      energyPct < 70 &&
+      (energyPct < 70 || (Boolean(engine.arena.treehouse && TREEHOUSE.canMaxHpHeal > 0) && hpFrac < 0.82)) &&
       (oppHpFrac > 0.2 || dThreat > 160);
     if ((hungry || wantsCan) && (oppHpFrac > 0.22 || dThreat > 175)) {
       const food = this.findBestFood(engine, me, threat, wantsCan, hungry);
@@ -1971,6 +2004,7 @@ export class CatAiBrain {
     let bestScore = Infinity;
     for (const d of engine.darts) {
       if (!d.alive || !d.grounded || !d.collectible || d.pickupDelay > 0.15) continue;
+      if (Math.abs(d.z - me.z) > 34) continue;
       const myD = dist(me.pos, d.pos);
       if (myD > maxDist) continue;
       const oppD = dist(opp.pos, d.pos);
@@ -1993,6 +2027,7 @@ export class CatAiBrain {
     let best: BreakableBoxEntity | null = null;
     let bestD = maxDist;
     for (const box of engine.boxes) {
+      if (Math.abs((box.z ?? 0) - me.z) > 48) continue;
       const d = dist(me.pos, box.pos);
       if (d < bestD) {
         bestD = d;
@@ -2813,25 +2848,73 @@ export class CatAiBrain {
 
     // 1. Up on the Tier-3 Treehouse Canopy / Rope Bridges!
     if (me.z >= canopyThreshold) {
-      // Holding a can: let the standard Cat Can logic toss to teammate/enemy or drop-open to eat;
-      // if nothing in range to throw at and we are healthy, drop south off the deck to bring it to teammates!
+      const canHealsHp = TREEHOUSE.canMaxHpHeal > 0;
+      const myHpFrac = me.hp / Math.max(1, me.maxHp);
+      const myEnergyFrac = me.energy / Math.max(1, me.maxEnergy);
+      const iWantHeal = myEnergyFrac < 0.72 || (canHealsHp && myHpFrac < 0.84);
+
+      // 1a. If already eating an opened canopy can (100% unstealable self-heal!), let normal eat finish cleanly!
+      if (me.eatingCan && iWantHeal && nearestOpenedCan(engine.arena, engine.kitchenItems, me)) {
+        return null;
+      }
+
+      // 1b. Scoop up nearby canopy Toy Springs on our current deck first so we have instant high-ground ammo!
+      if (!me.kitchenItem && me.springs < SPRING_MAX_CARRY) {
+        const deckSpring = engine.darts
+          .filter(
+            (d) =>
+              d.alive &&
+              d.grounded &&
+              d.collectible &&
+              d.pickupDelay <= 0.1 &&
+              Math.abs(d.z - me.z) <= 34 &&
+              dist(me.pos, d.pos) <= 135
+          )
+          .sort((a, b) => dist(me.pos, a.pos) - dist(me.pos, b.pos))[0];
+        if (deckSpring) {
+          const dir = normalize(deckSpring.pos.x - me.pos.x, deckSpring.pos.y - me.pos.y);
+          return {
+            ...this.emptyFrame(),
+            aimVector: dir,
+            directMoveVector: dir,
+          };
+        }
+      }
+
+      // 1b-2. Smash an immediately adjacent canopy Mystery Blind Box on our current perch!
+      if (!me.kitchenItem) {
+        const localBox = engine.boxes
+          .filter((b) => Math.abs((b.z ?? 0) - me.z) <= 44 && dist(me.pos, b.pos) <= 140)
+          .sort((a, b) => dist(me.pos, a.pos) - dist(me.pos, b.pos))[0];
+        if (localBox) {
+          const dir = normalize(localBox.pos.x - me.pos.x, localBox.pos.y - me.pos.y);
+          const inSwipe = dist(me.pos, localBox.pos) <= engine.meleeRangeOf(me) + localBox.radius + 4;
+          return {
+            ...this.emptyFrame(),
+            aimVector: dir,
+            directMoveVector: inSwipe ? null : dir,
+            meleePressed: inSwipe && me.meleeCooldownTimer <= 0,
+          };
+        }
+      }
+
+      // 1c. Holding a can: eat safely on canopy if hurt/tired, lob to a safe needy ally, bonk close enemy, or drop down to rejoin!
       if (me.kitchenItem?.kind === 'can' && me.kitchenItem.state === 'held') {
         const canRange = engine.config.dartRange * itemRangeMult('can') * getElevationRangeMult(me.z);
-        const iNeed = me.energy < me.maxEnergy * 0.62;
-        const enemyInThrow = bestDist < canRange && hasClearCombatLOS(engine.arena, me.pos, opp.pos);
-        const allyInThrow =
+        const enemiesNow = engine.players.filter((e) => e.hp > 0 && engine.areEnemies(me, e));
+        const enemyInReliableBonk =
+          bestDist < canRange * 0.68 && hasClearCombatLOS(engine.arena, me.pos, opp.pos);
+        const safeAllyInThrow =
+          engine.config.canLobToAllyEnabled &&
           me.team !== null &&
-          engine.players.some(
-            (a) =>
-              a.id !== me.id &&
-              a.hp > 0 &&
-              a.team === me.team &&
-              a.z < 50 &&
-              a.energy < a.maxEnergy * 0.72 &&
-              dist(me.pos, a.pos) <= canRange * 0.92
-          );
-        if (iNeed || enemyInThrow || allyInThrow) return null; // handled cleanly by kitchenItem block
-        // Carry the can down safely toward the open central meadow from whichever canopy deck we're on
+          engine.players.some((a) => {
+            if (a.id === me.id || a.hp <= 0 || a.team !== me.team || a.z >= 50) return false;
+            const needs = a.energy < a.maxEnergy * 0.72 || (canHealsHp && a.hp < a.maxHp * 0.78);
+            if (!needs || dist(me.pos, a.pos) > canRange * 0.92) return false;
+            return enemiesNow.every((e) => dist(e.pos, a.pos) > 175);
+          });
+        if (iWantHeal || enemyInReliableBonk || safeAllyInThrow) return null; // handled cleanly by kitchenItem block
+        // Carry the can straight down into the meadow toward teammates instead of idling up top
         const toCenter = normalize(engine.arena.width * 0.5 - me.pos.x, engine.arena.height * 0.5 - me.pos.y);
         return {
           ...this.emptyFrame(),
@@ -2840,77 +2923,115 @@ export class CatAiBrain {
         };
       }
 
-      // Not holding a can: traverse the 360-degree Perimeter Canopy Ring to scoop the closest ready Cat Can!
-      if (!me.kitchenItem && readyCanopyCans.length > 0) {
-        const pickup = this.faceAndPickUp(engine, me, prof);
-        if (pickup) return pickup;
-
-        const targetCan = readyCanopyCans.reduce((a, b) =>
-          dist(me.pos, a.pos) <= dist(me.pos, b.pos) ? a : b
-        );
-        let steerGoal: Vec2 = targetCan.pos;
-        const ringOrder = [
-          'treehouse-west',
-          'treehouse-corner-nw',
-          'treehouse-north',
-          'treehouse-corner-ne',
-          'treehouse-east',
-          'treehouse-corner-se',
-          'treehouse-south',
-          'treehouse-corner-sw',
-        ];
-        const ringPts: Vec2[] = [];
-        for (const propName of ringOrder) {
-          const o = engine.arena.obstacles.find((obs) => obs.prop === propName);
-          if (o) ringPts.push({ x: o.x + o.w * 0.5, y: o.y + o.h * 0.5 });
+      // 1d. Grab an immediately adjacent canopy Cat Can on our current deck
+      if (!me.kitchenItem) {
+        const localCan = readyCanopyCans
+          .filter((c) => dist(me.pos, c.pos) <= 145)
+          .sort((a, b) => dist(me.pos, a.pos) - dist(me.pos, b.pos))[0];
+        if (localCan && (iWantHeal || me.springs === 0)) {
+          const pickup = this.faceAndPickUp(engine, me, prof);
+          if (pickup) return pickup;
+          const dir = normalize(localCan.pos.x - me.pos.x, localCan.pos.y - me.pos.y);
+          return {
+            ...this.emptyFrame(),
+            aimVector: dir,
+            directMoveVector: dir,
+          };
         }
-        if (ringPts.length === 8 && dist(me.pos, targetCan.pos) > 135) {
-          let myIdx = 0;
-          let myBest = Infinity;
-          let tgtIdx = 0;
-          let tgtBest = Infinity;
-          for (let i = 0; i < ringPts.length; i++) {
-            const dm = dist(me.pos, ringPts[i]);
-            if (dm < myBest) {
-              myBest = dm;
-              myIdx = i;
-            }
-            const dtg = dist(targetCan.pos, ringPts[i]);
-            if (dtg < tgtBest) {
-              tgtBest = dtg;
-              tgtIdx = i;
-            }
-          }
-          if (myIdx !== tgtIdx) {
-            const cw = (tgtIdx - myIdx + 8) % 8;
-            const ccw = (myIdx - tgtIdx + 8) % 8;
-            const nextIdx = cw <= ccw ? (myIdx + 1) % 8 : (myIdx + 7) % 8;
-            // Align cleanly onto current corner/platform centerline before turning 90 degrees onto the next perimeter bridge!
-            const curPt = ringPts[myIdx];
-            const nextPt = ringPts[nextIdx];
-            const horiz = Math.abs(nextPt.x - curPt.x) >= Math.abs(nextPt.y - curPt.y);
-            const offAxis = horiz ? Math.abs(me.pos.y - curPt.y) : Math.abs(me.pos.x - curPt.x);
-            steerGoal = offAxis > 20 ? curPt : nextPt;
-          }
-        }
-        const dir = normalize(steerGoal.x - me.pos.x, steerGoal.y - me.pos.y);
-        return {
-          ...this.emptyFrame(),
-          aimVector: dir,
-          directMoveVector: dir,
-        };
       }
 
-      // If no canopy cans left and enemy is down on the ground out of range, drop inward toward central meadow
-      if (opp.z < canopyThreshold && bestDist > 420 && me.springs === 0) {
-        const toCenter = normalize(engine.arena.width * 0.5 - me.pos.x, engine.arena.height * 0.5 - me.pos.y);
-        return {
-          ...this.emptyFrame(),
-          aimVector: toCenter,
-          directMoveVector: toCenter,
-        };
+      // 1e. High-ground fire support! If we have springs and any enemy is within elevated range, stay up and snipe!
+      const canopySpringRange = engine.config.dartRange * getElevationRangeMult(me.z);
+      if (
+        (me.springs > 0 || me.megaShotCharges > 0) &&
+        bestDist <= canopySpringRange * 0.98 &&
+        hasClearCombatLOS(engine.arena, me.pos, opp.pos)
+      ) {
+        return null; // delegate to normal ranged combat so we fire elevated +20% dmg springs!
       }
-      return null;
+
+      // 1e-2. Short curved-bridge hop: if a nearby elliptical mid-arc perch or adjacent deck (<= 460px)
+      //       has a Mystery Blind Box or Toy Spring (when low on springs), jog smoothly along the curved bridge!
+      if (!me.kitchenItem) {
+        const maxArcHop = engine.arena.size === 'large' ? 520 : 410;
+        const arcTargets: Vec2[] = [];
+        for (const b of engine.boxes) {
+          if (Math.abs((b.z ?? 0) - me.z) <= 44 && dist(me.pos, b.pos) <= maxArcHop) {
+            arcTargets.push(b.pos);
+          }
+        }
+        if (me.springs < SPRING_MAX_CARRY) {
+          for (const d of engine.darts) {
+            if (
+              d.alive &&
+              d.grounded &&
+              d.collectible &&
+              d.pickupDelay <= 0.1 &&
+              Math.abs(d.z - me.z) <= 34 &&
+              dist(me.pos, d.pos) <= maxArcHop
+            ) {
+              arcTargets.push(d.pos);
+            }
+          }
+        }
+        if (arcTargets.length > 0) {
+          const targetPt = arcTargets.reduce((a, b) => (dist(me.pos, a) <= dist(me.pos, b) ? a : b));
+          const ringOrder = [
+            'treehouse-west',
+            'treehouse-corner-nw',
+            'treehouse-north',
+            'treehouse-corner-ne',
+            'treehouse-east',
+            'treehouse-corner-se',
+            'treehouse-south',
+            'treehouse-corner-sw',
+          ];
+          const ringPts: Vec2[] = [];
+          for (const propName of ringOrder) {
+            const o = engine.arena.obstacles.find((obs) => obs.prop === propName);
+            if (o) ringPts.push({ x: o.x + o.w * 0.5, y: o.y + o.h * 0.5 });
+          }
+          let steerGoal = targetPt;
+          if (ringPts.length === 8 && dist(me.pos, targetPt) > 130) {
+            let myIdx = 0;
+            let myBest = Infinity;
+            let tgtIdx = 0;
+            let tgtBest = Infinity;
+            for (let i = 0; i < ringPts.length; i++) {
+              const dm = dist(me.pos, ringPts[i]);
+              if (dm < myBest) {
+                myBest = dm;
+                myIdx = i;
+              }
+              const dtg = dist(targetPt, ringPts[i]);
+              if (dtg < tgtBest) {
+                tgtBest = dtg;
+                tgtIdx = i;
+              }
+            }
+            if (myIdx !== tgtIdx) {
+              const cw = (tgtIdx - myIdx + 8) % 8;
+              const ccw = (myIdx - tgtIdx + 8) % 8;
+              const nextIdx = cw <= ccw ? (myIdx + 1) % 8 : (myIdx + 7) % 8;
+              steerGoal = ringPts[nextIdx];
+            }
+          }
+          const dir = normalize(steerGoal.x - me.pos.x, steerGoal.y - me.pos.y);
+          return {
+            ...this.emptyFrame(),
+            aimVector: dir,
+            directMoveVector: dir,
+          };
+        }
+      }
+
+      // 1f. Finished healing / out of canopy ammo / enemies out of range -> drop straight down to rejoin teamfight!
+      const toCenter = normalize(engine.arena.width * 0.5 - me.pos.x, engine.arena.height * 0.5 - me.pos.y);
+      return {
+        ...this.emptyFrame(),
+        aimVector: toCenter,
+        directMoveVector: toCenter,
+      };
     }
 
     // 2. Ground / Stump Teamwork (requires a team with at least 1 living teammate!)
@@ -2920,8 +3041,9 @@ export class CatAiBrain {
     // 1b. No teammate to work a seesaw: take the slow vine ladder up when the enemy is far away.
     if (allies.length === 0) return this.evaluateVineLadder(engine, me, opp, bestDist, readyCanopyCans.length, dt);
 
-    // 2a. Priority 1: If a teammate is waiting on ANY seesaw Launch End, climb the adjacent stump & SLAM them up!
-    if (bestDist > 105) {
+    // 2a. Priority 1: If a teammate is waiting on ANY seesaw Launch End, ONLY the single closest ground
+    //     teammate hops onto the single Slam Stump & slams (leaving the 3rd ally free to fight/screen)!
+    if (bestDist > 95) {
       for (const s of engine.seesaws) {
         const waitingAlly = s.waitingRiderIds.some((rid) =>
           allies.some((a) => a.id === rid)
@@ -2929,10 +3051,16 @@ export class CatAiBrain {
         if (!waitingAlly || s.cooldown > 0.25) continue;
 
         const plat = s.config.slamPlatformPos;
-        const stepPos = s.config.stepStumpPos;
+        const myPlatD = dist(me.pos, plat);
+        const closerSlammerExists = allies.some((a) => {
+          if (a.z >= canopyThreshold || s.waitingRiderIds.includes(a.id) || a.hitstunTimer > 0) return false;
+          const ad = dist(a.pos, plat);
+          return ad < myPlatD - 14 || (Math.abs(ad - myPlatD) <= 14 && a.id < me.id);
+        });
+        if (closerSlammerExists) continue;
 
-        // Already atop the Tier-2 Slam Platform -> JUMP onto the Hammer End!
-        if (me.z >= 68 && dist(me.pos, plat) <= 72) {
+        // Already atop the single-tier Slam Stump -> JUMP onto the Hammer End!
+        if (me.z >= TREEHOUSE.highSlamMinStartZ && dist(me.pos, plat) <= 76) {
           const toHammer = normalize(s.hammerPos.x - me.pos.x, s.hammerPos.y - me.pos.y);
           return {
             ...this.emptyFrame(),
@@ -2942,8 +3070,8 @@ export class CatAiBrain {
           };
         }
 
-        // Standing on Tier-1 Stepping Stump -> JUMP north onto the Tier-2 Slam Platform!
-        if (me.z >= 30 && dist(me.pos, stepPos) <= 68) {
+        // On ground: approach the single Slam Stump directly and hop straight onto it!
+        if (myPlatD <= 82) {
           const toPlat = normalize(plat.x - me.pos.x, plat.y - me.pos.y);
           return {
             ...this.emptyFrame(),
@@ -2952,26 +3080,16 @@ export class CatAiBrain {
             jumpPressed: me.jumpCooldownTimer <= 0 && me.jumpPhase === 'grounded',
           };
         }
-
-        // On ground: approach the south side of the Tier-1 Stepping Stump and hop up!
-        const dStep = dist(me.pos, stepPos);
-        if (dStep <= 76) {
-          const toStep = normalize(stepPos.x - me.pos.x, stepPos.y - me.pos.y);
-          return {
-            ...this.emptyFrame(),
-            aimVector: toStep,
-            directMoveVector: toStep,
-            jumpPressed: me.jumpCooldownTimer <= 0 && me.jumpPhase === 'grounded',
-          };
-        }
-        const approachPt = { x: stepPos.x, y: stepPos.y + 58 };
+        const approachPt = { x: plat.x, y: plat.y + 62 };
         return this.moveTowardGoal(engine, me, opp, approachPt, dt, { allowFurniture: false });
       }
     }
 
-    // 2b. Priority 2: If canopy has ready Cat Cans and no ally is already up there or waiting,
-    //     step onto our team's Launch End when team needs HP/Energy (or Medium+ AI proactively grabs cans)!
-    if (readyCanopyCans.length === 0 || me.kitchenItem || bestDist < 165) return null;
+    // 2b. Priority 2: Smart tactical launch!
+    //     Only launch when our side's lookout actually has a ready Can or canopy Springs,
+    //     an ally is within fast-slam distance of the stump, and a cat actually benefits
+    //     (hurt/low-energy for unstealable +40 HP canopy feast, OR ranged/dry cat grabbing high-ground springs + team shield!).
+    if (me.kitchenItem || bestDist < 175) return null;
     const anyAllyOnCanopy = allies.some((a) => a.z >= canopyThreshold);
     const anyAllyWaiting = engine.seesaws.some((s) =>
       s.waitingRiderIds.some((rid) => allies.some((a) => a.id === rid))
@@ -2981,26 +3099,58 @@ export class CatAiBrain {
     const groundAllies = allies.filter((a) => a.z < canopyThreshold && a.hitstunTimer <= 0);
     if (groundAllies.length === 0) return null;
 
-    const teamAll = [me, ...allies];
-    const minEnergyFrac = Math.min(...teamAll.map((a) => a.energy / Math.max(1, a.maxEnergy)));
-    const teamWantsCan =
-      minEnergyFrac < 0.7 ||
-      (this.tier >= 1 && bestDist > 260 && engine.simTime > 4);
-    if (!teamWantsCan) return null;
-
     // Pick preferred seesaw (team side first, then nearest)
     const preferredSeesaw =
       engine.seesaws.find((s) => (me.team === 0 ? s.config.pivot.x < engine.arena.width * 0.5 : s.config.pivot.x >= engine.arena.width * 0.5)) ??
       engine.seesaws[0];
     if (!preferredSeesaw || preferredSeesaw.cooldown > 0.3) return null;
 
-    // Deterministic role tie-breaker: closest teammate to launch pad rides; others slam!
-    const myLaunchD = dist(me.pos, preferredSeesaw.launchPos);
+    const lookoutHasCan = readyCanopyCans.some((c) => dist(c.pos, preferredSeesaw.config.launchTarget) < 160);
+    const lookoutHasSprings = engine.darts.some(
+      (d) =>
+        d.alive &&
+        d.grounded &&
+        d.collectible &&
+        d.z >= canopyThreshold &&
+        dist(d.pos, preferredSeesaw.config.launchTarget) < 160
+    );
+    if (!lookoutHasCan && !lookoutHasSprings) return null;
+
+    // Require a teammate close enough to the slam stump so the launch executes swiftly (~1-1.5s)
+    const nearestSlammerDist = Math.min(
+      ...groundAllies.map((a) => dist(a.pos, preferredSeesaw.config.slamPlatformPos))
+    );
+    if (nearestSlammerDist > 360) return null;
+
+    // Score each ground teammate to pick the BEST rider (prioritize hurt/low-energy cat for unstealable 40 HP heal,
+    // or a low-ammo ranged cat when canopy springs are stocked!)
+    const riderScore = (cat: PlayerState): number => {
+      const hpF = cat.hp / Math.max(1, cat.maxHp);
+      const enF = cat.energy / Math.max(1, cat.maxEnergy);
+      let score = 0;
+      if (lookoutHasCan) {
+        if (hpF < 0.72) score += (0.72 - hpF) * 140;
+        if (enF < 0.62) score += (0.62 - enF) * 90;
+      }
+      if (lookoutHasSprings && cat.springs <= 1) {
+        const rangedBonus = cat.breed === 'hana' || cat.breed === 'didi' || cat.breed === 'milky' ? 36 : 18;
+        score += rangedBonus;
+      }
+      score -= dist(cat.pos, preferredSeesaw.launchPos) * 0.08;
+      return score;
+    };
+
+    const myScore = riderScore(me);
+    // Require meaningful value (don't abandon an active full-HP brawl for nothing!)
+    if (myScore < 12) return null;
     const betterRiderExists = groundAllies.some((a) => {
-      const ad = dist(a.pos, preferredSeesaw.launchPos);
-      return ad < myLaunchD - 14 || (Math.abs(ad - myLaunchD) <= 14 && a.id < me.id);
+      const sA = riderScore(a);
+      return sA > myScore + 2 || (Math.abs(sA - myScore) <= 2 && a.id < me.id);
     });
     if (betterRiderExists) return null;
+
+    const myLaunchD = dist(me.pos, preferredSeesaw.launchPos);
+    if (myLaunchD > 340) return null;
 
     if (myLaunchD <= 24) {
       // Stand poised on the Launch End waiting for our teammate to drop-slam the Hammer End!

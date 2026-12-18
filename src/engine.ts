@@ -480,7 +480,7 @@ export const MAX_ENERGY = 100;
 /** Energy fraction below which low-energy stat penalties, passive skill slowdown, and the overhead energy bar kick in. */
 export const ENERGY_PENALTY_START_FRAC = 0.7;
 /** Toy Springs each cat starts a round carrying */
-export const SPRING_START_COUNT = 3;
+export const SPRING_START_COUNT = 1;
 /** Maximum Toy Springs a cat can carry at once */
 export const SPRING_MAX_CARRY = 3;
 const SPRING_PICKUP_EXTRA_REACH = 14;
@@ -615,9 +615,9 @@ const ALLY_GROOM_HALF_ANGLE = (65 * Math.PI) / 180;
 /** Max vertical elevation difference (px) allowed when licking a teammate */
 const ALLY_GROOM_MAX_Z_DIFF = 38;
 /** Seconds of uninterrupted licking required to revive a downed teammate in 2v2 (team size <= 2) */
-export const REVIVE_DURATION_2V2 = 6;
+export const REVIVE_DURATION_2V2 = 4;
 /** Seconds of uninterrupted licking required to revive a downed teammate in 3v3+ (team size >= 3) */
-export const REVIVE_DURATION_LARGE = 8;
+export const REVIVE_DURATION_LARGE = 6;
 /** Max center-to-center distance (px) to auto-start licking a downed teammate */
 export const REVIVE_TRIGGER_RANGE = 82;
 /** Slightly wider break distance (px) while already reviving a downed teammate */
@@ -1732,6 +1732,9 @@ export class GameEngine {
         this.trySpawnPushableProp();
       }
     }
+    if (this.arena.treehouse) {
+      this.spawnInitialTreehouseSprings();
+    }
     if (!silent && !this.paused) {
       if (this.roundIntroEnabled) {
         this.startRoundIntro();
@@ -2493,14 +2496,15 @@ export class GameEngine {
         }
       }
 
-      // Soft collision with intact floor mystery boxes (cats can walk around or jump over them;
-      // Momo cruising on his Roomba smashes right through them!)
-      if (p.z < 24) {
+      // Soft collision with intact mystery boxes (ground or elevated Treehouse canopy!)
+      // Momo cruising on his Roomba smashes right through them!
+      {
         const roombaCruising =
           p.skillActive === 'roomba-ride' &&
           !isPlantedNow(p) &&
           Math.hypot(p.vel.x, p.vel.y) >= ROOMBA_RIDE.bumpMinSpeed;
         for (const box of [...this.boxes]) {
+          if (Math.abs(p.z - (box.z ?? 0)) > 36) continue;
           const bdx = p.pos.x - box.pos.x;
           const bdy = p.pos.y - box.pos.y;
           const minDist = p.radius + box.radius;
@@ -2540,6 +2544,79 @@ export class GameEngine {
             this.spawnBurstParticles(seesaw.launchPos, '#ffe885', 10, 160, 20);
             for (const r of riders) {
               this.spawnBurstParticles(r.pos, '#fff7cc', 8, 140, 16);
+            }
+            // Teamwork launch payoff: knockback shockwave around the Hammer End + brief Nine Lives Shield for grounded teammates!
+            const launchedAlly = riders.some((r) => !this.areEnemies(slammer, r));
+            if (launchedAlly) {
+              const launchedIds = new Set(riders.map((r) => r.id));
+              const center = { x: seesaw.hammerPos.x, y: seesaw.hammerPos.y };
+              const radius = TREEHOUSE.slamWaveRadius;
+              let waveHit = false;
+              for (const target of this.players) {
+                if (
+                  target.hp <= 0 ||
+                  !this.areEnemies(slammer, target) ||
+                  launchedIds.has(target.id) ||
+                  target.tunnelState ||
+                  target.jumpPhase === 'airborne' ||
+                  target.z > 75
+                ) {
+                  continue;
+                }
+                const dx = target.pos.x - center.x;
+                const dy = target.pos.y - center.y;
+                const d = Math.hypot(dx, dy);
+                if (d - target.radius > radius) continue;
+                if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(center, target.pos, obs))) continue;
+                waveHit = true;
+                const dirX = d > 1 ? dx / d : Math.cos(seesaw.config.angle);
+                const dirY = d > 1 ? dy / d : Math.sin(seesaw.config.angle);
+                const falloff = 1 - 0.35 * Math.min(1, d / radius);
+                const kb = TREEHOUSE.slamWaveKnockback * falloff;
+                target.knockbackVel.x += dirX * kb;
+                target.knockbackVel.y += dirY * kb;
+                target.hitstunTimer = Math.max(target.hitstunTimer, TREEHOUSE.slamWaveHitstun);
+                target.knockbackLockTimer = Math.max(target.knockbackLockTimer, 0.28);
+                target.isEating = false;
+                target.isHealing = false;
+                if (target.reviveTargetId !== null) this.interruptRevive(target, true);
+                this.spawnBurstParticles(target.pos, '#ffe082', 8, 150, target.z + 12);
+              }
+              for (const clone of this.shadowClones) {
+                if (!clone.alive || !this.areEnemyIds(slammer.id, clone.ownerId)) continue;
+                const c = clone.state;
+                if (c.z > 75) continue;
+                const dx = c.pos.x - center.x;
+                const dy = c.pos.y - center.y;
+                const d = Math.hypot(dx, dy);
+                if (d - c.radius > radius) continue;
+                waveHit = true;
+                const dirX = d > 1 ? dx / d : Math.cos(seesaw.config.angle);
+                const dirY = d > 1 ? dy / d : Math.sin(seesaw.config.angle);
+                const falloff = 1 - 0.35 * Math.min(1, d / radius);
+                c.knockbackVel.x += dirX * TREEHOUSE.slamWaveKnockback * falloff;
+                c.knockbackVel.y += dirY * TREEHOUSE.slamWaveKnockback * falloff;
+                c.hitstunTimer = Math.max(c.hitstunTimer, TREEHOUSE.slamWaveHitstun);
+              }
+              this.slamWaves.push({
+                id: this.nextEntityId++,
+                ownerId: slammer.id,
+                pos: center,
+                z: 8,
+                angle: seesaw.config.angle,
+                radius,
+                timer: 0,
+                duration: 0.65,
+                hit: waveHit,
+              });
+              for (const ally of this.players) {
+                if (ally.hp <= 0 || this.areEnemies(slammer, ally)) continue;
+                if (launchedIds.has(ally.id) || ally.z >= 90) continue;
+                this.grantTomeBuff(ally.id, 'nine-lives', {
+                  durationOverride: TREEHOUSE.slamShieldDuration,
+                  silent: ally.id !== slammer.id,
+                });
+              }
             }
           } else {
             this.spawnBurstParticles(seesaw.hammerPos, '#d8a463', 5, 95, 8);
@@ -3312,7 +3389,7 @@ export class GameEngine {
     const casting = skill.casting;
 
     // Hold Paw = lick: eat a nearby treat / feeder bowl, otherwise groom-heal with a Healing Pack.
-    // Walking near a downed teammate automatically licks to revive them over 10 seconds!
+    // Walking near a downed teammate automatically licks to revive them (4s in 2v2, 6s in 3v3+)!
     const meleeRecovering = p.meleePhase === 'recover';
     let isHealing = false;
     let isReviving = false;
@@ -3495,10 +3572,13 @@ export class GameEngine {
       }
     }
     // A valid jump takes priority. Only a committed Dash can cancel a spring hold.
+    // Never allow mid-catapult Dash on Treehouse seesaws (would overshoot past the treehouse deck!).
+    const inSeesawCatapult = p.jumpPhase === 'airborne' && (p.treehouse?.catapultTimer ?? 0) > 0;
     const dash =
       !jumpTarget &&
       !locked &&
       !eatingTarget &&
+      !inSeesawCatapult &&
       this.config.dashEnabled &&
       frame.dashPressed &&
       p.dashCooldownTimer <= 0 &&
@@ -5800,7 +5880,12 @@ export class GameEngine {
       const steerAway =
         frame.directMoveVector &&
         (frame.directMoveVector.x * toCanX + frame.directMoveVector.y * toCanY) / toCanDist < 0.25;
-      const needsFood = p.energy < p.maxEnergy - 0.1;
+      const canScale = this.arena.treehouse ? TREEHOUSE.canFoodScale : 1;
+      const totalEnergy = CAN_EAT_ENERGY * canScale;
+      const totalHp = this.arena.treehouse ? TREEHOUSE.canMaxHpHeal : 0;
+      const needsEnergy = p.energy < p.maxEnergy - 0.1;
+      const needsHp = totalHp > 0 && p.hp < p.maxHp - 0.1;
+      const needsFood = needsEnergy || needsHp;
       if (!steerAway && needsFood) {
         if (meleeInputActive) p.eatHoldGraceTimer = 0.2;
         p.isEating = true;
@@ -5809,13 +5894,18 @@ export class GameEngine {
         p.eatingFeeder = false;
         p.eatPhase += dt * 4.4;
 
-        const canScale = this.arena.treehouse ? TREEHOUSE.canFoodScale : 1;
-        const totalEnergy = CAN_EAT_ENERGY * canScale;
-        const energyRoomFrac = Math.max(0, p.maxEnergy - p.energy) / Math.max(1, totalEnergy);
-        const frac = Math.min(openCan.foodAmount, dt / (CAN_EAT_DURATION * canScale), energyRoomFrac);
+        const energyRoomFrac = needsEnergy ? Math.max(0, p.maxEnergy - p.energy) / Math.max(1, totalEnergy) : 0;
+        const hpRoomFrac = needsHp ? Math.max(0, p.maxHp - p.hp) / Math.max(1, totalHp) : 0;
+        const roomFrac = Math.max(energyRoomFrac, hpRoomFrac);
+        const frac = Math.min(openCan.foodAmount, dt / (CAN_EAT_DURATION * canScale), roomFrac);
         openCan.foodAmount = Math.max(0, openCan.foodAmount - frac);
         openCan.age = Math.max(0, openCan.age - dt * 0.6); // stays fresh while being eaten
-        p.energy = Math.min(p.maxEnergy, p.energy + frac * totalEnergy);
+        if (needsEnergy) {
+          p.energy = Math.min(p.maxEnergy, p.energy + frac * totalEnergy);
+        }
+        if (needsHp) {
+          p.hp = Math.min(p.maxHp, p.hp + frac * totalHp);
+        }
 
         if (p.eatLickSoundTimer <= 0) {
           p.eatLickSoundTimer = 0.24;
@@ -5831,7 +5921,7 @@ export class GameEngine {
             z: openCan.z + 8,
             vel: { x: (this.rand() - 0.5) * 44, y: (this.rand() - 0.5) * 44 },
             radius: 2.7 + this.rand() * 1.6,
-            color: this.rand() < 0.5 ? '#ff9f89' : '#ffe082',
+            color: needsHp && this.rand() < 0.45 ? '#7ef0a8' : this.rand() < 0.5 ? '#ff9f89' : '#ffe082',
             alpha: 0.88,
             timer: 0,
             duration: 0.28,
@@ -6210,7 +6300,16 @@ export class GameEngine {
     const chargeMult = precision ? throwChargeRangeMult(charge) : 1;
     const range = this.config.dartRange * itemRangeMult(kind) * chargeMult * getElevationRangeMult(p.z);
     const impactRadius = kind === 'can' ? 48 : itemImpactRadius(kind);
-    const aim = this.springLaunchAim(p, precision, range, baseAngle, false, 0, false, kind === 'can');
+    const aim = this.springLaunchAim(
+      p,
+      precision,
+      range,
+      baseAngle,
+      false,
+      0,
+      false,
+      kind === 'can' && this.config.canLobToAllyEnabled
+    );
     if (aim.targetZ !== null) {
       const offset = baseAngle + aim.delta - aim.angle;
       const along = aim.distance * Math.cos(offset);
@@ -6222,20 +6321,24 @@ export class GameEngine {
     }
     // No target: anything lobbed from a high perch (can, plate, bowl, pillow) arcs down onto whatever
     // is below the end of the throw (and stays inside the arena) instead of sailing flat at perch
-    // height and then falling far past its range.
+    // height and then falling far past its range. Cat Cans are also clamped inside arena bounds on
+    // ground throws so open-edge arenas never waste a tossed can out of bounds.
     let targetDistance = range;
     let targetHeight = p.z;
-    if (p.z > 20) {
+    if (p.z > 20 || kind === 'can') {
       const dirX = Math.cos(aim.angle);
       const dirY = Math.sin(aim.angle);
       const margin = WALL_THICKNESS + 30;
       const edgeX = dirX > 1e-6 ? (this.arena.width - margin - p.pos.x) / dirX : dirX < -1e-6 ? (margin - p.pos.x) / dirX : Infinity;
       const edgeY = dirY > 1e-6 ? (this.arena.height - margin - p.pos.y) / dirY : dirY < -1e-6 ? (margin - p.pos.y) / dirY : Infinity;
-      targetDistance = Math.max(40, Math.min(range, edgeX, edgeY));
-      const landing = { x: p.pos.x + dirX * targetDistance, y: p.pos.y + dirY * targetDistance };
-      const ground = getJumpableSurfaceAt(this.arena, landing, 0, p.z + 6);
-      // launchItem aims 27 above targetHeight (cat-body height); with no cat there, aim at the floor itself.
-      if (ground < p.z - 10) targetHeight = ground - 20;
+      const maxInside = Math.max(0, Math.min(range, edgeX, edgeY));
+      targetDistance = maxInside > 0 ? Math.max(Math.min(40, maxInside), maxInside) : 0;
+      if (p.z > 20) {
+        const landing = { x: p.pos.x + dirX * targetDistance, y: p.pos.y + dirY * targetDistance };
+        const ground = getJumpableSurfaceAt(this.arena, landing, 0, p.z + 6);
+        // launchItem aims 27 above targetHeight (cat-body height); with no cat there, aim at the floor itself.
+        if (ground < p.z - 10) targetHeight = ground - 20;
+      }
     }
     return { angle: aim.angle, range, targetHeight, targetDistance };
   }
@@ -6425,7 +6528,7 @@ export class GameEngine {
             directHitPlayers.add(target.id);
             this.damagePlayer(target, damage, dx, dy, cause, owner);
             if (isCan) {
-              target.hitstunTimer = Math.max(target.hitstunTimer, 0.34);
+              target.hitstunTimer = Math.max(target.hitstunTimer, 0.48);
             }
           }
           return true;
@@ -6443,31 +6546,36 @@ export class GameEngine {
       } else if (isCan) {
         const bonkedEnemy = impact === 'cat' && (directHitPlayers.size > 0 || directHitClones.size > 0);
         if (bonkedEnemy) {
+          // Direct hit on an enemy bursts the can on impact (heavy bonk + stun) and destroys it so rivals never get a free meal!
           this.sounds.onCanBonk?.(this.soundAt(item.pos));
-          this.spawnBurstParticles(item.pos, '#ffd166', 14, 175, item.z + 10);
-          this.spawnBurstParticles(item.pos, '#ff7b6b', 8, 130, item.z + 12);
-        }
-        if (impact === 'wall') {
-          item.pos.x -= Math.cos(item.angle) * 14;
-          item.pos.y -= Math.sin(item.angle) * 14;
-        }
-        // Keep the popped can cleanly outside solid walls so every cat can walk up and eat it!
-        const zeroVel: Vec2 = { x: 0, y: 0 };
-        for (const obs of this.arena.obstacles) {
-          if (!obs.jumpable) resolveCircleRectCollision(item.pos, zeroVel, 14, obs);
-        }
-        item.z = getJumpableSurfaceAt(this.arena, item.pos, 0, item.z + 12);
-        if (!outsideArena(this.arena, item.pos) && item.foodAmount > 0.12) {
-          item.state = 'opened';
-          item.groundBurst = false;
-          if (!bonkedEnemy) {
-            this.sounds.onCanPopOpen?.(this.soundAt(item.pos));
-          }
-          this.spawnBurstParticles(item.pos, '#ffad96', 9, 105, item.z + 6);
-          this.spawnBurstParticles(item.pos, '#ffe680', 6, 85, item.z + 8);
-        } else {
+          this.spawnBurstParticles(item.pos, '#ffd166', 16, 190, item.z + 10);
+          this.spawnBurstParticles(item.pos, '#ff7b6b', 12, 155, item.z + 12);
           item.state = 'broken';
-          this.sounds.onSpringBounce?.(this.soundAt(item.pos));
+          item.foodAmount = 0;
+        } else {
+          if (impact === 'wall') {
+            item.pos.x -= Math.cos(item.angle) * 14;
+            item.pos.y -= Math.sin(item.angle) * 14;
+          }
+          // Keep any delivered/landed can safely inside arena bounds & outside solid walls so cats can always eat it!
+          const inset = WALL_THICKNESS + 20;
+          item.pos.x = Math.max(inset, Math.min(this.arena.width - inset, item.pos.x));
+          item.pos.y = Math.max(inset, Math.min(this.arena.height - inset, item.pos.y));
+          const zeroVel: Vec2 = { x: 0, y: 0 };
+          for (const obs of this.arena.obstacles) {
+            if (!obs.jumpable) resolveCircleRectCollision(item.pos, zeroVel, 14, obs);
+          }
+          item.z = getJumpableSurfaceAt(this.arena, item.pos, 0, item.z + 12);
+          if (!outsideArena(this.arena, item.pos) && item.foodAmount > 0.12) {
+            item.state = 'opened';
+            item.groundBurst = false;
+            this.sounds.onCanPopOpen?.(this.soundAt(item.pos));
+            this.spawnBurstParticles(item.pos, '#ffad96', 9, 105, item.z + 6);
+            this.spawnBurstParticles(item.pos, '#ffe680', 6, 85, item.z + 8);
+          } else {
+            item.state = 'broken';
+            this.sounds.onSpringBounce?.(this.soundAt(item.pos));
+          }
         }
       } else if (pillow) {
         // Option A: pillow bursts feathers + wide knockback whump, then stays where it landed for anyone to grab!
@@ -6870,10 +6978,10 @@ export class GameEngine {
         }
       }
 
-      // Break floor mystery boxes on melee swipe
+      // Break mystery boxes on melee swipe (both ground and elevated canopy boxes!)
       const brokenBoxes: BreakableBoxEntity[] = [];
       for (const box of this.boxes) {
-        if (attacker.z > 48) continue;
+        if (Math.abs(attacker.z - (box.z ?? 0)) > 48) continue;
         const bdx = box.pos.x - attacker.pos.x;
         const bdy = box.pos.y - attacker.pos.y;
         const bdist = Math.hypot(bdx, bdy);
@@ -7324,20 +7432,23 @@ export class GameEngine {
     ) {
       const secondaryCone = Math.min(aim.cone, (14 * Math.PI) / 180);
       let bestTargetPos: Vec2 | null = null;
+      let bestTargetZ = 0;
       let bestAng = secondaryCone;
       let bestDist = Infinity;
       for (const item of [...this.bombs, ...this.boxes]) {
+        const itemZ = 'z' in item && typeof item.z === 'number' ? item.z : 0;
         const bdx = item.pos.x - attacker.pos.x;
         const bdy = item.pos.y - attacker.pos.y;
         const bDist = Math.hypot(bdx, bdy);
         if (bDist <= 8 || bDist > range) continue;
-        if (!this.hasClearSpringLOS(attacker.pos, item.pos)) continue;
+        if (!this.hasClearSpringLOS(attacker.pos, item.pos, Math.max(attacker.z, itemZ))) continue;
         const bAng = Math.atan2(bdy, bdx);
         const diff = Math.abs(normalizeAngle(bAng - heading));
         if (diff <= bestAng && (diff < bestAng - 0.02 || bDist < bestDist)) {
           bestAng = diff;
           bestDist = bDist;
           bestTargetPos = item.pos;
+          bestTargetZ = itemZ;
         }
       }
       if (bestTargetPos) {
@@ -7345,7 +7456,7 @@ export class GameEngine {
           bestTargetPos.y - attacker.pos.y,
           bestTargetPos.x - attacker.pos.x
         );
-        lockedTargetZ = SPRING_CRUISE_HEIGHT;
+        lockedTargetZ = bestTargetZ + SPRING_CRUISE_HEIGHT;
         elevationDist = Math.max(24, bestDist - spawnOffset);
         hasLockedTarget = true;
       }
@@ -10219,7 +10330,7 @@ export class GameEngine {
       );
     }
 
-    // Chain-detonate nearby water balloons & smash nearby floor mystery boxes!
+    // Chain-detonate nearby water balloons & smash nearby mystery boxes at matching elevation!
     if (dart.z <= 58) {
       const blastBombs = this.bombs.filter(
         (b) => Math.hypot(b.pos.x - blastPos.x, b.pos.y - blastPos.y) <= r + b.radius
@@ -10227,12 +10338,14 @@ export class GameEngine {
       for (const b of blastBombs) {
         this.detonateBombById(b.id);
       }
-      const blastBoxes = this.boxes.filter(
-        (box) => Math.hypot(box.pos.x - blastPos.x, box.pos.y - blastPos.y) <= r + box.radius
-      );
-      for (const box of blastBoxes) {
-        this.breakBox(box, owner);
-      }
+    }
+    const blastBoxes = this.boxes.filter(
+      (box) =>
+        Math.abs(dart.z - (box.z ?? 0)) <= 58 &&
+        Math.hypot(box.pos.x - blastPos.x, box.pos.y - blastPos.y) <= r + box.radius
+    );
+    for (const box of blastBoxes) {
+      this.breakBox(box, owner);
     }
   }
 
@@ -10682,29 +10795,30 @@ export class GameEngine {
             }
             break;
           }
+        }
 
-          // Hit a breakable floor mystery box? Smash it open and drop the spring nearby
-          const hitBox = this.boxes.find(
-            (box) =>
-              Math.hypot(box.pos.x - dart.pos.x, box.pos.y - dart.pos.y) <=
+        // Hit a breakable mystery box (ground or elevated canopy)? Smash it open and drop the spring nearby
+        const hitBox = this.boxes.find(
+          (box) =>
+            Math.abs(dart.z - (box.z ?? 0)) <= 42 &&
+            Math.hypot(box.pos.x - dart.pos.x, box.pos.y - dart.pos.y) <=
               box.radius + dart.radius + 4
-          );
-          if (hitBox) {
-            if (dart.megaShot) {
-              dart.alive = false;
-              this.breakBox(hitBox, this.players[dart.ownerId]);
-              this.detonateMegaShot(dart);
-            } else {
-              const bounceAng = dart.angle + Math.PI + (this.rand() - 0.5) * 0.9;
-              this.dropSpringToFloor(dart, bounceAng, 135);
-              if (dart.snowball) {
-                this.spawnBurstParticles(dart.pos, '#ffffff', 11, 145, dart.z);
-                this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
-              }
-              this.breakBox(hitBox, this.players[dart.ownerId]);
+        );
+        if (hitBox) {
+          if (dart.megaShot) {
+            dart.alive = false;
+            this.breakBox(hitBox, this.players[dart.ownerId]);
+            this.detonateMegaShot(dart);
+          } else {
+            const bounceAng = dart.angle + Math.PI + (this.rand() - 0.5) * 0.9;
+            this.dropSpringToFloor(dart, bounceAng, 135);
+            if (dart.snowball) {
+              this.spawnBurstParticles(dart.pos, '#ffffff', 11, 145, dart.z);
+              this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
             }
-            break;
+            this.breakBox(hitBox, this.players[dart.ownerId]);
           }
+          break;
         }
       }
     }
@@ -10719,16 +10833,206 @@ export class GameEngine {
       const floorSprings = this.darts.filter((d) => d.grounded && d.collectible).length;
       const carriedSprings = this.players.reduce((sum, p) => sum + (p.hp > 0 ? p.springs : 0), 0);
       const totalSprings = carriedSprings + this.darts.filter((d) => d.collectible).length;
-      const maxFloor = Math.max(MAX_FLOOR_SPRINGS, Math.ceil(this.players.length * 1.1));
-      const maxTotal = Math.max(MAX_TOTAL_SPRINGS_IN_ARENA, this.players.length * 2 + 2);
+      const extraTreehouseCap = this.arena.treehouse ? 6 : 0;
+      const maxFloor = Math.max(MAX_FLOOR_SPRINGS, Math.ceil(this.players.length * 1.1)) + extraTreehouseCap;
+      const maxTotal = Math.max(MAX_TOTAL_SPRINGS_IN_ARENA, this.players.length * 2 + 2) + extraTreehouseCap;
       if (
         floorSprings < maxFloor &&
         totalSprings < maxTotal &&
         this.rand() < SPRING_SPAWN_CHANCE
       ) {
-        this.trySpawnFloorSpring();
+        const canopyZ = this.arena.treehouse?.canopyZ ?? 0;
+        const canopySprings = canopyZ > 0
+          ? this.darts.filter((d) => d.grounded && d.collectible && d.z >= canopyZ - 20).length
+          : 0;
+        if (canopyZ > 0 && canopySprings < 4 && this.rand() < 0.5) {
+          this.trySpawnCanopySpring();
+        } else {
+          this.trySpawnFloorSpring();
+        }
       }
     }
+  }
+
+  /**
+   * Treehouse Park starts cats with 1 Toy Spring, scatters 6 symmetric springs on the meadow floor,
+   * and stocks 6 high-ground springs on the canopy lookouts (2 West, 2 East, 1 North, 1 South)
+   * so cats catapulted onto the treehouse immediately gain elevated ranged firepower.
+   */
+  private spawnInitialTreehouseSprings(): void {
+    const w = this.arena.width;
+    const h = this.arena.height;
+    const cx = w * 0.5;
+    const large = this.arena.size === 'large';
+    const spawnSpringAt = (pos: Vec2, z: number, idx: number) => {
+      const ownerId: PlayerId = idx % Math.max(1, this.players.length);
+      this.darts.push({
+        id: this.nextEntityId++,
+        ownerId,
+        color: this.players[ownerId]?.color ?? '#ffe89a',
+        pos: { x: pos.x, y: pos.y },
+        z,
+        vz: 0,
+        targetZ: z,
+        elevationDist: 0,
+        vel: { x: 0, y: 0 },
+        angle: (idx * Math.PI) / 3,
+        precision: false,
+        charge: 0,
+        homingTurnedRad: 0,
+        distanceTraveled: 0,
+        maxRange: this.config.dartRange,
+        damage: this.config.dartDamage,
+        radius: DART_RADIUS,
+        bouncesLeft: 0,
+        hasBounced: false,
+        sinceBounce: 99,
+        stuckTimer: SPRING_FLOP_TIME,
+        grounded: true,
+        collectible: true,
+        pickupDelay: 0,
+        groundAge: 0,
+        scatterVel: { x: 0, y: 0 },
+        alive: true,
+      });
+    };
+
+    const groundSpots: Vec2[] = large
+      ? [
+          { x: 230, y: 290 },
+          { x: w - 230, y: 290 },
+          { x: 230, y: h - 220 },
+          { x: w - 230, y: h - 220 },
+          { x: cx, y: 305 },
+          { x: cx, y: h - 225 },
+        ]
+      : [
+          { x: 175, y: 220 },
+          { x: w - 175, y: 220 },
+          { x: 175, y: h - 165 },
+          { x: w - 175, y: h - 165 },
+          { x: cx, y: 232 },
+          { x: cx, y: h - 175 },
+        ];
+    let springIdx = 0;
+    for (const pos of groundSpots) {
+      if (outsideArena(this.arena, pos, 24)) continue;
+      if (this.arena.obstacles.some((obs) => !obs.passUnder && circleIntersectsRect(pos, DART_RADIUS + 12, obs))) {
+        continue;
+      }
+      spawnSpringAt(pos, 0, springIdx++);
+    }
+
+    // High-ground canopy springs on the 4 main treehouse decks (2 on each seesaw lookout, 1 North, 1 South)
+    const canopySpecs: Array<{ prop: string; dx: number; dy: number }> = [
+      { prop: 'treehouse-west', dx: 18, dy: -38 },
+      { prop: 'treehouse-west', dx: 18, dy: 38 },
+      { prop: 'treehouse-east', dx: -18, dy: -38 },
+      { prop: 'treehouse-east', dx: -18, dy: 38 },
+      { prop: 'treehouse-north', dx: 0, dy: -26 },
+      { prop: 'treehouse-south', dx: 0, dy: -20 },
+    ];
+    for (const spec of canopySpecs) {
+      const deck = this.arena.obstacles.find((o) => o.prop === spec.prop);
+      if (!deck || deck.surfaceHeight === undefined) continue;
+      const pos = {
+        x: deck.x + deck.w * 0.5 + spec.dx,
+        y: deck.y + deck.h * 0.5 + spec.dy,
+      };
+      spawnSpringAt(pos, deck.surfaceHeight, springIdx++);
+    }
+
+    // Randomized symmetric mid-arc treats on the 4 elliptical perches (NW/NE/SW/SE):
+    // 2 opposite perches get elevated Mystery Blind Boxes; the other 2 opposite perches get Toy Springs!
+    const flipArc = this.rand() < 0.5;
+    const boxPerches = flipArc
+      ? ['treehouse-corner-nw', 'treehouse-corner-se']
+      : ['treehouse-corner-ne', 'treehouse-corner-sw'];
+    const springPerches = flipArc
+      ? ['treehouse-corner-ne', 'treehouse-corner-sw']
+      : ['treehouse-corner-nw', 'treehouse-corner-se'];
+
+    for (const propName of springPerches) {
+      const perch = this.arena.obstacles.find((o) => o.prop === propName);
+      if (!perch || perch.surfaceHeight === undefined) continue;
+      spawnSpringAt({ x: perch.x + perch.w * 0.5, y: perch.y + perch.h * 0.5 }, perch.surfaceHeight, springIdx++);
+    }
+    if (this.config.maxBreakableBoxes > 0) {
+      for (const propName of boxPerches) {
+        const perch = this.arena.obstacles.find((o) => o.prop === propName);
+        if (!perch || perch.surfaceHeight === undefined) continue;
+        this.boxes.push({
+          id: this.nextEntityId++,
+          pos: { x: perch.x + perch.w * 0.5, y: perch.y + perch.h * 0.5 },
+          z: perch.surfaceHeight,
+          radius: BOX_RADIUS,
+          angle: (this.rand() - 0.5) * 0.6,
+          spawnAnimTimer: 0.3,
+          pulsePhase: this.rand() * Math.PI * 2,
+        });
+      }
+    }
+  }
+
+  private trySpawnCanopySpring(): DartProjectile | null {
+    const decks = this.arena.obstacles.filter((o) =>
+      o.prop === 'treehouse-west' ||
+      o.prop === 'treehouse-east' ||
+      o.prop === 'treehouse-north' ||
+      o.prop === 'treehouse-south' ||
+      o.prop === 'treehouse-corner-nw' ||
+      o.prop === 'treehouse-corner-ne' ||
+      o.prop === 'treehouse-corner-sw' ||
+      o.prop === 'treehouse-corner-se'
+    );
+    if (decks.length === 0) return null;
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const deck = decks[Math.floor(this.rand() * decks.length)];
+      if (deck.surfaceHeight === undefined) continue;
+      const inset = 24;
+      const candidate: Vec2 = {
+        x: deck.x + inset + this.rand() * Math.max(4, deck.w - inset * 2),
+        y: deck.y + inset + this.rand() * Math.max(4, deck.h - inset * 2),
+      };
+      if (this.darts.some((d) => d.grounded && Math.abs(d.z - deck.surfaceHeight!) < 20 && Math.hypot(d.pos.x - candidate.x, d.pos.y - candidate.y) < 52)) {
+        continue;
+      }
+      const ownerId: PlayerId = Math.floor(this.rand() * this.players.length);
+      const spring: DartProjectile = {
+        id: this.nextEntityId++,
+        ownerId,
+        color: this.players[ownerId].color,
+        pos: candidate,
+        z: deck.surfaceHeight + 12,
+        vz: 110,
+        targetZ: deck.surfaceHeight,
+        elevationDist: 0,
+        vel: { x: 0, y: 0 },
+        angle: this.rand() * Math.PI * 2,
+        precision: false,
+        charge: 0,
+        homingTurnedRad: 0,
+        distanceTraveled: 0,
+        maxRange: this.config.dartRange,
+        damage: this.config.dartDamage,
+        radius: DART_RADIUS,
+        bouncesLeft: 0,
+        hasBounced: false,
+        sinceBounce: 99,
+        stuckTimer: SPRING_FLOP_TIME,
+        grounded: true,
+        collectible: true,
+        pickupDelay: 0.25,
+        groundAge: 0,
+        scatterVel: { x: 0, y: 0 },
+        alive: true,
+      };
+      this.darts.push(spring);
+      this.spawnBurstParticles(candidate, '#ffe89a', 7, 110, deck.surfaceHeight + 12);
+      this.sounds.onSpringFlop?.(this.soundAt(candidate));
+      return spring;
+    }
+    return null;
   }
 
   private trySpawnFloorSpring(): DartProjectile | null {
@@ -11067,6 +11371,8 @@ export class GameEngine {
   }
 
   private restockTreats(initial: boolean): void {
+    // Treehouse Park removes ground Cat Grass so canopy Cat Cans are the sole food/healing prize!
+    if (this.arena.treehouse) return;
     const base = Math.round(this.config.maxTreats);
     if (base <= 0) return;
     const refill = Math.floor(this.extraFoodPlayers() / 2);
@@ -11266,7 +11572,9 @@ export class GameEngine {
         : 0
       : this.arena.waterpark
         ? Math.min(rawMax, this.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall)
-        : rawMax;
+        : this.arena.treehouse && rawMax > 0
+          ? rawMax + 2
+          : rawMax;
     if (maxBoxes > 0) {
       this.boxSpawnTimer -= dt;
       if (this.boxSpawnTimer <= 0) {
@@ -11279,7 +11587,14 @@ export class GameEngine {
               : this.config.boxSpawnInterval
         );
         if (this.boxes.length < maxBoxes) {
-          this.trySpawnBreakableBox();
+          const canopyBoxes = this.arena.treehouse
+            ? this.boxes.filter((b) => (b.z ?? 0) >= this.arena.treehouse!.canopyZ - 20).length
+            : 0;
+          if (this.arena.treehouse && canopyBoxes < 2 && this.rand() < 0.55) {
+            this.trySpawnCanopyBox();
+          } else {
+            this.trySpawnBreakableBox();
+          }
         }
       }
     }
@@ -11288,6 +11603,44 @@ export class GameEngine {
       box.spawnAnimTimer = Math.max(0, box.spawnAnimTimer - dt);
       box.pulsePhase += dt * 2.8;
     }
+  }
+
+  /** Spawns an elevated Mystery Blind Box on a free elliptical mid-arc canopy perch on Treehouse Park. */
+  private trySpawnCanopyBox(): BreakableBoxEntity | null {
+    const perches = this.arena.obstacles.filter(
+      (o) =>
+        o.prop === 'treehouse-corner-nw' ||
+        o.prop === 'treehouse-corner-ne' ||
+        o.prop === 'treehouse-corner-sw' ||
+        o.prop === 'treehouse-corner-se'
+    );
+    if (perches.length === 0) return null;
+    const free = perches.filter((perch) => {
+      const cx = perch.x + perch.w * 0.5;
+      const cy = perch.y + perch.h * 0.5;
+      const z = perch.surfaceHeight ?? 0;
+      const hasBox = this.boxes.some(
+        (b) => Math.abs((b.z ?? 0) - z) < 24 && Math.hypot(b.pos.x - cx, b.pos.y - cy) < 60
+      );
+      const hasCat = this.players.some(
+        (p) => p.hp > 0 && Math.abs(p.z - z) < 30 && Math.hypot(p.pos.x - cx, p.pos.y - cy) < 55
+      );
+      return !hasBox && !hasCat;
+    });
+    if (free.length === 0) return null;
+    const perch = free[Math.floor(this.rand() * free.length)];
+    const z = perch.surfaceHeight ?? 0;
+    const box: BreakableBoxEntity = {
+      id: this.nextEntityId++,
+      pos: { x: perch.x + perch.w * 0.5, y: perch.y + perch.h * 0.5 },
+      z,
+      radius: BOX_RADIUS,
+      angle: (this.rand() - 0.5) * 0.6,
+      spawnAnimTimer: 0.3,
+      pulsePhase: this.rand() * Math.PI * 2,
+    };
+    this.boxes.push(box);
+    return box;
   }
 
   private trySpawnBreakableBox(): BreakableBoxEntity | null {
@@ -11439,7 +11792,12 @@ export class GameEngine {
     this.boxes.splice(idx, 1);
 
     const tier = box.rewardTier ?? 1;
-    const zPos = this.arena.waterpark ? getWaterElevation(this.arena, box.pos, this.whirlpoolState) + 12 : 12;
+    const zPos =
+      box.z !== undefined
+        ? box.z + 12
+        : this.arena.waterpark
+          ? getWaterElevation(this.arena, box.pos, this.whirlpoolState) + 12
+          : 12;
 
     this.sounds.onBoxBreak?.(this.soundAt(box.pos, attacker));
     if (tier === 3) {

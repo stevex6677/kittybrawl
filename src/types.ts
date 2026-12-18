@@ -178,6 +178,8 @@ export interface GameConfig {
   feederPortionAmount: number;
   /** Maximum accumulated food capacity of the feeder bowl (1:1 Energy) */
   feederMaxFood: number;
+  /** Allows elevated Cat Can throws to auto-target lower teammates for sharing */
+  canLobToAllyEnabled: boolean;
 
   // Movement, Impulse & Ground Friction
   maxSpeed: number;
@@ -1195,6 +1197,8 @@ export type CatBuffKind = 'zoomies' | 'nine-lives' | 'healing-pack' | 'mega-shot
 export interface BreakableBoxEntity {
   id: number;
   pos: Vec2;
+  /** Optional surface elevation (world units) for elevated Treehouse canopy mystery boxes */
+  z?: number;
   radius: number;
   angle: number;
   spawnAnimTimer: number;

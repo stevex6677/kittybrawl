@@ -6,7 +6,12 @@ export type GameNumericKey = {
 }[keyof GameConfig];
 
 /** Boolean GameConfig fields exposed as checkboxes in Game Settings. */
-export type GameBooleanKey = 'brakeEnabled' | 'dashEnabled' | 'cameraDynamicEnabled' | 'skillsEnabled';
+export type GameBooleanKey =
+  | 'brakeEnabled'
+  | 'dashEnabled'
+  | 'cameraDynamicEnabled'
+  | 'skillsEnabled'
+  | 'canLobToAllyEnabled';
 
 export interface SliderSpec {
   key: GameNumericKey;
@@ -320,6 +325,11 @@ export const SETTING_SECTIONS: SettingSection[] = [
   },
   {
     title: 'Energy, Treat Sticks & Auto Feeder',
+    toggle: {
+      key: 'canLobToAllyEnabled',
+      label: 'Cat Can Auto-Lob to Lower Teammates',
+      dims: [],
+    },
     items: [
       {
         key: 'energyDrainMinutes',

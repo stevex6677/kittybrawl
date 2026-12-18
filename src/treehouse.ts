@@ -152,14 +152,26 @@ export const TREEHOUSE = {
   slamDwellDuration: 0.22,
   /** Max extra time (s) a cat standing on the downed Hammer End holds the plank down before spring-back nudges them off */
   hammerHoldMaxAge: 1.5,
-  /** Minimum takeoff height required to trigger the seesaw (must drop from the Tier-2 high stump platform!) */
+  /** Starting Toy Springs per cat on Treehouse Park (lowered from 3 to encourage map control & kiting) */
+  startSprings: 1,
+  /** Minimum takeoff height required to trigger the seesaw (must drop from the adjacent slam stump!) */
   highSlamMinStartZ: 52,
   /** Cooldown after impact */
   highSlamCooldown: 0.92,
+  /** Knockback shockwave radius (px) around Hammer End when launching a teammate */
+  slamWaveRadius: 230,
+  /** Peak knockback speed (px/s) applied to nearby enemies by a teamwork seesaw slam */
+  slamWaveKnockback: 520,
+  /** Brief stun (s) applied to enemies knocked back by the seesaw slam shockwave */
+  slamWaveHitstun: 0.38,
+  /** Temporary Nine Lives Shield duration (s) granted to grounded teammates upon launching a rider */
+  slamShieldDuration: 3.0,
   /** Catapult trajectory clearance */
   highApexClearance: 96,
   /** Richer shared Cat Can multiplier on Treehouse Park (encourages team sharing!) */
   canFoodScale: 1.32,
+  /** Maximum total HP restored by a full Treehouse Cat Can (shared across eaters alongside Energy) */
+  canMaxHpHeal: 40,
   /** Opened Cat Cans stay fresh slightly longer so teammates can gather and share */
   canOpenedLifetime: 20,
   /** Seconds to climb a vine ladder from the ground to the canopy (deliberately slow). */
@@ -202,8 +214,9 @@ function onCanopyAt(arena: ArenaMap, pos: Vec2, z: number, supportPad: number): 
 
 /**
  * Keyboard / controller move input for a cat walking toward the edge of a high Treehouse canopy
- * deck or bridge: slides it along the edge instead of stepping off, unless the player clearly
- * pushes straight off the edge (within `edgeLeaveAngleDeg` of the outward direction).
+ * deck, circular mid-arc perch, or angled sky bridge: slides it smoothly along the edge tangent
+ * instead of stepping off, unless the player clearly pushes straight off the edge (within
+ * `edgeLeaveAngleDeg` of the outward normal).
  * `supportPad` must match the engine's standing-support footprint pad.
  */
 export function canopyEdgeAssistMove(
@@ -223,21 +236,47 @@ export function canopyEdgeAssistMove(
   const supported = (dx: number, dy: number) =>
     onCanopyAt(arena, { x: pos.x + dx * look, y: pos.y + dy * look }, z, supportPad);
   if (supported(ux, uy)) return dir;
-  // Every canopy deck and bridge is axis-aligned, so test the edge on each axis separately.
-  const sx = Math.sign(ux);
-  const sy = Math.sign(uy);
-  const offX = sx !== 0 && !supported(sx, 0);
-  const offY = sy !== 0 && !supported(0, sy);
-  // Pushing (almost) straight off an edge: the player wants to hop down
-  const leaveCos = Math.cos((TREEHOUSE.edgeLeaveAngleDeg * Math.PI) / 180);
-  if ((offX && Math.abs(ux) >= leaveCos) || (offY && Math.abs(uy) >= leaveCos)) return dir;
-  if (!offX && !offY) {
-    // Only the diagonal step leaves (a corner notch): keep the stronger axis
-    return Math.abs(ux) >= Math.abs(uy) ? { x: sx * mag, y: 0 } : { x: 0, y: sy * mag };
+
+  // Check if the player is pushing almost straight off the edge: if both ±(90 - edgeLeaveAngleDeg)
+  // around the input are supported symmetrically while ±edgeLeaveAngleDeg is unsupported, it's a
+  // deliberate hop-down! More directly: estimate outward normal by averaging unsupported sample rays.
+  const baseAng = Math.atan2(uy, ux);
+  let outX = 0;
+  let outY = 0;
+  const SAMPLES = 16;
+  for (let i = 0; i < SAMPLES; i++) {
+    const a = (i / SAMPLES) * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    if (!supported(ca, sa)) {
+      outX += ca;
+      outY += sa;
+    }
   }
-  // Slide along the edge at full speed; stop at a corner where both ways lead off
-  if (!offX && Math.abs(ux) > 0.1) return { x: sx * mag, y: 0 };
-  if (!offY && Math.abs(uy) > 0.1) return { x: 0, y: sy * mag };
+  const outLen = Math.hypot(outX, outY);
+  if (outLen > 0.25) {
+    const dotOut = (ux * outX + uy * outY) / outLen;
+    const leaveCos = Math.cos((TREEHOUSE.edgeLeaveAngleDeg * Math.PI) / 180);
+    if (dotOut >= leaveCos) return dir;
+  }
+
+  // Slide smoothly along the nearest supported edge tangent (supports diagonal bridges & circular perches!)
+  for (let deg = 10; deg <= 82; deg += 8) {
+    const rad = (deg * Math.PI) / 180;
+    const aPos = baseAng + rad;
+    const aNeg = baseAng - rad;
+    const okPos = supported(Math.cos(aPos), Math.sin(aPos));
+    const okNeg = supported(Math.cos(aNeg), Math.sin(aNeg));
+    if (okPos && !okNeg) return { x: Math.cos(aPos) * mag, y: Math.sin(aPos) * mag };
+    if (okNeg && !okPos) return { x: Math.cos(aNeg) * mag, y: Math.sin(aNeg) * mag };
+    if (okPos && okNeg) {
+      // Pick whichever branch aligns better with the inward direction
+      const inDotPos = -(Math.cos(aPos) * outX + Math.sin(aPos) * outY);
+      const inDotNeg = -(Math.cos(aNeg) * outX + Math.sin(aNeg) * outY);
+      const best = inDotPos >= inDotNeg ? aPos : aNeg;
+      return { x: Math.cos(best) * mag, y: Math.sin(best) * mag };
+    }
+  }
   return { x: 0, y: 0 };
 }
 

@@ -1367,11 +1367,11 @@ export class TreehouseScene3D implements IArenaScene3D {
   }
 
   /**
-   * Compact Architectural Corner Canopy Tree-Perch (`nw`, `ne`, `sw`, `se`):
-   * Cleanly anchors the 90-degree turn between orthogonal perimeter bridges!
-   * - NW & NE sit atop gnarled corner oak trunks with outer swaying foliage tucked outside the park fence.
-   * - SW & SE are cantilevered pass-under perches supported by outer-corner trunks + curved ribs,
-   *   with cascading ivy & independent camera-occlusion auto-fade!
+   * Sculpted Circular Mid-Arc Canopy Tree-Perch (`nw`, `ne`, `sw`, `se`):
+   * Cantilevered round pass-under balcony sitting along the smooth elliptical canopy ring!
+   * Supported from outside the oval perimeter by a gnarled oak trunk + sweeping timber arch rib,
+   * leaving 100% of the meadow underneath completely open for ground cats, with independent
+   * camera-occlusion auto-fade!
    */
   private buildCornerCanopyPerch(obs: RectObstacle, corner: 'nw' | 'ne' | 'sw' | 'se'): void {
     const g = new THREE.Group();
@@ -1379,104 +1379,89 @@ export class TreehouseScene3D implements IArenaScene3D {
     const oz = obs.y + obs.h * 0.5;
     const topY = obs.surfaceHeight ?? 158;
     const deckThick = 11;
+    const deckR = Math.min(obs.w, obs.h) * 0.5;
     const isWest = corner === 'nw' || corner === 'sw';
     const isSouth = corner === 'sw' || corner === 'se';
     const sx = isWest ? -1 : 1;
     const sz = isSouth ? 1 : -1;
 
-    // 1. Corner Oak Trunk Support (inside outer corner for NW/NE; planted outside perimeter rim for SW/SE pass-under!)
-    const trunkX = isSouth ? (isWest ? obs.x - 14 : obs.x + obs.w + 14) : ox + sx * 10;
-    const trunkZ = isSouth ? obs.y + obs.h + 16 : oz + sz * 10;
-    const trunkR = isSouth ? 20 : 25;
+    // 1. Cantilevered Outer Oak Trunk Support planted cleanly outside the elliptical canopy rim!
+    const trunkDist = deckR + 20;
+    const trunkX = ox + sx * trunkDist * 0.78;
+    const trunkZ = oz + sz * trunkDist * 0.78;
+    const trunkR = 19;
     this.addMesh(
       g,
-      this.track(new THREE.CylinderGeometry(trunkR * 0.8, trunkR * 1.15, topY - 10, 12)),
+      this.track(new THREE.CylinderGeometry(trunkR * 0.78, trunkR * 1.15, topY - 8, 12)),
       this.barkMat,
       trunkX,
-      (topY - 10) * 0.5,
+      (topY - 8) * 0.5,
       trunkZ
     );
     for (let r = 0; r < 4; r++) {
       const a = (r / 4) * Math.PI * 2 + 0.3;
       const root = this.addMesh(
         g,
-        this.track(new THREE.CylinderGeometry(5, 9.5, 24, 7)),
+        this.track(new THREE.CylinderGeometry(4.5, 8.8, 22, 7)),
         this.barkMat,
         trunkX + Math.cos(a) * trunkR * 0.9,
-        10,
+        9,
         trunkZ + Math.sin(a) * trunkR * 0.9
       );
       root.rotation.z = -Math.cos(a) * 0.55;
       root.rotation.x = Math.sin(a) * 0.55;
     }
 
-    if (isSouth) {
-      // Sweeping cantilevered wooden arch rib curving diagonally inward under the floating SW/SE corner deck
-      const ribCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(trunkX, topY * 0.46, trunkZ),
-        new THREE.Vector3(ox + sx * 12, topY * 0.78, oz + 14),
-        new THREE.Vector3(ox - sx * 18, topY - deckThick - 2, oz - 18),
-      ]);
-      this.addMesh(g, this.track(new THREE.TubeGeometry(ribCurve, 12, 5.4, 7, false)), this.darkTimberMat, 0, 0, 0);
-    } else {
-      // Corner stilts under NW/NE corner deck
-      for (const [px, pz] of [
-        [obs.x + 12, obs.y + 12],
-        [obs.x + obs.w - 12, obs.y + 12],
-        [obs.x + 12, obs.y + obs.h - 12],
-        [obs.x + obs.w - 12, obs.y + obs.h - 12],
-      ]) {
-        this.addMesh(
-          g,
-          this.track(new THREE.CylinderGeometry(4.4, 5.4, topY - deckThick, 8)),
-          this.darkTimberMat,
-          px,
-          (topY - deckThick) * 0.5,
-          pz
-        );
-      }
-    }
+    // Sweeping cantilevered wooden arch rib curving diagonally inward under the floating round perch
+    const ribCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(trunkX, topY * 0.45, trunkZ),
+      new THREE.Vector3(ox + sx * (deckR * 0.45), topY * 0.79, oz + sz * (deckR * 0.45)),
+      new THREE.Vector3(ox - sx * (deckR * 0.36), topY - deckThick - 2, oz - sz * (deckR * 0.36)),
+    ]);
+    this.addMesh(g, this.track(new THREE.TubeGeometry(ribCurve, 14, 5.4, 7, false)), this.darkTimberMat, 0, 0, 0);
 
-    // 2. Deck & Outer Corner Lantern (localized semi-transparent occlusion fade)
+    // 2. Round Cedar Balcony Deck + Curved Timber Trim Ring + Outer Warm Lantern Post
     const deckMat = this.cedarDeckMat;
     const trimMat = this.darkTimberMat;
     const glowMat = this.windowGlowMat;
     const capIron = this.ironMat;
 
-    this.addBox(g, obs.w, deckThick, obs.h, deckMat, ox, topY - deckThick * 0.5, oz, 2.5);
-    const rimH = 5.5;
-    this.addBox(g, obs.w + 4, rimH, 4.5, trimMat, ox, topY - rimH * 0.5 + 1, obs.y + obs.h + 0.5, 1);
-    this.addBox(g, obs.w + 4, rimH, 4.5, trimMat, ox, topY - rimH * 0.5 + 1, obs.y - 0.5, 1);
-    this.addBox(g, 4.5, rimH, obs.h + 4, trimMat, obs.x - 0.5, topY - rimH * 0.5 + 1, oz, 1);
-    this.addBox(g, 4.5, rimH, obs.h + 4, trimMat, obs.x + obs.w + 0.5, topY - rimH * 0.5 + 1, oz, 1);
-
-    // Outer corner lantern post + cozy outer L-railing framing the 90-degree bend!
-    const outerX = isWest ? obs.x + 8 : obs.x + obs.w - 8;
-    const outerZ = isSouth ? obs.y + obs.h - 8 : obs.y + 8;
-    const postH = isSouth ? 16 : 24;
     this.addMesh(
       g,
-      this.track(new THREE.CylinderGeometry(3.8, 4.4, postH, 8)),
+      this.track(new THREE.CylinderGeometry(deckR, deckR * 0.96, deckThick, 22)),
+      deckMat,
+      ox,
+      topY - deckThick * 0.5,
+      oz
+    );
+    // Curved dark-timber rim torus hugging the circular deck edge
+    const rimGeo = this.track(new THREE.TorusGeometry(deckR + 0.6, 2.8, 8, 26));
+    rimGeo.rotateX(Math.PI / 2);
+    this.addMesh(g, rimGeo, trimMat, ox, topY - 2.2, oz);
+
+    // Outer lantern post tucked cleanly on the outer diagonal rim of the round perch
+    const outerX = ox + sx * (deckR * 0.68);
+    const outerZ = oz + sz * (deckR * 0.68);
+    const postH = isSouth ? 16 : 22;
+    this.addMesh(
+      g,
+      this.track(new THREE.CylinderGeometry(3.6, 4.2, postH, 8)),
       trimMat,
       outerX,
       topY + postH * 0.5,
       outerZ
     );
-    this.addMesh(g, this.track(new THREE.BoxGeometry(7.5, 8.5, 7.5)), glowMat, outerX, topY + postH + 4, outerZ, false, false);
-    this.addMesh(g, this.track(new THREE.ConeGeometry(6.8, 5.2, 4)), capIron, outerX, topY + postH + 10.5, outerZ, false, false);
+    this.addMesh(g, this.track(new THREE.BoxGeometry(7.2, 8.2, 7.2)), glowMat, outerX, topY + postH + 4, outerZ, false, false);
+    this.addMesh(g, this.track(new THREE.ConeGeometry(6.5, 5.0, 4)), capIron, outerX, topY + postH + 10.2, outerZ, false, false);
 
-    // Sleek low corner rail bars hugging only the two OUTER edges of the corner perch
-    this.addBox(g, obs.w - 18, 3.6, 3.8, trimMat, ox, topY + postH - 3, outerZ, 1);
-    this.addBox(g, 3.8, 3.6, obs.h - 18, trimMat, outerX, topY + postH - 3, oz, 1);
-
-    // Outer swaying foliage plume tucked strictly outside the perimeter boundary (zero arena occlusion!)
+    // Outer swaying foliage plume tucked outside the elliptical rim
     const plume = new THREE.Group();
-    plume.position.set(trunkX + sx * 24, isSouth ? topY - 24 : topY + 26, trunkZ + sz * 18);
+    plume.position.set(trunkX + sx * 20, isSouth ? topY - 24 : topY + 24, trunkZ + sz * 18);
     const mats = [this.foliageBrightMat, this.foliageMidMat, this.foliageDeepMat];
     const blobs: [number, number, number, number, 0 | 1 | 2][] = [
-      [0, 6, 0, isSouth ? 32 : 40, 0],
-      [sx * 20, -8, -sz * 10, isSouth ? 26 : 34, 1],
-      [-sx * 8, -10, sz * 18, isSouth ? 24 : 30, 2],
+      [0, 6, 0, isSouth ? 28 : 34, 0],
+      [sx * 18, -8, -sz * 8, isSouth ? 22 : 28, 1],
+      [-sx * 6, -10, sz * 16, isSouth ? 20 : 26, 2],
     ];
     blobs.forEach(([bx, by, bz, br, mi], idx) => {
       this.addMesh(plume, this.track(makeOrganicCanopyGeometry(br, (isWest ? 19 : 53) + (isSouth ? 90 : 0) + idx * 6)), mats[mi], bx, by, bz, !isSouth, true);
