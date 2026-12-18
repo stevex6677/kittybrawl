@@ -246,7 +246,8 @@ export function triggerSprinklerHit(
   sp: SprinklerEntity,
   hitterId: number,
   hitDirX: number,
-  hitDirY: number
+  hitDirY: number,
+  rand: () => number = Math.random
 ): 'activated' | 'reversed' | null {
   if (sp.hitCooldown > 0) return null;
   const len = Math.hypot(hitDirX, hitDirY) || 1;
@@ -265,7 +266,7 @@ export function triggerSprinklerHit(
     sp.duration = BACKYARD.sprinkler.activeDuration;
     sp.timer = sp.duration;
     // Aim one water jet slightly behind the strike direction so it immediately sweeps forward!
-    sp.dir = Math.random() < 0.5 ? 1 : -1;
+    sp.dir = rand() < 0.5 ? 1 : -1;
     sp.angle = Math.atan2(ny, nx) - sp.dir * 0.22;
     outcome = 'activated';
   } else {
@@ -298,7 +299,8 @@ export function updateBackyard(
   sprinklers: SprinklerEntity[],
   players: PlayerState[],
   dt: number,
-  cb: BackyardStepCallbacks
+  cb: BackyardStepCallbacks,
+  rand: () => number = Math.random
 ): void {
   if (!arena.backyard) return;
 
@@ -313,7 +315,7 @@ export function updateBackyard(
         sp.phase = 'warning';
         sp.duration = BACKYARD.sprinkler.warnDuration;
         sp.timer = sp.duration;
-        sp.dir = Math.random() < 0.5 ? 1 : -1;
+        sp.dir = rand() < 0.5 ? 1 : -1;
         sp.lastTriggeredBy = -1;
         cb.onSprinklerWarn?.(sp);
       }
@@ -337,7 +339,7 @@ export function updateBackyard(
         sp.phase = 'idle';
         const nextIdle =
           BACKYARD.sprinkler.idleMin +
-          Math.random() * (BACKYARD.sprinkler.idleMax - BACKYARD.sprinkler.idleMin);
+          rand() * (BACKYARD.sprinkler.idleMax - BACKYARD.sprinkler.idleMin);
         sp.duration = nextIdle;
         sp.timer = nextIdle;
         sp.lastTriggeredBy = -1;

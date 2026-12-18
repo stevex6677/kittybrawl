@@ -16,8 +16,10 @@ const BASE = `${import.meta.env.BASE_URL}audio/`;
 /** Clips are measured on load: short effects by peak, long loops (music/ambience) by RMS */
 const TARGET_PEAK = 0.8;
 const TARGET_RMS = 0.12;
+/** Ambience beds sit gently under BGM instead of being boosted to full music loudness */
+const AMBIENCE_TARGET_RMS = 0.025;
 
-function measureGain(buffer: AudioBuffer, byRms: boolean): number {
+function measureGain(buffer: AudioBuffer, byRms: boolean, targetRms = TARGET_RMS): number {
   let peak = 0;
   let sumSq = 0;
   let count = 0;
@@ -36,7 +38,7 @@ function measureGain(buffer: AudioBuffer, byRms: boolean): number {
   if (!byRms) return Math.min(peakGain, 30);
   const rms = Math.sqrt(sumSq / Math.max(1, count));
   // Never boost music/ambience so far that it clips
-  return Math.min(TARGET_RMS / Math.max(rms, 1e-4), 0.98 / peak, 30);
+  return Math.min(targetRms / Math.max(rms, 1e-4), 0.98 / peak, 30);
 }
 
 export class AudioLibrary {
@@ -74,7 +76,9 @@ export class AudioLibrary {
   load(key: string): Promise<LoadedClip[]> {
     const existing = this.loading.get(key);
     if (existing) return existing;
-    const byRms = key.startsWith('music/') || key.includes('/ambience/');
+    const isAmbience = key.includes('/ambience/');
+    const byRms = key.startsWith('music/') || isAmbience;
+    const targetRms = isAmbience ? AMBIENCE_TARGET_RMS : TARGET_RMS;
     // Wait for the index so a load requested early doesn't resolve to nothing
     const p = this.ready
       .then(() =>
@@ -83,7 +87,7 @@ export class AudioLibrary {
             const res = await fetch(BASE + file);
             if (!res.ok) throw new Error(`HTTP ${res.status} for ${file}`);
             const buffer = await this.ctx.decodeAudioData(await res.arrayBuffer());
-            return { buffer, gain: measureGain(buffer, byRms) };
+            return { buffer, gain: measureGain(buffer, byRms, targetRms) };
           })
         )
       )

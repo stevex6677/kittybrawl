@@ -26,7 +26,7 @@ export interface AudioVolumes {
 }
 
 const VOLUMES_STORAGE_KEY = 'kitty_brawl_audio_volumes_v1';
-const DEFAULT_VOLUMES: AudioVolumes = { master: 0.9, music: 0.55, sfx: 0.8, voice: 0.85, ambience: 0.5, ui: 0.6 };
+const DEFAULT_VOLUMES: AudioVolumes = { master: 0.9, music: 0.55, sfx: 0.8, voice: 0.85, ambience: 0.3, ui: 0.6 };
 
 /** Per-arena floor surface, music track and ambience loop */
 const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: string }> = {

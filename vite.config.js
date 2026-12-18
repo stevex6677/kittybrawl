@@ -7,6 +7,83 @@ import { getLanAddresses } from './scripts/lanAddresses.mjs';
 const SETTINGS_FILE = fileURLToPath(
   new URL('./config/settings.json', import.meta.url)
 );
+const REPLAYS_DIR = fileURLToPath(
+  new URL('./tournament/replays', import.meta.url)
+);
+
+function replayApiPlugin() {
+  return {
+    name: 'kitty-brawl-replay-api',
+    configureServer(server) {
+      server.middlewares.use('/__api/replays', (req, res) => {
+        if (req.method !== 'GET') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        const urlPath = (req.url || '/').split('?')[0];
+        if (urlPath === '/' || urlPath === '') {
+          try {
+            if (!fs.existsSync(REPLAYS_DIR)) {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json');
+              res.end('[]');
+              return;
+            }
+            const files = fs
+              .readdirSync(REPLAYS_DIR)
+              .filter((f) => f.endsWith('.replay.json'))
+              .sort()
+              .reverse();
+            const items = [];
+            for (const filename of files) {
+              try {
+                const raw = fs.readFileSync(path.join(REPLAYS_DIR, filename), 'utf8');
+                const parsed = JSON.parse(raw);
+                items.push({
+                  filename,
+                  matchId: parsed.matchId ?? filename,
+                  createdAt: parsed.createdAt ?? '',
+                  mapId: parsed.mapId ?? '',
+                  mapName: parsed.mapName ?? parsed.mapId ?? '',
+                  durationSec: parsed.summary?.durationSec ?? 0,
+                  winnerTeam: parsed.summary?.winnerTeam ?? null,
+                  reason: parsed.summary?.reason ?? '',
+                  teams: parsed.teams ?? [],
+                });
+              } catch {
+                // Skip unreadable replay files
+              }
+            }
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify(items));
+          } catch (err) {
+            res.statusCode = 500;
+            res.end(err instanceof Error ? err.message : 'Failed to list replays');
+          }
+          return;
+        }
+
+        const safeName = path.basename(decodeURIComponent(urlPath.slice(1)));
+        if (!safeName.endsWith('.replay.json')) {
+          res.statusCode = 400;
+          res.end('Invalid replay filename');
+          return;
+        }
+        const fullPath = path.join(REPLAYS_DIR, safeName);
+        if (!fs.existsSync(fullPath)) {
+          res.statusCode = 404;
+          res.end('Replay not found');
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(fs.readFileSync(fullPath, 'utf8'));
+      });
+    },
+  };
+}
 
 function readSettingsFromDisk() {
   try {
@@ -148,7 +225,7 @@ function settingsFileSyncPlugin() {
 }
 
 export default defineConfig(({ command }) => ({
-  plugins: [settingsFileSyncPlugin()],
+  plugins: [settingsFileSyncPlugin(), replayApiPlugin()],
   define: {
     // Lets the phone QR code use a LAN IP when the dev page is opened via localhost.
     // Always empty in builds so the static output contains no machine-specific data.

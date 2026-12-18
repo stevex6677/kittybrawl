@@ -28,6 +28,7 @@ import {
 import { bindFullscreenButton, isFullscreenShortcut } from './fullscreen';
 import { hintCap, HintMode, MenuNavigator } from './menuNav';
 import type { TestModePanel } from './testModePanel';
+import type { ReplayModePanel } from './replayModePanel';
 import { PauseMenu, saveBreeds } from './pauseMenu';
 import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
 
@@ -102,6 +103,7 @@ interface SlotState {
 
 export interface FrontEndDeps {
   testPanel: TestModePanel;
+  replayPanel: ReplayModePanel;
   engine: GameEngine;
   input: InputManager;
   audio: SoundEffects;
@@ -364,6 +366,7 @@ export class FrontEnd {
       this.deps.audio.isUnlocked() || this.screen === 'boot' || this.screen === 'title'
     );
 
+    if (this.deps.replayPanel.isActive()) return;
     if (this.screen === 'none') {
       const testEnabled = this.deps.testPanel.isEnabled();
       const testPreview = this.deps.testPanel.isMatchFinishPreviewActive();
@@ -478,6 +481,11 @@ export class FrontEnd {
   // ---------------------------------------------------------------------------
 
   private async boot(): Promise<void> {
+    if (this.deps.replayPanel.directEntry) {
+      await this.deps.render3d.preload(this.deps.engine);
+      this.enterReplayMode();
+      return;
+    }
     if (this.deps.testPanel.directEntry) {
       this.deps.testPanel.startSolo();
       await this.deps.render3d.preload(this.deps.engine);
@@ -2453,6 +2461,19 @@ export class FrontEnd {
     this.deps.audio.preloadVictoryMusic();
     this.enterArena();
     this.deps.engine.resetRound(true);
+  }
+
+  /** Enters in-page 3v3 AI Replay Mode (like Test Mode, mouse/keyboard driven). */
+  public enterReplayMode(filename?: string | null): void {
+    const { menu, testPanel, input, engine, replayPanel } = this.deps;
+    if (menu.isOpen()) menu.close();
+    testPanel.setInArena(false);
+    this.resultsAt = 0;
+    document.body.classList.remove('fe-match-point');
+    this.showScreen('none');
+    input.inputBlocked = true;
+    engine.paused = true;
+    void replayPanel.enter(filename);
   }
 
   private enterArena(): void {
