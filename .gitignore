@@ -11,3 +11,6 @@ dist
 # Generated tournament replays & standings reports
 /tournament/replays/
 /tournament/results/
+
+# Trailer renders (the film is ~150 MB; rebuild with trailer/build.sh)
+/trailer/out/
