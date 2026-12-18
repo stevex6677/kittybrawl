@@ -447,9 +447,9 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     // Keep camera smoothing alive during dramatic finish hitstop so the close-up snap begins right on impact
     const dramaticFocus = this.computeDramaticFocus(engine);
     const camDt = engine.hitstopTimer > 0 && !dramaticFocus ? 0 : dt;
-    const shakeMag = this.overlay.shake;
-    const shakeWorldX = shakeMag > 0.05 ? (Math.random() * 2 - 1) * shakeMag : 0;
-    const shakeWorldY = shakeMag > 0.05 ? (Math.random() * 2 - 1) * shakeMag : 0;
+    // Camera shake disabled globally for steady, jitter-free viewing
+    const shakeWorldX = 0;
+    const shakeWorldY = 0;
     const activeCloneStates =
       engine.shadowClones.length > 0
         ? engine.shadowClones.filter((c) => c.alive).map((c) => c.state)
@@ -612,7 +612,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       };
     }
 
-    if (engine.preKoSlowMo?.active) {
+    if (engine.preKoSlowMo?.active && engine.config.cameraDynamicEnabled !== false) {
       return {
         x: engine.preKoSlowMo.focusPos.x,
         z: engine.preKoSlowMo.focusPos.y,

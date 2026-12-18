@@ -106,6 +106,8 @@ export function decodeControlFrame(c: CompactFrame | undefined): PlayerControlFr
  */
 export function applyReplayToEngine(engine: GameEngine, replay: ReplayFile): void {
   engine.config = structuredClone(replay.config);
+  // Keep fixed full-arena broadcast view in replays (purely visual, does not affect determinism)
+  engine.config.cameraDynamicEnabled = false;
   engine.roundsToWin = 1;
   engine.roundIntroEnabled = false;
   engine.cancelRoundIntro();

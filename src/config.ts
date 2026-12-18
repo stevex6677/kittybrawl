@@ -134,8 +134,8 @@ export const DEFAULT_CONFIG: GameConfig = {
   maxPushableProps: 2,
   propSpawnInterval: 16,
 
-  // Dynamic Camera
-  cameraDynamicEnabled: true,
+  // Dynamic Camera (fixed full-arena view by default)
+  cameraDynamicEnabled: false,
   cameraMinViewPct: 58,
   cameraCharPadding: 165,
   cameraPanSmooth: 5.5,

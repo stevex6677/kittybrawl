@@ -868,6 +868,18 @@ export class GameEngine {
     return this.rng();
   }
 
+  /**
+   * Triggers a brief combat impact freeze-frame (hitstop) only when at most 2 living
+   * cats remain (1v1 duels or final 1v1 clutches), keeping 3+ cat brawls smooth.
+   */
+  private triggerCombatHitstop(durationSec: number): void {
+    let alive = 0;
+    for (const p of this.players) {
+      if (p.hp > 0 && ++alive > 2) return;
+    }
+    this.hitstopTimer = Math.max(this.hitstopTimer, durationSec);
+  }
+
   constructor(config: GameConfig, sounds: SoundHooks = {}, initialPlayerCount = 2) {
     this.config = config;
     this.sounds = sounds;
@@ -6726,8 +6738,7 @@ export class GameEngine {
       this.spawnBurstParticles(target.pos, '#e9c99a', 8, 200, hz);
       this.spawnBurstParticles(target.pos, '#8a5a2b', 5, 170, hz);
     }
-    this.hitstopTimer = Math.max(
-      this.hitstopTimer,
+    this.triggerCombatHitstop(
       scratcher ? MELEE_HITSTOP_HIT * 2.2 : MELEE_HITSTOP_HIT
     );
   }
@@ -6782,7 +6793,7 @@ export class GameEngine {
     this.spawnBurstParticles(mid, '#ffffff', 12, 260, midZ);
     this.spawnBurstParticles(mid, '#ffe066', 10, 210, midZ);
     this.sounds.onMeleeClash?.(this.soundAt(mid));
-    this.hitstopTimer = Math.max(this.hitstopTimer, MELEE_HITSTOP_CLASH);
+    this.triggerCombatHitstop(MELEE_HITSTOP_CLASH);
   }
 
   private resolveMeleeCombat(): void {
@@ -7895,7 +7906,7 @@ export class GameEngine {
         p.hairballHatTimer = hb.mega ? H.megaHatTime : H.hatTime;
         if (hb.mega) {
           p.hitstunTimer = Math.max(p.hitstunTimer, H.megaStun);
-          this.hitstopTimer = Math.max(this.hitstopTimer, 0.05);
+          this.triggerCombatHitstop(0.05);
         }
         hit = true;
       }
@@ -7979,7 +7990,7 @@ export class GameEngine {
       const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
       this.damageShadowClone(clone, this.config.hissDamage, dirX * H.knockback, dirY * H.knockback, 'hiss', p);
     }
-    if (hit) this.hitstopTimer = Math.max(this.hitstopTimer, 0.07);
+    if (hit) this.triggerCombatHitstop(0.07);
     this.hissWaves.push({
       id: this.nextEntityId++,
       ownerId: p.id,
@@ -8330,7 +8341,7 @@ export class GameEngine {
       clone.alive = false;
       this.spawnShadowPoof(clone.ownerId, cs.pos, cs.z, 'pop');
       this.sounds.onShadowClonePop?.(this.soundAt(cs.pos, cs));
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.032);
+      this.triggerCombatHitstop(0.032);
     } else {
       this.sounds.onHitPlayer?.(
         this.soundAt(cs.pos, cs),
@@ -8604,7 +8615,7 @@ export class GameEngine {
         const kb = this.config.meleeKnockback * SHADOW_CLONES.cloneKnockbackScale;
         opp.hitstunTimer = Math.max(opp.hitstunTimer, SHADOW_CLONES.cloneHitstun);
         this.damagePlayer(opp, dmg, kbX * kb, kbY * kb, 'shadow-clone', owner);
-        this.hitstopTimer = Math.max(this.hitstopTimer, MELEE_HITSTOP_HIT * 0.65);
+        this.triggerCombatHitstop(MELEE_HITSTOP_HIT * 0.65);
       }
     }
 
@@ -9644,7 +9655,7 @@ export class GameEngine {
       const falloff = 1 - 0.45 * Math.min(1, dist / radius);
       this.damageShadowClone(clone, this.config.rampageSlamDamage, dirX * R.slamKnockback * falloff, dirY * R.slamKnockback * falloff, 'slam', p);
     }
-    if (hit) this.hitstopTimer = Math.max(this.hitstopTimer, 0.09);
+    if (hit) this.triggerCombatHitstop(0.09);
     this.slamWaves.push({
       id: this.nextEntityId++,
       ownerId: p.id,

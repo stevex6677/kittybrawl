@@ -44,6 +44,16 @@ export function getReplayFileParam(url: URL): string | null {
  * Reuses the main game's live GameEngine, Render3DController, and SoundEffects directly
  * on the main webpage with mouse + keyboard controls (no gamepad navigation needed).
  */
+interface RosterCardRefs {
+  slot: number;
+  card: HTMLElement;
+  tag: HTMLElement;
+  hpFill: HTMLElement;
+  enFill: HTMLElement;
+  skFill: HTMLElement;
+  lastKey: string;
+}
+
 export class ReplayModePanel {
   public readonly directEntry: boolean;
   public readonly initialReplayFile: string | null;
@@ -67,8 +77,12 @@ export class ReplayModePanel {
   private readonly btnMute: HTMLButtonElement;
   private readonly fileInput: HTMLInputElement;
 
+  private readonly btnDrawer: HTMLButtonElement;
   private readonly drawerModal: HTMLElement;
+  private readonly drawerFilterRow: HTMLElement;
   private readonly replayListEl: HTMLElement;
+  private cachedReplayItems: ReplayListItem[] = [];
+  private activeMapFilter = 'all';
   private readonly draftModal: HTMLElement;
   private readonly draftTitleEl: HTMLElement;
   private readonly draftSubtitleEl: HTMLElement;
@@ -87,6 +101,7 @@ export class ReplayModePanel {
   private accumSec = 0;
   private resultShown = false;
   private hudTickCounter = 0;
+  private rosterCards: RosterCardRefs[] = [];
   private savedConfig: GameConfig | null = null;
   private savedMuted = false;
   private onExitCallback: (() => void) | null = null;
@@ -126,7 +141,7 @@ export class ReplayModePanel {
         </div>
 
         <div class="rm-actions">
-          <button class="rm-btn" data-rm="btn-drawer" type="button">Replays</button>
+          <button class="rm-btn rm-btn-library" data-rm="btn-drawer" type="button">📂 All Replays</button>
           <button class="rm-btn" data-rm="btn-draft" type="button">BP Draft</button>
           <label class="rm-btn rm-file-btn">
             Open JSON
@@ -156,14 +171,18 @@ export class ReplayModePanel {
       </footer>
 
       <div class="rm-modal-backdrop hidden" data-rm="drawer-modal">
-        <div class="rm-modal-card">
+        <div class="rm-modal-card rm-library-card">
           <div class="rm-modal-head">
-            <h2>Saved 3v3 AI Replays</h2>
+            <div>
+              <h2>3v3 AI Replay Library</h2>
+              <p class="rm-sub">Click any match to inspect its BP draft and watch in 3D</p>
+            </div>
             <div class="rm-modal-head-actions">
-              <button class="rm-btn" data-rm="btn-refresh" type="button">Refresh</button>
+              <button class="rm-btn" data-rm="btn-refresh" type="button">↻ Refresh</button>
               <button class="rm-btn" data-rm="btn-close-drawer" type="button">✕</button>
             </div>
           </div>
+          <div class="rm-filter-row" data-rm="drawer-filters"></div>
           <div class="rm-replay-list" data-rm="replay-list"></div>
         </div>
       </div>
@@ -224,7 +243,9 @@ export class ReplayModePanel {
     this.btnMute = q<HTMLButtonElement>('btn-mute');
     this.fileInput = q<HTMLInputElement>('file-input');
 
+    this.btnDrawer = q<HTMLButtonElement>('btn-drawer');
     this.drawerModal = q('drawer-modal');
+    this.drawerFilterRow = q('drawer-filters');
     this.replayListEl = q('replay-list');
     this.draftModal = q('draft-modal');
     this.draftTitleEl = q('draft-title');
@@ -276,21 +297,20 @@ export class ReplayModePanel {
       const data = await this.fetchReplayFile(targetFile);
       if (data) {
         this.loadReplay(data, true);
+        void this.refreshReplayDrawer(false);
         return;
       }
     }
 
-    const list = await this.fetchReplayList();
-    if (list.length > 0) {
-      const latest = await this.fetchReplayFile(list[0].filename);
+    // No specific file requested: load latest match into the 3D background and open the full Replay Library
+    await this.refreshReplayDrawer(true);
+    if (this.cachedReplayItems.length > 0) {
+      const latest = await this.fetchReplayFile(this.cachedReplayItems[0].filename);
       if (latest) {
-        this.loadReplay(latest, true);
-        return;
+        this.loadReplay(latest, false);
       }
     }
-
     this.drawerModal.classList.remove('hidden');
-    await this.refreshReplayDrawer();
   }
 
   public exit(): void {
@@ -320,21 +340,37 @@ export class ReplayModePanel {
   public step(realDt: number): void {
     if (!this.active || !this.currentReplay || !this.playing) return;
 
-    this.accumSec += realDt * this.playbackSpeed;
     const stepDt = this.currentReplay.dt;
     let stepsThisFrame = 0;
-    const maxStepsPerFrame = Math.max(8, Math.ceil(this.playbackSpeed * 4));
 
-    while (
-      this.accumSec >= stepDt &&
-      this.currentTick < this.currentReplay.frames.length &&
-      stepsThisFrame < maxStepsPerFrame
+    // Phase-lock 1x playback on ~60Hz displays to eliminate 0-step / 2-step rAF cadence jitter
+    if (
+      this.playbackSpeed === 1 &&
+      realDt >= stepDt * 0.78 &&
+      realDt <= stepDt * 1.25 &&
+      this.accumSec < stepDt * 0.5
     ) {
-      const frames = this.currentReplay.frames[this.currentTick].map((c) => decodeControlFrame(c));
-      this.engine.step(stepDt, frames);
-      this.currentTick++;
-      this.accumSec -= stepDt;
-      stepsThisFrame++;
+      if (this.currentTick < this.currentReplay.frames.length) {
+        const frames = this.currentReplay.frames[this.currentTick].map((c) => decodeControlFrame(c));
+        this.engine.step(stepDt, frames);
+        this.currentTick++;
+        stepsThisFrame = 1;
+      }
+      this.accumSec = 0;
+    } else {
+      this.accumSec += realDt * this.playbackSpeed;
+      const maxStepsPerFrame = Math.max(8, Math.ceil(this.playbackSpeed * 4));
+      while (
+        this.accumSec >= stepDt &&
+        this.currentTick < this.currentReplay.frames.length &&
+        stepsThisFrame < maxStepsPerFrame
+      ) {
+        const frames = this.currentReplay.frames[this.currentTick].map((c) => decodeControlFrame(c));
+        this.engine.step(stepDt, frames);
+        this.currentTick++;
+        this.accumSec -= stepDt;
+        stepsThisFrame++;
+      }
     }
 
     if (stepsThisFrame > 0) {
@@ -342,7 +378,7 @@ export class ReplayModePanel {
       this.clockCurEl.textContent = this.formatClock(this.currentTick * stepDt);
       this.hudTickCounter++;
       if (this.hudTickCounter % 2 === 0 || this.currentTick >= this.currentReplay.frames.length) {
-        this.renderRosters();
+        this.updateRosters();
       }
     }
 
@@ -398,7 +434,7 @@ export class ReplayModePanel {
       this.audio.muted = prevMute;
       this.scrubSlider.value = String(this.currentTick);
       this.clockCurEl.textContent = this.formatClock(this.currentTick * this.currentReplay.dt);
-      this.renderRosters();
+      this.updateRosters();
       this.render3d.render(this.engine);
       this.updatePlayButton();
     });
@@ -552,7 +588,8 @@ export class ReplayModePanel {
 
     this.renderDraftModal(replay);
     this.renderResultModal(replay);
-    this.renderRosters();
+    this.mountRosters();
+    this.updateRosters();
     this.render3d.render(this.engine);
     this.updatePlayButton();
 
@@ -578,7 +615,7 @@ export class ReplayModePanel {
     this.resultShown = clamped >= this.currentReplay.frames.length;
     this.scrubSlider.value = String(this.currentTick);
     this.clockCurEl.textContent = this.formatClock(this.currentTick * this.currentReplay.dt);
-    this.renderRosters();
+    this.updateRosters();
     this.render3d.render(this.engine);
     this.updatePlayButton();
   }
@@ -656,53 +693,88 @@ export class ReplayModePanel {
       .join('');
   }
 
-  private renderRosters(): void {
-    if (!this.currentReplay) {
-      this.rosterRedEl.innerHTML = '';
-      this.rosterBlueEl.innerHTML = '';
-      return;
-    }
+  /** Builds the 6 cat roster cards once per replay to avoid per-frame DOM/image thrashing. */
+  private mountRosters(): void {
+    this.rosterCards = [];
+    this.rosterRedEl.innerHTML = '';
+    this.rosterBlueEl.innerHTML = '';
+    if (!this.currentReplay) return;
 
     const buildSide = (container: HTMLElement, team: 0 | 1) => {
       const slots = this.currentReplay!.teams[team].slots;
       const side = team === 0 ? 'red' : 'blue';
-      container.innerHTML = slots
-        .map((slot) => {
-          const p = this.engine.players[slot];
-          if (!p) return '';
-          const hpPct = Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100));
-          const enPct = Math.max(0, Math.min(100, (p.energy / Math.max(1, p.maxEnergy)) * 100));
-          const skPct = Math.max(0, Math.min(100, (p.skillMeter / SKILL_METER_MAX) * 100));
-          const ko = p.hp <= 0;
-          let tagHtml = `<span class="rm-cat-tag">${Math.ceil(Math.max(0, p.hp))} HP</span>`;
-          if (ko && p.reviveProgress > 0) {
-            tagHtml = `<span class="rm-cat-tag revive">REV ${Math.round(p.reviveProgress * 100)}%</span>`;
-          } else if (ko) {
-            tagHtml = `<span class="rm-cat-tag ko">KO</span>`;
-          } else if (p.skillActive) {
-            tagHtml = `<span class="rm-cat-tag ult">ULT</span>`;
-          }
-
-          return `
-            <div class="rm-cat-card ${side} ${ko ? 'ko' : ''}">
-              <img class="rm-cat-avatar" src="/models/${p.breed}-portrait.png" alt="${p.breed}" />
-              <div class="rm-cat-meta">
-                <div class="rm-cat-top">
-                  <span class="rm-cat-breed">${this.breedLabel(p.breed)}</span>
-                  ${tagHtml}
-                </div>
-                <div class="rm-bar-track"><div class="rm-bar-fill rm-bar-hp ${hpPct < 30 ? 'low' : ''}" style="width:${hpPct.toFixed(1)}%"></div></div>
-                <div class="rm-bar-track thin"><div class="rm-bar-fill rm-bar-energy" style="width:${enPct.toFixed(1)}%"></div></div>
-                <div class="rm-bar-track thin"><div class="rm-bar-fill rm-bar-skill" style="width:${skPct.toFixed(1)}%"></div></div>
-              </div>
+      for (const slot of slots) {
+        const p = this.engine.players[slot];
+        if (!p) continue;
+        const card = document.createElement('div');
+        card.className = `rm-cat-card ${side}`;
+        card.innerHTML = `
+          <img class="rm-cat-avatar" src="/models/${p.breed}-portrait.png" alt="${p.breed}" />
+          <div class="rm-cat-meta">
+            <div class="rm-cat-top">
+              <span class="rm-cat-breed">${this.breedLabel(p.breed)}</span>
+              <span class="rm-cat-tag"></span>
             </div>
-          `;
-        })
-        .join('');
+            <div class="rm-bar-track"><div class="rm-bar-fill rm-bar-hp"></div></div>
+            <div class="rm-bar-track thin"><div class="rm-bar-fill rm-bar-energy"></div></div>
+            <div class="rm-bar-track thin"><div class="rm-bar-fill rm-bar-skill"></div></div>
+          </div>
+        `;
+        container.appendChild(card);
+        this.rosterCards.push({
+          slot,
+          card,
+          tag: card.querySelector('.rm-cat-tag') as HTMLElement,
+          hpFill: card.querySelector('.rm-bar-hp') as HTMLElement,
+          enFill: card.querySelector('.rm-bar-energy') as HTMLElement,
+          skFill: card.querySelector('.rm-bar-skill') as HTMLElement,
+          lastKey: '',
+        });
+      }
     };
 
     buildSide(this.rosterRedEl, 0);
     buildSide(this.rosterBlueEl, 1);
+  }
+
+  /** Lightweight in-place bar/status update (zero DOM allocation). */
+  private updateRosters(): void {
+    if (!this.currentReplay) return;
+    for (const ref of this.rosterCards) {
+      const p = this.engine.players[ref.slot];
+      if (!p) continue;
+      const hpPct = Math.round(Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100)));
+      const enPct = Math.round(Math.max(0, Math.min(100, (p.energy / Math.max(1, p.maxEnergy)) * 100)));
+      const skPct = Math.round(Math.max(0, Math.min(100, (p.skillMeter / SKILL_METER_MAX) * 100)));
+      const ko = p.hp <= 0;
+      const revPct = ko && p.reviveProgress > 0 ? Math.round(p.reviveProgress * 100) : 0;
+      const ult = !ko && p.skillActive !== null;
+      const hpInt = Math.ceil(Math.max(0, p.hp));
+
+      const key = `${hpInt}|${hpPct}|${enPct}|${skPct}|${ko ? 1 : 0}|${revPct}|${ult ? 1 : 0}`;
+      if (key === ref.lastKey) continue;
+      ref.lastKey = key;
+
+      ref.card.classList.toggle('ko', ko);
+      ref.hpFill.style.width = `${hpPct}%`;
+      ref.hpFill.classList.toggle('low', hpPct < 30);
+      ref.enFill.style.width = `${enPct}%`;
+      ref.skFill.style.width = `${skPct}%`;
+
+      if (ko && revPct > 0) {
+        ref.tag.textContent = `REV ${revPct}%`;
+        ref.tag.className = 'rm-cat-tag revive';
+      } else if (ko) {
+        ref.tag.textContent = 'KO';
+        ref.tag.className = 'rm-cat-tag ko';
+      } else if (ult) {
+        ref.tag.textContent = 'ULT';
+        ref.tag.className = 'rm-cat-tag ult';
+      } else {
+        ref.tag.textContent = `${hpInt} HP`;
+        ref.tag.className = 'rm-cat-tag';
+      }
+    }
   }
 
   private async fetchReplayList(): Promise<ReplayListItem[]> {
@@ -725,34 +797,96 @@ export class ReplayModePanel {
     }
   }
 
-  private async refreshReplayDrawer(): Promise<void> {
-    this.replayListEl.innerHTML = '<div class="rm-empty">Loading saved replays...</div>';
+  private async refreshReplayDrawer(renderUi = true): Promise<void> {
+    if (renderUi) {
+      this.replayListEl.innerHTML = '<div class="rm-empty">Loading saved replays...</div>';
+    }
     const items = await this.fetchReplayList();
-    if (items.length === 0) {
+    this.cachedReplayItems = items;
+    this.btnDrawer.textContent = `📂 All Replays (${items.length})`;
+    if (!renderUi) return;
+
+    this.renderLibraryFilters();
+    this.renderLibraryRows();
+  }
+
+  private renderLibraryFilters(): void {
+    const counts = new Map<string, number>();
+    for (const it of this.cachedReplayItems) {
+      counts.set(it.mapId, (counts.get(it.mapId) ?? 0) + 1);
+    }
+    const maps = ['all', ...Array.from(counts.keys()).sort()];
+    if (this.activeMapFilter !== 'all' && !counts.has(this.activeMapFilter)) {
+      this.activeMapFilter = 'all';
+    }
+
+    this.drawerFilterRow.innerHTML = '';
+    for (const m of maps) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `rm-filter-btn ${this.activeMapFilter === m ? 'active' : ''}`;
+      const label = m === 'all' ? `All (${this.cachedReplayItems.length})` : `${m} (${counts.get(m) ?? 0})`;
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        this.activeMapFilter = m;
+        this.renderLibraryFilters();
+        this.renderLibraryRows();
+      });
+      this.drawerFilterRow.appendChild(btn);
+    }
+  }
+
+  private renderLibraryRows(): void {
+    const filtered =
+      this.activeMapFilter === 'all'
+        ? this.cachedReplayItems
+        : this.cachedReplayItems.filter((it) => it.mapId === this.activeMapFilter);
+
+    if (filtered.length === 0) {
       this.replayListEl.innerHTML =
         '<div class="rm-empty">No saved replays found in <code>tournament/replays/</code>.<br/>Run <code>npm run tournament:match -- --save-replay</code> or click <b>Open JSON</b>.</div>';
       return;
     }
 
     this.replayListEl.innerHTML = '';
-    for (const item of items) {
+    for (const item of filtered) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'rm-replay-item';
-      const red = item.teams[0]?.name ?? 'RED';
-      const blue = item.teams[1]?.name ?? 'BLUE';
-      const winTag =
-        item.winnerTeam === 0
-          ? `RED (${red}) won`
-          : item.winnerTeam === 1
-            ? `BLUE (${blue}) won`
-            : 'Draw';
+      const redTeam = item.teams[0];
+      const blueTeam = item.teams[1];
+      const red = redTeam?.name ?? 'RED';
+      const blue = blueTeam?.name ?? 'BLUE';
+      const redIcons = (redTeam?.breeds ?? [])
+        .map((b) => `<img class="rm-mini-avatar" src="/models/${b}-portrait.png" alt="${b}" title="${this.breedLabel(b)}" />`)
+        .join('');
+      const blueIcons = (blueTeam?.breeds ?? [])
+        .map((b) => `<img class="rm-mini-avatar" src="/models/${b}-portrait.png" alt="${b}" title="${this.breedLabel(b)}" />`)
+        .join('');
+
+      const winClass = item.winnerTeam === 0 ? 'red' : item.winnerTeam === 1 ? 'blue' : 'draw';
+      const winText =
+        item.winnerTeam === 0 ? 'RED WON' : item.winnerTeam === 1 ? 'BLUE WON' : 'DRAW';
+
       btn.innerHTML = `
-        <div>
-          <div class="rm-replay-title">${red} vs ${blue}</div>
-          <div class="rm-replay-meta">${item.mapName} · ${item.durationSec.toFixed(1)}s · ${winTag} (${item.reason})</div>
+        <div class="rm-replay-left">
+          <div class="rm-replay-matchup">
+            <span class="rm-side-text red">${red}</span>
+            <span class="rm-mini-group">${redIcons}</span>
+            <span class="rm-vs">VS</span>
+            <span class="rm-mini-group">${blueIcons}</span>
+            <span class="rm-side-text blue">${blue}</span>
+          </div>
+          <div class="rm-replay-meta">
+            <span class="rm-map-pill">${item.mapName}</span>
+            <span>${item.durationSec.toFixed(1)}s · ${item.reason}</span>
+            <span>${item.createdAt.slice(0, 19).replace('T', ' ')}</span>
+          </div>
         </div>
-        <div class="rm-replay-meta">${item.createdAt.slice(0, 19).replace('T', ' ')}</div>
+        <div class="rm-replay-right">
+          <span class="rm-win-pill ${winClass}">${winText}</span>
+          <span class="rm-watch-cta">▶ Watch</span>
+        </div>
       `;
       btn.addEventListener('click', async () => {
         const data = await this.fetchReplayFile(item.filename);
