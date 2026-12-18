@@ -781,14 +781,21 @@
       "durationSeconds": 0.7
     },
     {
+      "id": "sfx/skills/hairball-start-1",
+      "text": "A comedic house cat hunching up and doing a classic rhythmic dry pre-hairball retching buildup: 'huck, huck, huck-gulp!' playful cartoon cat throat-clearing gagging cue, instantly recognizable to cat owners, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.2,
+      "promptInfluence": 0.8
+    },
+    {
       "id": "sfx/skills/hairball-heave-1",
       "text": "A comedic cartoon house cat making a short throaty dry cough-heave hack sound, playful not gross, close-up, dry studio recording, no background noise, no music",
       "durationSeconds": 0.5
     },
     {
       "id": "sfx/skills/hairball-hurk-1",
-      "text": "A big dramatic comedic cartoon cat gag-heave launching a giant furball, funny exaggerated hurk-ptooey, close-up, dry studio recording, no background noise, no music",
-      "durationSeconds": 0.8
+      "text": "A big dramatic comedic cartoon cat gag-cough cannon launch: a loud exaggerated throaty dry 'HUUURK' retch followed immediately by a comic spitting 'PTOOEY!' pop firing a giant furball, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.0,
+      "promptInfluence": 0.8
     },
     {
       "id": "sfx/skills/hairball-plop-1",
@@ -799,6 +806,12 @@
       "id": "sfx/skills/hairball-mega-land-1",
       "text": "A giant cartoon furball splatting onto the floor with a big heavy squishy plop-thud, close-up, dry studio recording, no background noise, no music",
       "durationSeconds": 0.7
+    },
+    {
+      "id": "sfx/skills/scare-pee-start-1",
+      "text": "A hilariously terrified cartoon house cat startled out of its skin: a bouncy elastic cartoon spring 'BOING!' jump paired with a panicked high-pitched cat shock screech-yelp 'MRRREE-YOW!' as it leaps into the air with a fluffy fur-poof pop, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.3,
+      "promptInfluence": 0.8
     },
     {
       "id": "sfx/skills/scare-startle-1",
@@ -817,8 +830,9 @@
     },
     {
       "id": "sfx/skills/hiss-blast-1",
-      "text": "A fierce cartoon supersonic cat hiss blast wave with sharp airy spit-hiss and punchy sonic whoosh, close-up, dry studio recording, no background noise, no music",
-      "durationSeconds": 0.9
+      "text": "An explosive furious house cat unleashing a giant supersonic super-hiss shockwave: a sharp spitting 'FFT!' burst into a fierce roaring angry feline 'KHHHHAAAAH!' hiss with low guttural angry cat growl and punchy sonic blast wave, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.4,
+      "promptInfluence": 0.85
     },
     {
       "id": "sfx/skills/confused-1",
@@ -826,9 +840,16 @@
       "durationSeconds": 1.3
     },
     {
+      "id": "sfx/skills/rampage-grow-1",
+      "text": "A giant cartoon cat powering up and inflating huge: a comical deep rising elastic stretch-swell power-up rumble followed by a chunky heavy cardboard board unsheathing with a mighty whoosh, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.95,
+      "promptInfluence": 0.75
+    },
+    {
       "id": "sfx/skills/rampage-roar-1",
-      "text": "A playful giant cartoon cat growing huge with a comical elastic stretch-boing and big goofy feline rawr, close-up, dry studio recording, no background noise, no music",
-      "durationSeconds": 1
+      "text": "A colossal giant Maine Coon lion-cat unleashing a deep powerful resonant playful monster-cat roar 'MRRROOOOAAARRR!' with massive bassy feline chest rumble and epic cartoon kaiju cat battle cry, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.6,
+      "promptInfluence": 0.85
     },
     {
       "id": "sfx/skills/scratcher-swing-1",
@@ -846,9 +867,16 @@
       "durationSeconds": 1.2
     },
     {
+      "id": "sfx/skills/laser-start-1",
+      "text": "A mischievous cute cat giving a sly playful rising chirp 'mrrp?' followed immediately by pulling out a sleek gadget laser pen with a bright rising sci-fi red-beam power-up zing and hypnotic electronic shimmer, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.1,
+      "promptInfluence": 0.8
+    },
+    {
       "id": "sfx/skills/laser-on-1",
-      "text": "A tiny crisp plastic click of a laser pointer switch turning on with a faint bright sci-fi beep up, close-up, dry studio recording, no background noise, no music",
-      "durationSeconds": 0.5
+      "text": "One single crisp button click immediately triggering a bright high-pitched sci-fi laser beam activation tone 'CLICK-ZWEEEP!' with clean red-beam harmonic shimmer, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7,
+      "promptInfluence": 0.85
     },
     {
       "id": "sfx/skills/laser-off-1",
@@ -862,8 +890,9 @@
     },
     {
       "id": "sfx/skills/laser-chatter-1",
-      "text": "A house cat making excited hunting prey-chatter ek-ek-ek-ek chirps at a red laser dot, close-up, dry studio recording, no background noise, no music",
-      "durationSeconds": 0.7
+      "text": "Rapid staccato cat chirping and chattering teeth 'ek-ek-ek-ek-ek!' like a house cat excitedly clicking its jaw at a bird outside a window, five tiny dry chirpy clicks in fast succession, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.85,
+      "promptInfluence": 0.85
     },
     {
       "id": "sfx/skills/laser-free-1",
@@ -882,13 +911,15 @@
     },
     {
       "id": "sfx/skills/bunny-wiggle-1",
-      "text": "Cute rapid cat paws scuffing and wiggling playfully on carpet right before pouncing, close-up, dry studio recording, no background noise, no music",
-      "durationSeconds": 0.5
+      "text": "A cute playful predatory cat winding up to pounce: an excited bubbly feline trill 'prrr-mrrrp!' paired with a snappy cartoon spring-coil wind-up tension ratchet and rapid wiggly paw-scuffs, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.85,
+      "promptInfluence": 0.8
     },
     {
       "id": "sfx/skills/bunny-pounce-1",
-      "text": "A snappy predatory cat spring pounce whoosh soaring forward through the air, close-up, dry studio recording, no background noise, no music",
-      "durationSeconds": 0.5
+      "text": "An explosive cartoon spring-loaded cat pounce: a punchy elastic 'BOING-WHOOSH!' catapult launch paired with a feisty playful cat pounce chirp soaring forward, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.7,
+      "promptInfluence": 0.8
     },
     {
       "id": "sfx/skills/bunny-grab-1",
@@ -907,8 +938,9 @@
     },
     {
       "id": "sfx/skills/bunny-launch-1",
-      "text": "A big comedic double-leg springboard boing-boom launching a plush toy flying across the room, close-up, dry studio recording, no background noise, no music",
-      "durationSeconds": 0.8
+      "text": "A punchy comedic cartoon springboard launch impact: a big elastic rubbery 'TWANG-BOOM!' double-kick shove with a snappy air whoosh sending a plush toy flying across the room, instrumental foley only no voices, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.85,
+      "promptInfluence": 0.8
     },
     {
       "id": "sfx/skills/bunny-whiff-1",
@@ -916,9 +948,16 @@
       "durationSeconds": 0.8
     },
     {
+      "id": "sfx/skills/space-heater-cast-1",
+      "text": "A tiny adorable chilly cat giving a quick shivering cold 'brrrr-mrr!' tremor flutter, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 0.5,
+      "promptInfluence": 0.8
+    },
+    {
       "id": "sfx/skills/space-heater-place-1",
-      "text": "A crisp tactile rotary plastic switch clack turning on a small space heater with a warm cozy electric glow chime, close-up, dry studio recording, no background noise, no music",
-      "durationSeconds": 0.8
+      "text": "One single solid heavy appliance toggle switch 'CLACK!' turning on an electric quartz space heater, immediately blooming into a warm glowing cozy electric hum, a comforting sunlit golden bell chord, and a deep loud blissful house cat purring happily, close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.8,
+      "promptInfluence": 0.85
     },
     {
       "id": "sfx/skills/space-heater-pulse-1",
@@ -927,8 +966,9 @@
     },
     {
       "id": "sfx/skills/shadow-clones-start-1",
-      "text": "A dramatic playful ninja lights-out sub-drop with billowing smoke poof whoosh and mysterious chime, close-up, dry studio recording, no background noise, no music",
-      "durationSeconds": 0.9
+      "text": "Anime ninja shadow clone technique sound effect: a sudden dark lights-out sub-bass drop and sharp bamboo ninja swoosh bursting into a billowing magical smoke-bomb 'POOF!' cloud with mysterious eerie shimmering wind chimes and a stealthy low echoing black-cat 'mrrrow', close-up, dry studio recording, no background noise, no music",
+      "durationSeconds": 1.6,
+      "promptInfluence": 0.85
     },
     {
       "id": "sfx/skills/shadow-clone-pop-1",

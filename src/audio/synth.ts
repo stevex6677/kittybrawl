@@ -489,12 +489,31 @@ export const synth = {
     [880, 1318.5, 1760].forEach((f, i) => tone(ctx, out, 'sine', f, f * 1.01, 0.22, 0.07, i * 0.06));
   },
 
+  /** Milky's Hairball Storm cast start: rhythmic comedic cat pre-hairball retch ("huck-huck-huck-gulp!") */
+  hairballStart(ctx: AudioContext, out: Out): void {
+    for (let i = 0; i < 3; i++) {
+      const d = i * 0.22;
+      noiseBurst(ctx, out, 0.1, 'bandpass', 1450 - i * 120, 480, 0.22, 0.8, d);
+      tone(ctx, out, 'sawtooth', 220 - i * 20, 95, 0.09, 0.075, d);
+    }
+    tone(ctx, out, 'sine', 280, 120, 0.14, 0.13, 0.68);
+  },
+
   /** A cat's throaty "hk" heave (mega = the long final "HURK") */
   hairballHeave(ctx: AudioContext, out: Out, mega: boolean): void {
     const len = mega ? 0.32 : 0.1;
     noiseBurst(ctx, out, len, 'bandpass', mega ? 1100 : 1500, mega ? 320 : 520, mega ? 0.3 : 0.2, 0.7);
     tone(ctx, out, 'sawtooth', mega ? 150 : 210, mega ? 60 : 95, len * 0.9, mega ? 0.1 : 0.06);
     if (mega) tone(ctx, out, 'square', 95, 55, 0.2, 0.04, 0.12);
+  },
+
+  /** Maki's dramatic Scaredy Pee cast start: big cucumber-jump cartoon boing + panicked cat shock screech */
+  scarePeeStart(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sine', 160, 860, 0.2, 0.16);
+    tone(ctx, out, 'sine', 860, 280, 0.28, 0.09, 0.18);
+    tone(ctx, out, 'sawtooth', 740, 1680, 0.16, 0.09, 0.05);
+    tone(ctx, out, 'triangle', 1680, 980, 0.24, 0.08, 0.2);
+    noiseBurst(ctx, out, 0.14, 'bandpass', 2200, 1100, 0.14, 1.0, 0.03);
   },
 
   /** Cartoon startle: a springy "boi-oing" jump with a squeaky yelp on top */
@@ -522,6 +541,15 @@ export const synth = {
     noiseBurst(ctx, out, 0.7, 'highpass', 6500, 4500, 0.07, 0.5, 0.05);
     tone(ctx, out, 'sawtooth', 120, 85, 0.6, 0.05, 0.03);
     if (hit) tone(ctx, out, 'sine', 160, 55, 0.18, 0.2, 0.05);
+  },
+
+  /** Mocha's Scratcher Rampage cast start: inflating giant stretch-swell + heavy cardboard unsheathe */
+  rampageGrow(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'sawtooth', 65, 180, 0.65, 0.08);
+    for (let i = 0; i < 4; i++) {
+      tone(ctx, out, 'sine', 140 + i * 55, 210 + i * 70, 0.14, 0.075, i * 0.12);
+    }
+    noiseBurst(ctx, out, 0.32, 'bandpass', 320, 1450, 0.16, 0.7, 0.35);
   },
 
   /** Growing roar: a low growl sliding up into a big cartoon "RAWR", with a stretching creak */
@@ -553,6 +581,13 @@ export const synth = {
     noiseBurst(ctx, out, 0.35, 'bandpass', 2400, 900, 0.12, 0.8, 0.03);
     noiseBurst(ctx, out, 0.18, 'highpass', 3000, 1800, 0.08, 1, 0.12);
     if (hit) tone(ctx, out, 'triangle', 300, 120, 0.15, 0.12, 0.02);
+  },
+
+  /** Hana's Laser Pointer cast start: sly calico chirp + rising sci-fi laser pen charge shimmer */
+  laserStart(ctx: AudioContext, out: Out): void {
+    tone(ctx, out, 'triangle', 620, 1180, 0.14, 0.09, 0);
+    tone(ctx, out, 'sine', 920, 2600, 0.42, 0.065, 0.14);
+    noiseBurst(ctx, out, 0.24, 'bandpass', 2200, 4600, 0.06, 1.8, 0.16);
   },
 
   /** Laser pointer switch: a tiny plastic click and a faint electronic "pew" up (on) or down (off) */
@@ -683,6 +718,15 @@ export const synth = {
     noiseBurst(ctx, out, 0.32, 'bandpass', 520, 2200, 0.22, 0.9);
     tone(ctx, out, 'triangle', 392, 784, 0.28, 0.11, 0.02);
     tone(ctx, out, 'sine', 587, 1175, 0.32, 0.09, 0.08);
+  },
+
+  /** Didi's Space Heater cast start: cute chilly Devon Rex shiver flutter */
+  spaceHeaterCast(ctx: AudioContext, out: Out): void {
+    for (let i = 0; i < 4; i++) {
+      const d = i * 0.055;
+      tone(ctx, out, 'triangle', 760 + (i % 2) * 140, 620, 0.048, 0.065, d);
+    }
+    noiseBurst(ctx, out, 0.18, 'highpass', 2400, 1600, 0.04, 1.4, 0.02);
   },
 
   /** Didi's Space Heater ("小太阳"): crisp rotary switch CLACK + warm coil hum swell + cozy chord */

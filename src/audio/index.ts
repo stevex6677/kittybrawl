@@ -842,40 +842,87 @@ export class SoundEffects implements SoundHooks {
     this.playOr('sfx/skills/skill-ready', { x: ev.x, volume: 0.6 }, synth.skillReady);
   };
 
+  /** Milky begins hunching & gagging ("huck, huck, huck!") at Hairball Storm cast start */
+  public onHairballStart = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/hairball-start',
+      { group: 'voice', x: ev.x, volume: 0.98, rate: 1.0, jitter: 0.03 },
+      synth.hairballStart
+    );
+    this.duck(6, 1.1);
+  };
+
   public onHairballHeave = (ev: SoundEvent, mega: boolean): void => {
     if (!this.ensureContext()) return;
     this.playOr(
       mega ? 'sfx/skills/hairball-hurk' : 'sfx/skills/hairball-heave',
-      { x: ev.x, volume: mega ? 0.9 : 0.7, rate: BREED_PITCH[ev.breed ?? ''] ?? 1 },
+      {
+        group: mega ? 'voice' : 'sfx',
+        x: ev.x,
+        volume: mega ? 0.96 : 0.72,
+        rate: mega ? 1.0 : BREED_PITCH[ev.breed ?? ''] ?? 1,
+        jitter: mega ? 0.03 : 0.06,
+      },
       (c, o) => synth.hairballHeave(c, o, mega)
     );
-    if (mega) this.duck(5, 0.5);
+    if (mega) this.duck(5.5, 0.6);
   };
 
-  /** Maki jumps out of his fur (cartoon boing) and the stream hisses on the floor */
-  public onScarePee = (ev: SoundEvent): void => {
+  /** Maki jumps out of his fur and pees (`isCast` = dramatic initial ultimate cast vs mid-aura hit) */
+  public onScarePee = (ev: SoundEvent, isCast = false): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/scare-startle', { x: ev.x, volume: 0.7, jitter: 0.08 }, synth.scareStartle);
+    if (isCast) {
+      this.playOr(
+        'sfx/skills/scare-pee-start',
+        { group: 'voice', x: ev.x, volume: 1.0, rate: 1.0, jitter: 0.03 },
+        synth.scarePeeStart
+      );
+      this.playOr('sfx/skills/pee-stream', { x: ev.x, volume: 0.68, delay: 0.22, jitter: 0.05 }, (c, o) =>
+        synth.peeStream(c, o, 0.22)
+      );
+      this.duck(6, 1.2);
+      return;
+    }
+    this.playOr('sfx/skills/scare-startle', { x: ev.x, volume: 0.75, jitter: 0.08 }, synth.scareStartle);
     this.playOr('sfx/skills/pee-stream', { x: ev.x, volume: 0.6, delay: 0.14, jitter: 0.06 }, (c, o) =>
       synth.peeStream(c, o, 0.14)
     );
   };
 
-  /** Maodie's furious hiss: a real cat hiss on top of a long airy spit-hiss */
+  /** Maodie's furious supersonic super-hiss ("FFT—KHHHHAAAAH!!") */
   public onHiss = (ev: SoundEvent, hit: boolean): void => {
     if (!this.ensureContext()) return;
     this.voiceCooldown.delete(`${ev.playerId}`);
-    this.catVoice(ev, 'hiss', 0.6);
-    this.playOr('sfx/skills/hiss-blast', { x: ev.x, volume: 0.85 }, (c, o) => synth.hissBlast(c, o, hit));
-    this.duck(6, 0.7);
+    this.playOr(
+      'sfx/skills/hiss-blast',
+      { group: 'voice', x: ev.x, volume: 1.0, rate: 1.0, jitter: 0.03 },
+      (c, o) => synth.hissBlast(c, o, hit)
+    );
+    this.duck(7, 1.0);
   };
 
-  /** Mocha rears up and grows: a big roar */
+  /** Mocha rears up, inflates huge, and unsheathes his giant cardboard scratcher */
+  public onRampageStart = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/rampage-grow',
+      { group: 'sfx', x: ev.x, volume: 0.92, rate: 1.0, jitter: 0.03 },
+      synth.rampageGrow
+    );
+    this.duck(6, 1.5);
+  };
+
+  /** Giant Maine Coon kaiju-cat battle roar mid-growth */
   public onRampageRoar = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.voiceCooldown.delete(`${ev.playerId}`);
-    this.catVoice(ev, 'hiss', 0.6);
-    this.playOr('sfx/skills/rampage-roar', { x: ev.x, volume: 0.8 }, synth.rampageRoar);
+    this.playOr(
+      'sfx/skills/rampage-roar',
+      { group: 'voice', x: ev.x, volume: 1.0, rate: 1.0, jitter: 0.03 },
+      synth.rampageRoar
+    );
+    this.duck(6, 1.2);
   };
 
   public onScratcherSwing = (ev: SoundEvent): void => {
@@ -886,25 +933,42 @@ export class SoundEffects implements SoundHooks {
   /** Finale ground slam */
   public onRampageSlam = (ev: SoundEvent, hit: boolean): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/rampage-slam', { x: ev.x, volume: 0.9 }, (c, o) => synth.rampageSlam(c, o, hit));
-    this.duck(7, 0.6);
+    this.playOr('sfx/skills/rampage-slam', { x: ev.x, volume: 0.92 }, (c, o) => synth.rampageSlam(c, o, hit));
+    this.duck(7, 0.65);
+  };
+
+  /** Hana sits up with a sly calico chirp and draws her laser pointer */
+  public onLaserStart = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/laser-start',
+      { group: 'voice', x: ev.x, volume: 0.96, rate: 1.0, jitter: 0.03 },
+      synth.laserStart
+    );
+    this.duck(5.5, 1.0);
   };
 
   public onLaserClick = (ev: SoundEvent, on: boolean): void => {
     if (!this.ensureContext()) return;
-    this.playOr(on ? 'sfx/skills/laser-on' : 'sfx/skills/laser-off', { x: ev.x, volume: 0.7 }, (c, o) =>
-      synth.laserClick(c, o, on)
+    this.playOr(
+      on ? 'sfx/skills/laser-on' : 'sfx/skills/laser-off',
+      { x: ev.x, volume: on ? 0.9 : 0.7, jitter: 0.03 },
+      (c, o) => synth.laserClick(c, o, on)
     );
   };
 
   public onLaserFlick = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/laser-flick', { x: ev.x, volume: 0.5, jitter: 0.1 }, synth.laserFlick);
+    this.playOr('sfx/skills/laser-flick', { x: ev.x, volume: 0.55, jitter: 0.1 }, synth.laserFlick);
   };
 
   public onLaserHooked = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/laser-chatter', { x: ev.x, volume: 0.65 }, synth.laserHooked);
+    this.playOr(
+      'sfx/skills/laser-chatter',
+      { group: 'voice', x: ev.x, volume: 0.85, jitter: 0.05 },
+      synth.laserHooked
+    );
   };
 
   public onLaserFree = (ev: SoundEvent): void => {
@@ -926,13 +990,22 @@ export class SoundEffects implements SoundHooks {
 
   public onBunnyWiggle = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/bunny-wiggle', { x: ev.x, volume: 0.7 }, synth.bunnyWiggle);
+    this.playOr(
+      'sfx/skills/bunny-wiggle',
+      { group: 'voice', x: ev.x, volume: 0.96, rate: 1.0, jitter: 0.03 },
+      synth.bunnyWiggle
+    );
+    this.duck(5.5, 0.9);
   };
 
   public onBunnyPounce = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/bunny-pounce', { x: ev.x, volume: 0.8 }, synth.bunnyPounce);
-    this.duck(3.5, 0.35);
+    this.playOr(
+      'sfx/skills/bunny-pounce',
+      { x: ev.x, volume: 0.95, rate: 1.0, jitter: 0.04 },
+      synth.bunnyPounce
+    );
+    this.duck(4.5, 0.55);
   };
 
   public onBunnyGrab = (ev: SoundEvent): void => {
@@ -951,8 +1024,8 @@ export class SoundEffects implements SoundHooks {
 
   public onBunnyLaunch = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/bunny-launch', { x: ev.x, volume: 0.92 }, synth.bunnyLaunch);
-    this.duck(6, 0.5);
+    this.playOr('sfx/skills/bunny-launch', { x: ev.x, volume: 0.95, jitter: 0.03 }, synth.bunnyLaunch);
+    this.duck(6, 0.55);
   };
 
   public onBunnyWhiff = (ev: SoundEvent): void => {
@@ -984,15 +1057,26 @@ export class SoundEffects implements SoundHooks {
     }
   };
 
+  /** Didi's cute chilly Devon Rex shiver right as she reaches down to deploy her Space Heater */
+  public onSpaceHeaterCast = (ev: SoundEvent): void => {
+    if (!this.ensureContext()) return;
+    this.playOr(
+      'sfx/skills/space-heater-cast',
+      { group: 'voice', x: ev.x, volume: 0.85, rate: 1.0, jitter: 0.04 },
+      synth.spaceHeaterCast
+    );
+    this.duck(3.5, 0.4);
+  };
+
   /** Didi sets down & clicks ON her red-glowing mini Space Heater ("小太阳") */
   public onSpaceHeaterPlace = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr(
       'sfx/skills/space-heater-place',
-      { group: 'sfx', x: ev.x, volume: 0.85, jitter: 0.04 },
+      { group: 'sfx', x: ev.x, volume: 0.98, rate: 1.0, jitter: 0.03 },
       synth.spaceHeaterPlace
     );
-    this.duck(2.5, 0.4);
+    this.duck(5.5, 1.3);
   };
 
   /** Soft cozy chime pulse while Didi or an ally recovers HP/Energy inside a Space Heater */
@@ -1007,8 +1091,12 @@ export class SoundEffects implements SoundHooks {
 
   public onRoombaStart = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/skills/roomba-start', { x: ev.x, volume: 0.85 }, synth.roombaStart);
-    this.duck(4, 0.45);
+    this.playOr(
+      'sfx/skills/roomba-start',
+      { x: ev.x, volume: 0.96, rate: 1.0, jitter: 0.02 },
+      synth.roombaStart
+    );
+    this.duck(5.5, 0.9);
   };
 
   public onRoombaBump = (ev: SoundEvent, hitCat: boolean): void => {
@@ -1042,15 +1130,15 @@ export class SoundEffects implements SoundHooks {
     this.playOr('sfx/skills/pee-squelch', { x: ev.x, volume: 0.45, jitter: 0.2 }, synth.peeSquelch);
   };
 
-  /** Yolo's Shadow Clones cast: lights dim + smoke split */
+  /** Yolo's Shadow Clones cast: lights dim + ninja smoke split + echoing black-cat mrrrow */
   public onShadowClonesStart = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr(
       'sfx/skills/shadow-clones-start',
-      { x: ev.x, volume: 0.9, jitter: 0.04 },
+      { x: ev.x, volume: 0.98, rate: 1.0, jitter: 0.03 },
       synth.shadowClonesStart
     );
-    this.duck(5, 0.65);
+    this.duck(6.5, 1.3);
   };
 
   /** A Shadow Clone pops into smoke when struck */

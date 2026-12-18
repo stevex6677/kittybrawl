@@ -369,6 +369,9 @@
   "sfx/skills/hairball-plop": [
     "sfx/skills/hairball-plop-1.mp3"
   ],
+  "sfx/skills/hairball-start": [
+    "sfx/skills/hairball-start-1.mp3"
+  ],
   "sfx/skills/hiss-blast": [
     "sfx/skills/hiss-blast-1.mp3"
   ],
@@ -393,11 +396,17 @@
   "sfx/skills/laser-pounce": [
     "sfx/skills/laser-pounce-1.mp3"
   ],
+  "sfx/skills/laser-start": [
+    "sfx/skills/laser-start-1.mp3"
+  ],
   "sfx/skills/pee-squelch": [
     "sfx/skills/pee-squelch-1.mp3"
   ],
   "sfx/skills/pee-stream": [
     "sfx/skills/pee-stream-1.mp3"
+  ],
+  "sfx/skills/rampage-grow": [
+    "sfx/skills/rampage-grow-1.mp3"
   ],
   "sfx/skills/rampage-roar": [
     "sfx/skills/rampage-roar-1.mp3"
@@ -416,6 +425,9 @@
   ],
   "sfx/skills/roomba-zap": [
     "sfx/skills/roomba-zap-1.mp3"
+  ],
+  "sfx/skills/scare-pee-start": [
+    "sfx/skills/scare-pee-start-1.mp3"
   ],
   "sfx/skills/scare-startle": [
     "sfx/skills/scare-startle-1.mp3"
@@ -437,6 +449,9 @@
   ],
   "sfx/skills/skill-start": [
     "sfx/skills/skill-start-1.mp3"
+  ],
+  "sfx/skills/space-heater-cast": [
+    "sfx/skills/space-heater-cast-1.mp3"
   ],
   "sfx/skills/space-heater-place": [
     "sfx/skills/space-heater-place-1.mp3"

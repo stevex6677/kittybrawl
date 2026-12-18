@@ -1,7 +1,7 @@
 {
   "source": "ElevenLabs Sound Effects (AI-generated)",
   "model": "eleven_text_to_sound_v3",
-  "prompt": "A tiny crisp plastic click of a laser pointer switch turning on with a faint bright sci-fi beep up, close-up, dry studio recording, no background noise, no music",
-  "durationSeconds": 0.5,
-  "generatedAt": "2026-12-15T07:48:13.354Z"
+  "prompt": "One single crisp button click immediately triggering a bright high-pitched sci-fi laser beam activation tone 'CLICK-ZWEEEP!' with clean red-beam harmonic shimmer, close-up, dry studio recording, no background noise, no music",
+  "durationSeconds": 0.7,
+  "generatedAt": "2026-12-18T01:46:12.606Z"
 }
