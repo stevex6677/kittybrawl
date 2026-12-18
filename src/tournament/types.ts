@@ -138,10 +138,11 @@ export interface ObservedCat {
   readonly jumpCooldownTimer: number;
   readonly dashTimer: number;
   readonly dashCooldownTimer: number;
-  readonly meleePhase: 'idle' | 'windup' | 'active';
+  readonly meleePhase: 'idle' | 'windup' | 'active' | 'recover';
   readonly meleePhaseTimer: number;
   readonly meleeCooldownTimer: number;
   readonly hitstunTimer: number;
+  readonly knockbackLockTimer: number;
   readonly dartCooldownTimer: number;
   readonly springHoldTime: number;
   readonly invulnTimer: number;
@@ -149,6 +150,8 @@ export interface ObservedCat {
   readonly shieldTimer: number;
   readonly healPackRemaining: number;
   readonly healPackMax: number;
+  readonly healPackTimer: number;
+  readonly healPackDuration: number;
   readonly megaShotCharges: number;
   readonly megaShotMax: number;
   readonly isEating: boolean;
