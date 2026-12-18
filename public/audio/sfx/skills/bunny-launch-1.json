@@ -1,7 +1,7 @@
 {
   "source": "ElevenLabs Sound Effects (AI-generated)",
   "model": "eleven_text_to_sound_v3",
-  "prompt": "A big comedic double-leg springboard boing-boom launching a plush toy flying across the room, close-up, dry studio recording, no background noise, no music",
-  "durationSeconds": 0.8,
-  "generatedAt": "2026-12-15T07:48:22.746Z"
+  "prompt": "A punchy comedic cartoon springboard launch impact: a big elastic rubbery 'TWANG-BOOM!' double-kick shove with a snappy air whoosh sending a plush toy flying across the room, instrumental foley only no voices, close-up, dry studio recording, no background noise, no music",
+  "durationSeconds": 0.85,
+  "generatedAt": "2026-12-18T01:45:09.317Z"
 }

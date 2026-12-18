@@ -243,24 +243,30 @@ export interface SoundHooks {
   onSkillStart?: (ev: SoundEvent) => void;
   /** The skill meter just became full */
   onSkillReady?: (ev: SoundEvent) => void;
+  /** Milky begins hunching & gagging at Hairball Storm cast start */
+  onHairballStart?: (ev: SoundEvent) => void;
   /** Milky heaves a hairball up (`mega` = the final big one) */
   onHairballHeave?: (ev: SoundEvent, mega: boolean) => void;
   /** A falling hairball landed; `hit` = it struck a cat */
   onHairballLand?: (ev: SoundEvent, mega: boolean, hit: boolean) => void;
-  /** Maki got hit during Scaredy Pee: startled yelp + the stream */
-  onScarePee?: (ev: SoundEvent) => void;
+  /** Maki jumps out of his fur and pees (`isCast` = dramatic initial ultimate cast vs mid-aura hit) */
+  onScarePee?: (ev: SoundEvent, isCast?: boolean) => void;
   /** A cat stung by a pee puddle (fires every sting pulse while it stands in one) */
   onPeeSquelch?: (ev: SoundEvent) => void;
   /** Maodie's big hiss goes off (`hit` = it caught someone) */
   onHiss?: (ev: SoundEvent, hit: boolean) => void;
   /** A hissed cat's controls just got scrambled */
   onConfused?: (ev: SoundEvent) => void;
-  /** Mocha stands up and starts growing (the roar) */
+  /** Mocha rears up and begins growing giant, pulling out the giant scratcher */
+  onRampageStart?: (ev: SoundEvent) => void;
+  /** Mocha unleashes his giant kaiju-cat roar mid-growth */
   onRampageRoar?: (ev: SoundEvent) => void;
   /** A giant Mocha swings the cardboard scratcher */
   onScratcherSwing?: (ev: SoundEvent) => void;
   /** The finale ground slam lands (`hit` = it caught someone) and the scratcher snaps */
   onRampageSlam?: (ev: SoundEvent, hit: boolean) => void;
+  /** Hana sits up with a sly chirp and draws her laser pointer */
+  onLaserStart?: (ev: SoundEvent) => void;
   /** Hana's laser pointer clicks on (`on`) or off */
   onLaserClick?: (ev: SoundEvent, on: boolean) => void;
   /** A cat locks onto the red dot (hunting chatter) */
@@ -290,6 +296,8 @@ export interface SoundHooks {
    * Fires on beat 1 (`yowl1`, "老吴~") and beat 2 (`rally`, "老吴——!!" team Zoomies burst).
    */
   onZoomiesYowl?: (ev: SoundEvent, phase: 'yowl1' | 'rally') => void;
+  /** Didi shivers in the cold right as she reaches down to deploy her Space Heater */
+  onSpaceHeaterCast?: (ev: SoundEvent) => void;
   /** Didi sets down and switches ON her red-glowing mini Space Heater ("小太阳") */
   onSpaceHeaterPlace?: (ev: SoundEvent) => void;
   /** Gentle warm recovery chime while basking inside a friendly Space Heater circle */
@@ -7376,33 +7384,34 @@ export class GameEngine {
         nextAimedAt: HAIRBALL_STORM.aimedStart,
         recent: [],
       };
+      this.sounds.onHairballStart?.(this.soundAt(p.pos, p));
     } else if (kind === 'bunny-kick') {
       this.initBunnyKick(p);
+      this.sounds.onBunnyWiggle?.(this.soundAt(p.pos, p));
     } else if (kind === 'laser-pointer') {
       this.initLaserPointer(p);
+      this.sounds.onLaserStart?.(this.soundAt(p.pos, p));
     } else if (kind === 'shadow-clones') {
       this.initShadowClones(p);
+      this.sounds.onShadowClonesStart?.(this.soundAt(p.pos, p));
     } else if (kind === 'scare-pee') {
       p.peeCooldown = 0;
-      this.scarePee(p);
-    } else {
+      this.scarePee(p, true);
+    } else if (kind === 'scratcher-rampage') {
       p.peeCooldown = 0;
-    }
-    if (
-      kind !== 'zoomies-yowl' &&
-      kind !== 'space-heater' &&
-      kind !== 'shadow-clones' &&
-      kind !== 'roomba-ride'
-    ) {
-      this.sounds.onSkillStart?.(this.soundAt(p.pos, p));
-    }
-    if (kind === 'bunny-kick') this.sounds.onBunnyWiggle?.(this.soundAt(p.pos, p));
-    if (kind === 'shadow-clones') this.sounds.onShadowClonesStart?.(this.soundAt(p.pos, p));
-    if (kind === 'roomba-ride') {
+      this.sounds.onRampageStart?.(this.soundAt(p.pos, p));
+    } else if (kind === 'space-heater') {
+      p.peeCooldown = 0;
+      this.sounds.onSpaceHeaterCast?.(this.soundAt(p.pos, p));
+    } else if (kind === 'roomba-ride') {
+      p.peeCooldown = 0;
       this.roombaBumpCooldown[p.id] = Array.from({ length: MAX_PLAYERS }, () => 0);
       p.roombaBumpAge = 99;
       this.sounds.onRoombaStart?.(this.soundAt(p.pos, p));
       this.spawnBurstParticles(p.pos, '#38f2d8', 12, 160, p.z + 6);
+    } else {
+      // hissteria (blast fires at 0.07s via onHiss) & zoomies-yowl (fires at 0.08s via onZoomiesYowl)
+      p.peeCooldown = 0;
     }
   }
 
@@ -9437,8 +9446,8 @@ export class GameEngine {
   // Maki's Scaredy Pee
   // ---------------------------------------------------------------------------
 
-  /** Maki got hit mid-aura: he jumps out of his fur and pees right where he stands. */
-  private scarePee(p: PlayerState): void {
+  /** Maki jumps out of his fur and pees right where he stands (`isCast` = initial ultimate cast). */
+  private scarePee(p: PlayerState, isCast = false): void {
     if (p.peeCooldown > 0) return;
     p.peeCooldown = SCARE_PEE.refillTime;
     p.peeTimer = 0;
@@ -9464,7 +9473,7 @@ export class GameEngine {
 
     // Sweat drops flying off a startled cat
     this.spawnBurstParticles(p.pos, '#bfe9ff', 6, 140, p.z + 34);
-    this.sounds.onScarePee?.(this.soundAt(p.pos, p));
+    this.sounds.onScarePee?.(this.soundAt(p.pos, p), isCast);
   }
 
   private updatePeePuddleTimers(dt: number): void {
