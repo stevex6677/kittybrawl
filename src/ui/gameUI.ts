@@ -19,6 +19,7 @@ import { PauseMenu } from './pauseMenu';
 import { PhonePairingModal } from './phoneModal';
 import { SettingsPanel } from './settingsPanel';
 import { TestModePanel } from './testModePanel';
+import { ReplayModePanel } from './replayModePanel';
 
 type ModalKind = 'settings';
 
@@ -32,6 +33,7 @@ export class GameUI {
   private readonly settingsPanel: SettingsPanel;
   private readonly controllersPanel: ControllersPanel;
   private readonly testPanel: TestModePanel;
+  private readonly replayPanel: ReplayModePanel;
   private readonly gestureLab: GestureLab;
   private readonly frontEnd: FrontEnd;
   private readonly phoneModal: PhonePairingModal;
@@ -110,8 +112,10 @@ export class GameUI {
     input.onHardwareEvent((ev) => this.showHardwareToast(ev));
 
     this.testPanel = new TestModePanel(engine, input, ai);
+    this.replayPanel = new ReplayModePanel(engine, audio, render3d);
     this.frontEnd = new FrontEnd({
       testPanel: this.testPanel,
+      replayPanel: this.replayPanel,
       engine,
       input,
       audio,
@@ -121,6 +125,8 @@ export class GameUI {
       openPhoneModal: () => this.openPhoneModal(),
       isPhoneModalOpen: () => this.phoneModal.isOpen(),
     });
+    this.replayPanel.setOnExit(() => this.frontEnd.quitToMainMenu());
+    byId('btn-replay-mode').addEventListener('click', () => this.frontEnd.enterReplayMode());
 
     this.initModals(settings);
     this.initKeyboardShortcuts();
@@ -157,6 +163,7 @@ export class GameUI {
 
   /** Controller Start/+ (or − on single Joy-Con L), polled by the main loop. */
   toggleMenu(): void {
+    if (this.replayPanel.isActive()) return;
     if (this.input.isCapturing()) {
       this.controllersPanel.cancelCapture();
       return;
@@ -169,6 +176,16 @@ export class GameUI {
     else if (this.menu.isOpen()) this.menu.close();
     else if (this.frontEnd.isActive()) this.frontEnd.onMenuButton();
     else this.menu.toggle();
+  }
+
+  /** True when the in-page 3v3 AI Replay Mode is active. */
+  isReplayModeActive(): boolean {
+    return this.replayPanel.isActive();
+  }
+
+  /** Advances replay playback by `dt` seconds. */
+  stepReplay(dt: number): void {
+    this.replayPanel.step(dt);
   }
 
   /** Front-end screen fully covers the arena (skip 3D rendering). */
@@ -276,7 +293,8 @@ export class GameUI {
         if (e.code === 'Escape') {
           e.preventDefault();
           if (e.repeat) return;
-          if (this.phoneModal.isOpen()) this.phoneModal.close();
+          if (this.replayPanel.isActive()) this.replayPanel.handleEscape();
+          else if (this.phoneModal.isOpen()) this.phoneModal.close();
           else if (this.openModalKind) this.closeModals();
           else if (this.menu.isOpen()) this.menu.close();
           else if (this.frontEnd.isActive()) this.frontEnd.back();

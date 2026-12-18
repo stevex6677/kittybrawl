@@ -7,3 +7,7 @@ dist
 
 # Local cat reference photos & preprocessed modeling inputs
 /references/
+
+# Generated tournament replays & standings reports
+/tournament/replays/
+/tournament/results/

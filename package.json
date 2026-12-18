@@ -11,7 +11,10 @@
     "gen:music": "node --env-file-if-exists=.env scripts/gen-music.mjs",
     "audio:index": "node scripts/build-audio-index.mjs",
     "predev": "node scripts/build-audio-index.mjs",
-    "prebuild": "node scripts/build-audio-index.mjs"
+    "prebuild": "node scripts/build-audio-index.mjs",
+    "tournament:match": "node scripts/tournament-match.mjs",
+    "tournament:league": "node scripts/tournament-league.mjs",
+    "tournament:list": "node scripts/tournament-match.mjs --list"
   },
   "devDependencies": {
     "@elevenlabs/elevenlabs-js": "^2.82.0",

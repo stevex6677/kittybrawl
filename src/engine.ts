@@ -1,4 +1,5 @@
 import { BATH, bathState, updateBath, slippery, slideOnTile, soakBath, waterCharge } from './bathroom';
+import { createSeededRng, type RngFn } from './rng';
 import {
   BACKYARD,
   backyardWetState,
@@ -830,6 +831,20 @@ export class GameEngine {
     }));
   /** Tracks which players have already triggered their elimination KO sound/cleanup this round */
   private koAnnounced: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
+  /** Scoped RNG source (defaults to Math.random; seeded deterministically for tournament matches/replays). */
+  private rng: RngFn = Math.random;
+
+  public setRng(fn: RngFn): void {
+    this.rng = fn;
+  }
+
+  public setSeed(seed: number): void {
+    this.rng = createSeededRng(seed);
+  }
+
+  private rand(): number {
+    return this.rng();
+  }
 
   constructor(config: GameConfig, sounds: SoundHooks = {}, initialPlayerCount = 2) {
     this.config = config;
@@ -1084,7 +1099,7 @@ export class GameEngine {
     if (this.randomArenaBag.length === 0) {
       const ids = ARENA_MAPS.map((m) => m.id);
       for (let i = ids.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
+        const j = Math.floor(this.rand() * (i + 1));
         [ids[i], ids[j]] = [ids[j], ids[i]];
       }
       // Avoid playing the exact same map back-to-back across bag refills
@@ -2152,7 +2167,7 @@ export class GameEngine {
             victim.backyard!.killedBy = source.id;
           }
         },
-      });
+      }, () => this.rand());
     }
 
     if (this.arena.snowBackyard) {
@@ -2169,16 +2184,16 @@ export class GameEngine {
           this.sounds.onSnowChill?.(this.soundAt(cat.pos, cat));
           this.particles.push({
             pos: {
-              x: cat.pos.x + (Math.random() - 0.5) * 26,
-              y: cat.pos.y + (Math.random() - 0.5) * 26,
+              x: cat.pos.x + (this.rand() - 0.5) * 26,
+              y: cat.pos.y + (this.rand() - 0.5) * 26,
             },
-            z: cat.z + 10 + Math.random() * 14,
+            z: cat.z + 10 + this.rand() * 14,
             vel: {
-              x: (Math.random() - 0.5) * 24,
-              y: (Math.random() - 0.5) * 24,
+              x: (this.rand() - 0.5) * 24,
+              y: (this.rand() - 0.5) * 24,
             },
-            radius: 2.2 + Math.random() * 1.6,
-            color: Math.random() < 0.55 ? '#bae6fd' : '#ffffff',
+            radius: 2.2 + this.rand() * 1.6,
+            color: this.rand() < 0.55 ? '#bae6fd' : '#ffffff',
             alpha: 0.78,
             timer: 0,
             duration: 0.36,
@@ -2189,15 +2204,15 @@ export class GameEngine {
           for (let i = 0; i < 3; i++) {
             this.particles.push({
               pos: {
-                x: cat.pos.x + (Math.random() - 0.5) * 20,
-                y: cat.pos.y + (Math.random() - 0.5) * 20,
+                x: cat.pos.x + (this.rand() - 0.5) * 20,
+                y: cat.pos.y + (this.rand() - 0.5) * 20,
               },
-              z: cat.z + 16 + Math.random() * 10,
+              z: cat.z + 16 + this.rand() * 10,
               vel: {
-                x: (Math.random() - 0.5) * 16,
-                y: (Math.random() - 0.5) * 16,
+                x: (this.rand() - 0.5) * 16,
+                y: (this.rand() - 0.5) * 16,
               },
-              radius: 3.4 + Math.random() * 2.0,
+              radius: 3.4 + this.rand() * 2.0,
               color: '#fff6e5',
               alpha: 0.52,
               timer: 0,
@@ -3451,16 +3466,16 @@ export class GameEngine {
           const pFy = Math.sin(p.facingAngle);
           this.particles.push({
             pos: {
-              x: p.pos.x + pFx * 16 + (Math.random() - 0.5) * 14,
-              y: p.pos.y + pFy * 16 + (Math.random() - 0.5) * 14,
+              x: p.pos.x + pFx * 16 + (this.rand() - 0.5) * 14,
+              y: p.pos.y + pFy * 16 + (this.rand() - 0.5) * 14,
             },
-            z: p.z + 5 + Math.random() * 8,
+            z: p.z + 5 + this.rand() * 8,
             vel: {
-              x: (Math.random() - 0.5) * 75,
-              y: (Math.random() - 0.5) * 75,
+              x: (this.rand() - 0.5) * 75,
+              y: (this.rand() - 0.5) * 75,
             },
-            radius: 2.5 + Math.random() * 1.8,
-            color: Math.random() < 0.7 ? '#ffffff' : '#dbeafe',
+            radius: 2.5 + this.rand() * 1.8,
+            color: this.rand() < 0.7 ? '#ffffff' : '#dbeafe',
             alpha: 0.85,
             timer: 0,
             duration: 0.26,
@@ -3899,8 +3914,8 @@ export class GameEngine {
             },
             z: p.z,
             vel: {
-              x: -fx * 45 + (Math.random() - 0.5) * 26,
-              y: -fy * 45 + (Math.random() - 0.5) * 26,
+              x: -fx * 45 + (this.rand() - 0.5) * 26,
+              y: -fy * 45 + (this.rand() - 0.5) * 26,
             },
             radius: 3.5,
             color: p.accentColor,
@@ -3979,8 +3994,8 @@ export class GameEngine {
             y: p.pos.y - fy * p.radius * 0.85,
           },
           vel: {
-            x: -fx * 55 + (Math.random() - 0.5) * 30,
-            y: -fy * 55 + (Math.random() - 0.5) * 30,
+            x: -fx * 55 + (this.rand() - 0.5) * 30,
+            y: -fy * 55 + (this.rand() - 0.5) * 30,
           },
           radius: 4,
           color: p.accentColor,
@@ -4010,8 +4025,8 @@ export class GameEngine {
               y: p.pos.y - fy * p.radius * 0.85,
             },
             vel: {
-              x: -fx * 45 + (Math.random() - 0.5) * 26,
-              y: -fy * 45 + (Math.random() - 0.5) * 26,
+              x: -fx * 45 + (this.rand() - 0.5) * 26,
+              y: -fy * 45 + (this.rand() - 0.5) * 26,
             },
             radius: 3.5,
             color: p.accentColor,
@@ -4041,17 +4056,17 @@ export class GameEngine {
       if (activelyPushing && speed > effectiveMaxSpeed * 0.42) {
         const velAngle = Math.atan2(p.vel.y, p.vel.x);
         const diff = Math.abs(normalizeAngle(p.facingAngle - velAngle));
-        if (diff > 0.55 && Math.random() < 0.42) {
+        if (diff > 0.55 && this.rand() < 0.42) {
           this.particles.push({
             pos: {
               x: p.pos.x - fx * p.radius * 0.7,
               y: p.pos.y - fy * p.radius * 0.7,
             },
             vel: {
-              x: (Math.random() - 0.5) * 35,
-              y: (Math.random() - 0.5) * 35,
+              x: (this.rand() - 0.5) * 35,
+              y: (this.rand() - 0.5) * 35,
             },
-            radius: 3.5 + Math.random() * 2.5,
+            radius: 3.5 + this.rand() * 2.5,
             color: '#d8e2dc',
             alpha: 0.5,
             timer: 0,
@@ -4144,20 +4159,20 @@ export class GameEngine {
     if (
       p.zoomiesTimer > 0 &&
       Math.hypot(p.vel.x, p.vel.y) > 85 &&
-      Math.random() < Math.min(0.65, dt * 26)
+      this.rand() < Math.min(0.65, dt * 26)
     ) {
       this.particles.push({
         pos: {
-          x: p.pos.x - fx * p.radius * 0.7 + (Math.random() - 0.5) * 14,
-          y: p.pos.y - fy * p.radius * 0.7 + (Math.random() - 0.5) * 14,
+          x: p.pos.x - fx * p.radius * 0.7 + (this.rand() - 0.5) * 14,
+          y: p.pos.y - fy * p.radius * 0.7 + (this.rand() - 0.5) * 14,
         },
-        z: p.z + 8 + Math.random() * 14,
+        z: p.z + 8 + this.rand() * 14,
         vel: {
-          x: -p.vel.x * 0.18 + (Math.random() - 0.5) * 35,
-          y: -p.vel.y * 0.18 + (Math.random() - 0.5) * 35,
+          x: -p.vel.x * 0.18 + (this.rand() - 0.5) * 35,
+          y: -p.vel.y * 0.18 + (this.rand() - 0.5) * 35,
         },
-        radius: 2.8 + Math.random() * 2.4,
-        color: Math.random() < 0.55 ? '#ff9f1c' : '#ffe066',
+        radius: 2.8 + this.rand() * 2.4,
+        color: this.rand() < 0.55 ? '#ff9f1c' : '#ffe066',
         alpha: 0.78,
         timer: 0,
         duration: 0.24,
@@ -4169,20 +4184,20 @@ export class GameEngine {
       p.snowBackyard?.onSnow &&
       p.jumpPhase === 'grounded' &&
       Math.hypot(p.vel.x, p.vel.y) > 95 &&
-      Math.random() < Math.min(0.45, dt * 16)
+      this.rand() < Math.min(0.45, dt * 16)
     ) {
       this.particles.push({
         pos: {
-          x: p.pos.x - fx * p.radius * 0.65 + (Math.random() - 0.5) * 14,
-          y: p.pos.y - fy * p.radius * 0.65 + (Math.random() - 0.5) * 14,
+          x: p.pos.x - fx * p.radius * 0.65 + (this.rand() - 0.5) * 14,
+          y: p.pos.y - fy * p.radius * 0.65 + (this.rand() - 0.5) * 14,
         },
-        z: p.z + 3 + Math.random() * 6,
+        z: p.z + 3 + this.rand() * 6,
         vel: {
-          x: -p.vel.x * 0.14 + (Math.random() - 0.5) * 32,
-          y: -p.vel.y * 0.14 + (Math.random() - 0.5) * 32,
+          x: -p.vel.x * 0.14 + (this.rand() - 0.5) * 32,
+          y: -p.vel.y * 0.14 + (this.rand() - 0.5) * 32,
         },
-        radius: 2.2 + Math.random() * 1.8,
-        color: Math.random() < 0.72 ? '#ffffff' : '#dbeafe',
+        radius: 2.2 + this.rand() * 1.8,
+        color: this.rand() < 0.72 ? '#ffffff' : '#dbeafe',
         alpha: 0.72,
         timer: 0,
         duration: 0.24,
@@ -4210,21 +4225,21 @@ export class GameEngine {
     }
 
     // Subtle golden-coral paw sparks while aiming a Mega Shot blast!
-    if (p.megaShotCharges > 0 && p.springAim && !p.kitchenItem && Math.random() < dt * 11) {
+    if (p.megaShotCharges > 0 && p.springAim && !p.kitchenItem && this.rand() < dt * 11) {
       const fx = Math.cos(p.facingAngle);
       const fy = Math.sin(p.facingAngle);
       this.particles.push({
         pos: {
-          x: p.pos.x + fx * (p.radius + 5) + (Math.random() - 0.5) * 10,
-          y: p.pos.y + fy * (p.radius + 5) + (Math.random() - 0.5) * 10,
+          x: p.pos.x + fx * (p.radius + 5) + (this.rand() - 0.5) * 10,
+          y: p.pos.y + fy * (p.radius + 5) + (this.rand() - 0.5) * 10,
         },
-        z: p.z + 15 + Math.random() * 8,
+        z: p.z + 15 + this.rand() * 8,
         vel: {
-          x: fx * (25 + Math.random() * 35) + (Math.random() - 0.5) * 40,
-          y: fy * (25 + Math.random() * 35) + (Math.random() - 0.5) * 40,
+          x: fx * (25 + this.rand() * 35) + (this.rand() - 0.5) * 40,
+          y: fy * (25 + this.rand() * 35) + (this.rand() - 0.5) * 40,
         },
-        radius: 2.3 + Math.random() * 1.5,
-        color: Math.random() < 0.55 ? '#ffd166' : '#ff6b35',
+        radius: 2.3 + this.rand() * 1.5,
+        color: this.rand() < 0.55 ? '#ffd166' : '#ff6b35',
         alpha: 0.92,
         timer: 0,
         duration: 0.25,
@@ -5180,42 +5195,42 @@ export class GameEngine {
     if (p.healParticleTimer <= 0) {
       p.healParticleTimer = 0.15;
       const healColors = ['#34d399', '#6ee7b7', '#a7f3d0', '#fbcfe8'];
-      const ang = Math.random() * Math.PI * 2;
-      const rad = 8 + Math.random() * 14;
+      const ang = this.rand() * Math.PI * 2;
+      const rad = 8 + this.rand() * 14;
       this.particles.push({
         pos: {
           x: target.pos.x + Math.cos(ang) * rad,
           y: target.pos.y + Math.sin(ang) * rad,
         },
-        z: target.z + 10 + Math.random() * 18,
+        z: target.z + 10 + this.rand() * 18,
         vel: {
-          x: Math.cos(ang) * 18 + (Math.random() - 0.5) * 16,
-          y: Math.sin(ang) * 18 + (Math.random() - 0.5) * 16,
+          x: Math.cos(ang) * 18 + (this.rand() - 0.5) * 16,
+          y: Math.sin(ang) * 18 + (this.rand() - 0.5) * 16,
         },
-        radius: 2.6 + Math.random() * 2.1,
-        color: healColors[Math.floor(Math.random() * healColors.length)],
+        radius: 2.6 + this.rand() * 2.1,
+        color: healColors[Math.floor(this.rand() * healColors.length)],
         alpha: 0.9,
         timer: 0,
-        duration: 0.42 + Math.random() * 0.2,
+        duration: 0.42 + this.rand() * 0.2,
       });
       // When licking a teammate, emit an extra soft sparkle bridging healer -> teammate
       if (target !== p) {
-        const mix = 0.35 + Math.random() * 0.35;
+        const mix = 0.35 + this.rand() * 0.35;
         this.particles.push({
           pos: {
-            x: p.pos.x + (target.pos.x - p.pos.x) * mix + (Math.random() - 0.5) * 8,
-            y: p.pos.y + (target.pos.y - p.pos.y) * mix + (Math.random() - 0.5) * 8,
+            x: p.pos.x + (target.pos.x - p.pos.x) * mix + (this.rand() - 0.5) * 8,
+            y: p.pos.y + (target.pos.y - p.pos.y) * mix + (this.rand() - 0.5) * 8,
           },
-          z: p.z + (target.z - p.z) * mix + 14 + Math.random() * 8,
+          z: p.z + (target.z - p.z) * mix + 14 + this.rand() * 8,
           vel: {
-            x: (target.pos.x - p.pos.x) * 0.55 + (Math.random() - 0.5) * 14,
-            y: (target.pos.y - p.pos.y) * 0.55 + (Math.random() - 0.5) * 14,
+            x: (target.pos.x - p.pos.x) * 0.55 + (this.rand() - 0.5) * 14,
+            y: (target.pos.y - p.pos.y) * 0.55 + (this.rand() - 0.5) * 14,
           },
-          radius: 2.4 + Math.random() * 1.6,
-          color: Math.random() < 0.45 ? '#fbcfe8' : '#6ee7b7',
+          radius: 2.4 + this.rand() * 1.6,
+          color: this.rand() < 0.45 ? '#fbcfe8' : '#6ee7b7',
           alpha: 0.88,
           timer: 0,
-          duration: 0.36 + Math.random() * 0.16,
+          duration: 0.36 + this.rand() * 0.16,
         });
       }
     }
@@ -5583,41 +5598,41 @@ export class GameEngine {
           : prog < 0.8
             ? ['#fde047', '#fbbf24', '#6ee7b7']
             : ['#ffffff', '#fef08a', '#fde047'];
-      const ang = Math.random() * Math.PI * 2;
-      const rad = 12 + Math.random() * 20;
+      const ang = this.rand() * Math.PI * 2;
+      const rad = 12 + this.rand() * 20;
       this.particles.push({
         pos: {
           x: ally.pos.x + Math.cos(ang) * rad,
           y: ally.pos.y + Math.sin(ang) * rad,
         },
-        z: ally.z + 8 + Math.random() * (14 + prog * 18),
+        z: ally.z + 8 + this.rand() * (14 + prog * 18),
         vel: {
-          x: Math.cos(ang) * 14 + (Math.random() - 0.5) * 14,
-          y: Math.sin(ang) * 14 + (Math.random() - 0.5) * 14,
+          x: Math.cos(ang) * 14 + (this.rand() - 0.5) * 14,
+          y: Math.sin(ang) * 14 + (this.rand() - 0.5) * 14,
         },
-        radius: 2.3 + Math.random() * (1.8 + prog * 1.1),
-        color: palette[Math.floor(Math.random() * palette.length)],
+        radius: 2.3 + this.rand() * (1.8 + prog * 1.1),
+        color: palette[Math.floor(this.rand() * palette.length)],
         alpha: 0.92,
         timer: 0,
-        duration: 0.45 + Math.random() * 0.25,
+        duration: 0.45 + this.rand() * 0.25,
       });
       // Soft bridging sparkle between the licking cat and the sleeping teammate
-      const mix = 0.3 + Math.random() * 0.45;
+      const mix = 0.3 + this.rand() * 0.45;
       this.particles.push({
         pos: {
-          x: p.pos.x + (ally.pos.x - p.pos.x) * mix + (Math.random() - 0.5) * 8,
-          y: p.pos.y + (ally.pos.y - p.pos.y) * mix + (Math.random() - 0.5) * 8,
+          x: p.pos.x + (ally.pos.x - p.pos.x) * mix + (this.rand() - 0.5) * 8,
+          y: p.pos.y + (ally.pos.y - p.pos.y) * mix + (this.rand() - 0.5) * 8,
         },
-        z: p.z + (ally.z - p.z) * mix + 12 + Math.random() * 8,
+        z: p.z + (ally.z - p.z) * mix + 12 + this.rand() * 8,
         vel: {
-          x: (ally.pos.x - p.pos.x) * 0.55 + (Math.random() - 0.5) * 12,
-          y: (ally.pos.y - p.pos.y) * 0.55 + (Math.random() - 0.5) * 12,
+          x: (ally.pos.x - p.pos.x) * 0.55 + (this.rand() - 0.5) * 12,
+          y: (ally.pos.y - p.pos.y) * 0.55 + (this.rand() - 0.5) * 12,
         },
-        radius: 2.2 + Math.random() * 1.4,
+        radius: 2.2 + this.rand() * 1.4,
         color: prog > 0.5 ? '#fef08a' : '#fbcfe8',
         alpha: 0.88,
         timer: 0,
-        duration: 0.34 + Math.random() * 0.16,
+        duration: 0.34 + this.rand() * 0.16,
       });
     }
 
@@ -5701,13 +5716,13 @@ export class GameEngine {
           p.eatLickParticleTimer = 0.18;
           this.particles.push({
             pos: {
-              x: openCan.pos.x + (Math.random() - 0.5) * 12,
-              y: openCan.pos.y + (Math.random() - 0.5) * 12,
+              x: openCan.pos.x + (this.rand() - 0.5) * 12,
+              y: openCan.pos.y + (this.rand() - 0.5) * 12,
             },
             z: openCan.z + 8,
-            vel: { x: (Math.random() - 0.5) * 44, y: (Math.random() - 0.5) * 44 },
-            radius: 2.7 + Math.random() * 1.6,
-            color: Math.random() < 0.5 ? '#ff9f89' : '#ffe082',
+            vel: { x: (this.rand() - 0.5) * 44, y: (this.rand() - 0.5) * 44 },
+            radius: 2.7 + this.rand() * 1.6,
+            color: this.rand() < 0.5 ? '#ff9f89' : '#ffe082',
             alpha: 0.88,
             timer: 0,
             duration: 0.28,
@@ -5923,19 +5938,19 @@ export class GameEngine {
         const crumbColors = ['#c9883a', '#9c5d26', '#e6b15c', '#fff3b0'];
         this.particles.push({
           pos: {
-            x: targetPos.x + (Math.random() - 0.5) * 14,
-            y: targetPos.y + (Math.random() - 0.5) * 14,
+            x: targetPos.x + (this.rand() - 0.5) * 14,
+            y: targetPos.y + (this.rand() - 0.5) * 14,
           },
           z: 8,
           vel: {
-            x: (Math.random() - 0.5) * 56,
-            y: (Math.random() - 0.5) * 56,
+            x: (this.rand() - 0.5) * 56,
+            y: (this.rand() - 0.5) * 56,
           },
-          radius: 2.3 + Math.random() * 1.6,
-          color: crumbColors[Math.floor(Math.random() * crumbColors.length)],
+          radius: 2.3 + this.rand() * 1.6,
+          color: crumbColors[Math.floor(this.rand() * crumbColors.length)],
           alpha: 0.85,
           timer: 0,
-          duration: 0.26 + Math.random() * 0.14,
+          duration: 0.26 + this.rand() * 0.14,
         });
       }
 
@@ -5990,18 +6005,18 @@ export class GameEngine {
             : '#ffe082';
       this.particles.push({
         pos: {
-          x: targetPos.x + (Math.random() - 0.5) * 10,
-          y: targetPos.y + (Math.random() - 0.5) * 10,
+          x: targetPos.x + (this.rand() - 0.5) * 10,
+          y: targetPos.y + (this.rand() - 0.5) * 10,
         },
         vel: {
-          x: (Math.random() - 0.5) * 48,
-          y: (Math.random() - 0.5) * 48,
+          x: (this.rand() - 0.5) * 48,
+          y: (this.rand() - 0.5) * 48,
         },
-        radius: 2.6 + Math.random() * 1.8,
-        color: Math.random() < 0.65 ? pureeColor : '#fff3b0',
+        radius: 2.6 + this.rand() * 1.8,
+        color: this.rand() < 0.65 ? pureeColor : '#fff3b0',
         alpha: 0.85,
         timer: 0,
-        duration: 0.28 + Math.random() * 0.14,
+        duration: 0.28 + this.rand() * 0.14,
       });
     }
 
@@ -6617,7 +6632,8 @@ export class GameEngine {
                   sp,
                   attacker.id,
                   Math.cos(attacker.facingAngle),
-                  Math.sin(attacker.facingAngle)
+                  Math.sin(attacker.facingAngle),
+                  () => this.rand()
                 );
                 if (outcome) {
                   this.sounds.onSprinklerHit?.(this.soundAt(sp.pos, attacker), outcome);
@@ -7120,7 +7136,7 @@ export class GameEngine {
       let angleOffset = 0;
       if (count === 1) {
         if (!precision && spreadRad > 0) {
-          angleOffset = (Math.random() - 0.5) * spreadRad;
+          angleOffset = (this.rand() - 0.5) * spreadRad;
         }
       } else {
         angleOffset = -spreadRad / 2 + (spreadRad * i) / (count - 1);
@@ -7476,7 +7492,7 @@ export class GameEngine {
       if (opponents.length <= cap) return opponents;
       const pool = [...opponents];
       for (let i = 0; i < cap; i++) {
-        const j = i + Math.floor(Math.random() * (pool.length - i));
+        const j = i + Math.floor(this.rand() * (pool.length - i));
         [pool[i], pool[j]] = [pool[j], pool[i]];
       }
       return pool.slice(0, cap);
@@ -7519,8 +7535,8 @@ export class GameEngine {
 
   /** Where a cat will roughly be after `lead` seconds, plus some scatter (kept out of walls). */
   private predictLanding(o: PlayerState, lead: number, scatter: number): Vec2 {
-    const ang = Math.random() * Math.PI * 2;
-    const r = Math.sqrt(Math.random()) * scatter;
+    const ang = this.rand() * Math.PI * 2;
+    const r = Math.sqrt(this.rand()) * scatter;
     const guess = {
       x: o.pos.x + o.vel.x * lead + Math.cos(ang) * r,
       y: o.pos.y + o.vel.y * lead + Math.sin(ang) * r,
@@ -7540,8 +7556,8 @@ export class GameEngine {
     let fallback: Vec2 | null = null;
     for (let tries = 0; tries < 12; tries++) {
       const pt = {
-        x: m + Math.random() * (this.arena.width - m * 2),
-        y: m + Math.random() * (this.arena.height - m * 2),
+        x: m + this.rand() * (this.arena.width - m * 2),
+        y: m + this.rand() * (this.arena.height - m * 2),
       };
       if (!this.isOpenFloor(pt)) continue;
       fallback ??= pt;
@@ -7562,15 +7578,15 @@ export class GameEngine {
       pos: { x: pos.x, y: pos.y },
       landZ: getJumpableSurfaceAt(this.arena, pos, 0),
       timer: 0,
-      fallDuration: mega ? warn * H.megaFallFactor : warn * (0.92 + Math.random() * 0.16),
+      fallDuration: mega ? warn * H.megaFallFactor : warn * (0.92 + this.rand() * 0.16),
       radius: mega ? H.megaRadius : H.normalRadius,
       damage: mega ? this.config.hairballMegaDamage : this.config.hairballDamage,
       knockback: mega ? H.megaKnockback : H.normalKnockback,
       mega,
-      oddity: !mega && Math.random() < H.oddityChance,
+      oddity: !mega && this.rand() < H.oddityChance,
       landed: false,
       landedTimer: 0,
-      seed: Math.random(),
+      seed: this.rand(),
     });
   }
 
@@ -7609,17 +7625,17 @@ export class GameEngine {
     const furColors = ['#8a847d', '#d8d0c5', '#5e5a55', '#b9b0a5'];
     const tufts = hb.mega ? 18 : 8 + Math.floor(hb.seed * 4);
     for (let i = 0; i < tufts; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = (hb.mega ? 90 : 45) + Math.random() * 50;
+      const ang = this.rand() * Math.PI * 2;
+      const spd = (hb.mega ? 90 : 45) + this.rand() * 50;
       this.particles.push({
         pos: { x: hb.pos.x + Math.cos(ang) * 6, y: hb.pos.y + Math.sin(ang) * 6 },
-        z: hb.landZ + 4 + Math.random() * 10,
+        z: hb.landZ + 4 + this.rand() * 10,
         vel: { x: Math.cos(ang) * spd, y: Math.sin(ang) * spd },
-        radius: 2.2 + Math.random() * 2.6,
+        radius: 2.2 + this.rand() * 2.6,
         color: furColors[i % furColors.length],
         alpha: 0.85,
         timer: 0,
-        duration: 0.6 + Math.random() * 0.5,
+        duration: 0.6 + this.rand() * 0.5,
       });
     }
 
@@ -7755,17 +7771,17 @@ export class GameEngine {
     const fx = Math.cos(p.facingAngle);
     const fy = Math.sin(p.facingAngle);
     for (let i = 0; i < 10; i++) {
-      const a = p.facingAngle + (Math.random() - 0.5) * half * 1.6;
-      const spd = 160 + Math.random() * 180;
+      const a = p.facingAngle + (this.rand() - 0.5) * half * 1.6;
+      const spd = 160 + this.rand() * 180;
       this.particles.push({
         pos: { x: p.pos.x + fx * 24, y: p.pos.y + fy * 24 },
-        z: p.z + 24 + Math.random() * 6,
+        z: p.z + 24 + this.rand() * 6,
         vel: { x: Math.cos(a) * spd, y: Math.sin(a) * spd },
-        radius: 1.6 + Math.random() * 1.6,
+        radius: 1.6 + this.rand() * 1.6,
         color: '#e8f6ff',
         alpha: 0.9,
         timer: 0,
-        duration: 0.28 + Math.random() * 0.2,
+        duration: 0.28 + this.rand() * 0.2,
       });
     }
     this.sounds.onHiss?.(this.soundAt(p.pos, p), hit);
@@ -7959,7 +7975,7 @@ export class GameEngine {
     this.spawnShadowPoof(owner.id, origin, originZ, 'split');
 
     const opp = this.findNearestLivingEnemy(owner) ?? owner;
-    const baseAngle = Math.random() * Math.PI * 2;
+    const baseAngle = this.rand() * Math.PI * 2;
     const radius = SHADOW_CLONES.splitRadius;
     const slots: { pos: Vec2; groundZ: number }[] = [];
     for (let i = 0; i < 3; i++) {
@@ -7973,7 +7989,7 @@ export class GameEngine {
 
     // Fisher-Yates shuffle the 3 triangle positions so real Yolo is equally likely to appear in any slot
     for (let i = slots.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = Math.floor(this.rand() * (i + 1));
       const tmp = slots[i];
       slots[i] = slots[j];
       slots[j] = tmp;
@@ -8038,8 +8054,8 @@ export class GameEngine {
         alive: true,
         age: 0,
         flankSign: s === 0 ? -1 : 1,
-        aiPhase: Math.random() * Math.PI * 2,
-        aiDecisionTimer: 0.45 + Math.random() * 0.65,
+        aiPhase: this.rand() * Math.PI * 2,
+        aiDecisionTimer: 0.45 + this.rand() * 0.65,
         aiPauseTimer: 0,
         state: fakeState,
       };
@@ -8173,8 +8189,8 @@ export class GameEngine {
       // Periodic player-like micro-pause / flank jitter so clones feel organic
       clone.aiDecisionTimer -= dt;
       if (clone.aiDecisionTimer <= 0) {
-        clone.aiDecisionTimer = 0.75 + Math.random() * 0.95;
-        clone.aiPauseTimer = Math.random() < 0.2 ? 0.16 + Math.random() * 0.16 : 0;
+        clone.aiDecisionTimer = 0.75 + this.rand() * 0.95;
+        clone.aiPauseTimer = this.rand() < 0.2 ? 0.16 + this.rand() * 0.16 : 0;
       }
       clone.aiPauseTimer = Math.max(0, clone.aiPauseTimer - dt);
 
@@ -8543,17 +8559,17 @@ export class GameEngine {
         }
         // Cozy rising golden-coral warmth embers around the basking cat
         for (let i = 0; i < (gainedAny ? 4 : 2); i++) {
-          const ang = Math.random() * Math.PI * 2;
-          const dist = 6 + Math.random() * 16;
+          const ang = this.rand() * Math.PI * 2;
+          const dist = 6 + this.rand() * 16;
           this.particles.push({
             pos: { x: p.pos.x + Math.cos(ang) * dist, y: p.pos.y + Math.sin(ang) * dist },
-            vel: { x: (Math.random() - 0.5) * 18, y: -24 - Math.random() * 26 },
-            z: p.z + 10 + Math.random() * 20,
+            vel: { x: (this.rand() - 0.5) * 18, y: -24 - this.rand() * 26 },
+            z: p.z + 10 + this.rand() * 20,
             color: i % 2 === 0 ? '#ff7a3d' : '#ffd966',
-            radius: 2.2 + Math.random() * 1.8,
+            radius: 2.2 + this.rand() * 1.8,
             alpha: 0.9,
             timer: 0,
-            duration: 0.45 + Math.random() * 0.25,
+            duration: 0.45 + this.rand() * 0.25,
           });
         }
       }
@@ -8810,11 +8826,11 @@ export class GameEngine {
     const drainRate = Math.max(0, this.config.laserEnergyDrainRate);
     if (drainRate > 0 && p.energy > 0) {
       p.energy = Math.max(0, p.energy - drainRate * dt);
-      if (Math.random() < dt * 5.5) {
+      if (this.rand() < dt * 5.5) {
         this.particles.push({
-          pos: { x: p.pos.x + (Math.random() - 0.5) * 14, y: p.pos.y + (Math.random() - 0.5) * 14 },
+          pos: { x: p.pos.x + (this.rand() - 0.5) * 14, y: p.pos.y + (this.rand() - 0.5) * 14 },
           z: p.z + 28,
-          vel: { x: (Math.random() - 0.5) * 55, y: (Math.random() - 0.5) * 55 },
+          vel: { x: (this.rand() - 0.5) * 55, y: (this.rand() - 0.5) * 55 },
           radius: 2.2,
           color: '#bae6fd',
           alpha: 0.75,
@@ -9050,14 +9066,14 @@ export class GameEngine {
         st.aimPos = { x: target.pos.x, y: target.pos.y };
         st.aimZ = target.groundZ;
       }
-      if (Math.random() < dt * 14) {
+      if (this.rand() < dt * 14) {
         this.particles.push({
           pos: {
-            x: p.pos.x - Math.cos(p.facingAngle) * 14 + (Math.random() - 0.5) * 12,
-            y: p.pos.y - Math.sin(p.facingAngle) * 14 + (Math.random() - 0.5) * 12,
+            x: p.pos.x - Math.cos(p.facingAngle) * 14 + (this.rand() - 0.5) * 12,
+            y: p.pos.y - Math.sin(p.facingAngle) * 14 + (this.rand() - 0.5) * 12,
           },
           z: p.z + 2,
-          vel: { x: (Math.random() - 0.5) * 40, y: (Math.random() - 0.5) * 40 },
+          vel: { x: (this.rand() - 0.5) * 40, y: (this.rand() - 0.5) * 40 },
           radius: 3.2,
           color: '#efe5d8',
           alpha: 0.65,
@@ -9415,17 +9431,17 @@ export class GameEngine {
     });
     // Dust ring and a burst of cardboard as the scratcher snaps
     for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2 + Math.random() * 0.2;
-      const spd = 180 + Math.random() * 120;
+      const a = (i / 18) * Math.PI * 2 + this.rand() * 0.2;
+      const spd = 180 + this.rand() * 120;
       this.particles.push({
         pos: { x: center.x + Math.cos(a) * 10, y: center.y + Math.sin(a) * 10 },
         z: p.z + 3,
         vel: { x: Math.cos(a) * spd, y: Math.sin(a) * spd },
-        radius: 4 + Math.random() * 4,
+        radius: 4 + this.rand() * 4,
         color: '#e6dccb',
         alpha: 0.75,
         timer: 0,
-        duration: 0.4 + Math.random() * 0.25,
+        duration: 0.4 + this.rand() * 0.25,
       });
     }
     this.spawnBurstParticles(center, '#c8955a', 16, 260, p.z + 14);
@@ -9459,7 +9475,7 @@ export class GameEngine {
       radius: Math.max(8, this.config.scarePeeRadius),
       timer: 0,
       duration: Math.max(SCARE_PEE.streamEnd + 0.5, this.config.scarePeePuddleDuration),
-      seed: Math.random(),
+      seed: this.rand(),
     });
 
     // Sweat drops flying off a startled cat
@@ -10186,7 +10202,7 @@ export class GameEngine {
           for (const sp of this.sprinklers) {
             const sdist = Math.hypot(sp.pos.x - dart.pos.x, sp.pos.y - dart.pos.y);
             if (sdist <= BACKYARD.sprinkler.turretRadius + dart.radius + BACKYARD.sprinkler.springHitPad) {
-              const outcome = triggerSprinklerHit(this.arena, sp, dart.ownerId, dart.vel.x, dart.vel.y);
+              const outcome = triggerSprinklerHit(this.arena, sp, dart.ownerId, dart.vel.x, dart.vel.y, () => this.rand());
               if (outcome) {
                 this.sounds.onSprinklerHit?.(this.soundAt(sp.pos), outcome);
                 this.spawnBurstParticles(sp.pos, '#ffe66d', 10, 185, 18);
@@ -10437,7 +10453,7 @@ export class GameEngine {
               this.breakBox(hitBox, this.players[dart.ownerId]);
               this.detonateMegaShot(dart);
             } else {
-              const bounceAng = dart.angle + Math.PI + (Math.random() - 0.5) * 0.9;
+              const bounceAng = dart.angle + Math.PI + (this.rand() - 0.5) * 0.9;
               this.dropSpringToFloor(dart, bounceAng, 135);
               if (dart.snowball) {
                 this.spawnBurstParticles(dart.pos, '#ffffff', 11, 145, dart.z);
@@ -10466,7 +10482,7 @@ export class GameEngine {
       if (
         floorSprings < maxFloor &&
         totalSprings < maxTotal &&
-        Math.random() < SPRING_SPAWN_CHANCE
+        this.rand() < SPRING_SPAWN_CHANCE
       ) {
         this.trySpawnFloorSpring();
       }
@@ -10477,8 +10493,8 @@ export class GameEngine {
     const pad = 80;
     for (let attempt = 0; attempt < 45; attempt++) {
       const candidate: Vec2 = {
-        x: pad + Math.random() * (this.arena.width - pad * 2),
-        y: pad + Math.random() * (this.arena.height - pad * 2),
+        x: pad + this.rand() * (this.arena.width - pad * 2),
+        y: pad + this.rand() * (this.arena.height - pad * 2),
       };
       if (outsideArena(this.arena, candidate, 36)) continue;
       if (this.arena.obstacles.some((obs) => circleIntersectsRect(candidate, DART_RADIUS + 20, obs))) {
@@ -10494,7 +10510,7 @@ export class GameEngine {
       if (this.darts.some((d) => d.grounded && Math.hypot(d.pos.x - candidate.x, d.pos.y - candidate.y) < 85)) {
         continue;
       }
-      const ownerId: PlayerId = Math.floor(Math.random() * this.players.length);
+      const ownerId: PlayerId = Math.floor(this.rand() * this.players.length);
       const spring: DartProjectile = {
         id: this.nextEntityId++,
         ownerId,
@@ -10505,7 +10521,7 @@ export class GameEngine {
         targetZ: 0,
         elevationDist: 0,
         vel: { x: 0, y: 0 },
-        angle: Math.random() * Math.PI * 2,
+        angle: this.rand() * Math.PI * 2,
         precision: false,
         homingTurnedRad: 0,
         distanceTraveled: 0,
@@ -10721,8 +10737,8 @@ export class GameEngine {
     const pad = 65;
     for (let attempt = 0; attempt < 40; attempt++) {
       const candidate: Vec2 = {
-        x: pad + Math.random() * (this.arena.width - pad * 2),
-        y: pad + Math.random() * (this.arena.height - pad * 2),
+        x: pad + this.rand() * (this.arena.width - pad * 2),
+        y: pad + this.rand() * (this.arena.height - pad * 2),
       };
       if (outsideArena(this.arena, candidate, 36)) continue;
 
@@ -10766,7 +10782,7 @@ export class GameEngine {
         pos: candidate,
         radius: BOMB_RADIUS,
         spawnAnimTimer: 0.25,
-        pulsePhase: Math.random() * Math.PI * 2,
+        pulsePhase: this.rand() * Math.PI * 2,
       };
       this.bombs.push(bomb);
       return bomb;
@@ -10872,19 +10888,19 @@ export class GameEngine {
           this.feederPourParticleTimer = 0.09;
           this.particles.push({
             pos: {
-              x: f.bowlPos.x + (Math.random() - 0.5) * 18,
-              y: f.bowlPos.y + (Math.random() - 0.5) * 18,
+              x: f.bowlPos.x + (this.rand() - 0.5) * 18,
+              y: f.bowlPos.y + (this.rand() - 0.5) * 18,
             },
-            z: 10 + Math.random() * 8,
+            z: 10 + this.rand() * 8,
             vel: {
-              x: (Math.random() - 0.5) * 62,
-              y: (Math.random() - 0.5) * 62,
+              x: (this.rand() - 0.5) * 62,
+              y: (this.rand() - 0.5) * 62,
             },
-            radius: 2.2 + Math.random() * 1.4,
-            color: Math.random() < 0.55 ? '#ffe082' : '#d69745',
+            radius: 2.2 + this.rand() * 1.4,
+            color: this.rand() < 0.55 ? '#ffe082' : '#d69745',
             alpha: 0.9,
             timer: 0,
-            duration: 0.28 + Math.random() * 0.14,
+            duration: 0.28 + this.rand() * 0.14,
           });
         }
       }
@@ -10930,8 +10946,8 @@ export class GameEngine {
     const pad = 74;
     for (let attempt = 0; attempt < 45; attempt++) {
       const candidate: Vec2 = {
-        x: pad + Math.random() * (this.arena.width - pad * 2),
-        y: pad + Math.random() * (this.arena.height - pad * 2),
+        x: pad + this.rand() * (this.arena.width - pad * 2),
+        y: pad + this.rand() * (this.arena.height - pad * 2),
       };
       if (outsideArena(this.arena, candidate, 36)) continue;
 
@@ -10979,15 +10995,15 @@ export class GameEngine {
       const treat: TreatStickEntity = {
         id: this.nextEntityId++,
         pos: candidate,
-        angle: Math.random() * Math.PI * 2,
+        angle: this.rand() * Math.PI * 2,
         radius: TREAT_RADIUS,
-        flavor: TREAT_FLAVORS[Math.floor(Math.random() * TREAT_FLAVORS.length)],
+        flavor: TREAT_FLAVORS[Math.floor(this.rand() * TREAT_FLAVORS.length)],
         opened: Boolean(this.arena.backyard || this.arena.treehouse),
         amount: foodCapacity,
         maxAmount: foodCapacity,
         spawnAnimTimer: 0.28,
         openAnimTimer: 0,
-        pulsePhase: Math.random() * Math.PI * 2,
+        pulsePhase: this.rand() * Math.PI * 2,
         activeEaters: 0,
       };
       this.treats.push(treat);
@@ -11039,7 +11055,7 @@ export class GameEngine {
     const showerClear = BOX_RADIUS + 26 + 6;
     const tryShower =
       !!shower &&
-      Math.random() < SHOWER_BOX_CHANCE &&
+      this.rand() < SHOWER_BOX_CHANCE &&
       !this.boxes.some(
         (bx) => bx.pos.x < shower.x + shower.w && bx.pos.y < shower.y + shower.h
       );
@@ -11055,7 +11071,7 @@ export class GameEngine {
       } else if (tier2Count < 2) {
         whTargetTier = 2;
       } else {
-        const roll = Math.random();
+        const roll = this.rand();
         whTargetTier = roll < 0.38 ? 3 : roll < 0.8 ? 2 : 1;
       }
     }
@@ -11064,11 +11080,11 @@ export class GameEngine {
       let candidate: Vec2;
       if (tryShower && shower && attempt < 20) {
         candidate = {
-          x: shower.x + showerClear + Math.random() * Math.max(0, shower.w - showerClear * 2),
-          y: shower.y + showerClear + Math.random() * Math.max(0, shower.h - showerClear * 2),
+          x: shower.x + showerClear + this.rand() * Math.max(0, shower.w - showerClear * 2),
+          y: shower.y + showerClear + this.rand() * Math.max(0, shower.h - showerClear * 2),
         };
       } else if (wh && whTargetTier !== null && attempt < 36) {
-        const ang = Math.random() * Math.PI * 2;
+        const ang = this.rand() * Math.PI * 2;
         let minR: number;
         let maxR: number;
         if (whTargetTier === 3) {
@@ -11084,15 +11100,15 @@ export class GameEngine {
           minR = wh.midRadius + 45;
           maxR = wh.outerRadius + 45;
         }
-        const r = minR + Math.random() * (maxR - minR);
+        const r = minR + this.rand() * (maxR - minR);
         candidate = {
           x: wh.center.x + Math.cos(ang) * r,
           y: wh.center.y + Math.sin(ang) * r,
         };
       } else {
         candidate = {
-          x: pad + Math.random() * (this.arena.width - pad * 2),
-          y: pad + Math.random() * (this.arena.height - pad * 2),
+          x: pad + this.rand() * (this.arena.width - pad * 2),
+          y: pad + this.rand() * (this.arena.height - pad * 2),
         };
       }
       if (outsideArena(this.arena, candidate, 36)) continue;
@@ -11146,9 +11162,9 @@ export class GameEngine {
         id: this.nextEntityId++,
         pos: candidate,
         radius: rewardTier === 3 ? BOX_RADIUS + 5 : rewardTier === 2 ? BOX_RADIUS + 2 : BOX_RADIUS,
-        angle: (Math.random() - 0.5) * 0.55,
+        angle: (this.rand() - 0.5) * 0.55,
         spawnAnimTimer: 0.3,
-        pulsePhase: Math.random() * Math.PI * 2,
+        pulsePhase: this.rand() * Math.PI * 2,
         rewardTier,
       };
       this.boxes.push(box);
@@ -11159,7 +11175,7 @@ export class GameEngine {
 
   private rollRandomBuff(): CatBuffKind {
     const buffs: readonly CatBuffKind[] = ['zoomies', 'nine-lives', 'healing-pack', 'mega-shot'];
-    return buffs[Math.floor(Math.random() * buffs.length)];
+    return buffs[Math.floor(this.rand() * buffs.length)];
   }
 
   /**
@@ -11169,7 +11185,7 @@ export class GameEngine {
   private tryGrantPropBuff(recipient?: PlayerState): CatBuffKind | null {
     if (!recipient || recipient.hp <= 0) return null;
     const chance = Math.max(0, Math.min(100, this.config.tomeDropChancePct));
-    if (Math.random() * 100 >= chance) return null;
+    if (this.rand() * 100 >= chance) return null;
     const buff = this.rollRandomBuff();
     this.grantTomeBuff(recipient.id, buff);
     return buff;
@@ -11206,7 +11222,7 @@ export class GameEngine {
       // Higher-risk Whirlpool Blind Boxes GUARANTEE multiple distinct buffs (+ shared boat Energy & water refill)!
       const pool: CatBuffKind[] = ['zoomies', 'nine-lives', 'healing-pack', 'mega-shot'];
       for (let i = pool.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
+        const j = Math.floor(this.rand() * (i + 1));
         [pool[i], pool[j]] = [pool[j], pool[i]];
       }
       const rewardCount = tier === 3 ? 3 : 2;
@@ -11362,7 +11378,7 @@ export class GameEngine {
           }
           prop.vz = Math.max(prop.vz, 65);
           if (Math.abs(prop.spinRate) < 5) {
-            prop.spinRate = (Math.random() < 0.5 ? -1 : 1) * 9.5;
+            prop.spinRate = (this.rand() < 0.5 ? -1 : 1) * 9.5;
           }
         } else {
           prop.nearestEdgeDir = getNearestOpenEdgeDir(surf, prop.pos).dir;
@@ -11417,7 +11433,7 @@ export class GameEngine {
           : prop === 'sofa-main'
             ? 1
             : 2;
-      return rank(a.surf.obs.prop) - rank(b.surf.obs.prop) + (Math.random() - 0.5) * 0.4;
+      return rank(a.surf.obs.prop) - rank(b.surf.obs.prop) + (this.rand() - 0.5) * 0.4;
     });
 
     // Pick a kind that keeps good visual variety (water cup, remote, coffee mug)
@@ -11433,13 +11449,13 @@ export class GameEngine {
     const candidateKinds = kinds.filter(
       (k) => (kindCounts.get(k) ?? 0) === minKindCount
     );
-    const kind = candidateKinds[Math.floor(Math.random() * candidateKinds.length)];
+    const kind = candidateKinds[Math.floor(this.rand() * candidateKinds.length)];
 
     for (const { surf } of surfaceCounts) {
       for (let attempt = 0; attempt < 24; attempt++) {
         const candidate: Vec2 = {
-          x: surf.spawnMinX + Math.random() * (surf.spawnMaxX - surf.spawnMinX),
-          y: surf.spawnMinY + Math.random() * (surf.spawnMaxY - surf.spawnMinY),
+          x: surf.spawnMinX + this.rand() * (surf.spawnMaxX - surf.spawnMinX),
+          y: surf.spawnMinY + this.rand() * (surf.spawnMaxY - surf.spawnMinY),
         };
 
         if (surf.obs.shape === 'ellipse' && !onFootprint(candidate, surf.obs, -PUSHABLE_PROP_RADIUS)) continue;
@@ -11465,7 +11481,7 @@ export class GameEngine {
           vel: { x: 0, y: 0 },
           z: surf.surfaceHeight,
           vz: 0,
-          angle: Math.random() * Math.PI * 2,
+          angle: this.rand() * Math.PI * 2,
           tiltX: 0,
           tiltZ: 0,
           spinRate: 0,
@@ -11475,7 +11491,7 @@ export class GameEngine {
           lastSwattedBy: null,
           hitFlashTimer: 0,
           spawnAnimTimer: 0.3,
-          pulsePhase: Math.random() * Math.PI * 2,
+          pulsePhase: this.rand() * Math.PI * 2,
           nearestEdgeDir: edgeInfo.dir,
         };
         this.pushableProps.push(prop);
@@ -11566,9 +11582,9 @@ export class GameEngine {
     prop.vel.x = dirX * swatSpeed;
     prop.vel.y = dirY * swatSpeed;
     prop.vz = 98;
-    prop.spinRate = (Math.random() < 0.5 ? -1 : 1) * (8.5 + Math.random() * 5.5);
-    prop.tiltX = (Math.random() - 0.5) * 0.5;
-    prop.tiltZ = (Math.random() - 0.5) * 0.5;
+    prop.spinRate = (this.rand() < 0.5 ? -1 : 1) * (8.5 + this.rand() * 5.5);
+    prop.tiltX = (this.rand() - 0.5) * 0.5;
+    prop.tiltZ = (this.rand() - 0.5) * 0.5;
     prop.hitFlashTimer = 0.18;
     prop.swatCount += 1;
     prop.lastSwattedBy = attacker.id;
@@ -11648,7 +11664,7 @@ export class GameEngine {
       groundZ,
       radius: TOME_RADIUS,
       pickupDelay: 0.24,
-      bobPhase: Math.random() * Math.PI * 2,
+      bobPhase: this.rand() * Math.PI * 2,
       spawnAnimTimer: 0.36,
     };
     this.tomes.push(tome);
@@ -11724,17 +11740,17 @@ export class GameEngine {
     z = 0
   ): void {
     for (let i = 0; i < count; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = (0.25 + Math.random() * 0.75) * maxSpeed;
+      const ang = this.rand() * Math.PI * 2;
+      const spd = (0.25 + this.rand() * 0.75) * maxSpeed;
       this.particles.push({
         pos: { x: origin.x, y: origin.y },
         z,
         vel: { x: Math.cos(ang) * spd, y: Math.sin(ang) * spd },
-        radius: 3 + Math.random() * 4,
+        radius: 3 + this.rand() * 4,
         color,
         alpha: 0.9,
         timer: 0,
-        duration: 0.22 + Math.random() * 0.22,
+        duration: 0.22 + this.rand() * 0.22,
       });
     }
   }
@@ -12041,7 +12057,7 @@ export class GameEngine {
       p.energy = Math.max(0, p.energy - this.config.meleeEnergyCost);
     }
     kayak.paddleBashTimer = 0.24;
-    kayak.rollVel += (Math.random() > 0.5 ? 1 : -1) * 2.1;
+    kayak.rollVel += (this.rand() > 0.5 ? 1 : -1) * 2.1;
 
     const r = kCfg.paddleBashRadius;
     this.spawnWaterSplash(kayak.pos, r * 0.65, 'paddle', kayak.z);
@@ -12948,7 +12964,7 @@ export class GameEngine {
         k.paddleMode = 'idle';
         k.leftBladeDip = 0;
         k.rightBladeDip = 0;
-        if (Math.random() < dt * 20) {
+        if (this.rand() < dt * 20) {
           this.spawnBurstParticles(k.pos, '#e0fbff', 3, 140, k.z + 10);
         }
 
@@ -13432,8 +13448,8 @@ export class GameEngine {
     const pad = 80;
     for (let attempt = 0; attempt < 50; attempt++) {
       const candidate: Vec2 = {
-        x: pad + Math.random() * (this.arena.width - pad * 2),
-        y: pad + Math.random() * (this.arena.height - pad * 2),
+        x: pad + this.rand() * (this.arena.width - pad * 2),
+        y: pad + this.rand() * (this.arena.height - pad * 2),
       };
       if (!isOpenLakeSpot(this.arena, candidate, 42)) continue;
       if (this.kayaks.some((k) => kayakHullClosestPoint(k, candidate).dist < 95)) continue;
@@ -13451,14 +13467,14 @@ export class GameEngine {
       const fish: WaterFishEntity = {
         id: this.nextEntityId++,
         pos: candidate,
-        angle: Math.random() * Math.PI * 2,
+        angle: this.rand() * Math.PI * 2,
         radius: WATERPARK.fish.surfaceRadius,
         amount: cap,
         maxAmount: cap,
-        variant: (Math.floor(Math.random() * 3) as 0 | 1 | 2),
+        variant: (Math.floor(this.rand() * 3) as 0 | 1 | 2),
         spawnAnimTimer: 0.35,
-        pulsePhase: Math.random() * Math.PI * 2,
-        hopPhase: Math.random() * Math.PI * 2,
+        pulsePhase: this.rand() * Math.PI * 2,
+        hopPhase: this.rand() * Math.PI * 2,
         activeEaters: 0,
       };
       this.waterFish.push(fish);

@@ -163,6 +163,15 @@ function loop(now: number): void {
   // Clamp delta time so tab-switching never causes huge physics jumps
   const dt = Math.min(0.05, Math.max(0.001, rawDt));
 
+  // In-page 3v3 AI Replay Mode drives engine deterministically from recorded control frames
+  if (ui.isReplayModeActive()) {
+    ui.stepReplay(dt);
+    audio.update(engine);
+    render3d.render(engine);
+    requestAnimationFrame(loop);
+    return;
+  }
+
   // Process new webcam pose frames (non-blocking ~30Hz) & update preview overlay
   if (GESTURE_CONTROL_ENABLED) {
     gesture.tick(now);
