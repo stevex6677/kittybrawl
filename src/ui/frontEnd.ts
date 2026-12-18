@@ -62,10 +62,6 @@ const ROSTER: RosterEntry[] = [...BREED_ORDER, RANDOM];
 const ASSET_BASE = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 const asset = (p: string) => `${ASSET_BASE}${p}`;
 
-/** Every breed now has a 3D model and portrait. */
-const MODEL_BREEDS = BREED_ORDER;
-const MODEL_FILES = MODEL_BREEDS.map((b) => `models/${b}.glb`);
-
 const CONTROLLER_TIP =
   '🎮 <b>Best with a controller!</b> No gamepad handy? Scan the <b>Phone QR</b> in the menu to turn any phone into a controller.';
 
@@ -524,16 +520,12 @@ export class FrontEnd {
       'ui/menu-bg.webp',
       'ui/logo.webp',
       ...ARENA_MAPS.map((m) => `ui/arena-${m.id}.webp`),
-      ...MODEL_BREEDS.map((b) => `models/${b}-portrait.png`),
+      // Only portraits are needed here. The renderer prepares the selected rigs during VS.
+      ...BREED_ORDER.map((b) => `models/${b}-portrait.png`),
     ];
     const work: Promise<void>[] = [];
     const engineProgress = track('Warming up the 3D engine…', 6);
     work.push(this.deps.render3d.preload(this.deps.engine).then(() => engineProgress(1)));
-    for (const file of MODEL_FILES) {
-      const name = file.replace('models/', '').replace('.glb', '');
-      const p = track(`Grooming ${name[0].toUpperCase()}${name.slice(1)}…`, 3);
-      work.push(fetchWithProgress(asset(file), p));
-    }
     const art = track('Fluffing the cushions…', 2);
     let artDone = 0;
     work.push(

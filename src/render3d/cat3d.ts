@@ -1481,6 +1481,10 @@ export class PlushCat3D {
     this.wetTimer = Math.max(this.wetTimer, seconds);
   }
 
+  public prepareBreed(breed: CatBreed) {
+    return this.getOrCreateGlbRig(breed)?.loadState ?? 'ready';
+  }
+
   private getOrCreateGlbRig(breed: CatBreed): QuadrupedGlbRig | null {
     if (
       breed !== 'milky' &&

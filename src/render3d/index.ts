@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { makeRoomAoPass } from './livingRoomAo';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -28,6 +29,7 @@ import {
   QUALITY_SPECS,
   QualityPreset,
   Render3DStats,
+  SceneState,
 } from './prefs';
 import { PropsAndVfx3D } from './props3d';
 import type { KayakPaddleGripWorld } from './waterparkEffects';
@@ -70,6 +72,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly overlay: Overlay2DHud;
 
   private composer: EffectComposer | null = null;
+  private roomAo: ReturnType<typeof makeRoomAoPass> | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private msaaTarget: THREE.WebGLRenderTarget | null = null;
 
@@ -205,6 +208,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
   private applyArenaEnvironment(arenaScene: IArenaScene3D): void {
     (this.scene.background as THREE.Color).set(arenaScene.backgroundHex);
+    this.scene.environment = arenaScene.environment ?? this.envTex;
     this.scene.environmentIntensity = arenaScene.envIntensity;
     const { width, height } = arenaScene.arena;
     this.ambientMotes.points.scale.set(width / ARENA_WIDTH, 1, height / ARENA_HEIGHT);
@@ -299,6 +303,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   }
 
   private disposeComposer(): void {
+    this.roomAo?.dispose();
+    this.roomAo = null;
     if (this.composer) {
       this.composer.dispose();
       this.composer = null;
@@ -337,7 +343,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       cssW !== this.lastW ||
       cssH !== this.lastH ||
       Math.abs(dpr - this.lastDpr) > 1e-3 ||
-      (spec.postFx && !this.composer)
+      (spec.postFx && (!this.composer || !!this.roomAo !== !!this.activeArenaScene.environment))
     ) {
       this.lastW = cssW;
       this.lastH = cssH;
@@ -368,6 +374,13 @@ export class PlushArenaRenderer3D implements IRenderer3D {
         const outputPass = new OutputPass();
 
         this.composer.addPass(renderPass);
+        if (this.activeArenaScene.environment) {
+          for (const target of [this.composer.readBuffer, this.composer.writeBuffer]) {
+            target.depthTexture = new THREE.DepthTexture(target.width, target.height);
+          }
+          this.roomAo = makeRoomAoPass(this.cameraRig.camera);
+          this.composer.addPass(this.roomAo);
+        }
         this.composer.addPass(this.bloomPass);
         this.composer.addPass(outputPass);
       }
@@ -405,11 +418,30 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     }
   }
 
-  public render(engine: GameEngine): void {
-    if (!this.visible) return;
-
+  public prepareScene(engine: GameEngine): SceneState {
     this.ensureCatPool(engine);
     this.ensureActiveArena(engine.arena, engine);
+    let state = this.activeArenaScene.loadState ?? 'ready';
+    // Start every selected rig in parallel, even while the environment loads.
+    for (let i = 0; i < engine.players.length; i++) {
+      const cat = this.cats[i].prepareBreed(engine.players[i].breed);
+      if (cat === 'failed') return 'failed';
+      if (cat === 'loading' && state === 'ready') state = 'loading';
+    }
+    return state;
+  }
+
+  public render(engine: GameEngine): SceneState {
+    if (!this.visible) return 'loading';
+    const state = this.prepareScene(engine);
+    if (state !== 'ready') return state;
+
+    // Bind the completed environment before shader warmup and the first draw.
+    const environment = this.activeArenaScene.environment ?? this.envTex;
+    if (this.scene.environment !== environment) {
+      this.scene.environment = environment;
+      this.scene.environmentIntensity = this.activeArenaScene.envIntensity;
+    }
 
     const now = performance.now();
     const rawMs = now - this.lastNow;
@@ -522,6 +554,15 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     // Render 3D pass
     this.renderer.info.reset();
     if (this.composer && QUALITY_SPECS[this.quality].postFx) {
+      if (this.roomAo) {
+        const { uniforms } = this.roomAo;
+        uniforms.depthMap.value = this.composer.readBuffer.depthTexture;
+        const glass = this.activeArenaScene.glassTop;
+        if (glass) {
+          uniforms.glassMin.value.copy(glass.min);
+          uniforms.glassMax.value.copy(glass.max);
+        }
+      }
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.cameraRig.camera);
@@ -538,6 +579,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     );
 
     window.__kittyBrawl3dStats = this.getStats();
+    return 'ready';
   }
 
   private computeDramaticFocus(engine: GameEngine): CameraDramaticFocus | null {

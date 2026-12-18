@@ -1,3 +1,4 @@
+import type { SceneState } from './prefs';
 import { ARENA_WIDTH } from '../arena';
 import type { GameEngine } from '../engine';
 import { ArenaMap } from '../types';
@@ -12,6 +13,9 @@ export interface IArenaScene3D {
   readonly root: THREE.Group;
   readonly backgroundHex: string;
   readonly envIntensity: number;
+  readonly environment?: THREE.Texture;
+  readonly glassTop?: THREE.Box3;
+  readonly loadState?: SceneState;
   readonly ambientKind: AmbientKind3D;
   readonly ambientColorHex: string;
   setShadows(enabled: boolean, mapSize: number): void;

@@ -83,13 +83,16 @@ export interface Render3DStats {
   active: boolean;
 }
 
+export type SceneState = 'loading' | 'ready' | 'failed';
+
 export interface IRenderer3D {
+  prepareScene(engine: GameEngine): SceneState;
   setVisible(visible: boolean): void;
   setTelemetryVisible(visible: boolean): void;
   setQuality(quality: QualityPreset): void;
   getQuality(): QualityPreset;
   syncFromEngine(engine: GameEngine): void;
-  render(engine: GameEngine): void;
+  render(engine: GameEngine): SceneState;
   getStats(): Render3DStats;
   projectTestPoint(x: number, y: number, z: number): { x: number; y: number } | null;
   dispose(): void;

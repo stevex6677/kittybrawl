@@ -16,6 +16,7 @@ export type Render3DChangeListener = () => void;
  */
 export class Render3DController {
   private readonly stageContainer: HTMLElement;
+  private readonly cover: HTMLElement;
 
   private quality: QualityPreset;
   private telemetryVisible = false;
@@ -34,6 +35,8 @@ export class Render3DController {
 
   constructor(stageContainer: HTMLElement, initialEngine: GameEngine) {
     this.stageContainer = stageContainer;
+    this.cover = stageContainer.querySelector<HTMLElement>('#arena-loading')!;
+    this.cover.querySelector('button')!.onclick = () => location.reload();
     this.quality = loadRender3DQuality();
     this.lastEngine = initialEngine;
 
@@ -157,6 +160,14 @@ export class Render3DController {
     }
   }
 
+  /** Hold simulation through the first completed draw, including shader warmup.
+   * Check the current roster every frame so a change cannot reveal a stale map. */
+  public waitForScene(engine: GameEngine): boolean {
+    if (this.cover.hidden && this.renderer3d?.prepareScene(engine) === 'ready') return false;
+    this.render(engine);
+    return true;
+  }
+
   public render(engine: GameEngine): void {
     this.lastEngine = engine;
     const now = performance.now();
@@ -165,8 +176,17 @@ export class Render3DController {
       this.ensureLoaded(engine);
     }
 
-    if (this.renderer3d) {
-      this.renderer3d.render(engine);
+    // A replay seek or nextRound can change maps after the pre-step check.
+    const state = this.loadError ? 'failed' : this.renderer3d?.render(engine) ?? 'loading';
+    if (state === 'ready') {
+      if (!this.cover.hidden) this.cover.hidden = true;
+    } else {
+      if (this.cover.hidden) this.cover.hidden = false;
+      if (state === 'failed' && !this.cover.classList.contains('load-failed')) {
+        this.cover.classList.add('load-failed');
+        this.cover.querySelector('strong')!.textContent = 'Could not load the arena.';
+        this.cover.querySelector('button')!.hidden = false;
+      }
     }
 
     if (now - this.lastHudUpdateNow > 140) {
