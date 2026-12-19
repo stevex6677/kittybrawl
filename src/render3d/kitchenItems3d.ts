@@ -4,12 +4,13 @@ import type { KitchenItem, KitchenKind } from '../types';
 import { getJumpableSurfaceAt } from '../arena';
 import { PILLOW_IMPACT_RADIUS, PILLOW_VISUAL_SCALE, SHARD_RADIUS } from '../kitchenItems';
 import type { GameEngine } from '../engine';
-import { createUpholsteryBumpTexture } from './textures';
+import { createFurnitureWoodTextures, createUpholsteryBumpTexture } from './textures';
 
-const enamel = 0xfff7e0;
-const cobalt = 0x2264b4;
-const paprika = 0xeb5431;
-const tinSilver = 0xdbe3e8;
+const enamel = 0xfaf3e3;
+const cobalt = 0x245da8;
+const celadon = 0x2f8579;
+const copperHex = 0xdc7a46;
+const tinSilver = 0xe1e8ec;
 const salmonMeat = 0xf27d62;
 const salmonLight = 0xffb39b;
 const salmonGravy = 0xd85d44;
@@ -176,51 +177,182 @@ function buildSculptedPillowGeometry(): {
 let cachedCanLabelTex: THREE.CanvasTexture | null = null;
 function getCanLabelTexture(): THREE.CanvasTexture {
   if (cachedCanLabelTex) return cachedCanLabelTex;
+  const W = 512;
+  const H = 256;
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
+  c.width = W;
+  c.height = H;
   const g = c.getContext('2d')!;
-  const bg = g.createLinearGradient(0, 0, 0, 128);
-  bg.addColorStop(0, '#f87d60');
-  bg.addColorStop(0.5, '#ef684e');
-  bg.addColorStop(1, '#d9543e');
+
+  // Rich satin coral-terracotta gourmet label wrap with subtle vertical print shading
+  const bg = g.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#f47b5d');
+  bg.addColorStop(0.5, '#e86248');
+  bg.addColorStop(1, '#c94935');
   g.fillStyle = bg;
-  g.fillRect(0, 0, 256, 128);
-  g.fillStyle = '#ffe599';
-  g.fillRect(0, 8, 256, 12);
-  g.fillRect(0, 108, 256, 12);
-  g.fillStyle = '#6cc6b6';
-  g.fillRect(0, 22, 256, 6);
-  g.fillRect(0, 100, 256, 6);
-  for (const cx of [64, 192]) {
+  g.fillRect(0, 0, W, H);
+
+  // Subtle metallic tin rib shadow lines
+  for (const ry of [54, 128, 202]) {
+    g.fillStyle = 'rgba(75, 22, 12, 0.14)';
+    g.fillRect(0, ry, W, 3);
+    g.fillStyle = 'rgba(255, 238, 210, 0.16)';
+    g.fillRect(0, ry + 3, W, 2);
+  }
+
+  // Gold-foil & sage heritage trim bands top and bottom
+  g.fillStyle = '#f8df95';
+  g.fillRect(0, 14, W, 18);
+  g.fillRect(0, H - 32, W, 18);
+  g.fillStyle = '#4e9c8e';
+  g.fillRect(0, 35, W, 10);
+  g.fillRect(0, H - 45, W, 10);
+
+  // Twin cream parchment oval medallions with gourmet salmon illustration on front & back
+  for (const cx of [128, 384]) {
     g.save();
-    g.translate(cx, 64);
-    g.fillStyle = '#fff9ec';
+    g.translate(cx, H / 2);
+
+    g.fillStyle = '#fdf7ea';
+    g.strokeStyle = '#e5bd68';
+    g.lineWidth = 4;
     g.beginPath();
-    g.ellipse(-5, 0, 26, 15, 0, 0, Math.PI * 2);
+    g.ellipse(0, 0, 82, 58, 0, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+
+    // Stylized gourmet salmon fish icon
+    const fishGrad = g.createLinearGradient(-44, -18, 36, 18);
+    fishGrad.addColorStop(0, '#f2785c');
+    fishGrad.addColorStop(1, '#d9533c');
+    g.fillStyle = fishGrad;
+    g.beginPath();
+    g.ellipse(-8, 0, 42, 22, 0, 0, Math.PI * 2);
     g.fill();
     g.beginPath();
-    g.moveTo(16, 0);
-    g.lineTo(34, -14);
-    g.lineTo(30, 0);
-    g.lineTo(34, 14);
+    g.moveTo(28, 0);
+    g.lineTo(54, -21);
+    g.lineTo(47, 0);
+    g.lineTo(54, 21);
     g.closePath();
     g.fill();
-    g.fillStyle = '#2d3a46';
+
+    // White belly marbling stripes & eye
+    g.strokeStyle = 'rgba(255, 245, 232, 0.72)';
+    g.lineWidth = 2.4;
+    for (const sx of [-16, -2, 12]) {
+      g.beginPath();
+      g.arc(sx, 0, 16, -0.7, 0.7);
+      g.stroke();
+    }
+    g.fillStyle = '#25313b';
     g.beginPath();
-    g.arc(-16, -3, 3.4, 0, Math.PI * 2);
+    g.arc(-30, -4, 4.5, 0, Math.PI * 2);
     g.fill();
-    g.fillStyle = '#ff9d82';
+    g.fillStyle = '#ffffff';
     g.beginPath();
-    g.arc(-10, 4, 3, 0, Math.PI * 2);
+    g.arc(-31.5, -5.5, 1.6, 0, Math.PI * 2);
     g.fill();
     g.restore();
   }
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
   cachedCanLabelTex = tex;
   return tex;
+}
+
+const cachedCeramicTex = new Map<string, THREE.CanvasTexture>();
+function getGlazedCeramicTexture(kind: 'plate' | 'bowl'): THREE.CanvasTexture {
+  const existing = cachedCeramicTex.get(kind);
+  if (existing) return existing;
+
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const g = c.getContext('2d')!;
+  const cx = S / 2;
+  const cy = S / 2;
+
+  // Warm artisan porcelain cream glaze with subtle potter's wheel throwing rings
+  const base = g.createRadialGradient(cx - 16, cy - 16, 6, cx, cy, S * 0.5);
+  base.addColorStop(0, '#fffcf4');
+  base.addColorStop(0.68, '#f7efe0');
+  base.addColorStop(1, '#ebe0cc');
+  g.fillStyle = base;
+  g.fillRect(0, 0, S, S);
+
+  for (let r = 16; r < 124; r += 7) {
+    g.strokeStyle = r % 14 === 0 ? 'rgba(175, 156, 128, 0.10)' : 'rgba(255, 255, 250, 0.18)';
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.stroke();
+  }
+
+  // Hand-painted underglaze cobalt (plate) or celadon-teal (bowl) rim bands & botanical beads
+  const accent = kind === 'plate' ? '#245da8' : '#2b8074';
+  const accentSoft = kind === 'plate' ? 'rgba(36, 93, 168, 0.26)' : 'rgba(43, 128, 116, 0.28)';
+
+  g.strokeStyle = accent;
+  g.lineWidth = 7;
+  g.beginPath();
+  g.arc(cx, cy, 115, 0, Math.PI * 2);
+  g.stroke();
+
+  g.strokeStyle = accentSoft;
+  g.lineWidth = 3;
+  g.beginPath();
+  g.arc(cx, cy, 103, 0, Math.PI * 2);
+  g.stroke();
+
+  g.strokeStyle = accent;
+  g.lineWidth = 2.4;
+  g.beginPath();
+  g.arc(cx, cy, 62, 0, Math.PI * 2);
+  g.stroke();
+
+  // Delicate hand-painted rim dots around outer cavetto
+  g.fillStyle = accent;
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    g.beginPath();
+    g.arc(cx + Math.cos(a) * 93, cy + Math.sin(a) * 93, 2.3, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // Center underglaze artisan paw emblem
+  g.fillStyle = accent;
+  g.beginPath();
+  g.ellipse(cx, cy + 5, 13, 10, 0, 0, Math.PI * 2);
+  g.fill();
+  for (const [dx, dy, r] of [
+    [-12, -8, 5.2],
+    [-4, -14, 5.5],
+    [4, -14, 5.5],
+    [12, -8, 5.2],
+  ]) {
+    g.beginPath();
+    g.arc(cx + dx, cy + dy, r, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  cachedCeramicTex.set(kind, tex);
+  return tex;
+}
+
+let cachedHandleWoodTex: ReturnType<typeof createFurnitureWoodTextures> | null = null;
+function getHandleWoodTextures() {
+  if (!cachedHandleWoodTex) {
+    cachedHandleWoodTex = createFurnitureWoodTextures('#7a4928', '#3c1e0c', 'skillet-walnut-v1');
+  }
+  return cachedHandleWoodTex;
 }
 
 let cachedSpillPuddleTex: THREE.CanvasTexture | null = null;
@@ -342,32 +474,45 @@ export class KitchenModel {
   private glowMats: THREE.MeshStandardMaterial[] = [];
 
   constructor(readonly kind: KitchenKind | 'gun', variant = 0) {
+    if (kind === 'gun') {
+      this.updateCharge = buildWaterGun(this.group);
+      return;
+    }
+
+    const trackGlow = <T extends THREE.MeshStandardMaterial>(mat: T): T => {
+      this.glowMats.push(mat);
+      return mat;
+    };
+
     if (kind === 'can') {
       const center = 11;
       const radius = 12.2;
       const height = 14.5;
-      const metalMat = () => {
-        const m = new THREE.MeshStandardMaterial({
-          color: tinSilver,
+      const metalMat = () =>
+        trackGlow(
+          new THREE.MeshStandardMaterial({
+            color: tinSilver,
+            roughness: 0.22,
+            metalness: 0.78,
+            envMapIntensity: 1.2,
+            emissive: 0xffc864,
+            emissiveIntensity: 0,
+          })
+        );
+      const labelMat = trackGlow(
+        new THREE.MeshPhysicalMaterial({
+          map: getCanLabelTexture(),
           roughness: 0.28,
-          metalness: 0.62,
-          emissive: 0xffc864,
+          metalness: 0.06,
+          clearcoat: 0.45,
+          clearcoatRoughness: 0.22,
+          emissive: 0xffb354,
           emissiveIntensity: 0,
-        });
-        this.glowMats.push(m);
-        return m;
-      };
-      const labelMat = new THREE.MeshStandardMaterial({
-        map: getCanLabelTexture(),
-        roughness: 0.34,
-        metalness: 0.08,
-        emissive: 0xffb354,
-        emissiveIntensity: 0,
-      });
-      this.glowMats.push(labelMat);
+        })
+      );
 
       const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(radius, radius, height, 28, 1, true),
+        new THREE.CylinderGeometry(radius, radius, height, 32, 1, true),
         labelMat
       );
       body.rotation.x = Math.PI / 2;
@@ -375,32 +520,38 @@ export class KitchenModel {
       body.castShadow = body.receiveShadow = true;
       this.group.add(body);
 
-      const bottomCap = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), metalMat());
+      const bottomCap = new THREE.Mesh(new THREE.CircleGeometry(radius, 28), metalMat());
       bottomCap.rotation.x = Math.PI;
       bottomCap.position.set(0, center, 0.2);
       this.group.add(bottomCap);
 
-      for (const zRim of [0.6, height - 0.4]) {
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, 1.05, 8, 28), metalMat());
+      // Rolled double-seam tin rims top and bottom
+      for (const zRim of [0.55, height - 0.35]) {
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.1, 1.0, 10, 32), metalMat());
         rim.position.set(0, center, zRim);
         rim.castShadow = true;
         this.group.add(rim);
       }
 
       const interior = new THREE.Mesh(
-        new THREE.CylinderGeometry(radius - 0.8, radius - 0.8, height - 2, 22),
-        new THREE.MeshStandardMaterial({ color: 0x6f7a82, roughness: 0.45, metalness: 0.5 })
+        new THREE.CylinderGeometry(radius - 0.75, radius - 0.75, height - 2, 26),
+        new THREE.MeshStandardMaterial({ color: 0x7c8790, roughness: 0.36, metalness: 0.65 })
       );
       interior.rotation.x = Math.PI / 2;
       interior.position.set(0, center, height / 2 - 0.8);
       this.group.add(interior);
 
-      // Inside-can salmon bits (visible peeking out of the open mouth!)
+      // Inside-can glossy salmon fillets & broth (visible when opened!)
       const meat = new THREE.Group();
       meat.position.set(0, center, height - 2.6);
       const meatBase = new THREE.Mesh(
-        new THREE.CylinderGeometry(radius - 1.4, radius - 1.8, 3.6, 20),
-        new THREE.MeshStandardMaterial({ color: salmonMeat, roughness: 0.48 })
+        new THREE.CylinderGeometry(radius - 1.3, radius - 1.7, 3.6, 22),
+        new THREE.MeshPhysicalMaterial({
+          color: salmonMeat,
+          roughness: 0.34,
+          clearcoat: 0.6,
+          clearcoatRoughness: 0.2,
+        })
       );
       meatBase.rotation.x = Math.PI / 2;
       meat.add(meatBase);
@@ -410,8 +561,12 @@ export class KitchenModel {
         [0.4, 3.8, 1.9, 4.0, salmonLight],
       ] as const) {
         const chunk = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(r, 0),
-          new THREE.MeshStandardMaterial({ color: c, roughness: 0.42 })
+          new THREE.DodecahedronGeometry(r, 1),
+          new THREE.MeshPhysicalMaterial({
+            color: c,
+            roughness: 0.32,
+            clearcoat: 0.65,
+          })
         );
         chunk.position.set(mx, my, mz);
         chunk.scale.set(1.15, 0.92, 0.68);
@@ -422,29 +577,41 @@ export class KitchenModel {
       this.meatGroup = meat;
       this.group.add(meat);
 
-      // Hinged metallic top lid with cute silver pull-tab ring
+      // Hinged scored metallic top lid with rivet & silver pull-tab ring
       const lidPivot = new THREE.Group();
       lidPivot.position.set(0, center + radius - 1.2, height - 0.3);
       const lidDisc = new THREE.Mesh(
-        new THREE.CylinderGeometry(radius - 0.7, radius - 0.7, 1.0, 26),
+        new THREE.CylinderGeometry(radius - 0.65, radius - 0.65, 0.9, 28),
         metalMat()
       );
       lidDisc.rotation.x = Math.PI / 2;
       lidDisc.position.set(0, -(radius - 1.2), 0);
       lidDisc.castShadow = true;
       lidPivot.add(lidDisc);
-      const lidRing = new THREE.Mesh(
-        new THREE.TorusGeometry(radius * 0.62, 0.45, 6, 24),
-        new THREE.MeshStandardMaterial({ color: 0xb8c5ce, roughness: 0.35, metalness: 0.7 })
+
+      for (const ringScale of [0.76, 0.48]) {
+        const lidRing = new THREE.Mesh(
+          new THREE.TorusGeometry(radius * ringScale, 0.35, 6, 28),
+          new THREE.MeshStandardMaterial({ color: 0xbfcace, roughness: 0.28, metalness: 0.78 })
+        );
+        lidRing.position.set(0, -(radius - 1.2), 0.5);
+        lidPivot.add(lidRing);
+      }
+
+      const rivet = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.1, 1.1, 0.6, 12),
+        new THREE.MeshStandardMaterial({ color: 0xf4f8fa, roughness: 0.2, metalness: 0.85 })
       );
-      lidRing.position.set(0, -(radius - 1.2), 0.55);
-      lidPivot.add(lidRing);
+      rivet.rotation.x = Math.PI / 2;
+      rivet.position.set(0, -(radius - 1.2), 0.65);
+      lidPivot.add(rivet);
+
       const pullTab = new THREE.Mesh(
-        new THREE.TorusGeometry(3.2, 0.72, 6, 16),
-        new THREE.MeshStandardMaterial({ color: 0xf4f8fa, roughness: 0.22, metalness: 0.8 })
+        new THREE.TorusGeometry(3.2, 0.68, 8, 18),
+        new THREE.MeshStandardMaterial({ color: 0xf4f8fa, roughness: 0.2, metalness: 0.85 })
       );
-      pullTab.position.set(0, -(radius - 1.2) - 4.2, 1.0);
-      pullTab.scale.set(0.85, 1.2, 1);
+      pullTab.position.set(0, -(radius - 1.2) - 4.0, 0.95);
+      pullTab.scale.set(0.85, 1.22, 1);
       lidPivot.add(pullTab);
       this.lidPivot = lidPivot;
       this.group.add(lidPivot);
@@ -453,7 +620,6 @@ export class KitchenModel {
 
     if (kind === 'pillow') {
       const trim = pillowTrim[variant % pillowTrim.length];
-      // Scale about the grip so the bigger pillow reaches further out of the paws.
       const body = new THREE.Group();
       body.scale.setScalar(PILLOW_VISUAL_SCALE);
       this.group.add(body);
@@ -508,64 +674,222 @@ export class KitchenModel {
       }
       return;
     }
-    const pan = kind === 'pan';
-    const bowl = kind === 'bowl';
-    const center = pan ? 28 : 10;
-    const radius = pan ? 16 : bowl ? 12 : 15;
-    const height = pan ? 5 : bowl ? 11 : 3;
-    const accent = pan ? paprika : bowl ? 0x13a294 : cobalt;
-    const add = (geo: THREE.BufferGeometry, color: number, y: number, z: number) => {
-      const m = new THREE.MeshStandardMaterial({
-        color,
-        roughness: pan ? 0.4 : 0.26,
-        metalness: pan ? 0.25 : 0,
-        emissive: 0xffcf6e,
-        emissiveIntensity: 0,
+
+    if (kind === 'pan') {
+      // Chef's Tri-Ply Hammered Copper & Seasoned Cast-Iron / Stainless Skillet
+      const center = 28;
+      const radius = 16;
+      const height = 5.2;
+
+      // Exterior flared copper-clad wall
+      const extProfile = [
+        [0, 0.2],
+        [radius * 0.72, 0.2],
+        [radius * 0.78, 0.6],
+        [radius, height - 0.3],
+        [radius + 0.45, height],
+        [radius - 0.9, height],
+      ].map(([r, h]) => new THREE.Vector2(r, h));
+
+      const copperMat = trackGlow(
+        new THREE.MeshStandardMaterial({
+          color: copperHex,
+          roughness: 0.22,
+          metalness: 0.85,
+          envMapIntensity: 1.25,
+          emissive: 0xffcf6e,
+          emissiveIntensity: 0,
+        })
+      );
+      const outerWall = new THREE.Mesh(new THREE.LatheGeometry(extProfile, 40), copperMat);
+      outerWall.rotation.x = Math.PI / 2;
+      outerWall.position.set(0, center, 0);
+      outerWall.castShadow = outerWall.receiveShadow = true;
+      this.group.add(outerWall);
+
+      // Seasoned dark satin cast-iron / carbon-steel interior cooking surface (no yellow emissive wash!)
+      const intProfile = [
+        [radius - 0.9, height],
+        [radius * 0.72, 1.35],
+        [0, 1.35],
+      ].map(([r, h]) => new THREE.Vector2(r, h));
+      const cookingMat = new THREE.MeshPhysicalMaterial({
+        color: 0x222830,
+        roughness: 0.36,
+        metalness: 0.45,
+        clearcoat: 0.32,
+        clearcoatRoughness: 0.32,
+        envMapIntensity: 0.92,
       });
-      this.glowMats.push(m);
-      const mesh = new THREE.Mesh(geo, m);
-      mesh.position.set(0, y, z);
-      mesh.castShadow = mesh.receiveShadow = true;
-      this.group.add(mesh);
-      return mesh;
-    };
-    if (kind === 'gun') {
-      this.updateCharge = buildWaterGun(this.group);
+      const innerCooking = new THREE.Mesh(new THREE.LatheGeometry(intProfile, 40), cookingMat);
+      innerCooking.rotation.x = Math.PI / 2;
+      innerCooking.position.set(0, center, 0);
+      innerCooking.castShadow = innerCooking.receiveShadow = true;
+      this.group.add(innerCooking);
+
+      // Rolled brushed-stainless top rim + machined induction base disc on underside (z = 0)
+      const steelMat = trackGlow(
+        new THREE.MeshStandardMaterial({
+          color: 0xdde5e9,
+          roughness: 0.22,
+          metalness: 0.86,
+          envMapIntensity: 1.2,
+          emissive: 0xffcf6e,
+          emissiveIntensity: 0,
+        })
+      );
+      const topRim = new THREE.Mesh(new THREE.TorusGeometry(radius - 0.2, 0.65, 10, 40), steelMat);
+      topRim.position.set(0, center, height);
+      this.group.add(topRim);
+
+      const baseDisc = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius * 0.68, radius * 0.68, 0.45, 32),
+        steelMat
+      );
+      baseDisc.rotation.x = Math.PI / 2;
+      baseDisc.position.set(0, center, 0.15);
+      this.group.add(baseDisc);
+
+      // Forged brushed-brass handle Y-socket & twin rivets + ergonomic turned American Walnut handle!
+      const brassMat = trackGlow(
+        new THREE.MeshStandardMaterial({
+          color: 0xe4b665,
+          roughness: 0.25,
+          metalness: 0.84,
+          envMapIntensity: 1.15,
+          emissive: 0xffcf6e,
+          emissiveIntensity: 0,
+        })
+      );
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 2.6, 7.5, 14), brassMat);
+      neck.position.set(0, 10.2, 2.8);
+      neck.castShadow = true;
+      this.group.add(neck);
+
+      for (const rx of [-2.0, 2.0]) {
+        const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.95, 10, 8), brassMat);
+        rivet.position.set(rx, 13.6, 3.1);
+        this.group.add(rivet);
+      }
+
+      const handleWood = getHandleWoodTextures();
+      const handleProfile = [
+        [-6.0, 1.5],
+        [-4.5, 2.35],
+        [0.0, 2.55],
+        [4.8, 2.05],
+        [6.8, 1.8],
+      ].map(([y, r]) => new THREE.Vector2(r, y));
+      const woodHandleMat = trackGlow(
+        new THREE.MeshStandardMaterial({
+          map: handleWood.map,
+          bumpMap: handleWood.bumpMap,
+          bumpScale: 0.35,
+          roughness: 0.38,
+          metalness: 0.03,
+          emissive: 0xffcf6e,
+          emissiveIntensity: 0,
+        })
+      );
+      const woodGrip = new THREE.Mesh(new THREE.LatheGeometry(handleProfile, 18), woodHandleMat);
+      woodGrip.position.set(0, 0.2, 2.8);
+      woodGrip.castShadow = true;
+      this.group.add(woodGrip);
+
+      const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.65, 1.6, 14), brassMat);
+      ferrule.position.set(0, -5.8, 2.8);
+      const eyeRing = new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.48, 8, 18), brassMat);
+      eyeRing.position.set(0, -7.6, 2.8);
+      this.group.add(ferrule, eyeRing);
       return;
     }
-    const profile = [
-      [0, 0],
-      [radius * 0.62, 0],
-      [radius, height],
-      [radius - 1.3, height],
-      [radius * 0.58, 1.4],
-      [0, 1.4],
-    ];
-    add(
-      new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), 32),
-      pan ? 0x283241 : enamel,
-      center,
-      0
-    ).rotation.x = Math.PI / 2;
-    add(new THREE.TorusGeometry(radius - 0.5, 1, 8, 36), accent, center, height);
-    if (pan) {
-      add(new THREE.CylinderGeometry(2.1, 2.5, 25, 12), 0x342831, 6, 2);
-      add(new THREE.CylinderGeometry(2.6, 2.6, 13, 12), paprika, 0, 2);
-      add(new THREE.TorusGeometry(10, 1.4, 8, 32), 0xe29155, center, 0);
-      add(new THREE.CylinderGeometry(4, 4, 0.6, 18), paprika, center, 1.6).rotation.x = Math.PI / 2;
-    } else {
-      add(new THREE.TorusGeometry(radius * 0.51, 0.65, 6, 28), accent, center, 1.6);
-      for (const [x, y, r] of [
-        [0, -1, 2.5],
-        [-3, 2, 1],
-        [0, 3, 1],
-        [3, 2, 1],
-      ]) {
-        const pad = add(new THREE.CylinderGeometry(r, r, 0.6, 10), accent, center + y, 1.6);
-        pad.rotation.x = Math.PI / 2;
-        pad.position.x = x;
-      }
+
+    // Hand-Thrown Glazed Porcelain / Stoneware Plate (`plate`) & Deep Bowl (`bowl`)
+    const bowl = kind === 'bowl';
+    const center = 10;
+    const radius = bowl ? 12.2 : 15.2;
+    const height = bowl ? 11.2 : 3.4;
+    const accent = bowl ? celadon : cobalt;
+
+    const profile = bowl
+      ? [
+          [0, 0],
+          [radius * 0.52, 0],
+          [radius * 0.56, 1.1],
+          [radius * 0.78, height * 0.42],
+          [radius * 0.95, height * 0.82],
+          [radius, height],
+          [radius - 1.15, height],
+          [radius * 0.84, height * 0.72],
+          [radius * 0.62, 2.6],
+          [radius * 0.42, 1.6],
+          [0, 1.5],
+        ]
+      : [
+          [0, 0],
+          [radius * 0.58, 0],
+          [radius * 0.61, 0.7],
+          [radius * 0.84, height * 0.58],
+          [radius, height],
+          [radius - 1.1, height],
+          [radius * 0.74, 1.55],
+          [radius * 0.54, 1.35],
+          [0, 1.3],
+        ];
+
+    const latheGeo = new THREE.LatheGeometry(
+      profile.map(([r, h]) => new THREE.Vector2(r, h)),
+      44
+    );
+    // Planar radial UVs across the ceramic face so the hand-painted underglaze artwork sits centered!
+    const pos = latheGeo.attributes.position;
+    const uv = latheGeo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      uv.setXY(i, pos.getX(i) / (radius * 2) + 0.5, pos.getZ(i) / (radius * 2) + 0.5);
     }
+
+    const ceramicMat = trackGlow(
+      new THREE.MeshPhysicalMaterial({
+        map: getGlazedCeramicTexture(bowl ? 'bowl' : 'plate'),
+        color: enamel,
+        roughness: 0.17,
+        metalness: 0.01,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.11,
+        envMapIntensity: 1.18,
+        emissive: 0xffcf6e,
+        emissiveIntensity: 0,
+      })
+    );
+
+    const dishMesh = new THREE.Mesh(latheGeo, ceramicMat);
+    dishMesh.rotation.x = Math.PI / 2;
+    dishMesh.position.set(0, center, 0);
+    dishMesh.castShadow = dishMesh.receiveShadow = true;
+    this.group.add(dishMesh);
+
+    // Rolled glazed accent rim bead + unglazed stoneware foot-ring on underside
+    const rimMat = trackGlow(
+      new THREE.MeshPhysicalMaterial({
+        color: accent,
+        roughness: 0.18,
+        clearcoat: 0.88,
+        clearcoatRoughness: 0.12,
+        emissive: 0xffcf6e,
+        emissiveIntensity: 0,
+      })
+    );
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(radius - 0.52, 0.72, 10, 44), rimMat);
+    rim.position.set(0, center, height);
+    rim.castShadow = true;
+    this.group.add(rim);
+
+    const footRing = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * (bowl ? 0.53 : 0.59), 0.48, 8, 36),
+      new THREE.MeshStandardMaterial({ color: 0xe3d4bc, roughness: 0.78 })
+    );
+    footRing.position.set(0, center, 0.2);
+    this.group.add(footRing);
   }
 
   /** Pulses a warm interactive highlight glow when resting on the map to invite pickup/eating. */
@@ -607,11 +931,21 @@ class KitchenSlot {
   private readonly pivot = new THREE.Group();
   private readonly ring = new THREE.Mesh(
     new THREE.RingGeometry(21, 25.5, 48),
-    new THREE.MeshBasicMaterial({ color: 0xffc545, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({
+      color: 0xffc545,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
   );
   private readonly outerRing = new THREE.Mesh(
     new THREE.RingGeometry(27, 31, 48),
-    new THREE.MeshBasicMaterial({ color: 0xffe992, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({
+      color: 0xffe992,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
   );
   private readonly puffRing = new THREE.Mesh(
     new THREE.RingGeometry(21, 25, 48),
@@ -637,14 +971,22 @@ class KitchenSlot {
     const shardGeo = pillow ? new THREE.SphereGeometry(1, 8, 6) : new THREE.TetrahedronGeometry(1);
     this.shards = new THREE.InstancedMesh(
       shardGeo,
-      new THREE.MeshStandardMaterial({ roughness: pillow ? 0.85 : 0.3 }),
+      new THREE.MeshStandardMaterial({ roughness: pillow ? 0.85 : 0.22 }),
       pillow ? 18 : 14
     );
     this.shards.frustumCulled = false;
     for (let i = 0; i < this.shards.count; i++) {
       const c = pillow
-        ? (i % 3 === 0 ? 0xffffff : i % 3 === 1 ? 0xfff3de : pillowTrim[variant % pillowTrim.length])
-        : (i % 3 ? enamel : kind === 'plate' ? cobalt : 0x13a294);
+        ? i % 3 === 0
+          ? 0xffffff
+          : i % 3 === 1
+            ? 0xfff3de
+            : pillowTrim[variant % pillowTrim.length]
+        : i % 3
+          ? enamel
+          : kind === 'plate'
+            ? cobalt
+            : celadon;
       this.shards.setColorAt(i, new THREE.Color(c));
     }
     this.root.add(this.pivot, this.ring, this.outerRing);
@@ -657,7 +999,6 @@ class KitchenSlot {
     if (kind === 'can') {
       const sg = new THREE.Group();
       sg.visible = false;
-      // Wide glossy scalloped salmon-gravy puddle on the floor/platform
       const puddle = new THREE.Mesh(
         new THREE.PlaneGeometry(66, 66),
         new THREE.MeshBasicMaterial({
@@ -670,7 +1011,6 @@ class KitchenSlot {
       puddle.position.set(4, 1.0, 0);
       sg.add(puddle);
 
-      // 7 sculpted 3D flaky salmon morsels mounded across the spilled puddle
       for (const [cx, cz, r, col] of [
         [2, -2, 6.2, salmonMeat],
         [12, 5, 5.4, salmonLight],
@@ -680,9 +1020,10 @@ class KitchenSlot {
         [5, 13, 4.2, salmonLight],
         [-7, -7, 4.5, salmonMeat],
       ] as const) {
-        const mat = new THREE.MeshStandardMaterial({
+        const mat = new THREE.MeshPhysicalMaterial({
           color: col,
-          roughness: 0.36,
+          roughness: 0.3,
+          clearcoat: 0.65,
           emissive: 0xffaa70,
           emissiveIntensity: 0.22,
         });
@@ -697,7 +1038,6 @@ class KitchenSlot {
         this.spillChunks.push(chunk);
       }
 
-      // 4 tiny floating appetizing sparkle motes rising gently above the spilled salmon
       for (let i = 0; i < 4; i++) {
         const sp = new THREE.Mesh(
           new THREE.OctahedronGeometry(2.6, 0),
@@ -746,10 +1086,8 @@ class KitchenSlot {
         this.pivot.rotation.set(-0.12, 1.14, -0.08, 'YXZ');
         this.pivot.scale.setScalar(1.22 * rise);
       } else if (state === 'opened') {
-        // Spilled Cat Can! Tipped-over metallic tin + BIG glowing salmon-gravy puddle on the floor!
         const pulse = 0.5 + 0.5 * Math.sin(t * 5.2);
         const foodScale = 0.45 + 0.55 * Math.max(0.05, item.foodAmount);
-        // Tip the open tin onto its side beside the spilled puddle, mouth facing into the spill
         this.pivot.position.set(-19, 12.2, -3);
         this.pivot.rotation.set(0.18, Math.PI * 0.45, -0.08, 'YXZ');
         this.pivot.scale.setScalar(1.08);
@@ -760,7 +1098,6 @@ class KitchenSlot {
           for (const m of this.spillChunkMats) {
             m.emissiveIntensity = 0.16 + 0.18 * pulse;
           }
-          // Animate gentle rising appetizing sparkles
           this.spillSparkles.forEach((sp, i) => {
             const cycle = (t * 0.85 + i * 0.25) % 1;
             const ang = i * 1.65 + t * 1.1;
@@ -773,7 +1110,6 @@ class KitchenSlot {
           });
         }
 
-        // Bright pulsing double interactive rim halo around the spilled puddle!
         const ringScale = (1.28 + 0.1 * pulse) * Math.max(0.7, foodScale);
         this.ring.material.color.setHex(0x6cf5a5);
         this.ring.position.set(2, 1.5, 0);
@@ -785,7 +1121,6 @@ class KitchenSlot {
         this.outerRing.scale.setScalar(ringScale * (1.08 + 0.08 * pulse));
         this.outerRing.material.opacity = 0.42 + 0.28 * (1 - pulse);
       } else if (state === 'ready') {
-        // Sealed interactive item with crisp pulsing emissive rim glow + double base halo
         const pulse = 0.5 + 0.5 * Math.sin(t * 4.2);
         const baseY = pillow ? 9 * PILLOW_VISUAL_SCALE : 3.2;
         this.pivot.position.set(0, baseY + (pulse - 0.5) * (pillow ? 2.8 : 2.4), 0);
@@ -796,7 +1131,7 @@ class KitchenSlot {
         );
         this.pivot.scale.setScalar(item.kind === 'can' ? 1.16 : 1);
         this.model.setInteractiveGlow(
-          (pillow ? 0.1 : 0.18) + (pillow ? 0.12 : 0.22) * pulse,
+          (pillow ? 0.08 : 0.14) + (pillow ? 0.1 : 0.18) * pulse,
           item.kind === 'can' ? 0xffbe55 : 0xffcf6e
         );
 
@@ -811,7 +1146,7 @@ class KitchenSlot {
         this.outerRing.scale.setScalar(baseRing * (1.12 + 0.14 * pulse));
         this.outerRing.material.opacity = 0.35 + 0.25 * (1 - pulse);
       } else if (state === 'air') {
-        this.model.setInteractiveGlow(0.12, 0xffc458);
+        this.model.setInteractiveGlow(0.1, 0xffc458);
         this.pivot.scale.setScalar(item.kind === 'can' ? 1.15 : pillow ? 1.12 : 1);
         this.pivot.position.set(0, 0, 0);
         this.pivot.rotation.set(
@@ -830,7 +1165,6 @@ class KitchenSlot {
           this.ring.material.color.setHex(0xffe790);
           this.ring.material.opacity = 0.8 * (1 - u);
         }
-        // Fragments fan out, tumble, bounce once and shrink away.
         for (let i = 0; i < this.shards.count; i++) {
           const a = i * 2.4;
           const reach = item.groundBurst
@@ -859,7 +1193,6 @@ class KitchenSlot {
       }
     }
 
-    // Pillow feather cloud + wide fluffy whump shock ring (plays at impact site while pillow stays ready!)
     if (pillow) {
       const pAge = item.puffAge;
       const showPuff = pAge !== undefined && pAge < 0.92 && !!item.puffPos;
@@ -885,7 +1218,10 @@ class KitchenSlot {
           const fx = spread * Math.cos(a) + sway * Math.sin(a);
           const fz = spread * Math.sin(a) - sway * Math.cos(a);
           const lift = 36 + (i % 5) * 14;
-          const fy = Math.max(2, lift * Math.sin(Math.min(1, pAge / 0.85) * Math.PI * 0.72) + 18 * (1 - pAge));
+          const fy = Math.max(
+            2,
+            lift * Math.sin(Math.min(1, pAge / 0.85) * Math.PI * 0.72) + 18 * (1 - pAge)
+          );
           this.shard.position.set(fx, fy, fz);
           this.shard.rotation.set(pAge * 4 + a, a + pAge * 2.5, Math.sin(pAge * 7 + i) * 0.9);
           const fade = THREE.MathUtils.clamp((0.92 - pAge) * 3.5, 0, 1);
@@ -906,7 +1242,7 @@ class KitchenSlot {
     for (const o of [this.shards, this.ring, this.outerRing, this.puffRing]) {
       o.geometry.dispose();
       const mat = o.material;
-      if (Array.isArray(mat)) mat.forEach(m => m.dispose());
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
       else mat.dispose();
     }
     if (this.spillGroup) {
@@ -925,7 +1261,7 @@ export class KitchenItems3D {
   private signature = '';
   update(engine: GameEngine, root: THREE.Group) {
     const items = engine.kitchenItems;
-    const sig = items.map(i => `${i.kind}:${i.variant ?? 0}`).join(',');
+    const sig = items.map((i) => `${i.kind}:${i.variant ?? 0}`).join(',');
     if (sig !== this.signature) {
       this.dispose();
       this.signature = sig;

@@ -15,6 +15,7 @@ export interface IArenaScene3D {
   readonly envIntensity: number;
   readonly environment?: THREE.Texture;
   readonly glassTop?: THREE.Box3;
+  readonly glassReflectivity?: number;
   readonly loadState?: SceneState;
   readonly ambientKind: AmbientKind3D;
   readonly ambientColorHex: string;

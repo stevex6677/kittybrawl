@@ -1,19 +1,49 @@
-import { Furniture } from './furniture';
-import { plateRack, RACK_CAPACITY, RACK_PITCH } from '../kitchenItems';
 import * as THREE from 'three';
-import { KITCHEN_WALL_FRACTION, RUNOFF, WALL_THICKNESS } from '../arena';
-import { mulberry32 } from '../render/view';
-import type { ArenaMap, RectObstacle } from '../types';
-import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
-import { OcclusionFader } from './occlusionFade';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  ARENA_WIDTH,
+  KITCHEN_WALL_FRACTION,
+  RUNOFF,
+  WALL_THICKNESS,
+} from '../arena';
 import type { GameEngine } from '../engine';
+import { plateRack } from '../kitchenItems';
+import { hashString, mulberry32 } from '../render/view';
+import type { ArenaMap, RectObstacle } from '../types';
+import { Furniture } from './furniture';
+import {
+  createButcherBlockPbr,
+  createCalacattaMarblePbr,
+  createKitchenTileFloorPbr,
+  createZelligeBacksplashPbr,
+  KitchenPhoto,
+  kitchenWindowSun,
+} from './kitchenPhoto';
+import { panelMoulding, windowWall } from './livingRoomTrim';
+import { OcclusionFader } from './occlusionFade';
+import {
+  type AmbientKind3D,
+  freezeStaticHierarchy,
+  type IArenaScene3D,
+} from './sceneBase3d';
+import {
+  createFurnitureWoodTextures,
+  createHardwoodTextures,
+  createRectAoTexture,
+  createSoftShadowTexture,
+} from './textures';
 
-const cream = 0xffedc7, sage = 0x79b6a0, teal = 0x306762, mint = 0xb3d8b2;
-const oak = 0xd48a48, honey = 0xffbd68, walnut = 0x864532, brass = 0xf3ae45;
-const coal = 0x293340, steel = 0xb8ccd2, tomato = 0xe34c33, coral = 0xf57953;
+interface LampGlowRig {
+  mat: THREE.MeshBasicMaterial;
+  baseOpacity: number;
+  seed: number;
+}
 
-// One repeating texture keeps the adjoining floor continuous right through
-// the openings, without drawing hundreds of boards underneath the tiles.
+// -----------------------------------------------------------------------------
+// Shared Legacy Export (`bathroom.ts` imports `oakFloor` from `./kitchen`)
+// -----------------------------------------------------------------------------
+
 export function oakFloor(w: number, h: number) {
   const canvas = document.createElement('canvas');
   canvas.width = 1040;
@@ -36,592 +66,2549 @@ export function oakFloor(w: number, h: number) {
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set((w + 3400) / 1040, h * 2 / 672);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w + 3400, h * 2),
-    new THREE.MeshStandardMaterial({ map, roughness: 0.72 }));
+  map.repeat.set((w + 3400) / 1040, (h * 2) / 672);
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(w + 3400, h * 2),
+    new THREE.MeshStandardMaterial({ map, roughness: 0.72 })
+  );
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.set(w / 2, -0.5, h);
   mesh.receiveShadow = true;
   return mesh;
 }
 
-// Bake floor detail and contact shading into a single texture, including on low quality.
-function tileFloor(arena: ArenaMap) {
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(arena.width * 1.5);
-  canvas.height = Math.round(arena.height * 1.5);
-  const g = canvas.getContext('2d')!;
-  g.scale(canvas.width / arena.width, canvas.height / arena.height);
-  const { width: w, height: h } = arena;
-  // Clip the tile and its inlay to the full rectangular playable edge, leaving the
-  // adjacent rooms visible through the surrounding oak floor plane.
-  const side = WALL_THICKNESS;
-  const boundary = new Path2D();
-  boundary.moveTo(side, h * KITCHEN_WALL_FRACTION);
-  boundary.lineTo(side, h - side);
-  boundary.lineTo(w - side, h - side);
-  boundary.lineTo(w - side, h * KITCHEN_WALL_FRACTION);
-  const floor = new Path2D(boundary);
-  floor.lineTo(w - side, 0);
-  floor.lineTo(side, 0);
-  floor.closePath();
-  g.save();
-  g.clip(floor);
-  const size = w / (arena.size === 'small' ? 16 : 24);
-  const random = mulberry32(273);
-  g.fillStyle = '#baaf94';
-  g.fillRect(0, 0, w, h);
-  for (let j = 0; j < h / size; j++) {
-    for (let i = 0; i < w / size; i++) {
-      const x = i * size, y = j * size;
-      g.fillStyle = (i + j) % 2 ? '#f1e4c7' : '#abcbba';
-      g.beginPath();
-      g.roundRect(x + 0.7, y + 0.7, size - 1.4, size - 1.4, 3);
-      g.fill();
-      g.fillStyle = 'rgba(255,255,240,0.32)';
-      g.fillRect(x + 2, y + 1, size - 4, 1.6);
-      g.fillStyle = 'rgba(89,62,42,' + random() * 0.065 + ')';
-      g.fillRect(x, y, size, size);
+// -----------------------------------------------------------------------------
+// Procedural Canvas Textures for Fine Art, Woven Mats, Hallway Runner & Lighting
+// -----------------------------------------------------------------------------
+
+function makeSunbeamTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(128, 256);
+  for (let y = 0; y < 256; y++) {
+    const v = y / 255;
+    const vFade =
+      Math.sin(Math.min(1, v * 3.5) * Math.PI * 0.5) * Math.pow(1 - v, 1.35);
+    for (let x = 0; x < 128; x++) {
+      const u = (x / 127) * 2 - 1;
+      const hFade = Math.pow(Math.max(0, 1 - u * u), 1.85);
+      const a = Math.round(255 * vFade * hFade);
+      const idx = (y * 128 + x) * 4;
+      img.data[idx] = 255;
+      img.data[idx + 1] = 236;
+      img.data[idx + 2] = 186;
+      img.data[idx + 3] = a;
     }
   }
-  // Woven striped mats in front of the sink and stove.
-  for (const o of arena.obstacles) {
-    if (o.prop !== 'range' && o.prop !== 'sink') continue;
-    const x = o.x + o.w / 2 - 105;
-    g.fillStyle = '#b85338';
-    g.fillRect(x, 130, 210, 66);
-    for (let i = 0; i < 210; i += 5) {
-      g.fillStyle = 'rgba(255,230,166,.35)';
-      g.fillRect(x + i, 126, 2, 74);
-    }
-    g.fillStyle = '#ffe29e';
-    for (const dx of [7, 14, 194, 201]) g.fillRect(x + dx, 130, 3, 66);
-  }
-  const light = g.createRadialGradient(w * 0.5, h * 0.38, h * 0.16, w / 2, h / 2, w * 0.63);
-  light.addColorStop(0, 'rgba(255,244,187,0.12)');
-  light.addColorStop(0.48, 'rgba(147,103,69,0.05)');
-  light.addColorStop(1, 'rgba(64,35,30,0.42)');
-  g.fillStyle = light;
-  g.fillRect(0, 0, w, h);
-  g.shadowColor = 'rgba(61,32,19,.75)';
-  g.shadowBlur = 24;
-  g.shadowOffsetY = 8;
-  g.fillStyle = '#987e58';
-  for (const o of arena.obstacles) {
-    if (!o.prop) continue;
-    g.fillStyle = o.shape === 'ellipse' ? 'rgba(66,32,10,0.20)' : '#987e58';
-    g.beginPath();
-    if (o.shape === 'ellipse') {
-      const scale = o.prop === 'dining-table' ? 0.42 : 0.45;
-      g.ellipse(o.x + o.w / 2, o.y + o.h / 2, o.w * scale, o.h * scale, 0, 0, 2 * Math.PI);
-    } else g.roundRect(o.x + 4, o.y + 4, o.w - 8, o.h - 8, 7);
-    g.fill();
-  }
-  g.restore();
-  g.strokeStyle = '#70432f';
-  g.lineWidth = 9;
-  g.stroke(boundary);
-  g.setLineDash([23, 12]);
-  g.lineWidth = 4;
-  g.strokeStyle = '#ffe295';
-  g.stroke(boundary);
-  const tex = new THREE.CanvasTexture(canvas);
+  g.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
   return tex;
 }
 
-// Veins follow a warped stone grain across the whole slab, including the bevel.
-function marbleTexture() {
+function makeWarmHaloTexture(): THREE.CanvasTexture {
+  const S = 128;
   const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 416;
+  c.width = S;
+  c.height = S;
   const g = c.getContext('2d')!;
-  const pixels = g.createImageData(c.width, c.height);
-  const random = mulberry32(157);
-  const field = Float32Array.from({ length: 256 * 256 }, () => random() - 0.5);
-  const smooth = (t: number) => t * t * (3 - 2 * t);
-  const sample = (x: number, y: number) => field[(x & 255) + (y & 255) * 256];
-  function noise(x: number, y: number) {
-    const i = Math.floor(x), j = Math.floor(y);
-    const u = smooth(x - i), v = smooth(y - j);
-    const a = sample(i, j) * (1 - u) + sample(i + 1, j) * u;
-    const b = sample(i, j + 1) * (1 - u) + sample(i + 1, j + 1) * u;
-    return a * (1 - v) + b * v;
+  const grad = g.createRadialGradient(64, 64, 2, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(255, 234, 184, 0.94)');
+  grad.addColorStop(0.38, 'rgba(255, 196, 115, 0.42)');
+  grad.addColorStop(0.75, 'rgba(255, 168, 84, 0.12)');
+  grad.addColorStop(1, 'rgba(255, 155, 65, 0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, S, S);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeKitchenRunnerMatTexture(): THREE.CanvasTexture {
+  const W = 512;
+  const H = 192;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  const rng = mulberry32(4109);
+
+  // Warm woven terracotta-rust flatweave cotton base
+  g.fillStyle = '#a85139';
+  g.fillRect(0, 0, W, H);
+
+  // Fine herringbone warp/weft yarn striations
+  for (let y = 0; y < H; y += 3) {
+    g.fillStyle = y % 6 === 0 ? 'rgba(255, 236, 200, 0.13)' : 'rgba(62, 24, 14, 0.12)';
+    g.fillRect(0, y, W, 1.5);
   }
-  for (let y = 0; y < c.height; y++) {
-    for (let x = 0; x < c.width; x++) {
-      let warp = 0;
-      for (let scale = 128; scale >= 2; scale /= 2) {
-        warp += noise(x / scale, y / scale) * scale;
-      }
-      const grain = x * 0.64 + y + warp * 1.3;
-      const vein = Math.abs(Math.sin(grain * 0.014));
-      const fleck = Math.abs(Math.sin(grain * 0.014 + noise(x / 86, y / 86) * 0.8));
-      const grey = 32 * Math.exp(-vein * 5) + 78 * Math.exp(-vein * 42);
-      const gold = 85 * Math.exp(-fleck * 56);
-      const base = 240 + random() * 6 + warp * 0.13;
-      const i = (y * c.width + x) * 4;
-      pixels.data[i] = base - grey - gold * 0.4;
-      pixels.data[i + 1] = base - 3 - grey * 0.89 - gold * 0.78;
-      pixels.data[i + 2] = base - 8 - grey * 0.77 - gold;
-      pixels.data[i + 3] = 255;
+  for (let x = 0; x < W; x += 6) {
+    g.fillStyle = x % 12 === 0 ? 'rgba(255, 224, 168, 0.22)' : 'rgba(78, 30, 18, 0.08)';
+    g.fillRect(x, 8, 2.5, H - 16);
+  }
+
+  // Woven cream & celadon-sage heritage border stripes at left, right, top & bottom
+  g.strokeStyle = '#f3e3c3';
+  g.lineWidth = 6;
+  g.strokeRect(14, 12, W - 28, H - 24);
+  g.strokeStyle = '#4e796f';
+  g.lineWidth = 3;
+  g.strokeRect(23, 20, W - 46, H - 40);
+
+  for (const dx of [34, 43, W - 46, W - 37]) {
+    g.fillStyle = '#f5e6c8';
+    g.fillRect(dx, 14, 4, H - 28);
+  }
+
+  // Subtle yarn slubbing noise
+  for (let i = 0; i < 1600; i++) {
+    g.fillStyle = rng() < 0.5 ? 'rgba(255, 244, 218, 0.09)' : 'rgba(58, 22, 12, 0.08)';
+    g.fillRect(rng() * W, rng() * H, 2 + rng() * 5, 1.4);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function makeKilimRugTexture(kind: 'hall-runner' | 'lounge-rug'): THREE.CanvasTexture {
+  const W = kind === 'hall-runner' ? 256 : 512;
+  const H = 512;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  const rng = mulberry32(kind === 'hall-runner' ? 7712 : 9923);
+
+  g.fillStyle = kind === 'hall-runner' ? '#9e4b36' : '#dfd2bc';
+  g.fillRect(0, 0, W, H);
+
+  // Double woven kilim border
+  g.strokeStyle = kind === 'hall-runner' ? '#f0d8a8' : '#53786e';
+  g.lineWidth = 10;
+  g.strokeRect(14, 14, W - 28, H - 28);
+  g.strokeStyle = kind === 'hall-runner' ? '#436960' : '#b55b40';
+  g.lineWidth = 4;
+  g.strokeRect(26, 26, W - 52, H - 52);
+
+  if (kind === 'hall-runner') {
+    for (let y = 66; y <= H - 66; y += 76) {
+      g.save();
+      g.translate(W / 2, y);
+      g.rotate(Math.PI / 4);
+      g.fillStyle = '#efd5a3';
+      g.fillRect(-24, -24, 48, 48);
+      g.fillStyle = '#436960';
+      g.fillRect(-15, -15, 30, 30);
+      g.fillStyle = '#b3533a';
+      g.fillRect(-7, -7, 14, 14);
+      g.restore();
+    }
+  } else {
+    // Subtle woven plaid & geometric border medallions matching Living Room aesthetic
+    g.strokeStyle = 'rgba(116, 138, 128, 0.22)';
+    g.lineWidth = 2;
+    for (let x = 40; x < W - 40; x += 24) {
+      g.beginPath();
+      g.moveTo(x, 34);
+      g.lineTo(x, H - 34);
+      g.stroke();
+    }
+    for (let y = 40; y < H - 40; y += 24) {
+      g.beginPath();
+      g.moveTo(34, y);
+      g.lineTo(W - 34, y);
+      g.stroke();
     }
   }
-  g.putImageData(pixels, 0, 0);
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
-  return map;
-}
 
-function diningTable(o: RectObstacle, root: THREE.Group) {
-  const x = o.x + o.w / 2, z = o.y + o.h / 2;
-  const top = o.surfaceHeight!;
-  // A single continuous rounded edge, with planar UVs so the grain never pinches.
-  const profile = [[0, -11], [0.97, -11], [0.995, -9], [1, -6], [1, -3],
-    [0.996, -1.2], [0.985, 0], [0, 0]].map(([r, y]) => new THREE.Vector2(r * o.h / 2, y));
-  const geo = new THREE.LatheGeometry(profile, 96);
-  geo.scale(o.w / o.h, 1, 1);
-  const { position, uv } = geo.attributes;
-  for (let i = 0; i < position.count; i++) {
-    uv.setXY(i, position.getX(i) / o.w + 0.5, position.getZ(i) / o.h + 0.5);
+  for (let i = 0; i < 2200; i++) {
+    g.fillStyle = rng() < 0.5 ? 'rgba(255,250,238,0.10)' : 'rgba(65,42,28,0.07)';
+    g.fillRect(rng() * W, rng() * H, 2 + rng() * 4, 1.3);
   }
-  const slab = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({
-    map: marbleTexture(), roughness: 0.34, clearcoat: 0.38, clearcoatRoughness: 0.25,
-  }));
-  slab.position.set(x, top, z);
-  slab.castShadow = slab.receiveShadow = true;
-  root.add(slab);
-  return slab;
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
-// Collect repeated shapes by geometry, tinting individual instances. All coordinates
-// below are world units, with y up and z increasing towards the camera.
-class KitchenFurniture extends Furniture {
+function makeGalleryArtTexture(
+  kind: 'citrus' | 'botanical' | 'espresso' | 'cat-chef' | 'landscape'
+): THREE.CanvasTexture {
+  const W = 256;
+  const H = 320;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+
+  // Museum archival cream matboard + inner bevel shadow
+  g.fillStyle = '#faf5ec';
+  g.fillRect(0, 0, W, H);
+  const mx = 28;
+  const my = 32;
+  const mw = W - mx * 2;
+  const mh = H - my * 2;
+  g.strokeStyle = 'rgba(60, 45, 30, 0.20)';
+  g.lineWidth = 2;
+  g.strokeRect(mx - 1, my - 1, mw + 2, mh + 2);
+
+  g.save();
+  g.beginPath();
+  g.rect(mx, my, mw, mh);
+  g.clip();
+
+  if (kind === 'citrus') {
+    g.fillStyle = '#efe3cf';
+    g.fillRect(mx, my, mw, mh);
+    // Mid-century Amalfi lemon branch & terracotta compote bowl still life
+    g.fillStyle = '#3d6e65';
+    g.fillRect(mx, my + mh - 56, mw, 56);
+    g.fillStyle = '#c86646';
+    g.beginPath();
+    g.arc(W / 2, my + mh - 64, 52, 0, Math.PI);
+    g.fill();
+    g.fillRect(W / 2 - 22, my + mh - 18, 44, 8);
+    for (const [lx, ly, rot] of [
+      [W / 2 - 22, my + mh - 74, -0.3],
+      [W / 2 + 16, my + mh - 78, 0.25],
+      [W / 2 - 2, my + mh - 96, 0.1],
+    ]) {
+      g.fillStyle = '#f0bc36';
+      g.beginPath();
+      g.ellipse(lx, ly, 20, 14, rot, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.strokeStyle = '#355c45';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(mx + 14, my + 36);
+    g.quadraticCurveTo(W / 2, my + 78, mx + mw - 18, my + 54);
+    g.stroke();
+    g.fillStyle = '#3a6b4c';
+    for (const [bx, by, br] of [
+      [96, my + 54, -0.4],
+      [148, my + 68, 0.5],
+      [176, my + 48, -0.3],
+    ]) {
+      g.beginPath();
+      g.ellipse(bx, by, 18, 8, br, 0, Math.PI * 2);
+      g.fill();
+    }
+  } else if (kind === 'botanical') {
+    g.fillStyle = '#eee4d2';
+    g.fillRect(mx, my, mw, mh);
+    g.fillStyle = '#d99c5e';
+    g.beginPath();
+    g.arc(W / 2 + 14, H / 2 - 24, 46, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = '#2d5444';
+    g.lineWidth = 3.5;
+    g.beginPath();
+    g.moveTo(W / 2 - 16, my + mh - 14);
+    g.quadraticCurveTo(W / 2 - 2, H / 2, W / 2 + 14, my + 40);
+    g.stroke();
+    g.fillStyle = '#356652';
+    for (let i = 0; i < 7; i++) {
+      const t = i / 6;
+      const lx = W / 2 - 10 + t * 22 + (i % 2 === 0 ? -23 : 23);
+      const ly = my + mh - 34 - t * 154;
+      g.beginPath();
+      g.ellipse(lx, ly, 23, 10.5, i % 2 === 0 ? -0.55 : 0.55, 0, Math.PI * 2);
+      g.fill();
+    }
+  } else if (kind === 'espresso') {
+    g.fillStyle = '#e7dac4';
+    g.fillRect(mx, my, mw, mh);
+    // Minimalist moka pot / stoneware carafe print
+    g.fillStyle = '#d4874c';
+    g.beginPath();
+    g.arc(W / 2, my + 82, 48, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#2d3a40';
+    g.beginPath();
+    g.moveTo(W / 2 - 34, my + 216);
+    g.lineTo(W / 2 - 22, my + 146);
+    g.lineTo(W / 2 + 22, my + 146);
+    g.lineTo(W / 2 + 34, my + 216);
+    g.closePath();
+    g.fill();
+    g.fillRect(W / 2 - 26, my + 104, 52, 38);
+    g.strokeStyle = '#2d3a40';
+    g.lineWidth = 7;
+    g.beginPath();
+    g.arc(W / 2 + 28, my + 124, 16, -Math.PI / 2, Math.PI / 2);
+    g.stroke();
+  } else if (kind === 'cat-chef') {
+    g.fillStyle = '#eae0cd';
+    g.fillRect(mx, my, mw, mh);
+    g.fillStyle = '#5c8a7e';
+    g.beginPath();
+    g.arc(W / 2, my + 94, 54, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#2b2826';
+    g.beginPath();
+    g.ellipse(W / 2 - 3, my + 182, 33, 50, 0.05, 0, Math.PI * 2);
+    g.fill();
+    g.beginPath();
+    g.arc(W / 2 + 4, my + 120, 23, 0, Math.PI * 2);
+    g.fill();
+    g.beginPath();
+    g.moveTo(W / 2 - 15, my + 108);
+    g.lineTo(W / 2 - 11, my + 82);
+    g.lineTo(W / 2 + 2, my + 100);
+    g.moveTo(W / 2 + 8, my + 100);
+    g.lineTo(W / 2 + 21, my + 82);
+    g.lineTo(W / 2 + 24, my + 110);
+    g.fill();
+  } else {
+    const sky = g.createLinearGradient(0, my, 0, my + mh);
+    sky.addColorStop(0, '#efd7b6');
+    sky.addColorStop(0.55, '#f7ead6');
+    sky.addColorStop(1, '#d8b48e');
+    g.fillStyle = sky;
+    g.fillRect(mx, my, mw, mh);
+    g.fillStyle = '#d97a54';
+    g.beginPath();
+    g.arc(W / 2 - 22, my + 74, 28, 0, Math.PI * 2);
+    g.fill();
+    (
+      [
+        [0.56, '#8ea89d'],
+        [0.68, '#4e756e'],
+        [0.82, '#2d4a47'],
+      ] as [number, string][]
+    ).forEach(([yFrac, col], idx) => {
+      g.fillStyle = col;
+      g.beginPath();
+      g.moveTo(mx, my + mh);
+      g.lineTo(mx, my + mh * yFrac);
+      g.quadraticCurveTo(
+        mx + mw * (0.35 + idx * 0.15),
+        my + mh * (yFrac - 0.11),
+        mx + mw,
+        my + mh * (yFrac + 0.04)
+      );
+      g.lineTo(mx + mw, my + mh);
+      g.closePath();
+      g.fill();
+    });
+  }
+  g.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeFallbackGardenTexture(): THREE.CanvasTexture {
+  const W = 512;
+  const H = 320;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  const sky = g.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#4f9ad6');
+  sky.addColorStop(0.55, '#a8d4ee');
+  sky.addColorStop(1, '#ffefd2');
+  g.fillStyle = sky;
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = '#6c9c64';
+  g.fillRect(0, H * 0.62, W, H * 0.38);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// -----------------------------------------------------------------------------
+// Classic Procedural Fallback (`?kitchen=classic` comparison mode)
+// -----------------------------------------------------------------------------
+
+class ClassicKitchenFurniture extends Furniture {
   build(arena: ArenaMap, root: THREE.Group, fader: OcclusionFader) {
-    this.adjoiningRooms(arena.width, arena.height);
-    this.room(arena.width);
+    const cream = 0xffedc7,
+      sage = 0x79b6a0,
+      teal = 0x306762,
+      oak = 0xd48a48,
+      walnut = 0x864532;
+    this.box(cream, arena.width / 2, 111, 14, arena.width, 222, 28);
+    this.box(oak, arena.width / 2, 226, 14, arena.width + 6, 12, 34);
     for (const o of arena.obstacles) {
-      if (!o.prop) continue;
-      const x = o.x + o.w / 2, z = o.y + o.h / 2;
-      switch (o.prop) {
-        case 'pantry':
-        case 'fridge': this.tallCabinet(x, z, o.prop === 'fridge'); break;
-        case 'sink':
-        case 'range': this.worktop(o, x, z); break;
-        case 'dining-table': {
-          const slab = diningTable(o, root);
-          const pedGroup = this.isolate(root, () => this.pedestals(o, x, z));
-          fader.addBox([slab, pedGroup], o, o.surfaceHeight! + 1);
-          break;
+      if (!o.prop || o.prop === 'backsplash') continue;
+      const x = o.x + o.w / 2;
+      const z = o.y + o.h / 2;
+      const top = o.surfaceHeight ?? 76;
+      const g = this.isolate(root, () => {
+        this.soft(
+          o.prop === 'island' ? cream : o.prop === 'crate' ? oak : sage,
+          x,
+          top / 2,
+          z,
+          o.w,
+          top,
+          o.h
+        );
+        if (o.jumpable) {
+          this.soft(o.prop === 'bench' ? teal : walnut, x, top - 2, z, o.w, 4, o.h);
         }
-        case 'island': {
-          const g = this.isolate(root, () => {
-            this.cabinet(o, x, z, o.surfaceHeight!, cream);
-            // An inset chopping board and a folded striped tea towel sit flush
-            // with the butcher block, leaving the full landing surface clear.
-            this.soft(walnut, o.x + 72, o.surfaceHeight!, z - 10, 106, 2, 76);
-            this.soft(0xc68144, o.x + 72, o.surfaceHeight! + 1, z - 10, 98, 1, 68);
-            this.soft(teal, o.x + o.w - 50, o.surfaceHeight!, z + 30, 57, 2, o.h - 60);
-            for (const dx of [32, 39, 61, 68]) {
-              this.box(cream, o.x + o.w - dx, o.surfaceHeight! + 1, z + 30, 3, 1, o.h - 60);
-            }
-          });
-          fader.addBox(g, o, o.surfaceHeight! + 2);
-          break;
-        }
-        case 'bench':
-        case 'stool': this.seat(o, x, z); break;
-        case 'crate': this.crate(o, x, z); break;
-        case 'produce':
-        case 'baking': {
-          const g = this.isolate(root, () => this.cart(o, x, z));
-          fader.addBox(g, o, o.prop === 'baking' ? 126 : 92);
-          break;
-        }
+      });
+      if (o.prop === 'island' || o.prop === 'dining-table' || o.prop === 'produce' || o.prop === 'baking') {
+        fader.addBox(g, o, top + 12);
       }
     }
     this.finish(root);
   }
-
-  // The kitchen is a tiled inset in a larger continuous oak floor. Furniture
-  // beyond the inlay is scenery only, so the open thresholds stay unobstructed.
-  private adjoiningRooms(w: number, h: number) {
-    // Hallway and gallery continue on both sides of the kitchen window.
-    for (const side of [-1, 1]) {
-      const edge = side < 0 ? 0 : w;
-      this.box(0xe1b98f, edge + side * 870, 110, 14, 1740, 222, 28);
-      this.box(oak, edge + side * 870, 226, 14, 1740, 12, 34);
-      this.box(cream, edge + side * 870, 12, 31, 1740, 24, 8);
-      for (let j = 0; j < 3; j++) {
-        const x = edge + side * (81 + 106 * j);
-        this.box(walnut, x, 136, 32, 84, 108, 7);
-        this.box(cream, x, 136, 36, 76, 100, 3);
-        this.box(j % 2 ? sage : 0xf8cf90, x, 136, 38, 62, 84, 2);
-        this.ball(j % 2 ? cream : tomato, x + 9, 152, 40, 26, 26, 2);
-        this.ball(teal, x - 5, 115, 41, 50, 38, 2);
-      }
-      // Short wall returns frame the cabinet ends, then open to the hall.
-      const end = h * KITCHEN_WALL_FRACTION;
-      this.box(cream, edge - side * 14, 46, end / 2, 28, 92, end);
-      this.box(oak, edge - side * 14, 94, end / 2, 30, 6, end);
-      this.box(walnut, edge - side * 14, 110, 20, 28, 222, 38);
-    }
-    const hallX = w + 108;
-    this.soft(0x6b4442, hallX, 0.6, h * 0.65, 152, 2, h * 0.94);
-    this.soft(0xb3573b, hallX, 1.4, h * 0.65, 140, 1, h * 0.94 - 12);
-    for (const dx of [-62, -55, 55, 62]) this.box(0xe8ae72, hallX + dx, 2, h * 0.65, 2, 1, h * 0.9);
-    for (let z = h * KITCHEN_WALL_FRACTION; z < h * 1.1; z += 86) {
-      this.box(0xe6ae70, hallX, 2, z, 48, 0.7, 48).y = Math.PI / 4;
-      this.box(0x963f35, hallX, 2.5, z, 33, 0.7, 33).y = Math.PI / 4;
-    }
-    // A tall leafy pot by the lounge entrance and a console in the hall.
-    this.part('bowl', cream, -79, 35, 124, 80, 70, 80);
-    this.round(walnut, -79, 70, 124, 74, 3, 74);
-    for (let j = 0; j < 9; j++) {
-      const a = j * Math.PI * 2 / 9;
-      this.ball(j % 2 ? 0x609756 : 0x39754a, -79 + 29 * Math.sin(a), 99 + j * 4,
-        124 + 29 * Math.cos(a), 38, 105, 24).set(0.65 * Math.cos(a), 0, -0.65 * Math.sin(a));
-    }
-    this.console(hallX);
-    this.livingArea(h);
-  }
-
-  private console(x: number) {
-    this.soft(walnut, x, 36, 76, 164, 74, 69);
-    this.soft(oak, x, 75, 76, 172, 8, 75);
-    this.plant(x, 79, 72);
-    for (const dx of [-38, 38]) {
-      this.box(0xa86338, x + dx, 42, 111, 72, 48, 4);
-      this.ball(brass, x + dx, 43, 115, 7, 7, 7);
-    }
-  }
-
-  private livingArea(h: number) {
-    // Sitting area tucked cleanly west of the kitchen's walkable runoff strip.
-    const x = -RUNOFF - 220;
-    const z = h * 0.54;
-    const depth = h * 0.43 - 42;
-    const rugZ = z + depth * 0.32;
-    this.soft(0x77402f, x, 1, rugZ, 406, 3, depth);
-    this.soft(0xe0a264, x, 2.4, rugZ, 392, 2, depth - 14);
-    this.soft(0xffd69a, x, 3.4, rugZ, 374, 1, depth - 32);
-    this.soft(0xc56849, x, 4.2, rugZ, 362, 1, depth - 44);
-    for (const dx of [-151, 151]) {
-      for (let dz = -depth / 2 + 52; dz < depth / 2 - 34; dz += 44) {
-        this.box(0xffc784, x + dx, 5, rugZ + dz, 23, 1, 23).y = Math.PI / 4;
-        this.box(0xa94d39, x + dx, 5.6, rugZ + dz, 12, 1, 12).y = Math.PI / 4;
-      }
-    }
-    this.soft(teal, x, 24, z, 314, 41, 117);
-    this.soft(0x28746e, x, 61, z - 49, 314, 99, 36);
-    for (const side of [-1, 1]) {
-      this.soft(0x38968b, x + side * 144, 48, z + 7, 31, 64, 110);
-      this.soft(0x55b6a2, x + side * 64, 53, z + 15, 126, 25, 86);
-      this.soft(0x419f98, x + side * 64, 84, z - 24, 126, 62, 35).x = -0.18;
-      this.soft(side < 0 ? 0xf2ae3c : cream, x + side * 99, 90, z + 3, 54, 55, 24)
-        .set(-0.36, side * -0.38, side * 0.24);
-    }
-    this.round(walnut, x + 190, 5, z - 22, 42, 10, 42);
-    this.round(brass, x + 190, 66, z - 22, 5, 128, 5);
-    this.part('bowl', 0xffdb92, x + 190, 132, z - 22, 62, 43, 62).x = Math.PI;
-    this.round(cream, x + 190, 154, z - 22, 40, 2, 40);
-    if (depth > 450) {
-      this.round(0xd28e45, x + 76, 30, z + 323, 106, 50, 106);
-      this.round(cream, x + 76, 51, z + 323, 108, 5, 108);
-      this.round(0xe6aa53, x + 76, 58, z + 323, 105, 10, 105);
-    }
-    const coffeeZ = z + (depth > 450 ? 166 : 132);
-    for (const dx of [-73, 73]) this.soft(walnut, x + dx, 25, coffeeZ, 14, 44, 68);
-    this.soft(oak, x, 48, coffeeZ, 208, 12, 99);
-    this.soft(cream, x - 35, 57, coffeeZ, 53, 6, 66).y = -0.2;
-    this.soft(0x476287, x - 35, 61, coffeeZ, 53, 3, 66).y = -0.2;
-    this.round(cream, x + 40, 57, coffeeZ, 36, 5, 36);
-    this.round(cream, x + 40, 67, coffeeZ, 23, 18, 23);
-    this.round(walnut, x + 40, 76, coffeeZ, 18, 1, 18);
-    this.plant(x + 77, 54, coffeeZ - 20);
-  }
-
-  private room(w: number) {
-    this.box(cream, w / 2, 111, 14, w, 222, 28);
-    this.box(oak, w / 2, 226, 14, w + 6, 12, 34);
-    // Glazed subway-tile backsplash and a bright central garden window.
-    for (let j = 0; j < 5; j++) {
-      for (let i = 30 + (j % 2) * 18; i < w - 44; i += 36) {
-        this.box(j % 2 ? mint : 0xc0dbc8, i, 68 + j * 18, 29, 35, 17, 2);
-      }
-    }
-    const cx = w / 2;
-    this.box(oak, cx, 140, 32, 236, 150, 8);
-    this.box(0xace6ff, cx, 140, 37, 220, 135, 3);
-    this.ball(0xffe891, cx + 72, 176, 40, 38, 38, 4);
-    for (const dx of [-77, 7]) {
-      this.ball(0xfffee3, cx + dx, 173, 40, 51, 14, 5);
-      this.ball(0xfffee3, cx + dx - 5, 179, 40, 25, 19, 5);
-    }
-    for (let i = -4; i <= 4; i++) {
-      this.ball(i % 2 ? 0x99c766 : 0xcce887, cx + i * 23, 96, 40, 36, 32 + (i * i % 5) * 10, 6);
-    }
-    for (const dx of [-108, -36, 36, 108]) this.box(cream, cx + dx, 140, 43, 7, 136, 7);
-    this.box(cream, cx, 150, 43, 220, 6, 7);
-    this.soft(oak, cx, 82, 44, 252, 10, 36);
-    this.plant(cx - 84, 87, 48);
-    this.plant(cx + 84, 87, 48);
-  }
-
-  private tallCabinet(x: number, z: number, fridge: boolean) {
-    this.soft(fridge ? teal : walnut, x, 91, z - 5, 115, 182, 98);
-    if (fridge) {
-      for (const [y, h] of [[58, 108], [149, 68]]) {
-        this.soft(sage, x, y, z + 45, 115, h, 20);
-        this.soft(steel, x - 39, y, z + 57, 7, 38, 7);
-      }
-      this.box(cream, x + 12, 143, z + 56, 31, 34, 2).z = -0.18;
-      for (const [i, c] of [tomato, brass, teal].entries()) {
-        this.ball(c, x + 10 + i * 12, 157 - i * 29, z + 58, 11, 11, 6);
-      }
-    } else {
-      for (const dx of [-28, 28]) {
-        this.soft(sage, x + dx, 93, z + 46, 54, 176, 16);
-        this.box(teal, x + dx, 120, z + 54, 41, 96, 2);
-        for (const y of [96, 130]) this.box(mint, x + dx, y, z + 56, 41, 4, 3);
-        this.ball(brass, x + dx * 0.4, 60, z + 56, 8, 8, 6);
-      }
-      this.box(oak, x, 183, z, 118, 8, 110);
-    }
-  }
-
-  private cabinet(o: RectObstacle, x: number, z: number, top: number, color: number) {
-    const { w, h } = o;
-    this.box(teal, x, (top - 6) / 2, z, w - 8, top - 6, h - 10);
-    const n = Math.round(w / 64);
-    const unit = (w - 8) / n;
-    for (let i = 0; i < n; i++) {
-      const px = o.x + 4 + (i + 0.5) * unit;
-      this.soft(color, px, top / 2 - 1, z + h / 2 - 4, unit - 2, top - 14, 7);
-      this.box(brass, px, top - 18, z + h / 2 + 1, 18, 3, 4);
-    }
-    this.soft(oak, x, top - 5, z, w, 9, h);
-    // Butcher block with staggered wood strips, all flush with the landing plane.
-    const rows = Math.round(h / 15);
-    for (let j = 0; j < rows; j++) {
-      const split = w * (0.24 + (j * 7 % 10) * 0.052);
-      const pz = o.y + (j + 0.5) * h / rows;
-      this.box(j % 3 ? 0xe9a45b : honey, o.x + split / 2, top - 1, pz, split, 2, h / rows);
-      this.box(j % 2 ? 0xf5b76d : 0xe69e53, o.x + (w + split) / 2, top - 1, pz, w - split, 2, h / rows);
-    }
-  }
-
-  private dryingRack(o: RectObstacle) {
-    const { x, y, width } = plateRack(o);
-    const top = o.surfaceHeight!;
-    // Recessed drip tray, two slatted oak rails and brass end hoops.
-    this.soft(teal, x, top + 2, y, width, 4, 46);
-    this.soft(mint, x, top + 4, y, width - 5, 2, 41);
-    for (const side of [-1, 1]) {
-      const end = x + side * (width / 2 - 4);
-      this.soft(walnut, end, top + 7, y, 7, 7, 44);
-      this.round(brass, end, top + 24, y, 3, 38, 3).x = Math.PI / 2;
-      for (const dz of [-18, 18]) this.round(brass, end, top + 16, y + dz, 3, 17, 3);
-      this.soft(oak, x, top + 8, y + side * 14, width - 6, 6, 6);
-      for (let i = 0; i <= RACK_CAPACITY; i++) {
-        const px = x + (i - RACK_CAPACITY / 2) * RACK_PITCH - side * 4;
-        this.round(honey, px, top + 16, y + side * 14, 3, 18, 3);
-        this.ball(walnut, px, top + 25, y + side * 14, 3.2, 3.2, 3.2);
-      }
-    }
-    this.box(brass, x, top + 7, y + 18, width - 10, 2, 2);
-  }
-
-  private worktop(o: RectObstacle, x: number, z: number) {
-    const top = o.surfaceHeight!;
-    this.cabinet(o, x, z, top, sage);
-    const rear = o.y + 28;
-    const front = o.y + o.h;
-    if (o.prop === 'sink') {
-      const basin = x + 48;
-      // A flush sink shifted toward the window leaves the outer end free for the left plate rack.
-      this.soft(cream, basin, top, rear + 7, 122, 4, 58);
-      this.soft(steel, basin, top + 2, rear + 7, 109, 2, 50);
-      this.soft(teal, basin, top + 3, rear + 7, 96, 2, 41);
-      this.round(steel, basin, top + 17, rear - 22, 7, 34, 7);
-      this.part('arch', steel, basin, top + 34, rear - 6, 32, 36, 40).y = Math.PI / 2;
-      this.box(oak, basin, 165, 46, 146, 7, 32);
-      for (const dx of [-46, 0, 46]) {
-        this.part('bowl', 0xb75c34, basin + dx, 124, 44, 37, 12, 37).x = Math.PI / 2;
-        this.box(coal, basin + dx, 150, 44, 5, 27, 6);
-      }
-      this.dryingRack(o);
-    } else {
-      const stove = x - 48;
-      this.soft(coal, stove, top, rear + 11, 138, 4, 75);
-      this.soft(cream, stove, 33, front, 140, 65, 9);
-      this.soft(coal, stove, 29, front + 6, 114, 38, 3);
-      this.box(steel, stove, 44, front + 9, 99, 5, 5);
-      for (const dx of [-48, -16, 16, 48]) this.ball(coal, stove + dx, 57, front + 6, 9, 9, 8);
-      for (const dx of [-35, 35]) for (const dz of [-17, 17]) {
-        this.round(steel, stove + dx, top + 2, rear + 11 + dz, 32, 2, 32);
-        this.round(coal, stove + dx, top + 3, rear + 11 + dz, 25, 2, 25);
-      }
-      this.round(tomato, stove - 35, 85, rear - 3, 44, 27, 44);
-      this.box(coal, stove - 35, 93, rear - 3, 64, 6, 8);
-      this.ball(coral, stove - 35, 99, rear - 3, 48, 10, 48);
-      this.round(coal, stove - 35, 107, rear - 3, 12, 7, 12);
-      this.box(cream, stove, 191, 48, 78, 66, 40);
-      this.soft(cream, stove, 164, 51, 165, 18, 46);
-      this.box(brass, stove, 155, 51, 166, 4, 48);
-      this.dryingRack(o);
-    }
-    for (const s of [-1, 1]) {
-      const offset = o.prop === 'sink' ? 48 : -48;
-      const width = o.w / 2 - 85 - s * offset;
-      const px = x + s * (o.w / 4 + 38) + offset / 2;
-      this.box(teal, px, 175, 43, width, 80, 32);
-      for (const dx of [-1, 1]) {
-        this.soft(sage, px + dx * width / 4, 175, 60, width / 2 - 2, 78, 8);
-        this.ball(brass, px + dx * 9, 153, 65, 7, 7, 6);
-      }
-      if ((o.prop === 'sink' && s > 0) || (o.prop === 'range' && s < 0)) {
-        this.plant(px, top, rear);
-      }
-    }
-  }
-
-  private pedestals(o: RectObstacle, x: number, z: number) {
-    const top = o.surfaceHeight!;
-    this.round(brass, x, top - 12, z, o.w - 12, 3, o.h - 6);
-    this.round(0x5a3026, x, top - 16, z, o.w - 23, 6, o.h - 14);
-    for (const side of [-1, 1]) {
-      const cx = x + side * o.w * 0.235;
-      this.round(0x54291f, cx, 21, z, 86, 40, 86);
-      for (let i = 0; i < 32; i++) {
-        const angle = Math.PI * i / 16;
-        this.round(walnut, cx + 43 * Math.cos(angle), 22, z + 43 * Math.sin(angle), 7, 36, 7);
-      }
-      this.round(brass, cx, 3, z, 94, 6, 94);
-    }
-  }
-
-  private seat(o: RectObstacle, x: number, z: number) {
-    const top = o.surfaceHeight!;
-    for (const dx of [-1, 1]) for (const dz of [-1, 1]) {
-      this.round(walnut, x + dx * (o.w / 2 - 17), (top - 8) / 2,
-        z + dz * 19, 9, top - 8, 9);
-    }
-    if (o.prop === 'stool') {
-      this.round(oak, x, top - 10, z, o.w, 6, o.h);
-      this.round(coral, x, top - 4.5, z, o.w - 2, 7, o.h - 2);
-      this.round(cream, x, top - 1, z, 58, 1, 58);
-      this.round(tomato, x, top - 0.25, z, 54, 0.5, 54);
-      for (let i = 0; i < 4; i++) this.box(cream, x, top + 0.12, z, 54, 0.22, 1.5).y = i * Math.PI / 4;
-    } else {
-      this.soft(oak, x, top - 10, z, o.w, 6, o.h);
-      this.soft(teal, x, top - 4, z, o.w, 8, o.h);
-      for (const dx of [-96, -90, 90, 96]) this.box(cream, x + dx, top - 0.75, z, 3, 2, o.h - 4);
-    }
-  }
-
-  private crate(o: RectObstacle, x: number, z: number) {
-    const top = o.surfaceHeight!;
-    this.soft(oak, x, top / 2, z, o.w, top, o.h);
-    this.box(honey, x, top / 2, z, 18, top + 0.2, o.h + 0.2);
-    this.box(cream, x + 25, top, z + 15, 25, 0.4, 18).y = 0.18;
-    this.box(walnut, x + 25, top + 0.3, z + 15, 17, 0.4, 7).y = 0.18;
-  }
-
-  private cart(o: RectObstacle, x: number, z: number) {
-    const { w, h } = o;
-    for (const dx of [-1, 1]) for (const dz of [-1, 1]) {
-      const px = x + dx * (w / 2 - 9), pz = z + dz * (h / 2 - 9);
-      this.round(coal, px, 8, pz, 16, 8, 16).x = Math.PI / 2;
-      this.round(brass, px, 35, pz, 6, 50, 6);
-    }
-    this.soft(teal, x, 17, z, w, 10, h);
-    this.soft(sage, x, 52, z, w, 17, h);
-    this.soft(oak, x, 61, z, w, 6, h);
-    if (o.prop === 'produce') {
-      for (let i = -1; i <= 1; i++) {
-        const px = x + i * 46;
-        this.soft(walnut, px, 68, z, 44, 10, 56);
-        for (const dx of [-10, 10]) for (const dz of [-12, 12]) {
-          this.ball([tomato, 0xffbf19, 0x85ba43][i + 1], px + dx, 78, z + dz, 21, 22, 23);
-          this.ball(teal, px + dx + 3, 89, z + dz, 11, 4, 6).z = 0.4;
-        }
-      }
-    } else {
-      this.part('bowl', coral, x, 77, z - 30, 59, 26, 59);
-      this.round(cream, x, 90, z - 30, 51, 2, 51);
-      this.round(oak, x + 9, 103, z - 30, 6, 49, 6).z = -0.45;
-      this.ball(cream, x, 67, z + 27, 68, 9, 52);
-      this.round(walnut, x, 78, z + 26, 7, 84, 7).z = Math.PI / 2;
-      this.round(honey, x, 78, z + 26, 18, 56, 18).z = Math.PI / 2;
-    }
-  }
 }
 
+// -----------------------------------------------------------------------------
+// Photorealistic Sunny Kitchen (`kitchen`) 3D Scene Builder
+// Scale Anchor: 1 world unit ≈ 1 cm
+// -----------------------------------------------------------------------------
+
 export class KitchenScene3D implements IArenaScene3D {
-  readonly root = new THREE.Group();
-  readonly backgroundHex = '#503737';
-  readonly envIntensity = 0.43;
-  readonly ambientKind = 'dust';
-  readonly ambientColorHex = '#fff2ce';
-  private readonly sun = new THREE.DirectionalLight(0xffeccf, 1.95);
+  public readonly backgroundHex = '#493120';
+  private readonly photo =
+    new URLSearchParams(location.search).get('kitchen') === 'classic'
+      ? undefined
+      : new KitchenPhoto();
+  private readonly windowLights: THREE.SpotLight[] = [];
+  public readonly glassTop = new THREE.Box3();
+  public readonly glassReflectivity = 0.27;
+
+  get loadState() {
+    return this.photo?.loadState ?? 'ready';
+  }
+  get environment() {
+    return this.photo?.environment;
+  }
+  get envIntensity() {
+    return this.environment ? 0.42 : 0.45;
+  }
+
+  public readonly ambientKind: AmbientKind3D = 'dust';
+  public readonly ambientColorHex = this.photo ? '#8a765b' : '#fff2ce';
+  public readonly root = new THREE.Group();
+
+  public readonly hemiLight: THREE.HemisphereLight;
+  public readonly keyLight: THREE.DirectionalLight;
+  public readonly rimLight: THREE.DirectionalLight;
+  public readonly fillLight: THREE.DirectionalLight;
+
+  private readonly sunbeams: THREE.Mesh[] = [];
+  private readonly lampGlows: LampGlowRig[] = [];
+  private readonly haloTex: THREE.CanvasTexture;
+  private readonly rectAoMat: THREE.MeshBasicMaterial;
+  private readonly roundAoMat: THREE.MeshBasicMaterial;
+  private readonly rectAoSpecs: [number, number, number, number, number][] = [];
+  private readonly roundAoSpecs: [number, number, number, number, number][] = [];
+  private readonly disposables: { dispose: () => void }[] = [];
   private readonly occlusionFader = new OcclusionFader();
 
-  constructor(readonly arena: ArenaMap) {
+  // Shared architectural & cabinetry materials
+  private readonly walnutMat: THREE.MeshStandardMaterial;
+  private readonly darkWalnutMat: THREE.MeshStandardMaterial;
+  private readonly whiteOakMat: THREE.MeshStandardMaterial;
+  private readonly butcherBlockMat: THREE.MeshStandardMaterial;
+  private readonly brassMat: THREE.MeshStandardMaterial;
+  private readonly sageCabinetMat: THREE.MeshStandardMaterial;
+  private readonly sageDoorMat: THREE.MeshStandardMaterial;
+  private readonly creamCabinetMat: THREE.MeshStandardMaterial;
+  private readonly trimWhiteMat: THREE.MeshStandardMaterial;
+  private readonly cutawayCapMat: THREE.MeshStandardMaterial;
+  private readonly toeKickMat: THREE.MeshStandardMaterial;
+
+  constructor(public readonly arena: ArenaMap) {
     const { width, height } = arena;
+    const scale = width / ARENA_WIDTH;
 
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(width, height),
-      new THREE.MeshStandardMaterial({ map: tileFloor(arena), alphaTest: 0.5, roughness: 0.58 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(width / 2, 0, height / 2);
-    floor.receiveShadow = true;
-    this.root.add(oakFloor(width, height), floor);
+    this.haloTex = this.track(makeWarmHaloTexture());
+    this.rectAoMat = this.track(
+      new THREE.MeshBasicMaterial({
+        map: this.track(createRectAoTexture()),
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      })
+    );
+    this.roundAoMat = this.track(
+      new THREE.MeshBasicMaterial({
+        map: this.track(createSoftShadowTexture()),
+        transparent: true,
+        opacity: 0.76,
+        depthWrite: false,
+      })
+    );
 
-    const sun = this.sun;
-    sun.target.position.set(width / 2, 0, height / 2);
-    sun.position.copy(sun.target.position).add(new THREE.Vector3(-540, 1120, 410));
-    const span = width * 0.66;
-    Object.assign(sun.shadow.camera, {
-      left: -span, right: span, top: span, bottom: -span, near: 20, far: 2600,
-    });
-    sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.bias = -0.00035;
-    sun.shadow.normalBias = 0.65;
-    const rim = new THREE.DirectionalLight(0xfff4da, 0.85);
-    rim.position.set(3, 4, -5);
-    this.root.add(sun, sun.target, rim, new THREE.HemisphereLight(0xe9f8ff, 0xb7784b, 0.67));
-    new KitchenFurniture().build(arena, this.root, this.occlusionFader);
+    const walnutTex = createFurnitureWoodTextures('#784a2a', '#3d1f0d', 'kitchen-walnut-v1');
+    this.track(walnutTex.map);
+    this.track(walnutTex.bumpMap);
+
+    const oakTex = createFurnitureWoodTextures('#c48f58', '#7d4f25', 'kitchen-white-oak-v1');
+    this.track(oakTex.map);
+    this.track(oakTex.bumpMap);
+
+    const butcherPbr = createButcherBlockPbr(2.2, 1.0);
+    this.track(butcherPbr.map);
+    this.track(butcherPbr.normalMap);
+    this.track(butcherPbr.roughnessMap);
+
+    this.walnutMat = this.track(
+      new THREE.MeshStandardMaterial({
+        map: walnutTex.map,
+        bumpMap: walnutTex.bumpMap,
+        bumpScale: 0.42,
+        roughness: 0.42,
+        metalness: 0.03,
+        envMapIntensity: 0.72,
+      })
+    );
+    this.darkWalnutMat = this.track(
+      new THREE.MeshStandardMaterial({
+        map: walnutTex.map,
+        color: '#9e7f6b',
+        bumpMap: walnutTex.bumpMap,
+        bumpScale: 0.38,
+        roughness: 0.48,
+        metalness: 0.03,
+      })
+    );
+    this.whiteOakMat = this.track(
+      new THREE.MeshStandardMaterial({
+        map: oakTex.map,
+        bumpMap: oakTex.bumpMap,
+        bumpScale: 0.42,
+        roughness: 0.4,
+        metalness: 0.02,
+        envMapIntensity: 0.75,
+      })
+    );
+    this.butcherBlockMat = this.track(
+      new THREE.MeshStandardMaterial({
+        map: butcherPbr.map,
+        normalMap: butcherPbr.normalMap,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: butcherPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.02,
+        envMapIntensity: 0.85,
+      })
+    );
+    this.brassMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#e4b766',
+        roughness: 0.25,
+        metalness: 0.84,
+        envMapIntensity: 1.15,
+      })
+    );
+    this.sageCabinetMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#5a8778',
+        roughness: 0.38,
+        metalness: 0.03,
+        envMapIntensity: 0.85,
+      })
+    );
+    this.sageDoorMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#7aa898',
+        roughness: 0.34,
+        metalness: 0.04,
+        envMapIntensity: 0.92,
+      })
+    );
+    this.creamCabinetMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#f5ead6',
+        roughness: 0.35,
+        metalness: 0.03,
+        envMapIntensity: 0.88,
+      })
+    );
+    this.trimWhiteMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#faf5ec',
+        roughness: 0.38,
+        envMapIntensity: 0.52,
+      })
+    );
+    this.cutawayCapMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#463223',
+        roughness: 0.65,
+      })
+    );
+    this.toeKickMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#231c17',
+        roughness: 0.86,
+      })
+    );
+
+    if (this.photo) {
+      for (const wood of [this.walnutMat, this.darkWalnutMat]) {
+        wood.bumpMap = null;
+        Object.assign(wood, this.photo.walnut);
+        wood.color.multiply(new THREE.Color('#ffb980'));
+        wood.roughness = 0.86;
+        wood.metalness = 0;
+      }
+      this.whiteOakMat.bumpMap = null;
+      this.whiteOakMat.normalMap = this.photo.walnut.normalMap;
+      this.whiteOakMat.normalScale = new THREE.Vector2(0.32, 0.32);
+      this.whiteOakMat.roughnessMap = this.photo.walnut.roughnessMap;
+      this.whiteOakMat.roughness = 0.66;
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. Golden-Hour Sunset + Warm Interior Task Lighting Rig (Living-Room Matched)
+    // -------------------------------------------------------------------------
+    this.hemiLight = new THREE.HemisphereLight(0xffebd6, 0xce8748, 0.62);
+    this.hemiLight.position.set(width / 2, 580, height / 2);
+    this.root.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(0xffce91, 2.38);
+    this.keyLight.position.set(126 * scale, 432 * scale, -471 * scale);
+    this.keyLight.target.position.set(width * 0.52, 0, height * 0.5);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.set(1536, 1536);
+    const spanX = width * 0.7;
+    const spanY = height * 0.78;
+    this.keyLight.shadow.camera.near = 110 * scale;
+    this.keyLight.shadow.camera.far = 2450 * scale;
+    this.keyLight.shadow.camera.left = -spanX;
+    this.keyLight.shadow.camera.right = spanX;
+    this.keyLight.shadow.camera.top = spanY;
+    this.keyLight.shadow.camera.bottom = -spanY;
+    this.keyLight.shadow.camera.updateProjectionMatrix();
+    this.keyLight.shadow.bias = -0.00042;
+    this.keyLight.shadow.normalBias = 0.65;
+    this.keyLight.shadow.radius = 3.5;
+    this.root.add(this.keyLight, this.keyLight.target);
+
+    this.rimLight = new THREE.DirectionalLight(0xcce8ff, 0.52);
+    this.rimLight.position.set(width * 0.9, 320 * scale, -330 * scale);
+    this.rimLight.target.position.set(width / 2, 24, height / 2);
+    this.root.add(this.rimLight, this.rimLight.target);
+
+    this.fillLight = new THREE.DirectionalLight(0xffbb89, 0.46);
+    this.fillLight.position.set(width * 0.42, 265 * scale, height * 1.3);
+    this.fillLight.target.position.set(width / 2, 20, height / 2);
+    this.root.add(this.fillLight, this.fillLight.target);
+
+    // -------------------------------------------------------------------------
+    // 2. Build Floors, Architecture, Adjoining Rooms & Sculpted Kitchen Props
+    // -------------------------------------------------------------------------
+    this.buildFloorsAndMats(arena);
+
+    if (!this.photo) {
+      new ClassicKitchenFurniture().build(arena, this.root, this.occlusionFader);
+    } else {
+      this.buildKitchenArchitecture(arena);
+      this.buildAdjoiningRooms(arena);
+      this.buildKitchenObstacles(arena);
+      this.flushAoPads();
+    }
+
     freezeStaticHierarchy(this.root);
   }
 
-  setShadows(enabled: boolean, mapSize: number) {
-    this.sun.castShadow = enabled;
-    const shadow = this.sun.shadow;
-    if (enabled && shadow.mapSize.x !== mapSize) {
-      shadow.mapSize.set(mapSize, mapSize);
-      shadow.map?.dispose();
-      shadow.map = null;
+  public setShadows(enabled: boolean, mapSize: number): void {
+    if (this.keyLight.castShadow !== enabled) {
+      this.keyLight.castShadow = enabled;
+    }
+    for (const light of this.windowLights) {
+      light.castShadow = enabled && mapSize >= 2048;
+    }
+    const targetSize = mapSize === 1024 ? 1536 : mapSize;
+    if (
+      enabled &&
+      (this.keyLight.shadow.mapSize.x !== targetSize ||
+        this.keyLight.shadow.mapSize.y !== targetSize)
+    ) {
+      this.keyLight.shadow.mapSize.set(targetSize, targetSize);
+      this.keyLight.shadow.map?.dispose();
+      this.keyLight.shadow.map = null;
     }
   }
 
-  update(_time: number, engine?: GameEngine) {
+  public update(time: number, engine?: GameEngine): void {
+    for (let i = 0; i < this.sunbeams.length; i++) {
+      const mat = this.sunbeams[i].material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.098 + Math.sin(time * 0.7 + i * 1.8) * 0.02;
+    }
+    for (const g of this.lampGlows) {
+      g.mat.opacity =
+        g.baseOpacity + Math.sin(time * 2.6 + g.seed) * (g.baseOpacity * 0.075);
+    }
     this.occlusionFader.update(engine);
   }
 
-  dispose() {
-    this.occlusionFader.dispose();
-    this.sun.shadow.dispose();
+  private track<T extends { dispose: () => void }>(item: T): T {
+    this.disposables.push(item);
+    return item;
+  }
 
-    const materials = new Set<THREE.Material>();
-    this.root.traverse(node => {
-      if (!(node instanceof THREE.Mesh)) return;
-      if (node instanceof THREE.InstancedMesh) node.dispose();
-      node.geometry.dispose();
-      node.material.map?.dispose();
-      materials.add(node.material);
+  private addRectAoPad(
+    cx: number,
+    y: number,
+    cz: number,
+    w: number,
+    d: number,
+    pad = 24
+  ): void {
+    this.rectAoSpecs.push([cx + 1.5, y, cz + 2.4, w + pad, d + pad]);
+  }
+
+  private addRoundAoPad(
+    cx: number,
+    y: number,
+    cz: number,
+    rx: number,
+    rz: number
+  ): void {
+    this.roundAoSpecs.push([cx, y, cz, rx * 2, rz * 2]);
+  }
+
+  private flushAoPads(): void {
+    const unitPlane = this.track(new THREE.PlaneGeometry(1, 1));
+    unitPlane.rotateX(-Math.PI / 2);
+    const dummy = new THREE.Object3D();
+
+    if (this.rectAoSpecs.length > 0) {
+      const inst = new THREE.InstancedMesh(unitPlane, this.rectAoMat, this.rectAoSpecs.length);
+      this.rectAoSpecs.forEach(([x, y, z, sx, sz], i) => {
+        dummy.position.set(x, y, z);
+        dummy.scale.set(sx, 1, sz);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      });
+      this.track(inst);
+      this.root.add(inst);
+    }
+
+    if (this.roundAoSpecs.length > 0) {
+      const inst = new THREE.InstancedMesh(unitPlane, this.roundAoMat, this.roundAoSpecs.length);
+      this.roundAoSpecs.forEach(([x, y, z, sx, sz], i) => {
+        dummy.position.set(x, y, z);
+        dummy.scale.set(sx, 1, sz);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      });
+      this.track(inst);
+      this.root.add(inst);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. European White-Oak Surround, Honed Ceramic Tile Floor & 3D Woven Mats
+  // ---------------------------------------------------------------------------
+
+  private buildFloorsAndMats(arena: ArenaMap): void {
+    const { width: w, height: h } = arena;
+    const surroundW = w + 3400;
+    const surroundH = h * 2.1;
+
+    const hw = this.photo
+      ? this.photo.surface('oak', surroundW / 400, surroundH / 400, 0.85)
+      : createHardwoodTextures();
+    if ('bumpMap' in hw) {
+      this.track(hw.map);
+      this.track(hw.bumpMap);
+      this.track(hw.roughnessMap);
+    }
+
+    const oakMesh = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(surroundW, surroundH)),
+      this.track(
+        new THREE.MeshStandardMaterial({
+          ...hw,
+          roughness: this.photo ? 1.0 : 0.82,
+          metalness: 0.0,
+          envMapIntensity: 0.68,
+        })
+      )
+    );
+    oakMesh.rotation.x = -Math.PI / 2;
+    oakMesh.position.set(w / 2, -0.45, h * 0.88);
+    oakMesh.receiveShadow = true;
+    this.root.add(oakMesh);
+
+    // Honed ceramic/limestone checkerboard kitchen tile inset with beveled grout normals
+    const tilePbr = createKitchenTileFloorPbr(arena);
+    this.track(tilePbr.map);
+    this.track(tilePbr.normalMap);
+    this.track(tilePbr.roughnessMap);
+
+    const tileMesh = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(w, h)),
+      this.track(
+        new THREE.MeshStandardMaterial({
+          map: tilePbr.map,
+          normalMap: tilePbr.normalMap,
+          normalScale: new THREE.Vector2(0.45, 0.45),
+          roughnessMap: tilePbr.roughnessMap,
+          roughness: 1.0,
+          metalness: 0.02,
+          alphaTest: 0.45,
+          envMapIntensity: 0.92,
+        })
+      )
+    );
+    tileMesh.rotation.x = -Math.PI / 2;
+    tileMesh.position.set(w / 2, 0, h / 2);
+    tileMesh.receiveShadow = true;
+    this.root.add(tileMesh);
+
+    if (!this.photo) return;
+
+    // Brushed-brass HVAC floor register vents in the adjoining oak floor thresholds
+    this.buildFloorRegisterVent(-64, h * 0.34);
+    this.buildFloorRegisterVent(w + 64, h * 0.34);
+
+    // Real 3D woven flatweave cotton/wool runner mats in front of Sink and Range
+    const runnerTex = this.track(makeKitchenRunnerMatTexture());
+    const weave = this.photo.woolWeave(6, 2.2, 0.55);
+    const runnerTopMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        map: runnerTex,
+        ...weave,
+        roughness: 0.92,
+        metalness: 0,
+        envMapIntensity: 0.35,
+        sheen: 0.52,
+        sheenRoughness: 0.65,
+        sheenColor: new THREE.Color('#ffe8d2'),
+      })
+    );
+    const runnerBaseMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#7a3b2a',
+        roughness: 0.9,
+        sheen: 0.55,
+        sheenColor: new THREE.Color('#ffc6b0'),
+      })
+    );
+
+    const fringeGeo = this.track(new THREE.CapsuleGeometry(0.72, 5.4, 3, 6));
+    fringeGeo.rotateZ(Math.PI / 2);
+    const fringeMat = this.track(
+      new THREE.MeshStandardMaterial({ color: '#f6ebd8', roughness: 0.9 })
+    );
+
+    for (const o of arena.obstacles) {
+      if (o.prop !== 'sink' && o.prop !== 'range') continue;
+      const matW = 212;
+      const matD = 68;
+      const mx = o.x + o.w / 2 + (o.prop === 'sink' ? 14 : -14);
+      const mz = 178;
+
+      this.addRectAoPad(mx, 0.05, mz, matW, matD, 14);
+
+      const base = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(matW, 0.66, matD, 2, 0.3)),
+        runnerBaseMat
+      );
+      base.position.set(mx, 0.22, mz);
+      base.receiveShadow = true;
+
+      const top = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(matW - 2.4, matD - 2.4)),
+        runnerTopMat
+      );
+      top.rotation.x = -Math.PI / 2;
+      top.position.set(mx, 0.62, mz);
+      top.receiveShadow = true;
+      this.root.add(base, top);
+
+      // Knotted cotton fringe tassels along left & right short ends of each runner mat
+      const nPerSide = 14;
+      const fringes = new THREE.InstancedMesh(fringeGeo, fringeMat, nPerSide * 2);
+      const dummy = new THREE.Object3D();
+      const rng = mulberry32(hashString(`kitchen-mat-${o.prop}`));
+      let idx = 0;
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < nPerSide; i++) {
+          const zOff = -matD / 2 + 4 + (i / (nPerSide - 1)) * (matD - 8);
+          dummy.position.set(
+            mx + side * (matW / 2 + 2.8),
+            0.35,
+            mz + zOff + (rng() - 0.5) * 0.6
+          );
+          dummy.rotation.set(0, (rng() - 0.5) * 0.14, 0);
+          dummy.updateMatrix();
+          fringes.setMatrixAt(idx++, dummy.matrix);
+        }
+      }
+      fringes.receiveShadow = true;
+      this.root.add(fringes);
+    }
+  }
+
+  private buildFloorRegisterVent(x: number, z: number): void {
+    const ventGroup = new THREE.Group();
+    ventGroup.position.set(x, -0.32, z);
+    const frame = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(12, 0.55, 28, 1, 0.28)),
+      this.brassMat
+    );
+    const recess = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(8.8, 24.5)),
+      this.track(new THREE.MeshBasicMaterial({ color: '#1b140e' }))
+    );
+    recess.rotation.x = -Math.PI / 2;
+    recess.position.y = 0.3;
+    ventGroup.add(frame, recess);
+
+    const louverGeo = this.track(new THREE.BoxGeometry(8.4, 0.45, 1.1));
+    for (let lz = -10.5; lz <= 10.5; lz += 3.0) {
+      const slat = new THREE.Mesh(louverGeo, this.brassMat);
+      slat.position.set(0, 0.33, lz);
+      ventGroup.add(slat);
+    }
+    this.root.add(ventGroup);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. Full Architectural North Wall, Glazed Zellige Backsplash, Recessed Window & Side Returns
+  // ---------------------------------------------------------------------------
+
+  private buildKitchenArchitecture(arena: ArenaMap): void {
+    const W = arena.width;
+    const H = arena.height;
+    const cx = W / 2;
+    const wallT = WALL_THICKNESS;
+    const ceilingY = 252;
+    const tileTopY = 136;
+    const winW = 196;
+    const winH = 136;
+    const winY = 152; // Window opening spans Y = 84 .. 220
+
+    const plaster = this.photo!.surface('plaster', W / 105, (ceilingY - tileTopY) / 105, 0.35);
+    const plasterMat = this.track(
+      new THREE.MeshStandardMaterial({
+        ...plaster,
+        roughness: 0.85,
+        envMapIntensity: 0.4,
+      })
+    );
+    const tintedPlaster = this.track(plasterMat.clone());
+    tintedPlaster.vertexColors = true;
+
+    const windows = { centers: [cx], y: winY, width: winW, height: winH };
+
+    // Upper North Plaster Wall (Y = 136 .. 252) split cleanly around the recessed central garden window!
+    const northUpper = new THREE.Mesh(
+      this.track(windowWall(W, tileTopY, ceilingY, wallT, windows)),
+      tintedPlaster
+    );
+    northUpper.position.set(cx, (tileTopY + ceilingY) / 2, wallT / 2);
+    northUpper.receiveShadow = true;
+    this.root.add(northUpper);
+
+    // Lower North Structural Wall (Y = 0 .. 136) split cleanly around window bottom (Y = 84 .. 136)
+    const northLower = new THREE.Mesh(
+      this.track(windowWall(W, 0, tileTopY, wallT, windows)),
+      tintedPlaster
+    );
+    northLower.position.set(cx, tileTopY / 2, wallT / 2);
+    northLower.castShadow = true;
+    northLower.receiveShadow = true;
+    this.root.add(northLower);
+
+    // Handcrafted Glazed Celadon-Sage Zellige Subway Tile Backsplash across the counter & feeder bays
+    const leftSpanW = cx - winW / 2 - wallT;
+    const zelligeSide = createZelligeBacksplashPbr(Math.max(2, Math.round(leftSpanW / 38)), 2.4);
+    this.track(zelligeSide.map);
+    this.track(zelligeSide.normalMap);
+    this.track(zelligeSide.roughnessMap);
+
+    const zelligeMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        map: zelligeSide.map,
+        normalMap: zelligeSide.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: zelligeSide.roughnessMap,
+        roughness: 1.0,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.16,
+        envMapIntensity: 1.05,
+      })
+    );
+
+    for (const side of [-1, 1]) {
+      const bx = side < 0 ? wallT + leftSpanW / 2 : W - wallT - leftSpanW / 2;
+      const tilePanel = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(leftSpanW, 72)),
+        zelligeMat
+      );
+      tilePanel.position.set(bx, 100, wallT + 0.45);
+      tilePanel.receiveShadow = true;
+      this.root.add(tilePanel);
+
+      // Molded cream ceramic pencil-bullnose cap rail along top of backsplash (Y = 136)
+      const capRail = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(leftSpanW, 3.2, 2.6, 2, 1.0)),
+        this.trimWhiteMat
+      );
+      capRail.position.set(bx, tileTopY, wallT + 0.9);
+      this.root.add(capRail);
+    }
+
+    // Center zellige backsplash below the garden window sill (behind Automatic Cat Feeder, Y = 15..81)
+    const centerZellige = createZelligeBacksplashPbr(Math.round(winW / 38), 2.1);
+    this.track(centerZellige.map);
+    this.track(centerZellige.normalMap);
+    this.track(centerZellige.roughnessMap);
+    const centerTilePanel = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(winW + 16, 67)),
+      this.track(
+        new THREE.MeshPhysicalMaterial({
+          map: centerZellige.map,
+          normalMap: centerZellige.normalMap,
+          normalScale: new THREE.Vector2(0.85, 0.85),
+          roughnessMap: centerZellige.roughnessMap,
+          roughness: 1.0,
+          clearcoat: 0.72,
+          clearcoatRoughness: 0.16,
+          envMapIntensity: 1.05,
+        })
+      )
+    );
+    centerTilePanel.position.set(cx, 48.5, wallT + 0.45);
+    centerTilePanel.receiveShadow = true;
+    this.root.add(centerTilePanel);
+
+    // Baseboard behind the central feeder alcove (between sink & range cabinets)
+    const centerBase = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(212, 15, 3.0, 2, 0.8)),
+      this.trimWhiteMat
+    );
+    centerBase.position.set(cx, 7.5, wallT + 0.8);
+    centerBase.receiveShadow = true;
+    this.root.add(centerBase);
+
+    // Stepped Crown Moulding + Diorama Dark Cutaway Section Cap spanning North Wall & Adjoining Wings
+    const totalWallSpan = W + 3400;
+    const northCrown = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(totalWallSpan, 6.5, 5.2, 2, 1.4)),
+      this.trimWhiteMat
+    );
+    northCrown.position.set(cx, ceilingY - 3.5, wallT + 1.6);
+    const northCap = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(totalWallSpan, 2.6, wallT + 4)),
+      this.cutawayCapMat
+    );
+    northCap.position.set(cx, ceilingY + 1.3, wallT / 2 + 1);
+    this.root.add(northCrown, northCap);
+
+    // Brushed-Brass & Ivory GFCI Duplex Power Outlets along the backsplash (Y = 90)
+    const outletMat = this.track(
+      new THREE.MeshStandardMaterial({ color: '#f6f0e4', roughness: 0.34 })
+    );
+    const socketDarkMat = this.track(new THREE.MeshBasicMaterial({ color: '#26201a' }));
+    for (const ox of [cx - 168, cx + 168, 224, W - 224]) {
+      const plate = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(7.8, 12.2, 1.1, 1, 0.35)),
+        outletMat
+      );
+      plate.position.set(ox, 91, wallT + 0.85);
+      this.root.add(plate);
+      for (const dy of [-2.6, 2.6]) {
+        const sock = new THREE.Mesh(
+          this.track(new THREE.PlaneGeometry(4.2, 3.2)),
+          socketDarkMat
+        );
+        sock.position.set(ox, 91 + dy, wallT + 1.45);
+        this.root.add(sock);
+      }
+    }
+
+    // --- Grand Recessed Central Kitchen Garden Window (cx, Y = 152, 228 x 136) ---
+    this.buildRecessedGardenWindow(cx, winY, wallT, winW, winH);
+
+    // --- Side Return Pilasters & White-Oak Capped Half-Walls (z = 0 .. height * KITCHEN_WALL_FRACTION) ---
+    const wallEnd = H * KITCHEN_WALL_FRACTION;
+    const pilasterD = 42;
+    const halfWallLen = wallEnd - pilasterD;
+    const halfWallH = 94;
+
+    for (const side of [-1, 1]) {
+      const wallCx = side < 0 ? wallT / 2 : W - wallT / 2;
+
+      // Full-height corner pilaster framing Pantry / Fridge
+      const pilaster = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(wallT, ceilingY, pilasterD)),
+        plasterMat
+      );
+      pilaster.position.set(wallCx, ceilingY / 2, pilasterD / 2);
+      pilaster.castShadow = true;
+      pilaster.receiveShadow = true;
+
+      const pilasterCap = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(wallT + 2, 2.6, pilasterD + 2)),
+        this.cutawayCapMat
+      );
+      pilasterCap.position.set(wallCx, ceilingY + 1.3, pilasterD / 2);
+      const pilasterFrontTrim = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(wallT + 1.2, ceilingY, 2.4)),
+        this.cutawayCapMat
+      );
+      pilasterFrontTrim.position.set(wallCx, ceilingY / 2, pilasterD);
+
+      // Half-height wainscot pony wall opening the kitchen toward Lounge & Gallery Hall
+      const ponyWall = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(wallT, halfWallH, halfWallLen)),
+        this.creamCabinetMat
+      );
+      ponyWall.position.set(wallCx, halfWallH / 2, pilasterD + halfWallLen / 2);
+      ponyWall.castShadow = true;
+      ponyWall.receiveShadow = true;
+
+      // Solid white-oak bullnose bar cap atop the pony return wall
+      const oakLedge = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(wallT + 6, 5.4, halfWallLen + 4, 2, 1.4)),
+        this.whiteOakMat
+      );
+      oakLedge.position.set(wallCx, halfWallH + 2.5, pilasterD + halfWallLen / 2 + 1);
+      oakLedge.castShadow = true;
+      oakLedge.receiveShadow = true;
+
+      // Baseboard wrapping the pony wall
+      const ponyBase = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(wallT + 3.4, 15, halfWallLen + 1.5, 2, 0.7)),
+        this.trimWhiteMat
+      );
+      ponyBase.position.set(wallCx, 7.5, pilasterD + halfWallLen / 2);
+      this.root.add(pilaster, pilasterCap, pilasterFrontTrim, ponyWall, oakLedge, ponyBase);
+    }
+  }
+
+  private buildRecessedGardenWindow(
+    wx: number,
+    wy: number,
+    wallZ: number,
+    winW: number,
+    winH: number
+  ): void {
+    const g = new THREE.Group();
+    g.position.set(wx, wy, wallZ);
+
+    // Outer mitered casing surround
+    const casingW = 8.5;
+    const topCasing = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(winW + casingW * 2 + 6, casingW, 4.4, 2, 1.2)),
+      this.trimWhiteMat
+    );
+    topCasing.position.set(0, winH / 2 + casingW / 2 - 1, 1.5);
+    g.add(topCasing);
+
+    for (const side of [-1, 1]) {
+      const sideCasing = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(casingW, winH + 4, 4.2, 2, 1.1)),
+        this.trimWhiteMat
+      );
+      sideCasing.position.set(side * (winW / 2 + casingW / 2 - 1), 0, 1.4);
+      g.add(sideCasing);
+    }
+
+    // Deep projecting oiled White-Oak Herb Sill (Y = 84 - 2 = 82, clearing feeder at Y ≈ 68!) + Apron
+    const sill = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(winW + casingW * 2 + 18, 5.4, 18.5, 2, 1.6)),
+      this.whiteOakMat
+    );
+    sill.position.set(0, -winH / 2 - 2.0, 6.8);
+    sill.castShadow = true;
+    sill.receiveShadow = true;
+
+    const apron = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(winW + casingW * 2 + 2, 5.5, 3.8, 2, 1.1)),
+      this.trimWhiteMat
+    );
+    apron.position.set(0, -winH / 2 - 7.0, 1.3);
+    g.add(sill, apron);
+
+    // Sunlit golden-hour garden panorama recessed 9 cm behind the stepped casement sashes
+    const gardenTex = this.photo
+      ? this.photo.picture('garden-east')
+      : this.track(makeFallbackGardenTexture());
+    const glassPane = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(winW - 2, winH - 2)),
+      this.track(
+        new THREE.MeshPhysicalMaterial({
+          map: gardenTex,
+          emissiveMap: gardenTex,
+          color: '#ffe1b6',
+          emissive: new THREE.Color('#ffc47e'),
+          emissiveIntensity: 1.14,
+          roughness: 0.06,
+          clearcoat: 1.0,
+        })
+      )
+    );
+    glassPane.position.z = -9.0;
+    g.add(glassPane);
+
+    // Blender-sculpted stepped 3-bay x 2-row casement sash + striped Roman valance, drapes & sill herbs
+    this.photo?.place('KitchenSash', g);
+    this.photo?.place('KitchenCurtains', g);
+    this.root.add(g);
+
+    // Projected 3x2 window-pane sunset gobo SpotLight (casts crisp moving window shadows!)
+    const sun = kitchenWindowSun(wx, wy, wallZ, winW, winH);
+    sun.shadow.mapSize.set(512, 512);
+    sun.shadow.camera.near = 1260;
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.normalBias = 0.45;
+    sun.shadow.radius = 2.6;
+    this.track(sun.map!);
+    this.track(sun.shadow);
+    this.windowLights.push(sun);
+    this.root.add(sun, sun.target);
+
+    // Twin soft translucent golden sunbeam shafts slanting from the casement bays
+    const beamTex = this.track(makeSunbeamTexture());
+    for (const bxOff of [-48, 48]) {
+      const beam = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(165, 510)),
+        this.track(
+          new THREE.MeshBasicMaterial({
+            map: beamTex,
+            transparent: true,
+            opacity: 0.105,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          })
+        )
+      );
+      beam.position.set(wx + bxOff + 96, 62, wallZ + 188);
+      beam.rotation.set(-1.18, -0.18, 0.48);
+      this.sunbeams.push(beam);
+      this.root.add(beam);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. Adjoining West Sitting Lounge & East Gallery Corridor (Living-Room Grade!)
+  // ---------------------------------------------------------------------------
+
+  private buildAdjoiningRooms(arena: ArenaMap): void {
+    const { width: w, height: h } = arena;
+    const wallT = WALL_THICKNESS;
+    const ceilingY = 252;
+    const chairRailY = 98;
+    const baseH = 16;
+
+    const wingLen = 1700;
+    const plaster = this.photo!.surface('plaster', wingLen / 110, (ceilingY - chairRailY) / 105, 0.35);
+    const wingPlasterMat = this.track(
+      new THREE.MeshStandardMaterial({
+        ...plaster,
+        roughness: 0.85,
+        envMapIntensity: 0.4,
+      })
+    );
+    const wainscotMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#efe5d6',
+        roughness: 0.58,
+        envMapIntensity: 0.45,
+      })
+    );
+    const panelGeo = this.track(panelMoulding());
+    const panelMat = this.track(this.trimWhiteMat.clone());
+    panelMat.vertexColors = true;
+
+    const artLeft: ('landscape' | 'botanical' | 'citrus')[] = ['landscape', 'botanical', 'citrus'];
+    const artRight: ('citrus' | 'cat-chef' | 'espresso')[] = ['citrus', 'cat-chef', 'espresso'];
+
+    for (const side of [-1, 1]) {
+      const edge = side < 0 ? 0 : w;
+      const wingCx = edge + side * (wingLen / 2);
+
+      // Lower wainscot & upper plaster wall continuing smoothly across adjoining rooms
+      const lower = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(wingLen, chairRailY, wallT)),
+        wainscotMat
+      );
+      lower.position.set(wingCx, chairRailY / 2, wallT / 2);
+      lower.receiveShadow = true;
+
+      const upperH = ceilingY - chairRailY;
+      const upper = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(wingLen, upperH, wallT)),
+        wingPlasterMat
+      );
+      upper.position.set(wingCx, chairRailY + upperH / 2, wallT / 2);
+      upper.receiveShadow = true;
+
+      const base = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(wingLen, baseH, 3.2, 2, 0.8)),
+        this.trimWhiteMat
+      );
+      base.position.set(wingCx, baseH / 2, wallT + 0.8);
+
+      const rail = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(wingLen, 4.8, 4.4, 2, 1.3)),
+        this.trimWhiteMat
+      );
+      rail.position.set(wingCx, chairRailY + 0.5, wallT + 1.2);
+      this.root.add(lower, upper, base, rail);
+
+      // Mitered Shaker wainscot panels along visible hall/lounge walls (batched InstancedMesh)
+      const panels = new THREE.InstancedMesh(panelGeo, panelMat, 7);
+      const dummy = new THREE.Object3D();
+      for (let k = 0; k < 7; k++) {
+        const px = edge + side * (58 + k * 76);
+        dummy.position.set(px, baseH + 35.5, wallT + 0.6);
+        dummy.updateMatrix();
+        panels.setMatrixAt(k, dummy.matrix);
+      }
+      panels.receiveShadow = true;
+      this.track(panels);
+      this.root.add(panels);
+
+      // 3 Walnut-Framed Museum-Matted Gallery Art Prints + Warm Brass Globe Wall Sconces
+      const kinds = side < 0 ? artLeft : artRight;
+      for (let j = 0; j < 3; j++) {
+        const ax = edge + side * (86 + 112 * j);
+        this.addFramedArtwork(ax, 152, wallT + 1.5, 76, 96, kinds[j]);
+      }
+      this.buildWallSconce(edge + side * 142, 166, wallT + 0.6);
+    }
+
+    // Tall Sculpted Ceramic Planter & Fiddle-Leaf Fig by West Lounge Threshold
+    const fiddleX = -82;
+    const fiddleZ = 124;
+    this.addRoundAoPad(fiddleX, -0.35, fiddleZ, 38, 38);
+    this.photo?.place('FiddlePlant', this.root, (model) => {
+      model.position.set(fiddleX, -0.4, fiddleZ);
     });
-    for (const mat of materials) mat.dispose();
+
+    // --- East Gallery Hallway: Woven Kilim Runner + Mid-Century Walnut Console Credenza ---
+    const hallX = w + 114;
+    const runnerW = 152;
+    const runnerD = h * 0.94;
+    const runnerZ = h * 0.65;
+    this.addRectAoPad(hallX, -0.38, runnerZ, runnerW, runnerD, 18);
+
+    const hallRunnerBase = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(runnerW, 1.1, runnerD, 2, 0.5)),
+      this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: '#6e3729',
+          roughness: 0.9,
+          sheen: 0.55,
+          sheenColor: new THREE.Color('#ffc9b5'),
+        })
+      )
+    );
+    hallRunnerBase.position.set(hallX, 0.05, runnerZ);
+    hallRunnerBase.receiveShadow = true;
+
+    const hallRunnerTop = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(runnerW - 3, runnerD - 3)),
+      this.track(
+        new THREE.MeshPhysicalMaterial({
+          map: this.track(makeKilimRugTexture('hall-runner')),
+          ...this.photo!.woolWeave(3.5, 12, 0.6),
+          roughness: 0.92,
+          sheen: 0.48,
+          sheenRoughness: 0.65,
+          sheenColor: new THREE.Color('#fff0db'),
+        })
+      )
+    );
+    hallRunnerTop.rotation.x = -Math.PI / 2;
+    hallRunnerTop.position.set(hallX, 0.65, runnerZ);
+    hallRunnerTop.receiveShadow = true;
+    this.root.add(hallRunnerBase, hallRunnerTop);
+
+    this.buildHallwayConsole(hallX, 76);
+
+    // --- West Sitting Area: Woven Area Rug, Sculpted Teal Linen Sofa, Brass Floor Lamp & Oak Coffee Table ---
+    this.buildWestSittingArea(h);
+  }
+
+  private buildHallwayConsole(x: number, z: number): void {
+    const w = 168;
+    const d = 66;
+    const H = 78;
+    const legH = 16;
+    const bodyH = H - legH - 5;
+    const g = new THREE.Group();
+    g.position.set(x, -0.4, z);
+    this.addRectAoPad(x, -0.35, z, w, d, 22);
+
+    this.addTaperedLegs(g, w, d, legH, 14, 10, 2.8, 1.7);
+
+    const body = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 6, bodyH, d - 4, 3, 2.2)),
+      this.walnutMat
+    );
+    body.position.y = legH + bodyH / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+
+    const topSlab = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w, 5.2, d, 3, 1.8)),
+      this.whiteOakMat
+    );
+    topSlab.position.y = H - 2.6;
+    topSlab.castShadow = true;
+    topSlab.receiveShadow = true;
+    g.add(body, topSlab);
+
+    for (const dx of [-40, 40]) {
+      const door = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(74, bodyH - 9, 2.6, 2, 0.9)),
+        this.darkWalnutMat
+      );
+      door.position.set(dx, legH + bodyH / 2, d / 2 - 1.2);
+      const knob = new THREE.Mesh(
+        this.track(new THREE.SphereGeometry(2.4, 12, 10)),
+        this.brassMat
+      );
+      knob.position.set(dx - Math.sign(dx) * 26, legH + bodyH / 2 + 2, d / 2 + 1.4);
+      g.add(door, knob);
+    }
+
+    // Console top styling: sculpted herb/pothos pot + stacked art books & ceramic bowl
+    this.photo?.place('HerbPot', g, (m) => {
+      m.position.set(-44, H, -2);
+      m.scale.setScalar(1.12);
+    });
+    const book = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(36, 4.5, 26, 1, 0.6)),
+      this.track(new THREE.MeshStandardMaterial({ color: '#476862', roughness: 0.65 }))
+    );
+    book.position.set(34, H + 2.2, 2);
+    book.rotation.y = -0.14;
+    const catchall = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(11, 7, 5.5, 22)),
+      this.track(
+        new THREE.MeshPhysicalMaterial({ color: '#f6ede0', roughness: 0.22, clearcoat: 0.7 })
+      )
+    );
+    catchall.position.set(34, H + 7.2, 2);
+    g.add(book, catchall);
+
+    this.root.add(g);
+  }
+
+  private buildWestSittingArea(h: number): void {
+    const x = -RUNOFF - 220;
+    const z = h * 0.54;
+    const depth = h * 0.43 - 42;
+    const rugW = 408;
+    const rugZ = z + depth * 0.32;
+
+    this.addRectAoPad(x, -0.38, rugZ, rugW, depth, 22);
+
+    const rugBase = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(rugW, 1.2, depth, 2, 0.6)),
+      this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: '#7a5644',
+          roughness: 0.9,
+          sheen: 0.55,
+          sheenColor: new THREE.Color('#ffcab8'),
+        })
+      )
+    );
+    rugBase.position.set(x, 0.1, rugZ);
+    rugBase.receiveShadow = true;
+
+    const rugTop = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(rugW - 3.2, depth - 3.2)),
+      this.track(
+        new THREE.MeshPhysicalMaterial({
+          map: this.track(makeKilimRugTexture('lounge-rug')),
+          ...this.photo!.woolWeave(10, Math.max(8, depth / 48), 0.65),
+          roughness: 0.92,
+          sheen: 0.45,
+          sheenRoughness: 0.68,
+          sheenColor: new THREE.Color('#fff0db'),
+        })
+      )
+    );
+    rugTop.rotation.x = -Math.PI / 2;
+    rugTop.position.set(x, 0.75, rugZ);
+    rugTop.receiveShadow = true;
+    this.root.add(rugBase, rugTop);
+
+    // Sculpted Mid-Century Teal-Linen Lounge Sofa
+    this.addRectAoPad(x, 0.82, z, 314, 118, 26);
+    this.photo?.place('LoungeSofa', this.root, (model) => {
+      model.position.set(x, 0.75, z);
+    });
+
+    // Turned Walnut & Brushed-Brass Standing Floor Lamp with Glowing Pleated Linen Shade
+    const lx = x + 190;
+    const lz = z - 22;
+    const lampGroup = new THREE.Group();
+    lampGroup.position.set(lx, 0.75, lz);
+    this.addRoundAoPad(lx, 0.82, lz, 26, 26);
+
+    const lampBase = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(18, 20, 4.5, 24)),
+      this.walnutMat
+    );
+    lampBase.position.y = 2.25;
+    const lampPole = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(2.0, 2.4, 134, 12)),
+      this.brassMat
+    );
+    lampPole.position.y = 70;
+    lampPole.castShadow = true;
+    const lampShade = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(18, 27, 34, 28, 1, true)),
+      this.track(
+        new THREE.MeshStandardMaterial({
+          color: '#fff2d6',
+          emissive: '#ffb85c',
+          emissiveIntensity: 0.88,
+          roughness: 0.78,
+          side: THREE.DoubleSide,
+        })
+      )
+    );
+    lampShade.position.y = 140;
+    lampShade.castShadow = true;
+
+    const haloMat = this.track(
+      new THREE.MeshBasicMaterial({
+        map: this.haloTex,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    const halo = new THREE.Mesh(this.track(new THREE.PlaneGeometry(92, 92)), haloMat);
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.y = 2.0;
+    this.lampGlows.push({ mat: haloMat, baseOpacity: 0.34, seed: 3.7 });
+    lampGroup.add(lampBase, lampPole, lampShade, halo);
+    this.root.add(lampGroup);
+
+    // Mid-Century White-Oak Coffee Table with Art Books, Glazed Mug & Trailing Pothos
+    const coffeeZ = z + (depth > 450 ? 166 : 132);
+    const cw = 208;
+    const cd = 98;
+    const cTop = 46;
+    const coffeeGroup = new THREE.Group();
+    coffeeGroup.position.set(x, 0.75, coffeeZ);
+    this.addRectAoPad(x, 0.82, coffeeZ, cw, cd, 22);
+    this.addTaperedLegs(coffeeGroup, cw, cd, cTop - 6, 18, 14, 3.2, 1.9);
+
+    const coffeeSlab = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(cw, 6.5, cd, 3, 2.2)),
+      this.whiteOakMat
+    );
+    coffeeSlab.position.y = cTop - 3.25;
+    coffeeSlab.castShadow = true;
+    coffeeSlab.receiveShadow = true;
+    coffeeGroup.add(coffeeSlab);
+
+    for (const [by, bcol, rot] of [
+      [cTop + 2.0, '#efe3ce', -0.18],
+      [cTop + 5.2, '#476282', -0.12],
+    ] as const) {
+      const bk = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(46, 3.2, 34, 1, 0.5)),
+        this.track(new THREE.MeshStandardMaterial({ color: bcol, roughness: 0.65 }))
+      );
+      bk.position.set(-38, by, 2);
+      bk.rotation.y = rot;
+      bk.castShadow = true;
+      coffeeGroup.add(bk);
+    }
+
+    const coaster = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(9, 9, 1.2, 18)),
+      this.walnutMat
+    );
+    coaster.position.set(28, cTop + 0.6, 6);
+    const mug = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(5.5, 5.0, 11, 20)),
+      this.track(
+        new THREE.MeshPhysicalMaterial({ color: '#faf2e2', roughness: 0.2, clearcoat: 0.8 })
+      )
+    );
+    mug.position.set(28, cTop + 6.5, 6);
+    mug.castShadow = true;
+    coffeeGroup.add(coaster, mug);
+
+    this.photo?.place('HerbPot', coffeeGroup, (m) => {
+      m.position.set(70, cTop, -14);
+      m.scale.setScalar(0.95);
+    });
+    this.root.add(coffeeGroup);
+
+    if (depth > 450) {
+      const poufX = x + 76;
+      const poufZ = z + 323;
+      this.addRoundAoPad(poufX, 0.82, poufZ, 62, 62);
+      const pouf = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(48, 51, 38, 32)),
+        this.track(
+          new THREE.MeshPhysicalMaterial({
+            color: '#d99a4e',
+            ...this.photo!.linen,
+            roughness: 0.9,
+            sheen: 0.78,
+            sheenColor: new THREE.Color('#fff0d4'),
+          })
+        )
+      );
+      pouf.position.set(poufX, 19.8, poufZ);
+      pouf.castShadow = true;
+      pouf.receiveShadow = true;
+      this.root.add(pouf);
+    }
+  }
+
+  private addFramedArtwork(
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    kind: 'citrus' | 'botanical' | 'espresso' | 'cat-chef' | 'landscape'
+  ): void {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    const frame = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w, h, 3.0, 2, 0.7)),
+      this.walnutMat
+    );
+    frame.castShadow = true;
+
+    const artPlane = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(w - 5.4, h - 5.4)),
+      this.track(
+        new THREE.MeshPhysicalMaterial({
+          map: this.track(makeGalleryArtTexture(kind)),
+          roughness: 0.16,
+          clearcoat: 0.88,
+        })
+      )
+    );
+    artPlane.position.z = 1.58;
+    g.add(frame, artPlane);
+    this.root.add(g);
+  }
+
+  private buildWallSconce(x: number, y: number, z: number): void {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    const backplate = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(4.8, 4.8, 1.4, 16)),
+      this.brassMat
+    );
+    backplate.rotation.x = Math.PI / 2;
+
+    const arm = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(0.9, 0.9, 8.2, 10)),
+      this.brassMat
+    );
+    arm.rotation.x = Math.PI / 2;
+    arm.position.z = 4.1;
+
+    const globe = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(7.0, 16, 14)),
+      this.track(
+        new THREE.MeshStandardMaterial({
+          color: '#fff7e5',
+          emissive: '#ffbe68',
+          emissiveIntensity: 0.95,
+          roughness: 0.32,
+        })
+      )
+    );
+    globe.position.set(0, 4.4, 8.4);
+
+    const haloMat = this.track(
+      new THREE.MeshBasicMaterial({
+        map: this.haloTex,
+        transparent: true,
+        opacity: 0.3,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    const halo = new THREE.Mesh(this.track(new THREE.PlaneGeometry(46, 46)), haloMat);
+    halo.position.set(0, 4.4, 2.0);
+    this.lampGlows.push({ mat: haloMat, baseOpacity: 0.3, seed: x * 0.05 });
+
+    g.add(backplate, arm, globe, halo);
+    this.root.add(g);
+  }
+
+  private addTaperedLegs(
+    parent: THREE.Group,
+    w: number,
+    d: number,
+    legH: number,
+    insetX: number,
+    insetZ: number,
+    topR = 2.6,
+    botR = 1.6
+  ): void {
+    const legGeo = this.track(new THREE.CylinderGeometry(topR, botR, legH, 10));
+    const tipGeo = this.track(
+      new THREE.CylinderGeometry(botR * 1.12, botR * 0.96, 2.4, 10)
+    );
+    const hx = Math.max(4, w / 2 - insetX);
+    const hz = Math.max(4, d / 2 - insetZ);
+
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const leg = new THREE.Mesh(legGeo, this.walnutMat);
+        leg.position.set(sx * hx, legH / 2, sz * hz);
+        leg.rotation.set(sz * 0.07, 0, -sx * 0.07);
+        leg.castShadow = true;
+
+        const tip = new THREE.Mesh(tipGeo, this.brassMat);
+        tip.position.set(sx * (hx + 0.3), 1.2, sz * (hz + 0.3));
+        tip.rotation.copy(leg.rotation);
+        parent.add(leg, tip);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. Kitchen Appliances, Shaker Cabinetry, Butcher Block, Island & Dining Group
+  // ---------------------------------------------------------------------------
+
+  private buildKitchenObstacles(arena: ArenaMap): void {
+    for (const o of arena.obstacles) {
+      if (!o.prop || o.prop === 'backsplash') continue;
+      const x = o.x + o.w / 2;
+      const z = o.y + o.h / 2;
+
+      switch (o.prop) {
+        case 'pantry':
+          this.buildPantryHutch(o, x, z);
+          break;
+        case 'fridge':
+          this.buildRefrigerator(o, x, z);
+          break;
+        case 'sink':
+        case 'range':
+          this.buildNorthWorktopRun(o, x, z);
+          break;
+        case 'island':
+          this.buildPrepIsland(o, x, z);
+          break;
+        case 'dining-table':
+          this.buildMarbleDiningTable(o, x, z);
+          break;
+        case 'bench':
+          this.buildDiningBench(o, x, z);
+          break;
+        case 'stool':
+          this.buildBistroStool(o, x, z);
+          break;
+        case 'crate':
+          this.buildSupplyCrate(o, x, z);
+          break;
+        case 'produce':
+        case 'baking':
+          this.buildRollingCart(o, x, z);
+          break;
+      }
+    }
+  }
+
+  private buildPantryHutch(o: RectObstacle, x: number, z: number): void {
+    this.addRectAoPad(x, 0.06, z, o.w, o.h, 24);
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+
+    this.photo?.place('Pantry', g);
+
+    // Clear reflective glass panes inside the upper mullioned china-hutch doors
+    const glassMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#dff0ea',
+        roughness: 0.06,
+        metalness: 0.04,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        transparent: true,
+        opacity: 0.24,
+        envMapIntensity: 1.45,
+      })
+    );
+    for (const side of [-1, 1]) {
+      const pane = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(41, 82)),
+        glassMat
+      );
+      pane.position.set(side * 27.2, 133.5, 49.4);
+      g.add(pane);
+    }
+
+    // Subtle warm interior display light inside the glazed pantry hutch
+    const hutchLight = new THREE.PointLight(0xffcb7d, 48, 135, 1.4);
+    hutchLight.position.set(0, 142, 12);
+    g.add(hutchLight);
+
+    this.root.add(g);
+  }
+
+  private buildRefrigerator(o: RectObstacle, x: number, z: number): void {
+    this.addRectAoPad(x, 0.06, z, o.w, o.h, 24);
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    this.photo?.place('Fridge', g);
+    this.root.add(g);
+  }
+
+  private pushShakerDoorGeos(
+    stileGeos: THREE.BufferGeometry[],
+    panelGeos: THREE.BufferGeometry[],
+    brassGeos: THREE.BufferGeometry[],
+    cx: number,
+    cy: number,
+    zFront: number,
+    w: number,
+    h: number,
+    withDrawerTop: boolean,
+    hingeSign = 1
+  ): void {
+    const addPanel = (px: number, py: number, pw: number, ph: number) => {
+      const stileW = 5.6;
+      const p = new RoundedBoxGeometry(pw, ph, 2.6, 2, 0.7);
+      p.translate(px, py, zFront - 0.3);
+      panelGeos.push(p);
+
+      for (const sx of [-1, 1]) {
+        const s = new RoundedBoxGeometry(stileW, ph, 1.8, 1, 0.45);
+        s.translate(px + sx * (pw / 2 - stileW / 2), py, zFront + 0.9);
+        stileGeos.push(s);
+      }
+      for (const sy of [-1, 1]) {
+        const r = new RoundedBoxGeometry(pw - stileW * 2 + 0.5, stileW, 1.8, 1, 0.45);
+        r.translate(px, py + sy * (ph / 2 - stileW / 2), zFront + 0.9);
+        stileGeos.push(r);
+      }
+    };
+
+    if (withDrawerTop) {
+      const drwH = 12.2;
+      const drwY = cy + h / 2 - drwH / 2;
+      const drw = new RoundedBoxGeometry(w - 2.2, drwH, 3.2, 2, 0.8);
+      drw.translate(cx, drwY, zFront);
+      stileGeos.push(drw);
+
+      const drwInset = new THREE.BoxGeometry(w - 12, drwH - 5.2, 1.2);
+      drwInset.translate(cx, drwY, zFront + 1.2);
+      panelGeos.push(drwInset);
+
+      const cup = new THREE.CylinderGeometry(3.2, 3.2, 2.2, 12, 1, false, 0, Math.PI);
+      cup.rotateZ(Math.PI / 2);
+      cup.rotateY(Math.PI / 2);
+      cup.scale(1.0, 2.3, 1.0);
+      cup.translate(cx, drwY + 0.3, zFront + 1.8);
+      brassGeos.push(cup);
+
+      const lowH = h - drwH - 2.0;
+      const lowY = cy - drwH / 2 - 1.0;
+      addPanel(cx, lowY, w - 2.2, lowH);
+
+      const knob = new THREE.SphereGeometry(2.15, 10, 8);
+      knob.translate(cx - hingeSign * (w / 2 - 7.5), lowY + lowH / 2 - 7.0, zFront + 2.6);
+      brassGeos.push(knob);
+    } else {
+      addPanel(cx, cy, w - 2.2, h);
+      const knob = new THREE.SphereGeometry(2.15, 10, 8);
+      knob.translate(cx - hingeSign * (w / 2 - 7.5), cy - h / 2 + 12.0, zFront + 2.6);
+      brassGeos.push(knob);
+    }
+  }
+
+  private flushShakerGeos(
+    parent: THREE.Group,
+    stileGeos: THREE.BufferGeometry[],
+    panelGeos: THREE.BufferGeometry[],
+    brassGeos: THREE.BufferGeometry[],
+    stileMat: THREE.Material,
+    panelMat: THREE.Material
+  ): void {
+    const emitMerged = (geos: THREE.BufferGeometry[], mat: THREE.Material) => {
+      if (geos.length === 0) return;
+      const normalized = geos.map((g) => {
+        if (!g.index) return g;
+        const ni = g.toNonIndexed();
+        g.dispose();
+        return ni;
+      });
+      const merged = this.track(mergeGeometries(normalized));
+      for (const g of normalized) g.dispose();
+      geos.length = 0;
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      parent.add(mesh);
+    };
+    emitMerged(stileGeos, stileMat);
+    emitMerged(panelGeos, panelMat);
+    emitMerged(brassGeos, this.brassMat);
+  }
+
+  private buildButcherBlockPiece(
+    x0: number,
+    x1: number,
+    z0: number,
+    z1: number,
+    topY: number,
+    thick = 4.8
+  ): THREE.Mesh {
+    const pw = x1 - x0;
+    const pd = z1 - z0;
+    const geo = this.track(new RoundedBoxGeometry(pw, thick, pd, 2, 1.1));
+    const pos = geo.attributes.position;
+    const nrm = geo.attributes.normal;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const wx = x0 + pw / 2 + pos.getX(i);
+      const wz = z0 + pd / 2 + pos.getZ(i);
+      if (Math.abs(nrm.getY(i)) > 0.5) {
+        uv.setXY(i, wx / 180, wz / 90);
+      } else {
+        uv.setXY(i, (wx + wz) / 180, (pos.getY(i) + thick / 2) / 90);
+      }
+    }
+    const mesh = new THREE.Mesh(geo, this.butcherBlockMat);
+    mesh.position.set((x0 + x1) / 2, topY - thick / 2, (z0 + z1) / 2);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  /**
+   * Builds ONE continuous solid oak butcher-block countertop with an internal cutout hole
+   * for the recessed fireclay farmhouse sink — zero split seams across the wood grain!
+   */
+  private buildSeamlessSinkCountertop(
+    x0: number,
+    x1: number,
+    z0: number,
+    z1: number,
+    holeX0: number,
+    holeX1: number,
+    holeZ0: number,
+    holeZ1: number,
+    topY: number,
+    thick = 4.8
+  ): THREE.Mesh {
+    // Shape lies in XY plane; after rotateX(-PI/2), shape X -> world X and shape Y -> world -Z!
+    const r = 1.6;
+    const outer = new THREE.Shape();
+    const yA = -z1;
+    const yB = -z0;
+    outer.moveTo(x0 + r, yA);
+    outer.lineTo(x1 - r, yA);
+    outer.quadraticCurveTo(x1, yA, x1, yA + r);
+    outer.lineTo(x1, yB - r);
+    outer.quadraticCurveTo(x1, yB, x1 - r, yB);
+    outer.lineTo(x0 + r, yB);
+    outer.quadraticCurveTo(x0, yB, x0, yB - r);
+    outer.lineTo(x0, yA + r);
+    outer.quadraticCurveTo(x0, yA, x0 + r, yA);
+
+    const hole = new THREE.Path();
+    const hyA = -holeZ1;
+    const hyB = -holeZ0;
+    // Clockwise hole inside counter-clockwise outer shape
+    hole.moveTo(holeX0, hyA);
+    hole.lineTo(holeX0, hyB);
+    hole.lineTo(holeX1, hyB);
+    hole.lineTo(holeX1, hyA);
+    hole.closePath();
+    outer.holes.push(hole);
+
+    const bev = 0.7;
+    const geo = this.track(
+      new THREE.ExtrudeGeometry(outer, {
+        depth: thick - bev * 2,
+        bevelEnabled: true,
+        bevelThickness: bev,
+        bevelSize: bev,
+        bevelSegments: 2,
+        curveSegments: 6,
+      })
+    );
+    geo.rotateX(-Math.PI / 2);
+    // Extrude spans Y = -bev .. thick - bev; shift so exact top surface is at topY!
+    geo.translate(0, topY - (thick - bev), 0);
+
+    const pos = geo.attributes.position;
+    const nrm = geo.attributes.normal;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i);
+      const wy = pos.getY(i);
+      const wz = pos.getZ(i);
+      if (Math.abs(nrm.getY(i)) > 0.5) {
+        uv.setXY(i, wx / 180, wz / 90);
+      } else {
+        uv.setXY(i, (wx + wz) / 180, wy / 90);
+      }
+    }
+
+    const mesh = new THREE.Mesh(geo, this.butcherBlockMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  private buildNorthWorktopRun(o: RectObstacle, x: number, z: number): void {
+    const top = o.surfaceHeight!; // 68
+    const { w, h } = o;
+    const isSink = o.prop === 'sink';
+    const g = new THREE.Group();
+    this.addRectAoPad(x, 0.06, z, w, h, 22);
+
+    const toeH = 9.0;
+    const slabT = 4.8;
+    const cabH = top - slabT - toeH; // 54.2
+    const frontZ = o.y + h; // 140
+
+    const stileGeos: THREE.BufferGeometry[] = [];
+    const panelGeos: THREE.BufferGeometry[] = [];
+    const brassGeos: THREE.BufferGeometry[] = [];
+
+    // Recessed dark toe-kick plinth
+    const toe = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(w - 4, toeH, h - 10)),
+      this.toeKickMat
+    );
+    toe.position.set(x, toeH / 2, z - 3);
+    toe.castShadow = true;
+    g.add(toe);
+
+    const fixtureX = isSink ? x + 48 : x - 48;
+    if (isSink) {
+      const cutL = fixtureX - 54;
+      const cutR = fixtureX + 54;
+      const cutZ0 = 35;
+      const cutZ1 = 79;
+
+      for (const [bx0, bx1, bz0, bz1] of [
+        [o.x + 2, cutL, o.y, frontZ - 3],
+        [cutR, o.x + w - 2, o.y, frontZ - 3],
+        [cutL, cutR, cutZ1, frontZ - 3],
+      ]) {
+        if (bx1 - bx0 <= 2) continue;
+        const box = new THREE.BoxGeometry(bx1 - bx0, cabH, bz1 - bz0);
+        box.translate((bx0 + bx1) / 2, toeH + cabH / 2, (bz0 + bz1) / 2);
+        panelGeos.push(box);
+      }
+
+      // Single continuous extruded butcher-block slab with router cutout for the sink!
+      g.add(
+        this.buildSeamlessSinkCountertop(
+          o.x,
+          o.x + w,
+          o.y,
+          frontZ,
+          cutL,
+          cutR,
+          cutZ0,
+          cutZ1,
+          top,
+          slabT
+        )
+      );
+    } else {
+      const carcase = new THREE.BoxGeometry(w - 4, cabH, h - 4);
+      carcase.translate(x, toeH + cabH / 2, z - 1);
+      panelGeos.push(carcase);
+
+      g.add(this.buildButcherBlockPiece(o.x, o.x + w, o.y, frontZ, top, slabT));
+    }
+
+    const addDoorSpan = (spanX0: number, spanX1: number, isUnderSink = false) => {
+      const span = spanX1 - spanX0;
+      if (span < 34) return;
+      const nUnits = Math.max(1, Math.round(span / 62));
+      const unitW = span / nUnits;
+      for (let i = 0; i < nUnits; i++) {
+        const ux = spanX0 + (i + 0.5) * unitW;
+        const hingeSign = i % 2 === 0 ? -1 : 1;
+        this.pushShakerDoorGeos(
+          stileGeos,
+          panelGeos,
+          brassGeos,
+          ux,
+          toeH + cabH / 2,
+          frontZ - 2.0,
+          unitW,
+          cabH - 2.5,
+          !isUnderSink,
+          hingeSign
+        );
+      }
+    };
+
+    if (isSink) {
+      const sinkL = Math.max(o.x + 4, fixtureX - 58);
+      const sinkR = Math.min(o.x + w - 4, fixtureX + 58);
+      addDoorSpan(o.x + 4, sinkL, false);
+
+      const apronH = 19.5;
+      const fireclayApron = new THREE.Mesh(
+        this.track(new RoundedBoxGeometry(sinkR - sinkL - 3, apronH, 5.2, 2, 1.4)),
+        this.track(
+          new THREE.MeshPhysicalMaterial({
+            color: '#faf6ee',
+            roughness: 0.16,
+            clearcoat: 0.92,
+            clearcoatRoughness: 0.1,
+          })
+        )
+      );
+      fireclayApron.position.set(fixtureX, top - slabT - apronH / 2 + 0.4, frontZ - 0.6);
+      fireclayApron.castShadow = true;
+      fireclayApron.receiveShadow = true;
+      g.add(fireclayApron);
+
+      const underH = cabH - apronH - 2.5;
+      const halfSinkW = (sinkR - sinkL) / 2;
+      for (const s of [-1, 1]) {
+        this.pushShakerDoorGeos(
+          stileGeos,
+          panelGeos,
+          brassGeos,
+          fixtureX + s * (halfSinkW / 2),
+          toeH + underH / 2 + 1,
+          frontZ - 2.0,
+          halfSinkW,
+          underH,
+          false,
+          s
+        );
+      }
+      addDoorSpan(sinkR, o.x + w - 4, false);
+
+      this.photo?.place('SinkBasin', g, (m) => {
+        m.position.set(fixtureX, top, 57);
+      });
+      const waterSheen = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(88, 25)),
+        this.track(
+          new THREE.MeshPhysicalMaterial({
+            color: '#cbe3de',
+            roughness: 0.05,
+            metalness: 0.08,
+            clearcoat: 1.0,
+            transparent: true,
+            opacity: 0.36,
+            envMapIntensity: 1.6,
+          })
+        )
+      );
+      waterSheen.rotation.x = -Math.PI / 2;
+      waterSheen.position.set(fixtureX, top - 19.7, 57);
+      g.add(waterSheen);
+
+      this.photo?.place('SinkShelf', g, (m) => {
+        m.position.set(fixtureX, 150, WALL_THICKNESS);
+      });
+    } else {
+      const rangeL = Math.max(o.x + 4, fixtureX - 70);
+      const rangeR = Math.min(o.x + w - 4, fixtureX + 70);
+      addDoorSpan(o.x + 4, rangeL, false);
+      addDoorSpan(rangeR, o.x + w - 4, false);
+
+      this.photo?.place('RangeUnit', g, (m) => {
+        m.position.set(fixtureX, 0, z);
+      });
+      this.photo?.place('RangeHood', g, (m) => {
+        m.position.set(fixtureX, 152, WALL_THICKNESS);
+      });
+
+      const hoodLight = new THREE.PointLight(0xffca7a, 95, 185, 1.35);
+      hoodLight.position.set(fixtureX, 146, 56);
+      g.add(hoodLight);
+    }
+
+    const rack = plateRack(o);
+    this.photo?.place('DryingRack', g, (m) => {
+      m.position.set(rack.x, top, rack.y);
+    });
+
+    // Potted culinary herb on the inner window-side counter corner
+    const innerCornerX = isSink ? o.x + w - 28 : o.x + 28;
+    this.photo?.place('HerbPot', g, (m) => {
+      m.position.set(innerCornerX, top, o.y + 24);
+    });
+
+    // Flanking Upper Shaker Wall Cabinets — keep 100% clear of window drapes/finials (cx ± 135)
+    // AND clear of SinkShelf (fixtureX ± 79) / RangeHood (fixtureX ± 88)!
+    const roomCx = this.arena.width / 2;
+    const winClearHalf = 135;
+    const fixtureClearHalf = isSink ? 79 : 88;
+
+    const spans: [number, number][] = isSink
+      ? [
+          [o.x + 4, fixtureX - fixtureClearHalf],
+          [fixtureX + fixtureClearHalf, roomCx - winClearHalf],
+        ]
+      : [
+          [roomCx + winClearHalf, fixtureX - fixtureClearHalf],
+          [fixtureX + fixtureClearHalf, o.x + w - 4],
+        ];
+
+    for (const [ux0, ux1] of spans) {
+      const cabW = ux1 - ux0;
+      if (cabW < 76) {
+        // On Small, hang a walnut-framed culinary botanical print in the open reveal left of the window!
+        if (isSink && ux1 - ux0 > 38) {
+          this.addFramedArtwork((ux0 + ux1) / 2 + 4, 174, WALL_THICKNESS + 1.4, 38, 50, 'citrus');
+        }
+        continue;
+      }
+      const px = (ux0 + ux1) / 2;
+      const cabD = 34;
+      const cabY = 178;
+      const cabHeight = 80;
+
+      const upperBox = new RoundedBoxGeometry(cabW, cabHeight, cabD, 2, 1.0);
+      upperBox.translate(px, cabY, WALL_THICKNESS + cabD / 2);
+      panelGeos.push(upperBox);
+
+      const upperCrown = new RoundedBoxGeometry(cabW + 4, 4.2, cabD + 3, 2, 1.0);
+      upperCrown.translate(px, cabY + cabHeight / 2 + 1.6, WALL_THICKNESS + (cabD + 2) / 2);
+      stileGeos.push(upperCrown);
+
+      const nDoors = Math.max(2, Math.round(cabW / 48));
+      const dw = (cabW - 3) / nDoors;
+      for (let dIdx = 0; dIdx < nDoors; dIdx++) {
+        const dx = px - (cabW - 3) / 2 + (dIdx + 0.5) * dw;
+        this.pushShakerDoorGeos(
+          stileGeos,
+          panelGeos,
+          brassGeos,
+          dx,
+          cabY,
+          WALL_THICKNESS + cabD + 0.6,
+          dw,
+          cabHeight - 4,
+          false,
+          dIdx % 2 === 0 ? -1 : 1
+        );
+      }
+
+      // Warm 2700K Under-Cabinet LED Task Strip + Soft Golden Backsplash Glow Halo
+      const ledBar = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(cabW - 10, 1.2, 2.6)),
+        this.track(
+          new THREE.MeshStandardMaterial({
+            color: '#fff5dc',
+            emissive: '#ffc46e',
+            emissiveIntensity: 1.4,
+            roughness: 0.3,
+          })
+        )
+      );
+      ledBar.position.set(px, cabY - cabHeight / 2 - 0.4, WALL_THICKNESS + cabD * 0.48);
+
+      const underHaloMat = this.track(
+        new THREE.MeshBasicMaterial({
+          map: this.haloTex,
+          transparent: true,
+          opacity: 0.38,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const underHalo = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(cabW * 1.16, 68)),
+        underHaloMat
+      );
+      underHalo.position.set(px, 108, WALL_THICKNESS + 1.2);
+      this.lampGlows.push({ mat: underHaloMat, baseOpacity: 0.38, seed: px * 0.03 });
+      g.add(ledBar, underHalo);
+    }
+
+    this.flushShakerGeos(
+      g,
+      stileGeos,
+      panelGeos,
+      brassGeos,
+      this.sageDoorMat,
+      this.sageCabinetMat
+    );
+    this.root.add(g);
+  }
+
+  private buildPrepIsland(o: RectObstacle, x: number, z: number): void {
+    const top = o.surfaceHeight!; // 54
+    const { w, h } = o;
+    this.addRectAoPad(x, 0.06, z, w, h, 28);
+
+    const g = new THREE.Group();
+    const toeH = 7.5;
+    const slabT = 5.0;
+    const bodyH = top - slabT - toeH; // 41.5
+
+    const toe = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(w - 16, toeH, h - 18)),
+      this.toeKickMat
+    );
+    toe.position.set(x, toeH / 2, z);
+    g.add(toe);
+
+    const bodyMat = this.track(this.creamCabinetMat.clone());
+    bodyMat.userData.fadeOwned = true;
+    const panelInsetMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#e6d9c0',
+        roughness: 0.42,
+        envMapIntensity: 0.8,
+      })
+    );
+    panelInsetMat.userData.fadeOwned = true;
+
+    const stileGeos: THREE.BufferGeometry[] = [];
+    const panelGeos: THREE.BufferGeometry[] = [];
+    const brassGeos: THREE.BufferGeometry[] = [];
+
+    const carcass = new RoundedBoxGeometry(w - 8, bodyH, h - 10, 2, 1.4);
+    carcass.translate(x, toeH + bodyH / 2, z);
+    panelGeos.push(carcass);
+
+    const nFront = Math.max(4, Math.round((w - 16) / 68));
+    const unitW = (w - 16) / nFront;
+    for (let i = 0; i < nFront; i++) {
+      const ux = o.x + 8 + (i + 0.5) * unitW;
+      this.pushShakerDoorGeos(
+        stileGeos,
+        panelGeos,
+        brassGeos,
+        ux,
+        toeH + bodyH / 2,
+        z + (h - 10) / 2 + 0.8,
+        unitW,
+        bodyH - 2,
+        true,
+        i % 2 === 0 ? -1 : 1
+      );
+    }
+
+    for (const side of [-1, 1]) {
+      const endX = x + side * ((w - 8) / 2 + 0.5);
+      const endFrame = new RoundedBoxGeometry(2.2, bodyH - 4, h - 22, 2, 0.7);
+      endFrame.translate(endX, toeH + bodyH / 2, z);
+      stileGeos.push(endFrame);
+    }
+
+    const towelBar = new THREE.CylinderGeometry(0.95, 0.95, h * 0.52, 10);
+    towelBar.rotateX(Math.PI / 2);
+    towelBar.translate(o.x + 1.5, top - slabT - 5.5, z);
+    brassGeos.push(towelBar);
+
+    this.flushShakerGeos(g, stileGeos, panelGeos, brassGeos, bodyMat, panelInsetMat);
+
+    // Thick Oiled White-Oak Butcher-Block Overhang Slab (flush top at Y = 54.0!)
+    const islandTop = this.buildButcherBlockPiece(o.x, o.x + w, o.y, o.y + h, top, slabT);
+    g.add(islandTop);
+
+    // Flush Inlaid Walnut Carving Board (with juice groove) & Soft Striped Linen Tea Towel
+    this.photo?.place('IslandBoard', g, (m) => {
+      m.position.set(o.x + 72, top, z - 10);
+      this.occlusionFader.addBox(m, o, top + 3);
+    });
+    this.photo?.place('IslandTowel', g, (m) => {
+      m.position.set(o.x + w - 50, top, z + 30);
+      m.scale.set(1, 1, (h - 60) / 86);
+      this.occlusionFader.addBox(m, o, top + 3);
+    });
+
+    this.root.add(g);
+    this.occlusionFader.addBox(g, o, top + 3);
+  }
+
+  private buildMarbleDiningTable(o: RectObstacle, x: number, z: number): void {
+    const top = o.surfaceHeight!; // 58
+    const marble = createCalacattaMarblePbr();
+    this.track(marble.map);
+    this.track(marble.normalMap);
+    this.track(marble.roughnessMap);
+
+    // Continuous bullnose/ogee lathe profile with planar stone UVs
+    const profile = [
+      [0, -11],
+      [0.968, -11],
+      [0.992, -9.2],
+      [1.0, -6.2],
+      [1.0, -2.8],
+      [0.995, -1.0],
+      [0.984, 0],
+      [0, 0],
+    ].map(([r, y]) => new THREE.Vector2((r * o.h) / 2, y));
+
+    const slabGeo = this.track(new THREE.LatheGeometry(profile, 96));
+    slabGeo.scale(o.w / o.h, 1, 1);
+    const { position, uv } = slabGeo.attributes;
+    for (let i = 0; i < position.count; i++) {
+      uv.setXY(i, position.getX(i) / o.w + 0.5, position.getZ(i) / o.h + 0.5);
+    }
+
+    const slabMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        map: marble.map,
+        normalMap: marble.normalMap,
+        normalScale: new THREE.Vector2(0.32, 0.32),
+        roughnessMap: marble.roughnessMap,
+        roughness: 0.92,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.14,
+        envMapIntensity: 1.15,
+      })
+    );
+    slabMat.userData.fadeOwned = true;
+
+    const slab = new THREE.Mesh(slabGeo, slabMat);
+    slab.position.set(x, top, z);
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    this.root.add(slab);
+
+    // Register polished marble tabletop plane for subtle near-field screen-space reflections on High!
+    if (this.photo) {
+      this.glassTop.setFromCenterAndSize(
+        new THREE.Vector3(x, top, z),
+        new THREE.Vector3(o.w - 6, 0.48, o.h - 6)
+      );
+    }
+
+    // Oval brushed-brass & walnut sub-apron + twin fluted walnut tambour pedestals
+    const baseGroup = new THREE.Group();
+    const brassApron = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(0.5, 0.5, 2.8, 72)),
+      this.brassMat
+    );
+    brassApron.scale.set(o.w - 14, 1, o.h - 10);
+    brassApron.position.set(x, top - 12.2, z);
+    brassApron.castShadow = true;
+
+    const walnutApron = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(0.5, 0.48, 5.5, 72)),
+      this.darkWalnutMat
+    );
+    walnutApron.scale.set(o.w - 26, 1, o.h - 18);
+    walnutApron.position.set(x, top - 15.8, z);
+    walnutApron.castShadow = true;
+    baseGroup.add(brassApron, walnutApron);
+
+    // Soft ambient shadow under the wide oval tabletop + crisp contact shadows under each pedestal
+    this.addRoundAoPad(x, 0.05, z, o.w * 0.44, o.h * 0.46);
+    for (const side of [-1, 1]) {
+      const px = x + side * o.w * 0.235;
+      this.addRoundAoPad(px, 0.08, z, 56, 56);
+      this.photo?.place('DiningPedestal', baseGroup, (m) => {
+        m.position.set(px, 0, z);
+        this.occlusionFader.addBox(m, o, top + 1);
+      });
+    }
+
+    this.root.add(baseGroup);
+    this.occlusionFader.addBox([slab, baseGroup], o, top + 1);
+  }
+
+  private buildDiningBench(o: RectObstacle, x: number, z: number): void {
+    this.addRectAoPad(x, 0.05, z, o.w, o.h, 20);
+    for (const sx of [-106, 0, 106]) {
+      for (const sz of [-25, 25]) {
+        this.addRoundAoPad(x + sx, 0.1, z + sz, 11, 11);
+      }
+    }
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    this.photo?.place('DiningBench', g);
+    this.root.add(g);
+  }
+
+  private buildBistroStool(_o: RectObstacle, x: number, z: number): void {
+    this.addRoundAoPad(x, 0.05, z, 42, 42);
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI / 4 + (i * Math.PI) / 2;
+      this.addRoundAoPad(x + 23.5 * Math.cos(a), 0.1, z + 23.5 * Math.sin(a), 10, 10);
+    }
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    this.photo?.place('BistroStool', g);
+    this.root.add(g);
+  }
+
+  private buildSupplyCrate(o: RectObstacle, x: number, z: number): void {
+    this.addRectAoPad(x, 0.06, z, o.w, o.h, 22);
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    if (x > this.arena.width / 2) {
+      g.rotation.y = Math.PI;
+    }
+    this.photo?.place('SupplyCrate', g);
+    this.root.add(g);
+  }
+
+  private buildRollingCart(o: RectObstacle, x: number, z: number): void {
+    this.addRectAoPad(x, 0.06, z, o.w, o.h, 22);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        this.addRoundAoPad(
+          x + sx * (o.w / 2 - 9.5),
+          0.1,
+          z + sz * (o.h / 2 - 9.5),
+          12,
+          12
+        );
+      }
+    }
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const asset = o.prop === 'produce' ? 'ProduceCart' : 'BakingCart';
+    const maxY = o.prop === 'baking' ? 114 : 90;
+    this.photo?.place(asset, g, (m) => {
+      this.occlusionFader.addBox(m, o, maxY);
+    });
+    this.root.add(g);
+  }
+
+  public dispose(): void {
+    const isClassic = !this.photo;
+    this.photo?.dispose();
+    this.keyLight.shadow.dispose();
+    this.occlusionFader.dispose();
+    for (const d of this.disposables) d.dispose();
+    this.disposables.length = 0;
+
+    if (isClassic) {
+      const extraMats = new Set<THREE.Material>();
+      this.root.traverse((node) => {
+        if (!(node instanceof THREE.Mesh)) return;
+        if (node instanceof THREE.InstancedMesh) node.dispose();
+        node.geometry.dispose();
+        if (Array.isArray(node.material)) node.material.forEach((m) => extraMats.add(m));
+        else if (node.material) extraMats.add(node.material);
+      });
+      for (const m of extraMats) m.dispose();
+    }
   }
 }
