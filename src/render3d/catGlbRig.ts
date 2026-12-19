@@ -16,6 +16,7 @@ import {
 import { BunnyKickPhase } from '../types';
 import type { PaddleMode } from '../waterpark';
 import { BoneClipLayer } from './clipLayer';
+import { ChainFollow, PoseInertia } from './poseInertia';
 import { ScratcherProp } from './scratcherProp';
 
 export type LegKey = 'FL' | 'FR' | 'HL' | 'HR';
@@ -754,6 +755,13 @@ export function peeBeats(t: number): PeeBeats {
   return { startle, squat, kick };
 }
 
+/** 1 = still rolled on her back, 0 = back on all fours, `t` seconds into Coco's recovery. */
+function bunnyUnroll(t: number): number {
+  return 1 - smoothstep(0, 0.62, THREE.MathUtils.clamp(t / BUNNY_KICK.recoverDur, 0, 1));
+}
+/** Rolled back far enough for the paws to be planted on the floor again. */
+const BUNNY_PLANT_AT = 0.45;
+
 function keyed(u: number, keys: readonly number[], vals: readonly number[]): number {
   if (u <= keys[0]) return vals[0];
   for (let i = 1; i < keys.length; i++) {
@@ -781,6 +789,53 @@ const AIR_HIND = {
   dx: [-0.07, -0.21, -0.12, 0.0, 0.025],
   dy: [-0.02, -0.03, 0.04, 0.11, 0.05],
   flex: [0.45, -1.05, -0.7, -0.45, -0.05],
+} as const;
+
+/**
+ * Smooth curve through keyframes without stopping at them (non-uniform Catmull-Rom), for motions
+ * that have to flow, like an arm whipping through a throw.
+ */
+function flow(t: number, keys: readonly number[], vals: readonly number[]): number {
+  const n = keys.length;
+  if (t <= keys[0]) return vals[0];
+  if (t >= keys[n - 1]) return vals[n - 1];
+  let i = 0;
+  while (t > keys[i + 1]) i++;
+  const h = keys[i + 1] - keys[i];
+  const slope = (k: number): number =>
+    k <= 0 || k >= n - 1 ? 0 : (vals[k + 1] - vals[k - 1]) / (keys[k + 1] - keys[k - 1]);
+  const u = (t - keys[i]) / h;
+  const u2 = u * u;
+  const u3 = u2 * u;
+  return (
+    (2 * u3 - 3 * u2 + 1) * vals[i] +
+    (u3 - 2 * u2 + u) * h * slope(i) +
+    (3 * u2 - 2 * u3) * vals[i + 1] +
+    (u3 - u2) * h * slope(i + 1)
+  );
+}
+
+/** Seated throw length (s), from the release to both paws back on the floor. */
+export const PITCH_DURATION = 0.5;
+/**
+ * Seated throw keyframes by seconds since the release: drawn back behind the ear -> over the top
+ * -> paw at full stretch as the spring leaves it -> down across the chest -> back to the floor.
+ * Offsets are from the shoulder in arm lengths (x ahead, y up, z out to the throwing side).
+ */
+const PITCH_KEYS = [0, 0.024, 0.055, 0.13, 0.26, PITCH_DURATION] as const;
+const PITCH = {
+  wrist: { x: [-0.56, -0.02, 0.76, 0.66, 0.3, 0.1], y: [0.5, 0.86, 0.46, -0.32, -0.8, -0.95], z: [0.3, 0.26, 0.05, -0.24, -0.1, 0] },
+  elbow: { x: [-0.35, -0.3, 0, -0.2, -0.5, -0.5], y: [-0.35, 0.1, -0.5, -0.3, 0, 0], z: [0.85, 0.7, 0.5, 0.6, 0.4, 0.3] },
+  paw: { x: [-0.75, -0.45, 0.85, 0.6, 0.4, 0.3], y: [0.6, 0.9, 0.35, -0.75, -0.9, -0.95] },
+  /** Chest turn: negative = throwing shoulder drawn back. */
+  twist: [-0.62, -0.2, 0.34, 0.42, 0.22, 0],
+  /** Chest pitch: positive = leaning back. */
+  lean: [0.14, 0.04, -0.14, -0.2, -0.1, 0],
+  /** Throwing shoulder raised. */
+  tilt: [0.12, 0.14, 0.04, -0.08, -0.04, 0],
+  arm: [1, 1, 1, 1, 0.8, 0],
+  /** The other paw: pointing at the target while aiming, tucking in as the throw comes round. */
+  guard: [1, 0.95, 0.7, 0.35, 0.1, 0],
 } as const;
 
 /** Mocha's Scratcher Rampage pose drivers (see `rampageBeats` in skills.ts) */
@@ -864,6 +919,21 @@ export interface ClimbPoseInputs {
   rungSpacing: number;
   /** Deck surface at the top of the ladder (paws reaching past the last rung land on it). */
   topY: number;
+}
+
+/**
+ * Throwing like a person, but sitting: the paw is drawn back behind the ear with the chest turned
+ * away, then whips overhead and follows through across the body.
+ */
+export interface PitchPoseInputs {
+  /** Throwing paw: -1 = left, +1 = right. */
+  side: -1 | 1;
+  /** 0..1 wind-up, held while aiming. */
+  cock: number;
+  /** 0..1 throw charge: the paw is drawn further back and starts to strain. */
+  charge: number;
+  /** Seconds since the release, or null while aiming. */
+  t: number | null;
 }
 
 export interface QuadrupedPoseInputs {
@@ -951,6 +1021,8 @@ export interface QuadrupedPoseInputs {
   snapCrossfade?: boolean;
   throwU: number | null;
   throwSide: -1 | 1;
+  /** Seated overhand throw of a spring or snowball (replaces `throwU`, the flick on the run). */
+  pitch?: PitchPoseInputs | null;
   /** 0..1 smoothed airborne blend (jump flight). */
   airborne: number;
   /** 0..1 pre-jump coil crouch. */
@@ -1086,21 +1158,14 @@ export class QuadrupedGlbRig {
   private jumpRiseLatched = 0;
   private airULatched = 1;
 
-  // Universal action-to-action pose crossfade buffers (zero per-frame allocation)
-  private allBones: THREE.Bone[] = [];
-  private posePrevQ: THREE.Quaternion[] = [];
-  private posePrevP: THREE.Vector3[] = [];
-  private poseFromQ: THREE.Quaternion[] = [];
-  private poseFromP: THREE.Vector3[] = [];
-  private readonly posePrevPivotPos = new THREE.Vector3();
-  private readonly posePrevPivotQuat = new THREE.Quaternion();
-  private readonly poseFromPivotPos = new THREE.Vector3();
-  private readonly poseFromPivotQuat = new THREE.Quaternion();
-  private readonly qBlend = new THREE.Quaternion();
-  private hasPrevPose = false;
+  /** Carries the body's motion across every action change, so no pose ever jumps. */
+  private inertia: PoseInertia | null = null;
+  private tailFollow: ChainFollow | null = null;
   private lastActionKey = '';
-  private crossfadeTimer = 0;
-  private crossfadeDur = 0;
+  private lastCock = 0;
+  /** Tail wag clock, advanced by the current wag speed (so a speed change never jumps the phase). */
+  private wagPhase = 0;
+  private wagAmpSmooth = 0.1;
 
   // Glossy wet-pink licking tongue placed in poseRoot space at the cat's muzzle when eating treats
   private readonly lickTongueGroup = new THREE.Group();
@@ -1203,6 +1268,14 @@ export class QuadrupedGlbRig {
   private readonly vFanAxis = new THREE.Vector3();
   private readonly vUp = new THREE.Vector3(0, 1, 0);
   private readonly zAxis = new THREE.Vector3(0, 0, 1);
+  private readonly qHeadKeep = new THREE.Quaternion();
+  private readonly qSceneWorld = new THREE.Quaternion();
+  private readonly qArmA = new THREE.Quaternion();
+  private readonly qArmB = new THREE.Quaternion();
+  private readonly qArmC = new THREE.Quaternion();
+  private readonly vPitchA = new THREE.Vector3();
+  private readonly vPitchB = new THREE.Vector3();
+  private readonly vPitchC = new THREE.Vector3();
   private readonly bodyDq = new THREE.Quaternion();
   private readonly bodyPivotNow = new THREE.Vector3();
   private readonly bodyOffset = new THREE.Vector3();
@@ -1304,11 +1377,7 @@ export class QuadrupedGlbRig {
     if (this.profile.clips && tpl.animations?.length) {
       this.clipLayer = new BoneClipLayer(this.bones, tpl.animations);
     }
-    this.allBones = [...this.restQuats.keys()];
-    this.posePrevQ = this.allBones.map((b) => b.quaternion.clone());
-    this.posePrevP = this.allBones.map((b) => b.position.clone());
-    this.poseFromQ = this.allBones.map((b) => b.quaternion.clone());
-    this.poseFromP = this.allBones.map((b) => b.position.clone());
+    this.inertia = new PoseInertia([...this.restQuats.keys()]);
 
     // Capture rest-pose data in aligned model space (+X forward, +Y up, +Z right)
     // before attaching to modelPivot (whose scale is localScale).
@@ -1628,6 +1697,7 @@ export class QuadrupedGlbRig {
         0.5 * (frontLegs[0].a.getWorldPosition(this.vA).z + frontLegs[1].a.getWorldPosition(this.vB).z);
     }
     this.initKoChains();
+    this.tailFollow = new ChainFollow(this.koTailChain);
     this.tailTip = this.buildTailTip(meshes);
     this.initTorsoStretch();
     const headBone = this.profile.vomitSit ? this.bones.get(this.profile.bones.head) : undefined;
@@ -1937,17 +2007,21 @@ export class QuadrupedGlbRig {
     this.gaitAmp = 0;
     this.jumpRiseLatched = 0;
     this.airULatched = 1;
-    this.hasPrevPose = false;
     this.lastActionKey = '';
-    this.crossfadeTimer = 0;
-    this.crossfadeDur = 0;
+    this.wagPhase = 0;
+    this.inertia?.reset();
+    this.tailFollow?.reset();
   }
 
-  /** Discrete action key used to trigger smooth pose crossfades across every action transition. */
+  /** Discrete action key: every change of it starts a motion-preserving pose transition. */
   private computeActionKey(inp: QuadrupedPoseInputs): string {
     if (!inp.alive) return 'ko';
     if (inp.bunnyGrabbed) return 'bunny-grabbed';
-    if (inp.bunnyKick) return `bunny-${inp.bunnyKick.phase}`;
+    if (inp.bunnyKick) {
+      const { phase, t } = inp.bunnyKick;
+      // Recovery goes from tumbling legs to planted paws half way through the roll back
+      return phase === 'recover' && bunnyUnroll(t) < BUNNY_PLANT_AT ? 'bunny-recover-planted' : `bunny-${phase}`;
+    }
     if (inp.kayakPaddle) return 'kayak-paddle';
     if (inp.kayakGunner) return 'kayak-gunner';
     if (inp.rampage) {
@@ -1964,6 +2038,7 @@ export class QuadrupedGlbRig {
     if ((inp.heaterPlaceT ?? -1) >= 0) return 'heater';
     if ((inp.peeT ?? 99) < SCARE_PEE.poseDuration) return 'pee';
     if (inp.scratchU !== null) return `scratch-${inp.scratchSide}`;
+    if (inp.pitch && inp.pitch.t !== null) return `pitch-${inp.pitch.side}`;
     if (inp.throwU !== null) return `throw-${inp.throwSide}`;
     if (inp.jumpAirU > 0 || inp.airborne > 0.15) return 'air';
     if (inp.jumpCrouch > 0.15) return 'crouch';
@@ -1974,80 +2049,35 @@ export class QuadrupedGlbRig {
     return 'loco';
   }
 
-  private crossfadeDurationFor(fromKey: string, toKey: string): number {
-    // Fast, responsive blend into attacks, jump takeoffs, and bunny-kick phase hops
-    if (
-      toKey.startsWith('scratch-') ||
-      toKey.startsWith('throw-') ||
-      toKey.endsWith('-swing') ||
-      toKey.endsWith('-slam')
-    ) {
-      return 0.09;
-    }
+  /** Seconds a transition takes to settle. Attacks stay snappy; settling down takes its time. */
+  private transitionDurationFor(fromKey: string, toKey: string): number {
+    if (toKey.startsWith('scratch-') || toKey.startsWith('throw-') || toKey.startsWith('pitch-')) return 0.13;
+    if (toKey.endsWith('-swing') || toKey.endsWith('-slam')) return 0.13;
+    if (toKey === 'crouch' || toKey === 'air') return 0.12;
+    if (fromKey.startsWith('bunny-') && toKey.startsWith('bunny-')) return 0.14;
+    // Waking up out of the sleeping curl
+    if (fromKey === 'ko') return 0.6;
+    if (toKey === 'ko') return 0.3;
     // Letting go of (or knocked off) the ladder: swing the body round out of the upright cling
-    if (fromKey === 'climb') return 0.22;
-    if (toKey === 'crouch' || toKey === 'air') return 0.08;
-    if (fromKey.startsWith('bunny-') && toKey.startsWith('bunny-')) return 0.1;
-    // Graceful settle back to idle/sit/move or KO
-    if (toKey === 'loco' || toKey === 'ko' || fromKey === 'ko') return 0.18;
-    return 0.15;
+    if (fromKey === 'climb') return 0.34;
+    return toKey === 'loco' ? 0.32 : 0.24;
   }
 
-  private applyActionCrossfade(inp: QuadrupedPoseInputs): void {
-    const n = this.allBones.length;
-    if (n === 0) return;
-
-    const actionKey = this.computeActionKey(inp);
-    if (this.hasPrevPose && actionKey !== this.lastActionKey) {
-      for (let i = 0; i < n; i++) {
-        this.poseFromQ[i].copy(this.posePrevQ[i]);
-        this.poseFromP[i].copy(this.posePrevP[i]);
-      }
-      this.poseFromPivotPos.copy(this.posePrevPivotPos);
-      this.poseFromPivotQuat.copy(this.posePrevPivotQuat);
-      this.crossfadeTimer = 0;
-      this.crossfadeDur = this.crossfadeDurationFor(this.lastActionKey, actionKey);
-    }
-    this.lastActionKey = actionKey;
-
-    if (inp.snapCrossfade) {
-      this.crossfadeDur = 0;
-      this.crossfadeTimer = 0;
-    }
-
-    if (this.crossfadeDur > 0) {
-      const dt = Math.min(Math.max(inp.animSimDt, 0), 0.05);
-      this.crossfadeTimer += dt;
-      const u = THREE.MathUtils.clamp(this.crossfadeTimer / this.crossfadeDur, 0, 1);
-      const alpha = u * u * (3 - 2 * u);
-      if (alpha < 0.9999) {
-        for (let i = 0; i < n; i++) {
-          const bone = this.allBones[i];
-          this.qBlend.copy(this.poseFromQ[i]).slerp(bone.quaternion, alpha);
-          bone.quaternion.copy(this.qBlend);
-          bone.position.lerpVectors(this.poseFromP[i], bone.position, alpha);
-        }
-        this.modelPivot.position.lerpVectors(
-          this.poseFromPivotPos,
-          this.modelPivot.position,
-          alpha
-        );
-        this.qBlend.copy(this.poseFromPivotQuat).slerp(this.modelPivot.quaternion, alpha);
-        this.modelPivot.quaternion.copy(this.qBlend);
-        this.alignedRoot.updateMatrixWorld(true);
-      } else {
-        this.crossfadeDur = 0;
-      }
-    }
-
-    for (let i = 0; i < n; i++) {
-      const bone = this.allBones[i];
-      this.posePrevQ[i].copy(bone.quaternion);
-      this.posePrevP[i].copy(bone.position);
-    }
-    this.posePrevPivotPos.copy(this.modelPivot.position);
-    this.posePrevPivotQuat.copy(this.modelPivot.quaternion);
-    this.hasPrevPose = true;
+  /** Blend the freshly computed target pose with the motion the body already has. */
+  private applyPoseTransition(inp: QuadrupedPoseInputs): void {
+    if (!this.inertia) return;
+    const key = this.computeActionKey(inp);
+    const changed = this.lastActionKey !== '' && key !== this.lastActionKey;
+    let dur = changed ? this.transitionDurationFor(this.lastActionKey, key) : 0;
+    // A throw out of a full wind-up starts exactly where the aim left the arm: let it whip freely
+    if (key.startsWith('pitch-') && this.lastCock > 0.85) dur = 0;
+    this.lastActionKey = key;
+    this.lastCock = inp.pitch && inp.pitch.t === null ? inp.pitch.cock : 0;
+    const dt = Math.min(Math.max(inp.animSimDt, 0), 0.05);
+    if (inp.snapCrossfade) this.inertia.snap();
+    this.inertia.update(dt, inp.snapCrossfade ? 0 : dur);
+    this.tailFollow?.update(dt);
+    this.alignedRoot.updateMatrixWorld(true);
   }
 
   // ---------------------------------------------------------------------------
@@ -2335,10 +2365,10 @@ export class QuadrupedGlbRig {
     this.gunGripValid = false;
     if (!inp.alive) {
       this.updateKo(inp);
+      this.applyPoseTransition(inp);
     } else {
       this.updateAlive(inp);
     }
-    this.applyActionCrossfade(inp);
 
     // Optional authored shape keys. Three applies them in bind space before skinning.
     for (const mesh of this.poseMorphs) {
@@ -2703,7 +2733,8 @@ export class QuadrupedGlbRig {
       const shoveU = postShove
         ? smoothstep(BUNNY_KICK.launchCoilDur, BUNNY_KICK.launchCoilDur + 0.045, t)
         : 0;
-      const coilU = isLaunch && !postShove ? smoothstep(0, BUNNY_KICK.launchCoilDur, t) : 0;
+      // The shove unwinds the coil (it must not drop out the moment the shove starts)
+      const coilU = postShove ? 1 - shoveU : isLaunch ? smoothstep(0, BUNNY_KICK.launchCoilDur, t) : 0;
 
       const kickFreq = phase === 'whiff' ? 13.5 : 12.0;
       const rollDrop = this.profile.bunnyRollDrop ?? 0.09;
@@ -2789,7 +2820,7 @@ export class QuadrupedGlbRig {
 
     // phase === 'recover': brisk roll back onto all fours + cute fluff-shake!
     const u = THREE.MathUtils.clamp(t / BUNNY_KICK.recoverDur, 0, 1);
-    const unroll = 1 - smoothstep(0, 0.62, u);
+    const unroll = bunnyUnroll(t);
     const shakeEnv = u > 0.42 ? Math.sin(THREE.MathUtils.clamp((u - 0.42) / 0.58, 0, 1) * Math.PI) : 0;
     const shake = Math.sin(u * 38) * 0.22 * shakeEnv;
     this.bodyOffset.set(0, -(this.profile.bunnyRollDrop ?? 0.09) * unroll, 0);
@@ -2797,7 +2828,7 @@ export class QuadrupedGlbRig {
     this.rotB(B.neck, 0, 0, shake * 1.2);
     this.rotB(B.head, 0.08 * (1 - unroll), 0, shake * 1.5);
     this.rotB(B.tail[0], -0.25 * unroll, shake * 2.2, 0);
-    if (unroll < 0.45) {
+    if (unroll < BUNNY_PLANT_AT) {
       this.alignedRoot.updateMatrixWorld(true);
       this.mSceneWorld.copy(this.alignedRoot.matrixWorld);
       for (const leg of this.legs) {
@@ -2869,10 +2900,12 @@ export class QuadrupedGlbRig {
     // Coco's Bunny Kick caster choreography & pinned victim flail take full body ownership
     if (inp.bunnyKick && inp.bunnyKick.phase !== 'none') {
       this.updateBunnyKick(inp.bunnyKick.phase, inp.bunnyKick.t);
+      this.applyPoseTransition(inp);
       return;
     }
     if (inp.bunnyGrabbed) {
       this.updateBunnyGrabbed(inp, inp.bunnyGrabbed.hitAge);
+      this.applyPoseTransition(inp);
       return;
     }
     const B = this.profile.bones;
@@ -3461,8 +3494,10 @@ export class QuadrupedGlbRig {
             (1 - sit * 0.5) *
             (1 - wGallop * 0.5) *
           (1 - 0.8 * Math.max(air, crouch));
+    this.wagPhase += wagFreq * dt;
+    this.wagAmpSmooth += (wagAmp - this.wagAmpSmooth) * (1 - Math.exp(-dt * 10));
     const wag =
-      (Math.sin(inp.time * wagFreq + inp.playerId * 1.7) * wagAmp - inp.turnLean * 0.3) * (1 - 0.8 * climbW);
+      (Math.sin(this.wagPhase + inp.playerId * 1.7) * this.wagAmpSmooth - inp.turnLean * 0.3) * (1 - 0.8 * climbW);
     // Climbing: tail hangs down the ladder as a counterweight, swinging against the hips
     const climbTailSwing = climbW * 0.28 * Math.sin(TAU * (cf.phase + 0.15));
     const sitCurlSide = inp.playerId === 0 ? 1 : -1;
@@ -3748,11 +3783,6 @@ export class QuadrupedGlbRig {
     if (su && tailWrapW > 0.001) {
       this.wrapTailOnFloor(su, sitCurlSide, tailWrapW, idleFlick * 1.5);
     }
-    this.updateScratcher(rp, dt);
-    this.updateLaserGrip(lHold);
-    this.paddleGripValid = kp > 0.25 && !!this.frontLeg(-1) && !!this.frontLeg(1);
-    this.gunGripValid = kg > 0.25 && !!this.frontLeg(-1) && !!this.frontLeg(1);
-
     // -------------------------------------------------------------------------
     // E2. Keyframed clips (profiles with `clips`): seated idle, locomotion, paw swat
     // -------------------------------------------------------------------------
@@ -3831,11 +3861,20 @@ export class QuadrupedGlbRig {
       // Front legs are busy with the scratcher / laser pointer / kayak paddle / bow water gun / ladder
     } else if (scratchU !== null) {
       if (!swatByClip) this.applySwipe(scratchU, inp.scratchSide);
+    } else if (inp.pitch) {
+      this.applyPitch(inp.pitch, inp.time);
     } else if (throwU !== null) {
       this.applyThrow(throwU, inp.throwSide);
     } else if (heal > 0.02 && !healAlly) {
       this.applyGroom(heal, healPhase, gSide);
     }
+    this.applyPoseTransition(inp);
+
+    // Props held in the paws follow the pose that is actually shown
+    this.updateScratcher(rp, dt);
+    this.updateLaserGrip(lHold);
+    this.paddleGripValid = kp > 0.25 && !!this.frontLeg(-1) && !!this.frontLeg(1);
+    this.gunGripValid = kg > 0.25 && !!this.frontLeg(-1) && !!this.frontLeg(1);
 
     // -------------------------------------------------------------------------
     // G. Treat-licking / self-grooming tongue anchored to the nose bone
@@ -4433,6 +4472,103 @@ export class QuadrupedGlbRig {
     this.rotModel(leg.c, wristRx, sweepRy * 0.35, 0);
   }
 
+  /**
+   * Seated overhand throw (see `PITCH`): turns and leans the chest on top of the sit, keeps the eyes
+   * on the target, and drives both front paws from their shoulders.
+   */
+  private applyPitch(pi: PitchPoseInputs, time: number): void {
+    const s = pi.side;
+    const arm = this.frontLeg(s);
+    const guard = this.frontLeg(s === 1 ? -1 : 1);
+    if (!arm || !guard) return;
+    const t = pi.t ?? 0;
+    const cock = pi.t === null ? THREE.MathUtils.clamp(pi.cock, 0, 1) : 1;
+    // Charging draws the paw further back; the pull fades into the throw
+    const pull = THREE.MathUtils.clamp(pi.charge, 0, 1) * (1 - smoothstep(0, 0.05, t));
+    const strain = pull * pull * Math.sin(time * 34) * 0.012;
+    const at = (vals: readonly number[]): number => flow(t, PITCH_KEYS, vals);
+
+    const head = this.bones.get(this.profile.bones.head);
+    head?.getWorldQuaternion(this.qHeadKeep);
+    const twist = s * (at(PITCH.twist) - 0.14 * pull + strain) * cock;
+    const lean = (at(PITCH.lean) + 0.05 * pull) * cock;
+    const tilt = s * at(PITCH.tilt) * cock;
+    const spine = [this.bones.get(this.profile.bones.spine0), this.bones.get(this.profile.bones.spine1)].filter(
+      (b): b is THREE.Bone => Boolean(b)
+    );
+    for (const b of spine) this.rotModel(b, lean / spine.length, twist / spine.length, tilt / spine.length);
+    // Eyes stay on the target: the neck takes part of the turn back, the head the rest
+    const neck = this.bones.get(this.profile.bones.neck);
+    if (neck && neck !== head) this.rotModel(neck, -0.45 * lean, -0.45 * twist, -0.45 * tilt);
+    if (head?.parent) {
+      head.parent.getWorldQuaternion(this.qParentWorld);
+      head.quaternion.copy(this.qParentWorld.invert().multiply(this.qHeadKeep));
+      head.updateMatrixWorld(true);
+    }
+
+    const W = PITCH.wrist;
+    const L = PITCH.elbow;
+    this.poseArm(
+      arm,
+      this.vPitchA.set(at(W.x) - 0.1 * pull + strain, at(W.y) - 0.03 * pull, s * (at(W.z) + 0.03 * pull)),
+      this.vPitchB.set(at(L.x), at(L.y), s * at(L.z)),
+      this.vPitchC.set(at(PITCH.paw.x), at(PITCH.paw.y), 0),
+      at(PITCH.arm) * cock
+    );
+    this.poseArm(
+      guard,
+      this.vPitchA.set(0.74, -0.12 + 0.05 * pull, s * 0.06),
+      this.vPitchB.set(-0.2, -0.9, -s * 0.35),
+      this.vPitchC.set(0.9, -0.15, 0),
+      at(PITCH.guard) * cock
+    );
+  }
+
+  /**
+   * Aim a front leg freely in the air: wrist at `wrist` (offset from the shoulder in arm lengths,
+   * model axes), elbow toward `pole`, paw pointing along `paw`, blended in by `w`.
+   */
+  private poseArm(leg: LegRig, wrist: THREE.Vector3, pole: THREE.Vector3, paw: THREE.Vector3, w: number): void {
+    if (w <= 1e-3) return;
+    // The sit fits the arm length to the floor; off the floor it returns to its modeled length
+    leg.b.position.lerp(leg.restBPos, w);
+    leg.c.position.lerp(leg.restCPos, w);
+    leg.a.updateMatrixWorld(true);
+    const qa = this.qArmA.copy(leg.a.quaternion);
+    const qb = this.qArmB.copy(leg.b.quaternion);
+    const qc = this.qArmC.copy(leg.c.quaternion);
+    const toWorld = this.alignedRoot.getWorldQuaternion(this.qSceneWorld);
+
+    leg.a.getWorldPosition(this.vA);
+    leg.b.getWorldPosition(this.vB);
+    leg.c.getWorldPosition(this.vC);
+    const la = this.vA.distanceTo(this.vB);
+    const lb = this.vB.distanceTo(this.vC);
+    this.vReachDir.copy(wrist).applyQuaternion(toWorld);
+    const d = THREE.MathUtils.clamp(this.vReachDir.length() * (la + lb), Math.abs(la - lb) + 1e-4, (la + lb) * 0.995);
+    this.vReachDir.normalize();
+    const side = this.vPole.copy(pole).applyQuaternion(toWorld);
+    side.addScaledVector(this.vReachDir, -side.dot(this.vReachDir)).normalize();
+    const cosA = THREE.MathUtils.clamp((la * la + d * d - lb * lb) / (2 * la * d), -1, 1);
+    const elbowW = this.vT
+      .copy(this.vA)
+      .addScaledVector(this.vReachDir, la * cosA)
+      .addScaledVector(side, la * Math.sqrt(1 - cosA * cosA));
+    const wristW = this.vPerp.copy(this.vA).addScaledVector(this.vReachDir, d);
+
+    this.aimBone(leg.a, this.vB, elbowW);
+    leg.c.getWorldPosition(this.vC);
+    this.aimBone(leg.b, this.vC, wristW);
+    leg.tip.getWorldPosition(this.vC);
+    this.aimBone(leg.c, this.vC, this.vFoot.copy(paw).applyQuaternion(toWorld).multiplyScalar(la).add(wristW));
+    if (w < 0.999) {
+      leg.a.quaternion.copy(qa.slerp(leg.a.quaternion, w));
+      leg.b.quaternion.copy(qb.slerp(leg.b.quaternion, w));
+      leg.c.quaternion.copy(qc.slerp(leg.c.quaternion, w));
+      leg.a.updateMatrixWorld(true);
+    }
+  }
+
   private applyThrow(throwU: number, s: -1 | 1): void {
     const leg = this.frontLeg(s);
     if (!leg) return;
@@ -4595,7 +4731,7 @@ export class QuadrupedGlbRig {
     if (!leg) return false;
 
     leg.tip.getWorldPosition(outPaw);
-    leg.a.getWorldPosition(this.vShoulderWorld);
+    leg.c.getWorldPosition(this.vShoulderWorld);
     this.vReachDir.subVectors(outPaw, this.vShoulderWorld);
     if (this.vReachDir.lengthSq() > 1e-4) {
       this.vReachDir.normalize();

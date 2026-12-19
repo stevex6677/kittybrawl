@@ -2,7 +2,7 @@ import { waterCharge } from '../bathroom';
 import { canMeleeItem, TOSS_RECOVERY, TOSS_WINDUP } from '../kitchenItems';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
-import { GameEngine, JUMP_CROUCH_DURATION, JUMP_LAND_DURATION, SPRING_AIM_DELAY } from '../engine';
+import { GameEngine, JUMP_CROUCH_DURATION, JUMP_LAND_DURATION, SPRING_AIM_DELAY, throwCharge } from '../engine';
 import { BREEDS, BreedLook } from '../render/cat';
 import { CatBreed, DartProjectile, PlayerState, SlashEffect } from '../types';
 import {
@@ -11,7 +11,7 @@ import {
   FurPartKind,
   PlushFurMaterialHandle,
 } from './furMaterial';
-import { peeBeats, QuadrupedGlbRig, type ClimbPoseInputs } from './catGlbRig';
+import { peeBeats, PITCH_DURATION, QuadrupedGlbRig, type ClimbPoseInputs, type PitchPoseInputs } from './catGlbRig';
 import {
   hissBeats,
   LASER_POINTER,
@@ -45,6 +45,8 @@ const MAX_SHELLS = 24;
 const CAT_SCALE = 1.31;
 const SCRATCH_DURATION = 0.36;
 const THROW_DURATION = 0.34;
+/** A cat that stops stays on its feet this long (s) before sitting, so short stops don't bob it up and down */
+const SIT_SETTLE_DELAY = 0.2;
 /** Model-space yaw of the procedural plush cat's tucked sleeping face (its curled headPivot yaw). */
 const PLUSH_KO_FACE_YAW = 1.48;
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -346,12 +348,21 @@ export interface ActiveCatScratchInfo {
   clawTipsWorld: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
 }
 
+/** Shortest signed turn (radians) equivalent to `a`. */
+const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+
 export interface ActiveCatThrowInfo {
   active: boolean;
   /** Which paw is pitching the toy spring: -1 = Left paw, +1 = Right paw */
   side: -1 | 1;
   /** 0..1 overall throw animation progress */
   progress: number;
+  /** Seated overhand throw: the spring rides the paw until the arm has come over */
+  pitched: boolean;
+  /** 0..1 how far a spring / snowball held in the cocked paw has been picked up (0 = empty paw) */
+  holding: number;
+  /** 0..1 throw charge while aiming */
+  charge: number;
   /** World-space 3D coordinate of the throwing paw's palm release point */
   pawWorld: THREE.Vector3;
 }
@@ -435,11 +446,29 @@ export class PlushCat3D {
   private confusedSmooth = 0;
   private huntSmooth = 0;
   private gunBlend = 0;
-  private aimSmooth = 0;
+  /** Wind-up of the seated throw: 0 = paws on the floor, 1 = paw drawn back behind the ear */
+  private readonly aimSpring = new Spring1D();
+  /** The current throw is the seated overhand one (otherwise a flick on the run) */
+  private throwSeated = false;
+  private lastAimCharge = 0;
+  /** Way round the curled-up KO cat turns to show its face, kept continuous */
+  private koTurn: number | null = null;
+  /** Heading the body is drawn at: swings round to `facingAngle` instead of flipping there */
+  private heading = 0;
+  private headingVel = 0;
+  private headingInited = false;
+  private turnLeanSmooth = 0;
+  private recoilSmooth = 0;
+  private tossSmooth = 0;
   private actionTwistSmooth = 0;
   private actionRollSmooth = 0;
   private actionPitchSmooth = 0;
   private lungeSmooth = 0;
+  /** Bunny Kick latch: the engine drops both cats to the floor at once; the bodies fall there */
+  private readonly latchGlide = new THREE.Vector3();
+  private readonly lastDrawnPos = new THREE.Vector3();
+  private prevLatched: boolean | null = null;
+  private readonly vGlide = new THREE.Vector3();
   private strikeSmooth = 0;
   private throwBlendSmooth = 0;
   private readonly rigGroupPos = new THREE.Vector3();
@@ -485,6 +514,9 @@ export class PlushCat3D {
     active: false,
     side: 1,
     progress: 0,
+    pitched: false,
+    holding: 0,
+    charge: 0,
     pawWorld: new THREE.Vector3(),
   };
 
@@ -1537,11 +1569,20 @@ export class PlushCat3D {
     this.confusedSmooth = 0;
     this.huntSmooth = 0;
     this.gunBlend = 0;
-    this.aimSmooth = 0;
+    this.aimSpring.reset();
+    this.throwSeated = false;
+    this.koTurn = null;
+    this.headingInited = false;
+    this.headingVel = 0;
+    this.turnLeanSmooth = 0;
+    this.recoilSmooth = 0;
+    this.tossSmooth = 0;
     this.actionTwistSmooth = 0;
     this.actionRollSmooth = 0;
     this.actionPitchSmooth = 0;
     this.lungeSmooth = 0;
+    this.latchGlide.set(0, 0, 0);
+    this.prevLatched = null;
     this.strikeSmooth = 0;
     this.throwBlendSmooth = 0;
     this.rigGroupPos.set(0, 0, 0);
@@ -1580,6 +1621,28 @@ export class PlushCat3D {
     for (const rig of Object.values(this.glbRigs)) {
       rig?.resetTransient();
     }
+  }
+
+  /**
+   * Turn the drawn heading toward `angle` on a critically damped spring (rate `omega`), the short way
+   * round but without reversing a turn already under way. Returns the heading.
+   */
+  private turnTo(angle: number, dt: number, omega: number): number {
+    if (!this.headingInited) {
+      this.heading = angle;
+      this.headingVel = 0;
+      this.headingInited = true;
+    }
+    let left = wrapAngle(angle - this.heading);
+    // Near a half turn both ways are as short: keep turning the way it already goes
+    if (Math.abs(left) > 2.6 && left * this.headingVel < 0) left -= Math.sign(left) * Math.PI * 2;
+    // Closed-form step: exact at any frame rate
+    const e = Math.exp(-omega * dt);
+    const j = this.headingVel - omega * left;
+    const target = this.heading + left;
+    this.heading = target + (-left + j * dt) * e;
+    this.headingVel = (this.headingVel - j * omega * dt) * e;
+    return this.heading;
   }
 
   private syncBreedIfChanged(breed: CatBreed): BreedLook {
@@ -1652,17 +1715,30 @@ export class PlushCat3D {
       p.hp <= 0 && wp?.fellInWater && wp.fallSplashed
         ? Math.min(34, Math.max(0, wp.fallTimer - 0.35) * 20)
         : 0;
-    const catWorldY =
+    const restWorldY =
       p.hp <= 0 && wp?.fellInWater
         ? p.z - koWaterSink
         : Math.max(floorSurfaceY, p.z) + kayakBob;
+    const latched =
+      p.bunnyGrabbedBy !== null || (p.skillActive === 'bunny-kick' && (p.bunnyKickPhase === 'kick' || p.bunnyKickPhase === 'whiff'));
+    const glide = this.latchGlide;
+    if (latched && this.prevLatched === false) {
+      glide.copy(this.lastDrawnPos).sub(this.vGlide.set(p.pos.x, restWorldY, p.pos.y)).clampLength(0, 70);
+    }
+    this.prevLatched = latched;
+    glide.multiplyScalar(Math.exp(-simDt * 30));
+    const catWorldY = restWorldY + glide.y;
+    this.lastDrawnPos.set(p.pos.x + glide.x, catWorldY, p.pos.y + glide.z);
     const airHeight = inKayak ? 0 : Math.max(0, catWorldY - shadowSurfaceY);
 
-    this.root.position.set(p.pos.x, 0, p.pos.y);
+    this.root.position.set(this.lastDrawnPos.x, 0, this.lastDrawnPos.z);
     const inTunnel = p.tunnelState !== null;
     const sunkGone = koWaterSink >= 32;
     this.root.visible = !inTunnel && !sunkGone;
-    if (inTunnel || sunkGone) return;
+    if (inTunnel || sunkGone) {
+      this.headingInited = false;
+      return;
+    }
     this.groundGroup.position.set(0, shadowSurfaceY, 0);
 
     // Fire natural vestibular head/ear/bell impulse on touchdown!
@@ -1888,7 +1964,8 @@ export class PlushCat3D {
       if (isDramaticStrikeHitstop) {
         this.scratchTimer = Math.max(this.scratchTimer, SCRATCH_DURATION * 0.4);
       } else if (p.meleeHitDealt && this.scratchTimer < SCRATCH_DURATION * 0.34) {
-        this.scratchTimer = SCRATCH_DURATION * 0.34;
+        // Hit early: rush the paw through the rest of the wind-up instead of skipping it
+        this.scratchTimer = Math.min(SCRATCH_DURATION * 0.34, this.scratchTimer + simDt * 3);
       } else if (isWhiffHolding && this.scratchTimer > holdTime) {
         // Whiff recovery freeze: hold the extended end-of-swipe pose until the recovery window ends
         this.scratchTimer = holdTime;
@@ -1936,15 +2013,21 @@ export class PlushCat3D {
           }
         }
         this.throwActive = true;
+        // Aimed and standing throws are pitched overhand from the sit; on the run it's a quick flick
+        this.throwSeated =
+          Boolean(this.activeGlbRig) && p.jumpPhase !== 'airborne' && (freshDart.precision || speed <= 14);
         const elapsedEst =
           freshDart.distanceTraveled / Math.max(120, cfg.dartSpeed);
-        this.throwTimer = Math.min(THROW_DURATION * 0.45, elapsedEst + (freshDart.precision ? THROW_DURATION * 0.15 : 0));
+        this.throwTimer = this.throwSeated
+          ? Math.min(0.02, elapsedEst)
+          : Math.min(THROW_DURATION * 0.45, elapsedEst + (freshDart.precision ? THROW_DURATION * 0.15 : 0));
       }
     }
 
     if (this.throwActive && alive && !this.scratchActive && !inKayak) {
       this.throwTimer += animSimDt;
-      if (this.throwTimer >= THROW_DURATION) {
+      const interrupted = this.throwSeated && this.throwTimer > 0.16 && (speed > 14 || p.jumpPhase !== 'grounded');
+      if (interrupted || this.throwTimer >= (this.throwSeated ? PITCH_DURATION : THROW_DURATION)) {
         this.throwActive = false;
         this.throwTimer = 0;
       }
@@ -1953,25 +2036,38 @@ export class PlushCat3D {
       this.throwTimer = 0;
     }
 
-    // Hold the wind-up just before the paw swings forward; decay smoothly if aim is cancelled.
-    const rawAimPose = alive && !p.bath && !inKayak && !p.kitchenItem && !this.scratchActive && !this.throwActive && p.springHoldTime >= SPRING_AIM_DELAY && Boolean(p.springAim)
-      ? clamp01((p.springHoldTime - SPRING_AIM_DELAY) / 0.09) : 0;
-    if (!alive || this.scratchActive || this.throwActive || inKayak || p.bath || p.kitchenItem) {
-      this.aimSmooth = 0;
-    } else if (rawAimPose === 0 && this.aimSmooth > 0) {
-      this.aimSmooth = Math.max(0, this.aimSmooth - animSimDt / 0.12);
-    } else {
-      this.aimSmooth = rawAimPose;
+    // Aiming a spring or snowball: sit down and draw the paw back behind the ear, ready to throw
+    const canAim = alive && !p.bath && !inKayak && !p.kitchenItem && !this.scratchActive && !this.throwActive;
+    const aiming = canAim && p.springHoldTime >= SPRING_AIM_DELAY && Boolean(p.springAim);
+    if (aiming && this.aimSpring.pos < 0.02) {
+      // Throw with the paw on the camera's side, so the wind-up reads clearly
+      const camSide = Math.cos(p.facingAngle);
+      if (Math.abs(camSide) > 0.35) this.throwSide = camSide > 0 ? 1 : -1;
     }
-    const aimPose = this.aimSmooth;
+    if (!canAim || p.jumpPhase === 'airborne') this.aimSpring.reset();
+    else this.aimSpring.step(aiming ? 1 : 0, animSimDt, aiming ? 15 : 13, 1);
+    const aimPose = clamp01(this.aimSpring.pos);
+    // Letting go of the aim keeps the charge it had while the arm comes down
+    const aimCharge = aiming ? throwCharge(p) : this.lastAimCharge;
+    const pitching = this.throwActive && this.throwSeated;
     const revivingAlly = alive && p.reviveTargetId !== null;
     const finishingToss = alive && !inKayak && p.itemFollowThrough > 0 && !p.skillActive &&
       !this.scratchActive && !this.throwActive && aimPose <= 0.005 && !p.isEating && !p.isHealing && !revivingAlly &&
       p.bunnyGrabbedBy === null && p.laserHookedBy === null;
     const throwU = finishingToss
       ? 0.48 + 0.52 * (1 - p.itemFollowThrough / TOSS_RECOVERY)
-      : aimPose > 0.005 ? aimPose * 0.15 :
-      this.throwActive && !this.scratchActive ? clamp01(this.throwTimer / THROW_DURATION) : null;
+      : aimPose > 0.005 ? aimPose * 0.15
+      : this.throwActive && !this.scratchActive
+        ? clamp01(this.throwTimer / (pitching ? PITCH_DURATION : THROW_DURATION))
+        : null;
+    const pitch: PitchPoseInputs | null =
+      pitching && !this.scratchActive
+        ? { side: this.throwSide, cock: 1, charge: this.lastAimCharge, t: this.throwTimer }
+        : aimPose > 0.002
+          ? { side: this.throwSide, cock: aimPose, charge: aimCharge, t: null }
+          : null;
+    if (aiming) this.lastAimCharge = aimCharge;
+    else if (!pitching && aimPose <= 0.002) this.lastAimCharge = 0;
 
     // Smoothly blend into/out of treat-licking crouch pose and Healing Pack self-grooming pose
     const rawEat = alive && (p.isEating || (inKayak && Boolean(wp?.eatingFish))) ? 1 : 0;
@@ -2053,6 +2149,19 @@ export class PlushCat3D {
       : carried?.kind === 'gun' ? gunStand
       : carried?.state === 'held' ? THREE.MathUtils.smoothstep(carried.age, 0, 0.16) : 1;
     const carryHold = carried?.kind === 'gun' ? gunHold : carried ? carryRise : 0;
+    // The jet's kick comes up over a couple of frames, then dies away with the recoil timer
+    const recoil = p.bath?.recoil ?? 0;
+    this.recoilSmooth =
+      recoil > this.recoilSmooth ? this.recoilSmooth + (recoil - this.recoilSmooth) * (1 - Math.exp(-animSimDt * 45)) : recoil;
+    // Aiming draws the item back part of the way; the wind-up carries on from there
+    if (finishingToss) this.tossSmooth = 1;
+    else if (carried?.state === 'windup') {
+      const left = Math.max(1e-3, TOSS_WINDUP - carried.age + animSimDt);
+      this.tossSmooth += (1 - this.tossSmooth) * clamp01(animSimDt / left);
+    } else {
+      const held = p.springHoldTime >= SPRING_AIM_DELAY ? 0.26 : 0;
+      this.tossSmooth += (held - this.tossSmooth) * (1 - Math.exp(-animSimDt * 14));
+    }
     const rb = rampageBeats(rampaging ? p.skillTimer : -1, p.skillDuration);
     const giant = 1 + (SCRATCHER_RAMPAGE.growScale - 1) * rb.grow;
 
@@ -2096,7 +2205,7 @@ export class PlushCat3D {
     } else if (
       healingAlly || isMoving || loaf > 0.15 || eat > 0.08 || isJumping || (vomit > 0.05 && !vomitSeated) || pb.squat > 0.05 || startle > 0.05 || hissT >= 0 ||
       yowlT >= 0 || heaterPlaceT >= 0 || rampaging || carryActive || bunnyActive || bunnyGrabbed || ridingRoomba || huntAmt > 0.05 ||
-      this.scratchActive || this.throwActive || aimPose > 0.05 || finishingToss
+      this.scratchActive || (this.throwActive && !pitching) || finishingToss
     ) {
       this.idleSettleTimer = 0;
     } else {
@@ -2124,17 +2233,19 @@ export class PlushCat3D {
           huntAmt <= 0.05 &&
           !bunnyActive &&
           !bunnyGrabbed &&
-          this.idleSettleTimer >= 0.06)) &&
+          this.idleSettleTimer >= SIT_SETTLE_DELAY) ||
+        (aiming && !isJumping) ||
+        (pitching && !isMoving && !isJumping)) &&
       !this.scratchActive &&
-      !this.throwActive &&
-      aimPose <= 0.05 &&
+      (!this.throwActive || pitching) &&
       !finishingToss;
 
-    // Snappy push-off when starting to move (~0.17s); cozy plush haunch settle when sitting (~0.27s)
+    // Critically damped, so the haunches ease onto the floor and off it instead of stopping dead:
+    // a quick push-off when starting to move, an unhurried settle when sitting down
     if (wantsToSit) {
-      this.sitSpring.step(1, animSimDt, 11.2, 0.78);
+      this.sitSpring.step(1, animSimDt, aiming || pitching ? 15 : 10, 1);
     } else {
-      this.sitSpring.step(0, animSimDt, 17.5, 0.86);
+      this.sitSpring.step(0, animSimDt, 18, 1);
     }
     const rawSit = alive ? clamp01(this.sitSpring.pos) : 0;
 
@@ -2159,6 +2270,8 @@ export class PlushCat3D {
       squashY = 1.0 - wob;
       squashXZ = 1.0 / Math.sqrt(Math.max(0.5, squashY));
     }
+    const hitSquashY = squashY;
+    const hitSquashXZ = squashXZ;
 
     // -------------------------------------------------------------------------
     // KO Floppy Back-Flop vs Active Combat Pose
@@ -2187,7 +2300,12 @@ export class PlushCat3D {
       const sleepBreath = Math.sin(time * (2.0 + wakeStir * 3.4) + p.id * 1.9);
       const breathAmt = (sleepBreath * 0.5 + 0.5) * ease * (1 + wakeStir * 0.45);
 
-      this.poseRoot.position.set(jitterX, catWorldY, jitterZ);
+      const koLunge = this.lungeSmooth * baseS;
+      this.poseRoot.position.set(
+        jitterX + Math.cos(this.heading) * koLunge,
+        catWorldY,
+        jitterZ + Math.sin(this.heading) * koLunge
+      );
       const koWaterRoll =
         wp?.fellInWater && !wp.fallSplashed ? Math.min(Math.PI * 0.85, wp.fallTimer * 4.5) : 0;
       // Turn the whole curled circle so the sleeping face looks out toward the camera (+Z),
@@ -2197,13 +2315,14 @@ export class PlushCat3D {
         const faceYaw = activeGlbRig ? activeGlbRig.getKoFaceYaw() : PLUSH_KO_FACE_YAW;
         if (faceYaw !== null) {
           const toCamYaw = -Math.PI / 2 - faceYaw;
-          let dYaw = (toCamYaw - koYaw) % (Math.PI * 2);
-          if (dYaw > Math.PI) dYaw -= Math.PI * 2;
-          else if (dYaw < -Math.PI) dYaw += Math.PI * 2;
-          koYaw += dYaw * ease;
+          // The face direction keeps changing while the body curls up: follow it the same way round
+          // instead of flipping to the other side when the shorter way changes
+          const raw = wrapAngle(toCamYaw - koYaw);
+          this.koTurn = this.koTurn === null ? raw : this.koTurn + wrapAngle(raw - this.koTurn);
+          koYaw += this.koTurn * ease;
         }
       }
-      this.poseRoot.rotation.set(koWaterRoll, koYaw, koWaterRoll * 0.4);
+      this.poseRoot.rotation.set(koWaterRoll, this.actionTwistSmooth - this.turnTo(-koYaw, animSimDt, 26), koWaterRoll * 0.4);
       this.poseRoot.scale.set(
         baseS * squashXZ,
         baseS * squashY,
@@ -2349,6 +2468,7 @@ export class PlushCat3D {
       (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = wp?.fellInWater ? 0 : 0.9;
     } else {
       this.koProgress = 0;
+      this.koTurn = null;
       this.koHaloGroup.visible = false;
 
       // -----------------------------------------------------------------------
@@ -2365,7 +2485,7 @@ export class PlushCat3D {
       const jumpCrouchAmt =
         p.jumpPhase === 'crouch'
           ? Math.sin(Math.min(1, jumpCrouchU * 1.45) * Math.PI * 0.5)
-          : 0.32 * aimPose;
+          : 0;
       // Authentic feline haunch-load butt-wiggle while coiling to spring!
       const crouchWiggle =
         p.jumpPhase === 'crouch'
@@ -2478,7 +2598,7 @@ export class PlushCat3D {
           targetLungeForward = phase2EndLunge * easeOut;
           targetStrikeIntensity = easeOut;
         }
-      } else if (throwU !== null) {
+      } else if (throwU !== null && !pitch) {
         // Athletic 3-phase pitcher throw for the coiled Toy Spring!
         if (throwU < 0.15) {
           // Phase 1: Quick pitcher wind-up coil
@@ -2658,8 +2778,14 @@ export class PlushCat3D {
       }
       const eatHeadSway = Math.sin(p.eatPhase * Math.PI) * 0.08 * eat;
 
-      const fx = Math.cos(p.facingAngle);
-      const fy = Math.sin(p.facingAngle);
+      // Swing the body round to the new heading (quicker into an attack), leaning into the turn
+      const heading = this.turnTo(p.facingAngle, animSimDt, inKayak ? 60 : isScratching || isThrowing ? 34 : 24);
+      const leanTarget = inKayak
+        ? 0
+        : THREE.MathUtils.clamp(p.currentTurnRate * 0.048 + this.headingVel * 0.05, -0.8, 0.8);
+      this.turnLeanSmooth += (leanTarget - this.turnLeanSmooth) * (1 - Math.exp(-animSimDt * 20));
+      const fx = Math.cos(heading);
+      const fy = Math.sin(heading);
       // Scaredy Pee: jump out of his fur (hop + puff), and a nervous shiver for the whole aura
       // Zoomies Yowl: puffs up like a furious furry bowling ball and pops on the rally climax
       // Match Victory Spotlight: nearby winning cats lie down & lick the sleeping defeated cat;
@@ -2693,7 +2819,7 @@ export class PlushCat3D {
         catWorldY + scareHop,
         jitterZ + fy * lungeForward * baseS + fx * shiver
       );
-      this.poseRoot.rotation.set(champRoll * 0.45, -p.facingAngle + actionTwistY, champRoll);
+      this.poseRoot.rotation.set(champRoll * 0.45, -heading + actionTwistY, champRoll);
       this.poseRoot.scale.set(
         baseS * squashXZ * puff * (1 - champStretch * 0.45),
         baseS * squashY * (puff + 0.05 * startle) * (1 + champStretch),
@@ -2773,10 +2899,7 @@ export class PlushCat3D {
         21,
         0.38
       );
-      const turnLean = Math.max(
-        -0.35,
-        Math.min(0.35, p.currentTurnRate * 0.048)
-      );
+      const turnLean = this.turnLeanSmooth;
       const idleHeadTilt =
         Math.sin(time * 1.45 + p.id * 2.1) * 0.045 * sit * (1 - heal);
       const headRoll = this.headRollSpring.step(
@@ -3547,13 +3670,23 @@ export class PlushCat3D {
         activeGlbRig.group.position.copy(this.rigGroupPos);
         activeGlbRig.group.rotation.set(this.rigGroupRot.x, this.rigGroupRot.y, this.rigGroupRot.z);
         const rigSit = ridingRoomba
-          ? rmb.mounted
+          ? Math.max(rmb.mounted, sit)
           : inKayak
             ? 1
             : carried || finishingToss
               ? sit * (1 - carryRise)
               : sit;
         const boatEating = inKayak ? eat * 0.65 : eat;
+        // A hit squashes the finished pose. Solving the legs inside the squash would fold them up.
+        const hitSquashed = (inHitStop || this.hitWobbleTimer > 0) && !climbingVine;
+        const squashedScale = this.vGlide.copy(this.poseRoot.scale);
+        if (hitSquashed) {
+          this.poseRoot.scale.set(
+            squashedScale.x / hitSquashXZ,
+            squashedScale.y / hitSquashY,
+            squashedScale.z / hitSquashXZ
+          );
+        }
         activeGlbRig.update({
           alive: true,
           koProgress: 0,
@@ -3599,7 +3732,7 @@ export class PlushCat3D {
             : carried || finishingToss ? {
                 kitchen: carried?.kind,
                 kitchenVariant: carried?.variant ?? 0,
-                recoil: p.bath?.recoil,
+                recoil: this.recoilSmooth,
                 waterCharge: waterCharge(p),
                 waterHold: p.springHoldTime,
                 readyShake: Math.sin(readyAge * 95) * Math.exp(-16 * readyAge),
@@ -3607,9 +3740,7 @@ export class PlushCat3D {
                 draw: 0, raise: 0, slam: 0, sinceSlam: 0, broken: false, roar: 0,
                 swingU: carried && carried.kind !== 'gun' && canMeleeItem(carried.kind) ? scratchU : null,
                 swingSide: this.scratchSide,
-                toss: finishingToss ? 1 : carried?.state === 'windup'
-                  ? clamp01(carried.age / TOSS_WINDUP)
-                  : 0.26 * THREE.MathUtils.smoothstep(p.springHoldTime, SPRING_AIM_DELAY, SPRING_AIM_DELAY + 0.12),
+                toss: this.tossSmooth,
               } : null,
           laser: lasering ? { sit: lb.sit, hold: lb.hold, click: lb.click, lookDown: laserLookDown } : null,
           hunt:
@@ -3643,8 +3774,10 @@ export class PlushCat3D {
           scratchU: clawScratchU,
           scratchSide: this.scratchSide,
           snapCrossfade: isDramaticStrikeHitstop,
-          throwU,
+          // Finishing an item toss is posed by `rampage.toss`
+          throwU: finishingToss ? null : throwU,
           throwSide: this.throwSide,
+          pitch,
           airborne: airBlend,
           jumpCrouch: jumpCrouchAmt,
           jumpLand: jumpLandComp,
@@ -3657,6 +3790,7 @@ export class PlushCat3D {
           time,
           playerId: p.id,
         });
+        if (hitSquashed) this.poseRoot.scale.copy(squashedScale);
       }
     }
 
@@ -3754,6 +3888,9 @@ export class PlushCat3D {
       this.throwInfo.active = true;
       this.throwInfo.side = this.throwSide;
       this.throwInfo.progress = throwU;
+      this.throwInfo.pitched = pitch !== null;
+      this.throwInfo.holding = pitch && pitch.t === null ? THREE.MathUtils.smoothstep(pitch.cock, 0.12, 0.5) : 0;
+      this.throwInfo.charge = aimCharge;
       if (
         !activeGlbRig ||
         !activeGlbRig.populateThrowPawWorld(
@@ -3765,6 +3902,7 @@ export class PlushCat3D {
       }
     } else {
       this.throwInfo.active = false;
+      this.throwInfo.holding = 0;
     }
 
     const gravBase = 0.95 + look.fluff * 1.15 + wet * 0.85;

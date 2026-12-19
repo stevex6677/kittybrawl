@@ -27,6 +27,8 @@ import { AutomaticFeeder3D } from './feeder3d';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+/** Flight distance (world units) a seated overhand pitch takes to whip the paw from behind the ear to the front */
+const PITCH_RELEASE_DIST = 26;
 
 class ToyHelixCurve extends THREE.Curve<THREE.Vector3> {
   private readonly length: number;
@@ -1041,7 +1043,7 @@ export class PropsAndVfx3D {
           const ringMesh = new THREE.Mesh(this.throwRingGeo, ringMat);
           const rx = d.pos.x + Math.cos(d.angle) * 6;
           const rz = d.pos.y + Math.sin(d.angle) * 6;
-          const ry = tInfo?.active ? Math.max(17, tInfo.pawWorld.y) : 20.5;
+          const ry = tInfo?.pitched ? d.z + 8 : tInfo?.active ? Math.max(17, tInfo.pawWorld.y) : 20.5;
           ringMesh.position.set(rx, ry, rz);
           ringMesh.rotation.y = -d.angle + Math.PI / 2;
           ringMesh.scale.setScalar(isMega ? 9.0 : 5.5);
@@ -1057,10 +1059,13 @@ export class PropsAndVfx3D {
       let launchStretch = 0;
       let trailScale = 1;
 
-      const blendDist =
-        d.elevationDist > 0 ? Math.min(54, Math.max(16, d.elevationDist * 0.65)) : 54;
+      // (a spring headed for a target close by has to leave the paw sooner)
+      const near = d.elevationDist > 0 ? Math.max(16, d.elevationDist * 0.65) : Infinity;
+      const blendDist = Math.min(near, tInfo?.pitched ? PITCH_RELEASE_DIST + 50 : 54);
       if (!grounded && !d.hasBounced && d.distanceTraveled < blendDist && tInfo?.active) {
-        const u = clamp01(d.distanceTraveled / blendDist);
+        // Pitched: stays in the paw until the arm has come over, then leaves it at full stretch
+        const hold = tInfo.pitched ? Math.min(PITCH_RELEASE_DIST, near * 0.35) : 0;
+        const u = clamp01((d.distanceTraveled - hold) / (blendDist - hold));
         const smooth = u * u * (3 - 2 * u);
         renderX = THREE.MathUtils.lerp(tInfo.pawWorld.x, d.pos.x, smooth);
         renderY = THREE.MathUtils.lerp(
@@ -1155,7 +1160,40 @@ export class PropsAndVfx3D {
       }
     }
 
-    for (let i = darts.length; i < this.springSlots.length; i++) {
+    // Springs and snowballs held in a cocked paw reuse the slots after the flying ones
+    let used = darts.length;
+    for (const p of engine.players) {
+      const held = throwInfos[p.id];
+      if (!held?.active || held.holding <= 0.01) continue;
+      const mega = p.megaShotCharges > 0;
+      const size = held.holding * (mega ? 1.72 : 1);
+      const slot = this.ensureSpringSlot(used++);
+      slot.group.visible = true;
+      slot.group.position.copy(held.pawWorld);
+      slot.group.rotation.set(0, -p.facingAngle, 0);
+      slot.trail.visible = false;
+      slot.shadow.visible = false;
+      slot.pickupRing.visible = false;
+      slot.coil.visible = !p.snowBackyard;
+      slot.snowball.visible = Boolean(p.snowBackyard);
+      if (p.snowBackyard) {
+        slot.bodyGroup.rotation.z = 0;
+        slot.snowball.scale.setScalar(size);
+        slot.snowball.rotation.set(0.4, 0.7, 0);
+      } else {
+        // The paw squeezes the spring tighter as the throw charges
+        const axial = 0.82 - 0.24 * held.charge;
+        slot.bodyGroup.rotation.z = 0.3;
+        slot.coil.scale.set(axial * size, size / Math.sqrt(axial), size / Math.sqrt(axial));
+        slot.coil.rotation.x = p.id;
+        slot.mat.color.set(mega ? '#ff8533' : p.color);
+        slot.mat.emissive.set(mega ? '#ff5400' : '#000000');
+        slot.mat.emissiveIntensity = mega ? 0.55 + 0.2 * Math.sin(time * 24) : 0;
+        slot.mat.opacity = 1;
+      }
+    }
+
+    for (let i = used; i < this.springSlots.length; i++) {
       this.springSlots[i].group.visible = false;
     }
 
