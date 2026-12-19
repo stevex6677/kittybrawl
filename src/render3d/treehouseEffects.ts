@@ -1,3 +1,4 @@
+import type { TreehouseAssets } from './treehouseAssets';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { GameEngine } from '../engine';
@@ -76,7 +77,7 @@ interface DriftingLeaf {
   yOffset: number;
 }
 
-function makeSeesawPlankTexture(): THREE.CanvasTexture {
+function makeSeesawPlankTexture(cedar: THREE.Texture): THREE.CanvasTexture {
   const W = 512;
   const H = 192;
   const c = document.createElement('canvas');
@@ -84,22 +85,9 @@ function makeSeesawPlankTexture(): THREE.CanvasTexture {
   c.height = H;
   const g = c.getContext('2d')!;
 
-  // Rich warm oiled-oak plank base
-  g.fillStyle = '#cf8f4e';
+  g.drawImage(cedar.image as HTMLImageElement, 0, 310, 1024, 340, 0, 0, W, H);
+  g.fillStyle = 'rgba(168,83,34,.36)';
   g.fillRect(0, 0, W, H);
-
-  // Flowing wood grain & subtle board seams
-  for (let i = 0; i < 36; i++) {
-    const y = (i / 36) * H;
-    g.strokeStyle = i % 3 === 0 ? '#f4d39c' : '#804c21';
-    g.globalAlpha = 0.14;
-    g.lineWidth = 2.2;
-    g.beginPath();
-    g.moveTo(0, y);
-    g.bezierCurveTo(W * 0.35, y + Math.sin(i) * 5, W * 0.65, y - Math.cos(i) * 5, W, y);
-    g.stroke();
-  }
-  g.globalAlpha = 1;
 
   // Dark bevel borders along top & bottom edges of the plank
   g.fillStyle = '#6f3e19';
@@ -256,22 +244,32 @@ export class TreehouseEffects3D {
   private readonly grassRingGeo: THREE.RingGeometry;
   private readonly shadowGeo: THREE.PlaneGeometry;
 
-  constructor(shadowTex: THREE.Texture) {
+  constructor(shadowTex: THREE.Texture, private readonly assets: TreehouseAssets) {
     this.shadowTex = shadowTex;
 
-    this.barkMat = this.track(new THREE.MeshStandardMaterial({ color: 0x5d3d26, roughness: 0.92 }));
-    this.timberDarkMat = this.track(new THREE.MeshStandardMaterial({ color: 0x764725, roughness: 0.78 }));
+    this.barkMat = this.track(new THREE.MeshStandardMaterial({ ...assets.bark, roughness: 0.92 }));
+    this.timberDarkMat = this.track(new THREE.MeshStandardMaterial({ ...assets.cedar, color: 0xba9367, roughness: 0.78 }));
     this.ironMat = this.track(
       new THREE.MeshStandardMaterial({ color: 0x353941, roughness: 0.42, metalness: 0.68 })
     );
     this.ropeMat = this.track(new THREE.MeshStandardMaterial({ color: 0xcfa96e, roughness: 0.92 }));
 
-    const plankTex = this.track(makeSeesawPlankTexture());
+    const plankTex = this.track(makeSeesawPlankTexture(assets.cedar.map));
     this.plankTexMat = this.track(new THREE.MeshStandardMaterial({ map: plankTex, roughness: 0.64 }));
 
-    this.bridgePlankMats = [0xc98b4e, 0xbc7d42, 0xd49759, 0xb2733a].map((col) =>
-      this.track(new THREE.MeshStandardMaterial({ color: col, roughness: 0.76 }))
-    );
+    this.bridgePlankMats = [1, .81, 1.08, .9].map((value, i) => {
+      const mat = this.track(assets.mesh('Tread').material.clone());
+      mat.color.multiplyScalar(value);
+      // Vary the sampled cut along the grain. Clones share one image source.
+      for (const channel of ['map', 'normalMap', 'roughnessMap'] as const) {
+        const tex = mat[channel];
+        if (!tex) continue;
+        const cut = this.track(tex.clone());
+        cut.offset.set(i * .217, i * .147);
+        mat[channel] = cut;
+      }
+      return mat;
+    });
 
     // Cat Grass shared botanical assets
     this.bladeGeo = this.track(makeFoldedGrassBladeGeometry());
@@ -443,12 +441,7 @@ export class TreehouseEffects3D {
     plankPivot.add(plankMesh);
 
     // Forged iron center saddle bracket clamping the plank onto the axle
-    const saddle = new THREE.Mesh(
-      this.track(new RoundedBoxGeometry(22, plankThick + 3.5, plankW + 5, 2, 1.4)),
-      this.ironMat
-    );
-    saddle.position.y = -0.8;
-    plankPivot.add(saddle);
+    this.assets.place(plankPivot, 'Saddle', 0, 0, 0, 1, 1, (plankW + 5) / 65);
 
     // Cute low wooden safety end-bumper lips on Launch & Hammer tips (gives crisp silhouette)
     const tipLipGeo = this.track(new RoundedBoxGeometry(5.5, 3.6, plankW - 4, 2, 1.0));
@@ -603,7 +596,6 @@ export class TreehouseEffects3D {
     const plankMats = this.bridgePlankMats;
     const timberMat = this.timberDarkMat;
     const ropeMat = this.ropeMat;
-    const ironMat = this.ironMat;
     const bulbMat = this.track(
       new THREE.MeshStandardMaterial({
         color: 0xfff2bd,
@@ -620,7 +612,7 @@ export class TreehouseEffects3D {
     const plankCount = Math.max(12, Math.round(visualLen / 14.5));
     const stepX = visualLen / plankCount;
     const plankW = stepX - 2.4;
-    const plankGeo = this.track(new RoundedBoxGeometry(plankW, 4.8, cfg.width - 4, 2, 1.2));
+    const plankGeo = this.assets.mesh('Tread').geometry;
 
     const planks: BridgePlankSlot[] = [];
     for (let i = 0; i < plankCount; i++) {
@@ -629,6 +621,7 @@ export class TreehouseEffects3D {
       const bow = cfg.style === 'rope' ? -Math.sin(u * Math.PI) * 2.4 : Math.sin(u * Math.PI) * 1.6;
       const baseY = -2.85 + bow;
       const mesh = new THREE.Mesh(plankGeo, plankMats[i % plankMats.length]);
+      mesh.scale.set(plankW / 12, 1, (cfg.width - 4) / 64);
       mesh.position.set(lx, baseY, 0);
       const baseRotZ = ((i % 3) - 1) * 0.013;
       mesh.rotation.z = baseRotZ;
@@ -641,8 +634,7 @@ export class TreehouseEffects3D {
     // 2. Bridgehead Anchor Posts + Warm Lantern Caps positioned cleanly at each deck entrance!
     const postGeo = this.track(new THREE.CylinderGeometry(4.0, 4.6, 30, 8));
     const ropeRingGeo = this.track(new THREE.TorusGeometry(5.0, 1.35, 6, 14).rotateX(Math.PI / 2));
-    const capLanternGeo = this.track(new THREE.BoxGeometry(7.2, 8.2, 7.2));
-    const capHatGeo = this.track(new THREE.ConeGeometry(6.6, 5.2, 4));
+    const capLanternGeo = this.track(new THREE.BoxGeometry(8, 9, 8));
     for (const endX of [-visHalfLen + 2, visHalfLen - 2]) {
       for (const [pz, postH, hasLantern] of [
         [farZ, cfg.style === 'rope' ? 28 : 24, true],
@@ -663,9 +655,7 @@ export class TreehouseEffects3D {
           const lnt = new THREE.Mesh(capLanternGeo, bulbMat);
           lnt.position.set(endX, postH + 1.5, pz);
           root.add(lnt);
-          const hat = new THREE.Mesh(capHatGeo, ironMat);
-          hat.position.set(endX, postH + 7.5, pz);
-          root.add(hat);
+          this.assets.place(root, 'Cage', endX, postH + 1.5, pz);
         }
       }
     }

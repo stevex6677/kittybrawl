@@ -149,7 +149,9 @@ export class ObliqueOrthoCameraRig {
     const fullCenterX = arena.width * 0.5;
     const centerY = LOOK_CENTER_Y;
 
-    const topBackdropY = 212;
+    // The lodge chimney rises 140 cm above the canopy. Leave a little
+    // headroom at full zoom without changing the other arenas' framing.
+    const topBackdropY = arena.treehouse ? arena.treehouse.canopyZ + 155 : 212;
     const topBackdropZ = 28;
     const botFloorZ = arena.height + southPad;
     // Analytically balance fullCenterZ so the north backdrop and south edge reach the viewport

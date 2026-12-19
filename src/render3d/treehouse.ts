@@ -1,3 +1,8 @@
+import { TreehouseAssets } from './treehouseAssets';
+import { TreehouseEffects3D } from './treehouseEffects';
+import { createSoftShadowTexture } from './textures';
+import { leafTexture, woodlandBorder } from './treehouseGrove';
+import type { SceneState } from './prefs';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { TREEHOUSE_WALL_FRACTION, WALL_THICKNESS } from '../arena';
@@ -11,180 +16,6 @@ import { OcclusionFader } from './occlusionFade';
 // -----------------------------------------------------------------------------
 // Procedural High-Craft PBR Textures for Treehouse Park
 // -----------------------------------------------------------------------------
-
-function makeWoodPlankTexture(
-  baseHex: string,
-  darkHex: string,
-  lightHex: string,
-  seed: number,
-  planks = 5
-): THREE.CanvasTexture {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(seed);
-
-  g.fillStyle = baseHex;
-  g.fillRect(0, 0, S, S);
-
-  const plankH = S / planks;
-  for (let p = 0; p < planks; p++) {
-    const py = p * plankH;
-    g.fillStyle = p % 2 === 0 ? 'rgba(255,244,218,0.065)' : 'rgba(54,28,10,0.065)';
-    g.fillRect(0, py, S, plankH);
-
-    for (let i = 0; i < 40; i++) {
-      const y = py + rand() * plankH;
-      g.strokeStyle = i % 3 === 0 ? lightHex : darkHex;
-      g.globalAlpha = 0.08 + rand() * 0.13;
-      g.lineWidth = 0.8 + rand() * 2.0;
-      g.beginPath();
-      g.moveTo(0, y);
-      const wave = (rand() - 0.5) * 14;
-      g.bezierCurveTo(S * 0.33, y + wave, S * 0.66, y - wave, S, y + (rand() - 0.5) * 6);
-      g.stroke();
-    }
-
-    if (rand() < 0.62) {
-      const kx = 64 + rand() * (S - 128);
-      const ky = py + plankH * (0.28 + rand() * 0.44);
-      g.globalAlpha = 0.25;
-      g.fillStyle = darkHex;
-      g.beginPath();
-      g.ellipse(kx, ky, 13 + rand() * 9, 4.5 + rand() * 3.5, (rand() - 0.5) * 0.25, 0, Math.PI * 2);
-      g.fill();
-      g.strokeStyle = darkHex;
-      g.lineWidth = 1.4;
-      g.beginPath();
-      g.ellipse(kx, ky, 20, 7.5, 0, 0, Math.PI * 2);
-      g.stroke();
-    }
-
-    // Plank seam + warm upper highlight + tiny wood-peg nailheads
-    g.globalAlpha = 0.44;
-    g.fillStyle = darkHex;
-    g.fillRect(0, py + plankH - 2.6, S, 2.6);
-    g.globalAlpha = 0.24;
-    g.fillStyle = lightHex;
-    g.fillRect(0, py, S, 1.5);
-    g.globalAlpha = 0.35;
-    g.fillStyle = darkHex;
-    for (const nx of [26, S - 26]) {
-      g.beginPath();
-      g.arc(nx, py + plankH * 0.3, 2.6, 0, Math.PI * 2);
-      g.arc(nx, py + plankH * 0.72, 2.6, 0, Math.PI * 2);
-      g.fill();
-    }
-  }
-  g.globalAlpha = 1;
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-function makeShingleRoofTexture(): THREE.CanvasTexture {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(4321);
-
-  g.fillStyle = '#8b4d2b';
-  g.fillRect(0, 0, S, S);
-
-  const rows = 8;
-  const cols = 8;
-  const rh = S / rows;
-  const cw = S / cols;
-  const palette = ['#9b5732', '#874827', '#a66039', '#7b4122', '#95532f'];
-
-  for (let r = 0; r < rows; r++) {
-    const shift = (r % 2) * (cw * 0.5);
-    for (let col = -1; col <= cols; col++) {
-      const x = col * cw + shift;
-      const y = r * rh;
-      g.fillStyle = palette[Math.floor(rand() * palette.length)];
-      g.beginPath();
-      g.roundRect(x + 2, y + 2, cw - 4, rh - 3, [2, 2, 10, 10]);
-      g.fill();
-
-      // Subtle sunlit highlight & moss fleck
-      g.fillStyle = 'rgba(255,226,184,0.14)';
-      g.fillRect(x + 4, y + 3, cw - 8, 5);
-      g.strokeStyle = 'rgba(42,20,8,0.42)';
-      g.lineWidth = 2;
-      g.stroke();
-
-      if (rand() < 0.18) {
-        g.fillStyle = 'rgba(104,152,66,0.42)';
-        g.beginPath();
-        g.ellipse(x + cw * 0.5, y + rh - 8, 12 + rand() * 8, 4.5, 0, 0, Math.PI * 2);
-        g.fill();
-      }
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-function makeOakBarkTexture(): THREE.CanvasTexture {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(9012);
-
-  g.fillStyle = '#5c3c26';
-  g.fillRect(0, 0, S, S);
-
-  for (let i = 0; i < 175; i++) {
-    const x = rand() * S;
-    const w = 4 + rand() * 13;
-    g.fillStyle = i % 3 === 0 ? '#3b2415' : i % 3 === 1 ? '#785237' : '#4e321e';
-    g.globalAlpha = 0.44 + rand() * 0.36;
-    g.beginPath();
-    g.moveTo(x, 0);
-    g.bezierCurveTo(
-      x + (rand() - 0.5) * 18,
-      S * 0.33,
-      x + (rand() - 0.5) * 18,
-      S * 0.66,
-      x + (rand() - 0.5) * 10,
-      S
-    );
-    g.lineTo(x + w, S);
-    g.lineTo(x + w, 0);
-    g.closePath();
-    g.fill();
-  }
-
-  // Lush woodland moss & warm pale lichen accents
-  for (let i = 0; i < 72; i++) {
-    g.fillStyle = i % 3 === 0 ? '#659642' : i % 3 === 1 ? '#82ab55' : '#a0b572';
-    g.globalAlpha = 0.24 + rand() * 0.24;
-    g.beginPath();
-    g.ellipse(rand() * S, rand() * S, 5 + rand() * 12, 2.5 + rand() * 6, rand() * Math.PI, 0, Math.PI * 2);
-    g.fill();
-  }
-  g.globalAlpha = 1;
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  return tex;
-}
 
 function makeStumpRingsTexture(): THREE.CanvasTexture {
   const S = 512;
@@ -239,42 +70,6 @@ function makeStumpRingsTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function makeFoliageTexture(
-  lightHex: string,
-  midHex: string,
-  deepHex: string,
-  seed: number
-): THREE.CanvasTexture {
-  const S = 256;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(seed);
-
-  g.fillStyle = midHex;
-  g.fillRect(0, 0, S, S);
-
-  for (let i = 0; i < 240; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const rx = 6 + rand() * 13;
-    const ry = 4 + rand() * 8;
-    const a = rand() * Math.PI;
-    g.fillStyle = i % 3 === 0 ? lightHex : i % 3 === 1 ? deepHex : midHex;
-    g.globalAlpha = 0.52 + rand() * 0.35;
-    g.beginPath();
-    g.ellipse(x, y, rx, ry, a, 0, Math.PI * 2);
-    g.fill();
-  }
-  g.globalAlpha = 1;
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  return tex;
-}
-
 function makeMossyStoneTexture(): THREE.CanvasTexture {
   const S = 256;
   const c = document.createElement('canvas');
@@ -300,77 +95,9 @@ function makeMossyStoneTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Endless dappled forest meadow plane extending far outside the arena for widescreen framing. */
-function exteriorForestMeadow(w: number, h: number): THREE.Mesh {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(6610);
-
-  g.fillStyle = '#6da94e';
-  g.fillRect(0, 0, S, S);
-
-  // Soft sunlit meadow patches & deeper clover shadows
-  for (let i = 0; i < 42; i++) {
-    const px = rand() * S;
-    const py = rand() * S;
-    const rad = 28 + rand() * 58;
-    const grad = g.createRadialGradient(px, py, 4, px, py, rad);
-    grad.addColorStop(0, i % 2 === 0 ? 'rgba(168,218,96,0.22)' : 'rgba(54,96,38,0.20)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = grad;
-    g.beginPath();
-    g.arc(px, py, rad, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  for (let i = 0; i < 900; i++) {
-    const gx = rand() * S;
-    const gy = rand() * S;
-    g.fillStyle = i % 3 === 0 ? '#84c25e' : i % 3 === 1 ? '#58933e' : '#74b252';
-    g.globalAlpha = 0.35 + rand() * 0.28;
-    g.fillRect(gx, gy, 2.2, 5 + rand() * 5);
-  }
-
-  // Scattered tiny meadow daisies & buttercups
-  g.globalAlpha = 0.82;
-  for (let i = 0; i < 28; i++) {
-    const fx = rand() * S;
-    const fy = rand() * S;
-    g.fillStyle = i % 3 === 0 ? '#fff9d6' : i % 3 === 1 ? '#ffe36e' : '#ffffff';
-    g.beginPath();
-    g.arc(fx, fy, 2.6, 0, Math.PI * 2);
-    g.fill();
-  }
-  g.globalAlpha = 1;
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(16, 12);
-  tex.anisotropy = 4;
-
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 });
-  const geo = new THREE.PlaneGeometry(w + 3400, h + 2600);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.set(w / 2, -0.7, h / 2 - 80);
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
-/**
- * High-resolution 1024px sunlit forest park floor texture:
- * - Rich woodland meadow grass with warm dappled afternoon sunbeams (dapple light)
- * - Charming timber boardwalks & river-stone footpaths curving cleanly under both Rope Bridges
- *   and connecting both Giant Seesaw plazas to the central clearing!
- * - Mossy root rings under treehouses and crisp dashed wooden-peg park boundary line
- */
-function treehouseFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
+function treehouseFloorTexture(arena: ArenaMap, assets: TreehouseAssets): THREE.CanvasTexture {
   const { width: w, height: h } = arena;
-  const W = 1024;
+  const W = 2048;
   const H = Math.round((W * h) / w);
   const sx = W / w;
   const sy = H / h;
@@ -383,12 +110,19 @@ function treehouseFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
 
   // 1. Lush sunlit meadow base gradient (slightly deeper cool-forest green near north trees, warmer golden-green in clearing)
   const lawnGrad = g.createLinearGradient(0, 0, 0, H);
-  lawnGrad.addColorStop(0, '#5d9843');
-  lawnGrad.addColorStop(0.28, '#72b150');
-  lawnGrad.addColorStop(0.65, '#82be5a');
-  lawnGrad.addColorStop(1, '#71af4d');
+  lawnGrad.addColorStop(0, '#3a773e');
+  lawnGrad.addColorStop(0.28, '#589749');
+  lawnGrad.addColorStop(0.65, '#78af4d');
+  lawnGrad.addColorStop(1, '#5c9943');
+  const turf = g.createPattern(assets.grass.image as HTMLImageElement, 'repeat')!;
+  turf.setTransform(new DOMMatrix().scale(360 * sx / 1024));
+  g.fillStyle = turf;
+  g.fillRect(0, 0, W, H);
+  g.globalAlpha = .24;
   g.fillStyle = lawnGrad;
   g.fillRect(0, 0, W, H);
+
+  g.globalAlpha = 1;
 
   // 2. Organic forest shade & dappled golden sunbeams across the glade
   for (let i = 0; i < 64; i++) {
@@ -415,45 +149,41 @@ function treehouseFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
   g.fillStyle = northShade;
   g.fillRect(0, 0, W, 235 * sy);
 
-  // Fine painted grass blade texture
-  for (let i = 0; i < 2400; i++) {
-    const bx = rand() * W;
-    const by = rand() * H;
-    g.fillStyle = i % 3 === 0 ? '#97d16a' : i % 3 === 1 ? '#578f3c' : '#79b853';
-    g.globalAlpha = 0.28 + rand() * 0.25;
-    g.fillRect(bx, by, 1.8, 4.5 + rand() * 4.5);
-  }
-  g.globalAlpha = 1;
-
-  // 3. Charming Meandering Woodland Dirt + Timber Boardwalk & Stepping-Stone Footpaths!
-  // Curving paths visibly guide players UNDER both pass-under Rope Bridges and around both Seesaws!
   const cx = w / 2;
-  const drawSoftPath = (pts: [number, number][], widthWorld: number) => {
-    g.save();
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
-    // Soft mossy earth verge
-    g.strokeStyle = 'rgba(154, 122, 80, 0.42)';
-    g.lineWidth = (widthWorld + 26) * sx;
-    g.beginPath();
-    pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x * sx, y * sy) : g.lineTo(x * sx, y * sy)));
-    g.stroke();
-
-    // Warm sunlit sandy-trail core
-    g.strokeStyle = '#d7ba89';
-    g.lineWidth = widthWorld * sx;
-    g.beginPath();
-    pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x * sx, y * sy) : g.lineTo(x * sx, y * sy)));
-    g.stroke();
-
-    // Inner bright trail highlight
-    g.strokeStyle = 'rgba(244, 224, 182, 0.55)';
-    g.lineWidth = widthWorld * 0.58 * sx;
-    g.beginPath();
-    pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x * sx, y * sy) : g.lineTo(x * sx, y * sy)));
-    g.stroke();
-    g.restore();
-  };
+  const soil = g.createPattern(assets.dirt.image as HTMLImageElement, 'repeat')!;
+  soil.setTransform(new DOMMatrix().scale(240 * sx / 512));
+  // Build up irregular, overlapping patches of compacted soil. Fade the
+  // edges into the lawn so the trails don't read as hard arena boundaries.
+  function trail(x: number, z: number, endX: number, endZ: number, radius: number) {
+    const steps = Math.ceil(Math.hypot(endX - x, endZ - z) / 6);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const bend = Math.sin(t * 5 * Math.PI) * 7 + (rand() - 0.5) * 7;
+      const px = (x + t * (endX - x) + (x === endX ? bend : 0)) * sx;
+      const py = (z + t * (endZ - z) + (z === endZ ? bend : 0)) * sy;
+      const r = (radius + rand() * 14) * sx;
+      const dust = g.createRadialGradient(px, py, 0, px, py, r);
+      dust.addColorStop(0, 'rgba(226,194,139,0.45)');
+      dust.addColorStop(0.58, 'rgba(200,153,96,0.23)');
+      dust.addColorStop(1, 'rgba(154,115,66,0)');
+      g.globalAlpha = .28;
+      g.fillStyle = soil;
+      g.beginPath();
+      g.arc(px, py, r * .78, 0, Math.PI * 2);
+      g.fill();
+      g.globalAlpha = .65;
+      g.fillStyle = dust;
+      g.fillRect(px - r, py - r, r * 2, r * 2);
+      g.globalAlpha = 1;
+      for (let k = 0; k < 11; k++) {
+        g.fillStyle = k % 2 ? 'rgba(117,76,35,.22)' : 'rgba(255,226,175,.46)';
+        g.beginPath();
+        g.ellipse(px + (rand() - 0.5) * r * 2, py + (rand() - 0.5) * r * 2,
+          0.8 + rand() * 2, 0.5 + rand(), rand() * Math.PI, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+  }
 
   // Central sunny clearing plaza circle
   const plazaY = h * 0.50;
@@ -470,22 +200,8 @@ function treehouseFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
   const th = arena.treehouse;
   if (th) {
     // Graceful sunlit meadow cross-paths linking the central clearing to both seesaws, north glade & south pass-under!
-    drawSoftPath(
-      [
-        [cx, h * 0.22],
-        [cx, plazaY],
-        [cx, h - 58],
-      ],
-      54
-    );
-    drawSoftPath(
-      [
-        [184, plazaY],
-        [cx, plazaY],
-        [w - 184, plazaY],
-      ],
-      50
-    );
+    trail(cx, h * 0.22, cx, h - 58, 42);
+    trail(184, plazaY, w - 184, plazaY, 38);
 
     // Subtle wooden boardwalk sleeper crossings tucked cleanly beneath each perimeter bridge midpoint!
     for (const br of th.bridges) {
@@ -547,22 +263,66 @@ function treehouseFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
     }
   }
 
-  // 4. Soft dark-earth moss rings around every treehouse trunk, stump & boulder footprint
-  for (const obs of arena.obstacles) {
-    if (!obs.prop || obs.passUnder) continue;
-    const ocx = (obs.x + obs.w * 0.5) * sx;
-    const ocy = (obs.y + obs.h * 0.5) * sy;
-    const rx = (obs.w * 0.58 + 14) * sx;
-    const ry = (obs.h * 0.58 + 14) * sy;
-    const mg = g.createRadialGradient(ocx, ocy, Math.min(rx, ry) * 0.2, ocx, ocy, Math.max(rx, ry));
-    mg.addColorStop(0, 'rgba(72, 54, 34, 0.48)');
-    mg.addColorStop(0.7, 'rgba(64, 92, 42, 0.25)');
-    mg.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = mg;
-    g.beginPath();
-    g.ellipse(ocx, ocy, rx, ry, 0, 0, Math.PI * 2);
-    g.fill();
+  // Soft contact shadows remain visible even with shadow maps disabled.
+  function shade(x: number, z: number, rx: number, rz: number, strength: number) {
+    g.save();
+    g.translate(x * sx, z * sy);
+    g.scale(rx * sx, rz * sy);
+    const shadow = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    shadow.addColorStop(0, '#211a11');
+    shadow.addColorStop(0.53, 'rgba(36,36,15,0.79)');
+    shadow.addColorStop(1, 'rgba(34,55,20,0)');
+    g.globalAlpha = strength;
+    g.fillStyle = shadow;
+    g.fillRect(-1, -1, 2, 2);
+    g.restore();
   }
+  for (const obs of arena.obstacles) {
+    if (!obs.prop) continue;
+    const x = obs.x + obs.w / 2, z = obs.y + obs.h / 2;
+    if (obs.prop === 'treehouse-south') {
+      for (const sign of [-1, 1]) shade(x + sign * obs.w * 0.34, obs.y + obs.h + 26, 54, 45, 0.78);
+    } else if (obs.prop.startsWith('treehouse-corner-')) {
+      const offset = (Math.min(obs.w, obs.h) / 2 + 20) * 0.78;
+      shade(x + Math.sign(x - cx) * offset, z + Math.sign(z - plazaY) * offset, 48, 42, 0.78);
+    }
+    if (obs.passUnder) continue;
+    shade(x, z, obs.w * 0.75 + 12, obs.h * 0.75 + 12, 0.76);
+    if (obs.prop === 'treehouse-north' || obs.prop === 'treehouse-east' || obs.prop === 'treehouse-west') {
+      for (const dx of [15, obs.w - 15]) {
+        for (const dz of [14, obs.h - 14]) shade(obs.x + dx, obs.y + dz, 20, 16, 0.75);
+      }
+    }
+  }
+  for (const br of th?.bridges ?? []) {
+    g.save();
+    g.translate(br.cx * sx, br.cy * sy);
+    g.rotate(br.angle);
+    shade(0, 0, br.length * 0.77, br.width * 1.48, 0.24);
+    g.restore();
+  }
+
+  // Broken shade cast across the verge. Keep the central clearing bright.
+  for (let i = 0; i < 94; i++) {
+    const x = rand() * w;
+    const z = rand() * h;
+    if (Math.min(x, w - x) > .2 * w && z > .26 * h && z < .87 * h) continue;
+    shade(x, z, 114, 86, .27);
+    for (let j = 0; j < 35; j++) {
+      shade(x + (rand() - .5) * 160, z + (rand() - .5) * 120, 10 + rand() * 24, 8 + rand() * 18, .11);
+    }
+  }
+
+  // Grain across the grass and compacted soil, below the boundary paint.
+  const grain = g.getImageData(0, 0, W, H);
+  const pixels = grain.data;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const delta = (rand() - 0.5) * 21;
+    pixels[i] += delta;
+    pixels[i + 1] += delta;
+    pixels[i + 2] += delta;
+  }
+  g.putImageData(grain, 0, 0);
 
   // 5. Tiny clover leaves, daisies & buttercups around the grass clearing
   for (let i = 0; i < 68; i++) {
@@ -588,9 +348,9 @@ function treehouseFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
 
   g.save();
   g.strokeStyle = 'rgba(62, 40, 18, 0.62)';
-  g.lineWidth = 7.5;
+  g.lineWidth = 15;
   g.lineCap = 'round';
-  g.setLineDash([20, 14]);
+  g.setLineDash([40, 28]);
   g.beginPath();
   g.moveTo(edgeX, openY);
   g.lineTo(edgeX, edgeB);
@@ -599,7 +359,7 @@ function treehouseFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
   g.stroke();
 
   g.strokeStyle = '#ffd978';
-  g.lineWidth = 4.2;
+  g.lineWidth = 8.4;
   g.beginPath();
   g.moveTo(edgeX, openY);
   g.lineTo(edgeX, edgeB);
@@ -612,24 +372,6 @@ function treehouseFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
-}
-
-/** Organic bumpy foliage dome geometry (same lush craft as Backyard oak crowns). */
-function makeOrganicCanopyGeometry(radius: number, seed: number): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(radius, 2);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const n =
-      Math.sin(x * 0.14 + seed) * Math.cos(y * 0.16 - seed * 0.6) * 0.13 +
-      Math.sin(z * 0.18 + seed * 1.4) * 0.09;
-    const s = 1 + n;
-    pos.setXYZ(i, x * s, y * s * 0.86, z * s);
-  }
-  geo.computeVertexNormals();
-  return geo;
 }
 
 interface SwayNode {
@@ -645,7 +387,7 @@ export class TreehouseScene3D implements IArenaScene3D {
   public readonly arena: ArenaMap;
   public readonly root = new THREE.Group();
   public readonly backgroundHex = '#88c47e';
-  public readonly envIntensity = 0.54;
+  public readonly envIntensity = 0.64;
   public readonly ambientKind = 'dust' as const;
   public readonly ambientColorHex = '#fff6cc';
 
@@ -659,7 +401,11 @@ export class TreehouseScene3D implements IArenaScene3D {
   private readonly cedarDeckMat: THREE.MeshStandardMaterial;
   private readonly darkTimberMat: THREE.MeshStandardMaterial;
   private readonly warmCabinMat: THREE.MeshStandardMaterial;
-  private readonly shingleMat: THREE.MeshStandardMaterial;
+  private readonly assets = new TreehouseAssets();
+  private effects?: TreehouseEffects3D;
+  private disposed = false;
+  get environment() { return this.assets.environment; }
+  loadState: SceneState = 'loading';
   private readonly barkMat: THREE.MeshStandardMaterial;
   private readonly stumpTopMat: THREE.MeshStandardMaterial;
   private readonly stoneMat: THREE.MeshStandardMaterial;
@@ -667,9 +413,9 @@ export class TreehouseScene3D implements IArenaScene3D {
   private readonly foliageBrightMat: THREE.MeshStandardMaterial;
   private readonly foliageMidMat: THREE.MeshStandardMaterial;
   private readonly foliageDeepMat: THREE.MeshStandardMaterial;
-  private readonly pineDarkMat: THREE.MeshStandardMaterial;
   private readonly windowGlowMat: THREE.MeshStandardMaterial;
   private readonly ironMat: THREE.MeshStandardMaterial;
+  private readonly lanternGlass = this.track(new THREE.BoxGeometry(8, 9, 8));
 
   constructor(arena: ArenaMap) {
     this.arena = arena;
@@ -677,11 +423,11 @@ export class TreehouseScene3D implements IArenaScene3D {
     const cx = w / 2;
 
     // 1. Golden Afternoon Woodland Lighting
-    const hemi = new THREE.HemisphereLight(0xdff6ff, 0x4f843a, 0.9);
+    const hemi = new THREE.HemisphereLight(0xe1f2ff, 0x8e8160, 0.52);
     this.root.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xffeec8, 1.66);
-    this.sunLight.position.set(cx + 360, 760, h * 0.42 + 310);
+    this.sunLight = new THREE.DirectionalLight(0xffe5bc, 2.14);
+    this.sunLight.position.set(cx - 510, 690, h * 0.42 + 255);
     this.sunLight.target.position.set(cx, 20, h * 0.48);
     const shadowHalf = Math.max(w, h) * 0.74;
     this.sunLight.shadow.camera.left = -shadowHalf;
@@ -701,35 +447,30 @@ export class TreehouseScene3D implements IArenaScene3D {
       [w * 0.12, h * 0.45],
       [w * 0.88, h * 0.45],
     ] as const) {
-      const lamp = new THREE.PointLight(0xffc36b, 0.68, 380, 1.5);
+      const lamp = new THREE.PointLight(0xffc36b, 95, 190, 1.5);
       lamp.position.set(lx, 215, lz);
       this.root.add(lamp);
     }
 
-    // 2. Shared Procedural PBR Materials
-    const cedarTex = this.track(makeWoodPlankTexture('#cf8e52', '#74421d', '#f5d29f', 301, 5));
-    const darkTimberTex = this.track(makeWoodPlankTexture('#7b4b28', '#3e200d', '#ab7548', 302, 4));
-    const cabinTex = this.track(makeWoodPlankTexture('#d9a367', '#89562b', '#f8dfb4', 303, 6));
-    const shingleTex = this.track(makeShingleRoofTexture());
-    const barkTex = this.track(makeOakBarkTexture());
     const stumpTopTex = this.track(makeStumpRingsTexture());
     const stoneTex = this.track(makeMossyStoneTexture());
-    const folBrightTex = this.track(makeFoliageTexture('#9ce062', '#6ec049', '#498e33', 401));
-    const folMidTex = this.track(makeFoliageTexture('#7bc652', '#529c3a', '#357227', 402));
-    const folDeepTex = this.track(makeFoliageTexture('#5ba23f', '#3c7a2d', '#24521e', 403));
-
-    this.cedarDeckMat = this.track(new THREE.MeshStandardMaterial({ map: cedarTex, roughness: 0.68 }));
-    this.darkTimberMat = this.track(new THREE.MeshStandardMaterial({ map: darkTimberTex, roughness: 0.76 }));
-    this.warmCabinMat = this.track(new THREE.MeshStandardMaterial({ map: cabinTex, roughness: 0.7 }));
-    this.shingleMat = this.track(new THREE.MeshStandardMaterial({ map: shingleTex, roughness: 0.78 }));
-    this.barkMat = this.track(new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.92 }));
+    const timber = (color: number) => this.track(new THREE.MeshStandardMaterial({
+      ...this.assets.cedar, color, roughness: .92,
+    }));
+    this.cedarDeckMat = timber(0xffd5a3);
+    this.darkTimberMat = timber(0xaa795d);
+    this.warmCabinMat = timber(0xffebc7);
+    this.barkMat = this.track(new THREE.MeshStandardMaterial({ ...this.assets.bark, roughness: .95 }));
     this.stumpTopMat = this.track(new THREE.MeshStandardMaterial({ map: stumpTopTex, roughness: 0.74 }));
     this.stoneMat = this.track(new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.86 }));
     this.mossMat = this.track(new THREE.MeshStandardMaterial({ color: 0x6ca844, roughness: 0.92 }));
-    this.foliageBrightMat = this.track(new THREE.MeshStandardMaterial({ map: folBrightTex, roughness: 0.82 }));
-    this.foliageMidMat = this.track(new THREE.MeshStandardMaterial({ map: folMidTex, roughness: 0.85 }));
-    this.foliageDeepMat = this.track(new THREE.MeshStandardMaterial({ map: folDeepTex, roughness: 0.88 }));
-    this.pineDarkMat = this.track(new THREE.MeshStandardMaterial({ color: 0x2f6834, roughness: 0.88 }));
+    const leaves = this.track(leafTexture());
+    const foliage = (color: number) => this.track(new THREE.MeshStandardMaterial({
+      color, map: leaves, alphaTest: .32, vertexColors: true, side: THREE.DoubleSide, roughness: .86,
+    }));
+    this.foliageBrightMat = foliage(0xc2cb75);
+    this.foliageMidMat = foliage(0x8caa61);
+    this.foliageDeepMat = foliage(0x587d59);
     this.windowGlowMat = this.track(
       new THREE.MeshStandardMaterial({
         color: 0xffe49c,
@@ -742,13 +483,34 @@ export class TreehouseScene3D implements IArenaScene3D {
       new THREE.MeshStandardMaterial({ color: 0x34383d, roughness: 0.45, metalness: 0.65 })
     );
 
-    // 3. Endless Exterior Meadow & Park Ground Floor
-    const ext = exteriorForestMeadow(w, h);
-    this.trackMesh(ext);
-    this.root.add(ext);
+    // Install the finished assemblies before the fader clones their materials.
+    this.assets.load(stumpTopTex).then(() => {
+      if (this.disposed) return;
+      this.build(arena);
+      this.loadState = 'ready';
+    }).catch(error => {
+      if (this.disposed) return;
+      this.loadState = 'failed';
+      console.error('Could not load Treehouse Park', error);
+    });
+  }
 
-    const floorTex = this.track(treehouseFloorTexture(arena));
-    const floorMat = this.track(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.88 }));
+  private build(arena: ArenaMap) {
+    const {width: w, height: h} = arena;
+    const cx = w / 2;
+    const {grass, grassNormal} = this.assets;
+    grass.repeat.set((w + 3400) / 360, (h + 2600) / 360);
+    // Match the exterior UV phase to the turf pattern on the canvas.
+    grass.offset.set(-1700 / 360, 1 - (h + 1300) / 360);
+    grassNormal.repeat.set(w / 360, h / 360);
+    grassNormal.offset.y = 1 - h / 360;
+    const meadow = this.addMesh(this.root, this.track(new THREE.PlaneGeometry(w + 3400, h + 2600)),
+      this.track(new THREE.MeshStandardMaterial({ map: grass, roughness: .95 })), cx, -.25, h / 2, false);
+    meadow.rotation.x = -Math.PI / 2;
+    const floorTex = this.track(treehouseFloorTexture(arena, this.assets));
+    const floorMat = this.track(new THREE.MeshStandardMaterial({
+      map: floorTex, normalMap: grassNormal, normalScale: new THREE.Vector2(.46, .46), roughness: .95,
+    }));
     const floorGeo = this.track(new THREE.PlaneGeometry(w, h));
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
@@ -758,7 +520,8 @@ export class TreehouseScene3D implements IArenaScene3D {
 
     // 4. Rustic Split-Rail Timber Perimeter Fence + Lush Woodland Forest Backdrop Ring
     this.buildParkFences(w, h);
-    this.buildSurroundingForest(w, h);
+    const shadow = this.track(createSoftShadowTexture());
+    this.buildSurroundingForest(w, h, shadow);
 
     // 5. Build Every Gameplay Landmark & Obstacle with Rich Diorama Craft
     for (const obs of arena.obstacles) {
@@ -791,7 +554,7 @@ export class TreehouseScene3D implements IArenaScene3D {
           this.buildCornerCanopyPerch(obs, 'se');
           break;
         case 'treehouse-cabin-north':
-          this.buildTreehouseCabinAndCanopy(obs, 'center');
+          this.buildTreehouseCabinAndCanopy(obs);
           break;
         case 'stump-tier1':
         case 'moss-stump':
@@ -814,23 +577,20 @@ export class TreehouseScene3D implements IArenaScene3D {
 
     // 6. Decorative Woodland Accents (mushrooms, ferns, flowers) outside playable colliders
     this.buildParkGroundAccents(w, h);
+    const plants = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    this.addMesh(this.root, this.track(woodlandBorder(arena)), plants, 0, 0, 0, false);
+
+    // Moving planks share the loaded geometry and materials with this arena.
+    this.effects = new TreehouseEffects3D(shadow, this.assets);
+    this.root.add(this.effects.root);
 
     const dynamicNodes: THREE.Object3D[] = this.swayNodes.map((s) => s.obj);
-    freezeStaticHierarchy(this.root, dynamicNodes);
+    freezeStaticHierarchy(this.root, [...dynamicNodes, this.effects.root]);
   }
 
   private track<T extends { dispose(): void }>(item: T): T {
     this.disposables.push(item);
     return item;
-  }
-
-  private trackMesh(mesh: THREE.Mesh): void {
-    this.disposables.push(mesh.geometry);
-    if (Array.isArray(mesh.material)) {
-      for (const m of mesh.material) this.disposables.push(m);
-    } else {
-      this.disposables.push(mesh.material);
-    }
   }
 
   private addMesh(
@@ -851,6 +611,29 @@ export class TreehouseScene3D implements IArenaScene3D {
     return m;
   }
 
+  private oak(parent: THREE.Group, x: number, z: number, radius: number, height: number) {
+    this.assets.place(parent, 'Oak', x, 0, z, radius / 44, height / 150, radius / 44);
+    const scale = Math.min(.95, radius / 38);
+    for (const sign of [-1, 1]) {
+      const fern = this.assets.place(parent, 'Fern', x + sign * radius, 0, z + radius * .48, scale, scale, scale);
+      fern.rotation.y = sign * x;
+    }
+  }
+
+  private crown(parent: THREE.Group, mat: THREE.Material, radius: number, angle: number,
+                x: number, y: number, z: number, distant = false) {
+    const geo = this.assets.mesh(distant ? 'Distant' : 'Crown').geometry;
+    const obj = this.addMesh(parent, geo, mat, x, y, z, false);
+    obj.scale.setScalar(radius);
+    obj.rotation.y = angle;
+    return obj;
+  }
+
+  private lantern(parent: THREE.Group, x: number, y: number, z: number, scale = 1, glow = this.windowGlowMat) {
+    this.addMesh(parent, this.lanternGlass, glow, x, y, z, false, false).scale.setScalar(scale);
+    this.assets.place(parent, 'Cage', x, y, z, scale, scale, scale);
+  }
+
   private addBox(
     parent: THREE.Object3D,
     w: number,
@@ -864,7 +647,7 @@ export class TreehouseScene3D implements IArenaScene3D {
   ): THREE.Mesh {
     const geo =
       radius > 0
-        ? this.track(new RoundedBoxGeometry(w, h, d, 2, radius))
+        ? this.track(new RoundedBoxGeometry(w, h, d, 1, radius))
         : this.track(new THREE.BoxGeometry(w, h, d));
     const mat =
       typeof matOrColor === 'number'
@@ -889,33 +672,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     const trunkR = side === 'north' ? 46 : 38;
     const trunkShiftX = side === 'west' ? -14 : side === 'east' ? 14 : 0;
     const trunkShiftZ = side === 'north' ? -16 : 0;
-    const trunkGeo = this.track(new THREE.CylinderGeometry(trunkR * 0.84, trunkR * 1.18, topY - deckThick + 6, 14));
-    const trunk = this.addMesh(
-      g,
-      trunkGeo,
-      this.barkMat,
-      ox + trunkShiftX,
-      (topY - deckThick) * 0.5,
-      oz + trunkShiftZ
-    );
-    trunk.scale.set(1.06, 1, 0.96);
-
-    // 7 sculpted flared buttress roots gripping the mossy park earth
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2 + 0.35;
-      const rootLen = trunkR * 0.96;
-      const rootGeo = this.track(new THREE.CylinderGeometry(7.5, 14.5, rootLen * 1.18, 7));
-      const root = this.addMesh(
-        g,
-        rootGeo,
-        this.barkMat,
-        ox + trunkShiftX + Math.cos(a) * trunkR * 0.92,
-        15,
-        oz + trunkShiftZ + Math.sin(a) * trunkR * 0.78
-      );
-      root.rotation.z = -Math.cos(a) * 0.62;
-      root.rotation.x = Math.sin(a) * 0.55;
-    }
+    this.oak(g, ox + trunkShiftX, oz + trunkShiftZ, trunkR, topY - deckThick);
 
     // 2. Sturdy timber corner stilts + diagonal knee-braces supporting the overhanging deck corners
     const stiltInsetX = obs.w * 0.5 - 15;
@@ -949,18 +706,8 @@ export class TreehouseScene3D implements IArenaScene3D {
     this.addBox(g, 10, 9, obs.h - 8, this.darkTimberMat, obs.x + 16, topY - deckThick - 4, oz, 1);
     this.addBox(g, 10, 9, obs.h - 8, this.darkTimberMat, obs.x + obs.w - 16, topY - deckThick - 4, oz, 1);
 
-    // 3. Main sunlit cedar-plank walkable deck surface (exact top at Y = topY!)
-    this.addBox(
-      g,
-      obs.w,
-      deckThick,
-      obs.h,
-      this.cedarDeckMat,
-      ox,
-      topY - deckThick * 0.5,
-      oz,
-      2.5
-    );
+    if (side === 'north') this.assets.place(g, 'Gallery', ox, topY, oz, obs.w / 256, 1, obs.h / 108);
+    else this.assets.place(g, 'Lookout', ox, topY, oz, obs.w / 130, 1, obs.h / 152);
 
     // Crisp outer dark-timber trim fascia framing the deck perimeter (flush with topY so cats stand cleanly on top!)
     const rimH = 6.5;
@@ -1002,8 +749,6 @@ export class TreehouseScene3D implements IArenaScene3D {
     // Low rustic wooden corner posts with glowing warm brass lantern caps (keep bridge openings & front sightline wide open!)
     const railH = 22;
     const cornerPostGeo = this.track(new THREE.CylinderGeometry(4.2, 4.8, railH, 8));
-    const lanternGeo = this.track(new THREE.BoxGeometry(8, 9, 8));
-    const capGeo = this.track(new THREE.ConeGeometry(7.2, 5.5, 4));
     const outerCorners: [number, number][] =
       side === 'west'
         ? [
@@ -1021,8 +766,7 @@ export class TreehouseScene3D implements IArenaScene3D {
             ];
     for (const [cxp, czp] of outerCorners) {
       this.addMesh(g, cornerPostGeo, this.darkTimberMat, cxp, topY + railH * 0.5, czp);
-      this.addMesh(g, lanternGeo, this.windowGlowMat, cxp, topY + railH + 4.5, czp, false, false);
-      this.addMesh(g, capGeo, this.ironMat, cxp, topY + railH + 11.5, czp, false, false);
+      this.lantern(g, cxp, topY + railH + 4.5, czp);
     }
     // Outer side rail bar for West & East decks (away from the rope bridge side)
     if (side === 'west') {
@@ -1128,18 +872,9 @@ export class TreehouseScene3D implements IArenaScene3D {
     }
     // Cross lintel & quaint cedar shingle lookout rooflet tilted outward
     this.addBox(g, 9, 7, archSpan + 18, this.darkTimberMat, outerX + sign * 4, topY + archH + 2, oz, 1.5);
-    const awning = this.addBox(
-      g,
-      36,
-      6.5,
-      archSpan + 28,
-      this.shingleMat,
-      outerX + sign * 10,
-      topY + archH + 10,
-      oz,
-      1.5
-    );
-    awning.rotation.z = -sign * 0.34;
+    const awning = this.assets.place(g, 'Awning', outerX - sign * 5, topY + archH + 15, oz,
+      (archSpan + 28) / 130);
+    awning.rotation.y = sign * Math.PI / 2;
     // Wooden ridge finial
     this.addBox(g, 7, 6, archSpan + 30, this.darkTimberMat, outerX - sign * 3, topY + archH + 16, oz, 1.2);
 
@@ -1163,8 +898,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     );
     bulbMat.userData.fadeOwned = true;
     this.bulbMats.push(bulbMat);
-    this.addBox(g, 10, 12, 10, bulbMat, outerX - sign * 13, topY + archH - 13, oz, 2);
-    this.addMesh(g, this.track(new THREE.ConeGeometry(8.5, 6, 4)), this.ironMat, outerX - sign * 13, topY + archH - 5.5, oz, false, false);
+    this.lantern(g, outerX - sign * 13, topY + archH - 15, oz, 1.25, bulbMat);
 
     // Cute colorful pennants hanging beneath the watch-arch eaves
     const flagColors = [0xf26b5b, 0xffd166, 0x67c9a8, 0xff9f5a];
@@ -1190,8 +924,7 @@ export class TreehouseScene3D implements IArenaScene3D {
       [sign * 26, -24, 46, 32, 1],
     ];
     blobs.forEach(([bx, by, bz, br, mIdx], idx) => {
-      const geo = this.track(makeOrganicCanopyGeometry(br, seedBase + idx * 4.3));
-      this.addMesh(canopyGroup, geo, mats[mIdx], bx, by, bz, true, true);
+      this.crown(canopyGroup, mats[mIdx], br, seedBase + idx * 4.3, bx, by, bz);
     });
     g.add(canopyGroup);
     this.swayNodes.push({
@@ -1226,23 +959,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     const trunkSpread = obs.w * 0.34;
     for (const sx of [-1, 1]) {
       const tx = ox + sx * trunkSpread;
-      const trunkGeo = this.track(new THREE.CylinderGeometry(18, 26, topY - 12, 12));
-      this.addMesh(g, trunkGeo, this.barkMat, tx, (topY - 12) * 0.5, trunkZ);
-
-      // Flared base roots + cute woodland mushrooms around each south perimeter trunk
-      for (let r = 0; r < 4; r++) {
-        const a = (r / 4) * Math.PI * 2 + 0.4;
-        const root = this.addMesh(
-          g,
-          this.track(new THREE.CylinderGeometry(5.5, 10.5, 28, 7)),
-          this.barkMat,
-          tx + Math.cos(a) * 20,
-          11,
-          trunkZ + Math.sin(a) * 18
-        );
-        root.rotation.z = -Math.cos(a) * 0.55;
-        root.rotation.x = Math.sin(a) * 0.55;
-      }
+      this.oak(g, tx, trunkZ, 21, topY - 12);
       this.addMushroomCluster(g, tx + sx * 24, trunkZ - 10, 1.0);
 
       // Sweeping organic cantilever timber arch rib curving northward from perimeter trunk under the floating terrace!
@@ -1264,8 +981,7 @@ export class TreehouseScene3D implements IArenaScene3D {
         })
       );
       this.bulbMats.push(underLanternMat);
-      this.addBox(g, 8, 10, 8, underLanternMat, tx - sx * 10, topY * 0.72 - 8, obs.y + obs.h - 14, 1.8);
-      this.addMesh(g, this.track(new THREE.ConeGeometry(7, 5, 4)), this.ironMat, tx - sx * 10, topY * 0.72 - 1, obs.y + obs.h - 14, false, false);
+      this.lantern(g, tx - sx * 10, topY * 0.72 - 8, obs.y + obs.h - 14, 1, underLanternMat);
 
       // Low flanking fern/foliage tufts tucked outside the south edge (strictly south of the deck!)
       const leafPlume = new THREE.Group();
@@ -1277,7 +993,7 @@ export class TreehouseScene3D implements IArenaScene3D {
         [-sx * 10, -14, 18, 26, 2],
       ];
       clusters.forEach(([cxp, cyp, czp, cr, mi], idx) => {
-        this.addMesh(leafPlume, this.track(makeOrganicCanopyGeometry(cr, 120 + idx * 7 + sx * 9)), mats[mi], cxp, cyp, czp, false, true);
+        this.crown(leafPlume, mats[mi], cr, 120 + idx * 7 + sx * 9, cxp, cyp, czp);
       });
       g.add(leafPlume);
       this.swayNodes.push({
@@ -1291,15 +1007,12 @@ export class TreehouseScene3D implements IArenaScene3D {
     }
 
     // 2. Open-Air Octagonal-Trimmed Sunlit Cedar Terrace Deck (localized semi-transparent occlusion fade)
-    const fadeCedar = this.cedarDeckMat;
     const fadeDark = this.darkTimberMat;
-    const fadeGlow = this.windowGlowMat;
-    const fadeIron = this.ironMat;
     const fadeVine = this.track(new THREE.MeshStandardMaterial({ color: 0x5cb344, roughness: 0.78 }));
     const fadeFlower = this.track(new THREE.MeshStandardMaterial({ color: 0xffe478, roughness: 0.5 }));
 
     // Main sunlit terrace deck planks + subtle recessed underside joists
-    this.addBox(g, obs.w, deckThick, obs.h, fadeCedar, ox, topY - deckThick * 0.5, oz, 3.0);
+    this.assets.place(g, 'Terrace', ox, topY, oz, obs.w / 228, 1, obs.h / 94);
     this.addBox(g, obs.w - 14, 7, 8, fadeDark, ox, topY - deckThick - 3, obs.y + 18, 1);
     this.addBox(g, obs.w - 14, 7, 8, fadeDark, ox, topY - deckThick - 3, obs.y + obs.h - 18, 1);
 
@@ -1330,16 +1043,13 @@ export class TreehouseScene3D implements IArenaScene3D {
     const railH = 16;
     const southZ = obs.y + obs.h - 7;
     const postGeo = this.track(new THREE.CylinderGeometry(3.5, 4.0, railH, 8));
-    const lanternGeo = this.track(new THREE.BoxGeometry(7.5, 8.5, 7.5));
-    const capGeo = this.track(new THREE.ConeGeometry(6.8, 5, 4));
     const railPosts = 5;
     for (let i = 0; i < railPosts; i++) {
       const u = i / (railPosts - 1);
       const px = obs.x + 12 + u * (obs.w - 24);
       this.addMesh(g, postGeo, fadeDark, px, topY + railH * 0.5, southZ);
       if (i === 0 || i === railPosts - 1) {
-        this.addMesh(g, lanternGeo, fadeGlow, px, topY + railH + 4, southZ, false, false);
-        this.addMesh(g, capGeo, fadeIron, px, topY + railH + 10.5, southZ, false, false);
+        this.lantern(g, px, topY + railH + 4, southZ, 0.94);
       }
     }
     this.addBox(g, obs.w - 22, 3.8, 4.2, fadeDark, ox, topY + railH - 2, southZ, 1);
@@ -1390,28 +1100,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     const trunkDist = deckR + 20;
     const trunkX = ox + sx * trunkDist * 0.78;
     const trunkZ = oz + sz * trunkDist * 0.78;
-    const trunkR = 19;
-    this.addMesh(
-      g,
-      this.track(new THREE.CylinderGeometry(trunkR * 0.78, trunkR * 1.15, topY - 8, 12)),
-      this.barkMat,
-      trunkX,
-      (topY - 8) * 0.5,
-      trunkZ
-    );
-    for (let r = 0; r < 4; r++) {
-      const a = (r / 4) * Math.PI * 2 + 0.3;
-      const root = this.addMesh(
-        g,
-        this.track(new THREE.CylinderGeometry(4.5, 8.8, 22, 7)),
-        this.barkMat,
-        trunkX + Math.cos(a) * trunkR * 0.9,
-        9,
-        trunkZ + Math.sin(a) * trunkR * 0.9
-      );
-      root.rotation.z = -Math.cos(a) * 0.55;
-      root.rotation.x = Math.sin(a) * 0.55;
-    }
+    this.oak(g, trunkX, trunkZ, 19, topY - 8);
 
     // Sweeping cantilevered wooden arch rib curving diagonally inward under the floating round perch
     const ribCurve = new THREE.CatmullRomCurve3([
@@ -1422,19 +1111,9 @@ export class TreehouseScene3D implements IArenaScene3D {
     this.addMesh(g, this.track(new THREE.TubeGeometry(ribCurve, 14, 5.4, 7, false)), this.darkTimberMat, 0, 0, 0);
 
     // 2. Round Cedar Balcony Deck + Curved Timber Trim Ring + Outer Warm Lantern Post
-    const deckMat = this.cedarDeckMat;
     const trimMat = this.darkTimberMat;
-    const glowMat = this.windowGlowMat;
-    const capIron = this.ironMat;
 
-    this.addMesh(
-      g,
-      this.track(new THREE.CylinderGeometry(deckR, deckR * 0.96, deckThick, 22)),
-      deckMat,
-      ox,
-      topY - deckThick * 0.5,
-      oz
-    );
+    this.assets.place(g, 'Perch', ox, topY, oz, deckR / 52, 1, deckR / 52);
     // Curved dark-timber rim torus hugging the circular deck edge
     const rimGeo = this.track(new THREE.TorusGeometry(deckR + 0.6, 2.8, 8, 26));
     rimGeo.rotateX(Math.PI / 2);
@@ -1452,8 +1131,7 @@ export class TreehouseScene3D implements IArenaScene3D {
       topY + postH * 0.5,
       outerZ
     );
-    this.addMesh(g, this.track(new THREE.BoxGeometry(7.2, 8.2, 7.2)), glowMat, outerX, topY + postH + 4, outerZ, false, false);
-    this.addMesh(g, this.track(new THREE.ConeGeometry(6.5, 5.0, 4)), capIron, outerX, topY + postH + 10.2, outerZ, false, false);
+    this.lantern(g, outerX, topY + postH + 4, outerZ, 0.92);
 
     // Outer swaying foliage plume tucked outside the elliptical rim
     const plume = new THREE.Group();
@@ -1465,7 +1143,7 @@ export class TreehouseScene3D implements IArenaScene3D {
       [-sx * 6, -10, sz * 16, isSouth ? 20 : 26, 2],
     ];
     blobs.forEach(([bx, by, bz, br, mi], idx) => {
-      this.addMesh(plume, this.track(makeOrganicCanopyGeometry(br, (isWest ? 19 : 53) + (isSouth ? 90 : 0) + idx * 6)), mats[mi], bx, by, bz, !isSouth, true);
+      this.crown(plume, mats[mi], br, sx * 19 + sz * 7 + idx * 1.6, bx, by, bz);
     });
     g.add(plume);
     this.swayNodes.push({
@@ -1486,172 +1164,54 @@ export class TreehouseScene3D implements IArenaScene3D {
    * positioned STRICTLY NORTH of the walkable deck (`z <= obs.y + obs.h`) so it frames every
    * treehouse heroically from our 46.5° camera with ZERO occlusion of walkable decks, bridges, or cats!
    */
-  private buildTreehouseCabinAndCanopy(obs: RectObstacle, side: 'west' | 'center' | 'east'): void {
+  private buildTreehouseCabinAndCanopy(obs: RectObstacle): void {
     const g = new THREE.Group();
-    const ox = obs.x + obs.w * 0.5;
-    const backZ = obs.y + obs.h * 0.36; // firmly on the north half, behind the walkable deck
+    const ox = obs.x + obs.w / 2;
+    const backZ = obs.y + obs.h * 0.36;
     const canopyZ = this.arena.treehouse?.canopyZ ?? 162;
-    const isCenter = side === 'center';
+    this.assets.place(g, 'Oak', ox, 0, backZ - 12, .82, canopyZ / 150, .82);
+    const width = obs.w * .84;
+    const front = obs.y + obs.h - 24;
+    const peak = canopyZ + 104;
+    this.assets.place(g, 'Lodge', ox, canopyZ, front, width / 224);
 
-    // Lower tree trunk base rising up behind the cabin
-    const baseTrunkR = isCenter ? 38 : 30;
-    this.addMesh(
-      g,
-      this.track(new THREE.CylinderGeometry(baseTrunkR * 0.85, baseTrunkR * 1.12, canopyZ + 52, 12)),
-      this.barkMat,
-      ox,
-      (canopyZ + 52) * 0.5,
-      backZ - 12
-    );
-
-    // Cozy timber treehouse cabin facade sitting on the north back edge of the deck
-    const cabW = isCenter ? obs.w * 0.72 : obs.w * 0.68;
-    const cabH = isCenter ? 72 : 58;
-    const cabD = 44;
-    const cabCenterZ = obs.y + obs.h - cabD * 0.5 - 4;
-    this.addBox(
-      g,
-      cabW,
-      cabH,
-      cabD,
-      this.warmCabinMat,
-      ox,
-      canopyZ + cabH * 0.5,
-      cabCenterZ,
-      2
-    );
-
-    // Timber corner pilasters on the cabin front
-    for (const sx of [-1, 1]) {
-      this.addBox(
-        g,
-        8,
-        cabH + 4,
-        8,
-        this.darkTimberMat,
-        ox + sx * (cabW * 0.5 - 3),
-        canopyZ + cabH * 0.5,
-        cabCenterZ + cabD * 0.5 - 2,
-        1
+    const bulb = this.track(new THREE.MeshStandardMaterial({
+      color: 0xfff2bf, emissive: 0xffa434, roughness: 0.25,
+    }));
+    this.bulbMats.push(bulb);
+    const bulbGeo = this.track(new THREE.SphereGeometry(2.6, 8, 6));
+    for (const side of [-1, 1]) {
+      const cable = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(ox + side * width * .19, canopyZ + 61, front + 19),
+        new THREE.Vector3(ox + side * width * 0.33, canopyZ + 54, front + 16),
+        new THREE.Vector3(ox + side * width * 0.5, canopyZ + 69, front + 9)
       );
-    }
-
-    // Warm glowing cottage window(s) + wooden shutters + cute arched cat-doorway on front cabin wall!
-    const frontZ = cabCenterZ + cabD * 0.5 + 0.8;
-    if (isCenter) {
-      // Cute arched cat doorway in center + flanking warm cottage windows
-      this.addBox(g, 28, 34, 4, 0x3b2314, ox, canopyZ + 17, frontZ, 2);
-      const archGeo = this.track(new THREE.CylinderGeometry(14, 14, 4, 14));
-      archGeo.rotateX(Math.PI / 2);
-      this.addMesh(g, archGeo, this.darkTimberMat, ox, canopyZ + 34, frontZ);
-      for (const wx of [-cabW * 0.3, cabW * 0.3]) {
-        this.addBox(g, 26, 24, 3, this.darkTimberMat, ox + wx, canopyZ + 36, frontZ, 1);
-        this.addBox(g, 20, 18, 3.6, this.windowGlowMat, ox + wx, canopyZ + 36, frontZ + 0.5);
-        this.addBox(g, 22, 2.2, 4.2, this.darkTimberMat, ox + wx, canopyZ + 36, frontZ + 0.8);
-        this.addBox(g, 2.2, 20, 4.2, this.darkTimberMat, ox + wx, canopyZ + 36, frontZ + 0.8);
+      this.addMesh(g, this.track(new THREE.TubeGeometry(cable, 12, 0.7, 5)), this.ironMat, 0, 0, 0);
+      for (let i = 0; i < 5; i++) {
+        const { x, y, z } = cable.getPoint((i + 0.5) / 5);
+        this.addMesh(g, bulbGeo, bulb, x, y - 1, z, false, false);
       }
-    } else {
-      // Warm round/square lookout cottage window with mullions & little flower box
-      this.addBox(g, 32, 26, 3.5, this.darkTimberMat, ox, canopyZ + 31, frontZ, 1);
-      this.addBox(g, 26, 20, 4, this.windowGlowMat, ox, canopyZ + 31, frontZ + 0.5);
-      this.addBox(g, 28, 2.2, 4.4, this.darkTimberMat, ox, canopyZ + 31, frontZ + 0.8);
-      this.addBox(g, 2.2, 22, 4.4, this.darkTimberMat, ox, canopyZ + 31, frontZ + 0.8);
-      this.addBox(g, 36, 7, 10, this.darkTimberMat, ox, canopyZ + 16, frontZ + 4, 1);
-    }
-
-    // Pitched shingled cedar gable roof (kept strictly over the cabin footprint, NEVER overhanging the walkable deck!)
-    const roofW = cabW + 22;
-    const slopeDepth = cabD * 0.66;
-    const roofPeakY = canopyZ + cabH + (isCenter ? 24 : 20);
-    const leftSlope = this.addBox(g, roofW, 7, slopeDepth, this.shingleMat, ox, roofPeakY - 10, cabCenterZ + cabD * 0.2, 1.5);
-    leftSlope.rotation.x = 0.44;
-    const backSlope = this.addBox(g, roofW, 7, slopeDepth, this.shingleMat, ox, roofPeakY - 10, cabCenterZ - cabD * 0.28, 1.5);
-    backSlope.rotation.x = -0.44;
-    // Ridge beam + charming miniature stone chimney + whimsical wrought-iron weathervane!
-    this.addBox(g, roofW + 6, 7.5, 8.5, this.darkTimberMat, ox, roofPeakY + 1, cabCenterZ - 2, 1.5);
-    if (isCenter) {
-      // Cobblestone miniature chimney perched on the right roof slope
-      const chimX = ox + cabW * 0.28;
-      this.addBox(g, 18, 28, 18, this.stoneMat, chimX, roofPeakY + 5, cabCenterZ - 4, 2);
-      this.addBox(g, 23, 5, 23, this.stoneMat, chimX, roofPeakY + 20, cabCenterZ - 4, 1.5);
-
-      // Cute cat-ear finial weathervane at the peak center
-      this.addMesh(g, this.track(new THREE.CylinderGeometry(1.4, 1.8, 22, 6)), this.ironMat, ox, roofPeakY + 13, cabCenterZ - 2);
-      this.addBox(g, 24, 2.2, 2.2, this.ironMat, ox, roofPeakY + 20, cabCenterZ - 2, 0.6);
-      this.addMesh(g, this.track(new THREE.SphereGeometry(4.2, 8, 6)), this.ironMat, ox, roofPeakY + 24, cabCenterZ - 2);
-
-      // Blooming woodland flower boxes tucked beneath both glowing front cottage windows!
-      const petalColors = [0xff869e, 0xffe478, 0x8cd9ff];
-      for (const wx of [-cabW * 0.3, cabW * 0.3]) {
-        this.addBox(g, 30, 6.5, 9, this.darkTimberMat, ox + wx, canopyZ + 20, frontZ + 4, 1);
-        for (let f = -1; f <= 1; f++) {
-          const fm = this.track(
-            new THREE.MeshStandardMaterial({ color: petalColors[(f + 2) % petalColors.length], roughness: 0.55 })
-          );
-          this.addMesh(g, this.track(new THREE.SphereGeometry(3.4, 7, 6)), fm, ox + wx + f * 8, canopyZ + 24.5, frontZ + 4.5, false, false);
-        }
-      }
-    }
-
-    // Festive colorful bunting pennants + warm glowing amber string bulbs strung across the cabin eaves!
-    const pennantColors = [0xf26b5b, 0xffd166, 0x67c9a8, 0xff9f5a, 0x8cc9f5];
-    const bulbGeo = this.track(new THREE.SphereGeometry(3.2, 8, 6));
-    const count = isCenter ? 7 : 5;
-    for (let i = 0; i < count; i++) {
-      const u = i / (count - 1);
-      const px = ox + (u - 0.5) * (cabW - 14);
-      const sag = Math.sin(u * Math.PI) * 8;
-      const py = canopyZ + cabH - 6 - sag;
-      const pz = frontZ + 5;
-
-      // Tiny triangular cloth flag
-      const flagGeo = this.track(new THREE.ConeGeometry(4.5, 9.5, 3));
-      flagGeo.rotateX(Math.PI);
-      const flagMat = this.track(
-        new THREE.MeshStandardMaterial({ color: pennantColors[i % pennantColors.length], roughness: 0.72 })
-      );
-      this.addMesh(g, flagGeo, flagMat, px, py - 5, pz, false, false);
-
-      // Warm glowing amber fairy bulb
-      const bulbMat = this.track(
-        new THREE.MeshStandardMaterial({
-          color: 0xfff2bf,
-          emissive: 0xffb84d,
-          emissiveIntensity: 1.3,
-          roughness: 0.2,
-        })
-      );
-      this.bulbMats.push(bulbMat);
-      this.addMesh(g, bulbGeo, bulbMat, px, py, pz + 1, false, false);
     }
 
     // Lush Billowing Stylized Oak Foliage Canopy (placed strictly NORTH & outer sides of the cabin!)
     const canopyGroup = new THREE.Group();
-    canopyGroup.position.set(ox, canopyZ + cabH + 14, backZ - 24);
-    const seedBase = side === 'west' ? 11 : side === 'center' ? 27 : 43;
-    const clusters: [number, number, number, number, 0 | 1 | 2][] = isCenter
-      ? [
-          [-96, -8, -14, 48, 2],
-          [96, -8, -14, 48, 2],
-          [-54, 16, -24, 52, 1],
-          [54, 16, -24, 52, 1],
-          [0, 30, -32, 58, 0],
-          [-118, -26, 2, 36, 1],
-          [118, -26, 2, 36, 1],
-          [0, 12, -52, 50, 2],
-        ]
-      : [
-          [side === 'west' ? -72 : 72, -10, -4, 46, 2],
-          [side === 'west' ? -46 : 46, 14, -22, 48, 1],
-          [side === 'west' ? 44 : -44, 12, -28, 42, 1],
-          [0, 26, -34, 50, 0],
-          [side === 'west' ? -84 : 84, -28, 14, 34, 0],
-        ];
+    canopyGroup.position.set(ox, peak - 22, backZ - 75);
+    const seedBase = 27;
+    const wing = width / 2 + 13;
+    const clusters: [number, number, number, number, 0 | 1 | 2][] = [
+      [-wing, -8, -14, 54, 2],
+      [wing, -8, -14, 54, 2],
+      [-wing * 0.5, 16, -24, 61, 1],
+      [wing * 0.5, 16, -24, 61, 1],
+      [0, 30, -32, 65, 0],
+      [-wing - 27, -26, 2, 43, 1],
+      [wing + 27, -26, 2, 43, 1],
+      [0, 12, -52, 50, 2],
+    ];
 
     const mats = [this.foliageBrightMat, this.foliageMidMat, this.foliageDeepMat];
     clusters.forEach(([lx, ly, lz, rad, matIdx], idx) => {
-      const geo = this.track(makeOrganicCanopyGeometry(rad, seedBase + idx * 3.7));
-      this.addMesh(canopyGroup, geo, mats[matIdx], lx, ly, lz, true, true);
+      this.crown(canopyGroup, mats[matIdx], rad, seedBase + idx * 3.7, lx, ly, lz);
     });
 
     g.add(canopyGroup);
@@ -1660,7 +1220,7 @@ export class TreehouseScene3D implements IArenaScene3D {
       baseRotX: 0,
       baseRotZ: 0,
       amp: 0.024,
-      speed: 1.35 + (isCenter ? 0.2 : 0),
+      speed: 1.55,
       phase: seedBase * 0.5,
     });
 
@@ -1675,33 +1235,8 @@ export class TreehouseScene3D implements IArenaScene3D {
     const h = obs.surfaceHeight ?? (elevated ? 44 : 36);
     const rx = obs.w * 0.5;
     const rz = obs.h * 0.5;
-    const r = (rx + rz) * 0.5;
-
-    // Bark body slightly flared at the roots
-    const bodyGeo = this.track(new THREE.CylinderGeometry(r * 0.96, r * 1.12, h - 2.5, 16));
-    const body = this.addMesh(g, bodyGeo, this.barkMat, ox, (h - 2.5) * 0.5, oz);
-    body.scale.set(rx / r, 1, rz / r);
-
-    // Crisp flat concentric growth-ring top cap (exact elevation h!)
-    const topGeo = this.track(new THREE.CylinderGeometry(r * 0.96, r * 0.96, 3.2, 18));
-    const top = this.addMesh(g, topGeo, this.stumpTopMat, ox, h - 1.6, oz);
-    top.scale.set(rx / r, 1, rz / r);
-
-    // 4 subtle flared root buttresses at base
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.5;
-      const rootGeo = this.track(new THREE.CylinderGeometry(4.5, 9, 18, 7));
-      const root = this.addMesh(
-        g,
-        rootGeo,
-        this.barkMat,
-        ox + Math.cos(a) * (rx * 0.94),
-        7,
-        oz + Math.sin(a) * (rz * 0.94)
-      );
-      root.rotation.z = -Math.cos(a) * 0.55;
-      root.rotation.x = Math.sin(a) * 0.55;
-    }
+    this.assets.place(g, 'Stump', ox, 0, oz, rx / 37, h / 36, rz / 37);
+    this.assets.place(g, 'Fern', ox + rx, 0, oz + rz * .32, .8, .8, .8);
 
     // Cute miniature forest mushrooms tucked against one root
     this.addMushroomCluster(g, ox - rx * 0.85, oz + rz * 0.55, 0.95);
@@ -1724,30 +1259,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     // Chunky sculpted oak trunk base rising up to the plank deck
     const deckThick = 11;
     const trunkR = Math.min(obs.w, obs.h) * 0.44;
-    this.addMesh(
-      g,
-      this.track(new THREE.CylinderGeometry(trunkR * 0.92, trunkR * 1.15, h - deckThick, 14)),
-      this.barkMat,
-      ox,
-      (h - deckThick) * 0.5,
-      oz
-    );
-
-    // Root flares around the base
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2 + 0.3;
-      const rootGeo = this.track(new THREE.CylinderGeometry(6, 11.5, 24, 7));
-      const root = this.addMesh(
-        g,
-        rootGeo,
-        this.barkMat,
-        ox + Math.cos(a) * (trunkR * 1.05),
-        10,
-        oz + Math.sin(a) * (trunkR * 1.05)
-      );
-      root.rotation.z = -Math.cos(a) * 0.58;
-      root.rotation.x = Math.sin(a) * 0.58;
-    }
+    this.oak(g, ox, oz, trunkR, h - deckThick);
 
     // Diagonal timber support struts under the plank platform corners
     for (const sx of [-1, 1]) {
@@ -1768,7 +1280,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     }
 
     // Main sturdy cedar diving-board top deck (exact top at Y = h!)
-    this.addBox(g, obs.w, deckThick, obs.h, this.cedarDeckMat, ox, h - deckThick * 0.5, oz, 2.5);
+    this.assets.place(g, 'Launch', ox, h, oz, obs.w / 86, 1, obs.h / 92);
     // Warm timber trim rim
     this.addBox(g, obs.w + 3, 5.5, 4.5, this.darkTimberMat, ox, h - 2.2, obs.y + obs.h, 1);
     this.addBox(g, obs.w + 3, 5.5, 4.5, this.darkTimberMat, ox, h - 2.2, obs.y, 1);
@@ -1890,16 +1402,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     );
     // Cross-arm & hanging warm amber lantern
     this.addBox(g, 24, 5, 5, this.darkTimberMat, ox + 7, postH + 4, oz, 1);
-    this.addBox(g, 13, 15, 13, this.windowGlowMat, ox + 15, postH - 7, oz, 2);
-    this.addMesh(
-      g,
-      this.track(new THREE.ConeGeometry(11.5, 8, 4)),
-      this.ironMat,
-      ox + 15,
-      postH + 3.5,
-      oz
-    );
-    this.addBox(g, 14, 2.5, 14, this.ironMat, ox + 15, postH - 15, oz);
+    this.lantern(g, ox + 15, postH - 11, oz, 1.55);
 
     this.root.add(g);
     this.occlusionFader.addBox(g, obs, postH + 14);
@@ -1933,45 +1436,29 @@ export class TreehouseScene3D implements IArenaScene3D {
 
       // Cute wooden park trailhead end-post cap where the dashed boundary begins!
       this.addBox(g, 16, 14, 16, this.warmCabinMat, sideX, 49, openY, 2);
-      this.addBox(g, 19, 4.5, 19, this.shingleMat, sideX, 57, openY, 1);
+      this.addBox(g, 19, 4.5, 19, this.darkTimberMat, sideX, 57, openY, 1);
     }
 
     this.root.add(g);
   }
 
   /** Layered stylized pine & oak forest ring outside the park boundary for rich widescreen depth. */
-  private buildSurroundingForest(w: number, h: number): void {
+  private buildSurroundingForest(w: number, h: number, shadow: THREE.Texture): void {
     const g = new THREE.Group();
     const rand = mulberry32(5519);
 
+    // The distant canopy meshes don't cast real-time shadows. Draw their
+    // broad shade and the tighter shadow at the roots in one instanced pass.
+    const pads: THREE.Matrix4[] = [];
+    const shade = (x: number, z: number, scale: number) => {
+      pads.push(new THREE.Matrix4().makeScale(92 * scale, 1, 80 * scale).setPosition(x, .1, z));
+      pads.push(new THREE.Matrix4().makeScale(215 * scale, 1, 154 * scale)
+        .setPosition(x + 41 * scale, .1, z - 14 * scale));
+    };
     const addPineTree = (x: number, z: number, scale: number) => {
-      const tree = new THREE.Group();
-      tree.position.set(x, 0, z);
-      const trunkH = 42 * scale;
-      this.addMesh(
-        tree,
-        this.track(new THREE.CylinderGeometry(6 * scale, 9 * scale, trunkH, 7)),
-        this.barkMat,
-        0,
-        trunkH * 0.5,
-        0
-      );
-      const tiers = [
-        { y: trunkH + 22 * scale, r: 44 * scale, h: 58 * scale, mat: this.pineDarkMat },
-        { y: trunkH + 54 * scale, r: 34 * scale, h: 52 * scale, mat: this.foliageDeepMat },
-        { y: trunkH + 84 * scale, r: 23 * scale, h: 42 * scale, mat: this.foliageMidMat },
-      ];
-      for (const tier of tiers) {
-        this.addMesh(
-          tree,
-          this.track(new THREE.ConeGeometry(tier.r, tier.h, 9)),
-          tier.mat,
-          0,
-          tier.y,
-          0
-        );
-      }
-      g.add(tree);
+      shade(x, z, scale);
+      const tree = this.assets.place(g, 'Pine', x, 0, z, scale, scale, scale);
+      tree.rotation.y = x * .4;
       this.swayNodes.push({
         obj: tree,
         baseRotX: 0,
@@ -1983,6 +1470,7 @@ export class TreehouseScene3D implements IArenaScene3D {
     };
 
     const addOakTree = (x: number, z: number, scale: number) => {
+      shade(x, z, scale);
       const tree = new THREE.Group();
       tree.position.set(x, 0, z);
       const trunkH = 62 * scale;
@@ -2002,14 +1490,7 @@ export class TreehouseScene3D implements IArenaScene3D {
         [4 * scale, trunkH + 44 * scale, -8 * scale, 28 * scale],
       ];
       blobs.forEach(([bx, by, bz, br], idx) => {
-        this.addMesh(
-          tree,
-          this.track(makeOrganicCanopyGeometry(br, x * 0.03 + idx * 5)),
-          mats[idx % mats.length],
-          bx,
-          by,
-          bz
-        );
+        this.crown(tree, mats[idx % mats.length], br, x * .03 + idx * 5, bx, by, bz, true);
       });
       g.add(tree);
       this.swayNodes.push({
@@ -2023,12 +1504,12 @@ export class TreehouseScene3D implements IArenaScene3D {
     };
 
     // North woodland backdrop ridge (well behind y = -110 so zero interference with treehouses!)
-    const northCols = Math.ceil((w + 700) / 145);
+    const northCols = Math.ceil((w + 700) / 116);
     for (let i = 0; i <= northCols; i++) {
       const tx = -350 + (i / northCols) * (w + 700) + (rand() - 0.5) * 40;
       const tz = -125 - rand() * 115;
-      const sc = 0.95 + rand() * 0.45;
-      if (i % 2 === 0) addPineTree(tx, tz, sc);
+      const sc = 0.92 + rand() * 0.72;
+      if (rand() < .48) addPineTree(tx, tz, sc);
       else addOakTree(tx, tz, sc);
     }
 
@@ -2049,18 +1530,20 @@ export class TreehouseScene3D implements IArenaScene3D {
       for (let b = 0; b < 4; b++) {
         const bx = side < 0 ? -96 - (b % 2) * 34 : w + 96 + (b % 2) * 34;
         const bz = 140 + b * (h * 0.22);
-        const bush = this.addMesh(
-          g,
-          this.track(makeOrganicCanopyGeometry(26 + (b % 2) * 8, bx + bz)),
-          b % 2 === 0 ? this.foliageMidMat : this.foliageBrightMat,
-          bx,
-          16,
-          bz
-        );
-        bush.scale.set(1.2, 0.78, 1.1);
+        const mat = b % 2 === 0 ? this.foliageMidMat : this.foliageBrightMat;
+        const bush = this.crown(g, mat, 26 + (b % 2) * 8, bx + bz, bx, 16, bz, true);
+        bush.scale.multiply(new THREE.Vector3(1.2, .78, 1.1));
+        shade(bx, bz, .78);
       }
     }
 
+    const shadeMesh = this.track(new THREE.InstancedMesh(
+      this.track(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)),
+      this.track(new THREE.MeshBasicMaterial({ map: shadow, transparent: true, depthWrite: false, opacity: .8 })),
+      pads.length,
+    ));
+    pads.forEach((matrix, i) => shadeMesh.setMatrixAt(i, matrix));
+    g.add(shadeMesh);
     this.root.add(g);
   }
 
@@ -2132,11 +1615,15 @@ export class TreehouseScene3D implements IArenaScene3D {
       bm.emissiveIntensity = glow;
     }
 
+    if (engine) this.effects?.update(engine, time);
     this.occlusionFader.update(engine);
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.effects?.dispose();
     this.occlusionFader.dispose();
+    this.assets.dispose();
     this.root.removeFromParent();
     for (const d of this.disposables) {
       d.dispose();
