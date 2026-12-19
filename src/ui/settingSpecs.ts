@@ -458,6 +458,14 @@ export const SETTING_SECTIONS: SettingSection[] = [
         unit: ' HP',
       },
       {
+        key: 'tomeHealPackInstant',
+        label: 'Healing Pack Pickup Instant Heal',
+        min: 0,
+        max: 100,
+        step: 5,
+        unit: ' HP',
+      },
+      {
         key: 'tomeHealPackDuration',
         label: 'Healing Pack Duration',
         min: 5,

@@ -27,7 +27,8 @@ import {
 } from './gamepadProfiles';
 import { PhoneControllerBridge } from './phoneBridge';
 import { PhoneFeedbackPayload } from './phoneProtocol';
-import { isWebHidSupported, SwitchWebHidBridge } from './switchWebHid';
+import { isWebHidSupported, SwitchBatteryInfo, SwitchWebHidBridge } from './switchWebHid';
+export type { SwitchBatteryInfo };
 
 export type RebindCapture =
   | { source: 'keyboard'; code: string }
@@ -48,6 +49,8 @@ export interface ConnectedGamepadInfo {
   isActive: boolean;
   /** True when the browser exposes a vibrationActuator for haptic identify. */
   canRumble: boolean;
+  /** Live battery info when connected over Switch WebHID (null for native Gamepad API). */
+  battery: SwitchBatteryInfo | null;
 }
 
 /** One controller's state as seen by menu navigation (direction already rotated for sideways Joy-Cons). */
@@ -85,6 +88,95 @@ export interface HardwareNoticeEvent {
 const STICK_DEADZONE = 0.26;
 const BUTTON_PRESS_THRESHOLD = 0.45;
 const ALL_PLAYER_IDS: readonly PlayerId[] = Array.from({ length: MAX_PLAYERS }, (_, i) => i);
+const SPLIT_DUAL_JOYCON_KEY = 'kitty_brawl_split_dual_joycon_v1';
+/** Virtual slot base for macOS combined Joy-Con (L/R) pairs split into single sideways Joy-Cons. */
+export const SPLIT_JOYCON_INDEX_BASE = 50;
+
+const EMPTY_BUTTON: GamepadButton = { pressed: false, touched: false, value: 0 };
+
+function cloneButton(btn: GamepadButton | undefined): GamepadButton {
+  if (!btn) return EMPTY_BUTTON;
+  return { pressed: btn.pressed, touched: btn.touched, value: btn.value };
+}
+
+/**
+ * Splits a macOS-merged dual Joy-Con (L/R) into two independent sideways single Joy-Con
+ * virtual Gamepad objects (L and R) so 1 pair = 2 players and 2 pairs = 4 players.
+ */
+function splitDualJoyConPad(src: Gamepad): [Gamepad, Gamepad] {
+  const lx = src.axes[0] ?? 0;
+  const ly = src.axes[1] ?? 0;
+  const rx = src.axes[2] ?? 0;
+  const ry = src.axes[3] ?? 0;
+
+  // Left Joy-Con held sideways (SL/SR rail on top, 90° CCW from upright):
+  //   Stick: (x', y') = (ly, -lx)
+  //   Face buttons: 0=◀(Bottom)=D-Left(14), 1=▼(Right)=D-Down(13), 2=▲(Left)=D-Up(12), 3=▶(Top)=D-Right(15)
+  const leftButtons: GamepadButton[] = Array.from({ length: 18 }, () => EMPTY_BUTTON);
+  leftButtons[0] = cloneButton(src.buttons[14]); // ◀ (Bottom / Dash / Back)
+  leftButtons[1] = cloneButton(src.buttons[13]); // ▼ (Right / Melee / Confirm)
+  leftButtons[2] = cloneButton(src.buttons[12]); // ▲ (Left / Spring / Aim)
+  leftButtons[3] = cloneButton(src.buttons[15]); // ▶ (Top / Jump / Skill)
+  leftButtons[4] = cloneButton(src.buttons[4]); // L (acts as left shoulder)
+  leftButtons[5] = cloneButton(src.buttons[6]); // ZL (acts as right shoulder in menus)
+  leftButtons[6] = cloneButton(src.buttons[6]); // ZL
+  leftButtons[7] = cloneButton(src.buttons[4]); // L
+  leftButtons[8] = cloneButton(src.buttons[8]); // − (Pause)
+  leftButtons[10] = cloneButton(src.buttons[10]); // Stick click
+  leftButtons[17] = cloneButton(src.buttons[17]); // Capture
+
+  const leftPad = {
+    id: `Joy-Con (L) (Split #${src.index + 1})`,
+    index: SPLIT_JOYCON_INDEX_BASE + src.index * 2,
+    connected: src.connected,
+    timestamp: src.timestamp,
+    mapping: 'standard' as GamepadMappingType,
+    axes: [ly, -lx, 0, 0],
+    buttons: leftButtons,
+    hapticActuators: [],
+    vibrationActuator: (src as Gamepad & { vibrationActuator?: unknown }).vibrationActuator,
+  } as unknown as Gamepad;
+
+  // Right Joy-Con held sideways (SL/SR rail on top, 90° CW from upright):
+  //   Stick: (x', y') = (-ry, rx)
+  //   Face buttons: 0=A(Bottom)=East(1), 1=X(Right)=North(3), 2=B(Left)=South(0), 3=Y(Top)=West(2)
+  const rightButtons: GamepadButton[] = Array.from({ length: 18 }, () => EMPTY_BUTTON);
+  rightButtons[0] = cloneButton(src.buttons[1]); // A (Bottom / Dash / Menu Confirm)
+  rightButtons[1] = cloneButton(src.buttons[3]); // X (Right / Melee / Menu +CPU)
+  rightButtons[2] = cloneButton(src.buttons[0]); // B (Left / Spring / Menu Back)
+  rightButtons[3] = cloneButton(src.buttons[2]); // Y (Top / Jump / Menu -CPU)
+  rightButtons[4] = cloneButton(src.buttons[7]); // ZR (acts as left shoulder in menus)
+  rightButtons[5] = cloneButton(src.buttons[5]); // R (acts as right shoulder)
+  rightButtons[6] = cloneButton(src.buttons[5]); // R
+  rightButtons[7] = cloneButton(src.buttons[7]); // ZR
+  rightButtons[9] = cloneButton(src.buttons[9]); // + (Pause)
+  rightButtons[11] = cloneButton(src.buttons[11]); // Stick click
+  rightButtons[16] = cloneButton(src.buttons[16]); // Home
+
+  const rightPad = {
+    id: `Joy-Con (R) (Split #${src.index + 1})`,
+    index: SPLIT_JOYCON_INDEX_BASE + src.index * 2 + 1,
+    connected: src.connected,
+    timestamp: src.timestamp,
+    mapping: 'standard' as GamepadMappingType,
+    axes: [-ry, rx, 0, 0],
+    buttons: rightButtons,
+    hapticActuators: [],
+    vibrationActuator: (src as Gamepad & { vibrationActuator?: unknown }).vibrationActuator,
+  } as unknown as Gamepad;
+
+  return [leftPad, rightPad];
+}
+
+function loadSplitDualJoyCon(): boolean {
+  try {
+    const saved = localStorage.getItem(SPLIT_DUAL_JOYCON_KEY);
+    if (saved === '0') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
 
 export function formatKeyCode(code: string): string {
   if (code.startsWith('Key')) return code.slice(3);
@@ -151,7 +243,7 @@ function extractVidPid(id: string): string | null {
 function normalizePadName(id: string): string {
   return id
     .replace(/^[0-9a-f]{4}[-:][0-9a-f]{4}[-:\s]*/i, '')
-    .replace(/\((standard gamepad|extended gamepad|webhid)[^)]*\)/gi, '')
+    .replace(/\((standard gamepad|extended gamepad|webhid|split)[^)]*\)/gi, '')
     .replace(/\((vendor:|product:)[^)]*\)/gi, '')
     .replace(/\b(standard gamepad|extended gamepad)\b/gi, '')
     .replace(/\s+/g, ' ')
@@ -181,7 +273,7 @@ function isSamePhysicalGamepad(nativePad: Gamepad, hidPad: Gamepad): boolean {
   if (nVp === '057e:2009' && hVp === '057e:2009') {
     return OFFICIAL_PRO_NAMES.has(nName) && OFFICIAL_PRO_NAMES.has(hName);
   }
-  if ((hKind === 'joycon-l' || hKind === 'joycon-r') && nVp && nVp === hVp) {
+  if (hKind === 'joycon-l' || hKind === 'joycon-r') {
     return true;
   }
   return false;
@@ -216,10 +308,12 @@ export class InputManager {
   private changeListeners = new Set<() => void>();
   private hardwareListeners = new Set<(ev: HardwareNoticeEvent) => void>();
   private readonly webHid = new SwitchWebHidBridge();
-  private readonly phoneBridge = new PhoneControllerBridge();
+  private readonly phoneBridge: PhoneControllerBridge;
   /** How many player slots are currently active (1..10); synced from lobby/engine. */
   private activeSlotCount = 2;
   private gamepadRouter: (() => void) | null = null;
+  /** When true, splits macOS-merged Joy-Con (L/R) pairs into 2 independent sideways single Joy-Cons. */
+  private splitDualJoyCon = loadSplitDualJoyCon();
 
   /**
    * Optional hook for camera/gesture input provider.
@@ -233,7 +327,8 @@ export class InputManager {
 
   public inputBlocked = false;
 
-  constructor() {
+  constructor(opts?: { enablePhoneBridge?: boolean }) {
+    this.phoneBridge = new PhoneControllerBridge(opts?.enablePhoneBridge ?? true);
     this.bundle = loadInputBundle();
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -291,6 +386,22 @@ export class InputManager {
     return isWebHidSupported();
   }
 
+  public getSplitDualJoyCon(): boolean {
+    return this.splitDualJoyCon;
+  }
+
+  public setSplitDualJoyCon(enabled: boolean): void {
+    if (this.splitDualJoyCon === enabled) return;
+    this.splitDualJoyCon = enabled;
+    try {
+      localStorage.setItem(SPLIT_DUAL_JOYCON_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    this.compactConnectedGamepads();
+    this.emitChange();
+  }
+
   /**
    * Opens the browser's WebHID Bluetooth/USB picker to connect Nintendo Switch or
    * third-party Switch controllers (like Lic Pro Controller) that macOS/Gamepad API hide.
@@ -325,12 +436,12 @@ export class InputManager {
     for (const fn of this.hardwareListeners) fn(ev);
   }
 
-  private onGamepadConnected = (e: GamepadEvent): void => {
-    this.handlePadConnected(e.gamepad);
+  private onGamepadConnected = (_e: GamepadEvent): void => {
+    this.syncKnownPads(this.rawGamepads());
   };
 
-  private onGamepadDisconnected = (e: GamepadEvent): void => {
-    this.handlePadDisconnected(e.gamepad.index, e.gamepad);
+  private onGamepadDisconnected = (_e: GamepadEvent): void => {
+    this.syncKnownPads(this.rawGamepads());
   };
 
   private handlePadConnected(gp: Gamepad): void {
@@ -542,36 +653,66 @@ export class InputManager {
       if (gp && gp.connected) nativePads.push(gp);
     }
 
-    const hidPads = this.webHid.getVirtualGamepads().filter((vgp) => vgp.connected);
-    const hasHidJoyConL = hidPads.some((p) => detectGamepadKind(p) === 'joycon-l');
-    const hasHidJoyConR = hidPads.some((p) => detectGamepadKind(p) === 'joycon-r');
-
-    // On macOS, paired Joy-Con (L+R) can appear as 1 combined native pad AND 2 WebHID pads.
-    // When both L & R are opened via WebHID, drop the combined native grip so 2 Joy-Cons = 2 players.
-    const filteredNative =
-      hasHidJoyConL && hasHidJoyConR
-        ? nativePads.filter((gp) => detectGamepadKind(gp) !== 'joycon-dual')
-        : nativePads;
-    const hasNativeDualJoyCon = filteredNative.some(
-      (gp) => detectGamepadKind(gp) === 'joycon-dual'
-    );
-
-    const out: Gamepad[] = [...filteredNative];
-    const consumedNative = new Set<number>();
-
-    for (const vgp of hidPads) {
-      const hKind = detectGamepadKind(vgp);
-      if (hasNativeDualJoyCon && (hKind === 'joycon-l' || hKind === 'joycon-r')) {
-        continue;
+    // Chrome on macOS can expose the exact same Bluetooth Joy-Con(s) twice: once via
+    // Chromium's HID NintendoDataFetcher (with "Vendor: 057e Product: 200e/2006/2007") and
+    // again via Apple's GCController (without Vendor/Product, e.g. "Joy-Con (L/R)").
+    // When VID:PID-tagged entries exist for a Joy-Con kind, drop the untagged duplicates.
+    const vidPidJoyConKinds = new Set<GamepadKind>();
+    for (const gp of nativePads) {
+      const kind = detectGamepadKind(gp);
+      if (
+        (kind === 'joycon-dual' || kind === 'joycon-l' || kind === 'joycon-r') &&
+        extractVidPid(gp.id) !== null
+      ) {
+        vidPidJoyConKinds.add(kind);
       }
-      const matchIdx = filteredNative.findIndex(
+    }
+    const dedupedNative = nativePads.filter((gp) => {
+      const kind = detectGamepadKind(gp);
+      if (vidPidJoyConKinds.has(kind) && extractVidPid(gp.id) === null) {
+        return false;
+      }
+      return true;
+    });
+
+    const hidPads = this.webHid.getVirtualGamepads().filter((vgp) => vgp.connected);
+    const hasAnyHidJoyCon = hidPads.some((p) => {
+      const k = detectGamepadKind(p);
+      return k === 'joycon-l' || k === 'joycon-r';
+    });
+
+    // When splitDualJoyCon is OFF and any Joy-Con is opened via WebHID, drop native combined grips.
+    // When splitDualJoyCon is ON, we expand native dual grips into [L, R] first so each WebHID
+    // Joy-Con cleanly upgrades its matching single half without dropping other unpaired Joy-Cons.
+    const filteredNative =
+      !this.splitDualJoyCon && hasAnyHidJoyCon
+        ? dedupedNative.filter((gp) => detectGamepadKind(gp) !== 'joycon-dual')
+        : dedupedNative;
+
+    // Split macOS-merged Joy-Con (L/R) into two independent sideways single Joy-Cons (L & R)
+    // so 1 Bluetooth pair = 2 players and 2 pairs = 4 players with zero extra drivers.
+    const expandedNative: Gamepad[] = [];
+    for (const gp of filteredNative) {
+      if (this.splitDualJoyCon && detectGamepadKind(gp) === 'joycon-dual') {
+        const [leftPad, rightPad] = splitDualJoyConPad(gp);
+        expandedNative.push(leftPad, rightPad);
+      } else {
+        expandedNative.push(gp);
+      }
+    }
+
+    // Prefer explicitly paired WebHID controllers over duplicate native entries.
+    const consumedNative = new Set<number>();
+    const out: Gamepad[] = [];
+    for (const vgp of hidPads) {
+      const matchIdx = expandedNative.findIndex(
         (ngp, idx) => !consumedNative.has(idx) && isSamePhysicalGamepad(ngp, vgp)
       );
-      if (matchIdx >= 0) {
-        consumedNative.add(matchIdx);
-        continue;
-      }
+      if (matchIdx >= 0) consumedNative.add(matchIdx);
       out.push(vgp);
+    }
+    for (let idx = 0; idx < expandedNative.length; idx++) {
+      if (!consumedNative.has(idx)) out.push(expandedNative[idx]);
     }
 
     for (const pgp of this.phoneBridge.getVirtualGamepads()) {
@@ -747,9 +888,15 @@ export class InputManager {
 
   private applyDeviceDirect(playerId: PlayerId, device: InputDeviceSelection): void {
     const p = this.bundle.players[playerId];
+    const prevDevice = p.device;
     p.device = device;
     if (device.kind === 'gamepad') {
       p.gamepad.gamepadIndex = device.gamepadIndex;
+      // Clear any previous controller's manual stick rotation when switching to a different gamepad
+      if (prevDevice.kind !== 'gamepad' || prevDevice.gamepadIndex !== device.gamepadIndex) {
+        p.gamepad.stickRotationMode = 'auto';
+        p.gamepad.stickRotationRad = 0;
+      }
     } else if (device.kind === 'keyboard') {
       p.gamepad.gamepadIndex = null;
       p.keyboard = { ...this.bundle.keyboardPresets[device.preset] };
@@ -1020,6 +1167,7 @@ export class InputManager {
         stick,
         isActive,
         canRumble,
+        battery: this.webHid.getBatteryForIndex(gp.index),
       };
     });
   }
@@ -1029,6 +1177,8 @@ export class InputManager {
     playerId: PlayerId,
     profile: GamepadProfile
   ): number {
+    // Manual sideways grip rotation only applies to single Joy-Cons — never rotate two-hand Pro/Xbox/PS/Phone pads
+    if (!profile.isSingleJoyCon) return profile.autoStickRotationRad;
     const gpBind = this.bundle.players[playerId].gamepad;
     return gpBind.stickRotationMode === 'manual'
       ? gpBind.stickRotationRad
@@ -1051,7 +1201,34 @@ export class InputManager {
   }
 
   /**
-   * Reads primary analog stick (axes 0,1) or POV hat switch (axis 9 on raw HID Joy-Cons / Switch Pro).
+   * Reads a D-Pad button cluster (standard 12..15) as an analog-capable 2D vector.
+   * Preserves smooth analog values from macOS GCMicroGamepad.dpad (single Joy-Con)
+   * while working identically for digital 0/1 D-Pads.
+   */
+  private readDpadButtons(
+    gp: Gamepad,
+    upIdx: number | null,
+    downIdx: number | null,
+    leftIdx: number | null,
+    rightIdx: number | null
+  ): Vec2 {
+    const btnVal = (idx: number | null): number => {
+      if (idx === null || idx < 0 || idx >= gp.buttons.length) return 0;
+      const b = gp.buttons[idx];
+      if (!b) return 0;
+      if (typeof b.value === 'number' && b.value > 0) return Math.min(1, b.value);
+      return b.pressed ? 1 : 0;
+    };
+    const dx = btnVal(rightIdx) - btnVal(leftIdx);
+    const dy = btnVal(downIdx) - btnVal(upIdx);
+    if (dx === 0 && dy === 0) return { x: 0, y: 0 };
+    return applyRadialDeadzone({ x: dx, y: dy });
+  }
+
+  /**
+   * Reads primary analog stick (axes 0,1), secondary stick (axes 2,3 on single Joy-Con),
+   * POV hat switch (axis 9 on raw HID Joy-Cons / Switch Pro), or standard D-Pad (buttons 12..15
+   * used by macOS GCMicroGamepad for single Joy-Con sticks).
    */
   private readRawStick(gp: Gamepad, profile: GamepadProfile): Vec2 {
     const ax = gp.axes[0] ?? 0;
@@ -1060,16 +1237,26 @@ export class InputManager {
       return { x: ax, y: ay };
     }
 
+    if (profile.isSingleJoyCon && gp.axes.length >= 4) {
+      const rx = gp.axes[2] ?? 0;
+      const ry = gp.axes[3] ?? 0;
+      if (Math.hypot(rx, ry) >= STICK_DEADZONE) {
+        return { x: rx, y: ry };
+      }
+    }
+
     // Fallback to POV hat switch (axis 9) used by raw HID Bluetooth Joy-Cons & Switch Pro D-Pad
     if (gp.axes.length >= 10) {
       const hat = decodeHidHatSwitch(gp.axes[9]);
       if (hat) return hat;
     }
 
-    // Some single Joy-Con drivers expose the stick on axes[0,1] even when slightly below threshold
-    if (profile.isSingleJoyCon) {
-      return { x: ax, y: ay };
+    // Standard-mapped single Joy-Cons on macOS (GCMicroGamepad) expose the stick on D-Pad 12..15
+    if (!profile.isSingleJoyCon || profile.isStandardMapping) {
+      const dpad = this.readDpadButtons(gp, 12, 13, 14, 15);
+      if (Math.hypot(dpad.x, dpad.y) > 0.01) return dpad;
     }
+
     return { x: ax, y: ay };
   }
 
@@ -1079,7 +1266,7 @@ export class InputManager {
     gpBind: GamepadBindings
   ): Vec2 {
     const rotRad =
-      gpBind.stickRotationMode === 'manual'
+      profile.isSingleJoyCon && gpBind.stickRotationMode === 'manual'
         ? gpBind.stickRotationRad
         : profile.autoStickRotationRad;
 
@@ -1091,27 +1278,43 @@ export class InputManager {
       return rotateVec2(analog, rotRad);
     }
 
-    // 2. POV hat switch (axis 9) — primary stick on raw HID Joy-Con, or D-pad on raw HID Pro Controller
-    if (gp.axes.length >= 10) {
-      const hat = decodeHidHatSwitch(gp.axes[9]);
-      if (hat) {
-        return profile.isSingleJoyCon ? rotateVec2(hat, rotRad) : hat;
+    // 1b. Single Joy-Con fallback: some drivers report Joy-Con (R)'s stick on axes 2,3
+    if (profile.isSingleJoyCon && gp.axes.length >= 4) {
+      const rx = gp.axes[2] ?? 0;
+      const ry = gp.axes[3] ?? 0;
+      const secondary = applyRadialDeadzone({ x: rx, y: ry });
+      if (Math.hypot(secondary.x, secondary.y) > 0.01) {
+        return rotateVec2(secondary, rotRad);
       }
     }
 
-    // 3. D-Pad buttons (12..15 on standard controllers).
+    // 2. POV hat switch (axis 9) — primary stick on raw HID Joy-Con (0x3F), or D-pad on raw HID Pro.
+    // Note: Switch 0x3F firmware already reports the hat switch in sideways orientation, so only
+    // apply manual rotation if the user explicitly overrides grip rotation.
+    if (gp.axes.length >= 10) {
+      const hat = decodeHidHatSwitch(gp.axes[9]);
+      if (hat) {
+        return profile.isSingleJoyCon && gpBind.stickRotationMode === 'manual'
+          ? rotateVec2(hat, gpBind.stickRotationRad)
+          : hat;
+      }
+    }
+
+    // 3. D-Pad buttons (12..15 on standard controllers, including macOS GCMicroGamepad single Joy-Cons).
     // IMPORTANT: On raw HID single Joy-Con (L/R), buttons 12..15 are Home/Capture/L/ZL/R/ZR — NOT a D-Pad!
     const allowDpadButtons = !profile.isSingleJoyCon || profile.isStandardMapping;
-    if (allowDpadButtons && !profile.isSingleJoyCon) {
-      let dx = 0;
-      let dy = 0;
-      if (gpBind.dpadLeft !== null && this.isButtonPressed(gp.buttons[gpBind.dpadLeft])) dx -= 1;
-      if (gpBind.dpadRight !== null && this.isButtonPressed(gp.buttons[gpBind.dpadRight])) dx += 1;
-      if (gpBind.dpadUp !== null && this.isButtonPressed(gp.buttons[gpBind.dpadUp])) dy -= 1;
-      if (gpBind.dpadDown !== null && this.isButtonPressed(gp.buttons[gpBind.dpadDown])) dy += 1;
-      if (dx !== 0 || dy !== 0) {
-        const len = Math.hypot(dx, dy);
-        return { x: dx / len, y: dy / len };
+    if (allowDpadButtons) {
+      const dpad = this.readDpadButtons(
+        gp,
+        gpBind.dpadUp,
+        gpBind.dpadDown,
+        gpBind.dpadLeft,
+        gpBind.dpadRight
+      );
+      if (Math.hypot(dpad.x, dpad.y) > 0.01) {
+        return profile.isSingleJoyCon && gpBind.stickRotationMode === 'manual'
+          ? rotateVec2(dpad, gpBind.stickRotationRad)
+          : dpad;
       }
     }
 

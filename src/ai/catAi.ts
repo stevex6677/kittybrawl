@@ -61,6 +61,7 @@ import {
   clampToArena,
   findArenaPath,
   hasClearCombatLOS,
+  hasClearProjectileLOS,
   shouldJumpAlongDirection,
 } from './nav';
 
@@ -2651,7 +2652,7 @@ export class CatAiBrain {
     if (
       dOpp > engine.config.meleeRange * 0.95 &&
       dOpp <= maxSpringDist &&
-      hasClearCombatLOS(engine.arena, me.pos, opp.pos)
+      hasClearProjectileLOS(engine.arena, me.pos, opp.pos, me.z, opp.z)
     ) {
       const travelTime = dOpp / Math.max(150, engine.config.dartSpeed * (me.bath ? BATH.jetSpeedScale : 1));
       const lead = oppFrozen ? 0 : Math.min(0.45, travelTime * prof.leadFactor);
@@ -2683,7 +2684,7 @@ export class CatAiBrain {
       if (dist(opp.pos, bomb.pos) > blastR + opp.radius * 0.5) continue;
       if (dist(me.pos, bomb.pos) < blastR + me.radius + 26) continue;
       if (dist(me.pos, bomb.pos) > maxRange) continue;
-      if (!hasClearCombatLOS(engine.arena, me.pos, bomb.pos)) continue;
+      if (!hasClearProjectileLOS(engine.arena, me.pos, bomb.pos, me.z, 0)) continue;
       return bomb;
     }
     return null;

@@ -318,9 +318,11 @@ export interface GameConfig {
   tomeZoomiesBonusPct: number;
   /** Maximum total HP stored in a Healing Pack Meowgic Tome (default 50) */
   tomeHealPackAmount: number;
+  /** Instant HP restored immediately upon picking up a Healing Pack, deducted from tomeHealPackAmount (default 20) */
+  tomeHealPackInstant: number;
   /** Lifetime (seconds) of a carried Healing Pack before unused reserve expires (default 40) */
   tomeHealPackDuration: number;
-  /** HP restored per second while the cat licks itself using a Healing Pack (default 9) */
+  /** HP restored per second while the cat licks itself using a Healing Pack (default 15) */
   tomeHealRate: number;
   /** Number of free oversized explosive Mega Shots granted by a Mega Shot pickup (default 3) */
   tomeMegaShotCharges: number;

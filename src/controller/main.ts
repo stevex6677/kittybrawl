@@ -52,7 +52,6 @@ const hpWrapEl = document.getElementById('pad-hp-wrap') as HTMLElement;
 const hpFillEl = document.getElementById('pad-hp-fill') as HTMLElement;
 const netDotEl = document.getElementById('pad-net-dot') as HTMLElement;
 const pingEl = document.getElementById('pad-ping') as HTMLElement;
-const rotateHintEl = document.getElementById('pad-rotate-hint') as HTMLElement;
 const overlayEl = document.getElementById('pad-overlay') as HTMLElement;
 const overlayTitleEl = document.getElementById('pad-overlay-title') as HTMLElement;
 const overlaySubEl = document.getElementById('pad-overlay-sub') as HTMLElement;
@@ -501,69 +500,131 @@ window.setInterval(() => {
 }, PHONE_PING_INTERVAL_MS);
 
 // ---------------------------------------------------------------------------
-// Floating Virtual Joystick (multi-touch pointer tracking)
+// Forced-landscape coordinate mapping (when viewport is portrait, .pad-app is
+// rotated +90deg clockwise so the gamepad is always landscape)
+// ---------------------------------------------------------------------------
+let isForcedLandscape = false;
+
+function toLocalPoint(el: HTMLElement, clientX: number, clientY: number): { x: number; y: number } {
+  const rect = el.getBoundingClientRect();
+  if (isForcedLandscape) {
+    return {
+      x: clientY - rect.top,
+      y: rect.right - clientX,
+    };
+  }
+  return {
+    x: clientX - rect.left,
+    y: clientY - rect.top,
+  };
+}
+
+function toLocalDelta(dx: number, dy: number): { dx: number; dy: number } {
+  if (isForcedLandscape) {
+    return { dx: dy, dy: -dx };
+  }
+  return { dx, dy };
+}
+
+// ---------------------------------------------------------------------------
+// Floating Virtual Joystick (follow-origin multi-touch pointer tracking)
 // ---------------------------------------------------------------------------
 let stickPointerId: number | null = null;
 let stickOriginX = 0;
 let stickOriginY = 0;
-const STICK_MAX_RADIUS = 56;
+const DEFAULT_STICK_TRAVEL_PX = 56;
+const STICK_DEADZONE = 0.08;
+const STICK_FULL_TILT_RATIO = 0.8;
+let activeStickMaxRadius = DEFAULT_STICK_TRAVEL_PX;
 
 function resetStickVisual(): void {
   stickBaseEl.classList.remove('active');
-  stickBaseEl.style.left = '50%';
-  stickBaseEl.style.top = '52%';
+  stickBaseEl.style.left = '';
+  stickBaseEl.style.top = '';
   stickKnobEl.style.transform = 'translate3d(0, 0, 0)';
 }
 
-function updateStickFromPointer(clientX: number, clientY: number): void {
-  const dx = clientX - stickOriginX;
-  const dy = clientY - stickOriginY;
-  const dist = Math.hypot(dx, dy);
-  const clamped = Math.min(STICK_MAX_RADIUS, dist);
+function clampStickOrigin(x: number, y: number): { x: number; y: number } {
+  const zoneW = stickZoneEl.clientWidth || 1;
+  const zoneH = stickZoneEl.clientHeight || 1;
+  const minX = Math.min(12, zoneW / 2);
+  const maxX = Math.max(minX, zoneW - 24);
+  const minY = Math.min(24, zoneH / 2);
+  const maxY = Math.max(minY, zoneH - 12);
+  return {
+    x: Math.max(minX, Math.min(maxX, x)),
+    y: Math.max(minY, Math.min(maxY, y)),
+  };
+}
+
+function updateStickFromLocal(localX: number, localY: number): void {
+  const maxR = activeStickMaxRadius;
+  let dx = localX - stickOriginX;
+  let dy = localY - stickOriginY;
+  let dist = Math.hypot(dx, dy);
+
+  // Follow-origin: pull the joystick center along behind the thumb once it drags
+  // past max travel so reversing direction is always immediate instead of sluggish.
+  if (dist > maxR) {
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const nextOrigin = clampStickOrigin(localX - ux * maxR, localY - uy * maxR);
+    stickOriginX = nextOrigin.x;
+    stickOriginY = nextOrigin.y;
+    stickBaseEl.style.left = `${stickOriginX.toFixed(1)}px`;
+    stickBaseEl.style.top = `${stickOriginY.toFixed(1)}px`;
+    dx = localX - stickOriginX;
+    dy = localY - stickOriginY;
+    dist = Math.hypot(dx, dy);
+  }
+
+  const clamped = Math.min(maxR, dist);
   const nx = dist > 1 ? (dx / dist) * clamped : 0;
   const ny = dist > 1 ? (dy / dist) * clamped : 0;
 
   stickKnobEl.style.transform = `translate3d(${nx.toFixed(1)}px, ${ny.toFixed(1)}px, 0)`;
 
-  const normX = nx / STICK_MAX_RADIUS;
-  const normY = ny / STICK_MAX_RADIUS;
-  // Light inner deadzone to avoid jitter while resting thumb
-  const mag = Math.hypot(normX, normY);
-  if (mag < 0.08) {
+  const rawMag = dist / maxR;
+  // Light inner deadzone to avoid jitter; reach full 1.0 speed at 80% travel so
+  // eyes-free thumb drift doesn't unintentionally slow down movement.
+  if (rawMag <= STICK_DEADZONE || dist <= 1) {
     stickX = 0;
     stickY = 0;
   } else {
-    stickX = normX;
-    stickY = normY;
+    const scaledMag = Math.min(
+      1,
+      (rawMag - STICK_DEADZONE) / (STICK_FULL_TILT_RATIO - STICK_DEADZONE)
+    );
+    stickX = (dx / dist) * scaledMag;
+    stickY = (dy / dist) * scaledMag;
   }
   sendState(false);
 }
 
 stickZoneEl.addEventListener('pointerdown', (e) => {
-  if (stickPointerId !== null) return;
+  if (layoutEditing || stickPointerId !== null) return;
   e.preventDefault();
   void requestWakeLock();
   stickPointerId = e.pointerId;
   stickZoneEl.setPointerCapture(e.pointerId);
 
-  const rect = stickZoneEl.getBoundingClientRect();
-  // Anchor floating joystick right where thumb touches (clamped inside safe bounds)
-  const pad = 76;
-  const relX = Math.max(pad, Math.min(rect.width - pad, e.clientX - rect.left));
-  const relY = Math.max(pad, Math.min(rect.height - pad, e.clientY - rect.top));
-  stickOriginX = rect.left + relX;
-  stickOriginY = rect.top + relY;
+  const pt = toLocalPoint(stickZoneEl, e.clientX, e.clientY);
+  // Anchor floating joystick right where thumb touches (avoiding accidental edge lurch)
+  const origin = clampStickOrigin(pt.x, pt.y);
+  stickOriginX = origin.x;
+  stickOriginY = origin.y;
 
-  stickBaseEl.style.left = `${relX}px`;
-  stickBaseEl.style.top = `${relY}px`;
+  stickBaseEl.style.left = `${origin.x.toFixed(1)}px`;
+  stickBaseEl.style.top = `${origin.y.toFixed(1)}px`;
   stickBaseEl.classList.add('active');
-  updateStickFromPointer(e.clientX, e.clientY);
+  updateStickFromLocal(pt.x, pt.y);
 });
 
 stickZoneEl.addEventListener('pointermove', (e) => {
   if (e.pointerId !== stickPointerId) return;
   e.preventDefault();
-  updateStickFromPointer(e.clientX, e.clientY);
+  const pt = toLocalPoint(stickZoneEl, e.clientX, e.clientY);
+  updateStickFromLocal(pt.x, pt.y);
 });
 
 function releaseStick(e: PointerEvent): void {
@@ -632,7 +693,7 @@ document.querySelectorAll<HTMLElement>('[data-bit]').forEach((el) => {
 bindButton(btnMenuEl, 'menu');
 
 // ---------------------------------------------------------------------------
-// Button layout: spacing / size / position, saved per phone
+// Controls layout: buttons (spacing / size / position) & stick (travel / position)
 // ---------------------------------------------------------------------------
 const LAYOUT_KEY = 'kitty_brawl_pad_layout_v1';
 const DEFAULT_DIST_PX = 86;
@@ -640,15 +701,23 @@ const MIN_DIST_PX = 58;
 const MAX_DIST_PX = 130;
 /** Radius of the biggest button (A) at scale 1 — used for overlap + edge clamping. */
 const MAX_BTN_RADIUS_PX = 46;
+const MIN_STICK_TRAVEL_PCT = 55;
+const MAX_STICK_TRAVEL_PCT = 160;
+const STICK_RING_PADDING_PX = 20;
 
 interface PadLayout {
   /** 0..100 slider value mapped onto MIN..MAX centre-to-button distance */
   spacing: number;
   /** Button size in percent (75..130) */
   size: number;
-  /** Cluster centre as a fraction of the buttons zone (0..1) */
+  /** Button cluster centre as a fraction of the buttons zone (0..1) */
   x: number;
   y: number;
+  /** Resting joystick centre as a fraction of the stick zone (0..1) */
+  stickX: number;
+  stickY: number;
+  /** Joystick travel radius in percent of DEFAULT_STICK_TRAVEL_PX (55..160) */
+  stickTravel: number;
 }
 
 const DEFAULT_LAYOUT: PadLayout = {
@@ -656,6 +725,9 @@ const DEFAULT_LAYOUT: PadLayout = {
   size: 100,
   x: 0.5,
   y: 0.5,
+  stickX: 0.34,
+  stickY: 0.64,
+  stickTravel: 100,
 };
 
 function clampNum(v: unknown, lo: number, hi: number, fallback: number): number {
@@ -671,22 +743,39 @@ function loadLayout(): PadLayout {
       size: clampNum(raw.size, 75, 130, DEFAULT_LAYOUT.size),
       x: clampNum(raw.x, 0, 1, DEFAULT_LAYOUT.x),
       y: clampNum(raw.y, 0, 1, DEFAULT_LAYOUT.y),
+      stickX: clampNum(raw.stickX, 0, 1, DEFAULT_LAYOUT.stickX),
+      stickY: clampNum(raw.stickY, 0, 1, DEFAULT_LAYOUT.stickY),
+      stickTravel: clampNum(
+        raw.stickTravel,
+        MIN_STICK_TRAVEL_PCT,
+        MAX_STICK_TRAVEL_PCT,
+        DEFAULT_LAYOUT.stickTravel
+      ),
     };
   } catch {
     return { ...DEFAULT_LAYOUT };
   }
 }
 
+type LayoutTab = 'buttons' | 'stick';
+
 let layout = loadLayout();
 let layoutEditing = false;
+let layoutTab: LayoutTab = 'buttons';
 
 const buttonsZoneEl = document.querySelector('.buttons-zone') as HTMLElement;
 const diamondEl = document.querySelector('.btn-diamond') as HTMLElement;
 const layoutPanelEl = document.getElementById('pad-layout-panel') as HTMLElement;
+const tabButtonsEl = document.getElementById('tab-layout-buttons') as HTMLButtonElement;
+const tabStickEl = document.getElementById('tab-layout-stick') as HTMLButtonElement;
+const paneButtonsEl = document.getElementById('layout-pane-buttons') as HTMLElement;
+const paneStickEl = document.getElementById('layout-pane-stick') as HTMLElement;
 const spacingInput = document.getElementById('layout-spacing') as HTMLInputElement;
 const sizeInput = document.getElementById('layout-size') as HTMLInputElement;
 const spacingVal = document.getElementById('layout-spacing-val') as HTMLOutputElement;
 const sizeVal = document.getElementById('layout-size-val') as HTMLOutputElement;
+const stickTravelInput = document.getElementById('layout-stick-travel') as HTMLInputElement;
+const stickTravelVal = document.getElementById('layout-stick-travel-val') as HTMLOutputElement;
 
 function layoutMetrics(l: PadLayout): { scale: number; dist: number; extent: number } {
   const scale = l.size / 100;
@@ -697,7 +786,13 @@ function layoutMetrics(l: PadLayout): { scale: number; dist: number; extent: num
   return { scale, dist, extent: dist + MAX_BTN_RADIUS_PX * scale + 6 };
 }
 
-/** Keep the whole cluster on-screen inside the buttons zone. */
+function stickMetrics(l: PadLayout): { travel: number; baseRadius: number; extent: number } {
+  const travel = DEFAULT_STICK_TRAVEL_PX * (l.stickTravel / 100);
+  const baseRadius = travel + STICK_RING_PADDING_PX;
+  return { travel, baseRadius, extent: baseRadius + 10 };
+}
+
+/** Keep the whole button cluster on-screen inside the buttons zone. */
 function clampedCentre(l: PadLayout): { x: number; y: number } {
   const { extent } = layoutMetrics(l);
   const w = buttonsZoneEl.clientWidth || 1;
@@ -705,6 +800,16 @@ function clampedCentre(l: PadLayout): { x: number; y: number } {
   const fit = (v: number, size: number) =>
     size <= extent * 2 ? 0.5 : Math.max(extent / size, Math.min(1 - extent / size, v));
   return { x: fit(l.x, w), y: fit(l.y, h) };
+}
+
+/** Keep the resting joystick on-screen inside the stick zone. */
+function clampedStickCentre(l: PadLayout): { x: number; y: number } {
+  const { extent } = stickMetrics(l);
+  const w = stickZoneEl.clientWidth || 1;
+  const h = stickZoneEl.clientHeight || 1;
+  const fit = (v: number, size: number) =>
+    size <= extent * 2 ? 0.5 : Math.max(extent / size, Math.min(1 - extent / size, v));
+  return { x: fit(l.stickX, w), y: fit(l.stickY, h) };
 }
 
 function applyLayout(): void {
@@ -718,19 +823,46 @@ function applyLayout(): void {
   sizeInput.value = String(layout.size);
   spacingVal.textContent = `${Math.round((dist / DEFAULT_DIST_PX) * 100)}%`;
   sizeVal.textContent = `${layout.size}%`;
+
+  const sm = stickMetrics(layout);
+  const sc = clampedStickCentre(layout);
+  activeStickMaxRadius = sm.travel;
+  stickZoneEl.style.setProperty('--stick-size', `${(sm.baseRadius * 2).toFixed(1)}px`);
+  stickZoneEl.style.setProperty('--stick-x', sc.x.toFixed(4));
+  stickZoneEl.style.setProperty('--stick-y', sc.y.toFixed(4));
+  stickTravelInput.value = String(layout.stickTravel);
+  stickTravelVal.textContent = `${layout.stickTravel}%`;
 }
 
 function saveLayout(): void {
   storageSet(LAYOUT_KEY, JSON.stringify(layout));
 }
 
+function setLayoutTab(tab: LayoutTab): void {
+  layoutTab = tab;
+  const isButtons = tab === 'buttons';
+  tabButtonsEl.classList.toggle('active', isButtons);
+  tabButtonsEl.setAttribute('aria-selected', String(isButtons));
+  tabStickEl.classList.toggle('active', !isButtons);
+  tabStickEl.setAttribute('aria-selected', String(!isButtons));
+  paneButtonsEl.hidden = !isButtons;
+  paneStickEl.hidden = isButtons;
+  appEl.classList.toggle('editing-buttons', layoutEditing && isButtons);
+  appEl.classList.toggle('editing-stick', layoutEditing && !isButtons);
+}
+
 function setLayoutEditing(on: boolean): void {
   layoutEditing = on;
   if (on) clearAllInputs();
   appEl.classList.toggle('layout-editing', on);
+  appEl.classList.toggle('editing-buttons', on && layoutTab === 'buttons');
+  appEl.classList.toggle('editing-stick', on && layoutTab === 'stick');
   layoutPanelEl.hidden = !on;
   if (!on) saveLayout();
 }
+
+tabButtonsEl.addEventListener('click', () => setLayoutTab('buttons'));
+tabStickEl.addEventListener('click', () => setLayoutTab('stick'));
 
 spacingInput.addEventListener('input', () => {
   layout.spacing = Number(spacingInput.value);
@@ -740,22 +872,35 @@ sizeInput.addEventListener('input', () => {
   layout.size = Number(sizeInput.value);
   applyLayout();
 });
+stickTravelInput.addEventListener('input', () => {
+  layout.stickTravel = Number(stickTravelInput.value);
+  applyLayout();
+});
 document.getElementById('btn-layout')!.addEventListener('click', () => setLayoutEditing(!layoutEditing));
 document.getElementById('btn-overlay-layout')!.addEventListener('click', () => setLayoutEditing(true));
 document.getElementById('layout-done')!.addEventListener('click', () => setLayoutEditing(false));
 document.getElementById('layout-reset')!.addEventListener('click', () => {
-  layout = { ...DEFAULT_LAYOUT };
+  if (layoutTab === 'buttons') {
+    layout.spacing = DEFAULT_LAYOUT.spacing;
+    layout.size = DEFAULT_LAYOUT.size;
+    layout.x = DEFAULT_LAYOUT.x;
+    layout.y = DEFAULT_LAYOUT.y;
+  } else {
+    layout.stickTravel = DEFAULT_LAYOUT.stickTravel;
+    layout.stickX = DEFAULT_LAYOUT.stickX;
+    layout.stickY = DEFAULT_LAYOUT.stickY;
+  }
   applyLayout();
 });
 
-// Drag-to-move: capture phase on the cluster so button handlers never see these touches
+// Drag-to-move (buttons cluster): capture phase so button handlers never see these touches
 let dragPointerId: number | null = null;
 let dragStart = { px: 0, py: 0, x: 0, y: 0 };
 
 diamondEl.addEventListener(
   'pointerdown',
   (e) => {
-    if (!layoutEditing) return;
+    if (!layoutEditing || layoutTab !== 'buttons') return;
     e.preventDefault();
     e.stopPropagation();
     if (dragPointerId !== null) return;
@@ -772,10 +917,11 @@ diamondEl.addEventListener(
 diamondEl.addEventListener('pointermove', (e) => {
   if (e.pointerId !== dragPointerId) return;
   e.preventDefault();
+  const { dx, dy } = toLocalDelta(e.clientX - dragStart.px, e.clientY - dragStart.py);
   const w = buttonsZoneEl.clientWidth || 1;
   const h = buttonsZoneEl.clientHeight || 1;
-  layout.x = Math.max(0, Math.min(1, dragStart.x + (e.clientX - dragStart.px) / w));
-  layout.y = Math.max(0, Math.min(1, dragStart.y + (e.clientY - dragStart.py) / h));
+  layout.x = Math.max(0, Math.min(1, dragStart.x + dx / w));
+  layout.y = Math.max(0, Math.min(1, dragStart.y + dy / h));
   // Store the clamped centre so "drag past the edge" doesn't leave hidden slack
   const c = clampedCentre(layout);
   layout.x = c.x;
@@ -792,9 +938,48 @@ diamondEl.addEventListener('pointerup', endDrag);
 diamondEl.addEventListener('pointercancel', endDrag);
 diamondEl.addEventListener('lostpointercapture', endDrag);
 
-// Re-clamp on rotation / fullscreen changes
-window.addEventListener('resize', applyLayout);
-applyLayout();
+// Drag-to-move (virtual joystick)
+let stickDragPointerId: number | null = null;
+let stickDragStart = { px: 0, py: 0, x: 0, y: 0 };
+
+stickBaseEl.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (!layoutEditing || layoutTab !== 'stick') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (stickDragPointerId !== null) return;
+    stickDragPointerId = e.pointerId;
+    stickBaseEl.setPointerCapture(e.pointerId);
+    stickBaseEl.classList.add('dragging');
+    const sc = clampedStickCentre(layout);
+    stickDragStart = { px: e.clientX, py: e.clientY, x: sc.x, y: sc.y };
+  },
+  { capture: true }
+);
+
+stickBaseEl.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== stickDragPointerId) return;
+  e.preventDefault();
+  const { dx, dy } = toLocalDelta(e.clientX - stickDragStart.px, e.clientY - stickDragStart.py);
+  const w = stickZoneEl.clientWidth || 1;
+  const h = stickZoneEl.clientHeight || 1;
+  layout.stickX = Math.max(0, Math.min(1, stickDragStart.x + dx / w));
+  layout.stickY = Math.max(0, Math.min(1, stickDragStart.y + dy / h));
+  const sc = clampedStickCentre(layout);
+  layout.stickX = sc.x;
+  layout.stickY = sc.y;
+  applyLayout();
+});
+
+function endStickDrag(e: PointerEvent): void {
+  if (e.pointerId !== stickDragPointerId) return;
+  stickDragPointerId = null;
+  stickBaseEl.classList.remove('dragging');
+}
+stickBaseEl.addEventListener('pointerup', endStickDrag);
+stickBaseEl.addEventListener('pointercancel', endStickDrag);
+stickBaseEl.addEventListener('lostpointercapture', endStickDrag);
 
 // ---------------------------------------------------------------------------
 // Fullscreen: Android / iPad use the Fullscreen API (auto-entered on first tap);
@@ -925,13 +1110,24 @@ btnRoomEl.addEventListener('click', () => {
   connect();
 });
 
-// Orientation hint
-function updateOrientationHint(): void {
-  rotateHintEl.hidden = window.innerWidth >= window.innerHeight;
+// Force landscape whenever the viewport is taller than wide (e.g. portrait orientation lock on iOS)
+function syncOrientation(): void {
+  const vpW = Math.round(window.visualViewport?.width ?? window.innerWidth);
+  const vpH = Math.round(window.visualViewport?.height ?? window.innerHeight);
+  document.documentElement.style.setProperty('--vp-w', `${vpW}px`);
+  document.documentElement.style.setProperty('--vp-h', `${vpH}px`);
+  const nextForced = vpH > vpW;
+  if (nextForced !== isForcedLandscape) {
+    isForcedLandscape = nextForced;
+    appEl.classList.toggle('force-landscape', isForcedLandscape);
+    clearAllInputs();
+  }
+  applyLayout();
 }
-updateOrientationHint();
-window.addEventListener('resize', updateOrientationHint);
-window.addEventListener('orientationchange', updateOrientationHint);
+syncOrientation();
+window.addEventListener('resize', syncOrientation);
+window.addEventListener('orientationchange', syncOrientation);
+window.visualViewport?.addEventListener('resize', syncOrientation);
 
 // Safety reset when phone locks screen or switches apps so cat never gets stuck moving
 function clearAllInputs(): void {

@@ -2297,6 +2297,39 @@ kbd {
   font-weight: 700;
 }
 
+.ctrl-battery-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  background: rgba(74, 222, 128, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.42);
+  color: #86efac;
+  font-variant-numeric: tabular-nums;
+}
+
+.ctrl-battery-pill[hidden] {
+  display: none;
+}
+
+.ctrl-battery-pill.mid {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+
+.ctrl-battery-pill.low {
+  background: rgba(251, 113, 133, 0.2);
+  border-color: rgba(251, 113, 133, 0.5);
+  color: #fda4af;
+}
+
+.ctrl-battery-pill.charging {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
 .ctrl-hw-empty {
   grid-column: 1 / -1;
   display: flex;

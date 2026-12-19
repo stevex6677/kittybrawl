@@ -125,6 +125,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   tomeBuffDuration: 10,
   tomeZoomiesBonusPct: 30,
   tomeHealPackAmount: 50,
+  tomeHealPackInstant: 20,
   tomeHealPackDuration: 40,
   tomeHealRate: 15,
   tomeMegaShotCharges: 3,
