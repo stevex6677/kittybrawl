@@ -2,176 +2,109 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { BACKYARD_WALL_FRACTION, WALL_THICKNESS } from '../arena';
 import { BACKYARD } from '../backyard';
+import type { GameEngine } from '../engine';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
-import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
+import { BackyardAssets } from './backyardAssets';
 import { OcclusionFader } from './occlusionFade';
-import type { GameEngine } from '../engine';
+import type { SceneState } from './prefs';
+import { freezeStaticHierarchy, type IArenaScene3D } from './sceneBase3d';
 
 // -----------------------------------------------------------------------------
-// Procedural High-Detail PBR Textures (Wood Grain, Bark, Foliage, Soil, Fabric, Stone)
+// High-Craft Procedural Accent Textures (Heartwood Rings, Gingham, Soil)
 // -----------------------------------------------------------------------------
 
-function makeWoodTexture(
-  baseHex: string,
-  darkHex: string,
-  lightHex: string,
-  seed: number,
-  planks = 4
-): THREE.CanvasTexture {
+function makeStumpTopTexture(): THREE.CanvasTexture {
   const S = 512;
   const c = document.createElement('canvas');
   c.width = S;
   c.height = S;
   const g = c.getContext('2d')!;
-  const rand = mulberry32(seed);
+  const rand = mulberry32(552);
+  const cx = S / 2;
+  const cy = S / 2;
 
-  g.fillStyle = baseHex;
+  const grad = g.createRadialGradient(cx - 8, cy - 6, 12, cx, cy, S * 0.5);
+  grad.addColorStop(0, '#c68a50');
+  grad.addColorStop(0.28, '#dda870');
+  grad.addColorStop(0.72, '#efd09e');
+  grad.addColorStop(0.88, '#cfa068');
+  grad.addColorStop(0.94, '#5f3c25');
+  grad.addColorStop(1, '#3c2315');
+  g.fillStyle = grad;
   g.fillRect(0, 0, S, S);
 
-  const plankH = S / planks;
-  for (let p = 0; p < planks; p++) {
-    const py = p * plankH;
-    // Slight per-plank tonal shift
-    g.fillStyle = p % 2 === 0 ? 'rgba(255,240,210,0.06)' : 'rgba(60,30,10,0.06)';
-    g.fillRect(0, py, S, plankH);
-
-    // Fine flowing wood grain fibers
-    for (let i = 0; i < 42; i++) {
-      const y = py + rand() * plankH;
-      g.strokeStyle = i % 3 === 0 ? lightHex : darkHex;
-      g.globalAlpha = 0.08 + rand() * 0.12;
-      g.lineWidth = 0.8 + rand() * 2.1;
-      g.beginPath();
-      g.moveTo(0, y);
-      const wave = (rand() - 0.5) * 14;
-      g.bezierCurveTo(S * 0.33, y + wave, S * 0.66, y - wave, S, y + (rand() - 0.5) * 6);
-      g.stroke();
-    }
-
-    // Occasional organic wood knot
-    if (rand() < 0.65) {
-      const kx = 64 + rand() * (S - 128);
-      const ky = py + plankH * (0.28 + rand() * 0.44);
-      g.globalAlpha = 0.28;
-      g.fillStyle = darkHex;
-      g.beginPath();
-      g.ellipse(kx, ky, 14 + rand() * 10, 5 + rand() * 4, (rand() - 0.5) * 0.3, 0, Math.PI * 2);
-      g.fill();
-      g.strokeStyle = darkHex;
-      g.lineWidth = 1.5;
-      g.beginPath();
-      g.ellipse(kx, ky, 22, 8, 0, 0, Math.PI * 2);
-      g.stroke();
-    }
-
-    // Crisp plank seam groove + warm top bevel highlight
-    g.globalAlpha = 0.42;
-    g.fillStyle = darkHex;
-    g.fillRect(0, py + plankH - 2.5, S, 2.5);
-    g.globalAlpha = 0.22;
-    g.fillStyle = lightHex;
-    g.fillRect(0, py, S, 1.5);
-  }
-  g.globalAlpha = 1;
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-function makeBarkTexture(): THREE.CanvasTexture {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(819);
-
-  g.fillStyle = '#5e3d28';
-  g.fillRect(0, 0, S, S);
-
-  // Deep vertical bark furrows & warm ridged plates
-  for (let i = 0; i < 160; i++) {
-    const x = rand() * S;
-    const w = 4 + rand() * 12;
-    g.fillStyle = i % 3 === 0 ? '#3c2416' : i % 3 === 1 ? '#755038' : '#4e3220';
-    g.globalAlpha = 0.45 + rand() * 0.35;
+  for (let r = 14; r < 228; r += 9 + Math.floor(rand() * 5)) {
     g.beginPath();
-    g.moveTo(x, 0);
-    g.bezierCurveTo(x + (rand() - 0.5) * 18, S * 0.33, x + (rand() - 0.5) * 18, S * 0.66, x + (rand() - 0.5) * 10, S);
-    g.lineTo(x + w, S);
-    g.lineTo(x + w, 0);
+    const wobbleAmp = 1.5 + (r / 220) * 4.2;
+    const wobbleFreq = 4 + Math.floor(rand() * 4);
+    const wobblePh = rand() * Math.PI * 2;
+    for (let s = 0; s <= 72; s++) {
+      const a = (s / 72) * Math.PI * 2;
+      const rad = r + Math.sin(a * wobbleFreq + wobblePh) * wobbleAmp;
+      const x = cx + Math.cos(a) * rad;
+      const y = cy + Math.sin(a) * rad;
+      if (s === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
     g.closePath();
-    g.fill();
+    g.strokeStyle = r < 110 ? 'rgba(104, 60, 28, 0.38)' : 'rgba(138, 88, 46, 0.28)';
+    g.lineWidth = r % 3 === 0 ? 2.6 : 1.5;
+    g.stroke();
   }
 
-  // Subtle lichen & moss speckles near bark crevices
-  for (let i = 0; i < 65; i++) {
-    g.fillStyle = i % 2 === 0 ? '#668847' : '#859c62';
-    g.globalAlpha = 0.22 + rand() * 0.22;
+  for (const [ang, len, lw] of [
+    [0.62, 165, 3.0],
+    [-1.45, 118, 2.2],
+    [2.75, 92, 1.8],
+    [1.82, 74, 1.5],
+  ] as const) {
     g.beginPath();
-    g.ellipse(rand() * S, rand() * S, 4 + rand() * 10, 2 + rand() * 6, rand() * Math.PI, 0, Math.PI * 2);
-    g.fill();
+    g.moveTo(cx, cy);
+    g.quadraticCurveTo(
+      cx + Math.cos(ang + 0.08) * len * 0.5,
+      cy + Math.sin(ang + 0.08) * len * 0.5,
+      cx + Math.cos(ang) * len,
+      cy + Math.sin(ang) * len
+    );
+    g.strokeStyle = 'rgba(72, 40, 18, 0.52)';
+    g.lineWidth = lw;
+    g.stroke();
   }
-  g.globalAlpha = 1;
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 4;
   return tex;
 }
 
-function makeFoliageTexture(lightHex: string, midHex: string, darkHex: string, seed: number): THREE.CanvasTexture {
+function makeGinghamTexture(): THREE.CanvasTexture {
   const S = 256;
   const c = document.createElement('canvas');
   c.width = S;
   c.height = S;
   const g = c.getContext('2d')!;
-  const rand = mulberry32(seed);
-
-  g.fillStyle = darkHex;
+  g.fillStyle = '#fbf1de';
   g.fillRect(0, 0, S, S);
-
-  // Hundreds of layered individual oval leaves creating authentic botanical depth
-  const colors = [darkHex, midHex, midHex, lightHex];
-  for (let i = 0; i < 420; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const rx = 5 + rand() * 8;
-    const ry = 3 + rand() * 4.5;
-    const ang = rand() * Math.PI * 2;
-    const col = colors[Math.floor(rand() * colors.length)];
-
-    g.save();
-    g.translate(x, y);
-    g.rotate(ang);
-    g.fillStyle = 'rgba(18, 42, 16, 0.28)';
-    g.beginPath();
-    g.ellipse(1.5, 2, rx, ry, 0, 0, Math.PI * 2);
-    g.fill();
-
-    g.fillStyle = col;
-    g.beginPath();
-    g.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    g.fill();
-
-    // Fine bright center leaf vein
-    g.strokeStyle = 'rgba(235, 255, 195, 0.25)';
-    g.lineWidth = 0.8;
-    g.beginPath();
-    g.moveTo(-rx * 0.6, 0);
-    g.lineTo(rx * 0.6, 0);
-    g.stroke();
-    g.restore();
+  g.fillStyle = '#c85a46';
+  g.globalAlpha = 0.44;
+  const step = 32;
+  for (let i = 0; i < S; i += step * 2) {
+    g.fillRect(i, 0, step, S);
+    g.fillRect(0, i, S, step);
   }
-
+  // Fine woven linen threads
+  g.globalAlpha = 0.09;
+  g.fillStyle = '#3b2416';
+  for (let i = 0; i < S; i += 4) {
+    g.fillRect(i, 0, 1, S);
+    g.fillRect(0, i, S, 1);
+  }
+  g.globalAlpha = 1;
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1.6, 2.4);
   tex.anisotropy = 4;
   return tex;
 }
@@ -184,25 +117,24 @@ function makeSoilTexture(): THREE.CanvasTexture {
   const g = c.getContext('2d')!;
   const rand = mulberry32(317);
 
-  g.fillStyle = '#4a3120';
+  g.fillStyle = '#5e3f2a';
   g.fillRect(0, 0, S, S);
 
-  // Subtle tilled garden soil rows
   for (let y = 0; y < S; y += 24) {
     const grad = g.createLinearGradient(0, y, 0, y + 24);
-    grad.addColorStop(0, 'rgba(30, 18, 10, 0.35)');
-    grad.addColorStop(0.5, 'rgba(110, 76, 48, 0.22)');
-    grad.addColorStop(1, 'rgba(30, 18, 10, 0.35)');
+    grad.addColorStop(0, 'rgba(34, 20, 11, 0.36)');
+    grad.addColorStop(0.5, 'rgba(128, 88, 56, 0.28)');
+    grad.addColorStop(1, 'rgba(34, 20, 11, 0.36)');
     g.fillStyle = grad;
     g.fillRect(0, y, S, 24);
   }
 
-  // Organic earth crumbs, mulch chips & tiny mineral pebbles
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 960; i++) {
     const x = rand() * S;
     const y = rand() * S;
-    const r = 1 + rand() * 3.2;
-    g.fillStyle = i % 5 === 0 ? '#785a40' : i % 9 === 0 ? '#9c8c78' : i % 2 === 0 ? '#362215' : '#5e412c';
+    const r = 1 + rand() * 3.0;
+    g.fillStyle =
+      i % 5 === 0 ? '#8c694a' : i % 11 === 0 ? '#ab9a84' : i % 2 === 0 ? '#422919' : '#735036';
     g.beginPath();
     g.arc(x, y, r, 0, Math.PI * 2);
     g.fill();
@@ -211,452 +143,192 @@ function makeSoilTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  return tex;
-}
-
-function makeGinghamTexture(baseHex: string, stripeHex: string): THREE.CanvasTexture {
-  const S = 256;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  g.fillStyle = baseHex;
-  g.fillRect(0, 0, S, S);
-  g.fillStyle = stripeHex;
-  g.globalAlpha = 0.45;
-  const step = 32;
-  for (let i = 0; i < S; i += step * 2) {
-    g.fillRect(i, 0, step, S);
-    g.fillRect(0, i, S, step);
-  }
-  // Fine woven linen thread texture
-  g.globalAlpha = 0.08;
-  g.fillStyle = '#3b2416';
-  for (let i = 0; i < S; i += 4) {
-    g.fillRect(i, 0, 1, S);
-    g.fillRect(0, i, S, 1);
-  }
-  g.globalAlpha = 1;
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 3);
-  return tex;
-}
-
-function makeStoneTexture(): THREE.CanvasTexture {
-  const S = 256;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(411);
-  g.fillStyle = '#d9ceb9';
-  g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 1200; i++) {
-    g.fillStyle = i % 3 === 0 ? '#c4b79f' : i % 3 === 1 ? '#ebe4d5' : '#afa38d';
-    g.globalAlpha = 0.25 + rand() * 0.25;
-    g.fillRect(rand() * S, rand() * S, 2 + rand() * 6, 2 + rand() * 5);
-  }
-  g.globalAlpha = 1;
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  return tex;
-}
-
-function makeStumpTopTexture(): THREE.CanvasTexture {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(552);
-  const cx = S / 2;
-  const cy = S / 2;
-
-  // Rich radial heartwood -> sapwood -> thick bark rim gradient
-  const grad = g.createRadialGradient(cx - 10, cy - 8, 12, cx, cy, S * 0.5);
-  grad.addColorStop(0, '#c68d55');
-  grad.addColorStop(0.28, '#dba770');
-  grad.addColorStop(0.72, '#ecc592');
-  grad.addColorStop(0.88, '#d4a36c');
-  grad.addColorStop(0.93, '#633f28');
-  grad.addColorStop(1, '#3f2617');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, S, S);
-
-  // Organic wavy tree growth rings
-  for (let r = 14; r < 224; r += 9 + Math.floor(rand() * 5)) {
-    g.beginPath();
-    const wobbleAmp = 1.5 + (r / 220) * 4.5;
-    const wobbleFreq = 4 + Math.floor(rand() * 4);
-    const wobblePh = rand() * Math.PI * 2;
-    for (let s = 0; s <= 72; s++) {
-      const a = (s / 72) * Math.PI * 2;
-      const rad = r + Math.sin(a * wobbleFreq + wobblePh) * wobbleAmp;
-      const x = cx + Math.cos(a) * rad;
-      const y = cy + Math.sin(a) * rad;
-      if (s === 0) g.moveTo(x, y);
-      else g.lineTo(x, y);
-    }
-    g.closePath();
-    g.strokeStyle = r < 110 ? 'rgba(112, 66, 34, 0.36)' : 'rgba(148, 96, 52, 0.25)';
-    g.lineWidth = r % 3 === 0 ? 2.8 : 1.6;
-    g.stroke();
-  }
-
-  // Fine radial drying cracks from pith outward
-  for (const [ang, len, lw] of [
-    [0.62, 165, 3.2],
-    [-1.45, 118, 2.2],
-    [2.75, 92, 1.8],
-  ] as const) {
-    g.beginPath();
-    g.moveTo(cx, cy);
-    g.quadraticCurveTo(
-      cx + Math.cos(ang + 0.08) * len * 0.5,
-      cy + Math.sin(ang + 0.08) * len * 0.5,
-      cx + Math.cos(ang) * len,
-      cy + Math.sin(ang) * len
-    );
-    g.strokeStyle = 'rgba(78, 44, 22, 0.52)';
-    g.lineWidth = lw;
-    g.stroke();
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
 }
 
-/** Continuous sunlit meadow grass extending well past the backyard boundary. */
-function exteriorLawnMesh(w: number, h: number): THREE.Mesh {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(731);
-
-  g.fillStyle = '#5c9c44';
-  g.fillRect(0, 0, 512, 512);
-
-  // Soft natural sunlit mowing lanes
-  g.fillStyle = 'rgba(128, 192, 84, 0.22)';
-  for (let x = 0; x < 512; x += 128) g.fillRect(x, 0, 64, 512);
-
-  // Dense individual grass blades & clover tufts
-  for (let i = 0; i < 1600; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    g.strokeStyle = i % 3 === 0 ? '#7fc25a' : i % 3 === 1 ? '#447a32' : '#6cb04c';
-    g.globalAlpha = 0.48;
-    g.lineWidth = 1.2 + rand() * 1.1;
-    g.beginPath();
-    g.moveTo(x, y);
-    g.lineTo(x + (rand() - 0.5) * 6, y - 3 - rand() * 6);
-    g.stroke();
-  }
-  g.globalAlpha = 1;
-
-  // Delicate tiny daisies
-  for (let i = 0; i < 24; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    g.fillStyle = i % 3 === 0 ? '#fff6a6' : '#fffef8';
-    for (let k = 0; k < 5; k++) {
-      const a = (k / 5) * Math.PI * 2;
-      g.beginPath();
-      g.arc(x + Math.cos(a) * 2.1, y + Math.sin(a) * 2.1, 1.4, 0, Math.PI * 2);
-      g.fill();
-    }
-    g.fillStyle = '#e8a82e';
-    g.beginPath();
-    g.arc(x, y, 1.2, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set((w + 3400) / 340, (h * 2 + 1200) / 340);
-
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(w + 3400, h * 2 + 1200),
-    new THREE.MeshStandardMaterial({ map, roughness: 0.94 })
-  );
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.set(w / 2, -0.6, h * 0.85);
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
-/** High-resolution realistic lawn + detailed timber deck + carved natural flagstones + dappled foliage shadow. */
-function backyardFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = Math.round(arena.width * 1.6);
-  c.height = Math.round(arena.height * 1.6);
-  const g = c.getContext('2d')!;
-  g.scale(c.width / arena.width, c.height / arena.height);
-
+/**
+ * Photorealistic scanned-grass lawn canvas with natural mowing bands, golden sun wash,
+ * dappled shade, baked prop contact AO, sprinkler rings, and crisp open-south boundary.
+ */
+function backyardLawnTexture(arena: ArenaMap, assets: BackyardAssets): THREE.CanvasTexture {
   const { width: w, height: h } = arena;
+  const W = 2048;
+  const H = Math.round((W * h) / w);
+  const sx = W / w;
+  const sy = H / h;
+
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  const rand = mulberry32(2026);
   const side = WALL_THICKNESS;
   const openY = h * (arena.wallFraction ?? BACKYARD_WALL_FRACTION);
   const deckY = arena.backyard?.deckDepth ?? 196;
-  const rand = mulberry32(2026);
   const cx = w / 2;
 
-  // 1. Natural sunlit summer turf base
-  g.fillStyle = '#62a447';
-  g.fillRect(0, 0, w, h);
+  // 1. Scanned grass photo tiling, phase-aligned to the exterior meadow
+  const turf = g.createPattern(assets.grass.image as HTMLImageElement, 'repeat')!;
+  turf.setTransform(new DOMMatrix().scale((360 * sx) / 1024));
+  g.fillStyle = turf;
+  g.fillRect(0, 0, W, H);
 
-  // Subtle wide lawnmower bands
-  const stripeW = 92;
-  for (let x = 0; x < w; x += stripeW * 2) {
-    g.fillStyle = 'rgba(136, 202, 88, 0.22)';
-    g.fillRect(x, deckY, stripeW, h - deckY);
-  }
-
-  // Organic sun-warmed and cool-shaded meadow patches
-  const sunWash = g.createRadialGradient(w * 0.56, h * 0.56, 40, w * 0.52, h * 0.54, w * 0.72);
-  sunWash.addColorStop(0, 'rgba(255, 244, 168, 0.18)');
-  sunWash.addColorStop(0.55, 'rgba(220, 238, 130, 0.06)');
-  sunWash.addColorStop(1, 'rgba(34, 72, 28, 0.18)');
-  g.fillStyle = sunWash;
-  g.fillRect(0, deckY, w, h - deckY);
-
-  // Fine dense grass blade strokes for realistic turf texture
-  for (let i = 0; i < 3600; i++) {
-    const gx = rand() * w;
-    const gy = deckY + 4 + rand() * (h - deckY - 4);
-    g.strokeStyle = i % 3 === 0 ? 'rgba(148, 212, 98, 0.45)' : i % 3 === 1 ? 'rgba(54, 102, 36, 0.34)' : 'rgba(96, 168, 66, 0.4)';
-    g.lineWidth = 1.1 + rand() * 1.1;
-    g.beginPath();
-    g.moveTo(gx, gy);
-    g.lineTo(gx + (rand() - 0.5) * 6, gy - 3 - rand() * 6);
-    g.stroke();
-  }
-
-  // Delicate multi-petal lawn daisies near borders
-  for (let i = 0; i < 38; i++) {
-    const fx = side + 20 + rand() * (w - 2 * side - 40);
-    const fy = deckY + 28 + rand() * (h - deckY - side - 36);
-    if (Math.abs(fx - cx) < 210 && Math.abs(fy - h * 0.55) < 170) continue;
-    g.fillStyle = i % 4 === 0 ? '#fff59d' : '#fffef8';
-    for (let k = 0; k < 5; k++) {
-      const a = (k / 5) * Math.PI * 2;
-      g.beginPath();
-      g.arc(fx + Math.cos(a) * 2.4, fy + Math.sin(a) * 2.4, 1.7, 0, Math.PI * 2);
-      g.fill();
-    }
-    g.fillStyle = '#ebaa2e';
-    g.beginPath();
-    g.arc(fx, fy, 1.4, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  // Natural hand-laid irregular bluestone & sandstone flagstones with dark mossy seams
-  const stones: Array<{ x: number; y: number; rx: number; ry: number; rot: number; col: string }> = [
-    { x: cx - 38, y: deckY + 44, rx: 38, ry: 22, rot: -0.14, col: '#cfc5b2' },
-    { x: cx + 38, y: deckY + 54, rx: 34, ry: 21, rot: 0.16, col: '#d8ceb9' },
-    { x: cx - 14, y: deckY + 96, rx: 42, ry: 24, rot: 0.08, col: '#c7beac' },
-    { x: cx + 44, y: deckY + 136, rx: 34, ry: 21, rot: -0.18, col: '#d6ccb6' },
-    { x: cx - 42, y: deckY + 148, rx: 36, ry: 22, rot: 0.22, col: '#d1c7b2' },
-    { x: cx + 4, y: deckY + 188, rx: 38, ry: 22, rot: -0.06, col: '#cbc2af' },
-  ];
-  for (const st of stones) {
-    g.save();
-    g.translate(st.x, st.y);
-    g.rotate(st.rot);
-    // Natural polygonal rounded flagstone silhouette (7 irregular vertices)
-    const poly = new Path2D();
-    const verts = 7;
-    for (let i = 0; i < verts; i++) {
-      const a = (i / verts) * Math.PI * 2;
-      const jitter = 0.88 + 0.2 * Math.sin(i * 2.9 + st.x * 0.1);
-      const px = Math.cos(a) * st.rx * jitter;
-      const py = Math.sin(a) * st.ry * jitter;
-      if (i === 0) poly.moveTo(px, py);
-      else poly.lineTo(px, py);
-    }
-    poly.closePath();
-
-    // Earth/moss depression shadow under stone
-    g.save();
-    g.translate(2, 3.5);
-    g.fillStyle = 'rgba(34, 60, 24, 0.42)';
-    g.fill(poly);
-    g.restore();
-
-    // Stone body + subtle mineral speckles
-    g.fillStyle = st.col;
-    g.fill(poly);
-    g.strokeStyle = 'rgba(92, 84, 68, 0.55)';
-    g.lineWidth = 2;
-    g.stroke(poly);
-
-    g.save();
-    g.clip(poly);
-    const bevel = g.createLinearGradient(-st.rx, -st.ry, st.rx, st.ry);
-    bevel.addColorStop(0, 'rgba(255, 252, 242, 0.32)');
-    bevel.addColorStop(0.6, 'rgba(255, 255, 255, 0)');
-    bevel.addColorStop(1, 'rgba(72, 64, 52, 0.24)');
-    g.fillStyle = bevel;
-    g.fillRect(-st.rx - 4, -st.ry - 4, st.rx * 2 + 8, st.ry * 2 + 8);
-    g.restore();
-    g.restore();
-  }
-
-  // Organic dappled tree canopy shadow cast onto the NW lawn
+  // Subtle manicured vertical mowing bands ONLY inside the playable lawn interior (zero edge seam!)
+  const stripeW = 94 * sx;
+  const padX = (side + 8) * sx;
+  const padB = (h - side - 8) * sy;
   g.save();
-  for (const [sx, sy, sr] of [
-    [118, 165, 110],
-    [195, 205, 86],
-    [95, 255, 78],
-    [168, 272, 64],
-  ] as const) {
-    const sh = g.createRadialGradient(sx, sy, 10, sx, sy, sr);
-    sh.addColorStop(0, 'rgba(28, 56, 24, 0.22)');
-    sh.addColorStop(0.7, 'rgba(28, 56, 24, 0.08)');
-    sh.addColorStop(1, 'rgba(28, 56, 24, 0)');
-    g.fillStyle = sh;
-    g.beginPath();
-    g.arc(sx, sy, sr, 0, Math.PI * 2);
-    g.fill();
+  g.beginPath();
+  g.rect(padX, deckY * sy, W - padX * 2, padB - deckY * sy);
+  g.clip();
+  for (let x = padX; x < W - padX; x += stripeW * 2) {
+    g.fillStyle = 'rgba(226, 240, 152, 0.085)';
+    g.fillRect(x, deckY * sy, stripeW, padB - deckY * sy);
   }
   g.restore();
 
-  // Recessed stone/mulch ring socket beneath each lawn sprinkler
+  // Warm golden afternoon sunlight pool focused cleanly inside the center lawn (fades to 0 before arena border!)
+  const sunWash = g.createRadialGradient(
+    w * 0.54 * sx,
+    h * 0.58 * sy,
+    30 * sx,
+    w * 0.52 * sx,
+    h * 0.58 * sy,
+    Math.min(w * 0.44, h * 0.44) * sx
+  );
+  sunWash.addColorStop(0, 'rgba(255, 232, 148, 0.17)');
+  sunWash.addColorStop(0.65, 'rgba(232, 236, 134, 0.06)');
+  sunWash.addColorStop(1, 'rgba(232, 236, 134, 0)');
+  g.fillStyle = sunWash;
+  g.fillRect(0, deckY * sy, W, H - deckY * sy);
+
+  // Soft earth & moss seam pad beneath the 3D stepping-stone flagstone path
+  const soil = g.createPattern(assets.dirt.image as HTMLImageElement, 'repeat')!;
+  soil.setTransform(new DOMMatrix().scale((220 * sx) / 512));
+  const flagCenters = getFlagstoneSpots(arena);
+  for (const st of flagCenters) {
+    g.save();
+    g.translate(st.x * sx, st.y * sy);
+    g.rotate(st.rot);
+    const pad = g.createRadialGradient(0, 0, 8 * sx, 0, 0, 50 * sx);
+    pad.addColorStop(0, 'rgba(54, 44, 28, 0.52)');
+    pad.addColorStop(0.65, 'rgba(64, 58, 34, 0.24)');
+    pad.addColorStop(1, 'rgba(54, 44, 28, 0)');
+    g.fillStyle = pad;
+    g.beginPath();
+    g.ellipse(0, 0, 50 * sx, 34 * sy, 0, 0, Math.PI * 2);
+    g.fill();
+    g.globalAlpha = 0.22;
+    g.fillStyle = soil;
+    g.beginPath();
+    g.ellipse(0, 0, 42 * sx, 28 * sy, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+
+  // Contact shade helper (anchors every prop cleanly even when shadow maps are disabled)
+  function shade(x: number, z: number, rx: number, rz: number, strength: number) {
+    g.save();
+    g.translate(x * sx, z * sy);
+    g.scale(rx * sx, rz * sy);
+    const sh = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    sh.addColorStop(0, '#1a2211');
+    sh.addColorStop(0.54, 'rgba(28, 42, 18, 0.72)');
+    sh.addColorStop(1, 'rgba(28, 42, 18, 0)');
+    g.globalAlpha = strength;
+    g.fillStyle = sh;
+    g.fillRect(-1, -1, 2, 2);
+    g.restore();
+  }
+
+  // Dappled oak canopy shade spilling across NW lawn + soft natural dappled verge shade
+  for (const [dx, dy, sr, str] of [
+    [122, deckY + 34, 138, 0.30],
+    [212, deckY + 66, 98, 0.22],
+    [92, deckY + 112, 92, 0.22],
+    [186, deckY + 132, 74, 0.16],
+    [w - 92, deckY + 54, 88, 0.18],
+    [82, h - 108, 108, 0.14],
+    [w - 86, h - 102, 108, 0.14],
+  ] as const) {
+    shade(dx, dy, sr, sr * 0.82, str);
+  }
+
+  // Soft deck drop shadow onto the grass along deck front edge
+  const deckDrop = g.createLinearGradient(0, deckY * sy, 0, (deckY + 26) * sy);
+  deckDrop.addColorStop(0, 'rgba(22, 34, 14, 0.56)');
+  deckDrop.addColorStop(0.45, 'rgba(22, 34, 14, 0.22)');
+  deckDrop.addColorStop(1, 'rgba(22, 34, 14, 0)');
+  g.fillStyle = deckDrop;
+  g.fillRect((side - 8) * sx, deckY * sy, (w - 2 * side + 16) * sx, 26 * sy);
+
+  // Recessed mulch & moss collar around each lawn sprinkler
   if (arena.backyard) {
     for (const sp of arena.backyard.sprinklers) {
+      shade(sp.pos.x, sp.pos.y, 32, 30, 0.42);
       g.save();
       g.beginPath();
-      g.arc(sp.pos.x, sp.pos.y, 26, 0, Math.PI * 2);
-      g.fillStyle = 'rgba(42, 74, 30, 0.45)';
+      g.arc(sp.pos.x * sx, sp.pos.y * sy, 21 * sx, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(52, 68, 34, 0.65)';
       g.fill();
-      g.beginPath();
-      g.arc(sp.pos.x, sp.pos.y, 20, 0, Math.PI * 2);
-      g.fillStyle = '#4e7e3c';
-      g.fill();
-      g.strokeStyle = 'rgba(210, 232, 192, 0.35)';
-      g.lineWidth = 1.6;
+      g.strokeStyle = 'rgba(182, 204, 152, 0.28)';
+      g.lineWidth = 2.0;
       g.stroke();
       g.restore();
     }
   }
 
-  // 2. North Cedar Timber Deck (rich grained planks, joist screw pairs, wide rim board & subtle step shadow)
-  g.fillStyle = 'rgba(30, 52, 20, 0.42)';
-  g.fillRect(side - 6, deckY, w - 2 * side + 12, 14);
-
-  g.save();
-  g.beginPath();
-  g.roundRect(side - 2, 0, w - 2 * side + 4, deckY, [0, 0, 8, 8]);
-  g.clip();
-
-  const plankH = 22;
-  const plankPal = ['#c58149', '#bc7841', '#cc884f', '#b8743e', '#c7834b'];
-  for (let y = 0; y < deckY - 12; y += plankH) {
-    const rowIdx = Math.floor(y / plankH);
-    const offset = (rowIdx % 3) * 86;
-    for (let x = side - 160 + offset; x < w - side + 160; x += 260) {
-      g.fillStyle = plankPal[Math.floor(rand() * plankPal.length)];
-      g.fillRect(x, y, 258, plankH - 2.2);
-
-      // Multi-stroke realistic wood grain
-      for (let s = 0; s < 5; s++) {
-        g.fillStyle = s % 2 === 0 ? 'rgba(255, 234, 194, 0.12)' : 'rgba(84, 44, 16, 0.14)';
-        g.fillRect(x + 6 + rand() * 30, y + 3 + s * 3.4, 150 + rand() * 80, 1.3);
-      }
-      // Plank gap seam + bevel shadow
-      g.fillStyle = 'rgba(66, 34, 12, 0.56)';
-      g.fillRect(x, y + plankH - 2.2, 260, 2.2);
-      g.fillRect(x + 258, y, 2, plankH);
-      // Countersunk brass deck screw pairs
-      g.fillStyle = 'rgba(62, 34, 16, 0.52)';
-      for (const sx of [x + 8, x + 250]) {
-        g.beginPath();
-        g.arc(sx, y + 5.5, 1.5, 0, Math.PI * 2);
-        g.arc(sx, y + plankH - 7.5, 1.5, 0, Math.PI * 2);
-        g.fill();
-      }
-    }
-  }
-
-  // Wide bullnose cedar border fascia plank along deck front edge
-  const fasciaGrad = g.createLinearGradient(0, deckY - 14, 0, deckY);
-  fasciaGrad.addColorStop(0, '#d29055');
-  fasciaGrad.addColorStop(0.55, '#b6733b');
-  fasciaGrad.addColorStop(1, '#7e4820');
-  g.fillStyle = fasciaGrad;
-  g.fillRect(side - 2, deckY - 14, w - 2 * side + 4, 14);
-  g.fillStyle = 'rgba(66, 34, 12, 0.5)';
-  g.fillRect(side - 2, deckY - 14.5, w - 2 * side + 4, 2);
-
-  // Subtle warm sunlight reflection spilling out of the glass patio doors onto the timber planks
-  const patioGlow = g.createRadialGradient(cx, 36, 18, cx, 92, 220);
-  patioGlow.addColorStop(0, 'rgba(255, 245, 206, 0.28)');
-  patioGlow.addColorStop(1, 'rgba(255, 245, 206, 0)');
-  g.fillStyle = patioGlow;
-  g.fillRect(cx - 240, 0, 480, deckY);
-  g.restore();
-
-  // Subtle baked warm amber drying zone ring around the BBQ grill
-  if (arena.backyard) {
-    const gp = arena.backyard.grillDryPos;
-    const dr = BACKYARD.dryRadius;
-    const warmGrad = g.createRadialGradient(gp.x, gp.y, 16, gp.x, gp.y, dr);
-    warmGrad.addColorStop(0, 'rgba(255, 148, 52, 0.22)');
-    warmGrad.addColorStop(0.65, 'rgba(255, 178, 86, 0.08)');
-    warmGrad.addColorStop(1, 'rgba(255, 178, 86, 0)');
-    g.save();
-    g.beginPath();
-    g.arc(gp.x, gp.y, dr, 0, Math.PI * 2);
-    g.fillStyle = warmGrad;
-    g.fill();
-    g.setLineDash([12, 10]);
-    g.lineWidth = 2.6;
-    g.strokeStyle = 'rgba(255, 198, 104, 0.55)';
-    g.stroke();
-    g.restore();
-  }
-
-  // 3. Soft realistic ambient occlusion shadows baked under each prop
+  // Soft contact AO under every lawn prop
   for (const obs of arena.obstacles) {
-    if (!obs.prop) continue;
-    g.save();
-    g.fillStyle = 'rgba(26, 48, 20, 0.30)';
-    if (obs.shape === 'ellipse') {
-      g.beginPath();
-      g.ellipse(obs.x + obs.w / 2 + 5, obs.y + obs.h / 2 + 7, obs.w / 2 + 7, obs.h / 2 + 7, 0, 0, Math.PI * 2);
-      g.fill();
-    } else {
-      g.beginPath();
-      g.roundRect(obs.x - 4, obs.y - 2, obs.w + 13, obs.h + 13, 10);
-      g.fill();
-    }
-    g.restore();
+    if (!obs.prop || obs.y + obs.h < deckY - 6) continue;
+    const ox = obs.x + obs.w / 2;
+    const oz = obs.y + obs.h / 2;
+    shade(ox + 6, oz + 7, obs.w * 0.62 + 12, obs.h * 0.62 + 12, 0.46);
   }
 
-  // 4. Open-south & lower-side dashed sunlit amber boundary line
-  const border = new Path2D();
-  border.moveTo(side, openY);
-  border.lineTo(side, h - side);
-  border.lineTo(w - side, h - side);
-  border.lineTo(w - side, openY);
+  // Subtle organic soil & pebble flecks + tiny lawn clover/daisies near edges
+  for (let i = 0; i < 64; i++) {
+    const fx = (side + 22 + rand() * (w - 2 * side - 44)) * sx;
+    const fy = (deckY + 34 + rand() * (h - deckY - side - 42)) * sy;
+    if (Math.abs(fx - cx * sx) < 220 * sx && Math.abs(fy - h * 0.56 * sy) < 170 * sy) continue;
+    g.fillStyle = i % 4 === 0 ? '#fff2a4' : '#fffdf4';
+    g.globalAlpha = 0.82;
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      g.beginPath();
+      g.arc(fx + Math.cos(a) * 3.0, fy + Math.sin(a) * 3.0, 2.0, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.fillStyle = '#e5a42c';
+    g.beginPath();
+    g.arc(fx, fy, 1.7, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.globalAlpha = 1;
+
+  // Crisp sunlit amber dashed boundary line along open south & lower flanks
+  const edgeX = side * sx;
+  const edgeR = (w - side) * sx;
+  const edgeB = (h - side) * sy;
+  const edgeOpen = openY * sy;
 
   g.save();
-  g.lineWidth = 10;
-  g.strokeStyle = 'rgba(52, 82, 28, 0.58)';
+  g.lineWidth = 14;
+  g.strokeStyle = 'rgba(42, 62, 22, 0.64)';
   g.lineCap = 'round';
   g.lineJoin = 'round';
-  g.stroke(border);
+  g.beginPath();
+  g.moveTo(edgeX, edgeOpen);
+  g.lineTo(edgeX, edgeB);
+  g.lineTo(edgeR, edgeB);
+  g.lineTo(edgeR, edgeOpen);
+  g.stroke();
 
-  g.lineWidth = 5.5;
-  g.strokeStyle = '#ffcf5c';
-  g.setLineDash([22, 14]);
-  g.stroke(border);
+  g.lineWidth = 7.6;
+  g.strokeStyle = '#ffd56a';
+  g.setLineDash([34, 24]);
+  g.stroke();
   g.restore();
 
   const map = new THREE.CanvasTexture(c);
@@ -665,43 +337,273 @@ function backyardFloorTexture(arena: ArenaMap): THREE.CanvasTexture {
   return map;
 }
 
-/** Creates a subtly sculpted organic tree-stump cylinder with gnarled vertical bark ridges and root flare. */
-function makeSculptedStumpGeometry(topR: number, bottomR: number, height: number): THREE.BufferGeometry {
-  const geo = new THREE.CylinderGeometry(topR, bottomR, height, 28, 6, true);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const ang = Math.atan2(z, x);
-    const r = Math.hypot(x, z);
-    const downFrac = 0.5 - y / height; // 0 at top, 1 at ground
-    // Organic root buttress flutes toward the bottom + vertical bark crevices
-    const rootFlute = Math.pow(Math.max(0, downFrac), 1.8) * (Math.sin(ang * 5 + 0.4) * 5.2 + Math.cos(ang * 3) * 3.0);
-    const barkGroove = Math.sin(ang * 13) * 1.1 + Math.cos(ang * 7 + y * 0.08) * 0.8;
-    const newR = r + rootFlute + barkGroove;
-    const scale = r > 1e-4 ? newR / r : 1;
-    pos.setX(i, x * scale);
-    pos.setZ(i, z * scale);
+/**
+ * Photorealistic scanned-cedar timber deck texture (color + plank seams + screw heads +
+ * patio sunlight spill + warm BBQ drying ring) paired with scanned cedar normal & roughness maps!
+ */
+function backyardDeckTexture(arena: ArenaMap, assets: BackyardAssets): THREE.CanvasTexture {
+  const { width: w } = arena;
+  const side = WALL_THICKNESS;
+  const deckW = w - 2 * side + 8;
+  const deckD = arena.backyard?.deckDepth ?? 196;
+  const W = 2048;
+  const H = Math.max(256, Math.round((W * deckD) / deckW));
+  const sx = W / deckW;
+  const sy = H / deckD;
+
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  const rand = mulberry32(9042);
+
+  // Scanned real cedar wood base
+  const woodPat = g.createPattern(assets.cedar.map.image as HTMLImageElement, 'repeat')!;
+  woodPat.setTransform(new DOMMatrix().scale((280 * sx) / 1024));
+  g.fillStyle = woodPat;
+  g.fillRect(0, 0, W, H);
+
+  // Warm honey-cedar sunlit board variation per staggered plank
+  const plankH = 22;
+  for (let y = 0; y < deckD - 14; y += plankH) {
+    const rowIdx = Math.floor(y / plankH);
+    const offset = (rowIdx % 3) * 88;
+    for (let x = -160 + offset; x < deckW + 160; x += 268) {
+      const tint =
+        rowIdx % 3 === 0
+          ? 'rgba(218, 134, 62, 0.38)'
+          : rowIdx % 3 === 1
+            ? 'rgba(176, 98, 42, 0.34)'
+            : 'rgba(202, 120, 54, 0.36)';
+      g.fillStyle = tint;
+      g.fillRect(x * sx, y * sy, 266 * sx, (plankH - 2) * sy);
+
+      // Crisp dark recessed board gap & butt joint
+      g.fillStyle = 'rgba(34, 16, 6, 0.78)';
+      g.fillRect(x * sx, (y + plankH - 2.3) * sy, 268 * sx, 2.3 * sy);
+      g.fillRect((x + 266) * sx, y * sy, 2.2 * sx, plankH * sy);
+
+      // Warm upper edge bevel highlight
+      g.fillStyle = 'rgba(255, 224, 174, 0.24)';
+      g.fillRect(x * sx, y * sy, 266 * sx, 1.5 * sy);
+
+      // Countersunk bronze deck screw pairs
+      g.fillStyle = 'rgba(42, 22, 10, 0.68)';
+      for (const bx of [x + 9, x + 257]) {
+        g.beginPath();
+        g.arc(bx * sx, (y + 5.5) * sy, 1.7 * sx, 0, Math.PI * 2);
+        g.arc(bx * sx, (y + plankH - 7.5) * sy, 1.7 * sx, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
   }
-  geo.computeVertexNormals();
-  return geo;
+
+  // Wide bullnose cedar fascia rim plank along south deck edge
+  const rimGrad = g.createLinearGradient(0, (deckD - 15) * sy, 0, H);
+  rimGrad.addColorStop(0, 'rgba(228, 162, 96, 0.42)');
+  rimGrad.addColorStop(0.65, 'rgba(154, 92, 42, 0.34)');
+  rimGrad.addColorStop(1, 'rgba(62, 32, 12, 0.65)');
+  g.fillStyle = rimGrad;
+  g.fillRect(0, (deckD - 15) * sy, W, 15 * sy);
+  g.fillStyle = 'rgba(36, 18, 8, 0.68)';
+  g.fillRect(0, (deckD - 15.5) * sy, W, 2.2 * sy);
+
+  // Subtle house eaves shadow band along the north edge of the deck
+  const eaveSh = g.createLinearGradient(0, 0, 0, 52 * sy);
+  eaveSh.addColorStop(0, 'rgba(32, 20, 12, 0.44)');
+  eaveSh.addColorStop(1, 'rgba(32, 20, 12, 0)');
+  g.fillStyle = eaveSh;
+  g.fillRect(0, 0, W, 52 * sy);
+
+  // Warm sunlight reflection spilling out of the French patio doors
+  const localCx = deckW / 2;
+  const patioGlow = g.createRadialGradient(
+    localCx * sx,
+    38 * sy,
+    18 * sx,
+    localCx * sx,
+    94 * sy,
+    235 * sx
+  );
+  patioGlow.addColorStop(0, 'rgba(255, 240, 194, 0.28)');
+  patioGlow.addColorStop(1, 'rgba(255, 240, 194, 0)');
+  g.fillStyle = patioGlow;
+  g.fillRect((localCx - 250) * sx, 0, 500 * sx, H);
+
+  // Subtle warm amber BBQ drying zone ring around the grill
+  if (arena.backyard) {
+    const gp = arena.backyard.grillDryPos;
+    const gx = (gp.x - (side - 4)) * sx;
+    const gy = gp.y * sy;
+    const dr = BACKYARD.dryRadius * sx;
+    const warmGrad = g.createRadialGradient(gx, gy, 16 * sx, gx, gy, dr);
+    warmGrad.addColorStop(0, 'rgba(255, 146, 52, 0.24)');
+    warmGrad.addColorStop(0.62, 'rgba(255, 182, 88, 0.08)');
+    warmGrad.addColorStop(1, 'rgba(255, 182, 88, 0)');
+    g.save();
+    g.beginPath();
+    g.arc(gx, gy, dr, 0, Math.PI * 2);
+    g.fillStyle = warmGrad;
+    g.fill();
+    g.setLineDash([18, 14]);
+    g.lineWidth = 3.2;
+    g.strokeStyle = 'rgba(255, 204, 114, 0.56)';
+    g.stroke();
+    g.restore();
+  }
+
+  // Soft baked AO shadows under deck props (yard-tree, garden-cabinet, deck-benches)
+  for (const obs of arena.obstacles) {
+    if (!obs.prop || obs.y > deckD) continue;
+    const ox = (obs.x + obs.w / 2 - (side - 4)) * sx;
+    const oz = (obs.y + obs.h / 2) * sy;
+    const rx = (obs.w * 0.62 + 12) * sx;
+    const rz = (obs.h * 0.62 + 12) * sy;
+    g.save();
+    g.translate(ox, oz);
+    g.scale(rx, rz);
+    const sh = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    sh.addColorStop(0, 'rgba(28, 16, 8, 0.65)');
+    sh.addColorStop(0.6, 'rgba(28, 16, 8, 0.28)');
+    sh.addColorStop(1, 'rgba(28, 16, 8, 0)');
+    g.fillStyle = sh;
+    g.fillRect(-1, -1, 2, 2);
+    g.restore();
+  }
+
+  void rand;
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  return map;
 }
 
-/** Creates a soft organic leaf-cluster geometry (perturbed icosahedron) so foliage never looks like plastic beach balls. */
-function makeOrganicClusterGeometry(radius: number, detail = 1, seed = 11): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(radius, detail);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const n =
-      Math.sin(x * 0.24 + seed) * Math.cos(y * 0.22 + seed * 0.7) * 0.14 +
-      Math.sin(z * 0.31 - seed) * 0.08;
-    const s = 1 + n;
-    pos.setXYZ(i, x * s, y * s * 0.92, z * s);
+interface FlagstoneSpot {
+  x: number;
+  y: number;
+  rot: number;
+  variant: 'FlagstoneA' | 'FlagstoneB' | 'FlagstoneC';
+  scale: number;
+}
+
+function getFlagstoneSpots(arena: ArenaMap): FlagstoneSpot[] {
+  const cx = arena.width / 2;
+  const deckY = arena.backyard?.deckDepth ?? 196;
+  return [
+    { x: cx - 36, y: deckY + 46, rot: -0.18, variant: 'FlagstoneA', scale: 1.0 },
+    { x: cx + 36, y: deckY + 56, rot: 0.22, variant: 'FlagstoneB', scale: 0.96 },
+    { x: cx - 12, y: deckY + 98, rot: 0.10, variant: 'FlagstoneC', scale: 1.02 },
+    { x: cx + 42, y: deckY + 138, rot: -0.20, variant: 'FlagstoneB', scale: 0.94 },
+    { x: cx - 40, y: deckY + 150, rot: 0.26, variant: 'FlagstoneA', scale: 0.96 },
+    { x: cx + 4, y: deckY + 190, rot: -0.08, variant: 'FlagstoneC', scale: 0.98 },
+  ];
+}
+
+/** Single-draw-call batched grass tufts, clover & delicate wildflowers framing fences & prop bases. */
+function buildGroundCoverGeometry(arena: ArenaMap): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const rand = mulberry32(4812);
+  const { width: w, height: h } = arena;
+  const deckY = arena.backyard?.deckDepth ?? 196;
+  const openY = h * (arena.wallFraction ?? BACKYARD_WALL_FRACTION);
+
+  const greens = [0x3d6d2d, 0x528436, 0x6b9b3e, 0x80ab46, 0x457834].map((c) => new THREE.Color(c));
+  const blooms = [0xfff6d4, 0xffd25a, 0xffa6b8, 0x9cd2ff].map((c) => new THREE.Color(c));
+
+  const pushVert = (x: number, y: number, z: number, col: THREE.Color, shade: number) => {
+    positions.push(x, y, z);
+    colors.push(col.r * shade, col.g * shade, col.b * shade);
+  };
+
+  const addBlade = (
+    x: number,
+    y: number,
+    z: number,
+    angle: number,
+    len: number,
+    rise: number,
+    width: number,
+    col: THREE.Color
+  ) => {
+    const i = positions.length / 3;
+    const dx = Math.cos(angle);
+    const dz = Math.sin(angle);
+    const mx = x + dx * len * 0.48;
+    const mz = z + dz * len * 0.48;
+    const my = y + rise * 0.65 + width * 0.55;
+    pushVert(x, y, z, col, 0.36);
+    pushVert(mx - dz * width, my, mz + dx * width, col, 0.84);
+    pushVert(mx, my + width * 0.42, mz, col, 1.08);
+    pushVert(mx + dz * width, my, mz - dx * width, col, 0.74);
+    pushVert(x + dx * len, y + rise, z + dz * len, col, 1.18);
+    indices.push(i, i + 1, i + 2, i, i + 2, i + 3, i + 2, i + 1, i + 4, i + 2, i + 4, i + 3);
+  };
+
+  const addTuft = (x: number, z: number, scale: number, allowFlower = true) => {
+    const col = greens[Math.floor(rand() * greens.length)];
+    for (let j = 0; j < 7; j++) {
+      addBlade(
+        x,
+        0,
+        z,
+        j * 2.4 + x * 0.1,
+        (5 + rand() * 8) * scale,
+        (4 + rand() * 6) * scale,
+        2.2 * scale,
+        col
+      );
+    }
+    if (allowFlower && rand() < 0.26) {
+      const fl = blooms[Math.floor(rand() * blooms.length)];
+      for (let j = 0; j < 5; j++) {
+        addBlade(x, 8.5 * scale, z, j * 1.257 + rand() * 0.3, 3.8 * scale, 1.4 * scale, 1.8 * scale, fl);
+      }
+    }
+  };
+
+  // Tufts tucked along the side picket fences (inside & outside edges)
+  for (const side of [0, 1]) {
+    const fx = side === 0 ? WALL_THICKNESS : w - WALL_THICKNESS;
+    const dir = side === 0 ? 1 : -1;
+    for (let z = deckY + 12; z < openY + 16; z += 22) {
+      addTuft(fx + dir * (4 + rand() * 10), z + rand() * 8, 0.72 + rand() * 0.55, true);
+      addTuft(fx - dir * (18 + rand() * 14), z + rand() * 8, 0.85 + rand() * 0.65, true);
+    }
   }
+
+  // Tufts along the exterior north picket wings & flanking garden beds
+  for (const side of [-1, 1]) {
+    const startX = side < 0 ? -360 : w + 16;
+    const endX = side < 0 ? -16 : w + 360;
+    for (let x = startX; x < endX; x += 26) {
+      addTuft(x + rand() * 10, WALL_THICKNESS + 10 + rand() * 16, 0.85 + rand() * 0.7, true);
+    }
+    const edge = side < 0 ? -42 : w + 42;
+    for (let z = 60; z < h + 180; z += 44) {
+      addTuft(edge + side * (24 + rand() * 210), z + rand() * 20, 0.8 + rand() * 0.85, true);
+    }
+  }
+
+  // Subtle grass & clover collar around lawn props (stumps, trellises, garden beds, urns)
+  for (const obs of arena.obstacles) {
+    if (!obs.prop || obs.y < deckY - 4) continue;
+    const ox = obs.x + obs.w / 2;
+    const oz = obs.y + obs.h / 2;
+    const rx = obs.w / 2 + 4;
+    const rz = obs.h / 2 + 4;
+    const count = obs.prop === 'picnic-table' ? 6 : 8;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + rand() * 0.35;
+      addTuft(ox + Math.cos(a) * rx, oz + Math.sin(a) * rz, 0.52 + rand() * 0.36, false);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
 }
@@ -718,113 +620,271 @@ interface SwayNode {
 export class BackyardScene3D implements IArenaScene3D {
   public readonly arena: ArenaMap;
   public readonly root = new THREE.Group();
-  public readonly backgroundHex = '#96cf8e';
-  public readonly envIntensity = 0.52;
+  public readonly backgroundHex = '#75aa5e';
+  public readonly envIntensity = 0.58;
   public readonly ambientKind = 'dust' as const;
-  public readonly ambientColorHex = '#fffbe0';
+  public readonly ambientColorHex = '#fff4c2';
 
+  public loadState: SceneState = 'loading';
+  public get environment(): THREE.Texture | undefined {
+    return this.assets.environment;
+  }
+
+  private readonly assets = new BackyardAssets();
   private readonly sunLight: THREE.DirectionalLight;
   private readonly disposables: Array<{ dispose(): void }> = [];
   private readonly occlusionFader = new OcclusionFader();
   private readonly swayNodes: SwayNode[] = [];
-  private readonly bulbMats: THREE.MeshStandardMaterial[] = [];
   private readonly waterRipples: THREE.Mesh[] = [];
+  private disposed = false;
 
-  // Shared high-craft PBR materials
-  private readonly cedarMat: THREE.MeshStandardMaterial;
+  // Shared materials built from scanned PBR maps
   private readonly cedarDarkMat: THREE.MeshStandardMaterial;
-  private readonly teakMat: THREE.MeshStandardMaterial;
-  private readonly barkMat: THREE.MeshStandardMaterial;
-  private readonly soilMat: THREE.MeshStandardMaterial;
+  private readonly sidingMat: THREE.MeshStandardMaterial;
+  private readonly sidingPlankMat: THREE.MeshStandardMaterial;
+  private readonly trimMat: THREE.MeshStandardMaterial;
   private readonly stoneMat: THREE.MeshStandardMaterial;
-  private readonly foliageBrightMat: THREE.MeshStandardMaterial;
-  private readonly foliageMidMat: THREE.MeshStandardMaterial;
-  private readonly foliageDeepMat: THREE.MeshStandardMaterial;
-  private readonly ginghamMat: THREE.MeshStandardMaterial;
-  private readonly terracottaMat: THREE.MeshStandardMaterial;
-  private readonly picketMat: THREE.MeshStandardMaterial;
   private readonly darkIronMat: THREE.MeshStandardMaterial;
-  private readonly brassMat: THREE.MeshStandardMaterial;
 
   constructor(arena: ArenaMap) {
     this.arena = arena;
     const { width: w, height: h } = arena;
     const cx = w / 2;
 
-    // 1. Lighting: warm late-afternoon golden sunlight + crisp sky/lawn bounce
-    const hemi = new THREE.HemisphereLight(0xe5f6ff, 0x5c9640, 0.88);
+    // 1. Golden Late-Afternoon Sunlight (long diagonal shadows!) + Cool Sky / Meadow Bounce + Porch Warmth
+    const hemi = new THREE.HemisphereLight(0xcbe6ff, 0x5c6e42, 0.48);
     this.root.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff1cf, 1.62);
-    this.sunLight.position.set(cx + 340, 720, h * 0.4 + 280);
-    this.sunLight.target.position.set(cx, 0, h * 0.5);
-    const shadowHalf = Math.max(w, h) * 0.72;
+    this.sunLight = new THREE.DirectionalLight(0xffdda8, 2.55);
+    this.sunLight.position.set(cx - 620, 485, h * 0.42 + 275);
+    this.sunLight.target.position.set(cx, 12, h * 0.48);
+    const shadowHalf = Math.max(w, h) * 0.76;
     this.sunLight.shadow.camera.left = -shadowHalf;
     this.sunLight.shadow.camera.right = shadowHalf;
     this.sunLight.shadow.camera.top = shadowHalf;
     this.sunLight.shadow.camera.bottom = -shadowHalf;
     this.sunLight.shadow.camera.near = 140;
-    this.sunLight.shadow.camera.far = 1780;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.camera.far = 2150;
+    this.sunLight.shadow.bias = -0.00045;
     this.sunLight.shadow.normalBias = 0.85;
     this.root.add(this.sunLight, this.sunLight.target);
 
-    // Subtle warm patio porch glow near the BBQ & sliding glass doors
-    const deckWarm = new THREE.PointLight(0xffc574, 0.9, 440, 1.55);
-    deckWarm.position.set(cx, 92, 108);
-    this.root.add(deckWarm);
+    // Warm golden porch & BBQ deck accent lights + glowing coach lantern pools
+    const patioWarm = new THREE.PointLight(0xffb85e, 145, 450, 1.55);
+    patioWarm.position.set(cx, 108, 96);
+    this.root.add(patioWarm);
 
-    // 2. Shared Procedural PBR Materials
-    const cedarTex = this.track(makeWoodTexture('#c47f46', '#693918', '#f2cea0', 101, 4));
-    const cedarDarkTex = this.track(makeWoodTexture('#8a5128', '#47230d', '#bd8352', 102, 4));
-    const teakTex = this.track(makeWoodTexture('#d69658', '#7d4922', '#fae0b8', 103, 5));
-    const barkTex = this.track(makeBarkTexture());
+    for (const side of [-1, 1]) {
+      const lamp = new THREE.PointLight(0xffbe62, 110, 290, 1.55);
+      lamp.position.set(cx + side * 158, 98, 52);
+      this.root.add(lamp);
+    }
+
+    // 2. Shared Scanned PBR Architectural Materials
+    this.cedarDarkMat = this.track(
+      new THREE.MeshStandardMaterial({
+        ...this.assets.cedar,
+        color: 0xa6724c,
+        roughness: 0.92,
+      })
+    );
+    this.sidingMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xf6ead4,
+        normalMap: this.assets.cedar.normalMap,
+        normalScale: new THREE.Vector2(0.18, 0.18),
+        roughnessMap: this.assets.cedar.roughnessMap,
+        roughness: 0.78,
+      })
+    );
+    this.sidingPlankMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xefe0c6,
+        normalMap: this.assets.cedar.normalMap,
+        normalScale: new THREE.Vector2(0.22, 0.22),
+        roughnessMap: this.assets.cedar.roughnessMap,
+        roughness: 0.80,
+      })
+    );
+    this.trimMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfbf7ee,
+        normalMap: this.assets.cedar.normalMap,
+        normalScale: new THREE.Vector2(0.14, 0.14),
+        roughness: 0.58,
+      })
+    );
+    this.stoneMat = this.track(
+      new THREE.MeshStandardMaterial({
+        ...this.assets.stone,
+        color: 0xe6dfd2,
+        roughness: 0.88,
+      })
+    );
+    this.darkIronMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0x2a2e34,
+        roughness: 0.42,
+        metalness: 0.68,
+      })
+    );
+
+    const heartwoodTex = this.track(makeStumpTopTexture());
+    const ginghamTex = this.track(makeGinghamTexture());
     const soilTex = this.track(makeSoilTexture());
-    const stoneTex = this.track(makeStoneTexture());
-    const folBrightTex = this.track(makeFoliageTexture('#88d15b', '#5fb045', '#3e8431', 201));
-    const folMidTex = this.track(makeFoliageTexture('#71bd4b', '#4d973a', '#316e28', 202));
-    const folDeepTex = this.track(makeFoliageTexture('#589e3c', '#3c7a2e', '#24521f', 203));
-    const ginghamTex = this.track(makeGinghamTexture('#fff4de', '#e2745c'));
-    const picketTex = this.track(makeWoodTexture('#faf5eb', '#d8cfbe', '#ffffff', 109, 2));
 
-    this.cedarMat = this.track(new THREE.MeshStandardMaterial({ map: cedarTex, roughness: 0.68 }));
-    this.cedarDarkMat = this.track(new THREE.MeshStandardMaterial({ map: cedarDarkTex, roughness: 0.74 }));
-    this.teakMat = this.track(new THREE.MeshStandardMaterial({ map: teakTex, roughness: 0.62 }));
-    this.barkMat = this.track(new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.92 }));
-    this.soilMat = this.track(new THREE.MeshStandardMaterial({ map: soilTex, roughness: 0.96 }));
-    this.stoneMat = this.track(new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.84 }));
-    this.foliageBrightMat = this.track(new THREE.MeshStandardMaterial({ map: folBrightTex, roughness: 0.82 }));
-    this.foliageMidMat = this.track(new THREE.MeshStandardMaterial({ map: folMidTex, roughness: 0.85 }));
-    this.foliageDeepMat = this.track(new THREE.MeshStandardMaterial({ map: folDeepTex, roughness: 0.88 }));
-    this.ginghamMat = this.track(new THREE.MeshStandardMaterial({ map: ginghamTex, roughness: 0.86 }));
-    this.terracottaMat = this.track(new THREE.MeshStandardMaterial({ color: 0xcf6544, roughness: 0.76 }));
-    this.picketMat = this.track(new THREE.MeshStandardMaterial({ map: picketTex, roughness: 0.64 }));
-    this.darkIronMat = this.track(new THREE.MeshStandardMaterial({ color: 0x2c3035, roughness: 0.42, metalness: 0.65 }));
-    this.brassMat = this.track(new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.3, metalness: 0.72 }));
+    // 3. Load Blender GLB, scanned PBR textures, and outdoor HDRI before building the scene
+    this.assets
+      .load({
+        heartwood: heartwoodTex,
+        gingham: ginghamTex,
+        soil: soilTex,
+      })
+      .then(() => {
+        if (this.disposed) return;
+        this.build(arena);
+        this.loadState = 'ready';
+      })
+      .catch((error) => {
+        if (this.disposed) return;
+        this.loadState = 'failed';
+        console.error('Could not load Sunny Backyard assets', error);
+      });
+  }
 
-    // 3. Floor & exterior sunlit lawn
-    const ext = exteriorLawnMesh(w, h);
-    this.trackMesh(ext);
-    this.root.add(ext);
+  private build(arena: ArenaMap): void {
+    const { width: w, height: h } = arena;
+    const cx = w / 2;
 
-    const floorTex = this.track(backyardFloorTexture(arena));
-    const floorMat = this.track(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.86 }));
-    const floorGeo = this.track(new THREE.PlaneGeometry(w, h));
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(cx, 0, h / 2);
-    floor.receiveShadow = true;
-    this.root.add(floor);
+    // 1. Seamless Exterior Meadow + Photorealistic Arena Lawn + Scanned-Normal Timber Deck
+    const { grass, grassNormal } = this.assets;
+    grass.repeat.set((w + 3400) / 360, (h + 2600) / 360);
+    grass.offset.set(-1700 / 360, 1 - (h + 1300) / 360);
+    grassNormal.repeat.set(w / 360, h / 360);
+    grassNormal.offset.y = 1 - h / 360;
 
-    // 4. North House Architecture + Upper Side White Picket Fences + Widescreen Exterior Garden Wings
+    const extGrassNormal = grassNormal.clone();
+    extGrassNormal.needsUpdate = true;
+    extGrassNormal.repeat.set((w + 3400) / 360, (h + 2600) / 360);
+    extGrassNormal.offset.set(-1700 / 360, 1 - (h + 1300) / 360);
+    this.track(extGrassNormal);
+
+    const meadowMat = this.track(
+      new THREE.MeshStandardMaterial({
+        map: grass,
+        normalMap: extGrassNormal,
+        normalScale: new THREE.Vector2(0.46, 0.46),
+        roughness: 0.94,
+      })
+    );
+    const meadow = this.addMesh(
+      this.root,
+      this.track(new THREE.PlaneGeometry(w + 3400, h + 2600)),
+      meadowMat,
+      cx,
+      -0.35,
+      h / 2,
+      false,
+      true
+    );
+    meadow.rotation.x = -Math.PI / 2;
+
+    const lawnTex = this.track(backyardLawnTexture(arena, this.assets));
+    const lawnMat = this.track(
+      new THREE.MeshStandardMaterial({
+        map: lawnTex,
+        normalMap: grassNormal,
+        normalScale: new THREE.Vector2(0.46, 0.46),
+        roughness: 0.94,
+      })
+    );
+    const lawn = this.addMesh(
+      this.root,
+      this.track(new THREE.PlaneGeometry(w, h)),
+      lawnMat,
+      cx,
+      0,
+      h / 2,
+      false,
+      true
+    );
+    lawn.rotation.x = -Math.PI / 2;
+
+    // Elevated-feel scanned-cedar timber deck flush at y = 0.08 with real cedar normal/roughness relief
+    const deckD = arena.backyard?.deckDepth ?? 196;
+    const deckW = w - 2 * WALL_THICKNESS + 8;
+    const deckTex = this.track(backyardDeckTexture(arena, this.assets));
+    const deckNormal = this.assets.cedar.normalMap.clone();
+    deckNormal.needsUpdate = true;
+    deckNormal.repeat.set(deckW / 240, deckD / 160);
+    this.track(deckNormal);
+    const deckRough = this.assets.cedar.roughnessMap.clone();
+    deckRough.needsUpdate = true;
+    deckRough.repeat.set(deckW / 240, deckD / 160);
+    this.track(deckRough);
+
+    const deckMat = this.track(
+      new THREE.MeshStandardMaterial({
+        map: deckTex,
+        normalMap: deckNormal,
+        normalScale: new THREE.Vector2(0.62, 0.62),
+        roughnessMap: deckRough,
+        color: 0xf7cfa0,
+        roughness: 0.86,
+      })
+    );
+    const deckPlane = this.addMesh(
+      this.root,
+      this.track(new THREE.PlaneGeometry(deckW, deckD)),
+      deckMat,
+      cx,
+      0.08,
+      deckD / 2,
+      false,
+      true
+    );
+    deckPlane.rotation.x = -Math.PI / 2;
+
+    // Subtle 3D bullnose cedar rim lip along the front edge of the deck
+    this.addBox(this.root, deckW + 4, 2.2, 5.5, this.cedarDarkMat, cx, 0.8, deckD + 1.5, 0.82, 0.8);
+
+    // 2. Sculpted 3D Natural Flagstone Path stepping from the deck onto the lawn
+    for (const st of getFlagstoneSpots(arena)) {
+      const stone = this.assets.place(
+        this.root,
+        st.variant,
+        st.x,
+        0.02,
+        st.y,
+        st.scale,
+        0.72,
+        st.scale,
+        st.rot
+      );
+      stone.traverse((n) => {
+        if (n instanceof THREE.Mesh) n.castShadow = false;
+      });
+    }
+
+    // 3. Batched 3D Grass Tufts & Meadow Wildflowers (single draw call)
+    const groundCoverGeo = this.track(buildGroundCoverGeometry(arena));
+    const groundCoverMat = this.track(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        side: THREE.DoubleSide,
+        roughness: 0.88,
+      })
+    );
+    const groundCover = new THREE.Mesh(groundCoverGeo, groundCoverMat);
+    groundCover.receiveShadow = true;
+    this.root.add(groundCover);
+
+    // 4. North House Architecture + Modular Picket Fences + Lush Exterior Garden Framing
     this.buildNorthHouseFacade(w);
     this.buildSidePicketFences(w, h);
     this.buildExteriorGardenWings(w, h);
 
-    // 5. Detailed Backyard Props & Botanical Models
-    const stumpTopTex = this.track(makeStumpTopTexture());
-    const stumpTopMat = this.track(new THREE.MeshStandardMaterial({ map: stumpTopTex, roughness: 0.78 }));
-
+    // 5. All Sculpted Blender Backyard Props matching exact arena obstacle footprints & surfaceHeights
     for (const obs of arena.obstacles) {
       if (!obs.prop) continue;
       switch (obs.prop) {
@@ -841,7 +901,7 @@ export class BackyardScene3D implements IArenaScene3D {
           this.buildPicnicTable(obs);
           break;
         case 'tree-stump':
-          this.buildTreeStump(obs, stumpTopMat);
+          this.buildTreeStump(obs);
           break;
         case 'garden-bed':
           this.buildRaisedGardenBed(obs);
@@ -870,15 +930,6 @@ export class BackyardScene3D implements IArenaScene3D {
     return item;
   }
 
-  private trackMesh(mesh: THREE.Mesh): void {
-    this.disposables.push(mesh.geometry);
-    if (Array.isArray(mesh.material)) {
-      for (const m of mesh.material) this.disposables.push(m);
-    } else {
-      this.disposables.push(mesh.material);
-    }
-  }
-
   private addMesh(
     parent: THREE.Object3D,
     geo: THREE.BufferGeometry,
@@ -902,228 +953,98 @@ export class BackyardScene3D implements IArenaScene3D {
     w: number,
     h: number,
     d: number,
-    matOrColor: THREE.Material | number,
+    mat: THREE.Material,
     x: number,
     y: number,
     z: number,
-    roughness = 0.68,
+    _roughness = 0.72,
     radius = 0
   ): THREE.Mesh {
     const geo =
       radius > 0
         ? this.track(new RoundedBoxGeometry(w, h, d, 2, radius))
         : this.track(new THREE.BoxGeometry(w, h, d));
-    const mat =
-      typeof matOrColor === 'number'
-        ? this.track(new THREE.MeshStandardMaterial({ color: matOrColor, roughness }))
-        : matOrColor;
     return this.addMesh(parent, geo, mat, x, y, z);
-  }
-
-  /** Builds a realistic multi-floret hydrangea blossom cluster (7 miniature petals per dome). */
-  private addHydrangeaCluster(
-    parent: THREE.Object3D,
-    x: number,
-    y: number,
-    z: number,
-    radius: number,
-    palette: number[]
-  ): void {
-    const petalGeo = this.track(new THREE.SphereGeometry(radius * 0.44, 8, 6));
-    const mats = palette.map((col) =>
-      this.track(new THREE.MeshStandardMaterial({ color: col, roughness: 0.62 }))
-    );
-    const offsets: [number, number, number][] = [
-      [0, 0.35, 0],
-      [0.65, 0.05, 0],
-      [-0.65, 0.05, 0],
-      [0.32, 0.12, 0.58],
-      [-0.32, 0.12, 0.58],
-      [0.32, 0.12, -0.58],
-      [-0.32, 0.12, -0.58],
-    ];
-    for (let i = 0; i < offsets.length; i++) {
-      const [ox, oy, oz] = offsets[i];
-      const m = new THREE.Mesh(petalGeo, mats[i % mats.length]);
-      m.position.set(x + ox * radius, y + oy * radius, z + oz * radius);
-      m.castShadow = true;
-      parent.add(m);
-    }
   }
 
   private buildNorthHouseFacade(w: number): void {
     const g = new THREE.Group();
-    const wallH = 156;
+    const wallH = 158;
     const cx = w / 2;
 
-    const sidingMat = this.track(new THREE.MeshStandardMaterial({ color: 0xfdf2de, roughness: 0.78 }));
-    const trimMat = this.track(new THREE.MeshStandardMaterial({ color: 0xfffaf2, roughness: 0.58 }));
-    const roofTileMat = this.track(new THREE.MeshStandardMaterial({ color: 0x8f4e32, roughness: 0.72 }));
+    // Carved stone house foundation plinth
+    this.addBox(g, w + 96, 17, WALL_THICKNESS + 8, this.stoneMat, cx, 8.5, WALL_THICKNESS / 2 + 2, 0.88, 2);
 
-    // Stone house foundation plinth along bottom of wall
-    this.addBox(g, w + 92, 16, WALL_THICKNESS + 6, this.stoneMat, cx, 8, WALL_THICKNESS / 2 + 2, 0.85, 2);
-
-    // Main clapboard siding wall with realistic overlapping horizontal bevel boards
-    this.addBox(g, w + 88, wallH - 14, WALL_THICKNESS, sidingMat, cx, 14 + (wallH - 14) / 2, WALL_THICKNESS / 2);
-    for (let y = 22; y < wallH - 10; y += 15) {
-      const plank = this.addBox(g, w + 84, 12, 3.2, 0xf6e8cf, cx, y, WALL_THICKNESS + 1.1, 0.82);
-      plank.rotation.x = 0.08;
+    // Main clapboard house wall with overlapping beveled horizontal siding courses
+    this.addBox(g, w + 90, wallH - 15, WALL_THICKNESS, this.sidingMat, cx, 15 + (wallH - 15) / 2, WALL_THICKNESS / 2);
+    for (let y = 23; y < wallH - 8; y += 14.5) {
+      const plank = this.addBox(g, w + 86, 12.2, 3.6, this.sidingPlankMat, cx, y, WALL_THICKNESS + 1.2, 0.8);
+      plank.rotation.x = 0.095;
     }
 
-    // Corner vertical white trim boards on both house ends
+    // Corner white architectural pilasters & horizontal frieze board
     for (const ex of [-34, w + 34]) {
-      this.addBox(g, 18, wallH, WALL_THICKNESS + 6, trimMat, ex, wallH / 2, WALL_THICKNESS / 2 + 2, 0.58, 1);
+      this.addBox(g, 20, wallH + 2, WALL_THICKNESS + 8, this.trimMat, ex, wallH / 2, WALL_THICKNESS / 2 + 2, 0.58, 1.2);
+    }
+    this.addBox(g, w + 114, 11, 9, this.trimMat, cx, wallH - 3, WALL_THICKNESS + 18, 0.58, 1);
+
+    // Pitched staggered-shingle Blender RoofSection modules + centered Craftsman PorchGable pediment
+    const roofSpan = w + 136;
+    const roofSegs = Math.max(6, Math.round(roofSpan / 220));
+    const roofStep = roofSpan / roofSegs;
+    for (let i = 0; i < roofSegs; i++) {
+      const rx = -68 + (i + 0.5) * roofStep;
+      this.assets.place(g, 'RoofSection', rx, wallH, WALL_THICKNESS - 18, roofStep / 240, 1, 1);
+    }
+    this.assets.place(g, 'PorchGable', cx, wallH + 3, WALL_THICKNESS - 6);
+    // Vertical corner iron downspouts
+    for (const ex of [-20, w + 20]) {
+      this.addBox(g, 5.5, wallH - 8, 5.5, this.darkIronMat, ex, (wallH - 8) / 2 + 4, WALL_THICKNESS + 7, 0.42, 1);
     }
 
-    // Pitched roof overhang fascia, cedar rafter tails & dark aluminum gutter
-    this.addBox(g, w + 120, 12, 54, roofTileMat, cx, wallH + 6, 26, 0.72, 2);
-    this.addBox(g, w + 114, 10, 8, trimMat, cx, wallH - 2, WALL_THICKNESS + 18, 0.58);
-    // Exposed decorative cedar rafter tails beneath the eaves!
-    for (let rx = 20; rx <= w - 20; rx += 64) {
-      this.addBox(g, 8, 10, 32, this.cedarDarkMat, rx, wallH - 4, WALL_THICKNESS + 10, 0.72, 1);
-    }
-    // Rain gutter lip along front eave
-    this.addBox(g, w + 118, 6, 6, this.darkIronMat, cx, wallH + 1, WALL_THICKNESS + 24, 0.45, 1);
+    // Center Blender French Patio Door (with recessed warm interior, pleated curtains, mullions & brass handles)
+    this.assets.place(g, 'PatioDoor', cx, 0, WALL_THICKNESS + 1.5);
 
-    // Center Multi-Pane French Sliding Patio Door (dark bronze frame + sky-reflecting glass + indoor warm curtain depth!)
-    const doorW = 248;
-    const doorH = 118;
-    this.addBox(g, doorW + 22, doorH + 14, 8, trimMat, cx, doorH / 2 + 8, WALL_THICKNESS + 1, 0.52, 2);
-    // Dark bronze outer perimeter casing sitting behind the glass panes
-    this.addBox(g, doorW + 10, doorH + 6, 4, this.darkIronMat, cx, doorH / 2 + 8, WALL_THICKNESS + 4, 0.4);
-    // Warm sunlit indoor backdrop & drapery visible through the translucent patio glass
-    this.addBox(g, doorW - 4, doorH - 4, 1.5, 0xf6dfba, cx, doorH / 2 + 8, WALL_THICKNESS + 6.4, 0.88);
-    this.addBox(g, 30, doorH - 6, 1.8, 0xe4a782, cx - doorW / 2 + 19, doorH / 2 + 8, WALL_THICKNESS + 7.2, 0.88);
-    this.addBox(g, 30, doorH - 6, 1.8, 0xe4a782, cx + doorW / 2 - 19, doorH / 2 + 8, WALL_THICKNESS + 7.2, 0.88);
-
-    const glassMat = this.track(
-      new THREE.MeshStandardMaterial({
-        color: 0x7bc8e2,
-        transparent: true,
-        opacity: 0.56,
-        roughness: 0.1,
-        metalness: 0.24,
-      })
-    );
-    const sheenMat = this.track(
-      new THREE.MeshBasicMaterial({ color: 0xf6fdff, transparent: true, opacity: 0.46 })
-    );
-    this.addMesh(g, this.track(new THREE.BoxGeometry(doorW - 2, doorH - 2, 1.6)), glassMat, cx, doorH / 2 + 8, WALL_THICKNESS + 8.4, false, false);
-
-    // Diagonal sky reflection streaks across both door panels
-    for (const px of [cx - 60, cx + 60]) {
-      const s1 = this.addMesh(g, this.track(new THREE.PlaneGeometry(16, 98)), sheenMat, px, doorH / 2 + 9, WALL_THICKNESS + 9.5, false, false);
-      s1.rotation.z = -0.34;
-      const s2 = this.addMesh(g, this.track(new THREE.PlaneGeometry(5, 86)), sheenMat, px + 18, doorH / 2 + 5, WALL_THICKNESS + 9.5, false, false);
-      s2.rotation.z = -0.34;
-    }
-
-    // Crisp French-door grid mullions & brass vertical door pull
-    this.addBox(g, 8, doorH + 2, 4, this.darkIronMat, cx, doorH / 2 + 8, WALL_THICKNESS + 10.2);
-    for (const my of [44, 82]) {
-      this.addBox(g, doorW, 3.2, 3.5, this.darkIronMat, cx, my, WALL_THICKNESS + 10.0);
-    }
-    this.addBox(g, 4.5, 28, 5, this.brassMat, cx + 11, 56, WALL_THICKNESS + 12.2, 0.3, 1);
-
-    // Pair of classic black-iron porch wall coach lanterns flanking the patio door!
-    const lanternGlowMat = this.track(
-      new THREE.MeshStandardMaterial({
-        color: 0xfff5d4,
-        emissive: 0xffbe55,
-        emissiveIntensity: 1.15,
-        roughness: 0.2,
-      })
-    );
+    // Pair of Blender Wrought-Iron Coach Lanterns flanking the patio door
     for (const side of [-1, 1]) {
-      const lx = cx + side * (doorW / 2 + 28);
-      this.addBox(g, 10, 18, 4, this.darkIronMat, lx, 96, WALL_THICKNESS + 3, 0.4, 1);
-      this.addBox(g, 4, 4, 12, this.darkIronMat, lx, 100, WALL_THICKNESS + 9);
-      this.addMesh(g, this.track(new THREE.ConeGeometry(8.5, 7, 4)), this.darkIronMat, lx, 106, WALL_THICKNESS + 14);
-      this.addBox(g, 10, 14, 10, lanternGlowMat, lx, 96, WALL_THICKNESS + 14, 0.2, 2);
-      this.addBox(g, 12, 2.5, 12, this.darkIronMat, lx, 88.5, WALL_THICKNESS + 14);
+      this.assets.place(g, 'CoachLantern', cx + side * 158, 98, WALL_THICKNESS + 2);
     }
 
-    // Side sunlit windows with wooden shutters, glass muntins & lush terracotta window boxes
-    for (const wx of [cx - 328, cx + 328]) {
+    // Pair of Blender Recessed Sash Windows + Louvered Sage Shutters + Overflowing Geranium Window Boxes
+    for (const wx of [cx - 332, cx + 332]) {
       if (wx < 155 || wx > w - 155) continue;
-      // Molded white window casing & sill
-      this.addBox(g, 124, 76, 10, trimMat, wx, 88, WALL_THICKNESS + 1.5, 0.55, 2);
-      this.addBox(g, 134, 7, 16, trimMat, wx, 49, WALL_THICKNESS + 5, 0.55, 1.5);
-      // Sage-green louvered shutters flanking each window!
-      const shutterMat = this.track(new THREE.MeshStandardMaterial({ color: 0x629674, roughness: 0.68 }));
-      for (const s of [-1, 1]) {
-        const sx = wx + s * 76;
-        this.addBox(g, 24, 74, 5, shutterMat, sx, 88, WALL_THICKNESS + 3, 0.68, 1.5);
-        for (let ly = 58; ly <= 118; ly += 10) {
-          this.addBox(g, 18, 3, 3, 0x4b785c, sx, ly, WALL_THICKNESS + 5.8);
-        }
-      }
-      // Glass + reflection + white cross muntins (all cleanly forward of the window casing face at +6.5!)
-      this.addBox(g, 106, 60, 1.5, 0xf2dfc0, wx, 88, WALL_THICKNESS + 6.8);
-      this.addMesh(g, this.track(new THREE.BoxGeometry(106, 60, 1.6)), glassMat, wx, 88, WALL_THICKNESS + 7.8, false, false);
-      const ws = this.addMesh(g, this.track(new THREE.PlaneGeometry(12, 52)), sheenMat, wx - 16, 88, WALL_THICKNESS + 8.8, false, false);
-      ws.rotation.z = -0.34;
-      this.addBox(g, 5, 62, 3.5, trimMat, wx, 88, WALL_THICKNESS + 9.2);
-      this.addBox(g, 108, 5, 3.5, trimMat, wx, 88, WALL_THICKNESS + 9.2);
-
-      // Cedar window planter box overflowing with trailing ivy & colorful geranium blooms
-      this.addBox(g, 122, 17, 22, this.cedarMat, wx, 42, WALL_THICKNESS + 12, 0.7, 2);
-      this.addBox(g, 114, 3, 16, this.soilMat, wx, 50, WALL_THICKNESS + 12);
-      const clGeo = this.track(makeOrganicClusterGeometry(9.5, 1, 7));
-      for (let i = -3; i <= 3; i++) {
-        this.addMesh(
-          g,
-          clGeo,
-          i % 2 === 0 ? this.foliageBrightMat : this.foliageMidMat,
-          wx + i * 15,
-          55 + (i % 2) * 3,
-          WALL_THICKNESS + 12 + (i % 2) * 3
-        );
-        if (Math.abs(i) % 2 === 1) {
-          this.addHydrangeaCluster(
-            g,
-            wx + i * 15,
-            61,
-            WALL_THICKNESS + 15,
-            4.5,
-            i < 0 ? [0xf26d6b, 0xff9a8b] : [0xffd86b, 0xfff0a6]
-          );
-        }
-      }
+      this.assets.place(g, 'HouseWindow', wx, 88, WALL_THICKNESS + 1.5);
     }
 
-    // Realistic Edison Festoon String Lights with brass bulb sockets & draped catenary wire
-    const bulbGeo = this.track(new THREE.SphereGeometry(5.2, 12, 10));
-    const socketGeo = this.track(new THREE.CylinderGeometry(2.3, 2.8, 4.5, 8));
-    const cordGeo = this.track(new THREE.CylinderGeometry(1.1, 1.1, 1, 6));
+    // Draped catenary Edison festoon string lights using Blender EdisonBulb + thin wire segments
+    const cordGeo = this.track(new THREE.CylinderGeometry(1.0, 1.0, 1, 6));
     const spans = 12;
     const startX = 104;
     const endX = w - 104;
     for (let i = 0; i <= spans; i++) {
       const u = i / spans;
       const bx = startX + (endX - startX) * u;
-      const sag = Math.sin(((u * 3) % 1) * Math.PI) * 15;
-      const by = wallH - 14 - sag;
-      const bz = WALL_THICKNESS + 24;
+      const sag = Math.sin(((u * 3) % 1) * Math.PI) * 16;
+      const by = wallH - 16 - sag;
+      const bz = WALL_THICKNESS + 25;
 
-      const bMat = this.track(
-        new THREE.MeshStandardMaterial({
-          color: 0xfff5cf,
-          emissive: 0xffc454,
-          emissiveIntensity: 0.85,
-          roughness: 0.18,
-        })
-      );
-      this.bulbMats.push(bMat);
-      this.addMesh(g, socketGeo, this.darkIronMat, bx, by + 5.5, bz, false, false);
-      this.addMesh(g, bulbGeo, bMat, bx, by, bz, false, false);
+      this.assets.place(g, 'EdisonBulb', bx, by - 5.5, bz);
 
       if (i < spans) {
         const u2 = (i + 1) / spans;
         const bx2 = startX + (endX - startX) * u2;
-        const sag2 = Math.sin(((u2 * 3) % 1) * Math.PI) * 15;
-        const by2 = wallH - 14 - sag2;
-        const seg = this.addMesh(g, cordGeo, this.darkIronMat, (bx + bx2) / 2, (by + by2) / 2 + 7, bz, false, false);
+        const sag2 = Math.sin(((u2 * 3) % 1) * Math.PI) * 16;
+        const by2 = wallH - 16 - sag2;
+        const seg = this.addMesh(
+          g,
+          cordGeo,
+          this.darkIronMat,
+          (bx + bx2) / 2,
+          (by + by2) / 2 + 7.5,
+          bz,
+          false,
+          false
+        );
         seg.scale.set(1, Math.hypot(bx2 - bx, by2 - by), 1);
         seg.rotation.z = Math.atan2(by2 - by, bx2 - bx) - Math.PI / 2;
       }
@@ -1134,661 +1055,198 @@ export class BackyardScene3D implements IArenaScene3D {
 
   private buildSidePicketFences(w: number, h: number): void {
     const openY = h * (this.arena.wallFraction ?? BACKYARD_WALL_FRACTION);
-    const fenceH = 74;
     const g = new THREE.Group();
-
-    const picketGeo = this.track(new RoundedBoxGeometry(11, fenceH, 13, 2, 1.5));
-    const tipGeo = this.track(new THREE.ConeGeometry(7.2, 12, 4));
+    const spanLen = openY - WALL_THICKNESS;
+    const segCount = Math.max(2, Math.round(spanLen / 100));
+    const segStep = spanLen / segCount;
 
     for (const side of [0, 1]) {
       const x = side === 0 ? WALL_THICKNESS / 2 : w - WALL_THICKNESS / 2;
-      // Low gravel/stone footer strip beneath fence
-      this.addBox(g, 20, 5, openY - WALL_THICKNESS, this.stoneMat, x, 2.5, (openY + WALL_THICKNESS) / 2, 0.88, 1);
-
-      // Horizontal beveled rails
-      this.addBox(g, 9, 8, openY - WALL_THICKNESS, this.picketMat, x, 24, (openY + WALL_THICKNESS) / 2, 0.65, 1.5);
-      this.addBox(g, 9, 8, openY - WALL_THICKNESS, this.picketMat, x, 56, (openY + WALL_THICKNESS) / 2, 0.65, 1.5);
-
-      // Individual wood-grained pointed pickets
-      for (let z = WALL_THICKNESS + 14; z < openY - 12; z += 21) {
-        this.addMesh(g, picketGeo, this.picketMat, x, fenceH / 2 + 2, z);
-        const cap = this.addMesh(g, tipGeo, this.picketMat, x, fenceH + 6.5, z);
-        cap.rotation.y = Math.PI / 4;
+      const rotY = side === 0 ? -Math.PI / 2 : Math.PI / 2;
+      for (let i = 0; i < segCount; i++) {
+        const z = WALL_THICKNESS + (i + 0.5) * segStep;
+        this.assets.place(g, 'FenceSection', x, 0, z, segStep / 100, 1, 1, rotY);
       }
-
-      // Intermediate & terminal molded cedar-capped square fence posts
-      for (const pz of [openY * 0.52, openY]) {
-        this.addBox(g, 22, fenceH + 16, 22, this.picketMat, x, (fenceH + 16) / 2, pz, 0.6, 2);
-        this.addBox(g, 28, 6, 28, this.cedarMat, x, fenceH + 17, pz, 0.64, 2);
-        const finial = this.addMesh(g, this.track(new THREE.ConeGeometry(13, 8, 4)), this.cedarDarkMat, x, fenceH + 23, pz);
-        finial.rotation.y = Math.PI / 4;
-      }
+      // Molded cedar-capped square fence posts at midpoint & open end
+      this.assets.place(g, 'FencePost', x, 0, WALL_THICKNESS + spanLen * 0.5);
+      this.assets.place(g, 'FencePost', x, 0, openY);
     }
 
     this.root.add(g);
   }
 
-  /** Lush realistic exterior picket wings, multi-layered garden beds & blooming hydrangeas framing 16:9 edges. */
+  /** Lush exterior white picket wings, blooming hydrangea planters, garden shrubs & perimeter shade trees. */
   private buildExteriorGardenWings(w: number, h: number): void {
     const g = new THREE.Group();
-    const fenceH = 74;
-    const wingLen = 360;
-    const picketGeo = this.track(new RoundedBoxGeometry(13, fenceH, 11, 2, 1.5));
-    const tipGeo = this.track(new THREE.ConeGeometry(7.2, 12, 4));
-    const clSmall = this.track(makeOrganicClusterGeometry(16, 1, 17));
-    const clMed = this.track(makeOrganicClusterGeometry(23, 1, 29));
-    const clLarge = this.track(makeOrganicClusterGeometry(30, 1, 41));
+    const wingLen = 400;
+    const segs = 4;
+    const step = wingLen / segs;
 
     for (const side of [-1, 1]) {
       const startX = side < 0 ? -wingLen : w;
-      const endX = side < 0 ? 0 : w + wingLen;
-      const midX = (startX + endX) / 2;
-
-      this.addBox(g, wingLen, 8, 9, this.picketMat, midX, 24, WALL_THICKNESS / 2, 0.65, 1.5);
-      this.addBox(g, wingLen, 8, 9, this.picketMat, midX, 56, WALL_THICKNESS / 2, 0.65, 1.5);
-      for (let x = startX + 14; x < endX - 6; x += 21) {
-        this.addMesh(g, picketGeo, this.picketMat, x, fenceH / 2 + 2, WALL_THICKNESS / 2);
-        const cap = this.addMesh(g, tipGeo, this.picketMat, x, fenceH + 6.5, WALL_THICKNESS / 2);
-        cap.rotation.y = Math.PI / 4;
+      for (let i = 0; i < segs; i++) {
+        const sx = startX + (i + 0.5) * step;
+        this.assets.place(g, 'FenceSection', sx, 0, WALL_THICKNESS / 2, step / 100, 1, 1, 0);
       }
+      this.assets.place(g, 'FencePost', side < 0 ? -200 : w + 200, 0, WALL_THICKNESS / 2);
+      this.assets.place(g, 'FencePost', side < 0 ? -396 : w + 396, 0, WALL_THICKNESS / 2);
 
-      // Framed stacked-timber exterior garden planter with lush multi-layered shrubs & hydrangea blooms
-      const bedX = side < 0 ? -158 : w + 158;
-      const bedZ = h * 0.34;
-      this.addBox(g, 138, 12, 176, this.cedarDarkMat, bedX, 6, bedZ, 0.74, 2.5);
-      this.addBox(g, 134, 12, 172, this.cedarMat, bedX, 17, bedZ, 0.68, 2.5);
-      this.addBox(g, 142, 4.5, 180, this.teakMat, bedX, 24, bedZ, 0.64, 1.5);
-      this.addBox(g, 116, 4, 154, this.soilMat, bedX, 24.4, bedZ);
+      // Framed cedar hydrangea planter bed flanking each side
+      const bedX = side < 0 ? -162 : w + 162;
+      this.assets.place(g, 'ExteriorPlanter', bedX, 0, h * 0.34, 1, 1, 1, side < 0 ? 0 : Math.PI);
 
-      // 14 overlapping textured foliage clusters + hydrangea florets (zero cartoon beach balls!)
-      const spots: Array<[number, number, number, THREE.BufferGeometry, THREE.MeshStandardMaterial]> = [
-        [-22, -42, 34, clMed, this.foliageDeepMat],
-        [16, -30, 38, clMed, this.foliageMidMat],
-        [-14, 10, 42, clLarge, this.foliageMidMat],
-        [24, 24, 38, clMed, this.foliageBrightMat],
-        [-24, 48, 34, clMed, this.foliageDeepMat],
-        [10, 56, 32, clSmall, this.foliageBrightMat],
-        [-2, -16, 48, clMed, this.foliageBrightMat],
-        [28, -52, 30, clSmall, this.foliageMidMat],
-        [-32, -8, 32, clSmall, this.foliageBrightMat],
+      // Layered flowering garden shrubs lining the outer lawn perimeter
+      const shrubSpots: Array<[number, number, number, number]> = [
+        [side < 0 ? -128 : w + 128, h * 0.68, 1.32, 0.4],
+        [side < 0 ? -196 : w + 196, h * 0.56, 1.15, 1.8],
+        [side < 0 ? -102 : w + 102, 72, 0.98, 2.5],
+        [side < 0 ? -245 : w + 245, h * 0.16, 1.36, 1.1],
+        [side < 0 ? -170 : w + 170, h * 0.88, 1.26, 3.2],
+        [side < 0 ? -115 : w + 115, h * 0.94, 0.95, 2.1],
+        [side < 0 ? -215 : w + 215, -36, 1.22, 0.9],
       ];
-      for (const [bx, bz, by, geo, mat] of spots) {
-        const m = this.addMesh(g, geo, mat, bedX + bx, by, bedZ + bz);
-        m.rotation.set(bx * 0.05, bz * 0.04, 0);
+      for (const [bx, bz, sc, ry] of shrubSpots) {
+        const bush = this.assets.place(g, 'ShrubBush', bx, 0, bz, sc, sc, sc, ry);
+        this.swayNodes.push({
+          obj: bush,
+          baseRotX: 0,
+          baseRotZ: 0,
+          amp: 0.016,
+          speed: 1.7,
+          phase: bx * 0.012 + bz * 0.008,
+        });
       }
-      this.addHydrangeaCluster(g, bedX - 18, 56, bedZ - 26, 9, [0xffa8bc, 0xffcbd6, 0xff8ea6]);
-      this.addHydrangeaCluster(g, bedX + 20, 54, bedZ + 18, 10, [0x92ceff, 0xbfe2ff, 0x74b8f5]);
-      this.addHydrangeaCluster(g, bedX - 8, 50, bedZ + 46, 8, [0xfff2a6, 0xffe278, 0xffffff]);
 
-      // Lower lush exterior shrub cluster
-      const lowX = side < 0 ? -176 : w + 176;
-      const lowZ = h * 0.78;
-      for (const [bx, bz, by, geo, mat] of [
-        [0, 0, 28, clLarge, this.foliageMidMat],
-        [side * 34, 22, 24, clMed, this.foliageBrightMat],
-        [-side * 24, -22, 24, clMed, this.foliageDeepMat],
-        [side * 10, -30, 22, clSmall, this.foliageBrightMat],
-        [-side * 12, 28, 22, clSmall, this.foliageMidMat],
+      // Mature framing shade trees in the exterior flanks & behind the north picket fence
+      for (const [tx, tz, sc] of [
+        [side < 0 ? -268 : w + 268, h * 0.48, 1.18],
+        [side < 0 ? -255 : w + 255, h * 0.82, 1.08],
+        [side < 0 ? -285 : w + 285, -32, 1.12],
       ] as const) {
-        this.addMesh(g, geo, mat, lowX + bx, by, lowZ + bz);
+        const tg = new THREE.Group();
+        tg.position.set(tx, 0, tz);
+        this.assets.place(tg, 'YardTreeTrunk', 0, 0, 0, sc, sc, sc, side < 0 ? 0.8 : -0.6);
+        const crown = this.assets.place(tg, 'TreeCrown', 0, 128 * sc, 0, 76 * sc, 64 * sc, 76 * sc, tx * 0.01);
+        this.swayNodes.push({
+          obj: crown,
+          baseRotX: 0,
+          baseRotZ: 0,
+          amp: 0.022,
+          speed: 1.3,
+          phase: tx * 0.02,
+        });
+        g.add(tg);
       }
     }
 
     this.root.add(g);
   }
 
-  /** Realistic multi-bough backyard oak/maple tree with textured gnarled bark & 24 layered foliage clusters. */
   private buildYardTree(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;
+    const s = obs.w / 96;
     const g = new THREE.Group();
     g.position.set(cx, 0, cz);
 
-    // Gnarled fluted bark trunk (sculpted geometry + fissured bark texture)
-    const trunkGeo = this.track(makeSculptedStumpGeometry(18, 30, 108));
-    this.addMesh(g, trunkGeo, this.barkMat, 0, 54, 0);
-
-    // Exposed root buttresses gripping the wooden deck / garden edge
-    const rootGeo = this.track(new THREE.CylinderGeometry(5, 11, 34, 10));
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2 + 0.35;
-      const root = this.addMesh(g, rootGeo, this.barkMat, Math.cos(a) * 24, 7, Math.sin(a) * 24);
-      root.rotation.order = 'YXZ';
-      root.rotation.y = -a + Math.PI / 2;
-      root.rotation.x = 1.18;
-    }
-
-    // Three diverging main wooden limbs visible beneath the canopy
-    const boughSpecs: [number, number, number, number, number][] = [
-      [0.35, 0.52, 16, 98, 12],
-      [2.45, 0.56, -14, 96, 10],
-      [-1.55, 0.48, 4, 100, -14],
-    ];
-    const boughGeo = this.track(new THREE.CylinderGeometry(7, 13, 46, 10));
-    for (const [yaw, tilt, bx, by, bz] of boughSpecs) {
-      const limb = this.addMesh(g, boughGeo, this.barkMat, bx, by, bz);
-      limb.rotation.order = 'YXZ';
-      limb.rotation.y = yaw;
-      limb.rotation.z = tilt;
-    }
-
-    // Lush organically layered swaying foliage crown (20 sculpted leaf-textured sub-clusters!)
-    const crown = new THREE.Group();
-    crown.position.set(10, 114, 14);
-    const clLg = this.track(makeOrganicClusterGeometry(32, 2, 3));
-    const clMd = this.track(makeOrganicClusterGeometry(24, 2, 9));
-    const clSm = this.track(makeOrganicClusterGeometry(18, 1, 15));
-
-    const clusters: Array<[number, number, number, THREE.BufferGeometry, THREE.MeshStandardMaterial]> = [
-      [0, 18, 0, clLg, this.foliageMidMat],
-      [-28, 6, -12, clMd, this.foliageDeepMat],
-      [34, 10, 18, clLg, this.foliageBrightMat],
-      [-12, 28, 28, clMd, this.foliageBrightMat],
-      [24, 28, -20, clMd, this.foliageMidMat],
-      [6, 44, 4, clMd, this.foliageBrightMat],
-      [-36, 14, 16, clSm, this.foliageMidMat],
-      [44, 18, -6, clSm, this.foliageBrightMat],
-      [14, 6, 38, clMd, this.foliageBrightMat],
-      [-18, 4, -32, clSm, this.foliageDeepMat],
-      [26, 38, 16, clSm, this.foliageBrightMat],
-      [-16, 38, -8, clSm, this.foliageMidMat],
-      [48, 2, 24, clSm, this.foliageBrightMat],
-      [-4, 14, -34, clSm, this.foliageMidMat],
-      [22, 2, 28, clSm, this.foliageDeepMat],
-    ];
-    for (let i = 0; i < clusters.length; i++) {
-      const [px, py, pz, geo, mat] = clusters[i];
-      const m = this.addMesh(crown, geo, mat, px, py, pz);
-      m.rotation.set(i * 0.7, i * 1.1, i * 0.4);
-    }
-
-    // Delicate white tree blossoms tucked into the sunlit outer boughs
-    for (const [bx, by, bz] of [[38, 22, 36], [14, 48, 24], [-22, 30, 32], [46, 14, 6]]) {
-      this.addHydrangeaCluster(crown, bx, by, bz, 5.5, [0xfffbf0, 0xfff0cc]);
-    }
-
-    g.add(crown);
+    this.assets.place(g, 'YardTreeTrunk', 0, 0, 0, s, s, s);
+    const crown = this.assets.place(g, 'TreeCrown', 12 * s, 128 * s, 14 * s, 68 * s, 56 * s, 68 * s);
     this.swayNodes.push({ obj: crown, baseRotX: 0, baseRotZ: 0, amp: 0.024, speed: 1.4, phase: 0.2 });
+
     this.root.add(g);
   }
 
-  /** Realistic slatted garden potting cabinet with slate counter, LatheGeometry pots, watering can & hose reel. */
   private buildGardenCabinet(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;
-    const g = new THREE.Group();
-    g.position.set(cx, 0, cz);
-
-    const sageTex = this.track(makeWoodTexture('#6fa682', '#447255', '#9ccba9', 301, 4));
-    const sageMat = this.track(new THREE.MeshStandardMaterial({ map: sageTex, roughness: 0.68 }));
-    const sageDeepMat = this.track(new THREE.MeshStandardMaterial({ color: 0x457557, roughness: 0.74 }));
-
-    // Raised cedar feet & slatted sage-green cabinet carcass
-    for (const sx of [-obs.w / 2 + 10, obs.w / 2 - 10]) {
-      for (const sz of [-obs.h / 2 + 10, obs.h / 2 - 10]) {
-        this.addBox(g, 10, 10, 10, this.cedarDarkMat, sx, 5, sz, 0.74, 1.5);
-      }
-    }
-    this.addBox(g, obs.w - 4, 70, obs.h - 4, sageMat, 0, 44, 0, 0.68, 3);
-    // Beveled stone/slate potting worktop
-    this.addBox(g, obs.w + 6, 9, obs.h + 6, this.stoneMat, 0, 82, 0, 0.78, 2.5);
-
-    // Double louvered doors with wood trim frames, dark iron strap hinges & brass handles
-    const doorW = (obs.w - 22) / 2;
-    for (const side of [-1, 1]) {
-      const dx = side * (doorW / 2 + 3);
-      const frontZ = obs.h / 2 - 1;
-      this.addBox(g, doorW, 56, 4, sageDeepMat, dx, 43, frontZ, 0.72, 1.5);
-      for (let ly = 22; ly <= 64; ly += 8) {
-        this.addBox(g, doorW - 10, 3.2, 3, sageMat, dx, ly, frontZ + 2);
-      }
-      // Brass pull knob & iron hinges
-      this.addMesh(g, this.track(new THREE.SphereGeometry(3.2, 10, 8)), this.brassMat, side * 6, 46, frontZ + 4.5);
-      for (const hy of [26, 60]) {
-        this.addBox(g, 8, 3, 2, this.darkIronMat, dx + side * (doorW / 2 - 4), hy, frontZ + 2.6);
-      }
-    }
-
-    // LatheGeometry realistic rolled-rim terracotta pot + leafy rosemary herb on top
-    const potPts = [
-      new THREE.Vector2(0, 0),
-      new THREE.Vector2(9.5, 0),
-      new THREE.Vector2(13.5, 16),
-      new THREE.Vector2(15, 16.5),
-      new THREE.Vector2(15, 20),
-      new THREE.Vector2(12.2, 20),
-      new THREE.Vector2(11.5, 16),
-    ];
-    const potGeo = this.track(new THREE.LatheGeometry(potPts, 18));
-    this.addMesh(g, potGeo, this.terracottaMat, -26, 86.5, -4);
-    this.addMesh(g, this.track(new THREE.CylinderGeometry(11, 11, 2, 14)), this.soilMat, -26, 103.5, -4);
-    const herbGeo = this.track(makeOrganicClusterGeometry(10, 1, 5));
-    this.addMesh(g, herbGeo, this.foliageBrightMat, -26, 111, -4);
-    this.addMesh(g, herbGeo, this.foliageMidMat, -20, 108, 2).scale.setScalar(0.75);
-
-    // Realistic galvanized-teal metal watering can with curved handle, angled spout & rose sprinkler head!
-    const canMat = this.track(new THREE.MeshStandardMaterial({ color: 0x4caea8, roughness: 0.32, metalness: 0.42 }));
-    this.addMesh(g, this.track(new THREE.CylinderGeometry(10.5, 12.2, 20, 18)), canMat, 20, 96.5, 2);
-    this.addMesh(g, this.track(new THREE.TorusGeometry(8.5, 1.5, 8, 16, Math.PI)), canMat, 30, 96.5, 2).rotation.z = -Math.PI / 2;
-    const spout = this.addMesh(g, this.track(new THREE.CylinderGeometry(1.8, 3.6, 22, 10)), canMat, 6, 100, 6);
-    spout.rotation.z = 0.92;
-    const rose = this.addMesh(g, this.track(new THREE.CylinderGeometry(4.5, 2.0, 3.5, 12)), this.brassMat, -3, 107, 7);
-    rose.rotation.z = 0.92;
-
-    // Coiled green garden hose hung neatly on the west side of the cabinet
-    const hoseMat = this.track(new THREE.MeshStandardMaterial({ color: 0x2f8f54, roughness: 0.45 }));
-    for (let i = 0; i < 3; i++) {
-      const coil = this.addMesh(g, this.track(new THREE.TorusGeometry(13 + i * 2.2, 2.2, 8, 20)), hoseMat, -obs.w / 2 - 3 - i * 1.6, 46, 0);
-      coil.rotation.y = Math.PI / 2;
-    }
-
-    this.root.add(g);
+    this.assets.place(this.root, 'GardenCabinet', cx, 0, cz, obs.w / 112, 1, obs.h / 86);
   }
 
-  /** Realistic slatted teak deck bench with stitched outdoor cushion, piping & corner throw pillow. */
   private buildDeckBench(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;
-    const top = obs.surfaceHeight ?? 34;
-    const g = new THREE.Group();
-    g.position.set(cx, 0, cz);
-
-    // Tapered mitered teak bench legs + lower stretcher rail
-    for (const sx of [-obs.w / 2 + 12, obs.w / 2 - 12]) {
-      for (const sz of [-obs.h / 2 + 9, obs.h / 2 - 9]) {
-        this.addBox(g, 9, top - 10, 9, this.cedarDarkMat, sx, (top - 10) / 2, sz, 0.72, 1.5);
-      }
-      this.addBox(g, 7, 6, obs.h - 16, this.cedarDarkMat, sx, 10, 0, 0.72, 1);
-    }
-    this.addBox(g, obs.w - 22, 6, 7, this.cedarDarkMat, 0, 10, 0, 0.72, 1);
-
-    // Slatted teak bench apron & seat frame
-    this.addBox(g, obs.w, 8, obs.h, this.teakMat, 0, top - 11, 0, 0.65, 2);
-
-    // Plush stitched outdoor canvas seat cushion (flat walkable top flush at `surfaceHeight`)
-    const cushionMat = this.track(new THREE.MeshStandardMaterial({ color: 0xe27d64, roughness: 0.85 }));
-    this.addBox(g, obs.w - 8, 8.5, obs.h - 8, cushionMat, 0, top - 4.3, 0, 0.85, 3.8);
-    // Crisp woven cream piping cord & button tufts
-    const pipingMat = this.track(new THREE.MeshStandardMaterial({ color: 0xfff3d8, roughness: 0.82 }));
-    this.addBox(g, obs.w - 7, 1.8, obs.h - 7, pipingMat, 0, top - 7.8, 0, 0.85, 0.8);
-    for (const tx of [-obs.w * 0.25, 0, obs.w * 0.25]) {
-      this.addMesh(g, this.track(new THREE.CylinderGeometry(2.6, 2.6, 1.4, 10)), pipingMat, tx, top - 0.3, 0, false, true);
-    }
-
-    this.root.add(g);
+    const topScale = (obs.surfaceHeight ?? 34) / 34;
+    this.assets.place(this.root, 'DeckBench', cx, 0, cz, obs.w / 136, topScale, obs.h / 58);
   }
 
-  /** Realistic cedar picnic table with wood-grained planks, carriage bolts, diagonal braces & woven gingham runner. */
   private buildPicnicTable(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;
-    const top = obs.surfaceHeight ?? 42;
-    const g = new THREE.Group();
-    g.position.set(cx, 0, cz);
-
-    // Heavy A-frame cedar legs with galvanized carriage bolts & diagonal under-table cleats
-    for (const sx of [-obs.w * 0.34, obs.w * 0.34]) {
-      for (const tilt of [-0.34, 0.34]) {
-        const leg = this.addBox(g, 11, top + 6, 12, this.cedarDarkMat, sx, (top - 4) / 2, tilt * 44, 0.72, 2);
-        leg.rotation.x = tilt;
-      }
-      // Crossbeam & diagonal center brace
-      this.addBox(g, 10, 8, obs.h * 0.82, this.cedarDarkMat, sx, 13, 0, 0.72, 1.5);
-      // Galvanized carriage bolt heads on leg joints
-      for (const bz of [-18, 18]) {
-        this.addMesh(g, this.track(new THREE.SphereGeometry(2.3, 8, 6)), this.darkIronMat, sx + (sx > 0 ? 5.6 : -5.6), 13, bz, false, false);
-      }
-    }
-    // Longitudinal center beam underneath tabletop
-    this.addBox(g, obs.w * 0.74, 8, 9, this.cedarDarkMat, 0, top - 14, 0, 0.74, 1.5);
-
-    // 5 individually beveled cedar-grain tabletop planks flush at `surfaceHeight`
-    const plankCount = 5;
-    const gap = 2.6;
-    const plankD = (obs.h - gap * (plankCount - 1)) / plankCount;
-    for (let i = 0; i < plankCount; i++) {
-      const pz = -obs.h / 2 + plankD / 2 + i * (plankD + gap);
-      this.addBox(
-        g,
-        obs.w,
-        9.5,
-        plankD,
-        i % 2 === 0 ? this.teakMat : this.cedarMat,
-        0,
-        top - 4.8,
-        pz,
-        0.64,
-        2.2
-      );
-    }
-
-    // Woven gingham linen table runner with soft draped overhang on front & back edges!
-    const runnerW = obs.w * 0.34;
-    this.addBox(g, runnerW, 1.8, obs.h + 2, this.ginghamMat, 0, top - 0.1, 0, 0.88, 0.6);
-    for (const side of [-1, 1]) {
-      this.addBox(g, runnerW, 13, 2, this.ginghamMat, 0, top - 6.5, side * (obs.h / 2 + 1.2), 0.88, 0.6);
-    }
-
-    this.root.add(g);
+    const topScale = (obs.surfaceHeight ?? 42) / 42;
+    this.assets.place(this.root, 'PicnicTable', cx, 0, cz, obs.w / 216, topScale, obs.h / 108);
   }
 
-  /** Sculpted gnarled-bark tree stump with root buttresses, growth rings, velvet moss & shelf fungi. */
-  private buildTreeStump(obs: RectObstacle, stumpTopMat: THREE.MeshStandardMaterial): void {
+  private buildTreeStump(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;
-    const r = obs.w * 0.47;
-    const top = obs.surfaceHeight ?? 32;
-    const g = new THREE.Group();
-    g.position.set(cx, 0, cz);
-
-    // Organically fluted gnarled bark trunk
-    const barkGeo = this.track(makeSculptedStumpGeometry(r * 0.96, r * 1.1, top - 1));
-    this.addMesh(g, barkGeo, this.barkMat, 0, (top - 1) / 2, 0);
-
-    // Flat walkable ring-grained sawn wood cut flush at `surfaceHeight`
-    const cap = this.addMesh(
-      g,
-      this.track(new THREE.CylinderGeometry(r * 0.94, r * 0.98, 2.2, 26)),
-      stumpTopMat,
-      0,
-      top - 1.1,
-      0,
-      false,
-      true
-    );
-    cap.rotation.y = cx * 0.02;
-
-    // Realistic mossy root patch & layered shelf mushrooms clinging to bark
-    const mossGeo = this.track(makeOrganicClusterGeometry(9, 1, 21));
-    const moss = this.addMesh(g, mossGeo, this.foliageBrightMat, -r * 0.78, 4, r * 0.56);
-    moss.scale.set(1.4, 0.45, 1.0);
-
-    const fungiMat = this.track(new THREE.MeshStandardMaterial({ color: 0xe6c89c, roughness: 0.72 }));
-    const fungiTop = this.track(new THREE.MeshStandardMaterial({ color: 0xb8663b, roughness: 0.65 }));
-    for (const [fy, fs] of [[12, 1.0], [17, 0.72]] as const) {
-      const shelf = this.addMesh(g, this.track(new THREE.CylinderGeometry(7.5 * fs, 5 * fs, 2.4, 12)), fungiTop, r * 0.88, fy, r * 0.34);
-      shelf.scale.set(1.2, 1, 0.8);
-      this.addMesh(g, this.track(new THREE.CylinderGeometry(6.8 * fs, 4 * fs, 1.4, 12)), fungiMat, r * 0.88, fy - 1.2, r * 0.34);
-    }
-
-    this.root.add(g);
+    const topScale = (obs.surfaceHeight ?? 32) / 32;
+    this.assets.place(this.root, 'TreeStump', cx, 0, cz, obs.w / 84, topScale, obs.h / 84, cx * 0.015);
   }
 
-  /** Stacked-timber raised vegetable garden bed with metal corner brackets, tilled soil & leafy herbs/tomatoes. */
   private buildRaisedGardenBed(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;
-    const top = obs.surfaceHeight ?? 36;
-    const g = new THREE.Group();
-    g.position.set(cx, 0, cz);
-
-    // Three stacked horizontal cedar timber courses
-    const tiers = 3;
-    const tierH = (top - 5) / tiers;
-    for (let t = 0; t < tiers; t++) {
-      this.addBox(
-        g,
-        obs.w - (t === 1 ? 1.5 : 0),
-        tierH - 0.8,
-        obs.h - (t === 1 ? 1.5 : 0),
-        t % 2 === 0 ? this.cedarMat : this.cedarDarkMat,
-        0,
-        tierH * (t + 0.5),
-        0,
-        0.72,
-        2
-      );
-    }
-    // Dark iron corner brackets bolted to all four corners
-    for (const sx of [-obs.w / 2 + 1, obs.w / 2 - 1]) {
-      for (const sz of [-obs.h / 2 + 1, obs.h / 2 - 1]) {
-        this.addBox(g, 8, top - 6, 8, this.darkIronMat, sx, (top - 6) / 2, sz, 0.45, 1);
-      }
-    }
-
-    // Wide beveled top ledge boards flush at `surfaceHeight`
-    this.addBox(g, obs.w + 5, 5, obs.h + 5, this.teakMat, 0, top - 2.5, 0, 0.65, 1.8);
-    // Rich tilled garden soil inset
-    this.addBox(g, obs.w - 14, 3, obs.h - 14, this.soilMat, 0, top - 1.1, 0, 0.95, 1);
-
-    // Multi-leaf garden herb rosettes & bright cherry tomatoes tucked cleanly near the bed edges
-    const leafGeo = this.track(new THREE.SphereGeometry(5.5, 8, 6));
-    const berryRed = this.track(new THREE.MeshStandardMaterial({ color: 0xe6463e, roughness: 0.32 }));
-    const berryGold = this.track(new THREE.MeshStandardMaterial({ color: 0xf59f29, roughness: 0.35 }));
-    const rows = Math.max(3, Math.floor(obs.h / 40));
-
-    for (let i = 0; i < rows; i++) {
-      const pz = -obs.h / 2 + 22 + (i / Math.max(1, rows - 1)) * (obs.h - 44);
-      const px = i % 2 === 0 ? -obs.w * 0.24 : obs.w * 0.24;
-      const plant = new THREE.Group();
-      plant.position.set(px, top, pz);
-
-      // 5 radiating flat-ish herb leaves per rosette
-      for (let k = 0; k < 5; k++) {
-        const a = (k / 5) * Math.PI * 2 + i * 0.5;
-        const leaf = this.addMesh(
-          plant,
-          leafGeo,
-          k % 2 === 0 ? this.foliageBrightMat : this.foliageMidMat,
-          Math.cos(a) * 5.2,
-          2.8,
-          Math.sin(a) * 5.2,
-          true,
-          false
-        );
-        leaf.scale.set(1.35, 0.38, 0.72);
-        leaf.rotation.y = -a;
-        leaf.rotation.z = -0.25;
-      }
-      // Two glossy cherry tomatoes nestled in the leaves
-      this.addMesh(plant, this.track(new THREE.SphereGeometry(2.8, 8, 6)), i % 2 === 0 ? berryRed : berryGold, 3.2, 4.6, 2.2);
-      this.addMesh(plant, this.track(new THREE.SphereGeometry(2.3, 8, 6)), i % 2 === 0 ? berryRed : berryGold, -2.5, 4.2, 3.5);
-
-      g.add(plant);
-      this.swayNodes.push({ obj: plant, baseRotX: 0, baseRotZ: 0, amp: 0.035, speed: 2.1, phase: i * 1.3 + cx * 0.01 });
-    }
-
-    this.root.add(g);
+    const topScale = (obs.surfaceHeight ?? 36) / 36;
+    this.assets.place(this.root, 'GardenBed', cx, 0, cz, obs.w / 78, topScale, obs.h / 146);
   }
 
-  /**
-   * Slim, tall cedar garden lattice trellis with climbing ivy & blooming roses.
-   * Tall vertical silhouette (~102u) with a narrow base unmistakably reads as unjumpable hard cover!
-   */
   private buildGardenHedge(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;
-    const totalH = 102;
     const g = new THREE.Group();
     g.position.set(cx, 0, cz);
-
-    // Narrow cedar planter trough at ground level
-    this.addBox(g, obs.w, 18, obs.h, this.cedarMat, 0, 9, 0, 0.72, 2);
-    this.addBox(g, obs.w + 3, 4, obs.h + 3, this.teakMat, 0, 19, 0, 0.65, 1.5);
-    this.addBox(g, obs.w - 8, 3, obs.h - 8, this.soilMat, 0, 20, 0);
-
-    // Tall vertical cedar side posts + peaked top pergola header beam
-    for (const side of [-1, 1]) {
-      this.addBox(g, 8, totalH - 8, 8, this.cedarDarkMat, side * (obs.w / 2 - 5), (totalH - 8) / 2 + 4, 0, 0.7, 1.5);
-      const finial = this.addMesh(
-        g,
-        this.track(new THREE.ConeGeometry(5.5, 8, 4)),
-        this.teakMat,
-        side * (obs.w / 2 - 5),
-        totalH + 2,
-        0
-      );
-      finial.rotation.y = Math.PI / 4;
-    }
-    this.addBox(g, obs.w + 6, 7, 10, this.cedarDarkMat, 0, totalH - 4, 0, 0.68, 1.8);
-    this.addBox(g, obs.w - 6, 4.5, 6, this.cedarMat, 0, 56, 0, 0.7);
-
-    // Crisp diagonal wooden diamond lattice bars inside the tall trellis frame
-    const latticeW = obs.w - 16;
-    const slats = Math.max(4, Math.round(latticeW / 18));
-    for (let i = 0; i < slats; i++) {
-      const px = -latticeW / 2 + ((i + 0.5) / slats) * latticeW;
-      const barA = this.addBox(g, 3.2, totalH - 26, 3.2, this.teakMat, px, 58, 0, 0.72);
-      barA.rotation.z = 0.28;
-      const barB = this.addBox(g, 3.2, totalH - 26, 3.2, this.teakMat, px, 58, 0, 0.72);
-      barB.rotation.z = -0.28;
-    }
-
-    // Lush climbing ivy & coral/cream garden roses weaving up the tall trellis!
-    const vineGroup = new THREE.Group();
-    const clSm = this.track(makeOrganicClusterGeometry(10.5, 1, 37));
-    const clXs = this.track(makeOrganicClusterGeometry(8.2, 1, 49));
-    const spots: Array<[number, number, number, boolean]> = [
-      [-obs.w * 0.34, 28, 6, true],
-      [-obs.w * 0.12, 42, -5, false],
-      [obs.w * 0.16, 32, 6, true],
-      [obs.w * 0.34, 52, -5, false],
-      [-obs.w * 0.28, 66, 5, false],
-      [0, 74, 6, true],
-      [obs.w * 0.26, 82, 5, true],
-      [-obs.w * 0.16, 92, 4, false],
-      [obs.w * 0.08, 96, -4, true],
-    ];
-    for (let i = 0; i < spots.length; i++) {
-      const [vx, vy, vz, useMed] = spots[i];
-      const leaf = this.addMesh(
-        vineGroup,
-        useMed ? clSm : clXs,
-        i % 3 === 0 ? this.foliageBrightMat : i % 3 === 1 ? this.foliageMidMat : this.foliageDeepMat,
-        vx,
-        vy,
-        vz
-      );
-      leaf.scale.set(1.15, 0.9, 0.75);
-      leaf.rotation.set(i * 0.6, i * 0.9, 0);
-      if (i % 2 === 0) {
-        this.addHydrangeaCluster(
-          vineGroup,
-          vx + (i % 4 === 0 ? 4 : -4),
-          vy + 4,
-          vz + (vz >= 0 ? 5 : -5),
-          4.4,
-          i % 4 === 0 ? [0xff8c94, 0xffb8be] : [0xfff6d6, 0xffe49c]
-        );
-      }
-    }
-
-    g.add(vineGroup);
-    this.swayNodes.push({ obj: vineGroup, baseRotX: 0, baseRotZ: 0, amp: 0.014, speed: 1.9, phase: cx * 0.015 });
+    this.assets.place(g, 'GardenTrellis', 0, 0, 0, obs.w / 92, 1, obs.h / 28);
     this.root.add(g);
-    this.occlusionFader.addBox(g, obs, totalH + 6);
+    this.occlusionFader.addBox(g, obs, 110);
   }
 
-  /** Compact tall sculpted terracotta topiary spire (height ~98u) — unmistakably a tall garden column, not a seat! */
   private buildShrubPillar(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;
     const g = new THREE.Group();
     g.position.set(cx, 0, cz);
-
-    // Compact LatheGeometry Tuscan terracotta urn
-    const urnPts = [
-      new THREE.Vector2(0, 0),
-      new THREE.Vector2(21, 0),
-      new THREE.Vector2(23, 3.2),
-      new THREE.Vector2(17, 4.5),
-      new THREE.Vector2(22, 16),
-      new THREE.Vector2(26, 26),
-      new THREE.Vector2(29, 28),
-      new THREE.Vector2(29, 32.5),
-      new THREE.Vector2(25, 32.5),
-      new THREE.Vector2(24, 27),
-    ];
-    this.addMesh(g, this.track(new THREE.LatheGeometry(urnPts, 24)), this.terracottaMat, 0, 0, 0);
-    this.addMesh(g, this.track(new THREE.CylinderGeometry(23, 23, 2.5, 20)), this.soilMat, 0, 29.5, 0);
-
-    // Tall narrow sculpted boxwood/cypress topiary spire (3 tapered tiers reaching y = 98!)
-    const spire = new THREE.Group();
-    spire.position.y = 31;
-    // Woody central trunk stem peeking cleanly between sculpted tiers
-    this.addMesh(spire, this.track(new THREE.CylinderGeometry(3.2, 4.5, 56, 10)), this.barkMat, 0, 28, 0);
-
-    const tier1 = this.addMesh(spire, this.track(makeOrganicClusterGeometry(20, 2, 53)), this.foliageMidMat, 0, 15, 0);
-    tier1.scale.set(1.0, 1.15, 1.0);
-    const tier2 = this.addMesh(spire, this.track(makeOrganicClusterGeometry(15.5, 2, 61)), this.foliageBrightMat, 0, 38, 0);
-    tier2.scale.set(0.95, 1.25, 0.95);
-    const tier3 = this.addMesh(spire, this.track(makeOrganicClusterGeometry(10.5, 1, 67)), this.foliageBrightMat, 0, 58, 0);
-    tier3.scale.set(0.85, 1.45, 0.85);
-
-    // Delicate pastel hydrangea blooms tucked around the lower collar of the urn
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.4;
-      this.addHydrangeaCluster(
-        spire,
-        Math.cos(a) * 16,
-        7,
-        Math.sin(a) * 16,
-        5.8,
-        i % 2 === 0 ? [0x82c6ff, 0xb8e0ff] : [0xffa8bd, 0xffd2de]
-      );
-    }
-
-    g.add(spire);
-    this.swayNodes.push({ obj: spire, baseRotX: 0, baseRotZ: 0, amp: 0.022, speed: 2.0, phase: cx * 0.02 });
+    this.assets.place(g, 'TopiaryUrn', 0, 0, 0, obs.w / 60, 1, obs.h / 60, cx * 0.02);
     this.root.add(g);
-    this.occlusionFader.addBox(g, obs, 100);
+    this.occlusionFader.addBox(g, obs, 102);
   }
 
-  /** Sculpted LatheGeometry classical stone garden birdbath with sparkling rippled basin water (Large map). */
   private buildBirdbathPillar(obs: RectObstacle): void {
     const cx = obs.x + obs.w / 2;
     const cz = obs.y + obs.h / 2;
     const g = new THREE.Group();
     g.position.set(cx, 0, cz);
 
-    // Classical turned-stone LatheGeometry pedestal & scalloped basin profile
-    const pts = [
-      new THREE.Vector2(0, 0),
-      new THREE.Vector2(30, 0),
-      new THREE.Vector2(29, 6),
-      new THREE.Vector2(23, 10),
-      new THREE.Vector2(17, 16),
-      new THREE.Vector2(13, 30),
-      new THREE.Vector2(15, 42),
-      new THREE.Vector2(11, 52),
-      new THREE.Vector2(22, 58),
-      new THREE.Vector2(37, 65),
-      new THREE.Vector2(38, 72),
-      new THREE.Vector2(34, 73),
-      new THREE.Vector2(31, 66),
-      new THREE.Vector2(0, 64),
-    ];
-    this.addMesh(g, this.track(new THREE.LatheGeometry(pts, 28)), this.stoneMat, 0, 0, 0);
+    this.assets.place(g, 'Birdbath', 0, 0, 0, obs.w / 68, 1, obs.h / 68);
 
-    // Sparkling translucent turquoise water pool + concentric ripple ring
-    const water = this.addMesh(
+    // Sunlit reflective turquoise basin water + gentle expanding ripple ring
+    this.addMesh(
       g,
-      this.track(new THREE.CylinderGeometry(31.5, 29, 2.2, 24)),
+      this.track(new THREE.CylinderGeometry(31.5, 29, 2.0, 28)),
       this.track(
         new THREE.MeshStandardMaterial({
-          color: 0x4fd2f0,
-          emissive: 0x1a7da2,
-          emissiveIntensity: 0.22,
-          roughness: 0.1,
-          metalness: 0.2,
+          color: 0x3ebfd9,
+          emissive: 0x125e7a,
+          emissiveIntensity: 0.16,
+          roughness: 0.08,
+          metalness: 0.24,
+          envMapIntensity: 1.5,
         })
       ),
       0,
-      69.5,
+      69.6,
       0,
       false,
       false
     );
-    void water;
 
     const ripple = this.addMesh(
       g,
-      this.track(new THREE.RingGeometry(7, 9.2, 28).rotateX(-Math.PI / 2)),
+      this.track(new THREE.RingGeometry(7, 9.0, 28).rotateX(-Math.PI / 2)),
       this.track(
         new THREE.MeshBasicMaterial({
           color: 0xeaffff,
           transparent: true,
-          opacity: 0.65,
+          opacity: 0.58,
           depthWrite: false,
         })
       ),
@@ -1801,7 +1259,7 @@ export class BackyardScene3D implements IArenaScene3D {
     this.waterRipples.push(ripple);
 
     this.root.add(g);
-    this.occlusionFader.addBox(g, obs, 75);
+    this.occlusionFader.addBox(g, obs, 76);
   }
 
   public setShadows(enabled: boolean, mapSize: number): void {
@@ -1819,21 +1277,23 @@ export class BackyardScene3D implements IArenaScene3D {
       s.obj.rotation.x = s.baseRotX + Math.cos(time * (s.speed * 0.78) + s.phase) * s.amp * 0.6;
     }
 
-    for (let i = 0; i < this.bulbMats.length; i++) {
-      this.bulbMats[i].emissiveIntensity = 0.76 + 0.18 * Math.sin(time * 2.4 + i * 0.7);
+    if (this.assets.glassGlowMat) {
+      this.assets.glassGlowMat.emissiveIntensity = 1.55 + 0.18 * Math.sin(time * 2.2);
     }
 
     for (const r of this.waterRipples) {
-      const u = (time * 0.55) % 1;
-      r.scale.setScalar(0.45 + u * 2.2);
-      (r.material as THREE.MeshBasicMaterial).opacity = Math.sin(u * Math.PI) * 0.65;
+      const u = (time * 0.52) % 1;
+      r.scale.setScalar(0.45 + u * 2.15);
+      (r.material as THREE.MeshBasicMaterial).opacity = Math.sin(u * Math.PI) * 0.58;
     }
 
     this.occlusionFader.update(engine);
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.occlusionFader.dispose();
+    this.assets.dispose();
     for (const d of this.disposables) {
       d.dispose();
     }
