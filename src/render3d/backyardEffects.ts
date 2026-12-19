@@ -844,7 +844,7 @@ export class BackyardEffects3D {
     const brassMat = this.track(new THREE.MeshStandardMaterial({ color: 0xe9be4d, roughness: 0.22, metalness: 0.85 }));
     const bronzeMat = this.track(new THREE.MeshStandardMaterial({ color: 0xc97038, roughness: 0.28, metalness: 0.76 }));
     const steelMat = this.track(new THREE.MeshStandardMaterial({ color: 0xd9e2eb, roughness: 0.22, metalness: 0.86 }));
-    const hoseMat = this.track(new THREE.MeshStandardMaterial({ color: 0x2b8f50, roughness: 0.42, metalness: 0.08 }));
+    const hoseMat = this.track(new THREE.MeshStandardMaterial({ color: 0x24663c, roughness: 0.48, metalness: 0.06 }));
 
     // 1. Snaking green garden hose routed cleanly around obstacles from the nearest picket fence spigot
     const deckY = arena.backyard?.deckDepth ?? 196;
