@@ -690,3 +690,23 @@ The original photo-direct realistic Milky v1 assets remain in the connected **Tr
    - `src/audio/index.ts` — add voice pitch multiplier in `BREED_PITCH`
    - `src/render3d/cat3d.ts` & `src/render3d/overlay2d.ts` — route the breed to its GLB rig, disable plush squash-and-stretch during jump, and tune `overheadHeight` so the floating HP bar clears the tail/ears
 4. **Verify visually before merging:** Check side-view walk/trot/gallop/sit/jump filmstrips and deterministic in-game Playwright captures (floor-to-table jump, table-to-chair jump, drop jump to floor, flat hop, claw swipe, throw, treat licking, KO) with zero console errors.
+
+---
+
+## Licking another cat (heal, revive, victory)
+
+All three share one contact-based pose (`src/render3d/allyLick.ts` + `applyAllyLick` in `catGlbRig.ts`), so new cats need no tuning:
+
+- **Contact:** ~1,300 skin points of the licked cat are re-skinned each frame. The muzzle goes to the first fur it meets: from above on a curled-up sleeper, from the side on a cat that is up. Everything else lies behind that plane, so the licking head always ends up on top.
+- **Pose:** the body leans, the neck aims and the head turns to put the mouth on that spot, before the leg IK. The neck stays within `ALLY_LICK.neckLift` / `neckLower` of its rest angle. If the reach is awkward, the cat shuffles closer or back (`lickShift`, visual only).
+- **Standing distance:** `SLEEPER_LICK_DIST` and `ALLY_LICK_DIST` in `src/engine.ts`.
+- **Mouth position:** measured at load by `measureMuzzle`. Read rest vertices with `mesh.getVertexPosition` (through the bones); raw positions of the compressed GLBs are not at model scale.
+
+## Wearing the Healing Pack and the shield vest
+
+Both hang on one anchor on the spine (`backAccessoryAnchor`), and `src/render3d/backFit.ts` fits the pack to each breed:
+
+- **Measure through the bones.** Compressed (meshopt) GLBs store normalized positions and keep their real size in the bind matrices. Reading `geometry.attributes.position` directly put the anchor 1.4-3.8 world units too high on Coco, Pico, Milky, Didi, Yolo and Momo, so the pack floated. Use `restSkin()` for any rest-pose measurement.
+- **Underside.** The bag's bottom is molded to the measured back (or to the vest, when one is worn) and pressed 0.9 units into the fur. Only the bag bounces; the straps stay tight.
+- **Straps.** Two closed loops around the whole torso. Rings measured on the rest pose move with the bones of the fur they lie on, the straps are read off those rings every frame, and live skin that bulges past them (a sitting cat's thighs, Milky's `SitRelax` morph) pushes them out, so they always lie on top of the fur.
+- **Per-breed settings.** `packStrapX` moves the straps along the body: Coco's knees reach under the middle of the bag, so hers sit further forward. `sleepDrop` keeps the curled-up pose on the floor for breeds whose measured belly height would leave it hovering.

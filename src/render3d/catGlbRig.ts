@@ -1,5 +1,7 @@
 import { KitchenModel } from './kitchenItems3d';
 import * as THREE from 'three';
+import { findLickContact, lickBeat, SkinSurface, type LickBeat, type LickQuery } from './allyLick';
+import { BackFit, restSkin, type RestSkin } from './backFit';
 import { CatCoat } from './catCoat';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -249,8 +251,15 @@ export interface QuadrupedGlbProfile {
   bunnyRollDrop?: number;
   /** Optional KO torso-center drop in model units (default 0.3). */
   koPivotDrop?: number;
+  /** Optional drop (model units) onto the floor when curled up asleep; measured from the belly by default. */
+  sleepDrop?: number;
   /** Optional model-space X for the dorsal back accessory anchor (e.g. Healing Pack). */
   backAnchorX?: number;
+  /**
+   * Optional places where the Healing Pack's front and rear strap cross the spine, in
+   * poseRoot-local units from the middle of the bag (default 3.4 and -3.2).
+   */
+  packStrapX?: readonly [number, number];
   /** Optional model-space offset from `bones.nose` to the interior muzzle/mouth anchor. */
   noseOffset?: readonly [number, number, number];
   /** Optional keyframed clips in the GLB that take over sitting, locomotion and the claw swipe. */
@@ -258,6 +267,8 @@ export interface QuadrupedGlbProfile {
   bones: QuadrupedBoneMap;
   legDefs: readonly QuadrupedLegDef[];
 }
+
+const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 
 // -----------------------------------------------------------------------------
 // Gait tuning (model units, 1.0 = nose-to-tail-tip)
@@ -965,6 +976,10 @@ export interface QuadrupedPoseInputs {
    * sleeping cat) instead of licking a standing teammate's head.
    */
   healAllyLow?: number;
+  /** The cat being licked: the muzzle is placed on its fur from the outside (see `allyLick.ts`). */
+  lickTarget?: AllyLickTarget | null;
+  /** 0..1 pulse on the sleeping cat each time a lick drags through its fur. */
+  lickedNudge?: number;
   /** 0..1 smoothed Hairball Storm (vomiting) blend */
   vomit?: number;
   /** Seconds since the Hairball Storm started (drives heave beats) */
@@ -1037,6 +1052,46 @@ export interface QuadrupedPoseInputs {
   time: number;
   playerId: number;
 }
+
+/** What a licking cat needs to know about the cat it licks. */
+export interface AllyLickTarget {
+  surface: SkinSurface;
+  /** Skull position, world space. */
+  head: THREE.Vector3;
+  /** Curled up on the floor (licked from above) instead of sitting or standing (from the side). */
+  asleep: boolean;
+}
+
+/** Ally-licking pose, in model units (one cat is about 1 unit long). */
+const ALLY_LICK = {
+  /**
+   * Licking a curled-up cat: the muzzle comes down onto the top of its back, but the head itself is
+   * only half tipped (neck stretched out over the sleeper, not chin to chest).
+   */
+  asleepPitch: -1.12,
+  asleepHeadTilt: 0.46,
+  /** Same for a big sleeper whose back is as high as the licker's own chin. */
+  tallPitch: -0.5,
+  tallHeadTilt: 0.12,
+  /** Half width of the licker's muzzle and cheeks. */
+  halfWidth: 0.085,
+  /** Furthest turn of the head toward the other cat's head. */
+  maxYaw: 0.42,
+  /** Nose-to-fur gap the tongue bridges, and how far the muzzle lifts off between licks. */
+  gap: 0.024,
+  lift: 0.03,
+  /** Half length of one tongue stroke along the fur. */
+  stroke: 0.034,
+  /** How far the body leans to bring the muzzle there, back/forward, down/up and sideways. */
+  lean: { back: -0.07, forward: 0.13, down: -0.12, up: 0.03, side: 0.04 },
+  /** Forward lean at which the cat is happy where it stands (else it shuffles closer or back). */
+  comfyLean: { min: 0.025, max: 0.1 },
+  /** How far the neck may lift or lower from its standing angle (radians) before it looks broken. */
+  neckLift: 0.35,
+  neckLower: 1.2,
+  /** Furthest contact from the neck root. */
+  reach: 0.66,
+} as const;
 
 interface LegRig {
   def: QuadrupedLegDef;
@@ -1130,6 +1185,42 @@ export class QuadrupedGlbRig {
   private frontMidZ = 0;
   /** Head bone and its rest offset from the neck root, for the seated-vomit neck stretch */
   private headReach: { bone: THREE.Bone; rest: THREE.Vector3 } | null = null;
+  /** Tracked skin points, so another cat can lick this one without clipping into it. */
+  private skinSurface: SkinSurface | null = null;
+  private readonly lickTargetInfo: { head: THREE.Vector3 } = { head: new THREE.Vector3() };
+  /** Muzzle front (just under the nose) from the head joint, and the head's rest rotation (model space). */
+  private readonly muzzleRest = new THREE.Vector3(0.2, 0, 0);
+  private readonly headRestModelQ = new THREE.Quaternion();
+  /** Standing angle of the neck above the horizontal. */
+  private neckRestElev = 0.6;
+  /** Ally licking: 0..1 muzzle on the fur, the spot (world space) and the smoothed head direction. */
+  private lickTouch = 0;
+  private lickSpotValid = false;
+  private readonly lickSpot = new THREE.Vector3();
+  private lickYaw = 0;
+  private lickPitch = 0;
+  private lickHeadTilt = 0;
+  /** How much closer (+) or further (-) the whole cat should stand, world units. */
+  private lickMiss = 0;
+  private readonly lickBeatNow: LickBeat = { stroke: 0, lift: 0, tongue: 0 };
+  private readonly lickQuery: LickQuery = {
+    toModel: new THREE.Matrix4(),
+    from: new THREE.Vector3(),
+    approach: new THREE.Vector3(1, 0, 0),
+    halfWidth: ALLY_LICK.halfWidth,
+    minY: 0,
+    maxY: 2,
+    reach: ALLY_LICK.reach,
+    bodyFront: 0.36,
+    top: 0,
+    room: 1,
+  };
+  private readonly vLickSkull = new THREE.Vector3();
+  private readonly vLickSpot = new THREE.Vector3();
+  private readonly vLickHead = new THREE.Vector3();
+  private readonly vLickLean = new THREE.Vector3();
+  private readonly qLick = new THREE.Quaternion();
+  private readonly qLickKeep = new THREE.Quaternion();
   /** Tail tip marker on the last tail bone (only built for `sitUpright`). */
   private tailTip: THREE.Object3D | null = null;
   /** Scratch polyline (world space) of the sitting tail's floor wrap. */
@@ -1141,6 +1232,8 @@ export class QuadrupedGlbRig {
   private noseAnchor: THREE.Object3D | null = null;
   /** Measured rest-pose torso half-width & belly clearance (model units). */
   private backHalfWidth = 0.13;
+  private backFit: BackFit | null = null;
+  private readonly strapFrame = new THREE.Matrix4();
   private sleepDropY = 0.22;
   private legs: LegRig[] = [];
   private singleBoneLegs: { def: QuadrupedLegDef; hip: THREE.Bone }[] = [];
@@ -1626,15 +1719,11 @@ export class QuadrupedGlbRig {
     let maxTorsoZ = -Infinity;
     let minBellyY = Infinity;
     const vScan = new THREE.Vector3();
+    const skins = restSkin(meshes);
 
-    for (const mesh of meshes) {
-      const posAttr = mesh.geometry.attributes.position as
-        | THREE.BufferAttribute
-        | THREE.InterleavedBufferAttribute
-        | undefined;
-      if (!posAttr) continue;
-      for (let i = 0; i < posAttr.count; i++) {
-        vScan.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+    for (const { pos } of skins) {
+      for (let i = 0; i < pos.length; i += 3) {
+        vScan.fromArray(pos, i);
         if (Math.abs(vScan.x - rawAnchorX) <= 0.075 && vScan.y > 0.2 && vScan.y < torsoMaxY) {
           if (vScan.z < minTorsoZ) minTorsoZ = vScan.z;
           if (vScan.z > maxTorsoZ) maxTorsoZ = vScan.z;
@@ -1651,14 +1740,9 @@ export class QuadrupedGlbRig {
     const measuredHalfZ = hasTorsoZ ? (maxTorsoZ - minTorsoZ) * 0.5 : 0;
 
     let backTopY = 0;
-    for (const mesh of meshes) {
-      const posAttr = mesh.geometry.attributes.position as
-        | THREE.BufferAttribute
-        | THREE.InterleavedBufferAttribute
-        | undefined;
-      if (!posAttr) continue;
-      for (let i = 0; i < posAttr.count; i++) {
-        vScan.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+    for (const { pos } of skins) {
+      for (let i = 0; i < pos.length; i += 3) {
+        vScan.fromArray(pos, i);
         if (
           Math.abs(vScan.x - rawAnchorX) <= 0.075 &&
           Math.abs(vScan.z - backCenterZ) <= 0.06 &&
@@ -1674,9 +1758,10 @@ export class QuadrupedGlbRig {
     this.backHalfWidth =
       measuredHalfZ > 0.06 ? THREE.MathUtils.clamp(measuredHalfZ, 0.095, 0.21) : 0.13;
     this.sleepDropY =
-      Number.isFinite(minBellyY) && minBellyY > 0.1
+      this.profile.sleepDrop ??
+      (Number.isFinite(minBellyY) && minBellyY > 0.1
         ? THREE.MathUtils.clamp(minBellyY * 0.9, 0.15, 0.26)
-        : 0.21;
+        : 0.21);
 
     if (anchorBone) {
       const anchor = new THREE.Object3D();
@@ -1697,6 +1782,24 @@ export class QuadrupedGlbRig {
         0.5 * (frontLegs[0].a.getWorldPosition(this.vA).z + frontLegs[1].a.getWorldPosition(this.vB).z);
     }
     this.initKoChains();
+    this.skinSurface = new SkinSurface(meshes, new Set(this.koTailChain.map((b) => b.name)));
+    this.measureMuzzle(skins);
+    if (this.backAnchor) {
+      const tail = new Set(this.koTailChain.map((b) => b.name));
+      const frontLegs = new Set<string>();
+      const hindLegs = new Set<string>();
+      const lowerLegs = new Set<string>();
+      for (const leg of this.legs) {
+        leg.a.traverse((o) => (leg.def.front ? frontLegs : hindLegs).add(o.name));
+        leg.b.traverse((o) => lowerLegs.add(o.name));
+      }
+      this.backFit = new BackFit(
+        skins, this.backAnchor.getWorldPosition(new THREE.Vector3()), this.profile.localScale,
+        { tail, frontLegs, hindLegs, lowerLegs }, this.profile.packStrapX
+      );
+    }
+    this.lickQuery.bodyFront =
+      Math.max(0.24, ...this.legs.filter((l) => l.def.front).map((l) => l.restTipBase.x)) + 0.045;
     this.tailFollow = new ChainFollow(this.koTailChain);
     this.tailTip = this.buildTailTip(meshes);
     this.initTorsoStretch();
@@ -1728,6 +1831,41 @@ export class QuadrupedGlbRig {
     // Move cloned scene into alignedRoot inside modelPivot
     this.alignedRoot.add(cloned);
     this.ready = true;
+  }
+
+  /** Find the mouth (just under the nose tip) on the rest-pose mesh; nose anchors sit inside the snout. */
+  private measureMuzzle(skins: readonly RestSkin[]): void {
+    const head = this.bones.get(this.profile.bones.head);
+    if (!head) return;
+    const joint = head.getWorldPosition(new THREE.Vector3());
+    head.getWorldQuaternion(this.headRestModelQ);
+    const neck = this.bones.get(this.profile.bones.neck);
+    if (neck && neck !== head) {
+      const n = neck.getWorldPosition(new THREE.Vector3());
+      this.neckRestElev = Math.atan2(joint.y - n.y, joint.x - n.x);
+    }
+    const nose = (this.noseAnchor ?? head).getWorldPosition(new THREE.Vector3());
+    const face: THREE.Vector3[] = [];
+    const v = new THREE.Vector3();
+    let front = -Infinity;
+    for (const { pos } of skins) {
+      for (let i = 0; i < pos.length; i += 3) {
+        v.fromArray(pos, i);
+        if (v.x < nose.x - 0.04 || v.y < nose.y - 0.07 || v.y > nose.y + 0.1 || Math.abs(v.z - joint.z) > 0.11) continue;
+        face.push(v.clone());
+        if (v.x > front) front = v.x;
+      }
+    }
+    const tip = new THREE.Vector3();
+    let n = 0;
+    for (const f of face) {
+      if (f.x < front - 0.012) continue;
+      tip.add(f);
+      n++;
+    }
+    if (n > 0) tip.divideScalar(n);
+    else tip.copy(nose);
+    this.muzzleRest.set(n > 0 ? front : tip.x, tip.y - 0.03, tip.z).sub(joint);
   }
 
   /** Precompute the stretched spine rest positions and each leg's resulting toe shift. */
@@ -1992,6 +2130,20 @@ export class QuadrupedGlbRig {
     return this.koFaceYaw;
   }
 
+  /** This cat's live skin and head, for another cat to lick (null while its model loads). */
+  public getLickTarget(asleep: boolean): AllyLickTarget | null {
+    const head = this.bones.get(this.profile.bones.head);
+    if (!this.ready || !this.skinSurface || !head) return null;
+    this.skinSurface.refresh();
+    head.getWorldPosition(this.lickTargetInfo.head);
+    return { surface: this.skinSurface, head: this.lickTargetInfo.head, asleep };
+  }
+
+  /** World units this cat should step forward (+) or back (-) to lick comfortably. */
+  public getLickMiss(): number {
+    return this.lickMiss;
+  }
+
   public get loadState() {
     return this.failed ? 'failed' : this.ready ? 'ready' : 'loading';
   }
@@ -2009,6 +2161,9 @@ export class QuadrupedGlbRig {
     this.airULatched = 1;
     this.lastActionKey = '';
     this.wagPhase = 0;
+    this.lickTouch = 0;
+    this.lickSpotValid = false;
+    this.lickMiss = 0;
     this.inertia?.reset();
     this.tailFollow?.reset();
   }
@@ -2427,8 +2582,9 @@ export class QuadrupedGlbRig {
 
     // 1. Settle torso low onto the floor with a cozy inward snuggle roll (-Z is curl center),
     //    shifting +Z slightly so the finished sleeping circle stays centered under the player tag.
+    const nudge = (inp.lickedNudge ?? 0) * e;
     const bodyPitch = 0.08 * e;
-    const bodyRoll = -0.34 * e;
+    const bodyRoll = -0.34 * e + 0.014 * nudge;
     this.bodyOffset.set(
       0.02 * e,
       -this.sleepDropY * 1.06 * e + 0.008 * breathAmt,
@@ -2918,7 +3074,14 @@ export class QuadrupedGlbRig {
     const gSide: -1 | 1 = inp.healSide ?? 1;
     const healAlly = Boolean(inp.healAlly);
     const allyHeal = healAlly ? heal : 0;
-    const allyLow = allyHeal * THREE.MathUtils.clamp(inp.healAllyLow ?? 0, 0, 1);
+    // With the muzzle on the other cat's fur, `applyAllyLick` places the head; the fixed bow below
+    // is only for licking toward a cat that is out of reach
+    if (allyHeal < 0.01) {
+      this.lickTouch = 0;
+      this.lickSpotValid = false;
+    }
+    const lickFree = 1 - this.lickTouch;
+    const allyLow = allyHeal * THREE.MathUtils.clamp(inp.healAllyLow ?? 0, 0, 1) * lickFree;
     const vomit = THREE.MathUtils.clamp(inp.vomit ?? 0, 0, 1);
     const vb = vomitBeats(inp.vomitT ?? 0);
     const vArch = vb.arch * vomit;
@@ -3140,7 +3303,7 @@ export class QuadrupedGlbRig {
     // -------------------------------------------------------------------------
     const sitPitch = (this.profile.sitPitch ?? 0.86) * sit - 0.06 * inp.midSitTrans;
     const eatPitch = -0.2 * eat;
-    const allyHealPitch = -0.1 * allyHeal - 0.2 * allyLow;
+    const allyHealPitch = -0.1 * allyHeal - 0.2 * allyLow - (inp.lickTarget?.asleep ? 0.06 * allyHeal * this.lickTouch : 0);
     // Jump: hold the height change from the coil through the flight (target z resets on landing)
     if (air < 0.05) this.jumpRiseLatched = THREE.MathUtils.clamp(inp.jumpRise, -1, 1);
     const rise = this.jumpRiseLatched;
@@ -3474,6 +3637,8 @@ export class QuadrupedGlbRig {
     }
     this.rot(B.neck, neckPitch, headYaw * 0.45, 0);
     this.rot(B.head, headPitch, headYaw * 0.55, idleTilt + 0.2 * vb.shake * vomit);
+    this.lickMiss = 0;
+    if (allyHeal > 0.01) this.applyAllyLick(inp.lickTarget ?? null, allyHeal, healPhase, dt, unitsPerModel);
     // Expressive airplane ears ("飞机耳") during yowl / hiss / startle / high-pressure water gun blast
     const earFlat = Math.min(1, Math.max(inp.wind ? .9 : 0, yEar, hPuff * 0.85, pStartle * 0.7, kgRecoil * 0.52 * kg));
     if (earFlat > 0.01) {
@@ -3908,6 +4073,9 @@ export class QuadrupedGlbRig {
         );
         this.lickTongueGroup.rotation.set(0, -gSide * 0.25, -0.32 - ext * 0.2);
         this.lickTongueGroup.scale.set(0.24 + ext * 0.55, 0.82, 0.82 + ext * 0.14);
+      } else if (showHealLick && this.lickTouch > 0.5) {
+        this.placeLickTongue(heal);
+        return;
       } else if (showHealLick) {
         this.lickTongueGroup.position.set(
           this.vTmp.x + 0.7 + ext * 2.8,
@@ -3927,6 +4095,163 @@ export class QuadrupedGlbRig {
       }
       this.lickTongueTipPivot.rotation.set(0, 0, tongueTipCurl);
     }
+  }
+
+  /**
+   * Lick another cat: find the fur in front of the muzzle, then lean the body, stretch the neck and
+   * tilt the head so the muzzle rests on that spot from the outside and strokes along it. Runs before
+   * the leg IK, so the paws stay planted under the leaning body.
+   */
+  private applyAllyLick(
+    target: AllyLickTarget | null,
+    w: number,
+    phase: number,
+    dt: number,
+    unitsPerModel: number
+  ): void {
+    const headBone = this.bones.get(this.profile.bones.head);
+    const neckBone = this.bones.get(this.profile.bones.neck) ?? headBone;
+    const root = this.rootBone;
+    if (!headBone || !neckBone || !root) return;
+    const toWorld = this.alignedRoot.matrixWorld;
+    const q = this.lickQuery;
+    q.toModel.copy(toWorld).invert();
+    const neck = neckBone.getWorldPosition(q.from).applyMatrix4(q.toModel);
+    const spot = this.vLickSpot;
+
+    if (target) {
+      // Turn toward the other cat's head, drifting a little so the licks wander over its fur
+      const skull = this.vLickSkull.copy(target.head).applyMatrix4(q.toModel);
+      const ahead = skull.x - neck.x;
+      const yaw =
+        (ahead > 0.04 ? THREE.MathUtils.clamp(Math.atan2(neck.z - skull.z, ahead), -ALLY_LICK.maxYaw, ALLY_LICK.maxYaw) : 0) +
+        0.09 * Math.sin(phase * 0.6);
+      // `top` is last frame's: the sleeper's back barely moves
+      const tall = this.lickSpotValid ? smoothstep(neck.y - 0.14, neck.y + 0.02, q.top) : 0;
+      let pitch = THREE.MathUtils.lerp(ALLY_LICK.asleepPitch, ALLY_LICK.tallPitch, tall);
+      const tilt = target.asleep ? THREE.MathUtils.lerp(ALLY_LICK.asleepHeadTilt, ALLY_LICK.tallHeadTilt, tall) : 0;
+      q.minY = 0.06;
+      q.maxY = 2;
+      if (!target.asleep) {
+        // Cheek, neck or shoulder: as close to the head as this cat can reach standing
+        const y = THREE.MathUtils.clamp(skull.y - 0.02, 0.42, 0.8);
+        pitch = THREE.MathUtils.clamp((y - neck.y) * 0.9 - 0.22, -0.5, 0.12);
+        q.minY = y - 0.2;
+        q.maxY = y + 0.12;
+      }
+      const k = this.lickSpotValid ? 1 - Math.exp(-dt * 7) : 1;
+      this.lickYaw += (yaw - this.lickYaw) * k;
+      this.lickPitch += (pitch - this.lickPitch) * k;
+      this.lickHeadTilt += (tilt - this.lickHeadTilt) * k;
+      const cp = Math.cos(this.lickPitch);
+      q.approach.set(cp * Math.cos(this.lickYaw), Math.sin(this.lickPitch), -cp * Math.sin(this.lickYaw));
+      const found = findLickContact(target.surface, q, spot);
+      if (found) {
+        if (this.lickSpotValid) {
+          // Ease along the fur, and quickly off it when the other cat moves into the muzzle
+          const held = this.vLickHead.copy(this.lickSpot).applyMatrix4(q.toModel);
+          const front = spot.dot(q.approach);
+          held.lerp(spot, 1 - Math.exp(-dt * 8));
+          held.addScaledVector(q.approach, Math.min(0, front - held.dot(q.approach)) * (1 - Math.exp(-dt * 30)));
+          spot.copy(held);
+        }
+        this.lickSpot.copy(spot).applyMatrix4(toWorld);
+        this.lickSpotValid = true;
+      }
+      this.lickTouch += ((found ? 1 : 0) - this.lickTouch) * (1 - Math.exp(-dt * 12));
+    }
+    const W = w * this.lickTouch;
+    if (!this.lickSpotValid || W < 0.001) return;
+
+    // Where the muzzle goes this instant: pressed on the fur through the stroke, lifted on the way back
+    const beat = lickBeat(phase, this.lickBeatNow);
+    const a = q.approach;
+    const cp = Math.cos(this.lickPitch);
+    a.set(cp * Math.cos(this.lickYaw), Math.sin(this.lickPitch), -cp * Math.sin(this.lickYaw));
+    spot.copy(this.lickSpot).applyMatrix4(q.toModel);
+    const up = this.vX.set(0, 1, 0).addScaledVector(a, -a.y).normalize();
+    const along = beat.stroke * ALLY_LICK.stroke;
+    spot.addScaledVector(up, along).addScaledVector(a, -(ALLY_LICK.gap + ALLY_LICK.lift * beat.lift));
+    // The head nods up with each stroke and tilts lazily from side to side
+    this.eulerScratch.set(-0.13 * Math.sin(phase * 0.9), this.lickYaw, this.lickPitch + this.lickHeadTilt + 0.1 * beat.stroke, 'YZX');
+    this.qLick.setFromEuler(this.eulerScratch);
+
+    // Head joint that puts the muzzle there, and the smallest lean that lets the neck reach it
+    const joint = this.vLickHead.copy(this.muzzleRest).applyQuaternion(this.qLick).negate().add(spot);
+    const now = headBone.getWorldPosition(this.vA).applyMatrix4(q.toModel);
+    const len = now.distanceTo(neck);
+    const lean = this.vLickLean.subVectors(joint, neck);
+    if (len > 0.02) lean.sub(this.neckReach(this.vTmp2.copy(lean), len));
+    const L = ALLY_LICK.lean;
+    const x = THREE.MathUtils.clamp(lean.x, L.back, L.forward);
+    // Step closer or back off to lick with a relaxed, reaching neck, but never push the chest or paws into the other cat
+    const C = ALLY_LICK.comfyLean;
+    const want = lean.x - THREE.MathUtils.clamp(lean.x, C.min, C.max);
+    this.lickMiss = Math.min(want, q.room) * unitsPerModel * W;
+    lean.set(
+      x,
+      THREE.MathUtils.clamp(lean.y, L.down, L.up),
+      THREE.MathUtils.clamp(lean.z, -L.side, L.side)
+    );
+    root.position.add(
+      this.vB.copy(lean).applyQuaternion(this.qRootParentFromModel).multiplyScalar(this.rootParentScale * W)
+    );
+    root.updateMatrixWorld(true);
+
+    if (neckBone !== headBone) {
+      this.qLickKeep.copy(neckBone.quaternion);
+      headBone.getWorldPosition(this.vA);
+      const from = neck.addScaledVector(lean, W);
+      this.vB.copy(this.neckReach(this.vB.subVectors(joint, from), len)).add(from).applyMatrix4(toWorld);
+      this.aimBone(neckBone, this.vA, this.vB);
+      neckBone.quaternion.copy(this.qLickKeep.slerp(neckBone.quaternion, W));
+      neckBone.updateMatrixWorld(true);
+    }
+    // Head turned to the exact licking direction, whatever the body and neck are doing
+    this.alignedRoot.getWorldQuaternion(this.qWorld).multiply(this.qLick).multiply(this.headRestModelQ);
+    headBone.parent!.getWorldQuaternion(this.qParentWorld);
+    headBone.quaternion.slerp(this.qParentWorld.invert().multiply(this.qWorld), W);
+    headBone.updateMatrixWorld(true);
+  }
+
+  /** Turn `v` (neck root -> wanted head joint, model space) into a neck of length `len` a cat can hold. */
+  private neckReach(v: THREE.Vector3, len: number): THREE.Vector3 {
+    const gx = Math.cos(this.lickYaw);
+    const gz = -Math.sin(this.lickYaw);
+    const elev = Math.atan2(v.y, v.x * gx + v.z * gz);
+    const e = THREE.MathUtils.clamp(
+      elev,
+      this.neckRestElev - ALLY_LICK.neckLower,
+      Math.min(1.45, this.neckRestElev + ALLY_LICK.neckLift)
+    );
+    if (e !== elev) v.set(Math.cos(e) * gx, Math.sin(e), Math.cos(e) * gz);
+    return v.setLength(len);
+  }
+
+  /** Tongue from the mouth to the licked fur, trailing behind the stroke. */
+  private placeLickTongue(heal: number): void {
+    const headBone = this.bones.get(this.profile.bones.head);
+    const beat = this.lickBeatNow;
+    const out = beat.tongue * heal;
+    this.lickTongueGroup.visible = out > 0.05 && Boolean(headBone);
+    if (!headBone || out <= 0.05) return;
+    // The head's live turn away from its rest pose, in the rig group's frame
+    headBone.getWorldQuaternion(this.qWorld).multiply(this.qLick.copy(this.headRestModelQ).invert());
+    this.group.getWorldQuaternion(this.qParentWorld).invert();
+    this.qLick.multiplyQuaternions(this.qParentWorld, this.qWorld);
+    const mouth = headBone.getWorldPosition(this.vTmp);
+    this.group.worldToLocal(mouth);
+    const s = this.profile.localScale;
+    mouth.addScaledVector(this.vTmp2.copy(this.muzzleRest).applyQuaternion(this.qLick), s);
+    mouth.addScaledVector(this.vTmp2.set(1, 0, 0).applyQuaternion(this.qLick), -0.016 * s);
+    this.lickTongueGroup.position.copy(mouth);
+    this.lickTongueGroup.quaternion
+      .copy(this.qLick)
+      .multiply(this.qAim.setFromAxisAngle(this.zAxis, -0.35 - 0.2 * beat.stroke));
+    // Six units long at scale 1: just enough to press into the fur across the gap
+    const reach = ((0.016 + ALLY_LICK.gap + 0.018) * s) / 6;
+    this.lickTongueGroup.scale.set(reach * (0.3 + 0.7 * out), 0.62, 0.74);
+    this.lickTongueTipPivot.rotation.set(0, 0, 0.35 + 0.35 * beat.stroke);
   }
 
   /** Open mouth + tongue pushed out on each heave; lip licks in the warning and the recovery. */
@@ -4760,7 +5085,27 @@ export class QuadrupedGlbRig {
     return true;
   }
 
-  /** Measured torso half-width in `poseRoot`-local units for fitting backpack straps. */
+  /** The breed's measured back and girth, for shaping the pack (null until the model is ready). */
+  public getBackFit(): BackFit | null {
+    return this.ready ? this.backFit : null;
+  }
+
+  /**
+   * Path of the pack's straps around the posed torso, in the back anchor's frame. `anchorPos` and
+   * `anchorQuat` are what `populateBackAnchorLocal` returned this frame.
+   */
+  public getStrapPath(
+    anchorPos: THREE.Vector3, anchorQuat: THREE.Quaternion, dt: number
+  ): Float32Array | null {
+    if (!this.ready || !this.backFit) return null;
+    this.strapFrame
+      .compose(anchorPos, anchorQuat, UNIT_SCALE)
+      .premultiply(this.group.matrixWorld)
+      .invert();
+    return this.backFit.strapPath(this.strapFrame, dt);
+  }
+
+  /** Measured torso half-width in `poseRoot`-local units for fitting the vest. */
   public getTorsoHalfWidthLocal(): number {
     return this.backHalfWidth * this.profile.localScale;
   }

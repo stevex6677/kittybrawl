@@ -2,8 +2,10 @@ import * as THREE from 'three';
 
 // Same dorsal coordinate frame as HealPackProp. X points toward the shoulders,
 // Y points out of the fur, and signed angles wrap from the spine down each flank.
-const BACK_LIFT = 2.3;
 const HALF_WRAP = 2.35;
+const RADIUS = 10.6;
+/** The jacket is a round shell about an axis this far below the back. */
+const AXIS_Y = -9;
 const NAVY = new THREE.Color('#123056');
 const BLUE = new THREE.Color('#1465b8');
 const AQUA = new THREE.Color('#20dfeb');
@@ -16,11 +18,11 @@ function vestGeometry(): THREE.BufferGeometry {
   const colors: number[] = [];
   const indices: number[] = [];
   const point = (x: number, angle: number, lift: number, color: THREE.Color) => {
-    const radius = 10.6 + lift;
+    const radius = RADIUS + lift;
     const shoulder = Math.max(0, x - 4) / 4;
     vertices.push(
       x,
-      -9 + (radius + shoulder * shoulder * 1.5) * Math.cos(angle),
+      AXIS_Y + (radius + shoulder * shoulder * 1.5) * Math.cos(angle),
       radius * Math.sin(angle)
     );
     colors.push(color.r, color.g, color.b);
@@ -110,6 +112,25 @@ function vestGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
+/** Height of the worn jacket over the back at sideways offset `z`. */
+export function vestHeight(z: number, widthScale: number): number {
+  const s = Math.min(1, Math.abs(z) / (RADIUS * widthScale));
+  return AXIS_Y + (RADIUS + 0.4) * Math.sqrt(1 - s * s);
+}
+
+/** How far out a strap point at (y, z) has to move to lie on top of the jacket (1 = stays put). */
+export function vestClearance(y: number, z: number, widthScale: number): number {
+  const u = y - AXIS_Y;
+  const v = z / widthScale;
+  const r = Math.hypot(u, v);
+  if (r < 1e-3) return 1;
+  // Past the lower hem the strap returns to the belly
+  const worn = 1 - THREE.MathUtils.smoothstep(Math.abs(Math.atan2(v, u)), HALF_WRAP + 0.1, HALF_WRAP + 0.45);
+  return 1 + Math.max(0, (RADIUS + 0.5) / r - 1) * worn;
+}
+
+export const VEST_AXIS_Y = AXIS_Y;
+
 export class ShieldVestProp {
   readonly mesh = new THREE.Mesh(vestGeometry(), new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.72, emissive: '#66eeff', emissiveIntensity: 0,
@@ -122,13 +143,16 @@ export class ShieldVestProp {
     this.mesh.receiveShadow = true;
   }
 
-  /** Returns the height of the outer pack mount above the bare back. */
-  update(active: boolean, torsoHalfWidth: number, hit: number): number {
+  update(active: boolean, torsoHalfWidth: number, hit: number): void {
     this.mesh.visible = active;
-    if (!active) return 0;
-    this.mesh.scale.z = (Math.max(8.3, torsoHalfWidth) + 1.55) / 10.6;
+    if (!active) return;
+    this.mesh.scale.z = (Math.max(8.3, torsoHalfWidth) + 1.55) / RADIUS;
     this.mesh.material.emissiveIntensity = 0.1 + hit * 1.8;
-    return BACK_LIFT;
+  }
+
+  /** Sideways stretch of the worn jacket, or 0 while it is off. */
+  get widthScale(): number {
+    return this.mesh.visible ? this.mesh.scale.z : 0;
   }
 
   dispose(): void {

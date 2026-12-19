@@ -401,6 +401,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
         engine.players[idx]
       );
       cat.setShellCount(spec.shells, useAlphaToCov);
+      cat.peers = this.cats;
       this.cats.push(cat);
       this.gripScratch.push(new THREE.Vector3());
       this.paddleGripScratch.push({

@@ -37,6 +37,7 @@ export const MOMO_PROFILE: QuadrupedGlbProfile = {
     tailStartDeg: 50,
   },
   koPivotDrop: 0.42,
+  sleepDrop: 0.204,
   noseOffset: [-0.018, 0.025, 0],
   clips: {
     sit: 'sit_idle',
