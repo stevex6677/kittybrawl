@@ -1,6 +1,5 @@
 import { BackyardEffects3D } from './backyardEffects';
 import { SnowBackyardEffects3D } from './snowBackyardEffects';
-import { TreehouseEffects3D } from './treehouseEffects';
 import { BathEffects } from './bathEffects';
 import { KitchenItems3D } from './kitchenItems3d';
 import { WaterParkEffects3D, type KayakPaddleGripWorld } from './waterparkEffects';
@@ -494,7 +493,6 @@ export class PropsAndVfx3D {
   private backyard?: BackyardEffects3D;
   private snowBackyard?: SnowBackyardEffects3D;
   private waterpark?: WaterParkEffects3D;
-  private treehouse?: TreehouseEffects3D;
   private readonly kitchen = new KitchenItems3D();
   private readonly pushablePropSlots: PushablePropSlot[] = [];
   private readonly tomeSlots: TomeSlot[] = [];
@@ -794,8 +792,6 @@ export class PropsAndVfx3D {
     this.snowBackyard = undefined;
     this.waterpark?.dispose();
     this.waterpark = undefined;
-    this.treehouse?.dispose();
-    this.treehouse = undefined;
     this.kitchen.dispose();
     this.feeder3d.clearTransient();
   }
@@ -822,8 +818,6 @@ export class PropsAndVfx3D {
       this.backyard = undefined;
       this.snowBackyard?.dispose();
       this.snowBackyard = undefined;
-      this.treehouse?.dispose();
-      this.treehouse = undefined;
       if (!this.waterpark) {
         this.waterpark = new WaterParkEffects3D();
         this.root.add(this.waterpark.root);
@@ -851,10 +845,6 @@ export class PropsAndVfx3D {
           this.snowBackyard.dispose();
           this.snowBackyard = undefined;
         }
-        if (this.treehouse) {
-          this.treehouse.dispose();
-          this.treehouse = undefined;
-        }
         if (!this.backyard) {
           this.backyard = new BackyardEffects3D(this.shadowTex);
           this.root.add(this.backyard.root);
@@ -867,10 +857,6 @@ export class PropsAndVfx3D {
           this.backyard.dispose();
           this.backyard = undefined;
         }
-        if (this.treehouse) {
-          this.treehouse.dispose();
-          this.treehouse = undefined;
-        }
         this.updateTreatSticks(engine.treats, time);
         if (!this.snowBackyard) {
           this.snowBackyard = new SnowBackyardEffects3D(this.shadowTex);
@@ -878,8 +864,7 @@ export class PropsAndVfx3D {
         }
         this.snowBackyard.update(engine, time);
       } else if (engine.arena.treehouse) {
-        // Treehouse Park omits the Auto Feeder and replaces Treat Sticks with swaying 3D Cat Grass,
-        // plus renders animated Giant Seesaws, swaying Rope Bridges & drifting leaves!
+        // TreehouseScene3D owns its interactive props and the shared Blender library.
         for (const slot of this.treatSlots) slot.group.visible = false;
         this.feeder3d.root.visible = false;
         if (this.backyard) {
@@ -890,11 +875,6 @@ export class PropsAndVfx3D {
           this.snowBackyard.dispose();
           this.snowBackyard = undefined;
         }
-        if (!this.treehouse) {
-          this.treehouse = new TreehouseEffects3D(this.shadowTex);
-          this.root.add(this.treehouse.root);
-        }
-        this.treehouse.update(engine, time);
       } else {
         if (this.backyard) {
           this.backyard.dispose();
@@ -903,10 +883,6 @@ export class PropsAndVfx3D {
         if (this.snowBackyard) {
           this.snowBackyard.dispose();
           this.snowBackyard = undefined;
-        }
-        if (this.treehouse) {
-          this.treehouse.dispose();
-          this.treehouse = undefined;
         }
         this.updateTreatSticks(engine.treats, time);
         if (engine.feeder) {
