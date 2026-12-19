@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BATH, inRefillRange } from '../bathroom';
 import type { GameEngine } from '../engine';
+import { BATH_MAT_HEIGHT } from './sceneBase3d';
 
 // A glossy drop with a white keyline stays legible on both the mint tiles and the dark rug.
 function waterDrop() {
@@ -124,7 +125,7 @@ export class BathEffects {
       const elapsed = Math.max(0, t - marker.lastTime);
       marker.lastTime = t;
       marker.phase = (marker.phase + elapsed * (filling ? BATH.refillRate : 0.65)) % 1;
-      ripple.position.set(s.x, 1.5, s.y);
+      ripple.position.set(s.x, BATH_MAT_HEIGHT + 0.7, s.y);
       ripple.scale.setScalar(BATH.refillRadius * (0.21 + 0.75 * marker.phase));
       ripple.material.opacity = Math.sin(marker.phase * Math.PI) * (filling ? 1 : 0.65);
     }
@@ -175,7 +176,7 @@ export class BathEffects {
             const across = side * (11 + u * 7);
             this.add(
               x - back * dx - across * dy,
-              1.8,
+              BATH_MAT_HEIGHT + 0.7,
               y - back * dy + across * dx,
               10 * (1 - u),
               0.8,
