@@ -561,6 +561,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
         if (glass) {
           uniforms.glassMin.value.copy(glass.min);
           uniforms.glassMax.value.copy(glass.max);
+          uniforms.glassReflect.value = this.activeArenaScene.glassReflectivity ?? 1.0;
         } else {
           // A switch between two HDR arenas can reuse the living room AO pass.
           uniforms.glassMin.value.setScalar(0);

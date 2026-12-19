@@ -11,6 +11,7 @@ export function makeRoomAoPass(camera: THREE.PerspectiveCamera) {
       cameraWorld: { value: null },
       glassMin: { value: new THREE.Vector3() },
       glassMax: { value: new THREE.Vector3() },
+      glassReflect: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -27,6 +28,7 @@ export function makeRoomAoPass(camera: THREE.PerspectiveCamera) {
       uniform mat4 cameraWorld;
       uniform vec3 glassMin;
       uniform vec3 glassMax;
+      uniform float glassReflect;
 
       vec3 viewPoint(vec2 uv) {
         float z = texture2D(depthMap, uv).x * 2.0 - 1.0;
@@ -62,7 +64,7 @@ export function makeRoomAoPass(camera: THREE.PerspectiveCamera) {
             (1. - smoothstep(70., 110., t)) * smoothstep(0., .04, min(edge.x, edge.y));
           if (gap < 1.5) break;
         }
-        return mix(base, texture2D(tDiffuse, hit).rgb, fresnel * weight);
+        return mix(base, texture2D(tDiffuse, hit).rgb, fresnel * weight * glassReflect);
       }
 
       void main() {
