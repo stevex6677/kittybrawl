@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { makeRoomAoPass } from './livingRoomAo';
+import { makeRoomAoPass, syncRoomReflections } from './livingRoomAo';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -555,18 +555,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.renderer.info.reset();
     if (this.composer && QUALITY_SPECS[this.quality].postFx) {
       if (this.roomAo) {
-        const { uniforms } = this.roomAo;
-        uniforms.depthMap.value = this.composer.readBuffer.depthTexture;
-        const glass = this.activeArenaScene.glassTop;
-        if (glass) {
-          uniforms.glassMin.value.copy(glass.min);
-          uniforms.glassMax.value.copy(glass.max);
-          uniforms.glassReflect.value = this.activeArenaScene.glassReflectivity ?? 1.0;
-        } else {
-          // A switch between two HDR arenas can reuse the living room AO pass.
-          uniforms.glassMin.value.setScalar(0);
-          uniforms.glassMax.value.setScalar(0);
-        }
+        this.roomAo.uniforms.depthMap.value = this.composer.readBuffer.depthTexture;
+        syncRoomReflections(this.roomAo, this.activeArenaScene);
       }
       this.composer.render();
     } else {

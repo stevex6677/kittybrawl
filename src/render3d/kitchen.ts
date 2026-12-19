@@ -41,7 +41,7 @@ interface LampGlowRig {
 }
 
 // -----------------------------------------------------------------------------
-// Shared Legacy Export (`bathroom.ts` imports `oakFloor` from `./kitchen`)
+// Shared Legacy Export (`bathroomClassic.ts` imports `oakFloor` from `./kitchen`)
 // -----------------------------------------------------------------------------
 
 export function oakFloor(w: number, h: number) {
@@ -81,7 +81,7 @@ export function oakFloor(w: number, h: number) {
 // Procedural Canvas Textures for Fine Art, Woven Mats, Hallway Runner & Lighting
 // -----------------------------------------------------------------------------
 
-function makeSunbeamTexture(): THREE.CanvasTexture {
+export function makeSunbeamTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 256;
@@ -236,7 +236,7 @@ function makeKilimRugTexture(kind: 'hall-runner' | 'lounge-rug'): THREE.CanvasTe
   return tex;
 }
 
-function makeGalleryArtTexture(
+export function makeGalleryArtTexture(
   kind: 'citrus' | 'botanical' | 'espresso' | 'cat-chef' | 'landscape'
 ): THREE.CanvasTexture {
   const W = 256;

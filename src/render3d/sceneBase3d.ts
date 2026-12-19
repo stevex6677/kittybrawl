@@ -16,6 +16,16 @@ export interface IArenaScene3D {
   readonly environment?: THREE.Texture;
   readonly glassTop?: THREE.Box3;
   readonly glassReflectivity?: number;
+  /**
+   * Surfaces that trace nearby objects on High. `film` is red where the floor carries water.
+   * `shelf` is the height and the front edge z of the counter below the north wall's mirrors.
+   */
+  readonly reflections?: {
+    floor?: { box: THREE.Box3; film: THREE.Texture };
+    mirrors?: { box: THREE.Box3; shelf: THREE.Vector2 };
+  };
+  /** Share of screen-space occlusion to apply. Rooms with baked occlusion need less. */
+  readonly aoStrength?: number;
   readonly loadState?: SceneState;
   readonly ambientKind: AmbientKind3D;
   readonly ambientColorHex: string;
@@ -37,6 +47,9 @@ export function bedroomRug(arena: ArenaMap) {
   return { width, depth, x: arena.width / 2, z: top + depth / 2 };
 }
 
+/** Pile height of the cotton bath mats. */
+export const BATH_MAT_HEIGHT = 1.5;
+
 /**
  * Returns the floor/rug elevation Y at world floor coordinates (x, y) for each 3D arena.
  * Ensures cats, contact shadows, puddles, toy springs, and water balloons rest flush on surfaces.
@@ -48,6 +61,14 @@ export function getArenaSurfaceY(arena: ArenaMap, x: number, y: number): number 
     const qy = Math.max(0, Math.abs(y - rug.z) - (rug.depth / 2 - 18));
     const cornerDist = Math.hypot(qx, qy);
     return 1.45 * clamp01((20 - cornerDist) / 5);
+  }
+  if (arena.bath) {
+    let top = 0;
+    for (const m of arena.bath.mats) {
+      const edge = Math.min(m.w / 2 - Math.abs(x - m.x), m.h / 2 - Math.abs(y - m.y));
+      top = Math.max(top, BATH_MAT_HEIGHT * clamp01(edge / 5));
+    }
+    return top;
   }
   return 0;
 }
