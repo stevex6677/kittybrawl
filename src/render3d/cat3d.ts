@@ -475,6 +475,13 @@ export class PlushCat3D {
   private readonly rigGroupRot = new THREE.Vector3();
   private rigGroupInited = false;
   private activeGlbRig: QuadrupedGlbRig | null = null;
+  /** Every player's cat by id (set by the renderer), so a cat can lick another one's actual fur. */
+  public peers: readonly PlushCat3D[] = [];
+  /** World units the licking cat edges toward (+) or away from (-) the cat it licks. */
+  private lickShift = 0;
+  /** Smoothed speed while sidling up to the cat it is about to lick (the engine glides it there). */
+  private sidleSpeed = 0;
+  private readonly prevSidlePos = new THREE.Vector2();
   private idleSettleTimer = 0.2;
   private currentSitAmount = 1;
   private readonly sitSpring = new Spring1D();
@@ -1581,6 +1588,8 @@ export class PlushCat3D {
     this.actionRollSmooth = 0;
     this.actionPitchSmooth = 0;
     this.lungeSmooth = 0;
+    this.lickShift = 0;
+    this.sidleSpeed = 0;
     this.latchGlide.set(0, 0, 0);
     this.prevLatched = null;
     this.strikeSmooth = 0;
@@ -1774,7 +1783,17 @@ export class PlushCat3D {
     this.facingChevron.visible = showGroundRing;
     this.meleeArcLine.visible = showGroundRing && !engine.arena.waterpark;
 
-    const travelSpeed = inKayak ? 0 : Math.hypot(p.vel.x, p.vel.y);
+    // Sidling up to a teammate to lick it: real steps first, then the head goes down
+    const sidling = alive && (p.reviveTargetId !== null || (p.isHealing && p.healTargetId !== null));
+    if (simDt > 1e-4) {
+      const moved = Math.hypot(p.pos.x - this.prevSidlePos.x, p.pos.y - this.prevSidlePos.y) / simDt;
+      // Up at once (so the head doesn't dip before the steps), easing out as it arrives
+      this.sidleSpeed = sidling
+        ? Math.max(Math.min(moved, 160), this.sidleSpeed * Math.exp(-simDt * 18))
+        : 0;
+      this.prevSidlePos.set(p.pos.x, p.pos.y);
+    }
+    const travelSpeed = inKayak ? 0 : Math.max(Math.hypot(p.vel.x, p.vel.y), this.sidleSpeed);
     const coasting = !!p.bath?.coasting;
     const speed = coasting ? 0 : travelSpeed;
     const catMaxSpeed = Math.max(1, engine.getPlayerStats(p).maxSpeed);
@@ -2080,8 +2099,20 @@ export class PlushCat3D {
     if (p.isHealing || revivingAlly || victoryGrooming) {
       this.lastHealWasAlly = victoryGrooming || revivingAlly || p.healTargetId !== null;
     }
-    const rawHeal = alive && (p.isHealing || revivingAlly || victoryGrooming) ? 1 : 0;
+    const rawHeal =
+      alive && (p.isHealing || revivingAlly || victoryGrooming) ? 1 - THREE.MathUtils.smoothstep(this.sidleSpeed, 25, 70) : 0;
     const activeHealPhase = revivingAlly ? p.revivePhase : p.healPhase;
+    const lickedId = revivingAlly
+      ? p.reviveTargetId
+      : victoryGrooming
+        ? engine.dramaticFinish!.victimId
+        : healingAlly
+          ? p.healTargetId
+          : null;
+    const lickTarget =
+      lickedId !== null
+        ? (this.peers[lickedId]?.activeGlbRig?.getLickTarget(engine.players[lickedId].hp <= 0) ?? null)
+        : null;
     const healRate = rawHeal > this.healSmooth ? 12 : 16;
     this.healSmooth +=
       (rawHeal - this.healSmooth) * (1 - Math.exp(-animSimDt * healRate));
@@ -2343,9 +2374,18 @@ export class PlushCat3D {
         this.roombaProp.root.visible = false;
         activeGlbRig.group.position.copy(this.rigGroupPos);
         activeGlbRig.group.rotation.set(this.rigGroupRot.x, this.rigGroupRot.y, this.rigGroupRot.z);
+        // Each lick rocks the sleeper a touch
+        const lickerPhase =
+          p.revivedById !== null
+            ? engine.players[p.revivedById]?.revivePhase
+            : engine.dramaticFinish?.victimId === p.id && engine.dramaticFinish.activelyGroomingIds.length > 0
+              ? engine.players[engine.dramaticFinish.activelyGroomingIds[0]]?.healPhase
+              : undefined;
         activeGlbRig.update({
           alive: false,
           koProgress: k,
+          lickedNudge:
+            lickerPhase === undefined ? 0 : Math.max(0, Math.sin(((lickerPhase % 1) * Math.PI) / 0.58)),
           speed: 0,
           worldScale: look.scale * CAT_SCALE,
           speedRatio: 0,
@@ -2814,10 +2854,21 @@ export class PlushCat3D {
       const shiver =
         Math.sin(time * 43 + p.id * 1.7) * (0.45 * scared + 0.7 * pb.squat) +
         yb.warble * 0.55;
+      // Edge a little closer or back off when leaning alone can't put the muzzle on the licked fur
+      if (lickTarget && activeGlbRig) {
+        this.lickShift = THREE.MathUtils.clamp(
+          this.lickShift + activeGlbRig.getLickMiss() * (1 - Math.exp(-animSimDt * 7)),
+          -20,
+          14
+        );
+      } else {
+        this.lickShift *= Math.exp(-animSimDt * 9);
+      }
+      const forward = lungeForward * baseS + this.lickShift;
       this.poseRoot.position.set(
-        jitterX + fx * lungeForward * baseS - fy * shiver,
+        jitterX + fx * forward - fy * shiver,
         catWorldY + scareHop,
-        jitterZ + fy * lungeForward * baseS + fx * shiver
+        jitterZ + fy * forward + fx * shiver
       );
       this.poseRoot.rotation.set(champRoll * 0.45, -heading + actionTwistY, champRoll);
       this.poseRoot.scale.set(
@@ -3706,6 +3757,7 @@ export class PlushCat3D {
           healSide: p.healGroomSide,
           healAlly,
           healAllyLow: victoryGrooming || revivingAlly ? 1 : 0,
+          lickTarget,
           vomit,
           vomitT: p.skillTimer,
           peeT,
@@ -3797,7 +3849,13 @@ export class PlushCat3D {
     // A single spine anchor carries the fitted vest and the backpack on top of it.
     const mount = this.backMount;
     let torsoHalfWidth = 10.6;
+    let strapPath: Float32Array | null = null;
     if (activeGlbRig?.populateBackAnchorLocal(mount.position, mount.quaternion)) {
+      if (alive && p.healPackRemaining > 0) {
+        strapPath = activeGlbRig.getStrapPath(mount.position, mount.quaternion, dt);
+      } else {
+        activeGlbRig.getBackFit()?.resetStraps();
+      }
       if (ridingRoomba || inKayak) {
         mount.position.applyQuaternion(activeGlbRig.group.quaternion).add(activeGlbRig.group.position);
         mount.quaternion.premultiply(activeGlbRig.group.quaternion);
@@ -3811,7 +3869,7 @@ export class PlushCat3D {
       this.poseRoot.getWorldQuaternion(this.worldQuatScratch).invert();
       mount.quaternion.premultiply(this.worldQuatScratch);
     }
-    this.healPack.group.position.y = this.shieldVest.update(
+    this.shieldVest.update(
       alive && p.shieldTimer > 0, torsoHalfWidth, clamp01(p.shieldBlockTimer / 0.28)
     );
 
@@ -3835,7 +3893,9 @@ export class PlushCat3D {
       vz: p.vz,
       hurt,
       supineBlend,
-      torsoHalfWidth,
+      backFit: activeGlbRig?.getBackFit() ?? null,
+      strapPath,
+      vestWidth: this.shieldVest.widthScale,
       dt: animSimDt > 0 ? animSimDt : dt,
       time,
     });

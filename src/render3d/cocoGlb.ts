@@ -41,6 +41,8 @@ export const COCO_PROFILE: QuadrupedGlbProfile = {
   modelFile: 'models/coco-anim.glb',
   localScale: COCO_LOCAL_SCALE,
   koLift: COCO_KO_LIFT,
+  // Her knees reach forward under the middle of the bag: strap her in front of them
+  packStrapX: [5.2, -0.2],
   albedoLift: [1.0, 1.0, 1.0],
   roughness: 0.86,
   normalScale: 0.9,
@@ -61,6 +63,7 @@ export const COCO_PROFILE: QuadrupedGlbProfile = {
     tailStartDeg: 50,
   },
   koPivotDrop: 0.45,
+  sleepDrop: 0.26,
   // Bunny Kick rolls her about the high body pivot; drop the rolled torso onto the floor
   bunnyRollDrop: 0.3,
   noseOffset: [-0.076, -0.009, 0.0],

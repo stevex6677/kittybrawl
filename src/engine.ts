@@ -630,8 +630,11 @@ export const REVIVE_DURATION_LARGE = 6;
 export const REVIVE_TRIGGER_RANGE = 82;
 /** Slightly wider break distance (px) while already reviving a downed teammate */
 const REVIVE_BREAK_RANGE = 106;
-/** Ideal cozy side-by-side licking distance (px) from the downed teammate */
-const REVIVE_SPOT_DIST = 46;
+/** Licking distance (px) from a curled-up sleeping cat: head over its back, front paws just short of it */
+const SLEEPER_LICK_DIST = 57;
+/** Same for a teammate who is up: beside it, plus extra at its head or rump end (a cat is longer than wide) */
+const ALLY_LICK_DIST = 54;
+const ALLY_LICK_END_EXTRA = 10;
 /** Max vertical elevation difference (px) allowed when reviving a downed teammate */
 const REVIVE_MAX_Z_DIFF = 38;
 /** Entry grace (s) so residual approach stick input doesn't immediately cancel revive */
@@ -2999,7 +3002,6 @@ export class GameEngine {
     const groomSpots: Partial<Record<PlayerId, Vec2>> = {};
     if (victim && !victim.waterpark?.fellInWater && this.winnerId !== 'draw') {
       const GROOM_NEAR_RANGE = 175;
-      const GROOM_DIST = 46;
       const candidates = this.players
         .filter((p) => {
           if (p.hp <= 0) return false;
@@ -3026,7 +3028,7 @@ export class GameEngine {
       ];
       const pad = WALL_THICKNESS + PLAYER_RADIUS + 4;
       const free = slotDirs
-        .map((d) => ({ x: victim.pos.x + d.x * GROOM_DIST, y: victim.pos.y + d.y * GROOM_DIST }))
+        .map((d) => ({ x: victim.pos.x + d.x * SLEEPER_LICK_DIST, y: victim.pos.y + d.y * SLEEPER_LICK_DIST }))
         .filter(
           (spot) =>
             spot.x > pad &&
@@ -5226,6 +5228,22 @@ export class GameEngine {
     }
   }
 
+  /** Step up to (or back off to) a comfortable licking distance from the cat being licked. */
+  private settleToLick(p: PlayerState, licked: PlayerState, want: number, dt: number): void {
+    const dx = licked.pos.x - p.pos.x;
+    const dy = licked.pos.y - p.pos.y;
+    const d = Math.hypot(dx, dy);
+    const off = d - want;
+    if (Math.abs(off) <= 3) return;
+    const ux = d > 0.5 ? dx / d : Math.cos(p.facingAngle);
+    const uy = d > 0.5 ? dy / d : Math.sin(p.facingAngle);
+    const step = Math.sign(off) * Math.min(Math.abs(off), Math.min(115, 30 + Math.abs(off) * 9) * dt);
+    const to = { x: p.pos.x + ux * step, y: p.pos.y + uy * step };
+    if (outsideArena(this.arena, to) || this.collidesWithSolidObstacle(to, p.radius, p.z)) return;
+    p.pos.x = to.x;
+    p.pos.y = to.y;
+  }
+
   /** Cleanly stops self-grooming or teammate-licking without wasting remaining pack charge. */
   private stopHealing(p: PlayerState, resetHold = false): void {
     p.isHealing = false;
@@ -5459,6 +5477,11 @@ export class GameEngine {
         const targetAngle = Math.atan2(dy, dx);
         const diff = normalizeAngle(targetAngle - p.facingAngle);
         p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, dt * 16));
+        // Sidle up to a teammate who is holding still; don't get dragged along by one on the move
+        if (Math.hypot(target.vel.x, target.vel.y) < 40) {
+          const end = Math.abs(Math.cos(targetAngle - target.facingAngle));
+          this.settleToLick(p, target, ALLY_LICK_DIST + ALLY_LICK_END_EXTRA * end, dt);
+        }
       }
     }
 
@@ -5848,22 +5871,7 @@ export class GameEngine {
       const diff = normalizeAngle(targetAngle - p.facingAngle);
       p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, dt * 16));
     }
-    if (distToAlly < 34 || distToAlly > 54) {
-      const dirX = distToAlly > 0.5 ? dx / distToAlly : Math.cos(p.facingAngle);
-      const dirY = distToAlly > 0.5 ? dy / distToAlly : Math.sin(p.facingAngle);
-      const desiredX = ally.pos.x - dirX * REVIVE_SPOT_DIST;
-      const desiredY = ally.pos.y - dirY * REVIVE_SPOT_DIST;
-      const pull = Math.min(1, dt * 8.5);
-      const candX = p.pos.x + (desiredX - p.pos.x) * pull;
-      const candY = p.pos.y + (desiredY - p.pos.y) * pull;
-      if (
-        !outsideArena(this.arena, { x: candX, y: candY }) &&
-        !this.collidesWithSolidObstacle({ x: candX, y: candY }, p.radius, p.z)
-      ) {
-        p.pos.x = candX;
-        p.pos.y = candY;
-      }
-    }
+    this.settleToLick(p, ally, SLEEPER_LICK_DIST, dt);
 
     // Advance revive progress (6s in 2v2, 8s in 3v3+) & cozy licking cadence (~2.7 licks/sec)
     const reviveDuration = this.reviveDurationFor(ally);

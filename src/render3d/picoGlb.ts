@@ -62,6 +62,7 @@ export const PICO_PROFILE: QuadrupedGlbProfile = {
     tailStartDeg: 50,
   },
   koPivotDrop: 0.37,
+  sleepDrop: 0.26,
   noseOffset: [-0.022, 0.029, 0.0],
   clips: {
     sit: 'sit_idle',

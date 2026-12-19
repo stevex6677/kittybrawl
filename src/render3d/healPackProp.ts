@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { roundStrapPath, STRAP_LINES, STRAP_POINTS, STRAP_X, type BackFit } from './backFit';
+import { vestClearance, vestHeight, VEST_AXIS_Y } from './shieldVestProp';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
@@ -28,8 +30,12 @@ export interface HealPackUpdateInput {
   hurt: number;
   /** 0..1 supine roll factor (e.g. Coco's Bunny Kick) so the pack tucks cleanly away */
   supineBlend: number;
-  /** Half-width of the cat's torso in poseRoot-local units for snug strap fitting */
-  torsoHalfWidth: number;
+  /** The breed's measured back (null = plain round body) */
+  backFit: BackFit | null;
+  /** Where the two straps run around the posed body this frame (null = plain round body) */
+  strapPath: Float32Array | null;
+  /** Sideways stretch of the shield vest under the pack, or 0 without one */
+  vestWidth: number;
   dt: number;
   time: number;
 }
@@ -87,17 +93,75 @@ function buildPillowPackGeometry(
   return geo;
 }
 
-/** Builds a curved saddle strap that hugs over the side of the backpack and down the cat's flank. */
-function buildSideStrapGeometry(side: -1 | 1): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 2.2, side * 5.2),
-    new THREE.Vector3(0, 1.4, side * 6.8),
-    new THREE.Vector3(0, -1.6, side * 7.6),
-    new THREE.Vector3(0, -5.0, side * 7.0),
-    new THREE.Vector3(0, -7.2, side * 5.2),
-  ]);
-  return new THREE.TubeGeometry(curve, 14, 0.85, 6, false);
+/** Vertices across one strap: folded rear edge, rear, raised middle, front, folded front edge. */
+const STRAP_ROW = 5;
+
+/** A flat webbing strap that closes all the way around the cat's body. */
+class GirthStrap {
+  public readonly geometry = new THREE.BufferGeometry();
+  private readonly pos = new THREE.BufferAttribute(new Float32Array(STRAP_POINTS * STRAP_ROW * 3), 3);
+
+  constructor(private readonly strap: number) {
+    const index: number[] = [];
+    for (let k = 0; k < STRAP_POINTS; k++) {
+      const a = k * STRAP_ROW;
+      const b = ((k + 1) % STRAP_POINTS) * STRAP_ROW;
+      for (let i = 0; i + 1 < STRAP_ROW; i++) index.push(a + i, b + i, b + i + 1, a + i, b + i + 1, a + i + 1);
+    }
+    this.pos.setUsage(THREE.DynamicDrawUsage);
+    this.geometry.setAttribute('position', this.pos);
+    this.geometry.setIndex(index);
+  }
+
+  /** Lays the strap on `path` (see STRAP_PATH_SIZE), over the shield vest when one is worn. */
+  public lay(path: Float32Array, vestWidth: number): void {
+    const line = (l: number, k: number) =>
+      ((this.strap * STRAP_LINES + l) * STRAP_POINTS + ((k + STRAP_POINTS) % STRAP_POINTS)) * 3;
+    const point = (l: number, k: number, out: THREE.Vector3) => {
+      out.fromArray(path, line(l, k));
+      if (vestWidth > 0) {
+        const grow = vestClearance(out.y, out.z, vestWidth);
+        out.y = VEST_AXIS_Y + (out.y - VEST_AXIS_Y) * grow;
+        out.z *= grow;
+      }
+      return out;
+    };
+    for (let k = 0; k < STRAP_POINTS; k++) {
+      for (let l = 0; l < STRAP_LINES; l++) {
+        const p = point(l, k, strapP);
+        const before = point(l, k - 1, strapA);
+        const after = point(l, k + 1, strapB);
+        // Outward across the strap; the path runs from the spine down the cat's right (+Z)
+        const ty = after.y - before.y;
+        const tz = after.z - before.z;
+        const len = Math.hypot(ty, tz) || 1;
+        const ny = tz / len;
+        const nz = -ty / len;
+        const put = (slot: number, lift: number) =>
+          this.pos.setXYZ(k * STRAP_ROW + slot, p.x, p.y + ny * lift, p.z + nz * lift);
+        if (l === 0) { put(0, -0.7); put(1, 0.34); }
+        else if (l === 1) put(2, 0.62);
+        else { put(3, 0.34); put(4, -0.7); }
+      }
+    }
+    this.pos.needsUpdate = true;
+    this.geometry.computeVertexNormals();
+  }
+
+  /** Middle of the strap's outer face at path point `k`, with the strap running along local Y. */
+  public pose(k: number, out: THREE.Object3D): void {
+    const at = (i: number, v: THREE.Vector3) =>
+      v.fromBufferAttribute(this.pos, ((i + STRAP_POINTS) % STRAP_POINTS) * STRAP_ROW + 2);
+    at(k - 1, strapA);
+    at(k + 1, strapB);
+    at(k, out.position);
+    out.rotation.set(Math.atan2(strapA.z - strapB.z, strapA.y - strapB.y), 0, 0);
+  }
 }
+
+const strapP = new THREE.Vector3();
+const strapA = new THREE.Vector3();
+const strapB = new THREE.Vector3();
 
 /** Soft canvas fabric weave texture for the white backpack shell. */
 function makeFabricTexture(): THREE.CanvasTexture {
@@ -137,17 +201,29 @@ interface PuffSpark {
 }
 
 const PACK_LENGTH = 15.2;
-const PACK_HEIGHT = 7.4;
+const PACK_HEIGHT = 6.6;
 const PACK_WIDTH = 13.8;
 const GAUGE_BAR_W = 8.4;
+/** How deep the underside presses into the fur. */
+const PACK_SINK = 0.9;
+/** Path points (from the spine) where the front strap's buckles sit, on each flank. */
+const BUCKLE_AT = 11;
 
 export class HealPackProp {
   public readonly group = new THREE.Group();
 
   private readonly motionGroup = new THREE.Group();
+  /** The bag itself: bounces on the back while the straps stay tight around the body. */
+  private readonly bagGroup = new THREE.Group();
   private readonly bagScaleGroup = new THREE.Group();
   private readonly lidDecorGroup = new THREE.Group();
-  private readonly strapGroup = new THREE.Group();
+  private readonly straps = STRAP_X.map((_, i) => new GirthStrap(i));
+  private readonly buckles: THREE.Mesh[] = [];
+  private readonly roundPath = roundStrapPath(9.6);
+  private readonly bodyGeo: THREE.BufferGeometry;
+  private readonly bodyRest: Float32Array;
+  /** Back, vest and fill level the bag's underside was last shaped for. */
+  private shapedFor: { fit: BackFit | null; vest: number; plump: number } | null = null;
   private readonly gaugeFillMesh: THREE.Mesh;
   private readonly gaugeFillMat: THREE.MeshBasicMaterial;
   private readonly redCrossMat: THREE.MeshPhysicalMaterial;
@@ -241,10 +317,9 @@ export class HealPackProp {
     );
 
     // 1. Main plump white pillow pack body (scales vertically with remaining pool)
-    const bodyMesh = new THREE.Mesh(
-      this.track(buildPillowPackGeometry(PACK_LENGTH, PACK_HEIGHT, PACK_WIDTH)),
-      this.bagMat
-    );
+    this.bodyGeo = this.track(buildPillowPackGeometry(PACK_LENGTH, PACK_HEIGHT, PACK_WIDTH));
+    this.bodyRest = Float32Array.from(this.bodyGeo.attributes.position.array);
+    const bodyMesh = new THREE.Mesh(this.bodyGeo, this.bagMat);
     bodyMesh.castShadow = true;
     bodyMesh.receiveShadow = true;
     this.bagScaleGroup.add(bodyMesh);
@@ -270,7 +345,7 @@ export class HealPackProp {
       this.bagScaleGroup.add(sideCross);
     }
 
-    this.motionGroup.add(this.bagScaleGroup);
+    this.bagGroup.add(this.bagScaleGroup);
 
     // 2. Top-lid details (tracks top surface height without squashing the emblem/handle flat!)
     // Raised circular white medallion + bold classic Red Cross on top (facing 46.5° overhead camera!)
@@ -347,28 +422,22 @@ export class HealPackProp {
     this.topAnchorObj.position.set(0.4, 2.6, 0);
     this.lidDecorGroup.add(this.topAnchorObj);
 
-    this.motionGroup.add(this.lidDecorGroup);
+    this.bagGroup.add(this.lidDecorGroup);
+    this.motionGroup.add(this.bagGroup);
 
-    // 3. Snug harness straps wrapping down along the cat's sides (front & rear pair)
-    const leftStrapGeo = this.track(buildSideStrapGeometry(-1));
-    const rightStrapGeo = this.track(buildSideStrapGeometry(1));
-    const buckleGeo = this.track(new THREE.BoxGeometry(1.7, 1.3, 0.95));
-    for (const xOff of [3.4, -3.2]) {
-      const lStrap = new THREE.Mesh(leftStrapGeo, strapMat);
-      lStrap.position.x = xOff;
-      const rStrap = new THREE.Mesh(rightStrapGeo, strapMat);
-      rStrap.position.x = xOff;
-      this.strapGroup.add(lStrap, rStrap);
-
-      if (xOff > 0) {
-        const lBuckle = new THREE.Mesh(buckleGeo, buckleMat);
-        lBuckle.position.set(xOff, -0.4, -7.2);
-        const rBuckle = new THREE.Mesh(buckleGeo, buckleMat);
-        rBuckle.position.set(xOff, -0.4, 7.2);
-        this.strapGroup.add(lBuckle, rBuckle);
-      }
+    // 3. Two harness straps, each a closed loop around the cat's body (shaped every frame)
+    for (const strap of this.straps) {
+      const mesh = new THREE.Mesh(this.track(strap.geometry), strapMat);
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = true;
+      this.motionGroup.add(mesh);
     }
-    this.motionGroup.add(this.strapGroup);
+    const buckleGeo = this.track(new THREE.BoxGeometry(2.6, 1.5, 0.7));
+    for (let i = 0; i < 2; i++) {
+      const buckle = new THREE.Mesh(buckleGeo, buckleMat);
+      this.buckles.push(buckle);
+      this.motionGroup.add(buckle);
+    }
 
     // 4. Lightweight pop-off sparkle pool (used on equip & deplete/KO vanish)
     this.puffMat = this.track(
@@ -548,16 +617,14 @@ export class HealPackProp {
 
     // Cozy breathing pulse while actively licking/healing
     const healPulse = inp.isHealing ? Math.sin(inp.time * 7.5) * 0.055 : 0;
-    const totalXZ = visibleFactor * popScaleXZ * (1 + healPulse);
-    const totalY = visibleFactor * popScaleY * (1 + healPulse * 1.25);
+    const popXZ = visibleFactor * popScaleXZ;
+    this.motionGroup.scale.set(popXZ, visibleFactor * popScaleY, popXZ);
+    this.bagGroup.scale.set(1 + healPulse, 1 + healPulse * 1.25, 1 + healPulse);
 
-    this.motionGroup.position.set(0, dropY + Math.max(-0.4, this.bobPos * 0.38), 0);
-    this.motionGroup.rotation.set(
-      0,
-      0,
-      THREE.MathUtils.clamp(this.bobPos * 0.045 - inp.speedRatio * 0.06, -0.18, 0.18)
+    this.bagGroup.position.set(0, dropY + THREE.MathUtils.clamp(this.bobPos * 0.3, -0.3, 0.55), 0);
+    this.bagGroup.rotation.z = THREE.MathUtils.clamp(
+      this.bobPos * 0.03 - inp.speedRatio * 0.02, -0.06, 0.06
     );
-    this.motionGroup.scale.set(totalXZ, totalY, totalXZ);
 
     // Plumpness reflects remaining HP pool (1.0 when full -> 0.56 when nearly empty)
     const plumpY = 0.56 + 0.44 * f;
@@ -568,9 +635,13 @@ export class HealPackProp {
     this.lidDecorGroup.position.y = PACK_HEIGHT * plumpY * 1.03;
     this.lidDecorGroup.scale.set(plumpXZ, 1, plumpXZ);
 
-    // Fit saddle straps neatly to this breed's measured torso half-width
-    const strapScaleZ = THREE.MathUtils.clamp(inp.torsoHalfWidth / 7.2, 0.85, 1.38);
-    this.strapGroup.scale.set(plumpXZ, 1, strapScaleZ);
+    this.shapeUnderside(inp.backFit, inp.vestWidth, plumpXZ, plumpY);
+    // While the pack pops off there is no path any more: the straps vanish where they last were
+    const path = inp.strapPath ?? (inp.backFit ? null : this.roundPath);
+    if (path) for (const strap of this.straps) strap.lay(path, inp.vestWidth);
+    this.buckles.forEach((buckle, i) => {
+      this.straps[0].pose(i === 0 ? BUCKLE_AT : STRAP_POINTS - BUCKLE_AT, buckle);
+    });
 
     // Update built-in remaining-pool gauge bar
     const shownFill = Math.max(0.03, f);
@@ -605,6 +676,30 @@ export class HealPackProp {
       this.bagMat.emissiveIntensity = 0;
       this.redCrossMat.emissiveIntensity = 0.24;
     }
+  }
+
+  /**
+   * Molds the underside of the bag to the back (or to the vest on it), so it follows the curve from
+   * the spine down both flanks instead of resting on the spine with open air at the sides.
+   */
+  private shapeUnderside(fit: BackFit | null, vest: number, plumpXZ: number, plumpY: number): void {
+    const was = this.shapedFor;
+    if (was && was.fit === fit && was.vest === vest && Math.abs(was.plump - plumpY) < 0.01) return;
+    this.shapedFor = { fit, vest, plump: plumpY };
+    const pos = this.bodyGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = this.bodyRest[i * 3];
+      const y = this.bodyRest[i * 3 + 1];
+      const z = this.bodyRest[i * 3 + 2];
+      const under = 1 - THREE.MathUtils.smoothstep(y, PACK_HEIGHT * 0.06, PACK_HEIGHT * 0.42);
+      let back = fit ? fit.backHeight(x * plumpXZ, z * plumpXZ) : -0.05 * z * z;
+      if (vest > 0) back = Math.max(back, vestHeight(z * plumpXZ, vest));
+      back = THREE.MathUtils.clamp(back, -5, 2.4) - PACK_SINK;
+      // The bag is squashed by its fill level, the cat's back is not
+      pos.setY(i, y + (under * back) / plumpY);
+    }
+    pos.needsUpdate = true;
+    this.bodyGeo.computeVertexNormals();
   }
 
   /** World position of the top of the backpack (for emitting healing '+' particles). */
