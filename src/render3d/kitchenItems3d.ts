@@ -1,10 +1,10 @@
 import { buildWaterGun } from './waterGun';
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { KitchenItem, KitchenKind } from '../types';
 import { getJumpableSurfaceAt } from '../arena';
 import { PILLOW_IMPACT_RADIUS, PILLOW_VISUAL_SCALE, SHARD_RADIUS } from '../kitchenItems';
 import type { GameEngine } from '../engine';
+import { createUpholsteryBumpTexture } from './textures';
 
 const enamel = 0xfff7e0;
 const cobalt = 0x2264b4;
@@ -13,7 +13,165 @@ const tinSilver = 0xdbe3e8;
 const salmonMeat = 0xf27d62;
 const salmonLight = 0xffb39b;
 const salmonGravy = 0xd85d44;
-const pillowTrim = [0xdd7a70, 0x62a896, 0xe8ab48];
+const pillowTrim = [0xc97366, 0x5f8f7e, 0xd89f4e];
+const pillowTrimCss = ['#c97366', '#5f8f7e', '#d89f4e'];
+
+let cachedPillowBumpTex: THREE.DataTexture | null = null;
+const cachedPillowFaceTex = new Map<number, THREE.CanvasTexture>();
+
+function getPillowBumpTexture(): THREE.DataTexture {
+  if (!cachedPillowBumpTex) {
+    cachedPillowBumpTex = createUpholsteryBumpTexture();
+    cachedPillowBumpTex.repeat.set(4.5, 3.5);
+  }
+  return cachedPillowBumpTex;
+}
+
+function getPillowCaseTexture(variantIdx: number): THREE.CanvasTexture {
+  const idx = ((variantIdx % 3) + 3) % 3;
+  const hit = cachedPillowFaceTex.get(idx);
+  if (hit) return hit;
+
+  const W = 256;
+  const H = 256;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+
+  // Warm natural washed-linen base weave
+  g.fillStyle = '#faf2e4';
+  g.fillRect(0, 0, W, H);
+  for (let y = 0; y < H; y += 3) {
+    g.fillStyle = y % 6 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(175,148,116,0.08)';
+    g.fillRect(0, y, W, 1.3);
+  }
+  for (let x = 0; x < W; x += 3) {
+    g.fillStyle = x % 6 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(175,148,116,0.06)';
+    g.fillRect(x, 0, 1.2, H);
+  }
+
+  const accent = pillowTrimCss[idx];
+  // Woven French-grain ticking stripes across middle band
+  g.fillStyle = accent;
+  g.globalAlpha = 0.88;
+  g.fillRect(0, 108, W, 40);
+  g.fillRect(0, 97, W, 4.5);
+  g.fillRect(0, 154.5, W, 4.5);
+  g.globalAlpha = 1;
+
+  // Embroidered cream medallion & cute cat-paw motif centered on the band
+  g.fillStyle = '#fbf4e7';
+  g.beginPath();
+  g.arc(128, 128, 22, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = accent;
+  g.lineWidth = 2.2;
+  g.stroke();
+
+  g.fillStyle = accent;
+  g.beginPath();
+  g.ellipse(128, 133, 8.2, 6.6, 0, 0, Math.PI * 2);
+  g.fill();
+  for (const [dx, dy, r] of [
+    [-9.5, -5.5, 3.3],
+    [-3.2, -10.2, 3.5],
+    [3.2, -10.2, 3.5],
+    [9.5, -5.5, 3.3],
+  ]) {
+    g.beginPath();
+    g.arc(128 + dx, 132 + dy, r, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  cachedPillowFaceTex.set(idx, tex);
+  return tex;
+}
+
+function buildSculptedPillowGeometry(): {
+  shell: THREE.BufferGeometry;
+  piping: THREE.BufferGeometry;
+} {
+  const nx = 24;
+  const ny = 20;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const evalPt = (u: number, v: number, sign: number) => {
+    const s = u * 2 - 1;
+    const t = v * 2 - 1;
+    const fill = Math.pow(Math.max(0, (1 - s * s) * (1 - t * t)), 0.54);
+    const wrinkle =
+      (Math.sin(s * 23 + t * 3.5) + Math.sin(t * 18 + s * 2.5)) *
+      Math.exp(-4.8 * fill);
+    const px = s * (20.8 + 2.1 * t * t);
+    const py = 18 + t * (15.8 + 2.0 * s * s);
+    const pz = sign * fill * (9.2 + wrinkle * 1.65);
+    const ao = Math.min(1, Math.max(0.7, 0.78 + 0.22 * fill + 0.06 * wrinkle));
+    return { px, py, pz, ao };
+  };
+
+  for (const sign of [1, -1]) {
+    const base = positions.length / 3;
+    for (let j = 0; j <= ny; j++) {
+      for (let i = 0; i <= nx; i++) {
+        const u = i / nx;
+        const v = j / ny;
+        const { px, py, pz, ao } = evalPt(u, v, sign);
+        positions.push(px, py, pz);
+        colors.push(ao, ao * 0.99, ao * 0.97);
+        uvs.push(sign > 0 ? u : 1 - u, v);
+        if (i > 0 && j > 0) {
+          const k = base + j * (nx + 1) + i;
+          const a = k - nx - 2;
+          const b = k - nx - 1;
+          const c = k;
+          const d = k - 1;
+          if (sign > 0) {
+            indices.push(a, b, c, a, c, d);
+          } else {
+            indices.push(a, c, b, a, d, c);
+          }
+        }
+      }
+    }
+  }
+
+  const shell = new THREE.BufferGeometry();
+  shell.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  shell.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  shell.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  shell.setIndex(indices);
+  shell.computeVertexNormals();
+
+  // Continuous perimeter cord piping tracing the exact pinched-corner pillow seam
+  const seamPts: THREE.Vector3[] = [];
+  const seg = 14;
+  for (let i = 0; i < seg; i++) {
+    const p = evalPt(i / seg, 0, 1);
+    seamPts.push(new THREE.Vector3(p.px, p.py, 0));
+  }
+  for (let i = 0; i < seg; i++) {
+    const p = evalPt(1, i / seg, 1);
+    seamPts.push(new THREE.Vector3(p.px, p.py, 0));
+  }
+  for (let i = 0; i < seg; i++) {
+    const p = evalPt(1 - i / seg, 1, 1);
+    seamPts.push(new THREE.Vector3(p.px, p.py, 0));
+  }
+  for (let i = 0; i < seg; i++) {
+    const p = evalPt(0, 1 - i / seg, 1);
+    seamPts.push(new THREE.Vector3(p.px, p.py, 0));
+  }
+  const curve = new THREE.CatmullRomCurve3(seamPts, true);
+  const piping = new THREE.TubeGeometry(curve, 64, 0.78, 7, true);
+  return { shell, piping };
+}
 
 let cachedCanLabelTex: THREE.CanvasTexture | null = null;
 function getCanLabelTexture(): THREE.CanvasTexture {
@@ -299,41 +457,53 @@ export class KitchenModel {
       const body = new THREE.Group();
       body.scale.setScalar(PILLOW_VISUAL_SCALE);
       this.group.add(body);
-      const addMesh = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
-        const m = new THREE.MeshStandardMaterial({
-          color,
-          roughness: 0.88,
-          metalness: 0,
-          emissive: 0xffcf6e,
-          emissiveIntensity: 0,
-        });
-        this.glowMats.push(m);
-        const mesh = new THREE.Mesh(geo, m);
-        mesh.position.set(x, y, z);
-        mesh.scale.set(sx, sy, sz);
-        mesh.castShadow = mesh.receiveShadow = true;
-        body.add(mesh);
-        return mesh;
-      };
-      // Plump, oversized fluffy pillow body (noticeably larger than a toy spring!)
-      addMesh(new RoundedBoxGeometry(44, 34, 14, 4, 6), 0xfffaf0, 0, 18, 0);
-      // Soft puffed belly bulge on front & back so it looks pillowy from every angle
-      addMesh(new THREE.SphereGeometry(1, 20, 14), 0xfffdf7, 0, 18, 0, 21, 16, 9.5);
-      // Decorative stitched piping rim around the pillow edge
-      const pipe = addMesh(new THREE.TorusGeometry(19, 1.5, 8, 32), trim, 0, 18, 0, 1.15, 0.9, 0.8);
-      pipe.rotation.z = 0;
-      // Cute pinched corner tassels
+
+      const { shell, piping } = buildSculptedPillowGeometry();
+      const bump = getPillowBumpTexture();
+
+      const caseMat = new THREE.MeshStandardMaterial({
+        map: getPillowCaseTexture(variant),
+        bumpMap: bump,
+        bumpScale: 0.72,
+        vertexColors: true,
+        roughness: 0.92,
+        metalness: 0,
+        emissive: 0xffcf6e,
+        emissiveIntensity: 0,
+      });
+      this.glowMats.push(caseMat);
+
+      const shellMesh = new THREE.Mesh(shell, caseMat);
+      shellMesh.castShadow = shellMesh.receiveShadow = true;
+      body.add(shellMesh);
+
+      const trimMat = new THREE.MeshStandardMaterial({
+        color: trim,
+        bumpMap: bump,
+        bumpScale: 0.45,
+        roughness: 0.88,
+        metalness: 0,
+        emissive: 0xffcf6e,
+        emissiveIntensity: 0,
+      });
+      this.glowMats.push(trimMat);
+
+      const pipeMesh = new THREE.Mesh(piping, trimMat);
+      pipeMesh.castShadow = pipeMesh.receiveShadow = true;
+      body.add(pipeMesh);
+
+      // Subtle braided yarn corner tassels
       for (const sx of [-1, 1]) {
         for (const sy of [-1, 1]) {
-          addMesh(new THREE.SphereGeometry(3.4, 10, 8), trim, sx * 21, 18 + sy * 16, 0);
-        }
-      }
-      // Subtle pastel stripe & cat-paw motif on both faces
-      for (const sz of [-1, 1]) {
-        addMesh(new THREE.BoxGeometry(36, 4.5, 0.6), trim, 0, 18, sz * 8.4);
-        for (const [px, py, r] of [[0, -1, 3.2], [-4.2, 2.4, 1.3], [0, 3.6, 1.3], [4.2, 2.4, 1.3]]) {
-          const pad = addMesh(new THREE.CylinderGeometry(r, r, 0.7, 10), 0xfffaf0, px, 18 + py, sz * 8.9);
-          pad.rotation.x = Math.PI / 2;
+          const tassel = new THREE.Mesh(
+            new THREE.ConeGeometry(1.85, 4.6, 8),
+            trimMat.clone()
+          );
+          this.glowMats.push(tassel.material as THREE.MeshStandardMaterial);
+          tassel.position.set(sx * 23.6, 18 + sy * 18.4, 0);
+          tassel.rotation.z = -sx * (sy > 0 ? 0.75 : 2.38);
+          tassel.castShadow = true;
+          body.add(tassel);
         }
       }
       return;

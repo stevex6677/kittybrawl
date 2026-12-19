@@ -1,5 +1,5 @@
 import type { SceneState } from './prefs';
-import { ARENA_WIDTH } from '../arena';
+import { ARENA_LINEAR_SCALE, ARENA_WIDTH } from '../arena';
 import type { GameEngine } from '../engine';
 import { ArenaMap } from '../types';
 import * as THREE from 'three';
@@ -28,13 +28,21 @@ export function livingRoomRug(arena: ArenaMap) {
   return { width: 800 * scale, depth: 520 * scale, x: arena.width / 2, z: 515 * scale };
 }
 
+export function bedroomRug(arena: ArenaMap) {
+  const large = arena.size === 'large';
+  const width = Math.round((large ? 1040 : 740) * ARENA_LINEAR_SCALE);
+  const depth = Math.round((large ? 790 : 545) * ARENA_LINEAR_SCALE);
+  const top = Math.round((large ? 248 : 175) * ARENA_LINEAR_SCALE);
+  return { width, depth, x: arena.width / 2, z: top + depth / 2 };
+}
+
 /**
  * Returns the floor/rug elevation Y at world floor coordinates (x, y) for each 3D arena.
  * Ensures cats, contact shadows, puddles, toy springs, and water balloons rest flush on surfaces.
  */
 export function getArenaSurfaceY(arena: ArenaMap, x: number, y: number): number {
-  if (arena.id === 'courtyard') {
-    const rug = livingRoomRug(arena);
+  if (arena.id === 'courtyard' || arena.id === 'bedroom') {
+    const rug = arena.id === 'bedroom' ? bedroomRug(arena) : livingRoomRug(arena);
     const qx = Math.max(0, Math.abs(x - rug.x) - (rug.width / 2 - 18));
     const qy = Math.max(0, Math.abs(y - rug.z) - (rug.depth / 2 - 18));
     const cornerDist = Math.hypot(qx, qy);
