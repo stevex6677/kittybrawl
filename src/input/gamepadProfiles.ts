@@ -66,10 +66,10 @@ export interface MenuNavButtons {
 }
 
 /**
- * Menu confirm/back per hardware, following each platform's convention:
- * - Switch Pro / dual Joy-Con: A (right) confirms, B (bottom) goes back, X adds CPU, Y removes CPU.
- * - Sideways Joy-Con (R): the buttons labelled A, B, X, Y.
- * - Sideways Joy-Con (L) has no letters: right button confirms, bottom goes back, top adds CPU, left removes CPU.
+ * Menu confirm/back per hardware, following each platform's spatial convention:
+ * - Switch Pro / dual Joy-Con / sideways Joy-Con (L & R) / Phone: right button (1) confirms,
+ *   bottom button (0) goes back, top (3) adds CPU, left (2) removes CPU — matching Switch's
+ *   own horizontal single Joy-Con behavior and matching in-game spatial bindings.
  * - Xbox / PlayStation / generic: bottom (A / ✕) confirms, right (B / ○) goes back, top (Y / △) adds CPU, left (X / □) removes CPU.
  */
 export function getMenuNavButtons(kind: GamepadKind): MenuNavButtons {
@@ -77,10 +77,9 @@ export function getMenuNavButtons(kind: GamepadKind): MenuNavButtons {
     case 'switch-pro':
     case 'joycon-dual':
     case 'joycon-l':
+    case 'joycon-r':
     case 'phone':
       return { confirm: 1, back: 0, addCpu: 3, removeCpu: 2 };
-    case 'joycon-r':
-      return { confirm: 0, back: 2, addCpu: 1, removeCpu: 3 };
     default:
       return { confirm: 0, back: 1, addCpu: 3, removeCpu: 2 };
   }

@@ -9,6 +9,7 @@ import {
   ConnectedGamepadInfo,
   formatKeyCode,
   InputManager,
+  SPLIT_JOYCON_INDEX_BASE,
 } from '../input/inputManager';
 import { BREEDS } from '../render/cat';
 import { AI_DIFFICULTIES, AI_DIFFICULTY_LABELS, AiDifficulty, KeyboardBindings, PlayerId } from '../types';
@@ -49,7 +50,10 @@ export class ControllersPanel {
   /** Live references for per-frame telemetry without DOM churn (stick radar dots & pressed buttons). */
   private liveStickDots = new Map<PlayerId, HTMLElement>();
   private liveBtnReadouts = new Map<PlayerId, HTMLElement>();
-  private liveDockTiles = new Map<number, { tile: HTMLElement; liveTag: HTMLElement }>();
+  private liveDockTiles = new Map<
+    number,
+    { tile: HTMLElement; liveTag: HTMLElement; batteryTag: HTMLElement }
+  >();
 
   constructor(
     private readonly engine: GameEngine,
@@ -79,6 +83,20 @@ export class ControllersPanel {
         void this.input.pairSwitchController();
       });
     }
+    const btnSplitJoyCon = byId('btn-split-joycon');
+    const syncSplitBtn = () => {
+      const on = this.input.getSplitDualJoyCon();
+      btnSplitJoyCon.textContent = `Split Joy-Con (L+R): ${on ? 'ON' : 'OFF'}`;
+      btnSplitJoyCon.title = on
+        ? 'Automatically splits each macOS-merged Joy-Con (L+R) into two sideways single Joy-Cons'
+        : 'Uses each Joy-Con (L+R) pair as one combined two-hand controller';
+    };
+    syncSplitBtn();
+    btnSplitJoyCon.addEventListener('click', () => {
+      this.cancelCapture();
+      this.input.setSplitDualJoyCon(!this.input.getSplitDualJoyCon());
+      syncSplitBtn();
+    });
     byId('btn-reset-bindings').addEventListener('click', () => {
       this.cancelCapture();
       this.input.resetToDefaults();
@@ -126,6 +144,22 @@ export class ControllersPanel {
       } else {
         refs.liveTag.textContent = pad.profile.isSwitch ? 'Switch' : 'Ready';
         refs.liveTag.classList.remove('pressed');
+      }
+      if (pad.battery) {
+        refs.batteryTag.hidden = false;
+        refs.batteryTag.textContent = `${pad.battery.charging ? '⚡' : '🔋'}${pad.battery.percent}%`;
+        refs.batteryTag.className =
+          'ctrl-battery-pill' +
+          (pad.battery.charging
+            ? ' charging'
+            : pad.battery.level <= 1
+              ? ' low'
+              : pad.battery.level === 2
+                ? ' mid'
+                : '');
+        refs.batteryTag.title = `Battery: ${pad.battery.label} (~${pad.battery.percent}%)${pad.battery.charging ? ' · Charging' : ''}`;
+      } else {
+        refs.batteryTag.hidden = true;
       }
     }
 
@@ -233,12 +267,27 @@ export class ControllersPanel {
           ? ' · LAN Phone'
           : pad.index >= 100
             ? ' · WebHID'
-            : ` · Slot ${pad.index + 1}`;
+            : pad.index >= SPLIT_JOYCON_INDEX_BASE
+              ? ' · Split'
+              : ` · Slot ${pad.index + 1}`;
       subEl.append(liveTag, slotTag);
       info.append(nameEl, subEl);
 
       const right = document.createElement('div');
       right.className = 'ctrl-hw-right';
+
+      const batteryTag = document.createElement('span');
+      batteryTag.className = 'ctrl-battery-pill';
+      if (pad.battery) {
+        batteryTag.textContent = `${pad.battery.charging ? '⚡' : '🔋'}${pad.battery.percent}%`;
+        if (pad.battery.charging) batteryTag.classList.add('charging');
+        else if (pad.battery.level <= 1) batteryTag.classList.add('low');
+        else if (pad.battery.level === 2) batteryTag.classList.add('mid');
+        batteryTag.title = `Battery: ${pad.battery.label} (~${pad.battery.percent}%)${pad.battery.charging ? ' · Charging' : ''}`;
+      } else {
+        batteryTag.hidden = true;
+      }
+      right.appendChild(batteryTag);
 
       if (pad.canRumble) {
         const buzzBtn = document.createElement('button');
@@ -268,7 +317,7 @@ export class ControllersPanel {
 
       tile.append(iconDiv, info, right);
       this.devicesDock.appendChild(tile);
-      this.liveDockTiles.set(pad.index, { tile, liveTag });
+      this.liveDockTiles.set(pad.index, { tile, liveTag, batteryTag });
     }
 
     // 3. Friendly pairing guide when no physical controllers are connected yet

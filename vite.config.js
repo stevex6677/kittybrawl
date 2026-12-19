@@ -242,6 +242,7 @@ export default defineConfig(({ command }) => ({
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         controller: fileURLToPath(new URL('./controller.html', import.meta.url)),
+        gamepadTest: fileURLToPath(new URL('./gamepad-test.html', import.meta.url)),
       },
     },
   },

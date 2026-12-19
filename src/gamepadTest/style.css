@@ -1,0 +1,569 @@
+:root {
+  --bg: #0c101c;
+  --card: #151b2e;
+  --card-2: #1c243d;
+  --border: rgba(255, 255, 255, 0.12);
+  --text: #f8fafc;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --green: #4ade80;
+  --amber: #fbbf24;
+  --rose: #fb7185;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: radial-gradient(circle at 50% -10%, #1a2340, var(--bg) 62%);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue',
+    sans-serif;
+}
+
+.gt-app {
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 20px 22px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.gt-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.gt-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.gt-brand h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.gt-sub {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.gt-back {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.gt-back:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.gt-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gt-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  padding: 9px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gt-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.gt-btn-primary {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+
+.gt-btn-primary.off {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+.gt-mini-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gt-mini-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* Big live last-input banner */
+.gt-banner {
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(34, 197, 94, 0.1));
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.gt-banner.idle {
+  background: var(--card);
+  border-color: var(--border);
+}
+
+.gt-banner-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.gt-banner-main {
+  margin-top: 4px;
+  font-size: 22px;
+  font-weight: 900;
+  line-height: 1.3;
+}
+
+.gt-banner-detail {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.gt-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gt-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gt-section-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.gt-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.gt-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 14px;
+}
+
+.gt-empty {
+  padding: 28px 20px;
+  border-radius: 14px;
+  border: 1px dashed var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  text-align: center;
+  font-size: 14px;
+}
+
+/* Individual game-processed pad card */
+.gt-card {
+  --pc: #38bdf8;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--pc);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: box-shadow 120ms ease, border-color 120ms ease;
+}
+
+.gt-card.active {
+  border-color: color-mix(in srgb, var(--pc) 65%, white);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--pc) 25%, transparent);
+}
+
+.gt-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gt-card-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gt-card-title {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.gt-card-meta {
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.gt-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.gt-owner {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  background: var(--pc);
+  color: #0b0e19;
+}
+
+.gt-owner.idle {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--muted);
+}
+
+.gt-battery {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(74, 222, 128, 0.18);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  color: #86efac;
+  font-variant-numeric: tabular-nums;
+}
+
+.gt-battery.mid {
+  background: rgba(251, 191, 36, 0.18);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.gt-battery.low {
+  background: rgba(251, 113, 133, 0.22);
+  border-color: rgba(251, 113, 133, 0.55);
+  color: #fda4af;
+}
+
+.gt-battery.charging {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #bae6fd;
+}
+
+.gt-battery.na {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.gt-body {
+  display: grid;
+  grid-template-columns: 128px 1fr;
+  gap: 14px;
+  align-items: center;
+}
+
+/* Stick radar */
+.gt-stick-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.gt-radar {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.35));
+  border: 2px solid rgba(255, 255, 255, 0.18);
+}
+
+.gt-radar::before,
+.gt-radar::after {
+  content: '';
+  position: absolute;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.gt-radar::before {
+  left: 50%;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+}
+
+.gt-radar::after {
+  top: 50%;
+  left: 8px;
+  right: 8px;
+  height: 1px;
+}
+
+.gt-radar-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  margin-left: -10px;
+  margin-top: -10px;
+  border-radius: 50%;
+  background: #64748b;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.gt-radar-dot.moving {
+  background: var(--pc);
+  box-shadow: 0 0 14px var(--pc);
+}
+
+.gt-dir-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.gt-dir-label.moving {
+  color: var(--green);
+}
+
+/* Mapped game actions */
+.gt-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gt-act {
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: var(--card-2);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.gt-act-name {
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.gt-act-key {
+  font-weight: 900;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.gt-act.pressed {
+  background: rgba(74, 222, 128, 0.24);
+  border-color: var(--green);
+}
+
+.gt-act.pressed .gt-act-name {
+  color: #ecfdf5;
+}
+
+.gt-act.pressed .gt-act-key {
+  background: var(--green);
+  color: #052e16;
+}
+
+/* All button chips on the game pad */
+.gt-btn-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.gt-bchip {
+  min-width: 50px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.gt-bchip.pressed {
+  background: var(--pc);
+  color: #0b0e19;
+  border-color: transparent;
+  transform: scale(1.06);
+}
+
+/* Raw browser gamepad section */
+.gt-raw-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 12px;
+}
+
+.gt-raw-card {
+  background: rgba(21, 27, 46, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gt-raw-title {
+  font-size: 13px;
+  font-weight: 800;
+  word-break: break-all;
+}
+
+.gt-raw-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.gt-axes-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px;
+}
+
+.gt-axis {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 8px;
+  padding: 5px 7px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gt-axis.active {
+  border-color: var(--amber);
+  background: rgba(251, 191, 36, 0.14);
+}
+
+.gt-axis-top {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.gt-axis-bar {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.gt-axis-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+}
+
+/* Event log */
+.gt-log {
+  list-style: none;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gt-log li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  color: var(--text);
+}
+
+.gt-log .t {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.gt-log .pad {
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.gt-log .act {
+  font-weight: 800;
+  color: var(--green);
+}

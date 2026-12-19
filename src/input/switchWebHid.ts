@@ -70,6 +70,20 @@ const BUZZ_RUMBLE = [0x90, 0x80, 0x42, 0x4a, 0x90, 0x80, 0x42, 0x4a];
 
 type SwitchHidFlavor = 'pro' | 'joycon-l' | 'joycon-r';
 
+export interface SwitchBatteryInfo {
+  /** 0 (Empty) .. 4 (Full), from Switch 0x30 report byte 2 high nibble */
+  level: 0 | 1 | 2 | 3 | 4;
+  /** Approximate percentage for display (10 / 25 / 50 / 75 / 100) */
+  percent: number;
+  /** True when charging or externally powered */
+  charging: boolean;
+  /** Human-readable tier label */
+  label: 'Empty' | 'Critical' | 'Low' | 'Medium' | 'Full';
+}
+
+const BATTERY_PERCENTS = [10, 25, 50, 75, 100] as const;
+const BATTERY_LABELS = ['Empty', 'Critical', 'Low', 'Medium', 'Full'] as const;
+
 interface VirtualSwitchPad {
   index: number;
   device: WebHidDevice;
@@ -77,9 +91,11 @@ interface VirtualSwitchPad {
   id: string;
   buttons: boolean[];
   axes: number[];
+  battery: SwitchBatteryInfo | null;
   packetCounter: number;
-  /** Auto-learned neutral stick centers for 12-bit 0x30 reports (handles clone offsets). */
-  centerSamples: number;
+  /** Auto-learned neutral stick centers for 12-bit 0x30 reports (handles clone & single Joy-Con offsets). */
+  leftCenterSamples: number;
+  rightCenterSamples: number;
   lxCenter: number;
   lyCenter: number;
   rxCenter: number;
@@ -138,8 +154,25 @@ export function parseSwitchReport30(
   data: DataView,
   flavor: SwitchHidFlavor,
   centers: { lx: number; ly: number; rx: number; ry: number }
-): { buttons: boolean[]; axes: [number, number, number, number]; rawSticks: [number, number, number, number] } | null {
+): {
+  buttons: boolean[];
+  axes: [number, number, number, number];
+  rawSticks: [number, number, number, number];
+  battery: SwitchBatteryInfo;
+} | null {
   if (data.byteLength < 11) return null;
+
+  // Report 0x30 byte 2 (ev.data[1]): high nibble = (level << 1) | charging, low nibble bit 0 = USB powered
+  const bBattery = data.getUint8(1);
+  const highNibble = (bBattery >> 4) & 0x0f;
+  const level = Math.min(4, highNibble >> 1) as 0 | 1 | 2 | 3 | 4;
+  const charging = Boolean((highNibble & 0x01) || (bBattery & 0x01));
+  const battery: SwitchBatteryInfo = {
+    level,
+    percent: BATTERY_PERCENTS[level],
+    charging,
+    label: BATTERY_LABELS[level],
+  };
 
   const bRight = data.getUint8(2);
   const bShared = data.getUint8(3);
@@ -190,6 +223,7 @@ export function parseSwitchReport30(
       buttons,
       axes: [ly, -lx, 0, 0],
       rawSticks: [lxRaw, lyRaw, rxRaw, ryRaw],
+      battery,
     };
   }
 
@@ -211,6 +245,7 @@ export function parseSwitchReport30(
       buttons,
       axes: [-ry, rx, 0, 0],
       rawSticks: [lxRaw, lyRaw, rxRaw, ryRaw],
+      battery,
     };
   }
 
@@ -238,12 +273,14 @@ export function parseSwitchReport30(
     buttons,
     axes: [lx, ly, rx, ry],
     rawSticks: [lxRaw, lyRaw, rxRaw, ryRaw],
+    battery,
   };
 }
 
-/** Pure parser for Switch Report 0x3F (Simple HID mode, matches Lic Pro Controller descriptor). */
+/** Pure parser for Switch Report 0x3F (Simple HID mode, matches Lic Pro Controller & single Joy-Con). */
 export function parseSwitchReport3F(
-  data: DataView
+  data: DataView,
+  flavor: SwitchHidFlavor = 'pro'
 ): { buttons: boolean[]; axes: [number, number, number, number] } | null {
   if (data.byteLength < 11) return null;
 
@@ -268,7 +305,17 @@ export function parseSwitchReport3F(
   buttons[16] = Boolean(b1 & 0x10); // Home
   buttons[17] = Boolean(b1 & 0x20); // Capture
 
-  // 4-bit Hat Switch: 0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW, >=8=Neutral
+  if (flavor === 'joycon-l' || flavor === 'joycon-r') {
+    // In 0x3F Simple HID mode, single Joy-Con firmware reports its stick as the 4-bit hat switch
+    // already rotated into sideways orientation (0=N, 2=E, 4=S, 6=W, >=8=Neutral).
+    if (hat <= 7) {
+      const angle = (hat * Math.PI) / 4;
+      return { buttons, axes: [Math.sin(angle), -Math.cos(angle), 0, 0] };
+    }
+    return { buttons, axes: [0, 0, 0, 0] };
+  }
+
+  // 4-bit Hat Switch on Pro Controller: 0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW, >=8=Neutral
   if (hat <= 7) {
     if (hat === 0 || hat === 1 || hat === 7) buttons[12] = true; // Up
     if (hat === 3 || hat === 4 || hat === 5) buttons[13] = true; // Down
@@ -383,8 +430,10 @@ export class SwitchWebHidBridge {
       id: makeVirtualId(device, flavor),
       buttons: new Array<boolean>(18).fill(false),
       axes: [0, 0, 0, 0],
+      battery: null,
       packetCounter: 0,
-      centerSamples: 0,
+      leftCenterSamples: 0,
+      rightCenterSamples: 0,
       lxCenter: 2048,
       lyCenter: 2048,
       rxCenter: 2048,
@@ -404,24 +453,25 @@ export class SwitchWebHidBridge {
           ry: pad.ryCenter,
         });
         if (!parsed) return;
-        if (pad.centerSamples < 6) {
-          const [lxRaw, lyRaw, rxRaw, ryRaw] = parsed.rawSticks;
-          // Only sample when stick looks near center (1500..2600)
-          if (lxRaw > 1400 && lxRaw < 2700 && lyRaw > 1400 && lyRaw < 2700) {
-            const n = pad.centerSamples;
-            pad.lxCenter = (pad.lxCenter * n + lxRaw) / (n + 1);
-            pad.lyCenter = (pad.lyCenter * n + lyRaw) / (n + 1);
-            if (rxRaw > 1400 && rxRaw < 2700 && ryRaw > 1400 && ryRaw < 2700) {
-              pad.rxCenter = (pad.rxCenter * n + rxRaw) / (n + 1);
-              pad.ryCenter = (pad.ryCenter * n + ryRaw) / (n + 1);
-            }
-            pad.centerSamples += 1;
-          }
+        const [lxRaw, lyRaw, rxRaw, ryRaw] = parsed.rawSticks;
+        // Calibrate left and right sticks independently so single Joy-Con (R) (where lxRaw === 0) still calibrates!
+        if (pad.leftCenterSamples < 6 && lxRaw > 1400 && lxRaw < 2700 && lyRaw > 1400 && lyRaw < 2700) {
+          const n = pad.leftCenterSamples;
+          pad.lxCenter = (pad.lxCenter * n + lxRaw) / (n + 1);
+          pad.lyCenter = (pad.lyCenter * n + lyRaw) / (n + 1);
+          pad.leftCenterSamples += 1;
+        }
+        if (pad.rightCenterSamples < 6 && rxRaw > 1400 && rxRaw < 2700 && ryRaw > 1400 && ryRaw < 2700) {
+          const n = pad.rightCenterSamples;
+          pad.rxCenter = (pad.rxCenter * n + rxRaw) / (n + 1);
+          pad.ryCenter = (pad.ryCenter * n + ryRaw) / (n + 1);
+          pad.rightCenterSamples += 1;
         }
         pad.buttons = parsed.buttons;
         pad.axes = parsed.axes;
+        pad.battery = parsed.battery;
       } else if (ev.reportId === 0x3f) {
-        const parsed = parseSwitchReport3F(ev.data);
+        const parsed = parseSwitchReport3F(ev.data, pad.flavor);
         if (!parsed) return;
         pad.buttons = parsed.buttons;
         pad.axes = parsed.axes;
@@ -494,6 +544,13 @@ export class SwitchWebHidBridge {
       void sendRumblePacket(NEUTRAL_RUMBLE);
     }, durationMs);
     return true;
+  }
+
+  public getBatteryForIndex(index: number): SwitchBatteryInfo | null {
+    for (const pad of this.pads.values()) {
+      if (pad.index === index && pad.device.opened) return pad.battery;
+    }
+    return null;
   }
 
   /**

@@ -1295,13 +1295,24 @@ export class GameEngine {
 
     if (buff === 'healing-pack') {
       // Timed reserve up to tomeHealPackAmount (50) lasting tomeHealPackDuration (40s);
-      // refreshes both reserve and timer on pickup without overwriting Zoomies / Shield.
+      // instantly restores up to tomeHealPackInstant (20) HP on pickup from that total pool
+      // and stores the rest in the carried backpack without overwriting Zoomies / Shield.
       const packCap = Math.max(1, this.config.tomeHealPackAmount);
       const packDur = Math.max(1, opts?.durationOverride ?? this.config.tomeHealPackDuration);
+      const instantCap = Math.max(0, Math.min(packCap, this.config.tomeHealPackInstant));
+      const missingHp = Math.max(0, p.maxHp - p.hp);
+      const instantHeal = Math.min(instantCap, missingHp);
+      if (instantHeal > 0) {
+        p.hp = Math.min(p.maxHp, p.hp + instantHeal);
+        if (p.hp >= p.maxHp && p.isHealing && p.healTargetId === null) {
+          this.stopHealing(p, true);
+        }
+      }
+      const remaining = Math.max(0, packCap - instantHeal);
       p.healPackMax = packCap;
-      p.healPackRemaining = packCap;
-      p.healPackDuration = packDur;
-      p.healPackTimer = packDur;
+      p.healPackRemaining = remaining;
+      p.healPackDuration = remaining > 0.01 ? packDur : 0;
+      p.healPackTimer = remaining > 0.01 ? packDur : 0;
     } else if (buff === 'mega-shot') {
       // Persistent free explosive cannon charges (default 3); never expires until fully spent.
       const cap = Math.max(1, Math.round(this.config.tomeMegaShotCharges));
@@ -7303,14 +7314,27 @@ export class GameEngine {
     }
   }
 
-  /** `fromZ`: a thrower up on a high perch sees (and lobs) over short solids like park boulders. */
-  private hasClearSpringLOS(from: Vec2, to: Vec2, fromZ = 0): boolean {
-    return !this.arena.obstacles.some(
-      (obs) =>
-        !obs.jumpable &&
-        !(obs.solidHeight !== undefined && fromZ > obs.solidHeight) &&
-        segmentIntersectsRect(from, to, obs)
-    );
+  /**
+   * Line-of-sight for Toy Springs / Snowballs / Water Gun:
+   * - Unjumpable solids block unless taller shooter/target clears `solidHeight`.
+   * - Non-passUnder jumpable furniture (flowerbeds, tables, sofas) blocks when taller than
+   *   both endpoints' spring cruise height (Option A: same-level ground shots bounce off cover,
+   *   while high-ground shots clear shorter furniture and low-to-high shots still hit elevated cats).
+   */
+  private hasClearSpringLOS(from: Vec2, to: Vec2, fromZ = 0, toZ = fromZ): boolean {
+    const maxZ = Math.max(fromZ, toZ);
+    const springClearZ = maxZ + SPRING_CRUISE_HEIGHT;
+    return !this.arena.obstacles.some((obs) => {
+      if (!segmentIntersectsRect(from, to, obs)) return false;
+      if (!obs.jumpable) {
+        return !(obs.solidHeight !== undefined && maxZ > obs.solidHeight);
+      }
+      return (
+        !obs.passUnder &&
+        obs.surfaceHeight !== undefined &&
+        obs.surfaceHeight > springClearZ
+      );
+    });
   }
 
   private isSpringAtCatHeight(dart: DartProjectile, cat: PlayerState): boolean {
@@ -7331,10 +7355,11 @@ export class GameEngine {
     radius: number,
     velocity: Vec2,
     z = 0,
-    launchZ?: number
+    launchZ?: number,
+    targetZ?: number
   ): void {
-    const hitX = this.collidesWithSolidObstacle({ x: pos.x + dx, y: pos.y }, radius, z, launchZ);
-    const hitY = this.collidesWithSolidObstacle({ x: pos.x, y: pos.y + dy }, radius, z, launchZ);
+    const hitX = this.collidesWithSpringObstacle({ x: pos.x + dx, y: pos.y }, radius, z, launchZ, targetZ);
+    const hitY = this.collidesWithSpringObstacle({ x: pos.x, y: pos.y + dy }, radius, z, launchZ, targetZ);
     if (hitX || !hitY) velocity.x *= -1;
     if (hitY || !hitX) velocity.y *= -1;
   }
@@ -7352,14 +7377,19 @@ export class GameEngine {
       : throwChargeRangeMult(nonBathCharge)) * (isMega ? MEGA_SHOT_RANGE_MULT : 1);
     const range = this.config.dartRange * rangeMult * getElevationRangeMult(p.z);
     const heading = Math.atan2(p.springAim.y, p.springAim.x);
-    const angle = charge === 1 ? this.springLaunchAim(p, true, range, heading, true).angle : heading;
+    const aim = this.springLaunchAim(p, true, range, heading, charge === 1, nonBathCharge, !p.bath);
+    const angle = charge === 1 ? aim.angle : heading;
     const dir = { x: Math.cos(angle), y: Math.sin(angle) };
     const offset = p.radius + 8;
-    const pos = { x: p.pos.x + dir.x * offset, y: p.pos.y + dir.y * offset };
-    const path = [{ ...pos }];
-    const radius = DART_RADIUS * 0.7 * (1 + charge * (BATH.power.width - 1)) * (isMega ? MEGA_SHOT_RADIUS_MULT : 1);
-    const step = Math.max(1, Math.min(5, this.config.dartSpeed / 180));
     const guideStartZ = p.z + SPRING_CRUISE_HEIGHT;
+    const guideTargetZ = aim.targetZ ?? SPRING_CRUISE_HEIGHT;
+    const radius = DART_RADIUS * 0.7 * (1 + charge * (BATH.power.width - 1)) * (isMega ? MEGA_SHOT_RADIUS_MULT : 1);
+    const rawMuzzle = { x: p.pos.x + dir.x * offset, y: p.pos.y + dir.y * offset };
+    const pos = this.collidesWithSpringObstacle(rawMuzzle, radius, guideStartZ, p.z, guideTargetZ)
+      ? { x: p.pos.x + dir.x * 4, y: p.pos.y + dir.y * 4 }
+      : rawMuzzle;
+    const path = [{ ...pos }];
+    const step = Math.max(1, Math.min(5, this.config.dartSpeed / 180));
     let bounce = !isMega && !p.bath && !p.snowBackyard && Math.round(this.config.dartBounces) > 0;
     let hasBounced = false;
     for (let left = range; left > 0; left -= step) {
@@ -7369,10 +7399,11 @@ export class GameEngine {
       if (p.bath && getJumpableSurfaceAt(this.arena,next,4) >= p.z+SPRING_CRUISE_HEIGHT) break;
       const effZ = hasBounced ? SPRING_CRUISE_HEIGHT : guideStartZ;
       const effLaunchZ = hasBounced ? undefined : p.z;
-      if (this.collidesWithSolidObstacle(next, radius, effZ, effLaunchZ)) {
+      const effTargetZ = hasBounced ? SPRING_CRUISE_HEIGHT : guideTargetZ;
+      if (this.collidesWithSpringObstacle(next, radius, effZ, effLaunchZ, effTargetZ)) {
         if (!bounce) break;
         path.push({ ...pos });
-        this.reflectSpring(pos, dx, dy, radius, dir, effZ, effLaunchZ);
+        this.reflectSpring(pos, dx, dy, radius, dir, effZ, effLaunchZ, effTargetZ);
         bounce = false;
         hasBounced = true;
       } else {
@@ -7530,7 +7561,7 @@ export class GameEngine {
       if (dist <= 4 && !directlyUnder) continue;
       const turn = directlyUnder ? 0 : normalizeAngle(Math.atan2(dy, dx) - baseAngle);
       const diff = Math.abs(turn);
-      const clearLos = directlyUnder || this.hasClearSpringLOS(attacker.pos, candidate.pos, attacker.z);
+      const clearLos = directlyUnder || this.hasClearSpringLOS(attacker.pos, candidate.pos, attacker.z, candidate.z);
       if (!clearLos) continue;
       const hitWidth = candidate.radius + DART_RADIUS + DART_CAT_HIT_EXTRA;
       if (
@@ -7639,7 +7670,7 @@ export class GameEngine {
         const bdy = item.pos.y - attacker.pos.y;
         const bDist = Math.hypot(bdx, bdy);
         if (bDist <= 8 || bDist > range) continue;
-        if (!this.hasClearSpringLOS(attacker.pos, item.pos, Math.max(attacker.z, itemZ))) continue;
+        if (!this.hasClearSpringLOS(attacker.pos, item.pos, attacker.z, itemZ)) continue;
         const bAng = Math.atan2(bdy, bdx);
         const diff = Math.abs(normalizeAngle(bAng - heading));
         if (diff <= bestAng && (diff < bestAng - 0.02 || bDist < bestDist)) {
@@ -7682,16 +7713,23 @@ export class GameEngine {
       const dirX = Math.cos(angle);
       const dirY = Math.sin(angle);
 
-      const muzzle = {
+      const rawMuzzle = {
         x: attacker.pos.x + dirX * effectiveSpawnOffset,
         y: attacker.pos.y + dirY * effectiveSpawnOffset,
       };
       // Starting at the nozzle must not let a close shot skip the side of a cabinet.
       if (water && this.arena.obstacles.some(o =>
-        (!o.jumpable || o.surfaceHeight! >= startZ) && segmentIntersectsRect(attacker.pos, muzzle, o))) {
-        this.spawnBurstParticles(muzzle, '#49caff', 12, 130, startZ);
+        (!o.jumpable || o.surfaceHeight! >= startZ) && segmentIntersectsRect(attacker.pos, rawMuzzle, o))) {
+        this.spawnBurstParticles(rawMuzzle, '#49caff', 12, 130, startZ);
         continue;
       }
+      // If a cat is pressed right up against a flowerbed/table, pull spawn back out of the obstacle
+      // so the spring bounces cleanly off the exterior face instead of spawning inside it.
+      const muzzleHitR = DART_RADIUS * 0.7 * (useMega ? MEGA_SHOT_RADIUS_MULT : 1);
+      const muzzle =
+        !water && this.collidesWithSpringObstacle(rawMuzzle, muzzleHitR, startZ, attacker.z, lockedTargetZ)
+          ? { x: attacker.pos.x + dirX * 4, y: attacker.pos.y + dirY * 4 }
+          : rawMuzzle;
       this.darts.push({
         id: this.nextEntityId++,
         ownerId: attacker.id,
@@ -10320,7 +10358,33 @@ export class GameEngine {
     }
   }
 
-  /** Checks collision only against tall/solid unjumpable obstacles (springs fly over tables/sofas/beds and short solids when launched from higher up). */
+  /**
+   * Spring/Snowball obstacle collision:
+   * - Includes all tall/solid unjumpable obstacles (`collidesWithSolidObstacle`).
+   * - Also collides with non-passUnder jumpable furniture (flowerbeds, tables, sofas, stumps)
+   *   when the projectile is below the furniture top (`obs.surfaceHeight > z`), UNLESS it is an
+   *   upward lob intentionally aimed above that surface (`targetZ > obs.surfaceHeight`).
+   */
+  private collidesWithSpringObstacle(
+    pos: Vec2,
+    radius: number,
+    z = 0,
+    launchZ?: number,
+    targetZ?: number
+  ): boolean {
+    if (this.collidesWithSolidObstacle(pos, radius, z, launchZ)) return true;
+    return this.arena.obstacles.some(
+      (obs) =>
+        obs.jumpable &&
+        !obs.passUnder &&
+        obs.surfaceHeight !== undefined &&
+        obs.surfaceHeight > z &&
+        !(targetZ !== undefined && targetZ > obs.surfaceHeight) &&
+        circleIntersectsRect(pos, radius, obs)
+    );
+  }
+
+  /** Checks collision only against tall/solid unjumpable obstacles. */
   private collidesWithSolidObstacle(
     pos: Vec2,
     radius: number,
@@ -10410,7 +10474,7 @@ export class GameEngine {
       if (distance <= 14 || distance > range) return;
       const diff = normalizeAngle(Math.atan2(dy, dx) - shot.angle);
       if (Math.abs(diff) <= coneRad && Math.abs(diff) < Math.abs(turn) &&
-          this.hasClearSpringLOS(shot.pos, cat.pos, Math.max(shot.z - SPRING_CRUISE_HEIGHT, cat.z))) {
+          this.hasClearSpringLOS(shot.pos, cat.pos, Math.max(0, shot.z - SPRING_CRUISE_HEIGHT), cat.z)) {
         turn = diff;
         bestCat = cat;
       }
@@ -10741,7 +10805,13 @@ export class GameEngine {
           }
           break;
         }
-        const minClearZ = surfaceHere + (descending && surfaceHere > 0 ? 6 : SPRING_CRUISE_HEIGHT);
+        // Only lift over jumpable furniture when the spring is already above its top (e.g. leaving
+        // high ground) or intentionally climbing up to an elevated target; flat ground shots below
+        // a flowerbed/table height must collide & bounce instead of clipping through!
+        const canClearSurface =
+          dart.z >= surfaceHere || (!dart.hasBounced && dart.targetZ > surfaceHere);
+        const effSurfaceHere = canClearSurface ? surfaceHere : 0;
+        const minClearZ = effSurfaceHere + (descending && effSurfaceHere > 0 ? 6 : SPRING_CRUISE_HEIGHT);
         const remainingElevDist = dart.elevationDist - dart.distanceTraveled;
 
         if (!dart.hasBounced && dart.distanceTraveled <= dart.elevationDist + 24) {
@@ -10905,7 +10975,15 @@ export class GameEngine {
             break;
           }
           if (hitBoat) break;
-        } else if (this.collidesWithSolidObstacle(dart.pos, hitR, dart.z, dart.hasBounced ? undefined : dart.launchZ)) {
+        } else if (
+          this.collidesWithSpringObstacle(
+            dart.pos,
+            hitR,
+            dart.z,
+            dart.hasBounced ? undefined : dart.launchZ,
+            dart.hasBounced ? undefined : dart.targetZ
+          )
+        ) {
           if (dart.megaShot) {
             dart.pos.x = prevX;
             dart.pos.y = prevY;
@@ -10914,7 +10992,16 @@ export class GameEngine {
           } else if (dart.bouncesLeft > 0) {
             dart.pos.x = prevX;
             dart.pos.y = prevY;
-            this.reflectSpring(dart.pos, stepX, stepY, hitR, dart.vel, dart.z, dart.hasBounced ? undefined : dart.launchZ);
+            this.reflectSpring(
+              dart.pos,
+              stepX,
+              stepY,
+              hitR,
+              dart.vel,
+              dart.z,
+              dart.hasBounced ? undefined : dart.launchZ,
+              dart.hasBounced ? undefined : dart.targetZ
+            );
             dart.angle = Math.atan2(dart.vel.y, dart.vel.x);
             dart.bouncesLeft -= 1;
             dart.hasBounced = true;

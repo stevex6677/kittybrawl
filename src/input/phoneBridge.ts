@@ -88,7 +88,8 @@ export class PhoneControllerBridge {
   private readonly slotMemory = new Map<string, number>();
   private readonly changeListeners = new Set<() => void>();
 
-  constructor() {
+  constructor(autoConnect = true) {
+    if (!autoConnect) return;
     if (typeof window !== 'undefined' && typeof RTCPeerConnection !== 'undefined') {
       this.startPeer();
       this.livenessTimer = window.setInterval(() => this.dropSilentPhones(), 2000);

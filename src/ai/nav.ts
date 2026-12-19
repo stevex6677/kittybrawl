@@ -151,11 +151,38 @@ function findNearestWalkable(
 }
 
 /**
- * Combat line-of-sight matching GameEngine (jumpable furniture never blocks melee or toy springs).
+ * Combat line-of-sight matching GameEngine melee / general visibility.
  */
 export function hasClearCombatLOS(arena: ArenaMap, from: Vec2, to: Vec2): boolean {
   for (const obs of arena.obstacles) {
     if (!obs.jumpable && segmentIntersectsRect(from, to, obs)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Projectile line-of-sight matching GameEngine `hasClearSpringLOS`:
+ * non-passUnder jumpable furniture taller than both endpoints' spring cruise height blocks flat shots.
+ */
+export function hasClearProjectileLOS(
+  arena: ArenaMap,
+  from: Vec2,
+  to: Vec2,
+  fromZ = 0,
+  toZ = fromZ,
+  cruiseHeight = 16
+): boolean {
+  const maxZ = Math.max(fromZ, toZ);
+  const springClearZ = maxZ + cruiseHeight;
+  for (const obs of arena.obstacles) {
+    if (!segmentIntersectsRect(from, to, obs)) continue;
+    if (!obs.jumpable) {
+      if (!(obs.solidHeight !== undefined && maxZ > obs.solidHeight)) return false;
+      continue;
+    }
+    if (!obs.passUnder && obs.surfaceHeight !== undefined && obs.surfaceHeight > springClearZ) {
       return false;
     }
   }

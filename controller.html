@@ -36,14 +36,10 @@
             <span id="pad-ping">-- ms</span>
           </span>
           <button id="btn-full" class="pad-mini-btn" type="button">Full</button>
-          <button id="btn-layout" class="pad-mini-btn pad-help-btn" type="button" aria-label="Customize buttons">⚙</button>
+          <button id="btn-layout" class="pad-mini-btn pad-help-btn" type="button" aria-label="Customize controls">⚙</button>
           <button id="btn-help" class="pad-mini-btn pad-help-btn" type="button" aria-label="Help">?</button>
         </div>
       </header>
-
-      <div id="pad-rotate-hint" class="pad-rotate-hint" hidden>
-        <span>Rotate your phone to landscape for the best grip</span>
-      </div>
 
       <main class="pad-surface">
         <!-- Switch-style shoulder buttons (ZL / L … R / ZR) and system buttons (− / +) -->
@@ -118,20 +114,39 @@
         </section>
       </main>
 
-      <!-- Button layout editor (spacing / size / drag to move) -->
-      <div id="pad-layout-panel" class="pad-layout-panel" hidden role="dialog" aria-label="Customize buttons">
-        <div class="pad-layout-title">Customize buttons</div>
-        <p class="pad-layout-hint">Drag the buttons on the right to move them.</p>
-        <label class="pad-layout-row">
-          <span>Spacing</span>
-          <input id="layout-spacing" type="range" min="0" max="100" step="1" />
-          <output id="layout-spacing-val"></output>
-        </label>
-        <label class="pad-layout-row">
-          <span>Size</span>
-          <input id="layout-size" type="range" min="75" max="130" step="5" />
-          <output id="layout-size-val"></output>
-        </label>
+      <!-- Controls layout editor (Buttons & Stick tabs) -->
+      <div id="pad-layout-panel" class="pad-layout-panel" hidden role="dialog" aria-label="Customize controls">
+        <div class="pad-layout-head">
+          <div class="pad-layout-title">Customize</div>
+          <div class="pad-layout-tabs" role="tablist">
+            <button id="tab-layout-buttons" class="pad-layout-tab active" type="button" role="tab" aria-selected="true">Buttons</button>
+            <button id="tab-layout-stick" class="pad-layout-tab" type="button" role="tab" aria-selected="false">Stick</button>
+          </div>
+        </div>
+
+        <div id="layout-pane-buttons" class="pad-layout-pane">
+          <p class="pad-layout-hint">Drag the buttons on the right to move them.</p>
+          <label class="pad-layout-row">
+            <span>Spacing</span>
+            <input id="layout-spacing" type="range" min="0" max="100" step="1" />
+            <output id="layout-spacing-val"></output>
+          </label>
+          <label class="pad-layout-row">
+            <span>Size</span>
+            <input id="layout-size" type="range" min="75" max="130" step="5" />
+            <output id="layout-size-val"></output>
+          </label>
+        </div>
+
+        <div id="layout-pane-stick" class="pad-layout-pane" hidden>
+          <p class="pad-layout-hint">Drag the stick on the left to move it.</p>
+          <label class="pad-layout-row">
+            <span>Travel</span>
+            <input id="layout-stick-travel" type="range" min="55" max="160" step="5" />
+            <output id="layout-stick-travel-val"></output>
+          </label>
+        </div>
+
         <div class="pad-layout-actions">
           <button id="layout-reset" class="pad-mini-btn" type="button">Reset</button>
           <button id="layout-done" class="pad-help-done pad-layout-done" type="button">Done</button>
@@ -144,7 +159,7 @@
           <div id="pad-overlay-sub" class="pad-overlay-sub">Make sure your phone and computer are on the same Wi-Fi</div>
           <div class="pad-overlay-actions">
             <button id="btn-room" class="pad-mini-btn" type="button" hidden>Enter room code</button>
-            <button id="btn-overlay-layout" class="pad-mini-btn" type="button">Buttons</button>
+            <button id="btn-overlay-layout" class="pad-mini-btn" type="button">Layout</button>
             <button id="btn-overlay-help" class="pad-mini-btn" type="button">Help</button>
           </div>
         </div>
@@ -196,7 +211,7 @@
                 <li><span class="pad-help-key key-menu">L R</span><span><b>L / R · ZL / ZR</b> — shoulder buttons, same as a Switch controller (e.g. add AI to Red / Blue in Choose Teams)</span></li>
                 <li><span class="pad-help-key key-menu">+</span><span><b>+</b> — pause the game · <b>−</b> works like the Switch minus button</span></li>
               </ul>
-              <p class="pad-help-note">Buttons too far apart or in an awkward spot? Tap <b>⚙</b> to change their spacing and size, and drag them where your thumb rests.</p>
+              <p class="pad-help-note">Controls too far apart or in an awkward spot? Tap <b>⚙</b> to customize button spacing &amp; size, stick travel, and drag either side where your thumbs rest.</p>
               <p class="pad-help-note">Keep your phone on the same Wi-Fi as the computer. The screen stays awake while you play.</p>
             </section>
           </div>

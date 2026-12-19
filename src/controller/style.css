@@ -32,12 +32,32 @@ body {
 }
 
 .pad-app {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
   position: fixed;
   inset: 0;
   display: flex;
   flex-direction: column;
-  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
-    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  background: radial-gradient(circle at 50% 0%, var(--bg-top), var(--bg-bottom) 75%);
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+
+/* Force landscape layout even when the phone viewport stays in portrait (e.g. iOS orientation lock) */
+.pad-app.force-landscape {
+  --safe-top: env(safe-area-inset-right, 0px);
+  --safe-right: env(safe-area-inset-bottom, 0px);
+  --safe-bottom: env(safe-area-inset-left, 0px);
+  --safe-left: env(safe-area-inset-top, 0px);
+  top: 0;
+  left: 0;
+  right: auto;
+  bottom: auto;
+  width: var(--vp-h, 100dvh);
+  height: var(--vp-w, 100dvw);
+  transform-origin: 0 0;
+  transform: translateX(var(--vp-w, 100dvw)) rotate(90deg);
 }
 
 /* Subtle team-color ambient wash at top */
@@ -180,18 +200,6 @@ body {
   transform: scale(0.95);
 }
 
-.pad-rotate-hint {
-  position: relative;
-  z-index: 4;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 5px 10px;
-  color: #fde68a;
-  background: rgba(245, 158, 11, 0.16);
-  border-bottom: 1px solid rgba(245, 158, 11, 0.28);
-}
-
 .pad-surface {
   position: relative;
   z-index: 2;
@@ -201,16 +209,11 @@ body {
   min-height: 0;
 }
 
-/* Portrait fallback: stack controls comfortably if user doesn't rotate */
-@media (orientation: portrait) {
-  .pad-surface {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr 1fr;
-  }
-}
-
 /* Left floating virtual joystick */
 .stick-zone {
+  --stick-x: 0.34;
+  --stick-y: 0.64;
+  --stick-size: 152px;
   position: relative;
   width: 100%;
   height: 100%;
@@ -222,8 +225,8 @@ body {
 
 .stick-base {
   position: absolute;
-  width: 152px;
-  height: 152px;
+  width: var(--stick-size);
+  height: var(--stick-size);
   border-radius: 50%;
   background: radial-gradient(circle, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02));
   border: 2px solid color-mix(in srgb, var(--pc) 42%, rgba(255, 255, 255, 0.22));
@@ -234,8 +237,8 @@ body {
   align-items: center;
   justify-content: center;
   transform: translate(-50%, -50%);
-  left: 50%;
-  top: 52%;
+  left: calc(var(--stick-x) * 100%);
+  top: calc(var(--stick-y) * 100%);
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
@@ -271,8 +274,8 @@ body {
 
 .stick-knob {
   position: relative;
-  width: 64px;
-  height: 64px;
+  width: min(64px, calc(var(--stick-size) * 0.46));
+  height: min(64px, calc(var(--stick-size) * 0.46));
   border-radius: 50%;
   background: radial-gradient(
     circle at 35% 30%,
@@ -288,8 +291,8 @@ body {
 
 .zone-caption {
   position: absolute;
-  bottom: 12px;
-  left: 50%;
+  bottom: 10px;
+  left: calc(var(--stick-x) * 100%);
   transform: translateX(-50%);
   font-size: 11px;
   font-weight: 600;
@@ -501,8 +504,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px))
-    max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  padding: max(12px, var(--safe-top)) max(12px, var(--safe-right))
+    max(12px, var(--safe-bottom)) max(12px, var(--safe-left));
   background: rgba(8, 10, 18, 0.82);
   backdrop-filter: blur(8px);
 }
@@ -544,7 +547,7 @@ body {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-y;
+  touch-action: pan-x pan-y;
   overscroll-behavior: contain;
   padding: 4px 18px 8px;
 }
@@ -651,14 +654,14 @@ body {
 }
 
 /* ---------------------------------------------------------------------------
- * Button layout editor
+ * Controls layout editor (Buttons & Stick tabs)
  * ------------------------------------------------------------------------- */
 .pad-layout-panel {
   position: fixed;
   z-index: 30;
-  left: max(12px, env(safe-area-inset-left, 0px));
-  top: calc(56px + env(safe-area-inset-top, 0px));
-  width: min(300px, 44vw);
+  left: max(12px, var(--safe-left));
+  top: calc(56px + var(--safe-top));
+  width: min(300px, 44%);
   padding: 14px 16px;
   border-radius: 16px;
   background: rgba(24, 30, 48, 0.96);
@@ -667,15 +670,20 @@ body {
   touch-action: manipulation;
 }
 
+.pad-app.editing-stick .pad-layout-panel {
+  left: auto;
+  right: max(12px, var(--safe-right));
+}
+
 .pad-layout-panel[hidden] {
   display: none;
 }
 
-@media (orientation: portrait) {
-  .pad-layout-panel {
-    width: auto;
-    right: max(12px, env(safe-area-inset-right, 0px));
-  }
+.pad-layout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .pad-layout-title {
@@ -683,8 +691,38 @@ body {
   font-weight: 800;
 }
 
+.pad-layout-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.pad-layout-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pad-layout-tab.active {
+  background: var(--pc);
+  color: #0b0e19;
+}
+
+.pad-layout-pane[hidden] {
+  display: none;
+}
+
 .pad-layout-hint {
-  margin: 4px 0 10px;
+  margin: 6px 0 10px;
   font-size: 12px;
   color: var(--muted);
 }
@@ -725,13 +763,24 @@ body {
   padding: 8px;
 }
 
-/* While editing: stick is inert, cluster shows a draggable dashed frame */
-.pad-app.layout-editing .stick-zone {
+/* While editing: dim the inactive side & shoulders, highlight the active control with a draggable frame */
+.pad-app.layout-editing .pad-shoulders,
+.pad-app.layout-editing .pad-system {
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+.pad-app.layout-editing.editing-buttons .stick-zone {
   opacity: 0.25;
   pointer-events: none;
 }
 
-.pad-app.layout-editing .btn-diamond::before {
+.pad-app.layout-editing.editing-stick .buttons-zone {
+  opacity: 0.25;
+  pointer-events: none;
+}
+
+.pad-app.layout-editing.editing-buttons .btn-diamond::before {
   content: '';
   position: absolute;
   left: 0;
@@ -745,9 +794,31 @@ body {
   cursor: grab;
 }
 
-.pad-app.layout-editing .btn-diamond.dragging::before {
+.pad-app.layout-editing.editing-buttons .btn-diamond.dragging::before {
   cursor: grabbing;
   background: rgba(255, 255, 255, 0.08);
+}
+
+.pad-app.layout-editing.editing-stick .stick-base {
+  cursor: grab;
+}
+
+.pad-app.layout-editing.editing-stick .stick-base::before {
+  content: '';
+  position: absolute;
+  inset: -10px;
+  border: 2px dashed color-mix(in srgb, var(--pc) 70%, white);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.04);
+  pointer-events: none;
+}
+
+.pad-app.layout-editing.editing-stick .stick-base.dragging {
+  cursor: grabbing;
+}
+
+.pad-app.layout-editing.editing-stick .stick-base.dragging::before {
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .pad-app.layout-editing .pad-btn {
@@ -846,16 +917,4 @@ body {
   cursor: pointer;
   touch-action: none;
   transition: transform 60ms ease;
-}
-
-@media (orientation: portrait) {
-  .pad-shoulder {
-    min-width: 54px;
-    height: 36px;
-    padding: 0 10px;
-    font-size: 14px;
-  }
-  .pad-system {
-    gap: 12px;
-  }
 }
