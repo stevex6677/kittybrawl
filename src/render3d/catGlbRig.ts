@@ -1,6 +1,6 @@
 import { KitchenModel } from './kitchenItems3d';
 import * as THREE from 'three';
-import { createRaisedFur } from './raisedFur';
+import { CatCoat } from './catCoat';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -1021,7 +1021,7 @@ export class QuadrupedGlbRig {
 
   private clonedScene: THREE.Object3D | null = null;
   private readonly poseMorphs: THREE.Mesh[] = [];
-  private readonly raisedFur: THREE.SkinnedMesh[] = [];
+  private readonly coats: CatCoat[] = [];
   private materials: {
     mat: THREE.MeshStandardMaterial;
     baseRoughness: number;
@@ -1640,18 +1640,19 @@ export class QuadrupedGlbRig {
       (name): name is string => Boolean(name)
     );
     for (const mesh of meshes) {
-      if (mesh instanceof THREE.SkinnedMesh && mesh.geometry.attributes.uv) {
-        this.raisedFur.push(
-          createRaisedFur(mesh, {
-            tailBones: this.profile.bones.tail,
-            headBones: furHeadBones,
-            backX: rawAnchorX,
-            backY: resolvedBackY,
-            halfWidth: this.backHalfWidth,
-            headPos: furHeadPos,
-          })
-        );
-      }
+      if (!(mesh instanceof THREE.SkinnedMesh) || !mesh.geometry.attributes.uv ||
+          !(mesh.material instanceof THREE.MeshStandardMaterial) || !mesh.material.map) continue;
+      const dailyCoat = this.profile.id === 'milky' && mesh.name === 'Milky' &&
+        mesh.morphTargetDictionary?.SitRelax !== undefined;
+      this.coats.push(new CatCoat(mesh, mesh.material, dailyCoat ? undefined : {
+        localScale: this.profile.localScale,
+        tailBones: this.profile.bones.tail,
+        headBones: furHeadBones,
+        backX: rawAnchorX,
+        backY: resolvedBackY,
+        halfWidth: this.backHalfWidth,
+        headPos: furHeadPos,
+      }));
     }
 
     // Move cloned scene into alignedRoot inside modelPivot
@@ -4628,20 +4629,14 @@ export class QuadrupedGlbRig {
     return this.backHalfWidth * this.profile.localScale;
   }
 
-  public setRaisedFur(amount: number, speed: number, wearingGear: boolean): void {
-    for (const fur of this.raisedFur) {
-      fur.visible = amount > 0.02;
-      const morph = fur.morphTargetInfluences!;
-      morph[0] = amount;
-      morph[1] = wearingGear ? 0 : amount;
-      morph[2] = amount * speed;
-    }
+  public setRaisedFur(amount: number, wearingGear: boolean, shells: number, wet: number): void {
+    for (const coat of this.coats) coat.update(shells, wet, amount, wearingGear);
   }
 
   public dispose(): void {
     this.disposed = true;
-    for (const fur of this.raisedFur) fur.geometry.dispose();
-    this.raisedFur.length = 0;
+    for (const coat of this.coats) coat.dispose();
+    this.coats.length = 0;
     this.poseMorphs.length = 0;
     for (const entry of this.materials) {
       entry.mat.dispose();
