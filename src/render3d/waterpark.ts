@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import type { SceneState } from './prefs';
+import { addResortLighting, shadowVertex, waterOptics, waterUniforms } from './waterOptics';
+import { WaterParkAssets } from './waterparkAssets';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
@@ -34,7 +37,6 @@ import {
   addSurfboard,
   addWaterSlide,
   BASALT,
-  buildPalmCrown,
   createDetailMaterials,
   DetailKit,
   LIMESTONE,
@@ -49,216 +51,6 @@ import {
   vnoise3,
   type DetailMaterialSet,
 } from './waterDetail3d';
-
-// -----------------------------------------------------------------------------
-// Procedural Textures for Sunny Tropical Water Park Diorama
-// -----------------------------------------------------------------------------
-
-function makeDockPlankTexture(): THREE.CanvasTexture {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(417);
-
-  g.fillStyle = '#c88c52';
-  g.fillRect(0, 0, S, S);
-
-  const planks = 8;
-  const ph = S / planks;
-  const shades = ['#cf9458', '#c5874c', '#d59c60', '#be8148'];
-  for (let i = 0; i < planks; i++) {
-    const y = i * ph;
-    g.fillStyle = shades[i % shades.length];
-    g.fillRect(0, y, S, ph);
-
-    // Subtle sunlit grain streaks
-    for (let k = 0; k < 28; k++) {
-      const gy = y + rand() * ph;
-      g.strokeStyle = k % 3 === 0 ? 'rgba(255,238,204,0.16)' : 'rgba(92,50,18,0.14)';
-      g.lineWidth = 1 + rand() * 1.8;
-      g.beginPath();
-      g.moveTo(0, gy);
-      g.bezierCurveTo(S * 0.35, gy + (rand() - 0.5) * 6, S * 0.65, gy + (rand() - 0.5) * 6, S, gy);
-      g.stroke();
-    }
-
-    // Plank seam + warm highlight bevel
-    g.fillStyle = 'rgba(72,38,14,0.48)';
-    g.fillRect(0, y + ph - 3, S, 3);
-    g.fillStyle = 'rgba(255,242,216,0.22)';
-    g.fillRect(0, y, S, 2);
-
-    // Brass/iron nail dots along plank ends
-    for (const nx of [26, S * 0.5, S - 26]) {
-      g.fillStyle = 'rgba(62,36,20,0.55)';
-      g.beginPath();
-      g.arc(nx, y + ph * 0.32, 3.2, 0, Math.PI * 2);
-      g.arc(nx, y + ph * 0.68, 3.2, 0, Math.PI * 2);
-      g.fill();
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-function makeSeabedTexture(arena: ArenaMap): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 768;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(902);
-
-  // Rich tropical turquoise lagoon floor gradient
-  const grad = g.createRadialGradient(512, 384, 60, 512, 384, 620);
-  grad.addColorStop(0, '#0c6b8c');
-  grad.addColorStop(0.55, '#1285a8');
-  grad.addColorStop(1, '#1fa5be');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 1024, 768);
-
-  // Soft sandy shoals & seabed undulations
-  for (let i = 0; i < 65; i++) {
-    const x = rand() * 1024;
-    const y = rand() * 768;
-    const rx = 28 + rand() * 95;
-    const ry = 18 + rand() * 62;
-    g.fillStyle = i % 2 === 0 ? 'rgba(130, 232, 235, 0.09)' : 'rgba(10, 72, 102, 0.11)';
-    g.beginPath();
-    g.ellipse(x, y, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  // Sunlit sandy shallow glow beneath the two docks and around every sea reef
-  const sx = 1024 / arena.width;
-  const sy = 768 / arena.height;
-  if (arena.waterpark) {
-    for (const d of arena.waterpark.docks) {
-      const cx = (d.x + d.w * 0.5) * sx;
-      const cy = (d.y + d.h * 0.5) * sy;
-      const r = Math.max(d.w * sx, d.h * sy) * 0.72;
-      const sg = g.createRadialGradient(cx, cy, r * 0.25, cx, cy, r);
-      sg.addColorStop(0, 'rgba(246, 224, 168, 0.52)');
-      sg.addColorStop(0.55, 'rgba(84, 214, 212, 0.28)');
-      sg.addColorStop(1, 'rgba(20, 140, 170, 0)');
-      g.fillStyle = sg;
-      g.fillRect(cx - r, cy - r, r * 2, r * 2);
-    }
-  }
-  for (const obs of arena.obstacles) {
-    if (!obs.prop) continue;
-    const cx = (obs.x + obs.w * 0.5) * sx;
-    const cy = (obs.y + obs.h * 0.5) * sy;
-    const rx = Math.max(obs.w * sx * 0.85, 22);
-    const ry = Math.max(obs.h * sy * 0.85, 22);
-    const r = Math.max(rx, ry) * 1.15;
-    g.save();
-    g.translate(cx, cy);
-    g.scale(rx / r, ry / r);
-    const rg = g.createRadialGradient(0, 0, r * 0.25, 0, 0, r);
-    rg.addColorStop(0, 'rgba(244, 226, 178, 0.55)');
-    rg.addColorStop(0.58, 'rgba(92, 222, 218, 0.28)');
-    rg.addColorStop(1, 'rgba(20, 140, 170, 0)');
-    g.fillStyle = rg;
-    g.beginPath();
-    g.arc(0, 0, r, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
-  }
-
-  // Subtle submerged sand ripples & bright pebbles
-  for (let i = 0; i < 320; i++) {
-    const x = rand() * 1024;
-    const y = rand() * 768;
-    const r = 1.5 + rand() * 3.5;
-    g.fillStyle = i % 3 === 0 ? 'rgba(235, 245, 220, 0.16)' : 'rgba(6, 54, 78, 0.14)';
-    g.beginPath();
-    g.arc(x, y, r, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-function makeRockTexture(): THREE.CanvasTexture {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(613);
-
-  // Warm sunlit coastal limestone base with horizontal sedimentary strata
-  const baseGrad = g.createLinearGradient(0, 0, 0, S);
-  baseGrad.addColorStop(0, '#c2b499');
-  baseGrad.addColorStop(0.45, '#a89c86');
-  baseGrad.addColorStop(0.78, '#7e7c71');
-  baseGrad.addColorStop(1, '#58625e');
-  g.fillStyle = baseGrad;
-  g.fillRect(0, 0, S, S);
-
-  // Organic weathered sedimentary bands
-  for (let i = 0; i < 42; i++) {
-    const y = rand() * S;
-    const h = 4 + rand() * 14;
-    g.fillStyle =
-      i % 3 === 0
-        ? 'rgba(242, 232, 208, 0.16)'
-        : i % 3 === 1
-          ? 'rgba(68, 60, 52, 0.16)'
-          : 'rgba(98, 114, 96, 0.12)';
-    g.fillRect(0, y, S, h);
-  }
-
-  // Faceted mineral blotches, lichen flecks & crisp rock crevices
-  for (let i = 0; i < 620; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const r = 3 + rand() * 20;
-    g.fillStyle =
-      i % 7 === 0
-        ? 'rgba(246, 238, 218, 0.22)'
-        : i % 5 === 0
-          ? 'rgba(56, 52, 46, 0.24)'
-          : i % 6 === 0
-            ? 'rgba(104, 134, 94, 0.16)'
-            : 'rgba(146, 136, 118, 0.16)';
-    g.beginPath();
-    g.ellipse(x, y, r, r * (0.42 + rand() * 0.45), (rand() - 0.5) * 0.7, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  // Subtle fractured dark stone cracks for tactile depth
-  g.lineCap = 'round';
-  for (let i = 0; i < 48; i++) {
-    let x = rand() * S;
-    let y = rand() * S;
-    g.strokeStyle = 'rgba(42, 38, 34, 0.32)';
-    g.lineWidth = 1 + rand() * 1.6;
-    g.beginPath();
-    g.moveTo(x, y);
-    for (let s = 0; s < 4; s++) {
-      x += (rand() - 0.5) * 34;
-      y += (rand() - 0.35) * 26;
-      g.lineTo(x, y);
-    }
-    g.stroke();
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  return tex;
-}
 
 function makeStripeCanvasTexture(colA: string, colB: string, stripes = 6): THREE.CanvasTexture {
   const S = 256;
@@ -277,16 +69,22 @@ function makeStripeCanvasTexture(colA: string, colB: string, stripes = 6): THREE
   return tex;
 }
 
-// -----------------------------------------------------------------------------
-// Translucent Animated Tropical Lagoon Water Shader
-// -----------------------------------------------------------------------------
+const FLUME_X = 165;
+const FLUME_Z = 171;
+// End of the Blender path is 57 cm inboard of the axis, 92 cm south.
+const FLUME_OUTLET = new THREE.Vector2(FLUME_X - 57, FLUME_Z + 92);
 
-function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
+function sandLine(z: number, side: number) {
+  return 97 + 31 * Math.sin(z * .007 + side) + 24 * Math.cos(z * .014) +
+    172 * Math.exp(-(((z - FLUME_Z) / 155) ** 2)) + 19 * vnoise3(0, 0, z * .023, 114);
+}
+
+function createLagoonWaterMaterial(arena: ArenaMap, assets: WaterParkAssets): THREE.ShaderMaterial {
   const wp = arena.waterpark!;
   const leftDock = wp.docks[0];
   const rightDock = wp.docks[1];
 
-  // Collect circular buoys/reefs (uObstacles) and elongated breakwater walls (uWalls) for shoreline foam collars!
+  // Use the collision footprints to place foam at the waterline.
   const obsVecs: THREE.Vector4[] = [];
   const wallVecs: THREE.Vector4[] = [];
   for (const obs of arena.obstacles) {
@@ -320,8 +118,10 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
   ];
 
   return new THREE.ShaderMaterial({
+    lights: true,
     uniforms: {
-      uTime: { value: 0 },
+      ...waterUniforms(assets),
+      uOutlet: { value: FLUME_OUTLET },
       uArenaSize: { value: new THREE.Vector2(arena.width, arena.height) },
       uBuoyBounds: { value: new THREE.Vector4(bounds.minX, bounds.minY, bounds.maxX, bounds.maxY) },
       uLeftDock: { value: new THREE.Vector4(leftDock.x, leftDock.y, leftDock.x + leftDock.w, leftDock.y + leftDock.h) },
@@ -334,11 +134,15 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
       uWalls: { value: wallVecs },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <shadowmap_pars_vertex>
       uniform float uTime;
       varying vec3 vWorldPos;
-      varying float vWave;
+      attribute float beachDistance;
+      varying float vBeach;
 
       void main() {
+        vBeach = beachDistance;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         float w1 = sin(wp.x * 0.022 + uTime * 1.9 + wp.z * 0.011);
         float w2 = cos(wp.z * 0.026 - uTime * 1.55 + wp.x * 0.014);
@@ -346,12 +150,13 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
         float wave = (w1 * 0.48 + w2 * 0.34 + w3 * 0.18);
         wp.y += wave * 1.15;
         vWorldPos = wp.xyz;
-        vWave = wave;
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        ${shadowVertex}
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
+      ${waterOptics}
+      varying float vBeach;
+      uniform vec2 uOutlet;
       uniform vec2 uArenaSize;
       uniform vec4 uBuoyBounds;
       uniform vec4 uLeftDock;
@@ -364,76 +169,12 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
       uniform vec4 uWalls[8];
 
       varying vec3 vWorldPos;
-      varying float vWave;
 
       float boxSdf(vec2 p, vec4 b) {
         vec2 c = 0.5 * (b.xy + b.zw);
         vec2 e = 0.5 * (b.zw - b.xy);
         vec2 q = abs(p - c) - e;
         return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-      }
-
-      vec2 hash2(vec2 p) {
-        p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-        return fract(sin(p) * 43758.5453);
-      }
-
-      float hash1(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
-
-      float vnoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        float a = hash1(i);
-        float b = hash1(i + vec2(1.0, 0.0));
-        float c = hash1(i + vec2(0.0, 1.0));
-        float d = hash1(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-      }
-
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float amp = 0.5;
-        for (int i = 0; i < 3; i++) {
-          v += amp * vnoise(p);
-          p = p * 2.03 + vec2(13.7, 7.1);
-          amp *= 0.5;
-        }
-        return v;
-      }
-
-      float voronoiCaustic(vec2 x, float t) {
-        vec2 n = floor(x);
-        vec2 f = fract(x);
-        float md = 8.0;
-        float md2 = 8.0;
-        for (int j = -1; j <= 1; j++) {
-          for (int i = -1; i <= 1; i++) {
-            vec2 g = vec2(float(i), float(j));
-            vec2 o = hash2(n + g);
-            o = 0.5 + 0.42 * sin(t * 0.95 + 6.2831 * o);
-            vec2 r = g + o - f;
-            float d = dot(r, r);
-            if (d < md) {
-              md2 = md;
-              md = d;
-            } else if (d < md2) {
-              md2 = d;
-            }
-          }
-        }
-        float edge = sqrt(md2) - sqrt(md);
-        return smoothstep(0.24, 0.0, edge);
-      }
-
-      float waveHeight(vec2 p, float t) {
-        float w1 = sin(p.x * 0.025 + p.y * 0.013 + t * 1.85);
-        float w2 = cos(p.y * 0.031 - p.x * 0.016 - t * 1.45);
-        float w3 = sin((p.x - p.y) * 0.022 + t * 2.25);
-        float w4 = cos((p.x + p.y) * 0.044 - t * 2.75) * 0.35;
-        return w1 * 0.42 + w2 * 0.30 + w3 * 0.20 + w4 * 0.14;
       }
 
       void main() {
@@ -457,43 +198,21 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
         }
         float dShore = min(dDock, dObs);
 
-        // Analytical multi-harmonic surface normal
-        float eps = 2.4;
-        float h0 = waveHeight(xz, uTime);
-        float hx = waveHeight(xz + vec2(eps, 0.0), uTime);
-        float hz = waveHeight(xz + vec2(0.0, eps), uTime);
-        vec3 N = normalize(vec3((h0 - hx) * 0.38, 1.0, (h0 - hz) * 0.38));
-
-        // Jewel-like tropical resort lagoon bathymetry
-        vec3 deepCol = vec3(0.03, 0.38, 0.66);
-        vec3 midCol = vec3(0.06, 0.58, 0.78);
-        vec3 shallowCol = vec3(0.22, 0.85, 0.84);
-        vec3 sandGlow = vec3(0.56, 0.89, 0.79);
-
-        float shallowMix = 1.0 - smoothstep(0.0, 120.0, max(0.0, dShore));
-        float ultraShallow = 1.0 - smoothstep(0.0, 38.0, max(0.0, dShore));
-        vec3 col = mix(deepCol, midCol, clamp(distCenter * 0.58 + 0.28, 0.0, 1.0));
-        col = mix(col, shallowCol, shallowMix * 0.72);
-        col = mix(col, sandGlow, ultraShallow * 0.28);
-
-        float shoreAO = 1.0 - smoothstep(0.0, 14.0, max(0.0, dShore));
-        col *= 1.0 - shoreAO * 0.22;
-
-        // Deeper ocean sapphire outside the floating buoy perimeter
-        float outX = max(uBuoyBounds.x - xz.x, xz.x - uBuoyBounds.z);
-        float outY = max(uBuoyBounds.y - xz.y, xz.y - uBuoyBounds.w);
-        float outDist = max(outX, outY);
-        float oobMask = smoothstep(-2.0, 22.0, outDist);
-        col = mix(col, vec3(0.025, 0.28, 0.54), oobMask * 0.42);
-
-        // Dual-layer counter-drifting Voronoi sunlight caustics
-        vec2 cUv1 = xz * 0.0115 + vec2(uTime * 0.09, -uTime * 0.06);
-        vec2 cUv2 = xz * 0.0165 + vec2(-uTime * 0.07, uTime * 0.08);
-        float c1 = voronoiCaustic(cUv1, uTime);
-        float c2 = voronoiCaustic(cUv2, uTime * 1.15);
-        float caustics = c1 * 0.62 + c2 * 0.38;
-        vec3 causticTint = mix(vec3(0.45, 0.95, 1.0), vec3(0.96, 1.0, 0.86), c1 * c2);
-        col += causticTint * caustics * (0.14 + 0.16 * shallowMix) * (1.0 - oobMask * 0.35);
+        vec4 ripple = waves(xz);
+        vec3 N = normalize(vec3(ripple.x, 1.0, ripple.y));
+        float grain = ripple.a - .5;
+        float shoal = texture2D(uRipple, xz / 3490.0).a;
+        float outside = max(max(uBuoyBounds.x - xz.x, xz.x - uBuoyBounds.z),
+                            max(uBuoyBounds.y - xz.y, xz.y - uBuoyBounds.w));
+        float offshore = smoothstep(-18.0, 105.0, outside);
+        float beach = 1.0 - smoothstep(-14.0, 135.0, vBeach + grain * 15.0);
+        float shallowMix = 1.0 - smoothstep(-6.0, 145.0, dShore + 54.0 * (shoal - .5) + grain * 14.0);
+        float depth = clamp(.38 + distCenter * .26 + (shoal - .5) * .65 - offshore * .52, 0.0, 1.0);
+        vec3 col = mix(vec3(.003, .072, .15), vec3(.002, .37, .45), depth);
+        col = mix(col, vec3(.034, .52, .46), shallowMix * .81);
+        col = mix(col, vec3(.16, .64, .50), beach);
+        col *= .78 + ripple.b * (.39 + shallowMix * .67);
+        col *= .49 + .51 * smoothstep(-8.0, 23.0, dShore + grain * 8.0);
 
         // --- NATURAL EXPRESS RAPID STREAMS (Integrated natively into the lagoon ocean!) ---
         float rapidFoamTotal = 0.0;
@@ -518,16 +237,8 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
             float flowX = rel.x * dir;
             float flowY = rel.y;
 
-            // Luminous glacial-aquamarine swift-current core + sunlit shallow riverbed tint!
-            vec3 streamCore = vec3(0.14, 0.78, 0.89);
-            vec3 streamBright = vec3(0.46, 0.94, 0.96);
-            float coreBand = 1.0 - smoothstep(0.0, 0.78, acrossNorm);
-            col = mix(col, mix(streamCore, streamBright, coreBand * 0.45), streamMask * 0.62);
-
-            // Fast directional stretched caustics racing along the stream!
-            vec2 fastCaustUv = vec2(flowX * 0.0085 - uTime * 3.1, flowY * 0.026);
-            float fCaust = voronoiCaustic(fastCaustUv, uTime * 3.4);
-            col += vec3(0.76, 1.0, 0.98) * fCaust * streamMask * 0.3;
+            vec4 current = waves(vec2(flowX * .58 - uTime * 163.0, flowY * 1.6));
+            col = mix(col, vec3(.01, .42, .51) * (.86 + current.b * .52), streamMask * .77);
 
             // Multi-layered braided whitewater foam ribbons (domain-warped FBM stretched 6:1 along flow!)
             float warp = fbm(vec2(flowX * 0.012 - uTime * 3.8, flowY * 0.042)) * 18.0;
@@ -536,17 +247,17 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
             float ribbons = smoothstep(0.54, 0.80, streakA) * 0.72 + smoothstep(0.59, 0.84, streakB) * 0.52;
 
             // Sleek natural V-shaped standing-wave current crests (tip leads forward along flow, wings trail back!)
-            float vDist = flowX + abs(flowY) * 1.15 - uTime * 460.0;
+            float vDist = flowX + abs(flowY) * 1.15 - uTime * 395.0 + current.a * 13.0;
             float waveCrest = smoothstep(0.58, 0.95, sin(vDist * 0.068)) * (1.0 - smoothstep(0.55, 0.96, acrossNorm));
             float crestNoise = 0.55 + 0.45 * vnoise(vec2(flowX * 0.025 - uTime * 3.5, flowY * 0.055));
-            float naturalChevrons = waveCrest * crestNoise * 0.56;
+            float naturalChevrons = waveCrest * crestNoise * current.a * .74;
 
             // Turbulent frothy edge eddies along the stream banks
             float bankEdge = smoothstep(0.52, 0.88, acrossNorm) * bankFade;
             float bankFroth = bankEdge * smoothstep(0.44, 0.74, fbm(vec2(flowX * 0.018 - uTime * 2.9, flowY * 0.07)));
 
             // Perturb surface normal along the swift ripples for realistic specular sparkle!
-            N = normalize(N + vec3(-dir * waveCrest * 0.22, 0.0, sin(flowY * 0.12) * streamMask * 0.14));
+            N = normalize(N + vec3(-dir * waveCrest * streamMask * 0.11, 0.0, sin(flowY * 0.12) * streamMask * 0.14));
 
             float localFoam = clamp((ribbons * 0.72 + naturalChevrons + bankFroth * 0.85) * streamMask, 0.0, 0.92);
             rapidFoamTotal = max(rapidFoamTotal, localFoam);
@@ -556,7 +267,7 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
         // --- WATERFALL PLUNGE BASIN: Churning Aerated Turquoise & Radiating Surf Rings! ---
         float wfCenterX = 0.5 * (uWaterfallPool.x + uWaterfallPool.z);
         float wfHalfW = 0.5 * (uWaterfallPool.z - uWaterfallPool.x);
-        float wfSplashZ = uWaterfallPool.w + 46.0;
+        float wfSplashZ = uWaterfallPool.w + 58.0;
         float wfDx = max(0.0, abs(xz.x - wfCenterX) - (wfHalfW - 18.0));
         float wfDz = xz.y - wfSplashZ;
         float wfDist = length(vec2(wfDx, max(0.0, wfDz)));
@@ -564,47 +275,45 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
         float wfBoilFoam = 0.0;
         if (wfPlungeMask > 0.005) {
           // Luminous oxygenated aquamarine plunge-pool glow!
-          col = mix(col, vec3(0.24, 0.88, 0.94), wfPlungeMask * 0.68);
-          // Roaring froth right at the waterfall impact line
-          float impactBand = (1.0 - smoothstep(0.0, 48.0, wfDist)) * smoothstep(-26.0, 10.0, wfDz);
-          float boilNoise = fbm(vec2(xz.x * 0.048, xz.y * 0.045 - uTime * 4.2));
-          // Expanding scalloped whitewater surf rings radiating south into the basin!
-          float ringWave = sin(wfDist * 0.16 - uTime * 5.6 + boilNoise * 3.2);
-          float surfRings = smoothstep(0.36, 0.84, ringWave) * (1.0 - smoothstep(18.0, 165.0, wfDist)) * smoothstep(-8.0, 20.0, wfDz);
-          wfBoilFoam = clamp(impactBand * (0.76 + 0.35 * boilNoise) + surfRings * 0.72, 0.0, 0.97);
+          col = mix(col, vec3(.036, .46, .47), wfPlungeMask * 0.68);
+          vec4 boil = waves(vec2(xz.x * 1.7, wfDz * 1.5 - uTime * 86.0));
+          float spread = wfDist + boil.a * 42.0 + (shoal - .5) * 35.0;
+          float impact = (1.0 - smoothstep(18.0, 85.0, spread)) * smoothstep(-27.0, 2.0, wfDz);
+          float surf = sin(spread * .145 - uTime * 6.0 + grain * 4.0 + sin(xz.x * .059) * 1.9);
+          wfBoilFoam = clamp(impact * (.46 + boil.a + boil.b * .34) +
+              smoothstep(.48, .99, surf) * wfPlungeMask * boil.a * .48, 0.0, 1.0);
         }
-
-        // Wave-facet sky Fresnel + sunlit specular sparkle glints!
-        vec3 V = normalize(vec3(0.0, 0.74, 0.67));
-        vec3 L = normalize(vec3(-0.34, 0.84, 0.42));
-        vec3 H = normalize(L + V);
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-        col = mix(col, vec3(0.58, 0.91, 1.0), fresnel * 0.24);
-
-        float spec = pow(max(dot(N, H), 0.0), 64.0);
-        float fineSparkle = pow(max(dot(N, H), 0.0), 160.0) * (0.5 + 0.5 * sin(xz.x * 0.12 - xz.y * 0.09 + uTime * 4.5));
-        col += vec3(1.0, 0.99, 0.92) * (spec * (0.28 + rapidMaskTotal * 0.25) + fineSparkle * (0.55 + rapidMaskTotal * 0.4));
 
         // Organic scalloped double-band breaking surf foam hugging every dock, breakwater, cliff & buoy!
         float jitter = sin(xz.x * 0.055 + xz.y * 0.045 + uTime * 1.4) * 3.2
                      + cos(xz.x * 0.11 - xz.y * 0.09 - uTime * 1.9) * 1.6;
-        float dFoam = dShore + jitter;
+        float dFoam = dShore + jitter + grain * 16.0;
         float contactFoam = 1.0 - smoothstep(0.0, 7.5, max(0.0, dFoam));
         float waveBand1 = (1.0 - smoothstep(3.0, 26.0, max(0.0, dShore))) *
           smoothstep(0.32, 0.82, sin(dFoam * 0.34 - uTime * 3.1));
         float waveBand2 = (1.0 - smoothstep(14.0, 38.0, max(0.0, dShore))) *
           smoothstep(0.52, 0.92, sin(dFoam * 0.24 - uTime * 2.2 + 1.8));
-        float shoreFoam = clamp(contactFoam * 0.92 + waveBand1 * 0.58 + waveBand2 * 0.28, 0.0, 1.0);
-
+        float shoreFoam = (contactFoam * .78 + waveBand1 * .38 + waveBand2 * .21) *
+            smoothstep(.31, .83, ripple.a);
+        if (vBeach < 110.0) {
+          // The surge and ebb follow the same irregular contour as the shelf.
+          float wet = vBeach + grain * 11.0 + sin(.048 * xz.y + uTime * 1.6) * 3.;
+          float swash = 1.0 - smoothstep(0.0, 19.0, abs(wet));
+          float border = max(0.0, max(-xz.x, xz.x - uArenaSize.x));
+          vec2 runout = (vec2(border, xz.y) - uOutlet - vec2(0., 9.)) * vec2(1.3, .78);
+          float spray = 1.0 - smoothstep(3., 32., length(runout) + grain * 24.);
+          shoreFoam = max(shoreFoam, (.84 * swash + spray) * smoothstep(.2, .68, ripple.a + .15 * ripple.b));
+        }
         float totalFoam = clamp(max(max(shoreFoam, rapidFoamTotal), wfBoilFoam), 0.0, 1.0);
-        col = mix(col, vec3(0.95, 0.995, 1.0), totalFoam);
-
-        float alpha = mix(0.86, 0.72, shallowMix) + totalFoam * 0.14 + rapidMaskTotal * 0.06;
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+        col = lightWater(col, vWorldPos, N, totalFoam);
+        float alpha = .94 - shallowMix * .16 - beach * .51 + totalFoam * .22 + rapidMaskTotal * .04;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, .99));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
-    depthWrite: false,
+    depthWrite: true,
   });
 }
 
@@ -613,13 +322,16 @@ function createLagoonWaterMaterial(arena: ArenaMap): THREE.ShaderMaterial {
 // Volumetric Spray Mist & Anti-Gravity Upward Rapid Flumes!
 // -----------------------------------------------------------------------------
 
-function createUpperPoolWaterMaterial(pool: WaterfallPoolZone): THREE.ShaderMaterial {
+function createUpperPoolWaterMaterial(pool: WaterfallPoolZone, assets: WaterParkAssets): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    lights: true,
     uniforms: {
-      uTime: { value: 0 },
+      ...waterUniforms(assets),
       uPoolBounds: { value: new THREE.Vector4(pool.x, pool.y, pool.x + pool.w, pool.dropEdgeY) },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <shadowmap_pars_vertex>
       uniform float uTime;
       varying vec3 vWorldPos;
       varying vec2 vUv;
@@ -631,58 +343,14 @@ function createUpperPoolWaterMaterial(pool: WaterfallPoolZone): THREE.ShaderMate
         float w = sin(wp.x * 0.03 + uTime * 2.4) * 0.6 + cos(wp.z * 0.045 - uTime * 3.4) * 0.7;
         wp.y += w * (1.0 - lipProx * 0.55) - lipProx * lipProx * 2.8;
         vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        ${shadowVertex}
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
+      ${waterOptics}
       uniform vec4 uPoolBounds;
       varying vec3 vWorldPos;
       varying vec2 vUv;
-
-      float hash1(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-      }
-      vec2 hash2(vec2 p) {
-        p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-        return fract(sin(p) * 43758.5453);
-      }
-      float vnoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash1(i), hash1(i + vec2(1.0, 0.0)), u.x),
-          mix(hash1(i + vec2(0.0, 1.0)), hash1(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        for (int i = 0; i < 3; i++) {
-          v += a * vnoise(p);
-          p = p * 2.04 + vec2(7.3, 11.9);
-          a *= 0.5;
-        }
-        return v;
-      }
-      float voronoiCaustic(vec2 x, float t) {
-        vec2 n = floor(x);
-        vec2 f = fract(x);
-        float md = 8.0;
-        float md2 = 8.0;
-        for (int j = -1; j <= 1; j++) {
-          for (int i = -1; i <= 1; i++) {
-            vec2 g = vec2(float(i), float(j));
-            vec2 o = 0.5 + 0.42 * sin(t * 1.1 + 6.2831 * hash2(n + g));
-            vec2 r = g + o - f;
-            float d = dot(r, r);
-            if (d < md) { md2 = md; md = d; } else if (d < md2) { md2 = d; }
-          }
-        }
-        return smoothstep(0.24, 0.0, sqrt(md2) - sqrt(md));
-      }
 
       void main() {
         vec2 xz = vWorldPos.xz;
@@ -690,19 +358,9 @@ function createUpperPoolWaterMaterial(pool: WaterfallPoolZone): THREE.ShaderMate
         float edgeX = min(xz.x - uPoolBounds.x, uPoolBounds.z - xz.x);
         float edgeNorth = xz.y - uPoolBounds.y;
 
-        // Luminous infinity-pool turquoise shallow-to-crystal-aqua gradient
-        vec3 deepAqua = vec3(0.07, 0.62, 0.80);
-        vec3 brightTurq = vec3(0.22, 0.86, 0.90);
-        vec3 lipCyan = vec3(0.42, 0.93, 0.97);
-        vec3 col = mix(deepAqua, brightTurq, 0.35 + 0.45 * southFrac);
-        col = mix(col, lipCyan, smoothstep(0.72, 1.0, southFrac) * 0.55);
-
-        // Drifting southward Voronoi sunlight caustics (accelerating near the falls!)
-        float flowShift = uTime * (1.2 + southFrac * 1.4);
-        float c1 = voronoiCaustic(vec2(xz.x * 0.015, xz.y * 0.014 - flowShift * 0.65), uTime);
-        float c2 = voronoiCaustic(vec2(xz.x * 0.022 + 3.1, xz.y * 0.020 - flowShift * 0.95), uTime * 1.2);
-        col += vec3(0.68, 0.99, 0.96) * (c1 * 0.55 + c2 * 0.45) * 0.32;
-
+        vec4 ripple = waves(xz - vec2(0.0, uTime * 38.0));
+        vec3 col = mix(vec3(.006, .24, .33), vec3(.036, .52, .49), southFrac);
+        col *= .78 + ripple.b * .88;
         // Southward laminar foam streaks stretching as water accelerates over the falls lip!
         float streakNoise = fbm(vec2(xz.x * 0.055, xz.y * 0.018 - uTime * 2.6));
         float pullStreaks = smoothstep(0.55, 0.82, streakNoise) * smoothstep(0.22, 0.95, southFrac);
@@ -712,32 +370,34 @@ function createUpperPoolWaterMaterial(pool: WaterfallPoolZone): THREE.ShaderMate
 
         // North rock-wall contact foam & glistening white waterfall-lip roller crest!
         float northFoam = (1.0 - smoothstep(0.0, 22.0, edgeNorth)) * (0.55 + 0.45 * vnoise(vec2(xz.x * 0.08, uTime * 1.6)));
-        float lipRoller = smoothstep(0.84, 0.99, southFrac) * (0.62 + 0.38 * fbm(vec2(xz.x * 0.09, uTime * 4.2)));
+        float lipRoller = smoothstep(.77, 1.0, southFrac) * (.16 + ripple.a * .58 + ripple.b * .38);
         float cornerFoam = (1.0 - smoothstep(0.0, 18.0, edgeX)) * smoothstep(0.62, 0.96, southFrac) * 0.65;
 
-        // Crisp sunlit specular sheen
-        float glint = pow(max(0.0, 0.5 + 0.5 * sin(xz.x * 0.07 + xz.y * 0.05 - uTime * 3.6)), 14.0);
-        col += vec3(1.0, 0.99, 0.92) * glint * 0.36;
-
-        float foam = clamp(pullStreaks * 0.52 + southRip * 0.32 + northFoam * 0.78 + lipRoller * 0.95 + cornerFoam, 0.0, 1.0);
-        col = mix(col, vec3(0.96, 1.0, 1.0), foam);
-
-        gl_FragColor = vec4(col, clamp(0.84 + foam * 0.14, 0.0, 0.98));
+        float foam = clamp(pullStreaks * .36 + southRip * ripple.a * .24 + northFoam * .82 + lipRoller + cornerFoam, 0.0, 1.0);
+        vec3 N = normalize(vec3(ripple.x, 1.0, ripple.y));
+        col = lightWater(col, vWorldPos, N, foam);
+        float join = 1.0 - smoothstep(4.0, 46.0, edgeX);
+        gl_FragColor = vec4(col, mix(.84 + foam * .14, 1.0, join));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
-    depthWrite: false,
+    depthWrite: true,
   });
 }
 
 /** Dual-layer realistic curved parabolic Waterfall Curtain GLSL shader (Layer 0 = aqua sheet, Layer 1 = outer spray veil). */
-function createWaterfallCurtainMaterial(outerVeil: boolean): THREE.ShaderMaterial {
+function createWaterfallCurtainMaterial(outerVeil: boolean, assets: WaterParkAssets): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    lights: true,
     uniforms: {
-      uTime: { value: 0 },
+      ...waterUniforms(assets),
       uOuterVeil: { value: outerVeil ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <shadowmap_pars_vertex>
       uniform float uTime;
       uniform float uOuterVeil;
       varying vec2 vUv;
@@ -754,100 +414,55 @@ function createWaterfallCurtainMaterial(outerVeil: boolean): THREE.ShaderMateria
         vec4 wp = modelMatrix * vec4(pos, 1.0);
         vWorldPos = wp.xyz;
         vNormalW = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        ${shadowVertex}
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
+      ${waterOptics}
       uniform float uOuterVeil;
       varying vec2 vUv;
       varying vec3 vNormalW;
       varying vec3 vWorldPos;
 
-      float hash1(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-      }
-      float vnoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash1(i), hash1(i + vec2(1.0, 0.0)), u.x),
-          mix(hash1(i + vec2(0.0, 1.0)), hash1(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        for (int i = 0; i < 4; i++) {
-          v += a * vnoise(p);
-          p = p * 2.02 + vec2(11.3, 5.7);
-          a *= 0.5;
-        }
-        return v;
-      }
-
       void main() {
-        float fallU = 1.0 - vUv.y; // 0 = crest lip, 1 = splash base
-        // Gravity-accelerated vertical stretch so water visibly accelerates downward!
-        float accelV = fallU * (0.65 + 0.55 * fallU);
-        float xCoord = vWorldPos.x * 0.052;
-
-        // Multi-scale streaky water columns & cascading foam filaments (tuned for tall 1-story fall!)
-        float warp = fbm(vec2(xCoord * 0.85, accelV * 3.8 - uTime * 3.2)) * 0.65;
-        float n1 = fbm(vec2(xCoord * 1.45 + warp, accelV * 5.0 - uTime * 5.4));
-        float n2 = fbm(vec2(xCoord * 3.1 - warp * 0.7, accelV * 8.2 - uTime * 7.6));
-        float threads = smoothstep(0.42, 0.76, n1) * 0.65 + smoothstep(0.48, 0.82, n2) * 0.55;
-
-        // Soft scalloped side edges so waterfall hugs the flanking limestone crags organically
-        float sideFade = smoothstep(0.0, 0.055, vUv.x) * smoothstep(1.0, 0.945, vUv.x);
-
-        if (uOuterVeil > 0.5) {
-          // Outer sunlit lace-spray veil: airy sparkling whitewater cascades & mist droplets!
-          float spray = smoothstep(0.56, 0.86, n2 * 0.65 + n1 * 0.35);
-          float crestSpray = smoothstep(0.18, 0.0, fallU) * 0.65;
-          float baseSpray = smoothstep(0.68, 1.0, fallU) * (0.55 + 0.45 * n1);
-          float a = clamp((spray * 0.72 + crestSpray * 0.45 + baseSpray * 0.62) * sideFade, 0.0, 0.88);
-          vec3 col = mix(vec3(0.78, 0.97, 1.0), vec3(1.0, 1.0, 1.0), clamp(spray + crestSpray, 0.0, 1.0));
-          gl_FragColor = vec4(col, a * smoothstep(1.0, 0.92, fallU));
-          return;
+        // The mesh drops quadratically, so constant UV velocity accelerates
+        // each filament as it falls. Break up the sheet at three scales.
+        float fall = 1.0 - vUv.y;
+        float x = vWorldPos.x;
+        float travel = fall - uTime * .94;
+        vec4 surge = texture2D(uRipple, vec2(x * .0015, travel * .056));
+        vec4 lace = texture2D(uRipple, vec2(x * .004 + surge.r * .008, travel * .143));
+        vec4 spray = texture2D(uRipple, vec2(x * .009 + lace.g * .013, travel * .48));
+        float line = .43 * surge.a + .32 * lace.a + .25 * spray.a;
+        float side = smoothstep(.0, .036, min(vUv.x, 1.0 - vUv.x));
+        float plunge = smoothstep(.48, 1.0, fall + (surge.r - .5) * .35);
+        float crest = 1.0 - smoothstep(0.0, .35, fall);
+        float strands = smoothstep(.43, .73, line + .08 * spray.b);
+        if (uOuterVeil > .5) {
+          float alpha = smoothstep(.53, .84, line + .19 * spray.b + .15 * plunge);
+          gl_FragColor = vec4(1.02, 1.24, 1.31, .72 * alpha * side * smoothstep(.0, .14, fall));
+        } else {
+          vec3 tint = mix(vec3(.006, .14, .17), vec3(.055, .61, .63), surge.r);
+          vec3 N = normalize(vNormalW + vec3((lace.r - .5) * .69, (spray.g - .5) * .31, 0.0));
+          float foam = clamp(.72 * strands + .31 * plunge + .34 * crest, 0.0, 1.0);
+          vec3 col = lightWater(tint, vWorldPos, N, foam);
+          if (side < .02) discard;
+          gl_FragColor = vec4(col, (.94 + .06 * foam) * side);
         }
-
-        // Main translucent turquoise-cerulean waterfall volume
-        vec3 deepWater = vec3(0.06, 0.54, 0.76);
-        vec3 sunlitWater = vec3(0.26, 0.85, 0.93);
-        vec3 whiteFoam = vec3(0.96, 1.0, 1.0);
-
-        // Crest bends sunlight brightly; mid-fall shows rich deep cyan clarity; base foams into white mist!
-        float crestHighlight = smoothstep(0.24, 0.0, fallU);
-        float baseChurn = smoothstep(0.66, 1.0, fallU);
-
-        vec3 col = mix(deepWater, sunlitWater, clamp(n1 * 0.85 + crestHighlight * 0.35, 0.0, 1.0));
-        float foamAmt = clamp(threads * 0.78 + crestHighlight * 0.52 + baseChurn * 0.76, 0.0, 1.0);
-        col = mix(col, whiteFoam, foamAmt);
-
-        // Warm tropical sunlight specular glancing off the curved cascade crest
-        vec3 V = normalize(vec3(0.0, 0.72, 0.69));
-        vec3 L = normalize(vec3(-0.32, 0.84, 0.44));
-        vec3 N = normalize(vNormalW);
-        float spec = pow(max(dot(N, normalize(L + V)), 0.0), 32.0);
-        col += vec3(1.0, 0.99, 0.92) * spec * 0.35;
-
-        float alpha = clamp((0.68 + foamAmt * 0.28) * sideFade, 0.0, 0.96);
-        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
+    depthWrite: !outerVeil,
+    side: THREE.FrontSide,
   });
 }
 
 /** Volumetric billowing whitewater mist & spray plume shader along the waterfall splashdown base (zero hard edges!). */
-function createWaterfallMistMaterial(): THREE.ShaderMaterial {
+function createWaterfallMistMaterial(ripples: THREE.Texture): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 } },
+    uniforms: { uTime: { value: 0 }, uRipple: { value: ripples } },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main() {
@@ -859,59 +474,41 @@ function createWaterfallMistMaterial(): THREE.ShaderMaterial {
       uniform float uTime;
       varying vec2 vUv;
 
-      float hash1(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-      }
-      float vnoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash1(i), hash1(i + vec2(1.0, 0.0)), u.x),
-          mix(hash1(i + vec2(0.0, 1.0)), hash1(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        for (int i = 0; i < 3; i++) {
-          v += a * vnoise(p);
-          p = p * 2.05 + vec2(9.1, 3.7);
-          a *= 0.5;
-        }
-        return v;
-      }
+      uniform sampler2D uRipple;
 
       void main() {
-        // Soft elliptical billowing vapor envelope (feathers cleanly to 0 at every edge)
-        float edgeX = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
-        float edgeY = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.35, vUv.y);
-        float puff1 = fbm(vec2(vUv.x * 11.0 + uTime * 0.45, vUv.y * 3.8 - uTime * 1.85));
-        float puff2 = fbm(vec2(vUv.x * 18.0 - uTime * 0.65, vUv.y * 5.2 - uTime * 2.55));
-        float cloud = smoothstep(0.28, 0.78, puff1 * 0.62 + puff2 * 0.38);
-        vec3 col = mix(vec3(0.76, 0.97, 1.0), vec3(1.0, 1.0, 1.0), clamp(vUv.y * 0.6 + cloud * 0.55, 0.0, 1.0));
-        float alpha = cloud * edgeX * edgeY * 0.72;
-        gl_FragColor = vec4(col, alpha);
+        vec2 uv = vUv * vec2(.68, .092) - vec2(.017, .082) * uTime;
+        vec4 cloud = texture2D(uRipple, uv * .43);
+        vec4 mist = texture2D(uRipple, uv + cloud.rg * .043);
+        float edge = smoothstep(0.0, .1, min(vUv.x, 1.0 - vUv.x));
+        float height = vUv.y + (cloud.r - .5) * .46 + (mist.g - .5) * .21;
+        float density = smoothstep(.08, .45, height) * (1.0 - smoothstep(.47, .96, height));
+        float foam = smoothstep(.24, .79, mist.a * .64 + cloud.a * .36 + mist.b * .24);
+        gl_FragColor = vec4(1.14, 1.37, 1.42, edge * density * foam * .51);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
   });
 }
 
 /** Custom GLSL Anti-Gravity Upward Rapid Flume shader: crystal-aqua water, uphill-racing foam ribbons & hydro V-waves! */
-function createUpwardRapidMaterial(ramp: RapidRampZone): THREE.ShaderMaterial {
+function createUpwardRapidMaterial(ramp: RapidRampZone, assets: WaterParkAssets): THREE.ShaderMaterial {
   const uphillSign = ramp.side === 'left' ? 1.0 : -1.0;
   return new THREE.ShaderMaterial({
+    lights: true,
     uniforms: {
-      uTime: { value: 0 },
+      ...waterUniforms(assets),
       uUphillSign: { value: uphillSign },
       uRampLen: { value: ramp.w },
       uRampWidth: { value: ramp.h },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <shadowmap_pars_vertex>
       uniform float uTime;
       uniform float uUphillSign;
       varying vec2 vUv;
@@ -924,16 +521,16 @@ function createUpwardRapidMaterial(ramp: RapidRampZone): THREE.ShaderMaterial {
         // Lively uphill-rushing standing waves rippling smoothly up the curved water slope!
         float swell = sin(along * 22.0 - uTime * 9.5 + sin(uv.y * 6.2831) * 0.7) * 1.55
                     + cos(along * 38.0 - uTime * 13.0 + uv.y * 9.0) * 0.75;
-        float endCalm = smoothstep(0.0, 0.1, along) * smoothstep(1.0, 0.9, along);
+        float endCalm = smoothstep(0.0, 0.1, along) * (1.0 - smoothstep(0.9, 1.0, along));
         pos.y += swell * endCalm;
         vec4 wp = modelMatrix * vec4(pos, 1.0);
         vWorldPos = wp.xyz;
         vNormalW = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        ${shadowVertex}
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
+      ${waterOptics}
       uniform float uUphillSign;
       uniform float uRampLen;
       uniform float uRampWidth;
@@ -941,67 +538,20 @@ function createUpwardRapidMaterial(ramp: RapidRampZone): THREE.ShaderMaterial {
       varying vec3 vWorldPos;
       varying vec3 vNormalW;
 
-      float hash1(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-      }
-      vec2 hash2(vec2 p) {
-        p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-        return fract(sin(p) * 43758.5453);
-      }
-      float vnoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash1(i), hash1(i + vec2(1.0, 0.0)), u.x),
-          mix(hash1(i + vec2(0.0, 1.0)), hash1(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        for (int i = 0; i < 3; i++) {
-          v += a * vnoise(p);
-          p = p * 2.04 + vec2(5.1, 13.7);
-          a *= 0.5;
-        }
-        return v;
-      }
-      float voronoiCaustic(vec2 x, float t) {
-        vec2 n = floor(x);
-        vec2 f = fract(x);
-        float md = 8.0;
-        float md2 = 8.0;
-        for (int j = -1; j <= 1; j++) {
-          for (int i = -1; i <= 1; i++) {
-            vec2 g = vec2(float(i), float(j));
-            vec2 o = 0.5 + 0.42 * sin(t * 1.4 + 6.2831 * hash2(n + g));
-            vec2 r = g + o - f;
-            float d = dot(r, r);
-            if (d < md) { md2 = md; md = d; } else if (d < md2) { md2 = d; }
-          }
-        }
-        return smoothstep(0.25, 0.0, sqrt(md2) - sqrt(md));
-      }
-
       void main() {
         // along: 0 = lower lagoon intake mouth -> 1 = crest joining upper waterfall pool!
         float along = (uUphillSign > 0.0 ? vUv.x : (1.0 - vUv.x));
         float across = (vUv.y - 0.5) * 2.0; // -1..+1 across flume width
         float absAcross = abs(across);
 
-        // Luminous backlit turquoise-to-electric-aqua canyon water gradient
-        vec3 edgeDeep = vec3(0.05, 0.56, 0.78);
-        vec3 coreAqua = vec3(0.18, 0.84, 0.93);
-        vec3 crestGlow = vec3(0.38, 0.94, 0.98);
-        vec3 col = mix(edgeDeep, coreAqua, 1.0 - absAcross * 0.58);
-        col = mix(col, crestGlow, along * 0.32);
-
-        // Stretched uphill-racing Voronoi optical caustics!
-        float caust = voronoiCaustic(vec2(along * 4.5 - uTime * 2.6, across * 2.8), uTime * 2.2);
-        col += vec3(0.75, 1.0, 0.98) * caust * 0.34;
-
+        vec4 ripple = waves(vec2(vWorldPos.x - uTime * uUphillSign * 183.0, vWorldPos.z * 1.6));
+        // Blend into the same southward drift as the upper pool at the crest.
+        float crest = smoothstep(.77, .975, along);
+        vec4 poolWave = waves(vWorldPos.xz - vec2(0.0, uTime * 38.0));
+        ripple = mix(ripple, poolWave, crest);
+        vec3 col = mix(vec3(.005, .17, .25), vec3(.014, .45, .51), 1.0 - absAcross);
+        col = mix(col, mix(vec3(.006, .24, .33), vec3(.036, .52, .49), .5 - across * .38), crest);
+        col *= .79 + ripple.b * .78;
         // Domain-warped braided whitewater ribbons surging UPHILL against gravity!
         float px = along * uRampLen;
         float py = across * uRampWidth * 0.5;
@@ -1011,33 +561,29 @@ function createUpwardRapidMaterial(ramp: RapidRampZone): THREE.ShaderMaterial {
         float ribbons = smoothstep(0.50, 0.80, streak1) * 0.72 + smoothstep(0.56, 0.84, streak2) * 0.52;
 
         // Crisp organic uphill V-shaped hydro-jet standing waves (tip leads uphill, wings sweep back!)
-        float vPhase = px + abs(py) * 1.05 - uTime * 320.0;
+        float vPhase = px + abs(py) * 1.05 - uTime * 320.0 + ripple.a * 12.0;
         float vWave = smoothstep(0.56, 0.96, sin(vPhase * 0.075)) * (1.0 - smoothstep(0.55, 0.95, absAcross));
         float vMod = 0.58 + 0.42 * vnoise(vec2(px * 0.025 - uTime * 3.8, py * 0.05));
         float standingWaves = vWave * vMod * 0.68;
 
         // Thick aerated white foam collars hugging both canyon rock walls + bubbling entry intake!
         float wallFoam = smoothstep(0.72, 0.98, absAcross) * (0.65 + 0.35 * fbm(vec2(px * 0.03 - uTime * 4.2, py * 0.08)));
-        float intakeBoil = smoothstep(0.16, 0.0, along) * (0.42 + 0.45 * fbm(vec2(px * 0.04 - uTime * 3.5, py * 0.06)));
+        float intakeBoil = (1.0 - smoothstep(0.0, 0.16, along)) * (0.42 + 0.45 * fbm(vec2(px * 0.04 - uTime * 3.5, py * 0.06)));
 
-        // Overhead tropical sunlight sparkle across uphill ripples
-        vec3 V = normalize(vec3(0.0, 0.74, 0.67));
-        vec3 L = normalize(vec3(-0.34, 0.84, 0.42));
-        vec3 N = normalize(vNormalW + vec3(-uUphillSign * vWave * 0.25, 0.0, across * 0.15));
-        float spec = pow(max(dot(N, normalize(L + V)), 0.0), 48.0);
-        col += vec3(1.0, 0.99, 0.92) * spec * 0.42;
-
-        float foam = clamp(ribbons * 0.62 + standingWaves + wallFoam * 0.9 + intakeBoil * 0.65, 0.0, 1.0);
-        col = mix(col, vec3(0.96, 1.0, 1.0), foam);
-
-        // Seamless soft feather at bottom lagoon intake & top pool merge!
-        float endAlpha = smoothstep(0.0, 0.06, along) * smoothstep(1.0, 0.94, along);
-        float alpha = clamp((0.84 + foam * 0.14) * (0.65 + 0.35 * endAlpha), 0.0, 0.98);
+        vec3 N = normalize(vNormalW + vec3(ripple.x - uUphillSign * vWave * .15, 0.0, ripple.y));
+        float foam = clamp(ribbons * .58 + standingWaves * ripple.a + wallFoam * .8 + intakeBoil * .51, 0.0, 1.0);
+        foam *= 1.0 - .9 * crest;
+        col = lightWater(col, vWorldPos, N, foam);
+        // Feather the lower intake into the lagoon.
+        float endAlpha = smoothstep(0.0, 0.09, along);
+        float alpha = mix((.84 + foam * .14) * endAlpha, 1.0, crest);
         gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
-    depthWrite: false,
+    depthWrite: true,
     side: THREE.DoubleSide,
   });
 }
@@ -1057,18 +603,21 @@ export class WaterParkScene3D implements IArenaScene3D {
   public readonly arena: ArenaMap;
   public readonly root = new THREE.Group();
   public readonly backgroundHex = '#1fa8c8';
-  public readonly envIntensity = 0.65;
+  private readonly assets = new WaterParkAssets();
+  public loadState: SceneState = 'loading';
+  get environment() { return this.assets.environment; }
+  public readonly envIntensity = .32;
   public readonly ambientKind = 'sparkles' as const;
   public readonly ambientColorHex = '#e6fdff';
 
   private readonly sunLight: THREE.DirectionalLight;
-  private readonly waterMat: THREE.ShaderMaterial;
+  private waterMat?: THREE.ShaderMaterial;
   private readonly disposables: Array<{ dispose(): void }> = [];
   private readonly occlusionFader = new OcclusionFader();
   private readonly bobbingBuoys: BobbingBuoy[] = [];
   private readonly laneFloats: { mesh: THREE.InstancedMesh; coords: Array<{ x: number; z: number; phase: number; vertical: boolean }> }[] = [];
   private readonly flagMeshes: Array<{ mesh: THREE.Mesh; phase: number; baseRotY: number }> = [];
-  private readonly palmTops: Array<{ group: THREE.Group; phase: number }> = [];
+  private readonly palmTops: Array<{ group: THREE.Object3D; phase: number }> = [];
   private readonly slideSplashes: Array<{ mesh: THREE.Mesh; phase: number; baseScale: number }> = [];
   private readonly animatedShaders: THREE.ShaderMaterial[] = [];
   private readonly scratchObj = new THREE.Object3D();
@@ -1077,42 +626,34 @@ export class WaterParkScene3D implements IArenaScene3D {
   constructor(arena: ArenaMap) {
     this.arena = arena;
     const { width: w, height: h } = arena;
-    const wp = arena.waterpark!;
     this.detail = createDetailMaterials({ woodSeed: 417 });
     this.disposables.push(...this.detail.disposables);
 
     // --- 1. Sunlit Coastal Resort Lighting ---
-    const hemi = new THREE.HemisphereLight(0xd2f4ff, 0x136a8a, 0.88);
-    this.root.add(hemi);
+    this.sunLight = addResortLighting(this.root, w, h);
+    this.assets.load().then(() => {
+      if (this.assets.disposed) return;
+      this.build(arena);
+      this.loadState = 'ready';
+    }).catch(error => {
+      if (this.assets.disposed) return;
+      this.loadState = 'failed';
+      console.error('Water Park loading failed', error);
+    });
+  }
 
-    this.sunLight = new THREE.DirectionalLight(0xfff4d8, 1.68);
-    this.sunLight.position.set(w * 0.25, 1180, h * 0.95);
-    this.sunLight.target.position.set(w * 0.5, 0, h * 0.48);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.bias = -0.00055;
-    this.sunLight.shadow.normalBias = 0.03;
-    const frustumHalf = Math.max(w, h) * 0.72;
-    this.sunLight.shadow.camera.left = -frustumHalf;
-    this.sunLight.shadow.camera.right = frustumHalf;
-    this.sunLight.shadow.camera.top = frustumHalf;
-    this.sunLight.shadow.camera.bottom = -frustumHalf;
-    this.sunLight.shadow.camera.near = 250;
-    this.sunLight.shadow.camera.far = 2600;
-    this.root.add(this.sunLight, this.sunLight.target);
-
-    const rimFill = new THREE.DirectionalLight(0x7eeeff, 0.45);
-    rimFill.position.set(w * 0.9, 420, -350);
-    this.root.add(rimFill);
+  private build(arena: ArenaMap): void {
+    const { width: w, height: h } = arena;
+    const wp = arena.waterpark!;
+    this.assets.applyMaterials(this.detail);
 
     // --- 2. Sunlit Sandy Seabed + Animated Translucent Lagoon Water ---
-    const seabedTex = makeSeabedTexture(arena);
-    this.disposables.push(seabedTex);
     const seabedGeo = new THREE.PlaneGeometry(w + 1700, h + 1500);
     const seabedMat = new THREE.MeshStandardMaterial({
-      map: seabedTex,
-      roughness: 0.88,
-      metalness: 0.02,
+      map: this.assets.sand, color: 0x268c98, roughness: 1,
     });
+    const uv = seabedGeo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 14, uv.getY(i) * 12);
     this.disposables.push(seabedGeo, seabedMat);
     const seabed = new THREE.Mesh(seabedGeo, seabedMat);
     seabed.rotation.x = -Math.PI / 2;
@@ -1120,18 +661,25 @@ export class WaterParkScene3D implements IArenaScene3D {
     seabed.receiveShadow = true;
     this.root.add(seabed);
 
-    const waterGeo = new THREE.PlaneGeometry(w + 1700, h + 1500, 96, 76);
+    const waterGeo = new THREE.PlaneGeometry(w + 1700, h + 1500, 156, 142);
     waterGeo.rotateX(-Math.PI / 2);
-    this.waterMat = createLagoonWaterMaterial(arena);
+    const pos = waterGeo.attributes.position;
+    const beachDistance = new THREE.BufferAttribute(new Float32Array(pos.count), 1);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const edge = sandLine(pos.getZ(i) + h * .5, Math.sign(x));
+      beachDistance.setX(i, edge + w * .5 - Math.abs(x));
+    }
+    waterGeo.setAttribute('beachDistance', beachDistance);
+    this.waterMat = createLagoonWaterMaterial(arena, this.assets);
     this.disposables.push(waterGeo, this.waterMat);
     const waterMesh = new THREE.Mesh(waterGeo, this.waterMat);
     waterMesh.position.set(w * 0.5, 0, h * 0.5);
+    waterMesh.receiveShadow = true;
     waterMesh.renderOrder = 1;
     this.root.add(waterMesh);
 
     // --- 3. Disconnected Left & Right Starting Timber Docks ---
-    const plankTex = makeDockPlankTexture();
-    this.disposables.push(plankTex);
     const dynamicNodes: THREE.Object3D[] = [waterMesh];
     for (const dock of wp.docks) {
       this.buildStartingDock(dock, dynamicNodes);
@@ -1141,8 +689,7 @@ export class WaterParkScene3D implements IArenaScene3D {
     this.buildBuoyPerimeter(arena, dynamicNodes);
 
     // --- 5. Long Stone Reef Breakwater Walls, Sea Reefs & Maritime Channel Buoys ---
-    const rockTex = makeRockTexture();
-    this.disposables.push(rockTex);
+    const rockTex = this.assets.rock.map;
     for (const obs of arena.obstacles) {
       if (!obs.prop) continue;
       if (obs.prop === 'sea-wall') {
@@ -1168,7 +715,9 @@ export class WaterParkScene3D implements IArenaScene3D {
     }
 
     // --- 6. Scenic North Water Park Resort Promenade & Side Lagoon Decor ---
-    this.buildResortBackdrop(arena, plankTex, dynamicNodes);
+    this.buildResortBackdrop(arena, this.assets.cedar.map, dynamicNodes);
+    this.buildShore(arena, dynamicNodes);
+    this.assets.buildPlants(this.root);
 
     freezeStaticHierarchy(this.root, dynamicNodes);
   }
@@ -1184,7 +733,7 @@ export class WaterParkScene3D implements IArenaScene3D {
   }
 
   private flushKit(kit: DetailKit, parent: THREE.Object3D, opts?: { castShadow?: boolean; receiveShadow?: boolean }): THREE.Mesh[] {
-    return kit.flush(parent, this.detail.mats, (g) => this.disposables.push(g), opts);
+    return this.assets.flush(kit, parent, this.detail, opts);
   }
 
   private buildStartingDock(
@@ -1295,6 +844,7 @@ export class WaterParkScene3D implements IArenaScene3D {
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     this.root.add(inst);
     dynamicNodes.push(inst);
+    this.disposables.push(inst);
     this.laneFloats.push({ mesh: inst, coords });
 
     // Four navigation marker buoys at the corners
@@ -1317,7 +867,7 @@ export class WaterParkScene3D implements IArenaScene3D {
     }
   }
 
-  /** Sea stack: terraced, weathered limestone pillar on a basalt plinth with tide-line algae, barnacles, corals & a gull. */
+  /** Blender limestone outcrop with procedural tide-line corals. */
   private buildSeaReef(obs: RectObstacle): void {
     const cx = obs.x + obs.w * 0.5;
     const cz = obs.y + obs.h * 0.5;
@@ -1328,35 +878,8 @@ export class WaterParkScene3D implements IArenaScene3D {
     const group = new THREE.Group();
     this.root.add(group);
     const kit = new DetailKit();
-    const lime = rockColorFn(LIMESTONE, { waterY: 0, moss: 0.65, seed });
-    const basalt = rockColorFn(BASALT, { waterY: 0, moss: 0.2, seed: seed + 3 });
-
-    addRock(kit, seed, cx, -8, cz, r * 1.02, 16, r * 0.98, rand() * 6, basalt, { detail: 8, jag: 0.28, flatBase: -0.4 });
-    const top = addRock(kit, seed + 1, cx - r * 0.06, 22, cz - r * 0.04, r * 0.6, 36, r * 0.56, rand() * 6, lime, {
-      detail: 10,
-      jag: 0.22,
-      strata: 0.75,
-      strataFreq: 3.2,
-      flatTop: 0.35,
-    });
-    for (let i = 0; i < 5; i++) {
-      const ang = (i / 5) * Math.PI * 2 + rand() * 0.6;
-      const dist = r * (0.5 + rand() * 0.25);
-      const br = r * (0.26 + rand() * 0.14);
-      addRock(kit, seed + 10 + i, cx + Math.cos(ang) * dist, 2 + rand() * 6, cz + Math.sin(ang) * dist, br, br * (0.7 + rand() * 0.5), br, rand() * 6, i % 2 ? lime : basalt, {
-        detail: 6,
-        jag: 0.3,
-        strata: 0.3,
-        facets: 7,
-        facetDepth: 0.74,
-      });
-    }
-    // Vegetation crowning the stack
-    addShrub(kit, top.x, top.y - 4, top.z, 9, seed + 41, 0x3f8a3a);
-    for (let i = 0; i < 4; i++) {
-      const a = rand() * Math.PI * 2;
-      addGrassTuft(kit, top.x + Math.cos(a) * 9, top.y - 6 - rand() * 4, top.z + Math.sin(a) * 9, 9, seed + 50 + i, 0x7aa84a);
-    }
+    const reef = this.assets.place(group, 'Reef', cx, 0, cz, r / 50, rand() * Math.PI * 2);
+    reef.scale.y = .94;
     // Tide-line corals and a starfish
     const coralCols = [0xff6b81, 0xffb347, 0xb983ff, 0x2ec4b6];
     for (let i = 0; i < 4; i++) {
@@ -1368,9 +891,8 @@ export class WaterParkScene3D implements IArenaScene3D {
       const a = (k / 5) * Math.PI * 2;
       kit.add('paint', new THREE.ConeGeometry(2.4, 8, 6), new THREE.Matrix4().multiplyMatrices(starM, trs(-Math.sin(a) * 3.4, Math.cos(a) * 3.4, 0, 0, 0, a, 1, 1, 0.55)), 0xff7a59);
     }
-    if (rand() > 0.35) addSeagull(kit, trs(top.x, top.y - 1.5, top.z, 0, rand() * 6, 0), 1);
     this.flushKit(kit, group);
-    this.occlusionFader.addBox(group, obs, 64);
+    this.occlusionFader.addBox(group, obs, 82);
   }
 
   private buildChannelBuoy(obs: RectObstacle, dynamicNodes: THREE.Object3D[]): void {
@@ -1442,14 +964,8 @@ export class WaterParkScene3D implements IArenaScene3D {
     kit.add('wood', new THREE.CylinderGeometry(R + 1.5, R + 2, 5, 28), trs(0, 6, 0), 0x8f6a46);
     kit.add('wood', new THREE.TorusGeometry(R + 1, 1.3, 6, 32), trs(0, 10.4, 0, Math.PI / 2, 0, 0), 0xb08055);
     // Parasol, towel, drink, flip-flops
-    addParasol(kit, trs(0, 10, 0), {
-      radius: r * 0.92,
-      height: 46,
-      colorA: isLeft ? 0xff9f1c : 0x2ec4b6,
-      colorB: 0xfffaf0,
-      panels: 8,
-      tilt: isLeft ? 0.1 : -0.1,
-    });
+    const canopy = this.assets.place(group, 'Parasol', 0, 10, 0, r / 44, .24, isLeft ? 0xff8516 : 0x00a999);
+    canopy.scale.y = .84;
     kit.add('fabric', new THREE.BoxGeometry(14, 0.7, 24), trs(isLeft ? 10 : -10, 10.9, 4, 0, isLeft ? 0.3 : -0.3, 0), isLeft ? 0x4cc9f0 : 0xff8fab);
     kit.add('glass', new THREE.CylinderGeometry(1.8, 1.4, 5, 10), trs(isLeft ? -12 : 12, 13, -8), 0xffd6a5);
     kit.add('paint', new THREE.CylinderGeometry(0.3, 0.3, 6, 4), trs(isLeft ? -11.4 : 11.4, 16, -8, 0, 0, 0.3), 0xff4d6d);
@@ -1459,7 +975,7 @@ export class WaterParkScene3D implements IArenaScene3D {
     this.flushKit(kit, group);
 
     this.bobbingBuoys.push({ group, baseY: 2, phase: cx * 0.015 + cz * 0.012 });
-    this.occlusionFader.addBox(group, obs, 66);
+    this.occlusionFader.addBox(group, obs, 72);
   }
 
   /**
@@ -1481,43 +997,10 @@ export class WaterParkScene3D implements IArenaScene3D {
     this.root.add(group);
 
     const kit = new DetailKit();
-    const lime = rockColorFn(LIMESTONE, { waterY: 0, moss: 0.4, seed });
-    const basalt = rockColorFn(BASALT, { waterY: 0, moss: 0.1, seed: seed + 7 });
-    const sand = rockColorFn(SANDSTONE, { waterY: 0, moss: 0.3, seed: seed + 13 });
-    const pals = [lime, lime, sand, basalt];
+    const jetty = this.assets.place(group, 'Jetty', 0, 0, 0);
+    jetty.scale.set(length / 190, 1, thickness / 56);
+    if (cx > this.arena.width * .5) jetty.rotation.y = Math.PI;
 
-    // Submerged core mound
-    addRock(kit, seed, 0, -2, 0, length * 0.52, 14, thickness * 0.55, 0, basalt, { detail: 12, jag: 0.12, flatTop: 0.6, flatBase: -0.5 });
-    // Armour stones: two staggered rows along the crest + toe stones at the waterline
-    const count = Math.max(6, Math.round(length / 24));
-    for (let i = 0; i < count; i++) {
-      const u = (i + 0.5) / count;
-      const t = u * 2 - 1;
-      const profile = 0.55 + 0.45 * Math.pow(Math.cos(t * Math.PI * 0.5), 0.8);
-      const sx = t * (length * 0.5 - 16) + (rand() - 0.5) * 8;
-      const rad = 14 + rand() * 7;
-      const hh = (16 + rand() * 10) * profile;
-      addRock(kit, seed + 100 + i, sx, 8 + hh * 0.55, (i % 2 ? 1 : -1) * thickness * 0.12 + (rand() - 0.5) * 5, rad, hh, rad * 0.82, rand() * 6, pals[i % pals.length], {
-        detail: 6,
-        jag: 0.22,
-        flatTop: 0.35,
-        facets: 9,
-        facetDepth: 0.7,
-      }, (rand() - 0.5) * 0.3);
-      for (const side of [-1, 1]) {
-        const tr = 9 + rand() * 5;
-        addRock(kit, seed + 200 + i * 2 + (side > 0 ? 1 : 0), sx + (rand() - 0.5) * 12, 1.5, side * (thickness * 0.4 + rand() * 4), tr, 6 + rand() * 5, tr * 0.85, rand() * 6, basalt, {
-          detail: 4,
-          jag: 0.3,
-          facets: 7,
-          facetDepth: 0.72,
-        }, side * 0.25);
-      }
-    }
-    // Mossy crest tufts
-    for (let i = 0; i < Math.round(length / 40); i++) {
-      addGrassTuft(kit, (rand() - 0.5) * length * 0.7, 24 + rand() * 8, (rand() - 0.5) * thickness * 0.3, 8, seed + 300 + i, 0x86a84a);
-    }
     // Toe corals & starfish
     const coralCols = [0xff6b81, 0xffbe3b, 0x2ec4b6];
     for (const endSign of [-1, 1]) {
@@ -1539,8 +1022,8 @@ export class WaterParkScene3D implements IArenaScene3D {
     this.occlusionFader.addBox(group, obs, 58);
   }
 
-  private buildResortBackdrop(arena: ArenaMap, plankTex: THREE.CanvasTexture, dynamicNodes: THREE.Object3D[]): void {
-    const { width: w, height: h } = arena;
+  private buildResortBackdrop(arena: ArenaMap, plankTex: THREE.Texture, dynamicNodes: THREE.Object3D[]): void {
+    const { width: w } = arena;
     const promZ = -124;
     const promY = 26;
     const frontZ = promZ + 62; // south face of the promenade seawall
@@ -1677,37 +1160,82 @@ export class WaterParkScene3D implements IArenaScene3D {
       this.addPalmCrown(top, 900 + i, 1, dynamicNodes, i * 1.15);
     }
     this.flushKit(palmKit, this.root);
+  }
 
-    // Swim platforms moored outside the west/east buoy lines
+  /** Islands stay outside the buoy ropes, including on the large course. */
+  private buildShore(arena: ArenaMap, dynamicNodes: THREE.Object3D[]): void {
+    const { width: w, height: h } = arena;
+    const rand = mulberry32(1754);
+    const kit = new DetailKit();
+    const beach = this.trackMat(new THREE.MeshStandardMaterial({ map: this.assets.sand, roughness: .96, vertexColors: true }));
+    const palm = (x: number, y: number, z: number, size: number, yaw: number) => {
+      const trunk = this.assets.place(this.root, 'Trunk', x, y, z, size, yaw);
+      const tip = trunk.localToWorld(new THREE.Vector3(Math.cos(.4) * 46, 145, Math.sin(.4) * 46));
+      this.addPalmCrown(tip, rand() * 50, size * 1.14, dynamicNodes, rand() * 6);
+    };
     for (const side of [-1, 1]) {
-      const fx = side < 0 ? -155 : w + 155;
-      for (const fz of [h * 0.22, h * 0.78]) {
-        const raft = new THREE.Group();
-        raft.position.set(fx, 2, fz);
-        const rk = new DetailKit();
-        for (let k = 0; k < 9; k++) {
-          rk.add('wood', new RoundedBoxGeometry(72, 2.6, 7.2, 1, 0.5), trs(0, 5, -32 + k * 8), [0xd2a273, 0xc99566, 0xdcb083][k % 3]);
+      const X = (inset: number) => side < 0 ? -inset : w + inset;
+      for (const px of [316, 411]) {
+        palm(X(px), 14, -13 + rand() * 66, 1.18, rand() * 6);
+        this.assets.place(this.root, 'Reef', X(px), 6, -24, 1.87, rand() * 6);
+      }
+      for (let i = 0; i < 11; i++) {
+        this.assets.plant(X(310 + i * 26), 14, -80 - i * 15, 2 + .46 * Math.sin(i), i * 2.4);
+      }
+      const x = X(FLUME_X);
+      const z = FLUME_Z;
+      const color = side < 0 ? 0xff5522 : 0x00b6c9;
+      const flume = this.assets.place(this.root, 'Flume', x, 0, z, 1, 0, color);
+      flume.scale.x = -side;
+      addSlideTower(kit, X(266), 10, z - 96, { size: 58, height: 143, canopy: color, canopy2: 0xfffcec });
+
+      // A gently scalloped sand shelf with a darker band of wet intertidal sand.
+      const geo = this.trackGeo(new THREE.PlaneGeometry(850, h + 1500, 68, 168).rotateX(-Math.PI / 2));
+      const { position, uv } = geo.attributes;
+      const colors = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+      for (let i = 0; i < position.count; i++) {
+        const depth = position.getZ(i) + h * .5;
+        const inland = 425 + side * position.getX(i);
+        const edge = sandLine(depth, side);
+        const elevation = 21 * Math.tanh((inland - edge) * .022) - 2;
+        position.setY(i, elevation);
+        const dry = THREE.MathUtils.smoothstep(elevation, -1, 13);
+        const shelf = THREE.MathUtils.smoothstep(elevation, -21, 1);
+        colors.setXYZ(i, .02 + shelf * .46 + dry * .67, .26 + shelf * .18 + dry * .64, .31 + shelf * .07 + dry * .61);
+        uv.setXY(i, (X(inland) + 850) / (w + 1700) * 14, (h + 750 - depth) / (h + 1500) * 12);
+      }
+      geo.setAttribute('color', colors);
+      geo.computeVertexNormals();
+      const island = new THREE.Mesh(geo, beach);
+      island.position.set(X(425), 0, h * .5);
+      island.receiveShadow = true;
+      this.root.add(island);
+      for (let j = 0; j < 3; j++) {
+        const depth = h * (.3 + j * .28);
+        const px = X(185);
+        this.assets.place(this.root, 'Parasol', px, 18, depth, 1.4, j, j === 1 ? 0xffbe35 : color);
+        for (const dz of [-28, 28]) {
+          addLounger(kit, trs(px - side * 18, 18, depth + dz, 0, -side * 1.29, 0), { frame: 0xfdf3dd, cushion: 0xfff7ef, towel: color });
         }
-        for (const dx of [-30, 30]) for (const dz of [-30, 30]) rk.add('gloss', new THREE.CylinderGeometry(7, 7, 10, 14), trs(dx, -1, dz), 0x2f9fd8);
-        for (const dz of [-6, 6]) {
-          rk.add('metal', new THREE.TorusGeometry(6, 0.8, 6, 12, Math.PI), trs(side * -36, 6, dz, 0, Math.PI / 2, 0), 0xd6dde2);
+      }
+      for (const depth of [-92, h * .41, h * .69, h * .96]) {
+        const px = X(158 + rand() * 34);
+        this.assets.place(this.root, 'Reef', px, 6, depth, 1.55, rand() * 6);
+        palm(px, 16, depth, 1.18, side < 0 ? .63 : 2.94);
+        palm(px + side * 52, 13, depth + 56, .88, side < 0 ? -.8 : 4.6);
+        for (let i = 0; i < 6; i++) {
+          this.assets.plant(px + rand() * 100 * side, 12, depth + rand() * 156 - 78, 1.6, rand() * 6);
         }
-        addLifebuoy(rk, trs(10, 7.8, 8, Math.PI / 2, 0, 0), { radius: 9, tube: 3, band: side < 0 ? 0xea4e3d : 0x1ca8c4 });
-        this.flushKit(rk, raft);
-        this.root.add(raft);
-        dynamicNodes.push(raft);
-        this.bobbingBuoys.push({ group: raft, baseY: 2, phase: fz * 0.01 + side });
       }
     }
+    for (let x = -480; x <= w + 480; x += 44 + rand() * 53) {
+      this.assets.plant(x, x < -280 || x > w + 280 ? 14 : 24, -206 + rand() * 24, 1.23 + rand() * 1.47, rand() * 6);
+    }
+    this.flushKit(kit, this.root);
   }
 
   private addPalmCrown(top: THREE.Vector3, seed: number, size: number, dynamicNodes: THREE.Object3D[], phase: number): void {
-    const crown = new THREE.Group();
-    crown.position.copy(top);
-    const ck = new DetailKit();
-    buildPalmCrown(ck, seed, size);
-    this.flushKit(ck, crown);
-    this.root.add(crown);
+    const crown = this.assets.place(this.root, 'Crown', top.x, top.y, top.z, size, seed * 2.4);
     dynamicNodes.push(crown);
     this.palmTops.push({ group: crown, phase });
   }
@@ -1719,7 +1247,7 @@ export class WaterParkScene3D implements IArenaScene3D {
   private buildWaterfallTerrace(
     pool: WaterfallPoolZone,
     ramps: [RapidRampZone, RapidRampZone],
-    rockTex: THREE.CanvasTexture,
+    rockTex: THREE.Texture,
     dynamicNodes: THREE.Object3D[]
   ): void {
     const g = new THREE.Group();
@@ -1795,6 +1323,7 @@ export class WaterParkScene3D implements IArenaScene3D {
         flatTop: 0.55,
       });
       crest.push(top);
+      this.assets.plant(top.x, top.y - 7, top.z, .95 + (i % 3) * .22, i * 2.4);
       // Lower foot boulders in front of the ridge where it meets the ramps
       if (!onPool) {
         addRock(kit, 1000 + i, sx + (rand() - 0.5) * 20, 4, pool.y + 2 + rand() * 8, 16 + rand() * 8, 10 + rand() * 6, 14, rand() * 6, basalt, { detail: 4, jag: 0.35 });
@@ -1828,7 +1357,7 @@ export class WaterParkScene3D implements IArenaScene3D {
         flatTop: 0.5,
       });
       addRock(kit, 1320 + side, px + side * 18, (elev + 10) * 0.45, pz - 18, 22, (elev + 10) * 0.5, 18, rand() * 6, lime, { detail: 7, jag: 0.25, strata: 0.7 });
-      addShrub(kit, top.x, top.y - 4, top.z, 11, 1330 + side, 0x3f8a3a);
+      this.assets.plant(top.x, top.y - 7, top.z, 1.08, side);
       for (let b = 0; b < 3; b++) {
         addCoral(kit, px + side * (18 + b * 6), -4, pz + 26 - b * 6, 12, 1340 + b + side, b % 2 === 0 ? 0xff6b81 : 0x2ec4b6);
       }
@@ -1858,12 +1387,13 @@ export class WaterParkScene3D implements IArenaScene3D {
     this.flushKit(palmKit, g);
 
     // 4. Upper pool surface
-    const upperPoolMat = this.trackMat(createUpperPoolWaterMaterial(pool));
+    const upperPoolMat = this.trackMat(createUpperPoolWaterMaterial(pool, this.assets));
     this.animatedShaders.push(upperPoolMat);
-    const upperWaterGeo = this.trackGeo(new THREE.PlaneGeometry(pool.w + 6, pool.h + 10, 36, 18));
+    const upperWaterGeo = this.trackGeo(new THREE.PlaneGeometry(pool.w + 6, pool.h + 4, 54, 26));
     upperWaterGeo.rotateX(-Math.PI / 2);
     const upperWaterMesh = new THREE.Mesh(upperWaterGeo, upperPoolMat);
-    upperWaterMesh.position.set(cx, elev, cz + 2);
+    upperWaterMesh.position.set(cx, elev, cz);
+    upperWaterMesh.receiveShadow = true;
     upperWaterMesh.renderOrder = 3;
     g.add(upperWaterMesh);
     dynamicNodes.push(upperWaterMesh);
@@ -1877,33 +1407,81 @@ export class WaterParkScene3D implements IArenaScene3D {
         const localY = posAttr.getY(i);
         const u = 1 - (localY + hSpan * 0.5) / hSpan;
         const bulgeZ = zOutOffset + Math.sin(u * Math.PI * 0.52) * 46 + u * u * 14;
-        posAttr.setY(i, elev - u * u * (elev + 5) - u * 3.0);
+        posAttr.setY(i, elev - 2.7 - u * u * (elev + 5));
         posAttr.setZ(i, bulgeZ);
       }
       geo.computeVertexNormals();
       return this.trackGeo(geo);
     };
-    const innerFallMat = this.trackMat(createWaterfallCurtainMaterial(false));
+    const innerFallMat = this.trackMat(createWaterfallCurtainMaterial(false, this.assets));
     this.animatedShaders.push(innerFallMat);
     const innerFall = new THREE.Mesh(buildFallGeo(0, 10), innerFallMat);
-    innerFall.position.set(cx, 0, pool.dropEdgeY + 2);
+    innerFall.position.set(cx, 0, pool.dropEdgeY);
+    innerFall.receiveShadow = true;
     innerFall.renderOrder = 4;
     g.add(innerFall);
     dynamicNodes.push(innerFall);
-    const outerVeilMat = this.trackMat(createWaterfallCurtainMaterial(true));
+    const outerVeilMat = this.trackMat(createWaterfallCurtainMaterial(true, this.assets));
     this.animatedShaders.push(outerVeilMat);
     const outerVeil = new THREE.Mesh(buildFallGeo(7.0, 12), outerVeilMat);
     outerVeil.position.set(cx, 0, pool.dropEdgeY + 2);
+    outerVeil.receiveShadow = true;
     outerVeil.renderOrder = 5;
     g.add(outerVeil);
     dynamicNodes.push(outerVeil);
 
-    // 6. Mist plumes
-    const mistMat = this.trackMat(createWaterfallMistMaterial());
+    // Spray thrown forward from the impact line, with a range of launch angles.
+    const dropCount = Math.ceil(pool.w * 2.4);
+    const drops = this.trackGeo(new THREE.BufferGeometry());
+    const start = new THREE.BufferAttribute(new Float32Array(dropCount * 3), 3);
+    const speed = new THREE.BufferAttribute(new Float32Array(dropCount * 3), 3);
+    for (let i = 0; i < dropCount; i++) {
+      start.setXYZ(i, (rand() - .5) * pool.w, rand() * 3, rand() * 17);
+      speed.setXYZ(i, (rand() - .5) * 105, 48 + rand() * 148, 15 + rand() * 115);
+    }
+    drops.setAttribute('position', start);
+    drops.setAttribute('velocity', speed);
+    const spray = this.trackMat(new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        attribute vec3 velocity;
+        varying float opacity;
+        void main() {
+          float duration = velocity.y / 310.0;
+          float phase = fract(uTime / duration + position.z);
+          float t = phase * duration;
+          vec3 p = position + velocity * t;
+          p.y -= 310.0 * t * t;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+          gl_PointSize = clamp(3600.0 / gl_Position.w, 1.0, 4.0);
+          opacity = .68 * sin(phase * 3.14159);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying float opacity;
+        void main() {
+          float d = length(gl_PointCoord - .5);
+          gl_FragColor = vec4(1.4, 1.61, 1.64, opacity * (1.0 - smoothstep(.12, .5, d)));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+    }));
+    this.animatedShaders.push(spray);
+    const sprayMesh = new THREE.Points(drops, spray);
+    sprayMesh.position.set(cx, 0, pool.dropEdgeY + 54);
+    sprayMesh.renderOrder = 8;
+    g.add(sprayMesh);
+
+    // The mist planes sit in front of the fall and feather into the impact foam.
+    const mistMat = this.trackMat(createWaterfallMistMaterial(this.assets.ripples));
     this.animatedShaders.push(mistMat);
     for (let layer = 0; layer < 2; layer++) {
-      const mistPlane = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(pool.w + 54, 52 + layer * 14)), mistMat);
-      mistPlane.position.set(cx, 18 + layer * 6, pool.dropEdgeY + 50 + layer * 12);
+      const mistPlane = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(pool.w + 54, 68 + layer * 22)), mistMat);
+      mistPlane.position.set(cx, 12 + layer * 6, pool.dropEdgeY + 74 + layer * 12);
       mistPlane.rotation.x = -0.56 - layer * 0.2;
       mistPlane.renderOrder = 6 + layer;
       g.add(mistPlane);
@@ -1915,7 +1493,7 @@ export class WaterParkScene3D implements IArenaScene3D {
    * Uphill rapid flume: sculpted riverbed, a smooth sloped basalt foundation (kept below the bed so
    * nothing pokes through the translucent water), terraced canyon banks and hydro-entry lantern posts.
    */
-  private buildRapidRamp(ramp: RapidRampZone, rockTex: THREE.CanvasTexture, dynamicNodes: THREE.Object3D[]): void {
+  private buildRapidRamp(ramp: RapidRampZone, rockTex: THREE.Texture, dynamicNodes: THREE.Object3D[]): void {
     const g = new THREE.Group();
     this.root.add(g);
 
@@ -1967,10 +1545,11 @@ export class WaterParkScene3D implements IArenaScene3D {
     foundation.receiveShadow = true;
     g.add(foundation);
 
-    const rapidMat = this.trackMat(createUpwardRapidMaterial(ramp));
+    const rapidMat = this.trackMat(createUpwardRapidMaterial(ramp, this.assets));
     this.animatedShaders.push(rapidMat);
     const waterMesh = new THREE.Mesh(buildCurveSurface(0.6, 14, 44, 16), rapidMat);
     waterMesh.position.set(cx, 0, cz);
+    waterMesh.receiveShadow = true;
     waterMesh.renderOrder = 3;
     g.add(waterMesh);
     dynamicNodes.push(waterMesh);
@@ -1996,6 +1575,7 @@ export class WaterParkScene3D implements IArenaScene3D {
           flatTop: 0.45,
         });
         addRock(kit, 1700 + i * 2 + (railSide > 0 ? 1 : 0) + (ramp.side === 'left' ? 0 : 100), sx + (rand() - 0.5) * 10, 1.5, rzBase + railSide * 11, radX * 0.6, 7 + rand() * 4, 10, rand() * 6, basalt, { detail: 4, jag: 0.35 });
+        if (i % 2 === 0) this.assets.plant(top.x, top.y - 7, top.z, .75, i);
         if (rand() > 0.45) addGrassTuft(kit, top.x, top.y - 3, top.z, 8 + rand() * 4, 1900 + i * 2 + (railSide > 0 ? 1 : 0), 0x7aa84a);
       }
     }
@@ -2070,7 +1650,7 @@ export class WaterParkScene3D implements IArenaScene3D {
   }
 
   public update(time: number, engine?: GameEngine): void {
-    this.waterMat.uniforms.uTime.value = time;
+    if (this.waterMat) this.waterMat.uniforms.uTime.value = time;
 
     // Gentle wave bobbing on corner buoys, channel bell buoys & side resort rafts
     for (const b of this.bobbingBuoys) {
@@ -2123,11 +1703,14 @@ export class WaterParkScene3D implements IArenaScene3D {
       sh.uniforms.uTime.value = time;
     }
 
+    this.assets.update(time);
     this.occlusionFader.update(engine);
   }
 
   public dispose(): void {
     this.occlusionFader.dispose();
+    this.sunLight.dispose();
+    this.assets.dispose();
     for (const d of this.disposables) {
       d.dispose();
     }

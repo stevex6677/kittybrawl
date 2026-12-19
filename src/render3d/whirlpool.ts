@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import type { SceneState } from './prefs';
+import { WaterParkAssets } from './waterparkAssets';
+import { addResortLighting, shadowVertex, waterOptics, waterUniforms } from './waterOptics';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
@@ -21,14 +24,11 @@ import {
   addLounger,
   addMarkerBuoy,
   addPalmTrunk,
-  addParasol,
   addPier,
   addRopeCoil,
   addSeagull,
-  addShrub,
   addSlideTower,
   addWaterSlide,
-  buildPalmCrown,
   createDetailMaterials,
   DetailKit,
   LIMESTONE,
@@ -44,46 +44,34 @@ import {
 // Procedural Textures for Sunlit Mediterranean Crystal Whirlpool Water Park
 // -----------------------------------------------------------------------------
 
-function makeDockPlankTexture(): THREE.CanvasTexture {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const g = c.getContext('2d')!;
-  const rand = mulberry32(819);
+// Scalloped edge of the limestone pool deck, outside the buoy ropes.
+function copingOffset(z: number) {
+  return 64 + 19 * Math.cos(z * .012) + 9 * Math.sin(z * .005);
+}
 
-  g.fillStyle = '#d4a36a';
-  g.fillRect(0, 0, S, S);
-
-  const planks = 8;
-  const ph = S / planks;
-  const shades = ['#d9ab72', '#cfa066', '#dfb37c', '#c8975d'];
-  for (let i = 0; i < planks; i++) {
-    const y = i * ph;
-    g.fillStyle = shades[i % shades.length];
-    g.fillRect(0, y, S, ph);
-
-    for (let k = 0; k < 24; k++) {
-      const gy = y + rand() * ph;
-      g.strokeStyle = k % 3 === 0 ? 'rgba(255,246,226,0.2)' : 'rgba(104,62,24,0.12)';
-      g.lineWidth = 1 + rand() * 1.6;
-      g.beginPath();
-      g.moveTo(0, gy);
-      g.bezierCurveTo(S * 0.35, gy + (rand() - 0.5) * 5, S * 0.65, gy + (rand() - 0.5) * 5, S, gy);
-      g.stroke();
+// A repeating, staggered bond. The joints modulate indirect light on the
+// scanned limestone without adding geometry to either terrace.
+function terraceJoints() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const g = canvas.getContext('2d')!;
+  const random = mulberry32(116);
+  g.fillStyle = '#494949';
+  g.fillRect(0, 0, 512, 512);
+  for (let j = 0; j < 4; j++) {
+    for (let i = -1; i < 2; i++) {
+      const x = 256 * i + (j % 2) * 128, y = 128 * j;
+      g.fillStyle = '#ffffff';
+      g.fillRect(x + 1, y + 1, 254, 126);
+      const v = Math.floor(220 + random() * 34);
+      g.fillStyle = `rgb(${v}, ${v}, ${v})`;
+      g.fillRect(x + 1, y + 1, 252, 124);
     }
-
-    g.fillStyle = 'rgba(84,48,18,0.42)';
-    g.fillRect(0, y + ph - 3, S, 3);
-    g.fillStyle = 'rgba(255,248,230,0.28)';
-    g.fillRect(0, y, S, 2);
   }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  return tex;
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 4;
+  return map;
 }
 
 function makeMosaicPoolFloorTexture(arena: ArenaMap, wh: WhirlpoolConfig): THREE.CanvasTexture {
@@ -242,7 +230,7 @@ function makeDuckWakeTexture(): THREE.CanvasTexture {
 // Custom Sculpted 3D Funnel Water Shader (Silky Spirals, Caustics & Live Duck Foam!)
 // -----------------------------------------------------------------------------
 
-function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THREE.ShaderMaterial {
+function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig, assets: WaterParkAssets): THREE.ShaderMaterial {
   const wp = arena.waterpark!;
   const leftDock = wp.docks[0];
   const rightDock = wp.docks[1];
@@ -258,9 +246,10 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
 
   return new THREE.ShaderMaterial({
     transparent: true,
-    depthWrite: false,
+    depthWrite: true,
+    lights: true,
     uniforms: {
-      uTime: { value: 0 },
+      ...waterUniforms(assets),
       uSwirlPhase: { value: 0 },
       uFlowSigned: { value: 1 },
       uFlowStrength: { value: 1 },
@@ -277,6 +266,8 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
       uAccentColor: { value: new THREE.Color(0x38ecff) },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <shadowmap_pars_vertex>
       uniform float uTime;
       uniform float uSwirlPhase;
       uniform float uFlowStrength;
@@ -288,17 +279,17 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
 
       varying vec3 vWorldPos;
       varying float vFunnelU;
-      varying float vRadialDist;
-      varying float vWave;
+      varying float vEdge;
       varying vec3 vNormalEst;
 
+      attribute float edgeDistance;
       float funnelHeight(vec2 xz) {
         float r = length(xz - uCenter);
         float outerR = uRadii.x;
         float u = clamp(1.0 - r / max(1.0, outerR), 0.0, 1.0);
         float depth = -uFunnelDepth * uDepthScale * pow(u, 2.25);
         // Subtle live spiral water ridges hugging the funnel wall!
-        float ang = atan(xz.y - uCenter.y, xz.x - uCenter.x);
+        float ang = atan(xz.y - uCenter.y, xz.x - uCenter.x + .0001);
         float spiralRipple = sin(ang * 5.0 - uSwirlPhase * 4.6 + r * 0.036) * 2.2 * sin(u * 3.14159) * (0.35 + 0.65 * uFlowStrength);
         float outerWave = (sin(xz.x * 0.015 + uTime * 1.55) + cos(xz.y * 0.017 - uTime * 1.25)) * 1.45 * (1.0 - u * 0.7);
         // Dramatic central surge lift when geyser erupts!
@@ -316,14 +307,13 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
 
         wp.y = h0;
         vWorldPos = wp.xyz;
-        vRadialDist = length(wp.xz - uCenter);
-        vFunnelU = clamp(1.0 - vRadialDist / max(1.0, uRadii.x), 0.0, 1.0);
-        vWave = sin(wp.x * 0.02 + uTime * 1.7) * cos(wp.z * 0.022 - uTime * 1.4);
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        vFunnelU = clamp(1.0 - length(wp.xz - uCenter) / max(1.0, uRadii.x), 0.0, 1.0);
+        vEdge = edgeDistance;
+        ${shadowVertex}
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
+      ${waterOptics}
       uniform float uSwirlPhase;
       uniform float uFlowSigned;
       uniform float uFlowStrength;
@@ -339,25 +329,12 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
 
       varying vec3 vWorldPos;
       varying float vFunnelU;
-      varying float vRadialDist;
-      varying float vWave;
+      varying float vEdge;
       varying vec3 vNormalEst;
 
-      float hash21(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-      }
-
-      float noise2(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        float a = hash21(i);
-        float b = hash21(i + vec2(1.0, 0.0));
-        float c = hash21(i + vec2(0.0, 1.0));
-        float d = hash21(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      mat2 spin(float a) {
+        float c = cos(a), s = sin(a);
+        return mat2(c, s, -s, c);
       }
 
       float sdBox(vec2 p, vec4 b) {
@@ -370,108 +347,81 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
       void main() {
         vec2 p = vWorldPos.xz;
         vec2 rel = p - uCenter;
-        float r = max(0.001, vRadialDist);
-        float ang = atan(rel.y, rel.x);
-        float outerR = uRadii.x;
-        float midR = uRadii.y;
-        float innerR = uRadii.z;
-        float eyeR = uRadii.w;
+        float r = max(.001, length(rel));
+        float outerR = uRadii.x, midR = uRadii.y, innerR = uRadii.z, eyeR = uRadii.w;
+        float ang = atan(rel.y, rel.x + .0001);
+        float basin = 1.0 - smoothstep(midR, outerR + 30., r);
+        float eye = 1.0 - smoothstep(eyeR * .74, eyeR, r);
+        float slope = 1. - smoothstep(eyeR * .65, innerR * 1.18, r);
+        float logR = log(max(r, eyeR * .25) / eyeR);
 
-        // 1. Rich Sunlit Mediterranean Crystal Turquoise -> Deep Sapphire Funnel Palette
-        vec3 shallowAqua = vec3(0.0, 0.64, 0.80);
-        vec3 midTurquoise = vec3(0.0, 0.47, 0.77);
-        vec3 deepSapphire = vec3(0.015, 0.26, 0.55);
-        vec3 abyssBlue = vec3(0.012, 0.13, 0.30);
+        // Unwind a logarithmic spiral into a rotating texture domain. Use
+        // Cartesian coordinates across the atan seam. Integrated phase keeps
+        // the crests in place as the engine slows down and reverses.
+        float handedness = sign(uFlowSigned);
+        float turn = 1.65 * logR * handedness - uSwirlPhase * .55;
+        vec2 flowUV = spin(turn) * rel;
+        vec4 wash = waves(p);
+        vec4 eddy = waves(flowUV);
+        vec2 slopes = mix(wash.xy, spin(-turn) * eddy.xy, basin * uFlowStrength);
+        float grain = mix(wash.a, eddy.a, basin * uFlowStrength);
+        float streaks = texture2D(uRipple, flowUV * .00132).a;
+        float swell = texture2D(uRipple, flowUV * .00042).a;
+        float phase = ang + turn + .24 * (streaks - .5) + .11 * (eddy.g + eddy.r)
+          + .26 * (swell - .5) + .071 * sin(logR * 6. + ang * 2. - uSwirlPhase * 1.1);
+        float ridges = sin(phase * 4. + .55 * sin(phase * 3. + logR * 4.));
+        float ribbon = smoothstep(.28, 1., ridges);
+        float lace = smoothstep(.45, .96, sin(phase * 11. - logR * 4. * handedness + grain * 1.9));
+        float surf = smoothstep(eyeR * .64, eyeR * 1.12, r) * (1. - smoothstep(midR * .74, outerR, r));
+        float churn = surf * uFlowStrength;
+        vec2 radial = rel / r;
+        vec3 N = normalize(vNormalEst + vec3(slopes.x, 0., slopes.y) * (1. + .34 * churn)
+          + vec3(radial.x, 0., radial.y) * churn * (.073 * ridges + .041 * lace));
 
-        vec3 col = mix(shallowAqua, midTurquoise, smoothstep(0.0, 0.48, vFunnelU));
-        col = mix(col, deepSapphire, smoothstep(0.38, 0.82, vFunnelU));
-        col = mix(col, abyssBlue, smoothstep(0.76, 1.0, vFunnelU));
-
-        // 2. Animated Sunlit Caustics dancing across the outer & mid resort pool
-        vec2 cUv1 = p * 0.017 + vec2(uTime * 0.24, -uTime * 0.19);
-        vec2 cUv2 = p * 0.023 + vec2(-uTime * 0.20, uTime * 0.23);
-        float n1 = noise2(cUv1);
-        float n2 = noise2(cUv2);
-        float caustic = pow(clamp(1.0 - abs(n1 - n2) * 2.15, 0.0, 1.0), 3.4);
-        col += vec3(0.30, 0.95, 1.0) * caustic * (0.21 - 0.12 * vFunnelU);
-
-        // 3. Silky Multi-Arm Galaxy-Like Spiral Foam Ribbons (driven by integrated uSwirlPhase -> zero jump on reversal!)
-        float logR = log(max(r, 24.0) / max(eyeR, 24.0));
-        float spiralMask = smoothstep(outerR + 30.0, outerR * 0.86, r) * smoothstep(eyeR * 0.28, eyeR * 0.95, r);
-        float twistSign = uFlowSigned >= 0.0 ? 1.0 : -1.0;
-
-        // Primary graceful sweeping foam arms
-        float armPhase1 = ang * 4.0 - uSwirlPhase * 3.1 - logR * 5.2 * twistSign;
-        float arm1 = pow(max(0.0, sin(armPhase1)), 7.0);
-        // Fine secondary silky foam filaments
-        float armPhase2 = ang * 7.0 - uSwirlPhase * 4.8 - logR * 7.8 * twistSign;
-        float arm2 = pow(max(0.0, sin(armPhase2 + n1 * 1.4)), 9.0);
-        // Organic foam breakup
-        float foamTex = 0.55 + 0.45 * noise2(vec2(ang * 4.0 - uSwirlPhase * 2.0, r * 0.04));
-        float swirlFoam = (arm1 * 0.52 + arm2 * 0.34) * foamTex * spiralMask * (0.36 + 0.64 * uFlowStrength);
-
-        // 4. Crisp Translucent Directional Current Arcs in the Mid-Ring (readable CW/CCW & Reversal cue!)
-        float midBand = exp(-pow((r - midR) / 92.0, 2.0));
-        float flowStream = pow(max(0.0, sin(ang * 8.0 - uSwirlPhase * 5.4 + sin(r * 0.03) * 0.8)), 10.0);
-        float flowLine = flowStream * midBand * (0.28 + 0.55 * uFlowStrength);
-        col = mix(col, mix(vec3(0.84, 0.98, 1.0), uAccentColor, 0.42), clamp(flowLine * 0.65, 0.0, 0.62));
-
-        // 5. Glowing Vortex Eye Throat Collar & Underwater LED Glow Bleed
-        float eyeRing = exp(-pow((r - eyeR * 1.04) / 22.0, 2.0));
-        float eyeCore = smoothstep(eyeR * 1.15, eyeR * 0.2, r);
-        float warnPulse = 0.6 + 0.4 * sin(uTime * 11.0);
-        col += uAccentColor * (eyeRing * 0.48 + eyeCore * 0.22) * (1.0 + uWarning * 0.55 * warnPulse + uGeyser * 1.4);
-
-        // Frothy swirling white vortex throat foam
-        float throatFoam = exp(-pow((r - eyeR * 1.06) / 18.0, 2.0)) * (0.52 + 0.48 * sin(ang * 6.0 - uSwirlPhase * 7.2 + n2 * 2.0));
-        throatFoam *= (0.35 + 0.65 * uFlowStrength) + uGeyser * 0.9;
-
-        // 6. Shoreline White Foam Collars around Docks, Corner Umbrella Islands & Orbiting Giant Rubber Ducks!
-        float dDock = min(sdBox(p, uLeftDock), sdBox(p, uRightDock));
-        float shoreFoam = smoothstep(22.0, 1.0, abs(dDock)) * (0.58 + 0.32 * sin(uTime * 3.0 + dDock * 0.42));
-
-        for (int i = 0; i < 6; i++) {
+        // The walls and deck are shallows. The curved sapphire bowl deepens
+        // towards the transparent window above the recessed intake.
+        float shore = min(vEdge, min(sdBox(p, uLeftDock), sdBox(p, uRightDock)));
+        for (int i = 0; i < 6; ++i) {
           vec4 o = uObstacles[i];
-          if (o.w < 0.5) continue;
-          float dObs = length(p - o.xy) - o.z;
-          shoreFoam = max(shoreFoam, smoothstep(22.0, 0.0, abs(dObs)) * (0.62 + 0.28 * sin(uTime * 3.3 - dObs * 0.45)));
+          if (o.w > .5) shore = min(shore, length(p - o.xy) - o.z);
         }
-
-        for (int i = 0; i < 4; i++) {
-          vec4 dk = uDucks[i];
-          if (dk.w < 0.5) continue;
-          float dDuck = length(p - dk.xy) - dk.z;
-          float duckRing = smoothstep(26.0, 0.0, abs(dDuck)) * (0.68 + 0.28 * sin(uTime * 4.2 - dDuck * 0.55));
-          shoreFoam = max(shoreFoam, duckRing);
+        float wake = 0.;
+        for (int i = 0; i < 4; ++i) {
+          vec4 duck = uDucks[i];
+          if (duck.w < .5) continue;
+          vec2 offset = p - duck.xy;
+          float dist = length(offset) - duck.z * .91;
+          float curl = 1. - smoothstep(0., 24., abs(dist + (grain - .5) * 17.));
+          wake = max(wake, curl * (.54 + .27 * sin(dist * .48 - uTime * 4. + 6. * grain)));
         }
+        float shallow = 1. - smoothstep(-6., 147., shore + 23. * (wash.a - .5));
+        vec3 col = mix(vec3(.003, .284, .41), vec3(.001, .10, .265), smoothstep(.0, .46, vFunnelU));
+        col = mix(col, vec3(.002, .022, .082), slope);
+        col = mix(col, vec3(.046, .56, .53), shallow * .83);
+        col *= .78 + wash.b * (.67 + .3 * shallow) + .28 * (texture2D(uRipple, p / 2620.).a - .5);
+        col *= .55 + .45 * smoothstep(-3., 18., shore);
+        col += vec3(.002, .135, .185) * churn * (ribbon + .34 * lace);
 
-        // 7. Sun Specular Fresnel Highlights on the Curved Funnel Slope!
-        vec3 N = normalize(vNormalEst);
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        vec3 L = normalize(vec3(-0.35, 0.85, 0.42));
-        vec3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), 64.0) * 0.85;
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-        col += vec3(0.45, 0.92, 1.0) * fresnel * (0.10 + 0.16 * vFunnelU);
-        col += vec3(1.0, 0.99, 0.92) * spec;
-
-        // Composite crisp luminous foam
-        float totalFoam = clamp(swirlFoam + throatFoam * 0.88 + shoreFoam * 0.92, 0.0, 1.0);
-        col = mix(col, vec3(0.95, 0.995, 1.0), totalFoam);
-
-        // Translucent outer pool showing mosaic tiles underneath, richer crystal depth down the funnel
-        float alpha = mix(0.83, 0.93, smoothstep(0.1, 0.85, vFunnelU));
-        alpha = max(alpha, totalFoam * 0.95);
-        // Subtle window in the very center throat so the glowing underwater turbine shines right through!
-        alpha = mix(alpha, 0.68, smoothstep(eyeR * 0.85, eyeR * 0.15, r) * (1.0 - uGeyser * 0.6));
-
-        // Gentle saturation lift so the turquoise stays jewel-like after filmic tone mapping
-        col = max(mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 1.3), 0.0);
-
-        // Colours above are authored in display (sRGB) space: convert to linear and let three
-        // re-encode for the active target, so the direct (Low/Med) and post-FX (High) paths match
-        // instead of the composer double-brightening the water into a washed-out haze.
-        gl_FragColor = sRGBTransferEOTF(vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 0.98)));
+        // Bright filaments race down the four broad spiral arms. The eye
+        // retains an illuminated collar even during the calm warning phase.
+        float filaments = smoothstep(.5, .94, streaks * .58 + eddy.a * .45 + eddy.b * .19 + swell * .25);
+        float foam = churn * (.72 + .28 * slope) *
+          ((.055 + .74 * filaments) * pow(ribbon, 3.65) + .22 * lace * filaments);
+        float crest = 1. - smoothstep(1., 17., abs(shore + 14. * (grain - .5)));
+        foam = max(foam, max(.78 * crest, wake) * smoothstep(.21, .83, grain + wash.b * .23));
+        float throat = abs(r - eyeR * 1.03);
+        float cascade = 1. - smoothstep(.0, eyeR * .39, throat + (grain - .5) * 47.);
+        foam += cascade * (.16 + .74 * filaments) * (uFlowStrength + uGeyser);
+        col = lightWater(col, vWorldPos, N, clamp(foam, .0, .95));
+        float pulse = .67 + .33 * sin(uTime * 10.5);
+        float collar = 1. - smoothstep(1., 29., abs(throat + 19. * (grain - .5)));
+        float midBand = 1. - smoothstep(.0, 52., abs(r - midR + 26. * (grain - .5)));
+        float stream = pow(max(.0, sin(ang * 8. - uSwirlPhase * 5.4 + 1.8 * grain)), 8.);
+        col += uAccentColor * (.15 * collar + .12 * midBand * stream * uFlowStrength
+          + uWarning * pulse * (.95 * collar + .32 * midBand * (.28 + grain + .7 * stream))
+          + uGeyser * (.67 * eye + .42 * cascade));
+        float alpha = mix(.78, .95, basin) - .38 * eye + .17 * foam + .26 * uGeyser * eye;
+        gl_FragColor = vec4(col, clamp(alpha, .38, .99));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -479,7 +429,7 @@ function createWhirlpoolWaterMaterial(arena: ArenaMap, wh: WhirlpoolConfig): THR
   });
 }
 
-function createGeyserColumnMaterial(): THREE.ShaderMaterial {
+function createGeyserColumnMaterial(assets: WaterParkAssets): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -487,45 +437,42 @@ function createGeyserColumnMaterial(): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 0 },
       uIntensity: { value: 0 },
+      uRipple: { value: assets.ripples },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
-      uniform float uIntensity;
       varying vec2 vUv;
       void main() {
         vUv = uv;
         vec3 pos = position;
-        float flare = 1.0 + pow(uv.y, 1.8) * 0.55 + sin(uv.y * 14.0 - uTime * 18.0) * 0.08;
-        pos.x *= flare;
-        pos.z *= flare;
+        float a = uv.x * 6.283185;
+        float t = uv.y;
+        float flutes = sin(a * 7. - t * 3. + uTime * 4.) + .65 * sin(a * 13. + t * 7. - uTime * 7.);
+        pos.xz *= 1. + t * t * 1.14 + flutes * (.088 + t * .15);
+        pos.y += 34. * t * t * flutes;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uIntensity;
+      uniform sampler2D uRipple;
       varying vec2 vUv;
       void main() {
-        float streak1 = sin(vUv.x * 37.699 + sin(vUv.y * 6.0 - uTime * 14.0)) * 0.5 + 0.5;
-        float streak2 = sin(vUv.x * 62.83 - uTime * 6.0 + vUv.y * 12.0) * 0.5 + 0.5;
-        float foam = smoothstep(0.32, 0.9, streak1 * 0.65 + streak2 * 0.45);
-        vec3 baseCol = mix(vec3(0.26, 0.88, 1.0), vec3(0.96, 0.995, 1.0), foam * 0.78 + vUv.y * 0.35);
-        // Subtle pastel iridescent shimmer near the upper mist crown
-        vec3 prism = 0.5 + 0.5 * cos(vec3(0.0, 2.09, 4.18) + vUv.x * 6.283 + uTime * 3.0);
-        baseCol = mix(baseCol, mix(vec3(1.0), prism, 0.32), smoothstep(0.55, 0.95, vUv.y) * 0.35);
-        float edgeFade = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.68, vUv.y);
-        float alpha = edgeFade * (0.58 + 0.38 * foam) * uIntensity;
-        gl_FragColor = sRGBTransferEOTF(vec4(clamp(baseCol, 0.0, 1.0), clamp(alpha, 0.0, 0.95)));
+        vec2 uv = vec2(vUv.x, vUv.y * .17 - uTime * .36);
+        vec4 spray = texture2D(uRipple, uv);
+        vec4 drops = texture2D(uRipple, uv * vec2(2., 3.4) + spray.rg * .018);
+        float density = .48 * spray.a + .52 * drops.a + .21 * drops.b;
+        float crest = 1. - smoothstep(.51, 1., vUv.y + .42 * (.54 - spray.r));
+        float foam = smoothstep(.32, .78, density);
+        vec3 tint = mix(vec3(.048, .47, .55), vec3(1.5, 1.77, 1.79), foam);
+        gl_FragColor = vec4(tint, uIntensity * crest * (.23 + .68 * foam));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
     `,
   });
 }
-
-// -----------------------------------------------------------------------------
-// Handcrafted Giant Glossy Inflatable Rubber Duck Builder
-// -----------------------------------------------------------------------------
 
 interface DuckVisualSlot {
   root: THREE.Group;
@@ -540,6 +487,8 @@ function buildGiantRubberDuck(
   variant: 0 | 1 | 2 | 3,
   radius: number,
   wakeTex: THREE.CanvasTexture,
+  assets: WaterParkAssets,
+  trackTex: (t: THREE.Texture) => void,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
   trackMat: <T extends THREE.Material>(m: T) => T
 ): DuckVisualSlot {
@@ -550,29 +499,16 @@ function buildGiantRubberDuck(
   // Scale gracefully to match physical collision radius (~54 small / ~60 large)
   const s = radius / 54;
 
-  const yellowMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffd60a,
-      emissive: 0x3b2600,
-      emissiveIntensity: 0.12,
-      roughness: 0.17,
-      metalness: 0.04,
-    })
-  );
-  const wingYellowMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffc600,
-      roughness: 0.2,
-      metalness: 0.04,
-    })
-  );
-  const billMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xff6b2b,
-      roughness: 0.2,
-      metalness: 0.04,
-    })
-  );
+  const duck = assets.place(bodyPivot, 'Duck', 0, 0, 0, s);
+  if (!(duck instanceof THREE.Mesh)) throw new Error('Expected a single Blender duck mesh');
+  // Each bird flashes independently when it takes a hit.
+  const yellowMat = trackMat<THREE.MeshStandardMaterial>(duck.material.clone());
+  yellowMat.color.multiplyScalar(1.23);
+  yellowMat.roughness = .19;
+  yellowMat.envMapIntensity = 1.32;
+  yellowMat.emissive.setHex(0x3b2600);
+  yellowMat.emissiveIntensity = .12;
+  duck.material = yellowMat;
   const eyeMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x101828,
@@ -583,69 +519,6 @@ function buildGiantRubberDuck(
   const glossWhiteMat = trackMat(
     new THREE.MeshBasicMaterial({ color: 0xffffff })
   );
-
-  // Plump rounded inflatable duck torso (facing +X in local space)
-  const torso = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(1, 28, 22)), yellowMat);
-  torso.scale.set(50 * s, 35 * s, 43 * s);
-  torso.position.set(-2 * s, 21 * s, 0);
-  torso.castShadow = true;
-  torso.receiveShadow = true;
-  bodyPivot.add(torso);
-
-  // Smooth inflatable seam ring along the waterline belly
-  const bellyRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(42 * s, 5.2 * s, 10, 32)),
-    wingYellowMat
-  );
-  bellyRing.rotation.x = Math.PI / 2;
-  bellyRing.scale.set(1.14, 0.98, 1);
-  bellyRing.position.set(-2 * s, 7 * s, 0);
-  bodyPivot.add(bellyRing);
-
-  // Cute upturned tail tuft at stern (-X)
-  const tail = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(16 * s, 26 * s, 16)), yellowMat);
-  tail.position.set(-46 * s, 32 * s, 0);
-  tail.rotation.z = 0.72;
-  tail.scale.set(1, 1, 0.85);
-  tail.castShadow = true;
-  bodyPivot.add(tail);
-
-  // Sculpted cute inflatable side wings nestled snugly against the body
-  const wingGeo = trackGeo(new THREE.SphereGeometry(1, 18, 14));
-  for (const side of [-1, 1]) {
-    const wing = new THREE.Mesh(wingGeo, wingYellowMat);
-    wing.scale.set(27 * s, 14 * s, 10 * s);
-    wing.position.set(-5 * s, 26 * s, side * 37 * s);
-    wing.rotation.y = side * -0.18;
-    wing.rotation.z = 0.16;
-    wing.castShadow = true;
-    bodyPivot.add(wing);
-  }
-
-  // Smooth neck & chubby round head positioned toward the front (+X)
-  const neck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(18 * s, 23 * s, 22 * s, 20)), yellowMat);
-  neck.position.set(23 * s, 46 * s, 0);
-  neck.rotation.z = -0.14;
-  neck.castShadow = true;
-  bodyPivot.add(neck);
-
-  const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(24.5 * s, 24, 20)), yellowMat);
-  head.scale.set(1.04, 0.98, 1.0);
-  head.position.set(27 * s, 66 * s, 0);
-  head.castShadow = true;
-  bodyPivot.add(head);
-
-  // Adorable rounded double-lip coral-orange bill!
-  const upperBill = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(1, 18, 12)), billMat);
-  upperBill.scale.set(18 * s, 6.2 * s, 13.5 * s);
-  upperBill.position.set(50 * s, 63.5 * s, 0);
-  upperBill.rotation.z = -0.08;
-  upperBill.castShadow = true;
-  const lowerBill = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(1, 16, 10)), billMat);
-  lowerBill.scale.set(15 * s, 4.6 * s, 11.2 * s);
-  lowerBill.position.set(48.5 * s, 58.2 * s, 0);
-  lowerBill.rotation.z = 0.08;
-  bodyPivot.add(upperBill, lowerBill);
 
   // Expressive glossy black eyes with bright catchlight specular dots
   const eyeGeo = trackGeo(new THREE.SphereGeometry(4.2 * s, 12, 10));
@@ -695,13 +568,14 @@ function buildGiantRubberDuck(
   } else if (variant === 2) {
     // Coral-and-Cream Striped Inflatable Float Collar!
     const stripeTex = makeStripeTexture('#ff6b6b', '#fff9ed', 10);
+    trackTex(stripeTex);
     const collarMat = trackMat(
       new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.22, metalness: 0.02 })
     );
     const collar = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(23 * s, 6.2 * s, 12, 26)), collarMat);
     collar.rotation.x = Math.PI / 2;
     collar.rotation.y = 0.14;
-    collar.position.set(22 * s, 44 * s, 0);
+    collar.position.set(24 * s, 50 * s, 0);
     bodyPivot.add(collar);
   } else {
     // Tropical Coral-Pink Hibiscus Flower perched by the ear!
@@ -742,6 +616,7 @@ function buildGiantRubberDuck(
   const wakeRight = new THREE.Mesh(wakeGeo, wakeMat);
   wakeRight.position.set(-76 * s, 2.5, 24 * s);
   wakeRight.rotation.y = -0.24;
+  wakeLeft.renderOrder = wakeRight.renderOrder = 2;
   root.add(wakeLeft, wakeRight);
 
   return { root, bodyPivot, wakeLeft, wakeRight, wakeMat, yellowMat };
@@ -765,35 +640,32 @@ export class WhirlpoolScene3D implements IArenaScene3D {
   public readonly arena: ArenaMap;
   public readonly root = new THREE.Group();
   public readonly backgroundHex = '#22b8d4';
-  public readonly envIntensity = 0.7;
+  private readonly assets = new WaterParkAssets();
+  public loadState: SceneState = 'loading';
+  public readonly envIntensity = .32;
+  get environment() { return this.assets.environment; }
   public readonly ambientKind = 'sparkles' as const;
   public readonly ambientColorHex = '#ebfeff';
 
   private readonly wh: WhirlpoolConfig;
   private readonly sunLight: THREE.DirectionalLight;
-  private readonly waterMat: THREE.ShaderMaterial;
-  private readonly geyserMat: THREE.ShaderMaterial;
+  private waterMat!: THREE.ShaderMaterial;
+  private geyserMat!: THREE.ShaderMaterial;
   private readonly disposables: Array<{ dispose(): void }> = [];
   private readonly occlusionFader = new OcclusionFader();
 
   // Dynamic elements animated in update()
-  private readonly turbineBlades: THREE.Group;
-  private readonly ledRingMat: THREE.MeshStandardMaterial;
-  private readonly innerLedMat: THREE.MeshStandardMaterial;
-  private readonly geyserGroup: THREE.Group;
-  private readonly geyserCoreMesh: THREE.Mesh;
-  private readonly geyserOuterMesh: THREE.Mesh;
-  private readonly geyserCrownMesh: THREE.Mesh;
-  private readonly geyserMistMesh: THREE.Mesh;
-  private readonly geyserDrops: THREE.InstancedMesh;
-  private readonly geyserDropSeeds: Array<{ ang: number; rad: number; speed: number; phase: number; size: number }> = [];
+  private readonly turbineBlades = new THREE.Group();
+  private ledRingMat!: THREE.MeshStandardMaterial;
+  private innerLedMat!: THREE.MeshStandardMaterial;
+  private readonly geyserGroup = new THREE.Group();
   private readonly duckSlots = new Map<number, DuckVisualSlot>();
-  private readonly duckWakeTex: THREE.CanvasTexture;
+  private duckWakeTex!: THREE.CanvasTexture;
   private readonly flowBeacons: FlowBeaconSlot[] = [];
   private readonly bobbingProps: Array<{ group: THREE.Group; baseY: number; phase: number }> = [];
   private readonly laneFloats: { mesh: THREE.InstancedMesh; coords: Array<{ x: number; z: number; phase: number; vertical: boolean }> }[] = [];
   private readonly flagMeshes: Array<{ mesh: THREE.Mesh; phase: number; baseRotY: number }> = [];
-  private readonly palmTops: Array<{ group: THREE.Group; phase: number }> = [];
+  private readonly palmTops: Array<{ group: THREE.Object3D; phase: number }> = [];
   private readonly scratchObj = new THREE.Object3D();
   private readonly colorCyan = new THREE.Color(0x34e8ff);
   private readonly colorMint = new THREE.Color(0x2cf2b8);
@@ -810,29 +682,22 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     this.detail = createDetailMaterials({ woodSeed: 819 });
     this.disposables.push(...this.detail.disposables);
 
-    // --- 1. Luminous Sunlit Mediterranean Resort Lighting ---
-    const hemi = new THREE.HemisphereLight(0xdff8ff, 0x157899, 0.94);
-    this.root.add(hemi);
+    this.sunLight = addResortLighting(this.root, w, h);
+    this.assets.load('whirlpool').then(() => {
+      if (this.assets.disposed) return;
+      this.build(arena);
+      this.loadState = 'ready';
+    }).catch(error => {
+      if (this.assets.disposed) return;
+      this.loadState = 'failed';
+      console.error('Whirlpool Park loading failed', error);
+    });
+  }
 
-    this.sunLight = new THREE.DirectionalLight(0xfff7e2, 1.72);
-    this.sunLight.position.set(w * 0.24, 1220, h * 0.96);
-    this.sunLight.target.position.set(w * 0.5, -20, h * 0.48);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.bias = -0.00055;
-    this.sunLight.shadow.normalBias = 0.03;
-    const frustumHalf = Math.max(w, h) * 0.72;
-    this.sunLight.shadow.camera.left = -frustumHalf;
-    this.sunLight.shadow.camera.right = frustumHalf;
-    this.sunLight.shadow.camera.top = frustumHalf;
-    this.sunLight.shadow.camera.bottom = -frustumHalf;
-    this.sunLight.shadow.camera.near = 250;
-    this.sunLight.shadow.camera.far = 2700;
-    this.root.add(this.sunLight, this.sunLight.target);
-
-    const rimFill = new THREE.DirectionalLight(0x88f4ff, 0.52);
-    rimFill.position.set(w * 0.88, 460, -340);
-    this.root.add(rimFill);
-
+  private build(arena: ArenaMap): void {
+    const { width: w, height: h } = arena;
+    const wp = arena.waterpark!;
+    this.assets.applyMaterials(this.detail);
     const dynamicNodes: THREE.Object3D[] = [];
 
     // --- 2. Sculpted 3D Mosaic Pool Floor + Underwater Glowing Turbine Pit ---
@@ -842,6 +707,11 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     const floorGeo = this.trackGeo(new THREE.PlaneGeometry(floorW, floorH, 112, 88));
     floorGeo.rotateX(-Math.PI / 2);
     const fPos = floorGeo.attributes.position as THREE.BufferAttribute;
+    const pitY = -this.wh.funnelDepth - 23;
+    const eyeR = this.wh.eyeRadius;
+    poolFloorTex.wrapS = poolFloorTex.wrapT = THREE.RepeatWrapping;
+    poolFloorTex.repeat.set(floorW / w, floorH / h);
+    poolFloorTex.offset.set((1 - floorW / w) / 2, (1 - floorH / h) / 2);
     for (let i = 0; i < fPos.count; i++) {
       const lx = fPos.getX(i);
       const lz = fPos.getZ(i);
@@ -850,7 +720,9 @@ export class WhirlpoolScene3D implements IArenaScene3D {
       const r = Math.hypot(wx - this.wh.center.x, wz - this.wh.center.y);
       const u = Math.max(0, Math.min(1, 1 - r / Math.max(1, this.wh.outerRadius)));
       const pitDepth = -28 - (this.wh.funnelDepth + 24) * Math.pow(u, 2.0);
-      fPos.setY(i, pitDepth);
+      // Recess the full flange, including the outer bolts, below the water.
+      const transition = THREE.MathUtils.smoothstep(r / eyeR, 1.16, 1.46);
+      fPos.setY(i, THREE.MathUtils.lerp(pitY - 3, pitDepth, transition));
     }
     floorGeo.computeVertexNormals();
     const floorMat = this.trackMat(
@@ -866,29 +738,14 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     this.root.add(poolFloor);
 
     // Underwater Recessed Turbine Chamber & Color-Coded Status LED Rings
-    const pitY = -this.wh.funnelDepth - 22;
     const pitGroup = new THREE.Group();
     pitGroup.position.set(this.wh.center.x, pitY, this.wh.center.y);
     this.root.add(pitGroup);
-
-    const steelMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xb8d4e3, roughness: 0.25, metalness: 0.72 })
-    );
-    const darkChamberMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x052038, roughness: 0.5, metalness: 0.3 })
-    );
-    const chamberDisc = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(this.wh.eyeRadius * 1.12, this.wh.eyeRadius * 0.92, 16, 36)),
-      darkChamberMat
-    );
-    chamberDisc.position.y = -8;
-    const steelRim = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(this.wh.eyeRadius * 1.06, 6.5, 10, 42)),
-      steelMat
-    );
-    steelRim.rotation.x = Math.PI / 2;
-    steelRim.position.y = 2;
-    pitGroup.add(chamberDisc, steelRim);
+    this.assets.place(pitGroup, 'Intake', 0, 0, 0, eyeR / 100);
+    this.assets.place(this.turbineBlades, 'Rotor', 0, 0, 0, eyeR / 100);
+    pitGroup.add(this.turbineBlades);
+    pitGroup.traverse(obj => { obj.castShadow = false; });
+    dynamicNodes.push(this.turbineBlades);
 
     this.ledRingMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -907,166 +764,103 @@ export class WhirlpoolScene3D implements IArenaScene3D {
       })
     );
     const outerLed = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(this.wh.eyeRadius * 0.96, 4.8, 10, 40)),
+      this.trackGeo(new THREE.TorusGeometry(eyeR * .94, 3.4, 10, 72)),
       this.ledRingMat
     );
     outerLed.rotation.x = Math.PI / 2;
-    outerLed.position.y = 6;
+    outerLed.position.y = eyeR * .096;
     const innerLed = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(this.wh.eyeRadius * 0.42, 4.0, 10, 28)),
+      this.trackGeo(new THREE.TorusGeometry(eyeR * .24, 2.1, 10, 40)),
       this.innerLedMat
     );
     innerLed.rotation.x = Math.PI / 2;
-    innerLed.position.y = 7;
+    innerLed.position.y = eyeR * .122;
     pitGroup.add(outerLed, innerLed);
-
-    // Rotating brushed-steel hydro turbine rotor blades
-    this.turbineBlades = new THREE.Group();
-    this.turbineBlades.position.y = 4;
-    const hub = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(18, 22, 10, 18)), steelMat);
-    this.turbineBlades.add(hub);
-    const bladeGeo = this.trackGeo(new RoundedBoxGeometry(this.wh.eyeRadius * 0.72, 3.2, 14, 2, 1.2));
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const blade = new THREE.Mesh(bladeGeo, steelMat);
-      blade.position.set(Math.cos(a) * (this.wh.eyeRadius * 0.46), 0, Math.sin(a) * (this.wh.eyeRadius * 0.46));
-      blade.rotation.y = -a;
-      blade.rotation.x = 0.28;
-      this.turbineBlades.add(blade);
-    }
-    pitGroup.add(this.turbineBlades);
-    dynamicNodes.push(this.turbineBlades);
-
-    // Intake grille, bolted flange and guide vanes around the turbine throat
-    const pitKit = new DetailKit();
-    const eyeR = this.wh.eyeRadius;
-    for (let k = 0; k < 36; k++) {
-      const a = (k / 36) * Math.PI * 2;
-      pitKit.add('metal', new THREE.SphereGeometry(1.6, 6, 4), trs(Math.cos(a) * eyeR * 1.06, 6.5, Math.sin(a) * eyeR * 1.06), 0x8fa6b4);
-    }
-    for (let k = 0; k < 18; k++) {
-      const a = (k / 18) * Math.PI * 2;
-      pitKit.add('metal', new THREE.BoxGeometry(eyeR * 0.5, 2.2, 3), trs(Math.cos(a) * eyeR * 0.72, 9, Math.sin(a) * eyeR * 0.72, 0, -a, 0.35), 0xc3d6e1);
-    }
-    for (const rr of [0.55, 0.8]) {
-      pitKit.add('metal', new THREE.TorusGeometry(eyeR * rr, 1.6, 6, 48), trs(0, 10.5, 0, Math.PI / 2, 0, 0), 0xa9bfcc);
-    }
-    pitKit.add('metal', new THREE.TorusGeometry(eyeR * 1.2, 3.2, 8, 56), trs(0, 0, 0, Math.PI / 2, 0, 0), 0x6f8796);
-    this.flushKit(pitKit, pitGroup, { castShadow: false });
 
     // --- 3. Sculpted 3D Sunken Funnel Water Surface ---
     const waterGeo = this.trackGeo(new THREE.PlaneGeometry(floorW, floorH, 160, 124));
     waterGeo.rotateX(-Math.PI / 2);
-    this.waterMat = this.trackMat(createWhirlpoolWaterMaterial(arena, this.wh));
+    const pos = waterGeo.attributes.position;
+    const edge = new THREE.BufferAttribute(new Float32Array(pos.count), 1);
+    for (let i = 0; i < pos.count; i++) {
+      const z = pos.getZ(i) + h * .5;
+      edge.setX(i, Math.min(z + 50, w * .5 + copingOffset(z) - Math.abs(pos.getX(i))));
+    }
+    waterGeo.setAttribute('edgeDistance', edge);
+    this.waterMat = this.trackMat(createWhirlpoolWaterMaterial(arena, this.wh, this.assets));
     const waterMesh = new THREE.Mesh(waterGeo, this.waterMat);
     waterMesh.position.set(w * 0.5, 0, h * 0.5);
+    waterMesh.receiveShadow = true;
     waterMesh.renderOrder = 1;
     this.root.add(waterMesh);
     dynamicNodes.push(waterMesh);
 
-    // --- 4. Central Crystal Geyser Eruption Column & Iridescent Mist Crown ---
-    const eyeScale = this.wh.eyeRadius / 96;
-    this.geyserGroup = new THREE.Group();
-    this.geyserGroup.position.set(this.wh.center.x, -this.wh.funnelDepth * 0.8, this.wh.center.y);
+    // Air entrained in the eruption forms a dense core and a ragged outer sheet.
+    this.geyserGroup.position.set(this.wh.center.x, pitY, this.wh.center.y);
     this.geyserGroup.visible = false;
     this.root.add(this.geyserGroup);
     dynamicNodes.push(this.geyserGroup);
-
-    this.geyserMat = this.trackMat(createGeyserColumnMaterial());
-    const outerColGeo = this.trackGeo(new THREE.CylinderGeometry(52 * eyeScale, 32 * eyeScale, 300, 28, 20, true));
-    outerColGeo.translate(0, 150, 0);
-    this.geyserOuterMesh = new THREE.Mesh(outerColGeo, this.geyserMat);
-    this.geyserOuterMesh.renderOrder = 4;
-
-    const coreColGeo = this.trackGeo(new THREE.CylinderGeometry(28 * eyeScale, 16 * eyeScale, 290, 20, 12, true));
-    coreColGeo.translate(0, 145, 0);
-    const coreMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0xf4feff,
-        transparent: true,
-        opacity: 0.72,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
-    );
-    this.geyserCoreMesh = new THREE.Mesh(coreColGeo, coreMat);
-    this.geyserCoreMesh.renderOrder = 4;
-
-    const crownGeo = this.trackGeo(new THREE.TorusGeometry(62 * eyeScale, 15 * eyeScale, 12, 32));
-    crownGeo.rotateX(Math.PI / 2);
-    const crownMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.78,
-        depthWrite: false,
-      })
-    );
-    this.geyserCrownMesh = new THREE.Mesh(crownGeo, crownMat);
-    this.geyserCrownMesh.position.y = 54;
-    this.geyserCrownMesh.renderOrder = 4;
-
-    const mistGeo = this.trackGeo(new THREE.RingGeometry(48 * eyeScale, 126 * eyeScale, 36));
-    mistGeo.rotateX(-Math.PI / 2);
-    const mistMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0xc2f9ff,
-        transparent: true,
-        opacity: 0.45,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
-    );
-    this.geyserMistMesh = new THREE.Mesh(mistGeo, mistMat);
-    this.geyserMistMesh.position.y = 148;
-    this.geyserMistMesh.renderOrder = 4;
-
-    // 28 sparkling flying water droplets soaring around the geyser plume
-    const dropGeo = this.trackGeo(new THREE.SphereGeometry(1, 8, 6));
-    const dropMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0xe8feff, transparent: true, opacity: 0.88 })
-    );
-    const dropCount = 28;
-    this.geyserDrops = new THREE.InstancedMesh(dropGeo, dropMat, dropCount);
-    this.geyserDrops.renderOrder = 4;
-    const dropRand = mulberry32(319);
-    for (let i = 0; i < dropCount; i++) {
-      this.geyserDropSeeds.push({
-        ang: (i / dropCount) * Math.PI * 2 + dropRand() * 0.3,
-        rad: 26 + dropRand() * 68,
-        speed: 0.7 + dropRand() * 0.6,
-        phase: dropRand(),
-        size: 4.5 + dropRand() * 5.5,
-      });
+    this.geyserMat = this.trackMat(createGeyserColumnMaterial(this.assets));
+    for (const radius of [26, 52]) {
+      const height = radius === 26 ? 440 : 365;
+      const geo = this.trackGeo(new THREE.CylinderGeometry(radius, radius * .65, height, 80, 36, true));
+      geo.translate(0, height * .5, 0);
+      const column = new THREE.Mesh(geo, this.geyserMat);
+      column.rotation.y = radius;
+      column.renderOrder = 4;
+      this.geyserGroup.add(column);
     }
-    this.geyserGroup.add(
-      this.geyserOuterMesh,
-      this.geyserCoreMesh,
-      this.geyserCrownMesh,
-      this.geyserMistMesh,
-      this.geyserDrops
-    );
+    // Separate ballistic spray. A single draw call follows the rise and
+    // collapse of the plume without allocating matrices during an eruption.
+    const spray = this.trackGeo(new THREE.BufferGeometry());
+    const random = mulberry32(319);
+    const seeds = new THREE.BufferAttribute(new Float32Array(1900 * 3), 3);
+    for (let i = 0; i < seeds.count; i++) seeds.setXYZ(i, random(), random(), random());
+    spray.setAttribute('position', seeds);
+    const drops = new THREE.Points(spray, this.trackMat(new THREE.ShaderMaterial({
+      uniforms: this.geyserMat.uniforms,
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uIntensity;
+        varying float opacity;
+        void main() {
+          float a = position.x * 6.283185;
+          float age = fract(uTime * (.65 + position.y * .47) + position.z);
+          float r = 14. + age * (78. + 120. * position.y);
+          float h = 115. + (185. + 146. * position.y) * 4. * age * (1. - age);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(r * cos(a), h, r * sin(a), 1.);
+          gl_PointSize = clamp((3200. + position.z * 6800.) / gl_Position.w, 1., 7.);
+          opacity = uIntensity * (.78 - .31 * age);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying float opacity;
+        void main() {
+          float fade = 1. - smoothstep(.09, .5, length(gl_PointCoord - .5));
+          gl_FragColor = vec4(1.27, 1.54, 1.71, opacity * fade);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+    })));
+    spray.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 260, 0), 315);
+    drops.renderOrder = 5;
+    this.geyserGroup.add(drops);
 
     // --- 5. Orbiting Giant Glossy Inflatable Rubber Ducks ---
     this.duckWakeTex = this.trackTex(makeDuckWakeTexture());
     // Pre-build initial duck slots matching config count so even stage previews show the ducks immediately!
     const initCount = Math.max(1, this.wh.duckCount);
     for (let i = 0; i < initCount; i++) {
-      const slot = buildGiantRubberDuck(
-        (i % 4) as 0 | 1 | 2 | 3,
-        this.wh.duckRadius,
-        this.duckWakeTex,
-        (g) => this.trackGeo(g),
-        (m) => this.trackMat(m)
-      );
+      const slot = this.createDuck(i, (i % 4) as WhirlpoolDuckEntity['variant'], this.wh.duckRadius);
       const ang = -Math.PI * 0.5 + (i / initCount) * Math.PI * 2;
       const dx = this.wh.center.x + Math.cos(ang) * this.wh.midRadius;
       const dy = this.wh.center.y + Math.sin(ang) * this.wh.midRadius;
       const dz = evaluateWhirlpoolSurface(this.wh, { x: dx, y: dy }).z;
       slot.root.position.set(dx, dz, dy);
       slot.root.rotation.y = -(ang + Math.PI * 0.5);
-      this.root.add(slot.root);
-      this.duckSlots.set(i, slot);
       dynamicNodes.push(slot.root);
     }
 
@@ -1074,7 +868,7 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     this.buildFlowBeacons(dynamicNodes);
 
     // --- 7. Left & Right Sunlit Resort Docks, Buoy Perimeter & 4 Corner Umbrella Islands ---
-    const plankTex = this.trackTex(makeDockPlankTexture());
+    const plankTex = this.assets.cedar.map;
     for (const dock of wp.docks) {
       this.buildStartingDock(dock, dynamicNodes);
     }
@@ -1087,6 +881,8 @@ export class WhirlpoolScene3D implements IArenaScene3D {
 
     // --- 8. Scenic North Water Park Resort Promenade & Pastel Waterslides ---
     this.buildResortBackdrop(arena, plankTex, dynamicNodes);
+    this.buildPoolTerraces(dynamicNodes);
+    this.assets.buildPlants(this.root);
 
     freezeStaticHierarchy(this.root, dynamicNodes);
   }
@@ -1104,6 +900,16 @@ export class WhirlpoolScene3D implements IArenaScene3D {
   private trackTex<T extends THREE.Texture>(t: T): T {
     this.disposables.push(t);
     return t;
+  }
+
+  private createDuck(id: number, variant: WhirlpoolDuckEntity['variant'], radius: number) {
+    const slot = buildGiantRubberDuck(
+      variant, radius, this.duckWakeTex, this.assets,
+      tex => this.trackTex(tex), geo => this.trackGeo(geo), mat => this.trackMat(mat)
+    );
+    this.root.add(slot.root);
+    this.duckSlots.set(id, slot);
+    return slot;
   }
 
   private buildFlowBeacons(dynamicNodes: THREE.Object3D[]): void {
@@ -1177,7 +983,7 @@ export class WhirlpoolScene3D implements IArenaScene3D {
   }
 
   private flushKit(kit: DetailKit, parent: THREE.Object3D, opts?: { castShadow?: boolean; receiveShadow?: boolean }): THREE.Mesh[] {
-    return kit.flush(parent, this.detail.mats, (g) => this.disposables.push(g), opts);
+    return this.assets.flush(kit, parent, this.detail, opts);
   }
 
   private buildStartingDock(
@@ -1281,7 +1087,8 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     kit.add('metal', new THREE.TorusGeometry(r * 0.9, 0.55, 5, 48), trs(0, 21.4, 0, Math.PI / 2, 0, 0), 0xdfe6ea);
     // Parasol with base, two padded sunbeds, side table with drinks
     const canopyCol = west !== north ? 0xff6b6b : 0x2ec4b6;
-    addParasol(kit, trs(0, 13.3, 0), { radius: r * 0.92, height: 56, colorA: canopyCol, colorB: 0xfffdf5, panels: 10, base: true });
+    const canopy = this.assets.place(g, 'Parasol', 0, 13.3, 0, r / 45, west ? .23 : -.23, canopyCol);
+    canopy.scale.y = .87;
     for (const side of [-1, 1]) {
       kit.add('fabric', new RoundedBoxGeometry(12, 3.2, 30, 2, 1.4), trs(side * 12, 15.5, 3, 0, side * 0.18, 0), 0xf6f1e6);
       kit.add('fabric', new RoundedBoxGeometry(12, 3.2, 10, 2, 1.4), trs(side * 12 - side * 2.4, 18, -13, 0.6, side * 0.18, 0), 0xf6f1e6);
@@ -1292,7 +1099,7 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     kit.add('glass', new THREE.CylinderGeometry(1.3, 1.0, 3.6, 8), trs(1.5, 24.3, 14), 0xffc8a2);
     kit.add('glass', new THREE.CylinderGeometry(1.3, 1.0, 3.6, 8), trs(-1.8, 24.3, 13), 0xb5f2ea);
     this.flushKit(kit, g);
-    this.occlusionFader.addBox(g, obs, 66);
+    this.occlusionFader.addBox(g, obs, 75);
   }
 
   private buildBuoyPerimeter(arena: ArenaMap, dynamicNodes: THREE.Object3D[]): void {
@@ -1335,6 +1142,7 @@ export class WhirlpoolScene3D implements IArenaScene3D {
       inst.receiveShadow = true;
       this.root.add(inst);
       dynamicNodes.push(inst);
+      this.disposables.push(inst);
       this.laneFloats.push({ mesh: inst, coords: [...coords] });
     }
 
@@ -1356,9 +1164,9 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     }
   }
 
-  private buildResortBackdrop(arena: ArenaMap, plankTex: THREE.CanvasTexture, dynamicNodes: THREE.Object3D[]): void {
-    const { width: w, height: h } = arena;
-    const promW = w + 180;
+  private buildResortBackdrop(arena: ArenaMap, plankTex: THREE.Texture, dynamicNodes: THREE.Object3D[]): void {
+    const { width: w } = arena;
+    const promW = w + 184;
     const promH = 148;
     const promZ = -132;
     const deckY = 20;
@@ -1443,37 +1251,12 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     buildSlide(w * 0.32, 1, 0xff6b6b, 0xffffff);
     buildSlide(w * 0.68, -1, 0x38bdf8, 0xffffff);
 
-    // Centre vortex-control pavilion: white columns, railing deck, striped hip roof, glowing console
-    const px = w * 0.5;
-    const pz = promZ - 6;
-    const py = deckY;
-    for (const [cx, cz] of [
-      [-34, -22],
-      [34, -22],
-      [-34, 22],
-      [34, 22],
-    ]) {
-      kit.add('paint', new THREE.CylinderGeometry(3.2, 3.6, 50, 14), trs(px + cx, py + 25, pz + cz), 0xfffaf0);
-      kit.add('paint', new THREE.BoxGeometry(8, 3, 8), trs(px + cx, py + 1.5, pz + cz), 0xf0ebe0);
-      kit.add('paint', new THREE.BoxGeometry(8.5, 3, 8.5), trs(px + cx, py + 51, pz + cz), 0xf0ebe0);
+    const px = w * .5;
+    this.assets.place(this.root, 'Rotunda', px, deckY, -132, .94);
+    for (const side of [-1, 1]) {
+      addLampPost(kit, px + side * 86, deckY, promZ + 37, 47);
+      this.assets.place(this.root, 'Amphora', px + side * 112, deckY, promZ + 42, .86);
     }
-    kit.add('wood', new THREE.BoxGeometry(80, 4, 56), trs(px, py + 46, pz), 0xc8a57c);
-    kit.add('paint', new THREE.BoxGeometry(84, 5, 60), trs(px, py + 53, pz), 0xffffff);
-    const roofStripes = 12;
-    for (let k = 0; k < roofStripes; k++) {
-      const a = (k / roofStripes) * Math.PI * 2;
-      const tri = new THREE.ConeGeometry(60, 26, roofStripes, 1, true, a, (Math.PI * 2) / roofStripes);
-      kit.add('fabric', tri, trs(px, py + 68.5, pz, 0, 0, 0, 1, 1, 0.75), k % 2 ? 0x2ec4b6 : 0xffffff);
-    }
-    for (let k = 0; k < 24; k++) {
-      const a = (k / 24) * Math.PI * 2;
-      kit.add('fabric', new THREE.ConeGeometry(4, 5, 3), trs(px + Math.cos(a) * 58, py + 53, pz + Math.sin(a) * 58 * 0.75, Math.PI, -a, 0, 1, 1, 0.2), k % 2 ? 0x2ec4b6 : 0xffffff);
-    }
-    kit.add('gloss', new THREE.SphereGeometry(3.6, 12, 10), trs(px, py + 83, pz), 0xe6b84c);
-    kit.add('paint', new RoundedBoxGeometry(30, 12, 10, 2, 1.5), trs(px, py + 6, pz - 4), 0xf4f1ea);
-    kit.add('glow', new THREE.BoxGeometry(26, 6, 0.8), trs(px, py + 9, pz + 1.2, -0.3, 0, 0), 0x9ff3ff);
-    addLampPost(kit, px - 46, py, pz + 30, 44);
-    addLampPost(kit, px + 46, py, pz + 30, 44);
 
     // Parasol & lounger sets, planters with bougainvillea, a gelato kiosk and beach balls
     const sets: Array<[number, number, number]> = [
@@ -1484,21 +1267,18 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     ];
     for (const [sx, canopy, towel] of sets) {
       const z = promZ + 30;
-      addParasol(kit, trs(sx, deckY, z), { radius: 30, height: 56, colorA: canopy, colorB: 0xfffdf5, panels: 10, base: true });
+      this.assets.place(this.root, 'Parasol', sx, deckY, z - 6, .92, .16, canopy);
       addLounger(kit, trs(sx - 16, deckY, z + 4, 0, 0.1, 0), { frame: 0xffffff, cushion: 0xf6f1e6, towel });
       addLounger(kit, trs(sx + 16, deckY, z + 4, 0, -0.1, 0), { frame: 0xffffff, cushion: 0xf6f1e6 });
     }
-    for (const qx of [w * 0.04, w * 0.42, w * 0.58, w * 0.96]) {
-      kit.add('paint', new THREE.CylinderGeometry(9, 7, 13, 16), trs(qx, deckY + 6.5, promZ + 50), 0xd97a4a);
-      kit.add('paint', new THREE.TorusGeometry(9, 1.2, 6, 20), trs(qx, deckY + 13, promZ + 50, Math.PI / 2, 0, 0), 0xc0683e);
-      addShrub(kit, qx, deckY + 12, promZ + 50, 11, Math.round(qx) + 3, 0x3c7d39);
-      for (let k = 0; k < 9; k++) {
-        const a = rand() * Math.PI * 2;
-        const rr = 4 + rand() * 6;
-        kit.add('gloss', new THREE.SphereGeometry(1.4 + rand(), 6, 5), trs(qx + Math.cos(a) * rr, deckY + 17 + rand() * 8, promZ + 50 + Math.sin(a) * rr), rand() > 0.3 ? 0xe83e8c : 0xffffff);
-      }
+    for (const qx of [w * .04, w * .42, w * .58, w * .96]) {
+      this.assets.place(this.root, 'Amphora', qx, deckY, promZ + 42, .66, rand() * Math.PI);
     }
-    addKiosk(kit, w * 0.5, deckY, promZ - 60, { body: 0xfffaf0, stripeA: 0x2ec4b6, stripeB: 0xffffff });
+    for (let x = 10; x < w; x += 56 + rand() * 36) {
+      if (Math.abs(x - px) < 90) continue;
+      this.assets.plant(x, deckY, promZ - 60, 1.45 + rand() * .85, rand() * 6);
+    }
+    addKiosk(kit, w * .15, deckY, promZ - 29, { body: 0xfffaf0, stripeA: 0x237bbb, stripeB: 0xffffff });
     addBeachBall(kit, w * 0.27, deckY, promZ + 48, 5, 3);
     addBeachBall(kit, w * 0.74, deckY, promZ + 40, 4.5, 4);
     for (const gx of [w * 0.15, w * 0.62, w * 0.86]) addSeagull(kit, trs(gx, deckY + 19.4, balZ, 0, rand() * 6, 0), 0.8);
@@ -1514,36 +1294,136 @@ export class WhirlpoolScene3D implements IArenaScene3D {
         leanAngle: (i % 2 === 0 ? Math.PI : 0) + (rand() - 0.5) * 0.8,
         seed: 610 + i,
       });
-      const crown = new THREE.Group();
-      crown.position.copy(top);
-      const ck = new DetailKit();
-      buildPalmCrown(ck, 1610 + i, 1, { base: 0x2f7a35, tip: 0x8cc04e });
-      this.flushKit(ck, crown);
-      this.root.add(crown);
+      const crown = this.assets.place(this.root, 'Crown', top.x, top.y, top.z, 1, i * 2.4);
       dynamicNodes.push(crown);
       this.palmTops.push({ group: crown, phase: i * 1.1 });
     }
     this.flushKit(palmKit, this.root);
 
-    // Pastel swim rings drifting beyond the side buoy lines
-    const raftColors = [0xff70a6, 0xffd166, 0x38bdf8, 0x52e5a8];
-    const sideRafts: Array<[number, number]> = [
-      [-105, h * 0.24],
-      [-105, h * 0.76],
-      [w + 105, h * 0.24],
-      [w + 105, h * 0.76],
-    ];
-    for (let i = 0; i < sideRafts.length; i++) {
-      const [rx, rz] = sideRafts[i];
-      const rg = new THREE.Group();
-      rg.position.set(rx, 0, rz);
-      const rk = new DetailKit();
-      addLifebuoy(rk, trs(0, 4, 0, Math.PI / 2, 0, 0), { radius: 27, tube: 9.5, band: raftColors[i], base: 0xffffff });
-      this.flushKit(rk, rg);
-      this.root.add(rg);
-      dynamicNodes.push(rg);
-      this.bobbingProps.push({ group: rg, baseY: 0, phase: i * 1.9 });
+  }
+
+  /** A white stone lido around the pool. Each run of coping follows the
+   * same profile as the waterline foam, beyond the out-of-bounds rope. */
+  private buildPoolTerraces(dynamicNodes: THREE.Object3D[]) {
+    const { width: w, height: h } = this.arena;
+    const kit = new DetailKit();
+    const random = mulberry32(7811);
+    const top = 16;
+    const deckMat = this.trackMat(new THREE.MeshStandardMaterial({
+      map: this.assets.rock.map, normalMap: this.assets.rock.normalMap,
+      aoMap: this.trackTex(terraceJoints()),
+      normalScale: new THREE.Vector2(.26, .26), roughness: .79,
+      color: new THREE.Color(1.58, 1.71, 1.87),
+    }));
+
+    for (const side of [-1, 1]) {
+      const xAt = (inset: number) => side < 0 ? -inset : w + inset;
+      const deckGeo = this.trackGeo(new THREE.PlaneGeometry(850, h + 1500, 1, 160));
+      deckGeo.rotateX(-Math.PI / 2);
+      const { position, uv } = deckGeo.attributes;
+      for (let i = 0; i < position.count; i++) {
+        const z = position.getZ(i) + h * .5;
+        const offset = position.getX(i) * side < 0 ? copingOffset(z) + 6 : 850;
+        position.setX(i, xAt(offset));
+        uv.setXY(i, offset / 235, z / 235);
+      }
+      const deck = new THREE.Mesh(deckGeo, deckMat);
+      deck.position.set(0, top, h * .5);
+      deck.receiveShadow = true;
+      this.root.add(deck);
+
+      // Leave a walkway behind the colonnades, with a planted outer edge.
+      const planting = mulberry32(650 + side);
+      for (let z = -370; z < h + 240; z += 52) {
+        this.assets.plant(xAt(305 + 24 * Math.sin(z * .009) + planting() * 37),
+          top, z, 1.68 + planting() * .78, planting() * Math.PI * 2);
+      }
+      for (const z of [-137, 23, h * .305]) {
+        const x = xAt(226);
+        const color = z > 0 ? 0x2c9eb0 : 0xf46245;
+        this.assets.place(this.root, 'Parasol', x, top, z, 1.14, .18, color);
+        for (const dz of [-23, 23]) {
+          addLounger(kit, trs(x - side * 17, top, z + dz, 0, -side * 1.48, 0),
+            { frame: 0xfff8ec, cushion: 0xfffffc, towel: color });
+        }
+      }
+
+      for (let z = -300; z < h + 400; z += 30) {
+        const a = copingOffset(z), b = copingOffset(z + 30);
+        const yaw = Math.atan2((b - a) * side, 30);
+        const length = Math.hypot(b - a, 30);
+        const x = (a + b) / 2;
+        kit.add('rock', new THREE.BoxGeometry(31, 44, length + 1.8),
+          trs(xAt(x + 14), -6, z + 15, 0, yaw, 0), 0xe7e0d4);
+        kit.add('rock', new RoundedBoxGeometry(27, 4, length - .35, 1, .9),
+          trs(xAt(x + 8), top + 1.4, z + 15, 0, yaw, 0), random() < .5 ? 0xfffbed : 0xede8da);
+        for (let i = 0; i < 4; i++) {
+          const u = (i + .5) / 4;
+          kit.add('gloss', new THREE.BoxGeometry(2.5, 8, length / 4 - .36),
+            trs(xAt(a + (b - a) * u - 1.65), 9, z + u * 30, 0, yaw, 0), i % 2 ? 0x17679f : 0xeaf9f9);
+        }
+        kit.add('gloss', new THREE.BoxGeometry(6, .7, length - .48),
+          trs(xAt(x + 26), top + .2, z + 15, 0, yaw, 0), 0x164e85);
+      }
+
+      for (const depth of [.18, .73]) {
+        const z = h * depth;
+        const x = copingOffset(z) + 100;
+        this.assets.place(this.root, 'Rotunda', xAt(x), top, z, 1.12);
+        for (const dir of [-1, 1]) {
+          this.assets.place(this.root, 'Amphora', xAt(x - 43), top, z + dir * 92, 1, dir * .8);
+        }
+      }
+      for (const depth of [-.095, .038, .32, .504, .61, .866, .99]) {
+        const z = h * depth;
+        const x = xAt(copingOffset(z) + 65);
+        const size = .85 + random() * .33;
+        const trunk = this.assets.place(this.root, 'Trunk', x, top, z, size, (side < 0 ? 0 : Math.PI) + random() - .42);
+        const tip = trunk.localToWorld(new THREE.Vector3(Math.cos(.4) * 46, 145, Math.sin(.4) * 46));
+        const crown = this.assets.place(this.root, 'Crown', tip.x, tip.y, tip.z, size * 1.12, random() * 6);
+        dynamicNodes.push(crown);
+        this.palmTops.push({ group: crown, phase: z * .09 });
+        for (let i = 0; i < 6; i++) {
+          this.assets.plant(x + side * (random() * 96 - 23), top, z + random() * 115 - 57, 1.26 + random() * .6, i * 2.4);
+        }
+      }
+      for (let i = 0; i < 4; i++) {
+        const z = h * [.41, .56, .94, 1.07][i];
+        const x = xAt(copingOffset(z) + 74);
+        const tint = i % 2 ? 0xee673f : 0x1479c2;
+        this.assets.place(this.root, 'Parasol', x, top, z, 1.23, .24 * i, tint);
+        for (const dz of [-26, 26]) {
+          addLounger(kit, trs(x - side * 11, top, z + dz, 0, -side * 1.42, 0), { frame: 0xfff6e9, cushion: 0xfff9f5, towel: tint });
+        }
+      }
+      for (const depth of [.28, .48, .81]) {
+        const z = h * depth;
+        const x = copingOffset(z);
+        for (const dz of [-14,14]) {
+          kit.add('metal', new THREE.TorusGeometry(12, 1.45, 8, 24, Math.PI),
+            trs(xAt(x + 3), top + 3, z + dz), 0xf4f6f7);
+          kit.add('metal', new THREE.CylinderGeometry(1.45, 1.45, 36, 10),
+            trs(xAt(x - 9), 1, z + dz), 0xf4f6f7);
+        }
+        for (const y of [8, -2, -12]) {
+          kit.add('metal', new THREE.BoxGeometry(6, 1.6, 28), trs(xAt(x - 9), y, z), 0xf4f6f7);
+        }
+      }
+      // Keep the drifting swim rings between the coping and the rope.
+      for (const depth of [.23, .78]) {
+        const raft = new THREE.Group();
+        raft.position.set(xAt(9), 0, h * depth);
+        const ring = new DetailKit();
+        addLifebuoy(ring, trs(0, 4, 0, Math.PI / 2, 0, 0), {
+          radius: 22, tube: 8, band: side < 0 ? 0xff705a : 0x39c2d9, base: 0xffffff,
+        });
+        this.flushKit(ring, raft);
+        this.root.add(raft);
+        dynamicNodes.push(raft);
+        this.bobbingProps.push({ group: raft, baseY: 0, phase: depth * 11 + side });
+      }
     }
+    this.flushKit(kit, this.root);
   }
 
   public setShadows(enabled: boolean, mapSize: number): void {
@@ -1556,6 +1436,7 @@ export class WhirlpoolScene3D implements IArenaScene3D {
   }
 
   public update(time: number, engine?: GameEngine): void {
+    if (this.loadState !== 'ready') return;
     const whState = engine?.whirlpoolState ?? null;
     const swirlPhase = whState ? whState.swirlPhase : time;
     const flowSigned = whState ? whState.flowSigned : 1;
@@ -1598,43 +1479,13 @@ export class WhirlpoolScene3D implements IArenaScene3D {
     this.innerLedMat.emissive.copy(this.colorScratch);
     this.innerLedMat.emissiveIntensity = 2.2 + geyserU * 3.4;
 
-    // 3. Central Crystal Geyser Eruption Plume + Rainbow Mist + Sparkling Droplets
-    if (geyserU > 0.005) {
-      this.geyserGroup.visible = true;
-      const env = Math.sin(geyserU * Math.PI); // 0 -> 1 -> 0 smooth eruption envelope
-      const rise = 1 - geyserU;
+    this.geyserGroup.visible = geyserU > .005;
+    if (this.geyserGroup.visible) {
+      const intensity = Math.sin(geyserU * Math.PI);
       this.geyserMat.uniforms.uTime.value = time;
-      this.geyserMat.uniforms.uIntensity.value = env;
-
-      const colScaleY = 0.25 + env * 1.15;
-      const colScaleXZ = 0.55 + env * 0.65;
-      this.geyserOuterMesh.scale.set(colScaleXZ, colScaleY, colScaleXZ);
-      this.geyserOuterMesh.rotation.y = time * 4.5;
-      this.geyserCoreMesh.scale.set(colScaleXZ * 0.85, colScaleY * 1.04, colScaleXZ * 0.85);
-      (this.geyserCoreMesh.material as THREE.MeshBasicMaterial).opacity = env * 0.78;
-
-      this.geyserCrownMesh.scale.setScalar(0.55 + rise * 1.35);
-      (this.geyserCrownMesh.material as THREE.MeshBasicMaterial).opacity = env * 0.82;
-
-      this.geyserMistMesh.position.y = 90 + rise * 135;
-      this.geyserMistMesh.scale.setScalar(0.75 + rise * 1.45);
-      (this.geyserMistMesh.material as THREE.MeshBasicMaterial).opacity = env * 0.52;
-
-      for (let i = 0; i < this.geyserDropSeeds.length; i++) {
-        const s = this.geyserDropSeeds[i];
-        const u = (rise * 1.55 * s.speed + s.phase) % 1;
-        const r = s.rad * (0.4 + u * 1.55);
-        const y = 30 + Math.sin(u * Math.PI) * 265;
-        const sz = s.size * (1 - u * 0.55) * env;
-        this.scratchObj.position.set(Math.cos(s.ang + time * 1.8) * r, y, Math.sin(s.ang + time * 1.8) * r);
-        this.scratchObj.rotation.set(0, 0, 0);
-        this.scratchObj.scale.set(sz, sz * 1.4, sz);
-        this.scratchObj.updateMatrix();
-        this.geyserDrops.setMatrixAt(i, this.scratchObj.matrix);
-      }
-      this.geyserDrops.instanceMatrix.needsUpdate = true;
-    } else {
-      this.geyserGroup.visible = false;
+      this.geyserMat.uniforms.uIntensity.value = intensity;
+      const width = this.wh.eyeRadius / 132 * (.55 + intensity * .65);
+      this.geyserGroup.scale.set(width, .31 + intensity * .78, width);
     }
 
     // 4. Orbiting Giant Glossy Inflatable Rubber Ducks + Live Water Foam Uniform Sync!
@@ -1648,19 +1499,7 @@ export class WhirlpoolScene3D implements IArenaScene3D {
       }
       duckUniforms[i].set(duck.pos.x, duck.pos.y, duck.radius, 1);
 
-      let slot = this.duckSlots.get(duck.id);
-      if (!slot) {
-        slot = buildGiantRubberDuck(
-          duck.variant,
-          duck.radius,
-          this.duckWakeTex,
-          (g) => this.trackGeo(g),
-          (m) => this.trackMat(m)
-        );
-        this.root.add(slot.root);
-        this.duckSlots.set(duck.id, slot);
-      }
-
+      const slot = this.duckSlots.get(duck.id) ?? this.createDuck(duck.id, duck.variant, duck.radius);
       const surf = evaluateWhirlpoolSurface(this.wh, duck.pos, whState);
       const bob = Math.sin(duck.bobPhase) * 2.4;
       slot.root.position.set(duck.pos.x, surf.z + bob, duck.pos.y);
@@ -1743,6 +1582,8 @@ export class WhirlpoolScene3D implements IArenaScene3D {
 
   public dispose(): void {
     this.occlusionFader.dispose();
+    this.sunLight.dispose();
+    this.assets.dispose();
     for (const d of this.disposables) {
       d.dispose();
     }
