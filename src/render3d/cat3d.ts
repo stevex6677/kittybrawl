@@ -3708,8 +3708,14 @@ export class PlushCat3D {
 
     const boosted = alive && p.zoomiesTimer > 0;
     if (!alive) this.raisedFur.reset(0);
-    const fluff = Math.max(0, this.raisedFur.step(boosted || p.bath?.fluff || p.backyard?.fluff ? 1 : drying ? .45+.24*Math.sin(time*37) : 0, dt, 28, 0.65));
-    activeGlbRig?.setRaisedFur(fluff, speedRatio, p.shieldTimer > 0 || hasHealPack);
+    const bristling = boosted || p.bath?.fluff || p.backyard?.fluff;
+    // Snap past full extension on activation, then settle. Keep the regular
+    // damping when drying or releasing so the silhouette doesn't flash back.
+    const fluff = Math.max(0, this.raisedFur.step(
+      bristling ? 1 : drying ? .45 + .24 * Math.sin(time * 37) : 0,
+      dt, bristling ? 31 : 28, bristling ? .38 : .65
+    ));
+    activeGlbRig?.setRaisedFur(fluff, p.shieldTimer > 0 || hasHealPack, this.currentShells, wet);
     this.tailFur.handle.uniforms.uTailRadius.value = look.tailRadius * (1 + fluff);
     this.updateBuffAuras(p, alive, time);
 
