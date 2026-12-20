@@ -1,6 +1,6 @@
 # Kitty Brawl promo trailer
 
-A 91 s, 1080p60, 16:9 trailer with English on-screen text. All gameplay is the real game (real engine, renderer, HUD and sound effects), filmed frame by frame from scripted 3v3 shots and cut to a 128 BPM beat grid.
+A 93 s, 1080p60, 16:9 trailer with English on-screen text. All gameplay is the real game (real engine, renderer, HUD and sound effects), filmed frame by frame from scripted 3v3 shots and cut to a 128 BPM beat grid.
 
 The finished film is `trailer/out/kitty-brawl-trailer.mp4`. It is about 130 MB, so it is git-ignored; rebuild it with the steps below.
 
@@ -10,29 +10,30 @@ Beat 0 is the music drop at 0:03.75; one beat is 0.46875 s. `timeline.mjs` is th
 
 | Time | Beats | Clip (map) | What happens | On-screen text | Music |
 | --- | --- | --- | --- | --- | --- |
-| 0:00.0 | -8 to 4 | `open` (Treehouse Park) | Fake nature documentary: Milky, Maodie (centre) and Maki sit calmly. A cat can hits Maodie on the drop and it all kicks off | *Cats are gentle, peaceful creatures.* / NOPE. | menu, then kitchen from the drop |
-| 0:05.6 | 4 to 8 | `pillow` (bedroom) | Duel on the bed: Coco swats (5), Maodie throws the pillow back | PILLOW FIGHTS. | kitchen |
-| 0:07.5 | 8 to 12 | `snow` (snowy backyard) | Snowball duel: Momo hits (9), Hana hits back | SNOWBALL FIGHTS. | kitchen |
-| 0:09.4 | 12 to 16 | card: logo | Logo and all ten cats | KITTY BRAWL | kitchen |
-| 0:11.3 | 16 to 31 | `feeder` (Sunny Kitchen) | The auto feeder pours; Maodie eats. Mocha swats Maodie (21) and runs, Maodie gives chase, Didi sneaks in and empties the bowl. Maodie comes back to nothing | SUNNY KITCHEN / *Dinner is served.* / ONE DISTRACTS. / ONE DINES. | kitchen |
-| 0:18.3 | 31 to 38 | `rack` (Sunny Kitchen) | Coco throws three plates from the counter, one every two beats. Momo dodges two; the third hits (36) | DON'T WASH 'EM. / THROW 'EM. | kitchen |
-| 0:21.6 | 38 to 44 | `pan` (Sunny Kitchen) | Red light, green light: Maki creeps up with a frying pan, freezes when Maodie looks round, then swings (42) | PAN! | kitchen |
-| 0:24.4 | 44 to 54 | `feint` (living room) | Yolo and Maki mirror each other round the coffee table (45, 47, 49), then Yolo hops over it and swats (53) | LEFT. / RIGHT. / LEFT. / OVER! | menu |
-| 0:29.1 | 54 to 60 | `mug` (living room) | Coco slowly taps a mug off the table | *Cats push things off tables.* | menu |
-| 0:31.9 | 60 to 68 | `ledge` (Treehouse Park) | Coco swats Maodie off the deck (64, with the music drop) | *Also, other cats.* / TREEHOUSE PARK | menu, treehouse from 64 |
-| 0:35.6 | 68 to 80 | `seesaw` (Treehouse Park) | Maodie slams the seesaw (72), Coco flies to the deck in slow motion and throws a cat can at a cat (78) | SEE SEESAW. / SLAM SEESAW. / *Majestic.* / BONK! | treehouse |
-| 0:41.3 | 80 to 84 | `revive` (backyard) | Pico knocks Maodie out (81); Coco runs in and starts licking | *Cats are solitary animals.* | backyard |
-| 0:43.1 | 84 to 96 | `guard` (backyard) | The same take, closer: Coco licks while Mocha mirrors Pico's feints and swats Pico away (88). Maodie gets up (94) | ONE LICKS. / ONE GUARDS. / NO CAT LEFT BEHIND. | backyard |
-| 0:48.8 | 96 to 114 | `crew` (whirlpool) | Tandem kayaks: Maodie paddles, Coco shoots (99, 100, 101). They hide behind a giant duck, come out with a Power Blast (107) that knocks the blue boat into the whirlpool, and a geyser spits it out (110) | ONE PADDLES. / ONE SHOOTS. / DUCK! / *Cats hate water.* | waterpark |
+| 0:00.0 | -8 to 4 | `open` (Treehouse Park) | Fake nature documentary with letterbox bars: Milky, Maodie (centre) and Maki sit calmly. A cat can hits Maodie on the drop, the bars snap off, and chaos erupts | *Cats are gentle, peaceful creatures.* / NOPE. | menu, then kitchen from the drop |
+| 0:05.6 | 4 to 8 | `pillow` (Bedroom) | Duel on the bed: Coco swats (5), Maodie throws the pillow back | PILLOW FIGHTS. | kitchen |
+| 0:07.5 | 8 to 12 | `snow` (Snowy Backyard) | Snowball duel: Momo hits (9), Hana dashes and hits back | SNOWBALL FIGHTS. | kitchen |
+| 0:09.4 | 12 to 16 | `watergun` (Bubble Bathroom) | Slippery marble tile duel: Didi charges a Water Gun Power Shot and blasts Coco sliding backward (13) | WATER GUN FIGHTS. | kitchen |
+| 0:11.3 | 16 to 20 | card: logo | Logo and all ten cats | KITTY BRAWL | kitchen |
+| 0:13.1 | 20 to 35 | `feeder` (Sunny Kitchen) | The auto feeder pours; Maodie eats. Mocha swats Maodie (25) and runs, Maodie gives chase, Didi sneaks in and empties the bowl. Maodie comes back to nothing | SUNNY KITCHEN / *Dinner is served.* / ONE DISTRACTS. / ONE DINES. | kitchen |
+| 0:20.2 | 35 to 42 | `rack` (Sunny Kitchen) | Coco throws three plates from the counter, one every two beats. Momo dodges two; the third hits (40) | DON'T WASH 'EM. / THROW 'EM. | kitchen |
+| 0:23.4 | 42 to 48 | `pan` (Sunny Kitchen) | Red light, green light: Maki creeps up with a frying pan, freezes when Maodie looks round, then swings (46) | PAN! | kitchen |
+| 0:26.3 | 48 to 56 | `mug` (Living Room) | Coco taps a coffee mug off the table; it shatters (52), igniting blazing golden Zoomies fur, and Coco leaps off the table to swat Maodie (54) | *Cats push things off tables.* / FOR POWER-UPS! | menu (48–52), treehouse from 52 |
+| 0:30.0 | 56 to 68 | `brawl3v3` (Treehouse Park) | Full 3v3 canopy brawl: both teams charge the sky bridges and smash head-on on the south terrace (60, brief slow-mo), sending cats flying and scoring back-to-back KOs (64–65) | TREEHOUSE PARK / 3v3 ALL-OUT BRAWL. / CLASH! | treehouse |
+| 0:35.6 | 68 to 80 | `seesaw` (Treehouse Park) | Maodie slams the seesaw (72), Coco flies to the deck in slow motion and throws a cat can at Milky (78) | SEE SEESAW. / SLAM SEESAW. / *Majestic.* / BONK! | treehouse |
+| 0:41.3 | 80 to 84 | `revive` (Sunny Backyard) | Pico knocks Maodie out (81); Coco runs in and starts licking | *Cats are solitary animals.* | backyard |
+| 0:43.1 | 84 to 96 | `guard` (Sunny Backyard) | The same take, closer: Coco licks while Mocha mirrors Pico's feints and swats Pico away (88). Maodie gets up (94) | ONE LICKS. / ONE GUARDS. / NO CAT LEFT BEHIND. | backyard |
+| 0:48.8 | 96 to 114 | `crew` (Whirlpool Park) | Tandem kayaks: Maodie paddles, Coco shoots (99, 100, 101). They hide behind a giant duck, come out with a Power Blast (107) that knocks the blue boat into the whirlpool, and a geyser spits it out (110) | WHIRLPOOL PARK / ONE PADDLES. / ONE SHOOTS. / DUCK! / *Cats hate water.* | waterpark |
 | 0:57.2 | 114 to 122 | `bounce` (Purr Playground) | Momo takes the trampoline (116) up to the highest perch | PURR PLAYGROUND / BOUNCE. / CLAIM THE HIGH GROUND. | waterpark, playground from 116 |
-| 1:00.9 | 122 to 132 | `rain` (Purr Playground) | Momo rains springs, then Mega Shots, on the cats below: triple KO (130) | ABUSE IT. | playground |
+| 1:00.9 | 122 to 132 | `rain` (Purr Playground) | Momo rains springs, then twin Mega Shots, on the cats below: triple KO (130) | ABUSE IT. | playground |
 | 1:05.6 | 132 to 136 | card: ten | | 10 CATS. / 10 RIDICULOUS ULTIMATES. | kitchen |
-| 1:07.5 | 136 to 145 | `u-momo` (living room) | Momo rides a robot vacuum through everyone | MOMO: ROOMBA RIDE | kitchen |
-| 1:11.7 | 145 to 154 | `u-hana` (snowy backyard) | Hana leads three cats in circles with a laser pointer, then into a stone lantern (152) | HANA: LASER POINTER / BONK! | kitchen |
-| 1:15.9 | 154 to 159 | card: players | Ten cats hop in one by one under a TV showing the kayaks | UP TO 10 PLAYERS / ONE SCREEN. | kitchen |
-| 1:18.3 | 159 to 164 | card: inputs | Pad, keys, phone, one per beat | CONTROLLERS / KEYBOARDS / PHONES / LOCAL PARTY CHAOS. | kitchen |
-| 1:20.6 | 164 to 176 | `finale` (Treehouse Park) | 4:4. Mocha grows giant, stomps over and slams the whole blue team (172); the game's own GAME SET! finish | MATCH POINT. | kitchen, until the KO |
-| 1:26.3 | 176 to end | card: end | Key art, then a cat gets the last word | KITTY BRAWL / NINE LIVES. ZERO MERCY. / LOCAL PARTY BRAWLER • RED VS BLUE TEAMS • UP TO 10 PLAYERS / *No cats were harmed. Several plates were.* | match-win stinger |
+| 1:07.5 | 136 to 142 | `u-momo` (Living Room) | Momo rides a robot vacuum straight through all three rivals | MOMO: ROOMBA RIDE | kitchen |
+| 1:10.3 | 142 to 149 | `u-coco` (Sunny Kitchen) | Coco butt-wiggles, pounces, rapid-fire bunny-kicks Mocha's belly and launches her flying across the bench (147) | COCO: BUNNY KICK | kitchen |
+| 1:13.6 | 149 to 158 | `u-hana` (Snowy Backyard) | Hana leads three cats in circles with a laser pointer, then straight into a stone lantern (156) | HANA: LASER POINTER / BONK! | kitchen |
+| 1:17.8 | 158 to 163 | card: players | Ten cats hop in one by one under a TV showing the 3v3 canopy brawl | UP TO 10 PLAYERS / ONE SCREEN. | kitchen |
+| 1:20.2 | 163 to 168 | card: inputs | Pad, keys, phone, one per beat | CONTROLLERS / KEYBOARDS / PHONES / LOCAL PARTY CHAOS. | kitchen |
+| 1:22.5 | 168 to 180 | `finale` (Treehouse Park) | 4:4. Mocha grows giant; blue cats frantically fling springs as Mocha stomps over and slams the whole blue team (176); the game's own GAME SET! finish | MATCH POINT. | kitchen, until the KO |
+| 1:28.1 | 180 to end | card: end | Key art, then a cat gets the last word | KITTY BRAWL / NINE LIVES. ZERO MERCY. / LOCAL PARTY BRAWLER • RED VS BLUE TEAMS • UP TO 10 PLAYERS / *No cats were harmed. Several plates were.* | match-win stinger |
 
 *Italic* text is the calm documentary voice (Playfair); capitals are the loud comic voice (Lilita One, or Titan One bursts). The jokes come from switching between the two.
 
@@ -54,7 +55,7 @@ Run everything from the repo root. macOS on Apple Silicon is what it was built o
 ```sh
 trailer/setup.sh                            # once: ffmpeg, playwright-core, fonts, headless Chromium
 npm run dev -- --port 5861 --strictPort     # in another shell, needed for filming only
-trailer/film.sh                             # film all 18 clips, about 5 min
+trailer/film.sh                             # film all 19 clips, about 5 min
 trailer/build.sh                            # sound mix + picture + final mp4, about 3.5 min
 ```
 

@@ -136,7 +136,7 @@ async function playersCard(b, t) {
   g.save(); g.translate(960, y + th / 2); g.scale(k, k); g.translate(-960, -(y + th / 2));
   g.fillStyle = INK; g.beginPath(); g.roundRect(x - 26, y - 26, tw + 52, th + 52, 36); g.fill();
   g.fillRect(760, y + th + 20, 400, 30);
-  const f = await frame('crew', 1.9 + (b - b0) * BEAT);
+  const f = await frame('brawl3v3', 1.2 + (b - b0) * BEAT);
   g.save(); g.beginPath(); g.roundRect(x, y, tw, th, 14); g.clip(); g.drawImage(f, x, y, tw, th); g.restore(); g.restore();
   // Ten cats hop onto the sofa row, one after another.
   const n = clamp(Math.floor((b - b0) / STEP) + 1, 0, 10);
@@ -193,6 +193,14 @@ function endCard(b, t) {
   g.save(); g.globalAlpha = fade(2.1); g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = '44px Lilita'; g.letterSpacing = '3px'; g.fillStyle = CREAM; g.fillText('LOCAL PARTY BRAWLER   •   RED VS BLUE TEAMS   •   UP TO 10 PLAYERS', 960, 978); g.letterSpacing = '0px'; g.restore();
   g.save(); g.globalAlpha = fade(3.0) * 0.92; g.textAlign = 'center'; g.font = 'italic 32px Play'; g.fillStyle = '#ffe9d6'; g.fillText('No cats were harmed. Several plates were.', 960, 1040); g.restore();
 }
+function speedLines(alpha) {
+  g.save(); g.translate(W / 2, H / 2); g.fillStyle = `rgba(255,248,225,${alpha})`;
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2 + rnd(i * 7) * 0.07, w = 0.012 + rnd(i + 19) * 0.014, r0 = 760 + rnd(i + 41) * 180;
+    g.beginPath(); g.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); g.lineTo(Math.cos(a - w) * 1450, Math.sin(a - w) * 1450); g.lineTo(Math.cos(a + w) * 1450, Math.sin(a + w) * 1450); g.closePath(); g.fill();
+  }
+  g.restore();
+}
 function wipe(b) {
   for (const w of WIPES) {
     const u = (b - w) * BEAT / 0.2 + 0.5; if (u <= 0 || u >= 1) continue; // straddles the cut
@@ -212,8 +220,16 @@ window.__draw = async (n) => {
     // The documentary opens on a close-up; the can snaps us out to the real game view.
     let py = 0; if (clip.id === 'open') { const e = b < 0 ? 1 : Math.exp(-(b * BEAT) * 22); z *= 1 + (b < 0 ? 0.24 + (t / DROP) * 0.1 : 0.34) * e; py = 40 * e; }
     g.save(); g.translate(W / 2 + sx, H / 2 + sy); g.scale(z, z); g.drawImage(f, -W / 2, -H / 2 - py, W, H); g.restore();
-    for (const h of clip.hits) { const d = (b - h) * BEAT; if (d >= 0 && d < 0.1) { g.fillStyle = `rgba(255,250,235,${0.55 * (1 - d / 0.1)})`; g.fillRect(0, 0, W, H); } }
-    if (clip.id === 'open' && b < 0) { const q = g.createLinearGradient(0, 760, 0, 1080); q.addColorStop(0, 'rgba(20,14,10,0)'); q.addColorStop(1, 'rgba(20,14,10,.42)'); g.fillStyle = q; g.fillRect(0, 760, W, 320); const fi = 1 - clamp(t / 0.4); if (fi > 0) { g.fillStyle = `rgba(10,6,8,${fi})`; g.fillRect(0, 0, W, H); } }
+    for (const h of clip.hits) {
+      const d = (b - h) * BEAT;
+      if (d >= 0 && d < 0.1) { g.fillStyle = `rgba(255,250,235,${0.55 * (1 - d / 0.1)})`; g.fillRect(0, 0, W, H); }
+      if (d >= 0 && d < 0.18) speedLines(0.24 * (1 - d / 0.18));
+    }
+    if (clip.id === 'open') {
+      const bar = b < 0 ? 74 : Math.round(74 * Math.exp(-(b * BEAT) * 20));
+      if (bar > 1) { g.fillStyle = '#0d090a'; g.fillRect(0, 0, W, bar); g.fillRect(0, H - bar, W, bar); }
+      if (b < 0) { const q = g.createLinearGradient(0, 760, 0, 1080); q.addColorStop(0, 'rgba(20,14,10,0)'); q.addColorStop(1, 'rgba(20,14,10,.42)'); g.fillStyle = q; g.fillRect(0, 760, W, 320); const fi = 1 - clamp(t / 0.4); if (fi > 0) { g.fillStyle = `rgba(10,6,8,${fi})`; g.fillRect(0, 0, W, H); } }
+    }
   } else if (b < CARDS.logo[1]) logoCard(b, t); else if (b < CARDS.ten[1]) tenCard(b, t); else if (b < CARDS.players[1]) await playersCard(b, t); else if (b < CARDS.inputs[1]) inputsCard(b, t); else endCard(b, t);
   for (const m of MAP_TAGS) mapTag(m, b);
   for (const u of ULTS) ultTag(u, b);

@@ -68,11 +68,11 @@ export const SHOTS: Shot[] = [
     },
     scripts: {
       *0(a) { yield* a.wait(3.6, () => a.cat(1).pos); yield* a.toss(() => a.cat(1).pos, 0.07); },
-      *1(a) { yield* a.wait(4.6, () => pt(657, 900)); },
-      *3(a) { yield* a.wait(4.75, () => (a.t > 4.35 ? a.cat(1).pos : pt(600, 900))); },
-      *5(a) { yield* a.wait(4.75, () => (a.t > 4.35 ? a.cat(1).pos : pt(710, 900))); },
-      *2(a) { yield* a.wait(5.2, () => a.cat(3).pos); },
-      *4(a) { yield* a.wait(5.2, () => a.cat(5).pos); },
+      *1(a) { yield* a.wait(4.45, () => pt(657, 900)); },
+      *3(a) { yield* a.wait(4.55, () => (a.t > 4.25 ? a.cat(1).pos : pt(600, 900))); },
+      *5(a) { yield* a.wait(4.55, () => (a.t > 4.25 ? a.cat(1).pos : pt(710, 900))); },
+      *2(a) { yield* a.wait(4.35, () => a.cat(3).pos); },
+      *4(a) { yield* a.wait(4.35, () => a.cat(5).pos); },
     },
     cam: crane([{ t: 0, at: pt(657, 592), zoom: 0.35, h: 34 }, { t: 4.2, at: pt(657, 600), zoom: 0.3, h: 34 }], 0),
   },
@@ -223,9 +223,9 @@ export const SHOTS: Shot[] = [
     cam: crane([{ t: 0, at: (e) => pt(e.kayaks[0].pos.x + 60, e.kayaks[0].pos.y), zoom: 0.19 }, { t: 1.7, at: (e) => pt(e.kayaks[0].pos.x + 90, e.kayaks[0].pos.y - 10), zoom: 0.22 }, { t: 3.0, at: pt(890, 1075), zoom: 0.35 }, { t: 5.1, at: pt(910, 1105), zoom: 0.37 }, { t: 6.1, at: pt(985, 1020), zoom: 0.44 }, { t: 7.3, at: pt(970, 955), zoom: 0.5 }, { t: 8.6, at: pt(905, 925), zoom: 0.52 }], 0.12),
   },
 
-  // ---- "Cats push things off tables." / "Also, other cats." ---------------------------------------
+  // ---- "Cats push things off tables." -> GOLDEN FUR POWER-UP -> POUNCE! ---------------------------
   {
-    id: 'mug', map: 'courtyard', seed: 71, dur: 5, breeds: ['coco', 'maodie', 'yolo', 'pico', 'momo', 'hana'],
+    id: 'mug', map: 'courtyard', seed: 71, dur: 6, breeds: ['coco', 'maodie', 'yolo', 'pico', 'momo', 'hana'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(0, 0);
       d.place(0, 632, 486, 0, 42); d.place(1, 876, 500, 180); d.place(2, 560, 470, 0, 42); d.place(4, 468, 560, -20); d.place(3, 905, 425, 150); d.place(5, 884, 578, 200);
@@ -239,12 +239,21 @@ export const SHOTS: Shot[] = [
         const mug = () => a.e.pushableProps[0]?.pos ?? pt(900, 490);
         yield* a.wait(1.0, mug); yield* a.paw(mug()); yield* a.wait(0.35, mug);
         yield* a.go(() => pt(mug().x - 42, mug().y), 8, 1.0);
-        yield* a.wait(Math.max(0, 2.5 - a.t), () => a.cat(1).pos); yield* a.paw(mug()); yield* a.wait(4, () => a.cat(1).pos);
+        yield* a.wait(Math.max(0, 2.5 - a.t), () => a.cat(1).pos); yield* a.paw(mug());
+        // Savour the golden raised-fur Zoomies burst, then leap straight off the table and swat Maodie!
+        yield* a.wait(Math.max(0, 3.2 - a.t), () => a.cat(1).pos);
+        yield* a.jump(a.cat(1).pos);
+        yield* a.go(() => a.cat(1).pos, 68, 0.6);
+        yield* a.paw(a.cat(1).pos);
+        yield* a.ai(3);
       },
-      *1(a) { const mug = () => a.e.pushableProps[0]?.pos ?? pt(840, 490); yield* a.wait(2.95, mug); yield* a.go(pt(905, 520), 6, 0.3); yield* a.wait(5, () => pt(830, 490)); },
-      *2(a) { yield* a.wait(5, () => a.cat(0).pos); }, *3(a) { yield* a.wait(5, () => a.e.pushableProps[0]?.pos ?? pt(830, 490)); }, *4(a) { yield* a.wait(5, () => a.cat(0).pos); }, *5(a) { yield* a.wait(5, () => a.e.pushableProps[0]?.pos ?? pt(830, 490)); },
+      *1(a) { const mug = () => a.e.pushableProps[0]?.pos ?? pt(835, 490); yield* a.wait(2.95, mug); yield* a.go(pt(855, 502), 8, 0.3); yield* a.wait(Math.max(0, 4.15 - a.t), () => a.cat(0).pos); yield* a.ai(3); },
+      *2(a) { yield* a.wait(3.35, () => a.cat(0).pos); yield* a.jump(a.cat(3).pos); yield* a.ai(3); },
+      *3(a) { yield* a.wait(4.15, () => a.cat(0).pos); yield* a.ai(3); },
+      *4(a) { yield* a.wait(3.35, () => a.cat(5).pos); yield* a.ai(3); },
+      *5(a) { yield* a.wait(4.15, () => a.cat(0).pos); yield* a.ai(3); },
     },
-    cam: crane([{ t: 0, at: pt(722, 512), zoom: 0.275, h: 5 }, { t: 3.6, at: pt(762, 516), zoom: 0.245, h: 5 }], 0),
+    cam: crane([{ t: 0, at: pt(722, 512), zoom: 0.275, h: 5 }, { t: 2.9, at: pt(755, 512), zoom: 0.25, h: 5 }, { t: 3.7, at: pt(780, 505), zoom: 0.27, h: 5 }], 0),
   },
   {
     id: 'ledge', map: 'treehouse', seed: 72, dur: 5, breeds: ['coco', 'maodie', 'yolo', 'pico', 'momo', 'hana'],
@@ -261,6 +270,42 @@ export const SHOTS: Shot[] = [
     },
     cam: crane([{ t: 0, at: pt(662, 158), zoom: 0.31, h: 128 }, { t: 2.6, at: pt(662, 158), zoom: 0.27, h: 128 }, { t: 3.25, at: pt(640, 215), zoom: 0.32, h: 80 }], 0.04),
     lift: () => 60,
+  },
+  // ---- 3v3 Canopy Brawl: both full 3-cat teams charge the sky bridges and erupt on the terrace ----
+  {
+    id: 'brawl3v3', map: 'treehouse', seed: 98, dur: 8, breeds: ['milky', 'maodie', 'mocha', 'hana', 'pico', 'yolo'],
+    setup(e, d) {
+      d.tidy({ springs: true }); d.score(2, 2);
+      e.kitchenItems = e.kitchenItems.filter((i) => dist(i.home, TH.canS) > 20);
+      const R = [[430, 862], [372, 840], [314, 820]];
+      [0, 2, 4].forEach((id, i) => d.place(id, R[i][0], R[i][1], 20, TH.z));
+      [1, 3, 5].forEach((id, i) => d.place(id, 1314 - R[i][0], R[i][1], 160, TH.z));
+      // Battle-worn HP so mid-brawl collisions score 1-2 dramatic KOs without ending the round early!
+      d.hp(0, 0.72); d.hp(1, 0.45); d.hp(2, 0.78); d.hp(3, 0.92); d.hp(4, 0.72); d.hp(5, 0.48);
+      e.players.forEach((p) => { p.springs = 2; });
+    },
+    scripts: Object.fromEntries([0, 1, 2, 3, 4, 5].map((id) => [id, function* (a: Actor) {
+      const red = id % 2 === 0, lane = [885, 915, 900][id >> 1], foe = red ? id + 1 : id - 1;
+      const r = (n: number) => { const x = Math.sin(a.d.shot.seed * 12.9898 + id * 78.233 + n * 37.719) * 43758.5453; return x - Math.floor(x); };
+      yield* a.wait(0.45 + (id >> 1) * 0.1, () => a.cat(foe).pos);
+      yield* a.go(pt(red ? 550 : 764, lane), 16, 1.5);
+      yield* a.go(() => a.cat(foe).pos, 78, 1.1);
+      for (let k = 0; k < 5 && a.p.z > 120; k++) {
+        const near = [0, 1, 2, 3, 4, 5].filter((q) => q % 2 !== id % 2 && a.cat(q).hp > 0 && a.cat(q).z > 120).sort((p, q) => dist(a.p.pos, a.cat(p).pos) - dist(a.p.pos, a.cat(q).pos))[0];
+        if (near === undefined) break;
+        yield* a.go(() => a.cat(near).pos, 66, 0.7); yield* a.wait(r(k) * 0.22, () => a.cat(near).pos); yield* a.paw(a.cat(near).pos); yield* a.wait(0.1, () => a.cat(near).pos);
+      }
+      yield* a.ai(4);
+    }])),
+    // A crisp slow-motion beat as the front rows smash together on the treetop deck.
+    speed: (t) => (t > 1.88 && t < 2.22 ? 0.38 : 1),
+    cam: crane([
+      { t: 0, at: pt(657, 610), zoom: 0.92 },
+      { t: 0.45, at: pt(657, 640), zoom: 0.86 },
+      { t: 1.9, at: pt(657, 900), zoom: 0.42, h: 120 },
+      { t: 3.6, at: pt(720, 840), zoom: 0.44, h: 75 },
+      { t: 5.5, at: pt(740, 795), zoom: 0.46, h: 45 },
+    ], 0),
   },
   // Both teams charge along the sky bridges and meet on the south terrace; nobody stays up there for long.
   {
@@ -327,11 +372,12 @@ export const SHOTS: Shot[] = [
     id: 'rain', map: 'playground', seed: 42, dur: 7, breeds: ['momo', 'hana', 'mocha', 'maodie', 'didi', 'milky'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(1, 2);
-      d.place(0, PG.perchW.x + 10, PG.perchW.y + 14, 30, PG.top);
-      d.place(1, 575, 215, 190); d.place(3, 640, 175, 190); d.place(5, 660, 245, 190);
+      // Place Momo right near the southeast lip of the sky perch so springs & Mega Shots clear cleanly!
+      d.place(0, PG.perchW.x + 34, PG.perchW.y + 30, 35, PG.top);
+      d.place(1, 575, 225, 190); d.place(3, 640, 185, 190); d.place(5, 660, 250, 190);
       d.place(2, 1000, 700, 180); d.place(4, 1060, 620, 180);
       e.players[0].springs = 5;
-      e.players[1].hp = 80; e.players[3].hp = 57; e.players[5].hp = 47;
+      e.players[1].hp = 72; e.players[3].hp = 54; e.players[5].hp = 46;
     },
     scripts: {
       *0(a) {
@@ -339,12 +385,12 @@ export const SHOTS: Shot[] = [
         for (const id of [1, 3, 1, 3, 1]) yield* a.toss(() => a.cat(id).pos, 0.16);
         a.e.grantTomeBuff(a.id, 'mega-shot');
         yield* a.wait(0.1, () => a.cat(3).pos);
-        yield* a.toss(() => a.cat(5).pos, 0.6); yield* a.toss(() => a.cat(5).pos, 0.69); yield* a.wait(5, () => a.cat(5).pos);
+        yield* a.toss(() => a.cat(5).pos, 0.55); yield* a.toss(() => a.cat(5).pos, 0.62); yield* a.wait(5, () => a.cat(5).pos);
       },
       // The blues mill about underneath, looking for cover.
-      *1(a) { yield* a.wait(1.5, () => a.cat(0).pos); while (a.t < 7) { yield* a.go(pt(560, 260), 12, 0.5); yield* a.wait(0.15, () => a.cat(0).pos); yield* a.go(pt(620, 215), 12, 0.5); } },
-      *3(a) { yield* a.wait(1.9, () => a.cat(0).pos); while (a.t < 7) { yield* a.go(pt(690, 200), 12, 0.5); yield* a.wait(0.15, () => a.cat(0).pos); yield* a.go(pt(625, 180), 12, 0.5); } },
-      *5(a) { yield* a.wait(1.2, () => a.cat(0).pos); while (a.t < 7) { yield* a.go(pt(600, 255), 12, 0.5); yield* a.wait(0.15, () => a.cat(0).pos); yield* a.go(pt(680, 235), 12, 0.5); } },
+      *1(a) { yield* a.wait(1.5, () => a.cat(0).pos); while (a.t < 7) { yield* a.go(pt(565, 265), 12, 0.5); yield* a.wait(0.15, () => a.cat(0).pos); yield* a.go(pt(620, 220), 12, 0.5); } },
+      *3(a) { yield* a.wait(1.9, () => a.cat(0).pos); while (a.t < 7) { yield* a.go(pt(680, 205), 12, 0.5); yield* a.wait(0.15, () => a.cat(0).pos); yield* a.go(pt(625, 190), 12, 0.5); } },
+      *5(a) { yield* a.wait(1.2, () => a.cat(0).pos); while (a.t < 7) { yield* a.go(pt(605, 255), 12, 0.5); yield* a.wait(0.15, () => a.cat(0).pos); yield* a.go(pt(670, 238), 12, 0.5); } },
       2: watch(7, 0), 4: watch(7, 0),
     },
     lift: () => 135,
@@ -445,6 +491,37 @@ export const SHOTS: Shot[] = [
       2: hold(6), 3: hold(6), 4: hold(6), 5: hold(6),
     },
     cam: crane([{ t: 0, at: pt(660, 675), zoom: 0.33 }, { t: 3, at: pt(660, 675), zoom: 0.3 }], 0),
+  },
+  // ---- Bubble Bathroom: slippery marble tile Water Gun Power Shot duel! --------------------------
+  {
+    id: 'watergun', map: 'bathroom', seed: 84, dur: 5, breeds: ['didi', 'coco', 'milky', 'yolo', 'hana', 'pico'],
+    setup(e, d) {
+      d.tidy({ springs: true }); d.score(2, 2);
+      // Open glossy marble tile lane between the bathtub, mats, and hamper — both slide freely!
+      d.place(0, 560, 620, 0); d.place(1, 800, 620, 180);
+      d.place(2, 290, 340, 0); d.place(4, 290, 270, 0); d.place(3, 1080, 300, 180); d.place(5, 1080, 240, 180);
+      e.players.forEach((p) => { p.springs = 5; });
+    },
+    scripts: {
+      *0(a) {
+        // Hold to charge a full Water Gun Power Shot (0.6s), then blast Coco sliding across the glossy tiles!
+        yield* a.wait(0.55, () => a.cat(1).pos);
+        yield* a.toss(() => a.cat(1).pos, 0.68);
+        yield* a.wait(0.4, () => a.cat(1).pos);
+        yield* a.toss(() => a.cat(1).pos, 0.08);
+        yield* a.wait(4, () => a.cat(1).pos);
+      },
+      *1(a) {
+        // Coco fires a quick splash, gets soaked & blasted back by the Power Shot, then retaliates!
+        yield* a.wait(0.65, () => a.cat(0).pos);
+        yield* a.toss(() => a.cat(0).pos, 0.06);
+        yield* a.wait(Math.max(0, 1.85 - a.t), () => a.cat(0).pos);
+        yield* a.toss(() => a.cat(0).pos, 0.08);
+        yield* a.wait(4, () => a.cat(0).pos);
+      },
+      2: hold(6), 3: hold(6), 4: hold(6), 5: hold(6),
+    },
+    cam: crane([{ t: 0, at: pt(680, 620), zoom: 0.32, h: 10 }, { t: 2.8, at: pt(695, 620), zoom: 0.3, h: 10 }], 0),
   },
   // Charge, sidestep, swat.
   {
@@ -594,10 +671,18 @@ export const SHOTS: Shot[] = [
     id: 'u-coco', map: 'kitchen', seed: 109, dur: 6, breeds: ['coco', 'mocha', 'milky', 'maodie', 'didi', 'momo'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(4, 1); e.fillSkillMeter(0);
-      d.place(0, 560, 890, 0); d.place(1, 650, 885, 180); d.place(3, 780, 860, 180); d.place(5, 800, 940, 180); d.place(2, 440, 870, 0); d.place(4, 430, 950, 0);
+      d.place(0, 560, 895, 0); d.place(1, 665, 895, 180); d.hp(1, 0.55);
+      d.place(3, 860, 845, 180); d.place(5, 875, 945, 180); d.place(2, 395, 860, 0); d.place(4, 395, 945, 0);
     },
-    scripts: { *0(a) { yield* a.wait(0.6, () => a.cat(1).pos); yield* a.skill(() => a.cat(1).pos); }, 1: watch(1.2, 0), 3: watch(2.6, 0), 5: watch(2.6, 0), 2: watch(2.6, 1), 4: watch(2.6, 1) },
-    cam: crane([{ t: 0, at: pt(620, 890), zoom: 0.33, h: 20 }], 0),
+    scripts: {
+      *0(a) { yield* a.wait(0.55, () => a.cat(1).pos); yield* a.skill(() => a.cat(1).pos); yield* a.wait(3, () => a.cat(1).pos); },
+      1: watch(1.4, 0), 3: watch(4.2, 0), 5: watch(4.2, 0), 2: watch(4.2, 1), 4: watch(4.2, 1),
+    },
+    cam: crane([
+      { t: 0, at: pt(625, 895), zoom: 0.28, h: 18 },
+      { t: 1.5, at: pt(655, 885), zoom: 0.24, h: 18 },
+      { t: 2.8, at: pt(695, 885), zoom: 0.3, h: 18 },
+    ], 0),
   },
   {
     id: 'u-pico', map: 'backyard', seed: 110, dur: 7, breeds: ['pico', 'hana', 'milky', 'maodie', 'mocha', 'yolo'],
@@ -615,8 +700,9 @@ export const SHOTS: Shot[] = [
     config: { rampageDuration: 4.6 }, // grow, stomp over, slam: the whole rampage in one breath
     setup(e, d) {
       d.tidy({ springs: true }); d.score(4, 4); e.fillSkillMeter(0);
-      d.hp(1, 0.12); d.hp(3, 0.12); d.hp(5, 0.12); d.hp(0, 0.4); d.hp(2, 0.3); d.hp(4, 0.25);
+      d.hp(1, 0.12); d.hp(3, 0.12); d.hp(5, 0.12); d.hp(0, 0.95); d.hp(2, 0.3); d.hp(4, 0.25);
       d.place(0, 470, 610, 0); d.place(1, 668, 560, 180); d.place(3, 705, 615, 180); d.place(5, 660, 670, 200); d.place(2, 345, 655, 0); d.place(4, 345, 560, 0);
+      e.players[1].springs = 1; e.players[3].springs = 1; e.players[5].springs = 1;
     },
     scripts: {
       *0(a) {
@@ -625,9 +711,14 @@ export const SHOTS: Shot[] = [
         while (a.p.skillTimer < 3.1) { const v = dist(a.p.pos, foe()); yield v > 120 ? a.move({ x: 0.5, y: 0.02 }) : a.move({ x: 0.05, y: 0 }); }
         yield* a.wait(20, foe);
       },
-      ...Object.fromEntries([1, 3, 5].map((id) => [id, function* (a: Actor) {
-        yield* a.wait(2.0 + id * 0.08, () => a.cat(0).pos); yield* a.go(pt(a.p.pos.x + 38, a.p.pos.y), 5, 0.5);
-        yield* a.wait(0.55, () => a.cat(0).pos); yield* a.go(pt(a.p.pos.x + 26, a.p.pos.y), 5, 0.4); yield* a.wait(30, () => a.cat(0).pos);
+      // Blue team panics: frantically flinging desperate toy springs at Giant Mocha while backing away!
+      ...Object.fromEntries([1, 3, 5].map((id, idx) => [id, function* (a: Actor) {
+        yield* a.wait(1.8 + idx * 0.25, () => a.cat(0).pos);
+        yield* a.toss(() => a.cat(0).pos, 0.08);
+        yield* a.go(pt(a.p.pos.x + 36, a.p.pos.y), 5, 0.48);
+        yield* a.wait(0.45, () => a.cat(0).pos);
+        yield* a.go(pt(a.p.pos.x + 24, a.p.pos.y), 5, 0.35);
+        yield* a.wait(30, () => a.cat(0).pos);
       }])),
       2: watch(30, 0), 4: watch(30, 0),
     },

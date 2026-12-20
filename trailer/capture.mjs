@@ -73,12 +73,18 @@ const info = await page.evaluate(async ([id, seed]) => {
     };
   };
   const rr = r.render.bind(r);
-  r.render = (e) => { hook(); rr(e); };
+  r.render = (e) => { hook(); return rr(e); };
   // Load every clip up front so nothing falls back to synth mid-shot.
   const lib = kb.audio.lib;
   await lib.ready;
   await Promise.all([...lib.keys('sfx/'), ...lib.keys('cats/'), ...lib.keys('music/stinger-')].map((k) => lib.load(k)));
-  await new Promise((r) => window.__VT.rt.st(r, 2500)); // GLB rigs & shader warm-up
+  // Wait for Blender arena GLBs, PBR textures, cat rigs and shader warm-up to finish before filming.
+  const deadline = Date.now() + 90000;
+  while (kb.render3d.waitForScene(kb.engine)) {
+    if (Date.now() > deadline) throw new Error('scene failed to become ready for ' + id);
+    await new Promise((r) => window.__VT.rt.st(r, 50));
+  }
+  await new Promise((r) => window.__VT.rt.st(r, 400)); // settle one extra beat after first draw
   return { dur: shot.dur };
 }, [id, seedArg]);
 

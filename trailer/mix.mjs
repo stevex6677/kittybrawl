@@ -29,7 +29,7 @@ for (const [k, from, to, tb, gain, tail] of MUSIC) {
 }
 add(music, M('stinger-match-win'), at(CARDS.end) - 0.035, { gain: 0.95, len: END - at(CARDS.end) + 0.035, fo: 0.7 });
 // Recorded game audio.
-const GAIN = { open: 1.15, seesaw: 1.35, bounce: 1.3, rack: 1.35, finale: 1.15, mug: 1.5, ledge: 1.3, 'u-momo': 0.75 };
+const GAIN = { open: 1.15, watergun: 1.25, seesaw: 1.35, bounce: 1.3, rack: 1.35, finale: 1.15, mug: 1.45, brawl3v3: 1.25, 'u-coco': 1.25, 'u-momo': 0.75 };
 for (const c of CLIPS) {
   const m = JSON.parse(fs.readFileSync(`${KB}/clips/${c.id}/meta.json`)), b = fs.readFileSync(`${KB}/clips/${c.id}/sfx.f32`);
   const src = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), tail = [CARDS.end, CARDS.ten[0]].includes(c.to) ? 0.5 : 0.1;
