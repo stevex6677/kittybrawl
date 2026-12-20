@@ -89,7 +89,8 @@ try {
     const st = eng.whirlpoolState;
     assert.ok(st, 'whirlpoolState initialized');
     assert.equal(st.ducks.length, 3, '3 orbiting ducks spawned on small');
-    assert.equal(st.direction, 1, 'starts clockwise (+1)');
+    const initDir = st.direction;
+    assert.ok(initDir === 1 || initDir === -1, 'starts with valid swirl direction (+1 or -1)');
 
     const initAngle0 = st.ducks[0].orbitAngle;
     let sawWarning = false;
@@ -105,7 +106,7 @@ try {
     }
     assert.ok(sawWarning, 'Entered golden calm reversal warning window');
     assert.ok(st.reversalCount >= 1, 'Vortex reversed direction cleanly');
-    assert.equal(st.direction, -1, 'Direction flipped to counter-clockwise (-1)');
+    assert.equal(st.direction, -initDir, 'Direction flipped to opposite swirl');
     assert.ok(maxSwirlStep < 0.05, `swirlPhase remained C1 smooth across reversal (maxStep=${maxSwirlStep.toFixed(4)})`);
     assert.ok(Math.abs(st.ducks[0].orbitAngle - initAngle0) > 0.5, 'Ducks orbited smoothly around center');
     assert.ok(hooks.ready >= 1, 'Reversal warning audio cue fired');

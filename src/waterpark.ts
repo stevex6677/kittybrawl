@@ -266,6 +266,8 @@ export interface FishSchoolEntity {
   pulsePhase: number;
   activeEaters: number;
   spawnCount: number;
+  /** Random per-round parity swapping left/right order for paired off-center school spots. */
+  flipSide?: boolean;
 }
 
 export interface WaterSplashEvent {
@@ -812,9 +814,13 @@ export function sampleWaterCurrent(
 }
 
 /** Creates initial runtime state for a Whirlpool arena, starting in full majestic rotation. */
-export function createInitialWhirlpoolState(arena: ArenaMap): WhirlpoolRuntimeState | null {
+export function createInitialWhirlpoolState(
+  arena: ArenaMap,
+  rand: () => number = Math.random
+): WhirlpoolRuntimeState | null {
   const wh = arena.waterpark?.whirlpool;
   if (!wh) return null;
+  const direction: 1 | -1 = rand() < 0.5 ? 1 : -1;
   const ducks: WhirlpoolDuckEntity[] = [];
   const count = Math.max(1, wh.duckCount);
   const baseOffset = -Math.PI * 0.5;
@@ -828,7 +834,7 @@ export function createInitialWhirlpoolState(arena: ArenaMap): WhirlpoolRuntimeSt
         x: wh.center.x + Math.cos(angle) * wh.midRadius,
         y: wh.center.y + Math.sin(angle) * wh.midRadius,
       },
-      facingAngle: normalizeAngle(angle + Math.PI * 0.5),
+      facingAngle: normalizeAngle(angle + direction * Math.PI * 0.5),
       radius: wh.duckRadius,
       variant: (i % 4) as 0 | 1 | 2 | 3,
       squash: 0,
@@ -839,8 +845,8 @@ export function createInitialWhirlpoolState(arena: ArenaMap): WhirlpoolRuntimeSt
   }
   return {
     cycleTime: wh.spinUpDuration,
-    direction: 1,
-    flowSigned: 1,
+    direction,
+    flowSigned: direction,
     flowStrength: 1,
     swirlPhase: 0,
     warningActive: false,
@@ -1225,7 +1231,12 @@ export function createKayaksForArena(arena: ArenaMap, players: PlayerState[]): K
   return kayaks;
 }
 
-export function createInitialFishSchool(arena: ArenaMap, interval: number, maxAmount: number): FishSchoolEntity {
+export function createInitialFishSchool(
+  arena: ArenaMap,
+  interval: number,
+  maxAmount: number,
+  rand: () => number = Math.random
+): FishSchoolEntity {
   const spots = arena.waterpark?.schoolSpots ?? [{ x: arena.width * 0.5, y: arena.height * 0.5 }];
   const pos = { ...spots[0] };
   return {
@@ -1239,6 +1250,7 @@ export function createInitialFishSchool(arena: ArenaMap, interval: number, maxAm
     pulsePhase: 0,
     activeEaters: 0,
     spawnCount: 0,
+    flipSide: rand() < 0.5,
   };
 }
 

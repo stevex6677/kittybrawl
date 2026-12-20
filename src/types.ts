@@ -82,6 +82,8 @@ export interface RectObstacle {
 
 export interface FeederPlacement {
   pos: Vec2;
+  /** Optional horizontally mirrored position; when set, each round randomly picks `pos` or `mirrorPos`. */
+  mirrorPos?: Vec2;
   /** Direction the dispenser chute & bowl face (radians; Math.PI / 2 = South toward camera) */
   facingAngle: number;
 }

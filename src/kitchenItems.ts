@@ -129,7 +129,7 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
   }
 
   if (arena.id !== 'kitchen') return [];
-  place('pan', 'island', 5, 45);
+  place('pan', 'island', 0, 45);
   const large = arena.size === 'large';
   place('pan', 'dining-table', 0, large ? 16 : -18);
   const spread = large ? 120 : 108;
@@ -138,7 +138,8 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
   place('bowl', 'dining-table', spread, front);
   if (large) {
     place('plate', 'dining-table', 0, -62);
-    place('bowl', 'island', -60, -55);
+    place('bowl', 'island', -64, -55);
+    place('plate', 'island', 64, -55);
   }
   for (const prop of ['sink', 'range'] as const) {
     const counter = arena.obstacles.find(o => o.prop === prop);

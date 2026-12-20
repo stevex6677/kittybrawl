@@ -258,7 +258,7 @@ function playground(size: ArenaMap['size']): ArenaMap {
   // --- ELEVATED 2ND-TIER TUNNEL LOFTS (Point-symmetric! Step 46 -> Loft 94, well clear of corner cat trees!) ---
   // East Upper Loft (docks North Rising Express Tunnel at z = 94!)
   const eastLoftX = width - Math.round((large ? 294 : 226) * k);
-  const eastLoftY = Math.round((large ? 378 : 318) * k);
+  const eastLoftY = Math.round((large ? 378 : 335) * k);
   obstacles.push(
     {
       x: eastLoftX, y: eastLoftY, w: 112, h: 88,
@@ -271,7 +271,7 @@ function playground(size: ArenaMap['size']): ArenaMap {
   );
   // West South Loft (docks South Rising Express Tunnel at z = 94!)
   const westLoftX = Math.round((large ? 182 : 116) * k);
-  const westLoftY = Math.round((large ? 1068 : 710) * k);
+  const westLoftY = Math.round((large ? 1068 : 645) * k);
   obstacles.push(
     {
       x: westLoftX, y: westLoftY, w: 112, h: 88,
@@ -353,9 +353,9 @@ function playground(size: ArenaMap['size']): ArenaMap {
         },
         {
           id: 'tunnel-south',
-          a: { x: width - Math.round(132 * k), y: Math.round(762 * k) },
+          a: { x: width - Math.round(132 * k), y: Math.round(710 * k) },
           b: { x: westLoftX + 88, y: westLoftY + 44 },
-          ctrl: { x: cx + 24, y: Math.round(842 * k) },
+          ctrl: { x: cx + 24, y: Math.round(825 * k) },
           aZ: 0,
           bZ: 94,
           ctrlZ: 54,
@@ -428,7 +428,7 @@ function playground(size: ArenaMap['size']): ArenaMap {
 
   const spawns = (large
     ? [[118, 636], [286, 224], [620, 210], [640, 740], [340, 1020]]
-    : [[112, 536], [250, 214], [500, 174], [430, 580], [340, 686]]
+    : [[112, 530], [278, 530], [260, 214], [430, 580], [490, 174]]
   ).flatMap(([x, y]) => [
     { x: Math.round(x * k), y: Math.round(y * k) },
     { x: width - Math.round(x * k), y: Math.round(y * k) },
@@ -538,9 +538,13 @@ function bathroom(size: ArenaMap['size']): ArenaMap {
     feeder: { pos: { x: width / 2, y: 54 }, facingAngle: Math.PI / 2 },
     bath: {
       mats,
+      // Balanced pair of water refill sources on each side (North + Mid-flank) so neither team
+      // must retreat farther from the mid-lane fight to reload their water gun.
       sources: [
         { x: 266, y: 487 * s },
         { x: width - 283, y: 224 },
+        { x: 195, y: 278 },
+        { x: width - 224, y: 440 * s },
       ],
       dryers,
       shower,
@@ -786,8 +790,12 @@ function bedroom(size: ArenaMap['size']): ArenaMap {
     obstacles,
     spawns,
     facing: spawns.map(p => (p.x < cx ? 0 : Math.PI)),
-    // Nestled cleanly along the North wall between the Wardrobe and left Nightstand
-    feeder: { pos: { x: large ? 288 : 290, y: 56 }, facingAngle: Math.PI / 2 },
+    // Nestled cleanly along the North wall under either sunlit window (randomly mirrored L/R per round)
+    feeder: {
+      pos: { x: large ? 288 : 290, y: 56 },
+      mirrorPos: { x: large ? 1555 : 1008, y: 56 },
+      facingAngle: Math.PI / 2,
+    },
   };
 }
 
@@ -1906,21 +1914,25 @@ function livingRoom(size: ArenaMap['size']): ArenaMap {
 
   // Mirrored pairs keep both teams in their own lanes, even in 5v5.
   // The original duel pair remains the outermost pair for team selection.
-  const spawns = large
+  const spawns = (large
     ? [
-        { x: 140, y: 566 },
-        { x: 175, y: 150 },
-        { x: 218, y: 760 },
-        { x: 394, y: 306 },
-        { x: 382, y: 580 },
-      ].flatMap(({ x, y }) => [
-        { x: x * scale, y: y * scale },
-        { x: width - x * scale, y: y * scale },
-      ])
+        [140, 566],
+        [175, 150],
+        [218, 760],
+        [394, 306],
+        [382, 580],
+      ]
     : [
-        { x: 140 * k, y: 566 * k },
-        { x: width - 140 * k, y: 566 * k },
-      ];
+        [140, 566],
+        [175, 165],
+        [215, 760],
+        [390, 304],
+        [382, 580],
+      ]
+  ).flatMap(([x, y]) => [
+    { x: Math.round(x * scale), y: Math.round(y * scale) },
+    { x: width - Math.round(x * scale), y: Math.round(y * scale) },
+  ]);
 
   return {
     id: 'courtyard',
@@ -1930,8 +1942,12 @@ function livingRoom(size: ArenaMap['size']): ArenaMap {
     height,
     spawns,
     facing: spawns.map(p => (p.x < width / 2 ? 0 : Math.PI)),
-    // Flush against the North wall under the sunlit window right beside the cat tree
-    feeder: { pos: { x: 234, y: 54 }, facingAngle: Math.PI / 2 },
+    // Flush against the North wall under either sunlit window (randomly mirrored L/R per round)
+    feeder: {
+      pos: { x: 234, y: 54 },
+      mirrorPos: { x: width - 234, y: 54 },
+      facingAngle: Math.PI / 2,
+    },
     obstacles: [...outerWalls(width, height), ...furniture],
   };
 }
@@ -2454,6 +2470,11 @@ export function getArenaSpawns(
       const fdx = p.x - arena.feeder.pos.x;
       const fdy = p.y - arena.feeder.pos.y;
       if (fdx * fdx + fdy * fdy < feederClearance * feederClearance) return false;
+      if (arena.feeder.mirrorPos) {
+        const mdx = p.x - arena.feeder.mirrorPos.x;
+        const mdy = p.y - arena.feeder.mirrorPos.y;
+        if (mdx * mdx + mdy * mdy < feederClearance * feederClearance) return false;
+      }
     }
     for (const obs of arena.obstacles) {
       if (obs.passUnder) continue;

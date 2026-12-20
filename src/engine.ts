@@ -459,8 +459,9 @@ const CAT_HEAD_COLLISION_RADIUS = 17;
 const BOMB_RADIUS = 20;
 const TREAT_RADIUS = 17;
 const BOX_RADIUS = 19;
-/** Chance (per bathroom box spawn) to place the box inside the walk-in shower stall. */
-const SHOWER_BOX_CHANCE = 0.4;
+/** Chance (per bathroom box spawn) to place the box inside the walk-in shower stall (NW / Red side),
+ *  balanced by an equal chance in the NE vanity-to-toilet nook (Blue side). */
+const SHOWER_BOX_CHANCE = 0.15;
 const PUSHABLE_PROP_RADIUS = 13;
 const TOME_RADIUS = 16;
 const PUSHABLE_PROP_KINDS: PushablePropKind[] = ['water-cup', 'remote', 'coffee-mug'];
@@ -1587,7 +1588,8 @@ export class GameEngine {
 
   private createFeeder(): AutomaticFeederEntity | null {
     if (!this.arena.feeder) return null;
-    const { pos, facingAngle } = this.arena.feeder;
+    const { pos: basePos, mirrorPos, facingAngle } = this.arena.feeder;
+    const pos = mirrorPos && this.rand() < 0.5 ? mirrorPos : basePos;
     const interval = Math.max(2, this.config.feederInterval);
     const maxAmount = Math.max(10, this.config.feederMaxFood);
     return {
@@ -1627,7 +1629,7 @@ export class GameEngine {
     this.bombs = [];
     this.treats = [];
     this.feeder = this.createFeeder();
-    this.sprinklers = createSprinklersForArena(this.arena);
+    this.sprinklers = createSprinklersForArena(this.arena, () => this.rand());
     this.kayaks = createKayaksForArena(this.arena, this.players);
     this.waterFish = [];
     this.waterSplashes = [];
@@ -1636,10 +1638,11 @@ export class GameEngine {
       ? createInitialFishSchool(
           this.arena,
           Math.max(8, this.config.feederInterval),
-          Math.max(40, this.config.feederMaxFood)
+          Math.max(40, this.config.feederMaxFood),
+          () => this.rand()
         )
       : null;
-    this.whirlpoolState = createInitialWhirlpoolState(this.arena);
+    this.whirlpoolState = createInitialWhirlpoolState(this.arena, () => this.rand());
     this.waterFishRefillTimer = WATERPARK.fish.surfaceRefillInterval;
     this.seesaws = createSeesawsForArena(this.arena);
     this.feederPourParticleTimer = 0;
@@ -3105,8 +3108,11 @@ export class GameEngine {
     const cx = this.arena.width * 0.5;
     const cy = this.arena.height * 0.5;
     const place = (ids: PlayerId[], pts: Vec2[]) => {
-      // Spread teammates top-to-bottom so they don't stack on one another
-      const sorted = [...pts].sort((a, b) => a.y - b.y);
+      // Spread teammates top-to-bottom; for equal-Y spawns (e.g. Snowy Backyard 5v5),
+      // break ties symmetrically by distance from center so Red and Blue mirror cleanly.
+      const sorted = [...pts].sort(
+        (a, b) => a.y - b.y || Math.abs(b.x - cx) - Math.abs(a.x - cx)
+      );
       ids.forEach((id, i) => {
         const pt = sorted[i] ?? base.spawns[id];
         spawns[id] = { x: pt.x, y: pt.y };
@@ -12131,14 +12137,23 @@ export class GameEngine {
 
   private trySpawnBreakableBox(): BreakableBoxEntity | null {
     const pad = 82;
-    // Bathroom: the walk-in shower is a gamble spot — sometimes a mystery box spawns inside the glass stall.
+    // Bathroom: the walk-in shower (NW / Red side) and the NE vanity-to-toilet nook (Blue side)
+    // share an equal gamble chance so blind boxes stay ~50/50 fair across teams.
     const shower = this.arena.bath?.shower;
     const showerClear = BOX_RADIUS + 26 + 6;
+    const bathGambleRoll = shower ? this.rand() : 1;
     const tryShower =
       !!shower &&
-      this.rand() < SHOWER_BOX_CHANCE &&
+      bathGambleRoll < SHOWER_BOX_CHANCE &&
       !this.boxes.some(
         (bx) => bx.pos.x < shower.x + shower.w && bx.pos.y < shower.y + shower.h
+      );
+    const tryEastBathNook =
+      !!shower &&
+      !tryShower &&
+      bathGambleRoll < SHOWER_BOX_CHANCE * 2 &&
+      !this.boxes.some(
+        (bx) => bx.pos.x > this.arena.width - 280 && bx.pos.y < 380
       );
 
     // Whirlpool Park: high-stakes mystery blind boxes spawn closer to the dangerous vortex center for bigger loot!
@@ -12163,6 +12178,11 @@ export class GameEngine {
         candidate = {
           x: shower.x + showerClear + this.rand() * Math.max(0, shower.w - showerClear * 2),
           y: shower.y + showerClear + this.rand() * Math.max(0, shower.h - showerClear * 2),
+        };
+      } else if (tryEastBathNook && attempt < 20) {
+        candidate = {
+          x: this.arena.width - 260 + this.rand() * 170,
+          y: 215 + this.rand() * 145,
         };
       } else if (wh && whTargetTier !== null && attempt < 36) {
         const ang = this.rand() * Math.PI * 2;
@@ -12504,22 +12524,28 @@ export class GameEngine {
   private trySpawnPushableProp(): PushablePropEntity | null {
     if (this.furnitureSurfaces.length === 0) return null;
 
-    // Count existing props per surface to distribute nicely across coffee table, sofa & armchairs
+    // Count existing props per surface to distribute nicely across coffee table, sofa & armchairs.
+    // Pre-roll a per-surface random key so sorting is strictly transitive and never triggers
+    // V8 TimSort order bias toward left-side surfaces pushed earlier in arena.obstacles.
     const surfaceCounts = this.furnitureSurfaces.map((surf) => ({
       surf,
       count: this.pushableProps.filter((p) => p.surfaceIndex === surf.obstacleIndex).length,
+      jitter: this.rand(),
     }));
 
-    // Prefer surfaces with fewer props; break ties favoring coffee-table & sofa-main first
+    // Prefer surfaces with fewer props; break ties favoring coffee-table/dining-table/picnic-table & sofa-main first
+    const surfaceRank = (prop?: string) =>
+      prop === 'coffee-table' || prop === 'dining-table' || prop === 'picnic-table'
+        ? 0
+        : prop === 'sofa-main'
+          ? 1
+          : 2;
     surfaceCounts.sort((a, b) => {
       if (a.count !== b.count) return a.count - b.count;
-      const rank = (prop?: string) =>
-        prop === 'coffee-table' || prop === 'dining-table' || prop === 'picnic-table'
-          ? 0
-          : prop === 'sofa-main'
-            ? 1
-            : 2;
-      return rank(a.surf.obs.prop) - rank(b.surf.obs.prop) + (this.rand() - 0.5) * 0.4;
+      const ra = surfaceRank(a.surf.obs.prop);
+      const rb = surfaceRank(b.surf.obs.prop);
+      if (ra !== rb) return ra - rb;
+      return a.jitter - b.jitter;
     });
 
     // Pick a kind that keeps good visual variety (water cup, remote, coffee mug)
@@ -14588,7 +14614,13 @@ export class GameEngine {
           school.timer -= dt;
           if (school.timer <= 0) {
             const spots = wpCfg.schoolSpots;
-            const pick = spots[school.spawnCount % spots.length] ?? {
+            const rawIdx = school.spawnCount % spots.length;
+            // Paired off-center spots (2/3, 4/5) flip left/right order when school.flipSide is set.
+            const spotIdx =
+              school.flipSide && rawIdx >= 2 && (rawIdx ^ 1) < spots.length
+                ? rawIdx ^ 1
+                : rawIdx;
+            const pick = spots[spotIdx] ?? {
               x: this.arena.width * 0.5,
               y: this.arena.height * 0.5,
             };

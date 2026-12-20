@@ -183,14 +183,21 @@ export function computeSprinklerArm(
   };
 }
 
-export function createSprinklersForArena(arena: ArenaMap): SprinklerEntity[] {
+export function createSprinklersForArena(
+  arena: ArenaMap,
+  rand: () => number = Math.random
+): SprinklerEntity[] {
   const cfg = arena.backyard;
   if (!cfg) return [];
+  // On 2-sprinkler arenas (Large Backyard), randomly flip which side activates first each round so
+  // neither team's flank is consistently sprayed earlier.
+  const flipPhase = cfg.sprinklers.length === 2 && rand() < 0.5;
   return cfg.sprinklers.map((s, idx) => {
     const idleSpan =
       BACKYARD.sprinkler.idleMin +
       (BACKYARD.sprinkler.idleMax - BACKYARD.sprinkler.idleMin) * 0.5;
-    const offset = s.phaseOffset ?? 0;
+    const phaseSrc = flipPhase ? cfg.sprinklers[1 - idx] : s;
+    const offset = phaseSrc.phaseOffset ?? 0;
     // Start matches cleanly in idle with a brief opening anticipation (3.2s..6.5s)
     const initialIdle = Math.max(2.6, 3.4 + offset * idleSpan);
     const angle = idx % 2 === 0 ? 0.35 : Math.PI - 0.35;
