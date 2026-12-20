@@ -1,3 +1,4 @@
+import { DEFAULT_CONFIG } from '../config';
 import { GameEngine, type SoundHooks } from '../engine';
 import type { PlayerControlFrame, Vec2 } from '../types';
 import { neutralControlFrame } from './observation';
@@ -105,7 +106,8 @@ export function decodeControlFrame(c: CompactFrame | undefined): PlayerControlFr
  * existing GameEngine instance (used by the in-game Replay Mode so it shares the live 3D renderer).
  */
 export function applyReplayToEngine(engine: GameEngine, replay: ReplayFile): void {
-  engine.config = structuredClone(replay.config);
+  // Merge onto DEFAULT_CONFIG so older replays missing newly-added fields (e.g. tomeHealPackInstant) never produce NaN.
+  engine.config = { ...DEFAULT_CONFIG, ...structuredClone(replay.config) };
   // Keep fixed full-arena broadcast view in replays (purely visual, does not affect determinism)
   engine.config.cameraDynamicEnabled = false;
   engine.roundsToWin = 1;
@@ -147,7 +149,7 @@ export function applyReplayToEngine(engine: GameEngine, replay: ReplayFile): voi
  * initializes it, so stepping through `replay.frames` reproduces the match bit-for-bit.
  */
 export function createReplayEngine(replay: ReplayFile, sounds: SoundHooks = {}): GameEngine {
-  const engine = new GameEngine(structuredClone(replay.config), sounds, 6);
+  const engine = new GameEngine({ ...DEFAULT_CONFIG, ...structuredClone(replay.config) }, sounds, 6);
   applyReplayToEngine(engine, replay);
   return engine;
 }

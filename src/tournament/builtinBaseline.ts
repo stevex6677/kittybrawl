@@ -7,8 +7,12 @@ import { TEAM_SLOTS, type DraftPickResult, type DraftState } from './types';
 /** Map-aware priority order for the built-in Difficult sparring benchmark. */
 const MAP_PICK_PRIORITY: Record<string, readonly CatBreed[]> = {
   courtyard: ['didi', 'pico', 'mocha', 'maki', 'maodie', 'milky', 'coco', 'hana', 'momo', 'yolo'],
-  playground: ['hana', 'didi', 'pico', 'milky', 'momo', 'maodie', 'yolo', 'mocha', 'coco', 'maki'],
+  bedroom: ['coco', 'maodie', 'didi', 'pico', 'mocha', 'momo', 'milky', 'hana', 'maki', 'yolo'],
+  kitchen: ['didi', 'coco', 'pico', 'maodie', 'mocha', 'hana', 'milky', 'maki', 'momo', 'yolo'],
+  bathroom: ['didi', 'hana', 'pico', 'milky', 'momo', 'maodie', 'coco', 'mocha', 'maki', 'yolo'],
+  'snow-backyard': ['didi', 'pico', 'hana', 'milky', 'mocha', 'momo', 'maodie', 'coco', 'maki', 'yolo'],
   treehouse: ['didi', 'hana', 'pico', 'mocha', 'milky', 'momo', 'maodie', 'coco', 'maki', 'yolo'],
+  playground: ['hana', 'didi', 'pico', 'milky', 'momo', 'maodie', 'yolo', 'mocha', 'coco', 'maki'],
 };
 
 const DEFAULT_PRIORITY: readonly CatBreed[] = [
@@ -39,9 +43,18 @@ export function createBuiltinDifficultBenchmark(): InternalEngineAgent {
     __internalEngineAdapter: true,
 
     pickCat(state: DraftState): DraftPickResult {
-      const order = MAP_PICK_PRIORITY[state.mapId] ?? DEFAULT_PRIORITY;
+      const order =
+        state.mapId === 'series' || state.mapPool.length > 1
+          ? DEFAULT_PRIORITY
+          : MAP_PICK_PRIORITY[state.mapId] ?? DEFAULT_PRIORITY;
       const pick = order.find((b) => state.availableBreeds.includes(b)) ?? state.availableBreeds[0];
-      return { breed: pick, reason: `Benchmark map priority (${state.mapId})` };
+      return {
+        breed: pick,
+        reason:
+          state.mapId === 'series'
+            ? `Benchmark all-map series priority (${state.mapPool.length} maps)`
+            : `Benchmark map priority (${state.mapId})`,
+      };
     },
 
     onMatchStart(info) {

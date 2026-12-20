@@ -57,13 +57,29 @@ export async function loadTeamAgentFactory(server, entryId) {
     return () => tournamentMod.createBuiltinDifficultBenchmark();
   }
 
-  const tsPath = path.join(ENTRIES_DIR, entryId, 'index.ts');
-  const jsPath = path.join(ENTRIES_DIR, entryId, 'index.js');
-  const filePath = fs.existsSync(tsPath) ? tsPath : fs.existsSync(jsPath) ? jsPath : null;
+  // Supports both top-level entries (`<bot-id>` -> `<bot-id>/index.ts`) and nested sparring bots
+  // inside a competitor's own directory (`<bot-id>/sparring/rush` -> `<bot-id>/sparring/rush.ts`).
+  const resolvedBase = path.resolve(ENTRIES_DIR, entryId);
+  const relToEntries = path.relative(ENTRIES_DIR, resolvedBase);
+  if (relToEntries.startsWith('..') || path.isAbsolute(relToEntries)) {
+    throw new Error(`Invalid tournament entry path "${entryId}" (must stay within tournament/entries/).`);
+  }
+
+  const candidates = [
+    path.join(resolvedBase, 'index.ts'),
+    path.join(resolvedBase, 'index.js'),
+    resolvedBase.endsWith('.ts') || resolvedBase.endsWith('.js') ? resolvedBase : null,
+    `${resolvedBase}.ts`,
+    `${resolvedBase}.js`,
+  ].filter(Boolean);
+
+  const filePath = candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile()) ?? null;
 
   if (!filePath) {
     const avail = [...discoverEntryIds(), 'builtin-difficult'].join(', ');
-    throw new Error(`Unknown tournament entry "${entryId}". Available entries: ${avail}`);
+    throw new Error(
+      `Unknown tournament entry "${entryId}". Available entries: ${avail} (or subpath under tournament/entries/<bot-id>/...)`
+    );
   }
 
   const rel = '/' + path.relative(ROOT_DIR, filePath).split(path.sep).join('/');

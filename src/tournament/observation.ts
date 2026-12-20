@@ -13,7 +13,9 @@ function cloneVec(v: Vec2): Vec2 {
   return { x: v.x, y: v.y };
 }
 
-function serializeCat(p: PlayerState, overrideId?: number): ObservedCat {
+function serializeCat(p: PlayerState, overrideId?: number, mirrorOwner?: PlayerState): ObservedCat {
+  const bathSrc = mirrorOwner?.bath ?? p.bath;
+  const snowSrc = mirrorOwner?.snowBackyard ?? p.snowBackyard;
   return {
     id: overrideId ?? p.id,
     team: (p.team ?? 0) as TeamId,
@@ -52,6 +54,7 @@ function serializeCat(p: PlayerState, overrideId?: number): ObservedCat {
     megaShotCharges: p.megaShotCharges,
     megaShotMax: p.megaShotMax,
     isEating: p.isEating,
+    eatingCan: p.eatingCan,
     isHealing: p.isHealing,
     healTargetId: p.healTargetId,
     reviveTargetId: p.reviveTargetId,
@@ -82,7 +85,37 @@ function serializeCat(p: PlayerState, overrideId?: number): ObservedCat {
           state: p.kitchenItem.state,
         }
       : null,
-    treehouse: p.treehouse ? { ...p.treehouse } : undefined,
+    bath: bathSrc
+      ? {
+          wet: bathSrc.wet,
+          remaining: bathSrc.remaining,
+          refill: bathSrc.refill,
+          drying: bathSrc.drying,
+          sliding: bathSrc.sliding,
+          coasting: bathSrc.coasting,
+          nearDryer: bathSrc.nearDryer,
+          fluff: bathSrc.fluff,
+          recoil: bathSrc.recoil,
+        }
+      : undefined,
+    snowBackyard: snowSrc
+      ? {
+          onSnow: snowSrc.onSnow,
+          nearGrill: snowSrc.nearGrill,
+          coldExposure: snowSrc.coldExposure,
+          chilled: snowSrc.chilled,
+          packing: snowSrc.packing,
+          packProgress: snowSrc.packProgress,
+        }
+      : undefined,
+    treehouse: p.treehouse
+      ? {
+          ...p.treehouse,
+          climb: p.treehouse.climb
+            ? { ...p.treehouse.climb, startPos: cloneVec(p.treehouse.climb.startPos) }
+            : null,
+        }
+      : undefined,
   };
 }
 
@@ -144,7 +177,7 @@ export function buildTeamObservation(
         const mapped = slotOrder[(idx + 1) % 3];
         entries.push({
           key: mapped,
-          cat: serializeCat(clone.state, baseId + mapped),
+          cat: serializeCat(clone.state, baseId + mapped, p),
         });
       });
       entries.sort((a, b) => a.key - b.key);
