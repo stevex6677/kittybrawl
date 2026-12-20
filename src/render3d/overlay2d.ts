@@ -2457,10 +2457,10 @@ export class Overlay2DHud {
       ctx.scale(scale, scale);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 italic ${size}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.lineJoin = 'round';
       ctx.lineWidth = size * 0.16;
-      ctx.strokeStyle = 'rgba(20, 12, 24, 0.85)';
+      ctx.strokeStyle = 'rgba(35, 14, 35, 0.85)';
       ctx.strokeText('FIGHT!', 0, 0);
       const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
       g.addColorStop(0, '#fff6d1');
@@ -2468,7 +2468,7 @@ export class Overlay2DHud {
       g.addColorStop(1, '#ff7b39');
       ctx.fillStyle = g;
       ctx.fillText('FIGHT!', 0, 0);
-      ctx.font = `800 ${Math.round(size * 0.26)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `800 ${Math.round(size * 0.26)}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.lineWidth = size * 0.07;
       ctx.strokeText(engine.arena.name.toUpperCase(), 0, -size * 0.72);
       ctx.fillStyle = '#ffffff';
@@ -2519,8 +2519,8 @@ export class Overlay2DHud {
       const veil = ctx.createRadialGradient(pt.x, pt.y, spotR * 0.65, pt.x, pt.y, Math.max(featherR, maxDim * 0.75));
       const featherStop = clamp01((featherR - spotR * 0.65) / Math.max(1, maxDim * 0.75 - spotR * 0.65));
       veil.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      veil.addColorStop(Math.min(0.95, featherStop), `rgba(10, 8, 22, ${0.46 * veilStrength})`);
-      veil.addColorStop(1, `rgba(10, 8, 22, ${0.52 * veilStrength})`);
+      veil.addColorStop(Math.min(0.95, featherStop), `rgba(35, 14, 35, ${0.46 * veilStrength})`);
+      veil.addColorStop(1, `rgba(35, 14, 35, ${0.52 * veilStrength})`);
       ctx.fillStyle = veil;
       ctx.fillRect(0, 0, cw, ch);
 
@@ -2627,9 +2627,9 @@ export class Overlay2DHud {
       const nameFontSize = Math.round(26 * s);
       const subFontSize = Math.round(13 * s);
 
-      ctx.font = `900 italic ${nameFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 italic ${nameFontSize}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       const nameW = ctx.measureText(breedName).width;
-      ctx.font = `900 ${badgeFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 ${badgeFontSize}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       const badgeTextW = ctx.measureText(playerLabel).width;
 
       const badgePadX = 14 * s;
@@ -2643,7 +2643,7 @@ export class Overlay2DHud {
       const pillY = cardY - pillH * 0.5;
 
       // Translucent dark rounded card with team-colored accent border
-      ctx.fillStyle = 'rgba(16, 12, 28, 0.86)';
+      ctx.fillStyle = 'rgba(35, 14, 35, 0.86)';
       ctx.strokeStyle = sideColor;
       ctx.lineWidth = Math.max(2, 3 * s);
       ctx.beginPath();
@@ -2662,20 +2662,20 @@ export class Overlay2DHud {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#ffffff';
-      ctx.font = `900 ${badgeFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 ${badgeFontSize}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.fillText(playerLabel, bx + badgeW * 0.5, cardY + 1 * s);
 
       // Breed name
       ctx.textAlign = 'left';
-      ctx.font = `900 italic ${nameFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 italic ${nameFontSize}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.fillStyle = '#fff9eb';
       ctx.fillText(breedName, bx + badgeW + gap, cardY + 1 * s);
 
       // Small team kicker pill right above the card
       ctx.textAlign = 'center';
-      ctx.font = `800 ${subFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `800 ${subFontSize}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.lineWidth = Math.max(2, 3.5 * s);
-      ctx.strokeStyle = 'rgba(16, 10, 26, 0.9)';
+      ctx.strokeStyle = 'rgba(35, 14, 35, 0.9)';
       ctx.strokeText(`${engine.arena.name.toUpperCase()}  ·  ${teamLabel}`, cw * 0.5, pillY - 12 * s);
       ctx.fillStyle = '#ffe9b8';
       ctx.fillText(`${engine.arena.name.toUpperCase()}  ·  ${teamLabel}`, cw * 0.5, pillY - 12 * s);
@@ -2760,9 +2760,9 @@ export class Overlay2DHud {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
-      ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 italic ${size}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.lineWidth = size * 0.14;
-      ctx.strokeStyle = 'rgba(20, 10, 30, 0.9)';
+      ctx.strokeStyle = 'rgba(35, 14, 35, 0.9)';
       ctx.strokeText(String(num), 0, 0);
 
       const grad = ctx.createLinearGradient(0, -size * 0.5, 0, size * 0.5);
@@ -2789,9 +2789,9 @@ export class Overlay2DHud {
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
       const kickerSize = Math.round(s * 20);
-      ctx.font = `900 ${kickerSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 ${kickerSize}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.lineWidth = Math.max(2.5, kickerSize * 0.22);
-      ctx.strokeStyle = 'rgba(20, 10, 30, 0.9)';
+      ctx.strokeStyle = 'rgba(35, 14, 35, 0.9)';
       const kickerY = cy - size * 0.68;
       ctx.strokeText(engine.arena.name.toUpperCase(), cx, kickerY);
       ctx.fillStyle = '#fff6d8';
@@ -2826,9 +2826,9 @@ export class Overlay2DHud {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
-      ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 italic ${size}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.lineWidth = size * 0.15;
-      ctx.strokeStyle = 'rgba(18, 10, 28, 0.92)';
+      ctx.strokeStyle = 'rgba(35, 14, 35, 0.92)';
       ctx.strokeText('GO!', 0, 0);
       const grad = ctx.createLinearGradient(0, -size * 0.5, 0, size * 0.5);
       grad.addColorStop(0, '#ffffff');
@@ -2857,7 +2857,7 @@ export class Overlay2DHud {
       const maxDim = Math.max(cw, ch);
       const g = ctx.createRadialGradient(cw * 0.5, ch * 0.5, maxDim * 0.24, cw * 0.5, ch * 0.5, maxDim * 0.72);
       g.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      g.addColorStop(1, `rgba(18, 8, 32, ${intensity})`);
+      g.addColorStop(1, `rgba(35, 14, 35, ${intensity})`);
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, cw, ch);
     }
@@ -2937,7 +2937,7 @@ export class Overlay2DHud {
     if (this.letterboxBlend > 0.004) {
       const barH = Math.round(ch * 0.068 * this.letterboxBlend);
       ctx.save();
-      ctx.fillStyle = `rgba(10, 6, 18, ${0.88 * this.letterboxBlend})`;
+      ctx.fillStyle = `rgba(35, 14, 35, ${0.88 * this.letterboxBlend})`;
       ctx.fillRect(0, 0, cw, barH);
       ctx.fillRect(0, ch - barH, cw, barH);
       if (df?.isMatchWin) {
@@ -2963,9 +2963,9 @@ export class Overlay2DHud {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
-      ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 italic ${size}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.lineWidth = size * 0.17;
-      ctx.strokeStyle = 'rgba(20, 10, 30, 0.92)';
+      ctx.strokeStyle = 'rgba(35, 14, 35, 0.92)';
       ctx.strokeText(mainLabel, 0, 0);
       const grad = ctx.createLinearGradient(0, -size * 0.5, 0, size * 0.5);
       grad.addColorStop(0, '#fffbe6');
@@ -2974,9 +2974,9 @@ export class Overlay2DHud {
       ctx.fillStyle = grad;
       ctx.fillText(mainLabel, 0, 0);
 
-      ctx.font = `900 ${Math.round(size * 0.25)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 ${Math.round(size * 0.25)}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.lineWidth = size * 0.075;
-      ctx.strokeStyle = 'rgba(20, 10, 30, 0.9)';
+      ctx.strokeStyle = 'rgba(35, 14, 35, 0.9)';
       ctx.strokeText(subLabel, 0, -size * 0.68);
       ctx.fillStyle = '#fff5cc';
       ctx.fillText(subLabel, 0, -size * 0.68);
@@ -2999,9 +2999,9 @@ export class Overlay2DHud {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
-      ctx.font = `900 italic ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.font = `900 italic ${size}px "Avenir Next", Nunito, "Segoe UI", system-ui, sans-serif`;
       ctx.lineWidth = size * 0.2;
-      ctx.strokeStyle = 'rgba(14, 8, 24, 0.92)';
+      ctx.strokeStyle = 'rgba(35, 14, 35, 0.92)';
       ctx.strokeText(title, 0, 0);
       const grad = ctx.createLinearGradient(0, -size * 0.5, 0, size * 0.5);
       grad.addColorStop(0, '#ffffff');

@@ -2,9 +2,10 @@ import { AiManager } from '../ai';
 import { GameEngine } from '../engine';
 import { GestureController, PracticeSandbox } from '../input/gesture';
 import { InputManager } from '../input/inputManager';
-import { BREEDS, drawCatPortrait } from '../render/cat';
+import { BREEDS } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { AI_DIFFICULTY_LABELS, PlayerId } from '../types';
+import { catSpot, catTag } from './catShelf';
 import { byId } from './dom';
 import { bindFullscreenButton } from './fullscreen';
 import { PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
@@ -120,9 +121,9 @@ export class Hud {
       this.scoreHost.innerHTML = `
         <span class="hud-team-pips">${pips(0)}</span>
         <span class="hud-score-tag" style="background:${TEAM_COLORS[0]}">RED</span>
-        <span class="hud-score-p1" style="color:${TEAM_COLORS[0]}">${red}</span>
+        <span class="hud-score-p1">${red}</span>
         <span class="hud-score-sep">:</span>
-        <span class="hud-score-p2" style="color:${TEAM_COLORS[1]}">${blue}</span>
+        <span class="hud-score-p2">${blue}</span>
         <span class="hud-score-tag" style="background:${TEAM_COLORS[1]}">BLUE</span>
         <span class="hud-team-pips">${pips(1)}</span>
       `;
@@ -211,8 +212,18 @@ export class Hud {
 
   private populateRoundCard(winner: PlayerId | 'draw', roundsToWin: number): void {
     const players = this.engine.players;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.roundPortraits.replaceChildren();
+    const showWinners = (cats: typeof players) => {
+      this.roundPortraits.style.setProperty('--cols', String(cats.length));
+      this.roundPortraits.replaceChildren(
+        ...cats.map((p) => {
+          const spot = catSpot(p.breed, p.color, [catTag(p.isAi ? 'CPU' : `P${p.id + 1}`, p.color, true)]);
+          spot.firstElementChild!.classList.add('picked');
+          spot.classList.toggle('ko', p.hp <= 0);
+          return spot;
+        })
+      );
+    };
+    showWinners([]);
 
     const renderPips = (wins: number, target: number, color: string, newest: boolean) => {
       if (target <= 1) return '';
@@ -228,63 +239,45 @@ export class Hud {
       const [red, blue] = this.engine.teamWins;
       if (winner === 'draw') {
         this.roundCard.style.setProperty('--win-color', '#ffd166');
-        this.roundKicker.textContent = '⚡ DOUBLE K.O. ⚡';
+        this.roundKicker.textContent = 'Double K.O.';
         this.winnerTitle.textContent = 'Draw Round!';
       } else {
         const team = this.engine.winnerTeam ?? 0;
         const teamColor = TEAM_COLORS[team];
         this.roundCard.style.setProperty('--win-color', teamColor);
-        this.roundKicker.textContent = '★ K.O. ★';
+        this.roundKicker.textContent = 'K.O.';
         this.winnerTitle.textContent = `${TEAM_NAMES[team]} Team Wins!`;
 
-        const teamMembers = players.filter((p) => p.team === team);
-        const dense = teamMembers.length > 3;
-        this.roundPortraits.classList.toggle('dense', dense);
-        for (const m of teamMembers) {
-          const cv = document.createElement('canvas');
-          const cw = dense ? 96 : 124;
-          const ch = dense ? 82 : 106;
-          cv.width = Math.round(cw * dpr);
-          cv.height = Math.round(ch * dpr);
-          drawCatPortrait(cv, m.breed, m.color, m.accentColor, m.id);
-          if (m.hp <= 0) cv.classList.add('ko');
-          this.roundPortraits.appendChild(cv);
-        }
+        showWinners(players.filter((p) => p.team === team));
       }
 
       const wonTeam = winner === 'draw' ? null : (this.engine.winnerTeam ?? 0);
       this.winnerSubtitle.innerHTML = `
         <div class="round-team-side red">
-          <span class="round-team-badge" style="--pc:${TEAM_COLORS[0]}">RED</span>
+          <span class="round-team-badge" style="--pc:${TEAM_COLORS[0]}">${TEAM_NAMES[0]}</span>
           ${renderPips(red, roundsToWin, TEAM_COLORS[0], wonTeam === 0)}
-          <strong class="round-team-num" style="color:${TEAM_COLORS[0]}">${red}</strong>
+          <strong class="round-team-num">${red}</strong>
         </div>
-        <span class="round-score-dash">–</span>
         <div class="round-team-side blue">
-          <strong class="round-team-num" style="color:${TEAM_COLORS[1]}">${blue}</strong>
+          <strong class="round-team-num">${blue}</strong>
           ${renderPips(blue, roundsToWin, TEAM_COLORS[1], wonTeam === 1)}
-          <span class="round-team-badge" style="--pc:${TEAM_COLORS[1]}">BLUE</span>
+          <span class="round-team-badge" style="--pc:${TEAM_COLORS[1]}">${TEAM_NAMES[1]}</span>
         </div>`;
       return;
     }
 
     if (winner === 'draw') {
       this.roundCard.style.setProperty('--win-color', '#ffd166');
-      this.roundKicker.textContent = '⚡ DOUBLE K.O. ⚡';
+      this.roundKicker.textContent = 'Double K.O.';
       this.winnerTitle.textContent = players.length > 2 ? 'All Cats Down — Draw!' : 'Draw Round!';
     } else {
       const p = players[winner];
       const diff = p.aiDifficulty;
       const aiSuffix = diff ? ` (${AI_DIFFICULTY_LABELS[diff]} AI)` : '';
       this.roundCard.style.setProperty('--win-color', PLAYER_COLORS[winner]);
-      this.roundKicker.textContent = '★ K.O. ★';
+      this.roundKicker.textContent = 'K.O.';
       this.winnerTitle.textContent = `P${winner + 1}${aiSuffix} ${BREEDS[p.breed].name} Wins!`;
-      const cv = document.createElement('canvas');
-      cv.width = Math.round(140 * dpr);
-      cv.height = Math.round(120 * dpr);
-      drawCatPortrait(cv, p.breed, p.color, p.accentColor, p.id);
-      this.roundPortraits.classList.remove('dense');
-      this.roundPortraits.appendChild(cv);
+      showWinners([p]);
     }
 
     const ranked = [...players].sort((a, b) => b.wins - a.wins || a.id - b.id);

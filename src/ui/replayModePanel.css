@@ -18,7 +18,7 @@ body.replay-mode-active .r3d-perf-bar {
   z-index: 35;
   pointer-events: none;
   font-family: 'Avenir Next', 'Nunito', 'Segoe UI', system-ui, sans-serif;
-  color: #f3f6fc;
+  color: #fff4de;
   user-select: none;
 }
 
@@ -38,7 +38,7 @@ body.replay-mode-active .r3d-perf-bar {
   align-items: center;
   gap: 12px;
   padding: 8px 14px;
-  background: rgba(11, 16, 28, 0.92);
+  background: rgba(33, 16, 34, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 14px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
@@ -108,7 +108,7 @@ body.replay-mode-active .r3d-perf-bar {
 }
 
 .rm-clock-sep {
-  color: #64748b;
+  color: #b99b54;
 }
 
 .rm-status-pill {
@@ -116,8 +116,8 @@ body.replay-mode-active .r3d-perf-bar {
   font-weight: 800;
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.22);
-  color: #e2e8f0;
+  background: rgba(212, 194, 150, 0.22);
+  color: #f6f2e9;
   margin-left: 4px;
 }
 
@@ -139,7 +139,7 @@ body.replay-mode-active .r3d-perf-bar {
 
 .rm-btn {
   background: rgba(255, 255, 255, 0.1);
-  color: #f1f5f9;
+  color: #fff4de;
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
   padding: 6px 10px;
@@ -194,7 +194,7 @@ body.replay-mode-active .r3d-perf-bar {
   align-items: center;
   padding: 7px 9px;
   border-radius: 12px;
-  background: rgba(11, 16, 28, 0.88);
+  background: rgba(33, 16, 34, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
@@ -243,7 +243,7 @@ body.replay-mode-active .r3d-perf-bar {
   padding: 1px 5px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.12);
-  color: #e2e8f0;
+  color: #f6f2e9;
 }
 
 .rm-cat-tag.ko {
@@ -307,14 +307,14 @@ body.replay-mode-active .r3d-perf-bar {
   align-items: center;
   gap: 8px;
   padding: 8px 14px;
-  background: rgba(11, 16, 28, 0.92);
+  background: rgba(33, 16, 34, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 14px;
 }
 
 .rm-tr-btn {
   background: rgba(255, 255, 255, 0.1);
-  color: #f8fafc;
+  color: #fff4de;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px;
   padding: 6px 12px;
@@ -351,7 +351,7 @@ body.replay-mode-active .r3d-perf-bar {
 
 .rm-sp-btn {
   background: rgba(255, 255, 255, 0.08);
-  color: #cbd5e1;
+  color: #f0eadb;
   border: 1px solid transparent;
   border-radius: 7px;
   padding: 5px 8px;
@@ -372,7 +372,7 @@ body.replay-mode-active .r3d-perf-bar {
   position: fixed;
   inset: 0;
   z-index: 45;
-  background: rgba(5, 8, 16, 0.72);
+  background: rgba(20, 9, 21, 0.72);
   backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
@@ -388,7 +388,7 @@ body.replay-mode-active .r3d-perf-bar {
   width: min(760px, 94vw);
   max-height: 84vh;
   overflow-y: auto;
-  background: #111827;
+  background: #2e182f;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 18px;
   padding: 20px 22px;
@@ -415,7 +415,7 @@ body.replay-mode-active .r3d-perf-bar {
 
 .rm-sub {
   font-size: 13px;
-  color: #94a3b8;
+  color: #d4c296;
   margin: 4px 0 0;
 }
 
@@ -423,7 +423,7 @@ body.replay-mode-active .r3d-perf-bar {
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.08em;
-  color: #94a3b8;
+  color: #d4c296;
   margin-bottom: 8px;
 }
 
@@ -502,7 +502,7 @@ body.replay-mode-active .r3d-perf-bar {
 .rm-pick-order {
   font-size: 11px;
   font-weight: 700;
-  color: #64748b;
+  color: #b99b54;
   margin-left: 4px;
 }
 
@@ -542,12 +542,12 @@ body.replay-mode-active .r3d-perf-bar {
 
 .rm-pick-team {
   font-size: 11px;
-  color: #94a3b8;
+  color: #d4c296;
 }
 
 .rm-pick-reason {
   font-size: 11px;
-  color: #cbd5e1;
+  color: #f0eadb;
   margin-top: 2px;
   white-space: nowrap;
   overflow: hidden;
@@ -584,7 +584,7 @@ body.replay-mode-active .r3d-perf-bar {
 
 .rm-filter-btn {
   background: rgba(255, 255, 255, 0.07);
-  color: #cbd5e1;
+  color: #f0eadb;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
   padding: 5px 12px;
@@ -651,7 +651,7 @@ body.replay-mode-active .r3d-perf-bar {
 
 .rm-vs {
   font-size: 11px;
-  color: #64748b;
+  color: #b99b54;
   font-weight: 900;
 }
 
@@ -674,7 +674,7 @@ body.replay-mode-active .r3d-perf-bar {
   flex-wrap: wrap;
   gap: 10px;
   font-size: 12px;
-  color: #94a3b8;
+  color: #d4c296;
 }
 
 .rm-map-pill {
@@ -723,7 +723,7 @@ body.replay-mode-active .r3d-perf-bar {
 .rm-empty {
   padding: 20px;
   text-align: center;
-  color: #94a3b8;
+  color: #d4c296;
   font-size: 13px;
   line-height: 1.6;
 }

@@ -15,18 +15,18 @@
       content="3D cat party brawler for tablets, desktops, and TV screens. Play with keyboard, gamepads, or phones as controllers."
     />
     <meta property="og:image" content="/ui/title-keyart.webp" />
-    <meta name="theme-color" content="#1a1030" />
+    <meta name="theme-color" content="#2f1530" />
     <style>
       /* Critical boot-screen styles: painted before the JS bundle (and style.css) arrive */
-      html, body { margin: 0; height: 100%; background: #120b22; overflow: hidden; }
+      html, body { margin: 0; height: 100%; background: #2f1530; overflow: hidden; }
       #fe-root { position: fixed; inset: 0; z-index: 28; font-family: 'Avenir Next', 'Nunito', 'Segoe UI', system-ui, sans-serif; }
       .fe-boot { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px;
-        background: radial-gradient(ellipse at 50% 35%, #3a2160 0%, #1a1030 55%, #0c0818 100%); color: #f1f5f9; transition: opacity .45s ease; }
+        background: #5f3b60 url(/ui/cat-wall.webp) center / cover; color: #fff4de; transition: opacity .45s ease; }
       .fe-boot.fe-boot-done { opacity: 0; }
       .fe-boot-logo { width: min(360px, 52vw); animation: fe-bob 1.1s ease-in-out infinite alternate; filter: drop-shadow(0 10px 24px rgba(0,0,0,.5)); }
-      .fe-boot-bar { width: min(460px, 70vw); height: 12px; border-radius: 99px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,209,102,.25); overflow: hidden; }
+      .fe-boot-bar { width: min(460px, 70vw); height: 16px; border-radius: 99px; background: rgba(47,21,48,.75); border: 3px solid rgba(47,21,48,.75); overflow: hidden; }
       .fe-boot-bar-fill { width: 0; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #ffd166, #ff8a3d); transition: width .25s ease; }
-      .fe-boot-meta { display: flex; justify-content: space-between; width: min(460px, 70vw); margin-top: -18px; font-size: 13px; font-weight: 700; color: #a99cc4; }
+      .fe-boot-meta { display: flex; justify-content: space-between; width: min(460px, 70vw); margin-top: -18px; font-size: 15px; font-weight: 800; text-shadow: 0 1px 3px rgba(32,13,32,.8); }
       @keyframes fe-bob { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(-8px) rotate(2deg); } }
 
       /* Small-screen gate: inline so mobile/small viewports never flash the loading bar or download style.css */
@@ -41,8 +41,8 @@
         box-sizing: border-box;
         overflow-y: auto;
         font-family: 'Avenir Next', 'Nunito', 'Segoe UI', system-ui, sans-serif;
-        color: #f1f5f9;
-        background: radial-gradient(ellipse at 50% 35%, #3a2160 0%, #1a1030 55%, #0c0818 100%);
+        color: #2f1530;
+        background: #5f3b60 url(/ui/cat-wall.webp) center / cover;
       }
       #screen-gate.active { display: flex; }
       @media (max-width: 719px), (max-height: 519px) {
@@ -57,34 +57,33 @@
         gap: 14px;
         padding: 28px 24px;
         box-sizing: border-box;
-        border-radius: 20px;
-        background: rgba(18, 11, 34, 0.72);
-        border: 1px solid rgba(255, 209, 102, 0.22);
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.48);
+        border-radius: 6px;
+        background: #fff4de;
+        box-shadow: 0 18px 40px rgba(32, 13, 32, 0.5);
       }
       .screen-gate-logo {
         width: min(240px, 58vw, 28vh);
         height: auto;
-        filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.45));
+        filter: drop-shadow(0 6px 12px rgba(32, 13, 32, 0.35));
       }
       .screen-gate-title {
         margin: 4px 0 0;
         font-size: clamp(20px, 4.5vw, 26px);
         font-weight: 800;
         letter-spacing: -0.01em;
-        color: #fff7e6;
+        color: #2f1530;
       }
       .screen-gate-desc {
         margin: 0;
         font-size: 15px;
         line-height: 1.5;
-        color: #d8d1e8;
+        color: #553356;
       }
       .screen-gate-hint {
         margin: 0;
         font-size: 13px;
         line-height: 1.45;
-        color: #9e91bc;
+        color: #69536a;
       }
       .screen-gate-btn {
         margin-top: 6px;
@@ -94,7 +93,7 @@
         font: inherit;
         font-size: 15px;
         font-weight: 800;
-        color: #1a1030;
+        color: #2a1406;
         background: linear-gradient(90deg, #ffd166, #ff8a3d);
         cursor: pointer;
         box-shadow: 0 6px 20px rgba(255, 138, 61, 0.32);
@@ -153,7 +152,7 @@
           <div id="round-overlay" class="round-overlay hidden">
             <div class="round-card" id="round-card">
               <div class="round-kicker" id="round-kicker">★ K.O. ★</div>
-              <div class="round-portraits" id="round-portraits"></div>
+              <div class="round-portraits fe-lineup" id="round-portraits"></div>
               <h2 id="winner-title">Blue Team Wins!</h2>
               <div class="round-scoreboard" id="winner-subtitle"></div>
               <div class="round-actions">
@@ -199,9 +198,9 @@
                   <section class="gm-page" data-menu-page="match">
                     <div class="gm-actions" data-nav-zone data-nav-wrap>
                       <h2>Paused</h2>
-                      <button id="btn-resume" type="button"><span>▶</span>Resume</button>
-                      <button id="btn-restart" type="button"><span>↻</span>Restart Round</button>
-                      <button id="btn-quit-main" type="button"><span>⌂</span>Quit to Main Menu</button>
+                      <button id="btn-resume" type="button">Resume</button>
+                      <button id="btn-restart" type="button">Restart Round</button>
+                      <button id="btn-quit-main" type="button">Quit to Main Menu</button>
                     </div>
                     <div id="menu-score" aria-label="Match score"></div>
                   </section>
@@ -629,7 +628,7 @@
       <div id="settings-modal" class="modal-backdrop hidden">
         <div class="modal-panel">
           <div class="modal-header">
-            <h3>Game Settings (Live Tunable)</h3>
+            <h3>Game Settings</h3>
             <div class="modal-header-actions">
               <button id="btn-reset-settings" class="btn btn-sm">Reset Defaults</button>
               <button id="btn-close-settings" class="btn btn-primary btn-sm">Done</button>

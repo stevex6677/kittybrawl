@@ -45,7 +45,7 @@ export class PhonePairingModal {
       <div class="modal-panel phone-modal-panel">
         <header class="modal-header phone-modal-header">
           <div>
-            <h3>📱 Use Your Phone as a Controller</h3>
+            <h3>Use your phone as a controller</h3>
             <p class="phone-modal-sub">Up to ${MAX_PLAYERS} players on one screen (gamepads + phones)</p>
           </div>
           <button type="button" class="btn phone-modal-close" data-nav-default aria-label="Close">Back</button>

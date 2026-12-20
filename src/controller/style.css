@@ -1,11 +1,11 @@
 :root {
-  --pc: #38bdf8;
-  --bg-top: #14182a;
-  --bg-bottom: #0b0e19;
+  --pc: #ffd166;
+  --bg-top: #653f67;
+  --bg-bottom: #2f1530;
   --panel: rgba(255, 255, 255, 0.06);
   --border: rgba(255, 255, 255, 0.14);
-  --text: #f8fafc;
-  --muted: #94a3b8;
+  --text: #fff4de;
+  --muted: #d4c296;
 }
 
 * {
@@ -14,6 +14,10 @@
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+button {
+  font-family: inherit;
 }
 
 html,
@@ -26,8 +30,7 @@ body {
   overscroll-behavior: none;
   background: radial-gradient(circle at 50% 0%, var(--bg-top), var(--bg-bottom) 75%);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue',
-    sans-serif;
+  font-family: 'Avenir Next', 'Nunito', -apple-system, system-ui, sans-serif;
   touch-action: none;
 }
 
@@ -81,7 +84,7 @@ body {
   justify-content: space-between;
   gap: 10px;
   padding: 8px 14px;
-  background: rgba(11, 14, 25, 0.72);
+  background: rgba(30, 16, 31, 0.72);
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(10px);
 }
@@ -103,7 +106,7 @@ body {
   padding: 0 10px;
   border-radius: 999px;
   background: var(--pc);
-  color: #0b0e19;
+  color: #1e101f;
   font-weight: 900;
   font-size: 13px;
   letter-spacing: 0.04em;
@@ -195,7 +198,7 @@ body {
 .pad-mini-btn.pressed,
 .pad-mini-btn:active {
   background: var(--pc);
-  color: #0b0e19;
+  color: #1e101f;
   border-color: transparent;
   transform: scale(0.95);
 }
@@ -280,8 +283,8 @@ body {
   background: radial-gradient(
     circle at 35% 30%,
     #ffffff,
-    color-mix(in srgb, var(--pc) 75%, #cbd5e1) 60%,
-    color-mix(in srgb, var(--pc) 85%, #0f172a)
+    color-mix(in srgb, var(--pc) 75%, #f0eadb) 60%,
+    color-mix(in srgb, var(--pc) 85%, #311632)
   );
   box-shadow:
     0 6px 18px rgba(0, 0, 0, 0.5),
@@ -296,7 +299,7 @@ body {
   transform: translateX(-50%);
   font-size: 11px;
   font-weight: 600;
-  color: rgba(148, 163, 184, 0.65);
+  color: rgba(212, 194, 150, 0.65);
   letter-spacing: 0.04em;
   pointer-events: none;
 }
@@ -440,7 +443,7 @@ body {
   position: fixed;
   inset: 0;
   z-index: 20;
-  background: rgba(8, 10, 18, 0.78);
+  background: rgba(23, 12, 23, 0.78);
   backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
@@ -457,7 +460,7 @@ body {
   width: 100%;
   padding: 20px 22px;
   border-radius: 18px;
-  background: rgba(24, 30, 48, 0.94);
+  background: rgba(56, 32, 57, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.16);
   text-align: center;
   box-shadow: 0 20px 44px rgba(0, 0, 0, 0.5);
@@ -506,7 +509,7 @@ body {
   justify-content: center;
   padding: max(12px, var(--safe-top)) max(12px, var(--safe-right))
     max(12px, var(--safe-bottom)) max(12px, var(--safe-left));
-  background: rgba(8, 10, 18, 0.82);
+  background: rgba(23, 12, 23, 0.82);
   backdrop-filter: blur(8px);
 }
 
@@ -521,7 +524,7 @@ body {
   display: flex;
   flex-direction: column;
   border-radius: 18px;
-  background: rgba(24, 30, 48, 0.97);
+  background: rgba(56, 32, 57, 0.97);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 20px 44px rgba(0, 0, 0, 0.5);
   overflow: hidden;
@@ -647,7 +650,7 @@ body {
   padding: 10px;
   border-radius: 12px;
   background: var(--pc);
-  color: #0b0e19;
+  color: #1e101f;
   font-size: 14px;
   font-weight: 800;
   cursor: pointer;
@@ -664,7 +667,7 @@ body {
   width: min(300px, 44%);
   padding: 14px 16px;
   border-radius: 16px;
-  background: rgba(24, 30, 48, 0.96);
+  background: rgba(56, 32, 57, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
   touch-action: manipulation;
@@ -714,7 +717,7 @@ body {
 
 .pad-layout-tab.active {
   background: var(--pc);
-  color: #0b0e19;
+  color: #1e101f;
 }
 
 .pad-layout-pane[hidden] {
@@ -882,13 +885,13 @@ body {
 
 .pad-shoulder.zl,
 .pad-shoulder.zr {
-  background: linear-gradient(180deg, rgba(148, 163, 184, 0.32), rgba(148, 163, 184, 0.1));
+  background: linear-gradient(180deg, rgba(212, 194, 150, 0.32), rgba(212, 194, 150, 0.1));
 }
 
 .pad-shoulder.pressed,
 .pad-sys.pressed {
   background: var(--pc);
-  color: #0b0e19;
+  color: #1e101f;
   border-color: transparent;
   transform: scale(0.94);
 }
