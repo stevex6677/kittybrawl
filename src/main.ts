@@ -10,6 +10,7 @@ import { InputManager } from './input/inputManager';
 import { PHONE_VIRTUAL_INDEX_BASE } from './input/phoneProtocol';
 import { BREEDS } from './render/cat';
 import { Render3DController } from './render3d/controller';
+import { isScreenGateActive } from './screenGate';
 import { SKILL_METER_MAX } from './skills';
 import { MAX_PLAYERS } from './types';
 import { GameUI } from './ui/gameUI';
@@ -158,6 +159,12 @@ if (GESTURE_CONTROL_ENABLED) {
 }
 
 function loop(now: number): void {
+  if (isScreenGateActive()) {
+    lastTimestamp = performance.now();
+    requestAnimationFrame(loop);
+    return;
+  }
+
   const rawDt = (now - lastTimestamp) / 1000;
   lastTimestamp = now;
   // Clamp delta time so tab-switching never causes huge physics jumps
