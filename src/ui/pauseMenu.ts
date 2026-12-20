@@ -5,7 +5,13 @@ import { GestureController } from '../input/gesture';
 import { formatKeyCode, InputManager } from '../input/inputManager';
 import { BREED_ORDER } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
-import { QualityPreset } from '../render3d/prefs';
+import {
+  GROUND_FUR_FADE_SECONDS,
+  groundFurSeconds,
+  MAX_GROUND_FUR_SECONDS,
+  QualityPreset,
+  setGroundFurSeconds,
+} from '../render3d/prefs';
 import { readStorage, readStorageJson, writeStorage, writeStorageJson } from '../storage';
 import { AI_DIFFICULTIES, AI_DIFFICULTY_LABELS, AiDifficulty, CatBreed, DEFAULT_AI_DIFFICULTY, PlayerId } from '../types';
 import { catSpot, catTag, shapeLineup } from './catShelf';
@@ -507,6 +513,17 @@ export class PauseMenu {
           render3d.setQuality(q);
           this.renderOptions();
         },
+      }),
+      createSliderRow({
+        navId: 'opt-ground-fur',
+        label: 'Fur on Ground',
+        sub: `Time before the ${GROUND_FUR_FADE_SECONDS}-second fade`,
+        min: 0,
+        max: MAX_GROUND_FUR_SECONDS,
+        step: 1,
+        value: groundFurSeconds,
+        format: (v) => `${v} s`,
+        onInput: setGroundFurSeconds,
       })
     );
 

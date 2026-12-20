@@ -50,6 +50,20 @@ export const QUALITY_SPECS: Record<QualityPreset, QualitySpec> = {
 };
 
 const R3D_QUALITY_KEY = 'kitty_brawl_r3d_quality_v1';
+const GROUND_FUR_KEY = 'kitty_brawl_ground_fur_seconds_v1';
+export const MAX_GROUND_FUR_SECONDS = 15;
+export const GROUND_FUR_FADE_SECONDS = 2;
+
+function clampGroundFurSeconds(seconds: number): number {
+  return Number.isFinite(seconds) ? Math.max(0, Math.min(MAX_GROUND_FUR_SECONDS, Math.round(seconds))) : 5;
+}
+
+export let groundFurSeconds = clampGroundFurSeconds(Number(readStorage(GROUND_FUR_KEY) ?? 5));
+
+export function setGroundFurSeconds(seconds: number): void {
+  groundFurSeconds = clampGroundFurSeconds(seconds);
+  writeStorage(GROUND_FUR_KEY, String(groundFurSeconds));
+}
 
 export function loadRender3DQuality(): QualityPreset {
   try {

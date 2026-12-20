@@ -5,8 +5,8 @@ import { KitchenItems3D } from './kitchenItems3d';
 import { WaterParkEffects3D, type KayakPaddleGripWorld } from './waterparkEffects';
 import * as THREE from 'three';
 import { getJumpableSurfaceAt } from '../arena';
-import { GameEngine } from '../engine';
-import { BREEDS } from '../render/cat';
+import { GameEngine, type MeleeImpact } from '../engine';
+import { ShedFur3D } from './shedFur';
 import {
   ArenaMap,
   BombEntity,
@@ -14,7 +14,6 @@ import {
   DartProjectile,
   ExplosionEffect,
   MagicTomeEntity,
-  MAX_PLAYERS,
   PlayerId,
   PushablePropEntity,
   SlashEffect,
@@ -262,22 +261,6 @@ function makeTomePageTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Fluffy pinched fur-tuft geometry for melee scratch hit bursts. */
-function buildFurTuftGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.ConeGeometry(1.1, 3.6, 6);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    // Curve slightly like a plucked lock of plush fur
-    const bend = (y + 1.8) * (y + 1.8) * 0.12;
-    pos.setXYZ(i, x + bend, y, z * 0.6);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
 const CLAW_COUNT = 4;
 const CLAW_SEGS = 20; // 21 vertices * 2 sides = 42 vertices per claw
 
@@ -343,24 +326,6 @@ interface ClawScratchRig {
     positions: Float32Array;
     posAttr: THREE.BufferAttribute;
   };
-}
-
-interface FurTuftParticle {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  rx: number;
-  ry: number;
-  rz: number;
-  vrx: number;
-  vry: number;
-  scale: number;
-  color: THREE.Color;
-  life: number;
-  max: number;
 }
 
 interface ScratchImpactGash {
@@ -506,14 +471,15 @@ export class PropsAndVfx3D {
     life: number;
     max: number;
   }[] = [];
-  private readonly furTufts: FurTuftParticle[] = [];
+  private readonly disposables: { dispose: () => void }[] = [];
+  private readonly shedFur = this.track(new ShedFur3D());
   private readonly puddles: Puddle3D[] = [];
   private readonly droplets: SplashDroplet[] = [];
 
   private readonly seenExplosions = new WeakSet<ExplosionEffect>();
   private readonly seenSlashes = new WeakSet<SlashEffect>();
   private readonly seenThrownDarts = new WeakSet<DartProjectile>();
-  private prevPlayerHp: number[] = Array.from({ length: MAX_PLAYERS }, () => 100);
+  private readonly seenImpacts = new WeakSet<MeleeImpact>();
   private arena!: ArenaMap;
 
   private surfaceY(x: number, y: number): number {
@@ -529,16 +495,13 @@ export class PropsAndVfx3D {
   }[] = [];
 
   private readonly dropletMesh: THREE.InstancedMesh;
-  private readonly furTuftMesh: THREE.InstancedMesh;
   private readonly particleMesh: THREE.InstancedMesh;
   private readonly feeder3d: AutomaticFeeder3D;
   private readonly maxDroplets = 128;
-  private readonly maxFurTufts = 96;
   private readonly maxParticles = 180;
 
   private readonly dummy = new THREE.Object3D();
   private readonly colorScratch = new THREE.Color();
-  private readonly disposables: { dispose: () => void }[] = [];
 
   constructor(shadowTexture: THREE.Texture) {
     this.shadowTex = shadowTexture;
@@ -606,28 +569,7 @@ export class PropsAndVfx3D {
     this.dropletMesh.frustumCulled = false;
     this.root.add(this.dropletMesh);
 
-    // Pooled flying plush fur tufts knocked loose by melee scratches (1 draw call)
-    const tuftGeo = this.track(buildFurTuftGeometry());
-    const tuftMat = this.track(
-      new THREE.MeshPhysicalMaterial({
-        color: 0xffffff,
-        roughness: 0.88,
-        sheen: 0.95,
-        sheenRoughness: 0.5,
-        sheenColor: new THREE.Color('#fff5e6'),
-      })
-    );
-    this.furTuftMesh = new THREE.InstancedMesh(
-      tuftGeo,
-      tuftMat,
-      this.maxFurTufts
-    );
-    this.furTuftMesh.count = 0;
-    this.furTuftMesh.frustumCulled = false;
-    for (let i = 0; i < this.maxFurTufts; i++) {
-      this.furTuftMesh.setColorAt(i, this.colorScratch.setHex(0xffffff));
-    }
-    this.root.add(this.furTuftMesh);
+    this.root.add(this.shedFur.mesh);
 
     // Pooled engine particles (sparks, drift dust, hit bursts - 1 draw call)
     const partGeo = this.track(new THREE.SphereGeometry(1, 8, 6));
@@ -758,15 +700,13 @@ export class PropsAndVfx3D {
   }
 
   public syncFromEngine(engine: GameEngine): void {
-    this.prevPlayerHp = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.hp ?? 100);
     if (engine.feeder) this.feeder3d.syncFromEngine(engine.feeder);
   }
 
   public clearTransient(): void {
     this.droplets.length = 0;
     this.dropletMesh.count = 0;
-    this.furTufts.length = 0;
-    this.furTuftMesh.count = 0;
+    this.shedFur.clear();
     for (const r of this.scratchRigs) {
       r.active = false;
       r.group.visible = false;
@@ -2674,34 +2614,11 @@ export class PropsAndVfx3D {
     buf.posAttr.needsUpdate = true;
   }
 
-  private spawnMeleeFurHitBurst(
-    engine: GameEngine,
-    attackerId: PlayerId,
-    victimId: PlayerId,
-    scratchSide: -1 | 1
-  ): void {
-    const attacker = engine.players[attackerId];
-    const victim = engine.players[victimId];
-    const victimLook = BREEDS[victim.breed];
-
-    const dx = victim.pos.x - attacker.pos.x;
-    const dy = victim.pos.y - attacker.pos.y;
-    const dist = Math.hypot(dx, dy) || 1;
-    const nx = dx / dist;
-    const ny = dy / dist;
-    // Lateral rake vector matching the direction the paw scratched across the victim!
-    const rakeDirX = -ny * -scratchSide;
-    const rakeDirZ = nx * -scratchSide;
-
-    const hitX = victim.pos.x - nx * victim.radius * 0.35;
-    const hitZ = victim.pos.y - ny * victim.radius * 0.35;
-    const hitY = Math.max(this.surfaceY(hitX, hitZ), victim.z) + 22;
-
-    // 1. Crisp 3D 4-claw impact gash flash across the victim cat!
+  private spawnClawGash(hit: MeleeImpact, scratchSide: -1 | 1): void {
     const gashGroup = new THREE.Group();
-    gashGroup.position.set(hitX, hitY, hitZ);
+    gashGroup.position.set(hit.pos.x, hit.z, hit.pos.y);
     // Face upward/camera and tilt diagonally along the paw scratch
-    gashGroup.rotation.y = -attacker.facingAngle + Math.PI / 2;
+    gashGroup.rotation.y = -Math.atan2(hit.ny, hit.nx) + Math.PI / 2;
     gashGroup.rotation.x = -0.65;
     gashGroup.rotation.z = scratchSide * 0.48;
 
@@ -2720,37 +2637,6 @@ export class PropsAndVfx3D {
     }
     this.root.add(gashGroup);
     this.impactGashes.push({ group: gashGroup, mat: gashMat, life: 0, max: 0.2 });
-
-    // 2. Puff of 22 fluffy 3D plush fur tufts in the victim cat's actual coat colors!
-    const palette = [
-      victimLook.furLight,
-      victimLook.furMid,
-      victimLook.belly,
-      victimLook.point ?? victimLook.stripe ?? victimLook.furDark,
-    ];
-    for (let i = 0; i < 22; i++) {
-      if (this.furTufts.length >= this.maxFurTufts) this.furTufts.shift();
-      const spreadA = (Math.random() - 0.5) * 160;
-      const outSpd = 85 + Math.random() * 165;
-      const rakeSpd = 105 + Math.random() * 175;
-      this.furTufts.push({
-        x: hitX + (Math.random() - 0.5) * 16,
-        y: hitY + (Math.random() - 0.5) * 14,
-        z: hitZ + (Math.random() - 0.5) * 16,
-        vx: nx * outSpd + rakeDirX * rakeSpd + spreadA,
-        vy: 110 + Math.random() * 185,
-        vz: ny * outSpd + rakeDirZ * rakeSpd + (Math.random() - 0.5) * 160,
-        rx: Math.random() * Math.PI * 2,
-        ry: Math.random() * Math.PI * 2,
-        rz: Math.random() * Math.PI * 2,
-        vrx: (Math.random() - 0.5) * 18,
-        vry: (Math.random() - 0.5) * 18,
-        scale: 1.55 + Math.random() * 1.25,
-        color: new THREE.Color(palette[i % palette.length]),
-        life: 0,
-        max: 0.62 + Math.random() * 0.36,
-      });
-    }
   }
 
   private updateClawScratchesAndFurHits(
@@ -2781,38 +2667,13 @@ export class PropsAndVfx3D {
       }
     }
 
-    // 2. Detect melee hit on opponent -> burst of breed-colored flying fur tufts + 4-claw gash!
-    for (const p of engine.players) {
-      const prev = this.prevPlayerHp[p.id] ?? p.hp;
-      const lost = prev - p.hp;
-      if (lost > 0.5) {
-        let bestAttacker: PlayerId | null = null;
-        let bestDist = engine.config.meleeRange + p.radius + 36;
-        for (const other of engine.players) {
-          if (other.id === p.id || other.hp <= 0) continue;
-          const otherRig = this.scratchRigs[other.id];
-          const otherInfo = scratchInfos[other.id];
-          const otherScratching =
-            Boolean(otherInfo?.active) ||
-            Boolean(otherRig?.active) ||
-            engine.slashes.some((s) => s.ownerId === other.id && s.kind !== 'pillow');
-          if (!otherScratching) continue;
-          const dist = Math.hypot(p.pos.x - other.pos.x, p.pos.y - other.pos.y);
-          if (dist <= bestDist) {
-            bestDist = dist;
-            bestAttacker = other.id;
-          }
-        }
-        if (bestAttacker !== null) {
-          this.spawnMeleeFurHitBurst(
-            engine,
-            bestAttacker,
-            p.id,
-            scratchInfos[bestAttacker]?.side ?? 1
-          );
-        }
-      }
-      this.prevPlayerHp[p.id] = p.hp;
+    // 2. A hit can persist through many render frames during hitstop.
+    for (const hit of engine.meleeImpacts) {
+      if (this.seenImpacts.has(hit)) continue;
+      this.seenImpacts.add(hit);
+      const side = scratchInfos[hit.attackerId]?.side ?? 1;
+      this.shedFur.burst(hit, side);
+      if (hit.claw) this.spawnClawGash(hit, side);
     }
 
     // 3. Advance & deform all players' 3D 4-claw scratch blades
@@ -2917,47 +2778,7 @@ export class PropsAndVfx3D {
       g.mat.opacity = 0.95 * (1 - k);
     }
 
-    // 5. Update flying plush fur tufts (air drag + gentle gravity float!)
-    let activeTufts = 0;
-    for (let i = this.furTufts.length - 1; i >= 0; i--) {
-      const f = this.furTufts[i];
-      f.life += simDt;
-      const floorY = this.surfaceY(f.x, f.z) + 1.0;
-      if (f.life >= f.max) {
-        this.furTufts.splice(i, 1);
-        continue;
-      }
-
-      // Lightweight plush fluff has high air resistance and floats softly!
-      const drag = Math.exp(-simDt * 5.2);
-      f.vx *= drag;
-      f.vz *= drag;
-      f.vy = f.vy * drag - 150 * simDt;
-
-      f.x += f.vx * simDt;
-      f.y = Math.max(floorY, f.y + f.vy * simDt);
-      f.z += f.vz * simDt;
-      if (f.y > floorY + 0.2) {
-        f.rx += f.vrx * simDt;
-        f.ry += f.vry * simDt;
-      }
-
-      const fadeScale = f.scale * (1 - 0.65 * Math.pow(f.life / f.max, 2));
-      this.dummy.position.set(f.x, f.y, f.z);
-      this.dummy.rotation.set(f.rx, f.ry, f.rz);
-      this.dummy.scale.setScalar(Math.max(0.1, fadeScale));
-      this.dummy.updateMatrix();
-      this.furTuftMesh.setMatrixAt(activeTufts, this.dummy.matrix);
-      this.furTuftMesh.setColorAt(activeTufts, f.color);
-      activeTufts++;
-    }
-    this.furTuftMesh.count = activeTufts;
-    if (activeTufts > 0) {
-      this.furTuftMesh.instanceMatrix.needsUpdate = true;
-      if (this.furTuftMesh.instanceColor) {
-        this.furTuftMesh.instanceColor.needsUpdate = true;
-      }
-    }
+    this.shedFur.update(this.arena, simDt);
   }
 
   // ---------------------------------------------------------------------------

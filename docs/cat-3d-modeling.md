@@ -11,7 +11,7 @@ This document records how **Milky** was modeled, rigged, animated, and integrate
 | `references/cats/<slug>/` | **No** (`.gitignore` → `/references/`) | Raw owner photos (`.jpg`, `.heic`, `.png`) |
 | `references/cats/<slug>/preprocessed/` | **No** | Clean cutouts, stylized 2D concepts, and square-padded PNGs uploaded to Tripo |
 | `public/models/<slug>.glb` | **Yes** | Final rigged Meshopt + quantized `.glb` loaded at runtime |
-| `public/models/<slug>-portrait.png` | **Yes** | Retina `350×300` transparent PNG portrait for the **Choose Your Cats** menu card |
+| `public/models/<slug>-portrait.png` | **Yes** | Retina `350×300` transparent PNG portrait for the **Choose Your Kitty** menu card |
 | `src/render3d/<slug>Glb.ts` | **Yes** | Three.js `GLTFLoader` + `MeshoptDecoder` + `SkeletonUtils` procedural quadruped IK rig |
 | `dev-harness/milky.{html,ts}` | **No** (`.git/info/exclude`) | Optional local Three.js harness for side-view gait, pose, and jump filmstrips |
 
@@ -103,7 +103,7 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ## 3b. Milky v8 — Standard Skeleton + Keyframed Clips (Current In-Game Model)
 
-Since 2026-12, in-game Milky loads **`public/models/milky-anim.glb`** instead of `milky.glb`. The v3 model (§2–3) remains in the repo. The **Choose Your Fighter** card uses a 1400×1200 transparent render of v8's seated idle (`milky-portrait.png`, framing in §5). v8 replaces Tripo's auto-rig with a hand-built cat skeleton and plays **keyframed clips** for sitting, walking/running and the claw swipe. All other states (jump, KO, Hairball Storm, eating, grooming, getting hit…) stay procedural.
+Since 2026-12, in-game Milky loads **`public/models/milky-anim.glb`** instead of `milky.glb`. The v3 model (§2–3) remains in the repo. The **Choose Your Kitty** card uses a 1400×1200 transparent render of v8's seated idle (`milky-portrait.png`, framing in §5). v8 replaces Tripo's auto-rig with a hand-built cat skeleton and plays **keyframed clips** for sitting, walking/running and the claw swipe. All other states (jump, KO, Hairball Storm, eating, grooming, getting hit…) stay procedural.
 
 ### Why a new mesh and skeleton
 
@@ -538,7 +538,7 @@ Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built wi
 
 ## 10b. Didi v8 — Photoreal Mesh + Standard Skeleton + Keyframed Clips (Current In-Game Model)
 
-Since 2026-12, in-game Didi loads **`public/models/didi-anim.glb`**, built with the Milky v8 pipeline (§3b, [cat-keyframe-rig-playbook.md](cat-keyframe-rig-playbook.md)). The v1 plush `didi.glb` stays in the repo unused. `didi-portrait.png` was re-rendered from the v8 model (still a static PNG on the Choose Your Cats card). Work folder: `references/cats/didi/blender/` (gitignored).
+Since 2026-12, in-game Didi loads **`public/models/didi-anim.glb`**, built with the Milky v8 pipeline (§3b, [cat-keyframe-rig-playbook.md](cat-keyframe-rig-playbook.md)). The v1 plush `didi.glb` stays in the repo unused. `didi-portrait.png` was re-rendered from the v8 model (still a static PNG on the Choose Your Kitty card). Work folder: `references/cats/didi/blender/` (gitignored).
 
 ### Mesh
 1. **Concept** (Nano Banana via agy, prompt in `references/cats/didi/concepts/v8/prompt.txt`): Didi standing in the neutral rig pose (legs apart, tail straight out, head forward), no collar, no whiskers. Inputs: `didi_ref.jpg` for identity, Milky's `milky_v8a_front25.png` for pose/camera only. Three angles were made; `didi_v8a_front25.png` was used.
