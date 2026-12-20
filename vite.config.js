@@ -12,6 +12,9 @@ const REPLAYS_DIR = fileURLToPath(
 );
 
 function replayApiPlugin() {
+  /** @type {Map<string, { mtimeMs: number; size: number; item: any }>} */
+  const metaCache = new Map();
+
   return {
     name: 'kitty-brawl-replay-api',
     configureServer(server) {
@@ -25,6 +28,7 @@ function replayApiPlugin() {
         if (urlPath === '/' || urlPath === '') {
           try {
             if (!fs.existsSync(REPLAYS_DIR)) {
+              metaCache.clear();
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json');
               res.end('[]');
@@ -35,22 +39,48 @@ function replayApiPlugin() {
               .filter((f) => f.endsWith('.replay.json'))
               .sort()
               .reverse();
+
+            const liveSet = new Set(files);
+            for (const key of metaCache.keys()) {
+              if (!liveSet.has(key)) metaCache.delete(key);
+            }
+
             const items = [];
             for (const filename of files) {
               try {
-                const raw = fs.readFileSync(path.join(REPLAYS_DIR, filename), 'utf8');
+                const fullPath = path.join(REPLAYS_DIR, filename);
+                const st = fs.statSync(fullPath);
+                const cached = metaCache.get(filename);
+                if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+                  items.push(cached.item);
+                  continue;
+                }
+                const raw = fs.readFileSync(fullPath, 'utf8');
                 const parsed = JSON.parse(raw);
-                items.push({
+                const item = {
                   filename,
                   matchId: parsed.matchId ?? filename,
                   createdAt: parsed.createdAt ?? '',
+                  seed: parsed.seed ?? null,
                   mapId: parsed.mapId ?? '',
                   mapName: parsed.mapName ?? parsed.mapId ?? '',
                   durationSec: parsed.summary?.durationSec ?? 0,
                   winnerTeam: parsed.summary?.winnerTeam ?? null,
+                  winnerAgentId: parsed.summary?.winnerAgentId ?? null,
                   reason: parsed.summary?.reason ?? '',
+                  bannedBreeds: parsed.draft?.bannedBreeds ?? [],
                   teams: parsed.teams ?? [],
-                });
+                  teamStats: (parsed.summary?.teams ?? []).map((t) => ({
+                    aliveCount: t.aliveCount ?? 0,
+                    remainingHpFraction: t.remainingHpFraction ?? 0,
+                    totalDamageDealt: Math.round(t.totalDamageDealt ?? 0),
+                    totalHealingDone: Math.round(t.totalHealingDone ?? 0),
+                    totalRevivesCompleted: t.totalRevivesCompleted ?? 0,
+                    totalSkillsCast: t.totalSkillsCast ?? 0,
+                  })),
+                };
+                metaCache.set(filename, { mtimeMs: st.mtimeMs, size: st.size, item });
+                items.push(item);
               } catch {
                 // Skip unreadable replay files
               }

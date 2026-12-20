@@ -11,16 +11,51 @@ import {
 } from '../tournament';
 import type { GameConfig } from '../types';
 
+interface ReplayTeamStatSummary {
+  aliveCount: number;
+  remainingHpFraction: number;
+  totalDamageDealt: number;
+  totalHealingDone: number;
+  totalRevivesCompleted: number;
+  totalSkillsCast: number;
+}
+
 interface ReplayListItem {
   filename: string;
   matchId: string;
   createdAt: string;
+  seed?: number | null;
   mapId: string;
   mapName: string;
   durationSec: number;
   winnerTeam: 0 | 1 | null;
+  winnerAgentId?: string | null;
   reason: string;
+  bannedBreeds?: string[];
   teams: ReplayFile['teams'];
+  teamStats?: ReplayTeamStatSummary[];
+}
+
+type SortMode =
+  | 'newest'
+  | 'closest'
+  | 'shortest'
+  | 'longest'
+  | 'revives'
+  | 'ults'
+  | 'damage';
+
+type SideFilter = 'all' | 'red' | 'blue';
+
+const PAGE_SIZE = 30;
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export function isReplayModeUrl(url: URL): boolean {
@@ -78,11 +113,39 @@ export class ReplayModePanel {
   private readonly fileInput: HTMLInputElement;
 
   private readonly btnDrawer: HTMLButtonElement;
+  private readonly btnPrevMatch: HTMLButtonElement;
+  private readonly btnNextMatch: HTMLButtonElement;
+  private readonly btnResultNext: HTMLButtonElement;
   private readonly drawerModal: HTMLElement;
-  private readonly drawerFilterRow: HTMLElement;
+  private readonly libCountBadgeEl: HTMLElement;
+  private readonly btnLibRandom: HTMLButtonElement;
+  private readonly btnLibReset: HTMLButtonElement;
+  private readonly teamFilterRow: HTMLElement;
+  private readonly outcomeFilterRow: HTMLElement;
+  private readonly mapFilterRow: HTMLElement;
+  private readonly breedSelectEl: HTMLSelectElement;
+  private readonly reasonSelectEl: HTMLSelectElement;
+  private readonly sortSelectEl: HTMLSelectElement;
+  private readonly searchInputEl: HTMLInputElement;
+  private readonly summaryStripEl: HTMLElement;
   private readonly replayListEl: HTMLElement;
+  private readonly paginationEl: HTMLElement;
+
   private cachedReplayItems: ReplayListItem[] = [];
+  private filteredReplayItems: ReplayListItem[] = [];
+  private teamNamesById = new Map<string, string>();
+  private currentReplayFilename: string | null = null;
+
+  private selectedTeams: string[] = [];
+  private winnerFilter = 'all';
+  private sideFilter: SideFilter = 'all';
   private activeMapFilter = 'all';
+  private activeBreedFilter = 'all';
+  private activeReasonFilter = 'all';
+  private sortMode: SortMode = 'newest';
+  private searchQuery = '';
+  private currentPage = 0;
+
   private readonly draftModal: HTMLElement;
   private readonly draftTitleEl: HTMLElement;
   private readonly draftSubtitleEl: HTMLElement;
@@ -141,7 +204,11 @@ export class ReplayModePanel {
         </div>
 
         <div class="rm-actions">
-          <button class="rm-btn rm-btn-library" data-rm="btn-drawer" type="button">📂 All Replays</button>
+          <div class="rm-nav-cluster">
+            <button class="rm-btn rm-btn-icon" data-rm="btn-prev-match" type="button" title="Previous match in filter" disabled>◀</button>
+            <button class="rm-btn rm-btn-library" data-rm="btn-drawer" type="button">📂 Replays</button>
+            <button class="rm-btn rm-btn-icon" data-rm="btn-next-match" type="button" title="Next match in filter" disabled>▶</button>
+          </div>
           <button class="rm-btn" data-rm="btn-draft" type="button">BP Draft</button>
           <label class="rm-btn rm-file-btn">
             Open JSON
@@ -172,18 +239,89 @@ export class ReplayModePanel {
 
       <div class="rm-modal-backdrop hidden" data-rm="drawer-modal">
         <div class="rm-modal-card rm-library-card">
-          <div class="rm-modal-head">
-            <div>
+          <div class="rm-lib-header">
+            <div class="rm-lib-title-group">
               <h2>3v3 AI Replay Library</h2>
-              <p class="rm-sub">Click any match to inspect its BP draft and watch in 3D</p>
+              <span class="rm-count-badge" data-rm="lib-count">0 matches</span>
             </div>
             <div class="rm-modal-head-actions">
+              <button class="rm-btn rm-btn-accent" data-rm="btn-lib-random" type="button" title="Watch a random match from current filter">🎲 Random</button>
+              <button class="rm-btn rm-btn-ghost hidden" data-rm="btn-lib-reset" type="button">↺ Clear Filters</button>
               <button class="rm-btn" data-rm="btn-refresh" type="button">↻ Refresh</button>
               <button class="rm-btn" data-rm="btn-close-drawer" type="button">✕</button>
             </div>
           </div>
-          <div class="rm-filter-row" data-rm="drawer-filters"></div>
-          <div class="rm-replay-list" data-rm="replay-list"></div>
+
+          <div class="rm-filter-studio">
+            <div class="rm-filter-line">
+              <div class="rm-filter-label">
+                <span>TEAMS</span>
+                <span class="rm-filter-hint">pick 1, or 2 for H2H</span>
+              </div>
+              <div class="rm-chip-group" data-rm="team-filters"></div>
+            </div>
+
+            <div class="rm-filter-line">
+              <div class="rm-filter-label"><span>RESULT</span></div>
+              <div class="rm-chip-group" data-rm="outcome-filters"></div>
+            </div>
+
+            <div class="rm-filter-line">
+              <div class="rm-filter-label"><span>MAP</span></div>
+              <div class="rm-chip-group" data-rm="map-filters"></div>
+            </div>
+
+            <div class="rm-toolbar-row">
+              <label class="rm-select-wrap">
+                <span class="rm-select-tag">Cat</span>
+                <select class="rm-select" data-rm="breed-select">
+                  <option value="all">Any Cat</option>
+                </select>
+              </label>
+
+              <label class="rm-select-wrap">
+                <span class="rm-select-tag">Finish</span>
+                <select class="rm-select" data-rm="reason-select">
+                  <option value="all">Any Finish</option>
+                  <option value="ko">KO Only</option>
+                  <option value="timeout">Timeout Only</option>
+                  <option value="draw">Draw Only</option>
+                </select>
+              </label>
+
+              <label class="rm-select-wrap">
+                <span class="rm-select-tag">Sort</span>
+                <select class="rm-select" data-rm="sort-select">
+                  <option value="newest">Newest First</option>
+                  <option value="closest">🔥 Closest Finish</option>
+                  <option value="shortest">⚡ Shortest (Fast KO)</option>
+                  <option value="longest">⏳ Longest Battle</option>
+                  <option value="revives">♻ Most Revives</option>
+                  <option value="ults">✨ Most Ults</option>
+                  <option value="damage">💥 Highest Damage</option>
+                </select>
+              </label>
+
+              <div class="rm-search-wrap">
+                <span class="rm-search-icon">🔍</span>
+                <input
+                  class="rm-search-input"
+                  data-rm="search-input"
+                  type="search"
+                  placeholder="Search team, cat, map, seed..."
+                  autocomplete="off"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="rm-summary-strip" data-rm="summary-strip"></div>
+
+          <div class="rm-replay-scroll">
+            <div class="rm-replay-list" data-rm="replay-list"></div>
+          </div>
+
+          <div class="rm-lib-footer" data-rm="lib-pagination"></div>
         </div>
       </div>
 
@@ -211,9 +349,11 @@ export class ReplayModePanel {
           <div class="rm-result-banner" data-rm="result-banner"></div>
           <div class="rm-sub" data-rm="result-sub"></div>
           <div class="rm-result-stats" data-rm="result-stats"></div>
-          <div class="rm-modal-foot">
-            <button class="rm-tr-btn rm-tr-primary" data-rm="btn-result-replay" type="button">⟲ Watch Again</button>
-            <button class="rm-tr-btn" data-rm="btn-result-draft" type="button">View BP Draft</button>
+          <div class="rm-modal-foot rm-result-foot">
+            <button class="rm-tr-btn" data-rm="btn-result-library" type="button">📂 Library</button>
+            <button class="rm-tr-btn" data-rm="btn-result-draft" type="button">BP Draft</button>
+            <button class="rm-tr-btn" data-rm="btn-result-replay" type="button">⟲ Watch Again</button>
+            <button class="rm-tr-btn rm-tr-primary" data-rm="btn-result-next" type="button">Next Match ▶</button>
             <button class="rm-tr-btn" data-rm="btn-result-close" type="button">Close</button>
           </div>
         </div>
@@ -244,9 +384,24 @@ export class ReplayModePanel {
     this.fileInput = q<HTMLInputElement>('file-input');
 
     this.btnDrawer = q<HTMLButtonElement>('btn-drawer');
+    this.btnPrevMatch = q<HTMLButtonElement>('btn-prev-match');
+    this.btnNextMatch = q<HTMLButtonElement>('btn-next-match');
+    this.btnResultNext = q<HTMLButtonElement>('btn-result-next');
     this.drawerModal = q('drawer-modal');
-    this.drawerFilterRow = q('drawer-filters');
+    this.libCountBadgeEl = q('lib-count');
+    this.btnLibRandom = q<HTMLButtonElement>('btn-lib-random');
+    this.btnLibReset = q<HTMLButtonElement>('btn-lib-reset');
+    this.teamFilterRow = q('team-filters');
+    this.outcomeFilterRow = q('outcome-filters');
+    this.mapFilterRow = q('map-filters');
+    this.breedSelectEl = q<HTMLSelectElement>('breed-select');
+    this.reasonSelectEl = q<HTMLSelectElement>('reason-select');
+    this.sortSelectEl = q<HTMLSelectElement>('sort-select');
+    this.searchInputEl = q<HTMLInputElement>('search-input');
+    this.summaryStripEl = q('summary-strip');
     this.replayListEl = q('replay-list');
+    this.paginationEl = q('lib-pagination');
+
     this.draftModal = q('draft-modal');
     this.draftTitleEl = q('draft-title');
     this.draftSubtitleEl = q('draft-sub');
@@ -296,7 +451,8 @@ export class ReplayModePanel {
     if (targetFile) {
       const data = await this.fetchReplayFile(targetFile);
       if (data) {
-        this.loadReplay(data, true);
+        this.currentReplayFilename = targetFile;
+        this.loadReplay(data, true, false);
         void this.refreshReplayDrawer(false);
         return;
       }
@@ -305,9 +461,13 @@ export class ReplayModePanel {
     // No specific file requested: load latest match into the 3D background and open the full Replay Library
     await this.refreshReplayDrawer(true);
     if (this.cachedReplayItems.length > 0) {
-      const latest = await this.fetchReplayFile(this.cachedReplayItems[0].filename);
+      const firstFile = this.cachedReplayItems[0].filename;
+      const latest = await this.fetchReplayFile(firstFile);
       if (latest) {
-        this.loadReplay(latest, false);
+        this.currentReplayFilename = firstFile;
+        this.loadReplay(latest, false, false);
+        this.renderLibraryRows();
+        this.updateMatchNavButtons();
       }
     }
     this.drawerModal.classList.remove('hidden');
@@ -318,6 +478,7 @@ export class ReplayModePanel {
     this.active = false;
     this.playing = false;
     this.currentReplay = null;
+    this.currentReplayFilename = null;
     document.body.classList.remove('replay-mode-active');
     this.root.classList.add('hidden');
     this.drawerModal.classList.add('hidden');
@@ -387,6 +548,7 @@ export class ReplayModePanel {
       this.updatePlayButton();
       if (!this.resultShown) {
         this.resultShown = true;
+        this.updateMatchNavButtons();
         this.resultModal.classList.remove('hidden');
       }
     }
@@ -455,14 +617,81 @@ export class ReplayModePanel {
       this.updatePlayButton();
     });
 
-    q('btn-drawer').addEventListener('click', () => {
+    this.btnDrawer.addEventListener('click', () => {
       this.playing = false;
       this.updatePlayButton();
       this.drawerModal.classList.remove('hidden');
-      void this.refreshReplayDrawer();
+      if (this.cachedReplayItems.length === 0) {
+        void this.refreshReplayDrawer(true);
+      } else {
+        this.renderLibraryUI();
+      }
     });
+
+    this.btnPrevMatch.addEventListener('click', () => void this.stepMatchInFilter(-1));
+    this.btnNextMatch.addEventListener('click', () => void this.stepMatchInFilter(1));
+    this.btnResultNext.addEventListener('click', () => void this.stepMatchInFilter(1));
+
     q('btn-close-drawer').addEventListener('click', () => this.drawerModal.classList.add('hidden'));
-    q('btn-refresh').addEventListener('click', () => void this.refreshReplayDrawer());
+    q('btn-refresh').addEventListener('click', () => void this.refreshReplayDrawer(true));
+
+    this.btnLibRandom.addEventListener('click', () => {
+      if (this.filteredReplayItems.length === 0) return;
+      const pool =
+        this.filteredReplayItems.length > 1
+          ? this.filteredReplayItems.filter((it) => it.filename !== this.currentReplayFilename)
+          : this.filteredReplayItems;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (pick) void this.openReplayItem(pick, false, true);
+    });
+
+    this.btnLibReset.addEventListener('click', () => {
+      this.selectedTeams = [];
+      this.winnerFilter = 'all';
+      this.sideFilter = 'all';
+      this.activeMapFilter = 'all';
+      this.activeBreedFilter = 'all';
+      this.activeReasonFilter = 'all';
+      this.sortMode = 'newest';
+      this.searchQuery = '';
+      this.currentPage = 0;
+      this.breedSelectEl.value = 'all';
+      this.reasonSelectEl.value = 'all';
+      this.sortSelectEl.value = 'newest';
+      this.searchInputEl.value = '';
+      this.renderLibraryUI();
+    });
+
+    this.breedSelectEl.addEventListener('change', () => {
+      this.activeBreedFilter = this.breedSelectEl.value;
+      this.currentPage = 0;
+      this.renderLibraryUI();
+    });
+
+    this.reasonSelectEl.addEventListener('change', () => {
+      this.activeReasonFilter = this.reasonSelectEl.value;
+      this.currentPage = 0;
+      this.renderLibraryUI();
+    });
+
+    this.sortSelectEl.addEventListener('change', () => {
+      this.sortMode = this.sortSelectEl.value as SortMode;
+      this.currentPage = 0;
+      this.renderLibraryUI();
+    });
+
+    this.searchInputEl.addEventListener('input', () => {
+      this.searchQuery = this.searchInputEl.value.trim().toLowerCase();
+      this.currentPage = 0;
+      this.renderLibraryUI();
+    });
+
+    // Click backdrop to dismiss modals
+    for (const modal of [this.drawerModal, this.draftModal, this.resultModal]) {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.classList.add('hidden');
+      });
+    }
 
     q('btn-draft').addEventListener('click', () => {
       if (!this.currentReplay) return;
@@ -480,6 +709,11 @@ export class ReplayModePanel {
       this.updatePlayButton();
     });
 
+    q('btn-result-library').addEventListener('click', () => {
+      this.resultModal.classList.add('hidden');
+      this.drawerModal.classList.remove('hidden');
+      this.renderLibraryUI();
+    });
     q('btn-result-replay').addEventListener('click', () => {
       this.resultModal.classList.add('hidden');
       this.seekToTick(0);
@@ -506,7 +740,8 @@ export class ReplayModePanel {
       try {
         const parsed = JSON.parse(await f.text()) as ReplayFile;
         if (parsed.version === 1 && Array.isArray(parsed.frames)) {
-          this.loadReplay(parsed, true);
+          this.currentReplayFilename = f.name;
+          this.loadReplay(parsed, true, false);
         }
       } catch (err) {
         console.error('Failed to parse replay file:', err);
@@ -517,6 +752,11 @@ export class ReplayModePanel {
 
     window.addEventListener('keydown', (e) => {
       if (!this.active) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (!this.drawerModal.classList.contains('hidden')) return;
+
       if (e.code === 'Space') {
         e.preventDefault();
         if (!this.draftModal.classList.contains('hidden')) {
@@ -549,6 +789,22 @@ export class ReplayModePanel {
     return BREEDS[breed as keyof typeof BREEDS]?.name ?? breed;
   }
 
+  private teamLabel(teamId: string): string {
+    return this.teamNamesById.get(teamId) ?? teamId;
+  }
+
+  private shortMapLabel(mapId: string, fallbackName: string): string {
+    const mapLabels: Record<string, string> = {
+      courtyard: 'Living Room',
+      bedroom: 'Bedroom',
+      kitchen: 'Kitchen',
+      bathroom: 'Bathroom',
+      'snow-backyard': 'Snow Backyard',
+      treehouse: 'Treehouse',
+    };
+    return mapLabels[mapId] ?? fallbackName;
+  }
+
   private updatePlayButton(): void {
     this.btnPlay.textContent = this.playing ? '⏸ Pause' : '▶ Play';
     if (!this.currentReplay) {
@@ -566,7 +822,48 @@ export class ReplayModePanel {
     }
   }
 
-  private loadReplay(replay: ReplayFile, showDraft: boolean): void {
+  private async openReplayItem(
+    item: ReplayListItem,
+    showDraft: boolean,
+    autoPlay: boolean
+  ): Promise<void> {
+    const data = await this.fetchReplayFile(item.filename);
+    if (!data) return;
+    this.currentReplayFilename = item.filename;
+    this.loadReplay(data, showDraft, autoPlay);
+    this.updateMatchNavButtons();
+  }
+
+  private async stepMatchInFilter(delta: -1 | 1): Promise<void> {
+    if (this.filteredReplayItems.length === 0) return;
+    const idx = this.filteredReplayItems.findIndex(
+      (it) => it.filename === this.currentReplayFilename
+    );
+    const nextIdx = idx < 0 ? 0 : idx + delta;
+    if (nextIdx < 0 || nextIdx >= this.filteredReplayItems.length) return;
+    const target = this.filteredReplayItems[nextIdx];
+    await this.openReplayItem(target, false, true);
+  }
+
+  private updateMatchNavButtons(): void {
+    const list = this.filteredReplayItems;
+    const idx = list.findIndex((it) => it.filename === this.currentReplayFilename);
+    const prev = idx > 0 ? list[idx - 1] : null;
+    const next = idx >= 0 && idx < list.length - 1 ? list[idx + 1] : null;
+
+    this.btnPrevMatch.disabled = !prev;
+    this.btnNextMatch.disabled = !next;
+    this.btnResultNext.classList.toggle('hidden', !next);
+
+    this.btnPrevMatch.title = prev
+      ? `Prev: ${prev.teams[0]?.name ?? 'RED'} vs ${prev.teams[1]?.name ?? 'BLUE'} (${this.shortMapLabel(prev.mapId, prev.mapName)})`
+      : 'No previous match in filter';
+    this.btnNextMatch.title = next
+      ? `Next: ${next.teams[0]?.name ?? 'RED'} vs ${next.teams[1]?.name ?? 'BLUE'} (${this.shortMapLabel(next.mapId, next.mapName)})`
+      : 'No next match in filter';
+  }
+
+  private loadReplay(replay: ReplayFile, showDraft: boolean, autoPlay = false): void {
     this.currentReplay = replay;
     this.playing = false;
     this.resultShown = false;
@@ -591,11 +888,17 @@ export class ReplayModePanel {
     this.mountRosters();
     this.updateRosters();
     this.render3d.render(this.engine);
-    this.updatePlayButton();
 
     this.drawerModal.classList.add('hidden');
     this.resultModal.classList.add('hidden');
     this.draftModal.classList.toggle('hidden', !showDraft);
+
+    if (autoPlay && !showDraft) {
+      this.audio.unlock();
+      this.playing = true;
+    }
+    this.updatePlayButton();
+    this.updateMatchNavButtons();
   }
 
   private seekToTick(targetTick: number): void {
@@ -629,7 +932,7 @@ export class ReplayModePanel {
     for (const breed of replay.draft.bannedBreeds) {
       const chip = document.createElement('div');
       chip.className = 'rm-ban-chip';
-      chip.innerHTML = `<img src="/models/${breed}-portrait.png" alt="${breed}" /><span>✕ ${this.breedLabel(breed)}</span>`;
+      chip.innerHTML = `<img src="/models/${breed}-portrait.png" alt="${breed}" /><span>✕ ${escapeHtml(this.breedLabel(breed))}</span>`;
       this.draftBansEl.appendChild(chip);
     }
 
@@ -642,7 +945,7 @@ export class ReplayModePanel {
 
       const header = document.createElement('div');
       header.className = `rm-draft-col-head ${side}`;
-      header.innerHTML = `<span class="rm-badge">${teamIdx === 0 ? 'RED' : 'BLUE'}</span><span>${teamMeta.name}</span>`;
+      header.innerHTML = `<span class="rm-badge">${teamIdx === 0 ? 'RED' : 'BLUE'}</span><span>${escapeHtml(teamMeta.name)}</span>`;
       col.appendChild(header);
 
       const teamSteps = replay.draft.steps.filter((s) => s.team === teamIdx);
@@ -652,8 +955,8 @@ export class ReplayModePanel {
         card.innerHTML = `
           <img src="/models/${step.breed}-portrait.png" alt="${step.breed}" />
           <div class="rm-pick-info">
-            <div class="rm-pick-title">${this.breedLabel(step.breed)} <span class="rm-pick-order">#${step.step + 1}</span></div>
-            ${step.reason ? `<div class="rm-pick-reason" title="${step.reason}">${step.reason}</div>` : ''}
+            <div class="rm-pick-title">${escapeHtml(this.breedLabel(step.breed))} <span class="rm-pick-order">#${step.step + 1}</span></div>
+            ${step.reason ? `<div class="rm-pick-reason" title="${escapeHtml(step.reason)}">${escapeHtml(step.reason)}</div>` : ''}
           </div>
         `;
         col.appendChild(card);
@@ -682,7 +985,7 @@ export class ReplayModePanel {
         const side = t.team === 0 ? 'red' : 'blue';
         return `
           <div class="rm-result-box ${side}">
-            <strong>${t.team === 0 ? 'RED' : 'BLUE'} · ${t.agentName}</strong><br />
+            <strong>${t.team === 0 ? 'RED' : 'BLUE'} · ${escapeHtml(t.agentName)}</strong><br />
             Alive: ${t.aliveCount}/3 (${Math.round(t.remainingHpFraction * 100)}% HP)<br />
             Damage Dealt: ${Math.round(t.totalDamageDealt)}<br />
             Healing Done: ${Math.round(t.totalHealingDone)}<br />
@@ -712,7 +1015,7 @@ export class ReplayModePanel {
           <img class="rm-cat-avatar" src="/models/${p.breed}-portrait.png" alt="${p.breed}" />
           <div class="rm-cat-meta">
             <div class="rm-cat-top">
-              <span class="rm-cat-breed">${this.breedLabel(p.breed)}</span>
+              <span class="rm-cat-breed">${escapeHtml(this.breedLabel(p.breed))}</span>
               <span class="rm-cat-tag"></span>
             </div>
             <div class="rm-bar-track"><div class="rm-bar-fill rm-bar-hp"></div></div>
@@ -797,102 +1100,743 @@ export class ReplayModePanel {
     }
   }
 
+  private getWinnerId(item: ReplayListItem): string | null {
+    if (item.winnerAgentId) return item.winnerAgentId;
+    if (item.winnerTeam === 0) return item.teams[0]?.id ?? null;
+    if (item.winnerTeam === 1) return item.teams[1]?.id ?? null;
+    return null;
+  }
+
+  private hasActiveFilters(): boolean {
+    return (
+      this.selectedTeams.length > 0 ||
+      this.winnerFilter !== 'all' ||
+      this.sideFilter !== 'all' ||
+      this.activeMapFilter !== 'all' ||
+      this.activeBreedFilter !== 'all' ||
+      this.activeReasonFilter !== 'all' ||
+      this.sortMode !== 'newest' ||
+      this.searchQuery.length > 0
+    );
+  }
+
+  private matchesFilters(
+    item: ReplayListItem,
+    options: { ignoreMap?: boolean; ignoreOutcome?: boolean } = {}
+  ): boolean {
+    const redId = item.teams[0]?.id ?? '';
+    const blueId = item.teams[1]?.id ?? '';
+    const winnerId = this.getWinnerId(item);
+
+    // 1. Team / H2H filter
+    if (this.selectedTeams.length === 1) {
+      const t1 = this.selectedTeams[0];
+      if (redId !== t1 && blueId !== t1) return false;
+      if (this.sideFilter === 'red' && redId !== t1) return false;
+      if (this.sideFilter === 'blue' && blueId !== t1) return false;
+    } else if (this.selectedTeams.length === 2) {
+      const [t1, t2] = this.selectedTeams;
+      const isPair =
+        (redId === t1 && blueId === t2) || (redId === t2 && blueId === t1);
+      if (!isPair) return false;
+      if (this.sideFilter === 'red' && redId !== t1) return false;
+      if (this.sideFilter === 'blue' && blueId !== t1) return false;
+    }
+
+    // 2. Outcome / Winner filter
+    if (!options.ignoreOutcome && this.winnerFilter !== 'all') {
+      if (this.winnerFilter === 'draw') {
+        if (item.winnerTeam !== null) return false;
+      } else if (this.selectedTeams.length === 1) {
+        const t1 = this.selectedTeams[0];
+        if (this.winnerFilter === 'win' && winnerId !== t1) return false;
+        if (this.winnerFilter === 'loss' && (winnerId === null || winnerId === t1)) return false;
+      } else if (this.selectedTeams.length === 2) {
+        if (this.winnerFilter === 'teamA' && winnerId !== this.selectedTeams[0]) return false;
+        if (this.winnerFilter === 'teamB' && winnerId !== this.selectedTeams[1]) return false;
+      } else {
+        // 0 teams selected: winnerFilter is a specific teamId
+        if (winnerId !== this.winnerFilter) return false;
+      }
+    }
+
+    // 3. Map filter
+    if (!options.ignoreMap && this.activeMapFilter !== 'all') {
+      if (item.mapId !== this.activeMapFilter) return false;
+    }
+
+    // 4. Breed filter
+    if (this.activeBreedFilter !== 'all') {
+      const hasBreed =
+        item.teams[0]?.breeds?.includes(this.activeBreedFilter as never) ||
+        item.teams[1]?.breeds?.includes(this.activeBreedFilter as never);
+      if (!hasBreed) return false;
+    }
+
+    // 5. Finish reason filter
+    if (this.activeReasonFilter !== 'all') {
+      if (this.activeReasonFilter === 'draw') {
+        if (item.winnerTeam !== null && item.reason !== 'draw') return false;
+      } else if (item.reason !== this.activeReasonFilter) {
+        return false;
+      }
+    }
+
+    // 6. Free-text search
+    if (this.searchQuery) {
+      const q = this.searchQuery;
+      const haystack = [
+        item.teams[0]?.id ?? '',
+        item.teams[0]?.name ?? '',
+        item.teams[1]?.id ?? '',
+        item.teams[1]?.name ?? '',
+        ...(item.teams[0]?.breeds ?? []),
+        ...(item.teams[1]?.breeds ?? []),
+        item.mapId,
+        item.mapName,
+        item.reason,
+        item.seed != null ? String(item.seed) : '',
+        item.filename,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
+
+    return true;
+  }
+
+  private closenessScore(item: ReplayListItem): number {
+    // Lower score = closer, more intense match
+    if (item.winnerTeam === null) return -1;
+    const stats = item.teamStats;
+    if (!stats || stats.length < 2) {
+      return item.reason === 'timeout' ? 10 : 100 - Math.min(90, item.durationSec);
+    }
+    const winSt = stats[item.winnerTeam];
+    const loseSt = stats[1 - item.winnerTeam];
+    const aliveDiff = Math.max(0, (winSt?.aliveCount ?? 3) - (loseSt?.aliveCount ?? 0));
+    const hpDiff = Math.max(
+      0,
+      (winSt?.remainingHpFraction ?? 1) - (loseSt?.remainingHpFraction ?? 0)
+    );
+    return aliveDiff * 10 + hpDiff * 10 - (item.reason === 'timeout' ? 2 : 0);
+  }
+
+  private totalRevives(item: ReplayListItem): number {
+    return (
+      (item.teamStats?.[0]?.totalRevivesCompleted ?? 0) +
+      (item.teamStats?.[1]?.totalRevivesCompleted ?? 0)
+    );
+  }
+
+  private totalUlts(item: ReplayListItem): number {
+    return (
+      (item.teamStats?.[0]?.totalSkillsCast ?? 0) +
+      (item.teamStats?.[1]?.totalSkillsCast ?? 0)
+    );
+  }
+
+  private totalDamage(item: ReplayListItem): number {
+    return (
+      (item.teamStats?.[0]?.totalDamageDealt ?? 0) +
+      (item.teamStats?.[1]?.totalDamageDealt ?? 0)
+    );
+  }
+
+  private sortItems(items: ReplayListItem[]): ReplayListItem[] {
+    if (this.sortMode === 'newest') return items;
+    const copy = [...items];
+    switch (this.sortMode) {
+      case 'closest':
+        copy.sort((a, b) => this.closenessScore(a) - this.closenessScore(b) || b.durationSec - a.durationSec);
+        break;
+      case 'shortest':
+        copy.sort((a, b) => a.durationSec - b.durationSec);
+        break;
+      case 'longest':
+        copy.sort((a, b) => b.durationSec - a.durationSec);
+        break;
+      case 'revives':
+        copy.sort((a, b) => this.totalRevives(b) - this.totalRevives(a) || b.durationSec - a.durationSec);
+        break;
+      case 'ults':
+        copy.sort((a, b) => this.totalUlts(b) - this.totalUlts(a) || b.durationSec - a.durationSec);
+        break;
+      case 'damage':
+        copy.sort((a, b) => this.totalDamage(b) - this.totalDamage(a));
+        break;
+    }
+    return copy;
+  }
+
   private async refreshReplayDrawer(renderUi = true): Promise<void> {
     if (renderUi) {
       this.replayListEl.innerHTML = '<div class="rm-empty">Loading saved replays...</div>';
     }
     const items = await this.fetchReplayList();
     this.cachedReplayItems = items;
-    this.btnDrawer.textContent = `📂 All Replays (${items.length})`;
-    if (!renderUi) return;
 
-    this.renderLibraryFilters();
-    this.renderLibraryRows();
+    // Collect canonical team names & available breeds
+    this.teamNamesById.clear();
+    const breedSet = new Set<string>();
+    for (const it of items) {
+      for (const t of it.teams) {
+        if (t?.id && !this.teamNamesById.has(t.id)) {
+          this.teamNamesById.set(t.id, t.name || t.id);
+        }
+        for (const b of t?.breeds ?? []) breedSet.add(b);
+      }
+    }
+
+    // Prune stale team selections if replays changed
+    this.selectedTeams = this.selectedTeams.filter((id) => this.teamNamesById.has(id));
+
+    // Populate breed dropdown
+    const prevBreed = this.activeBreedFilter;
+    const sortedBreeds = Array.from(breedSet).sort((a, b) =>
+      this.breedLabel(a).localeCompare(this.breedLabel(b))
+    );
+    this.breedSelectEl.innerHTML = '<option value="all">Any Cat</option>';
+    for (const b of sortedBreeds) {
+      const opt = document.createElement('option');
+      opt.value = b;
+      opt.textContent = this.breedLabel(b);
+      this.breedSelectEl.appendChild(opt);
+    }
+    if (prevBreed !== 'all' && breedSet.has(prevBreed)) {
+      this.breedSelectEl.value = prevBreed;
+    } else {
+      this.activeBreedFilter = 'all';
+      this.breedSelectEl.value = 'all';
+    }
+
+    this.btnDrawer.textContent = `📂 Replays (${items.length})`;
+    this.filteredReplayItems = this.sortItems(
+      this.cachedReplayItems.filter((it) => this.matchesFilters(it))
+    );
+    this.updateMatchNavButtons();
+
+    if (!renderUi) return;
+    this.renderLibraryUI();
   }
 
-  private renderLibraryFilters(): void {
-    const counts = new Map<string, number>();
-    for (const it of this.cachedReplayItems) {
-      counts.set(it.mapId, (counts.get(it.mapId) ?? 0) + 1);
+  private toggleTeamSelection(teamId: string): void {
+    const idx = this.selectedTeams.indexOf(teamId);
+    if (idx >= 0) {
+      this.selectedTeams.splice(idx, 1);
+    } else if (this.selectedTeams.length < 2) {
+      this.selectedTeams.push(teamId);
+    } else {
+      // Replace 2nd team so switching H2H opponent takes 1 click
+      this.selectedTeams = [this.selectedTeams[0], teamId];
     }
-    const maps = ['all', ...Array.from(counts.keys()).sort()];
-    if (this.activeMapFilter !== 'all' && !counts.has(this.activeMapFilter)) {
+    this.winnerFilter = 'all';
+    this.sideFilter = 'all';
+    this.currentPage = 0;
+    this.renderLibraryUI();
+  }
+
+  private renderLibraryUI(): void {
+    this.filteredReplayItems = this.sortItems(
+      this.cachedReplayItems.filter((it) => this.matchesFilters(it))
+    );
+    const totalPages = Math.max(1, Math.ceil(this.filteredReplayItems.length / PAGE_SIZE));
+    if (this.currentPage >= totalPages) this.currentPage = totalPages - 1;
+
+    const total = this.cachedReplayItems.length;
+    const shown = this.filteredReplayItems.length;
+    this.libCountBadgeEl.textContent =
+      shown === total ? `${total} matches` : `${shown} / ${total} matches`;
+    this.btnLibRandom.disabled = shown === 0;
+    this.btnLibReset.classList.toggle('hidden', !this.hasActiveFilters());
+
+    this.renderTeamFilters();
+    this.renderOutcomeFilters();
+    this.renderMapFilters();
+    this.renderSummaryStrip();
+    this.renderLibraryRows();
+    this.updateMatchNavButtons();
+  }
+
+  private renderTeamFilters(): void {
+    const teamCounts = new Map<string, number>();
+    for (const it of this.cachedReplayItems) {
+      const seen = new Set<string>();
+      for (const t of it.teams) {
+        if (!t?.id || seen.has(t.id)) continue;
+        seen.add(t.id);
+        teamCounts.set(t.id, (teamCounts.get(t.id) ?? 0) + 1);
+      }
+    }
+    const teams = Array.from(teamCounts.keys()).sort((a, b) =>
+      this.teamLabel(a).localeCompare(this.teamLabel(b))
+    );
+
+    this.teamFilterRow.innerHTML = '';
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = `rm-chip ${this.selectedTeams.length === 0 ? 'active' : ''}`;
+    allBtn.innerHTML = `All <span class="rm-chip-count">${this.cachedReplayItems.length}</span>`;
+    allBtn.addEventListener('click', () => {
+      this.selectedTeams = [];
+      this.winnerFilter = 'all';
+      this.sideFilter = 'all';
+      this.currentPage = 0;
+      this.renderLibraryUI();
+    });
+    this.teamFilterRow.appendChild(allBtn);
+
+    for (const tid of teams) {
+      const selIdx = this.selectedTeams.indexOf(tid);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const activeClass = selIdx === 0 ? 'active-team-a' : selIdx === 1 ? 'active-team-b' : '';
+      btn.className = `rm-chip ${activeClass}`;
+      const label = this.teamLabel(tid);
+      const subTag = label.toLowerCase() !== tid.toLowerCase() ? ` <span class="rm-chip-id">${escapeHtml(tid)}</span>` : '';
+      const slotBadge =
+        selIdx === 0
+          ? '<span class="rm-slot-dot a">A</span>'
+          : selIdx === 1
+            ? '<span class="rm-slot-dot b">B</span>'
+            : '';
+      btn.innerHTML = `${slotBadge}${escapeHtml(label)}${subTag} <span class="rm-chip-count">${teamCounts.get(tid) ?? 0}</span>`;
+      btn.addEventListener('click', () => this.toggleTeamSelection(tid));
+      this.teamFilterRow.appendChild(btn);
+    }
+  }
+
+  private renderOutcomeFilters(): void {
+    this.outcomeFilterRow.innerHTML = '';
+
+    const addPill = (
+      label: string,
+      value: string,
+      extraClass = ''
+    ) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `rm-chip ${extraClass} ${this.winnerFilter === value ? 'active' : ''}`;
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        this.winnerFilter = value;
+        this.currentPage = 0;
+        this.renderLibraryUI();
+      });
+      this.outcomeFilterRow.appendChild(btn);
+    };
+
+    if (this.selectedTeams.length === 0) {
+      addPill('All', 'all');
+      const teams = Array.from(this.teamNamesById.keys()).sort((a, b) =>
+        this.teamLabel(a).localeCompare(this.teamLabel(b))
+      );
+      for (const tid of teams) {
+        addPill(`🏆 ${this.teamLabel(tid)} Won`, tid);
+      }
+      addPill('🤝 Draw', 'draw');
+    } else if (this.selectedTeams.length === 1) {
+      const t1Name = this.teamLabel(this.selectedTeams[0]);
+      addPill('All', 'all');
+      addPill(`🏆 ${t1Name} Won`, 'win', 'rm-chip-win');
+      addPill(`💀 ${t1Name} Lost`, 'loss', 'rm-chip-loss');
+      addPill('🤝 Draw', 'draw');
+    } else {
+      const t1Name = this.teamLabel(this.selectedTeams[0]);
+      const t2Name = this.teamLabel(this.selectedTeams[1]);
+      addPill('All', 'all');
+      addPill(`🏆 ${t1Name} Won`, 'teamA', 'rm-chip-win');
+      addPill(`🏆 ${t2Name} Won`, 'teamB', 'rm-chip-b');
+      addPill('🤝 Draw', 'draw');
+    }
+
+    // Side toggle when at least 1 team is selected
+    if (this.selectedTeams.length >= 1) {
+      const sep = document.createElement('span');
+      sep.className = 'rm-chip-sep';
+      this.outcomeFilterRow.appendChild(sep);
+
+      const t1Name = this.teamLabel(this.selectedTeams[0]);
+      const sides: Array<{ id: SideFilter; label: string; cls: string }> = [
+        { id: 'all', label: 'Any Side', cls: '' },
+        { id: 'red', label: `${t1Name} Red`, cls: 'rm-chip-red' },
+        { id: 'blue', label: `${t1Name} Blue`, cls: 'rm-chip-blue' },
+      ];
+      for (const s of sides) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `rm-chip rm-chip-side ${s.cls} ${this.sideFilter === s.id ? 'active' : ''}`;
+        btn.textContent = s.label;
+        btn.addEventListener('click', () => {
+          this.sideFilter = s.id;
+          this.currentPage = 0;
+          this.renderLibraryUI();
+        });
+        this.outcomeFilterRow.appendChild(btn);
+      }
+    }
+  }
+
+  private renderMapFilters(): void {
+    const allMaps = new Map<string, string>();
+    const contextCounts = new Map<string, number>();
+    let contextTotal = 0;
+
+    for (const it of this.cachedReplayItems) {
+      if (!allMaps.has(it.mapId)) allMaps.set(it.mapId, it.mapName);
+      if (this.matchesFilters(it, { ignoreMap: true })) {
+        contextTotal++;
+        contextCounts.set(it.mapId, (contextCounts.get(it.mapId) ?? 0) + 1);
+      }
+    }
+
+    const mapOrder = ['courtyard', 'bedroom', 'kitchen', 'bathroom', 'snow-backyard', 'treehouse'];
+    const mapIds = Array.from(allMaps.keys()).sort((a, b) => {
+      const ia = mapOrder.indexOf(a);
+      const ib = mapOrder.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.localeCompare(b);
+    });
+
+    if (this.activeMapFilter !== 'all' && !allMaps.has(this.activeMapFilter)) {
       this.activeMapFilter = 'all';
     }
 
-    this.drawerFilterRow.innerHTML = '';
-    for (const m of maps) {
+    this.mapFilterRow.innerHTML = '';
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = `rm-chip ${this.activeMapFilter === 'all' ? 'active' : ''}`;
+    allBtn.innerHTML = `All Maps <span class="rm-chip-count">${contextTotal}</span>`;
+    allBtn.addEventListener('click', () => {
+      this.activeMapFilter = 'all';
+      this.currentPage = 0;
+      this.renderLibraryUI();
+    });
+    this.mapFilterRow.appendChild(allBtn);
+
+    for (const m of mapIds) {
+      const count = contextCounts.get(m) ?? 0;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `rm-filter-btn ${this.activeMapFilter === m ? 'active' : ''}`;
-      const label = m === 'all' ? `All (${this.cachedReplayItems.length})` : `${m} (${counts.get(m) ?? 0})`;
-      btn.textContent = label;
+      btn.className = `rm-chip ${this.activeMapFilter === m ? 'active' : ''} ${count === 0 ? 'dim' : ''}`;
+      const label = this.shortMapLabel(m, allMaps.get(m) ?? m);
+      btn.innerHTML = `${escapeHtml(label)} <span class="rm-chip-count">${count}</span>`;
       btn.addEventListener('click', () => {
         this.activeMapFilter = m;
-        this.renderLibraryFilters();
-        this.renderLibraryRows();
+        this.currentPage = 0;
+        this.renderLibraryUI();
       });
-      this.drawerFilterRow.appendChild(btn);
+      this.mapFilterRow.appendChild(btn);
     }
   }
 
-  private renderLibraryRows(): void {
-    const filtered =
-      this.activeMapFilter === 'all'
-        ? this.cachedReplayItems
-        : this.cachedReplayItems.filter((it) => it.mapId === this.activeMapFilter);
+  private renderSummaryStrip(): void {
+    const contextMatches = this.cachedReplayItems.filter((it) =>
+      this.matchesFilters(it, { ignoreOutcome: true })
+    );
 
-    if (filtered.length === 0) {
-      this.replayListEl.innerHTML =
-        '<div class="rm-empty">No saved replays found in <code>tournament/replays/</code>.<br/>Run <code>npm run tournament:match -- --save-replay</code> or click <b>Open JSON</b>.</div>';
+    if (contextMatches.length === 0) {
+      this.summaryStripEl.innerHTML = '';
+      this.summaryStripEl.classList.add('hidden');
+      return;
+    }
+    this.summaryStripEl.classList.remove('hidden');
+
+    const avgDur =
+      contextMatches.reduce((acc, it) => acc + it.durationSec, 0) / contextMatches.length;
+
+    if (this.selectedTeams.length === 2) {
+      const [tA, tB] = this.selectedTeams;
+      let winsA = 0;
+      let winsB = 0;
+      let draws = 0;
+      for (const it of contextMatches) {
+        const w = this.getWinnerId(it);
+        if (w === tA) winsA++;
+        else if (w === tB) winsB++;
+        else draws++;
+      }
+      const n = contextMatches.length;
+      const pctA = (winsA / n) * 100;
+      const pctB = (winsB / n) * 100;
+      const drawNote = draws > 0 ? ` · ${draws}D` : '';
+
+      this.summaryStripEl.innerHTML = `
+        <div class="rm-h2h-bar-wrap">
+          <div class="rm-h2h-side a">
+            <span class="rm-h2h-name">${escapeHtml(this.teamLabel(tA))}</span>
+            <span class="rm-h2h-score">${winsA}W <small>(${pctA.toFixed(1)}%)</small></span>
+          </div>
+          <div class="rm-h2h-meter-col">
+            <div class="rm-h2h-meter">
+              <div class="rm-h2h-fill a" style="width:${pctA.toFixed(1)}%"></div>
+              <div class="rm-h2h-fill b" style="width:${pctB.toFixed(1)}%"></div>
+            </div>
+            <div class="rm-h2h-meta">${n} H2H games${drawNote} · Avg ${avgDur.toFixed(1)}s</div>
+          </div>
+          <div class="rm-h2h-side b">
+            <span class="rm-h2h-score"><small>(${pctB.toFixed(1)}%)</small> ${winsB}W</span>
+            <span class="rm-h2h-name">${escapeHtml(this.teamLabel(tB))}</span>
+          </div>
+        </div>
+      `;
       return;
     }
 
-    this.replayListEl.innerHTML = '';
-    for (const item of filtered) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'rm-replay-item';
-      const redTeam = item.teams[0];
-      const blueTeam = item.teams[1];
-      const red = redTeam?.name ?? 'RED';
-      const blue = blueTeam?.name ?? 'BLUE';
-      const redIcons = (redTeam?.breeds ?? [])
-        .map((b) => `<img class="rm-mini-avatar" src="/models/${b}-portrait.png" alt="${b}" title="${this.breedLabel(b)}" />`)
-        .join('');
-      const blueIcons = (blueTeam?.breeds ?? [])
-        .map((b) => `<img class="rm-mini-avatar" src="/models/${b}-portrait.png" alt="${b}" title="${this.breedLabel(b)}" />`)
-        .join('');
+    if (this.selectedTeams.length === 1) {
+      const t1 = this.selectedTeams[0];
+      let wins = 0;
+      let losses = 0;
+      let draws = 0;
+      let hpSum = 0;
+      let hpCount = 0;
+      for (const it of contextMatches) {
+        const w = this.getWinnerId(it);
+        if (w === t1) wins++;
+        else if (w === null) draws++;
+        else losses++;
+        const sideIdx = it.teams[0]?.id === t1 ? 0 : 1;
+        const st = it.teamStats?.[sideIdx];
+        if (st) {
+          hpSum += st.remainingHpFraction;
+          hpCount++;
+        }
+      }
+      const wr = (wins / contextMatches.length) * 100;
+      const avgHp = hpCount > 0 ? Math.round((hpSum / hpCount) * 100) : null;
 
-      const winClass = item.winnerTeam === 0 ? 'red' : item.winnerTeam === 1 ? 'blue' : 'draw';
-      const winText =
-        item.winnerTeam === 0 ? 'RED WON' : item.winnerTeam === 1 ? 'BLUE WON' : 'DRAW';
-
-      btn.innerHTML = `
-        <div class="rm-replay-left">
-          <div class="rm-replay-matchup">
-            <span class="rm-side-text red">${red}</span>
-            <span class="rm-mini-group">${redIcons}</span>
-            <span class="rm-vs">VS</span>
-            <span class="rm-mini-group">${blueIcons}</span>
-            <span class="rm-side-text blue">${blue}</span>
-          </div>
-          <div class="rm-replay-meta">
-            <span class="rm-map-pill">${item.mapName}</span>
-            <span>${item.durationSec.toFixed(1)}s · ${item.reason}</span>
-            <span>${item.createdAt.slice(0, 19).replace('T', ' ')}</span>
-          </div>
-        </div>
-        <div class="rm-replay-right">
-          <span class="rm-win-pill ${winClass}">${winText}</span>
-          <span class="rm-watch-cta">▶ Watch</span>
+      this.summaryStripEl.innerHTML = `
+        <div class="rm-team-summary">
+          <span class="rm-h2h-name">${escapeHtml(this.teamLabel(t1))}</span>
+          <span class="rm-summary-stat good">${wins}W</span>
+          <span class="rm-summary-sep">-</span>
+          <span class="rm-summary-stat bad">${losses}L</span>
+          ${draws > 0 ? `<span class="rm-summary-sep">-</span><span class="rm-summary-stat">${draws}D</span>` : ''}
+          <span class="rm-summary-pill">${wr.toFixed(1)}% WR</span>
+          <span class="rm-summary-muted">Avg ${avgDur.toFixed(1)}s${avgHp !== null ? ` · Avg HP Left ${avgHp}%` : ''}</span>
         </div>
       `;
-      btn.addEventListener('click', async () => {
-        const data = await this.fetchReplayFile(item.filename);
-        if (data) this.loadReplay(data, true);
-      });
-      this.replayListEl.appendChild(btn);
+      return;
     }
+
+    // 0 teams selected: show clickable Quick H2H matchup shortcuts
+    const pairMap = new Map<
+      string,
+      { a: string; b: string; winsA: number; winsB: number; draws: number; total: number }
+    >();
+    for (const it of contextMatches) {
+      const id0 = it.teams[0]?.id;
+      const id1 = it.teams[1]?.id;
+      if (!id0 || !id1) continue;
+      const [a, b] = id0 < id1 ? [id0, id1] : [id1, id0];
+      const key = `${a}::${b}`;
+      let rec = pairMap.get(key);
+      if (!rec) {
+        rec = { a, b, winsA: 0, winsB: 0, draws: 0, total: 0 };
+        pairMap.set(key, rec);
+      }
+      rec.total++;
+      const w = this.getWinnerId(it);
+      if (w === a) rec.winsA++;
+      else if (w === b) rec.winsB++;
+      else rec.draws++;
+    }
+
+    const pairs = Array.from(pairMap.values())
+      .sort((x, y) => y.total - x.total)
+      .slice(0, 6);
+
+    this.summaryStripEl.innerHTML = '';
+    const row = document.createElement('div');
+    row.className = 'rm-quick-h2h-row';
+
+    const label = document.createElement('span');
+    label.className = 'rm-quick-h2h-label';
+    label.textContent = 'QUICK H2H';
+    row.appendChild(label);
+
+    for (const p of pairs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rm-quick-h2h-btn';
+      const drawTxt = p.draws > 0 ? `-${p.draws}D` : '';
+      btn.innerHTML = `
+        <span>${escapeHtml(this.teamLabel(p.a))}</span>
+        <strong class="rm-quick-h2h-score">${p.winsA}–${p.winsB}${drawTxt}</strong>
+        <span>${escapeHtml(this.teamLabel(p.b))}</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.selectedTeams = [p.a, p.b];
+        this.winnerFilter = 'all';
+        this.sideFilter = 'all';
+        this.currentPage = 0;
+        this.renderLibraryUI();
+      });
+      row.appendChild(btn);
+    }
+
+    this.summaryStripEl.appendChild(row);
+  }
+
+  private renderLibraryRows(): void {
+    const filtered = this.filteredReplayItems;
+    const total = filtered.length;
+
+    if (total === 0) {
+      this.replayListEl.innerHTML =
+        this.cachedReplayItems.length === 0
+          ? '<div class="rm-empty">No saved replays found in <code>tournament/replays/</code>.<br/>Run <code>npm run tournament:match -- --save-replay</code> or click <b>Open JSON</b>.</div>'
+          : '<div class="rm-empty">No matches fit the current filters.<br/>Try clearing a team, map, or cat filter above.</div>';
+      this.paginationEl.innerHTML = '';
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    const page = Math.min(this.currentPage, totalPages - 1);
+    const startIdx = page * PAGE_SIZE;
+    const endIdx = Math.min(total, startIdx + PAGE_SIZE);
+    const slice = filtered.slice(startIdx, endIdx);
+
+    this.replayListEl.innerHTML = '';
+    const frag = document.createDocumentFragment();
+
+    for (const item of slice) {
+      const redTeam = item.teams[0];
+      const blueTeam = item.teams[1];
+      const redName = redTeam?.name ?? 'RED';
+      const blueName = blueTeam?.name ?? 'BLUE';
+      const redWon = item.winnerTeam === 0;
+      const blueWon = item.winnerTeam === 1;
+      const isCurrent = item.filename === this.currentReplayFilename;
+
+      const redSt = item.teamStats?.[0];
+      const blueSt = item.teamStats?.[1];
+
+      const formatTeamSub = (st?: ReplayTeamStatSummary): string => {
+        if (!st) return '';
+        if (st.aliveCount === 0) return `0/3 · KO`;
+        return `${st.aliveCount}/3 alive · ${Math.round(st.remainingHpFraction * 100)}% HP`;
+      };
+
+      const redIcons = (redTeam?.breeds ?? [])
+        .map(
+          (b) =>
+            `<img class="rm-mini-avatar" loading="lazy" src="/models/${b}-portrait.png" alt="${b}" title="${escapeHtml(this.breedLabel(b))}" />`
+        )
+        .join('');
+      const blueIcons = (blueTeam?.breeds ?? [])
+        .map(
+          (b) =>
+            `<img class="rm-mini-avatar" loading="lazy" src="/models/${b}-portrait.png" alt="${b}" title="${escapeHtml(this.breedLabel(b))}" />`
+        )
+        .join('');
+
+      // Highlights
+      const tags: string[] = [];
+      const winSt = item.winnerTeam !== null ? item.teamStats?.[item.winnerTeam] : undefined;
+      const isClutch =
+        item.reason === 'timeout' ||
+        item.winnerTeam === null ||
+        (winSt !== undefined && winSt.aliveCount === 1 && winSt.remainingHpFraction <= 0.22);
+      if (isClutch) tags.push('<span class="rm-tag clutch">🔥 Clutch</span>');
+      const revives = this.totalRevives(item);
+      if (revives > 0) tags.push(`<span class="rm-tag rev">♻ ${revives}</span>`);
+      const ults = this.totalUlts(item);
+      if (ults >= 6) tags.push(`<span class="rm-tag ult">✨ ${ults}</span>`);
+
+      const card = document.createElement('div');
+      card.className = `rm-match-card ${isCurrent ? 'current' : ''}`;
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+      card.innerHTML = `
+        <div class="rm-mc-side red ${redWon ? 'winner' : blueWon ? 'loser' : ''}">
+          <div class="rm-mc-team-row">
+            <span class="rm-mc-dot red"></span>
+            <span class="rm-mc-team-name">${redWon ? '👑 ' : ''}${escapeHtml(redName)}</span>
+          </div>
+          <div class="rm-mc-avatars">${redIcons}</div>
+          ${redSt ? `<div class="rm-mc-stat">${formatTeamSub(redSt)}</div>` : ''}
+        </div>
+
+        <div class="rm-mc-center">
+          <div class="rm-mc-map-row">
+            <span class="rm-map-pill">${escapeHtml(this.shortMapLabel(item.mapId, item.mapName))}</span>
+            ${isCurrent ? '<span class="rm-now-pill">WATCHING</span>' : ''}
+          </div>
+          <div class="rm-mc-meta">${item.durationSec.toFixed(1)}s · ${escapeHtml(item.reason.toUpperCase())}</div>
+          ${tags.length > 0 ? `<div class="rm-mc-tags">${tags.join('')}</div>` : ''}
+        </div>
+
+        <div class="rm-mc-side blue ${blueWon ? 'winner' : redWon ? 'loser' : ''}">
+          <div class="rm-mc-team-row">
+            <span class="rm-mc-team-name">${blueWon ? '👑 ' : ''}${escapeHtml(blueName)}</span>
+            <span class="rm-mc-dot blue"></span>
+          </div>
+          <div class="rm-mc-avatars">${blueIcons}</div>
+          ${blueSt ? `<div class="rm-mc-stat">${formatTeamSub(blueSt)}</div>` : ''}
+        </div>
+
+        <div class="rm-mc-actions">
+          <button class="rm-mc-btn rm-mc-play" data-act="play" type="button" title="Watch immediately in 3D">▶ Play</button>
+          <button class="rm-mc-btn rm-mc-bp" data-act="bp" type="button" title="Inspect BP draft first">BP</button>
+        </div>
+      `;
+
+      card.addEventListener('click', (e) => {
+        const bpBtn = (e.target as HTMLElement).closest('[data-act="bp"]');
+        if (bpBtn) {
+          void this.openReplayItem(item, true, false);
+        } else {
+          void this.openReplayItem(item, false, true);
+        }
+      });
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          void this.openReplayItem(item, false, true);
+        }
+      });
+
+      frag.appendChild(card);
+    }
+
+    this.replayListEl.appendChild(frag);
+    this.renderPagination(startIdx + 1, endIdx, total, page, totalPages);
+  }
+
+  private renderPagination(
+    from: number,
+    to: number,
+    total: number,
+    page: number,
+    totalPages: number
+  ): void {
+    this.paginationEl.innerHTML = `
+      <span class="rm-page-info">Showing <strong>${from}–${to}</strong> of <strong>${total}</strong> matches</span>
+      <div class="rm-page-controls">
+        <button class="rm-btn rm-page-btn" data-page="first" type="button" ${page <= 0 ? 'disabled' : ''}>«</button>
+        <button class="rm-btn rm-page-btn" data-page="prev" type="button" ${page <= 0 ? 'disabled' : ''}>◀ Prev</button>
+        <span class="rm-page-num">Page ${page + 1} / ${totalPages}</span>
+        <button class="rm-btn rm-page-btn" data-page="next" type="button" ${page >= totalPages - 1 ? 'disabled' : ''}>Next ▶</button>
+        <button class="rm-btn rm-page-btn" data-page="last" type="button" ${page >= totalPages - 1 ? 'disabled' : ''}>»</button>
+      </div>
+    `;
+
+    const scrollContainer = this.replayListEl.parentElement;
+    const goTo = (nextPage: number) => {
+      this.currentPage = Math.max(0, Math.min(totalPages - 1, nextPage));
+      this.renderLibraryRows();
+      if (scrollContainer) scrollContainer.scrollTop = 0;
+    };
+
+    this.paginationEl.querySelector('[data-page="first"]')?.addEventListener('click', () => goTo(0));
+    this.paginationEl.querySelector('[data-page="prev"]')?.addEventListener('click', () => goTo(page - 1));
+    this.paginationEl.querySelector('[data-page="next"]')?.addEventListener('click', () => goTo(page + 1));
+    this.paginationEl.querySelector('[data-page="last"]')?.addEventListener('click', () => goTo(totalPages - 1));
   }
 }
