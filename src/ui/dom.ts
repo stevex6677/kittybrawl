@@ -68,3 +68,11 @@ export function createSliderRow(
   item.append(labelRow, slider);
   return { item, nameWrap, valSpan, slider };
 }
+
+/** Creates an element with a class and, optionally, inner HTML. */
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html !== undefined) e.innerHTML = html;
+  return e;
+}

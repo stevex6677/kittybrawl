@@ -1352,10 +1352,17 @@ const DEFAULT_PORTRAIT_BOUNDS: PortraitBounds = {
 const portraitImages = new Map<CatBreed, HTMLImageElement>();
 const portraitLoaded = new Set<CatBreed>();
 const portraitBounds = new Map<CatBreed, PortraitBounds>();
-const pendingPortraitCanvases = new Map<
-  CatBreed,
-  Map<HTMLCanvasElement, { color: string; accent: string; time: number }>
->();
+/** Canvases waiting for their breed's portrait file, with the draw call to repeat once it loads. */
+const pendingPortraitCanvases = new Map<CatBreed, Map<HTMLCanvasElement, () => void>>();
+
+function redrawWhenLoaded(breed: CatBreed, canvas: HTMLCanvasElement, draw: () => void): void {
+  let pending = pendingPortraitCanvases.get(breed);
+  if (!pending) {
+    pending = new Map();
+    pendingPortraitCanvases.set(breed, pending);
+  }
+  pending.set(canvas, draw);
+}
 
 function measurePortraitBounds(img: HTMLImageElement): PortraitBounds {
   if (typeof document === 'undefined' || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
@@ -1413,10 +1420,8 @@ function ensureBreedPortraitImage(breed: CatBreed): HTMLImageElement | null {
       portraitBounds.set(breed, measurePortraitBounds(img!));
       const pending = pendingPortraitCanvases.get(breed);
       if (pending) {
-        for (const [cv, args] of pending.entries()) {
-          if (cv.isConnected) {
-            drawCatPortrait(cv, breed, args.color, args.accent, args.time);
-          }
+        for (const [cv, draw] of pending.entries()) {
+          if (cv.isConnected) draw();
         }
         pending.clear();
       }
@@ -1429,6 +1434,7 @@ function ensureBreedPortraitImage(breed: CatBreed): HTMLImageElement | null {
 /**
  * Renders a breed portrait (3/4 view, idle) for the cat picker,
  * scaled proportionally to each breed's in-game size (`BREEDS[breed].scale`).
+ * The cat fills the canvas and its paws touch the bottom edge, so the page can stand it on a shelf.
  */
 export function drawCatPortrait(
   canvas: HTMLCanvasElement,
@@ -1450,25 +1456,9 @@ export function drawCatPortrait(
       const sizeRatio = BREEDS[breed].scale / MAX_BREED_SCALE;
       const bounds = portraitBounds.get(breed) ?? DEFAULT_PORTRAIT_BOUNDS;
 
-      // Team-colored floor ring (constant arena-radius reference) + breed-scaled ground shadow
-      ctx.save();
-      ctx.translate(cw * 0.5, ch * 0.86);
-      ctx.fillStyle = rgba(color, 0.18);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, cw * 0.34, ch * 0.095, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = rgba(color, 0.85);
-      ctx.lineWidth = Math.max(1.5, cw * 0.014);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(0,0,0,0.22)';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, cw * 0.27 * sizeRatio, ch * 0.07 * sizeRatio, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
       // Anchor paws on the same floor baseline and scale visible cat height by BREEDS[breed].scale
-      const groundY = ch * 0.885;
-      const maxVisH = ch * 0.84;
+      const groundY = ch * 0.985;
+      const maxVisH = ch * 0.975;
       const targetVisH = maxVisH * sizeRatio;
       const scaleByH = targetVisH / (photo.naturalHeight * bounds.visHeightFrac);
       const maxScaleByW = (cw * 0.92) / (photo.naturalWidth * bounds.visWidthFrac);
@@ -1477,16 +1467,21 @@ export function drawCatPortrait(
       const dh = photo.naturalHeight * scale;
       const dx = cw * 0.5 - dw * bounds.centerXFrac;
       const dy = groundY - dh * bounds.botFrac;
+      // Soft contact shadow: a squashed radial gradient just behind the front paws
+      const r = dw * bounds.visWidthFrac * 0.62;
+      ctx.save();
+      ctx.translate(cw * 0.5, groundY - ch * 0.03);
+      ctx.scale(1, 0.16);
+      const shade = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r);
+      shade.addColorStop(0, 'rgba(24,10,4,0.62)');
+      shade.addColorStop(1, 'rgba(24,10,4,0)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.restore();
       ctx.drawImage(photo, dx, dy, dw, dh);
       return;
-    } else {
-      let pending = pendingPortraitCanvases.get(breed);
-      if (!pending) {
-        pending = new Map();
-        pendingPortraitCanvases.set(breed, pending);
-      }
-      pending.set(canvas, { color, accent, time });
     }
+    redrawWhenLoaded(breed, canvas, () => drawCatPortrait(canvas, breed, color, accent, time));
   }
 
   const s = Math.min(canvas.width / 86, canvas.height / 74);

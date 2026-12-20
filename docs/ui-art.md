@@ -3,14 +3,22 @@
 Generated with Nano Banana via the Antigravity CLI (`agy`, `image-generator` subagent), using the
 cat portraits in `public/models/*-portrait.png` as references so every cat matches its 3D model.
 Masters were 1344×756 PNGs; shipped files are resized WebP.
-Both stage cards are 960×540 renders of the small game arenas, showing the adjoining rooms.
+Stage cards are 1280×720 captures of the small arenas, taken from the running game.
 
 | File | Used on | Notes |
 | --- | --- | --- |
-| `title-keyart.webp` | Title screen | All 7 cats mid pillow-fight in the living room; upper-centre kept calm for the logo |
-| `menu-bg.webp` | Main menu | Same room after the brawl, cats napping on the right; left 40% kept empty for the menu |
+| `title-keyart.webp` | Title screen | All 7 cats mid pillow-fight in the living room; upper-centre kept calm for the logo. Walls repainted plum in a second pass to match `cat-wall.webp`; redo that from the tan-wall version in git history, not from an earlier repaint |
+| `menu-bg.webp` | Main menu | Same room after the brawl, cats napping on the right; left 40% kept empty for the menu. Walls repainted the same way |
 | `logo.webp` | Boot, title, main menu | Generated on flat #00FF00, chroma-keyed (soft edge + despill), trimmed |
-| `arena-<id>.webp` | Stage select | One scene render per arena id in `src/arena.ts` |
+| `cat-wall.webp` | Boot, every setup screen, results, pause menu, dialogs | Bare plum wall in the same golden-hour house, graded lighter than it was generated so black cats stand out, with dim sun patches so text stays readable. The UI's dark plums (`--wall-ink` etc.) follow it |
+| `shelf.webp` | Everywhere cats are lined up: select, teams, VS, round over, results, pause score | One walnut plank, reused for every cat; the plain front face carries the name |
+| `mystery-box.webp` | Choose Your Kitty | The Random pick |
+| `arena-<id>.webp` | Stage select, VS | One capture per arena id in `src/arena.ts`. Retake it whenever that arena's scene changes |
+
+`shelf.webp` and `mystery-box.webp` were generated on flat #00FF00 and chroma-keyed like the logo.
+The cats on the shelves are the portraits themselves (`drawCatPortrait`), and the arches and collar tags
+are CSS (`.fe-wall` in `src/style.css`), so a new cat needs no extra art. `src/ui/catShelf.ts` builds a
+cat on its shelf for every screen outside Choose Your Kitty.
 
 ## Regenerating
 
@@ -26,5 +34,11 @@ Prompt essentials that kept the set consistent:
 - Always end with "No text, no letters, no logo, no UI, no watermark" (except for the logo itself,
   which must say the exact spelling and sit on a perfectly flat #00FF00 background).
 
-Then convert with `sharp` (WebP q≈82 at 1920 px wide for backgrounds, 960 px for arena cards).
+Then convert with `sharp` (WebP q≈82 at 1920 px wide for backgrounds).
+
+## Stage cards
+
+Open `/?test=1` in a 1920×1080 window at High quality. From the console,
+`__kittyBrawl.engine.setArena('<id>', 'small', true)` picks the arena; pause, hide the HUD and move the
+cat out of frame, then save the `.r3d-webgl-canvas` picture as a 1280×720 WebP (q 82).
 A new arena needs a matching `arena-<id>.webp`, or its stage card shows no picture.

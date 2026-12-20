@@ -3,12 +3,13 @@ import { AudioVolumes, SoundEffects } from '../audio';
 import { GameEngine } from '../engine';
 import { GestureController } from '../input/gesture';
 import { formatKeyCode, InputManager } from '../input/inputManager';
-import { BREED_ORDER, BREEDS, drawCatPortrait } from '../render/cat';
+import { BREED_ORDER } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { QualityPreset } from '../render3d/prefs';
 import { readStorage, readStorageJson, writeStorage, writeStorageJson } from '../storage';
 import { AI_DIFFICULTIES, AI_DIFFICULTY_LABELS, AiDifficulty, CatBreed, DEFAULT_AI_DIFFICULTY, PlayerId } from '../types';
-import { byId, setSwitch } from './dom';
+import { catSpot, catTag, shapeLineup } from './catShelf';
+import { byId, el, setSwitch } from './dom';
 import {
   isFullscreen,
   isFullscreenSupported,
@@ -24,6 +25,7 @@ import {
   createSliderRow,
   createToggleRow,
 } from './menuWidgets';
+import { TEAM_COLORS, TEAM_NAMES } from './players';
 import { GameBooleanKey } from './settingSpecs';
 
 const BREEDS_STORAGE_KEY = 'kitty_brawl_breeds_v1';
@@ -600,24 +602,38 @@ export class PauseMenu {
 
   private renderScoreboard(): void {
     const { engine } = this.deps;
-    this.scoreboard.classList.toggle('compact', engine.players.length > 2);
-    this.scoreboard.replaceChildren(...engine.players.map(p => {
-      const card = document.createElement('article');
-      card.style.setProperty('--pc', p.color);
-      const wins = p.team === null ? p.wins : engine.teamWins[p.team];
-      const team = p.team === null ? '' : p.team === 0 ? 'Red · ' : 'Blue · ';
-      const breed = engine.breeds[p.id];
-      card.innerHTML = `
-        <canvas width="360" height="300"></canvas>
-        <div class="gm-fighter">
-          <small>${team}P${p.id + 1}${p.isAi ? ' · CPU' : ''}</small>
-          <strong>${BREEDS[breed].name}</strong>
-          <progress max="${p.maxHp}" value="${Math.max(0, p.hp)}"></progress>
-          <span>${Math.max(0, Math.ceil(p.hp))} / ${Math.round(p.maxHp)} HP</span>
-        </div>
-        <div class="gm-wins">${wins}<small>${p.team === null ? 'Wins' : 'Team wins'}</small></div>`;
-      drawCatPortrait(card.querySelector('canvas')!, breed, p.color, p.accentColor, p.id);
-      return card;
-    }));
+    const panel = (name: string, wins: number | null, color: string, cats: typeof engine.players) => {
+      const side = el('article', 'fe-side');
+      side.style.setProperty('--tc', color);
+      const head = el('header');
+      head.append(el('h3', undefined, name));
+      if (wins !== null) head.append(el('b', 'gm-wins', String(wins)));
+      const lineup = el('div', 'fe-lineup');
+      lineup.append(
+        ...cats.map((p) => {
+          const tag = catTag(p.isAi ? 'CPU' : `P${p.id + 1}`, p.color, true);
+          tag.append(el('small', undefined, p.hp > 0 ? `${Math.ceil(p.hp)} HP` : 'K.O.'));
+          const spot = catSpot(engine.breeds[p.id], p.color, [tag]);
+          spot.firstElementChild!.classList.add('picked');
+          spot.classList.toggle('ko', p.hp <= 0);
+          return spot;
+        })
+      );
+      shapeLineup(lineup, cats.length, cats.length > 2 ? 2 : 1);
+      side.append(head, lineup);
+      return side;
+    };
+    this.scoreboard.replaceChildren(
+      ...(engine.isTeamMode()
+        ? TEAM_NAMES.map((name, team) =>
+            panel(
+              name,
+              engine.teamWins[team],
+              TEAM_COLORS[team],
+              engine.players.filter((p) => p.team === team)
+            )
+          )
+        : [panel(`${engine.players.length} cats`, null, '#653f67', engine.players)])
+    );
   }
 }

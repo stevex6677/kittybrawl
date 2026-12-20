@@ -10,7 +10,6 @@ import { Render3DController } from '../render3d/controller';
 import { BREED_SKILLS, SKILL_NAMES } from '../skills';
 import { readStorage, writeStorage } from '../storage';
 import {
-  AI_DIFFICULTIES,
   AI_DIFFICULTY_LABELS,
   AiDifficulty,
   ArenaMap,
@@ -30,6 +29,8 @@ import { hintCap, HintMode, MenuNavigator } from './menuNav';
 import type { TestModePanel } from './testModePanel';
 import type { ReplayModePanel } from './replayModePanel';
 import { PauseMenu, saveBreeds } from './pauseMenu';
+import { catSpot, catTag, paintArch, shapeLineup } from './catShelf';
+import { el } from './dom';
 import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
 
 /**
@@ -110,11 +111,28 @@ export interface FrontEndDeps {
   isPhoneModalOpen: () => boolean;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (html !== undefined) e.innerHTML = html;
-  return e;
+const patchKeys = new WeakMap<HTMLElement, string>();
+
+/** Rebuilds a host's children only when `key` changes, so running animations survive re-renders. */
+function patch(host: HTMLElement, key: string, build: () => Node[]): void {
+  if (patchKeys.get(host) === key) return;
+  patchKeys.set(host, key);
+  host.replaceChildren(...build());
+}
+
+const SETUP_STEPS = ['Kitty', 'Teams', 'Stage'];
+
+/** Header of the three match-setup screens: title, where you are, and that screen's tools. */
+function wallHead(title: string, step: number, tools = ''): string {
+  const steps = SETUP_STEPS.map(
+    (name, i) => `<li${i === step ? ' class="on" aria-current="step"' : ''}><b>${i + 1}</b><span>${name}</span></li>`
+  );
+  return `
+      <header class="fe-wall-head">
+        <h2>${title}</h2>
+        <ol class="fe-steps" aria-label="Match setup">${steps.join('')}</ol>
+        <div class="fe-wall-tools">${tools}</div>
+      </header>`;
 }
 
 function preloadImage(src: string): Promise<void> {
@@ -176,8 +194,9 @@ export class FrontEnd {
   private tipTimer = 0;
   private menuFocusId: string | null = null;
   private syncingSlots = false;
-  /** Default false for a clean beginner-friendly roster; toggled via the 📊 Stats button. */
+  /** Default false for a clean beginner-friendly roster; toggled via the Stats button. */
   private showStats = false;
+  private readonly teamSpots = new WeakMap<SlotState, HTMLElement>();
   /** Team lobby: transient hint (“Red team is full”, “Pick a side first”…). */
   private toastTimer = 0;
   /** Floating unlock pill shown outside title/boot if browser autoplay still blocks Web Audio (e.g. gamepad entry). */
@@ -247,7 +266,7 @@ export class FrontEnd {
 
   /** True when nothing of the 3D scene is visible, so rendering can be skipped. */
   isOpaque(): boolean {
-    return ['boot', 'title', 'main', 'select', 'teams', 'stage'].includes(this.screen);
+    return ['boot', 'title', 'main', 'select', 'teams', 'stage', 'results'].includes(this.screen);
   }
 
   /** Target wins for the current match (5 in Random Map, 1 in Specific Map). */
@@ -519,6 +538,9 @@ export class FrontEnd {
       'ui/title-keyart.webp',
       'ui/menu-bg.webp',
       'ui/logo.webp',
+      'ui/cat-wall.webp',
+      'ui/shelf.webp',
+      'ui/mystery-box.webp',
       ...ARENA_MAPS.map((m) => `ui/arena-${m.id}.webp`),
       // Only portraits are needed here. The renderer prepares the selected rigs during VS.
       ...BREED_ORDER.map((b) => `models/${b}-portrait.png`),
@@ -568,7 +590,7 @@ export class FrontEnd {
       <div class="fe-feathers">${'<i></i>'.repeat(10)}</div>
       <img class="fe-title-logo" src="${asset('ui/logo.webp')}" alt="Kitty Brawl" />
       <div class="fe-press">Press any button</div>
-      <div class="fe-pad-hint">🎮 Best with a controller &mdash; no pad? Use your phone! 📱</div>
+      <div class="fe-pad-hint">Best with a controller. No gamepad? Use your phone!</div>
       <div class="fe-sound-hint hidden">🔈 Click or press a key to turn on sound</div>
       <div class="fe-title-foot"><span>Couch party brawler for 2–10 players</span><span>v0.2.0</span></div>`;
     const fsBtn = el('button', 'fe-fullscreen-btn');
@@ -622,12 +644,11 @@ export class FrontEnd {
         <img class="fe-main-logo" src="${asset('ui/logo.webp')}" alt="Kitty Brawl" />
         <nav class="fe-main-list"></nav>
         <button type="button" class="fe-pad-banner hidden" data-nav-id="main-pad-banner">
-          <span class="fe-pad-banner-icons" aria-hidden="true">🎮📱</span>
           <span class="fe-pad-banner-copy">
             <b>Best played with a controller</b>
             <small>Plug in a gamepad, or scan a QR code to use your phone as one.</small>
           </span>
-          <span class="fe-pad-banner-cta">Phone QR →</span>
+          <span class="fe-pad-banner-cta">Show QR</span>
         </button>
       </div>
       <div class="fe-main-foot">
@@ -636,24 +657,24 @@ export class FrontEnd {
       </div>`;
     const list = s.querySelector<HTMLElement>('.fe-main-list')!;
 
-    const item = (id: string, icon: string, title: string, sub: string, onClick: () => void) => {
+    const item = (id: string, title: string, sub: string, onClick: () => void) => {
       const b = el('button', 'fe-main-item');
       b.type = 'button';
       b.dataset.navId = id;
-      b.innerHTML = `<span class="fe-main-icon">${icon}</span><span class="fe-main-text"><b>${title}</b><small>${sub}</small></span>`;
+      b.innerHTML = `<b>${title}</b><small>${sub}</small>`;
       b.addEventListener('click', onClick);
       list.appendChild(b);
       return b;
     };
 
-    item('main-play', '⚔️', 'Play', 'Red vs Blue team brawl · 1–10 players, add AI cats to either side', () =>
+    item('main-play', 'Play', 'Red against Blue, 1–10 players plus AI cats', () =>
       this.showScreen('select')
     ).dataset.navDefault = '';
 
-    item('main-options', '⚙️', 'Options', 'Controls, audio, graphics & gameplay', () =>
+    item('main-options', 'Options', 'Audio, graphics and gameplay', () =>
       this.openMenuPanel('options')
     );
-    item('main-controls', '🎮', 'Controls', 'Gamepads, phone controllers & button remapping', () =>
+    item('main-controls', 'Controls', 'Gamepads, phones and button remapping', () =>
       this.openMenuPanel('controls')
     );
 
@@ -689,7 +710,7 @@ export class FrontEnd {
     const qrChip = el(
       'button',
       'fe-device-chip fe-phone-chip',
-      `<span>📱 ${phoneCount} Phone${phoneCount === 1 ? '' : 's'} · QR</span>`
+      `<span>${phoneCount ? `${phoneCount} phone${phoneCount === 1 ? '' : 's'}` : 'Add a phone'}</span>`
     );
     qrChip.dataset.navId = 'main-phone-chip';
     qrChip.type = 'button';
@@ -993,209 +1014,209 @@ export class FrontEnd {
     return open ? open.i : null;
   }
 
+  /** The cat wall: every kitty sits on its own shelf, and players hang their tag on the one they want. */
   private buildSelect(): void {
-    const s = el('section', 'fe-screen fe-select');
-    s.innerHTML = `
-      <div class="fe-select-bg"></div>
-      <header class="fe-select-head">
-        <div class="fe-select-head-left">
-          <h2>Choose Your Kitty</h2>
-          <span class="fe-select-mode"></span>
-        </div>
-        <div class="fe-select-tools">
-          <span class="fe-slot-counter"></span>
-          <span class="fe-ready-counter"></span>
-          <button type="button" class="fe-tool-btn" data-action="add-human">+ Player</button>
-          <button type="button" class="fe-tool-btn fe-tool-remove" data-action="remove-human" title="Remove human player (down to 1P)">− Player</button>
-          <button type="button" class="fe-tool-btn fe-tool-stats" data-action="toggle-stats" aria-pressed="false" title="Toggle detailed cat stats">📊 Stats</button>
-          <button type="button" class="fe-tool-btn fe-tool-phone" data-action="phone-qr">📱 Phone QR</button>
-        </div>
-      </header>
+    const s = el('section', 'fe-screen fe-wall');
+    s.innerHTML = `${wallHead(
+      'Choose Your Kitty',
+      0,
+      `<button type="button" class="fe-wall-btn" data-action="remove-human"></button>
+          <button type="button" class="fe-wall-btn" data-action="add-human" title="Use a spare controller, WASD or arrows, then pair a phone"></button>
+          <button type="button" class="fe-wall-btn" data-action="toggle-stats" aria-pressed="false" title="Compare every cat's stats"></button>
+          <button type="button" class="fe-wall-btn" data-action="phone-qr" title="Scan a QR code to play with your phone"></button>`
+    )}
       <div class="fe-roster"></div>
-      <div class="fe-ready-bar hidden"><span>Ready to brawl!</span><em></em></div>
-      <footer class="fe-select-foot"><span class="fe-select-help"></span></footer>`;
-    s.querySelector('.fe-ready-bar')!.addEventListener('click', () => {
+      <footer class="fe-wall-foot">
+        <div class="fe-hints"></div>
+        <div class="fe-wall-notes"></div>
+        <button type="button" class="fe-go"></button>
+      </footer>`;
+    s.querySelector('.fe-go')!.addEventListener('click', () => {
       if (this.allLocked()) this.advanceFromSelect();
     });
-    s.querySelector('[data-action="add-human"]')!.addEventListener('click', () => {
-      this.addPlayer();
-    });
-    s.querySelector('[data-action="remove-human"]')!.addEventListener('click', () =>
-      this.removeHumanSlot()
-    );
+    s.querySelector('[data-action="add-human"]')!.addEventListener('click', () => this.addPlayer());
+    s.querySelector('[data-action="remove-human"]')!.addEventListener('click', () => this.removeHumanSlot());
     s.querySelector('[data-action="toggle-stats"]')!.addEventListener('click', () => {
       this.showStats = !this.showStats;
       this.renderSelect();
     });
     s.querySelector('[data-action="phone-qr"]')!.addEventListener('click', () => this.deps.openPhoneModal());
+
+    const roster = s.querySelector<HTMLElement>('.fe-roster')!;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    ROSTER.forEach((entry, idx) => {
+      const card = el('button', 'fe-cat' + (entry === RANDOM ? ' random' : ''));
+      card.type = 'button';
+      card.append(el('span', 'fe-cat-arch'));
+      if (entry === RANDOM) {
+        const box = el('img', 'fe-cat-img');
+        box.src = asset('ui/mystery-box.webp');
+        box.alt = '';
+        card.append(box);
+      } else {
+        const cv = el('canvas', 'fe-cat-img');
+        cv.width = Math.round(260 * dpr);
+        cv.height = Math.round(350 * dpr);
+        card.append(cv, el('span', 'fe-cat-stats'));
+      }
+      const shelf = el('span', 'fe-cat-shelf');
+      shelf.append(el('span', 'fe-cat-name', entry === RANDOM ? 'Random' : BREEDS[entry].name));
+      card.append(shelf, el('span', 'fe-cat-tags'));
+      card.addEventListener('click', () => this.clickRoster(idx));
+      roster.appendChild(card);
+    });
+
     this.root.appendChild(s);
     this.screens.set('select', s);
+    // Drawn once the canvases are in the page: portraits still loading redraw themselves
+    ROSTER.forEach((entry, idx) => {
+      if (entry === RANDOM) return;
+      const cv = roster.children[idx].querySelector('canvas')!;
+      drawCatPortrait(cv, entry, '#ffd166', '#ffffff', idx * 0.7);
+    });
   }
 
   private renderSelect(): void {
     const s = this.screens.get('select')!;
     const { input } = this.deps;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const phoneCount = input.getConnectedPhoneCount();
+    const mode = this.hintMode;
+    const onPad = mode.kind === 'gamepad';
+    const total = this.slots.length;
     const lockedCount = this.slots.filter((slot) => slot.locked).length;
     const ready = this.allLocked();
+    const phoneCount = input.getConnectedPhoneCount();
+    const hasControllerOrPhone = input.getConnectedGamepads().length > 0 || phoneCount > 0;
 
-    const humanTotal = this.humanCount();
-    const cpuTotal = this.slots.length - humanTotal;
-    s.querySelector('.fe-select-mode')!.textContent =
-      'Red vs Blue · Step 1 of 3: pick your kitty';
-    s.querySelector('.fe-slot-counter')!.textContent =
-      cpuTotal > 0 ? `${humanTotal}P + ${cpuTotal} CPU` : `${humanTotal}P`;
-    const readyCounter = s.querySelector<HTMLElement>('.fe-ready-counter')!;
-    readyCounter.textContent = ready
-      ? `✓ ${lockedCount} / ${this.slots.length} Ready`
-      : `${lockedCount} / ${this.slots.length} Ready`;
-    readyCounter.classList.toggle('all-ready', ready);
-
-    const addHumanBtn = s.querySelector<HTMLButtonElement>('[data-action="add-human"]')!;
-    const removeHumanBtn = s.querySelector<HTMLButtonElement>('[data-action="remove-human"]')!;
     const statsBtn = s.querySelector<HTMLButtonElement>('[data-action="toggle-stats"]')!;
-    const phoneBtn = s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!;
-    const onPad = this.hintMode.kind === 'gamepad';
-    addHumanBtn.innerHTML = `${hintCap(this.hintMode, 'addCpu')} ${onPad ? '+ ' : ''}Player`;
-    removeHumanBtn.innerHTML = `${hintCap(this.hintMode, 'removeCpu')} ${onPad ? '− ' : ''}P${humanTotal}`;
-    addHumanBtn.title = 'Use a spare controller, WASD or arrows, then pair a phone';
-    removeHumanBtn.title = `Remove P${humanTotal}`;
-    addHumanBtn.disabled = this.slots.length >= MAX_PLAYERS;
-    removeHumanBtn.classList.toggle('hidden', humanTotal <= 1);
     statsBtn.classList.toggle('active', this.showStats);
     statsBtn.setAttribute('aria-pressed', String(this.showStats));
-    statsBtn.innerHTML = `${onPad ? hintCap(this.hintMode, 'lb') : '<kbd>Tab</kbd>'} Stats${this.showStats ? ' ✓' : ''}`;
-    const hasControllerOrPhone =
-      input.getConnectedGamepads().length > 0 || phoneCount > 0;
-    phoneBtn.innerHTML = `${onPad ? hintCap(this.hintMode, 'rb') : '<kbd>P</kbd>'} Phones${phoneCount ? ` (${phoneCount})` : ''} · QR`;
-    phoneBtn.classList.toggle('recommend-pulse', !hasControllerOrPhone);
-    // Roster cards: clean gallery by default, or 3-row detailed view when 📊 Stats is toggled on
-    const roster = s.querySelector<HTMLElement>('.fe-roster')!;
-    roster.classList.toggle('show-stats', this.showStats);
-    roster.innerHTML = '';
-    const statBarPct = (mult: number, minMult: number, maxMult: number): number => {
-      const t = (mult - minMult) / Math.max(0.01, maxMult - minMult);
-      return Math.round(24 + Math.max(0, Math.min(1, t)) * 76);
-    };
-    const statTier = (mult: number): string =>
-      mult >= 1.06 ? ' high' : mult <= 0.94 ? ' low' : '';
+    statsBtn.innerHTML = `${onPad ? hintCap(mode, 'lb') : '<kbd>Tab</kbd>'} Stats`;
+    const phoneBtn = s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!;
+    phoneBtn.classList.toggle('nudge', !hasControllerOrPhone);
+    phoneBtn.innerHTML = `${onPad ? hintCap(mode, 'rb') : '<kbd>P</kbd>'} ${
+      hasControllerOrPhone ? `Phones${phoneCount ? ` (${phoneCount})` : ''}` : '<span><span class="wide">No gamepad? </span>Use your phone</span>'
+    }`;
 
+    this.renderRoster(s.querySelector<HTMLElement>('.fe-roster')!);
+
+    const humans = this.humanCount();
+    const addBtn = s.querySelector<HTMLButtonElement>('[data-action="add-human"]')!;
+    addBtn.innerHTML = `${hintCap(mode, 'addCpu')} ${onPad ? '+ ' : ''}Player`;
+    addBtn.classList.toggle('hidden', total >= MAX_PLAYERS);
+    const removeBtn = s.querySelector<HTMLButtonElement>('[data-action="remove-human"]')!;
+    removeBtn.innerHTML = `${hintCap(mode, 'removeCpu')} ${onPad ? '− ' : ''}P${humans}`;
+    removeBtn.title = `Remove P${humans}`;
+    removeBtn.classList.toggle('hidden', humans <= 1);
+    const go = s.querySelector<HTMLButtonElement>('.fe-go')!;
+    go.disabled = !ready;
+    go.classList.toggle('ready', ready);
+    go.innerHTML = ready
+      ? `<b>Choose Teams</b>${hintCap(mode, 'confirm')}`
+      : total === 1
+        ? 'Pick your kitty'
+        : `${lockedCount} of ${total} ready`;
+
+    const firstDevice = input.getPlayerDeviceSummary(0);
+    const move = onPad
+      ? '<span class="gp-cap default">✥</span>'
+      : firstDevice.preset === 'arrows'
+        ? '<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd>'
+        : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>';
+    s.querySelector('.fe-wall-foot .fe-hints')!.innerHTML = `
+      <span>${move} Move</span>
+      <span>${hintCap(mode, 'confirm')} Lock in</span>
+      <span>${hintCap(mode, 'back')} Undo / back</span>`;
+    s.querySelector('.fe-wall-notes')!.innerHTML =
+      '<span>Another controller or phone? Press <b>A / ✕</b> to join</span><span>AI cats join on the next screen</span>';
+  }
+
+  /** Updates the shelves in place: who is looking at (or has locked) which cat, plus the stat cards. */
+  private renderRoster(roster: HTMLElement): void {
+    roster.classList.toggle('show-stats', this.showStats);
+    // Keyboard players need to know which keys are theirs; pad players just wiggle the stick
+    const keysOf = (pid: PlayerId): string => {
+      const device = this.deps.input.getPlayerDeviceSummary(pid);
+      return device.kind === 'keyboard' ? device.shortLabel : '';
+    };
     ROSTER.forEach((entry, idx) => {
-      const cardSlots: { slot: SlotState; pid: PlayerId }[] = [];
+      const card = roster.children[idx] as HTMLElement;
+      const here: { slot: SlotState; pid: PlayerId }[] = [];
       this.slots.forEach((slot, pid) => {
         const picking = !slot.locked && this.activeSlotFor(slot.pickedBy) === pid;
-        if (slot.cursor !== idx || (!picking && !slot.locked)) return;
-        cardSlots.push({ slot, pid });
+        if (slot.cursor === idx && (picking || slot.locked)) here.push({ slot, pid });
       });
-      const ringColor = cardSlots.length > 0 ? PLAYER_COLORS[cardSlots[0].pid] : '#ffd166';
-
-      const card = el('button', 'fe-card' + (entry === RANDOM ? ' random' : ''));
-      card.type = 'button';
-      if (entry === RANDOM) {
-        card.innerHTML =
-          '<div class="fe-card-top random-top"><div class="fe-card-random"><span>?</span></div><div class="fe-card-skill">✦ Surprise Cat</div></div>' +
-          '<div class="fe-card-foot"><span class="fe-card-name">Random</span></div>';
-      } else {
-        const profile = BREED_STATS[entry];
-        const skill = BREED_SKILLS[entry] ? SKILL_NAMES[BREED_SKILLS[entry]!] : null;
-        const art = el('div', 'fe-card-art');
-        const cv = el('canvas');
-        cv.width = Math.round(320 * dpr);
-        cv.height = Math.round(274 * dpr);
-        drawCatPortrait(cv, entry, ringColor, '#ffffff', idx * 0.7);
-        art.appendChild(cv);
-
-        const top = el('div', 'fe-card-top' + (this.showStats ? ' with-stats' : ''));
-        if (this.showStats) {
-          const stats = getBreedStats(entry, this.deps.engine.config);
-          const left = el('div', 'fe-card-left');
-          const statsEl = el('div', 'fe-card-stats');
-          const rows: { key: string; label: string; val: number; mult: number; min: number; max: number }[] = [
-            { key: 'hp', label: 'HP', val: stats.maxHp, mult: profile.hpMult, min: 0.8, max: 1.3 },
-            { key: 'en', label: 'EN', val: stats.maxEnergy, mult: profile.energyMult, min: 0.85, max: 1.3 },
-            { key: 'atk', label: 'ATK', val: Math.round(stats.meleeDamage), mult: profile.meleeMult, min: 0.78, max: 1.28 },
-            { key: 'spr', label: 'SPR', val: Math.round(stats.springDamage), mult: profile.springMult, min: 0.82, max: 1.32 },
-            { key: 'spd', label: 'SPD', val: stats.maxSpeed, mult: profile.speedMult, min: 0.84, max: 1.16 },
-          ];
-          for (const r of rows) {
-            const pct = statBarPct(r.mult, r.min, r.max);
-            const tier = statTier(r.mult);
-            const row = el(
-              'div',
-              `fe-stat-row fe-stat-${r.key}${tier}`,
-              `<span class="fe-stat-lbl">${r.label}</span>` +
-                `<span class="fe-stat-bar"><i class="fe-stat-fill" style="width:${pct}%"></i></span>` +
-                `<span class="fe-stat-val">${r.val}</span>`
-            );
-            statsEl.appendChild(row);
-          }
-
-          left.append(statsEl);
-          if (skill) {
-            left.append(el('div', 'fe-card-skill', `✦ ${skill}`));
-          }
-          top.append(left, art);
-        } else {
-          top.append(art);
-        }
-
-        const foot = el('div', 'fe-card-foot');
-        foot.append(el('span', 'fe-card-name', BREEDS[entry].name));
-        card.append(top, foot);
+      const locked = here.length > 0 && here.every(({ slot }) => slot.locked);
+      card.classList.toggle('picked', here.length > 0);
+      card.classList.toggle('ready', locked);
+      if (locked && entry !== RANDOM) card.setAttribute('aria-disabled', 'true');
+      else card.removeAttribute('aria-disabled');
+      if (here.length > 0) {
+        // Several players can wait on Random together: split its arch into their colors
+        paintArch(card, here.map(({ pid }) => PLAYER_COLORS[pid]));
       }
 
-      const tokens = el('div', 'fe-card-tokens');
-      cardSlots.forEach(({ slot, pid }) => {
-        const device = input.getPlayerDeviceSummary(pid);
-        const keys = !slot.locked && device.kind === 'keyboard' ? ` · ${device.shortLabel}` : '';
-        const baseLabel = slot.human ? `P${pid + 1}${keys}` : `C${pid + 1}`;
-        const label = slot.locked
-          ? cardSlots.length === 1
-            ? `✓ ${baseLabel} READY${slot.randomPick ? ' 🎲' : ''}`
-            : `${baseLabel} ✓`
-          : baseLabel;
-        const t = el('span', 'fe-token' + (slot.locked ? ' locked' : ''), label);
-        t.style.setProperty('--pc', PLAYER_COLORS[pid]);
-        if (slot.locked) {
-          t.title = `${baseLabel} Ready (click to change)`;
-          t.addEventListener('click', (e) => {
-            e.stopPropagation();
-            slot.locked = false;
-            slot.randomPick = false;
-            slot.autoCpu = false;
-            slot.cursor = Math.max(0, ROSTER.indexOf(slot.breed));
-            this.resolveCursorCollisions();
-            this.renderSelect();
-          });
-        }
-        tokens.appendChild(t);
-      });
-      card.appendChild(tokens);
+      patch(
+        card.querySelector<HTMLElement>('.fe-cat-tags')!,
+        here.map(({ slot, pid }) => `${pid}${slot.human}${slot.locked}${keysOf(pid)}`).join('|') + here.length,
+        () =>
+          here.map(({ slot, pid }) => {
+            const who = `${slot.human ? 'P' : 'C'}${pid + 1}`;
+            const tag = el('span', 'fe-tag' + (slot.locked ? ' locked' : ''), who);
+            if (slot.locked) tag.append(slot.randomPick ? ' 🎲 ✓' : ' ✓');
+            else if (here.length === 1 && keysOf(pid)) tag.append(el('small', undefined, keysOf(pid)));
+            tag.style.setProperty('--pc', PLAYER_COLORS[pid]);
+            if (slot.locked) {
+              tag.title = `${who} is ready (click to change)`;
+              tag.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.reopenSlot(slot);
+              });
+            }
+            return tag;
+          })
+      );
 
-      if (cardSlots.length > 0) {
-        card.style.setProperty('--pc', PLAYER_COLORS[cardSlots[0].pid]);
-        card.classList.add('hovered');
-        if (cardSlots.every(({ slot }) => slot.locked)) {
-          card.classList.add('ready');
-          if (entry !== RANDOM) card.setAttribute('aria-disabled', 'true');
-        }
+      if (entry !== RANDOM && this.showStats) {
+        const html = this.statsHtml(entry);
+        patch(card.querySelector<HTMLElement>('.fe-cat-stats')!, html, () => [
+          document.createRange().createContextualFragment(html),
+        ]);
       }
-      card.addEventListener('click', () => this.clickRoster(idx));
-      roster.appendChild(card);
     });
+  }
 
-    const bar = s.querySelector<HTMLElement>('.fe-ready-bar')!;
-    bar.classList.toggle('hidden', !ready);
-    bar.querySelector('em')!.innerHTML = `Press ${hintCap(this.hintMode, 'confirm')} to choose teams`;
-    const helpEl = s.querySelector<HTMLElement>('.fe-select-help')!;
-    const padNudge = !hasControllerOrPhone
-      ? `<button type="button" class="fe-help-pad-tip">🎮 Controller recommended — no pad? Scan <b>Phones · QR</b></button> · `
-      : '';
-    helpEl.innerHTML = `${padNudge}Choose kitty · ${hintCap(this.hintMode, 'confirm')} lock in · ${hintCap(this.hintMode, 'back')} undo / back · AI cats are added on the next screen · New pad/phone? Press <b>A / ✕</b> to join`;
-    helpEl.querySelector('.fe-help-pad-tip')?.addEventListener('click', () => {
-      this.deps.openPhoneModal();
-    });
+  private statsHtml(breed: CatBreed): string {
+    const profile = BREED_STATS[breed];
+    const stats = getBreedStats(breed, this.deps.engine.config);
+    const rows: { key: string; label: string; val: number; mult: number; min: number; max: number }[] = [
+      { key: 'hp', label: 'HP', val: stats.maxHp, mult: profile.hpMult, min: 0.8, max: 1.3 },
+      { key: 'en', label: 'EN', val: stats.maxEnergy, mult: profile.energyMult, min: 0.85, max: 1.3 },
+      { key: 'atk', label: 'ATK', val: Math.round(stats.meleeDamage), mult: profile.meleeMult, min: 0.78, max: 1.28 },
+      { key: 'spr', label: 'SPR', val: Math.round(stats.springDamage), mult: profile.springMult, min: 0.82, max: 1.32 },
+      { key: 'spd', label: 'SPD', val: stats.maxSpeed, mult: profile.speedMult, min: 0.84, max: 1.16 },
+    ];
+    const skill = BREED_SKILLS[breed];
+    const bars = rows
+      .map((r) => {
+        const t = Math.max(0, Math.min(1, (r.mult - r.min) / (r.max - r.min)));
+        const tier = r.mult >= 1.06 ? ' high' : r.mult <= 0.94 ? ' low' : '';
+        return (
+          `<span class="fe-stat fe-stat-${r.key}${tier}"><span>${r.label}</span>` +
+          `<i><i style="width:${Math.round(24 + t * 76)}%"></i></i><b>${r.val}</b></span>`
+        );
+      })
+      .join('');
+    return bars + (skill ? `<span class="fe-stat-skill">${SKILL_NAMES[skill]}</span>` : '');
+  }
+
+  /** Mouse: clicking a locked tag lets that player choose again. */
+  private reopenSlot(slot: SlotState): void {
+    slot.locked = false;
+    slot.randomPick = false;
+    slot.autoCpu = false;
+    slot.cursor = Math.max(0, ROSTER.indexOf(slot.breed));
+    this.resolveCursorCollisions();
+    this.renderSelect();
   }
 
   private moveCursor(pid: PlayerId, dir: 'left' | 'right' | 'up' | 'down'): void {
@@ -1227,10 +1248,10 @@ export class FrontEnd {
     this.renderSelect();
   }
 
-  /** Groups rendered roster cards into visual rows with horizontal centers (supports staggered 4-3-4). */
+  /** Groups rendered roster cards into visual rows with horizontal centers (supports staggered 6-5 and 4-3-4). */
   private rosterVisualRows(): { idx: number; cx: number }[][] {
     const cards = Array.from(
-      this.screens.get('select')!.querySelectorAll<HTMLElement>('.fe-card')
+      this.screens.get('select')!.querySelectorAll<HTMLElement>('.fe-cat')
     );
     const rows: { top: number; items: { idx: number; cx: number }[] }[] = [];
     cards.forEach((card, idx) => {
@@ -1469,6 +1490,17 @@ export class FrontEnd {
           );
           if (kbPlayer >= 0) this.lockIn(kbPlayer);
         }
+        continue;
+      }
+      if (e.code === 'Backspace') {
+        if (e.repeat) continue;
+        // Same as B on a controller: undo the latest keyboard pick, or step back if there is none
+        const lockedKb = this.slots
+          .map((slot, pid) => (slot.human && slot.locked && input.getPlayerDevice(pid).kind === 'keyboard' ? pid : -1))
+          .filter((pid) => pid >= 0);
+        if (lockedKb.length > 0) this.unlock(lockedKb[lockedKb.length - 1]);
+        else this.back();
+        if (this.screen !== 'select') return;
         continue;
       }
       for (const preset of ['wasd', 'arrows'] as KeyboardPresetId[]) {
@@ -1725,52 +1757,51 @@ export class FrontEnd {
   }
 
   private buildTeams(): void {
-    const s = el('section', 'fe-screen fe-select fe-teams');
-    const sideCol = (team: TeamId) => `
-      <div class="fe-team-col ${team === 0 ? 'red' : 'blue'}" data-team="${team}" style="--tc:${TEAM_COLORS[team]}">
-        <div class="fe-team-head"><b>${TEAM_NAMES[team]} Team</b><span class="fe-team-count"></span></div>
-        <div class="fe-team-list"></div>
-        <div class="fe-team-ai-row">
-          <button type="button" class="fe-team-ai-btn" data-action="add-ai" data-team="${team}"></button>
-          <button type="button" class="fe-team-ai-btn minus" data-action="remove-ai" data-team="${team}"></button>
-        </div>
-      </div>`;
-    s.innerHTML = `
-      <div class="fe-select-bg"></div>
-      <header class="fe-select-head">
-        <div class="fe-select-head-left">
-          <h2>Choose Teams</h2>
-          <span class="fe-select-mode"></span>
-        </div>
-        <div class="fe-select-tools">
-          <span class="fe-ready-counter"></span>
-          <button type="button" class="fe-tool-btn" data-action="shuffle" title="Randomly split players who haven't confirmed"></button>
-          <button type="button" class="fe-tool-btn fe-tool-diff" data-action="toggle-diff" title="Switch AI difficulty (Easy / Medium / Difficult)"></button>
-          <button type="button" class="fe-tool-btn fe-tool-phone" data-action="phone-qr"></button>
-        </div>
-      </header>
+    const s = el('section', 'fe-screen fe-wall fe-teams');
+    const side = (team: TeamId) => `
+        <section class="fe-side ${team === 0 ? 'red' : 'blue'}" data-team="${team}" style="--tc:${TEAM_COLORS[team]}">
+          <header>
+            <h3>${TEAM_NAMES[team]}</h3>
+            <div class="fe-side-ai">
+              <button type="button" class="fe-wall-btn" data-action="add-ai"></button>
+              <button type="button" class="fe-wall-btn" data-action="remove-ai"></button>
+            </div>
+          </header>
+          <div class="fe-lineup"></div>
+          <button type="button" class="fe-side-empty" data-action="add-ai"><b>+</b>Add an AI cat</button>
+        </section>`;
+    s.innerHTML = `${wallHead(
+      'Choose Teams',
+      1,
+      `<button type="button" class="fe-wall-btn" data-action="shuffle" title="Randomly split players who haven't confirmed"></button>
+          <button type="button" class="fe-wall-btn" data-action="toggle-diff" title="Switch AI difficulty (Easy / Medium / Difficult)"></button>
+          <button type="button" class="fe-wall-btn" data-action="phone-qr" title="Scan a QR code to play with your phone"></button>`
+    )}
       <div class="fe-teams-board">
-        ${sideCol(0)}
-        <div class="fe-team-col bench">
-          <div class="fe-team-head"><b>Choose a Side</b><span class="fe-team-count"></span></div>
-          <div class="fe-team-list"></div>
-          <div class="fe-team-bench-hint"></div>
-        </div>
-        ${sideCol(1)}
+        ${side(0)}
+        <section class="fe-bench">
+          <div class="fe-lineup"></div>
+          <div class="fe-bench-score"></div>
+        </section>
+        ${side(1)}
       </div>
-      <div class="fe-team-toast hidden"></div>
-      <div class="fe-ready-bar fe-team-ready hidden"><span>Teams Locked!</span><em></em></div>
-      <footer class="fe-select-foot"><span class="fe-select-help"></span></footer>`;
+      <div class="fe-team-toast hidden" role="status"></div>
+      <footer class="fe-wall-foot">
+        <div class="fe-hints"></div>
+        <div class="fe-wall-notes"></div>
+        <button type="button" class="fe-go"></button>
+      </footer>`;
 
-    s.querySelector('.fe-ready-bar')!.addEventListener('click', () => {
+    s.querySelector('.fe-go')!.addEventListener('click', () => {
       if (this.teamsReady()) this.showScreen('stage');
     });
-    s.querySelectorAll<HTMLButtonElement>('[data-action="add-ai"]').forEach((b) =>
-      b.addEventListener('click', () => this.addTeamAi(Number(b.dataset.team) as TeamId))
-    );
-    s.querySelectorAll<HTMLButtonElement>('[data-action="remove-ai"]').forEach((b) =>
-      b.addEventListener('click', () => this.removeTeamAi(Number(b.dataset.team) as TeamId))
-    );
+    s.querySelectorAll<HTMLElement>('.fe-side').forEach((node) => {
+      const team = Number(node.dataset.team) as TeamId;
+      node
+        .querySelectorAll('[data-action="add-ai"]')
+        .forEach((b) => b.addEventListener('click', () => this.addTeamAi(team)));
+      node.querySelector('[data-action="remove-ai"]')!.addEventListener('click', () => this.removeTeamAi(team));
+    });
     s.querySelector('[data-action="shuffle"]')!.addEventListener('click', () => this.shuffleTeams());
     s.querySelector('[data-action="toggle-diff"]')!.addEventListener('click', () => this.toggleCpuDifficulty());
     s.querySelector('[data-action="phone-qr"]')!.addEventListener('click', () => this.deps.openPhoneModal());
@@ -1778,144 +1809,166 @@ export class FrontEnd {
     this.screens.set('teams', s);
   }
 
+  /** The cat element for a lobby slot. It is kept while the slot lives, so it can hop between sides. */
+  private teamSpot(slot: SlotState): HTMLElement {
+    const known = this.teamSpots.get(slot);
+    const look = `${slot.breed}:${slot.human}`;
+    if (known?.dataset.look === look) return known;
+    const spot = catSpot(slot.breed, '#ffffff');
+    spot.dataset.look = look;
+    const cat = spot.querySelector<HTMLElement>('.fe-cat')!;
+    const pid = () => this.slots.indexOf(slot);
+    const button = (cls: string, text: string, title: string, fn: () => void) => {
+      const b = el('button', cls, text);
+      b.type = 'button';
+      b.title = title;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fn();
+      });
+      return b;
+    };
+    if (slot.human) {
+      cat.append(
+        button('fe-cat-move left', '◀', 'Move left', () => this.moveTeam(pid(), -1)),
+        button('fe-cat-move right', '▶', 'Move right', () => this.moveTeam(pid(), 1))
+      );
+      cat.addEventListener('click', () => {
+        if (slot.teamReady) {
+          slot.teamReady = false;
+          this.renderTeams();
+        } else this.teamConfirm(pid());
+      });
+    } else {
+      const tools = el('span', 'fe-cat-tools');
+      tools.append(
+        button('', '🎲', 'Give this AI a different cat', () => this.rerollAi(pid())),
+        button('', '✕', 'Remove this AI', () => this.removeTeamAi(slot.team, pid()))
+      );
+      cat.append(tools);
+    }
+    this.teamSpots.set(slot, spot);
+    return spot;
+  }
+
   private renderTeams(): void {
     const s = this.screens.get('teams')!;
     const m = this.hintMode;
-    const red = this.teamCount(0);
-    const blue = this.teamCount(1);
+    const onPad = m.kind === 'gamepad';
+    const counts = [this.teamCount(0), this.teamCount(1)];
+    const [red, blue] = counts;
     const humans = this.slots.filter((x) => x.human);
     const readyHumans = humans.filter((x) => x.teamReady && x.team !== null).length;
+    const benched = this.slots.filter((x) => x.team === null).length;
     const ready = this.teamsReady();
-    const diffName = AI_DIFFICULTY_LABELS[this.cpuDifficulty];
-
-    s.querySelector('.fe-select-mode')!.textContent =
-      `Red vs Blue · Step 2 of 3: pick a side · ${red} v ${blue}`;
-    const counter = s.querySelector<HTMLElement>('.fe-ready-counter')!;
-    counter.textContent = `${ready ? '✓ ' : ''}${readyHumans} / ${humans.length} Ready`;
-    counter.classList.toggle('all-ready', ready);
-
-    const shuffleCap = m.kind === 'keyboard' ? '<kbd>\\</kbd>' : hintCap(m, 'addCpu');
-    s.querySelector<HTMLButtonElement>('[data-action="shuffle"]')!.innerHTML = `${shuffleCap}<span>🔀 Random Teams</span>`;
     const hasAi = this.slots.some((x) => !x.human);
+
+    s.querySelector('[data-action="shuffle"]')!.innerHTML =
+      `${onPad ? hintCap(m, 'addCpu') : '<kbd>\\</kbd>'} Shuffle`;
     const diffBtn = s.querySelector<HTMLButtonElement>('[data-action="toggle-diff"]')!;
     // AI difficulty only matters once there is at least one AI cat
     diffBtn.classList.toggle('hidden', !hasAi);
-    for (const tier of AI_DIFFICULTIES) diffBtn.classList.toggle(`is-${tier}`, this.cpuDifficulty === tier);
-    diffBtn.innerHTML = `${hintCap(m, 'teamDiff')}<span>🤖 AI: ${diffName}</span>`;
+    diffBtn.innerHTML = `${hintCap(m, 'teamDiff')} AI: ${AI_DIFFICULTY_LABELS[this.cpuDifficulty]}`;
     const phoneCount = this.deps.input.getConnectedPhoneCount();
-    s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!.innerHTML =
-      `<kbd>${m.kind === 'gamepad' ? '↑' : 'P'}</kbd> Phones${phoneCount ? ` (${phoneCount})` : ''} · QR`;
+    s.querySelector('[data-action="phone-qr"]')!.innerHTML =
+      `<kbd>${onPad ? '↑' : 'P'}</kbd> Phones${phoneCount ? ` (${phoneCount})` : ''}`;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cols = s.querySelectorAll<HTMLElement>('.fe-team-col');
-    const lists = {
-      red: cols[0].querySelector<HTMLElement>('.fe-team-list')!,
-      bench: cols[1].querySelector<HTMLElement>('.fe-team-list')!,
-      blue: cols[2].querySelector<HTMLElement>('.fe-team-list')!,
-    };
-    Object.values(lists).forEach((l) => (l.innerHTML = ''));
+    const sides = [...s.querySelectorAll<HTMLElement>('.fe-side')];
+    const bench = s.querySelector<HTMLElement>('.fe-bench')!;
+    const lineup = (host: HTMLElement) => host.querySelector<HTMLElement>('.fe-lineup')!;
 
+    const catOf = (slot: SlotState) => this.teamSpots.get(slot)?.querySelector<HTMLElement>('.fe-cat');
+    const before = new Map(this.slots.map((slot) => [slot, catOf(slot)?.getBoundingClientRect()]));
+    const groups: HTMLElement[][] = [[], [], []];
     this.slots.forEach((slot, pid) => {
+      const spot = this.teamSpot(slot);
+      const cat = spot.querySelector<HTMLElement>('.fe-cat')!;
       const color = this.teamSlotColor(pid);
-      const card = el(
-        'div',
-        'fe-team-card' + (slot.human ? '' : ' ai') + (slot.human && slot.teamReady ? ' ready' : '')
-      );
-      card.style.setProperty('--pc', color);
-      const cv = el('canvas');
-      cv.width = Math.round(96 * dpr);
-      cv.height = Math.round(82 * dpr);
-      drawCatPortrait(cv, slot.breed, color, '#ffffff', pid * 0.7);
-      const info = el('div', 'fe-team-card-info');
-      const tag = slot.human ? `P${pid + 1}` : 'CPU';
-      let status: string;
-      if (!slot.human) status = `🤖 ${diffName} AI`;
-      else if (slot.team === null) status = `${hintCap(m, 'confirm')} auto-pick · ◀ Red · Blue ▶`;
-      else if (slot.teamReady) status = '✓ READY';
-      else status = `${hintCap(m, 'confirm')} confirm side`;
-      info.innerHTML = `<span class="fe-team-tag">${tag}</span><b></b><small>${status}</small>`;
-      info.querySelector('b')!.textContent = BREEDS[slot.breed].name;
-
+      const locked = !slot.human || (slot.teamReady && slot.team !== null);
+      cat.classList.toggle('picked', slot.team !== null);
+      cat.classList.toggle('ready', slot.human && locked);
+      cat.classList.toggle('benched', slot.team === null);
+      paintArch(cat, [color]);
+      const device = this.deps.input.getPlayerDeviceSummary(pid);
+      const keys = slot.human && !locked && device.kind === 'keyboard' ? device.shortLabel : '';
+      patch(cat.querySelector<HTMLElement>('.fe-cat-tags')!, `${pid}${color}${locked}${keys}`, () => {
+        const tag = catTag(slot.human ? `P${pid + 1}${locked ? ' ✓' : ''}` : 'CPU', color, locked);
+        if (keys) tag.append(el('small', undefined, keys));
+        return [tag];
+      });
       if (slot.human) {
-        const left = el('button', 'fe-team-arrow left', '◀');
-        const right = el('button', 'fe-team-arrow right', '▶');
-        left.type = right.type = 'button';
-        left.title = slot.team === 1 ? 'Back to bench' : 'Join Red team';
-        right.title = slot.team === 0 ? 'Back to bench' : 'Join Blue team';
-        left.disabled = slot.team === 0 || slot.teamReady;
-        right.disabled = slot.team === 1 || slot.teamReady;
-        left.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.moveTeam(pid, -1);
-        });
-        right.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.moveTeam(pid, 1);
-        });
-        card.addEventListener('click', () => {
-          if (slot.teamReady) {
-            slot.teamReady = false;
-            this.renderTeams();
-          } else this.teamConfirm(pid);
-        });
-        card.append(left, cv, info, right);
-      } else {
-        const tools = el('div', 'fe-team-ai-tools');
-        const reroll = el('button', 'fe-team-mini', '🎲');
-        reroll.type = 'button';
-        reroll.title = 'Give this AI a different cat';
-        reroll.addEventListener('click', () => this.rerollAi(pid));
-        const remove = el('button', 'fe-team-mini remove', '✕');
-        remove.type = 'button';
-        remove.title = 'Remove this AI';
-        remove.addEventListener('click', () => this.removeTeamAi(slot.team, pid));
-        tools.append(reroll, remove);
-        card.append(cv, info, tools);
+        cat.querySelector('.fe-cat-move.left')!.classList.toggle('hidden', locked || slot.team === 0);
+        cat.querySelector('.fe-cat-move.right')!.classList.toggle('hidden', locked || slot.team === 1);
       }
-      (slot.team === 0 ? lists.red : slot.team === 1 ? lists.blue : lists.bench).appendChild(card);
+      groups[slot.team ?? 2].push(spot);
     });
-
-    // Empty-slot placeholders keep each side's capacity readable at a glance
-    ([0, 1] as TeamId[]).forEach((team) => {
-      const list = team === 0 ? lists.red : lists.blue;
-      const n = this.teamCount(team);
-      if (n === 0) list.appendChild(el('div', 'fe-team-empty', 'No cats yet'));
-      cols[team === 0 ? 0 : 2].querySelector('.fe-team-count')!.textContent = `${n} / ${TEAM_MAX}`;
-      const add = cols[team === 0 ? 0 : 2].querySelector<HTMLButtonElement>('[data-action="add-ai"]')!;
-      add.innerHTML = `${hintCap(m, team === 0 ? 'lb' : 'rb')}<span>+ Add AI</span>`;
-      add.disabled = n >= TEAM_MAX || this.slots.length >= MAX_PLAYERS;
-      const rem = cols[team === 0 ? 0 : 2].querySelector<HTMLButtonElement>('[data-action="remove-ai"]')!;
-      rem.innerHTML = `${hintCap(m, team === 0 ? 'lt' : 'rt')}<span>− AI</span>`;
-      rem.classList.toggle('hidden', !this.slots.some((x) => !x.human && x.team === team));
+    [...sides, bench].forEach((host, i) => {
+      const list = lineup(host);
+      const group = groups[i];
+      if (group.length !== list.children.length || group.some((spot, k) => list.children[k] !== spot)) {
+        list.replaceChildren(...group);
+      }
+      const n = group.length;
+      const rows = host === bench ? (n < 2 ? 1 : n < 7 ? 2 : 3) : n < 3 ? 1 : 2;
+      shapeLineup(list, n, rows);
+      host.classList.toggle('empty', n === 0);
     });
-    const benchN = this.slots.filter((x) => x.team === null).length;
-    cols[1].querySelector('.fe-team-count')!.textContent = benchN > 0 ? `${benchN} waiting` : '';
-    cols[1].classList.toggle('empty', benchN === 0);
-    cols[1].querySelector('.fe-team-bench-hint')!.innerHTML =
-      benchN > 0
-        ? `Move <b>◀</b> to join Red or <b>▶</b> to join Blue`
-        : red === 0 || blue === 0
-          ? `Both sides need at least one cat — add AI with ${hintCap(m, red === 0 ? 'lb' : 'rb')}`
-          : 'Everyone has picked a side';
+    s.querySelector('.fe-teams-board')!.classList.toggle('crowded', benched > 4);
+    this.hopMovedCats(before, catOf);
 
-    const bar = s.querySelector<HTMLElement>('.fe-ready-bar')!;
-    bar.classList.toggle('hidden', !ready);
-    const uneven = red !== blue ? ` · ⚠ uneven teams` : '';
-    bar.querySelector('span')!.textContent = `Red ${red} vs ${blue} Blue`;
-    bar.querySelector('em')!.innerHTML = `Press ${hintCap(m, 'confirm')} to choose game mode${uneven}`;
+    sides.forEach((node, team) => {
+      const full = counts[team] >= TEAM_MAX || this.slots.length >= MAX_PLAYERS;
+      const add = node.querySelector<HTMLButtonElement>('header [data-action="add-ai"]')!;
+      add.innerHTML = `${hintCap(m, team === 0 ? 'lb' : 'rb')} + AI`;
+      add.disabled = full;
+      const remove = node.querySelector<HTMLButtonElement>('[data-action="remove-ai"]')!;
+      remove.innerHTML = `${hintCap(m, team === 0 ? 'lt' : 'rt')} − AI`;
+      remove.classList.toggle('hidden', !this.slots.some((x) => !x.human && x.team === team));
+    });
+    s.querySelector('.fe-bench-score')!.innerHTML = `<b>${red}</b><i>vs</i><b>${blue}</b>`;
 
-    const kb = m.kind === 'keyboard';
-    s.querySelector('.fe-select-help')!.innerHTML = [
-      `${kb ? '← →' : '◀ ▶'} pick side`,
-      `${hintCap(m, 'confirm')} confirm`,
-      `${hintCap(m, 'back')} undo / back`,
-      `${hintCap(m, 'lb')} / ${hintCap(m, 'rb')} +AI Red / Blue · ${hintCap(m, 'lt')} / ${hintCap(m, 'rt')} −AI`,
-      `${m.kind === 'keyboard' ? '<kbd>\\</kbd>' : hintCap(m, 'addCpu')} random teams`,
-      hasAi ? `${hintCap(m, 'teamDiff')} AI difficulty` : '',
-      'New pad/phone? Press <b>A / ✕</b> to join',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    const go = s.querySelector<HTMLButtonElement>('.fe-go')!;
+    go.disabled = !ready;
+    go.classList.toggle('ready', ready);
+    const emptySide = benched === 0 ? counts.indexOf(0) : -1;
+    go.innerHTML = ready
+      ? `<b>Choose Stage</b>${hintCap(m, 'confirm')}`
+      : emptySide >= 0
+        ? `${TEAM_NAMES[emptySide]} needs a cat`
+        : `${readyHumans} of ${humans.length} ready`;
+
+    s.querySelector('.fe-wall-foot .fe-hints')!.innerHTML = `
+      <span>${onPad ? '<span class="gp-cap default">◀ ▶</span>' : '<kbd>←</kbd><kbd>→</kbd>'} Pick a side</span>
+      <span>${hintCap(m, 'confirm')} Ready</span>
+      <span>${hintCap(m, 'back')} Undo / back</span>`;
+    s.querySelector('.fe-wall-notes')!.innerHTML =
+      benched === 0 && red !== blue && red > 0 && blue > 0
+        ? `<span>Uneven teams: ${red} against ${blue}</span>`
+        : '<span>Another controller or phone? Press <b>A / ✕</b> to join</span>';
+  }
+
+  /** Cats glide from where they stood to their new shelf instead of jumping there. */
+  private hopMovedCats(
+    before: Map<SlotState, DOMRect | undefined>,
+    catOf: (slot: SlotState) => HTMLElement | null | undefined
+  ): void {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (const [slot, from] of before) {
+      const cat = catOf(slot);
+      if (!cat || !from?.width) continue;
+      cat.getAnimations().forEach((a) => a.cancel());
+      const to = cat.getBoundingClientRect();
+      const dx = from.left - to.left;
+      const dy = from.top - to.top;
+      if (!to.width || Math.hypot(dx, dy) < 2) continue;
+      cat.animate(
+        [
+          { transformOrigin: '0 0', transform: `translate(${dx}px, ${dy}px) scale(${from.width / to.width})` },
+          { transformOrigin: '0 0', transform: 'none' },
+        ],
+        { duration: 280, easing: 'cubic-bezier(0.2, 1.1, 0.3, 1)' }
+      );
+    }
   }
 
   private updateTeams(now: number): void {
@@ -2016,176 +2069,142 @@ export class FrontEnd {
   // ---------------------------------------------------------------------------
 
   private buildStage(): void {
-    const s = el('section', 'fe-screen fe-stage');
-    s.innerHTML = `
-      <div class="fe-select-bg"></div>
-      <header class="fe-select-head"><h2>Choose Game Mode</h2><span class="fe-select-mode"></span></header>
+    const s = el('section', 'fe-screen fe-wall fe-stage');
+    s.innerHTML = `${wallHead('Choose Game Mode', 2, '<span class="fe-stage-note"></span>')}
       <div class="fe-stage-grid"></div>
-      <div class="fe-stage-opts"></div>
-      <footer class="fe-select-foot"><div class="fe-hints" data-auto></div></footer>`;
+      <footer class="fe-wall-foot">
+        <div class="fe-hints" data-auto></div>
+        <button type="button" class="fe-wall-btn fe-stage-back" data-nav-id="stage-back"></button>
+      </footer>`;
+    s.querySelector('.fe-stage-back')!.addEventListener('click', () => this.back());
     this.root.appendChild(s);
     this.screens.set('stage', s);
   }
 
-  private teamMatchupSummary(): string {
-    const side = (team: TeamId) =>
-      this.slots
-        .map((slot, pid) => ({ slot, pid }))
-        .filter(({ slot }) => slot.team === team)
-        .map(({ slot, pid }) => `${slot.human ? `P${pid + 1}` : 'CPU'} ${BREEDS[slot.breed].name}`)
-        .join(', ');
-    return `RED: ${side(0)}   vs   BLUE: ${side(1)}`;
+  /** Switches the stage screen to one of its steps and returns the emptied wall to fill. */
+  private openStageStep(step: StageStep, title: string, note: string, back: string): HTMLElement {
+    this.stageStep = step;
+    this.sizePickerFor = null;
+    const s = this.screens.get('stage')!;
+    s.dataset.step = step;
+    s.querySelector('h2')!.textContent = title;
+    s.querySelector('.fe-stage-note')!.textContent = note;
+    s.querySelector('.fe-stage-back')!.textContent = `← ${back}`;
+    const grid = s.querySelector<HTMLElement>('.fe-stage-grid')!;
+    grid.replaceChildren();
+    return grid;
+  }
+
+  /** A choice that stands on its own named shelf: a game mode, a framed map or a floor plan. */
+  private addPick(
+    grid: HTMLElement,
+    opts: { id: string; cls: string; art: string; name: string; aside?: string; note?: string; onPick: () => void }
+  ): HTMLButtonElement {
+    const spot = el('div', 'fe-spot');
+    const pick = el('button', `fe-pick ${opts.cls}`);
+    pick.type = 'button';
+    pick.dataset.navId = opts.id;
+    pick.innerHTML = `
+      <span class="fe-pick-art">${opts.art}</span>
+      <span class="fe-cat-shelf"><span class="fe-cat-name"></span></span>`;
+    const name = pick.querySelector('.fe-cat-name')!;
+    name.append(el('span', undefined, opts.name));
+    if (opts.aside) name.append(el('small', undefined, opts.aside));
+    if (opts.note) pick.append(el('span', 'fe-pick-note', opts.note));
+    pick.addEventListener('click', opts.onPick);
+    spot.append(pick);
+    grid.append(spot);
+    return pick;
   }
 
   private renderModeSelect(): void {
-    this.stageStep = 'mode';
-    this.sizePickerFor = null;
-    const s = this.screens.get('stage')!;
-    s.classList.add('choosing-mode');
-    s.classList.remove('choosing-size');
-    s.querySelector('h2')!.textContent = 'Choose Game Mode';
-    s.querySelector('.fe-select-mode')!.textContent = this.teamMatchupSummary();
+    const grid = this.openStageStep(
+      'mode',
+      'Choose Game Mode',
+      `Red ${this.teamCount(0)} against ${this.teamCount(1)} Blue`,
+      'Teams'
+    );
+    const photo = (m: ArenaMap) =>
+      `<i class="fe-photo" style="background-image:url('${asset(`ui/arena-${m.id}.webp`)}')"></i>`;
+    const last = ARENA_MAPS.find((m) => m.id === this.deps.engine.arena.id) ?? ARENA_MAPS[0];
+    const others = ARENA_MAPS.filter((m) => m !== last);
 
-    const grid = s.querySelector<HTMLElement>('.fe-stage-grid')!;
-    grid.replaceChildren();
-
-    const randomCard = el('button', 'fe-stage-card fe-mode-card fe-mode-random');
-    randomCard.type = 'button';
-    randomCard.dataset.navId = 'mode-random';
-    randomCard.dataset.navDefault = '';
-    randomCard.innerHTML = `
-      <div class="fe-mode-art">
-        <span class="fe-mode-icon" aria-hidden="true">🎲</span>
-        <div class="fe-mode-pills">
-          <span class="fe-mode-pill gold">🏆 First to 5 Wins</span>
-          <span class="fe-mode-pill">🔀 New Map Every Round</span>
-        </div>
-      </div>
-      <div class="fe-mode-body">
-        <div class="fe-mode-title">Random Map</div>
-        <p class="fe-mode-desc">Battle across random stages each round until one team reaches 5 wins. Pick Small or Large map size next.</p>
-      </div>`;
-    randomCard.addEventListener('click', () => {
-      this.matchMode = 'random-ft5';
-      this.roundsToWin = 5;
-      this.renderRandomSizePicker();
+    this.addPick(grid, {
+      id: 'mode-random',
+      cls: 'fe-mode-random',
+      art: `<span class="fe-cat-arch"></span>${others.slice(0, 4).map(photo).join('')}<img src="${asset('ui/mystery-box.webp')}" alt="" />`,
+      name: 'Random Map',
+      note: '<b>First to 5 wins</b>A new map every round',
+      onPick: () => {
+        this.matchMode = 'random-ft5';
+        this.roundsToWin = 5;
+        this.renderRandomSizePicker();
+      },
+    }).dataset.navDefault = '';
+    const specific = this.addPick(grid, {
+      id: 'mode-specific',
+      cls: 'fe-mode-specific',
+      art: `<span class="fe-cat-arch"></span>${photo(last)}<canvas width="520" height="700"></canvas>`,
+      name: 'Specific Map',
+      note: '<b>Single game</b>One round on the map you pick',
+      onPick: () => {
+        this.matchMode = 'specific-single';
+        this.roundsToWin = 1;
+        this.renderSpecificMapPicker();
+      },
     });
-
-    const specificCard = el('button', 'fe-stage-card fe-mode-card fe-mode-specific');
-    specificCard.type = 'button';
-    specificCard.dataset.navId = 'mode-specific';
-    specificCard.innerHTML = `
-      <div class="fe-mode-art">
-        <span class="fe-mode-icon" aria-hidden="true">🗺️</span>
-        <div class="fe-mode-pills">
-          <span class="fe-mode-pill sky">⚡ Single Game</span>
-          <span class="fe-mode-pill">🎯 Choose Your Arena</span>
-        </div>
-      </div>
-      <div class="fe-mode-body">
-        <div class="fe-mode-title">Specific Map</div>
-        <p class="fe-mode-desc">Pick a specific arena and choose Small or Large size for a quick single-round showdown.</p>
-      </div>`;
-    specificCard.addEventListener('click', () => {
-      this.matchMode = 'specific-single';
-      this.roundsToWin = 1;
-      this.renderSpecificMapPicker();
-    });
-
-    grid.append(randomCard, specificCard);
-    s.querySelector('.fe-stage-opts')!.replaceChildren();
+    const picker = this.slots.find((slot) => slot.human) ?? this.slots[0];
+    drawCatPortrait(specific.querySelector('canvas')!, picker.breed, '#ffd166', '#ffffff');
   }
 
   private renderRandomSizePicker(): void {
-    this.stageStep = 'random-size';
-    this.sizePickerFor = null;
-    const s = this.screens.get('stage')!;
-    s.classList.remove('choosing-mode');
-    s.classList.add('choosing-size');
-    s.querySelector('h2')!.textContent = 'Choose Map Size';
-    s.querySelector('.fe-select-mode')!.textContent = 'Random Map · First to 5 Wins';
-
-    const grid = s.querySelector<HTMLElement>('.fe-stage-grid')!;
-    grid.replaceChildren();
-
+    const grid = this.openStageStep('random-size', 'Choose Map Size', 'Random map, first to 5 wins', 'Game mode');
     const preferredSize: ArenaSize = this.slots.length >= 5 ? 'large' : 'small';
-    const sizes: { size: ArenaSize; tag: string; desc: string; boxW: number; boxH: number }[] = [
-      {
-        size: 'small',
-        tag: '1× area',
-        desc: 'Compact & fast-paced · great for 2–4 cats',
-        boxW: 164,
-        boxH: 102,
-      },
-      {
-        size: 'large',
-        tag: '~1.8× area',
-        desc: 'Spacious arena · great for big team brawls',
-        boxW: 224,
-        boxH: 140,
-      },
+    const sizes: { size: ArenaSize; area: string; note: string; w: number; h: number }[] = [
+      { size: 'small', area: '1× area', note: '<b>Fast and close</b>Best for 2–4 cats', w: 164, h: 102 },
+      { size: 'large', area: '~1.8× area', note: '<b>Room to run</b>Best for big team brawls', w: 224, h: 140 },
     ];
-
-    for (const opt of sizes) {
-      const card = el('button', 'fe-stage-card fe-size-card fe-rsize-card');
-      card.type = 'button';
-      card.dataset.navId = `rsize-${opt.size}`;
-      if (opt.size === preferredSize) card.dataset.navDefault = '';
-      const bx = (260 - opt.boxW) / 2;
-      const by = (176 - opt.boxH) / 2;
-      card.innerHTML = `
-        <svg aria-hidden="true" viewBox="0 0 260 176">
-          <rect x="${bx}" y="${by}" width="${opt.boxW}" height="${opt.boxH}" rx="14"
-            fill="rgba(255, 209, 102, 0.16)" stroke="#ffd166" stroke-width="4" stroke-dasharray="10 7"/>
-          <text x="130" y="96" text-anchor="middle" font-size="38">🎲</text>
-        </svg>
-        <div class="fe-stage-name">${SIZE_LABELS[opt.size]} <span>${opt.tag}</span></div>
-        <div class="fe-rsize-desc">${opt.desc}</div>`;
-      card.addEventListener('click', () => {
-        this.deps.engine.setRandomArenaRotation(opt.size);
-        const firstArena = this.deps.engine.pickNextRandomArena(opt.size);
-        this.showVs(firstArena);
+    for (const { size, area, note, w, h } of sizes) {
+      const pick = this.addPick(grid, {
+        id: `rsize-${size}`,
+        cls: 'fe-plan',
+        art: `
+          <svg aria-hidden="true" viewBox="0 0 260 176">
+            <rect x="${(260 - w) / 2}" y="${(176 - h) / 2}" width="${w}" height="${h}" rx="12"
+              fill="#f3d9a2" stroke="#8a4b22" stroke-width="4" stroke-dasharray="10 7"/>
+            <image href="${asset('ui/mystery-box.webp')}" x="95" y="46" width="70" height="84"/>
+          </svg>`,
+        name: SIZE_LABELS[size],
+        aside: area,
+        note,
+        onPick: () => {
+          this.deps.engine.setRandomArenaRotation(size);
+          this.showVs(this.deps.engine.pickNextRandomArena(size));
+        },
       });
-      grid.appendChild(card);
+      if (size === preferredSize) {
+        pick.dataset.navDefault = '';
+        this.nav.focus(pick);
+      }
     }
-
-    const back = el('button', 'fe-stage-card fe-size-back', '← Change mode');
-    back.type = 'button';
-    back.addEventListener('click', () => this.back());
-    s.querySelector('.fe-stage-opts')!.replaceChildren(back);
-    this.nav.focus(grid.querySelector<HTMLElement>(`[data-nav-id="rsize-${preferredSize}"]`) ?? grid.firstElementChild as HTMLElement);
   }
 
   private renderSpecificMapPicker(): void {
-    this.stageStep = 'specific-map';
-    this.sizePickerFor = null;
-    const s = this.screens.get('stage')!;
-    s.classList.remove('choosing-mode', 'choosing-size');
-    s.querySelector('h2')!.textContent = 'Choose a Stage';
-    s.querySelector('.fe-select-mode')!.textContent = 'Specific Map · Single Game';
-
-    const grid = s.querySelector<HTMLElement>('.fe-stage-grid')!;
-    grid.innerHTML = '';
+    const grid = this.openStageStep('specific-map', 'Choose a Stage', 'Single game', 'Game mode');
+    const current = this.deps.engine.arena.id;
     for (const m of ARENA_MAPS) {
-      const card = el('button', 'fe-stage-card' + (m.id === this.deps.engine.arena.id ? ' current' : ''));
-      card.type = 'button';
-      card.dataset.navId = `stage-${m.id}`;
-      card.innerHTML = `<div class="fe-stage-art" style="background-image:url('${asset(`ui/arena-${m.id}.webp`)}')"></div><div class="fe-stage-name"></div>`;
-      card.querySelector('.fe-stage-name')!.textContent = m.name;
-      const variants = getArenaVariants(m);
-      if (variants.length > 1) {
-        card.appendChild(el('span', 'fe-size-badge', variants.map(v => SIZE_LABELS[v.size]).join(' / ')));
+      const pick = this.addPick(grid, {
+        id: `stage-${m.id}`,
+        cls: 'fe-map',
+        art: `<i class="fe-photo" style="background-image:url('${asset(`ui/arena-${m.id}.webp`)}')"></i>`,
+        name: m.name,
+        onPick: () => this.chooseStage(m),
+      });
+      if (m.id === current) {
+        pick.append(el('span', 'fe-pick-last', 'Last played'));
+        this.nav.focus(pick);
       }
-      card.addEventListener('click', () => this.chooseStage(m));
-      grid.appendChild(card);
     }
-
-    const back = el('button', 'fe-stage-card fe-size-back', '← Change mode');
-    back.type = 'button';
-    back.addEventListener('click', () => this.back());
-    s.querySelector('.fe-stage-opts')!.replaceChildren(back);
-    const current = grid.querySelector<HTMLElement>(`[data-nav-id="stage-${this.deps.engine.arena.id}"]`);
-    this.nav.focus(current ?? (grid.firstElementChild as HTMLElement));
   }
 
   private chooseStage(base: ArenaMap): void {
@@ -2195,24 +2214,13 @@ export class FrontEnd {
       return this.showVs(base);
     }
 
-    this.stageStep = 'specific-size';
+    const grid = this.openStageStep('specific-size', 'Choose Map Size', `${base.name}, single game`, 'Stages');
     this.sizePickerFor = base.id;
-    const s = this.screens.get('stage')!;
-    s.classList.remove('choosing-mode');
-    s.classList.add('choosing-size');
-    s.querySelector('h2')!.textContent = 'Choose Map Size';
-    s.querySelector('.fe-select-mode')!.textContent = `${base.name} · Single Game`;
-    const grid = s.querySelector<HTMLElement>('.fe-stage-grid')!;
-    grid.replaceChildren();
 
     // Use one world-to-preview scale so the extra floor space is visible.
     const maxWidth = Math.max(...variants.map(v => v.width));
     const maxHeight = Math.max(...variants.map(v => v.height));
     for (const arena of variants) {
-      const card = el('button', 'fe-stage-card fe-size-card');
-      card.type = 'button';
-      card.dataset.navId = `size-${arena.size}`;
-      if (arena === this.deps.engine.arena) card.dataset.navDefault = '';
       const area = arena.width * arena.height / (base.width * base.height);
       // Draw solid armrests over the jumpable seats they overlap.
       const openSouth = !!arena.openSouth;
@@ -2365,7 +2373,10 @@ export class FrontEnd {
       const feederDot = arena.feeder && !arena.waterpark
         ? `<circle cx="${arena.feeder.pos.x}" cy="${arena.feeder.pos.y}" r="24" fill="#db7841"/>`
         : '';
-      card.innerHTML = `
+      const pick = this.addPick(grid, {
+        id: `size-${arena.size}`,
+        cls: 'fe-plan',
+        art: `
         <svg aria-hidden="true" viewBox="0 0 ${maxWidth} ${maxHeight}">
           <g transform="translate(${(maxWidth - arena.width) / 2} ${(maxHeight - arena.height) / 2})">
             ${floor}
@@ -2373,19 +2384,16 @@ export class FrontEnd {
             ${treehouseExtra}
             ${feederDot}
           </g>
-        </svg>
-        <div class="fe-stage-name">${SIZE_LABELS[arena.size]} <span>${Number(area.toFixed(2))}× area</span></div>`;
-      card.addEventListener('click', () => {
-        this.deps.engine.setRandomArenaRotation(null);
-        this.showVs(arena);
+        </svg>`,
+        name: SIZE_LABELS[arena.size],
+        aside: `${Number(area.toFixed(2))}× area`,
+        onPick: () => {
+          this.deps.engine.setRandomArenaRotation(null);
+          this.showVs(arena);
+        },
       });
-      grid.appendChild(card);
+      if (arena === this.deps.engine.arena) pick.dataset.navDefault = '';
     }
-
-    const back = el('button', 'fe-stage-card fe-size-back', '← Change stage');
-    back.type = 'button';
-    back.addEventListener('click', () => this.back());
-    s.querySelector('.fe-stage-opts')!.replaceChildren(back);
     this.nav.focusFirstIn(grid);
   }
 
@@ -2394,12 +2402,19 @@ export class FrontEnd {
   // ---------------------------------------------------------------------------
 
   private buildVs(): void {
-    const s = el('section', 'fe-screen fe-vs');
+    const s = el('section', 'fe-screen fe-wall fe-vs');
     s.innerHTML = `
-      <div class="fe-vs-side left"></div>
-      <div class="fe-vs-side right"></div>
+      ${(['left', 'right'] as const)
+        .map(
+          (side, team) => `
+      <section class="fe-vs-side ${side}" style="--tc:${TEAM_COLORS[team]}">
+        <h2>${TEAM_NAMES[team]}</h2>
+        <div class="fe-lineup"></div>
+      </section>`
+        )
+        .join('')}
       <div class="fe-vs-mark">VS</div>
-      <div class="fe-vs-stage"></div>`;
+      <div class="fe-vs-stage"><i class="fe-photo"></i><b></b><small></small></div>`;
     this.root.appendChild(s);
     this.screens.set('vs', s);
   }
@@ -2407,43 +2422,27 @@ export class FrontEnd {
   private showVs(arena: ArenaMap): void {
     const { engine } = this.deps;
     const s = this.screens.get('vs')!;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.applySlotsToEngine();
     engine.setArena(arena.id, arena.size);
     engine.resetRound(true);
 
-    s.classList.add('team');
-    {
-      // Red fills the left panel, Blue the right: one mini portrait per cat
-      (['left', 'right'] as const).forEach((sideName, team) => {
-        const host = s.querySelector<HTMLElement>(`.fe-vs-side.${sideName}`)!;
-        host.style.setProperty('--pc', TEAM_COLORS[team]);
-        host.innerHTML = '';
-        const title = el('div', 'fe-vs-team-title', `${TEAM_NAMES[team]} Team`);
-        const grid = el('div', 'fe-vs-team-grid');
-        const members = engine.players.filter((p) => p.team === team);
-        grid.classList.toggle('dense', members.length > 3);
-        for (const p of members) {
-          const slot = this.slots[p.id];
-          const card = el('div', 'fe-vs-team-card');
-          card.style.setProperty('--mc', p.color);
-          const cv = el('canvas');
-          cv.width = Math.round(200 * dpr);
-          cv.height = Math.round(172 * dpr);
-          drawCatPortrait(cv, p.breed, p.color, p.accentColor, p.id);
-          const info = el('div', 'fe-vs-mini-info');
-          info.innerHTML = `<span class="fe-vs-tag">${slot?.human ? `P${p.id + 1}` : 'CPU'}</span><b></b>`;
-          info.querySelector('b')!.textContent = BREEDS[p.breed].name;
-          card.append(cv, info);
-          grid.appendChild(card);
-        }
-        host.append(title, grid);
-      });
-    }
-    s.querySelector('.fe-vs-stage')!.textContent =
-      this.matchMode === 'random-ft5'
-        ? `Random Map · ${arena.name} (${SIZE_LABELS[arena.size]}) · First to 5`
-        : `${arena.name} · ${SIZE_LABELS[arena.size]} · Single Game`;
+    s.querySelectorAll<HTMLElement>('.fe-vs-side .fe-lineup').forEach((lineup, team) => {
+      const members = engine.players.filter((p) => p.team === team);
+      lineup.replaceChildren(
+        ...members.map((p) => {
+          const tag = catTag(this.slots[p.id]?.human ? `P${p.id + 1}` : 'CPU', p.color, true);
+          const spot = catSpot(p.breed, p.color, [tag]);
+          spot.firstElementChild!.classList.add('picked');
+          return spot;
+        })
+      );
+      shapeLineup(lineup, members.length, members.length > 2 ? 2 : 1);
+    });
+    const stage = s.querySelector<HTMLElement>('.fe-vs-stage')!;
+    stage.querySelector<HTMLElement>('.fe-photo')!.style.backgroundImage = `url('${asset(`ui/arena-${arena.id}.webp`)}')`;
+    stage.querySelector('b')!.textContent = arena.name;
+    stage.querySelector('small')!.textContent =
+      `${SIZE_LABELS[arena.size]}, ${this.matchMode === 'random-ft5' ? 'first to 5 wins' : 'single game'}`;
     this.vsTimer = performance.now() + VS_DURATION_MS;
     this.showScreen('vs');
   }
@@ -2484,32 +2483,33 @@ export class FrontEnd {
   // ---------------------------------------------------------------------------
 
   private buildResults(): void {
-    const s = el('section', 'fe-screen fe-results');
+    const s = el('section', 'fe-screen fe-wall fe-results');
     s.innerHTML = `
       <div class="fe-results-confetti" aria-hidden="true"></div>
-      <div class="fe-results-card">
-        <div class="fe-results-crown" aria-hidden="true">👑</div>
-        <div class="fe-results-kicker">Match Over</div>
-        <div class="fe-results-art"></div>
+      <header>
+        <p class="fe-results-kicker"></p>
         <h2 class="fe-results-title"></h2>
         <div class="fe-results-score"></div>
-        <div class="fe-results-actions"></div>
+      </header>
+      <div class="fe-lineup"></div>
+      <footer class="fe-wall-foot">
         <div class="fe-hints" data-auto></div>
-      </div>`;
+        <div class="fe-results-actions"></div>
+      </footer>`;
     const actions = s.querySelector<HTMLElement>('.fe-results-actions')!;
     const add = (id: string, label: string, primary: boolean, fn: () => void) => {
-      const b = el('button', 'fe-results-btn' + (primary ? ' primary' : ''), label);
+      const b = el('button', primary ? 'fe-go ready' : 'fe-wall-btn', label);
       b.type = 'button';
       b.dataset.navId = id;
       b.addEventListener('click', fn);
       actions.appendChild(b);
     };
-    add('res-rematch', '↻ Rematch', true, () => this.rematch());
-    add('res-fighters', '🐱 Change Fighters', false, () => {
+    add('res-rematch', '<b>Rematch</b>', true, () => this.rematch());
+    add('res-fighters', 'Change cats', false, () => {
       this.deps.engine.resetRound(true);
       this.showScreen('select');
     });
-    add('res-menu', '🏠 Main Menu', false, () => this.quitToMainMenu());
+    add('res-menu', 'Main menu', false, () => this.quitToMainMenu());
     this.root.appendChild(s);
     this.screens.set('results', s);
   }
@@ -2559,55 +2559,39 @@ export class FrontEnd {
   private showResults(winner: PlayerId): void {
     const { engine, audio } = this.deps;
     const s = this.screens.get('results')!;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const p = engine.players[winner];
-    const art = s.querySelector<HTMLElement>('.fe-results-art')!;
-    art.innerHTML = '';
-    const kicker = s.querySelector<HTMLElement>('.fe-results-kicker')!;
     const effectiveRounds = this.deps.testPanel.isMatchFinishPreviewActive()
       ? Math.max(1, engine.roundsToWin)
       : this.roundsToWin;
-    kicker.textContent = effectiveRounds >= 5 ? 'Grand Champion' : 'Match Victory';
-    const confettiHost = s.querySelector<HTMLElement>('.fe-results-confetti')!;
+    s.querySelector('.fe-results-kicker')!.textContent = effectiveRounds >= 5 ? 'Grand Champion' : 'Match Victory';
     const team = engine.isTeamMode() ? (engine.winnerTeam ?? p.team) : null;
-    art.classList.toggle('team', team !== null);
-    if (team !== null) {
-      // Team Battle: the whole winning side takes the podium
-      for (const m of engine.players.filter((pl) => pl.team === team)) {
-        const cv = el('canvas');
-        cv.width = Math.round(160 * dpr);
-        cv.height = Math.round(137 * dpr);
-        drawCatPortrait(cv, m.breed, m.color, m.accentColor, m.id);
-        art.appendChild(cv);
-      }
-      s.style.setProperty('--pc', TEAM_COLORS[team]);
-      s.querySelector('.fe-results-title')!.textContent = `${TEAM_NAMES[team]} Team wins the match!`;
-      const [r, b] = engine.teamWins;
-      s.querySelector('.fe-results-score')!.innerHTML =
-        `<span style="--pc:${TEAM_COLORS[0]}"><b>RED</b>${r}</span><i>–</i><span style="--pc:${TEAM_COLORS[1]}"><b>BLUE</b>${b}</span>`;
-      this.populateResultsConfetti(confettiHost, TEAM_COLORS[team]);
-      document.body.classList.remove('fe-match-point');
-      audio.setResultsMusic(true);
-      engine.paused = true;
-      this.deps.input.inputBlocked = true;
-      this.showScreen('results');
-      return;
-    }
-    const cv = el('canvas');
-    cv.width = Math.round(320 * dpr);
-    cv.height = Math.round(274 * dpr);
-    drawCatPortrait(cv, p.breed, p.color, p.accentColor, 0);
-    art.appendChild(cv);
-    s.style.setProperty('--pc', PLAYER_COLORS[winner]);
-    const who = p.isAi ? 'CPU' : `P${winner + 1}`;
-    s.querySelector('.fe-results-title')!.textContent = `${who} ${BREEDS[p.breed].name} wins the match!`;
-    s.querySelector('.fe-results-score')!.innerHTML = engine.players
-      .map(
-        (pl, i) =>
-          `<span style="--pc:${PLAYER_COLORS[i]}"><b>${pl.isAi ? 'CPU' : `P${i + 1}`}</b>${pl.wins}</span>`
-      )
-      .join('<i>–</i>');
-    this.populateResultsConfetti(confettiHost, PLAYER_COLORS[winner]);
+    const nameOf = (pl: (typeof engine.players)[number]) => (pl.isAi ? 'CPU' : `P${pl.id + 1}`);
+    // Team Battle: the whole winning side takes the shelf
+    const winners = team === null ? [p] : engine.players.filter((pl) => pl.team === team);
+    const accent = team === null ? PLAYER_COLORS[winner] : TEAM_COLORS[team];
+
+    s.querySelector('.fe-results-title')!.textContent =
+      team === null ? `${nameOf(p)} ${BREEDS[p.breed].name} wins!` : `${TEAM_NAMES[team]} team wins!`;
+    const scores =
+      team === null
+        ? engine.players.map((pl) => ({ who: nameOf(pl), wins: pl.wins, color: PLAYER_COLORS[pl.id] }))
+        : engine.teamWins.map((wins, t) => ({ who: TEAM_NAMES[t], wins, color: TEAM_COLORS[t] }));
+    s.querySelector('.fe-results-score')!.innerHTML = scores
+      .map(({ who, wins, color }) => `<span style="--pc:${color}">${who}<b>${wins}</b></span>`)
+      .join('');
+
+    const lineup = s.querySelector<HTMLElement>('.fe-lineup')!;
+    lineup.replaceChildren(
+      ...winners.map((pl) => {
+        const color = team === null ? accent : pl.color;
+        const spot = catSpot(pl.breed, color, [catTag(nameOf(pl), color, true)]);
+        spot.firstElementChild!.classList.add('picked', 'ready');
+        return spot;
+      })
+    );
+    shapeLineup(lineup, winners.length, 1);
+
+    this.populateResultsConfetti(s.querySelector<HTMLElement>('.fe-results-confetti')!, accent);
     document.body.classList.remove('fe-match-point');
     audio.setResultsMusic(true);
     engine.paused = true;
