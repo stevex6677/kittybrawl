@@ -3,4 +3,5 @@ export * from './helpers';
 export * from './observation';
 export * from './replayCodec';
 export * from './matchRunner';
+export * from './analyzer';
 export { createBuiltinDifficultBenchmark } from './builtinBaseline';

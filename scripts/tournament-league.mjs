@@ -1,18 +1,25 @@
-// Round-Robin 3v3 AI League Runner
+// Round-Robin 3v3 AI League Runner (Plan-A Fixed-Draft Multi-Map Paired Series)
+//
+// Format (Plan A):
+//   Each paired series between Entry A and Entry B consists of 2 sub-series (24 games total on 6 maps):
+//     - Sub-series 1: Random 3 bans, Entry A picks first -> fixed 3v3 lineups play ALL maps x Red/Blue swapped (12 games)
+//     - Sub-series 2: New random 3 bans, Entry B picks first -> fixed 3v3 lineups play ALL maps x Red/Blue swapped (12 games)
+//   For the official 8-team regular season (240 games per pair): pass `--series 10`.
 //
 // Usage:
-//   npm run tournament:league
-//   npm run tournament:league -- --entries sdk-tactician,sdk-brawler,builtin-difficult --rounds-per-map 1 --mirror --save-replays
+//   npm run tournament:league -- --series 1 --include-benchmark
+//   npm run tournament:league -- --series 10 --save-replays --seed 20261220
 //
 // Options:
 //   --entries <a,b,c>       Comma-separated entry IDs (defaults to all discovered entries in tournament/entries/)
 //   --include-benchmark     Also include `builtin-difficult` in the league
-//   --maps <a,b,c>          Comma-separated map list (default: courtyard,playground,treehouse)
-//   --rounds-per-map <n>    Rounds per map per pair (default: 1)
-//   --mirror                Play mirrored side-swap pairs on each map+seed (default: true; disable with --no-mirror)
+//   --maps <a,b,c>          Comma-separated map pool (default: courtyard,bedroom,kitchen,bathroom,snow-backyard,treehouse)
+//   --series <n>            Plan-A paired series per team pair (default: 1 = 24 games/pair; 10 = 240 games/pair)
+//   --single-draft          Run 1 draft (12 games/series) instead of paired A-first + B-first (24 games/series)
 //   --seed <num>            Base uint32 seed
 //   --max <sec>             Per-game time limit (default: 90)
 //   --save-replays          Save every game's replay JSON under tournament/replays/
+//   --verbose               Print every single game line (by default prints per-series summaries)
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,10 +33,14 @@ import {
 } from './tournament-loader.mjs';
 
 const args = parseCliArgs(process.argv.slice(2));
-const ROUNDS_PER_MAP = Math.max(1, Number(args['rounds-per-map'] ?? 1));
-const MIRROR = args['no-mirror'] ? false : true;
+const SERIES_PER_PAIR = Math.max(
+  1,
+  Number(args.series ?? args['rounds-per-map'] ?? args.rounds ?? 1)
+);
+const SINGLE_DRAFT = Boolean(args['single-draft']);
 const MAX_SEC = Number(args.max ?? 90);
 const SAVE_REPLAYS = Boolean(args['save-replays']);
+const VERBOSE = Boolean(args.verbose);
 const BASE_SEED =
   args.seed !== undefined ? Number(args.seed) >>> 0 : (Date.now() ^ 0x12345678) >>> 0;
 
@@ -86,49 +97,80 @@ try {
   const breedStats = new Map();
   const matches = [];
   let gameIdx = 0;
+  let draftIdx = 0;
+
+  const totalPairs = (entryIds.length * (entryIds.length - 1)) / 2;
+  const gamesPerSeries = (SINGLE_DRAFT ? 1 : 2) * maps.length * 2;
+  const plannedGames = totalPairs * SERIES_PER_PAIR * gamesPerSeries;
 
   console.log(
-    `Starting 3v3 AI League | Entries: ${entryIds.join(', ')} | Maps: ${maps.join(', ')} | Rounds/map: ${ROUNDS_PER_MAP} | Mirror: ${MIRROR}`
+    `Starting 3v3 AI League (${SINGLE_DRAFT ? 'Single-Draft' : 'Plan-A Paired'} Series)` +
+      ` | Entries(${entryIds.length}): ${entryIds.join(', ')}` +
+      ` | Maps(${maps.length}): ${maps.join(', ')}` +
+      ` | Series/pair: ${SERIES_PER_PAIR} (${SERIES_PER_PAIR * gamesPerSeries}g/pair, ${plannedGames} total games)`
   );
 
+  let pairNum = 0;
   for (let i = 0; i < entryIds.length; i++) {
     for (let j = i + 1; j < entryIds.length; j++) {
+      pairNum++;
       const aId = entryIds[i];
       const bId = entryIds[j];
+      const facA = factories.get(aId);
+      const facB = factories.get(bId);
+      let pairWinsA = 0;
+      let pairWinsB = 0;
+      let pairDraws = 0;
 
-      for (const mapId of maps) {
-        for (let r = 0; r < ROUNDS_PER_MAP; r++) {
-          const seed = (BASE_SEED + gameIdx * 104729 + r * 997) >>> 0;
-          const sides = MIRROR ? [false, true] : [false];
-
-          for (const swapped of sides) {
-            const redId = swapped ? bId : aId;
-            const blueId = swapped ? aId : bId;
-            const { summary, replay } = tournament.runTournamentMatch(
-              factories.get(redId)(),
-              factories.get(blueId)(),
-              {
-                mapId,
+      for (let s = 0; s < SERIES_PER_PAIR; s++) {
+        const seriesSeed = (BASE_SEED + pairNum * 1000003 + s * 104729) >>> 0;
+        const subSeriesList = SINGLE_DRAFT
+          ? [
+              tournament.runTournamentSeries(facA, facB, {
                 mapPool: maps,
-                seed,
+                seed: seriesSeed,
                 maxSeconds: MAX_SEC,
-                firstPickTeam: swapped ? 1 : undefined,
+                swapSides: true,
                 recordReplay: SAVE_REPLAYS,
-              }
-            );
+              }),
+            ]
+          : tournament.runPairedTournamentSeries(facA, facB, {
+              mapPool: maps,
+              seed: seriesSeed,
+              maxSeconds: MAX_SEC,
+              swapSides: true,
+              recordReplay: SAVE_REPLAYS,
+            }).series;
+
+        let seriesWinsA = 0;
+        let seriesWinsB = 0;
+
+        for (let subIdx = 0; subIdx < subSeriesList.length; subIdx++) {
+          const sub = subSeriesList[subIdx];
+          draftIdx++;
+          seriesWinsA += sub.wins[0];
+          seriesWinsB += sub.wins[1];
+          pairWinsA += sub.wins[0];
+          pairWinsB += sub.wins[1];
+          pairDraws += sub.draws;
+
+          for (const g of sub.games) {
             gameIdx++;
+            const summary = g.summary;
+            const redId = summary.teams[0].agentId;
+            const blueId = summary.teams[1].agentId;
 
             let replayFile = null;
-            if (SAVE_REPLAYS && replay) {
-              replayFile = saveReplayFile(replay).filename;
+            if (SAVE_REPLAYS && g.replay) {
+              replayFile = saveReplayFile(g.replay).filename;
             }
 
             const redSt = standings.get(redId);
             const blueSt = standings.get(blueId);
             redSt.played++;
             blueSt.played++;
-            redSt.byMap[mapId].played++;
-            blueSt.byMap[mapId].played++;
+            redSt.byMap[g.mapId].played++;
+            blueSt.byMap[g.mapId].played++;
             redSt.hpLeftSum += summary.teams[0].remainingHpFraction;
             blueSt.hpLeftSum += summary.teams[1].remainingHpFraction;
             redSt.damageDealtSum += summary.teams[0].totalDamageDealt;
@@ -139,12 +181,12 @@ try {
             if (summary.winnerTeam === 0) {
               redSt.wins++;
               redSt.points += 3;
-              redSt.byMap[mapId].wins++;
+              redSt.byMap[g.mapId].wins++;
               blueSt.losses++;
             } else if (summary.winnerTeam === 1) {
               blueSt.wins++;
               blueSt.points += 3;
-              blueSt.byMap[mapId].wins++;
+              blueSt.byMap[g.mapId].wins++;
               redSt.losses++;
             } else {
               redSt.draws++;
@@ -153,7 +195,6 @@ try {
               blueSt.points += 1;
             }
 
-            // Track breed pick & win rates
             for (const teamIdx of [0, 1]) {
               for (const breed of summary.draft.teamBreeds[teamIdx]) {
                 const bs = breedStats.get(breed) ?? { picks: 0, wins: 0 };
@@ -165,9 +206,12 @@ try {
 
             matches.push({
               game: gameIdx,
-              mapId,
-              seed,
-              swapped,
+              pair: pairNum,
+              seriesIndex: s + 1,
+              draftId: draftIdx,
+              mapId: g.mapId,
+              seed: summary.seed,
+              swapped: g.swapped,
               redId,
               blueId,
               winnerAgentId: summary.winnerAgentId,
@@ -176,13 +220,22 @@ try {
               bannedBreeds: summary.draft.bannedBreeds,
               teamBreeds: summary.draft.teamBreeds,
               replayFile,
+              summary,
             });
 
-            const wTag = summary.winnerAgentId ?? 'DRAW';
-            console.log(
-              `  [${String(gameIdx).padStart(2)}] ${mapId.padEnd(11)} ${redId} (${summary.draft.teamBreeds[0].join('/')}) vs ${blueId} (${summary.draft.teamBreeds[1].join('/')}) -> ${wTag} (${summary.durationSec.toFixed(1)}s, ${summary.reason})`
-            );
+            if (VERBOSE) {
+              const wTag = summary.winnerAgentId ?? 'DRAW';
+              console.log(
+                `    [${String(gameIdx).padStart(4)}] ${g.mapId.padEnd(13)} ${redId} (${summary.draft.teamBreeds[0].join('/')}) vs ${blueId} (${summary.draft.teamBreeds[1].join('/')}) -> ${wTag} (${summary.durationSec.toFixed(1)}s, ${summary.reason})`
+              );
+            }
           }
+        }
+
+        if (SERIES_PER_PAIR <= 3 || (s + 1) % 2 === 0 || s + 1 === SERIES_PER_PAIR) {
+          console.log(
+            `  [Pair ${pairNum}/${totalPairs} | Series ${s + 1}/${SERIES_PER_PAIR}] ${aId} vs ${bId}: +${seriesWinsA}-${seriesWinsB} (cum ${pairWinsA}-${pairWinsB}${pairDraws ? `-${pairDraws}D` : ''} | ${gameIdx}/${plannedGames}g)`
+          );
         }
       }
     }
@@ -193,16 +246,17 @@ try {
   );
 
   console.log('\n==================== LEAGUE STANDINGS ====================');
-  const header = `${'Rank'.padEnd(5)} ${'Entry'.padEnd(20)} ${'Pts'.padStart(4)} ${'W-L-D'.padStart(9)} ${'Win%'.padStart(6)} ${'AvgHP'.padStart(6)} ${maps.map((m) => m.slice(0, 10).padStart(11)).join('')}`;
+  const header = `${'Rank'.padEnd(5)} ${'Entry'.padEnd(20)} ${'Pts'.padStart(5)} ${'W-L-D'.padStart(11)} ${'Win%'.padStart(6)} ${'AvgHP'.padStart(6)} ${maps.map((m) => m.slice(0, 10).padStart(11)).join('')}`;
   console.log(header);
   console.log('-'.repeat(header.length));
 
   const mdLines = [
     `# Kitty Brawl 3v3 AI League Results`,
     ``,
-    `- Maps: ${maps.join(', ')}`,
-    `- Games Played: ${gameIdx}`,
-    `- Draft: 3 Random Bans + Snake Draft (A-B-B-A-A-B)`,
+    `- Format: ${SINGLE_DRAFT ? 'Single-Draft' : 'Plan-A Paired'} Fixed-Lineup Multi-Map Series (${SERIES_PER_PAIR} series/pair, ${SERIES_PER_PAIR * gamesPerSeries} games/pair)`,
+    `- Maps (${maps.length}): ${maps.join(', ')}`,
+    `- Games Played: ${gameIdx} (${draftIdx} drafts)`,
+    `- Draft: 3 Random Bans + Snake Draft (A-B-B-A-A-B), then fixed 3v3 lineups play all ${maps.length} maps x Red/Blue swapped`,
     ``,
     `| Rank | Entry | Pts | W-L-D | Win% | Avg HP | ${maps.join(' | ')} |`,
     `|---:|---|---:|---:|---:|---:|${maps.map(() => '---:').join('|')}|`,
@@ -217,7 +271,7 @@ try {
       return bm.played > 0 ? `${bm.wins}/${bm.played}` : '-';
     });
     console.log(
-      `${String(idx + 1).padEnd(5)} ${s.id.padEnd(20)} ${String(s.points).padStart(4)} ${wld.padStart(9)} ${winPct.padStart(6)} ${avgHp.padStart(6)} ${mapCells.map((c) => c.padStart(11)).join('')}`
+      `${String(idx + 1).padEnd(5)} ${s.id.padEnd(20)} ${String(s.points).padStart(5)} ${wld.padStart(11)} ${winPct.padStart(6)} ${avgHp.padStart(6)} ${mapCells.map((c) => c.padStart(11)).join('')}`
     );
     mdLines.push(
       `| ${idx + 1} | \`${s.id}\` | ${s.points} | ${wld} | ${winPct} | ${avgHp} | ${mapCells.join(' | ')} |`
@@ -226,11 +280,11 @@ try {
 
   // Breed meta summary
   const breedsRanked = [...breedStats.entries()].sort((a, b) => b[1].picks - a[1].picks);
-  console.log('\n--- Breed Pick & Win Rates ---');
-  mdLines.push('', '## Breed Pick & Win Rates', '', '| Breed | Picks | Wins | Win% |', '|---|---:|---:|---:|');
+  console.log('\n--- Breed Pick & Win Rates (by game appearances) ---');
+  mdLines.push('', '## Breed Pick & Win Rates', '', '| Breed | Games | Wins | Win% |', '|---|---:|---:|---:|');
   for (const [breed, st] of breedsRanked) {
     const wp = st.picks > 0 ? ((100 * st.wins) / st.picks).toFixed(0) + '%' : '0%';
-    console.log(`  ${breed.padEnd(8)} picks=${String(st.picks).padStart(3)}  wins=${String(st.wins).padStart(3)}  (${wp})`);
+    console.log(`  ${breed.padEnd(8)} games=${String(st.picks).padStart(4)}  wins=${String(st.wins).padStart(4)}  (${wp})`);
     mdLines.push(`| ${breed} | ${st.picks} | ${st.wins} | ${wp} |`);
   }
 
@@ -240,11 +294,25 @@ try {
   const mdPath = path.join(RESULTS_DIR, `${stamp}_league.md`);
   fs.writeFileSync(
     jsonPath,
-    JSON.stringify({ createdAt: new Date().toISOString(), maps, entries: entryIds, ranked, matches }, null, 2),
+    JSON.stringify(
+      {
+        createdAt: new Date().toISOString(),
+        format: SINGLE_DRAFT ? 'single-draft-series' : 'plan-a-paired-series',
+        seriesPerPair: SERIES_PER_PAIR,
+        maps,
+        entries: entryIds,
+        ranked,
+        matches,
+      },
+      null,
+      2
+    ),
     'utf8'
   );
   fs.writeFileSync(mdPath, mdLines.join('\n') + '\n', 'utf8');
-  console.log(`\nSaved league reports:\n  - tournament/results/${path.basename(mdPath)}\n  - tournament/results/${path.basename(jsonPath)}`);
+  console.log(
+    `\nSaved league reports:\n  - tournament/results/${path.basename(mdPath)}\n  - tournament/results/${path.basename(jsonPath)}`
+  );
 } finally {
   await server.close();
 }

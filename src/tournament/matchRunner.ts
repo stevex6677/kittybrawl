@@ -28,8 +28,13 @@ import {
   type MatchEndReason,
   type MatchOptions,
   type MatchSummary,
+  type PairedSeriesResult,
   type ReplayFile,
+  type SeriesGameEntry,
+  type SeriesOptions,
+  type SeriesResult,
   type TeamAgent,
+  type TeamAgentFactory,
   type TeamMatchStats,
 } from './types';
 
@@ -69,36 +74,44 @@ function isInternalEngineAgent(agent: TeamAgent): agent is InternalEngineAgent {
   return (agent as Partial<InternalEngineAgent>).__internalEngineAdapter === true;
 }
 
+/** Swaps team indices 0 <-> 1 in a DraftRecord when the same drafted lineups swap Red/Blue sides. */
+export function swapDraftTeams(draft: DraftRecord): DraftRecord {
+  return {
+    banCount: draft.banCount,
+    bannedBreeds: [...draft.bannedBreeds],
+    firstPickTeam: draft.firstPickTeam === 0 ? 1 : 0,
+    pickOrder: draft.pickOrder.map((t) => (t === 0 ? 1 : 0)),
+    steps: draft.steps.map((s) => ({ ...s, team: s.team === 0 ? 1 : 0 })),
+    teamBreeds: [[...draft.teamBreeds[1]], [...draft.teamBreeds[0]]],
+  };
+}
+
 /**
- * Runs a complete deterministic 3v3 tournament match:
- *   1. Pick map (random from pool or explicit)
- *   2. Randomly ban 3 breeds from the 10-cat roster
- *   3. Coin-flip first pick -> Snake Draft (A-B-B-A-A-B) until 3v3 (6 unique cats)
- *   4. Simulate at fixed 60 Hz with seeded RNG, isolated observations, and replay recording
+ * Runs the 3-ban + 6-pick Snake Draft phase for either a single map or a full multi-map series.
  */
-export function runTournamentMatch(
+export function runTournamentDraft(
   team0Agent: TeamAgent,
   team1Agent: TeamAgent,
-  options: MatchOptions = {}
-): RunMatchResult {
-  const seed = (options.seed ?? ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0)) >>> 0;
-  const draftRng = createSeededRng(deriveSeed(seed, 'draft'));
-  const simSeed = deriveSeed(seed, 'sim');
-
-  const mapPool = options.mapPool && options.mapPool.length > 0 ? options.mapPool : DEFAULT_TOURNAMENT_MAPS;
-  const arenaSize = options.arenaSize ?? DEFAULT_ARENA_SIZE;
-  const maxSeconds = options.maxSeconds ?? DEFAULT_MAX_MATCH_SECONDS;
+  options: {
+    mapId: string;
+    mapPool: readonly string[];
+    arenaSize: 'small' | 'large';
+    seed: number;
+    banCount?: number;
+    firstPickTeam?: TeamId;
+  }
+): { draft: DraftRecord; violations: string[] } {
+  const draftRng = createSeededRng(deriveSeed(options.seed, 'draft'));
   const banCount = Math.max(0, Math.min(4, options.banCount ?? DEFAULT_BAN_COUNT));
-  const recordReplay = options.recordReplay ?? true;
-  const maxConsecutiveFaults = options.maxConsecutiveFaults ?? 60;
-  const tickTimeLimitMs = options.tickTimeLimitMs ?? 50;
+  const pool = options.mapPool.length > 0 ? [...options.mapPool] : [...DEFAULT_TOURNAMENT_MAPS];
 
-  const mapId =
-    options.mapId && options.mapId !== 'random'
-      ? options.mapId
-      : mapPool[Math.floor(draftRng() * mapPool.length)] ?? DEFAULT_TOURNAMENT_MAPS[0];
+  const arenas: Record<string, Readonly<ArenaMap>> = {};
+  for (const m of pool) {
+    arenas[m] = cloneArenaSnapshot(resolveArenaMap(m, options.arenaSize));
+  }
+  const primaryArena =
+    arenas[options.mapId] ?? arenas[pool[0]] ?? cloneArenaSnapshot(resolveArenaMap(DEFAULT_TOURNAMENT_MAPS[0], options.arenaSize));
 
-  const draftArena = cloneArenaSnapshot(resolveArenaMap(mapId, arenaSize));
   const violations: string[] = [];
 
   // 1. Randomly ban `banCount` breeds
@@ -106,7 +119,7 @@ export function runTournamentMatch(
   const bannedBreeds = shuffledBreeds.slice(0, banCount);
   const available: CatBreed[] = ALL_BREEDS.filter((b) => !bannedBreeds.includes(b));
 
-  // 2. Coin-flip first pick team & expand Snake Draft order A-B-B-A-A-B
+  // 2. Coin-flip (or explicit) first pick team & expand Snake Draft order A-B-B-A-A-B
   const firstPickTeam: TeamId =
     options.firstPickTeam !== undefined ? options.firstPickTeam : draftRng() < 0.5 ? 0 : 1;
   const secondPickTeam: TeamId = firstPickTeam === 0 ? 1 : 0;
@@ -121,9 +134,11 @@ export function runTournamentMatch(
     const enemyTeam: TeamId = team === 0 ? 1 : 0;
     const agent = agents[team];
     const state: DraftState = {
-      mapId,
-      arenaSize,
-      arena: draftArena,
+      mapId: options.mapId,
+      mapPool: [...pool],
+      arenaSize: options.arenaSize,
+      arena: primaryArena,
+      arenas,
       myTeam: team,
       firstPickTeam,
       bannedBreeds: [...bannedBreeds],
@@ -183,14 +198,71 @@ export function runTournamentMatch(
     });
   }
 
-  const draftRecord: DraftRecord = {
-    banCount,
-    bannedBreeds,
-    firstPickTeam,
-    pickOrder,
-    steps: draftSteps,
-    teamBreeds: [[...teamBreeds[0]], [...teamBreeds[1]]],
+  return {
+    draft: {
+      banCount,
+      bannedBreeds,
+      firstPickTeam,
+      pickOrder,
+      steps: draftSteps,
+      teamBreeds: [[...teamBreeds[0]], [...teamBreeds[1]]],
+    },
+    violations,
   };
+}
+
+/**
+ * Runs a complete deterministic 3v3 tournament match:
+ *   1. Pick map (random from pool or explicit)
+ *   2. Randomly ban 3 breeds from the 10-cat roster
+ *   3. Coin-flip first pick -> Snake Draft (A-B-B-A-A-B) until 3v3 (6 unique cats)
+ *   4. Simulate at fixed 60 Hz with seeded RNG, isolated observations, and replay recording
+ */
+export function runTournamentMatch(
+  team0Agent: TeamAgent,
+  team1Agent: TeamAgent,
+  options: MatchOptions = {}
+): RunMatchResult {
+  const seed = (options.seed ?? ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0)) >>> 0;
+  const draftRng = createSeededRng(deriveSeed(seed, 'draft'));
+  const simSeed = deriveSeed(seed, 'sim');
+
+  const mapPool = options.mapPool && options.mapPool.length > 0 ? options.mapPool : DEFAULT_TOURNAMENT_MAPS;
+  const arenaSize = options.arenaSize ?? DEFAULT_ARENA_SIZE;
+  const maxSeconds = options.maxSeconds ?? DEFAULT_MAX_MATCH_SECONDS;
+  const banCount = Math.max(0, Math.min(4, options.banCount ?? DEFAULT_BAN_COUNT));
+  const recordReplay = options.recordReplay ?? true;
+  const maxConsecutiveFaults = options.maxConsecutiveFaults ?? 60;
+  const tickTimeLimitMs = options.tickTimeLimitMs ?? 50;
+
+  const mapId =
+    options.mapId && options.mapId !== 'random'
+      ? options.mapId
+      : mapPool[Math.floor(draftRng() * mapPool.length)] ?? DEFAULT_TOURNAMENT_MAPS[0];
+
+  const agents: [TeamAgent, TeamAgent] = [team0Agent, team1Agent];
+  let draftRecord: DraftRecord;
+  const violations: string[] = [];
+
+  if (options.fixedDraft) {
+    draftRecord = structuredClone(options.fixedDraft);
+  } else {
+    const drafted = runTournamentDraft(team0Agent, team1Agent, {
+      mapId,
+      mapPool: [mapId],
+      arenaSize,
+      seed,
+      banCount,
+      firstPickTeam: options.firstPickTeam,
+    });
+    draftRecord = drafted.draft;
+    violations.push(...drafted.violations);
+  }
+
+  const teamBreeds: [CatBreed[], CatBreed[]] = [
+    [...draftRecord.teamBreeds[0]],
+    [...draftRecord.teamBreeds[1]],
+  ];
 
   // 3. Configure deterministic GameEngine
   const config: GameConfig = { ...DEFAULT_CONFIG, ...(options.configOverrides ?? {}) };
@@ -552,4 +624,134 @@ export function runTournamentMatch(
     : null;
 
   return { summary, replay };
+}
+
+/**
+ * Runs a single fixed-draft multi-map series:
+ *   1. Run ONE 3-ban + 6-pick Snake Draft for the entire `mapPool`.
+ *   2. Play every map in `mapPool` with those exact fixed lineups, swapping Red/Blue on each map
+ *      (when `swapSides` is true, 6 maps x 2 sides = 12 games per draft).
+ */
+export function runTournamentSeries(
+  entryAFactory: TeamAgentFactory,
+  entryBFactory: TeamAgentFactory,
+  options: SeriesOptions = {}
+): SeriesResult {
+  const seed = (options.seed ?? ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0)) >>> 0;
+  const mapPool =
+    options.mapPool && options.mapPool.length > 0 ? [...options.mapPool] : [...DEFAULT_TOURNAMENT_MAPS];
+  const arenaSize = options.arenaSize ?? DEFAULT_ARENA_SIZE;
+  const swapSides = options.swapSides ?? true;
+  const firstPickEntry: 0 | 1 =
+    options.firstPickEntry !== undefined
+      ? options.firstPickEntry
+      : createSeededRng(deriveSeed(seed, 'first'))() < 0.5
+        ? 0
+        : 1;
+
+  const draftAgentA = entryAFactory();
+  const draftAgentB = entryBFactory();
+  const { draft, violations: draftViolations } = runTournamentDraft(draftAgentA, draftAgentB, {
+    mapId: mapPool.length === 1 ? mapPool[0] : 'series',
+    mapPool,
+    arenaSize,
+    seed,
+    banCount: options.banCount,
+    firstPickTeam: firstPickEntry,
+  });
+
+  const swappedDraft = swapDraftTeams(draft);
+  const games: SeriesGameEntry[] = [];
+  const wins: [number, number] = [0, 0];
+  let draws = 0;
+
+  for (const mapId of mapPool) {
+    const mapSeed = deriveSeed(seed, `map:${mapId}`);
+    const sides = swapSides ? [false, true] : [false];
+
+    for (const swapped of sides) {
+      const redEntry: 0 | 1 = swapped ? 1 : 0;
+      const blueEntry: 0 | 1 = swapped ? 0 : 1;
+      const redAgent = (swapped ? entryBFactory : entryAFactory)();
+      const blueAgent = (swapped ? entryAFactory : entryBFactory)();
+
+      const { summary, replay } = runTournamentMatch(redAgent, blueAgent, {
+        mapId,
+        mapPool,
+        arenaSize,
+        seed: mapSeed,
+        maxSeconds: options.maxSeconds,
+        fixedDraft: swapped ? swappedDraft : draft,
+        recordReplay: options.recordReplay ?? false,
+        configOverrides: options.configOverrides,
+        maxConsecutiveFaults: options.maxConsecutiveFaults,
+        tickTimeLimitMs: options.tickTimeLimitMs,
+      });
+
+      if (draftViolations.length > 0 && games.length === 0) {
+        summary.violations.unshift(...draftViolations);
+      }
+
+      if (summary.winnerTeam === 0) {
+        wins[redEntry]++;
+      } else if (summary.winnerTeam === 1) {
+        wins[blueEntry]++;
+      } else {
+        draws++;
+      }
+
+      games.push({
+        mapId,
+        swapped,
+        redEntry,
+        blueEntry,
+        summary,
+        replay,
+      });
+    }
+  }
+
+  return {
+    seed,
+    mapPool,
+    firstPickEntry,
+    draft,
+    entryBreeds: [[...draft.teamBreeds[0]], [...draft.teamBreeds[1]]],
+    games,
+    wins,
+    draws,
+  };
+}
+
+/**
+ * Plan A paired series:
+ *   - Sub-series 1: Entry A picks first (new 3 bans) -> plays all 6 maps x Red/Blue swapped (12 games)
+ *   - Sub-series 2: Entry B picks first (new 3 bans) -> plays all 6 maps x Red/Blue swapped (12 games)
+ * Total: 24 games with complete symmetry across maps, Red/Blue sides, and first-pick advantage.
+ */
+export function runPairedTournamentSeries(
+  entryAFactory: TeamAgentFactory,
+  entryBFactory: TeamAgentFactory,
+  options: Omit<SeriesOptions, 'firstPickEntry'> = {}
+): PairedSeriesResult {
+  const seed = (options.seed ?? ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0)) >>> 0;
+  const s0 = runTournamentSeries(entryAFactory, entryBFactory, {
+    ...options,
+    seed: deriveSeed(seed, 'pair:0'),
+    firstPickEntry: 0,
+  });
+  const s1 = runTournamentSeries(entryAFactory, entryBFactory, {
+    ...options,
+    seed: deriveSeed(seed, 'pair:1'),
+    firstPickEntry: 1,
+  });
+
+  return {
+    seed,
+    mapPool: [...s0.mapPool],
+    series: [s0, s1],
+    wins: [s0.wins[0] + s1.wins[0], s0.wins[1] + s1.wins[1]],
+    draws: s0.draws + s1.draws,
+    totalGames: s0.games.length + s1.games.length,
+  };
 }

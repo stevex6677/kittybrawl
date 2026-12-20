@@ -2,7 +2,7 @@ import {
   dirTo,
   dist,
   findArenaPath,
-  hasClearCombatLOS,
+  hasClearProjectileLOS,
   shouldJumpAlongDirection,
   SKILL_METER_MAX,
   type CatBreed,
@@ -20,12 +20,16 @@ import {
  *
  * Copy this folder to `tournament/entries/<your-bot-id>/index.ts`, customize `id` and `name`,
  * and run:
- *   npm run tournament:match -- --a <your-bot-id> --b sdk-tactician --map random --save-replay
+ *   npm run tournament:match -- --a <your-bot-id> --b builtin-difficult --series 1 --no-replay
  */
 export default function createAgent(): TeamAgent {
   const MAP_PREFS: Record<string, readonly CatBreed[]> = {
+    series: ['didi', 'pico', 'coco', 'hana', 'mocha', 'maodie', 'milky', 'momo', 'maki', 'yolo'],
     courtyard: ['didi', 'pico', 'mocha', 'maodie', 'milky', 'maki', 'coco', 'hana', 'momo', 'yolo'],
-    playground: ['hana', 'didi', 'milky', 'pico', 'momo', 'maodie', 'yolo', 'coco', 'mocha', 'maki'],
+    bedroom: ['coco', 'maodie', 'didi', 'pico', 'mocha', 'momo', 'milky', 'hana', 'maki', 'yolo'],
+    kitchen: ['didi', 'coco', 'pico', 'maodie', 'mocha', 'hana', 'milky', 'maki', 'momo', 'yolo'],
+    bathroom: ['didi', 'hana', 'pico', 'milky', 'momo', 'maodie', 'coco', 'mocha', 'maki', 'yolo'],
+    'snow-backyard': ['didi', 'pico', 'hana', 'milky', 'mocha', 'momo', 'maodie', 'coco', 'maki', 'yolo'],
     treehouse: ['didi', 'hana', 'pico', 'mocha', 'milky', 'momo', 'maodie', 'coco', 'maki', 'yolo'],
   };
 
@@ -86,7 +90,7 @@ export default function createAgent(): TeamAgent {
           cat.springs > 0 &&
           cat.dartCooldownTimer <= 0 &&
           d < obs.config.dartRange * 0.9 &&
-          hasClearCombatLOS(obs.arena, cat.pos, focusTarget.pos)
+          hasClearProjectileLOS(obs.arena, cat.pos, focusTarget.pos, cat.z, focusTarget.z)
         ) {
           frame.dartPressed = true;
         }

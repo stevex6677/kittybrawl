@@ -53,8 +53,15 @@ export const ALL_BREEDS: readonly CatBreed[] = [
   'momo',
 ] as const;
 
-/** Default 3-map tournament pool (Courtyard / Living Room, Purr Playground, Treehouse Park). */
-export const DEFAULT_TOURNAMENT_MAPS = ['courtyard', 'playground', 'treehouse'] as const;
+/** Default 6-map tournament pool (Living Room, Bedroom, Kitchen, Bathroom, Snowy Backyard, Treehouse Park). */
+export const DEFAULT_TOURNAMENT_MAPS = [
+  'courtyard',
+  'bedroom',
+  'kitchen',
+  'bathroom',
+  'snow-backyard',
+  'treehouse',
+] as const;
 export type TournamentMapId = (typeof DEFAULT_TOURNAMENT_MAPS)[number] | string;
 
 /** Fixed simulation step rate (60 Hz). */
@@ -90,9 +97,18 @@ export interface DraftStepRecord {
 }
 
 export interface DraftState {
+  /**
+   * `'series'` when drafting a single fixed lineup for the entire `mapPool`,
+   * or a specific map ID when drafting for a single-map match.
+   */
   readonly mapId: string;
+  /** All map IDs that this drafted lineup will play (all 6 maps in series mode, or `[mapId]` in single-map mode). */
+  readonly mapPool: readonly string[];
   readonly arenaSize: ArenaSize;
+  /** Primary arena snapshot (first map in `mapPool` during series draft, or the single map). */
   readonly arena: Readonly<ArenaMap>;
+  /** Read-only ArenaMap snapshots for every map in `mapPool`, keyed by map ID. */
+  readonly arenas: Readonly<Record<string, Readonly<ArenaMap>>>;
   readonly myTeam: TeamId;
   readonly firstPickTeam: TeamId;
   readonly bannedBreeds: readonly CatBreed[];
@@ -109,6 +125,39 @@ export interface DraftState {
 export interface DraftPickResult {
   breed: CatBreed;
   reason?: string;
+}
+
+/** Public, read-only Bubble Bathroom per-cat wetness & traction state. */
+export interface ObservedBathState {
+  /** Current wetness droplet stacks (0..3). */
+  readonly wet: number;
+  /** Seconds remaining before the current droplet dries on its own. */
+  readonly remaining: number;
+  /** Fractional progress [0..1] toward refilling the next water shot at a refill ring. */
+  readonly refill: number;
+  /** Fractional progress [0..1] toward shedding a droplet under a hair dryer. */
+  readonly drying: number;
+  readonly sliding: boolean;
+  readonly coasting: boolean;
+  readonly nearDryer: boolean;
+  readonly fluff: number;
+  readonly recoil: number;
+}
+
+/** Public, read-only Snowy Backyard per-cat cold exposure & snowball crafting state. */
+export interface ObservedSnowBackyardState {
+  /** True when paws are standing on ground snow (cold exposure + can pack snowballs). */
+  readonly onSnow: boolean;
+  /** True when inside the outdoor BBQ grill's warm heat circle. */
+  readonly nearGrill: boolean;
+  /** Continuous seconds spent on ground snow without warmth protection. */
+  readonly coldExposure: number;
+  /** True once coldExposure >= SNOW_BACKYARD.graceTime and cold HP drain is active. */
+  readonly chilled: boolean;
+  /** True while actively holding Spring (neutral stick) on snow to pack snowballs. */
+  readonly packing: boolean;
+  /** 0..1 progress toward crafting the next snowball. */
+  readonly packProgress: number;
 }
 
 /**
@@ -155,6 +204,7 @@ export interface ObservedCat {
   readonly megaShotCharges: number;
   readonly megaShotMax: number;
   readonly isEating: boolean;
+  readonly eatingCan: boolean;
   readonly isHealing: boolean;
   readonly healTargetId: PlayerId | null;
   readonly reviveTargetId: PlayerId | null;
@@ -183,6 +233,8 @@ export interface ObservedCat {
     readonly foodAmount: number;
     readonly state: KitchenItem['state'];
   } | null;
+  readonly bath?: ObservedBathState;
+  readonly snowBackyard?: ObservedSnowBackyardState;
   readonly treehouse?: Readonly<PlayerTreehouseState>;
 }
 
@@ -203,6 +255,7 @@ export interface TeamObservation {
   readonly darts: readonly Readonly<DartProjectile>[];
   readonly bombs: readonly Readonly<BombEntity>[];
   readonly treats: readonly Readonly<TreatStickEntity>[];
+  /** Live automatic feeder state (use `feeder.pos`/`feeder.bowlPos` rather than `arena.feeder.pos` on maps with `mirrorPos`). */
   readonly feeder: Readonly<AutomaticFeederEntity> | null;
   readonly boxes: readonly Readonly<BreakableBoxEntity>[];
   readonly pushableProps: readonly Readonly<PushablePropEntity>[];
@@ -366,6 +419,11 @@ export interface MatchOptions {
   banCount?: number;
   /** Optional explicit first-pick team (otherwise chosen deterministically from seed). */
   firstPickTeam?: TeamId;
+  /**
+   * Optional pre-completed DraftRecord (used by series matches where one draft
+   * is played across all maps and Red/Blue swaps without re-drafting).
+   */
+  fixedDraft?: DraftRecord;
   /** Record full replay frames (default true). */
   recordReplay?: boolean;
   /** Optional GameConfig overrides. */
@@ -374,4 +432,52 @@ export interface MatchOptions {
   maxConsecutiveFaults?: number;
   /** Soft single-tick budget in ms (logged as warning if exceeded, default 50ms). */
   tickTimeLimitMs?: number;
+}
+
+export interface SeriesOptions {
+  mapPool?: readonly string[];
+  arenaSize?: ArenaSize;
+  seed?: number;
+  maxSeconds?: number;
+  banCount?: number;
+  /** Which entry (0 = Entry A, 1 = Entry B) gets first pick in this draft. */
+  firstPickEntry?: 0 | 1;
+  /** Play both Red and Blue sides on every map with the same drafted lineup (default true -> 12 games for 6 maps). */
+  swapSides?: boolean;
+  /** Record full replay frames for every game in the series (default false). */
+  recordReplay?: boolean;
+  /** Optional GameConfig overrides. */
+  configOverrides?: Partial<GameConfig>;
+  maxConsecutiveFaults?: number;
+  tickTimeLimitMs?: number;
+}
+
+export interface SeriesGameEntry {
+  mapId: string;
+  swapped: boolean;
+  redEntry: 0 | 1;
+  blueEntry: 0 | 1;
+  summary: MatchSummary;
+  replay: ReplayFile | null;
+}
+
+export interface SeriesResult {
+  seed: number;
+  mapPool: string[];
+  firstPickEntry: 0 | 1;
+  draft: DraftRecord;
+  entryBreeds: [CatBreed[], CatBreed[]];
+  games: SeriesGameEntry[];
+  wins: [number, number];
+  draws: number;
+}
+
+export interface PairedSeriesResult {
+  seed: number;
+  mapPool: string[];
+  /** [Entry A first-pick series (12 games), Entry B first-pick series (12 games)] */
+  series: [SeriesResult, SeriesResult];
+  wins: [number, number];
+  draws: number;
+  totalGames: number;
 }
