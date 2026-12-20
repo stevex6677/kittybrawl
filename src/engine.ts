@@ -189,6 +189,22 @@ export type HitCause =
   | 'laser-crash'
   | 'shadow-clone';
 
+// Only direct strikes carry contact data. Thrown pillows share a damage cause with swings.
+interface MeleeContact {
+  nx: number;
+  ny: number;
+  claw: boolean;
+}
+
+/** Contact at damage time, before knockback separates the cats. */
+export interface MeleeImpact extends MeleeContact {
+  attackerId: PlayerId;
+  breed: CatBreed;
+  pos: Vec2;
+  z: number;
+  time: number;
+}
+
 export interface SoundHooks {
   onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
   onBrake?: (ev: SoundEvent) => void;
@@ -760,6 +776,7 @@ export class GameEngine {
   public shieldBlockEvents: ShieldBlockEvent[] = [];
   public foodNoticeEvents: FoodNoticeEvent[] = [];
   public slashes: SlashEffect[] = [];
+  public meleeImpacts: MeleeImpact[] = [];
   public clashes: ClashEffect[] = [];
   public explosions: ExplosionEffect[] = [];
   public particles: Particle[] = [];
@@ -1658,6 +1675,7 @@ export class GameEngine {
     this.shieldBlockEvents = [];
     this.foodNoticeEvents = [];
     this.slashes = [];
+    this.meleeImpacts = [];
     this.clashes = [];
     this.explosions = [];
     this.particles = [];
@@ -6951,6 +6969,19 @@ export class GameEngine {
     }
   }
 
+  private recordMeleeImpact(attacker: PlayerState, target: PlayerState, contact: MeleeContact): void {
+    const { nx, ny } = contact;
+    const offset = target.radius * 0.65;
+    this.meleeImpacts.push({
+      attackerId: attacker.id,
+      breed: target.breed,
+      pos: { x: target.pos.x - nx * offset, y: target.pos.y - ny * offset },
+      z: target.z + target.radius * 1.3,
+      ...contact,
+      time: this.simTime,
+    });
+  }
+
   private applyMeleeHit(attacker: PlayerState, target: PlayerState): void {
     attacker.meleeHitDealt = true;
     if (!attacker.meleeHitTargets.includes(target.id)) {
@@ -7000,7 +7031,9 @@ export class GameEngine {
       );
     }
 
-    this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, cause, attacker);
+    this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, cause, attacker, {
+      nx: kbDirX, ny: kbDirY, claw: cause === 'melee',
+    });
 
     // Corner pushback & light attacker recoil: if the victim is backed against a wall or resists
     // knockback, push the attacker back too so face-to-face brawls always reset spacing cleanly.
@@ -7264,14 +7297,10 @@ export class GameEngine {
         const nx = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
         const ny = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
         attacker.meleeHitDealt = true;
-        this.damageShadowClone(
-          clone,
-          meleeDmg,
-          nx * kb,
-          ny * kb,
-          scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : pillow ? 'pillow' : 'melee',
-          attacker
-        );
+        const cause = scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : pillow ? 'pillow' : 'melee';
+        this.damageShadowClone(clone, meleeDmg, nx * kb, ny * kb, cause, attacker, {
+          nx, ny, claw: cause === 'melee',
+        });
         if (pillow) this.spawnFeatherBurst(clone.state.pos, clone.state.z, 10);
       }
     }
@@ -8833,11 +8862,14 @@ export class GameEngine {
     knockbackX: number,
     knockbackY: number,
     cause: HitCause,
-    _attacker?: PlayerState
+    _attacker?: PlayerState,
+    contact?: MeleeContact
   ): void {
     if (!clone.alive) return;
     const cs = clone.state;
+    const hpBefore = clone.realHp;
     clone.realHp = Math.max(0, clone.realHp - this.incomingDamage(cs, Math.max(0, damage)));
+    if (contact && _attacker && clone.realHp < hpBefore) this.recordMeleeImpact(_attacker, cs, contact);
     cs.hurtFlashTimer = 0.16;
     cs.hitstunTimer = Math.max(cs.hitstunTimer, 0.16);
     if (cs.meleePhase === 'windup') {
@@ -8860,7 +8892,8 @@ export class GameEngine {
         cause,
         clone.realHp / Math.max(1, clone.maxRealHp)
       );
-      this.spawnBurstParticles(cs.pos, cs.color, 10, 200, cs.z + 12);
+      if (contact) this.spawnBurstParticles(cs.pos, '#fff4dc', 10, 200, cs.z + 12, 0.18);
+      else this.spawnBurstParticles(cs.pos, cs.color, 10, 200, cs.z + 12);
     }
   }
 
@@ -9126,7 +9159,9 @@ export class GameEngine {
         const dmg = Math.max(0, this.config.shadowCloneDamage) * effScale;
         const kb = this.config.meleeKnockback * SHADOW_CLONES.cloneKnockbackScale;
         opp.hitstunTimer = Math.max(opp.hitstunTimer, SHADOW_CLONES.cloneHitstun);
-        this.damagePlayer(opp, dmg, kbX * kb, kbY * kb, 'shadow-clone', owner);
+        this.damagePlayer(opp, dmg, kbX * kb, kbY * kb, 'shadow-clone', owner, {
+          nx: kbX, ny: kbY, claw: true,
+        });
         this.triggerCombatHitstop(MELEE_HITSTOP_HIT * 0.65);
       }
     }
@@ -10309,7 +10344,8 @@ export class GameEngine {
     knockbackX: number,
     knockbackY: number,
     cause: HitCause,
-    _attacker?: PlayerState
+    _attacker?: PlayerState,
+    contact?: MeleeContact
   ): void {
     // Cats zipped safely inside a plush cat tunnel dodge incoming hits!
     if (target.tunnelState) return;
@@ -10366,7 +10402,9 @@ export class GameEngine {
       this.spawnBurstParticles(target.pos, '#fff3b0', 6, 170, target.z + 18);
     }
 
+    const hpBefore = target.hp;
     target.hp = Math.max(0, target.hp - this.incomingDamage(target, damage));
+    if (contact && _attacker && target.hp < hpBefore) this.recordMeleeImpact(_attacker, target, contact);
     if (_attacker && this.areEnemies(_attacker, target)) {
       this.lastHitBy[target.id] = _attacker.id;
     }
@@ -10400,7 +10438,9 @@ export class GameEngine {
       cause,
       target.hp / Math.max(1, target.maxHp)
     );
-    this.spawnBurstParticles(target.pos, target.color, 14, 230, target.z);
+    // Keep the same burst count (and replay RNG sequence), but let fur dominate melee hits.
+    if (contact) this.spawnBurstParticles(target.pos, '#fff4dc', 14, 230, target.z + 10, 0.18);
+    else this.spawnBurstParticles(target.pos, target.color, 14, 230, target.z);
   }
 
   private findNearestLivingEnemy(source: PlayerState, fromPos: Vec2 = source.pos): PlayerState | null {
@@ -12851,7 +12891,8 @@ export class GameEngine {
     color: string,
     count: number,
     maxSpeed: number,
-    z = 0
+    z = 0,
+    radiusScale = 1
   ): void {
     for (let i = 0; i < count; i++) {
       const ang = this.rand() * Math.PI * 2;
@@ -12860,7 +12901,7 @@ export class GameEngine {
         pos: { x: origin.x, y: origin.y },
         z,
         vel: { x: Math.cos(ang) * spd, y: Math.sin(ang) * spd },
-        radius: 3 + this.rand() * 4,
+        radius: (3 + this.rand() * 4) * radiusScale,
         color,
         alpha: 0.9,
         timer: 0,
@@ -12870,6 +12911,9 @@ export class GameEngine {
   }
 
   private updateVisualEffects(dt: number): void {
+    if (this.meleeImpacts.length) {
+      this.meleeImpacts = this.meleeImpacts.filter((hit) => this.simTime - hit.time < 0.25);
+    }
     for (const w of this.hissWaves) w.timer += dt;
     this.hissWaves = this.hissWaves.filter((w) => w.timer < w.duration);
     for (const w of this.slamWaves) w.timer += dt;
@@ -13207,7 +13251,9 @@ export class GameEngine {
       for (const foe of enemyCrew) {
         other.lastHitBy = p.id;
         other.lastHitTime = this.simTime;
-        this.damagePlayer(foe, kCfg.paddleBashDamage * statScale, 0, 0, 'melee', p);
+        this.damagePlayer(foe, kCfg.paddleBashDamage * statScale, 0, 0, 'melee', p, {
+          nx, ny, claw: false,
+        });
         if (foe.waterpark && foe.hp <= 0) foe.waterpark.killedBy = p.id;
       }
     }
