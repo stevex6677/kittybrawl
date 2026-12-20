@@ -28,6 +28,7 @@ export {
   getJumpableSurfaceAt,
   getElevationRangeMult,
   getElevationDamageMult,
+  getSpringUphillDamageMult,
   segmentIntersectsRect,
   circleIntersectsRect,
   evalTunnelPos,

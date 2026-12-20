@@ -158,6 +158,7 @@ export function evalTunnelZ(tunnel: CatTunnel, t: number): number {
 const ELEVATION_FULL_BONUS_Z = 160;
 const ELEVATION_RANGE_BONUS_MAX = 0.3;
 const ELEVATION_DAMAGE_BONUS_MAX = 0.2;
+const SPRING_UPHILL_DAMAGE_PENALTY_MAX = 0.5;
 
 /** 0 on the floor -> 1 at the treehouse canopy (z 160+). */
 function elevationBonusFrac(z: number): number {
@@ -182,6 +183,21 @@ export function getElevationRangeMult(z: number): number {
 /** High-ground damage bonus for shots and throws released from a perch (same ramp, capped at +20%). */
 export function getElevationDamageMult(z: number): number {
   return 1 + ELEVATION_DAMAGE_BONUS_MAX * elevationBonusFrac(z);
+}
+
+/**
+ * Low-to-high damage penalty for Toy Springs: shooting up at a higher target reduces damage
+ * proportionally to the height difference (targetZ - launchZ), capped at -50% (0.5x) at dz >= 160.
+ *   Same height / downhill (dz <= 5)  : 1.00x
+ *   Bed / Coffee Table (dz = 46)      : ~0.86x (-14%)
+ *   Dining Table / Counter (dz = 64)  :  0.80x (-20%)
+ *   Cat Tree Mid / Loft (dz = 94)     : ~0.71x (-29%)
+ *   Cat Tree Top (dz = 140)           : ~0.56x (-44%)
+ *   Treehouse Canopy / Sky (dz >= 160):  0.50x (-50%)
+ */
+export function getSpringUphillDamageMult(launchZ: number, targetZ: number): number {
+  const dz = targetZ - launchZ;
+  return 1 - SPRING_UPHILL_DAMAGE_PENALTY_MAX * elevationBonusFrac(dz);
 }
 
 /** Evaluates the unit forward tangent (from mouth A toward mouth B) at t in [0..1]. */
