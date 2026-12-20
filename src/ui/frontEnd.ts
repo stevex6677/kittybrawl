@@ -120,6 +120,7 @@ function patch(host: HTMLElement, key: string, build: () => Node[]): void {
   host.replaceChildren(...build());
 }
 
+const KITTY_SELECT_TITLE = 'Choose Your Kitty';
 const SETUP_STEPS = ['Kitty', 'Teams', 'Stage'];
 
 /** Header of the three match-setup screens: title, where you are, and that screen's tools. */
@@ -1018,7 +1019,7 @@ export class FrontEnd {
   private buildSelect(): void {
     const s = el('section', 'fe-screen fe-wall');
     s.innerHTML = `${wallHead(
-      'Choose Your Kitty',
+      KITTY_SELECT_TITLE,
       0,
       `<button type="button" class="fe-wall-btn" data-action="remove-human"></button>
           <button type="button" class="fe-wall-btn" data-action="add-human" title="Use a spare controller, WASD or arrows, then pair a phone"></button>
@@ -1113,7 +1114,7 @@ export class FrontEnd {
     go.innerHTML = ready
       ? `<b>Choose Teams</b>${hintCap(mode, 'confirm')}`
       : total === 1
-        ? 'Pick your kitty'
+        ? KITTY_SELECT_TITLE
         : `${lockedCount} of ${total} ready`;
 
     const firstDevice = input.getPlayerDeviceSummary(0);

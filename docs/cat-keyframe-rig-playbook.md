@@ -160,7 +160,7 @@ Always check the filmstrips. Use `--close` for leg close-ups. Look for:
    cp out/<slug>-anim.glb <repo>/public/models/<slug>-anim.glb
    ```
 
-   Use a **new** file name. Keep the old GLB and portrait PNG; the Choose Your Cats card stays a static PNG. Target size is ≤ 8 MB (Milky: 5.4 MB).
+   Use a **new** file name. Keep the old GLB and portrait PNG; the Choose Your Kitty card stays a static PNG. Target size is ≤ 8 MB (Milky: 5.4 MB).
 
 2. **Profile (`src/render3d/<slug>Glb.ts`):** copy `MILKY_PROFILE`'s v8 shape.
    - No `rotY` / `offsetZ` / `headRestYaw` / `stripRemoteBoneWeights` / `torsoStretch` (the GLB is already aligned and clean).
