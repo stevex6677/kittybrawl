@@ -88,6 +88,7 @@ import {
   evalTunnelZ,
   getElevationDamageMult,
   getElevationRangeMult,
+  getSpringUphillDamageMult,
   onFootprint,
   outsideArena,
   FurnitureSurfaceInfo,
@@ -514,7 +515,7 @@ const FEEDER_SOLID_HEIGHT = 54;
 /** Nominal cruising height of a toy spring above the floor or furniture surface */
 export const SPRING_CRUISE_HEIGHT = 16;
 /** Generous vertical speed ceiling so high-ground shots can dive steeply into close enemies */
-const MAX_SPRING_VZ = 8000;
+const MAX_SPRING_VZ = 14000;
 /** Vertical half-thickness of a flying spring for 3D cat hit detection */
 const SPRING_VERTICAL_HALF_HEIGHT = 5;
 /** Vertical height of a cat's body hurtbox above p.z (matches JUMP_OVER_CAT_CLEARANCE) */
@@ -2941,11 +2942,11 @@ export class GameEngine {
       if (speed < 180) continue;
       const dirX = dart.vel.x / speed;
       const dirY = dart.vel.y / speed;
-      const estDmg = dart.powerShot ? BATH.power.damage : this.config.dartDamage;
 
       for (const victim of alive) {
         if (!isLastLivingEnemy(attacker, victim)) continue;
         if (victim.tunnelState) continue;
+        const estDmg = this.effectiveDartDamage(dart, victim.z);
         if (victim.hp > this.incomingDamage(victim, estDmg) * 1.2) continue;
         const rx = victim.pos.x - dart.pos.x;
         const ry = victim.pos.y - dart.pos.y;
@@ -7364,54 +7365,160 @@ export class GameEngine {
     if (hitY || !hitX) velocity.y *= -1;
   }
 
-  /** Dishes arc and shatter. Springs show their first ricochet (Mega Shots detonate straight on impact). */
-  public springGuide(p: PlayerState): (Vec2 & { z?: number; groundBurst?: boolean })[] {
+  /** Dishes arc and shatter. Springs show their 3D dive/climb and first ricochet (Mega Shots detonate straight on impact). */
+  public springGuide(p: PlayerState): (Vec2 & { z?: number; groundBurst?: boolean; bounce?: boolean })[] {
     if (!p.springAim || p.hp <= 0) return [];
     const dish = heldDish(p);
     if (dish) return dishGuide(this.arena, dish, p, this.players, this.dishAim(p, true, p.facingAngle, dish.kind, throwCharge(p)));
     const isMega = p.megaShotCharges > 0;
     const charge = waterCharge(p);
     const nonBathCharge = throwCharge(p);
+    const powerShot = charge === 1;
+    const snow = Boolean(p.snowBackyard);
     const rangeMult = (p.bath
       ? 1 + charge * (BATH.power.range - 1)
       : throwChargeRangeMult(nonBathCharge)) * (isMega ? MEGA_SHOT_RANGE_MULT : 1);
     const range = this.config.dartRange * rangeMult * getElevationRangeMult(p.z);
     const heading = Math.atan2(p.springAim.y, p.springAim.x);
-    const aim = this.springLaunchAim(p, true, range, heading, charge === 1, nonBathCharge, !p.bath);
-    const angle = charge === 1 ? aim.angle : heading;
+    const shotRadius =
+      DART_RADIUS *
+      (p.bath ? 1 + charge * (BATH.power.width - 1) : snow ? 1.15 : 1) *
+      (isMega ? MEGA_SHOT_RADIUS_MULT : 1);
+    const aim = this.springLaunchAim(p, true, range, heading, powerShot, nonBathCharge, !p.bath, false, shotRadius);
+    const angle = powerShot ? aim.angle : heading;
     const dir = { x: Math.cos(angle), y: Math.sin(angle) };
-    const offset = p.radius + 8;
+    const spawnOffset = p.radius + 8;
     const guideStartZ = p.z + SPRING_CRUISE_HEIGHT;
+    const guideHasTarget = aim.targetZ !== null;
     const guideTargetZ = aim.targetZ ?? SPRING_CRUISE_HEIGHT;
-    const radius = DART_RADIUS * 0.7 * (1 + charge * (BATH.power.width - 1)) * (isMega ? MEGA_SHOT_RADIUS_MULT : 1);
+    const steepElevation = !p.bath && guideHasTarget && Math.abs(guideTargetZ - guideStartZ) > 16;
+    const offset =
+      steepElevation && aim.distance < spawnOffset + 28
+        ? aim.distance <= 14
+          ? 2
+          : Math.min(spawnOffset, Math.max(4, aim.distance * 0.45))
+        : spawnOffset;
+    const guideElevDist = guideHasTarget
+      ? Math.max(4, aim.distance - offset)
+      : Math.min(180, range);
+    const radius = DART_RADIUS * 0.7 * (p.bath ? 1 + charge * (BATH.power.width - 1) : 1) * (isMega ? MEGA_SHOT_RADIUS_MULT : 1);
     const rawMuzzle = { x: p.pos.x + dir.x * offset, y: p.pos.y + dir.y * offset };
     const pos = this.collidesWithSpringObstacle(rawMuzzle, radius, guideStartZ, p.z, guideTargetZ)
       ? { x: p.pos.x + dir.x * 4, y: p.pos.y + dir.y * 4 }
       : rawMuzzle;
-    const path = [{ ...pos }];
-    const step = Math.max(1, Math.min(5, this.config.dartSpeed / 180));
+    const path: (Vec2 & { z?: number; groundBurst?: boolean; bounce?: boolean })[] = [
+      p.bath ? { ...pos } : { ...pos, z: guideStartZ },
+    ];
+    const speed =
+      this.config.dartSpeed *
+      (p.bath ? BATH.jetSpeedScale : 1) *
+      (isMega ? MEGA_SHOT_SPEED_MULT : 1);
+    const step = Math.max(1, Math.min(5, speed / 180));
     let bounce = !isMega && !p.bath && !p.snowBackyard && Math.round(this.config.dartBounces) > 0;
     let hasBounced = false;
+    let curZ = guideStartZ;
+    let curVz = guideHasTarget
+      ? Math.max(-MAX_SPRING_VZ, Math.min(MAX_SPRING_VZ, (guideTargetZ - guideStartZ) / Math.max(0.015, guideElevDist / Math.max(120, speed))))
+      : 0;
+    let traveled = 0;
+    let lastSampledZ = curZ;
+    let sinceSample = 0;
     for (let left = range; left > 0; left -= step) {
-      const dx = dir.x * Math.min(step, left);
-      const dy = dir.y * Math.min(step, left);
-      const next = {x:pos.x+dx,y:pos.y+dy};
-      if (p.bath && getJumpableSurfaceAt(this.arena,next,4) >= p.z+SPRING_CRUISE_HEIGHT) break;
-      const effZ = hasBounced ? SPRING_CRUISE_HEIGHT : guideStartZ;
+      const segLen = Math.min(step, left);
+      const dx = dir.x * segLen;
+      const dy = dir.y * segLen;
+      const next = { x: pos.x + dx, y: pos.y + dy };
+      if (p.bath && getJumpableSurfaceAt(this.arena, next, 4) >= p.z + SPRING_CRUISE_HEIGHT) break;
+      let nextZ = curZ;
+      let nextVz = curVz;
+      const nextTraveled = traveled + segLen;
+      if (!p.bath) {
+        const targetZNow = hasBounced ? SPRING_CRUISE_HEIGHT : guideTargetZ;
+        const descending = !hasBounced && targetZNow < curZ - 2;
+        const ignorePassUnderAbove = descending ? targetZNow + 12 : undefined;
+        let surfaceHere = getJumpableSurfaceAt(
+          this.arena,
+          next,
+          descending ? 0 : 4,
+          curZ + 10,
+          ignorePassUnderAbove
+        );
+        if (!hasBounced) {
+          for (const obs of this.arena.obstacles) {
+            if (
+              !obs.jumpable &&
+              obs.solidHeight !== undefined &&
+              p.z > obs.solidHeight &&
+              obs.solidHeight > surfaceHere &&
+              onFootprint(next, obs, 4)
+            ) {
+              surfaceHere = obs.solidHeight;
+            }
+          }
+        }
+        const canClearSurface = curZ >= surfaceHere || (!hasBounced && targetZNow > surfaceHere);
+        const effSurfaceHere = canClearSurface ? surfaceHere : 0;
+        const minClearZ = effSurfaceHere + (descending && effSurfaceHere > 0 ? 6 : SPRING_CRUISE_HEIGHT);
+        const remElev = guideElevDist - nextTraveled;
+        const dtSeg = segLen / Math.max(120, speed);
+        if (!hasBounced && nextTraveled <= guideElevDist + 24) {
+          const desiredZ = Math.max(minClearZ, targetZNow);
+          const effRem = remElev > 0 ? Math.max(4, remElev) : 4;
+          const remTime = Math.max(dtSeg, effRem / Math.max(120, speed));
+          const reqVz = Math.max(-MAX_SPRING_VZ, Math.min(MAX_SPRING_VZ, (desiredZ - curZ) / remTime));
+          nextVz = Math.abs(reqVz) > 460 || remElev <= 10
+            ? reqVz
+            : curVz + (reqVz - curVz) * Math.min(1, dtSeg * 24);
+          nextZ = curZ + nextVz * dtSeg;
+          if ((curZ <= desiredZ && nextZ > desiredZ) || (curZ >= desiredZ && nextZ < desiredZ)) {
+            nextZ = desiredZ;
+            nextVz *= 0.25;
+          }
+          if (nextZ < minClearZ) {
+            nextZ += (minClearZ - nextZ) * Math.min(1, dtSeg * 22);
+            nextVz = (nextZ - curZ) / Math.max(1e-4, dtSeg);
+          }
+        } else {
+          const holdTarget = !hasBounced && nextTraveled <= guideElevDist + 45;
+          const desiredZ = holdTarget
+            ? Math.max(minClearZ, targetZNow)
+            : Math.max(minClearZ, SPRING_CRUISE_HEIGHT);
+          const rate = curZ < minClearZ ? 20 : holdTarget ? 12 : 6;
+          nextZ = curZ + (desiredZ - curZ) * Math.min(1, dtSeg * rate);
+          nextVz = (nextZ - curZ) / Math.max(1e-4, dtSeg);
+        }
+      }
+      const effZ = p.bath ? (hasBounced ? SPRING_CRUISE_HEIGHT : guideStartZ) : nextZ;
       const effLaunchZ = hasBounced ? undefined : p.z;
       const effTargetZ = hasBounced ? SPRING_CRUISE_HEIGHT : guideTargetZ;
       if (this.collidesWithSpringObstacle(next, radius, effZ, effLaunchZ, effTargetZ)) {
         if (!bounce) break;
-        path.push({ ...pos });
+        path.push(p.bath ? { ...pos, bounce: true } : { ...pos, z: curZ, bounce: true });
         this.reflectSpring(pos, dx, dy, radius, dir, effZ, effLaunchZ, effTargetZ);
         bounce = false;
         hasBounced = true;
+        lastSampledZ = curZ;
+        sinceSample = 0;
       } else {
         pos.x += dx;
         pos.y += dy;
+        traveled = nextTraveled;
+        curZ = nextZ;
+        curVz = nextVz;
+        sinceSample += segLen;
+        if (
+          !p.bath &&
+          ((sinceSample >= 20 && Math.abs(curZ - lastSampledZ) >= 3) ||
+            (Math.abs(curZ - (hasBounced ? SPRING_CRUISE_HEIGHT : guideTargetZ)) <= 1 &&
+              Math.abs(lastSampledZ - curZ) > 1))
+        ) {
+          path.push({ ...pos, z: curZ });
+          lastSampledZ = curZ;
+          sinceSample = 0;
+        }
       }
     }
-    path.push(pos);
+    path.push(p.bath ? { ...pos } : { ...pos, z: curZ });
     return path;
   }
 
@@ -7525,7 +7632,8 @@ export class GameEngine {
     attacker: PlayerState, precision: boolean, range = this.config.dartRange,
     baseAngle = attacker.facingAngle, powerShot = false, charge = 0, isSpring = false,
     /** Cat Cans lobbed down from a high perch also home in on teammates waiting below to share it */
-    lobToLowerAllies = false
+    lobToLowerAllies = false,
+    shotRadius = DART_RADIUS
   ) {
     const degrees = precision ? this.config.dartPrecisionAssistAngle : this.config.dartAimAssistAngle;
     const springChargeCone = precision && isSpring && !powerShot ? 1 + 0.4 * charge : 1;
@@ -7535,10 +7643,7 @@ export class GameEngine {
     let distance = Infinity;
     let delta = 0;
     let targetZ: number | null = null;
-    // Close targets directly under/along the shot ray can subtend > 0.45 rad even when the
-    // shot passes straight over their hitbox; lock their height without bending horizontal aim.
-    let rayDistance = Infinity;
-    let rayTargetZ: number | null = null;
+    let bestCandidate: PlayerState | null = null;
     const dish = attacker.kitchenItem !== null && attacker.kitchenItem.kind !== 'pan';
     const maxDistance = dish ? range + attacker.radius + 10 : precision ? range + attacker.radius + 8 : range * 1.15;
     const candidates = (precision || dish) && this.shadowClones.length
@@ -7563,14 +7668,6 @@ export class GameEngine {
       const diff = Math.abs(turn);
       const clearLos = directlyUnder || this.hasClearSpringLOS(attacker.pos, candidate.pos, attacker.z, candidate.z);
       if (!clearLos) continue;
-      const hitWidth = candidate.radius + DART_RADIUS + DART_CAT_HIT_EXTRA;
-      if (
-        (directlyUnder || (diff < Math.PI * 0.5 && dist * Math.sin(diff) <= hitWidth)) &&
-        dist < rayDistance
-      ) {
-        rayDistance = dist;
-        rayTargetZ = candidate.z + SPRING_CRUISE_HEIGHT;
-      }
       // Prefer the closest alignment. Quick throws retain their wider tie tolerance.
       const tolerance = precision ? 0 : 0.05;
       if (diff > bestDiff || (diff >= bestDiff - tolerance && dist >= distance)) continue;
@@ -7578,6 +7675,7 @@ export class GameEngine {
       distance = dist;
       delta = turn;
       targetZ = candidate.z + SPRING_CRUISE_HEIGHT;
+      bestCandidate = candidate;
     }
 
     let angle = baseAngle;
@@ -7593,9 +7691,65 @@ export class GameEngine {
         : delta;
       angle = normalizeAngle(angle + correction);
     }
-    if (targetZ === null && rayTargetZ !== null) {
+
+    // Check which targets actually intersect the final launch ray (and targets directly underfoot
+    // beneath a bridge/perch within 14px horizontally):
+    // - If no cone/elevation target was locked, lock onto the closest ray/underfoot target.
+    // - If the locked elevation candidate isn't even on the final ray (e.g. a distant canopy cat
+    //   10° off-axis), prefer a closer enemy the ray will actually pass over!
+    // - When locked onto a target on the ray, use closest-approach distance along the ray so
+    //   steep off-center dives arrive at target height before exiting their hurtbox.
+    const rayDirX = Math.cos(angle);
+    const rayDirY = Math.sin(angle);
+    let bestOnRay = false;
+    let bestAlong = distance;
+    if (bestCandidate) {
+      const bdx = bestCandidate.pos.x - attacker.pos.x;
+      const bdy = bestCandidate.pos.y - attacker.pos.y;
+      const bAlong = bdx * rayDirX + bdy * rayDirY;
+      const bPerp = Math.abs(bdx * -rayDirY + bdy * rayDirX);
+      const bHitW = bestCandidate.radius + shotRadius + DART_CAT_HIT_EXTRA;
+      const bUnderfoot = Math.hypot(bdx, bdy) <= 14 && Math.abs(bestCandidate.z - attacker.z) > 16;
+      if (bUnderfoot || (bAlong >= -6 && bPerp <= bHitW)) {
+        bestOnRay = true;
+        bestAlong = Math.max(0, bAlong);
+      }
+    }
+
+    let rayDistance = Infinity;
+    let rayTargetZ: number | null = null;
+    for (const candidate of candidates) {
+      if (candidate.hp <= 0 || candidate === attacker) continue;
+      if (!this.areEnemies(attacker, candidate)) {
+        const lowerTeammate =
+          lobToLowerAllies &&
+          this.players.includes(candidate) &&
+          attacker.z - candidate.z > LOB_TO_ALLY_MIN_DROP;
+        if (!lowerTeammate) continue;
+      }
+      const dx = candidate.pos.x - attacker.pos.x;
+      const dy = candidate.pos.y - attacker.pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxDistance) continue;
+      const underfoot = dist <= 14 && Math.abs(candidate.z - attacker.z) > 16;
+      if (!underfoot && !this.hasClearSpringLOS(attacker.pos, candidate.pos, attacker.z, candidate.z)) continue;
+      const along = dx * rayDirX + dy * rayDirY;
+      const perp = Math.abs(dx * -rayDirY + dy * rayDirX);
+      const hitWidth = candidate.radius + shotRadius + DART_CAT_HIT_EXTRA;
+      if (underfoot || (along >= -6 && perp <= hitWidth)) {
+        const hitAlong = Math.max(0, along);
+        if (hitAlong < rayDistance) {
+          rayDistance = hitAlong;
+          rayTargetZ = candidate.z + SPRING_CRUISE_HEIGHT;
+        }
+      }
+    }
+
+    if (rayTargetZ !== null && (targetZ === null || !bestOnRay)) {
       targetZ = rayTargetZ;
       distance = rayDistance;
+    } else if (bestOnRay) {
+      distance = bestAlong;
     }
     return { angle, targetZ, distance, cone, delta };
   }
@@ -7634,7 +7788,8 @@ export class GameEngine {
     const count = useMega || water ? 1 : Math.max(1, Math.round(this.config.dartCount));
     const spreadRad = useMega ? 0 : (this.config.dartSpreadAngle * Math.PI) / 180;
     const spawnOffset = attacker.radius + 8;
-    const aim = this.springLaunchAim(attacker, precision, range, heading, powerShot, charge, usesSpringTracking);
+    const dartRadius = DART_RADIUS * (powerShot ? BATH.power.width : snow ? 1.15 : 1) * (useMega ? MEGA_SHOT_RADIUS_MULT : 1);
+    const aim = this.springLaunchAim(attacker, precision, range, heading, powerShot, charge, usesSpringTracking, false, dartRadius);
     if (powerShot && attacker.jumpPhase === 'grounded' && slippery(this.arena, attacker)) {
       attacker.knockbackVel.x -= Math.cos(aim.angle) * BATH.power.recoil;
       attacker.knockbackVel.y -= Math.sin(aim.angle) * BATH.power.recoil;
@@ -7643,14 +7798,17 @@ export class GameEngine {
     const startZ = attacker.z + SPRING_CRUISE_HEIGHT;
     let lockedTargetZ = aim.targetZ ?? SPRING_CRUISE_HEIGHT;
     let hasLockedTarget = aim.targetZ !== null;
-    // When throwing sharply up/down at a close rival hugging our ledge, spawn closer to the
-    // thrower so the spring doesn't materialize past their center before it can dive.
+    // When throwing sharply up/down at a close rival hugging our ledge or directly below a bridge,
+    // pull the spawn point smoothly inward so the spring dives onto them instead of spawning past.
+    const steepElevation = hasLockedTarget && Math.abs(lockedTargetZ - startZ) > 16;
     const effectiveSpawnOffset =
-      hasLockedTarget && Math.abs(lockedTargetZ - startZ) > 16 && aim.distance < spawnOffset + 12
-        ? Math.min(spawnOffset, Math.max(8, aim.distance * 0.45))
+      steepElevation && aim.distance < spawnOffset + 28
+        ? aim.distance <= 14
+          ? 2
+          : Math.min(spawnOffset, Math.max(4, aim.distance * 0.45))
         : spawnOffset;
     let elevationDist = hasLockedTarget
-      ? Math.max(8, aim.distance - effectiveSpawnOffset)
+      ? Math.max(4, aim.distance - effectiveSpawnOffset)
       : Math.min(180, range);
 
     // Only quick throws can snap to a water balloon or breakable box.
@@ -7756,7 +7914,7 @@ export class GameEngine {
         maxRange: range,
         damage: this.getPlayerStats(attacker).springDamage * this.getEffectiveStatScale(attacker) * damageScale *
           getElevationDamageMult(attacker.z),
-        radius: DART_RADIUS * (powerShot ? BATH.power.width : snow ? 1.15 : 1) * (useMega ? MEGA_SHOT_RADIUS_MULT : 1),
+        radius: dartRadius,
         bouncesLeft: useMega || water || snow ? 0 : Math.max(0, Math.round(this.config.dartBounces)),
         hasBounced: false,
         sinceBounce: 99,
@@ -10363,7 +10521,8 @@ export class GameEngine {
    * - Includes all tall/solid unjumpable obstacles (`collidesWithSolidObstacle`).
    * - Also collides with non-passUnder jumpable furniture (flowerbeds, tables, sofas, stumps)
    *   when the projectile is below the furniture top (`obs.surfaceHeight > z`), UNLESS it is an
-   *   upward lob intentionally aimed above that surface (`targetZ > obs.surfaceHeight`).
+   *   upward lob intentionally aimed above that surface (`targetZ > obs.surfaceHeight`) or a
+   *   high-ground shot launched from at or above that surface (`launchZ >= obs.surfaceHeight`).
    */
   private collidesWithSpringObstacle(
     pos: Vec2,
@@ -10379,6 +10538,7 @@ export class GameEngine {
         !obs.passUnder &&
         obs.surfaceHeight !== undefined &&
         obs.surfaceHeight > z &&
+        !(launchZ !== undefined && launchZ >= obs.surfaceHeight) &&
         !(targetZ !== undefined && targetZ > obs.surfaceHeight) &&
         circleIntersectsRect(pos, radius, obs)
     );
@@ -10490,6 +10650,13 @@ export class GameEngine {
     return bestCat;
   }
 
+  /** Computes actual impact damage for a projectile, applying the low-to-high penalty for Toy Springs. */
+  private effectiveDartDamage(dart: DartProjectile, targetZ: number): number {
+    if (dart.waterJet || dart.snowball || dart.waterParkJet) return dart.damage;
+    const launchZ = dart.launchZ ?? Math.max(0, dart.z - SPRING_CRUISE_HEIGHT);
+    return dart.damage * getSpringUphillDamageMult(launchZ, targetZ);
+  }
+
   /** Detonates an oversized Mega Shot projectile in an AOE shockwave (damaging/knocking back nearby enemies, clones, kayaks, boxes & bombs). */
   private detonateMegaShot(
     dart: DartProjectile,
@@ -10574,7 +10741,7 @@ export class GameEngine {
       }
       this.damagePlayer(
         p,
-        dart.damage * MEGA_SHOT_SPLASH_DAMAGE_FRAC * falloff,
+        this.effectiveDartDamage(dart, p.z) * MEGA_SHOT_SPLASH_DAMAGE_FRAC * falloff,
         (dx / nd) * kb,
         (dy / nd) * kb,
         'spring',
@@ -10595,7 +10762,7 @@ export class GameEngine {
       const nd = dist > 1e-3 ? dist : 1;
       this.damageShadowClone(
         cl,
-        dart.damage * MEGA_SHOT_SPLASH_DAMAGE_FRAC,
+        this.effectiveDartDamage(dart, cl.state.z) * MEGA_SHOT_SPLASH_DAMAGE_FRAC,
         (dx / nd) * MEGA_SHOT_SPLASH_KNOCKBACK,
         (dy / nd) * MEGA_SHOT_SPLASH_KNOCKBACK,
         'spring',
@@ -10816,10 +10983,7 @@ export class GameEngine {
 
         if (!dart.hasBounced && dart.distanceTraveled <= dart.elevationDist + 24) {
           const desiredZ = Math.max(minClearZ, dart.targetZ);
-          const effRemDist =
-            remainingElevDist > 0
-              ? Math.max(4, remainingElevDist)
-              : Math.max(4, dart.elevationDist + 16 - dart.distanceTraveled);
+          const effRemDist = remainingElevDist > 0 ? Math.max(4, remainingElevDist) : 4;
           const remTime = Math.max(subDt, effRemDist / Math.max(120, dartSpd));
           const reqVz = Math.max(
             -MAX_SPRING_VZ,
@@ -11060,7 +11224,7 @@ export class GameEngine {
           }
           this.damagePlayer(
             victim,
-            dart.damage,
+            this.effectiveDartDamage(dart, victim.z),
             hitVx * impact,
             hitVy * impact,
             'spring',
@@ -11090,7 +11254,7 @@ export class GameEngine {
           const hitVy = dart.vel.y / speed;
           this.damageShadowClone(
             hitClone,
-            dart.damage,
+            this.effectiveDartDamage(dart, hitClone.state.z),
             hitVx * 210,
             hitVy * 210,
             'spring',

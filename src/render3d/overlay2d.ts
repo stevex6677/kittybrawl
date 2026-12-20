@@ -1576,6 +1576,7 @@ export class Overlay2DHud {
     ctx.setLineDash([]);
     for (let i = heldDish(p) ? points.length - 1 : 1; i < points.length; i++) {
       const end = i === points.length - 1;
+      if (!end && !path[i].bounce) continue;
       const r = (end ? 7 + charge * 2 : 4) * unit;
       ctx.beginPath();
       ctx.arc(points[i].x, points[i].y, r, 0, Math.PI * 2);
