@@ -36,6 +36,14 @@ Prompt essentials that kept the set consistent:
 
 Then convert with `sharp` (WebP q≈82 at 1920 px wide for backgrounds).
 
+## Sharper backgrounds
+
+The image tool always returns 1344×756, whatever size the prompt asks for. `title-keyart.webp` is
+3136×1764: the approved 1344×756 picture was cut into 3×3 overlapping crops (576×324, step 384×216),
+each enlarged to 1344×756 and redrawn with "same picture, tack-sharp, overlay perfectly, do not move
+anything", then aligned to the original, matched to its broad colors and blended along seams (OpenCV).
+Ask for smooth sheer voile on the curtain crop, or it invents a blocky weave.
+
 ## Stage cards
 
 Open `/?test=1` in a 1920×1080 window at High quality. From the console,
