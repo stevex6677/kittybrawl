@@ -38,7 +38,8 @@ export function getNavGrid(arena: ArenaMap): NavGrid {
   const cells = new Uint8Array(cols * rows);
   const surfaceHeight = new Float32Array(cols * rows);
 
-  const feederPos = arena.feeder?.pos ?? null;
+  // Skip baking the feeder into the static cached grid when its position mirrors randomly per round.
+  const feederPos = arena.feeder && !arena.feeder.mirrorPos ? arena.feeder.pos : null;
   const feederBlockR = FEEDER_SOLID_RADIUS + CAT_NAV_RADIUS - 2;
 
   for (let r = 0; r < rows; r++) {
@@ -205,7 +206,8 @@ export function hasClearWalkLine(
   if (dist < 4) return true;
 
   const steps = Math.max(2, Math.ceil(dist / 22));
-  const feederPos = arena.feeder?.pos ?? null;
+  // Skip baking the feeder into the static cached grid when its position mirrors randomly per round.
+  const feederPos = arena.feeder && !arena.feeder.mirrorPos ? arena.feeder.pos : null;
   const feederR = FEEDER_SOLID_RADIUS + 20;
 
   for (let i = 1; i <= steps; i++) {
