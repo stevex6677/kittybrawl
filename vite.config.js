@@ -10,6 +10,65 @@ const SETTINGS_FILE = fileURLToPath(
 const REPLAYS_DIR = fileURLToPath(
   new URL('./tournament/replays', import.meta.url)
 );
+const RESULTS_DIR = fileURLToPath(
+  new URL('./tournament/results', import.meta.url)
+);
+
+function discoverReplayEntries() {
+  /** @type {Array<{ key: string; fullPath: string }>} */
+  const found = [];
+  if (fs.existsSync(REPLAYS_DIR)) {
+    for (const f of fs.readdirSync(REPLAYS_DIR)) {
+      if (f.endsWith('.replay.json')) {
+        found.push({ key: f, fullPath: path.join(REPLAYS_DIR, f) });
+      }
+    }
+  }
+  if (fs.existsSync(RESULTS_DIR)) {
+    for (const dirent of fs.readdirSync(RESULTS_DIR, { withFileTypes: true })) {
+      if (!dirent.isDirectory()) continue;
+      const rDir = path.join(RESULTS_DIR, dirent.name, 'replays');
+      if (!fs.existsSync(rDir)) continue;
+      for (const f of fs.readdirSync(rDir)) {
+        if (f.endsWith('.replay.json')) {
+          found.push({
+            key: `${dirent.name}/${f}`,
+            fullPath: path.join(rDir, f),
+          });
+        }
+      }
+    }
+  }
+  found.sort((a, b) => b.key.localeCompare(a.key));
+  return found;
+}
+
+function resolveReplayFilePath(rawKey) {
+  const cleaned = rawKey.replace(/^\/+/, '');
+  if (!cleaned.endsWith('.replay.json') || cleaned.includes('..') || cleaned.includes('\\')) {
+    return null;
+  }
+  if (!cleaned.includes('/')) {
+    const flat = path.join(REPLAYS_DIR, path.basename(cleaned));
+    if (fs.existsSync(flat)) return flat;
+    // Also search league bundles by basename for convenience
+    if (fs.existsSync(RESULTS_DIR)) {
+      for (const dirent of fs.readdirSync(RESULTS_DIR, { withFileTypes: true })) {
+        if (!dirent.isDirectory()) continue;
+        const candidate = path.join(RESULTS_DIR, dirent.name, 'replays', path.basename(cleaned));
+        if (fs.existsSync(candidate)) return candidate;
+      }
+    }
+    return null;
+  }
+  const parts = cleaned.split('/');
+  if (parts.length !== 2) return null;
+  const [bundleName, filename] = parts;
+  const candidate = path.join(RESULTS_DIR, path.basename(bundleName), 'replays', path.basename(filename));
+  const resolved = path.resolve(candidate);
+  if (!resolved.startsWith(path.resolve(RESULTS_DIR) + path.sep)) return null;
+  return fs.existsSync(resolved) ? resolved : null;
+}
 
 function replayApiPlugin() {
   /** @type {Map<string, { mtimeMs: number; size: number; item: any }>} */
@@ -27,28 +86,23 @@ function replayApiPlugin() {
         const urlPath = (req.url || '/').split('?')[0];
         if (urlPath === '/' || urlPath === '') {
           try {
-            if (!fs.existsSync(REPLAYS_DIR)) {
+            const entries = discoverReplayEntries();
+            if (entries.length === 0) {
               metaCache.clear();
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json');
               res.end('[]');
               return;
             }
-            const files = fs
-              .readdirSync(REPLAYS_DIR)
-              .filter((f) => f.endsWith('.replay.json'))
-              .sort()
-              .reverse();
 
-            const liveSet = new Set(files);
+            const liveSet = new Set(entries.map((e) => e.key));
             for (const key of metaCache.keys()) {
               if (!liveSet.has(key)) metaCache.delete(key);
             }
 
             const items = [];
-            for (const filename of files) {
+            for (const { key: filename, fullPath } of entries) {
               try {
-                const fullPath = path.join(REPLAYS_DIR, filename);
                 const st = fs.statSync(fullPath);
                 const cached = metaCache.get(filename);
                 if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
@@ -96,14 +150,14 @@ function replayApiPlugin() {
           return;
         }
 
-        const safeName = path.basename(decodeURIComponent(urlPath.slice(1)));
-        if (!safeName.endsWith('.replay.json')) {
+        const requestedKey = decodeURIComponent(urlPath.slice(1));
+        if (!requestedKey.endsWith('.replay.json')) {
           res.statusCode = 400;
           res.end('Invalid replay filename');
           return;
         }
-        const fullPath = path.join(REPLAYS_DIR, safeName);
-        if (!fs.existsSync(fullPath)) {
+        const fullPath = resolveReplayFilePath(requestedKey);
+        if (!fullPath) {
           res.statusCode = 404;
           res.end('Replay not found');
           return;

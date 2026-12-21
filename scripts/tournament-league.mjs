@@ -9,6 +9,7 @@
 // Usage:
 //   npm run tournament:league -- --series 1 --include-benchmark
 //   npm run tournament:league -- --series 10 --save-replays --seed 20261220
+//   npm run tournament:league -- --entries Neon,Helium --series 10 --save-replays --name neon-vs-helium
 //
 // Options:
 //   --entries <a,b,c>       Comma-separated entry IDs (defaults to all discovered entries in tournament/entries/)
@@ -18,7 +19,9 @@
 //   --single-draft          Run 1 draft (12 games/series) instead of paired A-first + B-first (24 games/series)
 //   --seed <num>            Base uint32 seed
 //   --max <sec>             Per-game time limit (default: 90)
-//   --save-replays          Save every game's replay JSON under tournament/replays/
+//   --save-replays          Save every game's replay JSON inside the run bundle (`<runDir>/replays/`)
+//   --name <label>          Optional suffix for the output bundle folder under tournament/results/
+//   --out <dir>             Optional explicit output bundle directory path
 //   --verbose               Print every single game line (by default prints per-series summaries)
 
 import fs from 'node:fs';
@@ -30,6 +33,7 @@ import {
   loadTeamAgentFactory,
   parseCliArgs,
   RESULTS_DIR,
+  ROOT_DIR,
   saveReplayFile,
 } from './tournament-loader.mjs';
 
@@ -106,11 +110,27 @@ try {
   const gamesPerSeries = (SINGLE_DRAFT ? 1 : 2) * maps.length * 2;
   const plannedGames = totalPairs * SERIES_PER_PAIR * gamesPerSeries;
 
+  const startStamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const sanitizeLabel = (s) => String(s).replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+  const defaultSuffix =
+    entryIds.length === 2
+      ? `${sanitizeLabel(entryIds[0])}-vs-${sanitizeLabel(entryIds[1])}`
+      : `${entryIds.length}teams`;
+  const runLabel = typeof args.name === 'string' && args.name.trim() ? sanitizeLabel(args.name) : defaultSuffix;
+  const runDir =
+    typeof args.out === 'string' && args.out.trim()
+      ? path.resolve(args.out)
+      : path.join(RESULTS_DIR, `${startStamp}_${runLabel}`);
+  const bundleReplaysDir = path.join(runDir, 'replays');
+  fs.mkdirSync(runDir, { recursive: true });
+  if (SAVE_REPLAYS) fs.mkdirSync(bundleReplaysDir, { recursive: true });
+
   console.log(
     `Starting 3v3 AI League (${SINGLE_DRAFT ? 'Single-Draft' : 'Plan-A Paired'} Series)` +
       ` | Entries(${entryIds.length}): ${entryIds.join(', ')}` +
       ` | Maps(${maps.length}): ${maps.join(', ')}` +
-      ` | Series/pair: ${SERIES_PER_PAIR} (${SERIES_PER_PAIR * gamesPerSeries}g/pair, ${plannedGames} total games)`
+      ` | Series/pair: ${SERIES_PER_PAIR} (${SERIES_PER_PAIR * gamesPerSeries}g/pair, ${plannedGames} total games)` +
+      ` | Bundle: ${path.relative(ROOT_DIR, runDir) || runDir}`
   );
 
   let pairNum = 0;
@@ -165,7 +185,7 @@ try {
 
             let replayFile = null;
             if (SAVE_REPLAYS && g.replay) {
-              replayFile = saveReplayFile(g.replay).filename;
+              replayFile = saveReplayFile(g.replay, undefined, bundleReplaysDir).filename;
             }
 
             const redSt = standings.get(redId);
@@ -291,17 +311,18 @@ try {
     mdLines.push(`| ${breed} | ${st.picks} | ${st.wins} | ${wp} |`);
   }
 
-  fs.mkdirSync(RESULTS_DIR, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const jsonPath = path.join(RESULTS_DIR, `${stamp}_league.json`);
-  const mdPath = path.join(RESULTS_DIR, `${stamp}_league.md`);
+  const jsonPath = path.join(runDir, 'league.json');
+  const mdPath = path.join(runDir, 'league.md');
   fs.writeFileSync(
     jsonPath,
     JSON.stringify(
       {
         createdAt: new Date().toISOString(),
+        rulesVersion: tournament.RULES_VERSION,
+        seed: BASE_SEED,
         format: SINGLE_DRAFT ? 'single-draft-series' : 'plan-a-paired-series',
         seriesPerPair: SERIES_PER_PAIR,
+        replaysDir: SAVE_REPLAYS ? 'replays' : null,
         maps,
         entries: entryIds,
         ranked,
@@ -313,8 +334,13 @@ try {
     'utf8'
   );
   fs.writeFileSync(mdPath, mdLines.join('\n') + '\n', 'utf8');
+  const relRunDir = path.relative(ROOT_DIR, runDir);
+  const displayRunDir = relRunDir && !relRunDir.startsWith('..') ? relRunDir : runDir;
   console.log(
-    `\nSaved league reports:\n  - tournament/results/${path.basename(mdPath)}\n  - tournament/results/${path.basename(jsonPath)}`
+    `\nSaved self-contained league bundle:\n  - ${displayRunDir}/\n    - league.md\n    - league.json${SAVE_REPLAYS ? `\n    - replays/ (${gameIdx} replay files)` : ''}`
+  );
+  console.log(
+    `\nAnalyze with one path:\n  npm run tournament:analyze -- digest --source ${displayRunDir} --team ${entryIds[0]}`
   );
 } finally {
   await server.close();

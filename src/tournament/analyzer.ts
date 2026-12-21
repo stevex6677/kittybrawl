@@ -1,7 +1,27 @@
 import type { CatBreed, PlayerControlFrame, PlayerId, PlayerState, TeamId } from '../types';
 import { WELL_FED_FRAC, type GameEngine } from '../engine';
+import { ENERGY_PENALTY_START_FRAC } from '../core/constants';
+import { BOUNDARY_HP_PERCENT_PER_SECOND, outsideArena } from '../core/arena';
+import type { CoreEvent } from '../core/events';
+import { slippery } from '../core/maps/bathroom';
+import { isOnSnowBackyardDeck } from '../core/maps/snowBackyard';
 import { createReplayEngine, decodeControlFrame } from './replayCodec';
 import type { MatchEndReason, MatchSummary, ReplayFile } from './types';
+
+interface EventEmitterLike {
+  fx: { emit: (ev: CoreEvent) => void };
+}
+
+/** Wraps `engine.fx.emit` non-invasively to observe CoreEvents during deterministic replay re-simulation. */
+function hookEngineEvents(engine: GameEngine, onEvent: (ev: CoreEvent) => void): void {
+  const fx = (engine as unknown as EventEmitterLike).fx;
+  if (!fx || typeof fx.emit !== 'function') return;
+  const orig = fx.emit.bind(fx);
+  fx.emit = (ev: CoreEvent) => {
+    orig(ev);
+    onEvent(ev);
+  };
+}
 
 /** Ids of the teammates licking each cat, indexed by the downed cat's id (several may lick one cat). */
 function reviversOf(engine: GameEngine): PlayerId[][] {
@@ -68,8 +88,15 @@ export interface SplitStats {
   losses: number;
   draws: number;
   winPct: number;
+  firstPickGames: number;
+  firstPickWins: number;
+  firstPickWinPct: number;
+  secondPickGames: number;
+  secondPickWins: number;
+  secondPickWinPct: number;
   avgDurationSec: number;
   avgHpPct: number;
+  avgAlive: number;
   avgDamageDealt: number;
   avgDamageTaken: number;
   avgHealingDone: number;
@@ -99,14 +126,48 @@ export interface StatsReport {
 
 export interface BreedDraftMetrics {
   breed: CatBreed;
+  /** Game-level opportunities where this breed was not banned. */
   unbannedOpportunities: number;
+  /** Game-level appearances picked by this team. */
   picks: number;
+  /** picks / unbannedOpportunities (%). */
   pickRatePct: number;
+  /** Unique drafts where this breed was not banned. */
+  draftsUnbanned: number;
+  /** Unique drafts where this breed was unbanned and still available on at least one of our turns. */
+  draftsAvailable: number;
+  /** Unique drafts where this team picked this breed. */
+  draftPicks: number;
+  /** True draft priority: draftPicks / draftsAvailable (%). */
+  availPickRatePct: number;
+  /** Game appearances where this breed was the #1 overall pick (step 0). */
   firstPickCount: number;
+  /** Unique drafts where this breed was the #1 overall pick (step 0). */
+  firstPickDrafts: number;
+  /** Wins in games where this breed was #1 overall pick. */
+  firstPickWins: number;
+  /** Win rate in games where this breed was #1 overall pick (%). */
+  firstPickWinPct: number;
   stepCounts: [number, number, number];
   wins: number;
   winPct: number;
   avgHpLeftPct: number;
+}
+
+export interface DraftSummaryRow {
+  draftIndex: number;
+  firstPickAgent: string;
+  bannedBreeds: CatBreed[];
+  teamAgent: string;
+  oppAgent: string;
+  teamBreeds: CatBreed[];
+  oppBreeds: CatBreed[];
+  games: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  winPct: number;
+  byMap: Record<string, { wins: number; games: number }>;
 }
 
 export interface CompMetrics {
@@ -120,11 +181,13 @@ export interface CompMetrics {
 export interface BpAnalysisReport {
   focusTeam: string | null;
   totalMatches: number;
+  totalDrafts: number;
   whenBannedFilter: CatBreed | null;
   vsBreedFilter: CatBreed | null;
   breeds: BreedDraftMetrics[];
   byMapTopPicks: Record<string, { breed: CatBreed; picks: number; wins: number; winPct: number }[]>;
   topComps: CompMetrics[];
+  drafts: DraftSummaryRow[];
 }
 
 export type TimelineEventKind =
@@ -139,6 +202,14 @@ export type TimelineEventKind =
   | 'skill_cast'
   | 'tome_pickup'
   | 'box_break'
+  | 'prop_stun'
+  | 'pillow_wall_splat'
+  | 'can_bonk'
+  | 'mega_spring_pickup'
+  | 'ladder_climb'
+  | 'ladder_complete'
+  | 'ladder_drop'
+  | 'heal_pack_expired'
   | 'seesaw_launch'
   | 'can_open'
   | 'bath_soaked'
@@ -214,7 +285,9 @@ export interface TeamBehaviorProfile {
   games: number;
   wins: number;
   winPct: number;
+  avgDamageDealt: number;
   avgDamageTakenTotal: number;
+  /** Disjoint environmental damage per game (no double-counting wet/cold into boundary!). */
   avgDamageTakenEnv: {
     boundary: number;
     pee: number;
@@ -222,41 +295,142 @@ export interface TeamBehaviorProfile {
     wet: number;
   };
   highGroundPct: number;
+  veryHighPct: number;
   canopyPct: number;
+  catLoftReachPct: number;
+  kitchenCounterPct: number;
+  kitchenPerchPct: number;
+  kitchenPerchReachPct: number;
+  canopyReachPct: number;
   avgMeleeSwingsPerGame: number;
+  meleeSwingsByKind: {
+    claw: number;
+    pan: number;
+    pillow: number;
+    scratcher: number;
+  };
+  meleeHitsPerGame: number;
+  meleeHitRatePct: number;
+  meleeCombatWhiffsPerGame: number;
+  meleeCombatWhiffRatePct: number;
   avgShotsFiredPerGame: number;
+  shotsNormalPerGame: number;
+  shotsPowerPerGame: number;
+  shotsMegaPerGame: number;
+  megaSpringPickupsPerGame: number;
+  normalSpringPickupsPerGame: number;
   avgDashesPerGame: number;
   avgJumpsPerGame: number;
+  hitsTakenByCausePerGame: Record<string, number>;
+  hitsLandedByCausePerGame: Record<string, number>;
+  avgEnergyPct: number;
+  lowEnergyTimePct: number;
+  zoomiesTimePct: number;
+  shieldTimePct: number;
+  avgTeamSpreadPx: number;
+  isolated1v2RatePct: number;
   revivesAttempted: number;
   revivesCompleted: number;
   revivesInterrupted: number;
+  reviveSuccessPct: number;
   /** Eating sessions worth at least 5 Energy */
   mealsPerGame: number;
   /** Share of alive time with the Well-Fed speed bonus */
   wellFedPct: number;
+  feederEatSecPerGame: number;
+  treatEatSecPerGame: number;
+  canEatSecPerGame: number;
+  healPackSecPerGame: number;
+  healPackExpiredTotal: number;
+  spaceHeaterSecPerGame: number;
   avgSkillCastsPerGame: number;
+  ultCastsBySkill: Record<string, number>;
+  ultMetrics: {
+    laserHooked: number;
+    laserCrashes: number;
+    laserCrashRatePct: number;
+    bunnyGrabs: number;
+    bunnyWhiffs: number;
+    bunnyGrabRatePct: number;
+    hissBlasts: number;
+    hissHits: number;
+    rampageSlams: number;
+    rampageSlamHits: number;
+    roombaZapped: number;
+  };
   kitchenItemsPickedPerGame: number;
+  itemPickupsPerGame: {
+    pan: number;
+    plate: number;
+    bowl: number;
+    pillow: number;
+    can: number;
+  };
+  rackPlatePickupsPerGame: number;
+  itemThrowsPerGame: {
+    pan: number;
+    plate: number;
+    bowl: number;
+    pillow: number;
+    can: number;
+  };
+  pillowWallSplatsInflictedPerGame: number;
+  pillowWallSplatsTakenPerGame: number;
+  boxesBrokenPerGame: number;
+  highPerchBoxesBrokenPerGame: number;
+  showerBoxesBrokenPerGame: number;
+  propsBrokenPerGame: number;
+  propStunHitsInflictedPerGame: number;
   cansOpenedPerGame: number;
   seesawLaunchesPerGame: number;
   bathroom: {
     games: number;
     avgWetness: number;
     refillTimePct: number;
+    refillsPerGame: number;
+    powerShotsPerGame: number;
     dryerTimePct: number;
     fluffsPerGame: number;
+    matTimePct: number;
+    slipperyTimePct: number;
+    showerTimePct: number;
   };
   snowBackyard: {
     games: number;
     snowTimePct: number;
     chilledTimePct: number;
     grillTimePct: number;
+    deckTimePct: number;
+    furnitureTimePct: number;
+    inHeaterTimePct: number;
     snowballsPackedPerGame: number;
+    snowballsPackedInHeaterPerGame: number;
+  };
+  treehouse: {
+    games: number;
+    canopyReachPct: number;
+    canopyTimePct: number;
+    seesawLaunchesPerGame: number;
+    seesawLowSlamsPerGame: number;
+    seesawWaveHitsPerGame: number;
+    ladderStartsPerGame: number;
+    ladderCompletesPerGame: number;
+    ladderDropsPerGame: number;
+    canopyMegaSpringsPerGame: number;
+    canopyBoxesPerGame: number;
+    canopyFallsPerGame: number;
   };
 }
 
 export interface ProfileReport {
   replaysAnalyzed: number;
   teams: TeamBehaviorProfile[];
+  byMap?: Record<string, TeamBehaviorProfile[]>;
+}
+
+export interface ProfileOptions {
+  focusTeam?: string;
+  byMap?: boolean;
 }
 
 function round1(n: number): number {
@@ -407,8 +581,13 @@ interface MutableSplit {
   wins: number;
   losses: number;
   draws: number;
+  firstPickGames: number;
+  firstPickWins: number;
+  secondPickGames: number;
+  secondPickWins: number;
   durationSum: number;
   hpSum: number;
+  aliveSum: number;
   dmgDealtSum: number;
   dmgTakenSum: number;
   healSum: number;
@@ -431,8 +610,13 @@ function emptySplit(): MutableSplit {
     wins: 0,
     losses: 0,
     draws: 0,
+    firstPickGames: 0,
+    firstPickWins: 0,
+    secondPickGames: 0,
+    secondPickWins: 0,
     durationSum: 0,
     hpSum: 0,
+    aliveSum: 0,
     dmgDealtSum: 0,
     dmgTakenSum: 0,
     healSum: 0,
@@ -455,6 +639,7 @@ function addSplit(acc: MutableSplit, summary: MatchSummary, teamIdx: TeamId): vo
   acc.games++;
   acc.durationSum += summary.durationSec;
   acc.hpSum += t.remainingHpFraction;
+  acc.aliveSum += t.aliveCount;
   acc.dmgDealtSum += t.totalDamageDealt;
   acc.dmgTakenSum += t.totalDamageTaken;
   acc.healSum += t.totalHealingDone;
@@ -466,10 +651,16 @@ function addSplit(acc: MutableSplit, summary: MatchSummary, teamIdx: TeamId): vo
   if (t.maxDecisionMs > acc.maxDecMs) acc.maxDecMs = t.maxDecisionMs;
   acc.faults += t.faultCount;
 
+  const isFirst = summary.draft.firstPickTeam === teamIdx;
+  if (isFirst) acc.firstPickGames++;
+  else acc.secondPickGames++;
+
   if (summary.winnerTeam === null) {
     acc.draws++;
   } else if (summary.winnerTeam === teamIdx) {
     acc.wins++;
+    if (isFirst) acc.firstPickWins++;
+    else acc.secondPickWins++;
     if (summary.reason === 'ko') acc.koWins++;
     else if (summary.reason === 'timeout') acc.timeoutWins++;
   } else {
@@ -487,8 +678,15 @@ function finalizeSplit(acc: MutableSplit): SplitStats {
     losses: acc.losses,
     draws: acc.draws,
     winPct: pct(acc.wins, g),
+    firstPickGames: acc.firstPickGames,
+    firstPickWins: acc.firstPickWins,
+    firstPickWinPct: pct(acc.firstPickWins, acc.firstPickGames),
+    secondPickGames: acc.secondPickGames,
+    secondPickWins: acc.secondPickWins,
+    secondPickWinPct: pct(acc.secondPickWins, acc.secondPickGames),
     avgDurationSec: g > 0 ? round1(acc.durationSum / g) : 0,
     avgHpPct: g > 0 ? round1((100 * acc.hpSum) / g) : 0,
+    avgAlive: g > 0 ? round2(acc.aliveSum / g) : 0,
     avgDamageDealt: g > 0 ? round1(acc.dmgDealtSum / g) : 0,
     avgDamageTaken: g > 0 ? round1(acc.dmgTakenSum / g) : 0,
     avgHealingDone: g > 0 ? round1(acc.healSum / g) : 0,
@@ -580,7 +778,12 @@ export function computeBpAnalysis(
     {
       unbanned: number;
       picks: number;
+      draftsUnbanned: number;
+      draftsAvailable: number;
+      draftPicks: number;
       firstPick: number;
+      firstPickDrafts: number;
+      firstPickWins: number;
       steps: [number, number, number];
       wins: number;
       hpSum: number;
@@ -589,14 +792,56 @@ export function computeBpAnalysis(
   const mapBreed = new Map<string, Map<CatBreed, { picks: number; wins: number }>>();
   const compMap = new Map<string, { breeds: CatBreed[]; picks: number; wins: number }>();
 
+  interface MutableDraftRow {
+    draftIndex: number;
+    firstPickAgent: string;
+    bannedBreeds: CatBreed[];
+    teamAgent: string;
+    oppAgent: string;
+    teamBreeds: CatBreed[];
+    oppBreeds: CatBreed[];
+    games: number;
+    wins: number;
+    losses: number;
+    draws: number;
+    byMap: Record<string, { wins: number; games: number }>;
+  }
+  const draftMap = new Map<string, MutableDraftRow>();
+  const countedDraftKeys = new Set<string>();
+
   const ensureBreed = (b: CatBreed) => {
     let cur = breedMap.get(b);
     if (!cur) {
-      cur = { unbanned: 0, picks: 0, firstPick: 0, steps: [0, 0, 0], wins: 0, hpSum: 0 };
+      cur = {
+        unbanned: 0,
+        picks: 0,
+        draftsUnbanned: 0,
+        draftsAvailable: 0,
+        draftPicks: 0,
+        firstPick: 0,
+        firstPickDrafts: 0,
+        firstPickWins: 0,
+        steps: [0, 0, 0],
+        wins: 0,
+        hpSum: 0,
+      };
       breedMap.set(b, cur);
     }
     return cur;
   };
+
+  const allKnownBreeds: CatBreed[] = [
+    'milky',
+    'maki',
+    'maodie',
+    'hana',
+    'mocha',
+    'coco',
+    'pico',
+    'didi',
+    'yolo',
+    'momo',
+  ];
 
   let usedMatches = 0;
 
@@ -619,6 +864,9 @@ export function computeBpAnalysis(
 
     for (const tid of teamIndices) {
       const oppIdx: TeamId = tid === 0 ? 1 : 0;
+      const teamAgent = s.teams[tid].agentId;
+      const oppAgent = s.teams[oppIdx].agentId;
+      const firstPickAgent = s.teams[s.draft.firstPickTeam].agentId;
       const teamSteps = s.draft.steps.filter((st) => st.team === tid);
 
       // If filtering by --vs-breed, only count picks made AFTER opponent already picked vsBreed
@@ -633,27 +881,70 @@ export function computeBpAnalysis(
 
       countedThisMatch = true;
       const won = s.winnerTeam === tid;
+      const lost = s.winnerTeam !== null && s.winnerTeam !== tid;
 
-      // Count unbanned opportunities for all breeds available to this team
+      // Build canonical side-independent draft key (same draft plays 6 maps x Red/Blue swap = 12 games)
+      const stepSig = s.draft.steps
+        .map((st) => `${s.teams[st.team].agentId}:${st.breed}`)
+        .join(',');
+      const banSig = [...s.draft.bannedBreeds].sort().join(',');
+      const draftKey = `${teamAgent}|${oppAgent}|fp=${firstPickAgent}|ban=${banSig}|${stepSig}`;
+
+      let dr = draftMap.get(draftKey);
+      if (!dr) {
+        dr = {
+          draftIndex: draftMap.size + 1,
+          firstPickAgent,
+          bannedBreeds: [...s.draft.bannedBreeds],
+          teamAgent,
+          oppAgent,
+          teamBreeds: [...s.draft.teamBreeds[tid]],
+          oppBreeds: [...s.draft.teamBreeds[oppIdx]],
+          games: 0,
+          wins: 0,
+          losses: 0,
+          draws: 0,
+          byMap: {},
+        };
+        draftMap.set(draftKey, dr);
+      }
+      dr.games++;
+      if (won) dr.wins++;
+      else if (lost) dr.losses++;
+      else dr.draws++;
+      const mapBucket = dr.byMap[s.mapId] ?? { wins: 0, games: 0 };
+      mapBucket.games++;
+      if (won) mapBucket.wins++;
+      dr.byMap[s.mapId] = mapBucket;
+
       const bannedSet = new Set(s.draft.bannedBreeds);
-      const pickedBefore = new Set<CatBreed>();
-      for (const st of s.draft.steps) {
-        if (st.team !== tid) pickedBefore.add(st.breed);
+      const isNewDraftForBreedCount = !countedDraftKeys.has(draftKey);
+      if (isNewDraftForBreedCount) {
+        countedDraftKeys.add(draftKey);
+        // Determine which breeds were actually available on at least one of this team's draft turns
+        const firstOurStep = teamSteps[0]?.step ?? 0;
+        const oppTakenBeforeOurFirst = new Set<CatBreed>();
+        for (const st of s.draft.steps) {
+          if (st.step < firstOurStep) oppTakenBeforeOurFirst.add(st.breed);
+        }
+        const teamPickedSet = new Set(
+          teamSteps.filter((st) => !(options.vsBreed && st.step <= oppPickStep)).map((st) => st.breed)
+        );
+        for (const b of allKnownBreeds) {
+          if (bannedSet.has(b)) continue;
+          const bm = ensureBreed(b);
+          bm.draftsUnbanned++;
+          // Available if we picked it OR opponent hadn't taken it before our earliest eligible pick
+          if (teamPickedSet.has(b) || !oppTakenBeforeOurFirst.has(b)) {
+            bm.draftsAvailable++;
+          }
+          if (teamPickedSet.has(b)) bm.draftPicks++;
+        }
+        if (teamSteps[0]?.step === 0) {
+          ensureBreed(teamSteps[0].breed).firstPickDrafts++;
+        }
       }
 
-      // A breed was unbanned in this game if not in bannedBreeds
-      const allKnownBreeds: CatBreed[] = [
-        'milky',
-        'maki',
-        'maodie',
-        'hana',
-        'mocha',
-        'coco',
-        'pico',
-        'didi',
-        'yolo',
-        'momo',
-      ];
       for (const b of allKnownBreeds) {
         if (!bannedSet.has(b)) {
           ensureBreed(b).unbanned++;
@@ -664,7 +955,10 @@ export function computeBpAnalysis(
         if (options.vsBreed && st.step <= oppPickStep) return;
         const bm = ensureBreed(st.breed);
         bm.picks++;
-        if (st.step === 0) bm.firstPick++;
+        if (st.step === 0) {
+          bm.firstPick++;
+          if (won) bm.firstPickWins++;
+        }
         if (localOrder >= 0 && localOrder < 3) bm.steps[localOrder]++;
         if (won) bm.wins++;
         const catStat = s.cats.find((c) => c.team === tid && c.breed === st.breed);
@@ -700,13 +994,20 @@ export function computeBpAnalysis(
       unbannedOpportunities: b.unbanned,
       picks: b.picks,
       pickRatePct: pct(b.picks, b.unbanned),
+      draftsUnbanned: b.draftsUnbanned,
+      draftsAvailable: b.draftsAvailable,
+      draftPicks: b.draftPicks,
+      availPickRatePct: pct(b.draftPicks, b.draftsAvailable),
       firstPickCount: b.firstPick,
+      firstPickDrafts: b.firstPickDrafts,
+      firstPickWins: b.firstPickWins,
+      firstPickWinPct: pct(b.firstPickWins, b.firstPick),
       stepCounts: b.steps,
       wins: b.wins,
       winPct: pct(b.wins, b.picks),
       avgHpLeftPct: b.picks > 0 ? round1((100 * b.hpSum) / b.picks) : 0,
     }))
-    .sort((a, b) => b.picks - a.picks || b.winPct - a.winPct);
+    .sort((a, b) => b.picks - a.picks || b.availPickRatePct - a.availPickRatePct || b.winPct - a.winPct);
 
   const byMapTopPicks: BpAnalysisReport['byMapTopPicks'] = {};
   for (const [mapId, m] of mapBreed.entries()) {
@@ -731,14 +1032,21 @@ export function computeBpAnalysis(
     .sort((a, b) => b.picks - a.picks || b.winPct - a.winPct)
     .slice(0, 12);
 
+  const drafts: DraftSummaryRow[] = [...draftMap.values()].map((d) => ({
+    ...d,
+    winPct: pct(d.wins, d.games),
+  }));
+
   return {
     focusTeam: options.team ?? null,
     totalMatches: usedMatches,
+    totalDrafts: drafts.length,
     whenBannedFilter: options.whenBanned ?? null,
     vsBreedFilter: options.vsBreed ?? null,
     breeds,
     byMapTopPicks,
     topComps,
+    drafts,
   };
 }
 
@@ -799,12 +1107,79 @@ export function extractReplayTimeline(
   const prevFluff = engine.players.map((p) => p.bath?.fluff ?? 0);
   const prevChilled = engine.players.map((p) => p.snowBackyard?.chilled ?? false);
   const prevSeesawSlamAge = engine.seesaws.map((s) => s.lastSlamAge);
+  const prevClimb = engine.players.map((p) => Boolean(p.treehouse?.climb));
   const prevCanOpened = new Set<number>();
 
   const seenBuffs = new Set<number>();
   const seenProps = new Set<number>();
 
+  let curTickForEvents = 0;
+  hookEngineEvents(engine, (ev) => {
+    const tEv = round2(curTickForEvents * replay.dt);
+    switch (ev.type) {
+      case 'pillow-wall-splat': {
+        const vp = engine.players[ev.victim.id];
+        events.push({
+          t: tEv,
+          tick: curTickForEvents,
+          kind: 'pillow_wall_splat',
+          summary: `WALL SPLAT ${vp ? catLabel(vp) : `#${ev.victim.id}`} slammed wall (spd=${Math.round(ev.impactSpeed)})`,
+          data: { victimId: ev.victim.id, impactSpeed: Math.round(ev.impactSpeed) },
+        });
+        break;
+      }
+      case 'prop-break': {
+        if ((ev.hitCount ?? 0) > 0) {
+          const pusher = ev.pusherId !== undefined ? engine.players[ev.pusherId] : null;
+          events.push({
+            t: tEv,
+            tick: curTickForEvents,
+            kind: 'prop_stun',
+            summary: `PROP STUN ${pusher ? catLabel(pusher) : 'env'} knocked ${ev.kind} onto ${ev.hitCount} ground cat(s)`,
+            data: { pusherId: ev.pusherId ?? null, kind: ev.kind, hitCount: ev.hitCount },
+          });
+        }
+        break;
+      }
+      case 'can-bonk': {
+        events.push({
+          t: tEv,
+          tick: curTickForEvents,
+          kind: 'can_bonk',
+          summary: `CAN BONK direct Cat Can impact at (${Math.round(ev.pos.x)},${Math.round(ev.pos.y)},z=${Math.round(ev.z)})`,
+          data: { pos: { x: Math.round(ev.pos.x), y: Math.round(ev.pos.y) }, z: Math.round(ev.z) },
+        });
+        break;
+      }
+      case 'spring-pickup': {
+        if (ev.megaShot) {
+          const pk = engine.players[ev.picker.id];
+          events.push({
+            t: tEv,
+            tick: curTickForEvents,
+            kind: 'mega_spring_pickup',
+            summary: `MEGA SPRING ${pk ? catLabel(pk) : `#${ev.picker.id}`} picked up Mega Spring at z=${Math.round(ev.z)}`,
+            data: { playerId: ev.picker.id, z: Math.round(ev.z) },
+          });
+        }
+        break;
+      }
+      case 'heal-pack-expired': {
+        const pl = engine.players[ev.player.id];
+        events.push({
+          t: tEv,
+          tick: curTickForEvents,
+          kind: 'heal_pack_expired',
+          summary: `HEAL EXPIRED ${pl ? catLabel(pl) : `#${ev.player.id}`} let Healing Pack expire unused`,
+          data: { playerId: ev.player.id },
+        });
+        break;
+      }
+    }
+  });
+
   for (let tick = 0; tick < replay.frames.length; tick++) {
+    curTickForEvents = tick + 1;
     const frames = replay.frames[tick].map((c) => decodeControlFrame(c));
     engine.step(replay.dt, frames);
     const t = round2((tick + 1) * replay.dt);
@@ -816,12 +1191,14 @@ export function extractReplayTimeline(
       const p = engine.players[i];
       const alive = p.hp > 0;
 
-      // KO event
+      // KO event (check snow-cold / bath-wet BEFORE boundaryDamageTotal since engine accumulates both there!)
       if (prevAlive[i] && !alive) {
         let cause = 'combat';
-        if (p.boundaryDamageTotal > prevBoundaryDmg[i] + 0.01) cause = 'boundary';
-        else if (p.snowBackyard?.chilled && p.snowBackyard.coldExposure >= 1) cause = 'snow-cold';
-        else if (p.bath && p.bath.wet > 0 && p.hurtFlashTimer <= 0) cause = 'bath-wet';
+        const envDelta = p.boundaryDamageTotal > prevBoundaryDmg[i] + 0.01;
+        if (p.snowBackyard && p.snowBackyard.killedBy !== undefined) cause = 'snow-cold';
+        else if (p.snowBackyard?.chilled && p.snowBackyard.coldExposure >= 1 && envDelta) cause = 'snow-cold';
+        else if (p.bath && (p.bath.killedBy !== undefined || (p.bath.wet > 0 && envDelta))) cause = 'bath-wet';
+        else if (envDelta && outsideArena(engine.arena, p.pos)) cause = 'boundary';
         else if (p.peeDamageTotal > prevPeeDmg[i] + 0.01) cause = 'pee';
 
         const rAlive = engine.players.filter((x) => x.team === 0 && x.hp > 0).length;
@@ -834,6 +1211,37 @@ export function extractReplayTimeline(
           data: { playerId: p.id, team: p.team, breed: p.breed, cause, redAlive: rAlive, blueAlive: bAlive },
         });
       }
+
+      // Treehouse vine-ladder transitions
+      const climbingNow = alive && Boolean(p.treehouse?.climb);
+      if (climbingNow && !prevClimb[i]) {
+        events.push({
+          t,
+          tick: tick + 1,
+          kind: 'ladder_climb',
+          summary: `LADDER START ${catLabel(p)} started climbing vine ladder`,
+          data: { playerId: p.id },
+        });
+      } else if (!climbingNow && prevClimb[i]) {
+        if (alive && p.z >= 140) {
+          events.push({
+            t,
+            tick: tick + 1,
+            kind: 'ladder_complete',
+            summary: `LADDER TOP ${catLabel(p)} reached canopy via vine ladder`,
+            data: { playerId: p.id },
+          });
+        } else {
+          events.push({
+            t,
+            tick: tick + 1,
+            kind: 'ladder_drop',
+            summary: `LADDER DROP ${catLabel(p)} dropped/knocked off vine ladder (z=${Math.round(p.z)})`,
+            data: { playerId: p.id, z: Math.round(p.z) },
+          });
+        }
+      }
+      prevClimb[i] = climbingNow;
 
       // Skill cast
       if (p.skillActive !== null && prevSkill[i] === null) {
@@ -1177,15 +1585,24 @@ export function inspectReplayWindow(
 }
 
 /**
- * Re-simulates a batch of ReplayFiles to extract deeper behavioral telemetry per team.
+ * Re-simulates a batch of ReplayFiles with full CoreEvent instrumentation to extract deep
+ * combat, economy, ultimate, and map-mechanic telemetry per team (optionally split by map).
  */
 export function profileReplays(
   replays: readonly ReplayFile[],
-  focusTeam?: string
+  optionsOrFocusTeam?: string | ProfileOptions
 ): ProfileReport {
+  const opts: ProfileOptions =
+    typeof optionsOrFocusTeam === 'string'
+      ? { focusTeam: optionsOrFocusTeam }
+      : (optionsOrFocusTeam ?? {});
+  const focusTeam = opts.focusTeam;
+  const includeByMap = Boolean(opts.byMap);
+
   interface Acc {
     games: number;
     wins: number;
+    dmgDealt: number;
     dmgTotal: number;
     dmgBoundary: number;
     dmgPee: number;
@@ -1193,280 +1610,871 @@ export function profileReplays(
     dmgWet: number;
     aliveTicks: number;
     highTicks: number;
+    veryHighTicks: number;
+    kitchenCounterTicks: number;
+    kitchenPerchTicks: number;
     canopyTicks: number;
-    meleeSwings: number;
-    shotsFired: number;
+    courtyardGames: number;
+    courtyardLoftReached: number;
+    kitchenGames: number;
+    kitchenAliveTicks: number;
+    kitchenPerchReached: number;
+    treehouseGames: number;
+    treehouseAliveTicks: number;
+    treehouseCanopyReached: number;
+    meleeSwingsByKind: { claw: number; pan: number; pillow: number; scratcher: number };
+    meleeHits: number;
+    meleeCombatWhiffs: number;
+    shotsNormal: number;
+    shotsPower: number;
+    shotsMega: number;
+    megaSpringPickups: number;
+    normalSpringPickups: number;
     dashes: number;
     jumps: number;
+    hitsTakenByCause: Record<string, number>;
+    hitsLandedByCause: Record<string, number>;
+    energyFracSum: number;
+    lowEnergyTicks: number;
+    zoomiesTicks: number;
+    shieldTicks: number;
+    teamSpreadSum: number;
+    teamSpreadSamples: number;
+    isolatedBrawlTicks: number;
+    totalBrawlTicks: number;
     revAttempt: number;
     revDone: number;
     revInt: number;
     meals: number;
     wellFedTicks: number;
+    feederEatTicks: number;
+    treatEatTicks: number;
+    canEatTicks: number;
+    healPackTicks: number;
+    healPackExpired: number;
+    spaceHeaterTicks: number;
     ults: number;
+    ultCastsBySkill: Record<string, number>;
+    laserHooked: number;
+    laserCrashes: number;
+    bunnyGrabs: number;
+    bunnyWhiffs: number;
+    hissBlasts: number;
+    hissHits: number;
+    rampageSlams: number;
+    rampageSlamHits: number;
+    roombaZapped: number;
     kitchenPicks: number;
+    itemPickups: { pan: number; plate: number; bowl: number; pillow: number; can: number };
+    rackPlatePickups: number;
+    itemThrows: { pan: number; plate: number; bowl: number; pillow: number; can: number };
+    pillowWallSplatsInflicted: number;
+    pillowWallSplatsTaken: number;
+    boxesBroken: number;
+    highPerchBoxesBroken: number;
+    showerBoxesBroken: number;
+    propsBroken: number;
+    propStunHitsInflicted: number;
     cansOpened: number;
     seesawLaunches: number;
+    seesawLowSlams: number;
+    seesawWaveHits: number;
+    ladderStarts: number;
+    ladderCompletes: number;
+    ladderDrops: number;
+    canopyMegaSprings: number;
+    canopyBoxes: number;
+    canopyFalls: number;
     bathGames: number;
     bathAliveTicks: number;
     bathWetSum: number;
     bathRefillTicks: number;
+    bathRefills: number;
+    bathPowerShots: number;
     bathDryerTicks: number;
     bathFluffs: number;
+    bathMatTicks: number;
+    bathSlipperyTicks: number;
+    bathShowerTicks: number;
     snowGames: number;
     snowAliveTicks: number;
     snowOnTicks: number;
     snowChilledTicks: number;
     snowGrillTicks: number;
+    snowDeckTicks: number;
+    snowFurnitureTicks: number;
+    snowInHeaterTicks: number;
     snowPacked: number;
+    snowPackedInHeater: number;
   }
 
+  const makeAcc = (): Acc => ({
+    games: 0,
+    wins: 0,
+    dmgDealt: 0,
+    dmgTotal: 0,
+    dmgBoundary: 0,
+    dmgPee: 0,
+    dmgCold: 0,
+    dmgWet: 0,
+    aliveTicks: 0,
+    highTicks: 0,
+    veryHighTicks: 0,
+    kitchenCounterTicks: 0,
+    kitchenPerchTicks: 0,
+    canopyTicks: 0,
+    courtyardGames: 0,
+    courtyardLoftReached: 0,
+    kitchenGames: 0,
+    kitchenAliveTicks: 0,
+    kitchenPerchReached: 0,
+    treehouseGames: 0,
+    treehouseAliveTicks: 0,
+    treehouseCanopyReached: 0,
+    meleeSwingsByKind: { claw: 0, pan: 0, pillow: 0, scratcher: 0 },
+    meleeHits: 0,
+    meleeCombatWhiffs: 0,
+    shotsNormal: 0,
+    shotsPower: 0,
+    shotsMega: 0,
+    megaSpringPickups: 0,
+    normalSpringPickups: 0,
+    dashes: 0,
+    jumps: 0,
+    hitsTakenByCause: {},
+    hitsLandedByCause: {},
+    energyFracSum: 0,
+    lowEnergyTicks: 0,
+    zoomiesTicks: 0,
+    shieldTicks: 0,
+    teamSpreadSum: 0,
+    teamSpreadSamples: 0,
+    isolatedBrawlTicks: 0,
+    totalBrawlTicks: 0,
+    revAttempt: 0,
+    revDone: 0,
+    revInt: 0,
+    meals: 0,
+    wellFedTicks: 0,
+    feederEatTicks: 0,
+    treatEatTicks: 0,
+    canEatTicks: 0,
+    healPackTicks: 0,
+    healPackExpired: 0,
+    spaceHeaterTicks: 0,
+    ults: 0,
+    ultCastsBySkill: {},
+    laserHooked: 0,
+    laserCrashes: 0,
+    bunnyGrabs: 0,
+    bunnyWhiffs: 0,
+    hissBlasts: 0,
+    hissHits: 0,
+    rampageSlams: 0,
+    rampageSlamHits: 0,
+    roombaZapped: 0,
+    kitchenPicks: 0,
+    itemPickups: { pan: 0, plate: 0, bowl: 0, pillow: 0, can: 0 },
+    rackPlatePickups: 0,
+    itemThrows: { pan: 0, plate: 0, bowl: 0, pillow: 0, can: 0 },
+    pillowWallSplatsInflicted: 0,
+    pillowWallSplatsTaken: 0,
+    boxesBroken: 0,
+    highPerchBoxesBroken: 0,
+    showerBoxesBroken: 0,
+    propsBroken: 0,
+    propStunHitsInflicted: 0,
+    cansOpened: 0,
+    seesawLaunches: 0,
+    seesawLowSlams: 0,
+    seesawWaveHits: 0,
+    ladderStarts: 0,
+    ladderCompletes: 0,
+    ladderDrops: 0,
+    canopyMegaSprings: 0,
+    canopyBoxes: 0,
+    canopyFalls: 0,
+    bathGames: 0,
+    bathAliveTicks: 0,
+    bathWetSum: 0,
+    bathRefillTicks: 0,
+    bathRefills: 0,
+    bathPowerShots: 0,
+    bathDryerTicks: 0,
+    bathFluffs: 0,
+    bathMatTicks: 0,
+    bathSlipperyTicks: 0,
+    bathShowerTicks: 0,
+    snowGames: 0,
+    snowAliveTicks: 0,
+    snowOnTicks: 0,
+    snowChilledTicks: 0,
+    snowGrillTicks: 0,
+    snowDeckTicks: 0,
+    snowFurnitureTicks: 0,
+    snowInHeaterTicks: 0,
+    snowPacked: 0,
+    snowPackedInHeater: 0,
+  });
+
   const accByTeam = new Map<string, Acc>();
-  const getAcc = (id: string): Acc => {
-    let a = accByTeam.get(id);
+  const accByMap = new Map<string, Map<string, Acc>>();
+
+  const getAcc = (map: Map<string, Acc>, id: string): Acc => {
+    let a = map.get(id);
     if (!a) {
-      a = {
-        games: 0,
-        wins: 0,
-        dmgTotal: 0,
-        dmgBoundary: 0,
-        dmgPee: 0,
-        dmgCold: 0,
-        dmgWet: 0,
-        aliveTicks: 0,
-        highTicks: 0,
-        canopyTicks: 0,
-        meleeSwings: 0,
-        shotsFired: 0,
-        dashes: 0,
-        jumps: 0,
-        revAttempt: 0,
-        revDone: 0,
-        revInt: 0,
-        meals: 0,
-        wellFedTicks: 0,
-        ults: 0,
-        kitchenPicks: 0,
-        cansOpened: 0,
-        seesawLaunches: 0,
-        bathGames: 0,
-        bathAliveTicks: 0,
-        bathWetSum: 0,
-        bathRefillTicks: 0,
-        bathDryerTicks: 0,
-        bathFluffs: 0,
-        snowGames: 0,
-        snowAliveTicks: 0,
-        snowOnTicks: 0,
-        snowChilledTicks: 0,
-        snowGrillTicks: 0,
-        snowPacked: 0,
-      };
-      accByTeam.set(id, a);
+      a = makeAcc();
+      map.set(id, a);
     }
     return a;
   };
 
+  const getMapBucket = (mapId: string): Map<string, Acc> => {
+    let m = accByMap.get(mapId);
+    if (!m) {
+      m = new Map();
+      accByMap.set(mapId, m);
+    }
+    return m;
+  };
+
+  const forTargets = (mapId: string, id: string, fn: (a: Acc) => void): void => {
+    if (focusTeam && id !== focusTeam) return;
+    fn(getAcc(accByTeam, id));
+    if (includeByMap) fn(getAcc(getMapBucket(mapId), id));
+  };
+
   for (const replay of replays) {
     const engine = createReplayEngine(replay);
+    const mapId = replay.mapId;
     const teamIds: [string, string] = [replay.teams[0].id, replay.teams[1].id];
+    const teamOf = (playerId: number): string | null => {
+      const p = engine.players[playerId];
+      return p ? teamIds[(p.team ?? 0) as TeamId] : null;
+    };
 
     for (const tid of [0, 1] as const) {
       const id = teamIds[tid];
-      if (focusTeam && id !== focusTeam) continue;
-      const acc = getAcc(id);
-      acc.games++;
-      if (replay.summary.winnerTeam === tid) acc.wins++;
-      acc.dmgTotal += replay.summary.teams[tid].totalDamageTaken;
-      acc.ults += replay.summary.teams[tid].totalSkillsCast;
-      if (engine.arena.bath) acc.bathGames++;
-      if (engine.arena.snowBackyard) acc.snowGames++;
+      forTargets(mapId, id, (acc) => {
+        acc.games++;
+        if (replay.summary.winnerTeam === tid) acc.wins++;
+        acc.dmgDealt += replay.summary.teams[tid].totalDamageDealt;
+        acc.dmgTotal += replay.summary.teams[tid].totalDamageTaken;
+        acc.ults += replay.summary.teams[tid].totalSkillsCast;
+        if (mapId === 'courtyard') acc.courtyardGames++;
+        if (mapId === 'kitchen') acc.kitchenGames++;
+        if (engine.arena.bath) acc.bathGames++;
+        if (engine.arena.snowBackyard) acc.snowGames++;
+        if (engine.arena.treehouse) acc.treehouseGames++;
+      });
     }
+
+    const reachedLoft = new Set<string>();
+    const reachedKitchenPerch = new Set<string>();
+    const reachedCanopy = new Set<string>();
+
+    hookEngineEvents(engine, (ev) => {
+      switch (ev.type) {
+        case 'melee-swing': {
+          if (ev.cloneId !== undefined) break;
+          const id = teamIds[(ev.attacker.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => {
+            a.meleeSwingsByKind[ev.kind] = (a.meleeSwingsByKind[ev.kind] ?? 0) + 1;
+          });
+          break;
+        }
+        case 'melee-impact': {
+          const id = teamOf(ev.attackerId);
+          if (id) forTargets(mapId, id, (a) => { a.meleeHits++; });
+          break;
+        }
+        case 'dart-throw': {
+          const id = teamIds[(ev.attacker.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => {
+            if (ev.megaShot) a.shotsMega++;
+            else if (ev.powerShot) {
+              a.shotsPower++;
+              if (engine.arena.bath) a.bathPowerShots++;
+            } else {
+              a.shotsNormal++;
+            }
+          });
+          break;
+        }
+        case 'spring-pickup': {
+          const id = teamIds[(ev.picker.team ?? 0) as TeamId];
+          const canopyZ = engine.arena.treehouse?.canopyZ ?? 166;
+          forTargets(mapId, id, (a) => {
+            if (ev.megaShot) {
+              a.megaSpringPickups++;
+              if (engine.arena.treehouse && ev.z >= canopyZ - 28) a.canopyMegaSprings++;
+            } else {
+              a.normalSpringPickups++;
+            }
+          });
+          break;
+        }
+        case 'hit-player': {
+          if (ev.isClone) break;
+          const victimTid = (ev.target.team ?? 0) as TeamId;
+          const victimId = teamIds[victimTid];
+          const attackerId = teamIds[victimTid === 0 ? 1 : 0];
+          forTargets(mapId, victimId, (a) => {
+            a.hitsTakenByCause[ev.cause] = (a.hitsTakenByCause[ev.cause] ?? 0) + 1;
+          });
+          if (ev.cause !== 'balloon') {
+            forTargets(mapId, attackerId, (a) => {
+              a.hitsLandedByCause[ev.cause] = (a.hitsLandedByCause[ev.cause] ?? 0) + 1;
+            });
+          }
+          break;
+        }
+        case 'item-pickup': {
+          const id = teamIds[(ev.player.team ?? 0) as TeamId];
+          const pl = engine.players[ev.player.id];
+          const isRack = Boolean(pl?.kitchenItem?.rackAccess);
+          forTargets(mapId, id, (a) => {
+            a.kitchenPicks++;
+            a.itemPickups[ev.kind] = (a.itemPickups[ev.kind] ?? 0) + 1;
+            if (isRack) a.rackPlatePickups++;
+          });
+          break;
+        }
+        case 'item-throw': {
+          const id = teamIds[(ev.player.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => {
+            a.itemThrows[ev.kind] = (a.itemThrows[ev.kind] ?? 0) + 1;
+          });
+          break;
+        }
+        case 'pillow-wall-splat': {
+          const victimTid = (ev.victim.team ?? 0) as TeamId;
+          const victimId = teamIds[victimTid];
+          const attackerId = teamIds[victimTid === 0 ? 1 : 0];
+          forTargets(mapId, victimId, (a) => { a.pillowWallSplatsTaken++; });
+          forTargets(mapId, attackerId, (a) => { a.pillowWallSplatsInflicted++; });
+          break;
+        }
+        case 'can-pop-open': {
+          if (ev.player) {
+            const id = teamIds[(ev.player.team ?? 0) as TeamId];
+            forTargets(mapId, id, (a) => { a.cansOpened++; });
+          }
+          break;
+        }
+        case 'box-break': {
+          if (ev.attacker) {
+            const id = teamIds[(ev.attacker.team ?? 0) as TeamId];
+            const sh = engine.arena.bath?.shower;
+            const inShower = Boolean(
+              sh &&
+                ev.pos.x >= sh.x &&
+                ev.pos.x <= sh.x + sh.w &&
+                ev.pos.y >= sh.y &&
+                ev.pos.y <= sh.y + sh.h
+            );
+            const highPerch =
+              (mapId === 'courtyard' && ev.z >= 85) ||
+              (mapId === 'kitchen' && ev.z >= 165) ||
+              (mapId === 'treehouse' && ev.z >= 145);
+            forTargets(mapId, id, (a) => {
+              a.boxesBroken++;
+              if (highPerch) a.highPerchBoxesBroken++;
+              if (mapId === 'treehouse' && ev.z >= 145) a.canopyBoxes++;
+              if (inShower) a.showerBoxesBroken++;
+            });
+          }
+          break;
+        }
+        case 'prop-break': {
+          if (ev.pusherId !== undefined) {
+            const id = teamOf(ev.pusherId);
+            if (id) {
+              forTargets(mapId, id, (a) => {
+                a.propsBroken++;
+                if ((ev.hitCount ?? 0) > 0) a.propStunHitsInflicted += ev.hitCount!;
+              });
+            }
+          }
+          break;
+        }
+        case 'seesaw-slam': {
+          const id = teamIds[(ev.slammer.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => {
+            if (ev.highPower) a.seesawLaunches++;
+            else a.seesawLowSlams++;
+          });
+          break;
+        }
+        case 'seesaw-slam-wave': {
+          if (ev.hit) {
+            const id = teamOf(ev.ownerId);
+            if (id) forTargets(mapId, id, (a) => { a.seesawWaveHits++; });
+          }
+          break;
+        }
+        case 'water-refill': {
+          const id = teamIds[(ev.player.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => { a.bathRefills++; });
+          break;
+        }
+        case 'dryer-fluff': {
+          const id = teamIds[(ev.player.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => { a.bathFluffs++; });
+          break;
+        }
+        case 'snowball-pack-complete': {
+          const id = teamIds[(ev.player.team ?? 0) as TeamId];
+          const pl = engine.players[ev.player.id];
+          const inHeater = Boolean(
+            pl &&
+              engine.spaceHeaters.some((h) => {
+                const own = engine.players[h.ownerId];
+                return own && own.team === pl.team && Math.hypot(pl.pos.x - h.pos.x, pl.pos.y - h.pos.y) <= h.radius;
+              })
+          );
+          forTargets(mapId, id, (a) => {
+            a.snowPacked++;
+            if (inHeater) a.snowPackedInHeater++;
+          });
+          break;
+        }
+        case 'heal-pack-expired': {
+          const id = teamIds[(ev.player.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => { a.healPackExpired++; });
+          break;
+        }
+        case 'laser-hooked': {
+          const attackerId = teamIds[(ev.victim.team ?? 0) === 0 ? 1 : 0];
+          forTargets(mapId, attackerId, (a) => { a.laserHooked++; });
+          break;
+        }
+        case 'laser-crash': {
+          const attackerId = teamIds[(ev.victim.team ?? 0) === 0 ? 1 : 0];
+          forTargets(mapId, attackerId, (a) => { a.laserCrashes++; });
+          break;
+        }
+        case 'bunny-grab': {
+          const id = teamIds[(ev.caster.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => { a.bunnyGrabs++; });
+          break;
+        }
+        case 'bunny-whiff': {
+          const id = teamIds[(ev.player.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => { a.bunnyWhiffs++; });
+          break;
+        }
+        case 'hiss-blast': {
+          const id = teamIds[(ev.caster.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => {
+            a.hissBlasts++;
+            if (ev.hit) a.hissHits++;
+          });
+          break;
+        }
+        case 'rampage-slam': {
+          const id = teamIds[(ev.caster.team ?? 0) as TeamId];
+          forTargets(mapId, id, (a) => {
+            a.rampageSlams++;
+            if (ev.hit) a.rampageSlamHits++;
+          });
+          break;
+        }
+        case 'roomba-end': {
+          if (ev.zapped) {
+            const id = teamIds[(ev.player.team ?? 0) as TeamId];
+            forTargets(mapId, id, (a) => { a.roombaZapped++; });
+          }
+          break;
+        }
+      }
+    });
 
     const prevMeleePhase = engine.players.map((p) => p.meleePhase);
     const prevDash = engine.players.map((p) => p.dashTimer);
     const prevJump = engine.players.map((p) => p.jumpPhase);
-    const prevSprings = engine.players.map((p) => p.springs);
-    const prevMega = engine.players.map((p) => p.megaShotCharges);
+    const prevSkill = engine.players.map((p) => p.skillActive);
+    const prevClimb = engine.players.map((p) => Boolean(p.treehouse?.climb));
+    const prevZ = engine.players.map((p) => p.z);
+    const prevEnvAccum = engine.players.map((p) => p.boundaryDamageTotal);
     let prevRevivers = reviversOf(engine);
     const prevRevDone = engine.players.map((p) => p.reviveCompleteCount);
     const mealStart = engine.players.map((p): number | null => (p.isEating ? p.energy : null));
-    const prevHeld = engine.players.map((p) => p.kitchenItem !== null);
-    const prevFluff = engine.players.map((p) => p.bath?.fluff ?? 0);
-    const prevPackProgress = engine.players.map((p) => p.snowBackyard?.packProgress ?? 0);
-    const prevSeesawSlamAge = engine.seesaws.map((s) => s.lastSlamAge);
-    const openedCans = new Set<number>();
-
-    const bathWetRates = [0, 0.003, 0.006, 0.012];
 
     for (let tick = 0; tick < replay.frames.length; tick++) {
       const frames = replay.frames[tick].map((c) => decodeControlFrame(c));
       engine.step(replay.dt, frames);
       const revivers = reviversOf(engine);
 
+      // Team spread & isolated 1v2 sampling at 10Hz
+      if (tick % 6 === 0) {
+        const aliveByTeam: [PlayerState[], PlayerState[]] = [[], []];
+        for (const pl of engine.players) {
+          if (pl.hp > 0) aliveByTeam[(pl.team ?? 0) as TeamId].push(pl);
+        }
+        for (const tid of [0, 1] as const) {
+          const id = teamIds[tid];
+          const mates = aliveByTeam[tid];
+          const foes = aliveByTeam[tid === 0 ? 1 : 0];
+          forTargets(mapId, id, (a) => {
+            if (mates.length >= 2) {
+              let pairSum = 0;
+              let pairs = 0;
+              for (let i = 0; i < mates.length; i++) {
+                for (let j = i + 1; j < mates.length; j++) {
+                  pairSum += Math.hypot(mates[i].pos.x - mates[j].pos.x, mates[i].pos.y - mates[j].pos.y);
+                  pairs++;
+                }
+              }
+              a.teamSpreadSum += pairSum / pairs;
+              a.teamSpreadSamples++;
+            }
+            for (const m of mates) {
+              const closeFoes = foes.filter((f) => Math.hypot(f.pos.x - m.pos.x, f.pos.y - m.pos.y) < 280).length;
+              if (closeFoes > 0) {
+                a.totalBrawlTicks++;
+                const closeAllies = mates.filter(
+                  (o) => o.id !== m.id && Math.hypot(o.pos.x - m.pos.x, o.pos.y - m.pos.y) < 340
+                ).length;
+                if (closeFoes >= 2 && closeAllies === 0 && mates.length >= 2) {
+                  a.isolatedBrawlTicks++;
+                }
+              }
+            }
+          });
+        }
+      }
+
       for (let i = 0; i < engine.players.length; i++) {
         const p = engine.players[i];
         const tid = (p.team ?? 0) as TeamId;
         const id = teamIds[tid];
-        if (focusTeam && id !== focusTeam) continue;
-        const acc = getAcc(id);
 
-        // Revives are counted per downed cat: extra teammates joining a lick are not new attempts
-        if (p.reviveCompleteCount > prevRevDone[i]) acc.revDone++;
-        else if (p.hp <= 0 && prevRevivers[i].length === 0 && revivers[i].length > 0) acc.revAttempt++;
-        else if (p.hp <= 0 && prevRevivers[i].length > 0 && revivers[i].length === 0) acc.revInt++;
+        // Disjoint environmental damage split from p.boundaryDamageTotal delta
+        const envDelta = Math.max(0, p.boundaryDamageTotal - prevEnvAccum[i]);
+        prevEnvAccum[i] = p.boundaryDamageTotal;
+        if (envDelta > 0) {
+          forTargets(mapId, id, (a) => {
+            if (engine.arena.bath) {
+              a.dmgWet += envDelta;
+            } else if (engine.arena.snowBackyard) {
+              if (outsideArena(engine.arena, p.pos)) {
+                const oobEst = Math.min(envDelta, p.maxHp * (BOUNDARY_HP_PERCENT_PER_SECOND / 100) * replay.dt);
+                a.dmgBoundary += oobEst;
+                a.dmgCold += Math.max(0, envDelta - oobEst);
+              } else {
+                a.dmgCold += envDelta;
+              }
+            } else {
+              a.dmgBoundary += envDelta;
+            }
+          });
+        }
 
+        let finishedMeal = false;
         if (p.isEating && mealStart[i] === null) mealStart[i] = p.energy;
         if (!p.isEating && mealStart[i] !== null) {
-          if (p.energy - mealStart[i]! >= MEAL_MIN_ENERGY) acc.meals++;
+          if (p.energy - mealStart[i]! >= MEAL_MIN_ENERGY) finishedMeal = true;
           mealStart[i] = null;
         }
 
-        if (p.hp > 0) {
-          if (isWellFed(p)) acc.wellFedTicks++;
-          acc.aliveTicks++;
-          if (p.z >= 35) acc.highTicks++;
-          if (p.z >= 140) acc.canopyTicks++;
+        forTargets(mapId, id, (acc) => {
+          // Revives are counted per downed cat: extra teammates joining a lick are not new attempts
+          if (p.reviveCompleteCount > prevRevDone[i]) acc.revDone++;
+          else if (p.hp <= 0 && prevRevivers[i].length === 0 && revivers[i].length > 0) acc.revAttempt++;
+          else if (p.hp <= 0 && prevRevivers[i].length > 0 && revivers[i].length === 0) acc.revInt++;
 
-          if (p.meleePhase === 'windup' && prevMeleePhase[i] !== 'windup') acc.meleeSwings++;
-          if (p.dashTimer > 0 && prevDash[i] <= 0) acc.dashes++;
-          if (p.jumpPhase === 'airborne' && prevJump[i] !== 'airborne') acc.jumps++;
-          if (p.springs < prevSprings[i] || p.megaShotCharges < prevMega[i]) acc.shotsFired++;
-          if (p.kitchenItem !== null && !prevHeld[i]) acc.kitchenPicks++;
+          if (finishedMeal) acc.meals++;
 
-          if (p.bath) {
-            acc.bathAliveTicks++;
-            acc.bathWetSum += p.bath.wet;
-            if (p.bath.refill > 0) acc.bathRefillTicks++;
-            if (p.bath.nearDryer) acc.bathDryerTicks++;
-            if (p.bath.fluff > 0.4 && prevFluff[i] <= 0.1) acc.bathFluffs++;
-            const rate = bathWetRates[Math.min(3, Math.max(0, p.bath.wet))] ?? 0;
-            acc.dmgWet += p.maxHp * rate * replay.dt;
-          }
+          if (p.hp > 0) {
+            const ef = p.energy / Math.max(1, p.maxEnergy);
+            acc.aliveTicks++;
+            acc.energyFracSum += ef;
+            if (ef < ENERGY_PENALTY_START_FRAC) acc.lowEnergyTicks++;
+            if (isWellFed(p)) acc.wellFedTicks++;
+            if (p.zoomiesTimer > 0) acc.zoomiesTicks++;
+            if (p.shieldTimer > 0) acc.shieldTicks++;
 
-          if (p.snowBackyard) {
-            acc.snowAliveTicks++;
-            if (p.snowBackyard.onSnow) acc.snowOnTicks++;
-            if (p.snowBackyard.nearGrill) acc.snowGrillTicks++;
-            if (p.snowBackyard.chilled) {
-              acc.snowChilledTicks++;
-              acc.dmgCold += p.maxHp * 0.025 * replay.dt;
+            if (p.z >= 35) acc.highTicks++;
+            if (p.z >= 85) {
+              acc.veryHighTicks++;
+              if (mapId === 'courtyard') reachedLoft.add(id);
             }
-            if (p.springs > prevSprings[i] && prevPackProgress[i] > 0.5) {
-              acc.snowPacked++;
+            if (mapId === 'kitchen') {
+              acc.kitchenAliveTicks++;
+              if (p.z >= 60) acc.kitchenCounterTicks++;
+              if (p.z >= 160) {
+                acc.kitchenPerchTicks++;
+                reachedKitchenPerch.add(id);
+              }
+            }
+            if (engine.arena.treehouse) {
+              acc.treehouseAliveTicks++;
+              if (p.z >= 140) {
+                acc.canopyTicks++;
+                reachedCanopy.add(id);
+              }
+            }
+
+            if (p.meleePhase === 'recover' && prevMeleePhase[i] !== 'recover' && p.meleePhaseTimer > 0.25) {
+              acc.meleeCombatWhiffs++;
+            }
+            if (p.dashTimer > 0 && prevDash[i] <= 0) acc.dashes++;
+            if (p.jumpPhase === 'airborne' && prevJump[i] !== 'airborne') acc.jumps++;
+            if (p.skillActive && prevSkill[i] === null) {
+              acc.ultCastsBySkill[p.skillActive] = (acc.ultCastsBySkill[p.skillActive] ?? 0) + 1;
+            }
+
+            if (p.isEating) {
+              if (p.eatingCan) acc.canEatTicks++;
+              else if (
+                engine.feeder &&
+                Math.hypot(p.pos.x - engine.feeder.bowlPos.x, p.pos.y - engine.feeder.bowlPos.y) < 95
+              ) {
+                acc.feederEatTicks++;
+              } else {
+                acc.treatEatTicks++;
+              }
+            }
+            if (p.isHealing) acc.healPackTicks++;
+
+            const inMyHeater = engine.spaceHeaters.some((h) => {
+              const own = engine.players[h.ownerId];
+              return own && own.team === p.team && Math.hypot(p.pos.x - h.pos.x, p.pos.y - h.pos.y) <= h.radius;
+            });
+            if (inMyHeater) acc.spaceHeaterTicks++;
+
+            // Treehouse ladder & canopy fall tracking
+            const climbingNow = Boolean(p.treehouse?.climb);
+            if (climbingNow && !prevClimb[i]) acc.ladderStarts++;
+            if (!climbingNow && prevClimb[i]) {
+              if (p.z >= 140) acc.ladderCompletes++;
+              else acc.ladderDrops++;
+            }
+            if (engine.arena.treehouse && prevZ[i] >= 140 && p.z < 140 && p.jumpPhase === 'airborne') {
+              acc.canopyFalls++;
+            }
+
+            if (p.bath) {
+              acc.bathAliveTicks++;
+              acc.bathWetSum += p.bath.wet;
+              if (p.bath.refill > 0) acc.bathRefillTicks++;
+              if (p.bath.nearDryer) acc.bathDryerTicks++;
+              if (p.z <= 1) {
+                if (slippery(engine.arena, p)) acc.bathSlipperyTicks++;
+                else acc.bathMatTicks++;
+              }
+              const sh = engine.arena.bath?.shower;
+              if (sh && p.pos.x >= sh.x && p.pos.x <= sh.x + sh.w && p.pos.y >= sh.y && p.pos.y <= sh.y + sh.h) {
+                acc.bathShowerTicks++;
+              }
+            }
+
+            if (p.snowBackyard) {
+              acc.snowAliveTicks++;
+              if (p.snowBackyard.onSnow) acc.snowOnTicks++;
+              if (p.snowBackyard.nearGrill) acc.snowGrillTicks++;
+              if (p.snowBackyard.chilled) acc.snowChilledTicks++;
+              if (isOnSnowBackyardDeck(engine.arena, p.pos) && p.z <= 5) acc.snowDeckTicks++;
+              if (p.z > 5) acc.snowFurnitureTicks++;
+              if (inMyHeater) acc.snowInHeaterTicks++;
             }
           }
-        }
+        });
 
+        prevClimb[i] = p.hp > 0 && Boolean(p.treehouse?.climb);
         prevMeleePhase[i] = p.meleePhase;
         prevDash[i] = p.dashTimer;
         prevJump[i] = p.jumpPhase;
-        prevSprings[i] = p.springs;
-        prevMega[i] = p.megaShotCharges;
+        prevSkill[i] = p.skillActive;
         prevRevDone[i] = p.reviveCompleteCount;
-        prevHeld[i] = p.kitchenItem !== null;
-        prevFluff[i] = p.bath?.fluff ?? 0;
-        prevPackProgress[i] = p.snowBackyard?.packProgress ?? 0;
+        prevZ[i] = p.z;
       }
 
       prevRevivers = revivers;
-
-      // Attribute seesaw high launches to nearest slammer's team
-      for (let sIdx = 0; sIdx < engine.seesaws.length; sIdx++) {
-        const sw = engine.seesaws[sIdx];
-        if (sw.lastSlamKind === 'high' && sw.lastSlamAge < prevSeesawSlamAge[sIdx]) {
-          let bestP: PlayerState | null = null;
-          let bestD = Infinity;
-          for (const p of engine.players) {
-            const d = Math.hypot(p.pos.x - sw.hammerPos.x, p.pos.y - sw.hammerPos.y);
-            if (d < bestD) {
-              bestD = d;
-              bestP = p;
-            }
-          }
-          if (bestP) {
-            const id = teamIds[(bestP.team ?? 0) as TeamId];
-            if (!focusTeam || id === focusTeam) getAcc(id).seesawLaunches++;
-          }
-        }
-        prevSeesawSlamAge[sIdx] = sw.lastSlamAge;
-      }
-
-      // Track opened cans attributed to opener (nearest alive cat)
-      for (let kIdx = 0; kIdx < engine.kitchenItems.length; kIdx++) {
-        const ki = engine.kitchenItems[kIdx];
-        if (ki.kind === 'can' && ki.state === 'opened' && !openedCans.has(kIdx)) {
-          openedCans.add(kIdx);
-          const owner = ki.owner !== null ? engine.players[ki.owner] : null;
-          if (owner) {
-            const id = teamIds[(owner.team ?? 0) as TeamId];
-            if (!focusTeam || id === focusTeam) getAcc(id).cansOpened++;
-          }
-        } else if (ki.state !== 'opened') {
-          openedCans.delete(kIdx);
-        }
-      }
     }
 
-    // End-of-game cumulative boundary & pee totals
+    for (const id of reachedLoft) forTargets(mapId, id, (a) => { a.courtyardLoftReached++; });
+    for (const id of reachedKitchenPerch) forTargets(mapId, id, (a) => { a.kitchenPerchReached++; });
+    for (const id of reachedCanopy) forTargets(mapId, id, (a) => { a.treehouseCanopyReached++; });
+
     for (const p of engine.players) {
       const id = teamIds[(p.team ?? 0) as TeamId];
-      if (focusTeam && id !== focusTeam) continue;
-      const acc = getAcc(id);
-      acc.dmgBoundary += p.boundaryDamageTotal;
-      acc.dmgPee += p.peeDamageTotal;
+      forTargets(mapId, id, (a) => {
+        a.dmgPee += p.peeDamageTotal;
+      });
     }
   }
 
-  const teams: TeamBehaviorProfile[] = [...accByTeam.entries()]
-    .map(([agentId, a]) => {
-      const g = Math.max(1, a.games);
-      const bg = Math.max(1, a.bathGames);
-      const sg = Math.max(1, a.snowGames);
-      return {
-        agentId,
-        games: a.games,
-        wins: a.wins,
-        winPct: pct(a.wins, a.games),
-        avgDamageTakenTotal: round1(a.dmgTotal / g),
-        avgDamageTakenEnv: {
-          boundary: round1(a.dmgBoundary / g),
-          pee: round1(a.dmgPee / g),
-          cold: round1(a.dmgCold / g),
-          wet: round1(a.dmgWet / g),
-        },
-        highGroundPct: pct(a.highTicks, a.aliveTicks),
-        canopyPct: pct(a.canopyTicks, a.aliveTicks),
-        avgMeleeSwingsPerGame: round1(a.meleeSwings / g),
-        avgShotsFiredPerGame: round1(a.shotsFired / g),
-        avgDashesPerGame: round1(a.dashes / g),
-        avgJumpsPerGame: round1(a.jumps / g),
-        revivesAttempted: a.revAttempt,
-        revivesCompleted: a.revDone,
-        revivesInterrupted: a.revInt,
-        mealsPerGame: round2(a.meals / g),
-        wellFedPct: pct(a.wellFedTicks, a.aliveTicks),
-        avgSkillCastsPerGame: round2(a.ults / g),
-        kitchenItemsPickedPerGame: round2(a.kitchenPicks / g),
-        cansOpenedPerGame: round2(a.cansOpened / g),
-        seesawLaunchesPerGame: round2(a.seesawLaunches / g),
-        bathroom: {
-          games: a.bathGames,
-          avgWetness: a.bathAliveTicks > 0 ? round2(a.bathWetSum / a.bathAliveTicks) : 0,
-          refillTimePct: pct(a.bathRefillTicks, a.bathAliveTicks),
-          dryerTimePct: pct(a.bathDryerTicks, a.bathAliveTicks),
-          fluffsPerGame: a.bathGames > 0 ? round2(a.bathFluffs / bg) : 0,
-        },
-        snowBackyard: {
-          games: a.snowGames,
-          snowTimePct: pct(a.snowOnTicks, a.snowAliveTicks),
-          chilledTimePct: pct(a.snowChilledTicks, a.snowAliveTicks),
-          grillTimePct: pct(a.snowGrillTicks, a.snowAliveTicks),
-          snowballsPackedPerGame: a.snowGames > 0 ? round2(a.snowPacked / sg) : 0,
-        },
-      };
-    })
-    .sort((a, b) => b.winPct - a.winPct || b.games - a.games);
+  const finalizeMap = (map: Map<string, Acc>): TeamBehaviorProfile[] =>
+    [...map.entries()]
+      .map(([agentId, a]) => {
+        const g = Math.max(1, a.games);
+        const bg = Math.max(1, a.bathGames);
+        const sg = Math.max(1, a.snowGames);
+        const tg = Math.max(1, a.treehouseGames);
+        const totalSwings =
+          a.meleeSwingsByKind.claw +
+          a.meleeSwingsByKind.pan +
+          a.meleeSwingsByKind.pillow +
+          a.meleeSwingsByKind.scratcher;
+        const totalShots = a.shotsNormal + a.shotsPower + a.shotsMega;
+        const scaleObj = (obj: Record<string, number>): Record<string, number> =>
+          Object.fromEntries(
+            Object.entries(obj)
+              .map(([k, v]) => [k, round2(v / g)] as const)
+              .sort((x, y) => y[1] - x[1])
+          );
 
-  return { replaysAnalyzed: replays.length, teams };
+        return {
+          agentId,
+          games: a.games,
+          wins: a.wins,
+          winPct: pct(a.wins, a.games),
+          avgDamageDealt: round1(a.dmgDealt / g),
+          avgDamageTakenTotal: round1(a.dmgTotal / g),
+          avgDamageTakenEnv: {
+            boundary: round1(a.dmgBoundary / g),
+            pee: round1(a.dmgPee / g),
+            cold: round1(a.dmgCold / g),
+            wet: round1(a.dmgWet / g),
+          },
+          highGroundPct: pct(a.highTicks, a.aliveTicks),
+          veryHighPct: pct(a.veryHighTicks, a.aliveTicks),
+          canopyPct: pct(a.canopyTicks, a.aliveTicks),
+          catLoftReachPct: pct(a.courtyardLoftReached, a.courtyardGames),
+          kitchenCounterPct: pct(a.kitchenCounterTicks, a.kitchenAliveTicks),
+          kitchenPerchPct: pct(a.kitchenPerchTicks, a.kitchenAliveTicks),
+          kitchenPerchReachPct: pct(a.kitchenPerchReached, a.kitchenGames),
+          canopyReachPct: pct(a.treehouseCanopyReached, a.treehouseGames),
+          avgMeleeSwingsPerGame: round1(totalSwings / g),
+          meleeSwingsByKind: {
+            claw: round2(a.meleeSwingsByKind.claw / g),
+            pan: round2(a.meleeSwingsByKind.pan / g),
+            pillow: round2(a.meleeSwingsByKind.pillow / g),
+            scratcher: round2(a.meleeSwingsByKind.scratcher / g),
+          },
+          meleeHitsPerGame: round1(a.meleeHits / g),
+          meleeHitRatePct: pct(a.meleeHits, totalSwings),
+          meleeCombatWhiffsPerGame: round2(a.meleeCombatWhiffs / g),
+          meleeCombatWhiffRatePct: pct(a.meleeCombatWhiffs, totalSwings),
+          avgShotsFiredPerGame: round1(totalShots / g),
+          shotsNormalPerGame: round1(a.shotsNormal / g),
+          shotsPowerPerGame: round2(a.shotsPower / g),
+          shotsMegaPerGame: round2(a.shotsMega / g),
+          megaSpringPickupsPerGame: round2(a.megaSpringPickups / g),
+          normalSpringPickupsPerGame: round2(a.normalSpringPickups / g),
+          avgDashesPerGame: round1(a.dashes / g),
+          avgJumpsPerGame: round1(a.jumps / g),
+          hitsTakenByCausePerGame: scaleObj(a.hitsTakenByCause),
+          hitsLandedByCausePerGame: scaleObj(a.hitsLandedByCause),
+          avgEnergyPct: pct(a.energyFracSum, a.aliveTicks),
+          lowEnergyTimePct: pct(a.lowEnergyTicks, a.aliveTicks),
+          zoomiesTimePct: pct(a.zoomiesTicks, a.aliveTicks),
+          shieldTimePct: pct(a.shieldTicks, a.aliveTicks),
+          avgTeamSpreadPx: a.teamSpreadSamples > 0 ? Math.round(a.teamSpreadSum / a.teamSpreadSamples) : 0,
+          isolated1v2RatePct: pct(a.isolatedBrawlTicks, a.totalBrawlTicks),
+          revivesAttempted: a.revAttempt,
+          revivesCompleted: a.revDone,
+          revivesInterrupted: a.revInt,
+          reviveSuccessPct: pct(a.revDone, a.revAttempt),
+          mealsPerGame: round2(a.meals / g),
+          wellFedPct: pct(a.wellFedTicks, a.aliveTicks),
+          feederEatSecPerGame: round2(a.feederEatTicks / 60 / g),
+          treatEatSecPerGame: round2(a.treatEatTicks / 60 / g),
+          canEatSecPerGame: round2(a.canEatTicks / 60 / g),
+          healPackSecPerGame: round2(a.healPackTicks / 60 / g),
+          healPackExpiredTotal: a.healPackExpired,
+          spaceHeaterSecPerGame: round2(a.spaceHeaterTicks / 60 / g),
+          avgSkillCastsPerGame: round2(a.ults / g),
+          ultCastsBySkill: a.ultCastsBySkill,
+          ultMetrics: {
+            laserHooked: a.laserHooked,
+            laserCrashes: a.laserCrashes,
+            laserCrashRatePct: pct(a.laserCrashes, a.laserHooked),
+            bunnyGrabs: a.bunnyGrabs,
+            bunnyWhiffs: a.bunnyWhiffs,
+            bunnyGrabRatePct: pct(a.bunnyGrabs, a.bunnyGrabs + a.bunnyWhiffs),
+            hissBlasts: a.hissBlasts,
+            hissHits: a.hissHits,
+            rampageSlams: a.rampageSlams,
+            rampageSlamHits: a.rampageSlamHits,
+            roombaZapped: a.roombaZapped,
+          },
+          kitchenItemsPickedPerGame: round2(a.kitchenPicks / g),
+          itemPickupsPerGame: {
+            pan: round2(a.itemPickups.pan / g),
+            plate: round2(a.itemPickups.plate / g),
+            bowl: round2(a.itemPickups.bowl / g),
+            pillow: round2(a.itemPickups.pillow / g),
+            can: round2(a.itemPickups.can / g),
+          },
+          rackPlatePickupsPerGame: round2(a.rackPlatePickups / g),
+          itemThrowsPerGame: {
+            pan: round2(a.itemThrows.pan / g),
+            plate: round2(a.itemThrows.plate / g),
+            bowl: round2(a.itemThrows.bowl / g),
+            pillow: round2(a.itemThrows.pillow / g),
+            can: round2(a.itemThrows.can / g),
+          },
+          pillowWallSplatsInflictedPerGame: round2(a.pillowWallSplatsInflicted / g),
+          pillowWallSplatsTakenPerGame: round2(a.pillowWallSplatsTaken / g),
+          boxesBrokenPerGame: round2(a.boxesBroken / g),
+          highPerchBoxesBrokenPerGame: round2(a.highPerchBoxesBroken / g),
+          showerBoxesBrokenPerGame: round2(a.showerBoxesBroken / g),
+          propsBrokenPerGame: round2(a.propsBroken / g),
+          propStunHitsInflictedPerGame: round2(a.propStunHitsInflicted / g),
+          cansOpenedPerGame: round2(a.cansOpened / g),
+          seesawLaunchesPerGame: round2(a.seesawLaunches / g),
+          bathroom: {
+            games: a.bathGames,
+            avgWetness: a.bathAliveTicks > 0 ? round2(a.bathWetSum / a.bathAliveTicks) : 0,
+            refillTimePct: pct(a.bathRefillTicks, a.bathAliveTicks),
+            refillsPerGame: a.bathGames > 0 ? round2(a.bathRefills / bg) : 0,
+            powerShotsPerGame: a.bathGames > 0 ? round2(a.bathPowerShots / bg) : 0,
+            dryerTimePct: pct(a.bathDryerTicks, a.bathAliveTicks),
+            fluffsPerGame: a.bathGames > 0 ? round2(a.bathFluffs / bg) : 0,
+            matTimePct: pct(a.bathMatTicks, a.bathAliveTicks),
+            slipperyTimePct: pct(a.bathSlipperyTicks, a.bathAliveTicks),
+            showerTimePct: pct(a.bathShowerTicks, a.bathAliveTicks),
+          },
+          snowBackyard: {
+            games: a.snowGames,
+            snowTimePct: pct(a.snowOnTicks, a.snowAliveTicks),
+            chilledTimePct: pct(a.snowChilledTicks, a.snowAliveTicks),
+            grillTimePct: pct(a.snowGrillTicks, a.snowAliveTicks),
+            deckTimePct: pct(a.snowDeckTicks, a.snowAliveTicks),
+            furnitureTimePct: pct(a.snowFurnitureTicks, a.snowAliveTicks),
+            inHeaterTimePct: pct(a.snowInHeaterTicks, a.snowAliveTicks),
+            snowballsPackedPerGame: a.snowGames > 0 ? round2(a.snowPacked / sg) : 0,
+            snowballsPackedInHeaterPerGame: a.snowGames > 0 ? round2(a.snowPackedInHeater / sg) : 0,
+          },
+          treehouse: {
+            games: a.treehouseGames,
+            canopyReachPct: pct(a.treehouseCanopyReached, a.treehouseGames),
+            canopyTimePct: pct(a.canopyTicks, a.treehouseAliveTicks),
+            seesawLaunchesPerGame: a.treehouseGames > 0 ? round2(a.seesawLaunches / tg) : 0,
+            seesawLowSlamsPerGame: a.treehouseGames > 0 ? round2(a.seesawLowSlams / tg) : 0,
+            seesawWaveHitsPerGame: a.treehouseGames > 0 ? round2(a.seesawWaveHits / tg) : 0,
+            ladderStartsPerGame: a.treehouseGames > 0 ? round2(a.ladderStarts / tg) : 0,
+            ladderCompletesPerGame: a.treehouseGames > 0 ? round2(a.ladderCompletes / tg) : 0,
+            ladderDropsPerGame: a.treehouseGames > 0 ? round2(a.ladderDrops / tg) : 0,
+            canopyMegaSpringsPerGame: a.treehouseGames > 0 ? round2(a.canopyMegaSprings / tg) : 0,
+            canopyBoxesPerGame: a.treehouseGames > 0 ? round2(a.canopyBoxes / tg) : 0,
+            canopyFallsPerGame: a.treehouseGames > 0 ? round2(a.canopyFalls / tg) : 0,
+          },
+        };
+      })
+      .sort((a, b) => b.winPct - a.winPct || b.games - a.games);
+
+  const report: ProfileReport = {
+    replaysAnalyzed: replays.length,
+    teams: finalizeMap(accByTeam),
+  };
+  if (includeByMap) {
+    report.byMap = Object.fromEntries(
+      [...accByMap.entries()].map(([mapId, mapAcc]) => [mapId, finalizeMap(mapAcc)])
+    );
+  }
+  return report;
 }
