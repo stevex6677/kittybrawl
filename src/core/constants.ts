@@ -21,8 +21,16 @@ import type {
  *    snowball packing release cancels cleanly without accidental misfire.
  * 5: Living Room two-tier cat lofts with random loot (boxes, springs, props) & sofa pillows;
  *    unified falling prop floor damage + 0.5s stun; unified 15s Auto Feeder with light HP healing.
+ * 6: Mixed 3-slot normal/Mega Toy Spring carry & overhead pip UI; Treehouse Park randomized
+ *    North/South canopy Mega Springs, leaner ground opening springs, and faster vine ladder;
+ *    Sunny Kitchen Frying Pan matches bare-paw startup (0.045s) with 0.82x carry speed,
+ *    and pantry/fridge high perches spawn randomized Mystery Blind Boxes or knockable props;
+ *    Bedroom & Living Room Pillows: longer reach (+50px), bare-paw 0.045s startup (0.62s swing cooldown),
+ *    0.90x carry speed, 3x bare-paw knockback with zero attacker recoil, and Wall Splat (+12 dmg + 0.4s stun);
+ *    Purr Playground high perches (lofts, cat-tree peaks, sky sniper towers) randomly spawn
+ *    Toy Springs, Mystery Blind Boxes, and knockable props.
  */
-export const RULES_VERSION = 5;
+export const RULES_VERSION = 6;
 
 /** Only bumps faster than this (px/s into the wall) make a sound */
 export const WALL_BUMP_MIN_SPEED = 230;

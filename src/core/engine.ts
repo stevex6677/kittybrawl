@@ -29,6 +29,11 @@ import {
   type SeesawEntity,
 } from './maps/treehouse';
 import {
+  PILLOW_WALL_SPLAT_BOUNCE,
+  PILLOW_WALL_SPLAT_COOLDOWN,
+  PILLOW_WALL_SPLAT_DAMAGE,
+  PILLOW_WALL_SPLAT_MIN_SPEED,
+  PILLOW_WALL_SPLAT_STUN,
   kitchenItemsFor,
   resetKitchenItem,
 } from './maps/kitchenItems';
@@ -93,6 +98,7 @@ import {
 import {
   CAT_HEAD_COLLISION_OFFSET,
   CAT_HEAD_COLLISION_RADIUS,
+  SPRING_MAX_CARRY,
   DART_RADIUS,
   DEFAULT_PLAYER_BREEDS,
   FEEDER_BOWL_SOFT_RADIUS,
@@ -158,6 +164,8 @@ import {
   isCatOnPropSurface as isCatOnPropSurfaceCore,
   isNearFeeder as isNearFeederCore,
   spawnInitialCatLoftLoot as spawnInitialCatLoftLootCore,
+  spawnInitialKitchenHighLoot as spawnInitialKitchenHighLootCore,
+  spawnInitialPlaygroundHighLoot as spawnInitialPlaygroundHighLootCore,
   spawnOpeningBoxes as spawnOpeningBoxesCore,
   spawnTomeAt as spawnTomeAtCore,
   swatPushableProp as swatPushablePropCore,
@@ -201,6 +209,7 @@ import {
   advanceLadderClimb as advanceLadderClimbCore,
   dropOffLadder as dropOffLadderCore,
   spawnInitialTreehouseSprings as spawnInitialTreehouseSpringsCore,
+  stepTreehouseMegaSprings as stepTreehouseMegaSpringsCore,
   stepTreehouseSeesaws as stepTreehouseSeesawsCore,
   tryStartLadderClimb as tryStartLadderClimbCore,
 } from './maps/treehouseRuntime';
@@ -384,6 +393,7 @@ export class GameEngine {
   private boxSpawnTimer = 0;
   private propSpawnTimer = 0;
   private springSpawnTimer = 0;
+  private treehouseMegaSpringTimer = 0;
   private treatRefillTimer = TREAT_REFILL_INTERVAL;
   private feederPourParticleTimer = 0;
   private furnitureSurfaces: FurnitureSurfaceInfo[] = [];
@@ -600,6 +610,8 @@ export class GameEngine {
       set propSpawnTimer(v) { self.propSpawnTimer = v; },
       get springSpawnTimer() { return self.springSpawnTimer; },
       set springSpawnTimer(v) { self.springSpawnTimer = v; },
+      get treehouseMegaSpringTimer() { return self.treehouseMegaSpringTimer; },
+      set treehouseMegaSpringTimer(v) { self.treehouseMegaSpringTimer = v; },
       get treatRefillTimer() { return self.treatRefillTimer; },
       set treatRefillTimer(v) { self.treatRefillTimer = v; },
       get feederPourParticleTimer() { return self.feederPourParticleTimer; },
@@ -796,6 +808,10 @@ export class GameEngine {
       hitstunTimer: 0,
       stunTimer: 0,
       knockbackLockTimer: 0,
+      pillowKnockbackTimer: 0,
+      pillowKnockbackAttackerId: null,
+      pillowWallSplatCooldown: 0,
+      pillowWallSplatCount: 0,
       dartCooldownTimer: 0,
       springHoldTime: 0,
       springAim: null,
@@ -1238,6 +1254,7 @@ export class GameEngine {
     const nextPackCap = Math.max(1, next.tomeHealPackAmount);
     const nextPackDur = Math.max(1, next.tomeHealPackDuration);
     const nextMegaCap = Math.max(1, Math.round(next.tomeMegaShotCharges));
+    const standardSlots = !this.arena.bath && !this.arena.snowBackyard && !this.arena.waterpark;
     for (const p of this.players) {
       p.healPackMax = nextPackCap;
       if (p.healPackRemaining > nextPackCap) {
@@ -1247,9 +1264,12 @@ export class GameEngine {
         p.healPackDuration = nextPackDur;
         if (p.healPackTimer > nextPackDur) p.healPackTimer = nextPackDur;
       }
-      p.megaShotMax = nextMegaCap;
-      if (p.megaShotCharges > nextMegaCap) {
-        p.megaShotCharges = nextMegaCap;
+      p.megaShotMax = standardSlots ? Math.max(SPRING_MAX_CARRY, nextMegaCap) : nextMegaCap;
+      if (p.megaShotCharges > p.megaShotMax) {
+        p.megaShotCharges = p.megaShotMax;
+      }
+      if (standardSlots && p.megaShotCharges > 0) {
+        p.springs = Math.min(p.springs, Math.max(0, SPRING_MAX_CARRY - p.megaShotCharges));
       }
     }
     // Update untouched treat sticks to the newly configured 1:1 food amount
@@ -1341,10 +1361,11 @@ export class GameEngine {
       dart: false,
     }));
     this.simTime = 0;
-    // Reserve back counters, high corner crowns, sky sniper towers and treehouse canopy/seesaw-step surfaces for clean play.
+    // Reserve back counters and treehouse canopy/seesaw-step surfaces for clean play.
+    // Kitchen pantry/fridge and Purr Playground high perches stay registered so their knockable props work natively.
     this.furnitureSurfaces = getFurnitureSurfaces(this.arena).filter(({ obs }) =>
       ![
-        'sink', 'range', 'pantry', 'fridge', 'cat-tree-top', 'sky-perch', 'loft-deck',
+        'sink', 'range',
         'treehouse-west', 'treehouse-north', 'treehouse-south', 'treehouse-east',
         'treehouse-corner-nw', 'treehouse-corner-ne', 'treehouse-corner-sw', 'treehouse-corner-se',
         'rope-bridge', 'stump-tier1', 'stump-tier2',
@@ -1354,6 +1375,7 @@ export class GameEngine {
     this.boxSpawnTimer = this.config.boxSpawnInterval * 0.7;
     this.propSpawnTimer = this.config.propSpawnInterval * 0.75;
     this.springSpawnTimer = SPRING_SPAWN_INTERVAL;
+    this.treehouseMegaSpringTimer = 0;
     this.wallBumpCooldown = Array.from({ length: MAX_PLAYERS }, () => 0);
 
     // Spawn 1 initial water balloon / sparse sea mine on the map so hazards exist right away without clutter
@@ -1400,6 +1422,8 @@ export class GameEngine {
       }
     }
     spawnInitialCatLoftLootCore(this.coreCtx);
+    spawnInitialKitchenHighLootCore(this.coreCtx);
+    spawnInitialPlaygroundHighLootCore(this.coreCtx);
     if (this.arena.treehouse) {
       this.spawnInitialTreehouseSprings();
     }
@@ -1794,6 +1818,49 @@ export class GameEngine {
         }
       }
       if (bumped && p.laserHookedBy !== null) this.checkLaserCrash(p, vx, vy);
+      if (
+        bumpedSolid &&
+        !outsideArena(this.arena, p.pos) &&
+        p.pillowKnockbackTimer > 0 &&
+        p.pillowWallSplatCooldown <= 0 &&
+        p.hp > 0
+      ) {
+        const dvx = p.vel.x - vx;
+        const dvy = p.vel.y - vy;
+        const impactSpeed = Math.hypot(dvx, dvy);
+        if (impactSpeed >= PILLOW_WALL_SPLAT_MIN_SPEED) {
+          const nx = dvx / impactSpeed;
+          const ny = dvy / impactSpeed;
+          const attacker =
+            p.pillowKnockbackAttackerId !== null
+              ? this.players[p.pillowKnockbackAttackerId]
+              : undefined;
+          p.pillowKnockbackTimer = 0;
+          p.pillowKnockbackAttackerId = null;
+          p.knockbackLockTimer = 0;
+          p.pillowWallSplatCooldown = PILLOW_WALL_SPLAT_COOLDOWN;
+          p.pillowWallSplatCount += 1;
+          p.stunTimer = Math.max(p.stunTimer, PILLOW_WALL_SPLAT_STUN);
+          p.hitstunTimer = Math.max(p.hitstunTimer, PILLOW_WALL_SPLAT_STUN);
+          p.vel.x = 0;
+          p.vel.y = 0;
+          p.knockbackVel.x = 0;
+          p.knockbackVel.y = 0;
+          p.selfVel.x = 0;
+          p.selfVel.y = 0;
+          p.dashTimer = 0;
+          this.damagePlayer(
+            p,
+            PILLOW_WALL_SPLAT_DAMAGE,
+            nx * PILLOW_WALL_SPLAT_BOUNCE,
+            ny * PILLOW_WALL_SPLAT_BOUNCE,
+            'pillow',
+            attacker
+          );
+          const wallPos = { x: p.pos.x - nx * p.radius, y: p.pos.y - ny * p.radius };
+          this.emit({ type: 'pillow-wall-splat', victim: p, wallPos, impactSpeed });
+        }
+      }
       if (bumped && this.wallBumpCooldown[p.id] <= 0) {
         // Speed lost into the wall = how hard the cat hit it
         const impactSpeed = Math.hypot(vx - p.vel.x, vy - p.vel.y);
@@ -1951,8 +2018,9 @@ export class GameEngine {
       }
     }
 
-    // 3a. Treehouse Park Giant Seesaws (teamwork catapult physics!)
+    // 3a. Treehouse Park Giant Seesaws & randomized North/South canopy Mega Springs
     stepTreehouseSeesawsCore(this.coreCtx, dt);
+    stepTreehouseMegaSpringsCore(this.coreCtx, dt);
 
     // 3b. Update Yolo's Shadow Clones (flanking AI, attacks, physics & collision)
     this.updateShadowClones(dt);
@@ -2032,6 +2100,9 @@ export class GameEngine {
           p.meleePhaseTimer = 0;
           p.stunTimer = 0;
           p.knockbackLockTimer = 0;
+          p.pillowKnockbackTimer = 0;
+          p.pillowKnockbackAttackerId = null;
+          p.pillowWallSplatCooldown = 0;
           p.isEating = false;
           this.stopHealing(p);
           this.interruptRevive(p, true);

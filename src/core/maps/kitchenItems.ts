@@ -4,24 +4,42 @@ import type { ArenaMap, KitchenItem, KitchenKind, PlayerState, RectObstacle, Vec
 export const TOSS_WINDUP = 0.15;
 export const TOSS_RECOVERY = 0.22;
 export const CARRY_SPEED = 0.72;
-export const PILLOW_CARRY_SPEED = 0.85;
+export const PAN_CARRY_SPEED = 0.82;
+export const PILLOW_CARRY_SPEED = 0.9;
 export const PAN_DAMAGE = 1.6;
 export const PAN_REACH_BONUS = 12;
-// Pillows deal light damage with huge knockback and a much wider hit & impact area than springs.
+// Pillows deal light damage with huge knockback (3x bare-paw launch distance), wide reach,
+// fast bare-paw startup, slightly slower swing cadence, zero attacker recoil, and bonus damage + stun on solid wall splats.
 export const PILLOW_MELEE_DAMAGE = 0.35;
-export const PILLOW_MELEE_KNOCKBACK_MULT = 2.4;
+export const PILLOW_MELEE_KNOCKBACK_MULT = 4.8;
+export const PILLOW_MELEE_KNOCKBACK_LOCK = 0.26;
+/** Swing cooldown multiplier when meleeing with a pillow (0.5s * 1.24 = 0.62s; startup stays 0.045s). */
+export const PILLOW_MELEE_COOLDOWN_SCALE = 1.24;
 /** The pillow is an oversized prop: its model is drawn this much larger than its base size. */
 export const PILLOW_VISUAL_SCALE = 1.4;
-// The big pillow reaches well past a paw swipe (80 + 44 px) and sweeps a wider arc.
-export const PILLOW_REACH_BONUS = 44;
+// The big pillow reaches well past a paw swipe (80 + 50 = 130 px) and sweeps a wider arc.
+export const PILLOW_REACH_BONUS = 50;
 export const PILLOW_ARC_BONUS_DEG = 26;
 export const PILLOW_RANGE_MULT = 1.15;
 export const PILLOW_FLIGHT_TIME = 0.56;
 export const PILLOW_THROW_DAMAGE_MULT = 0.4;
-export const PILLOW_THROW_KNOCKBACK = 560;
+export const PILLOW_THROW_KNOCKBACK = 1080;
+export const PILLOW_THROW_KNOCKBACK_LOCK = 0.22;
 export const PILLOW_HIT_RADIUS = 38;
 export const PILLOW_IMPACT_RADIUS = 92;
 export const PILLOW_RETURN_TIME = 15;
+/** Bonus damage when a pillow-launched cat slams into a solid wall, pillar, or tall furniture. */
+export const PILLOW_WALL_SPLAT_DAMAGE = 12;
+/** Full stun duration (s) on a pillow wall splat. */
+export const PILLOW_WALL_SPLAT_STUN = 0.4;
+/** Seconds after a pillow hit during which slamming a solid obstacle triggers Wall Splat. */
+export const PILLOW_WALL_SPLAT_WINDOW = 0.55;
+/** Minimum normal speed lost into a solid obstacle (px/s) to trigger a pillow Wall Splat. */
+export const PILLOW_WALL_SPLAT_MIN_SPEED = 260;
+/** Outward rebound speed (px/s) off the wall normal on a pillow Wall Splat. */
+export const PILLOW_WALL_SPLAT_BOUNCE = 150;
+/** Per-victim immunity (s) after a Wall Splat so cornered cats cannot be infinitely stunlocked. */
+export const PILLOW_WALL_SPLAT_COOLDOWN = 2.2;
 // Bowls and plates differ only in appearance. Scale both with spring settings.
 export const DISH_RANGE_MULT = 1.35;
 export const DISH_DAMAGE_MULT = 1.5;
@@ -390,8 +408,12 @@ export function flyKitchenItem(arena: ArenaMap, item: KitchenItem, dt: number,
       circleIntersectsRect(next, wallRadius, o));
     if (wall || (pan && outsideArena(arena, next, 10))) return 'wall';
     const nextZ = item.z + item.vz * t - gravity * t * t / 2;
-    // Allow downward throws from wide elevated platforms (e.g. Cat Castle) to clear the thrower's lip cleanly.
-    const clearingLaunchLedge = item.kind === 'can' && item.age < 0.16 && ground > 0 && item.vz < 0;
+    // Allow downward throws from wide elevated platforms (e.g. Cat Castle, Kitchen pantry/fridge) to clear the thrower's lip cleanly.
+    const clearingLaunchLedge =
+      (item.kind === 'can' || (item.launchZ ?? 0) >= 80) &&
+      item.age < 0.16 &&
+      ground > 0 &&
+      item.vz < 0;
     if (!clearingLaunchLedge && nextZ <= ground + 3) {
       // A collision with the side of a counter or bed frame is not a landing on top.
       if (item.z < ground - 3) return 'wall';

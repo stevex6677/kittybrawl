@@ -17,8 +17,10 @@ import {
   SPRING_CRUISE_HEIGHT,
   throwChargeRangeMult,
 } from '../constants';
+import { clearInwardVelocityForKnockback } from '../combat';
 import type { CoreContext } from '../context';
 import type { HitCause } from '../events';
+import { ROOMBA_RIDE, SCRATCHER_RAMPAGE, isPlantedNow } from '../skills';
 import type { KitchenItem, KitchenKind, PlayerState, ShadowCloneState, Vec2 } from '../types';
 import {
   CAN_DAMAGE_MULT,
@@ -31,6 +33,8 @@ import {
   PILLOW_RETURN_TIME,
   PILLOW_THROW_DAMAGE_MULT,
   PILLOW_THROW_KNOCKBACK,
+  PILLOW_THROW_KNOCKBACK_LOCK,
+  PILLOW_WALL_SPLAT_WINDOW,
   RACK_RESTOCK_INTERVAL,
   TOSS_WINDUP,
   flyKitchenItem,
@@ -220,18 +224,39 @@ function pillowWhump(
     const bx = fwdX * 0.65 + rx * 0.35;
     const by = fwdY * 0.65 + ry * 0.35;
     const bLen = Math.hypot(bx, by) || 1;
+    const kbDirX = bx / bLen;
+    const kbDirY = by / bLen;
     const kb = PILLOW_THROW_KNOCKBACK * fraction;
     if (clone) {
       ctx.damageShadowClone(
         clone,
         damage * fraction,
-        (bx / bLen) * kb,
-        (by / bLen) * kb,
+        kbDirX * kb,
+        kbDirY * kb,
         'pillow',
         owner
       );
     } else {
-      ctx.damagePlayer(cat, damage * fraction, (bx / bLen) * kb, (by / bLen) * kb, 'pillow', owner);
+      const kbScale = isPlantedNow(cat)
+        ? 0
+        : cat.skillActive === 'scratcher-rampage'
+          ? SCRATCHER_RAMPAGE.knockbackTaken
+          : cat.skillActive === 'roomba-ride'
+            ? ROOMBA_RIDE.knockbackTaken
+            : 1;
+      if (kb > 1 && kbScale > 0) {
+        clearInwardVelocityForKnockback(cat, kbDirX, kbDirY);
+        cat.knockbackLockTimer = Math.max(
+          cat.knockbackLockTimer,
+          PILLOW_THROW_KNOCKBACK_LOCK * fraction * Math.max(0.45, kbScale)
+        );
+        cat.pillowKnockbackTimer = Math.max(
+          cat.pillowKnockbackTimer,
+          PILLOW_WALL_SPLAT_WINDOW * (0.7 + 0.3 * fraction)
+        );
+        cat.pillowKnockbackAttackerId = owner.id;
+      }
+      ctx.damagePlayer(cat, damage * fraction, kbDirX * kb, kbDirY * kb, 'pillow', owner);
     }
   };
   for (const cat of ctx.players) applySplash(cat);
@@ -389,6 +414,27 @@ export function updateKitchenItems(ctx: CoreContext, dt: number): void {
         }
         if (ctx.areEnemies(owner, target)) {
           directHitPlayers.add(target.id);
+          if (pillow) {
+            const kbScale = isPlantedNow(target)
+              ? 0
+              : target.skillActive === 'scratcher-rampage'
+                ? SCRATCHER_RAMPAGE.knockbackTaken
+                : target.skillActive === 'roomba-ride'
+                  ? ROOMBA_RIDE.knockbackTaken
+                  : 1;
+            if (kb > 1 && kbScale > 0) {
+              clearInwardVelocityForKnockback(target, Math.cos(item.angle), Math.sin(item.angle));
+              target.knockbackLockTimer = Math.max(
+                target.knockbackLockTimer,
+                PILLOW_THROW_KNOCKBACK_LOCK * Math.max(0.45, kbScale)
+              );
+              target.pillowKnockbackTimer = Math.max(
+                target.pillowKnockbackTimer,
+                PILLOW_WALL_SPLAT_WINDOW
+              );
+              target.pillowKnockbackAttackerId = owner.id;
+            }
+          }
           ctx.damagePlayer(target, damage, dx, dy, cause, owner);
           if (isCan) {
             target.hitstunTimer = Math.max(target.hitstunTimer, 0.48);

@@ -78,6 +78,7 @@ const BUNNY_WHIFF_WORDS = ['AIR KICK?!', 'GREEBLES?!', 'WHIFF!'];
 const HOOKED_WORDS = ['RED DOT!!', 'MUST. CATCH.', 'EK-EK-EK!', '*CHATTERS*', 'MINE!!', 'GOTTA GET IT!'];
 const LASER_FREE_WORDS = ['SNAP OUT OF IT!', 'NOT FALLING FOR IT!', 'WAIT, WHAT?!', 'I\u2019M FREE!', 'NICE TRY!'];
 const LASER_CRASH_WORDS = ['BONK!', 'WALL?!', 'SPLAT!', 'OOF!', 'WORTH IT!', 'WHO PUT THAT THERE?!'];
+const PILLOW_WALL_SPLAT_WORDS = ['WALL SPLAT!', 'SPLAT!', 'BONK!', 'FLUFF SLAM!', 'OOF!'];
 const LASER_LOST_WORDS = ['WHERE\u2019D IT GO?!', '???', 'IT WAS RIGHT THERE!', 'HUH?!'];
 const LASER_POUNCE_WORDS = ['GOTCHA!', '\u2026MISSED?!', 'POUNCE!', 'GOT IT! \u2026NOPE.'];
 
@@ -144,6 +145,7 @@ export class Overlay2DHud {
   private lastLaserHook: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private lastLaserFree: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private lastLaserCrash: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+  private lastPillowWallSplat: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private lastLaserPounce: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private wasLaserLost: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   private lastRoombaBumpCount: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
@@ -270,6 +272,7 @@ export class Overlay2DHud {
     this.lastLaserHook = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.laserHookCount ?? 0);
     this.lastLaserFree = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.laserFreeCount ?? 0);
     this.lastLaserCrash = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.laserCrashCount ?? 0);
+    this.lastPillowWallSplat = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.pillowWallSplatCount ?? 0);
     this.lastLaserPounce = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.laserPounceCount ?? 0);
     this.wasLaserLost = Array.from({ length: MAX_PLAYERS }, (_, i) => (engine.players[i]?.laserLostTimer ?? 0) > 0);
     this.lastRoombaBumpCount = Array.from({ length: MAX_PLAYERS }, (_, i) => engine.players[i]?.roombaBumpCount ?? 0);
@@ -378,6 +381,9 @@ export class Overlay2DHud {
       if (p.laserCrashCount > this.lastLaserCrash[p.id]) {
         words = { list: LASER_CRASH_WORDS, color: '#ffe066', big: true };
         this.shake = Math.max(this.shake, 6);
+      } else if (p.pillowWallSplatCount > this.lastPillowWallSplat[p.id]) {
+        words = { list: PILLOW_WALL_SPLAT_WORDS, color: '#ffe066', big: true };
+        this.shake = Math.max(this.shake, 7);
       } else if (p.laserHookCount > this.lastLaserHook[p.id]) {
         words = { list: HOOKED_WORDS, color: '#ff6b7d' };
       } else if (p.laserFreeCount > this.lastLaserFree[p.id]) {
@@ -388,6 +394,7 @@ export class Overlay2DHud {
         words = { list: LASER_POUNCE_WORDS, color: '#ffb3ba' };
       }
       this.lastLaserCrash[p.id] = p.laserCrashCount;
+      this.lastPillowWallSplat[p.id] = p.pillowWallSplatCount;
       this.lastLaserHook[p.id] = p.laserHookCount;
       this.lastLaserFree[p.id] = p.laserFreeCount;
       this.lastLaserPounce[p.id] = p.laserPounceCount;
@@ -1880,13 +1887,16 @@ export class Overlay2DHud {
         }
       }
 
-      // 3 Toy Spring ammo dots directly beneath the bar block (or Mega Shot explosive orb tray when loaded!)
+      // 3 Toy Spring ammo slots directly beneath the bar block (supports mixed normal + Mega Springs!)
       const dotR = 2.4;
       const dotY = barsH + 5.6;
+      const isStandardSpringMap = !p.bath && !p.snowBackyard && !p.waterpark;
       const hasMegaShot = p.hp > 0 && p.megaShotCharges > 0;
-      const pipY = hasMegaShot ? barsH + 2.4 : dotY - dotR;
-      const pipH = hasMegaShot ? 10.6 : dotR * 2;
-      if (hasMegaShot) {
+      const hasMixedMegaTray =
+        isStandardSpringMap && p.hp > 0 && (p.megaShotCharges > 0 || p.megaShotSpendTimer > 0);
+      const pipY = hasMegaShot || hasMixedMegaTray ? barsH + 2.4 : dotY - dotR;
+      const pipH = hasMegaShot || hasMixedMegaTray ? 10.6 : dotR * 2;
+      if (hasMegaShot && !isStandardSpringMap) {
         this.drawMegaShotPips(ctx, p, barsH, nowSec);
       }
       if (p.hp > 0 && p.bath) {
@@ -2099,47 +2109,7 @@ export class Overlay2DHud {
           ctx.restore();
         }
       } else if (p.hp > 0) {
-        if (!hasMegaShot) {
-          const dotSpacing = 9.5;
-          const startX = -((SPRING_MAX_CARRY - 1) * dotSpacing) / 2;
-          const emptyFlash = p.emptySpringFlashTimer > 0 && p.springs === 0;
-          const flashAlpha = emptyFlash ? 0.55 + 0.45 * Math.sin(nowSec * 36) : 0;
-
-          for (let i = 0; i < SPRING_MAX_CARRY; i++) {
-            const cx = startX + i * dotSpacing;
-            const filled = i < p.springs;
-
-            ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
-            ctx.beginPath();
-            ctx.arc(cx, dotY, dotR + 1.1, 0, Math.PI * 2);
-            ctx.fill();
-
-            if (filled) {
-              ctx.fillStyle = SPRING_COLOR;
-              ctx.beginPath();
-              ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-              ctx.beginPath();
-              ctx.arc(cx - 0.7, dotY - 0.7, 0.75, 0, Math.PI * 2);
-              ctx.fill();
-            } else {
-              ctx.fillStyle = emptyFlash
-                ? `rgba(255, 107, 107, ${0.45 * flashAlpha})`
-                : 'rgba(255, 255, 255, 0.1)';
-              ctx.beginPath();
-              ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.strokeStyle = emptyFlash
-                ? `rgba(255, 107, 107, ${0.95 * flashAlpha})`
-                : 'rgba(255, 255, 255, 0.28)';
-              ctx.lineWidth = 0.75;
-              ctx.beginPath();
-              ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
-              ctx.stroke();
-            }
-          }
-        }
+        this.drawMixedSpringPips(ctx, p, barsH, dotY, dotR, SPRING_COLOR, nowSec);
         if (p.backyard && p.backyard.wet > 0) {
           ctx.save();
           for (let i = 0; i < p.backyard.wet; i++) {
@@ -3459,9 +3429,219 @@ export class Overlay2DHud {
   }
 
   /**
-   * Overhead Mega Shot charge tray replacing the regular ammo pips beneath the HP bar.
-   * Renders oversized fiery glowing orbs (with crisp starburst sparks) inside a warm capsule
-   * so both the owner and rivals immediately recognize loaded explosive Mega Shots!
+   * Renders the 3-slot Toy Spring ammo indicator for standard maps, supporting mixed stacks of
+   * normal sky-blue Toy Springs (left slots) and fiery gold-orange Mega Springs (right slots).
+   */
+  private drawMixedSpringPips(
+    ctx: CanvasRenderingContext2D,
+    p: PlayerState,
+    barsH: number,
+    dotY: number,
+    dotR: number,
+    springColor: string,
+    nowSec: number
+  ): void {
+    const normalCount = Math.max(0, p.springs);
+    const megaCount = Math.max(0, p.megaShotCharges);
+    const totalAmmo = normalCount + megaCount;
+    const maxSlots = Math.max(SPRING_MAX_CARRY, totalAmmo);
+    const showMegaTray = megaCount > 0 || p.megaShotSpendTimer > 0;
+    const emptyFlash = p.emptySpringFlashTimer > 0 && totalAmmo === 0;
+    const flashAlpha = emptyFlash ? 0.55 + 0.45 * Math.sin(nowSec * 36) : 0;
+
+    if (!showMegaTray) {
+      const dotSpacing = 9.5;
+      const startX = -((maxSlots - 1) * dotSpacing) / 2;
+      for (let i = 0; i < maxSlots; i++) {
+        const cx = startX + i * dotSpacing;
+        const filled = i < normalCount;
+
+        ctx.fillStyle = 'rgba(14, 16, 26, 0.85)';
+        ctx.beginPath();
+        ctx.arc(cx, dotY, dotR + 1.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (filled) {
+          ctx.fillStyle = springColor;
+          ctx.beginPath();
+          ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+          ctx.beginPath();
+          ctx.arc(cx - 0.7, dotY - 0.7, 0.75, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = emptyFlash
+            ? `rgba(255, 107, 107, ${0.45 * flashAlpha})`
+            : 'rgba(255, 255, 255, 0.1)';
+          ctx.beginPath();
+          ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = emptyFlash
+            ? `rgba(255, 107, 107, ${0.95 * flashAlpha})`
+            : 'rgba(255, 255, 255, 0.28)';
+          ctx.lineWidth = 0.75;
+          ctx.beginPath();
+          ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      return;
+    }
+
+    const slotPitch = maxSlots <= 3 ? 12.2 : Math.max(8.8, 38 / maxSlots);
+    const pillW = Math.max(40, maxSlots * slotPitch + 8.5);
+    const pillH = 10.6;
+    const pillTop = barsH + 2.4;
+    const cy = pillTop + pillH * 0.5;
+    const lastMega = megaCount === 1;
+    const pulse = 0.5 + 0.5 * Math.sin(nowSec * (lastMega ? 11.5 : 5.5));
+    const megaR = maxSlots <= 3 ? 3.2 : 2.65;
+    const normR = maxSlots <= 3 ? 2.45 : 2.1;
+    const trayAlpha = megaCount > 0 ? 1 : clamp01(p.megaShotSpendTimer / 0.28);
+
+    ctx.save();
+
+    // Glowing dark capsule tray (softens cleanly as the last Mega Shot spend flash fades)
+    ctx.save();
+    if (megaCount > 0) {
+      ctx.shadowColor = `rgba(255, 110, 42, ${0.44 + 0.28 * pulse})`;
+      ctx.shadowBlur = 5 + 2.2 * pulse;
+    }
+    ctx.fillStyle = `rgba(20, 14, 24, ${0.78 + 0.15 * trayAlpha})`;
+    ctx.beginPath();
+    ctx.roundRect(-pillW / 2, pillTop, pillW, pillH, pillH / 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = `rgba(255, 244, 210, ${0.13 * trayAlpha})`;
+    ctx.beginPath();
+    ctx.roundRect(-pillW / 2 + 2.2, pillTop + 1.1, pillW - 4.4, pillH * 0.34, 2);
+    ctx.fill();
+
+    const rim = ctx.createLinearGradient(-pillW / 2, pillTop, pillW / 2, pillTop + pillH);
+    if (normalCount > 0 && megaCount > 0) {
+      rim.addColorStop(0, '#7dd3fc');
+      rim.addColorStop(0.45, '#ffe066');
+      rim.addColorStop(1, '#ff5c28');
+    } else {
+      rim.addColorStop(0, '#ffe066');
+      rim.addColorStop(0.55, '#ff7a33');
+      rim.addColorStop(1, '#ff4d4d');
+    }
+    ctx.strokeStyle = rim;
+    ctx.globalAlpha = (0.82 + 0.18 * pulse) * (0.35 + 0.65 * trayAlpha);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-pillW / 2, pillTop, pillW, pillH, pillH / 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    const startX = -((maxSlots - 1) * slotPitch) / 2;
+
+    for (let i = 0; i < maxSlots; i++) {
+      const cx = startX + i * slotPitch;
+      const isNormal = i < normalCount;
+      const isMega = !isNormal && i < normalCount + megaCount;
+      const justSpent = !isNormal && !isMega && i === p.megaShotSpendSlot && p.megaShotSpendTimer > 0;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      if (isNormal) {
+        // Distinct sky-blue normal Toy Spring pip inside the mixed 3-slot bar
+        const grad = ctx.createRadialGradient(-normR * 0.3, -normR * 0.3, normR * 0.15, 0, 0, normR);
+        grad.addColorStop(0, '#e0f2fe');
+        grad.addColorStop(0.55, springColor);
+        grad.addColorStop(1, '#0284c7');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, normR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.85)';
+        ctx.lineWidth = 0.6;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.beginPath();
+        ctx.arc(-0.7, -0.7, 0.72, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (isMega) {
+        if (lastMega && i === normalCount) {
+          const beat = 1 + 0.13 * Math.sin(nowSec * 14);
+          ctx.scale(beat, beat);
+        }
+        // Warm outer halo behind the Mega Spring orb
+        ctx.fillStyle = `rgba(255, 130, 50, ${0.3 + 0.16 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, megaR + 1.35, 0, Math.PI * 2);
+        ctx.fill();
+
+        const grad = ctx.createRadialGradient(-megaR * 0.28, -megaR * 0.28, megaR * 0.15, 0, 0, megaR);
+        grad.addColorStop(0, '#fffdf0');
+        grad.addColorStop(0.45, '#ffd166');
+        grad.addColorStop(1, '#ff4d1a');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, megaR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#fff3c4';
+        ctx.lineWidth = 0.65;
+        ctx.stroke();
+
+        // 4-point spark star distinguishing Mega Springs at a glance
+        const sx = megaR * 0.58;
+        const sy = -megaR * 0.58;
+        const sr = 1.45 + 0.35 * pulse;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - sr);
+        ctx.lineTo(sx + sr * 0.34, sy - sr * 0.34);
+        ctx.lineTo(sx + sr, sy);
+        ctx.lineTo(sx + sr * 0.34, sy + sr * 0.34);
+        ctx.lineTo(sx, sy + sr);
+        ctx.lineTo(sx - sr * 0.34, sy + sr * 0.34);
+        ctx.lineTo(sx - sr, sy);
+        ctx.lineTo(sx - sr * 0.34, sy - sr * 0.34);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        // Recessed empty socket
+        ctx.fillStyle = emptyFlash
+          ? `rgba(255, 107, 107, ${0.42 * flashAlpha})`
+          : 'rgba(255, 200, 150, 0.12)';
+        ctx.beginPath();
+        ctx.arc(0, 0, normR * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = emptyFlash
+          ? `rgba(255, 107, 107, ${0.95 * flashAlpha})`
+          : 'rgba(255, 200, 150, 0.28)';
+        ctx.lineWidth = 0.65;
+        ctx.stroke();
+
+        if (justSpent) {
+          const frac = clamp01(p.megaShotSpendTimer / 0.28);
+          const expand = 1 + (1 - frac) * 1.1;
+          ctx.strokeStyle = `rgba(255, 209, 102, ${frac * 0.95})`;
+          ctx.lineWidth = 1.3 * frac + 0.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, megaR * expand, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = `rgba(255, 245, 210, ${frac * 0.75})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, megaR * 0.85 * frac, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Overhead Mega Shot charge tray replacing the regular ammo pips beneath the HP bar
+   * on Water & Snow arenas.
    */
   private drawMegaShotPips(
     ctx: CanvasRenderingContext2D,

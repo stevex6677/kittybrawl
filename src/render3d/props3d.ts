@@ -984,14 +984,17 @@ export class PropsAndVfx3D {
       const floorSurfY = this.surfaceY(d.pos.x, d.pos.y);
       const furnSurfY = getJumpableSurfaceAt(engine.arena, d.pos, 0, d.z + 10);
       const surfY = Math.max(floorSurfY, furnSurfY);
-      const idleBob = grounded && d.vz === 0 ? 1.2 + Math.sin(time * 4.5 + d.id * 1.7) * 1.1 : 0;
+      const isMega = Boolean(d.megaShot);
+      const idleBob =
+        grounded && d.vz === 0
+          ? (isMega ? 3.2 : 1.2) + Math.sin(time * (isMega ? 5.6 : 4.5) + d.id * 1.7) * (isMega ? 1.8 : 1.1)
+          : 0;
       const baseHeight = grounded
-        ? Math.max(floorSurfY, d.z) + 4.2 + idleBob
+        ? Math.max(floorSurfY, d.z) + (isMega ? 6.2 : 4.2) + idleBob
         : Math.max(surfY + 12, d.z);
 
       // Spawn a crisp 3D wrist-flick release ring when a fresh toy spring is pitched!
       const tInfo = throwInfos[d.ownerId];
-      const isMega = Boolean(d.megaShot);
       if (!this.seenThrownDarts.has(d)) {
         this.seenThrownDarts.add(d);
         if (!grounded && !d.hasBounced && d.distanceTraveled < 64) {
@@ -1081,7 +1084,9 @@ export class PropsAndVfx3D {
         const radial = 1 / Math.sqrt(axial);
 
         activeCoil.scale.set(axial * megaScale, radial * megaScale, radial * megaScale);
-        activeCoil.rotation.x = grounded ? d.id * 1.3 + time * 1.2 : time * 15 + d.id;
+        activeCoil.rotation.x = grounded
+          ? d.id * 1.3 + time * (isMega ? 2.6 : 1.2)
+          : time * 15 + d.id;
 
         slot.mat.opacity = 1;
         slot.trail.visible = !grounded && trailScale > 0.12;
@@ -1112,13 +1117,20 @@ export class PropsAndVfx3D {
         ? 0.42
         : Math.max(0.2, 0.58 - heightAboveSurf * 0.0045);
 
-      // Pulsing golden pickup halo on the surface beneath grounded collectible springs
+      // Pulsing golden pickup halo on the surface beneath grounded collectible springs (extra vivid for Mega Springs!)
       slot.pickupRing.visible = grounded && d.collectible;
       if (slot.pickupRing.visible) {
-        const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + d.id * 1.3);
+        const pulse = 0.5 + 0.5 * Math.sin(time * (isMega ? 6.8 : 5.2) + d.id * 1.3);
         slot.pickupRing.position.set(0, -renderY + renderSurfY + 0.22, 0);
-        slot.pickupRing.scale.setScalar(0.92 + pulse * 0.16);
-        slot.pickupRingMat.opacity = d.pickupDelay > 0 ? 0.22 : 0.42 + pulse * 0.32;
+        slot.pickupRingMat.color.set(isMega ? '#ff9f43' : '#ffe89a');
+        slot.pickupRing.scale.setScalar(isMega ? 1.44 + pulse * 0.24 : 0.92 + pulse * 0.16);
+        slot.pickupRingMat.opacity = isMega
+          ? d.pickupDelay > 0
+            ? 0.35
+            : 0.62 + pulse * 0.32
+          : d.pickupDelay > 0
+            ? 0.22
+            : 0.42 + pulse * 0.32;
       }
     }
 

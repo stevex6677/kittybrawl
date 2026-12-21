@@ -86,7 +86,7 @@ export const FEAST: Strategy = {
 
 type Task =
   | { kind: 'box'; id: string; pos: Vec2; z: number }
-  | { kind: 'spring'; id: string; pos: Vec2; z: number }
+  | { kind: 'spring'; id: string; pos: Vec2; z: number; mega?: boolean }
   | { kind: 'treat'; id: string; pos: Vec2; tip: Vec2; open: boolean }
   | { kind: 'feeder'; id: string; pos: Vec2 }
   | { kind: 'prop'; id: string; pos: Vec2; z: number; edge: Vec2 }
@@ -190,9 +190,10 @@ export class StrategyMind {
   private offers(obs: TeamObservation, mine: ObservedCat[], enemies: ObservedCat[]): Offer[] {
     const s = this.s;
     const out: Offer[] = [];
+    const maxClimbZ = obs.mapId === 'kitchen' ? 200 : 100;
     if (s.box > 0 || s.ult > 0) {
       for (const b of obs.boxes) {
-        if ((b.z ?? 0) > 100) continue;
+        if ((b.z ?? 0) > maxClimbZ) continue;
         out.push({ task: { kind: 'box', id: `b${b.id}`, pos: b.pos, z: b.z ?? 0 }, value: s.box });
       }
     }
@@ -201,8 +202,8 @@ export class StrategyMind {
         if (!d.alive || !d.grounded || !d.collectible || d.pickupDelay > 0.15) continue;
         if (d.z < 70 || d.z > 105) continue;
         out.push({
-          task: { kind: 'spring', id: `s${d.id}`, pos: d.pos, z: d.z },
-          value: Math.max(s.prop, 260),
+          task: { kind: 'spring', id: `s${d.id}`, pos: d.pos, z: d.z, mega: Boolean(d.megaShot) },
+          value: d.megaShot ? Math.max(s.box, 420) : Math.max(s.prop, 260),
         });
       }
     }
@@ -219,7 +220,7 @@ export class StrategyMind {
     }
     if (s.prop > 0) {
       for (const p of obs.pushableProps) {
-        if (p.state !== 'on-surface' || p.z > 100) continue;
+        if (p.state !== 'on-surface' || p.z > maxClimbZ) continue;
         out.push({
           task: { kind: 'prop', id: `p${p.id}`, pos: p.pos, z: p.z, edge: p.nearestEdgeDir },
           value: s.prop,
@@ -289,15 +290,29 @@ export class StrategyMind {
       if (sprint) value += s.wellFed * ((RULES.wellFedSpeed - 1) * 10) * (sprintSec / 6);
     }
     if (task.kind === 'spring') {
-      if (cat.springs >= 3 || cat.holdingKitchenItem) return 0;
-      value *= cat.springs === 0 ? 1.35 : cat.springs === 1 ? 0.95 : 0.45;
+      const totalCarry = cat.springs + cat.megaShotCharges;
+      const isMegaTask = Boolean(task.mega);
+      if (cat.holdingKitchenItem) return 0;
+      if (isMegaTask) {
+        if (cat.megaShotCharges >= 3) return 0;
+      } else {
+        if (totalCarry >= 3) return 0;
+        value *= totalCarry === 0 ? 1.35 : totalCarry === 1 ? 0.95 : 0.45;
+      }
     }
     if (task.kind === 'item' && cat.holdingKitchenItem) return 0;
     if (task.kind === 'heal') {
       if (task.id !== `h${cat.id}`) return 0;
       value *= (1 - cat.hp / cat.maxHp) * 1.4;
     }
-    if (cat.holdingKitchenItem && task.kind !== 'revive' && cat.holdingKitchenItem.kind !== 'pan') return 0;
+    if (
+      cat.holdingKitchenItem &&
+      task.kind !== 'revive' &&
+      cat.holdingKitchenItem.kind !== 'pan' &&
+      cat.holdingKitchenItem.kind !== 'pillow'
+    ) {
+      return 0;
+    }
 
     const reach = task.kind === 'box' ? 80 : task.kind === 'heal' ? 0 : 55;
     const cost = Math.max(0, dist(cat.pos, task.pos) * 1.15 - reach);
@@ -352,7 +367,12 @@ export class StrategyMind {
 
   private potshot(obs: TeamObservation, cat: ObservedCat, enemies: ObservedCat[], frame: Frame): void {
     if (cat.dartCooldownTimer > 0.03 || (cat.springs <= 0 && cat.megaShotCharges <= 0)) return;
-    if (cat.holdingKitchenItem && cat.holdingKitchenItem.kind === 'pan') return;
+    if (
+      cat.holdingKitchenItem &&
+      (cat.holdingKitchenItem.kind === 'pan' || cat.holdingKitchenItem.kind === 'pillow')
+    ) {
+      return;
+    }
     const { e, d } = nearestEnemyTo(cat.pos, enemies);
     if (!e || d > obs.config.dartRange * getElevationRangeMult(cat.z) * 0.85) return;
     if (!hasClearProjectileLOS(obs.arena, cat.pos, e.pos, cat.z, e.z, 16)) return;
@@ -379,7 +399,7 @@ export class StrategyMind {
         ) {
           return { aimVector: aim, directMoveVector: aim, dartPressed: true };
         }
-        return this.walk(obs, cat, task.pos, 56, enemies, task.z > 40);
+        return this.walk(obs, cat, task.pos, level ? 56 : 24, enemies, task.z > 40);
       }
       case 'spring':
         return this.walk(obs, cat, task.pos, 24, enemies, task.z > 14);
@@ -390,8 +410,10 @@ export class StrategyMind {
         return this.walk(obs, cat, task.pos, 26, enemies, true);
       }
       case 'item': {
-        if (d <= 76 && Math.abs(cat.z - task.z) <= 58) return { aimVector: aim, meleePressed: ready };
-        return this.walk(obs, cat, task.pos, 50, enemies, task.z > 56);
+        if (d <= 76 && Math.abs(cat.z - task.z) <= 58 && hasClearCombatLOS(obs.arena, cat.pos, task.pos)) {
+          return { aimVector: aim, meleePressed: ready };
+        }
+        return this.walk(obs, cat, task.pos, 32, enemies, task.z > 14);
       }
       case 'treat': {
         if (dist(cat.pos, task.tip) <= 60) {

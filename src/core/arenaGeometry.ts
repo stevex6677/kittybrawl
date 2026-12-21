@@ -192,6 +192,18 @@ export function circleIntersectsRect(
 }
 
 /**
+ * Maximum single-hop vertical rise (px) allowed when jumping onto higher furniture.
+ * - Multi-tier climbing maps (Playground, Treehouse, Living Room): 68 px (step tier -> upper tier).
+ * - Sunny Kitchen: 125 px (floor 0 -> counter 68 -> pantry 187 / fridge 183 in two hops).
+ * - Other arenas: unrestricted.
+ */
+export function getMaxJumpStep(arena: ArenaMap): number {
+  if (arena.id === 'playground' || arena.id === 'treehouse' || arena.id === 'courtyard') return 68;
+  if (arena.id === 'kitchen') return 125;
+  return Infinity;
+}
+
+/**
  * Returns the highest jumpable furniture surface height at world floor coordinates `pos`
  * (using an optional edge pad so cats standing near a furniture rim stay supported).
  * When `maxZ` is provided, pass-under elevated bridges above `maxZ + 12` are ignored so
@@ -398,7 +410,11 @@ export function getFurnitureSurfaces(arena: ArenaMap): FurnitureSurfaceInfo[] {
         arena.obstacles.some(
           (other) =>
             other !== obs &&
-            (!other.jumpable || (obs.prop === 'cat-loft-top' && other.prop === 'cat-loft-step')) &&
+            (!other.jumpable ||
+              (obs.prop === 'cat-loft-top' && other.prop === 'cat-loft-step') ||
+              (obs.prop === 'loft-deck' && other.prop === 'loft-step') ||
+              (obs.prop === 'cat-tree-top' &&
+                (other.prop === 'cat-tree-mid' || other.prop === 'cat-tree-step'))) &&
             circleIntersectsRect(pt, 14, other)
         );
       if (blockedAt({ x: midX, y: obs.y - probeDist })) openNorth = false;
@@ -437,6 +453,32 @@ export function getFurnitureSurfaces(arena: ArenaMap): FurnitureSurfaceInfo[] {
       spawnMaxX = obs.x + obs.w - 48;
       spawnMinY = obs.y + 46;
       spawnMaxY = obs.y + obs.h - 46;
+    } else if (obs.prop === 'pantry' || obs.prop === 'fridge') {
+      // Bias slightly south of center near the open front drop edge, leaving room behind to swat
+      spawnMinX = obs.x + obs.w * 0.5;
+      spawnMaxX = obs.x + obs.w * 0.5;
+      spawnMinY = obs.y + obs.h * 0.5 + 12;
+      spawnMaxY = obs.y + obs.h * 0.5 + 12;
+    } else if (obs.prop === 'loft-deck') {
+      // Shift slightly away from the Express Tunnel exit mouth so exiting cats never snag on loot
+      const sideShift = obs.x + obs.w * 0.5 > arena.width * 0.5 ? 10 : -10;
+      spawnMinX = obs.x + obs.w * 0.5 + sideShift;
+      spawnMaxX = spawnMinX;
+      spawnMinY = obs.y + obs.h * 0.5;
+      spawnMaxY = spawnMinY;
+    } else if (obs.prop === 'cat-tree-top') {
+      // Bias slightly toward the open inner-south edge overlooking the meadow
+      const inwardShift = obs.x + obs.w * 0.5 < arena.width * 0.5 ? 6 : -6;
+      spawnMinX = obs.x + obs.w * 0.5 + inwardShift;
+      spawnMaxX = spawnMinX;
+      spawnMinY = obs.y + obs.h * 0.5 + 8;
+      spawnMaxY = spawnMinY;
+    } else if (obs.prop === 'sky-perch') {
+      // Bias slightly south toward the open front drop overlooking the hammock lanes
+      spawnMinX = obs.x + obs.w * 0.5;
+      spawnMaxX = spawnMinX;
+      spawnMinY = obs.y + obs.h * 0.5 + 8;
+      spawnMaxY = spawnMinY;
     }
 
     if (spawnMinX > spawnMaxX) {

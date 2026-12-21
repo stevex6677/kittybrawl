@@ -658,6 +658,14 @@ export interface PlayerState {
   stunTimer: number;
   /** Brief voluntary-movement lock during melee hit/clash knockback so both cats cleanly separate */
   knockbackLockTimer: number;
+  /** Remaining window (s) after a pillow launch during which slamming a solid obstacle triggers Wall Splat */
+  pillowKnockbackTimer: number;
+  /** Player who applied the active pillow launch (for Wall Splat kill/damage credit) */
+  pillowKnockbackAttackerId: PlayerId | null;
+  /** Per-victim cooldown (s) between pillow Wall Splats to prevent infinite corner stunlocks */
+  pillowWallSplatCooldown: number;
+  /** Lifetime counter incremented on each pillow Wall Splat (drives comic HUD callouts) */
+  pillowWallSplatCount: number;
   dartCooldownTimer: number;
   /** Time since pressing Spring. Zero after throwing or cancelling. */
   springHoldTime: number;

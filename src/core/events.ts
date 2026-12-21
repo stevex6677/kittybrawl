@@ -132,8 +132,8 @@ export type CoreEvent =
   | { type: 'dart-water-blocked'; pos: Vec2; z: number }
   | { type: 'mega-blast'; pos: Vec2; z: number; radius: number; owner?: EventActor }
   | { type: 'spring-bounce'; pos: Vec2; z: number; burst: boolean }
-  | { type: 'spring-flop'; pos: Vec2; z?: number; spawnSparkle?: boolean }
-  | { type: 'spring-pickup'; pos: Vec2; z: number; picker: EventActor }
+  | { type: 'spring-flop'; pos: Vec2; z?: number; spawnSparkle?: boolean; megaShot?: boolean }
+  | { type: 'spring-pickup'; pos: Vec2; z: number; picker: EventActor; megaShot?: boolean }
   | { type: 'spring-empty'; player: EventActor; noticeKind: 'none' | 'pack-hint' | 'step-snow' | 'no-springs'; rangedLabel?: string }
   | { type: 'spring-end-range'; pos: Vec2; z: number; color: string; snowball: boolean }
   | { type: 'spring-wall-stop'; pos: Vec2; z: number; snowball: boolean }
@@ -147,6 +147,7 @@ export type CoreEvent =
   | { type: 'item-throw'; player: EventActor; kind: KitchenKind }
   | { type: 'pillow-reset-feathers'; pos: Vec2; z: number; count: number }
   | { type: 'pillow-land'; pos: Vec2; z: number; count: number; playLandSound: boolean }
+  | { type: 'pillow-wall-splat'; victim: EventActor; wallPos: Vec2; impactSpeed: number }
   | { type: 'dish-shatter'; pos: Vec2; z: number }
   | { type: 'can-bonk'; pos: Vec2; z: number }
   | { type: 'can-pop-open'; pos: Vec2; z: number; player?: EventActor; manualOpen: boolean }

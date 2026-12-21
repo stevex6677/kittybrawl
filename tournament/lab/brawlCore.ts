@@ -20,6 +20,8 @@ import {
   isOnSnowBackyardDeck,
   normalize,
   outsideArena,
+  PILLOW_RANGE_MULT,
+  PILLOW_REACH_BONUS,
   shouldJumpAlongDirection,
   SKILL_METER_MAX,
   type DraftPickResult,
@@ -99,7 +101,7 @@ function meleeSpec(cat: ObservedCat, config: TeamObservation['config']) {
   const pillow = held === 'pillow';
   const range = rampage
     ? Math.max(config.meleeRange, 145)
-    : config.meleeRange + (pan ? 12 : pillow ? 44 : 0);
+    : config.meleeRange + (pan ? 12 : pillow ? PILLOW_REACH_BONUS : 0);
   const arcDeg = rampage ? Math.max(config.meleeAngle, 160) : config.meleeAngle + (pillow ? 26 : 0);
   return { range, arc: (arcDeg * Math.PI) / 180, pan, pillow };
 }
@@ -558,19 +560,26 @@ function findFoodGoal(obs: TeamObservation, cat: ObservedCat): FoodGoal | null {
   return best;
 }
 
-function findSpringPickup(obs: TeamObservation, cat: ObservedCat): { pos: Vec2 } | null {
-  if (cat.springs >= 3) return null;
-  let best: { pos: Vec2 } | null = null;
-  let bd = Infinity;
+function findSpringPickup(obs: TeamObservation, cat: ObservedCat): { pos: Vec2; megaShot?: boolean } | null {
+  const totalCarry = cat.springs + cat.megaShotCharges;
+  if (totalCarry >= 3 && cat.megaShotCharges >= 3) return null;
+  let best: { pos: Vec2; megaShot?: boolean } | null = null;
+  let bestScore = Infinity;
   for (const d of obs.darts) {
     if (!d.alive || !d.grounded || !d.collectible || d.pickupDelay > 0) continue;
-    if (d.waterJet || d.snowball || d.megaShot) continue;
+    if (d.waterJet || d.snowball) continue;
+    if (d.megaShot) {
+      if (cat.megaShotCharges >= 3) continue;
+    } else if (totalCarry >= 3) {
+      continue;
+    }
     if (Math.abs(d.z - (cat.groundZ ?? 0)) > 30) continue;
     const dd = dist(cat.pos, d.pos);
-    if (dd > 360 || dd < 10) continue;
-    if (dd < bd) {
-      bd = dd;
-      best = { pos: d.pos };
+    if (dd > (d.megaShot ? 480 : 360) || dd < 10) continue;
+    const score = dd - (d.megaShot ? 180 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      best = { pos: d.pos, megaShot: d.megaShot };
     }
   }
   return best;
@@ -1188,7 +1197,7 @@ export function createBrawlCore(): BrawlCore {
         if (
           CFG_SPRING_PICKUP &&
           objective === 'none' &&
-          cat.springs < 3 &&
+          (cat.springs + cat.megaShotCharges < 3 || cat.megaShotCharges < 3) &&
           !cat.skillActive &&
           !state.charging.has(cat.id) &&
           nearEnemy.d > 115 &&
@@ -1382,7 +1391,7 @@ export function createBrawlCore(): BrawlCore {
         if (canAct && tgt) {
           const held = cat.holdingKitchenItem;
           const dz = Math.abs(cat.z - tgt.z);
-          if (held && held.kind !== 'pan') {
+          if (held && held.kind !== 'pan' && held.kind !== 'pillow') {
             if (
               cat.dartCooldownTimer <= 0.03 &&
               cat.meleePhase === 'idle' &&
@@ -1418,9 +1427,22 @@ export function createBrawlCore(): BrawlCore {
             }
             if (
               !didMelee &&
+              held &&
+              held.kind === 'pillow' &&
+              cat.dartCooldownTimer <= 0.03 &&
+              cat.meleePhase === 'idle' &&
+              tD > spec.range + tgt.radius + 95 &&
+              tD <= cfg.dartRange * PILLOW_RANGE_MULT * getElevationRangeMult(cat.z) * 0.92 &&
+              hasClearProjectileLOS(arena, cat.pos, tgt.pos, cat.z, tgt.z, 16)
+            ) {
+              frame.dartPressed = true;
+            }
+            if (
+              !didMelee &&
+              !frame.dartPressed &&
               cat.dartCooldownTimer <= 0.03 &&
               (cat.springs > 0 || cat.megaShotCharges > 0) &&
-              !(held && held.kind === 'pan') &&
+              !(held && (held.kind === 'pan' || held.kind === 'pillow')) &&
               tD >= 18 &&
               tD <= cfg.dartRange * getElevationRangeMult(cat.z) * 0.93 &&
               hasClearProjectileLOS(arena, cat.pos, tgt.pos, cat.z, tgt.z, 16)
@@ -1442,7 +1464,9 @@ export function createBrawlCore(): BrawlCore {
           cat.dashCooldownTimer <= 0.03 &&
           cat.dashTimer <= 0 &&
           cat.hitstunTimer <= 0.02 &&
-          cat.holdingKitchenItem === null &&
+          (cat.holdingKitchenItem === null ||
+            cat.holdingKitchenItem.kind === 'pillow' ||
+            cat.holdingKitchenItem.kind === 'pan') &&
           cat.skillActive !== 'roomba-ride' &&
           cat.skillActive !== 'scratcher-rampage' &&
           objective !== 'boundary';
