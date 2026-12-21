@@ -1,6 +1,6 @@
 import { ARENA_MAPS, getArenaVariants } from '../arena';
 import { DEFAULT_CONFIG } from '../config';
-import { GameEngine } from '../engine';
+import { GameEngine, RULES_VERSION } from '../engine';
 import { createSeededRng, deriveSeed } from '../rng';
 import type { ArenaMap, CatBreed, GameConfig, PlayerControlFrame, TeamId } from '../types';
 import {
@@ -320,11 +320,13 @@ export function runTournamentMatch(
   // Telemetry accumulators
   const prevHp = engine.players.map((p) => p.hp);
   const prevReviveDone = engine.players.map((p) => p.reviveCompleteCount);
+  const prevReviveTarget = engine.players.map((p) => p.reviveTargetId);
   const prevSkillActive = engine.players.map((p) => p.skillActive);
   const prevHeaterTotal = engine.players.map((p) => p.heaterHealedTotal);
   const damageTaken = Array.from({ length: 6 }, () => 0);
   const healingDone = Array.from({ length: 6 }, () => 0);
   const skillsCast = Array.from({ length: 6 }, () => 0);
+  const revivesDone = Array.from({ length: 6 }, () => 0);
   const boxesBroken = Array.from({ length: 6 }, () => 0);
   const tomesPicked = Array.from({ length: 6 }, () => 0);
   const koCount = Array.from({ length: 6 }, () => 0);
@@ -421,6 +423,12 @@ export function runTournamentMatch(
 
     // Update telemetry deltas
     for (let i = 0; i < 6; i++) {
+      // A finished revive counts for every teammate that was licking the cat
+      if (engine.players[i].reviveCompleteCount > prevReviveDone[i]) {
+        for (let j = 0; j < 6; j++) if (prevReviveTarget[j] === i) revivesDone[j]++;
+      }
+    }
+    for (let i = 0; i < 6; i++) {
       const p = engine.players[i];
       const deltaHp = p.hp - prevHp[i];
       if (deltaHp < -0.01) {
@@ -447,6 +455,7 @@ export function runTournamentMatch(
       }
       prevHp[i] = p.hp;
       prevReviveDone[i] = p.reviveCompleteCount;
+      prevReviveTarget[i] = p.reviveTargetId;
       prevSkillActive[i] = p.skillActive;
       prevHeaterTotal[i] = p.heaterHealedTotal;
     }
@@ -478,7 +487,6 @@ export function runTournamentMatch(
 
   const catStats: CatMatchStats[] = engine.players.map((p, i) => {
     const team = (p.team ?? 0) as TeamId;
-    const revivesCompleted = p.reviveCompleteCount;
     return {
       playerId: p.id,
       team,
@@ -490,7 +498,7 @@ export function runTournamentMatch(
       damageDealt: 0,
       damageTaken: Math.round(damageTaken[i] * 10) / 10,
       healingDone: Math.round(healingDone[i] * 10) / 10,
-      revivesCompleted,
+      revivesCompleted: revivesDone[i],
       skillsCast: skillsCast[i],
       boxesBroken: boxesBroken[i],
       tomesPicked: tomesPicked[i],
@@ -513,7 +521,8 @@ export function runTournamentMatch(
       totalDamageDealt: Math.round(teamDamageTaken[enemy] * 10) / 10,
       totalDamageTaken: Math.round(teamDamageTaken[team] * 10) / 10,
       totalHealingDone: Math.round(mine.reduce((s, c) => s + c.healingDone, 0) * 10) / 10,
-      totalRevivesCompleted: mine.reduce((s, c) => s + c.revivesCompleted, 0),
+      // Counted on the revived cats: a revive done by two lickers is still one revive
+      totalRevivesCompleted: engine.players.reduce((s, p) => s + ((p.team ?? 0) === team ? p.reviveCompleteCount : 0), 0),
       totalSkillsCast: mine.reduce((s, c) => s + c.skillsCast, 0),
       totalBoxesBroken: mine.reduce((s, c) => s + c.boxesBroken, 0),
       totalTomesPicked: mine.reduce((s, c) => s + c.tomesPicked, 0),
@@ -591,6 +600,7 @@ export function runTournamentMatch(
   const replay: ReplayFile | null = recordReplay
     ? {
         version: 1,
+        rulesVersion: RULES_VERSION,
         matchId,
         createdAt,
         seed,

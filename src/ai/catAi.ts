@@ -1488,6 +1488,7 @@ export class CatAiBrain {
     }
 
     // 4b. In Team Battle, walk over to auto-lick & revive a downed teammate when we have breathing room
+    //     (also when a teammate is already licking: every extra licker speeds the revive up)
     if (
       engine.isTeamMode() &&
       me.team !== null &&
@@ -1502,8 +1503,7 @@ export class CatAiBrain {
             a.id !== me.id &&
             a.team === me.team &&
             a.hp <= 0 &&
-            !a.waterpark?.fellInWater &&
-            (a.revivedById === null || a.revivedById === me.id)
+            !a.waterpark?.fellInWater
         )
         .sort((a, b) => dist(me.pos, a.pos) - dist(me.pos, b.pos))[0];
       if (downedAlly) {

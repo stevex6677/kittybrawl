@@ -300,6 +300,7 @@ export interface CatMatchStats {
   damageDealt: number;
   damageTaken: number;
   healingDone: number;
+  /** Revives this cat helped finish (every teammate licking at the end gets one) */
   revivesCompleted: number;
   skillsCast: number;
   boxesBroken: number;
@@ -377,6 +378,8 @@ export interface ReplayTeamMeta {
 
 export interface ReplayFile {
   version: 1;
+  /** RULES_VERSION of the game that recorded it (missing = 1, before versions existed) */
+  rulesVersion?: number;
   matchId: string;
   createdAt: string;
   seed: number;
