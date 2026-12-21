@@ -39,7 +39,7 @@ const SERIES_PER_PAIR = Math.max(
   Number(args.series ?? args['rounds-per-map'] ?? args.rounds ?? 1)
 );
 const SINGLE_DRAFT = Boolean(args['single-draft']);
-const MAX_SEC = Number(args.max ?? 90);
+const MAX_SEC_ARG = args.max !== undefined ? Number(args.max) : undefined;
 const SAVE_REPLAYS = Boolean(args['save-replays']);
 const VERBOSE = Boolean(args.verbose);
 const BASE_SEED =
@@ -67,6 +67,7 @@ await warnIfSettingsDiverge(server);
 
 try {
   const tournament = await server.ssrLoadModule('/src/tournament/index.ts');
+  const MAX_SEC = MAX_SEC_ARG ?? tournament.DEFAULT_MAX_MATCH_SECONDS;
   const maps =
     typeof args.maps === 'string'
       ? args.maps

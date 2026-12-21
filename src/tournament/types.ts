@@ -73,7 +73,7 @@ export const DEFAULT_BAN_COUNT = 3;
 /** Snake draft pick order as 0 (first-pick team) or 1 (second-pick team): A-B-B-A-A-B. */
 export const SNAKE_DRAFT_ORDER: readonly (0 | 1)[] = [0, 1, 1, 0, 0, 1] as const;
 
-/** Default per-match time limit in seconds before tie-break scoring. */
+/** Default per-match time limit in seconds before tie-break scoring (tournament only). */
 export const DEFAULT_MAX_MATCH_SECONDS = 90;
 
 /** Default arena size for 3v3 matches. */

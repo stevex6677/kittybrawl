@@ -13,6 +13,7 @@
 - **每张地图都要专门优化**：6 张图的地形、机关与资源分布各不相同，一套通用打法在每张图上都只会平庸。逐图设计站位、路线、机关利用与资源争夺，并逐图验证胜率。
 - **BP 要在各种情况下成立**：每轮随机 Ban 3 只，选定的阵容要打完全部 6 张图、红蓝各一局。你会遇到不同的可用池、先后手和对手阵容，BP 必须跨图权衡并能应对对手的选择。
 - **考虑各种局面**：领先与落后、队友倒地、对手集火或分散、残局以少打多、临近超时（判胜规则见第 1 节）。你没处理的局面，对手迟早会找到并利用。
+- **警惕状态机死循环与卡死**：实战残局里最容易翻车的一类 Bug 是猫咪陷入原地抖动或无效循环——例如距离/能量/血量切换缺少滞回区间（单线阈值每帧横跳）、到达目标没有停止死区、避险斥力与寻路来回顶撞，或反复原地补给/空射却不推进交战。请在写状态机时主动设计滞回与卡死兜底，并在自测中顺手用 `tournament:analyze` 抽查超时或异常拉长的对局。
 - **用实验说话**：每个想法都用足够局数的对局验证（胜率差只有几个百分点时样本要更大），并用多种风格的陪练防止只对某一个对手过拟合。
 
 ---
@@ -86,7 +87,7 @@ export default function createAgent(): TeamAgent {
 
 ### 关键数据结构与 SDK 导出
 - **BP 与观测数据结构（`DraftState` / `TeamObservation` / `ObservedCat` 等）**：完整字段定义与注释请直接查阅 `src/tournament/types.ts`（观测快照由 `src/tournament/observation.ts` 生成，均为只读；其中敌方隐藏信息已做公平脱敏）。
-- **控制帧（`PartialControlFrame`）**：每只猫可输出 `directMoveVector` / `rawMoveVector`（移动向量，模长 `0..1`）、`aimVector`（朝向与瞄准）、`meleePressed` / `meleeHeld`（近战与场景互动）、`dartPressed` / `dartHeld`（远程发射/投掷/蓄力）、`dashPressed`（冲刺）、`jumpPressed` / `jumpHeld`（跳跃与长按施放大招）；未提供的字段默认中立或未按下，完整定义见 `src/core/types.ts` 中的 `PlayerControlFrame`。
+- **控制帧（`PartialControlFrame`）**：每只猫可输出 `directMoveVector` / `rawMoveVector`（移动向量，模长 `0..1`）、`aimVector`（朝向与瞄准）、`meleePressed` / `meleeHeld`（近战与场景互动）、`dartPressed` / `dartHeld`（远程发射/投掷/蓄力）、`dashPressed`（冲刺）、`jumpPressed` / `jumpHeld`（跳跃与长按施放大招）；未提供的字段默认中立或未按下，完整定义见 `src/core/types.ts` 中的 `PlayerControlFrame`。**单摇杆朝向约束（RULES_VERSION ≥ 4）**：与人类键盘/手柄一致，只要 `directMoveVector` 非零（正在移动），猫咪朝向 `aimVector` 会被强制对齐到移动方向；只有在停步（`directMoveVector: null`）时才能用 `aimVector` 单独原地转身瞄准/攻击。
 - **SDK 全部导出**：参赛代码可直接从 `../../../src/tournament` 导入所有类型、数值与技能常量、以及寻路/几何/地图只读工具函数，全部导出见 `src/tournament/index.ts` 与 `src/tournament/helpers.ts`。
 
 ---

@@ -1830,6 +1830,12 @@ export class QuadrupedGlbRig {
 
     // Move cloned scene into alignedRoot inside modelPivot
     this.alignedRoot.add(cloned);
+    if (this.profile.id === 'mocha') {
+      // Pre-create Mocha's cardboard scratcher prop during rig init so its CanvasTextures &
+      // materials are shader-prewarmed before match start instead of stalling on first Rampage.
+      this.ensureScratcher().group.visible = false;
+    }
+
     this.ready = true;
   }
 

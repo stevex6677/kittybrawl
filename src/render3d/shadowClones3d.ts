@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { GameEngine } from '../engine';
+import { SHADOW_CLONES } from '../skills';
 import { PlayerState } from '../types';
 import { PlushCat3D, SharedCatGeometries } from './cat3d';
+import type { SceneState } from './prefs';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 interface PoofVisual {
@@ -43,6 +45,31 @@ export class ShadowClones3D {
     this.puffGeo = new THREE.SphereGeometry(1, 10, 8);
     this.ringGeo = new THREE.RingGeometry(0.68, 1.0, 32);
     this.ringGeo.rotateX(-Math.PI / 2);
+    // Pre-allocate 1 hidden poof so prewarmAllShaders() compiles its shaders before first cast.
+    this.getOrCreatePoof(0);
+  }
+
+  /**
+   * Pre-allocates and loads pooled Yolo clone rigs before match start whenever Yolo is on the
+   * roster, so the first Shadow Clones cast never stalls mid-match building PlushCat3D rigs.
+   */
+  public prepareForEngine(engine: GameEngine): { state: SceneState; allocated: boolean } {
+    const yolos = engine.players.filter((p) => p.breed === 'yolo');
+    const needed = Math.min(this.catSlots.length, yolos.length * SHADOW_CLONES.cloneCount);
+    let state: SceneState = 'ready';
+    let allocated = false;
+    for (let i = 0; i < needed; i++) {
+      const owner = yolos[Math.floor(i / SHADOW_CLONES.cloneCount)];
+      if (!this.catSlots[i]) {
+        const cat = this.getOrCreateSlot(i, owner);
+        cat.root.visible = false;
+        allocated = true;
+      }
+      const st = this.catSlots[i]!.prepareBreed('yolo');
+      if (st === 'failed') return { state: 'failed', allocated };
+      if (st === 'loading') state = 'loading';
+    }
+    return { state, allocated };
   }
 
   public setShellCount(shells: number, useAlphaToCov: boolean): void {

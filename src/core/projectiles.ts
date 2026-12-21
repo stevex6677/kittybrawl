@@ -35,6 +35,7 @@ import {
   MEGA_SHOT_SPEND_FLASH_SEC,
   MEGA_SHOT_SPLASH_DAMAGE_FRAC,
   MEGA_SHOT_SPLASH_KNOCKBACK,
+  PLAYER_RADIUS,
   SECONDARY_HOMING_CONE_RAD,
   SECONDARY_HOMING_MAX_BEND_RAD,
   SECONDARY_HOMING_RATE_SCALE,
@@ -484,6 +485,9 @@ export function springInput(
     const dir = directed ? aim! : p.aimMemoryTimer > 0 ? p.aimMemory : null;
     p.aimMemory = null;
     p.aimMemoryTimer = 0;
+    // Releasing straight out of snowball packing cancels cleanly instead of misfiring a charged throw
+    // when moving away on the release tick (especially under single-stick facing).
+    if (p.snowBackyard?.packing) return null;
     if (held < SPRING_AIM_DELAY) return 'tap';
     if (!dir || (!hasRangedAmmo && !heldDish(p))) return null;
     p.facingAngle = Math.atan2(dir.y, dir.x);
@@ -853,6 +857,70 @@ export function performDartAttack(
   });
 }
 
+function canCatStandOnFloorAt(ctx: CoreContext, pt: Vec2): boolean {
+  if (outsideArena(ctx.arena, pt, PLAYER_RADIUS)) return false;
+  if (
+    ctx.feeder &&
+    Math.hypot(pt.x - ctx.feeder.pos.x, pt.y - ctx.feeder.pos.y) <
+      ctx.feeder.bodyRadius + PLAYER_RADIUS
+  ) {
+    return false;
+  }
+  for (const obs of ctx.arena.obstacles) {
+    if ((!obs.jumpable || (obs.trampolineOnly && !obs.passUnder)) && circleIntersectsRect(pt, PLAYER_RADIUS, obs)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isFloorSpringReachable(ctx: CoreContext, pos: Vec2): boolean {
+  if (canCatStandOnFloorAt(ctx, pos)) return true;
+  const maxStandOffset = PLAYER_RADIUS + DART_RADIUS + SPRING_PICKUP_EXTRA_REACH - 8;
+  for (const r of [20, maxStandOffset]) {
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const stand = { x: pos.x + Math.cos(ang) * r, y: pos.y + Math.sin(ang) * r };
+      if (!canCatStandOnFloorAt(ctx, stand)) continue;
+      const blocked = ctx.arena.obstacles.some(
+        (obs) =>
+          (!obs.jumpable || (obs.trampolineOnly && !obs.passUnder)) &&
+          segmentIntersectsRect(stand, pos, obs)
+      );
+      if (!blocked) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Nudges an in-bounds grounded floor spring out of tight dead pockets (e.g., narrow gaps behind
+ * corner plants, toilet tanks, or elevated bases) where no cat can physically stand to pick it up.
+ */
+function rescueUnreachableFloorSpring(ctx: CoreContext, dart: DartProjectile): void {
+  if (!dart.collectible || !dart.grounded || dart.z > 5 || dart.vz !== 0) return;
+  if (outsideArena(ctx.arena, dart.pos, 0)) return;
+  if (isFloorSpringReachable(ctx, dart.pos)) return;
+
+  const baseAng = Math.atan2(
+    ctx.arena.height * 0.5 - dart.pos.y,
+    ctx.arena.width * 0.5 - dart.pos.x
+  );
+  for (const r of [20, 36, 52, 72, 96, 128, 168]) {
+    for (let i = 0; i < 16; i++) {
+      const offset = i === 0 ? 0 : (i % 2 === 1 ? 1 : -1) * Math.ceil(i / 2) * (Math.PI / 8);
+      const ang = baseAng + offset;
+      const cand = { x: dart.pos.x + Math.cos(ang) * r, y: dart.pos.y + Math.sin(ang) * r };
+      if (!canCatStandOnFloorAt(ctx, cand)) continue;
+      if (getJumpableSurfaceAt(ctx.arena, cand, 0, 10) > 5) continue;
+      dart.pos.x = cand.x;
+      dart.pos.y = cand.y;
+      dart.z = 0;
+      return;
+    }
+  }
+}
+
 function dropSpringToFloor(
   ctx: CoreContext,
   dart: DartProjectile,
@@ -882,6 +950,7 @@ function dropSpringToFloor(
     dart.z = surfZ;
     dart.vz = 0;
     dart.pickupDelay = 0.16;
+    rescueUnreachableFloorSpring(ctx, dart);
     ctx.emit({ type: 'spring-flop', pos: dart.pos });
   }
 }
@@ -1042,7 +1111,8 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
       dart.pickupDelay = Math.max(0, dart.pickupDelay - dt);
 
       const scSpd = Math.hypot(dart.scatterVel.x, dart.scatterVel.y);
-      if (scSpd > 1) {
+      const wasScattering = scSpd > 1;
+      if (wasScattering) {
         const nx = dart.pos.x + dart.scatterVel.x * dt;
         const ny = dart.pos.y + dart.scatterVel.y * dt;
         const hitR = dart.radius + 3;
@@ -1065,16 +1135,24 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
       }
 
       const surfZ = getJumpableSurfaceAt(ctx.arena, dart.pos, 0, dart.z + 10);
+      let justLanded = false;
       if (dart.z > surfZ || dart.vz > 0) {
         dart.vz -= 980 * dt;
         dart.z += dart.vz * dt;
         if (dart.z <= surfZ) {
           dart.z = surfZ;
           dart.vz = 0;
+          justLanded = true;
           ctx.emit({ type: 'spring-flop', pos: dart.pos });
         }
       } else {
         dart.z = surfZ;
+      }
+      if (
+        (justLanded || (wasScattering && Math.hypot(dart.scatterVel.x, dart.scatterVel.y) <= 1)) &&
+        dart.vz === 0
+      ) {
+        rescueUnreachableFloorSpring(ctx, dart);
       }
 
       if (dart.pickupDelay <= 0) {

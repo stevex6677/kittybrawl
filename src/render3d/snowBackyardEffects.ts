@@ -731,6 +731,25 @@ export class SnowBackyardEffects3D {
     this.pawPrintMesh.instanceMatrix.needsUpdate = true;
   }
 
+  public clearTransient(): void {
+    this.lastSimTime = 0;
+    this.nextPawPrintIdx = 0;
+    this.partObj.scale.setScalar(0);
+    this.partObj.updateMatrix();
+    for (let i = 0; i < MAX_PAW_PRINTS; i++) {
+      this.pawPrints[i].active = false;
+      this.pawPrints[i].age = 0;
+      this.pawPrintMesh.setMatrixAt(i, this.partObj.matrix);
+    }
+    this.pawPrintMesh.instanceMatrix.needsUpdate = true;
+    for (const tr of this.lastPawPos) {
+      tr.init = false;
+    }
+    for (const ball of this.packBalls) {
+      ball.visible = false;
+    }
+  }
+
   public dispose(): void {
     this.occlusionFader.dispose();
     this.root.removeFromParent();

@@ -544,6 +544,10 @@ export class PropsAndVfx3D {
 
     this.ensureScratchRig(0);
     this.ensureScratchRig(1);
+    this.ensureScratchRig(2);
+    this.ensureScratchRig(3);
+    this.ensureScratchRig(4);
+    this.ensureScratchRig(5);
     this.feeder3d = new AutomaticFeeder3D(shadowTexture);
     this.root.add(this.feeder3d.root);
 
@@ -625,6 +629,19 @@ export class PropsAndVfx3D {
     const puddleTemplate = new THREE.Mesh(this.puddleGeo, puddleTemplateMat);
     puddleTemplate.visible = false;
     this.root.add(puddleTemplate);
+
+    const gashTemplateMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#fffef5',
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    const gashTemplate = new THREE.Mesh(this.gashBladeGeo, gashTemplateMat);
+    gashTemplate.visible = false;
+    this.root.add(gashTemplate);
   }
 
   private ensureScratchRig(ownerId: PlayerId): ClawScratchRig {
@@ -703,7 +720,7 @@ export class PropsAndVfx3D {
     if (engine.feeder) this.feeder3d.syncFromEngine(engine.feeder);
   }
 
-  public clearTransient(): void {
+  public clearTransient(disposeMapEffects = true): void {
     this.droplets.length = 0;
     this.dropletMesh.count = 0;
     this.shedFur.clear();
@@ -726,15 +743,20 @@ export class PropsAndVfx3D {
       p.mat.dispose();
     }
     this.puddles.length = 0;
-    this.bath?.dispose();
-    this.bath = undefined;
-    this.backyard?.dispose();
-    this.backyard = undefined;
-    this.snowBackyard?.dispose();
-    this.snowBackyard = undefined;
-    this.waterpark?.dispose();
-    this.waterpark = undefined;
-    this.kitchen.dispose();
+    if (disposeMapEffects) {
+      this.bath?.dispose();
+      this.bath = undefined;
+      this.backyard?.dispose();
+      this.backyard = undefined;
+      this.snowBackyard?.dispose();
+      this.snowBackyard = undefined;
+      this.waterpark?.dispose();
+      this.waterpark = undefined;
+      this.kitchen.dispose();
+    } else {
+      this.bath?.clearTransient();
+      this.snowBackyard?.clearTransient();
+    }
     this.feeder3d.clearTransient();
   }
 

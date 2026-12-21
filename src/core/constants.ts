@@ -16,10 +16,13 @@ import type {
  * it, so the replay library can flag ones recorded under older rules.
  * 2: Well-Fed speed, opening boxes, skill charge from boxes and food, faster shared revives.
  * 3: Visual/presentation effects use an independent RNG stream so VFX no longer alter match outcomes.
- * 4: Living Room two-tier cat lofts & sofa pillows; unified falling prop floor damage + 0.5s stun;
- *    unified 15s Auto Feeder with light HP healing.
+ * 4: Single-stick facing rule (while moving via directMoveVector, facing/aim follows movement direction);
+ *    Treehouse side lookouts flush to outer bounds & unreachable floor-spring rescue;
+ *    snowball packing release cancels cleanly without accidental misfire.
+ * 5: Living Room two-tier cat lofts with random loot (boxes, springs, props) & sofa pillows;
+ *    unified falling prop floor damage + 0.5s stun; unified 15s Auto Feeder with light HP healing.
  */
-export const RULES_VERSION = 4;
+export const RULES_VERSION = 5;
 
 /** Only bumps faster than this (px/s into the wall) make a sound */
 export const WALL_BUMP_MIN_SPEED = 230;

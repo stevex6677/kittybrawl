@@ -277,8 +277,13 @@ function sanitizeUnitVec(v: Vec2 | null | undefined, maxMag = 1): Vec2 | null {
 export function sanitizeControlFrame(raw: PartialControlFrame | null | undefined): PlayerControlFrame {
   if (!raw || typeof raw !== 'object') return neutralControlFrame();
 
-  const aimVector = sanitizeUnitVec(raw.aimVector, 1);
   const directMoveVector = sanitizeUnitVec(raw.directMoveVector, 1);
+  const moveLen = directMoveVector ? Math.hypot(directMoveVector.x, directMoveVector.y) : 0;
+  // Single-stick rule: while moving via directMoveVector, aimVector must match movement direction.
+  const aimVector =
+    directMoveVector && moveLen > 1e-4
+      ? { x: directMoveVector.x / moveLen, y: directMoveVector.y / moveLen }
+      : sanitizeUnitVec(raw.aimVector, 1);
   // rawMoveVector preserves proportional stick magnitude in [0..1]
   const rawMoveVector =
     raw.rawMoveVector !== undefined

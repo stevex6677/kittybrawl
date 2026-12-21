@@ -109,6 +109,7 @@ export { TREEHOUSE } from '../treehouse';
 export {
   getNavGrid,
   findArenaPath,
+  isPointNavReachable,
   hasClearCombatLOS,
   hasClearProjectileLOS,
   hasClearWalkLine,
