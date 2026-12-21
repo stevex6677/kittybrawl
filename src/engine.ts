@@ -17,7 +17,6 @@ import {
 import {
   getDockForPos,
   getWaterElevation,
-  getWhirlpoolRewardTier,
   WATERPARK,
   waterParkPlayerState,
   type FishSchoolEntity,
@@ -37,12 +36,8 @@ import {
   type SeesawEntity,
 } from './core/maps/treehouse';
 import {
-  CAN_EAT_DURATION, CAN_EAT_ENERGY,
-  CAN_MAX_HP_HEAL,
   canMeleeItem, CARRY_SPEED, dishGuide, heldDish,
-  kitchenItemsFor, nearestOpenedCan, PAN_DAMAGE, PAN_REACH_BONUS,
-  PILLOW_ARC_BONUS_DEG, PILLOW_CARRY_SPEED, PILLOW_MELEE_DAMAGE, PILLOW_MELEE_KNOCKBACK_MULT,
-  PILLOW_REACH_BONUS,
+  kitchenItemsFor, PILLOW_CARRY_SPEED,
   placeAndOpenCatCan, resetKitchenItem,
 } from './core/maps/kitchenItems';
 import type { KitchenItem, KitchenKind } from './core/types';
@@ -65,7 +60,6 @@ import {
   getFurnitureSurfaces,
   getJumpableSurfaceAt,
   WALL_THICKNESS,
-  getNearestOpenEdgeDir,
   resolveCatRectCollision,
   resolveCircleRectCollision,
   segmentIntersectsRect,
@@ -99,7 +93,6 @@ import {
   PlayerState,
   PropBreakEvent,
   PushablePropEntity,
-  PushablePropKind,
   ShadowCloneState,
   ShadowPoofEvent,
   ShieldBlockEvent,
@@ -111,7 +104,6 @@ import {
   YowlWave,
 } from './core/types';
 import {
-  BUNNY_KICK,
   HAIRBALL_STORM,
   isPlantedNow,
   ROOMBA_RIDE,
@@ -123,15 +115,6 @@ import {
 } from './core/skills';
 import {
   AIM_MEMORY_TIME,
-  ALLY_GROOM_BREAK_RANGE,
-  ALLY_GROOM_HALF_ANGLE,
-  ALLY_GROOM_MAX_Z_DIFF,
-  ALLY_GROOM_RANGE,
-  ALLY_LICK_DIST,
-  ALLY_LICK_END_EXTRA,
-  BOMB_RADIUS,
-  BOX_RADIUS,
-  BREAK_SKILL_GAIN,
   CAT_AIRBORNE_PAW_TUCK,
   CAT_BODY_HEIGHT,
   CAT_HEAD_COLLISION_OFFSET,
@@ -140,18 +123,8 @@ import {
   DART_RADIUS,
   DEFAULT_PLAYER_BREEDS,
   DRY_FRICTION_SPEED,
-  ENERGY_PENALTY_START_FRAC,
-  FEEDER_BODY_RADIUS,
-  FEEDER_BOWL_OFFSET,
-  FEEDER_BOWL_RADIUS,
   FEEDER_BOWL_SOFT_RADIUS,
-  FEEDER_DISPENSE_DURATION,
-  FEEDER_EAT_EXTRA_REACH,
-  FEEDER_EXTRA_PER_PLAYER,
-  FEEDER_POUR_END,
-  FEEDER_POUR_START,
   FEEDER_SOLID_HEIGHT,
-  FOOD_SKILL_PER_ENERGY,
   IMMEDIATE_IMPULSE_FRAC,
   IMPULSE_SMOOTH_TAU,
   JUMP_CROUCH_DURATION,
@@ -176,44 +149,15 @@ import {
   MEGA_SHOT_SPLASH_DAMAGE_FRAC,
   MEGA_SHOT_SPLASH_KNOCKBACK,
   MELEE_ACTIVE_DURATION,
-  MELEE_CLASH_KNOCKBACK,
-  MELEE_CLASH_KNOCKBACK_LOCK,
-  MELEE_CLASH_WINDUP_GRACE,
-  MELEE_COMBAT_WHIFF_ENEMY_RANGE,
-  MELEE_HIT_ATTACKER_RECOIL,
-  MELEE_HIT_KNOCKBACK_LOCK,
-  MELEE_HIT_KNOCKBACK_MULT,
   MELEE_HIT_RECOVERY_DURATION,
-  MELEE_HITSTOP_CLASH,
-  MELEE_HITSTOP_HIT,
-  MELEE_HITSTUN_DURATION,
-  MELEE_INTERACT_NEARBY_RANGE,
   MELEE_INTERACT_WHIFF_RECOVERY_DURATION,
-  MELEE_MAX_VERTICAL_DIFF,
-  MELEE_STARTUP_DURATION,
   MELEE_WHIFF_RECOVERY_DURATION,
   NEUTRAL_FRAME,
-  PAW_GROOM_HOLD_TIME,
   PLAYER_RADIUS,
-  PUSHABLE_PROP_KINDS,
-  PUSHABLE_PROP_RADIUS,
   REF_BRAKE_TAP_FREQ,
-  REVIVE_BREAK_RANGE,
-  REVIVE_CANCEL_COOLDOWN,
-  REVIVE_DECAY_SECONDS,
-  REVIVE_DURATION_2V2,
-  REVIVE_DURATION_LARGE,
-  REVIVE_ENTRY_GRACE,
-  REVIVE_HELPER_RATE,
-  REVIVE_INTERRUPT_COOLDOWN,
-  REVIVE_MAX_Z_DIFF,
-  REVIVE_RESTORE_FRAC,
-  REVIVE_TRIGGER_RANGE,
   SECONDARY_HOMING_CONE_RAD,
   SECONDARY_HOMING_MAX_BEND_RAD,
   SECONDARY_HOMING_RATE_SCALE,
-  SHOWER_BOX_CHANCE,
-  SLEEPER_LICK_DIST,
   SPRING_AIM_DELAY,
   SPRING_CRUISE_HEIGHT,
   SPRING_FLOP_TIME,
@@ -231,14 +175,8 @@ import {
   TAP_WINDOW_SEC,
   THROW_MOVE_LOCK_TIME,
   THROW_MOVE_LOCK_TURN,
-  TOME_RADIUS,
-  TREAT_EAT_EXTRA_REACH,
-  TREAT_FLAVORS,
-  TREAT_RADIUS,
   TREAT_REFILL_INTERVAL,
-  TREAT_TIP_OFFSET,
   WALL_BUMP_MIN_SPEED,
-  WELL_FED_FRAC,
   WELL_FED_SPEED,
   normalizeAngle,
   reverseControls,
@@ -248,7 +186,65 @@ import {
   type HairballStormState,
 } from './core/constants';
 
+import {
+  applyPlayerDamage as applyPlayerDamageCore,
+  findNearestLivingEnemy as findNearestLivingEnemyCore,
+  hasEnemyInMeleeStrikeZone as hasEnemyInMeleeStrikeZoneCore,
+  incomingDamage as incomingDamageCore,
+  isMeleeInConeAndLOS as isMeleeInConeAndLOSCore,
+  isScratcherSwinger as isScratcherSwingerCore,
+  meleeArcOf as meleeArcOfCore,
+  meleeRangeOf as meleeRangeOfCore,
+  recordMeleeImpact as recordMeleeImpactCore,
+  resolveMeleeCombat as resolveMeleeCombatCore,
+  shouldUseFullWhiffRecovery as shouldUseFullWhiffRecoveryCore,
+  startMeleeAttack as startMeleeAttackCore,
+  swingsPan as swingsPanCore,
+  swingsPillow as swingsPillowCore,
+} from './core/combat';
 import type { CoreContext } from './core/context';
+import {
+  abandonedReviveProgress as abandonedReviveProgressCore,
+  canAffordDash as canAffordDashCore,
+  clearReviveOnDowned as clearReviveOnDownedCore,
+  createFeeder as createFeederCore,
+  getEffectiveStatScale as getEffectiveStatScaleCore,
+  getEnergyPassiveSkillScale as getEnergyPassiveSkillScaleCore,
+  getEnergyStatScale as getEnergyStatScaleCore,
+  getTreatTipPos as getTreatTipPosCore,
+  getZoomiesMultiplier as getZoomiesMultiplierCore,
+  interruptRevive as interruptReviveCore,
+  isWellFed as isWellFedCore,
+  resolvePlayerEating as resolvePlayerEatingCore,
+  resolvePlayerHealing as resolvePlayerHealingCore,
+  resolvePlayerRevive as resolvePlayerReviveCore,
+  restockTreats as restockTreatsCore,
+  reviveDurationFor as reviveDurationForCore,
+  shouldDeferMeleeForHealPack as shouldDeferMeleeForHealPackCore,
+  stopHealing as stopHealingCore,
+  tickHealPackExpiry as tickHealPackExpiryCore,
+  triggerFeederDispense as triggerFeederDispenseCore,
+  updateFeeder as updateFeederCore,
+  updateTreats as updateTreatsCore,
+} from './core/foodAndSupport';
+import {
+  breakBox as breakBoxCore,
+  clearPlayerBuffs as clearPlayerBuffsCore,
+  detonateBombById as detonateBombByIdCore,
+  grantTomeBuff as grantTomeBuffCore,
+  isCatOnPropSurface as isCatOnPropSurfaceCore,
+  isNearFeeder as isNearFeederCore,
+  spawnOpeningBoxes as spawnOpeningBoxesCore,
+  spawnTomeAt as spawnTomeAtCore,
+  swatPushableProp as swatPushablePropCore,
+  trySpawnBomb as trySpawnBombCore,
+  trySpawnBreakableBox as trySpawnBreakableBoxCore,
+  trySpawnPushableProp as trySpawnPushablePropCore,
+  updateBombs as updateBombsCore,
+  updateBreakableBoxes as updateBreakableBoxesCore,
+  updatePushableProps as updatePushablePropsCore,
+  updateTomes as updateTomesCore,
+} from './core/items';
 import type { CoreEvent, HitCause, MeleeContact } from './core/events';
 import {
   dishAim as dishAimCore,
@@ -261,7 +257,6 @@ import {
   dropOffLadder as dropOffLadderCore,
   spawnInitialTreehouseSprings as spawnInitialTreehouseSpringsCore,
   stepTreehouseSeesaws as stepTreehouseSeesawsCore,
-  trySpawnCanopyBox as trySpawnCanopyBoxCore,
   trySpawnCanopySpring as trySpawnCanopySpringCore,
   tryStartLadderClimb as tryStartLadderClimbCore,
 } from './core/maps/treehouseRuntime';
@@ -667,6 +662,8 @@ export class GameEngine {
       set feederPourParticleTimer(v) { self.feederPourParticleTimer = v; },
       get wallBumpCooldown() { return self.wallBumpCooldown; },
       set wallBumpCooldown(v) { self.wallBumpCooldown = v; },
+      get koAnnounced() { return self.koAnnounced; },
+      set koAnnounced(v) { self.koAnnounced = v; },
       get stormState() { return self.stormState; },
       set stormState(v) { self.stormState = v; },
       get peeStingTimer() { return self.peeStingTimer; },
@@ -749,6 +746,7 @@ export class GameEngine {
       unhookLaser: (o, mashed) => self.unhookLaser(o, mashed),
       updateLaserVictim: (p, raw, dt) => self.updateLaserVictim(p, raw, dt),
       checkLaserCrash: (p, vx, vy) => self.checkLaserCrash(p, vx, vy),
+      collidesWithSolidObstacle: (pos, r, z, lz) => self.collidesWithSolidObstacle(pos, r, z, lz),
       clearAimState: (p) => self.clearAimState(p),
       armThrowMoveLock: (p, ang) => self.armThrowMoveLock(p, ang),
       throwMoveLocked: (p, f, dt) => self.throwMoveLocked(p, f, dt),
@@ -1158,68 +1156,12 @@ export class GameEngine {
     buff: CatBuffKind,
     opts?: { durationOverride?: number; silent?: boolean; skipBoatShare?: boolean }
   ): void {
-    const p = this.players[id];
-    if (!p || p.hp <= 0) return;
-
-    if (buff === 'healing-pack') {
-      // Timed reserve up to tomeHealPackAmount (50) lasting tomeHealPackDuration (40s);
-      // instantly restores up to tomeHealPackInstant (20) HP on pickup from that total pool
-      // and stores the rest in the carried backpack without overwriting Zoomies / Shield.
-      const packCap = Math.max(1, this.config.tomeHealPackAmount);
-      const packDur = Math.max(1, opts?.durationOverride ?? this.config.tomeHealPackDuration);
-      const instantCap = Math.max(0, Math.min(packCap, this.config.tomeHealPackInstant));
-      const missingHp = Math.max(0, p.maxHp - p.hp);
-      const instantHeal = Math.min(instantCap, missingHp);
-      if (instantHeal > 0) {
-        p.hp = Math.min(p.maxHp, p.hp + instantHeal);
-        if (p.hp >= p.maxHp && p.isHealing && p.healTargetId === null) {
-          this.stopHealing(p, true);
-        }
-      }
-      const remaining = Math.max(0, packCap - instantHeal);
-      p.healPackMax = packCap;
-      p.healPackRemaining = remaining;
-      p.healPackDuration = remaining > 0.01 ? packDur : 0;
-      p.healPackTimer = remaining > 0.01 ? packDur : 0;
-    } else if (buff === 'mega-shot') {
-      // Persistent free explosive cannon charges (default 3); never expires until fully spent.
-      const cap = Math.max(1, Math.round(this.config.tomeMegaShotCharges));
-      p.megaShotMax = cap;
-      p.megaShotCharges = cap;
-      p.megaShotSpendTimer = 0;
-      p.megaShotSpendSlot = -1;
-      p.emptySpringFlashTimer = 0;
-    } else {
-      const duration = Math.max(1, opts?.durationOverride ?? this.config.tomeBuffDuration);
-      // Refresh the same effect without shortening a longer team rally or stacking bonuses.
-      if (buff === 'zoomies') {
-        if (duration >= p.zoomiesTimer) p.zoomiesTimer = p.zoomiesDuration = duration;
-      } else if (duration >= p.shieldTimer) {
-        p.shieldTimer = p.shieldDuration = duration;
-        p.shieldBlockTimer = 0;
-      }
-    }
-
-    this.emit({ type: 'tome-pickup', player: p, buff, silent: Boolean(opts?.silent) });
-
-    // Water Park: triggering ANY buff item aboard a kayak shares the exact buff with your boatmate!
-    this.waterPark.shareBuffWithBoatmate(p, buff, opts);
+    grantTomeBuffCore(this.coreCtx, id, buff, opts);
   }
 
   /** Test Mode helper: clears active timed buffs and Healing Pack reserve for a player. */
   public clearPlayerBuffs(id: PlayerId): void {
-    const p = this.players[id];
-    if (!p) return;
-    p.zoomiesTimer = p.zoomiesDuration = 0;
-    p.shieldTimer = p.shieldDuration = 0;
-    p.shieldBlockTimer = 0;
-    p.healPackRemaining = 0;
-    p.healPackTimer = 0;
-    p.healPackDuration = 0;
-    p.megaShotCharges = 0;
-    p.megaShotSpendTimer = 0;
-    p.megaShotSpendSlot = -1;
-    this.stopHealing(p);
+    clearPlayerBuffsCore(this.coreCtx, id);
   }
 
   /** Test Mode helper: sets score to match point (4-4) and drops enemies to 1-hit HP so the player can test Pre-KO slow-mo & finish live. */
@@ -1332,24 +1274,7 @@ export class GameEngine {
 
   /** Test Mode can also start a release while the bowl is full or already dispensing. */
   public triggerFeederDispense(): void {
-    const f = this.feeder;
-    if (!f || this.config.feederPortionAmount <= 0) return;
-    const portion = this.config.feederPortionAmount + this.extraFoodPlayers() * FEEDER_EXTRA_PER_PLAYER;
-    if (f.dispensePendingFood > 0) {
-      f.amount = Math.min(f.maxAmount, f.amount + f.dispensePendingFood);
-      f.dispensePendingFood = 0;
-    }
-    if (f.amount >= f.maxAmount - 0.01) {
-      f.amount = Math.max(0, f.maxAmount - portion);
-    }
-    f.isFull = false;
-    f.timer = Math.max(2, this.config.feederInterval);
-    f.dispenseDuration = FEEDER_DISPENSE_DURATION;
-    f.dispenseTimer = FEEDER_DISPENSE_DURATION;
-    f.dispensePendingFood = portion;
-    f.dispenseCount += 1;
-    this.feederPourParticleTimer = 0;
-    this.emit({ type: 'feeder-motor', pos: f.bowlPos });
+    triggerFeederDispenseCore(this.coreCtx);
   }
 
   public updateConfig(next: GameConfig): void {
@@ -1411,33 +1336,7 @@ export class GameEngine {
   }
 
   private createFeeder(): AutomaticFeederEntity | null {
-    if (!this.arena.feeder) return null;
-    const { pos: basePos, mirrorPos, facingAngle } = this.arena.feeder;
-    const pos = mirrorPos && this.rand() < 0.5 ? mirrorPos : basePos;
-    const interval = Math.max(2, this.config.feederInterval);
-    const maxAmount = Math.max(10, this.config.feederMaxFood);
-    return {
-      pos: { x: pos.x, y: pos.y },
-      facingAngle,
-      bowlPos: {
-        x: pos.x + Math.cos(facingAngle) * FEEDER_BOWL_OFFSET,
-        y: pos.y + Math.sin(facingAngle) * FEEDER_BOWL_OFFSET,
-      },
-      bodyRadius: FEEDER_BODY_RADIUS,
-      bowlRadius: FEEDER_BOWL_RADIUS,
-      timer: interval,
-      interval,
-      amount: 0,
-      maxAmount,
-      dispenseTimer: 0,
-      dispenseDuration: FEEDER_DISPENSE_DURATION,
-      dispensePendingFood: 0,
-      dispenseCount: 0,
-      isFull: false,
-      activeEaters: 0,
-      emptyClinkTimer: 0,
-      pulsePhase: 0,
-    };
+    return createFeederCore(this.coreCtx);
   }
 
   public resetRound(resetScores = false, silent = false): void {
@@ -1589,59 +1488,32 @@ export class GameEngine {
    * Momo's Roomba Ride ignores low-Energy penalties for both movement and attack damage.
    */
   public getEnergyStatScale(p: PlayerState): number {
-    if (p.skillActive === 'roomba-ride') return 1;
-    const minScale = Math.max(0.1, Math.min(1, this.config.energyMinPct / 100));
-    const energyFrac = Math.max(0, Math.min(1, p.energy / Math.max(1, p.maxEnergy)));
-    if (energyFrac >= ENERGY_PENALTY_START_FRAC) return 1;
-    return minScale + (1 - minScale) * (energyFrac / ENERGY_PENALTY_START_FRAC);
+    return getEnergyStatScaleCore(this.coreCtx, p);
   }
 
-  /** Passive skill-meter rate factor: 1.0 at >= 70% Energy, scaling linearly to 0 at 0 Energy. */
   public getEnergyPassiveSkillScale(p: PlayerState): number {
-    const energyFrac = Math.max(0, Math.min(1, p.energy / Math.max(1, p.maxEnergy)));
-    if (energyFrac >= ENERGY_PENALTY_START_FRAC) return 1;
-    return energyFrac / ENERGY_PENALTY_START_FRAC;
+    return getEnergyPassiveSkillScaleCore(p);
   }
 
-  /** Whether the cat has enough Energy to trigger a Dash. */
   public canAffordDash(p: PlayerState): boolean {
-    return this.config.dashEnergyCost <= 0 || p.energy >= this.config.dashEnergyCost;
+    return canAffordDashCore(this.coreCtx, p);
   }
 
-  /** Speed & attack multiplier bonus from Zoomies Fury (+30% by default). */
   public getZoomiesMultiplier(p: PlayerState): number {
-    if (p.zoomiesTimer > 0) {
-      return 1 + Math.max(0, this.config.tomeZoomiesBonusPct) / 100;
-    }
-    return 1;
+    return getZoomiesMultiplierCore(this.coreCtx, p);
   }
 
-  /** Combined speed & attack multiplier (Energy * Zoomies Fury). */
   public getEffectiveStatScale(p: PlayerState): number {
-    return this.getEnergyStatScale(p) * this.getZoomiesMultiplier(p);
+    return getEffectiveStatScaleCore(this.coreCtx, p);
   }
 
-  /** Nine Lives and planted/grapple skill braces mitigate incoming damage only (knockback/CC still apply). */
   private incomingDamage(p: PlayerState, damage: number): number {
-    let mult = 1;
-    if (p.shieldTimer > 0) mult *= 0.5;
-    if (p.skillActive === 'hairball-storm') mult *= HAIRBALL_STORM.damageTakenScale;
-    if (p.skillActive === 'laser-pointer') mult *= LASER_POINTER.damageTakenScale;
-    if (
-      p.skillActive === 'bunny-kick' &&
-      (p.bunnyKickPhase === 'kick' || p.bunnyKickPhase === 'launch')
-    ) {
-      mult *= BUNNY_KICK.kickDamageTakenScale;
-    }
-    return damage * mult;
+    return incomingDamageCore(p, damage);
   }
 
   /** World-space position of a treat stick's tear-open puree tip. */
   public getTreatTipPos(treat: TreatStickEntity): Vec2 {
-    return {
-      x: treat.pos.x + Math.cos(treat.angle) * TREAT_TIP_OFFSET,
-      y: treat.pos.y + Math.sin(treat.angle) * TREAT_TIP_OFFSET,
-    };
+    return getTreatTipPosCore(treat);
   }
 
   public step(dt: number, frames: PlayerControlFrame[]): void {
@@ -4149,1010 +4021,52 @@ export class GameEngine {
     }
   }
 
-  /** Expires a carried Healing Pack once its lifetime runs out before all HP is used. */
   private tickHealPackExpiry(p: PlayerState, dt: number): void {
-    if (p.healPackRemaining <= 0.01) {
-      p.healPackTimer = 0;
-      p.healPackDuration = 0;
-      return;
-    }
-    if (p.healPackTimer <= 0) return;
-    p.healPackTimer = Math.max(0, p.healPackTimer - dt);
-    if (p.healPackTimer <= 0) {
-      p.healPackRemaining = 0;
-      p.healPackDuration = 0;
-      if (p.isHealing) {
-        this.stopHealing(p, true);
-      }
-      this.emit({ type: 'heal-pack-expired', player: p });
-    }
+    tickHealPackExpiryCore(this.coreCtx, p, dt);
   }
 
-  /** Step up to (or back off to) a comfortable licking distance from the cat being licked. */
-  private settleToLick(p: PlayerState, licked: PlayerState, want: number, dt: number): void {
-    const dx = licked.pos.x - p.pos.x;
-    const dy = licked.pos.y - p.pos.y;
-    const d = Math.hypot(dx, dy);
-    const off = d - want;
-    if (Math.abs(off) <= 3) return;
-    const ux = d > 0.5 ? dx / d : Math.cos(p.facingAngle);
-    const uy = d > 0.5 ? dy / d : Math.sin(p.facingAngle);
-    const step = Math.sign(off) * Math.min(Math.abs(off), Math.min(115, 30 + Math.abs(off) * 9) * dt);
-    const to = { x: p.pos.x + ux * step, y: p.pos.y + uy * step };
-    if (outsideArena(this.arena, to) || this.collidesWithSolidObstacle(to, p.radius, p.z)) return;
-    p.pos.x = to.x;
-    p.pos.y = to.y;
-  }
-
-  /** Cleanly stops self-grooming or teammate-licking without wasting remaining pack charge. */
   private stopHealing(p: PlayerState, resetHold = false): void {
-    p.isHealing = false;
-    p.healTargetId = null;
-    if (resetHold) p.pawHoldTimer = 0;
+    stopHealingCore(p, resetHold);
   }
 
-  /** Checks whether `ally` is a valid living, injured teammate within grooming reach & LOS. */
-  private isValidHealTeammate(
-    healer: PlayerState,
-    ally: PlayerState,
-    maxRange: number,
-    checkCone: boolean
-  ): boolean {
-    if (ally.id === healer.id || this.areEnemies(healer, ally)) return false;
-    if (ally.hp <= 0 || ally.hp >= ally.maxHp - 0.01) return false;
-    if (ally.tunnelState || ally.bunnyGrabbedBy !== null) return false;
-    if (Math.abs(ally.z - healer.z) > ALLY_GROOM_MAX_Z_DIFF) return false;
-    const dx = ally.pos.x - healer.pos.x;
-    const dy = ally.pos.y - healer.pos.y;
-    const d = Math.hypot(dx, dy);
-    if (d > maxRange) return false;
-    if (checkCone && d > 8) {
-      const ang = Math.atan2(dy, dx);
-      if (Math.abs(normalizeAngle(ang - healer.facingAngle)) > ALLY_GROOM_HALF_ANGLE) {
-        return false;
-      }
-    }
-    if (
-      this.arena.obstacles.some(
-        (obs) => !obs.jumpable && segmentIntersectsRect(healer.pos, ally.pos, obs)
-      )
-    ) {
-      return false;
-    }
-    return true;
-  }
-
-  /** Finds the closest injured teammate in front of `healer` within ALLY_GROOM_RANGE & facing cone. */
-  private findHealTeammateTarget(healer: PlayerState): PlayerState | null {
-    let best: PlayerState | null = null;
-    let bestDistSq = Infinity;
-    for (const ally of this.players) {
-      if (!this.isValidHealTeammate(healer, ally, ALLY_GROOM_RANGE, true)) continue;
-      const dx = ally.pos.x - healer.pos.x;
-      const dy = ally.pos.y - healer.pos.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < bestDistSq) {
-        bestDistSq = d2;
-        best = ally;
-      }
-    }
-    return best;
-  }
-
-  /**
-   * Returns true when a stationary player holding Paw with an active Healing Pack should go
-   * straight into grooming instead of triggering an empty-air melee whiff & 0.5s freeze.
-   * Any enemy, clone, sealed treat, box, prop, or sprinkler nearby still triggers instant melee.
-   */
   private shouldDeferMeleeForHealPack(p: PlayerState, frame: PlayerControlFrame): boolean {
-    if (!frame.meleeHeld || p.healPackRemaining <= 0.01) return false;
-    if (p.kitchenItem || p.skillActive || p.dashTimer > 0 || p.hurtFlashTimer > 0.04) return false;
-    const grounded =
-      p.jumpPhase !== 'crouch' &&
-      p.jumpPhase !== 'airborne' &&
-      Math.abs(p.z - p.groundZ) <= 6;
-    if (!grounded) return false;
-    const wantsMoveOrAction =
-      Boolean(frame.directMoveVector) ||
-      frame.moveTaps > 0 ||
-      (frame.gestureMoveSpeed !== undefined && frame.gestureMoveSpeed > 20) ||
-      (frame.gestureSpeedRatio !== undefined && frame.gestureSpeedRatio > 0.12) ||
-      Boolean(frame.jumpPressed) ||
-      Boolean(frame.dashPressed) ||
-      Boolean(frame.dartPressed);
-    if (wantsMoveOrAction) return false;
-
-    const needsSelfHeal = p.hp < p.maxHp - 0.01;
-    if (!needsSelfHeal && !this.findHealTeammateTarget(p)) return false;
-
-    const reach = this.meleeRangeOf(p) + 45;
-    for (const opp of this.players) {
-      if (opp === p || opp.hp <= 0 || !this.areEnemies(p, opp)) continue;
-      if (Math.hypot(opp.pos.x - p.pos.x, opp.pos.y - p.pos.y) - opp.radius <= reach) {
-        return false;
-      }
-    }
-    for (const clone of this.shadowClones) {
-      if (!clone.alive || !this.areEnemyIds(p.id, clone.ownerId)) continue;
-      if (
-        Math.hypot(clone.state.pos.x - p.pos.x, clone.state.pos.y - p.pos.y) -
-          clone.state.radius <=
-        reach
-      ) {
-        return false;
-      }
-    }
-    for (const treat of this.treats) {
-      if (treat.opened) continue;
-      if (Math.hypot(treat.pos.x - p.pos.x, treat.pos.y - p.pos.y) - treat.radius <= reach) {
-        return false;
-      }
-    }
-    for (const box of this.boxes) {
-      if (Math.abs(p.z - (box.z ?? 0)) > 48) continue;
-      if (Math.hypot(box.pos.x - p.pos.x, box.pos.y - p.pos.y) - box.radius <= reach) {
-        return false;
-      }
-    }
-    for (const prop of this.pushableProps) {
-      if (prop.state !== 'on-surface' || !this.isCatOnPropSurface(p, prop)) continue;
-      if (Math.hypot(prop.pos.x - p.pos.x, prop.pos.y - p.pos.y) - prop.radius <= reach) {
-        return false;
-      }
-    }
-    if (this.sprinklers.length > 0 && p.z < 48) {
-      for (const sp of this.sprinklers) {
-        if (
-          Math.hypot(sp.pos.x - p.pos.x, sp.pos.y - p.pos.y) - BACKYARD.sprinkler.turretRadius <=
-          reach
-        ) {
-          return false;
-        }
-      }
-    }
-    return true;
+    return shouldDeferMeleeForHealPackCore(this.coreCtx, p, frame);
   }
 
-  /**
-   * Resolves Healing Pack grooming & gradual HP recovery (15 HP/s by default).
-   * - Holding Paw (with no food in reach) while grounded with pack charge starts grooming:
-   *   if an injured teammate is within range in front of the cat, licks the teammate;
-   *   otherwise sits and grooms itself.
-   * - Releasing Paw, moving, jumping, dashing, attacking, taking damage, target leaving reach,
-   *   reaching max HP, or exhausting the pack stops grooming cleanly without wasting charge.
-   */
-  private resolvePlayerHealing(
-    p: PlayerState,
-    frame: PlayerControlFrame,
-    dt: number
-  ): boolean {
-    const grounded =
-      p.jumpPhase !== 'crouch' &&
-      p.jumpPhase !== 'airborne' &&
-      Math.abs(p.z - p.groundZ) <= 6;
-
-    const wantsMoveOrAction =
-      Boolean(frame.directMoveVector) ||
-      frame.moveTaps > 0 ||
-      (frame.gestureMoveSpeed !== undefined && frame.gestureMoveSpeed > 20) ||
-      (frame.gestureSpeedRatio !== undefined && frame.gestureSpeedRatio > 0.12) ||
-      Boolean(frame.jumpPressed) ||
-      Boolean(frame.dashPressed) ||
-      p.dashTimer > 0 ||
-      frame.meleePressed ||
-      frame.dartPressed;
-
-    if (p.isHealing) {
-      // Releasing Paw, taking damage, leaving the ground, or performing any movement/action cancels grooming
-      if (
-        !frame.meleeHeld ||
-        p.hp <= 0 ||
-        !grounded ||
-        p.hurtFlashTimer > 0.04 ||
-        wantsMoveOrAction ||
-        p.healPackRemaining <= 0.01
-      ) {
-        this.stopHealing(p, true);
-        return false;
-      }
-      if (p.healTargetId !== null) {
-        const ally = this.players[p.healTargetId];
-        if (!ally || !this.isValidHealTeammate(p, ally, ALLY_GROOM_BREAK_RANGE, false)) {
-          this.stopHealing(p, true);
-          return false;
-        }
-      }
-    } else {
-      // Holding Paw with nothing to eat: groom only if there's a Healing Pack (silently ignored otherwise)
-      if (!frame.meleeHeld || p.pawHoldTimer < PAW_GROOM_HOLD_TIME) return false;
-      if (p.hp <= 0 || !grounded || p.dashTimer > 0 || p.hurtFlashTimer > 0.04 || wantsMoveOrAction) {
-        return false;
-      }
-      if (p.healPackRemaining <= 0.01) return false;
-
-      // Prioritize an injured teammate in front within grooming range & cone (even if healer is full HP!)
-      const allyTarget = this.findHealTeammateTarget(p);
-      if (!allyTarget && p.hp >= p.maxHp - 0.01) {
-        p.hp = p.maxHp;
-        if (p.healNoticeCooldown <= 0) {
-          p.healNoticeCooldown = 1.25;
-          this.emit({ type: 'heal-full-notice', player: p });
-        }
-        return false;
-      }
-
-      // Begin grooming (teammate or self)! Cancel any treat eating cleanly.
-      p.isHealing = true;
-      p.healTargetId = allyTarget ? allyTarget.id : null;
-      p.isEating = false;
-      p.eatingTreatId = null;
-      p.eatingFeeder = false;
-      p.eatHoldGraceTimer = 0;
-      p.healPhase = 0;
-      p.healGroomSide = p.healGroomSide === 1 ? -1 : 1;
-      p.healSoundTimer = 0.06;
-      p.healParticleTimer = 0.04;
-    }
-
-    const target = p.healTargetId !== null ? this.players[p.healTargetId] : p;
-    if (!target) {
-      this.stopHealing(p, true);
-      return false;
-    }
-
-    // Keep facing the teammate smoothly while licking them
-    if (target !== p) {
-      const dx = target.pos.x - p.pos.x;
-      const dy = target.pos.y - p.pos.y;
-      if (Math.hypot(dx, dy) > 1) {
-        const targetAngle = Math.atan2(dy, dx);
-        const diff = normalizeAngle(targetAngle - p.facingAngle);
-        p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, dt * 16));
-        // Sidle up to a teammate who is holding still; don't get dragged along by one on the move
-        if (Math.hypot(target.vel.x, target.vel.y) < 40) {
-          const end = Math.abs(Math.cos(targetAngle - target.facingAngle));
-          this.settleToLick(p, target, ALLY_LICK_DIST + ALLY_LICK_END_EXTRA * end, dt);
-        }
-      }
-    }
-
-    // Active grooming HP restoration (default 15 HP/s, 1:1 from healer's healPackRemaining)
-    const healRate = Math.max(1, this.config.tomeHealRate);
-    const roomLeft = Math.max(0, target.maxHp - target.hp);
-    const healed = Math.min(healRate * dt, roomLeft, p.healPackRemaining);
-    target.hp = Math.min(target.maxHp, target.hp + healed);
-    p.healPackRemaining = Math.max(0, p.healPackRemaining - healed);
-
-    // Smooth grooming cadence (~2.8 beats/sec)
-    p.healPhase += dt * 2.8;
-
-    // Gentle rhythmic grooming lick + soothing purr chime & healing sparkles
-    let healSound = false;
-    if (p.healSoundTimer <= 0) {
-      p.healSoundTimer = 0.36;
-      healSound = true;
-    }
-    let healParticle = false;
-    if (p.healParticleTimer <= 0) {
-      p.healParticleTimer = 0.15;
-      healParticle = true;
-    }
-    if (healSound || healParticle) {
-      this.emit({ type: 'heal-lick', healer: p, target, sound: healSound, particle: healParticle });
-    }
-
-    // Auto-stop without wasting remaining charge when target HP hits max or pack runs out
-    if (p.healPackRemaining <= 0.01) {
-      p.healPackRemaining = 0;
-      p.healPackTimer = 0;
-      p.healPackDuration = 0;
-      this.stopHealing(p, true);
-      this.emit({ type: 'heal-finish', healer: p, target, reason: 'pack-used' });
-    } else if (target.hp >= target.maxHp - 0.01) {
-      target.hp = target.maxHp;
-      this.stopHealing(p, true);
-      this.emit({ type: 'heal-finish', healer: p, target, reason: 'full-hp' });
-    }
-
-    return p.isHealing;
+  private resolvePlayerHealing(p: PlayerState, frame: PlayerControlFrame, dt: number): boolean {
+    return resolvePlayerHealingCore(this.coreCtx, p, frame, dt);
   }
 
-  /** Clears revive-target bookkeeping on a downed cat without firing an interrupt event. */
   private clearReviveOnDowned(ally: PlayerState): void {
-    if (ally.revivedById !== null) {
-      const reviver = this.players[ally.revivedById];
-      if (reviver && reviver.reviveTargetId === ally.id) {
-        reviver.reviveTargetId = null;
-        reviver.reviveGraceTimer = 0;
-      }
-    }
-    ally.revivedById = null;
-    ally.reviveProgress = 0;
+    clearReviveOnDownedCore(this.coreCtx, ally);
   }
 
-  /**
-   * Stops an active teammate revive.
-   * When `attacked` is true (enemy hit/bump/pee/grab/hook), resets progress to 0, plays
-   * interrupt audio + shattered-aura flash, and enforces a short lockout before re-engaging.
-   */
   private interruptRevive(reviver: PlayerState, attacked: boolean): void {
-    if (reviver.reviveTargetId === null) return;
-    const ally = this.players[reviver.reviveTargetId];
-    const hadProgress = Boolean(ally && ally.reviveProgress > 0.01);
-    if (ally) {
-      if (ally.revivedById === reviver.id) {
-        // Another teammate licking the same cat takes over the revive
-        const helper = this.players.find((o) => o.id !== reviver.id && o.hp > 0 && o.reviveTargetId === ally.id);
-        ally.revivedById = helper ? helper.id : null;
-      }
-      if (attacked && hadProgress) {
-        ally.reviveInterruptFlashTimer = 0.65;
-        ally.reviveInterruptCount += 1;
-      }
-    }
-    reviver.reviveTargetId = null;
-    reviver.reviveGraceTimer = 0;
-    reviver.reviveCooldownTimer = Math.max(
-      reviver.reviveCooldownTimer,
-      attacked ? REVIVE_INTERRUPT_COOLDOWN : REVIVE_CANCEL_COOLDOWN
-    );
-    if (attacked && hadProgress) {
-      reviver.reviveInterruptCount += 1;
-      const fxPos = ally ? ally.pos : reviver.pos;
-      const fxZ = ally ? ally.z : reviver.z;
-      this.emit({ type: 'revive-interrupt', pos: fxPos, z: fxZ, reviver });
-    }
+    interruptReviveCore(this.coreCtx, reviver, attacked);
   }
 
-  /** Checks whether `ally` is a downed teammate that `reviver` can lick to revive. */
-  private isValidReviveTarget(
-    reviver: PlayerState,
-    ally: PlayerState,
-    maxRange: number
-  ): boolean {
-    if (!this.isTeamMode() || this.winnerId !== null) return false;
-    if (ally.id === reviver.id || this.areEnemies(reviver, ally)) return false;
-    if (ally.hp > 0) return false;
-    if (ally.waterpark?.fellInWater) return false;
-    if (Math.abs(ally.z - reviver.z) > REVIVE_MAX_Z_DIFF) return false;
-    const d = Math.hypot(ally.pos.x - reviver.pos.x, ally.pos.y - reviver.pos.y);
-    if (d > maxRange) return false;
-    if (
-      this.arena.obstacles.some(
-        (obs) => !obs.jumpable && segmentIntersectsRect(reviver.pos, ally.pos, obs)
-      )
-    ) {
-      return false;
-    }
-    return true;
-  }
-
-  /** Living teammate currently leading the revive of `ally`, if any. */
-  private leadReviverOf(ally: PlayerState): PlayerState | null {
-    const lead = ally.revivedById !== null ? this.players[ally.revivedById] : null;
-    return lead && lead.hp > 0 && lead.reviveTargetId === ally.id ? lead : null;
-  }
-
-  /** Revive progress left on a downed cat nobody is licking drains away instead of resetting. */
   private abandonedReviveProgress(progress: number, dt: number): number {
-    return this.winnerId === null ? Math.max(0, progress - dt / REVIVE_DECAY_SECONDS) : 0;
+    return abandonedReviveProgressCore(this.coreCtx, progress, dt);
   }
 
-  /** Finds the closest revivable downed teammate within `REVIVE_TRIGGER_RANGE`. */
-  private findReviveTarget(reviver: PlayerState): PlayerState | null {
-    if (!this.isTeamMode() || this.winnerId !== null) return null;
-    let best: PlayerState | null = null;
-    let bestDistSq = Infinity;
-    for (const ally of this.players) {
-      if (!this.isValidReviveTarget(reviver, ally, REVIVE_TRIGGER_RANGE)) continue;
-      const dx = ally.pos.x - reviver.pos.x;
-      const dy = ally.pos.y - reviver.pos.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < bestDistSq) {
-        bestDistSq = d2;
-        best = ally;
-      }
-    }
-    return best;
-  }
-
-  /** Solo revive channel duration (s) for 2v2 (team size <= 2) or 3v3+ (team size >= 3). */
   public reviveDurationFor(ally: PlayerState): number {
-    if (ally.team === null) return REVIVE_DURATION_2V2;
-    let teamSize = 0;
-    for (const m of this.players) {
-      if (m.team === ally.team) teamSize++;
-    }
-    return teamSize <= 2 ? REVIVE_DURATION_2V2 : REVIVE_DURATION_LARGE;
+    return reviveDurationForCore(this.coreCtx, ally);
   }
 
-  /** Finishes a revive: restores downed teammate at 50% HP & 50% Energy! */
-  private completeTeammateRevive(reviver: PlayerState, ally: PlayerState): void {
-    ally.hp = ally.maxHp * REVIVE_RESTORE_FRAC;
-    ally.energy = ally.maxEnergy * REVIVE_RESTORE_FRAC;
-    this.koAnnounced[ally.id] = false;
-
-    if (ally.bath) ally.bath = bathState();
-    if (ally.backyard) ally.backyard = backyardWetState();
-    if (ally.snowBackyard) ally.snowBackyard = snowBackyardState();
-    if (ally.waterpark) {
-      ally.waterpark.killedBy = undefined;
-    }
-
-    ally.revivedById = null;
-    ally.reviveProgress = 0;
-    ally.reviveCompleteFlashTimer = 1.45;
-    ally.reviveCompleteCount += 1;
-    ally.invulnTimer = Math.max(ally.invulnTimer, 0.75);
-    ally.hurtFlashTimer = 0;
-    ally.hitstunTimer = 0;
-    ally.knockbackLockTimer = 0;
-    ally.meleePhase = 'idle';
-    ally.meleePhaseTimer = 0;
-    ally.jumpPhase = 'grounded';
-    ally.vz = 0;
-    ally.z = ally.groundZ;
-    ally.vel.x = 0;
-    ally.vel.y = 0;
-    ally.selfVel.x = 0;
-    ally.selfVel.y = 0;
-    ally.knockbackVel.x = 0;
-    ally.knockbackVel.y = 0;
-    ally.reversedTimer = 0;
-    ally.hairballSlowTimer = 0;
-    ally.peeSoakTimer = 0;
-    ally.laserDazeTimer = 0;
-    ally.laserHookedBy = null;
-    ally.bunnyGrabbedBy = null;
-
-    for (const helper of this.players) {
-      if (helper.id !== reviver.id && helper.reviveTargetId !== ally.id) continue;
-      helper.reviveTargetId = null;
-      helper.reviveGraceTimer = 0;
-      helper.reviveSoundTimer = 0;
-      helper.reviveParticleTimer = 0;
-    }
-
-    this.emit({ type: 'revive-complete', ally });
+  private resolvePlayerRevive(p: PlayerState, frame: PlayerControlFrame, dt: number): boolean {
+    return resolvePlayerReviveCore(this.coreCtx, p, frame, dt);
   }
 
-  /**
-   * Resolves automatic teammate revival:
-   * - Walking near a downed teammate automatically triggers affectionate licking (no button hold needed).
-   * - Continuous licking (6s in 2v2, 8s in 3v3+) revives the teammate with 50% HP and 50% Energy.
-   * - Any attack on the reviving cat immediately interrupts the revive and resets progress.
-   * - Deliberately moving away or pressing an action button (Jump/Dash/Attack) lets the player abort freely.
-   */
-  private resolvePlayerRevive(
-    p: PlayerState,
-    frame: PlayerControlFrame,
-    dt: number
-  ): boolean {
-    if (!this.isTeamMode() || this.winnerId !== null) {
-      if (p.reviveTargetId !== null) this.interruptRevive(p, false);
-      return false;
-    }
-
-    const grounded =
-      p.jumpPhase !== 'crouch' &&
-      p.jumpPhase !== 'airborne' &&
-      Math.abs(p.z - p.groundZ) <= 6;
-
-    const wantsAction =
-      Boolean(frame.jumpPressed) ||
-      Boolean(frame.dashPressed) ||
-      p.dashTimer > 0 ||
-      frame.meleePressed ||
-      frame.dartPressed ||
-      p.meleePhase !== 'idle' ||
-      p.springHoldTime > 0 ||
-      p.kitchenItem?.state === 'windup';
-
-    const moveVec = frame.directMoveVector ?? null;
-    const hasMoveInput =
-      Boolean(moveVec) ||
-      frame.moveTaps > 0 ||
-      (frame.gestureMoveSpeed !== undefined && frame.gestureMoveSpeed > 20) ||
-      (frame.gestureSpeedRatio !== undefined && frame.gestureSpeedRatio > 0.12);
-
-    if (p.reviveTargetId !== null) {
-      const ally = this.players[p.reviveTargetId];
-      // Taking any damage / hitstun interrupts the revive!
-      if (p.hp <= 0 || p.hurtFlashTimer > 0.04 || p.hitstunTimer > 0) {
-        this.interruptRevive(p, true);
-        return false;
-      }
-      if (
-        !grounded ||
-        wantsAction ||
-        !ally ||
-        !this.isValidReviveTarget(p, ally, REVIVE_BREAK_RANGE)
-      ) {
-        this.interruptRevive(p, false);
-        return false;
-      }
-
-      // Allow deliberate movement away from the teammate after the brief entry grace
-      if (p.reviveGraceTimer <= 0 && hasMoveInput) {
-        let pushingTowardAlly = false;
-        if (moveVec && frame.moveTaps === 0) {
-          const dx = ally.pos.x - p.pos.x;
-          const dy = ally.pos.y - p.pos.y;
-          const d = Math.hypot(dx, dy);
-          if (d > 1) {
-            const dot = (moveVec.x * dx + moveVec.y * dy) / d;
-            pushingTowardAlly = dot > 0.35;
-          } else {
-            pushingTowardAlly = true;
-          }
-        }
-        if (!pushingTowardAlly) {
-          this.interruptRevive(p, false);
-          return false;
-        }
-      }
-    } else {
-      if (
-        p.hp <= 0 ||
-        !grounded ||
-        wantsAction ||
-        p.reviveCooldownTimer > 0 ||
-        p.hurtFlashTimer > 0.04 ||
-        p.hitstunTimer > 0 ||
-        p.waterpark?.kayakId !== null && p.waterpark !== undefined
-      ) {
-        return false;
-      }
-
-      const ally = this.findReviveTarget(p);
-      if (!ally) return false;
-
-      const dx = ally.pos.x - p.pos.x;
-      const dy = ally.pos.y - p.pos.y;
-      const d = Math.hypot(dx, dy);
-
-      // Auto-trigger when stopped near the downed teammate, OR walking right up toward them (<= 62px)
-      let shouldEngage = !hasMoveInput;
-      if (!shouldEngage && moveVec && d <= 62) {
-        const dot = d > 1 ? (moveVec.x * dx + moveVec.y * dy) / d : 1;
-        shouldEngage = dot > 0.2;
-      }
-      if (!shouldEngage) return false;
-
-      // Begin automatic teammate revival!
-      p.reviveTargetId = ally.id;
-      if (!this.leadReviverOf(ally)) ally.revivedById = p.id;
-      ally.reviveProgress = Math.max(0, ally.reviveProgress);
-      p.reviveGraceTimer = REVIVE_ENTRY_GRACE;
-      p.revivePhase = 0;
-      p.reviveSoundTimer = 0.24;
-      p.reviveParticleTimer = 0.05;
-      p.isEating = false;
-      p.eatingTreatId = null;
-      p.eatingFeeder = false;
-      p.eatingCan = false;
-      this.stopHealing(p);
-      this.emit({ type: 'revive-start', allyPos: ally.pos, reviver: p });
-    }
-
-    const ally = p.reviveTargetId !== null ? this.players[p.reviveTargetId] : null;
-    if (!ally) {
-      this.interruptRevive(p, false);
-      return false;
-    }
-
-    // Smoothly turn toward the sleeping teammate and settle at a cozy side-by-side licking distance
-    const dx = ally.pos.x - p.pos.x;
-    const dy = ally.pos.y - p.pos.y;
-    const distToAlly = Math.hypot(dx, dy);
-    if (distToAlly > 1) {
-      const targetAngle = Math.atan2(dy, dx);
-      const diff = normalizeAngle(targetAngle - p.facingAngle);
-      p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, dt * 16));
-    }
-    this.settleToLick(p, ally, SLEEPER_LICK_DIST, dt);
-
-    // Advance revive progress & cozy licking cadence (~2.7 licks/sec); helpers add REVIVE_HELPER_RATE each
-    const lead = this.leadReviverOf(ally);
-    if (!lead) ally.revivedById = p.id;
-    const rate = lead && lead.id !== p.id ? REVIVE_HELPER_RATE : 1;
-    ally.reviveProgress = Math.min(1, ally.reviveProgress + (dt / this.reviveDurationFor(ally)) * rate);
-    p.revivePhase += dt * 2.7;
-
-    // Rhythmic soothing lick + ascending harmonic chime & life sparkles
-    let revSound = false;
-    if (p.reviveSoundTimer <= 0) {
-      // Gently accelerates slightly from 0.52s -> 0.36s as revival nears completion!
-      p.reviveSoundTimer = 0.52 - ally.reviveProgress * 0.16;
-      revSound = true;
-    }
-    let revParticle = false;
-    if (p.reviveParticleTimer <= 0) {
-      p.reviveParticleTimer = 0.14 - ally.reviveProgress * 0.05;
-      revParticle = true;
-    }
-    if (revSound || revParticle) {
-      this.emit({
-        type: 'revive-tick',
-        reviver: p,
-        ally,
-        progress: ally.reviveProgress,
-        sound: revSound,
-        particle: revParticle,
-      });
-    }
-
-    if (ally.reviveProgress >= 1) {
-      this.completeTeammateRevive(p, ally);
-      return false;
-    }
-
-    return true;
-  }
-
-  /** Well-Fed cats (Energy at or above WELL_FED_FRAC) run faster. */
   private isWellFed(p: PlayerState): boolean {
-    return p.energy >= p.maxEnergy * WELL_FED_FRAC;
+    return isWellFedCore(p);
   }
 
-  /** Restores Energy from food, which also charges the skill meter; topping up past Well-Fed shows a notice. */
-  private eatEnergy(p: PlayerState, amount: number): void {
-    const wasFed = this.isWellFed(p);
-    const before = p.energy;
-    p.energy = Math.min(p.maxEnergy, p.energy + amount);
-    this.addSkillMeter(p, (p.energy - before) * FOOD_SKILL_PER_ENERGY);
-    if (wasFed || !this.isWellFed(p)) return;
-    this.emit({ type: 'well-fed', player: p });
-  }
-
-  /**
-   * Resolves continuous-melee eating of an opened cat treat stick or kibble from the automatic feeder bowl.
-   * Returns target eating geometry for player alignment/facing, or null if not eating.
-   */
   private resolvePlayerEating(
     p: PlayerState,
     frame: PlayerControlFrame,
     dt: number
   ): { targetPos: Vec2; idealDist: number; kind: 'treat' | 'feeder' | 'can' } | null {
-    const stopEating = (): null => {
-      p.isEating = false;
-      p.eatingTreatId = null;
-      p.eatingFeeder = false;
-      p.eatingCan = false;
-      return null;
-    };
-
-    if (
-      p.hp <= 0 ||
-      p.jumpPhase === 'crouch' ||
-      p.jumpPhase === 'airborne' ||
-      frame.jumpPressed ||
-      p.dashTimer > 0 ||
-      frame.dashPressed ||
-      frame.dartPressed ||
-      frame.dartHeld ||
-      p.hurtFlashTimer > 0.04
-    ) {
-      p.eatHoldGraceTimer = 0;
-      return stopEating();
-    }
-
-    const meleeInputActive = Boolean(frame.meleeHeld || frame.meleePressed);
-    if (!meleeInputActive && !(p.isEating && p.eatHoldGraceTimer > 0)) {
-      return stopEating();
-    }
-
-    // 0. Eat a popped-open Cat Can lying on the floor or elevated surface (shared by ALL cats!).
-    // Held Cat Cans can NEVER be eaten solo in-hand — pressing Paw drops & opens them into 'opened' first.
-    const openCan = nearestOpenedCan(this.arena, this.kitchenItems, p);
-    if (openCan) {
-      const toCanX = openCan.pos.x - p.pos.x;
-      const toCanY = openCan.pos.y - p.pos.y;
-      const toCanDist = Math.hypot(toCanX, toCanY) || 1;
-      const steerAway =
-        frame.directMoveVector &&
-        (frame.directMoveVector.x * toCanX + frame.directMoveVector.y * toCanY) / toCanDist < 0.25;
-      const totalEnergy = CAN_EAT_ENERGY;
-      const totalHp = CAN_MAX_HP_HEAL;
-      const needsEnergy = p.energy < p.maxEnergy - 0.1;
-      const needsHp = totalHp > 0 && p.hp < p.maxHp - 0.1;
-      const needsFood = needsEnergy || needsHp;
-      if (!steerAway && needsFood) {
-        if (meleeInputActive) p.eatHoldGraceTimer = 0.2;
-        p.isEating = true;
-        p.eatingCan = true;
-        p.eatingTreatId = null;
-        p.eatingFeeder = false;
-        p.eatPhase += dt * 4.4;
-
-        const energyRoomFrac = needsEnergy ? Math.max(0, p.maxEnergy - p.energy) / Math.max(1, totalEnergy) : 0;
-        const hpRoomFrac = needsHp ? Math.max(0, p.maxHp - p.hp) / Math.max(1, totalHp) : 0;
-        const roomFrac = Math.max(energyRoomFrac, hpRoomFrac);
-        const frac = Math.min(openCan.foodAmount, dt / CAN_EAT_DURATION, roomFrac);
-        openCan.foodAmount = Math.max(0, openCan.foodAmount - frac);
-        openCan.age = Math.max(0, openCan.age - dt * 0.6); // stays fresh while being eaten
-        if (needsEnergy) {
-          this.eatEnergy(p, frac * totalEnergy);
-        }
-        if (needsHp) {
-          p.hp = Math.min(p.maxHp, p.hp + frac * totalHp);
-        }
-
-        let canSound = false;
-        if (p.eatLickSoundTimer <= 0) {
-          p.eatLickSoundTimer = 0.24;
-          canSound = true;
-        }
-        let canParticle = false;
-        if (p.eatLickParticleTimer <= 0) {
-          p.eatLickParticleTimer = 0.18;
-          canParticle = true;
-        }
-        if (canSound || canParticle) {
-          this.emit({
-            type: 'can-eat-tick',
-            pos: openCan.pos,
-            z: openCan.z,
-            player: p,
-            needsHp,
-            sound: canSound,
-            particle: canParticle,
-          });
-        }
-        if (openCan.foodAmount <= 0.01) {
-          openCan.foodAmount = 0;
-          openCan.state = 'broken';
-          openCan.age = 0;
-          this.emit({ type: 'can-eat-finish', pos: openCan.pos, z: openCan.z, player: p });
-          p.eatHoldGraceTimer = 0;
-          return stopEating();
-        }
-        return { targetPos: openCan.pos, idealDist: p.radius + 18, kind: 'can' };
-      }
-    }
-
-    if (p.z > 16) {
-      p.eatHoldGraceTimer = 0;
-      return stopEating();
-    }
-
-    // 1. Evaluate opened, non-empty treat sticks within eating reach
-    const maxTreatDist = p.radius + TREAT_RADIUS + TREAT_EAT_EXTRA_REACH;
-    let bestTreat: TreatStickEntity | null = null;
-    let bestScore = Infinity;
-
-    for (const treat of this.treats) {
-      if (!treat.opened || treat.amount <= 0.01 || treat.openAnimTimer > 0.23) {
-        continue;
-      }
-      const tip = this.getTreatTipPos(treat);
-      const distCenter = Math.hypot(treat.pos.x - p.pos.x, treat.pos.y - p.pos.y);
-      const distTip = Math.hypot(tip.x - p.pos.x, tip.y - p.pos.y);
-      const dist = Math.min(distCenter, distTip);
-      if (dist > maxTreatDist) continue;
-
-      const blocked = this.arena.obstacles.some((obs) =>
-        segmentIntersectsRect(p.pos, tip, obs)
-      );
-      if (blocked) continue;
-
-      const stickyBonus = p.eatingTreatId === treat.id ? -24 : 0;
-      const score = dist + stickyBonus;
-      if (score < bestScore) {
-        bestScore = score;
-        bestTreat = treat;
-      }
-    }
-
-    // 2. Evaluate the Automatic Feeder bowl when it has accumulated kibble
-    let pickFeeder = false;
-    if (this.feeder && this.feeder.amount > 0.01) {
-      const bowl = this.feeder.bowlPos;
-      const maxBowlDist = p.radius + this.feeder.bowlRadius + FEEDER_EAT_EXTRA_REACH;
-      const distBowl = Math.hypot(bowl.x - p.pos.x, bowl.y - p.pos.y);
-      if (distBowl <= maxBowlDist) {
-        const blocked = this.arena.obstacles.some((obs) =>
-          segmentIntersectsRect(p.pos, bowl, obs)
-        );
-        if (!blocked) {
-          const stickyBonus = p.eatingFeeder ? -24 : 0;
-          const bowlScore = distBowl + stickyBonus;
-          if (bowlScore < bestScore) {
-            bestScore = bowlScore;
-            bestTreat = null;
-            pickFeeder = true;
-          }
-        }
-      }
-    }
-
-    if (!bestTreat && !pickFeeder) {
-      // If the cat pressed/held Melee right next to the empty feeder bowl, clearly indicate there is no food!
-      if (this.feeder && meleeInputActive && this.feeder.amount <= 0.01 && p.emptyNoticeCooldown <= 0) {
-        const bowl = this.feeder.bowlPos;
-        const maxBowlDist = p.radius + this.feeder.bowlRadius + FEEDER_EAT_EXTRA_REACH;
-        const distBowl = Math.hypot(bowl.x - p.pos.x, bowl.y - p.pos.y);
-        if (distBowl <= maxBowlDist) {
-          const blocked = this.arena.obstacles.some((obs) =>
-            segmentIntersectsRect(p.pos, bowl, obs)
-          );
-          const oppInMelee = this.players.some(
-            (opp) =>
-              this.areEnemies(p, opp) &&
-              opp.hp > 0 &&
-              Math.hypot(opp.pos.x - p.pos.x, opp.pos.y - p.pos.y) - opp.radius <=
-                this.config.meleeRange + 12
-          );
-          const sealedTreatNear = this.treats.some(
-            (t) =>
-              !t.opened &&
-              Math.hypot(t.pos.x - p.pos.x, t.pos.y - p.pos.y) <= this.config.meleeRange + t.radius
-          );
-          const boxNear = this.boxes.some(
-            (bx) =>
-              Math.hypot(bx.pos.x - p.pos.x, bx.pos.y - p.pos.y) <= this.config.meleeRange + bx.radius
-          );
-          if (!blocked && !oppInMelee && !sealedTreatNear && !boxNear) {
-            p.emptyNoticeCooldown = 1.25;
-            this.feeder.emptyClinkTimer = 0.45;
-            this.emit({ type: 'feeder-empty', pos: bowl, player: p });
-          }
-        }
-      }
-      return stopEating();
-    }
-
-    const targetPos = pickFeeder && this.feeder
-      ? this.feeder.bowlPos
-      : this.getTreatTipPos(bestTreat!);
-    const toFoodX = targetPos.x - p.pos.x;
-    const toFoodY = targetPos.y - p.pos.y;
-    const toFoodDist = Math.hypot(toFoodX, toFoodY) || 1;
-
-    // If the player is actively steering away from the food, let them move freely instead of locking into eating
-    if (frame.directMoveVector) {
-      const dot =
-        (frame.directMoveVector.x * toFoodX + frame.directMoveVector.y * toFoodY) /
-        toFoodDist;
-      if (dot < 0.25) {
-        p.eatHoldGraceTimer = 0;
-        return stopEating();
-      }
-    }
-
-    // If an enemy cat is right inside our melee strike cone on a fresh press,
-    // prioritize combat swipe unless we are already locked into eating or clearly aiming at the food.
-    if (frame.meleePressed && !p.isEating) {
-      const arcRad = (this.config.meleeAngle * Math.PI) / 180;
-      const angFood = Math.atan2(toFoodY, toFoodX);
-      const foodDiff = Math.abs(normalizeAngle(angFood - p.facingAngle));
-      for (const opponent of this.players) {
-        if (!this.areEnemies(p, opponent) || opponent.hp <= 0) continue;
-        const odx = opponent.pos.x - p.pos.x;
-        const ody = opponent.pos.y - p.pos.y;
-        const odist = Math.hypot(odx, ody);
-        if (odist - opponent.radius <= this.config.meleeRange) {
-          const angOpp = Math.atan2(ody, odx);
-          const oppDiff = Math.abs(normalizeAngle(angOpp - p.facingAngle));
-          const slack =
-            odist > 1 ? Math.asin(Math.min(1, opponent.radius / odist)) : Math.PI;
-          if (oppDiff <= arcRad * 0.5 + slack && oppDiff <= foodDiff + 0.15) {
-            const blockedOpp = this.arena.obstacles.some((obs) =>
-              segmentIntersectsRect(p.pos, opponent.pos, obs)
-            );
-            if (!blockedOpp) {
-              return stopEating();
-            }
-          }
-        }
-      }
-    }
-
-    // If Energy is already full, don't waste the treat stick or bowl kibble!
-    if (p.energy >= p.maxEnergy - 0.01) {
-      p.energy = p.maxEnergy;
-      p.eatHoldGraceTimer = 0;
-      return stopEating();
-    }
-
-    // Active eating!
-    if (meleeInputActive) {
-      p.eatHoldGraceTimer = 0.2;
-    }
-    p.isEating = true;
-    const eatRate = Math.max(1, this.config.treatEatRate);
-    const desiredGain = eatRate * dt;
-    const roomLeft = p.maxEnergy - p.energy;
-
-    // Advance licking/munching cycle (~4 laps per second)
-    p.eatPhase += dt * 4.0;
-
-    if (pickFeeder && this.feeder) {
-      p.eatingTreatId = null;
-      p.eatingFeeder = true;
-      this.feeder.activeEaters += 1;
-
-      const consumed = Math.min(desiredGain, roomLeft, this.feeder.amount);
-      this.eatEnergy(p, consumed);
-      this.feeder.amount = Math.max(0, this.feeder.amount - consumed);
-
-      // Rhythmic dry kibble crunch sound effect & crumbs
-      let crunchSound = false;
-      if (p.eatLickSoundTimer <= 0) {
-        p.eatLickSoundTimer = 0.24;
-        crunchSound = true;
-      }
-      let crunchParticle = false;
-      if (p.eatLickParticleTimer <= 0) {
-        p.eatLickParticleTimer = 0.2;
-        crunchParticle = true;
-      }
-      if (crunchSound || crunchParticle) {
-        this.emit({
-          type: 'feeder-crunch',
-          pos: targetPos,
-          player: p,
-          sound: crunchSound,
-          particle: crunchParticle,
-        });
-      }
-
-      if (this.feeder.amount <= 0.01) {
-        this.feeder.amount = 0;
-        p.emptyNoticeCooldown = 1.1;
-        this.feeder.emptyClinkTimer = 0.35;
-        this.emit({ type: 'feeder-finish', pos: targetPos, player: p });
-        p.eatHoldGraceTimer = 0;
-        p.isEating = false;
-        p.eatingFeeder = false;
-      }
-
-      return { targetPos, idealDist: p.radius + 17, kind: 'feeder' };
-    }
-
-    // Treat stick eating
-    const treat = bestTreat!;
-    p.eatingTreatId = treat.id;
-    p.eatingFeeder = false;
-    treat.activeEaters += 1;
-
-    // Exact 1:1 mapping: every 1 unit of food eaten from the stick restores 1 unit of Energy
-    const consumed = Math.min(desiredGain, roomLeft, treat.amount);
-    this.eatEnergy(p, consumed);
-    treat.amount = Math.max(0, treat.amount - consumed);
-
-    // Rhythmic wet licking sound effect & puree droplets
-    let treatSound = false;
-    if (p.eatLickSoundTimer <= 0) {
-      p.eatLickSoundTimer = 0.25;
-      treatSound = true;
-    }
-    let treatParticle = false;
-    if (p.eatLickParticleTimer <= 0) {
-      p.eatLickParticleTimer = 0.22;
-      treatParticle = true;
-    }
-    if (treatSound || treatParticle) {
-      this.emit({
-        type: 'treat-lick',
-        pos: targetPos,
-        player: p,
-        flavor: treat.flavor,
-        sound: treatSound,
-        particle: treatParticle,
-      });
-    }
-
-    // Check if the treat stick was just licked completely clean
-    if (treat.amount <= 0.01) {
-      treat.amount = 0;
-      this.emit({ type: 'treat-finish', pos: targetPos, player: p });
-      p.eatHoldGraceTimer = 0;
-      p.isEating = false;
-      p.eatingTreatId = null;
-    }
-
-    return { targetPos, idealDist: p.radius + 11, kind: 'treat' };
+    return resolvePlayerEatingCore(this.coreCtx, p, frame, dt);
   }
 
   /**
@@ -5183,70 +4097,11 @@ export class GameEngine {
    * (light 0.15s recovery so missed pickups & prop swats never lock the cat in place).
    */
   private shouldUseFullWhiffRecovery(p: PlayerState): boolean {
-    for (const item of this.kitchenItems) {
-      if (item.state !== 'ready' || Math.abs(item.z - p.z) > 65) continue;
-      const pt = item.rackAccess ?? item.pos;
-      if (Math.hypot(pt.x - p.pos.x, pt.y - p.pos.y) <= MELEE_INTERACT_NEARBY_RANGE) {
-        return false;
-      }
-    }
-    for (const prop of this.pushableProps) {
-      if (prop.state !== 'on-surface' || Math.abs(prop.z - p.z) > 65) continue;
-      if (Math.hypot(prop.pos.x - p.pos.x, prop.pos.y - p.pos.y) <= MELEE_INTERACT_NEARBY_RANGE) {
-        return false;
-      }
-    }
-    for (const box of this.boxes) {
-      if (Math.abs((box.z ?? 0) - p.z) > 65) continue;
-      if (Math.hypot(box.pos.x - p.pos.x, box.pos.y - p.pos.y) <= MELEE_INTERACT_NEARBY_RANGE) {
-        return false;
-      }
-    }
-    for (const treat of this.treats) {
-      if (treat.opened || p.z > 40) continue;
-      if (Math.hypot(treat.pos.x - p.pos.x, treat.pos.y - p.pos.y) <= MELEE_INTERACT_NEARBY_RANGE) {
-        return false;
-      }
-    }
-    for (const opp of this.players) {
-      if (opp === p || opp.hp <= 0 || !this.areEnemies(p, opp)) continue;
-      if (Math.hypot(opp.pos.x - p.pos.x, opp.pos.y - p.pos.y) <= MELEE_COMBAT_WHIFF_ENEMY_RANGE) {
-        return true;
-      }
-    }
-    for (const clone of this.shadowClones) {
-      if (!clone.alive || !this.areEnemyIds(p.id, clone.ownerId)) continue;
-      if (
-        Math.hypot(clone.state.pos.x - p.pos.x, clone.state.pos.y - p.pos.y) <=
-        MELEE_COMBAT_WHIFF_ENEMY_RANGE
-      ) {
-        return true;
-      }
-    }
-    return false;
+    return shouldUseFullWhiffRecoveryCore(this.coreCtx, p);
   }
 
   private hasEnemyInMeleeStrikeZone(p: PlayerState, facing: number): boolean {
-    const range = this.meleeRangeOf(p);
-    const halfArc = this.meleeArcOf(p) * 0.5;
-    const check = (target: PlayerState): boolean => {
-      const dx = target.pos.x - p.pos.x;
-      const dy = target.pos.y - p.pos.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist - target.radius > range) return false;
-      const slack = dist > 1 ? Math.asin(Math.min(1, target.radius / dist)) : Math.PI;
-      if (Math.abs(normalizeAngle(Math.atan2(dy, dx) - facing)) > halfArc + slack) return false;
-      return !this.arena.obstacles.some((o) => !o.jumpable && segmentIntersectsRect(p.pos, target.pos, o));
-    };
-    for (const opp of this.players) {
-      if (opp === p || opp.hp <= 0 || !this.areEnemies(p, opp)) continue;
-      if (check(opp)) return true;
-    }
-    for (const clone of this.shadowClones) {
-      if (!clone.alive || !this.areEnemyIds(p.id, clone.ownerId)) continue;
-      if (check(clone.state)) return true;
-    }
-    return false;
+    return hasEnemyInMeleeStrikeZoneCore(this.coreCtx, p, facing);
   }
 
   private tryPickUpKitchenItem(p: PlayerState, held: boolean, facing: number): boolean {
@@ -5271,504 +4126,42 @@ export class GameEngine {
     updateKitchenItemsCore(this.coreCtx, dt);
   }
 
-  /** A giant Mocha swinging the cardboard scratcher (instead of a claw swipe) */
   private isScratcherSwinger(p: PlayerState): boolean {
-    return p.skillActive === 'scratcher-rampage' && !isPlantedNow(p);
+    return isScratcherSwingerCore(p);
   }
 
   private swingsPan(p: PlayerState): boolean {
-    return p.kitchenItem?.kind === 'pan' && p.kitchenItem.state === 'held' && !p.skillActive;
+    return swingsPanCore(p);
   }
 
   private swingsPillow(p: PlayerState): boolean {
-    return p.kitchenItem?.kind === 'pillow' && p.kitchenItem.state === 'held' && !p.skillActive;
+    return swingsPillowCore(p);
   }
 
   /** Melee reach (px): the scratcher reaches much further than claws */
   public meleeRangeOf(p: PlayerState): number {
-    return this.isScratcherSwinger(p)
-      ? Math.max(this.config.meleeRange, SCRATCHER_RAMPAGE.swingRange)
-      : this.config.meleeRange + (this.swingsPan(p) ? PAN_REACH_BONUS : this.swingsPillow(p) ? PILLOW_REACH_BONUS : 0);
+    return meleeRangeOfCore(this.coreCtx, p);
   }
 
   /** Full melee arc (radians) */
   public meleeArcOf(p: PlayerState): number {
-    const deg = this.isScratcherSwinger(p)
-      ? Math.max(this.config.meleeAngle, SCRATCHER_RAMPAGE.swingAngle)
-      : this.config.meleeAngle + (this.swingsPillow(p) ? PILLOW_ARC_BONUS_DEG : 0);
-    return (deg * Math.PI) / 180;
+    return meleeArcOfCore(this.coreCtx, p);
   }
 
   private startMeleeAttack(attacker: PlayerState): void {
-    const scratcher = this.isScratcherSwinger(attacker);
-    attacker.meleeCooldownTimer =
-      this.config.meleeCooldown * (scratcher ? SCRATCHER_RAMPAGE.swingCooldownScale : 1);
-    attacker.meleePhase = 'windup';
-    attacker.meleePhaseTimer = this.swingsPan(attacker) || this.swingsPillow(attacker) ? 0.11 : MELEE_STARTUP_DURATION;
-    attacker.meleeHitDealt = false;
-    attacker.meleeHitTargets = [];
-    const arcRad = this.meleeArcOf(attacker);
-    const range = this.meleeRangeOf(attacker);
-
-    const pillow = this.swingsPillow(attacker);
-    this.emit({
-      type: 'melee-swing',
-      attacker,
-      kind: scratcher ? 'scratcher' : pillow ? 'pillow' : this.swingsPan(attacker) ? 'pan' : 'claw',
-      arcRad,
-      range,
-    });
+    startMeleeAttackCore(this.coreCtx, attacker);
   }
 
   private isMeleeInConeAndLOS(attacker: PlayerState, target: PlayerState): boolean {
-    // Allow floor <-> sofa/table hits while letting a high mid-air leap evade a grounded swipe
-    if (Math.abs(target.z - attacker.z) > MELEE_MAX_VERTICAL_DIFF) return false;
-    const dx = target.pos.x - attacker.pos.x;
-    const dy = target.pos.y - attacker.pos.y;
-    const dist = Math.hypot(dx, dy);
-    const range = this.meleeRangeOf(attacker);
-    if (dist - target.radius > range) return false;
-
-    const arcRad = this.meleeArcOf(attacker);
-    const angToTarget = Math.atan2(dy, dx);
-    // Angular width subtended by target's body radius so close-range slashes never whiff
-    const bodyAngularSlack =
-      dist > 1 ? Math.asin(Math.min(1, target.radius / dist)) : Math.PI;
-    const angleDiff = Math.abs(normalizeAngle(angToTarget - attacker.facingAngle));
-    if (angleDiff > arcRad * 0.5 + bodyAngularSlack) return false;
-
-    // Jumpable furniture (tables, sofas, beds) NEVER blocks melee so cats at different
-    // heights (e.g. one on the table, one on the floor) can always hit each other!
-    const blocked = this.arena.obstacles.some(
-      (obs) => !obs.jumpable && segmentIntersectsRect(attacker.pos, target.pos, obs)
-    );
-    return !blocked;
-  }
-
-  /** Fraction [0..1] of clear room behind `cat` along `(dirX, dirY)` over `dist` px (for corner pushback). */
-  private knockbackClearanceFrac(
-    cat: PlayerState,
-    dirX: number,
-    dirY: number,
-    dist: number
-  ): number {
-    const samples = 4;
-    let clear = 0;
-    for (let i = 1; i <= samples; i++) {
-      const d = (dist * i) / samples;
-      const probe: Vec2 = { x: cat.pos.x + dirX * d, y: cat.pos.y + dirY * d };
-      const blocked = this.arena.obstacles.some((obs) => {
-        if (
-          obs.passUnder &&
-          obs.surfaceHeight !== undefined &&
-          cat.z < obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN
-        ) {
-          return false;
-        }
-        if (
-          obs.jumpable &&
-          obs.surfaceHeight !== undefined &&
-          cat.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN
-        ) {
-          return false;
-        }
-        return circleIntersectsRect(probe, cat.radius * 0.92, obs);
-      });
-      if (blocked) break;
-      clear = i;
-    }
-    return clear / samples;
-  }
-
-  /** Strips velocity opposing the knockback direction so holding stick forward cannot absorb a melee bounce. */
-  private clearInwardVelocityForKnockback(cat: PlayerState, kbDirX: number, kbDirY: number): void {
-    cat.selfVel.x = 0;
-    cat.selfVel.y = 0;
-    cat.impulsePool.x = 0;
-    cat.impulsePool.y = 0;
-    cat.dashTimer = 0;
-    if (cat.jumpPhase === 'crouch') {
-      cat.jumpPhase = 'grounded';
-      cat.jumpCrouchTimer = 0;
-    }
-    const kbDot = cat.knockbackVel.x * kbDirX + cat.knockbackVel.y * kbDirY;
-    if (kbDot < 0) {
-      cat.knockbackVel.x -= kbDirX * kbDot;
-      cat.knockbackVel.y -= kbDirY * kbDot;
-    }
-    const velDot = cat.vel.x * kbDirX + cat.vel.y * kbDirY;
-    if (velDot < 0) {
-      cat.vel.x -= kbDirX * velDot;
-      cat.vel.y -= kbDirY * velDot;
-    }
+    return isMeleeInConeAndLOSCore(this.coreCtx, attacker, target);
   }
 
   private recordMeleeImpact(attacker: PlayerState, target: PlayerState, contact: MeleeContact): void {
-    this.emit({
-      type: 'melee-impact',
-      attackerId: attacker.id,
-      targetBreed: target.breed,
-      targetPos: target.pos,
-      targetZ: target.z,
-      targetRadius: target.radius,
-      contact,
-      simTime: this.simTime,
-    });
-  }
-
-  private applyMeleeHit(attacker: PlayerState, target: PlayerState): void {
-    attacker.meleeHitDealt = true;
-    if (!attacker.meleeHitTargets.includes(target.id)) {
-      attacker.meleeHitTargets.push(target.id);
-    }
-    const scratcher = this.isScratcherSwinger(attacker);
-
-    // A clean hit interrupts the opponent’s melee windup or whiff recovery.
-    if (target.meleePhase === 'windup' || target.meleePhase === 'recover') {
-      target.meleePhase = 'idle';
-      target.meleePhaseTimer = 0;
-    }
-    target.hitstunTimer = Math.max(
-      target.hitstunTimer,
-      scratcher ? SCRATCHER_RAMPAGE.swingHitstun : MELEE_HITSTUN_DURATION
-    );
-
-    const dx = target.pos.x - attacker.pos.x;
-    const dy = target.pos.y - attacker.pos.y;
-    const dist = Math.hypot(dx, dy);
-    const kbDirX = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
-    const kbDirY = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
-    const pillow = this.swingsPillow(attacker);
-    const baseDmg = scratcher
-      ? this.config.rampageSwingDamage
-      : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : pillow ? PILLOW_MELEE_DAMAGE : 1);
-    const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
-    const kb = scratcher
-      ? SCRATCHER_RAMPAGE.swingKnockback
-      : this.config.meleeKnockback * (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : MELEE_HIT_KNOCKBACK_MULT);
-    const cause: HitCause = scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : pillow ? 'pillow' : 'melee';
-
-    // Lock victim voluntary movement briefly so melee hits reliably bounce both cats apart
-    const targetPlanted = isPlantedNow(target);
-    const targetKbScale = targetPlanted
-      ? 0
-      : target.skillActive === 'scratcher-rampage'
-        ? SCRATCHER_RAMPAGE.knockbackTaken
-        : target.skillActive === 'roomba-ride'
-          ? ROOMBA_RIDE.knockbackTaken
-          : 1;
-    if (kb > 1 && targetKbScale > 0) {
-      this.clearInwardVelocityForKnockback(target, kbDirX, kbDirY);
-      target.knockbackLockTimer = Math.max(
-        target.knockbackLockTimer,
-        MELEE_HIT_KNOCKBACK_LOCK * Math.max(0.45, targetKbScale)
-      );
-    }
-
-    this.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, cause, attacker, {
-      nx: kbDirX, ny: kbDirY, claw: cause === 'melee',
-    });
-
-    // Corner pushback & light attacker recoil: if the victim is backed against a wall or resists
-    // knockback, push the attacker back too so face-to-face brawls always reset spacing cleanly.
-    if (kb > 1 && !isPlantedNow(attacker)) {
-      const clearFrac = this.knockbackClearanceFrac(target, kbDirX, kbDirY, 105);
-      const blockedFrac = Math.max(1 - clearFrac, 1 - targetKbScale);
-      const recoilScale =
-        attacker.skillActive === 'scratcher-rampage'
-          ? SCRATCHER_RAMPAGE.knockbackTaken
-          : attacker.skillActive === 'roomba-ride'
-            ? ROOMBA_RIDE.knockbackTaken
-            : 1;
-      const recoilSpeed =
-        Math.min(kb, MELEE_HIT_ATTACKER_RECOIL + kb * 0.72 * blockedFrac) * recoilScale;
-      if (recoilSpeed > 1) {
-        if (blockedFrac > 0.25) {
-          this.clearInwardVelocityForKnockback(attacker, -kbDirX, -kbDirY);
-          attacker.knockbackLockTimer = Math.max(
-            attacker.knockbackLockTimer,
-            MELEE_HIT_KNOCKBACK_LOCK * 0.85 * Math.max(0.45, recoilScale)
-          );
-        }
-        attacker.vel.x -= kbDirX * recoilSpeed;
-        attacker.vel.y -= kbDirY * recoilSpeed;
-        attacker.knockbackVel.x -= kbDirX * recoilSpeed;
-        attacker.knockbackVel.y -= kbDirY * recoilSpeed;
-      }
-    }
-
-    if (pillow) {
-      this.emit({ type: 'melee-hit-fx', target, kind: 'pillow', featherCount: 12 });
-    }
-    if (scratcher) {
-      // BONK: cardboard shreds fly off the scratcher
-      target.bonkedCount += 1;
-      this.emit({ type: 'melee-hit-fx', target, kind: 'scratcher' });
-    }
-    this.triggerCombatHitstop(
-      scratcher ? MELEE_HITSTOP_HIT * 2.2 : MELEE_HITSTOP_HIT
-    );
-  }
-
-  private applyMeleeClash(p0: PlayerState, p1: PlayerState): void {
-    // Consume both active/clashing swings and bounce both cats apart to cleanly reset neutral
-    for (const p of [p0, p1]) {
-      p.meleeHitDealt = true;
-      p.meleePhase = 'idle';
-      p.meleePhaseTimer = 0;
-      p.meleeCooldownTimer = Math.min(p.meleeCooldownTimer, 0.3);
-    }
-
-    const dx = p1.pos.x - p0.pos.x;
-    const dy = p1.pos.y - p0.pos.y;
-    const dist = Math.hypot(dx, dy);
-    const nx = dist > 1 ? dx / dist : Math.cos(p0.facingAngle);
-    const ny = dist > 1 ? dy / dist : Math.sin(p0.facingAngle);
-
-    // Transfer blocked recoil to the other cat when one side is backed against a wall
-    const clear0 = this.knockbackClearanceFrac(p0, -nx, -ny, 88);
-    const clear1 = this.knockbackClearanceFrac(p1, nx, ny, 88);
-    const kb0 = MELEE_CLASH_KNOCKBACK * (1 + (1 - clear1) * 0.55);
-    const kb1 = MELEE_CLASH_KNOCKBACK * (1 + (1 - clear0) * 0.55);
-
-    this.clearInwardVelocityForKnockback(p0, -nx, -ny);
-    p0.knockbackLockTimer = Math.max(p0.knockbackLockTimer, MELEE_CLASH_KNOCKBACK_LOCK);
-    p0.vel.x = -nx * kb0;
-    p0.vel.y = -ny * kb0;
-    p0.knockbackVel.x = -nx * kb0;
-    p0.knockbackVel.y = -ny * kb0;
-
-    this.clearInwardVelocityForKnockback(p1, nx, ny);
-    p1.knockbackLockTimer = Math.max(p1.knockbackLockTimer, MELEE_CLASH_KNOCKBACK_LOCK);
-    p1.vel.x = nx * kb1;
-    p1.vel.y = ny * kb1;
-    p1.knockbackVel.x = nx * kb1;
-    p1.knockbackVel.y = ny * kb1;
-
-    const mid: Vec2 = {
-      x: (p0.pos.x + p1.pos.x) * 0.5,
-      y: (p0.pos.y + p1.pos.y) * 0.5,
-    };
-    const midZ = (p0.z + p1.z) * 0.5 + 18;
-
-    this.emit({ type: 'melee-clash', pos: mid, z: midZ });
-    this.triggerCombatHitstop(MELEE_HITSTOP_CLASH);
+    recordMeleeImpactCore(this.coreCtx, attacker, target, contact);
   }
 
   private resolveMeleeCombat(): void {
-    // 1. Active swipes tear open sealed treat sticks, swat sprinklers, and smash boxes/props
-    for (const attacker of this.players) {
-      if (attacker.meleePhase !== 'active') continue;
-      const arcRad = this.meleeArcOf(attacker);
-      const range = this.meleeRangeOf(attacker);
-
-      for (const treat of this.treats) {
-        if (treat.opened) continue;
-        const tdx = treat.pos.x - attacker.pos.x;
-        const tdy = treat.pos.y - attacker.pos.y;
-        const tdist = Math.hypot(tdx, tdy);
-        if (tdist - treat.radius <= range + 8) {
-          const angToTreat = Math.atan2(tdy, tdx);
-          const underfoot = tdist <= attacker.radius + treat.radius + 12;
-          const treatSlack =
-            tdist > 1 ? Math.asin(Math.min(1, (treat.radius + 6) / tdist)) : Math.PI;
-          if (
-            underfoot ||
-            Math.abs(normalizeAngle(angToTreat - attacker.facingAngle)) <=
-              arcRad * 0.5 + treatSlack
-          ) {
-            const blocked = this.arena.obstacles.some((obs) =>
-              segmentIntersectsRect(attacker.pos, treat.pos, obs)
-            );
-            if (!blocked) {
-              attacker.meleeHitDealt = true;
-              treat.opened = true;
-              treat.openAnimTimer = 0.28;
-              const tip = this.getTreatTipPos(treat);
-              this.emit({ type: 'treat-open', pos: tip, attacker });
-            }
-          }
-        }
-      }
-
-      // Swat Backyard Lawn Sprinklers to immediately activate or reverse spin direction!
-      if (this.sprinklers.length > 0 && attacker.z < 48) {
-        for (const sp of this.sprinklers) {
-          if (sp.hitCooldown > 0) continue;
-          const sdx = sp.pos.x - attacker.pos.x;
-          const sdy = sp.pos.y - attacker.pos.y;
-          const sdist = Math.hypot(sdx, sdy);
-          if (sdist - BACKYARD.sprinkler.turretRadius <= range + BACKYARD.sprinkler.meleeHitPad) {
-            const angToSp = Math.atan2(sdy, sdx);
-            const spSlack =
-              sdist > 1
-                ? Math.asin(Math.min(1, (BACKYARD.sprinkler.turretRadius + 8) / sdist))
-                : Math.PI;
-            if (Math.abs(normalizeAngle(angToSp - attacker.facingAngle)) <= arcRad * 0.5 + spSlack) {
-              const blocked = this.arena.obstacles.some(
-                (obs) => !obs.jumpable && segmentIntersectsRect(attacker.pos, sp.pos, obs)
-              );
-              if (!blocked) {
-                const outcome = triggerSprinklerHit(
-                  this.arena,
-                  sp,
-                  attacker.id,
-                  Math.cos(attacker.facingAngle),
-                  Math.sin(attacker.facingAngle),
-                  () => this.rand()
-                );
-                if (outcome) {
-                  attacker.meleeHitDealt = true;
-                  this.emit({ type: 'sprinkler-hit', pos: sp.pos, attacker, outcome, fromDart: false });
-                }
-              }
-            }
-          }
-        }
-      }
-
-      // Break mystery boxes on melee swipe (both ground and elevated canopy boxes!)
-      const brokenBoxes: BreakableBoxEntity[] = [];
-      for (const box of this.boxes) {
-        if (Math.abs(attacker.z - (box.z ?? 0)) > 48) continue;
-        const bdx = box.pos.x - attacker.pos.x;
-        const bdy = box.pos.y - attacker.pos.y;
-        const bdist = Math.hypot(bdx, bdy);
-        if (bdist - box.radius <= range + 10) {
-          const angToBox = Math.atan2(bdy, bdx);
-          const underfoot = bdist <= attacker.radius + box.radius + 10;
-          const boxSlack =
-            bdist > 1 ? Math.asin(Math.min(1, (box.radius + 6) / bdist)) : Math.PI;
-          if (
-            underfoot ||
-            Math.abs(normalizeAngle(angToBox - attacker.facingAngle)) <=
-              arcRad * 0.5 + boxSlack
-          ) {
-            const blocked = this.arena.obstacles.some(
-              (obs) => !obs.jumpable && segmentIntersectsRect(attacker.pos, box.pos, obs)
-            );
-            if (!blocked) {
-              brokenBoxes.push(box);
-            }
-          }
-        }
-      }
-      for (const box of brokenBoxes) {
-        attacker.meleeHitDealt = true;
-        this.breakBox(box, attacker);
-      }
-
-      // Swat pushable furniture props (water cup, TV remote, coffee mug) toward the edge!
-      for (const prop of this.pushableProps) {
-        if (prop.state !== 'on-surface' || prop.hitFlashTimer > 0) continue;
-        // Cats must be up on the same table/sofa/bed to swat its props — no reaching up from the floor
-        if (!this.isCatOnPropSurface(attacker, prop)) continue;
-        const pdx = prop.pos.x - attacker.pos.x;
-        const pdy = prop.pos.y - attacker.pos.y;
-        const pdist = Math.hypot(pdx, pdy);
-        if (pdist - prop.radius <= range + 24) {
-          const angToProp = Math.atan2(pdy, pdx);
-          // 360° hit whenever the cup/prop is directly underneath or right against the cat's body/paws!
-          const underfoot = pdist <= attacker.radius + prop.radius + 14;
-          const propHalfArc = Math.max(arcRad * 0.5, (95 * Math.PI) / 180);
-          const propSlack =
-            pdist > 1 ? Math.asin(Math.min(1, (prop.radius + 10) / pdist)) : Math.PI;
-          if (
-            underfoot ||
-            Math.abs(normalizeAngle(angToProp - attacker.facingAngle)) <=
-              propHalfArc + propSlack
-          ) {
-            const blocked = this.arena.obstacles.some(
-              (obs) =>
-                !obs.jumpable &&
-                obs.vaultHeight === undefined &&
-                segmentIntersectsRect(attacker.pos, prop.pos, obs)
-            );
-            if (!blocked) {
-              attacker.meleeHitDealt = true;
-              this.swatPushableProp(prop, attacker);
-            }
-          }
-        }
-      }
-    }
-
-    // 3. Active player swipes also strike enemy Shadow Clones (pops fragile decoys!)
-    for (const attacker of this.players) {
-      if (attacker.meleePhase !== 'active' || attacker.hp <= 0) continue;
-      const scratcher = this.isScratcherSwinger(attacker);
-      const pillow = this.swingsPillow(attacker);
-      const baseDmg = scratcher
-        ? this.config.rampageSwingDamage
-        : this.getPlayerStats(attacker).meleeDamage * (this.swingsPan(attacker) ? PAN_DAMAGE : pillow ? PILLOW_MELEE_DAMAGE : 1);
-      const meleeDmg = baseDmg * this.getEffectiveStatScale(attacker);
-      const kb = scratcher
-        ? SCRATCHER_RAMPAGE.swingKnockback
-        : this.config.meleeKnockback * (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : 1);
-      for (const clone of this.shadowClones) {
-        if (!clone.alive || !this.areEnemyIds(clone.ownerId, attacker.id)) continue;
-        // Prevent a single 0.065s active melee window from multi-hitting the same clone across frames
-        if (clone.state.hurtFlashTimer > 0.06) continue;
-        if (!this.isMeleeInConeAndLOS(attacker, clone.state)) continue;
-        const dx = clone.state.pos.x - attacker.pos.x;
-        const dy = clone.state.pos.y - attacker.pos.y;
-        const dist = Math.hypot(dx, dy);
-        const nx = dist > 1 ? dx / dist : Math.cos(attacker.facingAngle);
-        const ny = dist > 1 ? dy / dist : Math.sin(attacker.facingAngle);
-        attacker.meleeHitDealt = true;
-        const cause = scratcher ? 'scratcher' : this.swingsPan(attacker) ? 'pan' : pillow ? 'pillow' : 'melee';
-        this.damageShadowClone(clone, meleeDmg, nx * kb, ny * kb, cause, attacker, {
-          nx, ny, claw: cause === 'melee',
-        });
-        if (pillow) {
-          this.emit({ type: 'melee-hit-fx', target: clone.state, kind: 'pillow', featherCount: 10 });
-        }
-      }
-    }
-
-    // 2. Symmetric cat-vs-cat melee hit / Claw Clash evaluation across all living pairs
-    const n = this.players.length;
-    for (let i = 0; i < n; i++) {
-      const p0 = this.players[i];
-      if (p0.hp <= 0) continue;
-      for (let j = i + 1; j < n; j++) {
-        const p1 = this.players[j];
-        if (p1.hp <= 0 || !this.areEnemies(p0, p1)) continue;
-
-        const p0InRange =
-          !p0.meleeHitTargets.includes(p1.id) && this.isMeleeInConeAndLOS(p0, p1);
-        const p1InRange =
-          !p1.meleeHitTargets.includes(p0.id) && this.isMeleeInConeAndLOS(p1, p0);
-
-        const p0ActiveHit = p0.meleePhase === 'active' && p0InRange;
-        const p1ActiveHit = p1.meleePhase === 'active' && p1InRange;
-        if (!p0ActiveHit && !p1ActiveHit) continue;
-
-        const p0ClashReady =
-          p0InRange &&
-          (p0.meleePhase === 'active' ||
-            (p0.meleePhase === 'windup' &&
-              p0.meleePhaseTimer <= MELEE_CLASH_WINDUP_GRACE));
-        const p1ClashReady =
-          p1InRange &&
-          (p1.meleePhase === 'active' ||
-            (p1.meleePhase === 'windup' &&
-              p1.meleePhaseTimer <= MELEE_CLASH_WINDUP_GRACE));
-
-        // Claws can't clash with a cardboard scratcher: it just bonks straight through
-        const scratcherInvolved = this.isScratcherSwinger(p0) || this.isScratcherSwinger(p1);
-        if (scratcherInvolved) {
-          if (p0ActiveHit) this.applyMeleeHit(p0, p1);
-          if (p1ActiveHit) this.applyMeleeHit(p1, p0);
-        } else if (p0ClashReady && p1ClashReady) {
-          this.applyMeleeClash(p0, p1);
-        } else if (p0ActiveHit) {
-          this.applyMeleeHit(p0, p1);
-        } else if (p1ActiveHit) {
-          this.applyMeleeHit(p1, p0);
-        }
-      }
-    }
+    resolveMeleeCombatCore(this.coreCtx);
   }
 
   /**
@@ -6493,106 +4886,14 @@ export class GameEngine {
     knockbackX: number,
     knockbackY: number,
     cause: HitCause,
-    _attacker?: PlayerState,
+    attacker?: PlayerState,
     contact?: MeleeContact
   ): void {
-    // Cats zipped safely inside a plush cat tunnel dodge incoming hits!
-    if (target.tunnelState) return;
-    // Any real hit knocks a climbing cat off its vine ladder.
-    if (target.treehouse?.climb && damage > 0) this.dropOffLadder(target);
-    // Attribute snow-cold KOs to recent enemy attackers & interrupt active snowball packing on hit.
-    if (target.snowBackyard) {
-      target.snowBackyard.packing = false;
-      target.snowBackyard.packProgress = 0;
-      if (_attacker && this.areEnemies(_attacker, target)) {
-        target.snowBackyard.lastAttackerId = _attacker.id;
-        target.snowBackyard.lastAttackerTimer = SNOW_BACKYARD.hitCreditWindow;
-      }
-    }
-    // Water balloon splash breaks Coco out of a Bunny Kick grapple or short-circuits Momo's Roomba!
-    if (target.skillActive === 'bunny-kick' && cause === 'balloon' && target.hp > 0) {
-      this.endSkill(target);
-    } else if (target.skillActive === 'roomba-ride' && cause === 'balloon' && target.hp > 0) {
-      target.roombaZapCount += 1;
-      this.emit({ type: 'roomba-end', player: target, zapped: true });
-      this.endSkill(target, true);
-    }
-    // A cat mid-skill is planted: it still takes damage but can't be knocked around
-    if (isPlantedNow(target)) {
-      knockbackX = 0;
-      knockbackY = 0;
-    } else if (target.skillActive === 'scratcher-rampage') {
-      // A giant Mocha barely budges
-      knockbackX *= SCRATCHER_RAMPAGE.knockbackTaken;
-      knockbackY *= SCRATCHER_RAMPAGE.knockbackTaken;
-    } else if (target.skillActive === 'roomba-ride') {
-      // Motorized Roomba chassis resists nearly half of incoming knockback
-      knockbackX *= ROOMBA_RIDE.knockbackTaken;
-      knockbackY *= ROOMBA_RIDE.knockbackTaken;
-    }
-    // Scaredy Pee: any hit scares Maki into peeing on the spot
-    if (target.skillActive === 'scare-pee' && target.hp > 0) {
-      this.scarePee(target);
-    }
-    if (target.shieldTimer > 0 && damage > 0) {
-      target.shieldBlockTimer = 0.28;
-      this.emit({ type: 'shield-block', target });
-    }
-
-    const hpBefore = target.hp;
-    target.hp = Math.max(0, target.hp - this.incomingDamage(target, damage));
-    if (contact && _attacker && target.hp < hpBefore) this.recordMeleeImpact(_attacker, target, contact);
-    if (_attacker && this.areEnemies(_attacker, target)) {
-      this.lastHitBy[target.id] = _attacker.id;
-    }
-    // Taking a hit from another cat snaps a hooked victim out of Hana's red dot trance
-    if (cause !== 'laser-crash' && target.hp > 0) {
-      if (target.laserHookedBy !== null) {
-        const hunter = this.players[target.laserHookedBy];
-        const remLaser =
-          hunter && hunter.skillActive === 'laser-pointer'
-            ? Math.max(LASER_POINTER.immuneTime, hunter.skillDuration - hunter.skillTimer + 0.1)
-            : LASER_POINTER.immuneTime;
-        this.unhookLaser(target, true);
-        target.laserImmuneTimer = Math.max(target.laserImmuneTimer, remLaser);
-      } else if (target.laserLostTimer > 0) {
-        target.laserLostTimer = 0;
-      }
-    }
-    if ((damage > 0 || Math.hypot(knockbackX, knockbackY) > 1) && target.meleePhase === 'recover') {
-      target.meleePhase = 'idle';
-      target.meleePhaseTimer = 0;
-    }
-    this.stopHealing(target, true);
-    this.interruptRevive(target, true);
-    target.hurtFlashTimer = 0.16;
-    target.vel.x += knockbackX;
-    target.vel.y += knockbackY;
-    target.knockbackVel.x += knockbackX;
-    target.knockbackVel.y += knockbackY;
-    this.emit({
-      type: 'hit-player',
-      target,
-      cause,
-      hpFrac: target.hp / Math.max(1, target.maxHp),
-      hasContact: Boolean(contact),
-    });
+    applyPlayerDamageCore(this.coreCtx, target, damage, knockbackX, knockbackY, cause, attacker, contact);
   }
 
   private findNearestLivingEnemy(source: PlayerState, fromPos: Vec2 = source.pos): PlayerState | null {
-    let best: PlayerState | null = null;
-    let bestDistSq = Infinity;
-    for (const cand of this.players) {
-      if (!this.areEnemies(source, cand) || cand.hp <= 0) continue;
-      const dx = cand.pos.x - fromPos.x;
-      const dy = cand.pos.y - fromPos.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < bestDistSq) {
-        bestDistSq = d2;
-        best = cand;
-      }
-    }
-    return best;
+    return findNearestLivingEnemyCore(this.coreCtx, source, fromPos);
   }
 
   private resolvePlayerPlayerCollision(): void {
@@ -7457,936 +5758,59 @@ export class GameEngine {
   }
 
   private updateBombs(dt: number): void {
-    // Periodic bomb / sea mine spawner (sparse on Water Park!)
-    const maxAllowed = this.arena.waterpark
-      ? Math.min(
-          this.config.maxBombs,
-          this.arena.size === 'large' ? WATERPARK.mines.maxLarge : WATERPARK.mines.maxSmall
-        )
-      : this.config.maxBombs;
-    const spawnInterval = this.arena.waterpark
-      ? Math.max(WATERPARK.mines.spawnInterval, this.config.bombSpawnInterval)
-      : this.config.bombSpawnInterval;
-    if (maxAllowed > 0) {
-      this.bombSpawnTimer -= dt;
-      if (this.bombSpawnTimer <= 0) {
-        this.bombSpawnTimer = spawnInterval;
-        if (this.bombs.length < maxAllowed) {
-          const spawned = this.trySpawnBomb();
-          if (spawned) this.emit({ type: 'bomb-spawn', pos: spawned.pos });
-        }
-      }
-    }
-
-    for (const b of this.bombs) {
-      b.spawnAnimTimer = Math.max(0, b.spawnAnimTimer - dt);
-      b.pulsePhase += dt * 4.5;
-    }
-
-    // Check contact with floor water balloons (or floating Sea Mines vs Kayak hulls on Water Park!)
-    const triggeredIds: number[] = [];
-    for (const bomb of this.bombs) {
-      if (this.arena.waterpark) {
-        if (this.waterPark.isMineTriggeredByKayak(bomb)) {
-          triggeredIds.push(bomb.id);
-          continue;
-        }
-      } else {
-        for (const p of this.players) {
-          if (p.hp <= 0 || p.z >= 34) continue;
-          const dist = Math.hypot(p.pos.x - bomb.pos.x, p.pos.y - bomb.pos.y);
-          if (dist <= p.radius + bomb.radius) {
-            triggeredIds.push(bomb.id);
-            break;
-          }
-        }
-      }
-    }
-
-    for (const id of triggeredIds) {
-      this.detonateBombById(id);
-    }
+    updateBombsCore(this.coreCtx, dt);
   }
 
   private detonateBombById(bombId: number): void {
-    const index = this.bombs.findIndex((b) => b.id === bombId);
-    if (index === -1) return;
-    const [bomb] = this.bombs.splice(index, 1);
-    if (!bomb) return;
-
-    const blastRadius = this.config.bombBlastRadius;
-    this.emit({ type: 'bomb-explode', pos: bomb.pos, radius: blastRadius });
-
-    if (this.arena.waterpark) {
-      this.waterPark.detonateMine(bomb, blastRadius);
-    } else {
-      // Damage & knockback players inside 3D splash dome (splashes floor & adjacent table/bed cats!)
-      for (const p of this.players) {
-        if (p.hp <= 0 || p.z > 76) continue;
-        const dx = p.pos.x - bomb.pos.x;
-        const dy = p.pos.y - bomb.pos.y;
-        const dist = Math.hypot(dx, dy);
-        const maxHitDist = blastRadius + p.radius;
-
-        if (dist <= maxHitDist) {
-          const innerCore = bomb.radius + p.radius + 14;
-          const falloff =
-            dist <= innerCore
-              ? 1
-              : Math.max(
-                  0.55,
-                  1 -
-                    ((dist - innerCore) / Math.max(1, maxHitDist - innerCore)) *
-                      0.45
-                );
-          const dmg = this.config.bombDamage * falloff;
-          const nx = dist > 1 ? dx / dist : Math.cos(p.facingAngle + Math.PI);
-          const ny = dist > 1 ? dy / dist : Math.sin(p.facingAngle + Math.PI);
-          this.damagePlayer(p, dmg, nx * 420 * falloff, ny * 420 * falloff, 'balloon');
-        }
-      }
-    }
-
-    // Water balloon splash also shatters Shadow Clones inside the blast dome
-    for (const clone of this.shadowClones) {
-      if (!clone.alive) continue;
-      const c = clone.state;
-      if (c.z > 76) continue;
-      const dx = c.pos.x - bomb.pos.x;
-      const dy = c.pos.y - bomb.pos.y;
-      const dist = Math.hypot(dx, dy);
-      const maxHitDist = blastRadius + c.radius;
-      if (dist <= maxHitDist) {
-        const innerCore = bomb.radius + c.radius + 14;
-        const falloff =
-          dist <= innerCore
-            ? 1
-            : Math.max(0.55, 1 - ((dist - innerCore) / Math.max(1, maxHitDist - innerCore)) * 0.45);
-        const nx = dist > 1 ? dx / dist : Math.cos(c.facingAngle + Math.PI);
-        const ny = dist > 1 ? dy / dist : Math.sin(c.facingAngle + Math.PI);
-        this.damageShadowClone(clone, this.config.bombDamage * falloff, nx * 420 * falloff, ny * 420 * falloff, 'balloon');
-      }
-    }
-
-    // Sympathetic chain-detonation for bombs right next to this blast
-    const chainIds = this.bombs
-      .filter(
-        (other) =>
-          Math.hypot(other.pos.x - bomb.pos.x, other.pos.y - bomb.pos.y) <=
-          blastRadius * 0.85
-      )
-      .map((other) => other.id);
-
-    for (const cid of chainIds) {
-      this.detonateBombById(cid);
-    }
+    detonateBombByIdCore(this.coreCtx, bombId);
   }
 
   private trySpawnBomb(): BombEntity | null {
-    const pad = 65;
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const candidate: Vec2 = {
-        x: pad + this.rand() * (this.arena.width - pad * 2),
-        y: pad + this.rand() * (this.arena.height - pad * 2),
-      };
-      if (outsideArena(this.arena, candidate, 36)) continue;
-
-      // Avoid obstacles
-      const hitsObstacle = this.arena.obstacles.some((obs) =>
-        circleIntersectsRect(candidate, BOMB_RADIUS + 14, obs)
-      );
-      if (hitsObstacle) continue;
-
-      // Avoid spawning directly on top of players
-      const nearPlayer = this.players.some(
-        (p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 115
-      );
-      if (nearPlayer) continue;
-
-      // Avoid overlapping other bombs or treat sticks
-      const nearBomb = this.bombs.some(
-        (b) => Math.hypot(b.pos.x - candidate.x, b.pos.y - candidate.y) < BOMB_RADIUS * 3.2
-      );
-      if (nearBomb) continue;
-      const nearTreat = this.treats.some(
-        (t) => Math.hypot(t.pos.x - candidate.x, t.pos.y - candidate.y) < BOMB_RADIUS + TREAT_RADIUS + 26
-      );
-      if (nearTreat) continue;
-      const nearBox = this.boxes.some(
-        (bx) => Math.hypot(bx.pos.x - candidate.x, bx.pos.y - candidate.y) < BOMB_RADIUS + BOX_RADIUS + 26
-      );
-      if (nearBox) continue;
-      if (this.isNearFeeder(candidate, BOMB_RADIUS + 34)) continue;
-      if (this.arena.waterpark && !this.waterPark.isSpotClearForBomb(candidate)) continue;
-
-      const bomb: BombEntity = {
-        id: this.nextEntityId++,
-        pos: candidate,
-        radius: BOMB_RADIUS,
-        spawnAnimTimer: 0.25,
-        pulsePhase: this.visualRand() * Math.PI * 2,
-      };
-      this.bombs.push(bomb);
-      return bomb;
-    }
-    return null;
+    return trySpawnBombCore(this.coreCtx);
   }
 
   private isNearFeeder(pt: Vec2, extraPad: number): boolean {
-    if (this.feeder) {
-      const distBody = Math.hypot(pt.x - this.feeder.pos.x, pt.y - this.feeder.pos.y);
-      if (distBody < this.feeder.bodyRadius + extraPad) return true;
-      const distBowl = Math.hypot(pt.x - this.feeder.bowlPos.x, pt.y - this.feeder.bowlPos.y);
-      if (distBowl < this.feeder.bowlRadius + extraPad) return true;
-    }
-    // Keep floor boxes, treats, bombs and springs cleanly off playground hammocks & tunnels.
-    if (this.arena.trampolines) {
-      for (const tr of this.arena.trampolines) {
-        if (Math.hypot(pt.x - tr.pos.x, pt.y - tr.pos.y) < tr.radius + extraPad) return true;
-      }
-    }
-    if (this.arena.tunnels) {
-      for (const tn of this.arena.tunnels) {
-        for (let k = 0; k <= 14; k++) {
-          const sample = evalTunnelPos(tn, k / 14);
-          if (Math.hypot(pt.x - sample.x, pt.y - sample.y) < tn.radius + extraPad) return true;
-        }
-      }
-    }
-    if (this.seesaws.length > 0) {
-      for (const s of this.seesaws) {
-        if (
-          Math.hypot(pt.x - s.config.pivot.x, pt.y - s.config.pivot.y) <
-          s.config.armLength + s.config.padRadius + extraPad
-        ) {
-          return true;
-        }
-      }
-    }
-    return false;
+    return isNearFeederCore(this.coreCtx, pt, extraPad);
   }
 
   private restockTreats(initial: boolean): void {
-    // Treehouse Park removes ground Cat Grass so canopy Cat Cans are the sole food/healing prize!
-    if (this.arena.treehouse) return;
-    const base = Math.round(this.config.maxTreats);
-    if (base <= 0) return;
-    const refill = Math.floor(this.extraFoodPlayers() / 2);
-    const limit = base + refill;
-    // When players are knocked out, leave existing sticks alone until eaten.
-    const count = initial ? limit : Math.min(refill, limit - this.treats.length);
-    for (let i = 0; i < count; i++) {
-      const treat = this.trySpawnTreat();
-      if (treat && !initial) this.emit({ type: 'treat-spawn', pos: treat.pos });
-    }
+    restockTreatsCore(this.coreCtx, initial);
   }
 
   private updateTreats(dt: number): void {
-    for (const treat of this.treats) {
-      treat.spawnAnimTimer = Math.max(0, treat.spawnAnimTimer - dt);
-      treat.openAnimTimer = Math.max(0, treat.openAnimTimer - dt);
-      treat.pulsePhase += dt * (treat.opened ? 3.8 : 2.6);
-    }
-
-    // Remove completely eaten treat sticks
-    this.treats = this.treats.filter((t) => t.amount > 0.01);
-    this.treatRefillTimer -= dt;
-    if (this.treatRefillTimer <= 1e-9) {
-      this.treatRefillTimer += TREAT_REFILL_INTERVAL;
-      this.restockTreats(false);
-    }
+    updateTreatsCore(this.coreCtx, dt);
   }
 
   private updateFeeder(dt: number): void {
-    const f = this.feeder;
-    if (!f) return;
-
-    f.emptyClinkTimer = Math.max(0, f.emptyClinkTimer - dt);
-    f.pulsePhase += dt * (f.dispenseTimer > 0 ? 7.5 : f.amount > 0.01 ? 3.2 : 1.8);
-
-    // 1. Active dispensing sequence: 2.0s mechanical turntable spin-up, then kibble pellets pour into the bowl
-    if (f.dispenseTimer > 0) {
-      const prevElapsed = f.dispenseDuration - f.dispenseTimer;
-      f.dispenseTimer = Math.max(0, f.dispenseTimer - dt);
-      const nextElapsed = f.dispenseDuration - f.dispenseTimer;
-
-      // Trigger the kibble-clatter sound & sparkle right as the chute opens and pellets begin falling
-      if (prevElapsed < FEEDER_POUR_START && nextElapsed >= FEEDER_POUR_START) {
-        this.emit({ type: 'feeder-dispense', pos: f.bowlPos });
-      }
-
-      // Pour food continuously during the active cascade window [FEEDER_POUR_START .. FEEDER_POUR_END]
-      const overlapStart = Math.max(prevElapsed, FEEDER_POUR_START);
-      const overlapEnd = Math.min(nextElapsed, FEEDER_POUR_END);
-      if (overlapEnd > overlapStart && f.dispensePendingFood > 0) {
-        // Keep the portion fixed at motor start even if the player count changes mid-pour.
-        const pourFraction = (overlapEnd - overlapStart) / (FEEDER_POUR_END - overlapStart);
-        const addNow = f.dispensePendingFood * pourFraction;
-        f.dispensePendingFood = Math.max(0, f.dispensePendingFood - addNow);
-        f.amount = Math.min(f.maxAmount, f.amount + addNow);
-
-        // Appetizing golden kibble sparkles while pouring into the bowl
-        this.feederPourParticleTimer -= dt;
-        if (this.feederPourParticleTimer <= 0) {
-          this.feederPourParticleTimer = 0.09;
-          this.emit({ type: 'feeder-pour-particle', pos: f.bowlPos });
-        }
-      }
-
-      // Flush any rounding remainder when the dispense sequence completes
-      if (f.dispenseTimer <= 0) {
-        if (f.dispensePendingFood > 0) {
-          f.amount = Math.min(f.maxAmount, f.amount + f.dispensePendingFood);
-          f.dispensePendingFood = 0;
-        }
-        if (f.amount >= f.maxAmount - 0.01) {
-          f.amount = f.maxAmount;
-          f.isFull = true;
-          f.timer = 0;
-        }
-      }
-      return;
-    }
-
-    // 2. Countdown to next food release (pauses cleanly when bowl is at max capacity)
-    const interval = Math.max(2, this.config.feederInterval);
-    f.interval = interval;
-    if (this.config.feederPortionAmount <= 0) return;
-
-    if (f.amount >= f.maxAmount - 0.01) {
-      f.amount = f.maxAmount;
-      f.isFull = true;
-      f.timer = 0;
-      return;
-    }
-
-    if (f.isFull) {
-      // Cat just ate from a full bowl: resume countdown for the next refill
-      f.isFull = false;
-      f.timer = interval;
-    }
-
-    f.timer -= dt;
-    if (f.timer <= 1e-9) this.triggerFeederDispense();
+    updateFeederCore(this.coreCtx, dt);
   }
-
-  private trySpawnTreat(): TreatStickEntity | null {
-    const pad = 74;
-    for (let attempt = 0; attempt < 45; attempt++) {
-      const candidate: Vec2 = {
-        x: pad + this.rand() * (this.arena.width - pad * 2),
-        y: pad + this.rand() * (this.arena.height - pad * 2),
-      };
-      if (outsideArena(this.arena, candidate, 36)) continue;
-
-      // Leave comfortable licking room around obstacles
-      const hitsObstacle = this.arena.obstacles.some((obs) =>
-        circleIntersectsRect(candidate, TREAT_RADIUS + 26, obs)
-      );
-      if (hitsObstacle) continue;
-
-      // Avoid spawning right under a cat
-      const nearPlayer = this.players.some(
-        (p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 95
-      );
-      if (nearPlayer) continue;
-
-      // Avoid overlapping bombs
-      const nearBomb = this.bombs.some(
-        (b) => Math.hypot(b.pos.x - candidate.x, b.pos.y - candidate.y) < BOMB_RADIUS + TREAT_RADIUS + 28
-      );
-      if (nearBomb) continue;
-
-      // Spread treat sticks nicely across the floor
-      const nearTreat = this.treats.some(
-        (t) => Math.hypot(t.pos.x - candidate.x, t.pos.y - candidate.y) < 110
-      );
-      if (nearTreat) continue;
-      const nearBox = this.boxes.some(
-        (bx) => Math.hypot(bx.pos.x - candidate.x, bx.pos.y - candidate.y) < BOX_RADIUS + TREAT_RADIUS + 30
-      );
-      if (nearBox) continue;
-      if (this.isNearFeeder(candidate, TREAT_RADIUS + 46)) continue;
-      if (this.arena.backyard) {
-        // Cat grass sprouts naturally on the sunny lawn (below the wooden deck & clear of sprinkler bases)
-        if (candidate.y < this.arena.backyard.deckDepth + 24) continue;
-        if (
-          this.sprinklers.some(
-            (sp) => Math.hypot(sp.pos.x - candidate.x, sp.pos.y - candidate.y) < 62
-          )
-        ) {
-          continue;
-        }
-      }
-
-      const foodCapacity = Math.max(1, this.config.treatEnergyAmount);
-      const treat: TreatStickEntity = {
-        id: this.nextEntityId++,
-        pos: candidate,
-        angle: this.rand() * Math.PI * 2,
-        radius: TREAT_RADIUS,
-        flavor: TREAT_FLAVORS[Math.floor(this.visualRand() * TREAT_FLAVORS.length)],
-        opened: Boolean(this.arena.backyard || this.arena.treehouse),
-        amount: foodCapacity,
-        maxAmount: foodCapacity,
-        spawnAnimTimer: 0.28,
-        openAnimTimer: 0,
-        pulsePhase: this.visualRand() * Math.PI * 2,
-        activeEaters: 0,
-      };
-      this.treats.push(treat);
-      return treat;
-    }
-    return null;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Breakable Floor Mystery Boxes (Melee or Toy Spring breaks them)
-  // ---------------------------------------------------------------------------
 
   private updateBreakableBoxes(dt: number): void {
-    const rawMax = Math.max(0, Math.round(this.config.maxBreakableBoxes));
-    const maxBoxes = this.arena.waterpark?.whirlpool
-      ? rawMax > 0
-        ? Math.min(rawMax + 1, this.arena.size === 'large' ? 5 : 4)
-        : 0
-      : this.arena.waterpark
-        ? Math.min(rawMax, this.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall)
-        : this.arena.treehouse && rawMax > 0
-          ? rawMax + 2
-          : rawMax;
-    if (maxBoxes > 0) {
-      this.boxSpawnTimer -= dt;
-      if (this.boxSpawnTimer <= 0) {
-        this.boxSpawnTimer = Math.max(
-          2,
-          this.arena.waterpark?.whirlpool
-            ? 9.5
-            : this.arena.waterpark
-              ? WATERPARK.crates.spawnInterval
-              : this.config.boxSpawnInterval
-        );
-        if (this.boxes.length < maxBoxes) {
-          const canopyBoxes = this.arena.treehouse
-            ? this.boxes.filter((b) => (b.z ?? 0) >= this.arena.treehouse!.canopyZ - 20).length
-            : 0;
-          if (this.arena.treehouse && canopyBoxes < 2 && this.rand() < 0.55) {
-            this.trySpawnCanopyBox();
-          } else {
-            this.trySpawnBreakableBox();
-          }
-        }
-      }
-    }
-
-    for (const box of this.boxes) {
-      box.spawnAnimTimer = Math.max(0, box.spawnAnimTimer - dt);
-      box.pulsePhase += dt * 2.8;
-    }
+    updateBreakableBoxesCore(this.coreCtx, dt);
   }
 
-  private trySpawnCanopyBox(): BreakableBoxEntity | null {
-    return trySpawnCanopyBoxCore(this.coreCtx);
-  }
-
-  /**
-   * Fair opening layout: a mirrored pair on one flank (one box each side of the room) plus a
-   * contested box on the center line, up on low central furniture when there is some.
-   */
   private spawnOpeningBoxes(): void {
-    const { width, height } = this.arena;
-    const cx = width / 2;
-    const add = (pos: Vec2, z?: number) => {
-      this.boxes.push({
-        id: this.nextEntityId++,
-        pos,
-        z,
-        radius: BOX_RADIUS,
-        angle: (this.visualRand() - 0.5) * 0.55,
-        spawnAnimTimer: 0.3,
-        pulsePhase: this.visualRand() * Math.PI * 2,
-      });
-    };
-
-    const raised = this.furnitureSurfaces.filter(
-      (s) => Math.abs(s.obs.x + s.obs.w / 2 - cx) < 30 && s.surfaceHeight <= 60
-    );
-    const surf = raised[Math.floor(this.rand() * raised.length)];
-    // Middle of the furniture first, then beside whatever is already lying there
-    const spot = surf
-      ? [0, -70, 70, -110, 110]
-          .map((dx) => ({ x: cx + dx, y: surf.obs.y + surf.obs.h / 2 }))
-          .find((pos) => this.kitchenItems.every((k) => Math.hypot(k.home.x - pos.x, k.home.y - pos.y) > 44))
-      : undefined;
-    if (surf && spot) {
-      add(spot, surf.surfaceHeight);
-    } else {
-      for (let attempt = 0; attempt < 60; attempt++) {
-        const pos = { x: cx, y: 82 + this.rand() * (height - 164) };
-        if (!this.isOpenBoxSpot(pos)) continue;
-        add(pos);
-        break;
-      }
-    }
-
-    const topLane = this.rand() < 0.5;
-    for (let attempt = 0; attempt < 90; attempt++) {
-      // Prefer the chosen flank lane, then anywhere
-      const y =
-        attempt < 60
-          ? topLane
-            ? 82 + this.rand() * (height * 0.36 - 82)
-            : height * 0.66 + this.rand() * (height * 0.34 - 82)
-          : 82 + this.rand() * (height - 164);
-      const left = { x: width * (0.16 + this.rand() * 0.22), y };
-      const right = { x: width - left.x, y };
-      if (!this.isOpenBoxSpot(left) || !this.isOpenBoxSpot(right)) continue;
-      add(left);
-      add(right);
-      break;
-    }
-  }
-
-  /** Whether a mystery box fits on the open floor here, clear of furniture, cats, hazards and other items. */
-  private isOpenBoxSpot(pos: Vec2): boolean {
-    const near = (other: Vec2, min: number) => Math.hypot(other.x - pos.x, other.y - pos.y) < min;
-    return !(
-      outsideArena(this.arena, pos, 36) ||
-      this.arena.obstacles.some((obs) => circleIntersectsRect(pos, BOX_RADIUS + 26, obs)) ||
-      this.players.some((p) => near(p.pos, 170)) ||
-      this.bombs.some((b) => near(b.pos, BOMB_RADIUS + BOX_RADIUS + 30)) ||
-      this.treats.some((t) => near(t.pos, TREAT_RADIUS + BOX_RADIUS + 30)) ||
-      this.boxes.some((b) => near(b.pos, 125)) ||
-      this.isNearFeeder(pos, BOX_RADIUS + 46)
-    );
+    spawnOpeningBoxesCore(this.coreCtx);
   }
 
   private trySpawnBreakableBox(): BreakableBoxEntity | null {
-    const pad = 82;
-    // Bathroom: the walk-in shower (NW / Red side) and the NE vanity-to-toilet nook (Blue side)
-    // share an equal gamble chance so blind boxes stay ~50/50 fair across teams.
-    const shower = this.arena.bath?.shower;
-    const showerClear = BOX_RADIUS + 26 + 6;
-    const bathGambleRoll = shower ? this.rand() : 1;
-    const tryShower =
-      !!shower &&
-      bathGambleRoll < SHOWER_BOX_CHANCE &&
-      !this.boxes.some(
-        (bx) => bx.pos.x < shower.x + shower.w && bx.pos.y < shower.y + shower.h
-      );
-    const tryEastBathNook =
-      !!shower &&
-      !tryShower &&
-      bathGambleRoll < SHOWER_BOX_CHANCE * 2 &&
-      !this.boxes.some(
-        (bx) => bx.pos.x > this.arena.width - 280 && bx.pos.y < 380
-      );
-
-    // Whirlpool Park: high-stakes mystery blind boxes spawn closer to the dangerous vortex center for bigger loot!
-    const wh = this.arena.waterpark?.whirlpool;
-    let whTargetTier: 1 | 2 | 3 | null = null;
-    if (wh) {
-      const tier3Count = this.boxes.filter((b) => (b.rewardTier ?? 1) === 3).length;
-      const tier2Count = this.boxes.filter((b) => (b.rewardTier ?? 1) === 2).length;
-      if (tier3Count < 1) {
-        whTargetTier = 3;
-      } else if (tier2Count < 2) {
-        whTargetTier = 2;
-      } else {
-        const roll = this.rand();
-        whTargetTier = roll < 0.38 ? 3 : roll < 0.8 ? 2 : 1;
-      }
-    }
-
-    for (let attempt = 0; attempt < 55; attempt++) {
-      let candidate: Vec2;
-      if (tryShower && shower && attempt < 20) {
-        candidate = {
-          x: shower.x + showerClear + this.rand() * Math.max(0, shower.w - showerClear * 2),
-          y: shower.y + showerClear + this.rand() * Math.max(0, shower.h - showerClear * 2),
-        };
-      } else if (tryEastBathNook && attempt < 20) {
-        candidate = {
-          x: this.arena.width - 260 + this.rand() * 170,
-          y: 215 + this.rand() * 145,
-        };
-      } else if (wh && whTargetTier !== null && attempt < 36) {
-        const ang = this.rand() * Math.PI * 2;
-        let minR: number;
-        let maxR: number;
-        if (whTargetTier === 3) {
-          // Dangerous steep inner throat right around the glowing vortex eye!
-          minR = wh.eyeRadius + 40;
-          maxR = Math.max(minR + 24, wh.innerRadius - 12);
-        } else if (whTargetTier === 2) {
-          // Swirling mid-funnel orbit band
-          minR = wh.innerRadius + 24;
-          maxR = Math.max(minR + 30, wh.midRadius + 22);
-        } else {
-          // Outer calm ring
-          minR = wh.midRadius + 45;
-          maxR = wh.outerRadius + 45;
-        }
-        const r = minR + this.rand() * (maxR - minR);
-        candidate = {
-          x: wh.center.x + Math.cos(ang) * r,
-          y: wh.center.y + Math.sin(ang) * r,
-        };
-      } else {
-        candidate = {
-          x: pad + this.rand() * (this.arena.width - pad * 2),
-          y: pad + this.rand() * (this.arena.height - pad * 2),
-        };
-      }
-      if (outsideArena(this.arena, candidate, 36)) continue;
-
-      const hitsObstacle = this.arena.obstacles.some((obs) =>
-        circleIntersectsRect(candidate, BOX_RADIUS + 26, obs)
-      );
-      if (hitsObstacle) continue;
-
-      const nearPlayer = this.players.some(
-        (p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 115
-      );
-      if (nearPlayer) continue;
-
-      const nearBomb = this.bombs.some(
-        (b) => Math.hypot(b.pos.x - candidate.x, b.pos.y - candidate.y) < BOMB_RADIUS + BOX_RADIUS + 30
-      );
-      if (nearBomb) continue;
-
-      const nearTreat = this.treats.some(
-        (t) => Math.hypot(t.pos.x - candidate.x, t.pos.y - candidate.y) < TREAT_RADIUS + BOX_RADIUS + 30
-      );
-      if (nearTreat) continue;
-
-      const nearBox = this.boxes.some(
-        (bx) => Math.hypot(bx.pos.x - candidate.x, bx.pos.y - candidate.y) < 125
-      );
-      if (nearBox) continue;
-
-      const nearTome = this.tomes.some(
-        (tm) => Math.hypot(tm.pos.x - candidate.x, tm.pos.y - candidate.y) < 75
-      );
-      if (nearTome) continue;
-      if (this.isNearFeeder(candidate, BOX_RADIUS + 46)) continue;
-      if (this.arena.waterpark && !this.waterPark.isSpotClearForBox(candidate, Boolean(wh && whTargetTier === 3))) continue;
-
-      const rewardTier = wh ? getWhirlpoolRewardTier(this.arena, candidate) : undefined;
-      const box: BreakableBoxEntity = {
-        id: this.nextEntityId++,
-        pos: candidate,
-        radius: rewardTier === 3 ? BOX_RADIUS + 5 : rewardTier === 2 ? BOX_RADIUS + 2 : BOX_RADIUS,
-        angle: (this.visualRand() - 0.5) * 0.55,
-        spawnAnimTimer: 0.3,
-        pulsePhase: this.visualRand() * Math.PI * 2,
-        rewardTier,
-      };
-      this.boxes.push(box);
-      return box;
-    }
-    return null;
-  }
-
-  private rollRandomBuff(): CatBuffKind {
-    const buffs: readonly CatBuffKind[] = ['zoomies', 'nine-lives', 'healing-pack', 'mega-shot'];
-    return buffs[Math.floor(this.rand() * buffs.length)];
-  }
-
-  /**
-   * Rolls `tomeDropChancePct` and directly grants a random power-up buff to `recipient`
-   * (skipping the intermediate floor-tome pickup step). Returns the granted buff or null if unlucky.
-   */
-  private tryGrantPropBuff(recipient?: PlayerState): CatBuffKind | null {
-    if (!recipient || recipient.hp <= 0) return null;
-    const chance = Math.max(0, Math.min(100, this.config.tomeDropChancePct));
-    if (this.rand() * 100 >= chance) return null;
-    const buff = this.rollRandomBuff();
-    this.grantTomeBuff(recipient.id, buff);
-    return buff;
+    return trySpawnBreakableBoxCore(this.coreCtx);
   }
 
   private breakBox(box: BreakableBoxEntity, attacker?: PlayerState): void {
-    const idx = this.boxes.findIndex((b) => b.id === box.id);
-    if (idx === -1) return;
-    this.boxes.splice(idx, 1);
-
-    const tier = (box.rewardTier ?? 1) as 1 | 2 | 3;
-    const zPos =
-      box.z !== undefined
-        ? box.z + 12
-        : this.arena.waterpark
-          ? getWaterElevation(this.arena, box.pos, this.whirlpoolState) + 12
-          : 12;
-
-    if (attacker && attacker.hp > 0) this.addSkillMeter(attacker, BREAK_SKILL_GAIN);
-
-    let grantedBuff: CatBuffKind | null = null;
-    if (tier >= 2 && attacker && attacker.hp > 0) {
-      grantedBuff = this.waterPark.grantWhirlpoolTierBoxReward(attacker, tier as 2 | 3);
-    } else {
-      grantedBuff = this.tryGrantPropBuff(attacker);
-    }
-
-    this.emit({ type: 'box-break', pos: box.pos, z: zPos, tier, attacker, grantedBuff });
+    breakBoxCore(this.coreCtx, box, attacker);
   }
 
-  // ---------------------------------------------------------------------------
-  // Pushable Furniture Props (Water Cup, TV Remote, Coffee Mug) + Anti-Corner Physics
-  // ---------------------------------------------------------------------------
-
   private updatePushableProps(dt: number): void {
-    const maxProps = Math.max(0, Math.round(this.config.maxPushableProps));
-    if (maxProps > 0 && this.furnitureSurfaces.length > 0) {
-      this.propSpawnTimer -= dt;
-      if (this.propSpawnTimer <= 0) {
-        this.propSpawnTimer = Math.max(2, this.config.propSpawnInterval);
-        if (this.pushableProps.length < maxProps) {
-          this.trySpawnPushableProp();
-        }
-      }
-    }
-
-    const toShatter: PushablePropEntity[] = [];
-
-    for (const prop of this.pushableProps) {
-      prop.spawnAnimTimer = Math.max(0, prop.spawnAnimTimer - dt);
-      prop.hitFlashTimer = Math.max(0, prop.hitFlashTimer - dt);
-      prop.pulsePhase += dt * 3.1;
-
-      const surf = this.furnitureSurfaces.find(
-        (s) => s.obstacleIndex === prop.surfaceIndex
-      );
-
-      if (prop.state === 'on-surface' && surf) {
-        // Horizontal sliding across tabletop / sofa cushion
-        prop.pos.x += prop.vel.x * dt;
-        prop.pos.y += prop.vel.y * dt;
-
-        const slideDrag = Math.exp(-3.1 * dt);
-        prop.vel.x *= slideDrag;
-        prop.vel.y *= slideDrag;
-        if (Math.hypot(prop.vel.x, prop.vel.y) < 4) {
-          prop.vel.x = 0;
-          prop.vel.y = 0;
-        }
-
-        // Little vertical hop & spin when swatted
-        if (prop.z > surf.surfaceHeight || Math.abs(prop.vz) > 1) {
-          prop.z += prop.vz * dt;
-          prop.vz -= 1100 * dt;
-          if (prop.z <= surf.surfaceHeight) {
-            prop.z = surf.surfaceHeight;
-            prop.vz = Math.abs(prop.vz) > 95 ? -prop.vz * 0.22 : 0;
-          }
-        } else {
-          prop.z = surf.surfaceHeight;
-        }
-
-        prop.angle = normalizeAngle(prop.angle + prop.spinRate * dt);
-        prop.spinRate *= Math.exp(-5.0 * dt);
-        prop.tiltX *= Math.exp(-8.0 * dt);
-        prop.tiltZ *= Math.exp(-8.0 * dt);
-
-        // Anti-corner elastic rebound & clearance margin against BLOCKED edges
-        // (sofa/armchair backrests & armrests can NEVER trap or wedge a prop!)
-        const edgeInfo = getNearestOpenEdgeDir(surf, prop.pos);
-        const blockedMargin = 16;
-        let hitBlocked = false;
-
-        if (!surf.openWest && prop.pos.x < surf.playMinX + blockedMargin) {
-          prop.pos.x = surf.playMinX + blockedMargin;
-          if (prop.vel.x < 0) prop.vel.x = Math.abs(prop.vel.x) * 0.72 + 95;
-          hitBlocked = true;
-        }
-        if (!surf.openEast && prop.pos.x > surf.playMaxX - blockedMargin) {
-          prop.pos.x = surf.playMaxX - blockedMargin;
-          if (prop.vel.x > 0) prop.vel.x = -Math.abs(prop.vel.x) * 0.72 - 95;
-          hitBlocked = true;
-        }
-        if (!surf.openNorth && prop.pos.y < surf.playMinY + blockedMargin) {
-          prop.pos.y = surf.playMinY + blockedMargin;
-          if (prop.vel.y < 0) prop.vel.y = Math.abs(prop.vel.y) * 0.72 + 95;
-          hitBlocked = true;
-        }
-        if (!surf.openSouth && prop.pos.y > surf.playMaxY - blockedMargin) {
-          prop.pos.y = surf.playMaxY - blockedMargin;
-          if (prop.vel.y > 0) prop.vel.y = -Math.abs(prop.vel.y) * 0.72 - 95;
-          hitBlocked = true;
-        }
-
-        if (hitBlocked) {
-          // Cushion bounce redirects prop toward the nearest open drop edge!
-          prop.vel.x += edgeInfo.dir.x * 145;
-          prop.vel.y += edgeInfo.dir.y * 145;
-          prop.vz = Math.max(prop.vz, 75);
-          this.emit({ type: 'prop-edge-nudge', pos: prop.pos, z: prop.z });
-        }
-
-        // Check if prop crossed an OPEN drop edge -> launch into tumble fall to floor!
-        let dropDirX = 0;
-        let dropDirY = 0;
-        if (surf.obs.shape === 'ellipse' && !onFootprint(prop.pos, surf.obs, 2)) {
-          dropDirX = edgeInfo.dir.x;
-          dropDirY = edgeInfo.dir.y;
-        } else if (surf.openNorth && prop.pos.y < surf.obs.y - 2) dropDirY = -1;
-        else if (surf.openSouth && prop.pos.y > surf.obs.y + surf.obs.h + 2) dropDirY = 1;
-        else if (surf.openWest && prop.pos.x < surf.obs.x - 2) dropDirX = -1;
-        else if (surf.openEast && prop.pos.x > surf.obs.x + surf.obs.w + 2) dropDirX = 1;
-
-        if (dropDirX !== 0 || dropDirY !== 0) {
-          prop.state = 'falling';
-          // Ensure enough outward horizontal carry so it clears the furniture rim & lands cleanly on open floor
-          const outwardSpd = prop.vel.x * dropDirX + prop.vel.y * dropDirY;
-          if (outwardSpd < 135) {
-            const boost = 135 - outwardSpd;
-            prop.vel.x += dropDirX * boost;
-            prop.vel.y += dropDirY * boost;
-          }
-          prop.vz = Math.max(prop.vz, 65);
-          if (Math.abs(prop.spinRate) < 5) {
-            prop.spinRate = (this.visualRand() < 0.5 ? -1 : 1) * 9.5;
-          }
-        } else {
-          prop.nearestEdgeDir = getNearestOpenEdgeDir(surf, prop.pos).dir;
-        }
-      } else {
-        // Tumbling off the edge to the floor!
-        const fallDrag = Math.exp(-2.6 * dt);
-        prop.vel.x *= fallDrag;
-        prop.vel.y *= fallDrag;
-        prop.pos.x += prop.vel.x * dt;
-        prop.pos.y += prop.vel.y * dt;
-
-        // Keep falling prop cleanly inside outer walls & away from tall solid obstacles
-        for (const obs of this.arena.obstacles) {
-          if (obs.jumpable) continue;
-          resolveCircleRectCollision(prop.pos, prop.vel, prop.radius, obs);
-        }
-
-        prop.vz -= 1380 * dt;
-        prop.z += prop.vz * dt;
-        prop.angle = normalizeAngle(prop.angle + prop.spinRate * dt);
-        prop.tiltX += 8.8 * dt;
-        prop.tiltZ += 6.4 * dt;
-
-        if (prop.z <= 0) {
-          prop.z = 0;
-          toShatter.push(prop);
-        }
-      }
-    }
-
-    for (const prop of toShatter) {
-      this.shatterPushableProp(prop);
-    }
+    updatePushablePropsCore(this.coreCtx, dt);
   }
 
   private trySpawnPushableProp(): PushablePropEntity | null {
-    if (this.furnitureSurfaces.length === 0) return null;
-
-    // Count existing props per surface to distribute nicely across coffee table, sofa & armchairs.
-    // Pre-roll a per-surface random key so sorting is strictly transitive and never triggers
-    // V8 TimSort order bias toward left-side surfaces pushed earlier in arena.obstacles.
-    const surfaceCounts = this.furnitureSurfaces.map((surf) => ({
-      surf,
-      count: this.pushableProps.filter((p) => p.surfaceIndex === surf.obstacleIndex).length,
-      jitter: this.rand(),
-    }));
-
-    // Prefer surfaces with fewer props; break ties favoring coffee-table/dining-table/picnic-table & sofa-main first
-    const surfaceRank = (prop?: string) =>
-      prop === 'coffee-table' || prop === 'dining-table' || prop === 'picnic-table'
-        ? 0
-        : prop === 'sofa-main'
-          ? 1
-          : 2;
-    surfaceCounts.sort((a, b) => {
-      if (a.count !== b.count) return a.count - b.count;
-      const ra = surfaceRank(a.surf.obs.prop);
-      const rb = surfaceRank(b.surf.obs.prop);
-      if (ra !== rb) return ra - rb;
-      return a.jitter - b.jitter;
-    });
-
-    // Pick a kind that keeps good visual variety (water cup, remote, coffee mug)
-    const kinds = (this.arena.id === 'kitchen' || this.arena.id === 'playground' || this.arena.bath || this.arena.backyard || this.arena.treehouse)
-      ? PUSHABLE_PROP_KINDS.filter(kind => kind !== 'remote')
-      : PUSHABLE_PROP_KINDS;
-    const kindCounts = new Map<PushablePropKind, number>();
-    for (const k of kinds) kindCounts.set(k, 0);
-    for (const p of this.pushableProps) {
-      kindCounts.set(p.kind, (kindCounts.get(p.kind) ?? 0) + 1);
-    }
-    const minKindCount = Math.min(...kindCounts.values());
-    const candidateKinds = kinds.filter(
-      (k) => (kindCounts.get(k) ?? 0) === minKindCount
-    );
-    const kind = candidateKinds[Math.floor(this.rand() * candidateKinds.length)];
-
-    for (const { surf } of surfaceCounts) {
-      for (let attempt = 0; attempt < 24; attempt++) {
-        const candidate: Vec2 = {
-          x: surf.spawnMinX + this.rand() * (surf.spawnMaxX - surf.spawnMinX),
-          y: surf.spawnMinY + this.rand() * (surf.spawnMaxY - surf.spawnMinY),
-        };
-
-        if (surf.obs.shape === 'ellipse' && !onFootprint(candidate, surf.obs, -PUSHABLE_PROP_RADIUS)) continue;
-        if (this.kitchenItems.some(item => Math.hypot(item.home.x - candidate.x, item.home.y - candidate.y) < 58)) continue;
-        const nearProp = this.pushableProps.some(
-          (p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 58
-        );
-        if (nearProp) continue;
-        const nearRaisedBox = this.boxes.some(
-          (b) => b.z !== undefined && Math.hypot(b.pos.x - candidate.x, b.pos.y - candidate.y) < 64
-        );
-        if (nearRaisedBox) continue;
-
-        const nearPlayer = this.players.some(
-          (p) =>
-            p.z > 20 &&
-            Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 52
-        );
-        if (nearPlayer) continue;
-
-        const edgeInfo = getNearestOpenEdgeDir(surf, candidate);
-        const prop: PushablePropEntity = {
-          id: this.nextEntityId++,
-          kind,
-          surfaceIndex: surf.obstacleIndex,
-          pos: candidate,
-          vel: { x: 0, y: 0 },
-          z: surf.surfaceHeight,
-          vz: 0,
-          angle: this.visualRand() * Math.PI * 2,
-          tiltX: 0,
-          tiltZ: 0,
-          spinRate: 0,
-          radius: PUSHABLE_PROP_RADIUS,
-          state: 'on-surface',
-          swatCount: 0,
-          lastSwattedBy: null,
-          hitFlashTimer: 0,
-          spawnAnimTimer: 0.3,
-          pulsePhase: this.visualRand() * Math.PI * 2,
-          nearestEdgeDir: edgeInfo.dir,
-        };
-        this.pushableProps.push(prop);
-        return prop;
-      }
-    }
-    return null;
+    return trySpawnPushablePropCore(this.coreCtx);
   }
 
-  /** True if the cat is standing (or hovering) on top of the furniture piece holding this prop */
   private isCatOnPropSurface(cat: PlayerState, prop: PushablePropEntity): boolean {
-    const surf = this.furnitureSurfaces.find((s) => s.obstacleIndex === prop.surfaceIndex);
-    if (!surf) return false;
-    const obs = surf.obs;
-    return (
-      cat.z >= surf.surfaceHeight - 4 &&
-      onFootprint(cat.pos, obs, JUMP_SUPPORT_EDGE_PAD)
-    );
+    return isCatOnPropSurfaceCore(this.coreCtx, cat, prop);
   }
 
   /** Whether pressing Jump right now while aiming along `dir` would actually launch a jump */
@@ -8395,187 +5819,15 @@ export class GameEngine {
   }
 
   private swatPushableProp(prop: PushablePropEntity, attacker: PlayerState): void {
-    const surf = this.furnitureSurfaces.find(
-      (s) => s.obstacleIndex === prop.surfaceIndex
-    );
-
-    const pdx = prop.pos.x - attacker.pos.x;
-    const pdy = prop.pos.y - attacker.pos.y;
-    const pdist = Math.hypot(pdx, pdy) || 1;
-    const fx = Math.cos(attacker.facingAngle);
-    const fy = Math.sin(attacker.facingAngle);
-
-    // When the prop sits directly beneath the cat's body, swat cleanly in the cat's facing direction
-    // instead of letting a slightly-behind vector cancel out the facing direction.
-    const underfoot = pdist < attacker.radius + prop.radius;
-    let dirX = underfoot ? fx : (pdx / pdist) * 0.45 + fx * 0.55;
-    let dirY = underfoot ? fy : (pdy / pdist) * 0.45 + fy * 0.55;
-    const dirLen = Math.hypot(dirX, dirY) || 1;
-    dirX /= dirLen;
-    dirY /= dirLen;
-
-    let swatSpeed = 335;
-
-    if (surf) {
-      const edgeInfo = getNearestOpenEdgeDir(surf, prop.pos);
-      const pushesBlockedNorth = !surf.openNorth && dirY < -0.15;
-      const pushesBlockedSouth = !surf.openSouth && dirY > 0.15;
-      const pushesBlockedWest = !surf.openWest && dirX < -0.15;
-      const pushesBlockedEast = !surf.openEast && dirX > 0.15;
-      const pushesIntoBlocker =
-        pushesBlockedNorth ||
-        pushesBlockedSouth ||
-        pushesBlockedWest ||
-        pushesBlockedEast;
-
-      const dotOpen = dirX * edgeInfo.dir.x + dirY * edgeInfo.dir.y;
-
-      if (prop.swatCount >= 1) {
-        // Anti-stuck guarantee: 2nd+ swat hooks cleanly toward the nearest open drop edge
-        // with guaranteed velocity to slide off the furniture!
-        dirX = dirX * 0.18 + edgeInfo.dir.x * 0.82;
-        dirY = dirY * 0.18 + edgeInfo.dir.y * 0.82;
-        const nLen = Math.hypot(dirX, dirY) || 1;
-        dirX /= nLen;
-        dirY /= nLen;
-        swatSpeed = Math.max(350, edgeInfo.dist * 3.5 + 185);
-      } else if (pushesIntoBlocker || dotOpen < -0.25) {
-        // Cat paw-hook deflection: swatting from the front toward a backrest/armrest
-        // flicks the item sideways/outward toward the open drop edge instead of wedging it!
-        dirX = dirX * 0.25 + edgeInfo.dir.x * 0.75;
-        dirY = dirY * 0.25 + edgeInfo.dir.y * 0.75;
-        const nLen = Math.hypot(dirX, dirY) || 1;
-        dirX /= nLen;
-        dirY /= nLen;
-        swatSpeed = Math.max(320, edgeInfo.dist * 2.8 + 150);
-      } else if (dotOpen > 0.35) {
-        // Gentle edge-snap assist when already swatting roughly toward an open edge
-        dirX = dirX * 0.72 + edgeInfo.dir.x * 0.28;
-        dirY = dirY * 0.72 + edgeInfo.dir.y * 0.28;
-        const nLen = Math.hypot(dirX, dirY) || 1;
-        dirX /= nLen;
-        dirY /= nLen;
-      }
-    }
-
-    prop.vel.x = dirX * swatSpeed;
-    prop.vel.y = dirY * swatSpeed;
-    prop.vz = 98;
-    prop.spinRate = (this.visualRand() < 0.5 ? -1 : 1) * (8.5 + this.visualRand() * 5.5);
-    prop.tiltX = (this.visualRand() - 0.5) * 0.5;
-    prop.tiltZ = (this.visualRand() - 0.5) * 0.5;
-    prop.hitFlashTimer = 0.18;
-    prop.swatCount += 1;
-    prop.lastSwattedBy = attacker.id;
-
-    this.emit({ type: 'prop-push', pos: prop.pos, z: prop.z, attacker, kind: prop.kind });
+    swatPushablePropCore(this.coreCtx, prop, attacker);
   }
-
-  private shatterPushableProp(prop: PushablePropEntity): void {
-    const idx = this.pushableProps.findIndex((p) => p.id === prop.id);
-    if (idx === -1) return;
-    this.pushableProps.splice(idx, 1);
-
-    // Ensure final floor shatter position is clear of any obstacles so a dropped tome is easily reachable
-    const safePos = this.findSafeFloorPosNear(prop.pos, TOME_RADIUS + 8);
-
-    const pusher = prop.lastSwattedBy !== null ? this.players[prop.lastSwattedBy] : undefined;
-    if (pusher && pusher.hp > 0) this.addSkillMeter(pusher, BREAK_SKILL_GAIN);
-    const grantedBuff = this.tryGrantPropBuff(pusher);
-
-    this.emit({ type: 'prop-break', pos: safePos, kind: prop.kind, pusherId: pusher?.id, grantedBuff });
-  }
-
-  /** Pushes a floor position cleanly out of any arena obstacles so pickups are always reachable. */
-  private findSafeFloorPosNear(origin: Vec2, radius: number): Vec2 {
-    const pos: Vec2 = {
-      x: Math.max(54, Math.min(this.arena.width - 54, origin.x)),
-      y: Math.max(54, Math.min(this.arena.height - 54, origin.y)),
-    };
-    const dummyVel: Vec2 = { x: 0, y: 0 };
-    for (let iter = 0; iter < 4; iter++) {
-      let moved = false;
-      for (const obs of this.arena.obstacles) {
-        if (resolveCircleRectCollision(pos, dummyVel, radius, obs)) {
-          moved = true;
-        }
-      }
-      if (!moved) break;
-    }
-    return pos;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Meowgic Tome Power-Up Drops & Touch Pickups
-  // ---------------------------------------------------------------------------
 
   private spawnTomeAt(origin: Vec2, groundZ = 0): MagicTomeEntity {
-    const pos = groundZ <= 1 ? this.findSafeFloorPosNear(origin, TOME_RADIUS + 6) : { ...origin };
-    const tome: MagicTomeEntity = {
-      id: this.nextEntityId++,
-      pos,
-      vel: { x: 0, y: 0 },
-      z: groundZ + 6,
-      vz: 245,
-      groundZ,
-      radius: TOME_RADIUS,
-      pickupDelay: 0.24,
-      bobPhase: this.visualRand() * Math.PI * 2,
-      spawnAnimTimer: 0.36,
-    };
-    this.tomes.push(tome);
-    this.emit({ type: 'tome-spawn', pos, groundZ });
-    return tome;
+    return spawnTomeAtCore(this.coreCtx, origin, groundZ);
   }
 
   private updateTomes(dt: number): void {
-    const pickedIds = new Set<number>();
-
-    for (const tome of this.tomes) {
-      tome.pickupDelay = Math.max(0, tome.pickupDelay - dt);
-      tome.spawnAnimTimer = Math.max(0, tome.spawnAnimTimer - dt);
-      tome.bobPhase += dt * 3.8;
-
-      if (tome.z > tome.groundZ || Math.abs(tome.vz) > 1) {
-        tome.z += tome.vz * dt;
-        tome.vz -= 1050 * dt;
-        if (tome.z <= tome.groundZ) {
-          tome.z = tome.groundZ;
-          tome.vz = Math.abs(tome.vz) > 110 ? -tome.vz * 0.28 : 0;
-        }
-      } else {
-        tome.z = tome.groundZ;
-      }
-
-      if (tome.pickupDelay > 0) continue;
-
-      // Check if either cat (or any occupied Water Park kayak!) touches the Meowgic Tome
-      if (this.arena.waterpark) {
-        const boatOccId = this.waterPark.tryBoatGrabTome(tome);
-        if (boatOccId !== null) {
-          const buff = this.rollRandomBuff();
-          pickedIds.add(tome.id);
-          this.grantTomeBuff(boatOccId, buff);
-          continue;
-        }
-      }
-      for (const p of this.players) {
-        if (p.hp <= 0) continue;
-        if (Math.abs(p.z - tome.z) > 46) continue;
-        const dist = Math.hypot(p.pos.x - tome.pos.x, p.pos.y - tome.pos.y);
-        if (dist <= p.radius + tome.radius + 4) {
-          const buff = this.rollRandomBuff();
-
-          pickedIds.add(tome.id);
-          this.grantTomeBuff(p.id, buff);
-          break;
-        }
-      }
-    }
-
-    if (pickedIds.size > 0) {
-      this.tomes = this.tomes.filter((t) => !pickedIds.has(t.id));
-    }
+    updateTomesCore(this.coreCtx, dt);
   }
 
   /** Returns the aim guide polyline for a seated Water Park Gunner OR Solo Captain. */

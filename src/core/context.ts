@@ -84,6 +84,7 @@ export interface CoreContext {
   treatRefillTimer: number;
   feederPourParticleTimer: number;
   wallBumpCooldown: number[];
+  koAnnounced: boolean[];
 
   // Per-ultimate runtime trackers
   stormState: (HairballStormState | null)[];
@@ -169,7 +170,7 @@ export interface CoreContext {
   grantTomeBuff(
     playerId: PlayerId,
     buff: CatBuffKind,
-    opts?: { durationOverride?: number; silent?: boolean }
+    opts?: { durationOverride?: number; silent?: boolean; skipBoatShare?: boolean }
   ): void;
   breakBox(box: BreakableBoxEntity, attacker?: PlayerState): void;
   detonateBombById(bombId: number): void;
@@ -185,6 +186,7 @@ export interface CoreContext {
   checkLaserCrash(p: PlayerState, vxBefore: number, vyBefore: number): void;
 
   // Projectiles & kitchen items hooks
+  collidesWithSolidObstacle(pos: Vec2, radius: number, z?: number, launchZ?: number): boolean;
   clearAimState(p: PlayerState): void;
   armThrowMoveLock(p: PlayerState, angle: number): void;
   throwMoveLocked(p: PlayerState, frame: PlayerControlFrame, dt: number): boolean;
