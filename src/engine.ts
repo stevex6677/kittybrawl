@@ -31,22 +31,19 @@ import {
   TREEHOUSE,
   createSeesawsForArena,
   getSeesawSupportZ,
-  ladderClimbZ,
   bridgeAssistMove,
   canopyEdgeAssistMove,
-  ladderNear,
   playerTreehouseState,
-  updateTreehouseSeesaws,
   type SeesawEntity,
 } from './core/maps/treehouse';
 import {
-  CAN_DAMAGE_MULT, CAN_EAT_DURATION, CAN_EAT_ENERGY,
-  CAN_KNOCKBACK, CAN_MAX_HP_HEAL, CAN_OPENED_LIFETIME, CAN_REFILL_TIME,
-  canMeleeItem, CARRY_SPEED, DISH_DAMAGE_MULT, DISH_REFILL_TIME, RACK_RESTOCK_INTERVAL, dishGuide, flyKitchenItem, heldDish,
-  itemFlightTime, itemImpactRadius, itemRangeMult, kitchenItemsFor, nearestKitchenItem, nearestOpenedCan, PAN_DAMAGE, PAN_REACH_BONUS,
-  PILLOW_ARC_BONUS_DEG, PILLOW_CARRY_SPEED, PILLOW_IMPACT_RADIUS, PILLOW_MELEE_DAMAGE, PILLOW_MELEE_KNOCKBACK_MULT,
-  PILLOW_REACH_BONUS, PILLOW_RETURN_TIME, PILLOW_THROW_DAMAGE_MULT, PILLOW_THROW_KNOCKBACK,
-  placeAndOpenCatCan, releaseKitchenItem, resetKitchenItem, shardFraction, TOSS_WINDUP, touchesDish,
+  CAN_EAT_DURATION, CAN_EAT_ENERGY,
+  CAN_MAX_HP_HEAL,
+  canMeleeItem, CARRY_SPEED, dishGuide, heldDish,
+  kitchenItemsFor, nearestOpenedCan, PAN_DAMAGE, PAN_REACH_BONUS,
+  PILLOW_ARC_BONUS_DEG, PILLOW_CARRY_SPEED, PILLOW_MELEE_DAMAGE, PILLOW_MELEE_KNOCKBACK_MULT,
+  PILLOW_REACH_BONUS,
+  placeAndOpenCatCan, resetKitchenItem,
 } from './core/maps/kitchenItems';
 import type { KitchenItem, KitchenKind } from './core/types';
 import {
@@ -115,25 +112,14 @@ import {
 } from './core/types';
 import {
   BUNNY_KICK,
-  HAIRBALL_HEAVE_TIMES,
   HAIRBALL_STORM,
-  hairballRainEnvelope,
-  HISSTERIA,
   isPlantedNow,
-  isSkillImmuneToLaser,
-  peePuddleSize,
   ROOMBA_RIDE,
   SCARE_PEE,
   SCRATCHER_RAMPAGE,
-  SHADOW_CLONES,
-  rampageBeats,
   LASER_POINTER,
-  laserBeats,
-  pounceBeats,
-  SPACE_HEATER,
   SKILL_METER_MAX,
   skillForBreed,
-  ZOOMIES_YOWL,
 } from './core/skills';
 import {
   AIM_MEMORY_TIME,
@@ -262,7 +248,40 @@ import {
   type HairballStormState,
 } from './core/constants';
 
+import type { CoreContext } from './core/context';
 import type { CoreEvent, HitCause, MeleeContact } from './core/events';
+import {
+  dishAim as dishAimCore,
+  startKitchenToss as startKitchenTossCore,
+  tryPickUpKitchenItem as tryPickUpKitchenItemCore,
+  updateKitchenItems as updateKitchenItemsCore,
+} from './core/maps/kitchenItemsRuntime';
+import {
+  advanceLadderClimb as advanceLadderClimbCore,
+  dropOffLadder as dropOffLadderCore,
+  spawnInitialTreehouseSprings as spawnInitialTreehouseSpringsCore,
+  stepTreehouseSeesaws as stepTreehouseSeesawsCore,
+  trySpawnCanopyBox as trySpawnCanopyBoxCore,
+  trySpawnCanopySpring as trySpawnCanopySpringCore,
+  tryStartLadderClimb as tryStartLadderClimbCore,
+} from './core/maps/treehouseRuntime';
+import {
+  addSkillMeter as addSkillMeterCore,
+  applyPeePuddleDamage as applyPeePuddleDamageCore,
+  applySpaceHeaterWarmth as applySpaceHeaterWarmthCore,
+  checkLaserCrash as checkLaserCrashCore,
+  damageShadowClone as damageShadowCloneCore,
+  endSkill as endSkillCore,
+  laserDotOnSolid as laserDotOnSolidCore,
+  scarePee as scarePeeCore,
+  unhookLaser as unhookLaserCore,
+  updateHairballs as updateHairballsCore,
+  updateLaserVictim as updateLaserVictimCore,
+  updatePeePuddleTimers as updatePeePuddleTimersCore,
+  updateShadowClones as updateShadowClonesCore,
+  updateSkill as updateSkillCore,
+  updateSpaceHeaterTimers as updateSpaceHeaterTimersCore,
+} from './core/ultRuntime';
 import { CinematicsController } from './presentation/cinematics';
 import { PresentationController } from './presentation/effects';
 import type {
@@ -330,6 +349,7 @@ export class GameEngine {
   /** Seconds elapsed since each playground trampoline's last bounce (drives elastic 3D rebound). */
   private fx: PresentationController;
   private cinematics: CinematicsController;
+  private readonly coreCtx: CoreContext;
 
   /** Seconds elapsed since each playground trampoline's last bounce (drives elastic 3D rebound). */
   public get trampolineBounceAge(): Map<string, number> { return this.fx.trampolineBounceAge; }
@@ -577,6 +597,174 @@ export class GameEngine {
       spawnBurstParticles: (origin, color, count, maxSpeed, z, radiusScale) =>
         this.fx.spawnBurstParticles(origin, color, count, maxSpeed, z, radiusScale),
     });
+    this.coreCtx = {
+      get config() { return self.config; },
+      set config(v) { self.config = v; },
+      get arena() { return self.arena; },
+      set arena(v) { self.arena = v; },
+      get playerCount() { return self.playerCount; },
+      set playerCount(v) { self.playerCount = v; },
+      get players() { return self.players; },
+      set players(v) { self.players = v; },
+      get kitchenItems() { return self.kitchenItems; },
+      set kitchenItems(v) { self.kitchenItems = v; },
+      get rackRestockTimers() { return self.rackRestockTimers; },
+      set rackRestockTimers(v) { self.rackRestockTimers = v; },
+      get rackRestockLeftById() { return self.rackRestockLeftById; },
+      set rackRestockLeftById(v) { self.rackRestockLeftById = v; },
+      get darts() { return self.darts; },
+      set darts(v) { self.darts = v; },
+      get bombs() { return self.bombs; },
+      set bombs(v) { self.bombs = v; },
+      get treats() { return self.treats; },
+      set treats(v) { self.treats = v; },
+      get feeder() { return self.feeder; },
+      set feeder(v) { self.feeder = v; },
+      get sprinklers() { return self.sprinklers; },
+      set sprinklers(v) { self.sprinklers = v; },
+      get seesaws() { return self.seesaws; },
+      set seesaws(v) { self.seesaws = v; },
+      get boxes() { return self.boxes; },
+      set boxes(v) { self.boxes = v; },
+      get pushableProps() { return self.pushableProps; },
+      set pushableProps(v) { self.pushableProps = v; },
+      get tomes() { return self.tomes; },
+      set tomes(v) { self.tomes = v; },
+      get hairballs() { return self.hairballs; },
+      set hairballs(v) { self.hairballs = v; },
+      get peePuddles() { return self.peePuddles; },
+      set peePuddles(v) { self.peePuddles = v; },
+      get spaceHeaters() { return self.spaceHeaters; },
+      set spaceHeaters(v) { self.spaceHeaters = v; },
+      get shadowClones() { return self.shadowClones; },
+      set shadowClones(v) { self.shadowClones = v; },
+      get waterPark() { return self.waterPark; },
+      get simTime() { return self.simTime; },
+      set simTime(v) { self.simTime = v; },
+      get winnerId() { return self.winnerId; },
+      set winnerId(v) { self.winnerId = v; },
+      get teams() { return self.teams; },
+      set teams(v) { self.teams = v; },
+      get teamWins() { return self.teamWins; },
+      set teamWins(v) { self.teamWins = v; },
+      get winnerTeam() { return self.winnerTeam; },
+      set winnerTeam(v) { self.winnerTeam = v; },
+      get lastHitBy() { return self.lastHitBy; },
+      set lastHitBy(v) { self.lastHitBy = v; },
+      get furnitureSurfaces() { return self.furnitureSurfaces; },
+      set furnitureSurfaces(v) { self.furnitureSurfaces = v; },
+      get bombSpawnTimer() { return self.bombSpawnTimer; },
+      set bombSpawnTimer(v) { self.bombSpawnTimer = v; },
+      get boxSpawnTimer() { return self.boxSpawnTimer; },
+      set boxSpawnTimer(v) { self.boxSpawnTimer = v; },
+      get propSpawnTimer() { return self.propSpawnTimer; },
+      set propSpawnTimer(v) { self.propSpawnTimer = v; },
+      get springSpawnTimer() { return self.springSpawnTimer; },
+      set springSpawnTimer(v) { self.springSpawnTimer = v; },
+      get treatRefillTimer() { return self.treatRefillTimer; },
+      set treatRefillTimer(v) { self.treatRefillTimer = v; },
+      get feederPourParticleTimer() { return self.feederPourParticleTimer; },
+      set feederPourParticleTimer(v) { self.feederPourParticleTimer = v; },
+      get wallBumpCooldown() { return self.wallBumpCooldown; },
+      set wallBumpCooldown(v) { self.wallBumpCooldown = v; },
+      get stormState() { return self.stormState; },
+      set stormState(v) { self.stormState = v; },
+      get peeStingTimer() { return self.peeStingTimer; },
+      set peeStingTimer(v) { self.peeStingTimer = v; },
+      get hissBlastDone() { return self.hissBlastDone; },
+      set hissBlastDone(v) { self.hissBlastDone = v; },
+      get rampageRoarDone() { return self.rampageRoarDone; },
+      set rampageRoarDone(v) { self.rampageRoarDone = v; },
+      get rampageSlamDone() { return self.rampageSlamDone; },
+      set rampageSlamDone(v) { self.rampageSlamDone = v; },
+      get yowlBeat1Done() { return self.yowlBeat1Done; },
+      set yowlBeat1Done(v) { self.yowlBeat1Done = v; },
+      get yowlRallyDone() { return self.yowlRallyDone; },
+      set yowlRallyDone(v) { self.yowlRallyDone = v; },
+      get heaterPlaceDone() { return self.heaterPlaceDone; },
+      set heaterPlaceDone(v) { self.heaterPlaceDone = v; },
+      get heaterPulseTimer() { return self.heaterPulseTimer; },
+      set heaterPulseTimer(v) { self.heaterPulseTimer = v; },
+      get bunnyState() { return self.bunnyState; },
+      set bunnyState(v) { self.bunnyState = v; },
+      get laserFlickVel() { return self.laserFlickVel; },
+      set laserFlickVel(v) { self.laserFlickVel = v; },
+      get laserSteerAngle() { return self.laserSteerAngle; },
+      set laserSteerAngle(v) { self.laserSteerAngle = v; },
+      get laserClickOnDone() { return self.laserClickOnDone; },
+      set laserClickOnDone(v) { self.laserClickOnDone = v; },
+      get laserClickOffDone() { return self.laserClickOffDone; },
+      set laserClickOffDone(v) { self.laserClickOffDone = v; },
+      get roombaBumpCooldown() { return self.roombaBumpCooldown; },
+      set roombaBumpCooldown(v) { self.roombaBumpCooldown = v; },
+      rand: () => self.rand(),
+      visualRand: () => self.visualRand(),
+      allocEntityId: () => self.nextEntityId++,
+      emit: (ev) => self.emit(ev),
+      triggerCombatHitstop: (d) => self.triggerCombatHitstop(d),
+      isTeamMode: () => self.isTeamMode(),
+      areEnemies: (a, b) => self.areEnemies(a, b),
+      areEnemyIds: (a, b) => self.areEnemyIds(a, b),
+      getPlayerStats: (p) => self.getPlayerStats(p),
+      getEnergyStatScale: (p) => self.getEnergyStatScale(p),
+      getEnergyPassiveSkillScale: (p) => self.getEnergyPassiveSkillScale(p),
+      canAffordDash: (p) => self.canAffordDash(p),
+      getZoomiesMultiplier: (p) => self.getZoomiesMultiplier(p),
+      getEffectiveStatScale: (p) => self.getEffectiveStatScale(p),
+      incomingDamage: (p, dmg) => self.incomingDamage(p, dmg),
+      extraFoodPlayers: () => self.extraFoodPlayers(),
+      damagePlayer: (t, dmg, kx, ky, cause, atk, contact) =>
+        self.damagePlayer(t, dmg, kx, ky, cause, atk, contact),
+      damageShadowClone: (cl, dmg, kx, ky, cause, atk, contact) =>
+        self.damageShadowClone(cl, dmg, kx, ky, cause, atk, contact),
+      recordMeleeImpact: (atk, t, contact) => self.recordMeleeImpact(atk, t, contact),
+      findNearestLivingEnemy: (s, from) => self.findNearestLivingEnemy(s, from),
+      meleeRangeOf: (p) => self.meleeRangeOf(p),
+      meleeArcOf: (p) => self.meleeArcOf(p),
+      isScratcherSwinger: (p) => self.isScratcherSwinger(p),
+      swingsPan: (p) => self.swingsPan(p),
+      swingsPillow: (p) => self.swingsPillow(p),
+      isMeleeInConeAndLOS: (a, t) => self.isMeleeInConeAndLOS(a, t),
+      hasEnemyInMeleeStrikeZone: (p, f) => self.hasEnemyInMeleeStrikeZone(p, f),
+      shouldUseFullWhiffRecovery: (p) => self.shouldUseFullWhiffRecovery(p),
+      startMeleeAttack: (a) => self.startMeleeAttack(a),
+      stopHealing: (p, silent) => self.stopHealing(p, silent),
+      tickHealPackExpiry: (p, dt) => self.tickHealPackExpiry(p, dt),
+      shouldDeferMeleeForHealPack: (p, f) => self.shouldDeferMeleeForHealPack(p, f),
+      resolvePlayerHealing: (p, f, dt) => self.resolvePlayerHealing(p, f, dt),
+      interruptRevive: (r, byEnemy) => self.interruptRevive(r, byEnemy),
+      resolvePlayerRevive: (p, f, dt) => self.resolvePlayerRevive(p, f, dt),
+      getTreatTipPos: (t) => self.getTreatTipPos(t),
+      resolvePlayerEating: (p, f, dt) => self.resolvePlayerEating(p, f, dt),
+      grantTomeBuff: (pid, buff, opts) => self.grantTomeBuff(pid, buff, opts),
+      breakBox: (box, atk) => self.breakBox(box, atk),
+      detonateBombById: (id) => self.detonateBombById(id),
+      isCatOnPropSurface: (cat, prop) => self.isCatOnPropSurface(cat, prop),
+      swatPushableProp: (prop, atk) => self.swatPushableProp(prop, atk),
+      isNearFeeder: (pt, pad) => self.isNearFeeder(pt, pad),
+      addSkillMeter: (p, amt, ig) => self.addSkillMeter(p, amt, ig),
+      updateSkill: (p, f, dt) => self.updateSkill(p, f, dt),
+      endSkill: (p, sup) => self.endSkill(p, sup),
+      scarePee: (p, isCast) => self.scarePee(p, isCast),
+      unhookLaser: (o, mashed) => self.unhookLaser(o, mashed),
+      updateLaserVictim: (p, raw, dt) => self.updateLaserVictim(p, raw, dt),
+      checkLaserCrash: (p, vx, vy) => self.checkLaserCrash(p, vx, vy),
+      clearAimState: (p) => self.clearAimState(p),
+      armThrowMoveLock: (p, ang) => self.armThrowMoveLock(p, ang),
+      throwMoveLocked: (p, f, dt) => self.throwMoveLocked(p, f, dt),
+      springInput: (p, f, dt, blocked) => self.springInput(p, f, dt, blocked),
+      springLaunchAim: (a, pr, r, ba, ps, c, isS, lta, sr) =>
+        self.springLaunchAim(a, pr, r, ba, ps, c, isS, lta, sr),
+      steerQuickThrow: (s, o, r, dt, rs, cr, mb) =>
+        self.steerQuickThrow(s, o, r, dt, rs, cr, mb),
+      performDartAttack: (a, pr, h, ps, c) => self.performDartAttack(a, pr, h, ps, c),
+      tryPickUpKitchenItem: (p, held, facing) => self.tryPickUpKitchenItem(p, held, facing),
+      startKitchenToss: (p, pr, c) => self.startKitchenToss(p, pr, c),
+      dishAim: (p, pr, ba, k, c) => self.dishAim(p, pr, ba, k, c),
+      tryStartLadderClimb: (p, aim) => self.tryStartLadderClimb(p, aim),
+      advanceLadderClimb: (p, f, dt) => self.advanceLadderClimb(p, f, dt),
+      dropOffLadder: (p) => self.dropOffLadder(p),
+    };
     this.resetRound(true, true);
   }
 
@@ -1946,100 +2134,7 @@ export class GameEngine {
     }
 
     // 3a. Treehouse Park Giant Seesaws (teamwork catapult physics!)
-    if (this.arena.treehouse && this.seesaws.length > 0) {
-      updateTreehouseSeesaws(this.arena, this.seesaws, this.players, dt, {
-        jumpGravity: this.config.jumpGravity,
-        onSeesawSlam: (seesaw, slammer, riders, highPower) => {
-          this.emit({
-            type: 'seesaw-slam',
-            pivot: seesaw.config.pivot,
-            hammerPos: seesaw.hammerPos,
-            launchPos: seesaw.launchPos,
-            slammer,
-            riderPositions: riders.map((r) => r.pos),
-            highPower,
-          });
-          if (highPower) {
-            // Teamwork launch payoff: knockback shockwave around the Hammer End + brief Nine Lives Shield for grounded teammates!
-            const launchedAlly = riders.some((r) => !this.areEnemies(slammer, r));
-            if (launchedAlly) {
-              const launchedIds = new Set(riders.map((r) => r.id));
-              const center = { x: seesaw.hammerPos.x, y: seesaw.hammerPos.y };
-              const radius = TREEHOUSE.slamWaveRadius;
-              let waveHit = false;
-              for (const target of this.players) {
-                if (
-                  target.hp <= 0 ||
-                  !this.areEnemies(slammer, target) ||
-                  launchedIds.has(target.id) ||
-                  target.tunnelState ||
-                  target.jumpPhase === 'airborne' ||
-                  target.z > 75
-                ) {
-                  continue;
-                }
-                const dx = target.pos.x - center.x;
-                const dy = target.pos.y - center.y;
-                const d = Math.hypot(dx, dy);
-                if (d - target.radius > radius) continue;
-                if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(center, target.pos, obs))) continue;
-                waveHit = true;
-                const dirX = d > 1 ? dx / d : Math.cos(seesaw.config.angle);
-                const dirY = d > 1 ? dy / d : Math.sin(seesaw.config.angle);
-                const falloff = 1 - 0.35 * Math.min(1, d / radius);
-                const kb = TREEHOUSE.slamWaveKnockback * falloff;
-                target.knockbackVel.x += dirX * kb;
-                target.knockbackVel.y += dirY * kb;
-                target.hitstunTimer = Math.max(target.hitstunTimer, TREEHOUSE.slamWaveHitstun);
-                target.knockbackLockTimer = Math.max(target.knockbackLockTimer, 0.28);
-                target.isEating = false;
-                target.isHealing = false;
-                if (target.reviveTargetId !== null) this.interruptRevive(target, true);
-                this.emit({ type: 'seesaw-slam-hit', pos: target.pos, z: target.z });
-              }
-              for (const clone of this.shadowClones) {
-                if (!clone.alive || !this.areEnemyIds(slammer.id, clone.ownerId)) continue;
-                const c = clone.state;
-                if (c.z > 75) continue;
-                const dx = c.pos.x - center.x;
-                const dy = c.pos.y - center.y;
-                const d = Math.hypot(dx, dy);
-                if (d - c.radius > radius) continue;
-                waveHit = true;
-                const dirX = d > 1 ? dx / d : Math.cos(seesaw.config.angle);
-                const dirY = d > 1 ? dy / d : Math.sin(seesaw.config.angle);
-                const falloff = 1 - 0.35 * Math.min(1, d / radius);
-                c.knockbackVel.x += dirX * TREEHOUSE.slamWaveKnockback * falloff;
-                c.knockbackVel.y += dirY * TREEHOUSE.slamWaveKnockback * falloff;
-                c.hitstunTimer = Math.max(c.hitstunTimer, TREEHOUSE.slamWaveHitstun);
-              }
-              this.emit({
-                type: 'seesaw-slam-wave',
-                ownerId: slammer.id,
-                pos: center,
-                angle: seesaw.config.angle,
-                radius,
-                hit: waveHit,
-              });
-              for (const ally of this.players) {
-                if (ally.hp <= 0 || this.areEnemies(slammer, ally)) continue;
-                if (launchedIds.has(ally.id) || ally.z >= 90) continue;
-                this.grantTomeBuff(ally.id, 'nine-lives', {
-                  durationOverride: TREEHOUSE.slamShieldDuration,
-                  silent: ally.id !== slammer.id,
-                });
-              }
-            }
-          }
-        },
-        onLowSlamHint: (slammer) => {
-          if (!slammer.isAi && slammer.emptyNoticeCooldown <= 0) {
-            slammer.emptyNoticeCooldown = 1.1;
-            this.emit({ type: 'seesaw-hint', slammer });
-          }
-        },
-      });
-    }
+    stepTreehouseSeesawsCore(this.coreCtx, dt);
 
     // 3b. Update Yolo's Shadow Clones (flanking AI, attacks, physics & collision)
     this.updateShadowClones(dt);
@@ -3841,106 +3936,16 @@ export class GameEngine {
     }
   }
 
-  /** Starts a vine-ladder climb if `p` stands at a free ladder foot and isn't aiming away from it. */
   private tryStartLadderClimb(p: PlayerState, aim: Vec2): boolean {
-    const ladder = ladderNear(this.arena, p.pos);
-    if (!ladder || !p.treehouse) return false;
-    if (this.players.some((o) => o !== p && o.hp > 0 && o.treehouse?.climb?.ladderId === ladder.id)) return false;
-    const tx = ladder.hang.x - p.pos.x;
-    const ty = ladder.hang.y - p.pos.y;
-    const td = Math.hypot(tx, ty);
-    const ad = Math.hypot(aim.x, aim.y);
-    if (td > 1 && ad > 1e-3 && (aim.x * tx + aim.y * ty) / (td * ad) < -0.3) return false;
-
-    p.treehouse.climb = { ladderId: ladder.id, progress: 0, startPos: { x: p.pos.x, y: p.pos.y } };
-    p.jumpCooldownTimer = this.config.jumpCooldown;
-    p.dashTimer = 0;
-    p.springHoldTime = 0;
-    p.springAim = null;
-    p.isEating = false;
-    p.eatingCan = false;
-    this.stopHealing(p);
-    this.clearAimState(p);
-    this.emit({ type: 'jump', player: p, burst: false });
-    return true;
+    return tryStartLadderClimbCore(this.coreCtx, p, aim);
   }
 
-  /** Advances a slow vine-ladder climb; Dash lets go, finishing steps the cat onto the canopy deck. */
   private advanceLadderClimb(p: PlayerState, frame: PlayerControlFrame, dt: number): void {
-    const th = p.treehouse!;
-    const climb = th.climb!;
-    const ladder = this.arena.treehouse?.ladders.find((l) => l.id === climb.ladderId);
-    if (!ladder) {
-      th.climb = null;
-      return;
-    }
-    if (frame.dashPressed) {
-      this.dropOffLadder(p);
-      return;
-    }
-    climb.progress = Math.min(1, climb.progress + dt / TREEHOUSE.ladderClimbTime);
-    const mount = Math.min(1, climb.progress / TREEHOUSE.ladderMountFrac);
-    // Last stretch: front paws already on the deck, the cat hauls itself over the lip to the landing spot
-    const over = Math.max(0, (climb.progress - (1 - TREEHOUSE.ladderDismountFrac)) / TREEHOUSE.ladderDismountFrac);
-    p.pos.x = climb.startPos.x + (ladder.hang.x - climb.startPos.x) * mount + (ladder.top.x - ladder.hang.x) * over;
-    p.pos.y = climb.startPos.y + (ladder.hang.y - climb.startPos.y) * mount + (ladder.top.y - ladder.hang.y) * over;
-    p.z = ladderClimbZ(ladder, climb.progress);
-    p.groundZ = p.z;
-    p.vz = 0;
-    p.jumpPhase = 'grounded';
-    p.vel.x = p.vel.y = 0;
-    p.selfVel.x = p.selfVel.y = 0;
-    p.knockbackVel.x = p.knockbackVel.y = 0;
-    p.facingAngle = ladder.faceAngle;
-    p.isEating = false;
-    this.stopHealing(p);
-
-    if (climb.progress >= 1) {
-      th.climb = null;
-      p.pos.x = ladder.top.x;
-      p.pos.y = ladder.top.y;
-      p.z = ladder.topZ;
-      p.groundZ = ladder.topZ;
-      p.jumpPhase = 'land';
-      p.jumpLandTimer = JUMP_LAND_DURATION;
-      th.wasAirborne = false;
-      th.airborneFromZ = ladder.topZ;
-      th.peakZ = ladder.topZ;
-      this.emit({
-        type: 'land',
-        player: p,
-        onFurniture: true,
-        supportZ: ladder.topZ,
-        burst: true,
-        canopyLeaf: true,
-      });
-    }
+    advanceLadderClimbCore(this.coreCtx, p, frame, dt);
   }
 
-  /** Lets go of (or gets knocked off) a vine ladder: the cat drops back to the meadow below. */
   private dropOffLadder(p: PlayerState): void {
-    const th = p.treehouse;
-    const climb = th?.climb;
-    if (!th || !climb) return;
-    const ladder = this.arena.treehouse?.ladders.find((l) => l.id === climb.ladderId);
-    th.climb = null;
-    const away = (ladder?.faceAngle ?? p.facingAngle) + Math.PI;
-    const push = TREEHOUSE.ladderDropPush;
-    p.jumpPhase = 'airborne';
-    p.vz = 0;
-    p.groundZ = 0;
-    p.jumpAirDuration = 0;
-    p.jumpAirElapsed = 0;
-    p.jumpAirGravity = 0;
-    p.jumpVaultHeight = 0;
-    p.jumpAirVel = { x: 0, y: 0 };
-    p.selfVel.x = Math.cos(away) * push;
-    p.selfVel.y = Math.sin(away) * push;
-    p.vel.x = p.selfVel.x;
-    p.vel.y = p.selfVel.y;
-    th.wasAirborne = true;
-    th.airborneFromZ = 0;
-    th.peakZ = p.z;
+    dropOffLadderCore(this.coreCtx, p);
   }
 
   /**
@@ -5245,338 +5250,25 @@ export class GameEngine {
   }
 
   private tryPickUpKitchenItem(p: PlayerState, held: boolean, facing: number): boolean {
-    if (!this.kitchenItems.length || p.itemFollowThrough > 0 || p.meleePhase !== 'idle' ||
-        p.hitstunTimer > 0 || p.skillActive || p.skillPending || p.dashTimer > 0 ||
-        p.jumpPhase === 'airborne' || p.jumpPhase === 'crouch') return false;
-    const strictCombatCone = this.hasEnemyInMeleeStrikeZone(p, facing);
-    const item = nearestKitchenItem(this.arena, this.kitchenItems, p, facing, strictCombatCone);
-    if (!item) return false;
-    // After a northward jump, face back into the kitchen for a tap throw.
-    if (item.rackAccess && Math.sin(p.facingAngle) < -0.5) p.facingAngle = Math.PI / 2;
-    if (item.kind === 'can') item.waitForRelease = held;
-    p.kitchenItem = item;
-    item.owner = p.id;
-    item.state = 'held';
-    item.age = 0;
-    this.emit({ type: 'item-pickup', pos: item.pos, z: item.z, player: p, kind: item.kind });
-    return true;
+    return tryPickUpKitchenItemCore(this.coreCtx, p, held, facing);
   }
 
   private startKitchenToss(p: PlayerState, precision: boolean, charge = 0): void {
-    const item = p.kitchenItem;
-    if (!item || item.state !== 'held' || p.meleePhase !== 'idle' || p.hitstunTimer > 0 ||
-        p.skillActive || p.dashTimer > 0 || p.jumpPhase === 'airborne' || p.jumpPhase === 'crouch') return;
-    item.state = 'windup';
-    item.angle = p.facingAngle;
-    item.precision = precision;
-    item.charge = precision ? charge : 0;
-    item.age = 0;
+    startKitchenTossCore(p, precision, charge);
   }
 
   private dishAim(
-    p: PlayerState, precision: boolean, baseAngle = p.facingAngle,
-    kind: KitchenKind = p.kitchenItem?.kind ?? 'plate', charge = 0
+    p: PlayerState,
+    precision: boolean,
+    baseAngle = p.facingAngle,
+    kind: KitchenKind = p.kitchenItem?.kind ?? 'plate',
+    charge = 0
   ) {
-    const chargeMult = precision ? throwChargeRangeMult(charge) : 1;
-    const range = this.config.dartRange * itemRangeMult(kind) * chargeMult * getElevationRangeMult(p.z);
-    const impactRadius = kind === 'can' ? 48 : itemImpactRadius(kind);
-    const aim = this.springLaunchAim(
-      p,
-      precision,
-      range,
-      baseAngle,
-      false,
-      0,
-      false,
-      kind === 'can' && this.config.canLobToAllyEnabled
-    );
-    if (aim.targetZ !== null) {
-      const offset = baseAngle + aim.delta - aim.angle;
-      const along = aim.distance * Math.cos(offset);
-      const lateral = Math.abs(aim.distance * Math.sin(offset));
-      // Only shorten the arc for a cat inside the impact corridor.
-      if (along > 0 && along <= range && lateral < impactRadius) {
-        return { angle: aim.angle, range, targetDistance: along, targetHeight: aim.targetZ - SPRING_CRUISE_HEIGHT };
-      }
-    }
-    // No target: anything lobbed from a high perch (can, plate, bowl, pillow) arcs down onto whatever
-    // is below the end of the throw (and stays inside the arena) instead of sailing flat at perch
-    // height and then falling far past its range. Cat Cans are also clamped inside arena bounds on
-    // ground throws so open-edge arenas never waste a tossed can out of bounds.
-    let targetDistance = range;
-    let targetHeight = p.z;
-    if (p.z > 20 || kind === 'can') {
-      const dirX = Math.cos(aim.angle);
-      const dirY = Math.sin(aim.angle);
-      const margin = WALL_THICKNESS + 30;
-      const edgeX = dirX > 1e-6 ? (this.arena.width - margin - p.pos.x) / dirX : dirX < -1e-6 ? (margin - p.pos.x) / dirX : Infinity;
-      const edgeY = dirY > 1e-6 ? (this.arena.height - margin - p.pos.y) / dirY : dirY < -1e-6 ? (margin - p.pos.y) / dirY : Infinity;
-      const maxInside = Math.max(0, Math.min(range, edgeX, edgeY));
-      targetDistance = maxInside > 0 ? Math.max(Math.min(40, maxInside), maxInside) : 0;
-      if (p.z > 20) {
-        const landing = { x: p.pos.x + dirX * targetDistance, y: p.pos.y + dirY * targetDistance };
-        const ground = getJumpableSurfaceAt(this.arena, landing, 0, p.z + 6);
-        // launchItem aims 27 above targetHeight (cat-body height); with no cat there, aim at the floor itself.
-        if (ground < p.z - 10) targetHeight = ground - 20;
-      }
-    }
-    return { angle: aim.angle, range, targetHeight, targetDistance };
-  }
-
-  private scatterDishShards(item: KitchenItem, owner: PlayerState, damage: number): void {
-    const hit = (cat: PlayerState, clone?: ShadowCloneState) => {
-      if (!this.areEnemies(owner, cat)) return;
-      const fraction = shardFraction(this.arena, item, cat);
-      if (fraction <= 0) return;
-      const dx = cat.pos.x - item.pos.x, dy = cat.pos.y - item.pos.y;
-      const kick = 165 * fraction / Math.max(1, Math.hypot(dx, dy));
-      if (clone) this.damageShadowClone(clone, damage * fraction, dx * kick, dy * kick, 'dish', owner);
-      else this.damagePlayer(cat, damage * fraction, dx * kick, dy * kick, 'dish', owner);
-    };
-    for (const cat of this.players) hit(cat);
-    for (const clone of this.shadowClones) if (clone.alive) hit(clone.state, clone);
-  }
-
-  /** Wide fluffy pillow impact: low damage, huge knockback across PILLOW_IMPACT_RADIUS. */
-  private pillowWhump(
-    item: KitchenItem,
-    owner: PlayerState,
-    damage: number,
-    alreadyHitIds: Set<number>,
-    alreadyHitCloneIds: Set<number>
-  ): void {
-    const fwdX = Math.cos(item.angle);
-    const fwdY = Math.sin(item.angle);
-    const applySplash = (cat: PlayerState, clone?: ShadowCloneState) => {
-      if (!this.areEnemies(owner, cat)) return;
-      if (clone ? alreadyHitCloneIds.has(clone.id) : alreadyHitIds.has(cat.id)) return;
-      const fraction = shardFraction(this.arena, item, cat);
-      if (fraction <= 0) return;
-      const dx = cat.pos.x - item.pos.x;
-      const dy = cat.pos.y - item.pos.y;
-      const d = Math.hypot(dx, dy);
-      // Blend throw momentum with outward push so wide-area hits still send foes flying back!
-      const rx = d > 1 ? dx / d : fwdX;
-      const ry = d > 1 ? dy / d : fwdY;
-      const bx = fwdX * 0.65 + rx * 0.35;
-      const by = fwdY * 0.65 + ry * 0.35;
-      const bLen = Math.hypot(bx, by) || 1;
-      const kb = PILLOW_THROW_KNOCKBACK * fraction;
-      if (clone) {
-        this.damageShadowClone(clone, damage * fraction, (bx / bLen) * kb, (by / bLen) * kb, 'pillow', owner);
-      } else {
-        this.damagePlayer(cat, damage * fraction, (bx / bLen) * kb, (by / bLen) * kb, 'pillow', owner);
-      }
-    };
-    for (const cat of this.players) applySplash(cat);
-    for (const clone of this.shadowClones) if (clone.alive) applySplash(clone.state, clone);
-
-    // Thrown pillows also pop mystery boxes and trigger water balloons inside their wide whump area.
-    if (item.z <= 58) {
-      const hitBoxes = this.boxes.filter(
-        b => Math.hypot(b.pos.x - item.pos.x, b.pos.y - item.pos.y) <= PILLOW_IMPACT_RADIUS + b.radius * 0.5
-      );
-      for (const box of hitBoxes) this.breakBox(box, owner);
-      const hitBombs = this.bombs
-        .filter(b => Math.hypot(b.pos.x - item.pos.x, b.pos.y - item.pos.y) <= PILLOW_IMPACT_RADIUS + b.radius * 0.5)
-        .map(b => b.id);
-      for (const id of hitBombs) this.detonateBombById(id);
-    }
-  }
-
-  /**
-   * Each counter plate rack independently waits until all of its plates are gone, then
-   * restocks one plate every RACK_RESTOCK_INTERVAL seconds until a full rack is back.
-   */
-  private updatePlateRack(dt: number): void {
-    const racks = new Map<string, KitchenItem[]>();
-    for (const item of this.kitchenItems) {
-      if (!item.rackAccess) continue;
-      const id = item.rackId ?? 'sink';
-      let list = racks.get(id);
-      if (!list) {
-        list = [];
-        racks.set(id, list);
-      }
-      list.push(item);
-    }
-    for (const [id, rack] of racks) {
-      let left = this.rackRestockLeftById.get(id) ?? 0;
-      if (left <= 0) {
-        if (!rack.every((i) => i.state === 'broken')) {
-          this.rackRestockTimers.delete(id);
-          continue;
-        }
-        left = rack.length;
-        this.rackRestockLeftById.set(id, left);
-        this.rackRestockTimers.set(id, RACK_RESTOCK_INTERVAL);
-      }
-      const nextTimer = (this.rackRestockTimers.get(id) ?? RACK_RESTOCK_INTERVAL) - dt;
-      if (nextTimer > 0) {
-        this.rackRestockTimers.set(id, nextTimer);
-        continue;
-      }
-      const slot = rack.find((i) => i.state === 'broken');
-      if (slot) resetKitchenItem(slot);
-      left--;
-      this.rackRestockLeftById.set(id, left);
-      if (left > 0) this.rackRestockTimers.set(id, RACK_RESTOCK_INTERVAL);
-      else this.rackRestockTimers.delete(id);
-    }
+    return dishAimCore(this.coreCtx, p, precision, baseAngle, kind, charge);
   }
 
   private updateKitchenItems(dt: number): void {
-    this.updatePlateRack(dt);
-    for (const item of this.kitchenItems) {
-      item.age += dt;
-      if (item.puffAge !== undefined) {
-        item.puffAge += dt;
-        if (item.puffAge > 1.0) item.puffAge = undefined;
-      }
-      if (item.state === 'broken') {
-        // Sink-rack plates restock as a batch in updatePlateRack.
-        if (item.rackAccess) continue;
-        const refill = item.kind === 'can' ? CAN_REFILL_TIME : DISH_REFILL_TIME;
-        if (item.age >= refill) resetKitchenItem(item);
-        continue;
-      }
-      if (item.state === 'opened') {
-        if (item.foodAmount <= 0.01 || item.age >= CAN_OPENED_LIFETIME) {
-          item.state = 'broken';
-          item.age = 0;
-        }
-        continue;
-      }
-      if (item.state === 'ready') {
-        const dropped = item.pos.x !== item.home.x || item.pos.y !== item.home.y;
-        const returnAfter = item.kind === 'pillow' ? PILLOW_RETURN_TIME : 15;
-        if ((item.kind === 'pan' || item.kind === 'pillow') && dropped && item.age >= returnAfter) {
-          if (item.kind === 'pillow') this.emit({ type: 'pillow-reset-feathers', pos: item.pos, z: item.z, count: 7 });
-          resetKitchenItem(item);
-          if (item.kind === 'pillow') this.emit({ type: 'pillow-reset-feathers', pos: item.pos, z: item.z, count: 6 });
-        }
-        continue;
-      }
-      const owner = this.players[item.owner!];
-      let flightTime = dt;
-      if (item.state === 'held' || item.state === 'windup') {
-        if (owner.hp <= 0) {
-          owner.kitchenItem = null;
-          resetKitchenItem(item);
-          continue;
-        }
-        if (item.state !== 'windup' || item.age < TOSS_WINDUP) continue;
-        // The direction was fixed the moment Spring was released; the windup cannot be re-aimed.
-        const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision, item.angle, item.kind, item.charge ?? 0);
-        flightTime = item.age - TOSS_WINDUP + releaseKitchenItem(item, owner, aim);
-        if (item.kind !== 'pan') this.armThrowMoveLock(owner, item.angle);
-        this.emit({ type: 'item-throw', player: owner, kind: item.kind });
-      } else if (item.kind !== 'pan' && !item.precision) {
-        this.steerQuickThrow(
-          item, owner, item.speed * Math.max(0, itemFlightTime(item.kind) - item.age), dt,
-          SECONDARY_HOMING_RATE_SCALE, SECONDARY_HOMING_CONE_RAD, SECONDARY_HOMING_MAX_BEND_RAD
-        );
-      }
-      const pillow = item.kind === 'pillow';
-      const isCan = item.kind === 'can';
-      const damage =
-        this.getPlayerStats(owner).springDamage *
-        (pillow ? PILLOW_THROW_DAMAGE_MULT : isCan ? CAN_DAMAGE_MULT : DISH_DAMAGE_MULT) *
-        this.getEffectiveStatScale(owner) *
-        getElevationDamageMult(item.launchZ ?? 0);
-      const directHitPlayers = new Set<number>();
-      const directHitClones = new Set<number>();
-      const impact = flyKitchenItem(this.arena, item, flightTime, (pos, z) => {
-        const kb = pillow ? PILLOW_THROW_KNOCKBACK : isCan ? CAN_KNOCKBACK : 165;
-        const dx = Math.cos(item.angle) * kb, dy = Math.sin(item.angle) * kb;
-        const cause: HitCause = pillow ? 'pillow' : isCan ? 'can' : 'dish';
-        for (const clone of this.shadowClones) {
-          if (!clone.alive || !this.areEnemyIds(owner.id, clone.ownerId) || !touchesDish(clone.state, pos, z, item.kind)) continue;
-          directHitClones.add(clone.id);
-          this.damageShadowClone(clone, damage, dx, dy, cause, owner);
-          return true;
-        }
-        for (const target of this.players) {
-          if (target === owner || target.tunnelState || !touchesDish(target, pos, z, item.kind)) continue;
-          if (this.areEnemies(owner, target)) {
-            directHitPlayers.add(target.id);
-            this.damagePlayer(target, damage, dx, dy, cause, owner);
-            if (isCan) {
-              target.hitstunTimer = Math.max(target.hitstunTimer, 0.48);
-            }
-          }
-          return true;
-        }
-        return false;
-      });
-      if (!impact) continue;
-      item.age = 0;
-      item.owner = null;
-      if (item.kind === 'pan') {
-        item.state = 'ready';
-        item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
-        if (outsideArena(this.arena, item.pos)) resetKitchenItem(item);
-        this.emit({ type: 'spring-bounce', pos: item.pos, z: item.z, burst: false });
-      } else if (isCan) {
-        const bonkedEnemy = impact === 'cat' && (directHitPlayers.size > 0 || directHitClones.size > 0);
-        if (bonkedEnemy) {
-          // Direct hit on an enemy bursts the can on impact (heavy bonk + stun) and destroys it so rivals never get a free meal!
-          this.emit({ type: 'can-bonk', pos: item.pos, z: item.z });
-          item.state = 'broken';
-          item.foodAmount = 0;
-        } else {
-          if (impact === 'wall') {
-            item.pos.x -= Math.cos(item.angle) * 14;
-            item.pos.y -= Math.sin(item.angle) * 14;
-          }
-          // Keep any delivered/landed can safely inside arena bounds & outside solid walls so cats can always eat it!
-          const inset = WALL_THICKNESS + 20;
-          item.pos.x = Math.max(inset, Math.min(this.arena.width - inset, item.pos.x));
-          item.pos.y = Math.max(inset, Math.min(this.arena.height - inset, item.pos.y));
-          const zeroVel: Vec2 = { x: 0, y: 0 };
-          for (const obs of this.arena.obstacles) {
-            if (!obs.jumpable) resolveCircleRectCollision(item.pos, zeroVel, 14, obs);
-          }
-          item.z = getJumpableSurfaceAt(this.arena, item.pos, 0, item.z + 12);
-          if (!outsideArena(this.arena, item.pos) && item.foodAmount > 0.12) {
-            item.state = 'opened';
-            item.groundBurst = false;
-            this.emit({ type: 'can-pop-open', pos: item.pos, z: item.z, manualOpen: false });
-          } else {
-            item.state = 'broken';
-            this.emit({ type: 'spring-bounce', pos: item.pos, z: item.z, burst: false });
-          }
-        }
-      } else if (pillow) {
-        // Option A: pillow bursts feathers + wide knockback whump, then stays where it landed for anyone to grab!
-        item.puffPos = { ...item.pos };
-        item.puffZ = item.z;
-        item.puffAge = 0;
-        this.pillowWhump(item, owner, damage, directHitPlayers, directHitClones);
-        this.emit({
-          type: 'pillow-land',
-          pos: item.pos,
-          z: item.z,
-          count: impact === 'cat' ? 16 : 11,
-          playLandSound: directHitPlayers.size === 0 && directHitClones.size === 0,
-        });
-        if (impact === 'wall') {
-          item.pos.x -= Math.cos(item.angle) * 20;
-          item.pos.y -= Math.sin(item.angle) * 20;
-        }
-        item.state = 'ready';
-        item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
-        if (outsideArena(this.arena, item.pos)) {
-          resetKitchenItem(item);
-          this.emit({ type: 'pillow-reset-feathers', pos: item.pos, z: item.z, count: 8 });
-        }
-      } else {
-        item.state = 'broken';
-        item.groundBurst = impact === 'surface';
-        if (item.groundBurst) this.scatterDishShards(item, owner, damage);
-        this.emit({ type: 'dish-shatter', pos: item.pos, z: item.z });
-      }
-    }
+    updateKitchenItemsCore(this.coreCtx, dt);
   }
 
   /** A giant Mocha swinging the cardboard scratcher (instead of a claw swipe) */
@@ -6709,542 +6401,8 @@ export class GameEngine {
   }
 
   // ---------------------------------------------------------------------------
-  // Cat skills
+  // Team relations & Cat ultimate skills (delegated to src/core/ultRuntime.ts)
   // ---------------------------------------------------------------------------
-
-  /** Adds to a cat's skill meter (only cats that have a skill, and not while it's running). */
-  private addSkillMeter(p: PlayerState, amount: number, ignoreHeater = false): void {
-    if (this.arena.waterpark) return;
-    if (amount <= 0 || p.skillActive || !this.config.skillsEnabled) return;
-    if (!skillForBreed(p.breed)) return;
-    // Pause both passive and Dash charge while Didi's heater is active. Test Mode can still fill it.
-    if (!ignoreHeater && this.spaceHeaters.some(h => h.ownerId === p.id)) return;
-    const wasFull = p.skillMeter >= SKILL_METER_MAX;
-    p.skillMeter = Math.min(SKILL_METER_MAX, p.skillMeter + amount);
-    if (!wasFull && p.skillMeter >= SKILL_METER_MAX) {
-      this.emit({ type: 'skill-ready', player: p });
-    }
-  }
-
-  /** Only defer a Jump press when it can actually begin a full-meter skill. */
-  private updateSkill(
-    p: PlayerState,
-    frame: PlayerControlFrame,
-    dt: number
-  ): { casting: boolean; jump: boolean } {
-    const idle = { casting: false, jump: !!frame.jumpPressed };
-    const consumed = { casting: false, jump: false };
-    if (p.skillActive) {
-      if (p.hp <= 0) {
-        this.endSkill(p);
-        return idle;
-      }
-      const rampage = p.skillActive === 'scratcher-rampage';
-      const bunny = p.skillActive === 'bunny-kick';
-      const yowl = p.skillActive === 'zoomies-yowl';
-      const heater = p.skillActive === 'space-heater';
-      // Bunny Kick: Jump during the kick flurry jumps straight into the launch finisher early
-      if (bunny && frame.jumpPressed) {
-        if (p.bunnyKickPhase === 'kick') {
-          p.bunnyKickPhase = 'launch';
-          p.bunnyKickPhaseTimer = 0;
-          p.skillDuration = p.skillTimer + BUNNY_KICK.launchTotalDur + BUNNY_KICK.recoverDur;
-        }
-      }
-      // Jump ends long channel casts (Hairball Storm / Laser Pointer) early.
-      // Short planted bursts (Hissteria / Space Heater / Zoomies Yowl) commit to their full animation.
-      const canJumpCancel =
-        p.skillActive === 'hairball-storm' || p.skillActive === 'laser-pointer';
-      if (canJumpCancel && frame.jumpPressed) {
-        const wasStorm = p.skillActive === 'hairball-storm';
-        this.endSkill(p);
-        if (wasStorm) p.hitstunTimer = Math.max(p.hitstunTimer, 0.25);
-        return consumed;
-      }
-      const jump = !bunny && !yowl && !isPlantedNow(p) && p.meleePhase !== 'recover' && !!frame.jumpPressed;
-      p.skillTimer += dt;
-      p.skillHeaveAge += dt;
-      if (p.skillActive === 'hairball-storm') this.updateHairballStorm(p, dt);
-      if (p.skillActive === 'hissteria') this.updateHissteria(p);
-      if (rampage) this.updateScratcherRampage(p);
-      if (p.skillActive === 'laser-pointer') this.updateLaserPointer(p, frame, dt);
-      if (bunny) this.updateBunnyKick(p, dt);
-      if (yowl) this.updateZoomiesYowl(p);
-      if (heater) this.updateSpaceHeaterCast(p);
-      if (p.skillActive === 'roomba-ride') this.updateRoombaRide(p, dt);
-      if (p.skillActive && p.skillTimer >= p.skillDuration) {
-        this.endSkill(p);
-        return { casting: false, jump };
-      }
-      return { casting: isPlantedNow(p), jump };
-    }
-
-    if (this.arena.waterpark || !this.config.skillsEnabled || !skillForBreed(p.breed) || p.hp <= 0) {
-      p.skillChargeTimer = 0;
-      p.skillPending = false;
-      return idle;
-    }
-    this.addSkillMeter(
-      p,
-      Math.max(0, this.config.skillMeterPassiveRate) * this.getEnergyPassiveSkillScale(p) * dt
-    );
-
-    if (p.meleePhase === 'recover') {
-      p.skillPending = false;
-      p.skillChargeTimer = 0;
-      return consumed;
-    }
-
-    const grounded =
-      (p.jumpPhase === 'grounded' || p.jumpPhase === 'land') && Math.abs(p.z - p.groundZ) <= 6;
-    // Allow voluntary Dash to cancel a hold, but never let incoming attacks/hitstun or knockback
-    // interrupt an ult charge once started.
-    if (frame.dashPressed && this.canAffordDash(p)) {
-      p.skillPending = false;
-      p.skillChargeTimer = 0;
-      return idle;
-    }
-    if (!p.skillPending) {
-      if (!grounded) {
-        p.skillChargeTimer = 0;
-        return idle;
-      }
-      if (p.kitchenItem && !canMeleeItem(p.kitchenItem.kind)) return idle;
-      if (frame.jumpPressed && frame.jumpHeld && p.skillMeter >= SKILL_METER_MAX) {
-        p.skillPending = true;
-        p.skillChargeTimer = 0;
-      }
-      if (!p.skillPending) return idle;
-    }
-    if (!frame.jumpHeld) {
-      p.skillPending = false;
-      p.skillChargeTimer = 0;
-      return { casting: false, jump: true };
-    }
-    p.skillChargeTimer += dt;
-    if (p.skillChargeTimer < Math.max(0.05, this.config.skillHoldTime)) return consumed;
-    this.startSkill(p);
-    return { casting: isPlantedNow(p), jump: false };
-  }
-
-  private startSkill(p: PlayerState): void {
-    const kind = skillForBreed(p.breed);
-    if (!kind) return;
-    p.skillActive = kind;
-    p.skillTimer = 0;
-    p.skillDuration =
-      kind === 'scare-pee'
-        ? Math.max(1, this.config.scarePeeAuraDuration)
-        : kind === 'hissteria'
-          ? HISSTERIA.duration
-          : kind === 'scratcher-rampage'
-            ? Math.max(
-                SCRATCHER_RAMPAGE.riseEnd + SCRATCHER_RAMPAGE.finaleLen + 1,
-                this.config.rampageDuration
-              )
-            : kind === 'laser-pointer'
-              ? Math.max(
-                  LASER_POINTER.introEnd + LASER_POINTER.outroLen + 1,
-                  this.config.laserDuration
-                )
-              : kind === 'bunny-kick'
-                ? BUNNY_KICK.wiggleDur +
-                  BUNNY_KICK.pounceDur +
-                  Math.max(0.5, this.config.bunnyKickDuration) +
-                  BUNNY_KICK.launchTotalDur +
-                  BUNNY_KICK.recoverDur
-                : kind === 'zoomies-yowl'
-                  ? ZOOMIES_YOWL.duration
-                  : kind === 'space-heater'
-                    ? SPACE_HEATER.castDuration
-                    : kind === 'shadow-clones'
-                      ? Math.max(3, this.config.shadowClonesDuration)
-                      : kind === 'roomba-ride'
-                        ? Math.max(
-                            ROOMBA_RIDE.mountEnd + ROOMBA_RIDE.dismountLen + 1,
-                            this.config.roombaDuration
-                          )
-                    : HAIRBALL_STORM.duration;
-    p.lastSkillCast = kind;
-    p.skillCastAge = 0;
-    this.hissBlastDone[p.id] = false;
-    this.rampageRoarDone[p.id] = false;
-    this.rampageSlamDone[p.id] = false;
-    this.yowlBeat1Done[p.id] = false;
-    this.yowlRallyDone[p.id] = false;
-    this.heaterPlaceDone[p.id] = false;
-    p.skillHeaveCount = 0;
-    p.skillHeaveAge = 99;
-    p.skillDamageDealt = this.players.map(() => 0);
-    p.skillMeter = 0;
-    p.skillChargeTimer = 0;
-    p.skillPending = false;
-    p.hitstunTimer = 0;
-    p.knockbackLockTimer = 0;
-    this.stopHealing(p);
-    p.isEating = false;
-    p.eatingTreatId = null;
-    p.eatingFeeder = false;
-    p.dashTimer = 0;
-    if (p.meleePhase === 'windup' || p.meleePhase === 'recover') {
-      p.meleePhase = 'idle';
-      p.meleePhaseTimer = 0;
-    }
-    if (kind === 'hairball-storm') {
-      this.stormState[p.id] = {
-        heaveIdx: 0,
-        megaDone: false,
-        ambientAcc: 0,
-        nextAimedAt: HAIRBALL_STORM.aimedStart,
-        recent: [],
-      };
-      this.emit({ type: 'hairball-start', player: p });
-    } else if (kind === 'bunny-kick') {
-      this.initBunnyKick(p);
-      this.emit({ type: 'bunny-wiggle', player: p });
-    } else if (kind === 'laser-pointer') {
-      this.initLaserPointer(p);
-      this.emit({ type: 'laser-start', player: p });
-    } else if (kind === 'shadow-clones') {
-      this.initShadowClones(p);
-      this.emit({ type: 'shadow-clones-start', player: p });
-    } else if (kind === 'scare-pee') {
-      p.peeCooldown = 0;
-      this.scarePee(p, true);
-    } else if (kind === 'scratcher-rampage') {
-      p.peeCooldown = 0;
-      this.emit({ type: 'rampage-start', player: p });
-    } else if (kind === 'space-heater') {
-      p.peeCooldown = 0;
-      this.emit({ type: 'space-heater-cast', player: p });
-    } else if (kind === 'roomba-ride') {
-      p.peeCooldown = 0;
-      this.roombaBumpCooldown[p.id] = Array.from({ length: MAX_PLAYERS }, () => 0);
-      p.roombaBumpAge = 99;
-      this.emit({ type: 'roomba-start', player: p });
-    } else {
-      // hissteria (blast fires at 0.07s via onHiss) & zoomies-yowl (fires at 0.08s via onZoomiesYowl)
-      p.peeCooldown = 0;
-    }
-  }
-
-  private endSkill(p: PlayerState, suppressRoombaEndSound = false): void {
-    if (p.skillActive === 'scratcher-rampage') p.radius = PLAYER_RADIUS;
-    if (p.skillActive === 'laser-pointer') this.releaseLaserVictims(p);
-    if (p.skillActive === 'bunny-kick') this.releaseBunnyKick(p);
-    if (p.skillActive === 'shadow-clones') this.despawnShadowClonesBy(p.id, true);
-    if (p.skillActive === 'roomba-ride' && !suppressRoombaEndSound && p.hp > 0) {
-      this.emit({ type: 'roomba-end', player: p, zapped: false });
-    }
-    p.skillActive = null;
-    p.skillTimer = 0;
-    p.skillChargeTimer = 0;
-    this.stormState[p.id] = null;
-  }
-
-  /** Momo's Roomba Ride per-step upkeep: ticks bumper cooldowns and auto-vacuums floor puddles & splats. */
-  private updateRoombaRide(p: PlayerState, dt: number): void {
-    p.roombaBumpAge += dt;
-    const cds = this.roombaBumpCooldown[p.id];
-    for (let i = 0; i < cds.length; i++) {
-      if (cds[i] > 0) cds[i] = Math.max(0, cds[i] - dt);
-    }
-    if (isPlantedNow(p)) return;
-
-    // Auto-vacuum Maki's pee puddles beneath the chassis
-    for (const pd of this.peePuddles) {
-      if (Math.abs(p.z - pd.z) > 18) continue;
-      const d = Math.hypot(p.pos.x - pd.pos.x, p.pos.y - pd.pos.y);
-      if (d <= pd.radius + p.radius + 14) {
-        pd.timer += ROOMBA_RIDE.puddleVacuumRate * dt;
-      }
-    }
-    // Auto-vacuum hairball floor splats
-    this.emit({ type: 'roomba-vacuum-tick', pos: p.pos, z: p.z, radius: p.radius });
-  }
-
-  /** Milky's heaves and the rain they call down (hairballs already falling keep falling). */
-  private updateHairballStorm(p: PlayerState, dt: number): void {
-    const st = this.stormState[p.id];
-    if (!st) return;
-    const H = HAIRBALL_STORM;
-    const t = p.skillTimer;
-    const fx = Math.cos(p.facingAngle);
-    const fy = Math.sin(p.facingAngle);
-
-    const heave = (mega: boolean, at: number) => {
-      p.skillHeaveCount += 1;
-      p.skillHeaveAge = Math.max(0, t - at);
-      // Small backward shuffle with every heave, like a real cat
-      p.pos.x -= fx * H.heaveShuffle * (mega ? 2 : 1);
-      p.pos.y -= fy * H.heaveShuffle * (mega ? 2 : 1);
-      this.emit({ type: 'hairball-heave', player: p, mega });
-    };
-
-    while (st.heaveIdx < HAIRBALL_HEAVE_TIMES.length && t >= HAIRBALL_HEAVE_TIMES[st.heaveIdx]) {
-      heave(false, HAIRBALL_HEAVE_TIMES[st.heaveIdx]);
-      st.heaveIdx += 1;
-    }
-
-    const opponents = this.players.filter((o) => this.areEnemies(p, o) && o.hp > 0);
-    const pickAimedTargets = (): PlayerState[] => {
-      const cap = H.maxAimedTargets;
-      if (opponents.length <= cap) return opponents;
-      const pool = [...opponents];
-      for (let i = 0; i < cap; i++) {
-        const j = i + Math.floor(this.rand() * (pool.length - i));
-        [pool[i], pool[j]] = [pool[j], pool[i]];
-      }
-      return pool.slice(0, cap);
-    };
-    if (!st.megaDone && t >= H.megaHeave) {
-      st.megaDone = true;
-      heave(true, H.megaHeave);
-      for (const o of pickAimedTargets()) {
-        const fall = this.hairballWarnTime() * H.megaFallFactor;
-        this.spawnHairball(p, this.predictLanding(o, fall * 0.5, 22), true);
-      }
-    }
-
-    // Random rain, spread out so it blankets the room
-    st.recent = st.recent.filter((r) => t - r.t < 1.2);
-    const drop = (pos: Vec2, mega: boolean) => {
-      this.spawnHairball(p, pos, mega);
-      st.recent.push({ x: pos.x, y: pos.y, t });
-    };
-
-    st.ambientAcc += Math.max(0, this.config.hairballPeakRate) * hairballRainEnvelope(t) * dt;
-    while (st.ambientAcc >= 1) {
-      st.ambientAcc -= 1;
-      drop(this.pickAmbientHairballSpot(st, t), false);
-    }
-
-    // Aimed drops: one wave every few tenths of a second, randomly targeting up to maxAimedTargets enemies
-    if (t >= H.aimedStart && t <= H.aimedEnd && t >= st.nextAimedAt) {
-      const interval = Math.max(0.15, this.config.hairballAimedInterval);
-      st.nextAimedAt = t + interval;
-      for (const o of pickAimedTargets()) {
-        drop(this.predictLanding(o, this.hairballWarnTime() * 0.6, 34), false);
-      }
-    }
-  }
-
-  private hairballWarnTime(): number {
-    return Math.max(0.3, this.config.hairballWarnTime);
-  }
-
-  /** Where a cat will roughly be after `lead` seconds, plus some scatter (kept out of walls). */
-  private predictLanding(o: PlayerState, lead: number, scatter: number): Vec2 {
-    const ang = this.rand() * Math.PI * 2;
-    const r = Math.sqrt(this.rand()) * scatter;
-    const guess = {
-      x: o.pos.x + o.vel.x * lead + Math.cos(ang) * r,
-      y: o.pos.y + o.vel.y * lead + Math.sin(ang) * r,
-    };
-    const m = 30;
-    guess.x = Math.min(this.arena.width - m, Math.max(m, guess.x));
-    guess.y = Math.min(this.arena.height - m, Math.max(m, guess.y));
-    return this.isOpenFloor(guess) ? guess : { x: o.pos.x, y: o.pos.y };
-  }
-
-  private isOpenFloor(pt: Vec2): boolean {
-    return !this.arena.obstacles.some((obs) => !obs.jumpable && circleIntersectsRect(pt, 12, obs));
-  }
-
-  private pickAmbientHairballSpot(st: HairballStormState, t: number): Vec2 {
-    const m = 40;
-    let fallback: Vec2 | null = null;
-    for (let tries = 0; tries < 12; tries++) {
-      const pt = {
-        x: m + this.rand() * (this.arena.width - m * 2),
-        y: m + this.rand() * (this.arena.height - m * 2),
-      };
-      if (!this.isOpenFloor(pt)) continue;
-      fallback ??= pt;
-      const crowded = st.recent.some(
-        (r) => t - r.t < 1.2 && Math.hypot(r.x - pt.x, r.y - pt.y) < HAIRBALL_STORM.ambientSpacing
-      );
-      if (!crowded) return pt;
-    }
-    return fallback ?? { x: this.arena.width / 2, y: this.arena.height / 2 };
-  }
-
-  private spawnHairball(owner: PlayerState, pos: Vec2, mega: boolean): void {
-    const H = HAIRBALL_STORM;
-    const warn = this.hairballWarnTime();
-    this.hairballs.push({
-      id: this.nextEntityId++,
-      ownerId: owner.id,
-      pos: { x: pos.x, y: pos.y },
-      landZ: getJumpableSurfaceAt(this.arena, pos, 0),
-      timer: 0,
-      fallDuration: mega ? warn * H.megaFallFactor : warn * (0.92 + this.rand() * 0.16),
-      radius: mega ? H.megaRadius : H.normalRadius,
-      damage: mega ? this.config.hairballMegaDamage : this.config.hairballDamage,
-      knockback: mega ? H.megaKnockback : H.normalKnockback,
-      mega,
-      oddity: !mega && this.visualRand() < H.oddityChance,
-      landed: false,
-      landedTimer: 0,
-      seed: this.visualRand(),
-    });
-  }
-
-  private updateHairballs(dt: number): void {
-    if (this.hairballs.length === 0) return;
-    for (const hb of this.hairballs) {
-      if (hb.landed) {
-        hb.landedTimer += dt;
-        continue;
-      }
-      hb.timer += dt;
-      if (hb.timer >= hb.fallDuration) this.landHairball(hb);
-    }
-    this.hairballs = this.hairballs.filter(
-      (hb) => !hb.landed || hb.landedTimer < HAIRBALL_STORM.landedLinger
-    );
-  }
-
-  private landHairball(hb: HairballEntity): void {
-    const H = HAIRBALL_STORM;
-    hb.landed = true;
-    hb.landedTimer = 0;
-    hb.timer = hb.fallDuration;
-
-    let hit = false;
-    const owner = this.players[hb.ownerId];
-    if (this.winnerId === null && owner) {
-      for (const p of this.players) {
-        if (!this.areEnemyIds(hb.ownerId, p.id) || p.hp <= 0 || p.hairballImmuneTimer > 0) continue;
-        const dx = p.pos.x - hb.pos.x;
-        const dy = p.pos.y - hb.pos.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > hb.radius + p.radius) continue;
-        // Cats leaping well above the landing surface dodge it
-        if (p.z > hb.landZ + 60) continue;
-        const alreadyDealt = owner.skillDamageDealt[p.id] ?? 0;
-        const remaining = Math.max(0, this.config.hairballDamageCap - alreadyDealt);
-        if (remaining <= 0.01) continue;
-        const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle + Math.PI);
-        const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle + Math.PI);
-        // Count raw damage toward the cap so later hits cannot undo shield mitigation.
-        const rawDamage = Math.min(hb.damage, remaining);
-        this.damagePlayer(
-          p,
-          rawDamage,
-          dirX * hb.knockback,
-          dirY * hb.knockback,
-          'hairball',
-          owner
-        );
-        owner.skillDamageDealt[p.id] = alreadyDealt + rawDamage;
-        p.hairballImmuneTimer = H.immuneTime;
-        p.hairballSlowTimer = H.slowTime;
-        p.hairballHatTimer = hb.mega ? H.megaHatTime : H.hatTime;
-        if (hb.mega) {
-          p.hitstunTimer = Math.max(p.hitstunTimer, H.megaStun);
-          this.triggerCombatHitstop(0.05);
-        }
-        hit = true;
-      }
-      // Hairballs also shatter enemy Shadow Clones inside the blast radius
-      for (const clone of this.shadowClones) {
-        if (!clone.alive || !this.areEnemyIds(clone.ownerId, hb.ownerId)) continue;
-        const c = clone.state;
-        const dx = c.pos.x - hb.pos.x;
-        const dy = c.pos.y - hb.pos.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > hb.radius + c.radius || c.z > hb.landZ + 60) continue;
-        const dirX = dist > 1 ? dx / dist : Math.cos(c.facingAngle + Math.PI);
-        const dirY = dist > 1 ? dy / dist : Math.sin(c.facingAngle + Math.PI);
-        this.damageShadowClone(clone, hb.damage, dirX * hb.knockback, dirY * hb.knockback, 'hairball', owner);
-        hit = true;
-      }
-    }
-    this.emit({
-      type: 'hairball-land',
-      pos: hb.pos,
-      z: hb.landZ,
-      radius: hb.radius,
-      mega: hb.mega,
-      hit,
-      seed: hb.seed,
-      splatDuration: H.splatDuration,
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Maodie's Hissteria
-  // ---------------------------------------------------------------------------
-
-  /** The hiss goes off once, a moment into the cast: everyone in the cone is hit at once. */
-  private updateHissteria(p: PlayerState): void {
-    if (this.hissBlastDone[p.id] || p.skillTimer < HISSTERIA.blastAt) return;
-    this.hissBlastDone[p.id] = true;
-    const H = HISSTERIA;
-    const radius = Math.max(20, this.config.hissRadius);
-    const half = ((H.coneDeg / 2) * Math.PI) / 180;
-    let hit = false;
-    for (const o of this.players) {
-      if (!this.areEnemies(p, o) || o.hp <= 0) continue;
-      if (Math.abs(o.z - p.z) > H.verticalReach) continue;
-      const dx = o.pos.x - p.pos.x;
-      const dy = o.pos.y - p.pos.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist - o.radius > radius) continue;
-      // Body width counts, so a cat half inside the cone edge is still caught
-      const slack = dist > 1 ? Math.asin(Math.min(1, o.radius / dist)) : Math.PI;
-      if (Math.abs(normalizeAngle(Math.atan2(dy, dx) - p.facingAngle)) > half + slack) continue;
-      // Tall furniture (bookcases, TV consoles) blocks it; sofas and tables don't
-      if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(p.pos, o.pos, obs))) {
-        continue;
-      }
-      hit = true;
-      const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle);
-      const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
-      this.damagePlayer(o, this.config.hissDamage, dirX * H.knockback, dirY * H.knockback, 'hiss', p);
-      // Startled stiff, then scrambled: the reversal always runs its full length (re-hits refresh it)
-      o.hitstunTimer = Math.max(o.hitstunTimer, H.flinch);
-      if (o.meleePhase === 'windup') {
-        o.meleePhase = 'idle';
-        o.meleePhaseTimer = 0;
-      }
-      o.isEating = false;
-      o.eatingTreatId = null;
-      o.eatingFeeder = false;
-      const dur = Math.max(0.5, this.config.hissReverseDuration);
-      o.reversedTimer = dur;
-      o.reversedDuration = dur;
-      o.hissedCount += 1;
-      this.emit({ type: 'confused', victim: o });
-    }
-    // Hissteria cone also blasts enemy Shadow Clones
-    for (const clone of this.shadowClones) {
-      if (!clone.alive || !this.areEnemyIds(clone.ownerId, p.id)) continue;
-      const c = clone.state;
-      if (Math.abs(c.z - p.z) > H.verticalReach) continue;
-      const dx = c.pos.x - p.pos.x;
-      const dy = c.pos.y - p.pos.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist - c.radius > radius) continue;
-      const slack = dist > 1 ? Math.asin(Math.min(1, c.radius / dist)) : Math.PI;
-      if (Math.abs(normalizeAngle(Math.atan2(dy, dx) - p.facingAngle)) > half + slack) continue;
-      if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(p.pos, c.pos, obs))) continue;
-      hit = true;
-      const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle);
-      const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
-      this.damageShadowClone(clone, this.config.hissDamage, dirX * H.knockback, dirY * H.knockback, 'hiss', p);
-    }
-    if (hit) this.triggerCombatHitstop(0.07);
-    this.emit({
-      type: 'hiss-blast',
-      caster: p,
-      radius,
-      coneDeg: H.coneDeg,
-      waveDuration: H.waveTime + 0.35,
-      hit,
-    });
-  }
 
   /** Whether `b` is on the other side from `a` (different cat in FFA, other team in Team Battle) */
   public areEnemies(a: PlayerState, b: PlayerState): boolean {
@@ -7260,1652 +6418,73 @@ export class GameEngine {
     return true;
   }
 
-  /**
-   * Pico's Zoomies Yowl ("老吴老吴"):
-   * - Beat 1 (`yowl1At`): emits the first vocal shockwave ring and warm spark puff.
-   * - Beat 2 (`rallyAt`): emits the big 360° fiery rally shockwave and grants Zoomies Fury
-   *   to Pico himself AND every living teammate (`!areEnemies(p, o)`).
-   */
-  private updateZoomiesYowl(p: PlayerState): void {
-    const Z = ZOOMIES_YOWL;
-    if (!this.yowlBeat1Done[p.id] && p.skillTimer >= Z.yowl1At) {
-      this.yowlBeat1Done[p.id] = true;
-      this.emit({
-        type: 'zoomies-yowl',
-        caster: p,
-        phase: 'yowl1',
-        radius: Z.wave1Radius,
-        duration: Z.wave1Dur,
-      });
-    }
-
-    if (!this.yowlRallyDone[p.id] && p.skillTimer >= Z.rallyAt) {
-      this.yowlRallyDone[p.id] = true;
-      const duration = Math.max(1, this.config.zoomiesYowlDuration);
-      // Grant Zoomies Fury to Pico + all living teammates (N-player team-ready)
-      for (const ally of this.players) {
-        if (ally.hp <= 0) continue;
-        if (ally.id !== p.id && this.areEnemies(p, ally)) continue;
-        // Audio deferred to TODO(audio) on onZoomiesYowl
-        this.grantTomeBuff(ally.id, 'zoomies', { durationOverride: duration, silent: true });
-      }
-      // Close-range 360° light knockback on beat 2 (zero damage) to peel enemies hugging Pico
-      const pushedEnemies: PlayerState[] = [];
-      for (const opp of this.players) {
-        if (!this.areEnemies(p, opp) || opp.hp <= 0 || opp.tunnelState) continue;
-        if (Math.abs(opp.z - p.z) > Z.rallyPushVerticalReach) continue;
-        const dx = opp.pos.x - p.pos.x;
-        const dy = opp.pos.y - p.pos.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist - opp.radius > Z.rallyPushRadius) continue;
-        if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(p.pos, opp.pos, obs))) {
-          continue;
-        }
-        if (opp.meleePhase === 'windup') {
-          opp.meleePhase = 'idle';
-          opp.meleePhaseTimer = 0;
-        }
-        opp.isEating = false;
-        opp.eatingTreatId = null;
-        opp.eatingFeeder = false;
-        this.stopHealing(opp, true);
-        this.interruptRevive(opp, true);
-        if (!isPlantedNow(opp)) {
-          const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle);
-          const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
-          const kbScale =
-            opp.skillActive === 'scratcher-rampage'
-              ? SCRATCHER_RAMPAGE.knockbackTaken
-              : opp.skillActive === 'roomba-ride'
-                ? ROOMBA_RIDE.knockbackTaken
-                : 1;
-          const falloff = 1 - 0.3 * Math.min(1, dist / Z.rallyPushRadius);
-          const kb = Z.rallyPushKnockback * falloff * kbScale;
-          opp.vel.x += dirX * kb;
-          opp.vel.y += dirY * kb;
-          opp.knockbackVel.x += dirX * kb;
-          opp.knockbackVel.y += dirY * kb;
-          opp.hitstunTimer = Math.max(opp.hitstunTimer, Z.rallyPushFlinch);
-        }
-        pushedEnemies.push(opp);
-      }
-      for (const clone of this.shadowClones) {
-        if (!clone.alive || !this.areEnemyIds(clone.ownerId, p.id)) continue;
-        const c = clone.state;
-        if (Math.abs(c.z - p.z) > Z.rallyPushVerticalReach) continue;
-        const dx = c.pos.x - p.pos.x;
-        const dy = c.pos.y - p.pos.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist - c.radius > Z.rallyPushRadius) continue;
-        if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(p.pos, c.pos, obs))) {
-          continue;
-        }
-        const dirX = dist > 1 ? dx / dist : Math.cos(p.facingAngle);
-        const dirY = dist > 1 ? dy / dist : Math.sin(p.facingAngle);
-        const kb = Z.rallyPushKnockback * (1 - 0.3 * Math.min(1, dist / Z.rallyPushRadius));
-        c.vel.x += dirX * kb;
-        c.vel.y += dirY * kb;
-        c.knockbackVel.x += dirX * kb;
-        c.knockbackVel.y += dirY * kb;
-        c.hitstunTimer = Math.max(c.hitstunTimer, Z.rallyPushFlinch);
-      }
-      this.emit({
-        type: 'zoomies-yowl',
-        caster: p,
-        phase: 'rally',
-        radius: Z.rallyWaveRadius,
-        duration: Z.rallyWaveDur,
-        pushedEnemies,
-      });
-    }
+  private addSkillMeter(p: PlayerState, amount: number, ignoreHeater = false): void {
+    addSkillMeterCore(this.coreCtx, p, amount, ignoreHeater);
   }
 
-  // ---------------------------------------------------------------------------
-  // Yolo's Shadow Clones (暗影分身)
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Computes a safe, obstacle-free standing spot near `desired`, clamped inside the arena
-   * and pushed out of solid obstacles (keeping jumpable furniture top surfaces intact).
-   */
-  private resolveSafeClonePos(desired: Vec2, fallback: Vec2): { pos: Vec2; groundZ: number } {
-    const pad = PLAYER_RADIUS + 10;
-    const pos: Vec2 = {
-      x: Math.max(pad, Math.min(this.arena.width - pad, desired.x)),
-      y: Math.max(pad, Math.min(this.arena.height - pad, desired.y)),
-    };
-    const dummyVel: Vec2 = { x: 0, y: 0 };
-    for (let iter = 0; iter < 4; iter++) {
-      for (const obs of this.arena.obstacles) {
-        if (obs.jumpable) continue;
-        resolveCircleRectCollision(pos, dummyVel, PLAYER_RADIUS + 2, obs);
-      }
-      pos.x = Math.max(pad, Math.min(this.arena.width - pad, pos.x));
-      pos.y = Math.max(pad, Math.min(this.arena.height - pad, pos.y));
-    }
-    const stillBlocked = this.arena.obstacles.some(
-      (obs) => !obs.jumpable && circleIntersectsRect(pos, PLAYER_RADIUS * 0.9, obs)
-    );
-    if (stillBlocked) {
-      pos.x = fallback.x;
-      pos.y = fallback.y;
-    }
-    const groundZ = getJumpableSurfaceAt(this.arena, pos, JUMP_SUPPORT_EDGE_PAD);
-    return { pos, groundZ };
+  private updateSkill(p: PlayerState, frame: PlayerControlFrame, dt: number): { casting: boolean; jump: boolean } {
+    return updateSkillCore(this.coreCtx, p, frame, dt);
   }
 
-  private emitShadowPoof(ownerId: PlayerId, pos: Vec2, z: number, kind: 'split' | 'pop'): void {
-    this.emit({ type: 'shadow-poof', ownerId, pos, z, kind, duration: SHADOW_CLONES.poofDuration });
+  private endSkill(p: PlayerState, suppressRoombaEndSound = false): void {
+    endSkillCore(this.coreCtx, p, suppressRoombaEndSound);
   }
 
-  /**
-   * Splits Yolo into 3 identical cats (real Yolo + 2 AI decoys) shuffled across a triangle
-   * around the cast point so opponents cannot tell who stayed at the original spot.
-   */
-  private initShadowClones(owner: PlayerState): void {
-    // Clear any stale clones owned by this player first
-    this.shadowClones = this.shadowClones.filter((c) => c.ownerId !== owner.id);
-
-    const origin = { x: owner.pos.x, y: owner.pos.y };
-    const originZ = owner.z;
-    this.emitShadowPoof(owner.id, origin, originZ, 'split');
-
-    const opp = this.findNearestLivingEnemy(owner) ?? owner;
-    const baseAngle = this.rand() * Math.PI * 2;
-    const radius = SHADOW_CLONES.splitRadius;
-    const slots: { pos: Vec2; groundZ: number }[] = [];
-    for (let i = 0; i < 3; i++) {
-      const ang = baseAngle + (i * Math.PI * 2) / 3;
-      const target: Vec2 = {
-        x: origin.x + Math.cos(ang) * radius,
-        y: origin.y + Math.sin(ang) * radius,
-      };
-      slots.push(this.resolveSafeClonePos(target, origin));
-    }
-
-    // Fisher-Yates shuffle the 3 triangle positions so real Yolo is equally likely to appear in any slot
-    for (let i = slots.length - 1; i > 0; i--) {
-      const j = Math.floor(this.rand() * (i + 1));
-      const tmp = slots[i];
-      slots[i] = slots[j];
-      slots[j] = tmp;
-    }
-
-    // Move real Yolo into shuffled slot 0 (instant shadow step!)
-    owner.pos.x = slots[0].pos.x;
-    owner.pos.y = slots[0].pos.y;
-    owner.groundZ = slots[0].groundZ;
-    owner.z = slots[0].groundZ;
-    owner.vz = 0;
-    owner.jumpPhase = 'grounded';
-    owner.vel.x = 0;
-    owner.vel.y = 0;
-    owner.selfVel.x = 0;
-    owner.selfVel.y = 0;
-    if (opp && opp.hp > 0) {
-      owner.facingAngle = Math.atan2(opp.pos.y - owner.pos.y, opp.pos.x - owner.pos.x);
-    }
-    this.emitShadowPoof(owner.id, owner.pos, owner.z, 'split');
-
-    const cloneHp = Math.max(1, this.config.shadowCloneHp);
-    for (let s = 0; s < SHADOW_CLONES.cloneCount; s++) {
-      const slotPos = slots[s + 1];
-      const fakeState: PlayerState = structuredClone(owner);
-      fakeState.kitchenItem = null;
-      fakeState.pos = { x: slotPos.pos.x, y: slotPos.pos.y };
-      fakeState.vel = { x: 0, y: 0 };
-      fakeState.selfVel = { x: 0, y: 0 };
-      fakeState.knockbackVel = { x: 0, y: 0 };
-      fakeState.impulsePool = { x: 0, y: 0 };
-      fakeState.z = slotPos.groundZ;
-      fakeState.vz = 0;
-      fakeState.groundZ = slotPos.groundZ;
-      fakeState.jumpPhase = 'grounded';
-      fakeState.jumpCrouchTimer = 0;
-      fakeState.jumpLandTimer = 0;
-      fakeState.jumpCooldownTimer = 0.25 + s * 0.2;
-      fakeState.meleePhase = 'idle';
-      fakeState.meleePhaseTimer = 0;
-      fakeState.meleeCooldownTimer = 0.22 + s * 0.16;
-      fakeState.meleeHitDealt = false;
-      fakeState.hurtFlashTimer = 0;
-      fakeState.hitstunTimer = 0;
-      fakeState.knockbackLockTimer = 0;
-      fakeState.dashTimer = 0;
-      fakeState.isEating = false;
-      fakeState.isHealing = false;
-      fakeState.healTargetId = null;
-      fakeState.reviveTargetId = null;
-      fakeState.revivedById = null;
-      fakeState.reviveProgress = 0;
-      if (opp && opp.hp > 0) {
-        fakeState.facingAngle = Math.atan2(opp.pos.y - slotPos.pos.y, opp.pos.x - slotPos.pos.x);
-      }
-
-      const clone: ShadowCloneState = {
-        id: this.nextEntityId++,
-        ownerId: owner.id,
-        slot: s as 0 | 1,
-        realHp: cloneHp,
-        maxRealHp: cloneHp,
-        alive: true,
-        age: 0,
-        flankSign: s === 0 ? -1 : 1,
-        aiPhase: this.rand() * Math.PI * 2,
-        aiDecisionTimer: 0.45 + this.rand() * 0.65,
-        aiPauseTimer: 0,
-        state: fakeState,
-      };
-      this.shadowClones.push(clone);
-      this.emitShadowPoof(owner.id, slotPos.pos, slotPos.groundZ, 'split');
-    }
+  private updateHairballs(dt: number): void {
+    updateHairballsCore(this.coreCtx, dt);
   }
 
-  private despawnShadowClonesBy(ownerId: PlayerId, withPoof: boolean): void {
-    for (const c of this.shadowClones) {
-      if (c.ownerId !== ownerId) continue;
-      if (c.alive && withPoof) {
-        this.emitShadowPoof(c.ownerId, c.state.pos, c.state.z, 'pop');
-      }
-      c.alive = false;
-    }
-    this.shadowClones = this.shadowClones.filter((c) => c.alive);
-  }
-
-  /**
-   * Damages a fragile Shadow Clone's hidden `realHp` (never mutates owner HP).
-   * Pops the clone into dark smoke + gold sparks once `realHp <= 0`.
-   */
   private damageShadowClone(
     clone: ShadowCloneState,
     damage: number,
     knockbackX: number,
     knockbackY: number,
     cause: HitCause,
-    _attacker?: PlayerState,
+    attacker?: PlayerState,
     contact?: MeleeContact
   ): void {
-    if (!clone.alive) return;
-    const cs = clone.state;
-    const hpBefore = clone.realHp;
-    clone.realHp = Math.max(0, clone.realHp - this.incomingDamage(cs, Math.max(0, damage)));
-    if (contact && _attacker && clone.realHp < hpBefore) this.recordMeleeImpact(_attacker, cs, contact);
-    cs.hurtFlashTimer = 0.16;
-    cs.hitstunTimer = Math.max(cs.hitstunTimer, 0.16);
-    if (cs.meleePhase === 'windup') {
-      cs.meleePhase = 'idle';
-      cs.meleePhaseTimer = 0;
-    }
-    cs.vel.x += knockbackX;
-    cs.vel.y += knockbackY;
-    cs.knockbackVel.x += knockbackX;
-    cs.knockbackVel.y += knockbackY;
-
-    if (clone.realHp <= 0) {
-      clone.alive = false;
-      this.emitShadowPoof(clone.ownerId, cs.pos, cs.z, 'pop');
-      this.emit({ type: 'shadow-clone-pop', cloneActor: cs });
-      this.triggerCombatHitstop(0.032);
-    } else {
-      this.emit({
-        type: 'hit-player',
-        target: cs,
-        cause,
-        hpFrac: clone.realHp / Math.max(1, clone.maxRealHp),
-        hasContact: Boolean(contact),
-        isClone: true,
-      });
-    }
+    damageShadowCloneCore(this.coreCtx, clone, damage, knockbackX, knockbackY, cause, attacker, contact);
   }
 
-  /** Syncs mirrored HUD/visual properties, drives simple flanking AI, attacks, and physics for all Shadow Clones. */
   private updateShadowClones(dt: number): void {
-    if (this.shadowClones.length === 0) return;
-
-    for (const clone of this.shadowClones) {
-      if (!clone.alive) continue;
-      const owner = this.players[clone.ownerId];
-      if (!owner || owner.hp <= 0 || owner.skillActive !== 'shadow-clones') {
-        clone.alive = false;
-        continue;
-      }
-
-      clone.age += dt;
-      const cs = clone.state;
-
-      // Mirror real Yolo's exact HUD & visual state so opponents cannot distinguish clones from real Yolo!
-      cs.breed = owner.breed;
-      cs.name = owner.name;
-      cs.isAi = owner.isAi;
-      cs.aiDifficulty = owner.aiDifficulty;
-      cs.color = owner.color;
-      cs.accentColor = owner.accentColor;
-      cs.hp = owner.hp;
-      cs.energy = owner.energy;
-      cs.springs = owner.springs;
-      if (cs.bath && owner.bath) Object.assign(cs.bath,owner.bath);
-      if (cs.backyard && owner.backyard) Object.assign(cs.backyard, owner.backyard);
-      cs.zoomiesTimer = owner.zoomiesTimer;
-      cs.zoomiesDuration = owner.zoomiesDuration;
-      cs.shieldTimer = owner.shieldTimer;
-      cs.shieldDuration = owner.shieldDuration;
-      cs.healPackRemaining = owner.healPackRemaining;
-      cs.healPackTimer = owner.healPackTimer;
-      cs.healPackDuration = owner.healPackDuration;
-      cs.megaShotCharges = owner.megaShotCharges;
-      cs.megaShotMax = owner.megaShotMax;
-      cs.megaShotSpendTimer = owner.megaShotSpendTimer;
-      cs.megaShotSpendSlot = owner.megaShotSpendSlot;
-      cs.skillMeter = owner.skillMeter;
-      cs.skillActive = owner.skillActive;
-      cs.skillTimer = owner.skillTimer;
-      cs.skillDuration = owner.skillDuration;
-      cs.skillChargeTimer = owner.skillChargeTimer;
-      cs.emptySpringFlashTimer = owner.emptySpringFlashTimer;
-
-      // Tick clone combat & animation timers
-      cs.hurtFlashTimer = Math.max(0, cs.hurtFlashTimer - dt);
-      cs.hitstunTimer = Math.max(0, cs.hitstunTimer - dt);
-      cs.meleeCooldownTimer = Math.max(0, cs.meleeCooldownTimer - dt);
-      cs.jumpCooldownTimer = Math.max(0, cs.jumpCooldownTimer - dt);
-      cs.jumpLandTimer = Math.max(0, cs.jumpLandTimer - dt);
-      if (cs.jumpPhase === 'land' && cs.jumpLandTimer <= 0) {
-        cs.jumpPhase = 'grounded';
-      }
-
-      // Advance clone melee phase (windup -> active -> idle)
-      if (cs.meleePhase !== 'idle') {
-        cs.meleePhaseTimer -= dt;
-        if (cs.meleePhaseTimer <= 0) {
-          if (cs.meleePhase === 'windup') {
-            cs.meleePhase = 'active';
-            cs.meleePhaseTimer = MELEE_ACTIVE_DURATION;
-          } else {
-            cs.meleePhase = 'idle';
-            cs.meleePhaseTimer = 0;
-          }
-        }
-      }
-
-      const opp = this.findNearestLivingEnemy(owner, cs.pos);
-      const hasOpp = !!opp && opp.hp > 0;
-
-      // Periodic player-like micro-pause / flank jitter so clones feel organic
-      clone.aiDecisionTimer -= dt;
-      if (clone.aiDecisionTimer <= 0) {
-        clone.aiDecisionTimer = 0.75 + this.rand() * 0.95;
-        clone.aiPauseTimer = this.rand() < 0.2 ? 0.16 + this.rand() * 0.16 : 0;
-      }
-      clone.aiPauseTimer = Math.max(0, clone.aiPauseTimer - dt);
-
-      const effScale = this.getEffectiveStatScale(owner);
-      const maxSpd = this.getPlayerStats(owner).maxSpeed * effScale * (clone.slot === 0 ? 0.96 : 1.0);
-
-      if (hasOpp && cs.hitstunTimer <= 0 && clone.aiPauseTimer <= 0) {
-        const dx = opp.pos.x - cs.pos.x;
-        const dy = opp.pos.y - cs.pos.y;
-        const dist = Math.hypot(dx, dy);
-        const dirToOpp = Math.atan2(dy, dx);
-
-        // Smooth flanking curve: approaches from left/right flank at medium range, then converges in melee
-        const flankWeight = Math.min(1, Math.max(0, (dist - this.config.meleeRange * 0.85) / 140));
-        const sway = Math.sin(clone.age * 2.4 + clone.aiPhase) * 0.16;
-        const desiredAngle = normalizeAngle(dirToOpp + clone.flankSign * 0.58 * flankWeight + sway);
-
-        // 5-ray obstacle feeler steering so clones walk smoothly around solid walls & bookcases
-        let moveAngle = desiredAngle;
-        const probeDist = PLAYER_RADIUS + 26;
-        const isDirClear = (ang: number): boolean => {
-          const px = cs.pos.x + Math.cos(ang) * probeDist;
-          const py = cs.pos.y + Math.sin(ang) * probeDist;
-          if (px < PLAYER_RADIUS + 8 || px > this.arena.width - PLAYER_RADIUS - 8) return false;
-          if (py < PLAYER_RADIUS + 8 || py > this.arena.height - PLAYER_RADIUS - 8) return false;
-          return !this.arena.obstacles.some(
-            (obs) => !obs.jumpable && circleIntersectsRect({ x: px, y: py }, PLAYER_RADIUS * 0.92, obs)
-          );
-        };
-        if (!isDirClear(desiredAngle)) {
-          const offsets = [
-            clone.flankSign * 0.65,
-            -clone.flankSign * 0.65,
-            clone.flankSign * 1.25,
-            -clone.flankSign * 1.25,
-            Math.PI,
-          ];
-          for (const off of offsets) {
-            const cand = normalizeAngle(desiredAngle + off);
-            if (isDirClear(cand)) {
-              moveAngle = cand;
-              break;
-            }
-          }
-        }
-
-        // Smooth facing turn toward opponent when close, or toward movement direction when closing in
-        const faceTarget = dist < this.config.meleeRange * 1.65 ? dirToOpp : moveAngle;
-        const angDiff = normalizeAngle(faceTarget - cs.facingAngle);
-        const maxTurn = 11 * dt;
-        cs.facingAngle = normalizeAngle(
-          cs.facingAngle + Math.max(-maxTurn, Math.min(maxTurn, angDiff))
-        );
-
-        // Move toward target unless already right inside ideal claw-swipe sweet spot
-        const idealStop = this.config.meleeRange * 0.64;
-        if (dist > idealStop) {
-          cs.selfVel.x = Math.cos(moveAngle) * maxSpd;
-          cs.selfVel.y = Math.sin(moveAngle) * maxSpd;
-        } else {
-          // Slight strafe around the opponent in close quarters
-          const strafeAng = normalizeAngle(dirToOpp + clone.flankSign * (Math.PI / 2));
-          cs.selfVel.x = Math.cos(strafeAng) * maxSpd * 0.48;
-          cs.selfVel.y = Math.sin(strafeAng) * maxSpd * 0.48;
-        }
-
-        // Simple jump onto jumpable furniture if opponent is elevated or a sofa/table sits directly ahead
-        if (cs.jumpPhase === 'grounded' && cs.jumpCooldownTimer <= 0 && cs.z <= cs.groundZ + 2) {
-          const aheadPos = {
-            x: cs.pos.x + Math.cos(moveAngle) * (PLAYER_RADIUS + 24),
-            y: cs.pos.y + Math.sin(moveAngle) * (PLAYER_RADIUS + 24),
-          };
-          const aheadSurf = getJumpableSurfaceAt(this.arena, aheadPos, 4);
-          if (aheadSurf > cs.z + 10 || (opp.z > cs.z + 20 && dist < 170)) {
-            cs.jumpPhase = 'airborne';
-            cs.vz = this.config.jumpVelocity;
-            cs.jumpCooldownTimer = Math.max(0.55, this.config.jumpCooldown * 2.5);
-            cs.jumpAirDuration = (2 * this.config.jumpVelocity) / Math.max(400, this.config.jumpGravity);
-            cs.jumpAirElapsed = 0;
-            this.emit({ type: 'jump', player: cs, burst: false });
-          }
-        }
-
-        // Attack with Paw Swipe when in range & facing opponent!
-        if (
-          cs.meleePhase === 'idle' &&
-          cs.meleeCooldownTimer <= 0 &&
-          dist - opp.radius <= this.config.meleeRange * 0.96 &&
-          Math.abs(opp.z - cs.z) <= MELEE_MAX_VERTICAL_DIFF &&
-          Math.abs(normalizeAngle(dirToOpp - cs.facingAngle)) <= ((this.config.meleeAngle * Math.PI) / 180) * 0.55
-        ) {
-          cs.meleePhase = 'windup';
-          cs.meleePhaseTimer = MELEE_STARTUP_DURATION;
-          cs.meleeCooldownTimer = this.config.meleeCooldown * SHADOW_CLONES.cloneCooldownScale;
-          cs.meleeHitDealt = false;
-          const arcRad = (this.config.meleeAngle * Math.PI) / 180;
-          this.emit({
-            type: 'melee-swing',
-            attacker: cs,
-            cloneId: clone.id,
-            kind: 'claw',
-            arcRad,
-            range: this.config.meleeRange,
-          });
-        }
-      } else {
-        cs.selfVel.x *= Math.exp(-10 * dt);
-        cs.selfVel.y *= Math.exp(-10 * dt);
-      }
-
-      // Decay knockback & integrate position
-      const kbDamp = Math.exp(-7.5 * dt);
-      cs.knockbackVel.x *= kbDamp;
-      cs.knockbackVel.y *= kbDamp;
-      cs.vel.x = cs.selfVel.x + cs.knockbackVel.x;
-      cs.vel.y = cs.selfVel.y + cs.knockbackVel.y;
-      cs.pos.x += cs.vel.x * dt;
-      cs.pos.y += cs.vel.y * dt;
-
-      // Vertical jump & gravity integration
-      const surfZ = getJumpableSurfaceAt(this.arena, cs.pos, JUMP_SUPPORT_EDGE_PAD);
-      cs.groundZ = surfZ;
-      if (cs.jumpPhase === 'airborne' || cs.z > surfZ + 0.5) {
-        cs.jumpAirElapsed += dt;
-        cs.vz -= this.config.jumpGravity * dt;
-        cs.z += cs.vz * dt;
-        if (cs.z <= surfZ && cs.vz <= 0) {
-          cs.z = surfZ;
-          cs.vz = 0;
-          cs.jumpPhase = 'land';
-          cs.jumpLandTimer = JUMP_LAND_DURATION;
-        }
-      } else {
-        cs.z = surfZ;
-        cs.vz = 0;
-      }
-
-      // Arena boundary & obstacle collisions
-      const wallPad = cs.radius + 4;
-      cs.pos.x = Math.max(wallPad, Math.min(this.arena.width - wallPad, cs.pos.x));
-      cs.pos.y = Math.max(wallPad, Math.min(this.arena.height - wallPad, cs.pos.y));
-      for (let pass = 0; pass < 2; pass++) {
-        let passHit = false;
-        for (const obs of this.arena.obstacles) {
-          if (obs.jumpable && obs.surfaceHeight !== undefined && cs.z >= obs.surfaceHeight - JUMP_LEDGE_SNAP_MARGIN) {
-            continue;
-          }
-          if (
-            resolveCatRectCollision(
-              cs.pos,
-              cs.vel,
-              cs.radius,
-              cs.facingAngle,
-              CAT_HEAD_COLLISION_OFFSET,
-              CAT_HEAD_COLLISION_RADIUS,
-              obs
-            )
-          ) {
-            passHit = true;
-          }
-        }
-        if (!passHit) break;
-      }
-
-      // Evaluate clone active Paw Swipe hit on opponent!
-      if (
-        hasOpp &&
-        cs.meleePhase === 'active' &&
-        !cs.meleeHitDealt &&
-        this.isMeleeInConeAndLOS(cs, opp)
-      ) {
-        cs.meleeHitDealt = true;
-        const dx = opp.pos.x - cs.pos.x;
-        const dy = opp.pos.y - cs.pos.y;
-        const dist = Math.hypot(dx, dy);
-        const kbX = dist > 1 ? dx / dist : Math.cos(cs.facingAngle);
-        const kbY = dist > 1 ? dy / dist : Math.sin(cs.facingAngle);
-        const dmg = Math.max(0, this.config.shadowCloneDamage) * effScale;
-        const kb = this.config.meleeKnockback * SHADOW_CLONES.cloneKnockbackScale;
-        opp.hitstunTimer = Math.max(opp.hitstunTimer, SHADOW_CLONES.cloneHitstun);
-        this.damagePlayer(opp, dmg, kbX * kb, kbY * kb, 'shadow-clone', owner, {
-          nx: kbX, ny: kbY, claw: true,
-        });
-        this.triggerCombatHitstop(MELEE_HITSTOP_HIT * 0.65);
-      }
-    }
-
-    // Soft body separation so the 3 Yolos (real + 2 clones) and opponent never stack on one spot
-    for (let i = 0; i < this.shadowClones.length; i++) {
-      const a = this.shadowClones[i];
-      if (!a.alive) continue;
-      for (let j = i + 1; j < this.shadowClones.length; j++) {
-        const b = this.shadowClones[j];
-        if (!b.alive) continue;
-        if (Math.abs(a.state.z - b.state.z) >= JUMP_OVER_CAT_CLEARANCE) continue;
-        const dx = b.state.pos.x - a.state.pos.x;
-        const dy = b.state.pos.y - a.state.pos.y;
-        const minD = a.state.radius + b.state.radius;
-        const dSq = dx * dx + dy * dy;
-        if (dSq > 1e-4 && dSq < minD * minD) {
-          const d = Math.sqrt(dSq);
-          const push = (minD - d) * 0.5;
-          const nx = dx / d;
-          const ny = dy / d;
-          a.state.pos.x -= nx * push;
-          a.state.pos.y -= ny * push;
-          b.state.pos.x += nx * push;
-          b.state.pos.y += ny * push;
-        }
-      }
-      for (const p of this.players) {
-        if (p.hp <= 0 || Math.abs(a.state.z - p.z) >= JUMP_OVER_CAT_CLEARANCE) continue;
-        const dx = a.state.pos.x - p.pos.x;
-        const dy = a.state.pos.y - p.pos.y;
-        const minD = a.state.radius + p.radius;
-        const dSq = dx * dx + dy * dy;
-        if (dSq > 1e-4 && dSq < minD * minD) {
-          const d = Math.sqrt(dSq);
-          const push = minD - d;
-          const nx = dx / d;
-          const ny = dy / d;
-          // Clone yields more so real players never feel unfairly body-blocked by decoys
-          a.state.pos.x += nx * push * 0.85;
-          a.state.pos.y += ny * push * 0.85;
-          p.pos.x -= nx * push * 0.15;
-          p.pos.y -= ny * push * 0.15;
-        }
-      }
-    }
-
-    this.shadowClones = this.shadowClones.filter((c) => c.alive);
-
-    // If all of an owner's Shadow Clones were popped, end the skill early so the lights come back up!
-    for (const p of this.players) {
-      if (p.skillActive === 'shadow-clones') {
-        const remaining = this.shadowClones.some((c) => c.ownerId === p.id && c.alive);
-        if (!remaining) {
-          this.endSkill(p);
-        }
-      }
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Didi's Space Heater ("小太阳暖气霸主")
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Places Didi's glowing red mini Space Heater on the floor or furniture right in front of her
-   * at `SPACE_HEATER.clickAt`. Once placed, the heater persists for `config.spaceHeaterDuration`
-   * while Didi is free to move and fight.
-   */
-  private updateSpaceHeaterCast(p: PlayerState): void {
-    const S = SPACE_HEATER;
-    if (this.heaterPlaceDone[p.id] || p.skillTimer < S.clickAt) return;
-    this.heaterPlaceDone[p.id] = true;
-
-    const fx = Math.cos(p.facingAngle);
-    const fy = Math.sin(p.facingAngle);
-    const margin = 24;
-    let pos: Vec2 = {
-      x: Math.max(margin, Math.min(this.arena.width - margin, p.pos.x + fx * S.placeOffset)),
-      y: Math.max(margin, Math.min(this.arena.height - margin, p.pos.y + fy * S.placeOffset)),
-    };
-    // Never clip into non-jumpable solid walls/consoles; fall back to Didi's own spot if blocked
-    const hitsSolidWall = this.arena.obstacles.some(
-      (obs) => !obs.jumpable && circleIntersectsRect(pos, 16, obs)
-    );
-    if (hitsSolidWall) {
-      pos = { x: p.pos.x, y: p.pos.y };
-    }
-    const z = getJumpableSurfaceAt(this.arena, pos, 0);
-
-    // Retire any older heater owned by this same cat so each cat has at most `maxPerOwner`
-    const own = this.spaceHeaters.filter(
-      (h) => h.ownerId === p.id && h.duration - h.timer > S.coolDownTime
-    );
-    if (own.length >= S.maxPerOwner) {
-      const oldest = own.reduce((a, b) => (a.timer > b.timer ? a : b));
-      oldest.duration = oldest.timer + S.coolDownTime * 0.4;
-    }
-
-    this.spaceHeaters.push({
-      id: this.nextEntityId++,
-      ownerId: p.id,
-      pos,
-      z,
-      facingAngle: p.facingAngle,
-      radius: Math.max(40, this.config.spaceHeaterRadius),
-      timer: 0,
-      duration: Math.max(2, this.config.spaceHeaterDuration),
-    });
-
-    // Warm cherry-red & golden ember ignition pop right at the heater dish
-    this.emit({ type: 'space-heater-place', caster: p, pos, z });
+    updateShadowClonesCore(this.coreCtx, dt);
   }
 
   private updateSpaceHeaterTimers(dt: number): void {
-    if (this.spaceHeaters.length === 0) return;
-    for (const h of this.spaceHeaters) h.timer += dt;
-    this.spaceHeaters = this.spaceHeaters.filter((h) => h.timer < h.duration);
+    updateSpaceHeaterTimersCore(this.coreCtx, dt);
   }
 
-  /**
-   * Restores HP and Energy continuously to Didi and any living teammate standing inside her
-   * Space Heater circle. Opponents can freely push in and fight, receiving zero warmth benefits.
-   */
   private applySpaceHeaterWarmth(dt: number): void {
-    const S = SPACE_HEATER;
-    const healRate = Math.max(0, this.config.spaceHeaterHealRate);
-    const energyRate = Math.max(0, this.config.spaceHeaterEnergyRate);
-
-    for (const p of this.players) {
-      p.heaterWarmTimer = Math.max(0, p.heaterWarmTimer - dt);
-      if (this.spaceHeaters.length === 0 || p.hp <= 0) {
-        this.heaterPulseTimer[p.id] = 0;
-        continue;
-      }
-
-      let activeHeater: SpaceHeaterEntity | null = null;
-      for (const h of this.spaceHeaters) {
-        const owner = this.players[h.ownerId];
-        // Ally-only: Didi herself or any teammate (`!areEnemies(owner, p)`). Enemies get nothing!
-        if (h.ownerId !== p.id && (!owner || this.areEnemies(owner, p))) continue;
-        if (Math.abs(p.z - h.z) > S.verticalReach) continue;
-        const reach = h.radius + p.radius * S.bodyOverlap;
-        if (Math.hypot(p.pos.x - h.pos.x, p.pos.y - h.pos.y) <= reach) {
-          activeHeater = h;
-          break;
-        }
-      }
-
-      if (!activeHeater) {
-        this.heaterPulseTimer[p.id] = 0;
-        continue;
-      }
-
-      p.heaterWarmTimer = 0.24;
-      let gainedAny = false;
-      if (healRate > 0 && p.hp < p.maxHp) {
-        const before = p.hp;
-        p.hp = Math.min(p.maxHp, p.hp + healRate * dt);
-        const healed = p.hp - before;
-        if (healed > 0) {
-          p.heaterHealedTotal += healed;
-          gainedAny = true;
-        }
-      }
-      if (energyRate > 0 && p.energy < p.maxEnergy) {
-        const before = p.energy;
-        p.energy = Math.min(p.maxEnergy, p.energy + energyRate * dt);
-        if (p.energy > before) gainedAny = true;
-      }
-
-      this.heaterPulseTimer[p.id] -= dt;
-      if (this.heaterPulseTimer[p.id] <= 0) {
-        this.heaterPulseTimer[p.id] = S.pulseInterval;
-        if (gainedAny) {
-          p.heaterPulseCount += 1;
-        }
-        this.emit({ type: 'space-heater-pulse', player: p, gainedAny });
-      }
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Hana's Laser Pointer
-  // ---------------------------------------------------------------------------
-
-  /** Height of whatever the red dot is shining on (sofa seat, coffee table, or the floor). */
-  private laserSurfaceZ(pt: Vec2): number {
-    return getJumpableSurfaceAt(this.arena, pt, 0);
+    applySpaceHeaterWarmthCore(this.coreCtx, dt);
   }
 
   /** Whether the dot is up on a wall / solid furniture face, where no cat can actually reach it */
   public laserDotOnSolid(pt: Vec2): boolean {
-    return this.arena.obstacles.some(
-      (obs) => !obs.jumpable && pt.x > obs.x && pt.x < obs.x + obs.w && pt.y > obs.y && pt.y < obs.y + obs.h
-    );
+    return laserDotOnSolidCore(this.coreCtx, pt);
   }
 
-  /** Keep the dot in the room (it may climb a little way up the walls). */
-  private clampLaserDot(p: PlayerState): void {
-    const m = 10;
-    const d = p.laserDot;
-    const cx = Math.max(m, Math.min(this.arena.width - m, d.x));
-    const cy = Math.max(m, Math.min(this.arena.height - m, d.y));
-    if (cx !== d.x) {
-      p.laserDotVel.x = 0;
-      this.laserFlickVel[p.id].x = 0;
-    }
-    if (cy !== d.y) {
-      p.laserDotVel.y = 0;
-      this.laserFlickVel[p.id].y = 0;
-    }
-    d.x = cx;
-    d.y = cy;
-  }
-
-  private initLaserPointer(p: PlayerState): void {
-    const L = LASER_POINTER;
-    const fx = Math.cos(p.facingAngle);
-    const fy = Math.sin(p.facingAngle);
-    p.laserDot = { x: p.pos.x + fx * L.spawnDist, y: p.pos.y + fy * L.spawnDist };
-    p.laserDotVel = { x: 0, y: 0 };
-    p.laserFlickCooldown = 0;
-    this.laserFlickVel[p.id] = { x: 0, y: 0 };
-    this.laserSteerAngle[p.id] = p.facingAngle;
-    this.laserClickOnDone[p.id] = false;
-    this.laserClickOffDone[p.id] = false;
-    this.clampLaserDot(p);
-    p.laserDotZ = this.laserSurfaceZ(p.laserDot);
-  }
-
-  /**
-   * Which way (and how hard, 0..1) the caster pushes the dot this frame: the move stick / keys,
-   * an aim vector, or for gesture control a heading turned by the wrist and driven by stepping.
-   */
-  private readLaserSteer(p: PlayerState, frame: PlayerControlFrame, dt: number): Vec2 {
-    let v: Vec2;
-    if (frame.directMoveVector !== undefined) {
-      v = frame.directMoveVector ?? { x: 0, y: 0 };
-    } else if (frame.aimVector) {
-      v = frame.aimVector;
-    } else {
-      if (frame.angularVelocity !== undefined) {
-        this.laserSteerAngle[p.id] = normalizeAngle(this.laserSteerAngle[p.id] + frame.angularVelocity * dt);
-      }
-      const ratio =
-        frame.gestureSpeedRatio !== undefined
-          ? frame.gestureSpeedRatio
-          : frame.gestureMoveSpeed !== undefined
-            ? frame.gestureMoveSpeed / Math.max(1, this.config.maxSpeed)
-            : frame.moveTaps > 0
-              ? 1
-              : 0;
-      const k = Math.min(1, Math.max(0, ratio));
-      v = { x: Math.cos(this.laserSteerAngle[p.id]) * k, y: Math.sin(this.laserSteerAngle[p.id]) * k };
-    }
-    const len = Math.hypot(v.x, v.y);
-    return len > 1 ? { x: v.x / len, y: v.y / len } : v;
-  }
-
-  /** Steer the dot, keep the pointer on it, and hook every enemy that spots it. */
-  private updateLaserPointer(p: PlayerState, frame: PlayerControlFrame, dt: number): void {
-    const L = LASER_POINTER;
-    const beats = laserBeats(p.skillTimer, p.skillDuration);
-    p.laserFlickCooldown = Math.max(0, p.laserFlickCooldown - dt);
-
-    // Click on: the dot zips out of the tip
-    if (!this.laserClickOnDone[p.id] && p.skillTimer >= L.introEnd - 0.04) {
-      this.laserClickOnDone[p.id] = true;
-      p.laserDotVel.x = Math.cos(p.facingAngle) * 260;
-      p.laserDotVel.y = Math.sin(p.facingAngle) * 260;
-      this.emit({ type: 'laser-click', caster: p, dotPos: p.laserDot, dotZ: p.laserDotZ, on: true });
-    }
-    // Click off: the dot winks out and every chaser is left wondering where it went
-    if (!this.laserClickOffDone[p.id] && p.skillTimer >= p.skillDuration - L.outroLen) {
-      this.laserClickOffDone[p.id] = true;
-      this.emit({ type: 'laser-click', caster: p, dotPos: p.laserDot, dotZ: p.laserDotZ, on: false });
-      this.releaseLaserVictims(p);
-    }
-    if (!beats.live) return;
-
-    // Steering: the dot eases toward the stick's velocity (quick, but readable)
-    const steer = this.readLaserSteer(p, frame, dt);
-    const maxV = Math.max(60, this.config.laserDotSpeed);
-    const k = 1 - Math.exp(-L.dotAccel * dt);
-    p.laserDotVel.x += (steer.x * maxV - p.laserDotVel.x) * k;
-    p.laserDotVel.y += (steer.y * maxV - p.laserDotVel.y) * k;
-
-    // Flick (Paw): a quick zip ahead
-    const flick = this.laserFlickVel[p.id];
-    if (frame.meleePressed && p.laserFlickCooldown <= 0) {
-      const sl = Math.hypot(steer.x, steer.y);
-      const vl = Math.hypot(p.laserDotVel.x, p.laserDotVel.y);
-      const dir =
-        sl > 0.2
-          ? { x: steer.x / sl, y: steer.y / sl }
-          : vl > 20
-            ? { x: p.laserDotVel.x / vl, y: p.laserDotVel.y / vl }
-            : { x: Math.cos(p.facingAngle), y: Math.sin(p.facingAngle) };
-      flick.x = dir.x * L.flickSpeed;
-      flick.y = dir.y * L.flickSpeed;
-      p.laserFlickCooldown = L.flickCooldown;
-      p.laserFlickCount += 1;
-      this.emit({ type: 'laser-flick', caster: p, dotPos: p.laserDot });
-    }
-    const fDecay = Math.exp(-L.flickDecay * dt);
-    flick.x *= fDecay;
-    flick.y *= fDecay;
-
-    p.laserDot.x += (p.laserDotVel.x + flick.x) * dt;
-    p.laserDot.y += (p.laserDotVel.y + flick.y) * dt;
-    this.clampLaserDot(p);
-    p.laserDotZ = this.laserSurfaceZ(p.laserDot);
-
-    // She keeps the pointer (and her eyes) on the dot
-    const want = Math.atan2(p.laserDot.y - p.pos.y, p.laserDot.x - p.pos.x);
-    const diff = normalizeAngle(want - p.facingAngle);
-    p.facingAngle = normalizeAngle(p.facingAngle + diff * Math.min(1, dt * L.turnRate));
-
-    // Hook every enemy that can see the dot close by
-    const R = Math.max(40, this.config.laserHookRadius);
-    for (const o of this.players) {
-      if (
-        o === p ||
-        !this.areEnemies(p, o) ||
-        o.hp <= 0 ||
-        o.laserHookedBy !== null ||
-        o.laserImmuneTimer > 0 ||
-        isSkillImmuneToLaser(o) ||
-        o.skillPending ||
-        o.bunnyGrabbedBy !== null
-      ) {
-        continue;
-      }
-      if (Math.abs(o.z - p.laserDotZ) > L.verticalReach) continue;
-      if (Math.hypot(o.pos.x - p.laserDot.x, o.pos.y - p.laserDot.y) - o.radius > R) continue;
-      const blocked = this.arena.obstacles.some(
-        (obs) => !obs.jumpable && segmentIntersectsRect(o.pos, p.laserDot, obs)
-      );
-      if (blocked) continue;
-      this.hookLaser(o, p);
-    }
-  }
-
-  private hookLaser(o: PlayerState, hunter: PlayerState): void {
-    o.laserHookedBy = hunter.id;
-    o.laserStruggle = 0;
-    o.laserRunUp = 0;
-    o.laserDazeTimer = 0;
-    o.laserPounceT = -1;
-    o.laserPounceRest = 0;
-    o.laserLostTimer = 0;
-    o.laserHookCount += 1;
-    this.interruptRevive(o, true);
-    // Drop pending inputs so losing control never counts as a release.
-    if (o.meleePhase === 'windup') {
-      o.meleePhase = 'idle';
-      o.meleePhaseTimer = 0;
-    }
-    o.dashTimer = 0;
-    o.isEating = false;
-    o.eatingTreatId = null;
-    o.eatingFeeder = false;
-    this.stopHealing(o);
-    o.springHoldTime = 0;
-    o.springAim = null;
-    this.clearAimState(o);
-    o.skillPending = false;
-    o.skillChargeTimer = 0;
-    this.emit({ type: 'laser-hooked', victim: o });
-  }
-
-  /** Let go of the dot: `mashed` = fought free (short immunity), otherwise the light just went out. */
   private unhookLaser(o: PlayerState, mashed: boolean): void {
-    if (o.laserHookedBy === null) return;
-    o.laserHookedBy = null;
-    o.laserStruggle = 0;
-    o.laserDazeTimer = 0;
-    o.laserPounceT = -1;
-    o.laserRunUp = 0;
-    if (mashed && o.hp > 0) {
-      o.laserImmuneTimer = LASER_POINTER.immuneTime;
-      o.laserFreeCount += 1;
-      this.emit({ type: 'laser-free', victim: o });
-    }
+    unhookLaserCore(this.coreCtx, o, mashed);
   }
 
-  /** The light went out: chasers stand there going "where'd it go?!" for a moment. */
-  private releaseLaserVictims(p: PlayerState): void {
-    for (const o of this.players) {
-      if (o.laserHookedBy !== p.id) continue;
-      this.unhookLaser(o, false);
-      if (o.hp > 0) o.laserLostTimer = LASER_POINTER.lostTime;
-    }
+  private updateLaserVictim(p: PlayerState, raw: PlayerControlFrame, dt: number): PlayerControlFrame | null {
+    return updateLaserVictimCore(this.coreCtx, p, raw, dt);
   }
 
-  /**
-   * A hooked cat's controls this frame (null = not hooked, use the player's own input):
-   * unbreakable red-dot trance, post-crash daze (then wakes up free), sprint at the dot,
-   * hop furniture after it, wiggle & pounce.
-   */
-  private updateLaserVictim(p: PlayerState, _raw: PlayerControlFrame, dt: number): PlayerControlFrame | null {
-    const L = LASER_POINTER;
-    p.laserImmuneTimer = Math.max(0, p.laserImmuneTimer - dt);
-    // Seeing stars after a wall crash (keeps the cat briefly dazed even after snapping out of the trance)
-    if (p.laserDazeTimer > 0) {
-      p.laserDazeTimer = Math.max(0, p.laserDazeTimer - dt);
-      p.laserRunUp = 0;
-      if (p.hp <= 0) return null;
-      return NEUTRAL_FRAME;
-    }
-    if (p.laserHookedBy === null) {
-      if (p.laserLostTimer <= 0) return null;
-      p.laserLostTimer = Math.max(0, p.laserLostTimer - dt);
-      if (p.hp <= 0) return null;
-      // Looking around for the vanished dot
-      p.facingAngle = normalizeAngle(p.facingAngle + Math.sin(this.simTime * 7 + p.id) * dt * 3.2);
-      return NEUTRAL_FRAME;
-    }
-    const hunter = this.players[p.laserHookedBy];
-    if (!hunter || hunter.hp <= 0 || hunter.skillActive !== 'laser-pointer' || p.hp <= 0) {
-      this.unhookLaser(p, false);
-      return null;
-    }
-
-    // Chasing the red dot relentlessly exhausts the hooked cat's Energy
-    const drainRate = Math.max(0, this.config.laserEnergyDrainRate);
-    if (drainRate > 0 && p.energy > 0) {
-      p.energy = Math.max(0, p.energy - drainRate * dt);
-      this.emit({ type: 'laser-drain-sweat', victim: p, dt });
-    }
-
-    const dot = hunter.laserDot;
-    const dx = dot.x - p.pos.x;
-    const dy = dot.y - p.pos.y;
-    const d = Math.hypot(dx, dy);
-    const dir = d > 1e-3 ? { x: dx / d, y: dy / d } : { x: Math.cos(p.facingAngle), y: Math.sin(p.facingAngle) };
-
-    // Run-up: how long it's been sprinting flat out (a crash needs a proper run-up)
-    const chaseSpeed = this.getPlayerStats(p).maxSpeed * this.getEffectiveStatScale(p) * L.chaseSpeedScale;
-    const speed = Math.hypot(p.vel.x, p.vel.y);
-    p.laserRunUp = speed >= chaseSpeed * 0.5 ? p.laserRunUp + dt : 0;
-
-    const chaseFrame = (move: Vec2 | null, jump = false): PlayerControlFrame => ({
-      ...NEUTRAL_FRAME,
-      aimVector: dir,
-      directMoveVector: move,
-      jumpPressed: jump,
-    });
-
-    // Mid-pounce: wiggle, then leap and slap both paws down
-    if (p.laserPounceT >= 0) {
-      const before = p.laserPounceT / L.pounceDur;
-      p.laserPounceT += dt;
-      const u = p.laserPounceT / L.pounceDur;
-      if (before < L.pounceSlapAt && u >= L.pounceSlapAt) {
-        p.laserPounceCount += 1;
-        const onIt = d < L.pounceRange * 0.8;
-        this.emit({ type: 'laser-pounce', victim: p, dotPos: dot, dotZ: hunter.laserDotZ, onDot: onIt });
-      }
-      if (u >= 1) {
-        p.laserPounceT = -1;
-        p.laserPounceRest = L.pounceRest;
-      }
-      const leap = pounceBeats(Math.min(0.999, u)).leap;
-      return chaseFrame(leap > 0.2 ? { x: dir.x * 0.75, y: dir.y * 0.75 } : null);
-    }
-    p.laserPounceRest = Math.max(0, p.laserPounceRest - dt);
-
-    // Dot up on a wall / solid furniture: no slowing down, just charge straight at it
-    if (this.laserDotOnSolid(dot)) return chaseFrame(dir);
-    // Cruising Roomba can't jump or quadruped-pounce; it just drives straight after the dot
-    if (p.skillActive === 'roomba-ride') {
-      const mag = d < L.pounceRange ? Math.max(0, Math.min(1, d / L.pounceRange)) : 1;
-      return chaseFrame({ x: dir.x * mag, y: dir.y * mag }, false);
-    }
-    const grounded = p.jumpPhase === 'grounded' || p.jumpPhase === 'land';
-    const sameLevel = Math.abs(p.z - hunter.laserDotZ) < 14;
-    if (d < L.pounceRange && sameLevel && grounded && p.laserPounceRest <= 0) {
-      p.laserPounceT = 0;
-      return chaseFrame(null);
-    }
-    // Hop up onto (or down off) the furniture the dot is on
-    const hop = !sameLevel && d < L.hopRange && grounded && p.jumpCooldownTimer <= 0;
-    // Settle onto the dot instead of overshooting it
-    const mag = d < L.pounceRange ? Math.max(0, Math.min(1, d / L.pounceRange)) : 1;
-    return chaseFrame({ x: dir.x * mag, y: dir.y * mag }, hop);
-  }
-
-  /** A hooked cat that hits a wall / solid furniture at a full sprint crashes into it. */
   private checkLaserCrash(p: PlayerState, vxBefore: number, vyBefore: number): void {
-    const L = LASER_POINTER;
-    if (p.laserHookedBy === null || p.laserDazeTimer > 0 || p.hp <= 0 || p.laserRunUp < L.crashRunUp) return;
-    const chaseSpeed = this.getPlayerStats(p).maxSpeed * this.getEffectiveStatScale(p) * L.chaseSpeedScale;
-    const lost = Math.hypot(vxBefore - p.vel.x, vyBefore - p.vel.y);
-    if (lost < chaseSpeed * L.crashImpactFrac) return;
-    const hunter = this.players[p.laserHookedBy];
-    const severity = Math.max(0.6, Math.min(1, lost / Math.max(1, chaseSpeed)));
-    const inSpeed = Math.hypot(vxBefore, vyBefore) || 1;
-    const bounce = 170;
-    p.laserDazeTimer = L.crashDaze;
-    p.laserRunUp = 0;
-    p.laserPounceT = -1;
-    p.laserCrashCount += 1;
-    p.hitstunTimer = Math.max(p.hitstunTimer, L.crashDaze);
-    // One solid wall-crash snaps the victim out of the trance once the brief daze ends
-    const remLaser =
-      hunter && hunter.skillActive === 'laser-pointer'
-        ? Math.max(L.immuneTime, hunter.skillDuration - hunter.skillTimer + 0.1)
-        : L.immuneTime;
-    p.laserHookedBy = null;
-    p.laserStruggle = 0;
-    p.laserImmuneTimer = Math.max(p.laserImmuneTimer, remLaser);
-    const hpBefore = p.hp;
-    this.damagePlayer(
-      p,
-      Math.max(0, this.config.laserCrashDamage) * severity,
-      (-vxBefore / inSpeed) * bounce,
-      (-vyBefore / inSpeed) * bounce,
-      'laser-crash',
-      hunter
-    );
-    if (hunter) hunter.skillDamageDealt[p.id] = (hunter.skillDamageDealt[p.id] ?? 0) + (hpBefore - p.hp);
-    const at = { x: p.pos.x + (vxBefore / inSpeed) * p.radius, y: p.pos.y + (vyBefore / inSpeed) * p.radius };
-    this.emit({ type: 'laser-crash', victim: p, wallPos: at });
+    checkLaserCrashCore(this.coreCtx, p, vxBefore, vyBefore);
   }
 
-  // ---------------------------------------------------------------------------
-  // Coco's Bunny Kick (兔子蹬)
-  // ---------------------------------------------------------------------------
-
-  /** Closest valid enemy within Coco's pounce range and unobstructed by tall solid walls. */
-  private findBunnyKickTarget(p: PlayerState): PlayerState | null {
-    const maxRange = Math.max(80, this.config.bunnyKickRange);
-    let best: PlayerState | null = null;
-    let bestDist = Infinity;
-    for (const o of this.players) {
-      if (o === p || !this.areEnemies(p, o) || o.hp <= 0) continue;
-      if (o.bunnyGrabbedBy !== null) continue;
-      if (o.skillActive === 'bunny-kick' && (o.bunnyKickPhase === 'kick' || o.bunnyKickPhase === 'launch')) {
-        continue;
-      }
-      if (Math.abs(o.z - p.z) > BUNNY_KICK.verticalLockReach) continue;
-      const dist = Math.hypot(o.pos.x - p.pos.x, o.pos.y - p.pos.y);
-      if (dist > maxRange + o.radius) continue;
-      const blocked = this.arena.obstacles.some(
-        (obs) => !obs.jumpable && segmentIntersectsRect(p.pos, o.pos, obs)
-      );
-      if (blocked) continue;
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = o;
-      }
-    }
-    return best;
-  }
-
-  /** Clamps a point cleanly inside the arena and outside tall non-jumpable obstacles. */
-  private clampOutsideSolid(pt: Vec2, radius: number): Vec2 {
-    const out = {
-      x: Math.max(radius, Math.min(this.arena.width - radius, pt.x)),
-      y: Math.max(radius, Math.min(this.arena.height - radius, pt.y)),
-    };
-    const zeroVel = { x: 0, y: 0 };
-    for (const obs of this.arena.obstacles) {
-      if (!obs.jumpable) resolveCircleRectCollision(out, zeroVel, radius, obs);
-    }
-    out.x = Math.max(radius, Math.min(this.arena.width - radius, out.x));
-    out.y = Math.max(radius, Math.min(this.arena.height - radius, out.y));
-    return out;
-  }
-
-  private initBunnyKick(p: PlayerState): void {
-    const target = this.findBunnyKickTarget(p);
-    p.bunnyKickPhase = 'wiggle';
-    p.bunnyKickPhaseTimer = 0;
-    p.bunnyKickTarget = target ? target.id : null;
-    p.jumpPhase = 'grounded';
-    p.jumpCrouchTimer = 0;
-    p.vz = 0;
-
-    let aimPos: Vec2;
-    let aimZ = p.groundZ;
-    if (target) {
-      const dx = target.pos.x - p.pos.x;
-      const dy = target.pos.y - p.pos.y;
-      if (Math.hypot(dx, dy) > 2) p.facingAngle = Math.atan2(dy, dx);
-      aimPos = { x: target.pos.x, y: target.pos.y };
-      aimZ = target.groundZ;
-    } else {
-      const rawAim = {
-        x: p.pos.x + Math.cos(p.facingAngle) * BUNNY_KICK.whiffLungeDist,
-        y: p.pos.y + Math.sin(p.facingAngle) * BUNNY_KICK.whiffLungeDist,
-      };
-      aimPos = this.clampOutsideSolid(rawAim, p.radius);
-      aimZ = getJumpableSurfaceAt(this.arena, aimPos, JUMP_SUPPORT_EDGE_PAD);
-    }
-
-    this.bunnyState[p.id] = {
-      startPos: { x: p.pos.x, y: p.pos.y },
-      startZ: p.z,
-      aimPos,
-      aimZ,
-      kicksDone: 0,
-      kickDur: Math.max(0.5, this.config.bunnyKickDuration),
-      launchFired: false,
-      reboundDir: { x: -Math.cos(p.facingAngle), y: -Math.sin(p.facingAngle) },
-      whiffWhooshesDone: 0,
-    };
-  }
-
-  private releaseBunnyKick(p: PlayerState): void {
-    for (const o of this.players) {
-      if (o.bunnyGrabbedBy === p.id) o.bunnyGrabbedBy = null;
-    }
-    p.bunnyKickPhase = 'none';
-    p.bunnyKickPhaseTimer = 0;
-    p.bunnyKickTarget = null;
-    this.bunnyState[p.id] = null;
-  }
-
-  private enterBunnyWhiff(p: PlayerState, st: BunnyKickRuntimeState): void {
-    p.bunnyKickPhase = 'whiff';
-    p.bunnyKickPhaseTimer = 0;
-    p.bunnyKickTarget = null;
-    p.bunnyKickWhiffCount += 1;
-    st.whiffWhooshesDone = 0;
-    p.groundZ = getJumpableSurfaceAt(this.arena, p.pos, JUMP_SUPPORT_EDGE_PAD);
-    p.z = p.groundZ;
-    p.vz = 0;
-    p.skillDuration = p.skillTimer + BUNNY_KICK.whiffDur + BUNNY_KICK.recoverDur;
-    this.emit({ type: 'bunny-whiff', player: p });
-  }
-
-  private updateBunnyKick(p: PlayerState, dt: number): void {
-    const st = this.bunnyState[p.id];
-    if (!st) {
-      this.endSkill(p);
-      return;
-    }
-    const B = BUNNY_KICK;
-    p.bunnyKickPhaseTimer += dt;
-    const pt = p.bunnyKickPhaseTimer;
-
-    if (p.bunnyKickPhase === 'wiggle') {
-      // Keep tracking target direction during the coiled butt-wiggle telegraph
-      const target = p.bunnyKickTarget !== null ? this.players[p.bunnyKickTarget] : null;
-      if (target && target.hp > 0 && target.bunnyGrabbedBy === null) {
-        const dx = target.pos.x - p.pos.x;
-        const dy = target.pos.y - p.pos.y;
-        if (Math.hypot(dx, dy) > 2) p.facingAngle = Math.atan2(dy, dx);
-        st.aimPos = { x: target.pos.x, y: target.pos.y };
-        st.aimZ = target.groundZ;
-      }
-      this.emit({ type: 'bunny-wiggle-dust', player: p, dt });
-      if (pt >= B.wiggleDur) {
-        st.startPos = { x: p.pos.x, y: p.pos.y };
-        st.startZ = p.z;
-        p.bunnyKickPhase = 'pounce';
-        p.bunnyKickPhaseTimer = 0;
-        this.emit({ type: 'bunny-pounce', player: p });
-      }
-      return;
-    }
-
-    if (p.bunnyKickPhase === 'pounce') {
-      const u = Math.min(1, pt / B.pounceDur);
-      const target = p.bunnyKickTarget !== null ? this.players[p.bunnyKickTarget] : null;
-      // Track live target only during early liftoff (first 20%), then commit ballistically so a Dash can dodge
-      if (target && target.hp > 0 && u < 0.2) {
-        const blocked = this.arena.obstacles.some(
-          (obs) => !obs.jumpable && segmentIntersectsRect(st.startPos, target.pos, obs)
-        );
-        if (!blocked) {
-          st.aimPos.x += (target.pos.x - st.aimPos.x) * Math.min(1, dt * 16);
-          st.aimPos.y += (target.pos.y - st.aimPos.y) * Math.min(1, dt * 16);
-          st.aimZ = target.groundZ;
-        }
-      }
-
-      // Smooth ease-out from 0 -> 1 across the pounce (avoids an instant frame-1 snap)
-      const ease = 1 - (1 - u) * (1 - u);
-      const nextPos = this.clampOutsideSolid(
-        {
-          x: st.startPos.x + (st.aimPos.x - st.startPos.x) * ease,
-          y: st.startPos.y + (st.aimPos.y - st.startPos.y) * ease,
-        },
-        p.radius
-      );
-      const dx = st.aimPos.x - st.startPos.x;
-      const dy = st.aimPos.y - st.startPos.y;
-      if (Math.hypot(dx, dy) > 4) p.facingAngle = Math.atan2(dy, dx);
-      p.pos.x = nextPos.x;
-      p.pos.y = nextPos.y;
-      const peakZ = Math.max(st.startZ, st.aimZ) + B.pounceArcHeight;
-      const baseZ = st.startZ + (st.aimZ - st.startZ) * u;
-      p.z = baseZ + 4 * u * (1 - u) * (peakZ - Math.max(st.startZ, st.aimZ) * 0.5 - baseZ * 0.5);
-
-      // Check grab upon arrival (u >= 0.85) so a well-timed Dash after liftoff cleanly evades
-      if (u >= 0.85) {
-        let caught: PlayerState | null = null;
-        if (target && target.hp > 0 && target.bunnyGrabbedBy === null && !target.skillPending) {
-          const d = Math.hypot(target.pos.x - p.pos.x, target.pos.y - p.pos.y);
-          if (d <= B.grabDist + target.radius * 0.45 && Math.abs(target.z - p.z) <= B.grabVerticalTol) {
-            caught = target;
-          }
-        }
-        // Also allow opportunistic grab of any enemy right at the landing spot
-        if (!caught && u >= 0.9) {
-          for (const o of this.players) {
-            if (o === p || !this.areEnemies(p, o) || o.hp <= 0 || o.bunnyGrabbedBy !== null || o.skillPending) continue;
-            if (o.skillActive === 'bunny-kick' && (o.bunnyKickPhase === 'kick' || o.bunnyKickPhase === 'launch')) continue;
-            const d = Math.hypot(o.pos.x - p.pos.x, o.pos.y - p.pos.y);
-            if (d <= B.grabDist && Math.abs(o.z - p.z) <= B.grabVerticalTol) {
-              caught = o;
-              break;
-            }
-          }
-        }
-
-        if (caught) {
-          // Latch on! Interrupt the victim and pull both snugly belly-to-belly on the victim's surface
-          if (caught.laserHookedBy !== null) this.unhookLaser(caught, false);
-          if (caught.meleePhase === 'windup') {
-            caught.meleePhase = 'idle';
-            caught.meleePhaseTimer = 0;
-          }
-          caught.dashTimer = 0;
-          caught.isEating = false;
-          caught.eatingTreatId = null;
-          caught.eatingFeeder = false;
-          this.stopHealing(caught);
-          caught.springHoldTime = 0;
-          caught.springAim = null;
-          this.clearAimState(caught);
-          caught.skillPending = false;
-          caught.skillChargeTimer = 0;
-          caught.jumpPhase = 'grounded';
-          caught.vz = 0;
-          caught.z = caught.groundZ;
-          caught.vel.x = 0;
-          caught.vel.y = 0;
-          caught.selfVel.x = 0;
-          caught.selfVel.y = 0;
-          caught.knockbackVel.x = 0;
-          caught.knockbackVel.y = 0;
-          caught.bunnyGrabbedBy = p.id;
-          caught.bunnyKickHitAge = 99;
-          this.interruptRevive(caught, true);
-
-          const gdx = caught.pos.x - p.pos.x;
-          const gdy = caught.pos.y - p.pos.y;
-          const dir = Math.hypot(gdx, gdy) > 2 ? Math.atan2(gdy, gdx) : p.facingAngle;
-          p.facingAngle = dir;
-          caught.facingAngle = normalizeAngle(dir + Math.PI);
-          st.reboundDir = { x: -Math.cos(dir), y: -Math.sin(dir) };
-
-          const spacing = B.grappleSpacing + Math.max(0, caught.radius - PLAYER_RADIUS) * 0.65;
-          const desiredCoco = this.clampOutsideSolid(
-            {
-              x: caught.pos.x - Math.cos(dir) * spacing,
-              y: caught.pos.y - Math.sin(dir) * spacing,
-            },
-            p.radius
-          );
-          p.pos.x = desiredCoco.x;
-          p.pos.y = desiredCoco.y;
-          p.groundZ = caught.groundZ;
-          p.z = caught.groundZ;
-          p.vz = 0;
-
-          p.bunnyKickTarget = caught.id;
-          p.bunnyKickPhase = 'kick';
-          p.bunnyKickPhaseTimer = 0;
-          st.kicksDone = 0;
-          st.launchFired = false;
-          p.skillDuration = p.skillTimer + st.kickDur + B.launchTotalDur + B.recoverDur;
-          this.emit({ type: 'bunny-grab', caster: p, pos: caught.pos, z: caught.z });
-          return;
-        }
-      }
-
-      if (u >= 1) {
-        this.enterBunnyWhiff(p, st);
-      }
-      return;
-    }
-
-    if (p.bunnyKickPhase === 'kick') {
-      const victim = p.bunnyKickTarget !== null ? this.players[p.bunnyKickTarget] : null;
-      if (!victim || victim.hp <= 0 || victim.bunnyGrabbedBy !== p.id) {
-        p.bunnyKickPhase = 'recover';
-        p.bunnyKickPhaseTimer = 0;
-        p.skillDuration = p.skillTimer + B.recoverDur;
-        return;
-      }
-
-      // Hold the victim snugly at Coco's belly while kicking
-      const spacing = B.grappleSpacing + Math.max(0, victim.radius - PLAYER_RADIUS) * 0.65;
-      const fx = Math.cos(p.facingAngle);
-      const fy = Math.sin(p.facingAngle);
-      const holdPos = this.clampOutsideSolid(
-        { x: p.pos.x + fx * spacing, y: p.pos.y + fy * spacing },
-        victim.radius
-      );
-      victim.pos.x = holdPos.x;
-      victim.pos.y = holdPos.y;
-      victim.z = p.z;
-      victim.groundZ = p.groundZ;
-      victim.facingAngle = normalizeAngle(p.facingAngle + Math.PI);
-
-      // Fire 6 rapid belly-kick damage ticks across the flurry
-      const totalDmg = Math.max(0, this.config.bunnyKickDamage) * this.getEffectiveStatScale(p);
-      const perKickDmg = (totalDmg * (1 - B.finisherDamageShare)) / B.kickCount;
-      const stepDur = st.kickDur / (B.kickCount + 0.5);
-      while (st.kicksDone < B.kickCount && pt >= (st.kicksDone + 0.65) * stepDur) {
-        const idx = st.kicksDone;
-        st.kicksDone += 1;
-        p.bunnyKickCount += 1;
-        victim.bunnyKickHitAge = 0;
-        this.damagePlayer(victim, perKickDmg, 0, 0, 'bunny-kick', p);
-        this.emit({ type: 'bunny-kick-hit', caster: p, victim, kickIndex: idx });
-        if (victim.hp <= 0) {
-          victim.bunnyGrabbedBy = null;
-          p.bunnyKickPhase = 'recover';
-          p.bunnyKickPhaseTimer = 0;
-          p.skillDuration = p.skillTimer + B.recoverDur;
-          return;
-        }
-      }
-
-      if (pt >= st.kickDur) {
-        p.bunnyKickPhase = 'launch';
-        p.bunnyKickPhaseTimer = 0;
-        st.launchFired = false;
-      }
-      return;
-    }
-
-    if (p.bunnyKickPhase === 'launch') {
-      const victim = p.bunnyKickTarget !== null ? this.players[p.bunnyKickTarget] : null;
-      const fx = Math.cos(p.facingAngle);
-      const fy = Math.sin(p.facingAngle);
-      if (!st.launchFired && pt >= B.launchCoilDur) {
-        st.launchFired = true;
-        if (victim && victim.hp > 0) {
-          victim.bunnyGrabbedBy = null;
-          victim.bunnyKickHitAge = 0;
-          const totalDmg = Math.max(0, this.config.bunnyKickDamage) * this.getEffectiveStatScale(p);
-          const finDmg = totalDmg * B.finisherDamageShare;
-          const kb = B.launchKnockback;
-          this.damagePlayer(victim, finDmg, fx * kb, fy * kb, 'bunny-kick', p);
-          victim.hitstunTimer = Math.max(victim.hitstunTimer, B.launchStun);
-          // Pop the victim airborne so they tumble backward across the room!
-          if (victim.hp > 0 && !isPlantedNow(victim)) {
-            victim.jumpPhase = 'airborne';
-            victim.z = victim.groundZ + 2;
-            victim.vz = B.launchVz;
-            victim.jumpAirVel = { x: 0, y: 0 };
-            victim.jumpAirDuration = 0.28;
-            victim.jumpAirElapsed = 0;
-            victim.jumpAirGravity = 0;
-          }
-          p.bunnyKickLaunchCount += 1;
-          this.emit({ type: 'bunny-launch', caster: p, victim });
-        }
-      }
-      if (st.launchFired) {
-        // Small comedic backward rebound slide on Coco
-        const reb = B.casterRebound * (1 - Math.min(1, (pt - B.launchCoilDur) / 0.14));
-        const nextPos = this.clampOutsideSolid(
-          { x: p.pos.x + st.reboundDir.x * reb * dt, y: p.pos.y + st.reboundDir.y * reb * dt },
-          p.radius
-        );
-        p.pos.x = nextPos.x;
-        p.pos.y = nextPos.y;
-      }
-      if (pt >= B.launchTotalDur) {
-        p.bunnyKickTarget = null;
-        p.bunnyKickPhase = 'recover';
-        p.bunnyKickPhaseTimer = 0;
-      }
-      return;
-    }
-
-    if (p.bunnyKickPhase === 'whiff') {
-      // Comical empty-air rabbit kicks!
-      if (st.whiffWhooshesDone < 3 && pt >= 0.07 + st.whiffWhooshesDone * 0.11) {
-        st.whiffWhooshesDone += 1;
-        this.emit({ type: 'bunny-whiff-kick', player: p });
-      }
-      if (pt >= B.whiffDur) {
-        p.bunnyKickPhase = 'recover';
-        p.bunnyKickPhaseTimer = 0;
-      }
-      return;
-    }
-
-    if (p.bunnyKickPhase === 'recover') {
-      if (pt >= B.recoverDur) {
-        this.endSkill(p);
-      }
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Mocha's Scratcher Rampage
-  // ---------------------------------------------------------------------------
-
-  /** Growth (hitbox follows the visual size), the roar, and the finale ground slam. */
-  private updateScratcherRampage(p: PlayerState): void {
-    const R = SCRATCHER_RAMPAGE;
-    // Hold the raised scratcher until touchdown so the impact and shockwave share a surface.
-    if (!this.rampageSlamDone[p.id] && (p.jumpPhase === 'crouch' || p.jumpPhase === 'airborne')) {
-      p.skillTimer = Math.min(p.skillTimer, p.skillDuration - R.finaleLen + R.slamAt - R.slamWindup);
-    }
-    const beats = rampageBeats(p.skillTimer, p.skillDuration);
-    p.radius = PLAYER_RADIUS * (1 + (R.radiusScale - 1) * Math.min(1, beats.grow));
-
-    if (!this.rampageRoarDone[p.id] && p.skillTimer >= R.roarAt) {
-      this.rampageRoarDone[p.id] = true;
-      this.emit({ type: 'rampage-roar', player: p });
-    }
-
-    const finaleT = p.skillTimer - (p.skillDuration - R.finaleLen);
-    if (this.rampageSlamDone[p.id] || finaleT < R.slamAt) return;
-    this.rampageSlamDone[p.id] = true;
-
-    // The scratcher hits the floor just ahead of him; the shockwave rolls out from there
-    const fx = Math.cos(p.facingAngle);
-    const fy = Math.sin(p.facingAngle);
-    const center = { x: p.pos.x + fx * p.radius * 1.4, y: p.pos.y + fy * p.radius * 1.4 };
-    const radius = Math.max(40, this.config.rampageSlamRadius);
-    let hit = false;
-    for (const o of this.players) {
-      if (!this.areEnemies(p, o) || o.hp <= 0) continue;
-      // It's a floor shockwave: cats on another surface or mid-leap above it are safe
-      if (Math.abs(o.groundZ - p.z) > 20 || o.z - o.groundZ > R.slamDodgeHeight) continue;
-      const dx = o.pos.x - center.x;
-      const dy = o.pos.y - center.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist - o.radius > radius) continue;
-      if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(center, o.pos, obs))) {
-        continue;
-      }
-      hit = true;
-      const dirX = dist > 1 ? dx / dist : fx;
-      const dirY = dist > 1 ? dy / dist : fy;
-      // Strongest near the impact
-      const falloff = 1 - 0.45 * Math.min(1, dist / radius);
-      const kb = R.slamKnockback * falloff;
-      this.damagePlayer(o, this.config.rampageSlamDamage, dirX * kb, dirY * kb, 'slam', p);
-      o.bonkedCount += 1;
-      o.hitstunTimer = Math.max(o.hitstunTimer, R.slamStun);
-      if (o.meleePhase === 'windup') {
-        o.meleePhase = 'idle';
-        o.meleePhaseTimer = 0;
-      }
-      o.isEating = false;
-      o.eatingTreatId = null;
-      o.eatingFeeder = false;
-    }
-    // Finale slam shockwave also shatters enemy Shadow Clones on the same surface
-    for (const clone of this.shadowClones) {
-      if (!clone.alive || !this.areEnemyIds(clone.ownerId, p.id)) continue;
-      const c = clone.state;
-      if (Math.abs(c.groundZ - p.z) > 20 || c.z - c.groundZ > R.slamDodgeHeight) continue;
-      const dx = c.pos.x - center.x;
-      const dy = c.pos.y - center.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist - c.radius > radius) continue;
-      if (this.arena.obstacles.some((obs) => !obs.jumpable && segmentIntersectsRect(center, c.pos, obs))) continue;
-      hit = true;
-      const dirX = dist > 1 ? dx / dist : fx;
-      const dirY = dist > 1 ? dy / dist : fy;
-      const falloff = 1 - 0.45 * Math.min(1, dist / radius);
-      this.damageShadowClone(clone, this.config.rampageSlamDamage, dirX * R.slamKnockback * falloff, dirY * R.slamKnockback * falloff, 'slam', p);
-    }
-    if (hit) this.triggerCombatHitstop(0.09);
-    this.emit({
-      type: 'rampage-slam',
-      caster: p,
-      center,
-      radius,
-      waveDuration: R.slamWaveTime + 0.5,
-      hit,
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Maki's Scaredy Pee
-  // ---------------------------------------------------------------------------
-
-  /** Maki jumps out of his fur and pees right where he stands (`isCast` = initial ultimate cast). */
   private scarePee(p: PlayerState, isCast = false): void {
-    if (p.peeCooldown > 0) return;
-    p.peeCooldown = SCARE_PEE.refillTime;
-    p.peeTimer = 0;
-    p.peeCount += 1;
-
-    // Puddle centers right beneath Maki (or rearOffset behind him), on whatever surface is under him
-    const fx = Math.cos(p.facingAngle);
-    const fy = Math.sin(p.facingAngle);
-    let pos = { x: p.pos.x - fx * SCARE_PEE.rearOffset, y: p.pos.y - fy * SCARE_PEE.rearOffset };
-    if (SCARE_PEE.rearOffset !== 0 && !this.isOpenFloor(pos)) pos = { x: p.pos.x, y: p.pos.y };
-    const z = getJumpableSurfaceAt(this.arena, pos, 0);
-
-    this.peePuddles.push({
-      id: this.nextEntityId++,
-      ownerId: p.id,
-      pos,
-      z,
-      radius: Math.max(8, this.config.scarePeeRadius),
-      timer: 0,
-      duration: Math.max(SCARE_PEE.streamEnd + 0.5, this.config.scarePeePuddleDuration),
-      seed: this.visualRand(),
-    });
-
-    // Sweat drops flying off a startled cat
-    this.emit({ type: 'scare-pee', player: p, isCast });
+    scarePeeCore(this.coreCtx, p, isCast);
   }
 
   private updatePeePuddleTimers(dt: number): void {
-    if (this.peePuddles.length === 0) return;
-    for (const pd of this.peePuddles) pd.timer += dt;
-    this.peePuddles = this.peePuddles.filter((pd) => pd.timer < pd.duration);
+    updatePeePuddleTimersCore(this.coreCtx, dt);
   }
 
-  /** Opponents standing in a puddle take continuous damage (the worst puddle only, no stacking). */
   private applyPeePuddleDamage(dt: number): void {
-    for (const p of this.players) {
-      p.peeSoakTimer = Math.max(0, p.peeSoakTimer - dt);
-      if (this.peePuddles.length === 0 || p.hp <= 0) continue;
-      // Riding a Roomba keeps Momo's paws high & dry above floor puddles!
-      if (p.skillActive === 'roomba-ride') {
-        this.peeStingTimer[p.id] = 0;
-        continue;
-      }
-      let inPuddle: PeePuddle | null = null;
-      for (const pd of this.peePuddles) {
-        if (!this.areEnemyIds(pd.ownerId, p.id)) continue;
-        const size = peePuddleSize(pd.timer, pd.duration);
-        if (size < 0.3) continue;
-        // Paws have to touch it: cats up on furniture or mid-leap above it stay dry
-        if (p.z > pd.z + SCARE_PEE.heightTolerance || p.z < pd.z - SCARE_PEE.heightTolerance) continue;
-        const reach = pd.radius * size + p.radius * SCARE_PEE.bodyOverlap;
-        if (Math.hypot(p.pos.x - pd.pos.x, p.pos.y - pd.pos.y) > reach) continue;
-        inPuddle = pd;
-        break;
-      }
-      if (!inPuddle) {
-        this.peeStingTimer[p.id] = 0;
-        continue;
-      }
-      p.peeSoakTimer = 0.25;
-
-      const hpBefore = p.hp;
-      p.hp = Math.max(0, p.hp - this.incomingDamage(p, Math.max(0, this.config.scarePeeDps) * dt));
-      p.peeDamageTotal += hpBefore - p.hp;
-
-      // A visible "ew, gross" pulse: flash, soggy splashes, squelch, and grooming stops
-      this.peeStingTimer[p.id] -= dt;
-      if (this.peeStingTimer[p.id] <= 0) {
-        this.peeStingTimer[p.id] = SCARE_PEE.stingInterval;
-        p.hurtFlashTimer = Math.max(p.hurtFlashTimer, 0.07);
-        this.stopHealing(p, true);
-        this.interruptRevive(p, true);
-        this.emit({ type: 'pee-squelch', player: p });
-      }
-    }
-    // Pee puddles also damage enemy Shadow Clones standing in them
-    if (this.peePuddles.length > 0 && this.shadowClones.length > 0) {
-      for (const clone of this.shadowClones) {
-        if (!clone.alive) continue;
-        const c = clone.state;
-        for (const pd of this.peePuddles) {
-          if (!this.areEnemyIds(pd.ownerId, clone.ownerId)) continue;
-          const size = peePuddleSize(pd.timer, pd.duration);
-          if (size < 0.3) continue;
-          if (c.z > pd.z + SCARE_PEE.heightTolerance || c.z < pd.z - SCARE_PEE.heightTolerance) continue;
-          const reach = pd.radius * size + c.radius * SCARE_PEE.bodyOverlap;
-          if (Math.hypot(c.pos.x - pd.pos.x, c.pos.y - pd.pos.y) <= reach) {
-            this.damageShadowClone(clone, Math.max(0, this.config.scarePeeDps) * dt, 0, 0, 'melee');
-            break;
-          }
-        }
-      }
-    }
+    applyPeePuddleDamageCore(this.coreCtx, dt);
   }
 
   private damagePlayer(
@@ -9812,184 +7391,12 @@ export class GameEngine {
     }
   }
 
-  /**
-   * Treehouse Park starts cats with 1 Toy Spring, scatters 6 symmetric springs on the meadow floor,
-   * and stocks 6 high-ground springs on the canopy lookouts (2 West, 2 East, 1 North, 1 South)
-   * so cats catapulted onto the treehouse immediately gain elevated ranged firepower.
-   */
   private spawnInitialTreehouseSprings(): void {
-    const w = this.arena.width;
-    const h = this.arena.height;
-    const cx = w * 0.5;
-    const large = this.arena.size === 'large';
-    const spawnSpringAt = (pos: Vec2, z: number, idx: number) => {
-      const ownerId: PlayerId = idx % Math.max(1, this.players.length);
-      this.darts.push({
-        id: this.nextEntityId++,
-        ownerId,
-        color: this.players[ownerId]?.color ?? '#ffe89a',
-        pos: { x: pos.x, y: pos.y },
-        z,
-        vz: 0,
-        targetZ: z,
-        elevationDist: 0,
-        vel: { x: 0, y: 0 },
-        angle: (idx * Math.PI) / 3,
-        precision: false,
-        charge: 0,
-        homingTurnedRad: 0,
-        distanceTraveled: 0,
-        maxRange: this.config.dartRange,
-        damage: this.config.dartDamage,
-        radius: DART_RADIUS,
-        bouncesLeft: 0,
-        hasBounced: false,
-        sinceBounce: 99,
-        stuckTimer: SPRING_FLOP_TIME,
-        grounded: true,
-        collectible: true,
-        pickupDelay: 0,
-        groundAge: 0,
-        scatterVel: { x: 0, y: 0 },
-        alive: true,
-      });
-    };
-
-    const groundSpots: Vec2[] = large
-      ? [
-          { x: 230, y: 290 },
-          { x: w - 230, y: 290 },
-          { x: 230, y: h - 220 },
-          { x: w - 230, y: h - 220 },
-          { x: cx, y: 305 },
-          { x: cx, y: h - 225 },
-        ]
-      : [
-          { x: 175, y: 220 },
-          { x: w - 175, y: 220 },
-          { x: 175, y: h - 165 },
-          { x: w - 175, y: h - 165 },
-          { x: cx, y: 232 },
-          { x: cx, y: h - 175 },
-        ];
-    let springIdx = 0;
-    for (const pos of groundSpots) {
-      if (outsideArena(this.arena, pos, 24)) continue;
-      if (this.arena.obstacles.some((obs) => !obs.passUnder && circleIntersectsRect(pos, DART_RADIUS + 12, obs))) {
-        continue;
-      }
-      spawnSpringAt(pos, 0, springIdx++);
-    }
-
-    // High-ground canopy springs on the 4 main treehouse decks (2 on each seesaw lookout, 1 North, 1 South)
-    const canopySpecs: Array<{ prop: string; dx: number; dy: number }> = [
-      { prop: 'treehouse-west', dx: 18, dy: -38 },
-      { prop: 'treehouse-west', dx: 18, dy: 38 },
-      { prop: 'treehouse-east', dx: -18, dy: -38 },
-      { prop: 'treehouse-east', dx: -18, dy: 38 },
-      { prop: 'treehouse-north', dx: 0, dy: -26 },
-      { prop: 'treehouse-south', dx: 0, dy: -20 },
-    ];
-    for (const spec of canopySpecs) {
-      const deck = this.arena.obstacles.find((o) => o.prop === spec.prop);
-      if (!deck || deck.surfaceHeight === undefined) continue;
-      const pos = {
-        x: deck.x + deck.w * 0.5 + spec.dx,
-        y: deck.y + deck.h * 0.5 + spec.dy,
-      };
-      spawnSpringAt(pos, deck.surfaceHeight, springIdx++);
-    }
-
-    // Randomized symmetric mid-arc treats on the 4 elliptical perches (NW/NE/SW/SE):
-    // 2 opposite perches get elevated Mystery Blind Boxes; the other 2 opposite perches get Toy Springs!
-    const flipArc = this.rand() < 0.5;
-    const boxPerches = flipArc
-      ? ['treehouse-corner-nw', 'treehouse-corner-se']
-      : ['treehouse-corner-ne', 'treehouse-corner-sw'];
-    const springPerches = flipArc
-      ? ['treehouse-corner-ne', 'treehouse-corner-sw']
-      : ['treehouse-corner-nw', 'treehouse-corner-se'];
-
-    for (const propName of springPerches) {
-      const perch = this.arena.obstacles.find((o) => o.prop === propName);
-      if (!perch || perch.surfaceHeight === undefined) continue;
-      spawnSpringAt({ x: perch.x + perch.w * 0.5, y: perch.y + perch.h * 0.5 }, perch.surfaceHeight, springIdx++);
-    }
-    if (this.config.maxBreakableBoxes > 0) {
-      for (const propName of boxPerches) {
-        const perch = this.arena.obstacles.find((o) => o.prop === propName);
-        if (!perch || perch.surfaceHeight === undefined) continue;
-        this.boxes.push({
-          id: this.nextEntityId++,
-          pos: { x: perch.x + perch.w * 0.5, y: perch.y + perch.h * 0.5 },
-          z: perch.surfaceHeight,
-          radius: BOX_RADIUS,
-          angle: (this.visualRand() - 0.5) * 0.6,
-          spawnAnimTimer: 0.3,
-          pulsePhase: this.visualRand() * Math.PI * 2,
-        });
-      }
-    }
+    spawnInitialTreehouseSpringsCore(this.coreCtx);
   }
 
   private trySpawnCanopySpring(): DartProjectile | null {
-    const decks = this.arena.obstacles.filter((o) =>
-      o.prop === 'treehouse-west' ||
-      o.prop === 'treehouse-east' ||
-      o.prop === 'treehouse-north' ||
-      o.prop === 'treehouse-south' ||
-      o.prop === 'treehouse-corner-nw' ||
-      o.prop === 'treehouse-corner-ne' ||
-      o.prop === 'treehouse-corner-sw' ||
-      o.prop === 'treehouse-corner-se'
-    );
-    if (decks.length === 0) return null;
-    for (let attempt = 0; attempt < 16; attempt++) {
-      const deck = decks[Math.floor(this.rand() * decks.length)];
-      if (deck.surfaceHeight === undefined) continue;
-      const inset = 24;
-      const candidate: Vec2 = {
-        x: deck.x + inset + this.rand() * Math.max(4, deck.w - inset * 2),
-        y: deck.y + inset + this.rand() * Math.max(4, deck.h - inset * 2),
-      };
-      if (this.darts.some((d) => d.grounded && Math.abs(d.z - deck.surfaceHeight!) < 20 && Math.hypot(d.pos.x - candidate.x, d.pos.y - candidate.y) < 52)) {
-        continue;
-      }
-      const ownerId: PlayerId = Math.floor(this.rand() * this.players.length);
-      const spring: DartProjectile = {
-        id: this.nextEntityId++,
-        ownerId,
-        color: this.players[ownerId].color,
-        pos: candidate,
-        z: deck.surfaceHeight + 12,
-        vz: 110,
-        targetZ: deck.surfaceHeight,
-        elevationDist: 0,
-        vel: { x: 0, y: 0 },
-        angle: this.visualRand() * Math.PI * 2,
-        precision: false,
-        charge: 0,
-        homingTurnedRad: 0,
-        distanceTraveled: 0,
-        maxRange: this.config.dartRange,
-        damage: this.config.dartDamage,
-        radius: DART_RADIUS,
-        bouncesLeft: 0,
-        hasBounced: false,
-        sinceBounce: 99,
-        stuckTimer: SPRING_FLOP_TIME,
-        grounded: true,
-        collectible: true,
-        pickupDelay: 0.25,
-        groundAge: 0,
-        scatterVel: { x: 0, y: 0 },
-        alive: true,
-      };
-      this.darts.push(spring);
-      this.emit({ type: 'spring-flop', pos: candidate, z: deck.surfaceHeight + 12, spawnSparkle: true });
-      return spring;
-    }
-    return null;
+    return trySpawnCanopySpringCore(this.coreCtx);
   }
 
   private trySpawnFloorSpring(): DartProjectile | null {
@@ -10478,42 +7885,8 @@ export class GameEngine {
     }
   }
 
-  /** Spawns an elevated Mystery Blind Box on a free elliptical mid-arc canopy perch on Treehouse Park. */
   private trySpawnCanopyBox(): BreakableBoxEntity | null {
-    const perches = this.arena.obstacles.filter(
-      (o) =>
-        o.prop === 'treehouse-corner-nw' ||
-        o.prop === 'treehouse-corner-ne' ||
-        o.prop === 'treehouse-corner-sw' ||
-        o.prop === 'treehouse-corner-se'
-    );
-    if (perches.length === 0) return null;
-    const free = perches.filter((perch) => {
-      const cx = perch.x + perch.w * 0.5;
-      const cy = perch.y + perch.h * 0.5;
-      const z = perch.surfaceHeight ?? 0;
-      const hasBox = this.boxes.some(
-        (b) => Math.abs((b.z ?? 0) - z) < 24 && Math.hypot(b.pos.x - cx, b.pos.y - cy) < 60
-      );
-      const hasCat = this.players.some(
-        (p) => p.hp > 0 && Math.abs(p.z - z) < 30 && Math.hypot(p.pos.x - cx, p.pos.y - cy) < 55
-      );
-      return !hasBox && !hasCat;
-    });
-    if (free.length === 0) return null;
-    const perch = free[Math.floor(this.rand() * free.length)];
-    const z = perch.surfaceHeight ?? 0;
-    const box: BreakableBoxEntity = {
-      id: this.nextEntityId++,
-      pos: { x: perch.x + perch.w * 0.5, y: perch.y + perch.h * 0.5 },
-      z,
-      radius: BOX_RADIUS,
-      angle: (this.visualRand() - 0.5) * 0.6,
-      spawnAnimTimer: 0.3,
-      pulsePhase: this.visualRand() * Math.PI * 2,
-    };
-    this.boxes.push(box);
-    return box;
+    return trySpawnCanopyBoxCore(this.coreCtx);
   }
 
   /**
