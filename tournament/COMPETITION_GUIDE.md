@@ -73,7 +73,7 @@ export default function createAgent(): TeamAgent {
 
 ### 关键数据结构与 SDK 导出
 - **BP 与观测数据结构（`DraftState` / `TeamObservation` / `ObservedCat` 等）**：完整字段定义与注释请直接查阅 `src/tournament/types.ts`（观测快照由 `src/tournament/observation.ts` 生成，均为只读；其中敌方隐藏信息已做公平脱敏）。
-- **控制帧（`PartialControlFrame`）**：每只猫可输出 `directMoveVector` / `rawMoveVector`（移动向量，模长 `0..1`）、`aimVector`（朝向与瞄准）、`meleePressed` / `meleeHeld`（近战与场景互动）、`dartPressed` / `dartHeld`（远程发射/投掷/蓄力）、`dashPressed`（冲刺）、`jumpPressed` / `jumpHeld`（跳跃与长按施放大招）；未提供的字段默认中立或未按下，完整定义见 `src/types.ts` 中的 `PlayerControlFrame`。
+- **控制帧（`PartialControlFrame`）**：每只猫可输出 `directMoveVector` / `rawMoveVector`（移动向量，模长 `0..1`）、`aimVector`（朝向与瞄准）、`meleePressed` / `meleeHeld`（近战与场景互动）、`dartPressed` / `dartHeld`（远程发射/投掷/蓄力）、`dashPressed`（冲刺）、`jumpPressed` / `jumpHeld`（跳跃与长按施放大招）；未提供的字段默认中立或未按下，完整定义见 `src/core/types.ts` 中的 `PlayerControlFrame`。
 - **SDK 全部导出**：参赛代码可直接从 `../../../src/tournament` 导入所有类型、数值与技能常量、以及寻路/几何/地图只读工具函数，全部导出见 `src/tournament/index.ts` 与 `src/tournament/helpers.ts`。
 
 ---
@@ -147,22 +147,39 @@ export default function createAgent(): TeamAgent {
 
 ## 5. 核心源码导航（自行研究游戏机制）
 
-想深入理解战斗、物理、大招、地图机关与 3v3 规则，请直接阅读以下源码文件（**无需阅读 `src/render3d/`、`src/render/`、`src/ui/`、`src/audio/`、`src/input/`，它们属于表现与交互层；严禁阅读 `src/ai/catAi.ts`**）：
+> **对战规则读 `src/core/` 和 `src/tournament/`；其余目录是表现层，不用读。**（非锦标赛地图在 `src/maps/`，亦无需阅读；严禁阅读 `src/ai/catAi.ts`。）
 
-- `src/engine.ts`：60Hz 确定性主模拟引擎（移动、战斗、能量、盲盒与增益、拉人、大招与地图逻辑）
-- `src/types.ts`：引擎状态、实体、控制帧、地图与配置类型定义
-- `src/config.ts`：默认全局设置与参数预设
-- `src/breedStats.ts`：各猫咪品种的基础属性与倍率
-- `src/skills.ts`：各猫咪专属大招的参数与辅助规则
-- `src/arena.ts`：所有地图的地形布局、障碍物、高低台与通用地形函数
-- `src/kitchenItems.ts`：场景道具（枕头、平底锅、碗盘、猫罐头等）的定义与辅助逻辑
-- `src/bathroom.ts`：泡泡浴室地图机制与常量
-- `src/snowBackyard.ts`：雪地后院地图机制与常量
-- `src/treehouse.ts`：树屋公园地图机制与常量
-- `src/rng.ts`：确定性随机数生成器
-- `src/ai/nav.ts`：公开的寻路、视线与几何辅助函数（通过 SDK 导出；**禁止阅读同目录下的 `catAi.ts`**）
-- `src/tournament/`：大赛 SDK 与裁判/分析工具（`index.ts`、`types.ts`、`helpers.ts`、`observation.ts`、`matchRunner.ts`、`replayCodec.ts`、`analyzer.ts`）
-- 非锦标赛地图（参赛无需阅读）：`src/backyard.ts`、`src/waterpark.ts`
+### `src/core/`（核心对战逻辑，60Hz 确定性模拟）
+- `src/core/engine.ts`：主模拟循环 `GameEngine`、回合生命周期、状态编排与公共查询入口
+- `src/core/movement.ts`：猫咪移动、冲刺、跳跃、高低台支撑、游乐场地形与猫体碰撞
+- `src/core/combat.ts`：近战攻击、命中判定、伤害/击退计算与格挡/护盾
+- `src/core/projectiles.ts`：玩具弹簧/雪球/水枪瞄准、弹道、弹跳、追踪、强化弹与刷新
+- `src/core/foodAndSupport.ts`：能量、进食与吃饱状态、肉泥条/喂食器、治疗包与拉人机制
+- `src/core/items.ts`：盲盒、随机增益/典籍、炸弹与可推动道具
+- `src/core/ultRuntime.ts`：各猫咪专属大招的运行时逻辑
+- `src/core/skills.ts`：各猫咪专属大招的参数与辅助判定
+- `src/core/breedStats.ts`：各猫咪品种的基础属性与倍率
+- `src/core/arena.ts`：地图地形布局、障碍物、高低台与通用地形几何函数
+- `src/core/constants.ts`：战斗/物理/弹道/拉人常量、`RULES_VERSION` 与基础纯函数
+- `src/core/types.ts`：引擎状态、实体、控制帧、地图与配置类型定义
+- `src/core/config.ts`：默认全局设置与参数预设
+- `src/core/rng.ts`：确定性随机数生成器
+- `src/core/context.ts` & `src/core/events.ts`：核心模块共享上下文接口与向表现层发出的语义事件定义
+
+### `src/core/maps/`（锦标赛地图专属机制）
+- `src/core/maps/kitchenItems.ts` & `src/core/maps/kitchenItemsRuntime.ts`：阳光厨房道具（枕头、平底锅、碗盘、猫罐头等）的定义与运行时逻辑
+- `src/core/maps/bathroom.ts`：泡泡浴室地图机制与常量
+- `src/core/maps/snowBackyard.ts`：雪地后院地图机制与常量
+- `src/core/maps/treehouse.ts` & `src/core/maps/treehouseRuntime.ts`：树屋公园的跷跷板、树干梯子、树冠通道与弹簧机制
+
+### `src/tournament/`（大赛 SDK 与裁判/分析工具）
+- `src/tournament/`：`index.ts`、`types.ts`、`helpers.ts`、`observation.ts`、`matchRunner.ts`、`replayCodec.ts`、`analyzer.ts`（并经 SDK 重新导出 `src/ai/nav.ts` 的公开寻路、视线与几何辅助函数）
+
+### 其余目录（参赛不用读）
+- `src/maps/`：非锦标赛地图（水上乐园 `waterpark.ts` / `waterparkRuntime.ts` 与普通后院 `backyard.ts`），不在 3v3 锦标赛地图池内
+- `src/presentation/`、`src/render3d/`、`src/render/`、`src/ui/`、`src/audio/`、`src/input/`：特效、镜头演出、3D 渲染、界面、音效与输入等表现层代码
+- `src/ai/catAi.ts`：内置 AI（**严禁阅读、导入或复制**）
+- 说明：`src/` 根目录保留了旧路径的兼容转发文件（如 `src/engine.ts`），实际规则实现均位于 `src/core/`。
 
 ---
 
