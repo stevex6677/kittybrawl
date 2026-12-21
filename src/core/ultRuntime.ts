@@ -881,6 +881,10 @@ function initShadowClones(ctx: CoreContext, owner: PlayerState): void {
     fakeState.hitstunTimer = 0;
     fakeState.stunTimer = 0;
     fakeState.knockbackLockTimer = 0;
+    fakeState.pillowKnockbackTimer = 0;
+    fakeState.pillowKnockbackAttackerId = null;
+    fakeState.pillowWallSplatCooldown = 0;
+    fakeState.pillowWallSplatCount = 0;
     fakeState.dashTimer = 0;
     fakeState.isEating = false;
     fakeState.isHealing = false;

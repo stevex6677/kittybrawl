@@ -1,6 +1,7 @@
 import {
   circleIntersectsRect,
   getJumpableSurfaceAt,
+  getMaxJumpStep,
   outsideArena,
   segmentIntersectsRect,
 } from '../arena';
@@ -240,10 +241,12 @@ export function hasClearWalkLine(
   const dist = Math.hypot(dx, dy);
   if (dist < 4) return true;
 
-  const steps = Math.max(2, Math.ceil(dist / 22));
+  const steps = Math.max(2, Math.ceil(dist / 16));
   // Skip baking the feeder into the static cached grid when its position mirrors randomly per round.
   const feederPos = arena.feeder && !arena.feeder.mirrorPos ? arena.feeder.pos : null;
   const feederR = FEEDER_SOLID_RADIUS + 20;
+  const maxStep = getMaxJumpStep(arena);
+  let prevH = Number.isFinite(maxStep) ? getJumpableSurfaceAt(arena, from, 2, 10) : 0;
 
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
@@ -261,6 +264,11 @@ export function hasClearWalkLine(
       } else if (circleIntersectsRect(pt, 21, obs)) {
         return false;
       }
+    }
+    if (Number.isFinite(maxStep)) {
+      const curH = getJumpableSurfaceAt(arena, pt, 2, 10);
+      if (curH - prevH > maxStep) return false;
+      prevH = curH;
     }
   }
   return true;
@@ -383,6 +391,8 @@ export function findArenaPath(
   let bestIdx = startIdx;
   let bestH = octile(s.c, s.r);
 
+  const maxStep = getMaxJumpStep(arena);
+
   while (heap.length > 0) {
     const cur = popHeap();
     if (closed[cur]) continue;
@@ -415,10 +425,7 @@ export function findArenaPath(
 
       const nIdx = nr * grid.cols + nc;
       if (closed[nIdx]) continue;
-      if (
-        (arena.id === 'playground' || arena.id === 'treehouse' || arena.id === 'courtyard') &&
-        grid.surfaceHeight[nIdx] - grid.surfaceHeight[cur] > 68
-      ) {
+      if (grid.surfaceHeight[nIdx] - grid.surfaceHeight[cur] > maxStep) {
         continue;
       }
 
@@ -520,6 +527,7 @@ export function shouldJumpAlongDirection(
   if (mag < 0.01) return false;
   const nx = dir.x / mag;
   const ny = dir.y / mag;
+  const maxStep = getMaxJumpStep(arena);
 
   if (z < 6) {
     // Grounded on floor: require being right up close to the furniture rim (matches engine's 62px floor reach)
@@ -540,7 +548,7 @@ export function shouldJumpAlongDirection(
           !obs.passUnder &&
           obs.surfaceHeight !== undefined &&
           obs.surfaceHeight > 10 &&
-          obs.surfaceHeight - z <= 68 &&
+          obs.surfaceHeight - z <= maxStep &&
           circleIntersectsRect(probe, 6, obs)
       );
       if (canClimb) {
@@ -567,7 +575,7 @@ export function shouldJumpAlongDirection(
         !obs.passUnder &&
         obs.surfaceHeight !== undefined &&
         obs.surfaceHeight > z + 10 &&
-        obs.surfaceHeight - z <= 68 &&
+        obs.surfaceHeight - z <= maxStep &&
         circleIntersectsRect(probe, 8, obs)
     );
     if (canStepUp) return true;

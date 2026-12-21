@@ -9,6 +9,7 @@ import {
   evalTunnelTangent,
   evalTunnelZ,
   getJumpableSurfaceAt,
+  getMaxJumpStep,
   onFootprint,
   resolveCircleRectCollision,
 } from './arena';
@@ -42,6 +43,7 @@ import { abandonedReviveProgress, isWellFed } from './foodAndSupport';
 import { BATH, slideOnTile, slippery, waterCharge } from './maps/bathroom';
 import {
   CARRY_SPEED,
+  PAN_CARRY_SPEED,
   PILLOW_CARRY_SPEED,
   canMeleeItem,
   heldDish,
@@ -209,6 +211,9 @@ export function updatePlayer(
   p.meleeCooldownTimer = Math.max(0, p.meleeCooldownTimer - dt);
   p.hitstunTimer = Math.max(0, p.hitstunTimer - dt);
   p.knockbackLockTimer = Math.max(0, p.knockbackLockTimer - dt);
+  p.pillowKnockbackTimer = Math.max(0, p.pillowKnockbackTimer - dt);
+  if (p.pillowKnockbackTimer <= 0) p.pillowKnockbackAttackerId = null;
+  p.pillowWallSplatCooldown = Math.max(0, p.pillowWallSplatCooldown - dt);
   p.dartCooldownTimer = Math.max(0, p.dartCooldownTimer - dt);
   p.emptySpringFlashTimer = Math.max(0, p.emptySpringFlashTimer - dt);
   p.emptySpringNoticeCooldown = Math.max(0, p.emptySpringNoticeCooldown - dt);
@@ -453,9 +458,11 @@ export function updatePlayer(
     (p.kitchenItem
       ? p.kitchenItem.kind === 'pillow'
         ? PILLOW_CARRY_SPEED
-        : p.kitchenItem.kind === 'can'
-          ? 0.8
-          : CARRY_SPEED
+        : p.kitchenItem.kind === 'pan'
+          ? PAN_CARRY_SPEED
+          : p.kitchenItem.kind === 'can'
+            ? 0.8
+            : CARRY_SPEED
       : 1) *
     (p.tunnelBoostTimer > 0 ? 1.36 : 1) *
     (isWellFed(p) ? WELL_FED_SPEED : 1) *
@@ -552,6 +559,7 @@ export function updatePlayer(
     p.emptyNoticeCooldown <= 0
   ) {
     const ang = Math.atan2(jumpAimDir.y, jumpAimDir.x);
+    const maxStep = getMaxJumpStep(ctx.arena);
     let tooHighObs: (typeof ctx.arena.obstacles)[number] | undefined;
     for (let d = 24; d <= 104 && !tooHighObs; d += 16) {
       const probe = { x: p.pos.x + Math.cos(ang) * d, y: p.pos.y + Math.sin(ang) * d };
@@ -559,11 +567,7 @@ export function updatePlayer(
         (obs) =>
           obs.jumpable &&
           obs.surfaceHeight !== undefined &&
-          (obs.trampolineOnly ||
-            ((ctx.arena.id === 'playground' ||
-              ctx.arena.id === 'treehouse' ||
-              ctx.arena.id === 'courtyard') &&
-              obs.surfaceHeight - p.z > 68)) &&
+          (obs.trampolineOnly || obs.surfaceHeight - p.z > maxStep) &&
           onFootprint(probe, obs, 6)
       );
     }
@@ -582,11 +586,13 @@ export function updatePlayer(
   }
 
   const inSeesawCatapult = p.jumpPhase === 'airborne' && (p.treehouse?.catapultTimer ?? 0) > 0;
+  const inPillowLaunch = p.pillowKnockbackTimer > 0 && p.knockbackLockTimer > 0;
   const dash =
     !jumpTarget &&
     !locked &&
     !eatingTarget &&
     !inSeesawCatapult &&
+    !inPillowLaunch &&
     ctx.config.dashEnabled &&
     frame.dashPressed &&
     p.dashCooldownTimer <= 0 &&
@@ -1312,6 +1318,8 @@ export function computeCatJumpTarget(
         )
       : undefined;
 
+  const maxStep = getMaxJumpStep(ctx.arena);
+
   // 1. Scan along center ray and a forgiving cone for another jumpable furniture piece within reach
   for (const angOff of [0, -0.32, 0.32, -0.55, 0.55]) {
     const cx = Math.cos(baseAng + angOff);
@@ -1331,10 +1339,7 @@ export function computeCatJumpTarget(
           !obs.trampolineOnly &&
           obs !== currentObs &&
           obs.surfaceHeight !== undefined &&
-          ((ctx.arena.id !== 'playground' &&
-            ctx.arena.id !== 'treehouse' &&
-            ctx.arena.id !== 'courtyard') ||
-            obs.surfaceHeight - p.z <= 68) &&
+          obs.surfaceHeight - p.z <= maxStep &&
           onFootprint(probe, obs)
       );
       if (hitObs && hitObs.surfaceHeight !== undefined) {

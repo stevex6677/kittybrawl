@@ -25,8 +25,9 @@ import {
 } from '../waterpark';
 import { CAN_MAX_HP_HEAL, heldDish, itemRangeMult, nearestKitchenItem, nearestOpenedCan, pickupTarget } from '../kitchenItems';
 import { TREEHOUSE } from '../treehouse';
-import { getElevationRangeMult, getJumpableSurfaceAt, outsideArena, segmentIntersectsRect } from '../arena';
+import { getElevationRangeMult, getJumpableSurfaceAt, onFootprint, outsideArena, segmentIntersectsRect } from '../arena';
 import { FEEDER_HP_PER_FOOD, GameEngine, SPRING_MAX_CARRY } from '../engine';
+import { MEGA_SHOT_RANGE_MULT } from '../core/constants';
 import type { RngFn } from '../rng';
 import {
   BUNNY_KICK,
@@ -1021,9 +1022,9 @@ export class CatAiBrain {
         itemRangeMult(dish?.kind ?? 'plate') *
         getElevationRangeMult(me.z);
       // Stay on the ledge through pickup, windup and recovery while a shot is available.
-      // For pillows, throw at mid/long range and let normal close-range melee whack foes up close!
+      // For pillows, throw at mid/long range and let fast long-reach close melee whack foes into walls!
       // For cans, only throw at enemies when close/immobile enough for a reliable bonk-and-destroy (avoid gifting misses!).
-      const wantPillowThrow = isPillow && bestDist > engine.meleeRangeOf(me) + 32 && bestDist < range;
+      const wantPillowThrow = isPillow && bestDist > engine.meleeRangeOf(me) + 75 && bestDist < range;
       const reliableCanBonk =
         bestDist < range * 0.68 ||
         opp.hitstunTimer > 0 ||
@@ -1569,16 +1570,17 @@ export class CatAiBrain {
       return { mode: 'retreat' };
     }
 
-    // 7b. Scoop up nearby landed floor or two-tier loft Toy Springs when carrying fewer than max (3)
-    if (me.springs < SPRING_MAX_CARRY && dThreat > 125) {
+    // 7b. Scoop up nearby landed floor or two-tier loft Toy Springs (including Mega Springs) within 3 mixed slots
+    const totalCarrySprings = me.springs + me.megaShotCharges;
+    if ((totalCarrySprings < SPRING_MAX_CARRY || me.megaShotCharges < SPRING_MAX_CARRY) && dThreat > 125) {
       const springRadius =
         this.tier === 0
-          ? me.springs === 0
+          ? totalCarrySprings === 0
             ? 165
             : 0
-          : me.springs === 0
+          : totalCarrySprings === 0
             ? 360
-            : me.springs === 1
+            : totalCarrySprings === 1
               ? 260
               : 175;
       if (springRadius > 0) {
@@ -1589,13 +1591,16 @@ export class CatAiBrain {
       }
     }
 
-    // 8. Opportunistically break a nearby mystery box (floor or loft) or swat a furniture prop for a Tome / stun
+    // 8. Opportunistically break a nearby mystery box (floor, loft, or high perch) or swat a furniture prop
     if (prof.seekBoxesAndProps && dThreat > 160 && oppHpFrac > 0.25) {
-      const nearBox = this.findNearbyBox(engine, me, 310);
+      const highPerchMap = engine.arena.id === 'kitchen' || engine.arena.id === 'playground';
+      const boxRange = highPerchMap && dThreat > 190 ? 430 : 310;
+      const nearBox = this.findNearbyBox(engine, me, boxRange);
       if (nearBox) {
         return { mode: 'box', box: nearBox };
       }
-      const nearProp = this.findNearbyProp(engine, me, 290);
+      const propRange = highPerchMap && dThreat > 190 ? 390 : 290;
+      const nearProp = this.findNearbyProp(engine, me, propRange);
       if (nearProp) {
         return { mode: 'prop', prop: nearProp };
       }
@@ -2017,6 +2022,66 @@ export class CatAiBrain {
     return result;
   }
 
+  /** If `(targetPos, targetZ)` sits on a trampoline-only tower (e.g. Playground Sky Sniper Tower), returns the closest Bouncy Hammock that can launch a cat up onto it. */
+  private findTrampolineForPerch(
+    arena: GameEngine['arena'],
+    targetPos: Vec2,
+    targetZ: number
+  ): { pos: Vec2; radius: number } | null {
+    if (!arena.trampolines || arena.trampolines.length === 0 || targetZ < 100) return null;
+    const onTrampolinePerch = arena.obstacles.some(
+      (o) =>
+        o.jumpable &&
+        o.trampolineOnly &&
+        o.surfaceHeight !== undefined &&
+        Math.abs(o.surfaceHeight - targetZ) <= 16 &&
+        onFootprint(targetPos, o, 8)
+    );
+    if (!onTrampolinePerch) return null;
+    let best: { pos: Vec2; radius: number } | null = null;
+    let bestD = 435;
+    for (const tr of arena.trampolines) {
+      const d = dist(tr.pos, targetPos);
+      if (d >= 90 && d <= bestD) {
+        bestD = d;
+        best = tr;
+      }
+    }
+    return best;
+  }
+
+  /** Guides a grounded cat onto a Bouncy Hammock aimed straight toward an elevated `trampolineOnly` perch. */
+  private steerViaTrampoline(
+    engine: GameEngine,
+    me: PlayerState,
+    opp: PlayerState,
+    trampoline: { pos: Vec2; radius: number },
+    perchPos: Vec2,
+    dt: number
+  ): PlayerControlFrame {
+    const dirToPerch = normalize(perchPos.x - trampoline.pos.x, perchPos.y - trampoline.pos.y);
+    if (!dirToPerch) {
+      return this.moveTowardGoal(engine, me, opp, trampoline.pos, dt, { allowFurniture: false });
+    }
+    const approachPt = {
+      x: trampoline.pos.x - dirToPerch.x * (trampoline.radius + 26),
+      y: trampoline.pos.y - dirToPerch.y * (trampoline.radius + 26),
+    };
+    const dTr = dist(me.pos, trampoline.pos);
+    const toTr = normalize(trampoline.pos.x - me.pos.x, trampoline.pos.y - me.pos.y);
+    const aligned = Boolean(toTr && toTr.x * dirToPerch.x + toTr.y * dirToPerch.y > 0.65);
+    if (dTr <= trampoline.radius + 54 && aligned) {
+      return {
+        ...this.emptyFrame(),
+        aimVector: dirToPerch,
+        directMoveVector: dirToPerch,
+      };
+    }
+    return this.moveTowardGoal(engine, me, opp, dTr > trampoline.radius + 70 ? approachPt : trampoline.pos, dt, {
+      allowFurniture: false,
+    });
+  }
+
   private findNearbyFloorSpring(
     engine: GameEngine,
     me: PlayerState,
@@ -2025,17 +2090,39 @@ export class CatAiBrain {
   ): DartProjectile | null {
     let best: DartProjectile | null = null;
     let bestScore = Infinity;
+    const totalCarry = me.springs + me.megaShotCharges;
     for (const d of engine.darts) {
       if (!d.alive || !d.grounded || !d.collectible || d.pickupDelay > 0.15) continue;
+      if (d.megaShot) {
+        if (me.megaShotCharges >= SPRING_MAX_CARRY) continue;
+      } else if (totalCarry >= SPRING_MAX_CARRY) {
+        continue;
+      }
       const dz = Math.abs(d.z - me.z);
       const reachableLoft = d.z <= 105 && dz <= 105;
-      if (dz > 34 && !(this.tier >= 1 && reachableLoft)) continue;
+      const reachableClimbable =
+        this.tier >= 1 &&
+        d.z > 105 &&
+        engine.arena.obstacles.some(
+          (o) =>
+            o.jumpable &&
+            !o.trampolineOnly &&
+            o.surfaceHeight !== undefined &&
+            Math.abs(o.surfaceHeight - d.z) <= 16 &&
+            onFootprint(d.pos, o, 8)
+        );
+      const reachableHammock =
+        this.tier >= 1 && this.findTrampolineForPerch(engine.arena, d.pos, d.z) !== null;
+      if (dz > 34 && !(this.tier >= 1 && reachableLoft) && !reachableClimbable && !reachableHammock) {
+        continue;
+      }
       const myD = dist(me.pos, d.pos);
-      if (myD > maxDist) continue;
+      const limit = d.megaShot ? maxDist + 140 : reachableHammock || reachableClimbable ? maxDist + 100 : maxDist;
+      if (myD > limit) continue;
       const oppD = dist(opp.pos, d.pos);
       // Slight bonus for denying a spring the opponent is closer to, unless it's right in their face
       if (oppD < 65 && myD > 120) continue;
-      const score = myD + dz * 0.35 - (myD < oppD ? 30 : 0);
+      const score = myD + dz * 0.3 - (myD < oppD ? 30 : 0) - (d.megaShot ? 160 : 0);
       if (score < bestScore) {
         bestScore = score;
         best = d;
@@ -2054,10 +2141,22 @@ export class CatAiBrain {
     for (const box of engine.boxes) {
       const bz = box.z ?? 0;
       const dz = Math.abs(bz - me.z);
-      if (bz > 105 || dz > 105) continue;
+      if (bz > 105 && me.z < bz - 60) {
+        const climbable = engine.arena.obstacles.some(
+          (o) =>
+            o.jumpable &&
+            !o.trampolineOnly &&
+            o.surfaceHeight !== undefined &&
+            Math.abs(o.surfaceHeight - bz) <= 12 &&
+            onFootprint(box.pos, o, 6)
+        );
+        const viaHammock =
+          this.tier >= 1 && this.findTrampolineForPerch(engine.arena, box.pos, bz) !== null;
+        if (!climbable && !viaHammock) continue;
+      }
       const d = dist(me.pos, box.pos);
       if (d > maxDist) continue;
-      const score = d + dz * 0.25;
+      const score = d + dz * 0.22;
       if (score < bestScore) {
         bestScore = score;
         best = box;
@@ -2072,12 +2171,28 @@ export class CatAiBrain {
     maxDist: number
   ): PushablePropEntity | null {
     let best: PushablePropEntity | null = null;
-    let bestD = maxDist;
+    let bestScore = maxDist;
     for (const prop of engine.pushableProps) {
       if (prop.state !== 'on-surface') continue;
+      const dz = Math.abs(prop.z - me.z);
+      if (prop.z > 105 && me.z < prop.z - 60) {
+        const climbable = engine.arena.obstacles.some(
+          (o) =>
+            o.jumpable &&
+            !o.trampolineOnly &&
+            o.surfaceHeight !== undefined &&
+            Math.abs(o.surfaceHeight - prop.z) <= 12 &&
+            onFootprint(prop.pos, o, 8)
+        );
+        const viaHammock =
+          this.tier >= 1 && this.findTrampolineForPerch(engine.arena, prop.pos, prop.z) !== null;
+        if (!climbable && !viaHammock) continue;
+      }
       const d = dist(me.pos, prop.pos);
-      if (d < bestD) {
-        bestD = d;
+      if (d > maxDist) continue;
+      const score = d + dz * 0.2;
+      if (score < bestScore) {
+        bestScore = score;
         best = prop;
       }
     }
@@ -2257,8 +2372,15 @@ export class CatAiBrain {
       return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
     }
 
-    // --- PICK UP LANDED FLOOR SPRING ---
+    // --- PICK UP LANDED FLOOR / HIGH-PERCH SPRING ---
     if (plan.mode === 'spring' && plan.spring) {
+      if (me.z < plan.spring.z - 60) {
+        const tr = this.findTrampolineForPerch(engine.arena, plan.spring.pos, plan.spring.z);
+        if (tr) {
+          const frame = this.steerViaTrampoline(engine, me, opp, tr, plan.spring.pos, dt);
+          return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
+        }
+      }
       const frame = this.moveTowardGoal(engine, me, opp, plan.spring.pos, dt, {
         allowFurniture: plan.spring.z > 6,
       });
@@ -2287,6 +2409,13 @@ export class CatAiBrain {
           dartPressed: false,
           dartHeld: false,
         };
+      }
+      if (me.z < boxZ - 60) {
+        const tr = this.findTrampolineForPerch(engine.arena, box.pos, boxZ);
+        if (tr) {
+          const frame = this.steerViaTrampoline(engine, me, opp, tr, box.pos, dt);
+          return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
+        }
       }
       const frame = this.moveTowardGoal(engine, me, opp, box.pos, dt, {
         allowFurniture: boxZ > 10,
@@ -2320,6 +2449,13 @@ export class CatAiBrain {
           dartPressed: false,
           dartHeld: false,
         };
+      }
+      if (me.z < prop.z - 60) {
+        const tr = this.findTrampolineForPerch(engine.arena, prop.pos, prop.z);
+        if (tr) {
+          const frame = this.steerViaTrampoline(engine, me, opp, tr, prop.pos, dt);
+          return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
+        }
       }
       const goal = sameElevation ? behindPos : prop.pos;
       const frame = this.moveTowardGoal(engine, me, opp, goal, dt, { allowFurniture: true });
@@ -2937,8 +3073,9 @@ export class CatAiBrain {
         return null;
       }
 
-      // 1b. Scoop up nearby canopy Toy Springs on our current deck first so we have instant high-ground ammo!
-      if (!me.kitchenItem && me.springs < SPRING_MAX_CARRY) {
+      // 1b. Scoop up nearby canopy Toy Springs / Mega Springs on our current deck first!
+      const totalCanopyAmmo = me.springs + me.megaShotCharges;
+      if (!me.kitchenItem && (totalCanopyAmmo < SPRING_MAX_CARRY || me.megaShotCharges < SPRING_MAX_CARRY)) {
         const deckSpring = engine.darts
           .filter(
             (d) =>
@@ -2946,10 +3083,16 @@ export class CatAiBrain {
               d.grounded &&
               d.collectible &&
               d.pickupDelay <= 0.1 &&
+              (d.megaShot
+                ? me.megaShotCharges < SPRING_MAX_CARRY
+                : totalCanopyAmmo < SPRING_MAX_CARRY) &&
               Math.abs(d.z - me.z) <= 34 &&
-              dist(me.pos, d.pos) <= 135
+              dist(me.pos, d.pos) <= (d.megaShot ? 190 : 135)
           )
-          .sort((a, b) => dist(me.pos, a.pos) - dist(me.pos, b.pos))[0];
+          .sort(
+            (a, b) =>
+              (a.megaShot ? -200 : 0) + dist(me.pos, a.pos) - ((b.megaShot ? -200 : 0) + dist(me.pos, b.pos))
+          )[0];
         if (deckSpring) {
           const dir = normalize(deckSpring.pos.x - me.pos.x, deckSpring.pos.y - me.pos.y);
           return {
@@ -3019,8 +3162,11 @@ export class CatAiBrain {
         }
       }
 
-      // 1e. High-ground fire support! If we have springs and any enemy is within elevated range, stay up and snipe!
-      const canopySpringRange = engine.config.dartRange * getElevationRangeMult(me.z);
+      // 1e. High-ground fire support! If we have springs (especially Mega Springs) and any enemy is within elevated range, stay up and snipe!
+      const canopySpringRange =
+        engine.config.dartRange *
+        getElevationRangeMult(me.z) *
+        (me.megaShotCharges > 0 ? MEGA_SHOT_RANGE_MULT : 1);
       if (
         (me.springs > 0 || me.megaShotCharges > 0) &&
         bestDist <= canopySpringRange * 0.98 &&
@@ -3029,32 +3175,49 @@ export class CatAiBrain {
         return null; // delegate to normal ranged combat so we fire elevated +20% dmg springs!
       }
 
-      // 1e-2. Short curved-bridge hop: if a nearby elliptical mid-arc perch or adjacent deck (<= 460px)
-      //       has a Mystery Blind Box or Toy Spring (when low on springs), jog smoothly along the curved bridge!
+      // 1e-2. Curved-bridge hop: prioritize glowing North/South canopy Mega Springs across the ring,
+      //       or grab nearby Mystery Blind Boxes / Toy Springs along the curved sky bridges!
       if (!me.kitchenItem) {
-        const maxArcHop = engine.arena.size === 'large' ? 520 : 410;
-        const arcTargets: Vec2[] = [];
-        for (const b of engine.boxes) {
-          if (Math.abs((b.z ?? 0) - me.z) <= 44 && dist(me.pos, b.pos) <= maxArcHop) {
-            arcTargets.push(b.pos);
-          }
-        }
-        if (me.springs < SPRING_MAX_CARRY) {
+        const maxArcHop = engine.arena.size === 'large' ? 540 : 420;
+        const arcTargets: Array<{ pos: Vec2; priority: number }> = [];
+        if (me.megaShotCharges < SPRING_MAX_CARRY) {
           for (const d of engine.darts) {
             if (
               d.alive &&
               d.grounded &&
               d.collectible &&
+              d.megaShot &&
+              d.pickupDelay <= 0.1 &&
+              Math.abs(d.z - me.z) <= 34
+            ) {
+              arcTargets.push({ pos: d.pos, priority: 600 });
+            }
+          }
+        }
+        for (const b of engine.boxes) {
+          if (Math.abs((b.z ?? 0) - me.z) <= 44 && dist(me.pos, b.pos) <= maxArcHop) {
+            arcTargets.push({ pos: b.pos, priority: 180 });
+          }
+        }
+        if (totalCanopyAmmo < SPRING_MAX_CARRY) {
+          for (const d of engine.darts) {
+            if (
+              d.alive &&
+              d.grounded &&
+              d.collectible &&
+              !d.megaShot &&
               d.pickupDelay <= 0.1 &&
               Math.abs(d.z - me.z) <= 34 &&
               dist(me.pos, d.pos) <= maxArcHop
             ) {
-              arcTargets.push(d.pos);
+              arcTargets.push({ pos: d.pos, priority: 120 });
             }
           }
         }
         if (arcTargets.length > 0) {
-          const targetPt = arcTargets.reduce((a, b) => (dist(me.pos, a) <= dist(me.pos, b) ? a : b));
+          const targetPt = arcTargets.reduce((a, b) =>
+            dist(me.pos, a.pos) - a.priority <= dist(me.pos, b.pos) - b.priority ? a : b
+          ).pos;
           const ringOrder = [
             'treehouse-west',
             'treehouse-corner-nw',
@@ -3193,7 +3356,36 @@ export class CatAiBrain {
         d.z >= canopyThreshold &&
         dist(d.pos, preferredSeesaw.config.launchTarget) < 160
     );
-    if (!lookoutHasCan && !lookoutHasSprings) return null;
+    const canopyMegaSprings = engine.darts.filter(
+      (d) => d.alive && d.grounded && d.collectible && d.megaShot && d.z >= canopyThreshold
+    );
+    const canopyHasMegaSpring = canopyMegaSprings.length > 0;
+    const northDeck = engine.arena.obstacles.find((o) => o.prop === 'treehouse-north');
+    const northHasMegaSpring =
+      Boolean(northDeck) &&
+      canopyMegaSprings.some(
+        (d) =>
+          Math.hypot(
+            d.pos.x - (northDeck!.x + northDeck!.w * 0.5),
+            d.pos.y - (northDeck!.y + northDeck!.h * 0.5)
+          ) < 150
+      );
+
+    // Quick solo climb up the North vine ladder if a glowing Mega Spring is waiting right on treehouse-north!
+    if (northHasMegaSpring && me.megaShotCharges < SPRING_MAX_CARRY && bestDist > 260) {
+      const ladderFrame = this.evaluateVineLadder(
+        engine,
+        me,
+        opp,
+        bestDist,
+        readyCanopyCans.length + 1,
+        dt,
+        true
+      );
+      if (ladderFrame) return ladderFrame;
+    }
+
+    if (!lookoutHasCan && !lookoutHasSprings && !canopyHasMegaSpring) return null;
 
     // Require a teammate close enough to the slam stump so the launch executes swiftly (~1-1.5s)
     const nearestSlammerDist = Math.min(
@@ -3202,17 +3394,20 @@ export class CatAiBrain {
     if (nearestSlammerDist > 360) return null;
 
     // Score each ground teammate to pick the BEST rider (prioritize hurt/low-energy cat for unstealable 40 HP heal,
-    // or a low-ammo ranged cat when canopy springs are stocked!)
+    // or a ranged cat when a glowing Mega Spring or canopy springs are stocked!)
     const riderScore = (cat: PlayerState): number => {
       const hpF = cat.hp / Math.max(1, cat.maxHp);
       const enF = cat.energy / Math.max(1, cat.maxEnergy);
+      const rangedBonus = cat.breed === 'hana' || cat.breed === 'didi' || cat.breed === 'milky' || cat.breed === 'momo' ? 38 : 20;
       let score = 0;
       if (lookoutHasCan) {
         if (hpF < 0.72) score += (0.72 - hpF) * 140;
         if (enF < 0.62) score += (0.62 - enF) * 90;
       }
-      if (lookoutHasSprings && cat.springs <= 1) {
-        const rangedBonus = cat.breed === 'hana' || cat.breed === 'didi' || cat.breed === 'milky' ? 36 : 18;
+      if (canopyHasMegaSpring && cat.megaShotCharges < SPRING_MAX_CARRY) {
+        score += rangedBonus + 22;
+      }
+      if (lookoutHasSprings && cat.springs + cat.megaShotCharges <= 1) {
         score += rangedBonus;
       }
       score -= dist(cat.pos, preferredSeesaw.launchPos) * 0.08;
@@ -3243,27 +3438,30 @@ export class CatAiBrain {
     });
   }
 
-  /** Solo canopy route: walk to a free vine ladder foot and press Jump to climb (3+ s, so only when safe). */
+  /** Solo canopy route: walk to a free vine ladder foot and press Jump to climb when safe. */
   private evaluateVineLadder(
     engine: GameEngine,
     me: PlayerState,
     opp: PlayerState,
     bestDist: number,
     readyCans: number,
-    dt: number
+    dt: number,
+    forMegaSpring = false
   ): PlayerControlFrame | null {
     const ladders = engine.arena.treehouse?.ladders ?? [];
-    if (readyCans === 0 || ladders.length === 0 || me.kitchenItem || me.z > 6) return null;
+    if ((readyCans === 0 && !forMegaSpring) || ladders.length === 0 || me.kitchenItem || me.z > 6) return null;
     const wantsCan =
-      me.energy < me.maxEnergy * 0.7 || (this.tier >= 1 && engine.simTime > 4);
-    if (!wantsCan || bestDist < 300) return null;
+      forMegaSpring ||
+      me.energy < me.maxEnergy * 0.7 ||
+      (this.tier >= 1 && engine.simTime > 4);
+    if (!wantsCan || bestDist < (forMegaSpring ? 260 : 300)) return null;
     const free = ladders.filter(
       (l) => !engine.players.some((o) => o.hp > 0 && o.treehouse?.climb?.ladderId === l.id)
     );
     if (free.length === 0) return null;
     const ladder = free.reduce((a, b) => (dist(me.pos, a.base) <= dist(me.pos, b.base) ? a : b));
     // Too far to make the trip safely before the enemy closes in.
-    if (dist(me.pos, ladder.base) > bestDist * 0.8) return null;
+    if (dist(me.pos, ladder.base) > (forMegaSpring ? Math.min(380, bestDist * 0.9) : bestDist * 0.8)) return null;
     if (dist(me.pos, ladder.base) <= TREEHOUSE.ladderReach - 8) {
       const toHang = normalize(ladder.hang.x - me.pos.x, ladder.hang.y - me.pos.y);
       return {

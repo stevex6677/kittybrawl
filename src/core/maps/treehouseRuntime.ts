@@ -7,6 +7,7 @@ import {
   BOX_RADIUS,
   DART_RADIUS,
   JUMP_LAND_DURATION,
+  MEGA_SHOT_RADIUS_MULT,
   SPRING_FLOP_TIME,
 } from '../constants';
 import type { CoreContext } from '../context';
@@ -251,14 +252,113 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
 }
 
 /**
- * Treehouse Park starts cats with 1 Toy Spring, scatters 6 symmetric springs on the meadow floor,
- * and stocks 6 high-ground springs on the canopy lookouts (2 West, 2 East, 1 North, 1 South)
- * so cats catapulted onto the treehouse immediately gain elevated ranged firepower.
+ * Spawns a glowing collectible Mega Spring (grants +1 Mega Shot charge into the cat's mixed
+ * 3-spring carry slots) on either the North or South neutral Treehouse canopy deck.
+ */
+export function spawnCanopyMegaSpringAt(
+  ctx: CoreContext,
+  prop: 'treehouse-north' | 'treehouse-south',
+  animateDrop: boolean
+): DartProjectile | null {
+  const deck = ctx.arena.obstacles.find((o) => o.prop === prop);
+  if (!deck || deck.surfaceHeight === undefined) return null;
+  const pos: Vec2 = {
+    x: deck.x + deck.w * 0.5,
+    y: deck.y + deck.h * 0.5 - 24,
+  };
+  const alreadyPresent = ctx.darts.some(
+    (d) =>
+      d.alive &&
+      d.grounded &&
+      d.collectible &&
+      d.megaShot &&
+      Math.abs(d.z - deck.surfaceHeight!) < 28 &&
+      Math.hypot(d.pos.x - pos.x, d.pos.y - pos.y) < 110
+  );
+  if (alreadyPresent) return null;
+
+  const ownerId: PlayerId = Math.floor(ctx.rand() * Math.max(1, ctx.players.length));
+  const startZ = animateDrop ? deck.surfaceHeight + 18 : deck.surfaceHeight;
+  const spring: DartProjectile = {
+    id: ctx.allocEntityId(),
+    ownerId,
+    color: '#ff9f43',
+    pos,
+    z: startZ,
+    vz: animateDrop ? 130 : 0,
+    targetZ: deck.surfaceHeight,
+    elevationDist: 0,
+    vel: { x: 0, y: 0 },
+    angle: ctx.visualRand() * Math.PI * 2,
+    precision: false,
+    charge: 0,
+    homingTurnedRad: 0,
+    distanceTraveled: 0,
+    maxRange: ctx.config.dartRange,
+    damage: ctx.config.dartDamage,
+    radius: DART_RADIUS * MEGA_SHOT_RADIUS_MULT,
+    megaShot: true,
+    bouncesLeft: 0,
+    hasBounced: false,
+    sinceBounce: 99,
+    stuckTimer: SPRING_FLOP_TIME,
+    grounded: true,
+    collectible: true,
+    pickupDelay: animateDrop ? 0.25 : 0,
+    groundAge: 0,
+    scatterVel: { x: 0, y: 0 },
+    alive: true,
+  };
+  ctx.darts.push(spring);
+  if (animateDrop) {
+    ctx.emit({
+      type: 'spring-flop',
+      pos,
+      z: startZ,
+      spawnSparkle: true,
+      megaShot: true,
+    });
+  }
+  return spring;
+}
+
+/**
+ * Randomly respawns collectible Mega Springs on the neutral North/South Treehouse canopy decks
+ * throughout the match so both teams have an ongoing incentive to contest high ground.
+ */
+export function stepTreehouseMegaSprings(ctx: CoreContext, dt: number): void {
+  if (!ctx.arena.treehouse) return;
+  ctx.treehouseMegaSpringTimer -= dt;
+  if (ctx.treehouseMegaSpringTimer > 0) return;
+  ctx.treehouseMegaSpringTimer =
+    TREEHOUSE.megaSpringRespawnMin +
+    ctx.rand() * (TREEHOUSE.megaSpringRespawnMax - TREEHOUSE.megaSpringRespawnMin);
+
+  const canopyZ = ctx.arena.treehouse.canopyZ;
+  const activeMegaSprings = ctx.darts.filter(
+    (d) => d.alive && d.grounded && d.collectible && d.megaShot && d.z >= canopyZ - 26
+  ).length;
+  if (activeMegaSprings >= TREEHOUSE.megaSpringMaxOnCanopy) return;
+  if (ctx.rand() >= TREEHOUSE.megaSpringRespawnChance) return;
+
+  const firstEnd: 'treehouse-north' | 'treehouse-south' =
+    ctx.rand() < 0.5 ? 'treehouse-north' : 'treehouse-south';
+  const otherEnd: 'treehouse-north' | 'treehouse-south' =
+    firstEnd === 'treehouse-north' ? 'treehouse-south' : 'treehouse-north';
+
+  if (!spawnCanopyMegaSpringAt(ctx, firstEnd, true) && ctx.rand() < 0.55) {
+    spawnCanopyMegaSpringAt(ctx, otherEnd, true);
+  }
+}
+
+/**
+ * Treehouse Park starts cats with 1 Toy Spring, scatters 4 symmetric springs on the meadow corners,
+ * stocks 6 high-ground normal springs on the West/East lookouts & corner perches, and rolls a
+ * random opening Mega Spring on either the North deck, the South deck, or neither (1/3 each).
  */
 export function spawnInitialTreehouseSprings(ctx: CoreContext): void {
   const w = ctx.arena.width;
   const h = ctx.arena.height;
-  const cx = w * 0.5;
   const large = ctx.arena.size === 'large';
   const spawnSpringAt = (pos: Vec2, z: number, idx: number) => {
     const ownerId: PlayerId = idx % Math.max(1, ctx.players.length);
@@ -299,16 +399,12 @@ export function spawnInitialTreehouseSprings(ctx: CoreContext): void {
         { x: w - 230, y: 290 },
         { x: 230, y: h - 220 },
         { x: w - 230, y: h - 220 },
-        { x: cx, y: 305 },
-        { x: cx, y: h - 225 },
       ]
     : [
         { x: 175, y: 220 },
         { x: w - 175, y: 220 },
         { x: 175, y: h - 165 },
         { x: w - 175, y: h - 165 },
-        { x: cx, y: 232 },
-        { x: cx, y: h - 175 },
       ];
   let springIdx = 0;
   for (const pos of groundSpots) {
@@ -323,14 +419,12 @@ export function spawnInitialTreehouseSprings(ctx: CoreContext): void {
     spawnSpringAt(pos, 0, springIdx++);
   }
 
-  // High-ground canopy springs on the 4 main treehouse decks (2 on each seesaw lookout, 1 North, 1 South)
+  // High-ground canopy normal springs on the twin West & East seesaw lookouts (2 each)
   const canopySpecs: Array<{ prop: string; dx: number; dy: number }> = [
     { prop: 'treehouse-west', dx: 18, dy: -38 },
     { prop: 'treehouse-west', dx: 18, dy: 38 },
     { prop: 'treehouse-east', dx: -18, dy: -38 },
     { prop: 'treehouse-east', dx: -18, dy: 38 },
-    { prop: 'treehouse-north', dx: 0, dy: -26 },
-    { prop: 'treehouse-south', dx: 0, dy: -20 },
   ];
   for (const spec of canopySpecs) {
     const deck = ctx.arena.obstacles.find((o) => o.prop === spec.prop);
@@ -341,6 +435,17 @@ export function spawnInitialTreehouseSprings(ctx: CoreContext): void {
     };
     spawnSpringAt(pos, deck.surfaceHeight, springIdx++);
   }
+
+  // Random opening Mega Spring on the neutral North or South canopy deck (1/3 North, 1/3 South, 1/3 None)
+  const openingMegaRoll = ctx.rand();
+  if (openingMegaRoll < 1 / 3) {
+    spawnCanopyMegaSpringAt(ctx, 'treehouse-north', false);
+  } else if (openingMegaRoll < 2 / 3) {
+    spawnCanopyMegaSpringAt(ctx, 'treehouse-south', false);
+  }
+  ctx.treehouseMegaSpringTimer =
+    TREEHOUSE.megaSpringRespawnMin +
+    ctx.rand() * (TREEHOUSE.megaSpringRespawnMax - TREEHOUSE.megaSpringRespawnMin);
 
   // Randomized symmetric mid-arc treats on the 4 elliptical perches (NW/NE/SW/SE):
   // 2 opposite perches get elevated Mystery Blind Boxes; the other 2 opposite perches get Toy Springs!
@@ -383,8 +488,6 @@ export function trySpawnCanopySpring(ctx: CoreContext): DartProjectile | null {
     (o) =>
       o.prop === 'treehouse-west' ||
       o.prop === 'treehouse-east' ||
-      o.prop === 'treehouse-north' ||
-      o.prop === 'treehouse-south' ||
       o.prop === 'treehouse-corner-nw' ||
       o.prop === 'treehouse-corner-ne' ||
       o.prop === 'treehouse-corner-sw' ||

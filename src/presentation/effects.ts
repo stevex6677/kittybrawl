@@ -597,13 +597,24 @@ export class PresentationController implements CoreEventSink {
         return;
       case 'spring-flop':
         if (ev.spawnSparkle) {
-          this.spawnBurstParticles(ev.pos, '#ffe89a', 7, 110, ev.z ?? 12);
+          if (ev.megaShot) {
+            this.spawnBurstParticles(ev.pos, '#ff6b35', 10, 150, ev.z ?? 18);
+            this.spawnBurstParticles(ev.pos, '#ffd166', 10, 130, (ev.z ?? 18) + 4);
+          } else {
+            this.spawnBurstParticles(ev.pos, '#ffe89a', 7, 110, ev.z ?? 12);
+          }
         }
         this.sounds.onSpringFlop?.(this.soundAt(ev.pos));
         return;
       case 'spring-pickup':
         this.sounds.onSpringPickup?.(this.soundAt(ev.pos, ev.picker));
-        this.spawnBurstParticles(ev.pos, ev.picker.accentColor, 7, 130, ev.z + 10);
+        if (ev.megaShot) {
+          this.spawnBurstParticles(ev.pos, '#ff6b35', 12, 180, ev.z + 10);
+          this.spawnBurstParticles(ev.pos, '#ffd166', 10, 150, ev.z + 12);
+          this.pushNotice(ev.picker.id, ev.pos, 'MEGA SPRING!', 'finished', 0.9, ev.z + 12);
+        } else {
+          this.spawnBurstParticles(ev.pos, ev.picker.accentColor, 7, 130, ev.z + 10);
+        }
         return;
       case 'spring-empty':
         this.sounds.onSpringEmpty?.(this.soundAt(ev.player.pos, ev.player));
@@ -717,6 +728,12 @@ export class PresentationController implements CoreEventSink {
       case 'pillow-land':
         this.spawnFeatherBurst(ev.pos, ev.z, ev.count);
         if (ev.playLandSound) this.sounds.onLand?.(this.soundAt(ev.pos), ev.z > 0);
+        return;
+      case 'pillow-wall-splat':
+        this.spawnFeatherBurst(ev.wallPos, ev.victim.z + 18, 16);
+        this.spawnBurstParticles(ev.wallPos, '#ffe066', 12, 220, ev.victim.z + 24);
+        this.spawnBurstParticles(ev.wallPos, '#ffffff', 8, 175, ev.victim.z + 16);
+        this.sounds.onWallBump?.(this.soundAt(ev.victim.pos, ev.victim), Math.max(500, ev.impactSpeed));
         return;
       case 'dish-shatter':
         this.sounds.onPropBreak?.(this.soundAt(ev.pos), 'coffee-mug');

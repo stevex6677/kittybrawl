@@ -1138,6 +1138,9 @@ function completeTeammateRevive(
   ally.hitstunTimer = 0;
   ally.stunTimer = 0;
   ally.knockbackLockTimer = 0;
+  ally.pillowKnockbackTimer = 0;
+  ally.pillowKnockbackAttackerId = null;
+  ally.pillowWallSplatCooldown = 0;
   ally.meleePhase = 'idle';
   ally.meleePhaseTimer = 0;
   ally.jumpPhase = 'grounded';

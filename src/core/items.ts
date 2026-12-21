@@ -29,6 +29,7 @@ import {
   PUSHABLE_PROP_RADIUS,
   SHOWER_BOX_CHANCE,
   SPRING_FLOP_TIME,
+  SPRING_MAX_CARRY,
   TOME_RADIUS,
   TREAT_RADIUS,
   normalizeAngle,
@@ -272,6 +273,8 @@ export function isNearFeeder(ctx: CoreContext, pt: Vec2, extraPad: number): bool
 export function updateBreakableBoxes(ctx: CoreContext, dt: number): void {
   const rawMax = Math.max(0, Math.round(ctx.config.maxBreakableBoxes));
   const hasCatLofts = hasCatLoftTops(ctx);
+  const hasKitchenHigh = hasKitchenHighPerches(ctx);
+  const hasPlaygroundHigh = hasPlaygroundHighPerches(ctx);
   const maxBoxes = ctx.arena.waterpark?.whirlpool
     ? rawMax > 0
       ? Math.min(rawMax + 1, ctx.arena.size === 'large' ? 5 : 4)
@@ -281,7 +284,7 @@ export function updateBreakableBoxes(ctx: CoreContext, dt: number): void {
           rawMax,
           ctx.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall
         )
-      : (ctx.arena.treehouse || hasCatLofts) && rawMax > 0
+      : (ctx.arena.treehouse || hasCatLofts || hasKitchenHigh || hasPlaygroundHigh) && rawMax > 0
         ? rawMax + 2
         : rawMax;
   if (maxBoxes > 0) {
@@ -302,10 +305,30 @@ export function updateBreakableBoxes(ctx: CoreContext, dt: number): void {
         const loftBoxes = hasCatLofts
           ? ctx.boxes.filter((b) => (b.z ?? 0) >= 80).length
           : 0;
+        const kitchenHighBoxes = hasKitchenHigh
+          ? ctx.boxes.filter((b) => (b.z ?? 0) >= 160).length
+          : 0;
+        const playgroundHighBoxes = hasPlaygroundHigh
+          ? ctx.boxes.filter((b) => (b.z ?? 0) >= 85).length
+          : 0;
         if (ctx.arena.treehouse && canopyBoxes < 2 && ctx.rand() < 0.55) {
           trySpawnCanopyBox(ctx);
         } else if (hasCatLofts && loftBoxes < 2 && ctx.rand() < 0.55 && trySpawnCatLoftBox(ctx)) {
           // Spawned on an open two-tier cat loft perch
+        } else if (
+          hasKitchenHigh &&
+          kitchenHighBoxes < 2 &&
+          ctx.rand() < 0.5 &&
+          trySpawnKitchenHighBox(ctx)
+        ) {
+          // Spawned on an open Kitchen pantry/fridge high perch
+        } else if (
+          hasPlaygroundHigh &&
+          playgroundHighBoxes < 3 &&
+          ctx.rand() < 0.55 &&
+          trySpawnPlaygroundHighBox(ctx)
+        ) {
+          // Spawned on an open Purr Playground high perch
         } else {
           trySpawnBreakableBox(ctx);
         }
@@ -562,14 +585,41 @@ export function breakBox(
 export function updatePushableProps(ctx: CoreContext, dt: number): void {
   const rawMaxProps = Math.max(0, Math.round(ctx.config.maxPushableProps));
   const hasCatLofts = hasCatLoftTops(ctx);
-  const maxProps = hasCatLofts && rawMaxProps > 0 ? rawMaxProps + 1 : rawMaxProps;
+  const hasKitchenHigh = hasKitchenHighPerches(ctx);
+  const hasPlaygroundHigh = hasPlaygroundHighPerches(ctx);
+  const maxProps =
+    (hasKitchenHigh || hasPlaygroundHigh) && rawMaxProps > 0
+      ? rawMaxProps + 2
+      : hasCatLofts && rawMaxProps > 0
+        ? rawMaxProps + 1
+        : rawMaxProps;
   if (maxProps > 0 && ctx.furnitureSurfaces.length > 0) {
     ctx.propSpawnTimer -= dt;
     if (ctx.propSpawnTimer <= 0) {
       ctx.propSpawnTimer = Math.max(2, ctx.config.propSpawnInterval);
       if (ctx.pushableProps.length < maxProps) {
+        const kitchenHighProps = hasKitchenHigh
+          ? ctx.pushableProps.filter((p) => p.state === 'on-surface' && p.z >= 160).length
+          : 0;
+        const playgroundHighProps = hasPlaygroundHigh
+          ? ctx.pushableProps.filter((p) => p.state === 'on-surface' && p.z >= 85).length
+          : 0;
         if (hasCatLofts && ctx.rand() < 0.5 && trySpawnCatLoftProp(ctx)) {
           // Spawned a knockable prop up on an open cat loft perch
+        } else if (
+          hasKitchenHigh &&
+          kitchenHighProps < 2 &&
+          ctx.rand() < 0.5 &&
+          trySpawnKitchenHighProp(ctx)
+        ) {
+          // Spawned a knockable prop up on an open Kitchen pantry/fridge high perch
+        } else if (
+          hasPlaygroundHigh &&
+          playgroundHighProps < 3 &&
+          ctx.rand() < 0.55 &&
+          trySpawnPlaygroundHighProp(ctx)
+        ) {
+          // Spawned a knockable prop up on an open Purr Playground high perch
         } else {
           trySpawnPushableProp(ctx);
         }
@@ -702,9 +752,12 @@ export function updatePushableProps(ctx: CoreContext, dt: number): void {
 }
 
 export function trySpawnPushableProp(ctx: CoreContext): PushablePropEntity | null {
-  if (ctx.furnitureSurfaces.length === 0) return null;
+  const normalSurfaces = ctx.furnitureSurfaces.filter(
+    (surf) => surf.obs.prop !== 'pantry' && surf.obs.prop !== 'fridge'
+  );
+  if (normalSurfaces.length === 0) return null;
 
-  const surfaceCounts = ctx.furnitureSurfaces.map((surf) => ({
+  const surfaceCounts = normalSurfaces.map((surf) => ({
     surf,
     count: ctx.pushableProps.filter((p) => p.surfaceIndex === surf.obstacleIndex).length,
     jitter: ctx.rand(),
@@ -713,9 +766,16 @@ export function trySpawnPushableProp(ctx: CoreContext): PushablePropEntity | nul
   const surfaceRank = (prop?: string) =>
     prop === 'coffee-table' || prop === 'dining-table' || prop === 'picnic-table'
       ? 0
-      : prop === 'sofa-main'
+      : prop === 'sofa-main' || prop === 'plush-bed'
         ? 1
-        : 2;
+        : prop === 'cat-loft-top' ||
+            prop === 'pantry' ||
+            prop === 'fridge' ||
+            prop === 'loft-deck' ||
+            prop === 'cat-tree-top' ||
+            prop === 'sky-perch'
+          ? 3
+          : 2;
   surfaceCounts.sort((a, b) => {
     if (a.count !== b.count) return a.count - b.count;
     const ra = surfaceRank(a.surf.obs.prop);
@@ -1024,6 +1084,300 @@ export function spawnInitialCatLoftLoot(ctx: CoreContext): void {
   }
 }
 
+// -----------------------------------------------------------------------------
+// Sunny Kitchen Pantry & Fridge High-Perch Random Loot (Mystery Box / Pushable Prop)
+// -----------------------------------------------------------------------------
+
+function isKitchenHighPerch(obs: RectObstacle): boolean {
+  return (
+    (obs.prop === 'pantry' || obs.prop === 'fridge') &&
+    Boolean(obs.jumpable) &&
+    obs.surfaceHeight !== undefined
+  );
+}
+
+export function hasKitchenHighPerches(ctx: CoreContext): boolean {
+  return ctx.arena.id === 'kitchen' && ctx.arena.obstacles.some(isKitchenHighPerch);
+}
+
+function getFreeKitchenHighPerches(ctx: CoreContext): RectObstacle[] {
+  if (ctx.arena.id !== 'kitchen') return [];
+  return ctx.arena.obstacles.filter((obs) => {
+    if (!isKitchenHighPerch(obs) || obs.surfaceHeight === undefined) return false;
+    const cx = obs.x + obs.w * 0.5;
+    const cy = obs.y + obs.h * 0.5;
+    const z = obs.surfaceHeight;
+    const hasBox = ctx.boxes.some(
+      (b) => Math.abs((b.z ?? 0) - z) < 28 && Math.hypot(b.pos.x - cx, b.pos.y - cy) < 68
+    );
+    if (hasBox) return false;
+    const hasProp = ctx.pushableProps.some(
+      (p) =>
+        p.state === 'on-surface' &&
+        Math.abs(p.z - z) < 28 &&
+        Math.hypot(p.pos.x - cx, p.pos.y - cy) < 68
+    );
+    if (hasProp) return false;
+    const hasCat = ctx.players.some(
+      (p) => p.hp > 0 && Math.abs(p.z - z) < 32 && Math.hypot(p.pos.x - cx, p.pos.y - cy) < 52
+    );
+    return !hasCat;
+  });
+}
+
+function spawnBoxOnKitchenHigh(ctx: CoreContext, perch: RectObstacle): BreakableBoxEntity {
+  const z = perch.surfaceHeight ?? 183;
+  const box: BreakableBoxEntity = {
+    id: ctx.allocEntityId(),
+    pos: { x: perch.x + perch.w * 0.5, y: perch.y + perch.h * 0.5 + 4 },
+    z,
+    radius: BOX_RADIUS,
+    angle: (ctx.visualRand() - 0.5) * 0.5,
+    spawnAnimTimer: 0.3,
+    pulsePhase: ctx.visualRand() * Math.PI * 2,
+  };
+  ctx.boxes.push(box);
+  return box;
+}
+
+export function trySpawnKitchenHighBox(ctx: CoreContext): BreakableBoxEntity | null {
+  const free = getFreeKitchenHighPerches(ctx);
+  if (free.length === 0) return null;
+  const perch = free[Math.floor(ctx.rand() * free.length)];
+  return spawnBoxOnKitchenHigh(ctx, perch);
+}
+
+export function trySpawnKitchenHighProp(
+  ctx: CoreContext,
+  kindOverride?: PushablePropKind
+): PushablePropEntity | null {
+  const free = getFreeKitchenHighPerches(ctx);
+  if (free.length === 0) return null;
+  const perch = free[Math.floor(ctx.rand() * free.length)];
+  return spawnPropOnCatLoft(ctx, perch, kindOverride);
+}
+
+/**
+ * Populates Sunny Kitchen's tall `pantry` (z=187) and `fridge` (z=183) crowns at round start with
+ * randomized Mystery Blind Boxes or knockable props (water-cup / coffee-mug) to reward climbing
+ * the north counters. Both crowns mirror the same loot category at round start for Red/Blue fairness.
+ */
+export function spawnInitialKitchenHighLoot(ctx: CoreContext): void {
+  const perches = getFreeKitchenHighPerches(ctx);
+  if (perches.length === 0) return;
+
+  type HighLootKind = 'box' | 'prop';
+  const available: HighLootKind[] = [];
+  if (ctx.config.maxBreakableBoxes > 0) available.push('box');
+  if (ctx.config.maxPushableProps > 0) available.push('prop');
+  if (available.length === 0) return;
+
+  const choice = available[Math.floor(ctx.rand() * available.length)];
+  const sharedPropKind = choice === 'prop' ? pickPropKindForLoft(ctx) : undefined;
+  for (const perch of perches) {
+    if (choice === 'box') spawnBoxOnKitchenHigh(ctx, perch);
+    else spawnPropOnCatLoft(ctx, perch, sharedPropKind);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Purr Playground High-Perch Random Loot (Toy Spring / Mystery Box / Pushable Prop)
+// -----------------------------------------------------------------------------
+
+function isPlaygroundHighPerch(obs: RectObstacle): boolean {
+  return (
+    (obs.prop === 'loft-deck' || obs.prop === 'cat-tree-top' || obs.prop === 'sky-perch') &&
+    Boolean(obs.jumpable) &&
+    obs.surfaceHeight !== undefined
+  );
+}
+
+export function hasPlaygroundHighPerches(ctx: CoreContext): boolean {
+  return ctx.arena.id === 'playground' && ctx.arena.obstacles.some(isPlaygroundHighPerch);
+}
+
+function playgroundPerchLootPos(ctx: CoreContext, perch: RectObstacle): Vec2 {
+  const cx = perch.x + perch.w * 0.5;
+  const cy = perch.y + perch.h * 0.5;
+  if (perch.prop === 'loft-deck') {
+    const sideShift = cx > ctx.arena.width * 0.5 ? 10 : -10;
+    return { x: cx + sideShift, y: cy };
+  }
+  if (perch.prop === 'cat-tree-top') {
+    const inwardShift = cx < ctx.arena.width * 0.5 ? 6 : -6;
+    return { x: cx + inwardShift, y: cy + 8 };
+  }
+  if (perch.prop === 'sky-perch') {
+    return { x: cx, y: cy + 8 };
+  }
+  return { x: cx, y: cy };
+}
+
+function getFreePlaygroundHighPerches(ctx: CoreContext): RectObstacle[] {
+  if (ctx.arena.id !== 'playground') return [];
+  return ctx.arena.obstacles.filter((obs) => {
+    if (!isPlaygroundHighPerch(obs) || obs.surfaceHeight === undefined) return false;
+    const pt = playgroundPerchLootPos(ctx, obs);
+    const z = obs.surfaceHeight;
+    const hasBox = ctx.boxes.some(
+      (b) => Math.abs((b.z ?? 0) - z) < 28 && Math.hypot(b.pos.x - pt.x, b.pos.y - pt.y) < 68
+    );
+    if (hasBox) return false;
+    const hasProp = ctx.pushableProps.some(
+      (p) =>
+        p.state === 'on-surface' &&
+        Math.abs(p.z - z) < 28 &&
+        Math.hypot(p.pos.x - pt.x, p.pos.y - pt.y) < 68
+    );
+    if (hasProp) return false;
+    const hasSpring = ctx.darts.some(
+      (d) =>
+        d.grounded &&
+        d.collectible &&
+        Math.abs(d.z - z) < 28 &&
+        Math.hypot(d.pos.x - pt.x, d.pos.y - pt.y) < 68
+    );
+    if (hasSpring) return false;
+    const hasKitchen = ctx.kitchenItems.some(
+      (k) =>
+        k.state !== 'broken' &&
+        Math.abs(k.z - z) < 28 &&
+        Math.hypot(k.pos.x - pt.x, k.pos.y - pt.y) < 64
+    );
+    if (hasKitchen) return false;
+    const hasCat = ctx.players.some(
+      (p) => p.hp > 0 && Math.abs(p.z - z) < 32 && Math.hypot(p.pos.x - pt.x, p.pos.y - pt.y) < 52
+    );
+    return !hasCat;
+  });
+}
+
+function spawnBoxOnPlaygroundHigh(ctx: CoreContext, perch: RectObstacle): BreakableBoxEntity {
+  const z = perch.surfaceHeight ?? 94;
+  const pos = playgroundPerchLootPos(ctx, perch);
+  const box: BreakableBoxEntity = {
+    id: ctx.allocEntityId(),
+    pos,
+    z,
+    radius: BOX_RADIUS,
+    angle: (ctx.visualRand() - 0.5) * 0.6,
+    spawnAnimTimer: 0.3,
+    pulsePhase: ctx.visualRand() * Math.PI * 2,
+  };
+  ctx.boxes.push(box);
+  return box;
+}
+
+function spawnSpringOnPlaygroundHigh(ctx: CoreContext, perch: RectObstacle): DartProjectile {
+  const z = perch.surfaceHeight ?? 94;
+  const pos = playgroundPerchLootPos(ctx, perch);
+  const ownerId: PlayerId = Math.floor(ctx.rand() * Math.max(1, ctx.players.length));
+  const spring: DartProjectile = {
+    id: ctx.allocEntityId(),
+    ownerId,
+    color: ctx.players[ownerId]?.color ?? '#ffd166',
+    pos,
+    z: z + 10,
+    vz: 110,
+    targetZ: z,
+    elevationDist: 0,
+    vel: { x: 0, y: 0 },
+    angle: ctx.visualRand() * Math.PI * 2,
+    precision: false,
+    charge: 0,
+    homingTurnedRad: 0,
+    distanceTraveled: 0,
+    maxRange: ctx.config.dartRange,
+    damage: ctx.config.dartDamage,
+    radius: DART_RADIUS,
+    bouncesLeft: 0,
+    hasBounced: false,
+    sinceBounce: 99,
+    stuckTimer: SPRING_FLOP_TIME,
+    grounded: true,
+    collectible: true,
+    pickupDelay: 0.25,
+    groundAge: 0,
+    scatterVel: { x: 0, y: 0 },
+    alive: true,
+  };
+  ctx.darts.push(spring);
+  ctx.emit({ type: 'spring-flop', pos, z: z + 10, spawnSparkle: true });
+  return spring;
+}
+
+export function trySpawnPlaygroundHighBox(ctx: CoreContext): BreakableBoxEntity | null {
+  const free = getFreePlaygroundHighPerches(ctx);
+  if (free.length === 0) return null;
+  const perch = free[Math.floor(ctx.rand() * free.length)];
+  return spawnBoxOnPlaygroundHigh(ctx, perch);
+}
+
+export function trySpawnPlaygroundHighSpring(ctx: CoreContext): DartProjectile | null {
+  const free = getFreePlaygroundHighPerches(ctx);
+  if (free.length === 0) return null;
+  const perch = free[Math.floor(ctx.rand() * free.length)];
+  return spawnSpringOnPlaygroundHigh(ctx, perch);
+}
+
+export function trySpawnPlaygroundHighProp(
+  ctx: CoreContext,
+  kindOverride?: PushablePropKind
+): PushablePropEntity | null {
+  const free = getFreePlaygroundHighPerches(ctx);
+  if (free.length === 0) return null;
+  const perch = free[Math.floor(ctx.rand() * free.length)];
+  return spawnPropOnCatLoft(ctx, perch, kindOverride);
+}
+
+/**
+ * Populates Purr Playground's 3 symmetric pairs of elevated perches (`loft-deck` z=94,
+ * `cat-tree-top` z=140, `sky-perch` z=192) at round start with randomized Toy Springs,
+ * Mystery Blind Boxes, and knockable props (water-cup / coffee-mug) to reward climbing,
+ * Express Tunnels, and Bouncy Hammock launches.
+ */
+export function spawnInitialPlaygroundHighLoot(ctx: CoreContext): void {
+  const perches = getFreePlaygroundHighPerches(ctx);
+  if (perches.length === 0) return;
+
+  type HighLootKind = 'box' | 'spring' | 'prop';
+  const available: HighLootKind[] = ['spring'];
+  if (ctx.config.maxBreakableBoxes > 0) available.push('box');
+  if (ctx.config.maxPushableProps > 0) available.push('prop');
+
+  const groups: RectObstacle[][] = [
+    perches.filter((o) => o.prop === 'loft-deck'),
+    perches.filter((o) => o.prop === 'cat-tree-top'),
+    perches.filter((o) => o.prop === 'sky-perch'),
+  ].filter((g) => g.length > 0);
+
+  // 75% of rounds shuffle all 3 loot types across the 3 elevation tiers for rich variety;
+  // 25% roll each tier independently so occasional double-box / double-spring rounds happen too.
+  const choices: HighLootKind[] = [];
+  if (available.length >= 3 && groups.length === 3 && ctx.rand() < 0.75) {
+    const shuffled = [...available];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(ctx.rand() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    choices.push(...shuffled);
+  } else {
+    for (let i = 0; i < groups.length; i++) {
+      choices.push(available[Math.floor(ctx.rand() * available.length)]);
+    }
+  }
+
+  for (let i = 0; i < groups.length; i++) {
+    const kind = choices[i];
+    const sharedPropKind = kind === 'prop' ? pickPropKindForLoft(ctx) : undefined;
+    for (const perch of groups[i]) {
+      if (kind === 'box') spawnBoxOnPlaygroundHigh(ctx, perch);
+      else if (kind === 'spring') spawnSpringOnPlaygroundHigh(ctx, perch);
+      else spawnPropOnCatLoft(ctx, perch, sharedPropKind);
+    }
+  }
+}
+
 /** True if the cat is standing (or hovering) on top of the furniture piece holding this prop */
 export function isCatOnPropSurface(
   ctx: CoreContext,
@@ -1235,8 +1589,12 @@ export function grantTomeBuff(
     p.healPackTimer = remaining > 0.01 ? packDur : 0;
   } else if (buff === 'mega-shot') {
     const cap = Math.max(1, Math.round(ctx.config.tomeMegaShotCharges));
-    p.megaShotMax = cap;
+    const standardSlots = !ctx.arena.bath && !ctx.arena.snowBackyard && !ctx.arena.waterpark;
+    p.megaShotMax = standardSlots ? Math.max(SPRING_MAX_CARRY, cap) : cap;
     p.megaShotCharges = cap;
+    if (standardSlots) {
+      p.springs = Math.min(p.springs, Math.max(0, SPRING_MAX_CARRY - p.megaShotCharges));
+    }
     p.megaShotSpendTimer = 0;
     p.megaShotSpendSlot = -1;
     p.emptySpringFlashTimer = 0;

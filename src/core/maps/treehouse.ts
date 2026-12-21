@@ -175,8 +175,15 @@ export const TREEHOUSE = {
   canMaxHpHeal: CAN_MAX_HP_HEAL,
   /** Opened Cat Cans stay fresh for teammates to gather and share */
   canOpenedLifetime: CAN_OPENED_LIFETIME,
-  /** Seconds to climb a vine ladder from the ground to the canopy (deliberately slow). */
-  ladderClimbTime: 3.2,
+  /** Seconds to climb a vine ladder from the ground to the canopy (slower than seesaw, fast enough to contest North Mega Springs). */
+  ladderClimbTime: 2.4,
+  /** Randomized mid-match North/South canopy Mega Spring respawn cadence (seconds). */
+  megaSpringRespawnMin: 8.5,
+  megaSpringRespawnMax: 14.5,
+  /** Probability a North/South Mega Spring rolls in when the canopy respawn timer fires. */
+  megaSpringRespawnChance: 0.72,
+  /** Maximum grounded Mega Springs simultaneously waiting on the North/South canopy decks. */
+  megaSpringMaxOnCanopy: 2,
   /** Fraction of the climb spent stepping from where Jump was pressed onto the vine. */
   ladderMountFrac: 0.1,
   /** Fraction of the climb spent clambering over the deck lip onto the landing spot. */

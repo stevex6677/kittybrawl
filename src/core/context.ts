@@ -81,6 +81,7 @@ export interface CoreContext {
   boxSpawnTimer: number;
   propSpawnTimer: number;
   springSpawnTimer: number;
+  treehouseMegaSpringTimer: number;
   treatRefillTimer: number;
   feederPourParticleTimer: number;
   wallBumpCooldown: number[];

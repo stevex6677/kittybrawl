@@ -29,9 +29,12 @@ import {
   PAN_DAMAGE,
   PAN_REACH_BONUS,
   PILLOW_ARC_BONUS_DEG,
+  PILLOW_MELEE_COOLDOWN_SCALE,
   PILLOW_MELEE_DAMAGE,
+  PILLOW_MELEE_KNOCKBACK_LOCK,
   PILLOW_MELEE_KNOCKBACK_MULT,
   PILLOW_REACH_BONUS,
+  PILLOW_WALL_SPLAT_WINDOW,
 } from './maps/kitchenItems';
 import {
   BUNNY_KICK,
@@ -164,17 +167,21 @@ export function hasEnemyInMeleeStrikeZone(
 
 export function startMeleeAttack(ctx: CoreContext, attacker: PlayerState): void {
   const scratcher = isScratcherSwinger(attacker);
+  const pillow = swingsPillow(attacker);
   attacker.meleeCooldownTimer =
-    ctx.config.meleeCooldown * (scratcher ? SCRATCHER_RAMPAGE.swingCooldownScale : 1);
+    ctx.config.meleeCooldown *
+    (scratcher
+      ? SCRATCHER_RAMPAGE.swingCooldownScale
+      : pillow
+        ? PILLOW_MELEE_COOLDOWN_SCALE
+        : 1);
   attacker.meleePhase = 'windup';
-  attacker.meleePhaseTimer =
-    swingsPan(attacker) || swingsPillow(attacker) ? 0.11 : MELEE_STARTUP_DURATION;
+  attacker.meleePhaseTimer = MELEE_STARTUP_DURATION;
   attacker.meleeHitDealt = false;
   attacker.meleeHitTargets = [];
   const arcRad = meleeArcOf(ctx, attacker);
   const range = meleeRangeOf(ctx, attacker);
 
-  const pillow = swingsPillow(attacker);
   ctx.emit({
     type: 'melee-swing',
     attacker,
@@ -249,7 +256,11 @@ function knockbackClearanceFrac(
 }
 
 /** Strips velocity opposing the knockback direction so holding stick forward cannot absorb a melee bounce. */
-function clearInwardVelocityForKnockback(cat: PlayerState, kbDirX: number, kbDirY: number): void {
+export function clearInwardVelocityForKnockback(
+  cat: PlayerState,
+  kbDirX: number,
+  kbDirY: number
+): void {
   cat.selfVel.x = 0;
   cat.selfVel.y = 0;
   cat.impulsePool.x = 0;
@@ -340,10 +351,15 @@ function applyMeleeHit(ctx: CoreContext, attacker: PlayerState, target: PlayerSt
         : 1;
   if (kb > 1 && targetKbScale > 0) {
     clearInwardVelocityForKnockback(target, kbDirX, kbDirY);
+    const lockDur = pillow ? PILLOW_MELEE_KNOCKBACK_LOCK : MELEE_HIT_KNOCKBACK_LOCK;
     target.knockbackLockTimer = Math.max(
       target.knockbackLockTimer,
-      MELEE_HIT_KNOCKBACK_LOCK * Math.max(0.45, targetKbScale)
+      lockDur * Math.max(0.45, targetKbScale)
     );
+    if (pillow) {
+      target.pillowKnockbackTimer = Math.max(target.pillowKnockbackTimer, PILLOW_WALL_SPLAT_WINDOW);
+      target.pillowKnockbackAttackerId = attacker.id;
+    }
   }
 
   ctx.damagePlayer(target, meleeDmg, kbDirX * kb, kbDirY * kb, cause, attacker, {
@@ -354,7 +370,8 @@ function applyMeleeHit(ctx: CoreContext, attacker: PlayerState, target: PlayerSt
 
   // Corner pushback & light attacker recoil: if the victim is backed against a wall or resists
   // knockback, push the attacker back too so face-to-face brawls always reset spacing cleanly.
-  if (kb > 1 && !isPlantedNow(attacker)) {
+  // Pillows omit attacker recoil so slamming a rival into a wall lets the attacker hold ground.
+  if (kb > 1 && !pillow && !isPlantedNow(attacker)) {
     const clearFrac = knockbackClearanceFrac(ctx, target, kbDirX, kbDirY, 105);
     const blockedFrac = Math.max(1 - clearFrac, 1 - targetKbScale);
     const recoilScale =
