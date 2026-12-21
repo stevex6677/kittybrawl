@@ -837,6 +837,7 @@ export class GameEngine {
       invulnTimer: 0,
       zoomiesTimer: 0,
       zoomiesDuration: 0,
+      zoomiesBonusPct: 0,
       shieldTimer: 0,
       shieldDuration: 0,
       shieldBlockTimer: 0,
@@ -881,6 +882,7 @@ export class GameEngine {
       skillDamageDealt: Array.from({ length: MAX_PLAYERS }, () => 0),
       hairballImmuneTimer: 0,
       hairballSlowTimer: 0,
+      shadowSmokeSlowTimer: 0,
       hairballHatTimer: 0,
       peeTimer: 99,
       peeCount: 0,
@@ -1115,7 +1117,12 @@ export class GameEngine {
   public grantTomeBuff(
     id: PlayerId,
     buff: CatBuffKind,
-    opts?: { durationOverride?: number; silent?: boolean; skipBoatShare?: boolean }
+    opts?: {
+      durationOverride?: number;
+      bonusPctOverride?: number;
+      silent?: boolean;
+      skipBoatShare?: boolean;
+    }
   ): void {
     grantTomeBuffCore(this.coreCtx, id, buff, opts);
   }

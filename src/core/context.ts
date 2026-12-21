@@ -171,7 +171,12 @@ export interface CoreContext {
   grantTomeBuff(
     playerId: PlayerId,
     buff: CatBuffKind,
-    opts?: { durationOverride?: number; silent?: boolean; skipBoatShare?: boolean }
+    opts?: {
+      durationOverride?: number;
+      bonusPctOverride?: number;
+      silent?: boolean;
+      skipBoatShare?: boolean;
+    }
   ): void;
   breakBox(box: BreakableBoxEntity, attacker?: PlayerState): void;
   detonateBombById(bombId: number): void;

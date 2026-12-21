@@ -1467,16 +1467,33 @@ export class PresentationController implements CoreEventSink {
           timer: 0,
           duration: ev.duration,
           kind: ev.kind,
+          radius: ev.radius,
+          hit: ev.hit,
         });
-        const nDark = ev.kind === 'pop' ? 16 : 12;
-        const nGold = ev.kind === 'pop' ? 9 : 6;
-        this.spawnBurstParticles(ev.pos, '#1a1626', nDark, ev.kind === 'pop' ? 240 : 190, ev.z + 18);
-        this.spawnBurstParticles(ev.pos, '#5b21b6', Math.round(nDark * 0.55), 175, ev.z + 22);
-        this.spawnBurstParticles(ev.pos, '#facc15', nGold, 210, ev.z + 26);
+        if (ev.kind === 'pop') {
+          // Dramatic burst-smoke particle layers: deep obsidian fog + neon amethyst + golden sparks
+          this.spawnBurstParticles(ev.pos, '#0f0a1d', 22, 275, ev.z + 18);
+          this.spawnBurstParticles(ev.pos, '#7c3aed', 16, 235, ev.z + 22);
+          this.spawnBurstParticles(ev.pos, '#c084fc', 10, 210, ev.z + 26);
+          this.spawnBurstParticles(ev.pos, '#fde047', ev.hit ? 14 : 10, 255, ev.z + 28);
+        } else if (ev.kind === 'fade') {
+          this.spawnBurstParticles(ev.pos, '#1a1626', 8, 130, ev.z + 16);
+          this.spawnBurstParticles(ev.pos, '#5b21b6', 5, 115, ev.z + 20);
+        } else {
+          this.spawnBurstParticles(ev.pos, '#1a1626', 12, 190, ev.z + 18);
+          this.spawnBurstParticles(ev.pos, '#5b21b6', 7, 175, ev.z + 22);
+          this.spawnBurstParticles(ev.pos, '#facc15', 6, 210, ev.z + 26);
+        }
         return;
       }
       case 'shadow-clone-pop':
         this.sounds.onShadowClonePop?.(this.soundAt(ev.cloneActor.pos, ev.cloneActor));
+        if (ev.hitEnemies && ev.hitEnemies.length > 0) {
+          for (const foe of ev.hitEnemies) {
+            this.spawnBurstParticles(foe.pos, '#6d28d9', 8, 165, foe.z + 20);
+            this.spawnBurstParticles(foe.pos, '#fde047', 5, 190, foe.z + 24);
+          }
+        }
         return;
       case 'roomba-start':
         this.sounds.onRoombaStart?.(this.soundAt(ev.player.pos, ev.player));

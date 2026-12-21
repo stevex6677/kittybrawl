@@ -86,10 +86,11 @@ export function canAffordDash(ctx: CoreContext, p: PlayerState): boolean {
   return ctx.config.dashEnergyCost <= 0 || p.energy >= ctx.config.dashEnergyCost;
 }
 
-/** Speed & attack multiplier bonus from Zoomies Fury (+30% by default). */
+/** Speed & attack multiplier bonus from Zoomies Fury (+30% Tome / Pico self; +20% Pico teammates). */
 export function getZoomiesMultiplier(ctx: CoreContext, p: PlayerState): number {
   if (p.zoomiesTimer > 0) {
-    return 1 + Math.max(0, ctx.config.tomeZoomiesBonusPct) / 100;
+    const bonusPct = p.zoomiesBonusPct > 0 ? p.zoomiesBonusPct : ctx.config.tomeZoomiesBonusPct;
+    return 1 + Math.max(0, bonusPct) / 100;
   }
   return 1;
 }
@@ -1154,6 +1155,7 @@ function completeTeammateRevive(
   ally.knockbackVel.y = 0;
   ally.reversedTimer = 0;
   ally.hairballSlowTimer = 0;
+  ally.shadowSmokeSlowTimer = 0;
   ally.peeSoakTimer = 0;
   ally.laserDazeTimer = 0;
   ally.laserHookedBy = null;

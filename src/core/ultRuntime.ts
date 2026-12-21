@@ -675,11 +675,18 @@ function updateZoomiesYowl(ctx: CoreContext, p: PlayerState): void {
   if (!ctx.yowlRallyDone[p.id] && p.skillTimer >= Z.rallyAt) {
     ctx.yowlRallyDone[p.id] = true;
     const duration = Math.max(1, ctx.config.zoomiesYowlDuration);
-    // Grant Zoomies Fury to Pico + all living teammates (N-player team-ready)
+    const selfBonusPct = Math.max(0, ctx.config.tomeZoomiesBonusPct);
+    const allyBonusPct = Math.max(0, ctx.config.zoomiesYowlAllyBonusPct);
+    // Grant Zoomies Fury to Pico (+30%) + all living teammates (+20%) map-wide
     for (const ally of ctx.players) {
       if (ally.hp <= 0) continue;
       if (ally.id !== p.id && ctx.areEnemies(p, ally)) continue;
-      ctx.grantTomeBuff(ally.id, 'zoomies', { durationOverride: duration, silent: true });
+      ctx.grantTomeBuff(ally.id, 'zoomies', {
+        durationOverride: duration,
+        bonusPctOverride: ally.id === p.id ? selfBonusPct : allyBonusPct,
+        silent: true,
+        skipBoatShare: true,
+      });
     }
     // Close-range 360° light knockback on beat 2 (zero damage) to peel enemies hugging Pico
     const pushedEnemies: PlayerState[] = [];
@@ -803,9 +810,19 @@ function emitShadowPoof(
   ownerId: PlayerId,
   pos: Vec2,
   z: number,
-  kind: 'split' | 'pop'
+  kind: 'split' | 'pop' | 'fade',
+  opts?: { duration?: number; radius?: number; hit?: boolean }
 ): void {
-  ctx.emit({ type: 'shadow-poof', ownerId, pos, z, kind, duration: SHADOW_CLONES.poofDuration });
+  ctx.emit({
+    type: 'shadow-poof',
+    ownerId,
+    pos,
+    z,
+    kind,
+    duration: opts?.duration ?? SHADOW_CLONES.poofDuration,
+    radius: opts?.radius,
+    hit: opts?.hit,
+  });
 }
 
 /**
@@ -880,6 +897,7 @@ function initShadowClones(ctx: CoreContext, owner: PlayerState): void {
     fakeState.hurtFlashTimer = 0;
     fakeState.hitstunTimer = 0;
     fakeState.stunTimer = 0;
+    fakeState.shadowSmokeSlowTimer = 0;
     fakeState.knockbackLockTimer = 0;
     fakeState.pillowKnockbackTimer = 0;
     fakeState.pillowKnockbackAttackerId = null;
@@ -923,7 +941,7 @@ export function despawnShadowClonesBy(
   for (const c of ctx.shadowClones) {
     if (c.ownerId !== ownerId) continue;
     if (c.alive && withPoof) {
-      emitShadowPoof(ctx, c.ownerId, c.state.pos, c.state.z, 'pop');
+      emitShadowPoof(ctx, c.ownerId, c.state.pos, c.state.z, 'fade');
     }
     c.alive = false;
   }
@@ -932,7 +950,8 @@ export function despawnShadowClonesBy(
 
 /**
  * Damages a fragile Shadow Clone's hidden `realHp` (never mutates owner HP).
- * Pops the clone into dark smoke + gold sparks once `realHp <= 0`.
+ * When shattered (`realHp <= 0`), the clone detonates in an 80px burst of dark shadow smoke
+ * that deals light AOE damage, briefly slows, and flinches nearby enemies.
  */
 export function damageShadowClone(
   ctx: CoreContext,
@@ -964,8 +983,64 @@ export function damageShadowClone(
 
   if (clone.realHp <= 0) {
     clone.alive = false;
-    emitShadowPoof(ctx, clone.ownerId, cs.pos, cs.z, 'pop');
-    ctx.emit({ type: 'shadow-clone-pop', cloneActor: cs });
+    const S = SHADOW_CLONES;
+    const owner = ctx.players[clone.ownerId];
+    const popDmg = Math.max(0, ctx.config.shadowClonePopDamage);
+    const burstRadius = S.popBurstRadius;
+    const hitEnemies: PlayerState[] = [];
+
+    for (const opp of ctx.players) {
+      if (!ctx.areEnemyIds(clone.ownerId, opp.id) || opp.hp <= 0 || opp.tunnelState) continue;
+      if (Math.abs(opp.z - cs.z) > S.popBurstVerticalReach) continue;
+      const dx = opp.pos.x - cs.pos.x;
+      const dy = opp.pos.y - cs.pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist - opp.radius > burstRadius) continue;
+      if (
+        ctx.arena.obstacles.some(
+          (obs) => !obs.jumpable && segmentIntersectsRect(cs.pos, opp.pos, obs)
+        )
+      ) {
+        continue;
+      }
+      const dirX = dist > 1 ? dx / dist : Math.cos(cs.facingAngle);
+      const dirY = dist > 1 ? dy / dist : Math.sin(cs.facingAngle);
+      const falloff = 1 - 0.35 * Math.min(1, dist / Math.max(1, burstRadius));
+      const kb = S.popBurstKnockback * falloff;
+      opp.shadowSmokeSlowTimer = Math.max(opp.shadowSmokeSlowTimer, S.popBurstSlowDuration);
+      opp.hitstunTimer = Math.max(opp.hitstunTimer, S.popBurstHitstun);
+      ctx.damagePlayer(opp, popDmg, dirX * kb, dirY * kb, 'shadow-clone', owner);
+      hitEnemies.push(opp);
+    }
+
+    for (const other of ctx.shadowClones) {
+      if (!other.alive || !ctx.areEnemyIds(clone.ownerId, other.ownerId)) continue;
+      const oc = other.state;
+      if (Math.abs(oc.z - cs.z) > S.popBurstVerticalReach) continue;
+      const dx = oc.pos.x - cs.pos.x;
+      const dy = oc.pos.y - cs.pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist - oc.radius > burstRadius) continue;
+      if (
+        ctx.arena.obstacles.some(
+          (obs) => !obs.jumpable && segmentIntersectsRect(cs.pos, oc.pos, obs)
+        )
+      ) {
+        continue;
+      }
+      const dirX = dist > 1 ? dx / dist : Math.cos(cs.facingAngle);
+      const dirY = dist > 1 ? dy / dist : Math.sin(cs.facingAngle);
+      const falloff = 1 - 0.35 * Math.min(1, dist / Math.max(1, burstRadius));
+      const kb = S.popBurstKnockback * falloff;
+      damageShadowClone(ctx, other, popDmg, dirX * kb, dirY * kb, 'shadow-clone', owner);
+    }
+
+    emitShadowPoof(ctx, clone.ownerId, cs.pos, cs.z, 'pop', {
+      duration: S.popPoofDuration,
+      radius: burstRadius,
+      hit: hitEnemies.length > 0,
+    });
+    ctx.emit({ type: 'shadow-clone-pop', cloneActor: cs, hitEnemies });
     ctx.triggerCombatHitstop(0.032);
   } else {
     ctx.emit({
@@ -1008,6 +1083,7 @@ export function updateShadowClones(ctx: CoreContext, dt: number): void {
     if (cs.backyard && owner.backyard) Object.assign(cs.backyard, owner.backyard);
     cs.zoomiesTimer = owner.zoomiesTimer;
     cs.zoomiesDuration = owner.zoomiesDuration;
+    cs.zoomiesBonusPct = owner.zoomiesBonusPct;
     cs.shieldTimer = owner.shieldTimer;
     cs.shieldDuration = owner.shieldDuration;
     cs.healPackRemaining = owner.healPackRemaining;
