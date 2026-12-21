@@ -272,6 +272,15 @@ function printSplitRow(label, st) {
 
 const server = await createTournamentViteServer();
 
+/** Replays re-simulate with the current game, so ones recorded under older rules give wrong results. */
+function warnOldRules(replays, currentVersion) {
+  const old = replays.filter((r) => (r.rulesVersion ?? 1) < currentVersion);
+  if (old.length === 0) return;
+  console.warn(
+    `WARNING: ${old.length}/${replays.length} replay(s) were recorded under older game rules (rulesVersion < ${currentVersion}); re-simulated events and stats will not match the real matches.\n`
+  );
+}
+
 try {
   const tournament = await server.ssrLoadModule('/src/tournament/index.ts');
 
@@ -394,6 +403,7 @@ try {
       throw new Error(`Replay file not found: ${targetRef ?? '(missing replay filename)'}`);
     }
     const replay = JSON.parse(fs.readFileSync(rp, 'utf8'));
+    warnOldRules([replay], tournament.RULES_VERSION);
     const checkpointSec = args.checkpoint !== undefined ? Number(args.checkpoint) : 15;
     const report = tournament.extractReplayTimeline(replay, { checkpointIntervalSec: checkpointSec });
 
@@ -429,6 +439,7 @@ try {
       throw new Error(`Replay file not found: ${targetRef ?? '(missing replay filename)'}`);
     }
     const replay = JSON.parse(fs.readFileSync(rp, 'utf8'));
+    warnOldRules([replay], tournament.RULES_VERSION);
     const fromSec = args.from !== undefined ? Number(args.from) : 0;
     const toSec = args.to !== undefined ? Number(args.to) : fromSec + 10;
     const stepSec = args.step !== undefined ? Number(args.step) : 0.5;
@@ -502,6 +513,7 @@ try {
       );
     }
 
+    warnOldRules(replays, tournament.RULES_VERSION);
     const report = tournament.profileReplays(replays, filter.team);
 
     if (AS_JSON) {
@@ -524,6 +536,7 @@ try {
         console.log(
           `  Team/Items:     revives attempt/done/int=${t.revivesAttempted}/${t.revivesCompleted}/${t.revivesInterrupted} | kitchenPicks/g=${t.kitchenItemsPickedPerGame}, cansOpened/g=${t.cansOpenedPerGame}, seesawLaunches/g=${t.seesawLaunchesPerGame}`
         );
+        console.log(`  Food:           meals/g=${t.mealsPerGame} | wellFedTime=${t.wellFedPct}%`);
         if (t.bathroom.games > 0) {
           console.log(
             `  Bathroom (${t.bathroom.games}g):  avgWet=${t.bathroom.avgWetness}, refillTime=${t.bathroom.refillTimePct}%, dryerTime=${t.bathroom.dryerTimePct}%, fluffs/g=${t.bathroom.fluffsPerGame}`

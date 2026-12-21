@@ -1255,6 +1255,11 @@ body.replay-mode-active .r3d-perf-bar {
   color: #fef08a;
 }
 
+.rm-tag.old {
+  background: rgba(148, 163, 184, 0.24);
+  color: #e2e8f0;
+}
+
 .rm-mc-actions {
   display: flex;
   flex-direction: column;
@@ -1375,6 +1380,20 @@ body.replay-mode-active .r3d-perf-bar {
 .rm-result-card {
   width: min(560px, 92vw);
   text-align: center;
+}
+
+.rm-result-warn {
+  margin: 8px 0 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(249, 115, 22, 0.18);
+  color: #fdba74;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.rm-result-warn.hidden {
+  display: none;
 }
 
 .rm-result-banner {

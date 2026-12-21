@@ -23,6 +23,11 @@
   - 模拟步长固定 `dt = 1/60s`，单局默认限时 `90s`。
   - 团灭对手直接获胜；若超时，按以下优先级判胜：**存活猫数量 → 全队剩余总血量比例（差值 ≥ 1%）→ 全队总输出伤害 → 平局**。
   - 连续 60 帧（1 秒）抛错或超时将直接判负（Forfeit）。
+- **规则版本**：当前为 `RULES_VERSION = 2`（可从 SDK 导入）。回放文件里的 `rulesVersion` 记录录制时的版本；旧版本的回放无法按当前规则准确重演，`tournament:analyze` 会给出警告。规则版本 2 的改动如下（具体数值以源码为准）：
+  - **开局能量与吃饱**：每局开局能量为上限的 85%。能量达到 `WELL_FED_FRAC`（90%）及以上时处于“吃饱”状态，移速 ×`WELL_FED_SPEED`（1.1）。
+  - **大招充能**：进食按吃到的能量给大招充能（每点 `FOOD_SKILL_PER_ENERGY`），打开盲盒或撞落摆件额外充能 `BREAK_SKILL_GAIN`。
+  - **盲盒**：开局即有 3 个盲盒（中央 1 个，两侧对称各 1 个）；盲盒必出增益（`config.tomeDropChancePct` = 100）；Zoomies / Nine Lives 持续 `config.tomeBuffDuration`（8 秒）。
+  - **3v3 拉人**：所需时间缩短为 `REVIVE_DURATION_LARGE`（3.5 秒）。多只队友可以同时舔同一只倒地的猫，每多一只速度 +60%；倒地猫的 `revivedById` 是主拉人者，其他队友的 `reviveTargetId` 同样指向它。中途没人舔时，进度在 6 秒内逐渐衰减，不会立即清零。
 
 ---
 
@@ -141,7 +146,7 @@ export default function createAgent(): TeamAgent {
    # 按条件筛选对局并获取回放文件名（如按失败局、时长、伤害排序）
    npm run tournament:analyze -- games --team <bot-id> --vs <opp-id> --result loss --sort duration --limit 10
 
-   # 确定性重演单局回放，导出战术事件时间轴（KO / 拉人 / 大招 / 盲盒 / 地图机关）
+   # 确定性重演单局回放，导出战术事件时间轴（KO / 拉人 / 大招 / 盲盒 / 进食与吃饱 / 地图机关）
    npm run tournament:analyze -- timeline <file.replay.json> --checkpoint 10
 
    # 显微镜级查看指定时间窗内各猫精确状态与按键输入

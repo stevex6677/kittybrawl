@@ -7,6 +7,7 @@ import { SKILL_METER_MAX } from '../skills';
 import {
   applyReplayToEngine,
   decodeControlFrame,
+  RULES_VERSION,
   type ReplayFile,
 } from '../tournament';
 import type { GameConfig } from '../types';
@@ -34,6 +35,8 @@ interface ReplayListItem {
   bannedBreeds?: string[];
   teams: ReplayFile['teams'];
   teamStats?: ReplayTeamStatSummary[];
+  /** RULES_VERSION the replay was recorded with (missing = 1) */
+  rulesVersion?: number;
 }
 
 type SortMode =
@@ -154,6 +157,7 @@ export class ReplayModePanel {
   private readonly resultModal: HTMLElement;
   private readonly resultBannerEl: HTMLElement;
   private readonly resultSubEl: HTMLElement;
+  private readonly resultWarnEl: HTMLElement;
   private readonly resultStatsEl: HTMLElement;
 
   private active = false;
@@ -348,6 +352,7 @@ export class ReplayModePanel {
         <div class="rm-modal-card rm-result-card">
           <div class="rm-result-banner" data-rm="result-banner"></div>
           <div class="rm-sub" data-rm="result-sub"></div>
+          <div class="rm-result-warn hidden" data-rm="result-warn"></div>
           <div class="rm-result-stats" data-rm="result-stats"></div>
           <div class="rm-modal-foot rm-result-foot">
             <button class="rm-tr-btn" data-rm="btn-result-library" type="button">📂 Library</button>
@@ -410,6 +415,7 @@ export class ReplayModePanel {
     this.resultModal = q('result-modal');
     this.resultBannerEl = q('result-banner');
     this.resultSubEl = q('result-sub');
+    this.resultWarnEl = q('result-warn');
     this.resultStatsEl = q('result-stats');
 
     this.bindEvents(q);
@@ -549,6 +555,7 @@ export class ReplayModePanel {
       if (!this.resultShown) {
         this.resultShown = true;
         this.updateMatchNavButtons();
+        this.updateDriftWarning();
         this.resultModal.classList.remove('hidden');
       }
     }
@@ -966,7 +973,22 @@ export class ReplayModePanel {
     }
   }
 
+  /** Warns when playback ended differently from the recorded match (older rules or a different JS engine). */
+  private updateDriftWarning(): void {
+    const replay = this.currentReplay;
+    if (!replay) return;
+    const drifted = replay.summary.cats.some(
+      (c) => Math.abs(Math.max(0, this.engine.players[c.playerId]?.hp ?? 0) - c.finalHp) > 0.1
+    );
+    const oldRules = (replay.rulesVersion ?? 1) < RULES_VERSION;
+    this.resultWarnEl.textContent = drifted
+      ? `⚠ This playback ended differently from the recorded match${oldRules ? ' because it was recorded under older game rules' : ''}. The result below is the recorded one.`
+      : '';
+    this.resultWarnEl.classList.toggle('hidden', !drifted);
+  }
+
   private renderResultModal(replay: ReplayFile): void {
+    this.resultWarnEl.classList.add('hidden');
     const s = replay.summary;
     if (s.winnerTeam === 0) {
       this.resultBannerEl.textContent = `🏆 RED WINS · ${s.teams[0].agentName}`;
@@ -1748,6 +1770,9 @@ export class ReplayModePanel {
       if (revives > 0) tags.push(`<span class="rm-tag rev">♻ ${revives}</span>`);
       const ults = this.totalUlts(item);
       if (ults >= 6) tags.push(`<span class="rm-tag ult">✨ ${ults}</span>`);
+      if ((item.rulesVersion ?? 1) < RULES_VERSION) {
+        tags.push('<span class="rm-tag old" title="Recorded under older game rules: playback will not match the real match">⚠ Old rules</span>');
+      }
 
       const card = document.createElement('div');
       card.className = `rm-match-card ${isCurrent ? 'current' : ''}`;

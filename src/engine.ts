@@ -448,6 +448,14 @@ export interface PreKoSlowMoState {
   attackerId: PlayerId;
 }
 
+/**
+ * Version of the gameplay rules. Bump it whenever a change to the simulation makes recorded replays
+ * play out differently (settings changes don't count: replays carry their own config). Replays store
+ * it, so the replay library can flag ones recorded under older rules.
+ * 2: Well-Fed speed, opening boxes, skill charge from boxes and food, faster shared revives.
+ */
+export const RULES_VERSION = 2;
+
 /** Only bumps faster than this (px/s into the wall) make a sound */
 const WALL_BUMP_MIN_SPEED = 230;
 

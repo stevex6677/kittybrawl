@@ -1,6 +1,17 @@
 import type { CatBreed, PlayerControlFrame, PlayerId, PlayerState, TeamId } from '../types';
+import { WELL_FED_FRAC, type GameEngine } from '../engine';
 import { createReplayEngine, decodeControlFrame } from './replayCodec';
 import type { MatchEndReason, MatchSummary, ReplayFile } from './types';
+
+/** Ids of the teammates licking each cat, indexed by the downed cat's id (several may lick one cat). */
+function reviversOf(engine: GameEngine): PlayerId[][] {
+  return engine.players.map((target) => engine.players.filter((p) => p.reviveTargetId === target.id).map((p) => p.id));
+}
+
+const isWellFed = (p: PlayerState) => p.hp > 0 && p.energy >= p.maxEnergy * WELL_FED_FRAC;
+
+/** Energy gained in one eating session that counts as a meal in timelines and team stats */
+const MEAL_MIN_ENERGY = 5;
 
 /** Normalized match record consumed by all aggregate analyzer queries. */
 export interface AnalyzableMatch {
@@ -120,8 +131,11 @@ export type TimelineEventKind =
   | 'match_start'
   | 'ko'
   | 'revive_start'
+  | 'revive_assist'
   | 'revive_interrupt'
   | 'revive_complete'
+  | 'meal'
+  | 'well_fed'
   | 'skill_cast'
   | 'tome_pickup'
   | 'box_break'
@@ -216,6 +230,10 @@ export interface TeamBehaviorProfile {
   revivesAttempted: number;
   revivesCompleted: number;
   revivesInterrupted: number;
+  /** Eating sessions worth at least 5 Energy */
+  mealsPerGame: number;
+  /** Share of alive time with the Well-Fed speed bonus */
+  wellFedPct: number;
   avgSkillCastsPerGame: number;
   kitchenItemsPickedPerGame: number;
   cansOpenedPerGame: number;
@@ -770,9 +788,11 @@ export function extractReplayTimeline(
 
   const prevAlive = engine.players.map((p) => p.hp > 0);
   const prevSkill = engine.players.map((p) => p.skillActive);
-  const prevReviveTarget = engine.players.map((p) => p.reviveTargetId);
+  let prevRevivers = reviversOf(engine);
   const prevReviveProgress = engine.players.map((p) => p.reviveProgress);
   const prevReviveComplete = engine.players.map((p) => p.reviveCompleteCount);
+  const prevWellFed = engine.players.map(isWellFed);
+  const mealStartEnergy = engine.players.map((p): number | null => (p.isEating ? p.energy : null));
   const prevBoundaryDmg = engine.players.map((p) => p.boundaryDamageTotal);
   const prevPeeDmg = engine.players.map((p) => p.peeDamageTotal);
   const prevWet = engine.players.map((p) => p.bath?.wet ?? 0);
@@ -788,6 +808,8 @@ export function extractReplayTimeline(
     const frames = replay.frames[tick].map((c) => decodeControlFrame(c));
     engine.step(replay.dt, frames);
     const t = round2((tick + 1) * replay.dt);
+    const revivers = reviversOf(engine);
+    const names = (ids: PlayerId[]) => ids.map((id) => catLabel(engine.players[id])).join(' + ');
 
     // Per-cat transitions
     for (let i = 0; i < engine.players.length; i++) {
@@ -824,38 +846,73 @@ export function extractReplayTimeline(
         });
       }
 
-      // Revive lifecycle
+      // Revive lifecycle, followed per downed cat since several teammates can lick the same cat
+      const lickers = revivers[i];
+      const prevLickers = prevRevivers[i];
       if (p.reviveCompleteCount > prevReviveComplete[i]) {
-        const revived = prevReviveTarget[i] !== null ? engine.players[prevReviveTarget[i]!] : null;
         events.push({
           t,
           tick: tick + 1,
           kind: 'revive_complete',
-          summary: `REVIVE DONE ${catLabel(p)} revived ${revived ? catLabel(revived) : 'teammate'}`,
-          data: { reviverId: p.id, targetId: prevReviveTarget[i] },
+          summary: `REVIVE DONE ${prevLickers.length ? names(prevLickers) : 'teammate'} revived ${catLabel(p)}`,
+          data: { reviverId: prevLickers[0] ?? null, reviverIds: prevLickers, targetId: p.id },
         });
-      } else if (prevReviveTarget[i] === null && p.reviveTargetId !== null) {
-        const target = engine.players[p.reviveTargetId];
+      } else if (!alive && prevLickers.length === 0 && lickers.length > 0) {
         events.push({
           t,
           tick: tick + 1,
           kind: 'revive_start',
-          summary: `REVIVE START ${catLabel(p)} -> ${target ? catLabel(target) : p.reviveTargetId}`,
-          data: { reviverId: p.id, targetId: p.reviveTargetId },
+          summary: `REVIVE START ${names(lickers)} -> ${catLabel(p)}`,
+          data: { reviverId: lickers[0], reviverIds: lickers, targetId: p.id },
         });
-      } else if (prevReviveTarget[i] !== null && p.reviveTargetId === null) {
-        const target = engine.players[prevReviveTarget[i]!];
-        if (target && target.hp <= 0) {
-          const prog = Math.max(target.reviveProgress, prevReviveProgress[target.id] ?? 0);
+      } else if (!alive && prevLickers.length > 0 && lickers.length === 0) {
+        const prog = Math.max(p.reviveProgress, prevReviveProgress[i] ?? 0);
+        events.push({
+          t,
+          tick: tick + 1,
+          kind: 'revive_interrupt',
+          summary: `REVIVE INTERRUPTED ${names(prevLickers)} on ${catLabel(p)} (progress ${Math.round(prog * 100)}%)`,
+          data: { reviverId: prevLickers[0], reviverIds: prevLickers, targetId: p.id, progress: round2(prog) },
+        });
+      } else if (!alive && prevLickers.length > 0) {
+        const joined = lickers.filter((id) => !prevLickers.includes(id));
+        if (joined.length > 0) {
           events.push({
             t,
             tick: tick + 1,
-            kind: 'revive_interrupt',
-            summary: `REVIVE INTERRUPTED ${catLabel(p)} on ${catLabel(target)} (progress ${Math.round(prog * 100)}%)`,
-            data: { reviverId: p.id, targetId: target.id, progress: round2(prog) },
+            kind: 'revive_assist',
+            summary: `REVIVE ASSIST ${names(joined)} joins on ${catLabel(p)} (progress ${Math.round(p.reviveProgress * 100)}%)`,
+            data: { reviverId: joined[0], reviverIds: lickers, targetId: p.id, progress: round2(p.reviveProgress) },
           });
         }
       }
+
+      // Meals and the Well-Fed speed bonus
+      if (p.isEating && mealStartEnergy[i] === null) mealStartEnergy[i] = p.energy;
+      if (!p.isEating && mealStartEnergy[i] !== null) {
+        const gain = p.energy - mealStartEnergy[i]!;
+        if (gain >= MEAL_MIN_ENERGY) {
+          events.push({
+            t,
+            tick: tick + 1,
+            kind: 'meal',
+            summary: `MEAL ${catLabel(p)} ate +${Math.round(gain)} Energy (now ${Math.round((p.energy / p.maxEnergy) * 100)}%)`,
+            data: { playerId: p.id, energyGained: round2(gain), energyPct: round2(p.energy / p.maxEnergy) },
+          });
+        }
+        mealStartEnergy[i] = null;
+      }
+      const wellFed = isWellFed(p);
+      if (wellFed && !prevWellFed[i] && prevAlive[i]) {
+        events.push({
+          t,
+          tick: tick + 1,
+          kind: 'well_fed',
+          summary: `WELL FED ${catLabel(p)} reached ${Math.round(WELL_FED_FRAC * 100)}% Energy (speed bonus)`,
+          data: { playerId: p.id },
+        });
+      }
+      prevWellFed[i] = wellFed;
 
       // Bathroom wetness milestones
       if (p.bath) {
@@ -897,12 +954,13 @@ export function extractReplayTimeline(
 
       prevAlive[i] = alive;
       prevSkill[i] = p.skillActive;
-      prevReviveTarget[i] = p.reviveTargetId;
       prevReviveProgress[i] = p.reviveProgress;
       prevReviveComplete[i] = p.reviveCompleteCount;
       prevBoundaryDmg[i] = p.boundaryDamageTotal;
       prevPeeDmg[i] = p.peeDamageTotal;
     }
+
+    prevRevivers = revivers;
 
     // Tome pickups
     for (const ev of engine.buffPickupEvents) {
@@ -1143,6 +1201,8 @@ export function profileReplays(
     revAttempt: number;
     revDone: number;
     revInt: number;
+    meals: number;
+    wellFedTicks: number;
     ults: number;
     kitchenPicks: number;
     cansOpened: number;
@@ -1183,6 +1243,8 @@ export function profileReplays(
         revAttempt: 0,
         revDone: 0,
         revInt: 0,
+        meals: 0,
+        wellFedTicks: 0,
         ults: 0,
         kitchenPicks: 0,
         cansOpened: 0,
@@ -1226,8 +1288,9 @@ export function profileReplays(
     const prevJump = engine.players.map((p) => p.jumpPhase);
     const prevSprings = engine.players.map((p) => p.springs);
     const prevMega = engine.players.map((p) => p.megaShotCharges);
-    const prevRevTarget = engine.players.map((p) => p.reviveTargetId);
+    let prevRevivers = reviversOf(engine);
     const prevRevDone = engine.players.map((p) => p.reviveCompleteCount);
+    const mealStart = engine.players.map((p): number | null => (p.isEating ? p.energy : null));
     const prevHeld = engine.players.map((p) => p.kitchenItem !== null);
     const prevFluff = engine.players.map((p) => p.bath?.fluff ?? 0);
     const prevPackProgress = engine.players.map((p) => p.snowBackyard?.packProgress ?? 0);
@@ -1239,6 +1302,7 @@ export function profileReplays(
     for (let tick = 0; tick < replay.frames.length; tick++) {
       const frames = replay.frames[tick].map((c) => decodeControlFrame(c));
       engine.step(replay.dt, frames);
+      const revivers = reviversOf(engine);
 
       for (let i = 0; i < engine.players.length; i++) {
         const p = engine.players[i];
@@ -1247,7 +1311,19 @@ export function profileReplays(
         if (focusTeam && id !== focusTeam) continue;
         const acc = getAcc(id);
 
+        // Revives are counted per downed cat: extra teammates joining a lick are not new attempts
+        if (p.reviveCompleteCount > prevRevDone[i]) acc.revDone++;
+        else if (p.hp <= 0 && prevRevivers[i].length === 0 && revivers[i].length > 0) acc.revAttempt++;
+        else if (p.hp <= 0 && prevRevivers[i].length > 0 && revivers[i].length === 0) acc.revInt++;
+
+        if (p.isEating && mealStart[i] === null) mealStart[i] = p.energy;
+        if (!p.isEating && mealStart[i] !== null) {
+          if (p.energy - mealStart[i]! >= MEAL_MIN_ENERGY) acc.meals++;
+          mealStart[i] = null;
+        }
+
         if (p.hp > 0) {
+          if (isWellFed(p)) acc.wellFedTicks++;
           acc.aliveTicks++;
           if (p.z >= 35) acc.highTicks++;
           if (p.z >= 140) acc.canopyTicks++;
@@ -1257,15 +1333,6 @@ export function profileReplays(
           if (p.jumpPhase === 'airborne' && prevJump[i] !== 'airborne') acc.jumps++;
           if (p.springs < prevSprings[i] || p.megaShotCharges < prevMega[i]) acc.shotsFired++;
           if (p.kitchenItem !== null && !prevHeld[i]) acc.kitchenPicks++;
-
-          if (p.reviveCompleteCount > prevRevDone[i]) {
-            acc.revDone++;
-          } else if (prevRevTarget[i] === null && p.reviveTargetId !== null) {
-            acc.revAttempt++;
-          } else if (prevRevTarget[i] !== null && p.reviveTargetId === null) {
-            const target = engine.players[prevRevTarget[i]!];
-            if (target && target.hp <= 0) acc.revInt++;
-          }
 
           if (p.bath) {
             acc.bathAliveTicks++;
@@ -1296,12 +1363,13 @@ export function profileReplays(
         prevJump[i] = p.jumpPhase;
         prevSprings[i] = p.springs;
         prevMega[i] = p.megaShotCharges;
-        prevRevTarget[i] = p.reviveTargetId;
         prevRevDone[i] = p.reviveCompleteCount;
         prevHeld[i] = p.kitchenItem !== null;
         prevFluff[i] = p.bath?.fluff ?? 0;
         prevPackProgress[i] = p.snowBackyard?.packProgress ?? 0;
       }
+
+      prevRevivers = revivers;
 
       // Attribute seesaw high launches to nearest slammer's team
       for (let sIdx = 0; sIdx < engine.seesaws.length; sIdx++) {
@@ -1376,6 +1444,8 @@ export function profileReplays(
         revivesAttempted: a.revAttempt,
         revivesCompleted: a.revDone,
         revivesInterrupted: a.revInt,
+        mealsPerGame: round2(a.meals / g),
+        wellFedPct: pct(a.wellFedTicks, a.aliveTicks),
         avgSkillCastsPerGame: round2(a.ults / g),
         kitchenItemsPickedPerGame: round2(a.kitchenPicks / g),
         cansOpenedPerGame: round2(a.cansOpened / g),

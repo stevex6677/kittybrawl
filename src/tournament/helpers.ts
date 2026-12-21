@@ -52,6 +52,7 @@ export {
   WELL_FED_SPEED,
   FOOD_SKILL_PER_ENERGY,
   BREAK_SKILL_GAIN,
+  RULES_VERSION,
 } from '../engine';
 export {
   CARRY_SPEED,
