@@ -14,6 +14,7 @@
     "prebuild": "node scripts/build-audio-index.mjs",
     "tournament:match": "node scripts/tournament-match.mjs",
     "tournament:league": "node scripts/tournament-league.mjs",
+    "tournament:bench": "node scripts/tournament-bench.mjs",
     "tournament:list": "node scripts/tournament-match.mjs --list",
     "tournament:analyze": "node scripts/tournament-analyze.mjs",
     "tournament:lab": "node tournament/lab/cli.mjs",

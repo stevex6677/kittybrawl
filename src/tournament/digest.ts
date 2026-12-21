@@ -39,6 +39,51 @@ export interface DigestReport {
   recommendedGames: RecommendedGame[];
 }
 
+export interface MetricDelta {
+  before: number;
+  after: number;
+  delta: number;
+}
+
+export interface MapDiffRow {
+  mapId: string;
+  beforeGames: number;
+  afterGames: number;
+  beforeWins: number;
+  beforeLosses: number;
+  afterWins: number;
+  afterLosses: number;
+  winPct: MetricDelta;
+  avgHpPct: MetricDelta;
+  avgDurationSec: MetricDelta;
+  dmgDealt: MetricDelta;
+  dmgTaken: MetricDelta;
+  keyMechanics: Record<string, MetricDelta>;
+}
+
+export interface DigestDiffReport {
+  focusTeam: string;
+  beforeMatches: number;
+  afterMatches: number;
+  beforeReplays: number;
+  afterReplays: number;
+  overall: {
+    winPct: MetricDelta;
+    firstPickWinPct: MetricDelta;
+    secondPickWinPct: MetricDelta;
+    avgHpPct: MetricDelta;
+    avgDurationSec: MetricDelta;
+    avgDamageDealt: MetricDelta;
+    avgDamageTaken: MetricDelta;
+    faults: MetricDelta;
+  };
+  byMap: MapDiffRow[];
+  profileDeltas: Record<string, MetricDelta>;
+  resolvedFindings: DigestFinding[];
+  newFindings: DigestFinding[];
+  persistingFindings: DigestFinding[];
+}
+
 /**
  * Selects up to `limit` items evenly stratified across `mapId` (and evenly spaced within each map)
  * so capped replay profiling covers all maps and drafts fairly instead of only the first draft.
@@ -108,11 +153,12 @@ function averageOppProfile(
 export function buildDigestReport(
   matches: readonly AnalyzableMatch[],
   replays: readonly ReplayFile[],
-  focusTeam: string
+  focusTeam: string,
+  precomputedProfile?: ProfileReport
 ): DigestReport {
   const stats = computeStats(matches, focusTeam);
   const bp = computeBpAnalysis(matches, { team: focusTeam });
-  const profile = profileReplays(replays, { byMap: true });
+  const profile = precomputedProfile ?? profileReplays(replays, { byMap: true });
 
   const opponents = Object.keys(stats.byOpponent).sort(
     (a, b) => stats.byOpponent[b].games - stats.byOpponent[a].games
@@ -322,12 +368,46 @@ export function buildDigestReport(
         detail: `Review self-groom and ally-groom thresholds/safety windows so +50 HP packs aren't wasted.`,
       });
     }
-    if (meAll.revivesAttempted >= 20 && meAll.reviveSuccessPct < 20) {
+    if (meAll.revivesAttempted >= 12 && meAll.reviveSuccessPct < 20) {
+      const byHit = meAll.revivesInterruptedByHit;
+      const byMove = meAll.revivesCancelledByMove;
+      const cancelHint =
+        byMove > byHit
+          ? `Mostly self/move-cancelled (${byMove} move vs ${byHit} hit) — likely accidental auto-revive lockouts near downed allies!`
+          : `Mostly enemy-interrupted (${byHit} hit vs ${byMove} move) — widen enemy intercept/dash radius before committing.`;
       findings.push({
         severity: meAll.revivesAttempted / Math.max(1, meAll.games) > 1.5 ? 'high' : 'medium',
         area: 'teamplay',
-        title: `Low revive conversion: ${meAll.revivesCompleted}/${meAll.revivesAttempted} (${meAll.reviveSuccessPct}%, ${meAll.revivesInterrupted} interrupted)`,
-        detail: `Check accidental auto-revive lockouts near downed allies and enemy intercept radius before committing.`,
+        title: `Low revive conversion: ${meAll.revivesCompleted}/${meAll.revivesAttempted} (${meAll.reviveSuccessPct}%, hit=${byHit} / move=${byMove})`,
+        detail: cancelHint,
+      });
+    }
+    if (meAll.games >= 8 && meAll.ultDeniedDeathsTotal / meAll.games >= 0.65) {
+      const topDenied = Object.entries(meAll.deathsByBreed)
+        .filter(([, s]) => s.ultDenied > 0)
+        .sort((a, b) => b[1].ultDenied - a[1].ultDenied)
+        .slice(0, 3)
+        .map(([b, s]) => `${b}:${s.ultDenied}`)
+        .join(', ');
+      findings.push({
+        severity: 'medium',
+        area: 'ults',
+        title: `Frequent ult-denied deaths: ${meAll.ultDeniedDeathsTotal} deaths at >=85% skill meter (${(meAll.ultDeniedDeathsTotal / meAll.games).toFixed(2)}/g)`,
+        detail: `Top affected breeds: ${topDenied || '-'}. Cast ults earlier under pressure or protect high-meter carries.`,
+      });
+    }
+    if (meAll.games >= 8 && meAll.earlyKoBefore10sPerGame >= 0.45) {
+      const topEarly = Object.entries(meAll.deathsByBreed)
+        .filter(([, s]) => s.earlyDeaths > 0)
+        .sort((a, b) => b[1].earlyDeaths - a[1].earlyDeaths)
+        .slice(0, 3)
+        .map(([b, s]) => `${b}:${s.earlyDeaths}`)
+        .join(', ');
+      findings.push({
+        severity: 'medium',
+        area: 'survival',
+        title: `High early-death (<10s) rate: ${meAll.earlyKoBefore10sPerGame}/g (First-Blood rate ${meAll.firstBloodRatePct}%)`,
+        detail: `Early-KO victims: ${topEarly || '-'}. Check opening box routes, 1v2 overextension, and squishy carry spacing.`,
       });
     }
     const um = meAll.ultMetrics;
@@ -418,11 +498,179 @@ export function buildDigestReport(
     focusTeam,
     opponents,
     totalMatches: matches.length,
-    replaysAnalyzed: replays.length,
+    replaysAnalyzed: profile.replaysAnalyzed,
     stats,
     bp,
     profile,
     findings,
     recommendedGames,
+  };
+}
+
+function deltaOf(before: number, after: number, decimals: 1 | 2 = 1): MetricDelta {
+  const factor = decimals === 2 ? 100 : 10;
+  return {
+    before: Math.round(before * factor) / factor,
+    after: Math.round(after * factor) / factor,
+    delta: Math.round((after - before) * factor) / factor,
+  };
+}
+
+function findingKey(f: DigestFinding): string {
+  // Stable key by area + prefix before colon so slight numeric shifts match as "persisting"
+  const prefix = f.title.split(':')[0].trim().toLowerCase();
+  return `${f.area}::${prefix}`;
+}
+
+/**
+ * Compares two DigestReports (`before` vs `after`) for the same team, producing overall/map
+ * metric deltas plus resolved vs newly-introduced diagnostic findings.
+ */
+export function buildDigestDiff(
+  before: DigestReport,
+  after: DigestReport
+): DigestDiffReport {
+  const focusTeam = after.focusTeam;
+  const ovB = before.stats.overall;
+  const ovA = after.stats.overall;
+
+  const mapIds = [...new Set([...Object.keys(before.stats.byMap), ...Object.keys(after.stats.byMap)])];
+  const byMap: MapDiffRow[] = mapIds.map((mapId) => {
+    const sb = before.stats.byMap[mapId];
+    const sa = after.stats.byMap[mapId];
+    const pb = findProfile(before.profile.byMap?.[mapId], before.focusTeam);
+    const pa = findProfile(after.profile.byMap?.[mapId], after.focusTeam);
+    const keyMechanics: Record<string, MetricDelta> = {};
+    if (pb && pa) {
+      if (mapId === 'snow-backyard') {
+        keyMechanics.coldDmg = deltaOf(pb.avgDamageTakenEnv.cold, pa.avgDamageTakenEnv.cold);
+        keyMechanics.chilledPct = deltaOf(pb.snowBackyard.chilledTimePct, pa.snowBackyard.chilledTimePct);
+        keyMechanics.packedPerG = deltaOf(
+          pb.snowBackyard.snowballsPackedPerGame,
+          pa.snowBackyard.snowballsPackedPerGame,
+          2
+        );
+        keyMechanics.spreadPx = deltaOf(pb.avgTeamSpreadPx, pa.avgTeamSpreadPx);
+      } else if (mapId === 'courtyard') {
+        keyMechanics.pillowsPerG = deltaOf(pb.itemPickupsPerGame.pillow, pa.itemPickupsPerGame.pillow, 2);
+        keyMechanics.wallSplats = deltaOf(
+          pb.pillowWallSplatsInflictedPerGame,
+          pa.pillowWallSplatsInflictedPerGame,
+          2
+        );
+        keyMechanics.propsPerG = deltaOf(pb.propsBrokenPerGame, pa.propsBrokenPerGame, 2);
+      } else if (mapId === 'bedroom') {
+        keyMechanics.pillowsPerG = deltaOf(pb.itemPickupsPerGame.pillow, pa.itemPickupsPerGame.pillow, 2);
+        keyMechanics.propsPerG = deltaOf(pb.propsBrokenPerGame, pa.propsBrokenPerGame, 2);
+        keyMechanics.highGroundPct = deltaOf(pb.highGroundPct, pa.highGroundPct);
+      } else if (mapId === 'kitchen') {
+        const dB = pb.itemPickupsPerGame.plate + pb.itemPickupsPerGame.bowl;
+        const dA = pa.itemPickupsPerGame.plate + pa.itemPickupsPerGame.bowl;
+        keyMechanics.dishesPerG = deltaOf(dB, dA, 2);
+        keyMechanics.pansPerG = deltaOf(pb.itemPickupsPerGame.pan, pa.itemPickupsPerGame.pan, 2);
+      } else if (mapId === 'bathroom') {
+        keyMechanics.refillPct = deltaOf(pb.bathroom.refillTimePct, pa.bathroom.refillTimePct);
+        keyMechanics.powerShots = deltaOf(pb.bathroom.powerShotsPerGame, pa.bathroom.powerShotsPerGame, 2);
+        keyMechanics.wetDmg = deltaOf(pb.avgDamageTakenEnv.wet, pa.avgDamageTakenEnv.wet);
+      } else if (mapId === 'treehouse') {
+        keyMechanics.canopyReachPct = deltaOf(pb.treehouse.canopyReachPct, pa.treehouse.canopyReachPct);
+        keyMechanics.megaSpPerG = deltaOf(
+          pb.treehouse.canopyMegaSpringsPerGame,
+          pa.treehouse.canopyMegaSpringsPerGame,
+          2
+        );
+        keyMechanics.canEatSec = deltaOf(pb.canEatSecPerGame, pa.canEatSecPerGame, 2);
+      }
+    }
+
+    return {
+      mapId,
+      beforeGames: sb?.games ?? 0,
+      afterGames: sa?.games ?? 0,
+      beforeWins: sb?.wins ?? 0,
+      beforeLosses: sb?.losses ?? 0,
+      afterWins: sa?.wins ?? 0,
+      afterLosses: sa?.losses ?? 0,
+      winPct: deltaOf(sb?.winPct ?? 0, sa?.winPct ?? 0),
+      avgHpPct: deltaOf(sb?.avgHpPct ?? 0, sa?.avgHpPct ?? 0),
+      avgDurationSec: deltaOf(sb?.avgDurationSec ?? 0, sa?.avgDurationSec ?? 0),
+      dmgDealt: deltaOf(sb?.avgDamageDealt ?? 0, sa?.avgDamageDealt ?? 0),
+      dmgTaken: deltaOf(sb?.avgDamageTaken ?? 0, sa?.avgDamageTaken ?? 0),
+      keyMechanics,
+    };
+  });
+
+  const meB = findProfile(before.profile.teams, before.focusTeam);
+  const meA = findProfile(after.profile.teams, after.focusTeam);
+  const profileDeltas: Record<string, MetricDelta> = {};
+  if (meB && meA) {
+    profileDeltas.meleeHitRatePct = deltaOf(meB.meleeHitRatePct, meA.meleeHitRatePct);
+    profileDeltas.firstBloodRatePct = deltaOf(meB.firstBloodRatePct, meA.firstBloodRatePct);
+    profileDeltas.earlyKoPerGame = deltaOf(meB.earlyKoBefore10sPerGame, meA.earlyKoBefore10sPerGame, 2);
+    profileDeltas.ultDeniedPerGame = deltaOf(
+      meB.ultDeniedDeathsTotal / Math.max(1, meB.games),
+      meA.ultDeniedDeathsTotal / Math.max(1, meA.games),
+      2
+    );
+    profileDeltas.lowEnergyTimePct = deltaOf(meB.lowEnergyTimePct, meA.lowEnergyTimePct);
+    profileDeltas.wellFedPct = deltaOf(meB.wellFedPct, meA.wellFedPct);
+    profileDeltas.spreadPx = deltaOf(meB.avgTeamSpreadPx, meA.avgTeamSpreadPx);
+    profileDeltas.iso1v2Pct = deltaOf(meB.isolated1v2RatePct, meA.isolated1v2RatePct);
+    profileDeltas.reviveSuccessPct = deltaOf(meB.reviveSuccessPct, meA.reviveSuccessPct);
+    profileDeltas.revCancelPerGame = deltaOf(
+      meB.revivesCancelledByMove / Math.max(1, meB.games),
+      meA.revivesCancelledByMove / Math.max(1, meA.games),
+      2
+    );
+    profileDeltas.healExpiredPerGame = deltaOf(
+      meB.healPackExpiredTotal / Math.max(1, meB.games),
+      meA.healPackExpiredTotal / Math.max(1, meA.games),
+      2
+    );
+    profileDeltas.bunnyGrabRatePct = deltaOf(
+      meB.ultMetrics.bunnyGrabRatePct,
+      meA.ultMetrics.bunnyGrabRatePct
+    );
+    profileDeltas.laserCrashRatePct = deltaOf(
+      meB.ultMetrics.laserCrashRatePct,
+      meA.ultMetrics.laserCrashRatePct
+    );
+  }
+
+  const beforeKeys = new Map(before.findings.map((f) => [findingKey(f), f]));
+  const afterKeys = new Map(after.findings.map((f) => [findingKey(f), f]));
+  const resolvedFindings: DigestFinding[] = [];
+  const newFindings: DigestFinding[] = [];
+  const persistingFindings: DigestFinding[] = [];
+
+  for (const [k, f] of beforeKeys) {
+    if (!afterKeys.has(k)) resolvedFindings.push(f);
+  }
+  for (const [k, f] of afterKeys) {
+    if (beforeKeys.has(k)) persistingFindings.push(f);
+    else newFindings.push(f);
+  }
+
+  return {
+    focusTeam,
+    beforeMatches: before.totalMatches,
+    afterMatches: after.totalMatches,
+    beforeReplays: before.replaysAnalyzed,
+    afterReplays: after.replaysAnalyzed,
+    overall: {
+      winPct: deltaOf(ovB.winPct, ovA.winPct),
+      firstPickWinPct: deltaOf(before.stats.byPickOrder.first.winPct, after.stats.byPickOrder.first.winPct),
+      secondPickWinPct: deltaOf(before.stats.byPickOrder.second.winPct, after.stats.byPickOrder.second.winPct),
+      avgHpPct: deltaOf(ovB.avgHpPct, ovA.avgHpPct),
+      avgDurationSec: deltaOf(ovB.avgDurationSec, ovA.avgDurationSec),
+      avgDamageDealt: deltaOf(ovB.avgDamageDealt, ovA.avgDamageDealt),
+      avgDamageTaken: deltaOf(ovB.avgDamageTaken, ovA.avgDamageTaken),
+      faults: deltaOf(ovB.totalFaults, ovA.totalFaults),
+    },
+    byMap,
+    profileDeltas,
+    resolvedFindings,
+    newFindings,
+    persistingFindings,
   };
 }
