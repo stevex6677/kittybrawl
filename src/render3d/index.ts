@@ -429,6 +429,11 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       if (cat === 'failed') return 'failed';
       if (cat === 'loading' && state === 'ready') state = 'loading';
     }
+    const clones = this.shadowClones.prepareForEngine(engine);
+    if (clones.allocated) this.needsShaderPrewarm = true;
+    if (clones.state === 'failed') return 'failed';
+    if (clones.state === 'loading' && state === 'ready') state = 'loading';
+    if (state === 'loading') this.needsShaderPrewarm = true;
     return state;
   }
 
@@ -460,10 +465,11 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       for (const cat of this.cats) {
         cat.resetTransient();
       }
-      this.propsVfx.clearTransient();
+      this.propsVfx.clearTransient(false);
       this.hairballStorm.clearTransient(engine);
       this.scarePee.clearTransient(engine);
       this.shadowClones.clearTransient();
+      this.reviveAuras.clearTransient();
       this.overlay.clearTransient(engine);
       this.cameraRig.reset();
     }

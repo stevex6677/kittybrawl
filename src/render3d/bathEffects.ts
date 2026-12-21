@@ -244,6 +244,14 @@ export class BathEffects {
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
+  clearTransient() {
+    this.mesh.count = 0;
+    for (const s of this.sources) {
+      s.lastTime = 0;
+      s.phase = 0;
+    }
+  }
+
   dispose() {
     for (const { icon, ripple } of this.sources) {
       icon.removeFromParent();

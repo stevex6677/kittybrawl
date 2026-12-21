@@ -250,19 +250,25 @@ interface ReviveRig {
   pillarMesh: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
   motes: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>[];
   tetherBeads: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>[];
-  light: THREE.PointLight;
   smoothActive: number;
   smoothIdle: number;
   smoothProgress: number;
 }
 
+const MAX_REVIVE_LIGHTS = 3;
+
 export class ReviveAura3D {
   public readonly root = new THREE.Group();
   private readonly rigs: ReviveRig[] = [];
+  private readonly lightPool: THREE.PointLight[] = [];
   private readonly floorGeo: THREE.PlaneGeometry;
   private readonly pillarGeo: THREE.CylinderGeometry;
   private readonly moteGeo: THREE.SphereGeometry;
   private readonly disposables: Array<{ dispose: () => void }> = [];
+  private readonly colorMint = new THREE.Color('#4ade80');
+  private readonly colorGold = new THREE.Color('#fbbf24');
+  private readonly colorSun = new THREE.Color('#fffbeb');
+  private readonly workColor = new THREE.Color();
 
   constructor() {
     this.root.name = 'revive-auras';
@@ -276,6 +282,15 @@ export class ReviveAura3D {
 
     this.moteGeo = new THREE.SphereGeometry(1, 8, 6);
     this.disposables.push(this.floorGeo, this.pillarGeo, this.moteGeo);
+
+    // Fixed pool of always-visible PointLights directly on `this.root` (intensity=0 when idle)
+    // so starting/stopping a revive never changes Three.js's NUM_POINT_LIGHTS shader define
+    // and never triggers a multi-second full-scene shader recompilation hitch mid-match.
+    for (let i = 0; i < MAX_REVIVE_LIGHTS; i++) {
+      const light = new THREE.PointLight('#fde68a', 0, 210, 1.7);
+      this.root.add(light);
+      this.lightPool.push(light);
+    }
 
     for (let i = 0; i < MAX_PLAYERS; i++) {
       this.rigs.push(this.createRig());
@@ -332,11 +347,6 @@ export class ReviveAura3D {
       tetherBeads.push(b);
     }
 
-    const light = new THREE.PointLight('#fde68a', 0, 210, 1.7);
-    light.position.set(0, 32, 0);
-    light.visible = false;
-    container.add(light);
-
     this.root.add(container);
     return {
       container,
@@ -344,7 +354,6 @@ export class ReviveAura3D {
       pillarMesh,
       motes,
       tetherBeads,
-      light,
       smoothActive: 0,
       smoothIdle: 0,
       smoothProgress: 0,
@@ -355,12 +364,14 @@ export class ReviveAura3D {
     for (const rig of this.rigs) {
       rig.container.visible = false;
       rig.pillarMesh.visible = false;
-      rig.light.visible = false;
       rig.smoothActive = 0;
       rig.smoothIdle = 0;
       rig.smoothProgress = 0;
       for (const m of rig.motes) m.visible = false;
       for (const b of rig.tetherBeads) b.visible = false;
+    }
+    for (const pl of this.lightPool) {
+      pl.intensity = 0;
     }
   }
 
@@ -380,16 +391,21 @@ export class ReviveAura3D {
       }
     }
 
-    const colorMint = new THREE.Color('#4ade80');
-    const colorGold = new THREE.Color('#fbbf24');
-    const colorSun = new THREE.Color('#fffbeb');
-    const workColor = new THREE.Color();
+    const { colorMint, colorGold, colorSun, workColor } = this;
+    const activeLights: Array<{
+      x: number;
+      y: number;
+      z: number;
+      r: number;
+      g: number;
+      b: number;
+      intensity: number;
+    }> = [];
 
     for (let i = 0; i < MAX_PLAYERS; i++) {
       const rig = this.rigs[i];
       if (i >= count || !teamMode) {
         rig.container.visible = false;
-        rig.light.visible = false;
         for (const b of rig.tetherBeads) b.visible = false;
         continue;
       }
@@ -427,7 +443,6 @@ export class ReviveAura3D {
       rig.container.visible = showAny;
       if (!showAny) {
         rig.pillarMesh.visible = false;
-        rig.light.visible = false;
         for (const m of rig.motes) m.visible = false;
         for (const b of rig.tetherBeads) b.visible = false;
         continue;
@@ -504,15 +519,37 @@ export class ReviveAura3D {
         bead.material.opacity = env * 0.82 * rig.smoothActive;
       }
 
-      // Physical warm point light illuminating the licking cats
+      // Physical warm point light illuminating the licking cats (pooled on `this.root`)
       const lightStrength = Math.max(
         rig.smoothActive * (0.8 + prog * 2.4),
         completeFrac * 3.8
       );
-      rig.light.visible = lightStrength > 0.05;
-      if (rig.light.visible) {
-        rig.light.color.copy(completeFrac > 0.05 ? colorSun : workColor);
-        rig.light.intensity = lightStrength;
+      if (lightStrength > 0.05) {
+        const c = completeFrac > 0.05 ? colorSun : workColor;
+        activeLights.push({
+          x: p.pos.x,
+          y: floorY + 32,
+          z: p.pos.y,
+          r: c.r,
+          g: c.g,
+          b: c.b,
+          intensity: lightStrength,
+        });
+      }
+    }
+
+    if (activeLights.length > MAX_REVIVE_LIGHTS) {
+      activeLights.sort((a, b) => b.intensity - a.intensity);
+    }
+    for (let i = 0; i < MAX_REVIVE_LIGHTS; i++) {
+      const pl = this.lightPool[i];
+      const src = activeLights[i];
+      if (src) {
+        pl.position.set(src.x, src.y, src.z);
+        pl.color.setRGB(src.r, src.g, src.b);
+        pl.intensity = src.intensity;
+      } else {
+        pl.intensity = 0;
       }
     }
   }
