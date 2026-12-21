@@ -642,8 +642,12 @@ const ALLY_GROOM_HALF_ANGLE = (65 * Math.PI) / 180;
 const ALLY_GROOM_MAX_Z_DIFF = 38;
 /** Seconds of uninterrupted licking required to revive a downed teammate in 2v2 (team size <= 2) */
 export const REVIVE_DURATION_2V2 = 4;
-/** Seconds of uninterrupted licking required to revive a downed teammate in 3v3+ (team size >= 3) */
-export const REVIVE_DURATION_LARGE = 6;
+/** Seconds of licking required to revive a downed teammate in 3v3+ (team size >= 3) */
+export const REVIVE_DURATION_LARGE = 3.5;
+/** Each extra teammate licking the same downed cat adds this much revive speed */
+const REVIVE_HELPER_RATE = 0.6;
+/** Revive progress nobody is working on drains away over this many seconds */
+const REVIVE_DECAY_SECONDS = 6;
 /** Max center-to-center distance (px) to auto-start licking a downed teammate */
 export const REVIVE_TRIGGER_RANGE = 82;
 /** Slightly wider break distance (px) while already reviving a downed teammate */
@@ -663,6 +667,16 @@ const REVIVE_INTERRUPT_COOLDOWN = 0.85;
 const REVIVE_CANCEL_COOLDOWN = 0.45;
 /** HP & Energy fraction restored upon completing a teammate revive */
 export const REVIVE_RESTORE_FRAC = 0.5;
+
+/** Cats start each round a little peckish, so a bite of the nearby treat sticks is worth it */
+const START_ENERGY_FRAC = 0.85;
+/** At or above this Energy fraction a cat is Well-Fed and runs WELL_FED_SPEED times faster */
+export const WELL_FED_FRAC = 0.9;
+export const WELL_FED_SPEED = 1.1;
+/** Skill meter gained per unit of Energy eaten */
+export const FOOD_SKILL_PER_ENERGY = 0.4;
+/** Skill meter gained for breaking a mystery box or knocking a prop off furniture */
+export const BREAK_SKILL_GAIN = 25;
 
 /** Per-cast scheduler for Milky's Hairball Storm */
 interface HairballStormState {
@@ -965,7 +979,7 @@ export class GameEngine {
       facingAngle: spawnFacing,
       hp: stats.maxHp,
       maxHp: stats.maxHp,
-      energy: stats.maxEnergy,
+      energy: stats.maxEnergy * START_ENERGY_FRAC,
       maxEnergy: stats.maxEnergy,
       wins,
       isEating: false,
@@ -1767,8 +1781,12 @@ export class GameEngine {
       this.arena.waterpark?.whirlpool ? 3 : this.furnitureSurfaces.length > 0 ? 1 : 2,
       maxBoxesCap
     );
-    for (let i = 0; i < initialBoxCount; i++) {
-      this.trySpawnBreakableBox();
+    if (this.arena.waterpark || initialBoxCount === 0) {
+      for (let i = 0; i < initialBoxCount; i++) {
+        this.trySpawnBreakableBox();
+      }
+    } else {
+      this.spawnOpeningBoxes();
     }
     if (this.furnitureSurfaces.length > 0 && !this.arena.waterpark) {
       const initialPropCount = Math.min(2, this.config.maxPushableProps);
@@ -3201,10 +3219,10 @@ export class GameEngine {
         const reviver = this.players[p.revivedById];
         if (!reviver || reviver.hp <= 0 || reviver.reviveTargetId !== p.id || this.winnerId !== null) {
           p.revivedById = null;
-          p.reviveProgress = 0;
+          p.reviveProgress = this.abandonedReviveProgress(p.reviveProgress, dt);
         }
       } else if (p.reviveProgress > 0) {
-        p.reviveProgress = 0;
+        p.reviveProgress = this.abandonedReviveProgress(p.reviveProgress, dt);
       }
       if (this.arena.waterpark && p.waterpark?.fellInWater) {
         this.advanceWaterParkKoFall(p, dt);
@@ -3495,6 +3513,7 @@ export class GameEngine {
     const slowScale =
       (p.kitchenItem ? (p.kitchenItem.kind === 'pillow' ? PILLOW_CARRY_SPEED : p.kitchenItem.kind === 'can' ? 0.8 : CARRY_SPEED) : 1) *
       (p.tunnelBoostTimer > 0 ? 1.36 : 1) *
+      (this.isWellFed(p) ? WELL_FED_SPEED : 1) *
       (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
       (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
       (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
@@ -5644,9 +5663,10 @@ export class GameEngine {
     const hadProgress = Boolean(ally && ally.reviveProgress > 0.01);
     if (ally) {
       if (ally.revivedById === reviver.id) {
-        ally.revivedById = null;
+        // Another teammate licking the same cat takes over the revive
+        const helper = this.players.find((o) => o.id !== reviver.id && o.hp > 0 && o.reviveTargetId === ally.id);
+        ally.revivedById = helper ? helper.id : null;
       }
-      ally.reviveProgress = 0;
       if (attacked && hadProgress) {
         ally.reviveInterruptFlashTimer = 0.65;
         ally.reviveInterruptCount += 1;
@@ -5678,10 +5698,6 @@ export class GameEngine {
     if (ally.id === reviver.id || this.areEnemies(reviver, ally)) return false;
     if (ally.hp > 0) return false;
     if (ally.waterpark?.fellInWater) return false;
-    if (ally.revivedById !== null && ally.revivedById !== reviver.id) {
-      const other = this.players[ally.revivedById];
-      if (other && other.hp > 0 && other.reviveTargetId === ally.id) return false;
-    }
     if (Math.abs(ally.z - reviver.z) > REVIVE_MAX_Z_DIFF) return false;
     const d = Math.hypot(ally.pos.x - reviver.pos.x, ally.pos.y - reviver.pos.y);
     if (d > maxRange) return false;
@@ -5693,6 +5709,17 @@ export class GameEngine {
       return false;
     }
     return true;
+  }
+
+  /** Living teammate currently leading the revive of `ally`, if any. */
+  private leadReviverOf(ally: PlayerState): PlayerState | null {
+    const lead = ally.revivedById !== null ? this.players[ally.revivedById] : null;
+    return lead && lead.hp > 0 && lead.reviveTargetId === ally.id ? lead : null;
+  }
+
+  /** Revive progress left on a downed cat nobody is licking drains away instead of resetting. */
+  private abandonedReviveProgress(progress: number, dt: number): number {
+    return this.winnerId === null ? Math.max(0, progress - dt / REVIVE_DECAY_SECONDS) : 0;
   }
 
   /** Finds the closest revivable downed teammate within `REVIVE_TRIGGER_RANGE`. */
@@ -5713,7 +5740,7 @@ export class GameEngine {
     return best;
   }
 
-  /** Returns the revive channel duration (s): 6s for 2v2 (team size <= 2), 8s for 3v3+ (team size >= 3). */
+  /** Solo revive channel duration (s) for 2v2 (team size <= 2) or 3v3+ (team size >= 3). */
   public reviveDurationFor(ally: PlayerState): number {
     if (ally.team === null) return REVIVE_DURATION_2V2;
     let teamSize = 0;
@@ -5762,10 +5789,13 @@ export class GameEngine {
     ally.laserHookedBy = null;
     ally.bunnyGrabbedBy = null;
 
-    reviver.reviveTargetId = null;
-    reviver.reviveGraceTimer = 0;
-    reviver.reviveSoundTimer = 0;
-    reviver.reviveParticleTimer = 0;
+    for (const helper of this.players) {
+      if (helper.id !== reviver.id && helper.reviveTargetId !== ally.id) continue;
+      helper.reviveTargetId = null;
+      helper.reviveGraceTimer = 0;
+      helper.reviveSoundTimer = 0;
+      helper.reviveParticleTimer = 0;
+    }
 
     this.sounds.onReviveComplete?.(this.soundAt(ally.pos, ally));
     this.spawnBurstParticles(ally.pos, '#fde047', 16, 210, ally.z + 18);
@@ -5878,7 +5908,7 @@ export class GameEngine {
 
       // Begin automatic teammate revival!
       p.reviveTargetId = ally.id;
-      ally.revivedById = p.id;
+      if (!this.leadReviverOf(ally)) ally.revivedById = p.id;
       ally.reviveProgress = Math.max(0, ally.reviveProgress);
       p.reviveGraceTimer = REVIVE_ENTRY_GRACE;
       p.revivePhase = 0;
@@ -5909,10 +5939,11 @@ export class GameEngine {
     }
     this.settleToLick(p, ally, SLEEPER_LICK_DIST, dt);
 
-    // Advance revive progress (6s in 2v2, 8s in 3v3+) & cozy licking cadence (~2.7 licks/sec)
-    const reviveDuration = this.reviveDurationFor(ally);
-    ally.revivedById = p.id;
-    ally.reviveProgress = Math.min(1, ally.reviveProgress + dt / reviveDuration);
+    // Advance revive progress & cozy licking cadence (~2.7 licks/sec); helpers add REVIVE_HELPER_RATE each
+    const lead = this.leadReviverOf(ally);
+    if (!lead) ally.revivedById = p.id;
+    const rate = lead && lead.id !== p.id ? REVIVE_HELPER_RATE : 1;
+    ally.reviveProgress = Math.min(1, ally.reviveProgress + (dt / this.reviveDurationFor(ally)) * rate);
     p.revivePhase += dt * 2.7;
 
     // Rhythmic soothing lick + ascending harmonic chime audio cue
@@ -5976,6 +6007,31 @@ export class GameEngine {
     }
 
     return true;
+  }
+
+  /** Well-Fed cats (Energy at or above WELL_FED_FRAC) run faster. */
+  private isWellFed(p: PlayerState): boolean {
+    return p.energy >= p.maxEnergy * WELL_FED_FRAC;
+  }
+
+  /** Restores Energy from food, which also charges the skill meter; topping up past Well-Fed shows a notice. */
+  private eatEnergy(p: PlayerState, amount: number): void {
+    const wasFed = this.isWellFed(p);
+    const before = p.energy;
+    p.energy = Math.min(p.maxEnergy, p.energy + amount);
+    this.addSkillMeter(p, (p.energy - before) * FOOD_SKILL_PER_ENERGY);
+    if (wasFed || !this.isWellFed(p)) return;
+    this.spawnBurstParticles(p.pos, '#ffd166', 14, 210, p.z + 18);
+    this.foodNoticeEvents.push({
+      id: this.nextEntityId++,
+      playerId: p.id,
+      pos: { x: p.pos.x, y: p.pos.y },
+      z: p.z,
+      text: 'WELL FED!',
+      kind: 'finished',
+      timer: 0,
+      duration: 1.0,
+    });
   }
 
   /**
@@ -6045,7 +6101,7 @@ export class GameEngine {
         openCan.foodAmount = Math.max(0, openCan.foodAmount - frac);
         openCan.age = Math.max(0, openCan.age - dt * 0.6); // stays fresh while being eaten
         if (needsEnergy) {
-          p.energy = Math.min(p.maxEnergy, p.energy + frac * totalEnergy);
+          this.eatEnergy(p, frac * totalEnergy);
         }
         if (needsHp) {
           p.hp = Math.min(p.maxHp, p.hp + frac * totalHp);
@@ -6266,7 +6322,7 @@ export class GameEngine {
       this.feeder.activeEaters += 1;
 
       const consumed = Math.min(desiredGain, roomLeft, this.feeder.amount);
-      p.energy = Math.min(p.maxEnergy, p.energy + consumed);
+      this.eatEnergy(p, consumed);
       this.feeder.amount = Math.max(0, this.feeder.amount - consumed);
 
       // Rhythmic dry kibble crunch sound effect
@@ -6328,7 +6384,7 @@ export class GameEngine {
 
     // Exact 1:1 mapping: every 1 unit of food eaten from the stick restores 1 unit of Energy
     const consumed = Math.min(desiredGain, roomLeft, treat.amount);
-    p.energy = Math.min(p.maxEnergy, p.energy + consumed);
+    this.eatEnergy(p, consumed);
     treat.amount = Math.max(0, treat.amount - consumed);
 
     // Rhythmic wet licking sound effect
@@ -12175,6 +12231,78 @@ export class GameEngine {
     return box;
   }
 
+  /**
+   * Fair opening layout: a mirrored pair on one flank (one box each side of the room) plus a
+   * contested box on the center line, up on low central furniture when there is some.
+   */
+  private spawnOpeningBoxes(): void {
+    const { width, height } = this.arena;
+    const cx = width / 2;
+    const add = (pos: Vec2, z?: number) => {
+      this.boxes.push({
+        id: this.nextEntityId++,
+        pos,
+        z,
+        radius: BOX_RADIUS,
+        angle: (this.rand() - 0.5) * 0.55,
+        spawnAnimTimer: 0.3,
+        pulsePhase: this.rand() * Math.PI * 2,
+      });
+    };
+
+    const raised = this.furnitureSurfaces.filter(
+      (s) => Math.abs(s.obs.x + s.obs.w / 2 - cx) < 30 && s.surfaceHeight <= 60
+    );
+    const surf = raised[Math.floor(this.rand() * raised.length)];
+    // Middle of the furniture first, then beside whatever is already lying there
+    const spot = surf
+      ? [0, -70, 70, -110, 110]
+          .map((dx) => ({ x: cx + dx, y: surf.obs.y + surf.obs.h / 2 }))
+          .find((pos) => this.kitchenItems.every((k) => Math.hypot(k.home.x - pos.x, k.home.y - pos.y) > 44))
+      : undefined;
+    if (surf && spot) {
+      add(spot, surf.surfaceHeight);
+    } else {
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const pos = { x: cx, y: 82 + this.rand() * (height - 164) };
+        if (!this.isOpenBoxSpot(pos)) continue;
+        add(pos);
+        break;
+      }
+    }
+
+    const topLane = this.rand() < 0.5;
+    for (let attempt = 0; attempt < 90; attempt++) {
+      // Prefer the chosen flank lane, then anywhere
+      const y =
+        attempt < 60
+          ? topLane
+            ? 82 + this.rand() * (height * 0.36 - 82)
+            : height * 0.66 + this.rand() * (height * 0.34 - 82)
+          : 82 + this.rand() * (height - 164);
+      const left = { x: width * (0.16 + this.rand() * 0.22), y };
+      const right = { x: width - left.x, y };
+      if (!this.isOpenBoxSpot(left) || !this.isOpenBoxSpot(right)) continue;
+      add(left);
+      add(right);
+      break;
+    }
+  }
+
+  /** Whether a mystery box fits on the open floor here, clear of furniture, cats, hazards and other items. */
+  private isOpenBoxSpot(pos: Vec2): boolean {
+    const near = (other: Vec2, min: number) => Math.hypot(other.x - pos.x, other.y - pos.y) < min;
+    return !(
+      outsideArena(this.arena, pos, 36) ||
+      this.arena.obstacles.some((obs) => circleIntersectsRect(pos, BOX_RADIUS + 26, obs)) ||
+      this.players.some((p) => near(p.pos, 170)) ||
+      this.bombs.some((b) => near(b.pos, BOMB_RADIUS + BOX_RADIUS + 30)) ||
+      this.treats.some((t) => near(t.pos, TREAT_RADIUS + BOX_RADIUS + 30)) ||
+      this.boxes.some((b) => near(b.pos, 125)) ||
+      this.isNearFeeder(pos, BOX_RADIUS + 46)
+    );
+  }
+
   private trySpawnBreakableBox(): BreakableBoxEntity | null {
     const pad = 82;
     // Bathroom: the walk-in shower (NW / Red side) and the NE vanity-to-toilet nook (Blue side)
@@ -12362,6 +12490,8 @@ export class GameEngine {
       this.spawnBurstParticles(box.pos, '#ffd166', 10, 180, zPos + 2);
       this.spawnBurstParticles(box.pos, '#c77dff', 8, 160, zPos + 2);
     }
+
+    if (attacker && attacker.hp > 0) this.addSkillMeter(attacker, BREAK_SKILL_GAIN);
 
     let grantedBuff: CatBuffKind | null = null;
     if (tier >= 2 && attacker && attacker.hp > 0) {
@@ -12616,6 +12746,10 @@ export class GameEngine {
           (p) => Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 58
         );
         if (nearProp) continue;
+        const nearRaisedBox = this.boxes.some(
+          (b) => b.z !== undefined && Math.hypot(b.pos.x - candidate.x, b.pos.y - candidate.y) < 64
+        );
+        if (nearRaisedBox) continue;
 
         const nearPlayer = this.players.some(
           (p) =>
@@ -12769,6 +12903,7 @@ export class GameEngine {
     }
 
     const pusher = prop.lastSwattedBy !== null ? this.players[prop.lastSwattedBy] : undefined;
+    if (pusher && pusher.hp > 0) this.addSkillMeter(pusher, BREAK_SKILL_GAIN);
     const grantedBuff = this.tryGrantPropBuff(pusher);
 
     this.propBreakEvents.push({

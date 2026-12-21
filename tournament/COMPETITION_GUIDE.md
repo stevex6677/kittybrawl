@@ -89,7 +89,7 @@ export default function createAgent(): TeamAgent {
 - **官方只读工具库**（直接从 `../../../src/tournament` 导入）：
   - 寻路与几何：`findArenaPath`、`getNavGrid`、`hasClearCombatLOS`（近战/视线）、`hasClearProjectileLOS`（弹簧家具掩体视线）、`hasClearWalkLine`、`shouldJumpAlongDirection`、`outsideArena`、`boundaryReturnPoint`、`clampToArena`、`getJumpableSurfaceAt`、`getElevationRangeMult`、`getElevationDamageMult`、`getSpringUphillDamageMult`、`evalTunnelPos`、`evalTunnelZ`
   - 地图与环境工具：`BATH`、`inRefillRange`、`inDryerRange`、`SNOW_BACKYARD`、`isOnSnowBackyardDeck`、`isNearSnowGrill`、`isSnowFloorAt`、`TREEHOUSE`
-  - 数值与技能常量：`BREED_STATS`、`getBreedStats`、`BREED_SKILLS`、`SKILL_METER_MAX`、各猫大招参数常量、`SPRING_START_COUNT`、`SPRING_MAX_CARRY`、`REVIVE_DURATION_LARGE`、道具与罐头常量（`PAN_DAMAGE`、`DISH_DAMAGE_MULT`、`PILLOW_THROW_KNOCKBACK`、`CAN_MAX_HP_HEAL`、`CAN_EAT_ENERGY` 等）
+  - 数值与技能常量：`BREED_STATS`、`getBreedStats`、`BREED_SKILLS`、`SKILL_METER_MAX`、各猫大招参数常量、`SPRING_START_COUNT`、`SPRING_MAX_CARRY`、`REVIVE_DURATION_LARGE`、吃饱加速与充能常量（`WELL_FED_FRAC`、`WELL_FED_SPEED`、`FOOD_SKILL_PER_ENERGY`、`BREAK_SKILL_GAIN`）、道具与罐头常量（`PAN_DAMAGE`、`DISH_DAMAGE_MULT`、`PILLOW_THROW_KNOCKBACK`、`CAN_MAX_HP_HEAL`、`CAN_EAT_ENERGY` 等）
 
 ---
 
