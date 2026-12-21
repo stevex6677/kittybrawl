@@ -396,7 +396,10 @@ export function getFurnitureSurfaces(arena: ArenaMap): FurnitureSurfaceInfo[] {
       const midY = obs.y + obs.h * 0.5;
       const blockedAt = (pt: Vec2) =>
         arena.obstacles.some(
-          (other) => !other.jumpable && circleIntersectsRect(pt, 14, other)
+          (other) =>
+            other !== obs &&
+            (!other.jumpable || (obs.prop === 'cat-loft-top' && other.prop === 'cat-loft-step')) &&
+            circleIntersectsRect(pt, 14, other)
         );
       if (blockedAt({ x: midX, y: obs.y - probeDist })) openNorth = false;
       if (blockedAt({ x: midX, y: obs.y + obs.h + probeDist })) openSouth = false;

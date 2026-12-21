@@ -2146,9 +2146,9 @@ export class PlushCat3D {
     // Hissteria: the caster's hiss clock, and the victims' daze while their controls are reversed
     const hissT = alive && p.skillActive === 'hissteria' ? p.skillTimer : -1;
     const hb = hissBeats(hissT);
-    // (also: seeing stars after a laser crash, and looking around for the vanished dot)
+    // (also: seeing stars after a laser crash or falling-prop bonk, and looking around for the vanished dot)
     const rawConfused =
-      alive && (p.reversedTimer > 0 || p.laserDazeTimer > 0 || p.laserLostTimer > 0) ? 1 : 0;
+      alive && (p.reversedTimer > 0 || p.laserDazeTimer > 0 || p.stunTimer > 0 || p.laserLostTimer > 0) ? 1 : 0;
     this.confusedSmooth += (rawConfused - this.confusedSmooth) * (1 - Math.exp(-animSimDt * 5));
     const confused = alive ? clamp01(this.confusedSmooth) : 0;
 

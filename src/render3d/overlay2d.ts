@@ -466,8 +466,8 @@ export class Overlay2DHud {
       if (p.hp <= 0) continue;
       const sit = sitAmounts ? sitAmounts[p.id] : 0;
 
-      // Dazed after a wall crash: stars circling the head (even after waking from the trance)
-      if (p.laserDazeTimer > 0) {
+      // Dazed/stunned after a wall crash or falling prop bonk: stars circling the head
+      if (p.laserDazeTimer > 0 || p.stunTimer > 0) {
         const headY = p.z + 40 * BREEDS[p.breed].scale + 6 * sit;
         ctx.save();
         ctx.textAlign = 'center';
@@ -1126,9 +1126,21 @@ export class Overlay2DHud {
       this.seenPropBreaks.add(ev);
       if (ev.kind === 'box') this.hasBrokenBoxOnce = true;
       else this.hasPushedPropOnce = true;
-      this.shake = Math.max(this.shake, ev.kind === 'box' ? 3.2 : 4.2);
+      this.shake = Math.max(this.shake, ev.kind === 'box' ? 3.2 : (ev.hitCount ?? 0) > 0 ? 6.0 : 4.2);
 
-      if (!ev.grantedBuff) {
+      if ((ev.hitCount ?? 0) > 0) {
+        this.pushComicText({
+          worldX: ev.pos.x,
+          worldY: ev.z + 52,
+          worldZ: ev.pos.y,
+          vx: 0,
+          text: 'BONK! STUN!',
+          color: '#ffe066',
+          max: 0.9,
+          highPriority: true,
+          offsetSide: false,
+        });
+      } else if (!ev.grantedBuff) {
         const quips = ev.kind === 'box' ? UNLUCKY_BOX_QUIPS : UNLUCKY_PROP_QUIPS;
         const text = quips[ev.id % quips.length];
         this.pushComicText({

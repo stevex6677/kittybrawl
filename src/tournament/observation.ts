@@ -41,6 +41,7 @@ function serializeCat(p: PlayerState, overrideId?: number, mirrorOwner?: PlayerS
     meleePhaseTimer: p.meleePhaseTimer,
     meleeCooldownTimer: p.meleeCooldownTimer,
     hitstunTimer: p.hitstunTimer,
+    stunTimer: p.stunTimer,
     knockbackLockTimer: p.knockbackLockTimer,
     dartCooldownTimer: p.dartCooldownTimer,
     springHoldTime: p.springHoldTime,

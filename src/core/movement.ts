@@ -182,13 +182,25 @@ export function updatePlayer(
     if (!stillPinned || p.hp <= 0) p.bunnyGrabbedBy = null;
   }
   const grabbed = p.bunnyGrabbedBy !== null;
-  let frame = grabbed
-    ? NEUTRAL_FRAME
-    : chaseFrame
-      ? chaseFrame
-      : p.reversedTimer > 0 && p.hp > 0
-        ? reverseControls(rawFrame)
-        : rawFrame;
+  const stunned = p.stunTimer > 0 && p.hp > 0;
+  if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
+  if (stunned) {
+    p.dashTimer = 0;
+    p.skillChargeTimer = 0;
+    p.skillPending = false;
+    if (p.meleePhase === 'windup') {
+      p.meleePhase = 'idle';
+      p.meleePhaseTimer = 0;
+    }
+  }
+  let frame =
+    grabbed || stunned
+      ? NEUTRAL_FRAME
+      : chaseFrame
+        ? chaseFrame
+        : p.reversedTimer > 0 && p.hp > 0
+          ? reverseControls(rawFrame)
+          : rawFrame;
   p.skillCastAge = Math.min(99, p.skillCastAge + dt);
 
   // Cooldowns & timers
@@ -392,12 +404,13 @@ export function updatePlayer(
   let isHealing = false;
   let isReviving = false;
   let eatingTarget: ReturnType<CoreContext['resolvePlayerEating']> = null;
-  if (casting || grabbed || (meleeRecovering && !canEatFromObjectRecover)) {
+  if (casting || grabbed || stunned || (meleeRecovering && !canEatFromObjectRecover)) {
     ctx.stopHealing(p);
-    if (p.reviveTargetId !== null) ctx.interruptRevive(p, grabbed);
+    if (p.reviveTargetId !== null) ctx.interruptRevive(p, grabbed || stunned);
     p.isEating = false;
     p.eatingTreatId = null;
     p.eatingFeeder = false;
+    p.eatingCan = false;
   } else if (canEatFromObjectRecover) {
     ctx.stopHealing(p);
     if (p.reviveTargetId !== null) ctx.interruptRevive(p, false);
@@ -424,6 +437,7 @@ export function updatePlayer(
     isReviving ||
     casting ||
     grabbed ||
+    stunned ||
     p.meleePhase === 'recover' ||
     p.kitchenItem?.state === 'windup';
   // Linear Energy drain over time when alive and not actively eating
@@ -546,7 +560,9 @@ export function updatePlayer(
           obs.jumpable &&
           obs.surfaceHeight !== undefined &&
           (obs.trampolineOnly ||
-            ((ctx.arena.id === 'playground' || ctx.arena.id === 'treehouse') &&
+            ((ctx.arena.id === 'playground' ||
+              ctx.arena.id === 'treehouse' ||
+              ctx.arena.id === 'courtyard') &&
               obs.surfaceHeight - p.z > 68)) &&
           onFootprint(probe, obs, 6)
       );
@@ -807,7 +823,7 @@ export function updatePlayer(
   }
   const throwLocked = !emptySpringHold && ctx.throwMoveLocked(p, frame, dt);
   const groundMotionLocked =
-    p.jumpPhase !== 'airborne' && (meleeRecovering || p.knockbackLockTimer > 0);
+    p.jumpPhase !== 'airborne' && (meleeRecovering || p.knockbackLockTimer > 0 || stunned);
   if (casting || grabbed) {
     const finishLeap =
       !grabbed && p.skillActive === 'scratcher-rampage' && p.jumpPhase === 'airborne';
@@ -1315,7 +1331,9 @@ export function computeCatJumpTarget(
           !obs.trampolineOnly &&
           obs !== currentObs &&
           obs.surfaceHeight !== undefined &&
-          ((ctx.arena.id !== 'playground' && ctx.arena.id !== 'treehouse') ||
+          ((ctx.arena.id !== 'playground' &&
+            ctx.arena.id !== 'treehouse' &&
+            ctx.arena.id !== 'courtyard') ||
             obs.surfaceHeight - p.z <= 68) &&
           onFootprint(probe, obs)
       );

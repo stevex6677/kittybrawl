@@ -882,18 +882,21 @@ export class PresentationController implements CoreEventSink {
         if (ev.sound) this.sounds.onFeederCrunch?.(this.soundAt(ev.pos, ev.player));
         if (ev.particle) {
           const crumbColors = ['#c9883a', '#9c5d26', '#e6b15c', '#fff3b0'];
+          const healSparkle = Boolean(ev.needsHp) && this.visualRand() < 0.45;
           this.particles.push({
             pos: {
               x: ev.pos.x + (this.visualRand() - 0.5) * 14,
               y: ev.pos.y + (this.visualRand() - 0.5) * 14,
             },
-            z: 8,
+            z: healSparkle ? 12 : 8,
             vel: {
               x: (this.visualRand() - 0.5) * 56,
               y: (this.visualRand() - 0.5) * 56,
             },
             radius: 2.3 + this.visualRand() * 1.6,
-            color: crumbColors[Math.floor(this.visualRand() * crumbColors.length)],
+            color: healSparkle
+              ? '#6ee7b7'
+              : crumbColors[Math.floor(this.visualRand() * crumbColors.length)],
             alpha: 0.85,
             timer: 0,
             duration: 0.26 + this.visualRand() * 0.14,
@@ -1101,6 +1104,10 @@ export class PresentationController implements CoreEventSink {
           this.spawnBurstParticles(ev.pos, '#fff3e2', 14, 220, 6);
           this.spawnBurstParticles(ev.pos, '#7a4b2a', 10, 180, 8);
         }
+        if ((ev.hitCount ?? 0) > 0) {
+          this.spawnBurstParticles(ev.pos, '#ffe066', 14, 240, 14);
+          this.spawnBurstParticles(ev.pos, '#ffffff', 10, 190, 12);
+        }
         this.propBreakEvents.push({
           id: this.nextFxId++,
           kind: ev.kind,
@@ -1109,6 +1116,7 @@ export class PresentationController implements CoreEventSink {
           droppedTome: ev.grantedBuff !== null,
           grantedBuff: ev.grantedBuff,
           playerId: ev.pusherId,
+          hitCount: ev.hitCount,
           timer: 0,
           duration: 0.55,
         });
