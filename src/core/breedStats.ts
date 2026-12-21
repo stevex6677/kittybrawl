@@ -122,13 +122,13 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     speedMult: 295 / 260,
   },
   // Yolo — Sleek velvet black cat · high-speed, high-damage shadow assassin, fragile HP/energy
-  // Defaults: HP 114, Energy 106, Melee 28, Spring 17, Speed 286
+  // Defaults: HP 110, Energy 106, Melee 26, Spring 17, Speed 286
   yolo: {
     badgeIcon: '🗡',
     archetype: 'Assassin',
-    hpMult: 114 / 120,
+    hpMult: 110 / 120,
     energyMult: 1.06,
-    meleeMult: 28 / 22,
+    meleeMult: 26 / 22,
     springMult: 17 / 15,
     speedMult: 286 / 260,
   },
