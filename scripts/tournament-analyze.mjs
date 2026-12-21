@@ -1,54 +1,83 @@
 // Agent-Friendly 3v3 AI Tournament Match & Replay Analyzer
 //
-// Usage:
-//   npm run tournament:analyze -- <command> [target] [options]
-//
 // Commands:
-//   digest             One-command post-match report (stats + BP + per-map mechanics + anomalies + game picks)
+//   digest             One-command post-match report (stats + BP + per-map mechanics + mortality + anomalies + game picks)
+//   diff               Side-by-side A/B comparison of two result bundles (--before <dirA> --after <dirB> --team <id>)
 //   games              Filter & list matches (with game indices, replay filenames & box-score stats)
 //   stats              Macro win rates & metrics by map (with 1st/2nd pick split), side, pick order, opponent
-//   bp                 Draft analysis (true availability pick%, 1st-pick win%, comps, --drafts table)
-//   profile            Batch re-simulate replays with full CoreEvent telemetry (supports --by-map & --all)
-//   timeline [replay]  Re-simulate one replay into a timestamped tactical event timeline (or use --game <N>)
-//   inspect [replay]   Re-simulate one replay and dump per-cat snapshots in [from, to] (or use --game <N>)
-//
-// Global / Filter Options:
-//   --source <path>      League bundle dir, league JSON, replay JSON, or replay dir (default: latest league)
-//   --replays-dir <dir>  Optional explicit replay dir (auto-resolved from --source bundle when omitted!)
-//   --team <id>          Focus agent ID (or filter to matches played by this agent)
-//   --vs <id>            Filter to head-to-head matches against this opponent
-//   --map <a,b>          Filter by map ID (comma-separated supported)
-//   --winner <id|draw>   Filter by winner agent ID or "draw"
-//   --result <w|l|d>     Filter relative to --team: win | loss | draw
-//   --reason <r>         Filter by match end reason: ko | timeout | draw | forfeit
-//   --side <red|blue>    Filter by side played by --team
-//   --pick <first|second>Filter by draft pick order of --team
-//   --breed <bId>        Filter to matches where --team (or any team) drafted this breed
-//   --enemy-breed <bId>  Filter to matches where opponent of --team drafted this breed
-//   --json               Output machine-readable JSON
-//   --help               Show this help message
-//
-// Command-Specific Options:
-//   digest:   --limit <n|all> (default 240, stratified across maps when capped)
-//   games:    --sort game|duration|hp|damage|revives|ults  --desc  --limit <n>
-//   bp:       --when-banned <breed>  --vs-breed <breed>  --drafts
-//   profile:  --by-map  --all  --limit <n|all> (default 60, stratified across maps)
-//   timeline: --game <N>  --checkpoint <sec> (default 15, 0=off)  --kinds <ko,skill_cast,...>
-//   inspect:  --game <N>  --from <sec> (default 0)  --to <sec> (default from+10)  --step <sec> (default 0.5)  --cats <0,2,4>
+//   bp                 Draft analysis (Avail%, 1st-pick win%, 1st-pick consequences, Breed x Map matrix, --drafts)
+//   profile            Batch re-simulate replays with CoreEvent telemetry (cached + multi-core, supports --by-map & --all)
+//   timeline [replay]  Re-simulate one replay into a timestamped event timeline (--game <N>, compact env folding by default)
+//   inspect [replay]   Re-simulate one replay and dump per-cat snapshots (--game <N>, --from/--to, --at, or --around)
 
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   createTournamentViteServer,
   findLatestLeagueJson,
+  loadProfileCache,
   parseCliArgs,
+  replayFileCacheKey,
   REPLAYS_DIR,
   resolveReplaySearchDirs,
+  resolveWorkerCount,
   RESULTS_DIR,
   ROOT_DIR,
+  runWorkerPool,
+  saveProfileCache,
+  validateCliFlags,
 } from './tournament-loader.mjs';
 
 const rawArgv = process.argv.slice(2);
+
+const BOOLEAN_FLAGS = new Set([
+  'json',
+  'help',
+  'h',
+  'desc',
+  'by-map',
+  'all',
+  'drafts',
+  'no-cache',
+  'raw',
+  'compact',
+  'matrix',
+]);
+
+const ALLOWED_FLAGS = new Set([
+  ...BOOLEAN_FLAGS,
+  'source',
+  'league',
+  'replays-dir',
+  'before',
+  'after',
+  'team',
+  'vs',
+  'map',
+  'winner',
+  'result',
+  'reason',
+  'side',
+  'pick',
+  'breed',
+  'enemy-breed',
+  'sort',
+  'limit',
+  'when-banned',
+  'vs-breed',
+  'game',
+  'replay',
+  'checkpoint',
+  'kinds',
+  'from',
+  'to',
+  'step',
+  'at',
+  'around',
+  'window',
+  'cats',
+  'workers',
+]);
 
 function printHelp() {
   console.log(`Kitty Brawl 3v3 Tournament Analyzer
@@ -58,59 +87,65 @@ Usage:
 
 Commands:
   digest             One-command post-match diagnostic report (recommended starting point!)
+  diff               Compare two bundles A/B (--before <dirA> --after <dirB> --team <id>)
   games              List & filter matches with game indices, replay filenames & summary stats
   stats              Aggregate win rates & metrics by map (incl. 1st/2nd pick), side, opponent
-  bp                 Draft preferences, availability pick%, 1st-pick win%, comps, --drafts table
-  profile            Batch re-simulate replays for CoreEvent combat/economy/ult/map-mechanic telemetry
-  timeline [replay]  Re-simulate a replay into a timestamped tactical event timeline (or pass --game <N>)
-  inspect [replay]   Re-simulate a replay and dump per-cat snapshots in [--from, --to] (or pass --game <N>)
+  bp                 Draft preferences, Avail%, 1st-pick consequences, Breed x Map matrix, --drafts
+  profile            Batch re-simulate replays for combat/economy/mortality/ult/map telemetry (cached!)
+  timeline [replay]  Export tactical event timeline (--game <N>; compacts repeated env pulses by default)
+  inspect [replay]   Dump per-cat snapshots (--game <N>; supports --from/--to, --at t1,t2, or --around t)
 
 Common Options:
-  --source <path>        Self-contained league bundle dir, league JSON, replay JSON, or replay dir
-  --replays-dir <dir>    Optional replay directory override (auto-resolved from --source bundle)
-  --team <id>            Focus team / agent ID
-  --vs <id>              Head-to-head opponent agent ID
-  --map <m1,m2>          Map filter (comma-separated)
-  --winner <id|draw>     Winner filter
-  --result <win|loss|draw>  Outcome filter (requires --team)
+  --source <path>          League bundle dir, league JSON, replay JSON, or replay dir (default: latest league)
+  --replays-dir <dir>      Optional replay directory override (auto-resolved from --source bundle)
+  --team <id>              Focus team / agent ID
+  --vs <id>                Head-to-head opponent agent ID
+  --map <m1,m2>            Map filter (comma-separated)
+  --winner <id|draw>       Winner filter
+  --result <win|loss|draw> Outcome filter (requires --team)
   --reason <ko|timeout|draw|forfeit>
-  --side <red|blue>      Side filter (requires --team)
-  --pick <first|second>  Draft order filter (requires --team)
-  --breed <breed>        Breed picked filter
-  --enemy-breed <breed>  Opponent breed picked filter
-  --json                 Emit machine-readable JSON instead of formatted tables
+  --side <red|blue>        Side filter (requires --team)
+  --pick <first|second>    Draft order filter (requires --team)
+  --breed <breed>          Breed picked filter
+  --enemy-breed <breed>    Opponent breed picked filter
+  --workers <n|auto>       Parallel workers for uncached replay re-simulation (default: auto for >=24 replays)
+  --no-cache               Bypass read-only-safe on-disk telemetry cache
+  --json                   Emit machine-readable JSON instead of formatted tables
 
 Command Options:
   digest:   --limit <n|all> (default 240, stratified across maps when capped)
+  diff:     --before <dirA>  --after <dirB>  --team <id>  --limit <n|all>
   games:    --sort game|duration|hp|damage|revives|ults  --desc  --limit <n>
-  bp:       --when-banned <breed>  --vs-breed <breed>  --drafts
+  bp:       --when-banned <breed>  --vs-breed <breed>  --drafts  --matrix
   profile:  --by-map  --all  --limit <n|all> (default 60, stratified across maps)
-  timeline: --game <N>  --checkpoint <sec> (default 15, 0=disable)  --kinds <kind1,kind2>
-  inspect:  --game <N>  --from <sec>  --to <sec>  --step <sec> (default 0.5)  --cats <0,2,4>
+  timeline: --game <N>  --checkpoint <sec> (default 15, 0=disable)  --kinds <k1,k2>  --raw
+  inspect:  --game <N>  --from <sec>  --to <sec>  --step <sec> (default 0.5)  --at <t1,t2,...>  --around <sec>  --window <sec>  --cats <0,2,4>
 
 Examples:
   npm run tournament:analyze -- digest --source tournament/results/<run-id> --team Neon
+  npm run tournament:analyze -- diff --before <v11-dir> --after <v14-dir> --team Neon
   npm run tournament:analyze -- bp --source tournament/results/<run-id> --team Neon --drafts
-  npm run tournament:analyze -- profile --source tournament/results/<run-id> --by-map --all
   npm run tournament:analyze -- timeline --source tournament/results/<run-id> --game 22 --checkpoint 10
-  npm run tournament:analyze -- inspect --source tournament/results/<run-id> --game 22 --from 0 --to 12 --step 1.5`);
+  npm run tournament:analyze -- inspect --source tournament/results/<run-id> --game 22 --at 2,6,10,14
+  npm run tournament:analyze -- inspect --source tournament/results/<run-id> --game 25 --around 35 --window 4 --step 1`);
 }
 
-// Extract positional arguments (command + optional replay target) while preserving --flag values
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'desc', 'by-map', 'all', 'drafts']);
+// Extract positional arguments while preserving --flag values
 const positionals = [];
 for (let i = 0; i < rawArgv.length; i++) {
   const cur = rawArgv[i];
+  if (cur === '-h') continue;
   if (cur.startsWith('--')) {
+    if (cur.includes('=')) continue;
     const flagName = cur.slice(2);
     const next = rawArgv[i + 1];
-    if (!BOOLEAN_FLAGS.has(flagName) && next !== undefined && !next.startsWith('--')) i++;
+    if (!BOOLEAN_FLAGS.has(flagName) && next !== undefined && !next.startsWith('--') && next !== '-h') i++;
     continue;
   }
   positionals.push(cur);
 }
 
-const args = parseCliArgs(rawArgv);
+const args = parseCliArgs(rawArgv, BOOLEAN_FLAGS);
 const cmd = positionals[0];
 
 if (!cmd || cmd === 'help' || args.help || args.h) {
@@ -118,7 +153,10 @@ if (!cmd || cmd === 'help' || args.help || args.h) {
   process.exit(0);
 }
 
+validateCliFlags(args, ALLOWED_FLAGS);
+
 const AS_JSON = Boolean(args.json);
+const NO_CACHE = Boolean(args['no-cache']);
 const EXPLICIT_REPLAYS_DIR = typeof args['replays-dir'] === 'string' ? args['replays-dir'] : null;
 
 function resolveReplayPath(ref, searchDirs = [REPLAYS_DIR]) {
@@ -191,7 +229,6 @@ function loadDataset(sourceArg) {
 
   const stat = fs.statSync(target);
   if (stat.isDirectory()) {
-    // Self-contained league bundle directory (`<run-id>/league.json` + `<run-id>/replays/`)
     const bundleLeague = path.join(target, 'league.json');
     if (fs.existsSync(bundleLeague) && fs.statSync(bundleLeague).isFile()) {
       const ds = loadDataset(bundleLeague);
@@ -319,6 +356,10 @@ function padL(v, n) {
 function padR(v, n) {
   return String(v).padEnd(n);
 }
+function fmtSigned(n, suffix = '') {
+  const sign = n > 0 ? '+' : '';
+  return `${sign}${n}${suffix}`;
+}
 
 function printSplitRow(label, st, showPickSplit = false) {
   const wld = `${st.wins}-${st.losses}-${st.draws}`;
@@ -331,15 +372,31 @@ function printSplitRow(label, st, showPickSplit = false) {
 }
 
 function formatCauseTop(causes, maxItems = 5) {
-  const entries = Object.entries(causes).slice(0, maxItems);
+  const entries = Object.entries(causes ?? {}).slice(0, maxItems);
   if (entries.length === 0) return '-';
   return entries.map(([k, v]) => `${k}:${v}`).join(', ');
+}
+
+function formatDeathsTop(deathsByBreed, maxItems = 4) {
+  const entries = Object.entries(deathsByBreed ?? {})
+    .sort((a, b) => b[1].earlyDeaths - a[1].earlyDeaths || b[1].ultDenied - a[1].ultDenied || b[1].deaths - a[1].deaths)
+    .slice(0, maxItems);
+  if (entries.length === 0) return '-';
+  return entries
+    .map(([b, s]) => `${b}(d=${s.deaths},early=${s.earlyDeaths},uDen=${s.ultDenied})`)
+    .join(', ');
 }
 
 function printTeamProfile(t, mapContext = null) {
   console.log(`=== ${t.agentId} (${t.games}g, ${t.wins}W, ${t.winPct.toFixed(1)}%) ===`);
   console.log(
     `  Damage/g:       dealt=${t.avgDamageDealt}, taken=${t.avgDamageTakenTotal} | env(disjoint): boundary=${t.avgDamageTakenEnv.boundary}, cold=${t.avgDamageTakenEnv.cold}, wet=${t.avgDamageTakenEnv.wet}, pee=${t.avgDamageTakenEnv.pee}`
+  );
+  console.log(
+    `  DmgHP/g:        landed=[${formatCauseTop(t.damageLandedByCausePerGame, 6)}] | taken=[${formatCauseTop(t.damageTakenByCausePerGame, 6)}]`
+  );
+  console.log(
+    `  Survival:       firstBlood=${t.firstBloodRatePct}% (W:${t.firstBloodWinPct}% / L:${t.firstBloodLossWinPct}%) | earlyKO(<10s)=${t.earlyKoBefore10sPerGame}/g | ultDenied=${t.ultDeniedDeathsTotal} | breeds=[${formatDeathsTop(t.deathsByBreed, 4)}]`
   );
   console.log(
     `  Positioning:    highGround(z>=35)=${t.highGroundPct}% | veryHigh(z>=85)=${t.veryHighPct}%` +
@@ -363,7 +420,7 @@ function printTeamProfile(t, mapContext = null) {
     `  Economy/Cohes:  avgEnergy=${t.avgEnergyPct}% | lowEnergy(<70%)=${t.lowEnergyTimePct}% | wellFed=${t.wellFedPct}% | zoomies=${t.zoomiesTimePct}% | shield=${t.shieldTimePct}% | spread=${t.avgTeamSpreadPx}px | iso1v2=${t.isolated1v2RatePct}%`
   );
   console.log(
-    `  Support/Revive: rev=${t.revivesCompleted}/${t.revivesAttempted} (${t.reviveSuccessPct}%, int=${t.revivesInterrupted}) | meals=${t.mealsPerGame}/g (feeder=${t.feederEatSecPerGame}s, treat=${t.treatEatSecPerGame}s, can=${t.canEatSecPerGame}s) | healPack=${t.healPackSecPerGame}s (expired=${t.healPackExpiredTotal}) | heater=${t.spaceHeaterSecPerGame}s`
+    `  Support/Revive: rev=${t.revivesCompleted}/${t.revivesAttempted} (${t.reviveSuccessPct}%, hit=${t.revivesInterruptedByHit}/move=${t.revivesCancelledByMove}) | meals=${t.mealsPerGame}/g (feeder=${t.feederEatSecPerGame}s, treat=${t.treatEatSecPerGame}s, can=${t.canEatSecPerGame}s) | healPack=${t.healPackSecPerGame}s (expired=${t.healPackExpiredTotal}) | heater=${t.spaceHeaterSecPerGame}s`
   );
   console.log(
     `  Items/Props/g:  boxes=${t.boxesBrokenPerGame} (highPerch=${t.highPerchBoxesBrokenPerGame}, shower=${t.showerBoxesBrokenPerGame}) | props=${t.propsBrokenPerGame} (stuns=${t.propStunHitsInflictedPerGame}) | items: pan=${t.itemPickupsPerGame.pan}, plate=${t.itemPickupsPerGame.plate}(rack=${t.rackPlatePickupsPerGame}), bowl=${t.itemPickupsPerGame.bowl}, pillow=${t.itemPickupsPerGame.pillow}(wallSplat=${t.pillowWallSplatsInflictedPerGame}/${t.pillowWallSplatsTakenPerGame}), can=${t.itemPickupsPerGame.can}(open=${t.cansOpenedPerGame})`
@@ -392,20 +449,85 @@ function printTeamProfile(t, mapContext = null) {
   }
 }
 
-function loadReplaysForMatches(matches, replaySearchDirs) {
-  const replays = [];
+/**
+ * Resolves replay file paths for `matches`, reuses on-disk per-replay cache when available,
+ * and computes any cache misses in parallel across worker threads (when >=24 misses or --workers set).
+ */
+async function buildProfileCached(tournament, sourcePath, matches, replaySearchDirs, profileOpts) {
+  const targets = [];
   for (const m of matches) {
     if (!m.replayFile) continue;
     const rp = resolveReplayPath(m.replayFile, replaySearchDirs);
     if (!rp) continue;
     try {
-      const parsed = JSON.parse(fs.readFileSync(rp, 'utf8'));
-      if (parsed?.version === 1 && Array.isArray(parsed?.frames)) replays.push(parsed);
+      const cacheKey = replayFileCacheKey(rp);
+      targets.push({ replayPath: rp, cacheKey });
     } catch {
-      // Skip unreadable replay
+      // skip unreadable
     }
   }
-  return replays;
+  if (targets.length === 0) {
+    return { profile: tournament.mergeReplayProfileAccs([], profileOpts), cacheHits: 0, oldRulesCount: 0 };
+  }
+
+  const cache = NO_CACHE ? {} : loadProfileCache(sourcePath, tournament.RULES_VERSION);
+  const missing = [];
+  const accMap = new Map();
+  let cacheHits = 0;
+  let oldRulesCount = 0;
+
+  for (const t of targets) {
+    const cached = cache[t.cacheKey];
+    if (cached && cached.acc) {
+      accMap.set(t.cacheKey, cached.acc);
+      if ((cached.rulesVersion ?? tournament.RULES_VERSION) < tournament.RULES_VERSION) oldRulesCount++;
+      cacheHits++;
+    } else {
+      missing.push(t);
+    }
+  }
+
+  if (missing.length > 0) {
+    const useAuto = args.workers === undefined ? missing.length >= 24 : false;
+    const workerCount = resolveWorkerCount(args.workers, Math.ceil(missing.length / 4), useAuto);
+
+    if (workerCount > 1) {
+      const chunks = Array.from({ length: workerCount }, () => []);
+      missing.forEach((item, idx) => chunks[idx % workerCount].push(item));
+      const jobs = chunks
+        .filter((items) => items.length > 0)
+        .map((items) => ({ type: 'profile-replays', items }));
+      const workerOutputs = await runWorkerPool(jobs.length, jobs);
+      for (const out of workerOutputs) {
+        for (const r of out.results) {
+          accMap.set(r.cacheKey, r.acc);
+          cache[r.cacheKey] = { acc: r.acc, rulesVersion: r.rulesVersion };
+          if (r.rulesVersion < tournament.RULES_VERSION) oldRulesCount++;
+        }
+      }
+    } else {
+      for (const item of missing) {
+        const parsed = JSON.parse(fs.readFileSync(item.replayPath, 'utf8'));
+        if (parsed?.version !== 1 || !Array.isArray(parsed?.frames)) continue;
+        const acc = tournament.extractSingleReplayProfileAcc(parsed);
+        const rv = parsed.rulesVersion ?? 1;
+        accMap.set(item.cacheKey, acc);
+        cache[item.cacheKey] = { acc, rulesVersion: rv };
+        if (rv < tournament.RULES_VERSION) oldRulesCount++;
+      }
+    }
+
+    if (!NO_CACHE) {
+      saveProfileCache(sourcePath, tournament.RULES_VERSION, cache);
+    }
+  }
+
+  const orderedAccs = targets.map((t) => accMap.get(t.cacheKey)).filter(Boolean);
+  return {
+    profile: tournament.mergeReplayProfileAccs(orderedAccs, profileOpts),
+    cacheHits,
+    oldRulesCount,
+  };
 }
 
 /** Resolves a single replay either from positional filename OR `--game <N>` against `--source`. */
@@ -441,16 +563,14 @@ function resolveSingleReplay(positionalRef) {
   return { replayPath: rp, gameIndex: null };
 }
 
-const server = await createTournamentViteServer();
-
-/** Replays re-simulate with the current game, so ones recorded under older rules give wrong results. */
-function warnOldRules(replays, currentVersion) {
-  const old = replays.filter((r) => (r.rulesVersion ?? 1) < currentVersion);
-  if (old.length === 0) return;
+function warnOldRulesCount(oldCount, total, currentVersion) {
+  if (oldCount <= 0) return;
   console.warn(
-    `WARNING: ${old.length}/${replays.length} replay(s) were recorded under older game rules (rulesVersion < ${currentVersion}); re-simulated events and stats will not match the real matches.\n`
+    `WARNING: ${oldCount}/${total} replay(s) were recorded under older game rules (rulesVersion < ${currentVersion}); re-simulated events and stats will not match the real matches.\n`
   );
 }
+
+const server = await createTournamentViteServer();
 
 try {
   const tournament = await server.ssrLoadModule('/src/tournament/index.ts');
@@ -549,14 +669,30 @@ try {
         );
       }
 
-      if (Object.keys(report.byMapTopPicks).length > 0) {
-        console.log('\nTop Picks by Map:');
-        for (const [m, arr] of Object.entries(report.byMapTopPicks)) {
-          const top = arr
-            .slice(0, 5)
-            .map((x) => `${x.breed}(${x.picks}, ${x.winPct.toFixed(0)}%)`)
+      if (report.firstPickConsequences.length > 0) {
+        console.log('\nFirst-Pick Consequences (our Pick #1 -> opponent Pick #2+#3 responses):');
+        for (const fp of report.firstPickConsequences) {
+          const respStr = fp.topOppResponses
+            .map((r) => `${r.oppPair}(${r.drafts}d, ${r.winPct.toFixed(0)}%)`)
             .join(', ');
-          console.log(`  ${padR(m, 14)} ${top}`);
+          console.log(
+            `  1st=${padR(fp.firstPickBreed, 7)} ${padL(fp.drafts + 'd', 4)} (${padL(fp.wins + '/' + fp.games, 6)} = ${padL(fp.winPct.toFixed(1) + '%', 5)}) -> opp: ${respStr}`
+          );
+        }
+      }
+
+      const mapIds = Object.keys(report.byMapTopPicks);
+      if (mapIds.length > 0) {
+        console.log('\nBreed x Map Win-Rate Matrix (Win%(picks)):');
+        const activeBreeds = report.breeds.filter((b) => b.picks > 0).map((b) => b.breed);
+        const hdr = `  ${padR('Breed', 8)} ${mapIds.map((m) => padL(m.slice(0, 10), 11)).join(' ')}`;
+        console.log(hdr);
+        for (const br of activeBreeds) {
+          const cells = mapIds.map((m) => {
+            const found = report.byMapTopPicks[m]?.find((x) => x.breed === br);
+            return padL(found ? `${found.winPct.toFixed(0)}%(${found.picks})` : '-', 11);
+          });
+          console.log(`  ${padR(br, 8)} ${cells.join(' ')}`);
         }
       }
 
@@ -582,9 +718,13 @@ try {
   } else if (cmd === 'timeline') {
     const { replayPath, gameIndex } = resolveSingleReplay(positionals[1]);
     const replay = JSON.parse(fs.readFileSync(replayPath, 'utf8'));
-    warnOldRules([replay], tournament.RULES_VERSION);
+    warnOldRulesCount((replay.rulesVersion ?? 1) < tournament.RULES_VERSION ? 1 : 0, 1, tournament.RULES_VERSION);
     const checkpointSec = args.checkpoint !== undefined ? Number(args.checkpoint) : 15;
-    const report = tournament.extractReplayTimeline(replay, { checkpointIntervalSec: checkpointSec });
+    const compact = args.raw ? false : true;
+    const report = tournament.extractReplayTimeline(replay, {
+      checkpointIntervalSec: checkpointSec,
+      compact,
+    });
 
     const kindsFilter =
       typeof args.kinds === 'string'
@@ -601,7 +741,7 @@ try {
       console.log(JSON.stringify({ gameIndex, ...report, events }, null, 2));
     } else {
       console.log(
-        `Timeline: ${gameIndex ? `Game #${gameIndex} | ` : ''}${path.basename(replayPath)} (${report.mapName}, seed=${report.seed})\n`
+        `Timeline: ${gameIndex ? `Game #${gameIndex} | ` : ''}${path.basename(replayPath)} (${report.mapName}, seed=${report.seed})${compact ? ' [compact; pass --raw for every env pulse]' : ''}\n`
       );
       console.log('Snake Draft:');
       for (const s of report.draft.steps) {
@@ -616,9 +756,24 @@ try {
   } else if (cmd === 'inspect') {
     const { replayPath, gameIndex } = resolveSingleReplay(positionals[1]);
     const replay = JSON.parse(fs.readFileSync(replayPath, 'utf8'));
-    warnOldRules([replay], tournament.RULES_VERSION);
-    const fromSec = args.from !== undefined ? Number(args.from) : 0;
-    const toSec = args.to !== undefined ? Number(args.to) : fromSec + 10;
+    warnOldRulesCount((replay.rulesVersion ?? 1) < tournament.RULES_VERSION ? 1 : 0, 1, tournament.RULES_VERSION);
+
+    const timesSec =
+      typeof args.at === 'string'
+        ? args.at
+            .split(',')
+            .map((s) => Number(s.trim()))
+            .filter((n) => Number.isFinite(n))
+        : undefined;
+
+    let fromSec = args.from !== undefined ? Number(args.from) : 0;
+    let toSec = args.to !== undefined ? Number(args.to) : fromSec + 10;
+    if (args.around !== undefined) {
+      const center = Number(args.around);
+      const win = args.window !== undefined ? Number(args.window) : 3;
+      fromSec = Math.max(0, center - win);
+      toSec = center + win;
+    }
     const stepSec = args.step !== undefined ? Number(args.step) : 0.5;
     let catIds =
       typeof args.cats === 'string'
@@ -632,27 +787,37 @@ try {
       if (teamMeta) catIds = teamMeta.slots;
     }
 
-    const report = tournament.inspectReplayWindow(replay, { fromSec, toSec, stepSec, catIds });
+    const report = tournament.inspectReplayWindow(replay, { fromSec, toSec, stepSec, timesSec, catIds });
 
     if (AS_JSON) {
       console.log(JSON.stringify({ gameIndex, ...report }, null, 2));
     } else {
+      const rangeStr =
+        timesSec && timesSec.length > 0
+          ? `at=[${timesSec.join(',')}s]`
+          : `[${report.fromSec}s .. ${report.toSec}s] step=${report.stepSec}s`;
       console.log(
-        `Inspect: ${gameIndex ? `Game #${gameIndex} | ` : ''}${path.basename(replayPath)} | ${report.mapName} | [${report.fromSec}s .. ${report.toSec}s] step=${report.stepSec}s\n`
+        `Inspect: ${gameIndex ? `Game #${gameIndex} | ` : ''}${path.basename(replayPath)} | ${report.mapName} | ${rangeStr}\n`
       );
       for (const sample of report.samples) {
         console.log(`=== t=${sample.t.toFixed(2)}s (tick ${sample.tick}) ===`);
         for (const c of sample.cats) {
           const side = c.team === 0 ? 'R' : 'B';
           const hp = c.alive ? `${c.hp}/${c.maxHp}` : 'KO';
+          const ultTag = c.skillActive
+            ? `ULT:${c.skillActive}${c.skillRemaining > 0 ? `(${c.skillRemaining}s)` : ''}`
+            : `u=${Math.round(c.skillMeter)}`;
           const extras = [
-            c.skillActive ? `ULT:${c.skillActive}` : `u=${Math.round(c.skillMeter)}`,
+            ultTag,
             c.holding ? `hold=${c.holding}` : '',
+            c.meleePhase && c.meleePhase !== 'idle' ? `melee=${c.meleePhase}` : '',
+            c.dashCd > 0 ? `dashCd=${c.dashCd}s` : '',
+            c.reviveCd > 0 ? `revCd=${c.reviveCd}s` : '',
             ...c.buffs,
             ...c.status,
             c.bath ? `wet=${c.bath.wet}${c.bath.nearDryer ? ',dryer' : ''}${c.bath.sliding ? ',slide' : ''}` : '',
             c.snow
-              ? `${c.snow.onSnow ? 'snow' : c.snow.nearGrill ? 'grill' : 'deck'}${c.snow.chilled ? ',CHILL' : ''}${c.snow.packing ? ',pack' : ''}`
+              ? `${c.snow.onSnow ? 'snow' : c.snow.nearGrill ? 'grill' : 'deck'}(cold=${c.snow.coldExposure}s)${c.snow.chilled ? ',CHILL' : ''}${c.snow.packing ? ',pack' : ''}`
               : '',
           ]
             .filter(Boolean)
@@ -665,28 +830,36 @@ try {
       }
     }
   } else if (cmd === 'profile') {
-    const { sourceLabel, replaySearchDirs, matches } = loadDataset(args.source ?? args.league);
+    const { sourcePath, sourceLabel, replaySearchDirs, matches } = loadDataset(args.source ?? args.league);
     const filter = buildFilter();
     const filtered = tournament.filterMatches(matches, filter);
     const limit = parseLimit(args.limit, 60);
     const sampled = tournament.selectStratifiedMatches(filtered, limit);
-    const replays = loadReplaysForMatches(sampled, replaySearchDirs);
+    const byMap = Boolean(args['by-map']);
 
-    if (replays.length === 0) {
+    const { profile: report, cacheHits, oldRulesCount } = await buildProfileCached(
+      tournament,
+      sourcePath,
+      sampled,
+      replaySearchDirs,
+      { focusTeam: filter.team, byMap }
+    );
+
+    if (report.replaysAnalyzed === 0) {
       throw new Error(
-        `No replay files found for profile (matched ${filtered.length} games from ${sourceLabel}; searched: ${replaySearchDirs.join(', ')}). Run league/match with --save-replays first or pass --replays-dir.`
+        `No replay files found for profile (matched ${filtered.length} games from ${sourceLabel}; searched: ${replaySearchDirs.join(', ')}). Run league/match with --save-replays or --out first, or pass --replays-dir.`
       );
     }
 
-    warnOldRules(replays, tournament.RULES_VERSION);
-    const byMap = Boolean(args['by-map']);
-    const report = tournament.profileReplays(replays, { focusTeam: filter.team, byMap });
+    warnOldRulesCount(oldRulesCount, report.replaysAnalyzed, tournament.RULES_VERSION);
 
     if (AS_JSON) {
-      console.log(JSON.stringify({ source: sourceLabel, totalMatched: filtered.length, ...report }, null, 2));
+      console.log(JSON.stringify({ source: sourceLabel, totalMatched: filtered.length, cacheHits, ...report }, null, 2));
     } else {
       console.log(
-        `Behavior Profile | Source: ${sourceLabel} | Re-simulated ${report.replaysAnalyzed}/${filtered.length} replays${limit > 0 && filtered.length > limit ? ' (stratified across maps)' : ''}\n`
+        `Behavior Profile | Source: ${sourceLabel} | Analyzed ${report.replaysAnalyzed}/${filtered.length} replays` +
+          `${cacheHits > 0 ? ` (${cacheHits} cached)` : ''}` +
+          `${limit > 0 && filtered.length > limit ? ' (stratified across maps)' : ''}\n`
       );
       for (const t of report.teams) {
         printTeamProfile(t);
@@ -701,9 +874,8 @@ try {
       }
     }
   } else if (cmd === 'digest') {
-    const { sourceLabel, rulesVersion, replaySearchDirs, matches } = loadDataset(args.source ?? args.league);
+    const { sourcePath, sourceLabel, rulesVersion, replaySearchDirs, matches } = loadDataset(args.source ?? args.league);
     const filter = buildFilter();
-    // Auto-detect focus team if omitted and dataset has teams
     let focusTeam = filter.team;
     if (!focusTeam && matches.length > 0) {
       focusTeam = matches[0].summary.teams[0].agentId;
@@ -714,13 +886,20 @@ try {
     const filtered = tournament.filterMatches(matches, { ...filter, team: focusTeam });
     const limit = parseLimit(args.limit, 240);
     const sampled = tournament.selectStratifiedMatches(filtered, limit);
-    const replays = loadReplaysForMatches(sampled, replaySearchDirs);
-    if (replays.length > 0) warnOldRules(replays, tournament.RULES_VERSION);
 
-    const report = tournament.buildDigestReport(filtered, replays, focusTeam);
+    const { profile, cacheHits, oldRulesCount } = await buildProfileCached(
+      tournament,
+      sourcePath,
+      sampled,
+      replaySearchDirs,
+      { byMap: true }
+    );
+    warnOldRulesCount(oldRulesCount, profile.replaysAnalyzed, tournament.RULES_VERSION);
+
+    const report = tournament.buildDigestReport(filtered, [], focusTeam, profile);
 
     if (AS_JSON) {
-      console.log(JSON.stringify({ source: sourceLabel, rulesVersion, ...report }, null, 2));
+      console.log(JSON.stringify({ source: sourceLabel, rulesVersion, cacheHits, ...report }, null, 2));
     } else {
       const ov = report.stats.overall;
       const meAll = report.profile.teams.find((t) => t.agentId === focusTeam);
@@ -728,7 +907,7 @@ try {
 
       console.log(
         `==================== POST-MATCH DIGEST: ${focusTeam} ====================\n` +
-          `Source: ${sourceLabel}${rulesVersion ? ` (rules v${rulesVersion})` : ''} | Matches: ${report.totalMatches} (replays re-simulated: ${report.replaysAnalyzed}) | Opponents: ${report.opponents.join(', ') || '-'}\n`
+          `Source: ${sourceLabel}${rulesVersion ? ` (rules v${rulesVersion})` : ''} | Matches: ${report.totalMatches} (replays: ${report.replaysAnalyzed}${cacheHits > 0 ? `, ${cacheHits} cached` : ''}) | Opponents: ${report.opponents.join(', ') || '-'}\n`
       );
 
       console.log('1. OVERALL & PICK ORDER');
@@ -796,15 +975,18 @@ try {
 
       if (meAll) {
         const cmp = (a, b, unit = '') => (oppAll ? `${a}${unit} vs ${b}${unit}` : `${a}${unit}`);
-        console.log('\n4. COMBAT, ECONOMY, SUPPORT & ULT HEALTH');
+        console.log('\n4. COMBAT, SURVIVAL, ECONOMY, SUPPORT & ULT HEALTH');
         console.log(
           `  Melee:   hitRate=${cmp(meAll.meleeHitRatePct, oppAll?.meleeHitRatePct, '%')} (${cmp(meAll.meleeHitsPerGame, oppAll?.meleeHitsPerGame, ' hits/g')}, combatWhiffs=${cmp(meAll.meleeCombatWhiffsPerGame, oppAll?.meleeCombatWhiffsPerGame, '/g')})`
+        );
+        console.log(
+          `  Surviv:  firstBlood=${meAll.firstBloodRatePct}% (W:${meAll.firstBloodWinPct}% / L:${meAll.firstBloodLossWinPct}%) | earlyKO<10s=${cmp(meAll.earlyKoBefore10sPerGame, oppAll?.earlyKoBefore10sPerGame, '/g')} | ultDenied=${cmp(meAll.ultDeniedDeathsTotal, oppAll?.ultDeniedDeathsTotal)} | topEarly=[${formatDeathsTop(meAll.deathsByBreed, 3)}]`
         );
         console.log(
           `  Energy:  avg=${cmp(meAll.avgEnergyPct, oppAll?.avgEnergyPct, '%')} | low(<70%)=${cmp(meAll.lowEnergyTimePct, oppAll?.lowEnergyTimePct, '%')} | wellFed=${cmp(meAll.wellFedPct, oppAll?.wellFedPct, '%')} | dashes=${cmp(meAll.avgDashesPerGame, oppAll?.avgDashesPerGame, '/g')}`
         );
         console.log(
-          `  Support: revives=${meAll.revivesCompleted}/${meAll.revivesAttempted} (${meAll.reviveSuccessPct}%, int=${meAll.revivesInterrupted}) | healPackExpired=${meAll.healPackExpiredTotal} | feeder/treat/can=${meAll.feederEatSecPerGame}s/${meAll.treatEatSecPerGame}s/${meAll.canEatSecPerGame}s`
+          `  Support: revives=${meAll.revivesCompleted}/${meAll.revivesAttempted} (${meAll.reviveSuccessPct}%, hit=${meAll.revivesInterruptedByHit}/move=${meAll.revivesCancelledByMove}) | healPackExpired=${meAll.healPackExpiredTotal} | feeder/treat/can=${meAll.feederEatSecPerGame}s/${meAll.treatEatSecPerGame}s/${meAll.canEatSecPerGame}s`
         );
         console.log(
           `  Cohes:   spread=${cmp(meAll.avgTeamSpreadPx, oppAll?.avgTeamSpreadPx, 'px')} | iso1v2=${cmp(meAll.isolated1v2RatePct, oppAll?.isolated1v2RatePct, '%')} | zoomies=${cmp(meAll.zoomiesTimePct, oppAll?.zoomiesTimePct, '%')} | shield=${cmp(meAll.shieldTimePct, oppAll?.shieldTimePct, '%')}`
@@ -814,7 +996,7 @@ try {
           `  Ults:    laserCrash=${um.laserCrashes}/${um.laserHooked}(${um.laserCrashRatePct}%) | bunnyGrab=${um.bunnyGrabs}/${um.bunnyGrabs + um.bunnyWhiffs}(${um.bunnyGrabRatePct}%) | hiss=${um.hissHits}/${um.hissBlasts} | rampSlam=${um.rampageSlamHits}/${um.rampageSlams} | roombaZap=${um.roombaZapped}`
         );
         console.log(
-          `  Causes:  landed=[${formatCauseTop(meAll.hitsLandedByCausePerGame, 6)}] | taken=[${formatCauseTop(meAll.hitsTakenByCausePerGame, 6)}]`
+          `  DmgHP/g: landed=[${formatCauseTop(meAll.damageLandedByCausePerGame, 6)}] | taken=[${formatCauseTop(meAll.damageTakenByCausePerGame, 6)}]`
         );
       }
 
@@ -837,6 +1019,107 @@ try {
             `      -> npm run tournament:analyze -- timeline --source ${sourceLabel} --game ${g.gameIndex} --checkpoint 10`
           );
         }
+      }
+    }
+  } else if (cmd === 'diff') {
+    const beforeArg = typeof args.before === 'string' ? args.before : positionals[1];
+    const afterArg = typeof args.after === 'string' ? args.after : positionals[2];
+    if (!beforeArg || !afterArg) {
+      throw new Error('diff requires --before <dirA> --after <dirB> (or two positional bundle paths).');
+    }
+    const dsBefore = loadDataset(beforeArg);
+    const dsAfter = loadDataset(afterArg);
+    const filter = buildFilter();
+    const focusTeam =
+      filter.team ??
+      dsAfter.matches[0]?.summary.teams[0].agentId ??
+      dsBefore.matches[0]?.summary.teams[0].agentId;
+    if (!focusTeam) {
+      throw new Error('Could not determine --team from datasets.');
+    }
+
+    const limit = parseLimit(args.limit, 240);
+    const filtBefore = tournament.filterMatches(dsBefore.matches, { ...filter, team: focusTeam });
+    const filtAfter = tournament.filterMatches(dsAfter.matches, { ...filter, team: focusTeam });
+    const sampBefore = tournament.selectStratifiedMatches(filtBefore, limit);
+    const sampAfter = tournament.selectStratifiedMatches(filtAfter, limit);
+
+    const profBefore = await buildProfileCached(
+      tournament,
+      dsBefore.sourcePath,
+      sampBefore,
+      dsBefore.replaySearchDirs,
+      { byMap: true }
+    );
+    const profAfter = await buildProfileCached(
+      tournament,
+      dsAfter.sourcePath,
+      sampAfter,
+      dsAfter.replaySearchDirs,
+      { byMap: true }
+    );
+
+    const digBefore = tournament.buildDigestReport(filtBefore, [], focusTeam, profBefore.profile);
+    const digAfter = tournament.buildDigestReport(filtAfter, [], focusTeam, profAfter.profile);
+    const diff = tournament.buildDigestDiff(digBefore, digAfter);
+
+    if (AS_JSON) {
+      console.log(
+        JSON.stringify(
+          { beforeSource: dsBefore.sourceLabel, afterSource: dsAfter.sourceLabel, ...diff },
+          null,
+          2
+        )
+      );
+    } else {
+      console.log(`==================== A/B DIGEST DIFF: ${focusTeam} ====================`);
+      console.log(`  BEFORE: ${dsBefore.sourceLabel} (${diff.beforeMatches}g, ${diff.beforeReplays} replays)`);
+      console.log(`  AFTER:  ${dsAfter.sourceLabel} (${diff.afterMatches}g, ${diff.afterReplays} replays)\n`);
+
+      const ov = diff.overall;
+      console.log('1. OVERALL DELTAS');
+      console.log(
+        `  Win%:     ${ov.winPct.before}% -> ${ov.winPct.after}% (${fmtSigned(ov.winPct.delta, 'pp')})` +
+          ` | 1st-Pick: ${ov.firstPickWinPct.before}% -> ${ov.firstPickWinPct.after}% (${fmtSigned(ov.firstPickWinPct.delta, 'pp')})` +
+          ` | 2nd-Pick: ${ov.secondPickWinPct.before}% -> ${ov.secondPickWinPct.after}% (${fmtSigned(ov.secondPickWinPct.delta, 'pp')})`
+      );
+      console.log(
+        `  AvgHP:    ${ov.avgHpPct.before}% -> ${ov.avgHpPct.after}% (${fmtSigned(ov.avgHpPct.delta, 'pp')})` +
+          ` | Dur: ${ov.avgDurationSec.before}s -> ${ov.avgDurationSec.after}s (${fmtSigned(ov.avgDurationSec.delta, 's')})` +
+          ` | Dmg: ${ov.avgDamageDealt.before}/${ov.avgDamageTaken.before} -> ${ov.avgDamageDealt.after}/${ov.avgDamageTaken.after}` +
+          ` | Faults: ${ov.faults.before} -> ${ov.faults.after}`
+      );
+
+      console.log('\n2. BY MAP DELTAS');
+      for (const m of diff.byMap) {
+        const mechParts = Object.entries(m.keyMechanics)
+          .map(([k, v]) => `${k} ${v.before}->${v.after}(${fmtSigned(v.delta)})`)
+          .join(' | ');
+        console.log(
+          `  ${padR(m.mapId, 14)} ${padL(`${m.beforeWins}-${m.beforeLosses}`, 7)} (${padL(m.winPct.before + '%', 5)}) -> ${padL(`${m.afterWins}-${m.afterLosses}`, 7)} (${padL(m.winPct.after + '%', 5)}) [${padL(fmtSigned(m.winPct.delta, 'pp'), 7)}]` +
+            `  hp ${fmtSigned(m.avgHpPct.delta, 'pp')}  dur ${fmtSigned(m.avgDurationSec.delta, 's')}`
+        );
+        if (mechParts) console.log(`      ${mechParts}`);
+      }
+
+      if (Object.keys(diff.profileDeltas).length > 0) {
+        console.log('\n3. PROFILE METRIC DELTAS');
+        for (const [k, v] of Object.entries(diff.profileDeltas)) {
+          console.log(`  ${padR(k, 20)} ${padL(v.before, 7)} -> ${padL(v.after, 7)}  (${fmtSigned(v.delta)})`);
+        }
+      }
+
+      console.log(
+        `\n4. FINDINGS DELTA (Resolved: ${diff.resolvedFindings.length} | New: ${diff.newFindings.length} | Persisting: ${diff.persistingFindings.length})`
+      );
+      for (const f of diff.resolvedFindings) {
+        console.log(`  [FIXED] (${f.area}) ${f.title}`);
+      }
+      for (const f of diff.newFindings) {
+        console.log(`  [NEW! ] (${f.area}) ${f.title}`);
+      }
+      for (const f of diff.persistingFindings) {
+        console.log(`  [KEEP ] (${f.area}) ${f.title}`);
       }
     }
   } else {

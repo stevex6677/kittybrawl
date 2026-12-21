@@ -102,11 +102,12 @@ export default function createAgent(): TeamAgent {
    ```
 3. **运行正式 Plan-A 系列赛、自建陪练对决或单图调试**：
    ```bash
-   # 正式 Plan-A 对称双轮系列赛（A先选12局 + B先选12局 = 24局，固定阵容打遍6图x红蓝互换）
+   # 正式 Plan-A 对称双轮系列赛（支持 --workers auto 多核并行与 --out 输出标准分析包）
    npm run tournament:match -- --a <your-bot-id> --b builtin-difficult --series 1 --no-replay
+   npm run tournament:match -- --a <your-bot-id> --b <your-bot-id>/sparring/<name> --series 2 --workers auto --out tournament/results/my-test
 
-   # 对战自己目录下开发的假想敌陪练（位于 tournament/entries/<your-bot-id>/sparring/<name>.ts）
-   npm run tournament:match -- --a <your-bot-id> --b <your-bot-id>/sparring/<name> --series 1 --no-replay
+   # 一键多陪练回归基准（并行跑多个陪练并输出统一总表与自包含分析包）
+   npm run tournament:bench -- --a <your-bot-id> --vs builtin-difficult,<your-bot-id>/sparring/<name> --series 2 --workers auto
 
    # 镜像自我对弈（Self-Play）或对战自己的历史版本快照
    npm run tournament:match -- --a <your-bot-id> --b <your-bot-id> --series 1 --no-replay
@@ -121,36 +122,40 @@ export default function createAgent(): TeamAgent {
    # 快速 1 轮联赛（每组对阵 24 局）
    npm run tournament:league -- --include-benchmark --series 1 --save-replays
 
-   # 正式常规赛（每组对阵 10 次对称双轮 = 240 局/对阵，输出自包含赛果目录）
-   npm run tournament:league -- --series 10 --save-replays --seed 20261220 --name regular-s1
+   # 正式常规赛（每组对阵 10 次对称双轮 = 240 局/对阵，--workers auto 多核并行，输出自包含赛果目录）
+   npm run tournament:league -- --series 10 --workers auto --save-replays --seed 20261220 --name regular-s1
    ```
    每次联赛会在 `tournament/results/<run-id>/` 下生成**自包含赛果包**（内含 `league.md`、`league.json` 与 `replays/*.replay.json`），分析时只需传这一个目录路径即可。
-5. **复盘与数据分析工具（供 Agent 自主挖掘对战原始数据）**：
+5. **复盘与数据分析工具（供 Agent 自主挖掘对战原始数据，内置只读缓存与多核加速）**：
    ```bash
    # 查看完整命令与过滤参数（所有子命令均支持 --json 输出与 --source <赛果目录或文件>）
    npm run tournament:analyze -- --help
 
-   # 【推荐首选】一站式赛后诊断总览（总表 + 分图机制对比 + BP 体检 + 战斗/能量/大招指标 + 自动标红异常与推荐抽查局号）
+   # 【推荐首选】一站式赛后诊断总览（总表 + 分图机制对比 + BP 体检 + 首杀/捏大阵亡/HP伤害归因/复活细分 + 自动标红与抽查局号）
    npm run tournament:analyze -- digest --source tournament/results/<run-id> --team <bot-id>
+
+   # 版本迭代 A/B 对比（输出整体/分图胜率与核心机制 Δ，以及已修复 / 新增回归 Flag）
+   npm run tournament:analyze -- diff --before <old-bundle> --after <new-bundle> --team <bot-id>
 
    # 宏观胜率、分图（含先后手拆分）、红蓝方与对阵统计
    npm run tournament:analyze -- stats --source tournament/results/<run-id> --team <bot-id> --vs <opp-id>
 
-   # BP 偏好、真实可选抢选率（Avail%）、一抢胜率、常用阵容与逐轮 Draft 明细（--drafts）
+   # BP 偏好、真实可选抢选率（Avail%）、一抢后果表、全猫种×地图胜率矩阵与逐轮 Draft 明细（--drafts）
    npm run tournament:analyze -- bp --source tournament/results/<run-id> --team <bot-id> --drafts
    npm run tournament:analyze -- bp --source tournament/results/<run-id> --team <opp-id> --when-banned didi
 
    # 按条件筛选对局并获取局号与回放文件名（如按失败局、时长、伤害排序）
    npm run tournament:analyze -- games --source tournament/results/<run-id> --team <bot-id> --result loss --sort duration --limit 10
 
-   # 批量重演回放，提取近战命中/空挥、能量衰减、伤害来源、大招转化与 6 图专属机制画像（支持 --by-map 与 --all）
+   # 批量重演回放，提取近战命中/空挥、按 HP 伤害归因、首杀与捏大阵亡、能量衰减、大招转化与 6 图机制画像（支持 --by-map 与 --all）
    npm run tournament:analyze -- profile --source tournament/results/<run-id> --by-map --all
 
-   # 确定性重演单局回放，直接用 --game <局号> 或回放文件名导出战术事件时间轴
+   # 确定性重演单局回放，直接用 --game <局号> 导出战术事件时间轴（默认折叠高频受寒/潮湿脉冲，加 --raw 展开全部）
    npm run tournament:analyze -- timeline --source tournament/results/<run-id> --game 22 --checkpoint 10
 
-   # 显微镜级查看指定时间窗内各猫精确状态与按键输入
-   npm run tournament:analyze -- inspect --source tournament/results/<run-id> --game 22 --from 0 --to 12 --step 1
+   # 显微镜级查看指定时间点/时间窗内各猫精确数值状态（含 coldExposure、healPackTimer、dashCd 与按键输入）
+   npm run tournament:analyze -- inspect --source tournament/results/<run-id> --game 22 --at 2,6,10,14
+   npm run tournament:analyze -- inspect --source tournament/results/<run-id> --game 25 --around 35 --window 4 --step 1
    ```
 6. **在游戏主网页直接观看 3D 比赛回放（含 BP 展示与进度条回看）**：
    ```bash
