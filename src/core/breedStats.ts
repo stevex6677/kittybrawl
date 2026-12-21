@@ -78,7 +78,7 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     speedMult: 1.0,
   },
   // Mocha — Maine Coon gentle giant · highest HP, heavy paw swipe and slowest gait
-  // Defaults: HP 140, Energy 105, Melee 23, Spring 13, Speed 225
+  // Defaults: HP 140, Energy 105, Melee 23, Spring 13, Speed 228
   mocha: {
     badgeIcon: '🛡',
     archetype: 'Heavy Giant',
@@ -86,7 +86,7 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     energyMult: 1.05,
     meleeMult: 23 / 22,
     springMult: 13 / 15,
-    speedMult: 225 / 260,
+    speedMult: 228 / 260,
   },
   // Coco — Seal bicolor Ragdoll · plush resilient striker with deep energy & solid melee
   // Defaults: HP 134, Energy 115, Melee 23, Spring 14, Speed 242
@@ -100,35 +100,35 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     speedMult: 242 / 260,
   },
   // Pico — Plush British Shorthair · top stamina endurance fighter with sturdy build
-  // Defaults: HP 132, Energy 125, Melee 22, Spring 15, Speed 245
+  // Defaults: HP 126, Energy 116, Melee 22, Spring 15, Speed 245
   pico: {
     badgeIcon: '🔋',
     archetype: 'Stamina',
-    hpMult: 132 / 120,
-    energyMult: 1.25,
+    hpMult: 126 / 120,
+    energyMult: 1.16,
     meleeMult: 1.0,
     springMult: 1.0,
     speedMult: 245 / 260,
   },
   // Didi — Slim Devon Rex pixie · fastest speedster & crafty ranged spring, agile light frame
-  // Defaults: HP 114, Energy 112, Melee 20, Spring 18, Speed 295
+  // Defaults: HP 118, Energy 112, Melee 20, Spring 18, Speed 295
   didi: {
     badgeIcon: '⚡',
     archetype: 'Speedster',
-    hpMult: 114 / 120,
+    hpMult: 118 / 120,
     energyMult: 1.12,
     meleeMult: 20 / 22,
     springMult: 18 / 15,
     speedMult: 295 / 260,
   },
   // Yolo — Sleek velvet black cat · high-speed, high-damage shadow assassin, fragile HP/energy
-  // Defaults: HP 106, Energy 92, Melee 25, Spring 17, Speed 286
+  // Defaults: HP 114, Energy 106, Melee 28, Spring 17, Speed 286
   yolo: {
     badgeIcon: '🗡',
     archetype: 'Assassin',
-    hpMult: 106 / 120,
-    energyMult: 0.92,
-    meleeMult: 25 / 22,
+    hpMult: 114 / 120,
+    energyMult: 1.06,
+    meleeMult: 28 / 22,
     springMult: 17 / 15,
     speedMult: 286 / 260,
   },

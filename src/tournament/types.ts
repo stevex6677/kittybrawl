@@ -197,6 +197,7 @@ export interface ObservedCat {
   readonly springHoldTime: number;
   readonly invulnTimer: number;
   readonly zoomiesTimer: number;
+  readonly zoomiesBonusPct: number;
   readonly shieldTimer: number;
   readonly healPackRemaining: number;
   readonly healPackMax: number;
@@ -218,6 +219,7 @@ export interface ObservedCat {
   readonly reversedTimer: number;
   readonly peeSoakTimer: number;
   readonly hairballSlowTimer: number;
+  readonly shadowSmokeSlowTimer: number;
   readonly laserDot: Readonly<Vec2> | null;
   readonly laserDotZ: number | null;
   readonly laserHookedBy: PlayerId | null;

@@ -108,7 +108,13 @@ export interface WaterParkHost {
   grantTomeBuff(
     playerId: PlayerId,
     buff: CatBuffKind,
-    opts?: { silent?: boolean; pos?: Vec2; skipBoatShare?: boolean }
+    opts?: {
+      durationOverride?: number;
+      bonusPctOverride?: number;
+      silent?: boolean;
+      pos?: Vec2;
+      skipBoatShare?: boolean;
+    }
   ): void;
   breakBox(box: BreakableBoxEntity, attacker?: PlayerState): void;
   detonateMegaShot(
@@ -301,7 +307,13 @@ export class WaterParkRuntime {
   public shareBuffWithBoatmate(
     p: PlayerState,
     buff: CatBuffKind,
-    opts?: { silent?: boolean; pos?: Vec2; skipBoatShare?: boolean }
+    opts?: {
+      durationOverride?: number;
+      bonusPctOverride?: number;
+      silent?: boolean;
+      pos?: Vec2;
+      skipBoatShare?: boolean;
+    }
   ): void {
     const h = this.host;
     if (!h.arena.waterpark || opts?.skipBoatShare || !p.waterpark || p.waterpark.kayakId === null) {
@@ -1164,6 +1176,8 @@ export class WaterParkRuntime {
     p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     p.shieldBlockTimer = Math.max(0, p.shieldBlockTimer - dt);
     p.zoomiesTimer = Math.max(0, p.zoomiesTimer - dt);
+    if (p.zoomiesTimer <= 0) p.zoomiesBonusPct = 0;
+    p.shadowSmokeSlowTimer = Math.max(0, p.shadowSmokeSlowTimer - dt);
     p.shieldTimer = Math.max(0, p.shieldTimer - dt);
     h.tickHealPackExpiry(p, dt);
     p.megaShotSpendTimer = Math.max(0, p.megaShotSpendTimer - dt);

@@ -1565,7 +1565,12 @@ export function grantTomeBuff(
   ctx: CoreContext,
   id: PlayerId,
   buff: CatBuffKind,
-  opts?: { durationOverride?: number; silent?: boolean; skipBoatShare?: boolean }
+  opts?: {
+    durationOverride?: number;
+    bonusPctOverride?: number;
+    silent?: boolean;
+    skipBoatShare?: boolean;
+  }
 ): void {
   const p = ctx.players[id];
   if (!p || p.hp <= 0) return;
@@ -1601,7 +1606,21 @@ export function grantTomeBuff(
   } else {
     const duration = Math.max(1, opts?.durationOverride ?? ctx.config.tomeBuffDuration);
     if (buff === 'zoomies') {
-      if (duration >= p.zoomiesTimer) p.zoomiesTimer = p.zoomiesDuration = duration;
+      const bonusPct = Math.max(0, opts?.bonusPctOverride ?? ctx.config.tomeZoomiesBonusPct);
+      if (p.zoomiesTimer <= 0) {
+        p.zoomiesTimer = p.zoomiesDuration = duration;
+        p.zoomiesBonusPct = bonusPct;
+      } else if (bonusPct > p.zoomiesBonusPct) {
+        p.zoomiesBonusPct = bonusPct;
+        p.zoomiesTimer = Math.max(p.zoomiesTimer, duration);
+        p.zoomiesDuration = Math.max(p.zoomiesDuration, p.zoomiesTimer);
+      } else if (bonusPct === p.zoomiesBonusPct) {
+        if (duration >= p.zoomiesTimer) p.zoomiesTimer = p.zoomiesDuration = duration;
+      } else if (duration * bonusPct > p.zoomiesTimer * p.zoomiesBonusPct) {
+        // Stronger active Tome is nearly expired; adopt the longer teammate rally
+        p.zoomiesTimer = p.zoomiesDuration = duration;
+        p.zoomiesBonusPct = bonusPct;
+      }
     } else if (duration >= p.shieldTimer) {
       p.shieldTimer = p.shieldDuration = duration;
       p.shieldBlockTimer = 0;
@@ -1617,7 +1636,7 @@ export function grantTomeBuff(
 export function clearPlayerBuffs(ctx: CoreContext, id: PlayerId): void {
   const p = ctx.players[id];
   if (!p) return;
-  p.zoomiesTimer = p.zoomiesDuration = 0;
+  p.zoomiesTimer = p.zoomiesDuration = p.zoomiesBonusPct = 0;
   p.shieldTimer = p.shieldDuration = 0;
   p.shieldBlockTimer = 0;
   p.healPackRemaining = 0;

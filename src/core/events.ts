@@ -240,8 +240,17 @@ export type CoreEvent =
   | { type: 'space-heater-place'; caster: EventActor; pos: Vec2; z: number }
   | { type: 'space-heater-pulse'; player: EventActor; gainedAny: boolean }
   | { type: 'shadow-clones-start'; player: EventActor }
-  | { type: 'shadow-poof'; ownerId: PlayerId; pos: Vec2; z: number; kind: 'split' | 'pop'; duration: number }
-  | { type: 'shadow-clone-pop'; cloneActor: EventActor }
+  | {
+      type: 'shadow-poof';
+      ownerId: PlayerId;
+      pos: Vec2;
+      z: number;
+      kind: 'split' | 'pop' | 'fade';
+      duration: number;
+      radius?: number;
+      hit?: boolean;
+    }
+  | { type: 'shadow-clone-pop'; cloneActor: EventActor; hitEnemies?: EventActor[] }
   | { type: 'roomba-start'; player: EventActor }
   | { type: 'roomba-bump'; pos: Vec2; z: number; rider: EventActor; hitCat: boolean }
   | { type: 'roomba-end'; player: EventActor; zapped: boolean }

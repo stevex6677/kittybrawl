@@ -288,6 +288,8 @@ export interface GameConfig {
   bunnyKickDuration: number;
   /** Pico's Zoomies Yowl: duration of the Zoomies Fury buff granted to Pico and teammates (s) */
   zoomiesYowlDuration: number;
+  /** Pico's Zoomies Yowl: speed & attack percentage bonus granted to teammates (Pico himself uses tomeZoomiesBonusPct) */
+  zoomiesYowlAllyBonusPct: number;
   /** Didi's Space Heater: how long the mini space heater stays lit (s) */
   spaceHeaterDuration: number;
   /** Didi's Space Heater: radius of the warm healing & energy circle (px) */
@@ -302,6 +304,8 @@ export interface GameConfig {
   shadowCloneHp: number;
   /** Yolo's Shadow Clones: paw-swipe damage dealt by each shadow clone */
   shadowCloneDamage: number;
+  /** Yolo's Shadow Clones: burst-smoke AOE damage dealt when a clone is shattered by enemy hits */
+  shadowClonePopDamage: number;
   /** Momo's Roomba Ride: total duration of riding the robot vacuum (s) */
   roombaDuration: number;
   /** Momo's Roomba Ride: fixed movement speed multiplier of Max Speed (ignores Energy & floor slows) */
@@ -690,6 +694,8 @@ export interface PlayerState {
   // Independent timers let Pico's team rally and Nine Lives coexist.
   zoomiesTimer: number;
   zoomiesDuration: number;
+  /** Active Zoomies Fury bonus percentage (e.g. 30 for Tome/Pico self, 20 for Pico teammate rally) */
+  zoomiesBonusPct: number;
   shieldTimer: number;
   shieldDuration: number;
   /** Brief flash timer when Nine Lives Shield reduces an incoming hit */
@@ -770,6 +776,8 @@ export interface PlayerState {
   hairballImmuneTimer: number;
   /** Remaining slow (sticky fur) after a hairball hit */
   hairballSlowTimer: number;
+  /** Remaining brief slow after being caught in a shattered Yolo Shadow Clone's burst smoke */
+  shadowSmokeSlowTimer: number;
   /** Visual: a hairball stuck on the cat's head like a hat (seconds left) */
   hairballHatTimer: number;
 
@@ -939,8 +947,12 @@ export interface ShadowPoofEvent {
   z: number;
   timer: number;
   duration: number;
-  /** 'split' on cast emergence, 'pop' when a clone is shattered or expires */
-  kind: 'split' | 'pop';
+  /** 'split' on cast emergence, 'pop' when shattered into damaging burst smoke, 'fade' on peaceful expiry */
+  kind: 'split' | 'pop' | 'fade';
+  /** Burst AOE radius (px) for 'pop' shockwave & smoke ring visualization */
+  radius?: number;
+  /** Whether a 'pop' smoke burst caught at least one enemy cat */
+  hit?: boolean;
 }
 
 /** Expanding 360° sound-wave ring from Pico's "老吴老吴" Zoomies Yowl (visual; buff lands on beat 2) */

@@ -29,8 +29,13 @@ import type {
  *    0.90x carry speed, 3x bare-paw knockback with zero attacker recoil, and Wall Splat (+12 dmg + 0.4s stun);
  *    Purr Playground high perches (lofts, cat-tree peaks, sky sniper towers) randomly spawn
  *    Toy Springs, Mystery Blind Boxes, and knockable props.
+ * 7: Breed & skill balance pass: Pico HP 126 / Energy 116, Zoomies Yowl 7s (+30% self / +20% teammates);
+ *    Didi HP 118, Space Heater 9.5s / 4.5 HP/s; Yolo HP 114 / Energy 106 / Melee 28, clone swipe CD 1.2x,
+ *    and popped clones detonate in an 80px shadow-smoke burst (6 dmg + 0.35s slow + brief flinch);
+ *    Mocha Speed 228 and full walk speed (1.0x) during Scratcher Rampage;
+ *    Maki Scaredy Pee puddle radius 96px and 10 DPS.
  */
-export const RULES_VERSION = 6;
+export const RULES_VERSION = 7;
 
 /** Only bumps faster than this (px/s into the wall) make a sound */
 export const WALL_BUMP_MIN_SPEED = 230;

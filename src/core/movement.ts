@@ -62,6 +62,7 @@ import {
   ROOMBA_RIDE,
   SCARE_PEE,
   SCRATCHER_RAMPAGE,
+  SHADOW_CLONES,
   isPlantedNow,
 } from './skills';
 import { WATERPARK, getDockForPos } from '../maps/waterpark';
@@ -310,6 +311,7 @@ export function updatePlayer(
   p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   p.shieldBlockTimer = Math.max(0, p.shieldBlockTimer - dt);
   p.zoomiesTimer = Math.max(0, p.zoomiesTimer - dt);
+  if (p.zoomiesTimer <= 0) p.zoomiesBonusPct = 0;
   p.shieldTimer = Math.max(0, p.shieldTimer - dt);
   ctx.tickHealPackExpiry(p, dt);
   p.megaShotSpendTimer = Math.max(0, p.megaShotSpendTimer - dt);
@@ -332,6 +334,7 @@ export function updatePlayer(
   p.reviveCompleteFlashTimer = Math.max(0, p.reviveCompleteFlashTimer - dt);
   p.hairballImmuneTimer = Math.max(0, p.hairballImmuneTimer - dt);
   p.hairballSlowTimer = Math.max(0, p.hairballSlowTimer - dt);
+  p.shadowSmokeSlowTimer = Math.max(0, p.shadowSmokeSlowTimer - dt);
   p.hairballHatTimer = Math.max(0, p.hairballHatTimer - dt);
   p.peeTimer = Math.min(99, p.peeTimer + dt);
   p.peeCooldown = Math.max(0, p.peeCooldown - dt);
@@ -467,6 +470,7 @@ export function updatePlayer(
     (p.tunnelBoostTimer > 0 ? 1.36 : 1) *
     (isWellFed(p) ? WELL_FED_SPEED : 1) *
     (p.hairballSlowTimer > 0 ? HAIRBALL_STORM.slowFactor : 1) *
+    (p.shadowSmokeSlowTimer > 0 ? SHADOW_CLONES.popBurstSlowFactor : 1) *
     (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
     (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
     (p.laserHookedBy !== null ? LASER_POINTER.chaseSpeedScale : 1);

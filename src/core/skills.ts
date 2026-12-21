@@ -268,8 +268,8 @@ export const SCRATCHER_RAMPAGE = {
   swingKnockback: 640,
   swingHitstun: 0.3,
   swingCooldownScale: 1.35,
-  /** Upright waddle is slower than trotting on all fours */
-  walkSpeedScale: 0.82,
+  /** Upright giant stride keeps full normal walk speed (no slow penalty during Rampage) */
+  walkSpeedScale: 1.0,
   /** Fraction of incoming knockback a giant Mocha still takes */
   knockbackTaken: 0.3,
   slamKnockback: 560,
@@ -517,7 +517,7 @@ export const BUNNY_KICK = {
 
 /**
  * Pico's Zoomies Yowl ("老吴老吴" battle cry): a classic cat-fight standoff yowl that rallies
- * Pico and all living teammates into Zoomies Fury (+30% speed & attack).
+ * Pico (+30% speed & attack) and all living teammates (+20% speed & attack) into Zoomies Fury.
  *
  * Timeline (seconds since the cast, `skillTimer`):
  * 0.00–0.10  puff & brace: Halloween-cat arch, fur puffs up, airplane ears pin flat, tail bristles
@@ -636,8 +636,9 @@ export function yowlBeats(t: number): YowlBeats {
  *
  * Each decoy mirrors real Yolo's exact overhead status bar (tag, HP, energy, toy springs, active
  * skill ring) and 3D appearance, prowls independently with flanking AI, and swipes with claws—yet
- * secretly holds only fragile `shadowCloneHp` (default 30 HP, popping into dark smoke and golden
- * sparks after a couple of hits).
+ * secretly holds only fragile `shadowCloneHp` (default 30 HP). When shattered by damage, a clone
+ * detonates into an 80px burst of dark shadow smoke that deals light AOE damage (`shadowClonePopDamage`,
+ * default 6 HP) and briefly slows and flinches nearby enemies.
  */
 export const SHADOW_CLONES = {
   /** Number of AI decoy clones spawned (total Yolos on screen = 1 + count = 3) */
@@ -652,10 +653,24 @@ export const SHADOW_CLONES = {
   cloneKnockbackScale: 0.55,
   /** Clone hitstun inflicted on opponent swipe hit (s) */
   cloneHitstun: 0.14,
-  /** Clone swipe cooldown multiplier vs. normal meleeCooldown */
-  cloneCooldownScale: 1.75,
-  /** Duration of the 3D smoke poof VFX on split / pop (s) */
+  /** Clone swipe cooldown multiplier vs. normal meleeCooldown (1.2 = 0.60s vs real 0.50s) */
+  cloneCooldownScale: 1.2,
+  /** Duration of the 3D smoke poof VFX on split / peaceful fade (s) */
   poofDuration: 0.52,
+  /** Duration of the dramatic burst-smoke VFX when a clone is shattered by damage (s) */
+  popPoofDuration: 0.88,
+  /** AOE radius (px) of the burst smoke explosion when a clone is shattered */
+  popBurstRadius: 80,
+  /** Vertical tolerance (px) for enemies caught in a clone's burst smoke */
+  popBurstVerticalReach: 72,
+  /** Light radial knockback impulse (px/s) from a clone's burst smoke */
+  popBurstKnockback: 185,
+  /** Brief stagger (s) inflicted on enemies caught in a clone's burst smoke */
+  popBurstHitstun: 0.14,
+  /** Movement slow duration (s) inflicted on enemies caught in a clone's burst smoke */
+  popBurstSlowDuration: 0.35,
+  /** Movement speed multiplier while slowed by burst shadow smoke */
+  popBurstSlowFactor: 0.72,
 } as const;
 
 /** 0..1 room-dimming envelope for Yolo's Shadow Clones at skill time `t` of `duration`. */
