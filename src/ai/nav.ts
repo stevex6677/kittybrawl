@@ -28,6 +28,41 @@ function isSolidObstacle(obs: RectObstacle): boolean {
   return !obs.jumpable;
 }
 
+function hasClearSolidSegment(arena: ArenaMap, from: Vec2, to: Vec2): boolean {
+  for (const obs of arena.obstacles) {
+    if (
+      (isSolidObstacle(obs) || (obs.trampolineOnly && !obs.passUnder)) &&
+      segmentIntersectsRect(from, to, obs)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Returns true if `goal` is inside the playable bounds and a cat can walk to (or stand within
+ * `maxGap` of) it without crossing a solid wall or unpassable obstacle.
+ */
+export function isPointNavReachable(
+  arena: ArenaMap,
+  goal: Vec2,
+  allowFurniture = true,
+  maxGap = 36
+): boolean {
+  if (outsideArena(arena, goal, 0)) return false;
+  const grid = getNavGrid(arena);
+  const rawGoal = worldToCell(grid, goal);
+  const g = findNearestWalkable(grid, rawGoal.c, rawGoal.r, allowFurniture);
+  if (!g) return false;
+  if (g.c === rawGoal.c && g.r === rawGoal.r) return true;
+  const gPos = cellToWorld(grid, g.c, g.r);
+  return (
+    Math.hypot(gPos.x - goal.x, gPos.y - goal.y) <= maxGap &&
+    hasClearSolidSegment(arena, gPos, goal)
+  );
+}
+
 /** Builds (and caches) a lightweight navigation grid for an arena. */
 export function getNavGrid(arena: ArenaMap): NavGrid {
   const cached = gridCache.get(arena);
@@ -269,7 +304,13 @@ export function findArenaPath(
   const s = findNearestWalkable(grid, rawStart.c, rawStart.r, allowFurniture);
   const g = findNearestWalkable(grid, rawGoal.c, rawGoal.r, allowFurniture);
   if (!s || !g) return [goal];
-  if (s.c === g.c && s.r === g.r) return [goal];
+  const gPos = cellToWorld(grid, g.c, g.r);
+  const rawGoalBlocked = g.c !== rawGoal.c || g.r !== rawGoal.r;
+  const goalBehindWall =
+    rawGoalBlocked &&
+    (outsideArena(arena, goal, 0) || !hasClearSolidSegment(arena, gPos, goal));
+  const finalGoal = goalBehindWall ? gPos : goal;
+  if (s.c === g.c && s.r === g.r) return [finalGoal];
 
   const total = grid.cols * grid.rows;
   const gScore = new Float32Array(total);
@@ -419,7 +460,7 @@ export function findArenaPath(
   }
   rawPoints.reverse();
   if (reached && rawPoints.length > 0) {
-    rawPoints[rawPoints.length - 1] = goal;
+    rawPoints[rawPoints.length - 1] = finalGoal;
   }
 
   // Smooth path by skipping unnecessary intermediate floor waypoints

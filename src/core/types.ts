@@ -361,7 +361,12 @@ export interface GameConfig {
  * Future camera/gesture input providers only need to produce this interface.
  */
 export interface PlayerControlFrame {
-  /** Normalized or raw aim vector. Null when stick/keys are neutral (keeps previous facing). */
+  /**
+   * Normalized or raw aim vector. Null when stick/keys are neutral (keeps previous facing).
+   * Single-stick rule: whenever `directMoveVector` is non-zero, on-foot facing/aim follows
+   * `directMoveVector` (matching keyboard & gamepad controls); `aimVector` can only turn the cat
+   * independently when stationary (`directMoveVector` is null/zero).
+   */
   aimVector: Vec2 | null;
   /**
    * Direct directional movement vector from keyboard / controller stick or D-pad.

@@ -895,10 +895,10 @@ export class CatAiBrain {
 
     // If dodging a high-priority projectile/hairball/slam, execute dodge right away
     if (dodge.urgent) {
-      const aimVec = dodge.aimOverride ?? dodge.moveDir;
+      const moveDir = dodge.aimOverride ?? dodge.moveDir;
       return this.applyHissteriaAdaptation(me, prof, {
-        aimVector: aimVec,
-        directMoveVector: dodge.moveDir,
+        aimVector: moveDir,
+        directMoveVector: moveDir,
         moveTaps: 0,
         brakeTaps: 0,
         dashPressed: dodge.wantDash,
@@ -2544,6 +2544,7 @@ export class CatAiBrain {
     });
 
     if (me.meleePhase !== 'idle') {
+      frame.directMoveVector = null;
       frame.aimVector = dirToOpp;
       return frame;
     }
@@ -2558,6 +2559,7 @@ export class CatAiBrain {
       me.hitstunTimer <= 0 &&
       this.inMeleeRangeTime >= prof.meleeReactionDelay
     ) {
+      frame.directMoveVector = null;
       frame.aimVector = this.swipeAim(engine, me, opp) ?? dirToOpp;
       frame.meleePressed = true;
       this.attackPauseTimer = this.randRange(prof.meleePauseMin, prof.meleePauseMax);
@@ -2577,6 +2579,7 @@ export class CatAiBrain {
     ) {
       const aim = this.swipeAim(engine, me, null);
       if (aim) {
+        frame.directMoveVector = null;
         frame.aimVector = aim;
         frame.meleePressed = true;
         this.attackPauseTimer = this.randRange(prof.meleePauseMin, prof.meleePauseMax);
@@ -2592,6 +2595,7 @@ export class CatAiBrain {
       }
       if (this.whiffArmed && dOpp > effectiveMeleeReach && dOpp < effectiveMeleeReach + 38) {
         this.whiffArmed = false;
+        frame.directMoveVector = null;
         frame.aimVector = dirToOpp;
         frame.meleePressed = true;
         this.attackPauseTimer = this.randRange(prof.meleePauseMin, prof.meleePauseMax);
@@ -2624,6 +2628,7 @@ export class CatAiBrain {
       me.meleeCooldownTimer <= 0 &&
       hasClearCombatLOS(engine.arena, me.pos, opp.pos)
     ) {
+      frame.directMoveVector = null;
       frame.aimVector = normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
       frame.meleePressed = true;
       this.attackPauseTimer = this.randRange(prof.meleePauseMin, prof.meleePauseMax);
@@ -2641,6 +2646,7 @@ export class CatAiBrain {
       if (trickBomb) {
         const aimBomb = normalize(trickBomb.pos.x - me.pos.x, trickBomb.pos.y - me.pos.y);
         if (aimBomb) {
+          frame.directMoveVector = null;
           frame.aimVector = aimBomb;
           frame.dartPressed = true;
           frame.dartHeld = false;
@@ -2672,11 +2678,12 @@ export class CatAiBrain {
       };
       const rawAim = normalize(predPos.x - me.pos.x, predPos.y - me.pos.y);
       if (rawAim) {
+        // Single-stick rule: pause movement on the fire frame so aimVector sets the shot facing cleanly.
+        frame.directMoveVector = null;
         frame.aimVector = rotateVec(rawAim, oppFrozen && this.tier >= 2 ? this.aimNoiseAngle * 0.35 : this.aimNoiseAngle);
         frame.dartPressed = true;
         frame.dartHeld = !!charge;
-        if (charge) frame.directMoveVector = null;
-        else this.springHesitationTimer = this.randRange(prof.springPauseMin, prof.springPauseMax);
+        if (!charge) this.springHesitationTimer = this.randRange(prof.springPauseMin, prof.springPauseMax);
       }
     }
 

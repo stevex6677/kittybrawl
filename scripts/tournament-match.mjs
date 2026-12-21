@@ -54,7 +54,7 @@ const SINGLE_DRAFT = Boolean(args['single-draft']);
 const MAP = args.map ?? 'random';
 const ROUNDS = Math.max(1, Number(args.rounds ?? 1));
 const MIRROR = Boolean(args.mirror);
-const MAX_SEC = Number(args.max ?? 90);
+const MAX_SEC_ARG = args.max !== undefined ? Number(args.max) : undefined;
 const VERIFY_REPLAY = Boolean(args['verify-replay']);
 const SAVE_REPLAY = args['no-replay']
   ? false
@@ -69,6 +69,7 @@ await warnIfSettingsDiverge(server);
 
 try {
   const tournament = await server.ssrLoadModule('/src/tournament/index.ts');
+  const MAX_SEC = MAX_SEC_ARG ?? tournament.DEFAULT_MAX_MATCH_SECONDS;
   const mapPool =
     typeof args.maps === 'string'
       ? args.maps

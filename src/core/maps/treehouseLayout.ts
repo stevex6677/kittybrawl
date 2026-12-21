@@ -122,9 +122,9 @@ export function createTreehouseArena(size: ArenaMap['size']): ArenaMap {
     placeRect('treehouse-cabin-north', cx - 128, WALL_THICKNESS, 256, 52, 'wall');
     placeRect('treehouse-north', cx - 128, 76, 256, 108, 'crate', canopyZ, { trampolineOnly: true });
 
-    // 2. Twin West & East Canopy Lookouts (seesaw landing platforms hugging outer flanks)
-    placeRect('treehouse-west', 34, midY - 76, 130, 152, 'crate', canopyZ, { trampolineOnly: true });
-    placeRect('treehouse-east', width - 34 - 130, midY - 76, 130, 152, 'crate', canopyZ, { trampolineOnly: true });
+    // 2. Twin West & East Canopy Lookouts (flush with WALL_THICKNESS so springs never wedge behind them)
+    placeRect('treehouse-west', WALL_THICKNESS, midY - 76, 136, 152, 'crate', canopyZ, { trampolineOnly: true });
+    placeRect('treehouse-east', width - WALL_THICKNESS - 136, midY - 76, 136, 152, 'crate', canopyZ, { trampolineOnly: true });
 
     // 3. South Sunlit Canopy Terrace (open-air cantilevered terrace hugging the south edge, pass-under!)
     placeRect('treehouse-south', cx - 114, height - 126, 228, 94, 'crate', canopyZ, {
@@ -187,9 +187,9 @@ export function createTreehouseArena(size: ArenaMap['size']): ArenaMap {
     placeRect('treehouse-cabin-north', cx - 178, WALL_THICKNESS, 356, 68, 'wall');
     placeRect('treehouse-north', cx - 178, 92, 356, 140, 'crate', canopyZ, { trampolineOnly: true });
 
-    // 2. Twin West & East Canopy Lookouts
-    placeRect('treehouse-west', 38, midY - 106, 166, 212, 'crate', canopyZ, { trampolineOnly: true });
-    placeRect('treehouse-east', width - 38 - 166, midY - 106, 166, 212, 'crate', canopyZ, { trampolineOnly: true });
+    // 2. Twin West & East Canopy Lookouts (flush with WALL_THICKNESS so springs never wedge behind them)
+    placeRect('treehouse-west', WALL_THICKNESS, midY - 106, 176, 212, 'crate', canopyZ, { trampolineOnly: true });
+    placeRect('treehouse-east', width - WALL_THICKNESS - 176, midY - 106, 176, 212, 'crate', canopyZ, { trampolineOnly: true });
 
     // 3. South Sunlit Canopy Terrace (cantilevered pass-under hugging the south edge!)
     placeRect('treehouse-south', cx - 160, height - 146, 320, 112, 'crate', canopyZ, {

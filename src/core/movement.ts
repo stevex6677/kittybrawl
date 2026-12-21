@@ -238,6 +238,26 @@ export function updatePlayer(
     if (assisted !== frame.directMoveVector) frame = { ...frame, directMoveVector: assisted };
   }
 
+  // Single-stick locomotion rule: while moving via directMoveVector, facing/aim must match
+  // movement direction (just like keyboard & gamepad players). Only when stationary
+  // (directMoveVector is null/zero) can aimVector turn the cat independently.
+  if (frame.directMoveVector) {
+    const moveLen = Math.hypot(frame.directMoveVector.x, frame.directMoveVector.y);
+    if (moveLen > 1e-4) {
+      const unitMove: Vec2 = {
+        x: frame.directMoveVector.x / moveLen,
+        y: frame.directMoveVector.y / moveLen,
+      };
+      if (
+        !frame.aimVector ||
+        Math.abs(frame.aimVector.x - unitMove.x) > 1e-4 ||
+        Math.abs(frame.aimVector.y - unitMove.y) > 1e-4
+      ) {
+        frame = { ...frame, aimVector: unitMove };
+      }
+    }
+  }
+
   // Advance melee strike lifecycle (windup -> active -> recover -> idle)
   if (p.meleePhase === 'windup') {
     p.meleePhaseTimer -= dt;
@@ -611,6 +631,7 @@ export function updatePlayer(
         if (maxed) {
           sb.packing = false;
           sb.packProgress = 0;
+          p.springHoldTime = 0;
         }
         ctx.emit({
           type: 'snowball-pack-complete',
