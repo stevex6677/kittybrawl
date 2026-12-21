@@ -15,7 +15,8 @@
     "tournament:match": "node scripts/tournament-match.mjs",
     "tournament:league": "node scripts/tournament-league.mjs",
     "tournament:list": "node scripts/tournament-match.mjs --list",
-    "tournament:analyze": "node scripts/tournament-analyze.mjs"
+    "tournament:analyze": "node scripts/tournament-analyze.mjs",
+    "tournament:lab": "node tournament/lab/cli.mjs"
   },
   "devDependencies": {
     "@elevenlabs/elevenlabs-js": "^2.82.0",
