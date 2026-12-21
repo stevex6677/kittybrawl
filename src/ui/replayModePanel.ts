@@ -77,6 +77,49 @@ export function getReplayFileParam(url: URL): string | null {
   return raw;
 }
 
+export function getReplayTimeParam(url: URL): number | null {
+  const raw = url.searchParams.get('t');
+  if (!raw) return null;
+  const sec = Number(raw);
+  return Number.isFinite(sec) && sec > 0 ? sec : null;
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function shortReplayId(filename: string | null, matchId?: string | null): string {
+  if (filename) {
+    const m = filename.match(/_([a-zA-Z0-9-]+)\.replay\.json$/);
+    if (m) return m[1].slice(-8);
+  }
+  if (matchId) return matchId.slice(-8);
+  return '';
+}
+
 /**
  * In-page 3v3 AI Tournament Replay Viewer modeled after TestModePanel.
  * Reuses the main game's live GameEngine, Render3DController, and SoundEffects directly
@@ -95,6 +138,7 @@ interface RosterCardRefs {
 export class ReplayModePanel {
   public readonly directEntry: boolean;
   public readonly initialReplayFile: string | null;
+  public readonly initialReplayTimeSec: number | null;
 
   private readonly root: HTMLElement;
   private readonly redNameEl: HTMLElement;
@@ -113,6 +157,10 @@ export class ReplayModePanel {
   private readonly scrubSlider: HTMLInputElement;
   private readonly speedGroup: HTMLElement;
   private readonly btnMute: HTMLButtonElement;
+  private readonly btnCopyId: HTMLButtonElement;
+  private readonly btnDraftCopyId: HTMLButtonElement;
+  private readonly btnResultCopyId: HTMLButtonElement;
+  private readonly toastEl: HTMLElement;
   private readonly fileInput: HTMLInputElement;
 
   private readonly btnDrawer: HTMLButtonElement;
@@ -138,6 +186,8 @@ export class ReplayModePanel {
   private filteredReplayItems: ReplayListItem[] = [];
   private teamNamesById = new Map<string, string>();
   private currentReplayFilename: string | null = null;
+  private currentReplayIsServerFile = false;
+  private toastTimer: number | null = null;
 
   private selectedTeams: string[] = [];
   private winnerFilter = 'all';
@@ -181,6 +231,7 @@ export class ReplayModePanel {
     const url = new URL(window.location.href);
     this.directEntry = isReplayModeUrl(url);
     this.initialReplayFile = getReplayFileParam(url);
+    this.initialReplayTimeSec = getReplayTimeParam(url);
 
     this.root = document.createElement('div');
     this.root.id = 'replay-mode-root';
@@ -214,6 +265,7 @@ export class ReplayModePanel {
             <button class="rm-btn rm-btn-icon" data-rm="btn-next-match" type="button" title="Next match in filter" disabled>▶</button>
           </div>
           <button class="rm-btn" data-rm="btn-draft" type="button">BP Draft</button>
+          <button class="rm-btn rm-btn-copy" data-rm="btn-copy-id" type="button" title="Copy replay ID (C)" disabled>📋 Copy ID</button>
           <label class="rm-btn rm-file-btn">
             Open JSON
             <input data-rm="file-input" type="file" accept=".json" hidden />
@@ -222,6 +274,8 @@ export class ReplayModePanel {
           <button class="rm-btn rm-btn-exit" data-rm="btn-exit" type="button">Exit</button>
         </div>
       </header>
+
+      <div class="rm-toast hidden" data-rm="toast" role="status" aria-live="polite"></div>
 
       <aside class="rm-roster rm-roster-red" data-rm="roster-red"></aside>
       <aside class="rm-roster rm-roster-blue" data-rm="roster-blue"></aside>
@@ -336,7 +390,10 @@ export class ReplayModePanel {
               <h2 data-rm="draft-title">3v3 Snake Draft</h2>
               <p class="rm-sub" data-rm="draft-sub"></p>
             </div>
-            <button class="rm-btn" data-rm="btn-close-draft" type="button">✕</button>
+            <div class="rm-modal-head-actions">
+              <button class="rm-btn rm-btn-copy" data-rm="btn-draft-copy-id" type="button" title="Copy replay filename">📋 Copy ID</button>
+              <button class="rm-btn" data-rm="btn-close-draft" type="button">✕</button>
+            </div>
           </div>
           <div class="rm-section-label">RANDOMLY BANNED (3)</div>
           <div class="rm-ban-row" data-rm="draft-bans"></div>
@@ -357,6 +414,7 @@ export class ReplayModePanel {
           <div class="rm-modal-foot rm-result-foot">
             <button class="rm-tr-btn" data-rm="btn-result-library" type="button">📂 Library</button>
             <button class="rm-tr-btn" data-rm="btn-result-draft" type="button">BP Draft</button>
+            <button class="rm-tr-btn rm-btn-copy" data-rm="btn-result-copy-id" type="button" title="Copy replay filename">📋 Copy ID</button>
             <button class="rm-tr-btn" data-rm="btn-result-replay" type="button">⟲ Watch Again</button>
             <button class="rm-tr-btn rm-tr-primary" data-rm="btn-result-next" type="button">Next Match ▶</button>
             <button class="rm-tr-btn" data-rm="btn-result-close" type="button">Close</button>
@@ -386,6 +444,10 @@ export class ReplayModePanel {
     this.scrubSlider = q<HTMLInputElement>('scrub');
     this.speedGroup = q('speeds');
     this.btnMute = q<HTMLButtonElement>('btn-mute');
+    this.btnCopyId = q<HTMLButtonElement>('btn-copy-id');
+    this.btnDraftCopyId = q<HTMLButtonElement>('btn-draft-copy-id');
+    this.btnResultCopyId = q<HTMLButtonElement>('btn-result-copy-id');
+    this.toastEl = q('toast');
     this.fileInput = q<HTMLInputElement>('file-input');
 
     this.btnDrawer = q<HTMLButtonElement>('btn-drawer');
@@ -458,7 +520,12 @@ export class ReplayModePanel {
       const data = await this.fetchReplayFile(targetFile);
       if (data) {
         this.currentReplayFilename = targetFile;
-        this.loadReplay(data, true, false);
+        this.currentReplayIsServerFile = true;
+        const jumpSec = filename ? null : this.initialReplayTimeSec;
+        this.loadReplay(data, jumpSec === null, false);
+        if (jumpSec !== null && data.dt > 0) {
+          this.seekToTick(Math.round(jumpSec / data.dt));
+        }
         void this.refreshReplayDrawer(false);
         return;
       }
@@ -471,6 +538,7 @@ export class ReplayModePanel {
       const latest = await this.fetchReplayFile(firstFile);
       if (latest) {
         this.currentReplayFilename = firstFile;
+        this.currentReplayIsServerFile = true;
         this.loadReplay(latest, false, false);
         this.renderLibraryRows();
         this.updateMatchNavButtons();
@@ -485,6 +553,8 @@ export class ReplayModePanel {
     this.playing = false;
     this.currentReplay = null;
     this.currentReplayFilename = null;
+    this.currentReplayIsServerFile = false;
+    this.btnCopyId.disabled = true;
     document.body.classList.remove('replay-mode-active');
     this.root.classList.add('hidden');
     this.drawerModal.classList.add('hidden');
@@ -733,6 +803,16 @@ export class ReplayModePanel {
     });
     q('btn-result-close').addEventListener('click', () => this.resultModal.classList.add('hidden'));
 
+    this.btnCopyId.addEventListener('click', () => {
+      void this.copyCurrentReplayRef(true, this.btnCopyId);
+    });
+    this.btnDraftCopyId.addEventListener('click', () => {
+      void this.copyCurrentReplayRef(false, this.btnDraftCopyId);
+    });
+    this.btnResultCopyId.addEventListener('click', () => {
+      void this.copyCurrentReplayRef(false, this.btnResultCopyId);
+    });
+
     this.btnMute.addEventListener('click', () => {
       this.audio.unlock();
       this.audio.muted = !this.audio.muted;
@@ -748,6 +828,7 @@ export class ReplayModePanel {
         const parsed = JSON.parse(await f.text()) as ReplayFile;
         if (parsed.version === 1 && Array.isArray(parsed.frames)) {
           this.currentReplayFilename = f.name;
+          this.currentReplayIsServerFile = false;
           this.loadReplay(parsed, true, false);
         }
       } catch (err) {
@@ -773,6 +854,9 @@ export class ReplayModePanel {
         }
       } else if (e.code === 'KeyR') {
         this.btnRestart.click();
+      } else if (e.code === 'KeyC' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        void this.copyCurrentReplayRef(true, this.btnCopyId);
       } else if (e.code === 'ArrowRight') {
         this.btnStepFwd.click();
       } else if (e.code === 'ArrowLeft') {
@@ -829,6 +913,88 @@ export class ReplayModePanel {
     }
   }
 
+  private showToast(message: string): void {
+    this.toastEl.textContent = message;
+    this.toastEl.classList.remove('hidden');
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.add('hidden');
+      this.toastTimer = null;
+    }, 2400);
+  }
+
+  private flashCopiedButton(btn: HTMLButtonElement, copiedLabel = '✓ Copied!'): void {
+    const orig = btn.dataset.origLabel ?? btn.textContent ?? '📋 Copy ID';
+    btn.dataset.origLabel = orig;
+    btn.textContent = copiedLabel;
+    btn.classList.add('copied');
+    const prevTimer = Number(btn.dataset.copyTimer ?? 0);
+    if (prevTimer) window.clearTimeout(prevTimer);
+    const id = window.setTimeout(() => {
+      btn.textContent = orig;
+      btn.classList.remove('copied');
+      delete btn.dataset.copyTimer;
+    }, 1500);
+    btn.dataset.copyTimer = String(id);
+  }
+
+  private formatReplayRef(includeCurrentTime: boolean): string | null {
+    const replay = this.currentReplay;
+    if (!replay) return null;
+    const base = this.currentReplayFilename || replay.matchId;
+    if (
+      includeCurrentTime &&
+      this.currentTick > 0 &&
+      this.currentTick < replay.frames.length
+    ) {
+      const sec = (this.currentTick * replay.dt).toFixed(1);
+      return `${base} @ ${sec}s`;
+    }
+    return base;
+  }
+
+  private async copyCurrentReplayRef(
+    includeCurrentTime: boolean,
+    triggerBtn?: HTMLButtonElement
+  ): Promise<void> {
+    const ref = this.formatReplayRef(includeCurrentTime);
+    if (!ref) return;
+    const ok = await copyTextToClipboard(ref);
+    if (ok) {
+      if (triggerBtn) this.flashCopiedButton(triggerBtn);
+      this.showToast(`Copied: ${ref}`);
+    } else {
+      window.prompt('Copy replay ID:', ref);
+    }
+  }
+
+  private syncUrlReplayParam(): void {
+    if (!this.currentReplayIsServerFile || !this.currentReplayFilename) return;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('replay', this.currentReplayFilename);
+      url.searchParams.delete('t');
+      window.history.replaceState(null, '', url.toString());
+    } catch {
+      // Ignore history API errors
+    }
+  }
+
+  private syncCopyButtonState(): void {
+    const replay = this.currentReplay;
+    const base = this.currentReplayFilename || replay?.matchId || '';
+    const shortId = shortReplayId(this.currentReplayFilename, replay?.matchId);
+    this.btnCopyId.disabled = !replay;
+    const label = shortId ? `📋 #${shortId}` : '📋 Copy ID';
+    if (!this.btnCopyId.classList.contains('copied')) {
+      this.btnCopyId.textContent = label;
+    }
+    this.btnCopyId.dataset.origLabel = label;
+    this.btnCopyId.title = replay
+      ? `Copy replay ID (key C — includes current timestamp when mid-match)\n${base}`
+      : 'Copy replay ID';
+  }
+
   private async openReplayItem(
     item: ReplayListItem,
     showDraft: boolean,
@@ -837,6 +1003,7 @@ export class ReplayModePanel {
     const data = await this.fetchReplayFile(item.filename);
     if (!data) return;
     this.currentReplayFilename = item.filename;
+    this.currentReplayIsServerFile = true;
     this.loadReplay(data, showDraft, autoPlay);
     this.updateMatchNavButtons();
   }
@@ -904,6 +1071,8 @@ export class ReplayModePanel {
       this.audio.unlock();
       this.playing = true;
     }
+    this.syncCopyButtonState();
+    this.syncUrlReplayParam();
     this.updatePlayButton();
     this.updateMatchNavButtons();
   }
@@ -1218,6 +1387,7 @@ export class ReplayModePanel {
         item.mapName,
         item.reason,
         item.seed != null ? String(item.seed) : '',
+        item.matchId ?? '',
         item.filename,
       ]
         .join(' ')
@@ -1774,6 +1944,7 @@ export class ReplayModePanel {
         tags.push('<span class="rm-tag old" title="Recorded under older game rules: playback will not match the real match">⚠ Old rules</span>');
       }
 
+      const cardShortId = shortReplayId(item.filename, item.matchId);
       const card = document.createElement('div');
       card.className = `rm-match-card ${isCurrent ? 'current' : ''}`;
       card.setAttribute('role', 'button');
@@ -1791,6 +1962,7 @@ export class ReplayModePanel {
         <div class="rm-mc-center">
           <div class="rm-mc-map-row">
             <span class="rm-map-pill">${escapeHtml(this.shortMapLabel(item.mapId, item.mapName))}</span>
+            ${cardShortId ? `<span class="rm-mc-id" title="${escapeHtml(item.filename)}">#${escapeHtml(cardShortId)}</span>` : ''}
             ${isCurrent ? '<span class="rm-now-pill">WATCHING</span>' : ''}
           </div>
           <div class="rm-mc-meta">${item.durationSec.toFixed(1)}s · ${escapeHtml(item.reason.toUpperCase())}</div>
@@ -1808,11 +1980,27 @@ export class ReplayModePanel {
 
         <div class="rm-mc-actions">
           <button class="rm-mc-btn rm-mc-play" data-act="play" type="button" title="Watch immediately in 3D">▶ Play</button>
-          <button class="rm-mc-btn rm-mc-bp" data-act="bp" type="button" title="Inspect BP draft first">BP</button>
+          <div class="rm-mc-sub-actions">
+            <button class="rm-mc-btn rm-mc-bp" data-act="bp" type="button" title="Inspect BP draft first">BP</button>
+            <button class="rm-mc-btn rm-mc-copy" data-act="copy" type="button" title="Copy replay filename:\n${escapeHtml(item.filename)}">📋</button>
+          </div>
         </div>
       `;
 
       card.addEventListener('click', (e) => {
+        const copyBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-act="copy"]');
+        if (copyBtn) {
+          e.stopPropagation();
+          void copyTextToClipboard(item.filename).then((ok) => {
+            if (ok) {
+              this.flashCopiedButton(copyBtn, '✓');
+              this.showToast(`Copied: ${item.filename}`);
+            } else {
+              window.prompt('Copy replay ID:', item.filename);
+            }
+          });
+          return;
+        }
         const bpBtn = (e.target as HTMLElement).closest('[data-act="bp"]');
         if (bpBtn) {
           void this.openReplayItem(item, true, false);
