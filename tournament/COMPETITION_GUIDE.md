@@ -159,24 +159,26 @@ export default function createAgent(): TeamAgent {
 - `src/core/ultRuntime.ts`：各猫咪专属大招的运行时逻辑
 - `src/core/skills.ts`：各猫咪专属大招的参数与辅助判定
 - `src/core/breedStats.ts`：各猫咪品种的基础属性与倍率
-- `src/core/arena.ts`：地图地形布局、障碍物、高低台与通用地形几何函数
+- `src/core/arena.ts` & `src/core/arenaGeometry.ts`：地图注册表、高低台伤害/射程加成与通用障碍物/碰撞/刷点几何函数
 - `src/core/constants.ts`：战斗/物理/弹道/拉人常量、`RULES_VERSION` 与基础纯函数
 - `src/core/types.ts`：引擎状态、实体、控制帧、地图与配置类型定义
 - `src/core/config.ts`：默认全局设置与参数预设
 - `src/core/rng.ts`：确定性随机数生成器
 - `src/core/context.ts` & `src/core/events.ts`：核心模块共享上下文接口与向表现层发出的语义事件定义
 
-### `src/core/maps/`（锦标赛地图专属机制）
-- `src/core/maps/kitchenItems.ts` & `src/core/maps/kitchenItemsRuntime.ts`：阳光厨房道具（枕头、平底锅、碗盘、猫罐头等）的定义与运行时逻辑
-- `src/core/maps/bathroom.ts`：泡泡浴室地图机制与常量
-- `src/core/maps/snowBackyard.ts`：雪地后院地图机制与常量
-- `src/core/maps/treehouse.ts` & `src/core/maps/treehouseRuntime.ts`：树屋公园的跷跷板、树干梯子、树冠通道与弹簧机制
+### `src/core/maps/`（6 张锦标赛地图的地形布局与专属机制）
+- `src/core/maps/livingRoomLayout.ts`：客厅（`courtyard`）地形与家具布局
+- `src/core/maps/bedroomLayout.ts`：卧室（`bedroom`）地形与家具布局
+- `src/core/maps/kitchenLayout.ts`、`kitchenItems.ts`、`kitchenItemsRuntime.ts`：阳光厨房（`kitchen`）地形布局及场景道具（枕头、平底锅、碗盘、猫罐头等）的定义与运行时逻辑
+- `src/core/maps/bathroomLayout.ts` & `bathroom.ts`：泡泡浴室（`bathroom`）地形布局、机制与常量
+- `src/core/maps/snowBackyardLayout.ts` & `snowBackyard.ts`：雪地后院（`snow-backyard`）地形布局、机制与常量
+- `src/core/maps/treehouseLayout.ts`、`treehouse.ts`、`treehouseRuntime.ts`：树屋公园（`treehouse`）地形布局及跷跷板、树干梯子、树冠通道与弹簧机制
 
 ### `src/tournament/`（大赛 SDK 与裁判/分析工具）
 - `src/tournament/`：`index.ts`、`types.ts`、`helpers.ts`、`observation.ts`、`matchRunner.ts`、`replayCodec.ts`、`analyzer.ts`（并经 SDK 重新导出 `src/ai/nav.ts` 的公开寻路、视线与几何辅助函数）
 
 ### 其余目录（参赛不用读）
-- `src/maps/`：非锦标赛地图（水上乐园 `waterpark.ts` / `waterparkRuntime.ts` 与普通后院 `backyard.ts`），不在 3v3 锦标赛地图池内
+- `src/maps/`：非锦标赛地图（游乐场 `playgroundLayout.ts`、普通后院 `backyardLayout.ts` / `backyard.ts`、水上乐园 `waterparkLayout.ts` / `waterpark.ts` / `waterparkRuntime.ts` 与漩涡 `whirlpoolLayout.ts`），不在 3v3 锦标赛地图池内
 - `src/presentation/`、`src/render3d/`、`src/render/`、`src/ui/`、`src/audio/`、`src/input/`：特效、镜头演出、3D 渲染、界面、音效与输入等表现层代码
 - `src/ai/catAi.ts`：内置 AI（**严禁阅读、导入或复制**）
 - 说明：`src/` 根目录保留了旧路径的兼容转发文件（如 `src/engine.ts`），实际规则实现均位于 `src/core/`。
