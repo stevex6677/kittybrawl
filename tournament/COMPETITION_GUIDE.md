@@ -29,7 +29,7 @@
 ## 2. 合规红线（Fair-Play Rules）
 
 1. **目录边界**：所有代码必须放在自己独立的目录下：`tournament/entries/<your-bot-id>/`（入口文件为 `index.ts`）。不得修改 `src/`、`scripts/` 或其他选手目录。
-2. **禁止抄袭与窥探**：严禁读取、导入或复制 `src/ai/catAi.ts`（或调用 `createBuiltinDifficultBenchmark`）；为保证盲赛公平，也**不得读取 `tournament/entries/` 下除 `_template/` 以外的其他选手代码**（季后赛离线备战时仅允许通过 `npm run tournament:analyze` 或公开战报/回放数据复盘，不得查看对手源码或本地加载对手 Bot 陪练）。允许导入 `src/tournament` 暴露的公共 SDK 与导航辅助函数。
+2. **禁止抄袭与窥探**：严禁读取、导入或复制 `src/ai/catAi.ts`（或调用 `createBuiltinDifficultBenchmark`）；为保证盲赛公平，也**不得读取 `tournament/entries/` 下除 `_template/` 以外的其他选手代码**（季后赛离线备战时仅允许通过 `npm run tournament:analyze` 或公开战报/回放数据复盘，不得查看对手源码或本地加载对手 Bot 陪练）。允许导入 `src/tournament` 暴露的公共 SDK 与导航辅助函数。同理，`tournament/lab/`（平衡性实验室，含参考 Bot）与 `npm run tournament:lab` 是游戏设计用的工具，**参赛者不得读取、导入或运行**。
 3. **纯净决策**：实战代码（`pickCat` 与 `decide`）运行期间只能基于裁判机传入的只读 `DraftState` 与 `TeamObservation` 决策；不得读写文件系统、不得发起网络请求、不得篡改任何外部全局状态。
 4. **耗时预算**：`decide()` 在 60Hz 下运行，单帧软预算 `50ms`（建议控制在 `< 1ms` 以保证联赛高效运行）。
 
@@ -89,7 +89,7 @@ export default function createAgent(): TeamAgent {
 - **官方只读工具库**（直接从 `../../../src/tournament` 导入）：
   - 寻路与几何：`findArenaPath`、`getNavGrid`、`hasClearCombatLOS`（近战/视线）、`hasClearProjectileLOS`（弹簧家具掩体视线）、`hasClearWalkLine`、`shouldJumpAlongDirection`、`outsideArena`、`boundaryReturnPoint`、`clampToArena`、`getJumpableSurfaceAt`、`getElevationRangeMult`、`getElevationDamageMult`、`getSpringUphillDamageMult`、`evalTunnelPos`、`evalTunnelZ`
   - 地图与环境工具：`BATH`、`inRefillRange`、`inDryerRange`、`SNOW_BACKYARD`、`isOnSnowBackyardDeck`、`isNearSnowGrill`、`isSnowFloorAt`、`TREEHOUSE`
-  - 数值与技能常量：`BREED_STATS`、`getBreedStats`、`BREED_SKILLS`、`SKILL_METER_MAX`、各猫大招参数常量、`SPRING_START_COUNT`、`SPRING_MAX_CARRY`、`REVIVE_DURATION_LARGE`、道具与罐头常量（`PAN_DAMAGE`、`DISH_DAMAGE_MULT`、`PILLOW_THROW_KNOCKBACK`、`CAN_MAX_HP_HEAL`、`CAN_EAT_ENERGY` 等）
+  - 数值与技能常量：`BREED_STATS`、`getBreedStats`、`BREED_SKILLS`、`SKILL_METER_MAX`、各猫大招参数常量、`SPRING_START_COUNT`、`SPRING_MAX_CARRY`、`REVIVE_DURATION_LARGE`、吃饱加速与充能常量（`WELL_FED_FRAC`、`WELL_FED_SPEED`、`FOOD_SKILL_PER_ENERGY`、`BREAK_SKILL_GAIN`）、道具与罐头常量（`PAN_DAMAGE`、`DISH_DAMAGE_MULT`、`PILLOW_THROW_KNOCKBACK`、`CAN_MAX_HP_HEAL`、`CAN_EAT_ENERGY` 等）
 
 ---
 

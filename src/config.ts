@@ -122,14 +122,14 @@ export const DEFAULT_CONFIG: GameConfig = {
   maxBombs: 3,
 
   // Meowgic Tomes, Breakable Floor Boxes & Pushable Furniture Props
-  tomeBuffDuration: 10,
+  tomeBuffDuration: 8,
   tomeZoomiesBonusPct: 30,
   tomeHealPackAmount: 50,
   tomeHealPackInstant: 20,
   tomeHealPackDuration: 40,
   tomeHealRate: 15,
   tomeMegaShotCharges: 3,
-  tomeDropChancePct: 75,
+  tomeDropChancePct: 100,
   maxBreakableBoxes: 2,
   boxSpawnInterval: 16,
   maxPushableProps: 2,
