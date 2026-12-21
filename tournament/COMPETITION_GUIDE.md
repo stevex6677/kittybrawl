@@ -23,11 +23,7 @@
   - 模拟步长固定 `dt = 1/60s`，单局默认限时 `90s`。
   - 团灭对手直接获胜；若超时，按以下优先级判胜：**存活猫数量 → 全队剩余总血量比例（差值 ≥ 1%）→ 全队总输出伤害 → 平局**。
   - 连续 60 帧（1 秒）抛错或超时将直接判负（Forfeit）。
-- **规则版本**：当前为 `RULES_VERSION = 2`（可从 SDK 导入）。回放文件里的 `rulesVersion` 记录录制时的版本；旧版本的回放无法按当前规则准确重演，`tournament:analyze` 会给出警告。规则版本 2 的改动如下（具体数值以源码为准）：
-  - **开局能量与吃饱**：每局开局能量为上限的 85%。能量达到 `WELL_FED_FRAC`（90%）及以上时处于“吃饱”状态，移速 ×`WELL_FED_SPEED`（1.1）。
-  - **大招充能**：进食按吃到的能量给大招充能（每点 `FOOD_SKILL_PER_ENERGY`），打开盲盒或撞落摆件额外充能 `BREAK_SKILL_GAIN`。
-  - **盲盒**：开局即有 3 个盲盒（中央 1 个，两侧对称各 1 个）；盲盒必出增益（`config.tomeDropChancePct` = 100）；Zoomies / Nine Lives 持续 `config.tomeBuffDuration`（8 秒）。
-  - **3v3 拉人**：所需时间缩短为 `REVIVE_DURATION_LARGE`（3.5 秒）。多只队友可以同时舔同一只倒地的猫，每多一只速度 +60%；倒地猫的 `revivedById` 是主拉人者，其他队友的 `reviveTargetId` 同样指向它。中途没人舔时，进度在 6 秒内逐渐衰减，不会立即清零。
+- **规则版本**：游戏规则会持续更新，一切机制与数值均以当前源码为准；`RULES_VERSION`（可从 SDK 导入，并写入回放文件的 `rulesVersion`）变化表示规则发生了改变，可以用 `git log` 查看具体改动。
 
 ---
 
@@ -75,26 +71,10 @@ export default function createAgent(): TeamAgent {
 }
 ```
 
-### 关键数据结构说明
-- **`DraftState`（BP 选猫阶段传入）**：
-  - `mapId`：正式系列赛 BP 时为 `'series'`（表示本套阵容要打完 `mapPool` 中的全部地图）；单图调试时为具体地图 ID。
-  - `mapPool` / `arenas`：本次 BP 阵容将要出战的所有地图 ID 列表及其只读 `ArenaMap` 地形快照字典（正式赛包含全部 6 张图），`arena` 为主地图快照。
-  - `bannedBreeds`、`availableBreeds`、`myPicks`、`enemyPicks`、`myTeam`、`firstPickTeam`、`pickIndex`、`pickOrder`、`history`：完整蛇形选猫上下文。
-- **`TeamObservation`（每帧只读快照）**：
-  - `myCats`：我方 3 只猫的完整状态（位置/高度 `z`/速度/血量/能量/弹簧或水弹/雪球数/冷却/大招充能/Buff/是否正在进食（含 `eatingCan`）、回血或拉人/是否被反向或激光勾住/地图专属状态 `bath`、`snowBackyard`、`treehouse` 等）。
-  - `enemyCats`：敌方可见猫列表。**注意公平隐藏信息**：当敌方 Yolo 开启影分身时，真身与分身会以完全同构、打乱顺序的条目出现，不暴露真假标识。
-  - 战场实体：`darts`（玩具弹簧 / 水枪射流 / 雪球）、`bombs`、`treats`、`feeder`（本局实时位置；在含 `mirrorPos` 的地图如客厅、卧室会每局随机镜像，请以 `obs.feeder` 为准）、`boxes`（含树屋高台盲盒 `z`）、`pushableProps`、`tomes`、`kitchenItems`（卧室枕头、厨房平底锅与碗盘、树屋猫罐头）、`seesaws`、`hairballs`、`peePuddles`、`spaceHeaters`、`hissWaves`、`slamWaves`、`yowlWaves`。
-- **`PartialControlFrame`（每只猫的输出指令）**：
-  - `directMoveVector` / `rawMoveVector`：移动方向（模长 `0..1`）
-  - `aimVector`：朝向与瞄准方向
-  - `meleePressed` / `meleeHeld`：近战爪击；拾取/使用场景道具；长按可舔开封猫条、猫粮机、猫罐头，或使用 Healing Pack 舔毛回血（贴近残血队友可互舔）
-  - `dartPressed` / `dartHeld`：发射玩具弹簧 / 水枪 / 雪球或投掷手持道具（支持蓄力精准瞄准；浴室长按蓄力水炮，雪地站在雪上静止长按搓雪球）
-  - `dashPressed`：冲刺（耗能量并加快大招充能）
-  - `jumpPressed` / `jumpHeld`：跳跃；**大招满能量（100）时按住 Jump 达到 `config.skillHoldTime` 释放专属大招**
-- **官方只读工具库**（直接从 `../../../src/tournament` 导入）：
-  - 寻路与几何：`findArenaPath`、`getNavGrid`、`hasClearCombatLOS`（近战/视线）、`hasClearProjectileLOS`（弹簧家具掩体视线）、`hasClearWalkLine`、`shouldJumpAlongDirection`、`outsideArena`、`boundaryReturnPoint`、`clampToArena`、`getJumpableSurfaceAt`、`getElevationRangeMult`、`getElevationDamageMult`、`getSpringUphillDamageMult`、`evalTunnelPos`、`evalTunnelZ`
-  - 地图与环境工具：`BATH`、`inRefillRange`、`inDryerRange`、`SNOW_BACKYARD`、`isOnSnowBackyardDeck`、`isNearSnowGrill`、`isSnowFloorAt`、`TREEHOUSE`
-  - 数值与技能常量：`BREED_STATS`、`getBreedStats`、`BREED_SKILLS`、`SKILL_METER_MAX`、各猫大招参数常量、`SPRING_START_COUNT`、`SPRING_MAX_CARRY`、`REVIVE_DURATION_LARGE`、吃饱加速与充能常量（`WELL_FED_FRAC`、`WELL_FED_SPEED`、`FOOD_SKILL_PER_ENERGY`、`BREAK_SKILL_GAIN`）、道具与罐头常量（`PAN_DAMAGE`、`DISH_DAMAGE_MULT`、`PILLOW_THROW_KNOCKBACK`、`CAN_MAX_HP_HEAL`、`CAN_EAT_ENERGY` 等）
+### 关键数据结构与 SDK 导出
+- **BP 与观测数据结构（`DraftState` / `TeamObservation` / `ObservedCat` 等）**：完整字段定义与注释请直接查阅 `src/tournament/types.ts`（观测快照由 `src/tournament/observation.ts` 生成，均为只读；其中敌方隐藏信息已做公平脱敏）。
+- **控制帧（`PartialControlFrame`）**：每只猫可输出 `directMoveVector` / `rawMoveVector`（移动向量，模长 `0..1`）、`aimVector`（朝向与瞄准）、`meleePressed` / `meleeHeld`（近战与场景互动）、`dartPressed` / `dartHeld`（远程发射/投掷/蓄力）、`dashPressed`（冲刺）、`jumpPressed` / `jumpHeld`（跳跃与长按施放大招）；未提供的字段默认中立或未按下，完整定义见 `src/types.ts` 中的 `PlayerControlFrame`。
+- **SDK 全部导出**：参赛代码可直接从 `../../../src/tournament` 导入所有类型、数值与技能常量、以及寻路/几何/地图只读工具函数，全部导出见 `src/tournament/index.ts` 与 `src/tournament/helpers.ts`。
 
 ---
 
@@ -167,18 +147,22 @@ export default function createAgent(): TeamAgent {
 
 ## 5. 核心源码导航（自行研究游戏机制）
 
-想深入理解物理、数值、大招时间轴、地图机关与 3v3 规则，建议直接阅读以下文件（**无需阅读 `src/render3d/`、`src/render/`、`src/ui/`、`src/audio/`，它们与物理逻辑无关**）：
+想深入理解战斗、物理、大招、地图机关与 3v3 规则，请直接阅读以下源码文件（**无需阅读 `src/render3d/`、`src/render/`、`src/ui/`、`src/audio/`、`src/input/`，它们属于表现与交互层；严禁阅读 `src/ai/catAi.ts`**）：
 
-- `src/breedStats.ts`：10 只猫的血量、能量、近战、弹簧、移速倍率
-- `src/skills.ts`：10 个专属大招的完整时间轴、伤害、控制与免疫规则
-- `src/config.ts`：默认全局战斗、能量、弹簧、Buff 与大招参数
-- `src/arena.ts`：所有地图的障碍物、高低台、蹦床、猫隧道、开放边界、高地射程/伤害加成与低打高弹簧伤害衰减
-- `src/kitchenItems.ts`：卧室枕头、厨房平底锅/碗盘（含碎瓷与补货架）、树屋猫罐头（开罐共享回血/回能与高台传队友）
-- `src/bathroom.ts`：泡泡浴室的滑溜瓷砖、水枪蓄力炮、补水圈、潮湿掉血与吹风机烘干机制
-- `src/snowBackyard.ts`：雪地后院的低温雪地掉血、烧烤炉暖圈与静止搓雪球机制
-- `src/treehouse.ts`：树屋公园的跷跷板发射（含护盾与冲击波）、天桥、藤梯与树冠机制
-- `src/engine.ts`：完整战斗、碰撞、复活、互舔回血、道具掉落、大招判定与物理实现
-- `src/tournament/types.ts`、`src/tournament/observation.ts`、`src/tournament/helpers.ts`：大赛 SDK 完整类型与观测字段定义
+- `src/engine.ts`：60Hz 确定性主模拟引擎（移动、战斗、能量、盲盒与增益、拉人、大招与地图逻辑）
+- `src/types.ts`：引擎状态、实体、控制帧、地图与配置类型定义
+- `src/config.ts`：默认全局设置与参数预设
+- `src/breedStats.ts`：各猫咪品种的基础属性与倍率
+- `src/skills.ts`：各猫咪专属大招的参数与辅助规则
+- `src/arena.ts`：所有地图的地形布局、障碍物、高低台与通用地形函数
+- `src/kitchenItems.ts`：场景道具（枕头、平底锅、碗盘、猫罐头等）的定义与辅助逻辑
+- `src/bathroom.ts`：泡泡浴室地图机制与常量
+- `src/snowBackyard.ts`：雪地后院地图机制与常量
+- `src/treehouse.ts`：树屋公园地图机制与常量
+- `src/rng.ts`：确定性随机数生成器
+- `src/ai/nav.ts`：公开的寻路、视线与几何辅助函数（通过 SDK 导出；**禁止阅读同目录下的 `catAi.ts`**）
+- `src/tournament/`：大赛 SDK 与裁判/分析工具（`index.ts`、`types.ts`、`helpers.ts`、`observation.ts`、`matchRunner.ts`、`replayCodec.ts`、`analyzer.ts`）
+- 非锦标赛地图（参赛无需阅读）：`src/backyard.ts`、`src/waterpark.ts`
 
 ---
 
