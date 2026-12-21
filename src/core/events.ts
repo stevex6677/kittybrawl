@@ -13,7 +13,7 @@ import type {
   PushablePropKind,
   TreatFlavor,
   Vec2,
-} from '../types';
+} from './types';
 
 export type HitCause =
   | 'can'
