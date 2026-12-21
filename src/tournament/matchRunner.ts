@@ -1,5 +1,5 @@
 import { ARENA_MAPS, getArenaVariants } from '../arena';
-import { DEFAULT_CONFIG } from '../config';
+import { DEFAULT_CONFIG } from '../core/config';
 import { GameEngine, RULES_VERSION } from '../engine';
 import { createSeededRng, deriveSeed } from '../rng';
 import type { ArenaMap, CatBreed, GameConfig, PlayerControlFrame, TeamId } from '../types';

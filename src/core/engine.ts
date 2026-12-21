@@ -220,22 +220,15 @@ import {
   updateSkill as updateSkillCore,
   updateSpaceHeaterTimers as updateSpaceHeaterTimersCore,
 } from './ultRuntime';
-import { CinematicsController } from '../presentation/cinematics';
+import { CinematicsController, type DramaticFinishState, type PreKoSlowMoState, type RoundIntroState } from './cinematics';
 import { PresentationController } from '../presentation/effects';
-import type {
-  DramaticFinishState,
-  MeleeImpact,
-  PreKoSlowMoState,
-  RoundIntroState,
-  SoundEvent,
-  SoundHooks,
-} from '../presentation/types';
+import type { MeleeImpact, SoundEvent, SoundHooks } from '../presentation/types';
 import {
   getPlayerAccentColor,
   getPlayerColor,
   getTeamMemberAccent,
   getTeamMemberColor,
-} from '../ui/players';
+} from './playerColors';
 
 export type {
   CoreEvent,
@@ -515,6 +508,7 @@ export class GameEngine {
       get simTime() { return self.simTime; },
       get sounds() { return self.fx.sounds; },
       nextId: () => this.fx.nextId(),
+      allocEntityId: () => this.nextEntityId++,
       rand: () => this.rand(),
       visualRand: () => this.visualRand(),
       soundAt: (pos, player) => this.fx.soundAt(pos, player),

@@ -1,4 +1,5 @@
 import { CatAiBrain } from '../ai/catAi';
+import { createSeededRng, deriveSeed } from '../rng';
 import type { GameEngine } from '../engine';
 import type { CatBreed, PlayerControlFrame, TeamId } from '../types';
 import type { InternalEngineAgent } from './matchRunner';
@@ -35,6 +36,10 @@ const DEFAULT_PRIORITY: readonly CatBreed[] = [
  */
 export function createBuiltinDifficultBenchmark(): InternalEngineAgent {
   const brains = new Map<number, CatAiBrain>();
+  // Seeded per match and cat, so a benchmark match replays identically from its seed
+  let matchSeed = 0;
+  const newBrain = (slot: number) =>
+    new CatAiBrain(slot, 'difficult', createSeededRng(deriveSeed(matchSeed, `builtin-ai-${slot}`)));
 
   return {
     id: 'builtin-difficult',
@@ -59,8 +64,9 @@ export function createBuiltinDifficultBenchmark(): InternalEngineAgent {
 
     onMatchStart(info) {
       brains.clear();
+      matchSeed = info.seed;
       for (const slot of info.mySlots) {
-        brains.set(slot, new CatAiBrain(slot, 'difficult'));
+        brains.set(slot, newBrain(slot));
       }
     },
 
@@ -73,7 +79,7 @@ export function createBuiltinDifficultBenchmark(): InternalEngineAgent {
       for (const slot of TEAM_SLOTS[team]) {
         let brain = brains.get(slot);
         if (!brain) {
-          brain = new CatAiBrain(slot, 'difficult');
+          brain = newBrain(slot);
           brains.set(slot, brain);
         }
         out[slot] = brain.buildFrame(engine, dt);

@@ -40,9 +40,9 @@ npm run tournament:lab -- duel tournament/lab/strategies/my-best.json feast
 
 可以组合：`feast,rush@main+tomeDropChancePct=75`。
 
-设置名就是 `src/types.ts` 里 `GameConfig` 的字段（和 `config/settings.json` 里一样），写错会直接报错。
+设置名就是 `src/core/types.ts` 里 `GameConfig` 的字段，写错会直接报错。
 `--set` 对所有场景生效，场景里的 `+` 设置会覆盖它。
-写在 `src/engine.ts` 里的常量（比如吃饱阈值、复活时间）不能这样改；要改就直接改代码，然后用 `@<旧版本>` 对比。
+写在 `src/core/` 代码里的常量（比如 `src/core/constants.ts` 里的吃饱阈值、复活时间）不能这样改；要改就直接改代码，然后用 `@<旧版本>` 对比。
 
 ## Bot
 
@@ -110,8 +110,23 @@ npm run tournament:lab -- duel tournament/lab/strategies/my-best.json feast
 - **阵容是随机的**，不走 BP：每局随机分给双方各 3 只猫（换边的两局阵容相同）。所以这里测的是打法，不是选猫。
 - **地图**：默认用 6 张联赛地图，`--maps` 可以指定任意地图 id。
 - **种子固定**：同样的命令跑出同样的结果，`--seed` 换一批局。
-- **游戏设置的来源**：当前工作区的游戏设置来自 `config/settings.json`（游戏里调过的设置会写进这里），`@<版本>` 用那个版本提交的 `settings.json`。
-- **新规则的兼容**：如果新规则加了 Bot 需要知道的常量，在 `rules.ts` 里读取并给旧版本一个默认值，这样 `@旧版本` 仍然能跑。
+- **游戏设置的来源**：和正式比赛一样，用 `src/core/config.ts` 里的 `DEFAULT_CONFIG`；`@<版本>` 用那个版本的 `DEFAULT_CONFIG`。`config/settings.json` 只影响平时游戏（游戏里调设置会写进这里），和 `DEFAULT_CONFIG` 不一致时 `tournament:match` / `tournament:league` 会警告。
+- **新规则的兼容**：如果新规则加了 Bot 需要知道的常量，在 `rules.ts` 里读取并给旧版本一个默认值，这样 `@旧版本` 仍然能跑。实验室代码通过 `src/engine.ts` 等旧路径的转发文件导入，也是为了兼容重构前的版本。
+- **内置 AI**：`builtin-difficult` 的随机数由比赛种子决定，同样的命令跑出同样的结果。
+
+## 改代码前后的逐帧回归校验
+
+重构或任何“不该改变比赛结果”的改动，用回放逐帧确认确实没变：
+
+```bash
+# 1. 改动前：录一批回放（可以用 show ... --replays N），挪到仓库外的目录，然后记录基准
+npm run verify:replays -- --record /tmp/my-baseline
+
+# 2. 每次改动后：逐帧对比，报出第一处不同
+npm run verify:replays -- --verify /tmp/my-baseline
+```
+
+如果改动本来就会改变比赛结果，别忘了把 `src/core/constants.ts` 里的 `RULES_VERSION` 加 1。
 
 ## 文件
 

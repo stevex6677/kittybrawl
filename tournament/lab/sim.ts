@@ -66,7 +66,7 @@ export function randomDraft(seed: number): DraftRecord {
 
 export function runJob(job: Job, entries: BotFactories): JobResult {
   for (const key of Object.keys(job.rules ?? {})) {
-    if (!(key in DEFAULT_CONFIG)) throw new Error(`Unknown game setting "${key}" (see GameConfig in src/types.ts)`);
+    if (!(key in DEFAULT_CONFIG)) throw new Error(`Unknown game setting "${key}" (see GameConfig in src/core/types.ts)`);
   }
   const collector = new SpectacleCollector();
   let engineRef: GameEngine | null = null;

@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG } from '../config';
+import { DEFAULT_CONFIG } from '../core/config';
 import { GameEngine, type SoundHooks } from '../engine';
 import type { PlayerControlFrame, Vec2 } from '../types';
 import { neutralControlFrame } from './observation';

@@ -89,7 +89,10 @@ export interface WaterParkHost {
   readonly foodNoticeEvents: FoodNoticeEvent[];
   readonly simTime: number;
   readonly sounds: SoundHooks;
+  /** Id for visual/notice events (splashes, food notices); separate from gameplay entities. */
   nextId(): number;
+  /** Id for gameplay entities (water-gun darts, fish), shared with the engine's own entities. */
+  allocEntityId(): number;
   rand(): number;
   visualRand(): number;
   soundAt(pos: Vec2, player?: PlayerState): SoundEvent;
@@ -995,7 +998,7 @@ export class WaterParkRuntime {
 
     const statScale = h.getEffectiveStatScale(shooter);
     h.darts.push({
-      id: h.nextId(),
+      id: h.allocEntityId(),
       ownerId: shooter.id,
       color: useMega ? '#ff8552' : usePower ? '#0095ff' : '#38d9ff',
       pos: { x: muzzle.x, y: muzzle.y },
@@ -2274,7 +2277,7 @@ export class WaterParkRuntime {
       }
       const cap = Math.max(10, h.config.treatEnergyAmount);
       const fish: WaterFishEntity = {
-        id: h.nextId(),
+        id: h.allocEntityId(),
         pos: candidate,
         angle: h.visualRand() * Math.PI * 2,
         radius: WATERPARK.fish.surfaceRadius,

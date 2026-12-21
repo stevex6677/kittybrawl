@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   createTournamentViteServer,
+  warnIfSettingsDiverge,
   discoverEntryIds,
   loadTeamAgentFactory,
   parseCliArgs,
@@ -62,6 +63,7 @@ if (entryIds.length < 2) {
 }
 
 const server = await createTournamentViteServer();
+await warnIfSettingsDiverge(server);
 
 try {
   const tournament = await server.ssrLoadModule('/src/tournament/index.ts');
