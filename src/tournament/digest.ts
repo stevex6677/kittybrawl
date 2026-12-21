@@ -1,0 +1,428 @@
+import type { ReplayFile } from './types';
+import {
+  computeBpAnalysis,
+  computeStats,
+  profileReplays,
+  type AnalyzableMatch,
+  type BpAnalysisReport,
+  type ProfileReport,
+  type StatsReport,
+  type TeamBehaviorProfile,
+} from './analyzer';
+
+export interface DigestFinding {
+  severity: 'high' | 'medium' | 'info';
+  area: string;
+  title: string;
+  detail: string;
+}
+
+export interface RecommendedGame {
+  gameIndex: number;
+  mapId: string;
+  tag: string;
+  durationSec: number;
+  reason: string;
+  replayFile: string | null;
+  summaryLine: string;
+}
+
+export interface DigestReport {
+  focusTeam: string;
+  opponents: string[];
+  totalMatches: number;
+  replaysAnalyzed: number;
+  stats: StatsReport;
+  bp: BpAnalysisReport;
+  profile: ProfileReport;
+  findings: DigestFinding[];
+  recommendedGames: RecommendedGame[];
+}
+
+/**
+ * Selects up to `limit` items evenly stratified across `mapId` (and evenly spaced within each map)
+ * so capped replay profiling covers all maps and drafts fairly instead of only the first draft.
+ * Pass `limit <= 0` to keep all items.
+ */
+export function selectStratifiedMatches(
+  matches: readonly AnalyzableMatch[],
+  limit: number
+): AnalyzableMatch[] {
+  if (limit <= 0 || matches.length <= limit) return [...matches];
+  const byMap = new Map<string, AnalyzableMatch[]>();
+  for (const m of matches) {
+    const id = m.summary.mapId;
+    let list = byMap.get(id);
+    if (!list) {
+      list = [];
+      byMap.set(id, list);
+    }
+    list.push(m);
+  }
+  const maps = [...byMap.keys()];
+  const baseQuota = Math.floor(limit / Math.max(1, maps.length));
+  let remainder = limit - baseQuota * maps.length;
+  const selected: AnalyzableMatch[] = [];
+
+  for (const mapId of maps) {
+    const list = byMap.get(mapId)!;
+    const quota = Math.min(list.length, baseQuota + (remainder > 0 ? 1 : 0));
+    if (remainder > 0) remainder--;
+    if (quota >= list.length) {
+      selected.push(...list);
+    } else if (quota > 0) {
+      const step = list.length / quota;
+      for (let i = 0; i < quota; i++) {
+        selected.push(list[Math.min(list.length - 1, Math.floor(i * step))]);
+      }
+    }
+  }
+  return selected.sort((a, b) => a.gameIndex - b.gameIndex);
+}
+
+function findProfile(
+  list: readonly TeamBehaviorProfile[] | undefined,
+  teamId: string
+): TeamBehaviorProfile | null {
+  if (!list) return null;
+  return list.find((t) => t.agentId === teamId) ?? null;
+}
+
+function averageOppProfile(
+  list: readonly TeamBehaviorProfile[] | undefined,
+  teamId: string
+): TeamBehaviorProfile | null {
+  if (!list) return null;
+  const opps = list.filter((t) => t.agentId !== teamId);
+  if (opps.length === 0) return null;
+  // When there is 1 opponent (head-to-head), return it directly; else pick highest-games opponent
+  opps.sort((a, b) => b.games - a.games);
+  return opps[0];
+}
+
+/**
+ * Produces a compact, objective, cross-metric diagnostic report for `focusTeam` combining
+ * macro stats, BP analysis, per-map CoreEvent behavioral profiles, auto-flagged anomalies,
+ * and recommended representative games to inspect via `timeline`/`inspect`.
+ */
+export function buildDigestReport(
+  matches: readonly AnalyzableMatch[],
+  replays: readonly ReplayFile[],
+  focusTeam: string
+): DigestReport {
+  const stats = computeStats(matches, focusTeam);
+  const bp = computeBpAnalysis(matches, { team: focusTeam });
+  const profile = profileReplays(replays, { byMap: true });
+
+  const opponents = Object.keys(stats.byOpponent).sort(
+    (a, b) => stats.byOpponent[b].games - stats.byOpponent[a].games
+  );
+
+  const findings: DigestFinding[] = [];
+  const meAll = findProfile(profile.teams, focusTeam);
+  const oppAll = averageOppProfile(profile.teams, focusTeam);
+
+  // 1. Weak maps relative to overall win rate (never flag a team's clearly strongest map as "weak")
+  const mapEntries = Object.entries(stats.byMap).sort((a, b) => a[1].winPct - b[1].winPct);
+  for (const [mapId, st] of mapEntries) {
+    if (st.games < 4) continue;
+    const isLaggingOverall = st.winPct <= stats.overall.winPct - 10;
+    const isLosingMapNotOutlierBest =
+      st.winPct <= 50 && st.winPct <= stats.overall.winPct + 6;
+    if (isLaggingOverall || isLosingMapNotOutlierBest) {
+      findings.push({
+        severity: st.winPct <= 45 || st.winPct <= stats.overall.winPct - 15 ? 'high' : 'medium',
+        area: `map:${mapId}`,
+        title: `Weak map: ${mapId} (${st.wins}-${st.losses}, ${st.winPct}% vs overall ${stats.overall.winPct}%)`,
+        detail: `Avg HP ${st.avgHpPct}%, dmg ${st.avgDamageDealt} dealt vs ${st.avgDamageTaken} taken, 1st-pick ${st.firstPickWinPct}% vs 2nd-pick ${st.secondPickWinPct}%.`,
+      });
+    }
+  }
+
+  // 2. Pick-order inversion & underperforming 1st-pick breed
+  const fp = stats.byPickOrder.first;
+  const sp = stats.byPickOrder.second;
+  if (fp.games >= 6 && sp.games >= 6 && Math.abs(fp.winPct - sp.winPct) >= 8) {
+    const weaker = fp.winPct < sp.winPct ? 'First Pick' : 'Second Pick';
+    findings.push({
+      severity: Math.abs(fp.winPct - sp.winPct) >= 10 ? 'high' : 'medium',
+      area: 'bp',
+      title: `Draft pick-order gap: First Pick ${fp.winPct}% vs Second Pick ${sp.winPct}%`,
+      detail: `${weaker} trails by ${Math.abs(fp.winPct - sp.winPct).toFixed(1)}pp. Inspect per-breed 1st-pick win rates and snake-draft counter exposure.`,
+    });
+  }
+  for (const b of bp.breeds) {
+    if (b.firstPickDrafts >= 3 && b.firstPickWinPct <= stats.overall.winPct - 8) {
+      findings.push({
+        severity: 'high',
+        area: 'bp',
+        title: `First-pick trap candidate: ${b.breed} (${b.firstPickWinPct}% WR when 1st-picked across ${b.firstPickDrafts} drafts)`,
+        detail: `Overall ${b.breed} WR is ${b.winPct}% (${b.picks}g, avg HP ${b.avgHpLeftPct}%) vs team overall ${stats.overall.winPct}%.`,
+      });
+    }
+  }
+
+  // 3. Per-map mechanic telemetry gaps (objective comparisons against opponent & engine thresholds)
+  const byMapProf = profile.byMap ?? {};
+
+  const snowMe = findProfile(byMapProf['snow-backyard'], focusTeam);
+  const snowOpp = averageOppProfile(byMapProf['snow-backyard'], focusTeam);
+  if (snowMe && snowMe.games >= 2) {
+    if (
+      snowMe.snowBackyard.chilledTimePct >= 18 ||
+      (snowOpp && snowMe.avgDamageTakenEnv.cold >= snowOpp.avgDamageTakenEnv.cold + 18)
+    ) {
+      findings.push({
+        severity: 'high',
+        area: 'map:snow-backyard',
+        title: `Excessive snow cold drain: ${snowMe.snowBackyard.chilledTimePct}% chilled, ${snowMe.avgDamageTakenEnv.cold} cold dmg/g`,
+        detail: `Snow time ${snowMe.snowBackyard.snowTimePct}%, deck ${snowMe.snowBackyard.deckTimePct}%, grill ${snowMe.snowBackyard.grillTimePct}%, packed ${snowMe.snowBackyard.snowballsPackedPerGame}/g` +
+          (snowOpp
+            ? ` (opp: ${snowOpp.snowBackyard.chilledTimePct}% chilled, ${snowOpp.avgDamageTakenEnv.cold} cold dmg/g, ${snowOpp.snowBackyard.snowballsPackedPerGame} packed/g).`
+            : '.'),
+      });
+    } else if (snowOpp && snowMe.snowBackyard.snowballsPackedPerGame + 4 < snowOpp.snowBackyard.snowballsPackedPerGame) {
+      findings.push({
+        severity: 'medium',
+        area: 'map:snow-backyard',
+        title: `Low snowball production: ${snowMe.snowBackyard.snowballsPackedPerGame}/g vs opp ${snowOpp.snowBackyard.snowballsPackedPerGame}/g`,
+        detail: `Snowball hits landed ${snowMe.hitsLandedByCausePerGame.spring ?? 0}/g vs opp ${snowOpp.hitsLandedByCausePerGame.spring ?? 0}/g.`,
+      });
+    }
+  }
+
+  const bathMe = findProfile(byMapProf.bathroom, focusTeam);
+  const bathOpp = averageOppProfile(byMapProf.bathroom, focusTeam);
+  if (bathMe && bathMe.games >= 2) {
+    if (
+      bathMe.bathroom.refillTimePct < 20 ||
+      (bathOpp && bathMe.bathroom.refillsPerGame + 20 < bathOpp.bathroom.refillsPerGame)
+    ) {
+      findings.push({
+        severity: 'high',
+        area: 'map:bathroom',
+        title: `Bathroom water starvation: refill ${bathMe.bathroom.refillTimePct}% (${bathMe.bathroom.refillsPerGame} cells/g), Power Shots ${bathMe.bathroom.powerShotsPerGame}/g`,
+        detail: `Avg wetness ${bathMe.bathroom.avgWetness} (${bathMe.avgDamageTakenEnv.wet} wet DoT/g), melee hit rate ${bathMe.meleeHitRatePct}%` +
+          (bathOpp
+            ? ` (opp: refill ${bathOpp.bathroom.refillTimePct}% / ${bathOpp.bathroom.refillsPerGame} cells/g, Power Shots ${bathOpp.bathroom.powerShotsPerGame}/g).`
+            : '.'),
+      });
+    }
+    if (bathMe.bathroom.dryerTimePct < 3 && bathMe.avgDamageTakenEnv.wet >= 40) {
+      findings.push({
+        severity: 'info',
+        area: 'map:bathroom',
+        title: `Low Bathroom dryer usage: ${bathMe.bathroom.dryerTimePct}% time (${bathMe.bathroom.fluffsPerGame} fluffs/g) despite ${bathMe.avgDamageTakenEnv.wet} wet DoT/g`,
+        detail: `Avg wetness ${bathMe.bathroom.avgWetness}; opportunistically drying when safe could save HP in long ${stats.byMap.bathroom?.avgDurationSec ?? 0}s fights.`,
+      });
+    }
+  }
+
+  const treeMe = findProfile(byMapProf.treehouse, focusTeam);
+  const treeOpp = averageOppProfile(byMapProf.treehouse, focusTeam);
+  if (treeMe && treeMe.games >= 2) {
+    if (treeMe.treehouse.canopyReachPct < 60) {
+      findings.push({
+        severity: 'high',
+        area: 'map:treehouse',
+        title: `Low Treehouse canopy control: reached canopy in only ${treeMe.treehouse.canopyReachPct}% of games (${treeMe.treehouse.canopyTimePct}% time)`,
+        detail: `Seesaw launches ${treeMe.treehouse.seesawLaunchesPerGame}/g, ladder ${treeMe.treehouse.ladderStartsPerGame} start / ${treeMe.treehouse.ladderCompletesPerGame} top, canopy Mega Springs ${treeMe.treehouse.canopyMegaSpringsPerGame}/g` +
+          (treeOpp
+            ? ` (opp: reached ${treeOpp.treehouse.canopyReachPct}%, ${treeOpp.treehouse.seesawLaunchesPerGame} launches/g, ${treeOpp.treehouse.canopyMegaSpringsPerGame} Mega Springs/g).`
+            : '.'),
+      });
+    } else {
+      if (treeMe.treehouse.ladderStartsPerGame === 0) {
+        findings.push({
+          severity: 'info',
+          area: 'map:treehouse',
+          title: `Treehouse 2.4s vine ladder unused (0.00 starts/g)`,
+          detail: `Seesaw opening is strong (${treeMe.treehouse.seesawLaunchesPerGame}/g, ${treeMe.treehouse.canopyReachPct}% reach), but solo ladder climbs could help retake canopy or contest North Mega Springs.`,
+        });
+      }
+      if (treeOpp && treeOpp.canEatSecPerGame > treeMe.canEatSecPerGame + 0.6) {
+        findings.push({
+          severity: 'medium',
+          area: 'map:treehouse',
+          title: `Dropped Cat Cans feeding opponent: opp ate cans ${treeOpp.canEatSecPerGame}s/g vs yours ${treeMe.canEatSecPerGame}s/g`,
+          detail: `Missed canopy Cat Can throws pop open on the ground (+40 HP / +118.8 Energy). Tighten throw accuracy or contest dropped cans.`,
+        });
+      }
+    }
+  }
+
+  const kitMe = findProfile(byMapProf.kitchen, focusTeam);
+  const kitOpp = averageOppProfile(byMapProf.kitchen, focusTeam);
+  if (kitMe && kitMe.games >= 2) {
+    const myDishes = kitMe.itemPickupsPerGame.plate + kitMe.itemPickupsPerGame.bowl;
+    const oppDishes = kitOpp ? kitOpp.itemPickupsPerGame.plate + kitOpp.itemPickupsPerGame.bowl : 0;
+    if (kitOpp && myDishes + 2.5 < oppDishes) {
+      findings.push({
+        severity: 'high',
+        area: 'map:kitchen',
+        title: `Underusing Kitchen dishes: ${myDishes.toFixed(2)} dishes/g (rack ${kitMe.rackPlatePickupsPerGame}/g) vs opp ${oppDishes.toFixed(2)}/g`,
+        detail: `Dish hits landed ${kitMe.hitsLandedByCausePerGame.dish ?? 0}/g vs taken ${kitMe.hitsTakenByCausePerGame.dish ?? 0}/g; pan pickups ${kitMe.itemPickupsPerGame.pan}/g.`,
+      });
+    }
+    if (kitMe.kitchenPerchReachPct < 30) {
+      findings.push({
+        severity: 'info',
+        area: 'map:kitchen',
+        title: `Rules v6 Kitchen high perches (pantry/fridge z>=183) rarely climbed (${kitMe.kitchenPerchReachPct}% of games)`,
+        detail: `High-perch boxes broken: ${kitMe.highPerchBoxesBrokenPerGame}/g; counter time ${kitMe.kitchenCounterPct}%.`,
+      });
+    }
+  }
+
+  const courtMe = findProfile(byMapProf.courtyard, focusTeam);
+  const courtOpp = averageOppProfile(byMapProf.courtyard, focusTeam);
+  if (courtMe && courtMe.games >= 2) {
+    if (courtOpp && courtMe.itemPickupsPerGame.pillow + 2 < courtOpp.itemPickupsPerGame.pillow) {
+      findings.push({
+        severity: 'medium',
+        area: 'map:courtyard',
+        title: `Underusing Courtyard Rules v6 Pillows: ${courtMe.itemPickupsPerGame.pillow}/g (${courtMe.pillowWallSplatsInflictedPerGame} Wall Splats/g) vs opp ${courtOpp.itemPickupsPerGame.pillow}/g (${courtOpp.pillowWallSplatsInflictedPerGame} Wall Splats/g)`,
+        detail: `Closed Living Room walls & dividers turn pillow throws/melee into frequent Wall Splats (+12 dmg + 0.4s stun).`,
+      });
+    }
+    if (courtOpp && courtMe.propsBrokenPerGame + 0.7 < courtOpp.propsBrokenPerGame) {
+      findings.push({
+        severity: 'medium',
+        area: 'map:courtyard',
+        title: `Falling behind on Courtyard pushable props: ${courtMe.propsBrokenPerGame}/g (${courtMe.propStunHitsInflictedPerGame} stun hits/g) vs opp ${courtOpp.propsBrokenPerGame}/g (${courtOpp.propStunHitsInflictedPerGame} stun hits/g)`,
+        detail: `Knocking cups/remotes off furniture grants +25 skill meter, a buff, and 18 dmg + 0.5s stun to ground foes.`,
+      });
+    }
+  }
+
+  // 4. Cross-map micro, energy economy, heals, revives, and ults
+  if (meAll) {
+    if (meAll.meleeHitRatePct < 32) {
+      findings.push({
+        severity: 'high',
+        area: 'combat',
+        title: `Low melee hit rate: ${meAll.meleeHitRatePct}% (${meAll.meleeHitsPerGame} hits / ${meAll.avgMeleeSwingsPerGame} swings/g)`,
+        detail: `Combat whiffs: ${meAll.meleeCombatWhiffsPerGame}/g` +
+          (oppAll ? ` (opp melee hit rate: ${oppAll.meleeHitRatePct}%). Check single-stick facing lock through windup+active ticks.` : '.'),
+      });
+    }
+    if (meAll.lowEnergyTimePct >= 62) {
+      findings.push({
+        severity: meAll.lowEnergyTimePct >= 70 ? 'high' : 'medium',
+        area: 'economy',
+        title: `High low-Energy (<70%) penalty time: ${meAll.lowEnergyTimePct}% (avg energy ${meAll.avgEnergyPct}%, dashes ${meAll.avgDashesPerGame}/g)`,
+        detail: `Below 70% Energy linearly penalizes speed, attack damage, and passive skill recharge. Well-Fed time: ${meAll.wellFedPct}%.`,
+      });
+    }
+    if (meAll.healPackExpiredTotal >= Math.max(4, Math.round(meAll.games * 0.1))) {
+      findings.push({
+        severity: 'medium',
+        area: 'support',
+        title: `${meAll.healPackExpiredTotal} Healing Packs expired unused across ${meAll.games} replays`,
+        detail: `Review self-groom and ally-groom thresholds/safety windows so +50 HP packs aren't wasted.`,
+      });
+    }
+    if (meAll.revivesAttempted >= 20 && meAll.reviveSuccessPct < 20) {
+      findings.push({
+        severity: meAll.revivesAttempted / Math.max(1, meAll.games) > 1.5 ? 'high' : 'medium',
+        area: 'teamplay',
+        title: `Low revive conversion: ${meAll.revivesCompleted}/${meAll.revivesAttempted} (${meAll.reviveSuccessPct}%, ${meAll.revivesInterrupted} interrupted)`,
+        detail: `Check accidental auto-revive lockouts near downed allies and enemy intercept radius before committing.`,
+      });
+    }
+    const um = meAll.ultMetrics;
+    if (um.bunnyGrabs + um.bunnyWhiffs >= 10 && um.bunnyGrabRatePct < 45) {
+      findings.push({
+        severity: 'medium',
+        area: 'ults',
+        title: `Low Coco Bunny Kick grab rate: ${um.bunnyGrabs}/${um.bunnyGrabs + um.bunnyWhiffs} (${um.bunnyGrabRatePct}%)`,
+        detail: `Opponents dash out of pounces reliably; prefer targets on dash cooldown, stunned, reviving, or cornered.`,
+      });
+    }
+    if (um.rampageSlams >= 10 && um.rampageSlamHits / um.rampageSlams < 0.25) {
+      findings.push({
+        severity: 'info',
+        area: 'ults',
+        title: `Low Mocha Rampage finale slam hit rate: ${um.rampageSlamHits}/${um.rampageSlams} (${((100 * um.rampageSlamHits) / um.rampageSlams).toFixed(1)}%)`,
+        detail: `Position tighter onto targets in the final second before the automatic shockwave slam.`,
+      });
+    }
+  }
+
+  // Sort findings high -> medium -> info
+  const sevRank = { high: 0, medium: 1, info: 2 };
+  findings.sort((a, b) => sevRank[a.severity] - sevRank[b.severity]);
+
+  // 5. Pick up to 6 diverse, high-signal games to inspect via `timeline` / `inspect`
+  const recommendedGames: RecommendedGame[] = [];
+  const usedGameIdx = new Set<number>();
+
+  const pushGame = (m: AnalyzableMatch | undefined, tag: string) => {
+    if (!m || usedGameIdx.has(m.gameIndex)) return;
+    usedGameIdx.add(m.gameIndex);
+    const s = m.summary;
+    const t0 = s.teams[0];
+    const t1 = s.teams[1];
+    recommendedGames.push({
+      gameIndex: m.gameIndex,
+      mapId: s.mapId,
+      tag,
+      durationSec: s.durationSec,
+      reason: s.reason,
+      replayFile: m.replayFile,
+      summaryLine: `#${m.gameIndex} ${s.mapId} | ${t0.agentId}(${s.draft.teamBreeds[0].join('/')}) vs ${t1.agentId}(${s.draft.teamBreeds[1].join('/')}) -> ${s.winnerAgentId ?? 'DRAW'} (${s.durationSec.toFixed(1)}s, ${s.reason}, hp ${Math.round(t0.remainingHpFraction * 100)}%-${Math.round(t1.remainingHpFraction * 100)}%)`,
+    });
+  };
+
+  const myLosses = matches.filter((m) => {
+    const s = m.summary;
+    const myIdx = s.teams[0].agentId === focusTeam ? 0 : s.teams[1].agentId === focusTeam ? 1 : -1;
+    return myIdx >= 0 && s.winnerTeam !== null && s.winnerTeam !== myIdx;
+  });
+
+  // Worst loss (highest remaining enemy HP) on each of the 2 weakest maps
+  for (const [mapId] of mapEntries.slice(0, 2)) {
+    const mapLosses = myLosses
+      .filter((m) => m.summary.mapId === mapId)
+      .sort((a, b) => {
+        const oppHp = (m: AnalyzableMatch) => {
+          const oppIdx = m.summary.teams[0].agentId === focusTeam ? 1 : 0;
+          return m.summary.teams[oppIdx].remainingHpFraction;
+        };
+        return oppHp(b) - oppHp(a);
+      });
+    pushGame(mapLosses[0], `heaviest-loss:${mapId}`);
+  }
+
+  // Fastest loss overall (catches early burst / 1st-pick squishy blowups)
+  const fastestLoss = [...myLosses].sort((a, b) => a.summary.durationSec - b.summary.durationSec)[0];
+  pushGame(fastestLoss, 'fastest-loss');
+
+  // Timeout loss or longest loss (catches stalls / endgame pacing issues)
+  const timeoutOrLongestLoss = [...myLosses].sort(
+    (a, b) =>
+      (b.summary.reason === 'timeout' ? 1 : 0) - (a.summary.reason === 'timeout' ? 1 : 0) ||
+      b.summary.durationSec - a.summary.durationSec
+  )[0];
+  pushGame(timeoutOrLongestLoss, 'longest-or-timeout-loss');
+
+  // Close loss (narrowest HP margin)
+  const closeLoss = [...myLosses].sort((a, b) => {
+    const margin = (m: AnalyzableMatch) =>
+      Math.abs(m.summary.teams[0].remainingHpFraction - m.summary.teams[1].remainingHpFraction);
+    return margin(a) - margin(b);
+  })[0];
+  pushGame(closeLoss, 'closest-loss');
+
+  return {
+    focusTeam,
+    opponents,
+    totalMatches: matches.length,
+    replaysAnalyzed: replays.length,
+    stats,
+    bp,
+    profile,
+    findings,
+    recommendedGames,
+  };
+}

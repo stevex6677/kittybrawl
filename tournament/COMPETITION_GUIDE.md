@@ -121,33 +121,36 @@ export default function createAgent(): TeamAgent {
    # 快速 1 轮联赛（每组对阵 24 局）
    npm run tournament:league -- --include-benchmark --series 1 --save-replays
 
-   # 正式常规赛（每组对阵 10 次对称双轮 = 240 局/对阵，并保留全量原始回放）
-   npm run tournament:league -- --series 10 --save-replays --seed 20261220
+   # 正式常规赛（每组对阵 10 次对称双轮 = 240 局/对阵，输出自包含赛果目录）
+   npm run tournament:league -- --series 10 --save-replays --seed 20261220 --name regular-s1
    ```
-   战报自动输出至 `tournament/results/`（包含每局完整统计、BP 记录与回放索引）。
+   每次联赛会在 `tournament/results/<run-id>/` 下生成**自包含赛果包**（内含 `league.md`、`league.json` 与 `replays/*.replay.json`），分析时只需传这一个目录路径即可。
 5. **复盘与数据分析工具（供 Agent 自主挖掘对战原始数据）**：
    ```bash
-   # 查看完整命令与过滤参数（所有子命令均支持 --json 输出与 --source <路径>）
+   # 查看完整命令与过滤参数（所有子命令均支持 --json 输出与 --source <赛果目录或文件>）
    npm run tournament:analyze -- --help
 
-   # 宏观胜率、分图、红蓝方、先后手与对阵统计
-   npm run tournament:analyze -- stats --team <bot-id> --vs <opp-id>
+   # 【推荐首选】一站式赛后诊断总览（总表 + 分图机制对比 + BP 体检 + 战斗/能量/大招指标 + 自动标红异常与推荐抽查局号）
+   npm run tournament:analyze -- digest --source tournament/results/<run-id> --team <bot-id>
 
-   # BP 偏好、非 Ban 选取率、常用 3 猫阵容、Ban 位与反制应对分析
-   npm run tournament:analyze -- bp --team <opp-id> --map snow-backyard
-   npm run tournament:analyze -- bp --team <opp-id> --when-banned didi
+   # 宏观胜率、分图（含先后手拆分）、红蓝方与对阵统计
+   npm run tournament:analyze -- stats --source tournament/results/<run-id> --team <bot-id> --vs <opp-id>
 
-   # 按条件筛选对局并获取回放文件名（如按失败局、时长、伤害排序）
-   npm run tournament:analyze -- games --team <bot-id> --vs <opp-id> --result loss --sort duration --limit 10
+   # BP 偏好、真实可选抢选率（Avail%）、一抢胜率、常用阵容与逐轮 Draft 明细（--drafts）
+   npm run tournament:analyze -- bp --source tournament/results/<run-id> --team <bot-id> --drafts
+   npm run tournament:analyze -- bp --source tournament/results/<run-id> --team <opp-id> --when-banned didi
 
-   # 确定性重演单局回放，导出战术事件时间轴（KO / 拉人 / 大招 / 盲盒 / 进食与吃饱 / 地图机关）
-   npm run tournament:analyze -- timeline <file.replay.json> --checkpoint 10
+   # 按条件筛选对局并获取局号与回放文件名（如按失败局、时长、伤害排序）
+   npm run tournament:analyze -- games --source tournament/results/<run-id> --team <bot-id> --result loss --sort duration --limit 10
+
+   # 批量重演回放，提取近战命中/空挥、能量衰减、伤害来源、大招转化与 6 图专属机制画像（支持 --by-map 与 --all）
+   npm run tournament:analyze -- profile --source tournament/results/<run-id> --by-map --all
+
+   # 确定性重演单局回放，直接用 --game <局号> 或回放文件名导出战术事件时间轴
+   npm run tournament:analyze -- timeline --source tournament/results/<run-id> --game 22 --checkpoint 10
 
    # 显微镜级查看指定时间窗内各猫精确状态与按键输入
-   npm run tournament:analyze -- inspect <file.replay.json> --from 12 --to 20 --step 0.5
-
-   # 批量重演回放，提取环境伤害占比、高台时长、拉人打断、浴室/雪地/树屋机制画像
-   npm run tournament:analyze -- profile --team <opp-id> --map bathroom,snow-backyard
+   npm run tournament:analyze -- inspect --source tournament/results/<run-id> --game 22 --from 0 --to 12 --step 1
    ```
 6. **在游戏主网页直接观看 3D 比赛回放（含 BP 展示与进度条回看）**：
    ```bash

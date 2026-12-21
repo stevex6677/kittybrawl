@@ -110,14 +110,67 @@ export async function loadTeamAgentFactory(server, entryId) {
   return factory;
 }
 
-export function saveReplayFile(replay, customFilename) {
-  fs.mkdirSync(REPLAYS_DIR, { recursive: true });
+export function saveReplayFile(replay, customFilename, targetDir = REPLAYS_DIR) {
+  fs.mkdirSync(targetDir, { recursive: true });
   const stamp = replay.createdAt.replace(/[:.]/g, '-').slice(0, 19);
   const safeA = replay.teams[0].id.replace(/[^a-zA-Z0-9_-]/g, '');
   const safeB = replay.teams[1].id.replace(/[^a-zA-Z0-9_-]/g, '');
   const filename =
     customFilename ?? `${stamp}_${replay.mapId}_${safeA}_vs_${safeB}_${replay.matchId.slice(-8)}.replay.json`;
-  const fullPath = path.join(REPLAYS_DIR, filename);
+  const fullPath = path.join(targetDir, filename);
   fs.writeFileSync(fullPath, JSON.stringify(replay), 'utf8');
   return { filename, fullPath };
+}
+
+/**
+ * Finds the newest league JSON across both self-contained run bundles
+ * (`tournament/results/<run-id>/league.json`) and legacy flat files (`*_league.json`).
+ */
+export function findLatestLeagueJson(resultsDir = RESULTS_DIR) {
+  if (!fs.existsSync(resultsDir)) return null;
+  const candidates = [];
+  for (const dirent of fs.readdirSync(resultsDir, { withFileTypes: true })) {
+    if (dirent.isDirectory()) {
+      const nested = path.join(resultsDir, dirent.name, 'league.json');
+      if (fs.existsSync(nested) && fs.statSync(nested).isFile()) {
+        candidates.push({ fullPath: nested, sortKey: dirent.name });
+      }
+    } else if (dirent.isFile() && dirent.name.endsWith('_league.json')) {
+      candidates.push({ fullPath: path.join(resultsDir, dirent.name), sortKey: dirent.name });
+    }
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+  return candidates[candidates.length - 1].fullPath;
+}
+
+/**
+ * Computes ordered candidate directories for resolving replay filenames associated with a
+ * `--source` league JSON or bundle directory (supports single-path cross-worktree handoff).
+ */
+export function resolveReplaySearchDirs(sourcePath, parsedLeague, explicitReplaysDir) {
+  const dirs = [];
+  const pushUnique = (dir) => {
+    if (!dir) return;
+    const resolved = path.resolve(dir);
+    if (!dirs.includes(resolved) && fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
+      dirs.push(resolved);
+    }
+  };
+  if (explicitReplaysDir) pushUnique(explicitReplaysDir);
+  if (sourcePath) {
+    const resolvedSource = path.resolve(sourcePath);
+    const baseDir =
+      fs.existsSync(resolvedSource) && fs.statSync(resolvedSource).isDirectory()
+        ? resolvedSource
+        : path.dirname(resolvedSource);
+    if (typeof parsedLeague?.replaysDir === 'string' && parsedLeague.replaysDir.trim()) {
+      pushUnique(path.resolve(baseDir, parsedLeague.replaysDir));
+    }
+    pushUnique(path.join(baseDir, 'replays'));
+    pushUnique(baseDir);
+    pushUnique(path.join(baseDir, '..', 'replays'));
+  }
+  pushUnique(REPLAYS_DIR);
+  return dirs;
 }
