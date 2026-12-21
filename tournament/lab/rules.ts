@@ -15,4 +15,8 @@ export const RULES = {
   wellFedFrac: e.WELL_FED_FRAC ?? Infinity,
   /** Speed multiplier while Well-Fed */
   wellFedSpeed: e.WELL_FED_SPEED ?? 1,
+  /** HP restored per unit of food eaten from the Automatic Feeder (0 = energy only) */
+  feederHpPerFood: e.FEEDER_HP_PER_FOOD ?? 0,
+  /** Damage dealt to ground enemies when a knocked-off prop shatters on the floor */
+  propImpactDamage: e.PUSHABLE_PROP_IMPACT_DAMAGE ?? 0,
 };

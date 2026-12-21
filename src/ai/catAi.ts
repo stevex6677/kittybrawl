@@ -26,7 +26,7 @@ import {
 import { CAN_MAX_HP_HEAL, heldDish, itemRangeMult, nearestKitchenItem, nearestOpenedCan, pickupTarget } from '../kitchenItems';
 import { TREEHOUSE } from '../treehouse';
 import { getElevationRangeMult, getJumpableSurfaceAt, outsideArena, segmentIntersectsRect } from '../arena';
-import { GameEngine, SPRING_MAX_CARRY } from '../engine';
+import { FEEDER_HP_PER_FOOD, GameEngine, SPRING_MAX_CARRY } from '../engine';
 import type { RngFn } from '../rng';
 import {
   BUNNY_KICK,
@@ -1465,9 +1465,10 @@ export class CatAiBrain {
       }
     }
 
-    // 3. Continue active eating if energy (or HP for Cat Cans) isn't full and opponent isn't rushing us
+    // 3. Continue active eating if energy (or HP for Cat Cans / Auto Feeder) isn't full and opponent isn't rushing us
     const continueCanHeal = Boolean(me.eatingCan && CAN_MAX_HP_HEAL > 0 && me.hp < maxHp * 0.94);
-    if (me.isEating && (me.energy < me.maxEnergy * 0.92 || continueCanHeal) && dThreat > 155) {
+    const continueFeederHeal = Boolean(me.eatingFeeder && FEEDER_HP_PER_FOOD > 0 && me.hp < maxHp * 0.94);
+    if (me.isEating && (me.energy < me.maxEnergy * 0.92 || continueCanHeal || continueFeederHeal) && dThreat > 155) {
       if (me.eatingCan) {
         const curCan = nearestOpenedCan(engine.arena, engine.kitchenItems, me);
         if (curCan) {
@@ -1538,7 +1539,7 @@ export class CatAiBrain {
       return { mode: 'heal' };
     }
 
-    // 6. Seek food (Opened Cat Can, Treat Stick / Cat Grass, or Automatic Feeder) when Energy is low
+    // 6. Seek food (Opened Cat Can, Treat Stick / Cat Grass, or Automatic Feeder) when Energy is low (or injured near feeder/can)
     const energyPct = (me.energy / Math.max(1, me.maxEnergy)) * 100;
     const hungry =
       energyPct < prof.eatEnergyThreshold ||
@@ -1547,8 +1548,13 @@ export class CatAiBrain {
       !me.kitchenItem &&
       (energyPct < 70 || (CAN_MAX_HP_HEAL > 0 && hpFrac < 0.82)) &&
       (oppHpFrac > 0.2 || dThreat > 160);
-    if ((hungry || wantsCan) && (oppHpFrac > 0.22 || dThreat > 175)) {
-      const food = this.findBestFood(engine, me, threat, wantsCan, hungry);
+    const wantsFeederHeal =
+      FEEDER_HP_PER_FOOD > 0 &&
+      hpFrac < 0.8 &&
+      Boolean(engine.feeder && engine.feeder.amount >= 15) &&
+      (oppHpFrac > 0.22 || dThreat > 175);
+    if ((hungry || wantsCan || wantsFeederHeal) && (oppHpFrac > 0.22 || dThreat > 175)) {
+      const food = this.findBestFood(engine, me, threat, wantsCan, hungry, wantsFeederHeal);
       if (food) {
         return { mode: 'eat', treat: food.treat, openedCan: food.openedCan, useFeeder: food.useFeeder };
       }
@@ -1563,7 +1569,7 @@ export class CatAiBrain {
       return { mode: 'retreat' };
     }
 
-    // 7b. Scoop up nearby landed Toy Springs on the floor when carrying fewer than max (3)
+    // 7b. Scoop up nearby landed floor or two-tier loft Toy Springs when carrying fewer than max (3)
     if (me.springs < SPRING_MAX_CARRY && dThreat > 125) {
       const springRadius =
         this.tier === 0
@@ -1571,8 +1577,10 @@ export class CatAiBrain {
             ? 165
             : 0
           : me.springs === 0
-            ? 320
-            : 155;
+            ? 360
+            : me.springs === 1
+              ? 260
+              : 175;
       if (springRadius > 0) {
         const floorSpring = this.findNearbyFloorSpring(engine, me, threat, springRadius);
         if (floorSpring) {
@@ -1581,13 +1589,13 @@ export class CatAiBrain {
       }
     }
 
-    // 8. Opportunistically break a nearby floor mystery box or swat a furniture prop for a Tome
-    if (prof.seekBoxesAndProps && dThreat > 210 && oppHpFrac > 0.25) {
-      const nearBox = this.findNearbyBox(engine, me, 240);
+    // 8. Opportunistically break a nearby mystery box (floor or loft) or swat a furniture prop for a Tome / stun
+    if (prof.seekBoxesAndProps && dThreat > 160 && oppHpFrac > 0.25) {
+      const nearBox = this.findNearbyBox(engine, me, 310);
       if (nearBox) {
         return { mode: 'box', box: nearBox };
       }
-      const nearProp = this.findNearbyProp(engine, me, 220);
+      const nearProp = this.findNearbyProp(engine, me, 290);
       if (nearProp) {
         return { mode: 'prop', prop: nearProp };
       }
@@ -1957,7 +1965,8 @@ export class CatAiBrain {
     me: PlayerState,
     opp: PlayerState,
     includeOpenedCan = true,
-    includeEnergyFood = true
+    includeEnergyFood = true,
+    includeFeederHeal = false
   ): { treat?: TreatStickEntity; openedCan?: KitchenItem; useFeeder?: boolean } | null {
     let bestScore = Infinity;
     let result: { treat?: TreatStickEntity; openedCan?: KitchenItem; useFeeder?: boolean } | null = null;
@@ -1989,12 +1998,15 @@ export class CatAiBrain {
           result = { treat };
         }
       }
+    }
 
-      if (engine.feeder && engine.feeder.amount >= 15) {
-        const bowl = engine.feeder.bowlPos;
-        const d = dist(me.pos, bowl);
+    if ((includeEnergyFood || includeFeederHeal) && engine.feeder && engine.feeder.amount >= 15) {
+      const bowl = engine.feeder.bowlPos;
+      const d = dist(me.pos, bowl);
+      if (includeEnergyFood || d <= 520) {
         const dOppToBowl = dist(opp.pos, bowl);
-        const score = d - 40 + (dOppToBowl < 140 ? 150 : 0);
+        const healBonus = FEEDER_HP_PER_FOOD > 0 && me.hp < me.maxHp * 0.85 ? -45 : 0;
+        const score = d - 40 + healBonus + (dOppToBowl < 140 ? 150 : 0);
         if (score < bestScore) {
           bestScore = score;
           result = { useFeeder: true };
@@ -2015,13 +2027,15 @@ export class CatAiBrain {
     let bestScore = Infinity;
     for (const d of engine.darts) {
       if (!d.alive || !d.grounded || !d.collectible || d.pickupDelay > 0.15) continue;
-      if (Math.abs(d.z - me.z) > 34) continue;
+      const dz = Math.abs(d.z - me.z);
+      const reachableLoft = d.z <= 105 && dz <= 105;
+      if (dz > 34 && !(this.tier >= 1 && reachableLoft)) continue;
       const myD = dist(me.pos, d.pos);
       if (myD > maxDist) continue;
       const oppD = dist(opp.pos, d.pos);
       // Slight bonus for denying a spring the opponent is closer to, unless it's right in their face
       if (oppD < 65 && myD > 120) continue;
-      const score = myD - (myD < oppD ? 30 : 0);
+      const score = myD + dz * 0.35 - (myD < oppD ? 30 : 0);
       if (score < bestScore) {
         bestScore = score;
         best = d;
@@ -2036,12 +2050,16 @@ export class CatAiBrain {
     maxDist: number
   ): BreakableBoxEntity | null {
     let best: BreakableBoxEntity | null = null;
-    let bestD = maxDist;
+    let bestScore = maxDist;
     for (const box of engine.boxes) {
-      if (Math.abs((box.z ?? 0) - me.z) > 48) continue;
+      const bz = box.z ?? 0;
+      const dz = Math.abs(bz - me.z);
+      if (bz > 105 || dz > 105) continue;
       const d = dist(me.pos, box.pos);
-      if (d < bestD) {
-        bestD = d;
+      if (d > maxDist) continue;
+      const score = d + dz * 0.25;
+      if (score < bestScore) {
+        bestScore = score;
         best = box;
       }
     }
@@ -2250,8 +2268,13 @@ export class CatAiBrain {
     // --- BREAK MYSTERY BOX ---
     if (plan.mode === 'box' && plan.box) {
       const box = plan.box;
+      const boxZ = box.z ?? 0;
       const dBox = dist(me.pos, box.pos);
-      if (dBox <= engine.config.meleeRange - 4 && me.z < 20 && me.meleeCooldownTimer <= 0) {
+      if (
+        dBox <= engine.config.meleeRange - 4 &&
+        Math.abs(me.z - boxZ) <= 46 &&
+        me.meleeCooldownTimer <= 0
+      ) {
         return {
           aimVector: normalize(box.pos.x - me.pos.x, box.pos.y - me.pos.y),
           directMoveVector: null,
@@ -2265,7 +2288,9 @@ export class CatAiBrain {
           dartHeld: false,
         };
       }
-      const frame = this.moveTowardGoal(engine, me, opp, box.pos, dt, { allowFurniture: false });
+      const frame = this.moveTowardGoal(engine, me, opp, box.pos, dt, {
+        allowFurniture: boxZ > 10,
+      });
       return this.augmentWithOpportunisticCombat(engine, me, opp, prof, frame);
     }
 
@@ -2488,8 +2513,41 @@ export class CatAiBrain {
       opp.reviveTargetId !== null ||
       opp.heaterWarmTimer > 0 ||
       (this.tier >= 1 && isWhiffFrozen(opp, 0.14)) ||
+      opp.stunTimer > 0 ||
       isPlantedNow(opp) ||
       opp.hp <= myMeleeDmg * 1.1;
+
+    // Seek a nearby tall high-ground perch (e.g. Living Room two-tier cat lofts, z >= 80) when armed
+    // with springs and fighting at mid-range, to kite melee rushers and leverage elevated range/damage.
+    let perchGoal: Vec2 | null = null;
+    if (
+      this.tier >= 1 &&
+      !rushOpponent &&
+      !wantWarmth &&
+      !me.kitchenItem &&
+      !me.bath &&
+      (me.springs > 0 || me.megaShotCharges > 0) &&
+      dOpp > effectiveMeleeReach + 45 &&
+      dOpp < 560 &&
+      me.meleePhase === 'idle'
+    ) {
+      let bestPerchScore = Infinity;
+      for (const obs of engine.arena.obstacles) {
+        if (!obs.jumpable || obs.trampolineOnly || (obs.surfaceHeight ?? 0) < 80) continue;
+        const pc = { x: obs.x + obs.w * 0.5, y: obs.y + obs.h * 0.5 };
+        const dMe = dist(me.pos, pc);
+        if (dMe > (me.z >= 40 ? 340 : 260)) continue;
+        const dFromOpp = dist(opp.pos, pc);
+        const perchRange = engine.config.dartRange * getElevationRangeMult(obs.surfaceHeight!) * 0.9;
+        if (dFromOpp < 130 || dFromOpp > perchRange) continue;
+        if (!hasClearProjectileLOS(engine.arena, pc, opp.pos, obs.surfaceHeight!, opp.z)) continue;
+        const score = dMe - (me.z >= 75 ? 120 : 0);
+        if (score < bestPerchScore) {
+          bestPerchScore = score;
+          perchGoal = pc;
+        }
+      }
+    }
 
     let moveGoal: Vec2;
     if (me.meleePhase === 'windup' || me.meleePhase === 'active') {
@@ -2505,6 +2563,8 @@ export class CatAiBrain {
         x: friendlyHeater.pos.x + (dx / d) * holdR,
         y: friendlyHeater.pos.y + (dy / d) * holdR,
       });
+    } else if (perchGoal) {
+      moveGoal = perchGoal;
     } else if (rushOpponent || !clearLOS) {
       moveGoal = opp.pos;
     } else {
@@ -2539,7 +2599,7 @@ export class CatAiBrain {
             (rushOpponent && me.meleeCooldownTimer <= 0.1))));
 
     const frame = this.moveTowardGoal(engine, me, opp, moveGoal, dt, {
-      allowFurniture: opp.z > 15 || !clearLOS,
+      allowFurniture: Boolean(perchGoal) || opp.z > 15 || !clearLOS,
       wantDashIfFar: wantDashToClose,
     });
 
@@ -2655,10 +2715,11 @@ export class CatAiBrain {
     const charge = me.bath && this.tier >= 1 && (me.springs >= BATH.power.cost || me.megaShotCharges > 0) &&
       dOpp > engine.config.dartRange * BATH.power.aiMinRange && me.jumpPhase === 'grounded' &&
       !me.skillActive && !frame.dashPressed && !frame.jumpPressed;
-    const maxSpringDist = charge ? engine.config.dartRange * BATH.power.range :
+    const elevRange = getElevationRangeMult(me.z);
+    const maxSpringDist = charge ? engine.config.dartRange * BATH.power.range * elevRange :
       this.tier >= 2 && me.springs === 1 && me.megaShotCharges <= 0 && !opp.isEating && !opp.isHealing && opp.reviveTargetId === null && !oppFrozen
-        ? engine.config.dartRange * 0.76
-        : engine.config.dartRange * 0.94;
+        ? engine.config.dartRange * elevRange * 0.76
+        : engine.config.dartRange * elevRange * 0.94;
     if (
       dOpp > engine.config.meleeRange * 0.95 &&
       dOpp <= maxSpringDist &&

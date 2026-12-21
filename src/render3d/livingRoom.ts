@@ -2115,6 +2115,12 @@ export class LivingRoomScene3D implements IArenaScene3D {
         case 'cat-bed':
           this.buildSoftSeat(obs, surfY, fabricBump);
           break;
+        case 'cat-loft-step':
+          this.buildCatLoftStep(obs, surfY, fabricBump, sisal);
+          break;
+        case 'cat-loft-top':
+          this.buildCatLoftTop(obs, surfY, fabricBump, sisal);
+          break;
         case 'low-bookshelf':
           this.buildLowBookshelf(obs, surfY);
           break;
@@ -2219,6 +2225,229 @@ export class LivingRoomScene3D implements IArenaScene3D {
         g.add(button);
       }
     }
+  }
+
+  /** Mid-century walnut, sisal & cream sherpa Tier-1 stepping condo (Y = 46). */
+  private buildCatLoftStep(
+    obs: RectObstacle,
+    surfY: number,
+    fabric: THREE.Texture,
+    sisal: { map: THREE.Texture; bumpMap: THREE.Texture }
+  ): void {
+    const w = obs.w;
+    const d = obs.h;
+    const top = (obs.surfaceHeight ?? 46) - surfY;
+    const g = new THREE.Group();
+    g.position.set(obs.x + w / 2, surfY, obs.y + d / 2);
+
+    const sherpaMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#f2e6d5',
+        ...(this.photo?.linen ?? { bumpMap: fabric, bumpScale: 1.25 }),
+        roughness: 0.88,
+        sheen: 0.82,
+        sheenRoughness: 0.5,
+        sheenColor: new THREE.Color('#fffaf2'),
+      })
+    );
+    const sisalMat = this.track(
+      new THREE.MeshStandardMaterial({
+        map: sisal.map,
+        bumpMap: sisal.bumpMap,
+        bumpScale: 2.0,
+        roughness: 0.88,
+      })
+    );
+
+    const base = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 2, 6, d - 2, 2, 2.2)),
+      this.walnutMat
+    );
+    base.position.y = 3;
+    base.castShadow = base.receiveShadow = true;
+    g.add(base);
+
+    // Twin wound-sisal scratching columns supporting the oak deck
+    const postH = Math.max(12, top - 14);
+    const postGeo = this.track(new THREE.CylinderGeometry(8.5, 9.0, postH, 16));
+    for (const [px, pz] of [
+      [-w * 0.26, -d * 0.24],
+      [w * 0.26, d * 0.24],
+      [-w * 0.26, d * 0.24],
+      [w * 0.26, -d * 0.24],
+    ]) {
+      const post = new THREE.Mesh(postGeo, sisalMat);
+      post.position.set(px, 6 + postH / 2, pz);
+      post.castShadow = post.receiveShadow = true;
+      g.add(post);
+    }
+
+    // Beveled white-oak deck + plush sherpa top cushion flush at `top`
+    const deck = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w, 6.5, d, 3, 2.4)),
+      this.whiteOakMat
+    );
+    deck.position.y = top - 6.2;
+    deck.castShadow = deck.receiveShadow = true;
+    g.add(deck);
+
+    const pad = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 8, 4.2, d - 8, 3, 2.0)),
+      sherpaMat
+    );
+    pad.position.y = top - 2.1;
+    pad.castShadow = pad.receiveShadow = true;
+    g.add(pad);
+
+    this.root.add(g);
+  }
+
+  /** Mid-century two-story walnut & sherpa cat lookout loft (Y = 94) with occlusion fade. */
+  private buildCatLoftTop(
+    obs: RectObstacle,
+    surfY: number,
+    fabric: THREE.Texture,
+    sisal: { map: THREE.Texture; bumpMap: THREE.Texture }
+  ): void {
+    const w = obs.w;
+    const d = obs.h;
+    const top = (obs.surfaceHeight ?? 94) - surfY;
+    const g = new THREE.Group();
+    g.position.set(obs.x + w / 2, surfY, obs.y + d / 2);
+
+    const sherpaMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#f4e9d8',
+        ...(this.photo?.linen ?? { bumpMap: fabric, bumpScale: 1.3 }),
+        roughness: 0.88,
+        sheen: 0.85,
+        sheenRoughness: 0.48,
+        sheenColor: new THREE.Color('#fffaf2'),
+      })
+    );
+    const accentTrimMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#b8684c',
+        ...(this.photo?.linen ?? { bumpMap: fabric, bumpScale: 0.9 }),
+        roughness: 0.82,
+        sheen: 0.72,
+      })
+    );
+    const sisalMat = this.track(
+      new THREE.MeshStandardMaterial({
+        map: sisal.map,
+        bumpMap: sisal.bumpMap,
+        bumpScale: 2.1,
+        roughness: 0.88,
+      })
+    );
+    const darkInsideMat = this.track(
+      new THREE.MeshStandardMaterial({ color: '#2b2119', roughness: 0.95 })
+    );
+
+    // 1. Heavy walnut plinth base + lower open cat cubby condo (Y = 6..46)
+    const base = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 2, 6.5, d - 2, 2, 2.4)),
+      this.walnutMat
+    );
+    base.position.y = 3.25;
+    base.castShadow = base.receiveShadow = true;
+    g.add(base);
+
+    const cubbyW = w - 18;
+    const cubbyD = d - 18;
+    const cubbyH = 38;
+    const cubby = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(cubbyW, cubbyH, cubbyD, 3, 3.4)),
+      this.walnutMat
+    );
+    cubby.position.y = 6.5 + cubbyH / 2;
+    cubby.castShadow = cubby.receiveShadow = true;
+    g.add(cubby);
+
+    // Cozy arched cat doorway on the front (+Z) face of the cubby
+    const doorRect = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(26, 16)),
+      darkInsideMat
+    );
+    doorRect.position.set(0, 15, cubbyD / 2 + 0.35);
+    const doorArch = new THREE.Mesh(
+      this.track(new THREE.CircleGeometry(13, 18, 0, Math.PI)),
+      darkInsideMat
+    );
+    doorArch.position.set(0, 23, cubbyD / 2 + 0.35);
+    g.add(doorRect, doorArch);
+
+    // Mid-level oak gallery rim at Y = 46 (aligns cleanly with adjacent cat-loft-step!)
+    const midShelf = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 4, 5.5, d - 4, 2, 2.0)),
+      this.whiteOakMat
+    );
+    midShelf.position.y = 46;
+    midShelf.castShadow = midShelf.receiveShadow = true;
+    g.add(midShelf);
+
+    // 2. Four sturdy upper wound-sisal scratching columns rising from Y = 48.5 to the lookout deck
+    const upperPostH = Math.max(18, top - 57);
+    const upperPostGeo = this.track(new THREE.CylinderGeometry(8.2, 8.8, upperPostH, 16));
+    for (const [px, pz] of [
+      [-w * 0.32, -d * 0.28],
+      [w * 0.32, -d * 0.28],
+      [-w * 0.32, d * 0.28],
+      [w * 0.32, d * 0.28],
+    ]) {
+      const post = new THREE.Mesh(upperPostGeo, sisalMat);
+      post.position.set(px, 48.5 + upperPostH / 2, pz);
+      post.castShadow = post.receiveShadow = true;
+      g.add(post);
+    }
+
+    // 3. Elevated beveled white-oak lookout deck + plush terracotta-piped sherpa mat (exact top = Y = 94)
+    const topDeck = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w, 7.2, d, 3, 2.8)),
+      this.whiteOakMat
+    );
+    topDeck.position.y = top - 6.6;
+    topDeck.castShadow = topDeck.receiveShadow = true;
+    g.add(topDeck);
+
+    const matBorder = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 8, 3.6, d - 8, 3, 1.8)),
+      accentTrimMat
+    );
+    matBorder.position.y = top - 2.3;
+    matBorder.castShadow = matBorder.receiveShadow = true;
+    g.add(matBorder);
+
+    const matInner = new THREE.Mesh(
+      this.track(new RoundedBoxGeometry(w - 18, 4.2, d - 18, 3, 2.0)),
+      sherpaMat
+    );
+    matInner.position.y = top - 2.1;
+    matInner.castShadow = matInner.receiveShadow = true;
+    g.add(matInner);
+
+    // 4. Playful dangling pom-pom toy under the front corner overhang
+    const pivot = new THREE.Group();
+    pivot.position.set(w * 0.34, top - 10, d * 0.36);
+    const cordLen = 20;
+    const cord = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(0.55, 0.55, cordLen, 6)),
+      this.track(new THREE.MeshBasicMaterial({ color: '#f5efe6' }))
+    );
+    cord.position.y = -cordLen / 2;
+    const pom = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(5.0, 12, 10)),
+      accentTrimMat
+    );
+    pom.position.y = -cordLen - 2.4;
+    pom.castShadow = true;
+    pivot.add(cord, pom);
+    g.add(pivot);
+    this.pomPoms.push({ pivot, seed: obs.x * 0.04 + obs.y * 0.02 });
+
+    this.root.add(g);
+    this.occlusionFader.addBox(g, obs, top + 6, { minAlpha: 0.42 });
   }
 
   private buildLowBookshelf(obs: RectObstacle, surfY: number): void {

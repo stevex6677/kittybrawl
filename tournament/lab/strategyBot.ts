@@ -86,6 +86,7 @@ export const FEAST: Strategy = {
 
 type Task =
   | { kind: 'box'; id: string; pos: Vec2; z: number }
+  | { kind: 'spring'; id: string; pos: Vec2; z: number }
   | { kind: 'treat'; id: string; pos: Vec2; tip: Vec2; open: boolean }
   | { kind: 'feeder'; id: string; pos: Vec2 }
   | { kind: 'prop'; id: string; pos: Vec2; z: number; edge: Vec2 }
@@ -191,8 +192,18 @@ export class StrategyMind {
     const out: Offer[] = [];
     if (s.box > 0 || s.ult > 0) {
       for (const b of obs.boxes) {
-        if ((b.z ?? 0) > 70) continue;
+        if ((b.z ?? 0) > 100) continue;
         out.push({ task: { kind: 'box', id: `b${b.id}`, pos: b.pos, z: b.z ?? 0 }, value: s.box });
+      }
+    }
+    if (s.box > 0 || s.prop > 0) {
+      for (const d of obs.darts) {
+        if (!d.alive || !d.grounded || !d.collectible || d.pickupDelay > 0.15) continue;
+        if (d.z < 70 || d.z > 105) continue;
+        out.push({
+          task: { kind: 'spring', id: `s${d.id}`, pos: d.pos, z: d.z },
+          value: Math.max(s.prop, 260),
+        });
       }
     }
     if (s.food > 0) {
@@ -208,7 +219,7 @@ export class StrategyMind {
     }
     if (s.prop > 0) {
       for (const p of obs.pushableProps) {
-        if (p.state !== 'on-surface' || p.z > 62) continue;
+        if (p.state !== 'on-surface' || p.z > 100) continue;
         out.push({
           task: { kind: 'prop', id: `p${p.id}`, pos: p.pos, z: p.z, edge: p.nearestEdgeDir },
           value: s.prop,
@@ -260,15 +271,26 @@ export class StrategyMind {
     if (task.kind === 'box' || task.kind === 'prop') value += s.ult * Math.min(RULES.breakSkillGain, missingUlt);
     if (task.kind === 'treat' || task.kind === 'feeder') {
       const frac = cat.energy / cat.maxEnergy;
+      const hpFrac = cat.hp / cat.maxHp;
       const eating = cat.isEating && this.current.get(cat.id) === task.id;
+      const feederHeal = task.kind === 'feeder' && RULES.feederHpPerFood > 0 && hpFrac < 0.85;
       const sprint = s.wellFed > 0 && RULES.wellFedFrac <= 1 && frac < RULES.wellFedFrac;
       // Seconds of sprint a full meal buys: the time Energy takes to drain back below Well-Fed
       const sprintSec = (1 - RULES.wellFedFrac) * cfg.energyDrainMinutes * 60;
       const until = sprint ? Math.max(s.eatUntil, Math.min(1, RULES.wellFedFrac + 0.02)) : s.eatUntil;
-      if (frac >= until || (!eating && frac >= s.eatBelow && !sprint)) return 0;
-      const room = cat.maxEnergy * until - cat.energy;
-      value = value * Math.min(1, room / 50) + s.ult * Math.min(room * RULES.foodSkillPerEnergy, missingUlt);
+      if (!feederHeal && (frac >= until || (!eating && frac >= s.eatBelow && !sprint))) return 0;
+      const energyRoom = Math.max(0, cat.maxEnergy * until - cat.energy);
+      const hpFoodRoom = feederHeal ? Math.max(0, cat.maxHp - cat.hp) / RULES.feederHpPerFood : 0;
+      const room = Math.max(energyRoom, hpFoodRoom);
+      value =
+        value * Math.min(1, room / 50) +
+        s.ult * Math.min(energyRoom * RULES.foodSkillPerEnergy, missingUlt);
+      if (feederHeal) value += value * 0.45 * (1 - hpFrac);
       if (sprint) value += s.wellFed * ((RULES.wellFedSpeed - 1) * 10) * (sprintSec / 6);
+    }
+    if (task.kind === 'spring') {
+      if (cat.springs >= 3 || cat.holdingKitchenItem) return 0;
+      value *= cat.springs === 0 ? 1.35 : cat.springs === 1 ? 0.95 : 0.45;
     }
     if (task.kind === 'item' && cat.holdingKitchenItem) return 0;
     if (task.kind === 'heal') {
@@ -359,6 +381,8 @@ export class StrategyMind {
         }
         return this.walk(obs, cat, task.pos, 56, enemies, task.z > 40);
       }
+      case 'spring':
+        return this.walk(obs, cat, task.pos, 24, enemies, task.z > 14);
       case 'prop': {
         if (Math.abs(cat.z - task.z) <= 20 && cat.z > 14 && d <= 70) {
           return { aimVector: task.edge, meleePressed: ready };

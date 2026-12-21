@@ -60,6 +60,7 @@ import type { CoreContext, SpringLaunchAimResult } from './context';
 import { BATH, slippery, soakBath, waterCharge } from './maps/bathroom';
 import { dishGuide, heldDish } from './maps/kitchenItems';
 import { SNOW_BACKYARD, isCatOnSnow } from './maps/snowBackyard';
+import { hasCatLoftTops, trySpawnCatLoftSpring } from './items';
 import { trySpawnCanopySpring } from './maps/treehouseRuntime';
 import { ROOMBA_RIDE } from './skills';
 import { BACKYARD, triggerSprinklerHit } from '../maps/backyard';
@@ -1483,18 +1484,29 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
     const carriedSprings = ctx.players.reduce((sum, p) => sum + (p.hp > 0 ? p.springs : 0), 0);
     const totalSprings = carriedSprings + ctx.darts.filter((d) => d.collectible).length;
     const extraTreehouseCap = ctx.arena.treehouse ? 6 : 0;
+    const hasCatLofts = hasCatLoftTops(ctx);
+    const extraLoftCap = hasCatLofts ? 2 : 0;
     const maxFloor =
-      Math.max(MAX_FLOOR_SPRINGS, Math.ceil(ctx.players.length * 1.1)) + extraTreehouseCap;
+      Math.max(MAX_FLOOR_SPRINGS, Math.ceil(ctx.players.length * 1.1)) +
+      extraTreehouseCap +
+      extraLoftCap;
     const maxTotal =
-      Math.max(MAX_TOTAL_SPRINGS_IN_ARENA, ctx.players.length * 2 + 2) + extraTreehouseCap;
+      Math.max(MAX_TOTAL_SPRINGS_IN_ARENA, ctx.players.length * 2 + 2) +
+      extraTreehouseCap +
+      extraLoftCap;
     if (floorSprings < maxFloor && totalSprings < maxTotal && ctx.rand() < SPRING_SPAWN_CHANCE) {
       const canopyZ = ctx.arena.treehouse?.canopyZ ?? 0;
       const canopySprings =
         canopyZ > 0
           ? ctx.darts.filter((d) => d.grounded && d.collectible && d.z >= canopyZ - 20).length
           : 0;
+      const loftSprings = hasCatLofts
+        ? ctx.darts.filter((d) => d.grounded && d.collectible && d.z >= 80).length
+        : 0;
       if (canopyZ > 0 && canopySprings < 4 && ctx.rand() < 0.5) {
         trySpawnCanopySpring(ctx);
+      } else if (hasCatLofts && loftSprings < 2 && ctx.rand() < 0.5 && trySpawnCatLoftSpring(ctx)) {
+        // Spawned a Toy Spring up on an open two-tier cat loft perch
       } else {
         trySpawnFloorSpring(ctx);
       }

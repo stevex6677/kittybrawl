@@ -374,6 +374,12 @@ export function findArenaPath(
 
       const nIdx = nr * grid.cols + nc;
       if (closed[nIdx]) continue;
+      if (
+        (arena.id === 'playground' || arena.id === 'treehouse' || arena.id === 'courtyard') &&
+        grid.surfaceHeight[nIdx] - grid.surfaceHeight[cur] > 68
+      ) {
+        continue;
+      }
 
       let cost = stepDist;
       const curType = grid.cells[cur];
@@ -503,7 +509,7 @@ export function shouldJumpAlongDirection(
     return false;
   }
 
-  // On furniture: check if a vaultable armrest sits right ahead
+  // On furniture: check if a vaultable armrest or higher stepped platform sits right ahead
   for (const d of [36, 52]) {
     const probe = { x: pos.x + nx * d, y: pos.y + ny * d };
     const hasVault = arena.obstacles.some(
@@ -513,6 +519,17 @@ export function shouldJumpAlongDirection(
         circleIntersectsRect(probe, 18, obs)
     );
     if (hasVault) return true;
+    const canStepUp = arena.obstacles.some(
+      (obs) =>
+        obs.jumpable &&
+        !obs.trampolineOnly &&
+        !obs.passUnder &&
+        obs.surfaceHeight !== undefined &&
+        obs.surfaceHeight > z + 10 &&
+        obs.surfaceHeight - z <= 68 &&
+        circleIntersectsRect(probe, 8, obs)
+    );
+    if (canStepUp) return true;
   }
   return false;
 }

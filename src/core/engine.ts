@@ -157,6 +157,7 @@ import {
   grantTomeBuff as grantTomeBuffCore,
   isCatOnPropSurface as isCatOnPropSurfaceCore,
   isNearFeeder as isNearFeederCore,
+  spawnInitialCatLoftLoot as spawnInitialCatLoftLootCore,
   spawnOpeningBoxes as spawnOpeningBoxesCore,
   spawnTomeAt as spawnTomeAtCore,
   swatPushableProp as swatPushablePropCore,
@@ -247,11 +248,17 @@ export {
   BREAK_SKILL_GAIN,
   DEFAULT_PLAYER_BREEDS,
   ENERGY_PENALTY_START_FRAC,
+  FEEDER_HP_PER_FOOD,
   FOOD_SKILL_PER_ENERGY,
   JUMP_CROUCH_DURATION,
   JUMP_LAND_DURATION,
   MAX_ENERGY,
   MEGA_SHOT_BLAST_RADIUS,
+  PUSHABLE_PROP_IMPACT_DAMAGE,
+  PUSHABLE_PROP_IMPACT_KNOCKBACK,
+  PUSHABLE_PROP_IMPACT_MAX_Z,
+  PUSHABLE_PROP_IMPACT_RADIUS,
+  PUSHABLE_PROP_IMPACT_STUN,
   REVIVE_DURATION_2V2,
   REVIVE_DURATION_LARGE,
   REVIVE_RESTORE_FRAC,
@@ -787,6 +794,7 @@ export class GameEngine {
       meleeHitDealt: false,
       meleeHitTargets: [],
       hitstunTimer: 0,
+      stunTimer: 0,
       knockbackLockTimer: 0,
       dartCooldownTimer: 0,
       springHoldTime: 0,
@@ -1391,6 +1399,7 @@ export class GameEngine {
         this.trySpawnPushableProp();
       }
     }
+    spawnInitialCatLoftLootCore(this.coreCtx);
     if (this.arena.treehouse) {
       this.spawnInitialTreehouseSprings();
     }
@@ -2021,6 +2030,7 @@ export class GameEngine {
           if (p.skillActive) this.endSkill(p);
           p.meleePhase = 'idle';
           p.meleePhaseTimer = 0;
+          p.stunTimer = 0;
           p.knockbackLockTimer = 0;
           p.isEating = false;
           this.stopHealing(p);

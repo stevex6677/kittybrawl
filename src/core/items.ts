@@ -12,15 +12,23 @@ import {
   onFootprint,
   outsideArena,
   resolveCircleRectCollision,
+  segmentIntersectsRect,
 } from './arena';
 import {
   BOMB_RADIUS,
   BOX_RADIUS,
   BREAK_SKILL_GAIN,
+  DART_RADIUS,
   JUMP_SUPPORT_EDGE_PAD,
+  PUSHABLE_PROP_IMPACT_DAMAGE,
+  PUSHABLE_PROP_IMPACT_KNOCKBACK,
+  PUSHABLE_PROP_IMPACT_MAX_Z,
+  PUSHABLE_PROP_IMPACT_RADIUS,
+  PUSHABLE_PROP_IMPACT_STUN,
   PUSHABLE_PROP_KINDS,
   PUSHABLE_PROP_RADIUS,
   SHOWER_BOX_CHANCE,
+  SPRING_FLOP_TIME,
   TOME_RADIUS,
   TREAT_RADIUS,
   normalizeAngle,
@@ -32,11 +40,14 @@ import type {
   BombEntity,
   BreakableBoxEntity,
   CatBuffKind,
+  DartProjectile,
   MagicTomeEntity,
   PlayerId,
   PlayerState,
   PushablePropEntity,
   PushablePropKind,
+  RectObstacle,
+  ShadowCloneState,
   Vec2,
 } from './types';
 
@@ -260,6 +271,7 @@ export function isNearFeeder(ctx: CoreContext, pt: Vec2, extraPad: number): bool
 
 export function updateBreakableBoxes(ctx: CoreContext, dt: number): void {
   const rawMax = Math.max(0, Math.round(ctx.config.maxBreakableBoxes));
+  const hasCatLofts = hasCatLoftTops(ctx);
   const maxBoxes = ctx.arena.waterpark?.whirlpool
     ? rawMax > 0
       ? Math.min(rawMax + 1, ctx.arena.size === 'large' ? 5 : 4)
@@ -269,7 +281,7 @@ export function updateBreakableBoxes(ctx: CoreContext, dt: number): void {
           rawMax,
           ctx.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall
         )
-      : ctx.arena.treehouse && rawMax > 0
+      : (ctx.arena.treehouse || hasCatLofts) && rawMax > 0
         ? rawMax + 2
         : rawMax;
   if (maxBoxes > 0) {
@@ -287,8 +299,13 @@ export function updateBreakableBoxes(ctx: CoreContext, dt: number): void {
         const canopyBoxes = ctx.arena.treehouse
           ? ctx.boxes.filter((b) => (b.z ?? 0) >= ctx.arena.treehouse!.canopyZ - 20).length
           : 0;
+        const loftBoxes = hasCatLofts
+          ? ctx.boxes.filter((b) => (b.z ?? 0) >= 80).length
+          : 0;
         if (ctx.arena.treehouse && canopyBoxes < 2 && ctx.rand() < 0.55) {
           trySpawnCanopyBox(ctx);
+        } else if (hasCatLofts && loftBoxes < 2 && ctx.rand() < 0.55 && trySpawnCatLoftBox(ctx)) {
+          // Spawned on an open two-tier cat loft perch
         } else {
           trySpawnBreakableBox(ctx);
         }
@@ -543,13 +560,19 @@ export function breakBox(
 // -----------------------------------------------------------------------------
 
 export function updatePushableProps(ctx: CoreContext, dt: number): void {
-  const maxProps = Math.max(0, Math.round(ctx.config.maxPushableProps));
+  const rawMaxProps = Math.max(0, Math.round(ctx.config.maxPushableProps));
+  const hasCatLofts = hasCatLoftTops(ctx);
+  const maxProps = hasCatLofts && rawMaxProps > 0 ? rawMaxProps + 1 : rawMaxProps;
   if (maxProps > 0 && ctx.furnitureSurfaces.length > 0) {
     ctx.propSpawnTimer -= dt;
     if (ctx.propSpawnTimer <= 0) {
       ctx.propSpawnTimer = Math.max(2, ctx.config.propSpawnInterval);
       if (ctx.pushableProps.length < maxProps) {
-        trySpawnPushableProp(ctx);
+        if (hasCatLofts && ctx.rand() < 0.5 && trySpawnCatLoftProp(ctx)) {
+          // Spawned a knockable prop up on an open cat loft perch
+        } else {
+          trySpawnPushableProp(ctx);
+        }
       }
     }
   }
@@ -744,6 +767,15 @@ export function trySpawnPushableProp(ctx: CoreContext): PushablePropEntity | nul
       );
       if (nearRaisedBox) continue;
 
+      const nearRaisedSpring = ctx.darts.some(
+        (d) =>
+          d.grounded &&
+          d.collectible &&
+          Math.abs(d.z - surf.surfaceHeight) < 20 &&
+          Math.hypot(d.pos.x - candidate.x, d.pos.y - candidate.y) < 52
+      );
+      if (nearRaisedSpring) continue;
+
       const nearPlayer = ctx.players.some(
         (p) => p.z > 20 && Math.hypot(p.pos.x - candidate.x, p.pos.y - candidate.y) < 52
       );
@@ -776,6 +808,220 @@ export function trySpawnPushableProp(ctx: CoreContext): PushablePropEntity | nul
     }
   }
   return null;
+}
+
+// -----------------------------------------------------------------------------
+// Two-Tier Cat Loft High-Ground Random Loot (Mystery Box / Toy Spring / Pushable Prop)
+// -----------------------------------------------------------------------------
+
+export function hasCatLoftTops(ctx: CoreContext): boolean {
+  return ctx.arena.obstacles.some(
+    (o) => o.prop === 'cat-loft-top' && o.jumpable && o.surfaceHeight !== undefined
+  );
+}
+
+function getFreeCatLoftTops(ctx: CoreContext): RectObstacle[] {
+  return ctx.arena.obstacles.filter((obs) => {
+    if (obs.prop !== 'cat-loft-top' || !obs.jumpable || obs.surfaceHeight === undefined) {
+      return false;
+    }
+    const cx = obs.x + obs.w * 0.5;
+    const cy = obs.y + obs.h * 0.5;
+    const z = obs.surfaceHeight;
+    const hasBox = ctx.boxes.some(
+      (b) => Math.abs((b.z ?? 0) - z) < 24 && Math.hypot(b.pos.x - cx, b.pos.y - cy) < 64
+    );
+    if (hasBox) return false;
+    const hasProp = ctx.pushableProps.some(
+      (p) =>
+        p.state === 'on-surface' &&
+        Math.abs(p.z - z) < 24 &&
+        Math.hypot(p.pos.x - cx, p.pos.y - cy) < 64
+    );
+    if (hasProp) return false;
+    const hasSpring = ctx.darts.some(
+      (d) =>
+        d.grounded &&
+        d.collectible &&
+        Math.abs(d.z - z) < 24 &&
+        Math.hypot(d.pos.x - cx, d.pos.y - cy) < 64
+    );
+    if (hasSpring) return false;
+    const hasCat = ctx.players.some(
+      (p) => p.hp > 0 && Math.abs(p.z - z) < 28 && Math.hypot(p.pos.x - cx, p.pos.y - cy) < 50
+    );
+    return !hasCat;
+  });
+}
+
+function pickPropKindForLoft(ctx: CoreContext): PushablePropKind {
+  const kinds =
+    ctx.arena.id === 'kitchen' ||
+    ctx.arena.id === 'playground' ||
+    ctx.arena.bath ||
+    ctx.arena.backyard ||
+    ctx.arena.treehouse
+      ? PUSHABLE_PROP_KINDS.filter((kind) => kind !== 'remote')
+      : PUSHABLE_PROP_KINDS;
+  const counts = new Map<PushablePropKind, number>();
+  for (const k of kinds) counts.set(k, 0);
+  for (const p of ctx.pushableProps) counts.set(p.kind, (counts.get(p.kind) ?? 0) + 1);
+  const minCount = Math.min(...counts.values());
+  const candidates = kinds.filter((k) => (counts.get(k) ?? 0) === minCount);
+  return candidates[Math.floor(ctx.rand() * candidates.length)];
+}
+
+function spawnBoxOnCatLoft(ctx: CoreContext, perch: RectObstacle): BreakableBoxEntity {
+  const z = perch.surfaceHeight ?? 94;
+  const box: BreakableBoxEntity = {
+    id: ctx.allocEntityId(),
+    pos: { x: perch.x + perch.w * 0.5, y: perch.y + perch.h * 0.5 },
+    z,
+    radius: BOX_RADIUS,
+    angle: (ctx.visualRand() - 0.5) * 0.6,
+    spawnAnimTimer: 0.3,
+    pulsePhase: ctx.visualRand() * Math.PI * 2,
+  };
+  ctx.boxes.push(box);
+  return box;
+}
+
+function spawnSpringOnCatLoft(ctx: CoreContext, perch: RectObstacle): DartProjectile {
+  const z = perch.surfaceHeight ?? 94;
+  const pos = { x: perch.x + perch.w * 0.5, y: perch.y + perch.h * 0.5 };
+  const ownerId: PlayerId = Math.floor(ctx.rand() * Math.max(1, ctx.players.length));
+  const spring: DartProjectile = {
+    id: ctx.allocEntityId(),
+    ownerId,
+    color: ctx.players[ownerId]?.color ?? '#ffd166',
+    pos,
+    z: z + 10,
+    vz: 110,
+    targetZ: z,
+    elevationDist: 0,
+    vel: { x: 0, y: 0 },
+    angle: ctx.visualRand() * Math.PI * 2,
+    precision: false,
+    charge: 0,
+    homingTurnedRad: 0,
+    distanceTraveled: 0,
+    maxRange: ctx.config.dartRange,
+    damage: ctx.config.dartDamage,
+    radius: DART_RADIUS,
+    bouncesLeft: 0,
+    hasBounced: false,
+    sinceBounce: 99,
+    stuckTimer: SPRING_FLOP_TIME,
+    grounded: true,
+    collectible: true,
+    pickupDelay: 0.25,
+    groundAge: 0,
+    scatterVel: { x: 0, y: 0 },
+    alive: true,
+  };
+  ctx.darts.push(spring);
+  ctx.emit({ type: 'spring-flop', pos, z: z + 10, spawnSparkle: true });
+  return spring;
+}
+
+function spawnPropOnCatLoft(
+  ctx: CoreContext,
+  perch: RectObstacle,
+  kindOverride?: PushablePropKind
+): PushablePropEntity | null {
+  const surf = ctx.furnitureSurfaces.find((s) => s.obs === perch);
+  if (!surf) return null;
+  const pos: Vec2 = {
+    x: (surf.spawnMinX + surf.spawnMaxX) * 0.5,
+    y: (surf.spawnMinY + surf.spawnMaxY) * 0.5,
+  };
+  const edgeInfo = getNearestOpenEdgeDir(surf, pos);
+  const prop: PushablePropEntity = {
+    id: ctx.allocEntityId(),
+    kind: kindOverride ?? pickPropKindForLoft(ctx),
+    surfaceIndex: surf.obstacleIndex,
+    pos,
+    vel: { x: 0, y: 0 },
+    z: surf.surfaceHeight,
+    vz: 0,
+    angle: ctx.visualRand() * Math.PI * 2,
+    tiltX: 0,
+    tiltZ: 0,
+    spinRate: 0,
+    radius: PUSHABLE_PROP_RADIUS,
+    state: 'on-surface',
+    swatCount: 0,
+    lastSwattedBy: null,
+    hitFlashTimer: 0,
+    spawnAnimTimer: 0.3,
+    pulsePhase: ctx.visualRand() * Math.PI * 2,
+    nearestEdgeDir: edgeInfo.dir,
+  };
+  ctx.pushableProps.push(prop);
+  return prop;
+}
+
+export function trySpawnCatLoftBox(ctx: CoreContext): BreakableBoxEntity | null {
+  const free = getFreeCatLoftTops(ctx);
+  if (free.length === 0) return null;
+  const perch = free[Math.floor(ctx.rand() * free.length)];
+  return spawnBoxOnCatLoft(ctx, perch);
+}
+
+export function trySpawnCatLoftSpring(ctx: CoreContext): DartProjectile | null {
+  const free = getFreeCatLoftTops(ctx);
+  if (free.length === 0) return null;
+  const perch = free[Math.floor(ctx.rand() * free.length)];
+  return spawnSpringOnCatLoft(ctx, perch);
+}
+
+export function trySpawnCatLoftProp(ctx: CoreContext): PushablePropEntity | null {
+  const free = getFreeCatLoftTops(ctx);
+  if (free.length === 0) return null;
+  const perch = free[Math.floor(ctx.rand() * free.length)];
+  return spawnPropOnCatLoft(ctx, perch);
+}
+
+/**
+ * Populates Living Room two-tier `cat-loft-top` perches at round start with randomized loot
+ * (Mystery Blind Box, Toy Spring, or knockable Pushable Prop) to incentivize climbing high ground.
+ * Mirrored wing lofts always share the same loot kind for fair team symmetry.
+ */
+export function spawnInitialCatLoftLoot(ctx: CoreContext): void {
+  const lofts = getFreeCatLoftTops(ctx);
+  if (lofts.length === 0) return;
+
+  type LoftLootKind = 'box' | 'spring' | 'prop';
+  const available: LoftLootKind[] = ['spring'];
+  if (ctx.config.maxBreakableBoxes > 0) available.push('box');
+  if (ctx.config.maxPushableProps > 0) available.push('prop');
+
+  const arenaCx = ctx.arena.width * 0.5;
+  const centerLofts = lofts.filter((o) => Math.abs(o.x + o.w * 0.5 - arenaCx) < 20);
+  const wingLofts = lofts.filter((o) => Math.abs(o.x + o.w * 0.5 - arenaCx) >= 20);
+
+  const spawnKind = (perch: RectObstacle, kind: LoftLootKind, propKind?: PushablePropKind) => {
+    if (kind === 'box') spawnBoxOnCatLoft(ctx, perch);
+    else if (kind === 'spring') spawnSpringOnCatLoft(ctx, perch);
+    else spawnPropOnCatLoft(ctx, perch, propKind);
+  };
+
+  let wingChoice: LoftLootKind | null = null;
+  if (wingLofts.length > 0) {
+    wingChoice = available[Math.floor(ctx.rand() * available.length)];
+    const sharedPropKind = wingChoice === 'prop' ? pickPropKindForLoft(ctx) : undefined;
+    for (const perch of wingLofts) {
+      spawnKind(perch, wingChoice, sharedPropKind);
+    }
+  }
+
+  for (const perch of centerLofts) {
+    // Prefer a distinct loot type on the center loft when multiple kinds are enabled so rounds feel varied
+    const others = wingChoice && available.length > 1 ? available.filter((k) => k !== wingChoice) : available;
+    const pool = ctx.rand() < 0.75 ? others : available;
+    const choice = pool[Math.floor(ctx.rand() * pool.length)];
+    spawnKind(perch, choice);
+  }
 }
 
 /** True if the cat is standing (or hovering) on top of the furniture piece holding this prop */
@@ -864,11 +1110,68 @@ function shatterPushableProp(ctx: CoreContext, prop: PushablePropEntity): void {
   if (idx === -1) return;
   ctx.pushableProps.splice(idx, 1);
 
-  const safePos = findSafeFloorPosNear(ctx, prop.pos, TOME_RADIUS + 8);
+  const impactPos = { x: prop.pos.x, y: prop.pos.y };
+  const safePos = findSafeFloorPosNear(ctx, impactPos, TOME_RADIUS + 8);
 
   const pusher = prop.lastSwattedBy !== null ? ctx.players[prop.lastSwattedBy] : undefined;
   if (pusher && pusher.hp > 0) ctx.addSkillMeter(pusher, BREAK_SKILL_GAIN);
   const grantedBuff = tryGrantPropBuff(ctx, pusher);
+
+  // Unified across all arenas: shattering on the floor damages and stuns ground enemies in the splash zone.
+  const applyPropImpact = (target: PlayerState, clone?: ShadowCloneState): boolean => {
+    if (target.hp <= 0 || target.tunnelState) return false;
+    if (target.z > PUSHABLE_PROP_IMPACT_MAX_Z) return false;
+    if (pusher) {
+      if (clone ? !ctx.areEnemyIds(pusher.id, clone.ownerId) : !ctx.areEnemies(pusher, target)) {
+        return false;
+      }
+    }
+    const dx = target.pos.x - impactPos.x;
+    const dy = target.pos.y - impactPos.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > PUSHABLE_PROP_IMPACT_RADIUS + target.radius) return false;
+    if (
+      ctx.arena.obstacles.some(
+        (obs) => !obs.jumpable && segmentIntersectsRect(impactPos, target.pos, obs)
+      )
+    ) {
+      return false;
+    }
+    const nx = dist > 1 ? dx / dist : Math.cos(target.facingAngle + Math.PI);
+    const ny = dist > 1 ? dy / dist : Math.sin(target.facingAngle + Math.PI);
+    const kx = nx * PUSHABLE_PROP_IMPACT_KNOCKBACK;
+    const ky = ny * PUSHABLE_PROP_IMPACT_KNOCKBACK;
+    if (clone) {
+      ctx.damageShadowClone(clone, PUSHABLE_PROP_IMPACT_DAMAGE, kx, ky, 'prop', pusher);
+    } else {
+      ctx.damagePlayer(target, PUSHABLE_PROP_IMPACT_DAMAGE, kx, ky, 'prop', pusher);
+    }
+    if (target.hp > 0) {
+      target.stunTimer = Math.max(target.stunTimer, PUSHABLE_PROP_IMPACT_STUN);
+      target.hitstunTimer = Math.max(target.hitstunTimer, PUSHABLE_PROP_IMPACT_STUN);
+      target.knockbackLockTimer = Math.max(target.knockbackLockTimer, 0.25);
+      target.dashTimer = 0;
+      target.isEating = false;
+      target.eatingTreatId = null;
+      target.eatingFeeder = false;
+      target.eatingCan = false;
+      target.skillChargeTimer = 0;
+      target.skillPending = false;
+      if (target.meleePhase === 'windup') {
+        target.meleePhase = 'idle';
+        target.meleePhaseTimer = 0;
+      }
+    }
+    return true;
+  };
+
+  let hitCount = 0;
+  for (const target of ctx.players) {
+    if (applyPropImpact(target)) hitCount += 1;
+  }
+  for (const clone of ctx.shadowClones) {
+    if (clone.alive && applyPropImpact(clone.state, clone)) hitCount += 1;
+  }
 
   ctx.emit({
     type: 'prop-break',
@@ -876,6 +1179,8 @@ function shatterPushableProp(ctx: CoreContext, prop: PushablePropEntity): void {
     kind: prop.kind,
     pusherId: pusher?.id,
     grantedBuff,
+    hitCount,
+    impactRadius: PUSHABLE_PROP_IMPACT_RADIUS,
   });
 }
 

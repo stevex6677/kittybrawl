@@ -129,8 +129,27 @@ export function createLivingRoomArena(size: ArenaMap['size']): ArenaMap {
       { x: Math.round(140 * k), y: Math.round(928 * k), w: 76, h: 76, kind: 'pillar', prop: 'floor-plant' },
       { x: Math.round(324 * k), y: Math.round(906 * k), w: 156, h: 96, kind: 'crate', prop: 'cat-bed', jumpable: true, surfaceHeight: 24 },
       { x: Math.round(502 * k), y: Math.round(1108 * k), w: 158, h: 42, kind: 'wall', prop: 'room-divider' },
+      // Two-tier stepped cat lofts (0 -> 46 -> 94) flanking the north midfield with clear sightlines over the coffee table.
+      { x: 646, y: 276, w: 68, h: 84, kind: 'crate', prop: 'cat-loft-step', jumpable: true, surfaceHeight: 46 },
+      { x: 714, y: 272, w: 104, h: 92, kind: 'crate', prop: 'cat-loft-top', jumpable: true, surfaceHeight: 94 },
     ];
     for (const item of additions) {
+      furniture.push(item, { ...item, x: width - item.x - item.w });
+    }
+    // Symmetric dual-step two-tier cat loft (0 -> 46 -> 94) behind the main sofa, commanding the south lanes.
+    const cx = width / 2;
+    furniture.push(
+      { x: Math.round(cx - 132), y: 1160, w: 68, h: 84, kind: 'crate', prop: 'cat-loft-step', jumpable: true, surfaceHeight: 46 },
+      { x: Math.round(cx - 64), y: 1152, w: 128, h: 92, kind: 'crate', prop: 'cat-loft-top', jumpable: true, surfaceHeight: 94 },
+      { x: Math.round(cx + 64), y: 1160, w: 68, h: 84, kind: 'crate', prop: 'cat-loft-step', jumpable: true, surfaceHeight: 46 }
+    );
+  } else {
+    // Compact symmetric two-tier stepped cat lofts (0 -> 46 -> 94) on the lower flanks for small-arena high ground.
+    const smallLofts: RectObstacle[] = [
+      { x: 186, y: 698, w: 62, h: 72, kind: 'crate', prop: 'cat-loft-step', jumpable: true, surfaceHeight: 46 },
+      { x: 248, y: 694, w: 88, h: 76, kind: 'crate', prop: 'cat-loft-top', jumpable: true, surfaceHeight: 94 },
+    ];
+    for (const item of smallLofts) {
       furniture.push(item, { ...item, x: width - item.x - item.w });
     }
   }

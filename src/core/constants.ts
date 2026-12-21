@@ -16,8 +16,10 @@ import type {
  * it, so the replay library can flag ones recorded under older rules.
  * 2: Well-Fed speed, opening boxes, skill charge from boxes and food, faster shared revives.
  * 3: Visual/presentation effects use an independent RNG stream so VFX no longer alter match outcomes.
+ * 4: Living Room two-tier cat lofts & sofa pillows; unified falling prop floor damage + 0.5s stun;
+ *    unified 15s Auto Feeder with light HP healing.
  */
-export const RULES_VERSION = 3;
+export const RULES_VERSION = 4;
 
 /** Only bumps faster than this (px/s into the wall) make a sound */
 export const WALL_BUMP_MIN_SPEED = 230;
@@ -51,10 +53,22 @@ export const BOX_RADIUS = 19;
  *  balanced by an equal chance in the NE vanity-to-toilet nook (Blue side). */
 export const SHOWER_BOX_CHANCE = 0.15;
 export const PUSHABLE_PROP_RADIUS = 13;
+/** Floor splash radius (px, plus target radius) when a knocked-off furniture prop shatters. */
+export const PUSHABLE_PROP_IMPACT_RADIUS = 92;
+/** Damage dealt to ground enemies hit by a falling furniture prop shattering on the floor. */
+export const PUSHABLE_PROP_IMPACT_DAMAGE = 18;
+/** Full stun duration (s) inflicted on ground enemies hit by a shattered falling prop. */
+export const PUSHABLE_PROP_IMPACT_STUN = 0.5;
+/** Outward knockback impulse (px/s) applied to ground enemies hit by a shattered falling prop. */
+export const PUSHABLE_PROP_IMPACT_KNOCKBACK = 200;
+/** Maximum elevation (px) for a cat to count as "on the ground" for falling prop impacts. */
+export const PUSHABLE_PROP_IMPACT_MAX_Z = 20;
 export const TOME_RADIUS = 16;
 export const PUSHABLE_PROP_KINDS: PushablePropKind[] = ['water-cup', 'remote', 'coffee-mug'];
 export const TREAT_REFILL_INTERVAL = 30;
 export const FEEDER_EXTRA_PER_PLAYER = 10;
+/** HP restored per unit of food eaten from the Automatic Feeder (e.g. 0.25 => +15 HP per 60-food portion). */
+export const FEEDER_HP_PER_FOOD = 0.25;
 export const TREAT_TIP_OFFSET = 14;
 export const TREAT_EAT_EXTRA_REACH = 40;
 export const TREAT_FLAVORS: TreatFlavor[] = ['salmon', 'tuna', 'chicken'];

@@ -191,6 +191,7 @@ export interface ObservedCat {
   readonly meleePhaseTimer: number;
   readonly meleeCooldownTimer: number;
   readonly hitstunTimer: number;
+  readonly stunTimer: number;
   readonly knockbackLockTimer: number;
   readonly dartCooldownTimer: number;
   readonly springHoldTime: number;

@@ -254,6 +254,7 @@ export function startSkill(ctx: CoreContext, p: PlayerState): void {
   p.skillChargeTimer = 0;
   p.skillPending = false;
   p.hitstunTimer = 0;
+  p.stunTimer = 0;
   p.knockbackLockTimer = 0;
   ctx.stopHealing(p);
   p.isEating = false;
@@ -878,6 +879,7 @@ function initShadowClones(ctx: CoreContext, owner: PlayerState): void {
     fakeState.meleeHitDealt = false;
     fakeState.hurtFlashTimer = 0;
     fakeState.hitstunTimer = 0;
+    fakeState.stunTimer = 0;
     fakeState.knockbackLockTimer = 0;
     fakeState.dashTimer = 0;
     fakeState.isEating = false;
@@ -1021,6 +1023,7 @@ export function updateShadowClones(ctx: CoreContext, dt: number): void {
     // Tick clone combat & animation timers
     cs.hurtFlashTimer = Math.max(0, cs.hurtFlashTimer - dt);
     cs.hitstunTimer = Math.max(0, cs.hitstunTimer - dt);
+    cs.stunTimer = Math.max(0, cs.stunTimer - dt);
     cs.meleeCooldownTimer = Math.max(0, cs.meleeCooldownTimer - dt);
     cs.jumpCooldownTimer = Math.max(0, cs.jumpCooldownTimer - dt);
     cs.jumpLandTimer = Math.max(0, cs.jumpLandTimer - dt);
@@ -1057,7 +1060,7 @@ export function updateShadowClones(ctx: CoreContext, dt: number): void {
     const maxSpd =
       ctx.getPlayerStats(owner).maxSpeed * effScale * (clone.slot === 0 ? 0.96 : 1.0);
 
-    if (hasOpp && cs.hitstunTimer <= 0 && clone.aiPauseTimer <= 0) {
+    if (hasOpp && cs.hitstunTimer <= 0 && cs.stunTimer <= 0 && clone.aiPauseTimer <= 0) {
       const dx = opp.pos.x - cs.pos.x;
       const dy = opp.pos.y - cs.pos.y;
       const dist = Math.hypot(dx, dy);

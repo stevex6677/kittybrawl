@@ -68,7 +68,7 @@ export interface SpectacleMetrics {
 const ULT_CAUSES = new Set<string>([
   'hairball', 'hiss', 'scratcher', 'slam', 'bunny-kick', 'laser-crash', 'shadow-clone', 'pee', 'roomba',
 ]);
-const ITEM_CAUSES = new Set<string>(['dish', 'pan', 'pillow', 'can']);
+const ITEM_CAUSES = new Set<string>(['dish', 'pan', 'pillow', 'can', 'prop']);
 
 export class SpectacleCollector {
   private readonly cells = new Set<number>();
@@ -80,6 +80,7 @@ export class SpectacleCollector {
   private prevWellFed: boolean[] = [];
   private readonly seen = new Set<number>();
   private prevEnergy: number[] = [];
+  private prevHp: number[] = [];
   private prevItem: boolean[] = [];
   private prevHeal: boolean[] = [];
   private prevSkill: boolean[] = [];
@@ -130,13 +131,18 @@ export class SpectacleCollector {
     }
     for (const p of players) {
       const i = p.id;
-      const gain = p.isEating ? Math.max(0, p.energy - this.prevEnergy[i]) : 0;
+      const energyGain = p.isEating ? Math.max(0, p.energy - this.prevEnergy[i]) : 0;
+      const hpFoodEquiv =
+        p.isEating && p.eatingFeeder && RULES.feederHpPerFood > 0
+          ? Math.max(0, p.hp - this.prevHp[i]) / RULES.feederHpPerFood
+          : 0;
+      const gain = Math.max(energyGain, hpFoodEquiv);
       if (gain > 0) {
         if (this.mealGain[i] === 0) this.mealStart[i] = this.t;
         this.mealGain[i] += gain;
         this.mealIdle[i] = 0;
         this.mealFeeder[i] = p.eatingFeeder ? 1 : 0;
-        this.m.energyEaten += gain;
+        this.m.energyEaten += energyGain;
       } else if (this.mealGain[i] > 0 && (this.mealIdle[i] += 1 / 60) > 1) this.endMeal(p);
       const holds = p.kitchenItem !== null && p.kitchenItem !== undefined;
       if (holds && !this.prevItem[i]) {
@@ -178,6 +184,7 @@ export class SpectacleCollector {
   private remember(engine: GameEngine): void {
     const ps = engine.players;
     this.prevEnergy = ps.map((p) => p.energy);
+    this.prevHp = ps.map((p) => p.hp);
     this.prevItem = ps.map((p) => p.kitchenItem !== null && p.kitchenItem !== undefined);
     this.prevHeal = ps.map((p) => p.isHealing);
     this.prevSkill = ps.map((p) => p.skillActive !== null);

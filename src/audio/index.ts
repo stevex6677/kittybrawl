@@ -651,6 +651,10 @@ export class SoundEffects implements SoundHooks {
       this.duck(3, 0.2);
     } else if (cause === 'dish' || cause === 'can') {
       // Impact sound (ceramic break or metallic can bonk) is played once by the item's impact.
+    } else if (cause === 'prop') {
+      // Shatter plays in onPropBreak; add a crisp cartoon bonk thump when it stuns a cat on the floor.
+      this.playOr('sfx/combat/thump', { x: ev.x, volume: 0.78, rate: 1.12 }, synth.hit);
+      this.duck(3, 0.22);
     } else if (cause === 'spring' && (this.arenaId === 'bathroom' || this.arenaId === 'waterpark' || this.arenaId === 'whirlpool')) {
       this.playOr('sfx/combat/balloon-burst', { x: ev.x, volume: 0.48, rate: 1.45 }, synth.splash);
     } else if (cause === 'spring' && this.arenaId === 'snow-backyard') {

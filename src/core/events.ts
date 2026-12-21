@@ -23,6 +23,7 @@ export type HitCause =
   | 'melee'
   | 'spring'
   | 'balloon'
+  | 'prop'
   | 'hairball'
   | 'hiss'
   | 'scratcher'
@@ -165,7 +166,7 @@ export type CoreEvent =
   | { type: 'feeder-motor'; pos: Vec2 }
   | { type: 'feeder-dispense'; pos: Vec2 }
   | { type: 'feeder-pour-particle'; pos: Vec2 }
-  | { type: 'feeder-crunch'; pos: Vec2; player: EventActor; sound: boolean; particle: boolean }
+  | { type: 'feeder-crunch'; pos: Vec2; player: EventActor; needsHp?: boolean; sound: boolean; particle: boolean }
   | { type: 'feeder-empty'; pos: Vec2; player: EventActor }
   | { type: 'feeder-finish'; pos: Vec2; player: EventActor }
 
@@ -199,6 +200,8 @@ export type CoreEvent =
       kind: PushablePropKind;
       pusherId?: PlayerId;
       grantedBuff: CatBuffKind | null;
+      hitCount?: number;
+      impactRadius?: number;
     }
   | { type: 'tome-spawn'; pos: Vec2; groundZ: number }
   | { type: 'tome-pickup'; player: EventActor; buff: CatBuffKind; silent: boolean }

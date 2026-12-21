@@ -14,7 +14,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   maxTreats: 2,
   treatEnergyAmount: 60,
   treatEatRate: 40,
-  feederInterval: 20,
+  feederInterval: 15,
   feederPortionAmount: 60,
   feederMaxFood: 240,
   canLobToAllyEnabled: true,

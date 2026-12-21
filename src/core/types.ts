@@ -649,6 +649,8 @@ export interface PlayerState {
   meleeHitTargets: PlayerId[];
   /** Brief stagger after taking a melee hit (cancels un-active melee windup) */
   hitstunTimer: number;
+  /** Full stun duration (s) — locks all movement & actions (e.g., hit by a shattered falling prop) */
+  stunTimer: number;
   /** Brief voluntary-movement lock during melee hit/clash knockback so both cats cleanly separate */
   knockbackLockTimer: number;
   dartCooldownTimer: number;
@@ -1276,6 +1278,8 @@ export interface PropBreakEvent {
   grantedBuff: CatBuffKind | null;
   /** Player credited with breaking the box / knocking off the prop */
   playerId?: PlayerId;
+  /** Number of ground enemies struck by a falling furniture prop impact */
+  hitCount?: number;
   timer: number;
   duration: number;
 }

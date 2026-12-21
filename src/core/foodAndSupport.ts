@@ -19,6 +19,7 @@ import {
   FEEDER_DISPENSE_DURATION,
   FEEDER_EAT_EXTRA_REACH,
   FEEDER_EXTRA_PER_PLAYER,
+  FEEDER_HP_PER_FOOD,
   FEEDER_POUR_END,
   FEEDER_POUR_START,
   FOOD_SKILL_PER_ENERGY,
@@ -587,9 +588,12 @@ export function resolvePlayerEating(
     }
   }
 
-  // If Energy is already full, don't waste the treat stick or bowl kibble!
-  if (p.energy >= p.maxEnergy - 0.01) {
-    p.energy = p.maxEnergy;
+  // If Energy is already full (and for the feeder, HP is also full), don't waste food!
+  const feederHealsHp = FEEDER_HP_PER_FOOD > 0;
+  const needsEnergy = p.energy < p.maxEnergy - 0.01;
+  const needsHp = pickFeeder && feederHealsHp && p.hp < p.maxHp - 0.01;
+  if (!needsEnergy && !needsHp) {
+    if (!needsEnergy) p.energy = p.maxEnergy;
     p.eatHoldGraceTimer = 0;
     return stopEating();
   }
@@ -601,7 +605,7 @@ export function resolvePlayerEating(
   p.isEating = true;
   const eatRate = Math.max(1, ctx.config.treatEatRate);
   const desiredGain = eatRate * dt;
-  const roomLeft = p.maxEnergy - p.energy;
+  const roomLeft = Math.max(0, p.maxEnergy - p.energy);
 
   // Advance licking/munching cycle (~4 laps per second)
   p.eatPhase += dt * 4.0;
@@ -611,8 +615,15 @@ export function resolvePlayerEating(
     p.eatingFeeder = true;
     ctx.feeder.activeEaters += 1;
 
-    const consumed = Math.min(desiredGain, roomLeft, ctx.feeder.amount);
-    eatEnergy(ctx, p, consumed);
+    const hpFoodRoom = feederHealsHp ? Math.max(0, p.maxHp - p.hp) / FEEDER_HP_PER_FOOD : 0;
+    const foodRoom = Math.max(roomLeft, hpFoodRoom);
+    const consumed = Math.min(desiredGain, foodRoom, ctx.feeder.amount);
+    if (roomLeft > 0.01) {
+      eatEnergy(ctx, p, Math.min(consumed, roomLeft));
+    }
+    if (needsHp && consumed > 0) {
+      p.hp = Math.min(p.maxHp, p.hp + consumed * FEEDER_HP_PER_FOOD);
+    }
     ctx.feeder.amount = Math.max(0, ctx.feeder.amount - consumed);
 
     // Rhythmic dry kibble crunch sound effect & crumbs
@@ -631,6 +642,7 @@ export function resolvePlayerEating(
         type: 'feeder-crunch',
         pos: targetPos,
         player: p,
+        needsHp,
         sound: crunchSound,
         particle: crunchParticle,
       });
@@ -1124,6 +1136,7 @@ function completeTeammateRevive(
   ally.invulnTimer = Math.max(ally.invulnTimer, 0.75);
   ally.hurtFlashTimer = 0;
   ally.hitstunTimer = 0;
+  ally.stunTimer = 0;
   ally.knockbackLockTimer = 0;
   ally.meleePhase = 'idle';
   ally.meleePhaseTimer = 0;
