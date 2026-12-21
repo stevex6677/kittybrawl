@@ -1,6 +1,7 @@
 /**
- * Presentation-layer types (audio hooks, visual impacts, pre-round intro, and dramatic finishes).
- * Kept outside `src/core/` so competing tournament agents do not need to read audio/cinematic types.
+ * Presentation-layer types (audio hooks and visual impacts).
+ * Kept outside `src/core/` so competing tournament agents do not need to read audio/visual types.
+ * The intro / slow-mo / finish state types live in `src/core/cinematics.ts` (they change sim time).
  */
 import type { HitCause, MeleeContact } from '../core/events';
 import type {
@@ -9,7 +10,6 @@ import type {
   KitchenKind,
   PlayerId,
   PushablePropKind,
-  TeamId,
   Vec2,
 } from '../types';
 
@@ -218,56 +218,4 @@ export interface SoundHooks {
   onRoundOver?: (winner: PlayerId | 'draw', isMatchWin?: boolean) => void;
 }
 
-export interface RoundIntroState {
-  /** Ordered player IDs to spotlight one-by-one before the countdown (human players). */
-  focusPlayerIds: PlayerId[];
-  /** Real-time seconds spent focusing each player (1.2s). */
-  perPlayerSec: number;
-  /** Real-time seconds spent pulling out to full arena with 3-2-1 countdown (3.0s). */
-  countdownSec: number;
-  /** Real-time seconds the "GO!" flash remains visible once combat unlocks (0.75s). */
-  goBannerSec: number;
-  /** Unscaled real-time seconds elapsed since the intro started. */
-  elapsed: number;
-  phase: 'spotlight' | 'countdown' | 'go';
-  /** Index into `focusPlayerIds` currently being spotlighted (-1 during countdown/go). */
-  currentIndex: number;
-  /** Active countdown numeral (3, 2, 1) during 'countdown', or 0 otherwise. */
-  countdownNumber: number;
-  lastSpotlightSoundIdx: number;
-  lastCountdownSoundNum: number;
-}
-
-export interface DramaticFinishState {
-  isMatchWin: boolean;
-  /** Unscaled real-time seconds elapsed since the decisive KO */
-  elapsed: number;
-  phase: 'hitstop' | 'slowmo' | 'celebrate';
-  impactPos: Vec2;
-  impactZ: number;
-  victimId: PlayerId;
-  killerId: PlayerId | null;
-  winnerId: PlayerId | 'draw';
-  winnerTeam: TeamId | null;
-  /** Winning cat(s) close enough to the defeated sleeping cat to lie down beside it and lick it */
-  groomingWinnerIds: PlayerId[];
-  /** Subset of `groomingWinnerIds` currently arrived beside the sleeping cat and actively licking */
-  activelyGroomingIds: PlayerId[];
-  /**
-   * Where each grooming winner settles to lick: behind / beside the sleeping cat (never in front),
-   * so the curled-up sleeper's face toward the camera stays in view.
-   */
-  groomSpots: Partial<Record<PlayerId, Vec2>>;
-  /** Unscaled real-time seconds from KO until the Match Results screen opens */
-  resultsDelaySec: number;
-  spotlightFired: boolean;
-}
-
-export interface PreKoSlowMoState {
-  active: boolean;
-  /** Remaining unscaled real-time seconds for this pre-impact slow-mo window */
-  timer: number;
-  focusPos: Vec2;
-  victimId: PlayerId;
-  attackerId: PlayerId;
-}
+export type { DramaticFinishState, PreKoSlowMoState, RoundIntroState } from '../core/cinematics';

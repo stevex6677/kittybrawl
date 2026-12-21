@@ -162,8 +162,10 @@ export default function createAgent(): TeamAgent {
 - `src/core/arena.ts` & `src/core/arenaGeometry.ts`：地图注册表、高低台伤害/射程加成与通用障碍物/碰撞/刷点几何函数
 - `src/core/constants.ts`：战斗/物理/弹道/拉人常量、`RULES_VERSION` 与基础纯函数
 - `src/core/types.ts`：引擎状态、实体、控制帧、地图与配置类型定义
-- `src/core/config.ts`：默认全局设置与参数预设
+- `src/core/config.ts`：默认全局设置 `DEFAULT_CONFIG`（锦标赛使用这套数值；每局实际生效的设置也可从 `obs.config` 读取）
 - `src/core/rng.ts`：确定性随机数生成器
+- `src/core/cinematics.ts`：开场倒计时、赛点前慢动作与终局演出——会改变模拟时间流速（赛点前慢动作在锦标赛中同样生效）
+- `src/core/playerColors.ts`：玩家与队伍配色（纯外观，可跳过）
 - `src/core/context.ts` & `src/core/events.ts`：核心模块共享上下文接口与向表现层发出的语义事件定义
 
 ### `src/core/maps/`（6 张锦标赛地图的地形布局与专属机制）
@@ -179,7 +181,8 @@ export default function createAgent(): TeamAgent {
 
 ### 其余目录（参赛不用读）
 - `src/maps/`：非锦标赛地图（游乐场 `playgroundLayout.ts`、普通后院 `backyardLayout.ts` / `backyard.ts`、水上乐园 `waterparkLayout.ts` / `waterpark.ts` / `waterparkRuntime.ts` 与漩涡 `whirlpoolLayout.ts`），不在 3v3 锦标赛地图池内
-- `src/presentation/`、`src/render3d/`、`src/render/`、`src/ui/`、`src/audio/`、`src/input/`：特效、镜头演出、3D 渲染、界面、音效与输入等表现层代码
+- `src/presentation/`、`src/render3d/`、`src/render/`、`src/ui/`、`src/audio/`、`src/input/`：特效、3D 渲染、界面、音效与输入等表现层代码
+- `src/configStore.ts`：普通对局的设置与按键读写（`config/settings.json`、本地存储），锦标赛不使用
 - `src/ai/catAi.ts`：内置 AI（**严禁阅读、导入或复制**）
 - 说明：`src/` 根目录保留了旧路径的兼容转发文件（如 `src/engine.ts`），实际规则实现均位于 `src/core/`。
 

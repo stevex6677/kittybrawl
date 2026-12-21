@@ -27,6 +27,7 @@
 
 import {
   createTournamentViteServer,
+  warnIfSettingsDiverge,
   discoverEntryIds,
   loadTeamAgentFactory,
   parseCliArgs,
@@ -64,6 +65,7 @@ const BASE_SEED =
   args.seed !== undefined ? Number(args.seed) >>> 0 : (Date.now() ^ 0x5f3759df) >>> 0;
 
 const server = await createTournamentViteServer();
+await warnIfSettingsDiverge(server);
 
 try {
   const tournament = await server.ssrLoadModule('/src/tournament/index.ts');

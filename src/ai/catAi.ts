@@ -27,6 +27,7 @@ import { CAN_MAX_HP_HEAL, heldDish, itemRangeMult, nearestKitchenItem, nearestOp
 import { TREEHOUSE } from '../treehouse';
 import { getElevationRangeMult, getJumpableSurfaceAt, outsideArena, segmentIntersectsRect } from '../arena';
 import { GameEngine, SPRING_MAX_CARRY } from '../engine';
+import type { RngFn } from '../rng';
 import {
   BUNNY_KICK,
   HISSTERIA,
@@ -344,9 +345,6 @@ function dist(a: Vec2, b: Vec2): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-function randRange(min: number, max: number): number {
-  return min + Math.random() * (max - min);
-}
 
 /** What an AI cat knows about the fight around it this frame. */
 interface Battlefield {
@@ -426,12 +424,24 @@ export class CatAiBrain {
   // Keeps AI from burning its entire energy bar on back-to-back routine dashes when dashCooldown is 0
   private dashPaceTimer = 0;
 
-  constructor(id: PlayerId, difficulty: AiDifficulty = 'medium') {
+  /**
+   * @param rng random source for the brain's decisions. Math.random in normal play; the tournament
+   *   benchmark passes a seeded one so its matches can be reproduced from the match seed.
+   */
+  constructor(
+    id: PlayerId,
+    difficulty: AiDifficulty = 'medium',
+    private readonly rng: RngFn = Math.random
+  ) {
     this.id = id;
     // Tolerate legacy values (e.g. `'smart'`) from old saves or scripts
     this.difficulty = parseAiDifficulty(difficulty) ?? 'medium';
     this.strafeSign = id % 2 === 0 ? 1 : -1;
-    this.strafeFlipTimer = 1.2 + Math.random() * 1.4;
+    this.strafeFlipTimer = 1.2 + this.rng() * 1.4;
+  }
+
+  private randRange(min: number, max: number): number {
+    return min + this.rng() * (max - min);
   }
 
   public setDifficulty(raw: AiDifficulty): void {
@@ -460,14 +470,14 @@ export class CatAiBrain {
     this.path = [];
     this.pathGoal = null;
     this.pathRefreshTimer = 0;
-    this.strafeSign = Math.random() < 0.5 ? 1 : -1;
-    this.strafeFlipTimer = 1.1 + Math.random() * 1.4;
-    this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax) + 0.15;
-    this.springHesitationTimer = randRange(prof.springPauseMin, prof.springPauseMax);
+    this.strafeSign = this.rng() < 0.5 ? 1 : -1;
+    this.strafeFlipTimer = 1.1 + this.rng() * 1.4;
+    this.attackPauseTimer = this.randRange(prof.meleePauseMin, prof.meleePauseMax) + 0.15;
+    this.springHesitationTimer = this.randRange(prof.springPauseMin, prof.springPauseMax);
     this.aimNoiseAngle = 0;
     this.aimNoiseTimer = 0;
     this.skillReadyElapsed = 0;
-    this.breatherCheckTimer = 1.2 + Math.random() * 1.1;
+    this.breatherCheckTimer = 1.2 + this.rng() * 1.1;
     this.breatherTimer = 0;
     this.inMeleeRangeTime = 0;
     this.swipeTargets = [];
@@ -562,9 +572,9 @@ export class CatAiBrain {
     if (prof.breatherChance > 0) {
       this.breatherCheckTimer -= dt;
       if (this.breatherCheckTimer <= 0) {
-        this.breatherCheckTimer = 1.6 + Math.random() * 1.4;
-        if (Math.random() < prof.breatherChance && dist(me.pos, opp.pos) > 105) {
-          this.breatherTimer = 0.42 + Math.random() * 0.36;
+        this.breatherCheckTimer = 1.6 + this.rng() * 1.4;
+        if (this.rng() < prof.breatherChance && dist(me.pos, opp.pos) > 105) {
+          this.breatherTimer = 0.42 + this.rng() * 0.36;
         }
       }
     }
@@ -580,13 +590,13 @@ export class CatAiBrain {
     this.strafeFlipTimer -= dt;
     if (this.strafeFlipTimer <= 0) {
       this.strafeSign = this.strafeSign === 1 ? -1 : 1;
-      this.strafeFlipTimer = 1.3 + Math.random() * 1.7;
+      this.strafeFlipTimer = 1.3 + this.rng() * 1.7;
     }
 
     this.aimNoiseTimer -= dt;
     if (this.aimNoiseTimer <= 0) {
-      this.aimNoiseAngle = (Math.random() - 0.5) * prof.aimSpreadRad;
-      this.aimNoiseTimer = 0.22 + Math.random() * 0.22;
+      this.aimNoiseAngle = (this.rng() - 0.5) * prof.aimSpreadRad;
+      this.aimNoiseTimer = 0.22 + this.rng() * 0.22;
     }
 
     // If planted in a skill (e.g. Hairball Storm): stay planted unless in lethal close danger
@@ -903,7 +913,7 @@ export class CatAiBrain {
     // Track the opponent during a long shot. Urgent dodges still take priority.
     if (me.bath && me.springHoldTime > 0 && !me.kitchenItem) {
       const hold = me.springs >= BATH.power.cost && waterCharge(me) < 1 && !inReach;
-      if (!hold) this.springHesitationTimer = randRange(prof.springPauseMin, prof.springPauseMax);
+      if (!hold) this.springHesitationTimer = this.randRange(prof.springPauseMin, prof.springPauseMax);
       return this.applyHissteriaAdaptation(me, prof, {
         ...this.emptyFrame(),
         aimVector: normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y),
@@ -1227,7 +1237,7 @@ export class CatAiBrain {
       // Latch whether we notice & react to this projectile
       let shouldDodge = this.dartDodgeDecisions.get(dart.id);
       if (shouldDodge === undefined) {
-        shouldDodge = Math.random() < prof.dodgeSpringChance;
+        shouldDodge = this.rng() < prof.dodgeSpringChance;
         this.dartDodgeDecisions.set(dart.id, shouldDodge);
       }
       if (!shouldDodge) continue;
@@ -1254,7 +1264,7 @@ export class CatAiBrain {
         closestThreat.dart.z < me.z + 24 &&
         closestThreat.ttc < 0.24 &&
         closestThreat.ttc > 0.06 &&
-        Math.random() < prof.dodgeJumpChance &&
+        this.rng() < prof.dodgeJumpChance &&
         engine.canCatJumpToward(me, closestThreat.perp);
       const wantDash =
         prof.dodgeDashAllowed &&
@@ -2375,15 +2385,15 @@ export class CatAiBrain {
         this.setFootwork('press', 0.48);
       } else if (
         prof.spacingGame && oppSwingReady && !ally && this.footwork !== 'bait' &&
-        Math.random() < Math.min(0.9, this.whiffTendency(opp) * 1.6)
+        this.rng() < Math.min(0.9, this.whiffTendency(opp) * 1.6)
       ) {
         // Dance at the edge of their reach and make them commit first
-        this.setFootwork('bait', randRange(0.8, 1.4));
+        this.setFootwork('bait', this.randRange(0.8, 1.4));
       } else if (this.footwork === 'probe' || this.footwork === 'circle' || this.footwork === 'bait') {
         // Bound time spent at range, including when both bots are trying to bait a swing.
         this.setFootwork('press', tier >= 1 ? 1.15 : 1.55);
-      } else if (ally || shooting || (tier >= 1 && vulnerable) || Math.random() < 0.42) {
-        this.setFootwork('circle', tier >= 1 ? randRange(0.65, 1.12) : randRange(0.55, 0.9));
+      } else if (ally || shooting || (tier >= 1 && vulnerable) || this.rng() < 0.42) {
+        this.setFootwork('circle', tier >= 1 ? this.randRange(0.65, 1.12) : this.randRange(0.55, 0.9));
       } else {
         this.setFootwork('probe', tier >= 1 ? 0.46 : 0.72);
       }
@@ -2550,9 +2560,9 @@ export class CatAiBrain {
     ) {
       frame.aimVector = this.swipeAim(engine, me, opp) ?? dirToOpp;
       frame.meleePressed = true;
-      this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
+      this.attackPauseTimer = this.randRange(prof.meleePauseMin, prof.meleePauseMax);
       if (!rushOpponent) {
-        this.setFootwork('recover', this.tier === 0 ? randRange(0.6, 0.94) : randRange(0.35, 0.56));
+        this.setFootwork('recover', this.tier === 0 ? this.randRange(0.6, 0.94) : this.randRange(0.35, 0.56));
       }
       return frame;
     }
@@ -2569,7 +2579,7 @@ export class CatAiBrain {
       if (aim) {
         frame.aimVector = aim;
         frame.meleePressed = true;
-        this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
+        this.attackPauseTimer = this.randRange(prof.meleePauseMin, prof.meleePauseMax);
         return frame;
       }
     }
@@ -2578,14 +2588,14 @@ export class CatAiBrain {
     if (prof.whiffChance > 0 && me.meleeCooldownTimer <= 0 && this.attackPauseTimer <= 0 && clearLOS && verticalOk) {
       if (this.whiffRollTimer <= 0) {
         this.whiffRollTimer = 0.7;
-        this.whiffArmed = Math.random() < prof.whiffChance;
+        this.whiffArmed = this.rng() < prof.whiffChance;
       }
       if (this.whiffArmed && dOpp > effectiveMeleeReach && dOpp < effectiveMeleeReach + 38) {
         this.whiffArmed = false;
         frame.aimVector = dirToOpp;
         frame.meleePressed = true;
-        this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
-        this.setFootwork('recover', randRange(0.6, 0.94));
+        this.attackPauseTimer = this.randRange(prof.meleePauseMin, prof.meleePauseMax);
+        this.setFootwork('recover', this.randRange(0.6, 0.94));
         return frame;
       }
     }
@@ -2616,7 +2626,7 @@ export class CatAiBrain {
     ) {
       frame.aimVector = normalize(opp.pos.x - me.pos.x, opp.pos.y - me.pos.y);
       frame.meleePressed = true;
-      this.attackPauseTimer = randRange(prof.meleePauseMin, prof.meleePauseMax);
+      this.attackPauseTimer = this.randRange(prof.meleePauseMin, prof.meleePauseMax);
       return frame;
     }
 
@@ -2634,7 +2644,7 @@ export class CatAiBrain {
           frame.aimVector = aimBomb;
           frame.dartPressed = true;
           frame.dartHeld = false;
-          this.springHesitationTimer = randRange(prof.springPauseMin, prof.springPauseMax);
+          this.springHesitationTimer = this.randRange(prof.springPauseMin, prof.springPauseMax);
           return frame;
         }
       }
@@ -2666,7 +2676,7 @@ export class CatAiBrain {
         frame.dartPressed = true;
         frame.dartHeld = !!charge;
         if (charge) frame.directMoveVector = null;
-        else this.springHesitationTimer = randRange(prof.springPauseMin, prof.springPauseMax);
+        else this.springHesitationTimer = this.randRange(prof.springPauseMin, prof.springPauseMax);
       }
     }
 
@@ -2724,7 +2734,7 @@ export class CatAiBrain {
         avoidPoints: hazards,
       });
       this.pathGoal = { ...goal };
-      this.pathRefreshTimer = (this.tier === 0 ? 0.34 : 0.24) + Math.random() * 0.08;
+      this.pathRefreshTimer = (this.tier === 0 ? 0.34 : 0.24) + this.rng() * 0.08;
     }
 
     while (this.path.length > 1 && dist(me.pos, this.path[0]) < 28) {
@@ -2757,7 +2767,7 @@ export class CatAiBrain {
       this.stuckCheckTimer = 0;
       if (moved < 12 && dist(me.pos, goal) > 45 && me.jumpPhase === 'grounded') {
         const base = moveDir ?? { x: 1, y: 0 };
-        const sign = Math.random() < 0.5 ? 1 : -1;
+        const sign = this.rng() < 0.5 ? 1 : -1;
         this.unstuckDir = { x: -base.y * sign, y: base.x * sign };
         this.unstuckTimer = 0.36;
         this.pathRefreshTimer = 0;
@@ -3328,7 +3338,7 @@ export class CatAiBrain {
     let best: Vec2 = { x: arena.width / 2, y: arena.height / 2 };
     let bestScore = -Infinity;
     for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2 + Math.random() * 0.3;
+      const a = (i / 12) * Math.PI * 2 + this.rng() * 0.3;
       const cand = clampToArena(arena, {
         x: opp.pos.x + Math.cos(a) * 230,
         y: opp.pos.y + Math.sin(a) * 230,
@@ -3337,7 +3347,7 @@ export class CatAiBrain {
       if (!hasClearCombatLOS(arena, opp.pos, cand)) continue;
       // Prefer long straight runs toward the middle of the room
       const toCenter = -dist(cand, { x: arena.width / 2, y: arena.height / 2 }) * 0.15;
-      const score = dist(cand, opp.pos) + toCenter + Math.random() * 25;
+      const score = dist(cand, opp.pos) + toCenter + this.rng() * 25;
       if (score > bestScore) {
         bestScore = score;
         best = cand;
@@ -3366,7 +3376,7 @@ export class CatAiBrain {
       const pt = { x: cx + dir.x * 12, y: cy + dir.y * 12 };
       if (!engine.laserDotOnSolid(pt)) continue;
       // The straight run there must be clear (otherwise it crashes into something else first: also fine)
-      const score = ahead * 160 - Math.abs(d - 180) * 0.5 + Math.random() * 20;
+      const score = ahead * 160 - Math.abs(d - 180) * 0.5 + this.rng() * 20;
       if (score > bestScore) {
         bestScore = score;
         best = pt;
@@ -3594,7 +3604,7 @@ export class CatAiBrain {
 
       if (wantsPower) {
         if (charge >= 1 && aligned) {
-          this.springHesitationTimer = randRange(prof.springPauseMin * 0.55, prof.springPauseMax * 0.65);
+          this.springHesitationTimer = this.randRange(prof.springPauseMin * 0.55, prof.springPauseMax * 0.65);
           return { aimVector: aimVec, dartPressed: false, dartHeld: false };
         }
         return { aimVector: aimVec, dartPressed: false, dartHeld: true };
@@ -3603,7 +3613,7 @@ export class CatAiBrain {
       const fireNow =
         aligned && (kayak.gunWater >= 1 || me.megaShotCharges > 0) && this.springHesitationTimer <= 0;
       if (fireNow) {
-        this.springHesitationTimer = randRange(prof.springPauseMin * 0.4, prof.springPauseMax * 0.5);
+        this.springHesitationTimer = this.randRange(prof.springPauseMin * 0.4, prof.springPauseMax * 0.5);
       }
       return { aimVector: aimVec, dartPressed: fireNow, dartHeld: false };
     };

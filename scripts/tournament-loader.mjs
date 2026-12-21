@@ -51,6 +51,23 @@ export async function createTournamentViteServer() {
   });
 }
 
+/**
+ * Tournament matches use DEFAULT_CONFIG (src/core/config.ts); normal play uses config/settings.json, which
+ * the in-game settings write to. Both should hold the same rules, so warn when gameplay values drift apart.
+ */
+export async function warnIfSettingsDiverge(server) {
+  const { DEFAULT_CONFIG } = await server.ssrLoadModule('/src/core/config.ts');
+  const file = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'config', 'settings.json'), 'utf8')).game ?? {};
+  const drifted = Object.keys(file).filter(
+    (k) => k in DEFAULT_CONFIG && !k.startsWith('camera') && JSON.stringify(file[k]) !== JSON.stringify(DEFAULT_CONFIG[k])
+  );
+  if (drifted.length === 0) return;
+  const list = drifted.map((k) => `${k} ${JSON.stringify(DEFAULT_CONFIG[k])} vs ${JSON.stringify(file[k])}`).join(', ');
+  console.warn(
+    `WARNING: tournament settings (DEFAULT_CONFIG) differ from normal-play settings (config/settings.json): ${list}\n`
+  );
+}
+
 export async function loadTeamAgentFactory(server, entryId) {
   const tournamentMod = await server.ssrLoadModule('/src/tournament/index.ts');
   if (entryId === 'builtin-difficult') {
