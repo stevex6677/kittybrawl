@@ -137,287 +137,29 @@ import {
   ZOOMIES_YOWL,
 } from './skills';
 
-/** Where a sound happens: `x` is 0 (left edge) .. 1 (right edge) of the arena, used for stereo panning. */
-export interface SoundEvent {
-  x: number;
-  playerId?: PlayerId;
-  breed?: CatBreed;
-}
+import type { CoreEvent, HitCause, MeleeContact } from './core/events';
+import { CinematicsController } from './presentation/cinematics';
+import { PresentationController } from './presentation/effects';
+import type {
+  DramaticFinishState,
+  MeleeImpact,
+  PreKoSlowMoState,
+  RoundIntroState,
+  SoundEvent,
+  SoundHooks,
+} from './presentation/types';
 
-export type HitCause =
-  | 'can'
-  | 'dish'
-  | 'pan'
-  | 'pillow'
-  | 'melee'
-  | 'spring'
-  | 'balloon'
-  | 'hairball'
-  | 'hiss'
-  | 'scratcher'
-  | 'slam'
-  | 'bunny-kick'
-  | 'laser-crash'
-  | 'shadow-clone';
-
-// Only direct strikes carry contact data. Thrown pillows share a damage cause with swings.
-interface MeleeContact {
-  nx: number;
-  ny: number;
-  claw: boolean;
-}
-
-/** Contact at damage time, before knockback separates the cats. */
-export interface MeleeImpact extends MeleeContact {
-  attackerId: PlayerId;
-  breed: CatBreed;
-  pos: Vec2;
-  z: number;
-  time: number;
-}
-
-export interface SoundHooks {
-  onMoveTap?: (freqRatio: number, ev: SoundEvent) => void;
-  onBrake?: (ev: SoundEvent) => void;
-  onDash?: (ev: SoundEvent) => void;
-  onJump?: (ev: SoundEvent) => void;
-  onLand?: (ev: SoundEvent, onFurniture: boolean) => void;
-  onMelee?: (ev: SoundEvent) => void;
-  onMeleeClash?: (ev: SoundEvent) => void;
-  onItemMelee?: (ev: SoundEvent, kind: 'pan' | 'pillow') => void;
-  onItemPickup?: (ev: SoundEvent, kind: KitchenKind) => void;
-  onItemThrow?: (ev: SoundEvent, kind: KitchenKind) => void;
-  onDartThrow?: (ev: SoundEvent, powerShot?: boolean) => void;
-  onWaterReady?: (ev: SoundEvent) => void;
-  onWaterRefill?: (ev: SoundEvent) => void;
-  onDryerFluff?: (ev: SoundEvent) => void;
-  onSpringBounce?: (ev: SoundEvent) => void;
-  /** A spent spring drops to the floor */
-  onSpringFlop?: (ev: SoundEvent) => void;
-  /** A cat scoops a landed toy spring off the floor */
-  onSpringPickup?: (ev: SoundEvent) => void;
-  /** A cat tries to throw a toy spring while carrying 0 */
-  onSpringEmpty?: (ev: SoundEvent) => void;
-  /** `hpFrac` is the victim's remaining HP fraction after the hit */
-  onHitPlayer?: (ev: SoundEvent, cause: HitCause, hpFrac: number) => void;
-  onBombSpawn?: (ev: SoundEvent) => void;
-  onBombExplode?: (ev: SoundEvent) => void;
-  onTreatSpawn?: (ev: SoundEvent) => void;
-  onTreatOpen?: (ev: SoundEvent) => void;
-  onTreatLick?: (ev: SoundEvent) => void;
-  onTreatFinish?: (ev: SoundEvent) => void;
-  onFeederMotor?: (ev: SoundEvent) => void;
-  onFeederDispense?: (ev: SoundEvent) => void;
-  onFeederCrunch?: (ev: SoundEvent) => void;
-  onFeederEmpty?: (ev: SoundEvent) => void;
-  onBoxBreak?: (ev: SoundEvent) => void;
-  onPropPush?: (ev: SoundEvent, kind: PushablePropKind) => void;
-  onPropBreak?: (ev: SoundEvent, kind: PushablePropKind) => void;
-  onTomeSpawn?: (ev: SoundEvent) => void;
-  onTomePickup?: (ev: SoundEvent, buff: CatBuffKind) => void;
-  /** Punchy shockwave boom when a Mega Shot projectile detonates */
-  onMegaBlast?: (ev: SoundEvent) => void;
-  onHealLick?: (ev: SoundEvent) => void;
-  onHealFinish?: (ev: SoundEvent) => void;
-  /** Teammate began licking a downed ally to revive them */
-  onReviveStart?: (ev: SoundEvent) => void;
-  /** Rhythmic lick + rising harmonic chime while reviving (`progress` in 0..1) */
-  onReviveTick?: (ev: SoundEvent, progress: number) => void;
-  /** An enemy attack interrupted an active teammate revive */
-  onReviveInterrupt?: (ev: SoundEvent) => void;
-  /** Downed teammate finished reviving and hopped back into the fight */
-  onReviveComplete?: (ev: SoundEvent) => void;
-  onShieldBlock?: (ev: SoundEvent) => void;
-  /** A cat unleashed its skill */
-  onSkillStart?: (ev: SoundEvent) => void;
-  /** The skill meter just became full */
-  onSkillReady?: (ev: SoundEvent) => void;
-  /** Milky begins hunching & gagging at Hairball Storm cast start */
-  onHairballStart?: (ev: SoundEvent) => void;
-  /** Milky heaves a hairball up (`mega` = the final big one) */
-  onHairballHeave?: (ev: SoundEvent, mega: boolean) => void;
-  /** A falling hairball landed; `hit` = it struck a cat */
-  onHairballLand?: (ev: SoundEvent, mega: boolean, hit: boolean) => void;
-  /** Maki jumps out of his fur and pees (`isCast` = dramatic initial ultimate cast vs mid-aura hit) */
-  onScarePee?: (ev: SoundEvent, isCast?: boolean) => void;
-  /** A cat stung by a pee puddle (fires every sting pulse while it stands in one) */
-  onPeeSquelch?: (ev: SoundEvent) => void;
-  /** Maodie's big hiss goes off (`hit` = it caught someone) */
-  onHiss?: (ev: SoundEvent, hit: boolean) => void;
-  /** A hissed cat's controls just got scrambled */
-  onConfused?: (ev: SoundEvent) => void;
-  /** Mocha rears up and begins growing giant, pulling out the giant scratcher */
-  onRampageStart?: (ev: SoundEvent) => void;
-  /** Mocha unleashes his giant kaiju-cat roar mid-growth */
-  onRampageRoar?: (ev: SoundEvent) => void;
-  /** A giant Mocha swings the cardboard scratcher */
-  onScratcherSwing?: (ev: SoundEvent) => void;
-  /** The finale ground slam lands (`hit` = it caught someone) and the scratcher snaps */
-  onRampageSlam?: (ev: SoundEvent, hit: boolean) => void;
-  /** Hana sits up with a sly chirp and draws her laser pointer */
-  onLaserStart?: (ev: SoundEvent) => void;
-  /** Hana's laser pointer clicks on (`on`) or off */
-  onLaserClick?: (ev: SoundEvent, on: boolean) => void;
-  /** A cat locks onto the red dot (hunting chatter) */
-  onLaserHooked?: (ev: SoundEvent) => void;
-  /** A hooked cat mashes free of the dot */
-  onLaserFree?: (ev: SoundEvent) => void;
-  /** A hooked cat sprints face-first into a wall / furniture */
-  onLaserCrash?: (ev: SoundEvent) => void;
-  /** A hooked cat slaps both paws down on the dot */
-  onLaserPounce?: (ev: SoundEvent) => void;
-  /** Hana flicks the dot */
-  onLaserFlick?: (ev: SoundEvent) => void;
-  /** Coco crouches and wiggles her butt before pouncing */
-  onBunnyWiggle?: (ev: SoundEvent) => void;
-  /** Coco springs through the air toward her target */
-  onBunnyPounce?: (ev: SoundEvent) => void;
-  /** Coco latches onto an opponent and rolls them onto the floor */
-  onBunnyGrab?: (ev: SoundEvent) => void;
-  /** One rapid hind-leg rabbit kick lands (`kickIndex` = 0..5) */
-  onBunnyKickHit?: (ev: SoundEvent, kickIndex: number) => void;
-  /** The finale double-leg springboard shove sends the victim flying */
-  onBunnyLaunch?: (ev: SoundEvent) => void;
-  /** Coco missed and flops onto her back kicking empty air */
-  onBunnyWhiff?: (ev: SoundEvent) => void;
-  /**
-   * Pico's "老吴老吴" Zoomies Yowl battle cry & team rally SFX.
-   * Fires on beat 1 (`yowl1`, "老吴~") and beat 2 (`rally`, "老吴——!!" team Zoomies burst).
-   */
-  onZoomiesYowl?: (ev: SoundEvent, phase: 'yowl1' | 'rally') => void;
-  /** Didi shivers in the cold right as she reaches down to deploy her Space Heater */
-  onSpaceHeaterCast?: (ev: SoundEvent) => void;
-  /** Didi sets down and switches ON her red-glowing mini Space Heater ("小太阳") */
-  onSpaceHeaterPlace?: (ev: SoundEvent) => void;
-  /** Gentle warm recovery chime while basking inside a friendly Space Heater circle */
-  onSpaceHeaterPulse?: (ev: SoundEvent) => void;
-  /** Backyard lawn sprinkler warning telegraph click */
-  onSprinklerWarn?: (ev: SoundEvent) => void;
-  /** Backyard lawn sprinkler starts spraying */
-  onSprinklerStart?: (ev: SoundEvent) => void;
-  /** Backyard lawn sprinkler struck by paw or toy spring (activated or reversed) */
-  onSprinklerHit?: (ev: SoundEvent, outcome: 'activated' | 'reversed') => void;
-  /** Cat soaked to max wetness by the lawn sprinkler */
-  onSprinklerSoak?: (ev: SoundEvent) => void;
-  /** Wet cat finishes drying off by the BBQ grill (fluff!) */
-  onBbqDryFinish?: (ev: SoundEvent) => void;
-  /** Cat scoops snow to pack a snowball (completed = true when +1 snowball finishes) */
-  onSnowballPack?: (ev: SoundEvent, completed: boolean) => void;
-  /** Packed snowball shatters/splats into snow powder on impact or end of range */
-  onSnowballSplat?: (ev: SoundEvent) => void;
-  /** Cat shivers from prolonged snow cold exposure */
-  onSnowChill?: (ev: SoundEvent) => void;
-  /** Chilled cat warms up near the BBQ grill, deck, or Didi's space heater */
-  onSnowWarm?: (ev: SoundEvent) => void;
-  /** Water Park kayak paddle blade dipping into the lake */
-  onPaddleStroke?: (ev: SoundEvent) => void;
-  /** Cat hopping onto or off a Water Park kayak at a dock */
-  onBoatBoard?: (ev: SoundEvent, disembark: boolean) => void;
-  /** Single or tandem seat swap on a Water Park kayak */
-  onBoatSwap?: (ev: SoundEvent) => void;
-  /** Water Park kayak hull bump against another boat, reef, or dock */
-  onKayakBump?: (ev: SoundEvent, impactSpeed: number) => void;
-  /** Water splash from water-jet hull impact or KO splashdown */
-  onWaterSplash?: (ev: SoundEvent, big: boolean) => void;
-  /** Eating a fish or fish school directly from a Water Park kayak */
-  onFishEat?: (ev: SoundEvent) => void;
-  /** Automatic Fish School leaping to the surface */
-  onFishSchoolSpawn?: (ev: SoundEvent) => void;
-  /** Yolo's Shadow Clones: lights dim and black cat splits into 3 in dark smoke */
-  onShadowClonesStart?: (ev: SoundEvent) => void;
-  /** A Shadow Clone shatters/pops into dark smoke when struck */
-  onShadowClonePop?: (ev: SoundEvent) => void;
-  /** Momo summons the robot vacuum with a cheerful startup chime & motor spin-up */
-  onRoombaStart?: (ev: SoundEvent) => void;
-  /** Momo's Roomba bumper rams an opponent or smashes a floor box */
-  onRoombaBump?: (ev: SoundEvent, hitCat: boolean) => void;
-  /** Momo's Roomba powers down normally (`zapped = false`) or short-circuits from a water balloon (`zapped = true`) */
-  onRoombaEnd?: (ev: SoundEvent, zapped: boolean) => void;
-  /** A cat bounced high off a playground hammock / trampoline */
-  onTrampolineBounce?: (ev: SoundEvent) => void;
-  /** A cat zipped into a plush playground tunnel */
-  onTunnelEnter?: (ev: SoundEvent) => void;
-  /** A cat popped out the far end of a plush playground tunnel */
-  onTunnelExit?: (ev: SoundEvent) => void;
-  /** Heavy metallic bonk when a thrown cat can strikes an enemy */
-  onCanBonk?: (ev: SoundEvent) => void;
-  /** A missed cat can popped its lid open on the floor for anyone to eat */
-  onCanPopOpen?: (ev: SoundEvent) => void;
-  /** Treehouse Park giant seesaw slammed (`highPower` = full Tier-2 stump drop catapult) */
-  onSeesawSlam?: (ev: SoundEvent, highPower: boolean) => void;
-  /** Treehouse Park ground-level seesaw tap hint ("drop from stump") */
-  onSeesawHint?: (ev: SoundEvent) => void;
-  /** A cat slammed into furniture fast; `impactSpeed` in px/s */
-  onWallBump?: (ev: SoundEvent, impactSpeed: number) => void;
-  /** A cat's HP hit 0 */
-  onKO?: (ev: SoundEvent, attackerId?: PlayerId, wetKO?: boolean) => void;
-  /** Brief dramatic slow-mo right before a match-point finishing blow lands */
-  onDramaticPreSlowMo?: (ev: SoundEvent) => void;
-  /** Heavy dramatic impact boom on a round-ending or match-winning KO */
-  onDramaticFinish?: (ev: SoundEvent, isMatchWin: boolean) => void;
-  /** Winner spotlight beat (confetti pop + victory cheer) after a match-winning slow-mo */
-  onVictorySpotlight?: (ev: SoundEvent) => void;
-  /** Pre-round camera spotlight locking onto a human player (P1, P2, ...) */
-  onIntroSpotlight?: (ev: SoundEvent, index: number, total: number) => void;
-  /** Pre-round countdown beat: 3, 2, 1, or 0 for GO! */
-  onIntroCountdown?: (num: number) => void;
-  onRoundStart?: () => void;
-  onRoundOver?: (winner: PlayerId | 'draw', isMatchWin?: boolean) => void;
-}
-
-export interface RoundIntroState {
-  /** Ordered player IDs to spotlight one-by-one before the countdown (human players). */
-  focusPlayerIds: PlayerId[];
-  /** Real-time seconds spent focusing each player (1.0s). */
-  perPlayerSec: number;
-  /** Real-time seconds spent pulling out to full arena with 3-2-1 countdown (3.0s). */
-  countdownSec: number;
-  /** Real-time seconds the "GO!" flash remains visible once combat unlocks (0.75s). */
-  goBannerSec: number;
-  /** Unscaled real-time seconds elapsed since the intro started. */
-  elapsed: number;
-  phase: 'spotlight' | 'countdown' | 'go';
-  /** Index into `focusPlayerIds` currently being spotlighted (-1 during countdown/go). */
-  currentIndex: number;
-  /** Active countdown numeral (3, 2, 1) during 'countdown', or 0 otherwise. */
-  countdownNumber: number;
-  lastSpotlightSoundIdx: number;
-  lastCountdownSoundNum: number;
-}
-
-export interface DramaticFinishState {
-  isMatchWin: boolean;
-  /** Unscaled real-time seconds elapsed since the decisive KO */
-  elapsed: number;
-  phase: 'hitstop' | 'slowmo' | 'celebrate';
-  impactPos: Vec2;
-  impactZ: number;
-  victimId: PlayerId;
-  killerId: PlayerId | null;
-  winnerId: PlayerId | 'draw';
-  winnerTeam: TeamId | null;
-  /** Winning cat(s) close enough to the defeated sleeping cat to lie down beside it and lick it */
-  groomingWinnerIds: PlayerId[];
-  /** Subset of `groomingWinnerIds` currently arrived beside the sleeping cat and actively licking */
-  activelyGroomingIds: PlayerId[];
-  /**
-   * Where each grooming winner settles to lick: behind / beside the sleeping cat (never in front),
-   * so the curled-up sleeper's face toward the camera stays in view.
-   */
-  groomSpots: Partial<Record<PlayerId, Vec2>>;
-  /** Unscaled real-time seconds from KO until the Match Results screen opens */
-  resultsDelaySec: number;
-  spotlightFired: boolean;
-}
-
-export interface PreKoSlowMoState {
-  active: boolean;
-  /** Remaining unscaled real-time seconds for this pre-impact slow-mo window */
-  timer: number;
-  focusPos: Vec2;
-  victimId: PlayerId;
-  attackerId: PlayerId;
-}
+export type {
+  CoreEvent,
+  DramaticFinishState,
+  HitCause,
+  MeleeContact,
+  MeleeImpact,
+  PreKoSlowMoState,
+  RoundIntroState,
+  SoundEvent,
+  SoundHooks,
+};
 
 /**
  * Version of the gameplay rules. Bump it whenever a change to the simulation makes recorded replays
@@ -742,7 +484,11 @@ export class GameEngine {
   public players: PlayerState[] = [];
   public kitchenItems: KitchenItem[] = [];
   /** Seconds elapsed since each playground trampoline's last bounce (drives elastic 3D rebound). */
-  public trampolineBounceAge = new Map<string, number>();
+  private fx: PresentationController;
+  private cinematics: CinematicsController;
+
+  /** Seconds elapsed since each playground trampoline's last bounce (drives elastic 3D rebound). */
+  public get trampolineBounceAge(): Map<string, number> { return this.fx.trampolineBounceAge; }
   /** Seconds until the next plate restocks on each counter rack (keyed by rackId). */
   public rackRestockTimers = new Map<string, number>();
   /** Plates still to restock in the current batch for each rack. */
@@ -761,37 +507,37 @@ export class GameEngine {
   public get waterFish(): WaterFishEntity[] { return this.waterPark.waterFish; }
   public get fishSchool(): FishSchoolEntity | null { return this.waterPark.fishSchool; }
   public get whirlpoolState(): WhirlpoolRuntimeState | null { return this.waterPark.whirlpoolState; }
-  public waterSplashes: WaterSplashEvent[] = [];
+  public get waterSplashes(): WaterSplashEvent[] { return this.fx.waterSplashes; }
   public seesaws: SeesawEntity[] = [];
   public boxes: BreakableBoxEntity[] = [];
   public pushableProps: PushablePropEntity[] = [];
   public tomes: MagicTomeEntity[] = [];
-  public buffPickupEvents: BuffPickupEvent[] = [];
-  public propBreakEvents: PropBreakEvent[] = [];
-  public shieldBlockEvents: ShieldBlockEvent[] = [];
-  public foodNoticeEvents: FoodNoticeEvent[] = [];
-  public slashes: SlashEffect[] = [];
-  public meleeImpacts: MeleeImpact[] = [];
-  public clashes: ClashEffect[] = [];
-  public explosions: ExplosionEffect[] = [];
-  public particles: Particle[] = [];
+  public get buffPickupEvents(): BuffPickupEvent[] { return this.fx.buffPickupEvents; }
+  public get propBreakEvents(): PropBreakEvent[] { return this.fx.propBreakEvents; }
+  public get shieldBlockEvents(): ShieldBlockEvent[] { return this.fx.shieldBlockEvents; }
+  public get foodNoticeEvents(): FoodNoticeEvent[] { return this.fx.foodNoticeEvents; }
+  public get slashes(): SlashEffect[] { return this.fx.slashes; }
+  public get meleeImpacts(): MeleeImpact[] { return this.fx.meleeImpacts; }
+  public get clashes(): ClashEffect[] { return this.fx.clashes; }
+  public get explosions(): ExplosionEffect[] { return this.fx.explosions; }
+  public get particles(): Particle[] { return this.fx.particles; }
   /** Milky's Hairball Storm: falling hairballs and the splats they leave */
   public hairballs: HairballEntity[] = [];
-  public hairballSplats: HairballSplat[] = [];
+  public get hairballSplats(): HairballSplat[] { return this.fx.hairballSplats; }
   /** Maki's Scaredy Pee puddles */
   public peePuddles: PeePuddle[] = [];
   /** Maodie's Hissteria sound-wave cones (visual) */
-  public hissWaves: HissWave[] = [];
+  public get hissWaves(): HissWave[] { return this.fx.hissWaves; }
   /** Mocha's Scratcher Rampage finale shockwaves (visual) */
-  public slamWaves: SlamWave[] = [];
+  public get slamWaves(): SlamWave[] { return this.fx.slamWaves; }
   /** Pico's Zoomies Yowl ("老吴老吴") expanding vocal / rally shockwaves (visual) */
-  public yowlWaves: YowlWave[] = [];
+  public get yowlWaves(): YowlWave[] { return this.fx.yowlWaves; }
   /** Didi's active mini Space Heaters ("小太阳") warming Didi & allies in range */
   public spaceHeaters: SpaceHeaterEntity[] = [];
   /** Yolo's Shadow Clones: active AI decoys (identical 3D look & status bar, fragile real HP) */
   public shadowClones: ShadowCloneState[] = [];
   /** Dark smoke + gold spark bursts when Shadow Clones split or pop (visual) */
-  public shadowPoofs: ShadowPoofEvent[] = [];
+  public get shadowPoofs(): ShadowPoofEvent[] { return this.fx.shadowPoofs; }
 
   public simTime = 0;
   public paused = false;
@@ -812,16 +558,20 @@ export class GameEngine {
   /** Simulation & 3D animation time-scale (1.0 normal, < 1.0 during dramatic slow-motion) */
   public timeScale = 1;
   /** Active post-KO dramatic finish sequence (match wins get full cinematic slow-mo + winner spotlight) */
-  public dramaticFinish: DramaticFinishState | null = null;
+  public get dramaticFinish(): DramaticFinishState | null { return this.cinematics.dramaticFinish; }
+  public set dramaticFinish(v: DramaticFinishState | null) { this.cinematics.dramaticFinish = v; }
   /** Active pre-round player spotlight roll-call + 3-2-1 panoramic pull-out intro */
-  public roundIntro: RoundIntroState | null = null;
+  public get roundIntro(): RoundIntroState | null { return this.cinematics.roundIntro; }
+  public set roundIntro(v: RoundIntroState | null) { this.cinematics.roundIntro = v; }
   /** True if the current round ran (or is running) the pre-round spotlight + 3-2-1 intro. */
-  public roundIntroPlayed = false;
+  public get roundIntroPlayed(): boolean { return this.cinematics.roundIntroPlayed; }
+  public set roundIntroPlayed(v: boolean) { this.cinematics.roundIntroPlayed = v; }
   /** When true, unpaused non-silent round resets play the spotlight & 3-2-1 intro (disabled in Test Mode / scripts). */
-  public roundIntroEnabled = false;
+  public get roundIntroEnabled(): boolean { return this.cinematics.roundIntroEnabled; }
+  public set roundIntroEnabled(v: boolean) { this.cinematics.roundIntroEnabled = v; }
   /** Active pre-impact slow-mo right before a match-point lethal blow connects */
-  public preKoSlowMo: PreKoSlowMoState | null = null;
-  private preKoSlowMoCooldown = 0;
+  public get preKoSlowMo(): PreKoSlowMoState | null { return this.cinematics.preKoSlowMo; }
+  public set preKoSlowMo(v: PreKoSlowMoState | null) { this.cinematics.preKoSlowMo = v; }
   private lastHitBy: (PlayerId | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
   /** Cosmetic cat breed per player slot (P1..P10); survives round resets */
   public breeds: CatBreed[] = [...DEFAULT_PLAYER_BREEDS];
@@ -838,7 +588,6 @@ export class GameEngine {
   private nextEntityId = 1;
   private randomArenaSize: ArenaSize | null = null;
   private randomArenaBag: string[] = [];
-  private sounds: SoundHooks;
   private wallBumpCooldown: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
   private stormState: (HairballStormState | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
   /** Per cat: time until the next visible "sting" pulse while standing in pee */
@@ -878,21 +627,19 @@ export class GameEngine {
   private koAnnounced: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   /** Scoped gameplay RNG (defaults to Math.random; seeded deterministically for tournament matches/replays). */
   private rng: RngFn = Math.random;
-  /** Separate presentation RNG for particles and cosmetic phases/angles so visuals never affect gameplay. */
-  private visualRng: RngFn = Math.random;
 
   public setRng(fn: RngFn, visualFn?: RngFn): void {
     this.rng = fn;
-    this.visualRng = visualFn ?? Math.random;
+    this.fx.setVisualRng(visualFn ?? Math.random);
   }
 
   public setVisualRng(fn: RngFn): void {
-    this.visualRng = fn;
+    this.fx.setVisualRng(fn);
   }
 
   public setSeed(seed: number): void {
     this.rng = createSeededRng(seed);
-    this.visualRng = createSeededRng(deriveSeed(seed, 'visual'));
+    this.fx.setVisualRng(createSeededRng(deriveSeed(seed, 'visual')));
   }
 
   private rand(): number {
@@ -900,7 +647,11 @@ export class GameEngine {
   }
 
   private visualRand(): number {
-    return this.visualRng();
+    return this.fx.visualRand();
+  }
+
+  private emit(ev: CoreEvent): void {
+    this.fx.emit(ev);
   }
 
   /**
@@ -917,10 +668,39 @@ export class GameEngine {
 
   constructor(config: GameConfig, sounds: SoundHooks = {}, initialPlayerCount = 2) {
     this.config = config;
-    this.sounds = sounds;
     this.arena = ARENA_MAPS[0];
     this.playerCount = Math.max(2, Math.min(MAX_PLAYERS, Math.round(initialPlayerCount)));
     const self = this;
+    this.fx = new PresentationController(sounds, () => self.arena.width);
+    this.cinematics = new CinematicsController({
+      get arena() { return self.arena; },
+      get config() { return self.config; },
+      get players() { return self.players; },
+      get darts() { return self.darts; },
+      get winnerId() { return self.winnerId; },
+      get winnerTeam() { return self.winnerTeam; },
+      get teamWins() { return self.teamWins; },
+      get roundsToWin() { return self.roundsToWin; },
+      get lastHitBy() { return self.lastHitBy; },
+      get hitstopTimer() { return self.hitstopTimer; },
+      set hitstopTimer(v: number) { self.hitstopTimer = v; },
+      get timeScale() { return self.timeScale; },
+      set timeScale(v: number) { self.timeScale = v; },
+      isTeamMode: () => this.isTeamMode(),
+      areEnemies: (a, b) => this.areEnemies(a, b),
+      isScratcherSwinger: (p) => this.isScratcherSwinger(p),
+      swingsPan: (p) => this.swingsPan(p),
+      swingsPillow: (p) => this.swingsPillow(p),
+      getPlayerStats: (p) => this.getPlayerStats(p),
+      getEffectiveStatScale: (p) => this.getEffectiveStatScale(p),
+      meleeRangeOf: (p) => this.meleeRangeOf(p),
+      meleeArcOf: (p) => this.meleeArcOf(p),
+      incomingDamage: (p, dmg) => this.incomingDamage(p, dmg),
+      effectiveDartDamage: (dart, targetZ) => this.effectiveDartDamage(dart, targetZ),
+      collidesWithSolidObstacle: (pos, radius) => this.collidesWithSolidObstacle(pos, radius),
+      stepIntroParticles: (dt) => this.fx.stepIntroParticles(dt),
+      emit: (ev) => this.emit(ev),
+    });
     this.waterPark = new WaterParkRuntime({
       get arena() { return self.arena; },
       get config() { return self.config; },
@@ -928,14 +708,14 @@ export class GameEngine {
       get darts() { return self.darts; },
       get bombs() { return self.bombs; },
       get boxes() { return self.boxes; },
-      get waterSplashes() { return self.waterSplashes; },
-      get foodNoticeEvents() { return self.foodNoticeEvents; },
+      get waterSplashes() { return self.fx.waterSplashes; },
+      get foodNoticeEvents() { return self.fx.foodNoticeEvents; },
       get simTime() { return self.simTime; },
-      get sounds() { return self.sounds; },
-      nextId: () => this.nextEntityId++,
+      get sounds() { return self.fx.sounds; },
+      nextId: () => this.fx.nextId(),
       rand: () => this.rand(),
       visualRand: () => this.visualRand(),
-      soundAt: (pos, player) => this.soundAt(pos, player),
+      soundAt: (pos, player) => this.fx.soundAt(pos, player),
       areEnemies: (a, b) => this.areEnemies(a, b),
       areEnemyIds: (a, b) => this.areEnemyIds(a, b),
       canAffordDash: (p) => this.canAffordDash(p),
@@ -951,7 +731,7 @@ export class GameEngine {
       damagePlayer: (t, dmg, kx, ky, cause, atk, contact) =>
         this.damagePlayer(t, dmg, kx, ky, cause, atk, contact),
       spawnBurstParticles: (origin, color, count, maxSpeed, z, radiusScale) =>
-        this.spawnBurstParticles(origin, color, count, maxSpeed, z, radiusScale),
+        this.fx.spawnBurstParticles(origin, color, count, maxSpeed, z, radiusScale),
     });
     this.resetRound(true, true);
   }
@@ -1287,8 +1067,7 @@ export class GameEngine {
     const changed = this.breeds[id] !== breed || (p !== undefined && p.breed !== breed);
     this.setBreed(id, breed);
     if (changed && p) {
-      this.spawnBurstParticles(p.pos, p.color, 14, 210, p.z + 20);
-      this.spawnBurstParticles(p.pos, p.accentColor, 10, 175, p.z + 24);
+      this.emit({ type: 'breed-swap', player: p });
     }
     return true;
   }
@@ -1389,36 +1168,7 @@ export class GameEngine {
       }
     }
 
-    if (!opts?.silent) {
-      this.sounds.onTomePickup?.(this.soundAt(p.pos, p), buff);
-    }
-
-    if (buff === 'zoomies') {
-      this.spawnBurstParticles(p.pos, '#ff9f1c', 18, 250, p.z + 18);
-      this.spawnBurstParticles(p.pos, '#ffe066', 14, 210, p.z + 20);
-    } else if (buff === 'nine-lives') {
-      this.spawnBurstParticles(p.pos, '#64dfdf', 18, 240, p.z + 18);
-      this.spawnBurstParticles(p.pos, '#ffffff', 12, 200, p.z + 20);
-    } else if (buff === 'mega-shot') {
-      this.spawnBurstParticles(p.pos, '#ff6b35', 18, 265, p.z + 18);
-      this.spawnBurstParticles(p.pos, '#ffd166', 16, 235, p.z + 20);
-      this.spawnBurstParticles(p.pos, '#fff3c4', 10, 195, p.z + 22);
-    } else {
-      this.spawnBurstParticles(p.pos, '#34d399', 18, 235, p.z + 18);
-      this.spawnBurstParticles(p.pos, '#d1fae5', 14, 195, p.z + 20);
-    }
-
-    if (!opts?.silent) {
-      this.buffPickupEvents.push({
-        id: this.nextEntityId++,
-        playerId: p.id,
-        buff,
-        pos: { x: p.pos.x, y: p.pos.y },
-        z: p.z,
-        timer: 0,
-        duration: 0.85,
-      });
-    }
+    this.emit({ type: 'tome-pickup', player: p, buff, silent: Boolean(opts?.silent) });
 
     // Water Park: triggering ANY buff item aboard a kayak shares the exact buff with your boatmate!
     this.waterPark.shareBuffWithBoatmate(p, buff, opts);
@@ -1445,8 +1195,7 @@ export class GameEngine {
     if (this.players.length < 2) return;
     if (this.winnerId !== null) this.resetRound(false);
     this.roundsToWin = targetWins;
-    this.preKoSlowMo = null;
-    this.preKoSlowMoCooldown = 0;
+    this.cinematics.clearPreKoSlowMo();
     const preWins = Math.max(0, targetWins - 1);
     if (this.isTeamMode()) {
       this.teamWins = [preWins, preWins];
@@ -1568,7 +1317,7 @@ export class GameEngine {
     f.dispensePendingFood = portion;
     f.dispenseCount += 1;
     this.feederPourParticleTimer = 0;
-    this.sounds.onFeederMotor?.(this.soundAt(f.bowlPos));
+    this.emit({ type: 'feeder-motor', pos: f.bowlPos });
   }
 
   public updateConfig(next: GameConfig): void {
@@ -1673,7 +1422,7 @@ export class GameEngine {
     this.treats = [];
     this.feeder = this.createFeeder();
     this.sprinklers = createSprinklersForArena(this.arena, () => this.rand());
-    this.waterSplashes = [];
+    this.fx.reset();
     this.waterPark.resetRound();
     this.seesaws = createSeesawsForArena(this.arena);
     this.feederPourParticleTimer = 0;
@@ -1682,34 +1431,19 @@ export class GameEngine {
     this.kitchenItems = kitchenItemsFor(this.arena);
     this.rackRestockLeftById.clear();
     this.rackRestockTimers.clear();
-    this.trampolineBounceAge.clear();
     this.tomes = [];
-    this.buffPickupEvents = [];
-    this.propBreakEvents = [];
-    this.shieldBlockEvents = [];
-    this.foodNoticeEvents = [];
-    this.slashes = [];
-    this.meleeImpacts = [];
-    this.clashes = [];
-    this.explosions = [];
-    this.particles = [];
     this.hairballs = [];
-    this.hairballSplats = [];
     this.peePuddles = [];
     this.peeStingTimer = Array.from({ length: MAX_PLAYERS }, () => 0);
-    this.hissWaves = [];
     this.hissBlastDone = Array.from({ length: MAX_PLAYERS }, () => false);
-    this.slamWaves = [];
     this.rampageRoarDone = Array.from({ length: MAX_PLAYERS }, () => false);
     this.rampageSlamDone = Array.from({ length: MAX_PLAYERS }, () => false);
-    this.yowlWaves = [];
     this.yowlBeat1Done = Array.from({ length: MAX_PLAYERS }, () => false);
     this.yowlRallyDone = Array.from({ length: MAX_PLAYERS }, () => false);
     this.spaceHeaters = [];
     this.heaterPlaceDone = Array.from({ length: MAX_PLAYERS }, () => false);
     this.heaterPulseTimer = Array.from({ length: MAX_PLAYERS }, () => 0);
     this.shadowClones = [];
-    this.shadowPoofs = [];
     this.stormState = Array.from({ length: MAX_PLAYERS }, () => null);
     this.bunnyState = Array.from({ length: MAX_PLAYERS }, () => null);
     this.laserFlickVel = Array.from({ length: MAX_PLAYERS }, () => ({ x: 0, y: 0 }));
@@ -1722,12 +1456,7 @@ export class GameEngine {
     this.koAnnounced = Array.from({ length: MAX_PLAYERS }, () => false);
     this.winnerId = null;
     this.hitstopTimer = 0;
-    this.timeScale = 1;
-    this.dramaticFinish = null;
-    this.roundIntro = null;
-    this.roundIntroPlayed = false;
-    this.preKoSlowMo = null;
-    this.preKoSlowMoCooldown = 0;
+    this.cinematics.reset();
     this.lastHitBy = Array.from({ length: MAX_PLAYERS }, () => null);
     this.hitstopInputBuffer = Array.from({ length: MAX_PLAYERS }, () => ({
       dash: false,
@@ -1801,121 +1530,24 @@ export class GameEngine {
       if (this.roundIntroEnabled) {
         this.startRoundIntro();
       } else {
-        this.sounds.onRoundStart?.();
+        this.emit({ type: 'round-start' });
       }
     }
   }
 
-  /** Starts the pre-round player spotlight roll-call (1s per human player) followed by a 3-2-1 pull-out countdown. */
+  /** Starts the pre-round player spotlight roll-call followed by a 3-2-1 pull-out countdown. */
   public startRoundIntro(): void {
-    const humans = this.players.filter((p) => !p.isAi).map((p) => p.id);
-    const hasSpotlights = humans.length > 0;
-    const intro: RoundIntroState = {
-      focusPlayerIds: humans,
-      perPlayerSec: 1.2,
-      countdownSec: 3.0,
-      goBannerSec: 0.75,
-      elapsed: 0,
-      phase: hasSpotlights ? 'spotlight' : 'countdown',
-      currentIndex: hasSpotlights ? 0 : -1,
-      countdownNumber: hasSpotlights ? 0 : 3,
-      lastSpotlightSoundIdx: -1,
-      lastCountdownSoundNum: 4,
-    };
-    this.roundIntro = intro;
-    this.roundIntroPlayed = true;
-    if (hasSpotlights) {
-      this.triggerIntroSpotlightCue(intro, 0);
-    } else {
-      intro.lastCountdownSoundNum = 3;
-      this.sounds.onIntroCountdown?.(3);
-    }
+    this.cinematics.startRoundIntro();
   }
 
   /** Cancels any active pre-round intro so gameplay resumes immediately (used by Test Mode). */
   public cancelRoundIntro(): void {
-    this.roundIntro = null;
+    this.cinematics.cancelRoundIntro();
   }
 
   /** True while the pre-round spotlight or 3-2-1 countdown is freezing combat inputs & timers. */
   public isRoundIntroBlocking(): boolean {
-    return this.roundIntro !== null && this.roundIntro.phase !== 'go';
-  }
-
-  private triggerIntroSpotlightCue(intro: RoundIntroState, idx: number): void {
-    intro.lastSpotlightSoundIdx = idx;
-    const pid = intro.focusPlayerIds[idx];
-    const p = this.players[pid];
-    if (!p) return;
-    const burstColor = p.team === 0 ? '#ff6b72' : p.team === 1 ? '#57b3ff' : p.color;
-    this.spawnBurstParticles(p.pos, burstColor, 10, 125, p.z + 18);
-    this.spawnBurstParticles(p.pos, '#fff3b0', 6, 95, p.z + 24);
-    this.sounds.onIntroSpotlight?.(this.soundAt(p.pos, p), idx, intro.focusPlayerIds.length);
-  }
-
-  private stepIntroParticles(dt: number): void {
-    for (const pt of this.particles) {
-      pt.timer += dt;
-      pt.pos.x += pt.vel.x * dt;
-      pt.pos.y += pt.vel.y * dt;
-      pt.vel.x *= 0.92;
-      pt.vel.y *= 0.92;
-    }
-    this.particles = this.particles.filter((pt) => pt.timer < pt.duration);
-  }
-
-  /** Advances the pre-round intro; returns true while gameplay physics/AI should remain frozen. */
-  private updateRoundIntro(dt: number): boolean {
-    const intro = this.roundIntro;
-    if (!intro) return false;
-
-    intro.elapsed += dt;
-    const spotlightTotal = intro.focusPlayerIds.length * intro.perPlayerSec;
-
-    if (intro.elapsed < spotlightTotal) {
-      intro.phase = 'spotlight';
-      const idx = Math.min(
-        intro.focusPlayerIds.length - 1,
-        Math.floor(intro.elapsed / intro.perPlayerSec)
-      );
-      intro.currentIndex = idx;
-      intro.countdownNumber = 0;
-      if (idx !== intro.lastSpotlightSoundIdx) {
-        this.triggerIntroSpotlightCue(intro, idx);
-      }
-      this.stepIntroParticles(dt);
-      return true;
-    }
-
-    const cdElapsed = intro.elapsed - spotlightTotal;
-    if (cdElapsed < intro.countdownSec) {
-      intro.phase = 'countdown';
-      intro.currentIndex = -1;
-      const num = Math.max(1, 3 - Math.floor(cdElapsed));
-      intro.countdownNumber = num;
-      if (num !== intro.lastCountdownSoundNum) {
-        intro.lastCountdownSoundNum = num;
-        this.sounds.onIntroCountdown?.(num);
-      }
-      this.stepIntroParticles(dt);
-      return true;
-    }
-
-    const goElapsed = cdElapsed - intro.countdownSec;
-    if (goElapsed < intro.goBannerSec) {
-      if (intro.phase !== 'go') {
-        intro.phase = 'go';
-        intro.currentIndex = -1;
-        intro.countdownNumber = 0;
-        intro.lastCountdownSoundNum = 0;
-        this.sounds.onIntroCountdown?.(0);
-        this.sounds.onRoundStart?.();
-      }
-      return false;
-    }
-
-    this.roundIntro = null;
-    return false;
+    return this.cinematics.isRoundIntroBlocking();
   }
 
   /**
@@ -1980,19 +1612,10 @@ export class GameEngine {
     };
   }
 
-  /** Sound position/identity for a world point, optionally tied to a cat */
-  private soundAt(pos: Vec2, player?: PlayerState): SoundEvent {
-    return {
-      x: Math.min(1, Math.max(0, pos.x / Math.max(1, this.arena.width))),
-      playerId: player?.id,
-      breed: player?.breed,
-    };
-  }
-
   public step(dt: number, frames: PlayerControlFrame[]): void {
     if (this.paused) return;
 
-    if (this.updateRoundIntro(dt)) return;
+    if (this.cinematics.updateRoundIntro(dt)) return;
 
     const count = this.players.length;
 
@@ -2015,62 +1638,8 @@ export class GameEngine {
       return;
     }
 
-    // Update dramatic slow-mo / finish timeline (only active on match-winning KOs, driven by real-time `dt`)
-    if (this.winnerId !== null) {
-      this.preKoSlowMo = null;
-      if (this.dramaticFinish?.isMatchWin) {
-        const df = this.dramaticFinish;
-        df.elapsed += dt;
-        if (df.elapsed < 0.18) {
-          df.phase = 'hitstop';
-          this.timeScale = 0.08;
-        } else if (df.elapsed < 1.25) {
-          df.phase = 'slowmo';
-          if (df.elapsed < 0.85) {
-            this.timeScale = 0.18;
-          } else {
-            const t = (df.elapsed - 0.85) / (1.25 - 0.85);
-            this.timeScale = 0.18 + t * t * 0.82;
-          }
-        } else {
-          df.phase = 'celebrate';
-          this.timeScale = 1;
-          if (!df.spotlightFired) {
-            df.spotlightFired = true;
-            const spotPlayer =
-              df.winnerId !== 'draw' ? this.players[df.winnerId] : undefined;
-            if (spotPlayer) {
-              this.sounds.onVictorySpotlight?.(this.soundAt(spotPlayer.pos, spotPlayer));
-            }
-          }
-        }
-      } else {
-        this.timeScale = 1;
-      }
-    } else {
-      this.preKoSlowMoCooldown = Math.max(0, this.preKoSlowMoCooldown - dt);
-      if (this.preKoSlowMo?.active) {
-        this.preKoSlowMo.timer -= dt;
-        const victim = this.players[this.preKoSlowMo.victimId];
-        const attacker = this.players[this.preKoSlowMo.attackerId];
-        if (!victim || victim.hp <= 0 || !attacker || attacker.hp <= 0 || this.preKoSlowMo.timer <= 0) {
-          this.preKoSlowMo = null;
-          this.preKoSlowMoCooldown = 5.5;
-        } else {
-          this.preKoSlowMo.focusPos = {
-            x: (victim.pos.x + attacker.pos.x) * 0.5,
-            y: (victim.pos.y + attacker.pos.y) * 0.5,
-          };
-          this.timeScale = 0.22;
-        }
-      } else {
-        if (this.preKoSlowMoCooldown <= 0 && this.tryTriggerPreKoSlowMo()) {
-          this.timeScale = 0.22;
-        } else {
-          this.timeScale = Math.min(1, this.timeScale + dt * 6.0);
-        }
-      }
-    }
+    // Update dramatic slow-mo / finish timeline (driven by real-time `dt`)
+    this.cinematics.updateTimeScale(dt);
 
     const simDt = dt * this.timeScale;
 
@@ -2097,13 +1666,13 @@ export class GameEngine {
 
     this.simTime += simDt;
 
-    // Advance playground trampoline rebound timers (kept running even after KO so animations finish)
-    for (const [id, age] of this.trampolineBounceAge) {
-      this.trampolineBounceAge.set(id, age + simDt);
-    }
-
     // Keep visual effects animating even after KO
-    this.updateVisualEffects(simDt);
+    this.fx.update(simDt, {
+      arenaWidth: this.arena.width,
+      simTime: this.simTime,
+      players: this.players,
+      shadowClones: this.shadowClones,
+    });
     // Hairballs already in the air still land after a KO (they just can't hurt anyone)
     this.updateHairballs(simDt);
     this.updatePeePuddleTimers(simDt);
@@ -2174,7 +1743,7 @@ export class GameEngine {
               const prevBeat = Math.floor(p.healPhase);
               p.healPhase += simDt * 2.4;
               if (Math.floor(p.healPhase) > prevBeat) {
-                this.sounds.onHealLick?.(this.soundAt(p.pos, p));
+                this.emit({ type: 'victory-groom-lick', player: p });
               }
               df.activelyGroomingIds.push(p.id);
             }
@@ -2236,8 +1805,8 @@ export class GameEngine {
           }
         },
         {
-          onRefill: (p) => this.sounds.onWaterRefill?.(this.soundAt(p.pos, p)),
-          onFluff: (p) => this.sounds.onDryerFluff?.(this.soundAt(p.pos, p)),
+          onRefill: (p) => this.emit({ type: 'water-refill', player: p }),
+          onFluff: (p) => this.emit({ type: 'dryer-fluff', player: p }),
         }
       );
       // Refilling the second cell while already aiming can also complete a charge.
@@ -2246,29 +1815,18 @@ export class GameEngine {
         if (p.hp <= 0 || waterCharge(p) < 1) bath.powerReadyAt = null;
         else if (bath.powerReadyAt === null) {
           bath.powerReadyAt = this.simTime;
-          this.sounds.onWaterReady?.(this.soundAt(p.pos, p));
+          this.emit({ type: 'water-ready', player: p });
         }
       }
     }
 
     if (this.arena.backyard) {
       updateBackyard(this.arena, this.sprinklers, this.players, dt, {
-        onSprinklerWarn: (sp) => {
-          this.sounds.onSprinklerWarn?.(this.soundAt(sp.pos));
-        },
-        onSprinklerStart: (sp) => {
-          this.sounds.onSprinklerStart?.(this.soundAt(sp.pos));
-          this.spawnBurstParticles(sp.pos, '#6ee7ff', 14, 180, 18);
-        },
-        onCatSoaked: (cat) => {
-          this.sounds.onSprinklerSoak?.(this.soundAt(cat.pos, cat));
-          this.spawnBurstParticles(cat.pos, '#38bdf8', 8, 175, cat.z + 20);
-        },
+        onSprinklerWarn: (sp) => this.emit({ type: 'sprinkler-warn', pos: sp.pos }),
+        onSprinklerStart: (sp) => this.emit({ type: 'sprinkler-start', pos: sp.pos }),
+        onCatSoaked: (cat) => this.emit({ type: 'sprinkler-soak', player: cat }),
         onCatDriedStep: (cat, finished) => {
-          if (finished) {
-            this.sounds.onBbqDryFinish?.(this.soundAt(cat.pos, cat));
-            this.spawnBurstParticles(cat.pos, '#ffe699', 8, 145, cat.z + 22);
-          }
+          if (finished) this.emit({ type: 'bbq-dry-finish', player: cat });
         },
         damageWet: (victim, source, amount) => {
           const before = victim.hp;
@@ -2292,46 +1850,8 @@ export class GameEngine {
             victim.snowBackyard!.killedBy = source.id;
           }
         },
-        onColdParticle: (cat) => {
-          this.sounds.onSnowChill?.(this.soundAt(cat.pos, cat));
-          this.particles.push({
-            pos: {
-              x: cat.pos.x + (this.visualRand() - 0.5) * 26,
-              y: cat.pos.y + (this.visualRand() - 0.5) * 26,
-            },
-            z: cat.z + 10 + this.visualRand() * 14,
-            vel: {
-              x: (this.visualRand() - 0.5) * 24,
-              y: (this.visualRand() - 0.5) * 24,
-            },
-            radius: 2.2 + this.visualRand() * 1.6,
-            color: this.visualRand() < 0.55 ? '#bae6fd' : '#ffffff',
-            alpha: 0.78,
-            timer: 0,
-            duration: 0.36,
-          });
-        },
-        onWarmSteam: (cat) => {
-          this.sounds.onSnowWarm?.(this.soundAt(cat.pos, cat));
-          for (let i = 0; i < 3; i++) {
-            this.particles.push({
-              pos: {
-                x: cat.pos.x + (this.visualRand() - 0.5) * 20,
-                y: cat.pos.y + (this.visualRand() - 0.5) * 20,
-              },
-              z: cat.z + 16 + this.visualRand() * 10,
-              vel: {
-                x: (this.visualRand() - 0.5) * 16,
-                y: (this.visualRand() - 0.5) * 16,
-              },
-              radius: 3.4 + this.visualRand() * 2.0,
-              color: '#fff6e5',
-              alpha: 0.52,
-              timer: 0,
-              duration: 0.45,
-            });
-          }
-        },
+        onColdParticle: (cat) => this.emit({ type: 'snow-chill', player: cat }),
+        onWarmSteam: (cat) => this.emit({ type: 'snow-warm', player: cat }),
       });
     }
 
@@ -2429,7 +1949,7 @@ export class GameEngine {
         const impactSpeed = Math.hypot(vx - p.vel.x, vy - p.vel.y);
         if (impactSpeed >= WALL_BUMP_MIN_SPEED) {
           this.wallBumpCooldown[p.id] = 0.35;
-          this.sounds.onWallBump?.(this.soundAt(p.pos, p), impactSpeed);
+          this.emit({ type: 'wall-bump', player: p, impactSpeed });
           if (p.skillActive === 'roomba-ride') {
             p.roombaBumpAge = 0;
           }
@@ -2561,7 +2081,7 @@ export class GameEngine {
           if (distSq > 1e-6 && distSq < minDist * minDist) {
             if (roombaCruising) {
               p.roombaBumpAge = 0;
-              this.sounds.onRoombaBump?.(this.soundAt(box.pos, p), false);
+              this.emit({ type: 'roomba-bump', pos: box.pos, z: p.z, rider: p, hitCat: false });
               this.breakBox(box, p);
               continue;
             }
@@ -2586,14 +2106,16 @@ export class GameEngine {
       updateTreehouseSeesaws(this.arena, this.seesaws, this.players, dt, {
         jumpGravity: this.config.jumpGravity,
         onSeesawSlam: (seesaw, slammer, riders, highPower) => {
-          this.sounds.onSeesawSlam?.(this.soundAt(seesaw.config.pivot, slammer), highPower);
+          this.emit({
+            type: 'seesaw-slam',
+            pivot: seesaw.config.pivot,
+            hammerPos: seesaw.hammerPos,
+            launchPos: seesaw.launchPos,
+            slammer,
+            riderPositions: riders.map((r) => r.pos),
+            highPower,
+          });
           if (highPower) {
-            this.spawnBurstParticles(seesaw.hammerPos, '#d8a463', 10, 155, 8);
-            this.spawnBurstParticles(seesaw.launchPos, '#a7e86b', 14, 195, 16);
-            this.spawnBurstParticles(seesaw.launchPos, '#ffe885', 10, 160, 20);
-            for (const r of riders) {
-              this.spawnBurstParticles(r.pos, '#fff7cc', 8, 140, 16);
-            }
             // Teamwork launch payoff: knockback shockwave around the Hammer End + brief Nine Lives Shield for grounded teammates!
             const launchedAlly = riders.some((r) => !this.areEnemies(slammer, r));
             if (launchedAlly) {
@@ -2629,7 +2151,7 @@ export class GameEngine {
                 target.isEating = false;
                 target.isHealing = false;
                 if (target.reviveTargetId !== null) this.interruptRevive(target, true);
-                this.spawnBurstParticles(target.pos, '#ffe082', 8, 150, target.z + 12);
+                this.emit({ type: 'seesaw-slam-hit', pos: target.pos, z: target.z });
               }
               for (const clone of this.shadowClones) {
                 if (!clone.alive || !this.areEnemyIds(slammer.id, clone.ownerId)) continue;
@@ -2647,15 +2169,12 @@ export class GameEngine {
                 c.knockbackVel.y += dirY * TREEHOUSE.slamWaveKnockback * falloff;
                 c.hitstunTimer = Math.max(c.hitstunTimer, TREEHOUSE.slamWaveHitstun);
               }
-              this.slamWaves.push({
-                id: this.nextEntityId++,
+              this.emit({
+                type: 'seesaw-slam-wave',
                 ownerId: slammer.id,
                 pos: center,
-                z: 8,
                 angle: seesaw.config.angle,
                 radius,
-                timer: 0,
-                duration: 0.65,
                 hit: waveHit,
               });
               for (const ally of this.players) {
@@ -2667,25 +2186,12 @@ export class GameEngine {
                 });
               }
             }
-          } else {
-            this.spawnBurstParticles(seesaw.hammerPos, '#d8a463', 5, 95, 8);
-            this.spawnBurstParticles(seesaw.launchPos, '#bce88b', 6, 105, 10);
           }
         },
         onLowSlamHint: (slammer) => {
           if (!slammer.isAi && slammer.emptyNoticeCooldown <= 0) {
             slammer.emptyNoticeCooldown = 1.1;
-            this.sounds.onSeesawHint?.(this.soundAt(slammer.pos, slammer));
-            this.foodNoticeEvents.push({
-              id: this.nextEntityId++,
-              playerId: slammer.id,
-              pos: { x: slammer.pos.x, y: slammer.pos.y },
-              z: slammer.z,
-              text: 'DROP FROM STUMP!',
-              kind: 'empty',
-              timer: 0,
-              duration: 1.05,
-            });
+            this.emit({ type: 'seesaw-hint', slammer });
           }
         },
       });
@@ -2780,7 +2286,7 @@ export class GameEngine {
           p.selfVel.y = 0;
           p.knockbackVel.x = 0;
           p.knockbackVel.y = 0;
-          this.sounds.onKO?.(this.soundAt(p.pos, p), wetKO, wetKO !== undefined);
+          this.emit({ type: 'ko', player: p, attackerId: wetKO, wetKO: wetKO !== undefined });
         }
       }
     }
@@ -2812,11 +2318,11 @@ export class GameEngine {
           this.winnerTeam !== null &&
           this.teamWins[this.winnerTeam] >= this.roundsToWin;
         if (isMatchWin) {
-          this.beginDramaticFinish(newlyKoIds);
+          this.cinematics.beginDramaticFinish(newlyKoIds);
         } else {
-          this.clearNonMatchFinishState();
+          this.cinematics.clearNonMatchFinishState();
         }
-        this.sounds.onRoundOver?.(this.winnerId, isMatchWin);
+        this.emit({ type: 'round-over', winner: this.winnerId, isMatchWin });
       }
       return;
     }
@@ -2836,243 +2342,12 @@ export class GameEngine {
         this.winnerId !== 'draw' &&
         this.players[this.winnerId].wins >= this.roundsToWin;
       if (isMatchWin) {
-        this.beginDramaticFinish(newlyKoIds);
+        this.cinematics.beginDramaticFinish(newlyKoIds);
       } else {
-        this.clearNonMatchFinishState();
+        this.cinematics.clearNonMatchFinishState();
       }
-      this.sounds.onRoundOver?.(this.winnerId, isMatchWin);
+      this.emit({ type: 'round-over', winner: this.winnerId, isMatchWin });
     }
-  }
-
-  /** Normal round KOs stay snappy with no slow-mo or camera zoom. */
-  private clearNonMatchFinishState(): void {
-    this.preKoSlowMo = null;
-    this.dramaticFinish = null;
-    this.timeScale = 1;
-  }
-
-  /** Checks whether `attacker`'s side is one round away from winning the whole match. */
-  private isOnMatchPoint(attacker: PlayerState): boolean {
-    if (this.roundsToWin <= 0) return false;
-    if (this.isTeamMode()) {
-      const team = attacker.team;
-      return team !== null && this.teamWins[team] >= this.roundsToWin - 1;
-    }
-    return attacker.wins >= this.roundsToWin - 1;
-  }
-
-  /**
-   * Tekken/Smash-style pre-impact slow-motion right before a match-point finishing blow lands.
-   * Only triggers when a match-point side is about to eliminate the LAST surviving opponent.
-   */
-  private tryTriggerPreKoSlowMo(): boolean {
-    if (this.roundsToWin <= 0 || this.winnerId !== null) return false;
-    const alive = this.players.filter((p) => p.hp > 0);
-    if (alive.length < 2) return false;
-
-    const isLastLivingEnemy = (attacker: PlayerState, victim: PlayerState): boolean => {
-      if (!this.areEnemies(attacker, victim) || victim.hp <= 0) return false;
-      for (const other of alive) {
-        if (other.id !== victim.id && this.areEnemies(attacker, other)) return false;
-      }
-      return true;
-    };
-
-    // 1. Imminent lethal melee windup from a match-point cat against the final opponent
-    for (const attacker of alive) {
-      if (!this.isOnMatchPoint(attacker)) continue;
-      if (attacker.meleePhase !== 'windup' || attacker.meleePhaseTimer <= 0.012) continue;
-      const scratcher = this.isScratcherSwinger(attacker);
-      const baseDmg = scratcher
-        ? this.config.rampageSwingDamage
-        : this.getPlayerStats(attacker).meleeDamage *
-          (this.swingsPan(attacker) ? PAN_DAMAGE : this.swingsPillow(attacker) ? PILLOW_MELEE_DAMAGE : 1);
-      const approxDmg = baseDmg * this.getEffectiveStatScale(attacker);
-      const range = this.meleeRangeOf(attacker) + 48;
-      const halfArc = this.meleeArcOf(attacker) * 0.55;
-
-      for (const victim of alive) {
-        if (!isLastLivingEnemy(attacker, victim)) continue;
-        if (victim.tunnelState) continue;
-        const effDmg = this.incomingDamage(victim, approxDmg);
-        if (victim.hp > effDmg * 1.18) continue;
-        if (Math.abs(victim.z - attacker.z) > MELEE_MAX_VERTICAL_DIFF + 14) continue;
-        const dx = victim.pos.x - attacker.pos.x;
-        const dy = victim.pos.y - attacker.pos.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist - victim.radius > range) continue;
-        const angDiff = Math.abs(normalizeAngle(Math.atan2(dy, dx) - attacker.facingAngle));
-        const slack = dist > 1 ? Math.asin(Math.min(1, victim.radius / dist)) : Math.PI;
-        if (angDiff > halfArc + slack) continue;
-
-        const focusPos = {
-          x: (attacker.pos.x + victim.pos.x) * 0.5,
-          y: (attacker.pos.y + victim.pos.y) * 0.5,
-        };
-        this.preKoSlowMo = {
-          active: true,
-          timer: 0.42,
-          focusPos,
-          victimId: victim.id,
-          attackerId: attacker.id,
-        };
-        this.sounds.onDramaticPreSlowMo?.(this.soundAt(focusPos, attacker));
-        return true;
-      }
-    }
-
-    // 2. Incoming lethal Toy Spring / Water Shot / Snowball right about to strike the final opponent
-    for (const dart of this.darts) {
-      const attacker = this.players[dart.ownerId];
-      if (!attacker || !this.isOnMatchPoint(attacker)) continue;
-      const speed = Math.hypot(dart.vel.x, dart.vel.y);
-      if (speed < 180) continue;
-      const dirX = dart.vel.x / speed;
-      const dirY = dart.vel.y / speed;
-
-      for (const victim of alive) {
-        if (!isLastLivingEnemy(attacker, victim)) continue;
-        if (victim.tunnelState) continue;
-        const estDmg = this.effectiveDartDamage(dart, victim.z);
-        if (victim.hp > this.incomingDamage(victim, estDmg) * 1.2) continue;
-        const rx = victim.pos.x - dart.pos.x;
-        const ry = victim.pos.y - dart.pos.y;
-        const along = rx * dirX + ry * dirY;
-        if (along < 12 || along > 145) continue;
-        const perp = Math.abs(rx * -dirY + ry * dirX);
-        if (perp > victim.radius + dart.radius + 22) continue;
-
-        const focusPos = {
-          x: (dart.pos.x + victim.pos.x) * 0.5,
-          y: (dart.pos.y + victim.pos.y) * 0.5,
-        };
-        this.preKoSlowMo = {
-          active: true,
-          timer: 0.38,
-          focusPos,
-          victimId: victim.id,
-          attackerId: attacker.id,
-        };
-        this.sounds.onDramaticPreSlowMo?.(this.soundAt(focusPos, attacker));
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  /** Kicks off the post-KO dramatic finish (slow-mo impact + cozy sleeping KO & winner licking spotlight for match wins). */
-  private beginDramaticFinish(newlyKoIds: PlayerId[]): void {
-    this.preKoSlowMo = null;
-    if (this.winnerId === null) return;
-    const victimId =
-      newlyKoIds[newlyKoIds.length - 1] ??
-      this.players.find((p) => p.hp <= 0)?.id ??
-      0;
-    const victim = this.players[victimId];
-    const killerId =
-      this.lastHitBy[victimId] ??
-      (this.winnerId !== 'draw' ? this.winnerId : null);
-    const impactPos = victim
-      ? { x: victim.pos.x, y: victim.pos.y }
-      : { x: this.arena.width * 0.5, y: this.arena.height * 0.5 };
-    const impactZ = victim ? victim.z + 20 : 20;
-
-    // Defeated cat stays put and curls right up into a sleeping circle (no launching/flying!)
-    if (victim && !victim.waterpark?.fellInWater) {
-      victim.vel.x = 0;
-      victim.vel.y = 0;
-      victim.selfVel.x = 0;
-      victim.selfVel.y = 0;
-      victim.knockbackVel.x = 0;
-      victim.knockbackVel.y = 0;
-      // Celebratory gold + winner-colored impact spark burst!
-      this.spawnBurstParticles(impactPos, '#ffd166', 22, 300, impactZ);
-      this.spawnBurstParticles(impactPos, '#ffffff', 14, 240, impactZ + 6);
-      if (killerId !== null && this.players[killerId]) {
-        this.spawnBurstParticles(impactPos, this.players[killerId].color, 16, 260, impactZ);
-      }
-    }
-
-    // Find winning cat(s) close beside the defeated cat so they pad over and lick it during celebration.
-    // The sleeper curls up with its face toward the camera (screen-down, +y), so groomers take spots
-    // behind or beside it and never block that face.
-    const groomingWinnerIds: PlayerId[] = [];
-    const groomSpots: Partial<Record<PlayerId, Vec2>> = {};
-    if (victim && !victim.waterpark?.fellInWater && this.winnerId !== 'draw') {
-      const GROOM_NEAR_RANGE = 175;
-      const candidates = this.players
-        .filter((p) => {
-          if (p.hp <= 0) return false;
-          const onWinningSide = this.isTeamMode()
-            ? p.team === this.winnerTeam
-            : p.id === this.winnerId;
-          if (!onWinningSide) return false;
-          if (p.waterpark && p.waterpark.kayakId !== null) return false;
-          if (Math.abs(p.z - victim.z) > 55) return false;
-          return Math.hypot(p.pos.x - victim.pos.x, p.pos.y - victim.pos.y) <= GROOM_NEAR_RANGE;
-        })
-        .sort(
-          (a, b) =>
-            Math.hypot(a.pos.x - victim.pos.x, a.pos.y - victim.pos.y) -
-            Math.hypot(b.pos.x - victim.pos.x, b.pos.y - victim.pos.y)
-        );
-      // Behind-left, behind-right, straight behind, then the two flanks (screen-up is -y)
-      const slotDirs: Vec2[] = [
-        { x: -0.8, y: -0.6 },
-        { x: 0.8, y: -0.6 },
-        { x: 0, y: -1 },
-        { x: -1, y: 0.1 },
-        { x: 1, y: 0.1 },
-      ];
-      const pad = WALL_THICKNESS + PLAYER_RADIUS + 4;
-      const free = slotDirs
-        .map((d) => ({ x: victim.pos.x + d.x * SLEEPER_LICK_DIST, y: victim.pos.y + d.y * SLEEPER_LICK_DIST }))
-        .filter(
-          (spot) =>
-            spot.x > pad &&
-            spot.x < this.arena.width - pad &&
-            spot.y > pad &&
-            spot.y < this.arena.height - pad &&
-            !this.collidesWithSolidObstacle(spot, PLAYER_RADIUS)
-        );
-      for (const p of candidates) {
-        if (free.length === 0) break;
-        let best = 0;
-        for (let i = 1; i < free.length; i++) {
-          if (
-            Math.hypot(free[i].x - p.pos.x, free[i].y - p.pos.y) <
-            Math.hypot(free[best].x - p.pos.x, free[best].y - p.pos.y)
-          ) {
-            best = i;
-          }
-        }
-        groomSpots[p.id] = free.splice(best, 1)[0];
-        groomingWinnerIds.push(p.id);
-      }
-    }
-
-    this.hitstopTimer = Math.max(this.hitstopTimer, 0.18);
-    this.timeScale = 0;
-    this.dramaticFinish = {
-      isMatchWin: true,
-      elapsed: 0,
-      phase: 'hitstop',
-      impactPos,
-      impactZ,
-      victimId,
-      killerId,
-      winnerId: this.winnerId,
-      winnerTeam: this.winnerTeam,
-      groomingWinnerIds,
-      activelyGroomingIds: [],
-      groomSpots,
-      // Linger a little longer when a winner pads over to lick the sleeper, so the moment reads
-      resultsDelaySec: groomingWinnerIds.length > 0 ? 5.4 : 3.95,
-      spotlightFired: false,
-    };
-
-    this.sounds.onDramaticFinish?.(this.soundAt(impactPos, victim), true);
   }
 
   /**
@@ -3357,9 +2632,7 @@ export class GameEngine {
         !frame.dashPressed
       ) {
         placeAndOpenCatCan(this.arena, can, p);
-        this.sounds.onCanPopOpen?.(this.soundAt(can.pos, p));
-        this.spawnBurstParticles(can.pos, '#ffad96', 10, 115, can.z + 8);
-        this.spawnBurstParticles(can.pos, '#ffe680', 7, 90, can.z + 10);
+        this.emit({ type: 'can-pop-open', pos: can.pos, z: can.z, player: p, manualOpen: true });
         // Consume meleePressed so no claw swipe triggers, while keeping meleeHeld active for seamless eating!
         frame = { ...frame, meleePressed: false };
       } else {
@@ -3564,20 +2837,14 @@ export class GameEngine {
       }
       if (tooHighObs) {
         p.emptyNoticeCooldown = 0.85;
-        this.sounds.onSpringEmpty?.(this.soundAt(p.pos, p));
-        this.foodNoticeEvents.push({
-          id: this.nextEntityId++,
-          playerId: p.id,
-          pos: { x: p.pos.x, y: p.pos.y },
-          z: p.z,
-          text: tooHighObs.trampolineOnly
+        this.emit({
+          type: 'jump-blocked-high',
+          player: p,
+          reason: tooHighObs.trampolineOnly
             ? this.arena.treehouse
-              ? 'USE SEESAW!'
-              : 'USE TRAMPOLINE!'
-            : 'TOO HIGH · USE STEP',
-          kind: 'empty',
-          timer: 0,
-          duration: 0.9,
+              ? 'seesaw'
+              : 'trampoline'
+            : 'step',
         });
       }
     }
@@ -3614,60 +2881,35 @@ export class GameEngine {
           sb.packParticleTimer = 0.04;
         }
         sb.packSoundTimer -= dt;
+        let packSound = false;
         if (sb.packSoundTimer <= 0) {
           sb.packSoundTimer = 0.27;
-          this.sounds.onSnowballPack?.(this.soundAt(p.pos, p), false);
+          packSound = true;
         }
         sb.packParticleTimer -= dt;
+        let packParticle = false;
         if (sb.packParticleTimer <= 0) {
           sb.packParticleTimer = 0.13;
-          const pFx = Math.cos(p.facingAngle);
-          const pFy = Math.sin(p.facingAngle);
-          this.particles.push({
-            pos: {
-              x: p.pos.x + pFx * 16 + (this.visualRand() - 0.5) * 14,
-              y: p.pos.y + pFy * 16 + (this.visualRand() - 0.5) * 14,
-            },
-            z: p.z + 5 + this.visualRand() * 8,
-            vel: {
-              x: (this.visualRand() - 0.5) * 75,
-              y: (this.visualRand() - 0.5) * 75,
-            },
-            radius: 2.5 + this.visualRand() * 1.8,
-            color: this.visualRand() < 0.7 ? '#ffffff' : '#dbeafe',
-            alpha: 0.85,
-            timer: 0,
-            duration: 0.26,
-          });
+          packParticle = true;
+        }
+        if (packSound || packParticle) {
+          this.emit({ type: 'snowball-pack-tick', player: p, sound: packSound, particle: packParticle });
         }
         if (sb.packProgress >= 1 - 1e-6) {
           sb.packProgress = Math.max(0, sb.packProgress - 1);
           p.springs = Math.min(SNOW_BACKYARD.snowballMax, p.springs + 1);
           p.emptySpringFlashTimer = 0;
-          this.sounds.onSnowballPack?.(this.soundAt(p.pos, p), true);
-          const pFx = Math.cos(p.facingAngle);
-          const pFy = Math.sin(p.facingAngle);
-          this.spawnBurstParticles(
-            { x: p.pos.x + pFx * 15, y: p.pos.y + pFy * 15 },
-            '#ffffff',
-            8,
-            135,
-            p.z + 10
-          );
-          if (p.springs >= SNOW_BACKYARD.snowballMax) {
+          const maxed = p.springs >= SNOW_BACKYARD.snowballMax;
+          if (maxed) {
             sb.packing = false;
             sb.packProgress = 0;
-            this.foodNoticeEvents.push({
-              id: this.nextEntityId++,
-              playerId: p.id,
-              pos: { x: p.pos.x, y: p.pos.y },
-              z: p.z,
-              text: `MAX ${SNOW_BACKYARD.snowballMax}!`,
-              kind: 'finished',
-              timer: 0,
-              duration: 0.8,
-            });
           }
+          this.emit({
+            type: 'snowball-pack-complete',
+            player: p,
+            maxed,
+            maxCount: SNOW_BACKYARD.snowballMax,
+          });
         }
       } else {
         sb.packing = false;
@@ -3694,8 +2936,7 @@ export class GameEngine {
         x: Math.cos(p.facingAngle),
         y: Math.sin(p.facingAngle),
       };
-      this.sounds.onDash?.(this.soundAt(p.pos, p));
-      this.spawnBurstParticles(p.pos, p.accentColor, 10, 180, p.z);
+      this.emit({ type: 'dash', player: p });
     }
 
     // Jumps only fire when there is furniture to leap onto (or a ledge to hop down from)
@@ -3790,8 +3031,7 @@ export class GameEngine {
         };
         p.jumpLaunchBoost = { x: 0, y: 0 };
 
-        this.sounds.onJump?.(this.soundAt(p.pos, p));
-        this.spawnBurstParticles(p.pos, '#f5ebe0', 7, 115, p.z);
+        this.emit({ type: 'jump', player: p, burst: true });
       }
     }
 
@@ -3944,16 +3184,7 @@ export class GameEngine {
       p.knockbackVel.y = 0;
 
       // Dash trail particle
-      this.particles.push({
-        pos: { x: p.pos.x, y: p.pos.y },
-        z: p.z,
-        vel: { x: 0, y: 0 },
-        radius: p.radius * 0.78,
-        color: p.color,
-        alpha: 0.4,
-        timer: 0,
-        duration: 0.16,
-      });
+      this.emit({ type: 'dash-trail', player: p });
 
       if (p.dashTimer <= 0) {
         const momentum = slick ? BATH.dashMomentum : Math.max(0, Math.min(0.98, this.config.controlMomentum));
@@ -4053,8 +3284,7 @@ export class GameEngine {
           p.selfVel.y *= scale;
           selfSpeed = nextSpeed;
 
-          this.sounds.onBrake?.(this.soundAt(p.pos, p));
-          this.spawnBurstParticles(p.pos, '#ffe66d', 5, 95);
+          this.emit({ type: 'brake', player: p, strong: true });
         } else if (p.currentBrakeFreq > 0.5 && selfSpeed > 0) {
           const extraDecel =
             this.config.brakePower * p.currentBrakeFreq * 0.75 * dt;
@@ -4072,26 +3302,11 @@ export class GameEngine {
       if (p.jumpPhase !== 'airborne' && dir && Math.hypot(p.selfVel.x, p.selfVel.y) > 40) {
         if (p.gestureStepDustTimer <= 0) {
           p.gestureStepDustTimer = 0.18;
-          this.particles.push({
-            pos: {
-              x: p.pos.x - fx * p.radius * 0.85,
-              y: p.pos.y - fy * p.radius * 0.85,
-            },
-            z: p.z,
-            vel: {
-              x: -fx * 45 + (this.visualRand() - 0.5) * 26,
-              y: -fy * 45 + (this.visualRand() - 0.5) * 26,
-            },
-            radius: 3.5,
-            color: p.accentColor,
-            alpha: 0.55,
-            timer: 0,
-            duration: 0.2,
-          });
+          this.emit({ type: 'step-dust', player: p, groundedZ: true });
         }
         if (p.directStepAudioTimer <= 0) {
           p.directStepAudioTimer = 0.26;
-          this.sounds.onMoveTap?.(0.65 * statScale, this.soundAt(p.pos, p));
+          this.emit({ type: 'move-tap', player: p, freqRatio: 0.65 * statScale, dust: false });
         }
       } else {
         p.directStepAudioTimer = Math.min(p.directStepAudioTimer, 0.06);
@@ -4151,23 +3366,7 @@ export class GameEngine {
           1,
           projectedSpeed / Math.max(1, effectiveMaxSpeed)
         );
-        this.sounds.onMoveTap?.(pitchRatio, this.soundAt(p.pos, p));
-
-        this.particles.push({
-          pos: {
-            x: p.pos.x - fx * p.radius * 0.85,
-            y: p.pos.y - fy * p.radius * 0.85,
-          },
-          vel: {
-            x: -fx * 55 + (this.visualRand() - 0.5) * 30,
-            y: -fy * 55 + (this.visualRand() - 0.5) * 30,
-          },
-          radius: 4,
-          color: p.accentColor,
-          alpha: 0.65,
-          timer: 0,
-          duration: 0.22,
-        });
+        this.emit({ type: 'move-tap', player: p, freqRatio: pitchRatio, dust: true });
       } else if (gestureTargetSpeed > 0.5) {
         // 3. Camera walking / practice bot cadence: smooth continuous impulse stream along facingAngle.
         // Matches ground friction so steady walking at step_frequency smoothly converges to
@@ -4184,21 +3383,7 @@ export class GameEngine {
             0.12,
             0.34 - 0.2 * gestureSpeedRatio
           );
-          this.particles.push({
-            pos: {
-              x: p.pos.x - fx * p.radius * 0.85,
-              y: p.pos.y - fy * p.radius * 0.85,
-            },
-            vel: {
-              x: -fx * 45 + (this.visualRand() - 0.5) * 26,
-              y: -fy * 45 + (this.visualRand() - 0.5) * 26,
-            },
-            radius: 3.5,
-            color: p.accentColor,
-            alpha: 0.55,
-            timer: 0,
-            duration: 0.2,
-          });
+          this.emit({ type: 'step-dust', player: p, groundedZ: false });
         }
       }
 
@@ -4221,22 +3406,8 @@ export class GameEngine {
       if (activelyPushing && speed > effectiveMaxSpeed * 0.42) {
         const velAngle = Math.atan2(p.vel.y, p.vel.x);
         const diff = Math.abs(normalizeAngle(p.facingAngle - velAngle));
-        if (diff > 0.55 && this.visualRand() < 0.42) {
-          this.particles.push({
-            pos: {
-              x: p.pos.x - fx * p.radius * 0.7,
-              y: p.pos.y - fy * p.radius * 0.7,
-            },
-            vel: {
-              x: (this.visualRand() - 0.5) * 35,
-              y: (this.visualRand() - 0.5) * 35,
-            },
-            radius: 3.5 + this.visualRand() * 2.5,
-            color: '#d8e2dc',
-            alpha: 0.5,
-            timer: 0,
-            duration: 0.28,
-          });
+        if (diff > 0.55) {
+          this.emit({ type: 'paw-skid', player: p });
         }
       }
 
@@ -4253,8 +3424,7 @@ export class GameEngine {
         p.impulsePool.y *= scale;
         speed = nextSpeed;
 
-        this.sounds.onBrake?.(this.soundAt(p.pos, p));
-        this.spawnBurstParticles(p.pos, '#ffe66d', 5, 95);
+        this.emit({ type: 'brake', player: p, strong: true });
       }
 
       // Extra continuous brake drag while actively Squatting (gesture) or mashing Brake
@@ -4272,8 +3442,7 @@ export class GameEngine {
 
         if (frame.gestureBrakeRatio > 0.35 && p.gestureBrakeAudioCooldown <= 0) {
           p.gestureBrakeAudioCooldown = 0.28;
-          this.sounds.onBrake?.(this.soundAt(p.pos, p));
-          this.spawnBurstParticles(p.pos, '#ffe66d', 4, 85);
+          this.emit({ type: 'brake', player: p, strong: false });
         }
       } else if (this.config.brakeEnabled && p.currentBrakeFreq > 0.5 && speed > 0) {
         const extraDecel = this.config.brakePower * p.currentBrakeFreq * 0.75 * dt;
@@ -4321,52 +3490,17 @@ export class GameEngine {
     p.pos.y += p.vel.y * dt;
 
     // Fiery amber speed trail embers while moving with Zoomies Fury
-    if (
-      p.zoomiesTimer > 0 &&
-      Math.hypot(p.vel.x, p.vel.y) > 85 &&
-      this.visualRand() < Math.min(0.65, dt * 26)
-    ) {
-      this.particles.push({
-        pos: {
-          x: p.pos.x - fx * p.radius * 0.7 + (this.visualRand() - 0.5) * 14,
-          y: p.pos.y - fy * p.radius * 0.7 + (this.visualRand() - 0.5) * 14,
-        },
-        z: p.z + 8 + this.visualRand() * 14,
-        vel: {
-          x: -p.vel.x * 0.18 + (this.visualRand() - 0.5) * 35,
-          y: -p.vel.y * 0.18 + (this.visualRand() - 0.5) * 35,
-        },
-        radius: 2.8 + this.visualRand() * 2.4,
-        color: this.visualRand() < 0.55 ? '#ff9f1c' : '#ffe066',
-        alpha: 0.78,
-        timer: 0,
-        duration: 0.24,
-      });
+    if (p.zoomiesTimer > 0 && Math.hypot(p.vel.x, p.vel.y) > 85) {
+      this.emit({ type: 'zoomies-trail', player: p, vel: p.vel, dt });
     }
 
     // Subtle powdery snow kicks beneath running paws on Snowy Backyard
     if (
       p.snowBackyard?.onSnow &&
       p.jumpPhase === 'grounded' &&
-      Math.hypot(p.vel.x, p.vel.y) > 95 &&
-      this.visualRand() < Math.min(0.45, dt * 16)
+      Math.hypot(p.vel.x, p.vel.y) > 95
     ) {
-      this.particles.push({
-        pos: {
-          x: p.pos.x - fx * p.radius * 0.65 + (this.visualRand() - 0.5) * 14,
-          y: p.pos.y - fy * p.radius * 0.65 + (this.visualRand() - 0.5) * 14,
-        },
-        z: p.z + 3 + this.visualRand() * 6,
-        vel: {
-          x: -p.vel.x * 0.14 + (this.visualRand() - 0.5) * 32,
-          y: -p.vel.y * 0.14 + (this.visualRand() - 0.5) * 32,
-        },
-        radius: 2.2 + this.visualRand() * 1.8,
-        color: this.visualRand() < 0.72 ? '#ffffff' : '#dbeafe',
-        alpha: 0.72,
-        timer: 0,
-        duration: 0.24,
-      });
+      this.emit({ type: 'snow-kick', player: p, vel: p.vel, dt });
     }
 
     // Trigger Melee Attack windup (skipped while eating, self-healing, staggered by hitstun,
@@ -4392,25 +3526,8 @@ export class GameEngine {
     }
 
     // Subtle golden-coral paw sparks while aiming a Mega Shot blast!
-    if (p.megaShotCharges > 0 && p.springAim && !p.kitchenItem && this.visualRand() < dt * 11) {
-      const fx = Math.cos(p.facingAngle);
-      const fy = Math.sin(p.facingAngle);
-      this.particles.push({
-        pos: {
-          x: p.pos.x + fx * (p.radius + 5) + (this.visualRand() - 0.5) * 10,
-          y: p.pos.y + fy * (p.radius + 5) + (this.visualRand() - 0.5) * 10,
-        },
-        z: p.z + 15 + this.visualRand() * 8,
-        vel: {
-          x: fx * (25 + this.visualRand() * 35) + (this.visualRand() - 0.5) * 40,
-          y: fy * (25 + this.visualRand() * 35) + (this.visualRand() - 0.5) * 40,
-        },
-        radius: 2.3 + this.visualRand() * 1.5,
-        color: this.visualRand() < 0.55 ? '#ffd166' : '#ff6b35',
-        alpha: 0.92,
-        timer: 0,
-        duration: 0.25,
-      });
+    if (p.megaShotCharges > 0 && p.springAim && !p.kitchenItem) {
+      this.emit({ type: 'mega-aim-spark', player: p, dt });
     }
 
     // Keep one near-ready tap, with its original heading. Never auto-repeat a held aim.
@@ -4441,21 +3558,18 @@ export class GameEngine {
         p.emptySpringFlashTimer = p.bath ? BATH.emptyFlashTime : 0.42;
         if (p.emptySpringNoticeCooldown <= 0) {
           p.emptySpringNoticeCooldown = 0.75;
-          this.sounds.onSpringEmpty?.(this.soundAt(p.pos, p));
           // The bathroom uses the empty meter and a pulse at the water sources.
-          if (!p.bath) this.foodNoticeEvents.push({
-            id: this.nextEntityId++,
-            playerId: p.id,
-            pos: { x: p.pos.x, y: p.pos.y },
-            z: p.z,
-            text: p.snowBackyard
-              ? isCatOnSnow(this.arena, p)
-                ? `HOLD ${p.rangedLabel ?? 'SPRING'} TO PACK`
-                : 'STEP IN SNOW'
-              : 'NO SPRINGS',
-            kind: 'empty',
-            timer: 0,
-            duration: 0.85,
+          this.emit({
+            type: 'spring-empty',
+            player: p,
+            noticeKind: p.bath
+              ? 'none'
+              : p.snowBackyard
+                ? isCatOnSnow(this.arena, p)
+                  ? 'pack-hint'
+                  : 'step-snow'
+                : 'no-springs',
+            rangedLabel: p.rangedLabel,
           });
         }
       }
@@ -4722,8 +3836,7 @@ export class GameEngine {
         p.jumpPhase = 'land';
         p.jumpLandTimer = JUMP_LAND_DURATION;
         if (impactSpeed > 70) {
-          this.sounds.onLand?.(this.soundAt(p.pos, p), supportZ > 0);
-          this.spawnBurstParticles(p.pos, '#f5ebe0', 6, 105, supportZ);
+          this.emit({ type: 'land', player: p, onFurniture: supportZ > 0, supportZ, burst: true });
         }
       }
     } else if (p.jumpPhase !== 'crouch') {
@@ -4880,9 +3993,7 @@ export class GameEngine {
       p.selfVel.y = dirY * exitSpeed;
       p.vel.x = p.selfVel.x;
       p.vel.y = p.selfVel.y;
-      this.sounds.onTunnelExit?.(this.soundAt(p.pos, p));
-      this.spawnBurstParticles(exitMouth, '#ffe896', 10, 155, exitZ + 10);
-      this.spawnBurstParticles(exitMouth, '#ffffff', 6, 110, exitZ + 8);
+      this.emit({ type: 'tunnel-exit', pos: exitMouth, z: exitZ, player: p });
     }
   }
 
@@ -4906,7 +4017,7 @@ export class GameEngine {
     p.eatingCan = false;
     this.stopHealing(p);
     this.clearAimState(p);
-    this.sounds.onJump?.(this.soundAt(p.pos, p));
+    this.emit({ type: 'jump', player: p, burst: false });
     return true;
   }
 
@@ -4951,8 +4062,14 @@ export class GameEngine {
       th.wasAirborne = false;
       th.airborneFromZ = ladder.topZ;
       th.peakZ = ladder.topZ;
-      this.sounds.onLand?.(this.soundAt(p.pos, p), true);
-      this.spawnBurstParticles(p.pos, '#b7e48a', 8, 120, ladder.topZ + 6);
+      this.emit({
+        type: 'land',
+        player: p,
+        onFurniture: true,
+        supportZ: ladder.topZ,
+        burst: true,
+        canopyLeaf: true,
+      });
     }
   }
 
@@ -5023,8 +4140,7 @@ export class GameEngine {
               p.springHoldTime = 0;
               p.springAim = null;
               this.clearAimState(p);
-              this.sounds.onTunnelEnter?.(this.soundAt(tunnel.a, p));
-              this.spawnBurstParticles(tunnel.a, '#fff2d0', 8, 125, aZ + 8);
+              this.emit({ type: 'tunnel-enter', pos: tunnel.a, z: aZ, player: p });
               return;
             }
           }
@@ -5040,8 +4156,7 @@ export class GameEngine {
               p.springHoldTime = 0;
               p.springAim = null;
               this.clearAimState(p);
-              this.sounds.onTunnelEnter?.(this.soundAt(tunnel.b, p));
-              this.spawnBurstParticles(tunnel.b, '#fff2d0', 8, 125, bZ + 8);
+              this.emit({ type: 'tunnel-enter', pos: tunnel.b, z: bZ, player: p });
               return;
             }
           }
@@ -5172,10 +4287,13 @@ export class GameEngine {
           p.trampolineCooldown = 0.4;
           p.facingAngle = Math.atan2(airVy, airVx);
 
-          this.trampolineBounceAge.set(tr.id, 0);
-          this.sounds.onTrampolineBounce?.(this.soundAt(tr.pos, p));
-          this.spawnBurstParticles(tr.pos, '#ffe66d', 12, 175, tr.surfaceHeight + 6);
-          this.spawnBurstParticles(tr.pos, '#ffffff', 8, 125, tr.surfaceHeight + 8);
+          this.emit({
+            type: 'trampoline-bounce',
+            trampolineId: tr.id,
+            pos: tr.pos,
+            surfaceHeight: tr.surfaceHeight,
+            player: p,
+          });
           break;
         }
       }
@@ -5197,17 +4315,7 @@ export class GameEngine {
       if (p.isHealing) {
         this.stopHealing(p, true);
       }
-      this.spawnBurstParticles(p.pos, '#d1fae5', 8, 120, p.z + 18);
-      this.foodNoticeEvents.push({
-        id: this.nextEntityId++,
-        playerId: p.id,
-        pos: { x: p.pos.x, y: p.pos.y },
-        z: p.z,
-        text: 'PACK EXPIRED!',
-        kind: 'empty',
-        timer: 0,
-        duration: 1.0,
-      });
+      this.emit({ type: 'heal-pack-expired', player: p });
     }
   }
 
@@ -5419,16 +4527,7 @@ export class GameEngine {
         p.hp = p.maxHp;
         if (p.healNoticeCooldown <= 0) {
           p.healNoticeCooldown = 1.25;
-          this.foodNoticeEvents.push({
-            id: this.nextEntityId++,
-            playerId: p.id,
-            pos: { x: p.pos.x, y: p.pos.y },
-            z: p.z,
-            text: 'FULL HP!',
-            kind: 'finished',
-            timer: 0,
-            duration: 0.9,
-          });
+          this.emit({ type: 'heal-full-notice', player: p });
         }
         return false;
       }
@@ -5478,54 +4577,19 @@ export class GameEngine {
     // Smooth grooming cadence (~2.8 beats/sec)
     p.healPhase += dt * 2.8;
 
-    // Gentle rhythmic grooming lick + soothing purr chime
+    // Gentle rhythmic grooming lick + soothing purr chime & healing sparkles
+    let healSound = false;
     if (p.healSoundTimer <= 0) {
       p.healSoundTimer = 0.36;
-      this.sounds.onHealLick?.(this.soundAt(p.pos, p));
+      healSound = true;
     }
-
-    // Soft rising emerald-mint & warm blush healing sparkles around the healed cat
+    let healParticle = false;
     if (p.healParticleTimer <= 0) {
       p.healParticleTimer = 0.15;
-      const healColors = ['#34d399', '#6ee7b7', '#a7f3d0', '#fbcfe8'];
-      const ang = this.visualRand() * Math.PI * 2;
-      const rad = 8 + this.visualRand() * 14;
-      this.particles.push({
-        pos: {
-          x: target.pos.x + Math.cos(ang) * rad,
-          y: target.pos.y + Math.sin(ang) * rad,
-        },
-        z: target.z + 10 + this.visualRand() * 18,
-        vel: {
-          x: Math.cos(ang) * 18 + (this.visualRand() - 0.5) * 16,
-          y: Math.sin(ang) * 18 + (this.visualRand() - 0.5) * 16,
-        },
-        radius: 2.6 + this.visualRand() * 2.1,
-        color: healColors[Math.floor(this.visualRand() * healColors.length)],
-        alpha: 0.9,
-        timer: 0,
-        duration: 0.42 + this.visualRand() * 0.2,
-      });
-      // When licking a teammate, emit an extra soft sparkle bridging healer -> teammate
-      if (target !== p) {
-        const mix = 0.35 + this.visualRand() * 0.35;
-        this.particles.push({
-          pos: {
-            x: p.pos.x + (target.pos.x - p.pos.x) * mix + (this.visualRand() - 0.5) * 8,
-            y: p.pos.y + (target.pos.y - p.pos.y) * mix + (this.visualRand() - 0.5) * 8,
-          },
-          z: p.z + (target.z - p.z) * mix + 14 + this.visualRand() * 8,
-          vel: {
-            x: (target.pos.x - p.pos.x) * 0.55 + (this.visualRand() - 0.5) * 14,
-            y: (target.pos.y - p.pos.y) * 0.55 + (this.visualRand() - 0.5) * 14,
-          },
-          radius: 2.4 + this.visualRand() * 1.6,
-          color: this.visualRand() < 0.45 ? '#fbcfe8' : '#6ee7b7',
-          alpha: 0.88,
-          timer: 0,
-          duration: 0.36 + this.visualRand() * 0.16,
-        });
-      }
+      healParticle = true;
+    }
+    if (healSound || healParticle) {
+      this.emit({ type: 'heal-lick', healer: p, target, sound: healSound, particle: healParticle });
     }
 
     // Auto-stop without wasting remaining charge when target HP hits max or pack runs out
@@ -5534,34 +4598,11 @@ export class GameEngine {
       p.healPackTimer = 0;
       p.healPackDuration = 0;
       this.stopHealing(p, true);
-      this.sounds.onHealFinish?.(this.soundAt(p.pos, p));
-      this.spawnBurstParticles(target.pos, '#34d399', 12, 165, target.z + 18);
-      this.spawnBurstParticles(target.pos, '#d1fae5', 8, 125, target.z + 20);
-      this.foodNoticeEvents.push({
-        id: this.nextEntityId++,
-        playerId: p.id,
-        pos: { x: p.pos.x, y: p.pos.y },
-        z: p.z,
-        text: 'PACK USED!',
-        kind: 'finished',
-        timer: 0,
-        duration: 1.0,
-      });
+      this.emit({ type: 'heal-finish', healer: p, target, reason: 'pack-used' });
     } else if (target.hp >= target.maxHp - 0.01) {
       target.hp = target.maxHp;
       this.stopHealing(p, true);
-      this.sounds.onHealFinish?.(this.soundAt(target.pos, target));
-      this.spawnBurstParticles(target.pos, '#6ee7b7', 10, 155, target.z + 18);
-      this.foodNoticeEvents.push({
-        id: this.nextEntityId++,
-        playerId: target.id,
-        pos: { x: target.pos.x, y: target.pos.y },
-        z: target.z,
-        text: 'FULL HP!',
-        kind: 'finished',
-        timer: 0,
-        duration: 0.95,
-      });
+      this.emit({ type: 'heal-finish', healer: p, target, reason: 'full-hp' });
     }
 
     return p.isHealing;
@@ -5610,9 +4651,7 @@ export class GameEngine {
       reviver.reviveInterruptCount += 1;
       const fxPos = ally ? ally.pos : reviver.pos;
       const fxZ = ally ? ally.z : reviver.z;
-      this.sounds.onReviveInterrupt?.(this.soundAt(fxPos, reviver));
-      this.spawnBurstParticles(fxPos, '#ff6b6b', 12, 180, fxZ + 14);
-      this.spawnBurstParticles(fxPos, '#ffd166', 8, 130, fxZ + 16);
+      this.emit({ type: 'revive-interrupt', pos: fxPos, z: fxZ, reviver });
     }
   }
 
@@ -5725,10 +4764,7 @@ export class GameEngine {
       helper.reviveParticleTimer = 0;
     }
 
-    this.sounds.onReviveComplete?.(this.soundAt(ally.pos, ally));
-    this.spawnBurstParticles(ally.pos, '#fde047', 16, 210, ally.z + 18);
-    this.spawnBurstParticles(ally.pos, '#6ee7b7', 14, 175, ally.z + 20);
-    this.spawnBurstParticles(ally.pos, '#ffffff', 10, 145, ally.z + 24);
+    this.emit({ type: 'revive-complete', ally });
   }
 
   /**
@@ -5847,7 +4883,7 @@ export class GameEngine {
       p.eatingFeeder = false;
       p.eatingCan = false;
       this.stopHealing(p);
-      this.sounds.onReviveStart?.(this.soundAt(ally.pos, p));
+      this.emit({ type: 'revive-start', allyPos: ally.pos, reviver: p });
     }
 
     const ally = p.reviveTargetId !== null ? this.players[p.reviveTargetId] : null;
@@ -5874,58 +4910,26 @@ export class GameEngine {
     ally.reviveProgress = Math.min(1, ally.reviveProgress + (dt / this.reviveDurationFor(ally)) * rate);
     p.revivePhase += dt * 2.7;
 
-    // Rhythmic soothing lick + ascending harmonic chime audio cue
+    // Rhythmic soothing lick + ascending harmonic chime & life sparkles
+    let revSound = false;
     if (p.reviveSoundTimer <= 0) {
       // Gently accelerates slightly from 0.52s -> 0.36s as revival nears completion!
       p.reviveSoundTimer = 0.52 - ally.reviveProgress * 0.16;
-      this.sounds.onReviveTick?.(this.soundAt(ally.pos, p), ally.reviveProgress);
+      revSound = true;
     }
-
-    // Soft rising mint-to-golden life sparkles flowing from reviver to downed teammate
+    let revParticle = false;
     if (p.reviveParticleTimer <= 0) {
       p.reviveParticleTimer = 0.14 - ally.reviveProgress * 0.05;
-      const prog = ally.reviveProgress;
-      const palette =
-        prog < 0.4
-          ? ['#6ee7b7', '#a7f3d0', '#fbcfe8']
-          : prog < 0.8
-            ? ['#fde047', '#fbbf24', '#6ee7b7']
-            : ['#ffffff', '#fef08a', '#fde047'];
-      const ang = this.visualRand() * Math.PI * 2;
-      const rad = 12 + this.visualRand() * 20;
-      this.particles.push({
-        pos: {
-          x: ally.pos.x + Math.cos(ang) * rad,
-          y: ally.pos.y + Math.sin(ang) * rad,
-        },
-        z: ally.z + 8 + this.visualRand() * (14 + prog * 18),
-        vel: {
-          x: Math.cos(ang) * 14 + (this.visualRand() - 0.5) * 14,
-          y: Math.sin(ang) * 14 + (this.visualRand() - 0.5) * 14,
-        },
-        radius: 2.3 + this.visualRand() * (1.8 + prog * 1.1),
-        color: palette[Math.floor(this.visualRand() * palette.length)],
-        alpha: 0.92,
-        timer: 0,
-        duration: 0.45 + this.visualRand() * 0.25,
-      });
-      // Soft bridging sparkle between the licking cat and the sleeping teammate
-      const mix = 0.3 + this.visualRand() * 0.45;
-      this.particles.push({
-        pos: {
-          x: p.pos.x + (ally.pos.x - p.pos.x) * mix + (this.visualRand() - 0.5) * 8,
-          y: p.pos.y + (ally.pos.y - p.pos.y) * mix + (this.visualRand() - 0.5) * 8,
-        },
-        z: p.z + (ally.z - p.z) * mix + 12 + this.visualRand() * 8,
-        vel: {
-          x: (ally.pos.x - p.pos.x) * 0.55 + (this.visualRand() - 0.5) * 12,
-          y: (ally.pos.y - p.pos.y) * 0.55 + (this.visualRand() - 0.5) * 12,
-        },
-        radius: 2.2 + this.visualRand() * 1.4,
-        color: prog > 0.5 ? '#fef08a' : '#fbcfe8',
-        alpha: 0.88,
-        timer: 0,
-        duration: 0.34 + this.visualRand() * 0.16,
+      revParticle = true;
+    }
+    if (revSound || revParticle) {
+      this.emit({
+        type: 'revive-tick',
+        reviver: p,
+        ally,
+        progress: ally.reviveProgress,
+        sound: revSound,
+        particle: revParticle,
       });
     }
 
@@ -5949,17 +4953,7 @@ export class GameEngine {
     p.energy = Math.min(p.maxEnergy, p.energy + amount);
     this.addSkillMeter(p, (p.energy - before) * FOOD_SKILL_PER_ENERGY);
     if (wasFed || !this.isWellFed(p)) return;
-    this.spawnBurstParticles(p.pos, '#ffd166', 14, 210, p.z + 18);
-    this.foodNoticeEvents.push({
-      id: this.nextEntityId++,
-      playerId: p.id,
-      pos: { x: p.pos.x, y: p.pos.y },
-      z: p.z,
-      text: 'WELL FED!',
-      kind: 'finished',
-      timer: 0,
-      duration: 1.0,
-    });
+    this.emit({ type: 'well-fed', player: p });
   }
 
   /**
@@ -6035,43 +5029,32 @@ export class GameEngine {
           p.hp = Math.min(p.maxHp, p.hp + frac * totalHp);
         }
 
+        let canSound = false;
         if (p.eatLickSoundTimer <= 0) {
           p.eatLickSoundTimer = 0.24;
-          this.sounds.onTreatLick?.(this.soundAt(openCan.pos, p));
+          canSound = true;
         }
+        let canParticle = false;
         if (p.eatLickParticleTimer <= 0) {
           p.eatLickParticleTimer = 0.18;
-          this.particles.push({
-            pos: {
-              x: openCan.pos.x + (this.visualRand() - 0.5) * 12,
-              y: openCan.pos.y + (this.visualRand() - 0.5) * 12,
-            },
-            z: openCan.z + 8,
-            vel: { x: (this.visualRand() - 0.5) * 44, y: (this.visualRand() - 0.5) * 44 },
-            radius: 2.7 + this.visualRand() * 1.6,
-            color: needsHp && this.visualRand() < 0.45 ? '#7ef0a8' : this.visualRand() < 0.5 ? '#ff9f89' : '#ffe082',
-            alpha: 0.88,
-            timer: 0,
-            duration: 0.28,
+          canParticle = true;
+        }
+        if (canSound || canParticle) {
+          this.emit({
+            type: 'can-eat-tick',
+            pos: openCan.pos,
+            z: openCan.z,
+            player: p,
+            needsHp,
+            sound: canSound,
+            particle: canParticle,
           });
         }
         if (openCan.foodAmount <= 0.01) {
           openCan.foodAmount = 0;
           openCan.state = 'broken';
           openCan.age = 0;
-          this.sounds.onTreatFinish?.(this.soundAt(openCan.pos, p));
-          this.spawnBurstParticles(openCan.pos, '#ffad96', 10, 145, openCan.z + 8);
-          this.spawnBurstParticles(openCan.pos, '#ffd166', 8, 120, openCan.z + 10);
-          this.foodNoticeEvents.push({
-            id: this.nextEntityId++,
-            playerId: p.id,
-            pos: { x: openCan.pos.x, y: openCan.pos.y },
-            z: openCan.z,
-            text: 'YUM!',
-            kind: 'finished',
-            timer: 0,
-            duration: 1.0,
-          });
+          this.emit({ type: 'can-eat-finish', pos: openCan.pos, z: openCan.z, player: p });
           p.eatHoldGraceTimer = 0;
           return stopEating();
         }
@@ -6163,16 +5146,7 @@ export class GameEngine {
           if (!blocked && !oppInMelee && !sealedTreatNear && !boxNear) {
             p.emptyNoticeCooldown = 1.25;
             this.feeder.emptyClinkTimer = 0.45;
-            this.sounds.onFeederEmpty?.(this.soundAt(bowl, p));
-            this.foodNoticeEvents.push({
-              id: this.nextEntityId++,
-              playerId: p.id,
-              pos: { x: bowl.x, y: bowl.y },
-              text: 'NO FOOD!',
-              kind: 'empty',
-              timer: 0,
-              duration: 1.0,
-            });
+            this.emit({ type: 'feeder-empty', pos: bowl, player: p });
           }
         }
       }
@@ -6253,49 +5227,32 @@ export class GameEngine {
       this.eatEnergy(p, consumed);
       this.feeder.amount = Math.max(0, this.feeder.amount - consumed);
 
-      // Rhythmic dry kibble crunch sound effect
+      // Rhythmic dry kibble crunch sound effect & crumbs
+      let crunchSound = false;
       if (p.eatLickSoundTimer <= 0) {
         p.eatLickSoundTimer = 0.24;
-        this.sounds.onFeederCrunch?.(this.soundAt(targetPos, p));
+        crunchSound = true;
       }
-
-      // Crunchy golden-brown kibble crumbs & happy sparkles while munching
+      let crunchParticle = false;
       if (p.eatLickParticleTimer <= 0) {
         p.eatLickParticleTimer = 0.2;
-        const crumbColors = ['#c9883a', '#9c5d26', '#e6b15c', '#fff3b0'];
-        this.particles.push({
-          pos: {
-            x: targetPos.x + (this.visualRand() - 0.5) * 14,
-            y: targetPos.y + (this.visualRand() - 0.5) * 14,
-          },
-          z: 8,
-          vel: {
-            x: (this.visualRand() - 0.5) * 56,
-            y: (this.visualRand() - 0.5) * 56,
-          },
-          radius: 2.3 + this.visualRand() * 1.6,
-          color: crumbColors[Math.floor(this.visualRand() * crumbColors.length)],
-          alpha: 0.85,
-          timer: 0,
-          duration: 0.26 + this.visualRand() * 0.14,
+        crunchParticle = true;
+      }
+      if (crunchSound || crunchParticle) {
+        this.emit({
+          type: 'feeder-crunch',
+          pos: targetPos,
+          player: p,
+          sound: crunchSound,
+          particle: crunchParticle,
         });
       }
 
       if (this.feeder.amount <= 0.01) {
         this.feeder.amount = 0;
-        this.sounds.onTreatFinish?.(this.soundAt(targetPos, p));
-        this.spawnBurstParticles(targetPos, '#ffe66d', 10, 145, 8);
         p.emptyNoticeCooldown = 1.1;
         this.feeder.emptyClinkTimer = 0.35;
-        this.foodNoticeEvents.push({
-          id: this.nextEntityId++,
-          playerId: p.id,
-          pos: { x: targetPos.x, y: targetPos.y },
-          text: 'NO FOOD LEFT!',
-          kind: 'finished',
-          timer: 0,
-          duration: 1.05,
-        });
+        this.emit({ type: 'feeder-finish', pos: targetPos, player: p });
         p.eatHoldGraceTimer = 0;
         p.isEating = false;
         p.eatingFeeder = false;
@@ -6315,53 +5272,32 @@ export class GameEngine {
     this.eatEnergy(p, consumed);
     treat.amount = Math.max(0, treat.amount - consumed);
 
-    // Rhythmic wet licking sound effect
+    // Rhythmic wet licking sound effect & puree droplets
+    let treatSound = false;
     if (p.eatLickSoundTimer <= 0) {
       p.eatLickSoundTimer = 0.25;
-      this.sounds.onTreatLick?.(this.soundAt(targetPos, p));
+      treatSound = true;
     }
-
-    // Tiny creamy puree droplets & happy golden sparkles while licking
+    let treatParticle = false;
     if (p.eatLickParticleTimer <= 0) {
       p.eatLickParticleTimer = 0.22;
-      const pureeColor =
-        treat.flavor === 'salmon'
-          ? '#ffab91'
-          : treat.flavor === 'tuna'
-            ? '#f8a5a0'
-            : '#ffe082';
-      this.particles.push({
-        pos: {
-          x: targetPos.x + (this.visualRand() - 0.5) * 10,
-          y: targetPos.y + (this.visualRand() - 0.5) * 10,
-        },
-        vel: {
-          x: (this.visualRand() - 0.5) * 48,
-          y: (this.visualRand() - 0.5) * 48,
-        },
-        radius: 2.6 + this.visualRand() * 1.8,
-        color: this.visualRand() < 0.65 ? pureeColor : '#fff3b0',
-        alpha: 0.85,
-        timer: 0,
-        duration: 0.28 + this.visualRand() * 0.14,
+      treatParticle = true;
+    }
+    if (treatSound || treatParticle) {
+      this.emit({
+        type: 'treat-lick',
+        pos: targetPos,
+        player: p,
+        flavor: treat.flavor,
+        sound: treatSound,
+        particle: treatParticle,
       });
     }
 
     // Check if the treat stick was just licked completely clean
     if (treat.amount <= 0.01) {
       treat.amount = 0;
-      this.sounds.onTreatFinish?.(this.soundAt(targetPos, p));
-      this.spawnBurstParticles(targetPos, '#ffe66d', 12, 160);
-      this.spawnBurstParticles(targetPos, '#ffb3c6', 8, 120);
-      this.foodNoticeEvents.push({
-        id: this.nextEntityId++,
-        playerId: p.id,
-        pos: { x: targetPos.x, y: targetPos.y },
-        text: 'ALL GONE!',
-        kind: 'finished',
-        timer: 0,
-        duration: 1.0,
-      });
+      this.emit({ type: 'treat-finish', pos: targetPos, player: p });
       p.eatHoldGraceTimer = 0;
       p.isEating = false;
       p.eatingTreatId = null;
@@ -6478,8 +5414,7 @@ export class GameEngine {
     item.owner = p.id;
     item.state = 'held';
     item.age = 0;
-    this.sounds.onItemPickup?.(this.soundAt(item.pos, p), item.kind);
-    this.spawnBurstParticles(item.pos, '#ffe296', 6, 78, item.z + 8);
+    this.emit({ type: 'item-pickup', pos: item.pos, z: item.z, player: p, kind: item.kind });
     return true;
   }
 
@@ -6556,11 +5491,6 @@ export class GameEngine {
     };
     for (const cat of this.players) hit(cat);
     for (const clone of this.shadowClones) if (clone.alive) hit(clone.state, clone);
-  }
-
-  private spawnFeatherBurst(pos: Vec2, z: number, count = 12): void {
-    this.spawnBurstParticles(pos, '#fffdf7', count, 185, z + 18);
-    this.spawnBurstParticles(pos, '#ffe7c7', Math.ceil(count * 0.6), 140, z + 14);
   }
 
   /** Wide fluffy pillow impact: low damage, huge knockback across PILLOW_IMPACT_RADIUS. */
@@ -6677,9 +5607,9 @@ export class GameEngine {
         const dropped = item.pos.x !== item.home.x || item.pos.y !== item.home.y;
         const returnAfter = item.kind === 'pillow' ? PILLOW_RETURN_TIME : 15;
         if ((item.kind === 'pan' || item.kind === 'pillow') && dropped && item.age >= returnAfter) {
-          if (item.kind === 'pillow') this.spawnFeatherBurst(item.pos, item.z, 7);
+          if (item.kind === 'pillow') this.emit({ type: 'pillow-reset-feathers', pos: item.pos, z: item.z, count: 7 });
           resetKitchenItem(item);
-          if (item.kind === 'pillow') this.spawnFeatherBurst(item.pos, item.z, 6);
+          if (item.kind === 'pillow') this.emit({ type: 'pillow-reset-feathers', pos: item.pos, z: item.z, count: 6 });
         }
         continue;
       }
@@ -6696,7 +5626,7 @@ export class GameEngine {
         const aim = item.kind === 'pan' ? null : this.dishAim(owner, item.precision, item.angle, item.kind, item.charge ?? 0);
         flightTime = item.age - TOSS_WINDUP + releaseKitchenItem(item, owner, aim);
         if (item.kind !== 'pan') this.armThrowMoveLock(owner, item.angle);
-        this.sounds.onItemThrow?.(this.soundAt(owner.pos, owner), item.kind);
+        this.emit({ type: 'item-throw', player: owner, kind: item.kind });
       } else if (item.kind !== 'pan' && !item.precision) {
         this.steerQuickThrow(
           item, owner, item.speed * Math.max(0, itemFlightTime(item.kind) - item.age), dt,
@@ -6742,14 +5672,12 @@ export class GameEngine {
         item.state = 'ready';
         item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
         if (outsideArena(this.arena, item.pos)) resetKitchenItem(item);
-        this.sounds.onSpringBounce?.(this.soundAt(item.pos));
+        this.emit({ type: 'spring-bounce', pos: item.pos, z: item.z, burst: false });
       } else if (isCan) {
         const bonkedEnemy = impact === 'cat' && (directHitPlayers.size > 0 || directHitClones.size > 0);
         if (bonkedEnemy) {
           // Direct hit on an enemy bursts the can on impact (heavy bonk + stun) and destroys it so rivals never get a free meal!
-          this.sounds.onCanBonk?.(this.soundAt(item.pos));
-          this.spawnBurstParticles(item.pos, '#ffd166', 16, 190, item.z + 10);
-          this.spawnBurstParticles(item.pos, '#ff7b6b', 12, 155, item.z + 12);
+          this.emit({ type: 'can-bonk', pos: item.pos, z: item.z });
           item.state = 'broken';
           item.foodAmount = 0;
         } else {
@@ -6769,12 +5697,10 @@ export class GameEngine {
           if (!outsideArena(this.arena, item.pos) && item.foodAmount > 0.12) {
             item.state = 'opened';
             item.groundBurst = false;
-            this.sounds.onCanPopOpen?.(this.soundAt(item.pos));
-            this.spawnBurstParticles(item.pos, '#ffad96', 9, 105, item.z + 6);
-            this.spawnBurstParticles(item.pos, '#ffe680', 6, 85, item.z + 8);
+            this.emit({ type: 'can-pop-open', pos: item.pos, z: item.z, manualOpen: false });
           } else {
             item.state = 'broken';
-            this.sounds.onSpringBounce?.(this.soundAt(item.pos));
+            this.emit({ type: 'spring-bounce', pos: item.pos, z: item.z, burst: false });
           }
         }
       } else if (pillow) {
@@ -6783,10 +5709,13 @@ export class GameEngine {
         item.puffZ = item.z;
         item.puffAge = 0;
         this.pillowWhump(item, owner, damage, directHitPlayers, directHitClones);
-        this.spawnFeatherBurst(item.pos, item.z, impact === 'cat' ? 16 : 11);
-        if (directHitPlayers.size === 0 && directHitClones.size === 0) {
-          this.sounds.onLand?.(this.soundAt(item.pos), item.z > 0);
-        }
+        this.emit({
+          type: 'pillow-land',
+          pos: item.pos,
+          z: item.z,
+          count: impact === 'cat' ? 16 : 11,
+          playLandSound: directHitPlayers.size === 0 && directHitClones.size === 0,
+        });
         if (impact === 'wall') {
           item.pos.x -= Math.cos(item.angle) * 20;
           item.pos.y -= Math.sin(item.angle) * 20;
@@ -6795,14 +5724,13 @@ export class GameEngine {
         item.z = getJumpableSurfaceAt(this.arena, item.pos, 0);
         if (outsideArena(this.arena, item.pos)) {
           resetKitchenItem(item);
-          this.spawnFeatherBurst(item.pos, item.z, 8);
+          this.emit({ type: 'pillow-reset-feathers', pos: item.pos, z: item.z, count: 8 });
         }
       } else {
         item.state = 'broken';
         item.groundBurst = impact === 'surface';
         if (item.groundBurst) this.scatterDishShards(item, owner, damage);
-        this.sounds.onPropBreak?.(this.soundAt(item.pos), 'coffee-mug');
-        this.spawnBurstParticles(item.pos, '#f3fcff', 8, 120, item.z + 5);
+        this.emit({ type: 'dish-shatter', pos: item.pos, z: item.z });
       }
     }
   }
@@ -6847,27 +5775,13 @@ export class GameEngine {
     const range = this.meleeRangeOf(attacker);
 
     const pillow = this.swingsPillow(attacker);
-    this.slashes.push({
-      ownerId: attacker.id,
-      kind: pillow ? 'pillow' : 'claw',
-      pos: { x: attacker.pos.x, y: attacker.pos.y },
-      z: attacker.z,
-      angle: attacker.facingAngle,
+    this.emit({
+      type: 'melee-swing',
+      attacker,
+      kind: scratcher ? 'scratcher' : pillow ? 'pillow' : this.swingsPan(attacker) ? 'pan' : 'claw',
       arcRad,
       range,
-      color: attacker.accentColor,
-      timer: 0,
-      duration: 0.18,
     });
-    if (pillow) {
-      const fx = attacker.pos.x + Math.cos(attacker.facingAngle) * 28;
-      const fy = attacker.pos.y + Math.sin(attacker.facingAngle) * 28;
-      this.spawnFeatherBurst({ x: fx, y: fy }, attacker.z + 6, 4);
-    }
-    if (scratcher) this.sounds.onScratcherSwing?.(this.soundAt(attacker.pos, attacker));
-    else if (pillow) this.sounds.onItemMelee?.(this.soundAt(attacker.pos, attacker), 'pillow');
-    else if (this.swingsPan(attacker)) this.sounds.onItemMelee?.(this.soundAt(attacker.pos, attacker), 'pan');
-    else this.sounds.onMelee?.(this.soundAt(attacker.pos, attacker));
   }
 
   private isMeleeInConeAndLOS(attacker: PlayerState, target: PlayerState): boolean {
@@ -6954,15 +5868,15 @@ export class GameEngine {
   }
 
   private recordMeleeImpact(attacker: PlayerState, target: PlayerState, contact: MeleeContact): void {
-    const { nx, ny } = contact;
-    const offset = target.radius * 0.65;
-    this.meleeImpacts.push({
+    this.emit({
+      type: 'melee-impact',
       attackerId: attacker.id,
-      breed: target.breed,
-      pos: { x: target.pos.x - nx * offset, y: target.pos.y - ny * offset },
-      z: target.z + target.radius * 1.3,
-      ...contact,
-      time: this.simTime,
+      targetBreed: target.breed,
+      targetPos: target.pos,
+      targetZ: target.z,
+      targetRadius: target.radius,
+      contact,
+      simTime: this.simTime,
     });
   }
 
@@ -7048,15 +5962,12 @@ export class GameEngine {
     }
 
     if (pillow) {
-      this.spawnFeatherBurst(target.pos, target.z, 12);
+      this.emit({ type: 'melee-hit-fx', target, kind: 'pillow', featherCount: 12 });
     }
     if (scratcher) {
       // BONK: cardboard shreds fly off the scratcher
       target.bonkedCount += 1;
-      const hz = target.z + 26;
-      this.spawnBurstParticles(target.pos, '#c8955a', 12, 240, hz);
-      this.spawnBurstParticles(target.pos, '#e9c99a', 8, 200, hz);
-      this.spawnBurstParticles(target.pos, '#8a5a2b', 5, 170, hz);
+      this.emit({ type: 'melee-hit-fx', target, kind: 'scratcher' });
     }
     this.triggerCombatHitstop(
       scratcher ? MELEE_HITSTOP_HIT * 2.2 : MELEE_HITSTOP_HIT
@@ -7104,15 +6015,7 @@ export class GameEngine {
     };
     const midZ = (p0.z + p1.z) * 0.5 + 18;
 
-    this.clashes.push({
-      pos: mid,
-      z: midZ,
-      timer: 0,
-      duration: 0.35,
-    });
-    this.spawnBurstParticles(mid, '#ffffff', 12, 260, midZ);
-    this.spawnBurstParticles(mid, '#ffe066', 10, 210, midZ);
-    this.sounds.onMeleeClash?.(this.soundAt(mid));
+    this.emit({ type: 'melee-clash', pos: mid, z: midZ });
     this.triggerCombatHitstop(MELEE_HITSTOP_CLASH);
   }
 
@@ -7146,9 +6049,7 @@ export class GameEngine {
               treat.opened = true;
               treat.openAnimTimer = 0.28;
               const tip = this.getTreatTipPos(treat);
-              this.sounds.onTreatOpen?.(this.soundAt(tip, attacker));
-              this.spawnBurstParticles(tip, '#fff3b0', 10, 170);
-              this.spawnBurstParticles(tip, '#ffab91', 8, 130);
+              this.emit({ type: 'treat-open', pos: tip, attacker });
             }
           }
         }
@@ -7182,9 +6083,7 @@ export class GameEngine {
                 );
                 if (outcome) {
                   attacker.meleeHitDealt = true;
-                  this.sounds.onSprinklerHit?.(this.soundAt(sp.pos, attacker), outcome);
-                  this.spawnBurstParticles(sp.pos, '#ffe66d', 10, 175, 18);
-                  this.spawnBurstParticles(sp.pos, '#6ef7ff', 12, 200, 18);
+                  this.emit({ type: 'sprinkler-hit', pos: sp.pos, attacker, outcome, fromDart: false });
                 }
               }
             }
@@ -7285,7 +6184,9 @@ export class GameEngine {
         this.damageShadowClone(clone, meleeDmg, nx * kb, ny * kb, cause, attacker, {
           nx, ny, claw: cause === 'melee',
         });
-        if (pillow) this.spawnFeatherBurst(clone.state.pos, clone.state.z, 10);
+        if (pillow) {
+          this.emit({ type: 'melee-hit-fx', target: clone.state, kind: 'pillow', featherCount: 10 });
+        }
       }
     }
 
@@ -7897,7 +6798,7 @@ export class GameEngine {
       // Starting at the nozzle must not let a close shot skip the side of a cabinet.
       if (water && this.arena.obstacles.some(o =>
         (!o.jumpable || o.surfaceHeight! >= startZ) && segmentIntersectsRect(attacker.pos, rawMuzzle, o))) {
-        this.spawnBurstParticles(rawMuzzle, '#49caff', 12, 130, startZ);
+        this.emit({ type: 'dart-water-blocked', pos: rawMuzzle, z: startZ });
         continue;
       }
       // If a cat is pressed right up against a flowerbed/table, pull spawn back out of the obstacle
@@ -7947,18 +6848,20 @@ export class GameEngine {
       });
     }
 
-    if (useMega) {
-      const fx = Math.cos(aimBaseAngle);
-      const fy = Math.sin(aimBaseAngle);
-      const burstPos = {
-        x: attacker.pos.x + fx * effectiveSpawnOffset,
-        y: attacker.pos.y + fy * effectiveSpawnOffset,
-      };
-      this.spawnBurstParticles(burstPos, '#ffd166', 12, 200, startZ);
-      this.spawnBurstParticles(burstPos, '#ff6b35', 8, 175, startZ);
-    }
-
-    this.sounds.onDartThrow?.(this.soundAt(attacker.pos, attacker), powerShot || useMega);
+    const megaBurstPos = useMega
+      ? {
+          x: attacker.pos.x + Math.cos(aimBaseAngle) * effectiveSpawnOffset,
+          y: attacker.pos.y + Math.sin(aimBaseAngle) * effectiveSpawnOffset,
+        }
+      : undefined;
+    this.emit({
+      type: 'dart-throw',
+      attacker,
+      powerShot,
+      megaShot: useMega,
+      megaBurstPos,
+      startZ,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -7975,7 +6878,7 @@ export class GameEngine {
     const wasFull = p.skillMeter >= SKILL_METER_MAX;
     p.skillMeter = Math.min(SKILL_METER_MAX, p.skillMeter + amount);
     if (!wasFull && p.skillMeter >= SKILL_METER_MAX) {
-      this.sounds.onSkillReady?.(this.soundAt(p.pos, p));
+      this.emit({ type: 'skill-ready', player: p });
     }
   }
 
@@ -8151,31 +7054,30 @@ export class GameEngine {
         nextAimedAt: HAIRBALL_STORM.aimedStart,
         recent: [],
       };
-      this.sounds.onHairballStart?.(this.soundAt(p.pos, p));
+      this.emit({ type: 'hairball-start', player: p });
     } else if (kind === 'bunny-kick') {
       this.initBunnyKick(p);
-      this.sounds.onBunnyWiggle?.(this.soundAt(p.pos, p));
+      this.emit({ type: 'bunny-wiggle', player: p });
     } else if (kind === 'laser-pointer') {
       this.initLaserPointer(p);
-      this.sounds.onLaserStart?.(this.soundAt(p.pos, p));
+      this.emit({ type: 'laser-start', player: p });
     } else if (kind === 'shadow-clones') {
       this.initShadowClones(p);
-      this.sounds.onShadowClonesStart?.(this.soundAt(p.pos, p));
+      this.emit({ type: 'shadow-clones-start', player: p });
     } else if (kind === 'scare-pee') {
       p.peeCooldown = 0;
       this.scarePee(p, true);
     } else if (kind === 'scratcher-rampage') {
       p.peeCooldown = 0;
-      this.sounds.onRampageStart?.(this.soundAt(p.pos, p));
+      this.emit({ type: 'rampage-start', player: p });
     } else if (kind === 'space-heater') {
       p.peeCooldown = 0;
-      this.sounds.onSpaceHeaterCast?.(this.soundAt(p.pos, p));
+      this.emit({ type: 'space-heater-cast', player: p });
     } else if (kind === 'roomba-ride') {
       p.peeCooldown = 0;
       this.roombaBumpCooldown[p.id] = Array.from({ length: MAX_PLAYERS }, () => 0);
       p.roombaBumpAge = 99;
-      this.sounds.onRoombaStart?.(this.soundAt(p.pos, p));
-      this.spawnBurstParticles(p.pos, '#38f2d8', 12, 160, p.z + 6);
+      this.emit({ type: 'roomba-start', player: p });
     } else {
       // hissteria (blast fires at 0.07s via onHiss) & zoomies-yowl (fires at 0.08s via onZoomiesYowl)
       p.peeCooldown = 0;
@@ -8188,7 +7090,7 @@ export class GameEngine {
     if (p.skillActive === 'bunny-kick') this.releaseBunnyKick(p);
     if (p.skillActive === 'shadow-clones') this.despawnShadowClonesBy(p.id, true);
     if (p.skillActive === 'roomba-ride' && !suppressRoombaEndSound && p.hp > 0) {
-      this.sounds.onRoombaEnd?.(this.soundAt(p.pos, p), false);
+      this.emit({ type: 'roomba-end', player: p, zapped: false });
     }
     p.skillActive = null;
     p.skillTimer = 0;
@@ -8214,13 +7116,7 @@ export class GameEngine {
       }
     }
     // Auto-vacuum hairball floor splats
-    for (const sp of this.hairballSplats) {
-      if (Math.abs(p.z - sp.z) > 18) continue;
-      const d = Math.hypot(p.pos.x - sp.pos.x, p.pos.y - sp.pos.y);
-      if (d <= sp.radius + p.radius + 12) {
-        sp.timer = sp.duration;
-      }
-    }
+    this.emit({ type: 'roomba-vacuum-tick', pos: p.pos, z: p.z, radius: p.radius });
   }
 
   /** Milky's heaves and the rain they call down (hairballs already falling keep falling). */
@@ -8238,7 +7134,7 @@ export class GameEngine {
       // Small backward shuffle with every heave, like a real cat
       p.pos.x -= fx * H.heaveShuffle * (mega ? 2 : 1);
       p.pos.y -= fy * H.heaveShuffle * (mega ? 2 : 1);
-      this.sounds.onHairballHeave?.(this.soundAt(p.pos, p), mega);
+      this.emit({ type: 'hairball-heave', player: p, mega });
     };
 
     while (st.heaveIdx < HAIRBALL_HEAVE_TIMES.length && t >= HAIRBALL_HEAVE_TIMES[st.heaveIdx]) {
@@ -8351,7 +7247,7 @@ export class GameEngine {
   }
 
   private updateHairballs(dt: number): void {
-    if (this.hairballs.length === 0 && this.hairballSplats.length === 0) return;
+    if (this.hairballs.length === 0) return;
     for (const hb of this.hairballs) {
       if (hb.landed) {
         hb.landedTimer += dt;
@@ -8363,8 +7259,6 @@ export class GameEngine {
     this.hairballs = this.hairballs.filter(
       (hb) => !hb.landed || hb.landedTimer < HAIRBALL_STORM.landedLinger
     );
-    for (const sp of this.hairballSplats) sp.timer += dt;
-    this.hairballSplats = this.hairballSplats.filter((sp) => sp.timer < sp.duration);
   }
 
   private landHairball(hb: HairballEntity): void {
@@ -8372,32 +7266,6 @@ export class GameEngine {
     hb.landed = true;
     hb.landedTimer = 0;
     hb.timer = hb.fallDuration;
-    this.hairballSplats.push({
-      id: this.nextEntityId++,
-      pos: { x: hb.pos.x, y: hb.pos.y },
-      z: hb.landZ,
-      radius: hb.radius * 0.86 * (0.85 + hb.seed * 0.3),
-      timer: 0,
-      duration: H.splatDuration,
-      seed: hb.seed,
-    });
-    // Fur tufts drift away from the impact
-    const furColors = ['#8a847d', '#d8d0c5', '#5e5a55', '#b9b0a5'];
-    const tufts = hb.mega ? 18 : 8 + Math.floor(hb.seed * 4);
-    for (let i = 0; i < tufts; i++) {
-      const ang = this.visualRand() * Math.PI * 2;
-      const spd = (hb.mega ? 90 : 45) + this.visualRand() * 50;
-      this.particles.push({
-        pos: { x: hb.pos.x + Math.cos(ang) * 6, y: hb.pos.y + Math.sin(ang) * 6 },
-        z: hb.landZ + 4 + this.visualRand() * 10,
-        vel: { x: Math.cos(ang) * spd, y: Math.sin(ang) * spd },
-        radius: 2.2 + this.visualRand() * 2.6,
-        color: furColors[i % furColors.length],
-        alpha: 0.85,
-        timer: 0,
-        duration: 0.6 + this.visualRand() * 0.5,
-      });
-    }
 
     let hit = false;
     const owner = this.players[hb.ownerId];
@@ -8449,7 +7317,16 @@ export class GameEngine {
         hit = true;
       }
     }
-    this.sounds.onHairballLand?.(this.soundAt(hb.pos), hb.mega, hit);
+    this.emit({
+      type: 'hairball-land',
+      pos: hb.pos,
+      z: hb.landZ,
+      radius: hb.radius,
+      mega: hb.mega,
+      hit,
+      seed: hb.seed,
+      splatDuration: H.splatDuration,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -8495,8 +7372,7 @@ export class GameEngine {
       o.reversedTimer = dur;
       o.reversedDuration = dur;
       o.hissedCount += 1;
-      this.spawnBurstParticles(o.pos, '#ffd6a5', 10, 200, o.z + 20);
-      this.sounds.onConfused?.(this.soundAt(o.pos, o));
+      this.emit({ type: 'confused', victim: o });
     }
     // Hissteria cone also blasts enemy Shadow Clones
     for (const clone of this.shadowClones) {
@@ -8516,35 +7392,14 @@ export class GameEngine {
       this.damageShadowClone(clone, this.config.hissDamage, dirX * H.knockback, dirY * H.knockback, 'hiss', p);
     }
     if (hit) this.triggerCombatHitstop(0.07);
-    this.hissWaves.push({
-      id: this.nextEntityId++,
-      ownerId: p.id,
-      pos: { x: p.pos.x, y: p.pos.y },
-      z: p.z,
-      angle: p.facingAngle,
+    this.emit({
+      type: 'hiss-blast',
+      caster: p,
       radius,
-      timer: 0,
-      duration: H.waveTime + 0.35,
+      coneDeg: H.coneDeg,
+      waveDuration: H.waveTime + 0.35,
       hit,
     });
-    // Spit flecks flying out of the mouth
-    const fx = Math.cos(p.facingAngle);
-    const fy = Math.sin(p.facingAngle);
-    for (let i = 0; i < 10; i++) {
-      const a = p.facingAngle + (this.visualRand() - 0.5) * half * 1.6;
-      const spd = 160 + this.visualRand() * 180;
-      this.particles.push({
-        pos: { x: p.pos.x + fx * 24, y: p.pos.y + fy * 24 },
-        z: p.z + 24 + this.visualRand() * 6,
-        vel: { x: Math.cos(a) * spd, y: Math.sin(a) * spd },
-        radius: 1.6 + this.visualRand() * 1.6,
-        color: '#e8f6ff',
-        alpha: 0.9,
-        timer: 0,
-        duration: 0.28 + this.visualRand() * 0.2,
-      });
-    }
-    this.sounds.onHiss?.(this.soundAt(p.pos, p), hit);
   }
 
   /** Whether `b` is on the other side from `a` (different cat in FFA, other team in Team Battle) */
@@ -8571,32 +7426,17 @@ export class GameEngine {
     const Z = ZOOMIES_YOWL;
     if (!this.yowlBeat1Done[p.id] && p.skillTimer >= Z.yowl1At) {
       this.yowlBeat1Done[p.id] = true;
-      this.yowlWaves.push({
-        id: this.nextEntityId++,
-        ownerId: p.id,
-        pos: { x: p.pos.x, y: p.pos.y },
-        z: p.z,
+      this.emit({
+        type: 'zoomies-yowl',
+        caster: p,
+        phase: 'yowl1',
         radius: Z.wave1Radius,
-        timer: 0,
         duration: Z.wave1Dur,
-        rally: false,
       });
-      this.spawnBurstParticles(p.pos, '#ffd166', 10, 175, p.z + 28);
-      this.sounds.onZoomiesYowl?.(this.soundAt(p.pos, p), 'yowl1');
     }
 
     if (!this.yowlRallyDone[p.id] && p.skillTimer >= Z.rallyAt) {
       this.yowlRallyDone[p.id] = true;
-      this.yowlWaves.push({
-        id: this.nextEntityId++,
-        ownerId: p.id,
-        pos: { x: p.pos.x, y: p.pos.y },
-        z: p.z,
-        radius: Z.rallyWaveRadius,
-        timer: 0,
-        duration: Z.rallyWaveDur,
-        rally: true,
-      });
       const duration = Math.max(1, this.config.zoomiesYowlDuration);
       // Grant Zoomies Fury to Pico + all living teammates (N-player team-ready)
       for (const ally of this.players) {
@@ -8606,6 +7446,7 @@ export class GameEngine {
         this.grantTomeBuff(ally.id, 'zoomies', { durationOverride: duration, silent: true });
       }
       // Close-range 360° light knockback on beat 2 (zero damage) to peel enemies hugging Pico
+      const pushedEnemies: PlayerState[] = [];
       for (const opp of this.players) {
         if (!this.areEnemies(p, opp) || opp.hp <= 0 || opp.tunnelState) continue;
         if (Math.abs(opp.z - p.z) > Z.rallyPushVerticalReach) continue;
@@ -8642,7 +7483,7 @@ export class GameEngine {
           opp.knockbackVel.y += dirY * kb;
           opp.hitstunTimer = Math.max(opp.hitstunTimer, Z.rallyPushFlinch);
         }
-        this.spawnBurstParticles(opp.pos, '#ffd166', 8, 190, opp.z + 20);
+        pushedEnemies.push(opp);
       }
       for (const clone of this.shadowClones) {
         if (!clone.alive || !this.areEnemyIds(clone.ownerId, p.id)) continue;
@@ -8664,9 +7505,14 @@ export class GameEngine {
         c.knockbackVel.y += dirY * kb;
         c.hitstunTimer = Math.max(c.hitstunTimer, Z.rallyPushFlinch);
       }
-      this.spawnBurstParticles(p.pos, '#ff7b00', 22, 300, p.z + 24);
-      this.spawnBurstParticles(p.pos, '#fff3b0', 16, 230, p.z + 30);
-      this.sounds.onZoomiesYowl?.(this.soundAt(p.pos, p), 'rally');
+      this.emit({
+        type: 'zoomies-yowl',
+        caster: p,
+        phase: 'rally',
+        radius: Z.rallyWaveRadius,
+        duration: Z.rallyWaveDur,
+        pushedEnemies,
+      });
     }
   }
 
@@ -8704,22 +7550,8 @@ export class GameEngine {
     return { pos, groundZ };
   }
 
-  private spawnShadowPoof(ownerId: PlayerId, pos: Vec2, z: number, kind: 'split' | 'pop'): void {
-    this.shadowPoofs.push({
-      id: this.nextEntityId++,
-      ownerId,
-      pos: { x: pos.x, y: pos.y },
-      z,
-      timer: 0,
-      duration: SHADOW_CLONES.poofDuration,
-      kind,
-    });
-    // Dense obsidian smoke + purple shadow wisps + golden cat-eye sparks
-    const nDark = kind === 'pop' ? 16 : 12;
-    const nGold = kind === 'pop' ? 9 : 6;
-    this.spawnBurstParticles(pos, '#1a1626', nDark, kind === 'pop' ? 240 : 190, z + 18);
-    this.spawnBurstParticles(pos, '#5b21b6', Math.round(nDark * 0.55), 175, z + 22);
-    this.spawnBurstParticles(pos, '#facc15', nGold, 210, z + 26);
+  private emitShadowPoof(ownerId: PlayerId, pos: Vec2, z: number, kind: 'split' | 'pop'): void {
+    this.emit({ type: 'shadow-poof', ownerId, pos, z, kind, duration: SHADOW_CLONES.poofDuration });
   }
 
   /**
@@ -8732,7 +7564,7 @@ export class GameEngine {
 
     const origin = { x: owner.pos.x, y: owner.pos.y };
     const originZ = owner.z;
-    this.spawnShadowPoof(owner.id, origin, originZ, 'split');
+    this.emitShadowPoof(owner.id, origin, originZ, 'split');
 
     const opp = this.findNearestLivingEnemy(owner) ?? owner;
     const baseAngle = this.rand() * Math.PI * 2;
@@ -8769,7 +7601,7 @@ export class GameEngine {
     if (opp && opp.hp > 0) {
       owner.facingAngle = Math.atan2(opp.pos.y - owner.pos.y, opp.pos.x - owner.pos.x);
     }
-    this.spawnShadowPoof(owner.id, owner.pos, owner.z, 'split');
+    this.emitShadowPoof(owner.id, owner.pos, owner.z, 'split');
 
     const cloneHp = Math.max(1, this.config.shadowCloneHp);
     for (let s = 0; s < SHADOW_CLONES.cloneCount; s++) {
@@ -8821,7 +7653,7 @@ export class GameEngine {
         state: fakeState,
       };
       this.shadowClones.push(clone);
-      this.spawnShadowPoof(owner.id, slotPos.pos, slotPos.groundZ, 'split');
+      this.emitShadowPoof(owner.id, slotPos.pos, slotPos.groundZ, 'split');
     }
   }
 
@@ -8829,7 +7661,7 @@ export class GameEngine {
     for (const c of this.shadowClones) {
       if (c.ownerId !== ownerId) continue;
       if (c.alive && withPoof) {
-        this.spawnShadowPoof(c.ownerId, c.state.pos, c.state.z, 'pop');
+        this.emitShadowPoof(c.ownerId, c.state.pos, c.state.z, 'pop');
       }
       c.alive = false;
     }
@@ -8867,17 +7699,18 @@ export class GameEngine {
 
     if (clone.realHp <= 0) {
       clone.alive = false;
-      this.spawnShadowPoof(clone.ownerId, cs.pos, cs.z, 'pop');
-      this.sounds.onShadowClonePop?.(this.soundAt(cs.pos, cs));
+      this.emitShadowPoof(clone.ownerId, cs.pos, cs.z, 'pop');
+      this.emit({ type: 'shadow-clone-pop', cloneActor: cs });
       this.triggerCombatHitstop(0.032);
     } else {
-      this.sounds.onHitPlayer?.(
-        this.soundAt(cs.pos, cs),
+      this.emit({
+        type: 'hit-player',
+        target: cs,
         cause,
-        clone.realHp / Math.max(1, clone.maxRealHp)
-      );
-      if (contact) this.spawnBurstParticles(cs.pos, '#fff4dc', 10, 200, cs.z + 12, 0.18);
-      else this.spawnBurstParticles(cs.pos, cs.color, 10, 200, cs.z + 12);
+        hpFrac: clone.realHp / Math.max(1, clone.maxRealHp),
+        hasContact: Boolean(contact),
+        isClone: true,
+      });
     }
   }
 
@@ -9037,7 +7870,7 @@ export class GameEngine {
             cs.jumpCooldownTimer = Math.max(0.55, this.config.jumpCooldown * 2.5);
             cs.jumpAirDuration = (2 * this.config.jumpVelocity) / Math.max(400, this.config.jumpGravity);
             cs.jumpAirElapsed = 0;
-            this.sounds.onJump?.(this.soundAt(cs.pos, cs));
+            this.emit({ type: 'jump', player: cs, burst: false });
           }
         }
 
@@ -9054,19 +7887,14 @@ export class GameEngine {
           cs.meleeCooldownTimer = this.config.meleeCooldown * SHADOW_CLONES.cloneCooldownScale;
           cs.meleeHitDealt = false;
           const arcRad = (this.config.meleeAngle * Math.PI) / 180;
-          this.slashes.push({
-            ownerId: owner.id,
+          this.emit({
+            type: 'melee-swing',
+            attacker: cs,
             cloneId: clone.id,
-            pos: { x: cs.pos.x, y: cs.pos.y },
-            z: cs.z,
-            angle: cs.facingAngle,
+            kind: 'claw',
             arcRad,
             range: this.config.meleeRange,
-            color: cs.accentColor,
-            timer: 0,
-            duration: 0.18,
           });
-          this.sounds.onMelee?.(this.soundAt(cs.pos, cs));
         }
       } else {
         cs.selfVel.x *= Math.exp(-10 * dt);
@@ -9257,9 +8085,7 @@ export class GameEngine {
     });
 
     // Warm cherry-red & golden ember ignition pop right at the heater dish
-    this.spawnBurstParticles(pos, '#ff5c28', 16, 185, z + 18);
-    this.spawnBurstParticles(pos, '#ffd166', 12, 145, z + 22);
-    this.sounds.onSpaceHeaterPlace?.(this.soundAt(pos, p));
+    this.emit({ type: 'space-heater-place', caster: p, pos, z });
   }
 
   private updateSpaceHeaterTimers(dt: number): void {
@@ -9324,23 +8150,8 @@ export class GameEngine {
         this.heaterPulseTimer[p.id] = S.pulseInterval;
         if (gainedAny) {
           p.heaterPulseCount += 1;
-          this.sounds.onSpaceHeaterPulse?.(this.soundAt(p.pos, p));
         }
-        // Cozy rising golden-coral warmth embers around the basking cat
-        for (let i = 0; i < (gainedAny ? 4 : 2); i++) {
-          const ang = this.visualRand() * Math.PI * 2;
-          const dist = 6 + this.visualRand() * 16;
-          this.particles.push({
-            pos: { x: p.pos.x + Math.cos(ang) * dist, y: p.pos.y + Math.sin(ang) * dist },
-            vel: { x: (this.visualRand() - 0.5) * 18, y: -24 - this.visualRand() * 26 },
-            z: p.z + 10 + this.visualRand() * 20,
-            color: i % 2 === 0 ? '#ff7a3d' : '#ffd966',
-            radius: 2.2 + this.visualRand() * 1.8,
-            alpha: 0.9,
-            timer: 0,
-            duration: 0.45 + this.visualRand() * 0.25,
-          });
-        }
+        this.emit({ type: 'space-heater-pulse', player: p, gainedAny });
       }
     }
   }
@@ -9434,13 +8245,12 @@ export class GameEngine {
       this.laserClickOnDone[p.id] = true;
       p.laserDotVel.x = Math.cos(p.facingAngle) * 260;
       p.laserDotVel.y = Math.sin(p.facingAngle) * 260;
-      this.spawnBurstParticles(p.laserDot, '#ff2d3d', 8, 140, p.laserDotZ + 2);
-      this.sounds.onLaserClick?.(this.soundAt(p.laserDot, p), true);
+      this.emit({ type: 'laser-click', caster: p, dotPos: p.laserDot, dotZ: p.laserDotZ, on: true });
     }
     // Click off: the dot winks out and every chaser is left wondering where it went
     if (!this.laserClickOffDone[p.id] && p.skillTimer >= p.skillDuration - L.outroLen) {
       this.laserClickOffDone[p.id] = true;
-      this.sounds.onLaserClick?.(this.soundAt(p.laserDot, p), false);
+      this.emit({ type: 'laser-click', caster: p, dotPos: p.laserDot, dotZ: p.laserDotZ, on: false });
       this.releaseLaserVictims(p);
     }
     if (!beats.live) return;
@@ -9467,7 +8277,7 @@ export class GameEngine {
       flick.y = dir.y * L.flickSpeed;
       p.laserFlickCooldown = L.flickCooldown;
       p.laserFlickCount += 1;
-      this.sounds.onLaserFlick?.(this.soundAt(p.laserDot, p));
+      this.emit({ type: 'laser-flick', caster: p, dotPos: p.laserDot });
     }
     const fDecay = Math.exp(-L.flickDecay * dt);
     flick.x *= fDecay;
@@ -9533,8 +8343,7 @@ export class GameEngine {
     this.clearAimState(o);
     o.skillPending = false;
     o.skillChargeTimer = 0;
-    this.spawnBurstParticles(o.pos, '#ff4d5e', 8, 120, o.z + 40);
-    this.sounds.onLaserHooked?.(this.soundAt(o.pos, o));
+    this.emit({ type: 'laser-hooked', victim: o });
   }
 
   /** Let go of the dot: `mashed` = fought free (short immunity), otherwise the light just went out. */
@@ -9548,8 +8357,7 @@ export class GameEngine {
     if (mashed && o.hp > 0) {
       o.laserImmuneTimer = LASER_POINTER.immuneTime;
       o.laserFreeCount += 1;
-      this.spawnBurstParticles(o.pos, '#ffffff', 10, 170, o.z + 30);
-      this.sounds.onLaserFree?.(this.soundAt(o.pos, o));
+      this.emit({ type: 'laser-free', victim: o });
     }
   }
 
@@ -9595,18 +8403,7 @@ export class GameEngine {
     const drainRate = Math.max(0, this.config.laserEnergyDrainRate);
     if (drainRate > 0 && p.energy > 0) {
       p.energy = Math.max(0, p.energy - drainRate * dt);
-      if (this.visualRand() < dt * 5.5) {
-        this.particles.push({
-          pos: { x: p.pos.x + (this.visualRand() - 0.5) * 14, y: p.pos.y + (this.visualRand() - 0.5) * 14 },
-          z: p.z + 28,
-          vel: { x: (this.visualRand() - 0.5) * 55, y: (this.visualRand() - 0.5) * 55 },
-          radius: 2.2,
-          color: '#bae6fd',
-          alpha: 0.75,
-          timer: 0,
-          duration: 0.3,
-        });
-      }
+      this.emit({ type: 'laser-drain-sweat', victim: p, dt });
     }
 
     const dot = hunter.laserDot;
@@ -9635,8 +8432,7 @@ export class GameEngine {
       if (before < L.pounceSlapAt && u >= L.pounceSlapAt) {
         p.laserPounceCount += 1;
         const onIt = d < L.pounceRange * 0.8;
-        if (onIt) this.spawnBurstParticles(dot, '#ff6b78', 6, 110, hunter.laserDotZ + 2);
-        this.sounds.onLaserPounce?.(this.soundAt(p.pos, p));
+        this.emit({ type: 'laser-pounce', victim: p, dotPos: dot, dotZ: hunter.laserDotZ, onDot: onIt });
       }
       if (u >= 1) {
         p.laserPounceT = -1;
@@ -9702,9 +8498,7 @@ export class GameEngine {
     );
     if (hunter) hunter.skillDamageDealt[p.id] = (hunter.skillDamageDealt[p.id] ?? 0) + (hpBefore - p.hp);
     const at = { x: p.pos.x + (vxBefore / inSpeed) * p.radius, y: p.pos.y + (vyBefore / inSpeed) * p.radius };
-    this.spawnBurstParticles(at, '#fff3b0', 10, 200, p.z + 26);
-    this.spawnBurstParticles(at, '#d9cbb8', 8, 150, p.z + 10);
-    this.sounds.onLaserCrash?.(this.soundAt(p.pos, p));
+    this.emit({ type: 'laser-crash', victim: p, wallPos: at });
   }
 
   // ---------------------------------------------------------------------------
@@ -9811,8 +8605,7 @@ export class GameEngine {
     p.z = p.groundZ;
     p.vz = 0;
     p.skillDuration = p.skillTimer + BUNNY_KICK.whiffDur + BUNNY_KICK.recoverDur;
-    this.sounds.onBunnyWhiff?.(this.soundAt(p.pos, p));
-    this.spawnBurstParticles(p.pos, '#f5ebe0', 8, 130, p.z + 8);
+    this.emit({ type: 'bunny-whiff', player: p });
   }
 
   private updateBunnyKick(p: PlayerState, dt: number): void {
@@ -9835,28 +8628,13 @@ export class GameEngine {
         st.aimPos = { x: target.pos.x, y: target.pos.y };
         st.aimZ = target.groundZ;
       }
-      if (this.visualRand() < dt * 14) {
-        this.particles.push({
-          pos: {
-            x: p.pos.x - Math.cos(p.facingAngle) * 14 + (this.visualRand() - 0.5) * 12,
-            y: p.pos.y - Math.sin(p.facingAngle) * 14 + (this.visualRand() - 0.5) * 12,
-          },
-          z: p.z + 2,
-          vel: { x: (this.visualRand() - 0.5) * 40, y: (this.visualRand() - 0.5) * 40 },
-          radius: 3.2,
-          color: '#efe5d8',
-          alpha: 0.65,
-          timer: 0,
-          duration: 0.22,
-        });
-      }
+      this.emit({ type: 'bunny-wiggle-dust', player: p, dt });
       if (pt >= B.wiggleDur) {
         st.startPos = { x: p.pos.x, y: p.pos.y };
         st.startZ = p.z;
         p.bunnyKickPhase = 'pounce';
         p.bunnyKickPhaseTimer = 0;
-        this.sounds.onBunnyPounce?.(this.soundAt(p.pos, p));
-        this.spawnBurstParticles(p.pos, '#f5ebe0', 10, 160, p.z + 6);
+        this.emit({ type: 'bunny-pounce', player: p });
       }
       return;
     }
@@ -9973,8 +8751,7 @@ export class GameEngine {
           st.kicksDone = 0;
           st.launchFired = false;
           p.skillDuration = p.skillTimer + st.kickDur + B.launchTotalDur + B.recoverDur;
-          this.sounds.onBunnyGrab?.(this.soundAt(caught.pos, p));
-          this.spawnBurstParticles(caught.pos, '#fff5e4', 12, 175, caught.z + 18);
+          this.emit({ type: 'bunny-grab', caster: p, pos: caught.pos, z: caught.z });
           return;
         }
       }
@@ -10018,10 +8795,7 @@ export class GameEngine {
         p.bunnyKickCount += 1;
         victim.bunnyKickHitAge = 0;
         this.damagePlayer(victim, perKickDmg, 0, 0, 'bunny-kick', p);
-        this.sounds.onBunnyKickHit?.(this.soundAt(victim.pos, p), idx);
-        const mid = { x: (p.pos.x + victim.pos.x) * 0.5, y: (p.pos.y + victim.pos.y) * 0.5 };
-        this.spawnBurstParticles(mid, '#fff8ed', 6, 155, p.z + 18);
-        this.spawnBurstParticles(mid, victim.accentColor, 4, 130, p.z + 20);
+        this.emit({ type: 'bunny-kick-hit', caster: p, victim, kickIndex: idx });
         if (victim.hp <= 0) {
           victim.bunnyGrabbedBy = null;
           p.bunnyKickPhase = 'recover';
@@ -10064,9 +8838,7 @@ export class GameEngine {
             victim.jumpAirGravity = 0;
           }
           p.bunnyKickLaunchCount += 1;
-          this.sounds.onBunnyLaunch?.(this.soundAt(victim.pos, p));
-          this.spawnBurstParticles(victim.pos, '#fff7e6', 16, 280, victim.z + 20);
-          this.spawnBurstParticles(victim.pos, '#7dd3fc', 10, 230, victim.z + 22);
+          this.emit({ type: 'bunny-launch', caster: p, victim });
         }
       }
       if (st.launchFired) {
@@ -10091,13 +8863,7 @@ export class GameEngine {
       // Comical empty-air rabbit kicks!
       if (st.whiffWhooshesDone < 3 && pt >= 0.07 + st.whiffWhooshesDone * 0.11) {
         st.whiffWhooshesDone += 1;
-        this.spawnBurstParticles(
-          { x: p.pos.x + Math.cos(p.facingAngle) * 14, y: p.pos.y + Math.sin(p.facingAngle) * 14 },
-          '#f5ebe0',
-          4,
-          95,
-          p.z + 14
-        );
+        this.emit({ type: 'bunny-whiff-kick', player: p });
       }
       if (pt >= B.whiffDur) {
         p.bunnyKickPhase = 'recover';
@@ -10129,7 +8895,7 @@ export class GameEngine {
 
     if (!this.rampageRoarDone[p.id] && p.skillTimer >= R.roarAt) {
       this.rampageRoarDone[p.id] = true;
-      this.sounds.onRampageRoar?.(this.soundAt(p.pos, p));
+      this.emit({ type: 'rampage-roar', player: p });
     }
 
     const finaleT = p.skillTimer - (p.skillDuration - R.finaleLen);
@@ -10187,35 +8953,14 @@ export class GameEngine {
       this.damageShadowClone(clone, this.config.rampageSlamDamage, dirX * R.slamKnockback * falloff, dirY * R.slamKnockback * falloff, 'slam', p);
     }
     if (hit) this.triggerCombatHitstop(0.09);
-    this.slamWaves.push({
-      id: this.nextEntityId++,
-      ownerId: p.id,
-      pos: center,
-      z: p.z,
-      angle: p.facingAngle,
+    this.emit({
+      type: 'rampage-slam',
+      caster: p,
+      center,
       radius,
-      timer: 0,
-      duration: R.slamWaveTime + 0.5,
+      waveDuration: R.slamWaveTime + 0.5,
       hit,
     });
-    // Dust ring and a burst of cardboard as the scratcher snaps
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2 + this.visualRand() * 0.2;
-      const spd = 180 + this.visualRand() * 120;
-      this.particles.push({
-        pos: { x: center.x + Math.cos(a) * 10, y: center.y + Math.sin(a) * 10 },
-        z: p.z + 3,
-        vel: { x: Math.cos(a) * spd, y: Math.sin(a) * spd },
-        radius: 4 + this.visualRand() * 4,
-        color: '#e6dccb',
-        alpha: 0.75,
-        timer: 0,
-        duration: 0.4 + this.visualRand() * 0.25,
-      });
-    }
-    this.spawnBurstParticles(center, '#c8955a', 16, 260, p.z + 14);
-    this.spawnBurstParticles(center, '#8a5a2b', 8, 200, p.z + 14);
-    this.sounds.onRampageSlam?.(this.soundAt(center, p), hit);
   }
 
   // ---------------------------------------------------------------------------
@@ -10248,8 +8993,7 @@ export class GameEngine {
     });
 
     // Sweat drops flying off a startled cat
-    this.spawnBurstParticles(p.pos, '#bfe9ff', 6, 140, p.z + 34);
-    this.sounds.onScarePee?.(this.soundAt(p.pos, p), isCast);
+    this.emit({ type: 'scare-pee', player: p, isCast });
   }
 
   private updatePeePuddleTimers(dt: number): void {
@@ -10297,9 +9041,7 @@ export class GameEngine {
         p.hurtFlashTimer = Math.max(p.hurtFlashTimer, 0.07);
         this.stopHealing(p, true);
         this.interruptRevive(p, true);
-        this.spawnBurstParticles(p.pos, '#f3d34a', 5, 110, p.z + 3);
-        this.spawnBurstParticles(p.pos, '#fff2a6', 3, 80, p.z + 3);
-        this.sounds.onPeeSquelch?.(this.soundAt(p.pos, p));
+        this.emit({ type: 'pee-squelch', player: p });
       }
     }
     // Pee puddles also damage enemy Shadow Clones standing in them
@@ -10349,9 +9091,7 @@ export class GameEngine {
       this.endSkill(target);
     } else if (target.skillActive === 'roomba-ride' && cause === 'balloon' && target.hp > 0) {
       target.roombaZapCount += 1;
-      this.sounds.onRoombaEnd?.(this.soundAt(target.pos, target), true);
-      this.spawnBurstParticles(target.pos, '#38f2d8', 14, 240, target.z + 10);
-      this.spawnBurstParticles(target.pos, '#fde047', 10, 220, target.z + 14);
+      this.emit({ type: 'roomba-end', player: target, zapped: true });
       this.endSkill(target, true);
     }
     // A cat mid-skill is planted: it still takes damage but can't be knocked around
@@ -10373,17 +9113,7 @@ export class GameEngine {
     }
     if (target.shieldTimer > 0 && damage > 0) {
       target.shieldBlockTimer = 0.28;
-      this.shieldBlockEvents.push({
-        id: this.nextEntityId++,
-        playerId: target.id,
-        pos: { x: target.pos.x, y: target.pos.y },
-        z: target.z,
-        timer: 0,
-        duration: 0.45,
-      });
-      this.sounds.onShieldBlock?.(this.soundAt(target.pos, target));
-      this.spawnBurstParticles(target.pos, '#7ce8ff', 10, 210, target.z + 18);
-      this.spawnBurstParticles(target.pos, '#fff3b0', 6, 170, target.z + 18);
+      this.emit({ type: 'shield-block', target });
     }
 
     const hpBefore = target.hp;
@@ -10417,14 +9147,13 @@ export class GameEngine {
     target.vel.y += knockbackY;
     target.knockbackVel.x += knockbackX;
     target.knockbackVel.y += knockbackY;
-    this.sounds.onHitPlayer?.(
-      this.soundAt(target.pos, target),
+    this.emit({
+      type: 'hit-player',
+      target,
       cause,
-      target.hp / Math.max(1, target.maxHp)
-    );
-    // Keep the same burst count (and replay RNG sequence), but let fur dominate melee hits.
-    if (contact) this.spawnBurstParticles(target.pos, '#fff4dc', 14, 230, target.z + 10, 0.18);
-    else this.spawnBurstParticles(target.pos, target.color, 14, 230, target.z);
+      hpFrac: target.hp / Math.max(1, target.maxHp),
+      hasContact: Boolean(contact),
+    });
   }
 
   private findNearestLivingEnemy(source: PlayerState, fromPos: Vec2 = source.pos): PlayerState | null {
@@ -10535,9 +9264,7 @@ export class GameEngine {
               opp.knockbackVel.y += dirY * kb;
             }
             const mid = { x: (rider.pos.x + opp.pos.x) * 0.5, y: (rider.pos.y + opp.pos.y) * 0.5 };
-            this.sounds.onRoombaBump?.(this.soundAt(mid, rider), true);
-            this.spawnBurstParticles(mid, '#38f2d8', 9, 220, rider.z + 10);
-            this.spawnBurstParticles(mid, '#ffbe0b', 7, 190, rider.z + 12);
+            this.emit({ type: 'roomba-bump', pos: mid, z: rider.z, rider, hitCat: true });
           };
           tryRoombaBump(p0, p1, nx, ny);
           tryRoombaBump(p1, p0, -nx, -ny);
@@ -10638,7 +9365,7 @@ export class GameEngine {
       dart.z = surfZ;
       dart.vz = 0;
       dart.pickupDelay = 0.16;
-      this.sounds.onSpringFlop?.(this.soundAt(dart.pos));
+      this.emit({ type: 'spring-flop', pos: dart.pos });
     }
   }
 
@@ -10697,18 +9424,7 @@ export class GameEngine {
     const r = MEGA_SHOT_BLAST_RADIUS;
     const blastPos = { x: dart.pos.x, y: dart.pos.y };
 
-    this.explosions.push({
-      pos: blastPos,
-      z: dart.z,
-      radius: r,
-      timer: 0,
-      duration: 0.42,
-      kind: 'mega',
-    });
-    this.sounds.onMegaBlast?.(this.soundAt(blastPos, owner));
-    this.spawnBurstParticles(blastPos, '#ff6b35', 22, 310, dart.z);
-    this.spawnBurstParticles(blastPos, '#ffd166', 18, 260, dart.z + 4);
-    this.spawnBurstParticles(blastPos, '#fff3c4', 10, 200, dart.z + 6);
+    this.emit({ type: 'mega-blast', pos: blastPos, z: dart.z, radius: r, owner });
     if (dart.waterParkJet) {
       const z = this.arena.waterpark ? getWaterElevation(this.arena, blastPos, this.whirlpoolState) : 0;
       this.waterPark.spawnWaterSplash(blastPos, 54, 'jet-hit', z);
@@ -10829,7 +9545,7 @@ export class GameEngine {
           if (dart.z <= surfZ) {
             dart.z = surfZ;
             dart.vz = 0;
-            this.sounds.onSpringFlop?.(this.soundAt(dart.pos));
+            this.emit({ type: 'spring-flop', pos: dart.pos });
           }
         } else {
           dart.z = surfZ;
@@ -10854,8 +9570,7 @@ export class GameEngine {
             picker.springs = Math.min(SPRING_MAX_CARRY, picker.springs + 1);
             picker.emptySpringFlashTimer = 0;
             dart.alive = false;
-            this.sounds.onSpringPickup?.(this.soundAt(dart.pos, picker));
-            this.spawnBurstParticles(dart.pos, picker.accentColor, 7, 130, dart.z + 10);
+            this.emit({ type: 'spring-pickup', pos: dart.pos, z: dart.z, picker });
           }
         }
         continue;
@@ -10915,13 +9630,13 @@ export class GameEngine {
             this.detonateMegaShot(dart);
           } else {
             this.dropSpringToFloor(dart);
-            if (dart.snowball) {
-              this.spawnBurstParticles(dart.pos, '#ffffff', 9, 110, dart.z);
-              this.spawnBurstParticles(dart.pos, '#bae6fd', 4, 85, dart.z);
-              this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
-            } else {
-              this.spawnBurstParticles(dart.pos, dart.color, 4, 60, dart.z);
-            }
+            this.emit({
+              type: 'spring-end-range',
+              pos: dart.pos,
+              z: dart.z,
+              color: dart.color,
+              snowball: Boolean(dart.snowball),
+            });
           }
           break;
         }
@@ -10966,7 +9681,14 @@ export class GameEngine {
           if (dart.megaShot) {
             this.detonateMegaShot(dart);
           } else {
-            this.spawnBurstParticles(dart.pos,dart.color,12,130,dart.z);
+            this.emit({
+              type: 'water-jet-burst',
+              pos: dart.pos,
+              z: dart.z,
+              color: dart.color,
+              powerShot: Boolean(dart.powerShot),
+              hitCat: false,
+            });
           }
           break;
         }
@@ -11026,9 +9748,7 @@ export class GameEngine {
             if (sdist <= BACKYARD.sprinkler.turretRadius + dart.radius + BACKYARD.sprinkler.springHitPad) {
               const outcome = triggerSprinklerHit(this.arena, sp, dart.ownerId, dart.vel.x, dart.vel.y, () => this.rand());
               if (outcome) {
-                this.sounds.onSprinklerHit?.(this.soundAt(sp.pos), outcome);
-                this.spawnBurstParticles(sp.pos, '#ffe66d', 10, 185, 18);
-                this.spawnBurstParticles(sp.pos, '#6ef7ff', 12, 210, 18);
+                this.emit({ type: 'sprinkler-hit', pos: sp.pos, outcome, fromDart: true });
               }
               const backAng = Math.atan2(dart.pos.y - sp.pos.y, dart.pos.x - sp.pos.x);
               this.dropSpringToFloor(dart, backAng, 130);
@@ -11075,19 +9795,12 @@ export class GameEngine {
             dart.hasBounced = true;
             dart.sinceBounce = 0;
             dart.targetZ = SPRING_CRUISE_HEIGHT;
-            this.sounds.onSpringBounce?.(this.soundAt(dart.pos));
-            this.spawnBurstParticles(dart.pos, '#fff4c2', 5, 90, dart.z);
+            this.emit({ type: 'spring-bounce', pos: dart.pos, z: dart.z, burst: true });
           } else {
             dart.pos.x = prevX;
             dart.pos.y = prevY;
             this.dropSpringToFloor(dart);
-            if (dart.snowball) {
-              this.spawnBurstParticles(dart.pos, '#ffffff', 12, 145, dart.z);
-              this.spawnBurstParticles(dart.pos, '#bae6fd', 6, 115, dart.z);
-              this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
-            } else {
-              this.spawnBurstParticles(dart.pos, '#f8f9fa', 5, 90, dart.z);
-            }
+            this.emit({ type: 'spring-wall-stop', pos: dart.pos, z: dart.z, snowball: Boolean(dart.snowball) });
           }
           break;
         }
@@ -11117,14 +9830,26 @@ export class GameEngine {
                 : 210) * (dart.megaShot ? MEGA_SHOT_KNOCKBACK_MULT : 1);
           if (victim.bath) {
             soakBath(victim, dart.powerShot || dart.megaShot ? BATH.power.wet : 1, dart.ownerId);
-            this.spawnBurstParticles(dart.pos, dart.color, dart.powerShot ? 32 : 18, dart.powerShot ? 295 : 210, dart.z);
-            if (dart.powerShot) this.spawnBurstParticles(dart.pos, '#ddffff', 12, 205, dart.z);
+            this.emit({
+              type: 'water-jet-burst',
+              pos: dart.pos,
+              z: dart.z,
+              color: dart.color,
+              powerShot: Boolean(dart.powerShot),
+              hitCat: true,
+            });
           } else if (dart.snowball) {
-            this.spawnBurstParticles(dart.pos, '#ffffff', 16, 215, dart.z);
-            this.spawnBurstParticles(dart.pos, '#bae6fd', 8, 165, dart.z);
-            this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
+            this.emit({ type: 'snowball-splat', pos: dart.pos, z: dart.z, size: 'hit' });
           } else if (dart.waterParkJet && victim.waterpark) {
-            this.spawnBurstParticles(dart.pos, '#38d9ff', dart.powerShot ? 24 : 14, 210, dart.z);
+            this.emit({
+              type: 'water-jet-burst',
+              pos: dart.pos,
+              z: dart.z,
+              color: dart.color,
+              powerShot: Boolean(dart.powerShot),
+              hitCat: true,
+              waterPark: true,
+            });
           }
           this.damagePlayer(
             victim,
@@ -11203,8 +9928,7 @@ export class GameEngine {
             const bounceAng = dart.angle + Math.PI + (this.rand() - 0.5) * 0.9;
             this.dropSpringToFloor(dart, bounceAng, 135);
             if (dart.snowball) {
-              this.spawnBurstParticles(dart.pos, '#ffffff', 11, 145, dart.z);
-              this.sounds.onSnowballSplat?.(this.soundAt(dart.pos));
+              this.emit({ type: 'snowball-splat', pos: dart.pos, z: dart.z, size: 'box' });
             }
             this.breakBox(hitBox, this.players[dart.ownerId]);
           }
@@ -11418,8 +10142,7 @@ export class GameEngine {
         alive: true,
       };
       this.darts.push(spring);
-      this.spawnBurstParticles(candidate, '#ffe89a', 7, 110, deck.surfaceHeight + 12);
-      this.sounds.onSpringFlop?.(this.soundAt(candidate));
+      this.emit({ type: 'spring-flop', pos: candidate, z: deck.surfaceHeight + 12, spawnSparkle: true });
       return spring;
     }
     return null;
@@ -11476,8 +10199,7 @@ export class GameEngine {
         alive: true,
       };
       this.darts.push(spring);
-      this.spawnBurstParticles(candidate, '#ffe89a', 7, 110, 12);
-      this.sounds.onSpringFlop?.(this.soundAt(candidate));
+      this.emit({ type: 'spring-flop', pos: candidate, z: 12, spawnSparkle: true });
       return spring;
     }
     return null;
@@ -11500,7 +10222,7 @@ export class GameEngine {
         this.bombSpawnTimer = spawnInterval;
         if (this.bombs.length < maxAllowed) {
           const spawned = this.trySpawnBomb();
-          if (spawned) this.sounds.onBombSpawn?.(this.soundAt(spawned.pos));
+          if (spawned) this.emit({ type: 'bomb-spawn', pos: spawned.pos });
         }
       }
     }
@@ -11542,17 +10264,7 @@ export class GameEngine {
     if (!bomb) return;
 
     const blastRadius = this.config.bombBlastRadius;
-    this.explosions.push({
-      pos: { x: bomb.pos.x, y: bomb.pos.y },
-      radius: blastRadius,
-      timer: 0,
-      duration: 0.34,
-    });
-
-    this.sounds.onBombExplode?.(this.soundAt(bomb.pos));
-    // Water droplets flying everywhere
-    this.spawnBurstParticles(bomb.pos, '#8fd8ff', 22, 300);
-    this.spawnBurstParticles(bomb.pos, '#ffffff', 14, 200);
+    this.emit({ type: 'bomb-explode', pos: bomb.pos, radius: blastRadius });
 
     if (this.arena.waterpark) {
       this.waterPark.detonateMine(bomb, blastRadius);
@@ -11714,7 +10426,7 @@ export class GameEngine {
     const count = initial ? limit : Math.min(refill, limit - this.treats.length);
     for (let i = 0; i < count; i++) {
       const treat = this.trySpawnTreat();
-      if (treat && !initial) this.sounds.onTreatSpawn?.(this.soundAt(treat.pos));
+      if (treat && !initial) this.emit({ type: 'treat-spawn', pos: treat.pos });
     }
   }
 
@@ -11749,8 +10461,7 @@ export class GameEngine {
 
       // Trigger the kibble-clatter sound & sparkle right as the chute opens and pellets begin falling
       if (prevElapsed < FEEDER_POUR_START && nextElapsed >= FEEDER_POUR_START) {
-        this.sounds.onFeederDispense?.(this.soundAt(f.bowlPos));
-        this.spawnBurstParticles(f.bowlPos, '#ffe66d', 8, 120, 14);
+        this.emit({ type: 'feeder-dispense', pos: f.bowlPos });
       }
 
       // Pour food continuously during the active cascade window [FEEDER_POUR_START .. FEEDER_POUR_END]
@@ -11767,22 +10478,7 @@ export class GameEngine {
         this.feederPourParticleTimer -= dt;
         if (this.feederPourParticleTimer <= 0) {
           this.feederPourParticleTimer = 0.09;
-          this.particles.push({
-            pos: {
-              x: f.bowlPos.x + (this.visualRand() - 0.5) * 18,
-              y: f.bowlPos.y + (this.visualRand() - 0.5) * 18,
-            },
-            z: 10 + this.visualRand() * 8,
-            vel: {
-              x: (this.visualRand() - 0.5) * 62,
-              y: (this.visualRand() - 0.5) * 62,
-            },
-            radius: 2.2 + this.visualRand() * 1.4,
-            color: this.visualRand() < 0.55 ? '#ffe082' : '#d69745',
-            alpha: 0.9,
-            timer: 0,
-            duration: 0.28 + this.visualRand() * 0.14,
-          });
+          this.emit({ type: 'feeder-pour-particle', pos: f.bowlPos });
         }
       }
 
@@ -12198,31 +10894,13 @@ export class GameEngine {
     if (idx === -1) return;
     this.boxes.splice(idx, 1);
 
-    const tier = box.rewardTier ?? 1;
+    const tier = (box.rewardTier ?? 1) as 1 | 2 | 3;
     const zPos =
       box.z !== undefined
         ? box.z + 12
         : this.arena.waterpark
           ? getWaterElevation(this.arena, box.pos, this.whirlpoolState) + 12
           : 12;
-
-    this.sounds.onBoxBreak?.(this.soundAt(box.pos, attacker));
-    if (tier === 3) {
-      // Jackpot Golden Abyss Blind Box celebration burst!
-      this.spawnBurstParticles(box.pos, '#ffe066', 24, 290, zPos + 4);
-      this.spawnBurstParticles(box.pos, '#ffffff', 18, 240, zPos + 6);
-      this.spawnBurstParticles(box.pos, '#38e8ff', 14, 210, zPos + 2);
-      this.sounds.onWaterReady?.(this.soundAt(box.pos, attacker));
-    } else if (tier === 2) {
-      // Rare Amethyst Mid-Funnel Blind Box burst!
-      this.spawnBurstParticles(box.pos, '#c77dff', 18, 250, zPos + 4);
-      this.spawnBurstParticles(box.pos, '#67e8f9', 14, 210, zPos + 2);
-      this.spawnBurstParticles(box.pos, '#ffd166', 10, 180, zPos + 2);
-    } else {
-      this.spawnBurstParticles(box.pos, '#d4a373', 14, 210, zPos);
-      this.spawnBurstParticles(box.pos, '#ffd166', 10, 180, zPos + 2);
-      this.spawnBurstParticles(box.pos, '#c77dff', 8, 160, zPos + 2);
-    }
 
     if (attacker && attacker.hp > 0) this.addSkillMeter(attacker, BREAK_SKILL_GAIN);
 
@@ -12233,17 +10911,7 @@ export class GameEngine {
       grantedBuff = this.tryGrantPropBuff(attacker);
     }
 
-    this.propBreakEvents.push({
-      id: this.nextEntityId++,
-      kind: 'box',
-      pos: { x: box.pos.x, y: box.pos.y },
-      z: zPos + 2,
-      droppedTome: grantedBuff !== null,
-      grantedBuff,
-      playerId: attacker?.id,
-      timer: 0,
-      duration: tier >= 2 ? 0.72 : 0.55,
-    });
+    this.emit({ type: 'box-break', pos: box.pos, z: zPos, tier, attacker, grantedBuff });
   }
 
   // ---------------------------------------------------------------------------
@@ -12335,7 +11003,7 @@ export class GameEngine {
           prop.vel.x += edgeInfo.dir.x * 145;
           prop.vel.y += edgeInfo.dir.y * 145;
           prop.vz = Math.max(prop.vz, 75);
-          this.spawnBurstParticles(prop.pos, '#ffe66d', 4, 80, prop.z + 6);
+          this.emit({ type: 'prop-edge-nudge', pos: prop.pos, z: prop.z });
         }
 
         // Check if prop crossed an OPEN drop edge -> launch into tumble fall to floor!
@@ -12583,8 +11251,7 @@ export class GameEngine {
     prop.swatCount += 1;
     prop.lastSwattedBy = attacker.id;
 
-    this.sounds.onPropPush?.(this.soundAt(prop.pos, attacker), prop.kind);
-    this.spawnBurstParticles(prop.pos, '#fff3b0', 7, 130, prop.z + 8);
+    this.emit({ type: 'prop-push', pos: prop.pos, z: prop.z, attacker, kind: prop.kind });
   }
 
   private shatterPushableProp(prop: PushablePropEntity): void {
@@ -12595,34 +11262,11 @@ export class GameEngine {
     // Ensure final floor shatter position is clear of any obstacles so a dropped tome is easily reachable
     const safePos = this.findSafeFloorPosNear(prop.pos, TOME_RADIUS + 8);
 
-    this.sounds.onPropBreak?.(this.soundAt(safePos), prop.kind);
-    if (prop.kind === 'water-cup') {
-      this.spawnBurstParticles(safePos, '#8fd8ff', 18, 240, 6);
-      this.spawnBurstParticles(safePos, '#e0f7ff', 12, 190, 8);
-    } else if (prop.kind === 'remote') {
-      this.spawnBurstParticles(safePos, '#353b45', 14, 220, 6);
-      this.spawnBurstParticles(safePos, '#ff5964', 7, 180, 8);
-      this.spawnBurstParticles(safePos, '#ffd166', 6, 170, 8);
-    } else {
-      this.spawnBurstParticles(safePos, '#fff3e2', 14, 220, 6);
-      this.spawnBurstParticles(safePos, '#7a4b2a', 10, 180, 8);
-    }
-
     const pusher = prop.lastSwattedBy !== null ? this.players[prop.lastSwattedBy] : undefined;
     if (pusher && pusher.hp > 0) this.addSkillMeter(pusher, BREAK_SKILL_GAIN);
     const grantedBuff = this.tryGrantPropBuff(pusher);
 
-    this.propBreakEvents.push({
-      id: this.nextEntityId++,
-      kind: prop.kind,
-      pos: { x: safePos.x, y: safePos.y },
-      z: 6,
-      droppedTome: grantedBuff !== null,
-      grantedBuff,
-      playerId: pusher?.id,
-      timer: 0,
-      duration: 0.55,
-    });
+    this.emit({ type: 'prop-break', pos: safePos, kind: prop.kind, pusherId: pusher?.id, grantedBuff });
   }
 
   /** Pushes a floor position cleanly out of any arena obstacles so pickups are always reachable. */
@@ -12663,9 +11307,7 @@ export class GameEngine {
       spawnAnimTimer: 0.36,
     };
     this.tomes.push(tome);
-    this.sounds.onTomeSpawn?.(this.soundAt(pos));
-    this.spawnBurstParticles(pos, '#c77dff', 14, 195, groundZ + 14);
-    this.spawnBurstParticles(pos, '#ffd166', 10, 165, groundZ + 14);
+    this.emit({ type: 'tome-spawn', pos, groundZ });
     return tome;
   }
 
@@ -12717,107 +11359,6 @@ export class GameEngine {
     if (pickedIds.size > 0) {
       this.tomes = this.tomes.filter((t) => !pickedIds.has(t.id));
     }
-  }
-
-  private spawnBurstParticles(
-    origin: Vec2,
-    color: string,
-    count: number,
-    maxSpeed: number,
-    z = 0,
-    radiusScale = 1
-  ): void {
-    for (let i = 0; i < count; i++) {
-      const ang = this.visualRand() * Math.PI * 2;
-      const spd = (0.25 + this.visualRand() * 0.75) * maxSpeed;
-      this.particles.push({
-        pos: { x: origin.x, y: origin.y },
-        z,
-        vel: { x: Math.cos(ang) * spd, y: Math.sin(ang) * spd },
-        radius: (3 + this.visualRand() * 4) * radiusScale,
-        color,
-        alpha: 0.9,
-        timer: 0,
-        duration: 0.22 + this.visualRand() * 0.22,
-      });
-    }
-  }
-
-  private updateVisualEffects(dt: number): void {
-    if (this.meleeImpacts.length) {
-      this.meleeImpacts = this.meleeImpacts.filter((hit) => this.simTime - hit.time < 0.25);
-    }
-    for (const w of this.hissWaves) w.timer += dt;
-    this.hissWaves = this.hissWaves.filter((w) => w.timer < w.duration);
-    for (const w of this.slamWaves) w.timer += dt;
-    this.slamWaves = this.slamWaves.filter((w) => w.timer < w.duration);
-    for (const w of this.yowlWaves) w.timer += dt;
-    this.yowlWaves = this.yowlWaves.filter((w) => w.timer < w.duration);
-    for (const pf of this.shadowPoofs) pf.timer += dt;
-    this.shadowPoofs = this.shadowPoofs.filter((pf) => pf.timer < pf.duration);
-
-    for (const s of this.slashes) {
-      s.timer += dt;
-      // Follow attacker slightly during active swing (supports both real players & Shadow Clones)
-      if (s.cloneId !== undefined) {
-        const cl = this.shadowClones.find((c) => c.id === s.cloneId);
-        if (cl) {
-          s.pos.x = cl.state.pos.x;
-          s.pos.y = cl.state.pos.y;
-          s.z = cl.state.z;
-        }
-      } else {
-        const owner = this.players[s.ownerId];
-        s.pos.x = owner.pos.x;
-        s.pos.y = owner.pos.y;
-        s.z = owner.z;
-      }
-    }
-    this.slashes = this.slashes.filter((s) => s.timer < s.duration);
-
-    for (const ex of this.explosions) {
-      ex.timer += dt;
-    }
-    this.explosions = this.explosions.filter((ex) => ex.timer < ex.duration);
-
-    for (const cl of this.clashes) {
-      cl.timer += dt;
-    }
-    this.clashes = this.clashes.filter((cl) => cl.timer < cl.duration);
-
-    for (const ev of this.buffPickupEvents) {
-      ev.timer += dt;
-    }
-    this.buffPickupEvents = this.buffPickupEvents.filter((ev) => ev.timer < ev.duration);
-
-    for (const ev of this.propBreakEvents) {
-      ev.timer += dt;
-    }
-    this.propBreakEvents = this.propBreakEvents.filter((ev) => ev.timer < ev.duration);
-
-    for (const ev of this.shieldBlockEvents) {
-      ev.timer += dt;
-    }
-    this.shieldBlockEvents = this.shieldBlockEvents.filter((ev) => ev.timer < ev.duration);
-
-    for (const ev of this.foodNoticeEvents) {
-      ev.timer += dt;
-    }
-    this.foodNoticeEvents = this.foodNoticeEvents.filter((ev) => ev.timer < ev.duration);
-
-    for (const pt of this.particles) {
-      pt.timer += dt;
-      pt.pos.x += pt.vel.x * dt;
-      pt.pos.y += pt.vel.y * dt;
-      pt.vel.x *= 0.92;
-      pt.vel.y *= 0.92;
-    }
-    this.particles = this.particles.filter((pt) => pt.timer < pt.duration);
-
-    for (const sp of this.waterSplashes) {
-      sp.timer += dt;
-    }
-    this.waterSplashes = this.waterSplashes.filter((sp) => sp.timer < sp.duration);
   }
 
   /** Returns the aim guide polyline for a seated Water Park Gunner OR Solo Captain. */
