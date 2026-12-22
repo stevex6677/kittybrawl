@@ -206,7 +206,7 @@ async function show(opts, scenarios) {
     const saved = [];
     for (const sc of out) for (const g of sc.games) if (g.replay) saved.push(saveReplayFile(g.replay).filename);
     if (scenarios.some((sc) => sc.ref)) console.warn('! Replays are only saved for working-tree scenarios (the viewer runs the current game).');
-    console.log(`\nSaved ${saved.length} replays to tournament/replays/ (watch: npm run dev -> /?replay=<file>)`);
+    console.log(`\nSaved ${saved.length} replays to tournament/replays/ (watch: npm run dev -> /play?replay=<file>)`);
   }
   for (const sc of out) {
     for (const g of sc.games) {

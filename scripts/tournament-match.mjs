@@ -434,7 +434,7 @@ try {
           replayFile = saved.filename;
           if (!OUT_DIR) {
             console.log(`  Replay saved: tournament/replays/${saved.filename}`);
-            console.log(`  Watch in 3D:  npm run dev  ->  http://localhost:5173/?replay=${encodeURIComponent(saved.filename)}`);
+            console.log(`  Watch in 3D:  npm run dev  ->  http://localhost:5173/play?replay=${encodeURIComponent(saved.filename)}`);
           }
         }
 

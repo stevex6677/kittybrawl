@@ -1,7 +1,7 @@
-/** Required element lookup: fails loudly at startup if index.html and the UI code drift apart. */
+/** Required element lookup: fails loudly at startup if play.html and the UI code drift apart. */
 export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const el = document.getElementById(id);
-  if (!el) throw new Error(`UI element #${id} is missing from index.html`);
+  if (!el) throw new Error(`UI element #${id} is missing from play.html`);
   return el as T;
 }
 
