@@ -7,6 +7,7 @@ import { GestureController, PracticeSandbox } from '../input/gesture';
 import { HardwareNoticeEvent, InputManager } from '../input/inputManager';
 import { Render3DController } from '../render3d/controller';
 import { onExternalSettingsFileChange } from '../settingsStore';
+import { PlayerControlFrame } from '../types';
 import { AutosavePill } from './autosavePill';
 import { ControllersPanel } from './controllersPanel';
 import { FrontEnd } from './frontEnd';
@@ -84,6 +85,7 @@ export class GameUI {
         this.controllersPanel?.cancelCapture();
       },
       onQuitToMainMenu: () => this.frontEnd.quitToMainMenu(),
+      getTutorial: () => this.frontEnd.tutorial,
     });
     this.gestureLab = new GestureLab(engine, input, gesture, sandbox, settings, autosave, {
       isMenuOpen: () => this.menu.isOpen(),
@@ -181,6 +183,11 @@ export class GameUI {
   /** True when the in-page 3v3 AI Replay Mode is active. */
   isReplayModeActive(): boolean {
     return this.replayPanel.isActive();
+  }
+
+  /** Until its last lesson the tutorial moves the sparring cat instead of the AI. */
+  steerTutorialPartner(frames: PlayerControlFrame[]): void {
+    this.frontEnd.tutorial.steerPartner(frames);
   }
 
   /** Advances replay playback by `dt` seconds. */

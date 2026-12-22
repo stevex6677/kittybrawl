@@ -32,11 +32,13 @@ import { PauseMenu, saveBreeds } from './pauseMenu';
 import { catSpot, catTag, paintArch, shapeLineup } from './catShelf';
 import { el } from './dom';
 import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
+import { Tutorial } from './tutorial';
 
 /**
  * Front end: boot / loading → title ("press any button") → main menu → fighter select →
  * choose teams → stage select → VS splash → match → match results. The pause menu is reused
- * (in a reduced "front-end" mode) for Options and How to Play.
+ * (in a reduced "front-end" mode) for Options and Controls. How to Play runs the hands-on
+ * `Tutorial` in the arena and ends on its own screen.
  *
  * The game has a single mode: Red vs Blue team brawl.
  *   1. Fighter select — humans only (no AI yet): join, pick a cat, lock in.
@@ -46,7 +48,19 @@ import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './pl
  *   3. Stage select → VS → match (Red spawns left, Blue right, no friendly fire).
  */
 
-type Screen = 'boot' | 'title' | 'main' | 'select' | 'teams' | 'stage' | 'vs' | 'results' | 'none';
+type Screen =
+  | 'boot'
+  | 'title'
+  | 'main'
+  | 'select'
+  | 'teams'
+  | 'stage'
+  | 'vs'
+  | 'results'
+  | 'lessons-done'
+  | 'none';
+/** Screens driven by the shared focus navigator. */
+const NAV_SCREENS: readonly Screen[] = ['main', 'stage', 'results', 'lessons-done'];
 type MatchMode = 'random-ft5' | 'specific-single';
 type StageStep = 'mode' | 'random-size' | 'specific-map' | 'specific-size';
 
@@ -173,6 +187,7 @@ export class FrontEnd {
   private readonly screens = new Map<Screen, HTMLElement>();
   private screen: Screen = 'boot';
   private readonly nav: MenuNavigator;
+  public readonly tutorial: Tutorial;
   private hintMode: HintMode = { kind: 'keyboard' };
 
   private cpuDifficulty: AiDifficulty;
@@ -211,7 +226,7 @@ export class FrontEnd {
       getScope: () =>
         this.deps.menu.isOpen() ||
         this.deps.isPhoneModalOpen() ||
-        !['main', 'stage', 'results'].includes(this.screen)
+        !NAV_SCREENS.includes(this.screen)
           ? null
           : (this.screens.get(this.screen) ?? null),
       getHomeTarget: () => null,
@@ -225,6 +240,8 @@ export class FrontEnd {
       },
     });
 
+    this.tutorial = new Tutorial({ ...deps, onFinished: (won) => this.showLessonsDone(won) });
+
     this.screens.set('boot', this.root.querySelector<HTMLElement>('.fe-boot')!);
     this.buildTitle();
     this.buildMain();
@@ -233,6 +250,7 @@ export class FrontEnd {
     this.buildStage();
     this.buildVs();
     this.buildResults();
+    this.buildLessonsDone();
 
     this.soundPill = el('button', 'fe-sound-pill hidden', '🔈 Click or press a key to turn on sound');
     this.soundPill.type = 'button';
@@ -267,7 +285,7 @@ export class FrontEnd {
 
   /** True when nothing of the 3D scene is visible, so rendering can be skipped. */
   isOpaque(): boolean {
-    return ['boot', 'title', 'main', 'select', 'teams', 'stage', 'results'].includes(this.screen);
+    return ['boot', 'title', 'main', 'select', 'teams', 'stage', 'results', 'lessons-done'].includes(this.screen);
   }
 
   /** Target wins for the current match (5 in Random Map, 1 in Specific Map). */
@@ -277,7 +295,7 @@ export class FrontEnd {
 
   /** The match is decided: the KO screen must not start another round. */
   blocksRoundConfirm(): boolean {
-    return this.screen === 'results' || this.resultsAt > 0;
+    return this.screen === 'results' || this.resultsAt > 0 || this.tutorial.isActive();
   }
 
   /** Controller + / Start while a front-end screen is showing. */
@@ -301,6 +319,7 @@ export class FrontEnd {
         this.showScreen('select');
         break;
       case 'results':
+      case 'lessons-done':
         this.quitToMainMenu();
         break;
       case 'stage':
@@ -329,6 +348,7 @@ export class FrontEnd {
     this.deps.testPanel.setInArena(false);
     const { engine, input, menu, audio } = this.deps;
     if (menu.isOpen()) menu.close();
+    this.tutorial.stop();
     audio.setResultsMusic(false);
     this.resultsAt = 0;
     document.body.classList.remove('fe-match-point');
@@ -383,6 +403,11 @@ export class FrontEnd {
     );
 
     if (this.deps.replayPanel.isActive()) return;
+    if (this.tutorial.isActive()) {
+      engine.roundsToWin = 1; // the last lesson ends like a match
+      this.tutorial.update(now);
+      return;
+    }
     if (this.screen === 'none') {
       const testEnabled = this.deps.testPanel.isEnabled();
       const testPreview = this.deps.testPanel.isMatchFinishPreviewActive();
@@ -409,7 +434,7 @@ export class FrontEnd {
     } else if (this.screen === 'boot') {
       if (now >= this.tipTimer) this.rotateTip(now);
     }
-    if (['main', 'stage', 'results'].includes(this.screen)) this.nav.update(now);
+    if (NAV_SCREENS.includes(this.screen)) this.nav.update(now);
   }
 
   // ---------------------------------------------------------------------------
@@ -418,7 +443,7 @@ export class FrontEnd {
 
   private showScreen(next: Screen): void {
     const prev = this.screen;
-    if (prev === 'results' && next !== 'results') {
+    if ((prev === 'results' || prev === 'lessons-done') && next !== prev) {
       this.deps.audio.setResultsMusic(false);
     }
     const focused = this.nav.getFocused();
@@ -436,8 +461,7 @@ export class FrontEnd {
     this.padRepeat.clear();
     this.keyQueue = [];
 
-    const navScreens: Screen[] = ['main', 'stage', 'results'];
-    this.nav.setActive(navScreens.includes(next));
+    this.nav.setActive(NAV_SCREENS.includes(next));
     if (next === 'main') {
       this.syncingSlots = true;
       try {
@@ -473,6 +497,8 @@ export class FrontEnd {
       this.titleReadyAt = performance.now() + 350;
     } else if (next === 'results') {
       this.nav.focusFirstIn(this.screens.get('results')!);
+    } else if (next === 'lessons-done') {
+      this.nav.focusFirstIn(this.screens.get('lessons-done')!);
     }
     this.renderHints();
   }
@@ -672,6 +698,9 @@ export class FrontEnd {
       this.showScreen('select')
     ).dataset.navDefault = '';
 
+    item('main-tutorial', 'How to Play', 'Learn the moves and win your first fight', () =>
+      this.startTutorial()
+    );
     item('main-options', 'Options', 'Audio, graphics and gameplay', () =>
       this.openMenuPanel('options')
     );
@@ -2477,6 +2506,77 @@ export class FrontEnd {
     this.deps.input.inputBlocked = false;
     this.resultsAt = 0;
     this.showScreen('none');
+  }
+
+  // ---------------------------------------------------------------------------
+  // How to Play
+  // ---------------------------------------------------------------------------
+
+  private startTutorial(): void {
+    const { engine, input, testPanel } = this.deps;
+    testPanel.setInArena(false);
+    this.resultsAt = 0;
+    this.tutorial.start();
+    engine.paused = false;
+    input.inputBlocked = false;
+    this.showScreen('none');
+  }
+
+  private buildLessonsDone(): void {
+    const s = el('section', 'fe-screen fe-wall fe-results fe-lessons-done');
+    s.innerHTML = `
+      <header>
+        <p class="fe-results-kicker">How to Play</p>
+        <h2 class="fe-results-title"></h2>
+      </header>
+      <div class="fe-lessons-body">
+        <div class="fe-lineup"></div>
+        <div class="fe-lessons-notes">
+          <h3>Handy in a real match</h3>
+          <ul>
+            <li><b>Healing Pack</b> Hold Paw away from food to groom your health back.</li>
+            <li><b>Teammate down?</b> Stand beside them to lick them awake.</li>
+            <li><b>Your cat</b> Each one has its own strengths and skill.</li>
+            <li><b>The room</b> Every map has its own toys and hazards. Explore!</li>
+          </ul>
+        </div>
+      </div>
+      <footer class="fe-wall-foot">
+        <div class="fe-hints" data-auto></div>
+        <div class="fe-results-actions"></div>
+      </footer>`;
+    const actions = s.querySelector<HTMLElement>('.fe-results-actions')!;
+    const add = (id: string, label: string, primary: boolean, fn: () => void) => {
+      const b = el('button', primary ? 'fe-go ready' : 'fe-wall-btn', label);
+      b.type = 'button';
+      b.dataset.navId = id;
+      b.addEventListener('click', fn);
+      actions.appendChild(b);
+    };
+    add('lessons-play', '<b>Play</b>', true, () => this.showScreen('select'));
+    add('lessons-again', 'Practice again', false, () => this.startTutorial());
+    add('lessons-menu', 'Main menu', false, () => this.quitToMainMenu());
+    this.root.appendChild(s);
+    this.screens.set('lessons-done', s);
+  }
+
+  private showLessonsDone(won: boolean): void {
+    const { engine, input, audio } = this.deps;
+    const student = engine.players[0];
+    const spot = catSpot(student.breed, student.color, [catTag('P1', student.color, true)]);
+    spot.firstElementChild!.classList.add('picked', 'ready');
+    const s = this.screens.get('lessons-done')!;
+    s.querySelector('.fe-results-title')!.textContent = won ? 'You did it!' : 'Ready to play!';
+    const lineup = s.querySelector<HTMLElement>('.fe-lineup')!;
+    lineup.replaceChildren(spot);
+    shapeLineup(lineup, 1, 1);
+
+    this.tutorial.stop();
+    engine.paused = true;
+    engine.resetRound(true);
+    input.inputBlocked = true;
+    this.showScreen('lessons-done');
+    audio.setResultsMusic(won);
   }
 
   // ---------------------------------------------------------------------------

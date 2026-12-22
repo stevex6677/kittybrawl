@@ -97,6 +97,7 @@ import {
   skillForBreed,
 } from './skills';
 import {
+  BOX_RADIUS,
   CAT_HEAD_COLLISION_OFFSET,
   CAT_HEAD_COLLISION_RADIUS,
   SPRING_MAX_CARRY,
@@ -148,6 +149,7 @@ import {
   resolvePlayerEating as resolvePlayerEatingCore,
   resolvePlayerHealing as resolvePlayerHealingCore,
   resolvePlayerRevive as resolvePlayerReviveCore,
+  placeTreat as placeTreatCore,
   restockTreats as restockTreatsCore,
   reviveDurationFor as reviveDurationForCore,
   shouldDeferMeleeForHealPack as shouldDeferMeleeForHealPackCore,
@@ -353,6 +355,10 @@ export class GameEngine {
 
   public simTime = 0;
   public paused = false;
+  /** Balloons, boxes, knockable props and springs keep appearing by themselves (off during tutorial lessons). */
+  public autoSpawns = true;
+  /** Read-only tap on gameplay events, used by the tutorial to see what the player just did. */
+  public onEvent: ((ev: CoreEvent) => void) | null = null;
   public winnerId: PlayerId | 'draw' | null = null;
   /**
    * Team Battle: side per player slot (0 = Red, 1 = Blue), or all `null` for free-for-all.
@@ -465,6 +471,7 @@ export class GameEngine {
 
   private emit(ev: CoreEvent): void {
     this.fx.emit(ev);
+    this.onEvent?.(ev);
   }
 
   /**
@@ -1237,6 +1244,35 @@ export class GameEngine {
     this.spawnTomeAt(target, p.groundZ);
   }
 
+  /** Tutorial helper: empties the room of every loose item (furniture and the feeder stay). */
+  public clearLooseItems(): void {
+    this.bombs = [];
+    this.boxes = [];
+    this.treats = [];
+    this.pushableProps = [];
+    this.tomes = [];
+    this.darts = [];
+    this.kitchenItems = [];
+  }
+
+  /** Tutorial helper: puts a sealed treat stick on the floor. */
+  public placeTreat(pos: Vec2): void {
+    placeTreatCore(this.coreCtx, { ...pos });
+    this.emit({ type: 'treat-spawn', pos });
+  }
+
+  /** Tutorial helper: puts a mystery box on the floor. */
+  public placeBox(pos: Vec2): void {
+    this.boxes.push({
+      id: this.nextEntityId++,
+      pos: { ...pos },
+      radius: BOX_RADIUS,
+      angle: 0.2,
+      spawnAnimTimer: 0.3,
+      pulsePhase: 0,
+    });
+  }
+
   /** Food scales with surviving players, including bots but excluding decoys. */
   private extraFoodPlayers(): number {
     return Math.max(0, this.players.filter(p => p.hp > 0).length - 2);
@@ -1654,6 +1690,11 @@ export class GameEngine {
     }
 
     dt = simDt;
+
+    // `resetRound` restarts the timers once spawning is back on
+    if (!this.autoSpawns) {
+      this.bombSpawnTimer = this.boxSpawnTimer = this.propSpawnTimer = this.springSpawnTimer = Infinity;
+    }
 
     // Reset per-frame eater counters on treat sticks & automatic feeder before updating players
     for (const treat of this.treats) {
