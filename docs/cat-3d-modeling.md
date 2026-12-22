@@ -11,7 +11,7 @@ This document records how **Milky** was modeled, rigged, animated, and integrate
 | `references/cats/<slug>/` | **No** (`.gitignore` → `/references/`) | Raw owner photos (`.jpg`, `.heic`, `.png`) |
 | `references/cats/<slug>/preprocessed/` | **No** | Clean cutouts, stylized 2D concepts, and square-padded PNGs uploaded to Tripo |
 | `public/models/<slug>.glb` | **Yes** | Final rigged Meshopt + quantized `.glb` loaded at runtime |
-| `public/models/<slug>-portrait.png` | **Yes** | Retina `350×300` transparent PNG portrait for the **Choose Your Kitty** menu card |
+| `public/models/<slug>-portrait.webp` | **Yes** | Retina `350×300` transparent PNG portrait for the **Choose Your Kitty** menu card |
 | `src/render3d/<slug>Glb.ts` | **Yes** | Three.js `GLTFLoader` + `MeshoptDecoder` + `SkeletonUtils` procedural quadruped IK rig |
 | `dev-harness/milky.{html,ts}` | **No** (`.git/info/exclude`) | Optional local Three.js harness for side-view gait, pose, and jump filmstrips |
 
@@ -40,7 +40,7 @@ Following the exact same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR + `rotY` / `
 | **2. Quadruped Rig** | `tripo_rig_model` | `topology: "quadruped"` (Tripo default spec) | `01a263a4-3d0f-78df-94c1-2ef4c2901c61` | **Rigged Model ID:** `01a263a4-7cbf-7c5a-ad85-76980c098623` |
 | **3. GLB Export** | `tripo_export_model` | `format: "glb"`, `name: "milky"` | `01a263a6-16b7-7737-96e5-41d1d0490ae9` | **Export ID:** `01a263a6-3c2e-7a9d-b70c-317c11743162` (Meshopt `.glb`, downloaded to `public/models/milky.glb`) |
 
-#### Final Asset Specifications (`public/models/milky.glb` & `public/models/milky-portrait.png`)
+#### Final Asset Specifications (`public/models/milky.glb` & `public/models/milky-portrait.webp`)
 | Property | Value |
 |---|---|
 | File size | `7.9 MB` (`8,285,120` bytes) |
@@ -49,7 +49,7 @@ Following the exact same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR + `rotY` / `
 | Textures | `4096×4096` BaseColor / Normal / Roughness-Metallic PBR maps (`JPEG`); `disableMipmaps: true` at runtime |
 | Rest bounding box & orientation | Torso aligned along **`+X`** via `rotY = -0.337` (`-19.3°`) and centered on `Z = 0` via `offsetZ = 0.035`, plus `headRestYaw = 0.587` (`+33.6°` one-time rest-pose skull yaw correction in `QuadrupedGlbRig` so the face also points dead straight along `+X`). See *Torso Alignment* in §5b: the earlier face-only alignment (`rotY = -0.18`, `offsetZ = 0.055`, `headRestYaw = 0.43`) left the body turned ~9°. Aligned spans: `Y ∈ [0, 1.000]` (ear tips `0.923`, tail tip `1.000`), torso half-width `0.199`. True anatomical 3D head depth — no `faceRound` vertex warp needed. |
 | Skeleton | `36` bones (`32` from Tripo plus the baked right-hind chain `tripo1_Right_Limb_1..4`, see *Right Hind Leg Re-Rig* below), zero baked clips, bilateral articulated ears (`earL = bone_7`, `earR = bone_8`). 64 stray front-paw vertices weighted to `tripo1_Left_Limb_3` are cleanly stripped via `stripRemoteBoneWeights`. |
-| Portrait | `public/models/milky-portrait.png` (`700×600` Retina transparent studio render of the HD v3.5 rigged 3D model sitting straight upright, matching `maki-portrait.png`'s exact elevation, scale, tail sweep, and framing) |
+| Portrait | `public/models/milky-portrait.webp` (`700×600` Retina transparent studio render of the HD v3.5 rigged 3D model sitting straight upright, matching `maki-portrait.webp`'s exact elevation, scale, tail sweep, and framing) |
 
 ---
 
@@ -105,7 +105,7 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 > The skeleton, clips and runtime described here are still in use. The mesh, coat and portrait are now v10 (§3c).
 
-Since 2026-12, in-game Milky loads **`public/models/milky-anim.glb`** instead of `milky.glb`. The v3 model (§2–3) remains in the repo. The **Choose Your Kitty** card uses a 1400×1200 transparent render of the seated idle (`milky-portrait.png`, framing in §5). v8 replaces Tripo's auto-rig with a hand-built cat skeleton and plays **keyframed clips** for sitting, walking/running and the claw swipe. All other states (jump, KO, Hairball Storm, eating, grooming, getting hit…) stay procedural.
+Since 2026-12, in-game Milky loads **`public/models/milky-anim.glb`** instead of `milky.glb`. The v3 model (§2–3) remains in the repo. The **Choose Your Kitty** card uses a 1400×1200 transparent render of the seated idle (`milky-portrait.webp`, framing in §5). v8 replaces Tripo's auto-rig with a hand-built cat skeleton and plays **keyframed clips** for sitting, walking/running and the claw swipe. All other states (jump, KO, Hairball Storm, eating, grooming, getting hit…) stay procedural.
 
 ### Why a new mesh and skeleton
 
@@ -189,7 +189,7 @@ Each clip is posed every frame with the IK rig, and each deform bone's local tra
 
 ## 3c. Milky v10 — Photo-Matched Face (Current In-Game Model)
 
-Since 2026-12-21, `public/models/milky-anim.glb` and `milky-portrait.png` come from a new mesh. v8 was generated from **one front-3/4 picture**, so Tripo had to guess the face; it was then straightened by 42° and reshaped by hand. The result had a neck as wide as the head, no cheeks and eyes that looked pasted on. v10 gives Tripo a straight-on front view instead.
+Since 2026-12-21, `public/models/milky-anim.glb` and `milky-portrait.webp` come from a new mesh. v8 was generated from **one front-3/4 picture**, so Tripo had to guess the face; it was then straightened by 42° and reshaped by hand. The result had a neck as wide as the head, no cheeks and eyes that looked pasted on. v10 gives Tripo a straight-on front view instead.
 
 Work folder: `references/cats/milky/v10/` (git-ignored). Run order: `m1_rest` → `m2_clean` → `m3_uv` → `m4_bake` → `m5_compose` → `rig.sh` → `clips.sh` → `portrait.py`.
 
@@ -211,7 +211,7 @@ The portrait is posed from the game rig, body and head straight to the camera (a
 ### Provenance (Tripo Studio MCP — v2 Photorealistic HD Rebuild)
 - **Reference photos:** `references/cats/maki/` (`IMG_2383.jpg`, `IMG_2384.jpg`, `IMG_2385.jpg`).
 - **Photorealistic neutral-stance concept & cutout:** `references/cats/maki/concepts/concept_v2_realistic_clean.jpg` (aligned head-to-spine front-3/4 studio photo generated from all 3 owner photos, with eyebrow/muzzle whiskers removed for clean 3D reconstruction) → macOS Vision cutout & square-padded PNG (`references/cats/maki/preprocessed/maki_v2_real_padded.png`, `1039×1039`).
-- **Portrait:** `public/models/maki-portrait.png` (`700×600` Retina transparent studio render of the v2 rigged 3D model sitting straight upright, paws anchored at `y = 0.97` matching `milky-portrait.png` and `mocha-portrait.png`).
+- **Portrait:** `public/models/maki-portrait.webp` (`700×600` Retina transparent studio render of the v2 rigged 3D model sitting straight upright, paws anchored at `y = 0.97` matching `milky-portrait.webp` and `mocha-portrait.webp`).
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
@@ -238,7 +238,7 @@ The portrait is posed from the game rig, body and head straight to the camera (a
 ### Provenance (Tripo Studio MCP — v3 HD v3.5 Rebuild)
 - **Reference photo:** `references/cats/maodie/reference.jpg`.
 - **Concept:** `concepts/concept_v2_realistic.jpg` (front-3/4 studio photo) → whisker-free edit via `agy` / Nano Banana (`concepts/concept_v3_realistic_nowhisker.png`, same cat, pose, and expression; all muzzle and eyebrow whiskers removed) → Apple Vision cutout, square-padded to `856×856` (`preprocessed/maodie_v3_nowhisker_padded.png`). An alternate edit with the head turned to follow the body (`concepts/concept_v3b_realistic_nowhisker_aligned.png`) was rejected because it softened his stoic expression.
-- **Portrait:** `public/models/maodie-portrait.png` (`700×600` Retina transparent Blender Cycles render with procedural fur, sitting upright facing camera; see *Portrait Rendering* below).
+- **Portrait:** `public/models/maodie-portrait.webp` (`700×600` Retina transparent Blender Cycles render with procedural fur, sitting upright facing camera; see *Portrait Rendering* below).
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
@@ -266,7 +266,7 @@ HD v3.5 sculpted thick white whisker and eyebrow-whisker strands even though the
   - Tail: `tripoTail_0..6` (7 bones; `bone_5 -> bone_6` is the tail root, unmapped). `bone_48..50` is a small belly flap, unmapped.
 
 ### Portrait Rendering (Blender 5.3 Cycles + Procedural Fur)
-`public/models/maodie-portrait.png` is a ray-traced Cycles render with real hair strands (the other cats' portraits are still WebGL renders). Scripts and the saved scene live in `references/cats/maodie/blender/` (`render_portrait.py`, `maodie_portrait.blend`, `README.txt` with the exact command).
+`public/models/maodie-portrait.webp` is a ray-traced Cycles render with real hair strands (the other cats' portraits are still WebGL renders). Scripts and the saved scene live in `references/cats/maodie/blender/` (`render_portrait.py`, `maodie_portrait.blend`, `README.txt` with the exact command).
 1. **Pose:** `dev-harness/export-pose.mjs` (local) loads the game's `QuadrupedGlbRig`, settles the sit pose (`sit = 1`, 240 frames, `jumpAirU = 0`; a non-zero value puts the rig into flight keys), and bakes the skinned mesh into a static GLB in aligned model units. The render therefore uses the exact in-game posture, including the rest-pose head correction.
 2. **Mesh repair (in Blender):**
    - weld UV-seam duplicate vertices;
@@ -278,12 +278,14 @@ HD v3.5 sculpted thick white whisker and eyebrow-whisker strands even though the
    - Strands are area-weighted over the surface, with none on the eyes or nose.
    - Each strand gets the albedo color at its root. They're combed toward the tail and down, with slight droop and jitter.
    - Strands are shorter on the face and paws, and longer as a neck ruff that hides the head-turn crease.
-   - They're shaded with a **matte** Principled BSDF (roughness `0.9`, specular `0.15`). The fur only softens the silhouette; the photo-derived texture carries the realism, the same reason `maki-portrait.png` reads as real.
+   - They're shaded with a **matte** Principled BSDF (roughness `0.9`, specular `0.15`). The fur only softens the silhouette; the photo-derived texture carries the realism, the same reason `maki-portrait.webp` reads as real.
 5. **Light and camera:** soft studio area lights (key and fill at full strength, rims at 40%, top), dim gray world, transparent film, AgX Medium High Contrast at exposure `-0.85`. The camera matches the WebGL portrait setup (`+X`, `fov 22°`, `8°` elevation, `f/11`). Rendered at `1400×1200`, 256 samples on Metal GPU, then downscaled to `700×600`.
 
 > **Avoid glossy fur.** A first pass used the Principled Hair BSDF (roughness `0.35`, coat `0.2`), about 900k 9 mm strands, sheen `0.35`, and full-strength rim lights. Every strand caught a highlight, so the coat read as oily or wet. Real short cat fur is matte. Rejected variants are kept in `references/cats/maodie/blender/variants_vs_maki.png`.
 
-The WebGL harness (`dev-harness/portrait.{html,ts}`) renders the portraits other than Milky and Maodie (exposure `0.95`, `elev = 8`).
+**Shipped format (since 2026-12-21):** every portrait is a `1400×1200` transparent WebP (quality 90, 40–110 KB) in `public/models/<slug>-portrait.webp`. The `700×600` and `350×300` sizes mentioned elsewhere describe the older PNGs, which looked soft on the results screen; pose and framing are unchanged. The game draws each one at the size it is shown (`drawSharpPortrait` in `src/ui/catShelf.ts`).
+
+The WebGL harness (`dev-harness/portrait.{html,ts}`, with its `W, H` set to `1400, 1200`) renders the portraits other than Milky and Maodie (exposure `0.95`, `elev = 8`). Two cats need extra settings: Pico uses the procedural sit (`profile={"clips":null}`), and Yolo uses `dist=184&ty=32.3&elev=6&key=2.6&rim=2.5&fill=1.25&env=.4`.
 
 **Upright-sit re-render:** all three portraits were re-rendered in the upright sit pose (§5b), with paws at about `y = 0.96` and ear tips at about `y = 0.08` of the frame. The new sit is lower than the old one, and the old framing (`dist = 200`, `ty = 39.5`) cropped the paws.
 
@@ -379,12 +381,12 @@ Milky's ultimate used to play standing, in a crouch. The back humped up and each
 
 ## 6. Hana (Fourth Real-Life Cat — Tricolor Calico, Photorealistic v2 HD v3.5 Rebuild)
 
-**Hana** (花 / 三花) v2 uses the same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR** pipeline as Maki v2, Milky v3, Maodie v3 and Mocha v2. It replaces the v1 stylized plush/vinyl-toy Smart Mesh model. The new model keeps the reference's look: a fluffy semi-longhair calico with a snow-white chest ruff, muzzle, belly and legs; large black and warm caramel-orange patches over the back and flanks; a black-and-orange head cap with a white blaze; big round amber eyes; a small pink nose; and a raised banded plume tail. It runs on the shared `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) with the per-cat profile in `src/render3d/hanaGlb.ts`.
+**Hana** (Calico) v2 uses the same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR** pipeline as Maki v2, Milky v3, Maodie v3 and Mocha v2. It replaces the v1 stylized plush/vinyl-toy Smart Mesh model. The new model keeps the reference's look: a fluffy semi-longhair calico with a snow-white chest ruff, muzzle, belly and legs; large black and warm caramel-orange patches over the back and flanks; a black-and-orange head cap with a white blaze; big round amber eyes; a small pink nose; and a raised banded plume tail. It runs on the shared `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) with the per-cat profile in `src/render3d/hanaGlb.ts`.
 
 ### Provenance (Tripo Studio MCP — v2 HD v3.5 Rebuild)
 - **Reference photo:** `references/cats/hana/reference_calico.jpg`.
 - **Concept:** `concepts/concept_v2_realistic_nowhisker.jpg`. A Nano Banana front-3/4 studio photo with Maki v2's camera angle, four straight separated legs, a raised tail, and no whiskers (the second attempt; the first still had faint whiskers). It was cut out with Apple Vision and square-padded with 11% margin to `1072×1072` (`preprocessed/hana_v2_real_padded.png`).
-- **Portrait:** `public/models/hana-portrait.png`, a `1400×1200` transparent WebGL render (`dev-harness/portrait.ts`, `w = 2800` then halved) of the upright sit. Framing: `dist = 183.5`, `ty = 29.5`, `elev = 8`, `exp = 0.95` (positions below are for the `700×600` size). Ear tips land at `y = 50` and paws at `y = 578`.
+- **Portrait:** `public/models/hana-portrait.webp`, a `1400×1200` transparent WebGL render (`dev-harness/portrait.ts`, `w = 2800` then halved) of the upright sit. Framing: `dist = 183.5`, `ty = 29.5`, `elev = 8`, `exp = 0.95` (positions below are for the `700×600` size). Ear tips land at `y = 50` and paws at `y = 578`.
 - **v1 (replaced):** Smart Mesh P2 plush model, task `01a25a27-8c45-7986-82e8-6897545022c6`, rigged model `01a25a2b-56ff-731c-b6ee-640e416bda54`.
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
@@ -434,7 +436,7 @@ The user likes this model but found the face crooked. The same mesh was correcte
 ### Provenance (Tripo Studio MCP — v2 HD v3.5 Rebuild)
 - **Reference photo:** `references/cats/mocha/mocha_ref.jpg`.
 - **Concept:** `concepts/concept_v2_realistic_nowhisker.jpg`. A Nano Banana front-3/4 studio photo with Maki v2's camera angle (`maki/concepts/concept_v2_realistic_clean.jpg`), four straight separated legs, a raised tail, and no whiskers (the third attempt; the first two still had short muzzle whiskers). It was cut out with Apple Vision (`VNGenerateForegroundInstanceMaskRequest`) and square-padded with 11% margin to `1072×1072` (`preprocessed/mocha_v2_real_padded.png`).
-- **Portrait:** `public/models/mocha-portrait.png`, a `1400×1200` transparent WebGL render (`dev-harness/portrait.ts`) of the upright sit. Framing: see §5b, `elev = 8`, `exp = 0.95`. Ear tips land at `y = 49` and paws at `y = 576`, matching Maki/Milky.
+- **Portrait:** `public/models/mocha-portrait.webp`, a `1400×1200` transparent WebGL render (`dev-harness/portrait.ts`) of the upright sit. Framing: see §5b, `elev = 8`, `exp = 0.95`. Ear tips land at `y = 49` and paws at `y = 576`, matching Maki/Milky.
 - **v1 (replaced):** Smart Mesh P2 plush model, task `01a25a24-3557-79a1-976a-7d9cfe0e0a13`, rigged model `01a25a26-9f6c-7200-be6f-3786c407682b`.
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
@@ -477,7 +479,7 @@ As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/coco/coco_ref.jpg`
 - **Stylized concept & cutout:** `references/cats/coco/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/coco/preprocessed/coco_v1_padded.png`, `1037×1037`).
-- **Portrait:** `public/models/coco-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `milky-portrait.png`, `maki-portrait.png`, `hana-portrait.png`, and `mocha-portrait.png`).
+- **Portrait:** `public/models/coco-portrait.webp` (`350×300` transparent studio render sitting straight upright, matching `milky-portrait.webp`, `maki-portrait.webp`, `hana-portrait.webp`, and `mocha-portrait.webp`).
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
@@ -511,13 +513,13 @@ Coco uses `public/models/coco-anim.glb` and the [Milky v8 animation pipeline](ca
 
 **Runtime.** `src/render3d/cocoGlb.ts` sets local scale 46.4 to preserve the earlier ear height. The procedural Bunny Kick rotates around a higher pivot than the original model. Coco uses `bunnyRollDrop: 0.3` during the roll and recovery. The shared default remains 0.09. The nose anchor is calibrated for eating and grooming.
 
-**Portrait.** Render the 700×600 transparent sitting portrait with `node dev-harness/shoot.mjs public/models/coco-portrait.png "cat=coco&yaw=0&elev=8&dist=182&ty=27" 5231` against the local Vite server.
+**Portrait.** Render the 700×600 transparent sitting portrait with `node dev-harness/shoot.mjs public/models/coco-portrait.webp "cat=coco&yaw=0&elev=8&dist=182&ty=27" 5231` against the local Vite server.
 
 ---
 
 ## 9b. Pico v8 — Standard Skeleton + Keyframed Clips (Current In-Game Model)
 
-Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built with the Milky v8 pipeline ([playbook](cat-keyframe-rig-playbook.md)). `pico.glb` (the stylized v1 below) stays in the repo, and `public/models/pico-portrait.png` was re-rendered from the v8 model (`700×600` Retina transparent WebGL render of the upright sit, `dist = 193`, `ty = 31.8`, `elev = 8`, `exp = 0.95`; ear tips `y = 51`, paws `y = 576`).
+Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built with the Milky v8 pipeline ([playbook](cat-keyframe-rig-playbook.md)). `pico.glb` (the stylized v1 below) stays in the repo, and `public/models/pico-portrait.webp` was re-rendered from the v8 model (`700×600` Retina transparent WebGL render of the upright sit, `dist = 193`, `ty = 31.8`, `elev = 8`, `exp = 0.95`; ear tips `y = 51`, paws `y = 576`).
 
 - **Concept** (agy / Nano Banana): `references/cats/pico/concepts/v8/` (`prompt.txt`; `pico_ref.jpg` for identity, `milky_v8a_front25.png` for pose and camera only). British Blue standing in the neutral rig pose, legs apart, tail out behind, no whiskers.
 - **Tripo HD v3.5** image-to-model from `pico_v8a_front25.png` (`face_limit` 50,000, 4K PBR, `delight`): task `01a26883-534c-751a-9196-7882f6eb1446`, model `01a26884-573f-72a8-b0ca-c6c79607b0f5`, export `01a26886-5682-7931-8839-24aff1b4eff3`.
@@ -531,12 +533,12 @@ Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built wi
 
 ## 9. Pico v1 (Seventh Stylized Real-Life Cat — British Shorthair / British Blue)
 
-**Pico** (蓝猫 / 英短蓝猫) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/picoGlb.ts`), preserving the reference photo's chubby British Shorthair jowls, glowing copper-amber eyes, dark charcoal-slate nose, solid cool blue-grey coat, and blunt-tipped upright tail.
+**Pico** (British Shorthair Blue) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/picoGlb.ts`), preserving the reference photo's chubby British Shorthair jowls, glowing copper-amber eyes, dark charcoal-slate nose, solid cool blue-grey coat, and blunt-tipped upright tail.
 
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/pico/pico_ref.jpg`
 - **Stylized concept & cutout:** `references/cats/pico/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/pico/preprocessed/pico_v1_padded.png`, `1020×1020`).
-- **Portrait (v1, replaced):** the original `350×300` plush render; `pico-portrait.png` is now the v8 render (§9b).
+- **Portrait (v1, replaced):** the original `350×300` plush render; `pico-portrait.webp` is now the v8 render (§9b).
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
@@ -559,12 +561,12 @@ Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built wi
 
 ## 10. Didi (Eighth Real-Life Cat — Bicolor Devon Rex; v1 Stylized, Replaced In-Game by v8, See §10b)
 
-**Didi v1** (德文猫 / 德文卷毛猫) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/didiGlb.ts`), preserving the owner photo's oversized bat-like Devon Rex ears, large round slate-blue-grey eyes, crisp white inverted-V muzzle blaze, baby-pink nose, wavy espresso-black rex coat, white chest bib, and four plump white mittens.
+**Didi v1** (Devon Rex) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/didiGlb.ts`), preserving the owner photo's oversized bat-like Devon Rex ears, large round slate-blue-grey eyes, crisp white inverted-V muzzle blaze, baby-pink nose, wavy espresso-black rex coat, white chest bib, and four plump white mittens.
 
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/didi/didi_ref.jpg`
 - **Stylized concept & cutout:** `references/cats/didi/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/didi/preprocessed/didi_v1_padded.png`, `1018×1018`).
-- **Portrait (v1, replaced):** the original `350×300` plush render; `didi-portrait.png` is now the v8 render (§10b).
+- **Portrait (v1, replaced):** the original `350×300` plush render; `didi-portrait.webp` is now the v8 render (§10b).
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
@@ -587,7 +589,7 @@ Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built wi
 
 ## 10b. Didi v8 — Photoreal Mesh + Standard Skeleton + Keyframed Clips (Current In-Game Model)
 
-Since 2026-12, in-game Didi loads **`public/models/didi-anim.glb`**, built with the Milky v8 pipeline (§3b, [cat-keyframe-rig-playbook.md](cat-keyframe-rig-playbook.md)). The v1 plush `didi.glb` stays in the repo unused. `didi-portrait.png` was re-rendered from the v8 model (still a static PNG on the Choose Your Kitty card). Work folder: `references/cats/didi/blender/` (gitignored).
+Since 2026-12, in-game Didi loads **`public/models/didi-anim.glb`**, built with the Milky v8 pipeline (§3b, [cat-keyframe-rig-playbook.md](cat-keyframe-rig-playbook.md)). The v1 plush `didi.glb` stays in the repo unused. `didi-portrait.webp` was re-rendered from the v8 model (still a static PNG on the Choose Your Kitty card). Work folder: `references/cats/didi/blender/` (gitignored).
 
 ### Mesh
 1. **Concept** (Nano Banana via agy, prompt in `references/cats/didi/concepts/v8/prompt.txt`): Didi standing in the neutral rig pose (legs apart, tail straight out, head forward), no collar, no whiskers. Inputs: `didi_ref.jpg` for identity, Milky's `milky_v8a_front25.png` for pose/camera only. Three angles were made; `didi_v8a_front25.png` was used.
@@ -604,7 +606,7 @@ Since 2026-12, in-game Didi loads **`public/models/didi-anim.glb`**, built with 
    - runs `bmesh.ops.symmetrize`, keeping the right half (`--keep R`, the side the concept showed). Mirrored faces keep their loop UVs, so the texture mirrors with the geometry and nothing is re-baked;
    - merges doubles and dissolves degenerate faces (0.6 mm), collapses midline edges shorter than 0.3 × the median edge, and recalculates normals. **Without this clean-up, Blender's bone heat fails** ("failed to find solution for one or more bones", every vertex group empty).
    - The pre-symmetry mesh is kept as `src/v8/didi_v8_rest_asym.blend`; rerun with `--src v8/didi_v8_rest_asym.blend --out v8/didi_v8_rest.blend`. Result: 24,463 verts, 48,541 faces.
-7. **Brow & cheek hole repair** (`scripts/v8_01f_fix_face_holes.py`): step 4 deleted the sculpted brow and muzzle whisker strands without closing the resulting holes or removing the thick white whisker-base crust, leaving two open 48-edge jagged craters with white stubs above the eyes (duplicated onto both brows by step 6) plus three pairs of spiky cheek craters and side whisker twigs. The repair script trims the ragged whisker-root rings (protecting the upper eyelid below `z = 0.742`), fills and subdivides each hole into isotropic triangles faired onto a local quadratic surface fitted to the clean surrounding forehead/cheek curvature, and projects the new patch UVs symmetrically at native texel density onto clean dark-espresso forehead fur / white muzzle fur donor regions on the existing 4K atlas. Result: 24,291 verts, 48,447 faces; rig, weights, clips, `public/models/didi-anim.glb`, and `public/models/didi-portrait.png` rebuilt from this rest mesh.
+7. **Brow & cheek hole repair** (`scripts/v8_01f_fix_face_holes.py`): step 4 deleted the sculpted brow and muzzle whisker strands without closing the resulting holes or removing the thick white whisker-base crust, leaving two open 48-edge jagged craters with white stubs above the eyes (duplicated onto both brows by step 6) plus three pairs of spiky cheek craters and side whisker twigs. The repair script trims the ragged whisker-root rings (protecting the upper eyelid below `z = 0.742`), fills and subdivides each hole into isotropic triangles faired onto a local quadratic surface fitted to the clean surrounding forehead/cheek curvature, and projects the new patch UVs symmetrically at native texel density onto clean dark-espresso forehead fur / white muzzle fur donor regions on the existing 4K atlas. Result: 24,291 verts, 48,447 faces; rig, weights, clips, `public/models/didi-anim.glb`, and `public/models/didi-portrait.webp` rebuilt from this rest mesh.
 
 ### Rig, weights, clips
 - **Joints:** `didi_v8_joints()` / `tail_points_didi_v8()` in `kb_skeleton.py`. Didi's proportions came out almost the same as Milky v8 (torso top ~0.75, belly ~0.31, rump −0.57, nose x 0.62, shoulder→wrist 0.39 vs 0.40), so Milky's placement rules carried over directly. After the symmetry step the joints are mirrored too (R side written out, L = `mirror()`); both front paws are at `x ≈ 0.20`.
@@ -630,7 +632,7 @@ Since 2026-12, in-game Didi loads **`public/models/didi-anim.glb`**, built with 
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/yolo/yolo_ref.jpg`.
 - **Stylized concept & cutout:** `references/cats/yolo/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/yolo/preprocessed/yolo_v1_padded.png`, `1037×1037`).
-- **Portrait:** `public/models/yolo-portrait.png` (`350×300` transparent studio render sitting straight upright, matching `pico-portrait.png` and `milky-portrait.png`).
+- **Portrait:** `public/models/yolo-portrait.webp` (`350×300` transparent studio render sitting straight upright, matching `pico-portrait.webp` and `milky-portrait.webp`).
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|
@@ -678,7 +680,7 @@ The ignored source folder is `references/cats/momo/blender/` in the worktree and
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/momo/momo_ref.jpg`
 - **Stylized concept & cutout:** `references/cats/momo/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/momo/preprocessed/momo_v1_padded.png`, `1020×1020`).
-- **Portrait:** `public/models/momo-portrait.png` (`1400×1200` transparent WebGL render of the remodeled model, `dev-harness/portrait.ts` playing `sit_idle` at `t = 0.4`, sitting straight upright and matching `milky-portrait.png`, `coco-portrait.png` and `pico-portrait.png`; framing `dist = 210`, `ty = 33`, `elev = 8`, `exp = 0.95`). The first pass shipped a `350×300` portrait of the original Tripo model; it was replaced when the remodel landed.
+- **Portrait:** `public/models/momo-portrait.webp` (`1400×1200` transparent WebGL render of the remodeled model, `dev-harness/portrait.ts` playing `sit_idle` at `t = 0.4`, sitting straight upright and matching `milky-portrait.webp`, `coco-portrait.webp` and `pico-portrait.webp`; framing in §5b, `elev = 8`, `exp = 0.95`). The first pass shipped a `350×300` portrait of the original Tripo model; it was replaced when the remodel landed.
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|

@@ -429,7 +429,6 @@ try {
 
   writeLeagueBundle({
     runDir,
-    rulesVersion: tournament.RULES_VERSION,
     seed: BASE_SEED,
     format: SINGLE_DRAFT ? 'single-draft-series' : 'plan-a-paired-series',
     seriesPerPair: SERIES_PER_PAIR,

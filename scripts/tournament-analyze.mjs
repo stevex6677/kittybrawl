@@ -217,7 +217,6 @@ function loadDataset(sourceArg) {
       return {
         sourcePath: REPLAYS_DIR,
         sourceLabel: formatSourceLabel(REPLAYS_DIR),
-        rulesVersion: null,
         replaySearchDirs: searchDirs,
         matches: loadMatchesFromReplayDir(searchDirs[0] ?? REPLAYS_DIR),
       };
@@ -240,7 +239,6 @@ function loadDataset(sourceArg) {
       return {
         sourcePath: target,
         sourceLabel: formatSourceLabel(target),
-        rulesVersion: null,
         replaySearchDirs: resolveReplaySearchDirs(target, null, EXPLICIT_REPLAYS_DIR),
         matches: replays,
       };
@@ -252,7 +250,6 @@ function loadDataset(sourceArg) {
         return {
           sourcePath: target,
           sourceLabel: formatSourceLabel(target),
-          rulesVersion: null,
           replaySearchDirs: resolveReplaySearchDirs(target, null, EXPLICIT_REPLAYS_DIR),
           matches: nestedReplays,
         };
@@ -263,7 +260,6 @@ function loadDataset(sourceArg) {
     return {
       sourcePath: target,
       sourceLabel: formatSourceLabel(target),
-      rulesVersion: null,
       replaySearchDirs: resolveReplaySearchDirs(target, null, EXPLICIT_REPLAYS_DIR),
       matches: [],
     };
@@ -276,7 +272,6 @@ function loadDataset(sourceArg) {
     return {
       sourcePath: target,
       sourceLabel: formatSourceLabel(target),
-      rulesVersion: parsed.rulesVersion ?? null,
       replaySearchDirs,
       matches: [{ gameIndex: 1, summary: parsed.summary, replayFile: path.basename(target) }],
     };
@@ -312,7 +307,6 @@ function loadDataset(sourceArg) {
     return {
       sourcePath: target,
       sourceLabel: formatSourceLabel(target),
-      rulesVersion: parsed.rulesVersion ?? null,
       replaySearchDirs,
       matches,
     };
@@ -426,7 +420,7 @@ function printTeamProfile(t, mapContext = null) {
   );
   console.log(
     `  Positioning:    highGround(z>=35)=${t.highGroundPct}% | veryHigh(z>=85)=${t.veryHighPct}%` +
-      (mapContext === 'courtyard' || (!mapContext && t.catLoftReachPct > 0)
+      (mapContext === 'living-room' || (!mapContext && t.catLoftReachPct > 0)
         ? ` | catLoftReach=${t.catLoftReachPct}%`
         : '') +
       (mapContext === 'kitchen' || (!mapContext && t.kitchenCounterPct > 0)
@@ -493,20 +487,18 @@ async function buildProfileCached(tournament, sourcePath, matches, replaySearchD
     }
   }
   if (targets.length === 0) {
-    return { profile: tournament.mergeReplayProfileAccs([], profileOpts), cacheHits: 0, oldRulesCount: 0 };
+    return { profile: tournament.mergeReplayProfileAccs([], profileOpts), cacheHits: 0 };
   }
 
-  const cache = NO_CACHE ? {} : loadProfileCache(sourcePath, tournament.RULES_VERSION);
+  const cache = NO_CACHE ? {} : loadProfileCache(sourcePath);
   const missing = [];
   const accMap = new Map();
   let cacheHits = 0;
-  let oldRulesCount = 0;
 
   for (const t of targets) {
     const cached = cache[t.cacheKey];
     if (cached && cached.acc) {
       accMap.set(t.cacheKey, cached.acc);
-      if ((cached.rulesVersion ?? tournament.RULES_VERSION) < tournament.RULES_VERSION) oldRulesCount++;
       cacheHits++;
     } else {
       missing.push(t);
@@ -527,8 +519,7 @@ async function buildProfileCached(tournament, sourcePath, matches, replaySearchD
       for (const out of workerOutputs) {
         for (const r of out.results) {
           accMap.set(r.cacheKey, r.acc);
-          cache[r.cacheKey] = { acc: r.acc, rulesVersion: r.rulesVersion };
-          if (r.rulesVersion < tournament.RULES_VERSION) oldRulesCount++;
+          cache[r.cacheKey] = { acc: r.acc };
         }
       }
     } else {
@@ -536,15 +527,13 @@ async function buildProfileCached(tournament, sourcePath, matches, replaySearchD
         const parsed = JSON.parse(fs.readFileSync(item.replayPath, 'utf8'));
         if (parsed?.version !== 1 || !Array.isArray(parsed?.frames)) continue;
         const acc = tournament.extractSingleReplayProfileAcc(parsed);
-        const rv = parsed.rulesVersion ?? 1;
         accMap.set(item.cacheKey, acc);
-        cache[item.cacheKey] = { acc, rulesVersion: rv };
-        if (rv < tournament.RULES_VERSION) oldRulesCount++;
+        cache[item.cacheKey] = { acc };
       }
     }
 
     if (!NO_CACHE) {
-      saveProfileCache(sourcePath, tournament.RULES_VERSION, cache);
+      saveProfileCache(sourcePath, cache);
     }
   }
 
@@ -552,7 +541,6 @@ async function buildProfileCached(tournament, sourcePath, matches, replaySearchD
   return {
     profile: tournament.mergeReplayProfileAccs(orderedAccs, profileOpts),
     cacheHits,
-    oldRulesCount,
   };
 }
 
@@ -589,13 +577,6 @@ function resolveSingleReplay(positionalRef) {
   return { replayPath: rp, gameIndex: null };
 }
 
-function warnOldRulesCount(oldCount, total, currentVersion) {
-  if (oldCount <= 0) return;
-  console.warn(
-    `WARNING: ${oldCount}/${total} replay(s) were recorded under older game rules (rulesVersion < ${currentVersion}); re-simulated events and stats will not match the real matches.\n`
-  );
-}
-
 const server = await createTournamentViteServer();
 
 try {
@@ -624,16 +605,16 @@ try {
       }
     }
   } else if (cmd === 'stats') {
-    const { sourceLabel, rulesVersion, matches } = loadDataset(args.source ?? args.league);
+    const { sourceLabel, matches } = loadDataset(args.source ?? args.league);
     const filter = buildFilter(matches);
     const filtered = tournament.filterMatches(matches, filter);
     const report = tournament.computeStats(filtered, filter.team);
 
     if (AS_JSON) {
-      console.log(JSON.stringify({ source: sourceLabel, rulesVersion, ...report }, null, 2));
+      console.log(JSON.stringify({ source: sourceLabel, ...report }, null, 2));
     } else {
       console.log(
-        `Source: ${sourceLabel}${rulesVersion ? ` (rules v${rulesVersion})` : ''} | Matches: ${report.totalMatches}${report.focusTeam ? ` | Focus: ${report.focusTeam}` : ''}\n`
+        `Source: ${sourceLabel} | Matches: ${report.totalMatches}${report.focusTeam ? ` | Focus: ${report.focusTeam}` : ''}\n`
       );
       if (report.focusTeam) {
         console.log('Overall:');
@@ -744,7 +725,6 @@ try {
   } else if (cmd === 'timeline') {
     const { replayPath, gameIndex } = resolveSingleReplay(positionals[1]);
     const replay = JSON.parse(fs.readFileSync(replayPath, 'utf8'));
-    warnOldRulesCount((replay.rulesVersion ?? 1) < tournament.RULES_VERSION ? 1 : 0, 1, tournament.RULES_VERSION);
     const checkpointSec = args.checkpoint !== undefined ? Number(args.checkpoint) : 15;
     const compact = args.raw ? false : true;
     const report = tournament.extractReplayTimeline(replay, {
@@ -782,7 +762,6 @@ try {
   } else if (cmd === 'inspect') {
     const { replayPath, gameIndex } = resolveSingleReplay(positionals[1]);
     const replay = JSON.parse(fs.readFileSync(replayPath, 'utf8'));
-    warnOldRulesCount((replay.rulesVersion ?? 1) < tournament.RULES_VERSION ? 1 : 0, 1, tournament.RULES_VERSION);
 
     const timesSec =
       typeof args.at === 'string'
@@ -871,7 +850,7 @@ try {
     const sampled = tournament.selectStratifiedMatches(filtered, limit);
     const byMap = Boolean(args['by-map']);
 
-    const { profile: report, cacheHits, oldRulesCount } = await buildProfileCached(
+    const { profile: report, cacheHits } = await buildProfileCached(
       tournament,
       sourcePath,
       sampled,
@@ -884,8 +863,6 @@ try {
         `No replay files found for profile (matched ${filtered.length} games from ${sourceLabel}; searched: ${replaySearchDirs.join(', ')}). Run league/match with --save-replays or --out first, or pass --replays-dir.`
       );
     }
-
-    warnOldRulesCount(oldRulesCount, report.replaysAnalyzed, tournament.RULES_VERSION);
 
     if (AS_JSON) {
       console.log(JSON.stringify({ source: sourceLabel, totalMatched: filtered.length, cacheHits, ...report }, null, 2));
@@ -908,7 +885,7 @@ try {
       }
     }
   } else if (cmd === 'digest') {
-    const { sourcePath, sourceLabel, rulesVersion, replaySearchDirs, matches } = loadDataset(args.source ?? args.league);
+    const { sourcePath, sourceLabel, replaySearchDirs, matches } = loadDataset(args.source ?? args.league);
     const filter = buildFilter(matches);
     let focusTeam = filter.team;
     if (!focusTeam && matches.length > 0) {
@@ -921,19 +898,18 @@ try {
     const limit = parseLimit(args.limit, 240);
     const sampled = tournament.selectStratifiedMatches(filtered, limit);
 
-    const { profile, cacheHits, oldRulesCount } = await buildProfileCached(
+    const { profile, cacheHits } = await buildProfileCached(
       tournament,
       sourcePath,
       sampled,
       replaySearchDirs,
       { byMap: true }
     );
-    warnOldRulesCount(oldRulesCount, profile.replaysAnalyzed, tournament.RULES_VERSION);
 
     const report = tournament.buildDigestReport(filtered, [], focusTeam, profile);
 
     if (AS_JSON) {
-      console.log(JSON.stringify({ source: sourceLabel, rulesVersion, cacheHits, ...report }, null, 2));
+      console.log(JSON.stringify({ source: sourceLabel, cacheHits, ...report }, null, 2));
     } else {
       const ov = report.stats.overall;
       const meAll = report.profile.teams.find((t) => t.agentId === focusTeam);
@@ -941,7 +917,7 @@ try {
 
       console.log(
         `==================== POST-MATCH DIGEST: ${focusTeam} ====================\n` +
-          `Source: ${sourceLabel}${rulesVersion ? ` (rules v${rulesVersion})` : ''} | Matches: ${report.totalMatches} (replays: ${report.replaysAnalyzed}${cacheHits > 0 ? `, ${cacheHits} cached` : ''}) | Opponents: ${report.opponents.join(', ') || '-'}\n`
+          `Source: ${sourceLabel} | Matches: ${report.totalMatches} (replays: ${report.replaysAnalyzed}${cacheHits > 0 ? `, ${cacheHits} cached` : ''}) | Opponents: ${report.opponents.join(', ') || '-'}\n`
       );
 
       console.log('1. OVERALL & PICK ORDER');
@@ -958,7 +934,7 @@ try {
         const mOpp = list?.find((t) => t.agentId !== focusTeam);
         if (!mMe) continue;
         const cmp = (a, b, unit = '') => (mOpp ? `${a}${unit} vs ${b}${unit}` : `${a}${unit}`);
-        if (mapId === 'courtyard') {
+        if (mapId === 'living-room') {
           console.log(
             `      mech: highG=${cmp(mMe.highGroundPct, mOpp?.highGroundPct, '%')} | catLoftReach=${cmp(mMe.catLoftReachPct, mOpp?.catLoftReachPct, '%')} | pillows=${cmp(mMe.itemPickupsPerGame.pillow, mOpp?.itemPickupsPerGame.pillow, '/g')} (wallSplat=${cmp(mMe.pillowWallSplatsInflictedPerGame, mOpp?.pillowWallSplatsInflictedPerGame)}) | props=${cmp(mMe.propsBrokenPerGame, mOpp?.propsBrokenPerGame, '/g')} (stuns=${cmp(mMe.propStunHitsInflictedPerGame, mOpp?.propStunHitsInflictedPerGame)})`
           );

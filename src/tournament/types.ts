@@ -55,7 +55,7 @@ export const ALL_BREEDS: readonly CatBreed[] = [
 
 /** Default 6-map tournament pool (Living Room, Bedroom, Kitchen, Bathroom, Snowy Backyard, Treehouse Park). */
 export const DEFAULT_TOURNAMENT_MAPS = [
-  'courtyard',
+  'living-room',
   'bedroom',
   'kitchen',
   'bathroom',
@@ -381,8 +381,6 @@ export interface ReplayTeamMeta {
 
 export interface ReplayFile {
   version: 1;
-  /** RULES_VERSION of the game that recorded it (missing = 1, before versions existed) */
-  rulesVersion?: number;
   matchId: string;
   createdAt: string;
   seed: number;

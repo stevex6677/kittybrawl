@@ -511,7 +511,7 @@ try {
 
   // 7. Stage switching cleanliness (Treehouse -> Living Room -> Treehouse Large)
   {
-    engine.setArena('courtyard', 'small');
+    engine.setArena('living-room', 'small');
     assert.equal(engine.seesaws.length, 0);
     assert.equal(engine.players[0].treehouse, undefined);
     assert.ok(engine.feeder, 'Living Room restores Automatic Feeder');

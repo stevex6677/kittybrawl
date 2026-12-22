@@ -1,4 +1,5 @@
 import './replayModePanel.css';
+import { normalizeArenaId } from '../arena';
 import type { SoundEffects } from '../audio';
 import type { GameEngine } from '../engine';
 import { BREEDS } from '../render/cat';
@@ -7,7 +8,6 @@ import { SKILL_METER_MAX } from '../skills';
 import {
   applyReplayToEngine,
   decodeControlFrame,
-  RULES_VERSION,
   type ReplayFile,
 } from '../tournament';
 import type { GameConfig } from '../types';
@@ -35,8 +35,6 @@ interface ReplayListItem {
   bannedBreeds?: string[];
   teams: ReplayFile['teams'];
   teamStats?: ReplayTeamStatSummary[];
-  /** RULES_VERSION the replay was recorded with (missing = 1) */
-  rulesVersion?: number;
 }
 
 type SortMode =
@@ -886,14 +884,14 @@ export class ReplayModePanel {
 
   private shortMapLabel(mapId: string, fallbackName: string): string {
     const mapLabels: Record<string, string> = {
-      courtyard: 'Living Room',
+      'living-room': 'Living Room',
       bedroom: 'Bedroom',
       kitchen: 'Kitchen',
       bathroom: 'Bathroom',
       'snow-backyard': 'Snow Backyard',
       treehouse: 'Treehouse',
     };
-    return mapLabels[mapId] ?? fallbackName;
+    return mapLabels[normalizeArenaId(mapId)] ?? fallbackName;
   }
 
   private updatePlayButton(): void {
@@ -1108,7 +1106,7 @@ export class ReplayModePanel {
     for (const breed of replay.draft.bannedBreeds) {
       const chip = document.createElement('div');
       chip.className = 'rm-ban-chip';
-      chip.innerHTML = `<img src="/models/${breed}-portrait.png" alt="${breed}" /><span>✕ ${escapeHtml(this.breedLabel(breed))}</span>`;
+      chip.innerHTML = `<img src="/models/${breed}-portrait.webp" alt="${breed}" /><span>✕ ${escapeHtml(this.breedLabel(breed))}</span>`;
       this.draftBansEl.appendChild(chip);
     }
 
@@ -1129,7 +1127,7 @@ export class ReplayModePanel {
         const card = document.createElement('div');
         card.className = `rm-pick-card ${side}`;
         card.innerHTML = `
-          <img src="/models/${step.breed}-portrait.png" alt="${step.breed}" />
+          <img src="/models/${step.breed}-portrait.webp" alt="${step.breed}" />
           <div class="rm-pick-info">
             <div class="rm-pick-title">${escapeHtml(this.breedLabel(step.breed))} <span class="rm-pick-order">#${step.step + 1}</span></div>
             ${step.reason ? `<div class="rm-pick-reason" title="${escapeHtml(step.reason)}">${escapeHtml(step.reason)}</div>` : ''}
@@ -1142,16 +1140,15 @@ export class ReplayModePanel {
     }
   }
 
-  /** Warns when playback ended differently from the recorded match (older rules or a different JS engine). */
+  /** Warns when playback ended differently from the recorded match. */
   private updateDriftWarning(): void {
     const replay = this.currentReplay;
     if (!replay) return;
     const drifted = replay.summary.cats.some(
       (c) => Math.abs(Math.max(0, this.engine.players[c.playerId]?.hp ?? 0) - c.finalHp) > 0.1
     );
-    const oldRules = (replay.rulesVersion ?? 1) < RULES_VERSION;
     this.resultWarnEl.textContent = drifted
-      ? `⚠ This playback ended differently from the recorded match${oldRules ? ' because it was recorded under older game rules' : ''}. The result below is the recorded one.`
+      ? '⚠ This playback ended differently from the recorded match. The result below is the recorded one.'
       : '';
     this.resultWarnEl.classList.toggle('hidden', !drifted);
   }
@@ -1203,7 +1200,7 @@ export class ReplayModePanel {
         const card = document.createElement('div');
         card.className = `rm-cat-card ${side}`;
         card.innerHTML = `
-          <img class="rm-cat-avatar" src="/models/${p.breed}-portrait.png" alt="${p.breed}" />
+          <img class="rm-cat-avatar" src="/models/${p.breed}-portrait.webp" alt="${p.breed}" />
           <div class="rm-cat-meta">
             <div class="rm-cat-top">
               <span class="rm-cat-breed">${escapeHtml(this.breedLabel(p.breed))}</span>
@@ -1353,7 +1350,7 @@ export class ReplayModePanel {
 
     // 3. Map filter
     if (!options.ignoreMap && this.activeMapFilter !== 'all') {
-      if (item.mapId !== this.activeMapFilter) return false;
+      if (normalizeArenaId(item.mapId) !== this.activeMapFilter) return false;
     }
 
     // 4. Breed filter
@@ -1677,14 +1674,15 @@ export class ReplayModePanel {
     let contextTotal = 0;
 
     for (const it of this.cachedReplayItems) {
-      if (!allMaps.has(it.mapId)) allMaps.set(it.mapId, it.mapName);
+      const normalizedMapId = normalizeArenaId(it.mapId);
+      if (!allMaps.has(normalizedMapId)) allMaps.set(normalizedMapId, it.mapName);
       if (this.matchesFilters(it, { ignoreMap: true })) {
         contextTotal++;
-        contextCounts.set(it.mapId, (contextCounts.get(it.mapId) ?? 0) + 1);
+        contextCounts.set(normalizedMapId, (contextCounts.get(normalizedMapId) ?? 0) + 1);
       }
     }
 
-    const mapOrder = ['courtyard', 'bedroom', 'kitchen', 'bathroom', 'snow-backyard', 'treehouse'];
+    const mapOrder = ['living-room', 'bedroom', 'kitchen', 'bathroom', 'snow-backyard', 'treehouse'];
     const mapIds = Array.from(allMaps.keys()).sort((a, b) => {
       const ia = mapOrder.indexOf(a);
       const ib = mapOrder.indexOf(b);
@@ -1918,13 +1916,13 @@ export class ReplayModePanel {
       const redIcons = (redTeam?.breeds ?? [])
         .map(
           (b) =>
-            `<img class="rm-mini-avatar" loading="lazy" src="/models/${b}-portrait.png" alt="${b}" title="${escapeHtml(this.breedLabel(b))}" />`
+            `<img class="rm-mini-avatar" loading="lazy" src="/models/${b}-portrait.webp" alt="${b}" title="${escapeHtml(this.breedLabel(b))}" />`
         )
         .join('');
       const blueIcons = (blueTeam?.breeds ?? [])
         .map(
           (b) =>
-            `<img class="rm-mini-avatar" loading="lazy" src="/models/${b}-portrait.png" alt="${b}" title="${escapeHtml(this.breedLabel(b))}" />`
+            `<img class="rm-mini-avatar" loading="lazy" src="/models/${b}-portrait.webp" alt="${b}" title="${escapeHtml(this.breedLabel(b))}" />`
         )
         .join('');
 
@@ -1940,9 +1938,6 @@ export class ReplayModePanel {
       if (revives > 0) tags.push(`<span class="rm-tag rev">♻ ${revives}</span>`);
       const ults = this.totalUlts(item);
       if (ults >= 6) tags.push(`<span class="rm-tag ult">✨ ${ults}</span>`);
-      if ((item.rulesVersion ?? 1) < RULES_VERSION) {
-        tags.push('<span class="rm-tag old" title="Recorded under older game rules: playback will not match the real match">⚠ Old rules</span>');
-      }
 
       const cardShortId = shortReplayId(item.filename, item.matchId);
       const card = document.createElement('div');

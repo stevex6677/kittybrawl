@@ -1,61 +1,61 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Kitty Brawl · 手柄输入测试器</title>
+    <title>Kitty Brawl · Gamepad Input Tester</title>
   </head>
   <body>
     <div class="gt-app">
       <header class="gt-header">
         <div class="gt-brand">
-          <a class="gt-back" href="/">← 返回游戏</a>
+          <a class="gt-back" href="/">← Back to Game</a>
           <div>
-            <h1>手柄输入测试器</h1>
-            <p class="gt-sub">实时查看游戏接收到的每个按键、摇杆方向，以及浏览器原始数据</p>
+            <h1>Gamepad Input Tester</h1>
+            <p class="gt-sub">Inspect every button press, stick direction, and raw browser gamepad state in real time</p>
           </div>
         </div>
         <div class="gt-toolbar">
           <button id="btn-split" class="gt-btn gt-btn-primary" type="button">
-            拆分 Joy-Con (L+R)：开
+            Split Joy-Con (L+R): ON
           </button>
           <button id="btn-webhid" class="gt-btn" type="button" hidden>
-            + WebHID 直连 Switch 手柄
+            + Pair Switch Controller via WebHID
           </button>
-          <button id="btn-copy" class="gt-btn" type="button">📋 复制诊断信息</button>
+          <button id="btn-copy" class="gt-btn" type="button">📋 Copy Diagnostics</button>
         </div>
       </header>
 
       <section id="last-banner" class="gt-banner idle">
-        <div class="gt-banner-label">最近一次输入</div>
+        <div class="gt-banner-label">Latest Input</div>
         <div id="last-banner-main" class="gt-banner-main">
-          请按手柄上的任意按键，或推动摇杆…
+          Press any button or move a stick on your controller…
         </div>
         <div id="last-banner-detail" class="gt-banner-detail">
-          如果列表为空，先按一下手柄上的任意键唤醒浏览器识别
+          If the list is empty, press any button on the controller to wake browser detection
         </div>
       </section>
 
       <section class="gt-section">
         <div class="gt-section-head">
-          <h2>游戏内识别到的手柄（Kitty Brawl 实际收到）</h2>
-          <span id="game-pad-count" class="gt-pill">0 个手柄</span>
+          <h2>Detected In-Game Controllers (Seen by Kitty Brawl)</h2>
+          <span id="game-pad-count" class="gt-pill">0 controllers</span>
         </div>
         <div id="game-pads" class="gt-grid"></div>
       </section>
 
       <section class="gt-section">
         <div class="gt-section-head">
-          <h2>实时按键事件日志</h2>
-          <button id="btn-clear-log" class="gt-mini-btn" type="button">清空日志</button>
+          <h2>Live Input Event Log</h2>
+          <button id="btn-clear-log" class="gt-mini-btn" type="button">Clear Log</button>
         </div>
         <ul id="event-log" class="gt-log"></ul>
       </section>
 
       <section class="gt-section">
         <div class="gt-section-head">
-          <h2>浏览器原始数据（navigator.getGamepads）</h2>
-          <span id="raw-pad-count" class="gt-pill">0 个原生设备</span>
+          <h2>Raw Browser Data (navigator.getGamepads)</h2>
+          <span id="raw-pad-count" class="gt-pill">0 native devices</span>
         </div>
         <div id="raw-pads" class="gt-raw-grid"></div>
       </section>

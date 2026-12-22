@@ -332,25 +332,30 @@ function trySpawnTreat(ctx: CoreContext): TreatStickEntity | null {
       }
     }
 
-    const foodCapacity = Math.max(1, ctx.config.treatEnergyAmount);
-    const treat: TreatStickEntity = {
-      id: ctx.allocEntityId(),
-      pos: candidate,
-      angle: ctx.rand() * Math.PI * 2,
-      radius: TREAT_RADIUS,
-      flavor: TREAT_FLAVORS[Math.floor(ctx.visualRand() * TREAT_FLAVORS.length)],
-      opened: Boolean(ctx.arena.backyard || ctx.arena.treehouse),
-      amount: foodCapacity,
-      maxAmount: foodCapacity,
-      spawnAnimTimer: 0.28,
-      openAnimTimer: 0,
-      pulsePhase: ctx.visualRand() * Math.PI * 2,
-      activeEaters: 0,
-    };
-    ctx.treats.push(treat);
-    return treat;
+    return placeTreat(ctx, candidate);
   }
   return null;
+}
+
+/** Puts a fresh treat stick on the floor at `pos` (outdoor cat grass starts ready to eat). */
+export function placeTreat(ctx: CoreContext, pos: Vec2): TreatStickEntity {
+  const foodCapacity = Math.max(1, ctx.config.treatEnergyAmount);
+  const treat: TreatStickEntity = {
+    id: ctx.allocEntityId(),
+    pos,
+    angle: ctx.rand() * Math.PI * 2,
+    radius: TREAT_RADIUS,
+    flavor: TREAT_FLAVORS[Math.floor(ctx.visualRand() * TREAT_FLAVORS.length)],
+    opened: Boolean(ctx.arena.backyard || ctx.arena.treehouse),
+    amount: foodCapacity,
+    maxAmount: foodCapacity,
+    spawnAnimTimer: 0.28,
+    openAnimTimer: 0,
+    pulsePhase: ctx.visualRand() * Math.PI * 2,
+    activeEaters: 0,
+  };
+  ctx.treats.push(treat);
+  return treat;
 }
 
 /**

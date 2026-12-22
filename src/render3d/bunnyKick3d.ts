@@ -4,7 +4,7 @@ import { BREEDS } from '../render/cat';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 /**
- * 3D visual effects for Coco's Bunny Kick (兔子蹬):
+ * 3D visual effects for Coco's Bunny Kick:
  * - Pulsing sky-blue lock-on reticle during the pre-pounce butt wiggle
  * - Swirling low dust/fur puffs & rapid crescent kick-blur streaks around the kicking hind paws
  *   (kept airy so Coco's rapid-fire rabbit kicks and the victim's flailing limbs stay crystal clear!)

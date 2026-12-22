@@ -19,7 +19,7 @@ await page.route('http://film.local/**', (r) => {
   const f = files[p] ?? (p.startsWith('/clips/') ? path.join(KB, p) : path.join(root, 'public', p));
   return fs.existsSync(f) && fs.statSync(f).isFile() ? r.fulfill({ body: fs.readFileSync(f), contentType: type[f.split('.').pop()] }) : r.fulfill({ status: 404, body: '' });
 });
-const meta = Object.fromEntries(fs.readdirSync(`${KB}/clips`).map((id) => [id, JSON.parse(fs.readFileSync(`${KB}/clips/${id}/meta.json`))]));
+const meta = Object.fromEntries(fs.readdirSync(`${KB}/clips`).filter((id) => fs.existsSync(`${KB}/clips/${id}/meta.json`)).map((id) => [id, JSON.parse(fs.readFileSync(`${KB}/clips/${id}/meta.json`))]));
 await page.addInitScript(`window.__META=${JSON.stringify(meta)}`);
 await page.goto('http://film.local/');
 await page.waitForFunction(() => window.__ready, null, { timeout: 30000 });

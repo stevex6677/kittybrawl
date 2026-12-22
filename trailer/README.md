@@ -1,52 +1,50 @@
 # Kitty Brawl promo trailer
 
-A 93 s, 1080p60, 16:9 trailer with English on-screen text. All gameplay is the real game (real engine, renderer, HUD and sound effects), filmed frame by frame from scripted 3v3 shots and cut to a 128 BPM beat grid.
+A 66 s, 1080p60, 16:9 trailer with English on-screen text. All gameplay and menus are the real game (real engine, renderer, HUD and sound effects), filmed frame by frame from scripted 3v3 shots and cut to a 128 BPM beat grid.
 
-The finished film is `trailer/out/kitty-brawl-trailer.mp4`. It is about 130 MB, so it is git-ignored; rebuild it with the steps below.
+The finished film is `trailer/out/kitty-brawl-trailer.mp4`. It is git-ignored; rebuild it with the steps below.
+
+## The idea
+
+It sells two things: what the game is, and how much fun it is with friends on one couch. Six players join with whatever they have (keyboard, controllers, phones), then every scene is one readable gag from a real 3v3, ending on a match-point win and REMATCH?
 
 ## Script and timeline
 
-Beat 0 is the music drop at 0:03.75; one beat is 0.46875 s. `timeline.mjs` is the source of truth. If you change it, update this table.
+Beat 0 is the music drop at 0:02.8; one beat is 0.46875 s. `timeline.mjs` is the source of truth. If you change it, update this table.
 
-| Time | Beats | Clip (map) | What happens | On-screen text | Music |
-| --- | --- | --- | --- | --- | --- |
-| 0:00.0 | -8 to 4 | `open` (Treehouse Park) | Fake nature documentary with letterbox bars: Milky, Maodie (centre) and Maki sit calmly. A cat can hits Maodie on the drop, the bars snap off, and chaos erupts | *Cats are gentle, peaceful creatures.* / NOPE. | menu, then kitchen from the drop |
-| 0:05.6 | 4 to 8 | `pillow` (Bedroom) | Duel on the bed: Coco swats (5), Maodie throws the pillow back | PILLOW FIGHTS. | kitchen |
-| 0:07.5 | 8 to 12 | `snow` (Snowy Backyard) | Snowball duel: Momo hits (9), Hana dashes and hits back | SNOWBALL FIGHTS. | kitchen |
-| 0:09.4 | 12 to 16 | `watergun` (Bubble Bathroom) | Slippery marble tile duel: Didi charges a Water Gun Power Shot and blasts Coco sliding backward (13) | WATER GUN FIGHTS. | kitchen |
-| 0:11.3 | 16 to 20 | card: logo | Logo and all ten cats | KITTY BRAWL | kitchen |
-| 0:13.1 | 20 to 35 | `feeder` (Sunny Kitchen) | The auto feeder pours; Maodie eats. Mocha swats Maodie (25) and runs, Maodie gives chase, Didi sneaks in and empties the bowl. Maodie comes back to nothing | SUNNY KITCHEN / *Dinner is served.* / ONE DISTRACTS. / ONE DINES. | kitchen |
-| 0:20.2 | 35 to 42 | `rack` (Sunny Kitchen) | Coco throws three plates from the counter, one every two beats. Momo dodges two; the third hits (40) | DON'T WASH 'EM. / THROW 'EM. | kitchen |
-| 0:23.4 | 42 to 48 | `pan` (Sunny Kitchen) | Red light, green light: Maki creeps up with a frying pan, freezes when Maodie looks round, then swings (46) | PAN! | kitchen |
-| 0:26.3 | 48 to 56 | `mug` (Living Room) | Coco taps a coffee mug off the table; it shatters (52), igniting blazing golden Zoomies fur, and Coco leaps off the table to swat Maodie (54) | *Cats push things off tables.* / FOR POWER-UPS! | menu (48–52), treehouse from 52 |
-| 0:30.0 | 56 to 68 | `brawl3v3` (Treehouse Park) | Full 3v3 canopy brawl: both teams charge the sky bridges and smash head-on on the south terrace (60, brief slow-mo), sending cats flying and scoring back-to-back KOs (64–65) | TREEHOUSE PARK / 3v3 ALL-OUT BRAWL. / CLASH! | treehouse |
-| 0:35.6 | 68 to 80 | `seesaw` (Treehouse Park) | Maodie slams the seesaw (72), Coco flies to the deck in slow motion and throws a cat can at Milky (78) | SEE SEESAW. / SLAM SEESAW. / *Majestic.* / BONK! | treehouse |
-| 0:41.3 | 80 to 84 | `revive` (Sunny Backyard) | Pico knocks Maodie out (81); Coco runs in and starts licking | *Cats are solitary animals.* | backyard |
-| 0:43.1 | 84 to 96 | `guard` (Sunny Backyard) | The same take, closer: Coco licks while Mocha mirrors Pico's feints and swats Pico away (88). Maodie gets up (94) | ONE LICKS. / ONE GUARDS. / NO CAT LEFT BEHIND. | backyard |
-| 0:48.8 | 96 to 114 | `crew` (Whirlpool Park) | Tandem kayaks: Maodie paddles, Coco shoots (99, 100, 101). They hide behind a giant duck, come out with a Power Blast (107) that knocks the blue boat into the whirlpool, and a geyser spits it out (110) | WHIRLPOOL PARK / ONE PADDLES. / ONE SHOOTS. / DUCK! / *Cats hate water.* | waterpark |
-| 0:57.2 | 114 to 122 | `bounce` (Purr Playground) | Momo takes the trampoline (116) up to the highest perch | PURR PLAYGROUND / BOUNCE. / CLAIM THE HIGH GROUND. | waterpark, playground from 116 |
-| 1:00.9 | 122 to 132 | `rain` (Purr Playground) | Momo rains springs, then twin Mega Shots, on the cats below: triple KO (130) | ABUSE IT. | playground |
-| 1:05.6 | 132 to 136 | card: ten | | 10 CATS. / 10 RIDICULOUS ULTIMATES. | kitchen |
-| 1:07.5 | 136 to 142 | `u-momo` (Living Room) | Momo rides a robot vacuum straight through all three rivals | MOMO: ROOMBA RIDE | kitchen |
-| 1:10.3 | 142 to 149 | `u-coco` (Sunny Kitchen) | Coco butt-wiggles, pounces, rapid-fire bunny-kicks Mocha's belly and launches her flying across the bench (147) | COCO: BUNNY KICK | kitchen |
-| 1:13.6 | 149 to 158 | `u-hana` (Snowy Backyard) | Hana leads three cats in circles with a laser pointer, then straight into a stone lantern (156) | HANA: LASER POINTER / BONK! | kitchen |
-| 1:17.8 | 158 to 163 | card: players | Ten cats hop in one by one under a TV showing the 3v3 canopy brawl | UP TO 10 PLAYERS / ONE SCREEN. | kitchen |
-| 1:20.2 | 163 to 168 | card: inputs | Pad, keys, phone, one per beat | CONTROLLERS / KEYBOARDS / PHONES / LOCAL PARTY CHAOS. | kitchen |
-| 1:22.5 | 168 to 180 | `finale` (Treehouse Park) | 4:4. Mocha grows giant; blue cats frantically fling springs as Mocha stomps over and slams the whole blue team (176); the game's own GAME SET! finish | MATCH POINT. | kitchen, until the KO |
-| 1:28.1 | 180 to end | card: end | Key art, then a cat gets the last word | KITTY BRAWL / NINE LIVES. ZERO MERCY. / LOCAL PARTY BRAWLER • RED VS BLUE TEAMS • UP TO 10 PLAYERS / *No cats were harmed. Several plates were.* | match-win stinger |
+| Time | Beats | Clip (map) | What happens | On-screen text |
+| --- | --- | --- | --- | --- |
+| 0:00.0 | -6 to 4 | `open` (Treehouse Park) | Fake nature documentary; a cat can hits Maodie on the drop | *Cats are gentle, peaceful creatures.* / NOPE. |
+| 0:04.7 | 4 to 20 | `pillow`, `snow`, `watergun`, `rack` | Four quick duels | PILLOW / SNOWBALL / WATER GUN / PLATE FIGHTS. |
+| 0:12.2 | 20 to 24 | card: logo | Logo and all ten cats | COUCH PARTY BRAWLER / 2–10 PLAYERS |
+| 0:14.1 | 24 to 36 | `lobby` twice (real menus) | P1 to P6 join on a television with a keyboard, controllers and phones, one per beat; cut (32) to the VS splash, skipping the team screen | GRAB A CONTROLLER. / OR JUST YOUR PHONE. / LAST TEAM STANDING WINS. |
+| 0:19.7 | 36 to 48 | `feeder` (Sunny Kitchen) | Mocha baits Maodie away (40), Didi empties the bowl | *Dinner is served.* / ONE DISTRACTS. / ONE DINES. |
+| 0:25.3 | 48 to 54 | `pan` (Sunny Kitchen) | Maki creeps up with a frying pan (52) | *Friendships will be tested.* / PAN! |
+| 0:28.1 | 54 to 64 | `seesaw` (Treehouse Park) | Maodie slams the seesaw (56), Coco flies and throws a can (62) | SLAM SEESAW. / *Majestic.* / BONK! |
+| 0:32.8 | 64 to 72 | `brawl` (Sunny Backyard) | 3v3 on open ground, all six cats visible; Maodie goes down (69) | 3 VS 3. ZERO MANNERS. / OUCH! |
+| 0:36.6 | 72 to 80 | `guard` (Sunny Backyard) | Coco licks Maodie back up while Mocha holds off Pico (76) | ONE LICKS. / ONE GUARDS. |
+| 0:40.3 | 80 to 92 | `crew` (Whirlpool Park) | Tandem kayaks, giant duck, Power Blast (86), whirlpool | ONE PADDLES. / ONE SHOOTS. / *Cats hate water.* |
+| 0:45.9 | 92 to 99 | `u-momo` (Living Room) | Robot vacuum through all three rivals | 10 CATS. 10 RIDICULOUS ULTIMATES. / MOMO: ROOMBA RIDE |
+| 0:49.2 | 99 to 108 | `u-hana` (Snowy Backyard) | Laser pointer leads three cats into a stone lantern (106) | HANA: LASER POINTER / BONK! |
+| 0:53.4 | 108 to 116 | `finale` (Treehouse Park) | 4:4. Giant Mocha slams the last three of Blue (112) while Milky, Maodie, Coco and Maki look on | MATCH POINT. |
+| 0:57.2 | 116 to 123.5 | `win` (real menu) | The winners' shelf with confetti: Mocha, Milky, Maodie, Coco, Maki | REMATCH? |
+| 1:00.7 | 123.5 to end | card: end | Key art and address | NINE LIVES. ZERO MERCY. / COUCH PARTY BRAWLER, RED VS BLUE, 2–10 PLAYERS / KITTYBRAWL.COM / *No cats were harmed. Several friendships were.* |
 
 *Italic* text is the calm documentary voice (Playfair); capitals are the loud comic voice (Lilita One, or Titan One bursts). The jokes come from switching between the two.
 
 ### Creative brief (agreed with the user)
 
+- Goal: viewers learn what the game is, and that local multiplayer with friends is a riot. Say so early.
+- Show 3v3 (4v4 at the very most). Ten players is the limit, not the pitch: ten on screen looks crowded, so it only appears as "2–10 PLAYERS" text. The finale is a 5v5 because the user wanted five winners (Milky and Maki added), but two of Blue are already out and off screen, so at most eight cats are in view.
 - All gameplay in 3v3, with the native HUD, and all on-screen text in English.
 - Sell the fun and chaos of a party; don't teach rules.
-- Must have: the Treehouse seesaw and cat cans, the Playground trampoline and springs from the top perch, kitchen plates, the auto feeder, licking a teammate back to life, and a kayak crew of one paddler and one shooter.
+- Must have: the Treehouse seesaw and cat cans, kitchen plates, the auto feeder, licking a teammate back to life, and a kayak crew of one paddler and one shooter.
 - Open on Milky, Maodie (in the middle) and Maki.
 - Keep fights readable: few full 3v3 brawls, more feints, dodges, baits and teamwork. Matches are still 3v3; cats who aren't in the gag wait off screen.
-- No rushing. Show two ultimates at about 4 s each, not all ten. The duck scene was a favourite, so give the kayaks room.
+- No rushing. Show two ultimates at about 4 s each (Hana's laser pointer is a favourite), not all ten. The duck scene was a favourite, so give the kayaks room.
 - Don't put jump shots back to back; mix in swats, throws and brawls.
-- About 90 s in total.
+- No made-up roles on the cats. An earlier cut tagged them YOU, ROOMMATE, GRANDMA and so on; it confused viewers because it isn't in the game. Only use names the game uses (P1 to P6, cat names, RED and BLUE).
+- About 60 to 70 s, 80 s at most (the user found the 95 s cut too long). Save time by dropping whole gags, not by rushing the ones that stay.
 
 ## Rebuild
 
@@ -55,8 +53,8 @@ Run everything from the repo root. macOS on Apple Silicon is what it was built o
 ```sh
 trailer/setup.sh                            # once: ffmpeg, playwright-core, fonts, headless Chromium
 npm run dev -- --port 5861 --strictPort     # in another shell, needed for filming only
-trailer/film.sh                             # film all 19 clips, about 5 min
-trailer/build.sh                            # sound mix + picture + final mp4, about 3.5 min
+trailer/film.sh                             # film all 20 clips, about 5 min
+trailer/build.sh                            # sound mix + picture + final mp4, drawn in four parallel parts
 ```
 
 Working files go to `$KB_TMP` (default `/private/tmp/kb-trailer`, about 2.6 GB). macOS may clear that folder; `setup.sh` and `film.sh` bring it all back. Two agents working at once should each set their own `KB_TMP`, and run the dev server on their own port with `KB_PORT` set to match.
@@ -69,6 +67,8 @@ Working files go to `$KB_TMP` (default `/private/tmp/kb-trailer`, about 2.6 GB).
 | Look of captions, cards, wipes, end card | `edit.js` | `build.sh` |
 | Sound levels, graphics foley, loudness (-14 LUFS) | `mix.mjs` | `build.sh` |
 | What the cats or the camera do in a shot | `shots.ts` | `film.sh <clip>`, then `build.sh` |
+| Who joins in the lobby, with which cat and controls | `LOBBY.cast` in `timeline.mjs` | `film.sh lobby`, then `build.sh` |
+| The lobby and victory clips | `menus.mjs` | `film.sh lobby win`, then `build.sh` |
 | How much of a shot is filmed | `CLIPS` in `film.sh` | `film.sh <clip>`, then `build.sh` |
 
 Each entry of `CLIPS` in `timeline.mjs` is `[clip, beat in, beat out, clip in-point, options]`. Write the in-point as `inFor(hitTime, onBeat, beatIn)`, which lands the moment `hitTime` of the clip exactly on `onBeat`. A clip must be filmed for longer than it is used. Cards sit in `CARDS`, the film length in `END`.
@@ -91,21 +91,25 @@ node trailer/render.mjs --from 45 --to 52 --out /tmp/x.mp4   # one section, pict
 | `director.ts` | Runs a shot on the real `GameEngine`: scripted cats, AI for the rest, camera helpers |
 | `scout.mjs` | Runs shots without rendering |
 | `capture.mjs`, `shim.js` | Film one shot from the dev server; the shim controls the page's clock and audio |
+| `menus.mjs` | Films the real lobby, team, VS and victory screens with pretend controllers |
 | `film.sh`, `preview.sh` | Film the final clips; make low-res contact sheets |
 | `edit.html`, `edit.js`, `render.mjs` | Draw and encode the picture |
 | `mix.mjs` | Music, recorded game sound, foley, loudness |
 | `build.sh`, `setup.sh`, `env.mjs`, `tools/` | Final build, tool install, paths |
 | `assets/phone.png` | Screenshot of the phone controller page for the inputs card |
 
-`shots.ts` also holds unused shots: `bath`, `mega`, `standoff`, `bridge`, `duck` and `clash` (3v3 brawls from the second cut, `bath` now a duel), `cans`, the eight other ultimates (`u-*`) and AI-only looks at every map (`x-*`). The game source is not modified; `capture.mjs` only exposes a few private handles in the page it films.
+`film.sh` also films clips that only the 95 s cut used: `mug`, `revive`, `bounce`, `rain`. `shots.ts` holds more unused shots: `bath`, `mega`, `standoff`, `bridge`, `brawl3v3`, `duck` and `clash` (3v3 brawls from earlier cuts, `bath` now a duel), `cans`, the other ultimates (`u-*`) and AI-only looks at every map (`x-*`). The game source is not modified; `capture.mjs` only exposes a few private handles in the page it films.
 
 ## Things to know
 
 - **Film one clip at a time.** Parallel 1080p captures lose the WebGL context and give blank frames. Low-res previews in parallel are fine.
+- **Don't edit `shots.ts` or the game while filming.** The dev server reloads the page and the running clip fails. Check that every clip printed its line, and refilm any that didn't.
 - **Takes are repeatable.** The same shot and seed give the same action at the same times; only particles vary. `capture.mjs` stops if a frame ever drifts from the simulation.
-- **Gameplay changes move the hits.** The cut was timed against the game at commit `4f3bdcd`. After changes to physics, AI, maps or items, run `scout.mjs` on the affected shots and correct the hit times in `timeline.mjs` before refilming.
+- **Gameplay changes move the hits.** The cut was timed against rules version 7. After changes to physics, AI, maps or items, run `scout.mjs` on the affected shots and correct the hit times in `timeline.mjs` before refilming.
 - **`crew` is the touchiest shot.** The blue boat only gets swallowed if the Power Blast leaves it inside the whirlpool's eye. `tick` holds the current back until then. After any change to kayaks or currents, check with `scout.mjs crew` that a big splash follows about 1.35 s after the blast.
+- **The mug's prize is random.** The `mug` seed is picked so that it is Zoomies (golden fur). After a rules change, look for `onTomePickup zoomies` in `scout.mjs mug --seeds 1-60`.
 - **Snowballs home in**, so a sidestep doesn't dodge them. Plates fly straight and can be dodged.
-- **The round-result panel** appears about 1.1 s after a round-winning KO. Cut before it, as `rain` does.
+- **The round-result panel** appears about 1.1 s after a round-winning KO. Cut before it.
+- **The victory tune is 136 BPM**, unlike the 128 BPM map tunes. Everything after the `win` cut is timed with `VBEAT`.
 - **Loudness and sync were measured, not judged by ear.** Have a person listen after changing music or levels.
 - `setup.sh` installs Chromium in `$KB_TMP/browsers` on purpose: installing into Playwright's shared cache deletes builds it thinks are unused.

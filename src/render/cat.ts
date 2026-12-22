@@ -1319,16 +1319,16 @@ function rgbToHex(color: string): string {
 }
 
 const PHOTO_PORTRAIT_FILES: Partial<Record<CatBreed, string>> = {
-  milky: 'models/milky-portrait.png',
-  maki: 'models/maki-portrait.png',
-  maodie: 'models/maodie-portrait.png',
-  hana: 'models/hana-portrait.png',
-  mocha: 'models/mocha-portrait.png',
-  coco: 'models/coco-portrait.png',
-  pico: 'models/pico-portrait.png',
-  didi: 'models/didi-portrait.png',
-  yolo: 'models/yolo-portrait.png',
-  momo: 'models/momo-portrait.png',
+  milky: 'models/milky-portrait.webp',
+  maki: 'models/maki-portrait.webp',
+  maodie: 'models/maodie-portrait.webp',
+  hana: 'models/hana-portrait.webp',
+  mocha: 'models/mocha-portrait.webp',
+  coco: 'models/coco-portrait.webp',
+  pico: 'models/pico-portrait.webp',
+  didi: 'models/didi-portrait.webp',
+  yolo: 'models/yolo-portrait.webp',
+  momo: 'models/momo-portrait.webp',
 };
 
 const MAX_BREED_SCALE = Math.max(...BREED_ORDER.map((b) => BREEDS[b].scale));
@@ -1478,6 +1478,7 @@ export function drawCatPortrait(
       ctx.fillStyle = shade;
       ctx.fillRect(-r, -r, r * 2, r * 2);
       ctx.restore();
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(photo, dx, dy, dw, dh);
       return;
     }

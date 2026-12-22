@@ -1,3 +1,4 @@
+import { isZh, onLocaleChange, t, toggleLocale } from './i18n';
 import {
   enterFullscreen,
   isFullscreenShortcut,
@@ -11,6 +12,7 @@ export const MIN_VIEWPORT_HEIGHT = 520;
 const ALLOW_SMALL_SCREEN_CLASS = 'allow-small-screen';
 
 let gateActive = false;
+let gateDismissed = false;
 let gameBooted = false;
 let initialized = false;
 let onReadyCallback: (() => void) | null = null;
@@ -70,39 +72,60 @@ function syncGateUi(): void {
   root.setAttribute('aria-hidden', gateActive ? 'false' : 'true');
   if (!gateActive) return;
 
+  const badgeEl = document.getElementById('screen-gate-badge');
   const titleEl = document.getElementById('screen-gate-title');
   const descEl = document.getElementById('screen-gate-desc');
   const hintEl = document.getElementById('screen-gate-hint');
   const fsBtn = document.getElementById('screen-gate-fullscreen') as HTMLButtonElement | null;
+  const continueBtn = document.getElementById('screen-gate-continue') as HTMLButtonElement | null;
+  const langBtn = document.getElementById('screen-gate-lang') as HTMLButtonElement | null;
+
+  if (langBtn) {
+    langBtn.textContent = isZh() ? '🌐 中文 / EN' : '🌐 EN / 中文';
+  }
+  if (badgeEl) {
+    badgeEl.textContent = t('gate.badge');
+  }
+  if (fsBtn) {
+    fsBtn.textContent = t('gate.enterFullscreen');
+  }
+  if (continueBtn) {
+    continueBtn.textContent = t('gate.continueAnyway');
+  }
 
   const smallDevice = !gameBooted && isSmallPhysicalDevice();
 
   if (smallDevice) {
-    if (titleEl) titleEl.textContent = 'Larger Screen Required';
+    if (titleEl) titleEl.textContent = t('gate.largerTitle');
     if (descEl) {
-      descEl.textContent = 'Kitty Brawl is designed for tablets, desktops, and TV screens.';
+      descEl.textContent = t('gate.largerDesc');
     }
     if (hintEl) {
-      hintEl.textContent =
-        'Playing with friends on a big screen? Scan the QR code shown in the game to use your phone as a controller.';
+      hintEl.textContent = t('gate.largerHint');
     }
     if (fsBtn) fsBtn.hidden = true;
   } else {
-    if (titleEl) titleEl.textContent = 'Window Too Small';
+    if (titleEl) titleEl.textContent = t('gate.windowTitle');
     if (descEl) {
       descEl.textContent = gameBooted
-        ? 'Enlarge your browser window or switch to fullscreen to keep playing.'
-        : 'Enlarge your browser window or switch to fullscreen to play Kitty Brawl.';
+        ? t('gate.windowDescResume', { w: MIN_VIEWPORT_WIDTH, h: MIN_VIEWPORT_HEIGHT })
+        : t('gate.windowDescStart', { w: MIN_VIEWPORT_WIDTH, h: MIN_VIEWPORT_HEIGHT });
     }
     if (hintEl) {
-      hintEl.textContent = `Minimum window size: ${MIN_VIEWPORT_WIDTH} × ${MIN_VIEWPORT_HEIGHT}`;
+      hintEl.textContent = t('gate.minSize', { w: MIN_VIEWPORT_WIDTH, h: MIN_VIEWPORT_HEIGHT });
     }
     if (fsBtn) fsBtn.hidden = !isFullscreenSupported();
   }
 }
 
+function dismissGate(): void {
+  gateDismissed = true;
+  document.documentElement.classList.add(ALLOW_SMALL_SCREEN_CLASS);
+  evaluateGate();
+}
+
 function evaluateGate(): void {
-  const blocked = isViewportTooSmall();
+  const blocked = !gateDismissed && isViewportTooSmall();
   gateActive = blocked;
   syncGateUi();
 
@@ -114,12 +137,13 @@ function evaluateGate(): void {
 }
 
 /**
- * Initializes the small-screen gate before heavy game assets are loaded.
+ * Initializes the small-screen warning before heavy game assets are loaded.
  * Calls `onReady` immediately when the screen is large enough, or defers until
- * the window is resized above the minimum threshold.
+ * the window is resized above the recommended threshold or the user dismisses the warning.
  */
 export function initScreenGate(onReady: () => void): void {
   if (isForcedByUrl()) {
+    gateDismissed = true;
     document.documentElement.classList.add(ALLOW_SMALL_SCREEN_CLASS);
     gateActive = false;
     onReady();
@@ -135,6 +159,17 @@ export function initScreenGate(onReady: () => void): void {
     fsBtn?.addEventListener('click', () => {
       void enterFullscreen();
     });
+    const continueBtn = document.getElementById('screen-gate-continue');
+    continueBtn?.addEventListener('click', () => {
+      dismissGate();
+    });
+    const langBtn = document.getElementById('screen-gate-lang');
+    langBtn?.addEventListener('click', () => {
+      toggleLocale();
+    });
+    onLocaleChange(() => {
+      if (gateActive) syncGateUi();
+    });
 
     // Prevent keyboard navigation/input from leaking to the game behind the overlay
     window.addEventListener(
@@ -145,6 +180,16 @@ export function initScreenGate(onReady: () => void): void {
           e.preventDefault();
           e.stopImmediatePropagation();
           if (!e.repeat) void toggleFullscreen();
+          return;
+        }
+        if (
+          (e.key === 'Enter' || e.key === ' ') &&
+          document.activeElement instanceof HTMLButtonElement &&
+          document.getElementById('screen-gate')?.contains(document.activeElement)
+        ) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (!e.repeat) document.activeElement.click();
           return;
         }
         if (!e.metaKey && !e.ctrlKey) {

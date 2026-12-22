@@ -22,7 +22,7 @@ const RANGED: readonly CatBreed[] = ['hana', 'didi', 'milky', 'yolo', 'momo'];
 
 /** Small per-map adjustments for single-map drafts (series drafts average over all maps). */
 const MAP_ADJUST: Record<string, Partial<Record<CatBreed, number>>> = {
-  courtyard: { coco: 2, pico: 2, hana: 1 },
+  'living-room': { coco: 2, pico: 2, hana: 1 },
   bedroom: { mocha: 1, maodie: 2, pico: 2 },
   kitchen: { maodie: 2, coco: 2, pico: 2 },
   bathroom: { didi: 3, hana: 1, mocha: -2, maodie: 1 },

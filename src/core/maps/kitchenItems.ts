@@ -86,7 +86,7 @@ export function plateRack(counter: RectObstacle) {
 
 export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
   if (
-    arena.id !== 'courtyard' &&
+    arena.id !== 'living-room' &&
     arena.id !== 'kitchen' &&
     arena.id !== 'bedroom' &&
     arena.id !== 'playground' &&
@@ -106,7 +106,7 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
     const o = arena.obstacles.find(o => o.prop === surface)!;
     add(kind, { x: o.x + o.w / 2 + dx, y: o.y + o.h / 2 + dy }, o.surfaceHeight!, undefined, variant);
   }
-  if (arena.id === 'courtyard') {
+  if (arena.id === 'living-room') {
     // Plush throw pillows on the main sofa (and flanking lounge armchairs in Large) — identical mechanics to Bedroom pillows.
     place('pillow', 'sofa-main', -98, 6, 0);
     place('pillow', 'sofa-main', 98, 6, 2);

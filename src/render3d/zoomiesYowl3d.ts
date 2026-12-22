@@ -3,9 +3,9 @@ import { GameEngine } from '../engine';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 /**
- * Pico's Zoomies Yowl ("老吴老吴") 3D VFX:
- * - Beat 1 ("老吴~"): a crisp golden-amber vocal ripple ring expanding around Pico.
- * - Beat 2 ("老吴——!!"): a blazing 360° fiery team-rally shockwave with jagged sonic arcs,
+ * Pico's Zoomies Yowl 3D VFX:
+ * - Beat 1: a crisp golden-amber vocal ripple ring expanding around Pico.
+ * - Beat 2: a blazing 360° fiery team-rally shockwave with jagged sonic arcs,
  *   warm golden floor flash, and a rising vertical halo ring around Pico as Zoomies Fury ignites!
  */
 

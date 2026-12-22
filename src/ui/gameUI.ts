@@ -2,11 +2,13 @@ import { AiManager } from '../ai';
 import { SoundEffects } from '../audio';
 import { sanitizeGameConfig } from '../config';
 import { GameEngine } from '../engine';
+import { t } from '../i18n';
 import { renderDeviceSvg } from '../input/gamepadProfiles';
 import { GestureController, PracticeSandbox } from '../input/gesture';
 import { HardwareNoticeEvent, InputManager } from '../input/inputManager';
 import { Render3DController } from '../render3d/controller';
 import { onExternalSettingsFileChange } from '../settingsStore';
+import { PlayerControlFrame } from '../types';
 import { AutosavePill } from './autosavePill';
 import { ControllersPanel } from './controllersPanel';
 import { FrontEnd } from './frontEnd';
@@ -84,6 +86,7 @@ export class GameUI {
         this.controllersPanel?.cancelCapture();
       },
       onQuitToMainMenu: () => this.frontEnd.quitToMainMenu(),
+      getTutorial: () => this.frontEnd.tutorial,
     });
     this.gestureLab = new GestureLab(engine, input, gesture, sandbox, settings, autosave, {
       isMenuOpen: () => this.menu.isOpen(),
@@ -183,6 +186,11 @@ export class GameUI {
     return this.replayPanel.isActive();
   }
 
+  /** Until its last lesson the tutorial moves the sparring cat instead of the AI. */
+  steerTutorialPartner(frames: PlayerControlFrame[]): void {
+    this.frontEnd.tutorial.steerPartner(frames);
+  }
+
   /** Advances replay playback by `dt` seconds. */
   stepReplay(dt: number): void {
     this.replayPanel.step(dt);
@@ -216,19 +224,19 @@ export class GameUI {
     let text = '';
     let tone = 'connected';
     if (ev.type === 'reconnected' && ev.assignedTo !== undefined) {
-      text = `${ev.name} reconnected → Player ${ev.assignedTo + 1}`;
+      text = t('toast.reconnected', { name: ev.name, n: ev.assignedTo + 1 });
       tone = 'connected';
     } else if (ev.type === 'connected' && ev.assignedTo !== undefined) {
-      text = `${ev.name} connected → Player ${ev.assignedTo + 1}`;
+      text = t('toast.connectedAssigned', { name: ev.name, n: ev.assignedTo + 1 });
       tone = 'connected';
     } else if (ev.type === 'connected') {
-      text = `${ev.name} connected · Menu → Controls to assign`;
+      text = t('toast.connectedUnassigned', { name: ev.name });
       tone = 'connected';
     } else {
       text =
         ev.assignedTo !== undefined
-          ? `Player ${ev.assignedTo + 1}'s ${ev.name} disconnected`
-          : `${ev.name} disconnected`;
+          ? t('toast.disconnectedAssigned', { name: ev.name, n: ev.assignedTo + 1 })
+          : t('toast.disconnected', { name: ev.name });
       tone = 'disconnected';
     }
 

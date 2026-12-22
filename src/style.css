@@ -3869,8 +3869,214 @@ body.fe-match-point #test-mode-panel,
 body.fe-results #test-mode-panel,
 body.fe-results #round-overlay,
 body.fe-match-point #round-overlay,
-body.fe-results .hud {
+body.fe-results .hud,
+body.tutorial-active #test-mode-panel,
+body.tutorial-active #round-overlay,
+body.tutorial-active #menu-tip,
+body.tutorial-active .hud-score {
   display: none !important;
+}
+
+/* How to Play: lesson card and floor marker ------------------------------- */
+/* The card takes the top center, over the far wall, so the menu buttons step aside */
+body.tutorial-active .hud {
+  justify-content: flex-end;
+}
+
+.lesson {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 12;
+  display: grid;
+  gap: 8px;
+  width: min(620px, 100% - 490px); /* clear of the menu buttons on the right */
+  padding: 12px 18px 14px;
+  border-radius: 16px;
+  background: rgba(47, 21, 48, 0.9);
+  box-shadow: 0 10px 28px rgba(32, 13, 32, 0.45);
+  color: var(--wall-cream);
+  font-size: clamp(14px, 1.9vh, 18px);
+  font-weight: 700;
+  line-height: 1.4;
+  transform: translateX(-50%);
+}
+
+@media (max-width: 960px) {
+  .lesson {
+    top: 54px;
+    width: min(620px, 100% - 24px);
+  }
+}
+
+.lesson.hidden,
+.lesson-mark.hidden,
+.lesson-mark i.hidden {
+  display: none;
+}
+
+.lesson-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.lesson h2 {
+  font-size: clamp(20px, 3vh, 30px);
+  font-weight: 900;
+  font-style: italic;
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+
+.lesson-step {
+  color: var(--fe-gold);
+  font-size: 0.9em;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.lesson-skip {
+  margin-left: auto;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 99px;
+  background: rgba(255, 244, 222, 0.14);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lesson-skip:hover {
+  background: rgba(255, 244, 222, 0.28);
+}
+
+.lesson ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  list-style: none;
+}
+
+.lesson li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.lesson li::before {
+  content: '';
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+  margin-top: 0.1em;
+  border: 2px solid var(--fe-gold);
+  border-radius: 50%;
+}
+
+.lesson li b {
+  color: var(--fe-gold);
+}
+
+.lesson li.done {
+  color: #a9f5bb;
+}
+
+.lesson li.done::before {
+  content: '✓';
+  display: grid;
+  place-items: center;
+  border-color: #80ed99;
+  background: #80ed99;
+  color: var(--wall-ink);
+  font-size: 0.85em;
+  font-weight: 900;
+}
+
+.lesson li.done b {
+  color: inherit;
+}
+
+.lesson-tip {
+  color: #e6cfa9;
+  font-size: 0.9em;
+}
+
+.lesson.done {
+  box-shadow: 0 0 0 3px #80ed99, 0 10px 28px rgba(32, 13, 32, 0.45);
+}
+
+.lesson kbd,
+.lesson .gp-cap {
+  min-width: 24px;
+  height: 24px;
+  margin: 0 2px;
+  padding: 0 7px;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 22px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.lesson kbd {
+  border-color: rgba(255, 244, 222, 0.6);
+  background: rgba(255, 244, 222, 0.16);
+}
+
+.lesson-mark {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.lesson-mark svg {
+  width: 100%;
+  height: 100%;
+}
+
+.lesson-mark polygon {
+  fill: rgba(255, 209, 102, 0.24);
+  stroke: var(--fe-gold);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  animation: lesson-glow 0.8s ease-in-out infinite alternate;
+}
+
+.lesson-mark i {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.lesson-mark i::before {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: -17px;
+  width: 34px;
+  height: 26px;
+  background: var(--fe-gold);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  filter: drop-shadow(0 3px 0 var(--fe-ink));
+  animation: lesson-bounce 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes lesson-glow {
+  from { opacity: 0.55; }
+}
+
+@keyframes lesson-bounce {
+  to { transform: translateY(-12px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lesson-mark polygon,
+  .lesson-mark i::before { animation: none; }
 }
 
 #fe-root {
@@ -4143,6 +4349,16 @@ body.fe-results .hud {
   color: rgba(255, 244, 222, 0.65);
 }
 
+.fe-top-tools {
+  position: absolute;
+  top: 20px;
+  right: 24px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .fe-fullscreen-btn {
   position: absolute;
   top: 20px;
@@ -4161,6 +4377,64 @@ body.fe-results .hud {
   font-weight: 800;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
+}
+
+.fe-top-tools .fe-fullscreen-btn {
+  position: static;
+}
+
+.fe-lang-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px 5px 11px;
+  border: 1.5px solid rgba(255, 244, 222, 0.28);
+  border-radius: 999px;
+  background: rgba(47, 21, 48, 0.78);
+  color: rgba(255, 244, 222, 0.72);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(32, 13, 32, 0.28);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.fe-lang-btn:hover {
+  background: rgba(47, 21, 48, 0.96);
+  border-color: rgba(255, 244, 222, 0.55);
+  transform: translateY(-1px);
+}
+
+.fe-lang-btn:focus-visible,
+.fe-lang-btn.nav-focus {
+  outline: 3px solid #ffd166;
+  outline-offset: 2px;
+}
+
+.fe-lang-btn .lang-icon {
+  display: block;
+  flex-shrink: 0;
+  color: #ffd166;
+  margin-right: 1px;
+}
+
+.fe-lang-btn .lang-opt {
+  padding: 3px 7px;
+  border-radius: 999px;
+  line-height: 1.15;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.fe-lang-btn .lang-opt.active {
+  background: var(--wall-cream);
+  color: var(--wall-ink);
+}
+
+.fe-lang-btn .lang-sep {
+  opacity: 0.35;
+  font-size: 11px;
 }
 
 .fe-fullscreen-btn:hover {
@@ -4239,7 +4513,7 @@ body.fe-results .hud {
 }
 
 .fe-main-logo {
-  width: min(340px, 30vw);
+  width: min(340px, 30vw, 42vh);
   filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.5));
 }
 
@@ -4404,10 +4678,29 @@ body.fe-results .hud {
   color: #fcd34d;
 }
 
-/* Short windows: just the logo and the three choices (the footer still offers phones) */
+/* Short windows: just the logo and the choices (the footer still offers phones) */
+@media (max-height: 780px) {
+  .fe-pad-banner {
+    display: none;
+  }
+}
+
 @media (max-height: 520px) {
   .fe-main-col {
     gap: 8px;
+    padding-bottom: 80px;
+  }
+
+  .fe-main-list {
+    gap: 5px;
+  }
+
+  .fe-main-item {
+    padding-block: 6px;
+  }
+
+  .fe-main-item:first-child b {
+    font-size: 26px;
   }
 
   .fe-main-logo {
@@ -5744,6 +6037,57 @@ body.fe-results .hud {
 .fe-results-actions .nav-focus {
   outline: 4px solid var(--wall-cream) !important;
   outline-offset: 3px;
+}
+
+/* How to Play is over: the graduate next to a few notes for real matches */
+.fe-lessons-body {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3vw;
+  min-height: 0;
+}
+
+.fe-lessons-body .fe-lineup {
+  flex: 0 1 46vh;
+  align-self: stretch;
+}
+
+.fe-lessons-notes {
+  max-width: 560px;
+  padding: 22px 28px 26px;
+  border-radius: 4px;
+  background: #fdf6e6;
+  color: #33231a;
+  text-align: left;
+  box-shadow: 0 12px 30px rgba(32, 13, 32, 0.6);
+  transform: rotate(1deg);
+}
+
+.fe-lessons-notes h3 {
+  margin-bottom: 12px;
+  font-size: clamp(20px, 3vh, 30px);
+  font-weight: 900;
+}
+
+.fe-lessons-notes ul {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  font-size: clamp(14px, 2vh, 19px);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.fe-lessons-notes b {
+  display: block;
+  font-weight: 900;
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .fe-lessons-body { flex-direction: column; }
+  .fe-lessons-body .fe-lineup { flex: 1 1 0; align-self: auto; width: 60vw; }
 }
 
 .fe-results-confetti {

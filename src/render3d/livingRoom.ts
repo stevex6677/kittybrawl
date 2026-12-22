@@ -623,7 +623,7 @@ function makeWarmHaloTexture(): THREE.CanvasTexture {
 }
 
 // -----------------------------------------------------------------------------
-// Cozy Living Room (`courtyard`) Realistic-Scale 3D Scene Builder
+// Cozy Living Room (`living-room`) Realistic-Scale 3D Scene Builder
 // Scale Anchor: 1 world unit ≈ 1 cm (Cat body length ~48, shoulder ~30, sitting ears ~59)
 // -----------------------------------------------------------------------------
 

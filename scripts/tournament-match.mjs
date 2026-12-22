@@ -6,7 +6,7 @@
 //   npm run tournament:match -- --a <bot-id> --b <bot-id>/sparring/rush --series 2 --workers auto --out tournament/results/my-run
 //
 //   # Quick single-map smoke / debug match:
-//   npm run tournament:match -- --a <bot-id> --b builtin-difficult --map courtyard --save-replay --verify-replay
+//   npm run tournament:match -- --a <bot-id> --b builtin-difficult --map living-room --save-replay --verify-replay
 //   npm run tournament:match -- --list
 
 import fs from 'node:fs';
@@ -57,7 +57,7 @@ function printHelp() {
 Usage:
   npm run tournament:match -- --a <bot-id> --b <opp-id> --series 1 --no-replay
   npm run tournament:match -- --a <bot-id> --b <bot-id>/sparring/rush --series 2 --workers auto --out <dir>
-  npm run tournament:match -- --a <bot-id> --b builtin-difficult --map courtyard --save-replay --verify-replay
+  npm run tournament:match -- --a <bot-id> --b builtin-difficult --map living-room --save-replay --verify-replay
   npm run tournament:match -- --list
 
 Options:
@@ -65,7 +65,7 @@ Options:
   --b <entryId>        Entry B ID (Blue in non-swapped games, first-pick in sub-series 2)
   --series [n]         Run n Plan-A paired series (each = 2 drafts x all maps x Red/Blue swap = 24 games)
   --single-draft       With --series: run 1 draft (12 games) instead of paired A-first + B-first (24 games)
-  --map <id|random>    Single-map mode map ID (courtyard | bedroom | kitchen | bathroom | snow-backyard | treehouse | random)
+  --map <id|random>    Single-map mode map ID (living-room | bedroom | kitchen | bathroom | snow-backyard | treehouse | random)
   --maps <a,b,c>       Comma-separated map pool (default: all 6 tournament maps)
   --rounds <n>         Number of single-map games (or mirrored pairs with --mirror). Default: 1
   --mirror             In single-map mode, play a second game swapping Red/Blue & first pick on same map+seed
@@ -507,7 +507,6 @@ try {
           );
     writeLeagueBundle({
       runDir: OUT_DIR,
-      rulesVersion: tournament.RULES_VERSION,
       seed: BASE_SEED,
       format: SERIES_MODE
         ? SINGLE_DRAFT

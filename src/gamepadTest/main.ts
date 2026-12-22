@@ -31,7 +31,7 @@ const eventLogEl = document.getElementById('event-log') as HTMLUListElement;
 
 function syncSplitButton(): void {
   const on = input.getSplitDualJoyCon();
-  btnSplit.textContent = `拆分 Joy-Con (L+R)：${on ? '开' : '关'}`;
+  btnSplit.textContent = `Split Joy-Con (L+R): ${on ? 'ON' : 'OFF'}`;
   btnSplit.classList.toggle('off', !on);
 }
 syncSplitButton();
@@ -53,18 +53,18 @@ btnClearLog.addEventListener('click', () => {
 
 function compassLabel(dir: Vec2): string {
   const mag = Math.hypot(dir.x, dir.y);
-  if (mag < 0.15) return '居中 (0.00, 0.00)';
+  if (mag < 0.15) return 'Center (0.00, 0.00)';
   const deg = (Math.atan2(dir.y, dir.x) * 180) / Math.PI;
   const dirs = [
-    { name: '→ 右', a: 0 },
-    { name: '↘ 右下', a: 45 },
-    { name: '↓ 下', a: 90 },
-    { name: '↙ 左下', a: 135 },
-    { name: '← 左', a: 180 },
-    { name: '← 左', a: -180 },
-    { name: '↖ 左上', a: -135 },
-    { name: '↑ 上', a: -90 },
-    { name: '↗ 右上', a: -45 },
+    { name: '→ Right', a: 0 },
+    { name: '↘ Down-Right', a: 45 },
+    { name: '↓ Down', a: 90 },
+    { name: '↙ Down-Left', a: 135 },
+    { name: '← Left', a: 180 },
+    { name: '← Left', a: -180 },
+    { name: '↖ Up-Left', a: -135 },
+    { name: '↑ Up', a: -90 },
+    { name: '↗ Up-Right', a: -45 },
   ];
   let best = dirs[0];
   let bestDiff = Infinity;
@@ -79,10 +79,10 @@ function compassLabel(dir: Vec2): string {
 }
 
 function sourceTag(index: number): string {
-  if (index >= PHONE_VIRTUAL_INDEX_BASE) return '手机手柄';
+  if (index >= PHONE_VIRTUAL_INDEX_BASE) return 'Phone Controller';
   if (index >= 100) return 'WebHID';
-  if (index >= SPLIT_JOYCON_INDEX_BASE) return '自动拆分 Split';
-  return `原生 Slot ${index + 1}`;
+  if (index >= SPLIT_JOYCON_INDEX_BASE) return 'Auto-Split';
+  return `Native Slot ${index + 1}`;
 }
 
 interface ActionSpec {
@@ -95,15 +95,15 @@ function getActionsForPad(pad: Gamepad, bind: GamepadBindings): ActionSpec[] {
   const profile = getGamepadProfile(pad);
   const nav = getMenuNavButtons(profile.kind);
   return [
-    { id: 'melee', name: '游戏：挥爪 / 舔毛', buttonIndex: bind.melee },
-    { id: 'dash', name: '游戏：冲刺 Dash', buttonIndex: bind.dash },
-    { id: 'dart', name: '游戏：弹簧 / 瞄准', buttonIndex: bind.dart },
-    { id: 'jump', name: '游戏：跳跃 / 大招', buttonIndex: bind.jump },
-    { id: 'confirm', name: '菜单：确认', buttonIndex: nav.confirm },
-    { id: 'back', name: '菜单：返回', buttonIndex: nav.back },
-    { id: 'pause', name: '系统：暂停菜单', buttonIndex: profile.menuButtons[0] ?? 9 },
-    { id: 'l', name: '肩键：L / SL', buttonIndex: 4 },
-    { id: 'r', name: '肩键：R / SR', buttonIndex: 5 },
+    { id: 'melee', name: 'Game: Swipe / Lick', buttonIndex: bind.melee },
+    { id: 'dash', name: 'Game: Dash', buttonIndex: bind.dash },
+    { id: 'dart', name: 'Game: Spring / Aim', buttonIndex: bind.dart },
+    { id: 'jump', name: 'Game: Jump / Ult', buttonIndex: bind.jump },
+    { id: 'confirm', name: 'Menu: Confirm', buttonIndex: nav.confirm },
+    { id: 'back', name: 'Menu: Back', buttonIndex: nav.back },
+    { id: 'pause', name: 'System: Pause Menu', buttonIndex: profile.menuButtons[0] ?? 9 },
+    { id: 'l', name: 'Shoulder: L / SL', buttonIndex: 4 },
+    { id: 'r', name: 'Shoulder: R / SR', buttonIndex: 5 },
   ];
 }
 
@@ -111,18 +111,18 @@ function describeButtonActions(pad: Gamepad, bind: GamepadBindings, btnIdx: numb
   const profile = getGamepadProfile(pad);
   const nav = getMenuNavButtons(profile.kind);
   const roles: string[] = [];
-  if (bind.melee === btnIdx) roles.push('游戏：挥爪/舔毛');
-  if (bind.dash === btnIdx) roles.push('游戏：冲刺');
-  if (bind.dart === btnIdx) roles.push('游戏：弹簧/瞄准');
-  if (bind.jump === btnIdx) roles.push('游戏：跳跃/大招');
-  if (profile.menuButtons.includes(btnIdx)) roles.push('系统：暂停');
-  if (nav.confirm === btnIdx) roles.push('菜单：确认');
-  if (nav.back === btnIdx) roles.push('菜单：返回');
-  if (nav.addCpu === btnIdx) roles.push('菜单：+AI');
-  if (nav.removeCpu === btnIdx) roles.push('菜单：-AI');
-  if (btnIdx === 4) roles.push('左肩键 (L/SL)');
-  if (btnIdx === 5) roles.push('右肩键 (R/SR)');
-  return roles.length > 0 ? roles.join(' · ') : '未绑定动作';
+  if (bind.melee === btnIdx) roles.push('Game: Swipe/Lick');
+  if (bind.dash === btnIdx) roles.push('Game: Dash');
+  if (bind.dart === btnIdx) roles.push('Game: Spring/Aim');
+  if (bind.jump === btnIdx) roles.push('Game: Jump/Ult');
+  if (profile.menuButtons.includes(btnIdx)) roles.push('System: Pause');
+  if (nav.confirm === btnIdx) roles.push('Menu: Confirm');
+  if (nav.back === btnIdx) roles.push('Menu: Back');
+  if (nav.addCpu === btnIdx) roles.push('Menu: +AI');
+  if (nav.removeCpu === btnIdx) roles.push('Menu: -AI');
+  if (btnIdx === 4) roles.push('Left Shoulder (L/SL)');
+  if (btnIdx === 5) roles.push('Right Shoulder (R/SR)');
+  return roles.length > 0 ? roles.join(' · ') : 'Unbound';
 }
 
 function pushLog(padName: string, headline: string, detail: string): void {
@@ -167,13 +167,13 @@ function buildGameCards(): void {
   const infoByIdx = new Map(infos.map((i) => [i.index, i]));
   const bindings = input.getBindings();
 
-  gamePadCountEl.textContent = `${pads.length} 个手柄`;
+  gamePadCountEl.textContent = `${pads.length} ${pads.length === 1 ? 'controller' : 'controllers'}`;
   gamePadsEl.innerHTML = '';
   gameCards.clear();
 
   if (pads.length === 0) {
     gamePadsEl.innerHTML =
-      '<div class="gt-empty">暂未检测到手柄。请通过蓝牙或 USB 连接手柄，然后<b>按一下任意按键</b>唤醒浏览器识别。</div>';
+      '<div class="gt-empty">No controllers detected yet. Connect a controller via Bluetooth or USB, then <b>press any button</b> to wake browser detection.</div>';
     return;
   }
 
@@ -201,7 +201,7 @@ function buildGameCards(): void {
       <div>${renderDeviceSvg(profile.kind, 34)}</div>
       <div>
         <div class="gt-card-title">${displayName}</div>
-        <div class="gt-card-meta">${sourceTag(pad.index)} · kind=${profile.kind} · mapping=${pad.mapping || '(raw)'} · 旋转 ${effectiveDeg}°</div>
+        <div class="gt-card-meta">${sourceTag(pad.index)} · kind=${profile.kind} · mapping=${pad.mapping || '(raw)'} · rotation ${effectiveDeg}°</div>
       </div>
     `;
 
@@ -215,9 +215,9 @@ function buildGameCards(): void {
       else if (info.battery.level <= 1) batteryEl.classList.add('low');
       else if (info.battery.level === 2) batteryEl.classList.add('mid');
     } else if (profile.isSwitch) {
-      batteryEl.textContent = '电量需 WebHID';
+      batteryEl.textContent = 'Battery requires WebHID';
       batteryEl.classList.add('na');
-      batteryEl.title = '浏览器标准 Gamepad API 不提供电量，点上方“+ WebHID 直连 Switch 手柄”即可读取真实电量';
+      batteryEl.title = 'The standard browser Gamepad API does not expose battery level. Click "+ Pair Switch Controller via WebHID" above to read live battery status.';
     } else {
       batteryEl.hidden = true;
     }
@@ -226,13 +226,13 @@ function buildGameCards(): void {
       const buzz = document.createElement('button');
       buzz.type = 'button';
       buzz.className = 'gt-mini-btn';
-      buzz.textContent = '〰 震动';
+      buzz.textContent = '〰 Rumble';
       buzz.addEventListener('click', () => input.buzzGamepad(pad.index));
       badges.appendChild(buzz);
     }
     const ownerEl = document.createElement('span');
     ownerEl.className = 'gt-owner' + (owner === null ? ' idle' : '');
-    ownerEl.textContent = owner !== null ? `P${owner + 1}` : '未分配';
+    ownerEl.textContent = owner !== null ? `P${owner + 1}` : 'Unassigned';
     badges.appendChild(ownerEl);
 
     head.append(who, badges);
@@ -249,7 +249,7 @@ function buildGameCards(): void {
     radar.appendChild(dot);
     const dirLabel = document.createElement('div');
     dirLabel.className = 'gt-dir-label';
-    dirLabel.textContent = '居中 (0.00, 0.00)';
+    dirLabel.textContent = 'Center (0.00, 0.00)';
     stickWrap.append(radar, dirLabel);
 
     const actionsWrap = document.createElement('div');
@@ -286,12 +286,12 @@ function buildGameCards(): void {
 }
 
 function buildRawCards(nativePads: Gamepad[]): void {
-  rawPadCountEl.textContent = `${nativePads.length} 个原生设备`;
+  rawPadCountEl.textContent = `${nativePads.length} ${nativePads.length === 1 ? 'native device' : 'native devices'}`;
   rawPadsEl.innerHTML = '';
   rawCards.clear();
 
   if (nativePads.length === 0) {
-    rawPadsEl.innerHTML = '<div class="gt-empty">navigator.getGamepads() 当前为空</div>';
+    rawPadsEl.innerHTML = '<div class="gt-empty">navigator.getGamepads() is currently empty</div>';
     return;
   }
 
@@ -375,13 +375,13 @@ btnCopy.addEventListener('click', () => {
   void navigator.clipboard
     .writeText(text)
     .then(() => {
-      btnCopy.textContent = '✅ 已复制到剪贴板';
+      btnCopy.textContent = '✅ Copied to Clipboard';
       window.setTimeout(() => {
-        btnCopy.textContent = '📋 复制诊断信息';
+        btnCopy.textContent = '📋 Copy Diagnostics';
       }, 1500);
     })
     .catch(() => {
-      window.prompt('复制以下诊断信息：', text);
+      window.prompt('Copy diagnostic info below:', text);
     });
 });
 
@@ -445,7 +445,7 @@ function tick(): void {
         const fmt = formatButtonForKind(b, profile.kind);
         pushLog(
           displayName,
-          `按下 B${b} (${fmt.label})`,
+          `Pressed B${b} (${fmt.label})`,
           describeButtonActions(pad, bind, b)
         );
       }
@@ -460,7 +460,7 @@ function tick(): void {
     const dirKey = moving ? compassLabel(dir).split(' ')[0] : '';
     const lastDirKey = prevDirBucket.get(pad.index) ?? '';
     if (dirKey && dirKey !== lastDirKey) {
-      pushLog(displayName, `摇杆方向 ${compassLabel(dir)}`, `原始轴 (${(pad.axes[0] ?? 0).toFixed(2)}, ${(pad.axes[1] ?? 0).toFixed(2)})`);
+      pushLog(displayName, `Stick ${compassLabel(dir)}`, `Raw axes (${(pad.axes[0] ?? 0).toFixed(2)}, ${(pad.axes[1] ?? 0).toFixed(2)})`);
     }
     prevDirBucket.set(pad.index, dirKey);
 

@@ -842,7 +842,7 @@ export interface PlayerState {
   laserCrashCount: number;
   laserPounceCount: number;
 
-  // Coco's Bunny Kick (兔子蹬)
+  // Coco's Bunny Kick
   /** Active phase of Coco's Bunny Kick skill */
   bunnyKickPhase: BunnyKickPhase;
   /** Seconds elapsed in the current Bunny Kick phase */
@@ -860,7 +860,7 @@ export interface PlayerState {
   /** Seconds since this cat last took a Bunny Kick thump (drives recoil jolt) */
   bunnyKickHitAge: number;
 
-  // Didi's Space Heater (小太阳)
+  // Didi's Space Heater
   /** > 0 while this cat is basking in a friendly Space Heater circle (visual warmth glow) */
   heaterWarmTimer: number;
   /** Increments periodically while receiving HP or Energy inside a friendly Space Heater */
@@ -868,7 +868,7 @@ export interface PlayerState {
   /** Cumulative HP restored by friendly Space Heaters this round */
   heaterHealedTotal: number;
 
-  // Momo's Roomba Ride (扫地机器人骑士)
+  // Momo's Roomba Ride
   /** Increments on every Roomba bumper ram hit (VFX, bumper recoil & callouts detect fresh bonks) */
   roombaBumpCount: number;
   /** Seconds since the last Roomba bumper impact (drives physical front-bumper spring recoil & LED flash) */
@@ -895,7 +895,7 @@ export type CatSkillKind =
   | 'shadow-clones'
   | 'roomba-ride';
 
-/** Didi's mini red-glowing parabolic Space Heater ("小太阳"): warms & restores HP + Energy to Didi & allies in range */
+/** Didi's mini red-glowing parabolic Space Heater: warms & restores HP + Energy to Didi & allies in range */
 export interface SpaceHeaterEntity {
   id: number;
   ownerId: PlayerId;
@@ -955,7 +955,7 @@ export interface ShadowPoofEvent {
   hit?: boolean;
 }
 
-/** Expanding 360° sound-wave ring from Pico's "老吴老吴" Zoomies Yowl (visual; buff lands on beat 2) */
+/** Expanding 360° sound-wave ring from Pico's Zoomies Yowl (visual; buff lands on beat 2) */
 export interface YowlWave {
   id: number;
   ownerId: PlayerId;
@@ -965,7 +965,7 @@ export interface YowlWave {
   radius: number;
   timer: number;
   duration: number;
-  /** False on beat 1 ("老吴~"), true on the huge beat 2 team-rally burst ("老吴——!!") */
+  /** False on beat 1, true on the huge beat 2 team-rally burst */
   rally: boolean;
 }
 

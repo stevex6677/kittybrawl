@@ -1,4 +1,5 @@
 import Peer, { type DataConnection } from 'peerjs';
+import { getLocale } from '../i18n';
 import {
   PHONE_LINK_TIMEOUT_MS,
   PHONE_PEER_OPTIONS,
@@ -127,6 +128,7 @@ export class PhoneControllerBridge {
     url.search = '';
     url.hash = '';
     url.searchParams.set(PHONE_ROOM_PARAM, this.roomId);
+    url.searchParams.set('lang', getLocale());
     if (hostOverride) url.hostname = hostOverride;
     return url.toString();
   }

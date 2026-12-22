@@ -293,7 +293,7 @@ const SNOW_BACKYARD_THEME: ArenaTheme = {
 };
 
 const THEMES: Record<string, ArenaTheme> = {
-  courtyard: LIVING_ROOM,
+  'living-room': LIVING_ROOM,
   kitchen: KITCHEN,
   playground: PLAYGROUND,
   bathroom: KITCHEN,
