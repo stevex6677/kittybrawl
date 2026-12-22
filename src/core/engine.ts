@@ -342,9 +342,9 @@ export class GameEngine {
   public get hissWaves(): HissWave[] { return this.fx.hissWaves; }
   /** Mocha's Scratcher Rampage finale shockwaves (visual) */
   public get slamWaves(): SlamWave[] { return this.fx.slamWaves; }
-  /** Pico's Zoomies Yowl ("老吴老吴") expanding vocal / rally shockwaves (visual) */
+  /** Pico's Zoomies Yowl expanding vocal / rally shockwaves (visual) */
   public get yowlWaves(): YowlWave[] { return this.fx.yowlWaves; }
-  /** Didi's active mini Space Heaters ("小太阳") warming Didi & allies in range */
+  /** Didi's active mini Space Heaters warming Didi & allies in range */
   public spaceHeaters: SpaceHeaterEntity[] = [];
   /** Yolo's Shadow Clones: active AI decoys (identical 3D look & status bar, fragile real HP) */
   public shadowClones: ShadowCloneState[] = [];
@@ -410,7 +410,7 @@ export class GameEngine {
   /** Per cat: Scratcher Rampage roar / finale slam already happened this cast */
   private rampageRoarDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   private rampageSlamDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
-  /** Per cat: Pico's Zoomies Yowl beat 1 ("老吴~") & beat 2 rally ("老吴——!!") already fired */
+  /** Per cat: Pico's Zoomies Yowl beat 1 & beat 2 rally already fired */
   private yowlBeat1Done: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   private yowlRallyDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   /** Per cat: Didi's Space Heater switch-on click already fired this cast */

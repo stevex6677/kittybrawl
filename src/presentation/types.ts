@@ -134,13 +134,13 @@ export interface SoundHooks {
   /** Coco missed and flops onto her back kicking empty air */
   onBunnyWhiff?: (ev: SoundEvent) => void;
   /**
-   * Pico's "老吴老吴" Zoomies Yowl battle cry & team rally SFX.
-   * Fires on beat 1 (`yowl1`, "老吴~") and beat 2 (`rally`, "老吴——!!" team Zoomies burst).
+   * Pico's Zoomies Yowl battle cry & team rally SFX.
+   * Fires on beat 1 (`yowl1`) and beat 2 (`rally`, team Zoomies burst).
    */
   onZoomiesYowl?: (ev: SoundEvent, phase: 'yowl1' | 'rally') => void;
   /** Didi shivers in the cold right as she reaches down to deploy her Space Heater */
   onSpaceHeaterCast?: (ev: SoundEvent) => void;
-  /** Didi sets down and switches ON her red-glowing mini Space Heater ("小太阳") */
+  /** Didi sets down and switches ON her red-glowing mini Space Heater */
   onSpaceHeaterPlace?: (ev: SoundEvent) => void;
   /** Gentle warm recovery chime while basking inside a friendly Space Heater circle */
   onSpaceHeaterPulse?: (ev: SoundEvent) => void;

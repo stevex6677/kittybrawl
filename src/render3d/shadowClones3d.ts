@@ -202,7 +202,7 @@ function createSmokePuffMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * Renders Yolo's Shadow Clones (暗影分身):
+ * Renders Yolo's Shadow Clones:
  * - Pools real `PlushCat3D` instances for active decoys so clones are 100% visually identical
  *   to real Yolo (same `YoloGlbRig`, walk/gallop IK, claw swipes, hurt flash, team ring, buffs).
  * - Renders stylized 3D ninja smoke poofs on split/fade and a dramatic, multi-layered 3D Shadow

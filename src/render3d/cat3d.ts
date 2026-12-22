@@ -2207,19 +2207,19 @@ export class PlushCat3D {
     const huntAmt = alive ? clamp01(this.huntSmooth) : 0;
     const pounce = pounceBeats(p.laserPounceT >= 0 ? p.laserPounceT / LASER_POINTER.pounceDur : -1);
 
-    // Coco's Bunny Kick (兔子蹬): caster choreography and pinned victim flail
+    // Coco's Bunny Kick: caster choreography and pinned victim flail
     const bunnyActive = alive && p.skillActive === 'bunny-kick' && p.bunnyKickPhase !== 'none';
     const bunnyGrabbed = alive && p.bunnyGrabbedBy !== null;
 
-    // Pico's Zoomies Yowl ("老吴老吴"): arched-back puff, airplane ears & two warbling battle yowls
+    // Pico's Zoomies Yowl: arched-back puff, airplane ears & two warbling battle yowls
     const yowlT = alive && p.skillActive === 'zoomies-yowl' ? p.skillTimer : -1;
     const yb = yowlBeats(yowlT);
 
-    // Didi's Space Heater ("小太阳"): snappy placement pose + cozy warmth glow inside friendly ring
+    // Didi's Space Heater: snappy placement pose + cozy warmth glow inside friendly ring
     const heaterPlaceT = alive && p.skillActive === 'space-heater' ? p.skillTimer : -1;
     const heaterWarm = alive ? clamp01(p.heaterWarmTimer / 0.22) : 0;
 
-    // Momo's Roomba Ride (扫地机器人骑士): sleek designer robot vacuum with regal boss-cat perch
+    // Momo's Roomba Ride: sleek designer robot vacuum with regal boss-cat perch
     const ridingRoomba = alive && p.skillActive === 'roomba-ride';
     const rmb = roombaBeats(ridingRoomba ? p.skillTimer : -1, p.skillDuration);
 
@@ -2323,7 +2323,7 @@ export class PlushCat3D {
       this.chirpMouthMesh.visible = false;
       this.currentSitAmount = 0;
 
-      // Cozy curled-up sleeping circle KO ("像猫睡觉一样盘成一个圈睡觉")
+      // Cozy curled-up sleeping circle KO pose
       this.koProgress = Math.min(1, this.koProgress + simDt * 1.9);
       const k = this.koProgress;
       const ease = k * k * (3 - 2 * k);
