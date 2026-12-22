@@ -33,6 +33,7 @@ import {
 } from './menuWidgets';
 import { TEAM_COLORS, TEAM_NAMES } from './players';
 import { GameBooleanKey } from './settingSpecs';
+import type { Tutorial } from './tutorial';
 
 const BREEDS_STORAGE_KEY = 'kitty_brawl_breeds_v1';
 const TELEMETRY_STORAGE_KEY = 'kitty_brawl_show_telemetry';
@@ -115,6 +116,8 @@ export interface PauseMenuDeps {
   onMenuClose?: () => void;
   /** Pause menu → "Quit to Main Menu". */
   onQuitToMainMenu?: () => void;
+  /** While it is running, the Match page restarts or skips a lesson instead of a round. */
+  getTutorial: () => Tutorial;
 }
 
 /**
@@ -188,13 +191,26 @@ export class PauseMenu {
     this.root.addEventListener('click', (e) => {
       if (e.target === this.root) this.close();
     });
+    byId('btn-skip-lesson').addEventListener('click', () => {
+      this.close();
+      deps.getTutorial().skipLesson();
+    });
     byId('btn-restart').addEventListener('click', () => {
+      if (deps.getTutorial().isActive()) {
+        this.close();
+        deps.getTutorial().restartLesson();
+        return;
+      }
       this.confirm('Restart round?', 'Current round progress will be lost. Scores stay the same.', 'Restart', () => {
         this.close();
         engine.resetRound(false);
       });
     });
     byId('btn-quit-main').addEventListener('click', () => {
+      if (deps.getTutorial().isActive()) {
+        deps.onQuitToMainMenu?.();
+        return;
+      }
       this.confirm('Quit to main menu?', 'This match and its scores will be lost.', 'Quit', () => deps.onQuitToMainMenu?.());
     });
 
@@ -362,6 +378,9 @@ export class PauseMenu {
     engine.paused = true;
     input.inputBlocked = true;
     this.modalWasOpen = false;
+    const learning = this.deps.getTutorial().isActive();
+    byId('btn-restart').textContent = learning ? 'Restart Lesson' : 'Restart Round';
+    byId('btn-skip-lesson').classList.toggle('hidden', !learning);
     this.renderOptions();
     this.renderTabs();
     this.hintMode = this.defaultHintMode();

@@ -113,6 +113,11 @@ export class Render3DController {
     this.emitChange();
   }
 
+  /** Where a point in the arena (height `z` above the floor) shows on the stage, in CSS pixels. */
+  public projectToStage(x: number, y: number, z = 0): { x: number; y: number } | null {
+    return this.renderer3d?.projectTestPoint(x, y, z) ?? null;
+  }
+
   public setTelemetryVisible(visible: boolean): void {
     this.telemetryVisible = visible;
     this.renderer3d?.setTelemetryVisible(visible);
