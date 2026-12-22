@@ -96,9 +96,9 @@ export interface SeesawActiveSwing {
 export interface SeesawEntity {
   id: string;
   config: SeesawConfig;
-  /** World-space center of the low Launch End (起飞端) */
+  /** World-space center of the low Launch End */
   launchPos: Vec2;
-  /** World-space center of the raised Hammer End (重锤端) */
+  /** World-space center of the raised Hammer End */
   hammerPos: Vec2;
   /**
    * Normalized plank tilt in [-1.15 .. +1.15]:

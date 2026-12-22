@@ -4,9 +4,9 @@ import { spaceHeaterWarmth } from '../skills';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 /**
- * Didi's Space Heater ("小太阳暖气霸主") 3D prop + glowing warm circle:
+ * Didi's Space Heater 3D prop + glowing warm circle:
  *
- * - A charming retro mini parabolic dish space heater ("小太阳") with cream pedestal base,
+ * - A charming retro mini parabolic dish space heater with cream pedestal base,
  *   rotary switch & red power LED, oscillating brushed-copper parabolic reflector dish,
  *   cherry-red molten quartz heating cone + concentric spiral coils, and dark wire grille cage.
  * - Real warm orange-red PointLight casting cozy red-orange illumination onto Didi & the floor.
@@ -174,7 +174,7 @@ export class SpaceHeater3D {
     this.moteGeo = new THREE.SphereGeometry(1, 8, 6);
     this.sharedGeos.push(this.zoneGeo, this.coneGeo, this.moteGeo);
 
-    // Shared geometries for the mini parabolic dish space heater ("小太阳")
+    // Shared geometries for the mini parabolic dish space heater
     const baseFootGeo = new THREE.CylinderGeometry(11.5, 13.0, 2.6, 24);
     const baseTopGeo = new THREE.CylinderGeometry(8.2, 11.4, 2.4, 24);
     const knobGeo = new THREE.CylinderGeometry(1.4, 1.5, 1.4, 12);
@@ -451,7 +451,7 @@ export class SpaceHeater3D {
       const baseYaw = Math.PI / 2 - h.facingAngle;
       rig.propGroup.rotation.y = baseYaw;
 
-      // Gentle oscillating sweep just like a real "小太阳" dish space heater!
+      // Gentle oscillating sweep just like a real dish space heater!
       const headYaw = Math.sin(h.timer * 1.45) * 0.48 * warmth;
       rig.headPivot.rotation.y = headYaw;
 

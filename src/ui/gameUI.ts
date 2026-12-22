@@ -2,6 +2,7 @@ import { AiManager } from '../ai';
 import { SoundEffects } from '../audio';
 import { sanitizeGameConfig } from '../config';
 import { GameEngine } from '../engine';
+import { t } from '../i18n';
 import { renderDeviceSvg } from '../input/gamepadProfiles';
 import { GestureController, PracticeSandbox } from '../input/gesture';
 import { HardwareNoticeEvent, InputManager } from '../input/inputManager';
@@ -223,19 +224,19 @@ export class GameUI {
     let text = '';
     let tone = 'connected';
     if (ev.type === 'reconnected' && ev.assignedTo !== undefined) {
-      text = `${ev.name} reconnected → Player ${ev.assignedTo + 1}`;
+      text = t('toast.reconnected', { name: ev.name, n: ev.assignedTo + 1 });
       tone = 'connected';
     } else if (ev.type === 'connected' && ev.assignedTo !== undefined) {
-      text = `${ev.name} connected → Player ${ev.assignedTo + 1}`;
+      text = t('toast.connectedAssigned', { name: ev.name, n: ev.assignedTo + 1 });
       tone = 'connected';
     } else if (ev.type === 'connected') {
-      text = `${ev.name} connected · Menu → Controls to assign`;
+      text = t('toast.connectedUnassigned', { name: ev.name });
       tone = 'connected';
     } else {
       text =
         ev.assignedTo !== undefined
-          ? `Player ${ev.assignedTo + 1}'s ${ev.name} disconnected`
-          : `${ev.name} disconnected`;
+          ? t('toast.disconnectedAssigned', { name: ev.name, n: ev.assignedTo + 1 })
+          : t('toast.disconnected', { name: ev.name });
       tone = 'disconnected';
     }
 

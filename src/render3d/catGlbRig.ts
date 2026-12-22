@@ -992,7 +992,7 @@ export interface QuadrupedPoseInputs {
   scared?: number;
   /** Seconds since a Hissteria cast started (< 0 or past its duration = not hissing) */
   hissT?: number;
-  /** Seconds since Pico's Zoomies Yowl ("老吴老吴") started (< 0 = not yowling) */
+  /** Seconds since Pico's Zoomies Yowl started (< 0 = not yowling) */
   yowlT?: number;
   /** Seconds since Didi's Space Heater placement started (< 0 = not placing) */
   heaterPlaceT?: number;
@@ -1012,7 +1012,7 @@ export interface QuadrupedPoseInputs {
    * the two-paw `slap` down onto the dot.
    */
   hunt?: { stalk: number; wiggle: number; leap: number; slap: number } | null;
-  /** Coco's Bunny Kick (兔子蹬) caster pose inputs */
+  /** Coco's Bunny Kick caster pose inputs */
   bunnyKick?: { phase: BunnyKickPhase; t: number } | null;
   /** Grabbed victim state when pinned by Coco's Bunny Kick */
   bunnyGrabbed?: { hitAge: number } | null;
@@ -1914,7 +1914,7 @@ export class QuadrupedGlbRig {
 
   /**
    * Discover every intermediate spine, neck, and tail bone on this skeleton so the KO sleeping
-   * curl ("盘成一个圆圈睡觉") bends smoothly across the entire back and tail with zero kinks.
+   * curl (curled up in a circle sleeping) bends smoothly across the entire back and tail with zero kinks.
    */
   private initKoChains(): void {
     const B = this.profile.bones;
@@ -2569,7 +2569,7 @@ export class QuadrupedGlbRig {
   }
 
   /**
-   * Curled-up sleeping cat KO pose ("盘成一个圆圈睡觉"):
+   * Curled-up sleeping cat KO pose:
    * Settles snugly onto the floor, bends every spine, neck, and head bone smoothly into a
    * closed donut/croissant circle (nose tucked back toward the haunch), folds all four paws
    * inside the curl, and wraps the full tail tightly around the outer floor rim to close the ring.
@@ -2819,7 +2819,7 @@ export class QuadrupedGlbRig {
   }
 
   /**
-   * Coco's Bunny Kick (兔子蹬):
+   * Coco's Bunny Kick:
    * - wiggle: flat predatory crouch with a head-stabilized 16 Hz butt wiggle
    * - pounce: soaring tackle with front paws stretched wide like grappling hooks
    * - kick / whiff: rolled onto back/side, front paws bear-hugging, hind legs jackhammering at 12 Hz
@@ -2943,7 +2943,7 @@ export class QuadrupedGlbRig {
           this.rotBody(leg.b, (0.38 * hug - 0.2 * shoveU) * rollIn, 0, -s * 0.16 * hug * rollIn);
           this.rotBody(leg.c, 0.28 * hug * rollIn, 0, 0);
         } else {
-          // BLISTERING RABBIT KICKS (兔子蹬) firing straight forward into the opponent's belly!
+          // BLISTERING RABBIT KICKS firing straight forward into the opponent's belly!
           let hipP: number;
           let kneeP: number;
           let hockP: number;
@@ -3120,7 +3120,7 @@ export class QuadrupedGlbRig {
     const hThrust = hb.thrust;
     const hRecover = hb.recover;
     const hRage = Math.sin(inp.time * 70 + inp.playerId) * hOpen;
-    // Pico's Zoomies Yowl ("老吴老吴"): arched-back cat-fight standoff, flattened airplane ears,
+    // Pico's Zoomies Yowl: arched-back cat-fight standoff, flattened airplane ears,
     // two rhythmic "Lao—Wuuu~" warbling head throws with throat vibrato & puffed bristled tail
     const yb = yowlBeats(inp.yowlT ?? -1);
     const yPuff = yb.puff;
@@ -3370,7 +3370,7 @@ export class QuadrupedGlbRig {
       0.018 * hRage + 0.024 * yWarble + 0.06 * yHeadYaw + 0.07 * dazeRoll + waddle + 0.05 * wigOsc +
       Math.sin(inp.time * 62 + inp.playerId) * 0.075 * hShiver +
       this.paddleTorsoRoll * 0.42 * kp;
-    // Yowl: slight side-on intimidation stance ("侧身炸毛威慑") so the arched silhouette reads huge
+    // Yowl: slight side-on intimidation stance (puffed-up sideways arch) so the arched silhouette reads huge
     // Hunt wiggle: the rump swings side to side
     const bodyYaw = 0.22 * yPuff * (inp.playerId === 0 ? 1 : -1) + 0.07 * wigOsc;
 
@@ -3601,7 +3601,7 @@ export class QuadrupedGlbRig {
       0.18 * hWiggle -
       0.12 * hLeap +
       0.2 * hSlap +
-      // Yowl ("老—吴~~"): chin dips low on "老", then throws head high on "吴~~" with throat vibrato
+      // Yowl: chin dips low on onset, then throws head high on sustained yowl with throat vibrato
       0.56 * yHeadLift +
       0.14 * yBurst +
       0.065 * yWarble -
@@ -3645,7 +3645,7 @@ export class QuadrupedGlbRig {
     this.rot(B.head, headPitch, headYaw * 0.55, idleTilt + 0.2 * vb.shake * vomit);
     this.lickMiss = 0;
     if (allyHeal > 0.01) this.applyAllyLick(inp.lickTarget ?? null, allyHeal, healPhase, dt, unitsPerModel);
-    // Expressive airplane ears ("飞机耳") during yowl / hiss / startle / high-pressure water gun blast
+    // Expressive flattened airplane ears during yowl / hiss / startle / high-pressure water gun blast
     const earFlat = Math.min(1, Math.max(inp.wind ? .9 : 0, yEar, hPuff * 0.85, pStartle * 0.7, kgRecoil * 0.52 * kg));
     if (earFlat > 0.01) {
       this.rot(B.earL, 0.36 * earFlat, 0.24 * earFlat, -0.82 * earFlat);
@@ -4318,7 +4318,7 @@ export class QuadrupedGlbRig {
   }
 
   /**
-   * Warbling round "O" cat-fight yowling mouth ("老吴老吴") with vibrating pink tongue & peeking fangs.
+   * Warbling round "O" cat-fight yowling mouth with vibrating pink tongue & peeking fangs.
    * Distinct from Hissteria's flat wide snarl: rounder vocal cavity that pulses with throat vibrato.
    */
   private updateYowlMouth(open: number, warble: number, burst: number, headLift: number): void {

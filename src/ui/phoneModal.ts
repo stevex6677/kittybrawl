@@ -1,5 +1,6 @@
 import { hintCap, HintMode, MenuNavigator } from './menuNav';
 import QRCode from 'qrcode';
+import { onLocaleChange, t } from '../i18n';
 import { renderDeviceSvg } from '../input/gamepadProfiles';
 import { InputManager } from '../input/inputManager';
 import { PHONE_VIRTUAL_INDEX_BASE } from '../input/phoneProtocol';
@@ -31,6 +32,7 @@ export class PhonePairingModal {
   private open = false;
   private selectedIp = '';
   private renderedRoom = '';
+  private lastHintMode: HintMode = { kind: 'keyboard' };
   private onCloseCb: (() => void) | null = null;
 
   constructor(private readonly input: InputManager) {
@@ -39,36 +41,32 @@ export class PhonePairingModal {
     this.backdrop.className = 'modal-backdrop phone-modal-backdrop hidden';
     this.backdrop.setAttribute('role', 'dialog');
     this.backdrop.setAttribute('aria-modal', 'true');
-    this.backdrop.setAttribute('aria-label', 'Connect Phone Controllers');
+    this.backdrop.setAttribute('aria-label', t('phone.modalAria'));
 
     this.backdrop.innerHTML = `
       <div class="modal-panel phone-modal-panel">
         <header class="modal-header phone-modal-header">
           <div>
-            <h3>Use your phone as a controller</h3>
-            <p class="phone-modal-sub">Up to ${MAX_PLAYERS} players on one screen (gamepads + phones)</p>
+            <h3 id="phone-modal-title"></h3>
+            <p class="phone-modal-sub" id="phone-modal-sub"></p>
           </div>
-          <button type="button" class="btn phone-modal-close" data-nav-default aria-label="Close">Back</button>
+          <button type="button" class="btn phone-modal-close" data-nav-default></button>
         </header>
         <div class="phone-modal-body">
           <div class="phone-modal-qr-col">
             <div class="phone-qr-box" id="phone-qr-host">
-              <div class="phone-qr-loading">Generating QR code…</div>
+              <div class="phone-qr-loading"></div>
             </div>
             <div class="phone-url-row">
               <input type="text" readonly class="phone-url-input" id="phone-url-input" value="" />
-              <button type="button" class="btn phone-copy-btn" id="phone-copy-btn">Copy</button>
+              <button type="button" class="btn phone-copy-btn" id="phone-copy-btn"></button>
             </div>
             <div class="phone-ip-row hidden" id="phone-ip-wrap">
-              <label for="phone-ip-select">Computer IP:</label>
+              <label for="phone-ip-select" id="phone-ip-label"></label>
               <select id="phone-ip-select" data-nav data-nav-adjust class="phone-ip-select"></select>
             </div>
-            <div class="phone-modal-tip">
-              Connect your phone and computer to the <strong>same Wi-Fi</strong> (or a phone hotspot), then scan with your camera — no app needed. Both devices need internet access to pair.
-            </div>
-            <div class="phone-modal-tip">
-              Address bar in the way? On Android the controller goes fullscreen on first tap. On iPhone, add it to the Home Screen (Share → Add to Home Screen) — tap <strong>?</strong> on the phone for steps. Room code: <strong class="phone-room-code"></strong>
-            </div>
+            <div class="phone-modal-tip" id="phone-tip-wifi"></div>
+            <div class="phone-modal-tip" id="phone-tip-fullscreen"></div>
           </div>
 
           <div class="phone-modal-list-col">
@@ -124,8 +122,8 @@ export class PhonePairingModal {
       if (!url) return;
       try {
         await navigator.clipboard.writeText(url);
-        this.copyBtn.textContent = 'Copied';
-        window.setTimeout(() => (this.copyBtn.textContent = 'Copy'), 1400);
+        this.copyBtn.textContent = t('common.copied');
+        window.setTimeout(() => (this.copyBtn.textContent = t('common.copy')), 1400);
       } catch {
         this.urlInput.select();
         document.execCommand('copy');
@@ -143,12 +141,39 @@ export class PhonePairingModal {
       // Room id can be regenerated if the old one was still held by another tab
       if (this.input.getPhoneBridge().getRoomId() !== this.renderedRoom) void this.refreshLanInfo();
     });
+
+    this.syncStaticCopy();
+    onLocaleChange(() => {
+      this.syncStaticCopy();
+      this.renderHints(this.lastHintMode);
+      if (this.open) {
+        this.renderConnectedList();
+        void this.refreshLanInfo();
+      }
+    });
+  }
+
+  private syncStaticCopy(): void {
+    this.backdrop.setAttribute('aria-label', t('phone.modalAria'));
+    this.backdrop.querySelector('#phone-modal-title')!.textContent = t('phone.title');
+    this.backdrop.querySelector('#phone-modal-sub')!.textContent = t('phone.sub', { max: MAX_PLAYERS });
+    this.backdrop.querySelector('.phone-modal-close')!.setAttribute('aria-label', t('common.close'));
+    this.copyBtn.textContent = t('common.copy');
+    this.backdrop.querySelector('#phone-ip-label')!.textContent = t('phone.computerIp');
+    this.backdrop.querySelector('#phone-tip-wifi')!.innerHTML = t('phone.tipWifi');
+    this.backdrop.querySelector('#phone-tip-fullscreen')!.innerHTML = t('phone.tipFullscreen');
+    if (this.renderedRoom) {
+      this.backdrop.querySelectorAll('.phone-room-code').forEach((el) => (el.textContent = this.renderedRoom));
+    }
+    const qrLoading = this.qrHost.querySelector('.phone-qr-loading');
+    if (qrLoading && !this.qrHost.querySelector('svg')) qrLoading.textContent = t('phone.generatingQr');
   }
 
   private renderHints(mode: HintMode): void {
-    this.backdrop.querySelector('.phone-modal-close')!.innerHTML = `${hintCap(mode, 'back')} Back`;
+    this.lastHintMode = mode;
+    this.backdrop.querySelector('.phone-modal-close')!.innerHTML = `${hintCap(mode, 'back')} ${t('common.back')}`;
     this.backdrop.querySelector('.phone-nav-hints')!.innerHTML =
-      `<span>✥ Move</span><span>${hintCap(mode, 'confirm')} Select</span><span>${hintCap(mode, 'back')} Back</span>`;
+      `<span>✥ ${t('common.move')}</span><span>${hintCap(mode, 'confirm')} ${t('common.select')}</span><span>${hintCap(mode, 'back')} ${t('common.back')}</span>`;
   }
 
   public update(): void {
@@ -212,8 +237,7 @@ export class PhonePairingModal {
     this.urlInput.value = url;
 
     if (onLoopback && lanHosts.length === 0) {
-      this.qrHost.innerHTML =
-        "<div class=\"phone-qr-loading\">This page is open via localhost, which phones can't reach<br/><small>Open the game via your computer's LAN IP or the deployed URL, then scan</small></div>";
+      this.qrHost.innerHTML = `<div class="phone-qr-loading">${t('phone.localhostError')}</div>`;
       return;
     }
 
@@ -225,7 +249,7 @@ export class PhonePairingModal {
         color: { dark: '#14111d', light: '#ffffff' },
       });
     } catch {
-      this.qrHost.innerHTML = `<div class="phone-qr-loading">Couldn't generate the QR code — copy the link below instead</div>`;
+      this.qrHost.innerHTML = `<div class="phone-qr-loading">${t('phone.qrError')}</div>`;
     }
   }
 
@@ -236,25 +260,21 @@ export class PhonePairingModal {
     const total = Math.min(MAX_PLAYERS, pads.length);
 
     this.summaryEl.innerHTML = `
-      <span>🎮 Gamepads <b>${physical.length}</b></span>
-      <span>📱 Phones <b>${phones.length}</b></span>
-      <span>👥 Players <b>${total} / ${MAX_PLAYERS}</b></span>
+      <span>${t('phone.summaryGamepads', { n: physical.length })}</span>
+      <span>${t('phone.summaryPhones', { n: phones.length })}</span>
+      <span>${t('phone.summaryPlayers', { n: total, max: MAX_PLAYERS })}</span>
     `;
 
     const bridge = this.input.getPhoneBridge();
     const ready = bridge.isSignalingReady();
     this.statusEl.className = 'phone-relay-status ' + (ready ? 'ok' : 'err');
     this.statusEl.textContent = ready
-      ? `● Room ${bridge.getRoomId()} is ready · Scan to join`
-      : `● ${bridge.getSignalingError() ?? 'Connecting to the pairing server…'}`;
+      ? t('phone.roomReady', { room: bridge.getRoomId() })
+      : `● ${bridge.getSignalingError() ?? t('phone.connectingServer')}`;
 
     this.listEl.innerHTML = '';
     if (pads.length === 0) {
-      this.listEl.innerHTML = `
-        <div class="phone-empty">
-          No devices yet. Scan the QR code with a phone, or press any button on a gamepad to join!
-        </div>
-      `;
+      this.listEl.innerHTML = `<div class="phone-empty">${t('phone.empty')}</div>`;
       return;
     }
 
@@ -264,14 +284,14 @@ export class PhonePairingModal {
       const row = document.createElement('div');
       row.className = 'phone-row' + (isPhone ? ' is-phone' : '');
       const badgeColor = owner !== null ? PLAYER_COLORS[owner] : '#64748b';
-      const badgeLabel = owner !== null ? `P${owner + 1}` : 'Unassigned';
+      const badgeLabel = owner !== null ? `P${owner + 1}` : t('common.unassigned');
 
       row.innerHTML = `
         <span class="phone-row-badge" style="background:${badgeColor}">${badgeLabel}</span>
         <span class="phone-row-icon">${renderDeviceSvg(pad.profile.kind, 22)}</span>
         <div class="phone-row-info">
           <div class="phone-row-name"></div>
-          <div class="phone-row-sub">${isPhone ? 'Phone controller' : pad.index >= 100 ? 'WebHID gamepad' : 'USB / Bluetooth gamepad'}</div>
+          <div class="phone-row-sub">${isPhone ? t('phone.subPhone') : pad.index >= 100 ? t('phone.subWebHid') : t('phone.subGamepad')}</div>
         </div>
         <div class="phone-row-actions"></div>
       `;
@@ -283,7 +303,7 @@ export class PhonePairingModal {
         buzz.dataset.navId = `buzz-${pad.index}`;
         buzz.type = 'button';
         buzz.className = 'ctrl-buzz-btn';
-        buzz.title = 'Buzz to identify';
+        buzz.title = t('phone.buzzTitle');
         buzz.textContent = '〰';
         buzz.addEventListener('click', () => this.input.buzzGamepad(pad.index));
         actions.appendChild(buzz);
@@ -293,8 +313,8 @@ export class PhonePairingModal {
         kick.dataset.navId = `kick-${pad.index}`;
         kick.type = 'button';
         kick.className = 'phone-kick-btn';
-        kick.title = 'Disconnect this phone';
-        kick.textContent = 'Kick';
+        kick.title = t('phone.kickTitle');
+        kick.textContent = t('phone.kick');
         kick.addEventListener('click', () => this.input.getPhoneBridge().kickPhone(pad.index));
         actions.appendChild(kick);
       }

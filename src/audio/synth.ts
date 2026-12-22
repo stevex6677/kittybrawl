@@ -704,7 +704,7 @@ export const synth = {
     noiseBurst(ctx, out, mega ? 0.18 : 0.07, 'lowpass', mega ? 900 : 1400, 200, mega ? 0.16 : 0.07);
   },
 
-  /** Fallback synth warbling cat-fight yowl ("老—吴~~") when MP3 clips are unavailable */
+  /** Fallback synth warbling cat-fight yowl when MP3 clips are unavailable */
   zoomiesYowl(ctx: AudioContext, out: Out, climax: boolean): void {
     const dur = climax ? 0.55 : 0.42;
     const base = climax ? 340 : 300;
@@ -729,7 +729,7 @@ export const synth = {
     noiseBurst(ctx, out, 0.18, 'highpass', 2400, 1600, 0.04, 1.4, 0.02);
   },
 
-  /** Didi's Space Heater ("小太阳"): crisp rotary switch CLACK + warm coil hum swell + cozy chord */
+  /** Didi's Space Heater: crisp rotary switch CLACK + warm coil hum swell + cozy chord */
   spaceHeaterPlace(ctx: AudioContext, out: Out): void {
     // Tactile plastic switch click/clack
     noiseBurst(ctx, out, 0.032, 'highpass', 2200, 1200, 0.22, 1.4);

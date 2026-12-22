@@ -1,5 +1,6 @@
 import { AiManager } from '../ai';
 import { GameEngine } from '../engine';
+import { aiDifficultyLabel, I18nKey, onLocaleChange, t } from '../i18n';
 import {
   formatButtonForKind,
   GamepadKind,
@@ -12,7 +13,7 @@ import {
   SPLIT_JOYCON_INDEX_BASE,
 } from '../input/inputManager';
 import { BREEDS } from '../render/cat';
-import { AI_DIFFICULTIES, AI_DIFFICULTY_LABELS, AiDifficulty, KeyboardBindings, PlayerId } from '../types';
+import { AI_DIFFICULTIES, AiDifficulty, KeyboardBindings, PlayerId } from '../types';
 import { PHONE_VIRTUAL_INDEX_BASE } from '../input/phoneProtocol';
 import { createDeviceCycle } from './deviceChoices';
 import { byId } from './dom';
@@ -22,12 +23,12 @@ import { PLAYER_COLORS } from './players';
 
 type GamepadActionKey = 'jump' | 'melee' | 'dart' | 'dash' | 'brake';
 
-const ACTION_ROWS: { label: string; key: GamepadActionKey & keyof KeyboardBindings }[] = [
-  { label: 'Jump · hold for skill', key: 'jump' },
-  { label: 'Paw · swipe / pick up, hold to lick', key: 'melee' },
-  { label: 'Spring · throw / drop pan, hold to aim', key: 'dart' },
-  { label: 'Dash', key: 'dash' },
-  { label: 'Brake', key: 'brake' },
+const ACTION_ROWS: { labelKey: I18nKey; key: GamepadActionKey & keyof KeyboardBindings }[] = [
+  { labelKey: 'ctrl.act.jump', key: 'jump' },
+  { labelKey: 'ctrl.act.melee', key: 'melee' },
+  { labelKey: 'ctrl.act.dart', key: 'dart' },
+  { labelKey: 'ctrl.act.dash', key: 'dash' },
+  { labelKey: 'ctrl.act.brake', key: 'brake' },
 ];
 
 /**
@@ -86,12 +87,14 @@ export class ControllersPanel {
     const btnSplitJoyCon = byId('btn-split-joycon');
     const syncSplitBtn = () => {
       const on = this.input.getSplitDualJoyCon();
-      btnSplitJoyCon.textContent = `Split Joy-Con (L+R): ${on ? 'ON' : 'OFF'}`;
-      btnSplitJoyCon.title = on
-        ? 'Automatically splits each macOS-merged Joy-Con (L+R) into two sideways single Joy-Cons'
-        : 'Uses each Joy-Con (L+R) pair as one combined two-hand controller';
+      btnSplitJoyCon.textContent = t('adv.splitJoyCon', { state: on ? t('common.on') : t('common.off') });
+      btnSplitJoyCon.title = on ? t('adv.splitOnTitle') : t('adv.splitOffTitle');
     };
     syncSplitBtn();
+    onLocaleChange(() => {
+      syncSplitBtn();
+      this.render();
+    });
     btnSplitJoyCon.addEventListener('click', () => {
       this.cancelCapture();
       this.input.setSplitDualJoyCon(!this.input.getSplitDualJoyCon());
@@ -139,10 +142,10 @@ export class ControllersPanel {
           .join(' ');
         refs.liveTag.classList.add('pressed');
       } else if (Math.hypot(pad.stick.x, pad.stick.y) >= 0.26) {
-        refs.liveTag.textContent = 'Stick';
+        refs.liveTag.textContent = t('ctrl.stick');
         refs.liveTag.classList.add('pressed');
       } else {
-        refs.liveTag.textContent = pad.profile.isSwitch ? 'Switch' : 'Ready';
+        refs.liveTag.textContent = pad.profile.isSwitch ? 'Switch' : t('common.ready');
         refs.liveTag.classList.remove('pressed');
       }
       if (pad.battery) {
@@ -186,7 +189,7 @@ export class ControllersPanel {
             .join(' + ');
           readout.classList.add('active');
         } else {
-          readout.textContent = pad ? 'Connected' : dev.kind === 'gamepad' ? 'Offline' : '';
+          readout.textContent = pad ? t('common.connected') : dev.kind === 'gamepad' ? t('common.offline') : '';
           readout.classList.remove('active');
         }
       }
@@ -210,8 +213,8 @@ export class ControllersPanel {
 
     // 1. Always-available keyboard layout tiles
     const kbSpecs: { preset: 'wasd' | 'arrows'; name: string; sub: string }[] = [
-      { preset: 'wasd', name: 'Keyboard · WASD', sub: 'WASD + T / H / F / G' },
-      { preset: 'arrows', name: 'Keyboard · Arrows', sub: 'Arrows + Shift / K / L / J' },
+      { preset: 'wasd', name: t('ctrl.kbWasd'), sub: 'WASD + T / H / F / G' },
+      { preset: 'arrows', name: t('ctrl.kbArrows'), sub: 'Arrows + Shift / K / L / J' },
     ];
 
     for (const kb of kbSpecs) {
@@ -223,7 +226,7 @@ export class ControllersPanel {
       const ownerBadge =
         owner !== null
           ? `<span class="ctrl-owner-pill" style="--pc:${PLAYER_COLORS[owner]}">P${owner + 1}</span>`
-          : `<span class="ctrl-owner-pill idle">Free</span>`;
+          : `<span class="ctrl-owner-pill idle">${t('common.free')}</span>`;
 
       tile.innerHTML = `
         <div class="ctrl-hw-icon">${renderDeviceSvg(kb.preset === 'wasd' ? 'keyboard-wasd' : 'keyboard-arrows', 30)}</div>
@@ -260,16 +263,16 @@ export class ControllersPanel {
       subEl.className = 'ctrl-hw-sub';
       const liveTag = document.createElement('span');
       liveTag.className = 'ctrl-live-tag';
-      liveTag.textContent = pad.profile.isSwitch ? 'Switch' : 'Ready';
+      liveTag.textContent = pad.profile.isSwitch ? 'Switch' : t('common.ready');
       const slotTag = document.createElement('span');
       slotTag.textContent =
         pad.index >= PHONE_VIRTUAL_INDEX_BASE
-          ? ' · LAN Phone'
+          ? t('ctrl.lanPhone')
           : pad.index >= 100
             ? ' · WebHID'
             : pad.index >= SPLIT_JOYCON_INDEX_BASE
-              ? ' · Split'
-              : ` · Slot ${pad.index + 1}`;
+              ? t('ctrl.split')
+              : t('ctrl.slot', { n: pad.index + 1 });
       subEl.append(liveTag, slotTag);
       info.append(nameEl, subEl);
 
@@ -311,7 +314,7 @@ export class ControllersPanel {
         ownerPill.style.setProperty('--pc', PLAYER_COLORS[owner]);
         ownerPill.textContent = `P${owner + 1}`;
       } else {
-        ownerPill.textContent = 'Free';
+        ownerPill.textContent = t('common.free');
       }
       right.appendChild(ownerPill);
 
@@ -332,12 +335,8 @@ export class ControllersPanel {
           ${renderDeviceSvg('joycon-r', 28)}
         </div>
         <div class="ctrl-hw-empty-text">
-          <strong>No Switch / Gamepad detected yet</strong>
-          <span>${
-            canHid
-              ? 'Standard controllers wake when you <b>press any button</b>. Using a <b>third-party Switch controller</b> (e.g. Lic Pro) on macOS? Click <b>Connect Switch / Bluetooth Pad</b> above to link it directly.'
-              : 'Pair Switch Joy-Con (L/R), Switch Pro, Xbox, or PlayStation via Bluetooth or USB, then <b>press any button</b>. For third-party Switch pads on macOS, open in <b>Chrome / Edge</b> for direct Bluetooth WebHID support.'
-          }</span>
+          <strong>${t('ctrl.noPadDetected')}</strong>
+          <span>${canHid ? t('ctrl.noPadWebHid') : t('ctrl.noPadStd')}</span>
         </div>
       `;
       this.devicesDock.appendChild(hint);
@@ -354,7 +353,7 @@ export class ControllersPanel {
     const index = Math.max(0, players.findIndex(p => p.id === this.selectedPlayer));
     const player = players[index];
     if (!player) {
-      this.decksHost.textContent = 'No human players in this match.';
+      this.decksHost.textContent = t('ctrl.noHumans');
       return;
     }
     this.selectedPlayer = player.id;
@@ -380,7 +379,7 @@ export class ControllersPanel {
     if (pads.length === 0) {
       const tip = document.createElement('div');
       tip.className = 'ctrl-no-pad-tip';
-      tip.innerHTML = `${renderDeviceSvg('switch-pro', 22)}<span>No controller detected — press any button on a controller to wake it.</span>`;
+      tip.innerHTML = `${renderDeviceSvg('switch-pro', 22)}<span>${t('ctrl.noPadTip')}</span>`;
       this.decksHost.appendChild(tip);
     }
 
@@ -397,7 +396,7 @@ export class ControllersPanel {
     head.innerHTML = `
       <div class="ctrl-deck-who">
         <span class="ctrl-player-badge">P${pid + 1}</span>
-        <div class="ctrl-deck-title"><strong>Player ${pid + 1}</strong><small>${BREEDS[breed].name}${aiDiff ? ` · 🤖 ${AI_DIFFICULTY_LABELS[aiDiff]} AI` : ''}</small></div>
+        <div class="ctrl-deck-title"><strong>${t('ctrl.playerTitle', { n: pid + 1 })}</strong><small>${BREEDS[breed].name}${aiDiff ? ` · 🤖 ${aiDifficultyLabel(aiDiff)} ${t('common.ai')}` : ''}</small></div>
       </div>`;
     const readout = document.createElement('span');
     readout.className = 'ctrl-live-btn-readout';
@@ -409,9 +408,9 @@ export class ControllersPanel {
       deck.append(
         createChoiceRow<AiDifficulty>({
           navId: `ctrl-${pid}-ai-diff`,
-          label: 'AI Difficulty',
-          sub: 'Computer-controlled for this match',
-          options: AI_DIFFICULTIES.map((value) => ({ value, label: AI_DIFFICULTY_LABELS[value] })),
+          label: t('opt.aiDifficulty'),
+          sub: t('ctrl.cpuControlled'),
+          options: AI_DIFFICULTIES.map((value) => ({ value, label: aiDifficultyLabel(value) })),
           value: aiDiff,
           onChange: (next) => {
             this.ai.setAi(pid, next);
@@ -428,7 +427,7 @@ export class ControllersPanel {
     devRow.className = 'ctrl-bind-row ctrl-device-row';
     const devLabel = document.createElement('span');
     devLabel.className = 'ctrl-bind-action';
-    devLabel.innerHTML = 'Input device<small>Use left / right or confirm with your controller</small>';
+    devLabel.innerHTML = `${t('ctrl.inputDevice')}<small>${t('ctrl.inputDeviceSub')}</small>`;
     devRow.append(
       devLabel,
       createDeviceCycle({ input: this.input, ai: this.ai, pid, navId: `ctrl-${pid}-device` })
@@ -438,7 +437,7 @@ export class ControllersPanel {
     if (dev.kind === 'unassigned') {
       const note = document.createElement('div');
       note.className = 'ctrl-ai-note';
-      note.textContent = 'No controller assigned yet — connect a phone/gamepad or use ◀ ▶ above.';
+      note.textContent = t('ctrl.noControllerAssigned');
       deck.appendChild(note);
       this.decksHost.appendChild(deck);
       return;
@@ -448,8 +447,8 @@ export class ControllersPanel {
     label.className = 'ctrl-section-label';
     label.innerHTML =
       dev.kind === 'gamepad'
-        ? '<span>Button Map</span><small>Select an action, then press the new button</small>'
-        : '<span>Key Map</span><small>Select an action to change its key</small>';
+        ? `<span>${t('ctrl.buttonMap')}</span><small>${t('ctrl.buttonMapSub')}</small>`
+        : `<span>${t('ctrl.keyMap')}</span><small>${t('ctrl.keyMapSub')}</small>`;
     deck.appendChild(label);
 
     if (dev.kind === 'gamepad') {
@@ -460,7 +459,7 @@ export class ControllersPanel {
         buzz.type = 'button';
         buzz.className = 'ctrl-row-btn';
         buzz.dataset.navId = `ctrl-${pid}-buzz`;
-        buzz.textContent = '〰 Identify (rumble)';
+        buzz.textContent = t('ctrl.identifyRumble');
         buzz.addEventListener('click', () => this.input.buzzGamepad(livePad.index));
         deck.appendChild(buzz);
       }
@@ -485,11 +484,12 @@ export class ControllersPanel {
     const moveRow = document.createElement('div');
     moveRow.className = 'ctrl-bind-row static';
     moveRow.innerHTML = `
-      <span class="ctrl-bind-action">Move</span>
-      <span class="ctrl-bind-static">${isSingleJoyCon ? 'Stick' : 'Left Stick / D-Pad'}</span>`;
+      <span class="ctrl-bind-action">${t('common.move')}</span>
+      <span class="ctrl-bind-static">${isSingleJoyCon ? t('ctrl.stick') : t('ctrl.leftStickDpad')}</span>`;
     list.appendChild(moveRow);
 
     for (const row of this.visibleActions()) {
+      const rowLabel = t(row.labelKey);
       const fmt = formatButtonForKind(gp[row.key], kind);
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -498,9 +498,9 @@ export class ControllersPanel {
       btn.innerHTML = `
         <span class="ctrl-bind-action"></span>
         <span class="ctrl-rebind-btn"><span class="gp-cap ${fmt.badgeStyle}">${fmt.short}</span><span class="ctrl-rebind-desc">${fmt.label}</span></span>`;
-      btn.querySelector('.ctrl-bind-action')!.textContent = row.label;
+      btn.querySelector('.ctrl-bind-action')!.textContent = rowLabel;
       btn.addEventListener('click', () => {
-        this.showCaptureBanner(`Player ${pid + 1} · ${row.label}: press the new controller button`);
+        this.showCaptureBanner(t('ctrl.captureGamepad', { n: pid + 1, action: rowLabel }));
         btn.classList.add('capturing');
         this.input.startCapture(
           (cap) => {
@@ -524,7 +524,7 @@ export class ControllersPanel {
     const pauseRow = document.createElement('div');
     pauseRow.className = 'ctrl-bind-row static';
     pauseRow.innerHTML = `
-      <span class="ctrl-bind-action">Pause Menu</span>
+      <span class="ctrl-bind-action">${t('ctrl.pauseMenu')}</span>
       <span class="ctrl-bind-static"><span class="gp-cap system">${pauseSymbol}</span></span>`;
     list.appendChild(pauseRow);
     return list;
@@ -554,22 +554,29 @@ export class ControllersPanel {
     moveRow.className = 'ctrl-bind-row';
     const moveLabel = document.createElement('span');
     moveLabel.className = 'ctrl-bind-action';
-    moveLabel.textContent = 'Move (Up / Left / Down / Right)';
+    moveLabel.textContent = t('ctrl.moveDirs');
     const dirWrap = document.createElement('div');
     dirWrap.className = 'ctrl-dir-keys';
+    const dirKeys: Record<'up' | 'left' | 'down' | 'right', I18nKey> = {
+      up: 'ctrl.moveDir.up',
+      left: 'ctrl.moveDir.left',
+      down: 'ctrl.moveDir.down',
+      right: 'ctrl.moveDir.right',
+    };
     for (const d of ['up', 'left', 'down', 'right'] as const) {
+      const dirLabel = t(dirKeys[d]);
       const kBtn = document.createElement('button');
       kBtn.type = 'button';
       kBtn.className = 'ctrl-key-cap';
       kBtn.dataset.navId = `ctrl-${pid}-key-${d}`;
       kBtn.textContent = formatKeyCode(kb[d]);
-      kBtn.title = `Rebind Move ${d}`;
+      kBtn.title = dirLabel;
       kBtn.addEventListener('click', () =>
-        this.startKeyCapture(kBtn, `Player ${pid + 1} · Move ${d}: press a keyboard key (Esc to cancel)`, preset, d)
+        this.startKeyCapture(kBtn, t('ctrl.captureKey', { n: pid + 1, action: dirLabel }), preset, d)
       );
       onNavActivate(kBtn, ({ source }) => {
         if (source.kind !== 'gamepad') return false;
-        this.chooseKey(`Move ${d}`, kb[d], code => this.input.rebindKeyboardPreset(preset, d, code));
+        this.chooseKey(dirLabel, kb[d], code => this.input.rebindKeyboardPreset(preset, d, code));
         return true;
       });
       dirWrap.appendChild(kBtn);
@@ -578,19 +585,20 @@ export class ControllersPanel {
     list.appendChild(moveRow);
 
     for (const row of this.visibleActions()) {
+      const rowLabel = t(row.labelKey);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ctrl-bind-row ctrl-bind-btn';
       btn.dataset.navId = `ctrl-${pid}-key-${row.key}`;
       btn.innerHTML = '<span class="ctrl-bind-action"></span><span class="ctrl-key-cap wide"></span>';
-      btn.querySelector('.ctrl-bind-action')!.textContent = row.label;
+      btn.querySelector('.ctrl-bind-action')!.textContent = rowLabel;
       btn.querySelector('.ctrl-key-cap')!.textContent = formatKeyCode(kb[row.key]);
       btn.addEventListener('click', () =>
-        this.startKeyCapture(btn, `Player ${pid + 1} · ${row.label}: press a keyboard key (Esc to cancel)`, preset, row.key)
+        this.startKeyCapture(btn, t('ctrl.captureKey', { n: pid + 1, action: rowLabel }), preset, row.key)
       );
       onNavActivate(btn, ({ source }) => {
         if (source.kind !== 'gamepad') return false;
-        this.chooseKey(row.label, kb[row.key], code => this.input.rebindKeyboardPreset(preset, row.key, code));
+        this.chooseKey(rowLabel, kb[row.key], code => this.input.rebindKeyboardPreset(preset, row.key, code));
         return true;
       });
       list.appendChild(btn);
@@ -635,7 +643,7 @@ export class ControllersPanel {
       const isAuto = pb.gamepad.stickRotationMode === 'auto';
       const headEl = document.createElement('div');
       headEl.className = 'ctrl-orient-head';
-      headEl.innerHTML = `<span><b class="ctrl-grip-badge">P${pid + 1}</b> ${this.input.getPlayerDeviceSummary(pid).label} · Grip ${isAuto ? 'Auto' : 'Manual'} (${effectiveDeg}°)</span>`;
+      headEl.innerHTML = `<span><b class="ctrl-grip-badge">P${pid + 1}</b> ${this.input.getPlayerDeviceSummary(pid).label} · ${t('ctrl.gripHead', { mode: isAuto ? t('ctrl.gripAuto') : t('ctrl.gripManual'), deg: effectiveDeg })}</span>`;
 
       const btns = document.createElement('div');
       btns.className = 'ctrl-orient-btns';
@@ -649,22 +657,20 @@ export class ControllersPanel {
         b.addEventListener('click', onClick);
         btns.appendChild(b);
       };
-      addBtn('Auto', 'Handles Switch Pro, standard Joy-Con and raw sideways Joy-Con automatically', isAuto, () =>
+      addBtn(t('ctrl.gripAuto'), t('ctrl.gripAuto'), isAuto, () =>
         this.input.setGamepadStickRotation(pid, 'auto', 0)
       );
-      addBtn('0°', 'Upright stick', !isAuto && Math.abs(manualDeg) < 5, () =>
+      addBtn('0°', '0°', !isAuto && Math.abs(manualDeg) < 5, () =>
         this.input.setGamepadStickRotation(pid, 'manual', 0)
       );
-      addBtn('-90°', 'Sideways Joy-Con (L)', !isAuto && Math.abs(manualDeg + 90) < 5, () =>
+      addBtn('-90°', 'Joy-Con (L)', !isAuto && Math.abs(manualDeg + 90) < 5, () =>
         this.input.setGamepadStickRotation(pid, 'manual', -Math.PI / 2)
       );
-      addBtn('+90°', 'Sideways Joy-Con (R)', !isAuto && Math.abs(manualDeg - 90) < 5, () =>
+      addBtn('+90°', 'Joy-Con (R)', !isAuto && Math.abs(manualDeg - 90) < 5, () =>
         this.input.setGamepadStickRotation(pid, 'manual', Math.PI / 2)
       );
-      addBtn('Calibrate UP', 'Push the stick UP the way you hold the controller', false, () => {
-        this.showCaptureBanner(
-          `Player ${pid + 1}: push and hold the stick UP the way you hold your controller (Esc to cancel)`
-        );
+      addBtn(t('ctrl.calibrateUp'), t('ctrl.calibrateUpTitle'), false, () => {
+        this.showCaptureBanner(t('ctrl.calibrateUpBanner', { n: pid + 1 }));
         this.input.startStickUpCalibration(
           (gpIdx, raw) => {
             this.hideCaptureBanner();
@@ -687,7 +693,7 @@ export class ControllersPanel {
     if (!any) {
       const empty = document.createElement('div');
       empty.className = 'adv-empty';
-      empty.textContent = 'Assign a controller to a player to adjust its stick grip.';
+      empty.textContent = t('ctrl.gripEmpty');
       this.gripList.appendChild(empty);
     }
   }

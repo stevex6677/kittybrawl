@@ -3,14 +3,25 @@ import { ARENA_MAPS, getArenaVariants, LIVING_OPENING, WALL_THICKNESS } from '..
 import { SoundEffects } from '../audio';
 import { BREED_STATS, getBreedStats } from '../breedStats';
 import { GameEngine } from '../engine';
+import {
+  aiDifficultyLabel,
+  arenaName,
+  arenaSizeLabel,
+  bootTips,
+  controllerTip,
+  createLanguageSwitch,
+  onLocaleChange,
+  skillName,
+  t,
+  teamName,
+} from '../i18n';
 import { renderDeviceSvg } from '../input/gamepadProfiles';
 import { InputManager, MenuPadState } from '../input/inputManager';
 import { BREED_ORDER, BREEDS, drawCatPortrait } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
-import { BREED_SKILLS, SKILL_NAMES } from '../skills';
+import { BREED_SKILLS } from '../skills';
 import { readStorage, writeStorage } from '../storage';
 import {
-  AI_DIFFICULTY_LABELS,
   AiDifficulty,
   ArenaMap,
   ArenaSize,
@@ -31,7 +42,7 @@ import type { ReplayModePanel } from './replayModePanel';
 import { PauseMenu, saveBreeds } from './pauseMenu';
 import { catSpot, catTag, paintArch, shapeLineup } from './catShelf';
 import { el } from './dom';
-import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
+import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS } from './players';
 import { Tutorial } from './tutorial';
 
 /**
@@ -69,28 +80,12 @@ const TEAM_MAX = Math.floor(MAX_PLAYERS / 2);
 const TOAST_MS = 1800;
 
 const CPU_DIFF_STORAGE_KEY = 'kitty_brawl_cpu_difficulty';
-const SIZE_LABELS: Record<ArenaSize, string> = { small: 'Small', large: 'Large' };
 const RANDOM = 'random' as const;
 type RosterEntry = CatBreed | typeof RANDOM;
 const ROSTER: RosterEntry[] = [...BREED_ORDER, RANDOM];
 
 const ASSET_BASE = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 const asset = (p: string) => `${ASSET_BASE}${p}`;
-
-const CONTROLLER_TIP =
-  '🎮 <b>Best with a controller!</b> No gamepad handy? Scan the <b>Phone QR</b> in the menu to turn any phone into a controller.';
-
-const TIPS = [
-  CONTROLLER_TIP,
-  'Hold <b>Jump</b> when your skill meter glows to unleash your cat’s signature move.',
-  'Hold <b>Spring</b> to aim. Release to throw — the stick and the button can be released in any order, and the stick never walks your cat while Spring is held.',
-  'Missed Toy Springs land on the floor — anyone can scoop them back up.',
-  'Energy spent on <b>Dash</b> charges your skill. Eat treats or kibble to refuel.',
-  'Jump onto sofas and tables to dodge — cats at different heights can still hit each other.',
-  'Hold <b>Paw</b> away from food to groom yourself — or face a nearby injured teammate to lick them back to health — with a Healing Pack.',
-  'Nine Lives halves incoming damage. You can have both a shield and Zoomies Fury.',
-  'Springs can bonk their own thrower after a wall bounce. Aim with care!',
-];
 
 const VS_DURATION_MS = 2600;
 const RESULTS_DELAY_MS = 3650;
@@ -134,20 +129,31 @@ function patch(host: HTMLElement, key: string, build: () => Node[]): void {
   host.replaceChildren(...build());
 }
 
-const KITTY_SELECT_TITLE = 'Choose Your Kitty';
-const SETUP_STEPS = ['Kitty', 'Teams', 'Stage'];
+function setupStepLabels(): [string, string, string] {
+  return [t('step.kitty'), t('step.teams'), t('step.stage')];
+}
 
 /** Header of the three match-setup screens: title, where you are, and that screen's tools. */
 function wallHead(title: string, step: number, tools = ''): string {
-  const steps = SETUP_STEPS.map(
+  const steps = setupStepLabels().map(
     (name, i) => `<li${i === step ? ' class="on" aria-current="step"' : ''}><b>${i + 1}</b><span>${name}</span></li>`
   );
   return `
       <header class="fe-wall-head">
         <h2>${title}</h2>
-        <ol class="fe-steps" aria-label="Match setup">${steps.join('')}</ol>
+        <ol class="fe-steps" aria-label="${t('step.matchSetup')}">${steps.join('')}</ol>
         <div class="fe-wall-tools">${tools}</div>
       </header>`;
+}
+
+function syncWallSteps(screen: HTMLElement): void {
+  const list = screen.querySelector<HTMLElement>('.fe-steps');
+  if (!list) return;
+  list.setAttribute('aria-label', t('step.matchSetup'));
+  const labels = setupStepLabels();
+  list.querySelectorAll<HTMLElement>('li span').forEach((span, i) => {
+    if (labels[i]) span.textContent = labels[i];
+  });
 }
 
 function preloadImage(src: string): Promise<void> {
@@ -215,6 +221,7 @@ export class FrontEnd {
   private readonly teamSpots = new WeakMap<SlotState, HTMLElement>();
   /** Team lobby: transient hint (“Red team is full”, “Pick a side first”…). */
   private toastTimer = 0;
+  private lastResultsWinner: PlayerId | null = null;
   /** Floating unlock pill shown outside title/boot if browser autoplay still blocks Web Audio (e.g. gamepad entry). */
   private soundPill: HTMLButtonElement;
 
@@ -252,10 +259,12 @@ export class FrontEnd {
     this.buildResults();
     this.buildLessonsDone();
 
-    this.soundPill = el('button', 'fe-sound-pill hidden', '🔈 Click or press a key to turn on sound');
+    this.soundPill = el('button', 'fe-sound-pill hidden', t('title.soundHint'));
     this.soundPill.type = 'button';
     this.soundPill.addEventListener('click', () => this.deps.audio.unlock());
     document.body.appendChild(this.soundPill);
+
+    onLocaleChange(() => this.syncLocale());
 
     window.addEventListener('keydown', this.onKeyDown, true);
     deps.input.onChange(() => {
@@ -371,7 +380,49 @@ export class FrontEnd {
     const slot = this.slots[pid];
     if (!slot) return '';
     const entry = slot.locked ? slot.breed : ROSTER[slot.cursor];
-    return entry === RANDOM ? 'Random' : BREEDS[entry].name;
+    return entry === RANDOM ? t('common.random') : BREEDS[entry].name;
+  }
+
+  /** Re-applies localized copy across every front-end screen without disrupting active state. */
+  private syncLocale(): void {
+    this.soundPill.textContent = t('title.soundHint');
+    const boot = this.screens.get('boot');
+    if (boot) {
+      const tipLbl = boot.querySelector('.fe-boot-tip-label');
+      if (tipLbl) tipLbl.textContent = t('boot.tip');
+      if (this.screen === 'boot') this.rotateTip(performance.now());
+    }
+    this.syncTitleCopy();
+    this.syncMainCopy();
+    this.renderMainFooter();
+    this.syncSelectCopy();
+    if (this.screen === 'select') this.renderSelect();
+    this.syncTeamsCopy();
+    if (this.screen === 'teams') this.renderTeams();
+    const stage = this.screens.get('stage');
+    if (stage) {
+      syncWallSteps(stage);
+      if (this.screen === 'stage') {
+        if (this.stageStep === 'mode') this.renderModeSelect();
+        else if (this.stageStep === 'random-size') this.renderRandomSizePicker();
+        else if (this.stageStep === 'specific-map') this.renderSpecificMapPicker();
+        else if (this.stageStep === 'specific-size' && this.sizePickerFor) {
+          const base = ARENA_MAPS.find((m) => m.id === this.sizePickerFor);
+          if (base) this.chooseStage(base);
+        }
+      }
+    }
+    const vs = this.screens.get('vs');
+    if (vs) {
+      vs.querySelectorAll<HTMLElement>('.fe-vs-side h2').forEach((h, i) => {
+        h.textContent = teamName(i as TeamId);
+      });
+    }
+    this.syncResultsCopy();
+    if (this.screen === 'results' && this.lastResultsWinner !== null) {
+      this.populateResultsCopy(this.lastResultsWinner);
+    }
+    this.renderHints();
   }
 
   resumeNavigation(): void {
@@ -512,9 +563,9 @@ export class FrontEnd {
     const m = this.hintMode;
     const move = m.kind === 'gamepad' ? '<span class="gp-cap default">✥</span>' : '<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd>';
     const html = `
-      <span>${move} Move</span>
-      <span>${hintCap(m, 'confirm')} Select</span>
-      <span>${hintCap(m, 'back')} Back</span>`;
+      <span>${move} ${t('common.move')}</span>
+      <span>${hintCap(m, 'confirm')} ${t('common.select')}</span>
+      <span>${hintCap(m, 'back')} ${t('common.back')}</span>`;
     this.root.querySelectorAll<HTMLElement>('.fe-hints[data-auto]').forEach((h) => (h.innerHTML = html));
   }
 
@@ -538,25 +589,28 @@ export class FrontEnd {
     const bar = boot.querySelector<HTMLElement>('.fe-boot-bar-fill')!;
     const pct = boot.querySelector<HTMLElement>('.fe-boot-pct')!;
     const status = boot.querySelector<HTMLElement>('.fe-boot-status')!;
+    const tipLbl = boot.querySelector<HTMLElement>('.fe-boot-tip-label');
+    if (tipLbl) tipLbl.textContent = t('boot.tip');
+    status.textContent = t('boot.loading');
     boot.querySelector('.fe-boot-tip')?.classList.remove('hidden');
     const hasPadAtBoot =
       this.deps.input.getConnectedGamepads().length > 0 ||
       this.deps.input.getConnectedPhoneCount() > 0;
     this.rotateTip(performance.now(), !hasPadAtBoot);
 
-    const tasks: { label: string; weight: number; progress: number }[] = [];
-    const track = (label: string, weight: number) => {
-      const t = { label, weight, progress: 0 };
-      tasks.push(t);
+    const tasks: { label: () => string; weight: number; progress: number }[] = [];
+    const track = (label: () => string, weight: number) => {
+      const tEntry = { label, weight, progress: 0 };
+      tasks.push(tEntry);
       return (f: number) => {
-        t.progress = f;
+        tEntry.progress = f;
         const total = tasks.reduce((a, b) => a + b.weight, 0);
         const done = tasks.reduce((a, b) => a + b.weight * b.progress, 0);
         const frac = done / total;
         bar.style.width = `${(frac * 100).toFixed(1)}%`;
         pct.textContent = `${Math.floor(frac * 100)}%`;
         const pending = tasks.find((x) => x.progress < 1);
-        status.textContent = pending ? pending.label : 'Ready!';
+        status.textContent = pending ? pending.label() : t('boot.ready');
       };
     };
 
@@ -573,16 +627,16 @@ export class FrontEnd {
       ...BREED_ORDER.map((b) => `models/${b}-portrait.png`),
     ];
     const work: Promise<void>[] = [];
-    const engineProgress = track('Warming up the 3D engine…', 6);
+    const engineProgress = track(() => t('boot.engine'), 6);
     work.push(this.deps.render3d.preload(this.deps.engine).then(() => engineProgress(1)));
-    const art = track('Fluffing the cushions…', 2);
+    const art = track(() => t('boot.art'), 2);
     let artDone = 0;
     work.push(
       ...images.map((src) =>
         preloadImage(asset(src)).then(() => art(++artDone / images.length))
       )
     );
-    work.push(fetchWithProgress(asset('audio/music/menu.mp3'), track('Tuning the purr…', 1)));
+    work.push(fetchWithProgress(asset('audio/music/menu.mp3'), track(() => t('boot.audio'), 1)));
 
     await Promise.all(work);
     // Never flash the loading screen; let it read as a deliberate beat
@@ -597,10 +651,11 @@ export class FrontEnd {
     const tip = this.root.querySelector<HTMLElement>('.fe-boot-tip-text');
     if (!tip) return;
     if (preferControllerTip) {
-      tip.innerHTML = CONTROLLER_TIP;
+      tip.innerHTML = controllerTip();
     } else {
-      const i = Math.floor(Math.random() * TIPS.length);
-      tip.innerHTML = TIPS[i];
+      const tips = bootTips();
+      const i = Math.floor(Math.random() * tips.length);
+      tip.innerHTML = tips[i];
     }
     this.tipTimer = now + 3200;
   }
@@ -616,18 +671,31 @@ export class FrontEnd {
       <div class="fe-title-shade"></div>
       <div class="fe-feathers">${'<i></i>'.repeat(10)}</div>
       <img class="fe-title-logo" src="${asset('ui/logo.webp')}" alt="Kitty Brawl" />
-      <div class="fe-press">Press any button</div>
-      <div class="fe-pad-hint">Best with a controller. No gamepad? Use your phone!</div>
-      <div class="fe-sound-hint hidden">🔈 Click or press a key to turn on sound</div>
-      <div class="fe-title-foot"><span>Couch party brawler for 2–10 players</span><span>v0.2.0</span></div>`;
+      <div class="fe-press"></div>
+      <div class="fe-pad-hint"></div>
+      <div class="fe-sound-hint hidden"></div>
+      <div class="fe-title-foot"><span class="fe-title-tagline"></span><span>v0.2.0</span></div>`;
+    const topTools = el('div', 'fe-top-tools');
+    const langBtn = createLanguageSwitch({ stopPointerDown: true });
     const fsBtn = el('button', 'fe-fullscreen-btn');
     fsBtn.type = 'button';
     fsBtn.dataset.navSkip = '';
     bindFullscreenButton(fsBtn, { stopPointerDown: true });
-    s.appendChild(fsBtn);
+    topTools.append(langBtn, fsBtn);
+    s.appendChild(topTools);
     s.addEventListener('pointerdown', () => this.advanceFromTitle());
     this.root.appendChild(s);
     this.screens.set('title', s);
+    this.syncTitleCopy();
+  }
+
+  private syncTitleCopy(): void {
+    const s = this.screens.get('title');
+    if (!s) return;
+    s.querySelector('.fe-press')!.textContent = t('title.pressAny');
+    s.querySelector('.fe-pad-hint')!.textContent = t('title.padHint');
+    s.querySelector('.fe-sound-hint')!.textContent = t('title.soundHint');
+    s.querySelector('.fe-title-tagline')!.textContent = t('title.tagline');
   }
 
   private updateTitle(now: number): void {
@@ -684,40 +752,56 @@ export class FrontEnd {
       </div>`;
     const list = s.querySelector<HTMLElement>('.fe-main-list')!;
 
-    const item = (id: string, title: string, sub: string, onClick: () => void) => {
+    const item = (id: string, onClick: () => void) => {
       const b = el('button', 'fe-main-item');
       b.type = 'button';
       b.dataset.navId = id;
-      b.innerHTML = `<b>${title}</b><small>${sub}</small>`;
+      b.innerHTML = '<b></b><small></small>';
       b.addEventListener('click', onClick);
       list.appendChild(b);
       return b;
     };
 
-    item('main-play', 'Play', 'Red against Blue, 1–10 players plus AI cats', () =>
-      this.showScreen('select')
-    ).dataset.navDefault = '';
-
-    item('main-tutorial', 'How to Play', 'Learn the moves and win your first fight', () =>
-      this.startTutorial()
-    );
-    item('main-options', 'Options', 'Audio, graphics and gameplay', () =>
-      this.openMenuPanel('options')
-    );
-    item('main-controls', 'Controls', 'Gamepads, phones and button remapping', () =>
-      this.openMenuPanel('controls')
-    );
+    item('main-play', () => this.showScreen('select')).dataset.navDefault = '';
+    item('main-tutorial', () => this.startTutorial());
+    item('main-options', () => this.openMenuPanel('options'));
+    item('main-controls', () => this.openMenuPanel('controls'));
 
     s.querySelector('.fe-pad-banner')!.addEventListener('click', () => this.deps.openPhoneModal());
 
+    const topTools = el('div', 'fe-top-tools');
+    const langBtn = createLanguageSwitch({ navId: 'main-lang' });
     const fsBtn = el('button', 'fe-fullscreen-btn');
     fsBtn.type = 'button';
     fsBtn.dataset.navSkip = '';
     bindFullscreenButton(fsBtn);
-    s.appendChild(fsBtn);
+    topTools.append(langBtn, fsBtn);
+    s.appendChild(topTools);
 
     this.root.appendChild(s);
     this.screens.set('main', s);
+    this.syncMainCopy();
+  }
+
+  private syncMainCopy(): void {
+    const s = this.screens.get('main');
+    if (!s) return;
+    const setItem = (id: string, title: string, sub: string) => {
+      const btn = s.querySelector<HTMLElement>(`[data-nav-id="${id}"]`);
+      if (!btn) return;
+      btn.querySelector('b')!.textContent = title;
+      btn.querySelector('small')!.textContent = sub;
+    };
+    setItem('main-play', t('main.play'), t('main.playSub'));
+    setItem('main-tutorial', t('main.tutorial'), t('main.tutorialSub'));
+    setItem('main-options', t('main.options'), t('main.optionsSub'));
+    setItem('main-controls', t('main.controls'), t('main.controlsSub'));
+    const banner = s.querySelector('.fe-pad-banner');
+    if (banner) {
+      banner.querySelector('b')!.textContent = t('main.padBannerTitle');
+      banner.querySelector('small')!.textContent = t('main.padBannerSub');
+      banner.querySelector('.fe-pad-banner-cta')!.textContent = t('main.padBannerCta');
+    }
   }
 
   private renderMainFooter(): void {
@@ -737,11 +821,12 @@ export class FrontEnd {
       host.appendChild(chip);
     }
     const phoneCount = this.deps.input.getConnectedPhoneCount();
-    const qrChip = el(
-      'button',
-      'fe-device-chip fe-phone-chip',
-      `<span>${phoneCount ? `${phoneCount} phone${phoneCount === 1 ? '' : 's'}` : 'Add a phone'}</span>`
-    );
+    const phoneLabel = phoneCount === 0
+      ? t('main.addPhone')
+      : phoneCount === 1
+        ? t('main.phoneCountOne')
+        : t('main.phoneCountMany', { n: phoneCount });
+    const qrChip = el('button', 'fe-device-chip fe-phone-chip', `<span>${phoneLabel}</span>`);
     qrChip.dataset.navId = 'main-phone-chip';
     qrChip.type = 'button';
     qrChip.addEventListener('click', () => this.deps.openPhoneModal());
@@ -1048,12 +1133,12 @@ export class FrontEnd {
   private buildSelect(): void {
     const s = el('section', 'fe-screen fe-wall');
     s.innerHTML = `${wallHead(
-      KITTY_SELECT_TITLE,
+      t('select.title'),
       0,
       `<button type="button" class="fe-wall-btn" data-action="remove-human"></button>
-          <button type="button" class="fe-wall-btn" data-action="add-human" title="Use a spare controller, WASD or arrows, then pair a phone"></button>
-          <button type="button" class="fe-wall-btn" data-action="toggle-stats" aria-pressed="false" title="Compare every cat's stats"></button>
-          <button type="button" class="fe-wall-btn" data-action="phone-qr" title="Scan a QR code to play with your phone"></button>`
+          <button type="button" class="fe-wall-btn" data-action="add-human"></button>
+          <button type="button" class="fe-wall-btn" data-action="toggle-stats" aria-pressed="false"></button>
+          <button type="button" class="fe-wall-btn" data-action="phone-qr"></button>`
     )}
       <div class="fe-roster"></div>
       <footer class="fe-wall-foot">
@@ -1090,7 +1175,7 @@ export class FrontEnd {
         card.append(cv, el('span', 'fe-cat-stats'));
       }
       const shelf = el('span', 'fe-cat-shelf');
-      shelf.append(el('span', 'fe-cat-name', entry === RANDOM ? 'Random' : BREEDS[entry].name));
+      shelf.append(el('span', 'fe-cat-name', entry === RANDOM ? t('common.random') : BREEDS[entry].name));
       card.append(shelf, el('span', 'fe-cat-tags'));
       card.addEventListener('click', () => this.clickRoster(idx));
       roster.appendChild(card);
@@ -1098,12 +1183,22 @@ export class FrontEnd {
 
     this.root.appendChild(s);
     this.screens.set('select', s);
+    this.syncSelectCopy();
     // Drawn once the canvases are in the page: portraits still loading redraw themselves
     ROSTER.forEach((entry, idx) => {
       if (entry === RANDOM) return;
       const cv = roster.children[idx].querySelector('canvas')!;
       drawCatPortrait(cv, entry, '#ffd166', '#ffffff', idx * 0.7);
     });
+  }
+
+  private syncSelectCopy(): void {
+    const s = this.screens.get('select');
+    if (!s) return;
+    s.querySelector('.fe-wall-head h2')!.textContent = t('select.title');
+    syncWallSteps(s);
+    const randomName = s.querySelector('.fe-cat.random .fe-cat-name');
+    if (randomName) randomName.textContent = t('common.random');
   }
 
   private renderSelect(): void {
@@ -1120,31 +1215,33 @@ export class FrontEnd {
     const statsBtn = s.querySelector<HTMLButtonElement>('[data-action="toggle-stats"]')!;
     statsBtn.classList.toggle('active', this.showStats);
     statsBtn.setAttribute('aria-pressed', String(this.showStats));
-    statsBtn.innerHTML = `${onPad ? hintCap(mode, 'lb') : '<kbd>Tab</kbd>'} Stats`;
+    statsBtn.innerHTML = `${onPad ? hintCap(mode, 'lb') : '<kbd>Tab</kbd>'} ${t('select.stats')}`;
     const phoneBtn = s.querySelector<HTMLButtonElement>('[data-action="phone-qr"]')!;
     phoneBtn.classList.toggle('nudge', !hasControllerOrPhone);
     phoneBtn.innerHTML = `${onPad ? hintCap(mode, 'rb') : '<kbd>P</kbd>'} ${
-      hasControllerOrPhone ? `Phones${phoneCount ? ` (${phoneCount})` : ''}` : '<span><span class="wide">No gamepad? </span>Use your phone</span>'
+      hasControllerOrPhone
+        ? `${t('select.phones')}${phoneCount ? ` (${phoneCount})` : ''}`
+        : `<span><span class="wide">${t('select.noGamepadPrefix')}</span>${t('select.usePhone')}</span>`
     }`;
 
     this.renderRoster(s.querySelector<HTMLElement>('.fe-roster')!);
 
     const humans = this.humanCount();
     const addBtn = s.querySelector<HTMLButtonElement>('[data-action="add-human"]')!;
-    addBtn.innerHTML = `${hintCap(mode, 'addCpu')} ${onPad ? '+ ' : ''}Player`;
+    addBtn.innerHTML = `${hintCap(mode, 'addCpu')} ${onPad ? '+ ' : ''}${t('select.player')}`;
     addBtn.classList.toggle('hidden', total >= MAX_PLAYERS);
     const removeBtn = s.querySelector<HTMLButtonElement>('[data-action="remove-human"]')!;
     removeBtn.innerHTML = `${hintCap(mode, 'removeCpu')} ${onPad ? '− ' : ''}P${humans}`;
-    removeBtn.title = `Remove P${humans}`;
+    removeBtn.title = t('select.removePlayer', { n: humans });
     removeBtn.classList.toggle('hidden', humans <= 1);
     const go = s.querySelector<HTMLButtonElement>('.fe-go')!;
     go.disabled = !ready;
     go.classList.toggle('ready', ready);
     go.innerHTML = ready
-      ? `<b>Choose Teams</b>${hintCap(mode, 'confirm')}`
+      ? `<b>${t('select.chooseTeams')}</b>${hintCap(mode, 'confirm')}`
       : total === 1
-        ? KITTY_SELECT_TITLE
-        : `${lockedCount} of ${total} ready`;
+        ? t('select.title')
+        : t('select.readyCount', { locked: lockedCount, total });
 
     const firstDevice = input.getPlayerDeviceSummary(0);
     const move = onPad
@@ -1153,11 +1250,11 @@ export class FrontEnd {
         ? '<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd>'
         : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>';
     s.querySelector('.fe-wall-foot .fe-hints')!.innerHTML = `
-      <span>${move} Move</span>
-      <span>${hintCap(mode, 'confirm')} Lock in</span>
-      <span>${hintCap(mode, 'back')} Undo / back</span>`;
+      <span>${move} ${t('common.move')}</span>
+      <span>${hintCap(mode, 'confirm')} ${t('select.lockIn')}</span>
+      <span>${hintCap(mode, 'back')} ${t('select.undoBack')}</span>`;
     s.querySelector('.fe-wall-notes')!.innerHTML =
-      '<span>Another controller or phone? Press <b>A / ✕</b> to join</span><span>AI cats join on the next screen</span>';
+      `<span>${t('select.noteJoin')}</span><span>${t('select.noteAiNext')}</span>`;
   }
 
   /** Updates the shelves in place: who is looking at (or has locked) which cat, plus the stat cards. */
@@ -1196,7 +1293,7 @@ export class FrontEnd {
             else if (here.length === 1 && keysOf(pid)) tag.append(el('small', undefined, keysOf(pid)));
             tag.style.setProperty('--pc', PLAYER_COLORS[pid]);
             if (slot.locked) {
-              tag.title = `${who} is ready (click to change)`;
+              tag.title = t('select.tagReadyTitle', { who });
               tag.addEventListener('click', (e) => {
                 e.stopPropagation();
                 this.reopenSlot(slot);
@@ -1219,24 +1316,24 @@ export class FrontEnd {
     const profile = BREED_STATS[breed];
     const stats = getBreedStats(breed, this.deps.engine.config);
     const rows: { key: string; label: string; val: number; mult: number; min: number; max: number }[] = [
-      { key: 'hp', label: 'HP', val: stats.maxHp, mult: profile.hpMult, min: 0.8, max: 1.3 },
-      { key: 'en', label: 'EN', val: stats.maxEnergy, mult: profile.energyMult, min: 0.85, max: 1.3 },
-      { key: 'atk', label: 'ATK', val: Math.round(stats.meleeDamage), mult: profile.meleeMult, min: 0.78, max: 1.28 },
-      { key: 'spr', label: 'SPR', val: Math.round(stats.springDamage), mult: profile.springMult, min: 0.82, max: 1.32 },
-      { key: 'spd', label: 'SPD', val: stats.maxSpeed, mult: profile.speedMult, min: 0.84, max: 1.16 },
+      { key: 'hp', label: t('select.statHp'), val: stats.maxHp, mult: profile.hpMult, min: 0.8, max: 1.3 },
+      { key: 'en', label: t('select.statEn'), val: stats.maxEnergy, mult: profile.energyMult, min: 0.85, max: 1.3 },
+      { key: 'atk', label: t('select.statAtk'), val: Math.round(stats.meleeDamage), mult: profile.meleeMult, min: 0.78, max: 1.28 },
+      { key: 'spr', label: t('select.statSpr'), val: Math.round(stats.springDamage), mult: profile.springMult, min: 0.82, max: 1.32 },
+      { key: 'spd', label: t('select.statSpd'), val: stats.maxSpeed, mult: profile.speedMult, min: 0.84, max: 1.16 },
     ];
     const skill = BREED_SKILLS[breed];
     const bars = rows
       .map((r) => {
-        const t = Math.max(0, Math.min(1, (r.mult - r.min) / (r.max - r.min)));
+        const tVal = Math.max(0, Math.min(1, (r.mult - r.min) / (r.max - r.min)));
         const tier = r.mult >= 1.06 ? ' high' : r.mult <= 0.94 ? ' low' : '';
         return (
           `<span class="fe-stat fe-stat-${r.key}${tier}"><span>${r.label}</span>` +
-          `<i><i style="width:${Math.round(24 + t * 76)}%"></i></i><b>${r.val}</b></span>`
+          `<i><i style="width:${Math.round(24 + tVal * 76)}%"></i></i><b>${r.val}</b></span>`
         );
       })
       .join('');
-    return bars + (skill ? `<span class="fe-stat-skill">${SKILL_NAMES[skill]}</span>` : '');
+    return bars + (skill ? `<span class="fe-stat-skill">${skillName(skill)}</span>` : '');
   }
 
   /** Mouse: clicking a locked tag lets that player choose again. */
@@ -1649,7 +1746,7 @@ export class FrontEnd {
     const slot = this.slots[pid];
     if (!slot?.human) return;
     if (slot.teamReady) {
-      this.toast(`P${pid + 1} is ready — press B to change sides`);
+      this.toast(t('teams.toastReady', { n: pid + 1 }));
       return;
     }
     let next: TeamId | null = slot.team;
@@ -1658,7 +1755,7 @@ export class FrontEnd {
     else if (slot.team === 1 && dir < 0) next = null;
     if (next === slot.team) return;
     if (next !== null && this.teamCount(next) >= TEAM_MAX) {
-      this.toast(`${TEAM_NAMES[next]} team is full (${TEAM_MAX}/${TEAM_MAX})`);
+      this.toast(t('teams.toastFull', { team: teamName(next), max: TEAM_MAX }));
       return;
     }
     slot.team = next;
@@ -1679,7 +1776,7 @@ export class FrontEnd {
       const target: TeamId = red < blue ? 0 : blue < red ? 1 : 0;
       const pick: TeamId = this.teamCount(target) < TEAM_MAX ? target : target === 0 ? 1 : 0;
       if (this.teamCount(pick) >= TEAM_MAX) {
-        this.toast('Both teams are full');
+        this.toast(t('teams.toastBothFull'));
         return;
       }
       slot.team = pick;
@@ -1688,7 +1785,7 @@ export class FrontEnd {
       if (!this.teamsReady()) {
         if (this.teamCount(0) === 0 || this.teamCount(1) === 0) {
           const empty: TeamId = this.teamCount(0) === 0 ? 0 : 1;
-          this.toast(`${TEAM_NAMES[empty]} team needs a cat — add AI or switch sides`);
+          this.toast(t('teams.toastNeedsCat', { team: teamName(empty) }));
         }
       }
     }
@@ -1714,15 +1811,15 @@ export class FrontEnd {
 
   private addTeamAi(team: TeamId): boolean {
     if (this.slots.length >= MAX_PLAYERS) {
-      this.toast(`Lobby is full (${MAX_PLAYERS} cats)`);
+      this.toast(t('teams.toastLobbyFull', { max: MAX_PLAYERS }));
       return false;
     }
     if (this.teamCount(team) >= TEAM_MAX) {
-      this.toast(`${TEAM_NAMES[team]} team is full (${TEAM_MAX}/${TEAM_MAX})`);
+      this.toast(t('teams.toastFull', { team: teamName(team), max: TEAM_MAX }));
       return false;
     }
     if (!this.pushAutoCpuSlot(team)) {
-      this.toast('No free cats left for an AI');
+      this.toast(t('teams.toastNoFreeCats'));
       return false;
     }
     this.syncSlotCount();
@@ -1741,7 +1838,7 @@ export class FrontEnd {
       }
     }
     if (idx < 0 || this.slots[idx]?.human) {
-      this.toast(team === null ? 'No AI cats to remove' : `No AI on ${TEAM_NAMES[team]} team`);
+      this.toast(team === null ? t('teams.toastNoAi') : t('teams.toastNoTeamAi', { team: teamName(team) }));
       return;
     }
     this.slots.splice(idx, 1);
@@ -1756,7 +1853,7 @@ export class FrontEnd {
       .map((s, i) => ({ s, i }))
       .filter(({ s }) => s.human && !s.teamReady);
     if (free.length === 0) {
-      this.toast('Everyone already confirmed a side');
+      this.toast(t('teams.toastAllConfirmed'));
       return;
     }
     for (const { s } of free) s.team = null;
@@ -1791,21 +1888,21 @@ export class FrontEnd {
     const side = (team: TeamId) => `
         <section class="fe-side ${team === 0 ? 'red' : 'blue'}" data-team="${team}" style="--tc:${TEAM_COLORS[team]}">
           <header>
-            <h3>${TEAM_NAMES[team]}</h3>
+            <h3>${teamName(team)}</h3>
             <div class="fe-side-ai">
               <button type="button" class="fe-wall-btn" data-action="add-ai"></button>
               <button type="button" class="fe-wall-btn" data-action="remove-ai"></button>
             </div>
           </header>
           <div class="fe-lineup"></div>
-          <button type="button" class="fe-side-empty" data-action="add-ai"><b>+</b>Add an AI cat</button>
+          <button type="button" class="fe-side-empty" data-action="add-ai"><b>+</b><span>${t('teams.addAiCard')}</span></button>
         </section>`;
     s.innerHTML = `${wallHead(
-      'Choose Teams',
+      t('teams.title'),
       1,
-      `<button type="button" class="fe-wall-btn" data-action="shuffle" title="Randomly split players who haven't confirmed"></button>
-          <button type="button" class="fe-wall-btn" data-action="toggle-diff" title="Switch AI difficulty (Easy / Medium / Difficult)"></button>
-          <button type="button" class="fe-wall-btn" data-action="phone-qr" title="Scan a QR code to play with your phone"></button>`
+      `<button type="button" class="fe-wall-btn" data-action="shuffle"></button>
+          <button type="button" class="fe-wall-btn" data-action="toggle-diff"></button>
+          <button type="button" class="fe-wall-btn" data-action="phone-qr"></button>`
     )}
       <div class="fe-teams-board">
         ${side(0)}
@@ -1837,6 +1934,23 @@ export class FrontEnd {
     s.querySelector('[data-action="phone-qr"]')!.addEventListener('click', () => this.deps.openPhoneModal());
     this.root.appendChild(s);
     this.screens.set('teams', s);
+    this.syncTeamsCopy();
+  }
+
+  private syncTeamsCopy(): void {
+    const s = this.screens.get('teams');
+    if (!s) return;
+    s.querySelector('.fe-wall-head h2')!.textContent = t('teams.title');
+    syncWallSteps(s);
+    s.querySelector<HTMLElement>('[data-action="shuffle"]')!.title = t('teams.shuffleTitle');
+    s.querySelector<HTMLElement>('[data-action="toggle-diff"]')!.title = t('teams.aiDiffTitle');
+    s.querySelector<HTMLElement>('[data-action="phone-qr"]')!.title = t('teams.phoneTitle');
+    s.querySelectorAll<HTMLElement>('.fe-side').forEach((node) => {
+      const team = Number(node.dataset.team) as TeamId;
+      node.querySelector('h3')!.textContent = teamName(team);
+      const emptySpan = node.querySelector('.fe-side-empty span');
+      if (emptySpan) emptySpan.textContent = t('teams.addAiCard');
+    });
   }
 
   /** The cat element for a lobby slot. It is kept while the slot lives, so it can hop between sides. */
@@ -1860,8 +1974,8 @@ export class FrontEnd {
     };
     if (slot.human) {
       cat.append(
-        button('fe-cat-move left', '◀', 'Move left', () => this.moveTeam(pid(), -1)),
-        button('fe-cat-move right', '▶', 'Move right', () => this.moveTeam(pid(), 1))
+        button('fe-cat-move left', '◀', t('teams.moveLeft'), () => this.moveTeam(pid(), -1)),
+        button('fe-cat-move right', '▶', t('teams.moveRight'), () => this.moveTeam(pid(), 1))
       );
       cat.addEventListener('click', () => {
         if (slot.teamReady) {
@@ -1872,8 +1986,8 @@ export class FrontEnd {
     } else {
       const tools = el('span', 'fe-cat-tools');
       tools.append(
-        button('', '🎲', 'Give this AI a different cat', () => this.rerollAi(pid())),
-        button('', '✕', 'Remove this AI', () => this.removeTeamAi(slot.team, pid()))
+        button('', '🎲', t('teams.rerollAi'), () => this.rerollAi(pid())),
+        button('', '✕', t('teams.removeThisAi'), () => this.removeTeamAi(slot.team, pid()))
       );
       cat.append(tools);
     }
@@ -1894,14 +2008,14 @@ export class FrontEnd {
     const hasAi = this.slots.some((x) => !x.human);
 
     s.querySelector('[data-action="shuffle"]')!.innerHTML =
-      `${onPad ? hintCap(m, 'addCpu') : '<kbd>\\</kbd>'} Shuffle`;
+      `${onPad ? hintCap(m, 'addCpu') : '<kbd>\\</kbd>'} ${t('teams.shuffle')}`;
     const diffBtn = s.querySelector<HTMLButtonElement>('[data-action="toggle-diff"]')!;
     // AI difficulty only matters once there is at least one AI cat
     diffBtn.classList.toggle('hidden', !hasAi);
-    diffBtn.innerHTML = `${hintCap(m, 'teamDiff')} AI: ${AI_DIFFICULTY_LABELS[this.cpuDifficulty]}`;
+    diffBtn.innerHTML = `${hintCap(m, 'teamDiff')} ${t('teams.aiDiff', { diff: aiDifficultyLabel(this.cpuDifficulty) })}`;
     const phoneCount = this.deps.input.getConnectedPhoneCount();
     s.querySelector('[data-action="phone-qr"]')!.innerHTML =
-      `<kbd>${onPad ? '↑' : 'P'}</kbd> Phones${phoneCount ? ` (${phoneCount})` : ''}`;
+      `<kbd>${onPad ? '↑' : 'P'}</kbd> ${t('select.phones')}${phoneCount ? ` (${phoneCount})` : ''}`;
 
     const sides = [...s.querySelectorAll<HTMLElement>('.fe-side')];
     const bench = s.querySelector<HTMLElement>('.fe-bench')!;
@@ -1921,8 +2035,9 @@ export class FrontEnd {
       paintArch(cat, [color]);
       const device = this.deps.input.getPlayerDeviceSummary(pid);
       const keys = slot.human && !locked && device.kind === 'keyboard' ? device.shortLabel : '';
-      patch(cat.querySelector<HTMLElement>('.fe-cat-tags')!, `${pid}${color}${locked}${keys}`, () => {
-        const tag = catTag(slot.human ? `P${pid + 1}${locked ? ' ✓' : ''}` : 'CPU', color, locked);
+      const cpuText = t('common.cpu');
+      patch(cat.querySelector<HTMLElement>('.fe-cat-tags')!, `${pid}${color}${locked}${keys}${cpuText}`, () => {
+        const tag = catTag(slot.human ? `P${pid + 1}${locked ? ' ✓' : ''}` : cpuText, color, locked);
         if (keys) tag.append(el('small', undefined, keys));
         return [tag];
       });
@@ -1949,10 +2064,10 @@ export class FrontEnd {
     sides.forEach((node, team) => {
       const full = counts[team] >= TEAM_MAX || this.slots.length >= MAX_PLAYERS;
       const add = node.querySelector<HTMLButtonElement>('header [data-action="add-ai"]')!;
-      add.innerHTML = `${hintCap(m, team === 0 ? 'lb' : 'rb')} + AI`;
+      add.innerHTML = `${hintCap(m, team === 0 ? 'lb' : 'rb')} ${t('teams.addAi')}`;
       add.disabled = full;
       const remove = node.querySelector<HTMLButtonElement>('[data-action="remove-ai"]')!;
-      remove.innerHTML = `${hintCap(m, team === 0 ? 'lt' : 'rt')} − AI`;
+      remove.innerHTML = `${hintCap(m, team === 0 ? 'lt' : 'rt')} ${t('teams.removeAi')}`;
       remove.classList.toggle('hidden', !this.slots.some((x) => !x.human && x.team === team));
     });
     s.querySelector('.fe-bench-score')!.innerHTML = `<b>${red}</b><i>vs</i><b>${blue}</b>`;
@@ -1962,19 +2077,19 @@ export class FrontEnd {
     go.classList.toggle('ready', ready);
     const emptySide = benched === 0 ? counts.indexOf(0) : -1;
     go.innerHTML = ready
-      ? `<b>Choose Stage</b>${hintCap(m, 'confirm')}`
+      ? `<b>${t('teams.chooseStage')}</b>${hintCap(m, 'confirm')}`
       : emptySide >= 0
-        ? `${TEAM_NAMES[emptySide]} needs a cat`
-        : `${readyHumans} of ${humans.length} ready`;
+        ? t('teams.needsCat', { team: teamName(emptySide as TeamId) })
+        : t('select.readyCount', { locked: readyHumans, total: humans.length });
 
     s.querySelector('.fe-wall-foot .fe-hints')!.innerHTML = `
-      <span>${onPad ? '<span class="gp-cap default">◀ ▶</span>' : '<kbd>←</kbd><kbd>→</kbd>'} Pick a side</span>
-      <span>${hintCap(m, 'confirm')} Ready</span>
-      <span>${hintCap(m, 'back')} Undo / back</span>`;
+      <span>${onPad ? '<span class="gp-cap default">◀ ▶</span>' : '<kbd>←</kbd><kbd>→</kbd>'} ${t('teams.pickSide')}</span>
+      <span>${hintCap(m, 'confirm')} ${t('teams.ready')}</span>
+      <span>${hintCap(m, 'back')} ${t('select.undoBack')}</span>`;
     s.querySelector('.fe-wall-notes')!.innerHTML =
       benched === 0 && red !== blue && red > 0 && blue > 0
-        ? `<span>Uneven teams: ${red} against ${blue}</span>`
-        : '<span>Another controller or phone? Press <b>A / ✕</b> to join</span>';
+        ? `<span>${t('teams.uneven', { red, blue })}</span>`
+        : `<span>${t('select.noteJoin')}</span>`;
   }
 
   /** Cats glide from where they stood to their new shelf instead of jumping there. */
@@ -2100,7 +2215,7 @@ export class FrontEnd {
 
   private buildStage(): void {
     const s = el('section', 'fe-screen fe-wall fe-stage');
-    s.innerHTML = `${wallHead('Choose Game Mode', 2, '<span class="fe-stage-note"></span>')}
+    s.innerHTML = `${wallHead(t('stage.chooseMode'), 2, '<span class="fe-stage-note"></span>')}
       <div class="fe-stage-grid"></div>
       <footer class="fe-wall-foot">
         <div class="fe-hints" data-auto></div>
@@ -2150,9 +2265,9 @@ export class FrontEnd {
   private renderModeSelect(): void {
     const grid = this.openStageStep(
       'mode',
-      'Choose Game Mode',
-      `Red ${this.teamCount(0)} against ${this.teamCount(1)} Blue`,
-      'Teams'
+      t('stage.chooseMode'),
+      t('stage.matchupNote', { red: this.teamCount(0), blue: this.teamCount(1) }),
+      t('step.teams')
     );
     const photo = (m: ArenaMap) =>
       `<i class="fe-photo" style="background-image:url('${asset(`ui/arena-${m.id}.webp`)}')"></i>`;
@@ -2163,8 +2278,8 @@ export class FrontEnd {
       id: 'mode-random',
       cls: 'fe-mode-random',
       art: `<span class="fe-cat-arch"></span>${others.slice(0, 4).map(photo).join('')}<img src="${asset('ui/mystery-box.webp')}" alt="" />`,
-      name: 'Random Map',
-      note: '<b>First to 5 wins</b>A new map every round',
+      name: t('stage.randomMap'),
+      note: t('stage.randomMapNote'),
       onPick: () => {
         this.matchMode = 'random-ft5';
         this.roundsToWin = 5;
@@ -2175,8 +2290,8 @@ export class FrontEnd {
       id: 'mode-specific',
       cls: 'fe-mode-specific',
       art: `<span class="fe-cat-arch"></span>${photo(last)}<canvas width="520" height="700"></canvas>`,
-      name: 'Specific Map',
-      note: '<b>Single game</b>One round on the map you pick',
+      name: t('stage.specificMap'),
+      note: t('stage.specificMapNote'),
       onPick: () => {
         this.matchMode = 'specific-single';
         this.roundsToWin = 1;
@@ -2188,11 +2303,16 @@ export class FrontEnd {
   }
 
   private renderRandomSizePicker(): void {
-    const grid = this.openStageStep('random-size', 'Choose Map Size', 'Random map, first to 5 wins', 'Game mode');
+    const grid = this.openStageStep(
+      'random-size',
+      t('stage.chooseSize'),
+      t('stage.randomSizeNote'),
+      t('stage.gameMode')
+    );
     const preferredSize: ArenaSize = this.slots.length >= 5 ? 'large' : 'small';
     const sizes: { size: ArenaSize; area: string; note: string; w: number; h: number }[] = [
-      { size: 'small', area: '1× area', note: '<b>Fast and close</b>Best for 2–4 cats', w: 164, h: 102 },
-      { size: 'large', area: '~1.8× area', note: '<b>Room to run</b>Best for big team brawls', w: 224, h: 140 },
+      { size: 'small', area: t('stage.smallArea'), note: t('stage.smallNote'), w: 164, h: 102 },
+      { size: 'large', area: t('stage.largeArea'), note: t('stage.largeNote'), w: 224, h: 140 },
     ];
     for (const { size, area, note, w, h } of sizes) {
       const pick = this.addPick(grid, {
@@ -2204,7 +2324,7 @@ export class FrontEnd {
               fill="#f3d9a2" stroke="#8a4b22" stroke-width="4" stroke-dasharray="10 7"/>
             <image href="${asset('ui/mystery-box.webp')}" x="95" y="46" width="70" height="84"/>
           </svg>`,
-        name: SIZE_LABELS[size],
+        name: arenaSizeLabel(size),
         aside: area,
         note,
         onPick: () => {
@@ -2220,18 +2340,23 @@ export class FrontEnd {
   }
 
   private renderSpecificMapPicker(): void {
-    const grid = this.openStageStep('specific-map', 'Choose a Stage', 'Single game', 'Game mode');
+    const grid = this.openStageStep(
+      'specific-map',
+      t('stage.chooseStage'),
+      t('stage.singleGame'),
+      t('stage.gameMode')
+    );
     const current = this.deps.engine.arena.id;
     for (const m of ARENA_MAPS) {
       const pick = this.addPick(grid, {
         id: `stage-${m.id}`,
         cls: 'fe-map',
         art: `<i class="fe-photo" style="background-image:url('${asset(`ui/arena-${m.id}.webp`)}')"></i>`,
-        name: m.name,
+        name: arenaName(m.id, m.name),
         onPick: () => this.chooseStage(m),
       });
       if (m.id === current) {
-        pick.append(el('span', 'fe-pick-last', 'Last played'));
+        pick.append(el('span', 'fe-pick-last', t('stage.lastPlayed')));
         this.nav.focus(pick);
       }
     }
@@ -2244,7 +2369,12 @@ export class FrontEnd {
       return this.showVs(base);
     }
 
-    const grid = this.openStageStep('specific-size', 'Choose Map Size', `${base.name}, single game`, 'Stages');
+    const grid = this.openStageStep(
+      'specific-size',
+      t('stage.chooseSize'),
+      t('stage.specificSizeNote', { name: arenaName(base.id, base.name) }),
+      t('stage.stages')
+    );
     this.sizePickerFor = base.id;
 
     // Use one world-to-preview scale so the extra floor space is visible.
@@ -2415,8 +2545,8 @@ export class FrontEnd {
             ${feederDot}
           </g>
         </svg>`,
-        name: SIZE_LABELS[arena.size],
-        aside: `${Number(area.toFixed(2))}× area`,
+        name: arenaSizeLabel(arena.size),
+        aside: t('stage.areaMult', { area: Number(area.toFixed(2)) }),
         onPick: () => {
           this.deps.engine.setRandomArenaRotation(null);
           this.showVs(arena);
@@ -2438,7 +2568,7 @@ export class FrontEnd {
         .map(
           (side, team) => `
       <section class="fe-vs-side ${side}" style="--tc:${TEAM_COLORS[team]}">
-        <h2>${TEAM_NAMES[team]}</h2>
+        <h2>${teamName(team as TeamId)}</h2>
         <div class="fe-lineup"></div>
       </section>`
         )
@@ -2460,7 +2590,7 @@ export class FrontEnd {
       const members = engine.players.filter((p) => p.team === team);
       lineup.replaceChildren(
         ...members.map((p) => {
-          const tag = catTag(this.slots[p.id]?.human ? `P${p.id + 1}` : 'CPU', p.color, true);
+          const tag = catTag(this.slots[p.id]?.human ? `P${p.id + 1}` : t('common.cpu'), p.color, true);
           const spot = catSpot(p.breed, p.color, [tag]);
           spot.firstElementChild!.classList.add('picked');
           return spot;
@@ -2470,9 +2600,9 @@ export class FrontEnd {
     });
     const stage = s.querySelector<HTMLElement>('.fe-vs-stage')!;
     stage.querySelector<HTMLElement>('.fe-photo')!.style.backgroundImage = `url('${asset(`ui/arena-${arena.id}.webp`)}')`;
-    stage.querySelector('b')!.textContent = arena.name;
+    stage.querySelector('b')!.textContent = arenaName(arena.id, arena.name);
     stage.querySelector('small')!.textContent =
-      `${SIZE_LABELS[arena.size]}, ${this.matchMode === 'random-ft5' ? 'first to 5 wins' : 'single game'}`;
+      `${arenaSizeLabel(arena.size)} · ${this.matchMode === 'random-ft5' ? t('vs.firstTo5') : t('vs.singleGame')}`;
     this.vsTimer = performance.now() + VS_DURATION_MS;
     this.showScreen('vs');
   }
@@ -2605,14 +2735,25 @@ export class FrontEnd {
       b.addEventListener('click', fn);
       actions.appendChild(b);
     };
-    add('res-rematch', '<b>Rematch</b>', true, () => this.rematch());
-    add('res-fighters', 'Change cats', false, () => {
+    add('res-rematch', `<b>${t('results.rematch')}</b>`, true, () => this.rematch());
+    add('res-fighters', t('results.changeCats'), false, () => {
       this.deps.engine.resetRound(true);
       this.showScreen('select');
     });
-    add('res-menu', 'Main menu', false, () => this.quitToMainMenu());
+    add('res-menu', t('results.mainMenu'), false, () => this.quitToMainMenu());
     this.root.appendChild(s);
     this.screens.set('results', s);
+  }
+
+  private syncResultsCopy(): void {
+    const s = this.screens.get('results');
+    if (!s) return;
+    const rematch = s.querySelector('[data-nav-id="res-rematch"]');
+    if (rematch) rematch.innerHTML = `<b>${t('results.rematch')}</b>`;
+    const fighters = s.querySelector('[data-nav-id="res-fighters"]');
+    if (fighters) fighters.textContent = t('results.changeCats');
+    const menu = s.querySelector('[data-nav-id="res-menu"]');
+    if (menu) menu.textContent = t('results.mainMenu');
   }
 
   private populateResultsConfetti(container: HTMLElement, accentColor: string): void {
@@ -2657,26 +2798,28 @@ export class FrontEnd {
     if (ready) this.showResults(w);
   }
 
-  private showResults(winner: PlayerId): void {
-    const { engine, audio } = this.deps;
+  private populateResultsCopy(winner: PlayerId): void {
+    const { engine } = this.deps;
     const s = this.screens.get('results')!;
     const p = engine.players[winner];
     const effectiveRounds = this.deps.testPanel.isMatchFinishPreviewActive()
       ? Math.max(1, engine.roundsToWin)
       : this.roundsToWin;
-    s.querySelector('.fe-results-kicker')!.textContent = effectiveRounds >= 5 ? 'Grand Champion' : 'Match Victory';
+    s.querySelector('.fe-results-kicker')!.textContent =
+      effectiveRounds >= 5 ? t('results.grandChampion') : t('results.matchVictory');
     const team = engine.isTeamMode() ? (engine.winnerTeam ?? p.team) : null;
-    const nameOf = (pl: (typeof engine.players)[number]) => (pl.isAi ? 'CPU' : `P${pl.id + 1}`);
-    // Team Battle: the whole winning side takes the shelf
+    const nameOf = (pl: (typeof engine.players)[number]) => (pl.isAi ? t('common.cpu') : `P${pl.id + 1}`);
     const winners = team === null ? [p] : engine.players.filter((pl) => pl.team === team);
     const accent = team === null ? PLAYER_COLORS[winner] : TEAM_COLORS[team];
 
     s.querySelector('.fe-results-title')!.textContent =
-      team === null ? `${nameOf(p)} ${BREEDS[p.breed].name} wins!` : `${TEAM_NAMES[team]} team wins!`;
+      team === null
+        ? t('results.catWins', { who: nameOf(p), breed: BREEDS[p.breed].name })
+        : t('results.teamWins', { team: teamName(team) });
     const scores =
       team === null
         ? engine.players.map((pl) => ({ who: nameOf(pl), wins: pl.wins, color: PLAYER_COLORS[pl.id] }))
-        : engine.teamWins.map((wins, t) => ({ who: TEAM_NAMES[t], wins, color: TEAM_COLORS[t] }));
+        : engine.teamWins.map((wins, idx) => ({ who: teamName(idx as TeamId), wins, color: TEAM_COLORS[idx] }));
     s.querySelector('.fe-results-score')!.innerHTML = scores
       .map(({ who, wins, color }) => `<span style="--pc:${color}">${who}<b>${wins}</b></span>`)
       .join('');
@@ -2691,6 +2834,16 @@ export class FrontEnd {
       })
     );
     shapeLineup(lineup, winners.length, 1);
+  }
+
+  private showResults(winner: PlayerId): void {
+    const { engine, audio } = this.deps;
+    this.lastResultsWinner = winner;
+    const s = this.screens.get('results')!;
+    const p = engine.players[winner];
+    const team = engine.isTeamMode() ? (engine.winnerTeam ?? p.team) : null;
+    const accent = team === null ? PLAYER_COLORS[winner] : TEAM_COLORS[team];
+    this.populateResultsCopy(winner);
 
     this.populateResultsConfetti(s.querySelector<HTMLElement>('.fe-results-confetti')!, accent);
     document.body.classList.remove('fe-match-point');

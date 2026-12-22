@@ -104,7 +104,7 @@ function makeSeesawPlankTexture(cedar: THREE.Texture): THREE.CanvasTexture {
     g.fill();
   }
 
-  // LEFT SIDE (local -X = Hammer End / 重锤端): bold amber-coral concentric target bullseye!
+  // LEFT SIDE (local -X = Hammer End): bold amber-coral concentric target bullseye!
   const hx = W * 0.16;
   const cy = H * 0.5;
   g.fillStyle = 'rgba(255, 112, 67, 0.25)';
@@ -129,7 +129,7 @@ function makeSeesawPlankTexture(cedar: THREE.Texture): THREE.CanvasTexture {
   g.arc(hx, cy, 13, 0, Math.PI * 2);
   g.fill();
 
-  // RIGHT SIDE (local +X = Launch End / 起飞端): bright mint-gold launch pad + paw + upward chevrons!
+  // RIGHT SIDE (local +X = Launch End): bright mint-gold launch pad + paw + upward chevrons!
   const lx = W * 0.84;
   g.fillStyle = 'rgba(126, 245, 168, 0.26)';
   g.beginPath();

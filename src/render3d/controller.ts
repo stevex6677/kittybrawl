@@ -1,4 +1,5 @@
 import { GameEngine } from '../engine';
+import { onLocaleChange, t } from '../i18n';
 import {
   IRenderer3D,
   loadRender3DQuality,
@@ -36,7 +37,17 @@ export class Render3DController {
   constructor(stageContainer: HTMLElement, initialEngine: GameEngine) {
     this.stageContainer = stageContainer;
     this.cover = stageContainer.querySelector<HTMLElement>('#arena-loading')!;
-    this.cover.querySelector('button')!.onclick = () => location.reload();
+    const reloadBtn = this.cover.querySelector('button')!;
+    reloadBtn.onclick = () => location.reload();
+    const syncCoverText = () => {
+      const failed = this.cover.classList.contains('load-failed');
+      this.cover.querySelector('strong')!.textContent = failed
+        ? t('arena.loadFailed')
+        : t('arena.preparing');
+      reloadBtn.textContent = t('arena.reload');
+    };
+    syncCoverText();
+    onLocaleChange(syncCoverText);
     this.quality = loadRender3DQuality();
     this.lastEngine = initialEngine;
 
@@ -189,7 +200,7 @@ export class Render3DController {
       if (this.cover.hidden) this.cover.hidden = false;
       if (state === 'failed' && !this.cover.classList.contains('load-failed')) {
         this.cover.classList.add('load-failed');
-        this.cover.querySelector('strong')!.textContent = 'Could not load the arena.';
+        this.cover.querySelector('strong')!.textContent = t('arena.loadFailed');
         this.cover.querySelector('button')!.hidden = false;
       }
     }

@@ -1038,13 +1038,13 @@ export class SoundEffects implements SoundHooks {
   };
 
   /**
-   * Pico's "老吴老吴" Zoomies Yowl battle cry + fiery team Zoomies rally burst
+   * Pico's Zoomies Yowl battle cry + fiery team Zoomies rally burst
    * (ElevenLabs SFX v3 clips in `public/audio/sfx/skills/zoomies-*`, with synth fallback).
    */
   public onZoomiesYowl = (ev: SoundEvent, phase: 'yowl1' | 'rally'): void => {
     if (!this.ensureContext()) return;
     if (phase === 'yowl1') {
-      // Complete two-beat angry cat standoff caterwaul ("老吴~ 老吴~~") played uninterrupted
+      // Complete two-beat angry cat standoff caterwaul ("MRROWW~ MRROOOWW~~") played uninterrupted
       this.playOr(
         'sfx/skills/zoomies-yowl',
         { group: 'voice', x: ev.x, volume: 1.0, rate: 1.0, jitter: 0.03 },
@@ -1052,7 +1052,7 @@ export class SoundEffects implements SoundHooks {
       );
       this.duck(6, 1.4);
     } else {
-      // Fiery team buff shockwave complements the second "老吴~" without stomping the voice
+      // Fiery team buff shockwave complements the second yowl without stomping the voice
       this.playOr(
         'sfx/skills/zoomies-rally',
         { group: 'sfx', x: ev.x, volume: 0.72, delay: 0.04, jitter: 0.04 },
@@ -1072,7 +1072,7 @@ export class SoundEffects implements SoundHooks {
     this.duck(3.5, 0.4);
   };
 
-  /** Didi sets down & clicks ON her red-glowing mini Space Heater ("小太阳") */
+  /** Didi sets down & clicks ON her red-glowing mini Space Heater */
   public onSpaceHeaterPlace = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
     this.playOr(
