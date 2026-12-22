@@ -13,6 +13,7 @@ import {
   discoverEntryIds,
   loadTeamAgentFactory,
   parseCliArgs,
+  resolveEntryId,
   resolveWorkerCount,
   RESULTS_DIR,
   ROOT_DIR,
@@ -95,7 +96,7 @@ let entryIds =
   typeof args.entries === 'string'
     ? args.entries
         .split(',')
-        .map((s) => s.trim())
+        .map((s) => resolveEntryId(s))
         .filter(Boolean)
     : discoverEntryIds();
 
@@ -124,14 +125,23 @@ try {
 
   // Validate all entry paths and warn once if any agent.id diverges from its entry path
   const factories = new Map();
+  const displayNames = new Map();
   for (const id of entryIds) {
-    factories.set(id, await loadTeamAgentFactory(server, id));
+    const fac = await loadTeamAgentFactory(server, id);
+    factories.set(id, fac);
+    try {
+      const probe = fac();
+      displayNames.set(id, probe?.name || id);
+    } catch {
+      displayNames.set(id, id);
+    }
   }
 
   const standings = new Map();
   for (const id of entryIds) {
     standings.set(id, {
       id,
+      name: displayNames.get(id) ?? id,
       played: 0,
       wins: 0,
       losses: 0,

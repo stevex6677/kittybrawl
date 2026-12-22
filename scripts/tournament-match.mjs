@@ -16,6 +16,7 @@ import {
   discoverEntryIds,
   loadTeamAgentFactory,
   parseCliArgs,
+  resolveEntryId,
   resolveWorkerCount,
   ROOT_DIR,
   runWorkerPool,
@@ -91,14 +92,31 @@ validateCliFlags(args, ALLOWED_FLAGS);
 if (args.list) {
   const entries = discoverEntryIds();
   console.log('Discovered tournament entries (tournament/entries/):');
-  for (const id of entries) console.log(`  - ${id}`);
+  if (entries.length > 0) {
+    const listServer = await createTournamentViteServer();
+    try {
+      for (const id of entries) {
+        let displayName = null;
+        try {
+          const fac = await loadTeamAgentFactory(listServer, id, { warnMismatch: false });
+          const agent = fac();
+          if (agent?.name && agent.name !== id) displayName = agent.name;
+        } catch {
+          // Keep listing ID even if an entry has a temporary error
+        }
+        console.log(displayName ? `  - ${id}  (${displayName})` : `  - ${id}`);
+      }
+    } finally {
+      await listServer.close();
+    }
+  }
   console.log('Special sparring benchmark:');
   console.log('  - builtin-difficult');
   process.exit(0);
 }
 
-const ENTRY_A = args.a ?? '_template';
-const ENTRY_B = args.b ?? 'builtin-difficult';
+const ENTRY_A = resolveEntryId(args.a ?? '_template');
+const ENTRY_B = resolveEntryId(args.b ?? 'builtin-difficult');
 const SERIES_MODE = args.series !== undefined || args.map === 'series';
 const SERIES_COUNT =
   args.series === true || args.series === undefined ? 1 : Math.max(1, Number(args.series));

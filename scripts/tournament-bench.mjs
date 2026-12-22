@@ -11,6 +11,7 @@ import {
   createTournamentViteServer,
   loadTeamAgentFactory,
   parseCliArgs,
+  resolveEntryId,
   resolveWorkerCount,
   RESULTS_DIR,
   ROOT_DIR,
@@ -77,7 +78,7 @@ if (args.help) {
 
 validateCliFlags(args, ALLOWED_FLAGS);
 
-const FOCAL = typeof args.a === 'string' && args.a.trim() ? args.a.trim() : null;
+const FOCAL = typeof args.a === 'string' && args.a.trim() ? resolveEntryId(args.a) : null;
 if (!FOCAL) {
   console.error('Missing required --a <bot-id>. Run with --help for usage.');
   process.exit(1);
@@ -87,7 +88,7 @@ const OPPONENTS =
   typeof args.vs === 'string' && args.vs.trim()
     ? args.vs
         .split(',')
-        .map((s) => s.trim())
+        .map((s) => resolveEntryId(s))
         .filter(Boolean)
     : ['builtin-difficult'];
 
