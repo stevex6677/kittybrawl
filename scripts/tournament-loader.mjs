@@ -13,6 +13,68 @@ export const RESULTS_DIR = path.join(ROOT_DIR, 'tournament', 'results');
 export const WORKER_SCRIPT_PATH = fileURLToPath(new URL('./tournament-worker.mjs', import.meta.url));
 export const PROFILE_CACHE_VERSION = 2;
 
+const VALID_BOT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/;
+
+/** Validates a filesystem- & CLI-safe `<bot-id>` (never starts with `_`, no spaces/symbols). */
+export function isValidBotId(id) {
+  return typeof id === 'string' && VALID_BOT_ID_RE.test(id);
+}
+
+/**
+ * Deterministically maps a human-readable competitor display name (which may contain spaces,
+ * mixed case, punctuation, or symbols) to a clean `<bot-id>` slug (mirrors `botNameToId` in SDK).
+ */
+export function botNameToId(name) {
+  const trimmed = String(name ?? '').trim();
+  const slug = trimmed
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/, '');
+  if (slug.length > 0) return slug;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < trimmed.length; i++) {
+    h ^= trimmed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `bot-${h.toString(16).padStart(8, '0').slice(0, 6)}`;
+}
+
+/**
+ * Resolves a CLI entry reference (either an exact `<bot-id>`, a nested sparring subpath like
+ * `<bot-id>/sparring/rush`, a case-insensitive ID, or a raw competitor display name with spaces
+ * and special characters like `"Gemini 3.1 Pro (High)"`) to its canonical directory/entry ID.
+ */
+export function resolveEntryId(rawRef) {
+  const ref = String(rawRef ?? '').trim();
+  if (!ref || ref === 'builtin-difficult' || ref === '_template') return ref;
+
+  // Nested subpath (e.g. `Neon/sparring/frost` or `"Neon Apex"/sparring/frost`): resolve top segment
+  if (ref.includes('/') || ref.includes('\\')) {
+    const parts = ref.split(/[/\\]+/).filter(Boolean);
+    if (parts.length >= 2) {
+      const top = resolveEntryId(parts[0]);
+      return [top, ...parts.slice(1)].join('/');
+    }
+  }
+
+  const discovered = discoverEntryIds({ includeTemplate: true });
+  if (discovered.includes(ref)) return ref;
+
+  const lower = ref.toLowerCase();
+  const ciHit = discovered.find((id) => id.toLowerCase() === lower);
+  if (ciHit) return ciHit;
+
+  const slug = botNameToId(ref);
+  const slugHit = discovered.find((id) => id.toLowerCase() === slug || botNameToId(id) === slug);
+  if (slugHit) return slugHit;
+
+  return ref;
+}
+
 export function parseCliArgs(argv, booleanFlags = null) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
@@ -175,7 +237,8 @@ export async function warnIfSettingsDiverge(server) {
   );
 }
 
-export async function loadTeamAgentFactory(server, entryId, { warnMismatch = true } = {}) {
+export async function loadTeamAgentFactory(server, rawEntryId, { warnMismatch = true } = {}) {
+  const entryId = resolveEntryId(rawEntryId);
   const tournamentMod = await server.ssrLoadModule('/src/tournament/index.ts');
   if (entryId === 'builtin-difficult') {
     return () => tournamentMod.createBuiltinDifficultBenchmark();
@@ -292,8 +355,9 @@ export function writeLeagueBundle({
       const bm = s.byMap[m];
       return bm && bm.played > 0 ? `${bm.wins}/${bm.played}` : '-';
     });
+    const entryLabel = s.name && s.name !== s.id ? `${s.name} (\`${s.id}\`)` : `\`${s.id}\``;
     mdLines.push(
-      `| ${idx + 1} | \`${s.id}\` | ${s.points} | ${wld} | ${winPct} | ${avgHp} | ${mapCells.join(' | ')} |`
+      `| ${idx + 1} | ${entryLabel} | ${s.points} | ${wld} | ${winPct} | ${avgHp} | ${mapCells.join(' | ')} |`
     );
   });
 

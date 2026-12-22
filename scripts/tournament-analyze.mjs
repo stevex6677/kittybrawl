@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  botNameToId,
   createTournamentViteServer,
   findLatestLeagueJson,
   loadProfileCache,
@@ -320,7 +321,32 @@ function loadDataset(sourceArg) {
   throw new Error(`Unrecognized source JSON format: ${target}`);
 }
 
-function buildFilter() {
+function resolveTeamInMatches(rawRef, matches) {
+  if (typeof rawRef !== 'string' || !rawRef.trim() || !Array.isArray(matches) || matches.length === 0) {
+    return typeof rawRef === 'string' ? rawRef : undefined;
+  }
+  const ref = rawRef.trim();
+  const seen = new Map();
+  for (const m of matches) {
+    for (const t of m.summary?.teams ?? []) {
+      if (t?.agentId && !seen.has(t.agentId)) {
+        seen.set(t.agentId, t.agentName || t.agentId);
+      }
+    }
+  }
+  if (seen.has(ref)) return ref;
+  const lower = ref.toLowerCase();
+  const slug = botNameToId(ref);
+  for (const [id, name] of seen.entries()) {
+    if (id.toLowerCase() === lower || name.toLowerCase() === lower) return id;
+  }
+  for (const [id, name] of seen.entries()) {
+    if (id.toLowerCase() === slug || botNameToId(id) === slug || botNameToId(name) === slug) return id;
+  }
+  return ref;
+}
+
+function buildFilter(matches = null) {
   const maps =
     typeof args.map === 'string'
       ? args.map
@@ -329,10 +355,10 @@ function buildFilter() {
           .filter(Boolean)
       : undefined;
   return {
-    team: typeof args.team === 'string' ? args.team : undefined,
-    vs: typeof args.vs === 'string' ? args.vs : undefined,
+    team: typeof args.team === 'string' ? resolveTeamInMatches(args.team, matches) : undefined,
+    vs: typeof args.vs === 'string' ? resolveTeamInMatches(args.vs, matches) : undefined,
     maps,
-    winner: typeof args.winner === 'string' ? args.winner : undefined,
+    winner: typeof args.winner === 'string' ? resolveTeamInMatches(args.winner, matches) : undefined,
     result: typeof args.result === 'string' ? args.result : undefined,
     reason: typeof args.reason === 'string' ? args.reason : undefined,
     side: typeof args.side === 'string' ? args.side : undefined,
@@ -577,7 +603,7 @@ try {
 
   if (cmd === 'games') {
     const { sourceLabel, matches } = loadDataset(args.source ?? args.league);
-    const filtered = tournament.filterMatches(matches, buildFilter());
+    const filtered = tournament.filterMatches(matches, buildFilter(matches));
     const rows = tournament.listGames(filtered, {
       sort: typeof args.sort === 'string' ? args.sort : 'game',
       desc: Boolean(args.desc),
@@ -599,7 +625,7 @@ try {
     }
   } else if (cmd === 'stats') {
     const { sourceLabel, rulesVersion, matches } = loadDataset(args.source ?? args.league);
-    const filter = buildFilter();
+    const filter = buildFilter(matches);
     const filtered = tournament.filterMatches(matches, filter);
     const report = tournament.computeStats(filtered, filter.team);
 
@@ -642,7 +668,7 @@ try {
     }
   } else if (cmd === 'bp') {
     const { sourceLabel, matches } = loadDataset(args.source ?? args.league);
-    const filter = buildFilter();
+    const filter = buildFilter(matches);
     const filtered = tournament.filterMatches(matches, filter);
     const report = tournament.computeBpAnalysis(filtered, {
       team: filter.team,
@@ -783,7 +809,15 @@ try {
             .filter((n) => Number.isFinite(n))
         : undefined;
     if (!catIds && typeof args.team === 'string') {
-      const teamMeta = replay.teams.find((t) => t.id === args.team);
+      const refLower = args.team.trim().toLowerCase();
+      const refSlug = botNameToId(args.team);
+      const teamMeta = replay.teams.find(
+        (t) =>
+          t.id === args.team ||
+          t.id.toLowerCase() === refLower ||
+          (t.name && t.name.toLowerCase() === refLower) ||
+          botNameToId(t.id) === refSlug
+      );
       if (teamMeta) catIds = teamMeta.slots;
     }
 
@@ -831,7 +865,7 @@ try {
     }
   } else if (cmd === 'profile') {
     const { sourcePath, sourceLabel, replaySearchDirs, matches } = loadDataset(args.source ?? args.league);
-    const filter = buildFilter();
+    const filter = buildFilter(matches);
     const filtered = tournament.filterMatches(matches, filter);
     const limit = parseLimit(args.limit, 60);
     const sampled = tournament.selectStratifiedMatches(filtered, limit);
@@ -875,7 +909,7 @@ try {
     }
   } else if (cmd === 'digest') {
     const { sourcePath, sourceLabel, rulesVersion, replaySearchDirs, matches } = loadDataset(args.source ?? args.league);
-    const filter = buildFilter();
+    const filter = buildFilter(matches);
     let focusTeam = filter.team;
     if (!focusTeam && matches.length > 0) {
       focusTeam = matches[0].summary.teams[0].agentId;
@@ -1029,7 +1063,7 @@ try {
     }
     const dsBefore = loadDataset(beforeArg);
     const dsAfter = loadDataset(afterArg);
-    const filter = buildFilter();
+    const filter = buildFilter([...dsAfter.matches, ...dsBefore.matches]);
     const focusTeam =
       filter.team ??
       dsAfter.matches[0]?.summary.teams[0].agentId ??

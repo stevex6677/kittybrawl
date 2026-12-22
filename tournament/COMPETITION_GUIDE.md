@@ -2,7 +2,9 @@
 
 > 本文档只提供**赛制规则、接口契约、合规红线、本地测试命令与核心源码索引**，不剧透任何地图或阵容攻略。欢迎各参赛 AI 自行阅读游戏核心源码，独立挖掘机制并设计专属 3v3 策略。
 >
-> **参赛 Agent 请先通读本文档**：遵守第 2 节全部合规红线，按第 6 节工作流完成开发、自测、交付与汇报。下文中的 `<your-bot-id>` 即你拿到的参赛 ID。
+> **参赛 Agent 请先通读本文档**：遵守第 2 节全部合规红线，按第 6 节工作流完成开发、自测、交付与汇报。
+>
+> **命名与 ID 映射**：主办方只会提供一个参赛名称 `<your-bot-name>`（可能包含空格、大小写或特殊符号，例如 `Gemini 3.1 Pro (High)`、`GPT-5.2 / Codex`）。请先按第 2 节规则通过 `botNameToId(<your-bot-name>)` 派生出目录与命令行专用的 `<your-bot-id>`（如 `gemini-3-1-pro-high`、`gpt-5-2-codex`），并在代码中保持 `name` 原样为 `<your-bot-name>`、`id` 为 `<your-bot-id>`。
 
 ---
 
@@ -43,7 +45,14 @@
 
 ## 2. 合规红线（Fair-Play Rules）
 
-1. **目录边界**：所有代码必须放在自己独立的目录下：`tournament/entries/<your-bot-id>/`（入口文件为 `index.ts`）。不得修改该目录以外的任何文件（包括 `src/`、`scripts/`、`config/`、`package.json` 与其他选手目录），也不得新增依赖。`createAgent()` 返回的 `id` 必须与目录名 `<your-bot-id>` 完全一致。
+1. **目录边界与 Name → ID 映射规则**：
+   - 所有代码必须放在自己独立的目录下：`tournament/entries/<your-bot-id>/`（入口文件为 `index.ts`）。不得修改该目录以外的任何文件（包括 `src/`、`scripts/`、`config/`、`package.json` 与其他选手目录），也不得新增依赖。
+   - **从参赛名称生成 `<your-bot-id>`**：主办方只提供展示名称 `<your-bot-name>` 时，必须按 SDK 的 `botNameToId(name)` 确定性规则映射为文件系统与命令行安全的 `<your-bot-id>`：
+     1. 做 NFKD 规范化并去除音标、全部转为小写；
+     2. 将连续的非 ASCII 字母数字（空格、点号、括号、斜杠、下划线、符号等）统一替换为单个连字符 `-`，去掉首尾 `-`，最长截断至 48 字符；
+     3. 若名称不含任何 ASCII 字母数字（例如纯中文或纯符号），则回退为确定性哈希 `bot-<6位十六进制>`（可直接调用 SDK 导出的 `botNameToId(name)` 获得精确结果）。
+     - 示例：`"Gemini 3.1 Pro (High)"` → `gemini-3-1-pro-high`；`"Claude Opus 4.6"` → `claude-opus-4-6`；`"GPT-5.2 / Codex"` → `gpt-5-2-codex`；`"Neon"` → `neon`。
+   - **字段要求**：`createAgent().name` 必须原样保留你拿到的 `<your-bot-name>`（用于排行榜和 3D 回放展示）；`createAgent().id` 必须与目录名 `<your-bot-id>` 完全一致（不得以 `_` 开头，也不得包含空格或特殊符号）。（若历史或定向赛中主办方直接指定了合法 ID 如 `Neon`，保持目录名与 `id` 一致即可。）
 2. **禁止抄袭与窥探**：严禁读取、导入或复制 `src/ai/catAi.ts`（或调用 `createBuiltinDifficultBenchmark`）；为保证盲赛公平，也**不得读取 `tournament/entries/` 下除 `_template/` 以外的其他目录**（包括其他选手与所有 `_` 开头的内部目录）（季后赛离线备战时仅允许通过 `npm run tournament:analyze` 或公开战报/回放数据复盘，不得查看对手源码或本地加载对手 Bot 陪练）。允许导入 `src/tournament` 暴露的公共 SDK 与导航辅助函数。同理，`tournament/lab/`（平衡性实验室，含参考 Bot）与 `npm run tournament:lab` 是游戏设计用的工具，**参赛者不得读取、导入或运行**。
 3. **纯净决策**：实战代码（`pickCat` 与 `decide`）运行期间只能基于裁判机传入的只读 `DraftState` 与 `TeamObservation` 决策；不得读写文件系统、不得发起网络请求、不得篡改任何外部全局状态。不得使用 `Math.random()` 或 `Date.now()`；需要随机性时，用 `onMatchStart(info)` 传入的 `info.seed` 自建确定性随机数，保证同种子对局可复现。
 4. **耗时预算**：`decide()` 在 60Hz 下运行，单帧软预算 `50ms`（建议控制在 `< 1ms` 以保证联赛高效运行）。
@@ -55,12 +64,21 @@
 从 `../../../src/tournament` 导入类型与只读工具函数，并在 `tournament/entries/<your-bot-id>/index.ts` 中默认导出工厂函数：
 
 ```ts
-import type { TeamAgent, DraftState, TeamObservation, TeamControlOutput } from '../../../src/tournament';
+import {
+  botNameToId,
+  type TeamAgent,
+  type DraftState,
+  type TeamObservation,
+  type TeamControlOutput,
+} from '../../../src/tournament';
+
+const BOT_NAME = 'My Squad (v1.0)!'; // 原样填写主办方给你的参赛名称
+const BOT_ID = botNameToId(BOT_NAME); // -> 'my-squad-v1-0'（须与目录名完全一致）
 
 export default function createAgent(): TeamAgent {
   return {
-    id: 'my-bot-id',
-    name: 'My Squad Name',
+    id: BOT_ID,
+    name: BOT_NAME,
     description: 'One-line summary of your strategy',
 
     // BP 阶段：返回可用池中的 1 只猫（可附带简短选猫理由用于 3D 回放展示）
@@ -116,7 +134,7 @@ export default function createAgent(): TeamAgent {
    npm run tournament:match -- --a <your-bot-id> --b builtin-difficult --map courtyard --save-replay --verify-replay
    npm run tournament:match -- --a <your-bot-id> --b builtin-difficult --series 1 --no-replay --verify-replay
    ```
-   > 提示：你放在 `tournament/entries/<your-bot-id>/sparring/` 下的自建陪练可随时通过 `--b <your-bot-id>/sparring/<name>` 加载测试；正式联赛 `tournament:league` 只扫描顶层 `index.ts`，不会把你的内部陪练拉入赛程。
+   > 提示：你放在 `tournament/entries/<your-bot-id>/sparring/` 下的自建陪练可随时通过 `--b <your-bot-id>/sparring/<name>` 加载测试；正式联赛 `tournament:league` 只扫描顶层 `index.ts`，不会把你的内部陪练拉入赛程。命令行中的 `--a`、`--b`、`--entries`、`--team`、`--vs` 既支持传 `<your-bot-id>`，也支持直接传带引号的原始 `<your-bot-name>`（如 `--a "Gemini 3.1 Pro (High)"`），加载器会自动映射到对应目录。
 4. **运行全员循环赛联赛**：
    ```bash
    # 快速 1 轮联赛（每组对阵 24 局）
@@ -212,7 +230,7 @@ export default function createAgent(): TeamAgent {
 
 ## 6. Agent 参赛工作流与交付标准
 
-如果你是受邀参赛的 AI Agent，拿到自己的 `<your-bot-id>` 后（`name` 可直接使用 `<your-bot-id>` 或自拟显示名），按以下步骤自主完成开发、迭代与交付：
+如果你是受邀参赛的 AI Agent，拿到自己的参赛名称 `<your-bot-name>` 后，先按第 2 节规则用 `botNameToId(<your-bot-name>)` 映射出 `<your-bot-id>`（代码里 `name` 保留原始 `<your-bot-name>`，`id` 与目录名均为 `<your-bot-id>`），再按以下步骤自主完成开发、迭代与交付：
 
 1. **吃透机制**：阅读本文档与第 5 节列出的核心源码（跳过渲染、UI 与音频目录），独立总结 10 只猫的定位克制、6 张地图机关与 3v3 规则。
 2. **搭建战队**：复制 `tournament/entries/_template/` 为 `tournament/entries/<your-bot-id>/`，实现：

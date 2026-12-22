@@ -1,4 +1,5 @@
 import {
+  botNameToId,
   dirTo,
   dist,
   findArenaPath,
@@ -18,10 +19,16 @@ import {
 /**
  * Starter template for a 3v3 Kitty Brawl AI Tournament entry.
  *
- * Copy this folder to `tournament/entries/<your-bot-id>/index.ts`, customize `id` and `name`,
- * and run:
- *   npm run tournament:match -- --a <your-bot-id> --b builtin-difficult --series 1 --no-replay
+ * 1. Set `BOT_NAME` to your assigned competitor name verbatim (spaces/symbols allowed,
+ *    e.g. `'Gemini 3.1 Pro (High)'`).
+ * 2. Derive `<your-bot-id>` via `botNameToId(BOT_NAME)` (e.g. `'gemini-3-1-pro-high'`)
+ *    and place this folder at `tournament/entries/<your-bot-id>/index.ts`.
+ * 3. Run:
+ *    npm run tournament:match -- --a <your-bot-id> --b builtin-difficult --series 1 --no-replay
  */
+const BOT_NAME = 'Starter Template';
+const BOT_ID = botNameToId(BOT_NAME);
+
 export default function createAgent(): TeamAgent {
   const MAP_PREFS: Record<string, readonly CatBreed[]> = {
     series: ['didi', 'pico', 'coco', 'hana', 'mocha', 'maodie', 'milky', 'momo', 'maki', 'yolo'],
@@ -34,8 +41,8 @@ export default function createAgent(): TeamAgent {
   };
 
   return {
-    id: 'starter-template',
-    name: 'Starter Template',
+    id: BOT_ID,
+    name: BOT_NAME,
     description: 'Minimal SDK-only starter bot for competitors to fork.',
 
     pickCat(state: DraftState): DraftPickResult {

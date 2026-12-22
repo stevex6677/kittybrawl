@@ -155,3 +155,44 @@ export function angleDiff(a: number, b: number): number {
   if (d < -Math.PI) d += 2 * Math.PI;
   return d;
 }
+
+const VALID_BOT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/;
+
+/**
+ * Checks whether a candidate `<bot-id>` is safe for directory names (`tournament/entries/<id>/`),
+ * CLI arguments, and replay filenames (ASCII alphanumeric start, no spaces or special symbols,
+ * never starts with `_` which is reserved for `_template`).
+ */
+export function isValidBotId(id: string): boolean {
+  return VALID_BOT_ID_RE.test(id);
+}
+
+/**
+ * Deterministically maps a human-readable competitor name (which may contain spaces, uppercase,
+ * punctuation, parentheses, slashes, or non-ASCII characters — e.g. `"Gemini 3.1 Pro (High)"`)
+ * to a filesystem- & CLI-safe `<bot-id>` (`"gemini-3-1-pro-high"`).
+ *
+ * Rules:
+ * 1. NFKD-normalize & strip combining accents, convert to lowercase.
+ * 2. Replace any consecutive non-`[a-z0-9]` characters with a single `-` and trim leading/trailing `-`.
+ * 3. Clamp to 48 characters (trimming any trailing `-`).
+ * 4. If empty (e.g. purely non-ASCII or symbol-only name), fall back to deterministic `bot-<6 hex>`.
+ */
+export function botNameToId(name: string): string {
+  const trimmed = name.trim();
+  const slug = trimmed
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/, '');
+  if (slug.length > 0) return slug;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < trimmed.length; i++) {
+    h ^= trimmed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `bot-${h.toString(16).padStart(8, '0').slice(0, 6)}`;
+}
