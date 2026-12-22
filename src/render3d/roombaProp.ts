@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ROOMBA_RIDE, RoombaBeats } from '../skills';
 
 /**
- * Exquisite 3D designer robot vacuum ("Momo-Bot") for Momo's Roomba Ride ultimate skill.
+ * Exquisite 3D designer robot vacuum ("Momo-Bot") for Momo's Vacuum Ride ultimate skill.
  *
  * Local frame (lives inside PlushCat3D.poseRoot, so +X = forward, +Y = up, +Z = right):
  * - Chassis radius = ROOMBA_RIDE.chassisRadiusLocal (26.5), top deck = ROOMBA_RIDE.deckHeightLocal (9.8).

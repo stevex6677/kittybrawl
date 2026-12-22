@@ -55,7 +55,7 @@ export const CLIPS = [
 ].map(([id, from, to, inn, o]) => ({ id, from, to, in: inn, rate: 1, hits: o.hits ?? [] }));
 
 export const ULTS = [
-  { cat: 'momo', name: 'ROOMBA RIDE', from: 92, to: 98.6, team: 0 },
+  { cat: 'momo', name: 'VACUUM RIDE', from: 92, to: 98.6, team: 0 },
   { cat: 'hana', name: 'LASER POINTER', from: 99, to: 105.4, team: 0 },
 ];
 
@@ -69,7 +69,7 @@ export const CAPTIONS = [
   { t: 'PLATE|FIGHTS.', from: 16, to: 20, style: 'shout' },
   { t: 'GRAB A CONTROLLER.', from: 24.6, to: 27.7, style: 'shout', size: 122, y: 745 },
   { t: 'OR JUST YOUR PHONE.', from: 27.9, to: 31.4, style: 'shout', size: 122, y: 745, hot: true },
-  { t: 'LAST TEAM STANDING WINS.', from: 32.7, to: 36, style: 'shout', size: 118, y: 1045, hot: true },
+  { t: 'LAST TEAM|STANDING WINS.', from: 32.7, to: 36, style: 'shout', size: 96, y: 682 },
   { t: 'Dinner is served.', from: 36.2, to: 38.7, style: 'doc', x: 1330, y: 950 },
   { t: 'ONE DISTRACTS.', from: 39, to: 42.3, style: 'shout', size: 132, x: 1370, y: 1010 },
   { t: 'ONE DINES.', from: 44, to: 47.8, style: 'shout', size: 150, y: 1010, hot: true },

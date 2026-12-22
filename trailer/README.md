@@ -24,7 +24,7 @@ Beat 0 is the music drop at 0:02.8; one beat is 0.46875 s. `timeline.mjs` is the
 | 0:32.8 | 64 to 72 | `brawl` (Sunny Backyard) | 3v3 on open ground, all six cats visible; Maodie goes down (69) | 3 VS 3. ZERO MANNERS. / OUCH! |
 | 0:36.6 | 72 to 80 | `guard` (Sunny Backyard) | Coco licks Maodie back up while Mocha holds off Pico (76) | ONE LICKS. / ONE GUARDS. |
 | 0:40.3 | 80 to 92 | `crew` (Whirlpool Park) | Tandem kayaks, giant duck, Power Blast (86), whirlpool | ONE PADDLES. / ONE SHOOTS. / *Cats hate water.* |
-| 0:45.9 | 92 to 99 | `u-momo` (Living Room) | Robot vacuum through all three rivals | 10 CATS. 10 RIDICULOUS ULTIMATES. / MOMO: ROOMBA RIDE |
+| 0:45.9 | 92 to 99 | `u-momo` (Living Room) | Robot vacuum through all three rivals | 10 CATS. 10 RIDICULOUS ULTIMATES. / MOMO: VACUUM RIDE |
 | 0:49.2 | 99 to 108 | `u-hana` (Snowy Backyard) | Laser pointer leads three cats into a stone lantern (106) | HANA: LASER POINTER / BONK! |
 | 0:53.4 | 108 to 116 | `finale` (Treehouse Park) | 4:4. Giant Mocha slams the last three of Blue (112) while Milky, Maodie, Coco and Maki look on | MATCH POINT. |
 | 0:57.2 | 116 to 123.5 | `win` (real menu) | The winners' shelf with confetti: Mocha, Milky, Maodie, Coco, Maki | REMATCH? |

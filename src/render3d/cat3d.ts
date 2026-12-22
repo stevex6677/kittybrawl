@@ -2219,7 +2219,7 @@ export class PlushCat3D {
     const heaterPlaceT = alive && p.skillActive === 'space-heater' ? p.skillTimer : -1;
     const heaterWarm = alive ? clamp01(p.heaterWarmTimer / 0.22) : 0;
 
-    // Momo's Roomba Ride: sleek designer robot vacuum with regal boss-cat perch
+    // Momo's Vacuum Ride: sleek designer robot vacuum with regal boss-cat perch
     const ridingRoomba = alive && p.skillActive === 'roomba-ride';
     const rmb = roombaBeats(ridingRoomba ? p.skillTimer : -1, p.skillDuration);
 

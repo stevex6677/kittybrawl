@@ -306,9 +306,9 @@ export interface GameConfig {
   shadowCloneDamage: number;
   /** Yolo's Shadow Clones: burst-smoke AOE damage dealt when a clone is shattered by enemy hits */
   shadowClonePopDamage: number;
-  /** Momo's Roomba Ride: total duration of riding the robot vacuum (s) */
+  /** Momo's Vacuum Ride: total duration of riding the robot vacuum (s) */
   roombaDuration: number;
-  /** Momo's Roomba Ride: fixed movement speed multiplier of Max Speed (ignores Energy & floor slows) */
+  /** Momo's Vacuum Ride: fixed movement speed multiplier of Max Speed (ignores Energy & floor slows) */
   roombaSpeedMult: number;
 
   // Map Bombs
@@ -868,7 +868,7 @@ export interface PlayerState {
   /** Cumulative HP restored by friendly Space Heaters this round */
   heaterHealedTotal: number;
 
-  // Momo's Roomba Ride
+  // Momo's Vacuum Ride
   /** Increments on every Roomba bumper ram hit (VFX, bumper recoil & callouts detect fresh bonks) */
   roombaBumpCount: number;
   /** Seconds since the last Roomba bumper impact (drives physical front-bumper spring recoil & LED flash) */

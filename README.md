@@ -41,7 +41,7 @@ Each fighter brings a distinct stat profile and signature move:
 | **Pico** | Stamina | **Zoomies Yowl** | High-energy British Shorthair; knockback battle cry granting team-wide Zoomies Fury |
 | **Didi** | Speedster | **Space Heater** | Fastest Devon Rex; deploys a warm zone that heals HP & Energy for teammates |
 | **Yolo** | Assassin | **Shadow Clones** | High-damage velvet black cat; splits into 3 identical cats with explosive decoys |
-| **Momo** | Nimble | **Roomba Ride** | Agile silver tabby; rides a robot vacuum that clears puddles, boxes, and rivals |
+| **Momo** | Nimble | **Vacuum Ride** | Agile silver tabby; rides a robot vacuum that clears puddles, boxes, and rivals |
 
 ---
 

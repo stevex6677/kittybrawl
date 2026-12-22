@@ -4,7 +4,7 @@ import { isPlantedNow } from '../skills';
 import { getArenaSurfaceY } from './sceneBase3d';
 
 /**
- * World-space 3D VFX for Momo's Roomba Ride:
+ * World-space 3D VFX for Momo's Vacuum Ride:
  * - Sweeper dust motes & subtle cyan suction sparkles trailing behind the spinning side brushes
  * - Expanding amber/cyan bumper shock-ring + impact sparks on every Roomba bumper ram
  * - Electric cyan/yellow short-circuit arc burst if a Water Balloon zaps Momo's Roomba

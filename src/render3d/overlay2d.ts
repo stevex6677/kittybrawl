@@ -340,7 +340,7 @@ export class Overlay2DHud {
     });
   }
 
-  /** Momo's Roomba Ride comic callouts on bumper rams and water-balloon short-circuits. */
+  /** Momo's Vacuum Ride comic callouts on bumper rams and water-balloon short-circuits. */
   private updateRoombaEvents(engine: GameEngine): void {
     const bumpWords = ['BEEP-BOOP!', 'BONK!', 'HONK!', 'SWEEP!'];
     for (const p of engine.players) {

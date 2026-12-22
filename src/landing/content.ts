@@ -4,7 +4,7 @@ import type { CatBreed } from '../types';
  * YouTube video ID of the trailer: the part after `watch?v=` or `youtu.be/`.
  * While this is empty, the TV on the landing page shows "Trailer coming soon".
  */
-export const TRAILER_YOUTUBE_ID = '';
+export const TRAILER_YOUTUBE_ID = 'kNO__d5Tcfc';
 
 export interface RosterCat {
   id: CatBreed;

@@ -33,7 +33,7 @@ export const SKILL_NAMES: Record<CatSkillKind, string> = {
   'zoomies-yowl': 'Zoomies Yowl',
   'space-heater': 'Space Heater',
   'shadow-clones': 'Shadow Clones',
-  'roomba-ride': 'Roomba Ride',
+  'roomba-ride': 'Vacuum Ride',
 };
 
 /** The camera pulls back to the whole room only for skills that cover the whole room. */
@@ -69,7 +69,7 @@ export function isPlantedNow(p: { skillActive: CatSkillKind | null; skillTimer: 
  * Whether an active skill makes a cat immune to Hana's Laser Pointer.
  * Planted/committed action casts and Mocha's giant Scratcher Rampage stay immune;
  * long passive/aura/mobile states (Maki's Scaredy Pee, Yolo's Shadow Clones,
- * Momo's cruising Roomba Ride) can still be hooked by the red dot.
+ * Momo's cruising Vacuum Ride) can still be hooked by the red dot.
  */
 export function isSkillImmuneToLaser(p: {
   skillActive: CatSkillKind | null;
@@ -750,7 +750,7 @@ export function spaceHeaterWarmth(timer: number, duration: number): number {
 }
 
 /**
- * Momo's Roomba Ride: summons a sleek designer robot vacuum and hops regally
+ * Momo's Vacuum Ride: summons a sleek designer robot vacuum and hops regally
  * onto its top deck. While riding, Momo cruises at a fixed multiple of Max Speed (default 1.2×),
  * completely unaffected by low-Energy penalties (for both speed and attack damage) or sticky
  * floor slows (pee puddles / hairballs).

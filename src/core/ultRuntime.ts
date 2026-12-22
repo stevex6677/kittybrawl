@@ -9,7 +9,7 @@
  * - Pico: Zoomies Yowl
  * - Didi: Space Heater
  * - Yolo: Shadow Clones
- * - Momo: Roomba Ride
+ * - Momo: Vacuum Ride
  *
  * Shared static timelines and tuning constants live in `src/core/skills.ts`.
  */
@@ -322,10 +322,10 @@ export function endSkill(
 }
 
 // -----------------------------------------------------------------------------
-// Momo's Roomba Ride
+// Momo's Vacuum Ride
 // -----------------------------------------------------------------------------
 
-/** Momo's Roomba Ride per-step upkeep: ticks bumper cooldowns and auto-vacuums floor puddles & splats. */
+/** Momo's Vacuum Ride per-step upkeep: ticks bumper cooldowns and auto-vacuums floor puddles & splats. */
 function updateRoombaRide(ctx: CoreContext, p: PlayerState, dt: number): void {
   p.roombaBumpAge += dt;
   const cds = ctx.roombaBumpCooldown[p.id];

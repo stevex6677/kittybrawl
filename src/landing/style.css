@@ -257,6 +257,7 @@ figcaption b { margin-right: 6px; color: var(--gold); }
   text-align: center;
   background: linear-gradient(90deg, rgb(47 21 48 / 0.46) 30%, transparent 50%), var(--wall) url('/ui/cat-wall.webp') center top / cover;
 }
+.cup-soon { margin-top: 6px; font-size: clamp(28px, 3.2vw, 46px); color: var(--gold); }
 .cup .lede { max-width: 34em; margin-top: 12px; text-wrap: balance; }
 .podium { display: flex; align-items: flex-end; justify-content: center; gap: clamp(8px, 2.4vw, 30px); margin-top: 34px; list-style: none; }
 .podium li { width: clamp(100px, 20vw, 230px); }

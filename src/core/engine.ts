@@ -1499,7 +1499,7 @@ export class GameEngine {
    * Piecewise-linear speed & attack multiplier driven by the cat's Energy (0..maxEnergy).
    * At or above 70% Energy => 1.0 (100%, full feel). Below 70% => drops linearly down to
    * energyMinPct / 100 (default 0.40) at 0 Energy, synced with the overhead energy bar reveal.
-   * Momo's Roomba Ride ignores low-Energy penalties for both movement and attack damage.
+   * Momo's Vacuum Ride ignores low-Energy penalties for both movement and attack damage.
    */
   public getEnergyStatScale(p: PlayerState): number {
     return getEnergyStatScaleCore(this.coreCtx, p);
