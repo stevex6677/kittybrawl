@@ -9,14 +9,44 @@ export function paintArch(node: HTMLElement, colors: string[]): void {
   node.style.setProperty('--arch', `linear-gradient(90deg, ${stripes.join(', ')})`);
 }
 
+const portraitDraws = new WeakMap<Element, () => void>();
+let portraitSizes: ResizeObserver | null = null;
+
+/**
+ * Keeps a portrait canvas as sharp as the screen allows: its pixels follow the size it is shown at, which
+ * runs from a small lobby shelf to a winner filling half the screen.
+ */
+export function drawSharpPortrait(cv: HTMLCanvasElement, breed: CatBreed, color: string, accent: string, time = 0): void {
+  const draw = () => drawCatPortrait(cv, breed, color, accent, time);
+  portraitDraws.set(cv, draw);
+  draw();
+  portraitSizes ??= new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const canvas = target as HTMLCanvasElement;
+      if (!canvas.isConnected) {
+        portraitSizes!.unobserve(canvas);
+        continue;
+      }
+      // Picked cats are scaled up by 5%
+      const scale = Math.min(window.devicePixelRatio || 1, 2) * 1.05;
+      const width = Math.round(canvas.clientWidth * scale);
+      const height = Math.round(canvas.clientHeight * scale);
+      if (!width || !height || (width === canvas.width && height === canvas.height)) continue;
+      canvas.width = width;
+      canvas.height = height;
+      portraitDraws.get(canvas)?.();
+    }
+  });
+  portraitSizes.observe(cv);
+}
+
 /** A cat standing on its named shelf under a painted arch, sized to fit its place in a `.fe-lineup`. */
 export function catSpot(breed: CatBreed, color: string, tags: Node[] = []): HTMLElement {
   const spot = el('div', 'fe-spot');
   const cat = el('div', 'fe-cat');
   const cv = el('canvas', 'fe-cat-img');
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  cv.width = Math.round(260 * dpr);
-  cv.height = Math.round(350 * dpr);
+  cv.width = 260;
+  cv.height = 350;
   const shelf = el('span', 'fe-cat-shelf');
   shelf.append(el('span', 'fe-cat-name', BREEDS[breed].name));
   const tagRow = el('span', 'fe-cat-tags');
@@ -24,7 +54,7 @@ export function catSpot(breed: CatBreed, color: string, tags: Node[] = []): HTML
   cat.append(el('span', 'fe-cat-arch'), cv, shelf, tagRow);
   paintArch(cat, [color]);
   spot.append(cat);
-  drawCatPortrait(cv, breed, color, '#ffffff');
+  drawSharpPortrait(cv, breed, color, '#ffffff');
   return spot;
 }
 

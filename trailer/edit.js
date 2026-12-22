@@ -1,9 +1,9 @@
 // Picture compositor: draws finished-film frame n on a 1920x1080 canvas.
-import { at, BEAT, CAPTIONS, CARDS, CLIPS, DROP, END, FPS, MAP_TAGS, ULTS, WIPES } from '/timeline.mjs';
+import { BEAT, CAPTIONS, CARDS, CLIPS, DROP, FPS, LOBBY, MAP_TAGS, ULTS, VBEAT, WIPES } from '/timeline.mjs';
 const c = document.getElementById('c'), g = c.getContext('2d', { alpha: false });
 const W = 1920, H = 1080;
 const CATS = ['milky', 'maki', 'maodie', 'mocha', 'hana', 'coco', 'pico', 'didi', 'yolo', 'momo'];
-const INK = '#2b1420', CREAM = '#fff8e7', HOT = '#ffc83d', ORANGE = '#ff7a2f', RED = '#ef4056', BLUE = '#3b82f6', TEAL = '#17a398';
+const INK = '#2b1420', CREAM = '#fff8e7', HOT = '#ffc83d', ORANGE = '#ff7a2f', RED = '#ef4056', BLUE = '#3b82f6';
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const lerp = (a, b, u) => a + (b - a) * u;
 const easeOut = (u) => 1 - (1 - clamp(u)) ** 3;
@@ -13,7 +13,7 @@ const rnd = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return 
 const img = {};
 const load = async (k, src) => { const i = new Image(); i.src = src; await i.decode(); img[k] = i; };
 await Promise.all([
-  ...CATS.map((k) => load(k, `/models/${k}-portrait.png`)), load('logo', '/ui/logo.webp'), load('art', '/ui/title-keyart.webp'), load('phone', '/phone.png'),
+  ...CATS.map((k) => load(k, `/models/${k}-portrait.webp`)), load('logo', '/ui/logo.webp'), load('art', '/ui/title-keyart.webp'), load('phone', '/phone.png'),
   ...['Lilita', 'Titan', 'Play'].map((f) => document.fonts.load(`${f === 'Play' ? 'italic ' : ''}80px ${f}`, 'ABC abc')),
 ]);
 // Tight alpha bounds for portraits, so the cats line up.
@@ -96,7 +96,7 @@ function mapTag(tag, b) {
 }
 function ultTag(u, b) {
   if (b < u.from || b >= u.to) return;
-  const k = easeOut((b - u.from) * BEAT / 0.25) - clamp(1 - (u.to - b) * BEAT / 0.18) ** 2, col = [ORANGE, RED, BLUE, TEAL, '#8b5cf6'][u.n % 5];
+  const k = easeOut((b - u.from) * BEAT / 0.25) - clamp(1 - (u.to - b) * BEAT / 0.18) ** 2, col = u.team ? BLUE : RED;
   g.save(); g.translate(lerp(-1100, 0, k), 0);
   g.font = '104px Lilita'; const w = g.measureText(u.name).width;
   ribbon(150, 888, w + 270, 136, INK); ribbon(150, 878, w + 258, 130, col);
@@ -119,32 +119,36 @@ function logoCard(b, t) {
   const k = (b - CARDS.logo[0]) * BEAT;
   // Cats shove in from below and the sides.
   const row = ['momo', 'hana', 'didi', 'milky', 'coco', 'maodie', 'pico', 'maki', 'yolo', 'mocha'];
-  row.forEach((id, i) => { const u = back((k - 0.14 - Math.abs(i - 4.5) * 0.035) / 0.3), x = 110 + i * 189; cat(id, x, lerp(1500, 1100 + Math.abs(i - 4.5) * 7, u) - Math.abs(Math.sin(b * Math.PI + i)) * 14, 330 + (i % 2) * 22); });
-  const s = k < 0.16 ? lerp(3.2, 0.92, easeOut(k / 0.16)) : 0.92 + 0.08 * back((k - 0.16) / 0.25); logo(960, 405, 1130, s * (1 + 0.02 * Math.max(0, 1 - ((b % 1) * 3))));
+  row.forEach((id, i) => { const u = back((k - 0.14 - Math.abs(i - 4.5) * 0.035) / 0.3), x = 110 + i * 189; cat(id, x, lerp(1500, 1108 + Math.abs(i - 4.5) * 7, u) - Math.abs(Math.sin(b * Math.PI + i)) * 12, 290 + (i % 2) * 20); });
+  const s = k < 0.16 ? lerp(3.2, 0.92, easeOut(k / 0.16)) : 0.92 + 0.08 * back((k - 0.16) / 0.25); logo(960, 285, 830, s * (1 + 0.02 * Math.max(0, 1 - ((b % 1) * 3))));
+  // What it is, in five words.
+  const u = back((b - CARDS.logo[0] - 1) * BEAT / 0.22); if (b > CARDS.logo[0] + 1) { g.save(); g.translate(960, 660); g.rotate(-0.012); g.scale(lerp(1.7, 1, u), lerp(1.7, 1, u)); outlined('COUCH PARTY BRAWLER', 0, 0, 112); g.restore(); }
+  const v = back((b - CARDS.logo[0] - 2) * BEAT / 0.22); if (b > CARDS.logo[0] + 2) pill('2–10 PLAYERS', 960, 742, 58, RED, { s: v });
 }
-function tenCard(b, t) {
-  rays(t, '#7c3aed', '#8f55f2');
-  const b0 = CARDS.ten[0], k = (b - b0) * BEAT;
-  const l1 = back(k / 0.2); g.save(); g.translate(960, 430); g.rotate(-0.035); g.scale(lerp(2, 1, l1), lerp(2, 1, l1)); g.globalAlpha = clamp(k / 0.06); outlined('10 CATS.', 0, 0, 250); g.restore();
-  if (b > b0 + 1) { const q = back((b - b0 - 1) * BEAT / 0.2); g.save(); g.translate(960, 700); g.rotate(0.02); g.scale(lerp(1.8, 1, q), lerp(1.8, 1, q)); outlined('10 RIDICULOUS ULTIMATES.', 0, 0, 136, { fill: grad(-120, 20, '#ffe680', HOT, ORANGE) }); g.restore(); }
+/** A rounded label. */
+function pill(t, x, y, size, col, { ink = CREAM, s = 1 } = {}) {
+  g.save(); g.translate(x, y); g.scale(s, s); g.font = `${size}px Lilita`; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  const w = g.measureText(t).width + size * 0.9, h = size * 1.34, o = size * 0.13;
+  const shape = (e) => { g.beginPath(); g.roundRect(-w / 2 - e, -h / 2 - e, w + e * 2, h + e * 2, h / 2 + e); g.fill(); };
+  g.fillStyle = INK; shape(o); g.fillStyle = col; shape(0); g.fillStyle = ink; g.fillText(t, 0, size * 0.35); g.restore();
 }
-async function playersCard(b, t) {
-  rays(t, '#12a594', '#22b8a6', 960, 420);
-  const b0 = CARDS.players[0], STEP = 0.375;
-  // Television with the real 3v3 match on it.
-  const k = back((b - b0) * BEAT / 0.3), tw = 1010, th = (tw * 9) / 16, x = 960 - tw / 2, y = 190;
-  g.save(); g.translate(960, y + th / 2); g.scale(k, k); g.translate(-960, -(y + th / 2));
-  g.fillStyle = INK; g.beginPath(); g.roundRect(x - 26, y - 26, tw + 52, th + 52, 36); g.fill();
-  g.fillRect(760, y + th + 20, 400, 30);
-  const f = await frame('brawl3v3', 1.2 + (b - b0) * BEAT);
-  g.save(); g.beginPath(); g.roundRect(x, y, tw, th, 14); g.clip(); g.drawImage(f, x, y, tw, th); g.restore(); g.restore();
-  // Ten cats hop onto the sofa row, one after another.
-  const n = clamp(Math.floor((b - b0) / STEP) + 1, 0, 10);
-  const row = ['mocha', 'yolo', 'maki', 'pico', 'maodie', 'coco', 'milky', 'didi', 'hana', 'momo'];
-  row.forEach((id, i) => { const u = (b - b0 - i * STEP) * BEAT / 0.22; if (u <= 0) return; const hop = Math.abs(Math.sin((b - b0 + i * 0.5) * Math.PI)) * 16 * clamp(u - 1); cat(id, 108 + i * 189, lerp(1400, 1092, back(u)) - hop, 300); });
-  const pop = 1 + 0.14 * Math.max(0, 1 - (((b - b0) / STEP) % 1) * 1.6) * (b < b0 + STEP * 10 ? 1 : 0);
-  outlined('UP TO', 640, 138, 104); g.save(); g.translate(960, 100); g.scale(pop * 1.06, pop * 1.06); outlined(String(Math.max(1, n)), 0, 48, 170, { fill: grad(-80, 40, '#ffe680', HOT, ORANGE) }); g.restore(); outlined('PLAYERS', 1330, 138, 104);
-  if (b > b0 + 4) { const u = back((b - b0 - 4) * BEAT / 0.2); g.save(); g.translate(960, 742); g.rotate(-0.03); g.scale(lerp(1.7, 1, u), lerp(1.7, 1, u)); outlined('ONE SCREEN.', 0, 0, 150, { fill: CREAM }); g.restore(); }
+/** Six friends join on the telly, each with whatever they had lying around; then we dive into the screen. */
+const SEAT = ['#ff5a5f', '#36a5ff', '#4ade80', '#ffd166', '#c084fc', '#ff9f43']; // the game's own P1-P6 colours
+async function lobby(clip, b, t) {
+  const q = b - clip.from + clip.in / BEAT, f = await frame('lobby', q * BEAT), dive = clamp((q - LOBBY.teams + 0.55) / 0.55) ** 2;
+  if (dive >= 1) { g.drawImage(f, 0, 0, W, H); return; }
+  rays(t, '#12a594', '#22b8a6', 960, 380);
+  const k = back(q * BEAT / 0.3), tw = 1130, th = (tw * 9) / 16, x0 = 960 - tw / 2, y0 = 44;
+  LOBBY.cast.forEach((c, i) => {
+    const u = back((q - c.at + 0.45) * BEAT / 0.24); if (q < c.at - 0.45) return;
+    const x = 175 + i * 314, hop = q > c.at ? Math.abs(Math.sin((q - c.at) * Math.PI)) * 14 : 0, r = Math.sin(b * Math.PI + i) * 0.05;
+    if (c.dev === 'pad') pad(x, 868 - hop, 0.36 * u, r); else if (c.dev === 'keys') keys(x, 868 - hop, 0.46 * u, r, b); else phone(x, 868 - hop, 236 * u, r);
+    pill(`P${i + 1}`, x, 1006, 50, SEAT[i], { ink: INK, s: u });
+  });
+  g.save(); g.translate(960, y0 + th / 2); g.scale(k, k); g.translate(-960, -(y0 + th / 2));
+  const x = lerp(x0, 0, dive), y = lerp(y0, 0, dive), w = lerp(tw, W, dive), h = lerp(th, H, dive);
+  g.fillStyle = INK; g.fillRect(960 - 200, y + h + 18, 400, 30); g.beginPath(); g.roundRect(x - 26, y - 26, w + 52, h + 52, 36); g.fill();
+  g.save(); g.beginPath(); g.roundRect(x, y, w, h, 14); g.clip(); g.drawImage(f, x, y, w, h); g.restore(); g.restore();
 }
 function pad(cx, cy, s, r) {
   g.save(); g.translate(cx, cy); g.rotate(r); g.scale(s, s);
@@ -168,15 +172,6 @@ function phone(cx, cy, w, r) {
   g.fillStyle = INK; g.beginPath(); g.roundRect(-w / 2 - 30, -h / 2 - 22, w + 60, h + 44, 52); g.fill(); g.strokeStyle = '#8a6f7c'; g.lineWidth = 5; g.stroke();
   g.save(); g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, 30); g.clip(); g.drawImage(i, 0, sy, i.width, sh, -w / 2, -h / 2, w, h); g.restore(); g.restore();
 }
-function inputsCard(b, t) {
-  rays(t, '#ef4056', '#f55a6c', 960, 560);
-  const B = CARDS.inputs[0], q = (b0) => (b - b0) * BEAT, sway = Math.sin(b * Math.PI) * 0.03;
-  const item = (b0, f, label, x, y, size = 92) => { const u = back(q(b0) / 0.22); if (q(b0) <= 0) return; f(u); g.save(); g.translate(x, y); g.scale(u, u); outlined(label, 0, 0, size); g.restore(); };
-  item(B, (u) => pad(350, 420, 1.06 * u, -0.1 + sway), 'CONTROLLERS', 350, 760);
-  item(B + 1, (u) => keys(960, 420, 1.06 * u, 0.03 - sway, b), 'KEYBOARDS', 960, 760);
-  item(B + 2, (u) => phone(1560, 420, 560 * u, 0.1 + sway), 'PHONES', 1560, 760);
-  if (b > B + 3) { const u = back(q(B + 3) / 0.22); g.save(); g.translate(960, 985); g.rotate(-0.02); g.scale(lerp(1.7, 1, u), lerp(1.7, 1, u)); outlined('LOCAL PARTY CHAOS.', 0, 0, 170, { fill: grad(-130, 20, '#ffe680', HOT, ORANGE) }); g.restore(); }
-}
 function endCard(b, t) {
   const k = (b - CARDS.end) * BEAT, z = 1 + k * 0.012, a = img.art;
   // Key art sits low so the logo has the wall to itself.
@@ -187,11 +182,12 @@ function endCard(b, t) {
   const bot = g.createLinearGradient(0, 690, 0, 1080); bot.addColorStop(0, 'rgba(30,10,14,0)'); bot.addColorStop(0.5, 'rgba(30,10,14,.62)'); bot.addColorStop(1, 'rgba(30,10,14,.92)'); g.fillStyle = bot; g.fillRect(0, 690, W, 390);
   const s = k < 0.16 ? lerp(3, 0.93, easeOut(k / 0.16)) : 0.93 + 0.07 * back((k - 0.16) / 0.3); logo(960, 238, 760, s);
   const line = (d, f) => { const u = (k - d) / 0.24; if (u > 0) f(back(u), clamp(u * 2)); };
-  line(0.94, (u, al) => { g.save(); g.globalAlpha = al; g.translate(545, 905); g.scale(lerp(1.7, 1, u), lerp(1.7, 1, u)); outlined('NINE LIVES.', 0, 0, 132); g.restore(); });
-  line(1.41, (u, al) => { g.save(); g.globalAlpha = al; g.translate(1336, 905); g.scale(lerp(1.7, 1, u), lerp(1.7, 1, u)); outlined('ZERO MERCY.', 0, 0, 132, { fill: grad(-100, 20, '#ffe680', HOT, ORANGE) }); g.restore(); });
+  line(2 * VBEAT, (u, al) => { g.save(); g.globalAlpha = al; g.translate(560, 808); g.scale(lerp(1.7, 1, u), lerp(1.7, 1, u)); outlined('NINE LIVES.', 0, 0, 124); g.restore(); });
+  line(3 * VBEAT, (u, al) => { g.save(); g.globalAlpha = al; g.translate(1322, 808); g.scale(lerp(1.7, 1, u), lerp(1.7, 1, u)); outlined('ZERO MERCY.', 0, 0, 124, { fill: grad(-95, 20, '#ffe680', HOT, ORANGE) }); g.restore(); });
   const fade = (d) => clamp((k - d) / 0.35);
-  g.save(); g.globalAlpha = fade(2.1); g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = '44px Lilita'; g.letterSpacing = '3px'; g.fillStyle = CREAM; g.fillText('LOCAL PARTY BRAWLER   •   RED VS BLUE TEAMS   •   UP TO 10 PLAYERS', 960, 978); g.letterSpacing = '0px'; g.restore();
-  g.save(); g.globalAlpha = fade(3.0) * 0.92; g.textAlign = 'center'; g.font = 'italic 32px Play'; g.fillStyle = '#ffe9d6'; g.fillText('No cats were harmed. Several plates were.', 960, 1040); g.restore();
+  g.save(); g.globalAlpha = fade(4 * VBEAT); g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = '44px Lilita'; g.letterSpacing = '3px'; g.fillStyle = CREAM; g.fillText('COUCH PARTY BRAWLER   •   RED VS BLUE   •   2–10 PLAYERS', 960, 880); g.letterSpacing = '0px'; g.restore();
+  line(5 * VBEAT, (u) => pill('KITTYBRAWL.COM', 960, 958, 70, ORANGE, { s: u * (1 + 0.025 * Math.max(0, 1 - ((k / VBEAT) % 1) * 3)) }));
+  g.save(); g.globalAlpha = fade(6 * VBEAT) * 0.92; g.textAlign = 'center'; g.font = 'italic 32px Play'; g.fillStyle = '#ffe9d6'; g.fillText('No cats were harmed. Several friendships were.', 960, 1052); g.restore();
 }
 function speedLines(alpha) {
   g.save(); g.translate(W / 2, H / 2); g.fillStyle = `rgba(255,248,225,${alpha})`;
@@ -211,8 +207,9 @@ window.__draw = async (n) => {
   const t = n / FPS, b = (t - DROP) / BEAT + 1e-6;
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
   const clip = CLIPS.find((k) => b >= k.from && b < k.to);
-  if (clip) {
-    const f = await frame(clip.id, clip.in + (b - clip.from) * BEAT * clip.rate);
+  if (clip?.id === 'lobby') await lobby(clip, b, t);
+  else if (clip) {
+    const ct = clip.in + (b - clip.from) * BEAT * clip.rate, f = await frame(clip.id, ct);
     // Impact punch + shake on the marked hits, plus a light kick on every cut.
     let z = 1, sx = 0, sy = 0;
     for (const h of clip.hits) { const d = (b - h) * BEAT; if (d >= 0 && d < 0.5) { const e = Math.exp(-d * 9); z += 0.07 * e; sx += Math.sin(d * 95) * 16 * e; sy += Math.cos(d * 83) * 12 * e; } }
@@ -230,7 +227,7 @@ window.__draw = async (n) => {
       if (bar > 1) { g.fillStyle = '#0d090a'; g.fillRect(0, 0, W, bar); g.fillRect(0, H - bar, W, bar); }
       if (b < 0) { const q = g.createLinearGradient(0, 760, 0, 1080); q.addColorStop(0, 'rgba(20,14,10,0)'); q.addColorStop(1, 'rgba(20,14,10,.42)'); g.fillStyle = q; g.fillRect(0, 760, W, 320); const fi = 1 - clamp(t / 0.4); if (fi > 0) { g.fillStyle = `rgba(10,6,8,${fi})`; g.fillRect(0, 0, W, H); } }
     }
-  } else if (b < CARDS.logo[1]) logoCard(b, t); else if (b < CARDS.ten[1]) tenCard(b, t); else if (b < CARDS.players[1]) await playersCard(b, t); else if (b < CARDS.inputs[1]) inputsCard(b, t); else endCard(b, t);
+  } else if (b < CARDS.logo[1]) logoCard(b, t); else endCard(b, t);
   for (const m of MAP_TAGS) mapTag(m, b);
   for (const u of ULTS) ultTag(u, b);
   for (const k of CAPTIONS) { if (k.style === 'doc' && k.to === 0 && b >= 0) { shatter(k, b); continue; } if (b < k.from || b >= k.to) continue; if (k.style === 'doc') doc(k, b, t); else if (k.style === 'burst') burst(k, b); else shout(k, b); }

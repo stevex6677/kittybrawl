@@ -316,7 +316,7 @@ export class TestModePanel {
 
       const img = document.createElement('img');
       img.className = 'test-cat-avatar';
-      img.src = `${base}models/${breed}-portrait.png`;
+      img.src = `${base}models/${breed}-portrait.webp`;
       img.alt = '';
       img.draggable = false;
 
