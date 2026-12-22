@@ -10,7 +10,7 @@ import {
 
 /**
  * Scale of milky-anim.glb inside PlushCat3D.poseRoot (which itself scales by CAT_SCALE = 1.31).
- * The v8 mesh is modeled with its ear tips at 0.92 model units (like the earlier milky.glb), so the
+ * The v10 mesh is modeled with its ear tips at 0.92 model units (like the earlier milky.glb), so the
  * same scale keeps her height beside Maki v2 (43.7) and Momo (43.5).
  */
 export const MILKY_LOCAL_SCALE = 47;
@@ -22,9 +22,9 @@ export const MILKY_LOCAL_SCALE = 47;
 export const MILKY_KO_LIFT = 0.2 * MILKY_LOCAL_SCALE;
 
 /**
- * Milky v8 (`models/milky-anim.glb`, built in references/cats/milky/blender, see
- * docs/cat-3d-modeling.md): a Tripo HD v3.5 mesh generated standing with all four legs apart, on a
- * hand-built standard cat skeleton (bone heat + weight fixes) with keyframed clips. The GLB is
+ * Milky v10 (`models/milky-anim.glb`, built in references/cats/milky/v10, see
+ * docs/cat-3d-modeling.md §3c): a Tripo HD v3.5 multiview mesh generated standing with all four legs
+ * apart, its face matched to the owner's photo, on a hand-built standard cat skeleton (bone heat + weight fixes) with keyframed clips. The GLB is
  * already aligned: +X forward, +Y up, +Z = cat's right, head straight, floor at y = 0.
  *
  * - `root` (floor origin) -> `pelvis` -> `spine_01..05` -> `neck_01` -> `neck_02` -> `head`
@@ -40,8 +40,8 @@ export const MILKY_PROFILE: QuadrupedGlbProfile = {
   modelFile: 'models/milky-anim.glb',
   localScale: MILKY_LOCAL_SCALE,
   koLift: MILKY_KO_LIFT,
-  // Rich dark charcoal-slate grey mackerel tabby coat matching Milky's real photos
-  albedoLift: [0.88, 0.9, 0.94],
+  // The GLB's coat is already lifted for the arena light; this only cools it to slate grey
+  albedoLift: [1.02, 1.07, 1.13],
   roughness: 0.86,
   useRoughnessMap: true,
   normalScale: 0.8,
@@ -57,6 +57,7 @@ export const MILKY_PROFILE: QuadrupedGlbProfile = {
     spineCurl: 0.3,
     headDown: 0.2,
     hindForward: 0.105,
+    hindBehind: 0.075,
     tailRadius: 0.25,
     tailFloorY: 0.035,
     tailCenterX: 0.1,

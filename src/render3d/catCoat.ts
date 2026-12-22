@@ -22,7 +22,7 @@ function makeRoots(skin: THREE.SkinnedMesh, rest: THREE.Matrix4, options?: Raise
   if (!sampled) {
     for (let i = 0; i < position.count; i++) {
       p.fromBufferAttribute(position, i).applyMatrix4(rest);
-      if (p.y < .10 || p.x > .435 || p.y > .81) continue;
+      if (p.y < .10 || p.x > .39 || p.y > .81) continue;
       roots.push(i);
     }
   }
@@ -77,10 +77,10 @@ function makeRoots(skin: THREE.SkinnedMesh, rest: THREE.Matrix4, options?: Raise
 // ruff and legs, sweep back on the saddle and follow the tail to its tip.
 const milkyGroom = /* glsl */ `
   vec3 p = (coatRest * vec4(position, 1.)).xyz;
-  float ruff = smoothstep(.08, .34, p.x) * smoothstep(.31, .52, p.y);
+  float ruff = smoothstep(.06, .30, p.x) * smoothstep(.31, .52, p.y);
   float leg = 1. - smoothstep(.22, .49, p.y);
-  float tail = 1. - smoothstep(-.61, -.50, p.x);
-  float coat = smoothstep(.10, .24, p.y) * (1. - smoothstep(.325, .435, p.x))
+  float tail = 1. - smoothstep(-.68, -.57, p.x);
+  float coat = smoothstep(.10, .24, p.y) * (1. - smoothstep(.28, .39, p.x))
              * (1. - smoothstep(.755, .81, p.y));
   vec3 sweep = vec3(-1., -.22 - .6 * abs(normal.z), .17 * normal.z);
   sweep = mix(sweep, vec3(-.21,-1.,.19 * normal.z), max(leg, ruff));

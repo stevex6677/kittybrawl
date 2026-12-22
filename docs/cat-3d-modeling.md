@@ -101,9 +101,11 @@ Every frame resets all 49 bones to the symmetric bind pose, then layers:
 
 ---
 
-## 3b. Milky v8 — Standard Skeleton + Keyframed Clips (Current In-Game Model)
+## 3b. Milky v8 — Standard Skeleton + Keyframed Clips (Mesh Replaced by v10, See §3c)
 
-Since 2026-12, in-game Milky loads **`public/models/milky-anim.glb`** instead of `milky.glb`. The v3 model (§2–3) remains in the repo. The **Choose Your Kitty** card uses a 1400×1200 transparent render of v8's seated idle (`milky-portrait.png`, framing in §5). v8 replaces Tripo's auto-rig with a hand-built cat skeleton and plays **keyframed clips** for sitting, walking/running and the claw swipe. All other states (jump, KO, Hairball Storm, eating, grooming, getting hit…) stay procedural.
+> The skeleton, clips and runtime described here are still in use. The mesh, coat and portrait are now v10 (§3c).
+
+Since 2026-12, in-game Milky loads **`public/models/milky-anim.glb`** instead of `milky.glb`. The v3 model (§2–3) remains in the repo. The **Choose Your Kitty** card uses a 1400×1200 transparent render of the seated idle (`milky-portrait.png`, framing in §5). v8 replaces Tripo's auto-rig with a hand-built cat skeleton and plays **keyframed clips** for sitting, walking/running and the claw swipe. All other states (jump, KO, Hairball Storm, eating, grooming, getting hit…) stay procedural.
 
 ### Why a new mesh and skeleton
 
@@ -184,6 +186,23 @@ Each clip is posed every frame with the IK rig, and each deform bone's local tra
 - **Re-export:** Use the local `references/cats/milky/blender/src/v8/milky_v8_refined.blend` with its seven NLA tracks and packed textures, then optimize as above. The original `05_clips.py` and `06_export.py` predate the remesh, new sit clips and shape keys. Gait strides/speeds are printed by `05_clips.py` (`out/milky_v8_clips.json` → `gaits`) and must match `MILKY_PROFILE.clips.gaits`.
 
 ---
+
+## 3c. Milky v10 — Photo-Matched Face (Current In-Game Model)
+
+Since 2026-12-21, `public/models/milky-anim.glb` and `milky-portrait.png` come from a new mesh. v8 was generated from **one front-3/4 picture**, so Tripo had to guess the face; it was then straightened by 42° and reshaped by hand. The result had a neck as wide as the head, no cheeks and eyes that looked pasted on. v10 gives Tripo a straight-on front view instead.
+
+Work folder: `references/cats/milky/v10/` (git-ignored). Run order: `m1_rest` → `m2_clean` → `m3_uv` → `m4_bake` → `m5_compose` → `rig.sh` → `clips.sh` → `portrait.py`.
+
+1. **Inputs:** front, left, right and back concept views made from the owner's photos, with a separate 1024² close-up of the face composited into the front view. "left" is the cat's own left flank.
+2. **Tripo:** `tripo_multiview_to_model`, HD v3.5, detailed geometry, 200k faces, 4K delit PBR. This was the third of three generations: three views gave spiky fur, and standard geometry embossed the whiskers.
+3. **Clean-up:** a signed-distance opening removes whiskers and fur spikes, the mesh is made symmetric, and the eyes become smooth corneal domes. 39k vertices, half of them in the face.
+4. **Coat:** the body colour is baked from Tripo. The face is projected from the close-up with a landmark warp, then graded towards the photo: dark slate, low contrast, khaki irises, brown-pink nose.
+5. **Two coat textures:** `Tabby` is true to the photo and used by the portrait. `TabbyGame` lifts only the fur, because the arena light crushed the true coat to black and she read as Yolo. Eyes and nose are not lifted.
+6. **Shape:** `shape_v10.warp()` lengthens the rib cage and tail, slims the tail and brings the front paws to the floor. The joints go through the same function.
+7. **Shape keys:** `Blink` slides the lid fur over the cornea. `SitRelax` widens the chest and haunches. The mesh must keep `SitRelax`, or the everyday coat (`catCoat.ts`) turns off.
+8. **Clips:** v8's choreography with `FRONT_X = 0.288`, `HIND_X = -0.371`. Strides are unchanged. The fur masks in `catCoat.ts` moved back about 0.05, because the new head starts further back.
+
+The portrait is posed from the game rig, body and head straight to the camera (a slight turn and head tilt was rejected as crooked), with 1.3 million short hairs coloured from the coat texture.
 
 ## 4. Maki (Second Real-Life Cat — Photorealistic v2 HD Rebuild)
 
@@ -270,15 +289,15 @@ The WebGL harness (`dev-harness/portrait.{html,ts}`) renders the portraits other
 
 | Portrait | Renderer | Framing |
 |---|---|---|
-| Milky v8 | Cycles | `DIST = 2.965`, `TY = 0.5165`, `elev = 8`, `FOV = 22`, `t = 0.4` in `sit_idle`, AgX exposure −0.85, 256 samples |
-| Maki | WebGL | `dist = 201`, `ty = 34` |
-| Maodie | Cycles | `DIST = 2.71`, `TY = 0.40`; pose re-exported with `export-pose.mjs`, other settings as in the README |
+| Milky v10 | Cycles | `scripts/portrait.py` with `POSE` = the shipped clip's pose (§5b): `DIST = 2.395`, `TY = 0.5215`, `elev = 9`, `FOV = 27`, body and head straight to the camera (`YAW = 0`, `TILT = 0`), `t = 0.4` in `sit_idle`, 160 samples |
+| Maki | WebGL | `dist = 201`, `ty = 34.8` |
+| Maodie | Cycles | `DIST = 2.645`, `TY = 0.4045`; pose re-exported with `export-pose.mjs`, other settings as in the README |
 
 ---
 
 ## 5b. Upright Sit Pose (Milky, Maki, Maodie, Mocha, Hana)
 
-The three photoreal cats sit like a real cat sitting tall: chest upright, straight front legs with the paws side by side under the chest, hind paws tucked forward beside them under round haunches, and the tail lying on the floor wrapped around the haunch. The other cats still use the original sit.
+The three photoreal cats sit like a real cat sitting tall: chest upright, straight front legs with the paws side by side under the chest, hind paws tucked forward beside them under round haunches, and the tail lying on the floor wrapped around the haunch. Since 2026-12-21 all four paws share one ground line (see *One ground line* below).
 
 **Torso Alignment (prerequisite):** `rotY` must line up the *torso*, not just the face. Milky's and Maki's source meshes have the body turned 9° / 7° from the face, and their original `rotY` was tuned on the face and front paws, so the hips sat off to one side of the chest. Standing, the long body hides it; sitting folds the body upright and the offset reads as "rump to one side, body to the other". The fix: least-squares fit the torso midline (per 5 cm X slice, Z midpoint of the vertices not driven by leg, tail, or head bones, from hips to shoulders), rotate by `δ = atan(slope)` (`rotY += δ`), recenter with `offsetZ = -cos δ · (intercept - offsetZ)`, and add `-δ` to `headRestYaw` so the face stays straight (Milky's ear bones end up level to 0.1°). Maodie's torso was already straight.
 
@@ -289,10 +308,12 @@ The three photoreal cats sit like a real cat sitting tall: chest upright, straig
 - `sitUpright`: turns on the upright sit.
   - `frontPawHalfGap`: paws gathered either side of the chest midline. The midline is the midpoint of the two shoulders, because auto-rigged front legs aren't always centered (Maki's are offset `-0.05` in Z).
   - `frontPawAhead` (default `0.04`): paws planted just ahead of the shoulder joint, so the front legs stand vertical.
-  - *Straight front legs:* with `sitUpright`, the fixed `sitFrontReach` arm stretch is ignored. Each frame the front arm is scaled to exactly the shoulder-to-paw distance (clamped `0.85`–`1.3`, blended in by `sit`), so the IK has no spare length and the elbow stays locked (about 5°, the IK's `0.999` reach clamp).
+  - *Straight front legs:* with `sitUpright`, the fixed `sitFrontReach` arm stretch is ignored. Each frame the front arm is scaled to exactly the shoulder-to-paw distance (clamped `0.85`–`1.36`, blended in by `sit`), so the IK has no spare length and the elbow stays locked (about 5°, the IK's `0.999` reach clamp).
   - `spineCurl`: forward curl of the lumbar spine. A sitting cat's back is curved, not a plank tipped back about the hips; without it the head ends up behind the front paws and the chest juts out (Milky's head was `0.28` behind her paws). The head's gaze stabilization absorbs most of the curl.
   - `headDown`: lowers the head while sitting, countering the idle chin-up. A raised chin exposes the throat and adds to a puffed-chest look.
   - `hindForward`: hind paw forward travel (the default sit uses `0.095`). Too small and a long thigh pushes the knee through the floor (Maodie needed `0.2`).
+  - `hindBehind`: replaces `hindForward`. Gap from the front edge of the front paws back to the front edge of the hind paws, measured on the skin (`measurePaws`), so left and right line up even when the auto-rig's paw bones don't.
+  - `scapDrop` (default `0.72`): how far the shoulder blades slide down to bring the front paws to the floor.
   - `tailRadius`, `tailFloorY`, `tailCenterX`, `tailStartDeg`: the tail's floor path.
 
 **Tail wrap (`wrapTailOnFloor`):** the path starts at the tail base, drops to the floor at `tailStartDeg` around the hips (0° = straight behind), follows a circle of `tailRadius` around the haunch, and then stretches into an ellipse that reaches just past the front paws at 165°. Each tail bone is aimed at the point on the path one segment length ahead; the last segment's length comes from a `tailTip` marker at the farthest vertex the last tail bone drives. A tail longer than the path keeps going straight along the floor. The wrap is blended in by `sit` (off while airborne, heaving, or bottle-brushed), and the tip sways lazily. Pick `tailRadius` from the sitting haunch footprint plus the tail's thickness, or the tail sinks into the haunch.
@@ -301,13 +322,31 @@ The three photoreal cats sit like a real cat sitting tall: chest upright, straig
 - *Front reach top-up:* while sitting, a front paw that still can't reach the floor (left/right auto-rigged legs often differ in length) stretches its arm just enough, up to 8% (`SIT_FRONT_REACH_TOPUP`).
 - *Flat toes:* the posture flex that lays the hind metatarsus flat (sit, loaf, jump coil, upright stand, pee squat) used to rotate the toes up with it, showing the pads. The toe bone is now turned back by the same amount (`LegRig.toeFlat`).
 
-| Cat | `sitPitch` | `sitDrop` | `sitHindLift` | `frontPawHalfGap` / `Ahead` | `spineCurl` | `hindForward` | tail `R` / `startDeg` |
+| Cat | `sitPitch` | `sitDrop` | `sitHindLift` | `frontPawHalfGap` / `Ahead` | `spineCurl` | `hindBehind` | tail `R` / `startDeg` |
 |---|---|---|---|---|---|---|---|
 | Milky | `0.95` | `0.34` | `0.032` | `0.04` / `0.04` | `0.3` (+ `headDown 0.2`) | `0.15` | `0.25` / `60` |
-| Maki | `0.9` | `0.3` | `0` | `0.045` / `0.04` | `0.2` | `0.15` | `0.22` / `60` |
-| Maodie | `0.85` | `0.28` | `0.01` | `0.045` / `0.04` | `0` | `0.2` | `0.22` / `60` |
-| Mocha | `0.9` | `0.3` | `0` | `0.045` / `0.04` | `0.2` | `0.15` | `0.24` / `60` |
-| Hana | `0.9` | `0.3` | `0` | `0.045` / `0.04` | `0.2` | `0.15` | `0.24` / `60` |
+| Maki | `1.05` | `0.32` | `0` | `0.045` / `0.04` | `0.35` | `0.07` | `0.22` / `60` |
+| Maodie | `1.02` | `0.3` | `0.01` | `0.045` / `0.04` | `0.12` | `0.08` | `0.22` / `60` |
+| Mocha | `1.02` | `0.38` | `0.018` | `0.045` / `0.105` | `0.33` | `0.07` | `0.24` / `60` |
+| Hana | `0.95` | `0.39` | `0` | `0.045` / `0.04` | `0.33` (+ `scapDrop 1.0`) | `0.09` | `0.24` / `60` |
+
+(Milky's row only drives the procedural fallback. In game she plays the `sit_idle` clip.)
+
+**One ground line (2026-12-21, `references/cats/_sitfix/`).** In the portraits the hind paws sat higher in the frame than the front ones, because they trailed `0.22`–`0.43` model units behind them. A real cat tucks them right beside the front paws. Pico and Didi were worst: their clips never lowered the shoulders, so the front paws hung `0.12`–`0.15` above the floor and the legs looked far too long.
+
+- *Procedural cats (Maki, Maodie, Hana, Mocha):* the values above. Bringing the hind paws forward needs more pitch and more curl. Hana's thigh and belly weights in `hana.glb` were smoothed so the tighter fold doesn't tear.
+- *Clip cats (Milky, Pico, Didi, Yolo, Momo):* `node references/cats/_sitfix/reseat.mjs <cat>` re-solves only `sit_idle` and `sit_down` in the finished GLB. It drops and pitches the pelvis, curls and slightly shortens the spine, keeps the neck's world orientation, re-solves all four legs with flat paws, and re-lays the tail. Per-cat numbers are in `reseat.json`. The other clips are untouched. Rebuilding a GLB from its own `05_clips.py` brings the old sit back, so run `reseat.mjs` again after that.
+- *Pico, second pass:* paws on the floor alone still read as a half-squat. His back leaned at 45°, the belly hung above the floor with light showing under it, and the hind shins stood straight up. The fix was a deeper hip drop (`0.135`), which lets the solver tip the chest up another 10°, slightly turned-out knees for round haunches, and closer front paws. The sit also turns his belly and inner thighs to the camera, where the sculpted fur spikes showed as pale dashes. `clean_pico.mjs` flattens them and patches in flank fur; its output in `src/` is what `reseat.mjs` reads. More drop or curl than this pushes the belly skin through the front legs. His mesh also has a right front leg about 7% longer than the left, so only that elbow folded in the sit. `even` mirrors the shoulders and fits both legs to the shorter length, in the two sit clips only, and `headRoll -2.5` levels his head. `joints.mjs` prints left and right joints side by side.
+- *Mocha, second pass:* his rump hung `0.057` above the floor, the hind shins stood up like posts, and his weight sat to one side. Tripo gave him no hind toe bones, so a flat foot showed its pads. `mocha_toes.mjs` bakes `hind_toe_L` / `hind_toe_R` into `mocha.glb` (joints and weights only), and the profile uses `sitFlexScale 0.78`. Three new `sitUpright` options handle a lopsided auto-rig: `seatMidZ` and `hindPawHalfGap` center both paw pairs by their skin instead of their bones, and `kneeOut` turns the knees out for round haunches and keeps the toes flat. `frontPawAhead 0.105` stops the belly from covering the tops of the front legs. `rotY` is now `-1.043` and `headRestYaw` `0.74`, so the back no longer shows on one side from the front. `mt.mjs` renders variants side by side and `rigj.mjs` prints the live joints.
+- *Coco* is unchanged: her long coat covers the hind paws.
+- *Checks:* `sheet.mjs` prints each paw's lowest point (all within about `±0.013` of the floor) and the front-to-hind gap (`0.056`–`0.087`). `feet.mjs` lines up the ten portraits against a floor line.
+- *Portraits:* `portraits.mjs` for the WebGL cats and `cycles.sh milky|maodie` for Cycles. `posejson.mjs milky 0.4` copies Milky's pose from the GLB. In Blender the bones must be disconnected first, because connected bones ignore the spine offsets and the head comes out warped.
+
+| WebGL portrait | Hana | Maki | Mocha | Didi | Pico | Yolo | Momo |
+|---|---|---|---|---|---|---|---|
+| `dist` / `ty` | `183.5` / `29.5` | `201` / `34.8` | `181.6` / `26.1` | `178.4` / `35.6` | `161` / `32.5` | `167.3` / `32.1` | `195.9` / `34.1` |
+
+All use `elev = 8`, `exp = 0.95`, `1400×1200`; the clip cats are posed at `sit_idle` `t = 0.4`.
 
 Milky originally had `frontPawAhead 0.12` with no `headDown`: the front legs came down from behind a bulging chest and the head was thrown back. A later attempt pushed the paws to `0.18` ahead on top of the 16% `sitFrontReach` stretch. That left the arm longer than the shoulder-to-paw distance, so the IK folded the elbow and the leg read as bent. The straight-leg arm fit and `frontPawAhead 0.04` fixed it; `spineCurl` and `headDown` handle the chest.
 
@@ -345,7 +384,7 @@ Milky's ultimate used to play standing, in a crouch. The back humped up and each
 ### Provenance (Tripo Studio MCP — v2 HD v3.5 Rebuild)
 - **Reference photo:** `references/cats/hana/reference_calico.jpg`.
 - **Concept:** `concepts/concept_v2_realistic_nowhisker.jpg`. A Nano Banana front-3/4 studio photo with Maki v2's camera angle, four straight separated legs, a raised tail, and no whiskers (the second attempt; the first still had faint whiskers). It was cut out with Apple Vision and square-padded with 11% margin to `1072×1072` (`preprocessed/hana_v2_real_padded.png`).
-- **Portrait:** `public/models/hana-portrait.png`, a `700×600` Retina transparent WebGL render (`dev-harness/portrait.ts`) of the upright sit. Framing: `dist = 192`, `ty = 34`, `elev = 8`, `exp = 0.95`. Ear tips land at `y = 50` and paws at `y = 578`.
+- **Portrait:** `public/models/hana-portrait.png`, a `1400×1200` transparent WebGL render (`dev-harness/portrait.ts`, `w = 2800` then halved) of the upright sit. Framing: `dist = 183.5`, `ty = 29.5`, `elev = 8`, `exp = 0.95` (positions below are for the `700×600` size). Ear tips land at `y = 50` and paws at `y = 578`.
 - **v1 (replaced):** Smart Mesh P2 plush model, task `01a25a27-8c45-7986-82e8-6897545022c6`, rigged model `01a25a2b-56ff-731c-b6ee-640e416bda54`.
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
@@ -367,7 +406,7 @@ The thickness scan used `thr = 0.015`, `need = 2` and `minTris = 25`, limited to
 - **Nose:** there is no nose bone, so `nose = tripoHead_1` with `noseOffset: [0.085, -0.075, 0.075]`. That puts the mouth anchor just inside the muzzle; the rest-pose nose tip is at `(0.48, 0.68, 0.11)` before the head correction.
 - **Scale & Shading:** `HANA_LOCAL_SCALE = 47` (ear tips about `0.91 × 47 ≈ 42.8`, level with v1), `HANA_KO_LIFT = 0.19 * 47`, `bodyPivotY = 0.45`, `koPivotDrop = 0.36`, roughness `0.86`, `normalScale = 0.9`, albedo lift `1.05`, `disableMipmaps: true`. `BREEDS.hana.scale` stays at `1.05`. The v1 `faceRound` warp was dropped because the HD head has true depth.
 - **Torso stretch:** `tripoSpine_0..1`, `scale = 1.5`.
-- **Upright sit:** the same values as Mocha (`sitPitch 0.9`, `sitDrop 0.3`, `frontPawHalfGap 0.045`, `frontPawAhead 0.04`, `hindForward 0.15`, `spineCurl 0.2`, tail `R 0.24` / `startDeg 60`).
+- **Upright sit:** see the table in §5b.
 - **Verified Bone Map:**
   - Spine: `tripoSpine_0` (pelvis, carries both hind legs and the tail) → `tripoSpine_1` (`spine0`) → `tripoSpine_2` (chest bridge carrying both front legs and the neck).
   - Neck / head: `tripoHead_0` / `tripoHead_1`.
@@ -378,6 +417,16 @@ The thickness scan used `thr = 0.015`, `need = 2` and `minTris = 25`, limited to
 
 ---
 
+### Straightened head (2026-12-21, `references/cats/hana/v11/`)
+
+The user likes this model but found the face crooked. The same mesh was corrected; textures are byte-identical, and only the head and the neck fur that blends into it moved.
+
+- **What was wrong:** the concept photo's turned head was only yawed back by eye. The features still pointed about 2.3° to her right of the ears and cheeks, the whole head sat `0.025` units to her right of the body, and cut whiskers left thick stubs on one side and small holes on the other.
+- **Fix (`scripts/straight.py`):** `headRestYaw` `0.56 → 0.601`; neck and head bones plus their skin moved onto the body midline; a landmark warp of at most `0.006` units evens out eyes, nose, mouth, ears and cheeks; `strands.py` finds the whisker and brow spikes, which shrink back into the fur; the holes are filled.
+- **Mouth anchor:** `noseOffset` was on her right cheek; it is now `[0.11, -0.075, 0.007]`, on the lips.
+- **Packing (`scripts/pack.mjs`):** keep `POSITION` as floats. `buildTailTip` reads raw positions, so quantizing them made the sitting tail swing out.
+- **Rejected alternative:** a new v10 mesh from Tripo multiview (standard skeleton, clips, Cycles portrait) was turned down the same day: the face was too big and less pretty. It is archived in `references/cats/hana/v10/shipped/`.
+
 ## 7. Mocha (Fifth Real-Life Cat — Maine Coon, Photorealistic v2 HD v3.5 Rebuild)
 
 **Mocha** v2 uses the same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR** pipeline as Maki v2, Milky v3 and Maodie v3. It replaces the v1 stylized plush/vinyl-toy Smart Mesh model. The new model keeps the reference photo's huge brown mackerel-tabby Maine Coon look: golden-caramel ground coat with black stripes, a dark forehead "M", pale yellow-green eyes, a terracotta nose, a cream muzzle, a shaggy lion-like chest mane, lynx-tipped ears, banded legs, and a curled plume tail. It runs on the shared `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) with the per-cat profile in `src/render3d/mochaGlb.ts`. Saved selections referencing `'maine-coon'` still migrate to `'mocha'` in `src/ui/pauseMenu.ts`.
@@ -385,7 +434,7 @@ The thickness scan used `thr = 0.015`, `need = 2` and `minTris = 25`, limited to
 ### Provenance (Tripo Studio MCP — v2 HD v3.5 Rebuild)
 - **Reference photo:** `references/cats/mocha/mocha_ref.jpg`.
 - **Concept:** `concepts/concept_v2_realistic_nowhisker.jpg`. A Nano Banana front-3/4 studio photo with Maki v2's camera angle (`maki/concepts/concept_v2_realistic_clean.jpg`), four straight separated legs, a raised tail, and no whiskers (the third attempt; the first two still had short muzzle whiskers). It was cut out with Apple Vision (`VNGenerateForegroundInstanceMaskRequest`) and square-padded with 11% margin to `1072×1072` (`preprocessed/mocha_v2_real_padded.png`).
-- **Portrait:** `public/models/mocha-portrait.png`, a `700×600` Retina transparent WebGL render (`dev-harness/portrait.ts`) of the upright sit. Framing: `dist = 194`, `ty = 29`, `elev = 8`, `exp = 0.95`. Ear tips land at `y = 49` and paws at `y = 576`, matching Maki/Milky.
+- **Portrait:** `public/models/mocha-portrait.png`, a `1400×1200` transparent WebGL render (`dev-harness/portrait.ts`) of the upright sit. Framing: see §5b, `elev = 8`, `exp = 0.95`. Ear tips land at `y = 49` and paws at `y = 576`, matching Maki/Milky.
 - **v1 (replaced):** Smart Mesh P2 plush model, task `01a25a24-3557-79a1-976a-7d9cfe0e0a13`, rigged model `01a25a26-9f6c-7200-be6f-3786c407682b`.
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
@@ -410,7 +459,7 @@ As with Maodie, HD v3.5 sculpted thick whisker strands from a whisker-free input
 - **Head turn:** the concept photo has the head turned about 45° toward the camera (the cat's right). `headRestYaw = 0.8` straightens it, with `headRestYawNeckShare = 0`, so the whole correction goes on the skull bone. Unlike Maodie, the neck root (`tripoHead_0`) sits on the chest bridge, so putting share on it swings the whole head sideways off the chest (`0.6` left it visibly off-centre). Skull-only rotation leaves no collar seam because the mane hides the junction.
 - **Scale & Shading:** `MOCHA_LOCAL_SCALE = 49` (same as Maki; ear tips about `44` local units versus v1's `43.7`), `MOCHA_KO_LIFT = 0.19 * 49`, `bodyPivotY = 0.48`, `koPivotDrop = 0.38`, roughness `0.86`, `normalScale = 0.9`, albedo lift `1.05`, `disableMipmaps: true`. `BREEDS.mocha.scale` stays at `1.22`. The v1 `faceRound` warp was dropped because the HD head has true depth.
 - **Torso stretch:** `tripo0_Left_Limb_0..2` (pelvis, lumbar, mid-back), `scale = 1.5`.
-- **Upright sit:** `sitPitch 0.9`, `sitDrop 0.3`, `sitHindLift 0`, `frontPawHalfGap 0.045`, `frontPawAhead 0.04`, `hindForward 0.15`, `spineCurl 0.2`, tail `R 0.24` / `startDeg 60`. These are Maki's values, except the tail radius is a little wider for the heavier haunch.
+- **Upright sit** (before 2026-12-21; current values in §5b): `sitPitch 0.9`, `sitDrop 0.3`, `sitHindLift 0`, `frontPawHalfGap 0.045`, `frontPawAhead 0.04`, `hindForward 0.15`, `spineCurl 0.2`, tail `R 0.24` / `startDeg 60`. These are Maki's values, except the tail radius is a little wider for the heavier haunch.
 - **Verified Bone Map:**
   - Spine (mislabeled as a limb): `tripo0_Left_Limb_0` (pelvis, carries both hind legs and the tail) → `_1` (`spine0`) → `_2` (`spine1`) → `_3` (chest bridge carrying both front legs and the neck).
   - Neck / head / nose: `tripoHead_0` / `tripoHead_1` (skull, all face vertices) / `bone_22` (muzzle anchor, no vertices).
@@ -570,7 +619,7 @@ Since 2026-12, in-game Didi loads **`public/models/didi-anim.glb`**, built with 
 ### Verified
 - Engine contact sheets (`dev-harness/anim-shot.mjs`, `cat=didi`): stand, sit, sit-down, walk/trot/gallop, swat L/R standing and running, eat (tongue at the mouth), groom, jump, KO.
 - Real match (`dev-harness/game-shot.mjs`, `PORT=…`): Didi vs AI, movement, swats and the Space Heater placement (reach down, click on, bask sitting in the ring), no console errors.
-- Portrait framing: `dist = 188`, `ty = 39.3`, `elev = 8`, `exp = 0.95` (ear tips `y = 52`, paws `y = 574`). Didi sits taller than Milky because of her ears, so Milky's framing crops her.
+- Portrait framing (before 2026-12-21; current in §5b): `dist = 188`, `ty = 39.3`, `elev = 8`, `exp = 0.95` (ear tips `y = 52`, paws `y = 574`). Didi sits taller than Milky because of her ears, so Milky's framing crops her.
 
 ---
 
@@ -629,7 +678,7 @@ The ignored source folder is `references/cats/momo/blender/` in the worktree and
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/momo/momo_ref.jpg`
 - **Stylized concept & cutout:** `references/cats/momo/concepts/concept_v1_plush.jpg` → macOS Vision cutout & square-padded PNG (`references/cats/momo/preprocessed/momo_v1_padded.png`, `1020×1020`).
-- **Portrait:** `public/models/momo-portrait.png` (`700×600` Retina transparent WebGL render of the remodeled model, `dev-harness/portrait.ts` playing `sit_idle` at `t = 3.2`, sitting straight upright and matching `milky-portrait.png`, `coco-portrait.png` and `pico-portrait.png`; framing `dist = 210`, `ty = 33`, `elev = 8`, `exp = 0.95`). The first pass shipped a `350×300` portrait of the original Tripo model; it was replaced when the remodel landed.
+- **Portrait:** `public/models/momo-portrait.png` (`1400×1200` transparent WebGL render of the remodeled model, `dev-harness/portrait.ts` playing `sit_idle` at `t = 0.4`, sitting straight upright and matching `milky-portrait.png`, `coco-portrait.png` and `pico-portrait.png`; framing `dist = 210`, `ty = 33`, `elev = 8`, `exp = 0.95`). The first pass shipped a `350×300` portrait of the original Tripo model; it was replaced when the remodel landed.
 
 | Stage | MCP Tool | Key Parameters | Task ID | Resulting Asset / Export ID |
 |---|---|---|---|---|

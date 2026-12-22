@@ -30,7 +30,8 @@ export const HANA_KO_LIFT = 0.19 * HANA_LOCAL_SCALE;
  *   -> `tripoSpine_2` (chest bridge carrying both front legs and the neck).
  * - Neck / Head: `tripoHead_0` (neck) -> `tripoHead_1` (skull, all face vertices). There is no nose
  *   bone; `noseOffset` puts the mouth anchor just inside the muzzle. The concept photo has her head
- *   turned ~40° toward the camera (her right); `headRestYaw` straightens it on the skull.
+ *   turned ~40° toward the camera (her right); `headRestYaw` straightens it on the skull. The GLB's
+ *   head was evened out and moved onto the body midline for this exact yaw (docs, Hana section).
  * - Ears: `tripoHead_2` (left, -Z) and `bone_7` (right, +Z).
  * - Front legs (5-bone `[scapula, shoulder, elbow, wrist, paw]` chains):
  *   - FL (`-Z`): `bone_8`, `tripo0_Left_Limb_0..3`
@@ -50,7 +51,7 @@ export const HANA_PROFILE: QuadrupedGlbProfile = {
   koLift: HANA_KO_LIFT,
   rotY: -1.05,
   offsetZ: 0.044,
-  headRestYaw: 0.56,
+  headRestYaw: 0.601,
   headRestYawNeckShare: 0.3,
   albedoLift: [1.05, 1.05, 1.05],
   roughness: 0.86,
@@ -59,21 +60,23 @@ export const HANA_PROFILE: QuadrupedGlbProfile = {
   // Long, lithe body while walking (the source sculpt is short and stocky)
   torsoStretch: { bones: ['tripoSpine_0', 'tripoSpine_1'], scale: 1.5 },
   bodyPivotY: 0.45,
-  sitPitch: 0.9,
-  sitDrop: 0.3,
+  sitPitch: 0.95,
+  sitDrop: 0.39,
   sitHindLift: 0,
   sitUpright: {
     frontPawHalfGap: 0.045,
     frontPawAhead: 0.04,
     hindForward: 0.15,
-    spineCurl: 0.2,
+    scapDrop: 1.0,
+    hindBehind: 0.09,
+    spineCurl: 0.33,
     tailRadius: 0.24,
     tailFloorY: 0.035,
     tailCenterX: 0.1,
     tailStartDeg: 60,
   },
   koPivotDrop: 0.36,
-  noseOffset: [0.085, -0.075, 0.075],
+  noseOffset: [0.11, -0.075, 0.007],
   bones: {
     root: 'tripoRoot',
     spine0: 'tripoSpine_1',

@@ -31,6 +31,7 @@ export const MOMO_PROFILE: QuadrupedGlbProfile = {
     spineCurl: 0.3,
     headDown: 0.2,
     hindForward: 0.12,
+    hindBehind: 0.075,
     tailRadius: 0.25,
     tailFloorY: 0.05,
     tailCenterX: 0.1,
