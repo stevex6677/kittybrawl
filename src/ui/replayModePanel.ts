@@ -1108,7 +1108,7 @@ export class ReplayModePanel {
     for (const breed of replay.draft.bannedBreeds) {
       const chip = document.createElement('div');
       chip.className = 'rm-ban-chip';
-      chip.innerHTML = `<img src="/models/${breed}-portrait.png" alt="${breed}" /><span>✕ ${escapeHtml(this.breedLabel(breed))}</span>`;
+      chip.innerHTML = `<img src="/models/${breed}-portrait.webp" alt="${breed}" /><span>✕ ${escapeHtml(this.breedLabel(breed))}</span>`;
       this.draftBansEl.appendChild(chip);
     }
 
@@ -1129,7 +1129,7 @@ export class ReplayModePanel {
         const card = document.createElement('div');
         card.className = `rm-pick-card ${side}`;
         card.innerHTML = `
-          <img src="/models/${step.breed}-portrait.png" alt="${step.breed}" />
+          <img src="/models/${step.breed}-portrait.webp" alt="${step.breed}" />
           <div class="rm-pick-info">
             <div class="rm-pick-title">${escapeHtml(this.breedLabel(step.breed))} <span class="rm-pick-order">#${step.step + 1}</span></div>
             ${step.reason ? `<div class="rm-pick-reason" title="${escapeHtml(step.reason)}">${escapeHtml(step.reason)}</div>` : ''}
@@ -1203,7 +1203,7 @@ export class ReplayModePanel {
         const card = document.createElement('div');
         card.className = `rm-cat-card ${side}`;
         card.innerHTML = `
-          <img class="rm-cat-avatar" src="/models/${p.breed}-portrait.png" alt="${p.breed}" />
+          <img class="rm-cat-avatar" src="/models/${p.breed}-portrait.webp" alt="${p.breed}" />
           <div class="rm-cat-meta">
             <div class="rm-cat-top">
               <span class="rm-cat-breed">${escapeHtml(this.breedLabel(p.breed))}</span>
@@ -1918,13 +1918,13 @@ export class ReplayModePanel {
       const redIcons = (redTeam?.breeds ?? [])
         .map(
           (b) =>
-            `<img class="rm-mini-avatar" loading="lazy" src="/models/${b}-portrait.png" alt="${b}" title="${escapeHtml(this.breedLabel(b))}" />`
+            `<img class="rm-mini-avatar" loading="lazy" src="/models/${b}-portrait.webp" alt="${b}" title="${escapeHtml(this.breedLabel(b))}" />`
         )
         .join('');
       const blueIcons = (blueTeam?.breeds ?? [])
         .map(
           (b) =>
-            `<img class="rm-mini-avatar" loading="lazy" src="/models/${b}-portrait.png" alt="${b}" title="${escapeHtml(this.breedLabel(b))}" />`
+            `<img class="rm-mini-avatar" loading="lazy" src="/models/${b}-portrait.webp" alt="${b}" title="${escapeHtml(this.breedLabel(b))}" />`
         )
         .join('');
 

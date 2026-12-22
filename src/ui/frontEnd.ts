@@ -5,7 +5,7 @@ import { BREED_STATS, getBreedStats } from '../breedStats';
 import { GameEngine } from '../engine';
 import { renderDeviceSvg } from '../input/gamepadProfiles';
 import { InputManager, MenuPadState } from '../input/inputManager';
-import { BREED_ORDER, BREEDS, drawCatPortrait } from '../render/cat';
+import { BREED_ORDER, BREEDS } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
 import { BREED_SKILLS, SKILL_NAMES } from '../skills';
 import { readStorage, writeStorage } from '../storage';
@@ -29,7 +29,7 @@ import { hintCap, HintMode, MenuNavigator } from './menuNav';
 import type { TestModePanel } from './testModePanel';
 import type { ReplayModePanel } from './replayModePanel';
 import { PauseMenu, saveBreeds } from './pauseMenu';
-import { catSpot, catTag, paintArch, shapeLineup } from './catShelf';
+import { catSpot, catTag, drawSharpPortrait, paintArch, shapeLineup } from './catShelf';
 import { el } from './dom';
 import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
 
@@ -544,7 +544,7 @@ export class FrontEnd {
       'ui/mystery-box.webp',
       ...ARENA_MAPS.map((m) => `ui/arena-${m.id}.webp`),
       // Only portraits are needed here. The renderer prepares the selected rigs during VS.
-      ...BREED_ORDER.map((b) => `models/${b}-portrait.png`),
+      ...BREED_ORDER.map((b) => `models/${b}-portrait.webp`),
     ];
     const work: Promise<void>[] = [];
     const engineProgress = track('Warming up the 3D engine…', 6);
@@ -1044,7 +1044,6 @@ export class FrontEnd {
     s.querySelector('[data-action="phone-qr"]')!.addEventListener('click', () => this.deps.openPhoneModal());
 
     const roster = s.querySelector<HTMLElement>('.fe-roster')!;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     ROSTER.forEach((entry, idx) => {
       const card = el('button', 'fe-cat' + (entry === RANDOM ? ' random' : ''));
       card.type = 'button';
@@ -1056,8 +1055,8 @@ export class FrontEnd {
         card.append(box);
       } else {
         const cv = el('canvas', 'fe-cat-img');
-        cv.width = Math.round(260 * dpr);
-        cv.height = Math.round(350 * dpr);
+        cv.width = 260;
+        cv.height = 350;
         card.append(cv, el('span', 'fe-cat-stats'));
       }
       const shelf = el('span', 'fe-cat-shelf');
@@ -1073,7 +1072,7 @@ export class FrontEnd {
     ROSTER.forEach((entry, idx) => {
       if (entry === RANDOM) return;
       const cv = roster.children[idx].querySelector('canvas')!;
-      drawCatPortrait(cv, entry, '#ffd166', '#ffffff', idx * 0.7);
+      drawSharpPortrait(cv, entry, '#ffd166', '#ffffff', idx * 0.7);
     });
   }
 
@@ -2155,7 +2154,7 @@ export class FrontEnd {
       },
     });
     const picker = this.slots.find((slot) => slot.human) ?? this.slots[0];
-    drawCatPortrait(specific.querySelector('canvas')!, picker.breed, '#ffd166', '#ffffff');
+    drawSharpPortrait(specific.querySelector('canvas')!, picker.breed, '#ffd166', '#ffffff');
   }
 
   private renderRandomSizePicker(): void {

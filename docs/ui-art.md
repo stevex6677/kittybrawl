@@ -1,7 +1,7 @@
 # Front-end art (`public/ui/`)
 
 Generated with Nano Banana via the Antigravity CLI (`agy`, `image-generator` subagent), using the
-cat portraits in `public/models/*-portrait.png` as references so every cat matches its 3D model.
+cat portraits in `public/models/*-portrait.webp` as references so every cat matches its 3D model.
 Masters were 1344×756 PNGs; shipped files are resized WebP.
 Stage cards are 1280×720 captures of the small arenas, taken from the running game.
 
