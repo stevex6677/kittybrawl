@@ -53,6 +53,23 @@ export interface QuadrupedSitUpright {
   /** Forward travel of the hind paws while sitting (model units; the default sit uses 0.095). */
   hindForward: number;
   /**
+   * Optional gap from the front edge of the front paws back to the front edge of the hind paws
+   * (model units), measured on the skin. A sitting cat's hind paws stand right beside her front
+   * ones. Replaces `hindForward`, and also lines up the left and right paw of each pair.
+   */
+  hindBehind?: number;
+  /**
+   * Optional center line of the seat (model units, + = her right) for a lopsided auto-rig: both paw
+   * pairs are then placed evenly either side of it by the middle of their skin, not by their bones.
+   */
+  seatMidZ?: number;
+  /** Half spacing between the hind paws (model units). Needs `seatMidZ`; default: the modeled stance. */
+  hindPawHalfGap?: number;
+  /** Optional outward turn of the knees while sitting (0 = straight ahead), for round haunches. */
+  kneeOut?: number;
+  /** Optional downward swing of the shoulder blades while sitting (radians, default 0.72). */
+  scapDrop?: number;
+  /**
    * Optional forward curl of the lumbar spine while sitting (radians, default 0). A sitting cat's
    * back is curved, not a straight plank tipped back about the hips: curling it brings the chest
    * and head forward over the front paws instead of leaving a puffed-out chest with the head
@@ -1117,6 +1134,12 @@ interface LegRig {
   restTipBase: THREE.Vector3;
   /** X shift of this leg's rest toe when the torso is fully stretched (`torsoStretch`). */
   stretchDx: number;
+  /** Rest distance from the toe marker to the front edge of the paw's skin (X). */
+  pawFront: number;
+  /** How far the middle of the paw's skin sits to the side of the toe marker (+ = her right). */
+  pawSide: number;
+  /** Toe bone orientation while standing, in model space: toes flat on the floor. */
+  toeRest: THREE.Quaternion;
   /**
    * Per-frame toe counter-rotation (radians about +Z) for flat-footed postures: the hind paw's
    * posture flex lays the metatarsus flat, so the toes are turned back by the same amount to
@@ -1678,6 +1701,9 @@ export class QuadrupedGlbRig {
         restTip,
         restTipBase: restTip.clone(),
         stretchDx: 0,
+        pawFront: 0,
+        pawSide: 0,
+        toeRest: new THREE.Quaternion(),
         restFoot,
         target: new THREE.Vector3(),
         flex: 0,
@@ -1733,6 +1759,8 @@ export class QuadrupedGlbRig {
         }
       }
     }
+
+    if (this.profile.sitUpright?.hindBehind !== undefined) this.measurePaws(skins);
 
     const hasTorsoZ =
       Number.isFinite(minTorsoZ) && Number.isFinite(maxTorsoZ) && maxTorsoZ > minTorsoZ;
@@ -1909,6 +1937,35 @@ export class QuadrupedGlbRig {
       while (p && !this.torsoBones.some((t) => t.bone === p)) p = p.parent;
       const t = this.torsoBones.find((tb) => tb.bone === p);
       leg.stretchDx = t ? t.dx : 0;
+    }
+  }
+
+  /** Find where each paw's skin lies around its toe marker (`LegRig.pawFront`, `LegRig.pawSide`). */
+  private measurePaws(skins: readonly RestSkin[]): void {
+    const inv = this.alignedRoot.getWorldQuaternion(new THREE.Quaternion()).invert();
+    for (const leg of this.legs) {
+      leg.toeRest.copy(inv).multiply(leg.tip.getWorldQuaternion(new THREE.Quaternion()));
+      const paw = new Set<THREE.Object3D>();
+      leg.c.traverse((o) => paw.add(o));
+      let front = -Infinity;
+      let left = Infinity;
+      let right = -Infinity;
+      for (const { mesh, pos } of skins) {
+        const { skinIndex, skinWeight } = mesh.geometry.attributes;
+        if (!(mesh instanceof THREE.SkinnedMesh) || !skinIndex || !skinWeight) continue;
+        const isPaw = mesh.skeleton.bones.map((b) => paw.has(b));
+        for (let i = 0; i < skinIndex.count; i++) {
+          let w = 0;
+          for (let k = 0; k < 4; k++) if (isPaw[skinIndex.getComponent(i, k)]) w += skinWeight.getComponent(i, k);
+          if (w <= 0.6) continue;
+          front = Math.max(front, pos[i * 3]);
+          if (pos[i * 3 + 1] > leg.restTip.y + 0.05) continue;
+          left = Math.min(left, pos[i * 3 + 2]);
+          right = Math.max(right, pos[i * 3 + 2]);
+        }
+      }
+      leg.pawFront = Number.isFinite(front) ? front - leg.restTip.x : 0;
+      leg.pawSide = right > left ? (left + right) / 2 - leg.restTip.z : 0;
     }
   }
 
@@ -2390,7 +2447,7 @@ export class QuadrupedGlbRig {
     // front upper/lower arm segments so straight vertical front legs stay planted on y = 0.
     if (leg.scap) {
       const strideSwing = THREE.MathUtils.clamp(leg.dx * 2.8, -0.5, 0.5) * (1 - effSit);
-      this.rotModel(leg.scap, strideSwing - 0.72 * effSit, 0, 0);
+      this.rotModel(leg.scap, strideSwing - (this.profile.sitUpright?.scapDrop ?? 0.72) * effSit, 0, 0);
     }
     const straightFront = Boolean(this.profile.sitUpright) && leg.def.front && armGrip < 0.05;
     if (leg.def.front && effSit > 0.001 && !straightFront) {
@@ -2420,7 +2477,7 @@ export class QuadrupedGlbRig {
       // Upright sit: fit the arm length to the shoulder-to-paw distance so the front leg stands
       // dead straight (a longer arm would have to bend at the elbow, a shorter one can't reach)
       const fit = straightFront
-        ? THREE.MathUtils.lerp(1, THREE.MathUtils.clamp(need, 0.85, 1.3), effSit)
+        ? THREE.MathUtils.lerp(1, THREE.MathUtils.clamp(need, 0.85, 1.36), effSit)
         : 0;
       if (straightFront || need > 1) {
         const maxTopup = Math.max(SIT_FRONT_REACH_TOPUP * effSit, 0.34 * armGrip);
@@ -2457,6 +2514,11 @@ export class QuadrupedGlbRig {
       this.vX.set(-0.55, -0.45, leg.def.side * 0.65).transformDirection(this.mSceneWorld);
       this.vPole.lerp(this.vX, armGrip * 0.65);
     }
+    const kneeOut = this.profile.sitUpright?.kneeOut;
+    if (!leg.def.front && kneeOut !== undefined && effSit > 0.001) {
+      this.vX.set(0.75, 0.55, leg.def.side * kneeOut).transformDirection(this.mSceneWorld);
+      this.vPole.normalize().lerp(this.vX, effSit);
+    }
 
     this.vDir.subVectors(midTargetW, this.vA);
     let d = this.vDir.length();
@@ -2488,6 +2550,13 @@ export class QuadrupedGlbRig {
     this.aimBone(leg.c, this.vTmp2, tipW);
     // Synthesized virtual tips are never reset to a rest pose, so only turn real toe bones
     if (leg.toeFlat > 1e-4 && this.restQuats.has(leg.tip)) this.rotModel(leg.tip, -leg.toeFlat, 0, 0);
+    if (!leg.def.front && kneeOut !== undefined && effSit > 0.001 && this.restQuats.has(leg.tip)) {
+      // Turned-out knees also roll the foot, so put the toes back flat on the floor
+      const parent = leg.tip.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
+      const flat = this.alignedRoot.getWorldQuaternion(new THREE.Quaternion()).multiply(leg.toeRest).premultiply(parent);
+      leg.tip.quaternion.slerp(flat, effSit);
+      leg.tip.updateMatrixWorld(true);
+    }
   }
 
   public update(inp: QuadrupedPoseInputs): void {
@@ -3767,6 +3836,17 @@ export class QuadrupedGlbRig {
         .add(this.vX.set(0.245 + this.paddleShiftX, -0.055 + this.paddleShiftY, this.paddleShiftZ));
     }
 
+    // Upright sit: one line for the front edge of both front paws, just ahead of the shoulders
+    const seat = this.profile.sitUpright;
+    let seatEdge = 0;
+    if (seat?.hindBehind !== undefined && sit > 0.001) {
+      const front = this.legs.filter((l) => l.def.front);
+      this.mInv.copy(this.mSceneWorld).invert();
+      for (const l of front) {
+        seatEdge += (l.a.getWorldPosition(this.vTmp).applyMatrix4(this.mInv).x + l.pawFront) / front.length;
+      }
+      seatEdge += seat.frontPawAhead ?? 0.04;
+    }
     for (const leg of this.legs) {
       const def = leg.def;
       const off = blend3(def.offsets, wTrot, wGallop);
@@ -3846,12 +3926,24 @@ export class QuadrupedGlbRig {
         const su = this.profile.sitUpright;
         // Front paws come in under the chest (side by side for the upright sit)
         leg.target.z = su
-          ? THREE.MathUtils.lerp(leg.target.z, this.frontMidZ + def.side * su.frontPawHalfGap, sit)
+          ? THREE.MathUtils.lerp(
+              leg.target.z,
+              (su.seatMidZ !== undefined ? su.seatMidZ - leg.pawSide : this.frontMidZ) + def.side * su.frontPawHalfGap,
+              sit
+            )
           : leg.target.z * (1 - 0.22 * sit);
         if (su) {
           // Straight, near-vertical front legs: plant the paws just ahead of the shoulders
           leg.a.getWorldPosition(this.vTmp).applyMatrix4(this.mInv.copy(this.mSceneWorld).invert());
-          leg.target.x = THREE.MathUtils.lerp(leg.target.x, this.vTmp.x + (su.frontPawAhead ?? 0.04), sit);
+          const pawX = su.hindBehind !== undefined ? seatEdge - leg.pawFront : this.vTmp.x + (su.frontPawAhead ?? 0.04);
+          leg.target.x = THREE.MathUtils.lerp(leg.target.x, pawX, sit);
+        }
+      } else if (seat?.hindBehind !== undefined && sit > 0.001) {
+        // Hind paws beside the front ones, not trailing behind them
+        leg.target.x = THREE.MathUtils.lerp(leg.target.x, seatEdge - seat.hindBehind - leg.pawFront, sit);
+        if (seat.seatMidZ !== undefined && seat.hindPawHalfGap !== undefined) {
+          const z = seat.seatMidZ + def.side * seat.hindPawHalfGap - leg.pawSide;
+          leg.target.z = THREE.MathUtils.lerp(leg.target.z, z, sit);
         }
       }
       // Pouncing: both front paws come together onto the dot

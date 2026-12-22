@@ -56,6 +56,7 @@ export const PICO_PROFILE: QuadrupedGlbProfile = {
     spineCurl: 0.3,
     headDown: 0.2,
     hindForward: 0.1,
+    hindBehind: 0.075,
     tailRadius: 0.2,
     tailFloorY: 0.03,
     tailCenterX: 0.08,

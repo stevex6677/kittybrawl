@@ -63,15 +63,16 @@ export const MAKI_PROFILE: QuadrupedGlbProfile = {
   bodyPivotY: 0.48,
   // Natural upright sit (chest tall, front paws together, tail wrapped on the floor), as upright
   // as the front legs can reach with the rump resting on the floor
-  sitPitch: 0.9,
-  sitDrop: 0.3,
+  sitPitch: 1.05,
+  sitDrop: 0.32,
   sitHindLift: 0,
   sitUpright: {
     frontPawHalfGap: 0.045,
     frontPawAhead: 0.04,
     hindForward: 0.15,
+    hindBehind: 0.07,
     // Curved back: keeps the chest and head forward over the front paws
-    spineCurl: 0.2,
+    spineCurl: 0.35,
     tailRadius: 0.22,
     tailFloorY: 0.035,
     tailCenterX: 0.1,
