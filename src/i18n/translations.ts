@@ -42,15 +42,17 @@ export const EN = {
   'arena.loadFailed': 'Could not load the arena.',
   'arena.reload': 'Reload game',
 
-  // Small-screen gate
-  'gate.largerTitle': 'Larger Screen Required',
-  'gate.largerDesc': 'Kitty Brawl is designed for tablets, desktops, and TV screens.',
-  'gate.largerHint': 'Playing with friends on a big screen? Scan the QR code shown in the game to use your phone as a controller.',
-  'gate.windowTitle': 'Window Too Small',
-  'gate.windowDescResume': 'Enlarge your browser window or switch to fullscreen to keep playing.',
-  'gate.windowDescStart': 'Enlarge your browser window or switch to fullscreen to play Kitty Brawl.',
-  'gate.minSize': 'Minimum window size: {w} × {h}',
+  // Small-screen disclaimer
+  'gate.badge': 'Small Screen Warning',
+  'gate.largerTitle': 'Best Played on a Larger Screen',
+  'gate.largerDesc': 'Kitty Brawl is built for desktops, laptops, tablets, or TVs with a gamepad or keyboard. On a phone or small screen, the layout may be cramped and controls will be limited.',
+  'gate.largerHint': 'Playing with friends on a big screen? Scan the QR code shown in the game to use your phone as a wireless controller.',
+  'gate.windowTitle': 'Small Browser Window',
+  'gate.windowDescResume': 'Your browser window is smaller than the recommended {w} × {h} size, so the layout may feel cramped. Enlarge the window, switch to fullscreen, or continue anyway.',
+  'gate.windowDescStart': 'Kitty Brawl plays best on a larger screen (at least {w} × {h}) with a gamepad or keyboard. Enlarge your window or switch to fullscreen for the best experience, or continue anyway.',
+  'gate.minSize': 'Recommended minimum size: {w} × {h}',
   'gate.enterFullscreen': 'Enter Fullscreen',
+  'gate.continueAnyway': 'Continue Anyway',
 
   // Fullscreen
   'fs.enter': 'Fullscreen',
@@ -462,15 +464,17 @@ export const ZH: Record<I18nKey, string> = {
   'arena.loadFailed': '场地加载失败。',
   'arena.reload': '重新加载游戏',
 
-  // Small-screen gate
-  'gate.largerTitle': '需要更大的屏幕',
-  'gate.largerDesc': '《猫咪大乱斗》专为平板、电脑与电视大屏打造。',
-  'gate.largerHint': '正在和朋友大屏同玩？扫描游戏内显示的二维码，即可把手机变成无线手柄。',
-  'gate.windowTitle': '窗口尺寸过小',
-  'gate.windowDescResume': '请调大浏览器窗口或切换为全屏以继续游戏。',
-  'gate.windowDescStart': '请调大浏览器窗口或切换为全屏以开始《猫咪大乱斗》。',
-  'gate.minSize': '最低窗口尺寸：{w} × {h}',
+  // Small-screen disclaimer
+  'gate.badge': '小屏体验提示',
+  'gate.largerTitle': '建议在更大屏幕上体验',
+  'gate.largerDesc': '《猫咪大乱斗》的最佳体验是在电脑、平板或电视大屏上，配合手柄或键盘游玩。手机或小屏幕未经专门适配，界面可能会比较拥挤、操作体验也会受限。',
+  'gate.largerHint': '如果正在和朋友大屏同玩，可以扫描游戏内显示的二维码，把手机变成无线手柄。',
+  'gate.windowTitle': '当前窗口偏小',
+  'gate.windowDescResume': '当前窗口小于建议的 {w} × {h} 尺寸，界面可能会比较拥挤。建议调大窗口或切换为全屏，也可以直接继续。',
+  'gate.windowDescStart': '《猫咪大乱斗》在更大屏幕（建议至少 {w} × {h}）上配合手柄或键盘体验最佳。建议调大窗口或切换为全屏，也可以直接继续体验。',
+  'gate.minSize': '建议最低窗口尺寸：{w} × {h}',
   'gate.enterFullscreen': '进入全屏',
+  'gate.continueAnyway': '仍要继续游玩',
 
   // Fullscreen
   'fs.enter': '全屏',
