@@ -191,7 +191,8 @@ export const SHOTS: Shot[] = [
     id: 'crew', map: 'whirlpool', seed: 134, dur: 11, breeds: ['maodie', 'pico', 'coco', 'yolo', 'mocha', 'hana'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(3, 2);
-      const board = (id: number, k: number) => (e as never as { boardKayak(p: unknown, k: unknown): void }).boardKayak(e.players[id], e.kayaks[k]);
+      const park0 = (e as never as { waterPark: { boardKayak(p: unknown, k: unknown): void } }).waterPark;
+      const board = (id: number, k: number) => park0.boardKayak(e.players[id], e.kayaks[k]);
       board(0, 0); board(2, 0); board(1, 2); board(3, 2);
       const park = (k: number, x: number, y: number, deg: number) => { const b = e.kayaks[k]; b.pos = pt(x, y); b.angle = (deg * Math.PI) / 180; b.vel = pt(0, 0); };
       park(0, 490, 1080, 5); park(2, 1180, 1000, 180);
@@ -220,12 +221,12 @@ export const SHOTS: Shot[] = [
       },
       4: hold(11), 5: hold(11),
     },
-    cam: crane([{ t: 0, at: (e) => pt(e.kayaks[0].pos.x + 60, e.kayaks[0].pos.y), zoom: 0.19 }, { t: 1.7, at: (e) => pt(e.kayaks[0].pos.x + 90, e.kayaks[0].pos.y - 10), zoom: 0.22 }, { t: 3.0, at: pt(890, 1075), zoom: 0.35 }, { t: 5.1, at: pt(910, 1105), zoom: 0.37 }, { t: 6.1, at: pt(985, 1020), zoom: 0.44 }, { t: 7.3, at: pt(970, 955), zoom: 0.5 }, { t: 8.6, at: pt(905, 925), zoom: 0.52 }], 0.12),
+    cam: crane([{ t: 0, at: (e) => pt(e.kayaks[0].pos.x + 60, e.kayaks[0].pos.y), zoom: 0.19 }, { t: 1.7, at: (e) => pt(e.kayaks[0].pos.x + 90, e.kayaks[0].pos.y - 10), zoom: 0.22 }, { t: 3.0, at: pt(890, 1075), zoom: 0.35 }, { t: 5.1, at: pt(915, 1150), zoom: 0.39 }, { t: 6.1, at: pt(985, 1065), zoom: 0.46 }, { t: 7.3, at: pt(980, 985), zoom: 0.52 }, { t: 8.6, at: pt(920, 945), zoom: 0.54 }], 0.12),
   },
 
   // ---- "Cats push things off tables." -> GOLDEN FUR POWER-UP -> POUNCE! ---------------------------
   {
-    id: 'mug', map: 'courtyard', seed: 71, dur: 6, breeds: ['coco', 'maodie', 'yolo', 'pico', 'momo', 'hana'],
+    id: 'mug', map: 'courtyard', seed: 13, dur: 6, breeds: ['coco', 'maodie', 'yolo', 'pico', 'momo', 'hana'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(0, 0);
       d.place(0, 632, 486, 0, 42); d.place(1, 876, 500, 180); d.place(2, 560, 470, 0, 42); d.place(4, 468, 560, -20); d.place(3, 905, 425, 150); d.place(5, 884, 578, 200);
@@ -306,6 +307,23 @@ export const SHOTS: Shot[] = [
       { t: 3.6, at: pt(720, 840), zoom: 0.44, h: 75 },
       { t: 5.5, at: pt(740, 795), zoom: 0.46, h: 45 },
     ], 0),
+  },
+  // ---- Backyard 3v3: everyone visible, everyone swinging. Ends with Maodie going down, which cuts to `revive` --------
+  {
+    id: 'brawl', map: 'backyard', seed: 45, dur: 8, breeds: ['coco', 'pico', 'mocha', 'yolo', 'maodie', 'hana'],
+    setup(e, d) {
+      d.tidy({ springs: true }); d.score(2, 3);
+      [0, 2, 4].forEach((id, i) => d.place(id, 407, 255 + i * 75, 0));
+      [1, 3, 5].forEach((id, i) => d.place(id, 907, 255 + i * 75, 180));
+      e.players.forEach((p) => { p.springs = 2; });
+      e.sprinklers.forEach((sp) => { sp.phase = 'idle'; sp.timer = 60; });
+      d.hp(4, 0.42);
+    },
+    scripts: Object.fromEntries([0, 1, 2, 3, 4, 5].map((id) => [id, function* (a: Actor) {
+      const foe = id ^ 1;
+      yield* a.wait(0.7 + (id >> 1) * 0.12, () => a.cat(foe).pos); yield* a.go(() => a.cat(foe).pos, 72, 1.4); yield* a.paw(a.cat(foe).pos); yield* a.ai(6);
+    }])),
+    cam: crane([{ t: 0, at: pt(657, 330), zoom: 0.46, h: 20 }, { t: 1.7, at: pt(657, 320), zoom: 0.34, h: 20 }, { t: 6, at: pt(657, 300), zoom: 0.36, h: 20 }], 0),
   },
   // Both teams charge along the sky bridges and meet on the south terrace; nobody stays up there for long.
   {
@@ -416,7 +434,7 @@ export const SHOTS: Shot[] = [
   },
   // Plate one: dodged. Plate two: dodged. Plate three...
   {
-    id: 'rack', map: 'kitchen', seed: 61, dur: 6, breeds: ['coco', 'momo', 'mocha', 'milky', 'yolo', 'didi'],
+    id: 'rack', map: 'kitchen', seed: 61, dur: 6, breeds: ['coco', 'maodie', 'mocha', 'milky', 'yolo', 'didi'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(4, 3);
       d.place(0, 222, 112, 20, 68); d.place(1, 470, 225, 195);
@@ -429,7 +447,7 @@ export const SHOTS: Shot[] = [
         for (let i = 0; i < 3; i++) {
           yield* a.until(() => a.p.itemFollowThrough <= 0 && a.p.meleePhase === 'idle', 1, () => pt(222, 40)); yield* a.paw(pt(222, 40));
           yield* a.wait(Math.max(0, 0.8 + i * 0.9375 - a.t), () => a.cat(1).pos);
-          const mark = { ...a.cat(1).pos }; // he commits to his aim; Momo does not
+          const mark = { ...a.cat(1).pos }; // he commits to his aim; Maodie does not
           yield* a.toss(() => (i < 2 ? mark : a.cat(1).pos), 0.3);
         }
         yield* a.wait(4, () => a.cat(1).pos);
@@ -440,7 +458,7 @@ export const SHOTS: Shot[] = [
       },
       2: hold(6), 3: hold(6), 4: hold(6), 5: hold(6),
     },
-    cam: crane([{ t: 0, at: pt(360, 215), zoom: 0.36, h: 10 }, { t: 4, at: pt(365, 215), zoom: 0.31, h: 10 }], 0),
+    cam: crane([{ t: 0, at: pt(360, 212), zoom: 0.42, h: 24 }, { t: 4, at: pt(365, 200), zoom: 0.36, h: 24 }], 0),
   },
   // Red light, green light. With a frying pan.
   {
@@ -615,7 +633,7 @@ export const SHOTS: Shot[] = [
         const t0 = a.t;
         yield* steer(() => { const q = (a.t - t0) * 3.6 + 0.35; return pt(745 + Math.cos(q) * 120, 690 + Math.sin(q) * 88); }, 1.95, 0.95);
         // ...and straight into the stone lantern.
-        yield* steer(() => pt(995, 712), 3);
+        yield* steer(() => pt(995, 740), 3);
       },
       1: watch(8, 0), 3: watch(8, 0), 5: watch(8, 0), 2: watch(8, 0), 4: watch(8, 0),
     },
@@ -696,12 +714,14 @@ export const SHOTS: Shot[] = [
 
   // ---- Finale: match point, giant slam, everyone goes flying ---------------------------------------
   {
-    id: 'finale', map: 'treehouse', seed: 121, dur: 12, roundsToWin: 5, breeds: ['mocha', 'yolo', 'maodie', 'pico', 'coco', 'momo'],
+    id: 'finale', map: 'treehouse', seed: 121, dur: 12, roundsToWin: 5, breeds: ['mocha', 'yolo', 'milky', 'pico', 'maodie', 'momo', 'coco', 'hana', 'maki', 'didi'],
     config: { rampageDuration: 4.6 }, // grow, stomp over, slam: the whole rampage in one breath
     setup(e, d) {
       d.tidy({ springs: true }); d.score(4, 4); e.fillSkillMeter(0);
-      d.hp(1, 0.12); d.hp(3, 0.12); d.hp(5, 0.12); d.hp(0, 0.95); d.hp(2, 0.3); d.hp(4, 0.25);
-      d.place(0, 470, 610, 0); d.place(1, 668, 560, 180); d.place(3, 705, 615, 180); d.place(5, 660, 670, 200); d.place(2, 345, 655, 0); d.place(4, 345, 560, 0);
+      d.hp(1, 0.12); d.hp(3, 0.12); d.hp(5, 0.12); d.hp(0, 0.95); d.hp(4, 0.3); d.hp(6, 0.25);
+      d.place(0, 470, 610, 0); d.place(1, 668, 560, 180); d.place(3, 705, 615, 180); d.place(5, 660, 670, 200); d.place(4, 345, 655, 0); d.place(6, 345, 560, 0);
+      // Milky and Maki cheer beside them; two of Blue are already out, off screen, so eight cats at most are in view.
+      d.place(2, 430, 685, -15); d.place(8, 505, 715, -25); d.place(7, 1230, 960, 180); d.place(9, 1230, 890, 180); d.hp(7, 0); d.hp(9, 0);
       e.players[1].springs = 1; e.players[3].springs = 1; e.players[5].springs = 1;
     },
     scripts: {
@@ -720,7 +740,7 @@ export const SHOTS: Shot[] = [
         yield* a.go(pt(a.p.pos.x + 24, a.p.pos.y), 5, 0.35);
         yield* a.wait(30, () => a.cat(0).pos);
       }])),
-      2: watch(30, 0), 4: watch(30, 0),
+      2: watch(30, 0), 4: watch(30, 0), 6: watch(30, 0), 8: watch(30, 0),
     },
     cam: (e, t) => (e.dramaticFinish ? null : { x: 600 + 45 * Math.max(0, Math.min(1, (t - 1.8) / 2)), z: 560, zoomFrac: 0.4 - Math.max(0, Math.min(1, (t - 1) / 3.5)) * 0.06, direct: true }),
   },
