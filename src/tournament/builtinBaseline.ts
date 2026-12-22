@@ -7,7 +7,7 @@ import { TEAM_SLOTS, type DraftPickResult, type DraftState } from './types';
 
 /** Map-aware priority order for the built-in Difficult sparring benchmark. */
 const MAP_PICK_PRIORITY: Record<string, readonly CatBreed[]> = {
-  courtyard: ['didi', 'pico', 'mocha', 'maki', 'maodie', 'milky', 'coco', 'hana', 'momo', 'yolo'],
+  'living-room': ['didi', 'pico', 'mocha', 'maki', 'maodie', 'milky', 'coco', 'hana', 'momo', 'yolo'],
   bedroom: ['coco', 'maodie', 'didi', 'pico', 'mocha', 'momo', 'milky', 'hana', 'maki', 'yolo'],
   kitchen: ['didi', 'coco', 'pico', 'maodie', 'mocha', 'hana', 'milky', 'maki', 'momo', 'yolo'],
   bathroom: ['didi', 'hana', 'pico', 'milky', 'momo', 'maodie', 'coco', 'mocha', 'maki', 'yolo'],

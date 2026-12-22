@@ -1,4 +1,4 @@
-/** Cozy Living Room (courtyard) arena layout. */
+/** Cozy Living Room (living-room) arena layout. */
 import { ARENA_HEIGHT, ARENA_LINEAR_SCALE, ARENA_WIDTH, outerWalls } from '../arenaGeometry';
 import type { ArenaMap, RectObstacle } from '../types';
 
@@ -177,7 +177,7 @@ export function createLivingRoomArena(size: ArenaMap['size']): ArenaMap {
   ]);
 
   return {
-    id: 'courtyard',
+    id: 'living-room',
     name: 'Cozy Living Room',
     size,
     width,

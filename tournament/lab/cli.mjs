@@ -42,7 +42,7 @@ Search options:
   --out FILE          save the strongest found strategy (load it later as a bot: FILE)
 `;
 
-const DEFAULT_MAPS = ['courtyard', 'bedroom', 'kitchen', 'bathroom', 'snow-backyard', 'treehouse'];
+const DEFAULT_MAPS = ['living-room', 'bedroom', 'kitchen', 'bathroom', 'snow-backyard', 'treehouse'];
 const DEFAULT_COLS = 'win,dur,actions,boxes,earlyMeals,ults,clump,melee,leads,comeback';
 
 const pct = (v) => `${Math.round(v * 100)}%`;

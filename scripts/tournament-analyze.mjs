@@ -426,7 +426,7 @@ function printTeamProfile(t, mapContext = null) {
   );
   console.log(
     `  Positioning:    highGround(z>=35)=${t.highGroundPct}% | veryHigh(z>=85)=${t.veryHighPct}%` +
-      (mapContext === 'courtyard' || (!mapContext && t.catLoftReachPct > 0)
+      (mapContext === 'living-room' || (!mapContext && t.catLoftReachPct > 0)
         ? ` | catLoftReach=${t.catLoftReachPct}%`
         : '') +
       (mapContext === 'kitchen' || (!mapContext && t.kitchenCounterPct > 0)
@@ -958,7 +958,7 @@ try {
         const mOpp = list?.find((t) => t.agentId !== focusTeam);
         if (!mMe) continue;
         const cmp = (a, b, unit = '') => (mOpp ? `${a}${unit} vs ${b}${unit}` : `${a}${unit}`);
-        if (mapId === 'courtyard') {
+        if (mapId === 'living-room') {
           console.log(
             `      mech: highG=${cmp(mMe.highGroundPct, mOpp?.highGroundPct, '%')} | catLoftReach=${cmp(mMe.catLoftReachPct, mOpp?.catLoftReachPct, '%')} | pillows=${cmp(mMe.itemPickupsPerGame.pillow, mOpp?.itemPickupsPerGame.pillow, '/g')} (wallSplat=${cmp(mMe.pillowWallSplatsInflictedPerGame, mOpp?.pillowWallSplatsInflictedPerGame)}) | props=${cmp(mMe.propsBrokenPerGame, mOpp?.propsBrokenPerGame, '/g')} (stuns=${cmp(mMe.propStunHitsInflictedPerGame, mOpp?.propStunHitsInflictedPerGame)})`
           );

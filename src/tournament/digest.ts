@@ -320,22 +320,22 @@ export function buildDigestReport(
     }
   }
 
-  const courtMe = findProfile(byMapProf.courtyard, focusTeam);
-  const courtOpp = averageOppProfile(byMapProf.courtyard, focusTeam);
-  if (courtMe && courtMe.games >= 2) {
-    if (courtOpp && courtMe.itemPickupsPerGame.pillow + 2 < courtOpp.itemPickupsPerGame.pillow) {
+  const livingRoomMe = findProfile(byMapProf['living-room'], focusTeam);
+  const livingRoomOpp = averageOppProfile(byMapProf['living-room'], focusTeam);
+  if (livingRoomMe && livingRoomMe.games >= 2) {
+    if (livingRoomOpp && livingRoomMe.itemPickupsPerGame.pillow + 2 < livingRoomOpp.itemPickupsPerGame.pillow) {
       findings.push({
         severity: 'medium',
-        area: 'map:courtyard',
-        title: `Underusing Courtyard Rules v6 Pillows: ${courtMe.itemPickupsPerGame.pillow}/g (${courtMe.pillowWallSplatsInflictedPerGame} Wall Splats/g) vs opp ${courtOpp.itemPickupsPerGame.pillow}/g (${courtOpp.pillowWallSplatsInflictedPerGame} Wall Splats/g)`,
+        area: 'map:living-room',
+        title: `Underusing Living Room Rules v6 Pillows: ${livingRoomMe.itemPickupsPerGame.pillow}/g (${livingRoomMe.pillowWallSplatsInflictedPerGame} Wall Splats/g) vs opp ${livingRoomOpp.itemPickupsPerGame.pillow}/g (${livingRoomOpp.pillowWallSplatsInflictedPerGame} Wall Splats/g)`,
         detail: `Closed Living Room walls & dividers turn pillow throws/melee into frequent Wall Splats (+12 dmg + 0.4s stun).`,
       });
     }
-    if (courtOpp && courtMe.propsBrokenPerGame + 0.7 < courtOpp.propsBrokenPerGame) {
+    if (livingRoomOpp && livingRoomMe.propsBrokenPerGame + 0.7 < livingRoomOpp.propsBrokenPerGame) {
       findings.push({
         severity: 'medium',
-        area: 'map:courtyard',
-        title: `Falling behind on Courtyard pushable props: ${courtMe.propsBrokenPerGame}/g (${courtMe.propStunHitsInflictedPerGame} stun hits/g) vs opp ${courtOpp.propsBrokenPerGame}/g (${courtOpp.propStunHitsInflictedPerGame} stun hits/g)`,
+        area: 'map:living-room',
+        title: `Falling behind on Living Room pushable props: ${livingRoomMe.propsBrokenPerGame}/g (${livingRoomMe.propStunHitsInflictedPerGame} stun hits/g) vs opp ${livingRoomOpp.propsBrokenPerGame}/g (${livingRoomOpp.propStunHitsInflictedPerGame} stun hits/g)`,
         detail: `Knocking cups/remotes off furniture grants +25 skill meter, a buff, and 18 dmg + 0.5s stun to ground foes.`,
       });
     }
@@ -551,7 +551,7 @@ export function buildDigestDiff(
           2
         );
         keyMechanics.spreadPx = deltaOf(pb.avgTeamSpreadPx, pa.avgTeamSpreadPx);
-      } else if (mapId === 'courtyard') {
+      } else if (mapId === 'living-room') {
         keyMechanics.pillowsPerG = deltaOf(pb.itemPickupsPerGame.pillow, pa.itemPickupsPerGame.pillow, 2);
         keyMechanics.wallSplats = deltaOf(
           pb.pillowWallSplatsInflictedPerGame,

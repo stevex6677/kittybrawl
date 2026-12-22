@@ -118,7 +118,7 @@ export class TestModePanel {
     this.engine.roundIntroEnabled = false;
     this.engine.cancelRoundIntro();
     // Apply the initial map before the roster resets the round.
-    this.engine.arena = this.maps.find(m => m.id === 'courtyard' && m.size === 'large')!;
+    this.engine.arena = this.maps.find(m => m.id === 'living-room' && m.size === 'large')!;
     this.applyRoster([{
       breed: this.engine.players[0].breed,
       ai: null,

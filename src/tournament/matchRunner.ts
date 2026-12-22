@@ -1,4 +1,4 @@
-import { ARENA_MAPS, getArenaVariants } from '../arena';
+import { ARENA_MAPS, getArenaVariants, normalizeArenaId } from '../arena';
 import { DEFAULT_CONFIG } from '../core/config';
 import { GameEngine, RULES_VERSION } from '../engine';
 import { createSeededRng, deriveSeed } from '../rng';
@@ -52,7 +52,8 @@ function shuffleWithRng<T>(items: readonly T[], rng: () => number): T[] {
 }
 
 function resolveArenaMap(mapId: string, arenaSize: 'small' | 'large'): ArenaMap {
-  const base = ARENA_MAPS.find((m) => m.id === mapId) ?? ARENA_MAPS[0];
+  const resolvedId = normalizeArenaId(mapId);
+  const base = ARENA_MAPS.find((m) => m.id === resolvedId) ?? ARENA_MAPS[0];
   return getArenaVariants(base).find((m) => m.size === arenaSize) ?? base;
 }
 
@@ -227,7 +228,9 @@ export function runTournamentMatch(
   const draftRng = createSeededRng(deriveSeed(seed, 'draft'));
   const simSeed = deriveSeed(seed, 'sim');
 
-  const mapPool = options.mapPool && options.mapPool.length > 0 ? options.mapPool : DEFAULT_TOURNAMENT_MAPS;
+  const mapPool = (options.mapPool && options.mapPool.length > 0 ? options.mapPool : DEFAULT_TOURNAMENT_MAPS).map(
+    normalizeArenaId
+  );
   const arenaSize = options.arenaSize ?? DEFAULT_ARENA_SIZE;
   const maxSeconds = options.maxSeconds ?? DEFAULT_MAX_MATCH_SECONDS;
   const banCount = Math.max(0, Math.min(4, options.banCount ?? DEFAULT_BAN_COUNT));
@@ -237,7 +240,7 @@ export function runTournamentMatch(
 
   const mapId =
     options.mapId && options.mapId !== 'random'
-      ? options.mapId
+      ? normalizeArenaId(options.mapId)
       : mapPool[Math.floor(draftRng() * mapPool.length)] ?? DEFAULT_TOURNAMENT_MAPS[0];
 
   const agents: [TeamAgent, TeamAgent] = [team0Agent, team1Agent];
@@ -648,8 +651,9 @@ export function runTournamentSeries(
   options: SeriesOptions = {}
 ): SeriesResult {
   const seed = (options.seed ?? ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0)) >>> 0;
-  const mapPool =
-    options.mapPool && options.mapPool.length > 0 ? [...options.mapPool] : [...DEFAULT_TOURNAMENT_MAPS];
+  const mapPool = (
+    options.mapPool && options.mapPool.length > 0 ? [...options.mapPool] : [...DEFAULT_TOURNAMENT_MAPS]
+  ).map(normalizeArenaId);
   const arenaSize = options.arenaSize ?? DEFAULT_ARENA_SIZE;
   const swapSides = options.swapSides ?? true;
   const firstPickEntry: 0 | 1 =

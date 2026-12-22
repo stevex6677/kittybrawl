@@ -30,7 +30,7 @@ const DEFAULT_VOLUMES: AudioVolumes = { master: 0.9, music: 0.55, sfx: 0.8, voic
 
 /** Per-arena floor surface, music track and ambience loop */
 const ARENA_AUDIO: Record<string, { surface: string; music: string; ambience: string }> = {
-  courtyard: { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
+  'living-room': { surface: 'carpet', music: 'living-room', ambience: 'living-room' },
   bathroom: { surface: 'wet-tile', music: 'bathroom', ambience: 'bathroom' },
   kitchen: { surface: 'tile', music: 'kitchen', ambience: 'kitchen' },
   playground: { surface: 'carpet', music: 'playground', ambience: 'playground' },

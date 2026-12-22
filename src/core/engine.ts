@@ -47,6 +47,7 @@ import {
   getArenaVariants,
   getFurnitureSurfaces,
   getJumpableSurfaceAt,
+  normalizeArenaId,
   WALL_THICKNESS,
   resolveCatRectCollision,
 } from './arena';
@@ -958,7 +959,8 @@ export class GameEngine {
   }
 
   public setArena(mapId: string, size: ArenaSize = 'small', resetScores = false): void {
-    const base = ARENA_MAPS.find((m) => m.id === mapId);
+    const resolvedId = normalizeArenaId(mapId);
+    const base = ARENA_MAPS.find((m) => m.id === resolvedId);
     const found = base && getArenaVariants(base).find(m => m.size === size);
     if (found) {
       this.arena = found;

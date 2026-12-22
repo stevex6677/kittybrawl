@@ -60,3 +60,12 @@ const variants = new Map<string, ArenaMap[]>([
 export function getArenaVariants(base: ArenaMap): readonly ArenaMap[] {
   return variants.get(base.id) ?? [base];
 }
+
+const LEGACY_ARENA_IDS: Record<string, string> = {
+  courtyard: 'living-room',
+};
+
+/** Maps legacy arena IDs (e.g. old replays using `'courtyard'`) to their canonical ID. */
+export function normalizeArenaId(mapId: string): string {
+  return LEGACY_ARENA_IDS[mapId] ?? mapId;
+}

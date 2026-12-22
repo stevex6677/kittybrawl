@@ -1,6 +1,6 @@
 # Living room lighting and materials
 
-The default 3D courtyard uses local PBR materials and an indoor HDR panorama.
+The default 3D living room uses local PBR materials and an indoor HDR panorama.
 Add `?livingRoom=classic` to the page URL before launching a match to compare the
 previous procedural treatment. Other arenas keep their existing environment.
 
@@ -97,7 +97,7 @@ beams only apply to the updated room.
 
 ### Earlier versions
 
-Small courtyard, High, Milky and Maki at fixed positions, WebGL canvas without HUD.
+Small living room, High, Milky and Maki at fixed positions, WebGL canvas without HUD.
 
 | Classic | First material pass | Sunset and furniture |
 | --- | --- | --- |
