@@ -1,4 +1,12 @@
+import { initI18n, onLocaleChange, t } from './i18n';
 import { initScreenGate, markGameBooted } from './screenGate';
+
+initI18n();
+const syncDocTitle = () => {
+  document.title = t('app.title');
+};
+syncDocTitle();
+onLocaleChange(syncDocTitle);
 
 let bootStarted = false;
 

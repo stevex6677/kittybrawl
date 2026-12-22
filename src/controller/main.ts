@@ -1,5 +1,6 @@
 import './style.css';
 import Peer, { type DataConnection } from 'peerjs';
+import { I18nKey, initI18n, isZh, onLocaleChange, t, toggleLocale } from '../i18n';
 import {
   PHONE_BTN_DART,
   PHONE_BTN_DASH,
@@ -60,11 +61,75 @@ const stickZoneEl = document.getElementById('stick-zone') as HTMLElement;
 const stickBaseEl = document.getElementById('stick-base') as HTMLElement;
 const stickKnobEl = document.getElementById('stick-knob') as HTMLElement;
 const btnMenuEl = document.getElementById('btn-menu') as HTMLButtonElement;
+const btnLangEl = document.getElementById('btn-lang') as HTMLButtonElement;
 const btnFullEl = document.getElementById('btn-full') as HTMLButtonElement;
 const rangedLabel = document.querySelector<HTMLElement>('#btn-dart .btn-label')!;
 const pawLabel = document.querySelector<HTMLElement>('#btn-melee .btn-label')!;
+const dashLabel = document.querySelector<HTMLElement>('#btn-dash .btn-label')!;
 const btnJumpEl = document.getElementById('btn-jump') as HTMLButtonElement;
 const btnJumpLabelEl = document.getElementById('btn-jump-label') as HTMLElement;
+
+initI18n();
+let lastFeedback: PhoneFeedbackPayload | null = null;
+let hasReceivedWelcome = false;
+
+function syncPadLocale(): void {
+  document.title = t('app.controllerTitle');
+  btnLangEl.textContent = isZh() ? 'EN' : '中文';
+  btnLangEl.setAttribute('aria-label', isZh() ? 'Switch to English' : '切换为中文');
+  const caption = document.querySelector('.zone-caption');
+  if (caption) caption.textContent = t('pad.dragToMove');
+  dashLabel.textContent = t('pad.dashBack');
+  if (!lastFeedback) {
+    if (!hasReceivedWelcome) {
+      badgeEl.textContent = t('pad.connecting');
+      catNameEl.textContent = t('pad.defaultTitle');
+    } else {
+      badgeEl.textContent = t('pad.phoneNum', { n: assignedSlot + 1 });
+      catNameEl.textContent = t('pad.connectedJoin');
+    }
+    btnJumpLabelEl.textContent = t('pad.jump');
+    rangedLabel.textContent = t('pad.springAim');
+    pawLabel.textContent = t('pad.swipeOk');
+  } else {
+    applyFeedback(lastFeedback);
+  }
+  const setText = (sel: string, key: I18nKey) => {
+    const el = document.querySelector(sel);
+    if (el) el.textContent = t(key);
+  };
+  setText('.pad-layout-title', 'pad.customize');
+  setText('#tab-layout-buttons', 'pad.tabButtons');
+  setText('#tab-layout-stick', 'pad.tabStick');
+  setText('#layout-pane-buttons .pad-layout-hint', 'pad.hintButtons');
+  setText('#layout-pane-buttons .pad-layout-row:nth-of-type(1) span', 'pad.spacing');
+  setText('#layout-pane-buttons .pad-layout-row:nth-of-type(2) span', 'pad.size');
+  setText('#layout-pane-stick .pad-layout-hint', 'pad.hintStick');
+  setText('#layout-pane-stick .pad-layout-row span', 'pad.travel');
+  setText('#layout-reset', 'common.reset');
+  setText('#layout-done', 'common.done');
+  setText('#btn-room', 'pad.enterRoom');
+  setText('#btn-overlay-layout', 'pad.layout');
+  setText('#btn-overlay-help', 'pad.help');
+  setText('#pad-help-title', 'pad.helpTitle');
+  setText('#btn-help-done', 'pad.helpGotIt');
+  if (!overlayEl.hidden && !kicked) {
+    overlayTitleEl.textContent = t('pad.overlayConnecting');
+    overlaySubEl.textContent = t('pad.overlayWifi');
+  }
+  document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+    el.textContent = t(el.dataset.i18n as I18nKey);
+  });
+  document.querySelectorAll<HTMLElement>('[data-i18n-html]').forEach((el) => {
+    el.innerHTML = t(el.dataset.i18nHtml as I18nKey);
+  });
+}
+
+btnLangEl.addEventListener('click', () => toggleLocale());
+onLocaleChange(() => {
+  syncPadLocale();
+  syncFullButton();
+});
 
 const BIT_MAP: Record<string, number> = {
   dash: PHONE_BTN_DASH,
@@ -240,68 +305,69 @@ function sendState(force = false): void {
 }
 
 function applyFeedback(fb: PhoneFeedbackPayload): void {
+  lastFeedback = fb;
   if (fb.color) {
     document.documentElement.style.setProperty('--pc', fb.color);
   }
   badgeEl.textContent = fb.playerLabel || `P${(fb.playerId ?? assignedSlot) + 1}`;
   if (fb.phase === 'playing') {
-    catNameEl.textContent = fb.alive ? fb.breedName : `${fb.breedName} · Knocked out`;
+    catNameEl.textContent = fb.alive ? fb.breedName : t('pad.knockedOut', { breed: fb.breedName });
     hpWrapEl.hidden = false;
     const pct = Math.max(0, Math.min(100, (fb.hp / Math.max(1, fb.maxHp)) * 100));
     hpFillEl.style.width = `${pct}%`;
     hpFillEl.classList.toggle('low', pct <= 30);
     appEl.classList.toggle('eliminated', !fb.alive);
   } else if (fb.phase === 'lobby') {
-    catNameEl.textContent = fb.breedName ? `Picking · ${fb.breedName}` : 'In the lobby';
+    catNameEl.textContent = fb.breedName ? t('pad.picking', { breed: fb.breedName }) : t('pad.inLobby');
     hpWrapEl.hidden = true;
     appEl.classList.remove('eliminated');
   } else if (fb.phase === 'results') {
-    catNameEl.textContent = fb.breedName ? `${fb.breedName} · Round over` : 'Round over';
+    catNameEl.textContent = fb.breedName ? t('pad.roundOverBreed', { breed: fb.breedName }) : t('pad.roundOver');
     hpWrapEl.hidden = true;
     appEl.classList.remove('eliminated');
   } else {
-    catNameEl.textContent = 'Press A to join';
+    catNameEl.textContent = t('pad.pressAToJoin');
     hpWrapEl.hidden = true;
     appEl.classList.remove('eliminated');
   }
 
   const wpSeat = fb.phase === 'playing' ? fb.waterParkSeat : undefined;
   if (wpSeat === 'solo') {
-    pawLabel.textContent = 'Paddle Bash';
+    pawLabel.textContent = t('pad.paddleBash');
     rangedLabel.textContent =
       fb.water !== undefined
-        ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}`
-        : 'Water Gun';
+        ? `${fb.waterReady ? t('pad.power') : t('pad.water')} · ${fb.water}`
+        : t('pad.waterGun');
     btnJumpEl.classList.remove('skill-ready');
-    btnJumpLabelEl.textContent = fb.canDisembark ? 'Hold: Exit' : '—';
+    btnJumpLabelEl.textContent = fb.canDisembark ? t('pad.holdExit') : '—';
   } else if (wpSeat === 'driver') {
-    pawLabel.textContent = 'Paddle Bash';
+    pawLabel.textContent = t('pad.paddleBash');
     rangedLabel.textContent = '—';
     btnJumpEl.classList.remove('skill-ready');
-    btnJumpLabelEl.textContent = fb.canDisembark ? 'Swap · Hold Exit' : 'Swap Seat';
+    btnJumpLabelEl.textContent = fb.canDisembark ? t('pad.swapHoldExit') : t('pad.swapSeat');
   } else if (wpSeat === 'gunner') {
-    pawLabel.textContent = 'Lick / Fish';
+    pawLabel.textContent = t('pad.lickFish');
     rangedLabel.textContent =
       fb.water !== undefined
-        ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}`
-        : 'Water Gun';
+        ? `${fb.waterReady ? t('pad.power') : t('pad.water')} · ${fb.water}`
+        : t('pad.waterGun');
     btnJumpEl.classList.remove('skill-ready');
-    btnJumpLabelEl.textContent = fb.canDisembark ? 'Swap · Hold Exit' : 'Swap Seat';
+    btnJumpLabelEl.textContent = fb.canDisembark ? t('pad.swapHoldExit') : t('pad.swapSeat');
   } else if (wpSeat === 'dock') {
-    pawLabel.textContent = 'Board Boat';
+    pawLabel.textContent = t('pad.boardBoat');
     rangedLabel.textContent = '—';
     btnJumpEl.classList.remove('skill-ready');
-    btnJumpLabelEl.textContent = 'Board Boat';
+    btnJumpLabelEl.textContent = t('pad.boardBoat');
   } else {
-    rangedLabel.textContent = fb.water !== undefined ? `${fb.waterReady ? 'Power' : 'Water'} · ${fb.water}`
+    rangedLabel.textContent = fb.water !== undefined ? `${fb.waterReady ? t('pad.power') : t('pad.water')} · ${fb.water}`
       : fb.snowballs !== undefined
         ? fb.snowballs === 0 && fb.snowPack
-          ? 'Hold: Pack'
-          : `Snow · ${fb.snowballs}`
-        : 'Spring / Aim';
-    pawLabel.textContent = 'Swipe / OK';
+          ? t('pad.holdPack')
+          : `${t('pad.snow')} · ${fb.snowballs}`
+        : t('pad.springAim');
+    pawLabel.textContent = t('pad.swipeOk');
     btnJumpEl.classList.toggle('skill-ready', Boolean(fb.skillReady && fb.alive));
-    btnJumpLabelEl.textContent = fb.skillReady ? 'Hold: Skill' : 'Jump';
+    btnJumpLabelEl.textContent = fb.skillReady ? t('pad.holdSkill') : t('pad.jump');
   }
 }
 
@@ -309,11 +375,12 @@ function handleHostMessage(msg: Record<string, unknown>): void {
   lastHostMessageAt = performance.now();
 
   if (msg.type === 'welcome') {
+    hasReceivedWelcome = true;
     storageSet(LAST_ROOM_KEY, roomId);
     assignedSlot = typeof msg.slot === 'number' ? msg.slot : 0;
-    badgeEl.textContent = `Phone ${assignedSlot + 1}`;
+    badgeEl.textContent = t('pad.phoneNum', { n: assignedSlot + 1 });
     setOverlay(false);
-    catNameEl.textContent = 'Connected · Press A to join';
+    catNameEl.textContent = t('pad.connectedJoin');
     vibrate(25);
     sendState(true);
     return;
@@ -339,13 +406,13 @@ function handleHostMessage(msg: Record<string, unknown>): void {
 
   if (msg.type === 'kick') {
     kicked = true;
-    setNetState('err', 'Offline');
-    setOverlay(true, 'Disconnected by the host', 'Reload this page to rejoin');
+    setNetState('err', t('common.offline'));
+    setOverlay(true, t('pad.kickedTitle'), t('pad.kickedSub'));
     return;
   }
 
   if (msg.type === 'error') {
-    setOverlay(true, 'All controller slots are full', String(msg.message || 'Please try again later'));
+    setOverlay(true, t('pad.slotsFullTitle'), String(msg.message || t('pad.slotsFullSub')));
   }
 }
 
@@ -1017,7 +1084,7 @@ function syncFullButton(): void {
     btnFullEl.hidden = true; // Home Screen app on iPhone: already fullscreen
     return;
   }
-  btnFullEl.textContent = isFullscreen() ? 'Exit' : 'Full';
+  btnFullEl.textContent = isFullscreen() ? t('pad.exitFull') : t('pad.full');
 }
 
 btnFullEl.addEventListener('click', () => {
@@ -1152,4 +1219,5 @@ document.addEventListener('visibilitychange', () => {
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
+syncPadLocale();
 connect();

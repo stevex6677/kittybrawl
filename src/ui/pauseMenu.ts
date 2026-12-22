@@ -1,6 +1,16 @@
 import { AiManager } from '../ai';
 import { AudioVolumes, SoundEffects } from '../audio';
 import { GameEngine } from '../engine';
+import {
+  aiDifficultyLabel,
+  getLocale,
+  I18nKey,
+  Locale,
+  onLocaleChange,
+  setLocale,
+  t,
+  teamName,
+} from '../i18n';
 import { GestureController } from '../input/gesture';
 import { formatKeyCode, InputManager } from '../input/inputManager';
 import { BREED_ORDER } from '../render/cat';
@@ -13,7 +23,7 @@ import {
   setGroundFurSeconds,
 } from '../render3d/prefs';
 import { readStorage, readStorageJson, writeStorage, writeStorageJson } from '../storage';
-import { AI_DIFFICULTIES, AI_DIFFICULTY_LABELS, AiDifficulty, CatBreed, DEFAULT_AI_DIFFICULTY, PlayerId } from '../types';
+import { AI_DIFFICULTIES, AiDifficulty, CatBreed, DEFAULT_AI_DIFFICULTY, PlayerId, TeamId } from '../types';
 import { catSpot, catTag, shapeLineup } from './catShelf';
 import { byId, el, setSwitch } from './dom';
 import {
@@ -31,7 +41,7 @@ import {
   createSliderRow,
   createToggleRow,
 } from './menuWidgets';
-import { TEAM_COLORS, TEAM_NAMES } from './players';
+import { TEAM_COLORS } from './players';
 import { GameBooleanKey } from './settingSpecs';
 
 const BREEDS_STORAGE_KEY = 'kitty_brawl_breeds_v1';
@@ -44,27 +54,27 @@ const TELEMETRY_STORAGE_KEY = 'kitty_brawl_show_telemetry';
 export const MENU_TABS = ['options', 'controls', 'advanced'] as const;
 const MATCH_MENU_TABS = ['match', 'gameplay', 'options', 'controls'] as const;
 export type MenuTab = (typeof MENU_TABS)[number] | (typeof MATCH_MENU_TABS)[number];
-const MENU_TAB_TITLES: Record<MenuTab, string> = {
-  match: 'Match',
-  gameplay: 'Gameplay',
-  controls: 'Controls',
-  options: 'Options',
-  advanced: 'Advanced',
+const MENU_TAB_KEYS: Record<MenuTab, I18nKey> = {
+  match: 'menu.tab.match',
+  gameplay: 'menu.tab.gameplay',
+  controls: 'menu.tab.controls',
+  options: 'menu.tab.options',
+  advanced: 'menu.tab.advanced',
 };
 
-const AUDIO_SLIDERS: [keyof AudioVolumes, string][] = [
-  ['music', 'Music'],
-  ['sfx', 'Effects'],
-  ['voice', 'Cat voices'],
-  ['ambience', 'Ambience'],
+const AUDIO_SLIDERS: [keyof AudioVolumes, I18nKey][] = [
+  ['music', 'opt.music'],
+  ['sfx', 'opt.sfx'],
+  ['voice', 'opt.voice'],
+  ['ambience', 'opt.ambience'],
 ];
 
 /** Gameplay switches surfaced on the Options page (the rest live in Advanced → All Game Settings). */
-const GAMEPLAY_TOGGLES: { key: GameBooleanKey; label: string; sub: string }[] = [
-  { key: 'skillsEnabled', label: 'Cat Skills', sub: 'Hold Jump to unleash each cat’s signature move' },
-  { key: 'dashEnabled', label: 'Dash', sub: 'Quick burst of speed (costs energy)' },
-  { key: 'brakeEnabled', label: 'Brake Button', sub: 'Extra button to skid to a stop' },
-  { key: 'cameraDynamicEnabled', label: 'Dynamic Camera', sub: 'Zoom & pan to keep every cat in frame' },
+const GAMEPLAY_TOGGLES: { key: GameBooleanKey; labelKey: I18nKey; subKey: I18nKey }[] = [
+  { key: 'skillsEnabled', labelKey: 'opt.skills', subKey: 'opt.skillsSub' },
+  { key: 'dashEnabled', labelKey: 'opt.dash', subKey: 'opt.dashSub' },
+  { key: 'brakeEnabled', labelKey: 'opt.brake', subKey: 'opt.brakeSub' },
+  { key: 'cameraDynamicEnabled', labelKey: 'opt.dynamicCam', subKey: 'opt.dynamicCamSub' },
 ];
 
 /** Saved cat choice per player, or null if missing/invalid. */
@@ -189,13 +199,13 @@ export class PauseMenu {
       if (e.target === this.root) this.close();
     });
     byId('btn-restart').addEventListener('click', () => {
-      this.confirm('Restart round?', 'Current round progress will be lost. Scores stay the same.', 'Restart', () => {
+      this.confirm(t('menu.restartTitle'), t('menu.restartDetail'), t('menu.restartConfirm'), () => {
         this.close();
         engine.resetRound(false);
       });
     });
     byId('btn-quit-main').addEventListener('click', () => {
-      this.confirm('Quit to main menu?', 'This match and its scores will be lost.', 'Quit', () => deps.onQuitToMainMenu?.());
+      this.confirm(t('menu.quitTitle'), t('menu.quitDetail'), t('menu.quitConfirm'), () => deps.onQuitToMainMenu?.());
     });
 
     settings.onChange((change) => {
@@ -203,9 +213,62 @@ export class PauseMenu {
     });
 
     this.initAdvanced();
+    this.syncStaticCopy();
     this.renderOptions();
     this.renderHints();
+    onLocaleChange(() => {
+      const focusedId = this.open ? (this.nav.getFocused()?.dataset.navId ?? null) : null;
+      this.syncStaticCopy();
+      this.renderOptions();
+      this.renderTabs();
+      if (this.open && this.tab === 'match') this.renderScoreboard();
+      this.renderHints();
+      if (focusedId && this.open) {
+        const target = this.root.querySelector<HTMLElement>(`[data-nav-id="${focusedId}"]`);
+        if (target) this.nav.focus(target);
+      }
+    });
     window.setTimeout(() => this.menuTip.classList.add('faded'), 4500);
+  }
+
+  private syncStaticCopy(): void {
+    this.root.querySelector('.gm-shell')?.setAttribute('aria-label', t('menu.aria'));
+    const pausedHeading = this.root.querySelector('[data-menu-page="match"] h2');
+    if (pausedHeading) pausedHeading.textContent = t('menu.paused');
+    byId('btn-resume').textContent = t('menu.resume');
+    byId('btn-restart').textContent = t('menu.restartRound');
+    byId('btn-quit-main').textContent = t('menu.quitToMain');
+    byId('btn-ctrl-cancel-capture').textContent = t('common.cancel');
+
+    const adv = this.root.querySelector<HTMLElement>('[data-menu-page="advanced"]');
+    if (adv) {
+      const intro = adv.querySelector('.adv-intro');
+      if (intro) intro.textContent = t('adv.intro');
+      const titles = adv.querySelectorAll<HTMLElement>('.opt-group-title');
+      if (titles[0]) titles[0].textContent = t('adv.controllersTitle');
+      if (titles[1]) titles[1].textContent = t('adv.gameTuning');
+      if (titles[2]) titles[2].textContent = t('adv.developer');
+      byId('btn-pair-webhid').textContent = t('adv.pairWebHid');
+      byId('btn-reset-bindings').textContent = t('adv.resetBindings');
+      const sub = adv.querySelector('.adv-subtitle');
+      if (sub) sub.textContent = t('adv.stickGrip');
+      const setOptLabel = (btnId: string, labelKey: I18nKey, subKey: I18nKey) => {
+        const row = byId(btnId).closest('.opt-row');
+        const lbl = row?.querySelector('.opt-label');
+        if (lbl) lbl.innerHTML = `${t(labelKey)}<small>${t(subKey)}</small>`;
+      };
+      setOptLabel('btn-settings', 'adv.allSettings', 'adv.allSettingsSub');
+      byId('btn-settings').textContent = t('common.open');
+      setOptLabel('btn-telemetry', 'adv.telemetry', 'adv.telemetrySub');
+      setOptLabel('btn-test-mode', 'adv.testMode', 'adv.testModeSub');
+      setOptLabel('btn-replay-mode', 'adv.replayMode', 'adv.replayModeSub');
+      byId('btn-replay-mode').textContent = t('common.open');
+    }
+
+    const settingsTitle = document.querySelector('#settings-modal .modal-header h3');
+    if (settingsTitle) settingsTitle.textContent = t('settings.title');
+    byId('btn-reset-settings').textContent = t('common.resetDefaults');
+    byId('btn-close-settings').textContent = t('common.done');
   }
 
   isOpen(): boolean {
@@ -287,7 +350,7 @@ export class PauseMenu {
 
   private confirm(title: string, detail: string, label: string, action: () => void): void {
     const cancel = document.createElement('button');
-    cancel.textContent = 'Cancel';
+    cancel.textContent = t('common.cancel');
     cancel.onclick = () => this.dismissPrompt();
     const accept = document.createElement('button');
     accept.textContent = label;
@@ -314,7 +377,7 @@ export class PauseMenu {
       };
       return btn;
     });
-    this.showPrompt(label, 'Choose a keyboard key', buttons, true);
+    this.showPrompt(label, t('menu.chooseKeyDetail'), buttons, true);
   }
 
   /** Re-renders the scoreboard (e.g. when AI mode changes externally). */
@@ -393,18 +456,30 @@ export class PauseMenu {
     const slider = el?.classList.contains('nav-slider-row');
     const bind = el?.matches('.ctrl-bind-btn, .ctrl-key-cap');
     const claim = el?.matches('.device-cycle') && m.kind === 'gamepad';
-    const action = claim ? 'Use this pad' : bind ? 'Remap' : el?.querySelector('.gm-switch') ? 'Toggle' : 'Select';
+    const action = claim
+      ? t('menu.useThisPad')
+      : bind
+        ? t('common.remap')
+        : el?.querySelector('.gm-switch')
+          ? t('common.toggle')
+          : t('common.select');
     const home = this.tab === 'match';
     const movement = el?.closest('.ctrl-dir-keys, .key-grid') ? '✥' : prompt ? '← →' : '↑ ↓';
-    const back = prompt ? 'Cancel' : home ? 'Resume' : this.panelOnClose ? 'Close' : 'Back to Match';
+    const back = prompt
+      ? t('common.cancel')
+      : home
+        ? t('menu.resume')
+        : this.panelOnClose
+          ? t('common.close')
+          : t('menu.backToMatch');
     this.hints.innerHTML = this.deps.input.isCapturing()
-      ? `<span>${hintCap(m, 'menu')} Cancel binding</span>`
+      ? `<span>${hintCap(m, 'menu')} ${t('menu.cancelBinding')}</span>`
       : `
-        <span>${movement} Move</span>
-        ${edit ? '<span>← → Change</span>' : ''}
+        <span>${movement} ${t('common.move')}</span>
+        ${edit ? `<span>← → ${t('common.change')}</span>` : ''}
         ${slider ? '' : `<span>${hintCap(m, 'confirm')} ${action}</span>`}
         <span>${hintCap(m, 'back')}${home && !prompt ? hintCap(m, 'menu') : ''} ${back}</span>
-        ${prompt || this.panelOnClose || home ? '' : `<span>${hintCap(m, 'menu')} Resume</span>`}
+        ${prompt || this.panelOnClose || home ? '' : `<span>${hintCap(m, 'menu')} ${t('menu.resume')}</span>`}
       `;
     this.tabPrevHint.innerHTML = hintCap(m, 'prevTab');
     this.tabNextHint.innerHTML = hintCap(m, 'nextTab');
@@ -416,7 +491,7 @@ export class PauseMenu {
       const btn = document.createElement('button');
       btn.dataset.menuTab = tab;
       btn.setAttribute('role', 'tab');
-      btn.textContent = !this.panelOnClose && tab === 'options' ? 'Audio & Video' : MENU_TAB_TITLES[tab];
+      btn.textContent = !this.panelOnClose && tab === 'options' ? t('menu.tab.audioVideo') : t(MENU_TAB_KEYS[tab]);
       btn.onclick = () => this.enterTab(tab);
       return btn;
     }));
@@ -449,11 +524,28 @@ export class PauseMenu {
     const host = this.optionsBody;
     host.innerHTML = '';
 
-    const sound = createGroup('Audio');
+    const general = createGroup(t('opt.general'));
+    general.append(
+      createChoiceRow<Locale>({
+        navId: 'opt-language',
+        label: t('common.language'),
+        sub: t('common.languageSub'),
+        options: [
+          { value: 'en', label: 'English' },
+          { value: 'zh', label: '简体中文' },
+        ],
+        value: getLocale(),
+        onChange: (next) => {
+          setLocale(next, true);
+        },
+      })
+    );
+
+    const sound = createGroup(t('opt.audio'));
     sound.append(
       createToggleRow({
         navId: 'opt-sound',
-        label: 'Sound',
+        label: t('opt.sound'),
         value: !audio.muted,
         onChange: (on) => {
           audio.muted = !on;
@@ -462,11 +554,11 @@ export class PauseMenu {
       })
     );
     const volumes = audio.getVolumes();
-    for (const [key, label] of AUDIO_SLIDERS) {
+    for (const [key, labelKey] of AUDIO_SLIDERS) {
       sound.append(
         createSliderRow({
           navId: `opt-vol-${key}`,
-          label,
+          label: t(labelKey),
           min: 0,
           max: 100,
           step: 1,
@@ -478,19 +570,19 @@ export class PauseMenu {
       );
     }
 
-    const gfx = createGroup('Graphics');
+    const gfx = createGroup(t('opt.graphics'));
     if (isFullscreenSupported()) {
       gfx.append(
         createToggleRow({
           navId: 'opt-fullscreen',
-          label: 'Fullscreen',
-          sub: 'Fill the entire display',
+          label: t('opt.fullscreen'),
+          sub: t('opt.fullscreenSub'),
           value: isFullscreen(),
           onChange: (on) => {
             void setFullscreen(on).then(() => {
               if (on && !isFullscreen()) {
                 const hint = host.querySelector('[data-nav-id="opt-fullscreen"] small');
-                if (hint) hint.textContent = 'Browser blocked fullscreen. Click here or press F11.';
+                if (hint) hint.textContent = t('fs.blocked');
               }
             });
           },
@@ -500,12 +592,12 @@ export class PauseMenu {
     gfx.append(
       createChoiceRow<QualityPreset>({
         navId: 'opt-quality',
-        label: '3D Quality',
-        sub: 'Fur shells, shadows & post-FX',
+        label: t('opt.quality'),
+        sub: t('opt.qualitySub'),
         options: [
-          { value: 'low', label: 'Low' },
-          { value: 'med', label: 'Medium' },
-          { value: 'high', label: 'High' },
+          { value: 'low', label: t('opt.qualityLow') },
+          { value: 'med', label: t('opt.qualityMed') },
+          { value: 'high', label: t('opt.qualityHigh') },
         ],
         value: render3d.getQuality(),
         wrap: false,
@@ -516,8 +608,8 @@ export class PauseMenu {
       }),
       createSliderRow({
         navId: 'opt-ground-fur',
-        label: 'Fur on Ground',
-        sub: `Time before the ${GROUND_FUR_FADE_SECONDS}-second fade`,
+        label: t('opt.groundFur'),
+        sub: t('opt.groundFurSub', { sec: GROUND_FUR_FADE_SECONDS }),
         min: 0,
         max: MAX_GROUND_FUR_SECONDS,
         step: 1,
@@ -527,16 +619,16 @@ export class PauseMenu {
       })
     );
 
-    const play = createGroup('Gameplay');
+    const play = createGroup(t('opt.gameplay'));
     const aiPlayers = engine.players.filter((p) => p.isAi);
     if (aiPlayers.length > 0) {
       const currentAiDiff: AiDifficulty = aiPlayers[0].aiDifficulty ?? DEFAULT_AI_DIFFICULTY;
       play.append(
         createChoiceRow<AiDifficulty>({
           navId: 'opt-ai-diff',
-          label: 'AI Difficulty',
-          sub: 'Applies to all CPU cats in this match',
-          options: AI_DIFFICULTIES.map((value) => ({ value, label: AI_DIFFICULTY_LABELS[value] })),
+          label: t('opt.aiDifficulty'),
+          sub: t('opt.aiDifficultySub'),
+          options: AI_DIFFICULTIES.map((value) => ({ value, label: aiDifficultyLabel(value) })),
           value: currentAiDiff,
           onChange: (next) => {
             for (const p of aiPlayers) this.deps.ai.setAi(p.id, next);
@@ -546,22 +638,22 @@ export class PauseMenu {
       );
     }
     const cfg = engine.config;
-    for (const t of GAMEPLAY_TOGGLES) {
+    for (const item of GAMEPLAY_TOGGLES) {
       play.append(
         createToggleRow({
-          navId: `opt-${t.key}`,
-          label: t.label,
-          sub: t.sub,
-          value: cfg[t.key],
-          onChange: (on) => settings.setBoolean(t.key, on),
+          navId: `opt-${item.key}`,
+          label: t(item.labelKey),
+          sub: t(item.subKey),
+          value: cfg[item.key],
+          onChange: (on) => settings.setBoolean(item.key, on),
         })
       );
     }
     play.append(
       createSliderRow({
         navId: 'opt-maxHp',
-        label: 'Cat Max HP',
-        sub: 'Longer or shorter rounds',
+        label: t('opt.maxHp'),
+        sub: t('opt.maxHpSub'),
         min: 30,
         max: 300,
         step: 10,
@@ -571,7 +663,7 @@ export class PauseMenu {
       })
     );
 
-    host.append(sound, gfx);
+    host.append(general, sound, gfx);
     const gameplay = this.root.querySelector<HTMLElement>('[data-menu-page="gameplay"]')!;
     if (this.panelOnClose) host.append(play);
     else gameplay.replaceChildren(play);
@@ -628,7 +720,7 @@ export class PauseMenu {
       const lineup = el('div', 'fe-lineup');
       lineup.append(
         ...cats.map((p) => {
-          const tag = catTag(p.isAi ? 'CPU' : `P${p.id + 1}`, p.color, true);
+          const tag = catTag(p.isAi ? t('common.cpu') : `P${p.id + 1}`, p.color, true);
           tag.append(el('small', undefined, p.hp > 0 ? `${Math.ceil(p.hp)} HP` : 'K.O.'));
           const spot = catSpot(engine.breeds[p.id], p.color, [tag]);
           spot.firstElementChild!.classList.add('picked');
@@ -642,15 +734,15 @@ export class PauseMenu {
     };
     this.scoreboard.replaceChildren(
       ...(engine.isTeamMode()
-        ? TEAM_NAMES.map((name, team) =>
+        ? ([0, 1] as TeamId[]).map((team) =>
             panel(
-              name,
+              teamName(team),
               engine.teamWins[team],
               TEAM_COLORS[team],
               engine.players.filter((p) => p.team === team)
             )
           )
-        : [panel(`${engine.players.length} cats`, null, '#653f67', engine.players)])
+        : [panel(t('menu.catsCount', { n: engine.players.length }), null, '#653f67', engine.players)])
     );
   }
 }

@@ -4143,6 +4143,16 @@ body.fe-results .hud {
   color: rgba(255, 244, 222, 0.65);
 }
 
+.fe-top-tools {
+  position: absolute;
+  top: 20px;
+  right: 24px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .fe-fullscreen-btn {
   position: absolute;
   top: 20px;
@@ -4161,6 +4171,64 @@ body.fe-results .hud {
   font-weight: 800;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
+}
+
+.fe-top-tools .fe-fullscreen-btn {
+  position: static;
+}
+
+.fe-lang-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px 5px 11px;
+  border: 1.5px solid rgba(255, 244, 222, 0.28);
+  border-radius: 999px;
+  background: rgba(47, 21, 48, 0.78);
+  color: rgba(255, 244, 222, 0.72);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(32, 13, 32, 0.28);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.fe-lang-btn:hover {
+  background: rgba(47, 21, 48, 0.96);
+  border-color: rgba(255, 244, 222, 0.55);
+  transform: translateY(-1px);
+}
+
+.fe-lang-btn:focus-visible,
+.fe-lang-btn.nav-focus {
+  outline: 3px solid #ffd166;
+  outline-offset: 2px;
+}
+
+.fe-lang-btn .lang-icon {
+  display: block;
+  flex-shrink: 0;
+  color: #ffd166;
+  margin-right: 1px;
+}
+
+.fe-lang-btn .lang-opt {
+  padding: 3px 7px;
+  border-radius: 999px;
+  line-height: 1.15;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.fe-lang-btn .lang-opt.active {
+  background: var(--wall-cream);
+  color: var(--wall-ink);
+}
+
+.fe-lang-btn .lang-sep {
+  opacity: 0.35;
+  font-size: 11px;
 }
 
 .fe-fullscreen-btn:hover {

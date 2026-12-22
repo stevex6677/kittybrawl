@@ -1,3 +1,5 @@
+import { onLocaleChange, t } from '../i18n';
+
 type FsDocument = Document & {
   webkitFullscreenEnabled?: boolean;
   webkitFullscreenElement?: Element | null;
@@ -115,18 +117,16 @@ export function bindFullscreenButton(
   const sync = (active: boolean) => {
     const label = opts.compact
       ? active
-        ? 'Exit Full'
-        : 'Fullscreen'
+        ? t('fs.exitCompact')
+        : t('fs.enter')
       : active
-        ? 'Exit Fullscreen'
-        : 'Fullscreen';
+        ? t('fs.exit')
+        : t('fs.enter');
     btn.innerHTML = `${active ? ICON_EXIT : ICON_ENTER}<span class="fs-label">${label}</span>`;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
-    btn.setAttribute('aria-label', active ? 'Exit Fullscreen' : 'Enter Fullscreen');
-    btn.title = active
-      ? 'Exit Fullscreen (Esc, F11, or Alt+Enter)'
-      : 'Fullscreen (F11 or Alt+Enter)';
+    btn.setAttribute('aria-label', active ? t('fs.ariaExit') : t('fs.ariaEnter'));
+    btn.title = active ? t('fs.exitTitle') : t('fs.enterTitle');
   };
 
   if (opts.stopPointerDown) {
@@ -139,5 +139,10 @@ export function bindFullscreenButton(
   });
 
   sync(isFullscreen());
-  return onFullscreenChange(sync);
+  const unsubFs = onFullscreenChange(sync);
+  const unsubLang = onLocaleChange(() => sync(isFullscreen()));
+  return () => {
+    unsubFs();
+    unsubLang();
+  };
 }
