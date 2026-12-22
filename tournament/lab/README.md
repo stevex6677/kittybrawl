@@ -125,8 +125,6 @@ npm run verify:replays -- --record /tmp/my-baseline
 npm run verify:replays -- --verify /tmp/my-baseline
 ```
 
-If your change intentionally alters gameplay outcomes, remember to bump `RULES_VERSION` in `src/core/constants.ts`.
-
 ## Files
 
 | File | Purpose |

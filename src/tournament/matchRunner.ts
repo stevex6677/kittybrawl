@@ -1,6 +1,6 @@
 import { ARENA_MAPS, getArenaVariants, normalizeArenaId } from '../arena';
 import { DEFAULT_CONFIG } from '../core/config';
-import { GameEngine, RULES_VERSION } from '../engine';
+import { GameEngine } from '../engine';
 import { createSeededRng, deriveSeed } from '../rng';
 import type { ArenaMap, CatBreed, GameConfig, PlayerControlFrame, TeamId } from '../types';
 import {
@@ -603,7 +603,6 @@ export function runTournamentMatch(
   const replay: ReplayFile | null = recordReplay
     ? {
         version: 1,
-        rulesVersion: RULES_VERSION,
         matchId,
         createdAt,
         seed,

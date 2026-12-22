@@ -319,7 +319,6 @@ export function saveReplayFile(replay, customFilename, targetDir = REPLAYS_DIR) 
  */
 export function writeLeagueBundle({
   runDir,
-  rulesVersion,
   seed,
   format,
   seriesPerPair,
@@ -377,7 +376,6 @@ export function writeLeagueBundle({
     JSON.stringify(
       {
         createdAt: new Date().toISOString(),
-        rulesVersion,
         seed,
         format,
         seriesPerPair,
@@ -453,9 +451,9 @@ export function resolveReplaySearchDirs(sourcePath, parsedLeague, explicitReplay
 // Read-Only-Safe On-Disk Profile Telemetry Cache (stored in os.tmpdir())
 // ============================================================================
 
-function profileCacheFilePath(sourcePath, rulesVersion) {
+function profileCacheFilePath(sourcePath) {
   const resolved = path.resolve(sourcePath || REPLAYS_DIR);
-  const hash = crypto.createHash('sha1').update(`${resolved}|v${rulesVersion}`).digest('hex').slice(0, 16);
+  const hash = crypto.createHash('sha1').update(resolved).digest('hex').slice(0, 16);
   return path.join(os.tmpdir(), 'kitty-brawl-analyze-cache', `profile_v${PROFILE_CACHE_VERSION}_${hash}.json`);
 }
 
@@ -464,15 +462,14 @@ export function replayFileCacheKey(replayPath) {
   return `${path.basename(replayPath)}:${stat.size}:${Math.floor(stat.mtimeMs)}`;
 }
 
-export function loadProfileCache(sourcePath, rulesVersion) {
-  const cachePath = profileCacheFilePath(sourcePath, rulesVersion);
+export function loadProfileCache(sourcePath) {
+  const cachePath = profileCacheFilePath(sourcePath);
   try {
     if (!fs.existsSync(cachePath)) return {};
     const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
     if (
       parsed &&
       parsed.cacheVersion === PROFILE_CACHE_VERSION &&
-      parsed.rulesVersion === rulesVersion &&
       parsed.entries &&
       typeof parsed.entries === 'object'
     ) {
@@ -484,8 +481,8 @@ export function loadProfileCache(sourcePath, rulesVersion) {
   return {};
 }
 
-export function saveProfileCache(sourcePath, rulesVersion, entries) {
-  const cachePath = profileCacheFilePath(sourcePath, rulesVersion);
+export function saveProfileCache(sourcePath, entries) {
+  const cachePath = profileCacheFilePath(sourcePath);
   try {
     fs.mkdirSync(path.dirname(cachePath), { recursive: true });
     const tmpPath = `${cachePath}.${process.pid}.tmp`;
@@ -493,7 +490,6 @@ export function saveProfileCache(sourcePath, rulesVersion, entries) {
       tmpPath,
       JSON.stringify({
         cacheVersion: PROFILE_CACHE_VERSION,
-        rulesVersion,
         updatedAt: new Date().toISOString(),
         entries,
       }),

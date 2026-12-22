@@ -507,7 +507,6 @@ try {
           );
     writeLeagueBundle({
       runDir: OUT_DIR,
-      rulesVersion: tournament.RULES_VERSION,
       seed: BASE_SEED,
       format: SERIES_MODE
         ? SINGLE_DRAFT

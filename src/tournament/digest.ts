@@ -314,7 +314,7 @@ export function buildDigestReport(
       findings.push({
         severity: 'info',
         area: 'map:kitchen',
-        title: `Rules v6 Kitchen high perches (pantry/fridge z>=183) rarely climbed (${kitMe.kitchenPerchReachPct}% of games)`,
+        title: `Kitchen high perches (pantry/fridge z>=183) rarely climbed (${kitMe.kitchenPerchReachPct}% of games)`,
         detail: `High-perch boxes broken: ${kitMe.highPerchBoxesBrokenPerGame}/g; counter time ${kitMe.kitchenCounterPct}%.`,
       });
     }
@@ -327,7 +327,7 @@ export function buildDigestReport(
       findings.push({
         severity: 'medium',
         area: 'map:living-room',
-        title: `Underusing Living Room Rules v6 Pillows: ${livingRoomMe.itemPickupsPerGame.pillow}/g (${livingRoomMe.pillowWallSplatsInflictedPerGame} Wall Splats/g) vs opp ${livingRoomOpp.itemPickupsPerGame.pillow}/g (${livingRoomOpp.pillowWallSplatsInflictedPerGame} Wall Splats/g)`,
+        title: `Underusing Living Room Pillows: ${livingRoomMe.itemPickupsPerGame.pillow}/g (${livingRoomMe.pillowWallSplatsInflictedPerGame} Wall Splats/g) vs opp ${livingRoomOpp.itemPickupsPerGame.pillow}/g (${livingRoomOpp.pillowWallSplatsInflictedPerGame} Wall Splats/g)`,
         detail: `Closed Living Room walls & dividers turn pillow throws/melee into frequent Wall Splats (+12 dmg + 0.4s stun).`,
       });
     }

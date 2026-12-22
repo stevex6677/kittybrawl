@@ -8,7 +8,6 @@ import { SKILL_METER_MAX } from '../skills';
 import {
   applyReplayToEngine,
   decodeControlFrame,
-  RULES_VERSION,
   type ReplayFile,
 } from '../tournament';
 import type { GameConfig } from '../types';
@@ -36,8 +35,6 @@ interface ReplayListItem {
   bannedBreeds?: string[];
   teams: ReplayFile['teams'];
   teamStats?: ReplayTeamStatSummary[];
-  /** RULES_VERSION the replay was recorded with (missing = 1) */
-  rulesVersion?: number;
 }
 
 type SortMode =
@@ -1143,16 +1140,15 @@ export class ReplayModePanel {
     }
   }
 
-  /** Warns when playback ended differently from the recorded match (older rules or a different JS engine). */
+  /** Warns when playback ended differently from the recorded match. */
   private updateDriftWarning(): void {
     const replay = this.currentReplay;
     if (!replay) return;
     const drifted = replay.summary.cats.some(
       (c) => Math.abs(Math.max(0, this.engine.players[c.playerId]?.hp ?? 0) - c.finalHp) > 0.1
     );
-    const oldRules = (replay.rulesVersion ?? 1) < RULES_VERSION;
     this.resultWarnEl.textContent = drifted
-      ? `⚠ This playback ended differently from the recorded match${oldRules ? ' because it was recorded under older game rules' : ''}. The result below is the recorded one.`
+      ? '⚠ This playback ended differently from the recorded match. The result below is the recorded one.'
       : '';
     this.resultWarnEl.classList.toggle('hidden', !drifted);
   }
@@ -1942,9 +1938,6 @@ export class ReplayModePanel {
       if (revives > 0) tags.push(`<span class="rm-tag rev">♻ ${revives}</span>`);
       const ults = this.totalUlts(item);
       if (ults >= 6) tags.push(`<span class="rm-tag ult">✨ ${ults}</span>`);
-      if ((item.rulesVersion ?? 1) < RULES_VERSION) {
-        tags.push('<span class="rm-tag old" title="Recorded under older game rules: playback will not match the real match">⚠ Old rules</span>');
-      }
 
       const cardShortId = shortReplayId(item.filename, item.matchId);
       const card = document.createElement('div');

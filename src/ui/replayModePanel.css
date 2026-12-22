@@ -1310,11 +1310,6 @@ body.replay-mode-active .r3d-perf-bar {
   color: #fef08a;
 }
 
-.rm-tag.old {
-  background: rgba(148, 163, 184, 0.24);
-  color: #e2e8f0;
-}
-
 .rm-mc-actions {
   display: flex;
   flex-direction: column;

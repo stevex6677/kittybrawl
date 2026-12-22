@@ -381,8 +381,6 @@ export interface ReplayTeamMeta {
 
 export interface ReplayFile {
   version: 1;
-  /** RULES_VERSION of the game that recorded it (missing = 1, before versions existed) */
-  rulesVersion?: number;
   matchId: string;
   createdAt: string;
   seed: number;
