@@ -213,6 +213,7 @@ function loop(now: number): void {
 
   const frames = input.pollFrames(engine.playerCount);
   ai.applyFrames(frames, dt);
+  ui.steerTutorialPartner(frames);
   if (GESTURE_CONTROL_ENABLED && gesture.isDebugMode()) {
     const botFrame = sandbox.buildP2BotFrame(engine, dt);
     if (botFrame && frames.length > 1) {

@@ -35,6 +35,7 @@
             <i id="pad-net-dot" class="pad-net-dot"></i>
             <span id="pad-ping">-- ms</span>
           </span>
+          <button id="btn-lang" class="pad-mini-btn" type="button">中文</button>
           <button id="btn-full" class="pad-mini-btn" type="button">Full</button>
           <button id="btn-layout" class="pad-mini-btn pad-help-btn" type="button" aria-label="Customize controls">⚙</button>
           <button id="btn-help" class="pad-mini-btn pad-help-btn" type="button" aria-label="Help">?</button>
@@ -175,44 +176,44 @@
 
           <div class="pad-help-body">
             <section class="pad-help-section" data-platform="ios">
-              <h3>📱 Go fullscreen on iPhone / iPad</h3>
-              <p class="pad-help-note">Safari can't hide its address bar for websites, but a Home Screen icon opens fullscreen:</p>
+              <h3 data-i18n="pad.helpIosTitle">📱 Go fullscreen on iPhone / iPad</h3>
+              <p class="pad-help-note" data-i18n="pad.helpIosNote1">Safari can't hide its address bar for websites, but a Home Screen icon opens fullscreen:</p>
               <ol>
-                <li>Tap the <b>Share</b> button <span class="pad-help-glyph">⬆︎</span> in Safari's toolbar.</li>
-                <li>Choose <b>Add to Home Screen</b>, then tap <b>Add</b>.</li>
-                <li>Open <b>Kitty Pad</b> from your Home Screen — no address bar, and it reconnects to this game automatically.</li>
+                <li data-i18n-html="pad.helpIosStep1">Tap the <b>Share</b> button <span class="pad-help-glyph">⬆︎</span> in Safari's toolbar.</li>
+                <li data-i18n-html="pad.helpIosStep2">Choose <b>Add to Home Screen</b>, then tap <b>Add</b>.</li>
+                <li data-i18n-html="pad.helpIosStep3">Open <b>Kitty Pad</b> from your Home Screen — no address bar, and it reconnects to this game automatically.</li>
               </ol>
-              <p class="pad-help-note">Opened inside WeChat or another app? Use its <b>•••</b> menu → <b>Open in Safari</b> first.</p>
-              <p class="pad-help-note">Playing on a different computer later? Tap <b>Enter room code</b> on the waiting screen and type the code shown in the game's QR window.</p>
+              <p class="pad-help-note" data-i18n-html="pad.helpIosNote2">Opened inside WeChat or another app? Use its <b>•••</b> menu → <b>Open in Safari</b> first.</p>
+              <p class="pad-help-note" data-i18n-html="pad.helpIosNote3">Playing on a different computer later? Tap <b>Enter room code</b> on the waiting screen and type the code shown in the game's QR window.</p>
             </section>
 
             <section class="pad-help-section" data-platform="tap">
-              <h3>📱 Go fullscreen</h3>
+              <h3 data-i18n="pad.helpTapTitle">📱 Go fullscreen</h3>
               <ol>
-                <li>Just tap anywhere on the controller — it switches to fullscreen (and locks to landscape where supported).</li>
-                <li>If the address bar comes back (e.g. after swiping), tap the screen again or press <b>Full</b>.</li>
+                <li data-i18n="pad.helpTapStep1">Just tap anywhere on the controller — it switches to fullscreen (and locks to landscape where supported).</li>
+                <li data-i18n-html="pad.helpTapStep2">If the address bar comes back (e.g. after swiping), tap the screen again or press <b>Full</b>.</li>
               </ol>
             </section>
 
             <section class="pad-help-section" data-platform="standalone">
-              <h3>✅ You're running fullscreen</h3>
-              <p class="pad-help-note">To join a game on a different computer, tap <b>Enter room code</b> on the waiting screen and type the code shown in the game's QR window.</p>
+              <h3 data-i18n="pad.helpStandaloneTitle">✅ You're running fullscreen</h3>
+              <p class="pad-help-note" data-i18n-html="pad.helpStandaloneNote">To join a game on a different computer, tap <b>Enter room code</b> on the waiting screen and type the code shown in the game's QR window.</p>
             </section>
 
             <section class="pad-help-section">
-              <h3>🎮 Buttons</h3>
+              <h3 data-i18n="pad.helpButtonsTitle">🎮 Buttons</h3>
               <ul class="pad-help-buttons">
-                <li><span class="pad-help-key key-stick">◎</span><span><b>Left side</b> — drag anywhere to move</span></li>
-                <li><span class="pad-help-key key-a">A</span><span><b>Swipe</b> · confirm in menus · hold to lick / eat / heal</span></li>
-                <li><span class="pad-help-key key-b">B</span><span><b>Dash</b> · back in menus</span></li>
-                <li><span class="pad-help-key key-x">X</span><span>Tap to <b>Jump</b> · hold for Skill when glowing</span></li>
-                <li><span class="pad-help-key key-y">Y</span><span><b>Tap</b> to throw · <b>hold</b> to aim. Release the stick and the button in any order; release with the stick centered to cancel, or push it again to re-aim.</span></li>
-                <li><span class="pad-help-key key-a">A</span><span>Kitchen · tap A to pick up an item or swing a pan. Tap Y to drop the pan or throw a dish. Hold Y to aim a dish.</span></li>
-                <li><span class="pad-help-key key-menu">L R</span><span><b>L / R · ZL / ZR</b> — shoulder buttons, same as a Switch controller (e.g. add AI to Red / Blue in Choose Teams)</span></li>
-                <li><span class="pad-help-key key-menu">+</span><span><b>+</b> — pause the game · <b>−</b> works like the Switch minus button</span></li>
+                <li><span class="pad-help-key key-stick">◎</span><span data-i18n-html="pad.helpBtnStick"><b>Left side</b> — drag anywhere to move</span></li>
+                <li><span class="pad-help-key key-a">A</span><span data-i18n-html="pad.helpBtnA"><b>Swipe</b> · confirm in menus · hold to lick / eat / heal</span></li>
+                <li><span class="pad-help-key key-b">B</span><span data-i18n-html="pad.helpBtnB"><b>Dash</b> · back in menus</span></li>
+                <li><span class="pad-help-key key-x">X</span><span data-i18n-html="pad.helpBtnX">Tap to <b>Jump</b> · hold for Skill when glowing</span></li>
+                <li><span class="pad-help-key key-y">Y</span><span data-i18n-html="pad.helpBtnY"><b>Tap</b> to throw · <b>hold</b> to aim. Release the stick and the button in any order; release with the stick centered to cancel, or push it again to re-aim.</span></li>
+                <li><span class="pad-help-key key-a">A</span><span data-i18n="pad.helpBtnKitchen">Kitchen · tap A to pick up an item or swing a pan. Tap Y to drop the pan or throw a dish. Hold Y to aim a dish.</span></li>
+                <li><span class="pad-help-key key-menu">L R</span><span data-i18n-html="pad.helpBtnLR"><b>L / R · ZL / ZR</b> — shoulder buttons, same as a Switch controller (e.g. add AI to Red / Blue in Choose Teams)</span></li>
+                <li><span class="pad-help-key key-menu">+</span><span data-i18n-html="pad.helpBtnPlus"><b>+</b> — pause the game · <b>−</b> works like the Switch minus button</span></li>
               </ul>
-              <p class="pad-help-note">Controls too far apart or in an awkward spot? Tap <b>⚙</b> to customize button spacing &amp; size, stick travel, and drag either side where your thumbs rest.</p>
-              <p class="pad-help-note">Keep your phone on the same Wi-Fi as the computer. The screen stays awake while you play.</p>
+              <p class="pad-help-note" data-i18n-html="pad.helpNoteCustom">Controls too far apart or in an awkward spot? Tap <b>⚙</b> to customize button spacing &amp; size, stick travel, and drag either side where your thumbs rest.</p>
+              <p class="pad-help-note" data-i18n="pad.helpNoteWifi">Keep your phone on the same Wi-Fi as the computer. The screen stays awake while you play.</p>
             </section>
           </div>
 

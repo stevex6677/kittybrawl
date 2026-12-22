@@ -47,6 +47,7 @@ import {
   getArenaVariants,
   getFurnitureSurfaces,
   getJumpableSurfaceAt,
+  normalizeArenaId,
   WALL_THICKNESS,
   resolveCatRectCollision,
 } from './arena';
@@ -96,6 +97,7 @@ import {
   skillForBreed,
 } from './skills';
 import {
+  BOX_RADIUS,
   CAT_HEAD_COLLISION_OFFSET,
   CAT_HEAD_COLLISION_RADIUS,
   SPRING_MAX_CARRY,
@@ -147,6 +149,7 @@ import {
   resolvePlayerEating as resolvePlayerEatingCore,
   resolvePlayerHealing as resolvePlayerHealingCore,
   resolvePlayerRevive as resolvePlayerReviveCore,
+  placeTreat as placeTreatCore,
   restockTreats as restockTreatsCore,
   reviveDurationFor as reviveDurationForCore,
   shouldDeferMeleeForHealPack as shouldDeferMeleeForHealPackCore,
@@ -272,7 +275,6 @@ export {
   REVIVE_DURATION_LARGE,
   REVIVE_RESTORE_FRAC,
   REVIVE_TRIGGER_RANGE,
-  RULES_VERSION,
   SPRING_AIM_DELAY,
   SPRING_CRUISE_HEIGHT,
   SPRING_MAX_CARRY,
@@ -341,9 +343,9 @@ export class GameEngine {
   public get hissWaves(): HissWave[] { return this.fx.hissWaves; }
   /** Mocha's Scratcher Rampage finale shockwaves (visual) */
   public get slamWaves(): SlamWave[] { return this.fx.slamWaves; }
-  /** Pico's Zoomies Yowl ("老吴老吴") expanding vocal / rally shockwaves (visual) */
+  /** Pico's Zoomies Yowl expanding vocal / rally shockwaves (visual) */
   public get yowlWaves(): YowlWave[] { return this.fx.yowlWaves; }
-  /** Didi's active mini Space Heaters ("小太阳") warming Didi & allies in range */
+  /** Didi's active mini Space Heaters warming Didi & allies in range */
   public spaceHeaters: SpaceHeaterEntity[] = [];
   /** Yolo's Shadow Clones: active AI decoys (identical 3D look & status bar, fragile real HP) */
   public shadowClones: ShadowCloneState[] = [];
@@ -352,6 +354,10 @@ export class GameEngine {
 
   public simTime = 0;
   public paused = false;
+  /** Balloons, boxes, knockable props and springs keep appearing by themselves (off during tutorial lessons). */
+  public autoSpawns = true;
+  /** Read-only tap on gameplay events, used by the tutorial to see what the player just did. */
+  public onEvent: ((ev: CoreEvent) => void) | null = null;
   public winnerId: PlayerId | 'draw' | null = null;
   /**
    * Team Battle: side per player slot (0 = Red, 1 = Blue), or all `null` for free-for-all.
@@ -409,7 +415,7 @@ export class GameEngine {
   /** Per cat: Scratcher Rampage roar / finale slam already happened this cast */
   private rampageRoarDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   private rampageSlamDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
-  /** Per cat: Pico's Zoomies Yowl beat 1 ("老吴~") & beat 2 rally ("老吴——!!") already fired */
+  /** Per cat: Pico's Zoomies Yowl beat 1 & beat 2 rally already fired */
   private yowlBeat1Done: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   private yowlRallyDone: boolean[] = Array.from({ length: MAX_PLAYERS }, () => false);
   /** Per cat: Didi's Space Heater switch-on click already fired this cast */
@@ -464,6 +470,7 @@ export class GameEngine {
 
   private emit(ev: CoreEvent): void {
     this.fx.emit(ev);
+    this.onEvent?.(ev);
   }
 
   /**
@@ -958,7 +965,8 @@ export class GameEngine {
   }
 
   public setArena(mapId: string, size: ArenaSize = 'small', resetScores = false): void {
-    const base = ARENA_MAPS.find((m) => m.id === mapId);
+    const resolvedId = normalizeArenaId(mapId);
+    const base = ARENA_MAPS.find((m) => m.id === resolvedId);
     const found = base && getArenaVariants(base).find(m => m.size === size);
     if (found) {
       this.arena = found;
@@ -1233,6 +1241,35 @@ export class GameEngine {
       y: p.pos.y + Math.sin(p.facingAngle) * dist,
     };
     this.spawnTomeAt(target, p.groundZ);
+  }
+
+  /** Tutorial helper: empties the room of every loose item (furniture and the feeder stay). */
+  public clearLooseItems(): void {
+    this.bombs = [];
+    this.boxes = [];
+    this.treats = [];
+    this.pushableProps = [];
+    this.tomes = [];
+    this.darts = [];
+    this.kitchenItems = [];
+  }
+
+  /** Tutorial helper: puts a sealed treat stick on the floor. */
+  public placeTreat(pos: Vec2): void {
+    placeTreatCore(this.coreCtx, { ...pos });
+    this.emit({ type: 'treat-spawn', pos });
+  }
+
+  /** Tutorial helper: puts a mystery box on the floor. */
+  public placeBox(pos: Vec2): void {
+    this.boxes.push({
+      id: this.nextEntityId++,
+      pos: { ...pos },
+      radius: BOX_RADIUS,
+      angle: 0.2,
+      spawnAnimTimer: 0.3,
+      pulsePhase: 0,
+    });
   }
 
   /** Food scales with surviving players, including bots but excluding decoys. */
@@ -1652,6 +1689,11 @@ export class GameEngine {
     }
 
     dt = simDt;
+
+    // `resetRound` restarts the timers once spawning is back on
+    if (!this.autoSpawns) {
+      this.bombSpawnTimer = this.boxSpawnTimer = this.propSpawnTimer = this.springSpawnTimer = Infinity;
+    }
 
     // Reset per-frame eater counters on treat sticks & automatic feeder before updating players
     for (const treat of this.treats) {

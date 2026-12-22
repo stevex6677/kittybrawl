@@ -115,7 +115,6 @@ function replayApiPlugin() {
                   filename,
                   matchId: parsed.matchId ?? filename,
                   createdAt: parsed.createdAt ?? '',
-                  rulesVersion: parsed.rulesVersion ?? 1,
                   seed: parsed.seed ?? null,
                   mapId: parsed.mapId ?? '',
                   mapName: parsed.mapName ?? parsed.mapId ?? '',

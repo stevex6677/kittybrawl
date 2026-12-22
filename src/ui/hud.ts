@@ -1,14 +1,15 @@
 import { AiManager } from '../ai';
 import { GameEngine } from '../engine';
+import { aiDifficultyLabel, isZh, onLocaleChange, t, teamName } from '../i18n';
 import { GestureController, PracticeSandbox } from '../input/gesture';
 import { InputManager } from '../input/inputManager';
 import { BREEDS } from '../render/cat';
 import { Render3DController } from '../render3d/controller';
-import { AI_DIFFICULTY_LABELS, PlayerId } from '../types';
+import { PlayerId } from '../types';
 import { catSpot, catTag } from './catShelf';
 import { byId } from './dom';
 import { bindFullscreenButton } from './fullscreen';
-import { PLAYER_COLORS, TEAM_COLORS, TEAM_NAMES } from './players';
+import { PLAYER_COLORS, TEAM_COLORS } from './players';
 
 type GestureStatus = ReturnType<GestureController['getStatus']>;
 type GestureSnapshots = ReturnType<GestureController['getSnapshots']>;
@@ -34,6 +35,7 @@ export class Hud {
   private readonly btnNextRound = byId<HTMLButtonElement>('btn-next-round');
   private readonly roundNextFill = byId('round-next-fill');
   private lastWinnerShown: PlayerId | 'draw' | null = null;
+  private lastRoundsToWin = 5;
   private roundBannerPopulated = false;
   private roundConfirmUnlocked = false;
   private lastScoreSig = '';
@@ -52,6 +54,27 @@ export class Hud {
       this.engine.nextRound(false);
     });
     bindFullscreenButton(byId<HTMLButtonElement>('btn-fullscreen'), { compact: true });
+    this.syncStaticLabels();
+    onLocaleChange(() => {
+      this.syncStaticLabels();
+      this.lastScoreSig = '';
+      this.updateScoreBar();
+      if (this.roundBannerPopulated && this.lastWinnerShown !== null) {
+        this.populateRoundCard(this.lastWinnerShown, this.lastRoundsToWin);
+      }
+    });
+  }
+
+  private syncStaticLabels(): void {
+    const btnMenu = byId<HTMLButtonElement>('btn-menu');
+    btnMenu.title = t('hud.menuTitle');
+    btnMenu.innerHTML = `<span class="hud-menu-icon">&#9776;</span> ${t('hud.menu')} <kbd>Esc</kbd>`;
+    const nextLabel = this.btnNextRound.querySelector('.round-next-label');
+    if (nextLabel) {
+      nextLabel.innerHTML = `${t('hud.nextRound')} <kbd>Space</kbd> <span class="round-next-pad">A</span>`;
+    }
+    const menuTip = document.getElementById('menu-tip');
+    if (menuTip) menuTip.innerHTML = t('hud.menuTip');
   }
 
   setTelemetryVisible(visible: boolean): void {
@@ -61,22 +84,22 @@ export class Hud {
   /** Current input source label for a player (used in the Pause Menu player slots). */
   inputLabel(id: PlayerId): string {
     if (id === 1 && this.gesture.isDebugMode() && this.sandbox.state.botMode !== 'off') {
-      return this.sandbox.state.botMode === 'dummy' ? '🤖 Bot (Dummy)' : '🤖 Bot (Sparring)';
+      return this.sandbox.state.botMode === 'dummy' ? t('hud.botDummy') : t('hud.botSparring');
     }
 
     const aiDiff = this.ai.getDifficulty(id);
     if (aiDiff !== null) {
-      return `🤖 ${AI_DIFFICULTY_LABELS[aiDiff]}`;
+      return `🤖 ${aiDifficultyLabel(aiDiff)}`;
     }
 
     const status = this.gesture.getStatus();
     const snaps = this.gesture.getSnapshots();
     if (id < 2 && this.cameraOwns(id, status, snaps)) {
       return status.zoneSplit === 'single'
-        ? '📷 Cam (Full)'
+        ? t('hud.camFull')
         : id === 0
-          ? '📷 Cam (Left)'
-          : '📷 Cam (Right)';
+          ? t('hud.camLeft')
+          : t('hud.camRight');
     }
 
     const summary = this.input.getPlayerDeviceSummary(id);
@@ -85,12 +108,13 @@ export class Hud {
       return summary.connected ? `${icon} ${summary.shortLabel}` : `⚠ ${summary.shortLabel}`;
     }
     if (summary.kind === 'unassigned') {
-      return '— Open';
+      return t('hud.open');
     }
     return `⌨ ${summary.shortLabel}`;
   }
 
   update(roundOverElapsedSec = 0, roundsToWin = 5): void {
+    this.lastRoundsToWin = roundsToWin;
     this.updateScoreBar();
     this.updateRoundOverlay(roundOverElapsedSec, roundsToWin);
   }
@@ -118,13 +142,15 @@ export class Hud {
           })
           .join('');
       const [red, blue] = this.engine.teamWins;
+      const redLabel = isZh() ? teamName(0) : 'RED';
+      const blueLabel = isZh() ? teamName(1) : 'BLUE';
       this.scoreHost.innerHTML = `
         <span class="hud-team-pips">${pips(0)}</span>
-        <span class="hud-score-tag" style="background:${TEAM_COLORS[0]}">RED</span>
+        <span class="hud-score-tag" style="background:${TEAM_COLORS[0]}">${redLabel}</span>
         <span class="hud-score-p1">${red}</span>
         <span class="hud-score-sep">:</span>
         <span class="hud-score-p2">${blue}</span>
-        <span class="hud-score-tag" style="background:${TEAM_COLORS[1]}">BLUE</span>
+        <span class="hud-score-tag" style="background:${TEAM_COLORS[1]}">${blueLabel}</span>
         <span class="hud-team-pips">${pips(1)}</span>
       `;
       return;
@@ -216,7 +242,7 @@ export class Hud {
       this.roundPortraits.style.setProperty('--cols', String(cats.length));
       this.roundPortraits.replaceChildren(
         ...cats.map((p) => {
-          const spot = catSpot(p.breed, p.color, [catTag(p.isAi ? 'CPU' : `P${p.id + 1}`, p.color, true)]);
+          const spot = catSpot(p.breed, p.color, [catTag(p.isAi ? t('common.cpu') : `P${p.id + 1}`, p.color, true)]);
           spot.firstElementChild!.classList.add('picked');
           spot.classList.toggle('ko', p.hp <= 0);
           return spot;
@@ -239,14 +265,14 @@ export class Hud {
       const [red, blue] = this.engine.teamWins;
       if (winner === 'draw') {
         this.roundCard.style.setProperty('--win-color', '#ffd166');
-        this.roundKicker.textContent = 'Double K.O.';
-        this.winnerTitle.textContent = 'Draw Round!';
+        this.roundKicker.textContent = t('hud.doubleKo');
+        this.winnerTitle.textContent = t('hud.drawRound');
       } else {
         const team = this.engine.winnerTeam ?? 0;
         const teamColor = TEAM_COLORS[team];
         this.roundCard.style.setProperty('--win-color', teamColor);
-        this.roundKicker.textContent = 'K.O.';
-        this.winnerTitle.textContent = `${TEAM_NAMES[team]} Team Wins!`;
+        this.roundKicker.textContent = t('hud.ko');
+        this.winnerTitle.textContent = t('hud.teamWins', { team: teamName(team) });
 
         showWinners(players.filter((p) => p.team === team));
       }
@@ -254,29 +280,29 @@ export class Hud {
       const wonTeam = winner === 'draw' ? null : (this.engine.winnerTeam ?? 0);
       this.winnerSubtitle.innerHTML = `
         <div class="round-team-side red">
-          <span class="round-team-badge" style="--pc:${TEAM_COLORS[0]}">${TEAM_NAMES[0]}</span>
+          <span class="round-team-badge" style="--pc:${TEAM_COLORS[0]}">${teamName(0)}</span>
           ${renderPips(red, roundsToWin, TEAM_COLORS[0], wonTeam === 0)}
           <strong class="round-team-num">${red}</strong>
         </div>
         <div class="round-team-side blue">
           <strong class="round-team-num">${blue}</strong>
           ${renderPips(blue, roundsToWin, TEAM_COLORS[1], wonTeam === 1)}
-          <span class="round-team-badge" style="--pc:${TEAM_COLORS[1]}">${TEAM_NAMES[1]}</span>
+          <span class="round-team-badge" style="--pc:${TEAM_COLORS[1]}">${teamName(1)}</span>
         </div>`;
       return;
     }
 
     if (winner === 'draw') {
       this.roundCard.style.setProperty('--win-color', '#ffd166');
-      this.roundKicker.textContent = 'Double K.O.';
-      this.winnerTitle.textContent = players.length > 2 ? 'All Cats Down — Draw!' : 'Draw Round!';
+      this.roundKicker.textContent = t('hud.doubleKo');
+      this.winnerTitle.textContent = players.length > 2 ? t('hud.allDownDraw') : t('hud.drawRound');
     } else {
       const p = players[winner];
       const diff = p.aiDifficulty;
-      const aiSuffix = diff ? ` (${AI_DIFFICULTY_LABELS[diff]} AI)` : '';
+      const aiSuffix = diff ? t('hud.aiSuffix', { diff: aiDifficultyLabel(diff) }) : '';
       this.roundCard.style.setProperty('--win-color', PLAYER_COLORS[winner]);
-      this.roundKicker.textContent = 'K.O.';
-      this.winnerTitle.textContent = `P${winner + 1}${aiSuffix} ${BREEDS[p.breed].name} Wins!`;
+      this.roundKicker.textContent = t('hud.ko');
+      this.winnerTitle.textContent = t('hud.playerWins', { n: winner + 1, ai: aiSuffix, breed: BREEDS[p.breed].name });
       showWinners([p]);
     }
 

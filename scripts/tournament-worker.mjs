@@ -130,7 +130,6 @@ parentPort.on('message', async (msg) => {
         results.push({
           cacheKey: item.cacheKey,
           replayPath: item.replayPath,
-          rulesVersion: parsed.rulesVersion ?? 1,
           acc,
         });
       }

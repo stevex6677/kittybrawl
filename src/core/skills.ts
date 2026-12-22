@@ -355,7 +355,7 @@ export function rampageBeats(t: number, duration: number): RampageBeats {
 }
 
 /**
- * Hana's Laser Pointer (激光笔 / "Red Dot"): she sits up on her haunches, clicks on a little laser
+ * Hana's Laser Pointer ("Red Dot"): she sits up on her haunches, clicks on a little laser
  * pointer and steers the red dot around the room with the move stick. Every enemy that sees the
  * dot near them gets HOOKED: pure hunting instinct takes over and they sprint after it, stalking,
  * butt-wiggling and pouncing wherever she drives it — into walls, furniture and puddles.
@@ -466,7 +466,7 @@ export function pounceBeats(u: number): { wiggle: number; leap: number; slap: nu
 }
 
 /**
- * Coco's Bunny Kick (兔子蹬): classic real-cat-fight grapple.
+ * Coco's Bunny Kick: classic real-cat-fight grapple.
  *
  * Phases (`bunnyKickPhase` / `bunnyKickPhaseTimer`):
  * - `wiggle`  (0.24 s): flat predatory crouch with a rapid cute butt wiggle aimed at the closest enemy
@@ -516,24 +516,24 @@ export const BUNNY_KICK = {
 } as const;
 
 /**
- * Pico's Zoomies Yowl ("老吴老吴" battle cry): a classic cat-fight standoff yowl that rallies
+ * Pico's Zoomies Yowl (battle cry): a classic cat-fight standoff yowl that rallies
  * Pico (+30% speed & attack) and all living teammates (+20% speed & attack) into Zoomies Fury.
  *
  * Timeline (seconds since the cast, `skillTimer`):
  * 0.00–0.10  puff & brace: Halloween-cat arch, fur puffs up, airplane ears pin flat, tail bristles
- * 0.10–0.38  yowl beat 1 ("老——吴~~"): chin dips low ("老—") then lifts & swings with feline throat
- *            vibrato ("—吴~~"), mouth warbles open; sonic ring #1 fires at 0.14 s
+ * 0.10–0.38  yowl beat 1 ("mrroww~"): chin dips low then lifts & swings with feline throat
+ *            vibrato, mouth warbles open; sonic ring #1 fires at 0.14 s
  * 0.38–0.46  deep inhale gulp: mouth shuts, shoulders coil down for the big second cry
- * 0.46–0.80  yowl beat 2 ("老——吴~~~~!!"): bigger arch, head thrown up & shaking with intense
+ * 0.46–0.80  yowl beat 2 ("MRROOOWW!!"): bigger arch, head thrown up & shaking with intense
  *            vibrato; at 0.56 s the 360° fiery rally shockwave erupts and grants Zoomies Fury
  *            to Pico and every living teammate
  * 0.80–0.94  battle-ready drop back onto all fours to charge straight into the fight
  */
 export const ZOOMIES_YOWL = {
   duration: 0.5,
-  /** When beat 1 ("老吴~!") sonic ring & callout pop */
+  /** When beat 1 sonic ring & callout pop */
   yowl1At: 0.08,
-  /** When beat 2 ("老吴——!!") rally burst & team Zoomies Fury buff fire */
+  /** When beat 2 rally burst & team Zoomies Fury buff fire */
   rallyAt: 0.3,
   /** Visual expansion radius (px) of the beat 1 vocal ring */
   wave1Radius: 155,
@@ -563,7 +563,7 @@ export interface YowlBeats {
   open: number;
   /** -1..+1 throat vibrato oscillation while yowling */
   warble: number;
-  /** -1..+1 chin dip on "老" (-), head thrown up/back on "吴~~" (+) */
+  /** -1..+1 chin dip on onset (-), head thrown up/back on sustained yowl (+) */
   headLift: number;
   /** -1..+1 menacing cat-fight side-to-side head weave */
   headYaw: number;
@@ -590,16 +590,16 @@ export function yowlBeats(t: number): YowlBeats {
   const puff = sm(0, 0.09, nt) * out;
   const earFlat = sm(0.01, 0.09, nt) * (1 - sm(0.79, 0.94, nt));
 
-  // Syllable 1 ("老—吴~~"): 0.10..0.38
+  // Syllable 1 ("mrroww~"): 0.10..0.38
   const s1 = sm(0.10, 0.14, nt) * (1 - sm(0.33, 0.39, nt));
   const s1u = Math.min(1, Math.max(0, (nt - 0.10) / 0.28));
-  // Syllable 2 ("老——吴~~~~!!"): 0.46..0.80
+  // Syllable 2 ("MRROOOWW!!"): 0.46..0.80
   const s2 = sm(0.46, 0.51, nt) * (1 - sm(0.74, 0.81, nt));
   const s2u = Math.min(1, Math.max(0, (nt - 0.46) / 0.34));
   // Inhale coil between the two syllables (0.37..0.47)
   const inhale = sm(0.36, 0.41, nt) * (1 - sm(0.43, 0.47, nt));
 
-  // Classic "Lao-Wu" mouth modulation: opens on "Lao", rounds & warbles on sustained "Wuuu~"
+  // Classic cat-fight yowl mouth modulation: opens on onset, rounds & warbles on the sustained yowl
   const vib1 = Math.sin((nt - 0.10) * 52) * s1;
   const vib2 = Math.sin((nt - 0.46) * 62) * s2;
   const warble = vib1 * 0.7 + vib2;
@@ -612,7 +612,7 @@ export function yowlBeats(t: number): YowlBeats {
   // Back arches high throughout, dipping briefly on inhale and peaking on beat 2
   const arch = puff * (0.78 - 0.25 * inhale + 0.28 * s2);
 
-  // Head pitch: dips low for "老—" then throws chin up & back for "—吴~~", even bigger on beat 2
+  // Head pitch: dips low on onset then throws chin up & back on the sustained yowl, even bigger on beat 2
   const lift1 = s1 * (-0.42 * (1 - sm(0.15, 0.45, s1u)) + 0.62 * sm(0.28, 0.75, s1u));
   const lift2 = s2 * (-0.52 * (1 - sm(0.12, 0.36, s2u)) + 1.0 * sm(0.24, 0.62, s2u));
   const headLift = lift1 + lift2 - 0.32 * inhale;
@@ -630,7 +630,7 @@ export function yowlBeats(t: number): YowlBeats {
 }
 
 /**
- * Yolo's Shadow Clones (暗影分身): the lights dim across the entire room as the black cat melts
+ * Yolo's Shadow Clones: the lights dim across the entire room as the black cat melts
  * into the shadows and splits into 3 identical Yolos (real Yolo + 2 AI decoys) shuffled across a
  * tight triangle of smoke puffs so opponents cannot tell which one is real.
  *
@@ -686,9 +686,9 @@ export function shadowDimEnvelope(t: number, duration: number): number {
 }
 
 /**
- * Didi's Space Heater ("小太阳暖气霸主"):
+ * Didi's Space Heater:
  * Devon Rex cats hate the cold, so Didi sets down a glowing red parabolic mini space heater
- * ("小太阳") on the floor or furniture in front of her. Didi and all living teammates inside
+ * dish space heater on the floor or furniture in front of her. Didi and all living teammates inside
  * its warm circular zone continuously recover HP and Energy while enemies can freely push in
  * to attack (getting zero warmth benefits).
  *
@@ -750,7 +750,7 @@ export function spaceHeaterWarmth(timer: number, duration: number): number {
 }
 
 /**
- * Momo's Roomba Ride (扫地机器人骑士): summons a sleek designer robot vacuum and hops regally
+ * Momo's Roomba Ride: summons a sleek designer robot vacuum and hops regally
  * onto its top deck. While riding, Momo cruises at a fixed multiple of Max Speed (default 1.2×),
  * completely unaffected by low-Energy penalties (for both speed and attack damage) or sticky
  * floor slows (pee puddles / hairballs).

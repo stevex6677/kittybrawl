@@ -1,5 +1,5 @@
 /**
- * Gameplay simulation constants, rule version, and small pure helpers shared across `src/core/`.
+ * Gameplay simulation constants and small pure helpers shared across `src/core/`.
  */
 import type {
   CatBreed,
@@ -9,33 +9,6 @@ import type {
   TreatFlavor,
   Vec2,
 } from './types';
-
-/**
- * Version of the gameplay rules. Bump it whenever a change to the simulation makes recorded replays
- * play out differently (settings changes don't count: replays carry their own config). Replays store
- * it, so the replay library can flag ones recorded under older rules.
- * 2: Well-Fed speed, opening boxes, skill charge from boxes and food, faster shared revives.
- * 3: Visual/presentation effects use an independent RNG stream so VFX no longer alter match outcomes.
- * 4: Single-stick facing rule (while moving via directMoveVector, facing/aim follows movement direction);
- *    Treehouse side lookouts flush to outer bounds & unreachable floor-spring rescue;
- *    snowball packing release cancels cleanly without accidental misfire.
- * 5: Living Room two-tier cat lofts with random loot (boxes, springs, props) & sofa pillows;
- *    unified falling prop floor damage + 0.5s stun; unified 15s Auto Feeder with light HP healing.
- * 6: Mixed 3-slot normal/Mega Toy Spring carry & overhead pip UI; Treehouse Park randomized
- *    North/South canopy Mega Springs, leaner ground opening springs, and faster vine ladder;
- *    Sunny Kitchen Frying Pan matches bare-paw startup (0.045s) with 0.82x carry speed,
- *    and pantry/fridge high perches spawn randomized Mystery Blind Boxes or knockable props;
- *    Bedroom & Living Room Pillows: longer reach (+50px), bare-paw 0.045s startup (0.62s swing cooldown),
- *    0.90x carry speed, 3x bare-paw knockback with zero attacker recoil, and Wall Splat (+12 dmg + 0.4s stun);
- *    Purr Playground high perches (lofts, cat-tree peaks, sky sniper towers) randomly spawn
- *    Toy Springs, Mystery Blind Boxes, and knockable props.
- * 7: Breed & skill balance pass: Pico HP 126 / Energy 116, Zoomies Yowl 7s (+30% self / +20% teammates);
- *    Didi HP 118, Space Heater 9.5s / 4.5 HP/s; Yolo HP 110 / Energy 106 / Melee 26, clone swipe CD 1.2x,
- *    and popped clones detonate in an 80px shadow-smoke burst (6 dmg + 0.35s slow + brief flinch);
- *    Mocha Speed 228 and full walk speed (1.0x) during Scratcher Rampage;
- *    Maki Scaredy Pee puddle radius 96px and 10 DPS.
- */
-export const RULES_VERSION = 7;
 
 /** Only bumps faster than this (px/s into the wall) make a sound */
 export const WALL_BUMP_MIN_SPEED = 230;

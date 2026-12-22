@@ -1,7 +1,7 @@
 import type { CatBreed, PlayerControlFrame, PlayerId, PlayerState, TeamId } from '../types';
 import { WELL_FED_FRAC, type GameEngine } from '../engine';
 import { ENERGY_PENALTY_START_FRAC } from '../core/constants';
-import { BOUNDARY_HP_PERCENT_PER_SECOND, outsideArena } from '../core/arena';
+import { BOUNDARY_HP_PERCENT_PER_SECOND, normalizeArenaId, outsideArena } from '../core/arena';
 import type { CoreEvent } from '../core/events';
 import { slippery } from '../core/maps/bathroom';
 import { isOnSnowBackyardDeck } from '../core/maps/snowBackyard';
@@ -505,8 +505,11 @@ export function filterMatches(
     const redId = s.teams[0].agentId;
     const blueId = s.teams[1].agentId;
 
-    if (filter.maps && filter.maps.length > 0 && !filter.maps.includes(s.mapId)) {
-      return false;
+    if (filter.maps && filter.maps.length > 0) {
+      const targetMaps = filter.maps.map(normalizeArenaId);
+      if (!targetMaps.includes(normalizeArenaId(s.mapId))) {
+        return false;
+      }
     }
 
     if (filter.reason && s.reason !== filter.reason) {
@@ -783,14 +786,14 @@ export function computeStats(
       if (tid === null) continue;
       const oppId = s.teams[tid === 0 ? 1 : 0].agentId;
       addSplit(overall, s, tid);
-      addSplit(getOrInit(byMap, s.mapId), s, tid);
+      addSplit(getOrInit(byMap, normalizeArenaId(s.mapId)), s, tid);
       addSplit(tid === 0 ? red : blue, s, tid);
       addSplit(s.draft.firstPickTeam === tid ? first : second, s, tid);
       addSplit(getOrInit(byOpponent, oppId), s, tid);
     } else {
       // Aggregate from Red's perspective for side/pick fairness when no focusTeam is given
       addSplit(overall, s, 0);
-      addSplit(getOrInit(byMap, s.mapId), s, 0);
+      addSplit(getOrInit(byMap, normalizeArenaId(s.mapId)), s, 0);
       addSplit(red, s, 0);
       addSplit(blue, s, 1);
       addSplit(first, s, s.draft.firstPickTeam);
@@ -957,10 +960,11 @@ export function computeBpAnalysis(
       if (won) dr.wins++;
       else if (lost) dr.losses++;
       else dr.draws++;
-      const mapBucket = dr.byMap[s.mapId] ?? { wins: 0, games: 0 };
+      const mapKey = normalizeArenaId(s.mapId);
+      const mapBucket = dr.byMap[mapKey] ?? { wins: 0, games: 0 };
       mapBucket.games++;
       if (won) mapBucket.wins++;
-      dr.byMap[s.mapId] = mapBucket;
+      dr.byMap[mapKey] = mapBucket;
 
       const bannedSet = new Set(s.draft.bannedBreeds);
       const isNewDraftForBreedCount = !countedDraftKeys.has(draftKey);
@@ -1011,10 +1015,10 @@ export function computeBpAnalysis(
           bm.hpSum += Math.max(0, catStat.finalHp) / catStat.maxHp;
         }
 
-        let perMap = mapBreed.get(s.mapId);
+        let perMap = mapBreed.get(mapKey);
         if (!perMap) {
           perMap = new Map();
-          mapBreed.set(s.mapId, perMap);
+          mapBreed.set(mapKey, perMap);
         }
         const mb = perMap.get(st.breed) ?? { picks: 0, wins: 0 };
         mb.picks++;
@@ -1823,8 +1827,8 @@ export interface ProfileTeamAcc {
   kitchenCounterTicks: number;
   kitchenPerchTicks: number;
   canopyTicks: number;
-  courtyardGames: number;
-  courtyardLoftReached: number;
+  livingRoomGames: number;
+  livingRoomLoftReached: number;
   kitchenGames: number;
   kitchenAliveTicks: number;
   kitchenPerchReached: number;
@@ -1953,8 +1957,8 @@ function makeProfileAcc(): ProfileTeamAcc {
     kitchenCounterTicks: 0,
     kitchenPerchTicks: 0,
     canopyTicks: 0,
-    courtyardGames: 0,
-    courtyardLoftReached: 0,
+    livingRoomGames: 0,
+    livingRoomLoftReached: 0,
     kitchenGames: 0,
     kitchenAliveTicks: 0,
     kitchenPerchReached: 0,
@@ -2080,8 +2084,8 @@ function mergeIntoProfileAcc(dst: ProfileTeamAcc, src: ProfileTeamAcc): void {
   dst.kitchenCounterTicks += src.kitchenCounterTicks;
   dst.kitchenPerchTicks += src.kitchenPerchTicks;
   dst.canopyTicks += src.canopyTicks;
-  dst.courtyardGames += src.courtyardGames;
-  dst.courtyardLoftReached += src.courtyardLoftReached;
+  dst.livingRoomGames += src.livingRoomGames;
+  dst.livingRoomLoftReached += src.livingRoomLoftReached;
   dst.kitchenGames += src.kitchenGames;
   dst.kitchenAliveTicks += src.kitchenAliveTicks;
   dst.kitchenPerchReached += src.kitchenPerchReached;
@@ -2214,7 +2218,7 @@ function mergeIntoProfileAcc(dst: ProfileTeamAcc, src: ProfileTeamAcc): void {
  */
 export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfileAccEntry {
   const engine = createReplayEngine(replay);
-  const mapId = replay.mapId;
+  const mapId = normalizeArenaId(replay.mapId);
   const teamIds: [string, string] = [replay.teams[0].id, replay.teams[1].id];
   const perTeam: Record<string, ProfileTeamAcc> = {};
   const accForTeam = (id: string): ProfileTeamAcc => {
@@ -2237,7 +2241,7 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
     acc.dmgDealt += replay.summary.teams[tid].totalDamageDealt;
     acc.dmgTotal += replay.summary.teams[tid].totalDamageTaken;
     acc.ults += replay.summary.teams[tid].totalSkillsCast;
-    if (mapId === 'courtyard') acc.courtyardGames++;
+    if (mapId === 'living-room') acc.livingRoomGames++;
     if (mapId === 'kitchen') acc.kitchenGames++;
     if (engine.arena.bath) acc.bathGames++;
     if (engine.arena.snowBackyard) acc.snowGames++;
@@ -2352,7 +2356,7 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
               ev.pos.y <= sh.y + sh.h
           );
           const highPerch =
-            (mapId === 'courtyard' && ev.z >= 85) ||
+            (mapId === 'living-room' && ev.z >= 85) ||
             (mapId === 'kitchen' && ev.z >= 165) ||
             (mapId === 'treehouse' && ev.z >= 145);
           a.boxesBroken++;
@@ -2616,7 +2620,7 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
         if (p.z >= 35) acc.highTicks++;
         if (p.z >= 85) {
           acc.veryHighTicks++;
-          if (mapId === 'courtyard') reachedLoft.add(id);
+          if (mapId === 'living-room') reachedLoft.add(id);
         }
         if (mapId === 'kitchen') {
           acc.kitchenAliveTicks++;
@@ -2713,7 +2717,7 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
     prevRevivers = revivers;
   }
 
-  for (const id of reachedLoft) accForTeam(id).courtyardLoftReached++;
+  for (const id of reachedLoft) accForTeam(id).livingRoomLoftReached++;
   for (const id of reachedKitchenPerch) accForTeam(id).kitchenPerchReached++;
   for (const id of reachedCanopy) accForTeam(id).treehouseCanopyReached++;
 
@@ -2757,7 +2761,7 @@ export function mergeReplayProfileAccs(
       if (focusTeam && id !== focusTeam) continue;
       mergeIntoProfileAcc(getAcc(accByTeam, id), src);
       if (includeByMap) {
-        mergeIntoProfileAcc(getAcc(getMapBucket(entry.mapId), id), src);
+        mergeIntoProfileAcc(getAcc(getMapBucket(normalizeArenaId(entry.mapId)), id), src);
       }
     }
   }
@@ -2798,7 +2802,7 @@ export function mergeReplayProfileAccs(
           highGroundPct: pct(a.highTicks, a.aliveTicks),
           veryHighPct: pct(a.veryHighTicks, a.aliveTicks),
           canopyPct: pct(a.canopyTicks, a.aliveTicks),
-          catLoftReachPct: pct(a.courtyardLoftReached, a.courtyardGames),
+          catLoftReachPct: pct(a.livingRoomLoftReached, a.livingRoomGames),
           kitchenCounterPct: pct(a.kitchenCounterTicks, a.kitchenAliveTicks),
           kitchenPerchPct: pct(a.kitchenPerchTicks, a.kitchenAliveTicks),
           kitchenPerchReachPct: pct(a.kitchenPerchReached, a.kitchenGames),

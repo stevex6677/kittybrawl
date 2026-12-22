@@ -1187,7 +1187,7 @@ export class Overlay2DHud {
       });
     }
 
-    // Pico's Zoomies Yowl ("老吴老吴"): pop comic vibrato callouts + rally flash & shake
+    // Pico's Zoomies Yowl: pop comic vibrato callouts + rally flash & shake
     for (const w of engine.yowlWaves) {
       if (this.seenYowlWaves.has(w)) continue;
       this.seenYowlWaves.add(w);
@@ -1199,7 +1199,7 @@ export class Overlay2DHud {
           worldY: w.z + 78,
           worldZ: w.pos.y,
           vx: 0,
-          text: '老吴——!!',
+          text: 'MRROOOWW!!',
           color: '#ff9f1c',
           max: 0.95,
           highPriority: true,
@@ -1221,7 +1221,7 @@ export class Overlay2DHud {
           worldX: w.pos.x,
           worldY: w.z + 68,
           worldZ: w.pos.y,
-          text: '老吴~!',
+          text: 'MRROWW~!',
           color: '#ff9f1c',
           max: 0.72,
           playerId: w.ownerId,
@@ -1230,7 +1230,7 @@ export class Overlay2DHud {
       }
     }
 
-    // Didi's Space Heater ("小太阳"): crisp switch-on callout when placed on the floor
+    // Didi's Space Heater: crisp switch-on callout when placed on the floor
     for (const h of engine.spaceHeaters) {
       if (this.seenSpaceHeaters.has(h)) continue;
       this.seenSpaceHeaters.add(h);

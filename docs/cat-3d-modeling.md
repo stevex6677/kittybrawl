@@ -342,7 +342,7 @@ Milky's ultimate used to play standing, in a crouch. The back humped up and each
 
 ## 6. Hana (Fourth Real-Life Cat — Tricolor Calico, Photorealistic v2 HD v3.5 Rebuild)
 
-**Hana** (花 / 三花) v2 uses the same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR** pipeline as Maki v2, Milky v3, Maodie v3 and Mocha v2. It replaces the v1 stylized plush/vinyl-toy Smart Mesh model. The new model keeps the reference's look: a fluffy semi-longhair calico with a snow-white chest ruff, muzzle, belly and legs; large black and warm caramel-orange patches over the back and flanks; a black-and-orange head cap with a white blaze; big round amber eyes; a small pink nose; and a raised banded plume tail. It runs on the shared `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) with the per-cat profile in `src/render3d/hanaGlb.ts`.
+**Hana** (Calico) v2 uses the same **Tripo HD v3.5 (`v3.5-20261108`) + 4K PBR** pipeline as Maki v2, Milky v3, Maodie v3 and Mocha v2. It replaces the v1 stylized plush/vinyl-toy Smart Mesh model. The new model keeps the reference's look: a fluffy semi-longhair calico with a snow-white chest ruff, muzzle, belly and legs; large black and warm caramel-orange patches over the back and flanks; a black-and-orange head cap with a white blaze; big round amber eyes; a small pink nose; and a raised banded plume tail. It runs on the shared `QuadrupedGlbRig` (`src/render3d/catGlbRig.ts`) with the per-cat profile in `src/render3d/hanaGlb.ts`.
 
 ### Provenance (Tripo Studio MCP — v2 HD v3.5 Rebuild)
 - **Reference photo:** `references/cats/hana/reference_calico.jpg`.
@@ -484,7 +484,7 @@ Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built wi
 
 ## 9. Pico v1 (Seventh Stylized Real-Life Cat — British Shorthair / British Blue)
 
-**Pico** (蓝猫 / 英短蓝猫) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/picoGlb.ts`), preserving the reference photo's chubby British Shorthair jowls, glowing copper-amber eyes, dark charcoal-slate nose, solid cool blue-grey coat, and blunt-tipped upright tail.
+**Pico** (British Shorthair Blue) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/picoGlb.ts`), preserving the reference photo's chubby British Shorthair jowls, glowing copper-amber eyes, dark charcoal-slate nose, solid cool blue-grey coat, and blunt-tipped upright tail.
 
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/pico/pico_ref.jpg`
@@ -512,7 +512,7 @@ Since 2026-12-12, in-game Pico loads **`public/models/pico-anim.glb`**, built wi
 
 ## 10. Didi (Eighth Real-Life Cat — Bicolor Devon Rex; v1 Stylized, Replaced In-Game by v8, See §10b)
 
-**Didi v1** (德文猫 / 德文卷毛猫) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/didiGlb.ts`), preserving the owner photo's oversized bat-like Devon Rex ears, large round slate-blue-grey eyes, crisp white inverted-V muzzle blaze, baby-pink nose, wavy espresso-black rex coat, white chest bib, and four plump white mittens.
+**Didi v1** (Devon Rex) was built with the same stylized plush/vinyl-toy pipeline and shared `QuadrupedGlbRig` base (`src/render3d/didiGlb.ts`), preserving the owner photo's oversized bat-like Devon Rex ears, large round slate-blue-grey eyes, crisp white inverted-V muzzle blaze, baby-pink nose, wavy espresso-black rex coat, white chest bib, and four plump white mittens.
 
 ### Provenance (Tripo Studio MCP)
 - **Reference photo:** `references/cats/didi/didi_ref.jpg`

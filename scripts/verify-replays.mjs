@@ -450,7 +450,6 @@ if (!isMainThread && workerData?.verifyWorker) {
               file: path.basename(filePath),
               mapId: replay.mapId,
               ticks: tickCount,
-              rulesVersion: replay.rulesVersion ?? 1,
               hadRevive,
               hadEat,
               hadBoxBreak,

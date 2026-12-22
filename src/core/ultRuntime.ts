@@ -656,7 +656,7 @@ function updateHissteria(ctx: CoreContext, p: PlayerState): void {
 }
 
 // -----------------------------------------------------------------------------
-// Pico's Zoomies Yowl ("老吴老吴")
+// Pico's Zoomies Yowl
 // -----------------------------------------------------------------------------
 
 function updateZoomiesYowl(ctx: CoreContext, p: PlayerState): void {
@@ -768,7 +768,7 @@ function updateZoomiesYowl(ctx: CoreContext, p: PlayerState): void {
 }
 
 // -----------------------------------------------------------------------------
-// Yolo's Shadow Clones (暗影分身)
+// Yolo's Shadow Clones
 // -----------------------------------------------------------------------------
 
 /**
@@ -1387,7 +1387,7 @@ export function updateShadowClones(ctx: CoreContext, dt: number): void {
 }
 
 // -----------------------------------------------------------------------------
-// Didi's Space Heater ("小太阳暖气霸主")
+// Didi's Space Heater
 // -----------------------------------------------------------------------------
 
 function updateSpaceHeaterCast(ctx: CoreContext, p: PlayerState): void {
@@ -1882,7 +1882,7 @@ export function checkLaserCrash(
 }
 
 // -----------------------------------------------------------------------------
-// Coco's Bunny Kick (兔子蹬)
+// Coco's Bunny Kick
 // -----------------------------------------------------------------------------
 
 function findBunnyKickTarget(ctx: CoreContext, p: PlayerState): PlayerState | null {
