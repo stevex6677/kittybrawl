@@ -198,7 +198,7 @@ export function circleIntersectsRect(
  * - Other arenas: unrestricted.
  */
 export function getMaxJumpStep(arena: ArenaMap): number {
-  if (arena.id === 'playground' || arena.id === 'treehouse' || arena.id === 'courtyard') return 68;
+  if (arena.id === 'playground' || arena.id === 'treehouse' || arena.id === 'living-room') return 68;
   if (arena.id === 'kitchen') return 125;
   return Infinity;
 }

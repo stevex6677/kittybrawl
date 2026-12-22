@@ -32,7 +32,7 @@ const BOT_ID = botNameToId(BOT_NAME);
 export default function createAgent(): TeamAgent {
   const MAP_PREFS: Record<string, readonly CatBreed[]> = {
     series: ['didi', 'pico', 'coco', 'hana', 'mocha', 'maodie', 'milky', 'momo', 'maki', 'yolo'],
-    courtyard: ['didi', 'pico', 'mocha', 'maodie', 'milky', 'maki', 'coco', 'hana', 'momo', 'yolo'],
+    'living-room': ['didi', 'pico', 'mocha', 'maodie', 'milky', 'maki', 'coco', 'hana', 'momo', 'yolo'],
     bedroom: ['coco', 'maodie', 'didi', 'pico', 'mocha', 'momo', 'milky', 'hana', 'maki', 'yolo'],
     kitchen: ['didi', 'coco', 'pico', 'maodie', 'mocha', 'hana', 'milky', 'maki', 'momo', 'yolo'],
     bathroom: ['didi', 'hana', 'pico', 'milky', 'momo', 'maodie', 'coco', 'mocha', 'maki', 'yolo'],

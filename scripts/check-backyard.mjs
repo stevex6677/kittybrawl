@@ -257,7 +257,7 @@ try {
     );
 
     // Stage transitions keep other arenas clean
-    engine.setArena('courtyard', 'small');
+    engine.setArena('living-room', 'small');
     assert.equal(engine.sprinklers.length, 0);
     assert.equal(engine.players[0].backyard, undefined);
     engine.setArena('backyard', 'large');

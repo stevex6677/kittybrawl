@@ -165,7 +165,7 @@ export const SHOTS: Shot[] = [
   },
   // Round and round the coffee table: left, right, left... over.
   {
-    id: 'feint', map: 'courtyard', seed: 132, dur: 6, breeds: ['yolo', 'maki', 'mocha', 'pico', 'didi', 'hana'],
+    id: 'feint', map: 'living-room', seed: 132, dur: 6, breeds: ['yolo', 'maki', 'mocha', 'pico', 'didi', 'hana'],
     setup(_e, d) {
       d.tidy({ springs: true }); d.score(2, 2);
       d.place(0, 657, 604, -90); d.place(1, 657, 378, 90);
@@ -225,7 +225,7 @@ export const SHOTS: Shot[] = [
 
   // ---- "Cats push things off tables." -> GOLDEN FUR POWER-UP -> POUNCE! ---------------------------
   {
-    id: 'mug', map: 'courtyard', seed: 71, dur: 6, breeds: ['coco', 'maodie', 'yolo', 'pico', 'momo', 'hana'],
+    id: 'mug', map: 'living-room', seed: 71, dur: 6, breeds: ['coco', 'maodie', 'yolo', 'pico', 'momo', 'hana'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(0, 0);
       d.place(0, 632, 486, 0, 42); d.place(1, 876, 500, 180); d.place(2, 560, 470, 0, 42); d.place(4, 468, 560, -20); d.place(3, 905, 425, 150); d.place(5, 884, 578, 200);
@@ -544,7 +544,7 @@ export const SHOTS: Shot[] = [
     cam: follow((t) => (t < 1.1 ? 0.46 : 0.46 - 0.08 * Math.min(1, (t - 1.1) / 1.2)), 0.45),
   },
   {
-    id: 'mega', map: 'courtyard', seed: 85, dur: 5, breeds: ['yolo', 'hana', 'coco', 'maodie', 'didi', 'pico'],
+    id: 'mega', map: 'living-room', seed: 85, dur: 5, breeds: ['yolo', 'hana', 'coco', 'maodie', 'didi', 'pico'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(2, 3);
       d.place(0, 330, 880, 0); d.place(2, 270, 820, 0); d.place(4, 280, 930, 0);
@@ -586,7 +586,7 @@ export const SHOTS: Shot[] = [
     cam: crane([{ t: 0, at: pt(650, 605), zoom: 0.32, h: 40 }, { t: 3, at: pt(660, 600), zoom: 0.34, h: 40 }], 0),
   },
   {
-    id: 'u-momo', map: 'courtyard', seed: 102, dur: 8, breeds: ['momo', 'pico', 'maki', 'yolo', 'hana', 'maodie'],
+    id: 'u-momo', map: 'living-room', seed: 102, dur: 8, breeds: ['momo', 'pico', 'maki', 'yolo', 'hana', 'maodie'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(4, 3); e.fillSkillMeter(0);
       d.place(0, 330, 880, 0); d.place(1, 560, 862, 180); d.place(3, 690, 905, 180); d.place(5, 820, 868, 180); d.place(2, 220, 830, 0); d.place(4, 225, 930, 0);
@@ -640,7 +640,7 @@ export const SHOTS: Shot[] = [
     cam: crane([{ t: 0, at: pt(500, 830), zoom: 0.38, h: 20 }], 0),
   },
   {
-    id: 'u-yolo', map: 'courtyard', seed: 106, dur: 7, breeds: ['yolo', 'maodie', 'maki', 'coco', 'hana', 'momo'],
+    id: 'u-yolo', map: 'living-room', seed: 106, dur: 7, breeds: ['yolo', 'maodie', 'maki', 'coco', 'hana', 'momo'],
     setup(e, d) {
       d.tidy({ springs: true }); d.score(2, 4); e.fillSkillMeter(0);
       d.place(0, 560, 870, 0); d.place(1, 710, 850, 180); d.place(3, 760, 910, 180); d.place(5, 820, 860, 180); d.place(2, 330, 830, 0); d.place(4, 340, 930, 0);
@@ -729,5 +729,5 @@ export const SHOTS: Shot[] = [
   GUARD,
 
   // ---- AI-only looks (scouting / background footage) ---------------------------------------------------
-  ...['bedroom', 'bathroom', 'snow-backyard', 'whirlpool', 'waterpark', 'backyard', 'kitchen', 'treehouse', 'playground', 'courtyard'].map((map): Shot => ({ id: 'x-' + map, map, seed: 5, dur: 10, breeds: ['pico', 'maki', 'momo', 'yolo', 'coco', 'maodie'] })),
+  ...['bedroom', 'bathroom', 'snow-backyard', 'whirlpool', 'waterpark', 'backyard', 'kitchen', 'treehouse', 'playground', 'living-room'].map((map): Shot => ({ id: 'x-' + map, map, seed: 5, dur: 10, breeds: ['pico', 'maki', 'momo', 'yolo', 'coco', 'maodie'] })),
 ];

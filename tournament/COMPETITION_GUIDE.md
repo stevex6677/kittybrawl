@@ -24,7 +24,7 @@
 
 - **对战规模**：3v3 团队对抗（Red Team = 槽位 `0, 2, 4`；Blue Team = 槽位 `1, 3, 5`）。
 - **地图池（当前 6 张，`large` 尺寸）**：
-  - `courtyard`（Cozy Living Room / 客厅）
+  - `living-room`（Cozy Living Room / 客厅）
   - `bedroom`（Cozy Bedroom / 卧室）
   - `kitchen`（Sunny Kitchen / 阳光厨房）
   - `bathroom`（Bubble Bathroom / 泡泡浴室）
@@ -131,7 +131,7 @@ export default function createAgent(): TeamAgent {
    npm run tournament:match -- --a <your-bot-id> --b <your-bot-id> --series 1 --no-replay
 
    # 校验确定性回放（可对单图或整轮系列赛跑 --verify-replay）
-   npm run tournament:match -- --a <your-bot-id> --b builtin-difficult --map courtyard --save-replay --verify-replay
+   npm run tournament:match -- --a <your-bot-id> --b builtin-difficult --map living-room --save-replay --verify-replay
    npm run tournament:match -- --a <your-bot-id> --b builtin-difficult --series 1 --no-replay --verify-replay
    ```
    > 提示：你放在 `tournament/entries/<your-bot-id>/sparring/` 下的自建陪练可随时通过 `--b <your-bot-id>/sparring/<name>` 加载测试；正式联赛 `tournament:league` 只扫描顶层 `index.ts`，不会把你的内部陪练拉入赛程。命令行中的 `--a`、`--b`、`--entries`、`--team`、`--vs` 既支持传 `<your-bot-id>`，也支持直接传带引号的原始 `<your-bot-name>`（如 `--a "Gemini 3.1 Pro (High)"`），加载器会自动映射到对应目录。
@@ -209,7 +209,7 @@ export default function createAgent(): TeamAgent {
 - `src/core/context.ts` & `src/core/events.ts`：核心模块共享上下文接口与向表现层发出的语义事件定义
 
 ### `src/core/maps/`（6 张锦标赛地图的地形布局与专属机制）
-- `src/core/maps/livingRoomLayout.ts`：客厅（`courtyard`）地形与家具布局
+- `src/core/maps/livingRoomLayout.ts`：客厅（`living-room`）地形与家具布局
 - `src/core/maps/bedroomLayout.ts`：卧室（`bedroom`）地形与家具布局
 - `src/core/maps/kitchenLayout.ts`、`kitchenItems.ts`、`kitchenItemsRuntime.ts`：阳光厨房（`kitchen`）地形布局及场景道具（枕头、平底锅、碗盘、猫罐头等）的定义与运行时逻辑
 - `src/core/maps/bathroomLayout.ts` & `bathroom.ts`：泡泡浴室（`bathroom`）地形布局、机制与常量

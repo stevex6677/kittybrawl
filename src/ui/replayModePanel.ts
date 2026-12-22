@@ -1,4 +1,5 @@
 import './replayModePanel.css';
+import { normalizeArenaId } from '../arena';
 import type { SoundEffects } from '../audio';
 import type { GameEngine } from '../engine';
 import { BREEDS } from '../render/cat';
@@ -886,14 +887,14 @@ export class ReplayModePanel {
 
   private shortMapLabel(mapId: string, fallbackName: string): string {
     const mapLabels: Record<string, string> = {
-      courtyard: 'Living Room',
+      'living-room': 'Living Room',
       bedroom: 'Bedroom',
       kitchen: 'Kitchen',
       bathroom: 'Bathroom',
       'snow-backyard': 'Snow Backyard',
       treehouse: 'Treehouse',
     };
-    return mapLabels[mapId] ?? fallbackName;
+    return mapLabels[normalizeArenaId(mapId)] ?? fallbackName;
   }
 
   private updatePlayButton(): void {
@@ -1353,7 +1354,7 @@ export class ReplayModePanel {
 
     // 3. Map filter
     if (!options.ignoreMap && this.activeMapFilter !== 'all') {
-      if (item.mapId !== this.activeMapFilter) return false;
+      if (normalizeArenaId(item.mapId) !== this.activeMapFilter) return false;
     }
 
     // 4. Breed filter
@@ -1677,14 +1678,15 @@ export class ReplayModePanel {
     let contextTotal = 0;
 
     for (const it of this.cachedReplayItems) {
-      if (!allMaps.has(it.mapId)) allMaps.set(it.mapId, it.mapName);
+      const normalizedMapId = normalizeArenaId(it.mapId);
+      if (!allMaps.has(normalizedMapId)) allMaps.set(normalizedMapId, it.mapName);
       if (this.matchesFilters(it, { ignoreMap: true })) {
         contextTotal++;
-        contextCounts.set(it.mapId, (contextCounts.get(it.mapId) ?? 0) + 1);
+        contextCounts.set(normalizedMapId, (contextCounts.get(normalizedMapId) ?? 0) + 1);
       }
     }
 
-    const mapOrder = ['courtyard', 'bedroom', 'kitchen', 'bathroom', 'snow-backyard', 'treehouse'];
+    const mapOrder = ['living-room', 'bedroom', 'kitchen', 'bathroom', 'snow-backyard', 'treehouse'];
     const mapIds = Array.from(allMaps.keys()).sort((a, b) => {
       const ia = mapOrder.indexOf(a);
       const ib = mapOrder.indexOf(b);

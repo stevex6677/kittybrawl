@@ -55,7 +55,7 @@ export const ALL_BREEDS: readonly CatBreed[] = [
 
 /** Default 6-map tournament pool (Living Room, Bedroom, Kitchen, Bathroom, Snowy Backyard, Treehouse Park). */
 export const DEFAULT_TOURNAMENT_MAPS = [
-  'courtyard',
+  'living-room',
   'bedroom',
   'kitchen',
   'bathroom',

@@ -11,7 +11,7 @@ export const ENTRIES_DIR = path.join(ROOT_DIR, 'tournament', 'entries');
 export const REPLAYS_DIR = path.join(ROOT_DIR, 'tournament', 'replays');
 export const RESULTS_DIR = path.join(ROOT_DIR, 'tournament', 'results');
 export const WORKER_SCRIPT_PATH = fileURLToPath(new URL('./tournament-worker.mjs', import.meta.url));
-export const PROFILE_CACHE_VERSION = 2;
+export const PROFILE_CACHE_VERSION = 3;
 
 const VALID_BOT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/;
 

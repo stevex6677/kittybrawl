@@ -91,7 +91,7 @@ npm run tournament:lab -- duel tournament/lab/strategies/my-best.json feast
 4. 最后输出胜率矩阵、均衡组合（强队实际会用哪些打法、各占多少），以及按均衡组合打出来的比赛长什么样。
 
 默认参数下每轮约 1.7 万局，6 张图 3 轮大约 15 分钟（视机器而定）。
-先用 `--maps courtyard,kitchen --rounds 1 --generations 3` 之类的小预算试水。
+先用 `--maps living-room,kitchen --rounds 1 --generations 3` 之类的小预算试水。
 
 `--out` 保存搜到的、均衡权重最高的打法。如果均衡里起作用的其实是初始 Bot（比如 `feast` 占 100%），说明没找到更好的，命令会提示。
 想把新打法变成正式的 `feast`，就把 JSON 里的数字抄进 `strategyBot.ts` 的 `FEAST`。

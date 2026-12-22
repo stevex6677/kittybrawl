@@ -505,7 +505,7 @@ try {
     step(1, { meleePressed: true, aimVector: { x: 0, y: -1 } });
     assert.ok(p.kitchenItem?.rackAccess);
   }
-  for (const id of ['bathroom', 'courtyard', 'kitchen'])
+  for (const id of ['bathroom', 'living-room', 'kitchen'])
     for (const size of ['small', 'large']) {
       e.setArena(id, size);
       e.paused = false;

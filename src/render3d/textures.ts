@@ -179,7 +179,7 @@ export function createHardwoodTextures(): {
   const [c, g] = make2dCanvas(W, H);
   const [bc, bg] = make2dCanvas(W, H);
   const [rc, rg] = make2dCanvas(W, H);
-  const rng = mulberry32(hashString('courtyard-3d-natural-white-oak-v3'));
+  const rng = mulberry32(hashString('living-room-3d-natural-white-oak-v3'));
 
   const tones = ['#c8915a', '#bc834d', '#d19c66', '#b37943', '#cca06e', '#c18952'];
   const grout = '#5c3417';
@@ -311,7 +311,7 @@ export function createLivingRoomRugTextures(): {
   const H = 788;
   const [c, g] = make2dCanvas(W, H);
   const [bc, bg] = make2dCanvas(W, H);
-  const rng = mulberry32(hashString('courtyard-woven-kilim-rug-v3'));
+  const rng = mulberry32(hashString('living-room-woven-kilim-rug-v3'));
 
   const ivory = '#efe4d2';
   const warmOat = '#e5d5be';

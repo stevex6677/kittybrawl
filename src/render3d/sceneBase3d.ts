@@ -55,7 +55,7 @@ export const BATH_MAT_HEIGHT = 1.5;
  * Ensures cats, contact shadows, puddles, toy springs, and water balloons rest flush on surfaces.
  */
 export function getArenaSurfaceY(arena: ArenaMap, x: number, y: number): number {
-  if (arena.id === 'courtyard' || arena.id === 'bedroom') {
+  if (arena.id === 'living-room' || arena.id === 'bedroom') {
     const rug = arena.id === 'bedroom' ? bedroomRug(arena) : livingRoomRug(arena);
     const qx = Math.max(0, Math.abs(x - rug.x) - (rug.width / 2 - 18));
     const qy = Math.max(0, Math.abs(y - rug.z) - (rug.depth / 2 - 18));
