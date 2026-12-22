@@ -324,7 +324,8 @@ export default defineConfig(({ command }) => ({
   build: {
     rollupOptions: {
       input: {
-        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        landing: fileURLToPath(new URL('./index.html', import.meta.url)),
+        main: fileURLToPath(new URL('./play.html', import.meta.url)),
         controller: fileURLToPath(new URL('./controller.html', import.meta.url)),
         gamepadTest: fileURLToPath(new URL('./gamepad-test.html', import.meta.url)),
       },

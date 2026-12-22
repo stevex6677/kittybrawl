@@ -119,7 +119,7 @@ npm run tournament:analyze -- digest --source tournament/results/<run-id> --team
 npm run verify:replays
 ```
 
-Watch saved tournament matches in 3D with draft info and timeline scrubbing by running `npm run dev` and opening `http://localhost:5173/?replay=1` (or via **Options → Advanced → Developer → AI Replay Mode**).
+Watch saved tournament matches in 3D with draft info and timeline scrubbing by running `npm run dev` and opening `http://localhost:5173/play?replay=1` (or via **Options → Advanced → Developer → AI Replay Mode**).
 
 See [`tournament/COMPETITION_GUIDE.md`](tournament/COMPETITION_GUIDE.md) for the full SDK contract, rules, and bot development workflow.
 
@@ -147,6 +147,7 @@ See [`tournament/COMPETITION_GUIDE.md`](tournament/COMPETITION_GUIDE.md) for the
 │   ├── maps/               # Additional arena layouts & runtime mechanics (Water Park, Playground, etc.)
 │   ├── render3d/           # Three.js 3D arenas, cat rigs, animations & VFX
 │   ├── input/              # Keyboard, Gamepad profiles, Switch WebHID & PeerJS phone bridge
+│   ├── landing/            # Landing page script, styles & content (trailer ID, cat blurbs)
 │   ├── controller/         # Mobile web controller UI (controller.html)
 │   ├── ui/                 # Menus, tutorial, fighter/team/stage select, HUD, replay & test panels
 │   ├── i18n/               # English & Chinese UI localization
@@ -154,7 +155,8 @@ See [`tournament/COMPETITION_GUIDE.md`](tournament/COMPETITION_GUIDE.md) for the
 │   ├── audio/              # Spatial/dynamic SFX and music playback
 │   └── tournament/         # Headless match runner, observation snapshots, replay codec & analyzer
 ├── tournament/             # 3v3 AI competition guide, bot entries & balance lab
-├── index.html              # Main game entry
+├── index.html              # Landing page: trailer, cats, arenas, AI tournament tab (/)
+├── play.html               # Main game entry (/play)
 ├── controller.html         # Phone virtual gamepad entry
 └── gamepad-test.html       # Controller diagnostic utility
 ```

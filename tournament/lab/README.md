@@ -97,7 +97,7 @@ To promote a found strategy into the official `feast` preset, copy the JSON weig
 
 ## Saving Replays
 
-`--replays N` saves the first `N` games per map for each scenario into `tournament/replays/`. Run `npm run dev` and open `/?replay=<filename>` to watch them in 3D.
+`--replays N` saves the first `N` games per map for each scenario into `tournament/replays/`. Run `npm run dev` and open `/play?replay=<filename>` to watch them in 3D.
 
 Notes:
 

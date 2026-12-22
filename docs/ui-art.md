@@ -14,6 +14,9 @@ Stage cards are 1280×720 captures of the small arenas, taken from the running g
 | `shelf.webp` | Everywhere cats are lined up: select, teams, VS, round over, results, pause score | One walnut plank, reused for every cat; the plain front face carries the name |
 | `mystery-box.webp` | Choose Your Kitty | The Random pick |
 | `arena-<id>.webp` | Stage select, VS | One capture per arena id in `src/arena.ts`. Retake it whenever that arena's scene changes |
+| `landing/trailer-poster.webp` | Landing page TV | `title-keyart.webp` at 1440 px wide |
+| `landing/shot-*.webp` | Landing page, framed pictures | Caption-free crops of trailer frames; retake them when a cat or arena changes a lot |
+| `landing/phone-pad.webp` | Landing page, controllers | `trailer/assets/phone.png` without its top bar |
 
 `shelf.webp` and `mystery-box.webp` were generated on flat #00FF00 and chroma-keyed like the logo.
 The cats on the shelves are the portraits themselves (`drawCatPortrait`), and the arches and collar tags
@@ -46,7 +49,7 @@ Ask for smooth sheer voile on the curtain crop, or it invents a blocky weave.
 
 ## Stage cards
 
-Open `/?test=1` in a 1920×1080 window at High quality. From the console,
+Open `/play?test=1` in a 1920×1080 window at High quality. From the console,
 `__kittyBrawl.engine.setArena('<id>', 'small', true)` picks the arena; pause, hide the HUD and move the
 cat out of frame, then save the `.r3d-webgl-canvas` picture as a 1280×720 WebP (q 82).
 A new arena needs a matching `arena-<id>.webp`, or its stage card shows no picture.

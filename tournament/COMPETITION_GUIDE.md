@@ -182,7 +182,7 @@ export default function createAgent(): TeamAgent {
    npm run dev
    ```
    Open the game in a browser and enter **AI Replay Mode** (hidden from the main menu for regular players, located alongside Test Mode):
-   - Visit `http://localhost:5173/?replay=1` directly (or the `?replay=<filename>` deep link printed by the CLI);
+   - Visit `http://localhost:5173/play?replay=1` directly (or the `?replay=<filename>` deep link printed by the CLI);
    - Or open **Options** / Pause Menu → **Advanced → Developer → AI Replay Mode → Open**.
 
 ---

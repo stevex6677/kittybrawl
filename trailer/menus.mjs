@@ -28,7 +28,7 @@ await page.route('**/src/main.ts*', async (route) => {
   const res = await route.fetch();
   await route.fulfill({ response: res, body: (await res.text()).replace('__kittyBrawl = { engine, input, ai }', '__kittyBrawl = { engine, input, ai, ui, audio, render3d }') });
 });
-await page.goto(`http://localhost:${process.env.KB_PORT ?? '5861'}/?q3d=low`);
+await page.goto(`http://localhost:${process.env.KB_PORT ?? '5861'}/play?q3d=low`);
 await page.waitForFunction(() => window.__kittyBrawl?.ui && window.__kittyBrawl.ui.frontEnd.screen !== 'boot', null, { timeout: 60000 });
 await page.addStyleTag({ content: '.r3d-perf-bar,.autosave-pill,.controller-toast,.fe-sound-pill,.fe-sound-hint,#btn-fullscreen,.menu-tip,.menu-pill,#btn-menu,.fe-hints,.fe-wall-notes,.fe-wall-tools,.fe-side-ai,.fe-side-empty,.fe-teams .fe-go{display:none!important}*{cursor:none!important}' });
 

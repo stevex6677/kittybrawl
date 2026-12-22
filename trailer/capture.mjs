@@ -29,7 +29,7 @@ await page.route('**/src/main.ts*', async (route) => {
   const body = (await res.text()).replace('__kittyBrawl = { engine, input, ai }', '__kittyBrawl = { engine, input, ai, ui, audio, render3d }');
   await route.fulfill({ response: res, body });
 });
-await page.goto(`http://localhost:${PORT}/?q3d=high`);
+await page.goto(`http://localhost:${PORT}/play?q3d=high`);
 await page.waitForFunction(() => window.__kittyBrawl?.ui && window.__kittyBrawlDebug?.getRenderer3d(), null, { timeout: 60000 });
 await page.waitForFunction(() => !['boot'].includes(window.__kittyBrawl.ui.frontEnd.screen), null, { timeout: 60000 });
 await page.addStyleTag({ content: '.r3d-perf-bar,.autosave-pill,.controller-toast,.fe-sound-pill,#btn-fullscreen,.menu-tip,.menu-pill,#btn-menu{display:none!important}*{cursor:none!important}' });
