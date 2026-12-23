@@ -69,6 +69,9 @@ All 10 arenas support both **Small** and **Large** layouts:
 - **Keyboard** — Multiple presets and fully rebindable keys (`Move`, `Jump / Skill`, `Paw`, `Spring`, `Dash`).
 - **Gamepads** — Standard Gamepad API support for Xbox, PlayStation, Nintendo Switch Pro Controller, dual Joy-Con, and sideways single Joy-Con (L/R), plus a direct **WebHID** driver for Switch & third-party Switch-compatible controllers.
 - **Phone Controllers (Zero-Install)** — Open the **Phone QR** modal in the menu and scan with any phone. Phones connect directly to the host browser via WebRTC (`controller.html`) and appear as virtual gamepads with live HP/skill status and rumble feedback.
+- **Phone Game View (prototype)** — **Game view** on the phone page draws a close-up of that player's own cat behind the buttons. Cats outside the picture show as heads at its edge, ringed in their team color and bigger the closer they are. The host streams match state (`src/phoneView/`), and the phone renders it with light cat models from `public/models/mobile/`. All maps work. After replacing a cat GLB, a portrait or a map photo run `node scripts/build-mobile-models.mjs`; after changing game state run `node scripts/check-phone-view.mjs`. With the game on the phone the buttons form a tight diamond in the bottom right corner; the plain controller spreads them wider. **⚙** changes and saves each layout separately.
+- **Solo on the Phone (prototype)** — `controller.html?solo=1` runs the whole game on the phone itself: no computer, no QR code. It goes through the big screen's flow (title, main menu, cat, teams, map, VS, match, results) with the same art and wording, laid out for touch, and has the same hands-on **How to Play**. Up to 3v3 against AI, first to 2 wins, on one map or a new random one every round. A loading screen at the start fetches every menu picture (`src/controller/phoneBoot.ts`; add new ones there), and a match only starts once its map is ready. When a menu step changes in `src/ui/frontEnd.ts`, change it in `src/controller/hostGame.ts` too. On phones, **Play now** on the landing page opens it, and so do the small-screen notice on `/play` and the controller's waiting screen.
+- **Two Phones, No Computer (prototype)** — **Play with a friend** (main menu, cat select and teams) shows a QR code and a room code. The first phone runs the match and streams it to the second (`src/controller/hostGame.ts`, `guestGame.ts`, `friendLink.ts`). Same team or rivals: the host moves cats between sides on the teams screen. Every round waits until both phones have the map. If the friend drops out, AI plays their cat until they are back.
 
 ---
 
@@ -147,6 +150,7 @@ See [`tournament/COMPETITION_GUIDE.md`](tournament/COMPETITION_GUIDE.md) for the
 │   ├── maps/               # Additional arena layouts & runtime mechanics (Water Park, Playground, etc.)
 │   ├── render3d/           # Three.js 3D arenas, cat rigs, animations & VFX
 │   ├── input/              # Keyboard, Gamepad profiles, Switch WebHID & PeerJS phone bridge
+│   ├── phoneView/          # Match state streaming & close-up rendering for the phone game view
 │   ├── landing/            # Landing page script, styles & content (trailer ID, cat blurbs)
 │   ├── controller/         # Mobile web controller UI (controller.html)
 │   ├── ui/                 # Menus, tutorial, fighter/team/stage select, HUD, replay & test panels

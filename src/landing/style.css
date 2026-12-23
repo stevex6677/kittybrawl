@@ -109,7 +109,7 @@ h2 span + span { color: var(--gold); }
 .nope { color: var(--gold); text-shadow: none; }
 .pitch .lede { max-width: 27em; margin: 8px 0 16px; text-wrap: balance; }
 .play-note { margin-top: 14px; font-size: 15px; }
-.small-only { display: none; }
+.small-only, .phone-only { display: none; }
 
 .tv {
   width: min(100%, calc((100vh - 400px) * 16 / 9));
@@ -301,6 +301,10 @@ figcaption b { margin-right: 6px; color: var(--gold); }
 @media (max-width: 719px), (max-height: 519px) {
   .wide-only { display: none; }
   .small-only { display: block; }
+}
+@media (pointer: coarse) and (max-width: 719px), (pointer: coarse) and (max-height: 519px) {
+  .small-only { display: none; }
+  .phone-only { display: block; }
 }
 @media (max-width: 600px) {
   .nav { font-size: 15px; }

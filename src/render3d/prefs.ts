@@ -1,7 +1,9 @@
 import type { GameEngine } from '../engine';
+import type { PlayerId } from '../types';
 import { readStorage, writeStorage } from '../storage';
 
-export type QualityPreset = 'low' | 'med' | 'high';
+/** `phone` is only used by the game view on phones, never offered on the big screen. */
+export type QualityPreset = 'low' | 'med' | 'high' | 'phone';
 
 export interface QualitySpec {
   id: QualityPreset;
@@ -10,6 +12,10 @@ export interface QualitySpec {
   maxDpr: number;
   shadows: boolean;
   shadowMapSize: number;
+  /** Glow that skills and revives cast on their surroundings. Its lamps cost time even while they are off. */
+  effectLights: boolean;
+  /** Glass bends what is behind it. */
+  refraction: boolean;
   postFx: boolean;
   msaaSamples: number;
 }
@@ -17,6 +23,18 @@ export interface QualitySpec {
 export const QUALITY_ORDER: QualityPreset[] = ['low', 'med', 'high'];
 
 export const QUALITY_SPECS: Record<QualityPreset, QualitySpec> = {
+  phone: {
+    id: 'phone',
+    label: 'Phone',
+    shells: 6,
+    maxDpr: 1.5,
+    shadows: false,
+    shadowMapSize: 512,
+    effectLights: false,
+    refraction: false,
+    postFx: false,
+    msaaSamples: 0,
+  },
   low: {
     id: 'low',
     label: 'Low',
@@ -24,6 +42,8 @@ export const QUALITY_SPECS: Record<QualityPreset, QualitySpec> = {
     maxDpr: 1.0,
     shadows: false,
     shadowMapSize: 512,
+    effectLights: true,
+    refraction: true,
     postFx: false,
     msaaSamples: 0,
   },
@@ -34,6 +54,8 @@ export const QUALITY_SPECS: Record<QualityPreset, QualitySpec> = {
     maxDpr: 1.5,
     shadows: true,
     shadowMapSize: 1024,
+    effectLights: true,
+    refraction: true,
     postFx: false,
     msaaSamples: 4,
   },
@@ -44,6 +66,8 @@ export const QUALITY_SPECS: Record<QualityPreset, QualitySpec> = {
     maxDpr: 2.0,
     shadows: true,
     shadowMapSize: 2048,
+    effectLights: true,
+    refraction: true,
     postFx: true,
     msaaSamples: 4,
   },
@@ -99,14 +123,23 @@ export interface Render3DStats {
 
 export type SceneState = 'loading' | 'ready' | 'failed';
 
+export interface Renderer3DOptions {
+  /** Keeps the camera close on this player instead of framing the whole arena (phone game view). */
+  followPlayer?: () => PlayerId | null;
+}
+
 export interface IRenderer3D {
   prepareScene(engine: GameEngine): SceneState;
   setVisible(visible: boolean): void;
   setTelemetryVisible(visible: boolean): void;
   setQuality(quality: QualityPreset): void;
   getQuality(): QualityPreset;
+  /** Lowers (or restores) the 3D resolution below the preset's limit. */
+  setMaxPixelRatio(ratio: number): void;
   syncFromEngine(engine: GameEngine): void;
   render(engine: GameEngine): SceneState;
+  /** How much of the current map and cats is loaded while `render` returns 'loading', 0..1. */
+  readonly loadProgress: number;
   getStats(): Render3DStats;
   projectTestPoint(x: number, y: number, z: number): { x: number; y: number } | null;
   dispose(): void;

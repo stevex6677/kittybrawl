@@ -1,5 +1,5 @@
-import { AiManager } from '../ai';
-import { SoundEffects } from '../audio';
+import type { AiManager } from '../ai';
+import type { SoundEffects } from '../audio';
 import { NEUTRAL_FRAME } from '../core/constants';
 import {
   type CoreEvent,
@@ -9,9 +9,9 @@ import {
   WELL_FED_FRAC,
   WELL_FED_SPEED,
 } from '../engine';
-import { InputManager } from '../input/inputManager';
+import type { InputManager } from '../input/inputManager';
 import { BREEDS } from '../render/cat';
-import { Render3DController } from '../render3d/controller';
+import type { Render3DController } from '../render3d/controller';
 import { SKILL_NAMES, skillForBreed } from '../skills';
 import {
   ArenaMap,
@@ -66,10 +66,14 @@ interface Lesson {
 
 export interface TutorialDeps {
   engine: GameEngine;
-  input: InputManager;
+  /** Null on a phone: the only controls are the ones on its screen, named by `touchCap`. */
+  input: InputManager | null;
+  touchCap?: (control: Control) => string;
   audio: SoundEffects;
-  ai: AiManager;
-  render3d: Render3DController;
+  ai: Pick<AiManager, 'setTestRoster'>;
+  render3d: Pick<Render3DController, 'projectToStage'>;
+  /** Where the floor marker and the lesson card go (default: the stage). */
+  hosts?: { mark: HTMLElement; card: HTMLElement };
   /** Every lesson is over; `won` is false when the player skipped the fight. */
   onFinished: (won: boolean) => void;
 }
@@ -137,14 +141,16 @@ export class Tutorial {
 
   constructor(private readonly deps: TutorialDeps) {
     this.card.setAttribute('role', 'status');
-    document.querySelector('.stage-wrap')!.append(this.mark, this.card);
+    const stage = document.querySelector<HTMLElement>('.stage-wrap')!;
+    (deps.hosts?.mark ?? stage).append(this.mark);
+    (deps.hosts?.card ?? stage).append(this.card);
     this.card.addEventListener('click', (e) => {
       const skip = (e.target as HTMLElement).closest<HTMLElement>('.lesson-skip');
       if (!skip) return;
       skip.blur();
       this.skipLesson();
     });
-    window.addEventListener('keydown', this.onKeyDown, true);
+    if (deps.input) window.addEventListener('keydown', this.onKeyDown, true);
   }
 
   isActive(): boolean {
@@ -174,7 +180,7 @@ export class Tutorial {
     engine.setPlayerCount(2);
     engine.setArena('living-room', 'small', true);
     engine.onEvent = (ev) => this.onEvent(ev);
-    input.setActiveSlotCount(2);
+    input?.setActiveSlotCount(2);
     ai.setTestRoster([null, 'easy']);
     this.enterLesson(0);
   }
@@ -198,7 +204,7 @@ export class Tutorial {
       engine.playerCount = this.before.playerCount;
       this.before = null;
     }
-    if (this.devicesBefore) {
+    if (this.devicesBefore && input) {
       const pads = new Set(input.getConnectedGamepads().map((pad) => pad.index));
       this.devicesBefore.forEach(({ device, pinned }, id) => {
         if (device.kind === 'gamepad' && !pads.has(device.gamepadIndex)) return;
@@ -545,6 +551,7 @@ export class Tutorial {
 
   private followActiveDevice(): void {
     const { input } = this.deps;
+    if (!input) return;
     const mine = input.getPlayerDevice(0);
     const pads = input.getConnectedGamepads().filter((pad) => pad.buttonsPressed.length > 0);
     if (!pads.length || pads.some((pad) => mine.kind === 'gamepad' && mine.gamepadIndex === pad.index)) return;
@@ -553,7 +560,7 @@ export class Tutorial {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     const { engine, input } = this.deps;
-    if (!this.active || engine.paused || e.repeat) return;
+    if (!input || !this.active || engine.paused || e.repeat) return;
     if (e.code === 'Tab') {
       e.preventDefault();
       this.skipLesson();
@@ -568,6 +575,7 @@ export class Tutorial {
 
   private useDevice(device: InputDeviceSelection): void {
     const { input } = this.deps;
+    if (!input) return;
     this.devicesBefore ??= input
       .getBindings()
       .map((b) => ({ device: structuredClone(b.device), pinned: Boolean(b.keyboardPinned) }));
@@ -575,7 +583,8 @@ export class Tutorial {
   }
 
   private controlCap(control: Control): string {
-    const { input } = this.deps;
+    const { input, touchCap } = this.deps;
+    if (!input) return touchCap?.(control) ?? control;
     const summary = input.getPlayerDeviceSummary(0);
     if (summary.kind === 'gamepad') {
       if (control === 'move') return '<span class="gp-cap default">Stick</span>';
@@ -612,7 +621,7 @@ export class Tutorial {
       <div class="lesson-head">
         <h2>${lost ? 'So close!' : lesson.title}</h2>
         <span class="lesson-step">${this.index + 1} of ${this.lessons.length}</span>
-        <button type="button" class="lesson-skip" tabindex="-1">Skip <kbd>Tab</kbd></button>
+        <button type="button" class="lesson-skip" tabindex="-1">Skip${this.deps.input ? ' <kbd>Tab</kbd>' : ''}</button>
       </div>
       <p>${lost ? `Shake it off. ${PARTNER_NAME} starts the next round with less health.` : lesson.text()}</p>
       <ul>${goals}</ul>

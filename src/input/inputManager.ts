@@ -328,7 +328,7 @@ export class InputManager {
   public inputBlocked = false;
 
   constructor(opts?: { enablePhoneBridge?: boolean }) {
-    this.phoneBridge = new PhoneControllerBridge(opts?.enablePhoneBridge ?? true);
+    this.phoneBridge = new PhoneControllerBridge({ autoConnect: opts?.enablePhoneBridge });
     this.bundle = loadInputBundle();
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);

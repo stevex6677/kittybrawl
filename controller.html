@@ -16,9 +16,26 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="theme-color" content="#2f1530" />
     <title>Kitty Brawl · Phone Controller</title>
+    <script>
+      // A match on phones only starts with its loading screen, never with the bare controller
+      if (/[?&](solo|duo)=/.test(location.search)) document.documentElement.classList.add('phone-game');
+    </script>
+    <style>
+      html { background: #2f1530; }
+      html:not(.phone-game) .pad-boot { display: none; }
+      .pad-boot { position: absolute; inset: 0; z-index: 60; background: #2f1530; }
+      .pad-boot:not(.on) > * { visibility: hidden; }
+    </style>
   </head>
   <body>
     <div id="pad-app" class="pad-app">
+      <div id="pad-boot" class="pad-boot" role="status">
+        <img src="/ui/logo.webp" alt="Kitty Brawl" />
+        <div class="load-bar"><i></i></div>
+        <div class="pad-boot-meta"><span class="pad-boot-status"></span><span class="pad-boot-pct">0%</span></div>
+        <p class="pad-boot-tip"></p>
+      </div>
+      <div id="view-stage" class="view-stage"></div>
       <header class="pad-topbar">
         <div class="pad-identity">
           <span id="pad-player-badge" class="pad-badge">Connecting</span>
@@ -35,12 +52,16 @@
             <i id="pad-net-dot" class="pad-net-dot"></i>
             <span id="pad-ping">-- ms</span>
           </span>
+          <button id="view-stats" class="view-stats" type="button" aria-label="Game view speed (tap for 30 / 60 fps)"></button>
+          <button id="btn-view" class="pad-mini-btn" type="button">Game view</button>
           <button id="btn-lang" class="pad-mini-btn" type="button">中文</button>
           <button id="btn-full" class="pad-mini-btn" type="button">Full</button>
           <button id="btn-layout" class="pad-mini-btn pad-help-btn" type="button" aria-label="Customize controls">⚙</button>
           <button id="btn-help" class="pad-mini-btn pad-help-btn" type="button" aria-label="Help">?</button>
         </div>
       </header>
+
+      <div id="view-notice" class="view-notice" role="status" hidden></div>
 
       <main class="pad-surface">
         <!-- Switch-style shoulder buttons (ZL / L … R / ZR) and system buttons (− / +) -->
@@ -159,6 +180,7 @@
           <div id="pad-overlay-title" class="pad-overlay-title">Connecting to the game...</div>
           <div id="pad-overlay-sub" class="pad-overlay-sub">Make sure your phone and computer are on the same Wi-Fi</div>
           <div class="pad-overlay-actions">
+            <button id="btn-solo" class="pad-mini-btn pad-solo-btn" type="button">Play solo</button>
             <button id="btn-room" class="pad-mini-btn" type="button" hidden>Enter room code</button>
             <button id="btn-overlay-layout" class="pad-mini-btn" type="button">Layout</button>
             <button id="btn-overlay-help" class="pad-mini-btn" type="button">Help</button>

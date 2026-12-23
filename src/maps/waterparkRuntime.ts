@@ -85,10 +85,10 @@ export interface WaterParkHost {
   readonly darts: DartProjectile[];
   readonly bombs: BombEntity[];
   readonly boxes: BreakableBoxEntity[];
-  readonly waterSplashes: WaterSplashEvent[];
-  readonly foodNoticeEvents: FoodNoticeEvent[];
   readonly simTime: number;
-  readonly sounds: SoundHooks;
+  sound<K extends keyof SoundHooks>(name: K, ...args: Parameters<NonNullable<SoundHooks[K]>>): void;
+  addSplash(splash: WaterSplashEvent): void;
+  addNotice(notice: FoodNoticeEvent): void;
   /** Id for visual/notice events (splashes, food notices); separate from gameplay entities. */
   nextId(): number;
   /** Id for gameplay entities (water-gun darts, fish), shared with the engine's own entities. */
@@ -198,7 +198,7 @@ export class WaterParkRuntime {
         : h.arena.waterpark
           ? getWaterElevation(h.arena, pos, this.whirlpoolState)
           : 0;
-    h.waterSplashes.push({
+    h.addSplash({
       id: h.nextId(),
       pos: { x: pos.x, y: pos.y },
       z: surfZ,
@@ -247,7 +247,7 @@ export class WaterParkRuntime {
         p.vz = 0;
         wp.fallSplashed = true;
         this.spawnWaterSplash(p.pos, 50, 'ko', waterZ);
-        h.sounds.onWaterSplash?.(h.soundAt(p.pos, p), true);
+        h.sound('onWaterSplash', h.soundAt(p.pos, p), true);
         h.spawnBurstParticles(p.pos, '#ffffff', 20, 230, waterZ + 6);
         h.spawnBurstParticles(p.pos, '#5eead4', 18, 195, waterZ + 8);
       }
@@ -411,7 +411,7 @@ export class WaterParkRuntime {
       dart.alive = false;
       if (hitDuck) {
         triggerDuckSquash(hitDuck, dart.powerShot || dart.megaShot ? 1.45 : 0.72);
-        h.sounds.onKayakBump?.(h.soundAt(dart.pos), dart.powerShot || dart.megaShot ? 180 : 110);
+        h.sound('onKayakBump', h.soundAt(dart.pos), dart.powerShot || dart.megaShot ? 180 : 110);
       }
       if (dart.megaShot) {
         h.detonateMegaShot(dart);
@@ -450,7 +450,7 @@ export class WaterParkRuntime {
       applyKayakImpulseAtPoint(k, dart.pos, dirX * impMag, dirY * impMag, torqueScale);
 
       this.spawnWaterSplash(dart.pos, dart.powerShot || dart.megaShot ? 48 : 28, 'jet-hit', k.z);
-      h.sounds.onWaterSplash?.(h.soundAt(dart.pos), Boolean(dart.powerShot || dart.megaShot));
+      h.sound('onWaterSplash', h.soundAt(dart.pos), Boolean(dart.powerShot || dart.megaShot));
       h.spawnBurstParticles(
         dart.pos,
         '#38d9ff',
@@ -560,7 +560,7 @@ export class WaterParkRuntime {
     const h = this.host;
     const bombZ = getWaterElevation(h.arena, bomb.pos, this.whirlpoolState);
     this.spawnWaterSplash(bomb.pos, blastRadius + 24, 'mine', bombZ);
-    h.sounds.onWaterSplash?.(h.soundAt(bomb.pos), true);
+    h.sound('onWaterSplash', h.soundAt(bomb.pos), true);
     // Apply explosive rigid-body push + torque to every kayak in blast range, and damage crew!
     const damagedIds = new Set<number>();
     for (const k of this.kayaks) {
@@ -723,7 +723,7 @@ export class WaterParkRuntime {
       seat === 'driver' ? kayak.angle : normalizeAngle(kayak.angle + kayak.gunRelAngle);
 
     this.spawnWaterSplash(kayak.pos, 32, 'board', kayak.z);
-    h.sounds.onBoatBoard?.(h.soundAt(kayak.pos, p), false);
+    h.sound('onBoatBoard', h.soundAt(kayak.pos, p), false);
     h.spawnBurstParticles(seatPos, '#d8fbff', 10, 140, kayak.z + WATERPARK.kayak.seatZ);
   }
 
@@ -773,7 +773,7 @@ export class WaterParkRuntime {
     p.jumpLandTimer = JUMP_LAND_DURATION;
 
     this.spawnWaterSplash(kayak.pos, 26, 'board', kayak.z);
-    h.sounds.onBoatBoard?.(h.soundAt(landPos, p), true);
+    h.sound('onBoatBoard', h.soundAt(landPos, p), true);
     h.spawnBurstParticles(landPos, '#f5ebe0', 8, 120, dock.surfaceHeight);
     return true;
   }
@@ -819,7 +819,7 @@ export class WaterParkRuntime {
     h.stopHealing(prevGunner);
 
     kayak.pitchVel += wp.seat === 'gunner' ? -1.1 : 1.1;
-    h.sounds.onBoatSwap?.(h.soundAt(kayak.pos, initiator));
+    h.sound('onBoatSwap', h.soundAt(kayak.pos, initiator));
     h.spawnBurstParticles(kayak.pos, '#fff3b0', 10, 150, kayak.z + WATERPARK.kayak.seatZ + 12);
   }
 
@@ -834,7 +834,7 @@ export class WaterParkRuntime {
 
     const r = kCfg.paddleBashRadius;
     this.spawnWaterSplash(kayak.pos, r * 0.65, 'paddle', kayak.z);
-    h.sounds.onPaddleStroke?.(h.soundAt(kayak.pos, p));
+    h.sound('onPaddleStroke', h.soundAt(kayak.pos, p));
     h.spawnBurstParticles(kayak.pos, '#cffafe', 12, 190, kayak.z + 12);
 
     const statScale = h.getEffectiveStatScale(p);
@@ -1048,7 +1048,7 @@ export class WaterParkRuntime {
       h.spawnBurstParticles(muzzle, '#ffd166', 12, 195, originZ);
       h.spawnBurstParticles(muzzle, '#ff6b35', 8, 175, originZ);
     }
-    h.sounds.onDartThrow?.(h.soundAt(muzzle, shooter), usePower || useMega);
+    h.sound('onDartThrow', h.soundAt(muzzle, shooter), usePower || useMega);
   }
 
   /** Returns the aim guide polyline for a seated Water Park Gunner OR Solo Captain charging/aiming! */
@@ -1249,8 +1249,8 @@ export class WaterParkRuntime {
           };
           this.spawnWaterSplash(sternPt, 32, 'paddle', kayak.z);
           h.spawnBurstParticles(sternPt, '#dffbff', 12, 185, kayak.z + 8);
-          h.sounds.onDash?.(h.soundAt(p.pos, p));
-          h.sounds.onPaddleStroke?.(h.soundAt(p.pos, p));
+          h.sound('onDash', h.soundAt(p.pos, p));
+          h.sound('onPaddleStroke', h.soundAt(p.pos, p));
         } else {
           // Tandem Gunner: evasive hydro-jet recoil dash opposite water gun aim!
           const gunAngle = normalizeAngle(kayak.angle + kayak.gunRelAngle);
@@ -1272,7 +1272,7 @@ export class WaterParkRuntime {
             210,
             kayak.z + WATERPARK.kayak.seatZ + 14
           );
-          h.sounds.onDash?.(h.soundAt(muzzle, p));
+          h.sound('onDash', h.soundAt(muzzle, p));
         }
       }
     }
@@ -1393,7 +1393,7 @@ export class WaterParkRuntime {
           kayak.gunCharge = charge;
           if (charge >= 1 && wp.gunReadyAt === null) {
             wp.gunReadyAt = h.simTime;
-            h.sounds.onWaterReady?.(h.soundAt(p.pos, p));
+            h.sound('onWaterReady', h.soundAt(p.pos, p));
           }
         } else {
           wp.gunHoldTime += dt;
@@ -1455,7 +1455,7 @@ export class WaterParkRuntime {
           kayak.gunCharge = charge;
           if (charge >= 1 && wp.gunReadyAt === null) {
             wp.gunReadyAt = h.simTime;
-            h.sounds.onWaterReady?.(h.soundAt(p.pos, p));
+            h.sound('onWaterReady', h.soundAt(p.pos, p));
           }
         } else {
           wp.gunHoldTime += dt;
@@ -1510,7 +1510,7 @@ export class WaterParkRuntime {
         p.hp = p.maxHp;
         if (p.healNoticeCooldown <= 0) {
           p.healNoticeCooldown = 1.25;
-          h.foodNoticeEvents.push({
+          h.addNotice({
             id: h.nextId(),
             playerId: p.id,
             pos: { x: p.pos.x, y: p.pos.y },
@@ -1539,7 +1539,7 @@ export class WaterParkRuntime {
       p.healPhase += dt * 3.2;
       if (p.healSoundTimer <= 0) {
         p.healSoundTimer = 0.28;
-        h.sounds.onHealLick?.(h.soundAt(p.pos, p));
+        h.sound('onHealLick', h.soundAt(p.pos, p));
       }
       if (p.healParticleTimer <= 0) {
         p.healParticleTimer = 0.2;
@@ -1550,10 +1550,10 @@ export class WaterParkRuntime {
         p.healPackTimer = 0;
         p.healPackDuration = 0;
         h.stopHealing(p, true);
-        h.sounds.onHealFinish?.(h.soundAt(p.pos, p));
+        h.sound('onHealFinish', h.soundAt(p.pos, p));
         h.spawnBurstParticles(p.pos, '#34d399', 12, 165, p.z + 18);
         h.spawnBurstParticles(p.pos, '#d1fae5', 8, 125, p.z + 20);
-        h.foodNoticeEvents.push({
+        h.addNotice({
           id: h.nextId(),
           playerId: p.id,
           pos: { x: p.pos.x, y: p.pos.y },
@@ -1566,9 +1566,9 @@ export class WaterParkRuntime {
       } else if (p.hp >= p.maxHp - 0.01) {
         p.hp = p.maxHp;
         h.stopHealing(p, true);
-        h.sounds.onHealFinish?.(h.soundAt(p.pos, p));
+        h.sound('onHealFinish', h.soundAt(p.pos, p));
         h.spawnBurstParticles(p.pos, '#6ee7b7', 10, 155, p.z + 18);
-        h.foodNoticeEvents.push({
+        h.addNotice({
           id: h.nextId(),
           playerId: p.id,
           pos: { x: p.pos.x, y: p.pos.y },
@@ -1721,12 +1721,12 @@ export class WaterParkRuntime {
     if (whCfg && whState) {
       const { warningStarted, reversed } = stepWhirlpoolState(h.arena, whState, dt);
       if (warningStarted) {
-        h.sounds.onWaterReady?.(h.soundAt(whCfg.center));
+        h.sound('onWaterReady', h.soundAt(whCfg.center));
       }
       if (reversed) {
         const cz = getWaterElevation(h.arena, whCfg.center, whState);
         this.spawnWaterSplash(whCfg.center, whCfg.innerRadius * 0.85, 'waterfall', cz);
-        h.sounds.onWaterSplash?.(h.soundAt(whCfg.center), false);
+        h.sound('onWaterSplash', h.soundAt(whCfg.center), false);
       }
       this.driftWhirlpoolItems(dt);
     }
@@ -1819,7 +1819,7 @@ export class WaterParkRuntime {
           k.vortexImmunityTimer = WATERPARK.whirlpool.geyserImmunitySec;
 
           this.spawnWaterSplash(whCfg.center, 118, 'geyser', -whCfg.funnelDepth * 0.4);
-          h.sounds.onWaterSplash?.(h.soundAt(whCfg.center), true);
+          h.sound('onWaterSplash', h.soundAt(whCfg.center), true);
           h.spawnBurstParticles(whCfg.center, '#ffffff', 36, 360, 12);
           h.spawnBurstParticles(whCfg.center, '#67e8f9', 30, 310, 18);
           h.spawnBurstParticles(whCfg.center, '#bae6fd', 22, 260, 26);
@@ -1948,7 +1948,7 @@ export class WaterParkRuntime {
             h.spawnBurstParticles(bladePt, '#dffbff', 5, 85, k.z + 3);
             if (k.paddleSoundCooldown <= 0) {
               k.paddleSoundCooldown = 0.28;
-              h.sounds.onPaddleStroke?.(h.soundAt(bladePt, driver));
+              h.sound('onPaddleStroke', h.soundAt(bladePt, driver));
             }
             k.rollVel += sideSign * 0.42;
           }
@@ -2095,7 +2095,7 @@ export class WaterParkRuntime {
             ? WATERPARK.whirlpool.geyserSplashImpulse
             : WATERPARK.waterfall.splashWaveImpulse;
           this.spawnWaterSplash(k.pos, 96, whCfg ? 'geyser' : 'waterfall', k.z);
-          h.sounds.onWaterSplash?.(h.soundAt(k.pos), true);
+          h.sound('onWaterSplash', h.soundAt(k.pos), true);
           h.spawnBurstParticles(k.pos, '#ffffff', 30, 310, k.z + 14);
           h.spawnBurstParticles(k.pos, '#67e8f9', 26, 260, k.z + 12);
 
@@ -2131,7 +2131,7 @@ export class WaterParkRuntime {
           k.vortexLaunchAngle = this.pickSafeWhirlpoolLaunchAngle(k);
           k.dashTimer = 0;
           this.spawnWaterSplash(k.pos, 58, 'geyser', surfZ);
-          h.sounds.onWaterSplash?.(h.soundAt(k.pos), false);
+          h.sound('onWaterSplash', h.soundAt(k.pos), false);
           h.spawnBurstParticles(k.pos, '#a5f3fc', 18, 220, surfZ + 8);
         } else if (
           pool &&
@@ -2152,7 +2152,7 @@ export class WaterParkRuntime {
             210,
             pool.elevation + 6
           );
-          h.sounds.onWaterSplash?.(h.soundAt(k.pos), false);
+          h.sound('onWaterSplash', h.soundAt(k.pos), false);
         } else {
           k.z += (surfZ - k.z) * Math.min(1, dt * 16);
           if (Math.abs(surfZ - k.z) < 0.25) k.z = surfZ;
@@ -2184,16 +2184,16 @@ export class WaterParkRuntime {
     for (const k of this.kayaks) {
       if (k.vortexCaptureTimer > 0) continue;
       resolveKayakEnvironmentCollisions(h.arena, k, (pos, spd) => {
-        h.sounds.onKayakBump?.(h.soundAt(pos), spd);
+        h.sound('onKayakBump', h.soundAt(pos), spd);
       });
     }
     if (whState && whState.ducks.length > 0) {
       resolveKayakDuckCollisions(this.kayaks, whState.ducks, (pos, spd) => {
-        h.sounds.onKayakBump?.(h.soundAt(pos), spd);
+        h.sound('onKayakBump', h.soundAt(pos), spd);
       });
     }
     resolveKayakKayakCollisions(this.kayaks, (pos, spd) => {
-      h.sounds.onKayakBump?.(h.soundAt(pos), spd);
+      h.sound('onKayakBump', h.soundAt(pos), spd);
     });
 
     for (const k of this.kayaks) {
@@ -2350,7 +2350,7 @@ export class WaterParkRuntime {
           school.timer = 0;
           const sz = getWaterElevation(h.arena, school.pos, this.whirlpoolState);
           this.spawnWaterSplash(school.pos, school.radius, 'fish', sz);
-          h.sounds.onFishSchoolSpawn?.(h.soundAt(school.pos));
+          h.sound('onFishSchoolSpawn', h.soundAt(school.pos));
           h.spawnBurstParticles(school.pos, '#ffd166', 14, 175, sz + 14);
           h.spawnBurstParticles(school.pos, '#a5f3fc', 14, 165, sz + 10);
         }
@@ -2455,7 +2455,7 @@ export class WaterParkRuntime {
           const holder = driverPaw ? driver : gunner;
           if (holder && holder.fullNoticeCooldown <= 0 && holder.healPackRemaining <= 0.01) {
             holder.fullNoticeCooldown = 1.25;
-            h.foodNoticeEvents.push({
+            h.addNotice({
               id: h.nextId(),
               playerId: holder.id,
               pos: { x: holder.pos.x, y: holder.pos.y },
@@ -2513,7 +2513,7 @@ export class WaterParkRuntime {
           }
           if (c.eatLickSoundTimer <= 0) {
             c.eatLickSoundTimer = 0.26;
-            h.sounds.onFishEat?.(h.soundAt(srcPos, c));
+            h.sound('onFishEat', h.soundAt(srcPos, c));
           }
           if (c.eatLickParticleTimer <= 0) {
             c.eatLickParticleTimer = 0.2;
@@ -2525,10 +2525,10 @@ export class WaterParkRuntime {
         if (available - consumed <= 0.01) {
           onFinished();
           const lead = crew[0];
-          h.sounds.onTreatFinish?.(h.soundAt(srcPos, lead));
+          h.sound('onTreatFinish', h.soundAt(srcPos, lead));
           h.spawnBurstParticles(srcPos, '#ffe66d', 12, 165, srcZ + 10);
           h.spawnBurstParticles(srcPos, '#67e8f9', 8, 130, srcZ + 8);
-          h.foodNoticeEvents.push({
+          h.addNotice({
             id: h.nextId(),
             playerId: lead.id,
             pos: { x: srcPos.x, y: srcPos.y },

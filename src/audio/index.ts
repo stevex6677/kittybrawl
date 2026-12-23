@@ -440,6 +440,13 @@ export class SoundEffects implements SoundHooks {
     }
   }
 
+  /** The phone is locked or another app is in front: let go of its sound output until the page is back. */
+  sleep(asleep: boolean): void {
+    if (!this.ctx) return;
+    if (asleep) void this.ctx.suspend().catch(() => {});
+    else this.unlock();
+  }
+
   /** True once Web Audio is actually running (not blocked or suspended by autoplay policy). */
   isUnlocked(): boolean {
     return Boolean(this.ctx && this.ctx.state === 'running');

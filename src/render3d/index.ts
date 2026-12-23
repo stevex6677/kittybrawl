@@ -6,7 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ARENA_HEIGHT, ARENA_WIDTH } from '../arena';
 import { GameEngine, RoundIntroState } from '../engine';
-import { ArenaMap } from '../types';
+import { ArenaMap, PlayerState } from '../types';
 import { createArenaScene3D } from './arenas3d';
 import { CameraDramaticFocus, ObliqueOrthoCameraRig } from './camera';
 import { createSharedCatGeometries, PlushCat3D, SharedCatGeometries } from './cat3d';
@@ -27,7 +27,9 @@ import { Overlay2DHud } from './overlay2d';
 import {
   IRenderer3D,
   QUALITY_SPECS,
+  QualitySpec,
   QualityPreset,
+  Renderer3DOptions,
   Render3DStats,
   SceneState,
 } from './prefs';
@@ -41,6 +43,23 @@ declare global {
     __kittyBrawl3dStats?: Render3DStats;
   }
 }
+
+/** Phone game view: camera distance (world units) and how much the world-anchored HUD is enlarged. */
+const FOLLOW_DIST = 1300;
+const FOLLOW_HUD_SCALE = 1.7;
+/** Look a little ahead of the cat, in seconds of its current speed. */
+const FOLLOW_LEAD_SEC = 0.22;
+
+/** Files the 3D code asked for and got so far, counted by three.js over all its loaders. */
+const files = { got: 0, wanted: 0 };
+THREE.DefaultLoadingManager.onStart = THREE.DefaultLoadingManager.onProgress = (_url, got, wanted) => {
+  files.got = got;
+  files.wanted = wanted;
+};
+
+type Program = NonNullable<THREE.WebGLRenderer['info']['programs']>[number];
+/** Asks the graphics driver without waiting for it. three.js has the method, its types do not. */
+const isReady = (program: Program): boolean => (program as unknown as { isReady(): boolean }).isReady();
 
 export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly container: HTMLElement;
@@ -76,12 +95,19 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private bloomPass: UnrealBloomPass | null = null;
   private msaaTarget: THREE.WebGLRenderTarget | null = null;
 
+  private readonly options: Renderer3DOptions;
+  private maxPixelRatio = Infinity;
   private quality: QualityPreset;
   private visible = false;
   private cachedCssW = 0;
   private cachedCssH = 0;
   private readonly resizeObserver: ResizeObserver | null = null;
   private needsShaderPrewarm = true;
+  /** The shaders `compileInBackground` is waiting for. */
+  private compiling: Program[] | null = null;
+  /** `files` at the last complete frame, and the furthest `loadProgress` has been since. */
+  private readonly filesBefore = { ...files };
+  private loadShare = 0;
   private lastW = 0;
   private lastH = 0;
   private lastDpr = 0;
@@ -98,13 +124,15 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   constructor(
     container: HTMLElement,
     initialEngine: GameEngine,
-    initialQuality: QualityPreset
+    initialQuality: QualityPreset,
+    options: Renderer3DOptions = {}
   ) {
     this.container = container;
     this.quality = initialQuality;
-    const initRect = container.getBoundingClientRect();
-    this.cachedCssW = Math.floor(initRect.width);
-    this.cachedCssH = Math.floor(initRect.height);
+    this.options = options;
+    // Layout size, not getBoundingClientRect: the phone page is rotated by CSS when held upright
+    this.cachedCssW = container.clientWidth;
+    this.cachedCssH = container.clientHeight;
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
@@ -146,6 +174,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.scene.environmentIntensity = 0.45;
 
     this.cameraRig = new ObliqueOrthoCameraRig();
+    if (options.followPlayer) this.cameraRig.overscan = { x: 200, z: 170 };
 
     this.ambientMotes = new GpuAmbientMotes3D(72);
     this.scene.add(this.ambientMotes.points);
@@ -223,13 +252,16 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     this.scene.remove(this.activeArenaScene.root);
     this.activeArenaScene.dispose();
+    if (this.quality === 'phone') this.dropShaders();
 
     this.activeArenaScene = createArenaScene3D(arena);
     this.scene.add(this.activeArenaScene.root);
     this.applyArenaEnvironment(this.activeArenaScene);
+    this.compiling = null;
 
     const spec = QUALITY_SPECS[this.quality];
     this.activeArenaScene.setShadows(spec.shadows, spec.shadowMapSize);
+    this.simplifyGlass(spec);
     this.needsShaderPrewarm = true;
 
     for (const cat of this.cats) {
@@ -273,6 +305,10 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     return this.quality;
   }
 
+  public setMaxPixelRatio(ratio: number): void {
+    this.maxPixelRatio = ratio;
+  }
+
   public setQuality(quality: QualityPreset): void {
     if (this.quality === quality) return;
     this.quality = quality;
@@ -284,12 +320,18 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     this.renderer.shadowMap.enabled = spec.shadows;
     this.activeArenaScene.setShadows(spec.shadows, spec.shadowMapSize);
+    this.simplifyGlass(spec);
 
     const useAlphaToCov = spec.msaaSamples > 0;
     for (const cat of this.cats) {
       cat.setShellCount(spec.shells, useAlphaToCov);
     }
     this.shadowClones.setShellCount(spec.shells, useAlphaToCov);
+    for (const { root } of [this.spaceHeaters, this.reviveAuras]) {
+      root.traverse((o) => {
+        if (o instanceof THREE.Light) o.visible = spec.effectLights;
+      });
+    }
 
     // Force resize & composer rebuild on next render frame
     this.lastW = 0;
@@ -299,7 +341,31 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     if (!spec.postFx) {
       this.disposeComposer();
     }
+    this.compiling = null;
     this.needsShaderPrewarm = true;
+  }
+
+  /**
+   * Every map has its own lamps, so the cats and effects need new shaders for each. three.js keeps the
+   * old ones as well: 500 after ten maps, too much for a phone's memory.
+   */
+  private dropShaders(): void {
+    this.scene.traverse((o) => {
+      for (const material of [(o as THREE.Mesh).material].flat()) material?.dispose();
+    });
+  }
+
+  /** One piece of refracting glass makes three.js draw the whole room twice, with its own set of shaders. */
+  private simplifyGlass(spec: QualitySpec): void {
+    if (spec.refraction) return;
+    this.activeArenaScene.root.traverse((o) => {
+      const { material } = o as THREE.Mesh;
+      if (material instanceof THREE.MeshPhysicalMaterial && material.transmission > 0) {
+        material.transmission = 0;
+        material.transparent = true;
+        material.opacity = Math.min(material.opacity, 0.35);
+      }
+    });
   }
 
   private disposeComposer(): void {
@@ -322,13 +388,12 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private ensureSizeAndPostFx(): { cw: number; ch: number; dpr: number } {
     const spec = QUALITY_SPECS[this.quality];
     if (this.cachedCssW <= 0 || this.cachedCssH <= 0) {
-      const rect = this.container.getBoundingClientRect();
-      this.cachedCssW = Math.floor(rect.width);
-      this.cachedCssH = Math.floor(rect.height);
+      this.cachedCssW = this.container.clientWidth;
+      this.cachedCssH = this.container.clientHeight;
     }
     const cssW = Math.max(320, this.cachedCssW);
     const cssH = Math.max(200, this.cachedCssH);
-    const dpr = Math.min(window.devicePixelRatio || 1, spec.maxDpr);
+    const dpr = Math.min(window.devicePixelRatio || 1, spec.maxDpr, this.maxPixelRatio);
 
     const pixelW = Math.max(320, Math.floor(cssW * dpr));
     const pixelH = Math.max(200, Math.floor(cssH * dpr));
@@ -433,14 +498,20 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     if (clones.allocated) this.needsShaderPrewarm = true;
     if (clones.state === 'failed') return 'failed';
     if (clones.state === 'loading' && state === 'ready') state = 'loading';
-    if (state === 'loading') this.needsShaderPrewarm = true;
+    if (state === 'loading') {
+      this.compiling = null;
+      this.needsShaderPrewarm = true;
+    }
     return state;
   }
 
   public render(engine: GameEngine): SceneState {
     if (!this.visible) return 'loading';
     const state = this.prepareScene(engine);
-    if (state !== 'ready') return state;
+    if (state !== 'ready') {
+      this.updateLoadShare();
+      return state;
+    }
 
     // Bind the completed environment before shader warmup and the first draw.
     const environment = this.activeArenaScene.environment ?? this.envTex;
@@ -484,7 +555,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.overlay.updateEventsAndTimers(engine, simDt, dt);
 
     // Keep camera smoothing alive during dramatic finish hitstop so the close-up snap begins right on impact
-    const dramaticFocus = this.computeDramaticFocus(engine);
+    const followed = this.followedPlayer(engine);
+    const dramaticFocus = followed ? this.followFocus(followed) : this.computeDramaticFocus(engine);
     const camDt = engine.hitstopTimer > 0 && !dramaticFocus ? 0 : dt;
     // Camera shake disabled globally for steady, jitter-free viewing
     const shakeWorldX = 0;
@@ -505,6 +577,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
       activeCloneStates,
       dramaticFocus
     );
+
+    if (followed) view.s *= FOLLOW_HUD_SCALE;
 
     // Update active 3D arena props, zero-CPU GPU ambient motes, Plush Cats, and 3D Props/VFX!
     OcclusionFader.setCameraPosition(this.cameraRig.camera.position);
@@ -554,6 +628,10 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     // Pre-compile all scene shaders (including hidden OcclusionFader overlays, prop pools, and
     // skill VFX) into the exact active render target so first activation never hitches mid-match.
     if (this.needsShaderPrewarm) {
+      if (!this.compileInBackground()) {
+        this.updateLoadShare();
+        return 'loading';
+      }
       this.needsShaderPrewarm = false;
       this.prewarmAllShaders();
     }
@@ -581,7 +659,31 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     );
 
     window.__kittyBrawl3dStats = this.getStats();
+    this.loadShare = 0;
+    Object.assign(this.filesBefore, files);
     return 'ready';
+  }
+
+  /** The cat a phone should watch: its own, or a standing teammate / rival while its own is out. */
+  private followedPlayer(engine: GameEngine): PlayerState | null {
+    const id = this.options.followPlayer?.() ?? null;
+    // Everyone sees the same finishing close-up when the match is decided
+    if (id === null || engine.dramaticFinish?.isMatchWin) return null;
+    const own = engine.players[id];
+    if (!own || own.hp > 0 || own.revivedById !== null || engine.winnerId !== null) return own ?? null;
+    const standing = engine.players.filter((p) => p.hp > 0);
+    return standing.find((p) => own.team !== null && p.team === own.team) ?? standing[0] ?? own;
+  }
+
+  private followFocus(p: PlayerState): CameraDramaticFocus {
+    return {
+      x: p.pos.x + THREE.MathUtils.clamp(p.vel.x * FOLLOW_LEAD_SEC, -80, 80),
+      // Aim a bit south of the cat: it then stands above the thumbs instead of dead center
+      z: p.pos.y + 20 + THREE.MathUtils.clamp(p.vel.y * FOLLOW_LEAD_SEC, -60, 60),
+      zoomFrac: 1,
+      dist: FOLLOW_DIST,
+      smoothBoost: 1.6,
+    };
   }
 
   private computeDramaticFocus(engine: GameEngine): CameraDramaticFocus | null {
@@ -755,9 +857,46 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     y: number,
     z: number
   ): { x: number; y: number } | null {
-    const rect = this.container.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    return this.cameraRig.projectWorldToScreen(x, z, y, rect.width, rect.height);
+    const { clientWidth, clientHeight } = this.container;
+    if (clientWidth <= 0 || clientHeight <= 0) return null;
+    return this.cameraRig.projectWorldToScreen(x, z, y, clientWidth, clientHeight);
+  }
+
+  public get loadProgress(): number {
+    return this.loadShare;
+  }
+
+  /** Files first, then shaders. Files are found while others load, so the share can drop; the bar never does. */
+  private updateLoadShare(): void {
+    const wanted = files.wanted - this.filesBefore.wanted;
+    const got = wanted > 0 ? (files.got - this.filesBefore.got) / wanted : 0;
+    const { compiling } = this;
+    const share = compiling
+      ? 0.6 + 0.35 * (1 - compiling.filter((p) => !isReady(p)).length / Math.max(1, compiling.length))
+      : 0.6 * got;
+    this.loadShare = Math.max(this.loadShare, share);
+  }
+
+  /**
+   * Compiles every shader without blocking the page, or the loading screen would freeze for seconds.
+   * Returns true once they are all done.
+   */
+  private compileInBackground(): boolean {
+    if (!this.compiling) {
+      const prevTarget = this.renderer.getRenderTarget();
+      // A shader depends on where it draws to
+      if (this.usesPostFx) this.renderer.setRenderTarget(this.msaaTarget);
+      this.renderer.compile(this.scene, this.cameraRig.camera);
+      this.renderer.setRenderTarget(prevTarget);
+      this.compiling = (this.renderer.info.programs ?? []).filter((p) => !isReady(p));
+    }
+    if (!this.compiling.every(isReady)) return false;
+    this.compiling = null;
+    return true;
+  }
+
+  private get usesPostFx(): boolean {
+    return !!this.composer && !!this.msaaTarget && QUALITY_SPECS[this.quality].postFx;
   }
 
   /**
@@ -808,9 +947,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 
     const prevTarget = this.renderer.getRenderTarget();
     try {
-      if (this.composer && QUALITY_SPECS[this.quality].postFx && this.msaaTarget) {
-        this.renderer.setRenderTarget(this.msaaTarget);
-      }
+      if (this.usesPostFx) this.renderer.setRenderTarget(this.msaaTarget);
       this.renderer.render(this.scene, this.cameraRig.camera);
     } finally {
       this.renderer.setRenderTarget(prevTarget);
@@ -854,7 +991,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
 export function createPlushRenderer3D(
   container: HTMLElement,
   initialEngine: GameEngine,
-  initialQuality: QualityPreset
+  initialQuality: QualityPreset,
+  options?: Renderer3DOptions
 ): IRenderer3D {
-  return new PlushArenaRenderer3D(container, initialEngine, initialQuality);
+  return new PlushArenaRenderer3D(container, initialEngine, initialQuality, options);
 }

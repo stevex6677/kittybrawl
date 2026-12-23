@@ -1,3 +1,5 @@
+@import '../ui/mapCover.css';
+
 :root {
   --pc: #ffd166;
   --bg-top: #653f67;
@@ -331,6 +333,32 @@ body {
   height: 0;
 }
 
+/* Playing on the phone itself: a tight diamond of equal buttons */
+.pad-app.phone-keys .pad-btn {
+  --w: calc(72px * var(--btn-scale));
+}
+
+.pad-app.phone-keys .btn-label {
+  max-width: 90%;
+  line-height: 1.05;
+  text-align: center;
+  white-space: normal;
+  word-break: keep-all;
+}
+
+/* The finger gets a bigger target than the eye sees */
+.pad-app.phone-keys .pad-btn::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+}
+
+.pad-app.phone-keys .pad-shoulders,
+.pad-app.phone-keys .pad-sys.minus {
+  display: none;
+}
+
 .pad-btn {
   position: absolute;
   appearance: none;
@@ -451,6 +479,16 @@ body {
   padding: 20px;
 }
 
+/* Solo play has no link to show, and its cat picker loads a moment after the page */
+.pad-app.solo .pad-net,
+.pad-app.solo #btn-view {
+  display: none;
+}
+
+.pad-app.solo:not(.solo-ready) .pad-surface {
+  visibility: hidden;
+}
+
 .pad-overlay[hidden] {
   display: none;
 }
@@ -483,9 +521,19 @@ body {
  * ------------------------------------------------------------------------- */
 .pad-overlay-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
   margin-top: 14px;
+}
+
+.pad-overlay-actions .pad-mini-btn {
+  white-space: nowrap;
+}
+
+.pad-solo-btn {
+  background: linear-gradient(#ffd166, #ff9d3c);
+  color: #2f1530;
 }
 
 .pad-overlay-actions [hidden] {
@@ -786,11 +834,10 @@ body {
 .pad-app.layout-editing.editing-buttons .btn-diamond::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 0;
-  width: calc(2 * (var(--btn-dist) + 46px * var(--btn-scale)) + 10px);
-  height: calc(2 * (var(--btn-dist) + 46px * var(--btn-scale)) + 10px);
-  transform: translate(-50%, -50%);
+  left: calc(-1 * var(--room-before));
+  top: calc(-1 * var(--room-before));
+  width: calc(var(--room-before) + var(--room-after));
+  height: calc(var(--room-before) + var(--room-after));
   border: 2px dashed color-mix(in srgb, var(--pc) 70%, white);
   border-radius: 32px;
   background: rgba(255, 255, 255, 0.04);
@@ -920,4 +967,244 @@ body {
   cursor: pointer;
   touch-action: none;
   transition: transform 60ms ease;
+}
+
+/* ---------------------------------------------------------------------------
+ * Game view: the match fills the screen and the controls float on top of it
+ * ------------------------------------------------------------------------- */
+.view-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.view-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.view-stage .r3d-overlay-canvas {
+  z-index: 3;
+}
+
+.pad-app.game-view .view-stage {
+  visibility: visible;
+}
+
+/* Blurring a moving 3D picture is expensive on phones */
+.pad-app.game-view .pad-topbar {
+  padding-block: 4px;
+  background: linear-gradient(rgba(30, 16, 31, 0.72), rgba(30, 16, 31, 0));
+  border-bottom: none;
+  backdrop-filter: none;
+}
+
+.pad-app.game-view::before,
+.pad-app.game-view .zone-caption {
+  display: none;
+}
+
+/* Buttons are see-through over the picture, and turn solid when they matter */
+.pad-app.game-view .pad-btn {
+  box-shadow: none;
+}
+
+.pad-app.game-view .pad-btn:not(.pressed):not(.skill-ready) {
+  background: rgba(var(--idle), 0.3);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.pad-app.game-view .pad-btn-x { --idle: 59, 130, 246; }
+.pad-app.game-view .pad-btn-b { --idle: 34, 197, 94; }
+.pad-app.game-view .pad-btn-y { --idle: 147, 79, 247; }
+.pad-app.game-view .pad-btn-a { --idle: 240, 50, 84; }
+
+/* Pause moves out of the picture's middle */
+.pad-app.game-view .pad-system {
+  left: 14px;
+  right: auto;
+  transform: none;
+  opacity: 0.7;
+}
+
+.pad-app.game-view .stick-base {
+  opacity: 0.35;
+}
+
+.pad-app.game-view .stick-base.active {
+  opacity: 0.7;
+}
+
+/* Fade the controls, never the picture: the player still watches teammates while out */
+.pad-app.game-view.eliminated .pad-surface {
+  filter: none;
+}
+
+.view-stats {
+  display: none;
+  appearance: none;
+  border: none;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.4);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pad-app.game-view .view-stats:not(:empty) {
+  display: block;
+}
+
+.pad-app.view-loading #btn-view {
+  animation: viewLoading 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes viewLoading {
+  to {
+    background: var(--pc);
+    color: #1e101f;
+  }
+}
+
+.view-notice {
+  position: absolute;
+  z-index: 25;
+  top: calc(52px + var(--safe-top));
+  left: 50%;
+  max-width: min(420px, 80%);
+  padding: 8px 14px;
+  border-radius: 12px;
+  transform: translateX(-50%);
+  background: rgba(56, 32, 57, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.view-notice[hidden] {
+  display: none;
+}
+
+/* Arrow at the screen edge pointing at a cat outside the close-up */
+.view-arrow {
+  position: absolute;
+  z-index: 4;
+  top: calc(var(--size) / -2);
+  left: calc(var(--size) / -2);
+  width: var(--size);
+  height: var(--size);
+}
+
+.view-arrow[hidden] {
+  display: none;
+}
+
+/* The cat's head, cut out of its sitting picture */
+.view-arrow b {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid var(--arrow);
+  background: #f6e7d2 50% 4% / 300% no-repeat;
+  box-shadow: 0 0 0 1.5px rgba(30, 16, 31, 0.75);
+}
+
+.view-arrow.down {
+  opacity: 0.6;
+}
+
+.view-arrow.down b {
+  filter: grayscale(1);
+}
+
+.view-arrow i {
+  position: absolute;
+  inset: 0;
+}
+
+.view-arrow i::after {
+  content: '';
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  margin: -7px 0 0 1px;
+  border: 7px solid transparent;
+  border-right: none;
+  border-left: 9px solid var(--arrow);
+}
+
+/* Loading -------------------------------------------------------------------- */
+.pad-boot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #fff4de;
+  font-weight: 800;
+}
+
+.pad-boot.on {
+  background: #5f3b60 url('/ui/cat-wall.webp') center / cover;
+}
+
+.pad-boot.done {
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.pad-boot img {
+  height: 40%;
+  animation: pad-boot-bob 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes pad-boot-bob {
+  from { transform: rotate(-2deg); }
+  to { transform: translateY(-6px) rotate(2deg); }
+}
+
+.pad-boot .load-bar,
+.pad-boot-meta {
+  width: min(380px, 64%);
+}
+
+.pad-boot-meta {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -6px;
+  font-size: 14px;
+  text-shadow: 0 1px 3px rgba(32, 13, 32, 0.8);
+}
+
+.pad-boot-tip {
+  max-width: min(560px, 80%);
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 4px;
+  background: #fbf0d6;
+  color: #33231a;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.pad-boot-tip:empty {
+  display: none;
+}
+
+.pad-boot-tip b {
+  color: #a33d07;
+}
+
+.pad-app:has(.view-stage > .map-cover) .pad-surface {
+  visibility: hidden;
 }

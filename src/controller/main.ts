@@ -21,6 +21,10 @@ import {
   PhoneFeedbackPayload,
   hostPeerIdForRoom,
 } from '../input/phoneProtocol';
+import { GameViewLink, type GameViewLinkOptions } from './gameView';
+import { DUO_PARAM, type DuoRoom } from '../phoneView/duoProtocol';
+import type { GuestGame } from './guestGame';
+import type { PadPage, PhoneGame } from './phoneGame';
 
 const CLIENT_ID_KEY = 'kitty_brawl_phone_client_id_v1';
 
@@ -70,18 +74,41 @@ const btnJumpEl = document.getElementById('btn-jump') as HTMLButtonElement;
 const btnJumpLabelEl = document.getElementById('btn-jump-label') as HTMLElement;
 
 initI18n();
+/** `?solo=1`: the match runs on this phone against AI, so nothing is paired. */
+const SOLO = new URLSearchParams(window.location.search).has('solo');
+/** `?duo=1&room=…`: joins a match that runs on a friend's phone. */
+const JOIN = !SOLO && new URLSearchParams(window.location.search).has(DUO_PARAM);
+/** Set in both cases: the game's own screens around the touch controls. */
+let game: PhoneGame | null = null;
+let guest: GuestGame | null = null;
+appEl.classList.toggle('solo', SOLO || JOIN);
+if (SOLO || JOIN) {
+  // The loading screen shows as a whole too, once its two pictures are here
+  const boot = document.getElementById('pad-boot')!;
+  const wall = new Image();
+  wall.src = '/ui/cat-wall.webp';
+  void Promise.allSettled([wall.decode(), boot.querySelector('img')!.decode()]).then(() => boot.classList.add('on'));
+}
+/** The game's own screens are tapped, so there the buttons never mean OK or Back. */
+const ACTION_LABELS =
+  SOLO || JOIN
+    ? ({ melee: 'pad.swipe', dash: 'ctrl.act.dash', dart: 'pad.spring' } as const)
+    : ({ melee: 'pad.swipeOk', dash: 'pad.dashBack', dart: 'pad.springAim' } as const);
 let lastFeedback: PhoneFeedbackPayload | null = null;
 let hasReceivedWelcome = false;
 
 function syncPadLocale(): void {
-  document.title = t('app.controllerTitle');
+  document.title = t(SOLO || JOIN ? 'app.title' : 'app.controllerTitle');
   btnLangEl.textContent = isZh() ? 'EN' : '中文';
   btnLangEl.setAttribute('aria-label', isZh() ? 'Switch to English' : '切换为中文');
   const caption = document.querySelector('.zone-caption');
   if (caption) caption.textContent = t('pad.dragToMove');
-  dashLabel.textContent = t('pad.dashBack');
+  dashLabel.textContent = t(ACTION_LABELS.dash);
   if (!lastFeedback) {
-    if (!hasReceivedWelcome) {
+    if (SOLO || JOIN) {
+      badgeEl.textContent = SOLO ? 'P1' : 'P2';
+      catNameEl.textContent = t(SOLO ? 'pad.playSolo' : 'duo.invite');
+    } else if (!hasReceivedWelcome) {
       badgeEl.textContent = t('pad.connecting');
       catNameEl.textContent = t('pad.defaultTitle');
     } else {
@@ -89,8 +116,8 @@ function syncPadLocale(): void {
       catNameEl.textContent = t('pad.connectedJoin');
     }
     btnJumpLabelEl.textContent = t('pad.jump');
-    rangedLabel.textContent = t('pad.springAim');
-    pawLabel.textContent = t('pad.swipeOk');
+    rangedLabel.textContent = t(ACTION_LABELS.dart);
+    pawLabel.textContent = t(ACTION_LABELS.melee);
   } else {
     applyFeedback(lastFeedback);
   }
@@ -108,12 +135,15 @@ function syncPadLocale(): void {
   setText('#layout-pane-stick .pad-layout-row span', 'pad.travel');
   setText('#layout-reset', 'common.reset');
   setText('#layout-done', 'common.done');
+  setText('#btn-solo', 'pad.playSolo');
   setText('#btn-room', 'pad.enterRoom');
   setText('#btn-overlay-layout', 'pad.layout');
   setText('#btn-overlay-help', 'pad.help');
   setText('#pad-help-title', 'pad.helpTitle');
   setText('#btn-help-done', 'pad.helpGotIt');
-  if (!overlayEl.hidden && !kicked) {
+  if (!overlayEl.hidden && JOIN) {
+    setOverlay(true, overlayTitleEl.textContent ?? '', overlaySubEl.textContent ?? '');
+  } else if (!overlayEl.hidden && !kicked) {
     overlayTitleEl.textContent = t('pad.overlayConnecting');
     overlaySubEl.textContent = t('pad.overlayWifi');
   }
@@ -206,7 +236,7 @@ const urlRoom = normalizeRoom(new URLSearchParams(window.location.search).get(PH
 const savedRoom = normalizeRoom(storageGet(LAST_ROOM_KEY));
 // A Home Screen app always relaunches its original URL, so a room typed in later
 // (saved locally) must win there; in the browser the freshly scanned QR URL wins.
-let roomId = IS_STANDALONE ? savedRoom || urlRoom : urlRoom || savedRoom;
+let roomId = JOIN ? urlRoom : IS_STANDALONE ? savedRoom || urlRoom : urlRoom || savedRoom;
 
 const clientId = getOrCreateClientId();
 let peer: Peer | null = null;
@@ -218,6 +248,20 @@ let lastHostMessageAt = 0;
 let kicked = false;
 let seq = 0;
 let assignedSlot = 0;
+
+let gameView: GameViewLink | null = null;
+const createGameView = (always?: GameViewLinkOptions['always']) => new GameViewLink({
+  app: appEl,
+  stage: document.getElementById('view-stage') as HTMLElement,
+  button: document.getElementById('btn-view') as HTMLButtonElement,
+  stats: document.getElementById('view-stats') as HTMLButtonElement,
+  notice: document.getElementById('view-notice') as HTMLElement,
+  getPlayerId: () => (guest ? guest.ownId() : (lastFeedback?.playerId ?? null)),
+  onToggle: (shown) => setLayoutKind(shown || JOIN ? 'phone' : 'pad'),
+  clientId,
+  always,
+});
+if (!SOLO && !JOIN) gameView = createGameView();
 
 // Live controller state
 let stickX = 0;
@@ -246,7 +290,10 @@ async function requestWakeLock(): Promise<void> {
 
 function setOverlay(visible: boolean, title = '', sub = ''): void {
   overlayEl.hidden = !visible;
-  if (visible) {
+  if (visible && JOIN && !kicked) {
+    overlayTitleEl.textContent = t(roomId ? 'duo.connecting' : 'duo.noRoom');
+    overlaySubEl.textContent = t(roomId ? 'duo.connectingHint' : 'duo.enterCode');
+  } else if (visible) {
     overlayTitleEl.textContent = title;
     overlaySubEl.textContent = sub;
   }
@@ -268,6 +315,7 @@ function sendToHost(payload: unknown): boolean {
 }
 
 function sendState(force = false): void {
+  game?.setPad(stickX, stickY, buttonMask);
   if (!conn || !conn.open) return;
   const now = performance.now();
   const buttonsChanged = buttonMask !== lastSentButtons;
@@ -364,8 +412,8 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
         ? fb.snowballs === 0 && fb.snowPack
           ? t('pad.holdPack')
           : `${t('pad.snow')} · ${fb.snowballs}`
-        : t('pad.springAim');
-    pawLabel.textContent = t('pad.swipeOk');
+        : t(ACTION_LABELS.dart);
+    pawLabel.textContent = t(ACTION_LABELS.melee);
     btnJumpEl.classList.toggle('skill-ready', Boolean(fb.skillReady && fb.alive));
     btnJumpLabelEl.textContent = fb.skillReady ? t('pad.holdSkill') : t('pad.jump');
   }
@@ -375,6 +423,21 @@ function handleHostMessage(msg: Record<string, unknown>): void {
   lastHostMessageAt = performance.now();
 
   if (msg.type === 'welcome') {
+    // The code of a friend's phone was typed into the plain controller, or a computer's into a phone match
+    if (Boolean(msg.duo) !== JOIN) {
+      const url = new URL(window.location.href);
+      url.searchParams.set(PHONE_ROOM_PARAM, roomId);
+      if (msg.duo) url.searchParams.set(DUO_PARAM, '1');
+      else url.searchParams.delete(DUO_PARAM);
+      window.location.replace(url);
+      return;
+    }
+    if (JOIN) {
+      setOverlay(false);
+      if (peer) gameView?.attach(peer, hostPeerIdForRoom(roomId));
+      guest?.onJoined();
+      return;
+    }
     hasReceivedWelcome = true;
     storageSet(LAST_ROOM_KEY, roomId);
     assignedSlot = typeof msg.slot === 'number' ? msg.slot : 0;
@@ -383,6 +446,13 @@ function handleHostMessage(msg: Record<string, unknown>): void {
     catNameEl.textContent = t('pad.connectedJoin');
     vibrate(25);
     sendState(true);
+    if (peer) gameView?.attach(peer, hostPeerIdForRoom(roomId));
+    return;
+  }
+
+  if (msg.type === 'room') {
+    setOverlay(false);
+    guest?.onRoom(msg as unknown as DuoRoom);
     return;
   }
 
@@ -407,7 +477,8 @@ function handleHostMessage(msg: Record<string, unknown>): void {
   if (msg.type === 'kick') {
     kicked = true;
     setNetState('err', t('common.offline'));
-    setOverlay(true, t('pad.kickedTitle'), t('pad.kickedSub'));
+    if (JOIN) setOverlay(true, t('duo.ended'), t('duo.endedHint'));
+    else setOverlay(true, t('pad.kickedTitle'), t('pad.kickedSub'));
     return;
   }
 
@@ -425,6 +496,7 @@ function clearConnectTimeout(): void {
 
 function dropConnection(): void {
   clearConnectTimeout();
+  gameView?.detach();
   const old = conn;
   conn = null;
   if (old) {
@@ -503,6 +575,7 @@ function connect(): void {
     if (conn !== c) return;
     conn = null;
     clearConnectTimeout();
+    gameView?.detach();
     if (kicked) return;
     setNetState('err', 'Reconnecting');
     setOverlay(true, 'Connection lost, reconnecting...', 'The game page may have been closed or reloaded');
@@ -762,12 +835,28 @@ bindButton(btnMenuEl, 'menu');
 // ---------------------------------------------------------------------------
 // Controls layout: buttons (spacing / size / position) & stick (travel / position)
 // ---------------------------------------------------------------------------
-const LAYOUT_KEY = 'kitty_brawl_pad_layout_v1';
-const DEFAULT_DIST_PX = 86;
-const MIN_DIST_PX = 58;
-const MAX_DIST_PX = 130;
-/** Radius of the biggest button (A) at scale 1 — used for overlap + edge clamping. */
-const MAX_BTN_RADIUS_PX = 46;
+/**
+ * Both are a controller's diamond. `pad` is wide, for eyes on the big screen; `phone` is for playing on
+ * the phone itself: tight and in the bottom right corner, so the thumb rolls from button to button.
+ * Each is saved on its own.
+ */
+type LayoutKind = 'pad' | 'phone';
+const LAYOUT_KEYS: Record<LayoutKind, string> = {
+  pad: 'kitty_brawl_pad_layout_v1',
+  phone: 'kitty_brawl_phone_layout_v2', // v1 was an arc around A
+};
+/** Centre-to-button distance, in px at every button size. */
+const DIST_PX: Record<LayoutKind, { min: number; max: number; normal: number }> = {
+  pad: { min: 58, max: 130, normal: 86 },
+  phone: { min: 53, max: 110, normal: 57 },
+};
+/** Radius at scale 1, as in style.css: the biggest button, and the biggest one next to it. */
+const RADIUS_PX: Record<LayoutKind, { biggest: number; neighbour: number }> = {
+  pad: { biggest: 46, neighbour: 40 },
+  phone: { biggest: 36, neighbour: 36 },
+};
+/** Kept free right of and below the cluster. */
+const EDGE_GAP_PX: Record<LayoutKind, number> = { pad: 6, phone: 12 };
 const MIN_STICK_TRAVEL_PCT = 55;
 const MAX_STICK_TRAVEL_PCT = 160;
 const STICK_RING_PADDING_PX = 20;
@@ -787,46 +876,48 @@ interface PadLayout {
   stickTravel: number;
 }
 
-const DEFAULT_LAYOUT: PadLayout = {
-  spacing: Math.round(((DEFAULT_DIST_PX - MIN_DIST_PX) / (MAX_DIST_PX - MIN_DIST_PX)) * 100),
-  size: 100,
-  x: 0.5,
-  y: 0.5,
-  stickX: 0.34,
-  stickY: 0.64,
-  stickTravel: 100,
-};
+function defaultLayout(kind: LayoutKind): PadLayout {
+  const { min, max, normal } = DIST_PX[kind];
+  // 1 = as far into the corner as the buttons fit
+  const place = kind === 'phone' ? 1 : 0.5;
+  return {
+    spacing: Math.round(((normal - min) / (max - min)) * 100),
+    size: 100,
+    x: place,
+    y: place,
+    stickX: 0.34,
+    stickY: 0.64,
+    stickTravel: 100,
+  };
+}
 
 function clampNum(v: unknown, lo: number, hi: number, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
 }
 
-function loadLayout(): PadLayout {
+function loadLayout(kind: LayoutKind): PadLayout {
+  const normal = defaultLayout(kind);
   try {
-    const raw = JSON.parse(storageGet(LAYOUT_KEY) || 'null') as Partial<PadLayout> | null;
-    if (!raw || typeof raw !== 'object') return { ...DEFAULT_LAYOUT };
+    const raw = JSON.parse(storageGet(LAYOUT_KEYS[kind]) || 'null') as Partial<PadLayout> | null;
+    if (!raw || typeof raw !== 'object') return normal;
     return {
-      spacing: clampNum(raw.spacing, 0, 100, DEFAULT_LAYOUT.spacing),
-      size: clampNum(raw.size, 75, 130, DEFAULT_LAYOUT.size),
-      x: clampNum(raw.x, 0, 1, DEFAULT_LAYOUT.x),
-      y: clampNum(raw.y, 0, 1, DEFAULT_LAYOUT.y),
-      stickX: clampNum(raw.stickX, 0, 1, DEFAULT_LAYOUT.stickX),
-      stickY: clampNum(raw.stickY, 0, 1, DEFAULT_LAYOUT.stickY),
-      stickTravel: clampNum(
-        raw.stickTravel,
-        MIN_STICK_TRAVEL_PCT,
-        MAX_STICK_TRAVEL_PCT,
-        DEFAULT_LAYOUT.stickTravel
-      ),
+      spacing: clampNum(raw.spacing, 0, 100, normal.spacing),
+      size: clampNum(raw.size, 75, 130, normal.size),
+      x: clampNum(raw.x, 0, 1, normal.x),
+      y: clampNum(raw.y, 0, 1, normal.y),
+      stickX: clampNum(raw.stickX, 0, 1, normal.stickX),
+      stickY: clampNum(raw.stickY, 0, 1, normal.stickY),
+      stickTravel: clampNum(raw.stickTravel, MIN_STICK_TRAVEL_PCT, MAX_STICK_TRAVEL_PCT, normal.stickTravel),
     };
   } catch {
-    return { ...DEFAULT_LAYOUT };
+    return normal;
   }
 }
 
 type LayoutTab = 'buttons' | 'stick';
 
-let layout = loadLayout();
+let layoutKind: LayoutKind = SOLO || JOIN ? 'phone' : 'pad';
+let layout = loadLayout(layoutKind);
 let layoutEditing = false;
 let layoutTab: LayoutTab = 'buttons';
 
@@ -844,13 +935,17 @@ const sizeVal = document.getElementById('layout-size-val') as HTMLOutputElement;
 const stickTravelInput = document.getElementById('layout-stick-travel') as HTMLInputElement;
 const stickTravelVal = document.getElementById('layout-stick-travel-val') as HTMLOutputElement;
 
-function layoutMetrics(l: PadLayout): { scale: number; dist: number; extent: number } {
+/** `before` / `after`: room the cluster needs left of and above / right of and below its centre. */
+function layoutMetrics(l: PadLayout): { scale: number; dist: number; before: number; after: number } {
   const scale = l.size / 100;
-  const wanted = MIN_DIST_PX + (l.spacing / 100) * (MAX_DIST_PX - MIN_DIST_PX);
+  const { min, max } = DIST_PX[layoutKind];
+  const wanted = min + (l.spacing / 100) * (max - min);
+  const { biggest, neighbour } = RADIUS_PX[layoutKind];
   // Neighbouring buttons sit dist·√2 apart; never let them overlap
-  const minNoOverlap = ((MAX_BTN_RADIUS_PX + 40) * scale) / Math.SQRT2 + 2;
+  const minNoOverlap = ((biggest + neighbour) * scale) / Math.SQRT2 + 2;
   const dist = Math.max(wanted, minNoOverlap);
-  return { scale, dist, extent: dist + MAX_BTN_RADIUS_PX * scale + 6 };
+  const extent = dist + biggest * scale;
+  return { scale, dist, before: extent + 6, after: extent + EDGE_GAP_PX[layoutKind] };
 }
 
 function stickMetrics(l: PadLayout): { travel: number; baseRadius: number; extent: number } {
@@ -861,11 +956,14 @@ function stickMetrics(l: PadLayout): { travel: number; baseRadius: number; exten
 
 /** Keep the whole button cluster on-screen inside the buttons zone. */
 function clampedCentre(l: PadLayout): { x: number; y: number } {
-  const { extent } = layoutMetrics(l);
+  const { before, after } = layoutMetrics(l);
   const w = buttonsZoneEl.clientWidth || 1;
   const h = buttonsZoneEl.clientHeight || 1;
-  const fit = (v: number, size: number) =>
-    size <= extent * 2 ? 0.5 : Math.max(extent / size, Math.min(1 - extent / size, v));
+  const fit = (v: number, size: number) => {
+    const last = 1 - after / size;
+    if (size <= before + after) return layoutKind === 'phone' ? last : 0.5;
+    return Math.max(before / size, Math.min(last, v));
+  };
   return { x: fit(l.x, w), y: fit(l.y, h) };
 }
 
@@ -880,15 +978,22 @@ function clampedStickCentre(l: PadLayout): { x: number; y: number } {
 }
 
 function applyLayout(): void {
-  const { scale, dist } = layoutMetrics(layout);
+  const { scale, dist, before, after } = layoutMetrics(layout);
   const c = clampedCentre(layout);
+  appEl.classList.toggle('phone-keys', layoutKind === 'phone');
   diamondEl.style.setProperty('--btn-dist', `${dist.toFixed(1)}px`);
   diamondEl.style.setProperty('--btn-scale', scale.toFixed(3));
   diamondEl.style.setProperty('--cluster-x', c.x.toFixed(4));
   diamondEl.style.setProperty('--cluster-y', c.y.toFixed(4));
+  diamondEl.style.setProperty('--room-before', `${before.toFixed(1)}px`);
+  diamondEl.style.setProperty('--room-after', `${after.toFixed(1)}px`);
+  // The game view leads the heads at its edge around the buttons (see phoneView/view.ts)
+  appEl.style.setProperty('--keys-right', ((1 - c.x) * buttonsZoneEl.clientWidth).toFixed(1));
+  appEl.style.setProperty('--keys-bottom', ((1 - c.y) * buttonsZoneEl.clientHeight).toFixed(1));
+  appEl.style.setProperty('--keys-reach', layoutKind === 'phone' ? before.toFixed(1) : '0');
   spacingInput.value = String(layout.spacing);
   sizeInput.value = String(layout.size);
-  spacingVal.textContent = `${Math.round((dist / DEFAULT_DIST_PX) * 100)}%`;
+  spacingVal.textContent = `${Math.round((dist / DIST_PX[layoutKind].normal) * 100)}%`;
   sizeVal.textContent = `${layout.size}%`;
 
   const sm = stickMetrics(layout);
@@ -902,7 +1007,16 @@ function applyLayout(): void {
 }
 
 function saveLayout(): void {
-  storageSet(LAYOUT_KEY, JSON.stringify(layout));
+  storageSet(LAYOUT_KEYS[layoutKind], JSON.stringify(layout));
+}
+
+function setLayoutKind(kind: LayoutKind): void {
+  if (kind === layoutKind) return;
+  clearAllInputs();
+  if (layoutEditing) saveLayout();
+  layoutKind = kind;
+  layout = loadLayout(kind);
+  applyLayout();
 }
 
 function setLayoutTab(tab: LayoutTab): void {
@@ -947,16 +1061,8 @@ document.getElementById('btn-layout')!.addEventListener('click', () => setLayout
 document.getElementById('btn-overlay-layout')!.addEventListener('click', () => setLayoutEditing(true));
 document.getElementById('layout-done')!.addEventListener('click', () => setLayoutEditing(false));
 document.getElementById('layout-reset')!.addEventListener('click', () => {
-  if (layoutTab === 'buttons') {
-    layout.spacing = DEFAULT_LAYOUT.spacing;
-    layout.size = DEFAULT_LAYOUT.size;
-    layout.x = DEFAULT_LAYOUT.x;
-    layout.y = DEFAULT_LAYOUT.y;
-  } else {
-    layout.stickTravel = DEFAULT_LAYOUT.stickTravel;
-    layout.stickX = DEFAULT_LAYOUT.stickX;
-    layout.stickY = DEFAULT_LAYOUT.stickY;
-  }
+  const { spacing, size, x, y, ...stick } = defaultLayout(layoutKind);
+  Object.assign(layout, layoutTab === 'buttons' ? { spacing, size, x, y } : stick);
   applyLayout();
 });
 
@@ -1148,9 +1254,16 @@ helpEl.addEventListener('click', (e) => {
 });
 
 // iPhone in Safari: explain Add to Home Screen once, since that's the only way to hide the address bar
-if (HELP_PLATFORM === 'ios' && !storageGet(HELP_SEEN_KEY)) {
+if (!SOLO && !JOIN && HELP_PLATFORM === 'ios' && !storageGet(HELP_SEEN_KEY)) {
   openHelp();
 }
+
+document.getElementById('btn-solo')!.addEventListener('click', () => {
+  const url = new URL(window.location.href);
+  url.searchParams.set('solo', '1');
+  if (JOIN) for (const key of [DUO_PARAM, PHONE_ROOM_PARAM]) url.searchParams.delete(key);
+  window.location.assign(url);
+});
 
 const btnRoomEl = document.getElementById('btn-room') as HTMLButtonElement;
 btnRoomEl.hidden = false;
@@ -1163,7 +1276,7 @@ btnRoomEl.addEventListener('click', () => {
     return;
   }
   roomId = next;
-  storageSet(LAST_ROOM_KEY, next);
+  if (!JOIN) storageSet(LAST_ROOM_KEY, next);
   const url = new URL(window.location.href);
   url.searchParams.set(PHONE_ROOM_PARAM, next);
   history.replaceState(null, '', url.toString());
@@ -1220,4 +1333,31 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 syncPadLocale();
-connect();
+const phonePage: PadPage = { app: appEl, applyFeedback, vibrate, editLayout: () => setLayoutEditing(true) };
+if (SOLO) {
+  import('./hostGame')
+    .then(({ HostGame }) => {
+      game = new HostGame(phonePage);
+    })
+    .catch(() => setOverlay(true, t('pad.viewLoadFailed')));
+} else if (JOIN) {
+  setOverlay(true);
+  import('./guestGame')
+    .then(({ GuestGame }) => {
+      const joined = new GuestGame(phonePage, sendToHost, (covered) => gameView?.setCovered(covered));
+      game = guest = joined;
+      gameView = createGameView({
+        sounds: joined.audio,
+        onFrame: (engine) => joined.afterFrame(engine),
+        onShown: (shown) => joined.onShown(shown),
+        onLoading: (progress, map) => joined.onLoading(progress, map),
+      });
+      connect();
+    })
+    .catch(() => {
+      overlayEl.hidden = false;
+      overlayTitleEl.textContent = t('pad.viewLoadFailed');
+    });
+} else {
+  connect();
+}

@@ -1,5 +1,6 @@
 import Peer, { type DataConnection } from 'peerjs';
 import { getLocale } from '../i18n';
+import { VIEW_CONNECTION_KIND } from '../phoneView/protocol';
 import {
   PHONE_LINK_TIMEOUT_MS,
   PHONE_PEER_OPTIONS,
@@ -13,6 +14,14 @@ import {
 
 const BUTTON_COUNT = 16;
 const MAX_PHONE_SLOTS = 16;
+
+export interface PhoneBridgeOptions {
+  autoConnect?: boolean;
+  maxPhones?: number;
+  /** Extra fields of the `welcome` message, so a phone knows what it joined. */
+  welcome?: Record<string, unknown>;
+}
+
 const ROOM_STORAGE_KEY = 'kitty_brawl_phone_room_v1';
 const ROOM_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 
@@ -83,14 +92,21 @@ export class PhoneControllerBridge {
   private destroyed = false;
   private livenessTimer: number | null = null;
 
+  /** Receives the extra connection a phone opens to show the game itself. */
+  public onViewConnection: ((conn: DataConnection) => void) | null = null;
+  /** Every stick or button change right as it arrives (polling `getVirtualGamepads` can miss a quick tap). */
+  public onPhoneState: ((state: PhoneInputState) => void) | null = null;
+  /** Messages that are not part of the controller protocol. */
+  public onPhoneMessage: ((msg: Record<string, unknown>) => void) | null = null;
+
   private readonly slotsByClientId = new Map<string, VirtualPhoneSlot>();
   private readonly clientIdByPadIndex = new Map<number, string>();
   /** Remembers slot preference per clientId across quick reconnects */
   private readonly slotMemory = new Map<string, number>();
   private readonly changeListeners = new Set<() => void>();
 
-  constructor(autoConnect = true) {
-    if (!autoConnect) return;
+  constructor(private readonly options: PhoneBridgeOptions = {}) {
+    if (options.autoConnect === false) return;
     if (typeof window !== 'undefined' && typeof RTCPeerConnection !== 'undefined') {
       this.startPeer();
       this.livenessTimer = window.setInterval(() => this.dropSilentPhones(), 2000);
@@ -157,6 +173,10 @@ export class PhoneControllerBridge {
 
   private emitChange(): void {
     for (const fn of this.changeListeners) fn();
+  }
+
+  public sendToAll(payload: unknown): void {
+    for (const entry of this.slotsByClientId.values()) this.sendTo(entry.conn, payload);
   }
 
   public sendFeedback(
@@ -264,7 +284,9 @@ export class PhoneControllerBridge {
         conn.close();
         return;
       }
-      this.acceptPhone(conn);
+      const kind = (conn.metadata as { kind?: unknown } | undefined)?.kind;
+      if (kind === VIEW_CONNECTION_KIND) this.onViewConnection?.(conn);
+      else this.acceptPhone(conn);
     });
 
     // Lost the broker socket only: existing phone DataChannels keep working,
@@ -339,7 +361,7 @@ export class PhoneControllerBridge {
     for (const entry of this.slotsByClientId.values()) used.add(entry.slot);
     const remembered = this.slotMemory.get(clientId);
     if (typeof remembered === 'number' && !used.has(remembered)) return remembered;
-    for (let s = 0; s < MAX_PHONE_SLOTS; s++) {
+    for (let s = 0; s < (this.options.maxPhones ?? MAX_PHONE_SLOTS); s++) {
       if (!used.has(s)) {
         this.slotMemory.set(clientId, s);
         return s;
@@ -373,7 +395,7 @@ export class PhoneControllerBridge {
 
       const name = rawName || `Phone ${slot + 1}`;
       this.upsertPhone(clientId, slot, name, { stickX: 0, stickY: 0, buttons: 0, seq: 0 }, conn);
-      this.sendTo(conn, { type: 'welcome', clientId, slot, name });
+      this.sendTo(conn, { ...this.options.welcome, type: 'welcome', clientId, slot, name });
       this.emitChange();
     });
 
@@ -394,6 +416,7 @@ export class PhoneControllerBridge {
           buttons: typeof msg.buttons === 'number' ? msg.buttons | 0 : 0,
           seq,
         });
+        this.onPhoneState?.(entry.state);
       } else if (msg.type === 'rename' && typeof msg.name === 'string') {
         const trimmed = msg.name.trim().slice(0, 24);
         if (trimmed) {
@@ -402,6 +425,8 @@ export class PhoneControllerBridge {
         }
       } else if (msg.type === 'ping') {
         this.sendTo(conn, { type: 'pong', t: msg.t });
+      } else {
+        this.onPhoneMessage?.(msg);
       }
     });
 
@@ -448,7 +473,7 @@ export class PhoneControllerBridge {
   }
 
   private sendTo(conn: DataConnection, payload: unknown): boolean {
-    if (!conn.open) return false;
+    if (!conn.open || conn.dataChannel?.readyState !== 'open') return false;
     try {
       void conn.send(payload);
       return true;

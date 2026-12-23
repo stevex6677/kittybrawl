@@ -1,5 +1,6 @@
 import { GameEngine } from '../engine';
 import { onLocaleChange, t } from '../i18n';
+import { MapCover } from '../ui/mapCover';
 import {
   IRenderer3D,
   loadRender3DQuality,
@@ -17,7 +18,10 @@ export type Render3DChangeListener = () => void;
  */
 export class Render3DController {
   private readonly stageContainer: HTMLElement;
+  /** Hides the arena until its first complete frame. Boot and VS have their own cover. */
   private readonly cover: HTMLElement;
+  private readonly mapCover = new MapCover((map) => `/ui/arena-${map}.webp`);
+  private readonly reloadBtn = document.createElement('button');
 
   private quality: QualityPreset;
   private telemetryVisible = false;
@@ -37,17 +41,14 @@ export class Render3DController {
   constructor(stageContainer: HTMLElement, initialEngine: GameEngine) {
     this.stageContainer = stageContainer;
     this.cover = stageContainer.querySelector<HTMLElement>('#arena-loading')!;
-    const reloadBtn = this.cover.querySelector('button')!;
-    reloadBtn.onclick = () => location.reload();
-    const syncCoverText = () => {
-      const failed = this.cover.classList.contains('load-failed');
-      this.cover.querySelector('strong')!.textContent = failed
-        ? t('arena.loadFailed')
-        : t('arena.preparing');
-      reloadBtn.textContent = t('arena.reload');
-    };
-    syncCoverText();
-    onLocaleChange(syncCoverText);
+    this.reloadBtn.type = 'button';
+    this.reloadBtn.hidden = true;
+    this.reloadBtn.onclick = () => location.reload();
+    this.mapCover.el.append(this.reloadBtn);
+    this.cover.append(this.mapCover.el);
+    this.cover.hidden = false;
+    this.syncCover(initialEngine);
+    onLocaleChange(() => this.syncCover(this.lastEngine!));
     this.quality = loadRender3DQuality();
     this.lastEngine = initialEngine;
 
@@ -170,6 +171,13 @@ export class Render3DController {
       });
   }
 
+  private syncCover(engine: GameEngine): void {
+    const failed = this.cover.classList.contains('load-failed');
+    const note = t(failed ? 'arena.loadFailed' : 'arena.preparing');
+    this.mapCover.set(engine.arena.id, this.renderer3d?.loadProgress ?? 0, note);
+    this.reloadBtn.textContent = t('arena.reload');
+  }
+
   private syncHudControls(): void {
     for (const [q, btn] of this.presetBtns.entries()) {
       btn.classList.toggle('active', q === this.quality);
@@ -197,12 +205,12 @@ export class Render3DController {
     if (state === 'ready') {
       if (!this.cover.hidden) this.cover.hidden = true;
     } else {
-      if (this.cover.hidden) this.cover.hidden = false;
-      if (state === 'failed' && !this.cover.classList.contains('load-failed')) {
+      if (state === 'failed') {
         this.cover.classList.add('load-failed');
-        this.cover.querySelector('strong')!.textContent = t('arena.loadFailed');
-        this.cover.querySelector('button')!.hidden = false;
+        this.reloadBtn.hidden = false;
       }
+      this.syncCover(engine);
+      if (this.cover.hidden) this.cover.hidden = false;
     }
 
     if (now - this.lastHudUpdateNow > 140) {

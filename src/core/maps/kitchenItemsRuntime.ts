@@ -297,24 +297,24 @@ function updatePlateRack(ctx: CoreContext, dt: number): void {
     let left = ctx.rackRestockLeftById.get(id) ?? 0;
     if (left <= 0) {
       if (!rack.every((i) => i.state === 'broken')) {
-        ctx.rackRestockTimers.delete(id);
+        delete ctx.rackRestockTimers[id];
         continue;
       }
       left = rack.length;
       ctx.rackRestockLeftById.set(id, left);
-      ctx.rackRestockTimers.set(id, RACK_RESTOCK_INTERVAL);
+      ctx.rackRestockTimers[id] = RACK_RESTOCK_INTERVAL;
     }
-    const nextTimer = (ctx.rackRestockTimers.get(id) ?? RACK_RESTOCK_INTERVAL) - dt;
+    const nextTimer = (ctx.rackRestockTimers[id] ?? RACK_RESTOCK_INTERVAL) - dt;
     if (nextTimer > 0) {
-      ctx.rackRestockTimers.set(id, nextTimer);
+      ctx.rackRestockTimers[id] = nextTimer;
       continue;
     }
     const slot = rack.find((i) => i.state === 'broken');
     if (slot) resetKitchenItem(slot);
     left--;
     ctx.rackRestockLeftById.set(id, left);
-    if (left > 0) ctx.rackRestockTimers.set(id, RACK_RESTOCK_INTERVAL);
-    else ctx.rackRestockTimers.delete(id);
+    if (left > 0) ctx.rackRestockTimers[id] = RACK_RESTOCK_INTERVAL;
+    else delete ctx.rackRestockTimers[id];
   }
 }
 
