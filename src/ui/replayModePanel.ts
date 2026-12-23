@@ -508,6 +508,7 @@ export class ReplayModePanel {
       this.savedConfig = structuredClone(this.engine.config);
       this.savedMuted = this.audio.muted;
       this.active = true;
+      this.render3d.setForceEnglishCover(true);
       document.body.classList.add('replay-mode-active');
       this.root.classList.remove('hidden');
       this.syncMuteButton();
@@ -548,6 +549,7 @@ export class ReplayModePanel {
   public exit(): void {
     if (!this.active) return;
     this.active = false;
+    this.render3d.setForceEnglishCover(false);
     this.playing = false;
     this.currentReplay = null;
     this.currentReplayFilename = null;

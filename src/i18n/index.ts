@@ -61,13 +61,13 @@ function readUrlLocale(): Locale | null {
 
 function detectSyncChineseSignals(): boolean {
   if (typeof navigator !== 'undefined') {
-    const langs =
+    const primary =
       Array.isArray(navigator.languages) && navigator.languages.length > 0
-        ? navigator.languages
-        : navigator.language
-          ? [navigator.language]
-          : [];
-    if (langs.some((l) => /^zh\b/i.test(l))) return true;
+        ? navigator.languages[0]
+        : navigator.language;
+    if (primary) {
+      return /^zh\b/i.test(primary);
+    }
   }
   try {
     const resolved = Intl.DateTimeFormat().resolvedOptions();

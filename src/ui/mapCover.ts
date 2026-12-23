@@ -1,7 +1,10 @@
 import { ARENA_MAPS } from '../arena';
 import { arenaName, t } from '../i18n';
 
-export const mapName = (map: string): string => arenaName(map, ARENA_MAPS.find((m) => m.id === map)?.name ?? '');
+export const mapName = (map: string, forceEnglish = false): string => {
+  const english = ARENA_MAPS.find((m) => m.id === map)?.name ?? '';
+  return forceEnglish ? english : arenaName(map, english);
+};
 
 export const LOAD_BAR = '<div class="load-bar"><i></i></div>';
 
@@ -18,13 +21,18 @@ export class MapCover {
     this.el.innerHTML = `<i></i><b></b><span></span>${LOAD_BAR}`;
   }
 
-  public set(map: string, progress: number, note = t('arena.preparing')): void {
+  public set(
+    map: string,
+    progress: number,
+    note = t('arena.preparing'),
+    forceEnglish = false
+  ): void {
     const [photo, name, noteEl] = this.el.children as unknown as HTMLElement[];
     if (this.el.dataset.map !== map) {
       this.el.dataset.map = map;
       photo.style.backgroundImage = `url(${this.photo(map)})`;
     }
-    name.textContent = mapName(map);
+    name.textContent = mapName(map, forceEnglish);
     noteEl.textContent = note;
     setLoadBar(this.el, progress);
   }

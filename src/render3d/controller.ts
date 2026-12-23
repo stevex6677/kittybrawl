@@ -1,6 +1,8 @@
 import { GameEngine } from '../engine';
 import { onLocaleChange, t } from '../i18n';
+import { EN } from '../i18n/translations';
 import { MapCover } from '../ui/mapCover';
+import { isReplayModeUrl } from '../ui/replayModePanel';
 import {
   IRenderer3D,
   loadRender3DQuality,
@@ -29,6 +31,8 @@ export class Render3DController {
   private loadPromise: Promise<IRenderer3D> | null = null;
   private loadError: string | null = null;
   private lastEngine: GameEngine | null = null;
+  private forceEnglishCover =
+    typeof window !== 'undefined' && isReplayModeUrl(new URL(window.location.href));
 
   // On-screen FPS / frame-time & Low / Med / High preset readout pill
   private readonly hudPill: HTMLElement;
@@ -171,11 +175,24 @@ export class Render3DController {
       });
   }
 
+  public setForceEnglishCover(force: boolean): void {
+    if (this.forceEnglishCover === force) return;
+    this.forceEnglishCover = force;
+    if (this.lastEngine) this.syncCover(this.lastEngine);
+  }
+
   private syncCover(engine: GameEngine): void {
     const failed = this.cover.classList.contains('load-failed');
-    const note = t(failed ? 'arena.loadFailed' : 'arena.preparing');
-    this.mapCover.set(engine.arena.id, this.renderer3d?.loadProgress ?? 0, note);
-    this.reloadBtn.textContent = t('arena.reload');
+    const note = this.forceEnglishCover
+      ? EN[failed ? 'arena.loadFailed' : 'arena.preparing']
+      : t(failed ? 'arena.loadFailed' : 'arena.preparing');
+    this.mapCover.set(
+      engine.arena.id,
+      this.renderer3d?.loadProgress ?? 0,
+      note,
+      this.forceEnglishCover
+    );
+    this.reloadBtn.textContent = this.forceEnglishCover ? EN['arena.reload'] : t('arena.reload');
   }
 
   private syncHudControls(): void {
