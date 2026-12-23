@@ -656,6 +656,8 @@ export interface PlayerState {
   meleeHitDealt: boolean;
   /** Tracks which player IDs have already been hit by the current active swing (for multi-target brawls) */
   meleeHitTargets: PlayerId[];
+  /** Recent bare-paw melee hits received (for 0.6s multi-attacker anti-focus damage scaling) */
+  recentClawHits: Array<{ attackerId: PlayerId; at: number }>;
   /** Brief stagger after taking a melee hit (cancels un-active melee windup) */
   hitstunTimer: number;
   /** Full stun duration (s) — locks all movement & actions (e.g., hit by a shattered falling prop) */

@@ -23,6 +23,8 @@ import {
   DART_RADIUS,
   DASH_SPRING_HIT_DAMAGE_MULT,
   FEEDER_SOLID_HEIGHT,
+  HIGH_GROUND_SPLASH_DAMAGE_FRAC,
+  HIGH_GROUND_SPLASH_KNOCKBACK,
   LOB_TO_ALLY_MIN_DROP,
   MAX_FLOOR_SPRINGS,
   MAX_SPRING_VZ,
@@ -55,6 +57,7 @@ import {
   THROW_MOVE_LOCK_TIME,
   THROW_MOVE_LOCK_TURN,
   crowdHitMultipliers,
+  getHighGroundSplashRadius,
   normalizeAngle,
   throwCharge,
   throwChargeRangeMult,
@@ -1022,6 +1025,117 @@ export function effectiveDartDamage(dart: DartProjectile, targetZ: number): numb
   return dart.damage * getSpringUphillDamageMult(launchZ, targetZ);
 }
 
+/**
+ * Diving high-ground splash for regular (non-Mega Shot) Toy Springs / Snowballs / Water Jets:
+ * launching from elevated furniture/canopy (`launchZ >= 35`) onto a lower target or floor
+ * (`launchZ - impactZ >= 25`) deals light AOE splash that scales in radius with launch height.
+ */
+function detonateHighGroundSpringSplash(
+  ctx: CoreContext,
+  dart: DartProjectile,
+  impactZ: number,
+  excludePlayerId: PlayerId | null = null
+): void {
+  if (dart.megaShot || dart.waterParkJet) return;
+  const launchZ = dart.launchZ ?? 0;
+  const radius = getHighGroundSplashRadius(launchZ, impactZ);
+  if (radius <= 0) return;
+
+  const owner = ctx.players[dart.ownerId];
+  const blastPos = { x: dart.pos.x, y: dart.pos.y };
+  const splashPlayers: Array<{ p: PlayerState; dx: number; dy: number; dist: number; maxReach: number }> = [];
+
+  for (const p of ctx.players) {
+    if (p.hp <= 0 || p.tunnelState || p.id === excludePlayerId) continue;
+    if (!ctx.areEnemyIds(dart.ownerId, p.id)) continue;
+    if (Math.abs(p.z - impactZ) > 58) continue;
+    const dx = p.pos.x - blastPos.x;
+    const dy = p.pos.y - blastPos.y;
+    const dist = Math.hypot(dx, dy);
+    const maxReach = radius + p.radius;
+    if (dist > maxReach) continue;
+    if (
+      ctx.arena.obstacles.some(
+        (obs) => !obs.jumpable && segmentIntersectsRect(blastPos, p.pos, obs)
+      )
+    ) {
+      continue;
+    }
+    splashPlayers.push({ p, dx, dy, dist, maxReach });
+  }
+
+  const splashClones: Array<{ cl: (typeof ctx.shadowClones)[number]; dx: number; dy: number; dist: number; maxReach: number }> = [];
+  for (const cl of ctx.shadowClones) {
+    if (!cl.alive || !ctx.areEnemyIds(dart.ownerId, cl.ownerId)) continue;
+    if (Math.abs(cl.state.z - impactZ) > 58) continue;
+    const dx = cl.state.pos.x - blastPos.x;
+    const dy = cl.state.pos.y - blastPos.y;
+    const dist = Math.hypot(dx, dy);
+    const maxReach = radius + cl.state.radius;
+    if (dist > maxReach) continue;
+    splashClones.push({ cl, dx, dy, dist, maxReach });
+  }
+
+  if (splashPlayers.length === 0 && splashClones.length === 0 && excludePlayerId === null) return;
+
+  ctx.emit({
+    type: 'spring-high-splash',
+    pos: blastPos,
+    z: impactZ,
+    radius,
+    color: dart.color,
+    snowball: Boolean(dart.snowball),
+    water: Boolean(ctx.arena.bath),
+  });
+
+  const totalHits = (excludePlayerId !== null ? 1 : 0) + splashPlayers.length;
+  const { damageMult: crowdDmgMult, knockbackMult: crowdKbMult } = crowdHitMultipliers(totalHits);
+
+  for (const { p, dx, dy, dist, maxReach } of splashPlayers) {
+    const falloff = 0.5 + 0.5 * (1 - dist / maxReach);
+    const nd = dist > 1e-3 ? dist : 1;
+    const kb = HIGH_GROUND_SPLASH_KNOCKBACK * falloff * crowdKbMult;
+    if (p.bath) {
+      soakBath(p, 1, dart.ownerId);
+    }
+    const splashHitDash = p.dashTimer > 0;
+    if (splashHitDash) {
+      p.dashTimer = 0;
+      p.selfVel.x = 0;
+      p.selfVel.y = 0;
+      p.vel.x = 0;
+      p.vel.y = 0;
+    }
+    ctx.damagePlayer(
+      p,
+      effectiveDartDamage(dart, p.z) *
+        HIGH_GROUND_SPLASH_DAMAGE_FRAC *
+        falloff *
+        crowdDmgMult *
+        (splashHitDash ? DASH_SPRING_HIT_DAMAGE_MULT : 1),
+      (dx / nd) * kb,
+      (dy / nd) * kb,
+      'spring',
+      owner
+    );
+    if (p.bath && !p.hp) p.bath.killedBy = dart.ownerId;
+  }
+
+  for (const { cl, dx, dy, dist, maxReach } of splashClones) {
+    const falloff = 0.5 + 0.5 * (1 - dist / maxReach);
+    const nd = dist > 1e-3 ? dist : 1;
+    const kb = HIGH_GROUND_SPLASH_KNOCKBACK * falloff * crowdKbMult;
+    ctx.damageShadowClone(
+      cl,
+      effectiveDartDamage(dart, cl.state.z) * HIGH_GROUND_SPLASH_DAMAGE_FRAC * falloff * crowdDmgMult,
+      (dx / nd) * kb,
+      (dy / nd) * kb,
+      'spring',
+      owner
+    );
+  }
+}
+
 /** Detonates an oversized Mega Shot projectile in an AOE shockwave. */
 export function detonateMegaShot(
   ctx: CoreContext,
@@ -1294,6 +1408,8 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
           dart.alive = false;
           detonateMegaShot(ctx, dart);
         } else {
+          const floorZ = getJumpableSurfaceAt(ctx.arena, dart.pos, 0, dart.z + 10);
+          detonateHighGroundSpringSplash(ctx, dart, floorZ, null);
           dropSpringToFloor(ctx, dart);
           ctx.emit({
             type: 'spring-end-range',
@@ -1343,6 +1459,7 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
         if (dart.megaShot) {
           detonateMegaShot(ctx, dart);
         } else {
+          detonateHighGroundSpringSplash(ctx, dart, surfaceHere, null);
           ctx.emit({
             type: 'water-jet-burst',
             pos: dart.pos,
@@ -1550,6 +1667,8 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
         if (victim.waterpark && !victim.hp) victim.waterpark.killedBy = dart.ownerId;
         if (dart.megaShot) {
           detonateMegaShot(ctx, dart, victim.id);
+        } else {
+          detonateHighGroundSpringSplash(ctx, dart, victim.z, victim.id);
         }
         break;
       }
@@ -1580,6 +1699,8 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
         );
         if (dart.megaShot) {
           detonateMegaShot(ctx, dart);
+        } else {
+          detonateHighGroundSpringSplash(ctx, dart, hitClone.state.z, null);
         }
         break;
       }

@@ -54,15 +54,17 @@ export const SNOW_BACKYARD = {
   /** Warm buffer (s) on snow before Tier 1 frost begins (allows quick crossings). */
   graceTime: 1.0,
   /** Continuous exposure thresholds (s) for Frost Tier 1, Tier 2, and Tier 3. */
-  tierThresholds: [1.0, 3.0, 5.5] as readonly [number, number, number],
+  tierThresholds: [1.0, 2.5, 4.5] as readonly [number, number, number],
   /** Cap on stored cold exposure (s) so warming up from Tier 3 feels brisk on dry decks/grill. */
-  maxExposure: 6.5,
+  maxExposure: 5.5,
   /** Continuous HP loss per second (fraction of maxHp) at Frost Tier 0..3 while standing on snow. */
-  tierDamageRate: [0, 0.012, 0.024, 0.038] as readonly [number, number, number, number],
+  tierDamageRate: [0, 0.015, 0.03, 0.048] as readonly [number, number, number, number],
   /** Move & dash speed multiplier at Frost Tier 0..3 (melee CD unchanged). */
-  tierSpeedScale: [1, 0.94, 0.86, 0.76] as readonly [number, number, number, number],
+  tierSpeedScale: [1, 0.92, 0.82, 0.7] as readonly [number, number, number, number],
+  /** Outgoing melee damage multiplier at Frost Tier 0..3 (Tier 2 -12%, Tier 3 -25%; melee CD unchanged). */
+  tierMeleeScale: [1, 1, 0.88, 0.75] as readonly [number, number, number, number],
   /** Legacy reference (Tier 2 rate) kept for backward compatibility with older tooling. */
-  coldDamageRate: 0.024,
+  coldDamageRate: 0.03,
   /** Exposure build multiplier while standing on snow inside a friendly Didi Space Heater (slows frost ~2.2x instead of full immunity). */
   heaterColdScale: 0.45,
   /** How fast cold exposure decays per second once back on dry wood / BBQ warmth. */

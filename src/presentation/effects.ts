@@ -608,6 +608,23 @@ export class PresentationController implements CoreEventSink {
         this.spawnBurstParticles(ev.pos, '#ffd166', 18, 260, ev.z + 4);
         this.spawnBurstParticles(ev.pos, '#fff3c4', 10, 200, ev.z + 6);
         return;
+      case 'spring-high-splash':
+        this.explosions.push({
+          pos: { x: ev.pos.x, y: ev.pos.y },
+          z: ev.z,
+          radius: ev.radius,
+          timer: 0,
+          duration: 0.28,
+          kind: 'mega',
+        });
+        this.spawnBurstParticles(
+          ev.pos,
+          ev.snowball ? '#bae6fd' : ev.water ? '#49caff' : '#ffd166',
+          10,
+          170,
+          ev.z + 4
+        );
+        return;
       case 'spring-bounce':
         this.sounds.onSpringBounce?.(this.soundAt(ev.pos));
         if (ev.burst) this.spawnBurstParticles(ev.pos, '#fff4c2', 5, 90, ev.z);

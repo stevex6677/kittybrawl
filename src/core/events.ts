@@ -131,6 +131,7 @@ export type CoreEvent =
     }
   | { type: 'dart-water-blocked'; pos: Vec2; z: number }
   | { type: 'mega-blast'; pos: Vec2; z: number; radius: number; owner?: EventActor }
+  | { type: 'spring-high-splash'; pos: Vec2; z: number; radius: number; color: string; snowball: boolean; water: boolean }
   | { type: 'spring-bounce'; pos: Vec2; z: number; burst: boolean }
   | { type: 'spring-flop'; pos: Vec2; z?: number; spawnSparkle?: boolean; megaShot?: boolean }
   | { type: 'spring-pickup'; pos: Vec2; z: number; picker: EventActor; megaShot?: boolean }

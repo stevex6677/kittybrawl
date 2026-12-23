@@ -7,6 +7,11 @@
  */
 import { circleIntersectsRect, segmentIntersectsRect } from './arena';
 import {
+  CLAW_FOCUS_DAMAGE_SCALE,
+  CLAW_FOCUS_WINDOW,
+  HIGH_GROUND_DAMAGE_TAKEN_SCALE,
+  HIGH_GROUND_DEFENSE_MIN_DZ,
+  HIGH_GROUND_DEFENSE_MIN_Z,
   JUMP_LEDGE_SNAP_MARGIN,
   MELEE_CLASH_KNOCKBACK,
   MELEE_CLASH_KNOCKBACK_LOCK,
@@ -53,11 +58,19 @@ import { BACKYARD, triggerSprinklerHit } from '../maps/backyard';
 import type { BreakableBoxEntity, PlayerState, Vec2 } from './types';
 import { SNOW_BACKYARD } from './maps/snowBackyard';
 
-/** Nine Lives, Well-Fed resilience, and planted/grapple skill braces mitigate incoming damage. */
-export function incomingDamage(p: PlayerState, damage: number): number {
+/** Nine Lives, Well-Fed resilience, high-ground defense, and planted/grapple skill braces mitigate incoming damage. */
+export function incomingDamage(p: PlayerState, damage: number, attacker?: PlayerState): number {
   let mult = 1;
   if (p.shieldTimer > 0) mult *= 0.5;
   if (isWellFed(p)) mult *= WELL_FED_DAMAGE_TAKEN_SCALE;
+  if (
+    attacker &&
+    attacker.id !== p.id &&
+    p.z >= HIGH_GROUND_DEFENSE_MIN_Z &&
+    attacker.z <= p.z - HIGH_GROUND_DEFENSE_MIN_DZ
+  ) {
+    mult *= HIGH_GROUND_DAMAGE_TAKEN_SCALE;
+  }
   if (p.skillActive === 'hairball-storm') mult *= HAIRBALL_STORM.damageTakenScale;
   if (p.skillActive === 'laser-pointer') mult *= LASER_POINTER.damageTakenScale;
   if (
@@ -339,11 +352,9 @@ function applyMeleeHit(ctx: CoreContext, attacker: PlayerState, target: PlayerSt
     : ctx.getPlayerStats(attacker).meleeDamage *
       (swingsPan(attacker) ? PAN_DAMAGE : pillow ? PILLOW_MELEE_DAMAGE : 1);
   const bathWetMeleeMult = attacker.bath ? (BATH.wetMeleeScale[attacker.bath.wet] ?? 1) : 1;
-  const meleeDmg = baseDmg * ctx.getEffectiveStatScale(attacker) * bathWetMeleeMult;
-  const kb = scratcher
-    ? SCRATCHER_RAMPAGE.swingKnockback
-    : ctx.config.meleeKnockback *
-      (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : MELEE_HIT_KNOCKBACK_MULT);
+  const snowFrostMeleeMult = attacker.snowBackyard
+    ? (SNOW_BACKYARD.tierMeleeScale[attacker.snowBackyard.frostLevel] ?? 1)
+    : 1;
   const cause: HitCause = scratcher
     ? 'scratcher'
     : swingsPan(attacker)
@@ -351,6 +362,25 @@ function applyMeleeHit(ctx: CoreContext, attacker: PlayerState, target: PlayerSt
       : pillow
         ? 'pillow'
         : 'melee';
+  let clawFocusMult = 1;
+  if (cause === 'melee') {
+    const recent = target.recentClawHits.filter((h) => ctx.simTime - h.at <= CLAW_FOCUS_WINDOW);
+    if (recent.some((h) => h.attackerId !== attacker.id)) {
+      clawFocusMult = CLAW_FOCUS_DAMAGE_SCALE;
+    }
+    recent.push({ attackerId: attacker.id, at: ctx.simTime });
+    target.recentClawHits = recent;
+  }
+  const meleeDmg =
+    baseDmg *
+    ctx.getEffectiveStatScale(attacker) *
+    bathWetMeleeMult *
+    snowFrostMeleeMult *
+    clawFocusMult;
+  const kb = scratcher
+    ? SCRATCHER_RAMPAGE.swingKnockback
+    : ctx.config.meleeKnockback *
+      (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : MELEE_HIT_KNOCKBACK_MULT);
 
   // Lock victim voluntary movement briefly so melee hits reliably bounce both cats apart
   const targetPlanted = isPlantedNow(target);
@@ -756,7 +786,7 @@ export function applyPlayerDamage(
   }
 
   const hpBefore = target.hp;
-  target.hp = Math.max(0, target.hp - incomingDamage(target, damage));
+  target.hp = Math.max(0, target.hp - incomingDamage(target, damage, attacker));
   if (contact && attacker && target.hp < hpBefore) {
     recordMeleeImpact(ctx, attacker, target, contact);
   }

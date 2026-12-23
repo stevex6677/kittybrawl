@@ -256,6 +256,38 @@ export const REVIVE_RESTORE_FRAC = 0.5;
 
 /** Cats start each round a little peckish, so a bite of the nearby treat sticks is worth it */
 export const START_ENERGY_FRAC = 0.85;
+/** Time window (s) within which bare-paw melee hits from distinct enemies trigger anti-focus diminishing returns. */
+export const CLAW_FOCUS_WINDOW = 0.6;
+/** Damage multiplier on subsequent bare-paw melee hits from a different enemy inside CLAW_FOCUS_WINDOW. */
+export const CLAW_FOCUS_DAMAGE_SCALE = 0.65;
+
+/** Minimum target elevation (px) to gain high-ground defensive damage reduction against lower attackers. */
+export const HIGH_GROUND_DEFENSE_MIN_Z = 35;
+/** Minimum height advantage (target.z - attacker.z) required for high-ground defensive damage reduction. */
+export const HIGH_GROUND_DEFENSE_MIN_DZ = 25;
+/** Damage taken multiplier when perched on high ground (z >= 35) and struck by a lower attacker (dz >= 25). */
+export const HIGH_GROUND_DAMAGE_TAKEN_SCALE = 0.85;
+
+/** Diving high-ground splash parameters for regular thrown springs/snowballs/water-jets launched from elevated perches. */
+export const HIGH_GROUND_SPLASH_MIN_LAUNCH_Z = 35;
+export const HIGH_GROUND_SPLASH_MIN_DROP_Z = 25;
+export const HIGH_GROUND_SPLASH_MIN_RADIUS = 56;
+export const HIGH_GROUND_SPLASH_MAX_RADIUS = 96;
+export const HIGH_GROUND_SPLASH_DAMAGE_FRAC = 0.45;
+export const HIGH_GROUND_SPLASH_KNOCKBACK = 150;
+
+/**
+ * Splash radius (px) for a regular spring/projectile launched from high ground (`launchZ >= 35`)
+ * hitting a lower target or floor (`launchZ - impactZ >= 25`). Scales smoothly from 56px at z=35
+ * up to 96px at z>=160 (Treehouse canopy / Kitchen high perch); returns 0 otherwise.
+ */
+export function getHighGroundSplashRadius(launchZ: number, impactZ: number): number {
+  if (launchZ < HIGH_GROUND_SPLASH_MIN_LAUNCH_Z) return 0;
+  if (launchZ - impactZ < HIGH_GROUND_SPLASH_MIN_DROP_Z) return 0;
+  const frac = Math.min(1, (launchZ - HIGH_GROUND_SPLASH_MIN_LAUNCH_Z) / (160 - HIGH_GROUND_SPLASH_MIN_LAUNCH_Z));
+  return HIGH_GROUND_SPLASH_MIN_RADIUS + (HIGH_GROUND_SPLASH_MAX_RADIUS - HIGH_GROUND_SPLASH_MIN_RADIUS) * frac;
+}
+
 /** Bonus damage per additional enemy caught simultaneously in a map/item AOE (+15% per extra enemy). */
 export const CROWD_HIT_DAMAGE_BONUS = 0.15;
 /** Bonus scatter knockback per additional enemy caught simultaneously in a map/item AOE (+20% per extra enemy). */

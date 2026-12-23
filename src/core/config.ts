@@ -118,9 +118,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   tomeMegaShotCharges: 3,
   tomeDropChancePct: 100,
   maxBreakableBoxes: 2,
-  boxSpawnInterval: 16,
+  boxSpawnInterval: 12,
   maxPushableProps: 2,
-  propSpawnInterval: 16,
+  propSpawnInterval: 12,
 
   // Dynamic Camera (fixed full-arena view by default)
   cameraDynamicEnabled: false,

@@ -172,6 +172,7 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
       const launchedIds = new Set(riders.map((r) => r.id));
       const center = { x: seesaw.hammerPos.x, y: seesaw.hammerPos.y };
       const radius = launchedAlly ? TREEHOUSE.slamWaveRadius : TREEHOUSE.soloSlamWaveRadius;
+      const baseDmg = launchedAlly ? TREEHOUSE.slamWaveDamage : TREEHOUSE.soloSlamWaveDamage;
       const peakKb = launchedAlly ? TREEHOUSE.slamWaveKnockback : TREEHOUSE.soloSlamWaveKnockback;
       const waveHitstun = launchedAlly ? TREEHOUSE.slamWaveHitstun : TREEHOUSE.soloSlamWaveHitstun;
       const waveStun = launchedAlly ? TREEHOUSE.slamWaveStun : TREEHOUSE.soloSlamWaveStun;
@@ -215,21 +216,22 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
       }
 
       const waveHit = hitPlayers.length > 0 || hitClones.length > 0;
-      const { knockbackMult } = crowdHitMultipliers(hitPlayers.length);
+      const { damageMult, knockbackMult } = crowdHitMultipliers(hitPlayers.length);
 
       for (const { target, dx, dy, d } of hitPlayers) {
         const dirX = d > 1 ? dx / d : Math.cos(seesaw.config.angle);
         const dirY = d > 1 ? dy / d : Math.sin(seesaw.config.angle);
         const falloff = 1 - 0.35 * Math.min(1, d / radius);
         const kb = peakKb * falloff * knockbackMult;
-        target.knockbackVel.x += dirX * kb;
-        target.knockbackVel.y += dirY * kb;
-        target.hitstunTimer = Math.max(target.hitstunTimer, waveHitstun);
-        target.stunTimer = Math.max(target.stunTimer, waveStun);
-        target.knockbackLockTimer = Math.max(target.knockbackLockTimer, 0.28);
-        target.isEating = false;
-        target.isHealing = false;
-        if (target.reviveTargetId !== null) ctx.interruptRevive(target, true);
+        const dmg = baseDmg * falloff * damageMult;
+        ctx.damagePlayer(target, dmg, dirX * kb, dirY * kb, 'slam', slammer);
+        if (target.hp > 0) {
+          target.hitstunTimer = Math.max(target.hitstunTimer, waveHitstun);
+          target.stunTimer = Math.max(target.stunTimer, waveStun);
+          target.knockbackLockTimer = Math.max(target.knockbackLockTimer, 0.28);
+          target.isEating = false;
+          target.isHealing = false;
+        }
         ctx.emit({ type: 'seesaw-slam-hit', pos: target.pos, z: target.z });
       }
       for (const { clone, dx, dy, d } of hitClones) {
@@ -238,10 +240,12 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
         const dirY = d > 1 ? dy / d : Math.sin(seesaw.config.angle);
         const falloff = 1 - 0.35 * Math.min(1, d / radius);
         const kb = peakKb * falloff * knockbackMult;
-        c.knockbackVel.x += dirX * kb;
-        c.knockbackVel.y += dirY * kb;
-        c.hitstunTimer = Math.max(c.hitstunTimer, waveHitstun);
-        c.stunTimer = Math.max(c.stunTimer, waveStun);
+        const dmg = baseDmg * falloff * damageMult;
+        ctx.damageShadowClone(clone, dmg, dirX * kb, dirY * kb, 'slam', slammer);
+        if (clone.alive) {
+          c.hitstunTimer = Math.max(c.hitstunTimer, waveHitstun);
+          c.stunTimer = Math.max(c.stunTimer, waveStun);
+        }
       }
       ctx.emit({
         type: 'seesaw-slam-wave',
