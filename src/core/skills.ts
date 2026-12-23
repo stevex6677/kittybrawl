@@ -517,7 +517,7 @@ export const BUNNY_KICK = {
 
 /**
  * Pico's Zoomies Yowl (battle cry): a classic cat-fight standoff yowl that rallies
- * Pico (+30% speed & attack) and all living teammates (+25% speed & attack, +10 instant Energy)
+ * Pico (+30% speed & attack) and all living teammates (+25% speed & attack, +13 instant Energy)
  * into Zoomies Fury.
  *
  * Timeline (seconds since the cast, `skillTimer`):
@@ -552,7 +552,7 @@ export const ZOOMIES_YOWL = {
   /** Vertical reach (px) of the beat 2 close-range shockwave */
   rallyPushVerticalReach: 90,
   /** Instant Energy restored to each living teammate when beat 2 rally fires */
-  rallyAllyEnergyRestore: 10,
+  rallyAllyEnergyRestore: 13,
 } as const;
 
 export interface YowlBeats {
@@ -639,9 +639,9 @@ export function yowlBeats(t: number): YowlBeats {
  *
  * Each decoy mirrors real Yolo's exact overhead status bar (tag, HP, energy, toy springs, active
  * skill ring) and 3D appearance, prowls independently with flanking AI, and swipes with claws—yet
- * secretly holds only fragile `shadowCloneHp` (default 25 HP). When shattered by damage, a clone
+ * secretly holds only fragile `shadowCloneHp` (default 22 HP). When shattered by damage, a clone
  * detonates into an 80px burst of dark shadow smoke that deals light AOE damage (`shadowClonePopDamage`,
- * default 6 HP) and briefly slows and flinches nearby enemies.
+ * default 4 HP) and briefly slows and flinches nearby enemies.
  */
 export const SHADOW_CLONES = {
   /** Number of AI decoy clones spawned (total Yolos on screen = 1 + count = 3) */
@@ -763,7 +763,7 @@ export function spaceHeaterWarmth(timer: number, duration: number): number {
  *   aside with knockback (with a brief per-target cooldown) and physically recoils the front bumper.
  * - Auto-Vacuum Cleanup: driving over Maki's pee puddles or hairball splats vacuums them away,
  *   sucks up nearby floor Toy Springs from an expanded radius, and bumps breakable boxes open!
- * - Heavy Motorized Chassis: takes 16% reduced incoming damage and 45% reduced incoming knockback,
+ * - Heavy Motorized Chassis: takes 18% reduced incoming damage and 45% reduced incoming knockback,
  *   cannot jump onto furniture, and slides normally on wet bathroom tiles just like every other cat.
  * - Counterplay: a Water Balloon splash short-circuits the Roomba and ejects Momo early!
  *
@@ -779,8 +779,8 @@ export const ROOMBA_RIDE = {
   deckHeightLocal: 9.8,
   /** Visual radius of the Roomba chassis in cat poseRoot-local units */
   chassisRadiusLocal: 26.5,
-  /** Incoming damage multiplier while Momo is riding the Roomba (-16% damage taken) */
-  damageTakenScale: 0.84,
+  /** Incoming damage multiplier while Momo is riding the Roomba (-18% damage taken) */
+  damageTakenScale: 0.82,
   /** Fraction of incoming knockback Momo still takes while anchored on the Roomba */
   knockbackTaken: 0.55,
   /** Minimum cruising speed (px/s) needed for a bumper bonk */

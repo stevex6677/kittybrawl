@@ -96,9 +96,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   spaceHeaterHealRate: 4.5,
   spaceHeaterEnergyRate: 4,
   shadowClonesDuration: 8,
-  shadowCloneHp: 25,
-  shadowCloneDamage: 8,
-  shadowClonePopDamage: 6,
+  shadowCloneHp: 22,
+  shadowCloneDamage: 7,
+  shadowClonePopDamage: 4,
   roombaDuration: 7.5,
   roombaSpeedMult: 1.2,
 

@@ -100,7 +100,7 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     speedMult: 250 / 260,
   },
   // Pico — Plush British Shorthair · top stamina endurance fighter with sturdy build
-  // Defaults: HP 128, Energy 116, Melee 22, Spring 15, Speed 245
+  // Defaults: HP 128, Energy 116, Melee 22, Spring 15, Speed 248
   pico: {
     badgeIcon: '🔋',
     archetype: 'Stamina',
@@ -108,7 +108,7 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     energyMult: 1.16,
     meleeMult: 1.0,
     springMult: 1.0,
-    speedMult: 245 / 260,
+    speedMult: 248 / 260,
   },
   // Didi — Slim Devon Rex pixie · fastest speedster & crafty ranged spring, agile light frame
   // Defaults: HP 118, Energy 112, Melee 20, Spring 18, Speed 295
