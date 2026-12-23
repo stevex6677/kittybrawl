@@ -28,6 +28,7 @@ import {
   HIGH_GROUND_SPLASH_SKILL_GAIN,
   LOB_TO_ALLY_MIN_DROP,
   MAP_ITEM_HIT_SKILL_GAIN,
+  RANGED_HIT_SKILL_GAIN,
   MAX_FLOOR_SPRINGS,
   MAX_SPRING_VZ,
   MAX_TOTAL_SPRINGS_IN_ARENA,
@@ -1669,8 +1670,10 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
           'spring',
           shooter
         );
-        if (shooter && shooter.hp > 0 && dart.powerShot && victim.bath && ctx.areEnemies(shooter, victim)) {
-          ctx.addSkillMeter(shooter, MAP_ITEM_HIT_SKILL_GAIN);
+        if (shooter && shooter.hp > 0 && ctx.areEnemies(shooter, victim)) {
+          const gain =
+            dart.powerShot && victim.bath ? MAP_ITEM_HIT_SKILL_GAIN : RANGED_HIT_SKILL_GAIN;
+          ctx.addSkillMeter(shooter, gain);
         }
         if (victim.bath && !victim.hp) victim.bath.killedBy = dart.ownerId;
         if (victim.waterpark && !victim.hp) victim.waterpark.killedBy = dart.ownerId;

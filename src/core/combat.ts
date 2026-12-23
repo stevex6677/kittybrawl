@@ -11,6 +11,7 @@ import {
   BOWLING_WINDOW,
   CLAW_FOCUS_DAMAGE_SCALE,
   CLAW_FOCUS_WINDOW,
+  DAMAGE_TAKEN_SKILL_PER_HP,
   HIGH_GROUND_DAMAGE_TAKEN_SCALE,
   HIGH_GROUND_DEFENSE_MIN_DZ,
   HIGH_GROUND_DEFENSE_MIN_Z,
@@ -790,6 +791,10 @@ export function applyPlayerDamage(
 
   const hpBefore = target.hp;
   target.hp = Math.max(0, target.hp - incomingDamage(target, damage, attacker));
+  const dealtHp = Math.max(0, hpBefore - target.hp);
+  if (dealtHp > 0 && target.hp > 0 && attacker && ctx.areEnemies(attacker, target)) {
+    ctx.addSkillMeter(target, dealtHp * DAMAGE_TAKEN_SKILL_PER_HP);
+  }
   if (contact && attacker && target.hp < hpBefore) {
     recordMeleeImpact(ctx, attacker, target, contact);
   }

@@ -108,6 +108,7 @@ import {
   NEUTRAL_FRAME,
   PILLOW_SPLAT_SKILL_GAIN,
   PLAYER_RADIUS,
+  SKILL_START_METER,
   SPRING_HOMING_CONE_RAD,
   SPRING_HOMING_MAX_BEND_RAD,
   SPRING_SPAWN_INTERVAL,
@@ -941,7 +942,10 @@ export class GameEngine {
       reviveCompleteCount: 0,
       kitchenItem: null,
       itemFollowThrough: 0,
-      skillMeter: 0,
+      skillMeter:
+        !this.arena.waterpark && this.config.skillsEnabled && skillForBreed(breed)
+          ? SKILL_START_METER
+          : 0,
       skillChargeTimer: 0,
       skillPending: false,
       skillActive: null,

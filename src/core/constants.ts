@@ -286,6 +286,9 @@ export const BOWLING_COLLISION_DAMAGE = 9;
 export const BOWLING_COLLISION_KNOCKBACK = 260;
 
 /** Skill meter bonus rewards for landing map-item & map-mechanic hits (encouraging interactive play over passive brawling). */
+export const SKILL_START_METER = 20;
+export const RANGED_HIT_SKILL_GAIN = 5;
+export const DAMAGE_TAKEN_SKILL_PER_HP = 0.2;
 export const MAP_ITEM_HIT_SKILL_GAIN = 12;
 export const MAP_MECHANIC_HIT_SKILL_GAIN = 15;
 export const PILLOW_SPLAT_SKILL_GAIN = 16;
