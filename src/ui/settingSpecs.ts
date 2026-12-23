@@ -310,7 +310,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'spaceHeaterRadius', label: 'Space Heater Warm Circle Radius', min: 70, max: 260, step: 5, unit: ' px' },
       { key: 'spaceHeaterHealRate', label: 'Space Heater HP Regen', min: 1, max: 20, step: 0.5, unit: ' HP/s' },
       { key: 'spaceHeaterEnergyRate', label: 'Space Heater Energy Regen', min: 0, max: 30, step: 1, unit: ' /s' },
-      { key: 'shadowClonesDuration', label: 'Shadow Clones Duration', min: 4, max: 20, step: 1, unit: ' s' },
+      { key: 'shadowClonesDuration', label: 'Shadow Clones Duration', min: 4, max: 20, step: 0.5, unit: ' s' },
       { key: 'shadowCloneHp', label: 'Shadow Clone Secret HP', min: 1, max: 50, step: 1, unit: ' HP' },
       { key: 'shadowCloneDamage', label: 'Shadow Clone Swipe Damage', min: 0, max: 30, step: 1, unit: ' HP' },
       { key: 'shadowClonePopDamage', label: 'Shadow Clone Burst-Smoke Damage', min: 0, max: 30, step: 1, unit: ' HP' },

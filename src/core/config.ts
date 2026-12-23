@@ -95,7 +95,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   spaceHeaterRadius: 145,
   spaceHeaterHealRate: 4.5,
   spaceHeaterEnergyRate: 4,
-  shadowClonesDuration: 8,
+  shadowClonesDuration: 6.5,
   shadowCloneHp: 22,
   shadowCloneDamage: 7,
   shadowClonePopDamage: 4,
