@@ -790,8 +790,12 @@ export class TreehouseScene3D implements IArenaScene3D {
    */
   private buildVineLadder(ladder: VineLadderConfig): void {
     const g = new THREE.Group();
-    const x = ladder.hang.x;
-    const z = ladder.hang.y - 6;
+    const fx = Math.cos(ladder.faceAngle);
+    const fy = Math.sin(ladder.faceAngle);
+    const px = -fy;
+    const py = fx;
+    const x = ladder.hang.x + fx * 6;
+    const z = ladder.hang.y + fy * 6;
     const topY = ladder.topZ;
     const vineMat = this.track(new THREE.MeshStandardMaterial({ color: 0x5f7a2e, roughness: 0.9 }));
     const rungMat = this.track(new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.85 }));
@@ -799,13 +803,21 @@ export class TreehouseScene3D implements IArenaScene3D {
       new THREE.MeshStandardMaterial({ color: 0x7cc04e, roughness: 0.8, side: THREE.DoubleSide })
     );
 
-    // Two gently wavy vines from the deck lip down to the meadow
+    // Two gently wavy vines from the deck lip down to the meadow (oriented along ladder.faceAngle)
     const halfW = 15;
     for (const sx of [-1, 1]) {
       const pts: THREE.Vector3[] = [];
       for (let i = 0; i <= 12; i++) {
         const t = i / 12;
-        pts.push(new THREE.Vector3(x + sx * halfW + Math.sin(t * 9 + sx) * 1.6, topY - 4 - t * (topY - 2), z + Math.cos(t * 7) * 1.2));
+        const sideOff = sx * halfW + Math.sin(t * 9 + sx) * 1.6;
+        const depthOff = Math.cos(t * 7) * 1.2;
+        pts.push(
+          new THREE.Vector3(
+            x + px * sideOff + fx * depthOff,
+            topY - 4 - t * (topY - 2),
+            z + py * sideOff + fy * depthOff
+          )
+        );
       }
       const geo = this.track(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 2.1, 7, false));
       const vine = new THREE.Mesh(geo, vineMat);
@@ -813,26 +825,33 @@ export class TreehouseScene3D implements IArenaScene3D {
       g.add(vine);
     }
 
-    // Branch rungs
+    // Branch rungs positioned at the exact rung-reach distance ahead of the climbing cat
     const rungGeo = this.track(new THREE.CylinderGeometry(1.8, 2.1, halfW * 2 + 6, 7));
     const rungs = ladderRungLayout(ladder);
+    const rungX = ladder.hang.x + fx * LADDER_RUNG_REACH;
+    const rungZ = ladder.hang.y + fy * LADDER_RUNG_REACH;
+    const rungYaw = Math.atan2(py, px);
     for (let r = 0; r < rungs.count; r++) {
       const y = rungs.first + r * rungs.spacing;
-      const rung = this.addMesh(g, rungGeo, rungMat, x, y, ladder.hang.y - LADDER_RUNG_REACH);
+      const rung = this.addMesh(g, rungGeo, rungMat, rungX, y, rungZ);
+      rung.rotation.order = 'YXZ';
+      rung.rotation.y = -rungYaw;
       rung.rotation.z = Math.PI / 2 + Math.sin(r * 2.3) * 0.06;
     }
 
-    // Leaf clusters along the vines
+    // Leaf clusters along the outer face of the vines
     const leafGeo = this.track(new THREE.CircleGeometry(4.2, 6));
     for (let i = 0; i < 18; i++) {
       const sx = i % 2 === 0 ? -1 : 1;
+      const sideOff = sx * (halfW + 3 + (i % 3));
+      const outOff = -(2 + (i % 4));
       const leaf = this.addMesh(
         g,
         leafGeo,
         leafMat,
-        x + sx * (halfW + 3 + (i % 3)),
+        x + px * sideOff + fx * outOff,
         10 + ((i * 37) % Math.max(20, topY - 20)),
-        z + 2 + (i % 4)
+        z + py * sideOff + fy * outOff
       );
       leaf.rotation.set(-0.4 + (i % 5) * 0.2, sx * 0.7, (i * 1.3) % Math.PI);
       leaf.scale.set(1, 1.6, 1);

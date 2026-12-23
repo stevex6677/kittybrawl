@@ -158,15 +158,15 @@ export function createTreehouseArena(size: ArenaMap['size']): ArenaMap {
       passUnder: true,
     });
 
-    // 5. Eight Elliptical Arc Sky Bridges (shorter curved path between decks + brings high ground closer to meadow!)
-    placeBridge('bridge-w-north', { x: 112, y: midY - 62 }, { x: nwArc.x - 16, y: nwArc.y + 24 }, 82, 'rope');
-    placeBridge('bridge-n-west', { x: nwArc.x + 26, y: nwArc.y - 10 }, { x: cx - 112, y: 132 }, 82, 'rope');
-    placeBridge('bridge-n-east', { x: cx + 112, y: 132 }, { x: neArc.x - 26, y: neArc.y - 10 }, 82, 'rope');
-    placeBridge('bridge-e-north', { x: neArc.x + 16, y: neArc.y + 24 }, { x: width - 112, y: midY - 62 }, 82, 'rope');
-    placeBridge('bridge-e-south', { x: width - 112, y: midY + 62 }, { x: seArc.x + 16, y: seArc.y - 24 }, 82, 'vine');
-    placeBridge('bridge-s-east', { x: seArc.x - 26, y: seArc.y + 10 }, { x: cx + 100, y: height - 78 }, 80, 'vine');
-    placeBridge('bridge-s-west', { x: cx - 100, y: height - 78 }, { x: swArc.x + 26, y: swArc.y + 10 }, 80, 'vine');
-    placeBridge('bridge-w-south', { x: swArc.x - 16, y: swArc.y - 24 }, { x: 112, y: midY + 62 }, 82, 'vine');
+    // 5. Eight Elliptical Arc Sky Bridges (shorter curved path between decks + generous width to prevent accidental falls!)
+    placeBridge('bridge-w-north', { x: 112, y: midY - 62 }, { x: nwArc.x - 16, y: nwArc.y + 24 }, 96, 'rope');
+    placeBridge('bridge-n-west', { x: nwArc.x + 26, y: nwArc.y - 10 }, { x: cx - 112, y: 132 }, 96, 'rope');
+    placeBridge('bridge-n-east', { x: cx + 112, y: 132 }, { x: neArc.x - 26, y: neArc.y - 10 }, 96, 'rope');
+    placeBridge('bridge-e-north', { x: neArc.x + 16, y: neArc.y + 24 }, { x: width - 112, y: midY - 62 }, 96, 'rope');
+    placeBridge('bridge-e-south', { x: width - 112, y: midY + 62 }, { x: seArc.x + 16, y: seArc.y - 24 }, 96, 'vine');
+    placeBridge('bridge-s-east', { x: seArc.x - 26, y: seArc.y + 10 }, { x: cx + 100, y: height - 78 }, 94, 'vine');
+    placeBridge('bridge-s-west', { x: cx - 100, y: height - 78 }, { x: swArc.x + 26, y: swArc.y + 10 }, 94, 'vine');
+    placeBridge('bridge-w-south', { x: swArc.x - 16, y: swArc.y - 24 }, { x: 112, y: midY + 62 }, 96, 'vine');
 
     // 6. Single-tier Seesaw Slam Stumps in the wide-open central meadow (directly jumpable from ground!)
     placeRect('stump-tier2', slamX - 43, midY - 46, 86, 92, 'crate', slamStumpZ);
@@ -223,15 +223,15 @@ export function createTreehouseArena(size: ArenaMap['size']): ArenaMap {
       passUnder: true,
     });
 
-    // 5. Eight Elliptical Arc Sky Bridges (shorter curved path between decks + brings high ground closer to meadow!)
-    placeBridge('bridge-w-north', { x: 136, y: midY - 88 }, { x: nwArc.x - 18, y: nwArc.y + 28 }, 90, 'rope');
-    placeBridge('bridge-n-west', { x: nwArc.x + 30, y: nwArc.y - 12 }, { x: cx - 160, y: 162 }, 90, 'rope');
-    placeBridge('bridge-n-east', { x: cx + 160, y: 162 }, { x: neArc.x - 30, y: neArc.y - 12 }, 90, 'rope');
-    placeBridge('bridge-e-north', { x: neArc.x + 18, y: neArc.y + 28 }, { x: width - 136, y: midY - 88 }, 90, 'rope');
-    placeBridge('bridge-e-south', { x: width - 136, y: midY + 88 }, { x: seArc.x + 18, y: seArc.y - 28 }, 90, 'vine');
-    placeBridge('bridge-s-east', { x: seArc.x - 30, y: seArc.y + 12 }, { x: cx + 144, y: height - 90 }, 86, 'vine');
-    placeBridge('bridge-s-west', { x: cx - 144, y: height - 90 }, { x: swArc.x + 30, y: swArc.y + 12 }, 86, 'vine');
-    placeBridge('bridge-w-south', { x: swArc.x - 18, y: swArc.y - 28 }, { x: 136, y: midY + 88 }, 90, 'vine');
+    // 5. Eight Elliptical Arc Sky Bridges (shorter curved path between decks + generous width to prevent accidental falls!)
+    placeBridge('bridge-w-north', { x: 136, y: midY - 88 }, { x: nwArc.x - 18, y: nwArc.y + 28 }, 104, 'rope');
+    placeBridge('bridge-n-west', { x: nwArc.x + 30, y: nwArc.y - 12 }, { x: cx - 160, y: 162 }, 104, 'rope');
+    placeBridge('bridge-n-east', { x: cx + 160, y: 162 }, { x: neArc.x - 30, y: neArc.y - 12 }, 104, 'rope');
+    placeBridge('bridge-e-north', { x: neArc.x + 18, y: neArc.y + 28 }, { x: width - 136, y: midY - 88 }, 104, 'rope');
+    placeBridge('bridge-e-south', { x: width - 136, y: midY + 88 }, { x: seArc.x + 18, y: seArc.y - 28 }, 104, 'vine');
+    placeBridge('bridge-s-east', { x: seArc.x - 30, y: seArc.y + 12 }, { x: cx + 144, y: height - 90 }, 100, 'vine');
+    placeBridge('bridge-s-west', { x: cx - 144, y: height - 90 }, { x: swArc.x + 30, y: swArc.y + 12 }, 100, 'vine');
+    placeBridge('bridge-w-south', { x: swArc.x - 18, y: swArc.y - 28 }, { x: 136, y: midY + 88 }, 104, 'vine');
 
     // 6. Single-tier Seesaw Slam Stumps (directly jumpable from ground!)
     placeRect('stump-tier2', slamX - 49, midY - 52, 98, 104, 'crate', slamStumpZ);
@@ -311,17 +311,27 @@ export function createTreehouseArena(size: ArenaMap['size']): ArenaMap {
         },
       ];
 
-  // Slow solo route to the canopy: one centered vine ladder on the North Grand Treehouse's front lip.
+  // Symmetric solo routes to the canopy: twin centered vine ladders on the North & South decks' inward lips.
   const northDeck = obstacles.find((o) => o.prop === 'treehouse-north')!;
-  const deckFront = northDeck.y + northDeck.h;
+  const northFront = northDeck.y + northDeck.h;
+  const southDeck = obstacles.find((o) => o.prop === 'treehouse-south')!;
+  const southFront = southDeck.y;
   const ladders: NonNullable<ArenaMap['treehouse']>['ladders'] = [
     {
       id: 'vine-ladder-north',
-      base: { x: cx, y: deckFront + 34 },
-      hang: { x: cx, y: deckFront + 12 },
-      top: { x: cx, y: deckFront - 36 },
+      base: { x: cx, y: northFront + 34 },
+      hang: { x: cx, y: northFront + 12 },
+      top: { x: cx, y: northFront - 36 },
       topZ: canopyZ,
       faceAngle: -Math.PI / 2,
+    },
+    {
+      id: 'vine-ladder-south',
+      base: { x: cx, y: southFront - 34 },
+      hang: { x: cx, y: southFront - 12 },
+      top: { x: cx, y: southFront + 36 },
+      topZ: canopyZ,
+      faceAngle: Math.PI / 2,
     },
   ];
 
