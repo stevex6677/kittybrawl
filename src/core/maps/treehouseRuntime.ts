@@ -421,19 +421,26 @@ export function spawnInitialTreehouseSprings(ctx: CoreContext): void {
     });
   };
 
-  const groundSpots: Vec2[] = large
+  // Only 2 symmetric ground springs on the meadow (either north pair or south pair) to keep the canopy as the main ammo prize
+  const northPair: Vec2[] = large
     ? [
         { x: 230, y: 290 },
         { x: w - 230, y: 290 },
-        { x: 230, y: h - 220 },
-        { x: w - 230, y: h - 220 },
       ]
     : [
         { x: 175, y: 220 },
         { x: w - 175, y: 220 },
+      ];
+  const southPair: Vec2[] = large
+    ? [
+        { x: 230, y: h - 220 },
+        { x: w - 230, y: h - 220 },
+      ]
+    : [
         { x: 175, y: h - 165 },
         { x: w - 175, y: h - 165 },
       ];
+  const groundSpots: Vec2[] = ctx.rand() < 0.5 ? northPair : southPair;
   let springIdx = 0;
   for (const pos of groundSpots) {
     if (outsideArena(ctx.arena, pos, 24)) continue;
@@ -464,38 +471,21 @@ export function spawnInitialTreehouseSprings(ctx: CoreContext): void {
     spawnSpringAt(pos, deck.surfaceHeight, springIdx++);
   }
 
-  // Random opening Mega Spring on the neutral North or South canopy deck (1/3 North, 1/3 South, 1/3 None)
-  const openingMegaRoll = ctx.rand();
-  if (openingMegaRoll < 1 / 3) {
-    spawnCanopyMegaSpringAt(ctx, 'treehouse-north', false);
-  } else if (openingMegaRoll < 2 / 3) {
-    spawnCanopyMegaSpringAt(ctx, 'treehouse-south', false);
-  }
+  // Guaranteed 2 symmetric opening Mega Springs on the neutral North & South canopy decks
+  spawnCanopyMegaSpringAt(ctx, 'treehouse-north', false);
+  spawnCanopyMegaSpringAt(ctx, 'treehouse-south', false);
   ctx.treehouseMegaSpringTimer =
     TREEHOUSE.megaSpringRespawnMin +
     ctx.rand() * (TREEHOUSE.megaSpringRespawnMax - TREEHOUSE.megaSpringRespawnMin);
 
-  // Randomized symmetric mid-arc treats on the 4 elliptical perches (NW/NE/SW/SE):
-  // 2 opposite perches get elevated Mystery Blind Boxes; the other 2 opposite perches get Toy Springs!
-  const flipArc = ctx.rand() < 0.5;
-  const boxPerches = flipArc
-    ? ['treehouse-corner-nw', 'treehouse-corner-se']
-    : ['treehouse-corner-ne', 'treehouse-corner-sw'];
-  const springPerches = flipArc
-    ? ['treehouse-corner-ne', 'treehouse-corner-sw']
-    : ['treehouse-corner-nw', 'treehouse-corner-se'];
-
-  for (const propName of springPerches) {
-    const perch = ctx.arena.obstacles.find((o) => o.prop === propName);
-    if (!perch || perch.surfaceHeight === undefined) continue;
-    spawnSpringAt(
-      { x: perch.x + perch.w * 0.5, y: perch.y + perch.h * 0.5 },
-      perch.surfaceHeight,
-      springIdx++
-    );
-  }
+  // All 4 elliptical mid-arc canopy perches (NW/NE/SW/SE) start stocked with Mystery Blind Boxes
   if (ctx.config.maxBreakableBoxes > 0) {
-    for (const propName of boxPerches) {
+    for (const propName of [
+      'treehouse-corner-nw',
+      'treehouse-corner-ne',
+      'treehouse-corner-sw',
+      'treehouse-corner-se',
+    ]) {
       const perch = ctx.arena.obstacles.find((o) => o.prop === propName);
       if (!perch || perch.surfaceHeight === undefined) continue;
       ctx.boxes.push({

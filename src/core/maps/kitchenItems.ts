@@ -6,7 +6,7 @@ export const TOSS_RECOVERY = 0.22;
 export const CARRY_SPEED = 0.8;
 export const PAN_CARRY_SPEED = 0.88;
 export const PILLOW_CARRY_SPEED = 0.9;
-export const PAN_DAMAGE = 1.6;
+export const PAN_DAMAGE = 1.78;
 export const PAN_REACH_BONUS = 12;
 // Pillows deal light damage with huge knockback (3x bare-paw launch distance), wide reach,
 // fast bare-paw startup, slightly slower swing cadence, zero attacker recoil, and bonus damage + stun on solid wall splats.
@@ -42,7 +42,7 @@ export const PILLOW_WALL_SPLAT_BOUNCE = 150;
 export const PILLOW_WALL_SPLAT_COOLDOWN = 2.2;
 // Bowls and plates differ only in appearance. Scale both with spring settings.
 export const DISH_RANGE_MULT = 1.35;
-export const DISH_DAMAGE_MULT = 1.5;
+export const DISH_DAMAGE_MULT = 1.6;
 export const SHARD_RADIUS = 110;
 export const DISH_FLIGHT_TIME = 0.6;
 const DISH_GRAVITY = 460;

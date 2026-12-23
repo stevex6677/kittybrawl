@@ -153,8 +153,8 @@ export const TREEHOUSE = {
   slamDwellDuration: 0.22,
   /** Max extra time (s) a cat standing on the downed Hammer End holds the plank down before spring-back nudges them off */
   hammerHoldMaxAge: 1.5,
-  /** Starting Toy Springs per cat on Treehouse Park (lowered from 3 to encourage map control & kiting) */
-  startSprings: 1,
+  /** Starting Toy Springs per cat on Treehouse Park (unified with global SPRING_START_COUNT) */
+  startSprings: 2,
   /** Minimum takeoff height required to trigger the seesaw (must drop from the adjacent slam stump!) */
   highSlamMinStartZ: 52,
   /** Cooldown after impact */
@@ -191,11 +191,11 @@ export const TREEHOUSE = {
   canOpenedLifetime: CAN_OPENED_LIFETIME,
   /** Seconds to climb a vine ladder from the ground to the canopy (brisk 1.1s climb). */
   ladderClimbTime: 1.1,
-  /** Randomized mid-match North/South canopy Mega Spring respawn cadence (seconds). */
-  megaSpringRespawnMin: 8.5,
-  megaSpringRespawnMax: 14.5,
-  /** Probability a North/South Mega Spring rolls in when the canopy respawn timer fires. */
-  megaSpringRespawnChance: 0.72,
+  /** Mid-match North/South canopy Mega Spring respawn cadence (seconds). */
+  megaSpringRespawnMin: 7,
+  megaSpringRespawnMax: 10,
+  /** Probability a North/South Mega Spring rolls in when the canopy respawn timer fires (guaranteed 100%). */
+  megaSpringRespawnChance: 1.0,
   /** Maximum grounded Mega Springs simultaneously waiting on the North/South canopy decks. */
   megaSpringMaxOnCanopy: 2,
   /** Fraction of the climb spent stepping from where Jump was pressed onto the vine. */

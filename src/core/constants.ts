@@ -45,9 +45,9 @@ export const PUSHABLE_PROP_RADIUS = 13;
 /** Floor splash radius (px, plus target radius) when a knocked-off furniture prop shatters. */
 export const PUSHABLE_PROP_IMPACT_RADIUS = 130;
 /** Damage dealt to ground enemies hit by a falling furniture prop shattering on the floor. */
-export const PUSHABLE_PROP_IMPACT_DAMAGE = 18;
+export const PUSHABLE_PROP_IMPACT_DAMAGE = 22;
 /** Full stun duration (s) inflicted on ground enemies hit by a shattered falling prop. */
-export const PUSHABLE_PROP_IMPACT_STUN = 0.5;
+export const PUSHABLE_PROP_IMPACT_STUN = 0.75;
 /** Outward knockback impulse (px/s) applied to ground enemies hit by a shattered falling prop. */
 export const PUSHABLE_PROP_IMPACT_KNOCKBACK = 200;
 /** Maximum elevation (px) for a cat to count as "on the ground" for falling prop impacts. */
@@ -77,17 +77,17 @@ export const ENERGY_PENALTY_START_FRAC = 0.7;
 export const ENERGY_MIN_SPEED_SCALE = 0.5;
 
 /** Toy Springs each cat starts a round carrying */
-export const SPRING_START_COUNT = 1;
+export const SPRING_START_COUNT = 2;
 /** Maximum Toy Springs a cat can carry at once */
 export const SPRING_MAX_CARRY = 3;
 export const SPRING_PICKUP_EXTRA_REACH = 14;
 /** A Cat Can thrown from at least this much higher up auto-targets teammates below (to share it). */
 export const LOB_TO_ALLY_MIN_DROP = 40;
 export const SPRING_PICKUP_MAX_VERTICAL_DIFF = 34;
-export const SPRING_SPAWN_INTERVAL = 7;
+export const SPRING_SPAWN_INTERVAL = 5;
 export const SPRING_SPAWN_CHANCE = 0.65;
-export const MAX_FLOOR_SPRINGS = 3;
-export const MAX_TOTAL_SPRINGS_IN_ARENA = 6;
+export const MAX_FLOOR_SPRINGS = 5;
+export const MAX_TOTAL_SPRINGS_IN_ARENA = 10;
 export const SPRING_AIM_DELAY = 0.16;
 /** Seconds after entering aim mode to reach full throw charge (springs, snowballs, dishes, pillows & cans). */
 export const THROW_CHARGE_SECONDS = 0.65;

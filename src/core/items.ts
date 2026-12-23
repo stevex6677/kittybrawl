@@ -310,9 +310,11 @@ export function updateBreakableBoxes(ctx: CoreContext, dt: number): void {
           rawMax,
           ctx.arena.size === 'large' ? WATERPARK.crates.maxLarge : WATERPARK.crates.maxSmall
         )
-      : (ctx.arena.treehouse || hasCatLofts || hasKitchenHigh || hasPlaygroundHigh) && rawMax > 0
-        ? rawMax + 2
-        : rawMax;
+      : ctx.arena.treehouse && rawMax > 0
+        ? Math.min(4, rawMax + 1)
+        : (hasCatLofts || hasKitchenHigh || hasPlaygroundHigh) && rawMax > 0
+          ? rawMax + 2
+          : rawMax;
   if (maxBoxes > 0) {
     ctx.boxSpawnTimer -= dt;
     if (ctx.boxSpawnTimer <= 0) {
@@ -325,9 +327,6 @@ export function updateBreakableBoxes(ctx: CoreContext, dt: number): void {
             : ctx.config.boxSpawnInterval
       );
       if (ctx.boxes.length < maxBoxes) {
-        const canopyBoxes = ctx.arena.treehouse
-          ? ctx.boxes.filter((b) => (b.z ?? 0) >= ctx.arena.treehouse!.canopyZ - 20).length
-          : 0;
         const loftBoxes = hasCatLofts
           ? ctx.boxes.filter((b) => (b.z ?? 0) >= 80).length
           : 0;
@@ -337,7 +336,8 @@ export function updateBreakableBoxes(ctx: CoreContext, dt: number): void {
         const playgroundHighBoxes = hasPlaygroundHigh
           ? ctx.boxes.filter((b) => (b.z ?? 0) >= 85).length
           : 0;
-        if (ctx.arena.treehouse && canopyBoxes < 2 && ctx.rand() < 0.55) {
+        if (ctx.arena.treehouse) {
+          // On Treehouse Park, Mystery Blind Boxes spawn exclusively on the 4 canopy corner perches!
           trySpawnCanopyBox(ctx);
         } else if (hasCatLofts && loftBoxes < 2 && ctx.rand() < 0.55 && trySpawnCatLoftBox(ctx)) {
           // Spawned on an open two-tier cat loft perch
@@ -373,6 +373,8 @@ export function updateBreakableBoxes(ctx: CoreContext, dt: number): void {
  * contested box on the center line, up on low central furniture when there is some.
  */
 export function spawnOpeningBoxes(ctx: CoreContext): void {
+  // Treehouse Park places all Mystery Blind Boxes exclusively on the 4 canopy corner perches (in spawnInitialTreehouseSprings).
+  if (ctx.arena.treehouse) return;
   const { width, height } = ctx.arena;
   const cx = width / 2;
   const add = (pos: Vec2, z?: number) => {

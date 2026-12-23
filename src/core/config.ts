@@ -41,7 +41,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   jumpCooldown: 0.16,
 
   // Melee Attack
-  meleeDamage: 18.7,
+  meleeDamage: 16.8,
   meleeCooldown: 0.58,
   meleeRange: 80,
   meleeAngle: 105,
@@ -117,10 +117,10 @@ export const DEFAULT_CONFIG: GameConfig = {
   tomeHealRate: 15,
   tomeMegaShotCharges: 3,
   tomeDropChancePct: 100,
-  maxBreakableBoxes: 2,
+  maxBreakableBoxes: 3,
   boxSpawnInterval: 12,
-  maxPushableProps: 2,
-  propSpawnInterval: 12,
+  maxPushableProps: 3,
+  propSpawnInterval: 9,
 
   // Dynamic Camera (fixed full-arena view by default)
   cameraDynamicEnabled: false,
