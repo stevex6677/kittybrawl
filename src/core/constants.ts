@@ -192,8 +192,12 @@ export const MELEE_HITSTOP_HIT = 0.038;
 export const MELEE_HITSTOP_CLASH = 0.055;
 /** Symmetric recoil speed applied to both cats on a Claw Clash (px/s) */
 export const MELEE_CLASH_KNOCKBACK = 440;
-/** Max vertical gap for melee hits (allows floor <-> sofa/table while letting high leaps evade) */
+/** Max downward vertical gap for melee hits (high ground can still swat cats below) */
 export const MELEE_MAX_VERTICAL_DIFF = 56;
+/** Tighter upward vertical gap so low-ground melee cannot easily reach cats perched on furniture */
+export const MELEE_MAX_UPWARD_VERTICAL_DIFF = 34;
+/** Bonus damage multiplier when a spring/projectile strikes an enemy mid-Dash (plus interrupts the Dash) */
+export const DASH_SPRING_HIT_DAMAGE_MULT = 1.5;
 
 export const TAP_WINDOW_SEC = 1.1;
 /** Reference cadence (Hz) used solely to normalize Brake tap-frequency feel & loaf animation */

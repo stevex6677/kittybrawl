@@ -21,6 +21,7 @@ import {
   CAT_BODY_HEIGHT,
   DART_CAT_HIT_EXTRA,
   DART_RADIUS,
+  DASH_SPRING_HIT_DAMAGE_MULT,
   FEEDER_SOLID_HEIGHT,
   LOB_TO_ALLY_MIN_DROP,
   MAX_FLOOR_SPRINGS,
@@ -1060,9 +1061,20 @@ export function detonateMegaShot(
     if (p.bath) {
       soakBath(p, 1, dart.ownerId);
     }
+    const splashHitDash = p.dashTimer > 0;
+    if (splashHitDash) {
+      p.dashTimer = 0;
+      p.selfVel.x = 0;
+      p.selfVel.y = 0;
+      p.vel.x = 0;
+      p.vel.y = 0;
+    }
     ctx.damagePlayer(
       p,
-      effectiveDartDamage(dart, p.z) * MEGA_SHOT_SPLASH_DAMAGE_FRAC * falloff,
+      effectiveDartDamage(dart, p.z) *
+        MEGA_SHOT_SPLASH_DAMAGE_FRAC *
+        falloff *
+        (splashHitDash ? DASH_SPRING_HIT_DAMAGE_MULT : 1),
       (dx / nd) * kb,
       (dy / nd) * kb,
       'spring',
@@ -1497,9 +1509,18 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
             waterPark: true,
           });
         }
+        const hitDuringDash = victim.dashTimer > 0;
+        const dashHitMult = hitDuringDash ? DASH_SPRING_HIT_DAMAGE_MULT : 1;
+        if (hitDuringDash) {
+          victim.dashTimer = 0;
+          victim.selfVel.x = 0;
+          victim.selfVel.y = 0;
+          victim.vel.x = 0;
+          victim.vel.y = 0;
+        }
         ctx.damagePlayer(
           victim,
-          effectiveDartDamage(dart, victim.z),
+          effectiveDartDamage(dart, victim.z) * dashHitMult,
           hitVx * impact,
           hitVy * impact,
           'spring',

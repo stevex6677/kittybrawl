@@ -473,7 +473,8 @@ export function updatePlayer(
     (p.shadowSmokeSlowTimer > 0 ? SHADOW_CLONES.popBurstSlowFactor : 1) *
     (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
     (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
-    (p.laserHookedBy !== null ? LASER_POINTER.chaseSpeedScale : 1);
+    (p.laserHookedBy !== null ? LASER_POINTER.chaseSpeedScale : 1) *
+    (p.bath ? (BATH.wetSpeedScale[p.bath.wet] ?? 1) : 1);
   const breedStats = ctx.getPlayerStats(p);
   const breedSpeedMult = BREED_STATS[p.breed].speedMult;
   const roombaMult = Math.max(0.5, ctx.config.roombaSpeedMult);
@@ -601,6 +602,7 @@ export function updatePlayer(
     frame.dashPressed &&
     p.dashCooldownTimer <= 0 &&
     p.dashTimer <= 0 &&
+    p.meleePhase === 'idle' &&
     ctx.canAffordDash(p);
   const rangedBlocked =
     locked ||
@@ -1192,11 +1194,12 @@ export function updatePlayer(
     ctx.emit({ type: 'snow-kick', player: p, vel: p.vel, dt });
   }
 
-  // Trigger Melee Attack windup
+  // Trigger Melee Attack windup (disallowed during active Dash to prevent Dash-Melee slide-lunges)
   if (
     !locked &&
     !eatingTarget &&
     frame.meleePressed &&
+    p.dashTimer <= 0 &&
     p.meleeCooldownTimer <= 0 &&
     p.meleePhase === 'idle' &&
     p.hitstunTimer <= 0 &&

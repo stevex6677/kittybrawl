@@ -203,6 +203,7 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
         target.knockbackVel.x += dirX * kb;
         target.knockbackVel.y += dirY * kb;
         target.hitstunTimer = Math.max(target.hitstunTimer, TREEHOUSE.slamWaveHitstun);
+        target.stunTimer = Math.max(target.stunTimer, TREEHOUSE.slamWaveStun);
         target.knockbackLockTimer = Math.max(target.knockbackLockTimer, 0.28);
         target.isEating = false;
         target.isHealing = false;
@@ -224,6 +225,7 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
         c.knockbackVel.x += dirX * TREEHOUSE.slamWaveKnockback * falloff;
         c.knockbackVel.y += dirY * TREEHOUSE.slamWaveKnockback * falloff;
         c.hitstunTimer = Math.max(c.hitstunTimer, TREEHOUSE.slamWaveHitstun);
+        c.stunTimer = Math.max(c.stunTimer, TREEHOUSE.slamWaveStun);
       }
       ctx.emit({
         type: 'seesaw-slam-wave',

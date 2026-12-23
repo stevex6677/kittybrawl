@@ -56,7 +56,7 @@ export const SNOW_BACKYARD = {
   /** How fast cold exposure decays per second once back on dry wood / BBQ warmth. */
   warmupRate: 1.35,
   /** Seconds of holding Spring (neutral stick) on snow to craft 1 snowball. */
-  packInterval: 0.55,
+  packInterval: 0.45,
   /** Max elevation (world units) considered touching ground snow (dry wooden furniture z > 5 is safe). */
   snowFloorZ: 5,
   /** Attribution window (s) so knocking an enemy into snow credits the freeze KO. */

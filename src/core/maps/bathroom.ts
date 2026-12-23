@@ -32,6 +32,10 @@ export const BATH = {
   wetLayerTime: 5,
   /** Max-HP fraction lost per second at 0..3 drops. */
   wetDamage: [0, 0.003, 0.006, 0.012],
+  /** Move & dash speed multiplier at 0..3 drops (3 drops = -25% speed). */
+  wetSpeedScale: [1, 0.92, 0.84, 0.75],
+  /** Melee damage multiplier at 0..3 drops (3 drops = -30% melee damage). */
+  wetMeleeScale: [1, 0.9, 0.8, 0.7],
   /** A fixed dryer removes one drop per interval while the cat stands in its warm circle. */
   dryInterval: 0.5,
   /** Warm-air circle around each fixed dryer stand (measured to the cat's centre). */

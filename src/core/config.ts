@@ -33,7 +33,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   dashDuration: 0.14,
   dashCooldown: 0.35,
   dashEnergyCost: 8,
-  dashSkillGainPerEnergy: 0.625, // 8 Energy per full Dash grants 5 skill meter points.
+  dashSkillGainPerEnergy: 0.15, // 8 Energy per full Dash grants 1.2 skill meter points.
 
   // Jump
   jumpVelocity: 430,
@@ -41,7 +41,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   jumpCooldown: 0.16,
 
   // Melee Attack
-  meleeDamage: 22,
+  meleeDamage: 18.7,
   meleeCooldown: 0.5,
   meleeRange: 80,
   meleeAngle: 105,

@@ -19,12 +19,14 @@ import {
   MELEE_HITSTOP_HIT,
   MELEE_HITSTUN_DURATION,
   MELEE_INTERACT_NEARBY_RANGE,
+  MELEE_MAX_UPWARD_VERTICAL_DIFF,
   MELEE_MAX_VERTICAL_DIFF,
   MELEE_STARTUP_DURATION,
   normalizeAngle,
 } from './constants';
 import type { CoreContext } from './context';
 import type { HitCause, MeleeContact } from './events';
+import { BATH } from './maps/bathroom';
 import {
   PAN_DAMAGE,
   PAN_REACH_BONUS,
@@ -144,6 +146,8 @@ export function hasEnemyInMeleeStrikeZone(
   const range = meleeRangeOf(ctx, p);
   const halfArc = meleeArcOf(ctx, p) * 0.5;
   const check = (target: PlayerState): boolean => {
+    const zDiff = target.z - p.z;
+    if (zDiff > MELEE_MAX_UPWARD_VERTICAL_DIFF || zDiff < -MELEE_MAX_VERTICAL_DIFF) return false;
     const dx = target.pos.x - p.pos.x;
     const dy = target.pos.y - p.pos.y;
     const dist = Math.hypot(dx, dy);
@@ -177,6 +181,7 @@ export function startMeleeAttack(ctx: CoreContext, attacker: PlayerState): void 
         : 1);
   attacker.meleePhase = 'windup';
   attacker.meleePhaseTimer = MELEE_STARTUP_DURATION;
+  attacker.dashTimer = 0;
   attacker.meleeHitDealt = false;
   attacker.meleeHitTargets = [];
   const arcRad = meleeArcOf(ctx, attacker);
@@ -196,8 +201,10 @@ export function isMeleeInConeAndLOS(
   attacker: PlayerState,
   target: PlayerState
 ): boolean {
-  // Allow floor <-> sofa/table hits while letting a high mid-air leap evade a grounded swipe
-  if (Math.abs(target.z - attacker.z) > MELEE_MAX_VERTICAL_DIFF) return false;
+  // Asymmetric vertical protection: high ground (sofa/bed/counter) blocks upward ground swipes (> 34px)
+  // while elevated cats can still swat enemies below (up to 56px drop)
+  const zDiff = target.z - attacker.z;
+  if (zDiff > MELEE_MAX_UPWARD_VERTICAL_DIFF || zDiff < -MELEE_MAX_VERTICAL_DIFF) return false;
   const dx = target.pos.x - attacker.pos.x;
   const dy = target.pos.y - attacker.pos.y;
   const dist = Math.hypot(dx, dy);
@@ -327,7 +334,8 @@ function applyMeleeHit(ctx: CoreContext, attacker: PlayerState, target: PlayerSt
     ? ctx.config.rampageSwingDamage
     : ctx.getPlayerStats(attacker).meleeDamage *
       (swingsPan(attacker) ? PAN_DAMAGE : pillow ? PILLOW_MELEE_DAMAGE : 1);
-  const meleeDmg = baseDmg * ctx.getEffectiveStatScale(attacker);
+  const bathWetMeleeMult = attacker.bath ? (BATH.wetMeleeScale[attacker.bath.wet] ?? 1) : 1;
+  const meleeDmg = baseDmg * ctx.getEffectiveStatScale(attacker) * bathWetMeleeMult;
   const kb = scratcher
     ? SCRATCHER_RAMPAGE.swingKnockback
     : ctx.config.meleeKnockback *
@@ -606,7 +614,8 @@ export function resolveMeleeCombat(ctx: CoreContext): void {
       ? ctx.config.rampageSwingDamage
       : ctx.getPlayerStats(attacker).meleeDamage *
         (swingsPan(attacker) ? PAN_DAMAGE : pillow ? PILLOW_MELEE_DAMAGE : 1);
-    const meleeDmg = baseDmg * ctx.getEffectiveStatScale(attacker);
+    const bathWetMeleeMult = attacker.bath ? (BATH.wetMeleeScale[attacker.bath.wet] ?? 1) : 1;
+  const meleeDmg = baseDmg * ctx.getEffectiveStatScale(attacker) * bathWetMeleeMult;
     const kb = scratcher
       ? SCRATCHER_RAMPAGE.swingKnockback
       : ctx.config.meleeKnockback * (pillow ? PILLOW_MELEE_KNOCKBACK_MULT : 1);

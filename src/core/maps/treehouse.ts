@@ -160,11 +160,13 @@ export const TREEHOUSE = {
   /** Cooldown after impact */
   highSlamCooldown: 0.92,
   /** Knockback shockwave radius (px) around Hammer End when launching a teammate */
-  slamWaveRadius: 230,
+  slamWaveRadius: 320,
   /** Peak knockback speed (px/s) applied to nearby enemies by a teamwork seesaw slam */
   slamWaveKnockback: 520,
-  /** Brief stun (s) applied to enemies knocked back by the seesaw slam shockwave */
+  /** Brief hitstun (s) applied to enemies knocked back by the seesaw slam shockwave */
   slamWaveHitstun: 0.38,
+  /** Full stun duration (s) applied to enemies caught in the seesaw slam shockwave */
+  slamWaveStun: 0.5,
   /** Temporary Nine Lives Shield duration (s) granted to grounded teammates upon launching a rider */
   slamShieldDuration: 3.0,
   /** Catapult trajectory clearance */
@@ -175,8 +177,8 @@ export const TREEHOUSE = {
   canMaxHpHeal: CAN_MAX_HP_HEAL,
   /** Opened Cat Cans stay fresh for teammates to gather and share */
   canOpenedLifetime: CAN_OPENED_LIFETIME,
-  /** Seconds to climb a vine ladder from the ground to the canopy (slower than seesaw, fast enough to contest North Mega Springs). */
-  ladderClimbTime: 2.4,
+  /** Seconds to climb a vine ladder from the ground to the canopy (+40% faster than original 2.4s). */
+  ladderClimbTime: 1.7,
   /** Randomized mid-match North/South canopy Mega Spring respawn cadence (seconds). */
   megaSpringRespawnMin: 8.5,
   megaSpringRespawnMax: 14.5,
