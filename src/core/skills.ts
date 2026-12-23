@@ -639,7 +639,7 @@ export function yowlBeats(t: number): YowlBeats {
  *
  * Each decoy mirrors real Yolo's exact overhead status bar (tag, HP, energy, toy springs, active
  * skill ring) and 3D appearance, prowls independently with flanking AI, and swipes with claws—yet
- * secretly holds only fragile `shadowCloneHp` (default 22 HP). When shattered by damage, a clone
+ * secretly holds only fragile `shadowCloneHp` (default 15 HP). When shattered by damage, a clone
  * detonates into an 80px burst of dark shadow smoke that deals light AOE damage (`shadowClonePopDamage`,
  * default 4 HP) and briefly slows and flinches nearby enemies.
  */
@@ -653,9 +653,9 @@ export const SHADOW_CLONES = {
   /** Target triangle scatter radius around cast position when shuffling real + 2 clones (px) */
   splitRadius: 88,
   /** Clone melee knockback multiplier vs. normal swipe knockback */
-  cloneKnockbackScale: 0.55,
+  cloneKnockbackScale: 0.2,
   /** Clone hitstun inflicted on opponent swipe hit (s) */
-  cloneHitstun: 0.14,
+  cloneHitstun: 0,
   /** Clone swipe cooldown multiplier vs. normal meleeCooldown (1.2 = 0.60s vs real 0.50s) */
   cloneCooldownScale: 1.2,
   /** Duration of the 3D smoke poof VFX on split / peaceful fade (s) */
