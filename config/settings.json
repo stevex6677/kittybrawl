@@ -25,7 +25,7 @@
     "jumpGravity": 1800,
     "jumpCooldown": 0.16,
     "meleeDamage": 18.7,
-    "meleeCooldown": 0.5,
+    "meleeCooldown": 0.58,
     "meleeRange": 80,
     "meleeAngle": 105,
     "meleeKnockback": 360,

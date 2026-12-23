@@ -51,6 +51,11 @@ export {
   REVIVE_RESTORE_FRAC,
   WELL_FED_FRAC,
   WELL_FED_SPEED,
+  WELL_FED_DAMAGE_TAKEN_SCALE,
+  WELL_FED_KNOCKBACK_TAKEN_SCALE,
+  CROWD_HIT_DAMAGE_BONUS,
+  CROWD_HIT_KNOCKBACK_BONUS,
+  crowdHitMultipliers,
   FOOD_SKILL_PER_ENERGY,
   FEEDER_HP_PER_FOOD,
   BREAK_SKILL_GAIN,
@@ -111,6 +116,7 @@ export {
 export { BATH, inRefillRange, inDryerRange } from '../bathroom';
 export {
   SNOW_BACKYARD,
+  frostLevelForExposure,
   isOnSnowBackyardDeck,
   isNearSnowGrill,
   isSnowFloorAt,

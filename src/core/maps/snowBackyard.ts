@@ -18,9 +18,11 @@ export interface SnowBackyardPlayerState {
   onSnow: boolean;
   /** True when inside the outdoor BBQ grill's warm heat circle. */
   nearGrill: boolean;
-  /** Seconds spent continuously on ground snow without warmth protection (grace builds to `graceTime`). */
+  /** Continuous seconds spent on ground snow (builds toward frost tiers 1..3; decays when warming up). */
   coldExposure: number;
-  /** True once `coldExposure >= graceTime` and HP is actively draining from the cold. */
+  /** Frost tier 0..3 (mirrors Bathroom's 3 wetness layers; increases cold HP drain & slows movement). */
+  frostLevel: number;
+  /** True once `coldExposure >= graceTime` and HP is actively draining from the cold on snow. */
   chilled: boolean;
   /** Continuous timer for subtle shivering / frost particle emission. */
   frostParticleTimer: number;
@@ -49,10 +51,20 @@ export const SNOW_BACKYARD = {
   snowballStart: 0,
   /** Maximum carried snowballs (increased to 5 so players can enjoy throwing snowballs!). */
   snowballMax: 5,
-  /** Warm buffer (s) on snow before cold HP drain begins (allows quick dashes/crossings). */
+  /** Warm buffer (s) on snow before Tier 1 frost begins (allows quick crossings). */
   graceTime: 1.0,
-  /** Continuous HP loss per second (fraction of maxHp) while exposed to snow past graceTime. */
-  coldDamageRate: 0.025,
+  /** Continuous exposure thresholds (s) for Frost Tier 1, Tier 2, and Tier 3. */
+  tierThresholds: [1.0, 3.0, 5.5] as readonly [number, number, number],
+  /** Cap on stored cold exposure (s) so warming up from Tier 3 feels brisk on dry decks/grill. */
+  maxExposure: 6.5,
+  /** Continuous HP loss per second (fraction of maxHp) at Frost Tier 0..3 while standing on snow. */
+  tierDamageRate: [0, 0.012, 0.024, 0.038] as readonly [number, number, number, number],
+  /** Move & dash speed multiplier at Frost Tier 0..3 (melee CD unchanged). */
+  tierSpeedScale: [1, 0.94, 0.86, 0.76] as readonly [number, number, number, number],
+  /** Legacy reference (Tier 2 rate) kept for backward compatibility with older tooling. */
+  coldDamageRate: 0.024,
+  /** Exposure build multiplier while standing on snow inside a friendly Didi Space Heater (slows frost ~2.2x instead of full immunity). */
+  heaterColdScale: 0.45,
   /** How fast cold exposure decays per second once back on dry wood / BBQ warmth. */
   warmupRate: 1.35,
   /** Seconds of holding Spring (neutral stick) on snow to craft 1 snowball. */
@@ -66,11 +78,20 @@ export const SNOW_BACKYARD = {
   aiWarmupHpFrac: 0.52,
 } as const;
 
+export function frostLevelForExposure(coldExposure: number): number {
+  const [t1, t2, t3] = SNOW_BACKYARD.tierThresholds;
+  if (coldExposure >= t3) return 3;
+  if (coldExposure >= t2) return 2;
+  if (coldExposure >= t1) return 1;
+  return 0;
+}
+
 export function snowBackyardState(): SnowBackyardPlayerState {
   return {
     onSnow: false,
     nearGrill: false,
     coldExposure: 0,
+    frostLevel: 0,
     chilled: false,
     frostParticleTimer: 0,
     warmSteamTimer: 0,
@@ -171,6 +192,7 @@ export function updateSnowBackyard(
     if (p.hp <= 0) {
       sb.onSnow = false;
       sb.nearGrill = false;
+      sb.frostLevel = 0;
       sb.chilled = false;
       sb.coldExposure = 0;
       sb.packing = false;
@@ -186,19 +208,23 @@ export function updateSnowBackyard(
     sb.onSnow = isCatOnSnow(arena, p);
 
     const heaterWarm = isWarmedBySpaceHeater(p, players, spaceHeaters);
-    const coldExposed = sb.onSnow && !heaterWarm && !p.tunnelState && p.skillActive !== 'roomba-ride';
+    // Standing on ground snow always accumulates cold (Didi's Space Heater slows it to 0.45x instead of full immunity).
+    const coldExposed = sb.onSnow && !p.tunnelState && p.skillActive !== 'roomba-ride';
 
     if (coldExposed) {
       sb.warmSteamTimer = 0;
-      sb.coldExposure = Math.min(SNOW_BACKYARD.graceTime + 1.5, sb.coldExposure + dt);
-      sb.chilled = sb.coldExposure >= SNOW_BACKYARD.graceTime;
-      if (sb.chilled) {
+      const buildRate = heaterWarm ? SNOW_BACKYARD.heaterColdScale : 1;
+      sb.coldExposure = Math.min(SNOW_BACKYARD.maxExposure, sb.coldExposure + dt * buildRate);
+      sb.frostLevel = frostLevelForExposure(sb.coldExposure);
+      sb.chilled = sb.frostLevel > 0;
+      if (sb.frostLevel > 0) {
         const source = sb.lastAttackerId >= 0 ? players[sb.lastAttackerId] : undefined;
-        const dmg = p.maxHp * SNOW_BACKYARD.coldDamageRate * dt;
+        const rate = SNOW_BACKYARD.tierDamageRate[sb.frostLevel] ?? 0;
+        const dmg = p.maxHp * rate * dt;
         cb.damageCold(p, source, dmg);
         sb.frostParticleTimer -= dt;
         if (sb.frostParticleTimer <= 0) {
-          sb.frostParticleTimer = 0.24;
+          sb.frostParticleTimer = sb.frostLevel >= 3 ? 0.14 : sb.frostLevel === 2 ? 0.2 : 0.28;
           cb.onColdParticle?.(p);
         }
       }
@@ -213,6 +239,7 @@ export function updateSnowBackyard(
           cb.onWarmSteam?.(p);
         }
       }
+      sb.frostLevel = frostLevelForExposure(sb.coldExposure);
       sb.warmSteamTimer = Math.max(0, sb.warmSteamTimer - dt);
       sb.frostParticleTimer = 0;
     }

@@ -42,7 +42,7 @@ export const DEFAULT_CONFIG: GameConfig = {
 
   // Melee Attack
   meleeDamage: 18.7,
-  meleeCooldown: 0.5,
+  meleeCooldown: 0.58,
   meleeRange: 80,
   meleeAngle: 105,
   meleeKnockback: 360,

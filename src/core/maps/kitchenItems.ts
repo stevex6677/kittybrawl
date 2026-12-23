@@ -3,8 +3,8 @@ import type { ArenaMap, KitchenItem, KitchenKind, PlayerState, RectObstacle, Vec
 
 export const TOSS_WINDUP = 0.15;
 export const TOSS_RECOVERY = 0.22;
-export const CARRY_SPEED = 0.72;
-export const PAN_CARRY_SPEED = 0.82;
+export const CARRY_SPEED = 0.8;
+export const PAN_CARRY_SPEED = 0.88;
 export const PILLOW_CARRY_SPEED = 0.9;
 export const PAN_DAMAGE = 1.6;
 export const PAN_REACH_BONUS = 12;
@@ -107,13 +107,10 @@ export function kitchenItemsFor(arena: ArenaMap): KitchenItem[] {
     add(kind, { x: o.x + o.w / 2 + dx, y: o.y + o.h / 2 + dy }, o.surfaceHeight!, undefined, variant);
   }
   if (arena.id === 'living-room') {
-    // Plush throw pillows on the main sofa (and flanking lounge armchairs in Large) — identical mechanics to Bedroom pillows.
-    place('pillow', 'sofa-main', -98, 6, 0);
-    place('pillow', 'sofa-main', 98, 6, 2);
-    if (arena.size === 'large') {
-      place('pillow', 'armchair-left', 8, 0, 1);
-      place('pillow', 'armchair-right', -8, 0, 1);
-    }
+    // 3 symmetric plush throw pillows: left armchair, center of main sofa, right armchair.
+    place('pillow', 'armchair-left', 8, 0, 1);
+    place('pillow', 'sofa-main', 0, 6, 0);
+    place('pillow', 'armchair-right', -8, 0, 2);
     return items;
   }
   if (arena.id === 'bedroom') {

@@ -286,9 +286,10 @@ export function updatePlayer(
   } else if (p.meleePhase === 'active') {
     p.meleePhaseTimer -= dt;
     if (p.meleePhaseTimer <= 0) {
+      const combatWhiff = !p.meleeHitDealt && ctx.shouldUseFullWhiffRecovery(p);
       const recDur = p.meleeHitDealt
         ? MELEE_HIT_RECOVERY_DURATION
-        : ctx.shouldUseFullWhiffRecovery(p)
+        : combatWhiff
           ? MELEE_WHIFF_RECOVERY_DURATION
           : MELEE_INTERACT_WHIFF_RECOVERY_DURATION;
       p.meleePhase = 'recover';
@@ -299,6 +300,19 @@ export function updatePlayer(
       p.selfVel.y = 0;
       p.impulsePool.x = 0;
       p.impulsePool.y = 0;
+      // Soaked cats whiffing a combat swipe on slippery bathroom tiles skid forward off-balance!
+      if (combatWhiff && p.bath && p.bath.wet >= 2 && slippery(ctx.arena, p)) {
+        const slipSpeed = BATH.wetWhiffSlide[p.bath.wet] ?? 0;
+        if (slipSpeed > 0) {
+          const sx = Math.cos(p.facingAngle) * slipSpeed;
+          const sy = Math.sin(p.facingAngle) * slipSpeed;
+          p.vel.x += sx;
+          p.vel.y += sy;
+          p.knockbackVel.x += sx;
+          p.knockbackVel.y += sy;
+          p.knockbackLockTimer = Math.max(p.knockbackLockTimer, 0.22);
+        }
+      }
     }
   } else if (p.meleePhase === 'recover') {
     p.meleePhaseTimer -= dt;
@@ -474,7 +488,8 @@ export function updatePlayer(
     (p.peeSoakTimer > 0 ? SCARE_PEE.soakSlow : 1) *
     (p.skillActive === 'scratcher-rampage' ? SCRATCHER_RAMPAGE.walkSpeedScale : 1) *
     (p.laserHookedBy !== null ? LASER_POINTER.chaseSpeedScale : 1) *
-    (p.bath ? (BATH.wetSpeedScale[p.bath.wet] ?? 1) : 1);
+    (p.bath ? (BATH.wetSpeedScale[p.bath.wet] ?? 1) : 1) *
+    (p.snowBackyard ? (SNOW_BACKYARD.tierSpeedScale[p.snowBackyard.frostLevel] ?? 1) : 1);
   const breedStats = ctx.getPlayerStats(p);
   const breedSpeedMult = BREED_STATS[p.breed].speedMult;
   const roombaMult = Math.max(0.5, ctx.config.roombaSpeedMult);

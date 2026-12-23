@@ -283,31 +283,31 @@ export const synth = {
     );
   },
 
-  /** Realistic 2-second electric turntable / auger motor warm-up before dispensing kibble */
+  /** Brisk ~0.9s electric turntable / auger motor warm-up before dispensing kibble */
   feederMotor(ctx: AudioContext, out: Out): void {
-    // Small DC gear-motor whirr ramping up and humming steadily for 2.0s
-    tone(ctx, out, 'sawtooth', 95, 138, 0.35, 0.032, 0);
-    tone(ctx, out, 'triangle', 138, 134, 1.68, 0.042, 0.32);
-    tone(ctx, out, 'sine', 276, 268, 1.65, 0.022, 0.32);
-    // Subtle rhythmic plastic carousel gear ticks & internal dry kibble shifting
-    for (let i = 0; i < 12; i++) {
-      const t = 0.14 + i * 0.155 + Math.random() * 0.02;
-      noiseBurst(ctx, out, 0.022, 'bandpass', 1200 + Math.random() * 500, 700, 0.045, 2.8, t);
+    // Small DC gear-motor whirr ramping up and humming briskly for ~0.9s
+    tone(ctx, out, 'sawtooth', 105, 152, 0.2, 0.032, 0);
+    tone(ctx, out, 'triangle', 152, 146, 0.72, 0.042, 0.18);
+    tone(ctx, out, 'sine', 304, 292, 0.7, 0.022, 0.18);
+    // Crisp rhythmic plastic carousel gear ticks & internal dry kibble shifting
+    for (let i = 0; i < 7; i++) {
+      const t = 0.09 + i * 0.115 + Math.random() * 0.015;
+      noiseBurst(ctx, out, 0.02, 'bandpass', 1250 + Math.random() * 500, 720, 0.045, 2.8, t);
     }
   },
 
-  /** Individual dry cat kibble pellets tumbling and clattering into the stainless-steel bowl */
+  /** Individual dry cat kibble pellets tumbling and clattering briskly (~0.95s) into the stainless-steel bowl */
   feederDispense(ctx: AudioContext, out: Out): void {
-    // 22 staggered individual kibble pellets hitting stainless steel, tapering off naturally
-    for (let i = 0; i < 22; i++) {
-      const u = i / 21;
-      const d = u * u * 0.25 + u * 1.18 + Math.random() * 0.03;
-      const pitch = 1750 + Math.random() * 1650;
-      const gain = (0.085 - u * 0.025) * (0.75 + Math.random() * 0.5);
-      noiseBurst(ctx, out, 0.028, 'bandpass', pitch, pitch * 0.62, gain, 2.6, d);
+    // 18 staggered individual kibble pellets hitting stainless steel, finishing within ~0.95s
+    for (let i = 0; i < 18; i++) {
+      const u = i / 17;
+      const d = u * u * 0.16 + u * 0.74 + Math.random() * 0.02;
+      const pitch = 1800 + Math.random() * 1650;
+      const gain = (0.088 - u * 0.025) * (0.75 + Math.random() * 0.5);
+      noiseBurst(ctx, out, 0.025, 'bandpass', pitch, pitch * 0.62, gain, 2.6, d);
       if (i % 2 === 0) {
         // Crisp metallic stainless-steel bowl ping from hard dry kibble
-        tone(ctx, out, 'sine', 2100 + Math.random() * 1100, 1550, 0.042, gain * 0.45, d);
+        tone(ctx, out, 'sine', 2150 + Math.random() * 1100, 1580, 0.038, gain * 0.45, d);
       }
     }
   },

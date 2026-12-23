@@ -150,9 +150,11 @@ export interface ObservedSnowBackyardState {
   readonly onSnow: boolean;
   /** True when inside the outdoor BBQ grill's warm heat circle. */
   readonly nearGrill: boolean;
-  /** Continuous seconds spent on ground snow without warmth protection. */
+  /** Continuous seconds spent on ground snow (builds toward frost tiers 1..3; decays when warming up). */
   readonly coldExposure: number;
-  /** True once coldExposure >= SNOW_BACKYARD.graceTime and cold HP drain is active. */
+  /** Frost tier 0..3 (increases cold HP drain on snow & slows movement). */
+  readonly frostLevel: number;
+  /** True once coldExposure >= SNOW_BACKYARD.graceTime and cold HP drain is active on snow. */
   readonly chilled: boolean;
   /** True while actively holding Spring (neutral stick) on snow to pack snowballs. */
   readonly packing: boolean;

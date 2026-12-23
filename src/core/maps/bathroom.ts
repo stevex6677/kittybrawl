@@ -8,7 +8,7 @@ export const BATH = {
   damageScale: 0.35,
   impact: 100,
   power: {
-    seconds: 0.6,
+    seconds: 0.45,
     cost: 2,
     damage: 1.8,
     range: 1.6,
@@ -36,6 +36,10 @@ export const BATH = {
   wetSpeedScale: [1, 0.92, 0.84, 0.75],
   /** Melee damage multiplier at 0..3 drops (3 drops = -30% melee damage). */
   wetMeleeScale: [1, 0.9, 0.8, 0.7],
+  /** Knockback multiplier when hit by a water jet while standing on slippery wet tile (0..3 drops). */
+  wetKnockbackScale: [1, 1.15, 1.4, 1.8],
+  /** Forward slip impulse (px/s) when a soaked cat whiffs a combat melee swing on slippery wet tile (0..3 drops). */
+  wetWhiffSlide: [0, 0, 180, 280],
   /** A fixed dryer removes one drop per interval while the cat stands in its warm circle. */
   dryInterval: 0.5,
   /** Warm-air circle around each fixed dryer stand (measured to the cat's centre). */

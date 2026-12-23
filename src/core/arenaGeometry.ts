@@ -66,9 +66,12 @@ export function evalTunnelZ(tunnel: CatTunnel, t: number): number {
   return u * u * az + 2 * u * t * cz + t * t * bz;
 }
 
+const ELEVATION_MID_Z = 35;
 const ELEVATION_FULL_BONUS_Z = 160;
-const ELEVATION_RANGE_BONUS_MAX = 0.3;
-const ELEVATION_DAMAGE_BONUS_MAX = 0.2;
+const ELEVATION_MID_RANGE_BONUS = 0.15;
+const ELEVATION_RANGE_BONUS_MAX = 0.35;
+const ELEVATION_MID_DAMAGE_BONUS = 0.15;
+const ELEVATION_DAMAGE_BONUS_MAX = 0.25;
 const SPRING_UPHILL_DAMAGE_PENALTY_MAX = 0.5;
 
 /** 0 on the floor -> 1 at the treehouse canopy (z 160+). */
@@ -76,24 +79,31 @@ function elevationBonusFrac(z: number): number {
   return z <= 5 ? 0 : Math.min(1, z / ELEVATION_FULL_BONUS_Z);
 }
 
-/**
- * Universal high-ground physics bonus across ALL arenas: standing on higher furniture
- * extends Toy Spring / water / snowball / thrown-item range, capped at +30% so a perch is an
- * edge, not a map-wide sniper nest.
- *   Floor (z = 0)             : 1.00x (480px)
- *   Bed / Coffee Table (46)   : ~1.09x
- *   Dining Table (58)         : ~1.11x
- *   Cat Tree Mid / Loft (94)  : ~1.18x
- *   Cat Tree Top (140)        : ~1.26x
- *   Treehouse Canopy (160+)   :  1.30x (624px)
- */
-export function getElevationRangeMult(z: number): number {
-  return 1 + ELEVATION_RANGE_BONUS_MAX * elevationBonusFrac(z);
+/** Piecewise high-ground ramp: reaches `midBonus` at z = 35 (standard furniture) and `maxBonus` at z >= 160 (treehouse canopy). */
+function piecewiseElevationBonus(z: number, midBonus: number, maxBonus: number): number {
+  if (z <= 5) return 0;
+  if (z < ELEVATION_MID_Z) {
+    return midBonus * ((z - 5) / (ELEVATION_MID_Z - 5));
+  }
+  if (z >= ELEVATION_FULL_BONUS_Z) return maxBonus;
+  const upperFrac = (z - ELEVATION_MID_Z) / (ELEVATION_FULL_BONUS_Z - ELEVATION_MID_Z);
+  return midBonus + (maxBonus - midBonus) * upperFrac;
 }
 
-/** High-ground damage bonus for shots and throws released from a perch (same ramp, capped at +20%). */
+/**
+ * Universal high-ground physics bonus across ALL arenas: standing on mid-height furniture (z >= 35)
+ * immediately grants +15% range, scaling linearly up to +35% on the Treehouse canopy (z >= 160).
+ */
+export function getElevationRangeMult(z: number): number {
+  return 1 + piecewiseElevationBonus(z, ELEVATION_MID_RANGE_BONUS, ELEVATION_RANGE_BONUS_MAX);
+}
+
+/**
+ * Universal high-ground damage bonus across ALL arenas: standing on mid-height furniture (z >= 35)
+ * immediately grants +15% damage, scaling linearly up to +25% on the Treehouse canopy (z >= 160).
+ */
 export function getElevationDamageMult(z: number): number {
-  return 1 + ELEVATION_DAMAGE_BONUS_MAX * elevationBonusFrac(z);
+  return 1 + piecewiseElevationBonus(z, ELEVATION_MID_DAMAGE_BONUS, ELEVATION_DAMAGE_BONUS_MAX);
 }
 
 /**

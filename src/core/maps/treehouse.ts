@@ -159,8 +159,16 @@ export const TREEHOUSE = {
   highSlamMinStartZ: 52,
   /** Cooldown after impact */
   highSlamCooldown: 0.92,
-  /** Knockback shockwave radius (px) around Hammer End when launching a teammate */
-  slamWaveRadius: 320,
+  /** Knockback shockwave radius (px) around Hammer End when slamming solo without a rider */
+  soloSlamWaveRadius: 220,
+  /** Peak knockback speed (px/s) applied to nearby enemies by a solo seesaw slam */
+  soloSlamWaveKnockback: 400,
+  /** Brief hitstun (s) applied to enemies knocked back by a solo seesaw slam shockwave */
+  soloSlamWaveHitstun: 0.28,
+  /** Full stun duration (s) applied to enemies caught in a solo seesaw slam shockwave */
+  soloSlamWaveStun: 0.35,
+  /** Expanded knockback shockwave radius (px) around Hammer End when launching a teammate */
+  slamWaveRadius: 360,
   /** Peak knockback speed (px/s) applied to nearby enemies by a teamwork seesaw slam */
   slamWaveKnockback: 520,
   /** Brief hitstun (s) applied to enemies knocked back by the seesaw slam shockwave */

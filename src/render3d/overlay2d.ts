@@ -2009,35 +2009,41 @@ export class Overlay2DHud {
           }
         }
 
-        // Crisp frost snowflake badge when chilled and taking snow cold damage
-        if (sb.chilled) {
+        // Crisp 1..3 frost snowflake pips mirroring Bathroom's 1..3 wetness drops
+        if (sb.frostLevel > 0) {
           ctx.save();
-          const pulse = 0.82 + 0.18 * Math.sin(nowSec * 12);
-          ctx.translate(0, -9);
-          ctx.scale(pulse, pulse);
-          ctx.strokeStyle = '#0c4a6e';
-          ctx.lineWidth = 3.2;
-          ctx.lineCap = 'round';
-          for (let a = 0; a < 3; a++) {
-            const rad = (a * Math.PI) / 3;
+          const pulse = sb.chilled ? 0.85 + 0.15 * Math.sin(nowSec * 12) : 0.92;
+          const count = Math.min(3, sb.frostLevel);
+          for (let i = 0; i < count; i++) {
+            const sx = (i - (count - 1) / 2) * 12;
+            ctx.save();
+            ctx.translate(sx, -9);
+            ctx.scale(pulse, pulse);
+            ctx.strokeStyle = '#0c4a6e';
+            ctx.lineWidth = 3.0;
+            ctx.lineCap = 'round';
+            for (let a = 0; a < 3; a++) {
+              const rad = (a * Math.PI) / 3;
+              ctx.beginPath();
+              ctx.moveTo(-Math.cos(rad) * 4.6, -Math.sin(rad) * 4.6);
+              ctx.lineTo(Math.cos(rad) * 4.6, Math.sin(rad) * 4.6);
+              ctx.stroke();
+            }
+            ctx.strokeStyle = count >= 3 ? '#7dd3fc' : '#bae6fd';
+            ctx.lineWidth = 1.5;
+            for (let a = 0; a < 3; a++) {
+              const rad = (a * Math.PI) / 3;
+              ctx.beginPath();
+              ctx.moveTo(-Math.cos(rad) * 4.6, -Math.sin(rad) * 4.6);
+              ctx.lineTo(Math.cos(rad) * 4.6, Math.sin(rad) * 4.6);
+              ctx.stroke();
+            }
+            ctx.fillStyle = '#ffffff';
             ctx.beginPath();
-            ctx.moveTo(-Math.cos(rad) * 5.2, -Math.sin(rad) * 5.2);
-            ctx.lineTo(Math.cos(rad) * 5.2, Math.sin(rad) * 5.2);
-            ctx.stroke();
+            ctx.arc(0, 0, 1.35, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
           }
-          ctx.strokeStyle = '#bae6fd';
-          ctx.lineWidth = 1.6;
-          for (let a = 0; a < 3; a++) {
-            const rad = (a * Math.PI) / 3;
-            ctx.beginPath();
-            ctx.moveTo(-Math.cos(rad) * 5.2, -Math.sin(rad) * 5.2);
-            ctx.lineTo(Math.cos(rad) * 5.2, Math.sin(rad) * 5.2);
-            ctx.stroke();
-          }
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath();
-          ctx.arc(0, 0, 1.5, 0, Math.PI * 2);
-          ctx.fill();
           ctx.restore();
         }
       } else if (p.hp > 0 && p.waterpark) {

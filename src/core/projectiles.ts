@@ -54,6 +54,7 @@ import {
   SPRING_VERTICAL_HALF_HEIGHT,
   THROW_MOVE_LOCK_TIME,
   THROW_MOVE_LOCK_TURN,
+  crowdHitMultipliers,
   normalizeAngle,
   throwCharge,
   throwChargeRangeMult,
@@ -1045,6 +1046,7 @@ export function detonateMegaShot(
 
   ctx.waterPark.handleMegaShotSplash(dart, blastPos, owner, r, excludeBoatId, handledInBoat);
 
+  const splashPlayers: Array<{ p: PlayerState; dx: number; dy: number; dist: number; maxReach: number }> = [];
   for (const p of ctx.players) {
     if (p.hp <= 0 || p.tunnelState || handledInBoat.has(p.id)) continue;
     if (!ctx.areEnemyIds(dart.ownerId, p.id)) continue;
@@ -1055,9 +1057,16 @@ export function detonateMegaShot(
     const dist = Math.hypot(dx, dy);
     const maxReach = r + p.radius;
     if (dist > maxReach) continue;
+    splashPlayers.push({ p, dx, dy, dist, maxReach });
+  }
+
+  const totalEnemyHits = (excludePlayerId !== null ? 1 : 0) + splashPlayers.length;
+  const { damageMult: crowdDmgMult, knockbackMult: crowdKbMult } = crowdHitMultipliers(totalEnemyHits);
+
+  for (const { p, dx, dy, dist, maxReach } of splashPlayers) {
     const falloff = 0.5 + 0.5 * (1 - dist / maxReach);
     const nd = dist > 1e-3 ? dist : 1;
-    const kb = MEGA_SHOT_SPLASH_KNOCKBACK * falloff;
+    const kb = MEGA_SHOT_SPLASH_KNOCKBACK * falloff * crowdKbMult;
     if (p.bath) {
       soakBath(p, 1, dart.ownerId);
     }
@@ -1074,6 +1083,7 @@ export function detonateMegaShot(
       effectiveDartDamage(dart, p.z) *
         MEGA_SHOT_SPLASH_DAMAGE_FRAC *
         falloff *
+        crowdDmgMult *
         (splashHitDash ? DASH_SPRING_HIT_DAMAGE_MULT : 1),
       (dx / nd) * kb,
       (dy / nd) * kb,
@@ -1480,12 +1490,6 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
         const speed = Math.hypot(dart.vel.x, dart.vel.y) || 1;
         const hitVx = dart.vel.x / speed;
         const hitVy = dart.vel.y / speed;
-        const impact =
-          (victim.bath
-            ? BATH.impact * (dart.powerShot ? BATH.power.impact : 1)
-            : dart.waterParkJet
-              ? 145
-              : 210) * (dart.megaShot ? MEGA_SHOT_KNOCKBACK_MULT : 1);
         if (victim.bath) {
           soakBath(victim, dart.powerShot || dart.megaShot ? BATH.power.wet : 1, dart.ownerId);
           ctx.emit({
@@ -1508,6 +1512,22 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
             hitCat: true,
             waterPark: true,
           });
+        }
+        const wetSlipMult =
+          victim.bath && slippery(ctx.arena, victim)
+            ? (BATH.wetKnockbackScale[victim.bath.wet] ?? 1)
+            : 1;
+        const impact =
+          (victim.bath
+            ? BATH.impact * (dart.powerShot ? BATH.power.impact : 1) * wetSlipMult
+            : dart.waterParkJet
+              ? 145
+              : 210) * (dart.megaShot ? MEGA_SHOT_KNOCKBACK_MULT : 1);
+        if (victim.bath && victim.bath.wet >= 2 && slippery(ctx.arena, victim)) {
+          victim.knockbackLockTimer = Math.max(
+            victim.knockbackLockTimer,
+            dart.powerShot ? 0.24 : 0.16
+          );
         }
         const hitDuringDash = victim.dashTimer > 0;
         const dashHitMult = hitDuringDash ? DASH_SPRING_HIT_DAMAGE_MULT : 1;

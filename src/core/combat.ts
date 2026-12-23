@@ -22,10 +22,13 @@ import {
   MELEE_MAX_UPWARD_VERTICAL_DIFF,
   MELEE_MAX_VERTICAL_DIFF,
   MELEE_STARTUP_DURATION,
+  WELL_FED_DAMAGE_TAKEN_SCALE,
+  WELL_FED_KNOCKBACK_TAKEN_SCALE,
   normalizeAngle,
 } from './constants';
 import type { CoreContext } from './context';
 import type { HitCause, MeleeContact } from './events';
+import { isWellFed } from './foodAndSupport';
 import { BATH } from './maps/bathroom';
 import {
   PAN_DAMAGE,
@@ -50,10 +53,11 @@ import { BACKYARD, triggerSprinklerHit } from '../maps/backyard';
 import type { BreakableBoxEntity, PlayerState, Vec2 } from './types';
 import { SNOW_BACKYARD } from './maps/snowBackyard';
 
-/** Nine Lives and planted/grapple skill braces mitigate incoming damage only (knockback/CC still apply). */
+/** Nine Lives, Well-Fed resilience, and planted/grapple skill braces mitigate incoming damage. */
 export function incomingDamage(p: PlayerState, damage: number): number {
   let mult = 1;
   if (p.shieldTimer > 0) mult *= 0.5;
+  if (isWellFed(p)) mult *= WELL_FED_DAMAGE_TAKEN_SCALE;
   if (p.skillActive === 'hairball-storm') mult *= HAIRBALL_STORM.damageTakenScale;
   if (p.skillActive === 'laser-pointer') mult *= LASER_POINTER.damageTakenScale;
   if (
@@ -737,6 +741,10 @@ export function applyPlayerDamage(
     // Motorized Roomba chassis resists nearly half of incoming knockback
     knockbackX *= ROOMBA_RIDE.knockbackTaken;
     knockbackY *= ROOMBA_RIDE.knockbackTaken;
+  }
+  if (isWellFed(target)) {
+    knockbackX *= WELL_FED_KNOCKBACK_TAKEN_SCALE;
+    knockbackY *= WELL_FED_KNOCKBACK_TAKEN_SCALE;
   }
   // Scaredy Pee: any hit scares Maki into peeing on the spot
   if (target.skillActive === 'scare-pee' && target.hp > 0) {

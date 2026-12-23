@@ -43,7 +43,7 @@ export const BOX_RADIUS = 19;
 export const SHOWER_BOX_CHANCE = 0.15;
 export const PUSHABLE_PROP_RADIUS = 13;
 /** Floor splash radius (px, plus target radius) when a knocked-off furniture prop shatters. */
-export const PUSHABLE_PROP_IMPACT_RADIUS = 92;
+export const PUSHABLE_PROP_IMPACT_RADIUS = 130;
 /** Damage dealt to ground enemies hit by a falling furniture prop shattering on the floor. */
 export const PUSHABLE_PROP_IMPACT_DAMAGE = 18;
 /** Full stun duration (s) inflicted on ground enemies hit by a shattered falling prop. */
@@ -66,9 +66,9 @@ export const FEEDER_BOWL_RADIUS = 21;
 export const FEEDER_BOWL_OFFSET = 36;
 export const FEEDER_BOWL_SOFT_RADIUS = 11;
 export const FEEDER_EAT_EXTRA_REACH = 38;
-export const FEEDER_DISPENSE_DURATION = 3.8;
-export const FEEDER_POUR_START = 2.0;
-export const FEEDER_POUR_END = 3.5;
+export const FEEDER_DISPENSE_DURATION = 2.0;
+export const FEEDER_POUR_START = 0.9;
+export const FEEDER_POUR_END = 1.85;
 
 export const MAX_ENERGY = 100;
 /** Energy fraction below which low-energy stat penalties, passive skill slowdown, and the overhead energy bar kick in. */
@@ -163,7 +163,7 @@ export const MELEE_STARTUP_DURATION = 0.045;
 /** Active swipe window during which melee hits opponents, opens treats, and swats props/boxes */
 export const MELEE_ACTIVE_DURATION = 0.065;
 /** Full motionless follow-through freeze after a combat whiffed melee swipe (punishes careless swings near enemies) */
-export const MELEE_WHIFF_RECOVERY_DURATION = 0.5;
+export const MELEE_WHIFF_RECOVERY_DURATION = 0.58;
 /** Light recovery when whiffing outside close combat or while interacting with nearby items/props/boxes/treats */
 export const MELEE_INTERACT_WHIFF_RECOVERY_DURATION = 0.15;
 /** Enemy proximity (px) within which an open-space melee whiff incurs full combat whiff recovery */
@@ -256,9 +256,25 @@ export const REVIVE_RESTORE_FRAC = 0.5;
 
 /** Cats start each round a little peckish, so a bite of the nearby treat sticks is worth it */
 export const START_ENERGY_FRAC = 0.85;
-/** At or above this Energy fraction a cat is Well-Fed and runs WELL_FED_SPEED times faster */
+/** Bonus damage per additional enemy caught simultaneously in a map/item AOE (+15% per extra enemy). */
+export const CROWD_HIT_DAMAGE_BONUS = 0.15;
+/** Bonus scatter knockback per additional enemy caught simultaneously in a map/item AOE (+20% per extra enemy). */
+export const CROWD_HIT_KNOCKBACK_BONUS = 0.2;
+
+/** Multi-target anti-deathball bonus when a prop, Mega Shot, dish, or seesaw hits 2+ clustered enemies. */
+export function crowdHitMultipliers(enemyCount: number): { damageMult: number; knockbackMult: number } {
+  const extra = Math.max(0, enemyCount - 1);
+  return {
+    damageMult: 1 + CROWD_HIT_DAMAGE_BONUS * extra,
+    knockbackMult: 1 + CROWD_HIT_KNOCKBACK_BONUS * extra,
+  };
+}
+
+/** At or above this Energy fraction a cat is Well-Fed (+15% speed, -15% damage & knockback taken across all maps). */
 export const WELL_FED_FRAC = 0.9;
-export const WELL_FED_SPEED = 1.1;
+export const WELL_FED_SPEED = 1.15;
+export const WELL_FED_DAMAGE_TAKEN_SCALE = 0.85;
+export const WELL_FED_KNOCKBACK_TAKEN_SCALE = 0.85;
 /** Skill meter gained per unit of Energy eaten */
 export const FOOD_SKILL_PER_ENERGY = 0.4;
 /** Skill meter gained for breaking a mystery box or knocking a prop off furniture */

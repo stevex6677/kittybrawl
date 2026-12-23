@@ -745,12 +745,14 @@ export class SoundEffects implements SoundHooks {
 
   public onFeederMotor = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/combat/feeder-motor', { x: ev.x, volume: 0.85 }, synth.feederMotor);
+    // Play at 2.0x rate (~1.05s) to match the crisp 0.9s motor spin-up in the 2.0s dispense cycle
+    this.playOr('sfx/combat/feeder-motor', { x: ev.x, volume: 0.85, rate: 2.0 }, synth.feederMotor);
   };
 
   public onFeederDispense = (ev: SoundEvent): void => {
     if (!this.ensureContext()) return;
-    this.playOr('sfx/combat/feeder-kibble', { x: ev.x, volume: 0.9 }, synth.feederDispense);
+    // Play at 1.65x rate (~1.09s) to match the brisk 0.95s kibble cascade window
+    this.playOr('sfx/combat/feeder-kibble', { x: ev.x, volume: 0.9, rate: 1.65 }, synth.feederDispense);
   };
 
   public onFeederCrunch = (ev: SoundEvent): void => {

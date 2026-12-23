@@ -106,6 +106,7 @@ function serializeCat(p: PlayerState, overrideId?: number, mirrorOwner?: PlayerS
           onSnow: snowSrc.onSnow,
           nearGrill: snowSrc.nearGrill,
           coldExposure: snowSrc.coldExposure,
+          frostLevel: snowSrc.frostLevel,
           chilled: snowSrc.chilled,
           packing: snowSrc.packing,
           packProgress: snowSrc.packProgress,

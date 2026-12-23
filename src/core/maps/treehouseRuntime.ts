@@ -9,6 +9,7 @@ import {
   JUMP_LAND_DURATION,
   MEGA_SHOT_RADIUS_MULT,
   SPRING_FLOP_TIME,
+  crowdHitMultipliers,
 } from '../constants';
 import type { CoreContext } from '../context';
 import type {
@@ -167,12 +168,15 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
       if (!highPower) return;
 
       const launchedAlly = riders.some((r) => !ctx.areEnemies(slammer, r));
-      if (!launchedAlly) return;
 
       const launchedIds = new Set(riders.map((r) => r.id));
       const center = { x: seesaw.hammerPos.x, y: seesaw.hammerPos.y };
-      const radius = TREEHOUSE.slamWaveRadius;
-      let waveHit = false;
+      const radius = launchedAlly ? TREEHOUSE.slamWaveRadius : TREEHOUSE.soloSlamWaveRadius;
+      const peakKb = launchedAlly ? TREEHOUSE.slamWaveKnockback : TREEHOUSE.soloSlamWaveKnockback;
+      const waveHitstun = launchedAlly ? TREEHOUSE.slamWaveHitstun : TREEHOUSE.soloSlamWaveHitstun;
+      const waveStun = launchedAlly ? TREEHOUSE.slamWaveStun : TREEHOUSE.soloSlamWaveStun;
+
+      const hitPlayers: Array<{ target: PlayerState; dx: number; dy: number; d: number }> = [];
       for (const target of ctx.players) {
         if (
           target.hp <= 0 ||
@@ -195,21 +199,10 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
         ) {
           continue;
         }
-        waveHit = true;
-        const dirX = d > 1 ? dx / d : Math.cos(seesaw.config.angle);
-        const dirY = d > 1 ? dy / d : Math.sin(seesaw.config.angle);
-        const falloff = 1 - 0.35 * Math.min(1, d / radius);
-        const kb = TREEHOUSE.slamWaveKnockback * falloff;
-        target.knockbackVel.x += dirX * kb;
-        target.knockbackVel.y += dirY * kb;
-        target.hitstunTimer = Math.max(target.hitstunTimer, TREEHOUSE.slamWaveHitstun);
-        target.stunTimer = Math.max(target.stunTimer, TREEHOUSE.slamWaveStun);
-        target.knockbackLockTimer = Math.max(target.knockbackLockTimer, 0.28);
-        target.isEating = false;
-        target.isHealing = false;
-        if (target.reviveTargetId !== null) ctx.interruptRevive(target, true);
-        ctx.emit({ type: 'seesaw-slam-hit', pos: target.pos, z: target.z });
+        hitPlayers.push({ target, dx, dy, d });
       }
+
+      const hitClones: Array<{ clone: (typeof ctx.shadowClones)[number]; dx: number; dy: number; d: number }> = [];
       for (const clone of ctx.shadowClones) {
         if (!clone.alive || !ctx.areEnemyIds(slammer.id, clone.ownerId)) continue;
         const c = clone.state;
@@ -218,14 +211,37 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
         const dy = c.pos.y - center.y;
         const d = Math.hypot(dx, dy);
         if (d - c.radius > radius) continue;
-        waveHit = true;
+        hitClones.push({ clone, dx, dy, d });
+      }
+
+      const waveHit = hitPlayers.length > 0 || hitClones.length > 0;
+      const { knockbackMult } = crowdHitMultipliers(hitPlayers.length);
+
+      for (const { target, dx, dy, d } of hitPlayers) {
         const dirX = d > 1 ? dx / d : Math.cos(seesaw.config.angle);
         const dirY = d > 1 ? dy / d : Math.sin(seesaw.config.angle);
         const falloff = 1 - 0.35 * Math.min(1, d / radius);
-        c.knockbackVel.x += dirX * TREEHOUSE.slamWaveKnockback * falloff;
-        c.knockbackVel.y += dirY * TREEHOUSE.slamWaveKnockback * falloff;
-        c.hitstunTimer = Math.max(c.hitstunTimer, TREEHOUSE.slamWaveHitstun);
-        c.stunTimer = Math.max(c.stunTimer, TREEHOUSE.slamWaveStun);
+        const kb = peakKb * falloff * knockbackMult;
+        target.knockbackVel.x += dirX * kb;
+        target.knockbackVel.y += dirY * kb;
+        target.hitstunTimer = Math.max(target.hitstunTimer, waveHitstun);
+        target.stunTimer = Math.max(target.stunTimer, waveStun);
+        target.knockbackLockTimer = Math.max(target.knockbackLockTimer, 0.28);
+        target.isEating = false;
+        target.isHealing = false;
+        if (target.reviveTargetId !== null) ctx.interruptRevive(target, true);
+        ctx.emit({ type: 'seesaw-slam-hit', pos: target.pos, z: target.z });
+      }
+      for (const { clone, dx, dy, d } of hitClones) {
+        const c = clone.state;
+        const dirX = d > 1 ? dx / d : Math.cos(seesaw.config.angle);
+        const dirY = d > 1 ? dy / d : Math.sin(seesaw.config.angle);
+        const falloff = 1 - 0.35 * Math.min(1, d / radius);
+        const kb = peakKb * falloff * knockbackMult;
+        c.knockbackVel.x += dirX * kb;
+        c.knockbackVel.y += dirY * kb;
+        c.hitstunTimer = Math.max(c.hitstunTimer, waveHitstun);
+        c.stunTimer = Math.max(c.stunTimer, waveStun);
       }
       ctx.emit({
         type: 'seesaw-slam-wave',
@@ -235,13 +251,15 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
         radius,
         hit: waveHit,
       });
-      for (const ally of ctx.players) {
-        if (ally.hp <= 0 || ctx.areEnemies(slammer, ally)) continue;
-        if (launchedIds.has(ally.id) || ally.z >= 90) continue;
-        ctx.grantTomeBuff(ally.id, 'nine-lives', {
-          durationOverride: TREEHOUSE.slamShieldDuration,
-          silent: ally.id !== slammer.id,
-        });
+      if (launchedAlly) {
+        for (const ally of ctx.players) {
+          if (ally.hp <= 0 || ctx.areEnemies(slammer, ally)) continue;
+          if (launchedIds.has(ally.id) || ally.z >= 90) continue;
+          ctx.grantTomeBuff(ally.id, 'nine-lives', {
+            durationOverride: TREEHOUSE.slamShieldDuration,
+            silent: ally.id !== slammer.id,
+          });
+        }
       }
     },
     onLowSlamHint: (slammer) => {

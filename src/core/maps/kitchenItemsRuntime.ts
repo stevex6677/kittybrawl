@@ -15,6 +15,7 @@ import {
   SECONDARY_HOMING_MAX_BEND_RAD,
   SECONDARY_HOMING_RATE_SCALE,
   SPRING_CRUISE_HEIGHT,
+  crowdHitMultipliers,
   throwChargeRangeMult,
 } from '../constants';
 import { clearInwardVelocityForKnockback } from '../combat';
@@ -182,21 +183,32 @@ function scatterDishShards(
   owner: PlayerState,
   damage: number
 ): void {
-  const hit = (cat: PlayerState, clone?: ShadowCloneState) => {
-    if (!ctx.areEnemies(owner, cat)) return;
+  const playerHits: Array<{ cat: PlayerState; fraction: number }> = [];
+  for (const cat of ctx.players) {
+    if (!ctx.areEnemies(owner, cat)) continue;
     const fraction = shardFraction(ctx.arena, item, cat);
-    if (fraction <= 0) return;
+    if (fraction > 0) playerHits.push({ cat, fraction });
+  }
+  const cloneHits: Array<{ clone: ShadowCloneState; fraction: number }> = [];
+  for (const clone of ctx.shadowClones) {
+    if (!clone.alive || !ctx.areEnemies(owner, clone.state)) continue;
+    const fraction = shardFraction(ctx.arena, item, clone.state);
+    if (fraction > 0) cloneHits.push({ clone, fraction });
+  }
+  const { damageMult, knockbackMult } = crowdHitMultipliers(playerHits.length);
+  for (const { cat, fraction } of playerHits) {
     const dx = cat.pos.x - item.pos.x;
     const dy = cat.pos.y - item.pos.y;
-    const kick = (165 * fraction) / Math.max(1, Math.hypot(dx, dy));
-    if (clone) {
-      ctx.damageShadowClone(clone, damage * fraction, dx * kick, dy * kick, 'dish', owner);
-    } else {
-      ctx.damagePlayer(cat, damage * fraction, dx * kick, dy * kick, 'dish', owner);
-    }
-  };
-  for (const cat of ctx.players) hit(cat);
-  for (const clone of ctx.shadowClones) if (clone.alive) hit(clone.state, clone);
+    const kick = (165 * fraction * knockbackMult) / Math.max(1, Math.hypot(dx, dy));
+    ctx.damagePlayer(cat, damage * fraction * damageMult, dx * kick, dy * kick, 'dish', owner);
+  }
+  for (const { clone, fraction } of cloneHits) {
+    const cat = clone.state;
+    const dx = cat.pos.x - item.pos.x;
+    const dy = cat.pos.y - item.pos.y;
+    const kick = (165 * fraction * knockbackMult) / Math.max(1, Math.hypot(dx, dy));
+    ctx.damageShadowClone(clone, damage * fraction * damageMult, dx * kick, dy * kick, 'dish', owner);
+  }
 }
 
 /** Wide fluffy pillow impact: low damage, huge knockback across PILLOW_IMPACT_RADIUS. */

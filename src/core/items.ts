@@ -32,6 +32,7 @@ import {
   SPRING_MAX_CARRY,
   TOME_RADIUS,
   TREAT_RADIUS,
+  crowdHitMultipliers,
   normalizeAngle,
 } from './constants';
 import type { CoreContext } from './context';
@@ -1472,33 +1473,58 @@ function shatterPushableProp(ctx: CoreContext, prop: PushablePropEntity): void {
   const grantedBuff = tryGrantPropBuff(ctx, pusher);
 
   // Unified across all arenas: shattering on the floor damages and stuns ground enemies in the splash zone.
-  const applyPropImpact = (target: PlayerState, clone?: ShadowCloneState): boolean => {
-    if (target.hp <= 0 || target.tunnelState) return false;
-    if (target.z > PUSHABLE_PROP_IMPACT_MAX_Z) return false;
+  const canHitProp = (target: PlayerState, clone?: ShadowCloneState): { dx: number; dy: number; dist: number } | null => {
+    if (target.hp <= 0 || target.tunnelState) return null;
+    if (target.z > PUSHABLE_PROP_IMPACT_MAX_Z) return null;
     if (pusher) {
       if (clone ? !ctx.areEnemyIds(pusher.id, clone.ownerId) : !ctx.areEnemies(pusher, target)) {
-        return false;
+        return null;
       }
     }
     const dx = target.pos.x - impactPos.x;
     const dy = target.pos.y - impactPos.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > PUSHABLE_PROP_IMPACT_RADIUS + target.radius) return false;
+    if (dist > PUSHABLE_PROP_IMPACT_RADIUS + target.radius) return null;
     if (
       ctx.arena.obstacles.some(
         (obs) => !obs.jumpable && segmentIntersectsRect(impactPos, target.pos, obs)
       )
     ) {
-      return false;
+      return null;
     }
+    return { dx, dy, dist };
+  };
+
+  const playerHits: Array<{ target: PlayerState; dx: number; dy: number; dist: number }> = [];
+  for (const target of ctx.players) {
+    const hit = canHitProp(target);
+    if (hit) playerHits.push({ target, ...hit });
+  }
+  const cloneHits: Array<{ clone: ShadowCloneState; dx: number; dy: number; dist: number }> = [];
+  for (const clone of ctx.shadowClones) {
+    if (!clone.alive) continue;
+    const hit = canHitProp(clone.state, clone);
+    if (hit) cloneHits.push({ clone, ...hit });
+  }
+
+  const { damageMult, knockbackMult } = crowdHitMultipliers(playerHits.length);
+
+  const applyPropImpact = (
+    target: PlayerState,
+    dx: number,
+    dy: number,
+    dist: number,
+    clone?: ShadowCloneState
+  ): void => {
     const nx = dist > 1 ? dx / dist : Math.cos(target.facingAngle + Math.PI);
     const ny = dist > 1 ? dy / dist : Math.sin(target.facingAngle + Math.PI);
-    const kx = nx * PUSHABLE_PROP_IMPACT_KNOCKBACK;
-    const ky = ny * PUSHABLE_PROP_IMPACT_KNOCKBACK;
+    const kx = nx * PUSHABLE_PROP_IMPACT_KNOCKBACK * knockbackMult;
+    const ky = ny * PUSHABLE_PROP_IMPACT_KNOCKBACK * knockbackMult;
+    const dmg = PUSHABLE_PROP_IMPACT_DAMAGE * damageMult;
     if (clone) {
-      ctx.damageShadowClone(clone, PUSHABLE_PROP_IMPACT_DAMAGE, kx, ky, 'prop', pusher);
+      ctx.damageShadowClone(clone, dmg, kx, ky, 'prop', pusher);
     } else {
-      ctx.damagePlayer(target, PUSHABLE_PROP_IMPACT_DAMAGE, kx, ky, 'prop', pusher);
+      ctx.damagePlayer(target, dmg, kx, ky, 'prop', pusher);
     }
     if (target.hp > 0) {
       target.stunTimer = Math.max(target.stunTimer, PUSHABLE_PROP_IMPACT_STUN);
@@ -1516,16 +1542,11 @@ function shatterPushableProp(ctx: CoreContext, prop: PushablePropEntity): void {
         target.meleePhaseTimer = 0;
       }
     }
-    return true;
   };
 
-  let hitCount = 0;
-  for (const target of ctx.players) {
-    if (applyPropImpact(target)) hitCount += 1;
-  }
-  for (const clone of ctx.shadowClones) {
-    if (clone.alive && applyPropImpact(clone.state, clone)) hitCount += 1;
-  }
+  for (const h of playerHits) applyPropImpact(h.target, h.dx, h.dy, h.dist);
+  for (const h of cloneHits) applyPropImpact(h.clone.state, h.dx, h.dy, h.dist, h.clone);
+  const hitCount = playerHits.length + cloneHits.length;
 
   ctx.emit({
     type: 'prop-break',

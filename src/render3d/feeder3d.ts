@@ -934,8 +934,8 @@ export class AutomaticFeeder3D {
     for (let i = 0; i < count; i++) {
       const k = this.kibblePool[i];
       k.active = true;
-      // Stagger release smoothly across the 2.00s .. 3.40s pour window (after the 2.0s motor spin-up)
-      k.delay = 2.0 + (i / count) * 1.38 + (Math.random() - 0.5) * 0.04;
+      // Stagger release smoothly across the 0.90s .. 1.80s pour window (after the 0.9s motor spin-up)
+      k.delay = 0.9 + (i / count) * 0.9 + (Math.random() - 0.5) * 0.03;
       k.x = (Math.random() - 0.5) * 7.2;
       k.y = 17.5 + (Math.random() - 0.5) * 2.0;
       k.z = 17.5 + (Math.random() - 0.5) * 1.5;
@@ -1075,29 +1075,29 @@ export class AutomaticFeeder3D {
     const elapsed = dispensing ? feeder.dispenseDuration - feeder.dispenseTimer : 0;
     const foodFrac = clamp01(feeder.amount / Math.max(1, feeder.maxAmount));
 
-    // 1. Dispenser mechanical animation: 2.0s turntable motor warm-up, chute open, kibble cascade, flap close
+    // 1. Dispenser mechanical animation: 0.9s turntable motor warm-up, chute open, kibble cascade, flap close (2.0s total)
     let flapOpen = 0;
     if (dispensing) {
-      // Closed during 0..1.82s motor spin-up, spring open [1.82..2.02s], stay open [2.02..3.50s], snap shut [3.50..3.80s]
-      if (elapsed < 1.82) {
+      // Closed during 0..0.78s motor spin-up, spring open [0.78..0.92s], stay open [0.92..1.85s], snap shut [1.85..2.00s]
+      if (elapsed < 0.78) {
         flapOpen = 0;
-      } else if (elapsed < 2.02) {
-        const u = clamp01((elapsed - 1.82) / 0.2);
+      } else if (elapsed < 0.92) {
+        const u = clamp01((elapsed - 0.78) / 0.14);
         flapOpen = 1 - Math.pow(1 - u, 3);
-      } else if (elapsed < 3.5) {
-        flapOpen = 1 + Math.sin(elapsed * 32) * 0.04;
+      } else if (elapsed < 1.85) {
+        flapOpen = 1 + Math.sin(elapsed * 36) * 0.04;
       } else {
-        const u = clamp01((elapsed - 3.5) / 0.3);
+        const u = clamp01((elapsed - 1.85) / 0.15);
         flapOpen = Math.pow(1 - u, 2);
       }
 
-      // Motor hum vibration throughout spin-up & pouring, plus joyful chute-open bounce at ~2.0s
-      const motorActive = elapsed <= 3.55;
-      const motorRamp = clamp01(elapsed / 0.35);
-      const hum = motorActive ? Math.sin(elapsed * 46) * motorRamp : 0;
+      // Motor hum vibration throughout spin-up & pouring, plus joyful chute-open bounce at ~0.9s
+      const motorActive = elapsed <= 1.88;
+      const motorRamp = clamp01(elapsed / 0.22);
+      const hum = motorActive ? Math.sin(elapsed * 52) * motorRamp : 0;
       const bounce =
-        elapsed >= 1.82 && elapsed < 2.06
-          ? Math.sin(((elapsed - 1.82) / 0.24) * Math.PI) * 0.055
+        elapsed >= 0.78 && elapsed < 0.96
+          ? Math.sin(((elapsed - 0.78) / 0.18) * Math.PI) * 0.055
           : 0;
       this.bodyGroup.scale.set(
         1 + bounce * 0.7 + hum * 0.01,
