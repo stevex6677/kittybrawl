@@ -31,7 +31,8 @@ export type HitCause =
   | 'slam'
   | 'bunny-kick'
   | 'laser-crash'
-  | 'shadow-clone';
+  | 'shadow-clone'
+  | 'roomba';
 
 /** Direct melee strike contact metadata (thrown pillows share `'pillow'` cause without contact). */
 export interface MeleeContact {

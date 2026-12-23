@@ -673,8 +673,8 @@ export class SoundEffects implements SoundHooks {
     } else if (cause === 'scratcher') {
       this.playOr('sfx/skills/scratcher-bonk', { x: ev.x, volume: 0.8 }, synth.scratcherBonk);
       this.duck(4, 0.25);
-    } else if (cause === 'slam' || cause === 'laser-crash' || cause === 'bunny-kick') {
-      // Impact cues play in onRampageSlam / onLaserCrash / onBunnyKickHit & onBunnyLaunch
+    } else if (cause === 'slam' || cause === 'laser-crash' || cause === 'bunny-kick' || cause === 'roomba') {
+      // Impact cues play in onRampageSlam / onLaserCrash / onBunnyKickHit & onBunnyLaunch / onRoombaBump
     } else if (cause === 'hairball') {
       // The plop plays in onHairballLand; the cat shakes the hairball "hat" off a moment later
       this.play('sfx/combat/shake-off', { x: ev.x, volume: 0.5, delay: 1.0, rate: 1.1 });

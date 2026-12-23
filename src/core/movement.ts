@@ -1964,21 +1964,15 @@ export function resolvePlayerPlayerCollision(ctx: CoreContext): void {
           ctx.roombaBumpCooldown[rider.id][opp.id] = ROOMBA_RIDE.bumpCooldown;
           rider.roombaBumpCount += 1;
           rider.roombaBumpAge = 0;
-          ctx.interruptRevive(opp, true);
 
-          if (!isPlantedNow(opp)) {
-            const kbScale =
-              opp.skillActive === 'scratcher-rampage'
-                ? SCRATCHER_RAMPAGE.knockbackTaken
-                : opp.skillActive === 'roomba-ride'
-                  ? ROOMBA_RIDE.knockbackTaken
-                  : 1;
-            const kb = ROOMBA_RIDE.bumpKnockback * kbScale;
-            opp.vel.x += dirX * kb;
-            opp.vel.y += dirY * kb;
-            opp.knockbackVel.x += dirX * kb;
-            opp.knockbackVel.y += dirY * kb;
-          }
+          ctx.damagePlayer(
+            opp,
+            ROOMBA_RIDE.bumpDamage,
+            dirX * ROOMBA_RIDE.bumpKnockback,
+            dirY * ROOMBA_RIDE.bumpKnockback,
+            'roomba',
+            rider
+          );
           const mid = { x: (rider.pos.x + opp.pos.x) * 0.5, y: (rider.pos.y + opp.pos.y) * 0.5 };
           ctx.emit({ type: 'roomba-bump', pos: mid, z: rider.z, rider, hitCat: true });
         };

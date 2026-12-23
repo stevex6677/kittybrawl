@@ -75,6 +75,7 @@ export function incomingDamage(p: PlayerState, damage: number, attacker?: Player
   }
   if (p.skillActive === 'hairball-storm') mult *= HAIRBALL_STORM.damageTakenScale;
   if (p.skillActive === 'laser-pointer') mult *= LASER_POINTER.damageTakenScale;
+  if (p.skillActive === 'roomba-ride') mult *= ROOMBA_RIDE.damageTakenScale;
   if (
     p.skillActive === 'bunny-kick' &&
     (p.bunnyKickPhase === 'kick' || p.bunnyKickPhase === 'launch')

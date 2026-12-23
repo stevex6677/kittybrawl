@@ -677,7 +677,7 @@ function updateZoomiesYowl(ctx: CoreContext, p: PlayerState): void {
     const duration = Math.max(1, ctx.config.zoomiesYowlDuration);
     const selfBonusPct = Math.max(0, ctx.config.tomeZoomiesBonusPct);
     const allyBonusPct = Math.max(0, ctx.config.zoomiesYowlAllyBonusPct);
-    // Grant Zoomies Fury to Pico (+30%) + all living teammates (+20%) map-wide
+    // Grant Zoomies Fury to Pico (+30%) + all living teammates (+25%, plus instant +10 Energy) map-wide
     for (const ally of ctx.players) {
       if (ally.hp <= 0) continue;
       if (ally.id !== p.id && ctx.areEnemies(p, ally)) continue;
@@ -687,6 +687,9 @@ function updateZoomiesYowl(ctx: CoreContext, p: PlayerState): void {
         silent: true,
         skipBoatShare: true,
       });
+      if (ally.id !== p.id && Z.rallyAllyEnergyRestore > 0) {
+        ally.energy = Math.min(ally.maxEnergy, ally.energy + Z.rallyAllyEnergyRestore);
+      }
     }
     // Close-range 360° light knockback on beat 2 (zero damage) to peel enemies hugging Pico
     const pushedEnemies: PlayerState[] = [];

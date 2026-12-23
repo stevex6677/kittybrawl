@@ -488,7 +488,7 @@ export const BUNNY_KICK = {
   whiffDur: 0.4,
   recoverDur: 0.34,
   /** Incoming damage multiplier while Coco is locked in the belly-kick grapple / launch */
-  kickDamageTakenScale: 0.65,
+  kickDamageTakenScale: 0.5,
   /** Horizontal grab radius on arrival / late pounce (px) */
   grabDist: 52,
   /** Vertical tolerance for latching onto an enemy on furniture or mid-hop (px) */
@@ -517,7 +517,8 @@ export const BUNNY_KICK = {
 
 /**
  * Pico's Zoomies Yowl (battle cry): a classic cat-fight standoff yowl that rallies
- * Pico (+30% speed & attack) and all living teammates (+20% speed & attack) into Zoomies Fury.
+ * Pico (+30% speed & attack) and all living teammates (+25% speed & attack, +10 instant Energy)
+ * into Zoomies Fury.
  *
  * Timeline (seconds since the cast, `skillTimer`):
  * 0.00–0.10  puff & brace: Halloween-cat arch, fur puffs up, airplane ears pin flat, tail bristles
@@ -550,6 +551,8 @@ export const ZOOMIES_YOWL = {
   rallyPushFlinch: 0.22,
   /** Vertical reach (px) of the beat 2 close-range shockwave */
   rallyPushVerticalReach: 90,
+  /** Instant Energy restored to each living teammate when beat 2 rally fires */
+  rallyAllyEnergyRestore: 10,
 } as const;
 
 export interface YowlBeats {
@@ -636,7 +639,7 @@ export function yowlBeats(t: number): YowlBeats {
  *
  * Each decoy mirrors real Yolo's exact overhead status bar (tag, HP, energy, toy springs, active
  * skill ring) and 3D appearance, prowls independently with flanking AI, and swipes with claws—yet
- * secretly holds only fragile `shadowCloneHp` (default 30 HP). When shattered by damage, a clone
+ * secretly holds only fragile `shadowCloneHp` (default 25 HP). When shattered by damage, a clone
  * detonates into an 80px burst of dark shadow smoke that deals light AOE damage (`shadowClonePopDamage`,
  * default 6 HP) and briefly slows and flinches nearby enemies.
  */
@@ -756,12 +759,12 @@ export function spaceHeaterWarmth(timer: number, duration: number): number {
  * floor slows (pee puddles / hairballs).
  *
  * Extra details:
- * - Bumper Bonk: colliding with an opponent while cruising pushes them aside with knockback
- *   (zero damage, with a brief per-target cooldown) and physically recoils the front bumper.
+ * - Bumper Bonk: colliding with an opponent while cruising deals collision damage and pushes them
+ *   aside with knockback (with a brief per-target cooldown) and physically recoils the front bumper.
  * - Auto-Vacuum Cleanup: driving over Maki's pee puddles or hairball splats vacuums them away,
  *   sucks up nearby floor Toy Springs from an expanded radius, and bumps breakable boxes open!
- * - Heavy Motorized Chassis: takes 45% reduced incoming knockback, cannot jump onto furniture,
- *   and slides normally on wet bathroom tiles just like every other cat.
+ * - Heavy Motorized Chassis: takes 20% reduced incoming damage and 45% reduced incoming knockback,
+ *   cannot jump onto furniture, and slides normally on wet bathroom tiles just like every other cat.
  * - Counterplay: a Water Balloon splash short-circuits the Roomba and ejects Momo early!
  *
  * Timeline (seconds since the cast, `skillTimer`):
@@ -776,11 +779,15 @@ export const ROOMBA_RIDE = {
   deckHeightLocal: 9.8,
   /** Visual radius of the Roomba chassis in cat poseRoot-local units */
   chassisRadiusLocal: 26.5,
+  /** Incoming damage multiplier while Momo is riding the Roomba (-20% damage taken) */
+  damageTakenScale: 0.8,
   /** Fraction of incoming knockback Momo still takes while anchored on the Roomba */
   knockbackTaken: 0.55,
   /** Minimum cruising speed (px/s) needed for a bumper bonk */
   bumpMinSpeed: 120,
-  /** Horizontal knockback dealt by a Roomba bumper bonk (zero damage) */
+  /** Collision damage dealt by a Roomba bumper bonk */
+  bumpDamage: 10,
+  /** Horizontal knockback dealt by a Roomba bumper bonk */
   bumpKnockback: 390,
   /** Cooldown between bumper bonks on the same opponent (s) */
   bumpCooldown: 0.85,

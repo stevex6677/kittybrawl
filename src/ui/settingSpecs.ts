@@ -281,7 +281,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
       { key: 'skillHoldTime', label: 'Hold Jump to Unleash', min: 0.1, max: 1.5, step: 0.05, unit: ' s' },
       { key: 'hairballDamage', label: 'Hairball Damage', min: 1, max: 30, step: 1 },
       { key: 'hairballMegaDamage', label: 'Mega Hairball Damage', min: 1, max: 50, step: 1 },
-      { key: 'hairballDamageCap', label: 'Max Storm Damage per Opponent', min: 5, max: 100, step: 5 },
+      { key: 'hairballDamageCap', label: 'Max Storm Damage per Opponent', min: 5, max: 100, step: 1 },
       { key: 'hairballPeakRate', label: 'Random Rain at Peak', min: 0, max: 30, step: 1, unit: '/s' },
       { key: 'hairballAimedInterval', label: 'Aimed Drop Every', min: 0.2, max: 2, step: 0.05, unit: ' s' },
       { key: 'hairballWarnTime', label: 'Shadow Warning Before Impact', min: 0.3, max: 1.6, step: 0.05, unit: ' s' },
