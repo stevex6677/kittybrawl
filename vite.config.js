@@ -144,8 +144,15 @@ function replayApiPlugin() {
                 }
                 const raw = fs.readFileSync(fullPath, 'utf8');
                 const parsed = JSON.parse(raw);
+                const keyParts = filename.split('/');
+                const season = keyParts.length >= 2 ? keyParts[0] : null;
+                const stage = keyParts.length >= 3 ? keyParts[1] : null;
+                const matchLabel = keyParts.length >= 4 ? keyParts.slice(2, -1).join('/') : null;
                 const item = {
                   filename,
+                  season,
+                  stage,
+                  matchLabel,
                   matchId: parsed.matchId ?? filename,
                   createdAt: parsed.createdAt ?? '',
                   seed: parsed.seed ?? null,

@@ -1243,6 +1243,17 @@ body.replay-mode-active .r3d-perf-bar {
   gap: 5px;
 }
 
+.rm-stage-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(167, 139, 250, 0.18);
+  border: 1px solid rgba(167, 139, 250, 0.42);
+  color: #ddd6fe;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
 .rm-map-pill {
   padding: 2px 9px;
   border-radius: 999px;

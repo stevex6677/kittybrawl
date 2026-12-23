@@ -23,6 +23,9 @@ interface ReplayTeamStatSummary {
 
 interface ReplayListItem {
   filename: string;
+  season?: string | null;
+  stage?: string | null;
+  matchLabel?: string | null;
   matchId: string;
   createdAt: string;
   seed?: number | null;
@@ -35,6 +38,66 @@ interface ReplayListItem {
   bannedBreeds?: string[];
   teams: ReplayFile['teams'];
   teamStats?: ReplayTeamStatSummary[];
+}
+
+const STANDALONE_SEASON_ID = '__standalone__';
+
+function getItemSeason(item: ReplayListItem): string {
+  if (item.season) return item.season;
+  const parts = item.filename.split('/');
+  return parts.length >= 2 ? parts[0] : STANDALONE_SEASON_ID;
+}
+
+function getItemStage(item: ReplayListItem): string | null {
+  if (item.stage) return item.stage;
+  const parts = item.filename.split('/');
+  return parts.length >= 3 ? parts[1] : null;
+}
+
+function getItemMatchLabel(item: ReplayListItem): string | null {
+  if (item.matchLabel) return item.matchLabel;
+  const parts = item.filename.split('/');
+  return parts.length >= 4 ? parts.slice(2, -1).join('/') : null;
+}
+
+function formatSeasonLabel(seasonId: string): string {
+  if (seasonId === STANDALONE_SEASON_ID) return 'Loose Replays';
+  const shortSeason = /^s(?:eason)?[-_]?(\d+)$/i.exec(seasonId);
+  if (shortSeason) return `Season ${shortSeason[1]}`;
+  // Strip leading ISO timestamp prefix from legacy run folders (e.g. 2026-12-23T03-56-25_regular-s2-4ai)
+  const stamped = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}_(.+)$/.exec(seasonId);
+  if (stamped) return stamped[1];
+  return seasonId;
+}
+
+function formatStageLabel(stageId: string): string {
+  const norm = stageId.replace(/^\d+[-_]+/, '').toLowerCase();
+  if (norm === 'qualifiers' || norm === 'qualifier' || norm === 'groups') return 'Qualifiers';
+  if (norm === 'quarterfinals' || norm === 'quarterfinal' || norm === 'qf' || norm === 'ro8') return 'Quarterfinals';
+  if (norm === 'semifinals' || norm === 'semifinal' || norm === 'sf' || norm === 'ro4') return 'Semifinals';
+  if (norm === 'third-place' || norm === 'third' || norm === 'bronze' || norm === '3rd-place') return '3rd Place';
+  if (norm === 'finals' || norm === 'final' || norm === 'grand-final') return 'Grand Final';
+  return norm
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+function formatStageBadge(item: ReplayListItem, includeSeason: boolean): string | null {
+  const season = getItemSeason(item);
+  const stage = getItemStage(item);
+  const matchLabel = getItemMatchLabel(item);
+  const parts: string[] = [];
+  if (includeSeason && season !== STANDALONE_SEASON_ID) {
+    parts.push(formatSeasonLabel(season));
+  }
+  if (stage) {
+    const shortMatch = matchLabel ? matchLabel.split('_')[0] : '';
+    const useShort = shortMatch && /^(qf|sf)\d+$|^third$|^final$/i.test(shortMatch);
+    parts.push(useShort ? shortMatch.toUpperCase() : formatStageLabel(stage));
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 type SortMode =
@@ -169,6 +232,10 @@ export class ReplayModePanel {
   private readonly libCountBadgeEl: HTMLElement;
   private readonly btnLibRandom: HTMLButtonElement;
   private readonly btnLibReset: HTMLButtonElement;
+  private readonly seasonFilterLineEl: HTMLElement;
+  private readonly seasonFilterRow: HTMLElement;
+  private readonly stageFilterLineEl: HTMLElement;
+  private readonly stageFilterRow: HTMLElement;
   private readonly teamFilterRow: HTMLElement;
   private readonly outcomeFilterRow: HTMLElement;
   private readonly mapFilterRow: HTMLElement;
@@ -187,6 +254,8 @@ export class ReplayModePanel {
   private currentReplayIsServerFile = false;
   private toastTimer: number | null = null;
 
+  private activeSeasonFilter = 'all';
+  private activeStageFilter = 'all';
   private selectedTeams: string[] = [];
   private winnerFilter = 'all';
   private sideFilter: SideFilter = 'all';
@@ -309,6 +378,16 @@ export class ReplayModePanel {
           </div>
 
           <div class="rm-filter-studio">
+            <div class="rm-filter-line" data-rm="season-filter-line">
+              <div class="rm-filter-label"><span>SEASON</span></div>
+              <div class="rm-chip-group" data-rm="season-filters"></div>
+            </div>
+
+            <div class="rm-filter-line hidden" data-rm="stage-filter-line">
+              <div class="rm-filter-label"><span>STAGE</span></div>
+              <div class="rm-chip-group" data-rm="stage-filters"></div>
+            </div>
+
             <div class="rm-filter-line">
               <div class="rm-filter-label">
                 <span>TEAMS</span>
@@ -456,6 +535,10 @@ export class ReplayModePanel {
     this.libCountBadgeEl = q('lib-count');
     this.btnLibRandom = q<HTMLButtonElement>('btn-lib-random');
     this.btnLibReset = q<HTMLButtonElement>('btn-lib-reset');
+    this.seasonFilterLineEl = q('season-filter-line');
+    this.seasonFilterRow = q('season-filters');
+    this.stageFilterLineEl = q('stage-filter-line');
+    this.stageFilterRow = q('stage-filters');
     this.teamFilterRow = q('team-filters');
     this.outcomeFilterRow = q('outcome-filters');
     this.mapFilterRow = q('map-filters');
@@ -723,6 +806,8 @@ export class ReplayModePanel {
     });
 
     this.btnLibReset.addEventListener('click', () => {
+      this.activeSeasonFilter = 'all';
+      this.activeStageFilter = 'all';
       this.selectedTeams = [];
       this.winnerFilter = 'all';
       this.sideFilter = 'all';
@@ -1299,6 +1384,8 @@ export class ReplayModePanel {
 
   private hasActiveFilters(): boolean {
     return (
+      this.activeSeasonFilter !== 'all' ||
+      this.activeStageFilter !== 'all' ||
       this.selectedTeams.length > 0 ||
       this.winnerFilter !== 'all' ||
       this.sideFilter !== 'all' ||
@@ -1312,25 +1399,41 @@ export class ReplayModePanel {
 
   private matchesFilters(
     item: ReplayListItem,
-    options: { ignoreMap?: boolean; ignoreOutcome?: boolean } = {}
+    options: {
+      ignoreSeason?: boolean;
+      ignoreStage?: boolean;
+      ignoreTeams?: boolean;
+      ignoreMap?: boolean;
+      ignoreOutcome?: boolean;
+    } = {}
   ): boolean {
+    // 0. Season & Stage filter
+    if (!options.ignoreSeason && this.activeSeasonFilter !== 'all') {
+      if (getItemSeason(item) !== this.activeSeasonFilter) return false;
+    }
+    if (!options.ignoreStage && this.activeStageFilter !== 'all') {
+      if (getItemStage(item) !== this.activeStageFilter) return false;
+    }
+
     const redId = item.teams[0]?.id ?? '';
     const blueId = item.teams[1]?.id ?? '';
     const winnerId = this.getWinnerId(item);
 
     // 1. Team / H2H filter
-    if (this.selectedTeams.length === 1) {
-      const t1 = this.selectedTeams[0];
-      if (redId !== t1 && blueId !== t1) return false;
-      if (this.sideFilter === 'red' && redId !== t1) return false;
-      if (this.sideFilter === 'blue' && blueId !== t1) return false;
-    } else if (this.selectedTeams.length === 2) {
-      const [t1, t2] = this.selectedTeams;
-      const isPair =
-        (redId === t1 && blueId === t2) || (redId === t2 && blueId === t1);
-      if (!isPair) return false;
-      if (this.sideFilter === 'red' && redId !== t1) return false;
-      if (this.sideFilter === 'blue' && blueId !== t1) return false;
+    if (!options.ignoreTeams) {
+      if (this.selectedTeams.length === 1) {
+        const t1 = this.selectedTeams[0];
+        if (redId !== t1 && blueId !== t1) return false;
+        if (this.sideFilter === 'red' && redId !== t1) return false;
+        if (this.sideFilter === 'blue' && blueId !== t1) return false;
+      } else if (this.selectedTeams.length === 2) {
+        const [t1, t2] = this.selectedTeams;
+        const isPair =
+          (redId === t1 && blueId === t2) || (redId === t2 && blueId === t1);
+        if (!isPair) return false;
+        if (this.sideFilter === 'red' && redId !== t1) return false;
+        if (this.sideFilter === 'blue' && blueId !== t1) return false;
+      }
     }
 
     // 2. Outcome / Winner filter
@@ -1375,7 +1478,14 @@ export class ReplayModePanel {
     // 6. Free-text search
     if (this.searchQuery) {
       const q = this.searchQuery;
+      const stage = getItemStage(item);
+      const season = getItemSeason(item);
       const haystack = [
+        season !== STANDALONE_SEASON_ID ? season : '',
+        season !== STANDALONE_SEASON_ID ? formatSeasonLabel(season) : '',
+        stage ?? '',
+        stage ? formatStageLabel(stage) : '',
+        getItemMatchLabel(item) ?? '',
         item.teams[0]?.id ?? '',
         item.teams[0]?.name ?? '',
         item.teams[1]?.id ?? '',
@@ -1542,6 +1652,8 @@ export class ReplayModePanel {
     this.btnLibRandom.disabled = shown === 0;
     this.btnLibReset.classList.toggle('hidden', !this.hasActiveFilters());
 
+    this.renderSeasonFilters();
+    this.renderStageFilters();
     this.renderTeamFilters();
     this.renderOutcomeFilters();
     this.renderMapFilters();
@@ -1550,15 +1662,130 @@ export class ReplayModePanel {
     this.updateMatchNavButtons();
   }
 
+  private renderSeasonFilters(): void {
+    const seasonCounts = new Map<string, number>();
+    for (const it of this.cachedReplayItems) {
+      const s = getItemSeason(it);
+      seasonCounts.set(s, (seasonCounts.get(s) ?? 0) + 1);
+    }
+
+    if (this.activeSeasonFilter !== 'all' && !seasonCounts.has(this.activeSeasonFilter)) {
+      this.activeSeasonFilter = 'all';
+    }
+
+    const seasons = Array.from(seasonCounts.keys()).sort((a, b) => {
+      if (a === STANDALONE_SEASON_ID) return 1;
+      if (b === STANDALONE_SEASON_ID) return -1;
+      return b.localeCompare(a);
+    });
+
+    this.seasonFilterLineEl.classList.toggle('hidden', seasons.length === 0);
+    this.seasonFilterRow.innerHTML = '';
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = `rm-chip ${this.activeSeasonFilter === 'all' ? 'active' : ''}`;
+    allBtn.innerHTML = `All Seasons <span class="rm-chip-count">${this.cachedReplayItems.length}</span>`;
+    allBtn.addEventListener('click', () => {
+      this.activeSeasonFilter = 'all';
+      this.activeStageFilter = 'all';
+      this.currentPage = 0;
+      this.renderLibraryUI();
+    });
+    this.seasonFilterRow.appendChild(allBtn);
+
+    for (const sid of seasons) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `rm-chip ${this.activeSeasonFilter === sid ? 'active' : ''}`;
+      btn.title = sid === STANDALONE_SEASON_ID ? 'tournament/replays/' : sid;
+      btn.innerHTML = `${escapeHtml(formatSeasonLabel(sid))} <span class="rm-chip-count">${seasonCounts.get(sid) ?? 0}</span>`;
+      btn.addEventListener('click', () => {
+        if (this.activeSeasonFilter === sid) {
+          this.activeSeasonFilter = 'all';
+        } else {
+          this.activeSeasonFilter = sid;
+        }
+        // Reset stage filter if the newly selected season doesn't contain it
+        if (this.activeStageFilter !== 'all') {
+          const stillExists = this.cachedReplayItems.some(
+            (it) =>
+              (this.activeSeasonFilter === 'all' || getItemSeason(it) === this.activeSeasonFilter) &&
+              getItemStage(it) === this.activeStageFilter
+          );
+          if (!stillExists) this.activeStageFilter = 'all';
+        }
+        this.currentPage = 0;
+        this.renderLibraryUI();
+      });
+      this.seasonFilterRow.appendChild(btn);
+    }
+  }
+
+  private renderStageFilters(): void {
+    const stageCounts = new Map<string, number>();
+    let scopedTotal = 0;
+    for (const it of this.cachedReplayItems) {
+      if (this.activeSeasonFilter !== 'all' && getItemSeason(it) !== this.activeSeasonFilter) {
+        continue;
+      }
+      scopedTotal++;
+      const st = getItemStage(it);
+      if (st) stageCounts.set(st, (stageCounts.get(st) ?? 0) + 1);
+    }
+
+    if (this.activeStageFilter !== 'all' && !stageCounts.has(this.activeStageFilter)) {
+      this.activeStageFilter = 'all';
+    }
+
+    const stages = Array.from(stageCounts.keys()).sort((a, b) => a.localeCompare(b));
+    this.stageFilterLineEl.classList.toggle('hidden', stages.length === 0);
+    this.stageFilterRow.innerHTML = '';
+    if (stages.length === 0) return;
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = `rm-chip ${this.activeStageFilter === 'all' ? 'active' : ''}`;
+    allBtn.innerHTML = `All Stages <span class="rm-chip-count">${scopedTotal}</span>`;
+    allBtn.addEventListener('click', () => {
+      this.activeStageFilter = 'all';
+      this.currentPage = 0;
+      this.renderLibraryUI();
+    });
+    this.stageFilterRow.appendChild(allBtn);
+
+    for (const st of stages) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `rm-chip ${this.activeStageFilter === st ? 'active' : ''}`;
+      btn.title = st;
+      btn.innerHTML = `${escapeHtml(formatStageLabel(st))} <span class="rm-chip-count">${stageCounts.get(st) ?? 0}</span>`;
+      btn.addEventListener('click', () => {
+        this.activeStageFilter = this.activeStageFilter === st ? 'all' : st;
+        this.currentPage = 0;
+        this.renderLibraryUI();
+      });
+      this.stageFilterRow.appendChild(btn);
+    }
+  }
+
   private renderTeamFilters(): void {
     const teamCounts = new Map<string, number>();
+    let scopedTotal = 0;
     for (const it of this.cachedReplayItems) {
+      if (!this.matchesFilters(it, { ignoreTeams: true, ignoreOutcome: true, ignoreMap: true })) {
+        continue;
+      }
+      scopedTotal++;
       const seen = new Set<string>();
       for (const t of it.teams) {
         if (!t?.id || seen.has(t.id)) continue;
         seen.add(t.id);
         teamCounts.set(t.id, (teamCounts.get(t.id) ?? 0) + 1);
       }
+    }
+    for (const tid of this.selectedTeams) {
+      if (!teamCounts.has(tid)) teamCounts.set(tid, 0);
     }
     const teams = Array.from(teamCounts.keys()).sort((a, b) =>
       this.teamLabel(a).localeCompare(this.teamLabel(b))
@@ -1569,7 +1796,7 @@ export class ReplayModePanel {
     const allBtn = document.createElement('button');
     allBtn.type = 'button';
     allBtn.className = `rm-chip ${this.selectedTeams.length === 0 ? 'active' : ''}`;
-    allBtn.innerHTML = `All <span class="rm-chip-count">${this.cachedReplayItems.length}</span>`;
+    allBtn.innerHTML = `All <span class="rm-chip-count">${scopedTotal}</span>`;
     allBtn.addEventListener('click', () => {
       this.selectedTeams = [];
       this.winnerFilter = 'all';
@@ -1942,6 +2169,7 @@ export class ReplayModePanel {
       if (ults >= 6) tags.push(`<span class="rm-tag ult">✨ ${ults}</span>`);
 
       const cardShortId = shortReplayId(item.filename, item.matchId);
+      const stageBadge = formatStageBadge(item, this.activeSeasonFilter === 'all');
       const card = document.createElement('div');
       card.className = `rm-match-card ${isCurrent ? 'current' : ''}`;
       card.setAttribute('role', 'button');
@@ -1958,6 +2186,7 @@ export class ReplayModePanel {
 
         <div class="rm-mc-center">
           <div class="rm-mc-map-row">
+            ${stageBadge ? `<span class="rm-stage-pill" title="${escapeHtml(item.filename)}">${escapeHtml(stageBadge)}</span>` : ''}
             <span class="rm-map-pill">${escapeHtml(this.shortMapLabel(item.mapId, item.mapName))}</span>
             ${cardShortId ? `<span class="rm-mc-id" title="${escapeHtml(item.filename)}">#${escapeHtml(cardShortId)}</span>` : ''}
             ${isCurrent ? '<span class="rm-now-pill">WATCHING</span>' : ''}
