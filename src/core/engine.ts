@@ -235,7 +235,7 @@ import {
 } from './ultRuntime';
 import { CinematicsController, type DramaticFinishState, type PreKoSlowMoState, type RoundIntroState } from './cinematics';
 import { PresentationController } from '../presentation/effects';
-import type { MeleeImpact, SoundEvent, SoundHooks } from '../presentation/types';
+import type { DirectEffect, MeleeImpact, SoundEvent, SoundHooks } from '../presentation/types';
 import {
   getPlayerAccentColor,
   getPlayerColor,
@@ -303,12 +303,12 @@ export class GameEngine {
   /** Seconds elapsed since each playground trampoline's last bounce (drives elastic 3D rebound). */
   public get trampolineBounceAge(): Map<string, number> { return this.fx.trampolineBounceAge; }
   /** Seconds until the next plate restocks on each counter rack (keyed by rackId). */
-  public rackRestockTimers = new Map<string, number>();
+  public rackRestockTimers: Record<string, number> = {};
   /** Plates still to restock in the current batch for each rack. */
   private rackRestockLeftById = new Map<string, number>();
 
   public rackRestockTimerOf(rackId: string): number | null {
-    return this.rackRestockTimers.get(rackId) ?? null;
+    return this.rackRestockTimers[rackId] ?? null;
   }
   public darts: DartProjectile[] = [];
   public bombs: BombEntity[] = [];
@@ -316,10 +316,15 @@ export class GameEngine {
   public feeder: AutomaticFeederEntity | null = null;
   public sprinklers: SprinklerEntity[] = [];
   private waterPark: WaterParkRuntime;
+  // The setters are for the phone game view, which fills in the state it was sent
   public get kayaks(): KayakEntity[] { return this.waterPark.kayaks; }
+  public set kayaks(v: KayakEntity[]) { this.waterPark.kayaks = v; }
   public get waterFish(): WaterFishEntity[] { return this.waterPark.waterFish; }
+  public set waterFish(v: WaterFishEntity[]) { this.waterPark.waterFish = v; }
   public get fishSchool(): FishSchoolEntity | null { return this.waterPark.fishSchool; }
+  public set fishSchool(v: FishSchoolEntity | null) { this.waterPark.fishSchool = v; }
   public get whirlpoolState(): WhirlpoolRuntimeState | null { return this.waterPark.whirlpoolState; }
+  public set whirlpoolState(v: WhirlpoolRuntimeState | null) { this.waterPark.whirlpoolState = v; }
   public get waterSplashes(): WaterSplashEvent[] { return this.fx.waterSplashes; }
   public seesaws: SeesawEntity[] = [];
   public boxes: BreakableBoxEntity[] = [];
@@ -358,6 +363,8 @@ export class GameEngine {
   public autoSpawns = true;
   /** Read-only tap on gameplay events, used by the tutorial to see what the player just did. */
   public onEvent: ((ev: CoreEvent) => void) | null = null;
+  /** Second read-only tap: streams the same events to phones showing the game view. */
+  public onViewEvent: ((ev: CoreEvent | DirectEffect) => void) | null = null;
   public winnerId: PlayerId | 'draw' | null = null;
   /**
    * Team Battle: side per player slot (0 = Red, 1 = Blue), or all `null` for free-for-all.
@@ -471,6 +478,28 @@ export class GameEngine {
   private emit(ev: CoreEvent): void {
     this.fx.emit(ev);
     this.onEvent?.(ev);
+    this.onViewEvent?.(ev);
+  }
+
+  /** Phone game view: shows the effects of an event that happened on the big screen. */
+  public playRemoteEvent(ev: CoreEvent | DirectEffect): void {
+    if (ev.type.startsWith('fx-')) this.fx.playDirect(ev as DirectEffect);
+    else this.fx.emit(ev as CoreEvent);
+  }
+
+  private directEffect(ev: DirectEffect): void {
+    this.fx.playDirect(ev);
+    this.onViewEvent?.(ev);
+  }
+
+  /** Phone game view: ages particles, slashes and waves without simulating the match. */
+  public stepRemoteEffects(dt: number): void {
+    this.fx.update(dt, {
+      arenaWidth: this.arena.width,
+      simTime: this.simTime,
+      players: this.players,
+      shadowClones: this.shadowClones,
+    });
   }
 
   /**
@@ -527,10 +556,10 @@ export class GameEngine {
       get darts() { return self.darts; },
       get bombs() { return self.bombs; },
       get boxes() { return self.boxes; },
-      get waterSplashes() { return self.fx.waterSplashes; },
-      get foodNoticeEvents() { return self.fx.foodNoticeEvents; },
       get simTime() { return self.simTime; },
-      get sounds() { return self.fx.sounds; },
+      sound: (name, ...args) => this.directEffect({ type: 'fx-sound', name, args }),
+      addSplash: (splash) => this.directEffect({ type: 'fx-splash', splash }),
+      addNotice: (notice) => this.directEffect({ type: 'fx-notice', notice }),
       nextId: () => this.fx.nextId(),
       allocEntityId: () => this.nextEntityId++,
       rand: () => this.rand(),
@@ -551,7 +580,7 @@ export class GameEngine {
       damagePlayer: (t, dmg, kx, ky, cause, atk, contact) =>
         this.damagePlayer(t, dmg, kx, ky, cause, atk, contact),
       spawnBurstParticles: (origin, color, count, maxSpeed, z, radiusScale) =>
-        this.fx.spawnBurstParticles(origin, color, count, maxSpeed, z, radiusScale),
+        this.directEffect({ type: 'fx-burst', origin, color, count, maxSpeed, z, radiusScale }),
     });
     this.coreCtx = {
       get config() { return self.config; },
@@ -1370,7 +1399,7 @@ export class GameEngine {
     this.pushableProps = [];
     this.kitchenItems = kitchenItemsFor(this.arena);
     this.rackRestockLeftById.clear();
-    this.rackRestockTimers.clear();
+    this.rackRestockTimers = {};
     this.tomes = [];
     this.hairballs = [];
     this.peePuddles = [];

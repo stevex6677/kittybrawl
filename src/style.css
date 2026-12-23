@@ -1,3 +1,5 @@
+@import './ui/mapCover.css';
+
 :root {
   --bg-dark: #221422;
   --panel-bg: #341f35;
@@ -3830,20 +3832,13 @@ input[type='checkbox'] {
    Boot and VS already provide their own full-screen cover. */
 #arena-loading {
   position: fixed;
+  inset: 0;
   z-index: 70;
 }
 #arena-loading[hidden],
 body.fe-active #arena-loading:not(.load-failed),
-#arena-loading.load-failed .fe-boot-bar {
+#arena-loading.load-failed .load-bar {
   display: none;
-}
-#arena-loading .fe-boot-bar-fill {
-  width: 38%;
-  animation: arena-loading-slide 1.1s ease-in-out infinite alternate;
-}
-@keyframes arena-loading-slide {
-  from { transform: translateX(0); }
-  to { transform: translateX(163%); }
 }
 #arena-loading button {
   border: 0;
@@ -3851,16 +3846,12 @@ body.fe-active #arena-loading:not(.load-failed),
   background: #ffd166;
   color: #2a1406;
   font: inherit;
-  font-weight: 800;
+  font-size: 18px;
+  text-shadow: none;
   padding: 12px 24px;
   cursor: pointer;
 }
-@media (prefers-reduced-motion: reduce) {
-  #arena-loading .fe-boot-logo,
-  #arena-loading .fe-boot-bar-fill { animation: none; }
-}
 
-/* Everything that belongs to a running match is hidden while a front-end screen shows */
 body.fe-active .hud,
 body.fe-active #menu-tip,
 body.fe-active #round-overlay,

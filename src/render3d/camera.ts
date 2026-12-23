@@ -60,6 +60,8 @@ export interface CameraDramaticFocus {
   z: number;
   /** Fraction of full-arena distance (e.g. 0.44 = tight dramatic close-up, 1.0 = full panorama) */
   zoomFrac: number;
+  /** Camera distance in world units. Used instead of `zoomFrac` so a cat is equally big on every map. */
+  dist?: number;
   /** Smoothing speed multiplier so camera snaps into dramatic shots swiftly */
   smoothBoost?: number;
   /** When true, applies the pre-eased (x, z, zoomFrac) directly without extra exponential damping lag */
@@ -78,6 +80,12 @@ export class ObliqueOrthoCameraRig {
   private smoothZ = 436.5;
   private smoothDist = 1860;
   private zoomInHoldTimer = 0;
+
+  /**
+   * How far (world units) the view may slide past the side and south walls. Phones need it: a cat in a
+   * corner would otherwise sit right under the player's thumbs.
+   */
+  public overscan = { x: 0, z: 0 };
 
   private lastState: CameraRigDebugState = {
     x: 600,
@@ -208,7 +216,7 @@ export class ObliqueOrthoCameraRig {
         camDist - (-centerY * sinP + dZBotVis * cosP)
       );
       const visHalfXAtBot = kSide * depthBotVis;
-      const maxPanX = Math.max(0, halfFrontWFull - visHalfXAtBot);
+      const maxPanX = Math.max(0, halfFrontWFull - visHalfXAtBot) + this.overscan.x;
       const clampedX = THREE.MathUtils.clamp(
         x,
         fullCenterX - maxPanX,
@@ -219,7 +227,7 @@ export class ObliqueOrthoCameraRig {
       const maxTargetZ = Math.max(
         fullCenterZ,
         arena.height + southPad - dZBotVis
-      );
+      ) + this.overscan.z;
 
       // North Z limit: never expose more sky above the north wall than the full-arena view
       const denomNorth = sinP - kTop * cosP;
@@ -284,7 +292,10 @@ export class ObliqueOrthoCameraRig {
       minFrac < 0.995;
 
     if (dramaticFocus) {
-      const targetDist = maxCamDist * THREE.MathUtils.clamp(dramaticFocus.zoomFrac, 0.22, 1.0);
+      const targetDist = Math.min(
+        maxCamDist,
+        dramaticFocus.dist ?? maxCamDist * THREE.MathUtils.clamp(dramaticFocus.zoomFrac, 0.22, 1.0)
+      );
       const clamped = clampCenterForDist(dramaticFocus.x, dramaticFocus.z, targetDist);
       desiredDist = targetDist;
       desiredX = clamped.x;

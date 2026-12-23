@@ -4,9 +4,11 @@
  * The intro / slow-mo / finish state types live in `src/core/cinematics.ts` (they change sim time).
  */
 import type { HitCause, MeleeContact } from '../core/events';
+import type { WaterSplashEvent } from '../maps/waterpark';
 import type {
   CatBreed,
   CatBuffKind,
+  FoodNoticeEvent,
   KitchenKind,
   PlayerId,
   PushablePropKind,
@@ -219,3 +221,18 @@ export interface SoundHooks {
 }
 
 export type { DramaticFinishState, PreKoSlowMoState, RoundIntroState } from '../core/cinematics';
+
+/** Sounds and sparks the water maps set off themselves, as data, so they can be sent to a phone. */
+export type DirectEffect =
+  | { type: 'fx-sound'; name: keyof SoundHooks; args: unknown[] }
+  | { type: 'fx-splash'; splash: WaterSplashEvent }
+  | { type: 'fx-notice'; notice: FoodNoticeEvent }
+  | {
+      type: 'fx-burst';
+      origin: Vec2;
+      color: string;
+      count: number;
+      maxSpeed: number;
+      z?: number;
+      radiusScale?: number;
+    };

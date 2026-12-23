@@ -74,6 +74,9 @@ for (const cat of ROSTER) {
   btn.type = 'button';
   btn.className = 'cat';
   const img = document.createElement('img');
+  // Phones get the small picture: ten big ones came in one by one
+  img.sizes = '(max-width: 719px) 160px, 271px';
+  img.srcset = `/models/mobile/${cat.id}-portrait.webp 480w, /models/${cat.id}-portrait.webp 1400w`;
   img.src = `/models/${cat.id}-portrait.webp`;
   img.alt = '';
   img.width = 1400;
@@ -114,12 +117,15 @@ function mountTrailer(): void {
   });
 }
 
-/** `?lang=` is not saved, so hand the current language on to the game. */
+/** Phones can't fit the shared screen, so there "Play now" starts a solo match (same query as `.phone-only`). */
+const onPhone = window.matchMedia('(pointer: coarse) and (max-width: 719px), (pointer: coarse) and (max-height: 519px)');
+
 function syncPlayLinks(): void {
-  if (!new URLSearchParams(location.search).has('lang')) return;
-  document.querySelectorAll<HTMLAnchorElement>('a.play').forEach((a) => {
-    a.href = `/play?lang=${getLocale()}`;
-  });
+  const query = new URLSearchParams(onPhone.matches ? { solo: '1' } : {});
+  // `?lang=` is not saved, so hand the current language on to the game
+  if (new URLSearchParams(location.search).has('lang')) query.set('lang', getLocale());
+  const href = `${onPhone.matches ? '/controller.html' : '/play'}${query.size ? `?${query}` : ''}`;
+  document.querySelectorAll<HTMLAnchorElement>('a.play').forEach((a) => (a.href = href));
 }
 
 initI18n();
@@ -127,6 +133,7 @@ mountTrailer();
 syncTab();
 syncLanguage();
 onLocaleChange(syncLanguage);
+onPhone.addEventListener('change', syncPlayLinks);
 byId('lang').addEventListener('click', () => toggleLocale());
 window.addEventListener('hashchange', () => {
   syncTab();

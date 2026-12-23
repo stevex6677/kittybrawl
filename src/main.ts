@@ -2,21 +2,20 @@ import './style.css';
 import './storageMigration'; // must stay first: renames legacy localStorage keys before anything reads them
 import { AiManager } from './ai';
 import { SoundEffects } from './audio';
-import { waterCharge } from './bathroom';
 import { GESTURE_CONTROL_ENABLED, loadConfig } from './config';
 import { GameEngine } from './engine';
 import { GestureController, PracticeSandbox } from './input/gesture';
 import { InputManager } from './input/inputManager';
+import { matchFeedback } from './input/phoneFeedback';
 import { PHONE_VIRTUAL_INDEX_BASE } from './input/phoneProtocol';
+import { PhoneViewHost } from './phoneView/host';
 import { BREEDS } from './render/cat';
 import { Render3DController } from './render3d/controller';
 import { isScreenGateActive } from './screenGate';
-import { SKILL_METER_MAX } from './skills';
 import { MAX_PLAYERS } from './types';
 import { GameUI } from './ui/gameUI';
 import { ROUND_CONFIRM_UNLOCK_SEC } from './ui/hud';
 import { getPlayerColor } from './ui/players';
-import { getNearestDockForKayak, isSoloKayak, WATERPARK, waterParkGunCharge } from './waterpark';
 
 const stage = document.querySelector('.stage-wrap') as HTMLElement;
 
@@ -29,6 +28,15 @@ const engine = new GameEngine(config, audio);
 const ai = new AiManager(engine);
 const render3d = new Render3DController(stage, engine);
 const ui = new GameUI(engine, input, audio, gesture, sandbox, render3d, ai);
+
+const phoneView = new PhoneViewHost();
+input.getPhoneBridge().onViewConnection = (conn) => phoneView.addViewer(conn);
+
+/** Streams the match to phones showing the game view. */
+function syncPhoneView(): void {
+  const phase = ui.getPhonePhase();
+  phoneView.tick(engine, !ui.isFrontEndOpaque() && (phase === 'playing' || phase === 'results'));
+}
 
 // Dev-only handle for debugging from the console / automated UI checks
 if (import.meta.env.DEV) {
@@ -75,38 +83,7 @@ function syncPhoneFeedback(): void {
     const hp = p ? p.hp : engine.config.maxHp;
     const maxHp = p ? p.maxHp : engine.config.maxHp;
     const skillMeter = p ? p.skillMeter : 0;
-    const skillReady = Boolean(
-      p &&
-        !engine.arena.waterpark &&
-        engine.config.skillsEnabled &&
-        !p.skillActive &&
-        p.skillMeter >= SKILL_METER_MAX - 0.1
-    );
     const alive = p ? p.hp > 0 : true;
-
-    const wpBoat =
-      phase === 'playing' && engine.arena.waterpark && p?.waterpark && p.waterpark.kayakId !== null
-        ? engine.kayaks.find((k) => k.id === p.waterpark!.kayakId) ?? null
-        : null;
-    const waterParkSeat =
-      phase === 'playing' && engine.arena.waterpark && p?.waterpark
-        ? wpBoat
-          ? isSoloKayak(wpBoat)
-            ? 'solo'
-            : (p.waterpark.seat ?? 'driver')
-          : 'dock'
-        : undefined;
-    const canDisembark = Boolean(wpBoat && getNearestDockForKayak(engine.arena, wpBoat));
-    const wpCanFire = Boolean(wpBoat && (waterParkSeat === 'gunner' || waterParkSeat === 'solo'));
-    const wpGunWater = wpCanFire && wpBoat ? wpBoat.gunWater : undefined;
-    const wpGunReady =
-      Boolean(
-        wpCanFire &&
-          wpBoat &&
-          p &&
-          wpBoat.gunWater >= WATERPARK.gun.power.cost &&
-          waterParkGunCharge(p, wpBoat) >= 1
-      );
 
     bridge.sendFeedback(pad.index, {
       playerId: owner,
@@ -116,17 +93,8 @@ function syncPhoneFeedback(): void {
       hp,
       maxHp,
       skillMeter,
-      skillReady,
-      water:
-        phase === 'playing' && p?.bath
-          ? p.springs
-          : wpGunWater,
-      waterReady:
-        (phase === 'playing' && !!p && waterCharge(p) === 1) || wpGunReady,
-      snowballs: phase === 'playing' && p?.snowBackyard ? p.springs : undefined,
-      snowPack: phase === 'playing' && Boolean(p?.snowBackyard?.onSnow && p.springs < 5),
-      waterParkSeat,
-      canDisembark,
+      skillReady: false,
+      ...(p && phase === 'playing' && matchFeedback(engine, p)),
       alive,
       phase,
     });
@@ -172,6 +140,7 @@ function loop(now: number): void {
 
   // Never consume countdown, input, AI or replay time behind the loading page.
   if (!ui.isFrontEndOpaque() && render3d.waitForScene(engine)) {
+    syncPhoneView(); // phones can load the room at the same time
     lastTimestamp = performance.now();
     requestAnimationFrame(loop);
     return;
@@ -179,6 +148,7 @@ function loop(now: number): void {
 
   // In-page 3v3 AI Replay Mode drives engine deterministically from recorded control frames
   if (ui.isReplayModeActive()) {
+    phoneView.tick(engine, false);
     ui.stepReplay(dt);
     audio.update(engine);
     render3d.render(engine);
@@ -230,6 +200,7 @@ function loop(now: number): void {
   if (!ui.isFrontEndOpaque()) render3d.render(engine);
   ui.updateHud(roundOverElapsedSec);
   syncPhoneFeedback();
+  syncPhoneView();
 
   requestAnimationFrame(loop);
 }

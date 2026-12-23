@@ -51,7 +51,7 @@ export interface CoreContext {
   playerCount: number;
   players: PlayerState[];
   kitchenItems: KitchenItem[];
-  rackRestockTimers: Map<string, number>;
+  rackRestockTimers: Record<string, number>;
   rackRestockLeftById: Map<string, number>;
   darts: DartProjectile[];
   bombs: BombEntity[];

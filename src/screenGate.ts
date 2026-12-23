@@ -1,4 +1,4 @@
-import { isZh, onLocaleChange, t, toggleLocale } from './i18n';
+import { getLocale, isZh, onLocaleChange, t, toggleLocale } from './i18n';
 import {
   enterFullscreen,
   isFullscreenShortcut,
@@ -94,6 +94,11 @@ function syncGateUi(): void {
   }
 
   const smallDevice = !gameBooted && isSmallPhysicalDevice();
+  const soloBtn = document.getElementById('screen-gate-solo');
+  if (soloBtn) {
+    soloBtn.textContent = t('gate.playSolo');
+    soloBtn.hidden = !smallDevice;
+  }
 
   if (smallDevice) {
     if (titleEl) titleEl.textContent = t('gate.largerTitle');
@@ -158,6 +163,9 @@ export function initScreenGate(onReady: () => void): void {
     const fsBtn = document.getElementById('screen-gate-fullscreen');
     fsBtn?.addEventListener('click', () => {
       void enterFullscreen();
+    });
+    document.getElementById('screen-gate-solo')?.addEventListener('click', () => {
+      window.location.assign(`/controller.html?solo=1&lang=${getLocale()}`);
     });
     const continueBtn = document.getElementById('screen-gate-continue');
     continueBtn?.addEventListener('click', () => {

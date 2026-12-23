@@ -897,11 +897,18 @@ export interface QuadrupedGlbTemplate {
 
 const templateCache = new Map<string, Promise<QuadrupedGlbTemplate>>();
 
+let modelFolder = 'models/';
+
+/** Phones load the light copies made by `scripts/build-mobile-models.mjs`. Call before creating cats. */
+export function useMobileCatModels(): void {
+  modelFolder = 'models/mobile/';
+}
+
 export function resolveModelUrl(modelFile: string): string {
   const base =
     (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ??
     '/';
-  return `${base}${modelFile}`;
+  return `${base}${modelFile.replace(/^models\//, modelFolder)}`;
 }
 
 export function loadQuadrupedTemplate(
@@ -919,6 +926,7 @@ export function loadQuadrupedTemplate(
       return { scene: gltf.scene, animations: gltf.animations };
     })();
     templateCache.set(url, promise);
+    promise.catch(() => templateCache.delete(url)); // a dropped connection must not stick
   }
   return promise;
 }

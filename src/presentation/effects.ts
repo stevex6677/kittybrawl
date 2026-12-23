@@ -26,7 +26,7 @@ import type {
   Vec2,
   YowlWave,
 } from '../types';
-import type { MeleeImpact, SoundEvent, SoundHooks } from './types';
+import type { DirectEffect, MeleeImpact, SoundEvent, SoundHooks } from './types';
 
 export interface PresentationContext {
   readonly arenaWidth: number;
@@ -230,6 +230,23 @@ export class PresentationController implements CoreEventSink {
 
     for (const sp of this.waterSplashes) sp.timer += dt;
     this.waterSplashes = this.waterSplashes.filter((sp) => sp.timer < sp.duration);
+  }
+
+  /** Effects a map triggers itself, without a gameplay event behind them. */
+  public playDirect(ev: DirectEffect): void {
+    switch (ev.type) {
+      case 'fx-sound':
+        (this.sounds[ev.name] as ((...args: unknown[]) => void) | undefined)?.(...ev.args);
+        return;
+      case 'fx-splash':
+        this.waterSplashes.push(ev.splash);
+        return;
+      case 'fx-notice':
+        this.foodNoticeEvents.push(ev.notice);
+        return;
+      case 'fx-burst':
+        this.spawnBurstParticles(ev.origin, ev.color, ev.count, ev.maxSpeed, ev.z, ev.radiusScale);
+    }
   }
 
   public emit(ev: CoreEvent): void {

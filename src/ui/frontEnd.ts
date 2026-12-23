@@ -42,6 +42,7 @@ import type { ReplayModePanel } from './replayModePanel';
 import { PauseMenu, saveBreeds } from './pauseMenu';
 import { catSpot, catTag, drawSharpPortrait, paintArch, shapeLineup } from './catShelf';
 import { el } from './dom';
+import { loadPicture } from './loadPicture';
 import { getTeamMemberColor, PLAYER_COLORS, TEAM_COLORS } from './players';
 import { Tutorial } from './tutorial';
 
@@ -153,14 +154,6 @@ function syncWallSteps(screen: HTMLElement): void {
   const labels = setupStepLabels();
   list.querySelectorAll<HTMLElement>('li span').forEach((span, i) => {
     if (labels[i]) span.textContent = labels[i];
-  });
-}
-
-function preloadImage(src: string): Promise<void> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = img.onerror = () => resolve();
-    img.src = src;
   });
 }
 
@@ -633,7 +626,7 @@ export class FrontEnd {
     let artDone = 0;
     work.push(
       ...images.map((src) =>
-        preloadImage(asset(src)).then(() => art(++artDone / images.length))
+        loadPicture(asset(src)).then(() => art(++artDone / images.length))
       )
     );
     work.push(fetchWithProgress(asset('audio/music/menu.mp3'), track(() => t('boot.audio'), 1)));
