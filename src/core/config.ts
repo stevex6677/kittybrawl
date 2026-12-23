@@ -86,7 +86,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   laserCrashDamage: 18,
   laserEnergyDrainRate: 10,
   laserStruggleTaps: 0,
-  bunnyKickRange: 240,
+  bunnyKickRange: 270,
   bunnyKickDamage: 40,
   bunnyKickDuration: 1.25,
   zoomiesYowlDuration: 7,

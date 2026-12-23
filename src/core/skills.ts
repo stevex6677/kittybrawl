@@ -763,7 +763,7 @@ export function spaceHeaterWarmth(timer: number, duration: number): number {
  *   aside with knockback (with a brief per-target cooldown) and physically recoils the front bumper.
  * - Auto-Vacuum Cleanup: driving over Maki's pee puddles or hairball splats vacuums them away,
  *   sucks up nearby floor Toy Springs from an expanded radius, and bumps breakable boxes open!
- * - Heavy Motorized Chassis: takes 20% reduced incoming damage and 45% reduced incoming knockback,
+ * - Heavy Motorized Chassis: takes 16% reduced incoming damage and 45% reduced incoming knockback,
  *   cannot jump onto furniture, and slides normally on wet bathroom tiles just like every other cat.
  * - Counterplay: a Water Balloon splash short-circuits the Roomba and ejects Momo early!
  *
@@ -779,14 +779,14 @@ export const ROOMBA_RIDE = {
   deckHeightLocal: 9.8,
   /** Visual radius of the Roomba chassis in cat poseRoot-local units */
   chassisRadiusLocal: 26.5,
-  /** Incoming damage multiplier while Momo is riding the Roomba (-20% damage taken) */
-  damageTakenScale: 0.8,
+  /** Incoming damage multiplier while Momo is riding the Roomba (-16% damage taken) */
+  damageTakenScale: 0.84,
   /** Fraction of incoming knockback Momo still takes while anchored on the Roomba */
   knockbackTaken: 0.55,
   /** Minimum cruising speed (px/s) needed for a bumper bonk */
   bumpMinSpeed: 120,
   /** Collision damage dealt by a Roomba bumper bonk */
-  bumpDamage: 10,
+  bumpDamage: 8,
   /** Horizontal knockback dealt by a Roomba bumper bonk */
   bumpKnockback: 390,
   /** Cooldown between bumper bonks on the same opponent (s) */

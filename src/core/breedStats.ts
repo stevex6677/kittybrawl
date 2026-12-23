@@ -67,11 +67,11 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     speedMult: 265 / 260,
   },
   // Hana — Fluffy calico · precision spring sniper with softer melee
-  // Defaults: HP 110, Energy 105, Melee 20, Spring 18, Speed 260
+  // Defaults: HP 112, Energy 105, Melee 20, Spring 18, Speed 260
   hana: {
     badgeIcon: '🎯',
     archetype: 'Sniper',
-    hpMult: 110 / 120,
+    hpMult: 112 / 120,
     energyMult: 1.05,
     meleeMult: 20 / 22,
     springMult: 18 / 15,
@@ -89,7 +89,7 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     speedMult: 228 / 260,
   },
   // Coco — Seal bicolor Ragdoll · plush resilient striker with deep energy & solid melee
-  // Defaults: HP 138, Energy 115, Melee 23, Spring 14, Speed 242
+  // Defaults: HP 138, Energy 115, Melee 23, Spring 14, Speed 250
   coco: {
     badgeIcon: '💎',
     archetype: 'Plush Tank',
@@ -97,7 +97,7 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     energyMult: 1.15,
     meleeMult: 23 / 22,
     springMult: 14 / 15,
-    speedMult: 242 / 260,
+    speedMult: 250 / 260,
   },
   // Pico — Plush British Shorthair · top stamina endurance fighter with sturdy build
   // Defaults: HP 128, Energy 116, Melee 22, Spring 15, Speed 245
@@ -122,7 +122,7 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     speedMult: 295 / 260,
   },
   // Yolo — Sleek velvet black cat · high-speed, high-damage shadow assassin, fragile HP/energy
-  // Defaults: HP 110, Energy 106, Melee 26, Spring 16, Speed 286
+  // Defaults: HP 110, Energy 106, Melee 26, Spring 16, Speed 283
   yolo: {
     badgeIcon: '🗡',
     archetype: 'Assassin',
@@ -130,7 +130,7 @@ export const BREED_STATS: Record<CatBreed, BreedStatProfile> = {
     energyMult: 1.06,
     meleeMult: 26 / 22,
     springMult: 16 / 15,
-    speedMult: 286 / 260,
+    speedMult: 283 / 260,
   },
   // Momo — Classic silver American Shorthair · agile, energetic all-around skirmisher
   // Defaults: HP 120, Energy 105, Melee 21, Spring 16, Speed 268
