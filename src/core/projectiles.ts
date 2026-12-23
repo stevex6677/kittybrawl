@@ -25,7 +25,9 @@ import {
   FEEDER_SOLID_HEIGHT,
   HIGH_GROUND_SPLASH_DAMAGE_FRAC,
   HIGH_GROUND_SPLASH_KNOCKBACK,
+  HIGH_GROUND_SPLASH_SKILL_GAIN,
   LOB_TO_ALLY_MIN_DROP,
+  MAP_ITEM_HIT_SKILL_GAIN,
   MAX_FLOOR_SPRINGS,
   MAX_SPRING_VZ,
   MAX_TOTAL_SPRINGS_IN_ARENA,
@@ -1120,6 +1122,9 @@ function detonateHighGroundSpringSplash(
     );
     if (p.bath && !p.hp) p.bath.killedBy = dart.ownerId;
   }
+  if (owner && owner.hp > 0 && splashPlayers.length > 0) {
+    ctx.addSkillMeter(owner, HIGH_GROUND_SPLASH_SKILL_GAIN * splashPlayers.length);
+  }
 
   for (const { cl, dx, dy, dist, maxReach } of splashClones) {
     const falloff = 0.5 + 0.5 * (1 - dist / maxReach);
@@ -1231,7 +1236,7 @@ export function detonateMegaShot(
       (b) => Math.hypot(b.pos.x - blastPos.x, b.pos.y - blastPos.y) <= r + b.radius
     );
     for (const b of blastBombs) {
-      ctx.detonateBombById(b.id);
+      ctx.detonateBombById(b.id, owner);
     }
   }
   const blastBoxes = ctx.boxes.filter(
@@ -1655,14 +1660,18 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
           victim.vel.x = 0;
           victim.vel.y = 0;
         }
+        const shooter = ctx.players[dart.ownerId];
         ctx.damagePlayer(
           victim,
           effectiveDartDamage(dart, victim.z) * dashHitMult,
           hitVx * impact,
           hitVy * impact,
           'spring',
-          ctx.players[dart.ownerId]
+          shooter
         );
+        if (shooter && shooter.hp > 0 && dart.powerShot && victim.bath && ctx.areEnemies(shooter, victim)) {
+          ctx.addSkillMeter(shooter, MAP_ITEM_HIT_SKILL_GAIN);
+        }
         if (victim.bath && !victim.hp) victim.bath.killedBy = dart.ownerId;
         if (victim.waterpark && !victim.hp) victim.waterpark.killedBy = dart.ownerId;
         if (dart.megaShot) {
@@ -1712,7 +1721,7 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
         );
         if (hitBomb) {
           dart.alive = false;
-          ctx.detonateBombById(hitBomb.id);
+          ctx.detonateBombById(hitBomb.id, ctx.players[dart.ownerId]);
           if (dart.megaShot) {
             detonateMegaShot(ctx, dart);
           }

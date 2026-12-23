@@ -73,6 +73,8 @@ export const FEEDER_POUR_END = 1.85;
 export const MAX_ENERGY = 100;
 /** Energy fraction below which low-energy stat penalties, passive skill slowdown, and the overhead energy bar kick in. */
 export const ENERGY_PENALTY_START_FRAC = 0.7;
+/** Minimum move-speed multiplier at 0 Energy (50% speed floor, while attack damage uses config.energyMinPct = 40%). */
+export const ENERGY_MIN_SPEED_SCALE = 0.5;
 
 /** Toy Springs each cat starts a round carrying */
 export const SPRING_START_COUNT = 1;
@@ -257,7 +259,7 @@ export const REVIVE_RESTORE_FRAC = 0.5;
 /** Cats start each round a little peckish, so a bite of the nearby treat sticks is worth it */
 export const START_ENERGY_FRAC = 0.85;
 /** Time window (s) within which bare-paw melee hits from distinct enemies trigger anti-focus diminishing returns. */
-export const CLAW_FOCUS_WINDOW = 0.6;
+export const CLAW_FOCUS_WINDOW = 1.0;
 /** Damage multiplier on subsequent bare-paw melee hits from a different enemy inside CLAW_FOCUS_WINDOW. */
 export const CLAW_FOCUS_DAMAGE_SCALE = 0.65;
 
@@ -266,15 +268,28 @@ export const HIGH_GROUND_DEFENSE_MIN_Z = 35;
 /** Minimum height advantage (target.z - attacker.z) required for high-ground defensive damage reduction. */
 export const HIGH_GROUND_DEFENSE_MIN_DZ = 25;
 /** Damage taken multiplier when perched on high ground (z >= 35) and struck by a lower attacker (dz >= 25). */
-export const HIGH_GROUND_DAMAGE_TAKEN_SCALE = 0.85;
+export const HIGH_GROUND_DAMAGE_TAKEN_SCALE = 0.8;
 
 /** Diving high-ground splash parameters for regular thrown springs/snowballs/water-jets launched from elevated perches. */
 export const HIGH_GROUND_SPLASH_MIN_LAUNCH_Z = 35;
 export const HIGH_GROUND_SPLASH_MIN_DROP_Z = 25;
 export const HIGH_GROUND_SPLASH_MIN_RADIUS = 56;
 export const HIGH_GROUND_SPLASH_MAX_RADIUS = 96;
-export const HIGH_GROUND_SPLASH_DAMAGE_FRAC = 0.45;
+export const HIGH_GROUND_SPLASH_DAMAGE_FRAC = 0.55;
 export const HIGH_GROUND_SPLASH_KNOCKBACK = 150;
+
+/** Bowling-ball knockback collision: when launched by a map item/mechanic into clustered teammates, the struck teammate takes extra impact (launched cat takes no extra damage). */
+export const BOWLING_WINDOW = 0.45;
+export const BOWLING_ARM_MIN_KB = 220;
+export const BOWLING_MIN_SPEED = 200;
+export const BOWLING_COLLISION_DAMAGE = 9;
+export const BOWLING_COLLISION_KNOCKBACK = 260;
+
+/** Skill meter bonus rewards for landing map-item & map-mechanic hits (encouraging interactive play over passive brawling). */
+export const MAP_ITEM_HIT_SKILL_GAIN = 12;
+export const MAP_MECHANIC_HIT_SKILL_GAIN = 15;
+export const PILLOW_SPLAT_SKILL_GAIN = 16;
+export const HIGH_GROUND_SPLASH_SKILL_GAIN = 10;
 
 /**
  * Splash radius (px) for a regular spring/projectile launched from high ground (`launchZ >= 35`)
@@ -303,14 +318,14 @@ export function crowdHitMultipliers(enemyCount: number): { damageMult: number; k
 }
 
 /** At or above this Energy fraction a cat is Well-Fed (+15% speed, -15% damage & knockback taken across all maps). */
-export const WELL_FED_FRAC = 0.9;
+export const WELL_FED_FRAC = 0.85;
 export const WELL_FED_SPEED = 1.15;
 export const WELL_FED_DAMAGE_TAKEN_SCALE = 0.85;
 export const WELL_FED_KNOCKBACK_TAKEN_SCALE = 0.85;
 /** Skill meter gained per unit of Energy eaten */
-export const FOOD_SKILL_PER_ENERGY = 0.4;
+export const FOOD_SKILL_PER_ENERGY = 0.55;
 /** Skill meter gained for breaking a mystery box or knocking a prop off furniture */
-export const BREAK_SKILL_GAIN = 25;
+export const BREAK_SKILL_GAIN = 30;
 
 /** Per-cast scheduler for Milky's Hairball Storm */
 export interface HairballStormState {

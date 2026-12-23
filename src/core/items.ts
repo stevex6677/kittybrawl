@@ -20,6 +20,7 @@ import {
   BREAK_SKILL_GAIN,
   DART_RADIUS,
   JUMP_SUPPORT_EDGE_PAD,
+  MAP_MECHANIC_HIT_SKILL_GAIN,
   PUSHABLE_PROP_IMPACT_DAMAGE,
   PUSHABLE_PROP_IMPACT_KNOCKBACK,
   PUSHABLE_PROP_IMPACT_MAX_Z,
@@ -107,7 +108,11 @@ export function updateBombs(ctx: CoreContext, dt: number): void {
   }
 }
 
-export function detonateBombById(ctx: CoreContext, bombId: number): void {
+export function detonateBombById(
+  ctx: CoreContext,
+  bombId: number,
+  detonator?: PlayerState
+): void {
   const index = ctx.bombs.findIndex((b) => b.id === bombId);
   if (index === -1) return;
   const [bomb] = ctx.bombs.splice(index, 1);
@@ -119,14 +124,14 @@ export function detonateBombById(ctx: CoreContext, bombId: number): void {
   if (ctx.arena.waterpark) {
     ctx.waterPark.detonateMine(bomb, blastRadius);
   } else {
-    // Damage & knockback players inside 3D splash dome (splashes floor & adjacent table/bed cats!)
+    // Collect players inside 3D splash dome so clustered cats receive the anti-deathball crowd bonus
+    const playerHits: Array<{ p: PlayerState; dx: number; dy: number; dist: number; falloff: number }> = [];
     for (const p of ctx.players) {
       if (p.hp <= 0 || p.z > 76) continue;
       const dx = p.pos.x - bomb.pos.x;
       const dy = p.pos.y - bomb.pos.y;
       const dist = Math.hypot(dx, dy);
       const maxHitDist = blastRadius + p.radius;
-
       if (dist <= maxHitDist) {
         const innerCore = bomb.radius + p.radius + 14;
         const falloff =
@@ -136,11 +141,31 @@ export function detonateBombById(ctx: CoreContext, bombId: number): void {
                 0.55,
                 1 - ((dist - innerCore) / Math.max(1, maxHitDist - innerCore)) * 0.45
               );
-        const dmg = ctx.config.bombDamage * falloff;
-        const nx = dist > 1 ? dx / dist : Math.cos(p.facingAngle + Math.PI);
-        const ny = dist > 1 ? dy / dist : Math.sin(p.facingAngle + Math.PI);
-        ctx.damagePlayer(p, dmg, nx * 420 * falloff, ny * 420 * falloff, 'balloon');
+        playerHits.push({ p, dx, dy, dist, falloff });
       }
+    }
+
+    // Count clustered cats per team (each team with 2+ cats inside the blast triggers anti-deathball scaling!)
+    const teamCounts = new Map<number, number>();
+    for (const h of playerHits) {
+      const key = h.p.team !== null ? h.p.team : -(h.p.id + 1);
+      teamCounts.set(key, (teamCounts.get(key) ?? 0) + 1);
+    }
+
+    let enemyHitCount = 0;
+    for (const { p, dx, dy, dist, falloff } of playerHits) {
+      const key = p.team !== null ? p.team : -(p.id + 1);
+      const { damageMult, knockbackMult } = crowdHitMultipliers(teamCounts.get(key) ?? 1);
+      const dmg = ctx.config.bombDamage * falloff * damageMult;
+      const nx = dist > 1 ? dx / dist : Math.cos(p.facingAngle + Math.PI);
+      const ny = dist > 1 ? dy / dist : Math.sin(p.facingAngle + Math.PI);
+      const kb = 420 * falloff * knockbackMult;
+      ctx.damagePlayer(p, dmg, nx * kb, ny * kb, 'balloon', detonator);
+      if (detonator && ctx.areEnemies(detonator, p)) enemyHitCount++;
+    }
+
+    if (detonator && detonator.hp > 0 && enemyHitCount > 0) {
+      ctx.addSkillMeter(detonator, MAP_MECHANIC_HIT_SKILL_GAIN * enemyHitCount);
     }
   }
 
@@ -182,7 +207,7 @@ export function detonateBombById(ctx: CoreContext, bombId: number): void {
     .map((other) => other.id);
 
   for (const cid of chainIds) {
-    detonateBombById(ctx, cid);
+    detonateBombById(ctx, cid, detonator);
   }
 }
 
@@ -1546,6 +1571,9 @@ function shatterPushableProp(ctx: CoreContext, prop: PushablePropEntity): void {
 
   for (const h of playerHits) applyPropImpact(h.target, h.dx, h.dy, h.dist);
   for (const h of cloneHits) applyPropImpact(h.clone.state, h.dx, h.dy, h.dist, h.clone);
+  if (pusher && pusher.hp > 0 && playerHits.length > 0) {
+    ctx.addSkillMeter(pusher, MAP_MECHANIC_HIT_SKILL_GAIN * playerHits.length);
+  }
   const hitCount = playerHits.length + cloneHits.length;
 
   ctx.emit({

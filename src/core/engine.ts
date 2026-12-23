@@ -106,6 +106,7 @@ import {
   FEEDER_BOWL_SOFT_RADIUS,
   JUMP_LEDGE_SNAP_MARGIN,
   NEUTRAL_FRAME,
+  PILLOW_SPLAT_SKILL_GAIN,
   PLAYER_RADIUS,
   SPRING_HOMING_CONE_RAD,
   SPRING_HOMING_MAX_BEND_RAD,
@@ -140,6 +141,7 @@ import {
   canAffordDash as canAffordDashCore,
   clearReviveOnDowned as clearReviveOnDownedCore,
   createFeeder as createFeederCore,
+  getEffectiveSpeedScale as getEffectiveSpeedScaleCore,
   getEffectiveStatScale as getEffectiveStatScaleCore,
   getEnergyPassiveSkillScale as getEnergyPassiveSkillScaleCore,
   getEnergyStatScale as getEnergyStatScaleCore,
@@ -257,12 +259,18 @@ export type {
 
 export {
   AIM_MEMORY_TIME,
+  BOWLING_ARM_MIN_KB,
+  BOWLING_COLLISION_DAMAGE,
+  BOWLING_COLLISION_KNOCKBACK,
+  BOWLING_MIN_SPEED,
+  BOWLING_WINDOW,
   BREAK_SKILL_GAIN,
   CLAW_FOCUS_DAMAGE_SCALE,
   CLAW_FOCUS_WINDOW,
   CROWD_HIT_DAMAGE_BONUS,
   CROWD_HIT_KNOCKBACK_BONUS,
   DEFAULT_PLAYER_BREEDS,
+  ENERGY_MIN_SPEED_SCALE,
   ENERGY_PENALTY_START_FRAC,
   FEEDER_HP_PER_FOOD,
   FOOD_SKILL_PER_ENERGY,
@@ -275,10 +283,14 @@ export {
   HIGH_GROUND_SPLASH_MIN_DROP_Z,
   HIGH_GROUND_SPLASH_MIN_LAUNCH_Z,
   HIGH_GROUND_SPLASH_MIN_RADIUS,
+  HIGH_GROUND_SPLASH_SKILL_GAIN,
   JUMP_CROUCH_DURATION,
   JUMP_LAND_DURATION,
+  MAP_ITEM_HIT_SKILL_GAIN,
+  MAP_MECHANIC_HIT_SKILL_GAIN,
   MAX_ENERGY,
   MEGA_SHOT_BLAST_RADIUS,
+  PILLOW_SPLAT_SKILL_GAIN,
   PUSHABLE_PROP_IMPACT_DAMAGE,
   PUSHABLE_PROP_IMPACT_KNOCKBACK,
   PUSHABLE_PROP_IMPACT_MAX_Z,
@@ -717,6 +729,7 @@ export class GameEngine {
       canAffordDash: (p) => self.canAffordDash(p),
       getZoomiesMultiplier: (p) => self.getZoomiesMultiplier(p),
       getEffectiveStatScale: (p) => self.getEffectiveStatScale(p),
+      getEffectiveSpeedScale: (p) => self.getEffectiveSpeedScale(p),
       incomingDamage: (p, dmg) => self.incomingDamage(p, dmg),
       extraFoodPlayers: () => self.extraFoodPlayers(),
       damagePlayer: (t, dmg, kx, ky, cause, atk, contact) =>
@@ -744,7 +757,7 @@ export class GameEngine {
       resolvePlayerEating: (p, f, dt) => self.resolvePlayerEating(p, f, dt),
       grantTomeBuff: (pid, buff, opts) => self.grantTomeBuff(pid, buff, opts),
       breakBox: (box, atk) => self.breakBox(box, atk),
-      detonateBombById: (id) => self.detonateBombById(id),
+      detonateBombById: (id, detonator) => self.detonateBombById(id, detonator),
       isCatOnPropSurface: (cat, prop) => self.isCatOnPropSurface(cat, prop),
       swatPushableProp: (prop, atk) => self.swatPushableProp(prop, atk),
       isNearFeeder: (pt, pad) => self.isNearFeeder(pt, pad),
@@ -859,6 +872,9 @@ export class GameEngine {
       meleeHitDealt: false,
       meleeHitTargets: [],
       recentClawHits: [],
+      bowlingTimer: 0,
+      bowlingAttackerId: null,
+      bowlingHitIds: [],
       hitstunTimer: 0,
       stunTimer: 0,
       knockbackLockTimer: 0,
@@ -1568,6 +1584,10 @@ export class GameEngine {
     return getEffectiveStatScaleCore(this.coreCtx, p);
   }
 
+  public getEffectiveSpeedScale(p: PlayerState): number {
+    return getEffectiveSpeedScaleCore(this.coreCtx, p);
+  }
+
   private incomingDamage(p: PlayerState, damage: number): number {
     return incomingDamageCore(p, damage);
   }
@@ -1953,6 +1973,9 @@ export class GameEngine {
             'pillow',
             attacker
           );
+          if (attacker && attacker.hp > 0 && this.areEnemies(attacker, p)) {
+            this.addSkillMeter(attacker, PILLOW_SPLAT_SKILL_GAIN);
+          }
           const wallPos = { x: p.pos.x - nx * p.radius, y: p.pos.y - ny * p.radius };
           this.emit({ type: 'pillow-wall-splat', victim: p, wallPos, impactSpeed });
         }
@@ -2664,8 +2687,8 @@ export class GameEngine {
     updateBombsCore(this.coreCtx, dt);
   }
 
-  private detonateBombById(bombId: number): void {
-    detonateBombByIdCore(this.coreCtx, bombId);
+  private detonateBombById(bombId: number, detonator?: PlayerState): void {
+    detonateBombByIdCore(this.coreCtx, bombId, detonator);
   }
 
   private trySpawnBomb(): BombEntity | null {

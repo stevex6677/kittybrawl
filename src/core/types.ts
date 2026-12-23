@@ -656,8 +656,14 @@ export interface PlayerState {
   meleeHitDealt: boolean;
   /** Tracks which player IDs have already been hit by the current active swing (for multi-target brawls) */
   meleeHitTargets: PlayerId[];
-  /** Recent bare-paw melee hits received (for 0.6s multi-attacker anti-focus damage scaling) */
+  /** Recent bare-paw melee hits received (for 1.0s multi-attacker anti-focus damage scaling) */
   recentClawHits: Array<{ attackerId: PlayerId; at: number }>;
+  /** Remaining window (s) during which being launched by a map item/mechanic turns this cat into a bowling ball against clustered teammates */
+  bowlingTimer: number;
+  /** Attacker credited if this launched cat bowls over a clustered teammate */
+  bowlingAttackerId: PlayerId | null;
+  /** Teammate IDs already bowled over during the current knockback launch */
+  bowlingHitIds: PlayerId[];
   /** Brief stagger after taking a melee hit (cancels un-active melee windup) */
   hitstunTimer: number;
   /** Full stun duration (s) — locks all movement & actions (e.g., hit by a shattered falling prop) */

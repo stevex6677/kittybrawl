@@ -24,6 +24,7 @@ export type HitCause =
   | 'spring'
   | 'balloon'
   | 'prop'
+  | 'bowling'
   | 'hairball'
   | 'hiss'
   | 'scratcher'

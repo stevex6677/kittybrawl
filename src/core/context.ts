@@ -121,6 +121,7 @@ export interface CoreContext {
   canAffordDash(p: PlayerState): boolean;
   getZoomiesMultiplier(p: PlayerState): number;
   getEffectiveStatScale(p: PlayerState): number;
+  getEffectiveSpeedScale(p: PlayerState): number;
   incomingDamage(p: PlayerState, rawDamage: number): number;
   extraFoodPlayers(): number;
 
@@ -179,7 +180,7 @@ export interface CoreContext {
     }
   ): void;
   breakBox(box: BreakableBoxEntity, attacker?: PlayerState): void;
-  detonateBombById(bombId: number): void;
+  detonateBombById(bombId: number, detonator?: PlayerState): void;
   isCatOnPropSurface(cat: PlayerState, prop: PushablePropEntity): boolean;
   swatPushableProp(prop: PushablePropEntity, attacker: PlayerState): void;
   isNearFeeder(pt: Vec2, extraPad: number): boolean;

@@ -12,6 +12,7 @@ import {
   ALLY_LICK_END_EXTRA,
   BOMB_RADIUS,
   BOX_RADIUS,
+  ENERGY_MIN_SPEED_SCALE,
   ENERGY_PENALTY_START_FRAC,
   FEEDER_BODY_RADIUS,
   FEEDER_BOWL_OFFSET,
@@ -74,6 +75,14 @@ export function getEnergyStatScale(ctx: CoreContext, p: PlayerState): number {
   return minScale + (1 - minScale) * (energyFrac / ENERGY_PENALTY_START_FRAC);
 }
 
+/** Move-speed scaling from Energy: 1.0 at >= 70% Energy, linearly down to 50% at 0 Energy. */
+export function getEnergySpeedScale(p: PlayerState): number {
+  if (p.skillActive === 'roomba-ride') return 1;
+  const energyFrac = Math.max(0, Math.min(1, p.energy / Math.max(1, p.maxEnergy)));
+  if (energyFrac >= ENERGY_PENALTY_START_FRAC) return 1;
+  return ENERGY_MIN_SPEED_SCALE + (1 - ENERGY_MIN_SPEED_SCALE) * (energyFrac / ENERGY_PENALTY_START_FRAC);
+}
+
 /** Passive skill-meter rate factor: 1.0 at >= 70% Energy, scaling linearly to 0 at 0 Energy. */
 export function getEnergyPassiveSkillScale(p: PlayerState): number {
   const energyFrac = Math.max(0, Math.min(1, p.energy / Math.max(1, p.maxEnergy)));
@@ -95,9 +104,14 @@ export function getZoomiesMultiplier(ctx: CoreContext, p: PlayerState): number {
   return 1;
 }
 
-/** Combined speed & attack multiplier (Energy * Zoomies Fury). */
+/** Combined attack-power multiplier (Energy attack floor 40% * Zoomies Fury). */
 export function getEffectiveStatScale(ctx: CoreContext, p: PlayerState): number {
   return getEnergyStatScale(ctx, p) * getZoomiesMultiplier(ctx, p);
+}
+
+/** Combined move-speed multiplier (Energy speed floor 50% * Zoomies Fury). */
+export function getEffectiveSpeedScale(ctx: CoreContext, p: PlayerState): number {
+  return getEnergySpeedScale(p) * getZoomiesMultiplier(ctx, p);
 }
 
 /** Well-Fed cats (Energy at or above WELL_FED_FRAC) run faster. */

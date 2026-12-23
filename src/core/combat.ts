@@ -7,6 +7,8 @@
  */
 import { circleIntersectsRect, segmentIntersectsRect } from './arena';
 import {
+  BOWLING_ARM_MIN_KB,
+  BOWLING_WINDOW,
   CLAW_FOCUS_DAMAGE_SCALE,
   CLAW_FOCUS_WINDOW,
   HIGH_GROUND_DAMAGE_TAKEN_SCALE,
@@ -818,6 +820,20 @@ export function applyPlayerDamage(
   target.vel.y += knockbackY;
   target.knockbackVel.x += knockbackX;
   target.knockbackVel.y += knockbackY;
+  // Arm bowling-ball knockback when launched forcefully by a map item/mechanic (not bare-paw melee or bowling itself)
+  const kbMag = Math.hypot(knockbackX, knockbackY);
+  const isMapLaunch =
+    cause === 'pillow' ||
+    cause === 'prop' ||
+    cause === 'balloon' ||
+    cause === 'slam' ||
+    cause === 'dish' ||
+    (cause === 'spring' && kbMag >= 250);
+  if (isMapLaunch && kbMag >= BOWLING_ARM_MIN_KB && target.hp > 0 && !isPlantedNow(target)) {
+    target.bowlingTimer = BOWLING_WINDOW;
+    target.bowlingAttackerId = attacker ? attacker.id : null;
+    target.bowlingHitIds = [];
+  }
   ctx.emit({
     type: 'hit-player',
     target,

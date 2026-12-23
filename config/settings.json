@@ -1,7 +1,7 @@
 {
   "game": {
     "maxHp": 120,
-    "energyDrainMinutes": 1.5,
+    "energyDrainMinutes": 1.25,
     "energyMinPct": 40,
     "maxTreats": 2,
     "treatEnergyAmount": 60,
@@ -40,7 +40,7 @@
     "dartPrecisionAssistAngle": 12,
     "dartHomingTurnRate": 120,
     "bombDamage": 28,
-    "bombBlastRadius": 82,
+    "bombBlastRadius": 96,
     "bombSpawnInterval": 7,
     "maxBombs": 3,
     "tomeBuffDuration": 8,

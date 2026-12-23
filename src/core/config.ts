@@ -7,7 +7,7 @@ import type { GameConfig } from './types';
  */
 export const DEFAULT_CONFIG: GameConfig = {
   maxHp: 120,
-  energyDrainMinutes: 1.5,
+  energyDrainMinutes: 1.25,
   energyMinPct: 40,
 
   // Cat Treat Sticks & Automatic Feeder
@@ -61,7 +61,7 @@ export const DEFAULT_CONFIG: GameConfig = {
 
   // Cat Skills
   skillsEnabled: true,
-  skillMeterPassiveRate: 5,
+  skillMeterPassiveRate: 3.5,
   skillHoldTime: 0.5,
   hairballDamage: 6,
   hairballMegaDamage: 12,
@@ -104,7 +104,7 @@ export const DEFAULT_CONFIG: GameConfig = {
 
   // Bombs
   bombDamage: 28,
-  bombBlastRadius: 82,
+  bombBlastRadius: 96,
   bombSpawnInterval: 7,
   maxBombs: 3,
 

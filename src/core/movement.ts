@@ -15,6 +15,9 @@ import {
 } from './arena';
 import { BREED_STATS } from './breedStats';
 import {
+  BOWLING_COLLISION_DAMAGE,
+  BOWLING_COLLISION_KNOCKBACK,
+  BOWLING_MIN_SPEED,
   DRY_FRICTION_SPEED,
   IMMEDIATE_IMPULSE_FRAC,
   IMPULSE_SMOOTH_TAU,
@@ -133,6 +136,13 @@ export function updatePlayer(
     p.skillChargeTimer = 0;
     p.skillPending = false;
     p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
+  if (p.bowlingTimer > 0) {
+    p.bowlingTimer = Math.max(0, p.bowlingTimer - dt);
+    if (p.bowlingTimer <= 0) {
+      p.bowlingAttackerId = null;
+      p.bowlingHitIds = [];
+    }
+  }
     p.reviveInterruptFlashTimer = Math.max(0, p.reviveInterruptFlashTimer - dt);
     p.reviveCompleteFlashTimer = Math.max(0, p.reviveCompleteFlashTimer - dt);
     p.reviveCooldownTimer = Math.max(0, p.reviveCooldownTimer - dt);
@@ -322,6 +332,13 @@ export function updatePlayer(
     }
   }
   p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
+  if (p.bowlingTimer > 0) {
+    p.bowlingTimer = Math.max(0, p.bowlingTimer - dt);
+    if (p.bowlingTimer <= 0) {
+      p.bowlingAttackerId = null;
+      p.bowlingHitIds = [];
+    }
+  }
   p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   p.shieldBlockTimer = Math.max(0, p.shieldBlockTimer - dt);
   p.zoomiesTimer = Math.max(0, p.zoomiesTimer - dt);
@@ -468,9 +485,9 @@ export function updatePlayer(
     p.energy = Math.max(0, p.energy - drainPerSec * dt);
   }
 
-  // Combined Energy + Zoomies Fury speed & attack multiplier
+  // Combined Energy + Zoomies Fury move-speed multiplier (50% speed floor at 0 Energy, attack floor stays 40%)
   const ridingRoomba = p.skillActive === 'roomba-ride';
-  const statScale = ctx.getEffectiveStatScale(p);
+  const speedScale = ctx.getEffectiveSpeedScale(p);
   const slowScale =
     (p.kitchenItem
       ? p.kitchenItem.kind === 'pillow'
@@ -495,14 +512,14 @@ export function updatePlayer(
   const roombaMult = Math.max(0.5, ctx.config.roombaSpeedMult);
   const baseMoveSpeed = ridingRoomba
     ? breedStats.maxSpeed * roombaMult
-    : breedStats.maxSpeed * statScale * slowScale;
+    : breedStats.maxSpeed * speedScale * slowScale;
   const zoomiesScale = ctx.getZoomiesMultiplier(p);
   const effectiveDashSpeed = ridingRoomba
     ? ctx.config.dashSpeed * breedSpeedMult * roombaMult
     : ctx.config.dashSpeed * breedSpeedMult * zoomiesScale * slowScale;
   const effectiveTapImpulse = ridingRoomba
     ? ctx.config.tapImpulse * breedSpeedMult * roombaMult
-    : ctx.config.tapImpulse * breedSpeedMult * statScale;
+    : ctx.config.tapImpulse * breedSpeedMult * speedScale;
 
   const emptySpringHold =
     !p.springs &&
@@ -812,7 +829,7 @@ export function updatePlayer(
   const effectiveMaxSpeed = slick ? baseMoveSpeed * BATH.tileSpeedScale : baseMoveSpeed;
   const gestureTargetSpeed =
     frame.gestureMoveSpeed !== undefined
-      ? Math.min(Math.max(0, frame.gestureMoveSpeed) * statScale, effectiveMaxSpeed)
+      ? Math.min(Math.max(0, frame.gestureMoveSpeed) * speedScale, effectiveMaxSpeed)
       : frame.gestureSpeedRatio !== undefined
         ? Math.min(1, Math.max(0, frame.gestureSpeedRatio)) * effectiveMaxSpeed
         : 0;
@@ -1041,7 +1058,7 @@ export function updatePlayer(
       }
       if (p.directStepAudioTimer <= 0) {
         p.directStepAudioTimer = 0.26;
-        ctx.emit({ type: 'move-tap', player: p, freqRatio: 0.65 * statScale, dust: false });
+        ctx.emit({ type: 'move-tap', player: p, freqRatio: 0.65 * speedScale, dust: false });
       }
     } else {
       p.directStepAudioTimer = Math.min(p.directStepAudioTimer, 0.06);
@@ -1967,6 +1984,47 @@ export function resolvePlayerPlayerCollision(ctx: CoreContext): void {
         };
         tryRoombaBump(p0, p1, nx, ny);
         tryRoombaBump(p1, p0, -nx, -ny);
+
+        // Bowling-Ball Knockback: a cat launched by a map item/mechanic slams into clustered teammates (launched cat takes no extra damage)
+        const tryBowlingKnock = (
+          flier: PlayerState,
+          ally: PlayerState,
+          dirX: number,
+          dirY: number
+        ) => {
+          if (
+            flier.bowlingTimer <= 0 ||
+            flier.team === null ||
+            flier.team !== ally.team ||
+            ally.hp <= 0 ||
+            flier.bowlingHitIds.includes(ally.id)
+          ) {
+            return;
+          }
+          const kbSpeed = Math.hypot(flier.knockbackVel.x, flier.knockbackVel.y);
+          if (kbSpeed < BOWLING_MIN_SPEED) return;
+          // Only trigger when the launched cat is actually flying into the teammate behind it
+          const intoAlly = flier.knockbackVel.x * dirX + flier.knockbackVel.y * dirY;
+          if (intoAlly < 80) return;
+
+          flier.bowlingHitIds.push(ally.id);
+          const attacker =
+            flier.bowlingAttackerId !== null ? ctx.players[flier.bowlingAttackerId] : undefined;
+          ctx.damagePlayer(
+            ally,
+            BOWLING_COLLISION_DAMAGE,
+            dirX * BOWLING_COLLISION_KNOCKBACK,
+            dirY * BOWLING_COLLISION_KNOCKBACK,
+            'bowling',
+            attacker
+          );
+          if (ally.hp > 0) {
+            ally.hitstunTimer = Math.max(ally.hitstunTimer, 0.25);
+            ally.knockbackLockTimer = Math.max(ally.knockbackLockTimer, 0.22);
+          }
+        };
+        tryBowlingKnock(p0, p1, nx, ny);
+        tryBowlingKnock(p1, p0, -nx, -ny);
       }
     }
   }

@@ -11,6 +11,7 @@ import {
   resolveCircleRectCollision,
 } from '../arena';
 import {
+  MAP_ITEM_HIT_SKILL_GAIN,
   SECONDARY_HOMING_CONE_RAD,
   SECONDARY_HOMING_MAX_BEND_RAD,
   SECONDARY_HOMING_RATE_SCALE,
@@ -202,6 +203,9 @@ function scatterDishShards(
     const kick = (165 * fraction * knockbackMult) / Math.max(1, Math.hypot(dx, dy));
     ctx.damagePlayer(cat, damage * fraction * damageMult, dx * kick, dy * kick, 'dish', owner);
   }
+  if (owner.hp > 0 && playerHits.length > 0) {
+    ctx.addSkillMeter(owner, MAP_ITEM_HIT_SKILL_GAIN * playerHits.length);
+  }
   for (const { clone, fraction } of cloneHits) {
     const cat = clone.state;
     const dx = cat.pos.x - item.pos.x;
@@ -285,7 +289,7 @@ function pillowWhump(
         (b) => Math.hypot(b.pos.x - item.pos.x, b.pos.y - item.pos.y) <= PILLOW_IMPACT_RADIUS + b.radius * 0.5
       )
       .map((b) => b.id);
-    for (const id of hitBombs) ctx.detonateBombById(id);
+    for (const id of hitBombs) ctx.detonateBombById(id, owner);
   }
 }
 
@@ -448,6 +452,9 @@ export function updateKitchenItems(ctx: CoreContext, dt: number): void {
             }
           }
           ctx.damagePlayer(target, damage, dx, dy, cause, owner);
+          if (owner.hp > 0 && cause === 'dish') {
+            ctx.addSkillMeter(owner, MAP_ITEM_HIT_SKILL_GAIN);
+          }
           if (isCan) {
             target.hitstunTimer = Math.max(target.hitstunTimer, 0.48);
           }

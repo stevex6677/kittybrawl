@@ -7,6 +7,7 @@ import {
   BOX_RADIUS,
   DART_RADIUS,
   JUMP_LAND_DURATION,
+  MAP_MECHANIC_HIT_SKILL_GAIN,
   MEGA_SHOT_RADIUS_MULT,
   SPRING_FLOP_TIME,
   crowdHitMultipliers,
@@ -233,6 +234,9 @@ export function stepTreehouseSeesaws(ctx: CoreContext, dt: number): void {
           target.isHealing = false;
         }
         ctx.emit({ type: 'seesaw-slam-hit', pos: target.pos, z: target.z });
+      }
+      if (slammer.hp > 0 && hitPlayers.length > 0) {
+        ctx.addSkillMeter(slammer, MAP_MECHANIC_HIT_SKILL_GAIN * hitPlayers.length);
       }
       for (const { clone, dx, dy, d } of hitClones) {
         const c = clone.state;
