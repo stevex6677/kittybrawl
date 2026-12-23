@@ -1,3 +1,4 @@
+import { normalizeArenaId } from '../core/arena';
 import type { ReplayFile } from './types';
 import {
   computeBpAnalysis,
@@ -61,12 +62,50 @@ export interface MapDiffRow {
   keyMechanics: Record<string, MetricDelta>;
 }
 
+export interface PairedFlipSample {
+  mapId: string;
+  opponent: string;
+  seed: number;
+  side: 'red' | 'blue';
+  beforeGame: number;
+  afterGame: number;
+  beforeResult: 'win' | 'loss' | 'draw';
+  afterResult: 'win' | 'loss' | 'draw';
+}
+
+export interface PairedComparisonStats {
+  matchedGames: number;
+  bothWin: number;
+  bothLoss: number;
+  bothDraw: number;
+  /** Games that flipped from Loss (before) -> Win (after). */
+  lossToWin: number;
+  /** Games that flipped from Win (before) -> Loss (after). */
+  winToLoss: number;
+  /** Flips involving a Draw. */
+  otherFlips: number;
+  /** Net wins gained on matched seeds: lossToWin - winToLoss. */
+  netWinFlip: number;
+  /** Paired win-rate delta on matched games (percentage points). */
+  pairedWinDeltaPct: number;
+  /** 95% confidence interval lower bound on paired win-rate delta (pp). */
+  ci95LowPct: number;
+  /** 95% confidence interval upper bound on paired win-rate delta (pp). */
+  ci95HighPct: number;
+  /** Exact two-sided McNemar binomial p-value on discordant pairs (L->W vs W->L). */
+  mcnemarPValue: number;
+  significantAt05: boolean;
+  topLossToWin: PairedFlipSample[];
+  topWinToLoss: PairedFlipSample[];
+}
+
 export interface DigestDiffReport {
   focusTeam: string;
   beforeMatches: number;
   afterMatches: number;
   beforeReplays: number;
   afterReplays: number;
+  paired?: PairedComparisonStats;
   overall: {
     winPct: MetricDelta;
     firstPickWinPct: MetricDelta;
@@ -360,26 +399,46 @@ export function buildDigestReport(
         detail: `Below 70% Energy linearly penalizes speed, attack damage, and passive skill recharge. Well-Fed time: ${meAll.wellFedPct}%.`,
       });
     }
-    if (meAll.healPackExpiredTotal >= Math.max(4, Math.round(meAll.games * 0.1))) {
+    if (meAll.healPackExpiredNeedy >= Math.max(3, Math.round(meAll.games * 0.08))) {
       findings.push({
         severity: 'medium',
         area: 'support',
-        title: `${meAll.healPackExpiredTotal} Healing Packs expired unused across ${meAll.games} replays`,
-        detail: `Review self-groom and ally-groom thresholds/safety windows so +50 HP packs aren't wasted.`,
+        title: `${meAll.healPackExpiredNeedy} needy Healing Packs expired unused (${meAll.healPackExpiredTotal} total, ${meAll.healPackExpiredFullTeam} while team healthy)`,
+        detail: `Team dropped below 85% self / 80% ally HP while holding a pack. Tighten self-groom / ally-groom thresholds so +50 HP packs aren't wasted.`,
       });
     }
     if (meAll.revivesAttempted >= 12 && meAll.reviveSuccessPct < 20) {
       const byHit = meAll.revivesInterruptedByHit;
       const byMove = meAll.revivesCancelledByMove;
+      const earlyC = meAll.revivesCancelledEarly;
+      const lateC = meAll.revivesCancelledLate;
       const cancelHint =
         byMove > byHit
-          ? `Mostly self/move-cancelled (${byMove} move vs ${byHit} hit) — likely accidental auto-revive lockouts near downed allies!`
+          ? earlyC >= lateC
+            ? `Mostly early (<15%) move-cancels (early=${earlyC}, late>=50%=${lateC}, hit=${byHit}) — likely accidental walk-past 0.35s auto-revive lockouts near downed allies!`
+            : `Frequent late (>=50%) move-aborts (late=${lateC}, early=${earlyC}, hit=${byHit}) — raise commitment hysteresis once a revive is past halfway!`
           : `Mostly enemy-interrupted (${byHit} hit vs ${byMove} move) — widen enemy intercept/dash radius before committing.`;
       findings.push({
         severity: meAll.revivesAttempted / Math.max(1, meAll.games) > 1.5 ? 'high' : 'medium',
         area: 'teamplay',
-        title: `Low revive conversion: ${meAll.revivesCompleted}/${meAll.revivesAttempted} (${meAll.reviveSuccessPct}%, hit=${byHit} / move=${byMove})`,
+        title: `Low revive conversion: ${meAll.revivesCompleted}/${meAll.revivesAttempted} (${meAll.reviveSuccessPct}%, hit=${byHit} / move=${byMove} [early=${earlyC}, late=${lateC}])`,
         detail: cancelHint,
+      });
+    }
+    if (meAll.games >= 8 && meAll.patchMetrics.dashPunishTakenPerGame >= 1.5) {
+      findings.push({
+        severity: 'medium',
+        area: 'combat',
+        title: `Frequent 1.5x anti-dash spring punishes suffered: ${meAll.patchMetrics.dashPunishTakenPerGame}/g (inflicted ${meAll.patchMetrics.dashPunishInflictedPerGame}/g)`,
+        detail: `Avoid dashing through open projectile LOS of enemies holding springs/water/snowballs (1.5x dmg + instant dash interrupt).`,
+      });
+    }
+    if (meAll.games >= 8 && meAll.patchMetrics.lowToHighMeleeBlockedPerGame >= 1.5) {
+      findings.push({
+        severity: 'medium',
+        area: 'combat',
+        title: `Upward melee swings blocked by 34px height protection: ${meAll.patchMetrics.lowToHighMeleeBlockedPerGame}/g (high-to-low hits ${meAll.patchMetrics.highToLowMeleeHitsPerGame}/g)`,
+        detail: `Jump onto enemy furniture perches before meleeing or punish perched foes with ranged springs/pillows.`,
       });
     }
     if (meAll.games >= 8 && meAll.ultDeniedDeathsTotal / meAll.games >= 0.65) {
@@ -522,13 +581,164 @@ function findingKey(f: DigestFinding): string {
   return `${f.area}::${prefix}`;
 }
 
+function logFactorial(n: number): number {
+  let s = 0;
+  for (let i = 2; i <= n; i++) s += Math.log(i);
+  return s;
+}
+
+/** Exact two-sided McNemar binomial p-value for discordant pairs (b = L->W, c = W->L). */
+function exactMcNemarPValue(b: number, c: number): number {
+  const n = b + c;
+  if (n === 0) return 1;
+  const kMax = Math.min(b, c);
+  const logN = logFactorial(n);
+  const logHalfN = -n * Math.LN2;
+  let pOneTail = 0;
+  for (let k = 0; k <= kMax; k++) {
+    pOneTail += Math.exp(logN - logFactorial(k) - logFactorial(n - k) + logHalfN);
+  }
+  return Math.min(1, Math.round(2 * pOneTail * 10000) / 10000);
+}
+
+/**
+ * Computes exact seed-matched paired win/loss flips, 95% paired CI, and McNemar significance
+ * between two sets of matches for `focusTeam`.
+ */
+export function computePairedComparison(
+  beforeMatches: readonly AnalyzableMatch[],
+  afterMatches: readonly AnalyzableMatch[],
+  focusTeam: string
+): PairedComparisonStats | undefined {
+  const keyAndOutcome = (m: AnalyzableMatch) => {
+    const s = m.summary;
+    const myIdx = s.teams[0].agentId === focusTeam ? 0 : s.teams[1].agentId === focusTeam ? 1 : -1;
+    if (myIdx < 0) return null;
+    const oppId = s.teams[myIdx === 0 ? 1 : 0].agentId;
+    const side: 'red' | 'blue' = myIdx === 0 ? 'red' : 'blue';
+    const firstPick = s.draft.firstPickTeam === myIdx ? '1st' : '2nd';
+    const result: 'win' | 'loss' | 'draw' =
+      s.winnerTeam === null ? 'draw' : s.winnerTeam === myIdx ? 'win' : 'loss';
+    const mapId = normalizeArenaId(s.mapId);
+    const key = `${oppId}|${mapId}|${s.seed}|${side}|${firstPick}`;
+    return { key, mapId, opponent: oppId, seed: s.seed, side, result, gameIndex: m.gameIndex };
+  };
+
+  const beforeBuckets = new Map<string, ReturnType<typeof keyAndOutcome>[]>();
+  for (const m of beforeMatches) {
+    const info = keyAndOutcome(m);
+    if (!info) continue;
+    let q = beforeBuckets.get(info.key);
+    if (!q) {
+      q = [];
+      beforeBuckets.set(info.key, q);
+    }
+    q.push(info);
+  }
+
+  let matchedGames = 0;
+  let bothWin = 0;
+  let bothLoss = 0;
+  let bothDraw = 0;
+  let lossToWin = 0;
+  let winToLoss = 0;
+  let otherFlips = 0;
+  const diffs: number[] = [];
+  const topLossToWin: PairedFlipSample[] = [];
+  const topWinToLoss: PairedFlipSample[] = [];
+
+  for (const m of afterMatches) {
+    const afterInfo = keyAndOutcome(m);
+    if (!afterInfo) continue;
+    const bucket = beforeBuckets.get(afterInfo.key);
+    if (!bucket || bucket.length === 0) continue;
+    const beforeInfo = bucket.shift()!;
+    matchedGames++;
+
+    const wBefore = beforeInfo.result === 'win' ? 1 : 0;
+    const wAfter = afterInfo.result === 'win' ? 1 : 0;
+    diffs.push(wAfter - wBefore);
+
+    if (beforeInfo.result === 'win' && afterInfo.result === 'win') {
+      bothWin++;
+    } else if (beforeInfo.result === 'loss' && afterInfo.result === 'loss') {
+      bothLoss++;
+    } else if (beforeInfo.result === 'draw' && afterInfo.result === 'draw') {
+      bothDraw++;
+    } else if (beforeInfo.result === 'loss' && afterInfo.result === 'win') {
+      lossToWin++;
+      if (topLossToWin.length < 6) {
+        topLossToWin.push({
+          mapId: afterInfo.mapId,
+          opponent: afterInfo.opponent,
+          seed: afterInfo.seed,
+          side: afterInfo.side,
+          beforeGame: beforeInfo.gameIndex,
+          afterGame: afterInfo.gameIndex,
+          beforeResult: beforeInfo.result,
+          afterResult: afterInfo.result,
+        });
+      }
+    } else if (beforeInfo.result === 'win' && afterInfo.result === 'loss') {
+      winToLoss++;
+      if (topWinToLoss.length < 6) {
+        topWinToLoss.push({
+          mapId: afterInfo.mapId,
+          opponent: afterInfo.opponent,
+          seed: afterInfo.seed,
+          side: afterInfo.side,
+          beforeGame: beforeInfo.gameIndex,
+          afterGame: afterInfo.gameIndex,
+          beforeResult: beforeInfo.result,
+          afterResult: afterInfo.result,
+        });
+      }
+    } else {
+      otherFlips++;
+    }
+  }
+
+  if (matchedGames === 0) return undefined;
+
+  const meanD = diffs.reduce((s, x) => s + x, 0) / matchedGames;
+  const varD =
+    matchedGames > 1
+      ? diffs.reduce((s, x) => s + (x - meanD) * (x - meanD), 0) / (matchedGames - 1)
+      : 0;
+  const se = Math.sqrt(varD / matchedGames);
+  const halfWidth = 1.96 * se;
+  const mcnemarPValue = exactMcNemarPValue(lossToWin, winToLoss);
+
+  return {
+    matchedGames,
+    bothWin,
+    bothLoss,
+    bothDraw,
+    lossToWin,
+    winToLoss,
+    otherFlips,
+    netWinFlip: lossToWin - winToLoss,
+    pairedWinDeltaPct: Math.round(meanD * 1000) / 10,
+    ci95LowPct: Math.round((meanD - halfWidth) * 1000) / 10,
+    ci95HighPct: Math.round((meanD + halfWidth) * 1000) / 10,
+    mcnemarPValue,
+    significantAt05: mcnemarPValue < 0.05,
+    topLossToWin,
+    topWinToLoss,
+  };
+}
+
 /**
  * Compares two DigestReports (`before` vs `after`) for the same team, producing overall/map
- * metric deltas plus resolved vs newly-introduced diagnostic findings.
+ * metric deltas, optional seed-matched McNemar significance stats, and resolved vs new findings.
  */
 export function buildDigestDiff(
   before: DigestReport,
-  after: DigestReport
+  after: DigestReport,
+  options?: {
+    beforeMatches?: readonly AnalyzableMatch[];
+    afterMatches?: readonly AnalyzableMatch[];
+  }
 ): DigestDiffReport {
   const focusTeam = after.focusTeam;
   const ovB = before.stats.overall;
@@ -571,9 +781,11 @@ export function buildDigestDiff(
       } else if (mapId === 'bathroom') {
         keyMechanics.refillPct = deltaOf(pb.bathroom.refillTimePct, pa.bathroom.refillTimePct);
         keyMechanics.powerShots = deltaOf(pb.bathroom.powerShotsPerGame, pa.bathroom.powerShotsPerGame, 2);
+        keyMechanics.wet2PlusPct = deltaOf(pb.bathroom.wet2PlusTimePct, pa.bathroom.wet2PlusTimePct);
         keyMechanics.wetDmg = deltaOf(pb.avgDamageTakenEnv.wet, pa.avgDamageTakenEnv.wet);
       } else if (mapId === 'treehouse') {
         keyMechanics.canopyReachPct = deltaOf(pb.treehouse.canopyReachPct, pa.treehouse.canopyReachPct);
+        keyMechanics.waveStuns = deltaOf(pb.treehouse.seesawWaveStunsPerGame, pa.treehouse.seesawWaveStunsPerGame, 2);
         keyMechanics.megaSpPerG = deltaOf(
           pb.treehouse.canopyMegaSpringsPerGame,
           pa.treehouse.canopyMegaSpringsPerGame,
@@ -605,6 +817,24 @@ export function buildDigestDiff(
   const profileDeltas: Record<string, MetricDelta> = {};
   if (meB && meA) {
     profileDeltas.meleeHitRatePct = deltaOf(meB.meleeHitRatePct, meA.meleeHitRatePct);
+    profileDeltas.springHitRatePct = deltaOf(
+      meB.projectileMetrics.springHitRatePct,
+      meA.projectileMetrics.springHitRatePct
+    );
+    profileDeltas.pillowHitRatePct = deltaOf(
+      meB.projectileMetrics.pillowThrowHitRatePct,
+      meA.projectileMetrics.pillowThrowHitRatePct
+    );
+    profileDeltas.dashPunishNet = deltaOf(
+      meB.patchMetrics.dashPunishInflictedPerGame - meB.patchMetrics.dashPunishTakenPerGame,
+      meA.patchMetrics.dashPunishInflictedPerGame - meA.patchMetrics.dashPunishTakenPerGame,
+      2
+    );
+    profileDeltas.lowToHighBlocked = deltaOf(
+      meB.patchMetrics.lowToHighMeleeBlockedPerGame,
+      meA.patchMetrics.lowToHighMeleeBlockedPerGame,
+      2
+    );
     profileDeltas.firstBloodRatePct = deltaOf(meB.firstBloodRatePct, meA.firstBloodRatePct);
     profileDeltas.earlyKoPerGame = deltaOf(meB.earlyKoBefore10sPerGame, meA.earlyKoBefore10sPerGame, 2);
     profileDeltas.ultDeniedPerGame = deltaOf(
@@ -617,14 +847,14 @@ export function buildDigestDiff(
     profileDeltas.spreadPx = deltaOf(meB.avgTeamSpreadPx, meA.avgTeamSpreadPx);
     profileDeltas.iso1v2Pct = deltaOf(meB.isolated1v2RatePct, meA.isolated1v2RatePct);
     profileDeltas.reviveSuccessPct = deltaOf(meB.reviveSuccessPct, meA.reviveSuccessPct);
-    profileDeltas.revCancelPerGame = deltaOf(
-      meB.revivesCancelledByMove / Math.max(1, meB.games),
-      meA.revivesCancelledByMove / Math.max(1, meA.games),
+    profileDeltas.revLateAbortPerG = deltaOf(
+      meB.revivesCancelledLate / Math.max(1, meB.games),
+      meA.revivesCancelledLate / Math.max(1, meA.games),
       2
     );
-    profileDeltas.healExpiredPerGame = deltaOf(
-      meB.healPackExpiredTotal / Math.max(1, meB.games),
-      meA.healPackExpiredTotal / Math.max(1, meA.games),
+    profileDeltas.healExpiredNeedy = deltaOf(
+      meB.healPackExpiredNeedy / Math.max(1, meB.games),
+      meA.healPackExpiredNeedy / Math.max(1, meA.games),
       2
     );
     profileDeltas.bunnyGrabRatePct = deltaOf(
@@ -651,12 +881,18 @@ export function buildDigestDiff(
     else newFindings.push(f);
   }
 
+  const paired =
+    options?.beforeMatches && options?.afterMatches
+      ? computePairedComparison(options.beforeMatches, options.afterMatches, focusTeam)
+      : undefined;
+
   return {
     focusTeam,
     beforeMatches: before.totalMatches,
     afterMatches: after.totalMatches,
     beforeReplays: before.replaysAnalyzed,
     afterReplays: after.replaysAnalyzed,
+    ...(paired ? { paired } : {}),
     overall: {
       winPct: deltaOf(ovB.winPct, ovA.winPct),
       firstPickWinPct: deltaOf(before.stats.byPickOrder.first.winPct, after.stats.byPickOrder.first.winPct),

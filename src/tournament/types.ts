@@ -273,8 +273,34 @@ export interface TeamObservation {
   readonly yowlWaves: readonly Readonly<YowlWave>[];
 }
 
-/** Partial control frame returned per cat; omitted fields default safely to neutral/false. */
-export type PartialControlFrame = Partial<PlayerControlFrame>;
+/** Optional lightweight per-cat decision metadata for local debugging (`--trace`). */
+export interface CatDebugTrace {
+  /** Short task/state tag (e.g. 'bath-dry', 'revive', 'combat:kite'). */
+  task?: string;
+  /** Optional focused target slot/entity ID. */
+  targetId?: PlayerId | null;
+  /** Optional short diagnostic note (e.g. 'wet=3', 'hp<45%'). */
+  note?: string;
+}
+
+/**
+ * Partial control frame returned per cat; omitted fields default safely to neutral/false.
+ * Optional `debug` metadata is stripped before GameEngine physics (zero determinism impact)
+ * and only recorded in replays when `recordDebugTraces` (`--trace`) is enabled.
+ */
+export type PartialControlFrame = Partial<PlayerControlFrame> & {
+  debug?: CatDebugTrace | string;
+};
+
+/** Sparse change-only debug trace entry stored in replay JSON when `--trace` is enabled. */
+export interface ReplayDebugTraceEntry {
+  /** 1-indexed simulation tick matching `inspect` / `timeline` ticks. */
+  tick: number;
+  playerId: PlayerId;
+  task?: string;
+  targetId?: PlayerId | null;
+  note?: string;
+}
 
 /** Map from player slot ID (matching myCats[i].id) to control frame for this tick. */
 export type TeamControlOutput = Record<PlayerId, PartialControlFrame>;
@@ -396,6 +422,11 @@ export interface ReplayFile {
   summary: MatchSummary;
   /** Indexed by [tick][playerId] (6 players per tick). */
   frames: CompactFrame[][];
+  /**
+   * Optional sparse change-only AI debug trace recorded only when `--trace` / `recordDebugTraces`
+   * is enabled (omitted in official tournament replays; ignored by GameEngine).
+   */
+  debugTraces?: ReplayDebugTraceEntry[];
 }
 
 /**
@@ -430,6 +461,11 @@ export interface MatchOptions {
   fixedDraft?: DraftRecord;
   /** Record full replay frames (default true). */
   recordReplay?: boolean;
+  /**
+   * Record sparse per-cat `frame.debug` annotations into `replay.debugTraces` (default false).
+   * Requires `recordReplay !== false`. Never affects simulation physics or determinism.
+   */
+  recordDebugTraces?: boolean;
   /** Optional GameConfig overrides. */
   configOverrides?: Partial<GameConfig>;
   /** Consecutive errors/timeouts before forfeiting a team (default 60 ticks = 1s). */
@@ -448,8 +484,12 @@ export interface SeriesOptions {
   firstPickEntry?: 0 | 1;
   /** Play both Red and Blue sides on every map with the same drafted lineup (default true -> 12 games for 6 maps). */
   swapSides?: boolean;
+  /** Optional fixed DraftRecord (skips snake draft; used by `--fixed-drafts` micro benchmarks). */
+  fixedDraft?: DraftRecord;
   /** Record full replay frames for every game in the series (default false). */
   recordReplay?: boolean;
+  /** Record sparse per-cat `frame.debug` annotations into saved replays (default false). */
+  recordDebugTraces?: boolean;
   /** Optional GameConfig overrides. */
   configOverrides?: Partial<GameConfig>;
   maxConsecutiveFaults?: number;
@@ -475,6 +515,41 @@ export interface SeriesResult {
   wins: [number, number];
   draws: number;
 }
+
+export interface FixedDraftSpec {
+  id: string;
+  label: string;
+  teamA: readonly [CatBreed, CatBreed, CatBreed];
+  teamB: readonly [CatBreed, CatBreed, CatBreed];
+}
+
+/** Curated balanced 6-unique-breed matchups for `--fixed-drafts` micro benchmarking (zero BP noise). */
+export const PRESET_FIXED_DRAFTS: readonly FixedDraftSpec[] = [
+  {
+    id: 'meta-core',
+    label: 'Mocha/Didi/Yolo vs Maki/Hana/Coco',
+    teamA: ['mocha', 'didi', 'yolo'],
+    teamB: ['maki', 'hana', 'coco'],
+  },
+  {
+    id: 'sustain-vs-dive',
+    label: 'Didi/Coco/Milky vs Mocha/Yolo/Momo',
+    teamA: ['didi', 'coco', 'milky'],
+    teamB: ['mocha', 'yolo', 'momo'],
+  },
+  {
+    id: 'brawl-vs-control',
+    label: 'Mocha/Maki/Pico vs Didi/Hana/Maodie',
+    teamA: ['mocha', 'maki', 'pico'],
+    teamB: ['didi', 'hana', 'maodie'],
+  },
+  {
+    id: 'tempo-skirmish',
+    label: 'Maki/Yolo/Milky vs Coco/Hana/Pico',
+    teamA: ['maki', 'yolo', 'milky'],
+    teamB: ['coco', 'hana', 'pico'],
+  },
+] as const;
 
 export interface PairedSeriesResult {
   seed: number;

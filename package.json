@@ -17,6 +17,7 @@
     "tournament:bench": "node scripts/tournament-bench.mjs",
     "tournament:list": "node scripts/tournament-match.mjs --list",
     "tournament:analyze": "node scripts/tournament-analyze.mjs",
+    "tournament:drill": "node scripts/tournament-drill.mjs",
     "tournament:lab": "node tournament/lab/cli.mjs",
     "verify:replays": "node scripts/verify-replays.mjs"
   },

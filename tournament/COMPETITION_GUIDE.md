@@ -126,6 +126,10 @@ export default function createAgent(): TeamAgent {
    # Multi-opponent benchmark suite (runs multiple sparring opponents in parallel with a unified table & bundle)
    npm run tournament:bench -- --a <your-bot-id> --vs builtin-difficult,<your-bot-id>/sparring/<name> --series 2 --workers auto
 
+   # Decouple micro/map-execution from BP variance using symmetric fixed drafts (--fixed-drafts [default|spec|file.json])
+   # Add --baseline <prevDir> for instant matched-seed paired McNemar significance, or --trace to record frame.debug tags
+   npm run tournament:bench -- --a <your-bot-id> --vs builtin-difficult --series 2 --fixed-drafts --baseline <prevDir> --trace
+
    # Mirror self-play or matches against your own saved version snapshots
    npm run tournament:match -- --a <your-bot-id> --b <your-bot-id> --series 1 --no-replay
 
@@ -149,10 +153,10 @@ export default function createAgent(): TeamAgent {
    npm run tournament:analyze -- --help
 
    # [Recommended first stop] One-shot post-match digest (scoreboard + per-map mechanic deltas + BP health +
-   # first blood / ult-denied deaths / HP damage attribution / revive breakdown + auto-flagged findings & game IDs)
+   # ranged projectile hit rates + anti-dash 1.5x & height-advantage metrics + early/late revive & needy/full heal-pack splits)
    npm run tournament:analyze -- digest --source tournament/results/<run-id> --team <bot-id>
 
-   # Iteration A/B diff (overall & per-map win-rate/mechanic deltas plus fixed & newly regressed flags)
+   # Iteration A/B diff (includes matched-seed paired flips, 95% CI, exact McNemar p-value, map/profile deltas & finding diff)
    npm run tournament:analyze -- diff --before <old-bundle> --after <new-bundle> --team <bot-id>
 
    # Macro win rate, per-map (with pick-order split), Red/Blue side, and matchup stats
@@ -170,12 +174,16 @@ export default function createAgent(): TeamAgent {
    npm run tournament:analyze -- profile --source tournament/results/<run-id> --by-map --all
 
    # Deterministically re-simulate a single game by --game <index> to export a tactical event timeline
-   # (folds high-frequency cold/wet ticks by default; add --raw to expand everything)
-   npm run tournament:analyze -- timeline --source tournament/results/<run-id> --game 22 --checkpoint 10
+   # (folds high-frequency cold/wet ticks by default; add --raw for every pulse or --traces for AI frame.debug transitions)
+   npm run tournament:analyze -- timeline --source tournament/results/<run-id> --game 22 --checkpoint 10 --traces
 
-   # Microscopic state inspection at specific timestamps or time windows (includes coldExposure, healPackTimer, dashCd, and inputs)
+   # Microscopic state inspection at specific timestamps or time windows (includes coldExposure, healPackTimer, dashCd, inputs & frame.debug traces)
    npm run tournament:analyze -- inspect --source tournament/results/<run-id> --game 22 --at 2,6,10,14
    npm run tournament:analyze -- inspect --source tournament/results/<run-id> --game 25 --around 35 --window 4 --step 1
+
+   # Replay Fork & Custom Micro-Scenario Drills (re-simulate any saved replay from timestamp t with live bots, or run targeted 15s drills!)
+   npm run tournament:drill -- --source tournament/results/<run-id> --game 22 --at 43.5 --duration 15 --events
+   npm run tournament:drill -- --map bathroom --red <your-bot-id> --blue builtin-difficult --red-breeds mocha,didi,yolo --blue-breeds maki,hana,coco --runs 3
    ```
 6. **Watch 3D match replays in the main web app (with BP overlay and timeline scrubber)**:
    ```bash

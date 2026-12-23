@@ -28,6 +28,7 @@ const BOOLEAN_FLAGS = new Set([
   'save-replays',
   'no-replays',
   'verify-replay',
+  'trace',
 ]);
 
 const ALLOWED_FLAGS = new Set([
@@ -42,6 +43,7 @@ const ALLOWED_FLAGS = new Set([
   'out',
   'name',
   'baseline',
+  'fixed-drafts',
 ]);
 
 function printHelp() {
@@ -49,7 +51,7 @@ function printHelp() {
 
 Usage:
   npm run tournament:bench -- --a <bot-id> --vs builtin-difficult,<bot-id>/sparring/apex --series 2 --workers auto
-  npm run tournament:bench -- --a <bot-id> --vs builtin-difficult,<bot-id>/sparring/frost --series 2 --out <dir> --baseline <prevDir>
+  npm run tournament:bench -- --a <bot-id> --vs builtin-difficult --series 2 --fixed-drafts --baseline <prevDir>
 
 Options:
   --a <entryId>           Focal bot entry ID (required)
@@ -57,6 +59,10 @@ Options:
   --maps <m1,m2,...>      Comma-separated map pool (default: all 6 tournament maps)
   --series <n>            Plan-A paired series per opponent (default: 1 = 24g/opponent)
   --single-draft          Run 1 draft (12g/series) instead of paired A-first + B-first (24g/series)
+  --fixed-drafts [spec]   Skip random Ban/BP to test pure micro & map execution!
+                          Omit value or pass "default" for 4 balanced meta presets, pass
+                          "a1,a2,a3:b1,b2,b3;..." for custom pairs, or a JSON file path.
+                          (Paired mode swaps comps between A & B for 100% lineup symmetry!)
   --seed <num>            Base deterministic uint32 seed (default: 20261220)
   --max <sec>             Match time limit in seconds (default: 90)
   --workers <n|auto>      Parallel worker threads (default: auto)
@@ -64,8 +70,9 @@ Options:
   --name <label>          Optional suffix for default bundle folder
   --save-replays          Save replay JSONs inside bundle (default: true unless --no-replays is set)
   --no-replays            Skip saving replay JSONs (faster, summary stats only)
+  --trace                 Record sparse AI frame.debug annotations into saved replays
   --verify-replay         Verify bit-for-bit replay determinism on every game
-  --baseline <dir>        Optional previous bundle path to print an automatic Win%/Map delta comparison
+  --baseline <dir>        Previous bundle path to print an instant paired McNemar Win% delta + diff command
   --help, -h              Show this help message and exit`);
 }
 
@@ -96,9 +103,47 @@ const SERIES_PER_OPP = Math.max(1, Number(args.series ?? 1));
 const SINGLE_DRAFT = Boolean(args['single-draft']);
 const MAX_SEC_ARG = args.max !== undefined ? Number(args.max) : undefined;
 const SAVE_REPLAYS = args['no-replays'] ? false : true;
+const RECORD_TRACE = Boolean(args.trace);
 const VERIFY_REPLAY = Boolean(args['verify-replay']);
 const BASE_SEED = args.seed !== undefined ? Number(args.seed) >>> 0 : 20261220;
 const BASELINE_ARG = typeof args.baseline === 'string' && args.baseline.trim() ? args.baseline.trim() : null;
+const FIXED_DRAFTS_ARG = args['fixed-drafts'];
+
+function parseFixedDraftList(rawArg, tournament) {
+  if (rawArg === undefined || rawArg === false) return null;
+  if (rawArg === true || String(rawArg).trim().toLowerCase() === 'default') {
+    return tournament.PRESET_FIXED_DRAFTS.map((p) =>
+      tournament.buildFixedDraftRecord(p.teamA, p.teamB, 0, `Preset fixed draft: ${p.id}`)
+    );
+  }
+  const str = String(rawArg).trim();
+  const maybeFile = path.resolve(str);
+  if (fs.existsSync(maybeFile) && fs.statSync(maybeFile).isFile()) {
+    const parsed = JSON.parse(fs.readFileSync(maybeFile, 'utf8'));
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    return list.map((item, i) =>
+      tournament.buildFixedDraftRecord(
+        item.teamA ?? item.redBreeds,
+        item.teamB ?? item.blueBreeds,
+        0,
+        `Fixed draft file #${i + 1}`
+      )
+    );
+  }
+  const pairs = str.split(';').map((s) => s.trim()).filter(Boolean);
+  if (pairs.length === 0) {
+    throw new Error('Invalid --fixed-drafts specification. Use "default", a JSON file, or "a1,a2,a3:b1,b2,b3".');
+  }
+  return pairs.map((pair, idx) => {
+    const sides = pair.split(':');
+    if (sides.length !== 2) {
+      throw new Error(`Invalid --fixed-drafts pair "${pair}". Expected "a1,a2,a3:b1,b2,b3".`);
+    }
+    const teamA = sides[0].split(',').map((s) => s.trim()).filter(Boolean);
+    const teamB = sides[1].split(',').map((s) => s.trim()).filter(Boolean);
+    return tournament.buildFixedDraftRecord(teamA, teamB, 0, `Custom fixed draft #${idx + 1}`);
+  });
+}
 
 const server = await createTournamentViteServer();
 await warnIfSettingsDiverge(server);
@@ -132,9 +177,12 @@ try {
   fs.mkdirSync(runDir, { recursive: true });
   if (SAVE_REPLAYS) fs.mkdirSync(bundleReplaysDir, { recursive: true });
 
+  const fixedDrafts = parseFixedDraftList(FIXED_DRAFTS_ARG, tournament);
+
   const jobs = [];
   OPPONENTS.forEach((oppId, oppIdx) => {
     for (let s = 0; s < SERIES_PER_OPP; s++) {
+      const fixedDraft = fixedDrafts ? fixedDrafts[s % fixedDrafts.length] : null;
       jobs.push({
         type: 'run-series',
         pairNum: oppIdx + 1,
@@ -145,7 +193,9 @@ try {
         seed: (BASE_SEED + (oppIdx + 1) * 1000003 + s * 104729) >>> 0,
         maxSeconds: MAX_SEC,
         singleDraft: SINGLE_DRAFT,
+        fixedDraft,
         saveReplays: SAVE_REPLAYS,
+        recordDebugTraces: RECORD_TRACE,
         bundleReplaysDir,
         verifyReplay: VERIFY_REPLAY,
       });
@@ -159,6 +209,8 @@ try {
   console.log(
     `Running Multi-Rival Benchmark for ${FOCAL} vs [${OPPONENTS.join(', ')}]` +
       ` | Series/opp: ${SERIES_PER_OPP} (${plannedGames} total games)` +
+      `${fixedDrafts ? ` | FixedDrafts(${fixedDrafts.length})` : ''}` +
+      `${RECORD_TRACE ? ' | Trace=ON' : ''}` +
       ` | Workers: ${workerCount}`
   );
 
@@ -183,7 +235,9 @@ try {
               seed: job.seed,
               maxSeconds: MAX_SEC,
               swapSides: true,
+              fixedDraft: job.fixedDraft ?? undefined,
               recordReplay: SAVE_REPLAYS || VERIFY_REPLAY,
+              recordDebugTraces: RECORD_TRACE,
             }),
           ]
         : tournament.runPairedTournamentSeries(facA, facB, {
@@ -191,7 +245,9 @@ try {
             seed: job.seed,
             maxSeconds: MAX_SEC,
             swapSides: true,
+            fixedDraft: job.fixedDraft ?? undefined,
             recordReplay: SAVE_REPLAYS || VERIFY_REPLAY,
+            recordDebugTraces: RECORD_TRACE,
           }).series;
       jobResults.push({
         ok: true,
@@ -376,7 +432,13 @@ try {
   writeLeagueBundle({
     runDir,
     seed: BASE_SEED,
-    format: SINGLE_DRAFT ? 'single-draft-series' : 'plan-a-paired-series',
+    format: fixedDrafts
+      ? SINGLE_DRAFT
+        ? 'fixed-draft-single-series'
+        : 'fixed-draft-paired-series'
+      : SINGLE_DRAFT
+        ? 'single-draft-series'
+        : 'plan-a-paired-series',
     seriesPerPair: SERIES_PER_OPP,
     saveReplays: SAVE_REPLAYS,
     maps,
@@ -384,7 +446,7 @@ try {
     ranked,
     breedStats,
     matches,
-    title: `Kitty Brawl 3v3 Benchmark (${FOCAL} vs ${OPPONENTS.join(', ')})`,
+    title: `Kitty Brawl 3v3 Benchmark (${FOCAL} vs ${OPPONENTS.join(', ')}${fixedDrafts ? ', Fixed Drafts' : ''})`,
   });
 
   const relRunDir = path.relative(ROOT_DIR, runDir);
@@ -392,6 +454,32 @@ try {
   console.log(`\nSaved benchmark bundle: ${displayRunDir}/`);
   console.log(`  Digest: npm run tournament:analyze -- digest --source ${displayRunDir} --team ${FOCAL}`);
   if (BASELINE_ARG) {
+    try {
+      const basePath = fs.existsSync(path.resolve(BASELINE_ARG))
+        ? path.resolve(BASELINE_ARG)
+        : path.join(RESULTS_DIR, BASELINE_ARG);
+      const baseLeagueFile =
+        fs.existsSync(basePath) && fs.statSync(basePath).isDirectory()
+          ? path.join(basePath, 'league.json')
+          : basePath;
+      if (fs.existsSync(baseLeagueFile)) {
+        const baseParsed = JSON.parse(fs.readFileSync(baseLeagueFile, 'utf8'));
+        const baseMatches = (baseParsed.matches ?? [])
+          .filter((m) => m.summary)
+          .map((m, i) => ({ gameIndex: m.game ?? i + 1, summary: m.summary, replayFile: m.replayFile ?? null }));
+        const curMatches = matches.map((m) => ({ gameIndex: m.game, summary: m.summary, replayFile: m.replayFile }));
+        const paired = tournament.computePairedComparison(baseMatches, curMatches, FOCAL);
+        if (paired) {
+          const sign = paired.pairedWinDeltaPct > 0 ? '+' : '';
+          const sigTag = paired.significantAt05 ? 'SIGNIFICANT (p<0.05)' : 'not significant';
+          console.log(
+            `\n  Baseline Paired Delta (${paired.matchedGames} matched seeds): ${sign}${paired.pairedWinDeltaPct}pp [95% CI: ${paired.ci95LowPct}..${paired.ci95HighPct}pp] | Flips L->W: +${paired.lossToWin}, W->L: -${paired.winToLoss} (net ${paired.netWinFlip >= 0 ? '+' : ''}${paired.netWinFlip}) | McNemar p=${paired.mcnemarPValue} (${sigTag})`
+          );
+        }
+      }
+    } catch {
+      // Non-fatal baseline preview
+    }
     console.log(
       `  Diff:   npm run tournament:analyze -- diff --before ${BASELINE_ARG} --after ${displayRunDir} --team ${FOCAL}`
     );

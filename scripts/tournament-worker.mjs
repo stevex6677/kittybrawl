@@ -74,7 +74,9 @@ parentPort.on('message', async (msg) => {
               seed: msg.seed,
               maxSeconds: msg.maxSeconds,
               swapSides: true,
+              fixedDraft: msg.fixedDraft ?? undefined,
               recordReplay,
+              recordDebugTraces: Boolean(msg.recordDebugTraces),
             }),
           ]
         : tournament.runPairedTournamentSeries(facA, facB, {
@@ -82,7 +84,9 @@ parentPort.on('message', async (msg) => {
             seed: msg.seed,
             maxSeconds: msg.maxSeconds,
             swapSides: true,
+            fixedDraft: msg.fixedDraft ?? undefined,
             recordReplay,
+            recordDebugTraces: Boolean(msg.recordDebugTraces),
           }).series;
 
       let verifiedCount = 0;

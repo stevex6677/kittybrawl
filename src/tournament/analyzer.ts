@@ -1,12 +1,16 @@
 import type { CatBreed, PlayerControlFrame, PlayerId, PlayerState, TeamId } from '../types';
 import { WELL_FED_FRAC, type GameEngine } from '../engine';
-import { ENERGY_PENALTY_START_FRAC } from '../core/constants';
+import {
+  ENERGY_PENALTY_START_FRAC,
+  MELEE_MAX_UPWARD_VERTICAL_DIFF,
+  MELEE_MAX_VERTICAL_DIFF,
+} from '../core/constants';
 import { BOUNDARY_HP_PERCENT_PER_SECOND, normalizeArenaId, outsideArena } from '../core/arena';
 import type { CoreEvent } from '../core/events';
 import { slippery } from '../core/maps/bathroom';
 import { isOnSnowBackyardDeck } from '../core/maps/snowBackyard';
 import { createReplayEngine, decodeControlFrame } from './replayCodec';
-import type { MatchEndReason, MatchSummary, ReplayFile } from './types';
+import type { MatchEndReason, MatchSummary, ReplayDebugTraceEntry, ReplayFile } from './types';
 
 interface EventEmitterLike {
   fx: { emit: (ev: CoreEvent) => void };
@@ -231,6 +235,7 @@ export type TimelineEventKind =
   | 'bath_soaked'
   | 'bath_fluff'
   | 'snow_chilled'
+  | 'debug_trace'
   | 'checkpoint'
   | 'match_end';
 
@@ -282,6 +287,12 @@ export interface InspectedCatSnapshot {
     move: { x: number; y: number } | null;
     aim: { x: number; y: number } | null;
     buttons: string[];
+  };
+  /** Active AI debug trace annotation (present only when replay was recorded with `--trace`). */
+  trace?: {
+    task?: string;
+    targetId?: PlayerId | null;
+    note?: string;
   };
 }
 
@@ -339,6 +350,21 @@ export interface TeamBehaviorProfile {
   shotsNormalPerGame: number;
   shotsPowerPerGame: number;
   shotsMegaPerGame: number;
+  projectileMetrics: {
+    springHitRatePct: number;
+    normalSpringHitRatePct: number;
+    powerShotHitRatePct: number;
+    megaShotHitRatePct: number;
+    pillowThrowHitRatePct: number;
+    dishHitRatePct: number;
+  };
+  patchMetrics: {
+    dashPunishInflictedPerGame: number;
+    dashPunishTakenPerGame: number;
+    highToLowMeleeHitsPerGame: number;
+    lowToHighMeleeBlockedPerGame: number;
+    shieldBlocksPerGame: number;
+  };
   megaSpringPickupsPerGame: number;
   normalSpringPickupsPerGame: number;
   avgDashesPerGame: number;
@@ -377,6 +403,10 @@ export interface TeamBehaviorProfile {
   revivesInterruptedByHit: number;
   /** Interrupted revives caused by the reviver moving/acting away (incl. accidental auto-revive cancel). */
   revivesCancelledByMove: number;
+  /** Move-cancelled revives at <15% progress (accidental walk-past 0.35s entry-grace triggers). */
+  revivesCancelledEarly: number;
+  /** Move-cancelled revives at >=50% progress (costly late aborts). */
+  revivesCancelledLate: number;
   reviveSuccessPct: number;
   /** Eating sessions worth at least 5 Energy */
   mealsPerGame: number;
@@ -387,6 +417,10 @@ export interface TeamBehaviorProfile {
   canEatSecPerGame: number;
   healPackSecPerGame: number;
   healPackExpiredTotal: number;
+  /** Expired Healing Packs where holder (<85% HP) or an alive ally (<80% HP) needed healing while held. */
+  healPackExpiredNeedy: number;
+  /** Expired Healing Packs where the whole team stayed healthy (>85% self / >80% allies) throughout. */
+  healPackExpiredFullTeam: number;
   spaceHeaterSecPerGame: number;
   avgSkillCastsPerGame: number;
   ultCastsBySkill: Record<string, number>;
@@ -431,6 +465,8 @@ export interface TeamBehaviorProfile {
   bathroom: {
     games: number;
     avgWetness: number;
+    wet2PlusTimePct: number;
+    wet3TimePct: number;
     refillTimePct: number;
     refillsPerGame: number;
     powerShotsPerGame: number;
@@ -458,6 +494,8 @@ export interface TeamBehaviorProfile {
     seesawLaunchesPerGame: number;
     seesawLowSlamsPerGame: number;
     seesawWaveHitsPerGame: number;
+    seesawWaveStunsPerGame: number;
+    seesawShieldsGrantedPerGame: number;
     ladderStartsPerGame: number;
     ladderCompletesPerGame: number;
     ladderDropsPerGame: number;
@@ -1174,11 +1212,27 @@ function formatInputButtons(f: PlayerControlFrame): string[] {
  */
 export function extractReplayTimeline(
   replay: ReplayFile,
-  options: { checkpointIntervalSec?: number; compact?: boolean } = {}
+  options: { checkpointIntervalSec?: number; compact?: boolean; includeTraces?: boolean } = {}
 ): TimelineReport {
   const engine = createReplayEngine(replay);
   const checkpointSec = options.checkpointIntervalSec ?? 15;
   const checkpointTicks = checkpointSec > 0 ? Math.max(1, Math.round(checkpointSec / replay.dt)) : 0;
+  const includeTraces = Boolean(options.includeTraces);
+  const debugTraces: readonly ReplayDebugTraceEntry[] = replay.debugTraces ?? [];
+  let traceCursor = 0;
+  const activeTrace: ({ task?: string; targetId?: PlayerId | null; note?: string } | null)[] = Array.from(
+    { length: 6 },
+    () => null
+  );
+  const fmtTrace = (pid: PlayerId): string => {
+    const tr = activeTrace[pid];
+    if (!tr) return '';
+    const parts: string[] = [];
+    if (tr.task) parts.push(`task=${tr.task}`);
+    if (tr.targetId !== undefined && tr.targetId !== null) parts.push(`tgt=#${tr.targetId}`);
+    if (tr.note) parts.push(tr.note);
+    return parts.length > 0 ? ` [${parts.join(' ')}]` : '';
+  };
 
   const events: TimelineEvent[] = [];
 
@@ -1277,7 +1331,7 @@ export function extractReplayTimeline(
           t: tEv,
           tick: curTickForEvents,
           kind: 'heal_pack_expired',
-          summary: `HEAL EXPIRED ${pl ? catLabel(pl) : `#${ev.player.id}`} let Healing Pack expire unused`,
+          summary: `HEAL EXPIRED ${pl ? catLabel(pl) : `#${ev.player.id}`} let Healing Pack expire unused${fmtTrace(ev.player.id)}`,
           data: { playerId: ev.player.id },
         });
         break;
@@ -1288,6 +1342,27 @@ export function extractReplayTimeline(
   for (let tick = 0; tick < replay.frames.length; tick++) {
     curTickForEvents = tick + 1;
     reviveHitInterruptedThisTick.clear();
+    while (traceCursor < debugTraces.length && debugTraces[traceCursor].tick <= curTickForEvents) {
+      const tr = debugTraces[traceCursor++];
+      const isEmpty = !tr.task && tr.targetId === undefined && !tr.note;
+      activeTrace[tr.playerId] = isEmpty
+        ? null
+        : {
+            ...(tr.task ? { task: tr.task } : {}),
+            ...(tr.targetId !== undefined ? { targetId: tr.targetId } : {}),
+            ...(tr.note ? { note: tr.note } : {}),
+          };
+      if (includeTraces && !isEmpty) {
+        const tp = engine.players[tr.playerId];
+        events.push({
+          t: round2(curTickForEvents * replay.dt),
+          tick: curTickForEvents,
+          kind: 'debug_trace',
+          summary: `TRACE ${tp ? catLabel(tp) : `#${tr.playerId}`}${fmtTrace(tr.playerId)}`,
+          data: { playerId: tr.playerId, ...activeTrace[tr.playerId] },
+        });
+      }
+    }
     const frames = replay.frames[tick].map((c) => decodeControlFrame(c));
     engine.step(replay.dt, frames);
     const t = round2((tick + 1) * replay.dt);
@@ -1315,7 +1390,7 @@ export function extractReplayTimeline(
           t,
           tick: tick + 1,
           kind: 'ko',
-          summary: `KO ${catLabel(p)} (${cause}) at (${Math.round(p.pos.x)},${Math.round(p.pos.y)},z=${Math.round(p.z)}) -> alive R:${rAlive} B:${bAlive}`,
+          summary: `KO ${catLabel(p)} (${cause}) at (${Math.round(p.pos.x)},${Math.round(p.pos.y)},z=${Math.round(p.z)}) -> alive R:${rAlive} B:${bAlive}${fmtTrace(p.id)}`,
           data: { playerId: p.id, team: p.team, breed: p.breed, cause, redAlive: rAlive, blueAlive: bAlive },
         });
       }
@@ -1394,7 +1469,7 @@ export function extractReplayTimeline(
           t,
           tick: tick + 1,
           kind: 'revive_interrupt',
-          summary: `${verb} ${names(prevLickers)} on ${catLabel(p)} (progress ${Math.round(prog * 100)}%)`,
+          summary: `${verb} ${names(prevLickers)} on ${catLabel(p)} (progress ${Math.round(prog * 100)}%)${prevLickers[0] !== undefined ? fmtTrace(prevLickers[0]) : ''}`,
           data: {
             reviverId: prevLickers[0],
             reviverIds: prevLickers,
@@ -1709,12 +1784,29 @@ export function inspectReplayWindow(
 
   const engine = createReplayEngine(replay);
   const samples: InspectFrameSample[] = [];
+  const debugTraces: readonly ReplayDebugTraceEntry[] = replay.debugTraces ?? [];
+  let traceCursor = 0;
+  const activeTrace: ({ task?: string; targetId?: PlayerId | null; note?: string } | null)[] = Array.from(
+    { length: 6 },
+    () => null
+  );
 
   for (let tick = 0; tick < toTick; tick++) {
     const frames = replay.frames[tick].map((c) => decodeControlFrame(c));
     engine.step(replay.dt, frames);
 
     const curTick = tick + 1;
+    while (traceCursor < debugTraces.length && debugTraces[traceCursor].tick <= curTick) {
+      const tr = debugTraces[traceCursor++];
+      const isEmpty = !tr.task && tr.targetId === undefined && !tr.note;
+      activeTrace[tr.playerId] = isEmpty
+        ? null
+        : {
+            ...(tr.task ? { task: tr.task } : {}),
+            ...(tr.targetId !== undefined ? { targetId: tr.targetId } : {}),
+            ...(tr.note ? { note: tr.note } : {}),
+          };
+    }
     if (explicitTicks) {
       if (!explicitTicks.has(curTick)) continue;
     } else {
@@ -1794,6 +1886,7 @@ export function inspectReplayWindow(
           aim: f.aimVector ? { x: round2(f.aimVector.x), y: round2(f.aimVector.y) } : null,
           buttons: formatInputButtons(f),
         },
+        ...(activeTrace[p.id] ? { trace: { ...activeTrace[p.id]! } } : {}),
       });
     }
 
@@ -1841,6 +1934,16 @@ export interface ProfileTeamAcc {
   shotsNormal: number;
   shotsPower: number;
   shotsMega: number;
+  springHitsNormal: number;
+  springHitsPower: number;
+  springHitsMega: number;
+  pillowThrownHits: number;
+  dishHits: number;
+  dashPunishInflicted: number;
+  dashPunishTaken: number;
+  highToLowMeleeHits: number;
+  lowToHighMeleeBlocked: number;
+  shieldBlocks: number;
   megaSpringPickups: number;
   normalSpringPickups: number;
   dashes: number;
@@ -1872,6 +1975,8 @@ export interface ProfileTeamAcc {
   revInt: number;
   revIntByHit: number;
   revIntByCancel: number;
+  revIntCancelEarly: number;
+  revIntCancelLate: number;
   meals: number;
   wellFedTicks: number;
   feederEatTicks: number;
@@ -1879,6 +1984,8 @@ export interface ProfileTeamAcc {
   canEatTicks: number;
   healPackTicks: number;
   healPackExpired: number;
+  healPackExpiredNeedy: number;
+  healPackExpiredFullTeam: number;
   spaceHeaterTicks: number;
   ults: number;
   ultCastsBySkill: Record<string, number>;
@@ -1906,6 +2013,8 @@ export interface ProfileTeamAcc {
   seesawLaunches: number;
   seesawLowSlams: number;
   seesawWaveHits: number;
+  seesawWaveStuns: number;
+  seesawShieldsGranted: number;
   ladderStarts: number;
   ladderCompletes: number;
   ladderDrops: number;
@@ -1915,6 +2024,8 @@ export interface ProfileTeamAcc {
   bathGames: number;
   bathAliveTicks: number;
   bathWetSum: number;
+  bathWet2PlusTicks: number;
+  bathWet3Ticks: number;
   bathRefillTicks: number;
   bathRefills: number;
   bathPowerShots: number;
@@ -1971,6 +2082,16 @@ function makeProfileAcc(): ProfileTeamAcc {
     shotsNormal: 0,
     shotsPower: 0,
     shotsMega: 0,
+    springHitsNormal: 0,
+    springHitsPower: 0,
+    springHitsMega: 0,
+    pillowThrownHits: 0,
+    dishHits: 0,
+    dashPunishInflicted: 0,
+    dashPunishTaken: 0,
+    highToLowMeleeHits: 0,
+    lowToHighMeleeBlocked: 0,
+    shieldBlocks: 0,
     megaSpringPickups: 0,
     normalSpringPickups: 0,
     dashes: 0,
@@ -1999,6 +2120,8 @@ function makeProfileAcc(): ProfileTeamAcc {
     revInt: 0,
     revIntByHit: 0,
     revIntByCancel: 0,
+    revIntCancelEarly: 0,
+    revIntCancelLate: 0,
     meals: 0,
     wellFedTicks: 0,
     feederEatTicks: 0,
@@ -2006,6 +2129,8 @@ function makeProfileAcc(): ProfileTeamAcc {
     canEatTicks: 0,
     healPackTicks: 0,
     healPackExpired: 0,
+    healPackExpiredNeedy: 0,
+    healPackExpiredFullTeam: 0,
     spaceHeaterTicks: 0,
     ults: 0,
     ultCastsBySkill: {},
@@ -2033,6 +2158,8 @@ function makeProfileAcc(): ProfileTeamAcc {
     seesawLaunches: 0,
     seesawLowSlams: 0,
     seesawWaveHits: 0,
+    seesawWaveStuns: 0,
+    seesawShieldsGranted: 0,
     ladderStarts: 0,
     ladderCompletes: 0,
     ladderDrops: 0,
@@ -2042,6 +2169,8 @@ function makeProfileAcc(): ProfileTeamAcc {
     bathGames: 0,
     bathAliveTicks: 0,
     bathWetSum: 0,
+    bathWet2PlusTicks: 0,
+    bathWet3Ticks: 0,
     bathRefillTicks: 0,
     bathRefills: 0,
     bathPowerShots: 0,
@@ -2101,6 +2230,16 @@ function mergeIntoProfileAcc(dst: ProfileTeamAcc, src: ProfileTeamAcc): void {
   dst.shotsNormal += src.shotsNormal;
   dst.shotsPower += src.shotsPower;
   dst.shotsMega += src.shotsMega;
+  dst.springHitsNormal += src.springHitsNormal ?? 0;
+  dst.springHitsPower += src.springHitsPower ?? 0;
+  dst.springHitsMega += src.springHitsMega ?? 0;
+  dst.pillowThrownHits += src.pillowThrownHits ?? 0;
+  dst.dishHits += src.dishHits ?? 0;
+  dst.dashPunishInflicted += src.dashPunishInflicted ?? 0;
+  dst.dashPunishTaken += src.dashPunishTaken ?? 0;
+  dst.highToLowMeleeHits += src.highToLowMeleeHits ?? 0;
+  dst.lowToHighMeleeBlocked += src.lowToHighMeleeBlocked ?? 0;
+  dst.shieldBlocks += src.shieldBlocks ?? 0;
   dst.megaSpringPickups += src.megaSpringPickups;
   dst.normalSpringPickups += src.normalSpringPickups;
   dst.dashes += src.dashes;
@@ -2141,6 +2280,8 @@ function mergeIntoProfileAcc(dst: ProfileTeamAcc, src: ProfileTeamAcc): void {
   dst.revInt += src.revInt;
   dst.revIntByHit += src.revIntByHit;
   dst.revIntByCancel += src.revIntByCancel;
+  dst.revIntCancelEarly += src.revIntCancelEarly ?? 0;
+  dst.revIntCancelLate += src.revIntCancelLate ?? 0;
   dst.meals += src.meals;
   dst.wellFedTicks += src.wellFedTicks;
   dst.feederEatTicks += src.feederEatTicks;
@@ -2148,6 +2289,8 @@ function mergeIntoProfileAcc(dst: ProfileTeamAcc, src: ProfileTeamAcc): void {
   dst.canEatTicks += src.canEatTicks;
   dst.healPackTicks += src.healPackTicks;
   dst.healPackExpired += src.healPackExpired;
+  dst.healPackExpiredNeedy += src.healPackExpiredNeedy ?? 0;
+  dst.healPackExpiredFullTeam += src.healPackExpiredFullTeam ?? 0;
   dst.spaceHeaterTicks += src.spaceHeaterTicks;
   dst.ults += src.ults;
   addRecordNumbers(dst.ultCastsBySkill, src.ultCastsBySkill);
@@ -2183,6 +2326,8 @@ function mergeIntoProfileAcc(dst: ProfileTeamAcc, src: ProfileTeamAcc): void {
   dst.seesawLaunches += src.seesawLaunches;
   dst.seesawLowSlams += src.seesawLowSlams;
   dst.seesawWaveHits += src.seesawWaveHits;
+  dst.seesawWaveStuns += src.seesawWaveStuns ?? 0;
+  dst.seesawShieldsGranted += src.seesawShieldsGranted ?? 0;
   dst.ladderStarts += src.ladderStarts;
   dst.ladderCompletes += src.ladderCompletes;
   dst.ladderDrops += src.ladderDrops;
@@ -2192,6 +2337,8 @@ function mergeIntoProfileAcc(dst: ProfileTeamAcc, src: ProfileTeamAcc): void {
   dst.bathGames += src.bathGames;
   dst.bathAliveTicks += src.bathAliveTicks;
   dst.bathWetSum += src.bathWetSum;
+  dst.bathWet2PlusTicks += src.bathWet2PlusTicks ?? 0;
+  dst.bathWet3Ticks += src.bathWet3Ticks ?? 0;
   dst.bathRefillTicks += src.bathRefillTicks;
   dst.bathRefills += src.bathRefills;
   dst.bathPowerShots += src.bathPowerShots;
@@ -2253,6 +2400,15 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
   const reachedCanopy = new Set<string>();
   const liveHp = engine.players.map((p) => p.hp);
   const reviveHitInterruptedThisTick = new Set<PlayerId>();
+  const dashedThisTick = Array.from({ length: 6 }, () => false);
+  const prevDashRem = engine.players.map((p) => p.dashTimer);
+  const hadNeedyHealWindow = Array.from({ length: 6 }, () => false);
+  const prevHealRem = engine.players.map((p) => p.healPackRemaining);
+  let pendingWaterHitPowerShot: boolean | null = null;
+  let inMegaBlastThisTick = false;
+  let prevAliveMegaDarts = new Map<number, { pos: { x: number; y: number } }>();
+  let activeSeesawSlamTeam: TeamId | null = null;
+  let inSeesawShieldWindow = false;
 
   hookEngineEvents(engine, (ev) => {
     switch (ev.type) {
@@ -2260,15 +2416,61 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
         reviveHitInterruptedThisTick.add(ev.reviver.id);
         break;
       }
+      case 'dash': {
+        if (ev.player.id >= 0 && ev.player.id < 6) dashedThisTick[ev.player.id] = true;
+        break;
+      }
+      case 'water-jet-burst': {
+        if (ev.hitCat) pendingWaterHitPowerShot = ev.powerShot;
+        break;
+      }
+      case 'mega-blast': {
+        inMegaBlastThisTick = true;
+        break;
+      }
+      case 'shield-block': {
+        accForTeam(teamIds[(ev.target.team ?? 0) as TeamId]).shieldBlocks++;
+        break;
+      }
       case 'melee-swing': {
         if (ev.cloneId !== undefined) break;
-        const a = accForTeam(teamIds[(ev.attacker.team ?? 0) as TeamId]);
+        const attTid = (ev.attacker.team ?? 0) as TeamId;
+        const a = accForTeam(teamIds[attTid]);
         a.meleeSwingsByKind[ev.kind] = (a.meleeSwingsByKind[ev.kind] ?? 0) + 1;
+        // Detect swings horizontally in range & arc against a higher enemy blocked by 34px upward height protection
+        const halfArc = ev.arcRad * 0.5;
+        let blockedByHeight = false;
+        for (const opp of engine.players) {
+          if (opp.hp <= 0 || opp.team === attTid) continue;
+          const zDiff = opp.z - ev.attacker.z;
+          if (zDiff <= MELEE_MAX_UPWARD_VERTICAL_DIFF || zDiff > MELEE_MAX_VERTICAL_DIFF) continue;
+          const dx = opp.pos.x - ev.attacker.pos.x;
+          const dy = opp.pos.y - ev.attacker.pos.y;
+          const d = Math.hypot(dx, dy);
+          if (d - opp.radius > ev.range) continue;
+          const ang = Math.atan2(dy, dx);
+          let diff = ang - ev.attacker.facingAngle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          const slack = d > 1 ? Math.asin(Math.min(1, opp.radius / d)) : Math.PI;
+          if (Math.abs(diff) <= halfArc + slack) {
+            blockedByHeight = true;
+            break;
+          }
+        }
+        if (blockedByHeight) a.lowToHighMeleeBlocked++;
         break;
       }
       case 'melee-impact': {
         const id = teamOf(ev.attackerId);
-        if (id) accForTeam(id).meleeHits++;
+        if (id) {
+          const a = accForTeam(id);
+          a.meleeHits++;
+          const att = engine.players[ev.attackerId];
+          if (att && att.z - ev.targetZ >= 25) {
+            a.highToLowMeleeHits++;
+          }
+        }
         break;
       }
       case 'dart-throw': {
@@ -2314,6 +2516,52 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
           aa.hitsLandedByCause[ev.cause] = (aa.hitsLandedByCause[ev.cause] ?? 0) + 1;
           if (dealtHp > 0) {
             aa.damageLandedByCause[ev.cause] = (aa.damageLandedByCause[ev.cause] ?? 0) + dealtHp;
+          }
+          if (ev.cause === 'spring') {
+            // Classify normal vs powerShot vs megaShot spring hit
+            if (pendingWaterHitPowerShot !== null) {
+              if (pendingWaterHitPowerShot) aa.springHitsPower++;
+              else aa.springHitsNormal++;
+              pendingWaterHitPowerShot = null;
+            } else {
+              let isMegaDirect = inMegaBlastThisTick;
+              if (!isMegaDirect && prevAliveMegaDarts.size > 0) {
+                for (const d of engine.darts) {
+                  if (d.megaShot && !d.alive && prevAliveMegaDarts.has(d.id)) {
+                    const prevM = prevAliveMegaDarts.get(d.id)!;
+                    if (Math.hypot(prevM.pos.x - ev.target.pos.x, prevM.pos.y - ev.target.pos.y) < 160) {
+                      isMegaDirect = true;
+                      break;
+                    }
+                  }
+                }
+              }
+              if (isMegaDirect) aa.springHitsMega++;
+              else aa.springHitsNormal++;
+            }
+            // Detect 1.5x Anti-Dash Spring Punish (victim was dashing when hit, dashTimer got interrupted to 0)
+            const tidIdx = ev.target.id;
+            const wasDashing =
+              tidIdx >= 0 &&
+              tidIdx < 6 &&
+              (dashedThisTick[tidIdx] || prevDashRem[tidIdx] > replay.dt + 1e-6);
+            if (wasDashing && vp && vp.dashTimer <= 0) {
+              aa.dashPunishInflicted++;
+              va.dashPunishTaken++;
+              dashedThisTick[tidIdx] = false;
+              prevDashRem[tidIdx] = 0;
+            }
+          } else {
+            // Non-spring hit clears dash state via knockback
+            if (ev.target.id >= 0 && ev.target.id < 6) {
+              dashedThisTick[ev.target.id] = false;
+              prevDashRem[ev.target.id] = 0;
+            }
+            if (ev.cause === 'pillow' && !ev.hasContact) {
+              aa.pillowThrownHits++;
+            } else if (ev.cause === 'dish') {
+              aa.dishHits++;
+            }
           }
         }
         break;
@@ -2378,15 +2626,30 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
         break;
       }
       case 'seesaw-slam': {
-        const a = accForTeam(teamIds[(ev.slammer.team ?? 0) as TeamId]);
+        const sTid = (ev.slammer.team ?? 0) as TeamId;
+        activeSeesawSlamTeam = sTid;
+        const a = accForTeam(teamIds[sTid]);
         if (ev.highPower) a.seesawLaunches++;
         else a.seesawLowSlams++;
         break;
       }
+      case 'seesaw-slam-hit': {
+        if (activeSeesawSlamTeam !== null) {
+          accForTeam(teamIds[activeSeesawSlamTeam]).seesawWaveStuns++;
+        }
+        break;
+      }
       case 'seesaw-slam-wave': {
+        inSeesawShieldWindow = true;
         if (ev.hit) {
           const id = teamOf(ev.ownerId);
           if (id) accForTeam(id).seesawWaveHits++;
+        }
+        break;
+      }
+      case 'tome-pickup': {
+        if (inSeesawShieldWindow && ev.buff === 'nine-lives') {
+          accForTeam(teamIds[(ev.player.team ?? 0) as TeamId]).seesawShieldsGranted++;
         }
         break;
       }
@@ -2413,7 +2676,15 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
         break;
       }
       case 'heal-pack-expired': {
-        accForTeam(teamIds[(ev.player.team ?? 0) as TeamId]).healPackExpired++;
+        const pid = ev.player.id;
+        const a = accForTeam(teamIds[(ev.player.team ?? 0) as TeamId]);
+        a.healPackExpired++;
+        if (pid >= 0 && pid < 6 && hadNeedyHealWindow[pid]) {
+          a.healPackExpiredNeedy++;
+        } else {
+          a.healPackExpiredFullTeam++;
+        }
+        if (pid >= 0 && pid < 6) hadNeedyHealWindow[pid] = false;
         break;
       }
       case 'laser-hooked': {
@@ -2464,14 +2735,27 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
   const prevEnvAccum = engine.players.map((p) => p.boundaryDamageTotal);
   const prevPeeAccum = engine.players.map((p) => p.peeDamageTotal);
   let prevRevivers = reviversOf(engine);
+  const prevRevProgress = engine.players.map((p) => p.reviveProgress);
   const prevRevDone = engine.players.map((p) => p.reviveCompleteCount);
   const mealStart = engine.players.map((p): number | null => (p.isEating ? p.energy : null));
   let firstBloodRecorded = false;
 
   for (let tick = 0; tick < replay.frames.length; tick++) {
     reviveHitInterruptedThisTick.clear();
+    dashedThisTick.fill(false);
+    pendingWaterHitPowerShot = null;
+    inMegaBlastThisTick = false;
+    activeSeesawSlamTeam = null;
+    inSeesawShieldWindow = false;
+    prevAliveMegaDarts = new Map();
+    for (const d of engine.darts) {
+      if (d.alive && d.megaShot) {
+        prevAliveMegaDarts.set(d.id, { pos: { x: d.pos.x, y: d.pos.y } });
+      }
+    }
     for (let i = 0; i < engine.players.length; i++) {
       liveHp[i] = Math.max(0, engine.players[i].hp);
+      prevDashRem[i] = engine.players[i].dashTimer;
     }
     const frames = replay.frames[tick].map((c) => decodeControlFrame(c));
     engine.step(replay.dt, frames);
@@ -2603,7 +2887,12 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
           return Boolean(lp && (lp.hp <= 0 || lp.hurtFlashTimer > 0.04 || lp.hitstunTimer > 0));
         });
         if (byHit) acc.revIntByHit++;
-        else acc.revIntByCancel++;
+        else {
+          acc.revIntByCancel++;
+          const prog = Math.max(p.reviveProgress, prevRevProgress[i] ?? 0);
+          if (prog < 0.15) acc.revIntCancelEarly++;
+          else if (prog >= 0.5) acc.revIntCancelLate++;
+        }
       }
 
       if (finishedMeal) acc.meals++;
@@ -2659,6 +2948,19 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
           }
         }
         if (p.isHealing) acc.healPackTicks++;
+        if (p.healPackRemaining > 0.01) {
+          if (prevHealRem[i] <= 0.01) hadNeedyHealWindow[i] = false;
+          if (!hadNeedyHealWindow[i]) {
+            const selfNeedy = p.hp < p.maxHp * 0.85;
+            const allyNeedy = engine.players.some(
+              (o) => o.id !== p.id && o.team === p.team && o.hp > 0 && o.hp < o.maxHp * 0.8
+            );
+            if (selfNeedy || allyNeedy) hadNeedyHealWindow[i] = true;
+          }
+        } else if (prevHealRem[i] > 0.01) {
+          hadNeedyHealWindow[i] = false;
+        }
+        prevHealRem[i] = p.healPackRemaining;
 
         const inMyHeater = engine.spaceHeaters.some((h) => {
           const own = engine.players[h.ownerId];
@@ -2680,6 +2982,8 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
         if (p.bath) {
           acc.bathAliveTicks++;
           acc.bathWetSum += p.bath.wet;
+          if (p.bath.wet >= 2) acc.bathWet2PlusTicks++;
+          if (p.bath.wet >= 3) acc.bathWet3Ticks++;
           if (p.bath.refill > 0) acc.bathRefillTicks++;
           if (p.bath.nearDryer) acc.bathDryerTicks++;
           if (p.z <= 1) {
@@ -2710,6 +3014,7 @@ export function extractSingleReplayProfileAcc(replay: ReplayFile): ReplayProfile
       prevMeleePhase[i] = p.meleePhase;
       prevDash[i] = p.dashTimer;
       prevJump[i] = p.jumpPhase;
+      prevRevProgress[i] = p.reviveProgress;
       prevRevDone[i] = p.reviveCompleteCount;
       prevZ[i] = p.z;
     }
@@ -2822,6 +3127,21 @@ export function mergeReplayProfileAccs(
           shotsNormalPerGame: round1(a.shotsNormal / g),
           shotsPowerPerGame: round2(a.shotsPower / g),
           shotsMegaPerGame: round2(a.shotsMega / g),
+          projectileMetrics: {
+            springHitRatePct: pct(a.springHitsNormal + a.springHitsPower + a.springHitsMega, totalShots),
+            normalSpringHitRatePct: pct(a.springHitsNormal, a.shotsNormal),
+            powerShotHitRatePct: pct(a.springHitsPower, a.shotsPower),
+            megaShotHitRatePct: pct(a.springHitsMega, a.shotsMega),
+            pillowThrowHitRatePct: pct(a.pillowThrownHits, a.itemThrows.pillow),
+            dishHitRatePct: pct(a.dishHits, a.itemThrows.plate + a.itemThrows.bowl),
+          },
+          patchMetrics: {
+            dashPunishInflictedPerGame: round2(a.dashPunishInflicted / g),
+            dashPunishTakenPerGame: round2(a.dashPunishTaken / g),
+            highToLowMeleeHitsPerGame: round2(a.highToLowMeleeHits / g),
+            lowToHighMeleeBlockedPerGame: round2(a.lowToHighMeleeBlocked / g),
+            shieldBlocksPerGame: round2(a.shieldBlocks / g),
+          },
           megaSpringPickupsPerGame: round2(a.megaSpringPickups / g),
           normalSpringPickupsPerGame: round2(a.normalSpringPickups / g),
           avgDashesPerGame: round1(a.dashes / g),
@@ -2851,6 +3171,8 @@ export function mergeReplayProfileAccs(
           revivesInterrupted: a.revInt,
           revivesInterruptedByHit: a.revIntByHit,
           revivesCancelledByMove: a.revIntByCancel,
+          revivesCancelledEarly: a.revIntCancelEarly,
+          revivesCancelledLate: a.revIntCancelLate,
           reviveSuccessPct: pct(a.revDone, a.revAttempt),
           mealsPerGame: round2(a.meals / g),
           wellFedPct: pct(a.wellFedTicks, a.aliveTicks),
@@ -2859,6 +3181,8 @@ export function mergeReplayProfileAccs(
           canEatSecPerGame: round2(a.canEatTicks / 60 / g),
           healPackSecPerGame: round2(a.healPackTicks / 60 / g),
           healPackExpiredTotal: a.healPackExpired,
+          healPackExpiredNeedy: a.healPackExpiredNeedy,
+          healPackExpiredFullTeam: a.healPackExpiredFullTeam,
           spaceHeaterSecPerGame: round2(a.spaceHeaterTicks / 60 / g),
           avgSkillCastsPerGame: round2(a.ults / g),
           ultCastsBySkill: a.ultCastsBySkill,
@@ -2903,6 +3227,8 @@ export function mergeReplayProfileAccs(
           bathroom: {
             games: a.bathGames,
             avgWetness: a.bathAliveTicks > 0 ? round2(a.bathWetSum / a.bathAliveTicks) : 0,
+            wet2PlusTimePct: pct(a.bathWet2PlusTicks, a.bathAliveTicks),
+            wet3TimePct: pct(a.bathWet3Ticks, a.bathAliveTicks),
             refillTimePct: pct(a.bathRefillTicks, a.bathAliveTicks),
             refillsPerGame: a.bathGames > 0 ? round2(a.bathRefills / bg) : 0,
             powerShotsPerGame: a.bathGames > 0 ? round2(a.bathPowerShots / bg) : 0,
@@ -2930,6 +3256,8 @@ export function mergeReplayProfileAccs(
             seesawLaunchesPerGame: a.treehouseGames > 0 ? round2(a.seesawLaunches / tg) : 0,
             seesawLowSlamsPerGame: a.treehouseGames > 0 ? round2(a.seesawLowSlams / tg) : 0,
             seesawWaveHitsPerGame: a.treehouseGames > 0 ? round2(a.seesawWaveHits / tg) : 0,
+            seesawWaveStunsPerGame: a.treehouseGames > 0 ? round2(a.seesawWaveStuns / tg) : 0,
+            seesawShieldsGrantedPerGame: a.treehouseGames > 0 ? round2(a.seesawShieldsGranted / tg) : 0,
             ladderStartsPerGame: a.treehouseGames > 0 ? round2(a.ladderStarts / tg) : 0,
             ladderCompletesPerGame: a.treehouseGames > 0 ? round2(a.ladderCompletes / tg) : 0,
             ladderDropsPerGame: a.treehouseGames > 0 ? round2(a.ladderDrops / tg) : 0,

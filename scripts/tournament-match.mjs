@@ -35,6 +35,7 @@ const BOOLEAN_FLAGS = new Set([
   'save-replays',
   'no-replay',
   'verify-replay',
+  'trace',
 ]);
 
 const ALLOWED_FLAGS = new Set([
@@ -49,6 +50,7 @@ const ALLOWED_FLAGS = new Set([
   'max',
   'out',
   'workers',
+  'fixed-drafts',
 ]);
 
 function printHelp() {
@@ -65,6 +67,7 @@ Options:
   --b <entryId>        Entry B ID (Blue in non-swapped games, first-pick in sub-series 2)
   --series [n]         Run n Plan-A paired series (each = 2 drafts x all maps x Red/Blue swap = 24 games)
   --single-draft       With --series: run 1 draft (12 games) instead of paired A-first + B-first (24 games)
+  --fixed-drafts [spec] Skip Ban/BP using fixed lineups ("default", JSON file, or "a1,a2,a3:b1,b2,b3;...")
   --map <id|random>    Single-map mode map ID (living-room | bedroom | kitchen | bathroom | snow-backyard | treehouse | random)
   --maps <a,b,c>       Comma-separated map pool (default: all 6 tournament maps)
   --rounds <n>         Number of single-map games (or mirrored pairs with --mirror). Default: 1
@@ -75,6 +78,7 @@ Options:
   --workers <n|auto>   Parallel worker threads for --series mode (default: 1; use "auto" for multi-core)
   --save-replay(s)     Save replay JSON(s) (auto-enabled when --out is set unless --no-replay is passed)
   --no-replay          Disable saving replay JSON files
+  --trace              Record sparse AI frame.debug annotations into saved replays
   --verify-replay      Re-run recorded replay(s) from scratch and verify bit-for-bit determinism
   --list               List all discovered entries and exit
   --help, -h           Show this help message and exit`);
@@ -126,6 +130,8 @@ const ROUNDS = Math.max(1, Number(args.rounds ?? 1));
 const MIRROR = Boolean(args.mirror);
 const MAX_SEC_ARG = args.max !== undefined ? Number(args.max) : undefined;
 const VERIFY_REPLAY = Boolean(args['verify-replay']);
+const RECORD_TRACE = Boolean(args.trace);
+const FIXED_DRAFTS_ARG = args['fixed-drafts'];
 const OUT_DIR = typeof args.out === 'string' && args.out.trim() ? path.resolve(args.out) : null;
 const SAVE_REPLAY = args['no-replay']
   ? false
@@ -151,6 +157,46 @@ try {
 
   const factoryA = await loadTeamAgentFactory(server, ENTRY_A);
   const factoryB = await loadTeamAgentFactory(server, ENTRY_B);
+
+  const parseFixedDrafts = (raw) => {
+    if (raw === undefined || raw === false) return null;
+    if (raw === true || String(raw).trim().toLowerCase() === 'default') {
+      return tournament.PRESET_FIXED_DRAFTS.map((p) =>
+        tournament.buildFixedDraftRecord(p.teamA, p.teamB, 0, `Preset fixed draft: ${p.id}`)
+      );
+    }
+    const str = String(raw).trim();
+    const maybeFile = path.resolve(str);
+    if (fs.existsSync(maybeFile) && fs.statSync(maybeFile).isFile()) {
+      const parsed = JSON.parse(fs.readFileSync(maybeFile, 'utf8'));
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      return list.map((item, i) =>
+        tournament.buildFixedDraftRecord(
+          item.teamA ?? item.redBreeds,
+          item.teamB ?? item.blueBreeds,
+          0,
+          `Fixed draft file #${i + 1}`
+        )
+      );
+    }
+    return str
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((pair, i) => {
+        const sides = pair.split(':');
+        if (sides.length !== 2) {
+          throw new Error(`Invalid --fixed-drafts pair "${pair}". Expected "a1,a2,a3:b1,b2,b3".`);
+        }
+        return tournament.buildFixedDraftRecord(
+          sides[0].split(',').map((s) => s.trim()).filter(Boolean),
+          sides[1].split(',').map((s) => s.trim()).filter(Boolean),
+          0,
+          `Custom fixed draft #${i + 1}`
+        );
+      });
+  };
+  const fixedDrafts = parseFixedDrafts(FIXED_DRAFTS_ARG);
 
   const bundleReplaysDir = OUT_DIR && SAVE_REPLAY ? path.join(OUT_DIR, 'replays') : null;
   if (OUT_DIR) fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -207,7 +253,9 @@ try {
           seed: (BASE_SEED + s * 104729) >>> 0,
           maxSeconds: MAX_SEC,
           singleDraft: SINGLE_DRAFT,
+          fixedDraft: fixedDrafts ? fixedDrafts[s % fixedDrafts.length] : null,
           saveReplays: SAVE_REPLAY,
+          recordDebugTraces: RECORD_TRACE,
           bundleReplaysDir,
           verifyReplay: VERIFY_REPLAY,
         });
@@ -221,6 +269,7 @@ try {
       seriesResults = [];
       for (let s = 0; s < SERIES_COUNT; s++) {
         const seriesSeed = (BASE_SEED + s * 104729) >>> 0;
+        const fixedDraft = fixedDrafts ? fixedDrafts[s % fixedDrafts.length] : undefined;
         const rawList = SINGLE_DRAFT
           ? [
               tournament.runTournamentSeries(factoryA, factoryB, {
@@ -228,7 +277,9 @@ try {
                 seed: seriesSeed,
                 maxSeconds: MAX_SEC,
                 swapSides: true,
+                fixedDraft,
                 recordReplay: SAVE_REPLAY || VERIFY_REPLAY,
+                recordDebugTraces: RECORD_TRACE,
               }),
             ]
           : tournament.runPairedTournamentSeries(factoryA, factoryB, {
@@ -236,7 +287,9 @@ try {
               seed: seriesSeed,
               maxSeconds: MAX_SEC,
               swapSides: true,
+              fixedDraft,
               recordReplay: SAVE_REPLAY || VERIFY_REPLAY,
+              recordDebugTraces: RECORD_TRACE,
             }).series;
 
         seriesResults.push(
@@ -360,12 +413,15 @@ try {
         const redAgent = (swapped ? factoryB : factoryA)();
         const blueAgent = (swapped ? factoryA : factoryB)();
 
+        const roundFixed = fixedDrafts ? fixedDrafts[r % fixedDrafts.length] : undefined;
         const { summary, replay } = tournament.runTournamentMatch(redAgent, blueAgent, {
           mapId: MAP,
           mapPool,
           seed: roundSeed,
           maxSeconds: MAX_SEC,
+          fixedDraft: roundFixed ? (swapped ? tournament.swapDraftTeams(roundFixed) : roundFixed) : undefined,
           recordReplay: SAVE_REPLAY || VERIFY_REPLAY,
+          recordDebugTraces: RECORD_TRACE,
         });
 
         totalGames++;

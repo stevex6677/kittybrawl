@@ -20,6 +20,7 @@ import {
   SNAKE_DRAFT_ORDER,
   TEAM_SLOTS,
   TOURNAMENT_DT,
+  type CatDebugTrace,
   type CatMatchStats,
   type CompactFrame,
   type DraftRecord,
@@ -29,6 +30,7 @@ import {
   type MatchOptions,
   type MatchSummary,
   type PairedSeriesResult,
+  type ReplayDebugTraceEntry,
   type ReplayFile,
   type SeriesGameEntry,
   type SeriesOptions,
@@ -85,6 +87,81 @@ export function swapDraftTeams(draft: DraftRecord): DraftRecord {
     steps: draft.steps.map((s) => ({ ...s, team: s.team === 0 ? 1 : 0 })),
     teamBreeds: [[...draft.teamBreeds[1]], [...draft.teamBreeds[0]]],
   };
+}
+
+/**
+ * Builds a valid synthetic DraftRecord from explicit 3v3 breed lineups (used by `--fixed-drafts`
+ * and micro-drills to evaluate pure in-game micro/map execution without BP variance).
+ */
+export function buildFixedDraftRecord(
+  team0Breeds: readonly CatBreed[],
+  team1Breeds: readonly CatBreed[],
+  firstPickTeam: TeamId = 0,
+  reasonLabel = 'Fixed draft (--fixed-drafts)'
+): DraftRecord {
+  if (team0Breeds.length !== 3 || team1Breeds.length !== 3) {
+    throw new Error(`Fixed draft requires exactly 3 breeds per team (got ${team0Breeds.length} vs ${team1Breeds.length}).`);
+  }
+  const allPicked = [...team0Breeds, ...team1Breeds];
+  for (const b of allPicked) {
+    if (!ALL_BREEDS.includes(b)) {
+      throw new Error(`Unknown breed "${String(b)}" in fixed draft. Valid: ${ALL_BREEDS.join(', ')}`);
+    }
+  }
+  const uniq = new Set(allPicked);
+  if (uniq.size !== 6) {
+    throw new Error(`Fixed draft requires 6 unique breeds across both teams (got [${allPicked.join(', ')}]).`);
+  }
+  const remaining = ALL_BREEDS.filter((b) => !uniq.has(b));
+  const bannedBreeds = remaining.slice(0, DEFAULT_BAN_COUNT);
+  const secondPickTeam: TeamId = firstPickTeam === 0 ? 1 : 0;
+  const pickOrder: TeamId[] = SNAKE_DRAFT_ORDER.map((idx) => (idx === 0 ? firstPickTeam : secondPickTeam));
+  const cursors: [number, number] = [0, 0];
+  const teamPools: [readonly CatBreed[], readonly CatBreed[]] = [team0Breeds, team1Breeds];
+  const steps: DraftStepRecord[] = pickOrder.map((team, step) => {
+    const breed = teamPools[team][cursors[team]++];
+    return {
+      step,
+      team,
+      breed,
+      reason: reasonLabel,
+      valid: true,
+      elapsedMs: 0,
+    };
+  });
+  return {
+    banCount: bannedBreeds.length,
+    bannedBreeds,
+    firstPickTeam,
+    pickOrder,
+    steps,
+    teamBreeds: [[...team0Breeds], [...team1Breeds]],
+  };
+}
+
+function sanitizeDebugTrace(
+  raw: CatDebugTrace | string | undefined
+): { task?: string; targetId?: number | null; note?: string } | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === 'string') {
+    const t = raw.trim().slice(0, 96);
+    return t ? { task: t } : null;
+  }
+  if (typeof raw !== 'object') return null;
+  const task = typeof raw.task === 'string' ? raw.task.trim().slice(0, 48) : undefined;
+  const targetId =
+    raw.targetId === null
+      ? null
+      : typeof raw.targetId === 'number' && Number.isInteger(raw.targetId) && raw.targetId >= 0 && raw.targetId < 256
+        ? raw.targetId
+        : undefined;
+  const note = typeof raw.note === 'string' ? raw.note.trim().slice(0, 96) : undefined;
+  if (!task && targetId === undefined && !note) return null;
+  const out: { task?: string; targetId?: number | null; note?: string } = {};
+  if (task) out.task = task;
+  if (targetId !== undefined) out.targetId = targetId;
+  if (note) out.note = note;
+  return out;
 }
 
 /**
@@ -235,6 +312,7 @@ export function runTournamentMatch(
   const maxSeconds = options.maxSeconds ?? DEFAULT_MAX_MATCH_SECONDS;
   const banCount = Math.max(0, Math.min(4, options.banCount ?? DEFAULT_BAN_COUNT));
   const recordReplay = options.recordReplay ?? true;
+  const recordDebugTraces = Boolean(options.recordDebugTraces && recordReplay);
   const maxConsecutiveFaults = options.maxConsecutiveFaults ?? 60;
   const tickTimeLimitMs = options.tickTimeLimitMs ?? 50;
 
@@ -343,6 +421,8 @@ export function runTournamentMatch(
   const consecutiveFaults: [number, number] = [0, 0];
 
   const recordedFrames: CompactFrame[][] = [];
+  const recordedDebugTraces: ReplayDebugTraceEntry[] = [];
+  const lastTraceKey = Array.from({ length: 6 }, () => '');
   const maxTicks = Math.ceil(maxSeconds / TOURNAMENT_DT);
   let ticks = 0;
   let forfeitedTeam: TeamId | null = null;
@@ -374,7 +454,20 @@ export function runTournamentMatch(
           );
           const out = agent.decide(obs, TOURNAMENT_DT);
           for (const slot of TEAM_SLOTS[team]) {
-            rawFrames[slot] = sanitizeControlFrame(out?.[slot]);
+            const rawSlotFrame = out?.[slot];
+            rawFrames[slot] = sanitizeControlFrame(rawSlotFrame);
+            if (recordDebugTraces) {
+              const tr = sanitizeDebugTrace(rawSlotFrame?.debug);
+              const key = tr ? `${tr.task ?? ''}|${tr.targetId ?? ''}|${tr.note ?? ''}` : '';
+              if (key !== lastTraceKey[slot]) {
+                lastTraceKey[slot] = key;
+                recordedDebugTraces.push(
+                  tr
+                    ? { tick: ticks + 1, playerId: slot, ...tr }
+                    : { tick: ticks + 1, playerId: slot, task: '' }
+                );
+              }
+            }
           }
         }
       } catch (err) {
@@ -632,6 +725,7 @@ export function runTournamentMatch(
         draft: draftRecord,
         summary,
         frames: recordedFrames,
+        ...(recordedDebugTraces.length > 0 ? { debugTraces: recordedDebugTraces } : {}),
       }
     : null;
 
@@ -662,16 +756,24 @@ export function runTournamentSeries(
         ? 0
         : 1;
 
-  const draftAgentA = entryAFactory();
-  const draftAgentB = entryBFactory();
-  const { draft, violations: draftViolations } = runTournamentDraft(draftAgentA, draftAgentB, {
-    mapId: mapPool.length === 1 ? mapPool[0] : 'series',
-    mapPool,
-    arenaSize,
-    seed,
-    banCount: options.banCount,
-    firstPickTeam: firstPickEntry,
-  });
+  let draft: DraftRecord;
+  let draftViolations: string[] = [];
+  if (options.fixedDraft) {
+    draft = structuredClone(options.fixedDraft);
+  } else {
+    const draftAgentA = entryAFactory();
+    const draftAgentB = entryBFactory();
+    const drafted = runTournamentDraft(draftAgentA, draftAgentB, {
+      mapId: mapPool.length === 1 ? mapPool[0] : 'series',
+      mapPool,
+      arenaSize,
+      seed,
+      banCount: options.banCount,
+      firstPickTeam: firstPickEntry,
+    });
+    draft = drafted.draft;
+    draftViolations = drafted.violations;
+  }
 
   const swappedDraft = swapDraftTeams(draft);
   const games: SeriesGameEntry[] = [];
@@ -696,6 +798,7 @@ export function runTournamentSeries(
         maxSeconds: options.maxSeconds,
         fixedDraft: swapped ? swappedDraft : draft,
         recordReplay: options.recordReplay ?? false,
+        recordDebugTraces: options.recordDebugTraces ?? false,
         configOverrides: options.configOverrides,
         maxConsecutiveFaults: options.maxConsecutiveFaults,
         tickTimeLimitMs: options.tickTimeLimitMs,
@@ -752,11 +855,14 @@ export function runPairedTournamentSeries(
     ...options,
     seed: deriveSeed(seed, 'pair:0'),
     firstPickEntry: 0,
+    fixedDraft: options.fixedDraft,
   });
   const s1 = runTournamentSeries(entryAFactory, entryBFactory, {
     ...options,
     seed: deriveSeed(seed, 'pair:1'),
     firstPickEntry: 1,
+    // When fixedDraft is set, swap lineups between Entry A and Entry B in sub-series 2 for 100% comp symmetry!
+    fixedDraft: options.fixedDraft ? swapDraftTeams(options.fixedDraft) : undefined,
   });
 
   return {

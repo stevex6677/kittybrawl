@@ -43,6 +43,7 @@ const BOOLEAN_FLAGS = new Set([
   'raw',
   'compact',
   'matrix',
+  'traces',
 ]);
 
 const ALLOWED_FLAGS = new Set([
@@ -119,7 +120,7 @@ Command Options:
   games:    --sort game|duration|hp|damage|revives|ults  --desc  --limit <n>
   bp:       --when-banned <breed>  --vs-breed <breed>  --drafts  --matrix
   profile:  --by-map  --all  --limit <n|all> (default 60, stratified across maps)
-  timeline: --game <N>  --checkpoint <sec> (default 15, 0=disable)  --kinds <k1,k2>  --raw
+  timeline: --game <N>  --checkpoint <sec> (default 15, 0=disable)  --kinds <k1,k2>  --raw  --traces
   inspect:  --game <N>  --from <sec>  --to <sec>  --step <sec> (default 0.5)  --at <t1,t2,...>  --around <sec>  --window <sec>  --cats <0,2,4>
 
 Examples:
@@ -433,6 +434,14 @@ function printTeamProfile(t, mapContext = null) {
   console.log(
     `  Combat/g:       melee=${t.avgMeleeSwingsPerGame} (hits=${t.meleeHitsPerGame}, hitRate=${t.meleeHitRatePct}%, combatWhiffs=${t.meleeCombatWhiffsPerGame}) | shots=${t.avgShotsFiredPerGame} (norm=${t.shotsNormalPerGame}, pwr=${t.shotsPowerPerGame}, mega=${t.shotsMegaPerGame}) | dashes=${t.avgDashesPerGame}, jumps=${t.avgJumpsPerGame}`
   );
+  const pm = t.projectileMetrics;
+  const pt = t.patchMetrics;
+  console.log(
+    `  RangedHit:      spring=${pm.springHitRatePct}% (norm=${pm.normalSpringHitRatePct}%, pwr=${pm.powerShotHitRatePct}%, mega=${pm.megaShotHitRatePct}%) | pillowThrow=${pm.pillowThrowHitRatePct}% | dish=${pm.dishHitRatePct}%`
+  );
+  console.log(
+    `  PatchMech/g:    antiDash1.5x=+${pt.dashPunishInflictedPerGame}/-${pt.dashPunishTakenPerGame} | hiToLoMelee=${pt.highToLowMeleeHitsPerGame} | loToHiBlocked=${pt.lowToHighMeleeBlockedPerGame} | shieldBlocks=${pt.shieldBlocksPerGame}`
+  );
   console.log(
     `  Hits/g:         landed=[${formatCauseTop(t.hitsLandedByCausePerGame, 6)}] | taken=[${formatCauseTop(t.hitsTakenByCausePerGame, 6)}]`
   );
@@ -440,7 +449,7 @@ function printTeamProfile(t, mapContext = null) {
     `  Economy/Cohes:  avgEnergy=${t.avgEnergyPct}% | lowEnergy(<70%)=${t.lowEnergyTimePct}% | wellFed=${t.wellFedPct}% | zoomies=${t.zoomiesTimePct}% | shield=${t.shieldTimePct}% | spread=${t.avgTeamSpreadPx}px | iso1v2=${t.isolated1v2RatePct}%`
   );
   console.log(
-    `  Support/Revive: rev=${t.revivesCompleted}/${t.revivesAttempted} (${t.reviveSuccessPct}%, hit=${t.revivesInterruptedByHit}/move=${t.revivesCancelledByMove}) | meals=${t.mealsPerGame}/g (feeder=${t.feederEatSecPerGame}s, treat=${t.treatEatSecPerGame}s, can=${t.canEatSecPerGame}s) | healPack=${t.healPackSecPerGame}s (expired=${t.healPackExpiredTotal}) | heater=${t.spaceHeaterSecPerGame}s`
+    `  Support/Revive: rev=${t.revivesCompleted}/${t.revivesAttempted} (${t.reviveSuccessPct}%, hit=${t.revivesInterruptedByHit}/move=${t.revivesCancelledByMove} [early<15%=${t.revivesCancelledEarly}, late>=50%=${t.revivesCancelledLate}]) | meals=${t.mealsPerGame}/g (feeder=${t.feederEatSecPerGame}s, treat=${t.treatEatSecPerGame}s, can=${t.canEatSecPerGame}s) | healPack=${t.healPackSecPerGame}s (expired=${t.healPackExpiredTotal} [needy=${t.healPackExpiredNeedy}, full=${t.healPackExpiredFullTeam}]) | heater=${t.spaceHeaterSecPerGame}s`
   );
   console.log(
     `  Items/Props/g:  boxes=${t.boxesBrokenPerGame} (highPerch=${t.highPerchBoxesBrokenPerGame}, shower=${t.showerBoxesBrokenPerGame}) | props=${t.propsBrokenPerGame} (stuns=${t.propStunHitsInflictedPerGame}) | items: pan=${t.itemPickupsPerGame.pan}, plate=${t.itemPickupsPerGame.plate}(rack=${t.rackPlatePickupsPerGame}), bowl=${t.itemPickupsPerGame.bowl}, pillow=${t.itemPickupsPerGame.pillow}(wallSplat=${t.pillowWallSplatsInflictedPerGame}/${t.pillowWallSplatsTakenPerGame}), can=${t.itemPickupsPerGame.can}(open=${t.cansOpenedPerGame})`
@@ -452,7 +461,7 @@ function printTeamProfile(t, mapContext = null) {
   if ((!mapContext || mapContext === 'bathroom') && t.bathroom.games > 0) {
     const b = t.bathroom;
     console.log(
-      `  Bathroom (${b.games}g):  avgWet=${b.avgWetness}, refill=${b.refillTimePct}% (${b.refillsPerGame}/g), powerShots=${b.powerShotsPerGame}/g, dryer=${b.dryerTimePct}% (${b.fluffsPerGame} fluff/g), mat/slip=${b.matTimePct}%/${b.slipperyTimePct}%, shower=${b.showerTimePct}%`
+      `  Bathroom (${b.games}g):  avgWet=${b.avgWetness} (wet2+=${b.wet2PlusTimePct}%, wet3=${b.wet3TimePct}%), refill=${b.refillTimePct}% (${b.refillsPerGame}/g), powerShots=${b.powerShotsPerGame}/g, dryer=${b.dryerTimePct}% (${b.fluffsPerGame} fluff/g), mat/slip=${b.matTimePct}%/${b.slipperyTimePct}%, shower=${b.showerTimePct}%`
     );
   }
   if ((!mapContext || mapContext === 'snow-backyard') && t.snowBackyard.games > 0) {
@@ -464,7 +473,7 @@ function printTeamProfile(t, mapContext = null) {
   if ((!mapContext || mapContext === 'treehouse') && t.treehouse.games > 0) {
     const th = t.treehouse;
     console.log(
-      `  Treehouse(${th.games}g):  canopyReach=${th.canopyReachPct}% (${th.canopyTimePct}%t), seesaw=${th.seesawLaunchesPerGame}/g (low=${th.seesawLowSlamsPerGame}, waveHit=${th.seesawWaveHitsPerGame}), ladder=${th.ladderStartsPerGame}/${th.ladderCompletesPerGame}/${th.ladderDropsPerGame} (start/top/drop), megaSp=${th.canopyMegaSpringsPerGame}/g, canBox=${th.canopyBoxesPerGame}/g, falls=${th.canopyFallsPerGame}/g`
+      `  Treehouse(${th.games}g):  canopyReach=${th.canopyReachPct}% (${th.canopyTimePct}%t), seesaw=${th.seesawLaunchesPerGame}/g (low=${th.seesawLowSlamsPerGame}, waveHit=${th.seesawWaveHitsPerGame}, waveStun=${th.seesawWaveStunsPerGame}, shld=${th.seesawShieldsGrantedPerGame}), ladder=${th.ladderStartsPerGame}/${th.ladderCompletesPerGame}/${th.ladderDropsPerGame} (start/top/drop), megaSp=${th.canopyMegaSpringsPerGame}/g, canBox=${th.canopyBoxesPerGame}/g, falls=${th.canopyFallsPerGame}/g`
     );
   }
 }
@@ -730,6 +739,7 @@ try {
     const report = tournament.extractReplayTimeline(replay, {
       checkpointIntervalSec: checkpointSec,
       compact,
+      includeTraces: Boolean(args.traces),
     });
 
     const kindsFilter =
@@ -836,8 +846,15 @@ try {
             .filter(Boolean)
             .join(' ');
           const btns = c.input.buttons.length > 0 ? ` [${c.input.buttons.join(',')}]` : '';
+          const trParts = [];
+          if (c.trace) {
+            if (c.trace.task) trParts.push(`task=${c.trace.task}`);
+            if (c.trace.targetId !== undefined && c.trace.targetId !== null) trParts.push(`tgt=#${c.trace.targetId}`);
+            if (c.trace.note) trParts.push(c.trace.note);
+          }
+          const traceStr = trParts.length > 0 ? ` {${trParts.join(' ')}}` : '';
           console.log(
-            `  ${side}#${c.id} ${padR(c.breed, 7)} | hp ${padL(hp, 9)} en ${padL(c.energy.toFixed(0), 3)} sp ${c.springs} | pos(${padL(c.pos.x, 4)},${padL(c.pos.y, 4)},z=${padL(c.z, 3)}) | ${extras}${btns}`
+            `  ${side}#${c.id} ${padR(c.breed, 7)} | hp ${padL(hp, 9)} en ${padL(c.energy.toFixed(0), 3)} sp ${c.springs} | pos(${padL(c.pos.x, 4)},${padL(c.pos.y, 4)},z=${padL(c.z, 3)}) | ${extras}${btns}${traceStr}`
           );
         }
       }
@@ -950,7 +967,7 @@ try {
           );
         } else if (mapId === 'bathroom') {
           console.log(
-            `      mech: refill=${cmp(mMe.bathroom.refillTimePct, mOpp?.bathroom.refillTimePct, '%')} (${cmp(mMe.bathroom.refillsPerGame, mOpp?.bathroom.refillsPerGame, '/g')}) | pwrShots=${cmp(mMe.bathroom.powerShotsPerGame, mOpp?.bathroom.powerShotsPerGame, '/g')} | avgWet=${cmp(mMe.bathroom.avgWetness, mOpp?.bathroom.avgWetness)} (wetDmg=${cmp(mMe.avgDamageTakenEnv.wet, mOpp?.avgDamageTakenEnv.wet)}) | dryer=${cmp(mMe.bathroom.dryerTimePct, mOpp?.bathroom.dryerTimePct, '%')} | meleeHit=${cmp(mMe.meleeHitRatePct, mOpp?.meleeHitRatePct, '%')}`
+            `      mech: refill=${cmp(mMe.bathroom.refillTimePct, mOpp?.bathroom.refillTimePct, '%')} (${cmp(mMe.bathroom.refillsPerGame, mOpp?.bathroom.refillsPerGame, '/g')}) | pwrShots=${cmp(mMe.bathroom.powerShotsPerGame, mOpp?.bathroom.powerShotsPerGame, '/g')} (hit=${mMe.projectileMetrics.powerShotHitRatePct}%) | avgWet=${cmp(mMe.bathroom.avgWetness, mOpp?.bathroom.avgWetness)} (wet2+/3=${mMe.bathroom.wet2PlusTimePct}%/${mMe.bathroom.wet3TimePct}%, wetDmg=${cmp(mMe.avgDamageTakenEnv.wet, mOpp?.avgDamageTakenEnv.wet)}) | dryer=${cmp(mMe.bathroom.dryerTimePct, mOpp?.bathroom.dryerTimePct, '%')}`
           );
         } else if (mapId === 'snow-backyard') {
           console.log(
@@ -958,7 +975,7 @@ try {
           );
         } else if (mapId === 'treehouse') {
           console.log(
-            `      mech: canopyReach=${cmp(mMe.treehouse.canopyReachPct, mOpp?.treehouse.canopyReachPct, '%')} (${cmp(mMe.treehouse.canopyTimePct, mOpp?.treehouse.canopyTimePct, '%t')}) | seesaw=${cmp(mMe.treehouse.seesawLaunchesPerGame, mOpp?.treehouse.seesawLaunchesPerGame, '/g')} | ladder=${cmp(mMe.treehouse.ladderStartsPerGame, mOpp?.treehouse.ladderStartsPerGame, '/g')} | megaSp=${cmp(mMe.treehouse.canopyMegaSpringsPerGame, mOpp?.treehouse.canopyMegaSpringsPerGame, '/g')} | cans=${cmp(mMe.itemPickupsPerGame.can, mOpp?.itemPickupsPerGame.can, '/g')} (eat=${cmp(mMe.canEatSecPerGame, mOpp?.canEatSecPerGame, 's')})`
+            `      mech: canopyReach=${cmp(mMe.treehouse.canopyReachPct, mOpp?.treehouse.canopyReachPct, '%')} (${cmp(mMe.treehouse.canopyTimePct, mOpp?.treehouse.canopyTimePct, '%t')}) | seesaw=${cmp(mMe.treehouse.seesawLaunchesPerGame, mOpp?.treehouse.seesawLaunchesPerGame, '/g')} (stun=${mMe.treehouse.seesawWaveStunsPerGame}, shld=${mMe.treehouse.seesawShieldsGrantedPerGame}) | ladder=${cmp(mMe.treehouse.ladderStartsPerGame, mOpp?.treehouse.ladderStartsPerGame, '/g')} | megaSp=${cmp(mMe.treehouse.canopyMegaSpringsPerGame, mOpp?.treehouse.canopyMegaSpringsPerGame, '/g')} | cans=${cmp(mMe.itemPickupsPerGame.can, mOpp?.itemPickupsPerGame.can, '/g')} (eat=${cmp(mMe.canEatSecPerGame, mOpp?.canEatSecPerGame, 's')})`
           );
         }
       }
@@ -989,6 +1006,16 @@ try {
         console.log(
           `  Melee:   hitRate=${cmp(meAll.meleeHitRatePct, oppAll?.meleeHitRatePct, '%')} (${cmp(meAll.meleeHitsPerGame, oppAll?.meleeHitsPerGame, ' hits/g')}, combatWhiffs=${cmp(meAll.meleeCombatWhiffsPerGame, oppAll?.meleeCombatWhiffsPerGame, '/g')})`
         );
+        const pm = meAll.projectileMetrics;
+        const oppPm = oppAll?.projectileMetrics;
+        const pt = meAll.patchMetrics;
+        const oppPt = oppAll?.patchMetrics;
+        console.log(
+          `  Ranged:  springHit=${cmp(pm.springHitRatePct, oppPm?.springHitRatePct, '%')} (pwr=${pm.powerShotHitRatePct}%, mega=${pm.megaShotHitRatePct}%) | pillowThrowHit=${cmp(pm.pillowThrowHitRatePct, oppPm?.pillowThrowHitRatePct, '%')} | dishHit=${cmp(pm.dishHitRatePct, oppPm?.dishHitRatePct, '%')}`
+        );
+        console.log(
+          `  Patch:   antiDash1.5x=+${pt.dashPunishInflictedPerGame}/-${pt.dashPunishTakenPerGame}/g | hiMelee=${cmp(pt.highToLowMeleeHitsPerGame, oppPt?.highToLowMeleeHitsPerGame, '/g')} | loBlocked=${cmp(pt.lowToHighMeleeBlockedPerGame, oppPt?.lowToHighMeleeBlockedPerGame, '/g')} | shieldBlk=${cmp(pt.shieldBlocksPerGame, oppPt?.shieldBlocksPerGame, '/g')}`
+        );
         console.log(
           `  Surviv:  firstBlood=${meAll.firstBloodRatePct}% (W:${meAll.firstBloodWinPct}% / L:${meAll.firstBloodLossWinPct}%) | earlyKO<10s=${cmp(meAll.earlyKoBefore10sPerGame, oppAll?.earlyKoBefore10sPerGame, '/g')} | ultDenied=${cmp(meAll.ultDeniedDeathsTotal, oppAll?.ultDeniedDeathsTotal)} | topEarly=[${formatDeathsTop(meAll.deathsByBreed, 3)}]`
         );
@@ -996,7 +1023,7 @@ try {
           `  Energy:  avg=${cmp(meAll.avgEnergyPct, oppAll?.avgEnergyPct, '%')} | low(<70%)=${cmp(meAll.lowEnergyTimePct, oppAll?.lowEnergyTimePct, '%')} | wellFed=${cmp(meAll.wellFedPct, oppAll?.wellFedPct, '%')} | dashes=${cmp(meAll.avgDashesPerGame, oppAll?.avgDashesPerGame, '/g')}`
         );
         console.log(
-          `  Support: revives=${meAll.revivesCompleted}/${meAll.revivesAttempted} (${meAll.reviveSuccessPct}%, hit=${meAll.revivesInterruptedByHit}/move=${meAll.revivesCancelledByMove}) | healPackExpired=${meAll.healPackExpiredTotal} | feeder/treat/can=${meAll.feederEatSecPerGame}s/${meAll.treatEatSecPerGame}s/${meAll.canEatSecPerGame}s`
+          `  Support: revives=${meAll.revivesCompleted}/${meAll.revivesAttempted} (${meAll.reviveSuccessPct}%, hit=${meAll.revivesInterruptedByHit}/move=${meAll.revivesCancelledByMove} [early<15%=${meAll.revivesCancelledEarly}, late>=50%=${meAll.revivesCancelledLate}]) | healPackExpired=${meAll.healPackExpiredTotal} (needy=${meAll.healPackExpiredNeedy}, full=${meAll.healPackExpiredFullTeam}) | feeder/treat/can=${meAll.feederEatSecPerGame}s/${meAll.treatEatSecPerGame}s/${meAll.canEatSecPerGame}s`
         );
         console.log(
           `  Cohes:   spread=${cmp(meAll.avgTeamSpreadPx, oppAll?.avgTeamSpreadPx, 'px')} | iso1v2=${cmp(meAll.isolated1v2RatePct, oppAll?.isolated1v2RatePct, '%')} | zoomies=${cmp(meAll.zoomiesTimePct, oppAll?.zoomiesTimePct, '%')} | shield=${cmp(meAll.shieldTimePct, oppAll?.shieldTimePct, '%')}`
@@ -1071,7 +1098,10 @@ try {
 
     const digBefore = tournament.buildDigestReport(filtBefore, [], focusTeam, profBefore.profile);
     const digAfter = tournament.buildDigestReport(filtAfter, [], focusTeam, profAfter.profile);
-    const diff = tournament.buildDigestDiff(digBefore, digAfter);
+    const diff = tournament.buildDigestDiff(digBefore, digAfter, {
+      beforeMatches: filtBefore,
+      afterMatches: filtAfter,
+    });
 
     if (AS_JSON) {
       console.log(
@@ -1085,6 +1115,29 @@ try {
       console.log(`==================== A/B DIGEST DIFF: ${focusTeam} ====================`);
       console.log(`  BEFORE: ${dsBefore.sourceLabel} (${diff.beforeMatches}g, ${diff.beforeReplays} replays)`);
       console.log(`  AFTER:  ${dsAfter.sourceLabel} (${diff.afterMatches}g, ${diff.afterReplays} replays)\n`);
+
+      if (diff.paired) {
+        const p = diff.paired;
+        const sigStr = p.significantAt05 ? 'SIGNIFICANT (p < 0.05)' : 'not statistically significant';
+        console.log('0. PAIRED SIGNIFICANCE (MATCHED SEEDS)');
+        console.log(
+          `  Matched:  ${p.matchedGames}g | Same: ${p.bothWin}W / ${p.bothLoss}L${p.bothDraw ? ` / ${p.bothDraw}D` : ''} | Flips: L->W +${p.lossToWin}, W->L -${p.winToLoss}${p.otherFlips ? `, draw-flips ${p.otherFlips}` : ''} (net ${fmtSigned(p.netWinFlip)})`
+        );
+        console.log(
+          `  Paired Δ: ${fmtSigned(p.pairedWinDeltaPct, 'pp')} [95% CI: ${fmtSigned(p.ci95LowPct, 'pp')} .. ${fmtSigned(p.ci95HighPct, 'pp')}] | McNemar exact p=${p.mcnemarPValue} (${sigStr})`
+        );
+        if (p.topLossToWin.length > 0) {
+          console.log(
+            `  Improved (L->W):  ${p.topLossToWin.map((x) => `#${x.afterGame} ${x.mapId} vs ${x.opponent} (${x.side})`).join(' | ')}`
+          );
+        }
+        if (p.topWinToLoss.length > 0) {
+          console.log(
+            `  Regressed (W->L): ${p.topWinToLoss.map((x) => `#${x.afterGame} ${x.mapId} vs ${x.opponent} (${x.side})`).join(' | ')}`
+          );
+        }
+        console.log('');
+      }
 
       const ov = diff.overall;
       console.log('1. OVERALL DELTAS');
