@@ -4,14 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script>
-      // The game used to live at "/". Send its old deep links (?test=1, ?replay=…, #testmode) to /play.
+      // The game used to live at "/". Send its old deep links (?test=1, ?replay=…, /replay, #testmode) to /play.
       (function () {
         var params = new URLSearchParams(location.search);
         var testShortcut = /^test(?:%20|[ +_-])?mode$/i;
+        var replayShortcut = /^replay(?:%20|[ +_-])?(?:mode)?$/i;
         var path = location.pathname.replace(/\/+$/, '').split('/').pop();
+        var hash = location.hash.slice(1);
         var keys = Array.from(params.keys());
-        if (testShortcut.test(path) || testShortcut.test(location.hash.slice(1)) || keys.some(function (k) { return testShortcut.test(k); })) {
+        if (testShortcut.test(path) || testShortcut.test(hash) || keys.some(function (k) { return testShortcut.test(k); })) {
           params.set('test', '1');
+          location.replace('/play?' + params);
+        } else if (replayShortcut.test(path) || replayShortcut.test(hash) || keys.some(function (k) { return replayShortcut.test(k); })) {
+          if (!params.has('replay')) params.set('replay', '1');
           location.replace('/play?' + params);
         } else if (['test', 'replay', 'force', 'q3d'].some(function (k) { return params.has(k); })) {
           location.replace('/play' + location.search);
