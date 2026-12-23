@@ -314,6 +314,226 @@ export function saveReplayFile(replay, customFilename, targetDir = REPLAYS_DIR) 
 }
 
 /**
+ * Hard-links a file when on the same filesystem (zero extra disk space) and falls back to copy.
+ */
+export function linkOrCopyFile(srcPath, dstPath) {
+  fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+  if (fs.existsSync(dstPath)) {
+    try {
+      fs.unlinkSync(dstPath);
+    } catch {
+      // Fall through to overwrite
+    }
+  }
+  try {
+    fs.linkSync(srcPath, dstPath);
+  } catch {
+    fs.copyFileSync(srcPath, dstPath);
+  }
+}
+
+export function sanitizeBundleLabel(s) {
+  return String(s ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/** Canonical folder slug for an unordered pairing of two competitor IDs. */
+export function matchupPairDirName(idA, idB) {
+  const [first, second] = [String(idA), String(idB)].sort((x, y) => x.localeCompare(y));
+  return `${sanitizeBundleLabel(first)}_vs_${sanitizeBundleLabel(second)}`;
+}
+
+/**
+ * Official Qualifier standings ranking:
+ *   1. Total games won (desc)
+ *   2. Head-to-head wins among the tied group (desc)
+ *   3. Average remaining HP fraction (desc)
+ *   4. Total damage dealt (desc)
+ *   5. Points / deterministic ID tie-break
+ */
+export function rankQualifiers(standingsList, matches) {
+  const avgHp = (s) => (s.played > 0 ? s.hpLeftSum / s.played : 0);
+  const groups = new Map();
+  for (const s of standingsList) {
+    const key = s.wins;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
+
+  const winKeys = [...groups.keys()].sort((a, b) => b - a);
+  const ranked = [];
+
+  for (const w of winKeys) {
+    const group = groups.get(w);
+    if (group.length === 1) {
+      ranked.push(group[0]);
+      continue;
+    }
+    const tiedIds = new Set(group.map((s) => s.id));
+    const h2hWins = new Map(group.map((s) => [s.id, 0]));
+    for (const m of matches) {
+      if (tiedIds.has(m.redId) && tiedIds.has(m.blueId) && m.winnerAgentId && tiedIds.has(m.winnerAgentId)) {
+        h2hWins.set(m.winnerAgentId, (h2hWins.get(m.winnerAgentId) ?? 0) + 1);
+      }
+    }
+    group.sort(
+      (a, b) =>
+        (h2hWins.get(b.id) ?? 0) - (h2hWins.get(a.id) ?? 0) ||
+        avgHp(b) - avgHp(a) ||
+        (b.damageDealtSum ?? 0) - (a.damageDealtSum ?? 0) ||
+        b.points - a.points ||
+        a.id.localeCompare(b.id)
+    );
+    ranked.push(...group);
+  }
+  return ranked;
+}
+
+/**
+ * Splits a multi-team league run into isolated, self-contained per-pairing bundles under
+ * `<runDir>/matchups/<idA>_vs_<idB>/` (each with league.json, league.md, and hard-linked replays/).
+ * Organizers can hand a single matchup directory to an Agent without exposing any other matches.
+ */
+export function writeMatchupSubBundles({
+  runDir,
+  seed,
+  format,
+  seriesPerPair,
+  saveReplays,
+  maps,
+  matches,
+  displayNames = new Map(),
+}) {
+  const byPair = new Map();
+  for (const m of matches) {
+    const pairKey = matchupPairDirName(m.redId, m.blueId);
+    let bucket = byPair.get(pairKey);
+    if (!bucket) {
+      const [idA, idB] = [m.redId, m.blueId].sort((x, y) => x.localeCompare(y));
+      bucket = { pairKey, entries: [idA, idB], matches: [] };
+      byPair.set(pairKey, bucket);
+    }
+    bucket.matches.push(m);
+  }
+
+  const matchupsRoot = path.join(runDir, 'matchups');
+  const sourceReplaysDir = path.join(runDir, 'replays');
+  const written = [];
+
+  for (const bucket of [...byPair.values()].sort((a, b) => a.pairKey.localeCompare(b.pairKey))) {
+    const subDir = path.join(matchupsRoot, bucket.pairKey);
+    const subReplaysDir = path.join(subDir, 'replays');
+    fs.mkdirSync(subDir, { recursive: true });
+    if (saveReplays) fs.mkdirSync(subReplaysDir, { recursive: true });
+
+    const standings = new Map();
+    for (const id of bucket.entries) {
+      standings.set(id, {
+        id,
+        name: displayNames.get(id) ?? id,
+        played: 0,
+        wins: 0,
+        losses: 0,
+        draws: 0,
+        points: 0,
+        hpLeftSum: 0,
+        damageDealtSum: 0,
+        revivesSum: 0,
+        byMap: Object.fromEntries(maps.map((mp) => [mp, { played: 0, wins: 0 }])),
+      });
+    }
+
+    const breedStats = new Map();
+    const draftIdMap = new Map();
+    let nextDraftId = 0;
+    const subMatches = [];
+
+    bucket.matches.forEach((m, idx) => {
+      const redSt = standings.get(m.redId);
+      const blueSt = standings.get(m.blueId);
+      if (redSt && blueSt) {
+        redSt.played++;
+        blueSt.played++;
+        if (redSt.byMap[m.mapId]) redSt.byMap[m.mapId].played++;
+        if (blueSt.byMap[m.mapId]) blueSt.byMap[m.mapId].played++;
+        const s = m.summary;
+        if (s?.teams?.[0] && s?.teams?.[1]) {
+          redSt.hpLeftSum += s.teams[0].remainingHpFraction;
+          blueSt.hpLeftSum += s.teams[1].remainingHpFraction;
+          redSt.damageDealtSum += s.teams[0].totalDamageDealt;
+          blueSt.damageDealtSum += s.teams[1].totalDamageDealt;
+          redSt.revivesSum += s.teams[0].totalRevivesCompleted;
+          blueSt.revivesSum += s.teams[1].totalRevivesCompleted;
+        }
+        if (m.winnerAgentId === m.redId) {
+          redSt.wins++;
+          redSt.points += 3;
+          if (redSt.byMap[m.mapId]) redSt.byMap[m.mapId].wins++;
+          blueSt.losses++;
+        } else if (m.winnerAgentId === m.blueId) {
+          blueSt.wins++;
+          blueSt.points += 3;
+          if (blueSt.byMap[m.mapId]) blueSt.byMap[m.mapId].wins++;
+          redSt.losses++;
+        } else {
+          redSt.draws++;
+          blueSt.draws++;
+          redSt.points += 1;
+          blueSt.points += 1;
+        }
+      }
+
+      if (m.summary?.draft?.teamBreeds) {
+        for (const teamIdx of [0, 1]) {
+          for (const breed of m.summary.draft.teamBreeds[teamIdx]) {
+            const bs = breedStats.get(breed) ?? { picks: 0, wins: 0 };
+            bs.picks++;
+            if (m.summary.winnerTeam === teamIdx) bs.wins++;
+            breedStats.set(breed, bs);
+          }
+        }
+      }
+
+      if (saveReplays && m.replayFile) {
+        const src = path.join(sourceReplaysDir, path.basename(m.replayFile));
+        const dst = path.join(subReplaysDir, path.basename(m.replayFile));
+        if (fs.existsSync(src)) linkOrCopyFile(src, dst);
+      }
+
+      const origDraft = m.draftId ?? idx + 1;
+      if (!draftIdMap.has(origDraft)) draftIdMap.set(origDraft, ++nextDraftId);
+
+      subMatches.push({
+        ...m,
+        game: idx + 1,
+        pair: 1,
+        draftId: draftIdMap.get(origDraft),
+      });
+    });
+
+    const ranked = rankQualifiers([...standings.values()], subMatches);
+    writeLeagueBundle({
+      runDir: subDir,
+      seed,
+      format,
+      seriesPerPair,
+      saveReplays,
+      maps,
+      entries: bucket.entries,
+      ranked,
+      breedStats,
+      matches: subMatches,
+      title: `Kitty Brawl 3v3 Matchup Bundle (${bucket.entries[0]} vs ${bucket.entries[1]})`,
+    });
+    written.push({ pairKey: bucket.pairKey, dir: subDir, entries: bucket.entries, games: subMatches.length });
+  }
+
+  return written;
+}
+
+/**
  * Writes a standard self-contained tournament bundle (`league.json` + `league.md`, alongside
  * optional `replays/`) consumable by `npm run tournament:analyze -- <cmd> --source <runDir>`.
  */
@@ -395,24 +615,32 @@ export function writeLeagueBundle({
 }
 
 /**
- * Finds the newest league JSON across both self-contained run bundles
- * (`tournament/results/<run-id>/league.json`) and legacy flat files (`*_league.json`).
+ * Finds the newest league JSON across self-contained run bundles (including nested
+ * `<season>/<stage>/...` directories, skipping `matchups/` slices) and legacy flat files.
  */
 export function findLatestLeagueJson(resultsDir = RESULTS_DIR) {
   if (!fs.existsSync(resultsDir)) return null;
   const candidates = [];
-  for (const dirent of fs.readdirSync(resultsDir, { withFileTypes: true })) {
-    if (dirent.isDirectory()) {
-      const nested = path.join(resultsDir, dirent.name, 'league.json');
-      if (fs.existsSync(nested) && fs.statSync(nested).isFile()) {
-        candidates.push({ fullPath: nested, sortKey: dirent.name });
+  const walk = (dir) => {
+    for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, dirent.name);
+      if (dirent.isDirectory()) {
+        if (dirent.name === 'replays' || dirent.name === 'matchups') continue;
+        const nested = path.join(full, 'league.json');
+        if (fs.existsSync(nested) && fs.statSync(nested).isFile()) {
+          const st = fs.statSync(nested);
+          candidates.push({ fullPath: nested, mtimeMs: st.mtimeMs, sortKey: full });
+        }
+        walk(full);
+      } else if (dir === resultsDir && dirent.isFile() && dirent.name.endsWith('_league.json')) {
+        const st = fs.statSync(full);
+        candidates.push({ fullPath: full, mtimeMs: st.mtimeMs, sortKey: full });
       }
-    } else if (dirent.isFile() && dirent.name.endsWith('_league.json')) {
-      candidates.push({ fullPath: path.join(resultsDir, dirent.name), sortKey: dirent.name });
     }
-  }
+  };
+  walk(resultsDir);
   if (candidates.length === 0) return null;
-  candidates.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+  candidates.sort((a, b) => a.mtimeMs - b.mtimeMs || a.sortKey.localeCompare(b.sortKey));
   return candidates[candidates.length - 1].fullPath;
 }
 

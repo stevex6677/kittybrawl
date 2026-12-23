@@ -25,19 +25,28 @@ function discoverReplayEntries() {
     }
   }
   if (fs.existsSync(RESULTS_DIR)) {
-    for (const dirent of fs.readdirSync(RESULTS_DIR, { withFileTypes: true })) {
-      if (!dirent.isDirectory()) continue;
-      const rDir = path.join(RESULTS_DIR, dirent.name, 'replays');
-      if (!fs.existsSync(rDir)) continue;
-      for (const f of fs.readdirSync(rDir)) {
-        if (f.endsWith('.replay.json')) {
-          found.push({
-            key: `${dirent.name}/${f}`,
-            fullPath: path.join(rDir, f),
-          });
+    const walkResults = (dir, relParts) => {
+      for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!dirent.isDirectory()) continue;
+        // Skip per-pairing hardlink slices under `matchups/` so replays aren't listed twice
+        if (dirent.name === 'matchups') continue;
+        const nextDir = path.join(dir, dirent.name);
+        if (dirent.name === 'replays') {
+          const bundleKey = relParts.join('/');
+          for (const f of fs.readdirSync(nextDir)) {
+            if (f.endsWith('.replay.json')) {
+              found.push({
+                key: bundleKey ? `${bundleKey}/${f}` : f,
+                fullPath: path.join(nextDir, f),
+              });
+            }
+          }
+          continue;
         }
+        walkResults(nextDir, [...relParts, dirent.name]);
       }
-    }
+    };
+    walkResults(RESULTS_DIR, []);
   }
   found.sort((a, b) => b.key.localeCompare(a.key));
   return found;
@@ -48,26 +57,50 @@ function resolveReplayFilePath(rawKey) {
   if (!cleaned.endsWith('.replay.json') || cleaned.includes('..') || cleaned.includes('\\')) {
     return null;
   }
+  const resultsRoot = path.resolve(RESULTS_DIR);
+  const isInsideResults = (p) => path.resolve(p).startsWith(resultsRoot + path.sep);
+
   if (!cleaned.includes('/')) {
     const flat = path.join(REPLAYS_DIR, path.basename(cleaned));
     if (fs.existsSync(flat)) return flat;
-    // Also search league bundles by basename for convenience
+    // Also search nested stage/league bundles by basename for convenience
     if (fs.existsSync(RESULTS_DIR)) {
-      for (const dirent of fs.readdirSync(RESULTS_DIR, { withFileTypes: true })) {
-        if (!dirent.isDirectory()) continue;
-        const candidate = path.join(RESULTS_DIR, dirent.name, 'replays', path.basename(cleaned));
-        if (fs.existsSync(candidate)) return candidate;
-      }
+      const base = path.basename(cleaned);
+      const findByBase = (dir) => {
+        for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (!dirent.isDirectory() || dirent.name === 'matchups') continue;
+          const next = path.join(dir, dirent.name);
+          if (dirent.name === 'replays') {
+            const candidate = path.join(next, base);
+            if (fs.existsSync(candidate)) return candidate;
+            continue;
+          }
+          const hit = findByBase(next);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      const hit = findByBase(RESULTS_DIR);
+      if (hit) return hit;
     }
     return null;
   }
-  const parts = cleaned.split('/');
-  if (parts.length !== 2) return null;
-  const [bundleName, filename] = parts;
-  const candidate = path.join(RESULTS_DIR, path.basename(bundleName), 'replays', path.basename(filename));
-  const resolved = path.resolve(candidate);
-  if (!resolved.startsWith(path.resolve(RESULTS_DIR) + path.sep)) return null;
-  return fs.existsSync(resolved) ? resolved : null;
+
+  const parts = cleaned.split('/').filter(Boolean);
+  if (parts.length < 2) return null;
+  const filename = parts[parts.length - 1];
+  const bundleParts = parts.slice(0, -1);
+
+  // Supports both `<bundle-path>/<file>.replay.json` and `<bundle-path>/replays/<file>.replay.json`
+  const directCandidate = path.join(RESULTS_DIR, ...bundleParts, filename);
+  if (isInsideResults(directCandidate) && fs.existsSync(directCandidate)) {
+    return path.resolve(directCandidate);
+  }
+  const nestedReplaysCandidate = path.join(RESULTS_DIR, ...bundleParts, 'replays', filename);
+  if (isInsideResults(nestedReplaysCandidate) && fs.existsSync(nestedReplaysCandidate)) {
+    return path.resolve(nestedReplaysCandidate);
+  }
+  return null;
 }
 
 function replayApiPlugin() {

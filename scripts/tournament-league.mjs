@@ -12,16 +12,20 @@ import {
   createTournamentViteServer,
   discoverEntryIds,
   loadTeamAgentFactory,
+  matchupPairDirName,
   parseCliArgs,
+  rankQualifiers,
   resolveEntryId,
   resolveWorkerCount,
   RESULTS_DIR,
   ROOT_DIR,
   runWorkerPool,
+  sanitizeBundleLabel,
   saveReplayFile,
   validateCliFlags,
   warnIfSettingsDiverge,
   writeLeagueBundle,
+  writeMatchupSubBundles,
 } from './tournament-loader.mjs';
 
 const BOOLEAN_FLAGS = new Set([
@@ -29,6 +33,8 @@ const BOOLEAN_FLAGS = new Set([
   'include-benchmark',
   'single-draft',
   'save-replays',
+  'split-matchups',
+  'no-split-matchups',
   'verbose',
   'verify-replay',
 ]);
@@ -42,6 +48,8 @@ const ALLOWED_FLAGS = new Set([
   'rounds',
   'seed',
   'max',
+  'season',
+  'stage',
   'name',
   'out',
   'workers',
@@ -52,19 +60,24 @@ function printHelp() {
 
 Usage:
   npm run tournament:league -- --series 1 --include-benchmark
+  npm run tournament:league -- --season s1 --stage 01-qualifiers --series 5 --workers auto --save-replays --seed 20261223
   npm run tournament:league -- --entries Neon,Helium --series 10 --workers auto --save-replays --name neon-vs-helium
 
 Options:
   --entries <a,b,c>       Comma-separated entry IDs (defaults to all discovered entries in tournament/entries/)
   --include-benchmark     Also include \`builtin-difficult\` in the league
   --maps <a,b,c>          Comma-separated map pool (default: all 6 tournament maps)
-  --series <n>            Plan-A paired series per team pair (default: 1 = 24 games/pair; 10 = 240 games/pair)
+  --series <n>            Plan-A paired series per team pair (default: 1 = 24g/pair; Qualifiers: 5 = 120g/pair; Playoffs: 10 = 240g/pair)
   --single-draft          Run 1 draft (12 games/series) instead of paired A-first + B-first (24 games/series)
   --seed <num>            Base uint32 seed
   --max <sec>             Per-game time limit (default: 90)
   --workers <n|auto>      Parallel worker threads across series (default: 1; use "auto" for multi-core)
   --save-replays          Save every game's replay JSON inside the run bundle (\`<runDir>/replays/\`)
+  --split-matchups        Also write isolated per-pairing sub-bundles under \`<runDir>/matchups/<A>_vs_<B>/\` (auto-on for >2 teams)
+  --no-split-matchups     Disable automatic per-pairing sub-bundle splitting
   --verify-replay         Verify bit-for-bit replay determinism on every game
+  --season <label>        Optional season folder under tournament/results/ (e.g. "s1")
+  --stage <label>         Optional stage folder under --season (e.g. "01-qualifiers")
   --name <label>          Optional suffix for the output bundle folder under tournament/results/
   --out <dir>             Optional explicit output bundle directory path
   --verbose               Print every single game line (by default prints per-series summaries)
@@ -166,16 +179,26 @@ try {
   const plannedGames = totalPairs * SERIES_PER_PAIR * gamesPerSeries;
 
   const startStamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const sanitizeLabel = (s) => String(s).replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+  const seasonLabel = typeof args.season === 'string' ? sanitizeBundleLabel(args.season) : '';
+  const stageLabel = typeof args.stage === 'string' ? sanitizeBundleLabel(args.stage) : '';
   const defaultSuffix =
     entryIds.length === 2
-      ? `${sanitizeLabel(entryIds[0])}-vs-${sanitizeLabel(entryIds[1])}`
+      ? `${sanitizeBundleLabel(entryIds[0])}-vs-${sanitizeBundleLabel(entryIds[1])}`
       : `${entryIds.length}teams`;
-  const runLabel = typeof args.name === 'string' && args.name.trim() ? sanitizeLabel(args.name) : defaultSuffix;
+  const runLabel =
+    typeof args.name === 'string' && args.name.trim() ? sanitizeBundleLabel(args.name) : defaultSuffix;
   const runDir =
     typeof args.out === 'string' && args.out.trim()
       ? path.resolve(args.out)
-      : path.join(RESULTS_DIR, `${startStamp}_${runLabel}`);
+      : seasonLabel || stageLabel
+        ? path.join(
+            RESULTS_DIR,
+            ...[seasonLabel, stageLabel || runLabel].filter(Boolean)
+          )
+        : path.join(RESULTS_DIR, `${startStamp}_${runLabel}`);
+  const SPLIT_MATCHUPS = args['no-split-matchups']
+    ? false
+    : Boolean(args['split-matchups']) || entryIds.length > 2;
   const bundleReplaysDir = path.join(runDir, 'replays');
   fs.mkdirSync(runDir, { recursive: true });
   if (SAVE_REPLAYS) fs.mkdirSync(bundleReplaysDir, { recursive: true });
@@ -394,9 +417,7 @@ try {
     }
   }
 
-  const ranked = [...standings.values()].sort(
-    (a, b) => b.points - a.points || b.wins - a.wins || b.hpLeftSum - a.hpLeftSum
-  );
+  const ranked = rankQualifiers([...standings.values()], matches);
 
   console.log('\n==================== LEAGUE STANDINGS ====================');
   const header = `${'Rank'.padEnd(5)} ${'Entry'.padEnd(20)} ${'Pts'.padStart(5)} ${'W-L-D'.padStart(11)} ${'Win%'.padStart(6)} ${'AvgHP'.padStart(6)} ${maps.map((m) => m.slice(0, 10).padStart(11)).join('')}`;
@@ -440,11 +461,44 @@ try {
     matches,
   });
 
+  let splitBundles = [];
+  if (SPLIT_MATCHUPS && pairs.length > 1) {
+    splitBundles = writeMatchupSubBundles({
+      runDir,
+      seed: BASE_SEED,
+      format: SINGLE_DRAFT ? 'single-draft-series' : 'plan-a-paired-series',
+      seriesPerPair: SERIES_PER_PAIR,
+      saveReplays: SAVE_REPLAYS,
+      maps,
+      matches,
+      displayNames,
+    });
+  }
+
   const relRunDir = path.relative(ROOT_DIR, runDir);
   const displayRunDir = relRunDir && !relRunDir.startsWith('..') ? relRunDir : runDir;
   console.log(
-    `\nSaved self-contained league bundle:\n  - ${displayRunDir}/\n    - league.md\n    - league.json${SAVE_REPLAYS ? `\n    - replays/ (${gameIdx} replay files)` : ''}`
+    `\nSaved self-contained league bundle:\n  - ${displayRunDir}/\n    - league.md\n    - league.json${SAVE_REPLAYS ? `\n    - replays/ (${gameIdx} replay files)` : ''}${splitBundles.length > 0 ? `\n    - matchups/ (${splitBundles.length} isolated per-pairing bundles)` : ''}`
   );
+
+  if (ranked.length >= 8) {
+    const qfPairs = [
+      ['qf1', 0, 7],
+      ['qf2', 3, 4],
+      ['qf3', 1, 6],
+      ['qf4', 2, 5],
+    ];
+    console.log('\n--- Top 8 Knockout Quarterfinals Bracket ---');
+    for (const [label, hi, lo] of qfPairs) {
+      const a = ranked[hi];
+      const b = ranked[lo];
+      const mDir = path.join(displayRunDir, 'matchups', matchupPairDirName(a.id, b.id));
+      console.log(
+        `  ${label.toUpperCase()}: #${hi + 1} ${a.id} (${a.wins}W) vs #${lo + 1} ${b.id} (${b.wins}W)${splitBundles.length > 0 ? `  -> prep bundle: ${mDir}` : ''}`
+      );
+    }
+  }
+
   console.log(
     `\nAnalyze with one path:\n  npm run tournament:analyze -- digest --source ${displayRunDir} --team ${entryIds[0]}`
   );

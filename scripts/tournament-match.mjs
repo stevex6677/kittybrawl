@@ -16,10 +16,13 @@ import {
   discoverEntryIds,
   loadTeamAgentFactory,
   parseCliArgs,
+  rankQualifiers,
   resolveEntryId,
   resolveWorkerCount,
+  RESULTS_DIR,
   ROOT_DIR,
   runWorkerPool,
+  sanitizeBundleLabel,
   saveReplayFile,
   validateCliFlags,
   warnIfSettingsDiverge,
@@ -31,6 +34,8 @@ const BOOLEAN_FLAGS = new Set([
   'list',
   'single-draft',
   'mirror',
+  'overtime',
+  'playoff',
   'save-replay',
   'save-replays',
   'no-replay',
@@ -48,6 +53,9 @@ const ALLOWED_FLAGS = new Set([
   'rounds',
   'seed',
   'max',
+  'season',
+  'stage',
+  'label',
   'out',
   'workers',
   'fixed-drafts',
@@ -58,6 +66,7 @@ function printHelp() {
 
 Usage:
   npm run tournament:match -- --a <bot-id> --b <opp-id> --series 1 --no-replay
+  npm run tournament:match -- --a <bot-id> --b <opp-id> --season s1 --stage 02-quarterfinals --label qf1 --series 10 --playoff --workers auto
   npm run tournament:match -- --a <bot-id> --b <bot-id>/sparring/rush --series 2 --workers auto --out <dir>
   npm run tournament:match -- --a <bot-id> --b builtin-difficult --map living-room --save-replay --verify-replay
   npm run tournament:match -- --list
@@ -67,6 +76,8 @@ Options:
   --b <entryId>        Entry B ID (Blue in non-swapped games, first-pick in sub-series 2)
   --series [n]         Run n Plan-A paired series (each = 2 drafts x all maps x Red/Blue swap = 24 games)
   --single-draft       With --series: run 1 draft (12 games) instead of paired A-first + B-first (24 games)
+  --overtime           In --series mode, if wins are tied, auto-play +1 paired series (24g) until a winner emerges
+  --playoff            Shorthand for --overtime --save-replays (official knockout match mode)
   --fixed-drafts [spec] Skip Ban/BP using fixed lineups ("default", JSON file, or "a1,a2,a3:b1,b2,b3;...")
   --map <id|random>    Single-map mode map ID (living-room | bedroom | kitchen | bathroom | snow-backyard | treehouse | random)
   --maps <a,b,c>       Comma-separated map pool (default: all 6 tournament maps)
@@ -74,9 +85,12 @@ Options:
   --mirror             In single-map mode, play a second game swapping Red/Blue & first pick on same map+seed
   --seed <num>         Base deterministic uint32 seed
   --max <sec>          Match time limit in seconds. Default: 90
+  --season <label>     Optional season folder under tournament/results/ (e.g. "s1")
+  --stage <label>      Optional stage folder under --season (e.g. "02-quarterfinals", "03-semifinals", "04-third-place", "05-finals")
+  --label <prefix>     Optional matchup folder prefix (e.g. "qf1" -> "qf1_<A>_vs_<B>/")
   --out <dir>          Save a self-contained analysis bundle (league.json + league.md + replays/) to <dir>
   --workers <n|auto>   Parallel worker threads for --series mode (default: 1; use "auto" for multi-core)
-  --save-replay(s)     Save replay JSON(s) (auto-enabled when --out is set unless --no-replay is passed)
+  --save-replay(s)     Save replay JSON(s) (auto-enabled when --out/--season/--stage/--playoff is set unless --no-replay)
   --no-replay          Disable saving replay JSON files
   --trace              Record sparse AI frame.debug annotations into saved replays
   --verify-replay      Re-run recorded replay(s) from scratch and verify bit-for-bit determinism
@@ -121,9 +135,15 @@ if (args.list) {
 
 const ENTRY_A = resolveEntryId(args.a ?? '_template');
 const ENTRY_B = resolveEntryId(args.b ?? 'builtin-difficult');
-const SERIES_MODE = args.series !== undefined || args.map === 'series';
+const PLAYOFF_MODE = Boolean(args.playoff);
+const OVERTIME = Boolean(args.overtime) || PLAYOFF_MODE;
+const SERIES_MODE = args.series !== undefined || args.map === 'series' || PLAYOFF_MODE;
 const SERIES_COUNT =
-  args.series === true || args.series === undefined ? 1 : Math.max(1, Number(args.series));
+  args.series === true || args.series === undefined
+    ? PLAYOFF_MODE
+      ? 10
+      : 1
+    : Math.max(1, Number(args.series));
 const SINGLE_DRAFT = Boolean(args['single-draft']);
 const MAP = args.map ?? 'random';
 const ROUNDS = Math.max(1, Number(args.rounds ?? 1));
@@ -132,10 +152,19 @@ const MAX_SEC_ARG = args.max !== undefined ? Number(args.max) : undefined;
 const VERIFY_REPLAY = Boolean(args['verify-replay']);
 const RECORD_TRACE = Boolean(args.trace);
 const FIXED_DRAFTS_ARG = args['fixed-drafts'];
-const OUT_DIR = typeof args.out === 'string' && args.out.trim() ? path.resolve(args.out) : null;
+const SEASON_LABEL = typeof args.season === 'string' ? sanitizeBundleLabel(args.season) : '';
+const STAGE_LABEL = typeof args.stage === 'string' ? sanitizeBundleLabel(args.stage) : '';
+const MATCH_LABEL = typeof args.label === 'string' ? sanitizeBundleLabel(args.label) : '';
+const PAIR_FOLDER = `${MATCH_LABEL ? `${MATCH_LABEL}_` : ''}${sanitizeBundleLabel(ENTRY_A)}_vs_${sanitizeBundleLabel(ENTRY_B)}`;
+const OUT_DIR =
+  typeof args.out === 'string' && args.out.trim()
+    ? path.resolve(args.out)
+    : SEASON_LABEL || STAGE_LABEL || MATCH_LABEL
+      ? path.join(RESULTS_DIR, ...[SEASON_LABEL, STAGE_LABEL, PAIR_FOLDER].filter(Boolean))
+      : null;
 const SAVE_REPLAY = args['no-replay']
   ? false
-  : args['save-replay'] || args['save-replays'] || Boolean(OUT_DIR)
+  : args['save-replay'] || args['save-replays'] || PLAYOFF_MODE || Boolean(OUT_DIR)
     ? true
     : !SERIES_MODE && ROUNDS === 1;
 const BASE_SEED =
@@ -234,55 +263,20 @@ try {
     verifiedCount++;
   };
 
+  let totalSeriesExecuted = SERIES_MODE ? SERIES_COUNT : ROUNDS;
+  let overtimeRoundsPlayed = 0;
+
   if (SERIES_MODE) {
     const gamesPerSeries = (SINGLE_DRAFT ? 1 : 2) * mapPool.length * 2;
     const workerCount = resolveWorkerCount(args.workers, SERIES_COUNT, false);
     console.log(
-      `Running ${SERIES_COUNT} ${SINGLE_DRAFT ? 'Single-Draft' : 'Plan-A Paired'} Series | ${ENTRY_A} vs ${ENTRY_B} | Maps(${mapPool.length}): ${mapPool.join(', ')} | ${gamesPerSeries * SERIES_COUNT} total games${workerCount > 1 ? ` | workers=${workerCount}` : ''}`
+      `Running ${SERIES_COUNT} ${SINGLE_DRAFT ? 'Single-Draft' : 'Plan-A Paired'} Series | ${ENTRY_A} vs ${ENTRY_B} | Maps(${mapPool.length}): ${mapPool.join(', ')} | ${gamesPerSeries * SERIES_COUNT} total games${OVERTIME ? ' (+overtime if tied)' : ''}${workerCount > 1 ? ` | workers=${workerCount}` : ''}`
     );
 
-    let seriesResults;
-    if (workerCount > 1) {
-      const jobs = [];
-      for (let s = 0; s < SERIES_COUNT; s++) {
-        jobs.push({
-          type: 'run-series',
-          aId: ENTRY_A,
-          bId: ENTRY_B,
-          mapPool,
-          seed: (BASE_SEED + s * 104729) >>> 0,
-          maxSeconds: MAX_SEC,
-          singleDraft: SINGLE_DRAFT,
-          fixedDraft: fixedDrafts ? fixedDrafts[s % fixedDrafts.length] : null,
-          saveReplays: SAVE_REPLAY,
-          recordDebugTraces: RECORD_TRACE,
-          bundleReplaysDir,
-          verifyReplay: VERIFY_REPLAY,
-        });
-      }
-      const workerOutputs = await runWorkerPool(workerCount, jobs);
-      seriesResults = workerOutputs.map((out) => {
-        verifiedCount += out.verifiedCount ?? 0;
-        return out.subSeries;
-      });
-    } else {
-      seriesResults = [];
-      for (let s = 0; s < SERIES_COUNT; s++) {
-        const seriesSeed = (BASE_SEED + s * 104729) >>> 0;
-        const fixedDraft = fixedDrafts ? fixedDrafts[s % fixedDrafts.length] : undefined;
-        const rawList = SINGLE_DRAFT
-          ? [
-              tournament.runTournamentSeries(factoryA, factoryB, {
-                mapPool,
-                seed: seriesSeed,
-                maxSeconds: MAX_SEC,
-                swapSides: true,
-                fixedDraft,
-                recordReplay: SAVE_REPLAY || VERIFY_REPLAY,
-                recordDebugTraces: RECORD_TRACE,
-              }),
-            ]
-          : tournament.runPairedTournamentSeries(factoryA, factoryB, {
+    const runSingleSeriesSync = (seriesSeed, fixedDraft) => {
+      const rawList = SINGLE_DRAFT
+        ? [
+            tournament.runTournamentSeries(factoryA, factoryB, {
               mapPool,
               seed: seriesSeed,
               maxSeconds: MAX_SEC,
@@ -290,39 +284,45 @@ try {
               fixedDraft,
               recordReplay: SAVE_REPLAY || VERIFY_REPLAY,
               recordDebugTraces: RECORD_TRACE,
-            }).series;
-
-        seriesResults.push(
-          rawList.map((sub) => ({
-            ...sub,
-            games: sub.games.map((g) => {
-              if (VERIFY_REPLAY && g.replay) verifyDeterminism(g.replay);
-              let replayFile = null;
-              if (SAVE_REPLAY && g.replay) {
-                replayFile = saveReplayFile(g.replay, undefined, bundleReplaysDir || undefined).filename;
-              }
-              return {
-                mapId: g.mapId,
-                swapped: g.swapped,
-                redEntry: g.redEntry,
-                blueEntry: g.blueEntry,
-                summary: g.summary,
-                replayFile,
-              };
             }),
-          }))
-        );
-      }
-    }
+          ]
+        : tournament.runPairedTournamentSeries(factoryA, factoryB, {
+            mapPool,
+            seed: seriesSeed,
+            maxSeconds: MAX_SEC,
+            swapSides: true,
+            fixedDraft,
+            recordReplay: SAVE_REPLAY || VERIFY_REPLAY,
+            recordDebugTraces: RECORD_TRACE,
+          }).series;
 
-    for (let s = 0; s < seriesResults.length; s++) {
-      const subSeriesList = seriesResults[s];
+      return rawList.map((sub) => ({
+        ...sub,
+        games: sub.games.map((g) => {
+          if (VERIFY_REPLAY && g.replay) verifyDeterminism(g.replay);
+          let replayFile = null;
+          if (SAVE_REPLAY && g.replay) {
+            replayFile = saveReplayFile(g.replay, undefined, bundleReplaysDir || undefined).filename;
+          }
+          return {
+            mapId: g.mapId,
+            swapped: g.swapped,
+            redEntry: g.redEntry,
+            blueEntry: g.blueEntry,
+            summary: g.summary,
+            replayFile,
+          };
+        }),
+      }));
+    };
+
+    const ingestSubSeriesList = (subSeriesList, seriesIndex1Based, tagPrefix = 'Series') => {
       for (let subIdx = 0; subIdx < subSeriesList.length; subIdx++) {
         const sub = subSeriesList[subIdx];
         draftCounter++;
         const firstLabel = sub.firstPickEntry === 0 ? ENTRY_A : ENTRY_B;
         console.log(
-          `\n--- Series #${s + 1}.${subIdx + 1} (seed=${sub.seed}, firstPick=${firstLabel}) ---`
+          `\n--- ${tagPrefix} #${seriesIndex1Based}.${subIdx + 1} (seed=${sub.seed}, firstPick=${firstLabel}) ---`
         );
         console.log(`  Banned (3): ${sub.draft.bannedBreeds.join(', ')}`);
         console.log(`  ${ENTRY_A}: [${sub.entryBreeds[0].join(', ')}]`);
@@ -368,7 +368,7 @@ try {
             bundleMatches.push({
               game: totalGames,
               pair: 1,
-              seriesIndex: s + 1,
+              seriesIndex: seriesIndex1Based,
               draftId: draftCounter,
               mapId: g.mapId,
               seed: g.summary.seed,
@@ -386,7 +386,7 @@ try {
           }
 
           const savedTag = g.replayFile && !OUT_DIR ? ` | replay=${g.replayFile}` : '';
-          if (SERIES_COUNT <= 2) {
+          if (SERIES_COUNT <= 2 || tagPrefix === 'Overtime') {
             const wTag = g.summary.winnerAgentId
               ? `${g.summary.winnerTeam === 0 ? 'RED' : 'BLUE'}:${g.summary.winnerAgentId}`
               : 'DRAW';
@@ -399,6 +399,57 @@ try {
           `  Sub-series score: ${ENTRY_A} ${sub.wins[0]} - ${sub.wins[1]} ${ENTRY_B}${sub.draws > 0 ? ` (${sub.draws} draw)` : ''}`
         );
       }
+    };
+
+    let seriesResults;
+    if (workerCount > 1) {
+      const jobs = [];
+      for (let s = 0; s < SERIES_COUNT; s++) {
+        jobs.push({
+          type: 'run-series',
+          aId: ENTRY_A,
+          bId: ENTRY_B,
+          mapPool,
+          seed: (BASE_SEED + s * 104729) >>> 0,
+          maxSeconds: MAX_SEC,
+          singleDraft: SINGLE_DRAFT,
+          fixedDraft: fixedDrafts ? fixedDrafts[s % fixedDrafts.length] : null,
+          saveReplays: SAVE_REPLAY,
+          recordDebugTraces: RECORD_TRACE,
+          bundleReplaysDir,
+          verifyReplay: VERIFY_REPLAY,
+        });
+      }
+      const workerOutputs = await runWorkerPool(workerCount, jobs);
+      seriesResults = workerOutputs.map((out) => {
+        verifiedCount += out.verifiedCount ?? 0;
+        return out.subSeries;
+      });
+    } else {
+      seriesResults = [];
+      for (let s = 0; s < SERIES_COUNT; s++) {
+        const seriesSeed = (BASE_SEED + s * 104729) >>> 0;
+        const fixedDraft = fixedDrafts ? fixedDrafts[s % fixedDrafts.length] : undefined;
+        seriesResults.push(runSingleSeriesSync(seriesSeed, fixedDraft));
+      }
+    }
+
+    for (let s = 0; s < seriesResults.length; s++) {
+      ingestSubSeriesList(seriesResults[s], s + 1, 'Series');
+    }
+
+    // Playoff Overtime Tie-Breaker: play +1 paired series (24 games) repeatedly until wins diverge
+    const MAX_OVERTIME_ROUNDS = 20;
+    while (OVERTIME && slotWins[0] === slotWins[1] && overtimeRoundsPlayed < MAX_OVERTIME_ROUNDS) {
+      overtimeRoundsPlayed++;
+      totalSeriesExecuted++;
+      const otSeed = (BASE_SEED + (totalSeriesExecuted - 1) * 104729) >>> 0;
+      const otFixed = fixedDrafts ? fixedDrafts[(totalSeriesExecuted - 1) % fixedDrafts.length] : undefined;
+      console.log(
+        `\n>>> TIED ${slotWins[0]}-${slotWins[1]}! Starting Playoff Overtime Round #${overtimeRoundsPlayed} (+${gamesPerSeries} games, seed=${otSeed}) <<<`
+      );
+      const otSubList = runSingleSeriesSync(otSeed, otFixed);
+      ingestSubSeriesList(otSubList, totalSeriesExecuted, 'Overtime');
     }
   } else {
     for (let r = 0; r < ROUNDS; r++) {
@@ -535,6 +586,9 @@ try {
         console.log(`    ${m.padEnd(14)} ${ENTRY_A} ${mw.wins[0]} - ${mw.wins[1]} ${ENTRY_B}${mw.draws ? ` (${mw.draws}D)` : ''}`);
       }
     }
+    if (overtimeRoundsPlayed > 0) {
+      console.log(`  Overtime rounds played: ${overtimeRoundsPlayed}`);
+    }
     if (VERIFY_REPLAY) {
       console.log(`  Replay verification: PASSED (${verifiedCount}/${totalGames} games 100% deterministic)`);
     }
@@ -558,9 +612,7 @@ try {
     const ranked =
       ENTRY_A === ENTRY_B
         ? [makeStanding(0, ENTRY_A)]
-        : [makeStanding(0, ENTRY_A), makeStanding(1, ENTRY_B)].sort(
-            (a, b) => b.points - a.points || b.wins - a.wins || b.hpLeftSum - a.hpLeftSum
-          );
+        : rankQualifiers([makeStanding(0, ENTRY_A), makeStanding(1, ENTRY_B)], bundleMatches);
     writeLeagueBundle({
       runDir: OUT_DIR,
       seed: BASE_SEED,
@@ -569,7 +621,7 @@ try {
           ? 'single-draft-series'
           : 'plan-a-paired-series'
         : 'single-map-rounds',
-      seriesPerPair: SERIES_MODE ? SERIES_COUNT : ROUNDS,
+      seriesPerPair: totalSeriesExecuted,
       saveReplays: SAVE_REPLAY,
       maps: mapPool,
       entries: ENTRY_A === ENTRY_B ? [ENTRY_A] : [ENTRY_A, ENTRY_B],
