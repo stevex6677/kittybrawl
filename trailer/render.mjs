@@ -3,14 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { END, FPS } from './timeline.mjs';
 import { FFMPEG as ff, KB, launch, TOOLS } from './env.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..');
+const film = process.env.KB_FILM ? path.join(here, process.env.KB_FILM) : here; // KB_FILM=s1 draws the film in trailer/s1 instead
+const { END, FPS } = await import(`${film}/timeline.mjs`);
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf('--' + k); return i < 0 ? d : argv[i + 1]; };
 const fonts = path.join(TOOLS, 'node_modules/@fontsource');
-const files = { '/': `${here}/edit.html`, '/edit.js': `${here}/edit.js`, '/timeline.mjs': `${here}/timeline.mjs`, '/phone.png': `${here}/assets/phone.png`,
+const files = { '/': `${here}/edit.html`, '/edit.js': `${film}/edit.js`, '/timeline.mjs': `${film}/timeline.mjs`, '/phone.png': `${here}/assets/phone.png`,
   '/font/lilita.woff2': `${fonts}/lilita-one/files/lilita-one-latin-400-normal.woff2`, '/font/titan.woff2': `${fonts}/titan-one/files/titan-one-latin-400-normal.woff2`, '/font/play.woff2': `${fonts}/playfair-display/files/playfair-display-latin-600-italic.woff2` };
-const type = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', woff2: 'font/woff2' };
+const type = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', svg: 'image/svg+xml', woff2: 'font/woff2' };
 const browser = await launch(['--force-color-profile=srgb']);
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
 page.on('pageerror', (e) => console.log('[pageerror]', String(e))); page.on('console', (m) => m.type() === 'error' && console.log('[page]', m.text()));
@@ -21,11 +22,15 @@ await page.route('http://film.local/**', (r) => {
 });
 const meta = Object.fromEntries(fs.readdirSync(`${KB}/clips`).filter((id) => fs.existsSync(`${KB}/clips/${id}/meta.json`)).map((id) => [id, JSON.parse(fs.readFileSync(`${KB}/clips/${id}/meta.json`))]));
 await page.addInitScript(`window.__META=${JSON.stringify(meta)}`);
+if (fs.existsSync(`${film}/data.mjs`)) await page.addInitScript(`window.__S1=${JSON.stringify(await (await import(`${film}/data.mjs`)).default)}`);
 await page.goto('http://film.local/');
 await page.waitForFunction(() => window.__ready, null, { timeout: 30000 });
 const cdp = await page.context().newCDPSession(page);
 const shot = async (n, q) => { await page.evaluate((k) => window.__draw(k), n); return Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: q, optimizeForSpeed: true })).data, 'base64'); };
-if (opt('still')) {
+if (opt('png')) { // one lossless frame: --png <frame number> --out file.png
+  await page.evaluate((k) => window.__draw(k), Number(opt('png')));
+  fs.writeFileSync(opt('out'), Buffer.from((await page.evaluate(() => document.getElementById('c').toDataURL('image/png'))).split(',')[1], 'base64'));
+} else if (opt('still')) {
   const dir = `${KB}/stills`; fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
   let i = 0; for (const t of opt('still').split(',')) fs.writeFileSync(`${dir}/s${String(i++).padStart(3, '0')}.jpg`, await shot(Math.round(Number(t) * FPS), 90));
 } else {

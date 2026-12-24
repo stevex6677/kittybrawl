@@ -1,0 +1,6 @@
+/* Broadcast version of the replay scoreboard: bigger names with the lab's logo. */
+.r3d-perf-bar,.autosave-pill,.controller-toast,.fe-sound-pill,#btn-fullscreen,.menu-tip,.menu-pill,#btn-menu,.rm-controls,.rm-modal,.rm-toast{display:none!important}
+*{cursor:none!important}
+.rm-team h2{display:flex;align-items:center;gap:9px;font-size:25px;line-height:1.15}
+.rm-team h2 img{width:28px;height:28px;padding:4px;border-radius:8px;background:#fff8e7}
+.rm-team.blue h2{flex-direction:row-reverse}

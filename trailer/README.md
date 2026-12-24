@@ -4,6 +4,8 @@ A 66 s, 1080p60, 16:9 trailer with English on-screen text. All gameplay and menu
 
 The finished film is `trailer/out/kitty-brawl-trailer.mp4`. It is git-ignored; rebuild it with the steps below.
 
+The Season 1 qualifier promo (60 s, real tournament matches, with cover) is a separate film in [`s1/`](s1/README.md); it shares this folder's renderer and tools.
+
 ## The idea
 
 It sells two things: what the game is, and how much fun it is with friends on one couch. Six players join with whatever they have (keyboard, controllers, phones), then every scene is one readable gag from a real 3v3, ending on a match-point win and REMATCH?
