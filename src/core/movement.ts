@@ -43,7 +43,7 @@ import {
 } from './constants';
 import type { CoreContext } from './context';
 import { abandonedReviveProgress, isWellFed } from './foodAndSupport';
-import { BATH, slideOnTile, slippery, waterCharge } from './maps/bathroom';
+import { BATH, bathTileSlipperiness, slideOnTile, slippery, waterCharge } from './maps/bathroom';
 import {
   CARRY_SPEED,
   PAN_CARRY_SPEED,
@@ -312,7 +312,8 @@ export function updatePlayer(
       p.impulsePool.y = 0;
       // Soaked cats whiffing a combat swipe on slippery bathroom tiles skid forward off-balance!
       if (combatWhiff && p.bath && p.bath.wet >= 2 && slippery(ctx.arena, p)) {
-        const slipSpeed = BATH.wetWhiffSlide[p.bath.wet] ?? 0;
+        const slipFactor = bathTileSlipperiness(ctx.simTime);
+        const slipSpeed = (BATH.wetWhiffSlide[p.bath.wet] ?? 0) * slipFactor;
         if (slipSpeed > 0) {
           const sx = Math.cos(p.facingAngle) * slipSpeed;
           const sy = Math.sin(p.facingAngle) * slipSpeed;
@@ -825,8 +826,9 @@ export function updatePlayer(
     ? computeTapFrequency(p.brakeTapTimestamps, ctx.simTime)
     : 0;
 
-  const slick = slippery(ctx.arena, p);
-  const effectiveMaxSpeed = slick ? baseMoveSpeed * BATH.tileSpeedScale : baseMoveSpeed;
+  const slipFactor = slippery(ctx.arena, p) ? bathTileSlipperiness(ctx.simTime) : 0;
+  const slick = slipFactor > 0.001;
+  const effectiveMaxSpeed = baseMoveSpeed * (1 + (BATH.tileSpeedScale - 1) * slipFactor);
   const gestureTargetSpeed =
     frame.gestureMoveSpeed !== undefined
       ? Math.min(Math.max(0, frame.gestureMoveSpeed) * speedScale, effectiveMaxSpeed)
@@ -898,11 +900,9 @@ export function updatePlayer(
 
     const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
     if (kbSpeed > 0) {
-      const kbDrag = slick
-        ? BATH.knockDrag
-        : p.knockbackLockTimer > 0
-          ? KNOCKBACK_LOCK_DRAG
-          : Math.max(4.5, friction * 2.4);
+      const dryKbDrag =
+        p.knockbackLockTimer > 0 ? KNOCKBACK_LOCK_DRAG : Math.max(4.5, friction * 2.4);
+      const kbDrag = dryKbDrag + (BATH.knockDrag - dryKbDrag) * slipFactor;
       const nextKb = Math.max(
         0,
         (kbSpeed + DRY_FRICTION_SPEED) * Math.exp(-kbDrag * dt) - DRY_FRICTION_SPEED
@@ -919,7 +919,8 @@ export function updatePlayer(
 
     const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
     if (kbSpeed > 0) {
-      const kbDrag = slick ? BATH.knockDrag : Math.max(4.5, friction * 2.4);
+      const dryKbDrag = Math.max(4.5, friction * 2.4);
+      const kbDrag = dryKbDrag + (BATH.knockDrag - dryKbDrag) * slipFactor;
       const nextKb = Math.max(
         0,
         (kbSpeed + DRY_FRICTION_SPEED) * Math.exp(-kbDrag * dt) - DRY_FRICTION_SPEED
@@ -956,9 +957,8 @@ export function updatePlayer(
     ctx.emit({ type: 'dash-trail', player: p });
 
     if (p.dashTimer <= 0) {
-      const momentum = slick
-        ? BATH.dashMomentum
-        : Math.max(0, Math.min(0.98, ctx.config.controlMomentum));
+      const dryMom = Math.max(0, Math.min(0.98, ctx.config.controlMomentum));
+      const momentum = dryMom + (BATH.dashMomentum - dryMom) * slipFactor;
       if (frame.directMoveVector !== undefined) {
         if (momentum <= 0.001) {
           p.selfVel.x = 0;
@@ -981,7 +981,8 @@ export function updatePlayer(
 
     const kbSpeed = Math.hypot(p.knockbackVel.x, p.knockbackVel.y);
     if (kbSpeed > 0) {
-      const kbDrag = slick ? BATH.knockDrag : Math.max(4.5, friction * 2.4);
+      const dryKbDrag = Math.max(4.5, friction * 2.4);
+      const kbDrag = dryKbDrag + (BATH.knockDrag - dryKbDrag) * slipFactor;
       const nextKb = Math.max(
         0,
         (kbSpeed + DRY_FRICTION_SPEED) * Math.exp(-kbDrag * dt) - DRY_FRICTION_SPEED
@@ -1009,10 +1010,10 @@ export function updatePlayer(
       p.selfVel.x = 0;
       p.selfVel.y = 0;
     } else if (slick) {
-      slideOnTile(p.selfVel, dir, effectiveMaxSpeed, dt);
+      slideOnTile(p.selfVel, dir, effectiveMaxSpeed, dt, slipFactor);
       const speed = Math.hypot(p.selfVel.x, p.selfVel.y);
       const forward = dir && p.selfVel.x * dir.x + p.selfVel.y * dir.y > speed * 0.92;
-      p.bath!.sliding = !forward && speed > 50;
+      p.bath!.sliding = slipFactor > 0.08 && !forward && speed > 50;
     } else if (momentum <= 0.001) {
       p.selfVel.x = targetVx;
       p.selfVel.y = targetVy;
@@ -1289,7 +1290,7 @@ export function updatePlayer(
           noticeKind: p.bath
             ? 'none'
             : p.snowBackyard
-              ? isCatOnSnow(ctx.arena, p)
+              ? isCatOnSnow(ctx.arena, p, ctx.simTime)
                 ? 'pack-hint'
                 : 'step-snow'
               : 'no-springs',

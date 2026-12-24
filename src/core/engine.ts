@@ -1839,6 +1839,7 @@ export class GameEngine {
         damageCold: (victim, source, amount) => {
           const before = victim.hp;
           victim.hp = Math.max(0, victim.hp - this.incomingDamage(victim, amount));
+          // Record continuous snow-cold DoT as environmental drain so it never spams per-frame combat hit bubbles.
           victim.boundaryDamageTotal += Math.max(0, before - victim.hp);
           if (!victim.hp && source && this.areEnemies(source, victim)) {
             victim.snowBackyard!.killedBy = source.id;
@@ -1846,7 +1847,7 @@ export class GameEngine {
         },
         onColdParticle: (cat) => this.emit({ type: 'snow-chill', player: cat }),
         onWarmSteam: (cat) => this.emit({ type: 'snow-warm', player: cat }),
-      });
+      }, this.simTime);
     }
 
     // 2. Player vs Player body collision

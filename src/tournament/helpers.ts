@@ -133,10 +133,12 @@ export {
   itemImpactRadius,
   pickupTarget,
 } from '../kitchenItems';
-export { BATH, inRefillRange, inDryerRange } from '../bathroom';
+export { BATH, bathTileSlipperiness, inRefillRange, inDryerRange } from '../bathroom';
 export {
   SNOW_BACKYARD,
   frostLevelForExposure,
+  snowBlizzardProgress,
+  effectiveSnowGrillRadius,
   isOnSnowBackyardDeck,
   isNearSnowGrill,
   isSnowFloorAt,

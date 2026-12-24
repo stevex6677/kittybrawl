@@ -71,8 +71,14 @@ export const SNOW_BACKYARD = {
   warmupRate: 1.35,
   /** Seconds of holding Spring (neutral stick) on snow to craft 1 snowball. */
   packInterval: 0.45,
-  /** Max elevation (world units) considered touching ground snow (dry wooden furniture z > 5 is safe). */
+  /** Max elevation (world units) considered touching ground snow (dry wooden furniture z > 5 is safe before blizzard). */
   snowFloorZ: 5,
+  /** Seconds into a match when the blizzard begins expanding snow across decks/furniture and shrinking BBQ warmth. */
+  blizzardStartSec: 30,
+  /** Seconds into a match when the blizzard reaches 100% full-arena coverage (including all high ground) and BBQ warmth fades to 0. */
+  blizzardFullSec: 90,
+  /** Height band (world units) swept by rising snow cover from 30s -> 90s (covers all stumps 32, benches 34, picnic table 42). */
+  blizzardMaxHeight: 50,
   /** Attribution window (s) so knocking an enemy into snow credits the freeze KO. */
   hitCreditWindow: 4.0,
   /** AI snow-crafting & warmth thresholds. */
@@ -108,46 +114,68 @@ export function snowBackyardState(): SnowBackyardPlayerState {
   };
 }
 
-/** True if `(pos.x, pos.y)` lies on the dry covered north porch or either shoveled side terrace. */
-export function isOnSnowBackyardDeck(arena: ArenaMap, pos: Vec2): boolean {
+/** 0..1 blizzard intensity: 0 for t <= 30s, rises linearly to 1 at t >= 90s. */
+export function snowBlizzardProgress(simTime = 0): number {
+  const span = Math.max(1, SNOW_BACKYARD.blizzardFullSec - SNOW_BACKYARD.blizzardStartSec);
+  return Math.max(0, Math.min(1, (simTime - SNOW_BACKYARD.blizzardStartSec) / span));
+}
+
+/** Current effective BBQ grill warm-circle radius (shrinks linearly from full heatRadius at 30s to 0 at 90s). */
+export function effectiveSnowGrillRadius(arena: ArenaMap, simTime = 0): number {
+  const sb = arena.snowBackyard;
+  if (!sb) return 0;
+  return Math.max(0, sb.heatRadius * (1 - snowBlizzardProgress(simTime)));
+}
+
+/** True if `(pos.x, pos.y)` lies on the dry covered north porch or either shoveled side terrace (shrinks from 30s -> 90s). */
+export function isOnSnowBackyardDeck(arena: ArenaMap, pos: Vec2, simTime = 0): boolean {
   const sb = arena.snowBackyard;
   if (!sb) return false;
-  if (pos.y <= sb.deckDepth) return true;
-  if (pos.y <= sb.sideDeckBottom) {
-    const leftEdge = 28 + sb.sideDeckWidth;
-    const rightEdge = arena.width - 28 - sb.sideDeckWidth;
+  const u = snowBlizzardProgress(simTime);
+  if (u >= 1) return false;
+  const dryScale = 1 - u;
+  if (pos.y <= sb.deckDepth * dryScale) return true;
+  if (pos.y <= sb.sideDeckBottom * dryScale) {
+    const sideW = sb.sideDeckWidth * dryScale;
+    const leftEdge = 28 + sideW;
+    const rightEdge = arena.width - 28 - sideW;
     if (pos.x <= leftEdge || pos.x >= rightEdge) return true;
   }
   return false;
 }
 
-/** True if `(pos.x, pos.y)` lies inside the outdoor BBQ grill's warm melted-stone heat circle. */
-export function isNearSnowGrill(arena: ArenaMap, pos: Vec2): boolean {
+/** True if `(pos.x, pos.y)` lies inside the outdoor BBQ grill's warm melted-stone heat circle (shrinks to 0 at 90s). */
+export function isNearSnowGrill(arena: ArenaMap, pos: Vec2, simTime = 0): boolean {
   const sb = arena.snowBackyard;
   if (!sb) return false;
-  return Math.hypot(pos.x - sb.grillHeatPos.x, pos.y - sb.grillHeatPos.y) <= sb.heatRadius;
+  const r = effectiveSnowGrillRadius(arena, simTime);
+  if (r <= 0.5) return false;
+  return Math.hypot(pos.x - sb.grillHeatPos.x, pos.y - sb.grillHeatPos.y) <= r;
 }
 
 /**
- * True if `(pos.x, pos.y)` is a snowy floor spot (outside the covered dry decks and outside
- * the BBQ grill's melted-stone heat circle). Used both for ground-level cold checks and
- * deciding where cats can crouch to manually pack snowballs.
+ * True if `(pos.x, pos.y)` is a snowy floor spot (outside the shrinking dry decks and outside
+ * the shrinking BBQ grill warm circle). Used for cold checks and packing snowballs.
  */
-export function isSnowFloorAt(arena: ArenaMap, pos: Vec2): boolean {
+export function isSnowFloorAt(arena: ArenaMap, pos: Vec2, simTime = 0): boolean {
   if (!arena.snowBackyard) return false;
-  return !isOnSnowBackyardDeck(arena, pos) && !isNearSnowGrill(arena, pos);
+  return !isOnSnowBackyardDeck(arena, pos, simTime) && !isNearSnowGrill(arena, pos, simTime);
 }
 
 /**
- * True when a cat's paws are actually touching ground snow:
- * - Standing on dry wooden decks, inside the BBQ heat circle, or perched up on dry
- *   jumpable wooden furniture (`z > 5`) keeps paws off the snow!
+ * True when a cat is exposed to snow cold:
+ * - For t <= 30s: dry wooden decks, BBQ heat circle, and elevated wooden furniture (`z > 5`) stay safe.
+ * - From 30s -> 90s: dry decks and BBQ warmth shrink linearly to 0 while blizzard snow climbs up elevated furniture;
+ *   at 90s the entire arena (including all high ground) is snow-covered.
  */
-export function isCatOnSnow(arena: ArenaMap, p: PlayerState): boolean {
+export function isCatOnSnow(arena: ArenaMap, p: PlayerState, simTime = 0): boolean {
   if (!arena.snowBackyard) return false;
-  if (p.z > SNOW_BACKYARD.snowFloorZ || p.groundZ > SNOW_BACKYARD.snowFloorZ) return false;
   if (p.jumpPhase === 'airborne') return false;
-  return isSnowFloorAt(arena, p.pos);
+  const u = snowBlizzardProgress(simTime);
+  if (u >= 0.999) return true;
+  const maxSnowZ = SNOW_BACKYARD.snowFloorZ + u * SNOW_BACKYARD.blizzardMaxHeight;
+  if (p.z > maxSnowZ || p.groundZ > maxSnowZ) return false;
+  return isSnowFloorAt(arena, p.pos, simTime);
 }
 
 /** True if Didi's friendly Space Heater is actively warming this cat in the snow. */
@@ -183,7 +211,8 @@ export function updateSnowBackyard(
   players: PlayerState[],
   spaceHeaters: SpaceHeaterEntity[],
   dt: number,
-  cb: SnowBackyardStepCallbacks
+  cb: SnowBackyardStepCallbacks,
+  simTime = 0
 ): void {
   if (!arena.snowBackyard) return;
 
@@ -206,8 +235,8 @@ export function updateSnowBackyard(
     sb.lastAttackerTimer = Math.max(0, sb.lastAttackerTimer - dt);
     if (sb.lastAttackerTimer <= 0) sb.lastAttackerId = -1;
 
-    sb.nearGrill = isNearSnowGrill(arena, p.pos) && p.z < 55;
-    sb.onSnow = isCatOnSnow(arena, p);
+    sb.nearGrill = isNearSnowGrill(arena, p.pos, simTime) && p.z < 55;
+    sb.onSnow = isCatOnSnow(arena, p, simTime);
 
     const heaterWarm = isWarmedBySpaceHeater(p, players, spaceHeaters);
     // Standing on ground snow always accumulates cold (Didi's Space Heater slows it to 0.45x instead of full immunity).
@@ -236,7 +265,7 @@ export function updateSnowBackyard(
       if (sb.coldExposure > 0) {
         const rate = sb.nearGrill || heaterWarm ? SNOW_BACKYARD.warmupRate * 1.6 : SNOW_BACKYARD.warmupRate;
         sb.coldExposure = Math.max(0, sb.coldExposure - rate * dt);
-        if (wasChilled && sb.warmSteamTimer <= 0 && (sb.nearGrill || heaterWarm || isOnSnowBackyardDeck(arena, p.pos))) {
+        if (wasChilled && sb.warmSteamTimer <= 0 && (sb.nearGrill || heaterWarm || isOnSnowBackyardDeck(arena, p.pos, simTime))) {
           sb.warmSteamTimer = 0.42;
           cb.onWarmSteam?.(p);
         }

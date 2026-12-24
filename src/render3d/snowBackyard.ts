@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { SNOW_BACKYARD_WALL_FRACTION, WALL_THICKNESS } from '../arena';
+import { snowBlizzardProgress } from '../snowBackyard';
 import type { GameEngine } from '../engine';
 import { mulberry32 } from '../render/view';
 import type { ArenaMap, RectObstacle } from '../types';
@@ -1557,15 +1558,18 @@ export class SnowBackyardScene3D implements IArenaScene3D {
   }
 
   public update(time: number, engine?: GameEngine): void {
+    const blizzardU = engine ? snowBlizzardProgress(engine.simTime) : 0;
+    const windScale = 1 + blizzardU * 1.85;
     for (const n of this.swayNodes) {
-      n.obj.rotation.x = n.baseRotX + Math.sin(time * n.speed + n.phase) * n.amp;
-      n.obj.rotation.z = n.baseRotZ + Math.cos(time * (n.speed * 0.82) + n.phase) * n.amp * 0.85;
+      n.obj.rotation.x = n.baseRotX + Math.sin(time * n.speed * (1 + blizzardU * 0.5) + n.phase) * n.amp * windScale;
+      n.obj.rotation.z = n.baseRotZ + Math.cos(time * (n.speed * 0.82) * (1 + blizzardU * 0.5) + n.phase) * n.amp * 0.85 * windScale;
     }
     if (this.assets.lanternGlowMat) {
       this.assets.lanternGlowMat.emissiveIntensity = 1.65 + Math.sin(time * 3.6) * 0.16;
     }
-    // Gentle organic charcoal hearth fire flicker
-    this.grillLight.intensity = 215 + Math.sin(time * 7.5) * 18 + Math.sin(time * 13.1) * 9;
+    // Charcoal hearth fire dims gradually from 30s -> 90s as the blizzard shrinks the warm circle
+    const grillFade = Math.max(0.2, 1 - blizzardU * 0.75);
+    this.grillLight.intensity = (215 + Math.sin(time * 7.5) * 18 + Math.sin(time * 13.1) * 9) * grillFade;
     this.occlusionFader.update(engine);
   }
 

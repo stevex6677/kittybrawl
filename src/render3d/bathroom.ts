@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { ARENA_WIDTH, WALL_THICKNESS } from '../arena';
-import { BATH } from '../bathroom';
+import { BATH, bathTileSlipperiness } from '../bathroom';
 import type { GameEngine } from '../engine';
 import type { ArenaMap } from '../types';
 import { ClassicBathFurniture } from './bathroomClassic';
@@ -43,6 +43,7 @@ export class BathroomScene3D implements IArenaScene3D {
   private readonly windowLights: THREE.SpotLight[] = [];
   private readonly sunbeams: THREE.MeshBasicMaterial[] = [];
   private readonly occlusionFader = new OcclusionFader();
+  private readonly floorWetUniform = { value: 1 };
   private readonly disposables: { dispose(): void }[] = [];
 
   get loadState() {
@@ -179,15 +180,17 @@ export class BathroomScene3D implements IArenaScene3D {
       { x: tub.x + tub.w + 10, y: tub.y + tub.h + 20, r: 110 },
     ], bath!.mats));
     // Puddles: a smooth dark film over the same stone, with a rounded meniscus around it.
+    // `uFloorWet` fades linearly from 1 -> 0 across 30s -> 90s as the bathroom floor dries out.
     marble.onBeforeCompile = (shader) => {
       shader.uniforms.wetMap = { value: wetMap };
+      shader.uniforms.uFloorWet = this.floorWetUniform;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vRoom;')
         .replace('#include <uv_vertex>', '#include <uv_vertex>\nvRoom = uv;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vRoom;\nuniform sampler2D wetMap;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vRoom;\nuniform sampler2D wetMap;\nuniform float uFloorWet;')
         .replace('#include <map_fragment>', `#include <map_fragment>
-          float film = texture2D(wetMap, vRoom).r;
+          float film = texture2D(wetMap, vRoom).r * uFloorWet;
           diffuseColor.rgb *= mix(vec3(1.), vec3(.84, .9, .92), film);`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           roughnessFactor = mix(roughnessFactor, .035, smoothstep(.2, .8, film));`)
@@ -195,7 +198,7 @@ export class BathroomScene3D implements IArenaScene3D {
           vec2 cell = vec2(.0022, .003);
           vec2 slope = vec2(
             texture2D(wetMap, vRoom + vec2(cell.x, 0.)).r - texture2D(wetMap, vRoom - vec2(cell.x, 0.)).r,
-            texture2D(wetMap, vRoom - vec2(0., cell.y)).r - texture2D(wetMap, vRoom + vec2(0., cell.y)).r);
+            texture2D(wetMap, vRoom - vec2(0., cell.y)).r - texture2D(wetMap, vRoom + vec2(0., cell.y)).r) * uFloorWet;
           normal = normalize(mix(normal, nonPerturbedNormal, film * .9)
             - (viewMatrix * vec4(slope.x, 0., slope.y, 0.)).xyz * .16);`);
     };
@@ -508,6 +511,7 @@ export class BathroomScene3D implements IArenaScene3D {
   }
 
   update(time: number, engine?: GameEngine) {
+    this.floorWetUniform.value = engine ? bathTileSlipperiness(engine.simTime) : 1;
     if (this.photo) {
       this.photo.ripples.offset.set(time * 0.021, time * 0.034);
       for (const [i, beam] of this.sunbeams.entries()) beam.opacity = 0.095 + Math.sin(time * 0.7 + i * 1.8) * 0.018;

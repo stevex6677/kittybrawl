@@ -1,4 +1,4 @@
-import { BATH, slippery, waterCharge } from '../bathroom';
+import { BATH, bathTileSlipperiness, slippery, waterCharge } from '../bathroom';
 import { BACKYARD, isNearBbqGrill } from '../backyard';
 import {
   SNOW_BACKYARD,
@@ -631,7 +631,7 @@ export class CatAiBrain {
     if (me.bath && engine.arena.bath && !me.skillActive && !me.skillPending) {
       const nearest = (points: Vec2[]) => [...points].sort((a, b) => dist(me.pos, a) - dist(me.pos, b))[0];
       const approach = (point: Vec2, radius: number) => {
-        const lead = slippery(engine.arena, me) ? BATH.aiStopLead : 0;
+        const lead = slippery(engine.arena, me) ? BATH.aiStopLead * bathTileSlipperiness(engine.simTime) : 0;
         if (Math.hypot(point.x - me.pos.x - lead * me.selfVel.x, point.y - me.pos.y - lead * me.selfVel.y) < radius)
           return this.emptyFrame();
         return this.applyHissteriaAdaptation(
@@ -810,7 +810,7 @@ export class CatAiBrain {
         !sb.chilled &&
         !me.kitchenItem
       ) {
-        if (isCatOnSnow(engine.arena, me)) {
+        if (isCatOnSnow(engine.arena, me, engine.simTime)) {
           const fresh = !this.snowPackingHold;
           this.snowPackingHold = true;
           return this.applyHissteriaAdaptation(me, prof, {
@@ -827,7 +827,7 @@ export class CatAiBrain {
           { x: engine.arena.width * 0.34, y: arenaSb.deckDepth + 44 },
           { x: engine.arena.width * 0.66, y: arenaSb.deckDepth + 44 },
           { x: arenaSb.grillHeatPos.x, y: arenaSb.deckDepth + 54 },
-        ].filter((pt) => isSnowFloorAt(engine.arena, pt) && !outsideArena(engine.arena, pt, 24));
+        ].filter((pt) => isSnowFloorAt(engine.arena, pt, engine.simTime) && !outsideArena(engine.arena, pt, 24));
         if (snowCandidates.length > 0) {
           snowCandidates.sort(
             (a, b) =>

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { effectiveSnowGrillRadius, snowBlizzardProgress } from '../snowBackyard';
 import type { GameEngine } from '../engine';
 import type { AutomaticFeederEntity } from '../types';
 import { OcclusionFader, type BoxOccluderHandle } from './occlusionFade';
@@ -124,6 +125,10 @@ export class SnowBackyardEffects3D {
   private readonly grillAuraMat: THREE.MeshBasicMaterial;
   private readonly grillWarmDisc: THREE.Mesh;
   private readonly grillWarmDiscMat: THREE.MeshBasicMaterial;
+  private readonly blizzardFrostMat: THREE.MeshBasicMaterial;
+  private readonly northFrostMesh: THREE.Mesh;
+  private readonly westFrostMesh: THREE.Mesh;
+  private readonly eastFrostMesh: THREE.Mesh;
   private readonly grillProgressMat: THREE.MeshBasicMaterial;
   private readonly grillProgressRing: THREE.Mesh;
   private readonly grillFoodItems: GrilledItemSpec[] = [];
@@ -236,6 +241,24 @@ export class SnowBackyardEffects3D {
     );
     this.grillWarmDisc.position.y = 0.9;
     this.root.add(this.grillWarmDisc);
+
+    // 3b. Advancing blizzard snow-blanket strips creeping across the dry north porch & side terraces (30s -> 90s)
+    this.blizzardFrostMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: 0xe6f2ff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      })
+    );
+    const unitPlane = this.track(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+    this.northFrostMesh = new THREE.Mesh(unitPlane, this.blizzardFrostMat);
+    this.westFrostMesh = new THREE.Mesh(unitPlane, this.blizzardFrostMat);
+    this.eastFrostMesh = new THREE.Mesh(unitPlane, this.blizzardFrostMat);
+    this.northFrostMesh.visible = false;
+    this.westFrostMesh.visible = false;
+    this.eastFrostMesh.visible = false;
+    this.root.add(this.northFrostMesh, this.westFrostMesh, this.eastFrostMesh);
 
     this.grillProgressMat = this.track(
       new THREE.MeshBasicMaterial({
@@ -527,28 +550,73 @@ export class SnowBackyardEffects3D {
     }
     this.lastSimTime = engine.simTime;
 
-    this.updateBbqGrill(engine.feeder, sb.grillHeatPos, sb.heatRadius, engine, time);
+    const effRadius = effectiveSnowGrillRadius(engine.arena, engine.simTime);
+    const blizzardU = snowBlizzardProgress(engine.simTime);
+    this.updateBbqGrill(engine.feeder, sb.grillHeatPos, effRadius, blizzardU, engine, time);
+    this.updateBlizzardDeckCover(engine, blizzardU);
     this.updatePackingSnowballs(engine, time);
     this.updateSnowPawPrints(engine, simDt);
+  }
+
+  private updateBlizzardDeckCover(engine: GameEngine, blizzardU: number): void {
+    const sb = engine.arena.snowBackyard;
+    if (!sb || blizzardU <= 0.005) {
+      this.northFrostMesh.visible = false;
+      this.westFrostMesh.visible = false;
+      this.eastFrostMesh.visible = false;
+      return;
+    }
+    const w = engine.arena.width;
+    const dryScale = 1 - blizzardU;
+    this.blizzardFrostMat.opacity = Math.min(0.76, 0.22 + blizzardU * 0.56);
+
+    // North porch: snow creeps north from `deckDepth` toward the house wall (`y = 0`)
+    const northCovered = sb.deckDepth * blizzardU;
+    this.northFrostMesh.visible = northCovered > 1;
+    this.northFrostMesh.position.set(w * 0.5, 2.8, sb.deckDepth - northCovered * 0.5);
+    this.northFrostMesh.scale.set(w - 56, 1, northCovered);
+
+    // West & East side terraces: snow creeps outward toward the side fences & north toward the porch
+    const sideCoveredW = sb.sideDeckWidth * blizzardU;
+    const sideStartY = sb.deckDepth;
+    const sideLenY = Math.max(0, sb.sideDeckBottom - sideStartY);
+    const showSide = sideCoveredW > 1 && sideLenY > 1;
+    this.westFrostMesh.visible = showSide;
+    this.eastFrostMesh.visible = showSide;
+    if (showSide) {
+      const leftDryEdge = 28 + sb.sideDeckWidth * dryScale;
+      const rightDryEdge = w - 28 - sb.sideDeckWidth * dryScale;
+      this.westFrostMesh.position.set(leftDryEdge + sideCoveredW * 0.5, 2.8, sideStartY + sideLenY * 0.5);
+      this.westFrostMesh.scale.set(sideCoveredW, 1, sideLenY);
+      this.eastFrostMesh.position.set(rightDryEdge - sideCoveredW * 0.5, 2.8, sideStartY + sideLenY * 0.5);
+      this.eastFrostMesh.scale.set(sideCoveredW, 1, sideLenY);
+    }
   }
 
   private updateBbqGrill(
     feeder: AutomaticFeederEntity | null,
     heatPos: { x: number; y: number },
     heatRadius: number,
+    blizzardU: number,
     engine: GameEngine,
     time: number
   ): void {
     const anyNear = engine.players.some((p) => p.hp > 0 && p.snowBackyard?.nearGrill);
 
-    this.grillAuraRing.position.set(heatPos.x, 1.4, heatPos.y);
-    this.grillWarmDisc.position.set(heatPos.x, 0.9, heatPos.y);
-    const pulse = 0.5 + 0.5 * Math.sin(time * (anyNear ? 4.4 : 2.3));
-    const ringScale = heatRadius * (1 + Math.sin(time * 2.2) * 0.008);
-    this.grillAuraRing.scale.set(ringScale, 1, ringScale);
-    this.grillWarmDisc.scale.set(heatRadius, 1, heatRadius);
-    this.grillAuraMat.opacity = anyNear ? 0.54 + pulse * 0.2 : 0.34 + pulse * 0.14;
-    this.grillWarmDiscMat.opacity = anyNear ? 0.13 + pulse * 0.05 : 0.08 + pulse * 0.03;
+    const hasWarmZone = heatRadius > 1.5;
+    this.grillAuraRing.visible = hasWarmZone;
+    this.grillWarmDisc.visible = hasWarmZone;
+    if (hasWarmZone) {
+      this.grillAuraRing.position.set(heatPos.x, 1.4, heatPos.y);
+      this.grillWarmDisc.position.set(heatPos.x, 0.9, heatPos.y);
+      const pulse = 0.5 + 0.5 * Math.sin(time * (anyNear ? 4.4 : 2.3));
+      const ringScale = heatRadius * (1 + Math.sin(time * 2.2) * 0.008);
+      this.grillAuraRing.scale.set(ringScale, 1, ringScale);
+      this.grillWarmDisc.scale.set(heatRadius, 1, heatRadius);
+      const fade = Math.max(0.25, 1 - blizzardU * 0.65);
+      this.grillAuraMat.opacity = (anyNear ? 0.54 + pulse * 0.2 : 0.34 + pulse * 0.14) * fade;
+      this.grillWarmDiscMat.opacity = (anyNear ? 0.13 + pulse * 0.05 : 0.08 + pulse * 0.03) * fade;
+    }
 
     if (!feeder) {
       this.grillRoot.visible = false;
@@ -573,8 +641,9 @@ export class SnowBackyardEffects3D {
       : 0;
     const lidLift = dispensing ? Math.sin(dispFrac * Math.PI) * 0.44 : 0;
     this.grillLidPivot.rotation.x = -0.96 - lidLift;
+    const emberFade = Math.max(0.25, 1 - blizzardU * 0.7);
     this.emberMat.emissiveIntensity =
-      1.85 + Math.sin(time * 8.2) * 0.35 + (dispensing ? 0.65 : 0) + (anyNear ? 0.25 : 0);
+      (1.85 + Math.sin(time * 8.2) * 0.35 + (dispensing ? 0.65 : 0) + (anyNear ? 0.25 : 0)) * emberFade;
 
     const foodFrac = clamp01(feeder.amount / Math.max(1, feeder.maxAmount));
     for (let i = 0; i < this.grillFoodItems.length; i++) {

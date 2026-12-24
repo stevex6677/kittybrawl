@@ -66,7 +66,7 @@ import {
   throwChargeRangeMult,
 } from './constants';
 import type { CoreContext, SpringLaunchAimResult } from './context';
-import { BATH, slippery, soakBath, waterCharge } from './maps/bathroom';
+import { BATH, bathTileSlipperiness, slippery, soakBath, waterCharge } from './maps/bathroom';
 import { dishGuide, heldDish } from './maps/kitchenItems';
 import { SNOW_BACKYARD, isCatOnSnow } from './maps/snowBackyard';
 import {
@@ -480,7 +480,7 @@ export function springInput(
       p.skillActive !== 'roomba-ride' &&
       !p.kitchenItem &&
       p.springs < SNOW_BACKYARD.snowballMax &&
-      isCatOnSnow(ctx.arena, p)
+      isCatOnSnow(ctx.arena, p, ctx.simTime)
   );
   const hasRangedAmmo = p.springs > 0 || p.megaShotCharges > 0;
   if (
@@ -717,8 +717,9 @@ export function performDartAttack(
     dartRadius
   );
   if (powerShot && attacker.jumpPhase === 'grounded' && slippery(ctx.arena, attacker)) {
-    attacker.knockbackVel.x -= Math.cos(aim.angle) * BATH.power.recoil;
-    attacker.knockbackVel.y -= Math.sin(aim.angle) * BATH.power.recoil;
+    const slip = bathTileSlipperiness(ctx.simTime);
+    attacker.knockbackVel.x -= Math.cos(aim.angle) * BATH.power.recoil * slip;
+    attacker.knockbackVel.y -= Math.sin(aim.angle) * BATH.power.recoil * slip;
   }
   let aimBaseAngle = aim.angle;
   const startZ = attacker.z + SPRING_CRUISE_HEIGHT;
@@ -1636,9 +1637,11 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
             waterPark: true,
           });
         }
+        const bathSlip =
+          victim.bath && slippery(ctx.arena, victim) ? bathTileSlipperiness(ctx.simTime) : 0;
         const wetSlipMult =
-          victim.bath && slippery(ctx.arena, victim)
-            ? (BATH.wetKnockbackScale[victim.bath.wet] ?? 1)
+          victim.bath && bathSlip > 0
+            ? 1 + ((BATH.wetKnockbackScale[victim.bath.wet] ?? 1) - 1) * bathSlip
             : 1;
         const impact =
           (victim.bath
@@ -1646,10 +1649,10 @@ export function updateDarts(ctx: CoreContext, dt: number): void {
             : dart.waterParkJet
               ? 145
               : 210) * (dart.megaShot ? MEGA_SHOT_KNOCKBACK_MULT : 1);
-        if (victim.bath && victim.bath.wet >= 2 && slippery(ctx.arena, victim)) {
+        if (victim.bath && victim.bath.wet >= 2 && bathSlip > 0.15) {
           victim.knockbackLockTimer = Math.max(
             victim.knockbackLockTimer,
-            dart.powerShot ? 0.24 : 0.16
+            (dart.powerShot ? 0.24 : 0.16) * bathSlip
           );
         }
         const hitDuringDash = victim.dashTimer > 0;

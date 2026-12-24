@@ -57,6 +57,10 @@ export const BATH = {
   tileFriction: 0.16,
   knockDrag: 1.55,
   dashMomentum: 1.28,
+  /** Seconds into a match when bathroom floor tiles begin drying out (linearly 30s -> 90s). */
+  dryStartSec: 30,
+  /** Seconds into a match when bathroom floor tiles are 100% dry (identical traction to normal floor). */
+  dryFullSec: 90,
   aiDryThreshold: 2,
   /** With one shot left, the AI goes to refill unless an enemy is closer than this. */
   aiLastShotRange: 278,
@@ -90,6 +94,12 @@ export function bathState() {
   };
 }
 
+/** 1..0 bathroom tile slipperiness: 1 for t <= 30s, linearly decays to 0 (fully dry) at t >= 90s. */
+export function bathTileSlipperiness(simTime = 0): number {
+  const span = Math.max(1, BATH.dryFullSec - BATH.dryStartSec);
+  return Math.max(0, Math.min(1, 1 - (simTime - BATH.dryStartSec) / span));
+}
+
 export function slippery(arena: ArenaMap, p: PlayerState) {
   return (
     !!arena.bath &&
@@ -100,18 +110,37 @@ export function slippery(arena: ArenaMap, p: PlayerState) {
 }
 
 /** Apply traction along the input, then friction against the resulting motion.
- * Only limit the combined speed, so steering never cancels sideways drift. */
-export function slideOnTile(velocity: Vec2, dir: Vec2 | null, topSpeed: number, dt: number) {
+ * Only limit the combined speed, so steering never cancels sideways drift.
+ * As `slip` decays from 1 (wet tile) toward 0 (dry floor), dry grip smoothly takes over. */
+export function slideOnTile(velocity: Vec2, dir: Vec2 | null, topSpeed: number, dt: number, slip = 1) {
+  if (slip <= 0.001) {
+    velocity.x = dir ? dir.x * topSpeed : 0;
+    velocity.y = dir ? dir.y * topSpeed : 0;
+    return;
+  }
   const impulse = topSpeed * BATH.tileThrust * dt;
   if (dir) {
     velocity.x += dir.x * impulse;
     velocity.y += dir.y * impulse;
   }
   const speed = Math.hypot(velocity.x, velocity.y);
-  if (!speed) return;
-  const next = Math.min(topSpeed, Math.max(0, speed - topSpeed * BATH.tileFriction * dt));
-  velocity.x *= next / speed;
-  velocity.y *= next / speed;
+  if (speed > 0) {
+    const next = Math.min(topSpeed, Math.max(0, speed - topSpeed * BATH.tileFriction * dt));
+    velocity.x *= next / speed;
+    velocity.y *= next / speed;
+  }
+  if (slip < 0.999) {
+    const targetVx = dir ? dir.x * topSpeed : 0;
+    const targetVy = dir ? dir.y * topSpeed : 0;
+    const gripRate = ((1 - slip) / Math.max(0.04, slip)) * 4.5;
+    const alpha = 1 - Math.exp(-gripRate * dt);
+    velocity.x += (targetVx - velocity.x) * alpha;
+    velocity.y += (targetVy - velocity.y) * alpha;
+    if (!dir && Math.hypot(velocity.x, velocity.y) < 1) {
+      velocity.x = 0;
+      velocity.y = 0;
+    }
+  }
 }
 
 export function inRefillRange(source: Vec2, pos: Vec2) {
