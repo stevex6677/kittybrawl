@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { effectiveSnowGrillRadius, snowBlizzardProgress } from '../snowBackyard';
+import { SNOW_BACKYARD, effectiveSnowGrillRadius, snowBlizzardProgress } from '../snowBackyard';
 import type { GameEngine } from '../engine';
 import type { AutomaticFeederEntity } from '../types';
 import { OcclusionFader, type BoxOccluderHandle } from './occlusionFade';
@@ -125,10 +125,12 @@ export class SnowBackyardEffects3D {
   private readonly grillAuraMat: THREE.MeshBasicMaterial;
   private readonly grillWarmDisc: THREE.Mesh;
   private readonly grillWarmDiscMat: THREE.MeshBasicMaterial;
-  private readonly blizzardFrostMat: THREE.MeshBasicMaterial;
-  private readonly northFrostMesh: THREE.Mesh;
-  private readonly westFrostMesh: THREE.Mesh;
-  private readonly eastFrostMesh: THREE.Mesh;
+  private readonly propSnowCaps: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshStandardMaterial;
+    surfaceHeight: number;
+  }> = [];
+  private propSnowCapsArenaId: string | null = null;
   private readonly grillProgressMat: THREE.MeshBasicMaterial;
   private readonly grillProgressRing: THREE.Mesh;
   private readonly grillFoodItems: GrilledItemSpec[] = [];
@@ -241,24 +243,6 @@ export class SnowBackyardEffects3D {
     );
     this.grillWarmDisc.position.y = 0.9;
     this.root.add(this.grillWarmDisc);
-
-    // 3b. Advancing blizzard snow-blanket strips creeping across the dry north porch & side terraces (30s -> 90s)
-    this.blizzardFrostMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: 0xe6f2ff,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      })
-    );
-    const unitPlane = this.track(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
-    this.northFrostMesh = new THREE.Mesh(unitPlane, this.blizzardFrostMat);
-    this.westFrostMesh = new THREE.Mesh(unitPlane, this.blizzardFrostMat);
-    this.eastFrostMesh = new THREE.Mesh(unitPlane, this.blizzardFrostMat);
-    this.northFrostMesh.visible = false;
-    this.westFrostMesh.visible = false;
-    this.eastFrostMesh.visible = false;
-    this.root.add(this.northFrostMesh, this.westFrostMesh, this.eastFrostMesh);
 
     this.grillProgressMat = this.track(
       new THREE.MeshBasicMaterial({
@@ -553,43 +537,59 @@ export class SnowBackyardEffects3D {
     const effRadius = effectiveSnowGrillRadius(engine.arena, engine.simTime);
     const blizzardU = snowBlizzardProgress(engine.simTime);
     this.updateBbqGrill(engine.feeder, sb.grillHeatPos, effRadius, blizzardU, engine, time);
-    this.updateBlizzardDeckCover(engine, blizzardU);
+    this.updateFurnitureSnowCaps(engine, blizzardU);
     this.updatePackingSnowballs(engine, time);
     this.updateSnowPawPrints(engine, simDt);
   }
 
-  private updateBlizzardDeckCover(engine: GameEngine, blizzardU: number): void {
-    const sb = engine.arena.snowBackyard;
-    if (!sb || blizzardU <= 0.005) {
-      this.northFrostMesh.visible = false;
-      this.westFrostMesh.visible = false;
-      this.eastFrostMesh.visible = false;
+  private ensureFurnitureSnowCaps(engine: GameEngine): void {
+    const key = `${engine.arena.id}:${engine.arena.size}:${engine.arena.obstacles.length}`;
+    if (this.propSnowCapsArenaId === key) return;
+    this.propSnowCapsArenaId = key;
+    for (const c of this.propSnowCaps) {
+      this.root.remove(c.mesh);
+      c.mesh.geometry.dispose();
+      c.mat.dispose();
+    }
+    this.propSnowCaps.length = 0;
+
+    for (const obs of engine.arena.obstacles) {
+      if (!obs.jumpable || !obs.surfaceHeight) continue;
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xf4f9ff,
+        roughness: 0.92,
+        metalness: 0.02,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const geo =
+        obs.shape === 'ellipse'
+          ? new THREE.CircleGeometry(Math.min(obs.w, obs.h) * 0.46, 28).rotateX(-Math.PI / 2)
+          : new THREE.PlaneGeometry(obs.w * 0.92, obs.h * 0.92).rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(obs.x + obs.w * 0.5, obs.surfaceHeight + 0.65, obs.y + obs.h * 0.5);
+      mesh.receiveShadow = true;
+      mesh.visible = false;
+      this.root.add(mesh);
+      this.propSnowCaps.push({ mesh, mat, surfaceHeight: obs.surfaceHeight });
+    }
+  }
+
+  private updateFurnitureSnowCaps(engine: GameEngine, blizzardU: number): void {
+    this.ensureFurnitureSnowCaps(engine);
+    if (blizzardU <= 0.01) {
+      for (const c of this.propSnowCaps) c.mesh.visible = false;
       return;
     }
-    const w = engine.arena.width;
-    const dryScale = 1 - blizzardU;
-    this.blizzardFrostMat.opacity = Math.min(0.76, 0.22 + blizzardU * 0.56);
-
-    // North porch: snow creeps north from `deckDepth` toward the house wall (`y = 0`)
-    const northCovered = sb.deckDepth * blizzardU;
-    this.northFrostMesh.visible = northCovered > 1;
-    this.northFrostMesh.position.set(w * 0.5, 2.8, sb.deckDepth - northCovered * 0.5);
-    this.northFrostMesh.scale.set(w - 56, 1, northCovered);
-
-    // West & East side terraces: snow creeps outward toward the side fences & north toward the porch
-    const sideCoveredW = sb.sideDeckWidth * blizzardU;
-    const sideStartY = sb.deckDepth;
-    const sideLenY = Math.max(0, sb.sideDeckBottom - sideStartY);
-    const showSide = sideCoveredW > 1 && sideLenY > 1;
-    this.westFrostMesh.visible = showSide;
-    this.eastFrostMesh.visible = showSide;
-    if (showSide) {
-      const leftDryEdge = 28 + sb.sideDeckWidth * dryScale;
-      const rightDryEdge = w - 28 - sb.sideDeckWidth * dryScale;
-      this.westFrostMesh.position.set(leftDryEdge + sideCoveredW * 0.5, 2.8, sideStartY + sideLenY * 0.5);
-      this.westFrostMesh.scale.set(sideCoveredW, 1, sideLenY);
-      this.eastFrostMesh.position.set(rightDryEdge - sideCoveredW * 0.5, 2.8, sideStartY + sideLenY * 0.5);
-      this.eastFrostMesh.scale.set(sideCoveredW, 1, sideLenY);
+    const maxSnowZ = SNOW_BACKYARD.snowFloorZ + blizzardU * SNOW_BACKYARD.blizzardMaxHeight;
+    for (const c of this.propSnowCaps) {
+      // Begin dusting slightly before freezing height, reaching bright opaque snow once frozen
+      const frac = clamp01((maxSnowZ - (c.surfaceHeight - 8)) / 12);
+      c.mesh.visible = frac > 0.01;
+      if (c.mesh.visible) {
+        c.mat.opacity = frac * 0.94;
+      }
     }
   }
 
@@ -822,6 +822,11 @@ export class SnowBackyardEffects3D {
   public dispose(): void {
     this.occlusionFader.dispose();
     this.root.removeFromParent();
+    for (const c of this.propSnowCaps) {
+      c.mesh.geometry.dispose();
+      c.mat.dispose();
+    }
+    this.propSnowCaps.length = 0;
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
   }

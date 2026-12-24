@@ -522,7 +522,12 @@ function buildSnowArenaFloor(
  * Photorealistic scanned-cedar U-shaped dry timber deck (North Porch + West & East Side Terraces),
  * paired with scanned cedar normal & roughness maps!
  */
-function buildWinterDeckMesh(arena: ArenaMap, assets: SnowBackyardAssets): {
+function buildWinterDeckMesh(
+  arena: ArenaMap,
+  assets: SnowBackyardAssets,
+  blizzardUniform: { value: number },
+  snowMap: THREE.Texture
+): {
   mesh: THREE.Mesh;
   disposables: Array<{ dispose(): void }>;
 } {
@@ -703,6 +708,56 @@ function buildWinterDeckMesh(arena: ArenaMap, assets: SnowBackyardAssets): {
     color: 0xf4c898,
     roughness: 0.86,
   });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uBlizzard = blizzardUniform;
+    shader.uniforms.uSnowMap = { value: snowMap };
+    shader.uniforms.uArenaW = { value: w };
+    shader.uniforms.uDeckDepth = { value: deckY };
+    shader.uniforms.uSideW = { value: sideW };
+    shader.uniforms.uSideBot = { value: sideBot };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vDeckWorld;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvDeckWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vDeckWorld;
+        uniform float uBlizzard;
+        uniform sampler2D uSnowMap;
+        uniform float uArenaW;
+        uniform float uDeckDepth;
+        uniform float uSideW;
+        uniform float uSideBot;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float bSnowMask = 0.0;
+        if (uBlizzard > 0.001) {
+          float dryScale = 1.0 - uBlizzard;
+          float dNorth = vDeckWorld.z - uDeckDepth * dryScale;
+          float dWest = max(vDeckWorld.x - (28.0 + uSideW * dryScale), vDeckWorld.z - uSideBot * dryScale);
+          float dEast = max((uArenaW - 28.0 - uSideW * dryScale) - vDeckWorld.x, vDeckWorld.z - uSideBot * dryScale);
+          float dDry = min(dNorth, min(dWest, dEast));
+          float wobble = sin(vDeckWorld.x * 0.034 + vDeckWorld.z * 0.022) * 9.0 + sin(vDeckWorld.x * 0.088 - vDeckWorld.z * 0.064) * 4.5;
+          float endPush = smoothstep(0.92, 1.0, uBlizzard) * 32.0;
+          bSnowMask = smoothstep(-8.0, 14.0, dDry + wobble + endPush) * smoothstep(0.0, 0.03, uBlizzard);
+          vec3 bSnowCol = texture2D(uSnowMap, vec2(vDeckWorld.x / 360.0, 1.0 - vDeckWorld.z / 360.0)).rgb * 1.04;
+          diffuseColor.rgb = mix(diffuseColor.rgb, bSnowCol, bSnowMask);
+        }`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.96, bSnowMask);`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        normal = normalize(mix(normal, nonPerturbedNormal, bSnowMask * 0.88));`
+      );
+  };
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = 0.08;
@@ -714,7 +769,12 @@ function buildWinterDeckMesh(arena: ArenaMap, assets: SnowBackyardAssets): {
  * Photorealistic scanned-stone circular melted BBQ hearth with hand-laid concentric bluestone pavers,
  * warm radiant ember glow, dashed amber safe-zone border, and real stone normal/roughness relief!
  */
-function buildMeltedHearthMesh(arena: ArenaMap, assets: SnowBackyardAssets): {
+function buildMeltedHearthMesh(
+  arena: ArenaMap,
+  assets: SnowBackyardAssets,
+  blizzardUniform: { value: number },
+  snowMap: THREE.Texture
+): {
   mesh: THREE.Mesh;
   disposables: Array<{ dispose(): void }>;
 } {
@@ -823,6 +883,51 @@ function buildMeltedHearthMesh(arena: ArenaMap, assets: SnowBackyardAssets): {
     roughness: 0.76,
     metalness: 0.04,
   });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uBlizzard = blizzardUniform;
+    shader.uniforms.uSnowMap = { value: snowMap };
+    shader.uniforms.uGrillPos = { value: new THREE.Vector2(gp.x, gp.y) };
+    shader.uniforms.uHeatRadius = { value: hr };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vHearthWorld;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvHearthWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vHearthWorld;
+        uniform float uBlizzard;
+        uniform sampler2D uSnowMap;
+        uniform vec2 uGrillPos;
+        uniform float uHeatRadius;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float hSnowMask = 0.0;
+        if (uBlizzard > 0.001) {
+          vec2 rel = vHearthWorld.xz - uGrillPos;
+          float r = length(rel);
+          float effR = uHeatRadius * (1.0 - uBlizzard);
+          float ang = atan(rel.y, rel.x);
+          float wobble = sin(ang * 7.0 + r * 0.03) * 8.0 + cos(ang * 13.0) * 4.0;
+          float endPush = smoothstep(0.92, 1.0, uBlizzard) * 28.0;
+          hSnowMask = smoothstep(effR - 10.0, effR + 12.0, r + wobble + endPush) * smoothstep(0.0, 0.03, uBlizzard);
+          vec3 hSnowCol = texture2D(uSnowMap, vec2(vHearthWorld.x / 360.0, 1.0 - vHearthWorld.z / 360.0)).rgb * 1.04;
+          diffuseColor.rgb = mix(diffuseColor.rgb, hSnowCol, hSnowMask);
+        }`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.96, hSnowMask);`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        normal = normalize(mix(normal, nonPerturbedNormal, hSnowMask * 0.88));`
+      );
+  };
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set(gp.x, 0.07, gp.y);
   mesh.receiveShadow = true;
@@ -928,6 +1033,7 @@ export class SnowBackyardScene3D implements IArenaScene3D {
   private readonly assets = new SnowBackyardAssets();
   private readonly sunLight: THREE.DirectionalLight;
   private readonly grillLight: THREE.PointLight;
+  private readonly blizzardUniform = { value: 0 };
   private readonly disposables: Array<{ dispose(): void }> = [];
   private readonly occlusionFader = new OcclusionFader();
   private readonly swayNodes: SwayNode[] = [];
@@ -1125,11 +1231,12 @@ export class SnowBackyardScene3D implements IArenaScene3D {
     arenaFloor.rotation.x = -Math.PI / 2;
 
     // 2. Scanned-PBR U-Shaped Dry Cedar Deck + Scanned-Stone Melted BBQ Hearth
-    const deck = buildWinterDeckMesh(arena, this.assets);
+    //    Both dynamically bury under seamless snowTile snow from 30s -> 90s via `blizzardUniform`.
+    const deck = buildWinterDeckMesh(arena, this.assets, this.blizzardUniform, snowTile.map);
     for (const d of deck.disposables) this.track(d);
     this.root.add(deck.mesh);
 
-    const hearth = buildMeltedHearthMesh(arena, this.assets);
+    const hearth = buildMeltedHearthMesh(arena, this.assets, this.blizzardUniform, snowTile.map);
     for (const d of hearth.disposables) this.track(d);
     this.root.add(hearth.mesh);
 
@@ -1559,6 +1666,7 @@ export class SnowBackyardScene3D implements IArenaScene3D {
 
   public update(time: number, engine?: GameEngine): void {
     const blizzardU = engine ? snowBlizzardProgress(engine.simTime) : 0;
+    this.blizzardUniform.value = blizzardU;
     const windScale = 1 + blizzardU * 1.85;
     for (const n of this.swayNodes) {
       n.obj.rotation.x = n.baseRotX + Math.sin(time * n.speed * (1 + blizzardU * 0.5) + n.phase) * n.amp * windScale;
