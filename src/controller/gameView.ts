@@ -6,11 +6,12 @@ import { type I18nKey, onLocaleChange, t } from '../i18n';
 import type { MapCover } from '../ui/mapCover';
 
 /**
- * "Pad" or "Game view": a phone is a plain controller unless its player turns the game view on.
+ * Only the buttons, or the game with the buttons on top: a phone is a plain controller unless its player
+ * asks for the game (see padMode.ts).
  * The 3D code is only downloaded then. Any trouble (slow phone, lost graphics, crashed tab) falls back
  * to the plain controller, which keeps working throughout on its own connection.
  */
-const MODE_KEY = 'kitty_brawl_pad_game_view_v1';
+const MODE_KEY = 'kitty_brawl_pad_game_view_v2'; // v1 was set by a button few players understood
 /** Set while the 3D view runs. Still there on page load = the browser killed the page for memory. */
 const RUNNING_KEY = 'kitty_brawl_pad_view_running_v1';
 const NOTICE_MS = 6000;
@@ -24,6 +25,8 @@ export interface GameViewLinkOptions {
   notice: HTMLElement;
   getPlayerId: () => number | null;
   onToggle: (shown: boolean) => void;
+  /** The player, or trouble with the picture, changed what the phone shows during a match. */
+  onWanted?: () => void;
   clientId: string;
   /** The friend's phone is the only other screen: the picture is always on and comes with sound. */
   always?: Pick<PhoneGameViewOptions, 'sounds' | 'onFrame' | 'onLoading'> & { onShown: (shown: boolean) => void };
@@ -31,6 +34,7 @@ export interface GameViewLinkOptions {
 
 export class GameViewLink {
   private wanted: boolean;
+  private chosen: boolean;
   private view: PhoneGameView | null = null;
   /** Hides the picture while the next map loads. */
   private cover: MapCover | null = null;
@@ -43,7 +47,9 @@ export class GameViewLink {
   private leaving = false;
 
   constructor(private readonly options: GameViewLinkOptions) {
-    this.wanted = options.always !== undefined || localStorageGet(MODE_KEY) === '1';
+    const saved = localStorageGet(MODE_KEY);
+    this.chosen = saved !== null;
+    this.wanted = options.always !== undefined || saved === '1';
     if (sessionStorageTake(RUNNING_KEY) && this.wanted && !options.always) {
       this.setWanted(false);
       this.notify('pad.viewCrashed');
@@ -58,12 +64,20 @@ export class GameViewLink {
       if (!document.hidden && this.wanted) this.open();
     });
     options.button.addEventListener('click', () => {
-      options.notice.hidden = true;
       this.setWanted(!this.wanted);
     });
     options.stats.addEventListener('click', () => this.view?.toggleFps());
     onLocaleChange(() => this.syncButton());
     this.syncButton();
+  }
+
+  public isWanted(): boolean {
+    return this.wanted;
+  }
+
+  /** Picked on this phone before, now or in an earlier match. */
+  public isChosen(): boolean {
+    return this.chosen;
   }
 
   /** The controller link is up (again): open the picture next to it if the player wants one. */
@@ -104,8 +118,10 @@ export class GameViewLink {
     this.redialTimer = window.setTimeout(() => this.wanted && this.open(), REDIAL_MS);
   }
 
-  private setWanted(wanted: boolean): void {
+  public setWanted(wanted: boolean): void {
     this.wanted = wanted;
+    this.chosen = true;
+    this.options.notice.hidden = true;
     localStorageSet(MODE_KEY, wanted ? '1' : '0');
     this.syncButton();
     if (wanted) {
@@ -126,7 +142,7 @@ export class GameViewLink {
   private syncButton(): void {
     const { button } = this.options;
     button.textContent = t(this.wanted ? 'pad.viewOff' : 'pad.viewOn');
-    button.setAttribute('aria-pressed', String(this.wanted));
+    this.options.onWanted?.();
   }
 
   private loadView(): Promise<PhoneGameView> {
@@ -195,11 +211,7 @@ export class GameViewLink {
         if (!view || this.conn !== conn) return view;
         this.view = view;
         const msg = JSON.parse(raw as string) as ViewMessage;
-        if (msg.k === 'key') {
-          sessionStorageSet(RUNNING_KEY, '1');
-          const { classList } = this.options.app;
-          classList.toggle('view-loading', !classList.contains('game-view'));
-        }
+        if (msg.k === 'key') sessionStorageSet(RUNNING_KEY, '1');
         view.receive(msg);
         return view;
       });
@@ -226,7 +238,6 @@ export class GameViewLink {
     const { classList } = this.options.app;
     const changed = classList.contains('game-view') !== shown;
     classList.toggle('game-view', shown);
-    classList.remove('view-loading');
     if (!shown) this.cover?.el.remove();
     if (!shown) sessionStorageTake(RUNNING_KEY);
     if (changed) this.options.onToggle(shown);

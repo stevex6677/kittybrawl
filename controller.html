@@ -78,6 +78,18 @@
           <button class="pad-shoulder zr" type="button" data-bit="zr">ZR</button>
         </div>
 
+        <!-- Before a match: what this phone will show once it starts -->
+        <section id="pad-mode" class="pad-mode">
+          <h2 data-i18n="pad.modeCard">During the match, this phone shows</h2>
+          <div class="pad-mode-tabs">
+            <button type="button" data-mode="pad" data-i18n="pad.modePad">Only the buttons</button>
+            <button type="button" data-mode="view" data-i18n="pad.modeView">The game</button>
+          </div>
+          <svg data-mode-art="pad" viewBox="0 0 240 138" aria-hidden="true"></svg>
+          <svg data-mode-art="view" viewBox="0 0 240 138" aria-hidden="true"></svg>
+        </section>
+        <div class="view-wait" role="status" data-i18n="pad.viewWait">Loading the game…</div>
+
         <!-- Left zone: floating virtual joystick -->
         <section id="stick-zone" class="stick-zone" aria-label="Movement stick">
           <div id="stick-base" class="stick-base">
@@ -173,6 +185,24 @@
           <button id="layout-reset" class="pad-mini-btn" type="button">Reset</button>
           <button id="layout-done" class="pad-help-done pad-layout-done" type="button">Done</button>
         </div>
+      </div>
+
+      <!-- First time on this phone: what should it show during a match? -->
+      <div id="pad-choose" class="pad-choose" hidden role="dialog" aria-modal="true" aria-labelledby="pad-choose-title">
+        <h2 id="pad-choose-title" data-i18n="pad.modeAsk">What should this phone show during the match?</h2>
+        <div class="pad-choose-cards">
+          <button type="button" data-mode="pad">
+            <svg data-mode-art="pad" viewBox="0 0 240 138" aria-hidden="true"></svg>
+            <b data-i18n="pad.modePad">Only the buttons</b>
+            <span data-i18n="pad.modePadSub">You watch the big screen</span>
+          </button>
+          <button type="button" data-mode="view">
+            <svg data-mode-art="view" viewBox="0 0 240 138" aria-hidden="true"></svg>
+            <b data-i18n="pad.modeView">The game</b>
+            <span data-i18n="pad.modeViewSub">A close-up of your cat, with the buttons on top</span>
+          </button>
+        </div>
+        <p data-i18n="pad.modeLater">You can change this at any time.</p>
       </div>
 
       <div id="pad-overlay" class="pad-overlay" hidden>

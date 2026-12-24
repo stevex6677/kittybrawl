@@ -22,6 +22,7 @@ import {
   hostPeerIdForRoom,
 } from '../input/phoneProtocol';
 import { GameViewLink, type GameViewLinkOptions } from './gameView';
+import { PadModePicker } from './padMode';
 import { DUO_PARAM, type DuoRoom } from '../phoneView/duoProtocol';
 import type { GuestGame } from './guestGame';
 import type { PadPage, PhoneGame } from './phoneGame';
@@ -258,10 +259,20 @@ const createGameView = (always?: GameViewLinkOptions['always']) => new GameViewL
   notice: document.getElementById('view-notice') as HTMLElement,
   getPlayerId: () => (guest ? guest.ownId() : (lastFeedback?.playerId ?? null)),
   onToggle: (shown) => setLayoutKind(shown || JOIN ? 'phone' : 'pad'),
+  onWanted: () => padMode?.sync(),
   clientId,
   always,
 });
-if (!SOLO && !JOIN) gameView = createGameView();
+let padMode: PadModePicker | null = null;
+if (!SOLO && !JOIN) {
+  const link = (gameView = createGameView());
+  padMode = new PadModePicker({
+    getMode: () => (link.isWanted() ? 'view' : 'pad'),
+    isChosen: () => link.isChosen(),
+    onPick: (mode) => link.setWanted(mode === 'view'),
+    onOpen: () => clearAllInputs(),
+  });
+}
 
 // Live controller state
 let stickX = 0;
@@ -357,6 +368,10 @@ function applyFeedback(fb: PhoneFeedbackPayload): void {
   if (fb.color) {
     document.documentElement.style.setProperty('--pc', fb.color);
   }
+  const preMatch = fb.phase === 'lobby' || fb.phase === 'waiting';
+  appEl.classList.toggle('pre-match', preMatch);
+  appEl.classList.toggle('in-match', !preMatch);
+  padMode?.setPreMatch(preMatch);
   badgeEl.textContent = fb.playerLabel || `P${(fb.playerId ?? assignedSlot) + 1}`;
   if (fb.phase === 'playing') {
     catNameEl.textContent = fb.alive ? fb.breedName : t('pad.knockedOut', { breed: fb.breedName });
@@ -1002,6 +1017,12 @@ function applyLayout(): void {
   stickZoneEl.style.setProperty('--stick-size', `${(sm.baseRadius * 2).toFixed(1)}px`);
   stickZoneEl.style.setProperty('--stick-x', sc.x.toFixed(4));
   stickZoneEl.style.setProperty('--stick-y', sc.y.toFixed(4));
+  // The card about the match sits in the gap between the stick and the buttons
+  const zone = stickZoneEl.clientWidth;
+  const gapFrom = sc.x * zone + sm.baseRadius;
+  const gapTo = zone + c.x * buttonsZoneEl.clientWidth - before;
+  appEl.style.setProperty('--gap-mid', `${((gapFrom + gapTo) / 2).toFixed(1)}px`);
+  appEl.style.setProperty('--gap-width', `${Math.max(150, gapTo - gapFrom - 24).toFixed(1)}px`);
   stickTravelInput.value = String(layout.stickTravel);
   stickTravelVal.textContent = `${layout.stickTravel}%`;
 }
