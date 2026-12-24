@@ -276,6 +276,27 @@ figcaption b { margin-right: 6px; color: var(--gold); }
 }
 .cup-status, .more, .play-note { text-wrap: balance; }
 .cup-status { margin-top: 22px; font-weight: 700; }
+.archives { width: min(900px, 100%); margin-top: 34px; }
+.archives h2 { font-size: clamp(24px, 2.8vw, 36px); color: var(--gold); }
+.archive-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; margin-top: 16px; }
+.archive-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: min(280px, 100%);
+  padding: 18px 22px;
+  border: 2px solid rgb(255 209 102 / 0.35);
+  border-radius: 14px;
+  background: rgb(32 13 32 / 0.45);
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+  transition: transform 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+.archive-card:hover { transform: translateY(-2px); border-color: var(--gold); background: rgb(32 13 32 / 0.65); }
+.archive-card strong { font: 400 22px/1.2 var(--loud); color: var(--gold); }
+.archive-card span { font-size: 14px; opacity: 0.9; }
+.archive-card em { margin-top: 4px; font-style: normal; font-size: 14px; font-weight: 800; color: #fff4de; }
 .format { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px 40px; width: min(900px, 100%); margin: 40px 0 30px; }
 .format dt { font: 400 27px/1.2 var(--loud); color: var(--gold); }
 .format dd { max-width: 18em; margin: 4px auto 0; }

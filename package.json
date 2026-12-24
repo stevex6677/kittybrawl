@@ -19,6 +19,8 @@
     "tournament:analyze": "node scripts/tournament-analyze.mjs",
     "tournament:drill": "node scripts/tournament-drill.mjs",
     "tournament:lab": "node tournament/lab/cli.mjs",
+    "tournament:publish": "node --env-file-if-exists=.env scripts/tournament-publish.mjs",
+    "tournament:deploy-snapshot": "node --env-file-if-exists=.env scripts/tournament-deploy-snapshot.mjs",
     "verify:replays": "node scripts/verify-replays.mjs"
   },
   "devDependencies": {

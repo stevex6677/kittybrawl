@@ -1,6 +1,7 @@
 import './replayLibrary.css';
 import { normalizeArenaId } from '../arena';
 import { BREEDS } from '../render/cat';
+import { isArchiveBuild, isRemoteReplaySource } from './replaySource';
 
 interface ReplayTeam {
   id: string;
@@ -216,7 +217,7 @@ export class ReplayLibrary {
         <div class="rl-tools">
           <button class="rl-btn" data-act="random" type="button" title="Play a random match from what is on screen">Surprise me</button>
           <button class="rl-btn" data-act="file" type="button" title="Open a .replay.json file">Open file</button>
-          <button class="rl-btn" data-act="exit" type="button">Exit</button>
+          <button class="rl-btn" data-act="exit" type="button">${isArchiveBuild() ? 'Back to site' : 'Exit'}</button>
           <button class="rl-btn rl-resume" data-act="resume" type="button">Back to match</button>
         </div>
       </header>
@@ -420,7 +421,9 @@ export class ReplayLibrary {
     if (!event) {
       this.sideEl.innerHTML = '';
       this.mainEl.innerHTML = this.loaded
-        ? `<div class="rl-note"><h3>No replays yet</h3><p>Run <code>npm run tournament:match -- --save-replay</code>, or open a replay file.</p></div>`
+        ? isRemoteReplaySource()
+          ? `<div class="rl-note"><h3>No replays available</h3><p>Check your connection, or open a local <code>.replay.json</code> file.</p></div>`
+          : `<div class="rl-note"><h3>No replays yet</h3><p>Run <code>npm run tournament:match -- --save-replay</code>, or open a replay file.</p></div>`
         : '<div class="rl-note"><p>Loading replays…</p></div>';
       return;
     }

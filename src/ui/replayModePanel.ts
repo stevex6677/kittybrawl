@@ -13,6 +13,7 @@ import type { GameConfig } from '../types';
 import { isFullscreenSupported, toggleFullscreen } from './fullscreen';
 import { breedLabel, escapeHtml, mapLabel, ReplayLibrary, type ReplayListItem } from './replayLibrary';
 import { scanReplayMoments, type ReplayMoment } from './replayMoments';
+import { fetchReplayData, fetchReplayIndex, getMainSiteUrl, isArchiveBuild } from './replaySource';
 
 export function isReplayModeUrl(url: URL): boolean {
   const shortcut = /^replay(?:%20|[ +_-])?(?:mode)?$/i;
@@ -160,6 +161,7 @@ export class ReplayModePanel {
   private queue: ReplayListItem[] = [];
   private currentReplayFilename: string | null = null;
   private currentReplayIsServerFile = false;
+  private openSeq = 0;
   private toastTimer: number | null = null;
 
   private active = false;
@@ -373,6 +375,10 @@ export class ReplayModePanel {
 
   public exit(): void {
     if (!this.active) return;
+    if (isArchiveBuild()) {
+      window.location.href = getMainSiteUrl();
+      return;
+    }
     this.active = false;
     this.render3d.setForceEnglishCover(false);
     this.cancelScan?.();
@@ -739,8 +745,17 @@ export class ReplayModePanel {
     showDraft: boolean,
     autoPlay: boolean
   ): Promise<void> {
+    const seq = ++this.openSeq;
+    const loadingTimer = window.setTimeout(() => {
+      if (seq === this.openSeq) this.showToast('Loading replay…');
+    }, 300);
     const data = await this.fetchReplayFile(item.filename);
-    if (!data) return;
+    window.clearTimeout(loadingTimer);
+    if (seq !== this.openSeq) return;
+    if (!data) {
+      this.showToast('Could not load replay');
+      return;
+    }
     this.currentReplayFilename = item.filename;
     this.currentReplayIsServerFile = true;
     this.loadReplay(data, showDraft, autoPlay);
@@ -965,23 +980,11 @@ export class ReplayModePanel {
   // --- Files -----------------------------------------------------------------
 
   private async fetchReplayList(): Promise<ReplayListItem[]> {
-    try {
-      const res = await fetch('/__api/replays');
-      if (!res.ok) return [];
-      return (await res.json()) as ReplayListItem[];
-    } catch {
-      return [];
-    }
+    return fetchReplayIndex();
   }
 
   public async fetchReplayFile(filename: string): Promise<ReplayFile | null> {
-    try {
-      const res = await fetch(`/__api/replays/${encodeURIComponent(filename)}`);
-      if (!res.ok) return null;
-      return (await res.json()) as ReplayFile;
-    } catch {
-      return null;
-    }
+    return fetchReplayData(filename);
   }
 
   /** Re-reads the list, so matches saved while the page is open show up. */

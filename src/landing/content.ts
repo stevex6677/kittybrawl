@@ -6,6 +6,33 @@ import type { CatBreed } from '../types';
  */
 export const TRAILER_YOUTUBE_ID = 'kNO__d5Tcfc';
 
+export interface TournamentArchive {
+  id: string;
+  name: string;
+  nameZh: string;
+  /** Permanent URL of the frozen Cloudflare Pages snapshot for this season (e.g. `https://s1.kittybrawl.pages.dev/play?replay=1`). */
+  url: string;
+  note?: string;
+  noteZh?: string;
+}
+
+/**
+ * Frozen per-season replay libraries hosted on pinned Cloudflare Pages branches + R2.
+ * Each entry points to an immutable snapshot of the exact game engine from that season
+ * so future updates on `main` never break historical replays.
+ */
+export const TOURNAMENT_ARCHIVES: readonly TournamentArchive[] = [
+  // Add each finished season after running `npm run tournament:publish` + `npm run tournament:deploy-snapshot`:
+  // {
+  //   id: 's1',
+  //   name: 'Season 1 Replays',
+  //   nameZh: '第一届锦标赛回放（S1）',
+  //   url: 'https://s1.kittybrawl.pages.dev/play?replay=1',
+  //   note: 'Frozen engine snapshot · Full qualifiers & playoffs',
+  //   noteZh: '比赛原版引擎快照 · 完整资格赛与淘汰赛回放',
+  // },
+];
+
 export interface RosterCat {
   id: CatBreed;
   name: string;
