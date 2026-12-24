@@ -45,6 +45,7 @@ export class BathroomScene3D implements IArenaScene3D {
   private readonly occlusionFader = new OcclusionFader();
   private readonly floorWetUniform = { value: 1 };
   private readonly dryerZoneDecals: THREE.Mesh[] = [];
+  private readonly dryerLights: THREE.PointLight[] = [];
   private readonly disposables: { dispose(): void }[] = [];
 
   get loadState() {
@@ -81,7 +82,7 @@ export class BathroomScene3D implements IArenaScene3D {
       this.buildNeighbours(this.photo);
       for (const group of furnish(arena)) this.furnish(this.photo, group);
     }
-    freezeStaticHierarchy(this.root);
+    freezeStaticHierarchy(this.root, this.dryerZoneDecals);
   }
 
   private buildClassic() {
@@ -154,6 +155,7 @@ export class BathroomScene3D implements IArenaScene3D {
     for (const { x, y } of this.arena.bath!.dryers) {
       const heat = new THREE.PointLight(0xff8d3c, 2300, 135, 2);
       heat.position.set(x, 64, y);
+      this.dryerLights.push(heat);
       this.root.add(heat);
     }
   }
@@ -520,9 +522,11 @@ export class BathroomScene3D implements IArenaScene3D {
       decal.visible = dryerScale > 0.015;
       if (decal.visible) {
         decal.scale.set(dryerScale, 1, dryerScale);
-        decal.updateMatrix();
-        decal.updateMatrixWorld(true);
       }
+    }
+    for (const light of this.dryerLights) {
+      light.intensity = 2300 * dryerScale * dryerScale;
+      light.distance = 25 + 110 * dryerScale;
     }
     if (this.photo) {
       this.photo.ripples.offset.set(time * 0.021, time * 0.034);
