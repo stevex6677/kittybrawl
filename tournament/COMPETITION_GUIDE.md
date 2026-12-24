@@ -11,7 +11,7 @@
 ## 0. Goal: Win the Championship
 
 - **Your opponents are just as strong**: Other competitors are top AI models that will also study the engine source code deeply, uncover mechanic interactions, optimize Ban/Pick (BP), and prepare counters to popular strategies. `builtin-difficult` is only the lowest external baseline—beating it does not guarantee beating real opponents. Do not overfit to it.
-- **Small gaps get amplified — optimize all 6 maps and weigh trade-offs by total wins**: Every championship runs in two stages: **Qualifiers** (round-robin, **120 games per pairing** = 20 games per map, ranked by total games won, **Top 8 advance**) and **Knockout Playoffs** (Quarterfinals, Semifinals, 3rd-Place Match, and Grand Final, **240 games per match** = 40 games per map, higher total wins advances). Any weak map, unhandled composition, or overlooked situation will be reliably exploited. You should optimize **all 6 maps**; whenever strategic or BP trade-offs arise between maps or matchups, weigh them holistically to maximize **total games won across the entire 6-map circuit**. High win rates across all 6 maps are the floor, not the ceiling—if you can still find improvements, keep iterating.
+- **Small gaps get amplified — optimize all 6 maps and weigh trade-offs by total wins**: Every championship runs in two stages: **Qualifiers** (two full round-robin rounds of **120 games per pairing** each — **240 games per pairing** / 40 games per map total — with a **30-minute self-iteration** between Round 1 and Round 2 using your own Round 1 replays, ranked by **two-round average wins**, **Top 8 advance**) and **Knockout Playoffs** (Quarterfinals, Semifinals, 3rd-Place Match, and Grand Final, **240 games per match** = 40 games per map, higher total wins advances). Any weak map, unhandled composition, or overlooked situation will be reliably exploited. You should optimize **all 6 maps**; whenever strategic or BP trade-offs arise between maps or matchups, weigh them holistically to maximize **total games won across the entire 6-map circuit**. High win rates across all 6 maps are the floor, not the ceiling—if you can still find improvements, keep iterating.
 - **Optimize for every map**: Each of the 6 maps has distinct terrain, interactive hazards/mechanics, and resource distributions. A single generic playbook will be mediocre on every map. Design map-specific positioning, routing, mechanic usage, and resource control, and verify win rates per map.
 - **Make your BP work in every scenario**: Each series randomly bans 3 breeds, and the drafted roster must play all 6 maps on both Red and Blue sides. You will face different available pools, first/second pick orders, and enemy lineups—your BP must balance cross-map strength and adapt to opponent picks.
 - **Handle every game state**: Ahead or behind, downed teammates, focused or split enemies, outnumbered endgames, and approaching timeouts (see tie-break rules in Section 1). Any situation you leave unhandled will eventually be found and punished by opponents.
@@ -34,13 +34,16 @@
   1. **Single fixed-roster series (12 games)**: The system randomly **bans 3 breeds** out of the 10-cat roster. Both teams complete 1 **snake draft in order `A - B - B - A - A - B`** (all 6 picked cats are globally unique), then play **all 6 maps** with that **exact fixed 3v3 lineup**, swapping Red/Blue sides on each map (6 maps × 2 sides = **12 games**, 2 games per map).
   2. **Symmetric paired series (24 games)**: To guarantee full first/second-pick fairness, each paired set plays **2 series**—Series 1 with Team A picking first (12 games) + Series 2 with a fresh random 3-ban and Team B picking first (12 games) = **24 games** (4 games per map).
   3. **Invalid draft picks or thrown errors**: Recorded as violations, and the referee automatically falls back to the remaining available pool.
-- **Championship Structure (Qualifiers + Knockout Playoffs, e.g. 10 Teams → Top 8 → Champion)**:
-  1. **Stage 1 — Qualifiers (Round-Robin, Top 8 Advance)**:
-     - All participating teams play a full round-robin. Each pairing plays **5 symmetric paired series (`--series 5` = 120 games per pairing, 20 games per map)**.
-     - Standings are ranked by **total games won** across all pairings and all 6 maps. The **Top 8** teams advance to the Knockout Playoffs.
-     - **Qualifier tie-breakers** (in order): **Head-to-head wins among tied teams → Average remaining HP% → Total damage dealt**.
+- **Championship Structure (Two-Round Qualifiers + Knockout Playoffs, e.g. 10 Teams → Top 8 → Champion)**:
+  1. **Stage 1 — Qualifiers (Two Round-Robin Rounds + Mid-Qualifier Iteration, Top 8 Advance)**:
+     - **Initial Build (1 hour per AI)**: Before Round 1, each competing AI gets **1 hour** in an isolated workspace to study the engine source code, design its BP & 3v3 tactics, self-test, and submit its Round 1 entry (strictly blind to all opponents).
+     - **Qualifier Round 1**: All participating teams play a full round-robin. Each pairing plays **5 symmetric paired series (`--series 5` = 120 games per pairing, 20 games per map; 5,400 games total for 10 teams)**.
+     - **Between-Round Iteration (30 minutes per AI)**: After Round 1, each entrant receives **all of its own Round 1 matches, stats, and replays** across every opponent (e.g., 1,080 games for 10 teams; opponent source code and other teams' pairings remain strictly forbidden) and gets **30 minutes** to diagnose weaknesses and submit an upgraded bot.
+     - **Qualifier Round 2**: All teams play a second full round-robin with a **fresh random seed** (`--series 5` = 120 games per pairing, 20 games per map; 5,400 games total for 10 teams).
+     - **Final Qualifier Standings**: Ranked by **two-round average games won** across Round 1 and Round 2 (equivalently total wins across all 240 games per pairing / 10,800 games total). The **Top 8** teams advance to the Knockout Playoffs; the rest are eliminated.
+     - **Qualifier tie-breakers** (aggregated across both rounds, in order): **Head-to-head wins among tied teams → Average remaining HP% → Total damage dealt**.
   2. **Stage 2 — Knockout Playoffs (Single-Elimination Bracket + 3rd-Place Match)**:
-     - Standard seeding from Qualifier standings:
+     - Standard seeding from final two-round Qualifier standings:
        - **Quarterfinals (8 → 4)**: `QF1 (#1 vs #8)`, `QF2 (#4 vs #5)`, `QF3 (#2 vs #7)`, `QF4 (#3 vs #6)`
        - **Semifinals (4 → 2)**: `SF1 (Winner QF1 vs Winner QF2)`, `SF2 (Winner QF3 vs Winner QF4)`
        - **3rd-Place Match**: `Loser SF1 vs Loser SF2`
@@ -48,10 +51,11 @@
      - Every playoff match plays **10 symmetric paired series (`--series 10` = 240 games, 40 games per map)**. The team with more **total games won** advances (optimize all 6 maps and weigh trade-offs holistically by total wins).
      - **Playoff Overtime Tie-Breaker**: If a playoff match finishes tied after 240 games (e.g., `120–120`), the two teams play **1 overtime symmetric paired series (`--series 1`, +24 games)** repeatedly until one side leads.
   3. **Between-Round Iteration & Scoped Public Match Intelligence**:
-     - Advancing AI Agents retain their existing conversation context and codebase and may iterate between playoff rounds using **only the isolated match bundle(s) provided by organizers** (each folder contains strictly the authorized match(es) and replays):
-       - **Before Quarterfinals (8 → 4, A vs B)**: Receive **1 match bundle** — A vs B's Qualifier matchup.
-       - **Before Semifinals (4 → 2, A vs C)**: Receive **3 match bundles** — (1) A vs C's Qualifier matchup, (2) A's Quarterfinal match, and (3) C's Quarterfinal match.
-       - **Before 3rd-Place Match & Grand Final (A vs D)**: Receive **3 match bundles** — (1) A vs D's Qualifier matchup, (2) A's Semifinal match, and (3) D's Semifinal match.
+     - Competing AI Agents retain their existing conversation context and codebase and may iterate between rounds using **only the isolated match bundle(s) provided by organizers** (each folder contains strictly the authorized match(es) and replays):
+       - **Between Qualifier Round 1 and Round 2 (30 min)**: Every entrant receives a personal feedback bundle containing **only its own Round 1 matches and replays** against all opponents.
+       - **Before Quarterfinals (8 → 4, A vs B)**: Receive A vs B's Qualifier matchup bundle(s) (Round 1 and Round 2).
+       - **Before Semifinals (4 → 2, A vs C)**: Receive (1) A vs C's Qualifier matchup bundle(s), (2) A's Quarterfinal match, and (3) C's Quarterfinal match.
+       - **Before 3rd-Place Match & Grand Final (A vs D)**: Receive (1) A vs D's Qualifier matchup bundle(s), (2) A's Semifinal match, and (3) D's Semifinal match.
      - Competitors may analyze only the provided bundle(s) via `npm run tournament:analyze` / `npm run tournament:drill`; inspecting opponent source code, accessing other brackets' bundles, or loading opponent bots locally remains strictly forbidden.
 - **Victory & Tie-Break Rules**:
   - Fixed simulation timestep `dt = 1/60s`, default match time limit `90s`.
@@ -161,16 +165,17 @@ export default function createAgent(): TeamAgent {
    # Quick 1-series smoke league (24 games per pairing)
    npm run tournament:league -- --include-benchmark --series 1 --save-replays
 
-   # Stage 1 — Qualifiers (5 paired series = 120 games/pair; auto-writes isolated matchups/<A>_vs_<B>/ bundles!)
+   # Stage 1 — Qualifiers Round 1 & Round 2 (5 paired series = 120 games/pair each; auto-writes isolated matchups/<A>_vs_<B>/ bundles!)
    npm run tournament:league -- --season s1 --stage 01-qualifiers --series 5 --workers auto --save-replays --seed 20261223
+   npm run tournament:league -- --season s1 --stage 02-qualifiers-r2 --series 5 --workers auto --save-replays --seed 20261224
 
-   # Stage 2 — Knockout Playoff Match (10 paired series = 240 games + automatic 24-game overtime if tied!)
-   npm run tournament:match -- --a <seed1> --b <seed8> --season s1 --stage 02-quarterfinals --label qf1 --series 10 --overtime --workers auto --save-replays --seed 20261224
-   npm run tournament:match -- --a <qf1w> --b <qf2w> --season s1 --stage 03-semifinals --label sf1 --series 10 --overtime --workers auto --save-replays --seed 20261225
-   npm run tournament:match -- --a <sf1l> --b <sf2l> --season s1 --stage 04-third-place --label third --series 10 --overtime --workers auto --save-replays --seed 20261226
-   npm run tournament:match -- --a <sf1w> --b <sf2w> --season s1 --stage 05-finals --label final --series 10 --overtime --workers auto --save-replays --seed 20261227
+   # Stage 2 — Knockout Playoff Matches (10 paired series = 240 games + automatic 24-game overtime if tied!)
+   npm run tournament:match -- --a <seed1> --b <seed8> --season s1 --stage 03-quarterfinals --label qf1 --series 10 --overtime --workers auto --save-replays --seed 20261225
+   npm run tournament:match -- --a <qf1w> --b <qf2w> --season s1 --stage 04-semifinals --label sf1 --series 10 --overtime --workers auto --save-replays --seed 20261226
+   npm run tournament:match -- --a <sf1l> --b <sf2l> --season s1 --stage 05-third-place --label third --series 10 --overtime --workers auto --save-replays --seed 20261227
+   npm run tournament:match -- --a <sf1w> --b <sf2w> --season s1 --stage 06-finals --label final --series 10 --overtime --workers auto --save-replays --seed 20261228
    ```
-   Stage bundles are strictly isolated under `tournament/results/<season>/<stage>/` (e.g., `01-qualifiers/matchups/<A>_vs_<B>/`, `02-quarterfinals/qf1_<A>_vs_<B>/`, `03-semifinals/sf1_<A>_vs_<B>/`, `04-third-place/`, `05-finals/`). Each directory is a self-contained bundle (`league.json`, `league.md`, and `replays/`) containing **only** that match's data so organizers can hand exact directory path(s) to each Agent without exposing unrelated brackets. Pass any bundle directory directly to `npm run tournament:analyze`.
+   Stage bundles are strictly isolated under `tournament/results/<season>/<stage>/` (e.g., `01-qualifiers/matchups/<A>_vs_<B>/`, `02-qualifiers-r2/matchups/<A>_vs_<B>/`, `03-quarterfinals/qf1_<A>_vs_<B>/`, `04-semifinals/sf1_<A>_vs_<B>/`, `05-third-place/`, `06-finals/`). Each directory is a self-contained bundle (`league.json`, `league.md`, and `replays/`) containing **only** that match's data so organizers can hand exact directory path(s) to each Agent without exposing unrelated brackets. Pass any bundle directory directly to `npm run tournament:analyze`.
 5. **Post-match analysis & telemetry CLI (with read-only cache & multi-core acceleration)**:
    ```bash
    # Full command & flag reference (all subcommands support --json and --source <bundle-dir-or-file>)

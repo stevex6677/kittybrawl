@@ -3,7 +3,8 @@ import '@fontsource/playfair-display/latin-500-italic.css';
 import { BREED_STATS } from '../breedStats';
 import { getLocale, initI18n, isZh, onLocaleChange, skillName, toggleLocale } from '../i18n';
 import { BREED_SKILLS } from '../skills';
-import { ROSTER, TOURNAMENT_ARCHIVES, TRAILER_YOUTUBE_ID, type RosterCat } from './content';
+import { ROSTER, TRAILER_YOUTUBE_ID, type RosterCat } from './content';
+import { renderTournamentView } from './tournamentView';
 
 const byId = (id: string) => document.getElementById(id)!;
 const pick = (en: string, zh: string) => (isZh() ? zh : en);
@@ -26,7 +27,7 @@ function syncLanguage(): void {
   roster.setAttribute('aria-label', pick('Cats', '猫咪'));
   document.title = pick('Kitty Brawl: a couch party brawler with cats', 'Kitty Brawl：猫咪派对乱斗');
   showCat(selected);
-  renderTournamentArchives();
+  renderTournamentView();
   syncPlayLinks();
 }
 
@@ -118,51 +119,6 @@ function mountTrailer(): void {
   });
 }
 
-/* ---------- Frozen per-season replay archives ---------- */
-
-function renderTournamentArchives(): void {
-  const container = document.getElementById('tournament-archives');
-  if (!container) return;
-  if (TOURNAMENT_ARCHIVES.length === 0) {
-    container.hidden = true;
-    container.replaceChildren();
-    return;
-  }
-
-  container.hidden = false;
-  const heading = document.createElement('h2');
-  heading.className = 'loud';
-  heading.textContent = pick('Watch match replays', '观看赛事回放');
-
-  const list = document.createElement('div');
-  list.className = 'archive-list';
-
-  for (const season of TOURNAMENT_ARCHIVES) {
-    const link = document.createElement('a');
-    link.className = 'archive-card';
-    link.href = season.url;
-
-    const title = document.createElement('strong');
-    title.textContent = pick(season.name, season.nameZh);
-    link.append(title);
-
-    const note = pick(season.note ?? '', season.noteZh ?? season.note ?? '');
-    if (note) {
-      const sub = document.createElement('span');
-      sub.textContent = note;
-      link.append(sub);
-    }
-
-    const cta = document.createElement('em');
-    cta.textContent = pick('Open 3D replays →', '打开 3D 回放 →');
-    link.append(cta);
-
-    list.append(link);
-  }
-
-  container.replaceChildren(heading, list);
-}
-
 /** Phones can't fit the shared screen, so there "Play now" starts a solo match (same query as `.phone-only`). */
 const onPhone = window.matchMedia('(pointer: coarse) and (max-width: 719px), (pointer: coarse) and (max-height: 519px)');
 
@@ -171,7 +127,7 @@ function syncPlayLinks(): void {
   // `?lang=` is not saved, so hand the current language on to the game
   if (new URLSearchParams(location.search).has('lang')) query.set('lang', getLocale());
   const href = `${onPhone.matches ? '/controller.html' : '/play'}${query.size ? `?${query}` : ''}`;
-  document.querySelectorAll<HTMLAnchorElement>('a.play').forEach((a) => (a.href = href));
+  document.querySelectorAll<HTMLAnchorElement>('a.play:not([data-replay])').forEach((a) => (a.href = href));
 }
 
 initI18n();

@@ -22,15 +22,14 @@ export interface TournamentArchive {
  * so future updates on `main` never break historical replays.
  */
 export const TOURNAMENT_ARCHIVES: readonly TournamentArchive[] = [
-  // Add each finished season after running `npm run tournament:publish` + `npm run tournament:deploy-snapshot`:
-  // {
-  //   id: 's1',
-  //   name: 'Season 1 Replays',
-  //   nameZh: '第一届锦标赛回放（S1）',
-  //   url: 'https://s1.kittybrawl.pages.dev/play?replay=1',
-  //   note: 'Frozen engine snapshot · Full qualifiers & playoffs',
-  //   noteZh: '比赛原版引擎快照 · 完整资格赛与淘汰赛回放',
-  // },
+  {
+    id: 's1',
+    name: 'Season 1 Replays (Qualifiers R1 & R2)',
+    nameZh: '第一届锦标赛回放（S1 资格赛两轮）',
+    url: 'https://replays.kittybrawl.com/play?replay=1',
+    note: 'Frozen engine snapshot · 10,800 games across 6 arenas',
+    noteZh: '比赛原版引擎快照 · 6 张地图共 10,800 场完整回放',
+  },
 ];
 
 export interface RosterCat {

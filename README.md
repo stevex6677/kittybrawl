@@ -124,7 +124,7 @@ npm run verify:replays
 
 Watch saved tournament matches in 3D with draft info and timeline scrubbing by running `npm run dev` and opening `http://localhost:5173/play?replay=1` (or via **Options → Advanced → Developer → AI Replay Mode**).
 
-See [`tournament/COMPETITION_GUIDE.md`](tournament/COMPETITION_GUIDE.md) for the full SDK contract, rules, and bot development workflow.
+See [`tournament/COMPETITION_GUIDE.md`](tournament/COMPETITION_GUIDE.md) for the full SDK contract, rules, and bot development workflow, and [`docs/tournament-publishing.md`](docs/tournament-publishing.md) for publishing replays to Cloudflare R2 and deploying frozen per-season replay snapshots.
 
 ---
 

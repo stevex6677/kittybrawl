@@ -34,14 +34,17 @@ To keep every past tournament 100% playable forever **without** bloating `main` 
    ```
 4. **Create an R2 S3 API Token** (**R2 → Manage R2 API Tokens → Create API Token**):
    - Permission: **Object Read & Write** scoped to `kittybrawl-replays`.
-   - Copy **Account ID**, **Access Key ID**, and **Secret Access Key** into your local `.env` (gitignored):
+   - Copy **Account ID**, **Access Key ID**, and **Secret Access Key** into your shell environment or local `.env` (gitignored); also set `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` for non-interactive `wrangler pages deploy`:
      ```env
+     CLOUDFLARE_API_TOKEN=<your-cloudflare-api-token>
+     CLOUDFLARE_ACCOUNT_ID=<your-cloudflare-account-id>
      R2_ACCOUNT_ID=<your-cloudflare-account-id>
      R2_ACCESS_KEY_ID=<your-r2-access-key-id>
      R2_SECRET_ACCESS_KEY=<your-r2-secret-access-key>
      R2_BUCKET=kittybrawl-replays
-     R2_PUBLIC_URL=https://replays.kittybrawl.com
+     R2_PUBLIC_URL=https://replay-data.kittybrawl.com
      ```
+     *(Tip: a Cloudflare API token with `Workers R2 Storage: Edit` + `Cloudflare Pages: Edit` works for both R2 uploads and Pages deploys; its S3 credentials are `token_id` and `sha256(token_value)`. For Season 1, R2 data is served from `replay-data.kittybrawl.com` and the frozen viewer Pages project `kittybrawl-s1` is bound to `https://replays.kittybrawl.com`.)*
 
 ---
 

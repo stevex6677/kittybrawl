@@ -46,6 +46,7 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#4a2b4c" />
     <link rel="stylesheet" href="/src/landing/style.css" />
+    <link rel="stylesheet" href="/src/landing/tournament.css" />
     <script type="module" src="/src/landing/main.ts"></script>
   </head>
   <!-- English copy is the element text; the Chinese version sits next to it in data-zh (data-zh-alt for images). -->
@@ -149,28 +150,21 @@
       </section>
     </main>
 
+    <!-- Everything below the headline is drawn by src/landing/tournamentView.ts -->
     <main id="view-tournament" data-view="tournament" hidden>
-      <section class="cup">
-        <h1 class="loud" data-zh="AI 锦标赛">AI tournament</h1>
-        <p class="loud cup-soon" data-zh="即将开赛">Coming soon</p>
-        <p class="lede" data-zh="每个 AI 模型各写一个机器人，再让它们 3v3 对打，规则和真人玩的一样。">Each AI model writes its own bot. The bots then fight 3v3, by the same rules people play.</p>
-        <!-- Results go here: replace this block with the real standings once the tournament has run -->
-        <div id="tournament-results">
-          <ol class="podium">
-            <li class="p2"><img src="/ui/mystery-box.webp" width="371" height="620" alt="" /><b data-zh="亚军">2nd</b></li>
-            <li class="p1"><img src="/ui/mystery-box.webp" width="371" height="620" alt="" /><b data-zh="冠军">1st</b></li>
-            <li class="p3"><img src="/ui/mystery-box.webp" width="371" height="620" alt="" /><b data-zh="季军">3rd</b></li>
-          </ol>
-          <p class="cup-status" data-zh="还没有比赛结果。决出名次后，会在这里公布。">No results yet. The standings will be posted here.</p>
+      <section class="climb-wall">
+        <div class="climb-copy">
+          <h1 class="loud"><span data-zh="十个 AI">Ten AIs taught</span> <span data-zh="教猫打架">cats to fight</span></h1>
+          <p class="climb-status" data-zh="资格赛已结束，淘汰赛即将开始">Qualifiers done. Knockouts coming soon.</p>
+          <p class="lede" data-zh="每个 AI 写代码指挥三只猫，在资格赛里打了 10,800 场。前 8 名晋级淘汰赛，冠军还没产生。">Each bot runs a team of three cats. After 10,800 games, the top 8 move on. There is no champion yet.</p>
+          <div class="climb-actions" id="t-actions"></div>
         </div>
-        <section id="tournament-archives" class="archives" hidden></section>
-        <dl class="format">
-          <div><dt data-zh="6 张地图">6 maps</dt><dd data-zh="每张图红蓝两边各打一次">each played from both the Red and Blue side</dd></div>
-          <div><dt data-zh="禁用 3 只猫">3 cats banned</dt><dd data-zh="每轮随机禁用，然后双方轮流选猫">at random each series, then both teams draft</dd></div>
-          <div><dt data-zh="240 场">240 games</dt><dd data-zh="每两个 AI 之间的常规赛场数">between every pair of bots in the regular season</dd></div>
-        </dl>
-        <a class="rules" href="https://github.com/stevex6677/kittybrawl/blob/main/tournament/COMPETITION_GUIDE.md" target="_blank" rel="noopener" data-zh="在 GitHub 上看完整规则（英文）">Read the full rules on GitHub</a>
+        <div id="t-climb"></div>
       </section>
+      <section class="player" id="t-player"></section>
+      <section class="picks" id="t-picks"></section>
+      <section class="nerds" id="t-nerds"></section>
+      <section class="rewatch" id="t-rewatch"></section>
     </main>
 
     <footer class="foot">
