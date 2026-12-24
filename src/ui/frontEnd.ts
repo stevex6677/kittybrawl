@@ -568,8 +568,8 @@ export class FrontEnd {
 
   private async boot(): Promise<void> {
     if (this.deps.replayPanel.directEntry) {
-      await this.deps.render3d.preload(this.deps.engine);
-      this.enterReplayMode();
+      const { initialReplayFile, initialReplayTimeSec } = this.deps.replayPanel;
+      await this.enterReplayMode(initialReplayFile, initialReplayTimeSec);
       return;
     }
     if (this.deps.testPanel.directEntry) {
@@ -2607,8 +2607,10 @@ export class FrontEnd {
   }
 
   /** Enters in-page 3v3 AI Replay Mode (like Test Mode, mouse/keyboard driven). */
-  public enterReplayMode(filename?: string | null): void {
+  public async enterReplayMode(filename: string | null = null, atSec: number | null = null): Promise<void> {
     const { menu, testPanel, input, engine, replayPanel } = this.deps;
+    // The page before stays up while a linked match downloads, so nothing shows in between
+    const replay = filename ? await replayPanel.fetchReplayFile(filename) : null;
     if (menu.isOpen()) menu.close();
     testPanel.setInArena(false);
     this.resultsAt = 0;
@@ -2616,7 +2618,7 @@ export class FrontEnd {
     this.showScreen('none');
     input.inputBlocked = true;
     engine.paused = true;
-    void replayPanel.enter(filename);
+    replayPanel.enter(replay, filename, atSec);
   }
 
   private enterArena(): void {

@@ -129,7 +129,7 @@ export class GameUI {
       isPhoneModalOpen: () => this.phoneModal.isOpen(),
     });
     this.replayPanel.setOnExit(() => this.frontEnd.quitToMainMenu());
-    byId('btn-replay-mode').addEventListener('click', () => this.frontEnd.enterReplayMode());
+    byId('btn-replay-mode').addEventListener('click', () => void this.frontEnd.enterReplayMode());
 
     this.initModals(settings);
     this.initKeyboardShortcuts();
@@ -196,9 +196,9 @@ export class GameUI {
     this.replayPanel.step(dt);
   }
 
-  /** Front-end screen fully covers the arena (skip 3D rendering). */
+  /** A front-end screen or the replay library fully covers the arena (skip 3D loading and rendering). */
   isFrontEndOpaque(): boolean {
-    return this.frontEnd.isOpaque();
+    return this.frontEnd.isOpaque() || this.replayPanel.coversArena();
   }
 
   /** The match is over: the KO screen must not start another round. */

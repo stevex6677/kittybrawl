@@ -90,7 +90,9 @@ export class Render3DController {
     this.stageContainer.appendChild(this.hudPill);
 
     this.syncHudControls();
-    this.ensureLoaded(initialEngine);
+    // A replay link has no map yet: fetch only the code, and build the scene for the match that gets opened
+    if (this.forceEnglishCover) void import('./index').catch(() => undefined);
+    else this.ensureLoaded(initialEngine);
 
     (
       window as unknown as {

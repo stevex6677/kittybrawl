@@ -151,7 +151,7 @@ function loop(now: number): void {
     phoneView.tick(engine, false);
     ui.stepReplay(dt);
     audio.update(engine);
-    render3d.render(engine);
+    if (!ui.isFrontEndOpaque()) render3d.render(engine);
     requestAnimationFrame(loop);
     return;
   }

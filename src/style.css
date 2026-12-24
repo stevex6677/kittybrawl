@@ -3837,6 +3837,7 @@ input[type='checkbox'] {
 }
 #arena-loading[hidden],
 body.fe-active #arena-loading:not(.load-failed),
+body.replay-library-open #arena-loading:not(.load-failed),
 #arena-loading.load-failed .load-bar {
   display: none;
 }

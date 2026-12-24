@@ -15,7 +15,7 @@ const RESULTS_DIR = fileURLToPath(
 );
 
 function discoverReplayEntries() {
-  /** @type {Array<{ key: string; fullPath: string }>} */
+  /** @type {Array<{ key: string; fullPath: string; leagueFile?: string }>} */
   const found = [];
   if (fs.existsSync(REPLAYS_DIR)) {
     for (const f of fs.readdirSync(REPLAYS_DIR)) {
@@ -38,6 +38,7 @@ function discoverReplayEntries() {
               found.push({
                 key: bundleKey ? `${bundleKey}/${f}` : f,
                 fullPath: path.join(nextDir, f),
+                leagueFile: path.join(dir, 'league.json'),
               });
             }
           }
@@ -103,9 +104,66 @@ function resolveReplayFilePath(rawKey) {
   return null;
 }
 
+function replayKeyParts(filename) {
+  const keyParts = filename.split('/');
+  return {
+    filename,
+    season: keyParts.length >= 2 ? keyParts[0] : null,
+    stage: keyParts.length >= 3 ? keyParts[1] : null,
+    matchLabel: keyParts.length >= 4 ? keyParts.slice(2, -1).join('/') : null,
+  };
+}
+
+/** Fields the replay library needs, from a match summary plus the replay (or league match) around it. */
+function replayListFields(summary, teams, source) {
+  return {
+    matchId: source.matchId ?? summary.matchId ?? '',
+    seed: source.seed ?? null,
+    draftId: source.draftId ?? null,
+    mapId: source.mapId ?? '',
+    mapName: source.mapName ?? summary.mapName ?? source.mapId ?? '',
+    durationSec: summary.durationSec ?? 0,
+    winnerTeam: summary.winnerTeam ?? null,
+    reason: summary.reason ?? '',
+    bannedBreeds: source.draft?.bannedBreeds ?? source.bannedBreeds ?? [],
+    teams: teams.map((t) => ({ id: t.id, name: t.name, breeds: t.breeds })),
+    teamStats: (summary.teams ?? []).map((t) => ({
+      aliveCount: t.aliveCount ?? 0,
+      remainingHpFraction: t.remainingHpFraction ?? 0,
+      totalRevivesCompleted: t.totalRevivesCompleted ?? 0,
+      totalSkillsCast: t.totalSkillsCast ?? 0,
+    })),
+  };
+}
+
 function replayApiPlugin() {
   /** @type {Map<string, { mtimeMs: number; size: number; item: any }>} */
   const metaCache = new Map();
+  /** @type {Map<string, { mtimeMs: number; size: number; matches: Map<string, any> }>} */
+  const leagueCache = new Map();
+
+  /** One league.json describes every replay beside it, so the list need not open thousands of replays. */
+  function readLeagueMatches(leagueFile) {
+    const matches = new Map();
+    try {
+      const st = fs.statSync(leagueFile);
+      const cached = leagueCache.get(leagueFile);
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached.matches;
+      for (const m of JSON.parse(fs.readFileSync(leagueFile, 'utf8')).matches ?? []) {
+        if (!m.replayFile || m.summary?.teams?.length !== 2 || m.teamBreeds?.length !== 2) continue;
+        const teams = m.summary.teams.map((t, i) => ({
+          id: t.agentId,
+          name: t.agentName,
+          breeds: m.teamBreeds[i],
+        }));
+        matches.set(m.replayFile, replayListFields(m.summary, teams, m));
+      }
+      leagueCache.set(leagueFile, { mtimeMs: st.mtimeMs, size: st.size, matches });
+    } catch {
+      // No readable league.json: the caller opens the replays themselves
+    }
+    return matches;
+  }
 
   return {
     name: 'kitty-brawl-replay-api',
@@ -133,45 +191,29 @@ function replayApiPlugin() {
               if (!liveSet.has(key)) metaCache.delete(key);
             }
 
+            const leagues = new Map();
             const items = [];
-            for (const { key: filename, fullPath } of entries) {
+            for (const { key: filename, fullPath, leagueFile } of entries) {
               try {
+                if (leagueFile) {
+                  if (!leagues.has(leagueFile)) leagues.set(leagueFile, readLeagueMatches(leagueFile));
+                  const match = leagues.get(leagueFile).get(path.basename(filename));
+                  if (match) {
+                    items.push({ ...replayKeyParts(filename), ...match });
+                    continue;
+                  }
+                }
+                // Loose replays, and runs that have not written their league.json yet
                 const st = fs.statSync(fullPath);
                 const cached = metaCache.get(filename);
                 if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
                   items.push(cached.item);
                   continue;
                 }
-                const raw = fs.readFileSync(fullPath, 'utf8');
-                const parsed = JSON.parse(raw);
-                const keyParts = filename.split('/');
-                const season = keyParts.length >= 2 ? keyParts[0] : null;
-                const stage = keyParts.length >= 3 ? keyParts[1] : null;
-                const matchLabel = keyParts.length >= 4 ? keyParts.slice(2, -1).join('/') : null;
+                const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
                 const item = {
-                  filename,
-                  season,
-                  stage,
-                  matchLabel,
-                  matchId: parsed.matchId ?? filename,
-                  createdAt: parsed.createdAt ?? '',
-                  seed: parsed.seed ?? null,
-                  mapId: parsed.mapId ?? '',
-                  mapName: parsed.mapName ?? parsed.mapId ?? '',
-                  durationSec: parsed.summary?.durationSec ?? 0,
-                  winnerTeam: parsed.summary?.winnerTeam ?? null,
-                  winnerAgentId: parsed.summary?.winnerAgentId ?? null,
-                  reason: parsed.summary?.reason ?? '',
-                  bannedBreeds: parsed.draft?.bannedBreeds ?? [],
-                  teams: parsed.teams ?? [],
-                  teamStats: (parsed.summary?.teams ?? []).map((t) => ({
-                    aliveCount: t.aliveCount ?? 0,
-                    remainingHpFraction: t.remainingHpFraction ?? 0,
-                    totalDamageDealt: Math.round(t.totalDamageDealt ?? 0),
-                    totalHealingDone: Math.round(t.totalHealingDone ?? 0),
-                    totalRevivesCompleted: t.totalRevivesCompleted ?? 0,
-                    totalSkillsCast: t.totalSkillsCast ?? 0,
-                  })),
+                  ...replayKeyParts(filename),
+                  ...replayListFields(parsed.summary ?? {}, parsed.teams ?? [], parsed),
                 };
                 metaCache.set(filename, { mtimeMs: st.mtimeMs, size: st.size, item });
                 items.push(item);
