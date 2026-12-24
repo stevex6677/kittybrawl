@@ -22,6 +22,8 @@ body:has(.rm-root.idle) {
   position: fixed;
   inset: 0;
   z-index: 35;
+  /* Layout rules ask for this box's size, not the window's: a phone held upright shows the page turned sideways */
+  container: replay / size;
   pointer-events: none;
   color: var(--wall-cream);
   font-variant-numeric: tabular-nums;
@@ -341,6 +343,7 @@ body:has(.rm-root.idle) {
   margin: 0;
   outline: 0;
   appearance: none;
+  touch-action: none;
   background: linear-gradient(
       90deg,
       var(--fe-gold) calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--at)),
@@ -554,7 +557,7 @@ body:has(.rm-root.idle) {
   bottom: 144px;
   left: 50%;
   z-index: 60;
-  max-width: min(92vw, 760px);
+  max-width: min(92cqw, 760px);
   padding: 9px 18px;
   overflow: hidden;
   border-radius: 999px;
@@ -574,7 +577,7 @@ body:has(.rm-root.idle) {
   inset: 0;
   z-index: 40;
   display: grid;
-  place-items: center;
+  place-items: safe center;
   overflow-y: auto;
   padding: 16px;
   background: rgba(47, 21, 48, 0.55);
@@ -782,7 +785,7 @@ body:has(.rm-root.idle) {
 }
 
 /* Narrow windows */
-@media (max-width: 1080px) {
+@container replay (max-width: 1080px) {
   .rm-control-row {
     grid-template-columns: auto auto;
     justify-content: space-between;
@@ -795,7 +798,7 @@ body:has(.rm-root.idle) {
   }
 }
 
-@media (max-width: 760px) {
+@container replay (max-width: 760px) {
   .rm-clock {
     min-width: 0;
     padding-inline: 10px;
@@ -821,6 +824,224 @@ body:has(.rm-root.idle) {
   }
 
   .rm-squad figcaption small {
+    display: none;
+  }
+}
+
+/* Phones held sideways: one row of buttons, and cards that fit without scrolling */
+@container replay (max-height: 480px) {
+  .rm-board {
+    top: 6px;
+    right: 8px;
+    left: 8px;
+  }
+
+  .rm-team {
+    padding: 3px 10px 6px;
+    border-top-width: 3px;
+  }
+
+  .rm-team h2 {
+    margin-bottom: 2px;
+    font-size: 13px;
+  }
+
+  .rm-ring {
+    width: 30px;
+    height: 30px;
+  }
+
+  .rm-clock {
+    padding-block: 5px 6px;
+  }
+
+  .rm-controls {
+    right: 8px;
+    bottom: 6px;
+    left: 8px;
+    padding: 2px 10px 5px;
+  }
+
+  .rm-timeline {
+    height: 50px;
+  }
+
+  .rm-root .rm-moment {
+    width: 24px;
+    height: 24px;
+    margin-left: -12px;
+  }
+
+  .rm-moment::after {
+    height: 8px;
+  }
+
+  .rm-control-row {
+    grid-template-columns: auto auto auto;
+    justify-content: space-between;
+    gap: 4px;
+    margin-top: 0;
+  }
+
+  .rm-group.center {
+    grid-column: auto;
+    order: 0;
+    gap: 2px;
+  }
+
+  .rm-root .rm-btn {
+    padding: 0 9px;
+  }
+
+  .rm-root .rm-play {
+    width: 42px;
+    height: 42px;
+  }
+
+  .rm-speeds {
+    margin-left: 0;
+  }
+
+  .rm-root .rm-speeds button {
+    min-width: 36px;
+    padding: 0 4px;
+  }
+
+  .rm-queue-pos,
+  .rm-root :is(.rm-restart, .rm-copy) {
+    display: none;
+  }
+
+  .rm-toast {
+    bottom: 112px;
+  }
+
+  .rm-modal {
+    padding: 8px;
+  }
+
+  .rm-card {
+    width: min(720px, 100%);
+    border-radius: 14px;
+  }
+
+  .rm-card header {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 8px 56px 8px 16px;
+  }
+
+  .rm-card h2 {
+    font-size: 21px;
+    white-space: nowrap;
+  }
+
+  .rm-card header p {
+    overflow: hidden;
+    margin: 0;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .rm-root .rm-close {
+    top: 3px;
+    right: 6px;
+  }
+
+  .rm-lineup {
+    --art-end: 124px;
+
+    padding: 8px 12px 0;
+  }
+
+  .rm-squad h3 {
+    padding: 3px 10px;
+    font-size: 13px;
+  }
+
+  .rm-squad img {
+    height: 92px;
+  }
+
+  .rm-squad figcaption {
+    gap: 0;
+    padding: 2px 0 6px;
+    font-size: 12.5px;
+  }
+
+  .rm-squad figcaption b {
+    font-size: 14px;
+  }
+
+  .rm-squad figcaption small {
+    display: none;
+  }
+
+  .rm-bans {
+    padding: 2px 16px 0;
+  }
+
+  .rm-ban .rm-face {
+    width: 28px;
+    height: 28px;
+  }
+
+  .rm-stats {
+    grid-template-columns: 1fr 1fr;
+    gap: 2px 28px;
+    padding: 0 16px;
+  }
+
+  .rm-stats > div {
+    grid-template-columns: 34px minmax(0, 1fr) 66px minmax(0, 1fr) 34px;
+    gap: 6px;
+  }
+
+  .rm-stats dt {
+    font-size: 13px;
+  }
+
+  .rm-stats dd {
+    font-size: 14px;
+  }
+
+  .rm-warn {
+    margin: 4px 16px 0;
+    font-size: 12.5px;
+  }
+
+  .rm-card-foot {
+    padding: 6px 12px 8px;
+  }
+
+  .rm-root .rm-card-foot .rm-btn {
+    height: 38px;
+    font-size: 14px;
+  }
+}
+
+@container replay (max-height: 480px) and (max-width: 700px) {
+  .rm-root .rm-btn {
+    padding: 0 6px;
+  }
+
+  .rm-root .rm-btn.icon {
+    min-width: 32px;
+    padding: 0 4px;
+  }
+
+  .rm-root .rm-speeds button {
+    min-width: 31px;
+    padding: 0 2px;
+    font-size: 12.5px;
+  }
+}
+
+@container replay (max-height: 480px) and (max-width: 600px) {
+  .rm-root .rm-speeds button:first-child,
+  .rm-root .rm-full {
     display: none;
   }
 }

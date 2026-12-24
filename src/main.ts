@@ -9,8 +9,10 @@ import { InputManager } from './input/inputManager';
 import { matchFeedback } from './input/phoneFeedback';
 import { PHONE_VIRTUAL_INDEX_BASE } from './input/phoneProtocol';
 import { PhoneViewHost } from './phoneView/host';
+import { isPhone } from './device';
 import { BREEDS } from './render/cat';
 import { Render3DController } from './render3d/controller';
+import { FramePacer } from './render3d/framePacer';
 import { isScreenGateActive } from './screenGate';
 import { MAX_PLAYERS } from './types';
 import { GameUI } from './ui/gameUI';
@@ -42,6 +44,8 @@ function syncPhoneView(): void {
 if (import.meta.env.DEV) {
   (window as unknown as { __kittyBrawl: unknown }).__kittyBrawl = { engine, input, ai };
 }
+
+const replayPacer = isPhone() ? new FramePacer((ratio) => render3d.setMaxPixelRatio(ratio)) : null;
 
 let lastTimestamp = performance.now();
 let roundOverElapsedSec = 0;
@@ -133,6 +137,11 @@ function loop(now: number): void {
     return;
   }
 
+  if (replayPacer && ui.isReplayModeActive() && !replayPacer.isDue(now)) {
+    requestAnimationFrame(loop);
+    return;
+  }
+
   const rawDt = (now - lastTimestamp) / 1000;
   lastTimestamp = now;
   // Clamp delta time so tab-switching never causes huge physics jumps
@@ -141,6 +150,7 @@ function loop(now: number): void {
   // Never consume countdown, input, AI or replay time behind the loading page.
   if (!ui.isFrontEndOpaque() && render3d.waitForScene(engine)) {
     syncPhoneView(); // phones can load the room at the same time
+    replayPacer?.restartCheck();
     lastTimestamp = performance.now();
     requestAnimationFrame(loop);
     return;
@@ -148,10 +158,15 @@ function loop(now: number): void {
 
   // In-page 3v3 AI Replay Mode drives engine deterministically from recorded control frames
   if (ui.isReplayModeActive()) {
+    const start = performance.now();
     phoneView.tick(engine, false);
     ui.stepReplay(dt);
     audio.update(engine);
-    if (!ui.isFrontEndOpaque()) render3d.render(engine);
+    if (ui.isFrontEndOpaque()) replayPacer?.restartCheck();
+    else {
+      render3d.render(engine);
+      replayPacer?.record(performance.now() - start);
+    }
     requestAnimationFrame(loop);
     return;
   }

@@ -510,10 +510,7 @@ export abstract class PhoneGame {
 
   private syncSound(): void {
     this.audio.muted = !this.soundOn || document.hidden;
-    // iPhones silence web pages while the ring switch is off, unless the page says it plays media.
-    // That also pauses the player's own music, so only ask for it while the sound is on.
-    const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
-    if (audioSession) audioSession.type = this.soundOn ? 'playback' : 'auto';
+    this.audio.setMediaPlayback(this.soundOn);
     this.audio.sleep(document.hidden);
   }
 

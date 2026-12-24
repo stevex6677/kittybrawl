@@ -3902,7 +3902,6 @@ body.tutorial-active .hud {
 }
 
 .lesson.hidden,
-.lesson-mark.hidden,
 .lesson-mark i.hidden {
   display: none;
 }
@@ -4026,19 +4025,6 @@ body.tutorial-active .hud {
   pointer-events: none;
 }
 
-.lesson-mark svg {
-  width: 100%;
-  height: 100%;
-}
-
-.lesson-mark polygon {
-  fill: rgba(255, 209, 102, 0.24);
-  stroke: var(--fe-gold);
-  stroke-width: 4;
-  stroke-linejoin: round;
-  animation: lesson-glow 0.8s ease-in-out infinite alternate;
-}
-
 .lesson-mark i {
   position: absolute;
   top: 0;
@@ -4058,16 +4044,11 @@ body.tutorial-active .hud {
   animation: lesson-bounce 0.5s ease-in-out infinite alternate;
 }
 
-@keyframes lesson-glow {
-  from { opacity: 0.55; }
-}
-
 @keyframes lesson-bounce {
   to { transform: translateY(-12px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lesson-mark polygon,
   .lesson-mark i::before { animation: none; }
 }
 

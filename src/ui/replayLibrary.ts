@@ -2,6 +2,7 @@ import './replayLibrary.css';
 import { normalizeArenaId } from '../arena';
 import { BREEDS } from '../render/cat';
 import { isArchiveBuild, isRemoteReplaySource } from './replaySource';
+import { catPicture, mapPicture } from './pictures';
 
 interface ReplayTeam {
   id: string;
@@ -512,7 +513,7 @@ export class ReplayLibrary {
     const maps = sortMaps(new Set(items.map((it) => normalizeArenaId(it.mapId))));
 
     const face = (breed: string) =>
-      `<span class="rl-face" title="${escapeHtml(breedLabel(breed))}" style="background-image:url('/models/${breed}-portrait.webp')"></span>`;
+      `<span class="rl-face" title="${escapeHtml(breedLabel(breed))}" style="background-image:url('${catPicture(breed)}')"></span>`;
 
     this.mainEl.innerHTML = `
       <header class="rl-versus">
@@ -627,7 +628,7 @@ export class ReplayLibrary {
         <div class="rl-cats">${breeds
           .map(
             (b) => `<button class="${has(breedLabel(b)) ? 'on' : ''}" data-act="word" data-id="${escapeHtml(breedLabel(b))}" type="button">
-              <span class="rl-face" style="background-image:url('/models/${b}-portrait.webp')"></span>${escapeHtml(breedLabel(b))}</button>`
+              <span class="rl-face" style="background-image:url('${catPicture(b)}')"></span>${escapeHtml(breedLabel(b))}</button>`
           )
           .join('')}</div>
         <div class="rl-maps">${sortMaps(maps.keys())
@@ -752,7 +753,7 @@ export class ReplayLibrary {
     const side = (i: 0 | 1) => {
       const lost = item.winnerTeam !== null && item.winnerTeam !== i;
       return `<div class="rl-squad ${i ? 'blue' : 'red'} ${lost ? 'lost' : ''}">${item.teams[i].breeds
-        .map((b) => `<img src="/models/${b}-portrait.webp" alt="${escapeHtml(breedLabel(b))}" loading="lazy" />`)
+        .map((b) => `<img src="${catPicture(b)}" alt="${escapeHtml(breedLabel(b))}" loading="lazy" />`)
         .join('')}</div>`;
     };
     const name = (i: 0 | 1) =>
@@ -760,7 +761,7 @@ export class ReplayLibrary {
     const current = item.filename === this.currentFilename;
     return `
       <button class="rl-card ${current ? 'current' : ''}" data-act="card" data-id="${escapeHtml(item.filename)}" type="button">
-        <span class="rl-card-art" style="background-image:url('/ui/arena-${normalizeArenaId(item.mapId)}.webp')">
+        <span class="rl-card-art" style="background-image:url('${mapPicture(normalizeArenaId(item.mapId))}')">
           <span class="rl-card-map">${escapeHtml(mapLabel(item))}</span>
           <span class="rl-card-time">${current ? 'Loaded' : clock(item.durationSec)}</span>
           ${side(0)}${side(1)}

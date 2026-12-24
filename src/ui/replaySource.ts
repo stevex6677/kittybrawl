@@ -14,6 +14,16 @@ const REPLAY_ARCHIVE =
   trimmedEnv(import.meta.env.VITE_REPLAY_ARCHIVE).toLowerCase() === 'true';
 const MAIN_SITE_URL = trimmedEnv(import.meta.env.VITE_MAIN_SITE_URL) || DEFAULT_MAIN_SITE_URL;
 
+export function isReplayModeUrl(url: URL): boolean {
+  const shortcut = /^replay(?:%20|[ +_-])?(?:mode)?$/i;
+  const path = url.pathname.replace(/\/+$/, '').split('/').pop() ?? '';
+  return (
+    shortcut.test(path) ||
+    shortcut.test(url.hash.slice(1)) ||
+    url.searchParams.has('replay')
+  );
+}
+
 /** True when replays are fetched from static/R2 storage rather than the Vite dev middleware. */
 export function isRemoteReplaySource(): boolean {
   return REPLAY_BASE_URL.length > 0;

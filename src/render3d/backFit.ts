@@ -360,6 +360,10 @@ export class BackFit {
     this.fresh = true;
   }
 
+  public get strapsSettled(): boolean {
+    return !this.fresh;
+  }
+
   /** Strap path for the current pose, in accessory space (see STRAP_PATH_SIZE for the layout). */
   public strapPath(toAccessory: THREE.Matrix4, dt: number): Float32Array {
     this.table.refresh(toAccessory);

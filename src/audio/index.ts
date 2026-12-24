@@ -12,7 +12,9 @@ import type { CatBuffKind, KitchenKind, PlayerId, PushablePropKind } from '../ty
 import { AudioLibrary } from './library';
 import { MusicLoop } from './music';
 import { synth } from './synth';
+import { isPhone } from '../device';
 import { readStorageJson, writeStorageJson } from '../storage';
+import { isReplayModeUrl } from '../ui/replaySource';
 
 export type AudioGroup = 'music' | 'sfx' | 'voice' | 'ambience' | 'ui';
 
@@ -72,6 +74,9 @@ interface PlayOptions {
   jitter?: number;
   delay?: number;
 }
+
+/** Replays have no results screen, so the 19 MB of decoded results music would be loaded for nothing. */
+const inReplayMode = (): boolean => isReplayModeUrl(new URL(window.location.href));
 
 export class SoundEffects implements SoundHooks {
   private ctx: AudioContext | null = null;
@@ -198,7 +203,7 @@ export class SoundEffects implements SoundHooks {
   private async preloadShortClips(lib: AudioLibrary): Promise<void> {
     const keys = [
       ...lib.keys('music/stinger-'),
-      ...(lib.has('music/victory') ? ['music/victory'] : []),
+      ...(lib.has('music/victory') && !inReplayMode() ? ['music/victory'] : []),
       ...lib.keys('sfx/').filter((k) => !k.startsWith('sfx/ambience/')),
       ...lib.keys('cats/'),
     ];
@@ -440,6 +445,15 @@ export class SoundEffects implements SoundHooks {
     }
   }
 
+  /**
+   * iPhones silence web pages while the ring switch is off, unless the page says it plays media.
+   * That also pauses the player's own music, so only ask for it while there is sound to hear.
+   */
+  setMediaPlayback(on: boolean): void {
+    const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+    if (audioSession) audioSession.type = on ? 'playback' : 'auto';
+  }
+
   /** The phone is locked or another app is in front: let go of its sound output until the page is back. */
   sleep(asleep: boolean): void {
     if (!this.ctx) return;
@@ -470,7 +484,7 @@ export class SoundEffects implements SoundHooks {
 
   /** Warm up victory results BGM in memory so it launches with zero delay on match end. */
   preloadVictoryMusic(): void {
-    if (!this.lib?.isReady || !this.lib.has('music/victory')) return;
+    if (inReplayMode() || !this.lib?.isReady || !this.lib.has('music/victory')) return;
     void this.lib.load('music/victory');
   }
 
@@ -1541,6 +1555,7 @@ export class SoundEffects implements SoundHooks {
     const intenseKey = `music/${name}-intense`;
     const lib = this.lib;
     const ctx = this.ctx;
+    if (isPhone()) lib.forgetLoops('music/', [baseKey, intenseKey]);
     this.beginMusicLoad();
     const loads = [lib.load(baseKey), lib.has(intenseKey) ? lib.load(intenseKey) : Promise.resolve([])];
     void Promise.all(loads)
@@ -1572,6 +1587,7 @@ export class SoundEffects implements SoundHooks {
     old?.stop(1.5);
     if (!key || !this.lib || !this.ctx) return;
     const ctx = this.ctx;
+    if (isPhone()) this.lib.forgetLoops('sfx/ambience/', [key]);
     void this.lib.load(key).then((clips) => {
       if (gen !== this.ambienceGen || this.ambienceWanted !== key || !clips[0]) return;
       this.ambience?.stop(0.2);

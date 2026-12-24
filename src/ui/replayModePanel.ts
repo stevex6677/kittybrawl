@@ -11,19 +11,12 @@ import {
 } from '../tournament';
 import type { GameConfig } from '../types';
 import { isFullscreenSupported, toggleFullscreen } from './fullscreen';
+import { setPhoneLandscape } from './phoneLandscape';
+import { catPicture, mapPicture } from './pictures';
 import { breedLabel, escapeHtml, mapLabel, ReplayLibrary, type ReplayListItem } from './replayLibrary';
 import { scanReplayMoments, type ReplayMoment } from './replayMoments';
-import { fetchReplayData, fetchReplayIndex, getMainSiteUrl, isArchiveBuild } from './replaySource';
-
-export function isReplayModeUrl(url: URL): boolean {
-  const shortcut = /^replay(?:%20|[ +_-])?(?:mode)?$/i;
-  const path = url.pathname.replace(/\/+$/, '').split('/').pop() ?? '';
-  return (
-    shortcut.test(path) ||
-    shortcut.test(url.hash.slice(1)) ||
-    url.searchParams.has('replay')
-  );
-}
+import { fetchReplayData, fetchReplayIndex, getMainSiteUrl, isArchiveBuild, isReplayModeUrl } from './replaySource';
+import { isPhone } from '../device';
 
 export function getReplayFileParam(url: URL): string | null {
   const raw = url.searchParams.get('replay');
@@ -93,6 +86,8 @@ const SKIP_SEC = 5;
 /** Clicking a moment on the timeline starts this long before it. */
 const LEAD_IN_SEC = 2.5;
 const IDLE_SEC = 2.5;
+/** Width of the timeline's thumb, as in replayModePanel.css */
+const THUMB_PX = 18;
 const FINISH_IDLE_SEC = 0.3;
 
 type ViewerState = 'empty' | 'paused' | 'playing' | 'finish' | 'done';
@@ -107,7 +102,7 @@ const clock = (sec: number, tenths = false): string => {
 const health = (hp: number) => Math.max(1, Math.round(hp));
 
 const face = (breed: string) =>
-  `<span class="rm-face" style="background-image:url('/models/${breed}-portrait.webp')"></span>`;
+  `<span class="rm-face" style="background-image:url('${catPicture(breed)}')"></span>`;
 
 /** One cat on the scoreboard. */
 interface CatRefs {
@@ -225,7 +220,7 @@ export class ReplayModePanel {
             <button class="rm-btn icon" data-rm="btn-next-match" type="button" aria-label="Next match" disabled>${ICONS.next}</button>
           </div>
           <div class="rm-group center">
-            <button class="rm-btn icon" data-rm="btn-restart" type="button" aria-label="Restart" title="Restart (R)">${ICONS.restart}</button>
+            <button class="rm-btn icon rm-restart" data-rm="btn-restart" type="button" aria-label="Restart" title="Restart (R)">${ICONS.restart}</button>
             <button class="rm-btn icon" data-rm="btn-skip-back" type="button" aria-label="Back ${SKIP_SEC} seconds" title="Back ${SKIP_SEC} seconds (←)">−${SKIP_SEC}s</button>
             <button class="rm-play" data-rm="btn-play" type="button">${ICONS.play}${ICONS.pause}</button>
             <button class="rm-btn icon" data-rm="btn-skip-fwd" type="button" aria-label="Forward ${SKIP_SEC} seconds" title="Forward ${SKIP_SEC} seconds (→)">+${SKIP_SEC}s</button>
@@ -235,9 +230,9 @@ export class ReplayModePanel {
           </div>
           <div class="rm-group end">
             <button class="rm-btn" data-rm="btn-draft" type="button">Draft</button>
-            <button class="rm-btn" data-rm="btn-copy-id" type="button" disabled>${ICONS.copy}<span data-rm="copy-label"></span></button>
+            <button class="rm-btn rm-copy" data-rm="btn-copy-id" type="button" disabled>${ICONS.copy}<span data-rm="copy-label"></span></button>
             <button class="rm-btn icon rm-mute" data-rm="btn-mute" type="button" aria-label="Mute" title="Mute (M)">${ICONS.sound}</button>
-            <button class="rm-btn icon" data-rm="btn-full" type="button" aria-label="Full screen" title="Full screen">${ICONS.full}</button>
+            <button class="rm-btn icon rm-full" data-rm="btn-full" type="button" aria-label="Full screen" title="Full screen">${ICONS.full}</button>
           </div>
         </div>
       </footer>
@@ -351,7 +346,8 @@ export class ReplayModePanel {
       this.render3d.setForceEnglishCover(true);
       document.body.classList.add('replay-mode-active');
       this.root.classList.remove('hidden');
-      this.syncMuteButton();
+      setPhoneLandscape(true);
+      this.syncMute();
     }
 
     if (!replay) {
@@ -379,6 +375,11 @@ export class ReplayModePanel {
       window.location.href = getMainSiteUrl();
       return;
     }
+    // The game behind the replays has no touch controls
+    if (isPhone()) {
+      window.location.href = '/#tournament';
+      return;
+    }
     this.active = false;
     this.render3d.setForceEnglishCover(false);
     this.cancelScan?.();
@@ -401,6 +402,8 @@ export class ReplayModePanel {
       this.savedConfig = null;
     }
     this.audio.muted = this.savedMuted;
+    this.audio.setMediaPlayback(false);
+    setPhoneLandscape(false);
     this.engine.paused = true;
 
     this.onExitCallback?.();
@@ -555,7 +558,7 @@ export class ReplayModePanel {
   private toggleMute(): void {
     this.audio.unlock();
     this.audio.muted = !this.audio.muted;
-    this.syncMuteButton();
+    this.syncMute();
   }
 
   // --- Input -----------------------------------------------------------------
@@ -612,11 +615,18 @@ export class ReplayModePanel {
       this.scrubbing = false;
     });
 
+    this.bindTurnedTimeline();
+
     this.momentsEl.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-tick]');
       if (!btn || !this.currentReplay) return;
       this.seekToTick(Number(btn.dataset.tick) - LEAD_IN_SEC / this.currentReplay.dt);
       this.setPlaying(true);
+    });
+
+    // Media sound would otherwise play on while the phone is locked; the match itself stops there
+    document.addEventListener('visibilitychange', () => {
+      if (this.active) this.audio.sleep(document.hidden);
     });
 
     const wake = () => (this.idleSec = 0);
@@ -666,6 +676,40 @@ export class ReplayModePanel {
     });
   }
 
+  /** Sliders ignore a finger moving along them once CSS has turned the page, so place the thumb by hand there. */
+  private bindTurnedTimeline(): void {
+    const slider = this.scrubSlider;
+    const isTurned = () => {
+      const box = slider.getBoundingClientRect();
+      return box.height > box.width;
+    };
+    const follow = (e: PointerEvent) => {
+      const box = slider.getBoundingClientRect();
+      const half = THUMB_PX / 2;
+      const share = (e.clientY - box.top - half) / Math.max(1, box.height - THUMB_PX);
+      slider.value = String(Math.round(Math.max(0, Math.min(1, share)) * Number(slider.max)));
+      slider.dispatchEvent(new Event('input'));
+    };
+    let finger: number | null = null;
+    slider.addEventListener('touchstart', (e) => isTurned() && e.preventDefault(), { passive: false });
+    slider.addEventListener('pointerdown', (e) => {
+      if (finger !== null || !isTurned()) return;
+      e.preventDefault();
+      finger = e.pointerId;
+      slider.setPointerCapture(finger);
+      follow(e);
+    });
+    slider.addEventListener('pointermove', (e) => {
+      if (e.pointerId === finger) follow(e);
+    });
+    // Also fires when the browser takes the touch away
+    slider.addEventListener('lostpointercapture', (e) => {
+      if (e.pointerId !== finger) return;
+      finger = null;
+      slider.dispatchEvent(new Event('change'));
+    });
+  }
+
   // --- Status ----------------------------------------------------------------
 
   /** The controls and the mouse pointer step aside while a match is being watched. */
@@ -696,7 +740,8 @@ export class ReplayModePanel {
     this.timelineEl.style.setProperty('--at', String(this.currentTick / Math.max(1, frames.length)));
   }
 
-  private syncMuteButton(): void {
+  private syncMute(): void {
+    this.audio.setMediaPlayback(!this.audio.muted);
     this.btnMute.setAttribute('aria-pressed', String(this.audio.muted));
   }
 
@@ -911,13 +956,13 @@ export class ReplayModePanel {
           .map(
             (breed, i) => `
           <figure>
-            <img src="/models/${breed}-portrait.webp" alt="" />
+            <img src="${catPicture(breed)}" alt="" />
             <figcaption><b>${escapeHtml(breedLabel(breed))}</b>${caption(team, i)}</figcaption>
           </figure>`
           )
           .join('')}
       </div>`;
-    return `<div class="rm-lineup" style="--art:url('/ui/arena-${normalizeArenaId(replay.mapId)}.webp')">${squad(0)}${squad(1)}</div>`;
+    return `<div class="rm-lineup" style="--art:url('${mapPicture(normalizeArenaId(replay.mapId))}')">${squad(0)}${squad(1)}</div>`;
   }
 
   private renderDraft(replay: ReplayFile): void {

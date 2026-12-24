@@ -7,8 +7,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ARENA_HEIGHT, ARENA_WIDTH } from '../arena';
 import { GameEngine, RoundIntroState } from '../engine';
 import { ArenaMap, PlayerState } from '../types';
+import { ArenaBatcher } from './arenaBatcher';
+import { FloorMarker3D, type FloorMarkerSpot } from './floorMarker3d';
 import { createArenaScene3D } from './arenas3d';
 import { CameraDramaticFocus, ObliqueOrthoCameraRig } from './camera';
+import { useMobileCats } from './catGlbRig';
 import { createSharedCatGeometries, PlushCat3D, SharedCatGeometries } from './cat3d';
 import { createLivingRoomEnvironment } from './environment';
 import { HairballStorm3D } from './hairballStorm3d';
@@ -37,6 +40,7 @@ import { PropsAndVfx3D } from './props3d';
 import type { KayakPaddleGripWorld } from './waterparkEffects';
 import { GpuAmbientMotes3D, IArenaScene3D } from './sceneBase3d';
 import { createFurNoiseTexture, createSoftShadowTexture } from './textures';
+import { updateVisibleMatrices } from './visibleMatrices';
 
 declare global {
   interface Window {
@@ -90,12 +94,14 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private readonly ambientMotes: GpuAmbientMotes3D;
   private readonly overlay: Overlay2DHud;
 
+  private arenaBatcher: ArenaBatcher | null = null;
   private composer: EffectComposer | null = null;
   private roomAo: ReturnType<typeof makeRoomAoPass> | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private msaaTarget: THREE.WebGLRenderTarget | null = null;
 
   private readonly options: Renderer3DOptions;
+  private readonly floorMarker = new FloorMarker3D();
   private maxPixelRatio = Infinity;
   private quality: QualityPreset;
   private visible = false;
@@ -229,6 +235,8 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.reviveAuras = new ReviveAura3D();
     this.scene.add(this.reviveAuras.root);
 
+    this.scene.add(this.floorMarker.root);
+
     this.applyQualityPreset(this.quality);
     this.syncFromEngine(initialEngine);
     this.needsShaderPrewarm = true;
@@ -250,6 +258,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   private ensureActiveArena(arena: ArenaMap, engine: GameEngine): void {
     if (this.activeArenaScene.arena === arena) return;
 
+    this.dropArenaBatcher();
     this.scene.remove(this.activeArenaScene.root);
     this.activeArenaScene.dispose();
     if (this.quality === 'phone') this.dropShaders();
@@ -341,6 +350,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     if (!spec.postFx) {
       this.disposeComposer();
     }
+    if (!spec.fewerDraws) this.dropArenaBatcher();
     this.compiling = null;
     this.needsShaderPrewarm = true;
   }
@@ -353,6 +363,19 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.scene.traverse((o) => {
       for (const material of [(o as THREE.Mesh).material].flat()) material?.dispose();
     });
+  }
+
+  /** three.js draws see-through surfaces twice, back then front, and looks up their shaders anew each time. */
+  private drawGlassOnce(): void {
+    this.scene.traverse((o) => {
+      for (const material of [(o as THREE.Mesh).material].flat()) if (material) material.forceSinglePass = true;
+    });
+  }
+
+  private dropArenaBatcher(): void {
+    this.arenaBatcher?.dispose();
+    this.arenaBatcher = null;
+    this.scene.matrixWorldAutoUpdate = true;
   }
 
   /** One piece of refracting glass makes three.js draw the whole room twice, with its own set of shaders. */
@@ -398,7 +421,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     const pixelW = Math.max(320, Math.floor(cssW * dpr));
     const pixelH = Math.max(200, Math.floor(cssH * dpr));
 
-    const overlayDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const overlayDpr = Math.min(window.devicePixelRatio || 1, this.options.followPlayer ? 2 : spec.overlayDpr);
     this.overlay.resize(
       Math.max(320, Math.floor(cssW * overlayDpr)),
       Math.max(200, Math.floor(cssH * overlayDpr))
@@ -624,6 +647,18 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.roombaVfx.update(engine, simDt);
     this.reviveAuras.update(engine, simDt, this.time);
     this.shadowClones.update(engine, simDt, dt, this.time);
+    this.floorMarker.update(this.time);
+
+    if (QUALITY_SPECS[this.quality].fewerDraws) {
+      if (!this.arenaBatcher) {
+        this.arenaBatcher = new ArenaBatcher(this.activeArenaScene.root, !!this.options.followPlayer);
+        this.scene.add(this.arenaBatcher.root);
+        this.scene.matrixWorldAutoUpdate = false; // done here, before the batches copy from it
+        this.drawGlassOnce();
+      }
+      updateVisibleMatrices(this.scene);
+      this.arenaBatcher.sync();
+    }
 
     // Pre-compile all scene shaders (including hidden OcclusionFader overlays, prop pools, and
     // skill VFX) into the exact active render target so first activation never hitches mid-match.
@@ -852,6 +887,10 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     };
   }
 
+  public setFloorMarker(spot: FloorMarkerSpot | null): void {
+    this.floorMarker.set(spot);
+  }
+
   public projectTestPoint(
     x: number,
     y: number,
@@ -961,6 +1000,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
   public dispose(): void {
     this.resizeObserver?.disconnect();
     this.disposeComposer();
+    this.dropArenaBatcher();
     this.activeArenaScene.dispose();
     for (const cat of this.cats) {
       cat.dispose();
@@ -978,6 +1018,7 @@ export class PlushArenaRenderer3D implements IRenderer3D {
     this.shadowClones.dispose();
     this.roombaVfx.dispose();
     this.reviveAuras.dispose();
+    this.floorMarker.dispose();
     this.furTex.dispose();
     this.shadowTex.dispose();
     this.ambientMotes.dispose();
@@ -994,5 +1035,6 @@ export function createPlushRenderer3D(
   initialQuality: QualityPreset,
   options?: Renderer3DOptions
 ): IRenderer3D {
+  if (initialQuality === 'phone') useMobileCats();
   return new PlushArenaRenderer3D(container, initialEngine, initialQuality, options);
 }

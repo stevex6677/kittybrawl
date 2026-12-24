@@ -1,8 +1,10 @@
+import type { FloorMarkerSpot } from './floorMarker3d';
 import type { GameEngine } from '../engine';
 import type { PlayerId } from '../types';
+import { isPhone } from '../device';
 import { readStorage, writeStorage } from '../storage';
 
-/** `phone` is only used by the game view on phones, never offered on the big screen. */
+/** `phone` is what phones get, never offered on the big screen. */
 export type QualityPreset = 'low' | 'med' | 'high' | 'phone';
 
 export interface QualitySpec {
@@ -18,6 +20,10 @@ export interface QualitySpec {
   refraction: boolean;
   postFx: boolean;
   msaaSamples: number;
+  /** Sharpness of names, health bars and comic words when the whole room is in view. */
+  overlayDpr: number;
+  /** Draws the room's props together per material (they then get no shadows), and see-through surfaces in one pass. */
+  fewerDraws: boolean;
 }
 
 export const QUALITY_ORDER: QualityPreset[] = ['low', 'med', 'high'];
@@ -34,6 +40,8 @@ export const QUALITY_SPECS: Record<QualityPreset, QualitySpec> = {
     refraction: false,
     postFx: false,
     msaaSamples: 0,
+    overlayDpr: 1.5,
+    fewerDraws: true,
   },
   low: {
     id: 'low',
@@ -46,6 +54,8 @@ export const QUALITY_SPECS: Record<QualityPreset, QualitySpec> = {
     refraction: true,
     postFx: false,
     msaaSamples: 0,
+    overlayDpr: 2,
+    fewerDraws: false,
   },
   med: {
     id: 'med',
@@ -58,6 +68,8 @@ export const QUALITY_SPECS: Record<QualityPreset, QualitySpec> = {
     refraction: true,
     postFx: false,
     msaaSamples: 4,
+    overlayDpr: 2,
+    fewerDraws: false,
   },
   high: {
     id: 'high',
@@ -70,6 +82,8 @@ export const QUALITY_SPECS: Record<QualityPreset, QualitySpec> = {
     refraction: true,
     postFx: true,
     msaaSamples: 4,
+    overlayDpr: 2,
+    fewerDraws: false,
   },
 };
 
@@ -97,6 +111,7 @@ export function loadRender3DQuality(): QualityPreset {
       saveRender3DQuality(qParam);
       return qParam;
     }
+    if (isPhone()) return 'phone';
     const saved = readStorage(R3D_QUALITY_KEY);
     if (saved === 'low' || saved === 'med' || saved === 'high') {
       return saved;
@@ -142,5 +157,7 @@ export interface IRenderer3D {
   readonly loadProgress: number;
   getStats(): Render3DStats;
   projectTestPoint(x: number, y: number, z: number): { x: number; y: number } | null;
+  /** Gold ring on the floor that shows where to go; null takes it away. */
+  setFloorMarker(spot: FloorMarkerSpot | null): void;
   dispose(): void;
 }

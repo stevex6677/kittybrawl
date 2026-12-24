@@ -1,3 +1,4 @@
+import { isPhone, isSmallPhysicalDevice, MIN_VIEWPORT_HEIGHT, MIN_VIEWPORT_WIDTH } from './device';
 import { getLocale, isZh, onLocaleChange, t, toggleLocale } from './i18n';
 import {
   enterFullscreen,
@@ -5,9 +6,7 @@ import {
   isFullscreenSupported,
   toggleFullscreen,
 } from './ui/fullscreen';
-
-export const MIN_VIEWPORT_WIDTH = 720;
-export const MIN_VIEWPORT_HEIGHT = 520;
+import { isReplayModeUrl } from './ui/replaySource';
 
 const ALLOW_SMALL_SCREEN_CLASS = 'allow-small-screen';
 
@@ -25,17 +24,6 @@ function isForcedByUrl(): boolean {
   }
 }
 
-/** True when the physical display itself cannot fit the minimum playable viewport (e.g. a phone). */
-function isSmallPhysicalDevice(): boolean {
-  const sw = window.screen?.width ?? 0;
-  const sh = window.screen?.height ?? 0;
-  if (sw <= 0 || sh <= 0) return false;
-  return (
-    Math.max(sw, sh) < MIN_VIEWPORT_WIDTH ||
-    Math.min(sw, sh) < MIN_VIEWPORT_HEIGHT
-  );
-}
-
 /** True when the current viewport (or coarse-pointer small device) is below the supported size. */
 export function isViewportTooSmall(): boolean {
   if (isForcedByUrl()) return false;
@@ -43,14 +31,7 @@ export function isViewportTooSmall(): boolean {
     return true;
   }
   // Catches mobile "Request Desktop Website" where innerWidth is inflated (e.g. 980px) on a phone display
-  if (
-    isSmallPhysicalDevice() &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(pointer: coarse)').matches
-  ) {
-    return true;
-  }
-  return false;
+  return isPhone();
 }
 
 /** True while the small-screen overlay is blocking gameplay. */
@@ -99,6 +80,8 @@ function syncGateUi(): void {
     soloBtn.textContent = t('gate.playSolo');
     soloBtn.hidden = !smallDevice;
   }
+  // The full game has no touch controls, so a phone is only offered the version made for it
+  if (continueBtn) continueBtn.hidden = smallDevice && isPhone();
 
   if (smallDevice) {
     if (titleEl) titleEl.textContent = t('gate.largerTitle');
@@ -147,7 +130,9 @@ function evaluateGate(): void {
  * the window is resized above the recommended threshold or the user dismisses the warning.
  */
 export function initScreenGate(onReady: () => void): void {
-  if (isForcedByUrl()) {
+  // Replays are laid out for phones, so there is nothing to warn about
+  const phoneReplay = isPhone() && isReplayModeUrl(new URL(window.location.href));
+  if (isForcedByUrl() || phoneReplay) {
     gateDismissed = true;
     document.documentElement.classList.add(ALLOW_SMALL_SCREEN_CLASS);
     gateActive = false;

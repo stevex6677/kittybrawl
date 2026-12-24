@@ -158,6 +158,7 @@ function patchOcclusionMaterial(
     return base ? `${base}|${tag}` : tag;
   };
 
+  mat.userData.customShader = mat.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile;
   const prevCompile = mat.onBeforeCompile?.bind(mat);
   mat.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile(shader, renderer);

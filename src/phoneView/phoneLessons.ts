@@ -25,9 +25,7 @@ export class PhoneLessons {
 
   constructor(
     audio: SoundEffects,
-    options: Pick<TutorialDeps, 'hosts' | 'onFinished'> & {
-      project: TutorialDeps['render3d']['projectToStage'];
-    }
+    options: Pick<TutorialDeps, 'render3d' | 'hosts' | 'onFinished'>
   ) {
     this.engine = new GameEngine(loadConfig(), audio, 2);
     this.tutorial = new Tutorial({
@@ -39,7 +37,7 @@ export class PhoneLessons {
         return `<span class="gp-cap touch-${cls}">${name}</span>`;
       },
       ai: { setTestRoster: (modes) => this.setPartner(modes[1] ?? null) },
-      render3d: { projectToStage: options.project },
+      render3d: options.render3d,
       hosts: options.hosts,
       onFinished: options.onFinished,
     });

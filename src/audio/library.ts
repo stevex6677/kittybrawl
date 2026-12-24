@@ -3,10 +3,23 @@
  * loudness, and picks a random variation of a sound (never the same one twice in a row).
  */
 
+import { isPhone } from '../device';
+
 export interface LoadedClip {
   buffer: AudioBuffer;
   /** Gain that brings this clip to the library's common level */
   gain: number;
+}
+
+/** Decoded sound is 10-20x the size of its file. A phone's speakers play one channel anyway, at half the memory. */
+function toMono(ctx: BaseAudioContext, stereo: AudioBuffer): AudioBuffer {
+  if (stereo.numberOfChannels < 2) return stereo;
+  const mono = ctx.createBuffer(1, stereo.length, stereo.sampleRate);
+  const out = mono.getChannelData(0);
+  const left = stereo.getChannelData(0);
+  const right = stereo.getChannelData(1);
+  for (let i = 0; i < out.length; i++) out[i] = (left[i] + right[i]) / 2;
+  return mono;
 }
 
 type Index = Record<string, string[]>;
@@ -86,22 +99,33 @@ export class AudioLibrary {
           (this.index[key] ?? []).map(async (file) => {
             const res = await fetch(BASE + file);
             if (!res.ok) throw new Error(`HTTP ${res.status} for ${file}`);
-            const buffer = await this.ctx.decodeAudioData(await res.arrayBuffer());
+            const decoded = await this.ctx.decodeAudioData(await res.arrayBuffer());
+            const buffer = isPhone() ? toMono(this.ctx, decoded) : decoded;
             return { buffer, gain: measureGain(buffer, byRms, targetRms) };
           })
         )
       )
       .then((clips) => {
-        this.clips.set(key, clips);
+        // Not if it was forgotten while loading
+        if (this.loading.get(key) === p) this.clips.set(key, clips);
         return clips;
       })
       .catch((err) => {
         console.warn(`[audio] failed to load ${key}`, err);
-        this.loading.delete(key);
+        if (this.loading.get(key) === p) this.loading.delete(key);
         return [];
       });
     this.loading.set(key, p);
     return p;
+  }
+
+  /** Lets go of loops that are no longer wanted: a map's music is 20 MB decoded, too much to keep for every map seen. */
+  forgetLoops(prefix: string, keep: string[]): void {
+    for (const key of this.loading.keys()) {
+      if (!key.startsWith(prefix) || key.startsWith('music/stinger-') || keep.includes(key)) continue;
+      this.loading.delete(key);
+      this.clips.delete(key);
+    }
   }
 
   /** A random loaded variation, avoiding the one played last time. Null if not loaded yet. */

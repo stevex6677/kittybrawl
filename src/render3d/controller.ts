@@ -2,7 +2,9 @@ import { GameEngine } from '../engine';
 import { onLocaleChange, t } from '../i18n';
 import { EN } from '../i18n/translations';
 import { MapCover } from '../ui/mapCover';
-import { isReplayModeUrl } from '../ui/replayModePanel';
+import { mapPicture } from '../ui/pictures';
+import { isReplayModeUrl } from '../ui/replaySource';
+import type { FloorMarkerSpot } from './floorMarker3d';
 import {
   IRenderer3D,
   loadRender3DQuality,
@@ -22,10 +24,11 @@ export class Render3DController {
   private readonly stageContainer: HTMLElement;
   /** Hides the arena until its first complete frame. Boot and VS have their own cover. */
   private readonly cover: HTMLElement;
-  private readonly mapCover = new MapCover((map) => `/ui/arena-${map}.webp`);
+  private readonly mapCover = new MapCover(mapPicture);
   private readonly reloadBtn = document.createElement('button');
 
   private quality: QualityPreset;
+  private maxPixelRatio = Infinity;
   private telemetryVisible = false;
   private renderer3d: IRenderer3D | null = null;
   private loadPromise: Promise<IRenderer3D> | null = null;
@@ -131,9 +134,20 @@ export class Render3DController {
     this.emitChange();
   }
 
+  /** Lowers (or restores) the 3D resolution below the preset's limit. */
+  public setMaxPixelRatio(ratio: number): void {
+    this.maxPixelRatio = ratio;
+    this.renderer3d?.setMaxPixelRatio(ratio);
+  }
+
   /** Where a point in the arena (height `z` above the floor) shows on the stage, in CSS pixels. */
   public projectToStage(x: number, y: number, z = 0): { x: number; y: number } | null {
     return this.renderer3d?.projectTestPoint(x, y, z) ?? null;
+  }
+
+  /** Gold ring on the floor that shows where to go; null takes it away. */
+  public setFloorMarker(spot: FloorMarkerSpot | null): void {
+    this.renderer3d?.setFloorMarker(spot);
   }
 
   public setTelemetryVisible(visible: boolean): void {
@@ -162,6 +176,7 @@ export class Render3DController {
         );
         this.renderer3d = instance;
         this.loadPromise = null;
+        instance.setMaxPixelRatio(this.maxPixelRatio);
         instance.setVisible(true);
         instance.setTelemetryVisible(this.telemetryVisible);
         this.syncHudControls();

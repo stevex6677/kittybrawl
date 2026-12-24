@@ -420,10 +420,14 @@ export class HostGame extends PhoneGame {
       if (!this.lessons) {
         const [{ PhoneLessons }, view] = await Promise.all([import('../phoneView/phoneLessons'), this.loadView()]);
         let current = view;
+        const picture = () => {
+          void this.view?.then((v) => (current = v)); // a lost picture comes back as a new one
+          return current;
+        };
         this.lessons ??= new PhoneLessons(this.audio, {
-          project: (x, y, z) => {
-            void this.view?.then((v) => (current = v)); // a lost picture comes back as a new one
-            return current.project(x, y, z);
+          render3d: {
+            projectToStage: (x, y, z) => picture().project(x, y, z),
+            setFloorMarker: (spot) => picture().setFloorMarker(spot),
           },
           hosts: { mark: document.getElementById('view-stage')!, card: this.page.app },
           onFinished: (won) => {

@@ -71,8 +71,8 @@ export interface TutorialDeps {
   touchCap?: (control: Control) => string;
   audio: SoundEffects;
   ai: Pick<AiManager, 'setTestRoster'>;
-  render3d: Pick<Render3DController, 'projectToStage'>;
-  /** Where the floor marker and the lesson card go (default: the stage). */
+  render3d: Pick<Render3DController, 'projectToStage' | 'setFloorMarker'>;
+  /** Where the marker's arrow and the lesson card go (default: the stage). */
   hosts?: { mark: HTMLElement; card: HTMLElement };
   /** Every lesson is over; `won` is false when the player skipped the fight. */
   onFinished: (won: boolean) => void;
@@ -134,14 +134,14 @@ export class Tutorial {
   private devicesBefore: { device: InputDeviceSelection; pinned: boolean }[] | null = null;
 
   private readonly card = el('section', 'lesson hidden');
-  private readonly mark = el('div', 'lesson-mark hidden', '<svg aria-hidden="true"><polygon /></svg><i></i>');
-  private readonly ring = this.mark.querySelector('polygon')!;
-  private readonly arrow = this.mark.querySelector('i')!;
+  private readonly mark = el('div', 'lesson-mark');
+  private readonly arrow = el('i', 'hidden');
   private cardKey = '';
 
   constructor(private readonly deps: TutorialDeps) {
     this.card.setAttribute('role', 'status');
     const stage = document.querySelector<HTMLElement>('.stage-wrap')!;
+    this.mark.append(this.arrow);
     (deps.hosts?.mark ?? stage).append(this.mark);
     (deps.hosts?.card ?? stage).append(this.card);
     this.card.addEventListener('click', (e) => {
@@ -192,7 +192,8 @@ export class Tutorial {
     this.active = false;
     this.me = null;
     this.card.classList.add('hidden');
-    this.mark.classList.add('hidden');
+    this.arrow.classList.add('hidden');
+    this.deps.render3d.setFloorMarker(null);
     document.body.classList.remove('tutorial-active');
     engine.onEvent = null;
     engine.autoSpawns = true;
@@ -637,21 +638,10 @@ export class Tutorial {
     const { engine, render3d } = this.deps;
     const spot = this.doneAt === null && !engine.roundIntro ? this.lessons[this.index].marker?.() : null;
     const z = spot?.z ?? 0;
-    const top = spot && render3d.projectToStage(spot.pos.x, spot.pos.y, z + 46);
-    this.mark.classList.toggle('hidden', !top);
-    if (!spot || !top) return;
-    const points: string[] = [];
-    for (let i = 0; i < 32; i++) {
-      const a = (i / 32) * Math.PI * 2;
-      const pt = render3d.projectToStage(
-        spot.pos.x + Math.cos(a) * spot.radius,
-        spot.pos.y + Math.sin(a) * spot.radius,
-        z + 1
-      )!;
-      points.push(`${pt.x.toFixed(1)},${pt.y.toFixed(1)}`);
-    }
-    this.ring.setAttribute('points', points.join(' '));
-    this.arrow.classList.toggle('hidden', !spot.arrow);
+    render3d.setFloorMarker(spot ? { x: spot.pos.x, y: spot.pos.y, z, radius: spot.radius } : null);
+    const top = spot?.arrow ? render3d.projectToStage(spot.pos.x, spot.pos.y, z + 46) : null;
+    this.arrow.classList.toggle('hidden', !top);
+    if (!top) return;
     this.arrow.style.transform = `translate(${top.x.toFixed(1)}px, ${top.y.toFixed(1)}px)`;
   }
 }

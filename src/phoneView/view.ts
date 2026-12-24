@@ -1,22 +1,14 @@
 import { DEFAULT_CONFIG } from '../config';
 import { GameEngine } from '../engine';
 import type { PlayerId, PlayerState } from '../types';
-import { useMobileCatModels } from '../render3d/catGlbRig';
 import { createPlushRenderer3D } from '../render3d/index';
+import { FramePacer } from '../render3d/framePacer';
 import type { IRenderer3D } from '../render3d/prefs';
+import type { FloorMarkerSpot } from '../render3d/floorMarker3d';
 import { getSideColor } from '../ui/players';
 import { EngineMirror } from './mirror';
 import type { ViewMessage } from './protocol';
 
-/** Resolution steps, sharpest first. The view steps down when the phone can't keep up. */
-const PIXEL_RATIOS = [1.5, 1.25, 1];
-const CHECK_SECONDS = 2;
-/** At 60 fps the picture gets no blurrier than this step; a phone that needs more does better at a sharp 30. */
-const LAST_STEP_AT_60 = 1;
-/** Slow checks in a row before 60 fps is given up or made less sharp: one can be a hiccup. */
-const PATIENCE_AT_60 = 2;
-/** A blurrier picture has to win this many fps, or the pixels were not what held the phone back. */
-const WORTHWHILE_FPS = 4;
 /** Below this at the lowest resolution the plain controller is the better experience. */
 const HOPELESS_FPS = 16;
 const HOPELESS_CHECKS = 3;
@@ -135,25 +127,18 @@ export class PhoneGameView {
   private loading = false;
   /** The game keeps running, but another screen hides the picture: don't draw. */
   public covered = false;
-  private targetFps = 60;
+  private readonly pacer = new FramePacer((ratio) => this.renderer?.setMaxPixelRatio(ratio));
   /** What the player asked for; every match starts with it, even if the last one had to slow down. */
   private wantedFps = 60;
-  /** Speed before the picture was made less sharp, to see whether that helped. */
-  private fpsBeforeStep: number | null = null;
-  private ratioStep = 0;
   /** Notch and home bar, from the page's safe-area padding. */
   private safe = { left: 0, right: 0, bottom: 0 };
   /** Centre of the buttons, from the safe area's right and bottom edge, and how far they reach. */
   private keys = { right: 0, bottom: 0, reach: 0 };
   private readonly arrows = new Map<PlayerId, HTMLElement>();
 
-  private checkStart = 0;
-  private checkFrames = 0;
-  private checkWorkMs = 0;
-  private slowChecks = 0;
+  private hopelessChecks = 0;
 
   constructor(private readonly options: PhoneGameViewOptions) {
-    useMobileCatModels();
     if (import.meta.env.DEV) (window as unknown as { __kittyPhoneView: unknown }).__kittyPhoneView = this;
   }
 
@@ -202,8 +187,7 @@ export class PhoneGameView {
     this.renderer ??= this.createRenderer(source.engine);
     if (!this.frame) {
       this.lastFrameAt = 0;
-      this.targetFps = this.wantedFps;
-      this.fpsBeforeStep = null;
+      this.pacer.aimFor(this.wantedFps);
       this.resetChecks();
       this.frame = requestAnimationFrame(this.loop);
     }
@@ -211,14 +195,18 @@ export class PhoneGameView {
 
   /** 60 fps looks smooth; 30 saves battery and keeps the phone cooler. */
   public toggleFps(): void {
-    this.targetFps = this.wantedFps = this.targetFps === 30 ? 60 : 30;
-    this.fpsBeforeStep = null;
+    this.wantedFps = this.pacer.targetFps === 30 ? 60 : 30;
+    this.pacer.aimFor(this.wantedFps);
     this.resetChecks();
   }
 
   /** Where a spot in the room is in the picture (CSS px). */
   public project(x: number, y: number, z = 0): Point | null {
     return this.renderer?.projectTestPoint(x, y, z) ?? null;
+  }
+
+  public setFloorMarker(spot: FloorMarkerSpot | null): void {
+    this.renderer?.setFloorMarker(spot);
   }
 
   /** Match over or menu open on the big screen: stop drawing but stay loaded. */
@@ -245,7 +233,7 @@ export class PhoneGameView {
   private createRenderer(engine: GameEngine): IRenderer3D {
     const { stage, getPlayerId } = this.options;
     const renderer = createPlushRenderer3D(stage, engine, 'phone', { followPlayer: getPlayerId });
-    renderer.setMaxPixelRatio(PIXEL_RATIOS[this.ratioStep]);
+    renderer.setMaxPixelRatio(this.pacer.pixelRatio);
     stage
       .querySelector('.r3d-webgl-canvas')
       ?.addEventListener('webglcontextlost', this.onContextLost);
@@ -265,8 +253,7 @@ export class PhoneGameView {
 
   private readonly loop = (now: number): void => {
     this.frame = requestAnimationFrame(this.loop);
-    // Half a 60 Hz frame of slack, so 30 fps lands on every second frame
-    if (now - this.lastFrameAt < 1000 / this.targetFps - 8) return;
+    if (!this.pacer.isDue(now)) return;
     const { source, renderer } = this;
     if (!source || !renderer) return;
     const dt = this.lastFrameAt ? Math.min(0.1, (now - this.lastFrameAt) / 1000) : 0;
@@ -276,7 +263,7 @@ export class PhoneGameView {
     source.advance(start, dt);
     this.options.onFrame?.(source.engine);
     if (this.covered) {
-      this.checkStart = start + 1000;
+      this.pacer.restartCheck();
       return;
     }
     const state = renderer.render(source.engine);
@@ -301,9 +288,7 @@ export class PhoneGameView {
       this.setShown(true);
       return;
     }
-    this.checkFrames++;
-    this.checkWorkMs += performance.now() - start;
-    this.checkSpeed();
+    this.checkSpeed(performance.now() - start);
   };
 
   private readSafeArea(): void {
@@ -315,70 +300,30 @@ export class PhoneGameView {
 
   private resetChecks(): void {
     this.readSafeArea();
-    // Skip the first second: shaders and textures are still settling
-    this.checkStart = performance.now() + 1000;
-    this.checkFrames = 0;
-    this.checkWorkMs = 0;
-    this.slowChecks = 0;
+    this.pacer.restartCheck();
+    this.hopelessChecks = 0;
   }
 
-  private checkSpeed(): void {
-    const now = performance.now();
-    if (now < this.checkStart) {
-      this.checkFrames = 0;
-      this.checkWorkMs = 0;
-      return;
-    }
-    const seconds = (now - this.checkStart) / 1000;
-    if (seconds < CHECK_SECONDS) return;
-    const fps = this.checkFrames / seconds;
-    const work = this.checkWorkMs / Math.max(1, this.checkFrames);
-    // A pause in the app (lock screen, call) is not a slow phone
-    const interrupted = seconds > CHECK_SECONDS * 2;
-    this.checkStart = now;
-    this.checkFrames = 0;
-    this.checkWorkMs = 0;
+  private checkSpeed(workMs: number): void {
+    const { pacer } = this;
+    const check = pacer.record(workMs);
+    if (!check) return;
     this.readSafeArea(); // the phone may have been turned around
 
     const delay = this.source?.delayMs;
     this.options.onStats(
       [
-        `${Math.round(fps)}/${this.targetFps} fps`,
-        `${work.toFixed(0)} ms`,
+        `${Math.round(check.fps)}/${pacer.targetFps} fps`,
+        `${check.workMs.toFixed(0)} ms`,
         ...(delay === undefined ? [] : [`+${Math.round(delay)} ms`]),
-        `${PIXEL_RATIOS[this.ratioStep]}x`,
+        `${pacer.pixelRatio}x`,
       ].join(' · ')
     );
-    if (interrupted || fps >= this.targetFps * 0.85) {
-      this.slowChecks = 0;
-      this.fpsBeforeStep = null;
-    } else if (this.targetFps === 60) {
-      if (++this.slowChecks >= PATIENCE_AT_60) this.easeOffFrom60(fps);
-    } else if (this.ratioStep < PIXEL_RATIOS.length - 1) {
-      this.setRatioStep(this.ratioStep + 1);
-    } else if (!this.options.neverGiveUp && fps < HOPELESS_FPS && ++this.slowChecks >= HOPELESS_CHECKS) {
+    if (!check.exhausted) this.hopelessChecks = 0;
+    else if (!this.options.neverGiveUp && check.fps < HOPELESS_FPS && ++this.hopelessChecks >= HOPELESS_CHECKS) {
       this.stop();
       this.options.onFailed('slow');
     }
-  }
-
-  /** Fewer pixels first. If that doesn't help (busy processor, Low Power Mode), a sharp 30 fps instead. */
-  private easeOffFrom60(fps: number): void {
-    this.slowChecks = 0;
-    const helped = this.fpsBeforeStep === null || fps >= this.fpsBeforeStep + WORTHWHILE_FPS;
-    if (helped && this.ratioStep < LAST_STEP_AT_60) {
-      this.fpsBeforeStep = fps;
-      this.setRatioStep(this.ratioStep + 1);
-      return;
-    }
-    this.fpsBeforeStep = null;
-    this.targetFps = 30;
-    this.setRatioStep(0);
-  }
-
-  private setRatioStep(step: number): void {
-    this.ratioStep = step;
-    this.renderer!.setMaxPixelRatio(PIXEL_RATIOS[step]);
   }
 
   /** Shows the heads of cats outside the close-up at the screen edge, so nobody gets jumped from nowhere. */

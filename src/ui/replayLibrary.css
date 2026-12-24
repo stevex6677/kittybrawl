@@ -290,7 +290,7 @@
   display: grid;
   gap: 8px;
   place-content: center;
-  min-height: 60vh;
+  min-height: 60cqh;
   text-align: center;
 }
 
@@ -548,7 +548,7 @@
 }
 
 .rl .rl-versus-team {
-  font-size: clamp(18px, 2.2vw, 30px);
+  font-size: clamp(18px, 2.2cqw, 30px);
   font-weight: 900;
   text-align: right;
 }
@@ -835,7 +835,7 @@
 }
 
 /* Narrow windows: the standings become a strip above the matches */
-@media (max-width: 1180px) {
+@container replay (max-width: 1180px) {
   .rl-head {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -893,7 +893,7 @@
   }
 }
 
-@media (max-width: 620px) {
+@container replay (max-width: 620px) {
   .rl-head {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -917,6 +917,103 @@
     gap: 9px 4px;
     padding: 12px;
     font-size: 12.5px;
+  }
+}
+
+/* Phones held sideways: the header is one row, and two cards sit side by side */
+@container replay (max-height: 480px) {
+  .rl-head {
+    display: flex;
+    gap: 8px;
+    padding: 6px 12px 4px;
+  }
+
+  .rl-head h2 {
+    margin: 0;
+    font-size: 22px;
+  }
+
+  .rl-event {
+    flex: 0 1 190px;
+    order: 0;
+    min-width: 0;
+    height: 36px;
+    padding: 0 32px 0 14px;
+    font-size: 14px;
+  }
+
+  .rl-search {
+    order: 0;
+    min-width: 44px;
+  }
+
+  .rl-search input {
+    height: 36px;
+    padding: 0 34px 0 38px;
+  }
+
+  .rl-search svg {
+    top: 8px;
+    left: 11px;
+  }
+
+  .rl-search button {
+    top: 2px;
+  }
+
+  .rl .rl-btn {
+    flex: none;
+    height: 36px;
+    padding: 0 13px;
+    font-size: 14px;
+  }
+
+  /* Phones have no replay files to open */
+  .rl-tools [data-act='file'] {
+    display: none;
+  }
+
+  .rl-side {
+    padding: 2px 12px 4px;
+  }
+
+  .rl .rl-side button {
+    width: 200px;
+    padding: 7px 12px 11px;
+  }
+
+  .rl .rl-side .rl-side-all {
+    padding: 7px 12px;
+  }
+
+  .rl-side i {
+    bottom: 5px;
+  }
+
+  .rl-main {
+    padding: 4px 12px 20px;
+  }
+
+  .rl-cards {
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 12px;
+  }
+}
+
+@container replay (max-height: 480px) and (max-width: 760px) {
+  /* "Back to match" needs the room */
+  .rl-head:has(.rl-resume:not([hidden])) :is(h2, [data-act='random']) {
+    display: none;
+  }
+}
+
+@container replay (max-height: 480px) and (max-width: 600px) {
+  .rl-head h2 {
+    display: none;
+  }
+
+  .rl-cards {
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   }
 }
 

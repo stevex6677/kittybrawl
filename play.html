@@ -29,6 +29,13 @@
     <style>
       /* Critical boot-screen styles: painted before the JS bundle (and style.css) arrive */
       html, body { margin: 0; height: 100%; background: #2f1530; overflow: hidden; }
+      /* Phone held upright on a page that must be watched sideways (src/ui/phoneLandscape.ts) */
+      @media (orientation: portrait) {
+        html.phone-landscape { overscroll-behavior: none; }
+        html.phone-landscape body { position: fixed; top: 0; left: 0; width: 100dvh; height: 100dvw;
+          transform-origin: 0 0; transform: translateX(100dvw) rotate(90deg); }
+        html.phone-landscape #app { width: 100%; height: 100%; }
+      }
       #fe-root { position: fixed; inset: 0; z-index: 28; font-family: 'Avenir Next', 'Nunito', 'Segoe UI', system-ui, sans-serif; }
       .fe-boot { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px;
         background: #5f3b60 url(/ui/cat-wall.webp) center / cover; color: #fff4de; transition: opacity .45s ease; }
@@ -37,6 +44,8 @@
       .fe-boot-bar { width: min(460px, 70vw); height: 16px; border-radius: 99px; background: rgba(47,21,48,.75); border: 3px solid rgba(47,21,48,.75); overflow: hidden; }
       .fe-boot-bar-fill { width: 0; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #ffd166, #ff8a3d); transition: width .25s ease; }
       .fe-boot-meta { display: flex; justify-content: space-between; width: min(460px, 70vw); margin-top: -18px; font-size: 15px; font-weight: 800; text-shadow: 0 1px 3px rgba(32,13,32,.8); }
+      /* No tip until there is one to show */
+      .fe-boot-tip.hidden { display: none; }
       @keyframes fe-bob { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(-8px) rotate(2deg); } }
 
       /* Small-screen warning: inline so mobile/small viewports never flash the loading bar or download style.css */
@@ -161,6 +170,16 @@
       }
       .screen-gate-btn-secondary:hover { background: rgba(47, 21, 48, 0.15); filter: none; }
     </style>
+    <script>
+      // A replay on a phone: no warning, and sideways from the first picture on (then src/entry.ts takes over)
+      if (
+        new URLSearchParams(location.search).has('replay') &&
+        Math.min(screen.width, screen.height) < 520 &&
+        matchMedia('(pointer: coarse)').matches
+      ) {
+        document.documentElement.classList.add('allow-small-screen', 'phone-landscape');
+      }
+    </script>
   </head>
   <body>
     <div id="app">
@@ -713,7 +732,7 @@
           <button id="screen-gate-fullscreen" class="screen-gate-btn" type="button" hidden>
             Enter Fullscreen
           </button>
-          <button id="screen-gate-continue" class="screen-gate-btn screen-gate-btn-secondary" type="button">
+          <button id="screen-gate-continue" class="screen-gate-btn screen-gate-btn-secondary" type="button" hidden>
             Continue Anyway
           </button>
         </div>

@@ -898,10 +898,16 @@ export interface QuadrupedGlbTemplate {
 const templateCache = new Map<string, Promise<QuadrupedGlbTemplate>>();
 
 let modelFolder = 'models/';
+/** Frames between two fittings of a pack's straps to the moving fur. In between they keep their shape. */
+let strapInterval = 1;
 
-/** Phones load the light copies made by `scripts/build-mobile-models.mjs`. Call before creating cats. */
-export function useMobileCatModels(): void {
+/**
+ * For phones, before creating cats: loads the light copies made by `scripts/build-mobile-models.mjs`, and
+ * fits straps less often. A strap is a pixel or two wide there, yet took a quarter of a frame's work.
+ */
+export function useMobileCats(): void {
   modelFolder = 'models/mobile/';
+  strapInterval = 4;
 }
 
 export function resolveModelUrl(modelFile: string): string {
@@ -1265,6 +1271,7 @@ export class QuadrupedGlbRig {
   private backHalfWidth = 0.13;
   private backFit: BackFit | null = null;
   private readonly strapFrame = new THREE.Matrix4();
+  private strapAge = 0;
   private sleepDropY = 0.22;
   private legs: LegRig[] = [];
   private singleBoneLegs: { def: QuadrupedLegDef; hip: THREE.Bone }[] = [];
@@ -5198,12 +5205,14 @@ export class QuadrupedGlbRig {
 
   /**
    * Path of the pack's straps around the posed torso, in the back anchor's frame. `anchorPos` and
-   * `anchorQuat` are what `populateBackAnchorLocal` returned this frame.
+   * `anchorQuat` are what `populateBackAnchorLocal` returned this frame. Null = keep the last shape.
    */
   public getStrapPath(
     anchorPos: THREE.Vector3, anchorQuat: THREE.Quaternion, dt: number
   ): Float32Array | null {
     if (!this.ready || !this.backFit) return null;
+    if (this.backFit.strapsSettled && ++this.strapAge < strapInterval) return null;
+    this.strapAge = 0;
     this.strapFrame
       .compose(anchorPos, anchorQuat, UNIT_SCALE)
       .premultiply(this.group.matrixWorld)
