@@ -1,4 +1,19 @@
 /* Landing page. Same house as the game: plum wall, walnut shelves, golden-hour light. */
+
+/* Inlined (34 KB), so the page never shows another font first */
+@font-face {
+  font-family: 'Lilita One';
+  font-display: block;
+  src: url('@fontsource/lilita-one/files/lilita-one-latin-400-normal.woff2?inline') format('woff2');
+}
+@font-face {
+  font-family: 'Playfair Display';
+  font-style: italic;
+  font-weight: 500;
+  font-display: block;
+  src: url('@fontsource/playfair-display/files/playfair-display-latin-500-italic.woff2?inline') format('woff2');
+}
+
 :root {
   --ink: #2f1530;
   --wall: #5f3b60;
@@ -9,18 +24,21 @@
   --gutter: clamp(16px, 4vw, 56px);
   /* Lines the bars up with the 1240px content column */
   --edge: max(var(--gutter), calc(50% - 620px));
-  --loud: 'Lilita One', 'ZCOOL KuaiLe', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --loud: 'Lilita One', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --calm: 'Playfair Display', 'Songti SC', 'Noto Serif SC', 'SimSun', serif;
 }
+
+/* Set once the Chinese display face has arrived, before the page is shown (src/landing/main.ts) */
+.zh-face { --loud: 'Lilita One', 'ZCOOL KuaiLe', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 [hidden] { display: none !important; }
 
 html { background: var(--wall-deep); -webkit-text-size-adjust: 100%; }
 
-/* Hidden until the Chinese copy is in; gives up by itself if the script never runs */
-.lang-pending body { animation: lang-reveal 0s 1.5s both; }
-@keyframes lang-reveal { from { visibility: hidden; } to { visibility: visible; } }
+/* Hidden until the right copy, tab and font are in. Shows itself after 4 s (PENDING_MS in main.ts) if they never come. */
+.page-pending body { animation: page-reveal 0s 4s both; }
+@keyframes page-reveal { from { visibility: hidden; } to { visibility: visible; } }
 
 body {
   min-height: 100vh;

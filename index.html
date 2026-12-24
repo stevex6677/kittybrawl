@@ -21,10 +21,10 @@
         } else if (['test', 'replay', 'force', 'q3d'].some(function (k) { return params.has(k); })) {
           location.replace('/play' + location.search);
         }
-        // Keep likely Chinese visitors from seeing a flash of English (src/landing/main.ts removes this).
+        // Keep Chinese visitors from seeing a flash of English, and tournament links the other tab (src/landing/main.ts removes this).
         var saved = null;
         try { saved = localStorage.getItem('kitty_brawl_lang_v1'); } catch (e) { /* storage blocked */ }
-        if (/^zh/i.test(params.get('lang') || saved || navigator.language)) document.documentElement.classList.add('lang-pending');
+        if (/^zh/i.test(params.get('lang') || saved || navigator.language) || hash === 'tournament') document.documentElement.classList.add('page-pending');
       })();
     </script>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />

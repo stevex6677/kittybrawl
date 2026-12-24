@@ -1,5 +1,3 @@
-import '@fontsource/lilita-one/latin-400.css';
-import '@fontsource/playfair-display/latin-500-italic.css';
 import { BREED_STATS } from '../breedStats';
 import { getLocale, initI18n, isZh, onLocaleChange, skillName, toggleLocale } from '../i18n';
 import { BREED_SKILLS } from '../skills';
@@ -17,8 +15,6 @@ document.querySelectorAll<HTMLElement>('[data-zh]').forEach((el) => englishText.
 document.querySelectorAll<HTMLImageElement>('[data-zh-alt]').forEach((el) => englishAlt.set(el, el.alt));
 
 function syncLanguage(): void {
-  // The Chinese display face is large, so only Chinese readers fetch it (in small slices)
-  if (isZh()) void import('@fontsource/zcool-kuaile/400.css');
   for (const [el, en] of englishText) el.textContent = pick(en, el.dataset.zh!);
   for (const [img, en] of englishAlt) img.alt = pick(en, img.dataset.zhAlt!);
   const lang = byId('lang');
@@ -29,6 +25,34 @@ function syncLanguage(): void {
   showCat(selected);
   renderTournamentView();
   syncPlayLinks();
+}
+
+/* ---------- Showing the page: only once its fonts are in, so the lettering never changes under the reader ---------- */
+
+/** Same as the delay of `.page-pending` in style.css. */
+const PENDING_MS = 4000;
+const page = document.documentElement;
+
+/** The display face comes in slices of a few hundred characters: fetches those the headings and buttons need. */
+async function loadChineseFace(): Promise<void> {
+  await import('@fontsource/zcool-kuaile/400.css');
+  const loud = [...document.body.querySelectorAll<HTMLElement>('*')].filter(
+    (el) => el.childElementCount < el.childNodes.length && getComputedStyle(el).fontFamily.includes('Lilita One')
+  );
+  await document.fonts.load("400 1em 'ZCOOL KuaiLe'", loud.map((el) => el.textContent).join(''));
+}
+
+async function showPage(waitMs: number): Promise<void> {
+  if (isZh() && !page.classList.contains('zh-face')) {
+    if (waitMs > 0) page.classList.add('page-pending');
+    const inTime = await Promise.race([
+      loadChineseFace().then(() => true, () => false),
+      new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), waitMs)),
+    ]);
+    // Too late: this visit keeps the system font
+    if (inTime) page.classList.add('zh-face');
+  }
+  page.classList.remove('page-pending');
 }
 
 /* ---------- Tabs: #game (default) and #tournament ---------- */
@@ -119,14 +143,9 @@ function mountTrailer(): void {
   });
 }
 
-/** Phones can't fit the shared screen, so there "Play now" starts a solo match (same query as `.phone-only`). */
-const onPhone = window.matchMedia('(pointer: coarse) and (max-width: 719px), (pointer: coarse) and (max-height: 519px)');
-
+/** `?lang=` is not saved, so hand the current language on to the game. On phones `/play` first asks: solo or full game. */
 function syncPlayLinks(): void {
-  const query = new URLSearchParams(onPhone.matches ? { solo: '1' } : {});
-  // `?lang=` is not saved, so hand the current language on to the game
-  if (new URLSearchParams(location.search).has('lang')) query.set('lang', getLocale());
-  const href = `${onPhone.matches ? '/controller.html' : '/play'}${query.size ? `?${query}` : ''}`;
+  const href = new URLSearchParams(location.search).has('lang') ? `/play?lang=${getLocale()}` : '/play';
   document.querySelectorAll<HTMLAnchorElement>('a.play:not([data-replay])').forEach((a) => (a.href = href));
 }
 
@@ -134,11 +153,13 @@ initI18n();
 mountTrailer();
 syncTab();
 syncLanguage();
-onLocaleChange(syncLanguage);
-onPhone.addEventListener('change', syncPlayLinks);
+onLocaleChange(() => {
+  syncLanguage();
+  void showPage(PENDING_MS);
+});
 byId('lang').addEventListener('click', () => toggleLocale());
 window.addEventListener('hashchange', () => {
   syncTab();
   window.scrollTo(0, 0);
 });
-document.documentElement.classList.remove('lang-pending');
+void showPage(PENDING_MS - performance.now());
