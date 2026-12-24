@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { ARENA_WIDTH, WALL_THICKNESS } from '../arena';
-import { BATH, bathTileSlipperiness } from '../bathroom';
+import { BATH, bathTileSlipperiness, effectiveBathDryerRadius } from '../bathroom';
 import type { GameEngine } from '../engine';
 import type { ArenaMap } from '../types';
 import { ClassicBathFurniture } from './bathroomClassic';
@@ -44,6 +44,7 @@ export class BathroomScene3D implements IArenaScene3D {
   private readonly sunbeams: THREE.MeshBasicMaterial[] = [];
   private readonly occlusionFader = new OcclusionFader();
   private readonly floorWetUniform = { value: 1 };
+  private readonly dryerZoneDecals: THREE.Mesh[] = [];
   private readonly disposables: { dispose(): void }[] = [];
 
   get loadState() {
@@ -220,6 +221,7 @@ export class BathroomScene3D implements IArenaScene3D {
       for (const { x, y } of spots) {
         const decal = this.mesh(disc, material, x, BATH_MAT_HEIGHT + 0.35, y);
         decal.renderOrder = -2;
+        if (kind === 'dryer') this.dryerZoneDecals.push(decal);
       }
     };
     zone('refill', bath!.sources);
@@ -511,7 +513,17 @@ export class BathroomScene3D implements IArenaScene3D {
   }
 
   update(time: number, engine?: GameEngine) {
-    this.floorWetUniform.value = engine ? bathTileSlipperiness(engine.simTime) : 1;
+    const simTime = engine ? engine.simTime : 0;
+    this.floorWetUniform.value = engine ? bathTileSlipperiness(simTime) : 1;
+    const dryerScale = engine ? effectiveBathDryerRadius(simTime) / BATH.dryerRadius : 1;
+    for (const decal of this.dryerZoneDecals) {
+      decal.visible = dryerScale > 0.015;
+      if (decal.visible) {
+        decal.scale.set(dryerScale, 1, dryerScale);
+        decal.updateMatrix();
+        decal.updateMatrixWorld(true);
+      }
+    }
     if (this.photo) {
       this.photo.ripples.offset.set(time * 0.021, time * 0.034);
       for (const [i, beam] of this.sunbeams.entries()) beam.opacity = 0.095 + Math.sin(time * 0.7 + i * 1.8) * 0.018;

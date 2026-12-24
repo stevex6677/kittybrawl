@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BATH, inRefillRange } from '../bathroom';
+import { BATH, effectiveBathDryerRadius, inRefillRange } from '../bathroom';
 import type { GameEngine } from '../engine';
 import { BATH_MAT_HEIGHT } from './sceneBase3d';
 
@@ -232,13 +232,16 @@ export class BathEffects {
         this.add(sx, z, sy, i % 3 ? 7 : 12, 1.8, 1.8, i % 3 ? 0xffb35c : 0xfff1d6, a, -Math.atan2(drop, span) * 0.8);
       }
     }
-    // A slow shimmer under every stand so the warm spot reads even when idle.
-    for (const d of e.arena.bath!.dryers) {
-      for (let i = 0; i < 8; i++) {
-        const u = (t * 0.6 + i / 8) % 1;
-        const ang = i * 2.4 + t * 0.4;
-        const r = 26 + 40 * ((i * 0.37) % 1);
-        this.add(d.x + Math.cos(ang) * r, 6 + u * 34, d.y + Math.sin(ang) * r, 2, 2, 2, i % 2 ? 0xffc078 : 0xffe4b8);
+    // A slow shimmer under every stand so the warm spot reads even when idle (shrinks 45s -> 90s).
+    const dryerScale = effectiveBathDryerRadius(t) / BATH.dryerRadius;
+    if (dryerScale > 0.02) {
+      for (const d of e.arena.bath!.dryers) {
+        for (let i = 0; i < 8; i++) {
+          const u = (t * 0.6 + i / 8) % 1;
+          const ang = i * 2.4 + t * 0.4;
+          const r = (26 + 40 * ((i * 0.37) % 1)) * dryerScale;
+          this.add(d.x + Math.cos(ang) * r, 6 + u * 34 * dryerScale, d.y + Math.sin(ang) * r, 2, 2, 2, i % 2 ? 0xffc078 : 0xffe4b8);
+        }
       }
     }
     this.mesh.instanceMatrix.needsUpdate = true;

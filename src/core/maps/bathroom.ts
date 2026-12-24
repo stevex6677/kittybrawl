@@ -61,6 +61,10 @@ export const BATH = {
   dryStartSec: 30,
   /** Seconds into a match when bathroom floor tiles are 100% dry (identical traction to normal floor). */
   dryFullSec: 90,
+  /** Seconds into a match when fixed hair dryer warm zones begin shrinking (linearly 45s -> 90s). */
+  dryerShrinkStartSec: 45,
+  /** Seconds into a match when fixed hair dryer warm zones shrink completely to 0. */
+  dryerShrinkEndSec: 90,
   aiDryThreshold: 2,
   /** With one shot left, the AI goes to refill unless an enemy is closer than this. */
   aiLastShotRange: 278,
@@ -147,11 +151,20 @@ export function inRefillRange(source: Vec2, pos: Vec2) {
   return Math.hypot(source.x - pos.x, source.y - pos.y) <= BATH.refillRadius;
 }
 
-/** True if `pos` (at height `z`) is inside the warm-air circle of a fixed dryer stand. */
-export function inDryerRange(arena: ArenaMap, pos: Vec2, z: number) {
+/** Effective hair-dryer warm-air circle radius: full `BATH.dryerRadius` for t <= 45s, shrinks linearly to 0 at t >= 90s. */
+export function effectiveBathDryerRadius(simTime = 0): number {
+  const span = Math.max(1, BATH.dryerShrinkEndSec - BATH.dryerShrinkStartSec);
+  const u = Math.max(0, Math.min(1, (simTime - BATH.dryerShrinkStartSec) / span));
+  return Math.max(0, BATH.dryerRadius * (1 - u));
+}
+
+/** True if `pos` (at height `z`) is inside the warm-air circle of a fixed dryer stand (shrinks 45s -> 90s). */
+export function inDryerRange(arena: ArenaMap, pos: Vec2, z: number, simTime = 0) {
+  const r = effectiveBathDryerRadius(simTime);
+  if (r <= 0.5) return false;
   return (
     z <= BATH.dryerMaxZ &&
-    !!arena.bath?.dryers.some((d) => Math.hypot(d.x - pos.x, d.y - pos.y) <= BATH.dryerRadius)
+    !!arena.bath?.dryers.some((d) => Math.hypot(d.x - pos.x, d.y - pos.y) <= r)
   );
 }
 
@@ -178,12 +191,13 @@ export function updateBath(
   players: PlayerState[],
   dt: number,
   damage: (p: PlayerState, owner: PlayerState, amount: number) => void,
-  cb?: BathCallbacks
+  cb?: BathCallbacks,
+  simTime = 0
 ) {
   for (const p of players) {
     if (p.hp <= 0) continue;
     const b = p.bath!;
-    b.nearDryer = inDryerRange(arena, p.pos, p.z);
+    b.nearDryer = inDryerRange(arena, p.pos, p.z, simTime);
     b.fluff = Math.max(0, b.fluff - dt);
     b.recoil = Math.max(0, b.recoil - dt);
     if (

@@ -1801,7 +1801,8 @@ export class GameEngine {
         {
           onRefill: (p) => this.emit({ type: 'water-refill', player: p }),
           onFluff: (p) => this.emit({ type: 'dryer-fluff', player: p }),
-        }
+        },
+        this.simTime
       );
       // Refilling the second cell while already aiming can also complete a charge.
       for (const p of this.players) {

@@ -1,4 +1,4 @@
-import { BATH, bathTileSlipperiness, slippery, waterCharge } from '../bathroom';
+import { BATH, bathTileSlipperiness, effectiveBathDryerRadius, slippery, waterCharge } from '../bathroom';
 import { BACKYARD, isNearBbqGrill } from '../backyard';
 import {
   SNOW_BACKYARD,
@@ -640,15 +640,16 @@ export class CatAiBrain {
           this.moveTowardGoal(engine, me, opp, point, dt, { allowFurniture: false })
         );
       };
-      // Soaked: dry off at the nearest fixed dryer stand (stay in its warm circle until dry).
+      // Soaked: dry off at the nearest fixed dryer stand (stay in its warm circle until dry, while active).
       const dryer = nearest(engine.arena.bath.dryers);
-      if (dryer && me.bath.wet > 0 && (me.bath.nearDryer || me.bath.wet >= BATH.aiDryThreshold) &&
+      const dryerRadius = effectiveBathDryerRadius(engine.simTime);
+      if (dryer && dryerRadius > 18 && me.bath.wet > 0 && (me.bath.nearDryer || me.bath.wet >= BATH.aiDryThreshold) &&
           dist(me.pos, dryer) < BATH.aiSeekRange) {
         if (me.bath.nearDryer) {
           // Already drying: keep shooting back if someone is close, otherwise wait it out.
           if (threatDist > reach) return { ...this.emptyFrame(), aimVector: normalize(threat.pos.x - me.pos.x, threat.pos.y - me.pos.y) };
         } else {
-          return approach(dryer, BATH.dryerRadius * 0.6);
+          return approach(dryer, dryerRadius * 0.6);
         }
       }
       if (me.megaShotCharges > 0) {
