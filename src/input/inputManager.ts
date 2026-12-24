@@ -92,6 +92,12 @@ const SPLIT_DUAL_JOYCON_KEY = 'kitty_brawl_split_dual_joycon_v1';
 /** Virtual slot base for macOS combined Joy-Con (L/R) pairs split into single sideways Joy-Cons. */
 export const SPLIT_JOYCON_INDEX_BASE = 50;
 
+/** Where Chromium's merged Joy-Con (L+R) pad puts the rail buttons, after the 17 standard ones and Capture. */
+const DUAL_LEFT_SL = 18;
+const DUAL_LEFT_SR = 19;
+const DUAL_RIGHT_SL = 20;
+const DUAL_RIGHT_SR = 21;
+
 const EMPTY_BUTTON: GamepadButton = { pressed: false, touched: false, value: 0 };
 
 function cloneButton(btn: GamepadButton | undefined): GamepadButton {
@@ -108,17 +114,19 @@ function splitDualJoyConPad(src: Gamepad): [Gamepad, Gamepad] {
   const ly = src.axes[1] ?? 0;
   const rx = src.axes[2] ?? 0;
   const ry = src.axes[3] ?? 0;
+  // Drivers that leave SL/SR out of the merged pad: the triggers stand in as shoulders
+  const hasRail = src.buttons.length > DUAL_RIGHT_SR;
 
   // Left Joy-Con held sideways (SL/SR rail on top, 90° CCW from upright):
   //   Stick: (x', y') = (ly, -lx)
-  //   Face buttons: 0=◀(Bottom)=D-Left(14), 1=▼(Right)=D-Down(13), 2=▲(Left)=D-Up(12), 3=▶(Top)=D-Right(15)
+  //   Face buttons (by position): 0=Bottom=D-Left(14), 1=Right=D-Down(13), 2=Left=D-Up(12), 3=Top=D-Right(15)
   const leftButtons: GamepadButton[] = Array.from({ length: 18 }, () => EMPTY_BUTTON);
-  leftButtons[0] = cloneButton(src.buttons[14]); // ◀ (Bottom / Dash / Back)
-  leftButtons[1] = cloneButton(src.buttons[13]); // ▼ (Right / Melee / Confirm)
-  leftButtons[2] = cloneButton(src.buttons[12]); // ▲ (Left / Spring / Aim)
-  leftButtons[3] = cloneButton(src.buttons[15]); // ▶ (Top / Jump / Skill)
-  leftButtons[4] = cloneButton(src.buttons[4]); // L (acts as left shoulder)
-  leftButtons[5] = cloneButton(src.buttons[6]); // ZL (acts as right shoulder in menus)
+  leftButtons[0] = cloneButton(src.buttons[14]); // Printed ◀ (Bottom / Dash / Back)
+  leftButtons[1] = cloneButton(src.buttons[13]); // Printed ▼ (Right / Melee / Confirm)
+  leftButtons[2] = cloneButton(src.buttons[12]); // Printed ▲ (Left / Spring / Aim)
+  leftButtons[3] = cloneButton(src.buttons[15]); // Printed ▶ (Top / Jump / Skill)
+  leftButtons[4] = cloneButton(src.buttons[hasRail ? DUAL_LEFT_SL : 4]); // SL (or L)
+  leftButtons[5] = cloneButton(src.buttons[hasRail ? DUAL_LEFT_SR : 6]); // SR (or ZL)
   leftButtons[6] = cloneButton(src.buttons[6]); // ZL
   leftButtons[7] = cloneButton(src.buttons[4]); // L
   leftButtons[8] = cloneButton(src.buttons[8]); // − (Pause)
@@ -145,8 +153,8 @@ function splitDualJoyConPad(src: Gamepad): [Gamepad, Gamepad] {
   rightButtons[1] = cloneButton(src.buttons[3]); // X (Right / Melee / Menu +CPU)
   rightButtons[2] = cloneButton(src.buttons[0]); // B (Left / Spring / Menu Back)
   rightButtons[3] = cloneButton(src.buttons[2]); // Y (Top / Jump / Menu -CPU)
-  rightButtons[4] = cloneButton(src.buttons[7]); // ZR (acts as left shoulder in menus)
-  rightButtons[5] = cloneButton(src.buttons[5]); // R (acts as right shoulder)
+  rightButtons[4] = cloneButton(src.buttons[hasRail ? DUAL_RIGHT_SL : 7]); // SL (or ZR)
+  rightButtons[5] = cloneButton(src.buttons[hasRail ? DUAL_RIGHT_SR : 5]); // SR (or R)
   rightButtons[6] = cloneButton(src.buttons[5]); // R
   rightButtons[7] = cloneButton(src.buttons[7]); // ZR
   rightButtons[9] = cloneButton(src.buttons[9]); // + (Pause)

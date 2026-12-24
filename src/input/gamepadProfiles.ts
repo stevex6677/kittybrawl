@@ -383,12 +383,13 @@ export function formatButtonForKind(
   }
 
   if (kind === 'joycon-l') {
-    // Sideways Joy-Con (L): 4 directional buttons sit under the right thumb
+    // Sideways Joy-Con (L): 4 directional buttons sit under the right thumb. The printed arrows turn
+    // with the controller (printed ▶ is on top and points up), so show each arrow as the player sees it.
     const map: Record<number, FormattedGamepadButton> = {
-      0: { short: '◀', label: '◀ (Bottom)', badgeStyle: 'joycon-dir' },
-      1: { short: '▼', label: '▼ (Right)', badgeStyle: 'joycon-dir' },
-      2: { short: '▲', label: '▲ (Left)', badgeStyle: 'joycon-dir' },
-      3: { short: '▶', label: '▶ (Top)', badgeStyle: 'joycon-dir' },
+      0: { short: '▼', label: '▼ (Bottom)', badgeStyle: 'joycon-dir' },
+      1: { short: '▶', label: '▶ (Right)', badgeStyle: 'joycon-dir' },
+      2: { short: '◀', label: '◀ (Left)', badgeStyle: 'joycon-dir' },
+      3: { short: '▲', label: '▲ (Top)', badgeStyle: 'joycon-dir' },
       4: { short: 'SL', label: 'SL', badgeStyle: 'shoulder' },
       5: { short: 'SR', label: 'SR', badgeStyle: 'shoulder' },
       6: { short: 'ZL', label: 'ZL', badgeStyle: 'shoulder' },
