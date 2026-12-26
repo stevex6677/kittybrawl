@@ -79,6 +79,9 @@ type StageStep = 'mode' | 'random-size' | 'specific-map' | 'specific-size';
 /** Max cats per side in Team Battle (5 v 5). */
 const TEAM_MAX = Math.floor(MAX_PLAYERS / 2);
 const TOAST_MS = 1800;
+/** How long the menus wait for a controller before offering to connect one by hand. */
+const PAIR_HELP_DELAY_MS = 4000;
+const PAIR_HELP_SCREENS: readonly Screen[] = ['title', 'main', 'select'];
 
 const CPU_DIFF_STORAGE_KEY = 'kitty_brawl_cpu_difficulty';
 const RANDOM = 'random' as const;
@@ -211,6 +214,8 @@ export class FrontEnd {
   private syncingSlots = false;
   /** Default false for a clean beginner-friendly roster; toggled via the Stats button. */
   private showStats = false;
+  /** When the menus started seeing no controller (0 = one is connected). */
+  private noPadSince = 0;
   private readonly teamSpots = new WeakMap<SlotState, HTMLElement>();
   /** Team lobby: transient hint (“Red team is full”, “Pick a side first”…). */
   private toastTimer = 0;
@@ -470,6 +475,7 @@ export class FrontEnd {
 
     // Keep the engine frozen behind every front-end screen
     engine.paused = true;
+    if (PAIR_HELP_SCREENS.includes(this.screen)) this.updatePairHelp(now);
     if (this.screen === 'title') this.updateTitle(now);
     else if (this.screen === 'select') this.updateSelect(now);
     else if (this.screen === 'teams') this.updateTeams(now);
@@ -510,6 +516,7 @@ export class FrontEnd {
       this.syncingSlots = true;
       try {
         this.deps.input.compactConnectedGamepads();
+        this.keepP1OpenForPad();
       } finally {
         this.syncingSlots = false;
       }
@@ -539,6 +546,7 @@ export class FrontEnd {
       this.nav.focus(current);
     } else if (next === 'title') {
       this.titleReadyAt = performance.now() + 350;
+      this.keepP1OpenForPad();
     } else if (next === 'results') {
       this.nav.focusFirstIn(this.screens.get('results')!);
     } else if (next === 'lessons-done') {
@@ -675,7 +683,7 @@ export class FrontEnd {
     fsBtn.dataset.navSkip = '';
     bindFullscreenButton(fsBtn, { stopPointerDown: true });
     topTools.append(langBtn, fsBtn);
-    s.appendChild(topTools);
+    s.append(topTools, this.createPairHelp());
     s.addEventListener('pointerdown', () => this.advanceFromTitle());
     this.root.appendChild(s);
     this.screens.set('title', s);
@@ -689,6 +697,7 @@ export class FrontEnd {
     s.querySelector('.fe-pad-hint')!.textContent = t('title.padHint');
     s.querySelector('.fe-sound-hint')!.textContent = t('title.soundHint');
     s.querySelector('.fe-title-tagline')!.textContent = t('title.tagline');
+    this.syncPairHelpCopy(s);
   }
 
   private updateTitle(now: number): void {
@@ -769,7 +778,7 @@ export class FrontEnd {
     fsBtn.dataset.navSkip = '';
     bindFullscreenButton(fsBtn);
     topTools.append(langBtn, fsBtn);
-    s.appendChild(topTools);
+    s.append(topTools, this.createPairHelp());
 
     this.root.appendChild(s);
     this.screens.set('main', s);
@@ -795,6 +804,7 @@ export class FrontEnd {
       banner.querySelector('small')!.textContent = t('main.padBannerSub');
       banner.querySelector('.fe-pad-banner-cta')!.textContent = t('main.padBannerCta');
     }
+    this.syncPairHelpCopy(s);
   }
 
   private renderMainFooter(): void {
@@ -979,7 +989,27 @@ export class FrontEnd {
     if (!this.slots.length) {
       const device = this.deps.input.getPlayerDevice(0);
       this.addHumanSlot(device.kind === 'keyboard' ? device : { kind: 'keyboard', preset: 'wasd' });
+      this.keepP1OpenForPad();
     }
+  }
+
+  /** While P1 is on the keyboard for lack of a controller, the first one to connect becomes P1. */
+  private keepP1OpenForPad(): void {
+    const { input } = this.deps;
+    if (input.getPlayerDevice(0).kind !== 'keyboard' || input.getConnectedGamepads().length > 0) return;
+    // Forget which player an absent controller was last time, or it would come back as P2
+    for (let pid = 1; pid < MAX_PLAYERS; pid++) {
+      if (input.getPlayerDevice(pid).kind !== 'gamepad') continue;
+      input.assignDevice(pid, { kind: 'unassigned' }, { persist: false });
+    }
+    this.setKeyboardInUse(0, false);
+  }
+
+  /** With no controller, P1 starts on the keyboard as a stand-in: the first controller takes it over until P1 locks a cat with it. */
+  private setKeyboardInUse(pid: PlayerId, inUse: boolean): void {
+    const { input } = this.deps;
+    const device = input.getPlayerDevice(pid);
+    if (device.kind === 'keyboard') input.assignDevice(pid, device, { pinKeyboard: inUse, persist: false });
   }
 
   // Only auto-join on connection. A removed pad can stay plugged in until it rejoins.
@@ -1142,6 +1172,7 @@ export class FrontEnd {
     s.querySelector('.fe-go')!.addEventListener('click', () => {
       if (this.allLocked()) this.advanceFromSelect();
     });
+    s.querySelector('.fe-go')!.before(this.createPairHelp());
     s.querySelector('[data-action="add-human"]')!.addEventListener('click', () => this.addPlayer());
     s.querySelector('[data-action="remove-human"]')!.addEventListener('click', () => this.removeHumanSlot());
     s.querySelector('[data-action="toggle-stats"]')!.addEventListener('click', () => {
@@ -1191,6 +1222,39 @@ export class FrontEnd {
     syncWallSteps(s);
     const randomName = s.querySelector('.fe-cat.random .fe-cat-name');
     if (randomName) randomName.textContent = t('common.random');
+    this.syncPairHelpCopy(s);
+  }
+
+  private createPairHelp(): HTMLButtonElement {
+    const b = el('button', 'fe-pair-help');
+    b.type = 'button';
+    // The browser only opens its picker for a real click or key, not for a phone's button
+    b.dataset.navSkip = '';
+    // A press anywhere else on the title page starts the game
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    b.addEventListener('click', () => {
+      this.deps.audio.unlock();
+      void this.deps.input.pairSwitchController();
+    });
+    return b;
+  }
+
+  private syncPairHelpCopy(screen: HTMLElement): void {
+    screen.querySelector('.fe-pair-help')!.innerHTML =
+      `${renderDeviceSvg('switch-pro', 30)}<span>${t('padHelp.title')}</span><b>${t('padHelp.connect')}</b>`;
+  }
+
+  /**
+   * The browser can miss a controller that is on (a Joy-Con in its simple report mode, clones),
+   * and the page cannot tell that from having none. So with no controller in sight for a while,
+   * offer the browser's device picker, which only opens from a click.
+   */
+  private updatePairHelp(now: number): void {
+    const hasPad = this.deps.input.readMenuPads().some((pad) => pad.kind !== 'phone');
+    if (hasPad) this.noPadSince = 0;
+    else if (!this.noPadSince) this.noPadSince = now;
+    const show = !hasPad && this.deps.input.isWebHidSupported() && now - this.noPadSince >= PAIR_HELP_DELAY_MS;
+    this.screens.get(this.screen)!.classList.toggle('fe-pair-on', show);
   }
 
   private renderSelect(): void {
@@ -1413,6 +1477,7 @@ export class FrontEnd {
       slot.breed = entry;
     }
     slot.locked = true;
+    if (slot.human) this.setKeyboardInUse(slotIdx as PlayerId, true);
 
     this.resolveCursorCollisions();
 
@@ -1433,6 +1498,7 @@ export class FrontEnd {
     }
     owned[0].s.locked = false;
     owned[0].s.randomPick = false;
+    if (pid === 0 && this.humanCount() === 1) this.setKeyboardInUse(0, false);
     owned[0].s.cursor = Math.max(0, ROSTER.indexOf(owned[0].s.breed));
     this.resolveCursorCollisions();
     this.renderSelect();
